@@ -66,4 +66,15 @@ __all__ = [
     "Comm",
 ]
 
-__version__ = "0.1.0"
+from ._version import (  # noqa: E402
+    HCOMM4PY_VERSION as __version__,
+    BUILT_AGAINST_HCCL,
+    BUILT_AGAINST_CONFIG_VERSION,
+    BUILT_AGAINST_COMM_CONFIG_BYTES,
+)
+
+__all__ = __all__ + [
+    "BUILT_AGAINST_HCCL",
+    "BUILT_AGAINST_CONFIG_VERSION",
+    "BUILT_AGAINST_COMM_CONFIG_BYTES",
+]
