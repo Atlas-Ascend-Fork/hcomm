@@ -260,6 +260,11 @@ namespace {
 class ChannelDefaultsTestDouble : public Channel {
 public:
     // 基类 protected 接口经 TestDouble 再暴露,保持基类窄可见性设计
+    using Channel::channelDesc_;
+    using Channel::DecideSocketRole;
+    using Channel::local_;
+    using Channel::remote_;
+    using Channel::traits_;
     using Channel::TransportStatusToChannelStatus;
     HcclResult GetNotifyNum(uint32_t* notifyNum) const override
     {
@@ -284,6 +289,15 @@ public:
 
     Hccl::TransportStatus GetLastTransportStatus() const { return lastTransportStatus_; }
 };
+
+void SetIpv4Endpoint(EndpointDesc& ep, const char* ip, uint32_t deviceId)
+{
+    ep.protocol = COMM_PROTOCOL_ROCE;
+    ep.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    ep.loc.device.devPhyId = deviceId;
+    ep.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    EXPECT_EQ(inet_pton(AF_INET, ip, &ep.commAddr.addr), 1);
+}
 } // namespace
 
 TEST_F(UtChannelRoceFactory, Channel_Base_GetChannelKind_Returns_INVALID)
@@ -424,4 +438,84 @@ TEST_F(UtChannelRoceFactory, TransportStatusToChannelStatus_SameTs_Dedup_PlfChan
     EXPECT_EQ(countOf("PLF_CHANNEL"), 2U);
     // PLF_CONFIG_INFO 的 format 包含 "status[%d]", 两条日志分别对应 INIT 和 READY
     EXPECT_EQ(countOf("status["), 2U);
+}
+
+TEST_F(UtChannelRoceFactory, Channel_DecideSocketRole_WhenListenReservedLocalAddrSmaller_Expect_Server)
+{
+    ChannelDefaultsTestDouble ch;
+    ch.traits_.socketBuildMode = SocketBuildMode::LISTEN_AND_BORROW;
+    ch.channelDesc_.role = HCOMM_SOCKET_ROLE_RESERVED;
+    ch.local_.ep.protocol = COMM_PROTOCOL_ROCE;
+    ch.remote_.ep.protocol = COMM_PROTOCOL_ROCE;
+    ch.local_.ep.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    ch.remote_.ep.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    ch.local_.ep.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    ch.remote_.ep.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    const Hccl::IpAddress localIp("1.0.0.0");
+    const Hccl::IpAddress remoteIp("2.0.0.0");
+    ch.local_.ep.commAddr.addr = localIp.GetBinaryAddress().addr;
+    ch.remote_.ep.commAddr.addr = remoteIp.GetBinaryAddress().addr;
+
+    EXPECT_EQ(ch.DecideSocketRole(), HCCL_SUCCESS);
+    EXPECT_TRUE(ch.local_.isSocketServer);
+}
+
+TEST_F(UtChannelRoceFactory, Channel_DecideSocketRole_WhenListenExplicitRole_Expect_ExplicitRole)
+{
+    ChannelDefaultsTestDouble ch;
+    ch.traits_.socketBuildMode = SocketBuildMode::LISTEN_AND_BORROW;
+
+    ch.channelDesc_.role = HCOMM_SOCKET_ROLE_SERVER;
+    EXPECT_EQ(ch.DecideSocketRole(), HCCL_SUCCESS);
+    EXPECT_TRUE(ch.local_.isSocketServer);
+
+    ch.channelDesc_.role = HCOMM_SOCKET_ROLE_CLIENT;
+    EXPECT_EQ(ch.DecideSocketRole(), HCCL_SUCCESS);
+    EXPECT_FALSE(ch.local_.isSocketServer);
+}
+
+TEST_F(UtChannelRoceFactory, Channel_DecideSocketRole_WhenNonListenReserved_Expect_DefaultClient)
+{
+    ChannelDefaultsTestDouble ch;
+    ch.channelDesc_.role = HCOMM_SOCKET_ROLE_RESERVED;
+
+    EXPECT_EQ(ch.DecideSocketRole(), HCCL_SUCCESS);
+    EXPECT_FALSE(ch.local_.isSocketServer);
+}
+
+TEST_F(UtChannelRoceFactory, Channel_DecideSocketRole_WhenSameIpAndLocalDeviceIdSmaller_Expect_Server)
+{
+    ChannelDefaultsTestDouble ch;
+    ch.traits_.socketBuildMode = SocketBuildMode::LISTEN_AND_BORROW;
+    ch.channelDesc_.role = HCOMM_SOCKET_ROLE_RESERVED;
+    SetIpv4Endpoint(ch.local_.ep, "10.1.1.1", 1U);
+    SetIpv4Endpoint(ch.remote_.ep, "10.1.1.1", 2U);
+
+    EXPECT_EQ(ch.DecideSocketRole(), HCCL_SUCCESS);
+    EXPECT_TRUE(ch.local_.isSocketServer);
+}
+
+TEST_F(UtChannelRoceFactory, Channel_DecideSocketRole_WhenSameIpAndLocalDeviceIdGreater_Expect_Client)
+{
+    ChannelDefaultsTestDouble ch;
+    ch.traits_.socketBuildMode = SocketBuildMode::LISTEN_AND_BORROW;
+    ch.channelDesc_.role = HCOMM_SOCKET_ROLE_RESERVED;
+    SetIpv4Endpoint(ch.local_.ep, "10.1.1.1", 3U);
+    SetIpv4Endpoint(ch.remote_.ep, "10.1.1.1", 2U);
+
+    EXPECT_EQ(ch.DecideSocketRole(), HCCL_SUCCESS);
+    EXPECT_FALSE(ch.local_.isSocketServer);
+}
+
+TEST_F(UtChannelRoceFactory, Channel_DecideSocketRole_WhenIpTextOrderDiffers_Expect_BinaryAddressOrder)
+{
+    ChannelDefaultsTestDouble ch;
+    ch.traits_.socketBuildMode = SocketBuildMode::LISTEN_AND_BORROW;
+    ch.channelDesc_.role = HCOMM_SOCKET_ROLE_RESERVED;
+    // 文本字典序中 "10.0.0.2" < "9.0.0.1"，但二进制地址 10.0.0.2 > 9.0.0.1。
+    SetIpv4Endpoint(ch.local_.ep, "10.0.0.2", 1U);
+    SetIpv4Endpoint(ch.remote_.ep, "9.0.0.1", 2U);
+
+    EXPECT_EQ(ch.DecideSocketRole(), HCCL_SUCCESS);
+    EXPECT_FALSE(ch.local_.isSocketServer);
 }

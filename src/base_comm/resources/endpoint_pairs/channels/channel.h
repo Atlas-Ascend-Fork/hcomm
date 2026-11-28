@@ -237,8 +237,6 @@ protected:
 
     virtual HcclResult ParseInputParam();
 
-    // role → local_.isSocketServer 的角色判定hook：基类默认按 SERVER/CLIENT 直译（RESERVED 等其余角色保持默认 false），
-    // 子类角色语义不同时覆写（如 urma 的 role!=CLIENT、roce 的 IP 字典序兜底、host_roce 的 exchangeAllMems 联动）。
     virtual HcclResult DecideSocketRole();
     virtual HcclResult StartListen();
     virtual HcclResult BuildSocket();

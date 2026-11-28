@@ -179,6 +179,16 @@ HcclResult Channel::DecideSocketRole()
         local_.isSocketServer = true;
     } else if (channelDesc_.role == HCOMM_SOCKET_ROLE_CLIENT) {
         local_.isSocketServer = false;
+    } else if (traits_.socketBuildMode == SocketBuildMode::LISTEN_AND_BORROW) {
+        // 仅 LISTEN_AND_BORROW 的 RESERVED 按地址/rank 推导，保证监听与数据 socket 角色同源
+        Hccl::LinkData linkData = BuildDefaultLinkData();
+        CHK_RET(EndpointDescPairToLinkData(local_.ep, remote_.ep, linkData));
+        local_.isSocketServer = linkData.GetLocalAddr() < linkData.GetRemoteAddr()
+                                || (linkData.GetLocalAddr() == linkData.GetRemoteAddr()
+                                    && linkData.GetLocalRankId() < linkData.GetRemoteRankId());
+        HCCL_INFO(
+            "[%s::%s] role is RESERVED, derive isSocketServer[%d] by addr/rank.", channelClassName_, __func__,
+            local_.isSocketServer);
     }
     return HCCL_SUCCESS;
 }
@@ -273,7 +283,7 @@ HcclResult Channel::BuildSocket()
         = (channelDesc_.channelName != nullptr) ? std::string(channelDesc_.channelName) : "AUTOMATIC_SOCKET_TAG";
 
     if (traits_.socketBuildMode == SocketBuildMode::LISTEN_AND_BORROW) {
-        Hccl::SocketConfig socketConfig(linkData, local_.serverPort, socketTag);
+        Hccl::SocketConfig socketConfig(linkData, local_.serverPort, socketTag, local_.isSocketServer);
         socketConfig.noRankId = true;
 
         local_.SaveSocketConfig(socketConfig);
