@@ -83,9 +83,10 @@ HcclResult RankGraphV2::GetInstSizeByNetLayer(uint32_t netLayer, uint32_t* rankN
     return pImpl->GetInstSizeByNetLayer(netLayer, rankNum);
 }
 
-HcclResult RankGraphV2::GetInstRanksByNetLayer(uint32_t netLayer, uint32_t** rankList, uint32_t* rankNum)
+HcclResult
+RankGraphV2::GetInstRanksByNetLayer(uint32_t netLayer, uint32_t** rankList, uint32_t* rankNum, bool isAllRealRanks)
 {
-    return pImpl->GetInstRanksByNetLayer(netLayer, rankList, rankNum);
+    return pImpl->GetInstRanksByNetLayer(netLayer, rankList, rankNum, isAllRealRanks);
 }
 
 HcclResult RankGraphV2::GetInstSizeListByNetLayer(uint32_t netLayer, uint32_t** instSizeList, uint32_t* listSize)

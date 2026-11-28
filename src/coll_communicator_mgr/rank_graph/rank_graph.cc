@@ -482,7 +482,8 @@ HcclResult RankGraphV1::GetInstSizeByNetLayer(uint32_t netLayer, uint32_t* rankN
     return HCCL_SUCCESS;
 }
 
-HcclResult RankGraphV1::GetInstRanksByNetLayer(uint32_t netLayer, uint32_t** rankList, uint32_t* rankNum)
+HcclResult RankGraphV1::GetInstRanksByNetLayer(
+    uint32_t netLayer, uint32_t** rankList, uint32_t* rankNum, [[maybe_unused]] bool isAllRealRanks)
 {
     if (netLayer >= netLayer_.size()) {
         HCCL_ERROR("[RankGraphV1][%s] invalid para. netlayer[%u]", __func__, netLayer);

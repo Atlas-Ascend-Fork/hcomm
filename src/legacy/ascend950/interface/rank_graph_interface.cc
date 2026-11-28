@@ -131,7 +131,8 @@ HcclResult IRankGraph::GetInstSizeByNetLayer(uint32_t netLayer, uint32_t* rankNu
     return HCCL_SUCCESS;
 }
 
-HcclResult IRankGraph::GetInstRanksByNetLayer(uint32_t netLayer, uint32_t** rankList, uint32_t* rankNum)
+HcclResult
+IRankGraph::GetInstRanksByNetLayer(uint32_t netLayer, uint32_t** rankList, uint32_t* rankNum, bool isAllRealRanks)
 {
     CHK_PTR_NULL(rankGraphPtr_);
     RankGraph* rankGraph = static_cast<RankGraph*>(rankGraphPtr_);
@@ -143,7 +144,7 @@ HcclResult IRankGraph::GetInstRanksByNetLayer(uint32_t netLayer, uint32_t** rank
     }
     u32 num = 0;
     rankListVec_.clear();
-    CHK_RET(rankGraph->GetLocalInstRanks(netLayer, rankListVec_, num));
+    CHK_RET(rankGraph->GetLocalInstRanks(netLayer, rankListVec_, num, isAllRealRanks));
     *rankList = rankListVec_.data();
     *rankNum = num;
     return HCCL_SUCCESS;

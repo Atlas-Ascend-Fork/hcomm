@@ -363,7 +363,9 @@ HcclResult CollComm::InitWorldTeamLayer(uint32_t netLayer, uint32_t selfRankId, 
 {
     uint32_t* ranks = nullptr;
     uint32_t rankNum = 0;
-    CHK_RET(rankgraph_->GetInstRanksByNetLayer(netLayer, &ranks, &rankNum));
+    // worldTeam 需覆盖真实实例内的跨分段对端，以确保对称内存槽位完整。
+    const bool isAllRealRanks = true;
+    CHK_RET(rankgraph_->GetInstRanksByNetLayer(netLayer, &ranks, &rankNum, isAllRealRanks));
     if (ranks == nullptr || rankNum <= 1) {
         HCCL_INFO("[CollComm][%s] netLayer[%u] has no valid ranks, rankNum[%u], skip", __func__, netLayer, rankNum);
         return HCCL_SUCCESS;

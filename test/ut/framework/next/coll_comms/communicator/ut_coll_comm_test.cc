@@ -643,8 +643,10 @@ public:
         *netLayerNum = static_cast<uint32_t>(layerBuf.size());
         return getNetLayersRet;
     }
-    HcclResult GetInstRanksByNetLayer(uint32_t netLayer, uint32_t** rankList, uint32_t* rankNum) override
+    HcclResult GetInstRanksByNetLayer(
+        uint32_t netLayer, uint32_t** rankList, uint32_t* rankNum, bool isAllRealRanks = false) override
     {
+        EXPECT_TRUE(isAllRealRanks); // worldTeam 初始化必须查询真实实例的全部成员。
         auto it = layerRanks.find(netLayer);
         if (it == layerRanks.end()) {
             *rankList = nullptr;

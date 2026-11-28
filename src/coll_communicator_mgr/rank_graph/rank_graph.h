@@ -46,7 +46,8 @@ public:
     HcclResult GetDeviceId(uint32_t rankId, uint32_t* deviceId) override;
     HcclResult GetInstTopoTypeByNetLayer(uint32_t netLayer, CommTopo* topoType) override;
     HcclResult GetInstSizeByNetLayer(uint32_t netLayer, uint32_t* rankNum) override;
-    HcclResult GetInstRanksByNetLayer(uint32_t netLayer, uint32_t** rankList, uint32_t* rankNum) override;
+    HcclResult GetInstRanksByNetLayer(
+        uint32_t netLayer, uint32_t** rankList, uint32_t* rankNum, bool isAllRealRanks = false) override;
     HcclResult GetInstSizeListByNetLayer(uint32_t netLayer, uint32_t** instSizeList, uint32_t* listSize) override;
 
     HcclResult GetTopoInstsByLayer(uint32_t netLayer, uint32_t** topoInsts, uint32_t* topoInstNum);

@@ -997,3 +997,53 @@ TEST_F(RankGraphTest, Ut_VirtualGroups_When_ParentBoundZero_Expect_ChildAlsoNoVi
     ASSERT_EQ(child->GetLocalInstRanks(1, ranks, count), HCCL_SUCCESS);
     EXPECT_EQ(ranks, (std::vector<u32>{0, 2})); // 子图物理成员口径：旁路已堵，不再回落全域切段
 }
+
+TEST_F(RankGraphTest, Ut_GetLocalInstRanks_When_AllRealRanks_Expect_FullNoncontiguousInstance)
+{
+    const VirtualTestLayer superpods
+        = {{0,  1,  2,  3,  4,  5,  6,  7,  16, 17, 18, 19, 20, 21, 22, 23,
+            32, 33, 34, 35, 36, 37, 38, 39, 56, 57, 58, 59, 60, 61, 62, 63},
+           {8,  9,  10, 11, 12, 13, 14, 15, 24, 25, 26, 27, 28, 29, 30, 31,
+            40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55}};
+    VirtualTestLayer servers;
+    for (u32 server = 0; server < 8; ++server) {
+        servers.push_back(VirtualTestRange(server * 8, 8));
+    }
+    for (u32 rank = 0; rank < 64; ++rank) {
+        auto graph = MakeVirtualTestGraph(rank, {servers, superpods});
+        ASSERT_EQ(graph->BuildVirtualGroups(), HCCL_SUCCESS);
+        const auto& expected = std::find(superpods[0].begin(), superpods[0].end(), rank) != superpods[0].end() ?
+                                   superpods[0] :
+                                   superpods[1];
+        std::vector<u32> ranks;
+        u32 count = 0;
+        ASSERT_EQ(graph->GetLocalInstRanks(1, ranks, count, true), HCCL_SUCCESS);
+        EXPECT_EQ(ranks, expected);
+        EXPECT_EQ(count, 32U);
+
+        // 查询真实实例后，后续面向算法的查询仍应保持原有分段行为。
+        const auto segment = rank >= 40 && rank < 56 ? VirtualTestRange(40, 16) : VirtualTestRange(rank / 8 * 8, 8);
+        ASSERT_EQ(graph->GetLocalInstRanks(1, ranks, count), HCCL_SUCCESS);
+        EXPECT_EQ(ranks, segment);
+        EXPECT_EQ(count, segment.size());
+        ASSERT_EQ(graph->GetLocalInstRanks(1, ranks, count, false), HCCL_SUCCESS);
+        EXPECT_EQ(ranks, segment);
+        EXPECT_EQ(count, segment.size());
+    }
+}
+
+TEST_F(RankGraphTest, Ut_GetLocalInstRanks_When_ContinuousInstance_Expect_SameRanksInBothModes)
+{
+    for (bool enabled : {false, true}) {
+        auto graph = MakeVirtualTestGraph(
+            8, {{VirtualTestRange(0, 8), VirtualTestRange(8, 8)}, {VirtualTestRange(0, 16)}}, enabled);
+        ASSERT_EQ(graph->BuildVirtualGroups(), HCCL_SUCCESS);
+        for (bool isAllRealRanks : {false, true}) {
+            std::vector<u32> ranks;
+            u32 count = 0;
+            ASSERT_EQ(graph->GetLocalInstRanks(1, ranks, count, isAllRealRanks), HCCL_SUCCESS);
+            EXPECT_EQ(ranks, VirtualTestRange(0, 16));
+            EXPECT_EQ(count, 16U);
+        }
+    }
+}

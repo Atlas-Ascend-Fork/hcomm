@@ -32,7 +32,8 @@ public:
     HcclResult GetNetLayers(uint32_t** netLayers, uint32_t* netLayerNum);
     HcclResult GetInstTopoTypeByNetLayer(uint32_t netLayer, CommTopo* topoType);
     HcclResult GetInstSizeByNetLayer(uint32_t netLayer, uint32_t* rankNum);
-    HcclResult GetInstRanksByNetLayer(uint32_t netLayer, uint32_t** rankList, uint32_t* rankNum);
+    HcclResult
+    GetInstRanksByNetLayer(uint32_t netLayer, uint32_t** rankList, uint32_t* rankNum, bool isAllRealRanks = false);
     HcclResult GetInstSizeListByNetLayer(uint32_t netLayer, uint32_t** instSizeList, uint32_t* listSize);
     HcclResult GetTopoInstsByLayer(uint32_t netLayer, uint32_t** topoInsts, uint32_t* topoInstNum);
     HcclResult GetTopoType(const uint32_t netLayer, const uint32_t topoInstId, CommTopo* topoType);

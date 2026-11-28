@@ -333,14 +333,17 @@ u32 RankGraph::GetLayerRanks(const u32 netLayer) const
     return layerRankSize;
 }
 
-HcclResult RankGraph::GetLocalInstRanks(const u32 netLayer, vector<u32>& rankList, u32& rankNum) const
+HcclResult
+RankGraph::GetLocalInstRanks(const u32 netLayer, vector<u32>& rankList, u32& rankNum, bool isAllRealRanks) const
 {
-    const std::vector<u32>* group = nullptr;
-    CHK_RET(FindLocalVirtualGroup(netLayer, group));
-    if (group != nullptr) {
-        rankList = *group;
-        rankNum = static_cast<u32>(rankList.size());
-        return HCCL_SUCCESS;
+    if (!isAllRealRanks) {
+        const std::vector<u32>* group = nullptr;
+        CHK_RET(FindLocalVirtualGroup(netLayer, group));
+        if (group != nullptr) {
+            rankList = *group;
+            rankNum = static_cast<u32>(rankList.size());
+            return HCCL_SUCCESS;
+        }
     }
     const NetInstance* netInstance = GetNetInstanceByRankId(netLayer, myRank_);
     if (netInstance == nullptr) {

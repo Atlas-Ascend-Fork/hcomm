@@ -64,7 +64,9 @@ public:
     std::vector<NetInstance::Path> GetPaths(u32 netLayer, RankId sRankId, RankId dRankId) const;
     u32 GetLayerRanks(const u32 netLayer) const; // 获取myRank在指定netLayer包含的rank总数
     // 查询myRank在该netLayer下所在虚拟分段组的ranks列表及总数；未建立虚拟分组视图时返回其netInstance成员。
-    HcclResult GetLocalInstRanks(const u32 netLayer, vector<u32>& rankList, u32& rankNum) const;
+    // isAllRealRanks 为 true 时，查询本 rank 所属真实实例的全部成员。
+    HcclResult
+    GetLocalInstRanks(const u32 netLayer, vector<u32>& rankList, u32& rankNum, bool isAllRealRanks = false) const;
     // 查询myRank在该netLayer下所在虚拟分段组的rank总数；未建立虚拟分组视图时返回其netInstance成员总数。
     HcclResult GetLocalInstSize(const u32 netLayer, u32& rankSize) const;
     const NetType GetNetType(const u32 netLayer) const; //  查询netLayer的NetType

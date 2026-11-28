@@ -56,7 +56,10 @@ public:
     virtual bool IsLevel0PcieFallback() const { return false; }
     virtual HcclResult GetInstTopoTypeByNetLayer(uint32_t netLayer, CommTopo* topoType) = 0;
     virtual HcclResult GetInstSizeByNetLayer(uint32_t netLayer, uint32_t* rankNum) = 0;
-    virtual HcclResult GetInstRanksByNetLayer(uint32_t netLayer, uint32_t** rankList, uint32_t* rankNum) = 0;
+    // isAllRealRanks 为 true 时，绕过虚拟分组，返回本 rank 所属真实实例的全部成员。
+    virtual HcclResult
+    GetInstRanksByNetLayer(uint32_t netLayer, uint32_t** rankList, uint32_t* rankNum, bool isAllRealRanks = false)
+        = 0;
     virtual HcclResult GetInstSizeListByNetLayer(uint32_t netLayer, uint32_t** instSizeList, uint32_t* listSize) = 0;
     virtual HcclResult GetDeviceId(uint32_t rankId, uint32_t* deviceId) = 0;
     virtual HcclResult GetEndpointInfo(
