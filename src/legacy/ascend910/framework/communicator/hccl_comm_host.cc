@@ -332,8 +332,7 @@ HcclResult hcclComm::InitCollComm(
     void* commV2, void* rankGraph, uint32_t userRank, HcclMem cclBuffer, const std::string& commName,
     const HcclCommConfig* config, CollCommInitMode initMode)
 {
-    // 不校验config，为空时配置默认加速模式
-
+    // fullMode的非空配置已由受理入口补齐，直接沿用；simpleMode保持原行为。
     // aicpu侧初始化状态的回调函数
     ManagerCallbacks callbacks;
     callbacks.getAicpuCommState = [this]() {
@@ -374,6 +373,8 @@ HcclResult hcclComm::InitCollComm(
     uint32_t configOpExpansionMode = 0;
     CHK_RET(ApplyHcclCommConfig(
         config, collComm_->GetCommConfig(), configOpExpansionMode, processDeterministicConfig.value));
+
+    // 选层已在 V2 构图时生效，直接接管图中的结果，不再从业务配置重复解析。
     CHK_RET(collComm_->Init(rankGraph, binHandle_, cclBuffer, configOpExpansionMode));
     if (initMode == CollCommInitMode::simpleMode) { /* hccl::CommunicatorV1支持CollComm简易流程 */
         return HCCL_SUCCESS;

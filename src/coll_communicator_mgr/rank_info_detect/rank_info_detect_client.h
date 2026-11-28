@@ -13,7 +13,12 @@
 
 #include <cstddef>
 #include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
 #include <vector>
+
+#include "hccl/base.h"
 #include "socket.h"
 #include "new_rank_info.h"
 #include "rank_table_info.h"
@@ -24,6 +29,7 @@
 #include "socket_agent.h"
 #include "root_handle_v2.h"
 #include "ip_address.h"
+#include "net_layer_config.h"
 
 namespace Hccl {
 
@@ -45,8 +51,13 @@ public:
     ~RankInfoDetectClient();
 
     HcclResult Setup(RankTableInfo& rankTable);
+    // Setup 前按值保存入口已解析的策略；探测阶段不重新读取环境变量。
+    void SetNetLayerSelection(const hccl::NetLayerSelection& selection) { netLayerSelection_ = selection; }
 
 private:
+    hccl::NetLayerSelection netLayerSelection_{};
+    NetLayerCheckInfo localNetLayerCheck_{};
+    NetLayerCheckInfo remoteNetLayerCheck_{};
     u32 devPhyId_{0};
     u32 rankSize_{0};
     u32 rankId_{0};
@@ -66,9 +77,14 @@ private:
     HcclResult SendLocalRankTable(const RankTableInfo& localRankTable);
     HcclResult ConstructRankTable(RankTableInfo& localRankTable);
     HcclResult VerifyRankTable();
+    // 按本 rank 候选层生成上报结果；解析失败也写入报文，交由 root 汇总。
+    void PrepareNetLayerCheck(const NewRankInfo& rankInfo);
+    // 校验 root 汇总结果及本地有效层；显式选层遇旧 root 时拒绝继续。
+    HcclResult VerifyNetLayerConsistency() const;
     HcclResult RecvRankTable();
     HcclResult RecvRankTableMsg(vector<char>& rankInfoMsg);
-    void ParseRankTable(vector<char>& rankInfoMsg);
+    // 解析广播内容，选层报文错误直接返回；原有反序列化异常由调用方处理。
+    HcclResult ParseRankTable(vector<char>& rankInfoMsg);
     HcclResult GetLocalRankTableJson(const nlohmann::json& parseJson, nlohmann::json& localRankTableJson);
     HcclResult GetLocalDevInfoJson(const nlohmann::json& parseJson, nlohmann::json& localDevInfoJson);
     HcclResult SelectLocalHostBackupAddr(nlohmann::json& localDevInfoJson) const;

@@ -379,7 +379,7 @@ private:
     DevType devType;
     DevId devPhyId;
     DevId devLogicId;
-    HcclCommConfig config;
+    HcclCommConfig config{};
     std::string udi_;
     std::shared_ptr<RankGraph> rankGraph;
     unique_ptr<DataBufManager> dataBufferManager;

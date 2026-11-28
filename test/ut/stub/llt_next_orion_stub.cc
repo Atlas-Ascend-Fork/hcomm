@@ -283,20 +283,11 @@ u32 GetUbToken() { return 0; }
 
 void SaluSleep(uint32_t usec) { return; }
 
-std::shared_ptr<TopoInfo> RankGraphBuilder::GetTopoInfo() { return nullptr; }
-
 // const EnvTopoFilePathConfig &EnvConfig::GetTopoFilePathConfig()
 // {
 //     // return topoFilePathCfg;
 //     return *((EnvTopoFilePathConfig *)0x12345678);
 // }
-
-unique_ptr<RankGraph> RankGraphBuilder::Build(const string& ranktableM, const string& topoPath, RankId myRank)
-{
-    return nullptr;
-}
-
-std::unique_ptr<RankTableInfo> RankGraphBuilder::GetRankTableInfo() { return nullptr; }
 
 s32 HrtGetDevice() { return 1; }
 u32 HrtGetDevicePhyIdByUserDevId(s32 deviceLogicId) { return 1U; }

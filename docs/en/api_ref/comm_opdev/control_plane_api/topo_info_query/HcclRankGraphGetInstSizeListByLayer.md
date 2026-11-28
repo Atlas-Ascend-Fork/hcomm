@@ -52,6 +52,7 @@ HcclResult HcclRankGraphGetInstSizeListByLayer(HcclComm comm, uint32_t netLayer,
 
 ## Constraints
 
+- On Ascend 950PR&950DT products with layer 0 disabled, querying `netLayer=0` still returns the member counts of the communicator's groups and the group count if local group identity information is retained; a sub-communicator counts only its own members. This does not imply usable layer 0 topology instances. Without that identity information, the query returns `HCCL_E_PARA`.
 - The returned memory is managed by the library. The caller must not release it.
 - Copy the returned data in a timely manner. Repeated calls in the same communicator may invalidate the previous result.
 

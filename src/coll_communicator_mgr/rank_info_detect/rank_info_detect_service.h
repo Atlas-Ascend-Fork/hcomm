@@ -13,8 +13,10 @@
 
 #include "socket.h"
 #include <unordered_map>
+#include <map>
 #include "new_rank_info.h"
 #include "rank_table_info.h"
+#include "root_handle_v2.h"
 #include "json_parser.h"
 #include "internal_exception.h"
 #include "timeout_exception.h"
@@ -36,8 +38,11 @@ public:
     ~RankInfoDetectService();
 
     HcclResult Setup();
+    // 汇总各 rank 的选层上报；存在显式选层时要求有效层一致，全默认沿用原行为。
+    NetLayerCheckInfo GetNetLayerCheckResult() const;
 
 private:
+    std::map<u32, NetLayerCheckInfo> netLayerCheckInfos_{};
     u32 devPhyId_{0};
     shared_ptr<Socket> serverSocket_{nullptr};
     std::unordered_map<std::string, std::shared_ptr<Socket>> connSockets_{};
