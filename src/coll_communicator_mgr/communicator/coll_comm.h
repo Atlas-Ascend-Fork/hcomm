@@ -309,6 +309,7 @@ private:
     HcclResult InitKfcAndRegisterCollComm();
     void PrintCommKeyInfo(uint32_t rankNum) const;
     HcclResult GetRankIpPortMap();
+    HcclResult GetLocalRankInfo();
     HcclResult InitSymmetricMemory();
     HcclResult PrepareSharedSymmetricWindow(void* ptr, size_t size, void*& devLegacySymWin, HcclCommSymWindow& devWin);
     // 维护HcommWindow与URMA底层Window的双向索引。
@@ -389,7 +390,14 @@ private:
 
     ManagerCallbacks callbacks_;
     s32 deviceLogicId_{0};
-    bool dcaInited_{false}; // 保证 DetectConnectionAnomalies 的 Deinit 与 Init 严格配对
+    uint32_t devicePhyId_{0xffffffffU};
+    uint32_t localId_{0xffffffffU};
+    uint32_t hostPort_{0xffffffffU};
+    std::string netLayerInfo_; // 本端 rank 网络分层列表（如 "0,1,2"），通信域关键信息日志用
+    std::string localEidStr_;  // 本端 rank 的 EID
+    std::string localPlaneId_; // 本端 rank 首个地址的 planeId，摘要行打印用，未初始化按 N/A 打印
+    std::vector<std::string> rootinfoDetailStr_; // 本端 rank 各层 rootinfo dump（netType/netAttr/rankAddrs），逐条打印
+    bool dcaInited_{false};                      // 保证 DetectConnectionAnomalies 的 Deinit 与 Init 严格配对
     uint32_t index_{0};
 
     // 持有CommunicatorImpl中cclBuffer的shared_ptr拷贝，延长其生命周期

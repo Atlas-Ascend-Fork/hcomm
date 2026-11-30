@@ -288,6 +288,7 @@ global:
         "Hccl::HcclCommunicator::CreateSubComm(Hccl::CommParams const&, std::vector<unsigned int, std::allocator<unsigned int> > const&, std::shared_ptr<Hccl::HcclCommunicator>&, HcclCommConfigDef&)";
         "Hccl::HcclCommunicator::GetCclBufferSharedPtr(std::shared_ptr<Hccl::DevBuffer>&)";
         "Hccl::HcclCommunicator::GetDevType(Hccl::DevType&)";
+        "Hccl::HcclCommunicator::GetLocalRankKeyInfo(Hccl::HcclCommunicator::LocalRankKeyInfo&) const";
         "Hccl::HcclCommunicator::GetRankGraphV2(void*&)";
         "Hccl::HcclCommunicator::GetRankInParentComm()";
         "Hccl::HcclCommunicator::GetRankInfoDetect() const";

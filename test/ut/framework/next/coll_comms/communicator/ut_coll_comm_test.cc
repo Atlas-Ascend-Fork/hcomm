@@ -45,6 +45,12 @@
 #include "endpoint_pair/channel/channel_process_pub.h"
 #include "endpoint_pair/channel/channel_c_adpt_pub.h"
 
+// stub setter：配置 GetLocalRankKeyInfo 返回值
+namespace Hccl {
+void HcclSetStubLocalRankInfo(const HcclCommunicator::LocalRankKeyInfo& info);
+void HcclResetStubLocalRankInfo();
+} // namespace Hccl
+
 namespace {
 HcclResult PrepareSelectedGraphForCollComm(std::unique_ptr<Hccl::RankGraph>& selected, uint32_t layers = 1U << 2)
 {
@@ -84,7 +90,12 @@ std::unique_ptr<CollComm> PrepareSuspendingCollCommForResetNotify(HcclResult res
 
 class TestCollComm : public TestHcommCAdptBase {
 public:
-    void SetUp() override { TestHcommCAdptBase::SetUp(); }
+    void SetUp() override
+    {
+        TestHcommCAdptBase::SetUp();
+        // 还原 stub 默认值，避免上一用例配置的返回值污染本用例
+        Hccl::HcclResetStubLocalRankInfo();
+    }
     void TearDown() override { TestHcommCAdptBase::TearDown(); }
 };
 
@@ -256,20 +267,65 @@ TEST_F(TestCollComm, Ut_LogicSuperPod_When_SimpleModeConfigTooLong_Expect_Existi
         ::testing::ExitedWithCode(0), "");
 }
 
-TEST_F(TestCollComm, Ut_PrintCommKeyInfo_When_Called_Expect_A5Keywords)
+TEST_F(TestCollComm, Ut_PrintCommKeyInfo_When_SecondComm_Expect_LocalRankWithIdentifier)
 {
-    hccl::CollComm collComm(reinterpret_cast<void*>(0x123), 3, "test_comm", hccl::ManagerCallbacks{});
-    collComm.deviceLogicId_ = 1;
-
+    hccl::CollComm firstComm(reinterpret_cast<void*>(0x123), 1, "first_comm", hccl::ManagerCallbacks{});
+    firstComm.deviceLogicId_ = 0;
+    firstComm.rootinfoDetailStr_ = {"layer[0]{netType=UB}"};
     const s32 originalLogLevel = log_level_get_stub();
     log_level_set_stub(DLOG_INFO);
     testing::internal::CaptureStdout();
-    collComm.PrintCommKeyInfo(8);
-    const std::string log = testing::internal::GetCapturedStdout();
+    firstComm.PrintCommKeyInfo(4);
+    const std::string firstLog = testing::internal::GetCapturedStdout();
     log_level_set_stub(originalLogLevel);
 
-    EXPECT_NE(log.find("[Communicator Key Info]identifier[test_comm] rankSize[8]"), std::string::npos);
-    EXPECT_NE(log.find("[LocalRank Key Info]userRank[3] deviceLogicId[1]"), std::string::npos);
+    hccl::CollComm secondComm(reinterpret_cast<void*>(0x456), 2, "second_comm", hccl::ManagerCallbacks{});
+    secondComm.deviceLogicId_ = 1;
+    secondComm.rootinfoDetailStr_ = {"layer[0]{netType=UB}"};
+    log_level_set_stub(DLOG_INFO);
+    testing::internal::CaptureStdout();
+    secondComm.PrintCommKeyInfo(8);
+    const std::string secondLog = testing::internal::GetCapturedStdout();
+    log_level_set_stub(originalLogLevel);
+
+    // 两个通信域都打印各自的 Communicator Key Info
+    EXPECT_NE(firstLog.find("[Communicator Key Info]identifier[first_comm]"), std::string::npos);
+    EXPECT_NE(secondLog.find("[Communicator Key Info]identifier[second_comm]"), std::string::npos);
+    // 两个通信域都打印各自的 rootinfoDetail 并带 identifier 归属
+    EXPECT_NE(firstLog.find("identifier[first_comm] rootinfoDetail[1/1]"), std::string::npos);
+    EXPECT_NE(secondLog.find("identifier[second_comm] rootinfoDetail[1/1]"), std::string::npos);
+    // 两个通信域都打印各自的 LocalRank 摘要行
+    EXPECT_NE(firstLog.find("identifier[first_comm] deviceLogicId"), std::string::npos);
+    EXPECT_NE(secondLog.find("identifier[second_comm] deviceLogicId"), std::string::npos);
+}
+
+// GetLocalRankInfo 真实调用被测函数：#define private public 使私有方法可达
+TEST_F(TestCollComm, Ut_GetLocalRankInfo_When_StubConfigured_Expect_FieldsCopied)
+{
+    hccl::CollComm collComm(reinterpret_cast<void*>(0x789), 5, "copy_comm", hccl::ManagerCallbacks{});
+    Hccl::HcclCommunicator::LocalRankKeyInfo stubInfo;
+    stubInfo.localId = 7;
+    stubInfo.hostPort = 30000;
+    stubInfo.netLayerInfo = "0,1,2";
+    stubInfo.localEid = "eid-xyz";
+    stubInfo.localPlaneId = "1";
+    stubInfo.rootinfoDetail = {"layer[0]{netType=UB}"};
+    Hccl::HcclSetStubLocalRankInfo(stubInfo);
+
+    EXPECT_EQ(collComm.GetLocalRankInfo(), HCCL_SUCCESS);
+    EXPECT_EQ(collComm.localId_, 7u);
+    EXPECT_EQ(collComm.hostPort_, 30000u);
+    EXPECT_EQ(collComm.netLayerInfo_, "0,1,2");
+    EXPECT_EQ(collComm.localEidStr_, "eid-xyz");
+    EXPECT_EQ(collComm.localPlaneId_, "1");
+    ASSERT_EQ(collComm.rootinfoDetailStr_.size(), 1U);
+}
+
+TEST_F(TestCollComm, Ut_GetLocalRankInfo_When_CommNull_Expect_ReturnEPtr)
+{
+    hccl::CollComm collComm(nullptr, 5, "null_comm", hccl::ManagerCallbacks{});
+    collComm.comm_ = nullptr;
+    EXPECT_EQ(collComm.GetLocalRankInfo(), HCCL_E_PTR);
 }
 
 TEST_F(TestCollComm, test_get_comm_status_initial_and_after_change)

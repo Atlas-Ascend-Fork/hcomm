@@ -543,4 +543,14 @@ HcclResult HcclCommunicator::GetRankIpPortMap(RankIpPortMapPtr& rankIpPortMap)
     return HCCL_SUCCESS;
 }
 
+void HcclCommunicator::GetLocalRankKeyInfo(LocalRankKeyInfo& out) const
+{
+    out.localId = pimpl->GetLocalId();
+    out.hostPort = pimpl->GetHostPort();
+    out.netLayerInfo = pimpl->GetNetLayerInfo();
+    out.localEid = pimpl->GetLocalEid();
+    out.localPlaneId = pimpl->GetLocalPlaneId();
+    out.rootinfoDetail = pimpl->GetRootinfoDetailStr();
+}
+
 } // namespace Hccl

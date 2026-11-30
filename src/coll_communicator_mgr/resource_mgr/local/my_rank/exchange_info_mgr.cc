@@ -60,6 +60,17 @@ HcclResult ExchangeInfoMgr::BatchExchangeAndCheckConsistency(
     CHK_RET(ExchangeParamInfos(sockets, collCommConfigConsistency, normalCtx));
     CHK_RET(collCommConfigConsistency.ResetExchangeInfo());
 
+    HCCL_INFO("[BatchExchangeAndCheckConsistency] rank_ip_map total[%u]", channelNum);
+    for (uint32_t i = 0; i < channelNum; i++) {
+        const auto& remoteIp = sockets[i]->GetRemoteIp();
+        const auto& localIp = sockets[i]->GetLocalIp();
+        bool remoteOk = (remoteIp.GetFamily() == AF_INET || remoteIp.GetFamily() == AF_INET6) && !remoteIp.IsInvalid();
+        bool localOk = (localIp.GetFamily() == AF_INET || localIp.GetFamily() == AF_INET6) && !localIp.IsInvalid();
+        HCCL_INFO(
+            "[BatchExchangeAndCheckConsistency] remoteRank[%u] remoteIp[%s] localIp[%s]", remoteRanks[i],
+            remoteOk ? remoteIp.GetIpStr().c_str() : "N/A", localOk ? localIp.GetIpStr().c_str() : "N/A");
+    }
+
     EXCEPTION_HANDLE_END
     return HCCL_SUCCESS;
 }

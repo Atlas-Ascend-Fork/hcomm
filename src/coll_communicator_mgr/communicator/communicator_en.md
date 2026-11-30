@@ -791,7 +791,7 @@ classDiagram
 
 | Interface | Description |
 |------|----------|
-| `InitFullMode(...)` | Full initialization for fullMode: DlHalFunctionInit→RankGraphV2→GetRankIpPortMap→resource managers→MyRank→InitWorldTeams→InitSymmetricMemory→InitHDCommunicate→HcclCommDfx→InitTaskExceptionHandler→InitKfcAndRegisterCollComm |
+| `InitFullMode(...)` | Full initialization for fullMode: DlHalFunctionInit→RankGraphV2→GetRankSize→GetRankIpPortMap→GetLocalRankInfo (copies CommunicatorImpl's localId/hostPort/netLayer/EID/rootinfoDetail)→CommEngineResMgr→ContextMgr→MyRank→hrtGetDevice→hrtGetDevicePhyIdByIndex→PrintCommKeyInfo→InitWorldTeams→InitSymmetricMemory→InitHDCommunicate→HcclCommDfx→InitTaskExceptionHandler→InitKfcAndRegisterCollComm→InitFlushHandle (InitLocalRankInfo is an internal step of CommunicatorImpl::InitRankGraph, completed before RankGraphV2) |
 | `InitSimpleMode(...)` | Simplified initialization for simpleMode: only DlHalFunctionInit→RankGraph bare pointer→MyRank; the fullMode resources below are not created |
 | `InitWorldTeams()` | Prebuilds A5 URMA/UB Memory worldTeams by protocol + netLayer during communication domain initialization: traverses netLayers→CollectReachableRanksPerProtocol (batch-only; the WorldTeam prebuild path always uses RankGraphV2)→CreateUrmaWorldTeams (UB_CTP/UBC_TP/UBOE/UB_RTP)→UB_MEM LSA candidate (the largest netLayer where both left and right neighbors have UB_MEM links) |
 | `CreatePrebuiltWorldTeam(protocol, netLayer, ranks, rankNum, selfMemberId)` | Creates and registers a prebuilt worldTeam (no communication, no syncMem created; barrierCount: UB_MEM=0, others=1); destroys the team on failure |

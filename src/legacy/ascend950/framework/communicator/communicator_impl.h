@@ -38,6 +38,7 @@
 #include "mem_transport_manager.h"
 #include "rank_gph.h"
 #include "rank_table_info.h"
+#include "new_rank_info.h"
 #include "topo_info.h"
 #include "snap_shot_parse.h"
 #include "comm_type.h"
@@ -369,6 +370,12 @@ public:
 
     HcclResult GetRankIpPortMap(RankIpPortMapPtr& rankIpPortMap);
     HcclResult SetRankIpPortMap(const RankIpPortMapPtr& rankIpPortMap);
+    u32 GetLocalId() const { return localId_; }
+    u32 GetHostPort() const { return hostPort_; }
+    std::string GetNetLayerInfo() const { return netLayerInfo_; }
+    std::string GetLocalEid() const { return localEidStr_; }
+    std::string GetLocalPlaneId() const { return localPlaneId_; }
+    const std::vector<std::string>& GetRootinfoDetailStr() const { return rootinfoDetailStr_; }
 
 private:
     std::string id;
@@ -524,6 +531,9 @@ private:
     void InitHccpHdc() const;
     void InitCcuSuperFastLoad();
     void InitSocketManager();
+    // 提取本端 rank 的 localId/hostPort/netLayer/EID，ranktableInfo 就绪后调用
+    void InitLocalRankInfo();
+    void BuildRootinfoDetailStr(const decltype(RankTableInfo::ranks)::value_type& rank);
     void InitRmaConnManager();
     void InitNotifyFixedValue();
     void InitMemTransportManager();
@@ -596,6 +606,12 @@ private:
     HcclResult OffloadResourcePre(std::string& opTag, const CollOpParams& opParams);
 
     RankIpPortMapPtr rankIpPortMap_;
+    u32 localId_{0xffffffffU};
+    u32 hostPort_{0xffffffffU};
+    std::string netLayerInfo_; // 本端 rank 参与的网络分层列表（如 "0,1,2"），通信域关键信息日志用
+    std::string localEidStr_;                    // 本端 rank 的 EID
+    std::string localPlaneId_;                   // 本端 rank 首个地址的 planeId，摘要行打印用
+    std::vector<std::string> rootinfoDetailStr_; // 本端 rank 各层 rootinfo dump（netType/netAttr/rankAddrs），逐条打印
 };
 } // namespace Hccl
 

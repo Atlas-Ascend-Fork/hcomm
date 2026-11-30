@@ -270,4 +270,13 @@ const IpAddress& GetBootstrapIp(u32 devPhyId)
     return bootstrapIps[devPhyId];
 }
 
+const IpAddress* FindBootstrapIp(u32 devPhyId)
+{
+    auto it = bootstrapIps.Find(devPhyId);
+    if (it.second && !it.first->second.IsInvalid()) {
+        return &it.first->second;
+    }
+    return nullptr;
+}
+
 } // namespace Hccl
