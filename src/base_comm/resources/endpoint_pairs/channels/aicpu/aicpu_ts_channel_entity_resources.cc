@@ -312,6 +312,9 @@ namespace hcomm {
 HcclResult AicpuChannelEntityResources::PreAllocSqContexts()
 {
     constexpr uint32_t sqContextNum = 1U;
+    if (sqContexts_.ptr() != nullptr) { // 已分配则直接返回（两个入口都会调）
+        return HCCL_SUCCESS;
+    }
     sqContexts_ = DeviceMem::alloc(sizeof(SqContext) * sqContextNum);
     CHK_PRT_RET(!sqContexts_, HCCL_ERROR("[%s] alloc sqContexts failed.", __func__), HCCL_E_MEMORY);
     HCCL_INFO("[%s] prealloc sqContexts, addr[0x%llx].", __func__, GetSqContextsDevAddr());

@@ -26,6 +26,7 @@
 #include "exchange_ub_buffer_dto.h"
 #include "exchange_ub_conn_dto.h"
 #include "makebufs_helper.h"
+#include "adapter_rts_common.h"
 
 namespace hcomm {
 
@@ -36,6 +37,35 @@ AicpuTsUboeUbRtpChannelHelper::AicpuTsUboeUbRtpChannelHelper(
 {}
 
 AicpuTsUboeUbRtpChannelHelper::~AicpuTsUboeUbRtpChannelHelper() {}
+
+HcclResult AicpuTsUboeUbRtpChannelHelper::EnsureSqContextDevAddr()
+{
+    if (sqContextDevAddr_ != 0) {
+        return HCCL_SUCCESS;
+    }
+    if (connections_.empty()) {
+        // 连接未建好，本次不分配，下次 launch 会再进来。
+        HCCL_WARNING("[%s::%s] connections not ready, skip sqContext supply this round.", channelClassName_, __func__);
+        return HCCL_SUCCESS;
+    }
+    SqContext sq{};
+    sq.type = SQ_CONTEXT_TYPE_UB_JFS;
+    // jfs 字段为后续硬件直读预留（当前 AICPU 数据面只消费 sqHead/sqTail 地址）。
+    connections_[0]->SetSqContextInfo(sq);
+    // H2D 失败时不能覆盖成员，否则已分配的内存会漏掉。
+    hccl::DeviceMem mem = hccl::DeviceMem::alloc(sizeof(SqContext));
+    CHK_PRT_RET(
+        mem.ptr() == nullptr, HCCL_ERROR("[%s::%s] alloc sqContext failed.", channelClassName_, __func__),
+        HCCL_E_MEMORY);
+    CHK_RET(hrtMemSyncCopy(
+        mem.ptr(), sizeof(SqContext), &sq, sizeof(SqContext), HcclRtMemcpyKind::HCCL_RT_MEMCPY_KIND_HOST_TO_DEVICE));
+    sqContextMem_ = std::move(mem);
+    sqContextDevAddr_ = reinterpret_cast<uint64_t>(sqContextMem_.ptr());
+    HCCL_INFO(
+        "[%s::%s] sqContext devAddr[0x%llx], jettyId[%u].", channelClassName_, __func__, sqContextDevAddr_,
+        static_cast<uint32_t>(sq.contextInfo.ubJfs.jfsID));
+    return HCCL_SUCCESS;
+}
 
 HcclResult AicpuTsUboeUbRtpChannelHelper::ParseInputParam()
 {

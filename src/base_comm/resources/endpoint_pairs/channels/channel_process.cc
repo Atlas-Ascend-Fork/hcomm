@@ -779,16 +779,20 @@ static bool HasAnyPiCiAddr(const std::vector<void*>& addrList)
     return false;
 }
 
-static void CollectPiCiAddrList(const ChannelHandle* hostChannelHandles, uint32_t listNum, std::vector<void*>& out)
+// launch/update 与 ChannelDestroy 必须由上层串行（本函数持裸 Channel* 做 Ensure/Get）。
+static HcclResult
+CollectPiCiAddrList(const ChannelHandle* hostChannelHandles, uint32_t listNum, std::vector<void*>& out)
 {
     out.assign(listNum, nullptr);
     for (uint32_t i = 0; i < listNum; ++i) {
         auto* channel = ReinterpretAs<Channel*>(hostChannelHandles[i]);
-        if (channel->GetChannelKind() != HcommChannelKind::AICPU_TS_URMA) {
-            continue;
+        CHK_RET(channel->EnsureSqContextDevAddr());
+        uint64_t addr = channel->GetSqContextDevAddr();
+        if (addr != 0) {
+            out[i] = ReinterpretAs<void*>(addr);
         }
-        out[i] = ReinterpretAs<void*>(static_cast<AicpuTsUrmaChannel*>(channel)->GetSqContextDevAddr());
     }
+    return HCCL_SUCCESS;
 }
 
 static HcclResult
@@ -902,7 +906,7 @@ HcclResult ChannelProcess::LaunchChannelKernelCommon(
     CHK_SAFETY_FUNC_RET(memset_s(&channelParam, sizeof(channelParam), 0, sizeof(channelParam)));
 
     std::vector<void*> piCiAddrList;
-    CollectPiCiAddrList(hostChannelHandles, listNum, piCiAddrList);
+    CHK_RET(CollectPiCiAddrList(hostChannelHandles, listNum, piCiAddrList));
     hccl::DeviceMem piCiAddrListDev;
     CHK_RET(StageEntityPiCiAddrList(piCiAddrList, piCiAddrListDev, channelParam.entityPiCiAddrList));
 
@@ -1202,7 +1206,8 @@ HcclResult ChannelProcess::PreAllocSqContexts(ChannelHandle hostChannelHandle)
     if (entity->IsDeviceEntityReady()) {
         return HCCL_SUCCESS;
     }
-    return static_cast<AicpuTsUrmaChannel*>(channel)->PreAllocSqContexts();
+    // URMA 预分配也走 Ensure 接口，不再按类型直达。
+    return channel->EnsureSqContextDevAddr();
 }
 
 HcclResult ChannelProcess::ChannelIsAicpuTsEntity(ChannelHandle channelHandle, bool& isAicpuTsEntity)
@@ -1559,7 +1564,7 @@ HcclResult ChannelProcess::ChannelUpdateKernelLaunch(
     channelParam.channelSizeAddr = static_cast<void*>(channelSizeAddr.ptr());
 
     std::vector<void*> piCiAddrList;
-    CollectPiCiAddrList(hostChannelHandles, listNum, piCiAddrList);
+    CHK_RET(CollectPiCiAddrList(hostChannelHandles, listNum, piCiAddrList));
     hccl::DeviceMem piCiAddrListDev;
     CHK_RET(StageEntityPiCiAddrList(piCiAddrList, piCiAddrListDev, channelParam.entityPiCiAddrList));
 
