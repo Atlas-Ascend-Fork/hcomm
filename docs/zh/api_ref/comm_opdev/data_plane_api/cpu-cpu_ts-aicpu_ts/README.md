@@ -1,6 +1,6 @@
 # CPU-CPU_TS-AICPU_TS
 
-- [本地操作](./local_operations/_dump_node.md)
+- [本地操作](./local_operations/README.md)
   - [HcommLocalCopyOnThread](./local_operations/HcommLocalCopyOnThread.md)
   - [HcommLocalReduceOnThread](./local_operations/HcommLocalReduceOnThread.md)
   - [HcommThreadNotifyRecordOnThread](./local_operations/HcommThreadNotifyRecordOnThread.md)
@@ -8,7 +8,7 @@
   - [HcommThreadNotifyWaitOnThreadWithDefaultTimeout](./local_operations/HcommThreadNotifyWaitOnThreadWithDefaultTimeout.md)
   - [HcommAclrtNotifyRecordOnThread](./local_operations/HcommAclrtNotifyRecordOnThread.md)
   - [HcommAclrtNotifyWaitOnThread](./local_operations/HcommAclrtNotifyWaitOnThread.md)
-- [通信操作](./communication_operations/_dump_node.md)
+- [通信操作](./communication_operations/README.md)
   - [HcommWriteOnThread](./communication_operations/HcommWriteOnThread.md)
   - [HcommWriteNbiOnThread](./communication_operations/HcommWriteNbiOnThread.md)
   - [HcommWriteNbi](./communication_operations/HcommWriteNbi.md)
@@ -33,7 +33,7 @@
   - [HcommChannelDrainOnThread](./communication_operations/HcommChannelDrainOnThread.md)
   - [HcommSetNotifyWaitTimeOut](./communication_operations/HcommSetNotifyWaitTimeOut.md)
   - [HcommThreadResAcquireTimeOut](./communication_operations/HcommThreadResAcquireTimeOut.md)
-- [其他](./others/_dump_node.md)
+- [其他](./others/README.md)
   - [HcommBatchModeStart](./others/HcommBatchModeStart.md)
   - [HcommBatchModeEnd](./others/HcommBatchModeEnd.md)
   - [HcommAcquireComm](./others/HcommAcquireComm.md)

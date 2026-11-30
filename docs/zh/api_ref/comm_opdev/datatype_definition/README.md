@@ -1,5 +1,7 @@
 # 数据类型定义
 
+本节定义通信算子开发中使用的各类数据类型、枚举与句柄等。
+
 - [CommTopo](CommTopo.md)
 - [CommLink](CommLink.md)
 - [CommMem](CommMem.md)

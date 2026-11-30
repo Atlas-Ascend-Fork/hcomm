@@ -1,5 +1,7 @@
 # 通信域资源管理
 
+本节提供通信域内缓冲、线程、通道、引擎及通信域等资源的管理接口，用于资源的创建、获取与销毁。
+
 - [HcclGetHcclBuffer](HcclGetHcclBuffer.md)
 - [HcclGetHcclBufferCleared](HcclGetHcclBufferCleared.md)
 - [HcclThreadAcquire](HcclThreadAcquire.md)

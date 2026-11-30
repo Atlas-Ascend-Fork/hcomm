@@ -1,0 +1,28 @@
+# 通信操作
+
+本节提供通过通道在端侧之间读写数据、归约及Notify同步等通信数据面操作接口。
+
+- [HcommWriteOnThread](HcommWriteOnThread.md)
+- [HcommWriteNbiOnThread](HcommWriteNbiOnThread.md)
+- [HcommWriteNbi](HcommWriteNbi.md)
+- [HcommWriteReduceOnThread](HcommWriteReduceOnThread.md)
+- [HcommReadOnThread](HcommReadOnThread.md)
+- [HcommReadNbiOnThread](HcommReadNbiOnThread.md)
+- [HcommReadNbi](HcommReadNbi.md)
+- [HcommReadReduceOnThread](HcommReadReduceOnThread.md)
+- [HcommChannelNotifyRecordOnThread](HcommChannelNotifyRecordOnThread.md)
+- [HcommChannelNotifyRecord](HcommChannelNotifyRecord.md)
+- [HcommChannelNotifyWaitOnThread](HcommChannelNotifyWaitOnThread.md)
+- [HcommChannelNotifyWait](HcommChannelNotifyWait.md)
+- [HcommChannelNotifyWaitOnThreadWithDefaultTimeout](HcommChannelNotifyWaitOnThreadWithDefaultTimeout.md)
+- [HcommWriteWithNotifyOnThread](HcommWriteWithNotifyOnThread.md)
+- [HcommWriteWithNotifyNbiOnThread](HcommWriteWithNotifyNbiOnThread.md)
+- [HcommWriteWithNotifyNbi](HcommWriteWithNotifyNbi.md)
+- [HcommWriteReduceWithNotifyOnThread](HcommWriteReduceWithNotifyOnThread.md)
+- [HcommChannelFenceOnThread](HcommChannelFenceOnThread.md)
+- [HcommChannelFence](HcommChannelFence.md)
+- [HcommFenceOnThread](HcommFenceOnThread.md)
+- [HcommBatchTransferOnThread](HcommBatchTransferOnThread.md)
+- [HcommChannelDrainOnThread](HcommChannelDrainOnThread.md)
+- [HcommSetNotifyWaitTimeOut](HcommSetNotifyWaitTimeOut.md)
+- [HcommThreadResAcquireTimeOut](HcommThreadResAcquireTimeOut.md)
