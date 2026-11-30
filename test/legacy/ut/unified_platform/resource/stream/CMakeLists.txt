@@ -15,4 +15,5 @@ target_sources(hccl_v2_utest
         ut_hccl_sqe.cc
         ut_sqe_mgr.cc
         ut_rtsq_a5.cc
+        ${HCCL_CODE_ROOT}/src/legacy/ascend950/unified_platform/resource/stream/aicpu/thread_poll_callback_mgr.cc
 )

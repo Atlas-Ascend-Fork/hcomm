@@ -14,6 +14,7 @@
 #include "sqe_v82.h"
 #include "log.h"
 #include "dfx/res_pub.h"
+#include "hcomm_res_defs.h"
 #include <chrono>
 #include <vector>
 
@@ -103,6 +104,11 @@ public:
         aicpuTsThreadPtr_ = threadPtr;
         return HCCL_SUCCESS;
     }
+
+    // 共享 HcommThreadEntity 实体地址(等同 ThreadHandle，非 compatThreadHandle)，用于把完成头定向通知到
+    // 注册了该线程的消费者；未绑定(如 Notify-only/假流线程)时保持 0，Invoke 未注册即 no-op。
+    inline void SetThreadHandle(ThreadHandle thread) { threadHandle_ = thread; }
+    inline ThreadHandle GetThreadHandle() const { return threadHandle_; }
 
     inline u32 GetTail() const { return *sqTailShared_; }
     inline void SetTail(u32 v) { *sqTailShared_ = v; }
@@ -199,6 +205,7 @@ private:
         const u8*)>
         addSqeArrayCallback_{nullptr};
     hccl::AicpuTsThread* aicpuTsThreadPtr_{nullptr};
+    ThreadHandle threadHandle_{0}; // 共享 HcommThreadEntity 实体地址，绑定后只读
     uint32_t* sqTailShared_{nullptr};
     uint32_t* taskIdSharedNext_{nullptr};
     uint32_t* taskIdSharedEnd_{nullptr};

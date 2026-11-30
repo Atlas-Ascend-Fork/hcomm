@@ -263,6 +263,7 @@ elseif(BUILD_OPEN_PROJECT)
         pkg_inc/hcomm/hcomm_res_entity_defs.h
         pkg_inc/hcomm/hcomm_team_entity_defs.h
         pkg_inc/hcomm/hcomm_exception.h
+        pkg_inc/hcomm/hcomm_thread_expt.h
     )
     install(FILES
         ${HCOMM_PKG_HEAD}

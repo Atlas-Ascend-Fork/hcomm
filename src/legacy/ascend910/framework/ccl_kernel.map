@@ -131,6 +131,8 @@ global:
     HcommSendRequest;
     HcommSetNotifyWaitTimeOut;
     HcommThreadJoin;
+    HcommThreadRegisterPollCompletionCallback;
+    HcommThreadUnregisterPollCompletionCallback;
     HcommThreadNotifyRecordOnThread;
     HcommThreadNotifyWaitOnThread;
     HcommThreadNotifyWaitOnThreadWithDefaultTimeout;
