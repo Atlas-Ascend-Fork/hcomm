@@ -38,6 +38,7 @@
 #include "sal_pub.h"
 
 #include <algorithm>
+#include <tuple>
 #include <atomic>
 #include <cstdint>
 #include <exception>
@@ -113,6 +114,17 @@ namespace {
         }
         HCCL_INFO(
             "[CollComm][InitFlushHandle] finish. host roce iface[%zu]. commId[%s]", hostRoceIps.size(), commId.c_str());
+    }
+
+    bool IsUbUrmaSymExchangeProtocol(CommProtocol protocol)
+    {
+        return protocol == COMM_PROTOCOL_UB_CTP || protocol == COMM_PROTOCOL_UBC_TP || protocol == COMM_PROTOCOL_UBOE
+               || protocol == COMM_PROTOCOL_UB_RTP;
+    }
+
+    bool IsAicpuSymExchangeEngine(CommEngine engine)
+    {
+        return engine == COMM_ENGINE_AICPU || engine == COMM_ENGINE_AICPU_TS;
     }
 } // namespace
 
@@ -694,6 +706,104 @@ HcclResult CollComm::ReExchangeWindowsForBoundTeams()
     return HCCL_SUCCESS;
 }
 
+HcclResult CollComm::ReExchangeSymMemForEstablishedChannels()
+{
+    if (myRank_ == nullptr) {
+        return HCCL_SUCCESS;
+    }
+
+    std::vector<ChannelExchangeInfo> channelInfos = myRank_->GetAllChannelInfos();
+    if (channelInfos.empty()) {
+        return HCCL_SUCCESS;
+    }
+    // 按 (remoteRank, protocol, engine) 排序，保证锁步交换期间多rank间不会环形等待。
+    std::stable_sort(
+        channelInfos.begin(), channelInfos.end(), [](const ChannelExchangeInfo& a, const ChannelExchangeInfo& b) {
+            return std::tie(a.remoteRank, a.protocol, a.engine) < std::tie(b.remoteRank, b.protocol, b.engine);
+        });
+
+    CHK_RET(RegisterPendingSymmetricMemHandles());
+    std::vector<HcclMemHandle> registeredHandles;
+    CHK_RET(GetAllRegisteredSymMemHandles(registeredHandles));
+    if (registeredHandles.empty()) {
+        return HCCL_SUCCESS;
+    }
+
+    std::vector<ChannelHandle> deviceUpdateChannels;
+    std::vector<std::vector<MemHandle>> deviceUpdateAllHandles;
+    for (const ChannelExchangeInfo& channelInfo : channelInfos) {
+        if (!IsUbUrmaSymExchangeProtocol(channelInfo.protocol)) {
+            continue;
+        }
+        if (!myRank_->IsChannelReady(channelInfo.hostHandle)) {
+            HCCL_WARNING(
+                "[CollComm][%s] channel not ready, skip exchange, remoteRank[%u], handle[0x%llx].", __func__,
+                channelInfo.remoteRank, channelInfo.hostHandle);
+            continue;
+        }
+        CommMem* remoteMems = nullptr;
+        uint32_t memNum = 0;
+        std::vector<std::string> remoteMemTags;
+        HcclResult ret = myRank_->ChannelGetRemoteMems(channelInfo.hostHandle, &memNum, &remoteMems, remoteMemTags);
+        if (ret != HCCL_SUCCESS) {
+            HCCL_WARNING(
+                "[CollComm][%s] get remote mems failed, skip, remoteRank[%u], handle[0x%llx], ret[%d].", __func__,
+                channelInfo.remoteRank, channelInfo.hostHandle, ret);
+            continue;
+        }
+        std::vector<HcclMemHandle> missingHandles;
+        CHK_RET(GetRemoteMissingSymMemHandles(remoteMemTags, missingHandles));
+        std::vector<MemHandle> rmaHandles;
+        bool exchanged = false;
+        if (!missingHandles.empty()) {
+            ret = myRank_->ChannelAppendExchangeMemInfo(channelInfo, missingHandles, rmaHandles);
+            if (ret != HCCL_SUCCESS) {
+                HCCL_WARNING(
+                    "[CollComm][%s] append exchange failed, skip, remoteRank[%u], handle[0x%llx], ret[%d].", __func__,
+                    channelInfo.remoteRank, channelInfo.hostHandle, ret);
+                continue;
+            }
+            exchanged = true;
+        }
+        // AICPU 内核维护独立的 device 侧地址表，交换完成后需将新条目写入该表
+        if (IsAicpuSymExchangeEngine(channelInfo.engine) && (exchanged || memNum > 1)) {
+            deviceUpdateChannels.push_back(channelInfo.hostHandle);
+            if (rmaHandles.empty()) {
+                deviceUpdateAllHandles.emplace_back(memNum, nullptr);
+            } else {
+                deviceUpdateAllHandles.push_back(std::move(rmaHandles));
+            }
+        }
+        // 读通道中远端内存并回填窗口地址表
+        remoteMemTags.clear();
+        ret = myRank_->ChannelGetRemoteMems(channelInfo.hostHandle, &memNum, &remoteMems, remoteMemTags);
+        if (ret == HCCL_SUCCESS && memNum > 0) {
+            ret = UpdateSymmetricRemoteMem(channelInfo.remoteRank, remoteMems, remoteMemTags);
+        }
+        if (ret != HCCL_SUCCESS) {
+            HCCL_WARNING(
+                "[CollComm][%s] backfill remote mem failed, skip, remoteRank[%u], handle[0x%llx], ret[%d].", __func__,
+                channelInfo.remoteRank, channelInfo.hostHandle, ret);
+            continue;
+        }
+        if (exchanged) {
+            HCCL_INFO(
+                "[CollComm][%s] append exchange success, remoteRank[%u], protocol[%d], missingNum[%zu].", __func__,
+                channelInfo.remoteRank, static_cast<int>(channelInfo.protocol), missingHandles.size());
+        }
+    }
+    if (deviceUpdateChannels.empty()) {
+        return HCCL_SUCCESS;
+    }
+    HcclResult ret = myRank_->LaunchSymMemDeviceUpdate(deviceUpdateChannels, deviceUpdateAllHandles);
+    if (ret != HCCL_SUCCESS) {
+        HCCL_WARNING(
+            "[CollComm][%s] device mem update failed, channelNum[%zu], ret[%d].", __func__, deviceUpdateChannels.size(),
+            ret);
+    }
+    return HCCL_SUCCESS;
+}
+
 HcclResult CollComm::RegisterHcommWindowMapping(HcclCommSymWindow devWin, void* devLegacySymWin)
 {
     std::unique_lock<std::shared_mutex> lock(hcommWindowMutex_);
@@ -750,6 +860,21 @@ void CollComm::RemoveHcommWindow(HcclCommSymWindow devWin)
         return;
     }
     (void)HcommTeamWindowDeregister(devWin);
+
+    // 清理已注册的对称内存资源
+    SymmetricMemoryResource resource;
+    HcclResult resourceRet = symmetricMemory_->GetRegisteredMemoryResource(devLegacySymWin, resource);
+    if (resourceRet == HCCL_SUCCESS && !resource.memTag.empty()) {
+        {
+            std::unique_lock<std::shared_mutex> lock(hcommWindowMutex_);
+            tagToHcommMap_.erase(resource.memTag);
+        }
+        {
+            std::unique_lock<std::shared_mutex> lock(registeredSymMemHandleMapMtx_);
+            registeredSymMemHandleMap_.erase(resource.memTag);
+        }
+        UnregisterSymmetricMemoryResource(resource);
+    }
     CHK_PRT(symmetricMemory_->DeregisterUrmaSymmetricMem(devLegacySymWin));
 }
 
@@ -788,12 +913,21 @@ HcclResult CollComm::RegisterWindow(HcclComm comm, void* ptr, size_t size, HcclC
     HcclCommSymWindow devWin = nullptr;
     CHK_RET(PrepareSharedSymmetricWindow(ptr, size, devLegacySymWin, devWin));
 
-    // URMA专用的Window后注册补交换：若Team已完成Channel建链，则携带新Window的memHandle
-    //    重新执行通道交换并回填远端内存信息；常规的Window先注册、Team后建链时序下为空操作。
-    HcclResult ret = ReExchangeWindowsForBoundTeams();
-    if (ret != HCCL_SUCCESS) {
-        RemoveHcommWindow(devWin);
-        return ret;
+    HcclResult ret = HCCL_SUCCESS;
+    {
+        // 对称内存交换全流程需要串行化：从读取句柄缓存计算缺集，到交换完成回填结果，
+        // 期间不允许并发的注册/注销修改缓存，否则缺集计算与实际交换的内容不一致
+        std::lock_guard<std::mutex> exchangeLock(symMemExchangeMtx_);
+        ret = ReExchangeWindowsForBoundTeams();
+        if (ret != HCCL_SUCCESS) {
+            RemoveHcommWindow(devWin);
+            return ret;
+        }
+        ret = ReExchangeSymMemForEstablishedChannels();
+        if (ret != HCCL_SUCCESS) {
+            RemoveHcommWindow(devWin);
+            return ret;
+        }
     }
 
     // UB Memory与URMA共用同一个HcommWindow；URMA维护netWin/legacySymWindow，UB Memory补充lsaWin。

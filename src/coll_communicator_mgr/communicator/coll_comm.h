@@ -337,6 +337,8 @@ private:
     // 单team补交换：组装channelDesc建链并回填（symm memHandle挂desc参与交换）
     HcclResult ReExchangeChannelsForTeam(
         HcommTeamHandle team, CommEngine engine, uint32_t netLayer, std::vector<HcclMemHandle>& symMemHandles);
+    // 对称内存窗口交换：利用通信域已建 URMA 通道，将还未与对端交换的对称内存窗口在既有通道上交换并回填窗口远端地址表。
+    HcclResult ReExchangeSymMemForEstablishedChannels();
 
     /*
      * CollComm初始化方式：
@@ -445,6 +447,8 @@ private:
     // memTag→HcommWindow device（RegisterPendingSymmetricMemHandles 时登记，UpdateHcommWindowRemoteMem 直接查）
     std::unordered_map<std::string, void*> tagToHcommMap_;
     std::shared_mutex hcommWindowMutex_; // 读写锁：查询类（GetCommSymWin/UpdateHcommWindowRemoteMem）多读
+    // 串行化对称内存补交换全流程（读缓存→算缺集→交换→回填），防止并发注册/注销修改缓存导致不一致
+    std::mutex symMemExchangeMtx_;
 };
 } // namespace hccl
 
