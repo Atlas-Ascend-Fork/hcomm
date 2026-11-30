@@ -4,6 +4,12 @@
 
 ## 🔥 Latest News
 
+- [2026/08] 支持CCU资源灵活申请，提升自定义CCU算子灵活性，详见[PR#3367](https://gitcode.com/cann/hcomm/pull/3367)。
+- [2026/06] 支持URMA场景下的对称内存能力，支持用户通过 HcclCommSymWinRegister 注册对称窗口，提升算子算法实现易用性，详见[PR#2369](https://gitcode.com/cann/hcomm/pull/2369)；CCU控制面与数据面代码从C++编程风格转为C编程风格，解决编译兼容和版本问题，详见[PR#2120](https://gitcode.com/cann/hcomm/pull/2120)。
+- [2026/05] HcclChannelAcquire接口支持AIV直驱URMA channel能力，支撑通算融合算子的自定义开发，详见[PR#2032](https://gitcode.com/cann/hcomm/pull/2032)。
+- [2026/04] 支持N秒快恢能力，提升集合通信运行可靠性，详见[PR#1126](https://gitcode.com/cann/hcomm/pull/1126)。
+- [2026/03] 支持taskException、profiling等维测能力，提升问题定位易用性，详见[PR#937](https://gitcode.com/cann/hcomm/pull/937)。
+- [2026/02] AIV与CCU能力开源，支持CCU资源管理与数据传输能力，支撑开发CCU通信算子，详见[提交11c92e8e9](https://gitcode.com/cann/hcomm/commit/11c92e8e9)。
 - [2025/11/30] HCOMM项目开源。
 
 ## 🚀 概述

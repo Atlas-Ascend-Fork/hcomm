@@ -4,6 +4,12 @@ English | [简体中文](./README.md)
 
 ## 🔥 Latest News
 
+- [2026/08] Flexible CCU resource application is supported, improving the flexibility of custom CCU operators. For details, see [PR#3367](https://gitcode.com/cann/hcomm/pull/3367).
+- [2026/06] Symmetric memory capabilities in URMA scenarios are supported. Users can register symmetric windows through HcclCommSymWinRegister, improving the ease of implementing operator algorithms. For details, see [PR#2369](https://gitcode.com/cann/hcomm/pull/2369). CCU control-plane and data-plane code is converted from the C++ programming style to the C programming style, resolving compilation compatibility and version issues. For details, see [PR#2120](https://gitcode.com/cann/hcomm/pull/2120).
+- [2026/05] The HcclChannelAcquire API supports AIV direct-drive URMA channel capability, supporting custom development of communication-computation fusion operators. For details, see [PR#2032](https://gitcode.com/cann/hcomm/pull/2032).
+- [2026/04] The N-second fast recovery capability is supported, improving the reliability of collective communication. For details, see [PR#1126](https://gitcode.com/cann/hcomm/pull/1126).
+- [2026/03] Maintenance capabilities such as taskException and profiling are supported, improving the ease of problem locating. For details, see [PR#937](https://gitcode.com/cann/hcomm/pull/937).
+- [2026/02] AIV and CCU capabilities are open-sourced, providing CCU resource management and data transfer capabilities for developing CCU communication operators. For details, see [commit 11c92e8e9](https://gitcode.com/cann/hcomm/commit/11c92e8e9).
 - [2025/11/30] The HCOMM project is now open source.
 
 ## 🚀 Overview
