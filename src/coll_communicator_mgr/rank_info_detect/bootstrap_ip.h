@@ -21,6 +21,9 @@ namespace Hccl {
 // 获取bootstrapIp
 const IpAddress& GetBootstrapIp(u32 devPhyId);
 
+// 查询缓存的bootstrapIp
+const IpAddress* FindBootstrapIp(u32 devPhyId);
+
 } // namespace Hccl
 
 #endif // HCCL_BOOTSTRAP_IP_H

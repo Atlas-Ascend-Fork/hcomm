@@ -1744,6 +1744,17 @@ HcclResult HcclCommunicator::GetRankIpPortMap(RankIpPortMapPtr& rankIpPortMap)
     return HCCL_SUCCESS;
 }
 
+// stub：使 GetLocalRankKeyInfo 返回值可配置
+namespace {
+    Hccl::HcclCommunicator::LocalRankKeyInfo g_stubInfo;
+} // namespace
+
+void HcclCommunicator::GetLocalRankKeyInfo(LocalRankKeyInfo& out) const { out = g_stubInfo; }
+
+void HcclSetStubLocalRankInfo(const Hccl::HcclCommunicator::LocalRankKeyInfo& info) { g_stubInfo = info; }
+
+void HcclResetStubLocalRankInfo() { g_stubInfo = {}; }
+
 HcclResult HrtFree(void* devPtr) { return HCCL_SUCCESS; }
 
 HcclResult HrtRaNdaQpCreate(

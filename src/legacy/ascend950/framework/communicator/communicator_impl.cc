@@ -1574,6 +1574,8 @@ HcclResult CommunicatorImpl::InitRankGraph(
             HCCL_DEBUG("[CommunicatorImpl][%s] link[%s]", __func__, link.Describe().c_str());
         }
     }
+    // ranktableInfo 就绪后提取本端关键信息，供通信域关键信息日志打印
+    InitLocalRankInfo();
     return HCCL_SUCCESS;
 }
 
@@ -1767,6 +1769,76 @@ void CommunicatorImpl::InitSocketManager()
 }
 
 void CommunicatorImpl::InitRmaConnManager() { rmaConnectionManager = std::make_unique<RmaConnManager>(*this); }
+
+void CommunicatorImpl::InitLocalRankInfo()
+{
+    localId_ = 0xffffffffU;
+    hostPort_ = 0xffffffffU;
+    netLayerInfo_.clear();
+    localEidStr_.clear();
+    localPlaneId_.clear();
+    rootinfoDetailStr_.clear();
+    if (ranktableInfo == nullptr) {
+        return;
+    }
+    for (const auto& rank : ranktableInfo->ranks) {
+        if (rank.rankId != static_cast<u32>(myRank)) {
+            continue;
+        }
+        localId_ = rank.localId;
+        hostPort_ = rank.hostPort;
+        for (const auto& level : rank.rankLevelInfos) {
+            if (!netLayerInfo_.empty()) {
+                netLayerInfo_ += ",";
+            }
+            netLayerInfo_ += std::to_string(level.netLayer);
+            if (localEidStr_.empty()) {
+                for (const auto& addr : level.rankAddrs) {
+                    if (addr.addrType == AddrType::EID && !(addr.addr.GetEid() == Eid())) {
+                        localEidStr_ = addr.addr.GetEid().Describe();
+                        break;
+                    }
+                }
+            }
+            if (localPlaneId_.empty() && !level.rankAddrs.empty()) {
+                localPlaneId_ = level.rankAddrs.front().planeId;
+            }
+        }
+        if (localEidStr_.empty() && rank.controlPlane.addrType == AddrType::EID
+            && !(rank.controlPlane.addr.GetEid() == Eid())) {
+            localEidStr_ = rank.controlPlane.addr.GetEid().Describe();
+        }
+        BuildRootinfoDetailStr(rank);
+        break;
+    }
+}
+
+void CommunicatorImpl::BuildRootinfoDetailStr(const decltype(RankTableInfo::ranks)::value_type& rank)
+{
+    auto addrStr = [](AddrType type, const IpAddress& addr) -> std::string {
+        if (type == AddrType::EID) {
+            return addr.GetEid().Describe();
+        }
+        if (addr.GetFamily() == AF_INET || addr.GetFamily() == AF_INET6) {
+            return addr.GetIpStr();
+        }
+        return "N/A";
+    };
+    for (size_t i = 0; i < rank.rankLevelInfos.size(); i++) {
+        const auto& level = rank.rankLevelInfos[i];
+        rootinfoDetailStr_.push_back(
+            "layer[" + std::to_string(i) + "]{netLayer=" + std::to_string(level.netLayer) + ", netInstId="
+            + level.netInstId + ", netType=" + level.netType.Describe() + ", netAttr=" + level.netAttr + "}");
+        for (size_t j = 0; j < level.rankAddrs.size(); j++) {
+            const auto& a = level.rankAddrs[j];
+            rootinfoDetailStr_.push_back(
+                "layer[" + std::to_string(i) + "] addr[" + std::to_string(j + 1) + "/"
+                + std::to_string(level.rankAddrs.size()) + "]{addrType=" + a.addrType.Describe()
+                + ", addr=" + addrStr(a.addrType, a.addr) + ", socketPort=" + std::to_string(a.socketPort_)
+                + ", planeId=" + a.planeId + "}");
+        }
+    }
+}
 
 void CommunicatorImpl::InitNotifyFixedValue()
 {
@@ -2334,6 +2406,7 @@ HcclResult CommunicatorImpl::RecoverComm(SnapShotComm& snapShotComm, u32 stepPar
                 SetCommStatus(CommStatus::COMM_IDLE);
                 return recoverRet;
             }
+            InitLocalRankInfo(); // ranktableInfo 已恢复，重新提取本端关键信息
             InitNotifyManager();
             InitStreamManager();
             InitSocketManager();

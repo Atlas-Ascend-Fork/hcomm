@@ -4088,6 +4088,52 @@ TEST_F(CommunicatorImplTest, Ut_NotifyAicpuDestroyComm_When_KfcControlNull_Expec
     EXPECT_EQ(ret, HCCL_SUCCESS);
 }
 
+// InitLocalRankInfo：ranktableInfo 为空时防御分支，各字段保持清空
+TEST_F(CommunicatorImplTest, Ut_InitLocalRankInfo_When_RanktableInfoNull_Expect_FieldsCleared)
+{
+    CommunicatorImpl comm;
+    comm.ranktableInfo = nullptr;
+    comm.myRank = 0;
+    comm.localId_ = 100;
+    comm.hostPort_ = 20000;
+    comm.netLayerInfo_ = "stale";
+    comm.localEidStr_ = "stale-eid";
+    comm.localPlaneId_ = "stale-plane";
+    comm.rootinfoDetailStr_ = {"stale"};
+
+    comm.InitLocalRankInfo();
+
+    EXPECT_EQ(comm.localId_, 0xffffffffU);
+    EXPECT_EQ(comm.hostPort_, 0xffffffffU);
+    EXPECT_TRUE(comm.netLayerInfo_.empty());
+    EXPECT_TRUE(comm.localEidStr_.empty());
+    EXPECT_TRUE(comm.localPlaneId_.empty());
+    EXPECT_TRUE(comm.rootinfoDetailStr_.empty());
+}
+
+// InitLocalRankInfo：myRank 在 rank 表中无匹配时防御分支
+TEST_F(CommunicatorImplTest, Ut_InitLocalRankInfo_When_MyRankNotFound_Expect_FieldsCleared)
+{
+    CommunicatorImpl comm;
+    auto ranktable = std::make_unique<RankTableInfo>();
+    decltype(std::declval<RankTableInfo>().ranks)::value_type rank0;
+    rank0.rankId = 0;
+    rank0.localId = 10;
+    rank0.hostPort = 30000;
+    ranktable->ranks.push_back(rank0);
+    comm.ranktableInfo = std::move(ranktable);
+    comm.myRank = 999;
+
+    comm.InitLocalRankInfo();
+
+    EXPECT_EQ(comm.localId_, 0xffffffffU);
+    EXPECT_EQ(comm.hostPort_, 0xffffffffU);
+    EXPECT_TRUE(comm.netLayerInfo_.empty());
+    EXPECT_TRUE(comm.localEidStr_.empty());
+    EXPECT_TRUE(comm.localPlaneId_.empty());
+    EXPECT_TRUE(comm.rootinfoDetailStr_.empty());
+}
+
 class LogicSuperPodRecoveryTest : public testing::Test {
 protected:
     void SetUp() override

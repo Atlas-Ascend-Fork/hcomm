@@ -13,6 +13,7 @@
 
 #include <memory>
 #include <mutex>
+#include <vector>
 #include "hccl_params_pub.h"
 #include "hccl_types.h"
 #include "comm_type.h"
@@ -149,6 +150,15 @@ public:
     u8 GetCommDepth() const;
     HcclResult Mc2AiCpuStreamAllocAndGetV2(rtStream_t* aiCpuStream);
     HcclResult GetRankIpPortMap(RankIpPortMapPtr& rankIpPortMap);
+    struct LocalRankKeyInfo {
+        u32 localId{0xffffffffU};
+        u32 hostPort{0xffffffffU};
+        std::string netLayerInfo;
+        std::string localEid;
+        std::string localPlaneId;
+        std::vector<std::string> rootinfoDetail;
+    };
+    void GetLocalRankKeyInfo(LocalRankKeyInfo& out) const;
 
 private:
     CommParams commParams;

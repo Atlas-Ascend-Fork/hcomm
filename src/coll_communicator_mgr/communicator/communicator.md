@@ -787,7 +787,7 @@ classDiagram
 
 | 接口 | 功能说明 |
 |------|----------|
-| `InitFullMode(...)` | fullMode 完整初始化：DlHalFunctionInit→RankGraphV2→GetRankIpPortMap→资源管理器→MyRank→InitWorldTeams→InitSymmetricMemory→InitHDCommunicate→HcclCommDfx→InitTaskExceptionHandler→InitKfcAndRegisterCollComm |
+| `InitFullMode(...)` | fullMode 完整初始化：DlHalFunctionInit→RankGraphV2→GetRankSize→GetRankIpPortMap→GetLocalRankInfo（搬运 CommunicatorImpl 的 localId/hostPort/netLayer/EID/rootinfoDetail）→CommEngineResMgr→ContextMgr→MyRank→hrtGetDevice→hrtGetDevicePhyIdByIndex→PrintCommKeyInfo→InitWorldTeams→InitSymmetricMemory→InitHDCommunicate→HcclCommDfx→InitTaskExceptionHandler→InitKfcAndRegisterCollComm→InitFlushHandle（InitLocalRankInfo 为 CommunicatorImpl::InitRankGraph 内部步骤，在 RankGraphV2 前已完成） |
 | `InitSimpleMode(...)` | simpleMode 简化初始化：仅 DlHalFunctionInit→RankGraph 裸指针→MyRank，不创建下列 fullMode 资源 |
 | `InitWorldTeams()` | 通信域初始化时按 protocol + netLayer 创建 A5 URMA/UB Memory 预制 worldTeam：遍历 netLayer→CollectReachableRanksPerProtocol（批量直连，WorldTeam 预制链路恒为 RankGraphV2）→CreateUrmaWorldTeams（UB_CTP/UBC_TP/UBOE/UB_RTP）→UB_MEM LSA 候选（左右邻居均有 UB_MEM 链路的最大 netLayer） |
 | `CreatePrebuiltWorldTeam(protocol, netLayer, ranks, rankNum, selfMemberId)` | 创建并注册预制 worldTeam（不通信、不创建 syncMem，barrierCount：UB_MEM=0，其他=1），失败时销毁 team |

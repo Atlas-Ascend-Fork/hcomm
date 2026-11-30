@@ -32,6 +32,7 @@
 #include "coll_comm_config.h"
 #include "env_logic_superpod_config.h"
 #include "hccl/hccl_comm.h"
+#include "bootstrap_ip.h"
 #include "securec.h"
 #include <cstring>
 #include "common/cast_utils_pub.h"
@@ -306,6 +307,7 @@ CollComm::InitFullMode(void* rankGraph, aclrtBinHandle binHandle, HcclMem cclBuf
     CHK_PTR_NULL(rankgraph_);
     CHK_RET(rankgraph_->GetRankSize(&rankNum));
     CHK_RET(GetRankIpPortMap());
+    CHK_RET(GetLocalRankInfo());
 
     u32 threadNum = 0xffffffff;
     u32 notifyNumPerThread = 0xffffffff;
@@ -323,6 +325,11 @@ CollComm::InitFullMode(void* rankGraph, aclrtBinHandle binHandle, HcclMem cclBuf
         return HCCL_E_PTR);
     CHK_RET(myRank_->Init(cclBuffer, opExpansionMode, rankNum));
     CHK_RET(hrtGetDevice(&deviceLogicId_));
+    if (hrtGetDevicePhyIdByIndex(static_cast<u32>(deviceLogicId_), devicePhyId_) != HCCL_SUCCESS) {
+        HCCL_WARNING(
+            "[CollComm][InitFullMode] get devicePhyId failed, deviceLogicId[%d], commId[%s]", deviceLogicId_,
+            commId_.c_str());
+    }
     PrintCommKeyInfo(rankNum);
     CHK_RET(InitWorldTeams());
     CHK_RET(InitSymmetricMemory());
@@ -353,8 +360,33 @@ CollComm::InitFullMode(void* rankGraph, aclrtBinHandle binHandle, HcclMem cclBuf
 void CollComm::PrintCommKeyInfo(uint32_t rankNum) const
 {
     HCCL_RUN_INFO(
-        "[%s]identifier[%s] rankSize[%u] comm[%p]", LOG_KEYWORDS_COMMUNICATOR.c_str(), commId_.c_str(), rankNum, comm_);
-    HCCL_RUN_INFO("[%s]userRank[%u] deviceLogicId[%d]", LOG_KEYWORDS_LOCALRANK.c_str(), rankId_, deviceLogicId_);
+        "[%s]identifier[%s] userRank[%u] rankSize[%u] comm[%p]", LOG_KEYWORDS_COMMUNICATOR.c_str(), commId_.c_str(),
+        rankId_, rankNum, comm_);
+    for (size_t i = 0; i < rootinfoDetailStr_.size(); i++) {
+        HCCL_RUN_INFO(
+            "[%s]identifier[%s] rootinfoDetail[%zu/%zu]: %s", LOG_KEYWORDS_LOCALRANK.c_str(), commId_.c_str(), i + 1,
+            rootinfoDetailStr_.size(), rootinfoDetailStr_[i].c_str());
+    }
+    std::string hostIp = "N/A";
+    if (devicePhyId_ != 0xffffffffU) {
+        const Hccl::IpAddress* cachedIp = Hccl::FindBootstrapIp(devicePhyId_);
+        if (cachedIp != nullptr) {
+            hostIp = cachedIp->GetIpStr();
+        } else {
+            HCCL_INFO(
+                "[%s]bootstrapIp not cached, commId[%s], devicePhyId[%u], print N/A.", __func__, commId_.c_str(),
+                devicePhyId_);
+        }
+    }
+    auto na = [](u32 v) -> std::string {
+        return v == 0xffffffffU ? "N/A" : std::to_string(v);
+    };
+    HCCL_RUN_INFO(
+        "[%s]identifier[%s] deviceLogicId[%d] devicePhyId[%s] hostIp[%s] localRank[%s] hostPort[%s] planeId[%s] "
+        "netLayer[%s] eid[%s]",
+        LOG_KEYWORDS_LOCALRANK.c_str(), commId_.c_str(), deviceLogicId_, na(devicePhyId_).c_str(), hostIp.c_str(),
+        na(localId_).c_str(), na(hostPort_).c_str(), localPlaneId_.empty() ? "N/A" : localPlaneId_.c_str(),
+        netLayerInfo_.empty() ? "N/A" : netLayerInfo_.c_str(), localEidStr_.empty() ? "N/A" : localEidStr_.c_str());
 }
 
 HcclResult CollComm::InitSymmetricMemory()
@@ -1516,6 +1548,21 @@ HcclResult CollComm::GetRankIpPortMap()
     CHK_PTR_NULL(rankIpPortMap_);
     // rankIpPortMap_ 在单卡多进程场景下，用于保证端口不冲突
     // 该映射表记录了：Rank ID -> (IP地址 -> 已占用的端口号)
+    return HCCL_SUCCESS;
+}
+
+HcclResult CollComm::GetLocalRankInfo()
+{
+    Hccl::HcclCommunicator* commV2 = static_cast<Hccl::HcclCommunicator*>(comm_);
+    CHK_PTR_NULL(commV2);
+    Hccl::HcclCommunicator::LocalRankKeyInfo info;
+    commV2->GetLocalRankKeyInfo(info);
+    localId_ = info.localId;
+    hostPort_ = info.hostPort;
+    netLayerInfo_ = std::move(info.netLayerInfo);
+    localEidStr_ = std::move(info.localEid);
+    localPlaneId_ = std::move(info.localPlaneId);
+    rootinfoDetailStr_ = std::move(info.rootinfoDetail);
     return HCCL_SUCCESS;
 }
 
