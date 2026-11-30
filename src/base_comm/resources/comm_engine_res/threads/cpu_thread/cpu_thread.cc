@@ -15,6 +15,7 @@
 #include <new>
 #include <thread>
 #include "cpu_queue_kernel_entrance.h"
+#include "common/cast_utils_pub.h"
 #include "hccl_common.h"
 #include "securec.h"
 #include "adapter_rts.h"
@@ -196,7 +197,7 @@ HcclResult CpuThread::CreateCpuTaskPipe()
     CHK_RET(dpuTaskPipe_->Init(queueLayout_));
     dpuTaskPipe_->SetNotifyInfo(notifyNum_, notifyAddr_);
     dpuTaskPipe_->SetDevId(args_.devId);
-    dpuTaskPipe_->SetThreadHandle(reinterpret_cast<ThreadHandle>(this));
+    dpuTaskPipe_->SetThreadHandle(ReinterpretAs<ThreadHandle>(this));
     return HCCL_SUCCESS;
 }
 
