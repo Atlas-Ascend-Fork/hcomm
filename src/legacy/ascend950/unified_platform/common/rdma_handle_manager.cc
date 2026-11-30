@@ -85,10 +85,8 @@ RdmaHandle RdmaHandleManager::Create(
 
 RdmaHandle RdmaHandleManager::Get(u32 devPhyId, const PortData& localPort, LinkProtocol linkProtocol)
 {
-    std::lock_guard<std::mutex> lock(managerMutex);
-
     LinkProtoType localProto = localPort.GetProto();
-    if (devPhyId > rdmaHandleMap.size() - 1 || localProto == LinkProtoType::HCCS_PCIE) {
+    if (devPhyId >= rdmaHandleMap.size() || localProto == LinkProtoType::HCCS_PCIE) {
         return nullptr;
     }
 
@@ -97,6 +95,11 @@ RdmaHandle RdmaHandleManager::Get(u32 devPhyId, const PortData& localPort, LinkP
         IpAddress eidAddress;
         UboeIpv4ToEid(localIp, eidAddress, devPhyId);
         localIp = eidAddress;
+    }
+
+    std::lock_guard<std::mutex> lock(managerMutex);
+    if (devPhyId >= rdmaHandleMap.size()) {
+        return nullptr;
     }
 
     RdmaHandle res = rdmaHandleMap[devPhyId][localProto][localIp];
@@ -377,21 +380,41 @@ void RdmaHandleManager::DestroyAll()
     netWorkModeMap.clear();
 }
 
-HcclResult
-GetEidByAnyEidInfo(s32 deviceLogicId, const HrtDevEidInfo& eidInfo, const IpAddress& ipV4Address, IpAddress& eidAddress)
+HcclResult RdmaHandleManager::GetEidByAnyEidInfo(
+    s32 userDevId, const HrtDevEidInfo& eidInfo, const IpAddress& ipV4Address, IpAddress& eidAddress)
 {
-    // 根据eidInfo初始化rdmaHandle
-    DevId phyIdOut = 0;
-    CHK_RET(HrtGetDevicePhyIdByUserDevId(deviceLogicId, phyIdOut));
-    HrtRaUbCtxInitParam in(HrtNetworkMode::HDC, static_cast<u32>(phyIdOut), eidInfo.ipAddress);
-    RdmaHandle rdmaHandle = HrtRaUbCtxInit(in);
+    DevId devPhyIdOut = 0;
+    CHK_RET(HrtGetDevicePhyIdByUserDevId(userDevId, devPhyIdOut));
+    u32 devPhyId = static_cast<u32>(devPhyIdOut);
+    if (devPhyId >= rdmaHandleMap.size()) {
+        HCCL_WARNING("[RdmaHandleManager::%s] devPhyId[%u] is invalid, userDevId[%d]", __func__, devPhyId, userDevId);
+        return HCCL_E_PARA;
+    }
+    RdmaHandle rdmaHandle = nullptr;
+    auto& ubHandleMap = rdmaHandleMap[devPhyId][LinkProtoType::UB];
+    auto it = ubHandleMap.find(eidInfo.ipAddress);
+    if (it != ubHandleMap.end()) {
+        rdmaHandle = it->second;
+    }
+    if (rdmaHandle == nullptr) {
+        // 根据eidInfo初始化rdmaHandle
+        HrtRaUbCtxInitParam in(HrtNetworkMode::HDC, devPhyId, eidInfo.ipAddress);
+        rdmaHandle = HrtRaUbCtxInit(in);
+        CHK_PTR_NULL(rdmaHandle);
+        ubHandleMap[eidInfo.ipAddress] = rdmaHandle;
+        tokenInfoMap[rdmaHandle] = std::make_unique<TokenInfoManager>(devPhyId, rdmaHandle);
+        activeHandles_.insert(rdmaHandle);
+        HCCL_INFO(
+            "Create one uboe query rdmahandle [%p], devPhyId [%u], eid [%s]", rdmaHandle, devPhyId,
+            eidInfo.ipAddress.Describe().c_str());
+    }
 
     // 调用ra_get_eid_by_ip转换ipAddress为eid
     vector<IpAddress> eidAddrList{};
     CHK_RET(HrtRaGetEidByIp(rdmaHandle, {ipV4Address}, eidAddrList));
     if (eidAddrList.empty()) {
         HCCL_WARNING(
-            "[RdmaHandleManager::%s] Get Eid unsuccessfully, deviceLogicId=%d, ipV4Address=%s", __func__, deviceLogicId,
+            "[RdmaHandleManager::%s] Get Eid unsuccessfully, userDevId=%d, ipV4Address=%s", __func__, userDevId,
             ipV4Address.Describe().c_str());
         return HCCL_E_NOT_FOUND;
     }
@@ -405,6 +428,8 @@ GetEidByAnyEidInfo(s32 deviceLogicId, const HrtDevEidInfo& eidInfo, const IpAddr
 */
 void RdmaHandleManager::UboeIpv4ToEid(const IpAddress& ipV4Address, IpAddress& eidAddress, u32 devPhyId)
 {
+    std::lock_guard<std::mutex> lock(managerMutex);
+
     // 如果无法查询设备是否为uboe设备，直接退出
     if (HrtGetUboeFlagEnable(devPhyId) != HCCL_SUCCESS) {
         return;
@@ -417,36 +442,38 @@ void RdmaHandleManager::UboeIpv4ToEid(const IpAddress& ipV4Address, IpAddress& e
         return;
     }
 
-    s32 deviceLogicId = 0;
-    CHK_RET_THROW(InternalException, "[UboeIpv4ToEid] HrtGetDevice failed", HrtGetDevice(deviceLogicId));
+    s32 userDevId = 0;
+    CHK_RET_THROW(InternalException, "[UboeIpv4ToEid] HrtGetDevice failed", HrtGetDevice(userDevId));
     DevId phyIdOut = 0;
     CHK_RET_THROW(
         InternalException, "[UboeIpv4ToEid] HrtGetDevicePhyIdByUserDevId failed",
-        HrtGetDevicePhyIdByUserDevId(deviceLogicId, phyIdOut));
+        HrtGetDevicePhyIdByUserDevId(userDevId, phyIdOut));
     HRaInfo info(HrtNetworkMode::HDC, static_cast<u32>(phyIdOut));
     vector<HrtDevEidInfo> eidInfoList = HrtRaGetDevEidInfoList(info);
     if (eidInfoList.empty()) {
-        HCCL_WARNING("[RdmaHandleManager::%s] Get EidInfoList empty, deviceLogicId=%d", __func__, deviceLogicId);
+        HCCL_WARNING("[RdmaHandleManager::%s] Get EidInfoList empty, userDevId=%d", __func__, userDevId);
         return;
     }
     HCCL_INFO(
-        "[RdmaHandleManager::%s] Get EidInfo success, deviceLogicId=%d, eidInfo size=%u", __func__, deviceLogicId,
+        "[RdmaHandleManager::%s] Get EidInfo success, userDevId=%d, eidInfo size=%u", __func__, userDevId,
         eidInfoList.size());
 
     for (const auto& eidInfo : eidInfoList) {
         if (HrtCheckUboeSupported(eidInfo.devFeature)
-            && GetEidByAnyEidInfo(deviceLogicId, eidInfo, ipV4Address, eidAddress) == HCCL_SUCCESS) {
+            && GetEidByAnyEidInfo(userDevId, eidInfo, ipV4Address, eidAddress) == HCCL_SUCCESS) {
             // 存储eid到AddressInfo
             HCCL_INFO("[UboeIpv4ToEid] success, eidAddress[%s]", eidAddress.Describe().c_str());
             uboeIpv4EidMap.insert(std::make_pair(ipV4Address, eidAddress));
             return;
         }
     }
-    HCCL_WARNING("[RdmaHandleManager::%s] Get EidInfo unsuccessfully, deviceLogicId=%d", __func__, deviceLogicId);
+    HCCL_WARNING("[RdmaHandleManager::%s] Get EidInfo unsuccessfully, userDevId=%d", __func__, userDevId);
 }
 
 HcclResult RdmaHandleManager::GetEidByIpv4Addr(const IpAddress& addr, IpAddress& eidAddr)
 {
+    std::lock_guard<std::mutex> lock(managerMutex);
+
     auto it = uboeIpv4EidMap.find(addr);
     if (it == uboeIpv4EidMap.end()) {
         HCCL_WARNING("[RdmaHandleManager::%s] Find Eid unsuccessfully, addr[%s]", __func__, addr.Describe().c_str());
