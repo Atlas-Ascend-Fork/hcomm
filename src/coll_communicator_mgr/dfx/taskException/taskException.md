@@ -339,6 +339,8 @@ sequenceDiagram
                 alt 存在异常CQE
                     HcclCommTaskExceptionLite->>HcclCommTaskExceptionLite: HcommThreadSetStatus(thread, THREAD_EXCEPTION)
                     Note right of HcclCommTaskExceptionLite: 标记线程异常状态，使 HcommThreadSynchronize 退出 sqHead != sqTail 死循环
+                    HcclCommTaskExceptionLite->>HcclCommTaskExceptionLite: HcommExceptionExecuteCallback
+                    Note right of HcclCommTaskExceptionLite: 先于报告开关向已注册回调转发错误事件
                     HcclCommTaskExceptionLite->>HcclCommTaskExceptionLite: PrintTaskExceptionBySqeId
                     Note right of HcclCommTaskExceptionLite: 打印Task/EID/Group/OpData
                     HcclCommTaskExceptionLite->>HcclCommTaskExceptionLite: ReportErrMsg
@@ -532,6 +534,7 @@ classDiagram
         -HandleExceptionCqe() HcclResult
         -GetThreadCqe(thread, cqeException, cqeStatus) HcclResult
         -ProcessCqe(aicpuComm, exceptionInfo, cqeStatus, aicpuCommInfo) HcclResult
+        -FillExceptionInfo(info, exceptionInfo) void
         -ReportErrMsg(aicpuComm, exceptionInfo) HcclResult
         -GenerateErrorMessageReport(...) HcclResult
         -GenerateTaskErrMsg(...) void
@@ -661,7 +664,8 @@ classDiagram
 | `Call()` | 公有 | 无 | void | 守护线程回调入口，调用 HandleExceptionCqe；失败后设置 stopCall_ 防止刷屏 |
 | `HandleExceptionCqe()` | 私有 | 无 | `HcclResult` | 遍历所有通信域的所有线程，检测 CQE 异常并处理；检测到 error CQE 时调用 `HcommThreadSetStatus(thread, THREAD_EXCEPTION)` 标记线程异常状态，使 `HcommThreadSynchronize` 能退出 sqHead != sqTail 死循环 |
 | `GetThreadCqe(Thread*, rtLogicCqReport_t&, CqeStatus&)` | 私有 | [in] thread, [out] cqeException, [out] cqeStatus | `HcclResult` | 通过 CqReportRecv 获取指定线程的 CQE 异常信息 |
-| `ProcessCqe(CollCommAicpu*, const rtLogicCqReport_t&, const CqeStatus&, const vector<pair<string,CollCommAicpuMgr*>>&)` | 私有 | [in] aicpuComm, [in] exceptionInfo, [in] cqeStatus, [in] aicpuCommInfo | `HcclResult` | 处理 CQE 异常：打印 TaskException + 上报 Host + NotifyWait 超时时打印全通信域信息 |
+| `ProcessCqe(CollCommAicpu*, const rtLogicCqReport_t&, const CqeStatus&, const vector<pair<string,CollCommAicpuMgr*>>&)` | 私有 | [in] aicpuComm, [in] exceptionInfo, [in] cqeStatus, [in] aicpuCommInfo | `HcclResult` | 处理 CQE 异常：先向已注册回调转发错误事件（载荷 taskId 为 32 位拼合全量、retCode 装原始 CQE errorCode），再打印 TaskException + 上报 Host + NotifyWait 超时时打印全通信域信息 |
+| `FillExceptionInfo(HcommExceptionInfo&, const rtLogicCqReport_t&)` | 私有 | [in,out] info, [in] exceptionInfo | void | 组装异常回调载荷：taskId 为 32 位拼合全量，retCode 装原始 CQE errorCode |
 | `ReportErrMsg(CollCommAicpu*, const rtLogicCqReport_t&)` | 私有 | [in] aicpuComm, [in] exceptionInfo | `HcclResult` | 检查 IsErrorReported，未上报时生成 ErrorMessageReport 通过 HDC 上报 Host，并通过 Mailbox 通知 TSFW，然后 SetErrorReported(true) |
 | `GenerateErrorMessageReport(CollCommAicpu*, const TaskInfo&, const rtLogicCqReport_t&, ErrorMessageReport&)` | 私有 | [in] aicpuComm, [in] taskInfo, [in] exceptionInfo, [out] errMsgInfo | `HcclResult` | 根据任务信息填充 ErrorMessageReport 的公共字段，然后调用 GenerateTaskErrMsg 填充任务类型特定字段 |
 | `GenerateTaskErrMsg(const TaskInfo&, ErrorMessageReport&, const rtLogicCqReport_t&)` | 私有 | [in] taskInfo, [out] errMsgInfo, [in] exceptionInfo | void | 根据 taskType 分派到 FillNotifyErrMsg/FillReduceErrMsg/FillDmaErrMsg/FillUbErrMsg/FillSdmaErrMsg/FillReduceInlineErrMsg |

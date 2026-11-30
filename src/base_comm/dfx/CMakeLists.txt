@@ -11,6 +11,7 @@
 set(src_list
     exception_handle.cc
     exception_callback_mgr.cc
+    hcomm_exception_execute_callback.cc
 )
 
 if(TARGET hcomm_base_obj)
