@@ -565,7 +565,10 @@ HcclResult ClusterMonitor::RecvFrame(ClusterUIDType rem)
             if (uid2SocketRefMap_[rem].recvBuffer.Size() >= expectSize) {
                 uid2SocketRefMap_[rem].recvBuffer.GetSeg(reinterpret_cast<u8*>(&cmFrame), expectSize);
                 uid2SocketRefMap_[rem].recvBuffer.PopSeg(expectSize);
-                CHK_RET(ParseFrame(cmFrame, rem));
+                HcclResult parseRet = ParseFrame(cmFrame, rem);
+                if (parseRet != HCCL_SUCCESS) {
+                    return parseRet;
+                }
             }
         } else if (ret == HCCL_E_INTERNAL) {
             HCCL_WARNING("SocketRecvNb recv rem[%s] is unsuccessful", GetUID(rem).c_str());
@@ -581,7 +584,9 @@ HcclResult ClusterMonitor::RecvFrame(ClusterUIDType rem)
 HcclResult ClusterMonitor::ParseFrame(ClusterMonitorFrame& cmFrame, ClusterUIDType& src)
 {
     if (cmFrame.src != src || cmFrame.dst != myRankUID_) {
-        HCCL_WARNING("rank[%s] recv wrong frame", GetUID(myRankUID_).c_str());
+        HCCL_WARNING(
+            "rank[%s] recv wrong frame from rank[%s] dst[%s], expect src[%s]", GetUID(myRankUID_).c_str(),
+            GetUID(cmFrame.src).c_str(), GetUID(cmFrame.dst).c_str(), GetUID(src).c_str());
         return HCCL_E_INTERNAL;
     }
 
