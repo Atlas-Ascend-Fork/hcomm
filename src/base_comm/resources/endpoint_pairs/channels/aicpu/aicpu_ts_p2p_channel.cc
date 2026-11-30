@@ -134,6 +134,14 @@ HcclResult AicpuTsP2pChannel::H2DResPack(std::vector<char>& buffer)
     return HCCL_SUCCESS;
 }
 
+HcclResult AicpuTsP2pChannel::BuildDeviceEntity(ChannelHandle compatChannelHandle, ChannelHandle& entityHandle)
+{
+    std::vector<char> packedData;
+    CHK_RET(H2DResPack(packedData));
+    return entityResources_.BuildPcie(
+        packedData, GetEngine(), channelDesc_.remoteEndpoint.protocol, compatChannelHandle, entityHandle);
+}
+
 HcclResult AicpuTsP2pChannel::BuildAttr()
 {
     local_.attr.devicePhyId = local_.ep.loc.device.devPhyId;
