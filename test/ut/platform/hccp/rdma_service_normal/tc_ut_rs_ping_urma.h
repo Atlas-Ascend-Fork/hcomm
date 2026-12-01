@@ -40,6 +40,7 @@ void TcRsPingCommonInitLocalJettyFail();
 void TcRsPingUrmaGetLocalTpInfo();
 void TcRsPingCommonImportJettyEx();
 void TcRsPingUrmaAllocTargetNodeRc();
+void TcRsPingUrmaAllocTargetNodeUm();
 void TcRsPingUrmaPollScqRc();
 void TcRsPingCommonInitJettyWithAttr();
 void TcRsPingPongInitLocalUbResourcesRc();

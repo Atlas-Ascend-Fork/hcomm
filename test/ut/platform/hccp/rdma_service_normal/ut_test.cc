@@ -220,6 +220,7 @@ TEST_M(RS, TcRsPingCommonInitSegCbFail);
 TEST_M(RS, TcRsPingUrmaGetLocalTpInfo);
 TEST_M(RS, TcRsPingCommonImportJettyEx);
 TEST_M(RS, TcRsPingUrmaAllocTargetNodeRc);
+TEST_M(RS, TcRsPingUrmaAllocTargetNodeUm);
 TEST_M(RS, TcRsPingUrmaPollScqRc);
 TEST_M(RS, TcRsPingCommonInitJettyWithAttr);
 TEST_M(RS, TcRsPingPongInitLocalUbResourcesRc);

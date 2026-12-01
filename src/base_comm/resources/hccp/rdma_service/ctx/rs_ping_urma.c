@@ -203,6 +203,8 @@ STATIC int RsPingCommonInitJettyWithAttr(struct RsPingCtxCb *pingCb, union PingQ
     if (pingCb->udevCb.transMode == URMA_TM_RC) {
         jfsCfg.flag.bs.order_type = URMA_OL;
         jfsCfg.err_timeout = URMA_TYPICAL_ERR_TIMEOUT;
+    } else if (pingCb->udevCb.transMode == URMA_TM_UM && pingCb->udevCb.tpType == URMA_CTP) {
+        jfsCfg.flag.bs.order_type = URMA_OL;
     }
     jfsCfg.jfc = jettyCb->sendJfc.jfc;
     jfsCfg.user_ctx = 0;
@@ -215,6 +217,8 @@ STATIC int RsPingCommonInitJettyWithAttr(struct RsPingCtxCb *pingCb, union PingQ
     jfrCfg.jfc = jettyCb->recvJfc.jfc;
     jfrCfg.token_value.token = attr->ub.qpAttr.tokenValue;
     if (pingCb->udevCb.transMode == URMA_TM_RC) {
+        jfrCfg.flag.bs.order_type = URMA_OL;
+    } else if (pingCb->udevCb.transMode == URMA_TM_UM && pingCb->udevCb.tpType == URMA_CTP) {
         jfrCfg.flag.bs.order_type = URMA_OL;
     }
 
@@ -527,10 +531,24 @@ STATIC int RsPingCommonInitJettyPostRecvAll(struct RsPingLocalJettyCb *jettyCb)
     return ret;
 }
 
+STATIC urma_tp_type_t RsPingUrmaDecideTpTypeByCap(const urma_device_attr_t *devAttr)
+{
+    uint32_t i;
+
+    if (devAttr->dev_cap.feature.bs.ctp_en && devAttr->dev_cap.um_tp_cap.bs.ctp) {
+        for (i = 0; i < URMA_MAX_PRIORITY_CNT; i++) {
+            if (devAttr->dev_cap.priority_info[i].tp_type.bs.ctp == 1) {
+                return URMA_CTP;
+            }
+        }
+    }
+
+    return URMA_UTP;
+}
+
 STATIC int RsPingUrmaGetTpPriority(struct RsPingCtxCb *pingCb)
 {
     urma_device_attr_t devAttr = {0};
-    urma_tp_type_t tp = (urma_tp_type_t)pingCb->udevCb.tpType;
     bool match = false;
     uint32_t i;
     int ret;
@@ -538,8 +556,12 @@ STATIC int RsPingUrmaGetTpPriority(struct RsPingCtxCb *pingCb)
     ret = RsUrmaQueryDevice(pingCb->udevCb.urmaDev, &devAttr);
     CHK_PRT_RETURN(ret != 0, hccp_err("rs_urma_query_device failed, ret:%d", ret), ret);
 
+    if (pingCb->udevCb.transMode == URMA_TM_UM) {
+        pingCb->udevCb.tpType = (uint32_t)RsPingUrmaDecideTpTypeByCap(&devAttr);
+    }
+
     for (i = 0; i < URMA_MAX_PRIORITY_CNT; i++) {
-        switch (tp) {
+        switch ((urma_tp_type_t)pingCb->udevCb.tpType) {
             case URMA_RTP:
                 match = (devAttr.dev_cap.priority_info[i].tp_type.bs.rtp == 1);
                 break;
@@ -817,7 +839,7 @@ STATIC int RsPingCommonImportJettyEx(struct RsPingCtxCb *pingCb, struct PingTarg
     return 0;
 }
 
-STATIC int RsPingCommonImportJetty(urma_context_t *urmaCtx, struct PingQpInfo *target,
+STATIC int RsPingCommonImportJetty(urma_context_t *urmaCtx, urma_tp_type_t tpType, struct PingQpInfo *target,
     urma_target_jetty_t **importTjetty)
 {
     urma_token_t tokenValue = {0};
@@ -831,13 +853,16 @@ STATIC int RsPingCommonImportJetty(urma_context_t *urmaCtx, struct PingQpInfo *t
     rjetty.trans_mode = URMA_TM_UM;
     rjetty.type = URMA_JETTY;
     rjetty.flag.bs.token_policy = URMA_TOKEN_PLAIN_TEXT;
-    rjetty.tp_type = URMA_UTP;
+    if (tpType == URMA_CTP) {
+        rjetty.flag.bs.order_type = URMA_OL;
+    }
+    rjetty.tp_type = tpType;
 
     *importTjetty = RsUrmaImportJetty(urmaCtx, &rjetty, &tokenValue);
     RS_URMA_PTR_TO_ERRNO(*importTjetty, ret);
     if (*importTjetty == NULL) {
-        hccp_err("urma_import_jetty failed, errno:%d remote eid:%016llx:%016llx", errno, remoteEid.in6.subnet_prefix,
-            remoteEid.in6.interface_id);
+        hccp_err("urma_import_jetty failed, errno:%d tpType:%u remote eid:%016llx:%016llx", errno, (uint32_t)tpType,
+            remoteEid.in6.subnet_prefix, remoteEid.in6.interface_id);
         return ret;
     }
     return 0;
@@ -873,7 +898,8 @@ STATIC int RsPingUrmaAllocTargetNode(struct RsPingCtxCb *pingCb, struct PingTarg
         sizeof(struct PingQpInfo));
 
     if (pingCb->udevCb.transMode == URMA_TM_UM) {
-        ret = RsPingCommonImportJetty(pingCb->udevCb.urmaCtx, &target->remoteInfo.qpInfo, &targetInfo->importTjetty);
+        ret = RsPingCommonImportJetty(pingCb->udevCb.urmaCtx, (urma_tp_type_t)pingCb->udevCb.tpType,
+            &target->remoteInfo.qpInfo, &targetInfo->importTjetty);
     } else { // pingCb->udevCb.transMode == URMA_TM_RC
         ret = RsPingCommonImportJettyEx(pingCb, target, &targetInfo->importTjetty);
     }
@@ -1153,7 +1179,8 @@ STATIC int RsPongJettyFindAllocTargetNode(struct RsPingCtxCb *pingCb, struct Pin
 
     (void)memcpy_s(&targetInfo->qpInfo, sizeof(struct PingQpInfo), target, sizeof(struct PingQpInfo));
 
-    ret = RsPingCommonImportJetty(pingCb->udevCb.urmaCtx, target, &targetInfo->importTjetty);
+    ret = RsPingCommonImportJetty(pingCb->udevCb.urmaCtx, (urma_tp_type_t)pingCb->udevCb.tpType, target,
+        &targetInfo->importTjetty);
     if (ret != 0) {
         hccp_err("rs_pong_import_jetty failed, ret:%d", ret);
         goto free_target_info;
