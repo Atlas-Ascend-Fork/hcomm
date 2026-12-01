@@ -444,11 +444,11 @@ bool AlltoAllOperator::JudgeIfNeedPreProcessAndGetParam(
         cclBufferManager_.GetInCCLbufferSize());
     bool useContinuousPipeline = IsSatisfyAlltoallContinuousPipelineCondition(param);
     if ((param.opType == HcclCMDType::HCCL_CMD_ALLTOALLV) && !useA2AAiv) {
-        // unfold 小规模需执行 PreProcess 收集全量 SendRecvInfo，经 tiling 传递给 device 侧执行器
         if (useDirectFullmesh || useContinuousPipeline
-            || (param.aicpuUnfoldMode && userRankSize_ > HCCL_ALLTOALLV_P2P_SIZE)) {
+            || (param.aicpuUnfoldMode && deviceType_ == DevType::DEV_TYPE_910_93)) {
             return false;
         }
+        // 收集全量 SendRecvInfo，经 tiling 传递给 device 侧执行器
         CHK_RET(PrepareAlltoAllAddrInfo(
             param.All2AllDataDes.sendCounts, param.All2AllDataDes.sdispls, param.All2AllDataDes.sendType,
             param.All2AllDataDes.recvCounts, param.All2AllDataDes.rdispls, param.All2AllDataDes.recvType, preMetaInfo));
