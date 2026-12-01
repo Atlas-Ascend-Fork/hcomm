@@ -11,7 +11,9 @@
 #include "hccp.h"
 #include "securec.h"
 #include "ut_dispatch.h"
+#include <string.h>
 #include "ra_client_host.h"
+#include "ra_rs_opcode.h"
 #include "ra_hdc.h"
 #include "ra_hdc_rdma_notify.h"
 #include "ra_hdc_rdma.h"
@@ -41,6 +43,7 @@ extern int DlHalInit(void);
 extern void DlHalDeinit(void);
 
 extern unsigned int gInterfaceVersion;
+extern const struct ErrcodeInfo gErrcodeInfoList[HCCP_ERRNO_INFO_NUM];
 
 int RaHdcGetIfaddrsStub(unsigned int phyId, struct IfaddrInfo ifaddrInfos[], unsigned int* num)
 {
@@ -1664,4 +1667,56 @@ void TcHccpOpCodeMirrorSync()
     EXPECT_INT_EQ(HCCP_OP_LMEM_REG, RA_RS_LMEM_REG);
     EXPECT_INT_EQ(HCCP_OP_CTX_QP_IMPORT, RA_RS_CTX_QP_IMPORT);
     EXPECT_INT_EQ(HCCP_OP_GET_TP_INFO_LIST, RA_RS_GET_TP_INFO_LIST);
+}
+
+void TcRaGetErrorString()
+{
+    unsigned int num = sizeof(gErrcodeInfoList) / sizeof(gErrcodeInfoList[0]);
+    const char* desc = NULL;
+    unsigned int module;
+    unsigned int i;
+    int code;
+
+    /* success code */
+    desc = RaGetErrorString(0);
+    EXPECT_STR_EQ((char*)desc, "success");
+
+    /* drift guard: every (gErrcodeInfoList x module) combination must have a description */
+    for (module = 0; module < MODULE_NUM; module++) { /* HCCP_INIT/RDMA_OP/SOCKET_OP/OTHERS */
+        for (i = 0; i < num; i++) {
+            code = CONVER_ERROR_CODE(module, gErrcodeInfoList[i].errType, gErrcodeInfoList[i].moduleErrcode);
+            desc = RaGetErrorString(code);
+            EXPECT_STR_NE((char*)desc, "unknown error");
+        }
+    }
+
+    /* decode: module + errno description */
+    desc = RaGetErrorString(128003); /* HCCP_INIT + EINVAL */
+    EXPECT_INT_EQ((strstr(desc, "init") == NULL), 0);
+    EXPECT_INT_EQ((strstr(desc, "invalid argument") == NULL), 0);
+    desc = RaGetErrorString(328000); /* HCCP_INIT + ENOMEM */
+    EXPECT_INT_EQ((strstr(desc, "out of memory") == NULL), 0);
+    desc = RaGetErrorString(128303); /* OTHERS + EINVAL */
+    EXPECT_INT_EQ((strstr(desc, "other") == NULL), 0);
+
+    /* structure-valid but unregistered combination falls back to "<module>: internal error" */
+    EXPECT_STR_EQ((char*)RaGetErrorString(228107), "rma: internal error");
+
+    /* these codes are decoded via gErrcodeInfoList (no override) */
+    desc = RaGetErrorString(SOCK_CLOSE); /* socket + EINVAL */
+    EXPECT_STR_EQ((char*)desc, "socket: invalid argument");
+    desc = RaGetErrorString(RMA_ENOENT); /* rma + ENOENT */
+    EXPECT_STR_EQ((char*)desc, "rma: no such file or directory");
+    desc = RaGetErrorString(SOCK_ENOENT); /* socket + ENOENT */
+    EXPECT_STR_EQ((char*)desc, "socket: no such file or directory");
+
+    /* hccp init errors */
+    desc = RaGetErrorString(HCCP_EINVALIDIPS); /* init + EINVALIDIP（反解） */
+    EXPECT_STR_EQ((char*)desc, "init: invalid ip");
+    desc = RaGetErrorString(HCCP_ELINKDOWN); /* 覆盖表 */
+    EXPECT_INT_EQ((strstr(desc, "link down") == NULL), 0);
+
+    /* raw negative errno decodes to its description; out-of-contract positive codes are unknown */
+    EXPECT_STR_EQ((char*)RaGetErrorString(-EINVAL), "invalid argument");
+    EXPECT_STR_EQ((char*)RaGetErrorString(999999), "unknown error");
 }

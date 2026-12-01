@@ -39,4 +39,5 @@ extern "C" void TcRaGetQpHyperFeature(void);
 extern "C" void TcRaSetDebugConfig(void);
 extern "C" void TcHccpOpCtxQpCreateSync(void);
 extern "C" void TcHccpOpCodeMirrorSync(void);
+extern "C" void TcRaGetErrorString(void);
 #endif

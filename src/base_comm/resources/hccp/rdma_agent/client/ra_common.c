@@ -10,6 +10,8 @@
 
 #include <stdbool.h>
 #include <errno.h>
+#include "securec.h"
+#include "hccp_opcode.h"
 #include "user_log.h"
 #include "config_log.h"
 #include "hccp.h"
@@ -21,6 +23,148 @@
 #include "ra_hdc_rdma.h"
 #include "ra_rs_err.h"
 #include "ra_rs_comm.h"
+
+typedef struct {
+    int code;
+    const char *desc;
+} RaErrcodeOverride;
+
+static const RaErrcodeOverride gRaErrcodeOverrideList[] = {
+    {0, "success"},
+    {HCCP_ELINKDOWN, "init: physical port link down"},
+};
+
+static const char * const gRaModuleNameList[MODULE_NUM] = {
+    "init",
+    "rma",
+    "socket",
+    "other",
+};
+
+/* errno 编码与描述单一来源；不用 strerror（确定性/线程安全） */
+const struct ErrcodeInfo gErrcodeInfoList[HCCP_ERRNO_INFO_NUM] = {
+    {-EPERM, TYPE_CODE_OR_ENV_ERR, 0, "operation not permitted"},
+    {-EAGAIN, TYPE_CODE_OR_ENV_ERR, 1, "try again"},
+    {-EACCES, TYPE_CODE_OR_ENV_ERR, 2, "permission denied"},
+    {-EINVAL, TYPE_CODE_OR_ENV_ERR, 3, "invalid argument"},
+    {-ESYSFUNC, TYPE_CODE_OR_ENV_ERR, 4, "system function error"},
+    {-EADDRINUSE, TYPE_CODE_OR_ENV_ERR, 5, "address already in use"},
+    {-EADDRNOTAVAIL, TYPE_CODE_OR_ENV_ERR, 6, "address not available"},
+    {-ESOCKCLOSED, TYPE_CODE_OR_ENV_ERR, 7, "socket has been closed"},
+    {-EUSERS, TYPE_CODE_OR_ENV_ERR, 8, "too many users"},
+    {-ENOENT, TYPE_CODE_MATCH_ENV_ERR, 0, "no such file or directory"},
+    {-ESRCH, TYPE_CODE_MATCH_ENV_ERR, 1, "no such process"},
+    {-ENODEV, TYPE_CODE_MATCH_ENV_ERR, 2, "device not exist"},
+    {-ENOSPC, TYPE_CODE_MATCH_ENV_ERR, 3, "no space left on device"},
+    {-EPROTONOSUPPORT, TYPE_CODE_MATCH_ENV_ERR, 4, "protocol not supported"},
+    {-EFILEOPER, TYPE_CODE_MATCH_ENV_ERR, 5, "file operation error"},
+    {-ENOSR, TYPE_CODE_MATCH_ENV_ERR, 6, "out of stream resources"},
+    {-ENOMEM, TYPE_SERVICE_ERR, 0, "out of memory"},
+    {-EFAULT, TYPE_SERVICE_ERR, 1, "bad address"},
+    {-EEXIST, TYPE_SERVICE_ERR, 2, "file exists"},
+    {-EPIPE, TYPE_SERVICE_ERR, 3, "broken pipe"},
+    {-ENOLINK, TYPE_SERVICE_ERR, 4, "link has been severed"},
+    {-ENETUNREACH, TYPE_SERVICE_ERR, 5, "network is unreachable"},
+    {-ESAFEFUNC, TYPE_SERVICE_ERR, 6, "security function error"},
+    {-EDEFAULT, TYPE_SERVICE_ERR, 7, "default error"},
+    {-EINVALIDIP, TYPE_SERVICE_ERR, 8, "invalid ip"},
+    {-EOPENSRC, TYPE_INTERNAL_ERR, 1, "open source error"},
+    {-ENOTSUPP, TYPE_INTERNAL_ERR, 2, "operation not supported"},
+};
+
+static const char *RaGetErrnoDesc(int origErrcode)
+{
+    unsigned int num = sizeof(gErrcodeInfoList) / sizeof(gErrcodeInfoList[0]);
+    unsigned int i;
+
+    for (i = 0; i < num; i++) {
+        if (origErrcode == gErrcodeInfoList[i].origErrcode) {
+            return gErrcodeInfoList[i].desc;
+        }
+    }
+    return NULL;
+}
+
+static const char *RaDecodeConvergedCode(int errorCode)
+{
+    unsigned int num = sizeof(gErrcodeInfoList) / sizeof(gErrcodeInfoList[0]);
+    int module = (errorCode % HCCP_MODULE_ID_DIGIT) / HCCP_MODULE_DIGIT;
+    static __thread char errStr[RA_ERR_STR_LEN] = {0};
+    int moduleErrcode = errorCode % HCCP_MODULE_DIGIT;
+    int errType = errorCode / HCCP_ERRTYPE_DIGIT;
+    const char *errnoDesc;
+    unsigned int i;
+
+    if (errorCode < HCCP_ERRTYPE_DIGIT || (errorCode / HCCP_MODULE_ID_DIGIT) % HCCP_MODULE_DIGIT != HCCP_MODULE_ID ||
+        module < 0 || module >= (int)(sizeof(gRaModuleNameList) / sizeof(gRaModuleNameList[0]))) {
+        return NULL;
+    }
+
+    for (i = 0; i < num; i++) {
+        if (errType == gErrcodeInfoList[i].errType && moduleErrcode == gErrcodeInfoList[i].moduleErrcode) {
+            errnoDesc = gErrcodeInfoList[i].desc;
+            if (errnoDesc == NULL) {
+                return NULL;
+            }
+            (void)sprintf_s(errStr, sizeof(errStr), "%s: %s", gRaModuleNameList[module], errnoDesc);
+            return errStr;
+        }
+    }
+    /* 结构合法但未登记的组合：按模块打印 internal error */
+    (void)sprintf_s(errStr, sizeof(errStr), "%s: internal error", gRaModuleNameList[module]);
+    return errStr;
+}
+
+HCCP_ATTRI_VISI_DEF const char *RaGetErrorString(int errorCode)
+{
+    unsigned int num = sizeof(gRaErrcodeOverrideList) / sizeof(gRaErrcodeOverrideList[0]);
+    const char *decoded;
+    unsigned int i;
+
+    for (i = 0; i < num; i++) {
+        if (errorCode == gRaErrcodeOverrideList[i].code) {
+            return gRaErrcodeOverrideList[i].desc;
+        }
+    }
+    if (errorCode < 0) {
+        decoded = RaGetErrnoDesc(errorCode);
+        if (decoded != NULL) {
+            return decoded;
+        }
+    }
+    decoded = RaDecodeConvergedCode(errorCode);
+    if (decoded != NULL) {
+        return decoded;
+    }
+    return "unknown error";
+}
+
+int ConverReturnCode(enum ModuleType module, int erroCode)
+{
+    int ret = CONVER_ERROR_CODE(module, DEFAULT_ERRCODE_TYPE, DEFAULT_MODULE_ERRCODE);
+    unsigned int num = sizeof(gErrcodeInfoList) / sizeof(gErrcodeInfoList[0]);
+    unsigned int i;
+
+    if (erroCode == 0) {
+        return 0;
+    }
+
+    if (erroCode / HCCP_ERRTYPE_DIGIT) { /* ACL error codes are transparently transmitted */
+        return erroCode;
+    }
+
+    for (i = 0; i < num; i++) {
+        if (erroCode == gErrcodeInfoList[i].origErrcode) {
+            ret = CONVER_ERROR_CODE(module, gErrcodeInfoList[i].errType, gErrcodeInfoList[i].moduleErrcode);
+            break;
+        }
+    }
+
+    if (erroCode != -EAGAIN) { // 防止刷屏
+        hccp_info_others("ConverReturnCode: orig_errcode[%d] curr_errcode[%d]", erroCode, ret);
+    }
+    return ret;
+}
 
 /* rdma ops for ra_restore_snapshot: The use of RDMA-lite related interfaces is prohibited. */
 static struct RaRdmaOps gRaRestoreRdmaOps = {

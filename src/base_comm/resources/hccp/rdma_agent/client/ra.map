@@ -66,6 +66,7 @@ global:
     RaGetDevEidInfoNum;
     RaGetEidByIp;
     RaGetEidByIpAsync;
+    RaGetErrorString;
     RaGetHccnCfg;
     RaGetIfaddrs;
     RaGetIfnum;

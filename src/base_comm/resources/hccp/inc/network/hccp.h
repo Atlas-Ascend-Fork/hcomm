@@ -1152,6 +1152,24 @@ HCCP_ATTRI_VISI_DEF int RaGetSecRandom(struct RaInfo *info, uint32_t *value);
  */
 HCCP_ATTRI_VISI_DEF int RaSetDebugConfig(struct RaInfo *info, uint64_t debugConfig);
 
+/**
+ * @ingroup libcommon
+ * @brief convert a Ra* interface return code to a brief human-readable description
+ * @param errorCode [IN] return code from Ra* interfaces
+ * @return a brief human-readable description with two storage forms:
+ *   - codes matched by the exact-override table, raw negative errno codes matched by the
+ *     errno table, and "unknown error" are stable string literals;
+ *   - codes decoded by module/errno decomposition point to a per-thread buffer shared by
+ *     the current thread, overwritten by the next RaGetErrorString call on the same thread.
+ * @note the returned pointer is owned by hccp, caller must not free or modify it. For the
+ *       per-thread buffer results:
+ *   - do not keep the pointer across a subsequent RaGetErrorString call on the same thread;
+ *   - do not use the results of two calls in one expression (e.g. printf("%s %s",
+ *     RaGetErrorString(a), RaGetErrorString(b))), since the second call overwrites the
+ *     first and both arguments refer to the same buffer.
+ */
+HCCP_ATTRI_VISI_DEF const char *RaGetErrorString(int errorCode);
+
 #ifdef __cplusplus
 }
 #endif

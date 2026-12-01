@@ -120,6 +120,7 @@ struct ErrcodeInfo {
     int origErrcode;
     int errType;
     int moduleErrcode;
+    const char *desc;
 };
 
 #define RA_VNIC_MAX 128
@@ -130,11 +131,15 @@ struct ErrcodeInfo {
 #define DEFAULT_ERRCODE_TYPE 3
 #define DEFAULT_MODULE_ERRCODE 7
 #define HCCP_MODULE_ID 28
-#define ACL_ERRCODE_DIGIT 100000
+#define HCCP_ERRTYPE_DIGIT 100000
+#define HCCP_MODULE_ID_DIGIT 1000
+#define HCCP_MODULE_DIGIT 100
+#define HCCP_ERRNO_INFO_NUM 27
+#define RA_ERR_STR_LEN 128
 
 // Combine a 6-digit ACL error code.
 #define CONVER_ERROR_CODE(module, err_type, module_errcode)                                                            \
-    ((err_type) * 100000 + (HCCP_MODULE_ID) * 1000 + (module) * 100 +                                                  \
+    ((err_type) * HCCP_ERRTYPE_DIGIT + (HCCP_MODULE_ID) * HCCP_MODULE_ID_DIGIT + (module) * HCCP_MODULE_DIGIT +        \
         (module_errcode)) /* Combine a 6-digit ACL error code. */
 
 int RaRdevInitCheck(int mode, struct rdev rdevInfo, char localIp[], unsigned int num, void *rdmaHandle);

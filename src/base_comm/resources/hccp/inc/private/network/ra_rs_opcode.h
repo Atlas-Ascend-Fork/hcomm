@@ -161,6 +161,7 @@ enum ModuleType {
     RDMA_OP = 1,
     SOCKET_OP = 2,
     OTHERS = 3,
+    MODULE_NUM,
 };
 
 int ConverReturnCode(enum ModuleType module, int erroCode);
