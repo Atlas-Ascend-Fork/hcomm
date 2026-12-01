@@ -341,8 +341,7 @@ HcclResult UbMemTransport::RecvDataSize()
         // 拆步：单次有限尝试，EAGAIN 即返回，进度保留跨步推进
         u64 recvd = 0;
         HcclResult tryRet = socket->IRecv(
-            ReinterpretAs<char*>(&exchangeDataSize) + recvSizeOffset_, sizeof(exchangeDataSize) - recvSizeOffset_,
-            recvd);
+            ReinterpretAs<u8*>(&exchangeDataSize) + recvSizeOffset_, sizeof(exchangeDataSize) - recvSizeOffset_, recvd);
         if (tryRet == HCCL_E_AGAIN) {
             return HCCL_E_AGAIN;
         }

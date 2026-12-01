@@ -18,7 +18,6 @@
 #include "common/rma_buffer_mgr_pub.h"
 #include "buffer_key.h"
 #include "local_ub_rma_buffer.h"
-#include "remote_rma_buffer.h"
 #include "../../../../../../legacy/ascend950/unified_platform/resource/buffer/local_ipc_rma_buffer_v2.h"
 
 namespace hcomm {
