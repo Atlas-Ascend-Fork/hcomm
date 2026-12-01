@@ -20,7 +20,7 @@
 
 ## 功能说明
 
-在cache miss场景下，算子展开完成后调用该接口，通知AI CPU Task Cache停止缓存task。该接口会提交cache entry，更新内部地址刷新信息，并统计cache空间消耗；token沿用录制WQE中的值，不在提交阶段更新。
+在cache miss场景下，算子展开完成后调用该接口，通知AI CPU Task Cache停止缓存task。该接口会提交cache entry，更新内部地址刷新信息和token刷新需求标记，并统计cache空间消耗；提交阶段不改写WQE中的token，普通格式的数据token在后续Execute回放时按需更新。
 
 ## 函数原型
 
