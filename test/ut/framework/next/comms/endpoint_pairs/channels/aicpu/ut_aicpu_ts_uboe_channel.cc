@@ -50,6 +50,7 @@ protected:
     void TearDown() override
     {
         GlobalMockObject::verify();
+        GlobalMockObject::reset();
         if (hadDfsConfig_) {
             (void)setenv("HCCL_DFS_CONFIG", savedDfsConfig_.c_str(), 1);
         } else {
@@ -631,6 +632,7 @@ TEST_F(AicpuTsUboeChannelTest, Ut_H2DResPack_RoundTrip_EntityResourcesBuildParse
         }));
 
     AicpuChannelEntityResources resources;
+    EXPECT_EQ(resources.PreAllocSqContexts(), HCCL_SUCCESS);
     ChannelHandle entityHandle = 0;
     EXPECT_EQ(
         resources.Build(out, COMM_ENGINE_RESERVED, COMM_PROTOCOL_UBOE, static_cast<ChannelHandle>(0x1), entityHandle),
@@ -1248,4 +1250,130 @@ TEST_F(AicpuTsUboeChannelTest, Ut_AicpuTsUboeChannelProcessState_When_SendDataSi
 
     EXPECT_EQ(ch.ProcessUboeState(), HCCL_E_INTERNAL);
     EXPECT_EQ(ch.uboeStatus, AicpuTsUboeChannel::UboeStatus::SEND_SIZE);
+}
+
+namespace {
+u64 g_uboeEnsureAllocCalls = 0;
+
+hccl::DeviceMem UboeEnsureAllocCounting(u64 size, bool)
+{
+    g_uboeEnsureAllocCalls++;
+    void* ptr = std::malloc(static_cast<size_t>(size));
+    return hccl::DeviceMem(ptr, size, false);
+}
+} // namespace
+
+TEST_F(AicpuTsUboeChannelTest, Ut_EnsureSqContextDevAddr_When_ConnectionsEmpty_Expect_SuccessWithoutAlloc)
+{
+    HcommChannelDesc desc{};
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
+    AicpuTsUboeChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+
+    g_uboeEnsureAllocCalls = 0;
+    EXPECT_EQ(ch.EnsureSqContextDevAddr(), HCCL_SUCCESS);
+    EXPECT_EQ(ch.GetSqContextDevAddr(), 0U);
+    EXPECT_EQ(g_uboeEnsureAllocCalls, 0U);
+}
+
+TEST_F(AicpuTsUboeChannelTest, Ut_EnsureSqContextDevAddr_When_ConnectionsReady_Expect_AllocFillAndIdempotent)
+{
+    FakeEndpoint fe;
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(&fe);
+    auto fakeSock = std::make_unique<FakeSocket>(Hccl::SocketStatus::OK);
+    HcommChannelDesc desc = MakeFakeChannelDesc(fakeSock.get());
+    AicpuTsUboeChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+
+    auto conn = std::make_unique<Hccl::DevUbUboeConnection>(
+        fe.GetRdmaHandle(), Hccl::IpAddress("127.0.0.1"), Hccl::IpAddress("127.0.0.2"), Hccl::OpMode::OPBASE, true,
+        Hccl::HrtUbJfcMode::STARS_POLL, Hccl::IpAddress("127.0.0.1"), Hccl::IpAddress("127.0.0.2"));
+    const uint32_t presetJettyId = 123U;
+    const uint64_t presetSqVa = 0x5678ABCDULL;
+    ASSERT_EQ(
+        conn->SetSharedJettyFields(
+            0, nullptr, presetJettyId, presetSqVa, 0x100, nullptr, 0, 32, 0, Hccl::CqCreateInfo{}, 0, nullptr, nullptr,
+            nullptr, nullptr),
+        HCCL_SUCCESS);
+    ch.connections_.push_back(std::move(conn));
+
+    using DeviceMemAllocRetByValue = hccl::DeviceMem (*)(u64, bool);
+    mockcpp::mockAPI<DeviceMemAllocRetByValue>::get(
+        "hccl::DeviceMem::alloc", "UboeEnsure_DeviceMem_alloc_by_value",
+        static_cast<DeviceMemAllocRetByValue>(&hccl::DeviceMem::alloc))
+        .stubs()
+        .will(invoke(UboeEnsureAllocCounting));
+    MOCKER(hrtMemSyncCopy)
+        .stubs()
+        .will(invoke(+[](void* dst, uint64_t, const void* src, uint64_t count, HcclRtMemcpyKind) {
+            (void)std::memcpy(dst, src, count);
+            return HCCL_SUCCESS;
+        }));
+
+    g_uboeEnsureAllocCalls = 0;
+    EXPECT_EQ(ch.EnsureSqContextDevAddr(), HCCL_SUCCESS);
+    EXPECT_NE(ch.GetSqContextDevAddr(), 0U);
+    EXPECT_EQ(g_uboeEnsureAllocCalls, 1U);
+
+    const SqContext* staged = reinterpret_cast<const SqContext*>(ch.GetSqContextDevAddr());
+    EXPECT_EQ(staged->type, SQ_CONTEXT_TYPE_UB_JFS);
+    EXPECT_EQ(staged->contextInfo.ubJfs.jfsID, presetJettyId);
+    EXPECT_EQ(staged->contextInfo.ubJfs.sqVa, presetSqVa);
+
+    const uint64_t firstAddr = ch.GetSqContextDevAddr();
+    EXPECT_EQ(ch.EnsureSqContextDevAddr(), HCCL_SUCCESS);
+    EXPECT_EQ(ch.GetSqContextDevAddr(), firstAddr);
+    EXPECT_EQ(g_uboeEnsureAllocCalls, 1U);
+}
+
+TEST_F(AicpuTsUboeChannelTest, Ut_EnsureSqContextDevAddr_When_AllocFails_Expect_MemoryError)
+{
+    FakeEndpoint fe;
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(&fe);
+    auto fakeSock = std::make_unique<FakeSocket>(Hccl::SocketStatus::OK);
+    HcommChannelDesc desc = MakeFakeChannelDesc(fakeSock.get());
+    AicpuTsUboeChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+
+    auto conn = std::make_unique<Hccl::DevUbUboeConnection>(
+        fe.GetRdmaHandle(), Hccl::IpAddress("127.0.0.1"), Hccl::IpAddress("127.0.0.2"), Hccl::OpMode::OPBASE, true,
+        Hccl::HrtUbJfcMode::STARS_POLL, Hccl::IpAddress("127.0.0.1"), Hccl::IpAddress("127.0.0.2"));
+    ch.connections_.push_back(std::move(conn));
+
+    using DeviceMemAllocRetByValue = hccl::DeviceMem (*)(u64, bool);
+    mockcpp::mockAPI<DeviceMemAllocRetByValue>::get(
+        "hccl::DeviceMem::alloc", "UboeEnsure_DeviceMem_alloc_fail",
+        static_cast<DeviceMemAllocRetByValue>(&hccl::DeviceMem::alloc))
+        .stubs()
+        .will(invoke(+[](u64, bool) {
+            return hccl::DeviceMem();
+        }));
+
+    g_uboeEnsureAllocCalls = 0;
+    EXPECT_EQ(ch.EnsureSqContextDevAddr(), HCCL_E_MEMORY);
+    EXPECT_EQ(ch.GetSqContextDevAddr(), 0U);
+}
+
+TEST_F(AicpuTsUboeChannelTest, Ut_EnsureSqContextDevAddr_When_H2dCopyFails_Expect_ErrorAndAddrZero)
+{
+    FakeEndpoint fe;
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(&fe);
+    auto fakeSock = std::make_unique<FakeSocket>(Hccl::SocketStatus::OK);
+    HcommChannelDesc desc = MakeFakeChannelDesc(fakeSock.get());
+    AicpuTsUboeChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+
+    auto conn = std::make_unique<Hccl::DevUbUboeConnection>(
+        fe.GetRdmaHandle(), Hccl::IpAddress("127.0.0.1"), Hccl::IpAddress("127.0.0.2"), Hccl::OpMode::OPBASE, true,
+        Hccl::HrtUbJfcMode::STARS_POLL, Hccl::IpAddress("127.0.0.1"), Hccl::IpAddress("127.0.0.2"));
+    ch.connections_.push_back(std::move(conn));
+
+    using DeviceMemAllocRetByValue = hccl::DeviceMem (*)(u64, bool);
+    mockcpp::mockAPI<DeviceMemAllocRetByValue>::get(
+        "hccl::DeviceMem::alloc", "UboeEnsure_DeviceMem_alloc_ok_h2d_fail",
+        static_cast<DeviceMemAllocRetByValue>(&hccl::DeviceMem::alloc))
+        .stubs()
+        .will(invoke(UboeEnsureAllocCounting));
+    MOCKER(hrtMemSyncCopy).stubs().will(returnValue(HCCL_E_INTERNAL));
+
+    g_uboeEnsureAllocCalls = 0;
+    EXPECT_EQ(ch.EnsureSqContextDevAddr(), HCCL_E_INTERNAL);
+    EXPECT_EQ(ch.GetSqContextDevAddr(), 0U);
+    EXPECT_EQ(g_uboeEnsureAllocCalls, 1U);
 }

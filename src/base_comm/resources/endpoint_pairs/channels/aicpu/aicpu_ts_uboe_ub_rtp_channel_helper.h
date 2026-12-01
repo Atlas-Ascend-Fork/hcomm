@@ -51,6 +51,9 @@ public:
 
     IChannelEntity* GetChannelEntity() override { return &aicpuTsEntity_; }
 
+    HcclResult EnsureSqContextDevAddr() override;
+    uint64_t GetSqContextDevAddr() const override { return sqContextDevAddr_; }
+
 protected:
     static constexpr u64 NORMAL_NOTIFY_VAL = 1;
 
@@ -117,6 +120,10 @@ protected:
     std::vector<char> sendFinishMsg_{};
 
     DevBaseAttr devBaseAttr_{};
+
+    // pi/ci 绑定用的 SqContext 及其设备地址（Ensure/Clean/建链重建由上层串行保证）。
+    hccl::DeviceMem sqContextMem_{};
+    uint64_t sqContextDevAddr_{0};
 
 private:
     AicpuTsChannelEntity aicpuTsEntity_;

@@ -220,6 +220,11 @@ public:
 
     virtual IChannelEntity* GetChannelEntity() { return nullptr; }
 
+    // 设备侧 pi/ci 绑定用的 SqContext 地址：Ensure 负责分配（失败上抛），Get 只读返回。
+    // 需要绑定 pi/ci 的通道（URMA/UBOE/UB_RTP）须 override。
+    virtual HcclResult EnsureSqContextDevAddr() { return HCCL_SUCCESS; }
+    virtual uint64_t GetSqContextDevAddr() const { return 0; }
+
     // ------------------ 工厂 ------------------
     static HcclResult CreateChannel(
         EndpointHandle endpointHandle, CommEngine engine, const HcommChannelDesc& channelDesc,
