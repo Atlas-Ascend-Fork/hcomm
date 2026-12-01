@@ -31,7 +31,6 @@ using Hccl::GetPlfDebugConfigValue;
 
 namespace {
 constexpr uint8_t SDMA_OPCODE_MEMCPY = 0;
-constexpr uint32_t TASK_CACHE_LOCAL_MEM_COUNT = 2;
 
 struct OverlapInfo {
     uint64_t overlapBytes = 0;
@@ -146,7 +145,7 @@ HcclResult AicpuTaskCacheEntry::InitCacheEntry(
     const bool hasVOpInfo = !vOpInfo.sendCounts.empty() && !vOpInfo.recvCounts.empty() && !vOpInfo.sdispls.empty()
                             && !vOpInfo.rdispls.empty();
     CHK_PRT_RET(
-        hasRemoteMem && (hasVOpInfo || count <= TASK_CACHE_LOCAL_MEM_COUNT || count % 2 != 0),
+        hasRemoteMem && (hasVOpInfo || count <= TASK_CACHE_LOCAL_MEM_COUNT || count % TASK_CACHE_RANK_MEM_COUNT != 0),
         HCCL_ERROR("[%s] invalid rank memory layout", __func__), HCCL_E_PARA);
     if (hasVOpInfo) {
         const size_t rankSize = vOpInfo.sendCounts.size();
@@ -829,7 +828,7 @@ HcclResult AicpuTaskCacheEntry::RefreshAndLaunch(
 HcclResult AicpuTaskCacheEntry::ValidateOverlap_(const uint64_t* baseAddrs, const uint64_t* memSizes) const
 {
     const size_t rangeCount = hasRemoteMem_ ? cachedBaseAddrs_.size() : TASK_CACHE_LOCAL_MEM_COUNT;
-    for (size_t i = 0; i < rangeCount; i += 2) {
+    for (size_t i = 0; i < rangeCount; i += TASK_CACHE_RANK_MEM_COUNT) {
         const auto recorded = GetOverlapInfo(cachedBaseAddrs_.data() + i, cachedMemSizes_.data() + i);
         const auto current = GetOverlapInfo(baseAddrs + i, memSizes + i);
         CHK_PRT_RET(
@@ -1331,13 +1330,13 @@ HcclResult AicpuTaskCacheEntry::UpdateAddrRefreshInfo_(
 
     if (hasRemoteMem_) {
         if (addrType == AddrType::kAddrTypeRemote) {
-            const size_t rankSize = (cachedBaseAddrs_.size() - TASK_CACHE_LOCAL_MEM_COUNT) / 2;
+            const size_t rankSize = (cachedBaseAddrs_.size() - TASK_CACHE_LOCAL_MEM_COUNT) / TASK_CACHE_RANK_MEM_COUNT;
             CHK_PRT_RET(
                 remoteRankId >= rankSize, HCCL_ERROR("[%s] remoteRank[%u] out of range", __func__, remoteRankId),
                 HCCL_E_PARA);
             // 各rank可以使用相同的虚拟地址，必须限定到WQE所属channel的对端rank
-            startMemIdx = TASK_CACHE_LOCAL_MEM_COUNT + 2 * remoteRankId;
-            endMemIdx = startMemIdx + 2;
+            startMemIdx = TASK_CACHE_LOCAL_MEM_COUNT + TASK_CACHE_RANK_MEM_COUNT * remoteRankId;
+            endMemIdx = startMemIdx + TASK_CACHE_RANK_MEM_COUNT;
         } else {
             // 当前准入仅支持UB通信，远端访问由WQE承载；SDMA/WRITE_VALUE只匹配本端user mem
             endMemIdx = TASK_CACHE_LOCAL_MEM_COUNT;
