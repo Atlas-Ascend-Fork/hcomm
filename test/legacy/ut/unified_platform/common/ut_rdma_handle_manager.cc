@@ -25,6 +25,7 @@
 #include "coll_operator.h"
 #include "json_parser.h"
 #include "rdma_handle_manager.h"
+#include "orion_adapter_rts.h"
 #include "dev_rdma_connection.h"
 #include "rank_table.h"
 #include "timeout_exception.h"
@@ -241,4 +242,192 @@ TEST_F(RdmaHandleManagerTest, get_jfc_handle_create_and_cache_on_miss)
     EXPECT_EQ(mgr.cqInfoMap[newJfc].cqeSize, inCqInfo.cqeSize);
 
     ClearJfcCqCache(mgr);
+}
+
+namespace {
+constexpr u32 UBOE_TEST_DEV_FEATURE = 1U << 19;
+
+u32 g_uboeStubDevPhyId = 0;
+
+HrtDevEidInfo MakeUboeEidInfo()
+{
+    HrtDevEidInfo eidInfo{};
+    eidInfo.ipAddress = IpAddress("192.168.200.1");
+    eidInfo.devFeature = UBOE_TEST_DEV_FEATURE;
+    return eidInfo;
+}
+
+std::vector<HrtDevEidInfo> StubUboeEidInfoList(const HRaInfo&) { return {MakeUboeEidInfo()}; }
+
+HcclResult StubGetEidByIpOk(RdmaHandle, const std::vector<IpAddress>&, std::vector<IpAddress>& eidAddrList)
+{
+    eidAddrList.push_back(IpAddress("192.168.200.2"));
+    return HCCL_SUCCESS;
+}
+
+HcclResult StubHrtGetDevice(s32& userDevId)
+{
+    userDevId = 1;
+    return HCCL_SUCCESS;
+}
+
+HcclResult StubHrtGetPhyIdByUserDevId(s32, DevId& devicePhyIdOut)
+{
+    devicePhyIdOut = static_cast<DevId>(g_uboeStubDevPhyId);
+    return HCCL_SUCCESS;
+}
+} // namespace
+
+static void ClearUboeQueryCache(RdmaHandleManager& mgr, u32 devPhyId, RdmaHandle handle)
+{
+    mgr.rdmaHandleMap[devPhyId][LinkProtoType::UB].clear();
+    mgr.uboeIpv4EidMap.clear();
+    mgr.tokenInfoMap.erase(handle);
+    mgr.activeHandles_.erase(handle);
+}
+
+TEST_F(RdmaHandleManagerTest, uboe_query_ctx_created_once_and_reused_across_ips)
+{
+    const u32 devPhyId = 21;
+    auto& mgr = RdmaHandleManager::GetInstance();
+    RdmaHandle fakeHandle = reinterpret_cast<void*>(0xABCD0001);
+    g_uboeStubDevPhyId = devPhyId;
+
+    MOCKER(HrtGetUboeFlagEnable).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
+    MOCKER(HrtGetDevice).stubs().will(invoke(StubHrtGetDevice));
+    MOCKER(HrtGetDevicePhyIdByUserDevId).stubs().will(invoke(StubHrtGetPhyIdByUserDevId));
+    MOCKER(HrtRaGetDevEidInfoList).stubs().will(invoke(StubUboeEidInfoList));
+    MOCKER(HrtRaUbCtxInit).expects(exactly(1)).will(returnValue(fakeHandle));
+    MOCKER(HrtRaGetEidByIp).stubs().will(invoke(StubGetEidByIpOk));
+
+    IpAddress eidAddr1;
+    mgr.UboeIpv4ToEid(IpAddress("10.10.1.1"), eidAddr1, devPhyId);
+    IpAddress eidAddr2;
+    mgr.UboeIpv4ToEid(IpAddress("10.10.1.2"), eidAddr2, devPhyId);
+
+    EXPECT_EQ(eidAddr1, IpAddress("192.168.200.2"));
+    EXPECT_EQ(eidAddr2, IpAddress("192.168.200.2"));
+    EXPECT_EQ(mgr.rdmaHandleMap[devPhyId][LinkProtoType::UB].size(), 1U);
+
+    ClearUboeQueryCache(mgr, devPhyId, fakeHandle);
+}
+
+TEST_F(RdmaHandleManagerTest, uboe_query_ctx_destroyed_on_deinit)
+{
+    const u32 devPhyId = 22;
+    auto& mgr = RdmaHandleManager::GetInstance();
+    RdmaHandle fakeHandle = reinterpret_cast<void*>(0xABCD0002);
+    g_uboeStubDevPhyId = devPhyId;
+
+    MOCKER(HrtGetUboeFlagEnable).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
+    MOCKER(HrtGetDevice).stubs().will(invoke(StubHrtGetDevice));
+    MOCKER(HrtGetDevicePhyIdByUserDevId).stubs().will(invoke(StubHrtGetPhyIdByUserDevId));
+    MOCKER(HrtRaGetDevEidInfoList).stubs().will(invoke(StubUboeEidInfoList));
+    MOCKER(HrtRaUbCtxInit).stubs().will(returnValue(fakeHandle));
+    MOCKER(HrtRaGetEidByIp).stubs().will(invoke(StubGetEidByIpOk));
+    MOCKER(HrtRaUbCtxDestroy).expects(exactly(1));
+
+    IpAddress eidAddr;
+    mgr.UboeIpv4ToEid(IpAddress("10.10.2.1"), eidAddr, devPhyId);
+    EXPECT_EQ(mgr.rdmaHandleMap[devPhyId][LinkProtoType::UB].size(), 1U);
+
+    mgr.DeInit(devPhyId);
+
+    EXPECT_EQ(mgr.rdmaHandleMap[devPhyId][LinkProtoType::UB].size(), 0U);
+    EXPECT_EQ(mgr.activeHandles_.count(fakeHandle), 0U);
+    mgr.uboeIpv4EidMap.clear();
+}
+
+TEST_F(RdmaHandleManagerTest, uboe_query_failure_keeps_ctx_for_reuse)
+{
+    const u32 devPhyId = 23;
+    auto& mgr = RdmaHandleManager::GetInstance();
+    RdmaHandle fakeHandle = reinterpret_cast<void*>(0xABCD0003);
+    g_uboeStubDevPhyId = devPhyId;
+
+    MOCKER(HrtGetUboeFlagEnable).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
+    MOCKER(HrtGetDevice).stubs().will(invoke(StubHrtGetDevice));
+    MOCKER(HrtGetDevicePhyIdByUserDevId).stubs().will(invoke(StubHrtGetPhyIdByUserDevId));
+    MOCKER(HrtRaGetDevEidInfoList).stubs().will(invoke(StubUboeEidInfoList));
+    MOCKER(HrtRaUbCtxInit).expects(exactly(1)).will(returnValue(fakeHandle));
+    MOCKER(HrtRaGetEidByIp).stubs().will(returnValue(HCCL_E_INTERNAL));
+
+    IpAddress eidAddr;
+    IpAddress defaultAddr;
+    mgr.UboeIpv4ToEid(IpAddress("10.10.3.1"), eidAddr, devPhyId);
+    EXPECT_EQ(eidAddr, defaultAddr);
+
+    mgr.UboeIpv4ToEid(IpAddress("10.10.3.2"), eidAddr, devPhyId);
+
+    EXPECT_EQ(mgr.rdmaHandleMap[devPhyId][LinkProtoType::UB].size(), 1U);
+    ClearUboeQueryCache(mgr, devPhyId, fakeHandle);
+}
+
+TEST_F(RdmaHandleManagerTest, get_uboe_branch_converts_before_lock)
+{
+    const u32 devPhyId = 24;
+    auto& mgr = RdmaHandleManager::GetInstance();
+    RdmaHandle fakeCtxHandle = reinterpret_cast<void*>(0xABCD0004);
+    g_uboeStubDevPhyId = devPhyId;
+
+    MOCKER(HrtGetUboeFlagEnable).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
+    MOCKER(HrtGetDevice).stubs().will(invoke(StubHrtGetDevice));
+    MOCKER(HrtGetDevicePhyIdByUserDevId).stubs().will(invoke(StubHrtGetPhyIdByUserDevId));
+    MOCKER(HrtRaGetDevEidInfoList).stubs().will(invoke(StubUboeEidInfoList));
+    MOCKER(HrtRaUbCtxInit).expects(exactly(2)).will(returnValue(fakeCtxHandle));
+    MOCKER(HrtRaGetEidByIp).stubs().will(invoke(StubGetEidByIpOk));
+
+    BasePortType basePortType(PortDeploymentType::DEV_NET, ConnectProtoType::UB);
+    PortData localPortData(0, basePortType, 0, IpAddress("10.10.4.1"));
+    RdmaHandle res = mgr.Get(devPhyId, localPortData, LinkProtocol::UBOE);
+
+    EXPECT_EQ(res, fakeCtxHandle);
+    EXPECT_EQ(mgr.uboeIpv4EidMap.count(IpAddress("10.10.4.1")), 1U);
+    EXPECT_EQ(mgr.rdmaHandleMap[devPhyId][LinkProtoType::UB].size(), 2U);
+
+    ClearUboeQueryCache(mgr, devPhyId, fakeCtxHandle);
+}
+
+TEST_F(RdmaHandleManagerTest, uboe_query_rejects_invalid_dev_phy_id)
+{
+    auto& mgr = RdmaHandleManager::GetInstance();
+    const u32 invalidDevPhyId = static_cast<u32>(mgr.rdmaHandleMap.size()) + 1U;
+    g_uboeStubDevPhyId = invalidDevPhyId;
+
+    MOCKER(HrtGetUboeFlagEnable).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
+    MOCKER(HrtGetDevice).stubs().will(invoke(StubHrtGetDevice));
+    MOCKER(HrtGetDevicePhyIdByUserDevId).stubs().will(invoke(StubHrtGetPhyIdByUserDevId));
+    MOCKER(HrtRaGetDevEidInfoList).stubs().will(invoke(StubUboeEidInfoList));
+    MOCKER(HrtRaUbCtxInit).expects(never());
+
+    IpAddress eidAddr;
+    IpAddress defaultAddr;
+    mgr.UboeIpv4ToEid(IpAddress("10.10.5.1"), eidAddr, invalidDevPhyId);
+
+    EXPECT_EQ(eidAddr, defaultAddr);
+    EXPECT_TRUE(mgr.uboeIpv4EidMap.empty());
+}
+
+TEST_F(RdmaHandleManagerTest, uboe_query_rejects_null_ctx_handle)
+{
+    const u32 devPhyId = 25;
+    auto& mgr = RdmaHandleManager::GetInstance();
+    g_uboeStubDevPhyId = devPhyId;
+
+    MOCKER(HrtGetUboeFlagEnable).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
+    MOCKER(HrtGetDevice).stubs().will(invoke(StubHrtGetDevice));
+    MOCKER(HrtGetDevicePhyIdByUserDevId).stubs().will(invoke(StubHrtGetPhyIdByUserDevId));
+    MOCKER(HrtRaGetDevEidInfoList).stubs().will(invoke(StubUboeEidInfoList));
+    MOCKER(HrtRaUbCtxInit).stubs().will(returnValue(static_cast<RdmaHandle>(nullptr)));
+    MOCKER(HrtRaGetEidByIp).expects(never());
+
+    IpAddress eidAddr;
+    IpAddress defaultAddr;
+    mgr.UboeIpv4ToEid(IpAddress("10.10.6.1"), eidAddr, devPhyId);
+
+    EXPECT_EQ(eidAddr, defaultAddr);
+    EXPECT_TRUE(mgr.rdmaHandleMap[devPhyId][LinkProtoType::UB].empty());
+    EXPECT_EQ(mgr.tokenInfoMap.count(nullptr), 0U);
+    EXPECT_EQ(mgr.activeHandles_.count(nullptr), 0U);
+    EXPECT_TRUE(mgr.uboeIpv4EidMap.empty());
 }

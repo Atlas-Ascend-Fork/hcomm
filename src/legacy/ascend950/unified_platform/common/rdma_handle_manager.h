@@ -95,6 +95,9 @@ private:
     RdmaHandle
     Create(u32 devPhyId, const LinkProtoType& localProtocolType, const IpAddress& localIp, PortDeploymentType type);
 
+    HcclResult GetEidByAnyEidInfo(
+        s32 userDevId, const HrtDevEidInfo& eidInfo, const IpAddress& ipV4Address, IpAddress& eidAddress);
+
     void CollectHandlesToCleanup(u32 devPhyId, std::vector<HandleInfo>& handlesToCleanup);
     void CleanupJfcHandles(RdmaHandle handle);
     void CleanupRdmaHandleEntry(RdmaHandle handle);
