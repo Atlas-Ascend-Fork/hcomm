@@ -64,6 +64,8 @@ global:
     HcclTaskClear;
     HcclTaskLaunch;
     HcclTaskPrepare;
+    HcommThreadRegisterPollCompletionCallback;
+    HcommThreadUnregisterPollCompletionCallback;
     InitTask;
     LaunchTask;
     LaunchTaskExtend;
