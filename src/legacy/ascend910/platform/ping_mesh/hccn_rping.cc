@@ -259,7 +259,6 @@ HccnResult HccnRpingInitWithCfg(
         initCfg->ub.tpMode != HCCN_RPING_UB_RTP && initCfg->ub.tpMode != HCCN_RPING_UB_CTP
             && initCfg->ub.tpMode != HCCN_RPING_UB_UTP,
         HCCL_ERROR("[HccnRpingInitWithCfg]invalid tpMode[%d].", initCfg->ub.tpMode), HCCN_E_PARA);
-    // 组合校验(仅 UB 模式生效):UM 仅支持 UTP(hccp 层 RsPingCommonImportJetty 硬编码 UTP);RC 支持 RTP/CTP
     CHK_PRT_RET(
         initAttr->mode == HCCN_RPING_MODE_UB && initCfg->ub.taMode == HCCN_RPING_UB_UM
             && initCfg->ub.tpMode != HCCN_RPING_UB_UTP,

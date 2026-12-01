@@ -36,6 +36,7 @@ _Static_assert(sizeof(struct PingLocalCommInfo) == 52U, "PingLocalCommInfo ABI s
 _Static_assert(sizeof(struct PingInitAttr) == 360U, "PingInitAttr ABI size changed");
 _Static_assert(sizeof(struct PingTargetInfo) == 1688U, "PingTargetInfo ABI size changed");
 
+extern void mocker_u64_invoke(stub_u64_fn_t sh, stub_u64_fn_t th, int most);
 extern int RsGetPingCb(struct RaRsDevInfo* rdev, struct RsPingCtxCb** pingCb);
 extern int RsPingUrmaPollRcq(struct RsPingCtxCb* pingCb, int* polledCnt, struct timeval* timestamp2);
 extern void RsPongUrmaHandleSend(struct RsPingCtxCb* pingCb, int polledCnt, struct timeval* timestamp2);
@@ -43,8 +44,8 @@ extern void RsPongUrmaPollRcq(struct RsPingCtxCb* pingCb);
 extern int RsPingUrmaPollScq(struct RsPingCtxCb* pingCb, struct RsPingTargetInfo* target);
 extern struct RsPingPongOps* RsPingUrmaGetOps(void);
 extern struct RsPingPongDfx* RsPingUrmaGetDfx(void);
-extern int
-RsPingCommonImportJetty(urma_context_t* urmaCtx, struct PingQpInfo* target, urma_target_jetty_t** importTjetty);
+extern int RsPingCommonImportJetty(
+    urma_context_t* urmaCtx, urma_tp_type_t tpType, struct PingQpInfo* target, urma_target_jetty_t** importTjetty);
 extern int
 RsPingCommonInitJettyWithAttr(struct RsPingCtxCb* pingCb, union PingQpAttr* attr, struct RsPingLocalJettyCb* jettyCb);
 extern int RsPingCommonInitJfce(struct rs_cb* rscb, struct RsPingCtxCb* pingCb, struct RsPingLocalJettyCb* jettyCb);
@@ -209,10 +210,48 @@ urma_target_jetty_t* RsUrmaImportJettyExFailStub(
     return NULL;
 }
 
+// Capture the tp_type that RsPingCommonImportJetty passes to the driver, used to assert the UM transport decision
+static urma_tp_type_t gImportedTpType = URMA_UTP;
+// Capture the order_type passed to the driver: UM+CTP must carry low layer ordering (OL), UM+UTP keeps the default
+static urma_order_type_t gImportedOrderType = URMA_DEF_ORDER;
+urma_target_jetty_t* RsUrmaImportJettyTpTypeStub(urma_context_t* ctx, urma_rjetty_t* rjetty, urma_token_t* tokenValue)
+{
+    gImportedTpType = rjetty->tp_type;
+    gImportedOrderType = (urma_order_type_t)rjetty->flag.bs.order_type;
+    return (urma_target_jetty_t*)malloc(sizeof(urma_target_jetty_t));
+}
+
+// RsUrmaQueryDevice stub capability switch: 1 means device CTP enabled (feature.bs.ctp_en=1 and CTP priority slot
+// present)
+static uint32_t gQueryDeviceCtpEn = 0;
+// RsUrmaQueryDevice stub UM CTP capability switch: 1 means the device advertises UM-specific CTP (um_tp_cap.bs.ctp)
+static uint32_t gQueryDeviceUmCtp = 0;
+// RsUrmaQueryDevice stub failure switch: 1 forces the query to fail (used to verify the UM UTP fallback)
+static uint32_t gQueryDeviceFail = 0;
+// RsUrmaQueryDevice stub slot switch: 1 keeps the CTP priority slot absent even when ctp_en=1 (used to verify the
+// UM UTP fallback when the capability bit has no matching priority slot)
+static uint32_t gQueryDeviceNoCtpSlot = 0;
+
 int RsUrmaQueryDeviceStub(urma_device_t* dev, urma_device_attr_t* devAttr)
 {
+    if (gQueryDeviceFail) {
+        return -1;
+    }
+    devAttr->dev_cap.feature.bs.ctp_en = gQueryDeviceCtpEn;
+    devAttr->dev_cap.um_tp_cap.bs.ctp = gQueryDeviceUmCtp;
     devAttr->dev_cap.priority_info[0].tp_type.bs.utp = 1;
+    if (gQueryDeviceCtpEn && !gQueryDeviceNoCtpSlot) {
+        devAttr->dev_cap.priority_info[0].tp_type.bs.ctp = 1;
+    }
     return 0;
+}
+
+// Returns a valid non-NULL device so RsPingUrmaPingCbInit can reach the tpType decision (mocker_u64_invoke keeps the
+// full 64-bit pointer return)
+urma_device_t* RsUrmaGetDeviceByEidStub(urma_eid_t eid, urma_transport_type_t type)
+{
+    static urma_device_t urmaDev;
+    return &urmaDev;
 }
 
 urma_jfr_t* RsUrmaCreateJfrStub(urma_context_t* ctx, urma_jfr_cfg_t* cfg)
@@ -577,13 +616,20 @@ void TcRsPongJettyFindAllocTargetNode()
     EXPECT_INT_EQ(ret, -1);
     mocker_clean();
 
+    // pong allocation must pass pingCb.udevCb.tpType through to RsPingCommonImportJetty (no hard-coded fallback)
     pthread_mutex_init(&pingCb.pongMutex, NULL);
     RS_INIT_LIST_HEAD(&pingCb.pongList);
+    pingCb.udevCb.tpType = URMA_CTP;
+    gImportedTpType = URMA_UTP;
     mocker_invoke(RsPongJettyFindTargetNode, RsPongJettyFindTargetNodeStub, 1);
-    mocker(RsPingCommonImportJetty, 1, 0);
+    mocker(RsGetJettyInfo, 1, 0);
+    mocker_u64_invoke((stub_u64_fn_t)RsUrmaImportJetty, (stub_u64_fn_t)RsUrmaImportJettyTpTypeStub, 1);
     ret = RsPongJettyFindAllocTargetNode(&pingCb, &target, &node);
-    free(node);
     EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ((int)gImportedTpType, (int)URMA_CTP);
+    free(node->importTjetty);
+    free(node);
+    node = NULL;
     mocker_clean();
 }
 
@@ -727,19 +773,44 @@ void TcRsPingCommonImportJetty()
     urma_target_jetty_t* importTjetty = NULL;
     struct PingQpInfo target = {0};
     urma_context_t urmaCtx = {0};
+    struct RsPingCtxCb pingCb = {0};
     int ret = 0;
 
+    pingCb.udevCb.urmaCtx = &urmaCtx;
+
+    // CTP decided by capability: rjetty.tp_type keeps udevCb.tpType (CTP) during import, order_type is OL like RC
+    pingCb.udevCb.tpType = URMA_CTP;
+    gImportedTpType = URMA_UTP;
+    gImportedOrderType = URMA_DEF_ORDER;
     mocker(RsGetJettyInfo, 1, 0);
-    ret = RsPingCommonImportJetty(&urmaCtx, &target, &importTjetty);
+    mocker_u64_invoke((stub_u64_fn_t)RsUrmaImportJetty, (stub_u64_fn_t)RsUrmaImportJettyTpTypeStub, 1);
+    ret = RsPingCommonImportJetty(pingCb.udevCb.urmaCtx, (urma_tp_type_t)pingCb.udevCb.tpType, &target, &importTjetty);
     EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ((int)gImportedTpType, (int)URMA_CTP);
+    EXPECT_INT_EQ((int)gImportedOrderType, (int)URMA_OL);
     mocker_clean();
     free(importTjetty);
     importTjetty = NULL;
 
+    // UTP decided by capability: rjetty.tp_type keeps udevCb.tpType (UTP) during import, order_type stays the default
+    pingCb.udevCb.tpType = URMA_UTP;
+    gImportedTpType = URMA_CTP;
+    gImportedOrderType = URMA_OL;
+    mocker(RsGetJettyInfo, 1, 0);
+    mocker_u64_invoke((stub_u64_fn_t)RsUrmaImportJetty, (stub_u64_fn_t)RsUrmaImportJettyTpTypeStub, 1);
+    ret = RsPingCommonImportJetty(pingCb.udevCb.urmaCtx, (urma_tp_type_t)pingCb.udevCb.tpType, &target, &importTjetty);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ((int)gImportedTpType, (int)URMA_UTP);
+    EXPECT_INT_EQ((int)gImportedOrderType, (int)URMA_DEF_ORDER);
+    mocker_clean();
+    free(importTjetty);
+    importTjetty = NULL;
+
+    // Negative: import failure returns -EOPENSRC
     mocker(RsGetJettyInfo, 1, 0);
     mocker(RsUrmaImportJetty, 1, NULL);
     errno = 0;
-    ret = RsPingCommonImportJetty(&urmaCtx, &target, &importTjetty);
+    ret = RsPingCommonImportJetty(pingCb.udevCb.urmaCtx, (urma_tp_type_t)pingCb.udevCb.tpType, &target, &importTjetty);
     EXPECT_INT_EQ(-EOPENSRC, ret);
     mocker_clean();
 }
@@ -1046,6 +1117,34 @@ void TcRsPingUrmaAllocTargetNodeRc()
     mocker_clean();
 }
 
+void TcRsPingUrmaAllocTargetNodeUm()
+{
+    struct RsPingCtxCb pingCb = {0};
+    struct PingTargetInfo target = {0};
+    struct RsPingTargetInfo* node = NULL;
+    urma_context_t urmaCtx = {0};
+    int ret = 0;
+
+    // UM allocation must pass pingCb.udevCb.tpType through to RsPingCommonImportJetty (no hard-coded UTP fallback)
+    pingCb.udevCb.urmaCtx = &urmaCtx;
+    pingCb.udevCb.transMode = URMA_TM_UM;
+    pingCb.udevCb.tpType = URMA_CTP;
+    target.remoteInfo.qpInfo.ub.tokenValue = 0x5678;
+    gImportedTpType = URMA_UTP;
+    mocker(RsGetJettyInfo, 1, 0);
+    mocker_u64_invoke((stub_u64_fn_t)RsUrmaImportJetty, (stub_u64_fn_t)RsUrmaImportJettyTpTypeStub, 1);
+    ret = RsPingUrmaAllocTargetNode(&pingCb, &target, &node);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_ADDR_NE(node, NULL);
+    EXPECT_INT_EQ((int)gImportedTpType, (int)URMA_CTP);
+    free(node->importTjetty);
+    free(node->payloadBuffer);
+    pthread_mutex_destroy(&node->tripMutex);
+    free(node);
+    node = NULL;
+    mocker_clean();
+}
+
 void TcRsPingUrmaPollScqRc()
 {
     struct RsPingCtxCb pingCb = {0};
@@ -1339,6 +1438,104 @@ void TcRsPingUrmaPingCbInitTransMode()
     EXPECT_INT_NE(ret, 0);
     EXPECT_INT_EQ((int)pingCb.udevCb.transMode, (int)URMA_TM_UM);
     mocker_clean();
+
+    // UM mode ignores the upper-layer tpType: UM+UTP is decided as CTP when device ctp_en=1 and UM CTP capability is
+    // advertised
+    attr.version = 1;
+    attr.ub.transMode = URMA_TM_UM;
+    attr.ub.tpType = URMA_UTP;
+    gQueryDeviceCtpEn = 1;
+    gQueryDeviceUmCtp = 1;
+    mocker_invoke(RsGetRsCb, RsGetRsCbUrmaStub, 1);
+    mocker_u64_invoke((stub_u64_fn_t)RsUrmaGetDeviceByEid, (stub_u64_fn_t)RsUrmaGetDeviceByEidStub, 1);
+    mocker_invoke(RsUrmaQueryDevice, RsUrmaQueryDeviceStub, 1);
+    ret = RsPingUrmaPingCbInit(0, &attr, &info, &devIndex, &pingCb);
+    EXPECT_INT_NE(ret, 0);
+    EXPECT_INT_EQ((int)pingCb.udevCb.tpType, (int)URMA_CTP);
+    mocker_clean();
+    gQueryDeviceCtpEn = 0;
+    gQueryDeviceUmCtp = 0;
+
+    // UM mode ignores the upper-layer tpType: CTP passed from upper layer is decided as UTP when device ctp_en=0
+    attr.version = 1;
+    attr.ub.transMode = URMA_TM_UM;
+    attr.ub.tpType = URMA_CTP;
+    gQueryDeviceCtpEn = 0;
+    mocker_invoke(RsGetRsCb, RsGetRsCbUrmaStub, 1);
+    mocker_u64_invoke((stub_u64_fn_t)RsUrmaGetDeviceByEid, (stub_u64_fn_t)RsUrmaGetDeviceByEidStub, 1);
+    mocker_invoke(RsUrmaQueryDevice, RsUrmaQueryDeviceStub, 1);
+    ret = RsPingUrmaPingCbInit(0, &attr, &info, &devIndex, &pingCb);
+    EXPECT_INT_NE(ret, 0);
+    EXPECT_INT_EQ((int)pingCb.udevCb.tpType, (int)URMA_UTP);
+    mocker_clean();
+    gQueryDeviceCtpEn = 0;
+
+    // UM mode falls back to UTP when ctp_en=1 and UM CTP capability is advertised but the priority table carries no CTP
+    // slot: capability bit alone must not force a transport plane that the device cannot serve
+    attr.version = 1;
+    attr.ub.transMode = URMA_TM_UM;
+    attr.ub.tpType = URMA_CTP;
+    gQueryDeviceCtpEn = 1;
+    gQueryDeviceUmCtp = 1;
+    gQueryDeviceNoCtpSlot = 1;
+    mocker_invoke(RsGetRsCb, RsGetRsCbUrmaStub, 1);
+    mocker_u64_invoke((stub_u64_fn_t)RsUrmaGetDeviceByEid, (stub_u64_fn_t)RsUrmaGetDeviceByEidStub, 1);
+    mocker_invoke(RsUrmaQueryDevice, RsUrmaQueryDeviceStub, 1);
+    ret = RsPingUrmaPingCbInit(0, &attr, &info, &devIndex, &pingCb);
+    EXPECT_INT_NE(ret, 0);
+    EXPECT_INT_EQ((int)pingCb.udevCb.tpType, (int)URMA_UTP);
+    mocker_clean();
+    gQueryDeviceCtpEn = 0;
+    gQueryDeviceUmCtp = 0;
+    gQueryDeviceNoCtpSlot = 0;
+
+    // UM mode falls back to UTP when ctp_en=1 and the priority table carries a CTP slot, but the UM-specific CTP
+    // capability bit (um_tp_cap.bs.ctp) is not advertised: CTP may be RC-only in that case, so UM must stay on UTP
+    attr.version = 1;
+    attr.ub.transMode = URMA_TM_UM;
+    attr.ub.tpType = URMA_CTP;
+    gQueryDeviceCtpEn = 1;
+    gQueryDeviceUmCtp = 0;
+    mocker_invoke(RsGetRsCb, RsGetRsCbUrmaStub, 1);
+    mocker_u64_invoke((stub_u64_fn_t)RsUrmaGetDeviceByEid, (stub_u64_fn_t)RsUrmaGetDeviceByEidStub, 1);
+    mocker_invoke(RsUrmaQueryDevice, RsUrmaQueryDeviceStub, 1);
+    ret = RsPingUrmaPingCbInit(0, &attr, &info, &devIndex, &pingCb);
+    EXPECT_INT_NE(ret, 0);
+    EXPECT_INT_EQ((int)pingCb.udevCb.tpType, (int)URMA_UTP);
+    mocker_clean();
+    gQueryDeviceCtpEn = 0;
+    gQueryDeviceUmCtp = 0;
+
+    // RC mode still honors the upper-layer tpType: device ctp_en=1 does not affect RC+RTP (priority stub has no rtp bit
+    // -> -EOPNOTSUPP)
+    attr.version = 1;
+    attr.ub.transMode = URMA_TM_RC;
+    attr.ub.tpType = URMA_RTP;
+    gQueryDeviceCtpEn = 1;
+    mocker_invoke(RsGetRsCb, RsGetRsCbUrmaStub, 1);
+    mocker_u64_invoke((stub_u64_fn_t)RsUrmaGetDeviceByEid, (stub_u64_fn_t)RsUrmaGetDeviceByEidStub, 1);
+    mocker_invoke(RsUrmaQueryDevice, RsUrmaQueryDeviceStub, 1);
+    ret = RsPingUrmaPingCbInit(0, &attr, &info, &devIndex, &pingCb);
+    EXPECT_INT_EQ(ret, -EOPNOTSUPP);
+    EXPECT_INT_EQ((int)pingCb.udevCb.tpType, (int)URMA_RTP);
+    mocker_clean();
+    gQueryDeviceCtpEn = 0;
+
+    // UM mode: device query failure aborts the init flow (query happens once in GetTpPriority, no silent UTP fallback)
+    attr.version = 1;
+    attr.ub.transMode = URMA_TM_UM;
+    attr.ub.tpType = URMA_CTP;
+    gQueryDeviceCtpEn = 1;
+    gQueryDeviceFail = 1;
+    mocker_invoke(RsGetRsCb, RsGetRsCbUrmaStub, 1);
+    mocker_u64_invoke((stub_u64_fn_t)RsUrmaGetDeviceByEid, (stub_u64_fn_t)RsUrmaGetDeviceByEidStub, 1);
+    mocker_invoke(RsUrmaQueryDevice, RsUrmaQueryDeviceStub, 1);
+    ret = RsPingUrmaPingCbInit(0, &attr, &info, &devIndex, &pingCb);
+    EXPECT_INT_NE(ret, 0);
+    EXPECT_INT_EQ((int)pingCb.udevCb.tpType, (int)URMA_CTP);
+    mocker_clean();
+    gQueryDeviceCtpEn = 0;
+    gQueryDeviceFail = 0;
 
     // Illegal transMode: returns -EINVAL at the check, not entering RsUrmaGetDeviceByEid
     attr.version = 1;
