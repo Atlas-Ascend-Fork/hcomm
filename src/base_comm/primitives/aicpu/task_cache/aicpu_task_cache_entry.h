@@ -150,6 +150,9 @@ struct DbSqeProfAndRefreshInfo {
 
 enum class AddrType : uint8_t { kAddrTypeUnknown = 0, kAddrTypeLocal = 1, kAddrTypeRemote = 2 };
 
+// 前两项固定为本端用户 input/output；图模式远端内存及 V 元数据均按每个 rank 固定两项排列。
+constexpr uint32_t TASK_CACHE_LOCAL_MEM_COUNT = 2;
+constexpr uint32_t TASK_CACHE_RANK_MEM_COUNT = 2;
 // 参数资源上限覆盖当前256K rank规模；四个V元数据数组最多占用8 MiB，不依赖上层rank graph头文件。
 // 与coll_communicator_mgr/rank_graph/rank_table_info/rank_table_info.h的MAX_RANKCOUNT保持一致，
 // 联动由ut_aicpu_task_cache_c_adpt.cc中的编译期断言检查。

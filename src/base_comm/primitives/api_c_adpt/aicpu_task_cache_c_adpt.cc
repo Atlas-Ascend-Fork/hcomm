@@ -22,7 +22,6 @@
 using namespace hcomm;
 
 namespace {
-constexpr uint32_t TASK_CACHE_LOCAL_MEM_COUNT = 2;
 constexpr uint64_t TASK_CACHE_V_FORMAT_FLAG = uint64_t{1} << 63;
 
 void DiscardUnsubmittedTaskCacheEntry(const char* tag)
@@ -50,21 +49,24 @@ HcclResult ParseTaskCacheArgs(
     const uint64_t arrayCount = count & ~TASK_CACHE_V_FORMAT_FLAG;
     hasRemoteMem = !isVFormat && arrayCount > TASK_CACHE_LOCAL_MEM_COUNT;
     // V和图模式远端内存均先限制规模，禁止超限参数触发分配或peer数组读取。
-    constexpr uint64_t MAX_ARRAY_COUNT = TASK_CACHE_LOCAL_MEM_COUNT + uint64_t{2} * TASK_CACHE_MAX_RANK_SIZE;
+    constexpr uint64_t MAX_ARRAY_COUNT
+        = TASK_CACHE_LOCAL_MEM_COUNT + uint64_t{TASK_CACHE_RANK_MEM_COUNT} * TASK_CACHE_MAX_RANK_SIZE;
     static_assert(MAX_ARRAY_COUNT <= UINT32_MAX, "Task cache array count must fit in memCount");
     CHK_PRT_RET(
         arrayCount > MAX_ARRAY_COUNT,
         HCCL_ERROR("[%s] array count[%llu] exceeds limit[%llu]", __func__, arrayCount, MAX_ARRAY_COUNT), HCCL_E_PARA);
     memCount = static_cast<uint32_t>(arrayCount);
     CHK_PRT_RET(
-        hasRemoteMem && arrayCount % 2 != 0, HCCL_ERROR("[%s] invalid rank memory array count", __func__), HCCL_E_PARA);
+        hasRemoteMem && arrayCount % TASK_CACHE_RANK_MEM_COUNT != 0,
+        HCCL_ERROR("[%s] invalid rank memory array count", __func__), HCCL_E_PARA);
     if (!isVFormat) {
         return HCCL_SUCCESS; // 非V：前两项为本端，其余按rank排列input/output
     }
     CHK_PRT_RET(
-        arrayCount <= TASK_CACHE_LOCAL_MEM_COUNT || (arrayCount - TASK_CACHE_LOCAL_MEM_COUNT) % 2 != 0,
+        arrayCount <= TASK_CACHE_LOCAL_MEM_COUNT
+            || (arrayCount - TASK_CACHE_LOCAL_MEM_COUNT) % TASK_CACHE_RANK_MEM_COUNT != 0,
         HCCL_ERROR("[%s] invalid V array count", __func__), HCCL_E_PARA);
-    const uint32_t rankSize = (memCount - TASK_CACHE_LOCAL_MEM_COUNT) / 2;
+    const uint32_t rankSize = (memCount - TASK_CACHE_LOCAL_MEM_COUNT) / TASK_CACHE_RANK_MEM_COUNT;
     std::vector<uint64_t>* counts[] = {&vOpInfo.sendCounts, &vOpInfo.recvCounts};
     std::vector<uint64_t>* displs[] = {&vOpInfo.sdispls, &vOpInfo.rdispls};
     // HCOMM没有data type信息：sizes已经是字节数，地址相减得到的displs也是字节偏移。
