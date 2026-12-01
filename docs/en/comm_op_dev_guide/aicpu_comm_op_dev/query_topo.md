@@ -24,7 +24,7 @@ The following table lists the topology information that can be queried through H
 - Queries the ID of the current rank in the communicator.
 
     ```c
-    u32 userRank = INVALID_VALUE_RANKID;
+    uint32_t userRank = INVALID_VALUE_RANKID;
     HcclResult ret = HcclGetRankId(comm, &userRank);
     if (userRank == root && sendBuf == nullptr) {     // sendBuf of the root node cannot be null.
         return HCCL_E_PTR;
@@ -34,7 +34,7 @@ The following table lists the topology information that can be queried through H
 - Query the number of ranks in the communicator.
 
     ```c
-    u32 rankSize = INVALID_VALUE_RANKSIZE;
+    uint32_t rankSize = INVALID_VALUE_RANKSIZE;
     HcclResult ret = HcclGetRankSize(comm, &rankSize);
     if (userRank >= rankSize) {     // rank_id out of range
         return HCCL_E_PARA;
@@ -44,12 +44,12 @@ The following table lists the topology information that can be queried through H
 - Query the link information between the local device and device 0 in the server.
 
     ```c
-    u32 dstRank = 0;
-    u32 srcRank = rank;
+    uint32_t dstRank = 0;
+    uint32_t srcRank = rank;
     CommLink *linkList = nullptr;
-    u32 listSize = 0;
+    uint32_t listSize = 0;
     HcclResult ret = HcclRankGraphGetLinks(comm, 0, srcRank, dstRank, &linkList, &listSize);
-    for (u32 i = 0; i < listSize; ++i) {
+    for (uint32_t i = 0; i < listSize; ++i) {
         CommLink& currentLink = linkList[i]; // Enumerate all link objects.
         if (currentLink.linkAttr.linkProtocol == CommProtocol::COMM_PROTOCOL_HCCS) {
             // Determine and process the HCCS link.
@@ -60,12 +60,12 @@ The following table lists the topology information that can be queried through H
 - Query the number of SuperPoDs in the communicator where the local device resides.
 
     ```c
-    u32 *netlayers = nullptr;
-    u32 netLayersNum = 0;
+    uint32_t *netlayers = nullptr;
+    uint32_t netLayersNum = 0;
     HcclResult ret = HcclRankGraphGetLayers(comm, &netlayers, &netLayersNum); // Obtain the communication network layers in the communicator.
-    u32 superPodNum;
-    u32 level1RankListNum = 0;
-    u32 *level1SizeList = nullptr;
+    uint32_t superPodNum;
+    uint32_t level1RankListNum = 0;
+    uint32_t *level1SizeList = nullptr;
     if (netLayersNum == 3) { // SuperPoD scenario
         ret = HcclRankGraphGetInstSizeListByLayer(comm, 1, &level1SizeList, &level1RankListNum);
         superPodNum = level1RankListNum;
@@ -79,7 +79,7 @@ The following table lists the topology information that can be queried through H
 struct TopoInfo {
     uint32_t rankId; // Used to uniquely identify a rank.
     uint32_t rankSize; // Number of ranks participating in this collective communication.
-    std::vector<u32> rankList; // Set of rank IDs participating in this collective communication.
+    std::vector<uint32_t> rankList; // Set of rank IDs participating in this collective communication.
     CommTopo topoType; // Link connection type: COMM_TOPO_1DMESH/COMM_TOPO_CLOS, etc.
     std::vector<HcclChannelDesc> channels; // Link information between the local rank and other devices.
 };
@@ -102,7 +102,7 @@ HcclResult FillSimpleTopoInfo(HcclComm comm, TopoInfo &topoInfo){
     for (auto remoteRankId : topoInfo.rankList) {
        if (remoteRankId == topoInfo.rankId) {continue;}
        CommLink *linkList = nullptr;
-       u32 listSize = 0;
+       uint32_t listSize = 0;
        uint32_t netLayer = 0;
        ret = HcclRankGraphGetLinks(comm, netLayer, topoInfo.rankId, remoteRankId, &linkList, &listSize);
        // Verify the ret result.

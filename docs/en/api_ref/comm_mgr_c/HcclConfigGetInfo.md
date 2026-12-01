@@ -59,10 +59,10 @@ HcclResult ret = HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_OP_EXPANSION_MODE, siz
 // Query the communication algorithm string.
 char algoInfo[HCCL_COMM_ALGO_MAX_LENGTH];
 uint32_t algoSize = HCCL_COMM_ALGO_MAX_LENGTH; // Must be no less than HCCL_COMM_ALGO_MAX_LENGTH.
-HcclResult ret = HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_HCCL_ALGO, algoSize, algoInfo);
+ret = HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_HCCL_ALGO, algoSize, algoInfo);
 
 // Query the number of UB multi-channels.
 uint32_t multiChannelNum = 0;
 uint32_t numSize = sizeof(uint32_t); // Must be equal to the target type size.
-HcclResult ret = HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_UB_MULTI_CHANNEL_NUM, numSize, &multiChannelNum);
+ret = HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_UB_MULTI_CHANNEL_NUM, numSize, &multiChannelNum);
 ```

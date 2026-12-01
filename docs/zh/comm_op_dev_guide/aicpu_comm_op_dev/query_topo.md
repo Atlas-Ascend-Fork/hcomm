@@ -22,7 +22,7 @@ HCCL控制面接口支持查询的拓扑信息如下表所示。
 - 查询通信域内当前rank的id。
 
     ```c
-    u32 userRank = INVALID_VALUE_RANKID;
+    uint32_t userRank = INVALID_VALUE_RANKID;
     HcclResult ret = HcclGetRankId(comm, &userRank);
     if (userRank == root && sendBuf == nullptr) {     // root节点的sendBuf不允许为空
         return HCCL_E_PTR;
@@ -32,7 +32,7 @@ HCCL控制面接口支持查询的拓扑信息如下表所示。
 - 查询通信域的rank数量。
 
     ```c
-    u32 rankSize = INVALID_VALUE_RANKSIZE;
+    uint32_t rankSize = INVALID_VALUE_RANKSIZE;
     HcclResult ret = HcclGetRankSize(comm, &rankSize);
     if (userRank >= rankSize) {     // rank_id超出范围
         return HCCL_E_PARA;
@@ -42,12 +42,12 @@ HCCL控制面接口支持查询的拓扑信息如下表所示。
 - 查询本卡与Server内0号卡之间的链路信息。
 
     ```c
-    u32 dstRank = 0;
-    u32 srcRank = rank;
+    uint32_t dstRank = 0;
+    uint32_t srcRank = rank;
     CommLink *linkList = nullptr;
-    u32 listSize = 0;
+    uint32_t listSize = 0;
     HcclResult ret = HcclRankGraphGetLinks(comm, 0, srcRank, dstRank, &linkList, &listSize);
-    for (u32 i = 0; i < listSize; ++i) {
+    for (uint32_t i = 0; i < listSize; ++i) {
         CommLink& currentLink = linkList[i]; // 枚举所有链路对象
         if (currentLink.linkAttr.linkProtocol == CommProtocol::COMM_PROTOCOL_HCCS) {
             // 对HCCS链路的判断处理
@@ -58,12 +58,12 @@ HCCL控制面接口支持查询的拓扑信息如下表所示。
 - 查询本卡所在通信域包含的超节点数量。
 
     ```c
-    u32 *netlayers = nullptr;
-    u32 netLayersNum = 0;
+    uint32_t *netlayers = nullptr;
+    uint32_t netLayersNum = 0;
     HcclResult ret = HcclRankGraphGetLayers(comm, &netlayers, &netLayersNum); // 获取通信域中包含的通信网络层次
-    u32 superPodNum;
-    u32 level1RankListNum = 0;
-    u32 *level1SizeList = nullptr;
+    uint32_t superPodNum;
+    uint32_t level1RankListNum = 0;
+    uint32_t *level1SizeList = nullptr;
     if (netLayersNum == 3) { // 超节点场景
         ret = HcclRankGraphGetInstSizeListByLayer(comm, 1, &level1SizeList, &level1RankListNum);
         superPodNum = level1RankListNum;
@@ -77,7 +77,7 @@ HCCL控制面接口支持查询的拓扑信息如下表所示。
 struct TopoInfo {
     uint32_t rankId; // 用以唯一标识一个rank
     uint32_t rankSize; // 参与此次集合通信的rank的数量
-    std::vector<u32> rankList; // 参与此次集合通信的rank的rankId集合
+    std::vector<uint32_t> rankList; // 参与此次集合通信的rank的rankId集合
     CommTopo topoType; // 链路连接类型：COMM_TOPO_1DMESH/COMM_TOPO_CLOS等
     std::vector<HcclChannelDesc> channels; // 本rank和其他卡之间的链路信息
 };
@@ -100,7 +100,7 @@ HcclResult FillSimpleTopoInfo(HcclComm comm, TopoInfo &topoInfo){
     for (auto remoteRankId : topoInfo.rankList) {
        if (remoteRankId == topoInfo.rankId) {continue;}
        CommLink *linkList = nullptr;
-       u32 listSize = 0;
+       uint32_t listSize = 0;
        uint32_t netLayer = 0;
        ret = HcclRankGraphGetLinks(comm, netLayer, topoInfo.rankId, remoteRankId, &linkList, &listSize);
        // 校验ret结果

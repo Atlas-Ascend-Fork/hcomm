@@ -144,7 +144,9 @@ ccu::Array<ccu::Event> events(5);
 - 加法
 
     ```c
-    Variable x=5, y=3, z;  
+    Variable x, y, z;
+    x = 5;
+    y = 3;
     z = x+y;  
     Address addr1, addr2;
     // ... 

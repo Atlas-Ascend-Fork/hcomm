@@ -146,7 +146,9 @@ As shown in the figure, the CCU provides the following data movement capabilitie
 - Addition
 
     ```c
-    Variable x=5, y=3, z;  
+    Variable x, y, z;
+    x = 5;
+    y = 3;
     z = x+y;  
     Address addr1, addr2;
     // ... 
@@ -244,7 +246,8 @@ ccu::NotifyWait(channelHandle, 0, 0x12);
 
   ```c
   CCU_IF(counter != limit) {
-       // then-block} 
+       // then-block
+  }
   CCU_ELSE {
        // else-block
   } 
