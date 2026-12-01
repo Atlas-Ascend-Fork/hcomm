@@ -1049,8 +1049,8 @@ HcclResult RankInfoDetectService::TearDown()
         }
     }
 
-    s32 logicDevId = 0;
-    if (HrtGetDevice(logicDevId) != HCCL_SUCCESS) {
+    s32 logicDevId = devLogicId_;
+    if (logicDevId < 0 && HrtGetDevice(logicDevId) != HCCL_SUCCESS) {
         HCCL_WARNING("[%s] HrtGetDevice failed", __func__);
     }
     if (EnvConfig::GetInstance().GetHostNicConfig().GetHostSocketPortRange().size() > 0

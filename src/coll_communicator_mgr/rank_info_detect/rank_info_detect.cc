@@ -59,6 +59,7 @@ HcclResult RankInfoDetect::TriggerGrowCollect(u32 newRankCount, RankTableInfo& m
         auto prevConnSockets = rankInfoDetectService_->StealConnSockets();
         // 先构造新 service，替换后再启动线程，保证线程创建失败时仍由 Shutdown 统一回收。
         auto newService = std::make_shared<RankInfoDetectService>(devPhyId_, serverSocket, identifier_, wlistInfo_);
+        newService->SetDevLogicId(devLogicId_);
         newService->SetRankTable(std::move(prevRankTable));
         newService->SetConnSockets(std::move(prevConnSockets));
         newService->SetRootRankId(rootHandle_.rootRankId);
@@ -280,6 +281,7 @@ HcclResult RankInfoDetect::SetupServer(HcclRootHandleV2& rootHandle)
         CHK_RET(StopPersistentServer());
     }
     rankInfoDetectService_ = std::make_shared<RankInfoDetectService>(devPhyId_, serverSocket, identifier_, wlistInfo_);
+    rankInfoDetectService_->SetDevLogicId(devLogicId_);
     auto service = rankInfoDetectService_; // shared_ptr 副本，供线程持有
     u32 listenPort = serverSocket->GetListenPort();
     auto errorContext = hrtErrMGetErrorContextPub();
@@ -471,6 +473,7 @@ HcclResult RankInfoDetect::SetupAgent(u32 rankSize, u32 rankId, const HcclRootHa
     // 1. 创建RankInfoDetectClient对象
     TRY_CATCH_RETURN(rankInfoDetectClient
                      = std::make_shared<RankInfoDetectClient>(devPhyId_, rankSize, rankId, clientSocket););
+    rankInfoDetectClient->SetDevLogicId(devLogicId_);
 
     // 2. 调用RankInfoDetectClient.Setup, 获取rankTable
     rankInfoDetectClient->SetNetLayerSelection(netLayerSelection_);
