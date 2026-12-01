@@ -943,8 +943,8 @@ void RankInfoDetectClient::SocketTearDown(u32 devPhyId)
         return;
     }
     const IpAddress& hostIp = hostSocket_->GetLocalIp();
-    s32 devLogicId = 0;
-    if (HrtGetDevice(devLogicId) != HCCL_SUCCESS) {
+    s32 devLogicId = devLogicId_;
+    if (devLogicId < 0 && HrtGetDevice(devLogicId) != HCCL_SUCCESS) {
         HCCL_WARNING("[RankInfoDetectClient::SocketTearDown] HrtGetDevice failed");
     }
     if (hostSocketRegistered_) {
@@ -992,12 +992,14 @@ HcclResult RankInfoDetectClient::TearDown()
     }
 
     // 同步释放 RA 引用：detach 线程无法保证在进程退出前完成，也会与 manager 静态析构产生竞态。
-    s32 devId = 0;
-    if (HrtGetDevice(devId) != HCCL_SUCCESS) {
+    s32 logicDevId = devLogicId_;
+    // 如果 logicDevId > 0，则不会调用 HrtGetDevice
+    if (logicDevId < 0 && HrtGetDevice(logicDevId) != HCCL_SUCCESS) {
         HCCL_WARNING("[%s] HrtGetDevice failed", __func__);
     }
     EXCEPTION_CATCH(
-        HccpPeerManager::GetInstance().DeInit(devId), HCCL_ERROR("[RankInfoDetectClient::TearDown] DeInit exception"));
+        HccpPeerManager::GetInstance().DeInit(logicDevId),
+        HCCL_ERROR("[RankInfoDetectClient::TearDown] DeInit exception"));
 
     HCCL_INFO("[RankInfoDetectClient::%s] end.", __func__);
     return HCCL_SUCCESS;

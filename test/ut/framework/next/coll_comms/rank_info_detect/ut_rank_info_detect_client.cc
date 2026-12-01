@@ -191,7 +191,6 @@ protected:
         MOCKER(HrtRaSocketInit).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(socketHandle));
         MOCKER(HrtRaSocketDeInit).stubs().with(mockcpp::any());
         MOCKER_CPP(&HccpPeerManager::Init).stubs().with(mockcpp::any());
-        MOCKER_CPP(&HccpPeerManager::DeInit).stubs().with(mockcpp::any());
         MOCKER(HrtGetDevice).stubs().with(outBound(0)).will(returnValue(HcclResult::HCCL_SUCCESS));
         MOCKER_CPP(&HostSocketHandleManager::Destroy).stubs().with(mockcpp::any(), mockcpp::any());
         IpAddress serverIp = IpAddress("10.0.0.10");
@@ -206,6 +205,7 @@ protected:
             socketHandle, hostIp_, hostPort, serverIp, clientSocketTag, SocketRole::CLIENT, NicType::DEVICE_NIC_TYPE);
         SocketAgent socketAgent_ = SocketAgent(clientSocket_.get());
         rankInfoDetectClient_ = new RankInfoDetectClient(devPhyId_, rankSize_, rankId_, clientSocket_);
+        rankInfoDetectClient_->SetDevLogicId(0);
     }
 
     virtual void TearDown()
@@ -1565,6 +1565,15 @@ TEST_F(RankInfoDetectClientTest, Ut_TearDown_HostSocketNull_Expect_EarlyReturn)
 
     // When & Then: TearDown should return immediately without any side effects
     EXPECT_NO_THROW(rankInfoDetectClient_->SocketTearDown(0));
+}
+
+TEST_F(RankInfoDetectClientTest, Ut_TearDown_When_DeviceChanged_Expect_UseBoundDevLogicId)
+{
+    constexpr s32 boundDevLogicId = 7;
+    rankInfoDetectClient_->SetDevLogicId(boundDevLogicId);
+    MOCKER_CPP(&HccpPeerManager::DeInit).expects(once()).with(eq(boundDevLogicId));
+
+    EXPECT_EQ(rankInfoDetectClient_->TearDown(), HCCL_SUCCESS);
 }
 
 // 抢占端口成功后，hostSocket_ 应登记到 SocketManager::GetServerSocketMap()，hostSocketRegistered_ 置 true

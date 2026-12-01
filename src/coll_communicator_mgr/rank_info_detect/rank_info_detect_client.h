@@ -56,6 +56,7 @@ public:
           clientSocket_(clientSocket),
           socketAgent_(clientSocket.get())
     {}
+    void SetDevLogicId(s32 devLogicId) { devLogicId_ = devLogicId; }
     ~RankInfoDetectClient();
 
     HcclResult TearDown();
@@ -73,6 +74,7 @@ private:
     NetLayerCheckInfo localNetLayerCheck_{};
     NetLayerCheckInfo remoteNetLayerCheck_{};
     u32 devPhyId_{0};
+    s32 devLogicId_{-1}; // 创建时绑定的设备逻辑号，TearDown DeInit 必须与 Init 保持一致
     u32 rankSize_{0};
     u32 rankId_{0};
     u32 rootRankId_{UINT32_MAX};

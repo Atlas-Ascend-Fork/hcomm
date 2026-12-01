@@ -76,6 +76,7 @@ public:
           identifier_(identifier),
           wlistInfo_(wlistInfo)
     {}
+    void SetDevLogicId(s32 devLogicId) { devLogicId_ = devLogicId; }
     ~RankInfoDetectService();
 
     HcclResult Setup();
@@ -154,6 +155,7 @@ public:
 private:
     std::map<u32, NetLayerCheckInfo> netLayerCheckInfos_{};
     u32 devPhyId_{0};
+    s32 devLogicId_{-1};    // 创建时绑定的设备逻辑号，TearDown DeInit 必须与 Init 保持一致
     u32 groupFirstRank_{0}; // 本组首 rankId（单 root 为 0）
     shared_ptr<Socket> serverSocket_{nullptr};
     u32 listenPort_{0}; ///< 缓存 listen port，TearDown 置空 serverSocket_ 后 GetStatus/SetStatus 仍可用
