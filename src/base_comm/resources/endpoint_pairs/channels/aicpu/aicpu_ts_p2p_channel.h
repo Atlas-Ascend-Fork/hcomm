@@ -18,6 +18,7 @@
 
 #include "../channel.h"
 #include "aicpu_ts_channel_entity.h"
+#include "aicpu_ts_channel_entity_resources.h"
 
 #include "../../../../../../legacy/ascend950/unified_platform/resource/socket/socket.h"
 #include "p2p_transport.h"
@@ -41,6 +42,7 @@ public:
     HcclResult Resume() override;
 
     HcclResult H2DResPack(std::vector<char>& buffer);
+    HcclResult BuildDeviceEntity(ChannelHandle compatChannelHandle, ChannelHandle& entityHandle);
 
     IChannelEntity* GetChannelEntity() override { return &aicpuTsEntity_; }
 
@@ -56,6 +58,7 @@ private:
     HcclResult PackOpData(std::vector<char>& data);
     HcclResult SetModuleDataName(Hccl::ModuleData& module, const std::string& name) const;
 
+    AicpuChannelEntityResources entityResources_;
     AicpuTsChannelEntity aicpuTsEntity_;
     std::unique_ptr<Hccl::P2PTransport> memTransport_{nullptr};
     std::vector<std::unique_ptr<Hccl::P2PConnection>> connections_{};

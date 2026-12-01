@@ -30,6 +30,9 @@ constexpr uint32_t UB_WQE_NUM_PER_SQE = 4U; // URMA约束每个SQE包含4个WQEB
 constexpr size_t URMA_EID_SIZE = 16U;
 constexpr u32 STREAM_RES_TYPE = static_cast<u32>(Hccl::AicpuResMgrType::STREAM);
 constexpr size_t DRAIN_RESOURCE_NUM = 2U; // drain notify + drain buffer
+constexpr size_t PCIE_NOTIFY_SIZE = sizeof(uint32_t) * 2U;
+constexpr size_t PCIE_REMOTE_NOTIFY_SIZE = sizeof(uint64_t) * 2U + sizeof(uint32_t);
+constexpr size_t PCIE_BUFFER_SIZE = sizeof(uint64_t) * 2U;
 
 class ChannelEntityReader {
 public:
@@ -111,6 +114,47 @@ void FillRegedNotify(RegedNotifyEntity& notify, const ChannelRemoteResource& res
     notify.notifyInfo.rmaRt.notifyId = static_cast<int32_t>(resource.notifyId);
     notify.notifyInfo.rmaRt.size = static_cast<uint32_t>(resource.size);
     FillUrmaProtection(notify.notifyInfo.rmaRt.protectionInfo, resource.tokenId, resource.tokenValue);
+}
+
+bool ReadPcieRemoteNotify(
+    const std::vector<char>& data, size_t offset, uint64_t& addr, uint64_t& size, uint32_t& notifyId)
+{
+    ChannelEntityReader reader(data.data() + offset, PCIE_REMOTE_NOTIFY_SIZE);
+    return reader.Read(addr) && reader.Read(size) && reader.Read(notifyId);
+}
+
+bool ReadPcieLocalNotify(const std::vector<char>& data, size_t offset, uint32_t& notifyId, uint32_t& devPhyId)
+{
+    ChannelEntityReader reader(data.data() + offset, PCIE_NOTIFY_SIZE);
+    return reader.Read(notifyId) && reader.Read(devPhyId);
+}
+
+bool ReadPcieBuffer(const std::vector<char>& data, size_t offset, uint64_t& addr, uint64_t& size)
+{
+    ChannelEntityReader reader(data.data() + offset, PCIE_BUFFER_SIZE);
+    return reader.Read(addr) && reader.Read(size);
+}
+
+HcclResult FillPcieBuffer(const std::vector<char>& data, size_t& cursor, uint32_t index, RegedBufferEntity& buffer)
+{
+    uint64_t addr = 0;
+    uint64_t size = 0;
+    CHK_PRT_RET(
+        !ReadPcieBuffer(data, cursor, addr, size), HCCL_ERROR("[%s] invalid PCIE buffer[%u].", __func__, index),
+        HCCL_E_PARA);
+    cursor += PCIE_BUFFER_SIZE;
+    buffer = {};
+    if (addr == 0 && size == 0) {
+        buffer.type = REGED_BUFFER_INVALID;
+        return HCCL_SUCCESS;
+    }
+    CHK_PRT_RET(
+        addr == 0 || size == 0,
+        HCCL_ERROR("[%s] invalid PCIE buffer[%u], addr[%llu], size[%llu].", __func__, index, addr, size), HCCL_E_PARA);
+    buffer.type = REGED_BUFFER_IPC;
+    buffer.bufferInfo.ipc.addr = addr;
+    buffer.bufferInfo.ipc.size = size;
+    return HCCL_SUCCESS;
 }
 
 template <typename Resource>
@@ -241,9 +285,151 @@ HcclResult StageToDevice(const std::vector<T>& source, hcomm::DeviceMem& mem, T*
     return HCCL_SUCCESS;
 }
 
+HcclResult StagePcieEntity(
+    ChannelEntity& entity, const std::vector<RegedNotifyEntity>& localNotifies,
+    const std::vector<RegedNotifyEntity>& remoteNotifies, const std::vector<RegedBufferEntity>& localBuffers,
+    const std::vector<RegedBufferEntity>& remoteBuffers, DeviceMem& localNotifiesMem, DeviceMem& remoteNotifiesMem,
+    DeviceMem& localBuffersMem, DeviceMem& remoteBuffersMem, DeviceMem& entityMem, ChannelHandle& entityHandle)
+{
+    CHK_RET(StageToDevice(localNotifies, localNotifiesMem, entity.localNotifyAddr));
+    CHK_RET(StageToDevice(remoteNotifies, remoteNotifiesMem, entity.remoteNotifyAddr));
+    CHK_RET(StageToDevice(localBuffers, localBuffersMem, entity.localBufferAddr));
+    CHK_RET(StageToDevice(remoteBuffers, remoteBuffersMem, entity.remoteBufferAddr));
+
+    entityMem = DeviceMem::alloc(sizeof(ChannelEntity));
+    CHK_PRT_RET(!entityMem, HCCL_ERROR("[%s] alloc device entity failed.", __func__), HCCL_E_MEMORY);
+    CHK_RET(hrtMemSyncCopy(
+        entityMem.ptr(), sizeof(ChannelEntity), &entity, sizeof(ChannelEntity),
+        HcclRtMemcpyKind::HCCL_RT_MEMCPY_KIND_HOST_TO_DEVICE));
+    entityHandle = reinterpret_cast<ChannelHandle>(entityMem.ptr());
+    return HCCL_SUCCESS;
+}
+
 } // namespace
 
 namespace hcomm {
+
+HcclResult AicpuChannelEntityResources::BuildPcie(
+    const std::vector<char>& packedChannelData, CommEngine engine, CommProtocol protocol, ChannelHandle originHandle,
+    ChannelHandle& entityHandle)
+{
+    CHK_PRT_RET(
+        protocol != COMM_PROTOCOL_PCIE,
+        HCCL_ERROR("[%s] protocol[%u] is not PCIE.", __func__, static_cast<uint32_t>(protocol)), HCCL_E_PARA);
+
+    Hccl::AicpuResPackageHelper packageHelper;
+    std::vector<Hccl::ModuleData> dataVec = packageHelper.ParsePackedData(packedChannelData);
+    CHK_PRT_RET(
+        STREAM_RES_TYPE >= dataVec.size(),
+        HCCL_ERROR("[%s] invalid packed channel data, size[%zu].", __func__, dataVec.size()), HCCL_E_PARA);
+
+    Hccl::BinaryStream binaryStream(dataVec[STREAM_RES_TYPE].data);
+    std::vector<char> transportUniqueId;
+    binaryStream >> transportUniqueId;
+    CHK_PRT_RET(transportUniqueId.empty(), HCCL_ERROR("[%s] transport unique id is empty.", __func__), HCCL_E_PARA);
+
+    ChannelEntityReader reader(transportUniqueId.data(), transportUniqueId.size());
+    uint32_t transportType = 0;
+    uint32_t notifyNum = 0;
+    uint32_t bufferNum = 0;
+    CHK_PRT_RET(
+        !reader.Read(transportType) || !reader.Read(notifyNum) || !reader.Read(bufferNum),
+        HCCL_ERROR(
+            "[%s] invalid PCIE transport unique id header, transportType[%u], notifyNum[%u], bufferNum[%u].", __func__,
+            transportType, notifyNum, bufferNum),
+        HCCL_E_PARA);
+    (void)transportType;
+
+    std::vector<char> localNotifyData;
+    std::vector<char> remoteNotifyData;
+    std::vector<char> localBufferData;
+    std::vector<char> remoteBufferData;
+    CHK_PRT_RET(
+        !reader.ReadVector(localNotifyData) || !reader.ReadVector(remoteNotifyData)
+            || !reader.ReadVector(localBufferData) || !reader.ReadVector(remoteBufferData),
+        HCCL_ERROR("[%s] invalid PCIE transport unique id resource sections.", __func__), HCCL_E_PARA);
+
+    size_t localNotifyOffset = 0;
+    size_t remoteNotifyOffset = 0;
+    size_t localBufferOffset = 0;
+    size_t remoteBufferOffset = 0;
+
+    ChannelEntity entity{};
+    entity.compatChannelHandle = originHandle;
+
+    std::vector<RegedNotifyEntity> localNotifies;
+    localNotifies.reserve(notifyNum);
+    for (uint32_t index = 0; index < notifyNum; ++index) {
+        uint32_t notifyId = 0;
+        uint32_t devPhyId = 0;
+        CHK_PRT_RET(
+            !ReadPcieLocalNotify(localNotifyData, localNotifyOffset, notifyId, devPhyId),
+            HCCL_ERROR("[%s] invalid PCIE local notify[%u].", __func__, index), HCCL_E_PARA);
+        localNotifyOffset += PCIE_NOTIFY_SIZE;
+        CHK_PRT_RET(
+            !IsValidNotifyId(notifyId),
+            HCCL_ERROR("[%s] invalid PCIE local notify[%u], id[%u].", __func__, index, notifyId), HCCL_E_PARA);
+        RegedNotifyEntity notify{};
+        notify.type = REGED_NOTIFY_IPC_RT;
+        notify.notifyInfo.ipcRt.addr = 0;
+        notify.notifyInfo.ipcRt.size = 0;
+        notify.notifyInfo.ipcRt.notifyId = static_cast<int32_t>(notifyId);
+        localNotifies.push_back(notify);
+    }
+
+    std::vector<RegedNotifyEntity> remoteNotifies;
+    remoteNotifies.reserve(notifyNum);
+    for (uint32_t index = 0; index < notifyNum; ++index) {
+        uint64_t addr = 0;
+        uint64_t size = 0;
+        uint32_t notifyId = 0;
+        CHK_PRT_RET(
+            !ReadPcieRemoteNotify(remoteNotifyData, remoteNotifyOffset, addr, size, notifyId),
+            HCCL_ERROR("[%s] invalid PCIE remote notify[%u].", __func__, index), HCCL_E_PARA);
+        remoteNotifyOffset += PCIE_REMOTE_NOTIFY_SIZE;
+        CHK_PRT_RET(
+            (notifyId != UINT32_MAX && (addr == 0 || size < sizeof(uint32_t))) || !IsValidNotifyId(notifyId),
+            HCCL_ERROR(
+                "[%s] invalid PCIE remote notify[%u], addr[%llu], size[%llu], id[%u].", __func__, index, addr, size,
+                notifyId),
+            HCCL_E_PARA);
+        RegedNotifyEntity notify{};
+        notify.type = REGED_NOTIFY_IPC_RT;
+        notify.notifyInfo.ipcRt.addr = addr;
+        notify.notifyInfo.ipcRt.size = static_cast<uint32_t>(size);
+        notify.notifyInfo.ipcRt.notifyId = static_cast<int32_t>(notifyId);
+        remoteNotifies.push_back(notify);
+    }
+
+    std::vector<RegedBufferEntity> localBuffers;
+    std::vector<RegedBufferEntity> remoteBuffers;
+    localBuffers.reserve(bufferNum);
+    remoteBuffers.reserve(bufferNum);
+    for (uint32_t index = 0; index < bufferNum; ++index) {
+        RegedBufferEntity buffer{};
+        CHK_RET(FillPcieBuffer(localBufferData, localBufferOffset, index, buffer));
+        localBuffers.push_back(buffer);
+    }
+    for (uint32_t index = 0; index < bufferNum; ++index) {
+        RegedBufferEntity buffer{};
+        CHK_RET(FillPcieBuffer(remoteBufferData, remoteBufferOffset, index, buffer));
+        remoteBuffers.push_back(buffer);
+    }
+    entity.abiHeader = {HCOMM_CHANNEL_ENTITY_VERSION, HCOMM_CHANNEL_ENTITY_MAGIC_WORD, sizeof(ChannelEntity), 0};
+    entity.engine = engine;
+    entity.protocol = protocol;
+    entity.localNotifyNum = notifyNum;
+    entity.remoteNotifyNum = notifyNum;
+    entity.localBufferNum = bufferNum;
+    entity.remoteBufferNum = bufferNum;
+    entity.sqNum = 0;
+    entity.cqNum = 0;
+
+    entity_ = entity;
+    return StagePcieEntity(
+        entity_, localNotifies, remoteNotifies, localBuffers, remoteBuffers, localNotifies_, remoteNotifies_,
+        localBuffers_, remoteBuffers_, entityMem_, entityHandle);
+}
 
 HcclResult AicpuChannelEntityResources::Build(
     const std::vector<char>& packedChannelData, CommEngine engine, CommProtocol protocol, ChannelHandle originHandle,

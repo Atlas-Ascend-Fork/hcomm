@@ -15,6 +15,7 @@
 #define private public
 #define protected public
 #include "aicpu/aicpu_ts_p2p_channel.h"
+#include "aicpu/aicpu_ts_channel_entity_resources.h"
 #include "endpoint.h"
 #include "buffer/local_ipc_rma_buffer_v2.h"
 #include "makebufs_helper.h"
@@ -283,6 +284,302 @@ TEST_F(AicpuTsP2pChannelTest, Ut_GetNotifyBuildMode_Expect_BUILD_LOCAL)
     HcommChannelDesc desc{};
     AicpuTsP2pChannel ch(reinterpret_cast<EndpointHandle>(&endpoint), desc, COMM_ENGINE_RESERVED);
     EXPECT_EQ(ch.GetNotifyBuildMode(), NotifyBuildMode::BUILD_LOCAL);
+}
+
+static std::vector<Hccl::ModuleData> BuildPcieEntityModules(
+    const std::vector<char>& localNotifyData, const std::vector<char>& remoteNotifyData,
+    const std::vector<char>& localBufferData, const std::vector<char>& remoteBufferData, uint32_t notifyNum,
+    uint32_t bufferNum)
+{
+    Hccl::BinaryStream inner;
+    inner << static_cast<uint32_t>(0); // transportType
+    inner << notifyNum;
+    inner << bufferNum;
+    inner << localNotifyData;
+    inner << remoteNotifyData;
+    inner << localBufferData;
+    inner << remoteBufferData;
+    std::vector<char> transportId;
+    inner.Dump(transportId);
+
+    Hccl::ModuleData module{};
+    Hccl::BinaryStream outer;
+    outer << transportId;
+    outer.Dump(module.data);
+    std::vector<Hccl::ModuleData> modules(Hccl::AicpuResMgrType::STREAM + 1U);
+    modules[Hccl::AicpuResMgrType::STREAM] = module;
+    return modules;
+}
+
+static std::vector<char> BuildPcieLocalNotifyData(uint32_t notifyId)
+{
+    std::vector<char> data(sizeof(uint32_t) * 2U, 0);
+    (void)std::memcpy(data.data(), &notifyId, sizeof(notifyId));
+    return data;
+}
+
+static std::vector<char> BuildPcieLocalNotifyData(const std::vector<uint32_t>& notifyIds)
+{
+    std::vector<char> data;
+    for (const auto notifyId : notifyIds) {
+        auto record = BuildPcieLocalNotifyData(notifyId);
+        data.insert(data.end(), record.begin(), record.end());
+    }
+    return data;
+}
+
+static std::vector<char> BuildPcieRemoteNotifyData(uint64_t addr, uint64_t size, uint32_t notifyId)
+{
+    std::vector<char> data(sizeof(uint64_t) * 2U + sizeof(uint32_t), 0);
+    size_t offset = 0;
+    (void)std::memcpy(data.data() + offset, &addr, sizeof(addr));
+    offset += sizeof(addr);
+    (void)std::memcpy(data.data() + offset, &size, sizeof(size));
+    offset += sizeof(size);
+    (void)std::memcpy(data.data() + offset, &notifyId, sizeof(notifyId));
+    return data;
+}
+
+static std::vector<char>
+BuildPcieRemoteNotifyData(const std::vector<std::tuple<uint64_t, uint64_t, uint32_t>>& notifies)
+{
+    std::vector<char> data;
+    for (const auto& [addr, size, notifyId] : notifies) {
+        auto record = BuildPcieRemoteNotifyData(addr, size, notifyId);
+        data.insert(data.end(), record.begin(), record.end());
+    }
+    return data;
+}
+
+static std::vector<char> BuildPcieBufferData(uint64_t addr, uint64_t size)
+{
+    std::vector<char> data(sizeof(uint64_t) * 2U, 0);
+    (void)std::memcpy(data.data(), &addr, sizeof(addr));
+    (void)std::memcpy(data.data() + sizeof(addr), &size, sizeof(size));
+    return data;
+}
+
+static std::vector<char> BuildPcieBufferData(const std::vector<std::pair<uint64_t, uint64_t>>& buffers)
+{
+    std::vector<char> data;
+    for (const auto& [addr, size] : buffers) {
+        auto record = BuildPcieBufferData(addr, size);
+        data.insert(data.end(), record.begin(), record.end());
+    }
+    return data;
+}
+
+TEST_F(AicpuTsP2pChannelTest, Ut_ChannelEntityResourcesBuildPcie_WhenValidData_Expect_IpcEntity)
+{
+    auto modules = BuildPcieEntityModules(
+        BuildPcieLocalNotifyData(7U), BuildPcieRemoteNotifyData(0x2000U, 4U, 8U), BuildPcieBufferData(0x3000U, 0x1000U),
+        BuildPcieBufferData(0x4000U, 0x1000U), 1U, 1U);
+    MOCKER_CPP(&Hccl::AicpuResPackageHelper::ParsePackedData).stubs().with(mockcpp::any()).will(returnValue(modules));
+    using DeviceMemAllocRetByValue = hccl::DeviceMem (*)(u64, bool);
+    mockcpp::mockAPI<DeviceMemAllocRetByValue>::get(
+        "hccl::DeviceMem::alloc", "PcieEntity_DeviceMem_alloc_by_value",
+        static_cast<DeviceMemAllocRetByValue>(&hccl::DeviceMem::alloc))
+        .stubs()
+        .will(invoke(+[](u64 size, bool) {
+            void* ptr = std::malloc(static_cast<size_t>(size));
+            return hccl::DeviceMem(ptr, size, false);
+        }));
+    MOCKER(hrtMemSyncCopy)
+        .stubs()
+        .will(invoke(+[](void* dst, uint64_t, const void* src, uint64_t count, HcclRtMemcpyKind) {
+            (void)std::memcpy(dst, src, count);
+            return HCCL_SUCCESS;
+        }));
+
+    AicpuChannelEntityResources resources;
+    ChannelHandle entityHandle = 0;
+    ASSERT_EQ(
+        resources.BuildPcie(
+            std::vector<char>(), COMM_ENGINE_AICPU_TS, COMM_PROTOCOL_PCIE, static_cast<ChannelHandle>(0x1000U),
+            entityHandle),
+        HCCL_SUCCESS);
+    EXPECT_NE(entityHandle, 0U);
+    EXPECT_EQ(resources.entity_.localNotifyNum, 1U);
+    EXPECT_EQ(resources.entity_.remoteNotifyNum, 1U);
+    EXPECT_EQ(resources.entity_.localBufferNum, 1U);
+    EXPECT_EQ(resources.entity_.remoteBufferNum, 1U);
+    EXPECT_EQ(resources.entity_.sqNum, 0U);
+    EXPECT_EQ(resources.entity_.localNotifyAddr[0].type, REGED_NOTIFY_IPC_RT);
+    EXPECT_EQ(resources.entity_.localNotifyAddr[0].notifyInfo.ipcRt.notifyId, 7);
+    EXPECT_EQ(resources.entity_.remoteNotifyAddr[0].type, REGED_NOTIFY_IPC_RT);
+    EXPECT_EQ(resources.entity_.remoteNotifyAddr[0].notifyInfo.ipcRt.addr, 0x2000U);
+    EXPECT_EQ(resources.entity_.remoteNotifyAddr[0].notifyInfo.ipcRt.size, 4U);
+    EXPECT_EQ(resources.entity_.remoteNotifyAddr[0].notifyInfo.ipcRt.notifyId, 8);
+    EXPECT_EQ(resources.entity_.localBufferAddr[0].type, REGED_BUFFER_IPC);
+    EXPECT_EQ(resources.entity_.localBufferAddr[0].bufferInfo.ipc.addr, 0x3000U);
+    EXPECT_EQ(resources.entity_.remoteBufferAddr[0].type, REGED_BUFFER_IPC);
+    EXPECT_EQ(resources.entity_.remoteBufferAddr[0].bufferInfo.ipc.addr, 0x4000U);
+    EXPECT_EQ(resources.entity_.remoteBufferAddr[0].bufferInfo.ipc.size, 0x1000U);
+}
+
+TEST_F(AicpuTsP2pChannelTest, Ut_ChannelEntityResourcesBuildPcie_WhenRemoteBufferHasEmptySlot_Expect_IpcEntity)
+{
+    auto modules = BuildPcieEntityModules(
+        BuildPcieLocalNotifyData(7U), BuildPcieRemoteNotifyData(0x2000U, 4U, 8U),
+        BuildPcieBufferData({{0x3000U, 0x1000U}, {0U, 0U}}), BuildPcieBufferData({{0x4000U, 0x1000U}, {0U, 0U}}), 1U,
+        2U);
+    MOCKER_CPP(&Hccl::AicpuResPackageHelper::ParsePackedData).stubs().with(mockcpp::any()).will(returnValue(modules));
+
+    AicpuChannelEntityResources resources;
+    ChannelHandle entityHandle = 0;
+    ASSERT_EQ(
+        resources.BuildPcie(
+            std::vector<char>(), COMM_ENGINE_AICPU_TS, COMM_PROTOCOL_PCIE, static_cast<ChannelHandle>(0x1000U),
+            entityHandle),
+        HCCL_SUCCESS);
+    EXPECT_EQ(resources.entity_.localBufferNum, 2U);
+    EXPECT_EQ(resources.entity_.remoteBufferNum, 2U);
+    EXPECT_EQ(resources.entity_.remoteBufferAddr[0].type, REGED_BUFFER_IPC);
+    EXPECT_EQ(resources.entity_.remoteBufferAddr[1].type, REGED_BUFFER_INVALID);
+}
+
+TEST_F(AicpuTsP2pChannelTest, Ut_ChannelEntityResourcesBuildPcie_WhenTrailingData_Expect_Ignored)
+{
+    Hccl::BinaryStream inner;
+    inner << static_cast<uint32_t>(0);
+    inner << static_cast<uint32_t>(1U);
+    inner << static_cast<uint32_t>(1U);
+    inner << BuildPcieLocalNotifyData(7U);
+    inner << BuildPcieRemoteNotifyData(0x2000U, 4U, 8U);
+    inner << BuildPcieBufferData(0x3000U, 0x1000U);
+    inner << BuildPcieBufferData(0x4000U, 0x1000U);
+    inner << static_cast<uint8_t>(1U);
+    std::vector<char> transportId;
+    inner.Dump(transportId);
+    Hccl::ModuleData module{};
+    Hccl::BinaryStream outer;
+    outer << transportId;
+    outer.Dump(module.data);
+    std::vector<Hccl::ModuleData> modules(Hccl::AicpuResMgrType::STREAM + 1U);
+    modules[Hccl::AicpuResMgrType::STREAM] = module;
+    MOCKER_CPP(&Hccl::AicpuResPackageHelper::ParsePackedData).stubs().with(mockcpp::any()).will(returnValue(modules));
+    using DeviceMemAllocRetByValue = hccl::DeviceMem (*)(u64, bool);
+    mockcpp::mockAPI<DeviceMemAllocRetByValue>::get(
+        "hccl::DeviceMem::alloc", "PcieEntity_DeviceMem_alloc_by_value",
+        static_cast<DeviceMemAllocRetByValue>(&hccl::DeviceMem::alloc))
+        .stubs()
+        .will(invoke(+[](u64 size, bool) {
+            void* ptr = std::malloc(static_cast<size_t>(size));
+            return hccl::DeviceMem(ptr, size, false);
+        }));
+    MOCKER(hrtMemSyncCopy)
+        .stubs()
+        .will(invoke(+[](void* dst, uint64_t, const void* src, uint64_t count, HcclRtMemcpyKind) {
+            (void)std::memcpy(dst, src, count);
+            return HCCL_SUCCESS;
+        }));
+
+    AicpuChannelEntityResources resources;
+    ChannelHandle entityHandle = 0;
+    EXPECT_EQ(
+        resources.BuildPcie(
+            std::vector<char>(), COMM_ENGINE_AICPU_TS, COMM_PROTOCOL_PCIE, static_cast<ChannelHandle>(0x1000U),
+            entityHandle),
+        HCCL_SUCCESS);
+}
+
+TEST_F(AicpuTsP2pChannelTest, Ut_ChannelEntityResourcesBuildPcie_WhenRemoteNotifySentinel_Expect_IpcEntity)
+{
+    auto modules = BuildPcieEntityModules(
+        BuildPcieLocalNotifyData(7U), BuildPcieRemoteNotifyData(0U, 0U, UINT32_MAX),
+        BuildPcieBufferData(0x3000U, 0x1000U), BuildPcieBufferData(0x4000U, 0x1000U), 1U, 1U);
+    MOCKER_CPP(&Hccl::AicpuResPackageHelper::ParsePackedData).stubs().with(mockcpp::any()).will(returnValue(modules));
+    using DeviceMemAllocRetByValue = hccl::DeviceMem (*)(u64, bool);
+    mockcpp::mockAPI<DeviceMemAllocRetByValue>::get(
+        "hccl::DeviceMem::alloc", "PcieSentinel_DeviceMem_alloc_by_value",
+        static_cast<DeviceMemAllocRetByValue>(&hccl::DeviceMem::alloc))
+        .stubs()
+        .will(invoke(+[](u64 size, bool) {
+            void* ptr = std::malloc(static_cast<size_t>(size));
+            return hccl::DeviceMem(ptr, size, false);
+        }));
+    MOCKER(hrtMemSyncCopy)
+        .stubs()
+        .will(invoke(+[](void* dst, uint64_t, const void* src, uint64_t count, HcclRtMemcpyKind) {
+            (void)std::memcpy(dst, src, count);
+            return HCCL_SUCCESS;
+        }));
+
+    AicpuChannelEntityResources resources;
+    ChannelHandle entityHandle = 0;
+    ASSERT_EQ(
+        resources.BuildPcie(
+            std::vector<char>(), COMM_ENGINE_AICPU_TS, COMM_PROTOCOL_PCIE, static_cast<ChannelHandle>(0x1000U),
+            entityHandle),
+        HCCL_SUCCESS);
+    EXPECT_EQ(resources.entity_.remoteNotifyAddr[0].notifyInfo.ipcRt.notifyId, -1);
+    EXPECT_EQ(resources.entity_.localBufferAddr[0].type, REGED_BUFFER_IPC);
+    EXPECT_EQ(resources.entity_.remoteBufferAddr[0].type, REGED_BUFFER_IPC);
+}
+
+TEST_F(AicpuTsP2pChannelTest, Ut_ChannelEntityResourcesBuildPcie_WhenRemoteNotifyInvalid_Expect_EPara)
+{
+    auto modules = BuildPcieEntityModules(
+        BuildPcieLocalNotifyData(7U), BuildPcieRemoteNotifyData(0U, sizeof(uint32_t), 8U),
+        BuildPcieBufferData(0x3000U, 0x1000U), BuildPcieBufferData(0x4000U, 0x1000U), 1U, 1U);
+    MOCKER_CPP(&Hccl::AicpuResPackageHelper::ParsePackedData).stubs().with(mockcpp::any()).will(returnValue(modules));
+
+    AicpuChannelEntityResources resources;
+    ChannelHandle entityHandle = 0;
+    EXPECT_EQ(
+        resources.BuildPcie(
+            std::vector<char>(), COMM_ENGINE_AICPU_TS, COMM_PROTOCOL_PCIE, static_cast<ChannelHandle>(0x1000U),
+            entityHandle),
+        HCCL_E_PARA);
+}
+
+TEST_F(AicpuTsP2pChannelTest, Ut_ChannelEntityResourcesBuildPcie_WhenRemoteNotifyIdInvalid_Expect_EPara)
+{
+    auto modules = BuildPcieEntityModules(
+        BuildPcieLocalNotifyData(7U),
+        BuildPcieRemoteNotifyData(0x2000U, sizeof(uint32_t), static_cast<uint32_t>(INT32_MAX) + 1U),
+        BuildPcieBufferData(0x3000U, 0x1000U), BuildPcieBufferData(0x4000U, 0x1000U), 1U, 1U);
+    MOCKER_CPP(&Hccl::AicpuResPackageHelper::ParsePackedData).stubs().with(mockcpp::any()).will(returnValue(modules));
+
+    AicpuChannelEntityResources resources;
+    ChannelHandle entityHandle = 0;
+    EXPECT_EQ(
+        resources.BuildPcie(
+            std::vector<char>(), COMM_ENGINE_AICPU_TS, COMM_PROTOCOL_PCIE, static_cast<ChannelHandle>(0x1000U),
+            entityHandle),
+        HCCL_E_PARA);
+}
+
+TEST_F(AicpuTsP2pChannelTest, Ut_ChannelEntityResourcesBuildPcie_WhenRemoteBufferInvalid_Expect_EPara)
+{
+    auto modules = BuildPcieEntityModules(
+        BuildPcieLocalNotifyData(7U), BuildPcieRemoteNotifyData(0x2000U, sizeof(uint32_t), 8U),
+        BuildPcieBufferData(0x3000U, 0x1000U), BuildPcieBufferData(0x4000U, 0U), 1U, 1U);
+    MOCKER_CPP(&Hccl::AicpuResPackageHelper::ParsePackedData).stubs().with(mockcpp::any()).will(returnValue(modules));
+
+    AicpuChannelEntityResources resources;
+    ChannelHandle entityHandle = 0;
+    EXPECT_EQ(
+        resources.BuildPcie(
+            std::vector<char>(), COMM_ENGINE_AICPU_TS, COMM_PROTOCOL_PCIE, static_cast<ChannelHandle>(0x1000U),
+            entityHandle),
+        HCCL_E_PARA);
+}
+
+TEST_F(AicpuTsP2pChannelTest, Ut_ChannelEntityResourcesBuildPcie_WhenProtocolNotPcie_Expect_EPara)
+{
+    auto modules = BuildPcieEntityModules(
+        BuildPcieLocalNotifyData(7U), BuildPcieRemoteNotifyData(0x2000U, sizeof(uint32_t), 8U),
+        BuildPcieBufferData(0x3000U, 0x1000U), BuildPcieBufferData(0x4000U, 0x1000U), 1U, 1U);
+    MOCKER_CPP(&Hccl::AicpuResPackageHelper::ParsePackedData).stubs().with(mockcpp::any()).will(returnValue(modules));
+
+    AicpuChannelEntityResources resources;
+    ChannelHandle entityHandle = 0;
+    EXPECT_EQ(
+        resources.BuildPcie(
+            std::vector<char>(), COMM_ENGINE_AICPU_TS, COMM_PROTOCOL_UBOE, static_cast<ChannelHandle>(0x1000U),
+            entityHandle),
+        HCCL_E_PARA);
 }
 
 TEST_F(AicpuTsP2pChannelTest, Ut_BuildNotify_Unified_Expect_IpcLocalNotifyCreatedAndRegistered)

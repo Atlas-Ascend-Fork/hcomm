@@ -27,6 +27,7 @@
 #include "channel_map_registry.h"
 #include "aicpu_ts_channel_entity.h"
 #include "aicpu_ts_urma_channel.h"
+#include "aicpu_ts_p2p_channel.h"
 #include "channel_config.h"
 #include "shared_jetty_mgr.h"
 #include "base_comm_node_accessors.h"
@@ -640,7 +641,7 @@ HcommResult HcommChannelGet(ChannelHandle channelHandle, void** channel)
     return ChannelProcess::ChannelGet(channelHandle, channel);
 }
 
-static HcommResult BuildAicpuTsUrmaDeviceEntity(ChannelHandle channelHandle, uint64_t* entityHandle)
+static HcommResult BuildAicpuTsDirectDeviceEntity(ChannelHandle channelHandle, uint64_t* entityHandle)
 {
     CHK_PTR_NULL(entityHandle);
     *entityHandle = 0;
@@ -654,20 +655,24 @@ static HcommResult BuildAicpuTsUrmaDeviceEntity(ChannelHandle channelHandle, uin
     CHK_RET(ChannelProcess::ChannelGet(channelHandle, &channelPtr));
     CHK_PTR_NULL(channelPtr);
     auto* channel = static_cast<Channel*>(channelPtr);
-    if (channel->GetChannelKind() != HcommChannelKind::AICPU_TS_URMA) {
+    if (channel->GetChannelKind() != HcommChannelKind::AICPU_TS_URMA
+        && channel->GetChannelKind() != HcommChannelKind::AICPU_TS_PCIE) {
         HCCL_ERROR(
             "[%s] unsupported channel kind[%s], handle[0x%llx].", __func__,
             HcommChannelKindToString(channel->GetChannelKind()), channelHandle);
         return HCCL_E_NOT_SUPPORT;
     }
 
-    auto* urmaChannel = static_cast<AicpuTsUrmaChannel*>(channel);
     ChannelHandle deviceHandle = channelHandle;
     CHK_RET(ChannelProcess::ResolveHostHandleToOriginalDevice(hostHandle, deviceHandle));
     CHK_PRT_RET(deviceHandle == 0, HCCL_ERROR("[%s] device channel handle is null.", __func__), HCCL_E_INTERNAL);
     ChannelHandle builtHandle = 0;
     // Entity 的兼容句柄必须是 device 原始通道句柄；外部已发布句柄统一为 ChannelEntity。
-    CHK_RET(urmaChannel->BuildDeviceEntity(deviceHandle, builtHandle));
+    if (channel->GetChannelKind() == HcommChannelKind::AICPU_TS_URMA) {
+        CHK_RET(static_cast<AicpuTsUrmaChannel*>(channel)->BuildDeviceEntity(deviceHandle, builtHandle));
+    } else {
+        CHK_RET(static_cast<AicpuTsP2pChannel*>(channel)->BuildDeviceEntity(deviceHandle, builtHandle));
+    }
     CHK_PRT_RET(builtHandle == 0, HCCL_ERROR("[%s] built entity handle is null.", __func__), HCCL_E_INTERNAL);
     CHK_RET(ChannelProcess::RegisterChannelHandleAlias(builtHandle, hostHandle));
     *entityHandle = builtHandle;
@@ -741,10 +746,10 @@ HcommResult HcommChannelGetNotifyNum(ChannelHandle channelHandle, uint32_t* noti
 HcommResult HcommChannelBuildDeviceEntity(ChannelHandle channelHandle, uint64_t* devChannelEntity)
 {
     CHK_PTR_NULL(devChannelEntity);
-    bool isAicpuTsUrma = false;
-    HcclResult ret = ChannelProcess::ChannelIsAicpuTsUrma(channelHandle, isAicpuTsUrma);
-    if (ret == HCCL_SUCCESS && isAicpuTsUrma) {
-        return BuildAicpuTsUrmaDeviceEntity(channelHandle, devChannelEntity);
+    bool isAicpuTsEntity = false;
+    HcclResult ret = ChannelProcess::ChannelIsAicpuTsEntity(channelHandle, isAicpuTsEntity);
+    if (ret == HCCL_SUCCESS && isAicpuTsEntity) {
+        return BuildAicpuTsDirectDeviceEntity(channelHandle, devChannelEntity);
     }
     return static_cast<HcommResult>(ChannelProcess::ChannelBuildDeviceEntity(channelHandle, devChannelEntity));
 }

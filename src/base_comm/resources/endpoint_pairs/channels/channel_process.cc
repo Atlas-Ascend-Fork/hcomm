@@ -1145,12 +1145,13 @@ HcclResult ChannelProcess::ChannelGetDesc(ChannelHandle channelHandle, HcommChan
     });
 }
 
-HcclResult ChannelProcess::ChannelIsAicpuTsUrma(ChannelHandle channelHandle, bool& isAicpuTsUrma)
+HcclResult ChannelProcess::ChannelIsAicpuTsEntity(ChannelHandle channelHandle, bool& isAicpuTsEntity)
 {
-    isAicpuTsUrma = false;
-    return WithChannelByHandleLocked(channelHandle, [&isAicpuTsUrma](Channel& channel) -> HcclResult {
+    isAicpuTsEntity = false;
+    return WithChannelByHandleLocked(channelHandle, [&isAicpuTsEntity](Channel& channel) -> HcclResult {
         // 锁内查询，避免 destroy 并发释放
-        isAicpuTsUrma = channel.GetChannelKind() == HcommChannelKind::AICPU_TS_URMA;
+        isAicpuTsEntity = channel.GetChannelKind() == HcommChannelKind::AICPU_TS_URMA
+                          || channel.GetChannelKind() == HcommChannelKind::AICPU_TS_PCIE;
         return HcclResult::HCCL_SUCCESS;
     });
 }

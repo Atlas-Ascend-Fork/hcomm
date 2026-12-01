@@ -1664,9 +1664,9 @@ void MyRank::LogChannelCreationInfo(
 static HcclResult BuildAicpuPublicChannelHandle(const ChannelHandle& deviceHandle, ChannelHandle& publicHandle)
 {
     publicHandle = deviceHandle;
-    bool isAicpuTsUrma = false;
-    CHK_RET(hcomm::ChannelProcess::ChannelIsAicpuTsUrma(deviceHandle, isAicpuTsUrma));
-    if (!isAicpuTsUrma) {
+    bool isAicpuTsEntity = false;
+    CHK_RET(hcomm::ChannelProcess::ChannelIsAicpuTsEntity(deviceHandle, isAicpuTsEntity));
+    if (!isAicpuTsEntity) {
         return HCCL_SUCCESS;
     }
 

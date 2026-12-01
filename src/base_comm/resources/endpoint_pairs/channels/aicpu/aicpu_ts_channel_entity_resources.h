@@ -25,10 +25,13 @@ namespace hcomm {
 using DeviceMem = hccl::DeviceMem;
 
 /**
- * @brief AICPU URMA Channel 的设备侧实体资源。
+ * @brief AICPU URMA/PCIE Channel 的设备侧实体资源。
  */
 class AicpuChannelEntityResources {
 public:
+    HcclResult BuildPcie(
+        const std::vector<char>& packedChannelData, CommEngine engine, CommProtocol protocol,
+        ChannelHandle originHandle, ChannelHandle& entityHandle);
     HcclResult Build(
         const std::vector<char>& packedChannelData, CommEngine engine, CommProtocol protocol,
         ChannelHandle originHandle, ChannelHandle& entityHandle);
