@@ -254,10 +254,31 @@ else()
     )
 endif()
 
-# 符号隐藏: 仅导出白名单符号; 非 release 模式依赖动态符号, 不挂载
+# 符号隐藏: 仅导出白名单符号; 非 release 模式依赖动态符号, 不挂载。
+# experimental 导出 = baseline(hcomm.map) ∪ extra(hcomm_experimental_extra.map)，只维护一份 baseline。
+set(HCOMM_VERSION_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/hcomm.map")
+if(ENABLE_EXPERIMENTAL)
+    # 临时实现：与 hccl_v2.cmake 中的拼接逻辑保持一致；后续统一抽到公共 cmake 函数标准化。
+    file(READ "${CMAKE_CURRENT_LIST_DIR}/hcomm.map" _base)
+    file(READ "${CMAKE_CURRENT_LIST_DIR}/hcomm_experimental_extra.map" _extra)
+    string(REGEX MATCHALL "\nlocal:" _local_anchors "${_base}")
+    list(LENGTH _local_anchors _local_anchor_count)
+    if(NOT _local_anchor_count EQUAL 1)
+        message(FATAL_ERROR "hcomm.map: expected exactly one 'local:' anchor, found ${_local_anchor_count}")
+    endif()
+    string(REPLACE "\nlocal:" "\n${_extra}\nlocal:" _gen "${_base}")
+    if(_gen STREQUAL _base)
+        message(FATAL_ERROR "hcomm.map: failed to insert experimental extra symbols")
+    endif()
+    set(HCOMM_VERSION_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/hcomm_experimental.map")
+    file(WRITE "${HCOMM_VERSION_SCRIPT}" "${_gen}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_LIST_DIR}/hcomm.map"
+        "${CMAKE_CURRENT_LIST_DIR}/hcomm_experimental_extra.map")
+endif()
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
-    target_link_options(hcomm PRIVATE "-Wl,--version-script=${CMAKE_CURRENT_LIST_DIR}/hcomm.map")
-    set_property(TARGET hcomm APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/hcomm.map")
+    target_link_options(hcomm PRIVATE "-Wl,--version-script=${HCOMM_VERSION_SCRIPT}")
+    set_property(TARGET hcomm APPEND PROPERTY LINK_DEPENDS "${HCOMM_VERSION_SCRIPT}")
 endif()
 
 # 安装 hcomm 库

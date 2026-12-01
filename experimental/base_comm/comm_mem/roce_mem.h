@@ -18,7 +18,7 @@
 #include <vector>
 #include <string>
 #include "reged_mem_mgr.h"
-#include "rma_buffer_mgr.h"
+#include "common/rma_buffer_mgr_pub.h"
 #include "buffer_key.h"
 #include "local_rdma_rma_buffer_v2.h"
 #include "remote_rma_buffer.h"

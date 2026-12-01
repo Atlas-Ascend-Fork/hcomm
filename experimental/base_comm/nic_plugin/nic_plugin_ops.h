@@ -15,7 +15,7 @@
 
 #include <memory>
 #include <new>
-#include "channel.h"
+#include "channel/channel.h"
 #include "hccl_mem_defs.h"
 #include "log.h"
 #include "param_check_pub.h"

@@ -10,7 +10,7 @@
 
 #include "host_cpu_urma_channel.h"
 #include "common/comm_port_constants_pub.h"
-#include "endpoint.h"
+#include "endpoint/endpoint.h"
 #include "orion_adpt_utils.h"
 #include "hcomm_res.h"
 #include "hcomm_adapter_urma.h"

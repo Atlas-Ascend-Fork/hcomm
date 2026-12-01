@@ -10,13 +10,13 @@
 
 #include "host_cpu_roce_channel.h"
 #include "common/comm_port_constants_pub.h"
-#include "endpoint.h"
+#include "endpoint/endpoint.h"
 #include "base_comm_node_accessors.h"
 #include "dpu_notify/dpu_notify_manager.h"
 #include "hcomm_res.h"
 #include "hcomm_c_adpt.h"
 #include "exception_handler.h"
-#include "cpu_roce_endpoint.h"
+#include "endpoint/cpu_roce_endpoint.h"
 #include "adapter_error_manager_pub.h"
 
 // Orion

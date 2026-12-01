@@ -8,13 +8,12 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#include "endpoint_mgr.h"
 #include "hccl_mem_defs.h"
 #include "cpu_roce_endpoint.h"
 #include "hccl/hccl_res.h"
 #include "host_peer_ra_init.h"
 #include "log.h"
-#include "roce_mem.h"
+#include "comm_mem/roce_mem.h"
 #include "host_socket_handle_manager.h"
 #include "adapter_rts_common.h"
 #include "hccp_peer_manager.h"

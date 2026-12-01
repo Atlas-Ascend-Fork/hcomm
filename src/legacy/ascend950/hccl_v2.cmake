@@ -292,10 +292,31 @@ target_include_directories(hccl_v2 PRIVATE
     ${HCOMM_DIR}/external_depends/tsch
 )
 
-# 符号隐藏: 仅导出白名单符号; 非 release 模式依赖动态符号, 不挂载
+# 符号隐藏: 仅导出白名单符号; 非 release 模式依赖动态符号, 不挂载。
+# experimental 导出 = baseline(hccl_v2.map) ∪ extra(hccl_v2_experimental_extra.map)，只维护一份 baseline。
+set(HCCL_V2_VERSION_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/hccl_v2.map")
+if(ENABLE_EXPERIMENTAL)
+    # 临时实现：与 hcomm.cmake 中的拼接逻辑保持一致；后续统一抽到公共 cmake 函数标准化。
+    file(READ "${CMAKE_CURRENT_LIST_DIR}/hccl_v2.map" _base)
+    file(READ "${CMAKE_CURRENT_LIST_DIR}/hccl_v2_experimental_extra.map" _extra)
+    string(REGEX MATCHALL "\nlocal:" _local_anchors "${_base}")
+    list(LENGTH _local_anchors _local_anchor_count)
+    if(NOT _local_anchor_count EQUAL 1)
+        message(FATAL_ERROR "hccl_v2.map: expected exactly one 'local:' anchor, found ${_local_anchor_count}")
+    endif()
+    string(REPLACE "\nlocal:" "\n${_extra}\nlocal:" _gen "${_base}")
+    if(_gen STREQUAL _base)
+        message(FATAL_ERROR "hccl_v2.map: failed to insert experimental extra symbols")
+    endif()
+    set(HCCL_V2_VERSION_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/hccl_v2_experimental.map")
+    file(WRITE "${HCCL_V2_VERSION_SCRIPT}" "${_gen}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_LIST_DIR}/hccl_v2.map"
+        "${CMAKE_CURRENT_LIST_DIR}/hccl_v2_experimental_extra.map")
+endif()
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
-    target_link_options(hccl_v2 PRIVATE "-Wl,--version-script=${CMAKE_CURRENT_LIST_DIR}/hccl_v2.map")
-    set_property(TARGET hccl_v2 APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/hccl_v2.map")
+    target_link_options(hccl_v2 PRIVATE "-Wl,--version-script=${HCCL_V2_VERSION_SCRIPT}")
+    set_property(TARGET hccl_v2 APPEND PROPERTY LINK_DEPENDS "${HCCL_V2_VERSION_SCRIPT}")
 endif()
 
 # 将hccl编译出的动态库加入CANN的安装包

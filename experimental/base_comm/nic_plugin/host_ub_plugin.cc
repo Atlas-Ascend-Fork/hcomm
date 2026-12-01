@@ -10,8 +10,8 @@
 
 #include "hcomm_nic_plugin.h"
 
-#include "cpu_urma_endpoint.h"
-#include "host_cpu_urma_channel.h"
+#include "endpoint/cpu_urma_endpoint.h"
+#include "channel/host_cpu_urma_channel.h"
 #include "nic_plugin_ops.h"
 
 namespace {

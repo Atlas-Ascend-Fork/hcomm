@@ -37,7 +37,7 @@ endforeach()
 function(hcomm_experimental_plugin_common target_name output_name)
     set_target_properties(${target_name} PROPERTIES
         OUTPUT_NAME ${output_name}
-        CXX_STANDARD 14
+        CXX_STANDARD 17
         CXX_STANDARD_REQUIRED ON
         POSITION_INDEPENDENT_CODE ON
     )
@@ -59,10 +59,8 @@ function(hcomm_experimental_plugin_common target_name output_name)
     )
     target_include_directories(${target_name} PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}
-        ${CMAKE_CURRENT_LIST_DIR}/../endpoint
-        ${CMAKE_CURRENT_LIST_DIR}/../channel
-        ${CMAKE_CURRENT_LIST_DIR}/../channel/dpu_notify
-        ${CMAKE_CURRENT_LIST_DIR}/../comm_mem
+        # 统一以 experimental/base_comm 为 include 根，防止与 src 同名头文件冲突。
+        ${HCOMM_SOURCE_DIR}/experimental/base_comm
         ${HCOMM_SOURCE_DIR}/include
         ${HCOMM_SOURCE_DIR}/include/ccu
         ${HCOMM_SOURCE_DIR}/include/hccl

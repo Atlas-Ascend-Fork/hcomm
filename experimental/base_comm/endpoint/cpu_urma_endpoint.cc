@@ -10,10 +10,9 @@
 
 #include "cpu_urma_endpoint.h"
 #include <algorithm>
-#include "endpoint_mgr.h"
 #include "host_peer_ra_init.h"
 #include "log.h"
-#include "urma_mem.h"
+#include "comm_mem/urma_mem.h"
 #include "adapter_rts_common.h"
 #include "orion_adapter_hccp.h"
 #include "server_socket_mgr.h"

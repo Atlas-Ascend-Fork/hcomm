@@ -8,8 +8,8 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#include "endpoint.h"
-#include "channel.h"
+#include "endpoint/endpoint.h"
+#include "channel/channel.h"
 #include "orion_adpt_utils.h"
 #include "host_peer_ra_init.h"
 #include <mutex>

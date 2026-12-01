@@ -16,7 +16,6 @@
 #include <vector>
 #include <string>
 #include "endpoint.h"
-#include "ccu_channel_ctx_pool.h"
 #include "externalinput_pub.h"
 
 namespace hcomm_experimental {

@@ -8,12 +8,10 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#include "endpoint_pair.h"
 #include "hccl_common.h"
 #include "hccl/hccl_res.h"
 #include "log.h"
 #include "roce_mem.h"
-#include "endpoint.h"
 #include "orion_adapter_hccp.h"
 #include "hccl_mem.h"
 #include "exchange_rdma_buffer_dto.h"
