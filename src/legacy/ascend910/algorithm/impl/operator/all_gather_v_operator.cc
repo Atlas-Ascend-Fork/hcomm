@@ -108,6 +108,14 @@ HcclResult AllGatherVOperator::SelectAlgfor91093(const OpParam& param, std::stri
 
 HcclResult AllGatherVOperator::SelectAlgfor910B(const OpParam& param, std::string& algName)
 {
+    // 非对称场景返回不支持，multiModuleDiffDeviceNumMode_ 代表多module场景下卡数是否一致
+    if (multiModuleDiffDeviceNumMode_) {
+        HCCL_ERROR(
+            "[AllGatherVOperator][SelectAlgfor910B] AllGatherV not support uneven devices in multiServer, "
+            "multiModuleDiffDeviceNumMode_[%u].",
+            multiModuleDiffDeviceNumMode_);
+        return HCCL_E_NOT_SUPPORT;
+    }
     const auto* countsPtr = static_cast<const u64*>(param.VDataDes.counts);
     auto countsPerRank = std::vector<u64>(countsPtr, countsPtr + userRankSize_);
     u64 maxCount = *std::max_element(countsPerRank.begin(), countsPerRank.end());

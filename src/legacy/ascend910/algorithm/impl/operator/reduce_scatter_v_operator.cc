@@ -125,6 +125,14 @@ HcclResult ReduceScatterVOperator::SelectAlgfor91093(const OpParam& param, std::
 
 HcclResult ReduceScatterVOperator::SelectAlgfor910B(const OpParam& param, std::string& algName)
 {
+    // 非对称场景返回不支持，multiModuleDiffDeviceNumMode_ 代表多module场景下卡数是否一致
+    if (multiModuleDiffDeviceNumMode_) {
+        HCCL_ERROR(
+            "[ReduceScatterVOperator][SelectAlgfor910B] ReduceScatterV not support uneven devices in multiServer, "
+            "multiModuleDiffDeviceNumMode_[%u].",
+            multiModuleDiffDeviceNumMode_);
+        return HCCL_E_NOT_SUPPORT;
+    }
     // 图模式切入确定性
     if (GetWorkflowMode() == HcclWorkflowMode::HCCL_WORKFLOW_MODE_OPS_KERNEL_INFO_LIB && !isSingleMeshAggregation_) {
         if (!multiModuleDiffDeviceNumMode_) {
