@@ -1094,6 +1094,34 @@ TEST_F(HcclChannelDescTest, Ut_HcclChannelQuery_When_DescMagicWordInvalid_Expect
     EXPECT_EQ(HcclChannelQuery(comm, CommEngine::COMM_ENGINE_CCU, channelDesc.data(), 1, channels.data()), HCCL_E_PARA);
 }
 
+// 适配层: channelDesc 的 header.size 小于 sizeof(CommAbiHeader) 时, ProcessHcclResPackReq 返回 E_PARA,
+// 防止 copySize = min(size) - sizeof(CommAbiHeader) 发生 uint32 下溢为巨大拷贝长度
+TEST_F(HcclChannelDescTest, Ut_ProcessHcclResPackReq_When_DescHeaderSizeLessThanAbiHeader_Expect_E_PARA)
+{
+    HcclChannelDesc in{};
+    HcclChannelDesc out{};
+    ASSERT_EQ(HcclChannelDescInit(&in, 1), HCCL_SUCCESS);
+    ASSERT_EQ(HcclChannelDescInit(&out, 1), HCCL_SUCCESS);
+
+    in.header.size = sizeof(CommAbiHeader) - 1U; // 15: 刚好小于ABI头大小的边界值
+    EXPECT_EQ(ProcessHcclResPackReq(in, out, hcclCommPtr.get()), HCCL_E_PARA);
+
+    in.header.size = 0U; // 0: 填了magicWord但size未赋值的极端场景
+    EXPECT_EQ(ProcessHcclResPackReq(in, out, hcclCommPtr.get()), HCCL_E_PARA);
+}
+
+// 适配层: channelDesc 的 header.size 小于 sizeof(CommAbiHeader) 时, HcclChannelQuery 返回 E_PARA
+TEST_F(HcclChannelDescTest, Ut_HcclChannelQuery_When_DescHeaderSizeLessThanAbiHeader_Expect_E_PARA)
+{
+    // 桩成CCU支持的模式,避免在CheckCommEngine处提前返回,确保执行流真正到达被测防护
+    MOCKER_CPP(&MyRank::GetOpExpansionMode).stubs().will(returnValue(0u));
+    std::vector<HcclChannelDesc> channelDesc(1);
+    std::vector<ChannelHandle> channels(1);
+    GetChannelDesc(channelDesc);
+    channelDesc[0].header.size = sizeof(CommAbiHeader) - 1U;
+    EXPECT_EQ(HcclChannelQuery(comm, CommEngine::COMM_ENGINE_CCU, channelDesc.data(), 1, channels.data()), HCCL_E_PARA);
+}
+
 // 共享 jetty 路径覆盖：CreateSharedJettyChannelsForGroup（line 997/1000）与
 // WaitForSharedJettyChannelsReady（line 1256）通过 HcclChannelAcquireWithConfig 公共 API 触发。
 // 参数化封装：UB_CTP 与 UB_RTP 用例仅协议和 tag 不同，提取公共逻辑消除重复代码。

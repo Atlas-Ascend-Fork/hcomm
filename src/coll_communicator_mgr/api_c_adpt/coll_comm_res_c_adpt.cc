@@ -308,6 +308,11 @@ ProcessHcclChannelDesc(const HcclChannelDesc& channelDesc, HcclChannelDesc& chan
 HcclResult
 ProcessHcclResPackReq(const HcclChannelDesc& channelDesc, HcclChannelDesc& channelDescFinal, hccl::hcclComm* hcclComm)
 {
+    if (channelDesc.header.size < sizeof(CommAbiHeader)) {
+        HCCL_ERROR("[%s] invalid channelDesc.header.size[%u].", __func__, channelDesc.header.size);
+        return HCCL_E_PARA;
+    }
+
     if (channelDesc.header.size < channelDescFinal.header.size) {
         // 需要前向兼容HcclChannelDesc，末尾部分字段不支持处理
     } else if (channelDesc.header.size > channelDescFinal.header.size) {
