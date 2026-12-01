@@ -859,8 +859,9 @@ void CastDfsConfigParseTaskExceptionEnable(bool& taskExceptionEnable, const std:
     } else if (configValue == "on") {
         taskExceptionEnable = true;
     } else {
-        THROW<InvalidParamsException>(
-            StringFormat("env[HCCL_DFS_CONFIG] please set task_exception to 'on' or 'off'.", configValue.c_str()));
+        THROW<InvalidParamsException>(StringFormat(
+            "env[HCCL_DFS_CONFIG] task_exception value[%s] is invalid, please set it to 'on' or 'off'.",
+            configValue.c_str()));
     }
 }
 
@@ -872,8 +873,9 @@ void CastDfsConfigParseClusterHeartBeatEnable(bool& clusterHeartBeatEnable, cons
     } else if (configValue == "on") {
         clusterHeartBeatEnable = true;
     } else {
-        THROW<InvalidParamsException>(
-            StringFormat("env[HCCL_DFS_CONFIG] please set cluster_heartbeat to 'on' or 'off'.", configValue.c_str()));
+        THROW<InvalidParamsException>(StringFormat(
+            "env[HCCL_DFS_CONFIG] cluster_heartbeat value[%s] is invalid, please set it to 'on' or 'off'.",
+            configValue.c_str()));
     }
 }
 
@@ -887,7 +889,8 @@ void CastDfsConfigParseRankConsistentState(int32_t& rankConsistentState, const s
         rankConsistentState = RANK_CONSISTENT_STATE_ON;
     } else {
         THROW<InvalidParamsException>(StringFormat(
-            "env[HCCL_DFS_CONFIG] please set inconsistent_check to '-1' or '0' or '1'.", configValue.c_str()));
+            "env[HCCL_DFS_CONFIG] inconsistent_check value[%s] is invalid, please set it to 'on', 'first' or 'off'.",
+            configValue.c_str()));
     }
 }
 

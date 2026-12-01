@@ -36,7 +36,11 @@ void EnvHostNicConfig::Parse()
     HCCL_RUN_INFO("[HCCL_ENV] HCCL_IF_IP set by %s to [%s]", hcclIfIp.GetSource(), GetControlIfIp().Describe().c_str());
 
     hcclIfBasePort.Parse();
-    HCCL_RUN_INFO("[HCCL_ENV] HCCL_IF_BASE_PORT set by %s to [%u]", hcclIfBasePort.GetSource(), GetIfBasePort());
+    if (hcclIfBasePort.IsSetByEnvironment()) {
+        HCCL_RUN_INFO("[HCCL_ENV] HCCL_IF_BASE_PORT set by %s to [%u]", hcclIfBasePort.GetSource(), GetIfBasePort());
+    } else {
+        HCCL_RUN_INFO("[HCCL_ENV] HCCL_IF_BASE_PORT is not set");
+    }
 
     hcclSocketIfName.Parse();
     HCCL_RUN_INFO(
@@ -100,7 +104,12 @@ const std::vector<SocketPortRange>& EnvHostNicConfig::GetDeviceSocketPortRange()
 void EnvSocketConfig::Parse()
 {
     hcclSocketFamily.Parse();
-    HCCL_RUN_INFO("[HCCL_ENV] HCCL_SOCKET_FAMILY set by %s to [%d]", hcclSocketFamily.GetSource(), GetSocketFamily());
+    if (hcclSocketFamily.IsSetByEnvironment()) {
+        HCCL_RUN_INFO(
+            "[HCCL_ENV] HCCL_SOCKET_FAMILY set by %s to [%d]", hcclSocketFamily.GetSource(), GetSocketFamily());
+    } else {
+        HCCL_RUN_INFO("[HCCL_ENV] HCCL_SOCKET_FAMILY is not set");
+    }
 
     linkTimeOut.Parse();
     HCCL_RUN_INFO("[HCCL_ENV] HCCL_CONNECT_TIMEOUT set by %s to [%d]s", linkTimeOut.GetSource(), GetLinkTimeOut());
@@ -436,7 +445,7 @@ void EnvLogConfig::Parse()
     dfsConfig.Parse();
     HCCL_RUN_INFO(
         "[HCCL_ENV] HCCL_DFS_CONFIG task_exception set by %s to [%d], cluster_heartbeat set by %s to [%d], "
-        "rankConsistentState set by %s to [%d], task_monitor_interval set by %s to [%u ms], "
+        "inconsistent_check set by %s to [%d], task_monitor_interval set by %s to [%u ms], "
         "connection_fault_detection_time set by %s to [%d]s, stuck_detection set by %s to [%d]",
         dfsConfig.GetSource(), GetDfsConfig().taskExceptionEnable, dfsConfig.GetSource(),
         GetDfsConfig().clusterHeartBeatEnable, dfsConfig.GetSource(), GetDfsConfig().rankConsistentState,
