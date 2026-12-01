@@ -73,6 +73,15 @@ inline CcuInstanceType OpExpansionModeToCcuInstanceType(uint32_t opExpansionMode
     return CcuInstanceType::CCU_UNUSED;
 }
 
+// Channel通道信息
+struct ChannelExchangeInfo {
+    ChannelHandle hostHandle{0};
+    CommEngine engine{COMM_ENGINE_RESERVED};
+    uint32_t remoteRank{0};
+    CommProtocol protocol{COMM_PROTOCOL_RESERVED};
+    EndpointDesc localEndpoint{};
+};
+
 /**
  * @note 职责：管理当前通信域下本Rank的信息和通信资源
  */
@@ -121,6 +130,14 @@ public:
     void SetKfcControlTransfer(
         std::shared_ptr<HDCommunicate> kfcControlTransferH2D, std::shared_ptr<HDCommunicate> kfcStatusTransferD2H);
     std::vector<ChannelHandle> GetAllChannelList();
+    std::vector<ChannelExchangeInfo> GetAllChannelInfos();
+    bool IsChannelReady(ChannelHandle channel) const;
+    // 在指定通道上与对端交换对称内存句柄
+    HcclResult ChannelAppendExchangeMemInfo(
+        const ChannelExchangeInfo& info, std::vector<HcclMemHandle>& memHandles, std::vector<MemHandle>& rmaHandles);
+    // AICPU/AICPU_TS 引擎通道的 device 侧对称内存地址表更新。
+    HcclResult LaunchSymMemDeviceUpdate(
+        const std::vector<ChannelHandle>& hostChannels, const std::vector<std::vector<MemHandle>>& allHandles);
     HcclResult StopLaunch();
     HcclResult Clean();
     HcclResult Resume();

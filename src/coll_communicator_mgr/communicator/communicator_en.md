@@ -435,6 +435,9 @@ sequenceDiagram
         Note right of CollComm: No operation<br/>window registers before Team linking
     end
 
+    CollComm->>CollComm: ReExchangeSymMemForEstablishedChannels
+    Note right of CollComm: Communication-domain dimension re-exchange<br/>(exchange at registration): enumerate all<br/>established URMA channels, lock-step<br/>append-exchange by missing set and<br/>backfill (covers channels directly built<br/>by operators, not owned by any subTeam)
+
     alt UB Memory exists (LSA Team present)
         CollComm->>UbMemSymmetricMemory: RegisterWindow(ptr, size, devWin, comm)
         Note right of UbMemSymmetricMemory: UB and URMA share<br/>the same HcommWindow
@@ -576,6 +579,7 @@ classDiagram
         -InitTaskExceptionHandler() HcclResult
         -DestroyAicpuComm() HcclResult
         -ReExchangeWindowsForBoundTeams() HcclResult
+        -ReExchangeSymMemForEstablishedChannels() HcclResult
     }
 
     class CollCommMgr {
@@ -773,7 +777,7 @@ classDiagram
 | `Suspend()` | Public | None | `HcclResult` | Suspends the communication domain: sets the status to SUSPENDING (idempotent) and calls myRank_->StopLaunch |
 | `Clean()` | Public | None | `HcclResult` | Cleans the communication domain: requires the SUSPENDING status and not yet cleaned (isCleaned_); cleans the Host side first (myRank_->Clean) |
 | `Resume()` | Public | None | `HcclResult` | Resumes the communication domain: myRank_->Resume + ResetCommLocalNotifies, sets the status to READY and isCleaned_=false |
-| `RegisterWindow(HcclComm, void*, size_t, HcclCommSymWindow*)` | Public | [in] comm, [in] ptr, [in] size, [out] winHandle | `HcclResult` | Registers a symmetric memory window: URMA registration→HcommTeamWindowRegister→bidirectional mapping→re-exchange for late window registration→UB Memory registration or global owner recording |
+| `RegisterWindow(HcclComm, void*, size_t, HcclCommSymWindow*)` | Public | [in] comm, [in] ptr, [in] size, [out] winHandle | `HcclResult` | Registers a symmetric memory window: URMA registration→HcommTeamWindowRegister→bidirectional mapping→Team-dimension re-exchange→communication-domain dimension re-exchange→UB Memory registration or global owner recording |
 | `DeregisterWindow(HcclCommSymWindow)` | Public | [in] winHandle | `HcclResult` | Deregisters the symmetric memory window: UB side deregisters first, then cleans URMA memory, local indexes, mappings, and the HcommWindow in turn; each failing step records firstError and cleanup continues |
 | `GetCommSymWin(void*, size_t, HcclCommSymWindow*, size_t*)` | Public | [in] ptr, [in] size, [out] winHandle, [out] offset | `HcclResult` | Queries the owning symmetric window by address: FindUrmaSymmetricWindow followed by a symToHcommMap_ reverse lookup; a miss returns a null handle (falls back to the normal memory path) |
 | `RegisterPendingSymmetricMemHandles()` | Public | None | `HcclResult` | Registers the memory of pending windows: GetPendingRegisterInfos→CommRegMem→registers registeredSymMemHandleMap_ and tagToHcommMap_ |
@@ -801,6 +805,7 @@ classDiagram
 | `RegisterHcommWindowMapping / FindLegacySymmetricWindow / UnregisterHcommWindowMapping` | Maintain the bidirectional index between HcommWindow and the underlying URMA Window (hcommToSymMap_ / symToHcommMap_, hcommWindowMutex_ read-write lock) |
 | `ReExchangeWindowsForBoundTeams()` | Re-exchange for late window registration: calls CreateChannels again for linked Teams, carrying the new window's memHandle into the exchange and backfilling; a no-op in the normal ordering (window before Team linking) |
 | `ReExchangeChannelsForTeam(...)` | Per-team re-exchange: assembles channelDesc to create channels (symm memHandle attached to the desc for exchange), and double-backfills through UpdateSymmetricRemoteMem after linking |
+| `ReExchangeSymMemForEstablishedChannels()` | Communication-domain dimension re-exchange (exchange at registration): enumerates all established URMA channels (GetAllChannelInfos) sorted by (remoteRank, protocol, engine) for consistent lock-step order on both sides, then lock-step appends only the missing handles (GetRemoteMissingSymMemHandles) over existing sockets; channels with an empty missing set still re-read the remote ledger to backfill and re-push device tables (self-healing updates that failed previously); AICPU-family engine channels additionally launch the kernel to patch device-side address tables; channels still linking or in failed states are skipped; exchange/backfill failures only warn without aborting registration (missing entries visible at execution-time GetRemoteAddr); registration must be collective across ranks (both missing sets non-empty simultaneously for paired lock-step); complements the Team dimension and covers channels directly built by operators not owned by any subTeam; symMemExchangeMtx_ serializes registration-time re-exchanges |
 | `UpdateHcommWindowRemoteMem(...)` | Computes offsets from per-netLayer worldTeam sizes and layer slots (sum(sizes[0..L-1])+in-layer slot), registers local slots through HcommTeamWindowSetSelfInfo (idempotent), and backfills remote memory through HcommTeamUpdateWindowRemoteMemByRank |
 | `RegisterSymmetricMemoryResource / UnregisterSymmetricMemoryResource` | CommRegMem (memTag = prefix+commId+addr+size) and CommUnregMem/UnregMemByTag of a single symmetric memory |
 | `HcclBinaryUnLoad()` | Unloads binHcclHandle_ with aclrtBinaryUnLoad during destruction |
@@ -966,5 +971,5 @@ classDiagram
 13. **Duplicate error report prevention**: The AICPU side uses the `isErrorReported_` flag to prevent duplicate reporting from the same communication domain (reset to false during fast-recovery Resume); the ErrorMessageReport is appended to the tail of the KFC D2H channel (offset sizeof(KfcStatus)+sizeof(KfcErrType))
 14. **DFX opIndex offset**: `WriteOpIndexToTaskExpMem` writes opIndex to the fixed offset 5 (`OPINDEX_OFFSET = 5`) of the DPU taskexception shared memory
 15. **Singleton destruction order guarantee**: The first call to `CollCommMgr::GetInstance` executes `HcommResMgrInit` (the base_comm singleton is constructed first and destroyed last) and prewarms `SharedJettyChannelPool`, preventing the ~CollCommMgr→~CollComm→~MyRank chain from hitting destroyed static objects; on device ID acquisition failure, devPhyId falls back to 0 (the primary purpose is guaranteeing construction order; LegacyGetOpHcomInfo later re-initializes with the correct devLogicId)
-16. **Thread safety**: `CollCommMgr`'s `mutex_`/`ccuMsCommMutex_`/`opHcomInfosMutex_` protect the registry/CCU reservation/legacy ctx respectively; `CollCommAicpuMgr::commMapMutex_` is a read-write lock (GetAllComms requires the caller to hold the shared lock externally); `currentComm_` is thread_local; `CollComm`'s `commMutex_` (status), `binHcclmutex_` (bin handle), `registeredSymMemHandleMapMtx_` (handle index, read-mostly), and `hcommWindowMutex_` (window mapping, read-write lock) protect the corresponding resources; the global `g_hcommWindowCommMapMutex_` protects the window owner index
+16. **Thread safety**: `CollCommMgr`'s `mutex_`/`ccuMsCommMutex_`/`opHcomInfosMutex_` protect the registry/CCU reservation/legacy ctx respectively; `CollCommAicpuMgr::commMapMutex_` is a read-write lock (GetAllComms requires the caller to hold the shared lock externally); `currentComm_` is thread_local; `CollComm`'s `commMutex_` (status), `binHcclmutex_` (bin handle), `registeredSymMemHandleMapMtx_` (handle index, read-mostly), `hcommWindowMutex_` (window mapping, read-write lock), and `symMemExchangeMtx_` (registration-time communication-domain re-exchange, preventing concurrent RegisterWindow calls from initiating concurrent lock-step exchanges on the same channel) protect the corresponding resources; the global `g_hcommWindowCommMapMutex_` protects the window owner index
 17. **Legacy compatibility constraints**: `legacy_op_hcom_info.h` and the Legacy-series interfaces of `CollCommMgr` are for ascend910 historical compatibility only, restricted to bug fixes and compatibility maintenance with no new features or further evolution; new capabilities should land in the official `base_comm/` or `coll_communicator_mgr/` directories

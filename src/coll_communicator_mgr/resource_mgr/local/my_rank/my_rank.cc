@@ -2081,17 +2081,108 @@ HcclResult MyRank::ChannelGetRemoteMems(
 
 std::vector<ChannelHandle> MyRank::GetAllChannelList()
 {
-    ChannelTable channelTable = rankPairMgr_->GetChannelTable();
+    std::vector<ChannelExchangeInfo> channelInfos = GetAllChannelInfos();
     std::vector<ChannelHandle> channelList;
+    channelList.reserve(channelInfos.size());
+    for (const ChannelExchangeInfo& info : channelInfos) {
+        channelList.emplace_back(info.hostHandle);
+    }
+    return channelList;
+}
+
+std::vector<ChannelExchangeInfo> MyRank::GetAllChannelInfos()
+{
+    if (rankPairMgr_ == nullptr) {
+        HCCL_WARNING("[%s] rankPairMgr_ is not initialized, no channel to enumerate.", __func__);
+        return {};
+    }
+    ChannelTable channelTable = rankPairMgr_->GetChannelTable();
+    std::vector<ChannelExchangeInfo> channelInfos;
     for (const auto& rankPair : channelTable) {
         for (const auto& endPointPair : rankPair.second) {
             for (const auto& comEngines : endPointPair.second) {
-                channelList.insert(channelList.end(), comEngines.second.begin(), comEngines.second.end());
+                for (ChannelHandle hostHandle : comEngines.second) {
+                    ChannelExchangeInfo info;
+                    info.hostHandle = hostHandle;
+                    info.engine = comEngines.first;
+                    info.remoteRank = rankPair.first.second;
+                    info.protocol = endPointPair.first.first.protocol;
+                    info.localEndpoint = endPointPair.first.first;
+                    channelInfos.emplace_back(info);
+                }
             }
         }
     }
+    return channelInfos;
+}
 
-    return channelList;
+bool MyRank::IsChannelReady(ChannelHandle channel) const
+{
+    int32_t status = -1;
+    HcclResult ret = static_cast<HcclResult>(HcommChannelGetStatus(&channel, 1, &status));
+    if (ret != HCCL_SUCCESS) {
+        return false;
+    }
+    return status == hcomm::HCOMM_CHANNEL_STATUS_READY;
+}
+
+HcclResult MyRank::ChannelAppendExchangeMemInfo(
+    const ChannelExchangeInfo& info, std::vector<HcclMemHandle>& memHandles, std::vector<MemHandle>& rmaHandles)
+{
+    rmaHandles.clear();
+    CHK_PRT_RET(
+        memHandles.empty(), HCCL_ERROR("[%s] memHandles is empty, remoteRank[%u].", __func__, info.remoteRank),
+        HCCL_E_PARA);
+    CHK_PTR_NULL(endpointMgr_);
+    EndpointHandle epHandle = nullptr;
+    CHK_RET(endpointMgr_->Get(info.localEndpoint, epHandle));
+    CHK_PTR_NULL(epHandle);
+    // PrepareMemHandles 输出 [cclBuffer, ...对称内存句柄]
+    CHK_RET(PrepareMemHandles(epHandle, memHandles.data(), static_cast<uint32_t>(memHandles.size()), rmaHandles));
+    CHK_PRT_RET(
+        rmaHandles.size() <= 1,
+        HCCL_ERROR(
+            "[%s] rmaHandles[%zu] miss cclBuffer placeholder, remoteRank[%u].", __func__, rmaHandles.size(),
+            info.remoteRank),
+        HCCL_E_INTERNAL);
+    // cclBuffer 在建链时已交换，此处只传对称内存句柄
+    return hcomm::ChannelProcess::ChannelUpdateMemInfo(
+        rmaHandles.data() + 1, static_cast<uint32_t>(rmaHandles.size() - 1), info.hostHandle);
+}
+
+// 把 host 句柄解析成 device 句柄，然后把地址表下发到 AICPU 的 device 侧副本
+HcclResult MyRank::LaunchSymMemDeviceUpdate(
+    const std::vector<ChannelHandle>& hostChannels, const std::vector<std::vector<MemHandle>>& allHandles)
+{
+    CHK_PRT_RET(
+        hostChannels.size() != allHandles.size(),
+        HCCL_ERROR(
+            "[%s] hostChannels num[%zu] does not match allHandles num[%zu].", __func__, hostChannels.size(),
+            allHandles.size()),
+        HCCL_E_PARA);
+    std::vector<ChannelHandle> validHostChannels;
+    std::vector<ChannelHandle> deviceChannels;
+    std::vector<std::vector<MemHandle>> validAllHandles;
+    for (size_t i = 0; i < hostChannels.size(); ++i) {
+        ChannelHandle deviceHandle = 0;
+        if (hcomm::ChannelProcess::ResolveHostHandleToDevice(hostChannels[i], deviceHandle) != HCCL_SUCCESS
+            || deviceHandle == 0) {
+            HCCL_WARNING(
+                "[%s] resolve host handle[0x%llx] to device failed, skip device mem update.", __func__,
+                hostChannels[i]);
+            continue;
+        }
+        validHostChannels.push_back(hostChannels[i]);
+        deviceChannels.push_back(deviceHandle);
+        validAllHandles.push_back(allHandles[i]);
+    }
+    if (validHostChannels.empty()) {
+        return HCCL_SUCCESS;
+    }
+
+    return LaunchRunAicpuChannelMemUpdate(
+        validHostChannels.data(), deviceChannels.data(), static_cast<u32>(validHostChannels.size()),
+        std::vector<std::pair<u32, u32>>{}, validAllHandles, binHandle_);
 }
 
 void MyRank::SetKfcControlTransfer(

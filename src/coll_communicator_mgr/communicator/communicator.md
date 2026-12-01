@@ -435,6 +435,9 @@ sequenceDiagram
         Note right of CollComm: 空操作<br/>window先于Team建链
     end
 
+    CollComm->>CollComm: ReExchangeSymMemForEstablishedChannels
+    Note right of CollComm: 对称内存窗口交换：<br/>利用通信域已建URMA通道<br/>完成交换并回填窗口远端地址表
+
     alt 存在UB Memory(有LSA Team)
         CollComm->>UbMemSymmetricMemory: RegisterWindow(ptr, size, devWin, comm)
         Note right of UbMemSymmetricMemory: UB与URMA共用<br/>同一个HcommWindow
@@ -576,6 +579,7 @@ classDiagram
         -InitTaskExceptionHandler() HcclResult
         -DestroyAicpuComm() HcclResult
         -ReExchangeWindowsForBoundTeams() HcclResult
+        -ReExchangeSymMemForEstablishedChannels() HcclResult
     }
 
     class CollCommMgr {
@@ -773,7 +777,7 @@ classDiagram
 | `Suspend()` | 公有 | 无 | `HcclResult` | 挂起通信域：状态置 SUSPENDING（幂等），调用 myRank_->StopLaunch |
 | `Clean()` | 公有 | 无 | `HcclResult` | 清理通信域：需处于 SUSPENDING 状态且未清理过（isCleaned_），先清理 Host 侧（myRank_->Clean） |
 | `Resume()` | 公有 | 无 | `HcclResult` | 恢复通信域：myRank_->Resume + ResetCommLocalNotifies，状态置 READY、isCleaned_=false |
-| `RegisterWindow(HcclComm, void*, size_t, HcclCommSymWindow*)` | 公有 | [in] comm, [in] ptr, [in] size, [out] winHandle | `HcclResult` | 注册对称内存窗口：URMA 注册→HcommTeamWindowRegister→建立双向映射→window 后注册补交换→UB Memory 注册或记录全局 owner |
+| `RegisterWindow(HcclComm, void*, size_t, HcclCommSymWindow*)` | 公有 | [in] comm, [in] ptr, [in] size, [out] winHandle | `HcclResult` | 注册对称内存窗口：URMA 注册→HcommTeamWindowRegister→建立双向映射→Team 维度补交换→通信域维度补交换→UB Memory 注册或记录全局 owner |
 | `DeregisterWindow(HcclCommSymWindow)` | 公有 | [in] winHandle | `HcclResult` | 注销对称内存窗口：UB 侧先注销，再依次清理 URMA 内存、本地索引、映射与 HcommWindow；各步失败记录 firstError 继续清理 |
 | `GetCommSymWin(void*, size_t, HcclCommSymWindow*, size_t*)` | 公有 | [in] ptr, [in] size, [out] winHandle, [out] offset | `HcclResult` | 按地址查询所属对称窗口：FindUrmaSymmetricWindow 后经 symToHcommMap_ 反查；未命中返回空句柄（回退普通内存路径） |
 | `RegisterPendingSymmetricMemHandles()` | 公有 | 无 | `HcclResult` | 补注册 pending 窗口的内存：GetPendingRegisterInfos→CommRegMem→登记 registeredSymMemHandleMap_ 与 tagToHcommMap_ |
@@ -801,6 +805,7 @@ classDiagram
 | `RegisterHcommWindowMapping / FindLegacySymmetricWindow / UnregisterHcommWindowMapping` | 维护 HcommWindow 与 URMA 底层 Window 的双向索引（hcommToSymMap_ / symToHcommMap_，hcommWindowMutex_ 读写锁） |
 | `ReExchangeWindowsForBoundTeams()` | window 后注册补交换：对已建链 Team 重新调 CreateChannels，把新 window 的 memHandle 带入交换并回填；常规时序（window 先于 Team）为空操作 |
 | `ReExchangeChannelsForTeam(...)` | 单 team 补交换：组装 channelDesc 建链（symm memHandle 挂 desc 参与交换），建链后 UpdateSymmetricRemoteMem 双回填 |
+| `ReExchangeSymMemForEstablishedChannels()` | 对称内存窗口交换：利用通信域已建 URMA 通道，将还未与对端交换的对称内存窗口在既有通道上交换并回填窗口远端地址表。通道按 (remoteRank, protocol, engine) 排序保证锁步交换期间多 rank 间不会环形等待；仅处理 READY 的 URMA 通道，按通道远端账计算缺集后调 ChannelAppendExchangeMemInfo 交换；AICPU 引擎通道交换后补 launch 内核更新 device 侧地址表 |
 | `UpdateHcommWindowRemoteMem(...)` | 按各 netLayer worldTeam 大小与层槽位（sum(sizes[0..L-1])+层内槽位）计算偏移，HcommTeamWindowSetSelfInfo 登记本端槽位（幂等）、HcommTeamUpdateWindowRemoteMemByRank 回填远端内存 |
 | `RegisterSymmetricMemoryResource / UnregisterSymmetricMemoryResource` | 单条对称内存的 CommRegMem（memTag = 前缀+commId+addr+size）与 CommUnregMem/UnregMemByTag |
 | `HcclBinaryUnLoad()` | 析构时 aclrtBinaryUnLoad 卸载 binHcclHandle_ |
@@ -966,5 +971,5 @@ classDiagram
 13. **错误上报防重**：AICPU 侧通过 `isErrorReported_` 标志位防止同一通信域重复上报（快恢 Resume 时重置为 false）；ErrorMessageReport 附加在 KFC D2H 通道尾部（偏移 sizeof(KfcStatus)+sizeof(KfcErrType)）
 14. **DFX opIndex 偏移**：`WriteOpIndexToTaskExpMem` 将 opIndex 写入 DPU taskexception 共享内存的固定偏移 5（`OPINDEX_OFFSET = 5`）处
 15. **单例析构顺序保证**：`CollCommMgr::GetInstance` 首次调用先执行 `HcommResMgrInit`（base_comm 单例先构造、后析构）并预热 `SharedJettyChannelPool`，避免 ~CollCommMgr→~CollComm→~MyRank 链路命中已析构的静态对象；获取设备 ID 失败时 devPhyId 回退 0（首要目的为保证构造顺序，后续由 LegacyGetOpHcomInfo 用正确 devLogicId 覆盖初始化）
-16. **线程安全**：`CollCommMgr` 的 `mutex_`/`ccuMsCommMutex_`/`opHcomInfosMutex_` 分别保护注册表/CCU 预留/legacy ctx；`CollCommAicpuMgr::commMapMutex_` 为读写锁（GetAllComms 需外部持共享锁）；`currentComm_` 为 thread_local；`CollComm` 的 `commMutex_`（状态）、`binHcclmutex_`（bin 句柄）、`registeredSymMemHandleMapMtx_`（句柄索引，读多写少）、`hcommWindowMutex_`（窗口映射，读写锁）分别保护对应资源；全局 `g_hcommWindowCommMapMutex_` 保护窗口 owner 索引
+16. **线程安全**：`CollCommMgr` 的 `mutex_`/`ccuMsCommMutex_`/`opHcomInfosMutex_` 分别保护注册表/CCU 预留/legacy ctx；`CollCommAicpuMgr::commMapMutex_` 为读写锁（GetAllComms 需外部持共享锁）；`currentComm_` 为 thread_local；`CollComm` 的 `commMutex_`（状态）、`binHcclmutex_`（bin 句柄）、`registeredSymMemHandleMapMtx_`（句柄索引，读多写少）、`hcommWindowMutex_`（窗口映射，读写锁）、`symMemExchangeMtx_`（串行化对称内存交换全流程，防止并发注册/注销修改缓存导致缺集计算与实际交换不一致）分别保护对应资源；全局 `g_hcommWindowCommMapMutex_` 保护窗口 owner 索引
 17. **legacy 兼容约束**：`legacy_op_hcom_info.h` 与 `CollCommMgr` 的 Legacy 系列接口仅用于 ascend910 历史兼容，只做 bug 修复与兼容维护，不承接新特性、不再演进；新增能力应落 `base_comm/` 或 `coll_communicator_mgr/` 正式目录

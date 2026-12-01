@@ -31,7 +31,7 @@
 
   - 通信引擎为AIV，通信协议为URMA：用户将已申请的Device内存注册为对称内存窗口，该场景需要配合[HcclTeamCreate](../comm_opdev/control_plane_api/comms_domain_resource_mgmt/HcclTeamCreate.md)接口使用。
 
-  - 通信引擎为AI CPU，通信协议为URMA：用户将已申请的Device内存注册为对称内存窗口。该场景下，[HcclCommSymWinRegister](HcclCommSymWinRegister.md)仅完成本端对称内存窗口登记；跨rank的内存注册、memHandle交换和远端内存信息更新在相关UB/URMA通信通道创建时完成。使用集合通信接口时，该流程由集合通信算子内部触发。在远端内存信息更新完成前，不应调用[HcclSymWinGetRemoteAddr](HcclSymWinGetRemoteAddr.md)获取远端地址。
+  - 通信引擎为AI CPU，通信协议为URMA：用户将已申请的Device内存注册为对称内存窗口。该场景下，[HcclCommSymWinRegister](HcclCommSymWinRegister.md)完成本端对称内存窗口登记后，按通信域内是否已存在相关UB/URMA通道分两种时序：已存在时，注册接口在既有通道上即刻完成跨rank的内存注册、memHandle交换和远端内存信息更新，注册返回后即可查询远端地址；不存在时，上述交换延迟到相关UB/URMA通信通道创建时完成，使用集合通信接口时该流程由集合通信算子内部触发。在远端内存信息更新完成前，不应调用[HcclSymWinGetRemoteAddr](HcclSymWinGetRemoteAddr.md)获取远端地址。
 
   - 通信引擎为AIV，通信协议为UB Memory：用户在申请虚拟内存和物理内存并完成映射后，将虚拟内存注册为对称内存。该场景通过提前预留相同大小、相同布局的虚拟地址来实现对称内存。
 <!-- end id6 -->
