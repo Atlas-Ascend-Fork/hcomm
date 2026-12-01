@@ -35,6 +35,13 @@ namespace TaskGraphGeneratorV3 {
         constexpr uint32_t PIPE_MTE3 = 2U;
         constexpr uint32_t PIPE_ALL = 3U;
         constexpr uint32_t AIV_PIPE_NUM = 3U;
+        // queueId 命名空间（两个都不编码 launch，launch 由 position.launchIdx 表达）：
+        //   core pipe : blockId * AIV_PIPE_NUM + pipe      → 0 .. 1023*3+2
+        //   URMA channel: URMA_QUEUE_ID_FLAG | channelId   → 0x80000000 | (1..0xFFFF)
+        // 两者永不撞号；不同 block/pipe/channel 之间也不会。
+        constexpr uint32_t URMA_QUEUE_ID_FLAG = 0x80000000U;
+        constexpr uint32_t URMA_QUEUE_ID_MAX = 0x0000FFFFU;
+        constexpr uint64_t AIV_URMA_NOTIFY_BYTES = 8ULL;
 
         using AivExpandClock = std::chrono::steady_clock;
 
@@ -68,6 +75,8 @@ namespace TaskGraphGeneratorV3 {
             size_t cpGmGeneratedNodeCount{0};
             size_t cpGmInactiveNodeCount{0};
             size_t cpGmLoopSkipCount{0};
+            // URMA 计数审计不一致次数：只进日志与汇总，不参与任何判定。
+            size_t urmaCountMismatchCount{0};
         };
 
         struct SetWaitKey {
@@ -164,9 +173,23 @@ namespace TaskGraphGeneratorV3 {
             position.taskId = taskId;
             const uint32_t queueBlockId = blockId == std::numeric_limits<uint32_t>::max() ? 0U : blockId;
             const uint32_t queuePipe = IsValidPipe(pipe) ? pipe : 0U;
-            position.queueId = static_cast<QueueId>(
-                (launchIdx & 0xFFFFULL) * AIV_PIPE_NUM * 1024ULL + static_cast<uint64_t>(queueBlockId) * AIV_PIPE_NUM
-                + queuePipe);
+            // queueId 只表达"设备内某 block 的某条 pipe"，不再编码 launch：
+            // 不同 launch 的同一 (block, pipe) 落在同一个 queueId 上，DFX 按队列分行时天然横向对齐；
+            // launch 由 position.launchIdx 独立表达（校验不以 queueId 区分 launch）。
+            position.queueId = static_cast<QueueId>(static_cast<uint64_t>(queueBlockId) * AIV_PIPE_NUM + queuePipe);
+            return position;
+        }
+
+        TaskPosition MakeUrmaPosition(
+            DeviceId deviceId, RankId rankId, uint64_t launchIdx, uint32_t blockId, uint32_t taskId,
+            uint64_t channelQueueId, OperatorId operatorId, StorageManager* storage, const TaskPosition& sourcePosition)
+        {
+            TaskPosition position = MakeAivPosition(
+                deviceId, rankId, launchIdx, blockId, PIPE_ALL, taskId, operatorId, storage, sourcePosition);
+            // channel 队列同样不带 launch：同一通道号跨 launch 对齐。
+            position.queueId = URMA_QUEUE_ID_FLAG | (static_cast<uint32_t>(channelQueueId) & URMA_QUEUE_ID_MAX);
+            // pipe 只对 AIV 的三条 pipe 有意义；channel 任务由 URMA 硬件执行，不落在任何 AIV pipe 上。
+            position.pipe = std::numeric_limits<uint32_t>::max();
             return position;
         }
 
@@ -228,6 +251,14 @@ namespace TaskGraphGeneratorV3 {
                         ProtocolType::SDMA);
                     return node;
                 }
+                case AivRuntimeTaskTypeV3::COMPUTE: {
+                    const MemSlice src = ConvertAivSlice(task.src);
+                    const MemSlice dst = ConvertAivSlice(task.dst);
+                    auto node = std::make_unique<TaskReduce>(
+                        src, dst, static_cast<uint8_t>(task.dataType), static_cast<uint8_t>(task.reduceOp),
+                        ProtocolType::SDMA);
+                    return node;
+                }
                 case AivRuntimeTaskTypeV3::SET_FLAG: {
                     AivPipeEvent event;
                     event.srcPipe = task.srcPipe;
@@ -258,6 +289,7 @@ namespace TaskGraphGeneratorV3 {
                     flag.flagOwnerDevice = task.flagBuffer.deviceId;
                     flag.commInfoOffset = task.flagBuffer.offset;
                     flag.value = task.flagValue;
+                    flag.width = static_cast<uint32_t>(task.flagBuffer.size);
                     return std::make_unique<TaskAivSendFlag>(flag);
                 }
                 case AivRuntimeTaskTypeV3::RECV_FLAG: {
@@ -265,8 +297,23 @@ namespace TaskGraphGeneratorV3 {
                     flag.flagOwnerDevice = task.flagBuffer.deviceId;
                     flag.commInfoOffset = task.flagBuffer.offset;
                     flag.value = task.flagValue;
+                    flag.width = static_cast<uint32_t>(task.flagBuffer.size);
+                    flag.clearAfter = task.clearAfter;
                     return std::make_unique<TaskAivRecvFlag>(flag);
                 }
+                case AivRuntimeTaskTypeV3::TRANS_VALUE: {
+                    const MemSlice dst = ConvertAivSlice(task.urmaDst);
+                    return std::make_unique<TaskAivUrmaTransValue>(
+                        dst, task.urmaValue, task.urmaValueSize, task.targetRank);
+                }
+                case AivRuntimeTaskTypeV3::COMMIT_START:
+                    return std::make_unique<TaskAivUrmaBoundary>(TaskType::AIV_URMA_COMMIT_START, task.channelHandle);
+                case AivRuntimeTaskTypeV3::COMMIT_END:
+                    return std::make_unique<TaskAivUrmaBoundary>(TaskType::AIV_URMA_COMMIT_END, task.channelHandle);
+                case AivRuntimeTaskTypeV3::DRAIN_START:
+                    return std::make_unique<TaskAivUrmaBoundary>(TaskType::AIV_URMA_DRAIN_START, task.channelHandle);
+                case AivRuntimeTaskTypeV3::DRAIN_END:
+                    return std::make_unique<TaskAivUrmaBoundary>(TaskType::AIV_URMA_DRAIN_END, task.channelHandle);
                 default:
                     return nullptr;
             }
@@ -415,6 +462,213 @@ namespace TaskGraphGeneratorV3 {
             if (prevNodeId != INVALID_NODE_ID) {
                 tailNodes.push_back(prevNodeId);
             }
+            return HCCL_SUCCESS;
+        }
+
+        // URMA channel 虚拟流骨架：一条 channel 一条 FIFO 链。
+        // 首节点暂不接任何入边 —— 它的父节点只能是对应提交组的 CommitStart
+        HcclResult AppendUrmaRuntimeTask(
+            AivLaunchContext& ctx, const AivRuntimeTaskV3& task, uint64_t channelQueueId, uint64_t order,
+            NodeId& nodeId)
+        {
+            std::unique_ptr<TaskNode> node = TranslateAivRuntimeTask(task);
+            if (node == nullptr) {
+                HCCL_VM_ERROR(
+                    "{} One AIV URMA task type is not supported, rankId={}, launchId={}, taskId={}, taskType={}, "
+                    "snapshotFile={}",
+                    MakeErrorCodeText(ErrorCode::GRAPH_UNSUPPORTED), ctx.placeholder->GetDeviceId(),
+                    ctx.placeholder->GetLaunchIdx(), task.taskId, static_cast<uint32_t>(task.taskType),
+                    ctx.snapshot.filePath);
+                return HCCL_E_NOT_SUPPORT;
+            }
+            const DeviceId taskDeviceId = task.deviceId == INVALID_DEVICE_ID ? ctx.snapshot.deviceId : task.deviceId;
+            const TaskPosition position = MakeUrmaPosition(
+                taskDeviceId, task.rankId, ctx.placeholder->GetLaunchIdx(), task.blockId, task.taskId, channelQueueId,
+                ctx.placeholder->GetOperatorId(), ctx.storage, ctx.placeholder->GetPosition());
+            HcclResult ret = ctx.graph->AppendGeneratedNode(std::move(node), position, nodeId);
+            if (ret != HCCL_SUCCESS) {
+                return ret;
+            }
+            ctx.internalNodeIds.push_back(nodeId);
+            ctx.taskIdToNode[task.taskId] = AivNodeRecord{nodeId, &task, order};
+            return HCCL_SUCCESS;
+        }
+
+        HcclResult BuildUrmaChannelSkeleton(AivLaunchContext& ctx, uint64_t& order)
+        {
+            for (const auto& channel : ctx.snapshot.urmaChannels) {
+                NodeId prevNodeId = INVALID_NODE_ID;
+                for (const auto& task : channel.tasks) {
+                    // 与 producer 的队列语义对齐：
+                    //   channel 侧只承载 CommitEnd（组头下发标记）、DrainStart（组尾完成点）和效果任务；
+                    //   CommitStart/DrainEnd/RecvFlag 属于 AIV scalar，不能出现在 channel。
+                    if (task.taskType == AivRuntimeTaskTypeV3::COMMIT_START
+                        || task.taskType == AivRuntimeTaskTypeV3::DRAIN_END
+                        || task.taskType == AivRuntimeTaskTypeV3::RECV_FLAG) {
+                        HCCL_VM_ERROR(
+                            "{} AIV-side task appears in a URMA channel queue, queueId={}, taskId={}, "
+                            "taskType={}, snapshotFile={}",
+                            MakeErrorCodeText(ErrorCode::GRAPH_SNAPSHOT_MISMATCH), channel.queueId, task.taskId,
+                            static_cast<uint32_t>(task.taskType), ctx.snapshot.filePath);
+                        return HCCL_E_PARA;
+                    }
+                    NodeId currNodeId = INVALID_NODE_ID;
+                    HcclResult ret = AppendUrmaRuntimeTask(ctx, task, channel.queueId, order++, currNodeId);
+                    if (ret != HCCL_SUCCESS) {
+                        return ret;
+                    }
+                    if (prevNodeId != INVALID_NODE_ID) {
+                        ret = AddEdge(ctx.graph, prevNodeId, currNodeId);
+                        if (ret != HCCL_SUCCESS) {
+                            return ret;
+                        }
+                    }
+                    prevNodeId = currNodeId;
+                }
+            }
+            return HCCL_SUCCESS;
+        }
+
+        struct UrmaCommitGroup {
+            NodeId commitEndNodeId{INVALID_NODE_ID};
+            uint32_t effectCount{0};
+            uint32_t declaredCount{0};
+            uint32_t blockId{std::numeric_limits<uint32_t>::max()};
+            uint64_t channelHandle{0};
+            uint32_t commitStartCount{0};
+        };
+
+        struct UrmaDrainMark {
+            NodeId drainStartNodeId{INVALID_NODE_ID};
+            uint64_t targetCommitSeq{0};
+            bool endSeen{false};
+        };
+
+        // channel 队列的新语义（与 producer 对齐）：
+        //   [CommitEnd(seq)] wqe...wqe [DrainStart(target)] ...
+        //   CommitEnd 是 AIV 把这一组下发给 channel 的组头标记；
+        //   DrainStart 是目标组最后一个 WQE 的完成点，放在组尾；
+        //   CommitStart / DrainEnd 都在 AIV scalar。
+        // 跨域只连两条边：
+        //   CommitStart(seq)  -> CommitEnd(seq)       AIV 下发，channel 接收
+        //   DrainStart(target)-> DrainEnd(target)     channel 完成，AIV 等待返回
+        HcclResult LinkUrmaBoundaries(AivLaunchContext& ctx)
+        {
+            if (ctx.snapshot.urmaChannels.empty()) {
+                return HCCL_SUCCESS;
+            }
+
+            // 纯结构连线：成对任务互指（pairTaskId）；Drain 的等待集合由它在 channel FIFO 中的位置表达。
+            // 组序与组内条数不再需要显式字段——由 CommitEnd 在 channel 队列中的位置决定。
+            size_t groupCount = 0;
+            size_t commitStartCount = 0;
+            size_t drainMarkCount = 0;
+            size_t drainEndCount = 0;
+            std::map<uint64_t, size_t> commitEndCountByQueue;
+
+            auto findNode = [&ctx](uint32_t taskId, NodeId& nodeId) -> HcclResult {
+                const auto iter = ctx.taskIdToNode.find(taskId);
+                if (iter == ctx.taskIdToNode.end()) {
+                    HCCL_VM_ERROR(
+                        "{} URMA paired task is missing from graph, taskId={}, snapshotFile={}",
+                        MakeErrorCodeText(ErrorCode::GRAPH_SNAPSHOT_MISMATCH), taskId, ctx.snapshot.filePath);
+                    return HCCL_E_PARA;
+                }
+                nodeId = iter->second.nodeId;
+                return HCCL_SUCCESS;
+            };
+
+            // 1) channel 侧：CommitEnd 是组边界；DrainStart 记录排空位置并连到它等待的 CommitEnd。
+            for (const auto& channel : ctx.snapshot.urmaChannels) {
+                for (const auto& task : channel.tasks) {
+                    NodeId nodeId = INVALID_NODE_ID;
+                    HcclResult ret = findNode(task.taskId, nodeId);
+                    if (ret != HCCL_SUCCESS) {
+                        return ret;
+                    }
+                    if (task.taskType == AivRuntimeTaskTypeV3::COMMIT_END) {
+                        ++commitEndCountByQueue[channel.queueId];
+                        ++groupCount;
+                    } else if (task.taskType == AivRuntimeTaskTypeV3::DRAIN_START) {
+                        // 等待集合完全由它在 channel FIFO 中的位置表达：排在它前面的组就是要等的组，
+                        // channel 骨架已经给出前后顺序，这里不需要（也不应该）再加一条等待边。
+                        ++drainMarkCount;
+                    }
+                }
+            }
+
+            // 2) scalar 侧：CommitStart -> CommitEnd；DrainEnd 连到配对的 DrainStart。
+            for (const auto& block : ctx.snapshot.blocks) {
+                for (const auto& task : block.scalarTasks) {
+                    if (task.taskType != AivRuntimeTaskTypeV3::COMMIT_START
+                        && task.taskType != AivRuntimeTaskTypeV3::DRAIN_END) {
+                        continue;
+                    }
+                    NodeId nodeId = INVALID_NODE_ID;
+                    HcclResult ret = findNode(task.taskId, nodeId);
+                    if (ret != HCCL_SUCCESS) {
+                        return ret;
+                    }
+                    if (task.pairTaskId == 0U) {
+                        HCCL_VM_ERROR(
+                            "{} URMA boundary task has no paired task, type={}, taskId={}, snapshotFile={}",
+                            MakeErrorCodeText(ErrorCode::GRAPH_SNAPSHOT_MISMATCH), static_cast<uint32_t>(task.taskType),
+                            task.taskId, ctx.snapshot.filePath);
+                        return HCCL_E_PARA;
+                    }
+                    NodeId pairNodeId = INVALID_NODE_ID;
+                    ret = findNode(task.pairTaskId, pairNodeId);
+                    if (ret != HCCL_SUCCESS) {
+                        return ret;
+                    }
+                    if (task.taskType == AivRuntimeTaskTypeV3::COMMIT_START) {
+                        // 下发动作 -> 组尾完成：CommitStart -> CommitEnd
+                        ret = AddEdge(ctx.graph, nodeId, pairNodeId);
+                        ++commitStartCount;
+                    } else {
+                        // 排空位置 -> 等待返回：DrainStart -> DrainEnd
+                        ret = AddEdge(ctx.graph, pairNodeId, nodeId);
+                        ++drainEndCount;
+                    }
+                    if (ret != HCCL_SUCCESS) {
+                        return ret;
+                    }
+                }
+            }
+
+            // 3) 结构校验：每个 CommitEnd 都要有 CommitStart；每个 DrainStart 都要有 DrainEnd；
+            //    每条 channel 的组数与其 submittedSeq 一致。
+            if (drainEndCount != drainMarkCount) {
+                HCCL_VM_ERROR(
+                    "{} URMA DrainStart/DrainEnd count mismatch, drains={}, drainEnds={}, snapshotFile={}",
+                    MakeErrorCodeText(ErrorCode::GRAPH_SNAPSHOT_MISMATCH), drainMarkCount, drainEndCount,
+                    ctx.snapshot.filePath);
+                return HCCL_E_PARA;
+            }
+            if (commitStartCount != groupCount) {
+                HCCL_VM_ERROR(
+                    "{} URMA commit groups are not all activated by CommitStart, groups={}, commitStarts={}, "
+                    "snapshotFile={}",
+                    MakeErrorCodeText(ErrorCode::GRAPH_SNAPSHOT_MISMATCH), groupCount, commitStartCount,
+                    ctx.snapshot.filePath);
+                return HCCL_E_PARA;
+            }
+            for (const auto& channel : ctx.snapshot.urmaChannels) {
+                const auto iter = commitEndCountByQueue.find(channel.queueId);
+                const size_t endCount = (iter == commitEndCountByQueue.end()) ? 0U : iter->second;
+                if (channel.submittedSeq != 0U && channel.submittedSeq != endCount) {
+                    HCCL_VM_ERROR(
+                        "{} URMA channel submittedSeq does not match its commit groups, queueId={}, "
+                        "submittedSeq={}, groups={}, snapshotFile={}",
+                        MakeErrorCodeText(ErrorCode::GRAPH_SNAPSHOT_MISMATCH), channel.queueId, channel.submittedSeq,
+                        endCount, ctx.snapshot.filePath);
+                    return HCCL_E_PARA;
+                }
+            }
+
+            HCCL_VM_DEBUG(
+                "URMA boundaries linked, channels={}, groups={}, commitStarts={}, drainMarks={}",
+                ctx.snapshot.urmaChannels.size(), groupCount, commitStartCount, drainMarkCount);
             return HCCL_SUCCESS;
         }
 
@@ -607,6 +861,10 @@ namespace TaskGraphGeneratorV3 {
                 count += block.mte2Tasks.size();
                 count += block.mte3Tasks.size();
             }
+            // URMA channel 虚拟流里的任务同样是本次 launch 的任务，不能漏计。
+            for (const auto& channel : snapshot.urmaChannels) {
+                count += channel.tasks.size();
+            }
             return count;
         }
 
@@ -622,6 +880,12 @@ namespace TaskGraphGeneratorV3 {
                 update(block.scalarTasks);
                 update(block.mte2Tasks);
                 update(block.mte3Tasks);
+            }
+            // URMA 任务与 AIV 任务共用一个 taskId 空间，合成任务号必须越过它们。
+            for (const auto& channel : snapshot.urmaChannels) {
+                for (const auto& task : channel.tasks) {
+                    maxTaskId = std::max(maxTaskId, task.taskId);
+                }
             }
             return maxTaskId;
         }
@@ -2066,6 +2330,16 @@ namespace TaskGraphGeneratorV3 {
             if (ret != HCCL_SUCCESS) {
                 return ret;
             }
+            // URMA channel 虚拟流：先建链，再补 commit/drain 边。
+            uint64_t urmaOrder = ctx.taskIdToNode.size();
+            ret = BuildUrmaChannelSkeleton(ctx, urmaOrder);
+            if (ret != HCCL_SUCCESS) {
+                return ret;
+            }
+            ret = LinkUrmaBoundaries(ctx);
+            if (ret != HCCL_SUCCESS) {
+                return ret;
+            }
             ret = AddSetWaitFlagEdges(ctx);
             if (ret != HCCL_SUCCESS) {
                 return ret;
@@ -2246,6 +2520,34 @@ namespace TaskGraphGeneratorV3 {
                     state.currentValue = sendFlag->GetFlag().value;
                     state.producerNodes.clear();
                     state.producerNodes.push_back(nodeId);
+                } else if (node->GetType() == TaskType::AIV_URMA_TRANS_VALUE) {
+                    // WriteValueNbi 写 notify 槽（地址就绪 1 / 数据完成 2）在语义上等同一次通知，
+                    // 必须参与 RecvFlag 配对，否则对端的等待节点永远匹配不到生产者。
+                    const auto* transValue = dynamic_cast<const TaskAivUrmaTransValue*>(node);
+                    if (transValue == nullptr) {
+                        return HCCL_E_PTR;
+                    }
+                    const MemSlice& dst = transValue->GetDst();
+                    // 判据与内存冲突分析同源（task_def_v3.h::IsUrmaNotifySyncSlice），
+                    // 避免两处各写一份 flag 区间导致“一边当同步、一边当数据写”的口径漂移。
+                    const bool isNotifySlot = IsUrmaNotifySyncSlice(dst);
+                    if (isNotifySlot) {
+                        AivFlagSync flag;
+                        flag.flagOwnerDevice = dst.deviceId;
+                        flag.commInfoOffset = dst.offset;
+                        flag.value = static_cast<int32_t>(transValue->GetValue());
+                        flag.width = static_cast<uint32_t>(AIV_URMA_NOTIFY_BYTES);
+                        FlagCellState& state = flagStates[MakeFlagCellKey(*node, flag)];
+                        if (state.currentValue == flag.value && !state.producerNodes.empty()) {
+                            HCCL_VM_WARN(
+                                "The same URMA notify cell received the same inline value again before any "
+                                "new RecvFlag consumed it, node={}",
+                                node->Describe());
+                        }
+                        state.currentValue = flag.value;
+                        state.producerNodes.clear();
+                        state.producerNodes.push_back(nodeId);
+                    }
                 } else if (node->GetType() == TaskType::AIV_RECV_FLAG) {
                     const auto* recvFlag = dynamic_cast<const TaskAivRecvFlag*>(node);
                     if (recvFlag == nullptr) {
@@ -2264,6 +2566,11 @@ namespace TaskGraphGeneratorV3 {
                             return ret;
                         }
                         ++matchedEdgeCount;
+                    }
+                    if (recvFlag->GetFlag().clearAfter) {
+                        // 等待并消费是一个同步动作：清零由该 RecvFlag 自身表达，不再拆出写任务。
+                        state.currentValue = 0;
+                        state.producerNodes.clear();
                     }
                 }
 

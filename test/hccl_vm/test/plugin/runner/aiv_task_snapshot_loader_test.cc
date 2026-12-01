@@ -116,35 +116,6 @@ protected:
     fs::path testDir_;
 };
 
-// ==================== IsAivExpansionModeEnabled Tests ====================
-
-TEST_F(AivTaskSnapshotLoaderTest, IsAivExpansionModeEnabled_EnvNotSet_ReturnsFalse)
-{
-    unsetenv("HCCL_OP_EXPANSION_MODE");
-    EXPECT_FALSE(IsAivExpansionModeEnabled());
-}
-
-TEST_F(AivTaskSnapshotLoaderTest, IsAivExpansionModeEnabled_EnvAiv_ReturnsTrue)
-{
-    setenv("HCCL_OP_EXPANSION_MODE", "AIV", 1);
-    EXPECT_TRUE(IsAivExpansionModeEnabled());
-    unsetenv("HCCL_OP_EXPANSION_MODE");
-}
-
-TEST_F(AivTaskSnapshotLoaderTest, IsAivExpansionModeEnabled_EnvOther_ReturnsFalse)
-{
-    setenv("HCCL_OP_EXPANSION_MODE", "OTHER", 1);
-    EXPECT_FALSE(IsAivExpansionModeEnabled());
-    unsetenv("HCCL_OP_EXPANSION_MODE");
-}
-
-TEST_F(AivTaskSnapshotLoaderTest, IsAivExpansionModeEnabled_EnvEmpty_ReturnsFalse)
-{
-    setenv("HCCL_OP_EXPANSION_MODE", "", 1);
-    EXPECT_FALSE(IsAivExpansionModeEnabled());
-    unsetenv("HCCL_OP_EXPANSION_MODE");
-}
-
 // ==================== LoadRuntimeTaskSnapshotByLaunchDirect Success Tests ====================
 
 TEST_F(AivTaskSnapshotLoaderTest, LoadByLaunchDirect_MemCopy_Success)

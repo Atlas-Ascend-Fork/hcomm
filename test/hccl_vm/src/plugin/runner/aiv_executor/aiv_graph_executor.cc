@@ -24,6 +24,27 @@
 
 using HcclSim::HcclVmResult;
 
+namespace {
+// AIV runner 的 REDUCE 只接受 C++ 原生算术类型：8/16/32/64 位整型（有符号与无符号）与 FP32。
+// FP16/BF16/HIF8/FP8 在仿真侧没有可用的原生表示——桩里 half/bfloat16_t 只是 int16_t、
+// fp8_*/hifloat8_t 只是 int8_t 的别名（ascendc_stub/ascendc_base_stub.h）
+// 故这些 dtype 一律显式判为不支持
+constexpr HcclDataType kSupportedReduceDataTypes[]
+    = {HcclDataType::HCCL_DATA_TYPE_INT8,   HcclDataType::HCCL_DATA_TYPE_UINT8,  HcclDataType::HCCL_DATA_TYPE_INT16,
+       HcclDataType::HCCL_DATA_TYPE_UINT16, HcclDataType::HCCL_DATA_TYPE_INT32,  HcclDataType::HCCL_DATA_TYPE_UINT32,
+       HcclDataType::HCCL_DATA_TYPE_INT64,  HcclDataType::HCCL_DATA_TYPE_UINT64, HcclDataType::HCCL_DATA_TYPE_FP32};
+
+bool IsReduceDataTypeSupported(HcclDataType dataType)
+{
+    for (const auto& supported : kSupportedReduceDataTypes) {
+        if (supported == dataType) {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
 static void AppendPipeTasksToQueue(
     const std::vector<std::shared_ptr<AivSim::AivTask>>& pipeTasks,
     std::queue<std::shared_ptr<AivSim::AivTask>>& taskQueue, uint32_t& maxTaskId, uint32_t& maxEventId,
@@ -73,6 +94,8 @@ bool AivGraphExecutor::Init()
     pipeBarrierRegisters_.clear();
     syncAllRegisters_.clear();
     aivTaskQueues_.clear();
+    urmaCommitStarted_.clear();
+    urmaDrainStarted_.clear();
     isInitialized_ = false;
 
     uint32_t maxTaskId = 0;
@@ -93,6 +116,19 @@ bool AivGraphExecutor::Init()
             "blockIdx={}, scalarTaskCount={}, mte2TaskCount={}, mte3TaskCount={}, maxEventId={}", block.blockIdx,
             block.scalarTasks.size(), block.mte2Tasks.size(), block.mte3Tasks.size(), maxEventId);
         aivBlocks_.emplace_back(std::make_unique<AivBlock>(block.blockIdx, maxEventId));
+    }
+
+    // AIV URMA：每条 channel 一条 FIFO 队列，按快照顺序原样入队。
+    // 队列内顺序天然表达"谁在谁之前"，跨队列只靠成对任务号（pairTaskId）做门控。
+    for (const auto& channel : taskSnapshot.urmaChannels) {
+        aivTaskQueues_.emplace_back();
+        for (const auto& task : channel.tasks) {
+            maxTaskId = std::max(maxTaskId, task->GetTaskId());
+            aivTaskQueues_.back().push(task);
+        }
+        HCCL_VM_TRACE(
+            "URMA channel queue appended, channelHandle=0x{:x}, taskCount={}", channel.channelHandle,
+            channel.tasks.size());
     }
 
     for (uint32_t i = 0; i <= maxTaskId; ++i) {
@@ -134,7 +170,7 @@ HcclVmResult AivGraphExecutor::Execute()
             }
 
             std::shared_ptr<AivSim::AivTask> task = queue.front();
-            auto ret = ExecuteTask(task);
+            auto ret = ExecuteTaskDispatch(task);
 
             if (ret == HcclVmResult::HCCL_SIM_SUCCESS) {
                 // Task执行完毕，从Queue中移除
@@ -164,7 +200,7 @@ HcclVmResult AivGraphExecutor::Execute()
     return HcclVmResult::HCCL_SIM_SUCCESS;
 }
 
-HcclVmResult AivGraphExecutor::ExecuteTask(std::shared_ptr<AivSim::AivTask> task)
+HcclVmResult AivGraphExecutor::ExecuteTaskDispatch(std::shared_ptr<AivSim::AivTask> task)
 {
     HCCL_VM_TRACE("Executing Task, taskId={}", task->GetTaskId());
     switch (task->GetTaskType()) {
@@ -172,6 +208,8 @@ HcclVmResult AivGraphExecutor::ExecuteTask(std::shared_ptr<AivSim::AivTask> task
             return ExecuteTask(std::dynamic_pointer_cast<AivSim::AivTaskMemCopy>(task));
         case AivSim::AivTaskType::REDUCE:
             return ExecuteTask(std::dynamic_pointer_cast<AivSim::AivTaskReduce>(task));
+        case AivSim::AivTaskType::COMPUTE:
+            return ExecuteTask(std::dynamic_pointer_cast<AivSim::AivTaskCompute>(task));
         case AivSim::AivTaskType::WAIT_FLAG:
             return ExecuteTask(std::dynamic_pointer_cast<AivSim::AivTaskWaitFlag>(task));
         case AivSim::AivTaskType::SET_FLAG:
@@ -184,6 +222,16 @@ HcclVmResult AivGraphExecutor::ExecuteTask(std::shared_ptr<AivSim::AivTask> task
             return ExecuteTask(std::dynamic_pointer_cast<AivSim::AivTaskSendFlag>(task));
         case AivSim::AivTaskType::RECV_FLAG:
             return ExecuteTask(std::dynamic_pointer_cast<AivSim::AivTaskRecvFlag>(task));
+        case AivSim::AivTaskType::TRANS_VALUE:
+            return ExecuteTask(task);
+        case AivSim::AivTaskType::COMMIT_START:
+            return ExecuteTask(std::dynamic_pointer_cast<AivSim::AivTaskCommitStart>(task));
+        case AivSim::AivTaskType::COMMIT_END:
+            return ExecuteTask(std::dynamic_pointer_cast<AivSim::AivTaskCommitEnd>(task));
+        case AivSim::AivTaskType::DRAIN_START:
+            return ExecuteTask(std::dynamic_pointer_cast<AivSim::AivTaskDrainStart>(task));
+        case AivSim::AivTaskType::DRAIN_END:
+            return ExecuteTask(std::dynamic_pointer_cast<AivSim::AivTaskDrainEnd>(task));
         default:
             HCCL_VM_ERROR("Execute failed, unsupported taskType={:d}", static_cast<uint16_t>(task->GetTaskType()));
             return HcclVmResult::HCCL_SIM_VRT_ERROR_CMD;
@@ -224,6 +272,16 @@ HcclVmResult AivGraphExecutor::ExecuteTask(std::shared_ptr<AivSim::AivTaskReduce
 {
     HCCL_VM_DEBUG("{}", task->Describe());
 
+    // dtype 是任务的静态属性，先按白名单拦截，不必等到地址解析完再判失败。
+    const HcclDataType dataType = static_cast<HcclDataType>(task->GetDataType());
+    if (!IsReduceDataTypeSupported(dataType)) {
+        HCCL_VM_ERROR(
+            "Reduce DataType not supported by AIV runner, taskId={:d} dataType={:d}, supported: "
+            "INT8/UINT8/INT16/UINT16/INT32/UINT32/INT64/UINT64/FP32",
+            task->GetTaskId(), task->GetDataType());
+        return HcclVmResult::HCCL_SIM_VRT_ERROR_CMD;
+    }
+
     if (task->GetSrc().GetSize() != task->GetDst().GetSize()) {
         HCCL_VM_ERROR("task invalid, len not match, taskId={:d}", task->GetTaskId());
         return HcclVmResult::HCCL_SIM_VRT_ERROR_CMD;
@@ -246,32 +304,30 @@ HcclVmResult AivGraphExecutor::ExecuteTask(std::shared_ptr<AivSim::AivTaskReduce
         return HcclVmResult::HCCL_SIM_E_INTERNAL;
     }
 
-    switch (static_cast<HcclDataType>(task->GetDataType())) {
-        case HcclDataType::HCCL_DATA_TYPE_HIF8:
-            return Reduce<AscendC::half>(src.get(), dst.get(), len, task->GetReduceOp());
-        case HcclDataType::HCCL_DATA_TYPE_INT16:
-            return Reduce<int16_t>(src.get(), dst.get(), len, task->GetReduceOp());
-        case HcclDataType::HCCL_DATA_TYPE_UINT16:
-            return Reduce<uint16_t>(src.get(), dst.get(), len, task->GetReduceOp());
-        case HcclDataType::HCCL_DATA_TYPE_FP32:
-            return Reduce<float>(src.get(), dst.get(), len, task->GetReduceOp());
-        case HcclDataType::HCCL_DATA_TYPE_INT32:
-            return Reduce<int32_t>(src.get(), dst.get(), len, task->GetReduceOp());
-        case HcclDataType::HCCL_DATA_TYPE_UINT32:
-            return Reduce<uint32_t>(src.get(), dst.get(), len, task->GetReduceOp());
+    // dtype 白名单已在入口校验，此处只做类型派发；default 仅作两侧同步失效时的兜底。
+    switch (dataType) {
         case HcclDataType::HCCL_DATA_TYPE_INT8:
             return Reduce<int8_t>(src.get(), dst.get(), len, task->GetReduceOp());
         case HcclDataType::HCCL_DATA_TYPE_UINT8:
             return Reduce<uint8_t>(src.get(), dst.get(), len, task->GetReduceOp());
-        case HcclDataType::HCCL_DATA_TYPE_BFP16:
-            return Reduce<AscendC::bfloat16_t>(src.get(), dst.get(), len, task->GetReduceOp());
+        case HcclDataType::HCCL_DATA_TYPE_INT16:
+            return Reduce<int16_t>(src.get(), dst.get(), len, task->GetReduceOp());
+        case HcclDataType::HCCL_DATA_TYPE_UINT16:
+            return Reduce<uint16_t>(src.get(), dst.get(), len, task->GetReduceOp());
+        case HcclDataType::HCCL_DATA_TYPE_INT32:
+            return Reduce<int32_t>(src.get(), dst.get(), len, task->GetReduceOp());
+        case HcclDataType::HCCL_DATA_TYPE_UINT32:
+            return Reduce<uint32_t>(src.get(), dst.get(), len, task->GetReduceOp());
         case HcclDataType::HCCL_DATA_TYPE_INT64:
             return Reduce<int64_t>(src.get(), dst.get(), len, task->GetReduceOp());
         case HcclDataType::HCCL_DATA_TYPE_UINT64:
             return Reduce<uint64_t>(src.get(), dst.get(), len, task->GetReduceOp());
+        case HcclDataType::HCCL_DATA_TYPE_FP32:
+            return Reduce<float>(src.get(), dst.get(), len, task->GetReduceOp());
         default:
             HCCL_VM_ERROR(
-                "Reduce DataType not supported, taskId={:d} dataType={:d}", task->GetTaskId(), task->GetDataType());
+                "Reduce DataType {:d} passed the dtype whitelist but has no dispatch branch, taskId={:d}",
+                task->GetDataType(), task->GetTaskId());
             return HcclVmResult::HCCL_SIM_VRT_ERROR_CMD;
     }
 }
@@ -313,6 +369,105 @@ HcclVmResult AivGraphExecutor::Reduce(void* src, void* dst, size_t len, uint32_t
     return HcclVmResult::HCCL_SIM_VRT_ERROR_CMD;
 }
 
+HcclVmResult AivGraphExecutor::ExecuteTask(std::shared_ptr<AivSim::AivTaskCompute> task)
+{
+    HCCL_VM_DEBUG("{}", task->Describe());
+
+    if (task->GetSrc0().GetSize() != task->GetSrc1().GetSize()
+        || task->GetSrc0().GetSize() != task->GetDst().GetSize()) {
+        HCCL_VM_ERROR("task invalid, len not match, taskId={:d}", task->GetTaskId());
+        return HcclVmResult::HCCL_SIM_VRT_ERROR_CMD;
+    }
+    const size_t len = task->GetSrc0().GetSize();
+
+    VmUniquePtr src0;
+    if (GetAddrByOffset(task->GetSrc0().GetVirtualAddr(), src0) != HcclVmResult::HCCL_SIM_SUCCESS) {
+        HCCL_VM_ERROR(
+            "Transfer virtual-addr to addr failed, AivTaskId={} VirtualAddr={:#x}", task->GetTaskId(),
+            task->GetSrc0().GetVirtualAddr());
+        return HcclVmResult::HCCL_SIM_E_INTERNAL;
+    }
+
+    VmUniquePtr src1;
+    if (GetAddrByOffset(task->GetSrc1().GetVirtualAddr(), src1) != HcclVmResult::HCCL_SIM_SUCCESS) {
+        HCCL_VM_ERROR(
+            "Transfer virtual-addr to addr failed, AivTaskId={} VirtualAddr={:#x}", task->GetTaskId(),
+            task->GetSrc1().GetVirtualAddr());
+        return HcclVmResult::HCCL_SIM_E_INTERNAL;
+    }
+
+    VmUniquePtr dst;
+    if (GetAddrByOffset(task->GetDst().GetVirtualAddr(), dst) != HcclVmResult::HCCL_SIM_SUCCESS) {
+        HCCL_VM_ERROR(
+            "Transfer virtual-addr to addr failed, AivTaskId={} VirtualAddr={:#x}", task->GetTaskId(),
+            task->GetDst().GetVirtualAddr());
+        return HcclVmResult::HCCL_SIM_E_INTERNAL;
+    }
+
+    switch (static_cast<HcclDataType>(task->GetDataType())) {
+        case HcclDataType::HCCL_DATA_TYPE_INT16:
+            return Compute<int16_t>(src0.get(), src1.get(), dst.get(), len, task->GetReduceOp());
+        case HcclDataType::HCCL_DATA_TYPE_UINT16:
+            return Compute<uint16_t>(src0.get(), src1.get(), dst.get(), len, task->GetReduceOp());
+        case HcclDataType::HCCL_DATA_TYPE_FP32:
+            return Compute<float>(src0.get(), src1.get(), dst.get(), len, task->GetReduceOp());
+        case HcclDataType::HCCL_DATA_TYPE_INT32:
+            return Compute<int32_t>(src0.get(), src1.get(), dst.get(), len, task->GetReduceOp());
+        case HcclDataType::HCCL_DATA_TYPE_UINT32:
+            return Compute<uint32_t>(src0.get(), src1.get(), dst.get(), len, task->GetReduceOp());
+        case HcclDataType::HCCL_DATA_TYPE_INT8:
+            return Compute<int8_t>(src0.get(), src1.get(), dst.get(), len, task->GetReduceOp());
+        case HcclDataType::HCCL_DATA_TYPE_UINT8:
+            return Compute<uint8_t>(src0.get(), src1.get(), dst.get(), len, task->GetReduceOp());
+        case HcclDataType::HCCL_DATA_TYPE_INT64:
+            return Compute<int64_t>(src0.get(), src1.get(), dst.get(), len, task->GetReduceOp());
+        case HcclDataType::HCCL_DATA_TYPE_UINT64:
+            return Compute<uint64_t>(src0.get(), src1.get(), dst.get(), len, task->GetReduceOp());
+        default:
+            HCCL_VM_ERROR(
+                "Compute DataType not supported, taskId={:d} dataType={:d}", task->GetTaskId(), task->GetDataType());
+            return HcclVmResult::HCCL_SIM_VRT_ERROR_CMD;
+    }
+}
+
+template <typename T>
+HcclVmResult AivGraphExecutor::Compute(void* src0, void* src1, void* dst, size_t len, uint32_t reduceOp)
+{
+    if (len % sizeof(T) != 0) {
+        HCCL_VM_ERROR("compute length invalid, len={:d}", len);
+        return HcclVmResult::HCCL_SIM_VRT_ERROR_CMD;
+    }
+    const size_t count = len / sizeof(T);
+
+    T* src0Arr = static_cast<T*>(src0);
+    T* src1Arr = static_cast<T*>(src1);
+    T* dstArr = static_cast<T*>(dst);
+
+    if (reduceOp == static_cast<uint32_t>(AivSim::ReduceOp::REDUCE_SUM)) {
+        for (size_t i = 0; i < count; ++i) {
+            dstArr[i] = src0Arr[i] + src1Arr[i];
+        }
+        return HcclVmResult::HCCL_SIM_SUCCESS;
+    }
+
+    if (reduceOp == static_cast<uint32_t>(AivSim::ReduceOp::REDUCE_MAX)) {
+        for (size_t i = 0; i < count; ++i) {
+            dstArr[i] = std::max(src0Arr[i], src1Arr[i]);
+        }
+        return HcclVmResult::HCCL_SIM_SUCCESS;
+    }
+
+    if (reduceOp == static_cast<uint32_t>(AivSim::ReduceOp::REDUCE_MIN)) {
+        for (size_t i = 0; i < count; ++i) {
+            dstArr[i] = std::min(src0Arr[i], src1Arr[i]);
+        }
+        return HcclVmResult::HCCL_SIM_SUCCESS;
+    }
+
+    HCCL_VM_ERROR("ReduceOp not supported, reduceOp={:d}", reduceOp);
+    return HcclVmResult::HCCL_SIM_VRT_ERROR_CMD;
+}
+
 HcclVmResult AivGraphExecutor::ExecuteTask(std::shared_ptr<AivSim::AivTaskSetFlag> task)
 {
     if (task->GetBlockId() >= aivBlocks_.size()) {
@@ -346,8 +501,8 @@ HcclVmResult AivGraphExecutor::ExecuteTask(std::shared_ptr<AivSim::AivTaskPipeBa
 {
     pipeBarrierRegisters_[task->GetTaskId()] = true;
     bool pass = true;
-    for (const auto& groupTask : task->GetBarrierGroup()) {
-        if (!pipeBarrierRegisters_[groupTask->GetTaskId()]) {
+    for (const auto groupTaskId : task->GetBarrierGroupTaskIds()) {
+        if (!pipeBarrierRegisters_[groupTaskId]) {
             pass = false;
             break;
         }
@@ -391,8 +546,18 @@ HcclVmResult AivGraphExecutor::ExecuteTask(std::shared_ptr<AivSim::AivTaskSendFl
         return HcclVmResult::HCCL_SIM_E_INTERNAL;
     }
 
-    AivSim::flag_t* flagPtr = reinterpret_cast<AivSim::flag_t*>(flagBuffer.get());
-    *flagPtr = task->GetFlagValue();
+    // 旧 AIV 的 flag 是 4B，URMA 的 notify 槽是 8B；按 producer 记录的宽度写，
+    // 高字节补 0，避免读到槽位里的残留值。
+    const uint32_t width = task->GetFlagWidth();
+    if (width == 0U || width > sizeof(uint64_t)
+        || (task->GetFlagBuffer().GetSize() != 0U && width > task->GetFlagBuffer().GetSize())) {
+        HCCL_VM_ERROR(
+            "SendFlag width invalid, taskId={}, width={}, bufferSize={}", task->GetTaskId(), width,
+            task->GetFlagBuffer().GetSize());
+        return HcclVmResult::HCCL_SIM_VRT_ERROR_CMD;
+    }
+    uint64_t flagValue = static_cast<uint64_t>(static_cast<uint32_t>(task->GetFlagValue()));
+    std::memcpy(flagBuffer.get(), &flagValue, width);
     return HcclVmResult::HCCL_SIM_SUCCESS;
 }
 
@@ -408,33 +573,103 @@ HcclVmResult AivGraphExecutor::ExecuteTask(std::shared_ptr<AivSim::AivTaskRecvFl
         return HcclVmResult::HCCL_SIM_E_INTERNAL;
     }
 
-    AivSim::flag_t* flagPtr = reinterpret_cast<AivSim::flag_t*>(flagBuffer.get());
-    AivSim::flag_t curFlagValue = *flagPtr;
+    const uint32_t width = task->GetFlagWidth();
+    if (width == 0U || width > sizeof(uint64_t)
+        || (task->GetFlagBuffer().GetSize() != 0U && width > task->GetFlagBuffer().GetSize())) {
+        HCCL_VM_ERROR(
+            "RecvFlag width invalid, taskId={}, width={}, bufferSize={}", task->GetTaskId(), width,
+            task->GetFlagBuffer().GetSize());
+        return HcclVmResult::HCCL_SIM_VRT_ERROR_CMD;
+    }
+    uint64_t curFlagValue = 0;
+    std::memcpy(&curFlagValue, flagBuffer.get(), width);
 
-    if (curFlagValue == task->GetFlagValue()) {
-        return HcclVmResult::HCCL_SIM_SUCCESS;
-    } else {
+    if ((curFlagValue & 0xFFFFFFFFULL) != static_cast<uint32_t>(task->GetFlagValue())) {
         return HcclVmResult::HCCL_SIM_VRT_HOLD_CMD;
     }
+
+    if (task->GetClearAfter()) {
+        // 与真机 WaitNotify(clearAfter=true) 一致：消费后把槽位写回 0，
+        // 否则下一轮同值通知会被上一轮的残留值“假唤醒”。
+        uint64_t zero = 0;
+        std::memcpy(flagBuffer.get(), &zero, width);
+    }
+    return HcclVmResult::HCCL_SIM_SUCCESS;
 }
 
-void AivGraphExecutor::ShowCurrentTaskStatus()
+HcclVmResult AivGraphExecutor::ExecuteTask(std::shared_ptr<AivSim::AivTask> task)
 {
-    std::stringstream ss;
-    ss << "curDevice=" << deviceId_;
-    ss << ", TaskStatus(queueIdx, taskId)={";
-    for (size_t i = 0; i < aivTaskQueues_.size(); ++i) {
-        if (i != 0) {
-            ss << ",";
-        }
-        ss << "[" << i << ",";
-        if (aivTaskQueues_[i].empty()) {
-            ss << "empty";
-        } else {
-            ss << aivTaskQueues_[i].front()->GetTaskId();
-        }
-        ss << "]";
+    HCCL_VM_DEBUG("{}", task->Describe());
+
+    // 真机内联区只承载 sizeof(T) 字节原始数据；这里按字节导出后原样写入 dst。
+    uint8_t rawValue[AivSim::AIV_WQE_INLINE_MAX_BYTES] = {};
+    const uint32_t valueSize = task->ExportInlineValue(rawValue, sizeof(rawValue));
+    if (valueSize == 0U || valueSize > AivSim::AIV_WQE_INLINE_MAX_BYTES) {
+        HCCL_VM_ERROR("TransValue size invalid, taskId={}, valueSize={}", task->GetTaskId(), valueSize);
+        return HcclVmResult::HCCL_SIM_VRT_ERROR_CMD;
     }
-    ss << "}";
-    HCCL_VM_DEBUG("{}", ss.str());
+
+    const AivSim::AivDataSlice* dstSlicePtr = task->GetInlineValueDst();
+    if (dstSlicePtr == nullptr) {
+        HCCL_VM_ERROR("TransValue task has no dst slice, taskId={}", task->GetTaskId());
+        return HcclVmResult::HCCL_SIM_E_INTERNAL;
+    }
+    const AivSim::AivDataSlice& dstSlice = *dstSlicePtr;
+    if (dstSlice.GetSize() != 0U && valueSize > dstSlice.GetSize()) {
+        HCCL_VM_ERROR(
+            "TransValue dst too small, taskId={}, valueSize={}, dstSize={}", task->GetTaskId(), valueSize,
+            dstSlice.GetSize());
+        return HcclVmResult::HCCL_SIM_VRT_ERROR_CMD;
+    }
+
+    VmUniquePtr dst;
+    if (GetAddrByOffset(dstSlice.GetVirtualAddr(), dst) != HcclVmResult::HCCL_SIM_SUCCESS) {
+        HCCL_VM_ERROR(
+            "Transfer virtual-addr to addr failed, AivTaskId={} VirtualAddr={:#x}", task->GetTaskId(),
+            dstSlice.GetVirtualAddr());
+        return HcclVmResult::HCCL_SIM_E_INTERNAL;
+    }
+    std::memcpy(dst.get(), rawValue, valueSize);
+    return HcclVmResult::HCCL_SIM_SUCCESS;
+}
+
+HcclVmResult AivGraphExecutor::ExecuteTask(std::shared_ptr<AivSim::AivTaskCommitStart> task)
+{
+    // 自己执行完即“本组已激活”：CommitEnd 用它自己的任务号来等。
+    urmaCommitStarted_.insert(task->GetTaskId());
+    HCCL_VM_TRACE("URMA CommitStart executed, taskId={}", task->GetTaskId());
+    return HcclVmResult::HCCL_SIM_SUCCESS;
+}
+
+HcclVmResult AivGraphExecutor::ExecuteTask(std::shared_ptr<AivSim::AivTaskCommitEnd> task)
+{
+    // 跨队列依赖：本组 CommitStart 还在 AIV scalar 队列里没执行时，本任务不消费队首。
+    if (urmaCommitStarted_.count(task->GetPairTaskId()) == 0U) {
+        HCCL_VM_TRACE(
+            "URMA CommitEnd held by CommitStart, taskId={}, pair={}", task->GetTaskId(), task->GetPairTaskId());
+        return HcclVmResult::HCCL_SIM_VRT_CONTINUE_CMD;
+    }
+    HCCL_VM_TRACE(
+        "URMA CommitEnd executed, taskId={}, channelHandle=0x{:x}", task->GetTaskId(), task->GetChannelHandle());
+    return HcclVmResult::HCCL_SIM_SUCCESS;
+}
+
+HcclVmResult AivGraphExecutor::ExecuteTask(std::shared_ptr<AivSim::AivTaskDrainStart> task)
+{
+    // 自己执行完即“排空点已到达”：DrainEnd 用它自己的任务号来等。
+    urmaDrainStarted_.insert(task->GetTaskId());
+    HCCL_VM_TRACE(
+        "URMA DrainStart executed, taskId={}, channelHandle=0x{:x}", task->GetTaskId(), task->GetChannelHandle());
+    return HcclVmResult::HCCL_SIM_SUCCESS;
+}
+
+HcclVmResult AivGraphExecutor::ExecuteTask(std::shared_ptr<AivSim::AivTaskDrainEnd> task)
+{
+    // 跨队列依赖：channel 队列里的 DrainStart 执行前，本任务不消费队首。
+    if (urmaDrainStarted_.count(task->GetPairTaskId()) == 0U) {
+        HCCL_VM_TRACE("URMA DrainEnd held by DrainStart, taskId={}, pair={}", task->GetTaskId(), task->GetPairTaskId());
+        return HcclVmResult::HCCL_SIM_VRT_CONTINUE_CMD;
+    }
+    HCCL_VM_TRACE("URMA DrainEnd executed, taskId={}", task->GetTaskId());
+    return HcclVmResult::HCCL_SIM_SUCCESS;
 }

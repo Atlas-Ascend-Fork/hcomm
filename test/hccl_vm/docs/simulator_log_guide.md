@@ -4,26 +4,28 @@
 
 ## 目录
 
-- [1. 主要特性](#1-主要特性)
-- [2. 快速上手](#2-快速上手)
-- [3. 各进程的日志落盘位置](#3-各进程的日志落盘位置)
-- [4. stub 模式](#4-stub-模式)
-  - [4.1 配置来源](#41-配置来源)
-  - [4.2 配置文件字段表](#42-配置文件字段表)
-  - [4.3 落盘位置与命名](#43-落盘位置与命名)
-  - [4.4 输出格式](#44-输出格式)
-- [5. cann 模式](#5-cann-模式)
-  - [5.1 直接复用 CANN 真库](#51-直接复用-cann-真库)
-  - [5.2 日志等级](#52-日志等级)
-  - [5.3 qemu 启动的 device 模拟进程：用 spdlog 仿真 CANN 文本](#53-qemu-启动的-device-模拟进程用-spdlog-仿真-cann-文本)
-- [6. 生效时机、优先级与进程边界](#6-生效时机优先级与进程边界)
-  - [6.1 只在启动时生效](#61-只在启动时生效)
-  - [6.2 优先级](#62-优先级)
-  - [6.3 export HCCL_VM_LOG_MODE 写在哪里，影响插件日志归属](#63-export-hccl_vm_log_mode-写在哪里影响插件日志归属)
-  - [6.4 每次启动会清空 stub 模式日志目录](#64-每次启动会清空-stub-模式日志目录)
-- [7. 终端打屏标志日志](#7-终端打屏标志日志)
-  - [7.1 一览](#71-一览)
-  - [7.2 需要留意的点](#72-需要留意的点)
+- [模拟器日志使用指导（stub / cann 双后端）](#模拟器日志使用指导stub--cann-双后端)
+  - [目录](#目录)
+  - [1. 主要特性](#1-主要特性)
+  - [2. 快速上手](#2-快速上手)
+  - [3. 各进程的日志落盘位置](#3-各进程的日志落盘位置)
+  - [4. stub 模式](#4-stub-模式)
+    - [4.1 配置来源](#41-配置来源)
+    - [4.2 配置文件字段表](#42-配置文件字段表)
+    - [4.3 落盘位置与命名](#43-落盘位置与命名)
+    - [4.4 输出格式](#44-输出格式)
+  - [5. cann 模式](#5-cann-模式)
+    - [5.1 直接复用 CANN 真库](#51-直接复用-cann-真库)
+    - [5.2 日志等级](#52-日志等级)
+    - [5.3 qemu 启动的 device 模拟进程：用 spdlog 仿真 CANN 文本](#53-qemu-启动的-device-模拟进程用-spdlog-仿真-cann-文本)
+  - [6. 生效时机、优先级与进程边界](#6-生效时机优先级与进程边界)
+    - [6.1 只在启动时生效](#61-只在启动时生效)
+    - [6.2 优先级](#62-优先级)
+    - [6.3 export HCCL\_VM\_LOG\_MODE 写在哪里，影响插件日志归属](#63-export-hccl_vm_log_mode-写在哪里影响插件日志归属)
+    - [6.4 每次启动会清空 stub 模式日志目录](#64-每次启动会清空-stub-模式日志目录)
+  - [7. 终端打屏标志日志](#7-终端打屏标志日志)
+    - [7.1 一览](#71-一览)
+    - [7.2 需要留意的点](#72-需要留意的点)
 
 ## 1. 主要特性
 
@@ -167,7 +169,7 @@ cann 模式下 trace/debug 合流为 DEBUG、critical 降为 ERROR，级别粒�
 
 | CANN 模块 | moduleId | 归属 tag |
 | --- | --- | --- |
-| HCCL | 3 | `CDM_STUB` `CDR_STUB` `COMM_OP` `COMM_STUB` `HCOMM_DEV_STUB` `HCOMM_LOCAL` `HCOMM_STUB` `OP_STUB` `OTHER_OP` `SCATTER_STUB` `TOPO` `TOPO_ADDR_STUB` `TOPO_QUERY_STUB` |
+| HCCL | 3 | `CDM_STUB` `CDR_STUB` `COMM_OP` `COMM_STUB` `HCOMM_DEV_STUB` `HCOMM_LOCAL` `HCOMM_STUB` `OP_STUB` `OTHER_OP` `SCATTER_STUB` `TOPO` `TOPO_ADDR_STUB` `TOPO_QUERY_STUB` `HCCL_LOG` |
 | HCCP | 28 | `BR_STUB` `HCCP_STUB` `IBV_DPU_STUB` `NEGOTIATION_STUB` `RASOCKET_STUB` |
 | CCU | 5 | `CCU_CTRL_STUB` `CCU_DATA_STUB` `CCU_KERNEL_SIM` `CCU_L1_COMMON` `CCU_L1_RES` `CCU_RES_STUB` `CCU_STUB` `DPU_CTRL_STUB` `DPU_DATA_STUB` `DPU_EXEC` `DPU_KERNEL_MGR_STUB` `DPU_RES` `DPU_RPC_DEV` |
 | RUNTIME | 7 | `ACLGRAPH_STUB` `CTX_STUB` `EVENT_STUB` `EXEC_STUB` `GRAPH_CAPTURE` `MEM_STUB` `MODEL_STUB` `NEW_STUB` `NOTIFY_STUB` `RTS_STUB` `STREAM_STUB` `TSD_STUB` |
@@ -179,15 +181,15 @@ cann 模式下 trace/debug 合流为 DEBUG、critical 降为 ERROR，级别粒�
 | OP | 63 | `OPERATION_DATA` |
 | SLOG | 0 | 无 tag（空 tag）以及所有未映射 tag |
 
-当前未被映射、统一落到 SLOG(0) 的 tag（共 26 个）：
+当前未被映射、统一落到 SLOG(0) 的 tag（共 25 个）：
 
 ```
 CHECKER CMD CONFIG_STUB DEVICE DEVICE_STUB DEVSPEC DEV_L1_COMM DEV_L1_DATA_OP DEV_L1_DFX
-DEV_L1_OTHER DLOPEN_STUB DLSYM_STUB DPU_RING EXCEPTION_STUB HCCL_LOG MPI_STUB OTHER_STUB
+DEV_L1_OTHER DLOPEN_STUB DLSYM_STUB DPU_RING EXCEPTION_STUB MPI_STUB OTHER_STUB
 PROXY_COMMON PROXY_STUB RUNNER RUNTIME_STATE SIMULATOR_STORAGE STAT STORE STUB UTILS
 ```
 
-这意味着：想在 cann 模式下单独调 proxy 自身日志（tag `HCCL_LOG`）或插件日志（`CHECKER`/`RUNNER`）的等级，只能通过 `ASCEND_MODULE_LOG_LEVEL=SLOG=<级别>` 或全局等级控制；按名字写 `HCCL_LOG=0` 不会命中。新增模块时记得把 tag 加进 `kCannLogModules`。
+这意味着：想在 cann 模式下单独调 proxy 自身日志的等级，只能按映射后的模块名配置或走全局等级控制。新增模块时记得把 tag 加进 `kCannLogModules`。
 
 ### 5.3 qemu 启动的 device 模拟进程：用 spdlog 仿真 CANN 文本
 
@@ -201,16 +203,16 @@ device 进程**不 dlopen 真库**，而是在本地建一个只有文件 sink �
 - 行格式：
 
 ```
-[级别] HCCL-VM-<TAG>(<父pid>,<父进程名>):<Y-m-d-H:M:S>.<毫秒3位>.<微秒3位> [<文件>:<行>] <正文>
+[级别] <CANN 模块名>(<父pid>,<父进程名>):<Y-m-d-H:M:S>.<毫秒3位>.<微秒3位> [<文件>:<行>][HCCL-VM-<TAG>] <正文>
 ```
 
 示例（按格式器推导）：
 
 ```
-[INFO] HCCL-VM-COMM_STUB(153778,proxy):2026-11-17-10:46:20.123.456 [log_stub.cc:88] batch connect success
+[INFO] SLOG(153778,proxy):2026-11-17-10:46:20.123.456 [log_stub.cc:88][HCCL-VM-COMM_STUB] batch connect success
 ```
 
-其中模块名取自消息前缀 `[HCCL-VM-<TAG>]`，父进程名读 `/proc/<父pid>/comm`（注意是进程名，不是主机名）。
+其中模块字段与主机 cann 共用 `kCannLogModules` 映射，取真实 CANN 模块名（`SLOG`/`HCCL`/`RUNTIME`…，未映射的 tag 落到 `SLOG`），因此模块名只会是 `[A-Za-z0-9_]`，满足 logcheck 的 `模块名(pid,进程名)` 规则；`[HCCL-VM-<TAG>]` 原样保留在正文里，来源信息不丢。父进程名读 `/proc/<父pid>/comm`（注意是进程名，不是主机名）。
 
 ## 6. 生效时机、优先级与进程边界
 

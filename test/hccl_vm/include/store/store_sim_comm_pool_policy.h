@@ -19,7 +19,8 @@ namespace sim {
 
 struct CommPoolPolicy {
     static constexpr size_t kBigBlockThreshold = 200ULL * 1024 * 1024; // 200MB，对齐 CCL buffer 默认
-    // 复用区规格 4GB，大块可申请和可寻址的上界（含等于）。超过 4GB 由 ExceedsCeiling 报错。
+    // 复用区容量默认 4GB，可经 SetKPoolSize 配置（小于默认值时钳到默认）。大块可申请和可寻址的上界为
+    // 配置容量（含等于）。超过配置容量由 ExceedsCeiling 报错。
     inline static size_t kPoolSize = HcclSim::DEFAULT_KPOOL_SIZE; // 4GB
     inline static void SetKPoolSize(size_t requested)
     {

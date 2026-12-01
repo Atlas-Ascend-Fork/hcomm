@@ -12,11 +12,15 @@
 
 #include <algorithm>
 #include <array>
+#include <arpa/inet.h>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
+#include <ifaddrs.h>
 #include <map>
+#include <net/if.h>
+#include <netinet/in.h>
 #include "runtime_state/db_sim_runner_common.h"
 #include <sstream>
 #include <string>
@@ -77,6 +81,32 @@ static uint8_t hex_char_to_val(char c)
 // 核心函数：EID十六进制字符串转16字节uint8_t数组
 // 参数：eid_str - 输入字符串(如"0x000000000040000000000000c0010001"，"0x"前缀可选)
 //       eid_out - 输出数组(长度必须为16)
+// 校验字符串是否为裸32位十六进制EID(rootinfo/ranktable归一化后的形态, 无0x前缀)。
+// rootinfo的HOST层条目addr_type=IPV4(真实本机IPv4, 见generate_server_topo.sh的
+// HOST层改写): 其addr为点分IPv4串, 不得进入EID解码/EndPoint绑定链路, 否则会被
+// eid_hex_to_uint8按十六进制硬解出垃圾字节、ip_addr撞成同一脏值。
+static bool IsValidEidHexString(const std::string& eid)
+{
+    std::string bare = eid;
+    if (bare.size() > 2 && bare[0] == '0' && (bare[1] == 'x' || bare[1] == 'X')) {
+        bare = bare.substr(2);
+    }
+    if (bare.size() != URMA_EID_LEN * 2) {
+        return false;
+    }
+    return std::all_of(bare.begin(), bare.end(), [](const char c) {
+        return std::isxdigit(static_cast<unsigned char>(c)) != 0;
+    });
+}
+
+// 校验字符串是否为合法IPv4点分串。rootinfo中addr_type=IPV4的HOST层端口
+// (如hostdpu layer2 ROCE口/d2h), port.eid承载的是真实本机IPv4而非EID。
+static bool IsIpv4DottedString(const std::string& addr)
+{
+    struct in_addr v4 {};
+    return inet_pton(AF_INET, addr.c_str(), &v4) == 1;
+}
+
 void eid_hex_to_uint8(const char* eid_str, uint8_t* eid_out)
 {
     // 1. 清空输出数组（初始化全0）
@@ -178,6 +208,63 @@ std::string eidToIP(const std::string& eid)
 
     // 3. 拼接成 IP 字符串
     return std::to_string(o1) + "." + std::to_string(o2) + "." + std::to_string(o3) + "." + std::to_string(o4);
+}
+
+// 获取本机真实 host IPv4 地址, 供 ranktable host 层(net_layer>=2 的 PEER2NET/d2h)条目下发.
+// 与 hcomm bootstrap_ip.cc FindLocalHostIp 同思路: 枚举本机网卡, 取第一个非 loopback 的
+// 有效 IPv4 地址; 全部不可用时回退 127.0.0.1(单机模拟场景 lo 可通).
+// 单进程模拟多 server 时所有 server 共用一个宿主 IP, 与真实单机多卡环境行为一致.
+// UT golden 比对对该值的跨环境确定性由 NormalizePathFields 归一化兜底(见 topo_golden_test.cc),
+// 不再提供环境变量 override.
+std::string GetLocalHostIp()
+{
+    static const std::string cached = []() -> std::string {
+        struct ifaddrs* ifaddrList = nullptr;
+        if (getifaddrs(&ifaddrList) != 0) {
+            HCCL_VM_WARN("getifaddrs failed, fallback host ip to 127.0.0.1");
+            return "127.0.0.1";
+        }
+        std::string found;
+        for (const struct ifaddrs* ifa = ifaddrList; ifa != nullptr; ifa = ifa->ifa_next) {
+            if (ifa->ifa_addr == nullptr || ifa->ifa_addr->sa_family != AF_INET) {
+                continue;
+            }
+            if ((ifa->ifa_flags & IFF_LOOPBACK) != 0 || (ifa->ifa_flags & IFF_UP) == 0) {
+                continue;
+            }
+            char ipBuf[INET_ADDRSTRLEN] = {0};
+            const void* src = &(reinterpret_cast<const struct sockaddr_in*>(ifa->ifa_addr)->sin_addr);
+            if (inet_ntop(AF_INET, src, ipBuf, sizeof(ipBuf)) != nullptr) {
+                found = ipBuf;
+                break;
+            }
+        }
+        freeifaddrs(ifaddrList);
+        if (found.empty()) {
+            HCCL_VM_WARN("no non-loopback IPv4 ifaddr found, fallback host ip to 127.0.0.1");
+            return "127.0.0.1";
+        }
+        return found;
+    }();
+    return cached;
+}
+
+// 点分IPv4字符串转v4-mapped EID字节(eidToIP的逆运算): 高96位全0, 低32位(eid[12..15])
+// 按网络字节序存IPv4, 与EndPoint.eid及device侧SQE对端EID的v4-mapped形态逐字节一致。
+// UBOE层链路地址在ranktable中为addr_type=="IPV4"的点分IPv4, 需按此转换后入RankEidMap,
+// 否则estimate单卡流程无法据UBOE对端EID解析rankId。非法IPv4返回false。
+bool ipToV4MappedEid(const std::string& ip, uint8_t* eidOut)
+{
+    if (eidOut == nullptr) {
+        return false;
+    }
+    memset(eidOut, 0, URMA_EID_LEN);
+    struct in_addr v4 {};
+    if (inet_pton(AF_INET, ip.c_str(), &v4) != 1) {
+        return false;
+    }
+    memcpy(eidOut + (URMA_EID_LEN - sizeof(v4.s_addr)), &v4.s_addr, sizeof(v4.s_addr));
+    return true;
 }
 
 // 按文档规则: 当net_layer总层数 > 3时, 超出部分不输出
@@ -335,8 +422,9 @@ std::string RenderNetInstanceId(NetInstanceScope scope, int netLayer, const Rank
  * @return HcclVmResult 状态码
  *
  * @note rank_id取文件显式值(修复ParseRanktable丢弃显式rank_id导致无法
- * 按文件内容定位rank的问题), 仅记录addr_type=="EID"的地址;
- * 每次通信域初始化整体重写(先清后插), 同rank重复EID去重,
+ * 按文件内容定位rank的问题), 记录addr_type=="EID"(十六进制串直译)与
+ * addr_type=="IPV4"(UBOE层点分IPv4转v4-mapped EID)两类地址;
+ * 每次通信域初始化整体重写(先清后插), 同rank重复EID去重(按EID字节),
  * 全零EID跳过(与InitPort空EID端口不入EndPoint的约定一致)。
  * estimate模式Communicator表只有本rank一行, 对端rankId以此表为准。
  */
@@ -380,17 +468,26 @@ HcclVmResult RecordRankEidMapFromRankTableFile(const std::string& ranktablePath)
         for (const auto& level : levelList) {
             const auto& addrList = level.value("rank_addr_list", json::array());
             for (const auto& addrEntry : addrList) {
-                if (addrEntry.value("addr_type", "") != "EID") {
-                    continue;
-                }
+                const std::string addrType = addrEntry.value("addr_type", "");
                 const std::string addr = addrEntry.value("addr", "");
-                if (addr.empty() || !seenEids.insert(addr).second) {
+                // 仅记录EID(十六进制串)与IPV4(UBOE层点分IPv4)两类地址, 其余类型跳过
+                if (addr.empty() || (addrType != "EID" && addrType != "IPV4")) {
                     continue;
                 }
                 sim::runtime::RankEidMap record{};
                 record.rank_id = rankId;
-                eid_hex_to_uint8(addr.c_str(), record.eid);
+                if (addrType == "EID") {
+                    eid_hex_to_uint8(addr.c_str(), record.eid);
+                } else if (!ipToV4MappedEid(addr, record.eid)) {
+                    HCCL_VM_WARN("invalid IPV4 addr({}) for rankId={:d}, skip", addr.c_str(), rankId);
+                    continue;
+                }
                 if (memcmp(record.eid, zeroEid, sizeof(record.eid)) == 0) {
+                    continue;
+                }
+                // 按转换后的EID字节去重(EID/IPV4两型统一形态), 避免同rank重复EID多行
+                const std::string eidKey(reinterpret_cast<const char*>(record.eid), sizeof(record.eid));
+                if (!seenEids.insert(eidKey).second) {
                     continue;
                 }
                 if (!sim::runtime::Db::Add<sim::runtime::RankEidMap>(record).ok()) {
@@ -801,6 +898,22 @@ HcclVmResult AscendClusterTopoParser::BuildLevelList(
                         if (cleanEid.size() > 2 && cleanEid[0] == '0' && (cleanEid[1] == 'x' || cleanEid[1] == 'X')) {
                             cleanEid = cleanEid.substr(2);
                         }
+                        // host侧层(position=HOST, d2h): 消费侧 SocketMgr/ServerSocketManager 按
+                        // HOST_NET 部署类型取 addr 作为 hostIp 走 HrtRaSocketInit(PEER) 真建链
+                        // (host_socket_handle_manager.cc), 必须下发真实 host IPv4 而非合成EID.
+                        // 同机多 server 共用宿主 IP, 与真实单机多卡一致.
+                        if (p2nPosition == Position::HOST) {
+                            addrEntry["addr"] = GetLocalHostIp();
+                            addrEntry["addr_type"] = "IPV4";
+                            auto planeIt = eidToPlaneId.find(eid);
+                            addrEntry["plane_id"] = (planeIt != eidToPlaneId.end()) ? planeIt->second : "plane_pg_0";
+                            addrEntry["ports"] = ports;
+                            // HOST层(真实IPv4)不做DB端点/链路绑定: port.eid在此承载IPV4点分串
+                            // (非法EID), 且无对应EndPoint——HOST socket路径(PEER_ONLINE真socket)
+                            // 按设计不走DB链路, rdev端点解析未命中回退按设备查端口
+                            rankAddrList.push_back(addrEntry);
+                            continue;
+                        }
                         if (isUboeLayer) {
                             // 下发EID内嵌IPv4(低32位, 与EndPoint表ip_addr一致), 其余协议端口仍下发EID
                             addrEntry["addr"] = eidToIP(eid);
@@ -892,8 +1005,15 @@ HcclVmResult AscendClusterTopoParser::BuildLevelList(
                     if (cleanEid.size() > 2 && cleanEid[0] == '0' && (cleanEid[1] == 'x' || cleanEid[1] == 'X')) {
                         cleanEid = cleanEid.substr(2);
                     }
-                    addrEntry["addr"] = cleanEid;
-                    addrEntry["addr_type"] = "EID";
+                    // host侧层(position=HOST, d2h): 消费侧按HOST_NET取addr当hostIp走PEER真建链,
+                    // 下发真实host IPv4而非合成EID(与P2N有链路分支同规则)
+                    if (port.position == Position::HOST) {
+                        addrEntry["addr"] = GetLocalHostIp();
+                        addrEntry["addr_type"] = "IPV4";
+                    } else {
+                        addrEntry["addr"] = cleanEid;
+                        addrEntry["addr_type"] = "EID";
+                    }
                     // peer2net端口plane_id继承rootinfo中的值(默认"plane_pg_0")
                     auto planeIt = eidToPlaneId.find(eid);
                     addrEntry["plane_id"] = (planeIt != eidToPlaneId.end()) ? planeIt->second : "plane_pg_0";
@@ -1153,6 +1273,30 @@ void FillEndPoint(sim::runtime::EndPoint& endPoint, uint64_t deviceKey, const Po
     strcpy(endPoint.ip_addr, eidToIP(portIn.eid).c_str());
     endPoint.id = 0;
 }
+
+// HOST层端点(方案B): rootinfo中addr_type=IPV4的端口(如hostdpu layer2 ROCE口/d2h),
+// port.eid承载真实本机IPv4点分串。为其建模ip_addr=该IPv4、eid全0的EndPoint:
+// hcomm rdev注册(ResolveEndPointByRdevAddr, hccp_stub.cc)按family=2调
+// GetEndPointByIpAddr, 有对应记录则命中绑定, 消除"cannot find EndPoint"查询失败噪音;
+// HOST socket链路本身走PEER_ONLINE真socket直通, 不按EID建链, 故eid置全0。
+// device_id/die_id/func_id/type字段规则同FillEndPoint, 日志可辨识归属设备。
+void FillHostEndPointByIp(sim::runtime::EndPoint& endPoint, uint64_t deviceKey, const Port& portIn)
+{
+    endPoint.device_id = deviceKey;
+    if (portIn.dieId >= 0) {
+        endPoint.die_id = static_cast<uint32_t>(portIn.dieId);
+    }
+    if (portIn.layer == 0) {
+        endPoint.func_id = 2;
+    } else {
+        endPoint.func_id = 3;
+    }
+    endPoint.type = 0;
+    endPoint.is_uboe = false;
+    memset(endPoint.eid, 0, sizeof(endPoint.eid));
+    snprintf(endPoint.ip_addr, sizeof(endPoint.ip_addr), "%s", portIn.eid.c_str());
+    endPoint.id = 0;
+}
 } // namespace
 
 /**
@@ -1361,6 +1505,21 @@ HcclVmResult AscendClusterTopoParser::InitClusterStaticTopoData()
         for (std::size_t i = 0; i < portRefs.size(); ++i) {
             const Port& portIn = *portRefs[i].first;
             if (portIn.eid.empty()) {
+                continue;
+            }
+            // rootinfo中addr_type非EID的端口分两类:
+            //  - HOST层真实IPv4(hostdpu layer2 ROCE口/d2h, port.eid承载IPV4点分串):
+            //    显式建模ip_addr=该IPv4、eid全0的EndPoint(FillHostEndPointByIp),
+            //    供rdev端点解析按family=2命中, 消除查询失败error; HOST socket链路
+            //    本身走PEER_ONLINE真socket, 不按EID建链;
+            //  - 其他异常值(既非EID也非IPv4): 不绑定, 避免被当十六进制硬解产生垃圾行。
+            if (!IsValidEidHexString(portIn.eid)) {
+                if (!IsIpv4DottedString(portIn.eid)) {
+                    continue;
+                }
+                endpointRows.emplace_back();
+                FillHostEndPointByIp(endpointRows.back(), portRefs[i].second, portIn);
+                endpointPortIndex.push_back(i);
                 continue;
             }
             // 按EID地址分配规则解码高位字段(die id/端口号), 便于日志追踪
@@ -1579,6 +1738,11 @@ uint64_t AscendClusterTopoParser::InitServer(
     const char* portType = board.portType.empty() ? "x4" : board.portType.c_str();
     strncpy(serverDb.port_type, portType, sizeof(serverDb.port_type) - 1);
     serverDb.port_type[sizeof(serverDb.port_type) - 1] = '\0';
+    // form_type: 拓扑形态(server/pod), IR缺省已为"server"; 消费方按形态分派server目录布局
+    // (如hccl_rootinfo.json: server形态在server根目录, POD形态在board{b}/子目录)
+    const char* formType = board.formType.empty() ? "server" : board.formType.c_str();
+    strncpy(serverDb.form_type, formType, sizeof(serverDb.form_type) - 1);
+    serverDb.form_type[sizeof(serverDb.form_type) - 1] = '\0';
     serverDb.id = 0;
     auto serverInserted = HcclSim::Storage::Insert(serverDb, txn);
     if (!serverInserted.ok() || !serverInserted.value.has_value()) {
@@ -1621,7 +1785,11 @@ HcclVmResult AscendClusterTopoParser::AddLinkInfo(
 {
     (void)protocols;
     uint64_t srcEndPointId = 0;
-    if (srcPort != nullptr && srcPort->localId != -1 && !srcPort->eid.empty()) {
+    // 与flushPortBatch同一规则: 仅合法EID端口参与EndPoint绑定。rootinfo中addr_type非EID的
+    // 端口(如hostdpu HOST层的真实IPv4, port.eid承载IPV4点分串)无对应EndPoint, 不做绑定——
+    // HOST socket路径的rdev端点解析按设计回退按设备查端口(hccp_stub.cc ResolveEndPointByRdevAddr);
+    // eidToIP对点分IPv4串会解出垃圾ip导致NOT_FOUND误报。空EID同样被IsValidEidHexString排除。
+    if (srcPort != nullptr && srcPort->localId != -1 && IsValidEidHexString(srcPort->eid)) {
         std::string srcIp = eidToIP(srcPort->eid);
         srcEndPointId = FindEndPointIdByIp(srcIp);
         if (srcEndPointId == 0) {
@@ -1638,7 +1806,7 @@ HcclVmResult AscendClusterTopoParser::AddLinkInfo(
     }
 
     uint64_t dstEndPointId = 0;
-    if (dstPort != nullptr && dstPort->localId != -1 && !dstPort->eid.empty()) {
+    if (dstPort != nullptr && dstPort->localId != -1 && IsValidEidHexString(dstPort->eid)) {
         std::string dstIp = eidToIP(dstPort->eid);
         dstEndPointId = FindEndPointIdByIp(dstIp);
         if (dstEndPointId == 0) {
@@ -1658,7 +1826,10 @@ HcclVmResult AscendClusterTopoParser::AddLinkInfo(
     link.local_endpoint_id = srcEndPointId;
     link.remote_endpoint_id = dstEndPointId;
     link.net_layer = netLayer;
-    link.type = 0;
+    // type: 0=peer2peer, 1=peer2net (sim_models.h)。调用侧约定: PEER2PEER 链路带
+    // dstPort 两端落库; PEER2NET 链路 dstPort 传 nullptr (对端为交换网络, 无 EndPoint)。
+    // 此前恒写 0 使该字段失去判别力, 性能仿真按端口角色(直连/clos)派生带宽依赖此字段。
+    link.type = (dstPort == nullptr) ? 1 : 0;
     link.id = 0;
     if (!sim::runtime::Db::Add<sim::runtime::Link>(link).ok()) {
         return HcclVmResult::HCCL_SIM_E_INTERNAL;

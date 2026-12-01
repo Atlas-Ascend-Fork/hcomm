@@ -31,8 +31,10 @@ import os
 
 from .__main__ import _find_ranktable
 from .db_reader import (build_rank_index, load_op_executions,
-                        load_pair_jetty_counts, load_port_type,
-                        load_soc_version, resolve_group_jetty_num)
+                        load_pair_jetty_counts, load_port_roles,
+                        load_port_type, load_soc_version,
+                        resolve_group_jetty_num)
+from .device_spec import load_bandwidth_spec_for_soc
 from .graph_builder import GraphBuilder, _DATA_TYPE_NAMES
 from .graph_dumper import dump_group
 from .simulator.bandwidth_profile import BandwidthProfileSet
@@ -123,6 +125,7 @@ def run_perf_pipeline(
     config_path: str = None,
     bw_profile_path: str = None,
     ranktable_path: str = None,
+    device_spec_dir: str = None,
     device: int = None,
     iter_filter: int = None,
     jetty_num: int = None,
@@ -139,10 +142,15 @@ def run_perf_pipeline(
     Args:
         db_path: hccl_vm_data.db 路径 (必填)
         out_path: perf_profiling.json 输出路径 (必填)
-        config_path / bw_profile_path: 时延/带宽与利用率配置 JSON
-            (缺省用内置默认值, 第 7.2 节格式, 单位 us/GBps)
+        config_path / bw_profile_path: 可选调试覆盖 JSON (legacy 格式兼容,
+            第 7.2 节, 单位 us/GBps); 缺省 None = 不加载。仿真参数唯一权威
+            已迁至 device yaml bandwidth 段 (notify 时延/带宽/利用率标定),
+            原随包 sim_config.json / bw_profile.json 已删除
         ranktable_path: 拓扑文件 (缺省取 db 同目录 ranktable.json;
             存在走网任务且无拓扑时该算子跳过仿真)
+        device_spec_dir: device yaml 目录覆盖 (缺省自动定位
+            <installRoot>/config/device, 源码树回退
+            asset/cluster_model/config/device, 见 device_spec.py)
         device: 单 rank 成图的目标 deviceId (缺省取 opDetails 首个设备)
         iter_filter: 仅仿真指定 opIter 的算子 (缺省全部)
         jetty_num: 覆盖 db 解析的 UB 多 channel(jetty)数; 缺省 None 时按
@@ -150,13 +158,13 @@ def run_perf_pipeline(
             (opDetails.ubMultiChannelNum, proxy 读 HCCL_UB_MULTI_CHANNEL_NUM)
             兜底"逐算子折算 (resolve_group_jetty_num)
         port_type: 覆盖 db 落库的端口类型 (Server.port_type, x2/x4);
-            缺省 None 即读 db 值 (旧库无该列时默认 x4)。与 soc_version 共同
-            决定端口带宽表: ascend960 按 port_type 选 ascend960_<port_type> 表;
-            ascend950 只有 x4 端口, x2 报错 (simulator/config.py)
+            缺省 None 即读 db 值 (旧库无该列时默认 x4)。作为 device yaml
+            速率表 port_gbps[linktype][port_type] 的宽度键; ascend950
+            只有 x4 端口, x2 组合缺失报错 (simulator/config.py)
         soc_version: 覆盖 db 落库的芯片版本 (Device.soc_version, 如
             Ascend950DT_95A1/Ascend960); 缺省 None 即读 db 值 (旧库无该列时
-            默认 Ascend950)。前缀匹配 ascend950/ascend960 家族选择端口带宽表,
-            不匹配报错 (simulator/config.py)
+            默认 Ascend950)。按大小写不敏感最长前缀匹配 device yaml
+            (device_spec.match_device_spec), 零命中报错
         trace_dir: 额外输出单算子 Chrome tracing (每算子一个文件)
         dump_dir: 额外输出任务图 dump (DOT/JSON, 每算子)
         max_trace_events: trace 事件上限 (0=全部)
@@ -185,16 +193,26 @@ def run_perf_pipeline(
         config.bw_profile_set = BandwidthProfileSet.from_json(bw_profile_path)
     # 芯片版本与端口类型: db Device.soc_version / Server.port_type 为准 (集群配置
     # soc_version / server/pod 拓扑配置 port_type 字段), 入参非空时整体覆盖
-    # (调试/旧库无该列); 共同选择端口带宽表:
-    #   ascend950 → ascend950_<topo_type> (仅支持 x4, x2 报错)
-    #   ascend960 → ascend960_<port_type> (x2/x4)
+    # (调试/旧库无该列); soc_version 匹配 device yaml, port_type 为速率表宽度键
     db_soc_version = soc_version or load_soc_version(db_path, groups[0].device_id)
     db_port_type = port_type or load_port_type(db_path, groups[0].device_id)
     config = config.with_soc_and_port_type(soc_version=db_soc_version,
                                            port_type=db_port_type)
+    # 带宽规格注入: device yaml (config/device/*.yaml) bandwidth 段为唯一权威
+    # (设计文档 T11/O7 第二期收敛), JSON 显式字段优先; device yaml 不可定位时
+    # 回退内置默认值 (旧库/源码树缺 asset 场景, 行为与旧版一致)
+    spec, _spec_dir = load_bandwidth_spec_for_soc(config.soc_version,
+                                                  device_spec_dir)
+    if spec is not None:
+        config = config.apply_bandwidth_spec(spec)
+        print(f"[DEVICE_SPEC] bandwidth spec: {spec.name} ({spec.path})")
+    # per-device 端口角色 (direct/clos): db Link.type join EndPointPortMapping/
+    # Port (拓扑权威为 server/pod 配置 pin_map); 旧库无数据返回 None,
+    # 端口回退 default_port_bandwidth
+    port_roles = load_port_roles(db_path)
     print(f"[SOC/PORT_TYPE] soc_version={config.soc_version}, "
-          f"port_type={config.port_type}, port bandwidth table="
-          f"{config.bandwidth_table_key}_port_bandwidth")
+          f"port_type={config.port_type}, port bandwidth: "
+          f"{config.describe_bandwidth_source()}")
     ranktable = _find_ranktable(db_path, ranktable_path)
     topo = None
     if ranktable:
@@ -254,6 +272,11 @@ def run_perf_pipeline(
             print(f"[JETTY][WARN] comm{group.comm_id}/iter{group.op_iter}: "
                   f"{jetty_warn}")
         sim_config = config.for_jetty_num(group_jetty_num)
+        # per-device 端口带宽派生: bw = port_gbps[linktype][port_type] (角色
+        # 来自 db Link.type join, 见 load_port_roles); 无角色数据 (旧库/
+        # standalone) 时保持空表, 端口回退 default_port_bandwidth
+        sim_config = sim_config.with_device_ports(
+            port_roles.get(group.device_id) if port_roles else None)
         if group_jetty_num > 1:
             print(f"[JETTY] comm{group.comm_id}/iter{group.op_iter}: "
                   f"{sim_config.describe_jetty_num(group_jetty_num)} "

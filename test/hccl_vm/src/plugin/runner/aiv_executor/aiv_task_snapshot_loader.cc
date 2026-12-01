@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 #include <nlohmann_json/json.hpp>
 
 using json = nlohmann::json;
@@ -93,10 +94,37 @@ ParseDataSlice(const json& payload, const char* pipeName, AivSim::AivDataSlice& 
     return true;
 }
 
+// 真机内联区只承载 sizeof(T) 字节原始数据，没有 dtype；反序列化按 valueSize 还原宽度。
+template <typename T>
+static std::shared_ptr<AivSim::AivTask>
+MakeTypedTransValue(const AivSim::AivDataSlice& dst, const uint8_t* rawBytes, uint64_t channelHandle)
+{
+    T value{};
+    std::memcpy(&value, rawBytes, sizeof(T));
+    return std::make_shared<AivSim::AivTaskTransValue<T>>(dst, value, channelHandle);
+}
+
+static std::shared_ptr<AivSim::AivTask>
+MakeTransValueTask(const AivSim::AivDataSlice& dst, const std::vector<uint8_t>& rawBytes, uint64_t channelHandle)
+{
+    switch (rawBytes.size()) {
+        case 1U:
+            return MakeTypedTransValue<uint8_t>(dst, rawBytes.data(), channelHandle);
+        case 2U:
+            return MakeTypedTransValue<uint16_t>(dst, rawBytes.data(), channelHandle);
+        case 4U:
+            return MakeTypedTransValue<uint32_t>(dst, rawBytes.data(), channelHandle);
+        case 8U:
+            return MakeTypedTransValue<uint64_t>(dst, rawBytes.data(), channelHandle);
+        default:
+            return MakeTypedTransValue<AivSim::AivInlineValue16>(dst, rawBytes.data(), channelHandle);
+    }
+}
+
 static bool ParseRuntimeTaskArray(
     const json& taskArray, std::vector<std::shared_ptr<AivSim::AivTask>>& tasks,
-    std::map<uint32_t, std::shared_ptr<AivSim::AivTaskPipeBarrier>>& barrierTaskMap,
-    std::vector<std::pair<std::shared_ptr<AivSim::AivTaskPipeBarrier>, std::vector<uint32_t>>>& pendingBarrierGroups,
+    std::map<uint32_t, std::shared_ptr<AivSim::AivTaskPipeBarrier>>* barrierTaskMap,
+    std::vector<std::pair<std::shared_ptr<AivSim::AivTaskPipeBarrier>, std::vector<uint32_t>>>* pendingBarrierGroups,
     std::string* errorMessage)
 {
     tasks.clear();
@@ -133,6 +161,19 @@ static bool ParseRuntimeTaskArray(
                     src, dst, payload.value("dataType", 0U), payload.value("reduceOp", 0U));
                 break;
             }
+            case AivSim::AivTaskType::COMPUTE: {
+                AivSim::AivDataSlice src0;
+                AivSim::AivDataSlice src1;
+                AivSim::AivDataSlice dst;
+                if (!ParseDataSlice(payload, "src0", src0, errorMessage)
+                    || !ParseDataSlice(payload, "src1", src1, errorMessage)
+                    || !ParseDataSlice(payload, "dst", dst, errorMessage)) {
+                    return false;
+                }
+                task = std::make_shared<AivSim::AivTaskCompute>(
+                    src0, src1, dst, payload.value("dataType", 0U), payload.value("reduceOp", 0U));
+                break;
+            }
             case AivSim::AivTaskType::SET_FLAG:
                 task = std::make_shared<AivSim::AivTaskSetFlag>(
                     static_cast<AscendC::pipe_t>(payload.value("srcPipe", static_cast<uint32_t>(AscendC::PIPE_ALL))),
@@ -167,7 +208,59 @@ static bool ParseRuntimeTaskArray(
                     return false;
                 }
                 task = std::make_shared<AivSim::AivTaskRecvFlag>(
-                    payload.value("targetRank", UINT32_MAX), flagBuffer, payload.value("flagValue", 0));
+                    payload.value("targetRank", UINT32_MAX), flagBuffer, payload.value("flagValue", 0),
+                    payload.value("clearAfter", false));
+                break;
+            }
+            case AivSim::AivTaskType::TRANS_VALUE: {
+                AivSim::AivDataSlice dst;
+                if (!ParseDataSlice(payload, "dst", dst, errorMessage)) {
+                    return false;
+                }
+                // 值类型由模板 T 决定，快照里已带 dataType/valueSize，按它如实还原成对应 T。
+                const uint32_t valueSize = payload.value("valueSize", 8U);
+                std::vector<uint8_t> rawBytes(valueSize, 0U);
+                if (payload.contains("valueBytes") && payload["valueBytes"].is_array()) {
+                    const auto bytes = payload["valueBytes"];
+                    for (size_t i = 0; i < rawBytes.size() && i < bytes.size(); ++i) {
+                        rawBytes[i] = bytes[i].get<uint8_t>();
+                    }
+                } else {
+                    const uint64_t rawValue = payload.value("value", 0ULL);
+                    std::memcpy(rawBytes.data(), &rawValue, std::min<size_t>(rawBytes.size(), sizeof(uint64_t)));
+                }
+                task = MakeTransValueTask(
+                    dst, rawBytes,
+                    payload.value("channelHandle", static_cast<uint64_t>(AivSim::INVALID_CHANNEL_HANDLE)));
+                break;
+            }
+            // 成对边界只需还原对端任务号（pairTaskId），执行期靠它做跨队列门控。
+            case AivSim::AivTaskType::COMMIT_START: {
+                auto commitStart = std::make_shared<AivSim::AivTaskCommitStart>();
+                commitStart->SetPairTaskId(payload.value("pairTaskId", UINT32_MAX));
+                task = commitStart;
+                break;
+            }
+            case AivSim::AivTaskType::COMMIT_END: {
+                auto commitEnd = std::make_shared<AivSim::AivTaskCommitEnd>();
+                commitEnd->SetPairTaskId(payload.value("pairTaskId", UINT32_MAX));
+                commitEnd->SetChannelHandle(
+                    payload.value("channelHandle", static_cast<uint64_t>(AivSim::INVALID_CHANNEL_HANDLE)));
+                task = commitEnd;
+                break;
+            }
+            case AivSim::AivTaskType::DRAIN_START: {
+                auto drainStart = std::make_shared<AivSim::AivTaskDrainStart>();
+                drainStart->SetPairTaskId(payload.value("pairTaskId", UINT32_MAX));
+                drainStart->SetChannelHandle(
+                    payload.value("channelHandle", static_cast<uint64_t>(AivSim::INVALID_CHANNEL_HANDLE)));
+                task = drainStart;
+                break;
+            }
+            case AivSim::AivTaskType::DRAIN_END: {
+                auto drainEnd = std::make_shared<AivSim::AivTaskDrainEnd>();
+                drainEnd->SetPairTaskId(payload.value("pairTaskId", UINT32_MAX));
+                task = drainEnd;
                 break;
             }
             default:
@@ -186,13 +279,43 @@ static bool ParseRuntimeTaskArray(
             static_cast<AscendC::pipe_t>(taskJson.value("curPipe", static_cast<uint32_t>(AscendC::PIPE_ALL))));
         tasks.push_back(task);
 
-        if (taskType == AivSim::AivTaskType::PIPE_BARRIER) {
+        if (taskType == AivSim::AivTaskType::PIPE_BARRIER && barrierTaskMap != nullptr
+            && pendingBarrierGroups != nullptr) {
             auto barrierTask = std::dynamic_pointer_cast<AivSim::AivTaskPipeBarrier>(task);
-            barrierTaskMap[barrierTask->GetTaskId()] = barrierTask;
-            pendingBarrierGroups.push_back({barrierTask, LoadTaskIdsFromPayload(payload, "barrierGroupTaskIds")});
+            (*barrierTaskMap)[barrierTask->GetTaskId()] = barrierTask;
+            pendingBarrierGroups->push_back({barrierTask, LoadTaskIdsFromPayload(payload, "barrierGroupTaskIds")});
         }
     }
 
+    return true;
+}
+
+static bool ParseUrmaChannels(const json& channelsJson, AivRuntimeTaskSnapshot& taskSnapshot, std::string* errorMessage)
+{
+    if (!channelsJson.is_array()) {
+        SetCommonError(errorMessage, "urmaChannels is not an array");
+        return false;
+    }
+
+    taskSnapshot.urmaChannels.clear();
+    for (const auto& channelJson : channelsJson) {
+        if (!channelJson.is_object()) {
+            SetCommonError(errorMessage, "urmaChannels entry is not an object");
+            return false;
+        }
+
+        AivRuntimeUrmaChannelTaskSnapshot channel;
+        channel.channelHandle = channelJson.value("channelHandle", 0ULL);
+
+        // channel 队列只有 CommitEnd / DrainStart / 效果任务，不存在 PipeBarrier，
+        // 因此不收集屏障组（那是 block 队列才需要的）。
+        if (!ParseRuntimeTaskArray(
+                channelJson.value("tasks", json::array()), channel.tasks, nullptr, nullptr, errorMessage)) {
+            return false;
+        }
+
+        taskSnapshot.urmaChannels.push_back(std::move(channel));
+    }
     return true;
 }
 
@@ -210,7 +333,9 @@ static bool ResolveBarrierGroups(
                 SetCommonError(errorMessage, "failed to resolve barrier group taskId " + std::to_string(barrierTaskId));
                 return false;
             }
-            barrierTask->AddBarrierGroup(barrierIt->second);
+            // 只登记任务号：屏障组只需要 id，Checker/Runner 各自用自己的映射解析。
+            (void)barrierIt;
+            barrierTask->AddBarrierGroupTaskId(barrierTaskId);
         }
     }
     return true;
@@ -223,6 +348,8 @@ static bool ParseRuntimeRank(const json& rankJson, AivRuntimeTaskSnapshot& taskS
         return false;
     }
 
+    taskSnapshot.blocks.clear();
+    taskSnapshot.urmaChannels.clear();
     std::map<uint32_t, std::shared_ptr<AivSim::AivTaskPipeBarrier>> barrierTaskMap;
     std::vector<std::pair<std::shared_ptr<AivSim::AivTaskPipeBarrier>, std::vector<uint32_t>>> pendingBarrierGroups;
     for (const auto& blockJson : rankJson["aivCores"]) {
@@ -230,17 +357,17 @@ static bool ParseRuntimeRank(const json& rankJson, AivRuntimeTaskSnapshot& taskS
         block.blockIdx = blockJson.value("blockIdx", 0U);
 
         if (!ParseRuntimeTaskArray(
-                blockJson.value("scalarTasks", json::array()), block.scalarTasks, barrierTaskMap, pendingBarrierGroups,
+                blockJson.value("scalarTasks", json::array()), block.scalarTasks, &barrierTaskMap,
+                &pendingBarrierGroups, errorMessage)) {
+            return false;
+        }
+        if (!ParseRuntimeTaskArray(
+                blockJson.value("mte2Tasks", json::array()), block.mte2Tasks, &barrierTaskMap, &pendingBarrierGroups,
                 errorMessage)) {
             return false;
         }
         if (!ParseRuntimeTaskArray(
-                blockJson.value("mte2Tasks", json::array()), block.mte2Tasks, barrierTaskMap, pendingBarrierGroups,
-                errorMessage)) {
-            return false;
-        }
-        if (!ParseRuntimeTaskArray(
-                blockJson.value("mte3Tasks", json::array()), block.mte3Tasks, barrierTaskMap, pendingBarrierGroups,
+                blockJson.value("mte3Tasks", json::array()), block.mte3Tasks, &barrierTaskMap, &pendingBarrierGroups,
                 errorMessage)) {
             return false;
         }
@@ -248,13 +375,16 @@ static bool ParseRuntimeRank(const json& rankJson, AivRuntimeTaskSnapshot& taskS
         taskSnapshot.blocks.push_back(std::move(block));
     }
 
-    return ResolveBarrierGroups(barrierTaskMap, pendingBarrierGroups, errorMessage);
-}
+    if (!ResolveBarrierGroups(barrierTaskMap, pendingBarrierGroups, errorMessage)) {
+        return false;
+    }
 
-bool IsAivExpansionModeEnabled()
-{
-    const char* expansionMode = std::getenv("HCCL_OP_EXPANSION_MODE");
-    return expansionMode != nullptr && std::string(expansionMode) == "AIV";
+    if (rankJson.contains("urmaChannels")) {
+        if (!ParseUrmaChannels(rankJson["urmaChannels"], taskSnapshot, errorMessage)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 void AivTaskSnapshotLoader::SetError(std::string* errorMessage, const std::string& message)

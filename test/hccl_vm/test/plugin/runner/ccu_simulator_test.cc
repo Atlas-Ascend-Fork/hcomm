@@ -16,6 +16,7 @@
 #define private public
 #include "ccu_microcode_common_v1.h"
 #include "ccu_resource_manager.h"
+#include "ccu_test_caps.h"
 #include "ccu_simulator.h"
 #include "ccu_simulator_base.h"
 
@@ -253,7 +254,7 @@ TEST_F(CcuSimulatorTest, UpdateLoopStatus_LoopState)
 TEST_F(CcuSimulatorTest, ExecuteInstr_InvalidCurInstrId)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstrData instrData;
     instrData.instrCnt = 0;
     instrData.instrData.resize(1);
@@ -268,7 +269,7 @@ TEST_F(CcuSimulatorTest, ExecuteInstr_InvalidCurInstrId)
 TEST_F(CcuSimulatorTest, ExecuteInstr_NullExecutor)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstrData instrData;
     instrData.instrCnt = 1;
     instrData.instrData.resize(1);
@@ -302,7 +303,7 @@ TEST_F(CcuSimulatorTest, ExecuteLoopGroup_LoopNumTooLarge)
 TEST_F(CcuSimulatorTest, ExecuteLoopGroup_SingleLoop)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstrData instrData;
     instrData.instrCnt = 2;
     instrData.instrData.resize(2);
@@ -323,7 +324,7 @@ TEST_F(CcuSimulatorTest, ExecuteLoopGroup_SingleLoop)
 TEST_F(CcuSimulatorTest, Execute_Success)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstrData instrData;
     instrData.instrCnt = 1;
     instrData.instrData.resize(1);
@@ -339,7 +340,7 @@ TEST_F(CcuSimulatorTest, Execute_Success)
 TEST_F(CcuSimulatorTest, Execute_Fail)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstrData instrData;
     instrData.instrCnt = 1;
     instrData.instrData.resize(1);

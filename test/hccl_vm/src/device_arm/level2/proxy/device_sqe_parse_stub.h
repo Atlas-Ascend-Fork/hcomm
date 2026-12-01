@@ -37,10 +37,10 @@ void ParseDavidNotifySqeWithIdentity(uint32_t streamId, void* sqeBuf, bool isPos
 // WRITE_VALUE(type8): A5 上仅 P2P(PCIe) 通道的跨芯片 notify record, writeAddr 自带对端 rankId
 void ParseDavidWriteValueSqeWithIdentity(uint32_t streamId, void* sqeBuf, const TaskIdentity& identity);
 void ParseDavidUBReadWriteSqeWithIdentity(
-    uint64_t wqeAddr, uint16_t streamId, uint32_t jettyId, bool isRead, const TaskIdentity& identity,
+    uint64_t wqeAddr, uint32_t streamId, uint32_t jettyId, bool isRead, const TaskIdentity& identity,
     const uint8_t* lcEid);
 void ParseDavidUBWriteWithNotifySqeWithIdentity(
-    uint64_t wqeAddr, uint16_t streamId, uint32_t jettyId, const TaskIdentity& identity, const uint8_t* lcEid);
+    uint64_t wqeAddr, uint32_t streamId, uint32_t jettyId, const TaskIdentity& identity, const uint8_t* lcEid);
 
 // UDMA 统一入口: 骨架同主线, case 内按运行模式分派; 本端 lcEid 两模式统一查询并随任务下发
 void ParseDavidUDMASqeWithIdentity(uint32_t streamId, void* sqeBuf, const TaskIdentity& identity);
@@ -50,10 +50,10 @@ void ParseDavidSDMASqeEstimate(uint32_t streamId, void* sqeBuf, const TaskIdenti
 void ParseDavidNotifySqeEstimate(uint32_t streamId, void* sqeBuf, bool isPost, const TaskIdentity& identity);
 void ParseDavidWriteValueSqeEstimate(uint32_t streamId, void* sqeBuf, const TaskIdentity& identity);
 void ParseDavidUBReadWriteSqeEstimate(
-    uint64_t wqeAddr, uint16_t streamId, uint32_t jettyId, bool isRead, const TaskIdentity& identity,
+    uint64_t wqeAddr, uint32_t streamId, uint32_t jettyId, bool isRead, const TaskIdentity& identity,
     const uint8_t* lcEid);
 void ParseDavidUBWriteWithNotifySqeEstimate(
-    uint64_t wqeAddr, uint16_t streamId, uint32_t jettyId, const TaskIdentity& identity, const uint8_t* lcEid);
+    uint64_t wqeAddr, uint32_t streamId, uint32_t jettyId, const TaskIdentity& identity, const uint8_t* lcEid);
 
 uint64_t GetFull64BitAddr(uint32_t lowAddr, uint32_t highAddr);
 

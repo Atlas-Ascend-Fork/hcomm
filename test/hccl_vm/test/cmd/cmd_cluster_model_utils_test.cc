@@ -1141,6 +1141,207 @@ topology:
     RemoveYaml("ut_boards_not_seq");
 }
 
+// ==================== strict(mock-comm)校验用例 ====================
+// strict=true 校验四条规则:
+//   1. meta.podNum/serNum/rankNum 与 topology 实际统计一致
+//   2. 同一 podId 内 serId 不重复(同一 serId 下 boardId 不重复)
+//   3. 同一 ranks 列表内 local_id 不重复
+//   4. 一个配置文件内 podId 不重复
+
+// 规则1正向: 修正后的 14_2_6_2_6(4个server, 2/6/2/6卡) strict 应通过
+TEST_F(ParseYamlTopoTest, StrictAcceptsConsistentConfig)
+{
+    WriteYaml("ut_strict_ok", R"(
+meta:
+  podNum: 1
+  serNum: 4
+  rankNum: 16
+topology:
+  - podId: 0
+    servers:
+      - serId: 0
+        ranks: [3, 4]
+      - serId: 1
+        ranks: [0, 1, 2, 3, 4, 7]
+      - serId: 2
+        ranks: [3, 4]
+      - serId: 3
+        ranks: [0, 1, 2, 3, 4, 7]
+)");
+    TopoMeta topo;
+    EXPECT_TRUE(ParseYamlTopo("ut_strict_ok", topo, true));
+    EXPECT_EQ(topo.size(), 1u);
+    EXPECT_EQ(topo.at(0).size(), 4u);
+    EXPECT_EQ(ShmGetPhyDeviceTotalCount(topo), 16u);
+    RemoveYaml("ut_strict_ok");
+}
+
+// 规则2: 复现 14_2_6_2_6 缺陷(serId 0,1,0,1 重复)。strict 报错; 宽松模式仍静默合并为2个server
+TEST_F(ParseYamlTopoTest, StrictRejectsDuplicateSerId)
+{
+    WriteYaml("ut_strict_dup_ser", R"(
+meta:
+  podNum: 1
+  serNum: 4
+  rankNum: 16
+topology:
+  - podId: 0
+    servers:
+      - serId: 0
+        ranks: [3, 4]
+      - serId: 1
+        ranks: [0, 1, 2, 3, 4, 7]
+      - serId: 0
+        ranks: [3, 4]
+      - serId: 1
+        ranks: [0, 1, 2, 3, 4, 7]
+)");
+    TopoMeta strictTopo;
+    EXPECT_FALSE(ParseYamlTopo("ut_strict_dup_ser", strictTopo, true));
+    // 宽松模式保持既有行为(去重覆盖为2个server), 证明校验只在 strict 生效
+    TopoMeta lenientTopo;
+    EXPECT_TRUE(ParseYamlTopo("ut_strict_dup_ser", lenientTopo));
+    EXPECT_EQ(lenientTopo.at(0).size(), 2u);
+    RemoveYaml("ut_strict_dup_ser");
+}
+
+// 规则2(POD形态): 同一 serId 下 boardId 重复
+TEST_F(ParseYamlTopoTest, StrictRejectsDuplicateBoardId)
+{
+    WriteYaml("ut_strict_dup_board", R"(
+meta:
+  podNum: 1
+  serNum: 1
+  boardNum: 2
+  rankNum: 4
+topology:
+  - podId: 0
+    servers:
+      - serId: 0
+        boards:
+          - {boardId: 0, ranks: [0, 1]}
+          - {boardId: 0, ranks: [2, 3]}
+)");
+    TopoMeta topo;
+    EXPECT_FALSE(ParseYamlTopo("ut_strict_dup_board", topo, true));
+    RemoveYaml("ut_strict_dup_board");
+}
+
+// 规则3: 同一 ranks 列表内 local_id 重复
+TEST_F(ParseYamlTopoTest, StrictRejectsDuplicateLocalId)
+{
+    WriteYaml("ut_strict_dup_local", R"(
+meta:
+  podNum: 1
+  serNum: 1
+  rankNum: 2
+topology:
+  - podId: 0
+    servers:
+      - serId: 0
+        ranks: [0, 0]
+)");
+    TopoMeta topo;
+    EXPECT_FALSE(ParseYamlTopo("ut_strict_dup_local", topo, true));
+    RemoveYaml("ut_strict_dup_local");
+}
+
+// 规则4: 一个配置文件内 podId 重复
+TEST_F(ParseYamlTopoTest, StrictRejectsDuplicatePodId)
+{
+    WriteYaml("ut_strict_dup_pod", R"(
+meta:
+  podNum: 2
+  serNum: 2
+  rankNum: 4
+topology:
+  - podId: 0
+    servers:
+      - serId: 0
+        ranks: [0, 1]
+  - podId: 0
+    servers:
+      - serId: 0
+        ranks: [0, 1]
+)");
+    TopoMeta topo;
+    EXPECT_FALSE(ParseYamlTopo("ut_strict_dup_pod", topo, true));
+    RemoveYaml("ut_strict_dup_pod");
+}
+
+// 规则1: serNum 与 topology 实际 server 数不符
+TEST_F(ParseYamlTopoTest, StrictRejectsSerNumMismatch)
+{
+    WriteYaml("ut_strict_sernum", R"(
+meta:
+  podNum: 1
+  serNum: 4
+  rankNum: 8
+topology:
+  - podId: 0
+    servers:
+      - serId: 0
+        ranks: [0, 1]
+      - serId: 1
+        ranks: [0, 1, 2, 3, 4, 7]
+)");
+    TopoMeta topo;
+    EXPECT_FALSE(ParseYamlTopo("ut_strict_sernum", topo, true));
+    RemoveYaml("ut_strict_sernum");
+}
+
+// 规则1: rankNum 与 topology 实际 rank 数不符
+TEST_F(ParseYamlTopoTest, StrictRejectsRankNumMismatch)
+{
+    WriteYaml("ut_strict_ranknum", R"(
+meta:
+  podNum: 1
+  serNum: 2
+  rankNum: 100
+topology:
+  - podId: 0
+    servers:
+      - serId: 0
+        ranks: [0, 1]
+      - serId: 1
+        ranks: [2, 3]
+)");
+    TopoMeta topo;
+    EXPECT_FALSE(ParseYamlTopo("ut_strict_ranknum", topo, true));
+    RemoveYaml("ut_strict_ranknum");
+}
+
+// 规则1: podNum 与 topology 实际 pod 数不符
+TEST_F(ParseYamlTopoTest, StrictRejectsPodNumMismatch)
+{
+    WriteYaml("ut_strict_podnum", R"(
+meta:
+  podNum: 2
+  serNum: 2
+  rankNum: 4
+topology:
+  - podId: 0
+    servers:
+      - serId: 0
+        ranks: [0, 1]
+      - serId: 1
+        ranks: [0, 1]
+)");
+    TopoMeta topo;
+    EXPECT_FALSE(ParseYamlTopo("ut_strict_podnum", topo, true));
+    RemoveYaml("ut_strict_podnum");
+}
+
+// 出货配置在 strict 下必须全部通过(防回归: 校验不能误伤既有合法配置)
+TEST_F(ParseYamlTopoTest, StrictAcceptsShippedConfigs)
+{
+    for (const char* name : {"112", "148", "2_16_8", "11b2", "116_64", "13_1_2_8", "15_1_1_2_4_5"}) {
+        SCOPED_TRACE(name);
+        TopoMeta topo;
+        EXPECT_TRUE(ParseYamlTopo(name, topo, true));
+    }
+}
+
 class ExportAndShellCompatIntegrationTest : public testing::Test {
 protected:
     void SetUp() override {}

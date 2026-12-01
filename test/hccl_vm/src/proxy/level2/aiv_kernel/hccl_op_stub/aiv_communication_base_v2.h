@@ -550,12 +550,54 @@ __aicore__ inline void AivCommBase::CpGM2GM(__gm__ T* outputGM, __gm__ T* inputG
 template <typename T>
 __aicore__ inline void AivCommBase::Reduce64(__gm__ T* outputGM, __gm__ T* inputGM, uint64_t count, uint32_t reduceOp)
 {
-    (void)outputGM;
-    (void)inputGM;
-    (void)count;
-    (void)reduceOp;
-    // Reduce64 当前不支持
-    HCCL_VM_ERROR("Not support yet!");
+    GlobalTensor<T> xGm; // xGm, yGm为输入，zGm为输出
+    GlobalTensor<T> yGm;
+    GlobalTensor<T> zGm;
+
+    xGm.SetGlobalBuffer(inputGM, count);
+    yGm.SetGlobalBuffer(outputGM, count);
+    zGm.SetGlobalBuffer(outputGM, count);
+
+    // 单核Add/Max/Min数据量限制
+    uint64_t curOffset = 0;
+    while (count > 0) {
+        uint64_t curCount = count > CHUNK_SIZE ? CHUNK_SIZE : count;
+
+        xGm.SetGlobalBuffer(inputGM + curOffset, curCount);
+        yGm.SetGlobalBuffer(outputGM + curOffset, curCount);
+        zGm.SetGlobalBuffer(outputGM + curOffset, curCount);
+
+        LocalTensor<T> xLocal = inQueueX.AllocTensor<T>();
+        DataCopyGM2UB(xLocal, xGm, curCount);
+        pipe_barrier(PIPE_ALL);
+        inQueueX.EnQue(xLocal);
+
+        LocalTensor<T> yLocal = inQueueY.AllocTensor<T>();
+        DataCopyGM2UB(yLocal, yGm, curCount);
+        inQueueY.EnQue(yLocal);
+
+        xLocal = inQueueX.DeQue<T>();
+        yLocal = inQueueY.DeQue<T>();
+
+        pipe_barrier(PIPE_ALL);
+        if (reduceOp == HcclReduceOp::HCCL_REDUCE_SUM) {
+            Add<T>(yLocal, xLocal, yLocal, curCount);
+        } else if (reduceOp == HcclReduceOp::HCCL_REDUCE_MAX) {
+            Max<T>(yLocal, xLocal, yLocal, curCount);
+        } else if (reduceOp == HcclReduceOp::HCCL_REDUCE_MIN) {
+            Min<T>(yLocal, xLocal, yLocal, curCount);
+        }
+        pipe_barrier(PIPE_ALL);
+
+        DataCopyUB2GM(zGm, yLocal, curCount);
+        pipe_barrier(PIPE_ALL);
+        // 释放localTensor
+        inQueueX.FreeTensor(xLocal);
+        inQueueY.FreeTensor(yLocal);
+
+        count -= curCount;
+        curOffset += curCount;
+    }
 }
 
 // 910B支持的Atomic数据类型

@@ -717,6 +717,17 @@ aclError GetDeviceByCommRank(uint64_t commId, uint32_t rankId, sim::runtime::Dev
     return ACL_SUCCESS;
 }
 
+aclError GetDeviceIdByCommRank(uint64_t commId, uint32_t rankId, uint32_t& deviceId)
+{
+    Device device{};
+    aclError ret = GetDeviceByCommRank(commId, rankId, device);
+    if (ret != ACL_SUCCESS) {
+        return ret;
+    }
+    deviceId = static_cast<uint32_t>(device.id);
+    return ACL_SUCCESS;
+}
+
 aclError GetDeviceByPhysicalId(uint32_t deviceId, sim::runtime::Device& device)
 {
     auto ret = Db::GetOneByPred<Device>(HcclSim::Storage::And(
@@ -1154,12 +1165,23 @@ aclError GetEndPointByEid(const IpAddress& addr, sim::runtime::EndPoint& endPoin
     const auto addrEid = addr.GetEid();
     std::vector<uint8_t> eidBytes(addrEid.raw, addrEid.raw + URMA_EID_LEN);
     auto ret = Db::GetOneByPred<EndPoint>(HcclSim::Storage::Eq(&EndPoint::eid, eidBytes));
-    if (!ret.ok()) {
-        HCCL_VM_ERROR("cannot find EndPoint by eid:{}", addr.EidToHexString().c_str());
-        return ACL_ERROR_INVALID_PARAM;
+    if (ret.ok()) {
+        endPoint = *ret;
+        return ACL_SUCCESS;
     }
-    endPoint = *ret;
-    return ACL_SUCCESS;
+    // IPv4兼容IPv6(如::1.1.0.1, 高12字节全0)回退: 按低4字节IPv4串查ip_addr
+    struct in_addr v4 {};
+    memcpy(&v4, addrEid.raw + URMA_EID_LEN - sizeof(v4), sizeof(v4));
+    const bool isV4Compatible = (addrEid.in4.reserved == 0 && addrEid.in4.prefix == 0 && v4.s_addr != 0);
+    if (isV4Compatible) {
+        char ipStr[INET_ADDRSTRLEN] = {0};
+        if (inet_ntop(AF_INET, &v4, ipStr, sizeof(ipStr)) != nullptr
+            && GetEndPointByIpAddr(std::string(ipStr), endPoint) == ACL_SUCCESS) {
+            return ACL_SUCCESS;
+        }
+    }
+    HCCL_VM_ERROR("cannot find EndPoint by eid:{}", addr.EidToHexString().c_str());
+    return ACL_ERROR_INVALID_PARAM;
 }
 
 aclError GetEndPointByEidOrIpV4(const IpAddress& addr, sim::runtime::EndPoint& endPoint)
@@ -1501,7 +1523,16 @@ bool RefreshTopoMetaConfig(const std::string& fileName, const TopoMeta* topoMeta
     std::lock_guard<std::mutex> lock(g_comm_config_mutex);
     g_comm_config_data = std::move(data);
     g_comm_config_loaded = true;
-    HCCL_VM_INFO("refresh comm config: file={}, server num={}", fileName, g_comm_config_data.servers.size());
+    // servers为叶子节点表(board粒度), 直接打印其size易与物理server数混淆;
+    // serNum按(podId, serverId)去重统计, boardNum为叶子节点数, 与yaml meta口径一致
+    // (server形态每server仅隐式board0, 二者相等)
+    std::set<std::pair<uint32_t, uint32_t>> serverIdSet;
+    for (const auto& srv : g_comm_config_data.servers) {
+        serverIdSet.emplace(srv.podId, srv.serverId);
+    }
+    HCCL_VM_INFO(
+        "refresh comm config: file={}, serNum={}, boardNum={}", fileName, serverIdSet.size(),
+        g_comm_config_data.servers.size());
     return true;
 }
 

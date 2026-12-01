@@ -15,6 +15,7 @@
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -24,12 +25,14 @@
 #include <dlfcn.h>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <set>
 #include <string>
 #include <unistd.h>
 #include <sys/uio.h>
+#include <functional>
 #include <vector>
 #include <thread>
 #include <mutex>
@@ -941,6 +944,10 @@ struct AivHostLaunchArgs {
     bool isWrite = false;
     ExtraArgs extraArgs = {};
     bool hasExtraArgs = false;
+    // AIV URMA 分层参数：真机由 hccl host 侧按「框间 level=1 / 框内 level=0」分别下发，
+    // 记录期必须原样透传，否则两趟 launch 在快照里无法区分。
+    uint32_t subCommRankLevel = 0;
+    uint32_t level0ChannelNumPerRank = 0;
 };
 
 struct CheckerFuncHandleView {
@@ -965,13 +972,21 @@ using AivExtraOpKernelFunc = void (*)(
 using AivEnvInitFunc = bool (*)(
     uint64_t commId, uint32_t rankId, size_t blockNum, const void* buffIn, uint32_t rankSize, uint64_t input,
     uint64_t inputSize, uint64_t output, uint64_t outputSize, uint64_t inputGlobalOffsetBase,
-    uint64_t outputGlobalOffsetBase, uint64_t cclBufferSize, uint64_t aivCommInfoSize, AivSim::AivOpParam opParam);
+    uint64_t outputGlobalOffsetBase, uint64_t cclBufferSize, uint64_t aivCommInfoSize, AivSim::AivOpParam opParam,
+    const uint64_t* urmaPeerOutputAddrs, const uint64_t* urmaOwnerOutputBases, uint32_t urmaOutputCount);
 using AivSetBlockIdxFunc = void (*)(int64_t blockIdx);
 using AivDumpTasksFunc = void (*)(uint32_t launchIndex);
+using AivHasRecordErrorFunc = bool (*)();
+using AivGetRecordErrorFunc = const char* (*)();
 
 constexpr const char* AIV_STUB_ENV_INIT_SYMBOL = "aiv_env_init";
 constexpr const char* AIV_STUB_SET_BLOCK_IDX_SYMBOL = "aiv_set_block_idx";
 constexpr const char* AIV_STUB_DUMP_TASKS_SYMBOL = "aiv_dump_tasks";
+// 记录期首错的查询必须走 kernel DSO 的导出符号：错误状态由 AivKernelExecutor 持有，
+// 而该实例只存在于 libhccl_aiv_kernel.so 内。直接跨 DSO 调用 C++ 符号会在运行时
+// 解析失败（undefined symbol），且即使链上也会拿到另一份 thread_local 单例。
+constexpr const char* AIV_STUB_HAS_RECORD_ERROR_SYMBOL = "aiv_has_record_error";
+constexpr const char* AIV_STUB_GET_RECORD_ERROR_SYMBOL = "aiv_get_record_error";
 constexpr const char* AIV_STUB_SO_NAME = "libhccl_aiv_kernel.so";
 constexpr uint64_t INVALID_MEMORY_LAYOUT_SIZE = static_cast<uint64_t>(-1);
 
@@ -1290,6 +1305,8 @@ static void CopyCommonKernelArgsToHostArgs(const AivKernelArgs& src, AivHostLaun
     dst.counterMemSize = src.counterMemSize;
     dst.isEnableCounter = src.isEnableCounter;
     dst.isWrite = src.isWrite;
+    dst.subCommRankLevel = src.subCommRankLevel;
+    dst.level0ChannelNumPerRank = src.level0ChannelNumPerRank;
 }
 
 static void CopyCommonKernelArgsToHostArgs(const AivExtraKernelArgs& src, AivHostLaunchArgs& dst)
@@ -1318,6 +1335,8 @@ static void CopyCommonKernelArgsToHostArgs(const AivExtraKernelArgs& src, AivHos
     dst.counterMemSize = src.counterMemSize;
     dst.isEnableCounter = src.isEnableCounter;
     dst.isWrite = src.isWrite;
+    dst.subCommRankLevel = src.subCommRankLevel;
+    dst.level0ChannelNumPerRank = src.level0ChannelNumPerRank;
 }
 
 static bool ParseAivHostLaunchArgs(const void* hostArgs, size_t argsSize, AivHostLaunchArgs& parsedArgs)
@@ -1328,10 +1347,6 @@ static bool ParseAivHostLaunchArgs(const void* hostArgs, size_t argsSize, AivHos
         return false;
     }
 
-    // The HCCL implementation passes the exact argument structure size.  The
-    // extended structure is used only by ALLTOALLV and is self-identifying by
-    // its trailing ExtraArgs payload, so no operation type context is needed
-    // here.
     if (argsSize >= sizeof(AivExtraKernelArgs)) {
         HCCL_VM_WARN(
             "parse AIV host args as AivExtraKernelArgs, argsSize={}, "
@@ -1578,7 +1593,6 @@ static bool ResolveVirtualAivBufferSizes(
     // 打警告后直接跳过 AIV 执行，不再走后续 baseAddr 匹配与 insert task。
     // 图模式（replayOpDetailId != 0）与普通模式（== 0）都在此处统一短路。
     //
-    // 不可用"任一 buffer 为 0"作判据：部分算子的某个 buffer 语义上本就不使用，
     // size 为 0 属正常且该算子仍必须执行，否则数据面行为缺失：
     //   - Scatter 非 root rank：input 只由 root 使用（level0 桩对非 root 记 inputSize=0），
     //     但每个 rank 都要把 root 写入自己 CCL 区的数据搬进 output；
@@ -1603,7 +1617,24 @@ static bool ResolveVirtualAivBufferSizes(
                              resolvedArgs.args.rank, inputAddr, BufferType::INPUT, opMemInfo, inputMatchInfo) :
                          OpMemInfoLookupStatus::MISSING;
     if (inputStatus == OpMemInfoLookupStatus::MISSING) {
-        if (IsAivScatterKernel(kernelName) && resolvedArgs.args.rank != resolvedArgs.args.root) {
+        // in-place 别名：多级 sequence 算法的第二趟（典型是 all-gather 的框内一级）直接在上一趟
+        // 写好的 output/CCL 区里原地重排，kernel 的 input 指针因此落在 output 区间内。
+        // 这里只"放行"本次 launch，不把该区间注册成输入：ResolveGlobalDataSlice 的匹配顺序是
+        // INPUT 先于 OUTPUT
+        OpMemInfoMatchInfo inputAliasInfo{};
+        const bool inputAliasedToOutput
+            = hasOpMemInfo
+              && LookupOpMemInfoByVirtualAddr(
+                     resolvedArgs.args.rank, inputAddr, BufferType::OUTPUT, opMemInfo, inputAliasInfo)
+                     == OpMemInfoLookupStatus::RESOLVED;
+        if (inputAliasedToOutput) {
+            HCCL_VM_INFO(
+                "in-place alias: input 0x{:x} falls in output range, offset={}, rank={}, kernel={}; "
+                "output stays the only registered region",
+                inputAddr, inputAliasInfo.offsetInLayout, resolvedArgs.args.rank, kernelName);
+            inputSize = 0;
+            inputGlobalOffsetBase = 0;
+        } else if (IsAivScatterKernel(kernelName) && resolvedArgs.args.rank != resolvedArgs.args.root) {
             HCCL_VM_INFO(
                 "skip missing input opMemInfo for kernel {}, rank={}, root={}, baseAddr=0x{:x}", kernelName,
                 resolvedArgs.args.rank, resolvedArgs.args.root, inputAddr);
@@ -1629,7 +1660,21 @@ static bool ResolveVirtualAivBufferSizes(
                              resolvedArgs.args.rank, outputAddr, BufferType::OUTPUT, opMemInfo, outputMatchInfo) :
                          OpMemInfoLookupStatus::MISSING;
     if (outputStatus == OpMemInfoLookupStatus::MISSING) {
-        if (IsAivBroadcastKernel(kernelName)) {
+        // 反向的 in-place 别名：output 落在 input 区间内。与输入侧对称，只放行不注册。
+        OpMemInfoMatchInfo outputAliasInfo{};
+        const bool outputAliasedToInput
+            = hasOpMemInfo
+              && LookupOpMemInfoByVirtualAddr(
+                     resolvedArgs.args.rank, outputAddr, BufferType::INPUT, opMemInfo, outputAliasInfo)
+                     == OpMemInfoLookupStatus::RESOLVED;
+        if (outputAliasedToInput) {
+            HCCL_VM_INFO(
+                "in-place alias: output 0x{:x} falls in input range, offset={}, rank={}, kernel={}; "
+                "input stays the only registered region",
+                outputAddr, outputAliasInfo.offsetInLayout, resolvedArgs.args.rank, kernelName);
+            outputSize = 0;
+            outputGlobalOffsetBase = 0;
+        } else if (IsAivBroadcastKernel(kernelName)) {
             HCCL_VM_INFO(
                 "skip missing output opMemInfo for kernel {}, rank={}, baseAddr=0x{:x}", kernelName,
                 resolvedArgs.args.rank, outputAddr);
@@ -1767,7 +1812,20 @@ struct VirtualAivLibrary {
     AivEnvInitFunc envInit = nullptr;
     AivSetBlockIdxFunc setBlockIdx = nullptr;
     AivDumpTasksFunc dumpTasks = nullptr;
+    AivHasRecordErrorFunc hasRecordError = nullptr;
+    AivGetRecordErrorFunc getRecordError = nullptr;
 };
+
+// 统一出口：so 未导出查询符号时视为“无记录期错误”，保持对旧 so 的兼容。
+static bool HasAivRecordError(const VirtualAivLibrary& lib)
+{
+    return lib.hasRecordError != nullptr && lib.hasRecordError();
+}
+
+static const char* GetAivRecordError(const VirtualAivLibrary& lib)
+{
+    return lib.getRecordError == nullptr ? "record error (detail unavailable)" : lib.getRecordError();
+}
 
 static void CloseVirtualAivLibrary(VirtualAivLibrary& lib)
 {
@@ -1779,6 +1837,8 @@ static void CloseVirtualAivLibrary(VirtualAivLibrary& lib)
     lib.envInit = nullptr;
     lib.setBlockIdx = nullptr;
     lib.dumpTasks = nullptr;
+    lib.hasRecordError = nullptr;
+    lib.getRecordError = nullptr;
 }
 
 static VirtualAivLibrary LoadVirtualAivLibrary(const std::string& soName, const std::string& kernelName)
@@ -1837,6 +1897,24 @@ static VirtualAivLibrary LoadVirtualAivLibrary(const std::string& soName, const 
         lib.dumpTasks = nullptr;
     }
 
+    dlerror();
+    lib.hasRecordError = reinterpret_cast<AivHasRecordErrorFunc>(dlsym(lib.handle, AIV_STUB_HAS_RECORD_ERROR_SYMBOL));
+    const char* hasErr = dlerror();
+    if (lib.hasRecordError == nullptr || hasErr != nullptr) {
+        // 旧 so 未导出该符号：退化为“不拦截”，但打 WARN 说明记录期首错保护失效。
+        HCCL_VM_WARN(
+            "dlsym {} from {} failed, err = {}; record-error guard disabled for this so",
+            AIV_STUB_HAS_RECORD_ERROR_SYMBOL, lib.soPath, hasErr == nullptr ? "unknown" : hasErr);
+        lib.hasRecordError = nullptr;
+    }
+
+    dlerror();
+    lib.getRecordError = reinterpret_cast<AivGetRecordErrorFunc>(dlsym(lib.handle, AIV_STUB_GET_RECORD_ERROR_SYMBOL));
+    const char* getErr = dlerror();
+    if (lib.getRecordError == nullptr || getErr != nullptr) {
+        lib.getRecordError = nullptr;
+    }
+
     return lib;
 }
 
@@ -1879,6 +1957,276 @@ private:
 
     VirtualAivLibrary library_{};
 };
+
+// DB 层的 peerOffsets 容量与 kernel 布局的 rank 上限必须一致（见 operation_data_types.h 的说明）。
+static_assert(
+    AIV_URMA_OUTPUT_PEER_OFFSET_CAP == AivCommInfoLayout::URMA_MAX_RANK_SIZE,
+    "peerOffsets capacity must match AivCommInfoLayout::URMA_MAX_RANK_SIZE");
+
+// AIV URMA output 汇合
+// output 的注册、跨 rank 汇合与校验都在本层完成（aiv_env_init 之前），结果以两个平铺数组
+// 作为 env_init 的数据入参直传 kernel：
+//   · urmaPeerOutputAddrs[owner]：本 rank 该往 owner 写的地址（已含本 rank 的偏移）；
+//   · urmaOwnerOutputBases[owner]：owner 的本级 output 视图基址（供记录期解析 OUTPUT 切片）。
+// 两者都不写 buffIn，也不碰任何自造布局。
+namespace {
+    // AIV 直驱 URMA kernel 的命名口径。proxy 侧按前缀识别本趟是否需要做 output 汇合；
+    // kernel 侧（aiv_model_init.cc）另有一份同口径实现，两者改动必须同步。
+    bool IsAivUrmaKernelName(const char* kernelName)
+    {
+        constexpr const char* URMA_KERNEL_PREFIX = "aiv_urma";
+        return kernelName != nullptr && std::strncmp(kernelName, URMA_KERNEL_PREFIX, 8) == 0;
+    }
+
+    constexpr auto URMA_OUTPUT_POLL_INTERVAL = std::chrono::milliseconds(10);
+    constexpr auto URMA_OUTPUT_WAIT_TIMEOUT = std::chrono::seconds(60);
+
+    bool ReadUrmaOutputIdentity(uint64_t commId, std::string& commName, uint64_t& commHash, uint32_t& opIter)
+    {
+        if (!sim::runtime::GetCommunicatorIdentity(commId, commName, commHash)) {
+            HCCL_VM_ERROR("failed to resolve communicator identity for URMA output, commId={}", commId);
+            return false;
+        }
+        sim::operation::OpDetailTab detail{};
+        if (sim::operation::QueryOpDetailById(sim::operation::CurrOpDetailId(), detail) != 0) {
+            HCCL_VM_ERROR(
+                "failed to resolve current opIter for URMA output, opDetailId={}", sim::operation::CurrOpDetailId());
+            return false;
+        }
+        opIter = detail.opIter;
+        return true;
+    }
+
+    // 记录前等待本轮全 rank 注册完成：按 (commHash, opIter, level) 轮询，直到 rankId 覆盖满 rankSize。
+    bool WaitAllUrmaOutputRegistrations(
+        uint64_t commHash, uint32_t opIter, uint32_t subCommRankLevel, uint32_t rankSize,
+        std::vector<sim::operation::AivUrmaOutputTab>& registrations)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + URMA_OUTPUT_WAIT_TIMEOUT;
+        while (true) {
+            if (sim::operation::QueryAivUrmaOutputs(commHash, opIter, subCommRankLevel, registrations) != 0) {
+                return false;
+            }
+            std::vector<bool> seen(rankSize, false);
+            bool complete = true;
+            for (const auto& entry : registrations) {
+                if (entry.rankId >= rankSize || seen[entry.rankId]) {
+                    HCCL_VM_ERROR("invalid/duplicate URMA output rank={}, opIter={}", entry.rankId, opIter);
+                    return false;
+                }
+                seen[entry.rankId] = true;
+            }
+            for (bool present : seen) {
+                complete = complete && present;
+            }
+            if (complete) {
+                return true;
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                HCCL_VM_ERROR(
+                    "URMA output registration timeout, opIter={}, level={}, registered={}, expected={}", opIter,
+                    subCommRankLevel, registrations.size(), rankSize);
+                return false;
+            }
+            std::this_thread::sleep_for(URMA_OUTPUT_POLL_INTERVAL);
+        }
+    }
+
+    // 单行登记校验：偏移表长度、视图/基址自洽、本请求方的偏移是否落在 owner 的输出视图内。
+    bool ValidateUrmaOutputRegistration(
+        const sim::operation::AivUrmaOutputTab& entry, uint32_t requesterRank, uint32_t rankSize,
+        uint64_t& requesterOffset)
+    {
+        // peerOffsetCount==0：该算法没有 per-peer 偏移（如 AllGather），交换值就是视图基址；
+        if (entry.peerOffsetCount != 0U && entry.peerOffsetCount != rankSize) {
+            HCCL_VM_ERROR(
+                "URMA output offset count mismatch, rank={}, count={}, expected={}", entry.rankId,
+                entry.peerOffsetCount, rankSize);
+            return false;
+        }
+        // 行内自洽性检查：视图基址必须等于 op 基址加本级偏移。视图随级平移是算法行为，
+        // 一旦登记口径或平移规则变了，这里会立刻报错，而不是让后续按错误地址下发。
+        if (entry.outputBaseAddr > UINT64_MAX - entry.levelOutputOffset
+            || entry.outputViewAddr != entry.outputBaseAddr + entry.levelOutputOffset) {
+            HCCL_VM_ERROR(
+                "URMA output view/base mismatch, ownerRank={}, view=0x{:x}, base=0x{:x}, levelOutputOffset=0x{:x}",
+                entry.rankId, entry.outputViewAddr, entry.outputBaseAddr, entry.levelOutputOffset);
+            return false;
+        }
+        requesterOffset = (entry.peerOffsetCount == 0U) ? 0U : entry.peerOffsets[requesterRank];
+        if (requesterOffset > entry.outputViewSize || entry.outputViewAddr > UINT64_MAX - requesterOffset) {
+            HCCL_VM_ERROR(
+                "URMA output address overflows, ownerRank={}, requesterRank={}, offset={}", entry.rankId, requesterRank,
+                requesterOffset);
+            return false;
+        }
+        return true;
+    }
+
+    // 与 kernel 侧 InitRankDeviceIds 同一套口径：Communicator 表按 (rank_id, comm_hash, comm_id) 取 device。
+    // 只用于给登记行填 deviceId（DFX），不参与汇合键。
+    bool ResolveRankDeviceIds(
+        const std::string& commName, uint64_t commHash, uint32_t rankSize, std::vector<uint32_t>& deviceIds)
+    {
+        deviceIds.assign(rankSize, UINT32_MAX);
+        if (sim::IsEstimateMode()) {
+            // estimate 单进程只有本 rank 一行，对端一律回环到本地 deviceKey（与 kernel 侧一致）。
+            const uint32_t localDeviceKey = static_cast<uint32_t>(sim::runtime::g_cur_device_key);
+            if (localDeviceKey == 0 || localDeviceKey >= UINT32_MAX) {
+                HCCL_VM_ERROR("estimate URMA rank device mapping failed, local deviceKey={}", localDeviceKey);
+                return false;
+            }
+            std::fill(deviceIds.begin(), deviceIds.end(), localDeviceKey);
+            return true;
+        }
+        for (uint32_t rankId = 0; rankId < rankSize; ++rankId) {
+            const auto rankComm = sim::runtime::Db::GetOneByPred<sim::runtime::Communicator>(HcclSim::Storage::And(
+                HcclSim::Storage::Eq(&sim::runtime::Communicator::rank_id, rankId),
+                HcclSim::Storage::Eq(&sim::runtime::Communicator::comm_hash, commHash),
+                HcclSim::Storage::Eq(&sim::runtime::Communicator::comm_id, commName)));
+            if (!rankComm.ok() || rankComm->device_id >= UINT32_MAX) {
+                HCCL_VM_ERROR("failed to resolve URMA rank device, commName={}, rankId={}", commName, rankId);
+                return false;
+            }
+            deviceIds[rankId] = static_cast<uint32_t>(rankComm->device_id);
+        }
+        return true;
+    }
+
+    // 与 kernel 侧 effectiveRankSize 同算法：URMA kernel 的 rankSize 入参是"本级子通信域大小"，
+    // 总 rank 数取 host 写入 ChannelInfo 的那一份（两者取大）。
+    uint32_t ResolveUrmaTotalRankSize(const void* buffIn, uint32_t levelRankSize)
+    {
+        uint32_t channelRankSize = 0;
+        if (buffIn != nullptr) {
+            std::memcpy(
+                &channelRankSize, static_cast<const uint8_t*>(buffIn) + AivCommInfoLayout::URMA_CHANNEL_INFO_OFFSET,
+                sizeof(uint32_t));
+        }
+        const uint32_t totalRankSize = std::max(channelRankSize, levelRankSize);
+        // URMA kernel 的 rankSize 入参是本级子通信域大小，全局数在 aivCommInfo 的 ChannelInfo 里；
+        // 两者不一致是正常现象（两级算法），这里把三个值都打出来便于核对。
+        HCCL_VM_INFO(
+            "URMA rankSize resolve: levelRankSize(args)={}, aivCommInfo.rankSize={}, total={}", levelRankSize,
+            channelRankSize, totalRankSize);
+        return totalRankSize;
+    }
+
+    // 记录期 URMA output 汇合：注册本 rank 行 → 等全 rank 齐 → 校验 → 预填 buffIn 的两张表。
+    bool PrepareUrmaOutputs(
+        uint64_t commId, uint32_t rankId, uint32_t levelRankSize, uint32_t subCommRankLevel, uint32_t dataType,
+        const uint64_t* recvDispls, uint32_t recvDisplsSize, uint64_t output, uint64_t outputSize,
+        uint64_t outputGlobalOffsetBase, const void* buffIn, std::vector<uint64_t>& peerOutputAddrs,
+        std::vector<uint64_t>& ownerOutputBases)
+    {
+        if (buffIn == nullptr) {
+            HCCL_VM_ERROR("URMA output registration requires aivCommInfo buffer, rankId={}", rankId);
+            return false;
+        }
+        const uint32_t totalRankSize = ResolveUrmaTotalRankSize(buffIn, levelRankSize);
+        if (totalRankSize == 0 || totalRankSize > AivCommInfoLayout::URMA_MAX_RANK_SIZE) {
+            HCCL_VM_ERROR("invalid URMA output rankSize={}", totalRankSize);
+            return false;
+        }
+
+        std::string commName;
+        uint64_t commHash = 0;
+        uint32_t opIter = 0;
+        if (!ReadUrmaOutputIdentity(commId, commName, commHash, opIter)) {
+            return false;
+        }
+        std::vector<uint32_t> deviceIds;
+        if (!ResolveRankDeviceIds(commName, commHash, totalRankSize, deviceIds)) {
+            return false;
+        }
+
+        uint32_t dataTypeSize = 0;
+        if (sim::GetDataTypeSize(static_cast<HcclDataType>(dataType), dataTypeSize) != 0 || dataTypeSize == 0) {
+            HCCL_VM_ERROR("invalid URMA output dataType={}", dataType);
+            return false;
+        }
+        if (recvDispls != nullptr && recvDisplsSize < totalRankSize) {
+            HCCL_VM_ERROR("URMA recvDispls array is shorter than rankSize={}, size={}", totalRankSize, recvDisplsSize);
+            return false;
+        }
+        if (recvDispls != nullptr) {
+            std::string displsText;
+            for (uint32_t peerRank = 0; peerRank < totalRankSize; ++peerRank) {
+                displsText += (peerRank == 0 ? "" : ", ") + std::to_string(recvDispls[peerRank]);
+            }
+            HCCL_VM_INFO(
+                "URMA recvDispls: rankId={}, level={}, size={}, values=[{}]", rankId, subCommRankLevel, recvDisplsSize,
+                displsText);
+        }
+
+        // 偏移交换：owner 的 recvDispls 决定"某个 peer 写到 owner 输出的哪个偏移"。
+        // AllGather 恒 0；AllToAllV 为 recvDispls[peer] * dataTypeSize。
+        std::vector<uint64_t> peerOffsets(totalRankSize, 0);
+        for (uint32_t peerRank = 0; peerRank < totalRankSize; ++peerRank) {
+            if (recvDispls == nullptr) {
+                continue;
+            }
+            const uint64_t countOffset = recvDispls[peerRank];
+            if (countOffset > std::numeric_limits<uint64_t>::max() / dataTypeSize) {
+                HCCL_VM_ERROR("URMA output offset overflow, rank={}, peer={}", rankId, peerRank);
+                return false;
+            }
+            peerOffsets[peerRank] = countOffset * dataTypeSize;
+        }
+
+        // 级号参与汇合键：各级 output 视图不同，必须按级等待/按级取用。
+        sim::operation::AivUrmaOutputTab registration{};
+        registration.commHash = commHash;
+        registration.opIter = opIter;
+        registration.subCommRankLevel = subCommRankLevel;
+        registration.rankId = rankId;
+        registration.deviceId = deviceIds[rankId];
+        // output 是本级视图基址；op 级基址由"视图 - 本级偏移"还原（偏移来自 ResolveVirtualAivBufferSizes）。
+        if (output < outputGlobalOffsetBase) {
+            HCCL_VM_ERROR(
+                "URMA output view base underflows level output offset, rank={}, view=0x{:x}, "
+                "levelOutputOffset=0x{:x}",
+                rankId, output, outputGlobalOffsetBase);
+            return false;
+        }
+        registration.outputBaseAddr = output - outputGlobalOffsetBase;
+        registration.outputViewAddr = output;
+        registration.outputViewSize = outputSize;
+        registration.levelOutputOffset = outputGlobalOffsetBase;
+        // 只有 AllToAllV 这类"owner 按 peer 预留不同偏移"的算法才存在 per-peer 偏移；
+        // AllGather 的 recvDispls 为空，交换值就是视图基址本身，这里记 count=0 表示"无 per-peer 偏移"。
+        registration.peerOffsetCount = (recvDispls == nullptr) ? 0U : totalRankSize;
+        for (uint32_t peerRank = 0; peerRank < totalRankSize; ++peerRank) {
+            registration.peerOffsets[peerRank] = peerOffsets[peerRank];
+        }
+        if (sim::operation::RegisterAivUrmaOutput(registration) != 0) {
+            return false;
+        }
+
+        // 记录前等待本轮全 rank 注册完成。地址交换 TransValue 仍会在后续正常生成。
+        std::vector<sim::operation::AivUrmaOutputTab> registrations;
+        if (!WaitAllUrmaOutputRegistrations(commHash, opIter, subCommRankLevel, totalRankSize, registrations)) {
+            return false;
+        }
+
+        peerOutputAddrs.assign(totalRankSize, 0);
+        ownerOutputBases.assign(totalRankSize, 0);
+        for (const auto& entry : registrations) {
+            uint64_t requesterOffset = 0;
+            if (!ValidateUrmaOutputRegistration(entry, rankId, totalRankSize, requesterOffset)) {
+                return false;
+            }
+            // 本 rank 该往 owner 写的地址（= owner 视图 + 本 rank 的偏移），与真机交换值同义。
+            peerOutputAddrs[entry.rankId] = entry.outputViewAddr + requesterOffset;
+            // owner 的本级视图基址：给记录期把"写到对端 output"的地址解析成 OUTPUT 切片。
+            ownerOutputBases[entry.rankId] = entry.outputViewAddr;
+        }
+        HCCL_VM_INFO(
+            "URMA output prepared, rankId={}, level={}, opIter={}, ranks={}", rankId, subCommRankLevel, opIter,
+            totalRankSize);
+        return true;
+    }
+} // namespace
 
 static aclError VirtualExecuteAivKernel(
     const std::string& kernelName, const std::string& soName, uint32_t numBlocks, const AivHostLaunchArgs& rawArgs,
@@ -1938,6 +2286,12 @@ static aclError VirtualExecuteAivKernel(
     curOpParam.sliceId = resolvedArgs.args.tag;
     curOpParam.inputStride = resolvedArgs.args.inputSliceStride;
     curOpParam.outputStride = resolvedArgs.args.outputSliceStride;
+    curOpParam.subCommRankLevel = resolvedArgs.args.subCommRankLevel;
+    curOpParam.level0ChannelNumPerRank = resolvedArgs.args.level0ChannelNumPerRank;
+    if (resolvedArgs.args.hasExtraArgs) {
+        curOpParam.recvDispls = resolvedArgs.args.extraArgs.recvDispls;
+        curOpParam.recvDisplsSize = AIV_STUB_MAX_RANK_SIZE_V;
+    }
     size_t kernelNameCopyLen = kernelName.size();
     if (kernelNameCopyLen >= AivSim::AIV_OP_KERNEL_NAME_MAX_LEN) {
         kernelNameCopyLen = AivSim::AIV_OP_KERNEL_NAME_MAX_LEN - 1;
@@ -1974,10 +2328,27 @@ static aclError VirtualExecuteAivKernel(
         curOpParam.dataType, static_cast<unsigned long long>(curOpParam.len), curOpParam.reduceOp, curOpParam.root,
         curOpParam.sliceId, static_cast<unsigned long long>(curOpParam.inputStride),
         static_cast<unsigned long long>(curOpParam.outputStride), curOpParam.kernelName);
+    // URMA：output 的注册/汇合/校验与 buffIn 预填必须在 env_init 之前完成
+    // （kernel 侧要在 aiv_env_init 里解析地址槽与视图表）。
+    std::vector<uint64_t> urmaPeerOutputAddrs;
+    std::vector<uint64_t> urmaOwnerOutputBases;
+    if (IsAivUrmaKernelName(curOpParam.kernelName)) {
+        uint8_t* aivCommInfo = const_cast<uint8_t*>(static_cast<const uint8_t*>(resolvedArgs.args.buffersIn));
+        if (!PrepareUrmaOutputs(
+                commId, resolvedArgs.args.rank, resolvedArgs.args.rankSize, curOpParam.subCommRankLevel,
+                curOpParam.dataType, curOpParam.recvDispls, curOpParam.recvDisplsSize, resolvedArgs.args.output,
+                outputSize, outputGlobalOffsetBase, aivCommInfo, urmaPeerOutputAddrs, urmaOwnerOutputBases)) {
+            HCCL_VM_ERROR("AIV URMA output preparation failed, kernel={}, rank={}", kernelName, resolvedArgs.args.rank);
+            ReleaseHostPtr(resolvedArgs.buffersInHandle);
+            return ACL_ERROR_INTERNAL_ERROR;
+        }
+    }
+
     const bool envInitSuccess = lib->envInit(
         commId, resolvedArgs.args.rank, numBlocks, resolvedArgs.args.buffersIn, resolvedArgs.args.rankSize,
         resolvedArgs.args.input, inputSize, resolvedArgs.args.output, outputSize, inputGlobalOffsetBase,
-        outputGlobalOffsetBase, cclBufferSize, aivCommInfoSize, curOpParam);
+        outputGlobalOffsetBase, cclBufferSize, aivCommInfoSize, curOpParam, urmaPeerOutputAddrs.data(),
+        urmaOwnerOutputBases.data(), static_cast<uint32_t>(urmaPeerOutputAddrs.size()));
     if (!envInitSuccess) {
         HCCL_VM_ERROR(
             "AIV environment initialization failed, kernel={}, rank={}, blockNum={}", kernelName,
@@ -2011,8 +2382,8 @@ static aclError VirtualExecuteAivKernel(
                 const_cast<uint8_t*>(static_cast<const uint8_t*>(resolvedArgs.args.headCountMem)),
                 const_cast<uint8_t*>(static_cast<const uint8_t*>(resolvedArgs.args.tailCountMem)),
                 const_cast<uint8_t*>(static_cast<const uint8_t*>(resolvedArgs.args.addOneMem)),
-                resolvedArgs.args.counterMemSize, resolvedArgs.args.isEnableCounter, resolvedArgs.args.isWrite, 0,
-                0, // subCommRankLevel / level0ChannelNumPerRank：AIV 桩当前不使用，与 hccl 基类 (void) 一致
+                resolvedArgs.args.counterMemSize, resolvedArgs.args.isEnableCounter, resolvedArgs.args.isWrite,
+                resolvedArgs.args.subCommRankLevel, resolvedArgs.args.level0ChannelNumPerRank,
                 resolvedArgs.args.extraArgs);
         } else {
             auto kernelFunc = reinterpret_cast<AivOpKernelFunc>(kernelSymbol);
@@ -2027,12 +2398,33 @@ static aclError VirtualExecuteAivKernel(
                 const_cast<uint8_t*>(static_cast<const uint8_t*>(resolvedArgs.args.headCountMem)),
                 const_cast<uint8_t*>(static_cast<const uint8_t*>(resolvedArgs.args.tailCountMem)),
                 const_cast<uint8_t*>(static_cast<const uint8_t*>(resolvedArgs.args.addOneMem)),
-                resolvedArgs.args.counterMemSize, resolvedArgs.args.isEnableCounter, resolvedArgs.args.isWrite, 0,
-                0); // subCommRankLevel / level0ChannelNumPerRank：AIV 桩当前不使用
+                resolvedArgs.args.counterMemSize, resolvedArgs.args.isEnableCounter, resolvedArgs.args.isWrite,
+                resolvedArgs.args.subCommRankLevel, resolvedArgs.args.level0ChannelNumPerRank);
         }
+        // 每个 block 后立刻检查：任务是在 host CPU 上“假装执行”的，出错不会 Trap，
+        // 只会少生成任务；越早中止，越不会把错误扩散到后续 block。
+        if (HasAivRecordError(*lib)) {
+            HCCL_VM_ERROR(
+                "stop AIV launch on record error, kernel={}, blockIdx={}, reason={}", kernelName, blockIdx,
+                GetAivRecordError(*lib));
+            ReleaseHostPtr(resolvedArgs.buffersInHandle);
+            return ACL_ERROR_INTERNAL_ERROR;
+        }
+    }
+    // 落盘前再检查一次：防止“全部 block 都跑完但中途某步失败”时仍产出残缺快照。
+    if (HasAivRecordError(*lib)) {
+        HCCL_VM_ERROR("reject AIV snapshot on record error, kernel={}, reason={}", kernelName, GetAivRecordError(*lib));
+        ReleaseHostPtr(resolvedArgs.buffersInHandle);
+        return ACL_ERROR_INTERNAL_ERROR;
     }
     if (lib->dumpTasks != nullptr) {
         lib->dumpTasks(launchIndex);
+    }
+    // 落盘自身也可能失败（写文件/序列化），dump 之后再查一次。
+    if (HasAivRecordError(*lib)) {
+        HCCL_VM_ERROR("AIV snapshot dump reported failure, kernel={}, reason={}", kernelName, GetAivRecordError(*lib));
+        ReleaseHostPtr(resolvedArgs.buffersInHandle);
+        return ACL_ERROR_INTERNAL_ERROR;
     }
 
     ReleaseHostPtr(resolvedArgs.buffersInHandle);

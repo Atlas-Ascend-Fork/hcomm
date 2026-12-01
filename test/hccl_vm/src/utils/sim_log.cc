@@ -97,15 +97,18 @@ public:
         static constexpr const char* levels[] = {"DEBUG", "DEBUG", "INFO", "WARNING", "ERROR", "ERROR", "NULL"};
         const std::string_view payload(message.payload.data(), message.payload.size());
         const auto tagEnd = payload.find(']');
-        const auto module
-            = tagEnd != std::string_view::npos ? payload.substr(1, tagEnd - 1) : std::string_view("HCCL-VM");
+        const auto module = tagEnd != std::string_view::npos ? payload.substr(1, tagEnd - 1) : std::string_view{};
+        // 模块字段用与主机 cann 同一张映射表的真实 CANN 模块名；模拟器 tag 原样留在正文，
+        // 既不丢来源信息，也满足 logcheck 对 "模块名(pid,进程名)" 的格式要求。
+        const std::string_view tag
+            = tagEnd != std::string_view::npos ? payload.substr(0, tagEnd + 1) : std::string_view{};
         const auto body = tagEnd != std::string_view::npos ? payload.substr(tagEnd + 1) : payload;
         const char* file = message.source.filename ? message.source.filename : "unknown";
         const char* slash = strrchr(file, '/');
         fmt::format_to(
-            std::back_inserter(output), "[{}] {}({},{}):{}.{:03d}.{:03d} [{}:{}] {}\n", levels[message.level], module,
-            hostPid_, hostName_, date, micros / 1000, micros % 1000, slash ? slash + 1 : file, message.source.line,
-            body);
+            std::back_inserter(output), "[{}] {}({},{}):{}.{:03d}.{:03d} [{}:{}]{} {}\n", levels[message.level],
+            hcclvm::CannModuleName(module), hostPid_, hostName_, date, micros / 1000, micros % 1000,
+            slash ? slash + 1 : file, message.source.line, tag, body);
     }
     std::unique_ptr<spdlog::formatter> clone() const override { return std::make_unique<DeviceCannFormatter>(*this); }
 

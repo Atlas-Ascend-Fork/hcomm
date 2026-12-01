@@ -27,6 +27,7 @@
 #include "ccu_resource_v1.h"
 #include "ccu_resource_v2.h"
 #include "device_spec/ccu_address_space.h"
+#include "runtime_state/sim_models.h"
 
 constexpr uint16_t U16_INVALID = UINT16_MAX;
 constexpr uint32_t U32_INVALID = UINT32_MAX;
@@ -37,6 +38,21 @@ struct CcuResData {
     RunnerCcuVersion version{RunnerCcuVersion::CCU_V1};
     std::vector<std::unique_ptr<CcuResourceV1>> v1Res;
     std::vector<std::unique_ptr<CcuResourceV2>> v2Res;
+};
+
+// DFX 计数槽区间（口径对齐 checker StorageManager::DfxCounterRange）
+struct DfxCounterRange {
+    uint32_t deviceId{0};
+    uint64_t virAddr{0};
+    uint64_t devMappedAddr{0};
+    uint64_t size{0};
+};
+// 映射址→设备虚拟地址换算区间（口径对齐 checker DevMappedVirRange）
+struct DevMappedVirRange {
+    uint64_t devMappedAddr{0};
+    uint64_t virAddr{0};
+    uint64_t size{0};
+    uint64_t deviceId{0};
 };
 
 // 记录CCU中偏移地址的类型
@@ -63,10 +79,14 @@ public:
     }
 
     void Reset();
-    void Init(int rankId, int rankSize, RunnerCcuVersion version, const std::vector<uint64_t>& ccuResourceBaseAddr);
+    void Init(
+        int rankId, int rankSize, RunnerCcuVersion version, const std::vector<uint64_t>& ccuResourceBaseAddr,
+        const sim::devspec::CcuCaps& caps);
     void InitInstrInfo(int rankId, int dieId, const CcuInstrData& ccuInstrInfo);
     void InitChannelInfo(int rankId, const RankChannelInfo& channelInfo);
     void InitChannelId2RmtRankMap(int rankId, int dieId, uint16_t channelId, int rmtRank, uint16_t rmtDieId);
+    // 私有地址两表整表重建（EnsureCcuResource 签名变化时调用；失败 WARN 不致命）
+    void RefreshPrivateAddrTables();
     // 指定索引处是否已创建资源（用于增量初始化，避免重建已有资源丢失运行状态）
     bool HasResource(int index) const;
 
@@ -127,6 +147,9 @@ private:
     uint64_t BaseAddr(int rankId, uint32_t dieId) const;
     // rankId 对应 device 规格的地址空间计算器（懒加载 + 缓存；未命中返回 nullptr）。
     const sim::devspec::CcuAddressSpace* AddrSpace(int rankId);
+    bool IsDfxCounterRange(uint64_t addr, uint64_t len) const;
+    bool TranslateDevMappedAddr(uint64_t addr, uint64_t& virAddr) const;
+    void* ResolveGmBuf(void* buf, sim::runtime::PhyMemBlock& phyMem);
 
 private:
     bool enableDump_{false};
@@ -136,6 +159,9 @@ private:
     std::map<int, std::vector<uint64_t>> ccuResourceBaseAddr_{};
     // rankId → 该 device 规格的 CCU 地址空间计算器（进程级常驻，只读，可缓存）。
     std::map<int, std::unique_ptr<sim::devspec::CcuAddressSpace>> addrSpaces_{};
+    std::vector<DfxCounterRange> dfxCounterRanges_;
+    std::vector<DevMappedVirRange> devMappedRanges_;
+    mutable std::mutex privateAddrMutex_;
 };
 
 #endif // HCCL_SIM_CCU_RESOURCE_MANAGER_H

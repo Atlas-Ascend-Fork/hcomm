@@ -77,6 +77,8 @@ bool MarkAndSyncCommunicatorDestroy(uint64_t commId);
 
 aclError GetDeviceByLogicId(uint32_t deviceId, Device& device);
 aclError GetDeviceByCommRank(uint64_t commId, uint32_t rankId, Device& device);
+aclError GetDeviceIdByCommRank(
+    uint64_t commId, uint32_t rankId, uint32_t& deviceId); // 把 (commId, rankId) 解析为物理 deviceId（DB Device.id）
 aclError GetDeviceByPhysicalId(uint32_t deviceId, Device& device);
 aclError GetServerByKey(uint64_t serverKey, Server& server);
 aclError UpdateDeviceLogicId(uint64_t serverKey, uint32_t phyDevId, uint32_t logicDevId, uint32_t userId);

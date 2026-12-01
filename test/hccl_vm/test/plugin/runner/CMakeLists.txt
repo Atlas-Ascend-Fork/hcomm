@@ -60,7 +60,8 @@ add_executable(test_ccu_resource_manager ccu_resource_manager_test.cc ../main.cc
 set_target_properties(test_ccu_resource_manager PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/bin"
 )
-target_link_libraries(test_ccu_resource_manager ccu_executor_common_objs ${CCU_EXECUTOR_COMMON_LIBS})
+target_link_libraries(test_ccu_resource_manager ccu_executor_common_objs ${CCU_EXECUTOR_COMMON_LIBS}
+    simulator_storage storage pthread dl)
 
 add_executable(test_ccu_resource_v1 ccu_resource_v1_test.cc ../main.cc)
 set_target_properties(test_ccu_resource_v1 PROPERTIES

@@ -63,6 +63,11 @@ constexpr uint32_t TASK_PIPE_BARRIER = 4;
 constexpr uint32_t TASK_SYNC_ALL = 5;
 constexpr uint32_t TASK_SEND_FLAG = 6;
 constexpr uint32_t TASK_RECV_FLAG = 7;
+constexpr uint32_t TASK_TRANS_VALUE = 8;
+constexpr uint32_t TASK_COMMIT_START = 9;
+constexpr uint32_t TASK_COMMIT_END = 10;
+constexpr uint32_t TASK_DRAIN_START = 11;
+constexpr uint32_t TASK_DRAIN_END = 12;
 constexpr uint32_t BUFFER_OUTPUT = 1;
 constexpr uint32_t BUFFER_INPUT = 0;
 constexpr uint32_t BUFFER_CCL = 2;
@@ -276,6 +281,45 @@ Json RecvFlag(
             {"flagValue", value}});
 }
 
+Json WithUrmaQueue(Json task, uint64_t queueId)
+{
+    task["urmaChannelQueueId"] = queueId;
+    return task;
+}
+
+// 成对任务的快照形态：pairTaskId 指向对端任务号。
+Json UrmaBoundary(
+    uint32_t taskType, const std::string& name, uint32_t taskId, uint32_t rank, uint64_t queueId,
+    uint32_t pairTaskId = 0)
+{
+    Json payload{{"channelHandle", 100}};
+    if (pairTaskId != 0U) {
+        payload["pairTaskId"] = pairTaskId;
+    }
+    return WithUrmaQueue(RuntimeTask(taskType, name, taskId, rank, 0, 0, std::move(payload)), queueId);
+}
+
+Json UrmaTransValue(uint32_t taskId, uint32_t rank, uint64_t queueId, uint64_t notifyOffset, uint64_t value)
+{
+    return WithUrmaQueue(
+        RuntimeTask(
+            TASK_TRANS_VALUE, "TransValue", taskId, rank, 0, 0,
+            Json{
+                {"dst", Slice(BUFFER_AIV_COMM_INFO, rank, notifyOffset, 8)},
+                {"value", value},
+                {"valueSize", 8},
+                {"targetRank", rank}}),
+        queueId);
+}
+
+Json UrmaRecvFlag(uint32_t taskId, uint32_t rank, uint64_t notifyOffset, int32_t value)
+{
+    Json task = RecvFlag(taskId, rank, 0, 0, rank, notifyOffset, value);
+    task["payload"]["flagWidth"] = 8;
+    task["payload"]["clearAfter"] = true;
+    return task;
+}
+
 Json Block(uint32_t blockIdx, std::vector<Json> pipe0, std::vector<Json> pipe1, std::vector<Json> pipe2)
 {
     return Json{
@@ -298,6 +342,38 @@ Json Snapshot(uint32_t rank, uint32_t rankSize, uint64_t launch, std::vector<Jso
         {"aivCommInfoSize", AIV_COMM_INFO_SIZE},
         {"ubBufferSize", DEFAULT_BUFFER_SIZE},
         {"aivCores", std::move(blocks)}};
+}
+
+Json UrmaSnapshot(uint32_t rank, uint32_t rankSize, uint64_t launch, bool withDrainEnd = true)
+{
+    constexpr uint64_t queueId = 1;
+    const uint64_t notifyOffset = AIV_COMM_INFO_FLAG1_OFFSET + 8;
+    // 新语义：CommitEnd 在 channel 组头（AIV 下发），DrainStart 在组尾（channel 完成），
+    // CommitStart/DrainEnd 在 AIV scalar。
+    Json snapshot = Snapshot(
+        rank, rankSize, launch,
+        {Block(
+            0,
+            {UrmaBoundary(TASK_COMMIT_START, "CommitStart", 100, rank, queueId, 201),
+             UrmaRecvFlag(101, rank, notifyOffset, 1)},
+            {}, {})});
+    if (withDrainEnd) {
+        snapshot["aivCores"][0]["scalarTasks"].push_back(
+            UrmaBoundary(TASK_DRAIN_END, "DrainEnd", 103, rank, queueId, 102));
+    }
+    snapshot["urmaChannels"] = {Json{
+        {"queueId", queueId},
+        {"channelHandle", 100},
+        {"peerRank", rank},
+        {"channelIndex", 0},
+        {"portNum", 1},
+        {"submittedSeq", 1},
+        {"pendingEffectCount", 0},
+        {"tasks",
+         {UrmaBoundary(TASK_COMMIT_END, "CommitEnd", 201, rank, queueId, 100),
+          UrmaTransValue(200, rank, queueId, notifyOffset, 1),
+          UrmaBoundary(TASK_DRAIN_START, "DrainStart", 102, rank, queueId, 103)}}}};
+    return snapshot;
 }
 
 void WriteJson(const std::string& path, const Json& json)
@@ -1185,4 +1261,31 @@ TEST_F(AivStTest, AIV_ST_2P_019_CpGm2GMMte3BoundaryKeepPipe)
                 mte3After->GetParents(), V3::TaskType::AIV_WAIT_FLAG, PIPE_MTE2, minSyntheticTaskId),
             0U);
     }
+}
+
+TEST_F(AivStTest, AIV_ST_URMA_001_CommitDrainAndInlineNotifyPositive)
+{
+    RunResult result = RunAivCase({"AIV_ST_URMA_001", 1, {0}, [](uint32_t rank, uint64_t launch) {
+                                       return UrmaSnapshot(rank, 1, launch);
+                                   }});
+    ASSERT_EQ(result.genRet, HCCL_SUCCESS);
+    // AIV 下发：CommitStart -> 组头 CommitEnd
+    EXPECT_EQ(
+        CountDirectEdges(*result.graph, V3::TaskType::AIV_URMA_COMMIT_START, V3::TaskType::AIV_URMA_COMMIT_END), 1U);
+    // channel 完成：组尾 DrainStart -> AIV DrainEnd
+    EXPECT_EQ(
+        CountDirectEdges(*result.graph, V3::TaskType::AIV_URMA_DRAIN_START, V3::TaskType::AIV_URMA_DRAIN_END), 1U);
+    // 组内 FIFO：CommitEnd -> TransValue
+    EXPECT_EQ(
+        CountDirectEdges(*result.graph, V3::TaskType::AIV_URMA_COMMIT_END, V3::TaskType::AIV_URMA_TRANS_VALUE), 1U);
+    EXPECT_EQ(CountDirectEdges(*result.graph, V3::TaskType::AIV_URMA_TRANS_VALUE, V3::TaskType::AIV_RECV_FLAG), 1U);
+    EXPECT_EQ(CollectNodesByType(*result.graph, V3::TaskType::AIV_URMA_DRAIN_END).size(), 1U);
+}
+
+TEST_F(AivStTest, AIV_ST_URMA_002_MissingDrainEndRejected)
+{
+    RunResult result = RunAivCase({"AIV_ST_URMA_002", 1, {0}, [](uint32_t rank, uint64_t launch) {
+                                       return UrmaSnapshot(rank, 1, launch, false);
+                                   }});
+    EXPECT_EQ(result.genRet, HCCL_E_PARA);
 }

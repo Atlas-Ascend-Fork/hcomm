@@ -104,13 +104,13 @@ src/plugin/light_performance/
 ├── pipeline.py             # 共享 pipeline：db → 图 → 仿真 → perf_profiling.json
 │                           #   （run_perf_sim.py 与 main.py 共用，3.1 节）
 ├── db_reader.py            # 子需求 2：db 读取与 BLOB 解码（第 4 章）
+├── device_spec.py          # device yaml（config/device/*.yaml）bandwidth 段加载与匹配
+│                           #   （notify 时延/带宽/利用率标定 + 端口速率常数表，第 7.2 节）
 ├── sqe_group_merge.py      # SQE 批合并预处理：同 (stream, sqeGroupId) 批内 UDMA 数据任务并 1 条（5.1.1 节）
 ├── graph_builder.py        # 子需求 2：SQE → DependencyGraph（第 5 章）
 ├── graph_dumper.py         # 任务图 dump：DOT + JSON + HTML
 ├── ccu_graph_builder.py    # 子需求 3：CCU 微码 → 任务图（第 6 章）
 ├── register_model.py       # CCU 寄存器/Event 执行模型（第 6.4 节）
-├── sim_config.json         # 缺省时延/带宽配置（第 7.2 节，单位 us/GBps；随包安装）
-├── bw_profile.json         # 缺省带宽利用率配置（随包安装）
 └── simulator/              # 子需求 4：仿真模块（自 HCCLSIM 平移，第 7 章）
     ├── config.py           #   SimConfig（JSON 单位 us/GBps）
     ├── task_model.py       #   Task / TaskType / TRANSFER_TYPES / INVALID
@@ -177,8 +177,9 @@ manifest.json（源码与安装均在包目录内：`src/plugin/light_performanc
         "db": "../../data/hccl_vm_data.db",
         "device": null,
         "iter": null,
-        "sim_config": "sim_config.json",
-        "bw_profile": "bw_profile.json",
+        "sim_config": "",
+        "bw_profile": "",
+        "device_spec_dir": "",
         "ranktable": "",
         "out_dir": "data",
         "per_op_mode": true,
@@ -195,9 +196,13 @@ manifest.json（源码与安装均在包目录内：`src/plugin/light_performanc
 - `setting`：插件私有配置键值，由 main.py 自行读取（仿照 checker 的 `SettingManager`
   自管配置的思路，Python 侧直接 json 解析）。路径类配置相对插件目录（即包目录）解析：
   `db` 缺省 `<installRoot>/data/hccl_vm_data.db`（与 checker 的
-  `Loader::LoadOpTaskFile` 同源）；`sim_config`/`bw_profile` 为第 7.2 节格式的
-  时延/带宽与利用率配置，缺省取与 manifest 同目录、随包安装的
-  `sim_config.json`/`bw_profile.json`；
+  `Loader::LoadOpTaskFile` 同源）；`sim_config`/`bw_profile` 为**可选调试覆盖**
+  通道（legacy JSON 格式，第 7.2 节，单位 us/GBps），缺省空 = 不加载——仿真参数
+  （notify 时延、带宽、利用率标定）唯一权威已迁至 device yaml 的 `bandwidth` 段，
+  原随包 `sim_config.json`/`bw_profile.json` 已删除；
+  `device_spec_dir` 为 device yaml 目录覆盖（缺省自动定位
+  `<installRoot>/config/device`，源码树回退 `asset/cluster_model/config/device`，
+  见 `device_spec.py`）；
   `ranktable` 缺省取 db 同目录 `ranktable.json`；
   `device`/`iter` 对应 CLI 的 `--device`/`--iter`；`out_dir` 为输出根目录
   （其下按运行时间戳建子目录）；`per_op_mode` 当前仅支持逐算子（false 时告警
@@ -210,13 +215,14 @@ manifest.json（源码与安装均在包目录内：`src/plugin/light_performanc
 plugin(light_performance)/            # 插件目录 = light_performance 包目录
 ├── manifest.json                     # 插件清单 (name=estimate)
 ├── main.py                           # @estimate 一次性执行入口 (复用 pipeline.py)
-├── __init__.py / __main__.py / db_reader.py / graph_builder.py / pipeline.py / ...
-├── sim_config.json                   # 缺省时延/带宽（第 7.2 节）
-├── bw_profile.json                   # 带宽利用率
+├── __init__.py / __main__.py / db_reader.py / device_spec.py / graph_builder.py / pipeline.py / ...
 ├── simulator/                        # 仿真子包（第 7 章）
 └── data/                             # 运行期输出（perf_profiling.json 等，第 8 章;
                                       #   仅安装树内产生, 源码树无此目录）
 ```
+
+> 仿真参数（notify 时延、带宽、利用率标定）不再随插件目录携带 JSON 配置，
+> 唯一权威为 `<installRoot>/config/device/*.yaml` 的 `bandwidth` 段（第 7.2 节）。
 
 > main.py 位于包目录内但以脚本方式执行（`python3 main.py`）：其将包的**父目录**
 > （`plugin/`，源码树为 `src/plugin/`）加入 `sys.path` 后再
@@ -263,7 +269,10 @@ main.py（插件侧）执行流程：
 RunEstimate():
     setting   ← 解析 manifest.json 的 setting 段（路径相对插件目录解析）
     db        ← setting.db（缺省 <installRoot>/data/hccl_vm_data.db, 经 __file__ 推导 ../../data）
-    config    ← setting.sim_config / bw_profile（缺失时用内置默认值, 第 7.2 节）
+    config    ← device yaml bandwidth 段注入（唯一权威: notify 时延/带宽/利用率标定,
+                setting.device_spec_dir 覆盖目录, device_spec.py 按 Device.soc_version
+                最长前缀匹配, 第 7.2 节）+ setting.sim_config / bw_profile
+                （可选调试覆盖, 缺省空 = 不加载）
     ranktable ← db 同目录 ranktable.json（_find_ranktable 缺省规则; 与宿主 InitHvmCommEnv
                 写入的 data/ranktable.json 一致, cmd_base_utils.cc:437-450, 无需配置）
     groups    ← db_reader.load_op_executions(db)            # 第 4 章
@@ -295,7 +304,7 @@ RunEstimate():
 |------|------|------|
 | `data/hccl_vm_data.db` | 宿主流程执行期间写入 | 仿真主输入；estimate 模式产出**单 rank 任务数据**（幻影对端），与 4.6/5.1 节单 rank 成图前提天然对齐 |
 | `data/ranktable.json` | `InitHvmCommEnv` 写入 | eid→端口解析（7.6 节）；`_find_ranktable` 缺省取 db 同目录，无需显式配置 |
-| `plugin/light_performance/sim_config.json`、`bw_profile.json` | CMake 随包目录安装（3.4 节） | 第 7.2 节格式（单位 us/GBps） |
+| `config/device/*.yaml` 的 `bandwidth` 段 | CMake 安装 `asset/cluster_model/config/device`（根 CMakeLists） | 仿真参数唯一权威（notify 时延/带宽/利用率标定，第 7.2 节）；插件经 `device_spec.py` 自动定位加载，原随包 `sim_config.json`/`bw_profile.json` 已删除（`--config`/`--bw-profile` 保留为调试覆盖通道） |
 | `plugin/light_performance/data/<时间戳>/` | main.py 运行时创建 | 输出目录。**不得落在 `data/` 下**：宿主每次 start 会 `remove_all("data")`（`src/main.cc:32`），data 目录内容不跨会话保留 |
 
 ### 3.3 命令行设计
@@ -326,7 +335,8 @@ hccl-vm plugin run @estimate
 # 仿真 + 报告（可选 trace 导出、任务图 dump）
 python3 -m light_performance \
     --db hccl_vm_install/data/hccl_vm_data.db \
-    [--config sim_config.json] [--bw-profile bw_profile.json] \
+    [--config override.json] [--bw-profile override.json] \
+    [--device-spec-dir config/device] \
     [--ranktable ranktable.json] [--device 1] [--iter 0] \
     [--trace trace.json] [--dump-dir graph_dump] \
     [--max-trace-events 0] [-v] [-s]
@@ -342,9 +352,11 @@ python3 dump_graph.py hccl_vm_install/data/hccl_vm_data.db [--html] [--no-sim]
 | 参数 | 说明 |
 |------|------|
 | `--db` | hccl_vm_data.db 路径（必填） |
-| `--config` | 时延/带宽配置（第 7.2 节格式，单位 us/GBps；缺省用内置默认值） |
+| `--config` | 时延标定配置（第 7.2 节格式，单位 us/GBps；缺省用内置默认值。带宽规格权威在 device yaml bandwidth 段，JSON 显式带宽字段仅作覆盖/legacy 兼容） |
 | `--bw-profile` | 带宽利用率配置（缺省利用率为 100%） |
+| `--device-spec-dir` | device yaml 目录覆盖（缺省自动定位 `<installRoot>/config/device`，源码树回退 `asset/cluster_model/config/device`，见 7.2 节"端口带宽派生"） |
 | `--jetty-num` | 覆盖 db 解析的 UB 多 channel（jetty）数，用于多 jetty 利用率折算（缺省按"db 实际建链值（`RaJetty`/`ccuChannels`）优先，`opDetails.ubMultiChannelNum` 兜底"逐算子解析，见 7.2 节） |
+| `--soc-version` / `--port-type` | 覆盖 db 落库的芯片版本 / 端口类型（soc_version 匹配 device yaml；port_type 为速率表宽度键，见 7.2 节） |
 | `--ranktable` | 拓扑文件，用于 eid → 物理端口解析（缺省取 db 同目录 `ranktable.json`；存在走网任务且无拓扑时**跳过仿真仅 dump**） |
 | `--device` | 单 rank 成图的目标设备（deviceId）；缺省取 opDetails 中首个设备，仅当 db 含多设备数据时需要 |
 | `--iter` | 仅仿真指定 opIter 的算子（缺省全部） |
@@ -382,8 +394,7 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/light_performance"
 hccl_vm_install/plugin/light_performance/
 ├── manifest.json
 ├── main.py
-├── __init__.py / __main__.py / db_reader.py / graph_builder.py / pipeline.py / ...
-├── sim_config.json / bw_profile.json
+├── __init__.py / __main__.py / db_reader.py / device_spec.py / graph_builder.py / pipeline.py / ...
 └── simulator/ ...
 ```
 
@@ -406,7 +417,9 @@ hccl_vm_install/plugin/light_performance/
 - 辅助库 `hccl_sim.db`（同目录）：把 `opDetails.commId` 解析为通信域身份
   （`Communicator` 表，`comm_id[128] + comm_hash` 唯一标识）；eid→rank 索引
   （`RankEidMap` 表，4.7 节）、`Server.port_type` / `Device.soc_version`
-  （端口带宽表选择）、**实际 jetty 数**（`RaJetty`/`RaContext`/`EndPoint` 表，
+  （device yaml 匹配与端口带宽派生）、**per-device 端口角色**（`Link.type` +
+  `EndPointPortMapping` + `Port` join，`load_port_roles`，直连/clos 判定供
+  速率表派生，7.2 节）、**实际 jetty 数**（`RaJetty`/`RaContext`/`EndPoint` 表，
   多 jetty 折算的主数据源，见 7.2 节）。均为可选，缺失时各自回退。
 
 ### 4.2 表清单与关联模型
@@ -1607,38 +1620,61 @@ result = sim.run(trace_filepath=None, max_trace_events=0)   # → dict
 （`from_dict`/`to_dict` 自动换算）。端口标识为 `"die_id/port_number"` 字符串
 （如 `"1/0"`），与 ranktable.json 一致。
 
+**仿真参数唯一权威**：device yaml（`asset/cluster_model/config/device/*.yaml`，
+安装树 `<installRoot>/config/device`）的 `bandwidth` 段——原插件目录
+`sim_config.json`（notify 时延 + hbm/d2h/端口带宽表）与 `bw_profile.json`
+（利用率标定）已全部收敛至 device yaml 并**删除**（设计文档
+`ccu_memory_model_refactor_design.md` T11/O7 第二期）。加载与匹配见
+`device_spec.py`（PyYAML；按 `Device.soc_version` 对 yaml `name` 做**大小写
+不敏感最长前缀**匹配，与 C++ `DeviceSpecRegistry` 同规则）。
+
 #### 字段定义
 
 | 字段 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
-| `local_record_delay` | float | `1e-6` | 本地 record 固定耗时；JSON 值单位 us |
-| `remote_record_delay` | float | `1e-6` | 远端 record 固定耗时；JSON 值单位 us |
-| `remote_wait_delay` | float | `1e-6` | 远端 wait / 未匹配本地 wait 固定耗时；JSON 值单位 us |
-| `port_bandwidth` | dict | `{}` | `"die/port"` → 带宽（B/s）。一个 eid 可对应多端口，按端口逐个配置，总带宽求和 |
-| `default_port_bandwidth` | float | `53.125e9` | 未配置端口默认带宽（425 Gbps = 53.125 GBps）；JSON 值单位 GBps |
-| `soc_version` | str | `"Ascend950"` | 芯片版本，权威来源 db `Device.soc_version`（集群配置 `soc_version` 字段经 servers_info.json 入库）。前缀匹配 `ascend950`/`ascend960` 家族选择端口带宽表，不匹配报错（见下"端口带宽表选择"） |
-| `port_type` | str | `"x4"` | 端口类型（`x2`/`x4`），权威来源 db `Server.port_type`（server/pod 拓扑配置 `port_type` 字段经 servers_info.json 入库）。ascend960 按其选择端口带宽表（`ascend960_x2`/`ascend960_x4`）；ascend950 只有 x4 端口，`x2` 报错（见下"端口带宽表选择"） |
-| `hbm_bandwidth` | float | `1.4e12` | 片上内存带宽，用于 Reduce_Inline/Memcpy；JSON 值单位 GBps |
-| `bw_profile_set` | BandwidthProfileSet? | `None` | 带宽利用率配置集，None 时利用率为 100%（含多 jetty 折算步长 `jetty_utilization_step`，见下） |
+| `local_record_delay` | float | `30e-9` | 本地 record 固定耗时；device yaml `bandwidth.notify_latency_us.local_record` 注入（单位 us） |
+| `remote_record_delay` | float | `1e-6` | 远端 record 固定耗时；device yaml `notify_latency_us.remote_record` 注入 |
+| `local_wait_delay` | float | `30e-9` | 本地 wait 固定耗时；device yaml `notify_latency_us.local_wait` 注入 |
+| `remote_wait_delay` | float | `1e-6` | 远端 wait / 未匹配本地 wait 固定耗时；device yaml `notify_latency_us.remote_wait` 注入 |
+| `port_bandwidth` | dict | `{}` | `"die/port"` → 带宽（B/s）。派生模式下由 `with_device_ports()` 按 device yaml 速率表 × db 端口角色逐 device 生成；一个 eid 可对应多端口，总带宽求和 |
+| `port_gbps` | dict? | `None` | device yaml `bandwidth.port_gbps` 速率常数表 `{linktype: {port_type: GBps}}`（`apply_bandwidth_spec` 注入）；None 表示未注入，端口回退 `default_port_bandwidth` |
+| `default_port_bandwidth` | float | `53.125e9` | 角色未知/未建链端口默认带宽（425 Gbps = 53.125 GBps）；device yaml `bandwidth.default_port_gbps` 注入 |
+| `soc_version` | str | `"Ascend950"` | 芯片版本，权威来源 db `Device.soc_version`（集群配置 `soc_version` 字段经 servers_info.json 入库）。按最长前缀匹配 device yaml（`device_spec.match_device_spec`），零命中报错 |
+| `port_type` | str | `"x4"` | 端口类型（`x2`/`x4`），权威来源 db `Server.port_type`（server/pod 拓扑配置 `port_type` 字段经 servers_info.json 入库）。作为速率表宽度键 `port_gbps[linktype][port_type]`；ascend950 只有 x4 端口，`x2` 组合缺失报错 |
+| `hbm_bandwidth` | float | `4e12` | 片上内存带宽，用于 Reduce_Inline/Memcpy；device yaml `bandwidth.hbm_gbps` 注入（JSON 单位 GBps） |
+| `hbm_utilization` | float | `0.7` | HBM 带宽利用率，有效带宽 = `hbm_bandwidth × hbm_utilization`；device yaml 注入 |
+| `hbm_latency` | float | `50e-9` | HBM 固定时延；device yaml `bandwidth.hbm_latency_us` 注入 |
+| `d2h_bandwidth` / `d2h_utilization` | float | `32e9` / `0.8` | DPU d2h 端口带宽与利用率（单卡可用带宽）；device yaml `bandwidth.d2h_gbps`/`d2h_utilization` 注入；不受 `port_type` 影响 |
+| `bw_profile_set` | BandwidthProfileSet? | `None` | 带宽利用率配置集；device yaml `bandwidth.utilization` 注入（原 `bw_profile.json`，键名一致，`BandwidthProfileSet.from_dict` 直接复用）；None（无 device yaml 且未显式提供）时利用率为 100%（含多 jetty 折算步长 `jetty_utilization_step`，见下） |
 
-#### 端口带宽配置格式
+优先级：**显式 JSON（`--config`/`--bw-profile` 调试覆盖）> device yaml > 代码默认**
+（`from_dict` 记录 JSON 提供过的键，`bw_profile_set` 已显式加载时不被 yaml
+覆盖；`apply_bandwidth_spec` 仅注入未显式提供的字段）。
 
-```json
-{"port_bandwidth": {"1/0": 53.125, "0/7": 53.125}}
+#### 端口带宽派生（`port_gbps[linktype][port_type]`，取代静态表）
+
+per-port 带宽**不再静态配置**，运行时纯函数派生（`SimConfig.with_device_ports`）：
+
+```
+bw(port) = port_gbps[linktype][port_type]        # GBps → ×1e9 → B/s
 ```
 
-#### 端口带宽表选择 (`soc_version` + `port_type`/`topo_type`)
+| 输入 | 来源 | 说明 |
+|------|------|------|
+| `linktype`（direct/clos） | db `Link.type`（0=peer2peer→direct，1=peer2net→clos；`topo_ascend_cluster_parser.cc AddLinkInfo` 写入）join `EndPointPortMapping` + `Port` → **per-device** 端口角色（`db_reader.load_port_roles`） | 拓扑权威为 server/pod 配置 `pin_map`（1=直连，2=连交换机，3=d2h）；旧库 `Link.type` 恒 0 时按 `remote_endpoint_id != 0` 口径兼容判定 |
+| `port_type`（x2/x4） | db `Server.port_type`（既有链路） | 速率表宽度键 |
+| 速率常数 | device yaml `bandwidth.port_gbps` | ascend950：`{direct: {x4: 48.0}, clos: {x4: 53.125}}`；ascend960：`{direct/clos: {x4: 53.125, x2: 26.5625}}`（x2 为 x4 一半，直连与 clos 同速） |
 
-`sim_config.json` 的端口带宽表按**芯片代际**划分（`<表名>_port_bandwidth`）：
-
-| soc_version 家族 | 选择维度 | 表名 | 说明 |
-|------|------|------|------|
-| `ascend950` | `topo_type` | `ascend950_8p_server` / `ascend950_1d_pod` | ascend950 只有 x4 端口（无 x2 端口带宽表），`port_type` 配置为 `x2` 报错 |
-| `ascend960` | `port_type` | `ascend960_x2` / `ascend960_x4` | 按 server/pod 拓扑配置 `port_type` 字段选表，**不做带宽缩放** |
-
-soc_version 家族按前缀匹配（大小写不敏感，如 `Ascend950DT_95A1` →
-`ascend950`、`Ascend960DT_961BY` → `ascend960`），非空但不匹配任何家族、或
-选出的表不在配置中时**报错**。
+- **d2h 端口**不入角色表（HOST 层不建 `Link` 行），`get_port_bandwidth("d2h")`
+  恒走 `d2h_bandwidth`；
+- `(linktype, port_type)` 组合在速率表缺失 → **fail-fast 报错**（如
+  ascend950+x2）；角色未知/未建链端口被查询 → 回退 `default_port_bandwidth`
+  并打 WARNING；
+- 派生为 **per-device**（`port_roles[device_id]`），修复了旧静态表对
+  1dpod64 等多 device_group 拓扑只能取一张表导致的失真（group2 交换口曾被
+  误配直连速率 48）；
+- 无 db（standalone `simulator/__main__.py`）或旧库无 Link 数据时不派生，
+  端口回退 `default_port_bandwidth`（除非 JSON 显式给 per-port 表）。
 
 server/pod 拓扑配置文件的 `port_type` 字段（`x2`/`x4`，缺省 `x4`，非法值报错；
 ascend950 拓扑配置 `x2` 由 `generate_server_topo.sh`/`generate_cluster_topo.sh`
@@ -1656,11 +1692,22 @@ hccl 业务原生格式文件），再由 C++ 集群解析器（`ParseServersInf
 表读取芯片版本（旧库无 `soc_version` 列时默认 `Ascend950`）、
 `db_reader.load_port_type(db_path, device_id)` 从 `Server` 表读取端口类型（按
 `Device.id → server_id → Server.id` 定位目标设备所属 server；未定位到时回退
-全表唯一值；旧库无 `port_type` 列时默认 `x4`），再经
-`SimConfig.with_soc_and_port_type()` 一次性落到配置并重选端口带宽表（避免逐项
-生效时按旧值选表产生中间态误报）。`get_port_bandwidth()` 直接查选中的表，
-不再做 x2 缩放；`d2h_bandwidth` 与片上内存带宽不受影响。命令行
-`--soc-version`/`--port-type` 可覆盖 db 值。
+全表唯一值；旧库无 `port_type` 列时默认 `x4`），经
+`SimConfig.with_soc_and_port_type()` 一次性落到配置（派生模式下校验速率表
+含该宽度），再由 `device_spec.load_bandwidth_spec_for_soc()` 匹配 device yaml
+并 `apply_bandwidth_spec()` 注入带宽规格，最后逐算子
+`with_device_ports(load_port_roles(db)[device_id])` 派生 per-device 端口带宽。
+命令行 `--soc-version`/`--port-type`/`--device-spec-dir` 可覆盖。
+
+#### 旧格式兼容（legacy 静态表，弃用）
+
+JSON 提供 `"<表名>_port_bandwidth"` 分组表（ascend950 按 `topo_type` 选
+`ascend950_<topo_type>` 表，ascend960 按 `port_type` 选 `ascend960_<port_type>`
+表）或单表 `"port_bandwidth"` 时仍按旧逻辑选表生效（打弃用告警），且**不被
+device yaml 派生覆盖**（`apply_bandwidth_spec` 不注入 `port_gbps`、
+`with_device_ports` 不派生）。随包的 `sim_config.json` 已删除，本通道仅供
+`--config` 显式传入 legacy 文件调试用。
+
 
 #### 带宽利用率配置 (`bw_profile_set`)
 
@@ -1674,18 +1721,21 @@ BandwidthProfileSet
 每个 `BandwidthProfile` 是 数据量(32B~128MB) → 利用率(0~1) 的映射表，查询时向下取整到
 不大于该数据量的最大档位（floor 匹配）。
 
-JSON 格式：
-```json
-{
-  "profile_low":  {"32": 0.30, "64": 0.35, "...": 0.90, "134217728": 0.95},
-  "profile_high": {"32": 0.20, "64": 0.25, "...": 0.84, "134217728": 0.85},
-  "single_port_utilization": 1.0,
-  "jetty_utilization_step": 0.02745
-}
+配置源为 device yaml 的 `bandwidth.utilization` 段（原 `bw_profile.json` 原样
+键名搬迁，`BandwidthProfileSet.from_dict` 直接复用，算法零改动；**按芯片代际
+各自标定**，A5/A6 当前恰好同值，两份 yaml 独立演化）：
+
+```yaml
+bandwidth:
+  utilization:
+    multi_port_utilization_low:  {32: 0.000012, 64: 0.000033, ..., 134217728: 0.764377}
+    multi_port_utilization_high: {32: 0.000012, ..., 134217728: 0.8361}
+    single_port_utilization: 1.0
+    jetty_utilization_step: 0.02745
 ```
 
-> 文件内实际键名为 `multi_port_utilization_low` / `multi_port_utilization_high`
-> （`from_dict` 同时兼容 `profile_low` / `profile_high` 旧键名）。
+> `from_dict` 同时兼容 `profile_low` / `profile_high` 旧键名；显式
+> `--bw-profile` JSON（同上键名）可整体覆盖 yaml 注入。
 
 #### 多 jetty 折算（`jetty_utilization_step`）
 
@@ -1717,7 +1767,8 @@ util'(size) = min(1.0, util(size) + (n - 1) × jetty_utilization_step)
     4.2 节）；两者都可得且不一致时以实际值为准并打 `[JETTY][WARN]`；
   - `n ≤ 1`（未配置/非法回落 1，且实际即单 jetty）时直接用原表，不做抬升；
 - `jetty_utilization_step` 取值范围 `[0.0109, 0.044]`，缺省取中值 `0.02745`，
-  仅由 `bw_profile.json` 配置（越界打 WARNING 后夹取到区间边界）；
+  由 device yaml `bandwidth.utilization` 配置（原 `bw_profile.json`；越界打
+  WARNING 后夹取到区间边界）；
 - 只作用于 `profile_low`：`profile_high` 是高并发档（端口已被多路传输占满，多 jetty
   无额外增益），单端口/`d2h` 走常量利用率（`single_port_utilization` /
   `d2h_utilization`），均不折算；
@@ -2015,16 +2066,17 @@ SQE 邻居与 queue 串行情况生成）——首相位 8 单元并发（7 个�
 CLI 入口：
 
 ```bash
-# db 输入 (light_performance 主入口, 详见 3.3 节)
+# db 输入 (light_performance 主入口, 详见 3.3 节; 仿真参数由 device yaml
+# bandwidth 段自动注入, --config/--bw-profile 仅为可选调试覆盖)
 python3 -m light_performance --db data/hccl_vm_data.db \
-    --config sim_config.json --bw-profile bw_profile.json --ranktable ranktable.json -v
+    --ranktable ranktable.json -v
 
 # 一键任务图 dump (仓库根目录)
 python3 dump_graph.py data/hccl_vm_data.db --html
 
 # hccl_sim 兼容入口 (JSON 任务文件)
-python -m simulator --tasks tasks.json --config sim_config.json \
-    --bw-profile bw_profile.json --ranktable ranktable.json -v --trace trace.json
+python -m simulator --tasks tasks.json \
+    --ranktable ranktable.json -v --trace trace.json
 ```
 
 `--config` 覆盖各模式的默认时延/带宽（单位 us/GBps）；`--bw-profile` 独立加载
@@ -2238,8 +2290,9 @@ eid 空串，其余字符串 `""`）：
    遍历，大规模 db（数万任务）有性能风险；建议维护 record→wait 反向索引（同时
    解决 #3）。
 5. **SimConfig 单位制与端口键变更**：JSON 时延 s→**us**、带宽 B/s→**GBps**、
-    端口键 int→**"die/port"** 字符串；旧配置文件不兼容（本次已同步样例
-    `src/plugin/light_performance/sim_config.json`）。
+    端口键 int→**"die/port"** 字符串；旧配置文件不兼容（样例曾同步至
+    `src/plugin/light_performance/sim_config.json`；该文件其后已随带宽/标定
+    收敛至 device yaml `bandwidth` 段而删除，见 7.2 节）。
 6. **片上内存动态共享语义变化**：旧版每任务独立 `size / hbm_bandwidth`，新版
    Reduce_Inline+Memcpy 并发时均分片上内存带宽（利用率恒 1.0 的管理器）；结果口径
    有差异。
@@ -2686,8 +2739,9 @@ host DPU 传输（hcomm `HostCpuRoceChannel`，pod 组网跨节点路径）的 i
 （`WriteWithNotifyTaskData`：src/dst rank、offsets、len、notifyId、protocol），
 对齐 hcomm 整操作只上报一条 `Dpu_Write_With_Notify` 的口径；`DpuPendingNotify`
 配对机制不变。仿真侧 `_map_write_with_notify` 走端口 write 方向带宽共享
-（本端 RoCE eid → ranktable `d2h` 端口；`d2h` 未配置端口带宽时回退
-`default_port_bandwidth`）。
+（本端 RoCE eid → ranktable `d2h` 端口；`d2h` 端口恒走
+`d2h_bandwidth × d2h_utilization`——device yaml `bandwidth.d2h_gbps` /
+`d2h_utilization` 注入，不参与端口速率表派生）。
 
 **真实对端解析（幻影回声问题，socket 时序绑定）**：estimate 模式 socket 层构造
 幻影对端（本端 Send 镜像回放为 Recv，`hccp_ra_socket_stub.cc`），QP 握手交换回的

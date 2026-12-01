@@ -13,7 +13,7 @@
  * See the License in the root of the software repository for the full text of the License.
  */
 
-// 主机侧代理 drvMemcpy（src/proxy/level2/ascend_hal_stub.cc）的地址分类与错误
+// 主机侧代理 drvMemcpy（src/proxy/level3/ascend_hal_stub.cc）的地址分类与错误
 // 传播回归。IsDeviceAddress 三态合同（命中 OK+true / 确定未命中 OK+false /
 // 查询无法完成原样传播错误码）与 drvMemcpy 的对应行为一并锁定：
 //   - 分类失败不得冒充 host 分类进入底层拷贝（128p 拆卸期 HOST_TO_HOST 裸
@@ -141,9 +141,9 @@ TEST_F(AscendHalProxyStubTest, DrvMemcpy_DeviceDstClassificationStillSelectsHost
 
 // ---- drvGetDevNum：数当前 server 已编入通信域(status=1)的在线设备 ----
 // 语义对齐 aclrtGetDeviceCount（Server.used_dev_num）与真实驱动"本机可见设备数"：
-// 只计当前 server 的 status=1 设备，其他 server 不计入；server/runner/ctx 前置
-// 检查、空集与查询失败都返回 DRV_ERROR_NO_DEVICE 且不写出参，空结果不等于
-// 后端失败。
+// 只计当前 server 的 status=1 设备，其他 server 不计入。启动早期 trace 可能在
+// server/runner/ctx 尚未就绪时探测，此时返回 DRV_ERROR_NOT_SUPPORT 且不写出参；
+// 运行时就绪后的空集与查询失败仍返回 DRV_ERROR_NO_DEVICE。
 
 extern uint64_t g_cur_server_key;
 
@@ -237,11 +237,20 @@ TEST_F(DrvGetDevNumTest, BackendFailureReturnsNoDevice)
     ASSERT_TRUE(runnerdb_test::ResetTestSession(kTestDbPath, kTestDbPath));
 }
 
-TEST_F(DrvGetDevNumTest, PreconditionsWithoutContextReturnNoDevice)
+TEST_F(DrvGetDevNumTest, MissingServerReturnsNotSupportWithoutWritingOut)
 {
-    // server/runner/ctx 前置检查保持：g_cur_server_key=0 → NO_DEVICE（不触库）
+    // 启动早期尚不能确定 server：trace 探测按 NOT_SUPPORT 静默兜底，不触库。
     g_cur_server_key = 0;
     uint32_t numDev = 3;
-    EXPECT_EQ(drvGetDevNum(&numDev), DRV_ERROR_NO_DEVICE);
+    EXPECT_EQ(drvGetDevNum(&numDev), DRV_ERROR_NOT_SUPPORT);
+    EXPECT_EQ(numDev, 3U);
+}
+
+TEST_F(DrvGetDevNumTest, MissingCurrentContextReturnsNotSupportWithoutWritingOut)
+{
+    // 图模式可能已通过 MPI 确定 server，但尚未执行 aclrtSetDevice。
+    ASSERT_TRUE(sim::runtime::SetCurrCtxTls(0));
+    uint32_t numDev = 3;
+    EXPECT_EQ(drvGetDevNum(&numDev), DRV_ERROR_NOT_SUPPORT);
     EXPECT_EQ(numDev, 3U);
 }

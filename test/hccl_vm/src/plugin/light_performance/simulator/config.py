@@ -20,6 +20,23 @@ JSON 配置单位 (在 JSON 文件中用注释标注):
   "die_id/port_number", 如 "1/0", "0/7"
   一个 eid 可对应多个端口, ports 为列表: ["0/0", "0/1", ..., "0/7"]
   配置按端口编号逐个配带宽, 多端口时总带宽 = 各端口带宽之和。
+
+仿真参数唯一权威 (设计文档 ccu_memory_model_refactor_design.md T11/O7 第二期):
+  device yaml (asset/cluster_model/config/device/*.yaml) 的 bandwidth 段,
+  经 light_performance/device_spec.py 加载注入 (apply_bandwidth_spec)。
+  原插件目录 sim_config.json / bw_profile.json 已删除, 内容全部并入该段:
+  notify 固定时延 (notify_latency_us)、带宽利用率标定 (utilization, 按芯片
+  代际各自标定)、hbm/d2h/默认端口带宽, 以及端口基础速率常数表 port_gbps
+  (linktype × port_type → GBps)。
+  per-port 带宽**不再静态配置**, 运行时纯函数派生 (with_device_ports):
+      bw(port) = port_gbps[linktype][port_type]
+  linktype (direct/clos) 来自 db Link.type + EndPointPortMapping/Port join
+  (db_reader.load_port_roles, 拓扑权威为 server/pod 配置 pin_map);
+  port_type (x2/x4) 来自 db Server.port_type (server/pod 拓扑配置字段);
+  d2h 端口不走速率表, 恒用 d2h_bandwidth。
+  旧格式 JSON (per-port 静态表 "<表名>_port_bandwidth" / "port_bandwidth",
+  及其余带宽/时延/利用率键) 仍兼容 (legacy 模式, 弃用告警), 显式提供的键
+  优先于 device yaml (经 --config / --bw-profile 调试覆盖通道)。
 """
 
 from __future__ import annotations
@@ -38,15 +55,14 @@ _US_TO_S = 1e-6
 
 # 端口类型合法值与缺省值: 来自 server/pod 拓扑配置 port_type 字段
 # (servers_info.json 透传, C++ 集群解析器入库 Server.port_type);
-# ascend960 按 port_type 选择端口带宽表 (ascend960_x2/ascend960_x4),
-# ascend950 只有 x4 端口 (port_type 配置为 x2 报错)
+# 派生模式下按 port_type 查 device yaml 速率表 port_gbps[linktype][port_type]
+# (ascend960 有 x2/x4 两档, ascend950 只有 x4 端口, x2 组合缺失报错)
 _PORT_TYPES = ("x2", "x4")
 _PORT_TYPE_DEFAULT = "x4"
 
-# soc_version 家族: 端口带宽表按芯片代际划分 (<family>_xxx_port_bandwidth),
+# soc_version 家族: 旧格式静态表按芯片代际划分 (<family>_xxx_port_bandwidth),
 # 家族由 soc_version 前缀匹配 (大小写不敏感, 如 Ascend950DT_95A1 → ascend950);
-# ascend950 按 topo_type 选表 (ascend950_<topo_type>), ascend960 按 port_type
-# 选表 (ascend960_<port_type>); 无匹配表报错
+# 派生模式下 soc_version 用于匹配 device yaml (device_spec.match_device_spec)
 _SOC_FAMILIES = ("ascend950", "ascend960")
 # soc_version 缺失时的默认家族: 与旧版行为一致 (原 8p_server/1d_pod 表即 ascend950)
 _SOC_FAMILY_DEFAULT = "ascend950"
@@ -67,7 +83,7 @@ def _normalize_soc_family(value) -> str:
     """soc_version 归一化为家族名: 大小写不敏感前缀匹配 ascend950/ascend960。
 
     空值回退默认家族 ascend950 (旧库无 Device.soc_version 列);
-    非空但不匹配任何家族报错 (端口带宽表按家族划分, 无法选表)。
+    非空但不匹配任何家族报错 (device yaml 按家族前缀匹配, 无法选规格)。
     """
     text = str(value if value is not None else "").strip()
     if not text:
@@ -89,21 +105,24 @@ class SimConfig:
     JSON 配置单位: 时延=us, 带宽=GBps (from_dict 自动转换)。
 
     Attributes:
-        topo_type: 拓扑类型, ascend950 按其选择端口带宽表
-            ("ascend950_8p_server" 或 "ascend950_1d_pod")
-        port_bandwidth: {"die/port": 带宽 (bytes/s)}, 当前选中的端口带宽表
-        all_port_bandwidths: {"表名": {"die/port": 带宽}}, 全部端口带宽表配置
-            (表名即配置键 "<表名>_port_bandwidth" 去掉后缀)
-        default_port_bandwidth: 未配置端口的默认带宽 (bytes/s)
+        port_bandwidth: {"die/port": 带宽 (bytes/s)}, 当前生效的 per-port 带宽。
+            派生模式下由 with_device_ports() 按 device yaml 速率表 ×
+            db 端口角色逐 device 生成; 旧格式 JSON / standalone 直接配置时
+            即静态值 (不被派生覆盖)
+        port_gbps: device yaml bandwidth.port_gbps 速率常数表
+            {linktype: {port_type: GBps}} (apply_bandwidth_spec 注入);
+            None 表示未注入 (无 device yaml, 端口回退 default_port_bandwidth)
+        all_port_bandwidths: {"表名": {"die/port": 带宽}}, 旧格式全部端口带宽表
+            (表名即配置键 "<表名>_port_bandwidth" 去掉后缀); 非空即 legacy 模式
+        topo_type: 旧格式静态表选表键 (legacy 模式专用, 派生模式下无意义)
+        default_port_bandwidth: 未配置/角色未知端口的默认带宽 (bytes/s)
         soc_version: 芯片版本 (默认 "Ascend950"), 来自 db Device.soc_version 字段
-            (集群配置 soc_version 字段经 servers_info.json 入库); 前缀匹配
-            ascend950/ascend960 家族决定端口带宽表: ascend950 按 topo_type 选
-            ascend950_<topo_type> 表 (仅支持 x4 端口, port_type=x2 报错),
-            ascend960 按 port_type 选 ascend960_<port_type> 表; 无匹配表报错
+            (集群配置 soc_version 字段经 servers_info.json 入库); 用于匹配
+            device yaml (大小写不敏感最长前缀) 与旧格式选表
         port_type: 端口类型 ("x2"/"x4", 默认 "x4"), 来自 db Server.port_type 字段
             (server/pod 拓扑配置 port_type 字段经 servers_info.json 入库);
-            ascend960 按其选择端口带宽表 (ascend960_x2/ascend960_x4),
-            ascend950 只有 x4 端口 (配置 x2 报错); d2h 带宽不受影响
+            派生模式下作为 port_gbps 速率表的宽度键 (ascend950 只有 x4 端口,
+            x2 组合缺失报错); d2h 带宽不受影响
         hbm_bandwidth: HBM 总带宽 (bytes/s), 用于 Reduce_Inline / Memcpy
         hbm_utilization: HBM 带宽利用率, 有效带宽 = hbm_bandwidth × hbm_utilization
         hbm_latency: HBM 固定时延 (秒), 默认 50ns, 用于 Reduce_Inline / Memcpy
@@ -114,20 +133,22 @@ class SimConfig:
     """
     # 时延 (JSON 配置单位: us)
     local_record_delay: float = 30e-9         # local_record 固定耗时 (秒), 默认 30ns, JSON 值单位: us
-    remote_record_delay: float = 1e-6         # remote_record 固定耗时 (秒), JSON 值单位: us
+    remote_record_delay: float = 1e-6         # remote_record 固定耗时 (秒), 默认 1us, JSON 值单位: us
     local_wait_delay: float = 30e-9           # local_wait 固定耗时 (秒), 默认 30ns, JSON 值单位: us
-    remote_wait_delay: float = 1e-6           # remote_wait 固定耗时 (秒), JSON 值单位: us
+    remote_wait_delay: float = 1e-6           # remote_wait 固定耗时 (秒), 默认 1us, JSON 值单位: us
     hbm_latency: float = 50e-9               # HBM 固定时延 (秒), 默认 50ns, JSON 值单位: us
     # 带宽 (JSON 配置单位: GBps)
-    topo_type: str = "8p_server"              # 拓扑类型, ascend950 按其选择端口带宽表
+    topo_type: str = "8p_server"              # 旧格式静态表选表键 (legacy 模式专用)
     port_bandwidth: dict[str, float] = field(default_factory=dict)  # 当前生效的端口带宽
-    all_port_bandwidths: dict[str, dict[str, float]] = field(default_factory=dict)  # 全部端口带宽表
+    all_port_bandwidths: dict[str, dict[str, float]] = field(default_factory=dict)  # 旧格式全部端口带宽表
+    # device yaml bandwidth.port_gbps 速率常数表 {linktype: {port_type: GBps}}
+    # (apply_bandwidth_spec 注入; None = 未注入, 端口回退 default_port_bandwidth)
+    port_gbps: Optional[dict] = None
     default_port_bandwidth: float = 53.125e9  # 53.125 GB/s, JSON 值单位: GBps
-    # 芯片版本 (db Device.soc_version): 前缀匹配 ascend950/ascend960 家族,
-    # 决定端口带宽表选择 (ascend950 按 topo_type, ascend960 按 port_type)
+    # 芯片版本 (db Device.soc_version): 匹配 device yaml (最长前缀) 与旧格式选表
     soc_version: str = _SOC_VERSION_DEFAULT
-    # 端口类型 ("x2"/"x4", db Server.port_type): ascend960 按其选端口带宽表;
-    # ascend950 只有 x4 端口 (x2 报错)
+    # 端口类型 ("x2"/"x4", db Server.port_type): 派生模式下为速率表宽度键;
+    # ascend950 只有 x4 端口 (x2 组合缺失报错)
     port_type: str = "x4"
     hbm_bandwidth: float = 4e12             # 4000 GB/s, JSON 值单位: GBps
     hbm_utilization: float = 0.7            # HBM 带宽利用率, 有效带宽 = hbm_bandwidth × hbm_utilization
@@ -136,21 +157,28 @@ class SimConfig:
     # d2h 默认代表一个端口, 带宽和利用率需配置为单卡可使用的 DPU 带宽
     d2h_bandwidth: float = 32e9            # 32 GB/s, JSON 值单位: GBps
     d2h_utilization: float = 0.8          # d2h 带宽利用率
+    # JSON 配置显式提供过的键 (apply_bandwidth_spec 注入时的优先级依据:
+    # JSON 显式值 > device yaml > 代码默认); 不参与 repr/eq
+    _json_provided: set = field(default_factory=set, repr=False, compare=False)
 
     @classmethod
     def from_dict(cls, d: dict) -> "SimConfig":
         """从 JSON 字典加载, 时延按 us→s 转换, 带宽按 GBps→B/s 转换。
 
-        端口带宽按 soc_version + topo_type/port_type 选择:
+        旧格式端口带宽表 (legacy 模式, 弃用告警) 按 soc_version +
+        topo_type/port_type 选择:
           - 读取 "topo_type" (默认 "8p_server")、"soc_version" (默认 Ascend950)、
             "port_type" (默认 x4)
           - 全部 "<xxx>_port_bandwidth" 存入 all_port_bandwidths
           - ascend950 → "ascend950_<topo_type>" 表 (仅支持 x4, x2 报错);
             ascend960 → "ascend960_<port_type>" 表; 无匹配表报错
-          - 兼容旧格式: 若无任何 "<xxx>_port_bandwidth" 且有 "port_bandwidth",
+          - 兼容更旧格式: 若无任何 "<xxx>_port_bandwidth" 且有 "port_bandwidth",
             直接使用
+        新格式 JSON 只应含时延标定项 (notify delay); 带宽规格由 device yaml
+        注入 (apply_bandwidth_spec), JSON 显式提供的带宽键优先级更高。
         """
         cfg = cls()
+        cfg._json_provided = set(d.keys())
         if "local_record_delay" in d:
             cfg.local_record_delay = float(d["local_record_delay"]) * _US_TO_S
         if "remote_record_delay" in d:
@@ -159,22 +187,32 @@ class SimConfig:
             cfg.local_wait_delay = float(d["local_wait_delay"]) * _US_TO_S
         if "remote_wait_delay" in d:
             cfg.remote_wait_delay = float(d["remote_wait_delay"]) * _US_TO_S
-        # topo_type
+        # topo_type (legacy 选表键)
         cfg.topo_type = d.get("topo_type", "8p_server")
-        # 收集全部 <xxx>_port_bandwidth 配置
-        for key, val in d.items():
-            if key.endswith("_port_bandwidth") and isinstance(val, dict):
-                topo_name = key[:-len("_port_bandwidth")]
-                cfg.all_port_bandwidths[topo_name] = {
-                    k: float(v) * _GBPS_TO_BPS for k, v in val.items()}
-        # 兼容旧格式: 无任何分组表但有 port_bandwidth
+        # 收集旧格式全部 <xxx>_port_bandwidth 配置
+        legacy_tables = {key for key in d
+                         if key.endswith("_port_bandwidth")
+                         and isinstance(d[key], dict)}
+        for key in legacy_tables:
+            topo_name = key[:-len("_port_bandwidth")]
+            cfg.all_port_bandwidths[topo_name] = {
+                k: float(v) * _GBPS_TO_BPS for k, v in d[key].items()}
+        # 兼容更旧格式: 无任何分组表但有 port_bandwidth
         if not cfg.all_port_bandwidths and "port_bandwidth" in d:
             cfg.port_bandwidth = {k: float(v) * _GBPS_TO_BPS
                                   for k, v in d["port_bandwidth"].items()}
+        if cfg.all_port_bandwidths or "port_bandwidth" in d:
+            _logger.warning(
+                "deprecated per-port bandwidth table(s) in JSON config %s: "
+                "port bandwidth is now derived from device yaml "
+                "bandwidth.port_gbps (linktype x port_type rates), see "
+                "config/device/*.yaml and device_spec.py",
+                sorted(legacy_tables) if legacy_tables else ["port_bandwidth"])
         if "default_port_bandwidth" in d:
             cfg.default_port_bandwidth = float(d["default_port_bandwidth"]) * _GBPS_TO_BPS
-        # soc_version / port_type: 共同决定端口带宽表选择。权威来源为 db
-        # Device.soc_version / Server.port_type (pipeline 覆盖); 配置文件可给缺省值。
+        # soc_version / port_type: 派生模式下匹配 device yaml / 作速率表宽度键;
+        # legacy 模式下共同决定静态表选择。权威来源为 db Device.soc_version /
+        # Server.port_type (pipeline 覆盖); 配置文件可给缺省值。
         if "soc_version" in d:
             cfg.soc_version = str(d["soc_version"] or "").strip() \
                 or _SOC_VERSION_DEFAULT
@@ -205,7 +243,7 @@ class SimConfig:
             "remote_wait_delay": self.remote_wait_delay / _US_TO_S,
             "topo_type": self.topo_type,
         }
-        # 输出全部端口带宽表
+        # 输出旧格式全部端口带宽表
         for topo_name, bw_dict in self.all_port_bandwidths.items():
             d[f"{topo_name}_port_bandwidth"] = {
                 k: v / _GBPS_TO_BPS for k, v in bw_dict.items()}
@@ -213,6 +251,8 @@ class SimConfig:
         if not self.all_port_bandwidths:
             d["port_bandwidth"] = {k: v / _GBPS_TO_BPS
                                    for k, v in self.port_bandwidth.items()}
+        if self.port_gbps is not None:
+            d["port_gbps"] = self.port_gbps
         d["default_port_bandwidth"] = self.default_port_bandwidth / _GBPS_TO_BPS
         d["soc_version"] = self.soc_version
         d["port_type"] = self.port_type
@@ -225,21 +265,135 @@ class SimConfig:
         d["d2h_utilization"] = self.d2h_utilization
         return d
 
+    # ------------------------------------------------------------------
+    # device yaml 带宽规格注入与端口带宽派生
+    # ------------------------------------------------------------------
+
+    def apply_bandwidth_spec(self, spec) -> "SimConfig":
+        """注入 device yaml bandwidth 段 (device_spec.BandwidthSpec)。
+
+        优先级: JSON 显式提供 (from_dict 记录 _json_provided) / 显式
+        --bw-profile > device yaml > 代码默认。注入项: hbm 带宽/利用率/时延、
+        default_port_bandwidth、d2h 带宽/利用率、notify 固定时延 4 项
+        (notify_latency_us, 原 sim_config.json)、带宽利用率标定
+        (utilization, 原 bw_profile.json; 仅 bw_profile_set 为 None 时注入),
+        以及速率常数表 port_gbps (仅在未提供旧格式静态表/per-port 表时注入,
+        legacy 模式不被派生覆盖)。注入后端口带宽由 with_device_ports() 按
+        bw = port_gbps[linktype][port_type] 派生。
+        """
+        updates = {}
+        notify = spec.notify_latency_us
+        mapping = (
+            ("hbm_bandwidth", spec.hbm_gbps * _GBPS_TO_BPS),
+            ("hbm_utilization", spec.hbm_utilization),
+            ("hbm_latency", spec.hbm_latency_us * _US_TO_S),
+            ("default_port_bandwidth", spec.default_port_gbps * _GBPS_TO_BPS),
+            ("d2h_bandwidth", spec.d2h_gbps * _GBPS_TO_BPS),
+            ("d2h_utilization", spec.d2h_utilization),
+            ("local_record_delay", notify["local_record"] * _US_TO_S),
+            ("remote_record_delay", notify["remote_record"] * _US_TO_S),
+            ("local_wait_delay", notify["local_wait"] * _US_TO_S),
+            ("remote_wait_delay", notify["remote_wait"] * _US_TO_S),
+        )
+        for key, value in mapping:
+            if key not in self._json_provided:
+                updates[key] = value
+        if not self.all_port_bandwidths and not self.port_bandwidth:
+            updates["port_gbps"] = spec.port_gbps
+        # 利用率标定: 显式 --bw-profile / JSON bw_profile_set 优先, 缺失才注入
+        if self.bw_profile_set is None and spec.utilization:
+            updates["bw_profile_set"] = BandwidthProfileSet.from_dict(
+                spec.utilization)
+        cfg = replace(self, **updates)
+        if updates.get("port_gbps"):
+            # 注入速率表后立即校验当前 port_type 宽度存在 (ascend950+x2 早期报错)
+            cfg._validate_port_type_rates()
+        return cfg
+
+    def with_device_ports(self, port_roles: Optional[dict]) -> "SimConfig":
+        """按 per-device 端口角色派生扁平 port_bandwidth 表的 config 副本。
+
+        Args:
+            port_roles: {port_name: "direct"|"clos"} (db_reader.load_port_roles
+                按 device_id 查出的该设备端口角色); None/空 (旧库、standalone)
+                或无速率表时原样返回 self, 端口回退 default_port_bandwidth。
+
+        派生公式: bw(port) = port_gbps[role][port_type] (GBps → bytes/s)。
+        legacy 模式 (JSON 显式提供静态表) 与已显式配置 per-port 带宽时不派生。
+        d2h 端口不入角色表 (get_port_bandwidth 特判恒走 d2h_bandwidth)。
+        (linktype, port_type) 组合在速率表缺失 → fail-fast 报错
+        (如 ascend950 + x2: 950 只有 x4 端口)。
+        """
+        if not port_roles or not self.port_gbps:
+            return self
+        if self.all_port_bandwidths or self.port_bandwidth:
+            return self
+        port_bw = {name: self._rate_gbps(role) * _GBPS_TO_BPS
+                   for name, role in port_roles.items()}
+        return replace(self, port_bandwidth=port_bw)
+
+    def _rate_gbps(self, link_type: str) -> float:
+        """查速率常数表 port_gbps[linktype][port_type] (GBps), 组合缺失报错。"""
+        rates = (self.port_gbps or {}).get(link_type)
+        if not rates:
+            raise ValueError(
+                f"device spec port_gbps has no linktype '{link_type}' "
+                f"(available: {sorted(self.port_gbps or {})}); "
+                f"soc_version='{self.soc_version}'")
+        if self.port_type not in rates:
+            raise ValueError(
+                f"soc_version '{self.soc_version}' ({link_type} ports) only "
+                f"supports port_type {sorted(rates)}, got '{self.port_type}'")
+        return float(rates[self.port_type])
+
+    def _validate_port_type_rates(self) -> None:
+        """派生模式下的 port_type 早期校验: 速率表须含该宽度的任一档位。
+
+        与旧版 "ascend950 配置 x2 报错" 同语义 (950 速率表只有 x4);
+        逐 linktype 的组合校验推迟到 with_device_ports 派生时。
+        """
+        widths = set()
+        for rates in (self.port_gbps or {}).values():
+            widths |= set(rates)
+        if widths and self.port_type not in widths:
+            raise ValueError(
+                f"soc_version '{self.soc_version}' has no port_gbps rates for "
+                f"port_type '{self.port_type}' (available: {sorted(widths)})")
+
+    def describe_bandwidth_source(self) -> str:
+        """当前端口带宽来源的一行说明 (供各入口打印)。"""
+        if self.all_port_bandwidths:
+            return (f"legacy static table '{self.bandwidth_table_key}"
+                    f"_port_bandwidth' (deprecated, migrate to device yaml "
+                    f"bandwidth.port_gbps)")
+        if self.port_bandwidth and self.port_gbps is None:
+            return "explicit per-port bandwidth (json/standalone)"
+        if self.port_gbps:
+            return (f"derived from device spec rates "
+                    f"port_gbps[linktype][{self.port_type}]={self.port_gbps}")
+        return (f"default_port_bandwidth fallback "
+                f"({self.default_port_bandwidth / _GBPS_TO_BPS:.3f} GBps)")
+
+    # ------------------------------------------------------------------
+    # 端口带宽查询
+    # ------------------------------------------------------------------
+
     def get_port_bandwidth(self, port_id: str) -> float:
         """查单个端口带宽 (bytes/s), 未配置则回退 default_port_bandwidth。
 
-        d2h 端口使用 d2h_bandwidth, 不受端口带宽表选择影响。
-        其余端口取当前选中的端口带宽表 (按 soc_version + topo_type/port_type
-        选择, 见 _select_port_bandwidth)。
+        d2h 端口使用 d2h_bandwidth, 不受速率表/派生影响。
+        其余端口取当前 port_bandwidth 表 (派生模式为 with_device_ports 生成,
+        legacy 模式为静态表选择结果)。
         """
         if port_id == "d2h":
             return self.d2h_bandwidth
         if port_id not in self.port_bandwidth:
             _logger.warning(
-                "port '%s' not configured in port bandwidth table "
-                "(soc_version=%s, topo_type=%s, port_type=%s), "
+                "port '%s' not resolved in port bandwidth map "
+                "(soc_version=%s, port_type=%s, source=%s), "
                 "falling back to default_port_bandwidth (%.3f GBps)",
-                port_id, self.soc_version, self.topo_type, self.port_type,
+                port_id, self.soc_version, self.port_type,
+                "device spec rates" if self.port_gbps else "static/default",
                 self.default_port_bandwidth / _GBPS_TO_BPS)
             return self.default_port_bandwidth
         return self.port_bandwidth[port_id]
@@ -251,8 +405,9 @@ class SimConfig:
 
     @property
     def bandwidth_table_key(self) -> str:
-        """当前生效端口带宽表名 (配置键 '<表名>_port_bandwidth' 的 <表名>)。
+        """[legacy] 旧格式静态表表名 (配置键 '<表名>_port_bandwidth' 的 <表名>)。
 
+        仅 all_port_bandwidths 非空 (JSON 提供旧格式表) 时有意义:
         ascend950 按 topo_type 选表 (仅支持 x4 端口, port_type=x2 报错);
         ascend960 按 port_type 选表 (ascend960_x2/ascend960_x4)。
         """
@@ -266,9 +421,9 @@ class SimConfig:
         return f"ascend960_{self.port_type}"
 
     def _select_port_bandwidth(self) -> None:
-        """按 soc_version + topo_type/port_type 选择当前生效端口带宽表。
+        """[legacy] 按 soc_version + topo_type/port_type 选择旧格式静态表。
 
-        无分组表 (旧格式直接给 port_bandwidth / 缺省构造) 时不选择;
+        无分组表 (新格式/缺省构造) 时不选择;
         选出的表不在配置中 (soc_version 与带宽表不匹配) 报错。
         """
         if not self.all_port_bandwidths:
@@ -284,14 +439,15 @@ class SimConfig:
 
     def with_soc_and_port_type(self, soc_version: str = None,
                                port_type: str = None) -> "SimConfig":
-        """返回设置 soc_version/port_type 并重选端口带宽表后的 config 副本。
+        """返回设置 soc_version/port_type 后的 config 副本。
 
         soc_version 权威来源为 db Device.soc_version (集群配置 soc_version 字段),
         port_type 权威来源为 db Server.port_type (server/pod 拓扑配置 port_type
-        字段); 二者共同决定端口带宽表 (ascend950_<topo_type> /
-        ascend960_<port_type>), 同时设置后再选表, 避免逐项生效时按旧值选表
-        产生中间态误报 (如目标为 ascend960+x2 时, 先按 ascend950 校验 x2 报错)。
-        值均不变时原样返回 self; 组合非法 (ascend950+x2 / 无匹配表) 报错。
+        字段)。派生模式下 port_type 作为速率表宽度键, 设置后立即校验该宽度在
+        port_gbps 中存在 (ascend950+x2 组合缺失报错, 与旧版行为一致);
+        legacy 模式下同时设置后再选表, 避免逐项生效时按旧值选表产生中间态
+        误报 (如目标为 ascend960+x2 时, 先按 ascend950 校验 x2 报错)。
+        值均不变时原样返回 self。
         """
         new_soc = (self.soc_version if soc_version is None
                    else str(soc_version).strip() or _SOC_VERSION_DEFAULT)
@@ -301,19 +457,22 @@ class SimConfig:
         if new_soc == self.soc_version and new_port == self.port_type:
             return self
         cfg = replace(self, soc_version=new_soc, port_type=new_port)
-        cfg._select_port_bandwidth()
+        if cfg.all_port_bandwidths:
+            cfg._select_port_bandwidth()
+        elif cfg.port_gbps:
+            cfg._validate_port_type_rates()
         return cfg
 
     def with_soc_version(self, soc_version: str) -> "SimConfig":
-        """返回按 soc_version 重选端口带宽表后的 config 副本 (其余字段共享)。"""
+        """返回设置 soc_version 后的 config 副本 (其余字段共享)。"""
         return self.with_soc_and_port_type(soc_version=soc_version)
 
     def with_port_type(self, port_type: str) -> "SimConfig":
-        """返回按 port_type 重选端口带宽表后的 config 副本 (其余字段共享)。
+        """返回设置 port_type 后的 config 副本 (其余字段共享)。
 
         port_type 权威来源为 db Server.port_type (server/pod 拓扑配置 port_type
-        字段经 servers_info.json 入库); ascend960 按其选择端口带宽表
-        (ascend960_x2/ascend960_x4), ascend950 只有 x4 端口 (x2 报错)。
+        字段经 servers_info.json 入库); 派生模式下为速率表宽度键,
+        legacy 模式下决定旧格式静态表选择 (ascend960_x2/ascend960_x4)。
         """
         return self.with_soc_and_port_type(port_type=port_type)
 

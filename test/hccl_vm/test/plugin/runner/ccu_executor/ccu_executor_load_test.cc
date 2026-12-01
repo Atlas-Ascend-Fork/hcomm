@@ -20,6 +20,7 @@
 #include "ccu_executor_base.h"
 #include "ccu_microcode_common_v1.h"
 #include "ccu_resource_manager.h"
+#include "ccu_test_caps.h"
 #include "ccu_simulator.h"
 #include "load_gsa_gsa_executor.h"
 #include "load_gsa_xn_executor.h"
@@ -41,7 +42,7 @@ protected:
     void SetUp() override
     {
         auto& mgr = CcuResourceManager::GetInstance();
-        mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {});
+        mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     }
     void TearDown() override {}
 };
@@ -220,7 +221,7 @@ protected:
     void SetUp() override
     {
         auto& mgr = CcuResourceManager::GetInstance();
-        mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {});
+        mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     }
     void TearDown() override {}
 };
@@ -387,7 +388,7 @@ protected:
     void SetUp() override
     {
         auto& mgr = CcuResourceManager::GetInstance();
-        mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {});
+        mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     }
     void TearDown() override {}
 };
@@ -738,7 +739,8 @@ class LoadSqeArgsToXnExecutorTest : public testing::Test {
 protected:
     void SetUp() override
     {
-        CcuResourceManager::GetInstance().Init(0, 1, RunnerCcuVersion::CCU_V1, std::vector<uint64_t>{});
+        CcuResourceManager::GetInstance().Init(
+            0, 1, RunnerCcuVersion::CCU_V1, std::vector<uint64_t>{}, MakeCcuCaps(3072, 3072, 1024, 1536));
     }
     void TearDown() override {}
 };

@@ -16,6 +16,8 @@
 #include <unistd.h>
 #include <climits>
 #include <map>
+#include <set>
+#include <vector>
 #include "sim_log.h"
 
 static std::string GetExePath()
@@ -246,7 +248,22 @@ static bool ParseRankSelection(const YAML::Node& entry, NodeMeta& nodeMeta)
     return true;
 }
 
-bool ParseTopoMetaYaml(const std::string& fileName, TopoMeta& topo)
+// 校验单个叶子节点ranks列表内设备物理id(local_id)是否重复(board内编号, 不同board间允许重复)
+static bool CheckNodeMetaDuplicate(const NodeMeta& nodeMeta, uint32_t podId, uint32_t serverId, uint32_t boardId)
+{
+    std::set<PhyDeviceId> seen;
+    for (PhyDeviceId phyId : nodeMeta) {
+        if (!seen.insert(phyId).second) {
+            HCCL_VM_ERROR(
+                "YAML : duplicate local_id {} in ranks, podId={}, serId={}, boardId={}.", phyId, podId, serverId,
+                boardId);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool ParseTopoMetaYaml(const std::string& fileName, TopoMeta& topo, bool strict)
 {
     try {
         std::string filePath = InstallPath::ResolveToInstallRoot("config/topo_meta/" + fileName + ".yaml");
@@ -265,18 +282,19 @@ bool ParseTopoMetaYaml(const std::string& fileName, TopoMeta& topo)
             boardNum = root["meta"]["boardNum"].as<uint32_t>();
         }
         HCCL_VM_DEBUG("PodNum: {}, SerNum: {}, BoardNum: {}, RankNum: {}", podNum, serNum, boardNum, rankNum);
-        if (podNum <= 0 || podNum > 1024 || serNum <= 0 || rankNum <= 0) {
+        // podNum/serNum/rankNum 必须为正; boardNum 可选(0 表示 server 形态, 与 topology 的一致性在下方校验)。
+        // 集群规模由拓扑配置决定, 模拟器不对 pod/server/board/rank 数设人为上限
+        // (与 include/sim_capacity_limits.h "不设 rank 规模上界" 口径一致, 原 HCCL_VM_MAX_RANKS=1024 已删除)。
+        if (podNum <= 0 || serNum <= 0 || rankNum <= 0) {
             HCCL_VM_ERROR("YAML : 'meta' number not surport, please check your config.yaml.");
-            return false;
-        }
-        if (boardNum > 1024) {
-            HCCL_VM_ERROR("YAML : 'meta.boardNum' {} out of range (expect <= 1024).", boardNum);
             return false;
         }
         if (root["topology"] && root["topology"].IsSequence()) {
             for (const auto& pod : root["topology"]) {
                 SuperPodMeta superPodMeta;
                 uint32_t podId = 0;
+                // strict: 记录本pod内已声明的serId, 用于校验serId不重复
+                std::set<uint32_t> seenSerIds;
                 if (pod["podId"] && pod["servers"] && pod["servers"].IsSequence()) {
                     podId = pod["podId"].as<uint32_t>();
                     for (const auto& ser : pod["servers"]) {
@@ -288,6 +306,17 @@ bool ParseTopoMetaYaml(const std::string& fileName, TopoMeta& topo)
                         if (serverIds.empty()) {
                             // 未配置server选择字段时默认serId为0(与既有行为一致)
                             serverIds.push_back(0);
+                        }
+                        // strict: 同一podId内serId不能重复(重复声明会静默覆盖前值)
+                        if (strict) {
+                            for (uint32_t serverId : serverIds) {
+                                if (!seenSerIds.insert(serverId).second) {
+                                    HCCL_VM_ERROR(
+                                        "YAML : duplicate serId {} within podId {}, please check your config.",
+                                        serverId, podId);
+                                    return false;
+                                }
+                            }
                         }
 
                         // board层: 配置了boards时为POD形态(4层), 逐board声明rank;
@@ -317,8 +346,20 @@ bool ParseTopoMetaYaml(const std::string& fileName, TopoMeta& topo)
                                 if (!ParseRankSelection(boardEntry, nodeMeta)) {
                                     return false;
                                 }
+                                if (strict
+                                    && !CheckNodeMetaDuplicate(nodeMeta, podId, serverIds.front(), boardIds.front())) {
+                                    return false;
+                                }
                                 for (uint32_t serverId : serverIds) {
                                     for (uint32_t boardId : boardIds) {
+                                        // strict: 同一serId下boardId不能重复(重复声明会静默覆盖前值)
+                                        if (strict && superPodMeta[serverId].count(boardId) != 0) {
+                                            HCCL_VM_ERROR(
+                                                "YAML : duplicate boardId {} under serId {} in podId {}, please check "
+                                                "your config.",
+                                                boardId, serverId, podId);
+                                            return false;
+                                        }
                                         superPodMeta[serverId][boardId] = nodeMeta;
                                     }
                                 }
@@ -330,29 +371,65 @@ bool ParseTopoMetaYaml(const std::string& fileName, TopoMeta& topo)
                         if (!ParseRankSelection(ser, nodeMeta)) {
                             return false;
                         }
+                        if (strict && !CheckNodeMetaDuplicate(nodeMeta, podId, serverIds.front(), 0)) {
+                            return false;
+                        }
                         // server形态(或POD形态未显式声明boards): 归属隐式board0
+                        // (serId唯一性已在上方seenSerIds统一校验)
                         for (uint32_t serverId : serverIds) {
                             superPodMeta[serverId][0] = nodeMeta;
                         }
                     }
                 }
+                // strict: 同一podId重复声明会静默覆盖前值, 直接报错
+                if (strict && topo.find(podId) != topo.end()) {
+                    HCCL_VM_ERROR("YAML : duplicate podId {} in topology.", podId);
+                    return false;
+                }
                 topo[podId] = superPodMeta;
             }
         }
 
-        // meta.boardNum与topology中实际出现的board数一致性校验(仅提示, 不阻断:
-        // server形态下boardNum可省略, 此时每个server只有隐式board0)
-        if (boardNum > 0) {
-            uint32_t actualBoardNum = 0;
-            for (const auto& [pid, superPod] : topo) {
-                for (const auto& [srvId, server] : superPod) {
-                    actualBoardNum += static_cast<uint32_t>(server.size());
-                }
+        // 统计topology中实际出现的pod/server/board/rank数量(server形态每server只有隐式board0)
+        uint32_t actualPodNum = static_cast<uint32_t>(topo.size());
+        uint32_t actualSerNum = 0;
+        uint32_t actualBoardNum = 0;
+        for (const auto& [pid, superPod] : topo) {
+            actualSerNum += static_cast<uint32_t>(superPod.size());
+            for (const auto& [srvId, server] : superPod) {
+                actualBoardNum += static_cast<uint32_t>(server.size());
             }
-            if (actualBoardNum != boardNum) {
-                HCCL_VM_WARN(
+        }
+        uint32_t actualRankNum = ShmGetPhyDeviceTotalCount(topo);
+
+        // meta.boardNum与topology中实际出现的board数一致性校验
+        // (server形态下boardNum可省略, 此时每个server只有隐式board0, 不做校验)
+        if (boardNum > 0 && actualBoardNum != boardNum) {
+            if (strict) {
+                HCCL_VM_ERROR(
                     "YAML : meta.boardNum({}) != board count in topology({}), please check your config.", boardNum,
                     actualBoardNum);
+                return false;
+            }
+            HCCL_VM_WARN(
+                "YAML : meta.boardNum({}) != board count in topology({}), please check your config.", boardNum,
+                actualBoardNum);
+        }
+
+        // strict(mock-comm入口): meta.podNum/serNum/rankNum必须与topology实际统计一致, 避免通信域
+        // 覆盖的rank数与预期不符导致运行时部分rankId找不到归属server。非strict(运行时复解析)沿用宽松策略。
+        if (strict) {
+            if (actualPodNum != podNum) {
+                HCCL_VM_ERROR("YAML : meta.podNum({}) != pod count in topology({}).", podNum, actualPodNum);
+                return false;
+            }
+            if (actualSerNum != serNum) {
+                HCCL_VM_ERROR("YAML : meta.serNum({}) != server count in topology({}).", serNum, actualSerNum);
+                return false;
+            }
+            if (actualRankNum != rankNum) {
+                HCCL_VM_ERROR("YAML : meta.rankNum({}) != rank count in topology({}).", rankNum, actualRankNum);
+                return false;
             }
         }
         return true;

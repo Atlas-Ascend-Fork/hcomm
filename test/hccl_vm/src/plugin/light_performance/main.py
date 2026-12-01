@@ -24,7 +24,11 @@
 插件目录即 light_performance 包目录, 包经其父目录 plugin/ 导入):
     db          缺省 <installRoot>/data/hccl_vm_data.db
     ranktable   缺省 db 同目录 ranktable.json (与宿主 InitHvmCommEnv 写入位置一致)
-    sim_config / bw_profile   与 manifest 同目录 (随包一并 CMake 安装)
+    sim_config / bw_profile   可选调试覆盖通道 (缺省空 = 不加载; 仿真参数
+                唯一权威已迁至 device yaml bandwidth 段, 原随包
+                sim_config.json / bw_profile.json 已删除)
+    device_spec_dir  device yaml 目录覆盖 (缺省自动定位 <installRoot>/config/device,
+                notify 时延/带宽/利用率标定均在 bandwidth 段, 见 device_spec.py)
     输出        out_dir/<运行时间戳>/ (8.1 节; 一次性通道不传递 data_id)
 """
 
@@ -106,6 +110,7 @@ def main():
             config_path = _resolve(setting.get("sim_config"))
             bw_profile_path = _resolve(setting.get("bw_profile"))
             ranktable_path = _resolve(setting.get("ranktable"))
+            device_spec_dir = _resolve(setting.get("device_spec_dir"))
             device = setting.get("device")
             iter_filter = setting.get("iter")
 
@@ -117,6 +122,7 @@ def main():
                 config_path=config_path,
                 bw_profile_path=bw_profile_path,
                 ranktable_path=ranktable_path,
+                device_spec_dir=device_spec_dir,
                 device=device,
                 iter_filter=iter_filter,
                 trace_dir=out_dir if setting.get("enable_trace", True)

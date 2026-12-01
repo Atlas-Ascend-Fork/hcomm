@@ -6,7 +6,7 @@
 
 ## Module: CANN Package Installation and WSL Environment Configuration
 
-### Sub-module: Environment Configuration
+### Sub-module: Installation and Environment Configuration
 
 ---
 

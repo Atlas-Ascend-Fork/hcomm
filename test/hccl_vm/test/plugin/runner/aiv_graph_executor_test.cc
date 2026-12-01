@@ -18,6 +18,7 @@
 #include "aiv_graph_executor.h"
 #include "aiv_task.h"
 #include "aiv_task_snapshot_loader.h"
+#include "hccl_types.h"
 #include "sim_common_defs.h"
 
 namespace fs = std::filesystem;
@@ -316,6 +317,29 @@ TEST_F(AivGraphExecutorTest, Execute_ReduceUnresolvableAddr_ReturnsInternal)
     EXPECT_EQ(executor.Execute(), HcclSim::HcclVmResult::HCCL_SIM_E_INTERNAL);
 }
 
+TEST_F(AivGraphExecutorTest, Execute_ReduceUnsupportedDtype_ReturnsError)
+{
+    // FP64/FP16/BF16/HIF8（含 FP8 系列）在仿真侧没有可用的 C++ 原生表示：必须显式判失败，
+    // 不能退化成 int16_t/int8_t 别名做整型算术（那样会输出错值而不是报错）。
+    const std::vector<uint32_t> unsupportedDtypes
+        = {static_cast<uint32_t>(HcclDataType::HCCL_DATA_TYPE_FP64),
+           static_cast<uint32_t>(HcclDataType::HCCL_DATA_TYPE_FP16),
+           static_cast<uint32_t>(HcclDataType::HCCL_DATA_TYPE_BFP16),
+           static_cast<uint32_t>(HcclDataType::HCCL_DATA_TYPE_HIF8)};
+    for (const auto dtype : unsupportedDtypes) {
+        auto srcDs = MakeDataSlice(0, 0, 16);
+        auto dstDs = MakeDataSlice(1, 0, 16);
+        auto task = MakeTaskJson(1, 1, 0, 0, 1, MakeReducePayload(srcDs, dstDs, dtype, 0));
+        auto block = MakeBlockJson(0, json::array(), json::array({task}));
+        json content = {{"rank", 0}, {"rankSize", 1}, {"launchIndex", 0}, {"aivCores", json::array({block})}};
+        WriteTaskFile(0, 0, content);
+
+        AivGraphExecutor executor(0, 0);
+        ASSERT_TRUE(executor.Init());
+        EXPECT_EQ(executor.Execute(), HcclSim::HcclVmResult::HCCL_SIM_VRT_ERROR_CMD) << "dtype=" << dtype;
+    }
+}
+
 TEST_F(AivGraphExecutorTest, Execute_MixedFlagAndBarrierTasks_Success)
 {
     auto setFlag = MakeTaskJson(2, 1, 0, 0, 0, MakeSetFlagPayload(0, 1, 0));
@@ -351,4 +375,58 @@ TEST_F(AivGraphExecutorTest, Destructor_AfterInit_NoThrow)
     auto* executor = new AivGraphExecutor(0, 0);
     ASSERT_TRUE(executor->Init());
     EXPECT_NO_THROW(delete executor);
+}
+
+// ==================== AIV URMA Tests ====================
+
+TEST_F(AivGraphExecutorTest, Execute_UrmaBoundaryTasks_Success)
+{
+    // 一个只有边界任务的 URMA 提交组：CommitStart(scalar) -> CommitEnd(channel) -> Drain(scalar)。
+    // 不触碰内存，只验证 channel 队列解析与 commit/drain 依赖。
+    // 新语义：成对任务只靠 pairTaskId 互相指向，不再需要 commitSeq/targetCommitSeq。
+    auto commitStart = MakeTaskJson(9, 100, 0, 0, 0, {{"channelHandle", 1}, {"pairTaskId", 103}});
+    commitStart["urmaChannelQueueId"] = 1;
+    auto drainEnd = MakeTaskJson(12, 102, 0, 0, 0, {{"channelHandle", 1}, {"pairTaskId", 101}});
+    drainEnd["urmaChannelQueueId"] = 1;
+
+    auto commitEnd = MakeTaskJson(10, 103, 0, 0, 0, {{"channelHandle", 1}, {"pairTaskId", 100}});
+    commitEnd["urmaChannelQueueId"] = 1;
+    auto drainStart = MakeTaskJson(11, 101, 0, 0, 0, {{"channelHandle", 1}, {"pairTaskId", 102}});
+    drainStart["urmaChannelQueueId"] = 1;
+
+    json channel = {{"queueId", 1}, {"channelHandle", 1}, {"tasks", json::array({commitEnd, drainStart})}};
+    auto block = MakeBlockJson(0, json::array({commitStart, drainEnd}));
+    json content
+        = {{"rank", 0},
+           {"rankSize", 1},
+           {"launchIndex", 0},
+           {"aivCores", json::array({block})},
+           {"urmaChannels", json::array({channel})}};
+    WriteTaskFile(0, 0, content);
+
+    AivGraphExecutor executor(0, 0);
+    ASSERT_TRUE(executor.Init());
+    EXPECT_EQ(executor.Execute(), HcclSim::HcclVmResult::HCCL_SIM_SUCCESS);
+}
+
+// 没有 CommitStart 时不再在反序列化阶段拒绝：CommitEnd 会一直等不到成对任务，
+// 由调度器返回 HOLD（"等不到就 hold"），而不是把快照判为非法。
+TEST_F(AivGraphExecutorTest, Execute_UrmaCommitEndWithoutCommitStart_Holds)
+{
+    auto commitEnd = MakeTaskJson(10, 103, 0, 0, 0, {{"channelHandle", 1}, {"pairTaskId", 100}});
+    commitEnd["urmaChannelQueueId"] = 1;
+
+    json channel = {{"queueId", 1}, {"channelHandle", 1}, {"tasks", json::array({commitEnd})}};
+    auto block = MakeBlockJson(0);
+    json content
+        = {{"rank", 0},
+           {"rankSize", 1},
+           {"launchIndex", 0},
+           {"aivCores", json::array({block})},
+           {"urmaChannels", json::array({channel})}};
+    WriteTaskFile(0, 0, content);
+
+    AivGraphExecutor executor(0, 0);
+    ASSERT_TRUE(executor.Init());
+    EXPECT_EQ(executor.Execute(), HcclSim::HcclVmResult::HCCL_SIM_VRT_HOLD_CMD);
 }

@@ -11,13 +11,18 @@
 #define HCCL_VM_MODULE "CCU_CTRL_STUB"
 
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 
 #include "ccu_launch.h"
 #include "hccl/hccl_ccu_res.h"
+#include "hccl/hccl_comm.h"
 #include "sim_log.h"
 #include "sim_common_defs.h"
 #include "ccu_kernel_sim.h" // 传递包含 ccu_level1_common.h（类型 + inline ToCcuResult）
 #include "ccu_level1_res.h" // CcuResMgr（绑定/实例管理）
+#include "runtime_state/db_sim_runner_ops.h"
+#include "runtime_state/sim_models.h"
 
 // 符号绑定说明：ccu_launch.h 将 Register 三步与 Launch 声明为 weak（HCOMM_WEAK_SYMBOL，
 // hcomm 官方的上层替换机制），本文件的定义继承该属性（nm 显示 W）。真实 libhcomm 中
@@ -28,6 +33,36 @@
 // ToCcuResult 为 inline 纯函数，定义在 ccu_level1_common.h 中（§9 返回码转换）。
 using HcclSim::CcuSim::CcuResMgr;
 using HcclSim::CcuSim::ToCcuResult;
+
+namespace {
+
+/**
+ * @brief 判断算子展开模式枚举是否对应 CCU_MS 或 CCU_SCHED。
+ * @param mode 输入：通信域保存的展开模式。
+ * @return CCU 模式返回 true，其他模式返回 false。
+ */
+bool IsCcuModeValue(uint32_t mode)
+{
+    return mode == HCCL_OP_EXPANSION_MODE_CCU_MS || mode == HCCL_OP_EXPANSION_MODE_CCU_SCHED;
+}
+
+/**
+ * @brief 按通信域建域配置判断是否允许创建自有 CCU 实例。
+ * @param commId 输入：通信域标识。
+ * @return 非默认 CCU 配置直接返回 true；非默认非 CCU 配置返回 false；
+ *         默认配置或无通信域记录时按 HCCL_OP_EXPANSION_MODE 环境变量判断。
+ */
+bool IsCcuOpExpansionMode(uint64_t commId)
+{
+    const auto communicator = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
+    if (communicator.ok() && communicator->op_expansion_mode != HCCL_COMM_DEFAULT_OP_EXPANSION_MODE) {
+        return IsCcuModeValue(communicator->op_expansion_mode);
+    }
+    const char* mode = std::getenv("HCCL_OP_EXPANSION_MODE");
+    return (mode != nullptr) && ((std::strcmp(mode, "CCU_MS") == 0) || (std::strcmp(mode, "CCU_SCHED") == 0));
+}
+
+} // namespace
 
 #ifdef __cplusplus
 extern "C" {
@@ -68,20 +103,21 @@ HcclResult HcclCommAssignCcuIns(HcclComm comm, CcuInsHandle insHandle)
 }
 
 /**
- * @brief 查询通信域绑定的 CCU 实例句柄（legacy 兼容路径）。
+ * @brief 查询或创建通信域自有的 CCU 实例句柄。
  *
- * 对应真身 HcclCommQueryCcuIns（hccl_ccu_res.h:45）：
- * 查询通过 AssignCcuIns 绑定给通信域的 CCU 实例句柄。
- * 未绑定时返回 HCCL_E_UNAVAIL，不创建句柄。
+ * 对应真身 HcclCommQueryCcuIns（hccl_ccu_res.h:45）：仅访问通信域自有实例，
+ * 与 HcclCommAssignCcuIns 绑定的 Assigned 实例独立。CCU_MS/CCU_SCHED 模式下，
+ * 首次查询创建并缓存实例，重复查询返回同一句柄；缓存实例失效时不重建。
  *
- * @param comm      输入：通信域句柄。
+ * @param comm       输入：通信域句柄。
  * @param insHandles 输出：返回的实例句柄数组（单个）。
- * @param insNum    输出：实例个数（0 或 1）。
+ * @param insNum     输出：实例个数（0 或 1）。
  *
  * @return 成功返回 HCCL_SUCCESS，其他失败。
- * @retval HCCL_SUCCESS 查询成功
+ * @retval HCCL_SUCCESS 查询或创建成功
  * @retval HCCL_E_PTR comm、insHandles 或 insNum 为空
- * @retval HCCL_E_UNAVAIL 未绑定实例
+ * @retval HCCL_E_UNAVAIL 非 CCU 展开模式或实例创建失败
+ * @retval HCCL_E_NOT_FOUND 缓存的自有实例已失效
  */
 HcclResult HcclCommQueryCcuIns(HcclComm comm, CcuInsHandle* insHandles, uint32_t* insNum)
 {
@@ -93,9 +129,20 @@ HcclResult HcclCommQueryCcuIns(HcclComm comm, CcuInsHandle* insHandles, uint32_t
     *insNum = 0;
     insHandles[0] = 0;
     const uint64_t commId = reinterpret_cast<uint64_t>(comm);
+    if (!IsCcuOpExpansionMode(commId)) {
+        HCCL_VM_INFO("{}: CCU op expansion mode is disabled", __func__);
+        return HCCL_E_UNAVAIL;
+    }
+
+    constexpr uint32_t DEFAULT_DIE_MASK = 0x3;
     uint64_t insHandle = 0;
-    if (!CcuResMgr::Instance().QueryBoundIns(commId, insHandle)) {
-        HCCL_VM_INFO("{}: no ins bound, commId={}", __func__, commId);
+    const CcuResult result = CcuResMgr::Instance().QueryOrCreateOwnIns(commId, DEFAULT_DIE_MASK, insHandle);
+    if (result == CcuResult::CCU_E_NOT_FOUND) {
+        HCCL_VM_ERROR("{}: cached own ins is invalid, commId={}", __func__, commId);
+        return HCCL_E_NOT_FOUND;
+    }
+    if (result != CcuResult::CCU_SUCCESS) {
+        HCCL_VM_ERROR("{}: create own ins failed, commId={}", __func__, commId);
         return HCCL_E_UNAVAIL;
     }
     insHandles[0] = insHandle;
@@ -107,8 +154,8 @@ HcclResult HcclCommQueryCcuIns(HcclComm comm, CcuInsHandle* insHandles, uint32_t
 /**
  * @brief 查询通信域通过 HcclCommAssignCcuIns 绑定的 CCU 实例句柄。
  *
- * 对应真身 HcclCommQueryAssignedCcuIns（hccl_ccu_res.h:58）：
- * 与 HcclCommQueryCcuIns 语义相同（本方案中两条路径共用同一个绑定表）。
+ * 对应真身 HcclCommQueryAssignedCcuIns（hccl_ccu_res.h:58）：仅查询 Assigned
+ * 绑定表，不读取也不创建通信域自有实例。
  * 未绑定时返回 HCCL_E_UNAVAIL（hccl 契约：触发新建实例路径），
  * 已绑定返回 SUCCESS + 句柄 + insNum=1（hccl 走复用路径）。
  *

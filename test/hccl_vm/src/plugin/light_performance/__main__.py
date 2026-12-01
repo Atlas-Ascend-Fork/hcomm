@@ -14,8 +14,13 @@
 
 用法:
     python -m light_performance --db /path/to/hccl_vm_data.db [--device 1]
-        [--iter 0] [--config sim_config.json] [--bw-profile bw_profile.json]
-        [--ranktable ranktable.json] [-v] [-s] [--trace trace.json]
+        [--iter 0] [--config override.json] [--bw-profile override.json]
+        [--device-spec-dir config/device] [--ranktable ranktable.json]
+        [-v] [-s] [--trace trace.json]
+
+仿真参数 (notify 时延/带宽/利用率标定) 唯一权威为 device yaml 的 bandwidth 段
+(config/device/*.yaml, 自动定位加载, 见 device_spec.py); --config/--bw-profile
+为可选调试覆盖通道 (legacy JSON 格式, 显式提供的键优先)。
 """
 
 from __future__ import annotations
@@ -25,8 +30,10 @@ import os
 import time
 
 from .db_reader import (build_rank_index, load_op_executions,
-                        load_pair_jetty_counts, load_port_type,
-                        load_soc_version, resolve_group_jetty_num)
+                        load_pair_jetty_counts, load_port_roles,
+                        load_port_type, load_soc_version,
+                        resolve_group_jetty_num)
+from .device_spec import load_bandwidth_spec_for_soc
 from .graph_builder import GraphBuilder
 from .graph_dumper import dump_group
 from .sqe_group_merge import merge_sqe_group_tasks, merge_dpu_write_sequences
@@ -65,14 +72,23 @@ def main():
                              "折算带宽利用率")
     parser.add_argument("--port-type", choices=["x2", "x4"], default=None,
                         help="覆盖 db 落库的端口类型 (Server.port_type); "
-                             "ascend960 按其选择端口带宽表 (ascend960_x2/x4), "
-                             "ascend950 仅支持 x4 (缺省读 db 值)")
+                              "作为 device yaml 速率表 port_gbps[linktype]"
+                              "[port_type] 的宽度键, ascend950 仅支持 x4 "
+                              "(缺省读 db 值)")
     parser.add_argument("--soc-version", default=None,
                         help="覆盖 db 落库的芯片版本 (Device.soc_version, 如 "
-                             "Ascend950/Ascend960); 前缀匹配 ascend950/ascend960 "
-                             "家族选择端口带宽表 (缺省读 db 值)")
-    parser.add_argument("--config", help="时延/带宽配置 JSON (可选, 单位 us/GBps)")
-    parser.add_argument("--bw-profile", help="带宽利用率配置 JSON (可选)")
+                              "Ascend950/Ascend960); 按最长前缀匹配 device yaml "
+                              "带宽规格 (缺省读 db 值)")
+    parser.add_argument("--device-spec-dir", default=None,
+                        help="device yaml 目录覆盖 (缺省自动定位 "
+                              "<installRoot>/config/device, 源码树回退 "
+                              "asset/cluster_model/config/device)")
+    parser.add_argument("--config", help="可选调试覆盖 JSON (legacy 格式, 单位 "
+                                          "us/GBps; 仿真参数唯一权威在 device yaml "
+                                          "bandwidth 段, 显式提供的键优先)")
+    parser.add_argument("--bw-profile", help="可选调试覆盖: 带宽利用率 JSON "
+                                             "(缺省由 device yaml "
+                                             "bandwidth.utilization 注入)")
     parser.add_argument("--ranktable",
                         help="ranktable.json (eid→端口解析; 默认取 db 同目录)")
     parser.add_argument("--verbose", "-v", action="store_true",
@@ -102,17 +118,25 @@ def main():
         config.bw_profile_set = BandwidthProfileSet.from_json(args.bw_profile)
     # 芯片版本与端口类型: db Device.soc_version / Server.port_type 为准 (集群配置
     # soc_version / server/pod 拓扑配置 port_type 字段), 命令行非空时整体覆盖
-    # (调试/旧库无该列); 共同选择端口带宽表:
-    #   ascend950 → ascend950_<topo_type> (仅支持 x4, x2 报错)
-    #   ascend960 → ascend960_<port_type> (x2/x4)
+    # (调试/旧库无该列); soc_version 匹配 device yaml, port_type 为速率表宽度键
     config = config.with_soc_and_port_type(
         soc_version=args.soc_version
                     or load_soc_version(args.db, groups[0].device_id),
         port_type=args.port_type
                   or load_port_type(args.db, groups[0].device_id))
+    # 带宽规格注入: device yaml (config/device/*.yaml) bandwidth 段为唯一权威,
+    # JSON 显式字段优先; device yaml 不可定位时回退内置默认值 (与旧版一致)
+    spec, _spec_dir = load_bandwidth_spec_for_soc(config.soc_version,
+                                                  args.device_spec_dir)
+    if spec is not None:
+        config = config.apply_bandwidth_spec(spec)
+        print(f"[DEVICE_SPEC] bandwidth spec: {spec.name} ({spec.path})")
+    # per-device 端口角色 (direct/clos): db Link.type join EndPointPortMapping/
+    # Port; 旧库无数据返回 None, 端口回退 default_port_bandwidth
+    port_roles = load_port_roles(args.db)
     print(f"[SOC/PORT_TYPE] soc_version={config.soc_version}, "
-          f"port_type={config.port_type}, port bandwidth table="
-          f"{config.bandwidth_table_key}_port_bandwidth")
+          f"port_type={config.port_type}, port bandwidth: "
+          f"{config.describe_bandwidth_source()}")
 
     ranktable = _find_ranktable(args.db, args.ranktable)
     topo = None
@@ -167,6 +191,10 @@ def main():
             print(f"[JETTY][WARN] comm{group.comm_id}/iter{group.op_iter}: "
                   f"{jetty_warn}")
         sim_config = config.for_jetty_num(group_jetty_num)
+        # per-device 端口带宽派生: bw = port_gbps[linktype][port_type]
+        # (角色来自 db Link.type join, 见 load_port_roles)
+        sim_config = sim_config.with_device_ports(
+            port_roles.get(group.device_id) if port_roles else None)
         if group_jetty_num > 1:
             print(f"[JETTY] comm{group.comm_id}/iter{group.op_iter}: "
                   f"{sim_config.describe_jetty_num(group_jetty_num)} "

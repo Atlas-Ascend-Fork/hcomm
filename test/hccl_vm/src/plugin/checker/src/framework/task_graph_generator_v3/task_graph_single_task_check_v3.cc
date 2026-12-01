@@ -30,6 +30,8 @@ namespace HcclSim {
 namespace TaskGraphGeneratorV3 {
     namespace {
         constexpr uint64_t AIV_COMM_INFO_SYNC_CELL_BYTES = 128ULL;
+        // AIV URMA 的 notify 槽宽 8B，与旧 AIV 的 128B 同步格并存。
+        constexpr uint64_t AIV_URMA_NOTIFY_BYTES = 8ULL;
 
         const TaskNode* GetQueueNode(const std::vector<std::unique_ptr<TaskNode>>& nodes, NodeId nodeId)
         {
@@ -70,6 +72,16 @@ namespace TaskGraphGeneratorV3 {
                     return "AIV_SEND_FLAG";
                 case TaskType::AIV_RECV_FLAG:
                     return "AIV_RECV_FLAG";
+                case TaskType::AIV_URMA_TRANS_VALUE:
+                    return "AIV_URMA_TRANS_VALUE";
+                case TaskType::AIV_URMA_COMMIT_START:
+                    return "AIV_URMA_COMMIT_START";
+                case TaskType::AIV_URMA_COMMIT_END:
+                    return "AIV_URMA_COMMIT_END";
+                case TaskType::AIV_URMA_DRAIN_START:
+                    return "AIV_URMA_DRAIN_START";
+                case TaskType::AIV_URMA_DRAIN_END:
+                    return "AIV_URMA_DRAIN_END";
                 case TaskType::START:
                     return "START";
                 case TaskType::END:
@@ -155,13 +167,6 @@ namespace TaskGraphGeneratorV3 {
             const MemSlice& src = transMem->GetSrc();
             const MemSlice& dst = transMem->GetDst();
             return src.deviceId == dst.deviceId && src.len == 0 && dst.len == 0;
-        }
-
-        bool IsDataMoveTaskNode(const TaskNode* node)
-        {
-            return node != nullptr
-                   && (node->GetType() == TaskType::TRANS_MEM || node->GetType() == TaskType::BATCH_TRANS_MEM
-                       || node->GetType() == TaskType::REDUCE || node->GetType() == TaskType::BATCH_REDUCE);
         }
 
         bool StreamHasAivGraph(const std::vector<std::unique_ptr<TaskNode>>& nodes, const std::vector<NodeId>& stream)
@@ -714,17 +719,20 @@ namespace TaskGraphGeneratorV3 {
             if (flag == nullptr) {
                 return HCCL_SUCCESS;
             }
-            if (flag->commInfoOffset % AIV_COMM_INFO_SYNC_CELL_BYTES != 0) {
+            // 旧 AIV 用 128B 同步格；AIV URMA 的 notify 槽是 8B，按宽度选对齐粒度。
+            const uint64_t cellBytes
+                = flag->width == AIV_URMA_NOTIFY_BYTES ? AIV_URMA_NOTIFY_BYTES : AIV_COMM_INFO_SYNC_CELL_BYTES;
+            if (cellBytes == 0 || flag->commInfoOffset % cellBytes != 0) {
                 HCCL_VM_ERROR(
                     "{} AIV commInfo synchronization address is not cell aligned, "
                     "task={}, commInfoOffset={}, cellSize={}",
                     MakeErrorCodeText(ErrorCode::SINGLETASK_SLICE_INVALID), node->Describe(), flag->commInfoOffset,
-                    AIV_COMM_INFO_SYNC_CELL_BYTES);
+                    cellBytes);
                 return HCCL_E_PARA;
             }
             const uint64_t aivCommInfoSize = GetAivSliceBoundSize(MemType::AIV_COMM);
             if (aivCommInfoSize != 0
-                && (aivCommInfoSize < sizeof(int32_t) || flag->commInfoOffset > aivCommInfoSize - sizeof(int32_t))) {
+                && (aivCommInfoSize < flag->width || flag->commInfoOffset > aivCommInfoSize - flag->width)) {
                 HCCL_VM_ERROR(
                     "{} AIV commInfo synchronization address goes past the valid buffer boundary, task={}, "
                     "commInfoOffset={}, aivCommInfoSize={}",

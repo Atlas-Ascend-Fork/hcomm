@@ -22,10 +22,12 @@ namespace sim::runtime {
 
 // HcclThread / HcclChannel 的 Notify 槽位容量（即 notifyId 定长数组长度），
 // 北向打桩（proxy/level1）与 device 桩（device_arm/level1）统一以此为准，禁止各自再写魔鬼数字。
-// 线程容量与真实 hcomm 对齐：hcomm base_comm/resources/comm_engine_res/threads/thread.h
-// HCOMM_NOTIFY_MAX_NUM = 256（真实 hcomm ValidateThreadParams 的单线程 Notify 上限）。
+// 线程槽位容量取 u16 全量 65536：真实 hcomm acquire 路径的单线程 Notify 受理上限为
+// UINT16_MAX=65535（coll_communicator_mgr/api_c_adpt/resource/thread_c_adpt.cc，
+// notifyNumPerThread > UINT16_MAX 拒绝；ThreadConfig.notifyNumPerThread 本身为 uint16），
+// 容量覆盖全部合法取值；HcclThread.notifyNum 为 uint16，最大承载 65535。
 // 通道容量沿用 64：真实 hcomm 单通道 Notify 需求不超过该值（CCU 固定 8）。
-constexpr uint32_t SIM_HCCL_THREAD_MAX_NOTIFY = 256;
+constexpr uint32_t SIM_HCCL_THREAD_MAX_NOTIFY = 65536;
 constexpr uint32_t SIM_HCCL_CHANNEL_MAX_NOTIFY = 64;
 
 typedef struct {
@@ -58,6 +60,10 @@ typedef struct {
     // 仅性能仿真消费: light_performance按此选择端口带宽表(ascend960按x2/x4选表;
     // ascend950只有x4端口, 仅支持x4)
     char port_type[8];
+    // 拓扑形态: "server"/"pod"(缺省"server"), 来自server/pod拓扑配置form_type字段(servers_info.json透传,
+    // 缺省按board_num>1推导, 判定规则与generate_server_topo.sh一致); 消费方按形态分派server目录布局
+    // (如hccl_rootinfo.json: server形态位于server根目录, POD形态位于board{b}/子目录)
+    char form_type[16];
 } Server;
 
 typedef struct {

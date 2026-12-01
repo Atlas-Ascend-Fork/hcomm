@@ -18,6 +18,7 @@
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <string>
 #include <utility>
 #include <unistd.h>
 #include <vector>
@@ -53,6 +54,9 @@ using sim::runtime::g_cur_device_key;
 
 extern uint64_t g_cur_server_key;
 extern thread_local std::string g_currentOpFastLaunchTag;
+
+// 查设备已登记的纯地址别名(别名EID -> 真实EndPoint主键)
+extern std::vector<std::pair<std::string, uint64_t>> GetV4CompatEidAliases(uint64_t deviceKey);
 
 using namespace HcclSim;
 
@@ -808,6 +812,19 @@ int RaGetDevEidInfoList(struct RaInfo info, struct HccpDevEidInfo infoList[], un
     if (!sim::runtime::GetRankIdByMPI(rankId, serverTmp)) {
         HCCL_VM_ERROR("get rankId by MPI fail serverKey:{:d}", serverTmp);
         return ACL_ERROR_INVALID_PARAM;
+    }
+
+    // 已登记纯地址别名(如::1.1.0.1)的EndPoint改报别名(仅本地副本), 使hcomm按纯地址可命中
+    sim::runtime::Device device{};
+    if (sim::runtime::GetDeviceByPhysicalId(info.phyId, device) == ACL_SUCCESS) {
+        for (const auto& alias : GetV4CompatEidAliases(device.id)) {
+            for (auto& ep : endPoints) {
+                if (ep.id == alias.second) {
+                    memcpy(ep.eid, alias.first.data(), URMA_EID_LEN);
+                    break;
+                }
+            }
+        }
     }
 
     for (uint32_t idx = 0; idx < *num; idx++) {

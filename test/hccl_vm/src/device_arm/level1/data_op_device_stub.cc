@@ -21,7 +21,8 @@
  *              - HcommThreadNotifyRecordOnThread / HcommThreadNotifyWaitOnThread /
  *                HcommThreadNotifyWaitOnThreadWithDefaultTimeout
  *                本地线程间 notify 记录与等待（src/dst 同 rank）。
- *              - HcommChannelNotifyRecordOnThread / HcommChannelNotifyWaitOnThreadWithDefaultTimeout
+ *              - HcommChannelNotifyRecordOnThread / HcommChannelNotifyWaitOnThread /
+ *                HcommChannelNotifyWaitOnThreadWithDefaultTimeout
  *                跨节点 Channel notify 记录与等待（src/dst 跨 rank）。
  *              - HcommBatchTransferOnThread / HcclHcommBatchTransferOnThread
  *                批量传输（按描述符展开为 MEM_CPY / REDUCE / NOTIFY_RECORD 任务序列）。
@@ -406,18 +407,19 @@ HcclTaskMetaData MakeNotifyTask(
     taskMeta.rankId = rankId;
     taskMeta.streamId = thread.streamId;
     taskMeta.jettyId = UNKNOWN_JETTY_ID;
-    taskMeta.taskData.notify.srcDeviceId = srcRankId;
-    taskMeta.taskData.notify.dstDeviceId = dstRankId;
-    // 编码分量取 Notify 行归属设备（record/wait 两侧同源，配对天然一致），查不到行回退本设备
-    uint32_t ownerDeviceKey = GetCurDeviceKey();
-    const auto notifyRow = sim::runtime::Db::GetById<sim::runtime::Notify>(notifyId);
-    if (notifyRow.ok()) {
-        ownerDeviceKey = static_cast<uint32_t>(notifyRow->device_id);
+    if (sim::runtime::GetDeviceIdByCommRank(thread.commId, srcRankId, taskMeta.taskData.notify.srcDeviceId)
+            != ACL_SUCCESS
+        || sim::runtime::GetDeviceIdByCommRank(thread.commId, dstRankId, taskMeta.taskData.notify.dstDeviceId)
+               != ACL_SUCCESS) {
+        HCCL_VM_ERROR(
+            "MakeNotifyTask: cannot map deviceId, commId={:d}, srcRankId={:d}, dstRankId={:d}", thread.commId,
+            srcRankId, dstRankId);
+        return taskMeta;
     }
     if (taskType == HccLTaskMetaType::NOTIFY_RECORD) {
-        taskMeta.taskData.notify.notifyId = HcclSim::MakeNotifyTaskId(ownerDeviceKey, static_cast<uint32_t>(notifyId));
+        taskMeta.taskData.notify.notifyId = HcclSim::MakeNotifyTaskId(taskMeta.taskData.notify.srcDeviceId, notifyId);
     } else if (taskType == HccLTaskMetaType::NOTIFY_WAIT) {
-        taskMeta.taskData.notify.notifyId = HcclSim::MakeNotifyTaskId(ownerDeviceKey, static_cast<uint32_t>(notifyId));
+        taskMeta.taskData.notify.notifyId = HcclSim::MakeNotifyTaskId(taskMeta.taskData.notify.srcDeviceId, notifyId);
     }
     return taskMeta;
 }
@@ -534,14 +536,6 @@ int32_t InsertCollectedTask(const HcclTaskMetaData& task)
             if (!getDeviceId(normalizedTask.taskData.reduce.srcDeviceId, normalizedTask.taskData.reduce.srcDeviceId)
                 || !getDeviceId(
                     normalizedTask.taskData.reduce.dstDeviceId, normalizedTask.taskData.reduce.dstDeviceId)) {
-                return static_cast<int32_t>(HCCL_E_INTERNAL);
-            }
-            break;
-        case HccLTaskMetaType::NOTIFY_RECORD:
-        case HccLTaskMetaType::NOTIFY_WAIT:
-            if (!getDeviceId(normalizedTask.taskData.notify.srcDeviceId, normalizedTask.taskData.notify.srcDeviceId)
-                || !getDeviceId(
-                    normalizedTask.taskData.notify.dstDeviceId, normalizedTask.taskData.notify.dstDeviceId)) {
                 return static_cast<int32_t>(HCCL_E_INTERNAL);
             }
             break;
@@ -1237,10 +1231,16 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
     taskMetaData.rankId = curRank;
     taskMetaData.streamId = srcThread.streamId;
 
-    taskMetaData.taskData.notify.notifyId = HcclSim::MakeNotifyTaskId(GetCurDeviceKey(), notifyIdVal);
+    if (sim::runtime::GetDeviceIdByCommRank(srcThread.commId, curRank, taskMetaData.taskData.notify.srcDeviceId)
+        != ACL_SUCCESS) {
+        HCCL_VM_ERROR("{}: cannot map commId={:d}, rankId={:d} to deviceId", __func__, srcThread.commId, curRank);
+        return static_cast<int32_t>(HCCL_E_INTERNAL);
+    }
+
+    taskMetaData.taskData.notify.notifyId
+        = HcclSim::MakeNotifyTaskId(taskMetaData.taskData.notify.srcDeviceId, notifyIdVal);
     taskMetaData.taskData.notify.notifyCount = static_cast<uint8_t>(dstNotifyIdx);
-    taskMetaData.taskData.notify.srcDeviceId = curRank;
-    taskMetaData.taskData.notify.dstDeviceId = curRank;
+    taskMetaData.taskData.notify.dstDeviceId = taskMetaData.taskData.notify.srcDeviceId;
 
     // 【核心步骤 5】插入任务到集合
     const int32_t insertRet = InsertCollectedTask(taskMetaData);
@@ -1320,10 +1320,15 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
     taskMetaData.rankId = curRank;
     taskMetaData.streamId = threadRes.streamId;
 
-    taskMetaData.taskData.notify.notifyId = HcclSim::MakeNotifyTaskId(GetCurDeviceKey(), notifyIdVal);
+    if (sim::runtime::GetDeviceIdByCommRank(threadRes.commId, curRank, taskMetaData.taskData.notify.srcDeviceId)
+        != ACL_SUCCESS) {
+        HCCL_VM_ERROR("{}: cannot map commId={:d}, rankId={:d} to deviceId", __func__, threadRes.commId, curRank);
+        return static_cast<int32_t>(HCCL_E_INTERNAL);
+    }
+    taskMetaData.taskData.notify.notifyId
+        = HcclSim::MakeNotifyTaskId(taskMetaData.taskData.notify.srcDeviceId, notifyIdVal);
     taskMetaData.taskData.notify.notifyCount = static_cast<uint8_t>(notifyIdx);
-    taskMetaData.taskData.notify.srcDeviceId = curRank;
-    taskMetaData.taskData.notify.dstDeviceId = curRank;
+    taskMetaData.taskData.notify.dstDeviceId = taskMetaData.taskData.notify.srcDeviceId;
 
     // 【核心步骤 5】插入任务到集合
     const int32_t insertRet = InsertCollectedTask(taskMetaData);
@@ -1470,10 +1475,19 @@ int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle chan
     taskMetaData.rankId = curRank;
     taskMetaData.streamId = threadRes.streamId;
 
-    taskMetaData.taskData.notify.notifyId = HcclSim::MakeNotifyTaskId(GetCurDeviceKey(), notifyIdVal);
+    if (sim::runtime::GetDeviceIdByCommRank(threadRes.commId, curRank, taskMetaData.taskData.notify.srcDeviceId)
+            != ACL_SUCCESS
+        || sim::runtime::GetDeviceIdByCommRank(threadRes.commId, remoteRankId, taskMetaData.taskData.notify.dstDeviceId)
+               != ACL_SUCCESS) {
+        HCCL_VM_ERROR(
+            "{}: cannot map deviceId, commId={:d}, curRank={:d}, remoteRank={:d}", __func__, threadRes.commId, curRank,
+            remoteRankId);
+        return static_cast<int32_t>(HCCL_E_INTERNAL);
+    }
+    // notifyId 以“发起 record 的卡(curRank)”作 rank 分量，与南向 identity.rankId 口径一致。
+    taskMetaData.taskData.notify.notifyId
+        = HcclSim::MakeNotifyTaskId(taskMetaData.taskData.notify.srcDeviceId, notifyIdVal);
     taskMetaData.taskData.notify.notifyCount = static_cast<uint8_t>(remoteNotifyIdx);
-    taskMetaData.taskData.notify.srcDeviceId = curRank;
-    taskMetaData.taskData.notify.dstDeviceId = remoteRankId;
 
     // 【核心步骤 6】插入任务到集合
     const int32_t insertRet = InsertCollectedTask(taskMetaData);
@@ -1580,13 +1594,19 @@ HcommChannelNotifyWaitOnThreadWithDefaultTimeout(ThreadHandle thread, ChannelHan
     taskMetaData.rankId = curRank;
     taskMetaData.streamId = threadRes.streamId;
 
-    // 编码分量取 record 发起方 deviceKey（Notify 行 device_id，与 record 侧同源）
-    const auto notifyRow = sim::runtime::Db::GetById<sim::runtime::Notify>(notifyIdVal);
-    const uint32_t ownerDeviceKey = notifyRow.ok() ? static_cast<uint32_t>(notifyRow->device_id) : GetCurDeviceKey();
-    taskMetaData.taskData.notify.notifyId = HcclSim::MakeNotifyTaskId(ownerDeviceKey, notifyIdVal);
+    if (sim::runtime::GetDeviceIdByCommRank(threadRes.commId, remoteRankId, taskMetaData.taskData.notify.srcDeviceId)
+            != ACL_SUCCESS
+        || sim::runtime::GetDeviceIdByCommRank(threadRes.commId, curRank, taskMetaData.taskData.notify.dstDeviceId)
+               != ACL_SUCCESS) {
+        HCCL_VM_ERROR(
+            "{}: cannot map deviceId, commId={:d}, curRank={:d}, remoteRank={:d}", __func__, threadRes.commId, curRank,
+            remoteRankId);
+        return static_cast<int32_t>(HCCL_E_INTERNAL);
+    }
+    // notifyId 以“发起 record 的卡(remoteRankId)”作 rank 分量，与 record 侧配对。
+    taskMetaData.taskData.notify.notifyId
+        = HcclSim::MakeNotifyTaskId(taskMetaData.taskData.notify.srcDeviceId, notifyIdVal);
     taskMetaData.taskData.notify.notifyCount = static_cast<uint8_t>(localNotifyIdx);
-    taskMetaData.taskData.notify.srcDeviceId = remoteRankId;
-    taskMetaData.taskData.notify.dstDeviceId = curRank;
 
     // 【核心步骤 6】插入任务到集合
     const int32_t insertRet = InsertCollectedTask(taskMetaData);
@@ -1604,6 +1624,28 @@ HcommChannelNotifyWaitOnThreadWithDefaultTimeout(ThreadHandle thread, ChannelHan
         __func__, thread, channel, remoteRankId, localNotifyIdx, threadRes.commId, curRank, threadRes.streamId,
         notifyIdVal);
     return static_cast<int32_t>(HCCL_SUCCESS);
+}
+
+/**
+ * @brief 在指定线程上以显式超时等待 channel 通知信号（设备侧数据面接口）。
+ *
+ * 对应 hcomm 仓同名接口（带 timeOut 的 4 参版本）。模拟环境下等待由 Runner
+ * 依据采集的 NOTIFY_WAIT 任务模拟执行，超时参数仅记录日志，不参与任务采集，
+ * 采集逻辑与 WithDefaultTimeout 变体完全一致，故直接委托。
+ *
+ * @param thread 输入：等待 notify 的线程句柄。
+ * @param channel 输入：通道句柄。
+ * @param localNotifyIdx 输入：本地 notify 索引。
+ * @param timeOut 输入：超时时间(毫秒)，模拟环境下仅记录日志。
+ * @return int32_t 成功返回HCCL_SUCCESS，参数或资源错误返回对应HcclResult。
+ */
+int32_t
+HcommChannelNotifyWaitOnThread(ThreadHandle thread, ChannelHandle channel, uint32_t localNotifyIdx, uint32_t timeOut)
+{
+    HCCL_VM_INFO(
+        "{}: thread={:d}, channel={:d}, localNotifyIdx={:d}, timeOut={:d}", __func__, thread, channel, localNotifyIdx,
+        timeOut);
+    return HcommChannelNotifyWaitOnThreadWithDefaultTimeout(thread, channel, localNotifyIdx);
 }
 
 /**

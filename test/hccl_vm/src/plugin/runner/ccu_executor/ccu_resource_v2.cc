@@ -13,16 +13,17 @@
  * Author: caiyifan
  */
 
+#include "ccu_resource_v2.h"
+
+#include <algorithm>
 #include <cstdint>
-#include "ccu_microcode_common_v2.h"
-#include "ccu_resource_manager.h"
 
 void CcuResourceV2::Reset()
 {
     for (int i = 0; i < HcclSim::DIE_NUM; i++) {
-        xn_[i].fill(0);
-        gsa_[i].fill(0);
-        cke_[i].fill(0);
+        std::fill(xn_[i].begin(), xn_[i].end(), 0);
+        std::fill(gsa_[i].begin(), gsa_[i].end(), 0);
+        std::fill(cke_[i].begin(), cke_[i].end(), 0);
         std::fill(ms_[i].begin(), ms_[i].end(), 0);
         ccuTaskInfos_[i] = {};
         instrSpace_[i] = {};
@@ -31,11 +32,14 @@ void CcuResourceV2::Reset()
     channelId2RmtRankMap_ = {};
 }
 
-CcuResourceV2::CcuResourceV2(int rankId, uint32_t rankSize)
+CcuResourceV2::CcuResourceV2(int rankId, uint32_t rankSize, const sim::devspec::CcuCaps& caps)
 {
     rankId_ = rankId;
     rankSize_ = rankSize;
     for (int i = 0; i < HcclSim::DIE_NUM; i++) {
-        ms_[i].resize(SimCcuV2::CCU_RESOURCE_MS_SIZE);
+        ms_[i].resize(static_cast<size_t>(caps.msNum) * HcclSim::BYTE_NUM_4K);
+        xn_[i].assign(caps.xnNum, 0);
+        gsa_[i].assign(caps.gsaNum, 0);
+        cke_[i].assign(caps.ckeNum, 0);
     }
 }

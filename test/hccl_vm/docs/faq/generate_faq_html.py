@@ -575,7 +575,7 @@ def get_html_template() -> str:
         }
 
         function extractErrorCode(codeStr) {
-            const match = codeStr.match(/HCCL_SIM_\w+/);
+            const match = codeStr.match(/HCCL_SIM_\\w+/);
             return match ? match[0] : codeStr;
         }
 

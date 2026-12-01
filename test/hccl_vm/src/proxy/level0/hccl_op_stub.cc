@@ -506,15 +506,6 @@ uint8_t GetOpExpansionMode()
     return static_cast<uint8_t>(mode);
 }
 
-HcclResult CheckDataAndReduceOpType(HcclDataType dataType, HcclReduceOp op)
-{
-    if (dataType == HCCL_DATA_TYPE_INT64 || dataType == HCCL_DATA_TYPE_UINT64 || dataType == HCCL_DATA_TYPE_FP64
-        || op == HcclReduceOp::HCCL_REDUCE_PROD) {
-        return HcclResult::HCCL_E_NOT_SUPPORT;
-    }
-    return HcclResult::HCCL_SUCCESS;
-}
-
 HcclResult
 HcclSend(void* sendBuf, uint64_t count, HcclDataType dataType, uint32_t destRank, HcclComm comm, aclrtStream stream)
 {
@@ -1347,13 +1338,6 @@ HcclResult HcclAllReduceGraphMode(
     aclrtStream stream, const char* tag, void** streams, size_t streamCount, void* scratchMemAddr,
     uint64_t scratchMemSize)
 {
-    if (CheckDataAndReduceOpType(dataType, op) != HcclResult::HCCL_SUCCESS) {
-        HCCL_VM_ERROR(
-            "HCCL_VM not support data type {} or reduce {} op for HcclAllReduceGraphMode", GetDataTypeStr(dataType),
-            GetReduceOpStr(op));
-        g_cur_comm_key = 0;
-        return HcclResult::HCCL_E_NOT_SUPPORT;
-    }
     HCCL_VM_INFO("HcclAllReduceGraphMode called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
@@ -1629,13 +1613,6 @@ HcclResult HcclReduceGraphMode(
     const char* group, aclrtStream stream, const char* tag, void** streams, size_t streamCount, void* scratchMemAddr,
     uint64_t scratchMemSize)
 {
-    if (CheckDataAndReduceOpType(dataType, op) != HcclResult::HCCL_SUCCESS) {
-        HCCL_VM_ERROR(
-            "HCCL_VM not support data type {} or reduce {} op for HcclReduceGraphMode", GetDataTypeStr(dataType),
-            GetReduceOpStr(op));
-        g_cur_comm_key = 0;
-        return HcclResult::HCCL_E_NOT_SUPPORT;
-    }
     HCCL_VM_INFO("HcclReduceGraphMode called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
@@ -1701,13 +1678,6 @@ HcclResult HcclReduceScatterGraphMode(
     aclrtStream stream, const char* tag, void** streams, size_t streamCount, void* scratchMemAddr,
     uint64_t scratchMemSize)
 {
-    if (CheckDataAndReduceOpType(dataType, op) != HcclResult::HCCL_SUCCESS) {
-        HCCL_VM_ERROR(
-            "HCCL_VM not support data type {} or reduce {} op for HcclReduceScatterGraphMode", GetDataTypeStr(dataType),
-            GetReduceOpStr(op));
-        g_cur_comm_key = 0;
-        return HcclResult::HCCL_E_NOT_SUPPORT;
-    }
     HCCL_VM_INFO("HcclReduceScatterGraphMode called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
@@ -1775,13 +1745,6 @@ HcclResult HcclReduceScatterVGraphMode(
     HcclDataType dataType, HcclReduceOp op, const char* group, aclrtStream stream, const char* tag, void** streams,
     size_t streamCount, void* scratchMemAddr, uint64_t scratchMemSize)
 {
-    if (CheckDataAndReduceOpType(dataType, op) != HcclResult::HCCL_SUCCESS) {
-        HCCL_VM_ERROR(
-            "HCCL_VM not support data type {} or reduce {} op for HcclReduceScatterVGraphMode",
-            GetDataTypeStr(dataType), GetReduceOpStr(op));
-        g_cur_comm_key = 0;
-        return HcclResult::HCCL_E_NOT_SUPPORT;
-    }
     HCCL_VM_INFO("HcclReduceScatterVGraphMode called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("sendCounts = {:p}", sendCounts);

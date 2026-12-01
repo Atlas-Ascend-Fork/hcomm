@@ -30,7 +30,15 @@ struct AivOpParam {
     uint32_t sliceId;
     uint64_t inputStride;
     uint64_t outputStride;
+    // AIV URMA：同一套 kernel 跑两趟（框间 level=1 → 框内 level=0），
+    // 记录期靠这两个字段选分级 rank 表 / 算 channel 权重。
+    uint32_t subCommRankLevel;
+    uint32_t level0ChannelNumPerRank;
     char kernelName[AIV_OP_KERNEL_NAME_MAX_LEN];
+    // 仅在一次 launch 调用栈内使用的可选接收布局；不属于快照 POD 序列化内容。
+    // AllToAllV 用它注册每个对端不同的 output 偏移，其他算子为空即统一使用 output 基址。
+    const uint64_t* recvDispls{nullptr};
+    uint32_t recvDisplsSize{0};
 };
 
 enum class AivBufferType : uint32_t {

@@ -357,3 +357,21 @@ TEST_F(AscendHalStubTest, drvGetLocalDevIDByHostDevID_ReturnsSameId)
     EXPECT_EQ(result, DRV_ERROR_NONE);
     EXPECT_EQ(local_dev_id, host_dev_id);
 }
+
+TEST_F(AscendHalStubTest, halCqReportRecv_NullInfo)
+{
+    drvError_t result = halCqReportRecv(0, nullptr);
+    EXPECT_EQ(result, DRV_ERROR_INNER_ERR);
+}
+
+TEST_F(AscendHalStubTest, halCqReportRecv_EmptySuccess)
+{
+    struct halReportRecvInfo info;
+    info.report_cqe_num = 7;
+
+    drvError_t result = halCqReportRecv(0, &info);
+    EXPECT_EQ(result, DRV_ERROR_NONE);
+    // 空成功必须清零 report_cqe_num：hcomm CqReportRecv 据此返回 kDefault(0)，
+    // ProcessCqe 直接跳过，避免把超时/栈残留当异常 CQE 上报（curTask nullptr 级联）。
+    EXPECT_EQ(info.report_cqe_num, 0u);
+}

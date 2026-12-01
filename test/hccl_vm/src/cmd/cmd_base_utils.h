@@ -79,6 +79,9 @@ std::string FileInModelDir(const std::string& fileName);
 std::string CheckClusterConfigFile(const std::string& topoFileName);
 std::string GenerateClusterTopo(const std::string& topoFileName);
 void RemoveFromLDPreload(const std::string& targetValue);
+// hostdpu 集群注入 HCCL_HOST_SOCKET_PORT_RANGE=auto, 规避共置 rank 的 host 数据面端口耗尽;
+// 返回是否执行了注入(未注入场景: 非 hostdpu 集群 / 用户已显式配置)
+bool SetupHostSocketPortRangeEnv(const std::string& clusterName);
 void ShowModel();
 
 // init hvm env

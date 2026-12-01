@@ -71,6 +71,8 @@ static std::thread* g_runnerThread = nullptr;
 // 进程监控临时方案：轮次槽位文件轮询线程（RoundSlotsListen）
 static std::atomic<bool> g_roundSlotStop{false};
 static std::atomic<uint32_t> g_roundSlotSlots{0}; // 本轮应到进程数（0 = 尚未 mock-comm）
+// pid 兜底基线：arm 时快照 Runner 最大 id，只数本轮 pid；UINT64_MAX = 快照失败，禁用兜底。
+static std::atomic<uint64_t> g_roundSlotRunnerIdBase{UINT64_MAX};
 static std::thread* g_roundSlotThread = nullptr;
 static std::atomic<pid_t> g_hvmBashPid{0}; // 子 bash 的 pid（交互式 bash 自建进程组，pgid == pid）
 
@@ -407,6 +409,28 @@ void RemoveFromLDPreload(const std::string& targetValue)
     }
 }
 
+// hostdpu 共置仿真: 所有仿真 server 的 HOST 层 RoCE 口下发为同一个真实本机 IPv4,
+// 每个 rank 建域探测阶段需抢占一个 host 数据面监听端口(hostport_preempt)。hcomm 默认
+// 端口段 [60000,60015] 仅 16 个, 大规格通信域(如 32-server 64-rank)必然耗尽, 导致
+// HostListenPortDetect 失败、root 等不齐连接而超时。此处注入 auto(hcomm 原生支持,
+// 由 OS 动态分配端口, 真实端口随 rootInfo/rankTable 上报, 不影响后续 QP 信息交换)。
+// 仅对 hostdpu 集群生效, 不覆盖用户显式配置。返回本次是否执行了注入, 供调用方恢复现场。
+bool SetupHostSocketPortRangeEnv(const std::string& clusterName)
+{
+    if (clusterName.find("hostdpu") == std::string::npos) {
+        return false;
+    }
+    if (std::getenv("HCCL_HOST_SOCKET_PORT_RANGE") != nullptr) {
+        HCCL_VM_INFO("HCCL_HOST_SOCKET_PORT_RANGE already set by user, keep it.");
+        return false;
+    }
+    setenv("HCCL_HOST_SOCKET_PORT_RANGE", "auto", 1);
+    HCCL_VM_INFO(
+        "hostdpu cluster [{}]: set HCCL_HOST_SOCKET_PORT_RANGE=auto to avoid host data-plane port exhaustion.",
+        clusterName);
+    return true;
+}
+
 std::string FileInModelDir(const std::string& fileName)
 {
     if (fileName == "ranktable") {
@@ -622,7 +646,7 @@ static void StopListenThreads()
 // 进程 pwrite 时自动撑大。算例进程侧见 proxy/common/hccl_proxy_round_slot.h。
 namespace {
 constexpr int kRoundSlotPollMs = 1000;              // 轮询周期
-constexpr int kRoundSlotProgressMs = 5000;          // 未凑齐时打进展行的周期
+constexpr int kRoundSlotProgressMs = 30000;         // 未凑齐时打进展行的周期
 constexpr uint64_t kRoundSlotMaxBytes = 1ULL << 20; // 正常设备主键远小于此；超出说明配置异常
 
 std::string RoundSlotPath() { return sim::SimResourceRoot::GetInstance().GetRoot() + "/round_slots"; }
@@ -689,6 +713,84 @@ uint32_t CountRoundSlots(const std::string& path)
     }
     return seen;
 }
+
+// 快照 Runner 最大 id，隔离上一轮残留；失败置 UINT64_MAX 禁用兜底。
+void SnapshotRoundRunnerIdBase()
+{
+    try {
+        auto selected
+            = sim::runtime::Db::GetByPred<sim::runtime::Runner>(HcclSim::Storage::All<sim::runtime::Runner>());
+        if (!selected.ok()) {
+            g_roundSlotRunnerIdBase.store(UINT64_MAX);
+            return;
+        }
+        uint64_t base = 0;
+        for (const auto& r : selected.value_or(std::vector<sim::runtime::Runner>{})) {
+            if (r.id > base) {
+                base = r.id;
+            }
+        }
+        g_roundSlotRunnerIdBase.store(base);
+    } catch (...) {
+        g_roundSlotRunnerIdBase.store(UINT64_MAX);
+    }
+}
+
+// 判死：ESRCH（不存在）或僵尸 'Z'（已退出未收尸）均算死；读取失败按活着（保守，不误判完成）。
+bool RoundPidDead(pid_t pid)
+{
+    if (kill(pid, 0) != 0) {
+        return errno == ESRCH;
+    }
+    char statPath[64];
+    snprintf(statPath, sizeof(statPath), "/proc/%d/stat", pid);
+    int fd = open(statPath, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+    char buf[512];
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0) {
+        return false;
+    }
+    buf[n] = '\0';
+    // comm 可能含空格/括号：取最后一个 ')' 之后的状态字符。
+    char* rp = strrchr(buf, ')');
+    return rp != nullptr && rp[1] == ' ' && rp[2] == 'Z';
+}
+
+// pid 兜底：数本轮（id > 快照）runner 的去重死 pid 数（覆盖崩溃/被杀漏写字节）。
+uint32_t CountDeadRoundPids()
+{
+    const uint64_t base = g_roundSlotRunnerIdBase.load();
+    if (base == UINT64_MAX) {
+        return 0;
+    }
+    std::vector<pid_t> pids;
+    try {
+        auto selected
+            = sim::runtime::Db::GetByPred<sim::runtime::Runner>(HcclSim::Storage::Gt(&sim::runtime::Runner::id, base));
+        if (!selected.ok()) {
+            return 0;
+        }
+        for (const auto& r : selected.value_or(std::vector<sim::runtime::Runner>{})) {
+            const pid_t pid = static_cast<pid_t>(r.pid);
+            if (pid > 0 && std::find(pids.begin(), pids.end(), pid) == pids.end()) {
+                pids.push_back(pid);
+            }
+        }
+    } catch (...) {
+        return 0;
+    }
+    uint32_t dead = 0;
+    for (const pid_t pid : pids) {
+        if (RoundPidDead(pid)) {
+            ++dead;
+        }
+    }
+    return dead;
+}
 } // namespace
 
 // mock-comm 调用：slots = 本轮要拉起的 rank 数（yaml 第三层 device 数之和）
@@ -704,9 +806,11 @@ void RoundSlotArm(uint32_t slots)
         g_roundSlotSlots.store(0);
         return;
     }
+    // 顺序不可换：先解除装载→快照基线→清文件→最后放行 slots，防轮询拿上一轮旧基线误判完成。
+    g_roundSlotSlots.store(0);
+    SnapshotRoundRunnerIdBase();
     const std::string path = RoundSlotPath();
     if (!ResetRoundSlotFile(path)) {
-        g_roundSlotSlots.store(0);
         return;
     }
     g_roundSlotSlots.store(slots);
@@ -724,8 +828,14 @@ void RoundSlotsListen()
             continue;
         }
         const std::string path = RoundSlotPath();
-        const uint32_t seen = CountRoundSlots(path);
+        // 两路取或：字节（正常退出 on_exit 自报）+ 死 pid（被杀/崩溃漏写字节的兜底）。
+        uint32_t seen = CountRoundSlots(path);
+        if (seen < slots) {
+            seen = std::max(seen, CountDeadRoundPids());
+        }
         if (seen >= slots) {
+            // 先解除装载再打完成信号，防覆盖下一轮 arm 的 slots。
+            g_roundSlotSlots.store(0);
             // 先清空再打标志：看到标志即文件已复位（清空失败由 ResetRoundSlotFile 报 ERROR）
             (void)ResetRoundSlotFile(path);
             // 本标志由轮询线程异步打，可能正落在子 bash 刚打出的 "(hvm)$> " 之后：先用 \r 回到
@@ -870,6 +980,17 @@ HcclVmResult InstallUserPlugin(std::string argStr)
         if (isEstimate) {
             HCCL_VM_ERROR("Installing @runner is not allowed in estimate mode");
             return HcclVmResult::HCCL_SIM_HOST_ERROR_CMD;
+        }
+    }
+
+    // runner 启动即回放全部未完成任务：安装前先做与 mock-comm 入口同口径的清理
+    // （备份后清空动态任务表与内存映射），避免"无 runner 阶段"遗留的陈旧任务被回放——
+    // 其属主进程已退出、设备 shm 已随 aclrtFree/进程退出 unlink，回放必然失败甚至拖死 runner。
+    if (argStr == "runner") {
+        ret = ClearDbTables();
+        if (ret != HcclVmResult::HCCL_SIM_HOST_SUCCESS_CMD) {
+            HCCL_VM_ERROR("Failed to clear stale database tables before installing runner.");
+            return ret;
         }
     }
 
@@ -1163,8 +1284,28 @@ HcclVmResult StartHvmCmd()
         setenv(HVM_BASH_ENV_KEY.c_str(), g_binDir.c_str(), 1);
         setenv("LD_PRELOAD", preload.c_str(), 1);
         setenv("HCCL_VM_INSTALL_ROOT", g_binDir.c_str(), 1);
+        // 假 libascend_hal.so 所在目录 prepend 到 LD_LIBRARY_PATH 最前: 使消费方两种加载方式
+        // (编译时 DT_NEEDED 的 libhcomm 等 / 运行时 dlopen("libascend_hal.so")) 都按搜索序命中假库,
+        // 替代原 dlopen 符号劫持(方案①)。stub 目录须先于 CANN lib64/devlib(真实库所在)生效。
+        {
+            const std::string stubDir = InstallPath::ResolveToInstallRoot("lib/" + GetArchStr() + "/stub");
+            const char* curLdLib = std::getenv("LD_LIBRARY_PATH");
+            const std::string newLdLib
+                = (curLdLib != nullptr && curLdLib[0] != '\0') ? (stubDir + ":" + curLdLib) : stubDir;
+            setenv("LD_LIBRARY_PATH", newLdLib.c_str(), 1);
+        }
         setenv("HCCL_VM_LEVEL", std::to_string(g_hcclVmLevel).c_str(), 1);
         setenv("RANK_TABLE_FILE", InstallPath::ResolveToInstallRoot("data/ranktable.json").c_str(), 1);
+        // 供 LD_PRELOAD 桩在业务进程内定位 config/network/cluster/<cluster>/... 下的资源（如 hccl_rootinfo.json）。
+        // g_configClusterDir 是 host 侧 ResolveToInstallRoot 后的完整集群目录，取 basename 即 cluster 名。
+        {
+            const std::string clusterName = std::filesystem::path(g_configClusterDir).filename().string();
+            if (!clusterName.empty()) {
+                setenv("HCCL_VM_CLUSTER_NAME", clusterName.c_str(), 1);
+            }
+            // hostdpu 共置大规格: 注入 host 数据面端口 auto, 随子 bash 环境传给业务进程
+            SetupHostSocketPortRangeEnv(clusterName);
+        }
         execv("/bin/bash", bashArgv);
         // exec 失败必须 _exit：fork child 不运行继承进程的 atexit/静态析构
         // （可能触碰父进程 Storage 会话/SQLite 连接等继承对象）。

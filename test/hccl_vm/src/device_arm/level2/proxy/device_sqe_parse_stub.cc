@@ -605,7 +605,7 @@ void ParseDavidUDMASqeWithIdentity(uint32_t streamId, void* sqeBuf, const TaskId
 
 // 评估模式: 原始地址 + EID 解析对端(deviceId字段承载rankId), 收集lcEid
 void ParseDavidUBReadWriteSqeEstimate(
-    uint64_t wqeAddr, uint16_t streamId, uint32_t jettyId, bool isRead, const TaskIdentity& identity,
+    uint64_t wqeAddr, uint32_t streamId, uint32_t jettyId, bool isRead, const TaskIdentity& identity,
     const uint8_t* lcEid)
 {
     UdmaSqeWrite* ubWqe = reinterpret_cast<UdmaSqeWrite*>(wqeAddr);
@@ -710,7 +710,7 @@ static bool GetCommRankCached(uint64_t commId, uint64_t deviceId, uint32_t& rank
 
 // 非评估模式: 虚拟地址 + 地址反查deviceId
 void ParseDavidUBReadWriteSqeWithIdentity(
-    uint64_t wqeAddr, uint16_t streamId, uint32_t jettyId, bool isRead, const TaskIdentity& identity,
+    uint64_t wqeAddr, uint32_t streamId, uint32_t jettyId, bool isRead, const TaskIdentity& identity,
     const uint8_t* lcEid)
 {
     UdmaSqeWrite* ubWqe = reinterpret_cast<UdmaSqeWrite*>(wqeAddr);
@@ -804,7 +804,7 @@ void ParseDavidUBReadWriteSqeWithIdentity(
 
 // 评估模式: 原始地址 + EID 解析对端(deviceId字段承载rankId), 收集lcEid; 写(MEM_CPY/REDUCE)与notify组合为单任务
 void ParseDavidUBWriteWithNotifySqeEstimate(
-    uint64_t wqeAddr, uint16_t streamId, uint32_t jettyId, const TaskIdentity& identity, const uint8_t* lcEid)
+    uint64_t wqeAddr, uint32_t streamId, uint32_t jettyId, const TaskIdentity& identity, const uint8_t* lcEid)
 {
     UdmaSqeWriteWithNotify* ubWqe = reinterpret_cast<UdmaSqeWriteWithNotify*>(wqeAddr);
     HcclTaskMetaData taskMeta;
@@ -859,7 +859,7 @@ void ParseDavidUBWriteWithNotifySqeEstimate(
 
 // 非评估模式: 虚拟地址 + 地址反查deviceId, 写与notify组合为单任务
 void ParseDavidUBWriteWithNotifySqeWithIdentity(
-    uint64_t wqeAddr, uint16_t streamId, uint32_t jettyId, const TaskIdentity& identity, const uint8_t* lcEid)
+    uint64_t wqeAddr, uint32_t streamId, uint32_t jettyId, const TaskIdentity& identity, const uint8_t* lcEid)
 {
     UdmaSqeWriteWithNotify* ubWqe = reinterpret_cast<UdmaSqeWriteWithNotify*>(wqeAddr);
     HcclTaskMetaData taskMeta;

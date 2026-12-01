@@ -14,7 +14,10 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <iostream>
 #include <mutex>
@@ -141,17 +144,16 @@ drvError_t drvGetDevNum(uint32_t* num_dev)
 {
     auto serverId = sim::runtime::GetCurServerId();
     if (serverId == 0) {
-        return DRV_ERROR_NO_DEVICE;
+        return DRV_ERROR_NOT_SUPPORT;
     }
 
     sim::runtime::Runner runner;
-    if (!sim::runtime::GetCurrRunnerTls(serverId, runner)) {
-        HCCL_VM_ERROR("GetCurrRunnerTls failed");
-        return DRV_ERROR_NO_DEVICE;
+    if (!sim::runtime::GetCurrRunnerTls(serverId, runner) || runner.current_ctx_id == 0) {
+        // trace/atrace 可能在 aclInit/aclrtSetDevice 前探测设备数。此时返回
+        // NOT_SUPPORT，让 trace 按 pure-CPU 场景静默兜底，避免误报 NO_DEVICE。
+        return DRV_ERROR_NOT_SUPPORT;
     }
-    if (runner.current_ctx_id == 0) {
-        return DRV_ERROR_NO_DEVICE;
-    }
+
     // 数"当前 server 上已编入通信域的在线设备"（status=1）：与 aclrtGetDeviceCount
     // 返回 Server.used_dev_num 的口径一致，也与真实驱动"本机可见设备数"语义一致。
     auto result = sim::runtime::Db::Count<sim::runtime::Device>(HcclSim::Storage::And(
@@ -1232,33 +1234,77 @@ drvError_t halMemCtl(int type, void* param_value, size_t param_value_size, void*
     return DRV_ERROR_NONE;
 }
 
+// ================================================================================
+// HDC 桩自洽化: 真实库 HDC 接口被 hcomm 经 dlopen(libascend_hal.so)+dlsym 解析到本桩,
+// 原空壳返回成功但不回填 client/session/msg, 导致 RaHdcInit→RaHdcSendPid 因 session==NULL 失败(-22).
+// 这里回填非空假句柄 + 伪造成功应答, 让 device 侧 HDC init 空转通过(HDC 腿不真传业务数据).
+// ================================================================================
+
+// 与 hcomm ra_hdc.h 布局一致的最小 MsgHead(仅取本桩用到的前几项, 到 msgDataLen 为止),
+// 供 offsetof(struct MsgHead, msgDataLen)/字段强转使用
+namespace {
+    struct MsgHead {
+        unsigned int opcode;
+        int ret;
+        union {
+            unsigned int rsvd;
+            unsigned int asyncReqId;
+        };
+        unsigned int msgDataLen;
+    };
+} // namespace
+
+// 文件级静态伪造应答缓冲: halHdcSend 写入, drvHdcGetMsgBuffer 读回, 同一对象保证连通
+static thread_local char g_hdcFakeReply[4096];
+
 drvError_t drvHdcGetCapacity(struct drvHdcCapacity* capacity)
 {
-    HCCL_VM_WARN("is empty.");
+    // 与真实 ascend_hal_base.h 一致: 仅 chanType + maxSegment 两字段, 填合法值避免上层误判 0
+    if (capacity != nullptr) {
+        capacity->chanType = HDC_CHAN_TYPE_SOCKET;
+        capacity->maxSegment = 64;
+    }
     return DRV_ERROR_NONE;
 }
 
+// 用固定 magic 地址作非空假 client/session, 让上层 NULL 校验通过且可区分于野指针
+static void* const HDC_FAKE_CLIENT = reinterpret_cast<void*>(0x1DC11E4Fu);
+static void* const HDC_FAKE_SESSION = reinterpret_cast<void*>(0x1DC55E55u);
+
 drvError_t drvHdcClientCreate(HDC_CLIENT* client, int maxSessionNum, int serviceType, int flag)
 {
-    HCCL_VM_WARN("is empty.");
+    if (client != nullptr) {
+        *client = HDC_FAKE_CLIENT;
+    }
     return DRV_ERROR_NONE;
 }
 
 drvError_t drvHdcClientDestroy(HDC_CLIENT client)
 {
-    HCCL_VM_WARN("is empty.");
+    (void)client;
     return DRV_ERROR_NONE;
 }
 
 drvError_t drvHdcSessionConnect(int peer_node, int peer_devid, HDC_CLIENT client, HDC_SESSION* session)
 {
-    HCCL_VM_WARN("is empty.");
+    (void)peer_node;
+    (void)peer_devid;
+    (void)client;
+    if (session != nullptr) {
+        *session = HDC_FAKE_SESSION;
+    }
     return DRV_ERROR_NONE;
 }
 
 hdcError_t halHdcSessionConnectEx(int peer_node, int peer_devid, int peer_pid, HDC_CLIENT client, HDC_SESSION* pSession)
 {
-    HCCL_VM_WARN("is empty.");
+    (void)peer_node;
+    (void)peer_devid;
+    (void)peer_pid;
+    (void)client;
+    if (pSession != nullptr) {
+        *pSession = HDC_FAKE_SESSION;
+    }
     return DRV_ERROR_NONE;
 }
 
@@ -1288,31 +1334,55 @@ drvError_t drvHdcSessionClose(HDC_SESSION session)
 
 drvError_t drvHdcAllocMsg(HDC_SESSION session, struct drvHdcMsg** ppMsg, int count)
 {
-    HCCL_VM_WARN("is empty.");
+    (void)session;
+    // 按真实 drvHdcMsg{int count; drvHdcMsgBuf bufList[count]} 布局分配,
+    // 使后续 drvHdcAddMsgBuffer 能把请求 buf 挂进 bufList[0], halHdcSend 据此伪造应答
+    if (ppMsg != nullptr) {
+        int n = (count > 0) ? count : 1;
+        struct drvHdcMsg* m = reinterpret_cast<struct drvHdcMsg*>(
+            calloc(1, sizeof(struct drvHdcMsg) + static_cast<size_t>(n) * sizeof(struct drvHdcMsgBuf)));
+        if (m != nullptr) {
+            m->count = n;
+        }
+        *ppMsg = m;
+    }
     return DRV_ERROR_NONE;
 }
 
 drvError_t drvHdcFreeMsg(struct drvHdcMsg* msg)
 {
-    HCCL_VM_WARN("is empty.");
+    // 与本桩 drvHdcAllocMsg 的 calloc 配对释放
+    free(msg);
     return DRV_ERROR_NONE;
 }
 
 drvError_t drvHdcReuseMsg(struct drvHdcMsg* msg)
 {
-    HCCL_VM_WARN("is empty.");
+    (void)msg;
     return DRV_ERROR_NONE;
 }
 
 drvError_t drvHdcAddMsgBuffer(struct drvHdcMsg* msg, char* pBuf, int len)
 {
-    HCCL_VM_WARN("is empty.");
+    // 真实布局: msg->bufList[0] 记录请求数据地址/长度, halHdcSend 从这里读请求头
+    if (msg != nullptr && msg->count > 0) {
+        msg->bufList[0].pBuf = pBuf;
+        msg->bufList[0].len = len;
+    }
     return DRV_ERROR_NONE;
 }
 
 drvError_t drvHdcGetMsgBuffer(struct drvHdcMsg* msg, int index, char** pBuf, int* pLen)
 {
-    HCCL_VM_WARN("is empty.");
+    (void)index;
+    if (msg == nullptr || pBuf == nullptr || pLen == nullptr) {
+        return DRV_ERROR_NONE;
+    }
+    // 返回文件级静态伪造应答缓冲: halHdcSend 已按请求 opcode 写入合法 MsgHead(见下),
+    // 长度 = sizeof(MsgHead) + 请求 dataSize, 使上层 MsgHeadCheck(ret=0/opcode/len 匹配)通过
+    *pBuf = g_hdcFakeReply;
+    *pLen = *reinterpret_cast<int*>(g_hdcFakeReply + offsetof(struct MsgHead, msgDataLen))
+            + static_cast<int>(sizeof(struct MsgHead));
     return DRV_ERROR_NONE;
 }
 
@@ -1330,7 +1400,7 @@ drvError_t drvHdcRecvBuf(HDC_SESSION session, char* pBuf, int bufLen, int* msgLe
 
 drvError_t drvHdcSetSessionReference(HDC_SESSION session)
 {
-    HCCL_VM_WARN("is empty.");
+    (void)session;
     return DRV_ERROR_NONE;
 }
 
@@ -1411,7 +1481,20 @@ drvError_t halHdcGetSessionInfo(HDC_SESSION session, struct drvHdcSessionInfo* i
 
 hdcError_t halHdcSend(HDC_SESSION session, struct drvHdcMsg* pMsg, UINT64 flag, UINT32 timeout)
 {
-    HCCL_VM_WARN("is empty.");
+    (void)session;
+    (void)flag;
+    (void)timeout;
+    // 解析请求头, 按请求 opcode/dataSize 写一个 ret=0 的成功应答头到文件级伪造应答缓冲 g_hdcFakeReply,
+    // 使后续 drvHdcGetMsgBuffer 返回的缓冲能通过上层 MsgHeadCheck(ret=0/opcode/len 匹配)。
+    // 请求数据由 drvHdcAddMsgBuffer 挂进 bufList[0].pBuf, 其起始即上层组装的 MsgHead。
+    if (pMsg != nullptr && pMsg->count > 0 && pMsg->bufList[0].pBuf != nullptr
+        && pMsg->bufList[0].len >= static_cast<int>(sizeof(struct MsgHead))) {
+        struct MsgHead* req = reinterpret_cast<struct MsgHead*>(pMsg->bufList[0].pBuf);
+        struct MsgHead* rsp = reinterpret_cast<struct MsgHead*>(g_hdcFakeReply);
+        rsp->opcode = req->opcode;
+        rsp->ret = 0;
+        rsp->msgDataLen = req->msgDataLen;
+    }
     return DRV_ERROR_NONE;
 }
 
@@ -1424,7 +1507,15 @@ hdcError_t halHdcFastSend(HDC_SESSION session, struct drvHdcFastSendMsg msg, UIN
 hdcError_t
 halHdcRecv(HDC_SESSION session, struct drvHdcMsg* pMsg, int bufLen, UINT64 flag, int* recvBufCount, UINT32 timeout)
 {
-    HCCL_VM_WARN("is empty.");
+    (void)session;
+    (void)pMsg;
+    (void)bufLen;
+    (void)flag;
+    (void)timeout;
+    // halHdcSend 已把伪造成功应答头写入 g_hdcFakeReply, 这里回填"收到 1 段"让上层走 getMsgBuffer 读应答
+    if (recvBufCount != nullptr) {
+        *recvBufCount = 1;
+    }
     return DRV_ERROR_NONE;
 }
 
@@ -2497,6 +2588,43 @@ halEschedWaitEvent(unsigned int devId, unsigned int grpId, unsigned int threadId
 {
     HCCL_VM_WARN("is empty.");
     return DRV_ERROR_NONE;
+}
+
+// ================================================================================
+// 方案①假库符号覆盖补齐: 以下 5 个符号由 hcomm DlHalApi* 经 dlsym 无空指针检查地直接装载,
+// 缺失会使函数指针为 NULL(静默失效, 仅在实际调用时崩), 违背假库"缺符号即响亮报错"的原则,
+// 故显式提供空桩。当前 host 直通拓扑探测链路未用到这些接口, 一律返回 NOT_SUPPORT 静默兜底。
+
+// hcomm dl_hal_function.c:51 转型为 int(unsigned int udevId, unsigned int* phyDevId)
+// (pkg_inc 头文件未公开此符号, 签名以 hcomm 消费侧函数指针转型为准)
+int halGetPhyDevIdByUdevId(unsigned int udevId, unsigned int* phyDevId)
+{
+    HCCL_VM_WARN("halGetPhyDevIdByUdevId not supported in sim (udevId={})", udevId);
+    return DRV_ERROR_NOT_SUPPORT;
+}
+
+drvError_t halMemRegUbSegment(uint32_t devid, uint64_t va, uint64_t size)
+{
+    HCCL_VM_WARN("halMemRegUbSegment not supported in sim (devid={}, va={:#x}, size={})", devid, va, size);
+    return DRV_ERROR_NOT_SUPPORT;
+}
+
+drvError_t halMemUnRegUbSegment(uint32_t devid, uint64_t va, uint64_t size)
+{
+    HCCL_VM_WARN("halMemUnRegUbSegment not supported in sim (devid={}, va={:#x})", devid, va);
+    return DRV_ERROR_NOT_SUPPORT;
+}
+
+drvError_t halResAddrMapV2(unsigned int devId, struct res_map_info_in* resInfoIn, struct res_map_info_out* resInfoOut)
+{
+    HCCL_VM_WARN("halResAddrMapV2 not supported in sim (devId={})", devId);
+    return DRV_ERROR_NOT_SUPPORT;
+}
+
+drvError_t halResAddrUnmapV2(unsigned int devId, struct res_map_info_in* resInfoIn)
+{
+    HCCL_VM_WARN("halResAddrUnmapV2 not supported in sim (devId={})", devId);
+    return DRV_ERROR_NOT_SUPPORT;
 }
 
 #ifdef __cplusplus

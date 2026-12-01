@@ -1,0 +1,2262 @@
+{
+    "rank_count": 16,
+    "rank_list": [
+        {
+            "device_id": 0,
+            "level_list": [
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_0_srv_0_idx_0",
+                    "net_layer": 0,
+                    "net_type": "TOPO_FILE_DESC",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000001010001",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000001010002",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_0_idx_0",
+                    "net_layer": 1,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000001010003",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000001010004",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "cluster",
+                    "net_layer": 2,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000007f00000000000001010005",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "1/16",
+                                "1/17",
+                                "1/18",
+                                "1/19"
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "local_id": 0,
+            "rank_id": 0
+        },
+        {
+            "device_id": 1,
+            "level_list": [
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_0_srv_0_idx_0",
+                    "net_layer": 0,
+                    "net_type": "TOPO_FILE_DESC",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000001010006",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000001010007",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_0_idx_0",
+                    "net_layer": 1,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000001010008",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000001010009",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "cluster",
+                    "net_layer": 2,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000007f0000000000000101000a",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "1/16",
+                                "1/17",
+                                "1/18",
+                                "1/19"
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "local_id": 1,
+            "rank_id": 1
+        },
+        {
+            "device_id": 2,
+            "level_list": [
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_0_srv_0_idx_0",
+                    "net_layer": 0,
+                    "net_type": "TOPO_FILE_DESC",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f0000000000000101000b",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f0000000000000101000c",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_0_idx_0",
+                    "net_layer": 1,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f0000000000000101000d",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f0000000000000101000e",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "cluster",
+                    "net_layer": 2,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000007f0000000000000101000f",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "1/16",
+                                "1/17",
+                                "1/18",
+                                "1/19"
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "local_id": 2,
+            "rank_id": 2
+        },
+        {
+            "device_id": 3,
+            "level_list": [
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_0_srv_0_idx_0",
+                    "net_layer": 0,
+                    "net_type": "TOPO_FILE_DESC",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000001010010",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000001010011",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_0_idx_0",
+                    "net_layer": 1,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000001010012",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000001010013",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "cluster",
+                    "net_layer": 2,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000007f00000000000001010014",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "1/16",
+                                "1/17",
+                                "1/18",
+                                "1/19"
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "local_id": 3,
+            "rank_id": 3
+        },
+        {
+            "device_id": 4,
+            "level_list": [
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_0_srv_0_idx_0",
+                    "net_layer": 0,
+                    "net_type": "TOPO_FILE_DESC",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000001010015",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000001010016",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_0_idx_0",
+                    "net_layer": 1,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000001010017",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000001010018",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "cluster",
+                    "net_layer": 2,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000007f00000000000001010019",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "1/16",
+                                "1/17",
+                                "1/18",
+                                "1/19"
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "local_id": 4,
+            "rank_id": 4
+        },
+        {
+            "device_id": 5,
+            "level_list": [
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_0_srv_0_idx_0",
+                    "net_layer": 0,
+                    "net_type": "TOPO_FILE_DESC",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f0000000000000101001a",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f0000000000000101001b",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_0_idx_0",
+                    "net_layer": 1,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f0000000000000101001c",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f0000000000000101001d",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "cluster",
+                    "net_layer": 2,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000007f0000000000000101001e",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "1/16",
+                                "1/17",
+                                "1/18",
+                                "1/19"
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "local_id": 5,
+            "rank_id": 5
+        },
+        {
+            "device_id": 6,
+            "level_list": [
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_0_srv_0_idx_0",
+                    "net_layer": 0,
+                    "net_type": "TOPO_FILE_DESC",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f0000000000000101001f",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000001010020",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_0_idx_0",
+                    "net_layer": 1,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000001010021",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000001010022",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "cluster",
+                    "net_layer": 2,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000007f00000000000001010023",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "1/16",
+                                "1/17",
+                                "1/18",
+                                "1/19"
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "local_id": 6,
+            "rank_id": 6
+        },
+        {
+            "device_id": 7,
+            "level_list": [
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_0_srv_0_idx_0",
+                    "net_layer": 0,
+                    "net_type": "TOPO_FILE_DESC",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000001010024",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000001010025",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_0_idx_0",
+                    "net_layer": 1,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000001010026",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000001010027",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "cluster",
+                    "net_layer": 2,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000007f00000000000001010028",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "1/16",
+                                "1/17",
+                                "1/18",
+                                "1/19"
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "local_id": 7,
+            "rank_id": 7
+        },
+        {
+            "device_id": 0,
+            "level_list": [
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_1_srv_0_idx_0",
+                    "net_layer": 0,
+                    "net_type": "TOPO_FILE_DESC",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000002010001",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000002010002",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_1_idx_0",
+                    "net_layer": 1,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000002010003",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000002010004",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "cluster",
+                    "net_layer": 2,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000007f00000000000002010005",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "1/16",
+                                "1/17",
+                                "1/18",
+                                "1/19"
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "local_id": 0,
+            "rank_id": 8
+        },
+        {
+            "device_id": 1,
+            "level_list": [
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_1_srv_0_idx_0",
+                    "net_layer": 0,
+                    "net_type": "TOPO_FILE_DESC",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000002010006",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000002010007",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_1_idx_0",
+                    "net_layer": 1,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000002010008",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000002010009",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "cluster",
+                    "net_layer": 2,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000007f0000000000000201000a",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "1/16",
+                                "1/17",
+                                "1/18",
+                                "1/19"
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "local_id": 1,
+            "rank_id": 9
+        },
+        {
+            "device_id": 2,
+            "level_list": [
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_1_srv_0_idx_0",
+                    "net_layer": 0,
+                    "net_type": "TOPO_FILE_DESC",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f0000000000000201000b",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f0000000000000201000c",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_1_idx_0",
+                    "net_layer": 1,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f0000000000000201000d",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f0000000000000201000e",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "cluster",
+                    "net_layer": 2,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000007f0000000000000201000f",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "1/16",
+                                "1/17",
+                                "1/18",
+                                "1/19"
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "local_id": 2,
+            "rank_id": 10
+        },
+        {
+            "device_id": 3,
+            "level_list": [
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_1_srv_0_idx_0",
+                    "net_layer": 0,
+                    "net_type": "TOPO_FILE_DESC",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000002010010",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000002010011",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_1_idx_0",
+                    "net_layer": 1,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000002010012",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000002010013",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "cluster",
+                    "net_layer": 2,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000007f00000000000002010014",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "1/16",
+                                "1/17",
+                                "1/18",
+                                "1/19"
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "local_id": 3,
+            "rank_id": 11
+        },
+        {
+            "device_id": 4,
+            "level_list": [
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_1_srv_0_idx_0",
+                    "net_layer": 0,
+                    "net_type": "TOPO_FILE_DESC",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000002010015",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000002010016",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_1_idx_0",
+                    "net_layer": 1,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000002010017",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000002010018",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "cluster",
+                    "net_layer": 2,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000007f00000000000002010019",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "1/16",
+                                "1/17",
+                                "1/18",
+                                "1/19"
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "local_id": 4,
+            "rank_id": 12
+        },
+        {
+            "device_id": 5,
+            "level_list": [
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_1_srv_0_idx_0",
+                    "net_layer": 0,
+                    "net_type": "TOPO_FILE_DESC",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f0000000000000201001a",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f0000000000000201001b",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_1_idx_0",
+                    "net_layer": 1,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f0000000000000201001c",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f0000000000000201001d",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "cluster",
+                    "net_layer": 2,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000007f0000000000000201001e",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "1/16",
+                                "1/17",
+                                "1/18",
+                                "1/19"
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "local_id": 5,
+            "rank_id": 13
+        },
+        {
+            "device_id": 6,
+            "level_list": [
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_1_srv_0_idx_0",
+                    "net_layer": 0,
+                    "net_type": "TOPO_FILE_DESC",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f0000000000000201001f",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000002010020",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_1_idx_0",
+                    "net_layer": 1,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000002010021",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000002010022",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "cluster",
+                    "net_layer": 2,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000007f00000000000002010023",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "1/16",
+                                "1/17",
+                                "1/18",
+                                "1/19"
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "local_id": 6,
+            "rank_id": 14
+        },
+        {
+            "device_id": 7,
+            "level_list": [
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_1_srv_0_idx_0",
+                    "net_layer": 0,
+                    "net_type": "TOPO_FILE_DESC",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000002010024",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000002010025",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "sp_1_idx_0",
+                    "net_layer": 1,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000003f00000000000002010026",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "0/0",
+                                "0/1",
+                                "0/2",
+                                "0/3",
+                                "0/4",
+                                "0/5",
+                                "0/6",
+                                "0/7",
+                                "0/8",
+                                "0/9",
+                                "0/10",
+                                "0/11",
+                                "0/12",
+                                "0/13",
+                                "0/14",
+                                "0/15",
+                                "0/16",
+                                "0/17",
+                                "0/18",
+                                "0/19"
+                            ]
+                        },
+                        {
+                            "addr": "00000000007f00000000000002010027",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_1",
+                            "ports": [
+                                "1/8",
+                                "1/9",
+                                "1/10",
+                                "1/11",
+                                "1/12",
+                                "1/13",
+                                "1/14",
+                                "1/15"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "net_addr": "",
+                    "net_instance_id": "cluster",
+                    "net_layer": 2,
+                    "net_type": "CLOS",
+                    "position": "DEVICE",
+                    "protocols": [
+                        "UB_CTP",
+                        "UB_MEM"
+                    ],
+                    "rank_addr_list": [
+                        {
+                            "addr": "00000000007f00000000000002010028",
+                            "addr_type": "EID",
+                            "plane_id": "plane_pg_0",
+                            "ports": [
+                                "1/16",
+                                "1/17",
+                                "1/18",
+                                "1/19"
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "local_id": 7,
+            "rank_id": 15
+        }
+    ],
+    "version": "2.0"
+}

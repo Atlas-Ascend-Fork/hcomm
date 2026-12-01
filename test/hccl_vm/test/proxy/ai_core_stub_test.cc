@@ -481,14 +481,53 @@ TEST_F(AivTaskTest, AivTaskReduce_Setters)
     EXPECT_EQ(task.GetReduceOp(), static_cast<uint32_t>(ReduceOp::REDUCE_MAX));
 }
 
+TEST_F(AivTaskTest, AivTaskCompute_Describe_ContainsAllFields)
+{
+    AivDataSlice src0(AivBufferType::INPUT, 0, 0, 0x1000, 100);
+    AivDataSlice src1(AivBufferType::INPUT, 0, 0, 0x2000, 100);
+    AivDataSlice dst(AivBufferType::OUTPUT, 1, 0, 0x3000, 100);
+    AivTaskCompute task(src0, src1, dst, 1, static_cast<uint32_t>(ReduceOp::REDUCE_SUM));
+    std::string desc = task.Describe();
+    EXPECT_NE(desc.find("Compute"), std::string::npos);
+    EXPECT_NE(desc.find("Src0="), std::string::npos);
+    EXPECT_NE(desc.find("Src1="), std::string::npos);
+    EXPECT_NE(desc.find("Dst="), std::string::npos);
+    EXPECT_NE(desc.find("DataType=1"), std::string::npos);
+    EXPECT_NE(desc.find("SUM"), std::string::npos);
+}
+
+TEST_F(AivTaskTest, AivTaskCompute_Setters)
+{
+    AivDataSlice src0(AivBufferType::INPUT, 0, 0, 0x1000, 100);
+    AivDataSlice src1(AivBufferType::INPUT, 0, 0, 0x2000, 100);
+    AivDataSlice dst(AivBufferType::OUTPUT, 1, 0, 0x3000, 100);
+    AivTaskCompute task(src0, src1, dst, 1, 0);
+    AivDataSlice newSrc0(AivBufferType::CCL, 3, 10, 0x3010, 50);
+    AivDataSlice newSrc1(AivBufferType::AIV_COMM, 5, 20, 0x5010, 60);
+    AivDataSlice newDst(AivBufferType::AIV_COMM, 4, 20, 0x4020, 60);
+    task.SetSrc0(newSrc0);
+    task.SetSrc1(newSrc1);
+    task.SetDst(newDst);
+    task.SetDataType(2);
+    task.SetReduceOp(static_cast<uint32_t>(ReduceOp::REDUCE_MAX));
+    EXPECT_EQ(task.GetSrc0().GetType(), AivBufferType::CCL);
+    EXPECT_EQ(task.GetSrc1().GetType(), AivBufferType::AIV_COMM);
+    EXPECT_EQ(task.GetDst().GetType(), AivBufferType::AIV_COMM);
+    EXPECT_EQ(task.GetSrc0().GetDeviceId(), 3u);
+    EXPECT_EQ(task.GetSrc1().GetDeviceId(), 5u);
+    EXPECT_EQ(task.GetDst().GetDeviceId(), 4u);
+    EXPECT_EQ(task.GetDataType(), 2u);
+    EXPECT_EQ(task.GetReduceOp(), static_cast<uint32_t>(ReduceOp::REDUCE_MAX));
+}
+
 TEST_F(AivTaskTest, AivTaskSetFlag_Describe_ContainsPipeAndEvent)
 {
     AivTaskSetFlag task(AscendC::pipe_t::PIPE_S, AscendC::pipe_t::PIPE_MTE2, 7);
     std::string desc = task.Describe();
     EXPECT_NE(desc.find("SetFlag"), std::string::npos);
     EXPECT_NE(desc.find("EventId=7"), std::string::npos);
-    EXPECT_NE(desc.find("PIPE_SCALAR"), std::string::npos);
-    EXPECT_NE(desc.find("PIPE_MTE2"), std::string::npos);
+    EXPECT_NE(desc.find("SrcPipe=SCALAR"), std::string::npos);
+    EXPECT_NE(desc.find("DstPipe=MTE2"), std::string::npos);
 }
 
 TEST_F(AivTaskTest, AivTaskSetFlag_Setters)
@@ -526,7 +565,7 @@ TEST_F(AivTaskTest, AivTaskPipeBarrier_Describe_ContainsPipeType)
     AivTaskPipeBarrier task(AscendC::pipe_t::PIPE_MTE2);
     std::string desc = task.Describe();
     EXPECT_NE(desc.find("PipeBarrier"), std::string::npos);
-    EXPECT_NE(desc.find("PIPE_MTE2"), std::string::npos);
+    EXPECT_NE(desc.find("PipeType=MTE2"), std::string::npos);
 }
 
 TEST_F(AivTaskTest, AivTaskPipeBarrier_Describe_WithBarrierGroup)
@@ -536,7 +575,7 @@ TEST_F(AivTaskTest, AivTaskPipeBarrier_Describe_WithBarrierGroup)
     AivKernelExecutor::GetInstance().Init(0, 1, 1);
     task1->SetTaskId(AivKernelExecutor::GetInstance().NextTaskId());
     task2->SetTaskId(AivKernelExecutor::GetInstance().NextTaskId());
-    task1->AddBarrierGroup(task2);
+    task1->AddBarrierGroupTaskId(task2->GetTaskId());
     std::string desc = task1->Describe();
     EXPECT_NE(desc.find("BarrierGroup"), std::string::npos);
 }
@@ -545,9 +584,9 @@ TEST_F(AivTaskTest, AivTaskPipeBarrier_AddBarrierGroup_IncreasesSize)
 {
     auto task1 = std::make_shared<AivTaskPipeBarrier>(AscendC::pipe_t::PIPE_S);
     auto task2 = std::make_shared<AivTaskPipeBarrier>(AscendC::pipe_t::PIPE_S);
-    EXPECT_EQ(task1->GetBarrierGroup().size(), 0u);
-    task1->AddBarrierGroup(task2);
-    EXPECT_EQ(task1->GetBarrierGroup().size(), 1u);
+    EXPECT_EQ(task1->GetBarrierGroupTaskIds().size(), 0u);
+    task1->AddBarrierGroupTaskId(task2->GetTaskId());
+    EXPECT_EQ(task1->GetBarrierGroupTaskIds().size(), 1u);
 }
 
 TEST_F(AivTaskTest, AivTaskPipeBarrier_SetPipeType)

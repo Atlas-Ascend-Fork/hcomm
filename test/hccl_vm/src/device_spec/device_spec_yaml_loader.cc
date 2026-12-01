@@ -129,22 +129,6 @@ namespace devspec {
             return ReadU32(node, key, path, out, err);
         }
 
-        bool
-        ReadBool(const YAML::Node& node, const std::string& key, const std::string& path, bool& out, std::string& err)
-        {
-            if (!node[key]) {
-                err = path + "." + key + ": 字段缺失";
-                return false;
-            }
-            try {
-                out = node[key].as<bool>();
-            } catch (const std::exception& e) {
-                err = Fmt("%s.%s: 无法解析为 bool: %s", path.c_str(), key.c_str(), e.what());
-                return false;
-            }
-            return true;
-        }
-
         bool ParseCompute(const YAML::Node& root, DeviceSpec& spec, std::string& err)
         {
             const auto compute = root["compute"];

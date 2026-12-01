@@ -566,3 +566,56 @@ namespace TaskGraphGeneratorV3 {
     }
 } // namespace TaskGraphGeneratorV3
 } // namespace HcclSim
+
+namespace HcclSim {
+namespace TaskGraphGeneratorV3 {
+    std::string TaskAivUrmaTransValue::Describe() const
+    {
+        std::ostringstream os;
+        os << "[TaskAivUrmaTransValue] node=" << nodeId_ << ", " << DescribePosition(loc_)
+           << ", targetRank=" << targetRank_ << ", value=" << value_ << ", valueSize=" << valueSize_
+           << ", dstDevice=" << dst_.deviceId << ", dstOffset=" << dst_.offset << ", dstLen=" << dst_.len;
+        return os.str();
+    }
+
+    std::string TaskAivUrmaTransValue::DescribeShort() const
+    {
+        std::ostringstream os;
+        os << "[TaskAivUrmaTransValue] node=" << nodeId_ << "\n"
+           << DescribePosition(loc_) << "\n"
+           << "targetRank=" << targetRank_ << ", value=" << value_ << ", valueSize=" << valueSize_ << "\n"
+           << "dstDevice=" << dst_.deviceId << ", dstOffset=" << dst_.offset << ", dstLen=" << dst_.len;
+        return os.str();
+    }
+
+    std::string TaskAivUrmaBoundary::Describe() const
+    {
+        const char* name = "Unknown";
+        switch (GetType()) {
+            case TaskType::AIV_URMA_COMMIT_START:
+                name = "CommitStart";
+                break;
+            case TaskType::AIV_URMA_COMMIT_END:
+                name = "CommitEnd";
+                break;
+            case TaskType::AIV_URMA_DRAIN_START:
+                name = "DrainStart";
+                break;
+            case TaskType::AIV_URMA_DRAIN_END:
+                name = "DrainEnd";
+                break;
+            default:
+                break;
+        }
+        std::ostringstream os;
+        os << "[TaskAivUrmaBoundary:" << name << "] node=" << nodeId_ << ", " << DescribePosition(loc_);
+        // 与生成端一致：只有 CommitEnd / DrainStart 持有 channelHandle。
+        if (channelHandle_ != 0U) {
+            os << ", channelHandle=0x" << std::hex << channelHandle_ << std::dec;
+        }
+        return os.str();
+    }
+
+    std::string TaskAivUrmaBoundary::DescribeShort() const { return Describe(); }
+} // namespace TaskGraphGeneratorV3
+} // namespace HcclSim

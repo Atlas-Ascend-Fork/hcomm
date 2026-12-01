@@ -34,18 +34,19 @@ inline void pipe_barrier(pipe_t pipe)
             auto mte2Task = std::make_shared<AivSim::AivTaskPipeBarrier>(pipe);
             auto mte3Task = std::make_shared<AivSim::AivTaskPipeBarrier>(pipe);
 
-            sTask->AddBarrierGroup(mte2Task);
-            sTask->AddBarrierGroup(mte3Task);
-
-            mte2Task->AddBarrierGroup(sTask);
-            mte2Task->AddBarrierGroup(mte3Task);
-
-            mte3Task->AddBarrierGroup(sTask);
-            mte3Task->AddBarrierGroup(mte2Task);
-
+            // 任务号在 Append 时才分配，因此先入队、再按任务号互相登记成组。
             aiv->AppendScalar(sTask);
             aiv->AppendMTE2(mte2Task);
             aiv->AppendMTE3(mte3Task);
+
+            sTask->AddBarrierGroupTaskId(mte2Task->GetTaskId());
+            sTask->AddBarrierGroupTaskId(mte3Task->GetTaskId());
+
+            mte2Task->AddBarrierGroupTaskId(sTask->GetTaskId());
+            mte2Task->AddBarrierGroupTaskId(mte3Task->GetTaskId());
+
+            mte3Task->AddBarrierGroupTaskId(sTask->GetTaskId());
+            mte3Task->AddBarrierGroupTaskId(mte2Task->GetTaskId());
             break;
         }
 

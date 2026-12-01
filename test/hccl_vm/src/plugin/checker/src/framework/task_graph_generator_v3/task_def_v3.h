@@ -115,6 +115,12 @@ namespace TaskGraphGeneratorV3 {
         MODEL_EXEC_START_SUB,
         MODEL_EXEC_END_SUB,
         MODEL_EXEC_END,
+        // AIV 直驱 URMA：WriteValueNbi 的内联写值（只写 dst，无源内存）。
+        AIV_URMA_TRANS_VALUE,
+        AIV_URMA_COMMIT_START,
+        AIV_URMA_COMMIT_END,
+        AIV_URMA_DRAIN_START,
+        AIV_URMA_DRAIN_END,
         INVALID = UINT8_MAX
     };
 
@@ -196,6 +202,11 @@ namespace TaskGraphGeneratorV3 {
         DeviceId flagOwnerDevice{INVALID_DEVICE_ID};
         uint64_t commInfoOffset{0};
         int32_t value{0};
+        // 通知槽宽度：旧 AIV 为 4B/128B 同步格，AIV URMA 的 notify 槽是 8B。
+        uint32_t width{4U};
+        // 等待成功后是否把该通知槽写回 0（消费通知）。仅同步语义，不产生数据搬运节点。
+        bool clearAfter{false};
+        // 是否在一次成功等待后消费该通知；仅作为同步语义，不产生数据搬运节点。
     };
 
     struct AivBarrierInfo {
@@ -704,6 +715,61 @@ namespace TaskGraphGeneratorV3 {
         AivBarrierInfo info_;
     };
 
+    // AIV 直驱 URMA：把 8B 内联值直接写进 dst（WriteValueNbi）。
+    // 它没有源内存切片，冲突检查只登记写区间；若 dst 落在 notify 槽，
+    // 由 flag 配对逻辑把它当作 RecvFlag 的生产者
+    class TaskAivUrmaTransValue : public TaskNode {
+    public:
+        TaskAivUrmaTransValue(const MemSlice& dst, uint64_t value, uint32_t valueSize, RankId targetRank)
+            : TaskNode(TaskType::AIV_URMA_TRANS_VALUE),
+              dst_(dst),
+              value_(value),
+              valueSize_(valueSize),
+              targetRank_(targetRank)
+        {}
+        ~TaskAivUrmaTransValue() override = default;
+
+        std::string Describe() const override;
+        std::string DescribeShort() const override;
+
+        const MemSlice& GetDst() const { return dst_; }
+        uint64_t GetValue() const { return value_; }
+        uint32_t GetValueSize() const { return valueSize_; }
+        RankId GetTargetRank() const { return targetRank_; }
+
+    private:
+        MemSlice dst_;
+        uint64_t value_{0};
+        uint32_t valueSize_{0};
+        RankId targetRank_{INVALID_RANK_ID};
+    };
+
+    // 写 notify 槽的 URMA 值写（WriteValueNbi 落到 aivCommInfo 的 flag 区）只表达同步：
+    //   - 内存冲突分析据此不把它登记为普通数据写；
+    //   - 同步冲突分析据此把它当作该 flag cell 的生产者，与 TaskAivSendFlag 同构。
+    // 判据集中在此处，避免两处各写一份 1MB~5MB 的区间常量。
+    inline bool IsUrmaNotifySyncSlice(const MemSlice& dst)
+    {
+        constexpr uint64_t flag1Offset = 1ULL * 1024ULL * 1024ULL;
+        constexpr uint64_t flag2Offset = 5ULL * 1024ULL * 1024ULL;
+        return dst.memType == MemType::AIV_COMM && dst.offset >= flag1Offset && dst.offset < flag2Offset;
+    }
+
+    // Commit/Drain 的统一同步锚点：无源/目的数据切片，不表达数据搬运效果。
+    class TaskAivUrmaBoundary : public TaskNode {
+    public:
+        TaskAivUrmaBoundary(TaskType type, uint64_t channelHandle) : TaskNode(type), channelHandle_(channelHandle) {}
+        ~TaskAivUrmaBoundary() override = default;
+
+        std::string Describe() const override;
+        std::string DescribeShort() const override;
+
+        uint64_t GetChannelHandle() const { return channelHandle_; }
+
+    private:
+        uint64_t channelHandle_{0};
+    };
+
     class TaskAivSyncAll : public TaskNode {
     public:
         explicit TaskAivSyncAll(AivSyncAllInfo info) : TaskNode(TaskType::AIV_SYNC_ALL), info_(std::move(info)) {}
@@ -797,6 +863,34 @@ namespace TaskGraphGeneratorV3 {
     private:
         BoundaryType boundaryType_{BoundaryType::INVALID};
     };
+
+    // “是否同一执行队列”的唯一判定口径，供内存冲突与同步冲突分析共用。
+    inline bool IsSameTaskQueue(const TaskNode* lhs, const TaskNode* rhs)
+    {
+        if (lhs == nullptr || rhs == nullptr) {
+            return false;
+        }
+        const TaskPosition& lhsPosition = lhs->GetPosition();
+        const TaskPosition& rhsPosition = rhs->GetPosition();
+        return lhsPosition.deviceId == rhsPosition.deviceId && lhsPosition.streamId == rhsPosition.streamId
+               && lhsPosition.launchIdx == rhsPosition.launchIdx && lhsPosition.queueId == rhsPosition.queueId;
+    }
+
+    // “数据搬运/写入”节点的唯一判定口径，供可达性（全图与分片）和内存冲突分析共用。
+    //
+    // 之前三处各自维护一份：内存冲突侧收了 AIV_URMA_TRANS_VALUE，两个可达性侧没收，
+    // 于是冲突候选节点交给分片可达性时被判为“非数据搬运目标”，抛出
+    // ErrorCode 301 (Sharded reachability only covers data-move task nodes)。
+    // 收敛到一处后，新增任务类型只需改这里，不会再出现口径漂移。
+    inline bool IsDataMoveTaskNode(const TaskNode* node)
+    {
+        if (node == nullptr) {
+            return false;
+        }
+        const TaskType type = node->GetType();
+        return type == TaskType::TRANS_MEM || type == TaskType::BATCH_TRANS_MEM || type == TaskType::REDUCE
+               || type == TaskType::BATCH_REDUCE || type == TaskType::AIV_URMA_TRANS_VALUE;
+    }
 } // namespace TaskGraphGeneratorV3
 } // namespace HcclSim
 

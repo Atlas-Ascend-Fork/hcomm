@@ -1065,6 +1065,13 @@ RankTableQueryStatus RankTable::GetLinks(
         return RankTableQueryStatus::LAYER_NOT_FOUND;
     }
 
+    // 对齐 HComm RankGraph::GetPaths 语义：源 rank 所在实例必须包含目的 rank，
+    // 不同 netInstanceId（如跨 superpod 的 CLOS 实例）在本层不连通，返回空 link，
+    // 由上层落到更高层（如 cluster 层）建链。
+    if (sourceLevelIt->netInstanceId != destinationLevelIt->netInstanceId) {
+        return RankTableQueryStatus::SUCCESS;
+    }
+
     if (!m_topologyLoaded) {
         return RankTableQueryStatus::LOAD_FAILED;
     }

@@ -154,46 +154,43 @@ namespace TaskGraphGeneratorV3 {
 
         const char* AccessKindName(MemoryAccessKind kind) { return kind == MemoryAccessKind::WRITE ? "WRITE" : "READ"; }
 
+        struct TaskTypeNameEntry {
+            TaskType type;
+            const char* name;
+        };
+
         const char* TaskTypeName(TaskType taskType)
         {
-            switch (taskType) {
-                case TaskType::TRANS_MEM:
-                    return "TRANS_MEM";
-                case TaskType::BATCH_TRANS_MEM:
-                    return "BATCH_TRANS_MEM";
-                case TaskType::REDUCE:
-                    return "REDUCE";
-                case TaskType::BATCH_REDUCE:
-                    return "BATCH_REDUCE";
-                case TaskType::RECORD:
-                    return "RECORD";
-                case TaskType::WAIT:
-                    return "WAIT";
-                case TaskType::CCU_GRAPH:
-                    return "CCU_GRAPH";
-                case TaskType::AIV_GRAPH:
-                    return "AIV_GRAPH";
-                case TaskType::AIV_SET_FLAG:
-                    return "AIV_SET_FLAG";
-                case TaskType::AIV_WAIT_FLAG:
-                    return "AIV_WAIT_FLAG";
-                case TaskType::AIV_PIPE_BARRIER:
-                    return "AIV_PIPE_BARRIER";
-                case TaskType::AIV_SYNC_ALL:
-                    return "AIV_SYNC_ALL";
-                case TaskType::AIV_SEND_FLAG:
-                    return "AIV_SEND_FLAG";
-                case TaskType::AIV_RECV_FLAG:
-                    return "AIV_RECV_FLAG";
-                case TaskType::START:
-                    return "START";
-                case TaskType::END:
-                    return "END";
-                case TaskType::SYNC_STREAM:
-                    return "SYNC_STREAM";
-                default:
-                    return "INVALID";
+            static constexpr TaskTypeNameEntry kTaskTypeNames[] = {
+                {TaskType::TRANS_MEM, "TRANS_MEM"},
+                {TaskType::BATCH_TRANS_MEM, "BATCH_TRANS_MEM"},
+                {TaskType::REDUCE, "REDUCE"},
+                {TaskType::BATCH_REDUCE, "BATCH_REDUCE"},
+                {TaskType::RECORD, "RECORD"},
+                {TaskType::WAIT, "WAIT"},
+                {TaskType::CCU_GRAPH, "CCU_GRAPH"},
+                {TaskType::AIV_GRAPH, "AIV_GRAPH"},
+                {TaskType::AIV_SET_FLAG, "AIV_SET_FLAG"},
+                {TaskType::AIV_WAIT_FLAG, "AIV_WAIT_FLAG"},
+                {TaskType::AIV_PIPE_BARRIER, "AIV_PIPE_BARRIER"},
+                {TaskType::AIV_SYNC_ALL, "AIV_SYNC_ALL"},
+                {TaskType::AIV_SEND_FLAG, "AIV_SEND_FLAG"},
+                {TaskType::AIV_RECV_FLAG, "AIV_RECV_FLAG"},
+                {TaskType::AIV_URMA_TRANS_VALUE, "AIV_URMA_TRANS_VALUE"},
+                {TaskType::AIV_URMA_COMMIT_START, "AIV_URMA_COMMIT_START"},
+                {TaskType::AIV_URMA_COMMIT_END, "AIV_URMA_COMMIT_END"},
+                {TaskType::AIV_URMA_DRAIN_START, "AIV_URMA_DRAIN_START"},
+                {TaskType::AIV_URMA_DRAIN_END, "AIV_URMA_DRAIN_END"},
+                {TaskType::START, "START"},
+                {TaskType::END, "END"},
+                {TaskType::SYNC_STREAM, "SYNC_STREAM"},
+            };
+            for (const auto& entry : kTaskTypeNames) {
+                if (entry.type == taskType) {
+                    return entry.name;
+                }
             }
+            return "INVALID";
         }
 
         uint64_t ElapsedMemConflictMs(MemConflictClock::time_point start, MemConflictClock::time_point end)
@@ -254,13 +251,6 @@ namespace TaskGraphGeneratorV3 {
                 cpuText << cpuList[index];
             }
             return cpuText.str();
-        }
-
-        bool IsDataMoveTaskNode(const TaskNode* node)
-        {
-            return node != nullptr
-                   && (node->GetType() == TaskType::TRANS_MEM || node->GetType() == TaskType::BATCH_TRANS_MEM
-                       || node->GetType() == TaskType::REDUCE || node->GetType() == TaskType::BATCH_REDUCE);
         }
 
         std::string DescribeKey(const MemoryKey& key)
@@ -419,6 +409,12 @@ namespace TaskGraphGeneratorV3 {
             return HCCL_SUCCESS;
         }
 
+        bool IsUrmaNotifySyncNode(const TaskAivUrmaTransValue& node)
+        {
+            // 判据与同步冲突分析共用，定义在 task_def_v3.h。
+            return IsUrmaNotifySyncSlice(node.GetDst());
+        }
+
         HcclResult BuildTaskMemoryAccesses(const TaskNode* node, TaskMemoryAccesses& accesses)
         {
             accesses.clear();
@@ -436,6 +432,19 @@ namespace TaskGraphGeneratorV3 {
                     return ret;
                 }
                 return AddAccess(transMem->GetDst(), MemoryAccessKind::WRITE, node, accesses);
+            }
+
+            // WriteValueNbi 写 notify 槽时只表达同步，不再把它当普通数据写；
+            // 写 output 地址槽等非同步地址时才登记目的端写区间。
+            if (node->GetType() == TaskType::AIV_URMA_TRANS_VALUE) {
+                const auto* transValue = dynamic_cast<const TaskAivUrmaTransValue*>(node);
+                if (transValue == nullptr) {
+                    return HCCL_E_PTR;
+                }
+                if (IsUrmaNotifySyncNode(*transValue)) {
+                    return HCCL_SUCCESS;
+                }
+                return AddAccess(transValue->GetDst(), MemoryAccessKind::WRITE, node, accesses);
             }
 
             if (node->GetType() == TaskType::REDUCE) {
@@ -560,25 +569,6 @@ namespace TaskGraphGeneratorV3 {
             return index < queueEntryFlags->size() && (*queueEntryFlags)[index] != 0U;
         }
 
-        /**
-         * @brief 判断两个任务节点是否位于同一 (deviceId, streamId, queueId) 队列。
-         * @param lhs 输入：左任务节点。
-         * @param rhs 输入：右任务节点。
-         * @return 三者全相同返回 true;任一空指针返回 false。
-         * @note 构图器对同一队列向量内的相邻任务无条件连顺序边(GenGraph4Rank),
-         *       同队列任务在 DAG 中必然有序,因此同队列的两个任务的内存访问不可能是并发冲突。
-         */
-        bool IsSameTaskQueue(const TaskNode* lhs, const TaskNode* rhs)
-        {
-            if (lhs == nullptr || rhs == nullptr) {
-                return false;
-            }
-            const TaskPosition& lhsPosition = lhs->GetPosition();
-            const TaskPosition& rhsPosition = rhs->GetPosition();
-            return lhsPosition.deviceId == rhsPosition.deviceId && lhsPosition.streamId == rhsPosition.streamId
-                   && lhsPosition.queueId == rhsPosition.queueId;
-        }
-
         void RefreshOverlapCandidateStats(const OverlapCandidateStatsCollector& collector, MemConflictCheckStats& stats)
         {
             stats.overlapCandidateTaskNodeCount = collector.nodeIds.size();
@@ -631,7 +621,7 @@ namespace TaskGraphGeneratorV3 {
                     .pairCountByTaskTypePair[MakeTaskTypePairKey(current.node->GetType(), history.node->GetType())]++;
             }
 
-            // 同队列剪枝:两个任务都是原始队列任务且同(deviceId, streamId, queueId)时,队列顺序边
+            // 同队列剪枝:两个任务都是原始队列任务且同 (deviceId, streamId, launchIdx, queueId) 时,队列顺序边
             // 已保证其有序,不可能并发冲突,直接丢弃,不产生候选也不建可达闭包。
             if (IsQueueEntryTask(queueEntryFlags, current.nodeId) && IsQueueEntryTask(queueEntryFlags, history.nodeId)
                 && IsSameTaskQueue(current.node, history.node)) {

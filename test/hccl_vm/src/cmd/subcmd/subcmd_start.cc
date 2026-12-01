@@ -32,11 +32,11 @@ void StartCommand::Setup(CLI::App& app)
         ->required()
         ->check(CheckClusterConfigFile);
     sub_start->add_option("--level", g_hcclVmLevel, kSimLevelOptDesc);
-    sub_start->add_option("--kpoolsize", kPoolSize_, "仅校验模式下复用区(HcclCommPool/CCU_BUF)大小(字节), 默认 4GB,")
+    sub_start->add_option("--kpoolsize", kPoolSize_, "仅校验模式下复用区(HcclCommPool/CCU_BUF)大小(字节), 默认 4GB.")
         ->transform(CLI::AsSizeValue(false));
     auto checkOnlyOpt = sub_start->add_flag(
         "--check-only", checkOnlyMode,
-        "仅校验模式:大块(200MB-4GB)内存申请复用同一块 4GB 共享区,内容不保证正确,换取内存节省");
+        "仅校验模式:大块(200MB~配置容量)内存申请复用同一块共享区(默认 4GB),内容不保证正确,换取内存节省");
     sub_start
         ->add_flag(
             "--estimate", estimateMode,

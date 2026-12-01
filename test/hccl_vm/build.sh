@@ -207,7 +207,7 @@ if command -v ccache >/dev/null 2>&1 && [ -d /usr/lib/ccache ]; then
     export PATH="/usr/lib/ccache:${PATH}"
 fi
 
-# 按 MemAvailable/1.5GB 估算并行度(实测最大编译单元峰值~0.9GB), 夹在 [1, nproc];
+# 按 MemAvailable/1GB 估算并行度(实测最大编译单元峰值~0.9GB), 夹在 [1, nproc];
 # 可用环境变量 HVM_MAKE_JOBS 直接指定, 如 HVM_MAKE_JOBS=20 bash build.sh --full
 function calc_make_jobs() {
     if [[ -n "${HVM_MAKE_JOBS:-}" ]]; then
@@ -218,7 +218,7 @@ function calc_make_jobs() {
     jobs=$(nproc)
     local mem_kb
     mem_kb=$(awk '/MemAvailable/ {print $2}' /proc/meminfo)
-    local mem_jobs=$(( mem_kb / 1024 / 1536 ))
+    local mem_jobs=$(( mem_kb / 1024 / 1024 ))
     if (( mem_jobs < jobs )); then
         jobs=$mem_jobs
     fi
@@ -228,47 +228,102 @@ function calc_make_jobs() {
     echo "$jobs"
 }
 
-build_host() {
-    # 创建 build 目录（如果不存在）并进入
+# 编译期环境检查(阻断式): 拓扑探测放行后, 真实 hcomm 会优先直读 /etc/hccl_rootinfo.json,
+# 旧部署遗留的极简格式(仅 version+topo_file_path)缺 rank_count/rank_list, level2 南向
+# 建域时必然校验失败。仿真 rootinfo 已由 TopoAddrInfo 桩供给, 该文件无需存在。
+# 检测到即红色 [ERROR] 并中断编译, 须删除后重编; 干净环境无此文件则不受影响。
+function check_etc_rootinfo_file() {
+    local rootinfo_file="/etc/hccl_rootinfo.json"
+    [ -f "${rootinfo_file}" ] || return 0
+    local red=$'\033[1;31m'
+    local reset=$'\033[0m'
+    {
+        echo "${red}######################################################################${reset}"
+        echo "${red}# [ERROR] 检测到遗留文件 ${rootinfo_file}${reset}"
+        echo "${red}# level2 南向拓扑探测会直读该文件, 旧极简格式缺 rank_count/rank_list,${reset}"
+        echo "${red}# 将导致建域校验失败。仿真 rootinfo 已由 TopoAddrInfo 桩供给, 无需该文件。${reset}"
+        echo "${red}# 请删除后重新编译: sudo rm -f ${rootinfo_file}${reset}"
+        echo "${red}######################################################################${reset}"
+    } >&2
+    exit 1
+}
+
+configure_host() {
     mkdir -p build
-    cd build
+    (cd build && cmake -DBUILD_DEVICE_ARM=OFF -DBUILD_AIV=$aiv_build_enable -DBUILD_LEVEL1_ONLY=$level1_only_enable ${cmake_extra_args[@]+"${cmake_extra_args[@]}"} ..)
+}
 
-    # 执行编译命令
+configure_device() {
+    # 独立顶层配置目录(与 hcc 子构建同居 build_device/): 若与 host 共用 build/,
+    # --full 会先后以 ON/OFF 翻转 BUILD_DEVICE_ARM, 每次翻转都触发全量重新配置与 host 对象重编
+    mkdir -p build_device
+    # 与 host 一致透传 level1 开关: 否则 level1 模式下 device 配置
+    # (BUILD_DEVICE_ARM=ON) 仍会触发顶层对 HCOMM_CODE_HOME 的强制检查
+    (cd build_device && cmake -DBUILD_DEVICE_ARM=ON -DBUILD_LEVEL1_ONLY=$level1_only_enable ${cmake_extra_args[@]+"${cmake_extra_args[@]}"} ..)
+}
+
+build_host() {
     echo "Running cmake and make..."
-    cmake -DBUILD_DEVICE_ARM=OFF -DBUILD_AIV=$aiv_build_enable -DBUILD_LEVEL1_ONLY=$level1_only_enable ${cmake_extra_args[@]+"${cmake_extra_args[@]}"} .. && make -j"$(calc_make_jobs)" && make install
-
-    # 检查编译是否成功
-    if [[ $? -eq 0 ]]; then
-        echo "Host build completed successfully!"
-    else
-        echo "Build failed!"
-        exit 1
-    fi
-
-    cd ..
+    configure_host
+    (cd build && make -j"$(calc_make_jobs)" && make install)
+    echo "Host build completed successfully!"
 }
 
 build_device() {
-    # 独立顶层配置目录: 若与 host 共用 build/, --full 会先后以 ON/OFF 翻转
-    # BUILD_DEVICE_ARM, 每次翻转都触发全量重新配置与 host 对象重编
-    mkdir -p build_device_top
-    cd build_device_top
-    # 与 build_host 一致透传 level1 开关: 否则 level1 模式下 device 配置
-    # (BUILD_DEVICE_ARM=ON) 仍会触发顶层对 HCOMM_CODE_HOME 的强制检查
-    cmake -DBUILD_DEVICE_ARM=ON -DBUILD_LEVEL1_ONLY=$level1_only_enable ${cmake_extra_args[@]+"${cmake_extra_args[@]}"} ..
-    make -j"$(calc_make_jobs)"
-    cd ..
+    configure_device
+    (cd build_device && make -j"$(calc_make_jobs)")
 }
+
+check_etc_rootinfo_file
 
 if [[ "${BUILD_MODE}" == "HCCLVM" ]]; then
     build_host
 elif [[ "${BUILD_MODE}" == "DEVICE" ]]; then
     build_device
 elif [[ "${BUILD_MODE}" == "FULL" || "${BUILD_MODE}" == "LEVEL1" ]]; then
-    # level1 与 full 一致: 先交叉编译 device 侧(bin/device 及设备侧打桩库),
-    # 再构建 host 北向组件; 缺 device 会在 aclrtSetDevice 拉起 AICPU 子进程时失败
-    build_device
-    build_host
+    # level1 与 full 一致: device 侧(bin/device 及设备侧打桩库) + host 北向组件;
+    # 缺 device 会在 aclrtSetDevice 拉起 AICPU 子进程时失败
+    jobs_total=$(calc_make_jobs)
+    if (( jobs_total >= 2 )) && [[ "${HVM_PARALLEL_BUILD:-1}" != "0" ]]; then
+        # configure 串行(第三方缓存下载/解包只在 configure 期, 并发互踩); make 产物目录互不相交, 各取一半并发
+        configure_host
+        # 冷缓存: 先串行构建宿主 yaml-cpp 落盘共享 tarball, device 配置即复用本地包
+        if (cd build && make help 2>/dev/null | grep -q 'third_party_yaml_cpp$'); then
+            (cd build && make third_party_yaml_cpp)
+        fi
+        configure_device
+        half_jobs=$(( jobs_total / 2 ))
+        echo "Building device and host in parallel (${half_jobs}+${half_jobs} jobs), 输出前缀 [device]/[host]..."
+        # 两路输出实时转发终端(带前缀)并留档日志; pipefail 保留 make 退出码
+        (
+            set -o pipefail
+            cd build_device && make -j"$half_jobs" 2>&1 | sed -u 's/^/[device] /' | tee parallel_build.log
+        ) &
+        pid_device=$!
+        (
+            set -o pipefail
+            cd build && { make -j"$half_jobs" && make install; } 2>&1 | sed -u 's/^/[host] /' | tee parallel_build.log
+        ) &
+        pid_host=$!
+        set +e
+        wait "$pid_device"; rc_device=$?
+        wait "$pid_host"; rc_host=$?
+        set -e
+        if (( rc_device != 0 )); then
+            echo "Device build failed! Log: build_device/parallel_build.log"
+            cat build_device/parallel_build.log
+            exit 1
+        fi
+        if (( rc_host != 0 )); then
+            echo "Host build failed! Log: build/parallel_build.log"
+            cat build/parallel_build.log
+            exit 1
+        fi
+        echo "Parallel device+host build completed successfully!"
+    else
+        build_device
+        build_host
+    fi
     # 默认模式仅从已安装的 CANN 解包部署，不重新构建 HCCL/HCOMM。
     # 显式绑定本次构建目录和 CANN 路径，避免继承其他安装的环境变量。
     echo "Deploying AICPU kernel packages from CANN..."

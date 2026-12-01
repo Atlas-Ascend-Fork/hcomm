@@ -30,6 +30,13 @@ namespace TaskGraphGeneratorV3 {
         SYNC_ALL,
         SEND_FLAG,
         RECV_FLAG,
+        COMPUTE,
+        // AIV URMA（Hcomm 层打桩）新增：值语义与 producer 侧 AivTaskType 一致（追加，不改旧值）。
+        TRANS_VALUE,
+        COMMIT_START,
+        COMMIT_END,
+        DRAIN_START,
+        DRAIN_END,
         INVALID_TYPE,
     };
 
@@ -60,6 +67,7 @@ namespace TaskGraphGeneratorV3 {
         uint64_t commId{0};
 
         AivDataSliceV3 src;
+        AivDataSliceV3 src1;
         AivDataSliceV3 dst;
         uint32_t dataType{0};
         uint32_t reduceOp{0};
@@ -75,6 +83,30 @@ namespace TaskGraphGeneratorV3 {
         RankId targetRank{INVALID_RANK_ID};
         AivDataSliceV3 flagBuffer;
         int32_t flagValue{0};
+        bool clearAfter{false};
+
+        // ---- AIV URMA ----
+        // 任务挂载的 channel 虚拟流；INVALID 表示普通 AIV 任务。
+        uint64_t urmaChannelQueueId{std::numeric_limits<uint64_t>::max()};
+        AivDataSliceV3 urmaDst;    // TransValue 的目的地址
+        uint64_t urmaValue{0};     // TransValue 的内联值（完整 64 位）
+        uint32_t urmaValueSize{0}; // TransValue 的写宽度
+        uint64_t channelHandle{0}; // 边界任务所属 channel
+        // 成对任务的任务号：CommitStart <-> CommitEnd、DrainStart <-> DrainEnd。
+        // Checker 据此直接连线，不再依赖组号配对。
+        uint32_t pairTaskId{0};
+    };
+
+    // 一次 launch 的 channel 虚拟流：与 producer 侧 UrmaChannelState 一一对应。
+    struct AivRuntimeUrmaChannelV3 {
+        uint64_t queueId{0};
+        uint64_t channelHandle{0};
+        RankId peerRank{INVALID_RANK_ID};
+        uint32_t channelIndex{0};
+        uint32_t portNum{1};
+        // 已提交组数：用于校验 channel 里的 CommitEnd 数与之一致。
+        uint64_t submittedSeq{0};
+        std::vector<AivRuntimeTaskV3> tasks;
     };
 
     struct AivRuntimeBlockSnapshotV3 {
@@ -97,6 +129,7 @@ namespace TaskGraphGeneratorV3 {
         uint64_t ubBufferSize{0};
         std::string filePath;
         std::vector<AivRuntimeBlockSnapshotV3> blocks;
+        std::vector<AivRuntimeUrmaChannelV3> urmaChannels;
     };
 
     class AivSnapshotJsonLoaderV3 {

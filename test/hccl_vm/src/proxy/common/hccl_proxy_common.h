@@ -17,6 +17,7 @@
 #include <map>
 
 #include <cstdint>
+#include <cstring>
 #include <dlfcn.h>
 #include <map>
 #include <mutex>

@@ -518,7 +518,7 @@ namespace TaskGraphGeneratorV3 {
     }
 
     HcclResult TaskGraphGeneratorV3::PushNextNode(
-        const RankNodeQueues& rankTaskQueues, NodeId currNodeId, std::vector<NodeId>& nodeQue) const
+        const RankNodeQueues& rankTaskQueues, NodeId currNodeId, std::deque<NodeId>& nodeQue) const
     {
         const TaskNode* node = GetNode(currNodeId);
         if (node == nullptr) {
@@ -566,7 +566,7 @@ namespace TaskGraphGeneratorV3 {
     }
 
     HcclResult TaskGraphGeneratorV3::ExecuteNode(
-        NodeId nodeId, std::vector<NodeId>& graphNodeQue, std::vector<uint8_t>& execFlags,
+        NodeId nodeId, std::deque<NodeId>& graphNodeQue, std::vector<uint8_t>& execFlags,
         std::vector<uint8_t>& traverseFlags) const
     {
         if (IsMainStartNodeId(nodeId)) {
@@ -951,7 +951,7 @@ namespace TaskGraphGeneratorV3 {
 
     HcclResult TaskGraphGeneratorV3::AddLocalNotifyEdges(DeviceId deviceId, const RankNodeQueues& rankTaskQueues)
     {
-        std::vector<NodeId> rankNodeQue;
+        std::deque<NodeId> rankNodeQue;
         SeenLocalRecords seenLocalRecords;
         uint64_t unmatchedCnt = 0;
         size_t matchedEdgeCount = 0;
@@ -982,7 +982,7 @@ namespace TaskGraphGeneratorV3 {
             }
 
             const NodeId currNodeId = rankNodeQue.front();
-            rankNodeQue.erase(rankNodeQue.begin());
+            rankNodeQue.pop_front();
             const TaskNode* currNode = GetNode(currNodeId);
             if (currNode == nullptr) {
                 return HCCL_E_PTR;
@@ -1070,7 +1070,7 @@ namespace TaskGraphGeneratorV3 {
     HcclResult TaskGraphGeneratorV3::AddInterRankNotifyEdges()
     {
         SeenInterRankRecords seenInterRankRecords;
-        std::vector<NodeId> graphNodeQue;
+        std::deque<NodeId> graphNodeQue;
         std::vector<uint8_t> execFlags(nodes_.size(), 0);
         std::vector<uint8_t> traverseFlags(nodes_.size(), 0);
         uint64_t unmatchedCnt = 0;
@@ -1094,7 +1094,7 @@ namespace TaskGraphGeneratorV3 {
             }
 
             const NodeId currNodeId = graphNodeQue.front();
-            graphNodeQue.erase(graphNodeQue.begin());
+            graphNodeQue.pop_front();
             const TaskNode* currNode = GetNode(currNodeId);
             if (currNode == nullptr) {
                 return HCCL_E_PTR;

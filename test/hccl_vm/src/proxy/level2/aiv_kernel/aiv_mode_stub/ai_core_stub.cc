@@ -18,6 +18,17 @@
 namespace AivSim {
 AivKernelExecutor::AivKernelExecutor() {}
 
+void AivKernelExecutor::ReportRecordError(const std::string& message) const
+{
+    if (!recordError_.empty()) {
+        // 只保留首错：后续多为连锁反应，覆盖会丢失根因；但仍打日志便于看清全貌。
+        HCCL_VM_DEBUG("AIV record error (suppressed, first error kept): {}", message);
+        return;
+    }
+    recordError_ = message;
+    HCCL_VM_ERROR("AIV record failed: {}", message);
+}
+
 /**
  * @brief 获取当前线程私有的 AIV kernel 执行器实例。
  *
@@ -62,6 +73,157 @@ void AivKernelExecutor::Reset()
     outputGlobalOffsetBase_ = 0;
     std::fill(cclBuffer_.begin(), cclBuffer_.end(), Mem{});
     std::fill(aivCommInfoBuffer_.begin(), aivCommInfoBuffer_.end(), Mem{});
+    // URMA：每 launch 的任务流与提交序号必须清零，channel 元数据与 output 注册保留。
+    // 不清空会让上一趟 launch 的效果任务串进本次快照。
+    ClearUrmaLaunchState();
+    urmaChannelsPerRank_.clear();
+    urmaChannelHandles_.clear();
+    urmaPortNums_.clear();
+    urmaSubCommRanks_.clear();
+    urmaChannelInfoCache_ = {};
+
+    urmaChannelInfoRankSize_ = 0;
+    recordError_.clear();
+}
+
+void AivKernelExecutor::ClearUrmaLaunchState() { urmaChannels_.clear(); }
+
+uint64_t
+AivKernelExecutor::RegisterUrmaChannel(uint64_t channelHandle, RankId peerRank, uint32_t channelIndex, uint32_t portNum)
+{
+    SimUrmaChannelMeta meta{};
+    meta.channelHandle = channelHandle;
+    meta.peerRank = peerRank;
+    meta.channelIndex = channelIndex;
+    meta.portNum = portNum;
+    // 元数据按 handle 缓存：同一 handle 在跨 launch 复用，peer/channelIndex 不允许漂移。
+    const auto iter = urmaChannelMeta_.find(channelHandle);
+    if (iter == urmaChannelMeta_.end()) {
+        urmaChannelMeta_.emplace(channelHandle, meta);
+    } else if (iter->second.peerRank != peerRank || iter->second.channelIndex != channelIndex) {
+        HCCL_VM_ERROR(
+            "URMA channel metadata mismatch, handle=0x{:x}, cachedPeer={}, newPeer={}, cachedCh={}, newCh={}",
+            channelHandle, iter->second.peerRank, peerRank, iter->second.channelIndex, channelIndex);
+        return 0;
+    }
+
+    for (const auto& channel : urmaChannels_) {
+        if (channel.meta.channelHandle == channelHandle) {
+            return channel.queueId;
+        }
+    }
+
+    SimUrmaChannelState state{};
+    state.meta = urmaChannelMeta_[channelHandle];
+    state.meta.portNum = portNum;
+    state.queueId = static_cast<uint64_t>(urmaChannels_.size()) + 1U; // 每 launch 从 1 开始
+    urmaChannels_.push_back(std::move(state));
+    return urmaChannels_.back().queueId;
+}
+
+SimUrmaChannelState* AivKernelExecutor::FindUrmaChannel(uint64_t channelHandle)
+{
+    for (auto& channel : urmaChannels_) {
+        if (channel.meta.channelHandle == channelHandle) {
+            return &channel;
+        }
+    }
+    return nullptr;
+}
+
+uint64_t AivKernelExecutor::NextUrmaCommitSeq(SimUrmaChannelState& channel)
+{
+    ++channel.submittedSeq;
+    return channel.submittedSeq;
+}
+
+bool AivKernelExecutor::PrepareUrmaChannelTask(uint64_t channelHandle, const std::shared_ptr<AivTask>& task)
+{
+    if (task == nullptr) {
+        HCCL_VM_ERROR("cannot prepare a null URMA task");
+        return false;
+    }
+    SimUrmaChannelState* channel = FindUrmaChannel(channelHandle);
+    if (channel == nullptr) {
+        HCCL_VM_ERROR("prepare URMA task for unknown channel, handle=0x{:x}, task={}", channelHandle, task->Describe());
+        return false;
+    }
+    task->SetRankId(rankId_);
+    task->SetDeviceId(GetDeviceId(rankId_));
+    task->SetCommId(commId_);
+    task->SetTaskId(NextTaskId());
+    // TransValue 的 handle 在构造时已由调用方传入；
+    switch (task->GetTaskType()) {
+        case AivTaskType::COMMIT_END:
+            std::static_pointer_cast<AivTaskCommitEnd>(task)->SetChannelHandle(channel->meta.channelHandle);
+            break;
+        case AivTaskType::DRAIN_START:
+            std::static_pointer_cast<AivTaskDrainStart>(task)->SetChannelHandle(channel->meta.channelHandle);
+            break;
+        default:
+            break;
+    }
+    return true;
+}
+
+bool AivKernelExecutor::SetUrmaChannelInfo(
+    const uint32_t* channelsPerRank, const uint64_t* channelHandles, const uint32_t* portNums, uint32_t rankSize)
+{
+    if (channelsPerRank == nullptr || channelHandles == nullptr || portNums == nullptr) {
+        return false;
+    }
+    urmaChannelInfoRankSize_ = rankSize;
+    urmaChannelsPerRank_.assign(channelsPerRank, channelsPerRank + rankSize);
+    urmaChannelHandles_.assign(
+        channelHandles, channelHandles + static_cast<size_t>(rankSize) * AIV_URMA_MAX_CHANNELS_PER_RANK);
+    urmaPortNums_.assign(portNums, portNums + static_cast<size_t>(rankSize) * AIV_URMA_MAX_CHANNELS_PER_RANK);
+
+    urmaChannelInfoCache_ = {};
+    urmaChannelInfoCache_.rankSize = rankSize;
+    for (uint32_t i = 0; i < rankSize; ++i) {
+        urmaChannelInfoCache_.channelsPerRank[i] = urmaChannelsPerRank_[i];
+    }
+    for (size_t i = 0; i < urmaChannelHandles_.size(); ++i) {
+        urmaChannelInfoCache_.channelHandle[i] = urmaChannelHandles_[i];
+    }
+    for (size_t i = 0; i < urmaPortNums_.size(); ++i) {
+        urmaChannelInfoCache_.portNum[i] = urmaPortNums_[i];
+    }
+    return true;
+}
+
+bool AivKernelExecutor::SetUrmaSubCommRanks(const std::vector<RankId>& ranks)
+{
+    urmaSubCommRanks_ = ranks;
+    return true;
+}
+
+RankId AivKernelExecutor::GetUrmaSubCommRank(uint32_t idx) const
+{
+    return idx < urmaSubCommRanks_.size() ? urmaSubCommRanks_[idx] : UINT32_MAX;
+}
+
+uint32_t AivKernelExecutor::GetUrmaChannelsPerRank(RankId peerRank) const
+{
+    return peerRank < urmaChannelsPerRank_.size() ? urmaChannelsPerRank_[peerRank] : 0U;
+}
+
+uint64_t AivKernelExecutor::GetUrmaChannelHandle(RankId peerRank, uint32_t channelIndex) const
+{
+    if (peerRank >= urmaChannelInfoRankSize_ || channelIndex >= AIV_URMA_MAX_CHANNELS_PER_RANK) {
+        return 0;
+    }
+    const size_t slot = static_cast<size_t>(peerRank) * AIV_URMA_MAX_CHANNELS_PER_RANK + channelIndex;
+    return slot < urmaChannelHandles_.size() ? urmaChannelHandles_[slot] : 0;
+}
+
+uint32_t AivKernelExecutor::GetUrmaPortNum(RankId peerRank, uint32_t channelIndex) const
+{
+    if (peerRank >= urmaChannelInfoRankSize_ || channelIndex >= AIV_URMA_MAX_CHANNELS_PER_RANK) {
+        return 0;
+    }
+    const size_t slot = static_cast<size_t>(peerRank) * AIV_URMA_MAX_CHANNELS_PER_RANK + channelIndex;
+    return slot < urmaPortNums_.size() ? urmaPortNums_[slot] : 0;
 }
 
 bool AivKernelExecutor::SetCommIdentity(uint64_t commId, const std::string& commName)
@@ -76,6 +238,11 @@ bool AivKernelExecutor::SetCommIdentity(uint64_t commId, const std::string& comm
     commId_ = commId;
     commName_ = commName;
     std::fill(rankDeviceIds_.begin(), rankDeviceIds_.end(), UINT32_MAX);
+    // 换了通信域，旧的 channel 元数据与 output 地址表都不能命中新资源。
+    urmaChannelMeta_.clear();
+    urmaChannels_.clear();
+    urmaPeerOutputAddrs_.clear();
+    urmaOutputViews_.clear();
     return true;
 }
 
@@ -89,51 +256,71 @@ bool AivKernelExecutor::SetDeviceId(RankId rankId, DeviceId deviceId)
     return true;
 }
 
-uint64_t AivKernelExecutor::ResolveDataSliceAddress(const AivDataSlice& slice, RankId rankId, BlockId blockId) const
-{
-    Mem buffer{};
-    switch (slice.GetType()) {
-        case AivBufferType::INPUT:
-            buffer = inBuffer_;
-            break;
-        case AivBufferType::OUTPUT:
-            buffer = outBuffer_;
-            break;
-        case AivBufferType::CCL:
-            buffer = GetCclBuffer(rankId);
-            break;
-        case AivBufferType::UB:
-            buffer = GetUbBuffer(blockId);
-            break;
-        case AivBufferType::AIV_COMM:
-            buffer = GetAivCommInfoBuffer(rankId);
-            break;
-        default:
-            return 0;
-    }
-    if (buffer.addr == 0 || slice.GetOffset() > buffer.size || slice.GetSize() > buffer.size - slice.GetOffset()) {
-        return 0;
-    }
-    return buffer.addr + slice.GetOffset();
-}
-
 Mem AivKernelExecutor::GetUbBuffer(BlockId blockId) const
 {
     return blockId < ubBufferInfos_.size() ? ubBufferInfos_[blockId] : Mem{};
 }
 
-bool AivKernelExecutor::AddUbBuffer(const Mem& buffer)
+bool AivKernelExecutor::AddUbBuffer(const Mem& buffer, void* hostAddr)
 {
     if (buffer.addr == 0 || buffer.size == 0) {
         return false;
     }
     ubBufferInfos_.push_back(buffer);
+    ubHostAddrs_.push_back(hostAddr);
     return true;
+}
+
+void* AivKernelExecutor::GetUbHostPtr(BlockId blockId, uint64_t virtualAddr) const
+{
+    // 四个前提逐个收紧且各自给出可定位的原因：block 已登记 -> 区间非空 -> 地址落在区间内 ->
+    // 宿主映射存在。任何一步不满足都返回 nullptr 并上报首错：UB 虚拟地址在本进程里不可解引用，
+    // 调用方若“退回”解引用它，只会把这里能说清的越界变成段错误，还会盖掉已经上报的根因。
+    if (blockId >= ubBufferInfos_.size() || blockId >= ubHostAddrs_.size()) {
+        HCCL_VM_ERROR(
+            "GetUbHostPtr for an unallocated AIV UB block, blockId={}, ubBufferCount={}, ubHostAddrCount={}, "
+            "virtualAddr=0x{:x}",
+            blockId, ubBufferInfos_.size(), ubHostAddrs_.size(), virtualAddr);
+        ReportRecordError("AIV UB is not allocated for the current block");
+        return nullptr;
+    }
+
+    const auto& ubBuffer = ubBufferInfos_[blockId];
+    if (ubBuffer.addr == 0 || ubBuffer.size == 0) {
+        HCCL_VM_ERROR("GetUbHostPtr on an empty AIV UB range, blockId={}, virtualAddr=0x{:x}", blockId, virtualAddr);
+        ReportRecordError("AIV UB range is empty");
+        return nullptr;
+    }
+
+    // 用减法判界而不是 addr + size：后者在 addr 接近 64 位上限时会回绕，把越界误判成命中。
+    const bool belowRange = virtualAddr < ubBuffer.addr;
+    const bool aboveRange = !belowRange && (virtualAddr - ubBuffer.addr) >= ubBuffer.size;
+    if (belowRange || aboveRange) {
+        HCCL_VM_ERROR(
+            "GetUbHostPtr outside the AIV UB range, blockId={}, virtualAddr=0x{:x}, ubRange=[0x{:x}, 0x{:x}), "
+            "ubSize={}, side={}",
+            blockId, virtualAddr, ubBuffer.addr, ubBuffer.addr + ubBuffer.size, ubBuffer.size,
+            belowRange ? "below-base" : "past-end");
+        ReportRecordError("AIV UB access is outside the block range");
+        return nullptr;
+    }
+
+    void* hostAddr = ubHostAddrs_[blockId];
+    if (hostAddr == nullptr) {
+        HCCL_VM_ERROR("GetUbHostPtr without host mapping, blockId={}, virtualAddr=0x{:x}", blockId, virtualAddr);
+        ReportRecordError("AIV UB has no host memory mapping");
+        return nullptr;
+    }
+    return static_cast<uint8_t*>(hostAddr) + (virtualAddr - ubBuffer.addr);
 }
 
 std::shared_ptr<AivCore> AivKernelExecutor::GetAivCore(int64_t blockIdx)
 {
-    return (blockIdx >= 0 && blockIdx < aivCores_.size()) ? aivCores_[blockIdx] : nullptr;
+    if (blockIdx >= 0 && static_cast<size_t>(blockIdx) < aivCores_.size()) {
+        return aivCores_[blockIdx];
+    }
+    HCCL_VM_ERROR("invalid AIV blockIdx={}", blockIdx);
+    return nullptr;
 }
 
 void AivKernelExecutor::SetIoBuffer(
@@ -211,6 +398,21 @@ AivKernelExecutor::ResolveGlobalDataSlice(uint64_t addr, uint64_t size, RankId* 
         matchedSlice.SetVirtualAddr(addr);
         return matchedSlice;
     }
+    // AIV URMA：output 视图覆盖通信域内所有 rank，而不是只识别本 rank output。
+    // 视图表来自 buffIn（host 预填），记录期把"写到对端 output"的搬运解析成 OUTPUT 切片。
+    for (size_t ownerRank = 0; ownerRank < urmaOutputViews_.size(); ++ownerRank) {
+        const auto& view = urmaOutputViews_[ownerRank];
+        if (view.viewAddr == 0 || view.viewSize == 0) {
+            continue;
+        }
+        if (AivBufferMatch(
+                addr, size, Mem{view.viewAddr, view.viewSize}, AivBufferType::OUTPUT, static_cast<RankId>(ownerRank),
+                matchedSlice, rankId)) {
+            matchedSlice.SetDeviceId(view.deviceId);
+            matchedSlice.SetVirtualAddr(addr);
+            return matchedSlice;
+        }
+    }
     for (RankId i = 0; i < rankSize_; ++i) {
         if (AivBufferMatch(addr, size, cclBuffer_[i], AivBufferType::CCL, i, matchedSlice, rankId)) {
             matchedSlice.SetDeviceId(GetDeviceId(i));
@@ -224,6 +426,9 @@ AivKernelExecutor::ResolveGlobalDataSlice(uint64_t addr, uint64_t size, RankId* 
         }
     }
 
+    // 地址既不属于本 block 的 UB，也不属于 INPUT/OUTPUT/CCL/AIV_COMM：录制出来的任务切片会缺一半
+    HCCL_VM_ERROR("unresolved AIV address={}, size={}", addr, size);
+    ReportRecordError("AIV data slice cannot be resolved to any registered buffer");
     return {};
 }
 
@@ -234,6 +439,24 @@ void AivKernelExecutor::DumpAllTasks() const
 
     for (const auto& core : aivCores_) {
         core->DumpAllTasks();
+    }
+
+    // 本 rank 的所有 AIV block 打印完后，紧跟着按同一格式打印本次 launch 的所有 URMA channel。
+    if (urmaChannels_.empty()) {
+        return;
+    }
+    HCCL_VM_DEBUG("[URMA CHANNEL]");
+
+    // 顺序：按 queueId（= channel 注册顺序 = peer 顺序）打印，不做重排。
+    // 注意 queueId 与 block 序号没有固定对应关系——block 只负责其 subComm 分片内的 peer，
+    // 所以连续读到的 ownerBlock 可能是 1,2,0 这类顺序，这是 peer→block 映射的结果.
+    for (const auto& channel : urmaChannels_) {
+        HCCL_VM_DEBUG(
+            "[queue={}] handle=0x{:x}, peerRank={}, ch={}", channel.queueId, channel.meta.channelHandle,
+            channel.meta.peerRank, channel.meta.channelIndex);
+        for (const auto& task : channel.tasks) {
+            HCCL_VM_DEBUG("    {:s}", task->Describe());
+        }
     }
 }
 
@@ -277,19 +500,15 @@ void AivCore::DumpAllTasks() const
 {
     HCCL_VM_DEBUG("[blockIdx={:d}]", blockIdx_);
 
-    HCCL_VM_DEBUG("[SCALAR] ");
-    for (const auto& task : pipeScalar_) {
-        HCCL_VM_DEBUG("    {:s}", task->Describe());
-    }
+    const auto dumpPipe = [](const char* name, const std::vector<std::shared_ptr<AivTask>>& tasks) {
+        HCCL_VM_DEBUG("[{:s}] ", name);
+        for (const auto& task : tasks) {
+            HCCL_VM_DEBUG("    {:s}", task->Describe());
+        }
+    };
 
-    HCCL_VM_DEBUG("[MTE2] ");
-    for (const auto& task : pipeMTE2_) {
-        HCCL_VM_DEBUG("    {:s}", task->Describe());
-    }
-
-    HCCL_VM_DEBUG("[MTE3] ");
-    for (const auto& task : pipeMTE3_) {
-        HCCL_VM_DEBUG("    {:s}", task->Describe());
-    }
+    dumpPipe("SCALAR", pipeScalar_);
+    dumpPipe("MTE2", pipeMTE2_);
+    dumpPipe("MTE3", pipeMTE3_);
 }
 } // namespace AivSim

@@ -24,15 +24,41 @@
 # ==================== 配置 ====================
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CODE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-BUILD_DIR="$CODE_DIR/build"
+BUILD_DIR="$CODE_DIR/build_ut"
 BIN_DIR="$BUILD_DIR/output/bin"
 TEST_DIR="$SCRIPT_DIR"
 LOG_DIR="$CODE_DIR/ut_logs"
 COV_DIR="$CODE_DIR/coverage_report"
 ENABLE_COVERAGE=0
 CMAKE_BUILD_TYPE="Debug"
-MAKE_JOBS=8
 G_TEST_STATUS=0
+
+# ccache 存在则前置 PATH(与 build.sh 一致, 对 UT 及 ExternalProject 子工程透明生效)
+if command -v ccache >/dev/null 2>&1 && [ -d /usr/lib/ccache ]; then
+    export PATH="/usr/lib/ccache:${PATH}"
+fi
+
+# 按 MemAvailable/1GB 估算并行度(实测最大编译单元峰值~0.9GB), 夹在 [1, nproc];
+# 可用环境变量 HVM_MAKE_JOBS 直接指定
+calc_make_jobs() {
+    if [[ -n "${HVM_MAKE_JOBS:-}" ]]; then
+        echo "${HVM_MAKE_JOBS}"
+        return
+    fi
+    local jobs
+    jobs=$(nproc)
+    local mem_kb
+    mem_kb=$(awk '/MemAvailable/ {print $2}' /proc/meminfo)
+    local mem_jobs=$(( mem_kb / 1024 / 1024 ))
+    if (( mem_jobs < jobs )); then
+        jobs=$mem_jobs
+    fi
+    if (( jobs < 1 )); then
+        jobs=1
+    fi
+    echo "$jobs"
+}
+MAKE_JOBS=$(calc_make_jobs)
 
 # ==================== 测试执行优化配置 ====================
 # 默认超时(秒)
@@ -121,12 +147,7 @@ step_cmake() {
     log_build "========== CMake 配置开始 =========="
     log_build "源码目录: $CODE_DIR | 构建目录: $BUILD_DIR | 类型: $CMAKE_BUILD_TYPE"
 
-    if [ -d "$BUILD_DIR" ]; then
-        echo -e "${YELLOW}清空构建目录: $BUILD_DIR${NC}"
-        # rm -rf "${BUILD_DIR:?}"/*
-    else
-        mkdir -p "$BUILD_DIR"
-    fi
+    mkdir -p "$BUILD_DIR"
     local start=$(date +%s)
     cd "$BUILD_DIR"
 set -o pipefail
@@ -699,11 +720,27 @@ is_binary_name() {
 main() {
     local args=()
     for arg in "$@"; do
-        if [ "$arg" = "--cov" ]; then
-            ENABLE_COVERAGE=1
-        else
-            args+=("$arg")
-        fi
+        case "$arg" in
+            --cov)
+                ENABLE_COVERAGE=1
+                ;;
+            -h|--help|-l|--list)
+                args+=("$arg")
+                ;;
+            -*)
+                # 未知选项 fail-fast: 防止被兜底分支拼成 "test_--xxx" 这类
+                # 不存在的 make 目标 (如误把 build.sh 的 --full 传进来),
+                # 报出误导性编译错误
+                echo -e "${RED}错误: 未知选项 '$arg'${NC}" >&2
+                echo "提示: run_ut.sh 仅支持 --cov/-h/--help/-l/--list;" >&2
+                echo "      全量编译+执行所有测试为缺省模式 (不带参数): bash $0 [--cov]" >&2
+                echo "      --full/--aicpu/--pkg 等构建模式参数属于 build.sh/build_pkg.sh" >&2
+                exit 1
+                ;;
+            *)
+                args+=("$arg")
+                ;;
+        esac
     done
 
     echo -e "${CYAN}HCCL_VM UT 测试执行脚本${NC}"
@@ -785,13 +822,6 @@ main() {
     esac
 
     log_summary "========== 脚本结束 =========="
-
-    # 清空构建目录，释放磁盘空间
-    if [ -d "$BUILD_DIR" ]; then
-        echo -e "${YELLOW}清空构建目录: $BUILD_DIR${NC}"
-        rm -rf "${BUILD_DIR:?}"/*
-        log_summary "构建目录已清空"
-    fi
 
     echo ""
     echo -e "日志目录: ${YELLOW}$LOG_DIR/$TIMESTAMP/${NC}"

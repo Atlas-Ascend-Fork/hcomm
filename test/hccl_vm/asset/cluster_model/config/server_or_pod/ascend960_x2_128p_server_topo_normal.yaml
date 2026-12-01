@@ -16,6 +16,12 @@ soc_version: "Ascend960"
 device_num: 128
 hardware_type: "950D-normal-0plus8-x2-128P-topo"
 
+# TODO(已知数据缺口, 暂不修复): 本文件缺少 port_type: "x2" 字段, 链路
+# (generate_cluster_topo.sh → servers_info.json → Server.port_type) 缺省回落 x4,
+# 性能仿真按 x4 速率 (53.125 GBps) 计算本拓扑端口带宽, 较 x2 实际值 (26.5625 GBps)
+# 高估一倍。经评审暂不补字段 (该拓扑后续可能删除); 若保留使用, 补上
+# port_type: "x2" 即可 (参考 ascend960_server_topo_clos.yaml)。
+
 device_ports_allocate_map:
  # port分配表: 0: 不使用, 1: device直连, 2: device连交换机, 3: d2h端口
  #                 portId:  0  1  2  3  4  5  6  7  8  9  10 11 12 13 14 15 16 17 18 19

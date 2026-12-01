@@ -65,33 +65,42 @@
              Field(counterSize), Field(counterDevAddr), PrimaryKey(id), Index(opDetailId),                                                         \
              ForeignKey(opDetailId, sim::operation::OpDetailTab::id, OnDelete::Cascade)))                                                          \
             Table(                                                                                                                                 \
-                sim::operation::SyncRecordTab,                                                                                                     \
-                (Version(1), Scope::Static, Field(id, AutoIncrement), Field(pid), Field(rankId), Field(rankSize),                                  \
-                 Field(syncIter), Field(streamId), Field(status), PrimaryKey(id), Index(status)))                                                  \
+                sim::operation::AivUrmaOutputTab,                                                                                                  \
+                /* Version(5)：levelOffset 改名 levelOutputOffset（语义=本级视图相对 op 基址的偏移），
+                   peerOffsets 改为 uint64_t 定长数组 + peerOffsetCount（64 位语义，BYTES 列）；仅改列名不改索引 */ \
+                (Version(5), Scope::Static, Field(id, AutoIncrement), Field(commHash), Field(opIter), Field(rankId),                               \
+                 Field(deviceId), Field(subCommRankLevel), Field(outputBaseAddr),                                                                  \
+                 Field(outputViewAddr), Field(outputViewSize), Field(levelOutputOffset), Field(peerOffsetCount), Field(peerOffsets, Blob), PrimaryKey(id),                             \
+                 Index(commHash, opIter, subCommRankLevel, rankId)))                                                                               \
                 Table(                                                                                                                             \
-                    sim::operation::CcuChannelTab,                                                                                                 \
-                    (Version(1), Scope::Static, Field(id, AutoIncrement), Field(channelId), Field(srcDieId),                                       \
-                     Field(dstDieId), Field(srcDeviceId), Field(dstDeviceId), Field(srcRankId), Field(dstRankId),                                  \
-                     Field(leid, Blob), Field(reid, Blob), Field(protocol), Field(jettyNum), Field(jettyId, Blob),                                 \
-                     PrimaryKey(id), Index(channelId)))                                                                                            \
+                    sim::operation::SyncRecordTab,                                                                                                 \
+                    (Version(1), Scope::Static, Field(id, AutoIncrement), Field(pid), Field(rankId), Field(rankSize),                              \
+                     Field(syncIter), Field(streamId), Field(status), PrimaryKey(id), Index(status)))                                              \
                     Table(                                                                                                                         \
-                        sim::operation::JettyMapTab,                                                                                               \
-                        (Version(1), Scope::Static, Field(id, AutoIncrement), Field(opDetailId), Field(srcDieId),                                  \
-                         Field(dstDieId), Field(srcRankId), Field(dstRankId), Field(leid, Blob), Field(reid, Blob),                                \
-                         Field(protocol), PrimaryKey(id), Index(opDetailId), Index(srcDieId, dstDieId)))                                           \
+                        sim::operation::CcuChannelTab,                                                                                             \
+                        (Version(1), Scope::Static, Field(id, AutoIncrement), Field(channelId), Field(srcDieId),                                   \
+                         Field(dstDieId), Field(srcDeviceId), Field(dstDeviceId), Field(srcRankId), Field(dstRankId),                              \
+                         Field(leid, Blob), Field(reid, Blob), Field(protocol), Field(jettyNum), Field(jettyId, Blob),                             \
+                         PrimaryKey(id), Index(channelId)))                                                                                        \
                         Table(                                                                                                                     \
-                            sim::operation::CcuInstrResTab,                                                                                        \
-                            (Version(1), Scope::Static, Field(id, AutoIncrement), Field(deviceId), Field(dieId),                                   \
-                             Field(instrCount), Field(instrSpace, Blob), PrimaryKey(id), Index(deviceId, dieId)))                                  \
+                            sim::operation::JettyMapTab,                                                                                           \
+                            (Version(1), Scope::Static, Field(id, AutoIncrement), Field(opDetailId), Field(srcDieId),                              \
+                             Field(dstDieId), Field(srcRankId), Field(dstRankId), Field(leid, Blob),                                               \
+                             Field(reid, Blob), Field(protocol), PrimaryKey(id), Index(opDetailId),                                                \
+                             Index(srcDieId, dstDieId)))                                                                                           \
                             Table(                                                                                                                 \
-                                sim::operation::CcuInstrTab,                                                                                       \
-                                (Version(1), Scope::Static, Field(id, AutoIncrement), Field(ccuInstrResId),                                        \
-                                 Field(startId), Field(instrInfoSize), PrimaryKey(id),                                                             \
-                                 ForeignKey(                                                                                                       \
-                                     ccuInstrResId, sim::operation::CcuInstrResTab::id,                                                            \
-                                     OnDelete::Cascade))) /* (streamId,isDone)：任务完成度聚合（streamId 过滤 + isDone                  \
-                                                             匹配计数）的 覆盖索引；独立 isDone                                       \
-                                                             索引仍服务只按完成态过滤的查询 */                                      \
+                                sim::operation::CcuInstrResTab,                                                                                    \
+                                (Version(1), Scope::Static, Field(id, AutoIncrement), Field(deviceId), Field(dieId),                               \
+                                 Field(instrCount), Field(instrSpace, Blob), PrimaryKey(id), Index(deviceId, dieId)))                              \
+                                Table(                                                                                                             \
+                                    sim::operation::CcuInstrTab,                                                                                   \
+                                    (Version(1), Scope::Static, Field(id, AutoIncrement), Field(ccuInstrResId),                                    \
+                                     Field(startId), Field(instrInfoSize), PrimaryKey(id),                                                         \
+                                     ForeignKey(                                                                                                   \
+                                         ccuInstrResId, sim::operation::CcuInstrResTab::id,                                                        \
+                                         OnDelete::Cascade))) /* (streamId,isDone)：任务完成度聚合（streamId 过滤 +                     \
+                                                                 isDone 匹配计数）的 覆盖索引；独立 isDone                            \
+                                                                 索引仍服务只按完成态过滤的查询 */                                  \
         Table(                                                                                                                                     \
             sim::operation::OpTaskTab,                                                                                                             \
             (Version(1), Scope::DynamicPid, Field(id, AutoIncrement), Field(pid), Field(opDetailId), Field(deviceId),                              \
@@ -224,6 +233,13 @@ int QueryCurrentOpMemInfoByRank(uint32_t rankId, OpMemInfoTab& out);
 int QueryCurrentOpMemInfo(uint64_t commId, uint32_t deviceId, OpMemInfoTab& out);
 // 由 opDetailId 定位对应算子内存信息（图模式录制/重放复制内存上下文用）。
 int QueryOpMemInfoByOpDetailId(uint32_t opDetailId, OpMemInfoTab& out);
+// AIV URMA output 注册：同一 (commHash, opIter, subCommRankLevel, rankId) 重复下发时覆盖，供全 rank 预填。
+// 级号必须参与键：同一轮算子的各级 output 视图不同，跨级复用行会把数据写到错位地址。
+int RegisterAivUrmaOutput(AivUrmaOutputTab& rec);
+int QueryAivUrmaOutputs(
+    uint64_t commHash, uint32_t opIter, uint32_t subCommRankLevel, std::vector<AivUrmaOutputTab>& out);
+// 查询全部已登记计数槽的内存行（counterAddr!=0 && counterSize>0），供 runner 私有地址匹配建表。
+int QueryAllCounterOpMemInfos(std::vector<OpMemInfoTab>& out);
 int UpdateOpMemCclBuffer(uint64_t cclAddr, uint64_t cclSize);
 // 卡死检测计数槽（head/tail/addOne）地址与大小回填：counterAddr 为仿真设备虚拟地址，
 // counterDevAddr 为业务侧持有的 device 进程映射址（CCU 指令立即数用的是它）。

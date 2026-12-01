@@ -16,6 +16,11 @@
 
 #include "sim_capacity_limits.h"
 
+// 本 DB 头不 include sim_common_defs.h：checker 内部头 task_meta_defs.h 与它共用
+// include guard（HCCL_COMMON_DEFS_H，二者互斥）
+// 值必须与 AivCommInfoLayout::URMA_MAX_RANK_SIZE 一致。
+constexpr uint32_t AIV_URMA_OUTPUT_PEER_OFFSET_CAP = 1024;
+
 namespace sim::operation {
 enum class DbType {
     SQLITE3,
@@ -74,6 +79,42 @@ struct OpMemInfoTab {
     uint64_t counterAddr{0};
     uint64_t counterSize{0};
     uint64_t counterDevAddr{0};
+};
+
+// AIV URMA output 注册项：每 rank、每轮算子一行。
+//
+// 它是本 rank 在记录期下发 kernel 时写入的一张"多方约定汇合表：
+//   1. 汇合（rendezvous）：每个 rank 的 proxy 先写入自己这一行，再轮询等待本轮
+//      (commHash, opIter) 下 rankId 覆盖满 rankSize —— 各 rank 进程异步下发，必须有一个
+//      约定好的汇合点才能拿到"全部 rank 的输出地址"，这是纯等待，不是数据同步；
+//   2. 偏移交换：peerOffsets 让写入方知道"我该写到对方输出的哪个偏移"。这是 owner 的私有
+//      信息（AllToAllV 的 recvDispls），请求方的 opDetail 里没有，opMemInfo 也不表达切片；
+//   3. 记录期预填：仿真只记录不执行，kernel 内生成的地址交换任务不会真的把地址写进对端
+//      通信区，所以记录期读"对端 output 地址槽"必须靠这里预填，否则 ReadPeerOutputAddr 无值。
+//
+// 行键 (commHash, opIter, rankId) 每次注册先删后插，保证每轮独立、可重入；commHash 是跨进程
+// 唯一键（OpDetailTab.commId 是进程内行号，无法跨 rank 关联）。
+// peerOffsets 是 64 位偏移数组（与 hccl 侧 recvDispls / 地址槽同为 uint64_t），
+// 按“请求方 rank”索引，单位为字节；peerOffsetCount 给有效元素个数（= 参与汇合的 rank 数）。
+// AllGather 全为 0；AllToAllV 可表达 recvDispls[peer] * dataTypeSize。
+struct AivUrmaOutputTab {
+    uint32_t id;
+    uint64_t commHash;
+    uint32_t opIter;
+    uint32_t rankId; // 输出所属 rank
+    uint32_t deviceId;
+    // 多级算法的级号（对应 kernel 入参 subCommRankLevel）。同一轮算子的各级视图不同，
+    // 汇合必须按级隔离，否则会读到对端上一级留下的行（视图偏移不同 → 写到错位地址）。
+    uint32_t subCommRankLevel;
+    // op 级基址：算子入口申请的整个 output buffer，各级相同（由 opMemInfo 的 output 区间确定）。
+    uint64_t outputBaseAddr;
+    // 本级视图：本级 kernel 的 output 入参（= outputBaseAddr + levelOffset）。多级算法会按级平移
+    uint64_t outputViewAddr;
+    uint64_t outputViewSize;
+    // 本级视图相对 op 基址的偏移；读侧用它校验 view == base + levelOffset。
+    uint64_t levelOutputOffset;
+    uint32_t peerOffsetCount;
+    uint64_t peerOffsets[AIV_URMA_OUTPUT_PEER_OFFSET_CAP];
 };
 
 struct SyncRecordTab {

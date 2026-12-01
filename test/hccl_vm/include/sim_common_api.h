@@ -36,7 +36,13 @@ std::string GetDataTypeStr(HcclDataType type);
 std::string GetReduceOpStr(HcclReduceOp op);
 
 #if !defined(NO_YAML_CONFIG) && defined(HAVE_YAML_CPP)
-bool ParseTopoMetaYaml(const std::string& fileName, TopoMeta& topo);
+// strict=true 时(mock-comm入口)对配置做校验, 任一不满足即失败:
+//   1. meta.podNum/serNum/rankNum(及声明的boardNum)必须与topology实际统计一致
+//   2. 同一podId内serId不能重复(同一serId下boardId不能重复)
+//   3. 同一ranks列表内local_id不能重复
+//   4. 一个配置文件内podId不能重复
+// strict=false(默认)沿用宽松解析, 供运行时复解析既有行为不变。
+bool ParseTopoMetaYaml(const std::string& fileName, TopoMeta& topo, bool strict = false);
 #endif
 
 #endif // SIM_COMMON_API_H

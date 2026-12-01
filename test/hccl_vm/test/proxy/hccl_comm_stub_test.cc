@@ -9,6 +9,8 @@
  */
 
 #include <cstdint>
+#include <cstdlib>
+#include <string>
 #include <gtest/gtest.h>
 
 #include "hccl/hccl.h"
@@ -158,4 +160,76 @@ TEST_F(HcclCommStubTest, HcclCommInitRootInfo_BoundaryValues)
 
     // Test with larger nRanks
     EXPECT_NO_THROW(HcclCommInitRootInfo(1024, &rootInfo, 0, &comm));
+}
+
+// level1 路由回归: 拓扑探测放行改造后, HcclCommInitRootInfo[Config] 仅 estimate 模式
+// 走 RANK_TABLE_FILE 静态建域, level1 漏配分支会误入真实 hcomm 探测(合成 rootinfo
+// 127.0.1.1 导致 connect 拒绝/超时)。本组用例验证 level1 必须回到静态建域路径。
+// 清空 LD_LIBRARY_PATH 使放行分支的 dlopen("libhccl.so") 兜底确定性失败,
+// 修复前放行分支返回 HCCL_E_NOT_SUPPORT, 与静态分支错误码可区分。
+class Level1RootInfoRoutingTest : public testing::Test {
+protected:
+    /** @brief 备份并清空 LD_LIBRARY_PATH, 置 HCCL_VM_LEVEL=1, 清 RANK_TABLE_FILE。 */
+    void SetUp() override
+    {
+        const char* oldLdPath = std::getenv("LD_LIBRARY_PATH");
+        if (oldLdPath != nullptr) {
+            m_savedLdPath = oldLdPath;
+            m_hadLdPath = true;
+        }
+        unsetenv("LD_LIBRARY_PATH");
+        setenv("HCCL_VM_LEVEL", "1", 1);
+        unsetenv("RANK_TABLE_FILE");
+    }
+
+    /** @brief 恢复 LD_LIBRARY_PATH, 清理 HCCL_VM_LEVEL 与 RANK_TABLE_FILE。 */
+    void TearDown() override
+    {
+        if (m_hadLdPath) {
+            setenv("LD_LIBRARY_PATH", m_savedLdPath.c_str(), 1);
+        } else {
+            unsetenv("LD_LIBRARY_PATH");
+        }
+        unsetenv("HCCL_VM_LEVEL");
+        unsetenv("RANK_TABLE_FILE");
+    }
+
+    std::string m_savedLdPath;
+    bool m_hadLdPath = false;
+};
+
+/** @brief level1 未设 RANK_TABLE_FILE: 应走静态建域分支报 HCCL_E_INTERNAL, 而非放行真实 hcomm。 */
+TEST_F(Level1RootInfoRoutingTest, RootInfo_NoRankTableFile_ReturnsInternal)
+{
+    HcclRootInfo rootInfo = {0};
+    HcclComm comm = nullptr;
+    EXPECT_EQ(HcclCommInitRootInfo(2, &rootInfo, 0, &comm), HCCL_E_INTERNAL);
+}
+
+/** @brief level1 未设 RANK_TABLE_FILE(Config 版): 应走静态建域分支报 HCCL_E_INTERNAL。 */
+TEST_F(Level1RootInfoRoutingTest, RootInfoConfig_NoRankTableFile_ReturnsInternal)
+{
+    HcclRootInfo rootInfo = {0};
+    HcclCommConfig config = {0};
+    HcclComm comm = nullptr;
+    EXPECT_EQ(HcclCommInitRootInfoConfig(2, &rootInfo, 0, &config, &comm), HCCL_E_INTERNAL);
+}
+
+/** @brief level1 ranktable 文件不存在: 应进入 CreateLevel1Communicator 的加载失败路径(HCCL_E_OPEN_FILE_FAILURE)。 */
+TEST_F(Level1RootInfoRoutingTest, RootInfo_InvalidRankTableFile_ReturnsOpenFileFailure)
+{
+    setenv("RANK_TABLE_FILE", "/tmp/opencode/nonexistent_ranktable_level1.json", 1);
+    HcclRootInfo rootInfo = {0};
+    HcclComm comm = nullptr;
+    EXPECT_EQ(HcclCommInitRootInfo(2, &rootInfo, 0, &comm), HCCL_E_OPEN_FILE_FAILURE);
+}
+
+/** @brief level1 ranktable 文件不存在(Config 版): 应进入 CreateLevel1Communicator 的加载失败路径。 */
+TEST_F(Level1RootInfoRoutingTest, RootInfoConfig_InvalidRankTableFile_ReturnsOpenFileFailure)
+{
+    setenv("RANK_TABLE_FILE", "/tmp/opencode/nonexistent_ranktable_level1.json", 1);
+    HcclRootInfo rootInfo = {0};
+    HcclCommConfig config = {0};
+    HcclComm comm = nullptr;
+    EXPECT_EQ(HcclCommInitRootInfoConfig(2, &rootInfo, 0, &config, &comm), HCCL_E_OPEN_FILE_FAILURE);
 }

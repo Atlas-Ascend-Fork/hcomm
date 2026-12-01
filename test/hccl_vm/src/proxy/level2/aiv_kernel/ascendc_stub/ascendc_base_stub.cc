@@ -29,6 +29,8 @@ std::string GetPipeName(pipe_t pipe)
             return "MTE3";
         case PIPE_S:
             return "SCALAR";
+        case PIPE_NONE:
+            return "-";
         default:
             return "UNKNOWN";
     }

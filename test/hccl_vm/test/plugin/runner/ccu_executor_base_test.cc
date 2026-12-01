@@ -19,6 +19,7 @@
 #include "ccu_microcode_common_v1.h"
 #include "ccu_resource_common.h"
 #include "ccu_resource_manager.h"
+#include "ccu_test_caps.h"
 
 #include "ccu_simulator.h"
 #include "ccu_simulator_base.h"
@@ -51,7 +52,7 @@ protected:
     void SetUp() override
     {
         auto& mgr = CcuResourceManager::GetInstance();
-        mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {});
+        mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
 
         CcuInstr instr;
         memset(&instr, 0, sizeof(CcuInstr));
@@ -89,7 +90,7 @@ TEST_F(CcuExecutorBaseTest, SetCkeSignal_WithExistingValue)
 TEST_F(CcuExecutorBaseTest, SetRmtCKESignal)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(1, 4, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(1, 4, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     mgr.UpdateCkeValue(1, 0, 0, 0x0000);
     executor_->SetRmtCKESignal(mgr, 1, 0, 0, 0x00FF);
     uint16_t val = mgr.GetCkeValue(1, 0, 0);

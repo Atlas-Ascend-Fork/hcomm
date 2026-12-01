@@ -40,6 +40,12 @@
 
 extern uint64_t g_cur_server_key;
 
+/**
+ * @brief 按需拉起指定 rank 的 AICPU device 仿真进程（已存活则跳过）。
+ * @param rankId    输入：rank 编号，用于生成 device 进程配置。
+ * @param deviceKey 输入：设备键，定位进程管理器与配置。
+ * @note 进程创建失败时直接 exit(EXIT_FAILURE) 终止仿真（与既有行为一致）。
+ */
 static void TryLaunchAicpuDevProcForRank(int32_t rankId, uint32_t deviceKey)
 {
     auto& procMgr = sim::GetAicpuProcMgr(deviceKey);
@@ -56,18 +62,18 @@ static void TryLaunchAicpuDevProcForRank(int32_t rankId, uint32_t deviceKey)
     HCCL_VM_INFO("device process for rankId[{}] launched, pid={}", rankId, procMgr.GetPid());
 }
 
-constexpr uint32_t MAX_THREAD_PER_COMM = 40;
 constexpr uint32_t MAX_CHANNEL_NUM = 1024 * 1024;
 constexpr uint64_t CCU_DEFAULT_NOTIFY_NUM = 8;
 
-// 单线程/单通道 Notify 上限：与 DB 模型 notifyId 数组容量对齐（sim::runtime::HcclThread.notifyId /
-// sim::runtime::HcclChannel.notifyId）；线程容量已对齐真实 hcomm 的 HCOMM_NOTIFY_MAX_NUM=256
-constexpr uint32_t MAX_NOTIFY_PER_THREAD = sim::runtime::SIM_HCCL_THREAD_MAX_NOTIFY;
+// 单线程 Notify 受理上限对齐真实 hcomm：coll_communicator_mgr/api_c_adpt/resource/thread_c_adpt.cc
+// HcclThreadAcquire 拒绝 notifyNumPerThread > UINT16_MAX（ThreadConfig.notifyNumPerThread 为 uint16）。
+// DB 槽位容量 SIM_HCCL_THREAD_MAX_NOTIFY=65536 覆盖全部合法取值（见 sim_models.h）。
+constexpr uint32_t MAX_NOTIFY_PER_THREAD = UINT16_MAX;
+// 单通道 Notify 上限：与 DB 模型 HcclChannel.notifyId 定长数组容量对齐
 constexpr uint32_t MAX_NOTIFY_PER_CHANNEL = sim::runtime::SIM_HCCL_CHANNEL_MAX_NOTIFY;
 
-// 每通信域 Notify 总预算 = 满配线程数 x 每线程容量。
-// 真实 hcomm ThreadMgr 不设通信域级总量上限，此处保留模拟器资源建模预算，取满配口径避免魔鬼数字。
-constexpr uint64_t MAX_NOTIFY_PER_COMM = static_cast<uint64_t>(MAX_THREAD_PER_COMM) * MAX_NOTIFY_PER_THREAD;
+// 通信域级不设累计线程/Notify 预算：真实 hcomm ThreadMgr 按 (engine,type) 池复用、只扩缺口，
+// acquire 路径仅校验 threadNum 非零（setThreadNum 配置默认 0xffffffff，单次上限校验实际不触发）。
 
 // 等待远端记录就绪的轮询参数：每 10ms 轮询一次存储层；总超时默认 10s，
 // 可经 HCCL 官方建链超时环境变量 HCCL_CONNECT_TIMEOUT（单位秒）覆盖，见 GetRemoteRecordWaitTimeoutMs。
@@ -121,6 +127,91 @@ static inline void ReleaseChannelNotifies(const sim::runtime::HcclChannel& rec)
                 HcclSim::Storage::Eq(&sim::runtime::Notify::id, rec.notifyId[n]));
         }
     }
+}
+
+// 前置声明供池复用（两个助手的定义位于本文件 extern "C" 块内，链接性须一致）
+extern "C" {
+static HcclResult SupplementDedicatedThreadNotify(ThreadHandle handle, uint32_t target, uint64_t createCtxId);
+static HcclResult CreateStreamThreadRecord(
+    uint64_t commId, CommEngine engine, aclrtStream stream, uint32_t notifyNum, uint64_t createCtxId,
+    ThreadHandle* thread);
+}
+
+/**
+ * @brief 回滚本次 acquire 新建的线程记录（释放 Notify、删除记录并清零句柄）。
+ *
+ * 仅回滚缺口新建部分；池内复用线程的 Notify 补充保持 hcomm max 语义（只增不减），不回退。
+ *
+ * @param threads 输出：线程句柄数组，回滚区间内句柄清零。
+ * @param from    输入：新建线程起始下标（含），即池复用条数。
+ * @param upTo    输入：新建线程结束下标（不含），即失败条目下标。
+ */
+static void RollbackNewThreads(ThreadHandle* threads, uint32_t from, uint32_t upTo)
+{
+    for (uint32_t j = from; j < upTo; ++j) {
+        if (threads[j] == 0u) {
+            continue;
+        }
+        auto prev = sim::runtime::Db::GetById<sim::runtime::HcclThread>(threads[j]);
+        if (prev.ok()) {
+            ReleaseThreadNotifies(*prev);
+        }
+        sim::runtime::Db::Delete<sim::runtime::HcclThread>(
+            HcclSim::Storage::Eq(&sim::runtime::HcclThread::id, threads[j]));
+        threads[j] = 0u;
+    }
+}
+
+/**
+ * @brief 按 (commId, engine) 线程池获取线程：复用已有 → 按需补 Notify → 只建缺口。
+ *
+ * 对齐真实 hcomm ThreadMgr::HcclThreadAcquireV2（SupplementNotify + SupplementThread）：
+ * 池内前 min(已有, threadNum) 条直接返回句柄并按 max 语义补 Notify，仅为差额新建记录；
+ * 物理线程只增不减，通信域销毁时才释放。GetByPred 默认按主键 id 升序，即入池顺序。
+ *
+ * @param commId        输入：通信域 id。
+ * @param engine        输入：通信引擎类型（池键之一）。
+ * @param threadNum     输入：本次请求线程数（非零，调用方已校验）。
+ * @param notifyTargets 输入：每条线程的目标 Notify 数，长度 threadNum（调用方已校验上限）。
+ * @param threads       输出：线程句柄数组，长度 threadNum；失败时新建部分回滚清零。
+ * @return HcclResult 成功返回 HCCL_SUCCESS，其他失败。
+ */
+static HcclResult AcquireThreadPool(
+    uint64_t commId, CommEngine engine, uint32_t threadNum, const uint32_t* notifyTargets, ThreadHandle* threads)
+{
+    sim::runtime::Runner runner;
+    if (!sim::runtime::GetCurrRunnerTls(g_cur_server_key, runner)) {
+        HCCL_VM_ERROR("{}: GetCurrRunnerTls failed", __func__);
+        return HCCL_E_INTERNAL;
+    }
+    auto pool = sim::runtime::Db::GetByPred<sim::runtime::HcclThread>(HcclSim::Storage::And(
+        HcclSim::Storage::Eq(&sim::runtime::HcclThread::commId, commId),
+        HcclSim::Storage::Eq(&sim::runtime::HcclThread::engine, static_cast<uint8_t>(engine))));
+    if (!pool.ok()) {
+        HCCL_VM_ERROR("{}: query thread pool failed, commId={:d}", __func__, commId);
+        return HCCL_E_INTERNAL;
+    }
+    for (uint32_t i = 0; i < threadNum; ++i) {
+        threads[i] = 0u;
+    }
+
+    const uint32_t reuseNum = std::min(static_cast<uint32_t>(pool->size()), threadNum);
+    for (uint32_t i = 0; i < reuseNum; ++i) {
+        threads[i] = static_cast<ThreadHandle>((*pool)[i].id);
+        HcclResult ret = SupplementDedicatedThreadNotify(threads[i], notifyTargets[i], runner.current_ctx_id);
+        if (ret != HCCL_SUCCESS) {
+            return ret;
+        }
+    }
+    for (uint32_t i = reuseNum; i < threadNum; ++i) {
+        HcclResult ret
+            = CreateStreamThreadRecord(commId, engine, nullptr, notifyTargets[i], runner.current_ctx_id, &threads[i]);
+        if (ret != HCCL_SUCCESS) {
+            RollbackNewThreads(threads, reuseNum, i);
+            return ret;
+        }
+    }
+    return HCCL_SUCCESS;
 }
 
 #ifdef __cplusplus
@@ -223,9 +314,11 @@ HcclResult HcclStuckDetectGetCounterAddr(
 /**
  * @brief 基于通信域获取通信线程。
  *
- * 根据传入的引擎类型、线程数量和每条线程的Notify数量，在数据库中创建对应数量的
- * HcclThread记录，并将每条线程的句柄（DB主键）填充到threads输出数组中。
- * 同一通信域内线程条数与 Notify 总量受文件顶部 MAX_THREAD_PER_COMM（40） / MAX_NOTIFY_PER_COMM（10240） 预算约束。
+ * 对齐真实 hcomm ThreadMgr 池语义：同通信域内按 (commId, engine) 池复用已有线程
+ * （前 min(已有, threadNum) 条直接返回句柄，Notify 按 max 语义补足），仅为缺口新建
+ * HcclThread 记录；物理线程只增不减，通信域销毁时才释放。
+ * hcomm acquire 路径无通信域级累计线程/Notify 预算：threadNum 仅校验非零（u32 全量有效），
+ * notifyNumPerThread 上限 UINT16_MAX（见文件顶部 MAX_NOTIFY_PER_THREAD）。
  *
  * @param comm 输入：通信域句柄。
  * @param engine 输入：通信引擎类型。
@@ -236,57 +329,20 @@ HcclResult HcclStuckDetectGetCounterAddr(
  * @return HcclResult 接口成功返回HCCL_SUCCESS，其他失败。
  * @retval HCCL_SUCCESS 获取成功
  * @retval HCCL_E_PTR comm或threads指针为空
- * @retval HCCL_E_PARA threadNum为0或超过单域上限
- * @retval HCCL_E_INTERNAL 通信域不存在或DB写入失败或超出资源上限
+ * @retval HCCL_E_PARA threadNum为0或notifyNumPerThread超过单线程上限
+ * @retval HCCL_E_INTERNAL 通信域不存在或DB读写失败
  */
 HcclResult HcclThreadAcquire(
     HcclComm comm, CommEngine engine, uint32_t threadNum, uint32_t notifyNumPerThread, ThreadHandle* threads)
 {
-    if (comm == nullptr) {
-        HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+    if (comm == nullptr || threads == nullptr) {
+        HCCL_VM_ERROR("{}: comm or threads is nullptr", __func__);
         return HCCL_E_PTR;
     }
     if (threadNum == 0) {
         HCCL_VM_ERROR("{}: threadNum is 0", __func__);
         return HCCL_E_PARA;
     }
-
-    uint64_t commId = reinterpret_cast<uint64_t>(comm);
-
-    auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
-    if (!optComm.ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
-        return HCCL_E_INTERNAL;
-    }
-
-    auto existingThreads = sim::runtime::Db::GetByPred<sim::runtime::HcclThread>(
-        HcclSim::Storage::Eq(&sim::runtime::HcclThread::commId, commId));
-
-    uint32_t existingThreadCount = existingThreads.ok() ? static_cast<uint32_t>(existingThreads->size()) : 0U;
-    if (existingThreadCount + threadNum > MAX_THREAD_PER_COMM) {
-        HCCL_VM_ERROR(
-            "{}: threadNum {:d} exceeds limit, existing {:d}, max {:d}", __func__, threadNum, existingThreadCount,
-            MAX_THREAD_PER_COMM);
-        return HCCL_E_INTERNAL;
-    }
-
-    uint64_t existingNotifyCount = 0;
-    if (existingThreads.ok()) {
-        for (const auto& t : *existingThreads) {
-            existingNotifyCount += t.notifyNum;
-        }
-    }
-    // 计算新增 Notify 总数 = 线程数 × 每线程 Notify 数
-    // 使用 uint64_t 防止乘法溢出（threadNum 最大 40，notifyNumPerThread 可能很大）
-    uint64_t newNotifyCount = static_cast<uint64_t>(threadNum) * notifyNumPerThread;
-    if (existingNotifyCount + newNotifyCount > MAX_NOTIFY_PER_COMM) {
-        HCCL_VM_ERROR(
-            "{}: notify count exceeds limit, existing {:d}, new {:d}, max {:d}", __func__, existingNotifyCount,
-            newNotifyCount, MAX_NOTIFY_PER_COMM);
-        return HCCL_E_INTERNAL;
-    }
-
-    // 单线程 Notify 数量不得超过 HcclThread.notifyId 数组容量
     if (notifyNumPerThread > MAX_NOTIFY_PER_THREAD) {
         HCCL_VM_ERROR(
             "{}: notifyNumPerThread={:d} exceeds per-thread cap {:d}", __func__, notifyNumPerThread,
@@ -294,76 +350,17 @@ HcclResult HcclThreadAcquire(
         return HCCL_E_PARA;
     }
 
-    // 获取当前 runner，用于为 Notify 记录填写 create_ctx_id
-    sim::runtime::Runner runner;
-    if (!sim::runtime::GetCurrRunnerTls(g_cur_server_key, runner)) {
-        HCCL_VM_ERROR("{}: GetCurrRunnerTls failed", __func__);
+    uint64_t commId = reinterpret_cast<uint64_t>(comm);
+    if (!sim::runtime::Db::GetById<sim::runtime::Communicator>(commId).ok()) {
+        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
         return HCCL_E_INTERNAL;
     }
-    uint64_t createCtxId = runner.current_ctx_id;
 
-    auto rollbackPrevThreads = [threads](uint32_t upTo) {
-        for (uint32_t j = 0; j < upTo; ++j) {
-            if (threads[j] == 0u) {
-                continue;
-            }
-            auto prev = sim::runtime::Db::GetById<sim::runtime::HcclThread>(threads[j]);
-            if (prev.ok()) {
-                ReleaseThreadNotifies(*prev);
-            }
-            sim::runtime::Db::Delete<sim::runtime::HcclThread>(
-                HcclSim::Storage::Eq(&sim::runtime::HcclThread::id, threads[j]));
-            threads[j] = 0u;
-        }
-    };
-
-    // 批量创建线程记录，每个线程分配独立的 DB 主键作为句柄
-    // 每条线程同步在 Notify 表中插入 notifyNumPerThread 条记录，并将 id 存入 notifyId 数组
-    for (uint32_t i = 0; i < threadNum; i++) {
-        sim::runtime::HcclThread hcclThread{};
-        hcclThread.commId = commId;
-        hcclThread.engine = static_cast<uint8_t>(engine);
-        hcclThread.notifyNum = static_cast<uint16_t>(notifyNumPerThread);
-        aclrtStream stream = nullptr;
-        if (aclrtCreateStream(&stream) != ACL_SUCCESS) {
-            HCCL_VM_ERROR("{}: aclrtCreateStream failed (i={:d})", __func__, i);
-            rollbackPrevThreads(i);
-            return HCCL_E_INTERNAL;
-        }
-        hcclThread.streamId = reinterpret_cast<uint64_t>(stream);
-
-        // 逐条创建 Notify 记录：device_notify_seq / value 不填写，create_ctx_id 取自 runner
-        bool notifyOk = true;
-        for (uint32_t n = 0; n < notifyNumPerThread; ++n) {
-            sim::runtime::Notify notify{};
-            notify.create_ctx_id = createCtxId;
-            auto nidResult = sim::runtime::Db::Add<sim::runtime::Notify>(notify);
-            if (!nidResult.ok()) {
-                HCCL_VM_ERROR("{}: failed to add Notify record (i={:d}, n={:d})", __func__, i, n);
-                for (uint32_t k = 0; k < n; ++k) {
-                    sim::runtime::Db::Delete<sim::runtime::Notify>(
-                        HcclSim::Storage::Eq(&sim::runtime::Notify::id, hcclThread.notifyId[k]));
-                }
-                notifyOk = false;
-                break;
-            }
-            hcclThread.notifyId[n] = static_cast<uint32_t>(notify.id);
-        }
-        if (!notifyOk) {
-            rollbackPrevThreads(i);
-            return HCCL_E_INTERNAL;
-        }
-
-        auto threadIdResult = sim::runtime::Db::Add<sim::runtime::HcclThread>(hcclThread);
-        if (!threadIdResult.ok()) {
-            HCCL_VM_ERROR("{}: failed to add HcclThread index {:d}", __func__, i);
-            ReleaseThreadNotifies(hcclThread);
-            rollbackPrevThreads(i);
-            return HCCL_E_INTERNAL;
-        }
-        threads[i] = static_cast<ThreadHandle>(hcclThread.id);
+    std::vector<uint32_t> notifyTargets(threadNum, notifyNumPerThread);
+    HcclResult ret = AcquireThreadPool(commId, engine, threadNum, notifyTargets.data(), threads);
+    if (ret != HCCL_SUCCESS) {
+        return ret;
     }
-
     HCCL_VM_INFO(
         "{} success, commId={:d}, engine={:d}, threadNum={:d}, "
         "notifyNumPerThread={:d}",
@@ -372,46 +369,13 @@ HcclResult HcclThreadAcquire(
 }
 
 /**
- * @brief 基于通信域获取通信线程（每线程独立配置Notify数量）。
- *
- * 与HcclThreadAcquire的区别：本接口通过ThreadConfig数组为每条线程单独指定Notify数量，
- * 而非所有线程共用同一个notifyNumPerThread。调用前需用ThreadConfigInit初始化config数组。
- * 同一通信域内线程条数与 Notify 总量受文件顶部 MAX_THREAD_PER_COMM（40） / MAX_NOTIFY_PER_COMM（10240） 预算约束。
- *
- * @param comm 输入：通信域句柄。
- * @param engine 输入：通信引擎类型。
- * @param threadNum 输入：通信线程数量。
- * @param type 输入：线程类型，不能为THREAD_TYPE_INVALID。
- * @param config 输入：每线程的配置数组，长度为threadNum，需先用ThreadConfigInit初始化。
- * @param threads 输出：返回的通信线程句柄数组，需传入threadNum大小。
- *
- * @return HcclResult 接口成功返回HCCL_SUCCESS，其他失败。
- * @retval HCCL_SUCCESS 获取成功
- * @retval HCCL_E_PTR comm、threads或config指针为空
- * @retval HCCL_E_PARA threadNum为0、线程类型无效、config未初始化或超过单线程上限
- * @retval HCCL_E_INTERNAL 通信域不存在、DB写入失败或超出资源上限
+ * @brief 校验ThreadConfig数组：每条均已ThreadConfigInit初始化且满足单线程Notify上限。
+ * @param config    输入：每线程配置数组，长度threadNum。
+ * @param threadNum 输入：线程数量。
+ * @return HcclResult 校验通过返回HCCL_SUCCESS，否则返回HCCL_E_PARA。
  */
-HcclResult HcclThreadAcquireWithConfig(
-    HcclComm comm, CommEngine engine, uint32_t threadNum, ThreadType type, const ThreadConfig* config,
-    ThreadHandle* threads)
+static HcclResult ValidateThreadConfigs(const ThreadConfig* config, uint32_t threadNum)
 {
-    if (comm == nullptr) {
-        HCCL_VM_ERROR("{}: comm is nullptr", __func__);
-        return HCCL_E_PTR;
-    }
-    if (config == nullptr) {
-        HCCL_VM_ERROR("{}: config is nullptr", __func__);
-        return HCCL_E_PTR;
-    }
-    if (threadNum == 0) {
-        HCCL_VM_ERROR("{}: threadNum is 0", __func__);
-        return HCCL_E_PARA;
-    }
-    if (type == THREAD_TYPE_INVALID) {
-        HCCL_VM_ERROR("{}: thread type {:d} is invalid", __func__, static_cast<int>(type));
-        return HCCL_E_PARA;
-    }
-    // 校验每条线程的config已通过ThreadConfigInit初始化，并满足单线程Notify上限
     for (uint32_t i = 0; i < threadNum; ++i) {
         if (config[i].header.magicWord != HCOMM_THREAD_CONFIG_MAGIC_WORD) {
             HCCL_VM_ERROR(
@@ -428,118 +392,72 @@ HcclResult HcclThreadAcquireWithConfig(
             return HCCL_E_PARA;
         }
     }
+    return HCCL_SUCCESS;
+}
+
+/**
+ * @brief 基于通信域获取通信线程（每线程独立配置Notify数量）。
+ *
+ * 与HcclThreadAcquire的区别：本接口通过ThreadConfig数组为每条线程单独指定Notify数量，
+ * 而非所有线程共用同一个notifyNumPerThread。调用前需用ThreadConfigInit初始化config数组。
+ * 池复用语义与HcclThreadAcquire一致：同(commId, engine)池复用已有线程、按max语义补Notify、
+ * 只建缺口；hcomm acquire路径无通信域级累计线程/Notify预算。
+ *
+ * @param comm 输入：通信域句柄。
+ * @param engine 输入：通信引擎类型。
+ * @param threadNum 输入：通信线程数量。
+ * @param type 输入：线程类型，不能为THREAD_TYPE_INVALID。
+ * @param config 输入：每线程的配置数组，长度为threadNum，需先用ThreadConfigInit初始化。
+ * @param threads 输出：返回的通信线程句柄数组，需传入threadNum大小。
+ *
+ * @return HcclResult 接口成功返回HCCL_SUCCESS，其他失败。
+ * @retval HCCL_SUCCESS 获取成功
+ * @retval HCCL_E_PTR comm、threads或config指针为空
+ * @retval HCCL_E_PARA threadNum为0、线程类型无效、config未初始化或超过单线程上限
+ * @retval HCCL_E_INTERNAL 通信域不存在或DB读写失败
+ */
+HcclResult HcclThreadAcquireWithConfig(
+    HcclComm comm, CommEngine engine, uint32_t threadNum, ThreadType type, const ThreadConfig* config,
+    ThreadHandle* threads)
+{
+    if (comm == nullptr || threads == nullptr) {
+        HCCL_VM_ERROR("{}: comm or threads is nullptr", __func__);
+        return HCCL_E_PTR;
+    }
+    if (config == nullptr) {
+        HCCL_VM_ERROR("{}: config is nullptr", __func__);
+        return HCCL_E_PTR;
+    }
+    if (threadNum == 0) {
+        HCCL_VM_ERROR("{}: threadNum is 0", __func__);
+        return HCCL_E_PARA;
+    }
+    if (type == THREAD_TYPE_INVALID) {
+        HCCL_VM_ERROR("{}: thread type {:d} is invalid", __func__, static_cast<int>(type));
+        return HCCL_E_PARA;
+    }
+    HcclResult ret = ValidateThreadConfigs(config, threadNum);
+    if (ret != HCCL_SUCCESS) {
+        return ret;
+    }
 
     uint64_t commId = reinterpret_cast<uint64_t>(comm);
-
-    auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
-    if (!optComm.ok()) {
+    if (!sim::runtime::Db::GetById<sim::runtime::Communicator>(commId).ok()) {
         HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
         return HCCL_E_INTERNAL;
     }
 
-    auto existingThreads = sim::runtime::Db::GetByPred<sim::runtime::HcclThread>(
-        HcclSim::Storage::Eq(&sim::runtime::HcclThread::commId, commId));
-
-    uint32_t existingThreadCount = existingThreads.ok() ? static_cast<uint32_t>(existingThreads->size()) : 0U;
-    if (existingThreadCount + threadNum > MAX_THREAD_PER_COMM) {
-        HCCL_VM_ERROR(
-            "{}: threadNum {:d} exceeds limit, existing {:d}, max {:d}", __func__, threadNum, existingThreadCount,
-            MAX_THREAD_PER_COMM);
-        return HCCL_E_INTERNAL;
-    }
-
-    uint64_t existingNotifyCount = 0;
-    if (existingThreads.ok()) {
-        for (const auto& t : *existingThreads) {
-            existingNotifyCount += t.notifyNum;
-        }
-    }
-    // 计算新增 Notify 总数 = 各线程 config[i].notifyNumPerThread 之和
-    uint64_t newNotifyCount = 0;
+    std::vector<uint32_t> notifyTargets(threadNum);
     for (uint32_t i = 0; i < threadNum; ++i) {
-        newNotifyCount += config[i].notifyNumPerThread;
+        notifyTargets[i] = config[i].notifyNumPerThread;
     }
-    if (existingNotifyCount + newNotifyCount > MAX_NOTIFY_PER_COMM) {
-        HCCL_VM_ERROR(
-            "{}: notify count exceeds limit, existing {:d}, new {:d}, max {:d}", __func__, existingNotifyCount,
-            newNotifyCount, MAX_NOTIFY_PER_COMM);
-        return HCCL_E_INTERNAL;
+    ret = AcquireThreadPool(commId, engine, threadNum, notifyTargets.data(), threads);
+    if (ret != HCCL_SUCCESS) {
+        return ret;
     }
-
-    // 获取当前 runner，用于为 Notify 记录填写 create_ctx_id
-    sim::runtime::Runner runner;
-    if (!sim::runtime::GetCurrRunnerTls(g_cur_server_key, runner)) {
-        HCCL_VM_ERROR("{}: GetCurrRunnerTls failed", __func__);
-        return HCCL_E_INTERNAL;
-    }
-    uint64_t createCtxId = runner.current_ctx_id;
-
-    auto rollbackPrevThreads = [threads](uint32_t upTo) {
-        for (uint32_t j = 0; j < upTo; ++j) {
-            if (threads[j] == 0u) {
-                continue;
-            }
-            auto prev = sim::runtime::Db::GetById<sim::runtime::HcclThread>(threads[j]);
-            if (prev.ok()) {
-                ReleaseThreadNotifies(*prev);
-            }
-            sim::runtime::Db::Delete<sim::runtime::HcclThread>(
-                HcclSim::Storage::Eq(&sim::runtime::HcclThread::id, threads[j]));
-            threads[j] = 0u;
-        }
-    };
-
-    // 批量创建线程记录，每条线程按 config[i].notifyNumPerThread 分配 Notify
-    for (uint32_t i = 0; i < threadNum; i++) {
-        uint16_t notifyNumPerThread = config[i].notifyNumPerThread;
-
-        sim::runtime::HcclThread hcclThread{};
-        hcclThread.commId = commId;
-        hcclThread.engine = static_cast<uint8_t>(engine);
-        hcclThread.notifyNum = notifyNumPerThread;
-        aclrtStream stream = nullptr;
-        if (aclrtCreateStream(&stream) != ACL_SUCCESS) {
-            HCCL_VM_ERROR("{}: aclrtCreateStream failed (i={:d})", __func__, i);
-            rollbackPrevThreads(i);
-            return HCCL_E_INTERNAL;
-        }
-        hcclThread.streamId = reinterpret_cast<uint64_t>(stream);
-
-        bool notifyOk = true;
-        for (uint32_t n = 0; n < notifyNumPerThread; ++n) {
-            sim::runtime::Notify notify{};
-            notify.create_ctx_id = createCtxId;
-            auto nidResult = sim::runtime::Db::Add<sim::runtime::Notify>(notify);
-            if (!nidResult.ok()) {
-                HCCL_VM_ERROR("{}: failed to add Notify record (i={:d}, n={:d})", __func__, i, n);
-                for (uint32_t k = 0; k < n; ++k) {
-                    sim::runtime::Db::Delete<sim::runtime::Notify>(
-                        HcclSim::Storage::Eq(&sim::runtime::Notify::id, hcclThread.notifyId[k]));
-                }
-                notifyOk = false;
-                break;
-            }
-            hcclThread.notifyId[n] = static_cast<uint32_t>(notify.id);
-        }
-        if (!notifyOk) {
-            rollbackPrevThreads(i);
-            return HCCL_E_INTERNAL;
-        }
-
-        auto threadIdResult = sim::runtime::Db::Add<sim::runtime::HcclThread>(hcclThread);
-        if (!threadIdResult.ok()) {
-            HCCL_VM_ERROR("{}: failed to add HcclThread index {:d}", __func__, i);
-            ReleaseThreadNotifies(hcclThread);
-            rollbackPrevThreads(i);
-            return HCCL_E_INTERNAL;
-        }
-        threads[i] = static_cast<ThreadHandle>(hcclThread.id);
-    }
-
     HCCL_VM_INFO(
-        "{} success, commId={:d}, engine={:d}, threadNum={:d}, "
-        "type={:d}, totalNotify={:d}",
-        __func__, commId, static_cast<int>(engine), threadNum, static_cast<int>(type), newNotifyCount);
+        "{} success, commId={:d}, engine={:d}, threadNum={:d}, type={:d}", __func__, commId, static_cast<int>(engine),
+        threadNum, static_cast<int>(type));
     return HCCL_SUCCESS;
 }
 
@@ -549,7 +467,6 @@ HcclResult HcclThreadAcquireWithConfig(
  * 与HcclThreadAcquire的区别：本接口一次只创建1条线程，并将其与调用者传入的
  * aclrtStream（runtime流表中的流ID）绑定。适用于HOST CPU+TS、CCU引擎等需要
  * 复用已有流的场景。
- * 同一通信域内线程条数与 Notify 总量受文件顶部 MAX_THREAD_PER_COMM（40） / MAX_NOTIFY_PER_COMM（10240） 预算约束。
  *
  * @param comm 输入：通信域句柄。
  * @param engine 输入：通信引擎类型。
@@ -560,48 +477,13 @@ HcclResult HcclThreadAcquireWithConfig(
  * @return HcclResult 接口成功返回HCCL_SUCCESS，其他失败。
  * @retval HCCL_SUCCESS 获取成功
  * @retval HCCL_E_PTR comm或thread指针为空
- * @retval HCCL_E_INTERNAL 通信域不存在、DB写入失败或超出资源上限
+ * @retval HCCL_E_INTERNAL 通信域不存在或DB读写失败
  */
 // 进程级主流线程缓存：键为 (commId, engine, stream)，值为已分配的 ThreadHandle。
 // 与 hcomm ThreadMgr::mainThread_ 语义一致——同通信域内同 stream 复用同一条线程，
-// 避免同一 stream 反复申请线程撞硬件配额（每通信域 40 线程上限）。
+// 避免同一 stream 反复申请线程造成资源虚增。
 static std::mutex g_streamThreadMapMtx;
 static std::map<std::tuple<uint64_t, int, aclrtStream>, ThreadHandle> g_streamThreadMap;
-
-// 补充既有线程 Notify 的助手（定义于本文件 HcclDedicatedThreadAcquire 段，前置声明复用）
-static HcclResult SupplementDedicatedThreadNotify(ThreadHandle handle, uint32_t target, uint64_t createCtxId);
-
-/**
- * @brief 校验新增一条流线程的通信域级配额（线程条数与 Notify 总数上限）。
- * @param commId    输入：通信域 id。
- * @param notifyNum 输入：本次申请线程携带的 Notify 数量。
- * @return HcclResult 配额内返回 HCCL_SUCCESS，超限返回 HCCL_E_INTERNAL。
- */
-static HcclResult CheckStreamThreadQuota(uint64_t commId, uint32_t notifyNum)
-{
-    auto existingThreads = sim::runtime::Db::GetByPred<sim::runtime::HcclThread>(
-        HcclSim::Storage::Eq(&sim::runtime::HcclThread::commId, commId));
-    const uint32_t existingThreadCount = existingThreads.ok() ? static_cast<uint32_t>(existingThreads->size()) : 0U;
-    if (existingThreadCount + 1 > MAX_THREAD_PER_COMM) {
-        HCCL_VM_ERROR(
-            "{}: thread count exceeds limit, existing {:d}, max {:d}", __func__, existingThreadCount,
-            MAX_THREAD_PER_COMM);
-        return HCCL_E_INTERNAL;
-    }
-    uint64_t existingNotifyCount = 0;
-    if (existingThreads.ok()) {
-        for (const auto& t : *existingThreads) {
-            existingNotifyCount += t.notifyNum;
-        }
-    }
-    if (existingNotifyCount + notifyNum > MAX_NOTIFY_PER_COMM) {
-        HCCL_VM_ERROR(
-            "{}: notify count exceeds limit, existing {:d}, new {:d}, max {:d}", __func__, existingNotifyCount,
-            notifyNum, MAX_NOTIFY_PER_COMM);
-        return HCCL_E_INTERNAL;
-    }
-    return HCCL_SUCCESS;
-}
 
 /**
  * @brief 创建流线程记录（含逐条 Notify 与失败回滚）。
@@ -654,8 +536,8 @@ static HcclResult CreateStreamThreadRecord(
  * @brief 基于通信域和流获取通信线程（主流获取）。
  *
  * 与真实 hcomm ThreadMgr::mainThread_ 语义一致：同一通信域内同一 (engine, stream)
- * 复用同一条线程（notify 不足时增量补充），避免算子迭代反复申请耗尽
- * 每通信域 40 线程的硬件配额；未命中时创建新线程并缓存映射。
+ * 复用同一条线程（notify 不足时增量补充），避免算子迭代反复申请造成线程资源虚增；
+ * 未命中时创建新线程并缓存映射。hcomm acquire 路径无通信域级累计线程/Notify 预算。
  *
  * @param comm      输入：通信域句柄。
  * @param engine    输入：通信引擎类型。
@@ -666,7 +548,7 @@ static HcclResult CreateStreamThreadRecord(
  * @retval HCCL_SUCCESS 获取成功
  * @retval HCCL_E_PTR comm指针为空
  * @retval HCCL_E_PARA notifyNum超过单线程上限
- * @retval HCCL_E_INTERNAL 通信域不存在、DB写入失败或超出资源上限
+ * @retval HCCL_E_INTERNAL 通信域不存在或DB读写失败
  */
 HcclResult HcclThreadAcquireWithStream(
     HcclComm comm, CommEngine engine, aclrtStream stream, uint32_t notifyNum, ThreadHandle* thread)
@@ -705,11 +587,7 @@ HcclResult HcclThreadAcquireWithStream(
         }
     }
 
-    // 【核心步骤 2】未命中：配额校验 + 创建线程 + 缓存映射
-    const HcclResult quotaRet = CheckStreamThreadQuota(commId, notifyNum);
-    if (quotaRet != HCCL_SUCCESS) {
-        return quotaRet;
-    }
+    // 【核心步骤 2】未命中：创建线程 + 缓存映射（hcomm acquire 路径无通信域级累计预算）
     const HcclResult ret = CreateStreamThreadRecord(commId, engine, stream, notifyNum, runner.current_ctx_id, thread);
     if (ret != HCCL_SUCCESS) {
         return ret;
@@ -817,27 +695,14 @@ bool HcommIsSupportHcclDedicatedThreadAcquire()
 }
 
 /**
- * @brief 基于通信域获取专用通信线程。
- *
- * 每个通信域内对同一种 useType 维护一个专用线程：若已存在则直接复用并按需补充 Notify
- * （当请求的 notifyNumPerThread 大于线程当前已持有数量时补足差额，否则不变），不存在则
- * 调用与 HcclThreadAcquire 一致的逻辑创建 1 条线程（engine=COMM_ENGINE_CPU，
- * threadNum=1）并缓存映射。对于 HCCL_DED_THREAD_TYPE_AICPU_LAUNCH_GE，未命中时
- * 不创建，直接返回 thread=0（与 hcomm 图模式行为一致）。
- * 同一通信域内线程条数与 Notify 总量受文件顶部 MAX_THREAD_PER_COMM（40） / MAX_NOTIFY_PER_COMM（10240） 预算约束。
- *
- * @param comm 输入：通信域句柄。
- * @param useType 输入：专用线程使用类型，不能为 HCCL_DED_THREAD_TYPE_INVALID。
+ * @brief 校验专用线程获取的入参（指针非空、useType 有效、单线程 Notify 上限）。
+ * @param comm               输入：通信域句柄。
+ * @param useType            输入：专用线程使用类型。
  * @param notifyNumPerThread 输入：该线程需持有的 Notify 数量。
- * @param thread 输出：返回的线程句柄（单条，GE 未命中时为 0）。
- *
- * @return HcclResult 接口成功返回HCCL_SUCCESS，其他失败。
- * @retval HCCL_SUCCESS 获取成功
- * @retval HCCL_E_PTR comm或thread指针为空
- * @retval HCCL_E_PARA useType无效或notifyNumPerThread超过单线程上限
- * @retval HCCL_E_INTERNAL 通信域不存在、DB写入失败或超出资源上限
+ * @param thread             输入：线程句柄输出指针（仅校验非空）。
+ * @return HcclResult 校验通过返回 HCCL_SUCCESS，否则返回 HCCL_E_PTR / HCCL_E_PARA。
  */
-HcclResult HcclDedicatedThreadAcquire(
+static HcclResult ValidateDedicatedAcquireParams(
     HcclComm comm, HcclDedicatedThreadType useType, uint32_t notifyNumPerThread, ThreadHandle* thread)
 {
     if (comm == nullptr) {
@@ -858,12 +723,112 @@ HcclResult HcclDedicatedThreadAcquire(
             MAX_NOTIFY_PER_THREAD);
         return HCCL_E_PARA;
     }
+    return HCCL_SUCCESS;
+}
 
+/**
+ * @brief 尝试复用缓存的专用线程：句柄仍有效时按需补充 Notify 并输出句柄。
+ *
+ * 调用方须已持有 g_dedicatedThreadMapMtx。缓存句柄在 DB 中失效（通信域销毁/线程释放）
+ * 时清除缓存条目并按未命中返回，由调用方走重建路径。
+ *
+ * @param key          输入：缓存键 (commId, useType)。
+ * @param notifyTarget 输入：本次请求的目标 Notify 数。
+ * @param createCtxId  输入：补充 Notify 记录的 create_ctx_id。
+ * @param thread       输出：复用的线程句柄（命中时写入）。
+ * @param reused       输出：是否命中缓存并复用成功。
+ * @return HcclResult 成功（含未命中）返回 HCCL_SUCCESS，补充失败返回对应错误码。
+ */
+static HcclResult TryReuseDedicatedThread(
+    const std::pair<uint64_t, int>& key, uint32_t notifyTarget, uint64_t createCtxId, ThreadHandle* thread,
+    bool* reused)
+{
+    *reused = false;
+    auto it = g_dedicatedThreadMap.find(key);
+    if (it == g_dedicatedThreadMap.end()) {
+        return HCCL_SUCCESS;
+    }
+    // 校验缓存句柄在 DB 中仍然有效（通信域销毁/线程释放后会失效，此时走重建路径）
+    auto optThread = sim::runtime::Db::GetById<sim::runtime::HcclThread>(static_cast<uint64_t>(it->second));
+    if (!optThread.ok()) {
+        g_dedicatedThreadMap.erase(it);
+        return HCCL_SUCCESS;
+    }
+    *thread = it->second;
+    HcclResult ret = SupplementDedicatedThreadNotify(*thread, notifyTarget, createCtxId);
+    if (ret != HCCL_SUCCESS) {
+        HCCL_VM_ERROR("{}: supplement notify failed, thread={:d}, target={:d}", __func__, it->second, notifyTarget);
+        return ret;
+    }
+    *reused = true;
+    return HCCL_SUCCESS;
+}
+
+/**
+ * @brief 创建专用线程记录并写入缓存（threadNum=1, engine=COMM_ENGINE_CPU）。
+ *
+ * 调用方须已持有 g_dedicatedThreadMapMtx。AICPU_LAUNCH_GE 未命中时不创建，
+ * 直接输出 thread=0（与 hcomm 图模式行为一致）。记录创建复用 CreateStreamThreadRecord
+ * （stream 传空自动建流 + 逐条 Notify + 失败回滚），hcomm acquire 路径无通信域级累计预算。
+ *
+ * @param commId      输入：通信域 id。
+ * @param useType     输入：专用线程使用类型。
+ * @param notifyNum   输入：线程携带的 Notify 数量。
+ * @param createCtxId 输入：Notify 记录的 create_ctx_id。
+ * @param key         输入：缓存键 (commId, useType)。
+ * @param thread      输出：返回的线程句柄（GE 未命中时为 0）。
+ * @return HcclResult 成功返回 HCCL_SUCCESS，否则返回对应错误码。
+ */
+static HcclResult CreateDedicatedThreadRecord(
+    uint64_t commId, HcclDedicatedThreadType useType, uint32_t notifyNum, uint64_t createCtxId,
+    const std::pair<uint64_t, int>& key, ThreadHandle* thread)
+{
+    if (useType == HCCL_DED_THREAD_TYPE_AICPU_LAUNCH_GE) {
+        HCCL_VM_INFO(
+            "{} dedicated thread not found for AICPU_LAUNCH_GE, "
+            "return thread=0, commId={:d}",
+            __func__, commId);
+        return HCCL_SUCCESS;
+    }
+    HcclResult ret = CreateStreamThreadRecord(commId, COMM_ENGINE_CPU, nullptr, notifyNum, createCtxId, thread);
+    if (ret != HCCL_SUCCESS) {
+        return ret;
+    }
+    g_dedicatedThreadMap[key] = *thread;
+    return HCCL_SUCCESS;
+}
+
+/**
+ * @brief 基于通信域获取专用通信线程。
+ *
+ * 每个通信域内对同一种 useType 维护一个专用线程：若已存在则直接复用并按需补充 Notify
+ * （当请求的 notifyNumPerThread 大于线程当前已持有数量时补足差额，否则不变），不存在则
+ * 调用与 HcclThreadAcquire 一致的逻辑创建 1 条线程（engine=COMM_ENGINE_CPU，
+ * threadNum=1）并缓存映射。对于 HCCL_DED_THREAD_TYPE_AICPU_LAUNCH_GE，未命中时
+ * 不创建，直接返回 thread=0（与 hcomm 图模式行为一致）。
+ * hcomm acquire 路径无通信域级累计线程/Notify 预算，本接口同样不设累计预算。
+ *
+ * @param comm 输入：通信域句柄。
+ * @param useType 输入：专用线程使用类型，不能为 HCCL_DED_THREAD_TYPE_INVALID。
+ * @param notifyNumPerThread 输入：该线程需持有的 Notify 数量。
+ * @param thread 输出：返回的线程句柄（单条，GE 未命中时为 0）。
+ *
+ * @return HcclResult 接口成功返回HCCL_SUCCESS，其他失败。
+ * @retval HCCL_SUCCESS 获取成功
+ * @retval HCCL_E_PTR comm或thread指针为空
+ * @retval HCCL_E_PARA useType无效或notifyNumPerThread超过单线程上限
+ * @retval HCCL_E_INTERNAL 通信域不存在或DB读写失败
+ */
+HcclResult HcclDedicatedThreadAcquire(
+    HcclComm comm, HcclDedicatedThreadType useType, uint32_t notifyNumPerThread, ThreadHandle* thread)
+{
+    HcclResult ret = ValidateDedicatedAcquireParams(comm, useType, notifyNumPerThread, thread);
+    if (ret != HCCL_SUCCESS) {
+        return ret;
+    }
     *thread = 0;
     uint64_t commId = reinterpret_cast<uint64_t>(comm);
-
-    auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
-    if (!optComm.ok()) {
+    if (!sim::runtime::Db::GetById<sim::runtime::Communicator>(commId).ok()) {
         HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
         return HCCL_E_INTERNAL;
     }
@@ -874,107 +839,26 @@ HcclResult HcclDedicatedThreadAcquire(
         HCCL_VM_ERROR("{}: GetCurrRunnerTls failed", __func__);
         return HCCL_E_INTERNAL;
     }
-    uint64_t createCtxId = runner.current_ctx_id;
 
     auto key = std::make_pair(commId, static_cast<int>(useType));
     std::lock_guard<std::mutex> lock(g_dedicatedThreadMapMtx);
-
-    auto it = g_dedicatedThreadMap.find(key);
-    if (it != g_dedicatedThreadMap.end()) {
-        // 校验缓存句柄在 DB 中仍然有效（通信域销毁/线程释放后会失效，此时走重建路径）
-        auto optThread = sim::runtime::Db::GetById<sim::runtime::HcclThread>(static_cast<uint64_t>(it->second));
-        if (optThread.ok()) {
-            *thread = it->second;
-            HcclResult ret = SupplementDedicatedThreadNotify(*thread, notifyNumPerThread, createCtxId);
-            if (ret != HCCL_SUCCESS) {
-                HCCL_VM_ERROR(
-                    "{}: supplement notify failed, thread={:d}, target={:d}", __func__, it->second, notifyNumPerThread);
-                return ret;
-            }
-            HCCL_VM_INFO(
-                "{} reuse dedicated thread, commId={:d}, useType={:d}, "
-                "thread={:d}, notifyNumPerThread={:d}",
-                __func__, commId, static_cast<int>(useType), *thread, notifyNumPerThread);
-            return HCCL_SUCCESS;
-        }
-        // 缓存失效，清除并走创建路径
-        g_dedicatedThreadMap.erase(it);
+    bool reused = false;
+    ret = TryReuseDedicatedThread(key, notifyNumPerThread, runner.current_ctx_id, thread, &reused);
+    if (ret != HCCL_SUCCESS) {
+        return ret;
     }
-
-    // AICPU_LAUNCH_GE 未命中时：图模式下不创建，直接返回 thread=0（与 hcomm 行为一致）
-    if (useType == HCCL_DED_THREAD_TYPE_AICPU_LAUNCH_GE) {
+    if (reused) {
         HCCL_VM_INFO(
-            "{} dedicated thread not found for AICPU_LAUNCH_GE, "
-            "return thread=0, commId={:d}",
-            __func__, commId);
+            "{} reuse dedicated thread, commId={:d}, useType={:d}, "
+            "thread={:d}, notifyNumPerThread={:d}",
+            __func__, commId, static_cast<int>(useType), *thread, notifyNumPerThread);
         return HCCL_SUCCESS;
     }
 
-    // 资源上限校验：新增 1 条线程 + notifyNumPerThread 个 Notify
-    auto existingThreads = sim::runtime::Db::GetByPred<sim::runtime::HcclThread>(
-        HcclSim::Storage::Eq(&sim::runtime::HcclThread::commId, commId));
-    const uint32_t existingThreadNum = existingThreads.ok() ? static_cast<uint32_t>(existingThreads->size()) : 0U;
-    if (existingThreadNum + 1 > MAX_THREAD_PER_COMM) {
-        HCCL_VM_ERROR(
-            "{}: thread count exceeds limit, existing {:d}, max {:d}", __func__, existingThreadNum,
-            MAX_THREAD_PER_COMM);
-        return HCCL_E_INTERNAL;
+    ret = CreateDedicatedThreadRecord(commId, useType, notifyNumPerThread, runner.current_ctx_id, key, thread);
+    if (ret != HCCL_SUCCESS) {
+        return ret;
     }
-    uint64_t existingNotifyCount = 0;
-    if (existingThreads.ok()) {
-        for (const auto& t : *existingThreads) {
-            existingNotifyCount += t.notifyNum;
-        }
-    }
-    if (existingNotifyCount + notifyNumPerThread > MAX_NOTIFY_PER_COMM) {
-        HCCL_VM_ERROR(
-            "{}: notify count exceeds limit, existing {:d}, new {:d}, max {:d}", __func__, existingNotifyCount,
-            notifyNumPerThread, MAX_NOTIFY_PER_COMM);
-        return HCCL_E_INTERNAL;
-    }
-
-    // 创建专用线程记录（threadNum=1, engine=COMM_ENGINE_CPU）
-    sim::runtime::HcclThread hcclThread{};
-    hcclThread.commId = commId;
-    hcclThread.engine = static_cast<uint8_t>(COMM_ENGINE_CPU);
-    hcclThread.notifyNum = static_cast<uint16_t>(notifyNumPerThread);
-    aclrtStream stream = nullptr;
-    if (aclrtCreateStream(&stream) != ACL_SUCCESS) {
-        HCCL_VM_ERROR("{}: aclrtCreateStream failed", __func__);
-        return HCCL_E_INTERNAL;
-    }
-    hcclThread.streamId = reinterpret_cast<uint64_t>(stream);
-
-    bool notifyOk = true;
-    for (uint32_t n = 0; n < notifyNumPerThread; ++n) {
-        sim::runtime::Notify notify{};
-        notify.create_ctx_id = createCtxId;
-        auto nidResult = sim::runtime::Db::Add<sim::runtime::Notify>(notify);
-        if (!nidResult.ok()) {
-            HCCL_VM_ERROR("{}: failed to add Notify record (n={:d})", __func__, n);
-            for (uint32_t k = 0; k < n; ++k) {
-                sim::runtime::Db::Delete<sim::runtime::Notify>(
-                    HcclSim::Storage::Eq(&sim::runtime::Notify::id, hcclThread.notifyId[k]));
-            }
-            notifyOk = false;
-            break;
-        }
-        hcclThread.notifyId[n] = static_cast<uint32_t>(notify.id);
-    }
-    if (!notifyOk) {
-        return HCCL_E_INTERNAL;
-    }
-
-    auto threadIdResult = sim::runtime::Db::Add<sim::runtime::HcclThread>(hcclThread);
-    if (!threadIdResult.ok()) {
-        HCCL_VM_ERROR("{}: failed to add HcclThread record", __func__);
-        ReleaseThreadNotifies(hcclThread);
-        return HCCL_E_INTERNAL;
-    }
-
-    g_dedicatedThreadMap[key] = static_cast<ThreadHandle>(hcclThread.id);
-    *thread = static_cast<ThreadHandle>(hcclThread.id);
-
     HCCL_VM_INFO(
         "{} success, commId={:d}, useType={:d}, thread={:d}, "
         "notifyNumPerThread={:d}",

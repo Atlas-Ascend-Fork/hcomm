@@ -519,7 +519,7 @@ links:
 
  - **soc_version**: 芯片型号，如 `Ascend950`。
  - **device_num**: 设备总数，根据芯片型号和拓扑类型确定。server形态为该server的卡数；**POD形态为该POD的总卡数**（如1dpod64为64）。
- - **board_num**: 可选，一个POD内的board（计算板）数量。**POD形态的触发字段**：缺省或为1时是server形态（3层拓扑），大于1时是POD形态（4层拓扑，见下方说明）。约束：`device_num % board_num == 0`、`board_num <= 255`。
+ - **board_num**: 可选，一个POD内的board（计算板）数量。**POD形态的触发字段**：缺省或为1时是server形态（3层拓扑），大于1时是POD形态（4层拓扑，见下方说明）。约束：`device_num % board_num == 0`、`board_num <= 256`（IP的CC段容量，board_id 取值 0~255）。
  - **device_num_per_board**: 可选，每board卡数（一般为8，但不写死）。缺省由 `device_num / board_num` 推导；显式配置时必须与推导值一致。
  - **form_type**: 可选，`"server"` 或 `"pod"`（不区分大小写）。缺省按 `board_num` 推导；显式配置且与推导结果矛盾时报错。
  - **net_instance_scope**: 可选，逐层指定 `net_instance_id` 的作用域，取值 `board`/`pod`/`superpod`/`cluster`（详见4.3.4节）。缺省推导规则：server形态 `{layer0: pod, layer1: superpod, layer>=2: cluster}`；POD形态 layer0 按"该层是否存在PEER2PEER板内直连"推导（有直连→`board`，纯交换网→`pod`），其余同server形态。
@@ -637,7 +637,7 @@ links:
 1. `device_num % board_num == 0`，每board卡数 > 0；
 2. 配置中所有 device id 必须落在 `[0, 每board卡数-1]`；links条目的 `board_id` 及 `device_to_device_links` 的
    `src_board_id`/`dst_board_id`（若配置）必须落在 `[0, board_num-1]`，且 `src_board_id`/`dst_board_id` 须同时配置；
-3. `board_num <= 255`（IP的CC段容量）、每board endPoint数 `<= 255`（IP的DD段容量）；
+3. `board_num <= 256`（IP的CC段容量，board_id 取值 0~255）、每board endPoint数 `<= 255`（IP的DD段容量）；
 4. layer0 存在 PEER2PEER 直连时：**板内直连**（各board独立成网）作用域必须为 `board`（保证 layer0 的
    `net_instance_id` 每board唯一，否则多个board的板内直连组会被业务侧误合并）；**跨board直连**
    （存在 `src_board_id ≠ dst_board_id` 的边，直连域为单一POD级实例）作用域必须为 `pod`
@@ -698,7 +698,7 @@ server_list:
 hccl-vm工具支持非对称拓扑通信域配置。如下所示：
 
 ```yaml
-# 1. 全局统计信息 podNum, serNum, rankNum 都小于 1024
+# 1. 全局统计信息 podNum, serNum, rankNum
 meta:
   podNum: 1  # 总的超节点数
   serNum: 2  # 总的server数
@@ -733,7 +733,7 @@ topology:
 如下示例（2个超节点、共4个server、32个rank）中，同一文件内多种组合混用：
 
 ```yaml
-# 1. 全局统计信息 podNum, serNum, rankNum 都小于 1024
+# 1. 全局统计信息 podNum, serNum, rankNum
 meta:
   podNum: 2  # 总的超节点数
   serNum: 4  # 总的server数
@@ -768,7 +768,7 @@ POD形态下叶子节点是 board（不是 POD），因此通信域需要按 boa
 且 `ranks` 为 **board内物理id**（如 `[0, 7]`，而不是POD内的 `[0, 63]`）：
 
 ```yaml
-# 1. 全局统计信息 podNum, serNum, boardNum, rankNum 都小于 1024
+# 1. 全局统计信息 podNum, serNum, boardNum, rankNum
 #    (serNum/boardNum/rankNum 均为全集群总数)
 meta:
   podNum: 1        # 超节点总数
@@ -1235,9 +1235,9 @@ Current mode: normal
 
 #### 4.9.3 仅校验模式大块内存复用说明
 
-check-only 模式用于大规模集群仅运行 Checker 校验的场景。开启后，单块大内存申请复用同一块共享区 `HcclCommPool`，各 rank 共享、允许互相覆盖，以此大幅降低 `/dev/shm` 占用。此时大块内容不保证正确，仅适用于不读取缓冲区数据的 Checker V3 校验链路，需要数值正确的结果时请勿开启。复用区默认区间为200MB - 4GB，上限 4GB 大小通过命令"--kpoolsize N" 可更改。
+check-only 模式用于大规模集群仅运行 Checker 校验的场景。开启后，单块大内存申请复用同一块共享区 `HcclCommPool`，各 rank 共享、允许互相覆盖，以此大幅降低 `/dev/shm` 占用。此时大块内容不保证正确，仅适用于不读取缓冲区数据的 Checker V3 校验链路，需要数值正确的结果时请勿开启。复用区容量默认与最小值均为 4GB，可通过命令"--kpoolsize N"配置；大块申请的准入区间为 200MB~配置容量，超过配置容量直接报错拒绝。
 
-小于 200MB 的申请始终走真实分配；单块大于复用区的上限在 check-only 模式下直接报错拒绝。check-only 模式与 Runner 不互斥，但在 check-only 模式开启时安装 Runner，大块复用仍会生效、可能覆盖 Runner 数据，工具会打印告警。
+小于 200MB 的申请始终走真实分配；单块大于配置容量的申请在 check-only 模式下直接报错拒绝。check-only（及 estimate）模式拒绝安装 @runner 插件；切向 check-only 前若 Runner 已驻留，会先自动卸载，卸载失败则中止切换。
 
 **复用区大小配置说明**
 `--kpoolsize N` 支持三种入口，下面以设置复用池大小为5G为例：
@@ -1255,9 +1255,9 @@ check-only 模式用于大规模集群仅运行 Checker 校验的场景。开启
 **设置行为与约束：**
 - **拼写严格**：模式名须严格使用--kpoolsize，不允许出现大写或额外连字符，例如"--Kpoolsize", "k_poolsize"等
 - **幂等**：已处于 check-only 模式下，也可以改变复用区大小
-- **写法**：启动时必须选择 "--check-only" 模式才可以设置大小，运行期内命令也必须在 "mode check-only" 后才能配置"--Kpoolsize"，不能单独使用。
+- **写法**：启动时必须选择 "--check-only" 模式才可以设置大小，运行期内命令也必须在 "mode check-only" 后才能配置"--kpoolsize"，不能单独使用。
 - **单位**：支持纯十进制数字，`--kpoolsize 2147483648`。也支持K，M，G单位，大小写不敏感
-- **设置上下限**："--kpoolsize N"，当传入的N小于 4G， 会默认为改为 4G。且大小不能超过`/dev/shm`空间上限
+- **设置上下限**："--kpoolsize N"，当传入的N小于 4G， 会默认改为 4G。且大小不能超过`/dev/shm`空间上限；省略该选项切换模式时按默认 4G 重建复用区，已扩容的池会被重置回 4G，扩容后再次切换请显式携带当前值。
 
 #### 4.9.4 估算模式限制说明
 

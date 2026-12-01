@@ -18,7 +18,9 @@
 #include "storage/table_access.h"
 
 namespace sim {
-// 在非Host进程中映射可用的设备地址（设备虚拟地址 --> 进程可用的共享内存地址）
+// 在非Host进程中映射可用的设备地址（设备虚拟地址 --> 进程可用的共享内存地址）。
+// virPtr: 设备虚拟地址；phyMem: 出参，成功时回填对应物理内存块信息。
+// 返回映射后的进程可用地址；虚存/物理内存行缺失或共享内存已失效时返回 nullptr。
 void* AcquireDevPtrInNoHostProcess(void* virPtr, sim::runtime::PhyMemBlock& phyMem)
 {
     uint64_t devPtr = (uint64_t)(uintptr_t)virPtr;
@@ -48,6 +50,13 @@ void* AcquireDevPtrInNoHostProcess(void* virPtr, sim::runtime::PhyMemBlock& phyM
     // 4. 获取共享内存基地址
     std::string memName(phyMemResult.value->name);
     void* hostBasePtr = sim::MemoryManager::GetInstance().AcquireMemByName(memName.c_str());
+    // shm 可能已附属主进程退出被 unlink（跨 run 残留 DB 行仍会命中）：
+    // 基址为 NULL 时必须返回 nullptr，否则 NULL+offset 形成非空野指针，
+    // 骗过调用方判空后 memcpy 段错误。
+    if (hostBasePtr == nullptr) {
+        HCCL_VM_ERROR("can not acquire shm base, devPtr:{:p}, mem name:{}", virPtr, memName);
+        return nullptr;
+    }
 
     // 5. 计算virPtr对应共享内存实际地址
     auto hostPtr = (void*)((uint64_t)hostBasePtr + offset);
@@ -58,6 +67,8 @@ void* AcquireDevPtrInNoHostProcess(void* virPtr, sim::runtime::PhyMemBlock& phyM
     return hostPtr;
 }
 
+// 释放 AcquireDevPtrInNoHostProcess 获取的共享内存引用（引用计数减一，归零时关闭并 unlink）。
+// phyMem: 地址解析成功时回填的物理内存块，按其 name 定位共享内存。
 void ReleaseInNoHostProcess(const sim::runtime::PhyMemBlock& phyMem)
 {
     std::string memName(phyMem.name);

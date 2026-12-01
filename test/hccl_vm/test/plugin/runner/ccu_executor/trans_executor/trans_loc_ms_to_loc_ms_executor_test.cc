@@ -20,6 +20,7 @@
 #include "ccu_executor_base.h"
 #include "ccu_microcode_common_v1.h"
 #include "ccu_resource_manager.h"
+#include "ccu_test_caps.h"
 #include "ccu_simulator.h"
 #include "trans_loc_ms_to_loc_ms_executor.h"
 
@@ -140,7 +141,7 @@ TEST_F(TransLocMSToLocMSExecutorTest, InheritanceCheck)
 TEST_F(TransLocMSToLocMSExecutorTest, ProcessWithZeroValues)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
     instr.v1.transLocMSToLocMS.srcMSId = 0;
@@ -170,7 +171,7 @@ TEST_F(TransLocMSToLocMSExecutorTest, RunWithCkeNotSatisfied)
 TEST_F(TransLocMSToLocMSExecutorTest, ProcessWithLengthEnEnabled)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     mgr.UpdateXnValue(0, 0, 0, 4096);
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
@@ -188,7 +189,7 @@ TEST_F(TransLocMSToLocMSExecutorTest, ProcessWithLengthEnEnabled)
 TEST_F(TransLocMSToLocMSExecutorTest, ProcessWithLoopState)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
     instr.v1.transLocMSToLocMS.srcMSId = 0;

@@ -124,8 +124,10 @@ namespace TaskGraphGeneratorV3 {
             task.curPipe = taskJson.value("curPipe", std::numeric_limits<uint32_t>::max());
             task.deviceId = taskJson.value("deviceId", INVALID_DEVICE_ID);
             task.commId = taskJson.value("commId", 0ULL);
+            task.urmaChannelQueueId = taskJson.value("urmaChannelQueueId", std::numeric_limits<uint64_t>::max());
 
             const Json payload = taskJson.value("payload", Json::object());
+            task.pairTaskId = payload.value("pairTaskId", 0U);
             switch (task.taskType) {
                 case AivRuntimeTaskTypeV3::MEM_COPY:
                     if (!ParseDataSlice(payload, "src", task.src, errorMessage, true)
@@ -135,6 +137,17 @@ namespace TaskGraphGeneratorV3 {
                     return true;
                 case AivRuntimeTaskTypeV3::REDUCE:
                     if (!ParseDataSlice(payload, "src", task.src, errorMessage, true)
+                        || !ParseDataSlice(payload, "dst", task.dst, errorMessage, true)) {
+                        return false;
+                    }
+                    task.dataType = payload.value("dataType", 0U);
+                    task.reduceOp = payload.value("reduceOp", 0U);
+                    return true;
+                case AivRuntimeTaskTypeV3::COMPUTE:
+                    // 就地计算 y = x op y：src0/src1/dst 全解析；src1 与 dst 同区间，
+                    // 由 single-task 检查的就地别名豁免放行（allowFullAlias）
+                    if (!ParseDataSlice(payload, "src0", task.src, errorMessage, true)
+                        || !ParseDataSlice(payload, "src1", task.src1, errorMessage, true)
                         || !ParseDataSlice(payload, "dst", task.dst, errorMessage, true)) {
                         return false;
                     }
@@ -155,18 +168,33 @@ namespace TaskGraphGeneratorV3 {
                     task.syncRound = payload.value("syncRound", std::numeric_limits<uint32_t>::max());
                     return true;
                 case AivRuntimeTaskTypeV3::SEND_FLAG:
-                    if (!ParseDataSlice(payload, "flagBuffer", task.flagBuffer, errorMessage, false)) {
-                        return false;
-                    }
-                    task.targetRank = payload.value("targetRank", INVALID_RANK_ID);
-                    task.flagValue = payload.value("flagValue", 0);
-                    return true;
                 case AivRuntimeTaskTypeV3::RECV_FLAG:
                     if (!ParseDataSlice(payload, "flagBuffer", task.flagBuffer, errorMessage, false)) {
                         return false;
                     }
                     task.targetRank = payload.value("targetRank", INVALID_RANK_ID);
                     task.flagValue = payload.value("flagValue", 0);
+                    task.clearAfter = payload.value("clearAfter", false);
+                    return true;
+                case AivRuntimeTaskTypeV3::TRANS_VALUE:
+                    if (!ParseDataSlice(payload, "dst", task.urmaDst, errorMessage, true)) {
+                        return false;
+                    }
+                    task.urmaValue = payload.value("value", 0ULL);
+                    task.urmaValueSize = payload.value("valueSize", 0U);
+                    task.targetRank = payload.value("targetRank", INVALID_RANK_ID);
+                    return true;
+                case AivRuntimeTaskTypeV3::COMMIT_START:
+                    // 与生成端一致：scalar 侧的 CommitStart 只带 pairTaskId，不持有 channelHandle。
+                    return true;
+                case AivRuntimeTaskTypeV3::COMMIT_END:
+                    task.channelHandle = payload.value("channelHandle", 0ULL);
+                    return true;
+                case AivRuntimeTaskTypeV3::DRAIN_START:
+                    task.channelHandle = payload.value("channelHandle", 0ULL);
+                    return true;
+                case AivRuntimeTaskTypeV3::DRAIN_END:
+                    // 与生成端一致：scalar 侧的 DrainEnd 只带 pairTaskId，不持有 channelHandle。
                     return true;
                 default:
                     SetError(
@@ -194,6 +222,68 @@ namespace TaskGraphGeneratorV3 {
             return true;
         }
 
+        bool ParseUrmaChannels(const Json& channelsJson, AivRuntimeTaskSnapshotV3& snapshot, std::string& errorMessage)
+        {
+            if (!channelsJson.is_array()) {
+                SetError(errorMessage, "urmaChannels is not an array");
+                return false;
+            }
+            snapshot.urmaChannels.clear();
+            snapshot.urmaChannels.reserve(channelsJson.size());
+            for (const auto& channelJson : channelsJson) {
+                if (!channelJson.is_object()) {
+                    SetError(errorMessage, "urmaChannels entry is not an object");
+                    return false;
+                }
+                AivRuntimeUrmaChannelV3 channel;
+                channel.queueId = channelJson.value("queueId", 0ULL);
+                channel.channelHandle = channelJson.value("channelHandle", 0ULL);
+                channel.peerRank = channelJson.value("peerRank", INVALID_RANK_ID);
+                channel.channelIndex = channelJson.value("channelIndex", 0U);
+                channel.portNum = channelJson.value("portNum", 1U);
+                channel.submittedSeq = channelJson.value("submittedSeq", 0ULL);
+                // 旧快照没有该字段：按"所有提交组都产生 CQE"处理，与旧桩 target=submittedSeq 等价。
+                if (channel.queueId == 0) {
+                    SetError(errorMessage, "urmaChannels entry has an invalid queueId (0)");
+                    return false;
+                }
+                if (!ParseTaskArray(channelJson.value("tasks", Json::array()), channel.tasks, errorMessage)) {
+                    return false;
+                }
+                snapshot.urmaChannels.push_back(std::move(channel));
+            }
+
+            // 这里把 handle 归一化成内部 queueId，后续切组/连线/分行仍用 queueId 表达“第几条通道”。
+            std::map<uint64_t, uint64_t> queueIdByHandle;
+            for (const auto& channel : snapshot.urmaChannels) {
+                queueIdByHandle[channel.channelHandle] = channel.queueId;
+            }
+            auto stampQueueId = [&queueIdByHandle](AivRuntimeTaskV3& task) {
+                if (task.channelHandle == 0U) {
+                    return;
+                }
+                const auto iter = queueIdByHandle.find(task.channelHandle);
+                if (iter != queueIdByHandle.end()) {
+                    task.urmaChannelQueueId = iter->second;
+                }
+            };
+            for (auto& block : snapshot.blocks) {
+                for (auto& task : block.scalarTasks) {
+                    stampQueueId(task);
+                }
+            }
+            for (auto& channel : snapshot.urmaChannels) {
+                for (auto& task : channel.tasks) {
+                    stampQueueId(task);
+                    // 队列内任务天然属于该队列：即使快照没带 handle 也归到本队列。
+                    if (task.urmaChannelQueueId == std::numeric_limits<uint64_t>::max()) {
+                        task.urmaChannelQueueId = channel.queueId;
+                    }
+                }
+            }
+            return true;
+        }
+
         bool ParseSnapshot(const Json& rankJson, AivRuntimeTaskSnapshotV3& snapshot, std::string& errorMessage)
         {
             if (!rankJson.is_object()) {
@@ -216,6 +306,10 @@ namespace TaskGraphGeneratorV3 {
             snapshot.ubBufferSize = rankJson.value("ubBufferSize", 0ULL);
             snapshot.blocks.clear();
 
+            // 快照由 producer 实时写、checker 实时读，schema 不存在跨版本混跑：
+            // 不加版本号/feature 门禁，直接按当前字段解析。
+            const bool hasUrmaChannels = rankJson.contains("urmaChannels");
+
             const Json& cores = rankJson["aivCores"];
             snapshot.blocks.reserve(cores.size());
             for (const auto& blockJson : cores) {
@@ -232,8 +326,15 @@ namespace TaskGraphGeneratorV3 {
                 }
                 snapshot.blocks.push_back(std::move(block));
             }
+
+            if (hasUrmaChannels) {
+                if (!ParseUrmaChannels(rankJson["urmaChannels"], snapshot, errorMessage)) {
+                    return false;
+                }
+            }
             return true;
         }
+
     } // namespace
 
     HcclResult AivSnapshotJsonLoaderV3::LoadByDeviceAndLaunch(

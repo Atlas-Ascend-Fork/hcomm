@@ -175,6 +175,83 @@ target_link_options(test_hccl_comm_stub PRIVATE
     -Wl,--unresolved-symbols=ignore-in-object-files
 )
 
+# test_rank_table_getlinks —— RankTable::GetLinks/GetCommLinks 同实例约束回归单测
+# （跨实例返回空 / 同实例非空 / layer2 跨 server 非空 / 错误码不变）。
+# 直接编入 level1_proxy_common.cc，fixture 为 data/getlinks 下的真实 2-superpod ranktable+topo。
+add_executable(test_rank_table_getlinks rank_table_getlinks_test.cc)
+target_sources(test_rank_table_getlinks PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/proxy/common/hccl_proxy_common.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level1/level1_proxy_common.cc
+)
+target_include_directories(test_rank_table_getlinks PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/proxy/level1
+)
+target_compile_definitions(test_rank_table_getlinks PRIVATE
+    GETLINKS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/getlinks"
+)
+set_target_properties(test_rank_table_getlinks PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/bin"
+)
+target_link_libraries(test_rank_table_getlinks gtest_main
+    ${ASCEND_CANN_PACKAGE_PATH}/${CANN_ARCH_DIR}/lib64/libc_sec.a
+)
+target_link_options(test_rank_table_getlinks PRIVATE
+    -Wl,--unresolved-symbols=ignore-in-object-files
+)
+add_test(NAME test_rank_table_getlinks COMMAND test_rank_table_getlinks)
+
+# test_level1_comm_domain_manage_stub —— level1 通信域管理桩（HcclConfigGetInfo 配置查询项）单测
+add_executable(test_level1_comm_domain_manage_stub level1_comm_domain_manage_stub_test.cc)
+target_sources(test_level1_comm_domain_manage_stub PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/proxy/level1/comm_domain_manage_stub.cc
+)
+target_include_directories(test_level1_comm_domain_manage_stub PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/proxy/level1
+)
+set_target_properties(test_level1_comm_domain_manage_stub PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/bin"
+)
+target_link_libraries(test_level1_comm_domain_manage_stub gtest_main)
+target_link_options(test_level1_comm_domain_manage_stub PRIVATE
+    -Wl,--unresolved-symbols=ignore-in-object-files
+)
+
+# test_ccu_control_stub —— 通信域自有 CCU 实例与 Assigned 实例的隔离语义单测
+add_executable(test_ccu_control_stub ccu_control_stub_test.cc)
+target_sources(test_ccu_control_stub PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/proxy/level0/hccl_comm_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/common/hccl_proxy_common.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level1/level1_proxy_common.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level1/ccu/ccu_control_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level1/ccu/ccu_resource_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level1/ccu/ccu_level1_res.cc
+)
+target_include_directories(test_ccu_control_stub PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/proxy/level1
+    ${CMAKE_SOURCE_DIR}/src/proxy/level1/ccu
+    ${CMAKE_SOURCE_DIR}/test/simulation/sqlite
+    ${ASCEND_CANN_PACKAGE_PATH}/include/hcomm/ccu
+)
+set_target_properties(test_ccu_control_stub PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/bin"
+)
+target_compile_options(test_ccu_control_stub PRIVATE -ffunction-sections -fdata-sections)
+target_link_libraries(test_ccu_control_stub PRIVATE
+    gtest_main
+    common
+    runtime_state
+    operation_data
+    simulator_storage
+    storage
+    log
+    ${ASCEND_CANN_PACKAGE_PATH}/${CANN_ARCH_DIR}/lib64/libc_sec.a
+)
+target_link_options(test_ccu_control_stub PRIVATE
+    -Wl,--gc-sections
+    -Wl,--unresolved-symbols=ignore-in-object-files
+)
+add_test(NAME ccu_control_stub COMMAND test_ccu_control_stub)
+
 add_executable(test_ai_core_stub ai_core_stub_test.cc)
 target_sources(test_ai_core_stub PRIVATE
     ${CMAKE_SOURCE_DIR}/src/proxy/level2/aiv_kernel/aiv_mode_stub/ai_core_stub.cc

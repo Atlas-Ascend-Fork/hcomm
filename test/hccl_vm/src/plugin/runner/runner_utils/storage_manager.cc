@@ -337,7 +337,12 @@ HcclVmResult StorageManager::InitCcuResource(std::vector<sim::operation::CcuInst
             }
             ccuResourceBaseAddr.push_back(baseAddr);
         }
-        ccuResMgr.Init(rankId, rankSize, ccuVersion, ccuResourceBaseAddr);
+        const auto* spec = sim::runtime::GetDeviceSpec(rankId);
+        if (spec == nullptr) {
+            HCCL_VM_ERROR("resolve device spec failed: rankId={}", rankId);
+            return HcclVmResult::HCCL_SIM_E_INTERNAL;
+        }
+        ccuResMgr.Init(rankId, rankSize, ccuVersion, ccuResourceBaseAddr, spec->GetCaps());
         ccuResMgr.InitChannelInfo(rankId, m_allRankChannelInfo[rankId]);
     }
     for (auto& instr : instrRes) {

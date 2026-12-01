@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include "ccu_executor_base.h"
+#include "ccu_test_caps.h"
 #include "ccu_microcode_common_v1.h"
 #include "reduce_add_executor.h"
 #include "reduce_max_executor.h"
@@ -31,7 +32,7 @@ protected:
     void SetUp() override
     {
         auto& mgr = CcuResourceManager::GetInstance();
-        mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {});
+        mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     }
     void TearDown() override {}
 };
@@ -42,7 +43,7 @@ protected:
     void SetUp() override
     {
         auto& mgr = CcuResourceManager::GetInstance();
-        mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {});
+        mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     }
     void TearDown() override {}
 };
@@ -53,7 +54,7 @@ protected:
     void SetUp() override
     {
         auto& mgr = CcuResourceManager::GetInstance();
-        mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {});
+        mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     }
     void TearDown() override {}
 };

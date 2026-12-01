@@ -19,6 +19,7 @@
 #include "ccu_executor_base.h"
 #include "ccu_microcode_common_v1.h"
 #include "ccu_resource_manager.h"
+#include "ccu_test_caps.h"
 #include "ccu_simulator.h"
 #include "trans_rmt_mem_to_loc_mem_executor.h"
 #include "trans_rmt_mem_to_loc_ms_executor.h"
@@ -83,8 +84,8 @@ TEST_F(TransRmtMSToLocMSExecutorTest, InheritanceCheck)
 TEST_F(TransRmtMSToLocMSExecutorTest, ProcessWithDieIdMismatch)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
-    mgr.Init(1, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
+    mgr.Init(1, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
     instr.v1.transRmtMSToLocMS.channelId = 0;
@@ -100,8 +101,8 @@ TEST_F(TransRmtMSToLocMSExecutorTest, ProcessWithDieIdMismatch)
 TEST_F(TransRmtMSToLocMSExecutorTest, ProcessWithValidChannel)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
-    mgr.Init(1, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
+    mgr.Init(1, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
     instr.v1.transRmtMSToLocMS.channelId = 0;
@@ -172,8 +173,8 @@ TEST_F(TransRmtMSToLocMemExecutorTest, InheritanceCheck)
 TEST_F(TransRmtMSToLocMemExecutorTest, ProcessWithDieIdMismatch)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
-    mgr.Init(1, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
+    mgr.Init(1, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
     instr.v1.transRmtMSToLocMem.channelId = 0;
@@ -188,8 +189,8 @@ TEST_F(TransRmtMSToLocMemExecutorTest, ProcessWithDieIdMismatch)
 TEST_F(TransRmtMSToLocMemExecutorTest, ProcessWithNullAddressFails)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
-    mgr.Init(1, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
+    mgr.Init(1, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
     instr.v1.transRmtMSToLocMem.channelId = 0;
@@ -257,7 +258,7 @@ TEST_F(TransRmtMemToLocMSExecutorTest, InheritanceCheck)
 TEST_F(TransRmtMemToLocMSExecutorTest, ProcessWithNullAddressFails)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
     instr.v1.transRmtMemToLocMS.waitCKEMask = 0;
@@ -270,7 +271,7 @@ TEST_F(TransRmtMemToLocMSExecutorTest, ProcessWithNullAddressFails)
 TEST_F(TransRmtMemToLocMSExecutorTest, ProcessWithLengthEnEnabled)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     mgr.UpdateXnValue(0, 0, 0, 4096);
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
@@ -339,7 +340,7 @@ TEST_F(TransRmtMemToLocMemExecutorTest, InheritanceCheck)
 TEST_F(TransRmtMemToLocMemExecutorTest, ProcessWithZeroValues)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
     instr.v1.transRmtMemToLocMem.rmtGSAId = 0;
@@ -356,7 +357,7 @@ TEST_F(TransRmtMemToLocMemExecutorTest, ProcessWithZeroValues)
 TEST_F(TransRmtMemToLocMSExecutorTest, ProcessWithZeroValues)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
     instr.v1.transRmtMemToLocMS.rmtGSAId = 0;
@@ -373,7 +374,7 @@ TEST_F(TransRmtMemToLocMSExecutorTest, ProcessWithZeroValues)
 TEST_F(TransRmtMSToLocMemExecutorTest, ProcessWithInvalidChannelId)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
     instr.v1.transRmtMSToLocMem.channelId = SimCcuV1::MAX_CCU_CHANNEL_NUM;
@@ -391,7 +392,7 @@ TEST_F(TransRmtMSToLocMemExecutorTest, ProcessWithInvalidChannelId)
 TEST_F(TransRmtMSToLocMSExecutorTest, ProcessWithInvalidChannelId)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
     instr.v1.transRmtMSToLocMS.channelId = SimCcuV1::MAX_CCU_CHANNEL_NUM;
@@ -409,7 +410,7 @@ TEST_F(TransRmtMSToLocMSExecutorTest, ProcessWithInvalidChannelId)
 TEST_F(TransRmtMemToLocMemExecutorTest, ProcessWithNullAddress)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
     instr.v1.transRmtMemToLocMem.waitCKEMask = 0;
@@ -422,7 +423,7 @@ TEST_F(TransRmtMemToLocMemExecutorTest, ProcessWithNullAddress)
 TEST_F(TransRmtMemToLocMemExecutorTest, ProcessWithLengthEnEnabled)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     mgr.UpdateXnValue(0, 0, 0, 4096);
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));

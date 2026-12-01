@@ -619,6 +619,15 @@ static HcclOpExpansionMode OpExpansionModeFromString(const char* envValue)
     if (std::strcmp(envValue, "CCU_SCHED") == 0) {
         return HCCL_OP_EXPANSION_MODE_CCU_SCHED;
     }
+    if (std::strcmp(envValue, "CCU_MS_ONLY") == 0) {
+        return HCCL_OP_EXPANSION_MODE_CCU_MS_ONLY;
+    }
+    if (std::strcmp(envValue, "CCU_SCHED_ONLY") == 0) {
+        return HCCL_OP_EXPANSION_MODE_CCU_SCHED_ONLY;
+    }
+    if (std::strcmp(envValue, "AIV_URMA") == 0) {
+        return HCCL_OP_EXPANSION_MODE_AIV_URMA;
+    }
     return HCCL_OP_EXPANSION_MODE_INVALID;
 }
 
@@ -772,26 +781,40 @@ static HcclResult GetUbMultiChannelNumConfig(uint32_t infoLen, void* info)
 }
 
 /**
- * @brief 读取 HCCL_CONFIG_TYPE_EXEC_TIMEOUT：输出通信域级执行超时时间（int32_t，单位 s）。
+ * @brief 读取 HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE：输出 AI CPU 保序任务下发开关（uint32_t，1=开启/0=关闭）。
  *
- * 本模拟器不维护通信域级配置，按"未配置"语义返回 -1，与真实实现
- * "域未显式配置时返回 -1、由调用侧回退环境变量 HCCL_EXEC_TIMEOUT" 的契约一致。
+ * 该查询项为 CANN 9.3 / hccl 保序下发新增（order_launch.cc 的 IsAicpuOrderLaunchEnabled
+ * 在 hcomm 版本不低于 9.2.0_beta.2 时会查）。桩若不支持会走到 default 分支打 ERROR 并返回
+ * HCCL_E_PARA，上层只能 fail-open 默认开启并打 WARNING；此处按 hcomm EnvAicpuOrderLaunchConfig
+ * 口径（env HCCL_AICPU_ORDER_LAUNCH_ENABLE，仅接受 1/0，默认开启）直接给出开关值，
+ * 行为与回退值一致且不再刷错误日志。非法值按本文件既有 env 查询项口径打 WARNING 并回落默认开启。
  *
- * @param infoLen 输入：info 缓冲区长度（字节），必须等于 sizeof(int32_t)。
- * @param info 输出：存放 int32_t 执行超时时间的缓冲区。
+ * @param infoLen 输入：info 缓冲区长度（字节），必须等于 sizeof(uint32_t)。
+ * @param info 输出：存放 uint32_t 开关值（1=开启/0=关闭）的缓冲区。
  * @return HcclResult 成功返回 HCCL_SUCCESS；长度不符返回 HCCL_E_PARA。
  */
-static HcclResult GetExecTimeoutConfig(uint32_t infoLen, void* info)
+static HcclResult GetAicpuOrderLaunchEnableConfig(uint32_t infoLen, void* info)
 {
-    if (infoLen != sizeof(int32_t)) {
+    if (infoLen != sizeof(uint32_t)) {
         HCCL_VM_ERROR(
-            "{}: infoLen not expected: {:d}, need {:d}", __func__, infoLen, static_cast<uint32_t>(sizeof(int32_t)));
+            "{}: infoLen not expected: {:d}, need {:d}", __func__, infoLen, static_cast<uint32_t>(sizeof(uint32_t)));
         return HCCL_E_PARA;
     }
 
-    // 本模拟器无通信域级超时配置，按"未配置"返回 -1，0（永不超时）由调用侧解释
-    *(static_cast<int32_t*>(info)) = -1;
-    HCCL_VM_INFO("{} success, execTimeOut is not configured, return -1", __func__);
+    // 默认开启，与 hcomm EnvAicpuOrderLaunchConfig 默认值一致；仅 "1"/"0" 合法（同 hcomm::StrToBool 口径）
+    uint32_t enable = 1;
+    const char* envValue = std::getenv("HCCL_AICPU_ORDER_LAUNCH_ENABLE");
+    if (envValue != nullptr) {
+        if (std::strcmp(envValue, "0") == 0) {
+            enable = 0;
+        } else if (std::strcmp(envValue, "1") != 0) {
+            HCCL_VM_WARN(
+                "{}: HCCL_AICPU_ORDER_LAUNCH_ENABLE invalid value: {}, use default enable", __func__, envValue);
+        }
+    }
+
+    *(static_cast<uint32_t*>(info)) = enable;
+    HCCL_VM_INFO("{} success, aicpuOrderLaunchEnable={:d}", __func__, enable);
     return HCCL_SUCCESS;
 }
 
@@ -809,8 +832,8 @@ static HcclResult GetExecTimeoutConfig(uint32_t infoLen, void* info)
  *  - HCCL_CONFIG_TYPE_DETERMINISTIC：输出确定性等级（0=非确定 / 1=确定 / 2=严格保序），
  *    取自环境变量 HCCL_DETERMINISTIC（未设置或非法则为 0）；
  *  - HCCL_CONFIG_TYPE_UDI：输出通信域自定义标识，本模拟器无该配置，返回空串（'\0'）。
- *  - HCCL_CONFIG_TYPE_EXEC_TIMEOUT：输出通信域级执行超时时间（int32_t，单位 s），
- *    本模拟器无域级配置，按未配置语义返回 -1（调用侧据此回退环境变量 HCCL_EXEC_TIMEOUT）。
+ *  - HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE：输出 AI CPU 保序任务下发开关（1=开启/0=关闭），
+ *    取自环境变量 HCCL_AICPU_ORDER_LAUNCH_ENABLE（仅接受 1/0，未设置或非法则为默认值 1，即开启）。
  *
  * @param comm 输入：通信域句柄（当前实现未使用）。
  * @param cfgType 输入：配置类型，详见HcclConfigType。
@@ -842,8 +865,8 @@ HcclResult HcclConfigGetInfo(HcclComm comm, HcclConfigType cfgType, uint32_t inf
             return GetDeterministicConfig(infoLen, info);
         case HCCL_CONFIG_TYPE_UDI:
             return GetUdiConfig(infoLen, info);
-        case HCCL_CONFIG_TYPE_EXEC_TIMEOUT:
-            return GetExecTimeoutConfig(infoLen, info);
+        case HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE:
+            return GetAicpuOrderLaunchEnableConfig(infoLen, info);
         default:
             HCCL_VM_ERROR("{}: unsupported cfgType {:d}", __func__, static_cast<int>(cfgType));
             return HCCL_E_PARA;

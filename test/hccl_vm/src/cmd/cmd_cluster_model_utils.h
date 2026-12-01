@@ -18,6 +18,7 @@
 
 using namespace HcclSim;
 
-bool ParseYamlTopo(const std::string& fileName, TopoMeta& topo);
+// strict=true 时对配置做校验(meta计数一致性/podId/serId/local_id不重复), 规则见ParseTopoMetaYaml声明
+bool ParseYamlTopo(const std::string& fileName, TopoMeta& topo, bool strict = false);
 
 #endif

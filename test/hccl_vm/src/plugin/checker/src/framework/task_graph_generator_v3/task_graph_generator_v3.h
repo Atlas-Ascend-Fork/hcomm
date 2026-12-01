@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <vector>
@@ -110,10 +111,10 @@ namespace TaskGraphGeneratorV3 {
         HcclResult ExpandAivSubGraphs();
         HcclResult ExpandCcuSubGraphs();
         HcclResult
-        PushNextNode(const RankNodeQueues& rankTaskQueues, NodeId currNodeId, std::vector<NodeId>& nodeQue) const;
+        PushNextNode(const RankNodeQueues& rankTaskQueues, NodeId currNodeId, std::deque<NodeId>& nodeQue) const;
         bool IsExecutable(NodeId nodeId, const std::vector<uint8_t>& execFlags) const;
         HcclResult ExecuteNode(
-            NodeId nodeId, std::vector<NodeId>& graphNodeQue, std::vector<uint8_t>& execFlags,
+            NodeId nodeId, std::deque<NodeId>& graphNodeQue, std::vector<uint8_t>& execFlags,
             std::vector<uint8_t>& traverseFlags) const;
         size_t CountEdges() const;
 

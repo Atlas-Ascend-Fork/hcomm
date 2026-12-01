@@ -208,13 +208,19 @@ namespace TaskGraphGeneratorV3 {
         }
 
         // 判断一个任务节点是否在 post/wait 同步对中扮演"生产者"角色
-        // （AICPU Record、AIV SetFlag 或 AIV SendFlag）。
+        // （AICPU Record、AIV SetFlag、AIV SendFlag，以及写 notify 槽的 URMA 值写）。
         bool IsPostNode(const TaskNode* node)
         {
             if (node == nullptr) {
                 return false;
             }
             const TaskType type = node->GetType();
+            if (type == TaskType::AIV_URMA_TRANS_VALUE) {
+                // WriteValueNbi 写到 aivCommInfo 的 flag 区时，语义就是该 cell 的生产者
+                // （SendRecvOutputAddr 的"地址就绪"通知即此形态），与 SendFlag 同构。
+                const auto* transValue = dynamic_cast<const TaskAivUrmaTransValue*>(node);
+                return transValue != nullptr && IsUrmaNotifySyncSlice(transValue->GetDst());
+            }
             return type == TaskType::RECORD || type == TaskType::AIV_SET_FLAG || type == TaskType::AIV_SEND_FLAG;
         }
 
@@ -321,6 +327,21 @@ namespace TaskGraphGeneratorV3 {
                 resource.launchIdx = node->GetPosition().launchIdx;
                 resource.commInfoOffset = flag.commInfoOffset;
                 resource.flagValue = flag.value;
+                resources.push_back(resource);
+                return resources;
+            }
+            if (const auto* transValue = dynamic_cast<const TaskAivUrmaTransValue*>(node)) {
+                // 写 notify 槽的 URMA 值写等价于 SendFlag
+                const MemSlice& dst = transValue->GetDst();
+                if (!IsUrmaNotifySyncSlice(dst)) {
+                    return resources;
+                }
+                SyncResourceKey resource;
+                resource.kind = SyncResourceKind::AIV_FLAG;
+                resource.deviceId = dst.deviceId;
+                resource.launchIdx = node->GetPosition().launchIdx;
+                resource.commInfoOffset = dst.offset;
+                resource.flagValue = static_cast<int32_t>(transValue->GetValue());
                 resources.push_back(resource);
                 return resources;
             }
@@ -453,19 +474,6 @@ namespace TaskGraphGeneratorV3 {
             return iter == graph.normalNodes.end() ? nullptr : iter->second;
         }
 
-        // 判断两个节点是否位于同一执行通道（rank + stream + queue）。
-        // post 与其 wait 同通道时，表示 post 完成即可解锁 wait 的开始。
-        bool IsSameRankStreamQueue(const TaskNode* lhs, const TaskNode* rhs)
-        {
-            if (lhs == nullptr || rhs == nullptr) {
-                return false;
-            }
-            const TaskPosition& lhsPosition = lhs->GetPosition();
-            const TaskPosition& rhsPosition = rhs->GetPosition();
-            return lhsPosition.deviceId == rhsPosition.deviceId && lhsPosition.streamId == rhsPosition.streamId
-                   && lhsPosition.queueId == rhsPosition.queueId;
-        }
-
         // 向拷贝图追加 parent->child 边，两端均做去重。
         void AddCopyEdge(CopyNode* parent, CopyNode* child)
         {
@@ -544,7 +552,8 @@ namespace TaskGraphGeneratorV3 {
                             return HCCL_E_INTERNAL;
                         }
                         const bool isSyncParent = syncIter != syncParents.end() && syncIter->second.count(parent) != 0;
-                        const bool isSameRankStreamQueue = IsSameRankStreamQueue(parent, child);
+                        // 同一执行通道判定统一到 task_def_v3.h::IsSameTaskQueue（含 launchIdx）。
+                        const bool isSameRankStreamQueue = IsSameTaskQueue(parent, child);
 
                         // 独立决定连向 StartWait 与 ReceiveWait 的边。配对 post 若与 wait 同通道，
                         // 则有意同时连到两份拷贝；非匹配父节点则只回退连到 StartWait。

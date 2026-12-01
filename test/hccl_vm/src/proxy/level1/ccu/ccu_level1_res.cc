@@ -75,9 +75,16 @@ namespace CcuSim {
 
     /*==================== 实例生命周期 ====================*/
 
+    /** @brief 创建普通 CCU 实例；仅登记实例，不写入任何通信域映射。 */
     uint64_t CcuResMgr::CreateIns(uint32_t dieMask)
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        return CreateInsLocked(dieMask);
+    }
+
+    /** @brief 在已持锁状态下创建实例，并执行本进程首次交换表清理。 */
+    uint64_t CcuResMgr::CreateInsLocked(uint32_t dieMask)
+    {
         // 交换表 run 内清理：DB(hccl_sim.db) 跨 run 保留，而交换键的 round 从 1 重新计数，
         // 若不清会命中上一轮遗留的同 round 行。本进程首次建实例时清理一次（早于任何 launch/publish）。
         // **只删"写方进程已不存在"的行**：两进程启动无同步，可能对端已抢跑并发布了本轮的行；
@@ -101,6 +108,9 @@ namespace CcuSim {
             }
         }
         const uint64_t handle = NextHandle();
+        if (handle == 0) {
+            return 0;
+        }
         SimCcuInsDesc desc;
         desc.insHandle = handle;
         desc.dieMask = dieMask;
@@ -108,6 +118,51 @@ namespace CcuSim {
         HCCL_VM_INFO("ccu ins created, insHandle={}, dieMask=0x{:x}", handle, dieMask);
         return handle;
     }
+
+    /** @brief 原子查询或创建通信域自有实例，保持失效缓存以便报告 NOT_FOUND。 */
+    CcuResult CcuResMgr::QueryOrCreateOwnIns(uint64_t commId, uint32_t dieMask, uint64_t& insHandle)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        insHandle = 0;
+        const auto ownIt = commOwnIns_.find(commId);
+        if (ownIt != commOwnIns_.end()) {
+            const auto insIt = insPool_.find(ownIt->second);
+            if (insIt == insPool_.end() || insIt->second.destroyed) {
+                return CcuResult::CCU_E_NOT_FOUND;
+            }
+            insHandle = ownIt->second;
+            return CcuResult::CCU_SUCCESS;
+        }
+
+        const uint64_t newHandle = CreateInsLocked(dieMask);
+        if (newHandle == 0) {
+            return CcuResult::CCU_E_UNAVAIL;
+        }
+        commOwnIns_[commId] = newHandle;
+        insHandle = newHandle;
+        return CcuResult::CCU_SUCCESS;
+    }
+
+    /** @brief 通信域销毁时擦除自有实例映射并销毁实例；Assigned 实例仍按原路径处理。 */
+    void CcuResMgr::DestroyOwnInsByComm(uint64_t commId)
+    {
+        uint64_t insHandle = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto ownIt = commOwnIns_.find(commId);
+            if (ownIt == commOwnIns_.end()) {
+                return;
+            }
+            insHandle = ownIt->second;
+            commOwnIns_.erase(ownIt);
+        }
+        if (!DestroyIns(insHandle)) {
+            HCCL_VM_WARN("ccu own ins cleanup: insHandle={} already invalid, commId={}", insHandle, commId);
+        }
+    }
+
+    /** @brief level0 销域时释放该通信域的自有 CCU 实例；未创建时为 no-op。 */
+    void CcuCleanupByCommId(uint64_t commId) { CcuResMgr::Instance().DestroyOwnInsByComm(commId); }
 
     /**
      * @brief 销毁 CCU 实例：级联标记其描述符/清零预约，并擦除实例条目、清理指向它的通信域绑定。
@@ -594,6 +649,7 @@ namespace CcuSim {
         return base;
     }
 
+    /** @brief 从当前设备规格读取需预留的同步槽数；规格不可用时返回 0。 */
     uint32_t CcuResMgr::SyncSlotNum() const
     {
         const auto* spec = CurrDeviceSpec("SyncSlotNum");
@@ -604,6 +660,7 @@ namespace CcuSim {
         return spec->reservedSyncSlots;
     }
 
+    /** @brief 首次分配前按设备规格播种各 die 的资源水位；调用方须持有 mutex_。 */
     void CcuResMgr::SeedWaterlineLocked() const
     {
         if (waterlineSeeded_) {

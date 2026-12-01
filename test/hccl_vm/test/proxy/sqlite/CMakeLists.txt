@@ -40,7 +40,7 @@ set_tests_properties(aclrt_memory_stub PROPERTIES TIMEOUT 45)
 # （IsDeviceAddress 三态合同：命中/确定未命中/查询失败传播；拷贝失败不返回成功）
 add_executable(test_ascend_hal_proxy_stub ascend_hal_proxy_stub_test.cc)
 target_sources(test_ascend_hal_proxy_stub PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/proxy/level2/ascend_hal_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level3/ascend_hal_stub.cc
     ${CMAKE_SOURCE_DIR}/src/proxy/common/hccl_proxy_common.cc
     ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_memory_stub.cc
     ${CMAKE_SOURCE_DIR}/src/runtime_state/db_sim_runner_common.cc
@@ -68,6 +68,34 @@ target_link_libraries(test_ctrl_base_resource_stub PRIVATE
     operation_data
     simulator_storage
     storage
+)
+
+# test_ctrl_comm_resource_stub —— HcclThreadAcquire/WithConfig 线程池复用语义回归
+# （对齐 hcomm ThreadMgr：同 (commId,engine) 池复用 + 按需补 Notify + 无累计预算）
+add_executable(test_ctrl_comm_resource_stub ctrl_comm_resource_stub_test.cc)
+target_sources(test_ctrl_comm_resource_stub PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/proxy/level1/ctrl_comm_resource_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level1/level1_proxy_common.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/common/hccl_proxy_common.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_stream_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_memory_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/resource_limit_manager.cc
+    ${CMAKE_SOURCE_DIR}/src/common/sim_sub_process_manager.cc
+    ${CMAKE_SOURCE_DIR}/src/common/sim_pipe_io.cc
+)
+target_include_directories(test_ctrl_comm_resource_stub PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/proxy/level1
+)
+set_target_properties(test_ctrl_comm_resource_stub PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/bin"
+)
+target_link_libraries(test_ctrl_comm_resource_stub PRIVATE
+    gtest_main
+    runtime_state
+    operation_data
+    simulator_storage
+    storage
+    ${ASCEND_CANN_PACKAGE_PATH}/${CANN_ARCH_DIR}/lib64/libc_sec.a
 )
 
 # test_aclrt_device_stub —— aclInit 冷启动进程 Session bootstrap 回归（链接真实 production 文件）

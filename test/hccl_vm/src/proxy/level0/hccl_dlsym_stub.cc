@@ -15,10 +15,16 @@
 // 否则 level1 假 HcclComm 句柄会被直通进真实 libhcomm 解引用导致段错误。
 // 置于 level0: LD_PRELOAD("level0:level1:level2") 的最前层级, 保证全局符号
 // 解析最优先命中本拦截。
+//
+// 注: 本文件曾经拦截裸 dlopen("libascend_hal.so") 返回主程序句柄, 以堵句柄内 dlsym
+// 旁路 LD_PRELOAD 的问题。现改为方案①——提供同名假库 lib/x86_64/stub/libascend_hal.so
+// 并 prepend 到 LD_LIBRARY_PATH, 使编译时 DT_NEEDED 与运行时 dlopen 都按搜索序命中假库,
+// 系统 dlopen 符号不再被劫持。__HcclDlopenSub 等仍仅拦截 hcomm 自有的 HcclDl* 系列符号。
 
 // 日志染色: 模块 tag (须在 include sim_log.h 之前)
 #define HCCL_VM_MODULE "DLSYM_STUB"
 
+#include <cstring>
 #include <dlfcn.h>
 
 #include "sim_log.h"

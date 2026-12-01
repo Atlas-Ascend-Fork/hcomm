@@ -144,7 +144,12 @@ HcclVmResult SequentialExecutorV2::EnsureCcuResource()
             // 不注入错误基址；HasResource 仍为 false，TaskCcuGraph 会返回 HOLD 等待重试
             continue;
         }
-        ccuResMgr.Init(static_cast<int>(deviceId), capacity, ccuVersion, ccuResourceBaseAddr);
+        const auto* spec = sim::runtime::GetDeviceSpec(deviceId);
+        if (spec == nullptr) {
+            HCCL_VM_ERROR("resolve device spec failed: deviceId={}", deviceId);
+            continue;
+        }
+        ccuResMgr.Init(static_cast<int>(deviceId), capacity, ccuVersion, ccuResourceBaseAddr, spec->GetCaps());
     }
 
     // 通道映射刷新: channelId → 远端CcuInfo(远端deviceId, dieId)，按源设备分组
@@ -189,6 +194,7 @@ HcclVmResult SequentialExecutorV2::EnsureCcuResource()
         ccuResMgr.InitInstrInfo(static_cast<int>(instr.deviceId), instr.dieId, ccuInstr);
     }
 
+    ccuResMgr.RefreshPrivateAddrTables();
     lastInstrLoadCnt_ = instrLoadCnt;
     lastChannelCnt_ = channelCnt;
     ccuResourceInited_ = true;
@@ -313,6 +319,20 @@ HcclVmResult SequentialExecutorV2::Execute()
                 taskMeta.Describe());
         }
         if (loader_.FinishOpTask(task) != HcclResult::HCCL_SUCCESS) {
+            // 保护：写失败先区分"表被清掉"与"真写故障"。reset/mock-comm 的 ClearDbTables
+            // 会 DROP 全部 opTask_P_* 表，若发生在本轮"读表→执行→写回"窗口内，写回必然失败；
+            // 此时任务已不存在、也无宿主等待（等待方按自己 pid 的新表统计），属正常用例翻篇，
+            // 跳过即可，不得作为硬失败退出 runner 主循环（否则宿主侧死等 0/N）。
+            std::vector<std::string> tabNames;
+            const std::string expectTab = "OpTaskTab_P_" + std::to_string(task.pid);
+            const bool tableGone = sim::operation::QueryOpTaskTabNames(tabNames) == 0
+                                   && std::find(tabNames.begin(), tabNames.end(), expectTab) == tabNames.end();
+            if (tableGone) {
+                HCCL_VM_WARN(
+                    "FinishOpTask: table {} dropped by reset/mock-comm, skip task id={}, pid={}", expectTab, task.id,
+                    task.pid);
+                continue;
+            }
             HCCL_VM_ERROR("FinishOpTask failed");
             return HcclVmResult::HCCL_SIM_E_INTERNAL;
         }

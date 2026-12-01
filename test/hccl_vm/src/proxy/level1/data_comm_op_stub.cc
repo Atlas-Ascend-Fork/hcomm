@@ -40,9 +40,7 @@ namespace {
 
 bool GetTaskDeviceId(uint64_t commId, uint32_t rankId, uint32_t& deviceId)
 {
-    sim::runtime::Device device{};
-    if (sim::runtime::GetDeviceByCommRank(commId, rankId, device) == ACL_SUCCESS) {
-        deviceId = static_cast<uint32_t>(device.id);
+    if (sim::runtime::GetDeviceIdByCommRank(commId, rankId, deviceId) == ACL_SUCCESS) {
         return true;
     }
     const int rankTableDeviceId = sim::RankTable::Instance().GetDeviceId(rankId);
@@ -114,16 +112,6 @@ bool NormalizeLevel1Task(HcclTaskMetaData* task)
             if (!GetTaskDeviceId(task->commId, task->taskData.reduce.srcDeviceId, task->taskData.reduce.srcDeviceId)
                 || !GetTaskDeviceId(
                     task->commId, task->taskData.reduce.dstDeviceId, task->taskData.reduce.dstDeviceId)) {
-                return false;
-            }
-            break;
-        case HccLTaskMetaType::NOTIFY_RECORD:
-        case HccLTaskMetaType::NOTIFY_WAIT:
-            normalizeEndpoint(task->taskData.notify.srcDeviceId);
-            normalizeEndpoint(task->taskData.notify.dstDeviceId);
-            if (!GetTaskDeviceId(task->commId, task->taskData.notify.srcDeviceId, task->taskData.notify.srcDeviceId)
-                || !GetTaskDeviceId(
-                    task->commId, task->taskData.notify.dstDeviceId, task->taskData.notify.dstDeviceId)) {
                 return false;
             }
             break;
@@ -336,15 +324,14 @@ uint64_t ResolveRecordNotifyId(
  * 侧的方向事件编码并存，导致同一逻辑 notify 两侧 id 空间不一致、Checker 误报死锁，
  * 故移除该分支。
  *
- * @param deviceKeyForEncode 输入：MakeNotifyTaskId 的 device 分量（Device 表主键）。
+ * @param deviceIdForEncode 输入：MakeNotifyTaskId 的 deviceId 分量。
  * @param notifyIdVal     输入：槽位对应的 Notify 表行 id。
  * @return 用于任务元数据的 notify id。
  */
-uint64_t MakeDpuAwareNotifyTaskId(uint32_t deviceKeyForEncode, uint64_t notifyIdVal)
+uint64_t MakeDpuAwareNotifyTaskId(uint32_t deviceIdForEncode, uint64_t notifyIdVal)
 {
-    return HcclSim::MakeNotifyTaskId(deviceKeyForEncode, notifyIdVal);
+    return HcclSim::MakeNotifyTaskId(deviceIdForEncode, notifyIdVal);
 }
-
 } // namespace
 
 #ifdef __cplusplus
@@ -684,14 +671,13 @@ int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle chan
     taskMetaData.rankId = curRank; // 操作发起方（本端）
     taskMetaData.streamId = streamId;
 
-    // notifyId = 通道真实 Notify id；notifyCount = 远端的 notify 槽位索引（目标节点的接收位）
-    // srcRankId = 本端（发送方），dstRankId = 远端（接收方）
-    const uint64_t notifyTaskId
-        = MakeDpuAwareNotifyTaskId(static_cast<uint32_t>(sim::runtime::GetCurrDeviceKey()), notifyIdVal);
-    taskMetaData.taskData.notify.notifyId = notifyTaskId;
+    if (!GetTaskDeviceId(commId, curRank, taskMetaData.taskData.notify.srcDeviceId)
+        || !GetTaskDeviceId(commId, remoteRankId, taskMetaData.taskData.notify.dstDeviceId)) {
+        return static_cast<int32_t>(HCCL_E_INTERNAL);
+    }
+    taskMetaData.taskData.notify.notifyId
+        = MakeDpuAwareNotifyTaskId(taskMetaData.taskData.notify.srcDeviceId, notifyIdVal);
     taskMetaData.taskData.notify.notifyCount = static_cast<uint8_t>(remoteNotifyIdx);
-    taskMetaData.taskData.notify.srcDeviceId = curRank;
-    taskMetaData.taskData.notify.dstDeviceId = remoteRankId;
 
     // 【核心步骤 5】插入任务到集合
     uint32_t taskIndex = 0u;
@@ -798,11 +784,12 @@ int32_t HcommWriteWithNotifyOnThread(
     notifyTask.rankId = curRank;
     notifyTask.streamId = streamId;
 
-    notifyTask.taskData.notify.notifyId = MakeDpuAwareNotifyTaskId(
-        static_cast<uint32_t>(sim::runtime::GetCurrDeviceKey()), notifyIdVal);      // 通道真实 Notify id
-    notifyTask.taskData.notify.notifyCount = static_cast<uint8_t>(remoteNotifyIdx); // 通知计数值（索引）
-    notifyTask.taskData.notify.srcDeviceId = curRank;                               // 发送方：本地
-    notifyTask.taskData.notify.dstDeviceId = remoteRankId;                          // 接收方：远端
+    if (!GetTaskDeviceId(commId, curRank, notifyTask.taskData.notify.srcDeviceId)            // 发送方：本地
+        || !GetTaskDeviceId(commId, remoteRankId, notifyTask.taskData.notify.dstDeviceId)) { // 接收方：远端
+        return static_cast<int32_t>(HCCL_E_INTERNAL);
+    }
+    notifyTask.taskData.notify.notifyId = MakeDpuAwareNotifyTaskId(notifyTask.taskData.notify.srcDeviceId, notifyIdVal);
+    notifyTask.taskData.notify.notifyCount = static_cast<uint8_t>(remoteNotifyIdx);
 
     uint32_t notifyTaskIndex = 0u;
     insertRet = InsertLevel1Task(&notifyTask, &notifyTaskIndex);
@@ -923,11 +910,12 @@ int32_t HcommWriteReduceWithNotifyOnThread(
     notifyTask.rankId = curRank;
     notifyTask.streamId = streamId;
 
-    notifyTask.taskData.notify.notifyId = MakeDpuAwareNotifyTaskId(
-        static_cast<uint32_t>(sim::runtime::GetCurrDeviceKey()), notifyIdVal);      // 通道真实 Notify id
-    notifyTask.taskData.notify.notifyCount = static_cast<uint8_t>(remoteNotifyIdx); // 通知计数值（索引）
-    notifyTask.taskData.notify.srcDeviceId = curRank;                               // 发送方：本地
-    notifyTask.taskData.notify.dstDeviceId = remoteRankId;                          // 接收方：远端
+    if (!GetTaskDeviceId(commId, curRank, notifyTask.taskData.notify.srcDeviceId)            // 发送方：本地
+        || !GetTaskDeviceId(commId, remoteRankId, notifyTask.taskData.notify.dstDeviceId)) { // 接收方：远端
+        return static_cast<int32_t>(HCCL_E_INTERNAL);
+    }
+    notifyTask.taskData.notify.notifyId = MakeDpuAwareNotifyTaskId(notifyTask.taskData.notify.srcDeviceId, notifyIdVal);
+    notifyTask.taskData.notify.notifyCount = static_cast<uint8_t>(remoteNotifyIdx);
 
     uint32_t notifyTaskIndex = 0u;
     insertRet = InsertLevel1Task(&notifyTask, &notifyTaskIndex);
@@ -1096,28 +1084,13 @@ HcommChannelNotifyWaitOnThread(ThreadHandle thread, ChannelHandle channel, uint3
     taskMetaData.rankId = curRank; // 操作发起方（本端 = 等待方）
     taskMetaData.streamId = streamId;
 
-    // notifyId = 通道真实 Notify id；notifyCount = 本端 notify 槽位索引（被 record 的目标位）
-    // srcRankId = 远端（信号发送方），dstRankId = 本端（等待方）
-    // 编码分量取 record 发起方 deviceKey：优先 Notify 行 device_id，查不到按 commId+remoteRankId 反查兜底
-    uint32_t ownerDeviceKey = static_cast<uint32_t>(sim::runtime::GetCurrDeviceKey());
-    const auto notifyRow = sim::runtime::Db::GetById<sim::runtime::Notify>(notifyIdVal);
-    if (notifyRow.ok()) {
-        ownerDeviceKey = static_cast<uint32_t>(notifyRow->device_id);
-    } else {
-        sim::runtime::Device rmtDevice{};
-        if (sim::runtime::GetDeviceByCommRank(commId, remoteRankId, rmtDevice) == ACL_SUCCESS) {
-            ownerDeviceKey = static_cast<uint32_t>(rmtDevice.id);
-        } else {
-            HCCL_VM_WARN(
-                "{}: owner device fallback failed, notifyIdVal={:d}, commId={:d}, remoteRankId={:d}", __func__,
-                notifyIdVal, commId, remoteRankId);
-        }
+    if (!GetTaskDeviceId(commId, remoteRankId, taskMetaData.taskData.notify.srcDeviceId)
+        || !GetTaskDeviceId(commId, curRank, taskMetaData.taskData.notify.dstDeviceId)) {
+        return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
-    const uint64_t notifyTaskId = MakeDpuAwareNotifyTaskId(ownerDeviceKey, notifyIdVal);
-    taskMetaData.taskData.notify.notifyId = notifyTaskId;
+    taskMetaData.taskData.notify.notifyId
+        = MakeDpuAwareNotifyTaskId(taskMetaData.taskData.notify.srcDeviceId, notifyIdVal);
     taskMetaData.taskData.notify.notifyCount = static_cast<uint8_t>(localNotifyIdx);
-    taskMetaData.taskData.notify.srcDeviceId = remoteRankId;
-    taskMetaData.taskData.notify.dstDeviceId = curRank;
 
     // 【核心步骤 5】插入任务到集合
     uint32_t taskIndex = 0u;

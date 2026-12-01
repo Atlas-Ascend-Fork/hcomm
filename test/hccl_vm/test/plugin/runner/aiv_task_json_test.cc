@@ -254,7 +254,7 @@ TEST_F(AivTaskJsonTest, SerializeTaskBase_AllFields)
     EXPECT_EQ(j["commId"], 123);
     EXPECT_EQ(j["blockId"], 1);
     EXPECT_EQ(j["curPipe"], 1);
-    EXPECT_EQ(j["curPipeName"], "PIPE_MTE2");
+    EXPECT_EQ(j["curPipeName"], "MTE2");
 }
 
 TEST_F(AivTaskJsonTest, SerializeTaskBase_ReduceType)
@@ -262,7 +262,7 @@ TEST_F(AivTaskJsonTest, SerializeTaskBase_ReduceType)
     AivTask task(AivTaskType::REDUCE, 10, 1, 3, AscendC::PIPE_S);
     json j = SerializeTaskBase(task);
     EXPECT_EQ(j["taskTypeName"], "Reduce");
-    EXPECT_EQ(j["curPipeName"], "PIPE_SCALAR");
+    EXPECT_EQ(j["curPipeName"], "SCALAR");
 }
 
 TEST_F(AivTaskJsonTest, SerializeTaskBase_DefaultCtor)
@@ -320,9 +320,9 @@ TEST_F(AivTaskJsonTest, DynamicType_SetFlag)
     json j = SerializeTaskByDynamicType(executor, task);
     EXPECT_EQ(j["taskTypeName"], "SetFlag");
     EXPECT_EQ(j["payload"]["srcPipe"], 0);
-    EXPECT_EQ(j["payload"]["srcPipeName"], "PIPE_SCALAR");
+    EXPECT_EQ(j["payload"]["srcPipeName"], "SCALAR");
     EXPECT_EQ(j["payload"]["dstPipe"], 1);
-    EXPECT_EQ(j["payload"]["dstPipeName"], "PIPE_MTE2");
+    EXPECT_EQ(j["payload"]["dstPipeName"], "MTE2");
     EXPECT_EQ(j["payload"]["eventId"], 5);
 }
 
@@ -346,7 +346,7 @@ TEST_F(AivTaskJsonTest, DynamicType_PipeBarrier)
     json j = SerializeTaskByDynamicType(executor, task);
     EXPECT_EQ(j["taskTypeName"], "PipeBarrier");
     EXPECT_EQ(j["payload"]["pipeType"], 1);
-    EXPECT_EQ(j["payload"]["pipeTypeName"], "PIPE_MTE2");
+    EXPECT_EQ(j["payload"]["pipeTypeName"], "MTE2");
     EXPECT_TRUE(j["payload"]["barrierGroupTaskIds"].is_array());
 }
 
@@ -504,7 +504,7 @@ TEST_F(AivTaskJsonTest, SerializeExecutor_Basic)
     EXPECT_EQ(j["outBufferSize"], 0x200);
     EXPECT_EQ(j["cclBufferSize"], 0x400);
     EXPECT_EQ(j["aivCommInfoSize"], 0x100);
-    EXPECT_EQ(j["ubBufferSize"], 190 * 1024);
+    EXPECT_EQ(j["ubBufferSize"], 256 * 1024);
     EXPECT_EQ(j["curOp"]["kernelName"], "test_kernel");
     EXPECT_EQ(j["aivCores"].size(), 2);
 }
@@ -673,7 +673,7 @@ TEST_F(AivTaskJsonTest, AivTask_Describe)
     EXPECT_NE(desc.find("RankId=0"), std::string::npos);
     EXPECT_NE(desc.find("TaskId=42"), std::string::npos);
     EXPECT_NE(desc.find("BlockId=1"), std::string::npos);
-    EXPECT_NE(desc.find("PIPE_MTE2"), std::string::npos);
+    EXPECT_NE(desc.find("OnPipe=MTE2"), std::string::npos);
 }
 
 TEST_F(AivTaskJsonTest, AivTask_SetTaskType)
@@ -795,6 +795,68 @@ TEST_F(AivTaskJsonTest, Reduce_SetReduceOp)
     EXPECT_EQ(task.GetReduceOp(), 2);
 }
 
+// ========== aiv_task.h coverage: AivTaskCompute ==========
+
+TEST_F(AivTaskJsonTest, Compute_Describe)
+{
+    AivDataSlice src0(AivBufferType::INPUT, 1, 0, 0x1000, 32);
+    AivDataSlice src1(AivBufferType::INPUT, 1, 0, 0x2000, 32);
+    AivDataSlice dst(AivBufferType::OUTPUT, 2, 0, 0x3000, 32);
+    AivTaskCompute task(src0, src1, dst, 2, 2); // dataType=2, reduceOp=2(MAX)
+    task.SetTaskId(25);
+    std::string desc = task.Describe();
+    EXPECT_NE(desc.find("[Compute]"), std::string::npos);
+    EXPECT_NE(desc.find("Src0="), std::string::npos);
+    EXPECT_NE(desc.find("Src1="), std::string::npos);
+    EXPECT_NE(desc.find("Dst="), std::string::npos);
+    EXPECT_NE(desc.find("DataType=2"), std::string::npos);
+    EXPECT_NE(desc.find("MAX"), std::string::npos);
+}
+
+TEST_F(AivTaskJsonTest, Compute_SetSrc0)
+{
+    AivDataSlice src0, src1, dst;
+    AivTaskCompute task(src0, src1, dst, 0, 0);
+    AivDataSlice newSrc0(AivBufferType::AIV_COMM, 7, 0x500, 0x6500, 0x10);
+    task.SetSrc0(newSrc0);
+    EXPECT_EQ(task.GetSrc0().GetType(), AivBufferType::AIV_COMM);
+}
+
+TEST_F(AivTaskJsonTest, Compute_SetSrc1)
+{
+    AivDataSlice src0, src1, dst;
+    AivTaskCompute task(src0, src1, dst, 0, 0);
+    AivDataSlice newSrc1(AivBufferType::CCL, 8, 0x600, 0x7600, 0x20);
+    task.SetSrc1(newSrc1);
+    EXPECT_EQ(task.GetSrc1().GetType(), AivBufferType::CCL);
+}
+
+TEST_F(AivTaskJsonTest, Compute_SetDst)
+{
+    AivDataSlice src0, src1, dst;
+    AivTaskCompute task(src0, src1, dst, 0, 0);
+    AivDataSlice newDst(AivBufferType::UB, 3, 0x200, 0xA200, 0x40);
+    task.SetDst(newDst);
+    EXPECT_EQ(task.GetDst().GetType(), AivBufferType::UB);
+    EXPECT_EQ(task.GetDst().GetOffset(), 0x200);
+}
+
+TEST_F(AivTaskJsonTest, Compute_SetDataType)
+{
+    AivDataSlice src0, src1, dst;
+    AivTaskCompute task(src0, src1, dst, 0, 0);
+    task.SetDataType(3);
+    EXPECT_EQ(task.GetDataType(), 3);
+}
+
+TEST_F(AivTaskJsonTest, Compute_SetReduceOp)
+{
+    AivDataSlice src0, src1, dst;
+    AivTaskCompute task(src0, src1, dst, 0, 0);
+    task.SetReduceOp(2); // MAX
+    EXPECT_EQ(task.GetReduceOp(), 2);
+}
+
 // ========== aiv_task.h coverage: AivTaskSetFlag ==========
 
 TEST_F(AivTaskJsonTest, SetFlag_Describe)
@@ -803,8 +865,8 @@ TEST_F(AivTaskJsonTest, SetFlag_Describe)
     task.SetTaskId(30);
     std::string desc = task.Describe();
     EXPECT_NE(desc.find("[SetFlag]"), std::string::npos);
-    EXPECT_NE(desc.find("PIPE_MTE2"), std::string::npos);
-    EXPECT_NE(desc.find("PIPE_MTE3"), std::string::npos);
+    EXPECT_NE(desc.find("SrcPipe=MTE2"), std::string::npos);
+    EXPECT_NE(desc.find("DstPipe=MTE3"), std::string::npos);
     EXPECT_NE(desc.find("EventId=7"), std::string::npos);
 }
 
@@ -837,8 +899,8 @@ TEST_F(AivTaskJsonTest, WaitFlag_Describe)
     task.SetTaskId(40);
     std::string desc = task.Describe();
     EXPECT_NE(desc.find("[WaitFlag]"), std::string::npos);
-    EXPECT_NE(desc.find("PIPE_MTE3"), std::string::npos);
-    EXPECT_NE(desc.find("PIPE_SCALAR"), std::string::npos);
+    EXPECT_NE(desc.find("SrcPipe=MTE3"), std::string::npos);
+    EXPECT_NE(desc.find("DstPipe=SCALAR"), std::string::npos);
     EXPECT_NE(desc.find("EventId=4"), std::string::npos);
 }
 
@@ -874,12 +936,12 @@ TEST_F(AivTaskJsonTest, PipeBarrier_Describe)
     sub1->SetTaskId(100);
     auto sub2 = std::make_shared<AivTaskPipeBarrier>(AscendC::PIPE_MTE2);
     sub2->SetTaskId(200);
-    task.AddBarrierGroup(sub1);
-    task.AddBarrierGroup(sub2);
+    task.AddBarrierGroupTaskId(sub1->GetTaskId());
+    task.AddBarrierGroupTaskId(sub2->GetTaskId());
 
     std::string desc = task.Describe();
     EXPECT_NE(desc.find("[PipeBarrier]"), std::string::npos);
-    EXPECT_NE(desc.find("PIPE_MTE2"), std::string::npos);
+    EXPECT_NE(desc.find("PipeType=MTE2"), std::string::npos);
     EXPECT_NE(desc.find("BarrierGroup=[100,200]"), std::string::npos);
 }
 
@@ -895,9 +957,9 @@ TEST_F(AivTaskJsonTest, PipeBarrier_AddBarrierGroup)
     AivTaskPipeBarrier task(AscendC::PIPE_MTE3);
     auto sub = std::make_shared<AivTaskPipeBarrier>(AscendC::PIPE_MTE3);
     sub->SetTaskId(77);
-    task.AddBarrierGroup(sub);
-    EXPECT_EQ(task.GetBarrierGroup().size(), 1);
-    EXPECT_EQ(task.GetBarrierGroup()[0]->GetTaskId(), 77);
+    task.AddBarrierGroupTaskId(sub->GetTaskId());
+    EXPECT_EQ(task.GetBarrierGroupTaskIds().size(), 1);
+    EXPECT_EQ(task.GetBarrierGroupTaskIds()[0], 77);
 }
 
 // ========== aiv_task.h coverage: AivTaskSyncAll ==========

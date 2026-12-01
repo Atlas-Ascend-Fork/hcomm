@@ -12,6 +12,7 @@
 #   level0/ : HCCL算子入口劫持 (hccl_proxy_level0)
 #   level1/ : HCCP通信域/控制面接口劫持 (hccl_proxy_level1)
 #   level2/ : Runtime/CANN底层接口劫持 (hccl_proxy_level2, 含aiv_kernel)
+#   level3/ : 驱动/HAL接口劫持 (libascend_hal.so)
 #   common/ : 各层级共用的源码与头文件 (无独立构建目标, 编入level2)
 #   stat/   : 劫持层资源统计, 编入proxy库, 不进主进程
 
@@ -115,3 +116,4 @@ add_subdirectory(stat)
 add_subdirectory(level0)
 add_subdirectory(level1)
 add_subdirectory(level2)
+add_subdirectory(level3)

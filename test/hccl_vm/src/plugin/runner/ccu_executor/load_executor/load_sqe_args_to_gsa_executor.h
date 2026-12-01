@@ -39,7 +39,7 @@ public:
     CcuTrace::CcuInstrTraceDetail CollectTraceDetail() override;
 
 private:
-    uint16_t gsaId_{SimCcuV1::CCU_RESOURCE_GSA_MAX};
+    uint16_t gsaId_{UINT16_MAX};
     uint16_t sqeArgId_{RT_CCU_SQE_ARGS_LEN};
 };
 

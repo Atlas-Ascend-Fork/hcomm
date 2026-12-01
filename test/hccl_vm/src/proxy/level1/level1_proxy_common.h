@@ -613,7 +613,12 @@ typedef enum {
     HCCL_OP_EXPANSION_MODE_HOST_TS = 3,
     HCCL_OP_EXPANSION_MODE_CCU_MS = 4,
     HCCL_OP_EXPANSION_MODE_CCU_SCHED = 5,
-    HCCL_OP_EXPANSION_AIV_ONLY = 6
+    HCCL_OP_EXPANSION_AIV_ONLY = 6,
+    HCCL_OP_EXPANSION_MODE_CCU_MS_ONLY = 7,
+    HCCL_OP_EXPANSION_MODE_CCU_SCHED_ONLY = 8,
+    // AIV 直驱 URMA：与 hccl 侧 HCCL_OP_EXPANSION_EXT_AIV_URMA (9) 同值，
+    // 选中后 opExecuteConfig=AIV_URMA，建链走 URMA 协议族，kernel 走 aiv_urma_*。
+    HCCL_OP_EXPANSION_MODE_AIV_URMA = 9
 } HcclOpExpansionMode;
 typedef HcclOpExpansionMode HcclConfigTypeOpExpansionMode;
 typedef enum {
@@ -623,10 +628,10 @@ typedef enum {
     HCCL_CONFIG_TYPE_UB_MULTI_CHANNEL_NUM = 2,
     /* 新增项：与 CANN 9.3 的 hccl_comm.h 保持一致（新 libhccl 的 GetDeterministicLevel
      * 在 hcomm 版本高于 9.2.0.1 时会查 DETERMINISTIC；UDI 为通信域自定义标识；
-     * EXEC_TIMEOUT 为通信域级执行超时时间查询项）。 */
+     * AICPU_ORDER_LAUNCH_ENABLE 为 AI CPU 保序任务下发开关，新 libhccl 的 order_launch 会查）。 */
     HCCL_CONFIG_TYPE_DETERMINISTIC = 3,
     HCCL_CONFIG_TYPE_UDI = 4,
-    HCCL_CONFIG_TYPE_EXEC_TIMEOUT = 5
+    HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE = 5
 } HcclConfigType;
 #endif /* HCCL_COMM_H_ */
 

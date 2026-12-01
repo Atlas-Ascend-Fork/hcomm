@@ -319,20 +319,14 @@ aclError aclrtGetDevice(int32_t* device)
         if (!sim::runtime::GetCurrRunnerTls(serverId, runner)) {
             return ACL_ERROR_INVALID_PARAM;
         }
+        if (runner.current_ctx_id == 0) {
+            HCCL_VM_WARN("current context is null, device not set for runner {:d}", runner.id);
+            return ACL_ERROR_RT_CONTEXT_NULL;
+        }
         auto currCtx = sim::runtime::Db::GetById<sim::runtime::Context>(runner.current_ctx_id);
         if (!currCtx.ok()) {
-            // torch_npu 场景：未显式 set_device 时查询当前设备，返回默认设备
-            // 从当前 server 中查找第一个可用设备的 logic_id
-            auto devs = sim::runtime::Db::GetByPred<sim::runtime::Device>(
-                HcclSim::Storage::Eq(&sim::runtime::Device::server_id, serverId));
-            if (devs.ok() && !devs.value->empty()) {
-                *device = static_cast<int32_t>(devs.value->front().logic_id);
-                HCCL_VM_DEBUG("default device:{:d}", *device);
-                return ACL_SUCCESS;
-            }
-            HCCL_VM_WARN("no device found in server, default to 0");
-            *device = 0;
-            return ACL_SUCCESS;
+            HCCL_VM_WARN("ctx not found:{:d}", runner.current_ctx_id);
+            return ACL_ERROR_INVALID_PARAM;
         }
 
         auto devRes = sim::runtime::Db::GetById<sim::runtime::Device>(currCtx.value->device_id);
@@ -992,6 +986,20 @@ aclError aclrtGetLogicDevIdByUserDevId(const int32_t userDevid, int32_t* const l
 {
     *logicDevId = userDevid;
     return ACL_SUCCESS;
+}
+
+/**
+ * @brief 拦截 hcomm RankInfoDetect 的 userDevId -> phyDevId 转换，走模拟器 DB 反查。
+ *
+ * 虚拟环境下真实 libacl_rt.so 的该函数拿不到硬件 phyId 会 fallback 返回 0，
+ * 导致单机多 rank 时各进程 devPhyId 恒为 0（topo 探测 GetLocalDevInfoJson 按
+ * device_id==devPhyId 过滤本 rank 时多个进程锁到同一 device，netLayer=0 AddPeer 撞 localId）。
+ * 与 aclrtGetLogicDevIdByUserDevId 一致：模拟器 userDevId 即 logicId，复用 aclrtGetPhyDevIdByLogicDevId 的
+ * server+logic_id 反查得到真实 phyId。
+ */
+aclError aclrtGetPhyDevIdByUserDevId(const int32_t userDevId, int32_t* const phyDevId)
+{
+    return aclrtGetPhyDevIdByLogicDevId(userDevId, phyDevId);
 }
 
 aclError aclrtRegDeviceStateCallbackImpl(const char* regName, aclrtDeviceStateCallback callback, void* args)

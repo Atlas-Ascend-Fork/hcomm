@@ -163,6 +163,24 @@ namespace CcuSim {
          */
         uint64_t CreateIns(uint32_t dieMask);
 
+        /**
+         * @brief 查询或创建通信域自有的 CCU 实例。
+         * @param commId    输入：通信域标识。
+         * @param dieMask   输入：创建新实例时使用的 ioDie 掩码。
+         * @param insHandle 输出：通信域自有实例句柄。
+         * @return 成功返回 CCU_SUCCESS；缓存实例失效返回 CCU_E_NOT_FOUND；创建失败返回 CCU_E_UNAVAIL。
+         * @note 查询、创建与缓存持有同一把互斥锁；缓存实例失效时不自动重建。
+         */
+        CcuResult QueryOrCreateOwnIns(uint64_t commId, uint32_t dieMask, uint64_t& insHandle);
+
+        /**
+         * @brief 在通信域销毁时释放其自有实例。
+         * @param commId 输入：通信域标识。
+         * @note 先擦除自有映射再销毁实例，不影响 Assigned 映射；未创建自有实例时为 no-op。
+         */
+        void DestroyOwnInsByComm(uint64_t commId);
+
+        /** @brief 销毁实例，级联清理其资源；失效的自有实例保留缓存并在后续查询时报错。 */
         bool DestroyIns(uint64_t insHandle);
         bool IsValidIns(uint64_t insHandle) const;
 
@@ -279,6 +297,13 @@ namespace CcuSim {
 
         uint64_t NextHandle();
         /**
+         * @brief 在已持锁状态下创建实例，供公共创建入口和自有实例查询复用。
+         * @param dieMask 输入：占用 die 位掩码。
+         * @return 实例句柄；句柄空间耗尽时返回 0。
+         * @note 调用方必须已持有 mutex_。
+         */
+        uint64_t CreateInsLocked(uint32_t dieMask);
+        /**
          * @brief 惰性播种 per-die 分配水位到 SyncSlotNum()（同步区预留）。
          *
          * 水位初值原为编译期常量 SYNC_SLOT_NUM，现改为从 device 规格运行时读取，
@@ -294,7 +319,8 @@ namespace CcuSim {
         uint64_t nextHandle_{1};
 
         std::map<uint64_t, SimCcuInsDesc> insPool_;
-        std::map<uint64_t, uint64_t> commBinding_;
+        std::map<uint64_t, uint64_t> commBinding_; // HcclCommAssignCcuIns 绑定的 Assigned 实例
+        std::map<uint64_t, uint64_t> commOwnIns_;  // HcclCommQueryCcuIns 查询或创建的自有实例
         std::map<uint64_t, SimCcuInsResDesc> resDescPool_;
         std::map<uint64_t, SimCcuAcquiredVar> acqVarPool_;
 
@@ -309,6 +335,12 @@ namespace CcuSim {
         /** @brief 本进程是否已清空交换表（`CcuSyncResTab`）——首次 CreateIns 时清一次，防跨 run 旧行。 */
         bool exchangeTableCleared_{false};
     };
+
+    /**
+     * @brief level0 销域时调用的 CCU 资源清理入口。
+     * @param commId 输入：通信域标识。
+     */
+    void CcuCleanupByCommId(uint64_t commId);
 
 } // namespace CcuSim
 } // namespace HcclSim

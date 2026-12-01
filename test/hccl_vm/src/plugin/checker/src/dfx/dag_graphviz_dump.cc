@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <fstream>
@@ -47,32 +48,65 @@ namespace {
     constexpr const char* V3_DOT_SOLID_EDGE_PENWIDTH = "1.8";
     constexpr const char* V3_DOT_DASHED_EDGE_PENWIDTH = "1.25";
     constexpr const char* V3_DOT_EDGE_ARROWSIZE = "0.7";
+    // AIV 的 pipe 数（scalar/MTE2/MTE3）。与 transform 侧保持一致，仅本文件使用。
+    constexpr uint32_t V3_DOT_AIV_PIPE_NUM = 3U;
+    // URMA 通道 queueId 的命名空间标记与低位通道号。
+    constexpr uint32_t V3_DOT_URMA_QUEUE_FLAG = 0x80000000U;
+    constexpr uint32_t V3_DOT_URMA_QUEUE_MASK = 0x0000FFFFU;
+    // 基准间距（紧凑值，可用环境变量覆盖）。实际间距取 max(基准, 标签所需)：
+    // 节点框高度 ≈ 标签行数 × 行高，宽度 ≈ 最长行字符数 × 字符宽；
+    // 间距小于框尺寸就必然叠压，所以按标签自适应放大——基准只作为下限，
+    // 正常图（5~8 行标签）会被自动抬到能容纳节点框的值。
     constexpr double V3_DOT_COL_GAP = 8.0;
-    constexpr double V3_DOT_ROW_GAP = 3.2;
-    // constexpr double V3_DOT_COL_GAP = 800;
-    // constexpr double V3_DOT_ROW_GAP = 320;
+    constexpr double V3_DOT_ROW_GAP = 3.0;
+    constexpr double V3_DOT_LINE_HEIGHT = 17.0;
+    // 字符宽必须按实际渲染算：节点默认 font-size=14、Courier 字宽 0.6em ≈ 8.4pt，
+    // 再加 graphviz 默认 margin(≈16pt) 才是框宽。取 8.0 会估小约 17pt，导致相邻列的
+    // 节点框"相接"，splines=ortho 检测到框重叠就整图回退成直线边
+    // （告警：the bounding boxes of some nodes touch - falling back to straight line edges）。
+    constexpr double V3_DOT_CHAR_WIDTH = 8.6;
+    // 上限：避免极个别超长标签（如带完整地址的 TRANS_MEM 行）把整张图撑爆。
+    constexpr double V3_DOT_ROW_GAP_MAX = 240.0;
+    constexpr double V3_DOT_COL_GAP_MAX = 800.0;
+    // 宽度按“单行字符数的 P99”估算，忽略离群值。
+    constexpr double V3_DOT_CHAR_PERCENTILE = 0.99;
+    constexpr const char* V3_DOT_ROW_GAP_ENV = "HCCL_VM_DAG_DOT_ROW_GAP";
+    constexpr const char* V3_DOT_COL_GAP_ENV = "HCCL_VM_DAG_DOT_COL_GAP";
     constexpr const char* DAG_GRAPHVIZ_DUMP_ANCHOR = "hccl_vm_install";
     constexpr const char* DAG_GRAPHVIZ_DUMP_SUBDIR = "data";
 
+    // lane 类别。行的层级顺序即枚举顺序：
+    //   STREAM     —— host stream 行：AIV_GRAPH / AIV_SUB_GRAPH 边界 / SYNC_STREAM 等“入口”节点；
+    //   AIV_PIPE   —— AIV 某次 launch 内某 block 的某条 pipe（含合并后的 SyncAll/Barrier 锚点）；
+    //   AIV_CHANNEL—— URMA 通道行，每个通道一条，跨 launch 复用；
+    //   LEGACY     —— 其余节点（CCU/AICPU/无 stream 的普通队列），保持原有 (stream,queue) 语义。
+    enum class LaneKind : uint32_t { STREAM = 0, AIV_PIPE = 1, AIV_CHANNEL = 2, LEGACY = 3 };
+
     struct LaneKey {
         DeviceId deviceId{INVALID_DEVICE_ID};
+        LaneKind kind{LaneKind::LEGACY};
+        // AIV_PIPE 专用：missed launch 会与其它 launch 混行，因此必须入键。
+        uint64_t launchIdx{std::numeric_limits<uint64_t>::max()};
+        uint32_t blockId{std::numeric_limits<uint32_t>::max()};
+        uint32_t pipe{std::numeric_limits<uint32_t>::max()};
+        // AIV_CHANNEL 专用。
+        uint32_t channelId{std::numeric_limits<uint32_t>::max()};
+        // STREAM / LEGACY 专用（AIV 的 streamId 为 INVALID，queue 为 block*3+pipe）。
         StreamId streamId{INVALID_STREAM_ID};
         QueueId queueId{INVALID_QUEUE_ID};
 
         bool operator<(const LaneKey& rhs) const
         {
-            if (deviceId != rhs.deviceId) {
-                return deviceId < rhs.deviceId;
-            }
-            if (streamId != rhs.streamId) {
-                return streamId < rhs.streamId;
-            }
-            return queueId < rhs.queueId;
+            return std::tie(deviceId, kind, streamId, launchIdx, blockId, pipe, channelId, queueId) < std::tie(
+                       rhs.deviceId, rhs.kind, rhs.streamId, rhs.launchIdx, rhs.blockId, rhs.pipe, rhs.channelId,
+                       rhs.queueId);
         }
 
         bool operator==(const LaneKey& rhs) const
         {
-            return deviceId == rhs.deviceId && streamId == rhs.streamId && queueId == rhs.queueId;
+            return deviceId == rhs.deviceId && kind == rhs.kind && launchIdx == rhs.launchIdx && blockId == rhs.blockId
+                   && pipe == rhs.pipe && channelId == rhs.channelId && streamId == rhs.streamId
+                   && queueId == rhs.queueId;
         }
     };
 
@@ -94,6 +128,9 @@ namespace {
         std::map<const V3TaskNode*, NodeLayoutInfo> nodeLayoutByPtr;
         std::map<NodeId, NodeLayoutInfo> nodeLayoutById;
         std::map<int, LaneLayoutInfo> laneLayoutById;
+        // 本次渲染实际使用的间距，由 ApplyAdaptiveDotGaps 按标签尺寸确定。
+        double colGap{V3_DOT_COL_GAP};
+        double rowGap{V3_DOT_ROW_GAP};
     };
 
     std::vector<const V3TaskNode*> BfsGraphV3(const V3TaskNode* start)
@@ -316,6 +353,16 @@ namespace {
                 return "AIV_SEND_FLAG";
             case TaskType::AIV_RECV_FLAG:
                 return "AIV_RECV_FLAG";
+            case TaskType::AIV_URMA_TRANS_VALUE:
+                return "AIV_URMA_TRANS_VALUE";
+            case TaskType::AIV_URMA_COMMIT_START:
+                return "AIV_URMA_COMMIT_START";
+            case TaskType::AIV_URMA_COMMIT_END:
+                return "AIV_URMA_COMMIT_END";
+            case TaskType::AIV_URMA_DRAIN_START:
+                return "AIV_URMA_DRAIN_START";
+            case TaskType::AIV_URMA_DRAIN_END:
+                return "AIV_URMA_DRAIN_END";
             case TaskType::START:
                 return "START";
             case TaskType::END:
@@ -543,7 +590,13 @@ namespace {
                     return false;
                 }
                 os << "\ndevice=" << FormatGraphvizIdValue(aivGraph->GetDeviceId(), INVALID_DEVICE_ID)
-                   << ", launch=" << aivGraph->GetLaunchIdx() << ", hostStream=" << aivGraph->GetHostStreamId();
+                   << ", launch=" << aivGraph->GetLaunchIdx();
+                // hostStream 与 position.streamId 同源（都取自 taskMeta.streamId），重复打印会让
+                // 读图者误以为是两个不同概念。只在与所在 stream 不一致时补打（例如 slave task
+                // 的 mainStream），保证信息不丢、又不制造噪声。
+                if (aivGraph->GetHostStreamId() != static_cast<uint64_t>(node->GetPosition().streamId)) {
+                    os << ", hostStream=" << aivGraph->GetHostStreamId();
+                }
                 break;
             }
             case TaskType::AIV_SET_FLAG:
@@ -604,6 +657,28 @@ namespace {
                 os << "\nsyncIdx=" << syncStream->GetSyncIdx();
                 break;
             }
+            case TaskType::AIV_URMA_TRANS_VALUE: {
+                const auto* transValue = dynamic_cast<const TaskAivUrmaTransValue*>(node);
+                if (transValue == nullptr) {
+                    return false;
+                }
+                os << "\nvalue=" << transValue->GetValue() << ", valueSize=" << transValue->GetValueSize()
+                   << ", targetRank=" << FormatGraphvizIdValue(transValue->GetTargetRank(), INVALID_RANK_ID);
+                break;
+            }
+            case TaskType::AIV_URMA_COMMIT_START:
+            case TaskType::AIV_URMA_COMMIT_END:
+            case TaskType::AIV_URMA_DRAIN_START:
+            case TaskType::AIV_URMA_DRAIN_END: {
+                const auto* boundary = dynamic_cast<const TaskAivUrmaBoundary*>(node);
+                if (boundary == nullptr) {
+                    return false;
+                }
+                if (boundary->GetChannelHandle() != 0U) {
+                    os << "\nchannelHandle=0x" << std::hex << boundary->GetChannelHandle() << std::dec;
+                }
+                break;
+            }
             case TaskType::MODEL_EXEC_START:
             case TaskType::MODEL_EXEC_START_SUB:
             case TaskType::MODEL_EXEC_END_SUB:
@@ -661,6 +736,12 @@ namespace {
 
     QueueId NormalizeQueueId(QueueId queueId) { return queueId == INVALID_QUEUE_ID ? 0U : queueId; }
 
+    // 把节点归到一条 lane。分类只依赖节点自身属性，保证同一份图内不会出现
+    // “同一 (device,stream,queue) 被拆成两条 lane” 的非预期分裂：
+    //   · 有真实 stream  → STREAM（AIV_GRAPH / 子图边界 / SYNC_STREAM / AICPU / CCU 的 stream 任务）
+    //   · 无 stream 且 queue 带 URMA 标记 → AIV_CHANNEL（每通道一条，跨 launch 共用）
+    //   · 无 stream 且 pipe 有效，或“合并锚点” → AIV_PIPE（按 launch→block→pipe 分层）
+    //   · 其余（无 stream 的普通队列，如 CCU 队列） → LEGACY
     LaneKey MakeLaneKey(const V3TaskNode* node)
     {
         LaneKey laneKey;
@@ -669,21 +750,45 @@ namespace {
         }
         const TaskLocation& taskLoc = node->GetLocation();
         laneKey.deviceId = taskLoc.deviceId;
-        laneKey.streamId = taskLoc.streamId;
+
+        if (taskLoc.streamId != INVALID_STREAM_ID) {
+            laneKey.kind = LaneKind::STREAM;
+            laneKey.streamId = taskLoc.streamId;
+            laneKey.queueId = NormalizeQueueId(taskLoc.queueId);
+            return laneKey;
+        }
+
+        laneKey.streamId = INVALID_STREAM_ID;
         laneKey.queueId = NormalizeQueueId(taskLoc.queueId);
+
+        if ((static_cast<uint32_t>(laneKey.queueId) & V3_DOT_URMA_QUEUE_FLAG) != 0U) {
+            laneKey.kind = LaneKind::AIV_CHANNEL;
+            laneKey.channelId = static_cast<uint32_t>(laneKey.queueId) & V3_DOT_URMA_QUEUE_MASK;
+            return laneKey;
+        }
+
+        const bool isValidPipe = taskLoc.pipe < V3_DOT_AIV_PIPE_NUM;
+        const bool isMergedBarrier = taskLoc.pipe == std::numeric_limits<uint32_t>::max()
+                                     && taskLoc.blockId != std::numeric_limits<uint32_t>::max();
+        const bool isMergedSyncAll = node->GetType() == TaskType::AIV_SYNC_ALL;
+        if (isValidPipe || isMergedBarrier || isMergedSyncAll) {
+            laneKey.kind = LaneKind::AIV_PIPE;
+            laneKey.launchIdx = taskLoc.launchIdx;
+            // 合并节点没有自己的 pipe：统一锚到 scalar。合并 SyncAll 没有 block，按既有约定锚到 block0。
+            laneKey.blockId = (taskLoc.blockId == std::numeric_limits<uint32_t>::max()) ? 0U : taskLoc.blockId;
+            laneKey.pipe = isValidPipe ? taskLoc.pipe : 0U;
+            return laneKey;
+        }
+
+        laneKey.kind = LaneKind::LEGACY;
         return laneKey;
     }
 
     bool PreferRecordCandidate(const std::pair<LaneKey, NodeId>& lhs, const std::pair<LaneKey, NodeId>& rhs)
     {
-        if (lhs.first.deviceId != rhs.first.deviceId) {
-            return lhs.first.deviceId < rhs.first.deviceId;
-        }
-        if (lhs.first.streamId != rhs.first.streamId) {
-            return lhs.first.streamId < rhs.first.streamId;
-        }
-        if (lhs.first.queueId != rhs.first.queueId) {
-            return lhs.first.queueId < rhs.first.queueId;
+        // 直接复用 lane 的排序：保证“主 producer”的选择与行序同源，launch0 优先。
+        if (!(lhs.first == rhs.first)) {
+            return lhs.first < rhs.first;
         }
         return lhs.second < rhs.second;
     }
@@ -853,6 +958,49 @@ namespace {
             }
         }
 
+        // 按 launch 分行后，同一 (block,pipe) 在不同 launch 之间不再共享 lane，
+        // 也就失去了“同 lane 相邻节点自动 +1”的串行化边。这里补一条跨 launch 边，
+        // 保证 launch k 整组排在 launch k+1 左侧，图面不出现交叉。
+        {
+            struct PipeLaneSpan {
+                NodeId first{INVALID_NODE_ID};
+                NodeId last{INVALID_NODE_ID};
+            };
+            std::map<std::tuple<DeviceId, uint32_t, uint32_t, uint64_t>, PipeLaneSpan> spanByPipeLaunch;
+            for (const V3TaskNode* node : topoNodes) {
+                const NodeLayoutInfo& info = layout.nodeLayoutById[node->GetNodeId()];
+                const auto laneIter = layout.laneLayoutById.find(info.laneId);
+                if (laneIter == layout.laneLayoutById.end() || laneIter->second.laneKey.kind != LaneKind::AIV_PIPE) {
+                    continue;
+                }
+                const LaneKey& laneKey = laneIter->second.laneKey;
+                PipeLaneSpan& span = spanByPipeLaunch[std::make_tuple(
+                    laneKey.deviceId, laneKey.blockId, laneKey.pipe, laneKey.launchIdx)];
+                if (span.first == INVALID_NODE_ID) {
+                    span.first = node->GetNodeId();
+                }
+                span.last = node->GetNodeId();
+            }
+            std::map<std::tuple<DeviceId, uint32_t, uint32_t>, std::pair<uint64_t, PipeLaneSpan>> previous;
+            for (const auto& entry : spanByPipeLaunch) {
+                const auto pipeKey
+                    = std::make_tuple(std::get<0>(entry.first), std::get<1>(entry.first), std::get<2>(entry.first));
+                const uint64_t launchIdx = std::get<3>(entry.first);
+                auto prevIter = previous.find(pipeKey);
+                if (prevIter == previous.end()) {
+                    previous[pipeKey] = std::make_pair(launchIdx, entry.second);
+                    continue;
+                }
+                if (launchIdx <= prevIter->second.first) {
+                    continue;
+                }
+                if (prevIter->second.second.last != INVALID_NODE_ID && entry.second.first != INVALID_NODE_ID) {
+                    incomingLayoutEdges[entry.second.first].push_back(std::make_pair(prevIter->second.second.last, 1U));
+                }
+                prevIter->second = std::make_pair(launchIdx, entry.second);
+            }
+        }
+
         for (const V3TaskNode* node : topoNodes) {
             NodeLayoutInfo& nodeInfo = layout.nodeLayoutById[node->GetNodeId()];
             uint32_t col = 0U;
@@ -890,12 +1038,28 @@ namespace {
         return std::to_string(value);
     }
 
+    // Graphviz 的 group 属性会把同名节点强行排到一行，因此 lane 拆分后必须保证
+    // 每类 lane 的 group 字符串唯一：不同 launch 的同 (block,pipe) 不能同名。
     std::string MakeGenericLaneGroup(const LaneKey& laneKey)
     {
         std::ostringstream os;
-        os << "lane_d" << FormatV3DotGroupValue(laneKey.deviceId, INVALID_DEVICE_ID) << "_s"
-           << FormatV3DotGroupValue(laneKey.streamId, INVALID_STREAM_ID) << "_q"
-           << FormatV3DotGroupValue(laneKey.queueId, INVALID_QUEUE_ID);
+        os << "lane_d" << FormatV3DotGroupValue(laneKey.deviceId, INVALID_DEVICE_ID);
+        switch (laneKey.kind) {
+            case LaneKind::STREAM:
+                os << "_s" << FormatV3DotGroupValue(laneKey.streamId, INVALID_STREAM_ID) << "_q"
+                   << FormatV3DotGroupValue(laneKey.queueId, INVALID_QUEUE_ID);
+                break;
+            case LaneKind::AIV_PIPE:
+                os << "_l" << laneKey.launchIdx << "_b" << laneKey.blockId << "_p" << laneKey.pipe;
+                break;
+            case LaneKind::AIV_CHANNEL:
+                os << "_ch" << laneKey.channelId;
+                break;
+            case LaneKind::LEGACY:
+            default:
+                os << "_legacy_q" << FormatV3DotGroupValue(laneKey.queueId, INVALID_QUEUE_ID);
+                break;
+        }
         return os.str();
     }
 
@@ -926,7 +1090,7 @@ namespace {
         if (layout.laneLayoutById.empty()) {
             return 0.0;
         }
-        return -static_cast<double>(layout.laneLayoutById.size() - 1U) * V3_DOT_ROW_GAP / 2.0;
+        return -static_cast<double>(layout.laneLayoutById.size() - 1U) * layout.rowGap / 2.0;
     }
 
     std::pair<double, double>
@@ -935,15 +1099,15 @@ namespace {
         const auto layoutIter = layout.nodeLayoutByPtr.find(node);
         if (layoutIter == layout.nodeLayoutByPtr.end()) {
             if (IsMainGraphStartNode(node)) {
-                return {-V3_DOT_COL_GAP, GetDefaultLaneY(layout)};
+                return {-layout.colGap, GetDefaultLaneY(layout)};
             }
-            return {static_cast<double>(fallbackIndex) * V3_DOT_COL_GAP, GetDefaultLaneY(layout)};
+            return {static_cast<double>(fallbackIndex) * layout.colGap, GetDefaultLaneY(layout)};
         }
 
         const NodeLayoutInfo& nodeInfo = layoutIter->second;
         const auto laneIter = layout.laneLayoutById.find(nodeInfo.laneId);
         const uint32_t row = (laneIter == layout.laneLayoutById.end()) ? 0U : laneIter->second.row;
-        return {static_cast<double>(nodeInfo.col) * V3_DOT_COL_GAP, -static_cast<double>(row) * V3_DOT_ROW_GAP};
+        return {static_cast<double>(nodeInfo.col) * layout.colGap, -static_cast<double>(row) * layout.rowGap};
     }
 
     bool
@@ -1086,6 +1250,63 @@ namespace {
         }
     }
 
+    // 读取间距环境变量；未设置或非法时返回 fallback。
+    double ReadDotGapEnv(const char* name, double fallback)
+    {
+        const char* text = std::getenv(name);
+        if (text == nullptr || text[0] == '\0') {
+            return fallback;
+        }
+        char* end = nullptr;
+        const double value = std::strtod(text, &end);
+        if (end == text || !(value > 0.0)) {
+            HCCL_VM_WARN("[GraphvizDot][v3] invalid {} value '{}', fallback to {}", name, text, fallback);
+            return fallback;
+        }
+        return value;
+    }
+
+    // 按标签实际尺寸决定间距：默认取 max(基准间距, 标签所需)，环境变量可直接覆盖。
+    // 这样“图很大时节点标签更长”会自动加大行距/列距，不再需要手工注释/反注释常量。
+    void ApplyAdaptiveDotGaps(
+        FormalGraphLayout& layout, const std::vector<const V3TaskNode*>& nodes, const V3CommNameMap& commNames)
+    {
+        size_t maxLines = 1U;
+        std::vector<size_t> lineCharCounts;
+        for (const V3TaskNode* node : nodes) {
+            const std::string label = MakeV3GraphvizNodeLabel(node, commNames);
+            size_t lineCount = 1U;
+            size_t currentChars = 0U;
+            for (const char ch : label) {
+                if (ch == '\n') {
+                    lineCharCounts.push_back(currentChars);
+                    currentChars = 0U;
+                    ++lineCount;
+                    continue;
+                }
+                ++currentChars;
+            }
+            lineCharCounts.push_back(currentChars);
+            maxLines = std::max(maxLines, lineCount);
+        }
+
+        // 宽度取 P99 而不是最大值：个别超长行（整段地址）不应把每列都撑到几千点。
+        size_t typicalChars = 0U;
+        if (!lineCharCounts.empty()) {
+            std::sort(lineCharCounts.begin(), lineCharCounts.end());
+            const size_t index
+                = static_cast<size_t>(static_cast<double>(lineCharCounts.size() - 1U) * V3_DOT_CHAR_PERCENTILE);
+            typicalChars = lineCharCounts[index];
+        }
+
+        const double labelRowGap = static_cast<double>(maxLines) * V3_DOT_LINE_HEIGHT + 8.0;
+        const double labelColGap = static_cast<double>(typicalChars) * V3_DOT_CHAR_WIDTH + 16.0;
+        layout.rowGap
+            = ReadDotGapEnv(V3_DOT_ROW_GAP_ENV, std::min(std::max(V3_DOT_ROW_GAP, labelRowGap), V3_DOT_ROW_GAP_MAX));
+        layout.colGap
+            = ReadDotGapEnv(V3_DOT_COL_GAP_ENV, std::min(std::max(V3_DOT_COL_GAP, labelColGap), V3_DOT_COL_GAP_MAX));
+    }
+
     std::string BuildV3GraphvizDot(const std::vector<const V3TaskNode*>& nodes)
     {
         const V3CommNameMap commNames = BuildV3CommNameMap();
@@ -1094,6 +1315,7 @@ namespace {
             nodeIndexByPtr[nodes[i]] = i;
         }
         FormalGraphLayout layout = BuildFormalGraphLayout(nodes);
+        ApplyAdaptiveDotGaps(layout, nodes, commNames);
 
         V3DotEdgeSet edgeIndexes;
         for (const V3TaskNode* node : nodes) {

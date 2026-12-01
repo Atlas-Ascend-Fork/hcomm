@@ -37,7 +37,7 @@ void RunCommand::Setup(CLI::App& app)
     sub_oneShot->allow_extras(true);
     auto checkOnlyOpt = sub_oneShot->add_flag(
         "--check-only", checkOnlyMode,
-        "仅校验模式:大块(200MB-4GB)内存申请复用同一块 4GB 共享区,内容不保证正确,换取内存节省");
+        "仅校验模式:大块(200MB~配置容量)内存申请复用同一块共享区(默认 4GB),内容不保证正确,换取内存节省");
     sub_oneShot
         ->add_flag(
             "--estimate", estimateMode,
@@ -117,9 +117,14 @@ void RunCommand::Execute(CLI::App& app)
     }
     setenv("LD_PRELOAD", preload.c_str(), 1);
     setenv("HCCL_VM_LEVEL", std::to_string(g_hcclVmLevel).c_str(), 1);
+    // hostdpu 共置大规格: 注入 host 数据面端口 auto, 随 system() 子进程环境传给业务进程
+    const bool injectedHostPortRange = SetupHostSocketPortRangeEnv(configClusterName);
     int sysRet = std::system(syscmd.cmd().c_str()); // system() 会阻塞当前进程直到子命令结束
     if (sysRet != 0) {
         HCCL_VM_ERROR("Example execution failed: {}", sysRet);
+    }
+    if (injectedHostPortRange) {
+        unsetenv("HCCL_HOST_SOCKET_PORT_RANGE");
     }
     unsetenv("HCCL_VM_LEVEL");
     RemoveFromLDPreload(proxyPathL0);

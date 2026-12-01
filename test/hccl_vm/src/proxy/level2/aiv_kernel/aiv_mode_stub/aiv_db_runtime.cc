@@ -135,7 +135,7 @@ namespace {
         }
 
         sim::DeviceMemoryManager::GetInstance().MapDevPtrHostPtr(deviceId, virtualAddress, hostAddress);
-        if (!executor.AddUbBuffer({virtualRecord.start_ptr, virtualRecord.size})) {
+        if (!executor.AddUbBuffer({virtualRecord.start_ptr, virtualRecord.size}, hostAddress)) {
             HCCL_VM_ERROR("failed to retain AIV UB address, blockId={}, virtualMemId={}", blockId, virtualMemId);
             CleanupAivUb(shmName, deviceId, physicalMemId, virtualAddress, virtualMemId);
             return false;
@@ -165,12 +165,7 @@ bool InitAivUB(AivKernelExecutor& executor, size_t blockNum)
         return false;
     }
 
-    // UB is modeled as hardware state, not operator state. The first AIV kernel
-    // initialization allocates one shared-memory-backed virtual range for every
-    // requested core. If a later launch requests more cores, or a previous attempt
-    // stopped partway, only the missing tail is allocated. Smaller later launches
-    // retain and reuse the full address set without consulting operator identity.
-    // The simulator host owns the DB records and shared memory until simulator exit.
+    // UB 按“硬件状态”建模，AIV kernel 初始化时，为每个请求的核申请一段以共享内存为后备的虚拟地址区间
     for (size_t blockId = retainedBufferCount; blockId < blockNum; ++blockId) {
         if (!AllocateAivUb(executor, runner, deviceId, blockId)) {
             return false;

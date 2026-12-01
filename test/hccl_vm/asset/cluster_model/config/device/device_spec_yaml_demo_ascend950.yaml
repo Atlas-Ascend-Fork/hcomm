@@ -329,10 +329,109 @@ compute:
   ai_core_num:     0
   vector_core_num: 64
   ai_cpu_num:      0
+
+# ---------------------------------------------------------------------------
+# 带宽规格（轻量性能仿真 light_performance 消费；C++ 加载器本期不解析、不消费）
+#
+#   ★ port_gbps: 端口基础速率常数表，linktype × port_type → GBps。**不按端口平铺**，
+#     每端口带宽由仿真运行时纯函数派生（light_performance/simulator/config.py）:
+#       bw(port) = port_gbps[linktype][port_type]
+#     linktype: 端口角色，权威为 server/pod 拓扑配置 pin_map（1=device直连→direct，
+#       2=device连交换机→clos，3=d2h 端口单独走 d2h_gbps）；运行时经 db Link.type
+#       （0=peer2peer→direct / 1=peer2net→clos）+ EndPointPortMapping/Port join
+#       得到 per-device 的端口角色（db_reader.load_port_roles）。
+#     port_type: db Server.port_type（x2/x4；ascend950 只有 x4 端口，x2 非法）。
+#     (linktype, port_type) 组合缺失 → fail-fast 报错，不静默回退。
+#
+#   ★ 速率值由原 light_performance/sim_config.json 的 ascend950_8p_server /
+#     ascend950_1d_pod 两张 per-port 静态表收敛而来：两表逐口核对均为
+#     「直连口=48、clos口=53.125」在各自 pin_map 上的投影（芯片级常数，
+#     与拓扑形态无关），故收敛为角色速率表；原静态表对 1dpod64 group2 的
+#     失真（0/0、0/3~0/5 误配 48）随 per-device 派生自动消除。
+# ---------------------------------------------------------------------------
 bandwidth:
-  hbm_gbps:          0.0    # 占位；A5 实际值待第二期从 light_performance/sim_config.json 收敛
-  hbm_utilization:   0.0
-  default_port_gbps: 0.0
+  port_gbps:
+    direct: {x4: 48.0}          # 直连端口（pin_map=1）
+    clos:   {x4: 53.125}        # clos/交换端口（pin_map=2）
+  hbm_gbps:          4000.0     # HBM 带宽 (GBps)，用于 Reduce_Inline / Memcpy
+  hbm_utilization:   0.7        # HBM 带宽利用率，有效带宽 = hbm_gbps × hbm_utilization
+  hbm_latency_us:    0.05       # HBM 固定时延 (us)
+  default_port_gbps: 53.125     # 角色未知/未建链端口的默认带宽 (GBps)
+  d2h_gbps:          50.0       # DPU d2h (Device-to-Host) 单卡可用带宽 (GBps)，不受 port_type 影响
+  d2h_utilization:   0.8        # d2h 带宽利用率
+
+  # notify 固定时延 (us) —— 原 light_performance/sim_config.json 4 项原样搬迁
+  # (纯搬迁, 零数值变化)。local=本端 notify 操作 (30ns), remote=跨服务器经网络
+  # (1us); 由 simulator/config.py 注入 SimConfig 的 *_record_delay / *_wait_delay。
+  notify_latency_us:
+    local_record:  0.03
+    remote_record: 1.0
+    local_wait:    0.03
+    remote_wait:   1.0
+  # 带宽利用率标定 (原 light_performance/bw_profile.json 原样搬迁, 键名与
+  # bandwidth_profile.BandwidthProfileSet.from_dict 一一对应, 算法零改动):
+  #   multi_port_utilization_low/high: 数据量(bytes) → 利用率(0~1), floor 匹配;
+  #     多端口场景按共用端口并发传输数 </>= 阈值(7, bandwidth_profile.THRESHOLD)
+  #     选 low/high 表
+  #   single_port_utilization: 单端口场景固定利用率
+  #   jetty_utilization_step: 多 jetty 折算步长 —— HCCL_UB_MULTI_CHANNEL_NUM=n 时
+  #     low 表各档利用率 += (n-1)*step, 上限 1.0; 取值范围 [0.0109, 0.044],
+  #     缺省中值, 越界告警后夹取 (夹取逻辑在 bandwidth_profile.py, 此处不重复)
+  # ★ 按芯片代际各自标定: A5/A6 当前恰好同值, 仅为标定现状而非共享约定;
+  #   后续任一代重新标定只改本文件, 两份独立演化, 勿做"同步修改"。
+  utilization:
+    multi_port_utilization_low:
+      32: 0.000012
+      64: 0.000033
+      128: 0.000066
+      256: 0.000135
+      512: 0.000253
+      1024: 0.000514
+      2048: 0.001042
+      4096: 0.001956
+      8192: 0.003646
+      16384: 0.007646
+      32768: 0.015285
+      65536: 0.027553
+      131072: 0.053574
+      262144: 0.103884
+      524288: 0.185537
+      1048576: 0.300269
+      2097152: 0.428831
+      4194304: 0.530186
+      8388608: 0.568011
+      16777216: 0.654881
+      33554432: 0.718393
+      67108864: 0.740778
+      134217728: 0.764377
+    multi_port_utilization_high:
+      32: 0.000012
+      64: 0.000033
+      128: 0.000066
+      256: 0.000135
+      512: 0.000253
+      1024: 0.000514
+      2048: 0.001042
+      4096: 0.001956
+      8192: 0.003646
+      16384: 0.007646
+      32768: 0.015285
+      65536: 0.027553
+      131072: 0.053574
+      262144: 0.103884
+      524288: 0.2170
+      1048576: 0.3453
+      2097152: 0.4904
+      3145728: 0.6207
+      4194304: 0.6207
+      6291456: 0.7159
+      8388608: 0.7159
+      16777216: 0.7753
+      33554432: 0.8089
+      67108864: 0.8268
+      134217728: 0.8361
+    single_port_utilization: 1.0
+    jetty_utilization_step: 0.02745
 
 # =====================================================================================
 # 派生量（由 device_spec 库计算，yaml 中不冗余存储）

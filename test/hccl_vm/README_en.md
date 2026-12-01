@@ -519,7 +519,7 @@ links:
 
  - **soc_version**: Chip model, such as `Ascend950`.
  - **device_num**: Total number of devices, determined by the chip model and topology type. In server form, it is the number of cards in the server; **in POD form, it is the total number of cards in the POD** (for example, 64 for 1dpod64).
- - **board_num**: Optional. Number of boards (compute boards) in a POD. **Trigger field of POD form**: when omitted or set to 1, the topology is in server form (3-layer topology); when greater than 1, it is in POD form (4-layer topology, see the description below). Constraints: `device_num % board_num == 0` and `board_num <= 255`.
+ - **board_num**: Optional. Number of boards (compute boards) in a POD. **Trigger field of POD form**: when omitted or set to 1, the topology is in server form (3-layer topology); when greater than 1, it is in POD form (4-layer topology, see the description below). Constraints: `device_num % board_num == 0` and `board_num <= 256` (capacity of the CC segment of IP addresses; board_id ranges from 0 to 255).
  - **device_num_per_board**: Optional. Number of cards per board (usually 8, but not hard-coded). If omitted, it is derived from `device_num / board_num`; when explicitly configured, it must equal the derived value.
  - **form_type**: Optional. Either `"server"` or `"pod"` (case-insensitive). If omitted, it is derived from `board_num`; if explicitly configured and contradicting the derived result, an error is reported.
  - **net_instance_scope**: Optional. Specifies the scope of `net_instance_id` layer by layer. Values are `board`/`pod`/`superpod`/`cluster` (see section 4.3.4 for details). Default derivation rule: in server form, `{layer0: pod, layer1: superpod, layer>=2: cluster}`; in POD form, layer0 is derived based on "whether PEER2PEER in-board direct connections exist at this layer" (with direct connections → `board`; pure switched network → `pod`), and the other layers are the same as in server form.
@@ -636,7 +636,7 @@ links:
 1. `device_num % board_num == 0`, and the number of cards per board is > 0;
 2. All device IDs in the configuration must fall within `[0, cards per board - 1]`; the `board_id` of links entries and the
    `src_board_id`/`dst_board_id` of `device_to_device_links` (if configured) must fall within `[0, board_num - 1]`, and `src_board_id`/`dst_board_id` must be configured together;
-3. `board_num <= 255` (capacity of the CC segment of the IP address), and the number of endpoints per board is `<= 255` (capacity of the DD segment);
+3. `board_num <= 256` (capacity of the CC segment of the IP address; board_id ranges from 0 to 255), and the number of endpoints per board is `<= 255` (capacity of the DD segment);
 4. When PEER2PEER direct connections exist at layer0: the scope of **in-board direct connections** (each board forming an independent network) must be `board` (ensuring that the layer0
    `net_instance_id` is unique per board; otherwise, the in-board direct connection groups of multiple boards would be incorrectly merged on the business side); the scope of **cross-board direct connections**
    (edges where `src_board_id ≠ dst_board_id` exist; the direct connection domain is a single POD-level instance) must be `pod`
@@ -697,7 +697,7 @@ The tool provides the hccl-vm mock-comm command to read and configure operator c
 The hccl-vm tool supports asymmetric topology communicator configurations, as shown below:
 
 ```yaml
-# 1. Global statistics: podNum, serNum, and rankNum are all less than 1024
+# 1. Global statistics: podNum, serNum, and rankNum
 meta:
   podNum: 1  # Total number of supernodes
   serNum: 2  # Total number of servers
@@ -732,7 +732,7 @@ When the communicator scale is large, the server selection fields and rank selec
 The following example (2 supernodes, 4 servers in total, 32 ranks) mixes multiple combinations in the same file:
 
 ```yaml
-# 1. Global statistics: podNum, serNum, and rankNum are all less than 1024
+# 1. Global statistics: podNum, serNum, and rankNum
 meta:
   podNum: 2  # Total number of supernodes
   serNum: 4  # Total number of servers
@@ -767,7 +767,7 @@ In POD form, the leaf node is the board (not the POD). Therefore, the communicat
 and `ranks` uses **in-board physical IDs** (for example, `[0, 7]`, not `[0, 63]` within the POD):
 
 ```yaml
-# 1. Global statistics: podNum, serNum, boardNum, and rankNum are all less than 1024
+# 1. Global statistics: podNum, serNum, boardNum, and rankNum
 #    (serNum/boardNum/rankNum are cluster-wide totals)
 meta:
   podNum: 1        # Total number of supernodes
@@ -1232,9 +1232,9 @@ After a successful switch, the terminal prompt changes with the mode: normal →
 
 #### 4.9.3 Large Memory Block Reuse in check-only Mode
 
-The check-only mode is used in scenarios where large-scale clusters run only Checker verification. When enabled, each large memory block request reuses the same shared region `HcclCommPool`; the region is shared by all ranks and mutual overwriting is allowed, which greatly reduces `/dev/shm` usage. In this case, the content of large blocks is not guaranteed to be correct. This applies only to the Checker V3 verification path, which does not read buffer data. Do not enable this mode when numerically correct results are required. The default reuse region range is 200 MB - 4 GB, and the upper limit of 4 GB can be changed with the command "--kpoolsize N".
+The check-only mode is used in scenarios where large-scale clusters run only Checker verification. When enabled, each large memory block request reuses the same shared region `HcclCommPool`; the region is shared by all ranks and mutual overwriting is allowed, which greatly reduces `/dev/shm` usage. In this case, the content of large blocks is not guaranteed to be correct. This applies only to the Checker V3 verification path, which does not read buffer data. Do not enable this mode when numerically correct results are required. The capacity of the reuse region defaults to 4 GB (which is also the minimum) and can be configured with the command "--kpoolsize N"; large block requests are admitted within the range of 200 MB to the configured capacity, and requests exceeding the configured capacity are directly rejected with an error.
 
-Requests smaller than 200 MB always use real allocation; in check-only mode, a block larger than the upper limit of the reuse region is directly rejected with an error. The check-only mode is not mutually exclusive with Runner, but if Runner is installed while check-only mode is enabled, large block reuse still takes effect and may overwrite Runner data, and the tool prints a warning.
+Requests smaller than 200 MB always use real allocation; in check-only mode, a block larger than the configured capacity is directly rejected with an error. The check-only (and estimate) modes reject installation of the @runner plugin; if Runner is already resident before switching to check-only, it is automatically uninstalled first, and the switch is aborted if the uninstallation fails.
 
 **Reuse region size configuration**
 `--kpoolsize N` supports three entries. The following example sets the reuse pool size to 5G:

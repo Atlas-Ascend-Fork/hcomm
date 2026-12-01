@@ -59,10 +59,12 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/insight"
 )
 
 # estimate 性能仿真插件 (设计文档 docs/light_performance 3.4 节):
-# 插件目录即 light_performance 包目录 (plugin/light_performance), manifest.json、
-# main.py (一次性执行入口, 宿主 `hccl-vm plugin run @estimate` 触发) 与缺省配置
-# sim_config.json / bw_profile.json (单位 us/GBps, 设计文档 7.2 节) 均在包目录内,
-# 整目录安装即可; 排除运行期产物 __pycache__ 与 data/
+# 插件目录即 light_performance 包目录 (plugin/light_performance), manifest.json 与
+# main.py (一次性执行入口, 宿主 `hccl-vm plugin run @estimate` 触发) 均在包目录内,
+# 整目录安装即可; 仿真参数 (notify 时延/带宽/利用率标定, 单位 us/GBps) 唯一权威
+# 为 config/device/*.yaml 的 bandwidth 段 (根 CMakeLists 安装, 设计文档 7.2 节),
+# 插件经 device_spec.py 自动定位加载, 包内不再携带缺省配置 JSON;
+# 排除运行期产物 __pycache__ 与 data/
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/light_performance"
     DESTINATION "plugin"
     FILE_PERMISSIONS

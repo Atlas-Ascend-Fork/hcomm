@@ -355,14 +355,30 @@ ccu:
   #   由 DeviceSpec::GetCaps() 返回（§4.2.3）。
   # ★ 不设 WQE / SQ buffer region：其真实位置与偏移未经硬件规格确认，本期不建模（O12）。
 
-compute:                              # T10/T11 占位，本期不消费（O7）
+compute:                              # T10 占位，本期不消费（O7）
   ai_core_num: 0
   vector_core_num: 0
   ai_cpu_num: 0
-bandwidth:
+bandwidth:                            # T11 已落地：light_performance 第二期收敛（Python 侧消费，C++ 加载器仍不解析）
+  port_gbps:                          # 端口速率常数表 linktype × port_type → GBps；per-port 带宽运行时派生
+    direct: {x4: 53.125, x2: 26.5625} # A5 为 {direct: {x4: 48.0}, clos: {x4: 53.125}}
+    clos:   {x4: 53.125, x2: 26.5625}
   hbm_gbps: 4000.0
   hbm_utilization: 0.7
+  hbm_latency_us: 0.05
   default_port_gbps: 53.125
+  d2h_gbps: 50.0
+  d2h_utilization: 0.8
+  notify_latency_us:                  # 原 sim_config.json 4 项（文件已删除）
+    local_record: 0.03
+    remote_record: 1.0
+    local_wait: 0.03
+    remote_wait: 1.0
+  utilization:                        # 原 bw_profile.json（文件已删除）；按芯片代际各自标定，
+    multi_port_utilization_low: {32: 0.000012, ...}   # A5/A6 当前恰好同值，两份独立演化
+    multi_port_utilization_high: {32: 0.000012, ...}
+    single_port_utilization: 1.0
+    jetty_utilization_step: 0.02745
 ```
 
 **A5/`ascend950.yaml` 的差异项**（`address_space` 段与 A6 **逐字段相同**）：
@@ -416,7 +432,7 @@ bandwidth:
 | T8 | `ccu.reserved_sync_slots` | 跨 rank 同步预留槽数 | ✅ 4 | ✅ 4 | 沿用 L1 `SYNC_SLOT_NUM=4`（`ccu_level1_res.h:250`）。⚠ L1 实为 per-type 三水位（`:293-295` xn/gsa/cke 各 4），本标量语义是"统一作用于三类"；若未来需分别配置须改为映射形式 |
 | T9 | ~~`caps`~~ → `DeviceSpec::GetCaps()` | 上报 hcomm 的能力口径**不入 yaml**，由库推导 | ✅ 推导值与 `hccp_ccu_stub.cc:98-125` **10/10 命中** | ✅ 与 `:69-96` **10/10 命中** | 消除"同一数字两处维护"；原校验 6 取消。推导值同时作为 T5/T7 的**交叉验证**：不命中即说明 regions 填错 |
 | T10 | `compute` | `ai_core_num` / `vector_core_num` / `ai_cpu_num` | ⏸ 占位（0，不消费） | ⏸ 占位 | O7：第二期落 `TaskSchedulerDevice`/`ComputeDie` 表 |
-| T11 | `bandwidth` | `hbm_gbps` / `hbm_utilization` / `default_port_gbps` | ⏸ 占位 | ⏸ 占位（0.0） | O7：第二期收敛 `light_performance/sim_config.json` |
+| T11 | `bandwidth` | `port_gbps`（linktype×port_type 速率常数表）/ `hbm_gbps` / `hbm_utilization` / `hbm_latency_us` / `default_port_gbps` / `d2h_gbps` / `d2h_utilization` / `notify_latency_us`（4 项）/ `utilization`（利用率标定，按芯片代际各自标定） | ✅ 已落地 | ✅ 已落地（占位 0.0 → 收敛值） | **第二期已收敛 `light_performance/sim_config.json` 与 `bw_profile.json`（两文件已删除）**：Python 插件经 `device_spec.py` 直读 yaml（per-port 静态表废除，带宽 = `port_gbps[linktype][port_type]` 运行时派生，linktype 来自 db `Link.type`+`EndPointPortMapping`+`Port` join；notify 时延与利用率标定同段注入）；C++ 加载器仍不解析本段（S6 落库时补） |
 | T12 | 未来芯片 | 新 soc 文件 / `die_num>2` / 新区域增删 / **CCU_V3** | — | — | O4：本期 `die_num` 仅支持 1/2。**V3 扩展位**：`CCU_V3_RESOURCE_SIZE=128 MiB`、CCUA 4→8、`XN_TOTAL_NUM_LIMIT=16K`、`CKE_TOTAL_NUM_LIMIT=2048`、私有/共享双区 + per-block 起始 id（`CcuResSpecInfo`，`ccu_res_specs.h:95-135`）。现有 `regions` 列表 + `ms.ccua_num` 可表达 CCUA 与容量变化，但分块语义需新增 `ccu.blocks`/`ccu.shared` 段（S1 预留、不填不消费）；`ccu_version` 枚举须含 `CCU_V3` |
 | **T13** | ~~`ccu.regions[WQE]`~~ | **WQE / SQ buffer 区**：位置与偏移**未经硬件规格确认**，本期**不建模** | ➖ 不建模 | ➖ 不建模 | ⚠ **TODO（O12）**：hcomm 侧确有计算路径 —— `ccu_res_specs.h:32` `CCU_V1_WQE_BASIC_BLOCK_OFFSET = 0x1000000`；`ccu_jetty_ctx_mgr.cc:149` `GetSqeBuffVa` → `:172` `sqeBuffVa = ccuResBaseVa + 0x1000000 + jettyCtxId × CCU_SQ_BUFFER_SIZE(256K)`；`:222` 由 `jettyType == CCUM_CACHED_JETTY` 触发、**非版本门控**（V1/V2 共用）。确认后手动加一条 region（`offset 0x1000000, size 128×256K = 32 MiB, entry_size 0x40000, count 128`）并复核校验 8 |
 
@@ -1287,7 +1303,7 @@ bool LoadDeviceSpecFromDb(uint64_t deviceKey, sim::devspec::DeviceSpec& out);  /
 | O4 | `Ccu` 表当前每 device 固定 2 行（`topo_ascend_cluster_parser.cc:1125-1133` 硬编码 `dieId < 2U`）。若未来 `die_num` 可配，DB 行数需随之变化 | 影响 G1 完整性 | 本期即改读 `soc.die_num`，但仅支持 1/2，>2 报"暂不支持" |
 | O5 | `CcuResourceManager` 在 `EnsureCcuResource` 路径下第一参数是 **deviceId**，legacy 路径下是 **rankId**（`_v2.cc:44-45,123` vs `storage_manager.cc:326`）。实体化后必须统一 | 决定 CCU 内存索引键 | 统一为 `deviceKey`（DB 主键），并在 API 上重命名参数消除歧义；legacy 路径（`RunVirtualRuntime`）已无调用者，建议同期删除 |
 | O6 | checker 是否需要"在线读 runner shm 做动静态对账"这一新能力？ | 影响 R2 并发模型 | 本期**不做**（保持 checker 只读配置 + 落盘数据），先把地址模型统一；对账作为后续独立特性 |
-| O7 | `compute` / `bandwidth` 段是否本期落地？ | 影响工作量 | 建议本期只写 schema 占位（值填 0 / 不消费），把 `light_performance/sim_config.json` 与 `TaskSchedulerDevice` 的收敛作为第二期 |
+| O7 | `compute` / `bandwidth` 段是否本期落地？ | 影响工作量 | 建议本期只写 schema 占位（值填 0 / 不消费），把 `light_performance/sim_config.json` 与 `TaskSchedulerDevice` 的收敛作为第二期。**进展**：`bandwidth` 段第二期已落地（T11 ✅，`sim_config.json`/`bw_profile.json` 已全部收敛进 device yaml 并**删除**，`light_performance/device_spec.py` 直读 yaml）；`compute` 段与 C++ 侧落库仍为占位 |
 | **O8** | ⚠ **TODO：A6 的 soc_version 归一**。现网 A6 存在两个值 —— `Ascend960`（3 个 `*_clos` 配置）与 `Ascend960DT_961BY`（3 个 `*_normal*` 配置），而一份 device spec 只能声明一个。三条出路：**(a) 归一化**为一个值（推荐，但改变 `aclrtGetSocName()` 返回值 + 19 个 golden，且需先实测 CANN `InitRuntimePlatformInfos` 接受度，见 R9）；**(b) 建两份 A6 spec** + `inherits:` 继承机制（CCU 布局 100% 相同，需避免复制维护）；**(c) spec 内列变体、由 server_or_pod 指定**（❌ soc_version 又变两处，违背 D11）。**连带**：R10 的 `hardware_type` 写成 `950D-*` 的数据错误一并修正 | 阻塞 §4.7.3 阶段 2/3；不阻塞阶段 0（本期） | **主方案（S1-S6）完成后处理**。阶段 0 靠 `name` 最长前缀匹配，两个值都能命中 `ascend960`，功能不受阻 |
 | **O9** | **mock-comm 路径**（`InitHvmCommEnv` → `ParseRanktableAndInitCommDomain` → `ParseRanktable` → `InitCommunicationDomain`）**不经 `InitClusterStaticTopoData`**，故该模式下 `DeviceSpec*` 表无从落库；且 `Device`/`Ccu` 行在此路径下的来源也需确认 | mock-comm 是 checker 单算子校验主入口 | 阶段 0：靠 §4.3.2 的"DB 未命中 → 回退读 yaml"链路兜住（**这是硬性要求，不是可选优化**）。阶段 3：`topo_meta/*.yaml` 加 `device:` 引用（§4.8.7），顺带清掉 §4.7.1 #4 的文档幽灵 |
 | **O10** | `Table(..., Version(n))` 的 n 变更语义是什么？重建表还是迁移？（仓库无 `ALTER TABLE` 迁移机制，只找到 `mariadb_engine.cc:3691` 的 `ALTER ... AUTO_INCREMENT` 用于 reset） | 决定 D13 能否从 Binding 表升级为 `Device` 加 FK 列 | 读 `sqlite_engine.cc:984` / `mariadb_engine.cc:1063` 的 `RenderCreateTable` 调用链 + 试改一次 version 观察行为。**本期采用 Binding 表，不依赖此结论** |
@@ -1308,8 +1324,8 @@ bool LoadDeviceSpecFromDb(uint64_t deviceKey, sim::devspec::DeviceSpec& out);  /
 | **S2-2 消费方收敛（读）** | proxy L1/L2 删字面量改读 `DeviceSpec`；`GetCcuMemInfo` 加版本分支；runner/checker 删各自地址表改用 `CcuAddressSpace`；`store_dump_shm_data` 写真值；**删 5 处 `strncmp(soc_version,...)` + `ParseDevType`**；**`CcuComponerntType` → `devspec::CcuResType`**（含 8+ 调用点）；**删 level1 `CCU_MS_BASE=0x08000000` 第 5 套 MS 地址空间** | 8 处魔数清零；4 份转换实现收敛为 1 | S2-1 | 中（R5/R6/R7） |
 | **S3 CCU 内存实体化** | `CcuMemoryService`；`VIR_MEM_TYPE_CCU` + 清理路径隔离；`CcuDieView` 替换数组（**连带把 `ccu_microcode_common_v{1,2}.h` 的容量常量从 `std::array` 模板参数改为 spec 驱动**，避免同一处改两遍）；懒创建 + 灰度开关 | runner 写入可被 proxy/checker 读到 | S2-2 | 高（R1/R2/R3） |
 | **S4 rtMalloc 保护** | `AllocVirMem` 改为 **per-segment first-fit** + G0~G5 六道守卫（§4.5.7.3）；修 latent bug **B1**（`devPhyId==0` 下溢）/**B2**（`std::map<int,...>` key 窄化）/**B3**（`size==0` 返回非空指针）；`m_deviceMemSizes` → `m_deviceMemCursors`；per-segment 水位日志。`FreeVirMem` **保持空实现**并补不变量注释（D17/O13） | 需求 3.3 达成（结构性保证） | S1 | **低**（实测峰值 0.405 GiB，段 0 有 138× 余量 → 零回归，§4.5.7.4） |
-| **S5 技术债与插件** | P10（accessor 边界检查）/P11（trace 在 V2 路径启用）；`GetXnAddr` 的 `xnId*64` 错误步进 + `load_executor.cc:59`/`store_executor.cc:59` 传"值"当"id"；`DumpCcuCkeResouceInfo` 用 `MS_NUM`(1536) 遍历 1024 项 `cke_` 的越界；`enableDump_` 从未赋值；删 legacy `RunVirtualRuntime` 与 runner `StorageManager` 死代码（⚠ 连带 `hccl_task_thread.cc:229-255` 的 trace channel 注册）；`light_performance` 新增 `device_spec.py`；MS 平坦编址与去交织的统一（§4.4.3，与 `ccu_resource_statistics_design.md` §3.4 合并裁决） | — | S3 | 低 |
-| **S6 规格扩展（可选）** | `compute`/`bandwidth` 落库并驱动 `TaskSchedulerDevice`/`ComputeDie`（生产代码当前**从不插入**这两张表）；收敛 `sim_config.json`；CCU_V3 的 `ccu.blocks`/`ccu.shared` 段（T12） | — | S1 | 低 |
+| **S5 技术债与插件** | P10（accessor 边界检查）/P11（trace 在 V2 路径启用）；`GetXnAddr` 的 `xnId*64` 错误步进 + `load_executor.cc:59`/`store_executor.cc:59` 传"值"当"id"；`DumpCcuCkeResouceInfo` 用 `MS_NUM`(1536) 遍历 1024 项 `cke_` 的越界；`enableDump_` 从未赋值；删 legacy `RunVirtualRuntime` 与 runner `StorageManager` 死代码（⚠ 连带 `hccl_task_thread.cc:229-255` 的 trace channel 注册）；~~`light_performance` 新增 `device_spec.py`~~（**已完成**：随 T11 bandwidth 收敛落地，读 device yaml bandwidth 段）；MS 平坦编址与去交织的统一（§4.4.3，与 `ccu_resource_statistics_design.md` §3.4 合并裁决） | — | S3 | 低 |
+| **S6 规格扩展（可选）** | `compute`/`bandwidth` 落库并驱动 `TaskSchedulerDevice`/`ComputeDie`（生产代码当前**从不插入**这两张表）；~~收敛 `sim_config.json`~~（**已完成**：Python 插件直读 device yaml，`sim_config.json`/`bw_profile.json` 已删除；C++ `ParseBandwidth` + `DeviceSpec*` 带宽落库仍待做）；CCU_V3 的 `ccu.blocks`/`ccu.shared` 段（T12） | — | S1 | 低 |
 | **S7 soc_version 收敛** | §4.7.3 的**阶段 1-3**：删 3 处死配置（16 个 `server_or_pod` 字段、`extract_soc_version` 与 `:637-646` 死兜底链、ai_skills 幽灵）→ `server_or_pod` 加 `device:` 引用 → `cluster` 删字段 + `servers_info.json` 加 `device_spec` 键 + 19 golden 重生成 → `topo_meta` 加 `device:` 打通 mock-comm + **O8 归一裁决落地**（连带 R10 的 `hardware_type` 修正） | 全项目 soc_version 声明处数 3 → **1** | **主方案（S1-S6）完成后** | 中（R9：3 个对外 API） |
 
 **建议 S1+S2 作为一个可独立发布的里程碑**：即使 S3 未落地，S2 已经消除了"假地址需二次转换"（P2）、"各 rank 基址相同"（P3）、"4 套布局冲突"（P4）、"4 份重复实现"（P5）、"容量矛盾"（P6）五个问题，收益/风险比最高。
@@ -1451,7 +1467,7 @@ bool LoadDeviceSpecFromDb(uint64_t deviceKey, sim::devspec::DeviceSpec& out);  /
 - `ai_skills/skills/generate-cluster-json/references/ascend950_super_node_demo.yaml`、`generate-server-topo-json/references/server_topo_description.yaml`（schema 文档，阶段 1-2 需同步）
 
 **soc_version 消费点（S7 收敛时的完整清单）**
-- 对外 API（§4.7.6，**不可破坏**）：`src/proxy/level2/aclrt_device_stub.cc:477-497`（`aclrtGetSocName`）、`:78-96`（`InitRuntimePlatformInfoFromDevice` → `fe::PlatformInfoManager::InitRuntimePlatformInfos`）、`:785-800`（`ACL_DEV_ATTR_DEVICE_FORM_FACTOR` 用 `hardware_type` 判 POD/A_K）；`src/proxy/level2/ascend_hal_stub.cc:237-247`（`halGetSocVersion`）；`src/device_arm/level2/proxy/ascend_hal_stub.cc:122-123`（`halGetChipInfo`）
+- 对外 API（§4.7.6，**不可破坏**）：`src/proxy/level2/aclrt_device_stub.cc:477-497`（`aclrtGetSocName`）、`:78-96`（`InitRuntimePlatformInfoFromDevice` → `fe::PlatformInfoManager::InitRuntimePlatformInfos`）、`:785-800`（`ACL_DEV_ATTR_DEVICE_FORM_FACTOR` 用 `hardware_type` 判 POD/A_K）；`src/proxy/level3/ascend_hal_stub.cc:237-247`（`halGetSocVersion`）；`src/device_arm/level2/proxy/ascend_hal_stub.cc:122-123`（`halGetChipInfo`）
 - 版本判定（S2-2 删除，改查 `DeviceSpec.ccu_version`）：`src/proxy/level2/hccp_ccu_stub.cc:134,258,513`、`src/proxy/level1/ccu/ccu_level1_res.cc:494-498`、`src/proxy/level2/aclrt_new_stub.cc:47-52`、`src/plugin/runner/runner_worker/hccl_task_sequential_execute_v2.cc:103-105`
 - 待删除的字符串匹配表：`src/topo/topo_cluster_ir.cc:137-152`（`ParseDevType`，对真实值恒返回 `UNKNOWN` 且无 960 分支）、调用点 `topo_cluster_parser.cc:710`、`topo_cluster_dumper.cc:105`
 - CLI 可写列（**保留**）：`src/cmd/subcmd/subcmd_table.cc:47`（help 示例）、`src/cmd/cmd_table_utils.cc:44-50,600-604`（TEXT 列特判）、`test/cmd/subcmd/subcmd_table_test.cc:123`

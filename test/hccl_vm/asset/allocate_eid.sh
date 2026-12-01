@@ -337,6 +337,7 @@ def extract_die_port_from_eid(eid_str):
 def is_v4_mapped_eid(eid_str):
     """
     判断EID是否为纯v4映射形态(高12字节全0, 低32位为IPv4)。
+    兼容两种格式: "0x" + 32位十六进制(34字符), 或纯32位十六进制(32字符, 与真机rootinfo格式一致)。
     UBOE协议端口按文档"EID地址分配规则"注意项: hcomm业务强制使用IPV4地址,
     EID高位默认全0。generate_server_topo.sh生成rootinfo时UBOE条目已写入
     全0高位EID, 重分配IP时按此规则识别, 保持高位全0, 仅重写低32位IP地址。
@@ -588,6 +589,13 @@ IS_POD_FORM = (B_NUM > 0)
 if IS_POD_FORM and B_NUM > 256:
     log_error(f"[错误] 单POD内board数({B_NUM})超出IP地址CC段容量(256, board_id取值0~255)")
     sys.exit(1)
+# EID 91~88位仅承载 super pod id[8:5](4bit), 与IPV4 superpod段低5位合计9bit, 超节点id值域0~511;
+# 超节点数 > 511 时 build_eid_string 的 (superpod_id>>5)&0xF 会静默回绕导致EID高位错误
+# (见设计文档IPV4_address_dynamic_allocation_design.md开放问题#1), 此处显式拦截。
+if S_NUM > 511:
+    log_error(f"[错误] 超节点数(S={S_NUM})超出EID super pod段容量(上限511), "
+              f"超出会导致EID高位(91~88)静默回绕, 请减少超节点数或演进IPv6")
+    sys.exit(1)
 
 try:
     IP_MODE, W_AA, W_BB = compute_ip_layout(S_NUM, N_NUM)
@@ -831,7 +839,12 @@ for filepath in rootinfo_files:
                               f"请检查IP分段规则(POD形态需CC段承载board_id)")
                     sys.exit(1)
                 allocated_eids[eid_str] = cur_leaf_desc
-                addr_entry['addr'] = eid_str
+                # HOST层等addr_type非EID的条目(如hostdpu的layer2 ROCE口):
+                # generate_server_topo.sh已写入本机真实IPv4供HostListenPortDetect真监听,
+                # 此处仅消耗IP序号保持DEVICE层EID编号与既有产物一致, 不回写EID地址
+                if addr_entry.get('addr_type') == 'EID':
+                    # rootinfo 与真机格式对齐: addr 不带 0x 前缀
+                    addr_entry['addr'] = eid_str[2:] if eid_str.startswith('0x') else eid_str
                 if first_device_eid is None:
                     first_device_eid = eid_str
                 last_device_eid = eid_str

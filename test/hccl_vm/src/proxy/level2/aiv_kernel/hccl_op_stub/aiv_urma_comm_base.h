@@ -11,13 +11,14 @@
 #ifndef AIV_URMA_COMM_BASE_H
 #define AIV_URMA_COMM_BASE_H
 
-// 仿真桩：对应 hccl/src/ops/op_common/algorithm/template/aiv/aiv_urma_comm_base.h。
-// 真身依赖 devkit 的 adv_api/hcomm.h（仿真环境没有该目录），这里只保留 AIV URMA kernel
-// 编译期需要的类型、常量与成员函数签名，函数体一律为空，不产生任何数据面行为。
+// 仿真桩：对应 hccl 同名头；控制面读取与等待改为宿主侧建模，其余与真机一致。
 
 #include "version/hcomm_version.h"
 #include "version/asc_devkit_version.h"
+
+#if (ASC_DEVKIT_VERSION_NUM >= 90200000) && (HCOMM_VERSION_NUM >= 90200000)
 #include "aiv_defines.h"
+#include "hcomm_sim.h"
 
 struct AivUrmaChannelInfo {
     uint32_t rankSize;
@@ -26,283 +27,381 @@ struct AivUrmaChannelInfo {
     uint32_t portNum[MAX_RANK_SIZE * MAX_CHANNELS_PER_RANK];
 };
 
-using ChannelHandle = uint64_t;
-
-// ---- devkit 类型的仿真副本（adv_api/hcomm 在仿真环境不存在）----
-#pragma pack(push, 1)
-struct UrmaWqeEntry {
-    uint32_t odr : 3;
-    uint32_t fence : 1;
-    uint32_t se : 1;
-    uint32_t cqe : 1;
-    uint32_t inlineEn : 1;
-};
-#pragma pack(pop)
-
-static constexpr UrmaWqeEntry URMA_DEFAULT_CFG = {.odr = 5, .fence = 1, .se = 0, .cqe = 1, .inlineEn = 0};
-static constexpr UrmaWqeEntry URMA_INLINE_CFG = {.odr = 5, .fence = 1, .se = 0, .cqe = 1, .inlineEn = 1};
-
-struct BufDesc {
-    GM_ADDR addr;
-    uint32_t len;
-};
-
-enum class HcommUrmaReduceOp : uint32_t {
-    MAX = 0x8U,
-    MIN = 0x9U,
-    SUM = 0xAU,
-};
-
-struct UbcBatchHandle {
-    ChannelHandle channelHandle = 0;
-    uint8_t* buffer = nullptr;
-    uint32_t capacity = 0;
-    uint32_t pending = 0;
-    uint64_t batchId = 0;
-};
-
-template <typename T>
-struct HandleTraits;
-
-template <>
-struct HandleTraits<ChannelHandle> {
-    using ChannelType = ChannelHandle;
-    using BatchHandleType = UbcBatchHandle;
-};
-
-template <>
-struct HandleTraits<UbcBatchHandle> {
-    using ChannelType = ChannelHandle;
-    using BatchHandleType = UbcBatchHandle;
-};
-
-template <typename T>
-using BatchHandle = typename HandleTraits<T>::BatchHandleType;
-
-// Hcomm 全接口空实现：只保证 kernel 编译通过，不产生任何行为。
-class AivUrmaHcommStub {
-public:
-    __aicore__ inline int32_t Init(uint8_t*, uint32_t) { return 0; }
-
-    template <typename T>
-    __aicore__ inline int32_t Init(const LocalTensor<T>&, uint32_t)
-    {
-        return 0;
-    }
-
-    template <typename T, typename U>
-    __aicore__ inline BatchHandle<T>
-    MakeBatchHandle(T, const LocalTensor<U>&, uint32_t, GM_ADDR = nullptr, GM_ADDR = nullptr)
-    {
-        return BatchHandle<T>{};
-    }
-
-    template <typename T, typename HandleTraits<T>::ChannelType* = nullptr>
-    __aicore__ inline BatchHandle<T>& GetHandleRef(T&, uint32_t, GM_ADDR = nullptr)
-    {
-        static BatchHandle<T> dummy{};
-        return dummy;
-    }
-
-    template <
-        bool commit = true, pipe_t commitPipe = PIPE_S, pipe_t reqPipe = PIPE_MTE3,
-        auto const& config = URMA_DEFAULT_CFG>
-    __aicore__ inline int32_t WriteNbi(ChannelHandle, GM_ADDR, GM_ADDR, uint64_t)
-    {
-        return 0;
-    }
-
-    template <auto const& config = URMA_DEFAULT_CFG, typename T, typename HandleTraits<T>::ChannelType* = nullptr>
-    __aicore__ inline int32_t WriteNbi(T&, GM_ADDR, GM_ADDR, uint32_t)
-    {
-        return 0;
-    }
-
-    template <auto const& config = URMA_DEFAULT_CFG, typename T, typename HandleTraits<T>::ChannelType* = nullptr>
-    __aicore__ inline int32_t WriteNbi(T&, GM_ADDR, const BufDesc*, uint32_t)
-    {
-        return 0;
-    }
-
-    template <
-        typename T, bool commit = true, pipe_t commitPipe = PIPE_S, pipe_t reqPipe = PIPE_MTE3,
-        auto const& config = URMA_INLINE_CFG>
-    __aicore__ inline int32_t WriteValueNbi(ChannelHandle, GM_ADDR, T)
-    {
-        return 0;
-    }
-
-    template <
-        typename T, HcommUrmaReduceOp reduceOp, bool commit = true, pipe_t commitPipe = PIPE_S,
-        pipe_t reqPipe = PIPE_MTE3, auto const& config = URMA_DEFAULT_CFG>
-    __aicore__ inline int32_t WriteReduceNbi(ChannelHandle, GM_ADDR, GM_ADDR, uint64_t)
-    {
-        return 0;
-    }
-
-    template <
-        bool commit = true, pipe_t commitPipe = PIPE_S, pipe_t reqPipe = PIPE_MTE3,
-        auto const& config = URMA_DEFAULT_CFG>
-    __aicore__ inline int32_t WriteWithNotifyNbi(ChannelHandle, GM_ADDR, GM_ADDR, uint64_t, GM_ADDR, uint64_t)
-    {
-        return 0;
-    }
-
-    template <auto const& config = URMA_DEFAULT_CFG, typename T, typename HandleTraits<T>::ChannelType* = nullptr>
-    __aicore__ inline int32_t WriteWithNotifyNbi(T&, GM_ADDR, GM_ADDR, uint32_t, GM_ADDR, uint64_t)
-    {
-        return 0;
-    }
-
-    template <auto const& config = URMA_DEFAULT_CFG, typename T, typename HandleTraits<T>::ChannelType* = nullptr>
-    __aicore__ inline int32_t WriteWithNotifyNbi(T&, GM_ADDR, const BufDesc*, uint32_t, GM_ADDR, uint64_t)
-    {
-        return 0;
-    }
-
-    template <
-        typename T, bool commit = true, pipe_t commitPipe = PIPE_S, pipe_t reqPipe = PIPE_MTE3,
-        auto const& config = URMA_DEFAULT_CFG>
-    __aicore__ inline int32_t AtomicFAA(ChannelHandle, GM_ADDR, GM_ADDR, T)
-    {
-        return 0;
-    }
-
-    template <
-        typename T, bool commit = true, pipe_t commitPipe = PIPE_S, pipe_t reqPipe = PIPE_MTE3,
-        auto const& config = URMA_DEFAULT_CFG>
-    __aicore__ inline int32_t AtomicCAS(ChannelHandle, GM_ADDR, GM_ADDR, T, T)
-    {
-        return 0;
-    }
-
-    template <
-        bool commit = true, pipe_t commitPipe = PIPE_S, pipe_t reqPipe = PIPE_MTE3,
-        auto const& config = URMA_DEFAULT_CFG>
-    __aicore__ inline int32_t ReadNbi(ChannelHandle, GM_ADDR, GM_ADDR, uint64_t)
-    {
-        return 0;
-    }
-
-    template <auto const& config = URMA_DEFAULT_CFG, typename T, typename HandleTraits<T>::ChannelType* = nullptr>
-    __aicore__ inline int32_t ReadNbi(T&, GM_ADDR, GM_ADDR, uint32_t)
-    {
-        return 0;
-    }
-
-    template <auto const& config = URMA_DEFAULT_CFG, typename T, typename HandleTraits<T>::ChannelType* = nullptr>
-    __aicore__ inline int32_t ReadNbi(T&, const BufDesc*, uint32_t, GM_ADDR)
-    {
-        return 0;
-    }
-
-    template <pipe_t pipe = PIPE_S>
-    __aicore__ inline int32_t Commit(ChannelHandle)
-    {
-        return 0;
-    }
-
-    template <typename T, typename HandleTraits<T>::ChannelType* = nullptr>
-    __aicore__ inline int32_t BatchCommit(T&)
-    {
-        return 0;
-    }
-
-    template <pipe_t pipe = PIPE_MTE3>
-    __aicore__ inline int32_t Drain(ChannelHandle)
-    {
-        return 0;
-    }
-
-    template <pipe_t pipe = PIPE_S, typename T, typename HandleTraits<T>::ChannelType* = nullptr>
-    __aicore__ inline int32_t Drain(T&)
-    {
-        return 0;
-    }
-
-    __aicore__ inline int32_t Lock(ChannelHandle) { return 0; }
-
-    __aicore__ inline int32_t Unlock(ChannelHandle) { return 0; }
-};
-
 class AivUrmaCommBase {
 public:
     __aicore__ inline AivUrmaCommBase() = default;
 
     __aicore__ inline void Init(
-        GM_ADDR, uint64_t input, uint64_t output, uint32_t rank, uint32_t, uint32_t subCommRankSize, uint64_t len,
-        uint32_t, uint32_t, uint32_t, uint64_t inputSliceStride, uint64_t outputSliceStride, uint64_t repeatNum,
-        uint64_t inputRepeatStride, uint64_t outputRepeatStride, GM_ADDR, GM_ADDR, GM_ADDR, uint32_t, bool,
-        uint32_t numBlocks, uint32_t subCommRankLevel, uint32_t level0ChannelNumPerRank)
+        GM_ADDR buffIn, uint64_t input, uint64_t output, uint32_t rank, uint32_t sendRecvRemoteRank,
+        uint32_t subCommRankSize, uint64_t len, uint32_t dataType, uint32_t reduceOp, uint32_t root,
+        uint64_t inputSliceStride, uint64_t outputSliceStride, uint64_t repeatNum, uint64_t inputRepeatStride,
+        uint64_t outputRepeatStride, GM_ADDR headCountMem, GM_ADDR tailCountMem, GM_ADDR addOneMem,
+        uint32_t counterMemSize, bool isEnableCounter, uint32_t numBlocks, uint32_t subCommRankLevel,
+        uint32_t level0ChannelNumPerRank)
     {
+        buffIn_ = (uint64_t)buffIn;
         input_ = input;
         output_ = output;
         rank_ = rank;
+        sendRecvRemoteRank_ = sendRecvRemoteRank;
         subCommRankSize_ = subCommRankSize;
         len_ = len;
+        dataType_ = dataType;
+        reduceOp_ = reduceOp;
+        root_ = root;
         inputSliceStride_ = inputSliceStride;
         outputSliceStride_ = outputSliceStride;
         repeatNum_ = repeatNum;
         inputRepeatStride_ = inputRepeatStride;
         outputRepeatStride_ = outputRepeatStride;
+        headCountMem_ = (uint64_t)headCountMem;
+        tailCountMem_ = (uint64_t)tailCountMem;
+        addOneMem_ = (uint64_t)addOneMem;
+        counterMemSize_ = counterMemSize;
+        isEnableCounter_ = isEnableCounter;
         numBlocks_ = numBlocks;
         subCommRankLevel_ = subCommRankLevel;
         level0ChannelNumPerRank_ = level0ChannelNumPerRank;
         blockIdx_ = GetBlockIdx();
-        notifyBase_ = FLAG1_OFFSET;
+
+        // 仿真：UB 工作区按真机顺序分配；控制信息来自宿主缓存。
+        pipe_.InitBuffer(hcommBuf_, HCOMM_INIT_SIZE);
+        pipe_.InitBuffer(dataBuf_, DATA_BUF_SIZE);
+        pipe_.InitBuffer(hcommBatchBuf_, BATCH_BUFFER_BYTES);
+        pipe_.InitBuffer(inOutQue_, 2, UB_DB_DATA_BATCH_SIZE);
+        auto hcommTensor = hcommBuf_.Get<uint8_t>();
+        hcomm_.Init(hcommTensor, HCOMM_INIT_SIZE);
+
+        auto& executor = AivSim::AivKernelExecutor::GetInstance();
+        myCommInfoBase_ = executor.GetAivCommInfoBuffer(rank_).addr;
+        // peer commInfo 基址 = 该 rank 的 aivCommInfo buffer 地址（与真机 peerCommInfoBase 同义）。
+
+        outputAddrSlotPtr_ = (__gm__ uint64_t*)(myCommInfoBase_ + AIV_URMA_OUTPUT_ADDR_SLOT_OFFSET);
+        notifyBase_ = myCommInfoBase_ + FLAG1_OFFSET;
+
+        GetTag();
+        LoadChannelInfo();
+        LoadSubCommRanks();
+        HCCL_VM_INFO(
+            "[AivUrmaCommBase] Init rank={}, level={}, blk={}, subRankSize={}, numBlocks={}, mySubRankIdx={}, len={}",
+            rank_, subCommRankLevel_, blockIdx_, subCommRankSize_, numBlocks_, mySubCommRankIdx_, len_);
+    }
+
+    __aicore__ inline uint64_t GetPeerCommInfoBase(uint32_t peerRank)
+    {
+        return AivSim::AivKernelExecutor::GetInstance().GetAivCommInfoBuffer(peerRank).addr;
     }
 
     __aicore__ inline void HeadCounter() {}
 
     __aicore__ inline void TailCounter() {}
 
-    __aicore__ inline uint64_t GetPeerCommInfoBase(uint32_t) { return 0; }
+    __aicore__ inline uint64_t ReadPeerOutputAddr(uint32_t peerRank)
+    {
+        // 值来自 host 预填的输出槽（已含本 rank 的偏移），记录期不依赖地址交换任务先执行。
+        auto& executor = AivSim::AivKernelExecutor::GetInstance();
+        const uint64_t outputAddr = executor.GetUrmaPeerOutputAddr(peerRank);
 
-    __aicore__ inline uint64_t ReadPeerOutputAddr(uint32_t) { return 0; }
+        __gm__ uint64_t* srcGM = outputAddrSlotPtr_ + peerRank;
+        LocalTensor<uint64_t> tmp = dataBuf_.GetWithOffset<uint64_t>(1, 0);
+        // 仿真：读任务不执行，先把宿主登记的地址放进 UB，保持与真机相同的读+屏障+GetValue 流程。
+        GlobalTensor<uint64_t> srcGT;
+        srcGT.SetGlobalBuffer(srcGM, 1);
+        DataCopyGM2UB(tmp, srcGT, 1);
+        PipeBarrier<PIPE_ALL>();
+        return outputAddr;
+    }
 
-    __aicore__ inline void SubmitDataOnBatch(uint64_t, uint64_t, uint64_t, uint64_t, bool, uint64_t, uint64_t) {}
+    __aicore__ inline void SubmitDataOnBatch(
+        uint64_t channel, uint64_t remoteDst, uint64_t localSrc, uint64_t dataLen, bool needNotify, uint64_t notifyAddr,
+        uint64_t notifyVal)
+    {
+        static constexpr struct UrmaWqeEntry DATA_CFG = {.odr = 5, .fence = 1, .se = 0, .cqe = 0, .inlineEn = 0};
+        static constexpr struct UrmaWqeEntry LAST_DATA_CFG = {.odr = 6, .fence = 1, .se = 0, .cqe = 1, .inlineEn = 0};
 
-    __aicore__ inline void FlushBatch() {}
+        uint32_t numChunks = (dataLen + WQE_MAX_LEN - 1) / WQE_MAX_LEN;
+        for (uint32_t c = 0; c < numChunks; c++) {
+            uint64_t offset = (uint64_t)c * WQE_MAX_LEN;
+            uint64_t thisLen = (c == numChunks - 1) ? (dataLen - offset) : WQE_MAX_LEN;
+            bool isLast = (c == numChunks - 1);
 
-    __aicore__ inline void DrainAllChannels() {}
+            if (batchCount_ >= BATCH_CAPACITY) {
+                hcomm_.BatchCommit(activeBatchHandle_);
+                batchCount_ = 0;
+            }
 
-    __aicore__ inline void WaitNotify(uint64_t, uint32_t, bool) {}
+            if (batchCount_ == 0) {
+                auto batchTensor = hcommBatchBuf_.Get<uint8_t>();
+                activeBatchHandle_
+                    = hcomm_.MakeBatchHandle(static_cast<ChannelHandle>(channel), batchTensor, BATCH_BUFFER_BYTES);
+            }
 
-    __aicore__ inline void SendRecvOutputAddr() {}
+            if (isLast && needNotify) {
+                hcomm_.WriteWithNotifyNbi<LAST_DATA_CFG>(
+                    activeBatchHandle_, (GM_ADDR)(remoteDst + offset), (GM_ADDR)(localSrc + offset), (uint32_t)thisLen,
+                    (GM_ADDR)notifyAddr, notifyVal);
+            } else {
+                hcomm_.WriteNbi<DATA_CFG>(
+                    activeBatchHandle_, (GM_ADDR)(remoteDst + offset), (GM_ADDR)(localSrc + offset), (uint32_t)thisLen);
+            }
+            batchCount_++;
+        }
+    }
 
-    __aicore__ inline void LocalCopy(uint64_t, uint64_t, uint64_t) {}
+    __aicore__ inline void FlushBatch()
+    {
+        if (batchCount_ > 0) {
+            hcomm_.BatchCommit(activeBatchHandle_);
+            batchCount_ = 0;
+        }
+    }
 
-    __aicore__ inline void ClearGM(uint64_t, uint64_t) {}
+    __aicore__ inline void DrainAllChannels()
+    {
+        for (uint32_t i = assignedRankStart_; i < assignedRankEnd_; i++) {
+            uint32_t peerRank = GetSubCommRank(i);
+            if (peerRank == rank_) {
+                continue;
+            }
+            uint32_t chCount = GetChannelsPerRank(peerRank);
+            for (uint32_t ch = 0; ch < chCount; ch++) {
+                int32_t ret = hcomm_.Drain(static_cast<ChannelHandle>(GetChannelHandle(peerRank, ch)));
+                if (ret != 0) {
+                    HCCL_VM_ERROR(
+                        "[AivUrmaCommBase] Drain failed, rank={}, blk={}, peer={}, ch={}, ret={}", rank_, blockIdx_,
+                        peerRank, ch, ret);
+                }
+            }
+        }
+    }
 
-    __aicore__ inline uint32_t GetSubCommRank(uint32_t) { return 0; }
+    // 仿真：RecvFlag 同时表达"等待"和"消费后清零"（clearAfter）。
+    __aicore__ inline void WaitNotify(uint64_t notifySlot, uint32_t expectedVal, bool clearAfter)
+    {
+        auto& executor = AivSim::AivKernelExecutor::GetInstance();
+        // notify 槽 -> 对端 rank：地址就绪槽在数据槽区之前，数据槽按 (peer, ch) 线性排布。
+        constexpr uint64_t addrNotifyBytes = MAX_RANK_SIZE * sizeof(uint64_t);
+        if (notifySlot < notifyBase_) {
+            HCCL_VM_ERROR(
+                "[AivUrmaCommBase] notify slot is outside the FLAG1 notify region, rank={}, blk={}, slot=0x{:x}", rank_,
+                blockIdx_, notifySlot);
+            executor.ReportRecordError("URMA notify slot is outside the notify region");
+            return;
+        }
+        const uint64_t notifyOffset = notifySlot - notifyBase_;
+        const uint32_t peerRank
+            = (notifyOffset < addrNotifyBytes) ?
+                  static_cast<uint32_t>(notifyOffset / sizeof(uint64_t)) :
+                  static_cast<uint32_t>((notifyOffset - addrNotifyBytes) / sizeof(uint64_t) / MAX_CHANNELS_PER_RANK);
+        AivSim::AivDataSlice flagSlice{};
+        if (!ResolveUrmaSlice(notifySlot, URMA_NOTIFY_BYTES, flagSlice)) {
+            HCCL_VM_ERROR(
+                "[AivUrmaCommBase] invalid notify slot, rank={}, blk={}, slot=0x{:x}", rank_, blockIdx_, notifySlot);
+            executor.ReportRecordError("URMA notify slot is not resolvable");
+            return;
+        }
+        auto aiv = executor.GetAivCore(blockIdx_);
+        if (aiv == nullptr) {
+            HCCL_VM_ERROR("[AivUrmaCommBase] notify wait has no AIV core, rank={}, blk={}", rank_, blockIdx_);
+            executor.ReportRecordError("URMA notify wait has no AIV core");
+            return;
+        }
+        // 等待 + 消费合并在一个同步任务上：clearAfter 表示"匹配成功后把该槽写回 0"。
+        // 宽度由 flagSlice 的大小（8B）表达，不再单独传宽度。
+        aiv->AppendScalar(std::make_shared<AivSim::AivTaskRecvFlag>(
+            peerRank, flagSlice, static_cast<AivSim::flag_t>(expectedVal), clearAfter));
+        pipe_barrier(PIPE_ALL);
+    }
 
-    __aicore__ inline uint32_t GetChannelsPerRank(uint32_t) { return 0; }
+    __aicore__ inline void SendRecvOutputAddr()
+    {
+        const uint64_t myOutputAddr = output_;
 
-    __aicore__ inline uint64_t GetChannelHandle(uint32_t, uint32_t) { return 0; }
+        for (uint32_t i = assignedRankStart_; i < assignedRankEnd_; i++) {
+            uint32_t peerRank = GetSubCommRank(i);
+            if (peerRank == rank_) {
+                continue;
+            }
+            const uint64_t channel = GetChannelHandle(peerRank, 0);
+            const uint64_t peerCommInfoBase = GetPeerCommInfoBase(peerRank);
 
-    __aicore__ inline uint32_t GetPortNum(uint32_t, uint32_t) { return 0; }
+            const uint64_t peerOutputSlotAddr
+                = peerCommInfoBase + AIV_URMA_OUTPUT_ADDR_SLOT_OFFSET + rank_ * sizeof(uint64_t);
+
+            static constexpr struct UrmaWqeEntry ADDR_CFG = {.odr = 5, .fence = 1, .se = 0, .cqe = 1, .inlineEn = 1};
+            hcomm_.WriteValueNbi<uint64_t, true, PIPE_S, PIPE_MTE3, ADDR_CFG>(
+                static_cast<ChannelHandle>(channel), (GM_ADDR)peerOutputSlotAddr, myOutputAddr);
+
+            const uint64_t peerNotifyAddr = peerCommInfoBase + FLAG1_OFFSET + rank_ * sizeof(uint64_t);
+            static constexpr struct UrmaWqeEntry NOTIFY_CFG = {.odr = 6, .fence = 1, .se = 0, .cqe = 1, .inlineEn = 1};
+            hcomm_.WriteValueNbi<uint64_t, true, PIPE_S, PIPE_MTE3, NOTIFY_CFG>(
+                static_cast<ChannelHandle>(channel), (GM_ADDR)peerNotifyAddr, 1ULL);
+        }
+
+        for (uint32_t i = assignedRankStart_; i < assignedRankEnd_; i++) {
+            uint32_t peerRank = GetSubCommRank(i);
+            if (peerRank == rank_) {
+                continue;
+            }
+            int32_t ret = hcomm_.Drain(static_cast<ChannelHandle>(GetChannelHandle(peerRank, 0)));
+            if (ret != 0) {
+                HCCL_VM_ERROR(
+                    "[AivUrmaCommBase] SendRecvOutputAddr Drain failed, rank={}, blk={}, peer={}, ret={}", rank_,
+                    blockIdx_, peerRank, ret);
+            }
+        }
+    }
+
+    __aicore__ inline void LocalCopy(uint64_t dst, uint64_t src, uint64_t len)
+    {
+        uint64_t offset = 0;
+        const uint32_t maxCount = UB_DB_DATA_BATCH_SIZE / sizeof(uint8_t);
+        while (offset < len) {
+            const uint32_t chunkLen
+                = (len - offset > UB_DB_DATA_BATCH_SIZE) ? maxCount : (uint32_t)((len - offset) / sizeof(uint8_t));
+            LocalTensor<uint8_t> ubBuf = inOutQue_.AllocTensor<uint8_t>();
+            GlobalTensor<uint8_t> srcGT;
+            srcGT.SetGlobalBuffer((__gm__ uint8_t*)(src + offset), chunkLen);
+            DataCopyGM2UB(ubBuf, srcGT, chunkLen);
+            inOutQue_.EnQue(ubBuf);
+            LocalTensor<uint8_t> ubOut = inOutQue_.DeQue<uint8_t>();
+            GlobalTensor<uint8_t> dstGT;
+            dstGT.SetGlobalBuffer((__gm__ uint8_t*)(dst + offset), chunkLen);
+            DataCopyUB2GM(dstGT, ubOut, chunkLen);
+            inOutQue_.FreeTensor(ubOut);
+            offset += chunkLen * sizeof(uint8_t);
+        }
+    }
+
+    __aicore__ inline void ClearGM(uint64_t dst, uint64_t len)
+    {
+        const uint64_t emptySrc = myCommInfoBase_ + AIV_FLAG_EMPTY_OFFSET;
+        uint64_t offset = 0;
+        const uint32_t maxCount = UB_DB_DATA_BATCH_SIZE / sizeof(uint8_t);
+        while (offset < len) {
+            const uint32_t chunkLen
+                = (len - offset > UB_DB_DATA_BATCH_SIZE) ? maxCount : (uint32_t)((len - offset) / sizeof(uint8_t));
+            LocalTensor<uint8_t> ubBuf = inOutQue_.AllocTensor<uint8_t>();
+            GlobalTensor<uint8_t> srcGT;
+            srcGT.SetGlobalBuffer((__gm__ uint8_t*)(emptySrc + offset), chunkLen);
+            DataCopyGM2UB(ubBuf, srcGT, chunkLen);
+            inOutQue_.EnQue(ubBuf);
+            LocalTensor<uint8_t> ubOut = inOutQue_.DeQue<uint8_t>();
+            GlobalTensor<uint8_t> dstGT;
+            dstGT.SetGlobalBuffer((__gm__ uint8_t*)(dst + offset), chunkLen);
+            DataCopyUB2GM(dstGT, ubOut, chunkLen);
+            inOutQue_.FreeTensor(ubOut);
+            offset += chunkLen * sizeof(uint8_t);
+        }
+    }
 
 protected:
-    AivUrmaHcommStub hcomm_;
+    AscendC::Hcomm<AscendC::COMM_PROTOCOL_UBC_CTP> hcomm_;
+    TPipe pipe_;
+    TBuf<> hcommBuf_;
+    TBuf<> dataBuf_;
+    TBuf<> hcommBatchBuf_;
+    TQueBind<QuePosition::VECIN, QuePosition::VECOUT, 1> inOutQue_;
+    static constexpr uint32_t HCOMM_INIT_SIZE = 512U;
+    static constexpr uint32_t DATA_BUF_SIZE = 512U;
+    static constexpr uint32_t BATCH_CAPACITY = 128U;
+    static constexpr uint32_t BATCH_BUFFER_BYTES = BATCH_CAPACITY * 64U;
+    static constexpr uint64_t WQE_MAX_LEN = 256ULL * 1024 * 1024;
+    static constexpr uint64_t URMA_NOTIFY_BYTES = 8ULL;
 
+    uint64_t buffIn_{0};
     uint64_t input_{0};
     uint64_t output_{0};
     uint32_t rank_{0};
+    uint32_t sendRecvRemoteRank_{0};
     uint32_t subCommRankSize_{0};
     uint64_t len_{0};
+    uint32_t dataType_{0};
+    uint32_t reduceOp_{0};
+    uint32_t root_{0};
     uint64_t inputSliceStride_{0};
     uint64_t outputSliceStride_{0};
     uint64_t repeatNum_{0};
     uint64_t inputRepeatStride_{0};
     uint64_t outputRepeatStride_{0};
+    uint64_t headCountMem_{0};
+    uint64_t tailCountMem_{0};
+    uint64_t addOneMem_{0};
+    uint32_t counterMemSize_{0};
+    bool isEnableCounter_{false};
     uint32_t numBlocks_{0};
     uint32_t blockIdx_{0};
     uint32_t subCommRankLevel_{0};
     uint32_t level0ChannelNumPerRank_{0};
+
+    uint64_t myCommInfoBase_{0};
+    __gm__ uint64_t* outputAddrSlotPtr_{nullptr};
     uint64_t notifyBase_{0};
+    __gm__ AivUrmaChannelInfo* channelInfoPtr_{nullptr};
+    __gm__ uint32_t* subCommRanksPtr_{nullptr};
     uint32_t mySubCommRankIdx_{0};
+
     uint32_t assignedRankStart_{0};
     uint32_t assignedRankEnd_{0};
+
+    using HcommBatchHandle = AscendC::BatchHandle<AscendC::ChannelHandle>;
+    HcommBatchHandle activeBatchHandle_{};
+    uint32_t batchCount_{0};
+
+private:
+    // 仿真：只保留一次 SyncAll 入口屏障。
+    __aicore__ inline void GetTag() { SyncAll<true>(); }
+
+    __aicore__ inline bool
+    ResolveUrmaSlice(uint64_t addr, uint64_t size, AivSim::AivDataSlice& slice, uint32_t ubBlockId = UINT32_MAX)
+    {
+        auto& executor = AivSim::AivKernelExecutor::GetInstance();
+        slice = executor.ResolveGlobalDataSlice(addr, size, nullptr, static_cast<AivSim::BlockId>(ubBlockId));
+        return slice.GetDeviceId() != UINT32_MAX;
+    }
+
+    __aicore__ inline void LoadChannelInfo()
+    {
+        channelInfoPtr_
+            = (__gm__ AivUrmaChannelInfo*)AivSim::AivKernelExecutor::GetInstance().GetUrmaChannelInfoCache();
+    }
+
+    __aicore__ inline void LoadSubCommRanks()
+    {
+        subCommRanksPtr_ = (__gm__ uint32_t*)AivSim::AivKernelExecutor::GetInstance().GetUrmaSubCommRanksData();
+        mySubCommRankIdx_ = 0;
+        bool found = false;
+        for (uint32_t i = 0; i < subCommRankSize_; i++) {
+            if (subCommRanksPtr_[i] == rank_) {
+                mySubCommRankIdx_ = i;
+                found = true;
+                break;
+            }
+        }
+        HCCL_VM_INFO(
+            "[AivUrmaCommBase] LoadSubCommRanks rank={}, level={}, subRankSize={}, found={}, mySubRankIdx={}", rank_,
+            subCommRankLevel_, subCommRankSize_, found, mySubCommRankIdx_);
+    }
+
+public:
+    __aicore__ inline uint32_t GetSubCommRank(uint32_t idx) { return subCommRanksPtr_[idx]; }
+
+    __aicore__ inline uint32_t GetChannelsPerRank(uint32_t peerRank)
+    {
+        return channelInfoPtr_->channelsPerRank[peerRank];
+    }
+
+    __aicore__ inline uint64_t GetChannelHandle(uint32_t peerRank, uint32_t ch)
+    {
+        return channelInfoPtr_->channelHandle[peerRank * MAX_CHANNELS_PER_RANK + ch];
+    }
+
+    __aicore__ inline uint32_t GetPortNum(uint32_t peerRank, uint32_t ch)
+    {
+        return channelInfoPtr_->portNum[peerRank * MAX_CHANNELS_PER_RANK + ch];
+    }
 };
+
+#endif // (ASC_DEVKIT_VERSION_NUM >= 90200000) && (HCOMM_VERSION_NUM >= 90200000)
 
 #endif // AIV_URMA_COMM_BASE_H

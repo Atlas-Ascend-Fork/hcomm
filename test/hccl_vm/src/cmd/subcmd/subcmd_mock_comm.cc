@@ -71,7 +71,10 @@ void MockCommCommand::Execute()
     }
 
     if (configFileName != "ranktable") {
-        if (!ParseYamlTopo(configFileName, topoMeta)) {
+        // mock-comm入口对配置文件做strict校验(meta计数一致性/podId/serId/local_id不重复),
+        // 提前fail-fast, 避免非法拓扑进入通信域初始化后才在运行时报"server not found by rankId"
+        if (!ParseYamlTopo(configFileName, topoMeta, true)) {
+            HCCL_VM_ERROR("validate/parse topo meta yaml failed: {}.yaml", configFileName);
             return;
         }
         // 每次mock-comm执行: 刷新TopoMetaConfig表项与进程通信域配置缓存

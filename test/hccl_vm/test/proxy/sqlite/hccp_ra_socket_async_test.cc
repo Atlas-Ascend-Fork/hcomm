@@ -33,11 +33,14 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
+#include <unistd.h>
 
 #include "hccp_async.h"
 #include "hccp_common.h"
+#include "hccp_socket_mode.h"
 #include "runtime_state/db_sim_runner_ops.h"
 #include "storage/storage_runtime.h"
 #include "storage_composition/storage_composition.h"
@@ -102,6 +105,13 @@ void MakeEidBytes(uint8_t eid[16], uint8_t tail)
     std::memset(eid, 0, 16);
     eid[15] = tail;
 }
+
+// 模拟 hcomm 延迟到进程退出阶段的 Socket 清理。late 先于 SocketModeMap 构造，
+// 因而旧实现会在 late 之前析构 mode map，复现退出阶段的 unregistered 误报。
+struct LateSocketModeQuery {
+    void* socketHandle = nullptr;
+    ~LateSocketModeQuery() { _exit(QuerySocketMode(socketHandle) == 123 ? 0 : 77); }
+};
 } // namespace
 
 class HccpRaSocketAsyncTest : public testing::Test {
@@ -367,6 +377,21 @@ TEST_F(HccpRaSocketAsyncTest, DoublePollAndInvalidParamsRejected)
     // 提交侧空出参
     EXPECT_NE(0, RaSocketRecvAsync(clientFd_, buf, sizeof(buf), &recvSize, nullptr));
     EXPECT_NE(0, RaSocketSendAsync(serverFd_, buf, 1, &recvSize, nullptr));
+}
+
+/// mode map 必须先于 LateSocketModeQuery 析构的旧顺序会复现现场：
+/// ListenStart 前查询正常，进程退出清理时所有 handle 却都变成 unregistered。
+TEST(HccpSocketModeTest, RegistryOutlivesLaterStaticCleanup)
+{
+    ASSERT_EXIT(
+        {
+            static LateSocketModeQuery late;
+            uint64_t socket = 0;
+            late.socketHandle = &socket;
+            RegisterSocketMode(late.socketHandle, 123);
+            std::exit(0);
+        },
+        ::testing::ExitedWithCode(0), "");
 }
 
 /// ListenStopAsync 同合同：真实句柄 + 查询成功（teardown 已覆盖 BatchCloseAsync）。

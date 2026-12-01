@@ -139,12 +139,25 @@ struct Board {
     // 仅影响性能仿真端口带宽表选择(ascend960按x2/x4选表; ascend950只有x4端口,
     // 配置x2非法), 不影响拓扑结构
     std::string portType;
+    // 拓扑形态: "server"/"pod" (servers_info.json form_type字段, 缺省"server");
+    // 消费方按形态分派server目录布局(如rootinfo.json: server形态在server根目录,
+    // POD形态在board{b}/子目录)
+    std::string formType;
     std::string netInstanceId;
     std::string hostEid;
     std::vector<Device> devices;
     std::vector<Link> links;
 
-    Board() : boardId(0), hardwareType(""), portType("x4"), netInstanceId(""), hostEid(""), devices(), links() {}
+    Board()
+        : boardId(0),
+          hardwareType(""),
+          portType("x4"),
+          formType("server"),
+          netInstanceId(""),
+          hostEid(""),
+          devices(),
+          links()
+    {}
 
     const Device* GetDevice(int localId) const;
     const Link* GetLink(const std::string& lid) const;

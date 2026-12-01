@@ -373,7 +373,13 @@ def generate_server_topo(yaml_path, output_dir):
     cmd = ['bash', GENERATE_TOPO_SCRIPT, yaml_path, '-o', output_dir, '-b']
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
-        log_error(f"  [错误] 生成server拓扑失败: {result.stderr}")
+        # 子脚本日志全走stdout(generate_server_topo.sh的log_error=print), stderr常为空;
+        # 失败时透出stdout尾部(校验报错等关键信息在最后一行)定位根因
+        detail = (result.stderr or '').strip()
+        if not detail:
+            tail_lines = [l for l in result.stdout.strip().splitlines() if l.strip()]
+            detail = tail_lines[-1] if tail_lines else '(无输出)'
+        log_error(f"  [错误] 生成server拓扑失败: {detail}")
         return False
     return True
 
@@ -669,6 +675,12 @@ def compute_host_aa_bb(sp_idx, srv_idx, mode, w_bb):
 # 集群规模: S = 超节点数(max sp_id + 1), N = 单超节点server数(取各超节点最大值)
 S_NUM = (max(sp_servers.keys()) + 1) if sp_servers else 0
 N_NUM = (max((srv['id'] for srvs in sp_servers.values() for srv in srvs), default=-1)) + 1
+# EID 91~88位仅承载 super pod id[8:5](4bit), 与IPV4 superpod段低5位合计9bit, 超节点id值域0~511;
+# 超节点数 > 511 时 build_eid_string 的 (superpod_id>>5)&0xF 会静默回绕(与allocate_eid.sh同口径), 此处显式拦截。
+if S_NUM > 511:
+    log_error(f"[错误] 超节点数(S={S_NUM})超出EID super pod段容量(上限511), "
+              f"超出会导致EID高位(91~88)静默回绕, 请减少超节点数或演进IPv6")
+    sys.exit(1)
 IP_MODE, W_AA, W_BB = compute_ip_layout(S_NUM, N_NUM)
 log_debug(f"  [信息] IP分配模式: {IP_MODE} (S={S_NUM}, N={N_NUM}"
           + (f", W_aa={W_AA}, W_bb={W_BB}" if IP_MODE == 'dynamic' else "") + ")")
@@ -679,12 +691,18 @@ log_debug(f"  [信息] IP分配模式: {IP_MODE} (S={S_NUM}, N={N_NUM}"
 # (仅C++集群解析器消费), 由解析器入库到Server.port_type, 供light_performance
 # 性能仿真选择端口带宽表(ascend960按port_type选x2/x4表); 不写入topo.json/
 # rootinfo/ranktable等hccl业务原生格式文件。bank等无yaml来源的拓扑按缺省x4处理
-port_type_cache = {}
+server_topo_attrs_cache = {}
 
-def resolve_port_type(topo_name):
-    if topo_name in port_type_cache:
-        return port_type_cache[topo_name]
+def resolve_server_topo_attrs(topo_name):
+    """解析server/pod拓扑配置的hccl-vm工具专属属性(port_type, form_type), 带缓存:
+    port_type: x2/x4, 缺省x4(ascend950仅支持x4, 配置x2报错);
+    form_type: server/pod, 显式声明优先, 缺省按board_num>1推导
+    (判定规则与generate_server_topo.sh一致, 此处不重做交叉校验——server_topo yaml
+    生成产物阶段已经generate_server_topo.sh校验拦截); 非法值报错退出"""
+    if topo_name in server_topo_attrs_cache:
+        return server_topo_attrs_cache[topo_name]
     port_type = 'x4'
+    form_type = 'server'
     topo_type, topo_path = find_server_topo(topo_name)
     if topo_type == 'yaml':
         with open(topo_path, 'r') as f:
@@ -702,8 +720,23 @@ def resolve_port_type(topo_name):
             log_error(f"[错误] {topo_name}: ascend950不支持port_type=x2 "
                       f"(ascend950只有x4端口, port_type只能为x4)，请检查配置文件")
             sys.exit(1)
-    port_type_cache[topo_name] = port_type
-    return port_type
+        form_type_raw = srv_config.get('form_type', None)
+        if form_type_raw is not None:
+            form_type = str(form_type_raw).strip().lower()
+            if form_type not in ('server', 'pod'):
+                log_error(f"[错误] {topo_name}: form_type字段值非法: {form_type_raw} "
+                          f"(只支持server/pod, 不区分大小写)")
+                sys.exit(1)
+        else:
+            board_num_raw = srv_config.get('board_num', 1)
+            try:
+                board_num = int(board_num_raw)
+            except (TypeError, ValueError):
+                log_error(f"[错误] {topo_name}: board_num字段值非法: {board_num_raw} (需为正整数)")
+                sys.exit(1)
+            form_type = 'pod' if board_num > 1 else 'server'
+    server_topo_attrs_cache[topo_name] = (port_type, form_type)
+    return port_type, form_type
 
 server_ip_list = []
 
@@ -747,7 +780,7 @@ for sp_id in sorted(sp_servers.keys()):
         # 叶子节点: server形态=[server目录]; POD形态=[board0, board1, ...](按序号升序)
         leaf_dirs = list_leaf_dirs(srv_dir)
         soc_version = resolve_soc_version(srv_dir, leaf_dirs, srv['soc_version'])
-        port_type = resolve_port_type(srv['server_topo'])
+        port_type, form_type = resolve_server_topo_attrs(srv['server_topo'])
 
         aa, bb = compute_host_aa_bb(sp_idx, srv_idx, IP_MODE, W_BB)
 
@@ -773,7 +806,11 @@ for sp_id in sorted(sp_servers.keys()):
                 "board_id": board_id,
                 "soc_version": soc_version,
                 "addr": host_eid,
-                "port_type": port_type
+                "port_type": port_type,
+                # 拓扑形态(server/pod): C++解析器入库到Server.form_type, 消费方按形态
+                # 分派server目录布局(如rootinfo.json: server形态在server根目录,
+                # POD形态在board{b}/子目录)
+                "form_type": form_type
             }
             server_ip_list.append(entry)
 

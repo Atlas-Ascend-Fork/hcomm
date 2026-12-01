@@ -32,7 +32,7 @@ port_group:
     - {layer: 0, topo_instance_id: 1, plane_id: 1, ports: ["1/8", "1/9", "1/10", "1/11", "1/12", "1/13", "1/14", "1/15"]}
     - {layer: 1, topo_instance_id: 0, plane_id: 0, ports: ["0/0", "0/1", "0/2", "0/3", "0/4", "0/5", "0/6", "0/7", "0/8", "0/9", "0/10", "0/11", "0/12", "0/13", "0/14", "0/15", "0/16", "0/17", "0/18", "0/19"]}
     - {layer: 1, topo_instance_id: 1, plane_id: 1, ports: ["1/8", "1/9", "1/10", "1/11", "1/12", "1/13", "1/14", "1/15"]}
-    - {layer: 2, topo_instance_id: 0, plane_id: 0, ports: ["1/16", "1/17", "1/18", "1/19"]}
+    - {layer: 2, topo_instance_id: 0, plane_id: 0, position: "HOST", ports: ["1/16", "1/17", "1/18", "1/19"]}
 links:
   - link_mode: "enum"
     device_to_switch_links:

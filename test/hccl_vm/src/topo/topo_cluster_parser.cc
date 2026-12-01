@@ -996,6 +996,24 @@ ParseStatus ClusterTopoParser::ParseServersInfoJson(const std::string& serversIn
                         entry["port_type"].get<std::string>().c_str());
                 }
             }
+            // form_type: 拓扑形态(server/pod, 不区分大小写), generate_cluster_topo.sh从
+            // server/pod拓扑配置yaml读取写入(判定规则与generate_server_topo.sh一致:
+            // 显式form_type优先, 缺省按board_num>1推导); 缺省/非法值按server处理。
+            // 消费方按形态分派server目录布局(如hccl_rootinfo.json: server形态在server
+            // 根目录, POD形态在board{b}/子目录)
+            if (entry.contains("form_type") && entry["form_type"].is_string()) {
+                std::string formType = entry["form_type"].get<std::string>();
+                std::transform(formType.begin(), formType.end(), formType.begin(), [](unsigned char c) {
+                    return static_cast<char>(std::tolower(c));
+                });
+                if (formType == "server" || formType == "pod") {
+                    board.formType = formType;
+                } else {
+                    HCCL_VM_WARN(
+                        "invalid form_type[{}] in servers_info.json, fallback to server",
+                        entry["form_type"].get<std::string>().c_str());
+                }
+            }
             if (!socVersion.empty()) {
                 for (auto& dev : board.devices) {
                     dev.socVersion = socVersion;

@@ -17,18 +17,25 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <dlfcn.h>
 #include <fstream>
+#include <ifaddrs.h>
 #include <iostream>
+#include <map>
 #include <mutex>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <string>
 #include <sys/socket.h>
 #include <unordered_map>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include "acl/acl_base.h"
 #include "acl/acl_rt.h"
+#include "hccl_proxy_common.h"
 #include "atrace_types.h"
 #include "dtype_common.h"
 #include "stat/res_stat.h"
@@ -38,6 +45,7 @@
 #include "hccp_ctx.h"
 #include "hccp_async_request.h"
 #include "hccp_tlv.h"
+#include "hccp_socket_mode.h"
 #include "sim_ip_address.h"
 #include "sim_common_defs.h"
 #include "mem.h"
@@ -127,6 +135,9 @@ struct RmaResErrorInfo {
 static std::mutex g_fakeQpCacheMutex;
 static std::unordered_map<uint64_t, FakeQpCache> g_fakeQpCache;
 
+// 惰性解析真实 HCCP 符号统一走 hccl_proxy_common.h 的 DlsymRealWithFallback(RTLD_NEXT + 按 SONAME
+// fallback dlopen + 句柄缓存), 不再本地维护缓存表。libra.so 作为 fallback SONAME, 命中场景与
+// 原 RTLD_NEXT 一致(真实 libra.so 因 libhcomm DT_NEEDED 早已 eager 加载)。
 // ccu_mem_info/ccu_mem_rsp 布局与 hcomm orion_adapter_hccp.h（PR 6186 后）一致；
 // 工具侧自建、不 include hcomm 头，避免与 hcomm 移入 Hccl 命名空间的同名定义二义。
 struct ccu_mem_info {
@@ -260,6 +271,29 @@ uint32_t FillCcuMemInfoByBitmap(
 
 } // namespace
 
+namespace {
+std::mutex g_v4CompatEidAliasMutex;
+// deviceKey -> (EID字节串 -> EndPoint主键), 仅登记回退命中的纯地址EID(IPv4/IPv6, 如::1.1.0.1)
+std::map<uint64_t, std::map<std::string, uint64_t>> g_v4CompatEidAliases;
+} // namespace
+
+void RegisterV4CompatEidAlias(uint64_t deviceKey, uint64_t endpointId, const uint8_t* eid)
+{
+    std::string eidKey(reinterpret_cast<const char*>(eid), URMA_EID_LEN);
+    std::lock_guard<std::mutex> lock(g_v4CompatEidAliasMutex);
+    g_v4CompatEidAliases[deviceKey].emplace(std::move(eidKey), endpointId);
+}
+
+std::vector<std::pair<std::string, uint64_t>> GetV4CompatEidAliases(uint64_t deviceKey)
+{
+    std::lock_guard<std::mutex> lock(g_v4CompatEidAliasMutex);
+    const auto it = g_v4CompatEidAliases.find(deviceKey);
+    if (it == g_v4CompatEidAliases.end()) {
+        return {};
+    }
+    return {it->second.begin(), it->second.end()};
+}
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -304,9 +338,24 @@ int RaSocketGetVnicIpInfos(
 {
     for (unsigned int i = 0; i < num; i++) {
         sim::runtime::Device device{};
-        if (sim::runtime::GetDeviceByLogicId(ids[i], device) != ACL_SUCCESS) {
-            HCCL_VM_ERROR("get device by phy id {} deviceId:{:d} failed.", phyId, ids[i]);
-            continue;
+        // hccp IdType语义(hccp_common.h): PHY_ID_VNIC_IP→ids[]为物理卡号, SDID_VNIC_IP→ids[]
+        // 为super device id. 原实现无视type一律按logic_id查——POD形态下logic_id与physical_id
+        // 映射不等(如logic2→phy5), 且仅本进程set过的卡才有logic_id, 必然查空: hcomm
+        // InsertPcieFallbackLevel0拿不到vnic ip, fallback层无rank_addr, SocketManager端口map
+        // 错乱导致HOST socket建链120s超时(scatter hcclRet=4的直接根因)
+        if (type == PHY_ID_VNIC_IP) {
+            if (sim::runtime::GetDeviceByPhysicalId(ids[i], device) != ACL_SUCCESS) {
+                HCCL_VM_ERROR("get device by phy id {:d} failed.", ids[i]);
+                continue;
+            }
+        } else {
+            auto ret = sim::runtime::Db::GetOneByPred<sim::runtime::Device>(
+                HcclSim::Storage::Eq(&sim::runtime::Device::super_device_id, ids[i]));
+            if (!ret.ok()) {
+                HCCL_VM_ERROR("get device by sdid {:d} failed.", ids[i]);
+                continue;
+            }
+            device = *ret;
         }
         uint64_t deviceIdx = device.id;
         auto endPointsResult = sim::runtime::Db::GetByPred<sim::runtime::EndPoint>(HcclSim::Storage::And(
@@ -1176,16 +1225,52 @@ int RaGetNotifyMrInfo(void* rdevHandle, struct MrInfoT* info)
     return 0;
 }
 
+// RaInit/RaDeinit 按 nicPosition 分流 (topo 探测支持, 2026-11-09):
+//   nicPosition==NETWORK_PEER_ONLINE(0) → 直通真实库 (device 数据腿 RaPeerInit/RsInit 真实路径可跑通);
+//   其余(含 HDC 控制腿 nicPosition=1)   → 空桩返回 0, 不真跑 RaHdcInit (其 sessionConnect 拿不到假
+//   session, 真实 libra_hdc.so 自带 dl_hal 拷贝绕开 LD_PRELOAD, 见 new_feature/Topo探测支持-2026-11-07/feature.md).
 int RaInit(struct RaInitConfig* config)
 {
-    HCCL_VM_WARN("is empty");
-    return 0;
+    if (config->nicPosition == NETWORK_PEER_ONLINE) {
+        using InitFunc = int (*)(struct RaInitConfig*);
+        const auto realInit = reinterpret_cast<InitFunc>(sim::DlsymRealWithFallback("RaInit", "libra.so"));
+        if (realInit == nullptr) {
+            HCCL_VM_ERROR("[HCCP_STUB] PEER_ONLINE real RaInit unavailable");
+            return -1;
+        }
+        const int ret = realInit(config);
+        HCCL_VM_INFO(
+            "[HCCP_STUB] PEER_ONLINE real RaInit phyId:{} nicPosition:{} ret:{}", config->phyId, config->nicPosition,
+            ret);
+        return ret;
+    } else {
+        HCCL_VM_INFO(
+            "[HCCP_STUB] RaInit stubbed phyId:{} nicPosition:{} (non-PEER_ONLINE, skip real RaHdcInit)", config->phyId,
+            config->nicPosition);
+        return 0;
+    }
 }
 
 int RaDeinit(struct RaInitConfig* config)
 {
-    HCCL_VM_WARN("is empty");
-    return 0;
+    if (config->nicPosition == NETWORK_PEER_ONLINE) {
+        using DeinitFunc = int (*)(struct RaInitConfig*);
+        const auto realDeinit = reinterpret_cast<DeinitFunc>(sim::DlsymRealWithFallback("RaDeinit", "libra.so"));
+        if (realDeinit == nullptr) {
+            HCCL_VM_ERROR("[HCCP_STUB] PEER_ONLINE real RaDeinit unavailable");
+            return -1;
+        }
+        const int ret = realDeinit(config);
+        HCCL_VM_INFO(
+            "[HCCP_STUB] PEER_ONLINE real RaDeinit phyId:{} nicPosition:{} ret:{}", config->phyId, config->nicPosition,
+            ret);
+        return ret;
+    } else {
+        HCCL_VM_INFO(
+            "[HCCP_STUB] RaDeinit stubbed phyId:{} nicPosition:{} (non-PEER_ONLINE)", config->phyId,
+            config->nicPosition);
+        return 0;
+    }
 }
 
 int RaGetTlsEnable(struct RaInfo* info, bool* tlsEnable)
@@ -1541,6 +1626,10 @@ int RaCtxInit(struct CtxInitCfg* cfg, struct CtxInitAttr* attr, void** ctxHandle
     if (sim::runtime::GetEndPointByEidOrIpV4(addr, endPoint) != 0) {
         HCCL_VM_ERROR("cannot find endpoint eid:{}", eidStr.c_str());
         return -1;
+    }
+    // 纯地址EID(IPv4/IPv6, 如::1.1.0.1)回退命中时登记别名, 供设备EID列表额外上报使hcomm可命中
+    if (memcmp(simEid.raw, endPoint.eid, URMA_EID_LEN) != 0) {
+        RegisterV4CompatEidAlias(endPoint.device_id, endPoint.id, simEid.raw);
     }
 
     sim::runtime::RaContext devRaCtx{};
@@ -2088,14 +2177,37 @@ int RaGetQpAttr(void* qpHandle, struct QpAttr* attr)
     return 0;
 }
 
+// PEER_ONLINE socket 的白名单直通真 libra: host 面真 TCP 建链的 accept 门禁
+// (RsServerValidAsync→RsFindWhiteList) 按 connCb->whiteList 链表校验, 条目必须由
+// 本 API 真正加入; 原空桩 return 0 造成 hcomm 侧误判成功、条目从未入库——
+// server 端 wlist check 全量拒绝(can not be found), hostport 数据面连接
+// 120s 超时(scatter hcclRet=4 根因). OFFLINE/ONLINE 桩 handle 真库不认, 维持空桩.
 int RaSocketWhiteListAdd(void* socketHandle, struct SocketWlistInfoT whiteList[], unsigned int num)
 {
+    if (socketHandle != nullptr && QuerySocketMode(socketHandle) == NETWORK_PEER_ONLINE) {
+        using WlFunc = int (*)(void*, struct SocketWlistInfoT[], unsigned int);
+        const auto realAdd = reinterpret_cast<WlFunc>(sim::DlsymRealWithFallback("RaSocketWhiteListAdd", "libra.so"));
+        if (realAdd == nullptr) {
+            HCCL_VM_ERROR("[HCCP_STUB] PEER_ONLINE real RaSocketWhiteListAdd unavailable");
+            return -1;
+        }
+        return realAdd(socketHandle, whiteList, num);
+    }
     HCCL_VM_INFO("is empty");
     return 0;
 }
 
 int RaSocketWhiteListDel(void* socketHandle, struct SocketWlistInfoT whiteList[], unsigned int num)
 {
+    if (socketHandle != nullptr && QuerySocketMode(socketHandle) == NETWORK_PEER_ONLINE) {
+        using WlFunc = int (*)(void*, struct SocketWlistInfoT[], unsigned int);
+        const auto realDel = reinterpret_cast<WlFunc>(sim::DlsymRealWithFallback("RaSocketWhiteListDel", "libra.so"));
+        if (realDel == nullptr) {
+            HCCL_VM_ERROR("[HCCP_STUB] PEER_ONLINE real RaSocketWhiteListDel unavailable");
+            return -1;
+        }
+        return realDel(socketHandle, whiteList, num);
+    }
     HCCL_VM_INFO("is empty");
     return 0;
 }
@@ -2136,61 +2248,124 @@ int RaSocketAcceptCreditAdd(struct SocketListenInfoT conn[], unsigned int num, u
     return 0;
 }
 
+// host 侧接口枚举 (nicPosition==NETWORK_PEER_ONLINE): topo 探测 host socket 直通真实 TCP,
+// bootstrap IP 必须返回本机真实可达地址, 与真实库 RaPeerGetIfaddrs(getifaddrs) 行为对齐.
+// 本特性按方案 A 只下发 IPv4: 业务进程走 hccl_config.sh 配置 IPv4 网卡段,
+// eth0=172.24.167.134 等真实网卡即可被 bootstrap_ip.cc 的 AF_INET-first 逻辑选中,
+// 避免此前下发 device EID(AF_INET6) 触发真实库 RsGetIpv6ScopeId 校验失败(-22).
+static int CollectHostInterfaceInfos(struct InterfaceInfo infos[], unsigned int cap, unsigned int* count)
+{
+    struct ifaddrs* ifaddr = nullptr;
+    if (getifaddrs(&ifaddr) != 0) {
+        HCCL_VM_ERROR("getifaddrs failed, errno[{}]", errno);
+        return -1;
+    }
+    unsigned int n = 0;
+    for (struct ifaddrs* ifa = ifaddr; ifa != nullptr && n < cap; ifa = ifa->ifa_next) {
+        if (ifa->ifa_addr == nullptr || ifa->ifa_addr->sa_family != AF_INET) {
+            continue;
+        }
+        if ((ifa->ifa_flags & IFF_UP) == 0 || (ifa->ifa_flags & IFF_LOOPBACK) != 0) {
+            continue;
+        }
+        const auto* sin = reinterpret_cast<const struct sockaddr_in*>(ifa->ifa_addr);
+        infos[n].family = AF_INET;
+        infos[n].scopeId = 0;
+        infos[n].ifaddr.ip.addr = sin->sin_addr;
+        const auto* nm = reinterpret_cast<const struct sockaddr_in*>(ifa->ifa_netmask);
+        infos[n].ifaddr.mask.s_addr = (nm != nullptr) ? nm->sin_addr.s_addr : htonl(0xFFFFFF00u);
+        snprintf(infos[n].ifname, MAX_INTERFACE_NAME_LEN, "%s", ifa->ifa_name);
+        n++;
+    }
+    freeifaddrs(ifaddr);
+    if (n == 0) {
+        HCCL_VM_ERROR("no valid host IPv4 interface found");
+        return -1;
+    }
+    *count = n;
+    return 0;
+}
+
 int RaGetIfnum(struct RaGetIfattr* config, unsigned int* num)
 {
-    sim::runtime::Device device{};
-    if (sim::runtime::GetDeviceByPhysicalId(config->phyId, device) != ACL_SUCCESS) {
-        HCCL_VM_ERROR("get device by logic id {} failed.", config->phyId);
-        return -1;
-    }
+    // host 腿 (topo 探测): 真实网卡 IPv4, 与 RaSocket PEER_ONLINE 直通配套
+    if (config->nicPosition == NETWORK_PEER_ONLINE) {
+        struct InterfaceInfo tmp[MAX_INTERFACE_NUM];
+        unsigned int cnt = 0;
+        int ret = CollectHostInterfaceInfos(tmp, MAX_INTERFACE_NUM, &cnt);
+        if (ret != 0) {
+            return ret;
+        }
+        *num = cnt;
+        HCCL_VM_INFO("host if num (PEER_ONLINE) = {:d}", *num);
+        return 0;
+    } else {
+        sim::runtime::Device device{};
+        if (sim::runtime::GetDeviceByPhysicalId(config->phyId, device) != ACL_SUCCESS) {
+            HCCL_VM_ERROR("get device by logic id {} failed.", config->phyId);
+            return -1;
+        }
 
-    uint64_t deviceIdx = device.id;
-    auto endPointsResult = sim::runtime::Db::GetByPred<sim::runtime::EndPoint>(
-        HcclSim::Storage::Eq(&sim::runtime::EndPoint::device_id, deviceIdx));
-    if (!endPointsResult.ok() || !endPointsResult.value.has_value()) {
-        return -1;
-    }
-    const auto& endPoints = *endPointsResult.value;
+        uint64_t deviceIdx = device.id;
+        auto endPointsResult = sim::runtime::Db::GetByPred<sim::runtime::EndPoint>(
+            HcclSim::Storage::Eq(&sim::runtime::EndPoint::device_id, deviceIdx));
+        if (!endPointsResult.ok() || !endPointsResult.value.has_value()) {
+            return -1;
+        }
+        const auto& endPoints = *endPointsResult.value;
 
-    *num = static_cast<unsigned int>(endPoints.size());
-    HCCL_VM_WARN("Get num:{:d}", *num);
-    return 0;
+        *num = static_cast<unsigned int>(endPoints.size());
+        HCCL_VM_WARN("Get num:{:d}", *num);
+        return 0;
+    }
 }
 
 int RaGetIfaddrs(struct RaGetIfattr* config, struct InterfaceInfo interfaceInfos[], unsigned int* num)
 {
-    sim::runtime::Device device{};
-    if (sim::runtime::GetDeviceByPhysicalId(config->phyId, device) != ACL_SUCCESS) {
-        HCCL_VM_ERROR("get device by logic id {} failed.", config->phyId);
-        return -1;
-    }
+    // host 腿 (topo 探测): 真实网卡 IPv4, 与 RaGetIfnum 的 host 分支配套, 数组以 *num 为界
+    if (config->nicPosition == NETWORK_PEER_ONLINE) {
+        unsigned int cnt = 0;
+        int ret = CollectHostInterfaceInfos(interfaceInfos, *num, &cnt);
+        if (ret != 0) {
+            return ret;
+        }
+        *num = cnt;
+        HCCL_VM_INFO("host if addrs (PEER_ONLINE) num={:d}, [0]={}", *num, interfaceInfos[0].ifname);
+        return 0;
+    } else {
+        sim::runtime::Device device{};
+        if (sim::runtime::GetDeviceByPhysicalId(config->phyId, device) != ACL_SUCCESS) {
+            HCCL_VM_ERROR("get device by logic id {} failed.", config->phyId);
+            return -1;
+        }
 
-    uint64_t deviceIdx = device.id;
-    auto endPointsResult = sim::runtime::Db::GetByPred<sim::runtime::EndPoint>(
-        HcclSim::Storage::Eq(&sim::runtime::EndPoint::device_id, deviceIdx));
-    if (!endPointsResult.ok() || !endPointsResult.value.has_value()) {
-        return -1;
-    }
-    const auto& endPoints = *endPointsResult.value;
+        uint64_t deviceIdx = device.id;
+        auto endPointsResult = sim::runtime::Db::GetByPred<sim::runtime::EndPoint>(
+            HcclSim::Storage::Eq(&sim::runtime::EndPoint::device_id, deviceIdx));
+        if (!endPointsResult.ok() || !endPointsResult.value.has_value()) {
+            return -1;
+        }
+        const auto& endPoints = *endPointsResult.value;
 
-    *num = static_cast<unsigned int>(endPoints.size());
-    for (unsigned int i = 0; i < *num; i++) {
-        // 地址直接取DB中EndPoint.eid原值: 由ip_addr拼"::x.x.x.x"会清零EID高位(super pod/die/port编码),
-        // 上层据此建的IpAddress再按EID查库必然失配
-        Eid eid{};
-        (void)memcpy(eid.raw, endPoints.at(i).eid, URMA_EID_LEN);
-        IpAddress addr(eid);
-        auto binaryAddr = addr.GetBinaryAddress();
-        interfaceInfos[i].family = addr.GetFamily();
-        interfaceInfos[i].ifaddr.ip.addr = binaryAddr.addr;
-        interfaceInfos[i].ifaddr.ip.addr6 = binaryAddr.addr6;
-        sprintf(interfaceInfos[i].ifname, "%s", endPoints.at(i).ip_addr);
-        interfaceInfos[i].scopeId = 0;
+        *num = static_cast<unsigned int>(endPoints.size());
+        for (unsigned int i = 0; i < *num; i++) {
+            // 地址直接取DB中EndPoint.eid原值: 由ip_addr拼"::x.x.x.x"会清零EID高位(super pod/die/port编码),
+            // 上层据此建的IpAddress再按EID查库必然失配
+            Eid eid{};
+            (void)memcpy(eid.raw, endPoints.at(i).eid, URMA_EID_LEN);
+            IpAddress addr(eid);
+            auto binaryAddr = addr.GetBinaryAddress();
+            interfaceInfos[i].family = addr.GetFamily();
+            interfaceInfos[i].ifaddr.ip.addr = binaryAddr.addr;
+            interfaceInfos[i].ifaddr.ip.addr6 = binaryAddr.addr6;
+            sprintf(interfaceInfos[i].ifname, "%s", endPoints.at(i).ip_addr);
+            interfaceInfos[i].scopeId = 0;
 
-        HCCL_VM_INFO(
-            "get Ip addr is ipaddr[{:d}]={} eid={}", i, endPoints.at(i).ip_addr, addr.EidToHexString().c_str());
+            HCCL_VM_INFO(
+                "get Ip addr is ipaddr[{:d}]={} eid={}", i, endPoints.at(i).ip_addr, addr.EidToHexString().c_str());
+        }
+        return 0;
     }
-    return 0;
 }
 
 int RaTlvInit(struct TlvInitInfo* initInfo, unsigned int* bufferSize, void** tlvHandle)

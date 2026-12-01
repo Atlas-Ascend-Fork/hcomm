@@ -1110,13 +1110,18 @@ topology:
     RemoveYaml("ut_wrong_soc");
 }
 
-TEST_F(ParseYamlTopoBoundaryTest, PodNumExceedsLimit)
+TEST_F(ParseYamlTopoBoundaryTest, NoArtificialCountUpperLimit)
 {
-    WriteYaml("ut_podnum_limit", R"(
+    // 集群规模由拓扑配置决定, podNum/serNum/boardNum/rankNum 均不再有 1024 人为上限
+    // (原 >1024 拒绝已移除, 与 include/sim_capacity_limits.h "不设 rank 规模上界" 口径一致)。
+    // 非 strict 模式下 meta 计数与 topology 实际数不一致只告警不失败(同下方 *CountMismatch 用例),
+    // 故远超 1024 的 meta 值应被正常接受; 本用例防止任一维度重新加回 >1024 上限。
+    WriteYaml("ut_no_upper_limit", R"(
 meta:
-  podNum: 1025
-  serNum: 1
-  rankNum: 2
+  podNum: 100000
+  serNum: 100000
+  boardNum: 100000
+  rankNum: 100000
 topology:
   - podId: 0
     servers:
@@ -1125,46 +1130,8 @@ topology:
         ranks: [0, 1]
 )");
     TopoMeta topo;
-    EXPECT_FALSE(ParseYamlTopo("ut_podnum_limit", topo));
-    RemoveYaml("ut_podnum_limit");
-}
-
-TEST_F(ParseYamlTopoBoundaryTest, SerNumExceedsLimit)
-{
-    WriteYaml("ut_sernum_limit", R"(
-meta:
-  podNum: 1
-  serNum: 1025
-  rankNum: 2
-topology:
-  - podId: 0
-    servers:
-      - serId: 0
-        ip: 192.1.5.5
-        ranks: [0, 1]
-)");
-    TopoMeta topo;
-    EXPECT_FALSE(ParseYamlTopo("ut_sernum_limit", topo));
-    RemoveYaml("ut_sernum_limit");
-}
-
-TEST_F(ParseYamlTopoBoundaryTest, RankNumExceedsLimit)
-{
-    WriteYaml("ut_ranknum_limit", R"(
-meta:
-  podNum: 1
-  serNum: 1
-  rankNum: 1025
-topology:
-  - podId: 0
-    servers:
-      - serId: 0
-        ip: 192.1.5.5
-        ranks: [0, 1]
-)");
-    TopoMeta topo;
-    EXPECT_FALSE(ParseYamlTopo("ut_ranknum_limit", topo));
-    RemoveYaml("ut_ranknum_limit");
+    EXPECT_TRUE(ParseYamlTopo("ut_no_upper_limit", topo));
+    RemoveYaml("ut_no_upper_limit");
 }
 
 TEST_F(ParseYamlTopoBoundaryTest, PodCountMismatch)
@@ -1440,4 +1407,83 @@ TEST_F(InitHvmEnvTest, FailsWhenCommPoolNameAlreadyExists)
     // 仅校验模式下池名被预先占用时，InitHvmEnv 建池失败、返回错误。
     ASSERT_NE(sim::MemoryManager::GetInstance().AllocMemByName(sim::CommPoolPolicy::kPoolName, 4096), nullptr);
     EXPECT_EQ(InitHvmEnv("/nonexistent/path/for/ut", 2, true), HCCL_SIM_HOST_ERROR_CMD);
+}
+
+// ==================== SetupHostSocketPortRangeEnv Tests ====================
+
+class HostSocketPortRangeEnvGuard {
+public:
+    HostSocketPortRangeEnvGuard()
+    {
+        const char* v = std::getenv("HCCL_HOST_SOCKET_PORT_RANGE");
+        if (v != nullptr) {
+            saved_ = v;
+            hadValue_ = true;
+        }
+    }
+    ~HostSocketPortRangeEnvGuard()
+    {
+        if (hadValue_) {
+            setenv("HCCL_HOST_SOCKET_PORT_RANGE", saved_.c_str(), 1);
+        } else {
+            unsetenv("HCCL_HOST_SOCKET_PORT_RANGE");
+        }
+    }
+
+private:
+    std::string saved_;
+    bool hadValue_ = false;
+};
+
+class SetupHostSocketPortRangeEnvTest : public testing::Test {
+protected:
+    HostSocketPortRangeEnvGuard guard_;
+    void SetUp() override { unsetenv("HCCL_HOST_SOCKET_PORT_RANGE"); }
+    void TearDown() override { unsetenv("HCCL_HOST_SOCKET_PORT_RANGE"); }
+};
+
+TEST_F(SetupHostSocketPortRangeEnvTest, HostdpuClusterInjectsAuto)
+{
+    EXPECT_TRUE(SetupHostSocketPortRangeEnv("ascend950_cluster_32_server_normal_hostdpu"));
+    const char* val = std::getenv("HCCL_HOST_SOCKET_PORT_RANGE");
+    ASSERT_NE(val, nullptr);
+    EXPECT_EQ(std::string(val), "auto");
+}
+
+TEST_F(SetupHostSocketPortRangeEnvTest, Ascend960HostdpuClusterInjectsAuto)
+{
+    EXPECT_TRUE(SetupHostSocketPortRangeEnv("ascend960_cluster_32_server_normal_hostdpu"));
+    const char* val = std::getenv("HCCL_HOST_SOCKET_PORT_RANGE");
+    ASSERT_NE(val, nullptr);
+    EXPECT_EQ(std::string(val), "auto");
+}
+
+TEST_F(SetupHostSocketPortRangeEnvTest, NonHostdpuClusterNotInjected)
+{
+    EXPECT_FALSE(SetupHostSocketPortRangeEnv("ascend950_cluster_32_server_normal"));
+    EXPECT_EQ(std::getenv("HCCL_HOST_SOCKET_PORT_RANGE"), nullptr);
+}
+
+TEST_F(SetupHostSocketPortRangeEnvTest, EmptyClusterNameNotInjected)
+{
+    EXPECT_FALSE(SetupHostSocketPortRangeEnv(""));
+    EXPECT_EQ(std::getenv("HCCL_HOST_SOCKET_PORT_RANGE"), nullptr);
+}
+
+TEST_F(SetupHostSocketPortRangeEnvTest, UserExplicitConfigPreserved)
+{
+    setenv("HCCL_HOST_SOCKET_PORT_RANGE", "60000-60255", 1);
+    EXPECT_FALSE(SetupHostSocketPortRangeEnv("ascend950_cluster_32_server_normal_hostdpu"));
+    const char* val = std::getenv("HCCL_HOST_SOCKET_PORT_RANGE");
+    ASSERT_NE(val, nullptr);
+    EXPECT_EQ(std::string(val), "60000-60255");
+}
+
+TEST_F(SetupHostSocketPortRangeEnvTest, UserExplicitAutoPreserved)
+{
+    setenv("HCCL_HOST_SOCKET_PORT_RANGE", "auto", 1);
+    EXPECT_FALSE(SetupHostSocketPortRangeEnv("ascend950_cluster_32_server_normal_hostdpu"));
+    const char* val = std::getenv("HCCL_HOST_SOCKET_PORT_RANGE");
+    ASSERT_NE(val, nullptr);
+    EXPECT_EQ(std::string(val), "auto");
 }

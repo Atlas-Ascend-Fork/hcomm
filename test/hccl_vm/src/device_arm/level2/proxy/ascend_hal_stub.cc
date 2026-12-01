@@ -340,6 +340,16 @@ drvError_t halSqCqConfig(uint32_t devId, struct halSqCqConfigInfo* info)
     return DRV_ERROR_NONE;
 }
 
+drvError_t halCqReportRecv(uint32_t devId, struct halReportRecvInfo* info)
+{
+    (void)devId;
+    if (info == nullptr) {
+        return DRV_ERROR_INNER_ERR;
+    }
+    info->report_cqe_num = 0;
+    return DRV_ERROR_NONE;
+}
+
 drvError_t halShrIdInfoGet(const char* name, struct shrIdGetInfo* info)
 {
     (void)name;

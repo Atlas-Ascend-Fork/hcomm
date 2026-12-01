@@ -11,8 +11,11 @@
 #include "sim_aicpu_pipe_handler.h"
 #include "sim_aicpu_pipe_msg.h"
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include <unistd.h>
 #include <string>
+#include <utility>
 #include <vector>
 #include <map>
 #include <dlfcn.h>
@@ -26,11 +29,52 @@
 #include "store_sim_comm_pool_policy.h"
 #include "sim_kernel_lib_mgr.h"
 #include "aicpu_args_stub.h"
+#include "hcomm_inner/dpu_sync_layout.h"
 
 namespace sim {
 
 namespace {
     std::map<std::string, void*> g_commPoolMappings;
+
+    // HostDPU 排空屏障：等待 aicpu kernel 返回前等 DPU 侧 ci==pi 排空
+    // pi/ci 地址取自 namecard kernel 的 sqDesc（device 进程内有效）
+    std::vector<std::pair<uint64_t, uint64_t>> g_dpuSqCursors; // {piAddr, ciAddr}
+
+    void CaptureDpuSqNamecard(const void* argsPtr)
+    {
+        if (argsPtr == nullptr) {
+            return;
+        }
+        const auto* param = reinterpret_cast<const hccl::DpuQueueNamecardParam*>(argsPtr);
+        if (param->sqDesc.piAddr == 0 || param->sqDesc.ciAddr == 0) {
+            return;
+        }
+        for (const auto& cur : g_dpuSqCursors) {
+            if (cur.first == param->sqDesc.piAddr) {
+                return;
+            }
+        }
+        g_dpuSqCursors.emplace_back(param->sqDesc.piAddr, param->sqDesc.ciAddr);
+    }
+
+    void DrainDpuSq()
+    {
+        constexpr uint32_t kDrainTimeoutMs = 60000;
+        for (const auto& cur : g_dpuSqCursors) {
+            const auto* pi = reinterpret_cast<const uint32_t*>(cur.first);
+            const auto* ci = reinterpret_cast<const uint32_t*>(cur.second);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kDrainTimeoutMs);
+            while (__atomic_load_n(ci, __ATOMIC_ACQUIRE) != __atomic_load_n(pi, __ATOMIC_ACQUIRE)) {
+                if (std::chrono::steady_clock::now() >= deadline) {
+                    HCCL_VM_WARN(
+                        "DPU SQ drain timeout, piAddr={:#x} pi={} ci={}", cur.first,
+                        __atomic_load_n(pi, __ATOMIC_ACQUIRE), __atomic_load_n(ci, __ATOMIC_ACQUIRE));
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::microseconds(1));
+            }
+        }
+    }
 } // namespace
 
 void CleanupCommPoolMappings()
@@ -180,6 +224,11 @@ int HandlePipeCmdExecKernel(uint8_t* payload, uint32_t payloadLen)
     void* argsPtr = payload + sizeof(ExecKernelPayload);
     HCCL_VM_INFO("[device] rankId[{}] executing kernel:{}, argsLen:{}", rankId, kernelName, argsLen);
 
+    // namecard kernel 携带 SQ 游标地址（device 视角），捕获供算子 kernel 后排空使用。
+    if (kernelName == "RunDpuQueueNamecardRestore") {
+        CaptureDpuSqNamecard(argsPtr);
+    }
+
     uint64_t commId = 0;
     uint32_t opRankId = 0;
     uint32_t opDeviceId = 0;
@@ -203,6 +252,11 @@ int HandlePipeCmdExecKernel(uint8_t* payload, uint32_t payloadLen)
     }
 
     int execRet = ExecuteAicpuKernel(rankId, kernelReq, argsPtr);
+    // 算子 kernel 返回前等 DPU 排空已提交 SQE：DPU 任务全部在本算子轮次内落库，
+    // 避免下一轮算子覆写共享槽位导致归错轮次（仅算子 kernel 触发，init/destroy 跳过）。
+    if (kernelReq->opDetailId != 0) {
+        DrainDpuSq();
+    }
     sim::operation::CurrOpDetailId() = 0;
     sim::SetBarrierGateContext(0);
     RspExecKernelPayload donePayload{};

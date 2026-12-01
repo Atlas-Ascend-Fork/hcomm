@@ -377,13 +377,15 @@ TEST_F(DeviceSqeTaskResolutionTest, UdmaReadTaskSrcRemoteDstLocal)
     ubSqe.jettyId1 = HcclSim::HCCL_VM_AICPU_USER_CTL_JETTY_ID_BEGIN;
     ubSqe.piValue1 = 1;
 
-    ParseUdmaDoorbellSqe(12, &ubSqe);
+    constexpr uint32_t streamId = 0x10001U;
+    ParseUdmaDoorbellSqe(streamId, &ubSqe);
 
     const auto tasks = CollectTasks();
     ASSERT_EQ(tasks.size(), 1U);
     const auto& task = tasks[0];
     ExpectIdentity(task);
     EXPECT_EQ(task.taskType, HccLTaskMetaType::MEM_CPY);
+    EXPECT_EQ(task.streamId, streamId);
     // READ 反向：src=远端结果、dst=本地结果
     EXPECT_EQ(task.taskData.transMem.srcOffset, kRmtStart + 0x400);
     EXPECT_EQ(task.taskData.transMem.srcDeviceId, static_cast<uint32_t>(rmtDevId));

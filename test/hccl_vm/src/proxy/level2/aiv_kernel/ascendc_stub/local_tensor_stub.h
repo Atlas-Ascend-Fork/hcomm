@@ -28,15 +28,31 @@ public:
 
     __aicore__ __inout_pipe__(S) void SetValue(const uint32_t index, const T value) const
     {
-        HCCL_VM_ERROR("LocalTensor SetValue not support !");
+        if (index >= size_) {
+            HCCL_VM_ERROR("LocalTensor SetValue out-of-bounds, index={:d}, size={:d}", index, size_);
+            return;
+        }
+        T* hostPtr = GetHostPtr();
+        if (hostPtr == nullptr) {
+            // 失败原因（block 未分配 / 地址越界 / 无宿主映射）已由 GetUbHostPtr 上报并计入首错。
+            HCCL_VM_DEBUG("LocalTensor SetValue skipped without UB host mapping, index={:d}", index);
+            return;
+        }
+        hostPtr[index] = value;
     }
 
     __aicore__ __inout_pipe__(S) T GetValue(const uint32_t offset) const
     {
         if (offset >= size_) {
-            HCCL_VM_ERROR("LocalTensor GetValue out-of-bounds, offset={:d}", offset);
+            HCCL_VM_ERROR("LocalTensor GetValue out-of-bounds, offset={:d}, size={:d}", offset, size_);
+            return T{};
         }
-        return *(ptr_ + offset);
+        const T* hostPtr = GetHostPtr();
+        if (hostPtr == nullptr) {
+            HCCL_VM_DEBUG("LocalTensor GetValue returns default without UB host mapping, offset={:d}", offset);
+            return T{};
+        }
+        return *(hostPtr + offset);
     }
 
     __aicore__ LocalTensor operator[](const uint32_t offset) const
@@ -58,6 +74,17 @@ public:
     __aicore__ uint32_t GetLength() const { return size_ * sizeof(T); } // LocalTensor数据长度，单位为字节
 
 private:
+    // TBuf/TQue 里的 ptr_ 是 UB 虚拟地址（任务切片用）；读写值时映射回宿主地址。
+    __aicore__ T* GetHostPtr() const
+    {
+        const int64_t blockIdx = GetBlockIdx();
+        if (blockIdx < 0) {
+            return nullptr; // launch 侧尚未 aiv_set_block_idx：没有 block 就没有 UB 归属
+        }
+        return static_cast<T*>(AivSim::AivKernelExecutor::GetInstance().GetUbHostPtr(
+            static_cast<AivSim::BlockId>(blockIdx), reinterpret_cast<uint64_t>(ptr_)));
+    }
+
     T* ptr_{nullptr};
     uint32_t size_{0}; // 元素个数
 };

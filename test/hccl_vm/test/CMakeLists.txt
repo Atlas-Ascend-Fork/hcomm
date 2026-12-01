@@ -32,6 +32,7 @@ include_directories(
     ${HCOMM_VM_ROOT_PATH}/src
     ${HCOMM_VM_ROOT_PATH}/src/proxy
     ${CMAKE_CURRENT_SOURCE_DIR}/simulation
+    ${CMAKE_CURRENT_SOURCE_DIR}/plugin/runner
 )
 
 add_subdirectory(cmd)

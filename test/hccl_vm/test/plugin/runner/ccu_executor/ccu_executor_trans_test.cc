@@ -21,6 +21,7 @@
 #include "ccu_microcode_common_v1.h"
 #include "ccu_resource_common.h"
 #include "ccu_resource_manager.h"
+#include "ccu_test_caps.h"
 #include "ccu_simulator.h"
 #include "sync_cke_executor.h"
 #include "sync_gsa_executor.h"
@@ -46,8 +47,8 @@ protected:
     void SetUp() override
     {
         auto& mgr = CcuResourceManager::GetInstance();
-        mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
-        mgr.Init(1, 2, RunnerCcuVersion::CCU_V1, {});
+        mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
+        mgr.Init(1, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
         RankChannelInfo chInfo;
         CcuInfo rmtInfo{1, 0};
         chInfo[0][0] = rmtInfo;
@@ -172,8 +173,8 @@ protected:
     void SetUp() override
     {
         auto& mgr = CcuResourceManager::GetInstance();
-        mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
-        mgr.Init(1, 2, RunnerCcuVersion::CCU_V1, {});
+        mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
+        mgr.Init(1, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
         RankChannelInfo chInfo;
         CcuInfo rmtInfo{1, 0};
         chInfo[0][0] = rmtInfo;
@@ -299,8 +300,8 @@ protected:
     void SetUp() override
     {
         auto& mgr = CcuResourceManager::GetInstance();
-        mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
-        mgr.Init(1, 2, RunnerCcuVersion::CCU_V1, {});
+        mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
+        mgr.Init(1, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
         RankChannelInfo chInfo;
         CcuInfo rmtInfo{1, 0};
         chInfo[0][0] = rmtInfo;
@@ -465,7 +466,7 @@ protected:
     void SetUp() override
     {
         auto& mgr = CcuResourceManager::GetInstance();
-        mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+        mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     }
     void TearDown() override {}
 };
@@ -1512,7 +1513,7 @@ TEST_F(TransRmtMemToLocMemExecutorTest, InheritanceCheck)
 TEST_F(TransLocMemToLocMemExecutorTest, ProcessWithZeroValues)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     mgr.UpdateGsaValue(0, 0, 0, 0x1000);
     mgr.UpdateGsaValue(0, 0, 1, 0x2000);
     CcuInstr instr;
@@ -1546,7 +1547,7 @@ TEST_F(TransLocMemToLocMemExecutorTest, RunWithCkeNotSatisfied)
 TEST_F(TransLocMemToLocMSExecutorTest, ProcessWithZeroValues)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     mgr.UpdateGsaValue(0, 0, 0, 0x1000);
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
@@ -1579,7 +1580,7 @@ TEST_F(TransLocMemToLocMSExecutorTest, RunWithCkeNotSatisfied)
 TEST_F(TransLocMemToRmtMemExecutorTest, ProcessWithZeroValues)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     RankChannelInfo chInfo;
     CcuInfo rmtInfo{1, 0};
     chInfo[0][0] = rmtInfo;
@@ -1617,7 +1618,7 @@ TEST_F(TransLocMemToRmtMemExecutorTest, RunWithCkeNotSatisfied)
 TEST_F(TransLocMSToLocMemExecutorTest, ProcessWithZeroValues)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     mgr.UpdateGsaValue(0, 0, 0, 0x1000);
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
@@ -1650,7 +1651,7 @@ TEST_F(TransLocMSToLocMemExecutorTest, RunWithCkeNotSatisfied)
 TEST_F(TransLocMSToLocMSExecutorTest, ProcessWithZeroValues)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
     instr.v1.transLocMSToLocMS.srcMSId = 0;
@@ -1682,7 +1683,7 @@ TEST_F(TransLocMSToLocMSExecutorTest, RunWithCkeNotSatisfied)
 TEST_F(TransLocMSToRmtMemExecutorTest, ProcessWithZeroValues)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     mgr.UpdateGsaValue(0, 0, 0, 0x1000);
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
@@ -1715,7 +1716,7 @@ TEST_F(TransLocMSToRmtMemExecutorTest, RunWithCkeNotSatisfied)
 TEST_F(TransLocMSToRmtMSExecutorTest, ProcessWithInvalidChannelId)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     RankChannelInfo chInfo;
     CcuInfo rmtInfo{1, 0};
     chInfo[0][0] = rmtInfo;
@@ -1768,7 +1769,7 @@ TEST_F(TransRmtMemToLocMemExecutorTest, RunWithCkeNotSatisfied)
 TEST_F(TransRmtMemToLocMSExecutorTest, ProcessWithZeroValues)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     mgr.UpdateGsaValue(0, 0, 0, 0x1000);
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
@@ -1801,7 +1802,7 @@ TEST_F(TransRmtMemToLocMSExecutorTest, RunWithCkeNotSatisfied)
 TEST_F(TransRmtMSToLocMemExecutorTest, ProcessWithInvalidChannelId)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     RankChannelInfo chInfo;
     CcuInfo rmtInfo{1, 0};
     chInfo[0][0] = rmtInfo;
@@ -1839,7 +1840,7 @@ TEST_F(TransRmtMSToLocMemExecutorTest, RunWithCkeNotSatisfied)
 TEST_F(TransRmtMSToLocMSExecutorTest, ProcessWithInvalidChannelId)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     RankChannelInfo chInfo;
     CcuInfo rmtInfo{1, 0};
     chInfo[0][0] = rmtInfo;

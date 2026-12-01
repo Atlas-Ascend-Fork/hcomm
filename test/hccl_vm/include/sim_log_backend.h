@@ -35,7 +35,7 @@ inline constexpr CannLogModule kCannLogModules[] = {
     {0, "SLOG", ""},
     {3, "HCCL",
      "|CDM_STUB|CDR_STUB|COMM_OP|COMM_STUB|HCOMM_DEV_STUB|HCOMM_LOCAL|HCOMM_STUB|OP_STUB|OTHER_OP|SCATTER_STUB|TOPO|"
-     "TOPO_ADDR_STUB|TOPO_QUERY_STUB|"},
+     "TOPO_ADDR_STUB|TOPO_QUERY_STUB|HCCL_LOG|"},
     {28, "HCCP", "|BR_STUB|HCCP_STUB|IBV_DPU_STUB|NEGOTIATION_STUB|RASOCKET_STUB|"},
     {5, "CCU",
      "|CCU_CTRL_STUB|CCU_DATA_STUB|CCU_KERNEL_SIM|CCU_L1_COMMON|CCU_L1_RES|CCU_RES_STUB|CCU_STUB|DPU_"
@@ -66,6 +66,23 @@ constexpr size_t LogModuleIndex(std::string_view tag)
         }
     }
     return 0;
+}
+
+// 取 tag 中 "HCCL-VM-" 之后的部分；"[HCCL-VM]" 这类无模块 tag 返回空。
+constexpr std::string_view CannTag(std::string_view tag)
+{
+    constexpr std::string_view prefix{"HCCL-VM-"};
+    if (tag.size() <= prefix.size() || tag.compare(0, prefix.size(), prefix) != 0) {
+        return std::string_view{};
+    }
+    return tag.substr(prefix.size());
+}
+
+// 模拟器 tag 对应的真实 CANN 模块名。设备 cann 日志的模块字段用它，保证是
+// SLOG/HCCL/RUNTIME 这类真实模块名（logcheck 的模块名规则只接受 [A-Za-z0-9_]+）。
+constexpr const char* CannModuleName(std::string_view tag)
+{
+    return kCannLogModules[LogModuleIndex(CannTag(tag))].name;
 }
 
 // 初始化只为 cann 绑定写入入口；stub 保持空指针并直接走 spdlog 模板接口。

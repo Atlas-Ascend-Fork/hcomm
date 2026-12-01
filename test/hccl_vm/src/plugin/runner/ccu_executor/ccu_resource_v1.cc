@@ -15,14 +15,15 @@
 
 #include "ccu_resource_v1.h"
 
+#include <algorithm>
 #include <cstdint>
 
 void CcuResourceV1::Reset()
 {
     for (int i = 0; i < HcclSim::DIE_NUM; i++) {
-        xn_[i].fill(0);
-        gsa_[i].fill(0);
-        cke_[i].fill(0);
+        std::fill(xn_[i].begin(), xn_[i].end(), 0);
+        std::fill(gsa_[i].begin(), gsa_[i].end(), 0);
+        std::fill(cke_[i].begin(), cke_[i].end(), 0);
         std::fill(ms_[i].begin(), ms_[i].end(), 0);
         ccuTaskInfos_[i] = {};
         instrSpace_[i] = {};
@@ -31,11 +32,14 @@ void CcuResourceV1::Reset()
     channelId2RmtRankMap_ = {};
 }
 
-CcuResourceV1::CcuResourceV1(int rankId, uint32_t rankSize)
+CcuResourceV1::CcuResourceV1(int rankId, uint32_t rankSize, const sim::devspec::CcuCaps& caps)
 {
     rankId_ = rankId;
     rankSize_ = rankSize;
     for (int i = 0; i < HcclSim::DIE_NUM; i++) {
-        ms_[i].resize(SimCcuV1::CCU_RESOURCE_MS_SIZE);
+        ms_[i].resize(static_cast<size_t>(caps.msNum) * HcclSim::BYTE_NUM_4K);
+        xn_[i].assign(caps.xnNum, 0);
+        gsa_[i].assign(caps.gsaNum, 0);
+        cke_[i].assign(caps.ckeNum, 0);
     }
 }

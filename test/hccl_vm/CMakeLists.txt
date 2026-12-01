@@ -272,7 +272,7 @@ if(BUILD_DEVICE_ARM)
     endif()
 
     # 与旧系统交叉 GCC 的 CMake cache 隔离，避免 CMake 忽略首次配置后传入的 toolchain file。
-    set(DEVICE_ARM_BUILD_DIR ${CMAKE_SOURCE_DIR}/build_device/hcc)
+    set(DEVICE_ARM_BUILD_DIR ${CMAKE_BINARY_DIR}/hcc)
     set(DEVICE_ARM_INSTALL_DIR ${CMAKE_SOURCE_DIR}/hccl_vm_install)
     # 存储后端模块的 device 交接参数（各模块自述的源码缓存/校验指纹；本层只
     # 传递列表，不出现具体后端名）

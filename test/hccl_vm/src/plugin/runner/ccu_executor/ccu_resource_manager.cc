@@ -15,14 +15,20 @@
 
 #include "ccu_resource_manager.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <limits>
+#include <utility>
 
 #include "ccu_microcode_v1.h"
 #include "sim_log.h"
 #include "ccu_reduce_operator.h"
+#include "operation_data/operation_data_ops.h"
 #include "runtime_state/sim_models.h"
 #include "runtime_state/db_sim_runner_common.h"
+#include "runtime_state/db_sim_runner_ops.h"
+#include "storage/table_access.h"
 #include "store_sim_shm_memory_common.h"
 
 using namespace std;
@@ -41,22 +47,29 @@ void CcuResourceManager::Reset()
             ccuResData_.v2Res[rankId]->Reset();
         }
     }
+    // 两表清空后待下次 EnsureCcuResource 签名变化重建；Reset 若接入常驻执行循环需另行触发刷新
+    {
+        std::lock_guard<std::mutex> lock(privateAddrMutex_);
+        dfxCounterRanges_.clear();
+        devMappedRanges_.clear();
+    }
 }
 
 void CcuResourceManager::Init(
-    int rankId, int rankSize, RunnerCcuVersion version, const std::vector<uint64_t>& ccuResourceBaseAddr)
+    int rankId, int rankSize, RunnerCcuVersion version, const std::vector<uint64_t>& ccuResourceBaseAddr,
+    const sim::devspec::CcuCaps& caps)
 {
     ccuResData_.version = version;
     if (ccuResData_.version == RunnerCcuVersion::CCU_V1) {
         if (static_cast<int>(ccuResData_.v1Res.size()) < rankSize) {
             ccuResData_.v1Res.resize(rankSize);
         }
-        ccuResData_.v1Res[rankId] = std::make_unique<CcuResourceV1>(rankId, rankSize);
+        ccuResData_.v1Res[rankId] = std::make_unique<CcuResourceV1>(rankId, rankSize, caps);
     } else if (ccuResData_.version == RunnerCcuVersion::CCU_V2) {
         if (static_cast<int>(ccuResData_.v2Res.size()) < rankSize) {
             ccuResData_.v2Res.resize(rankSize);
         }
-        ccuResData_.v2Res[rankId] = std::make_unique<CcuResourceV2>(rankId, rankSize);
+        ccuResData_.v2Res[rankId] = std::make_unique<CcuResourceV2>(rankId, rankSize, caps);
     } else {
         HCCL_VM_ERROR("ccu version {} not supported", static_cast<int>(ccuResData_.version));
     }
@@ -139,8 +152,18 @@ uint64_t CcuResourceManager::GetXnValue(int rankId, int dieId, uint16_t xnId) co
 {
     auto version = ccuResData_.version;
     if (version == RunnerCcuVersion::CCU_V1) {
+        if (xnId >= ccuResData_.v1Res[rankId]->xn_[dieId].size()) {
+            HCCL_VM_ERROR(
+                "GetXnValue xnId {} out of range (max {})", xnId, ccuResData_.v1Res[rankId]->xn_[dieId].size());
+            return U64_INVALID;
+        }
         return ccuResData_.v1Res[rankId]->xn_[dieId][xnId];
     } else if (ccuResData_.version == RunnerCcuVersion::CCU_V2) {
+        if (xnId >= ccuResData_.v2Res[rankId]->xn_[dieId].size()) {
+            HCCL_VM_ERROR(
+                "GetXnValue xnId {} out of range (max {})", xnId, ccuResData_.v2Res[rankId]->xn_[dieId].size());
+            return U64_INVALID;
+        }
         return ccuResData_.v2Res[rankId]->xn_[dieId][xnId];
     } else {
         HCCL_VM_ERROR("ccu version {} not supported", static_cast<int>(version));
@@ -152,8 +175,18 @@ uint64_t CcuResourceManager::GetGsaValue(int rankId, int dieId, uint16_t gsaId) 
 {
     auto version = ccuResData_.version;
     if (version == RunnerCcuVersion::CCU_V1) {
+        if (gsaId >= ccuResData_.v1Res[rankId]->gsa_[dieId].size()) {
+            HCCL_VM_ERROR(
+                "GetGsaValue gsaId {} out of range (max {})", gsaId, ccuResData_.v1Res[rankId]->gsa_[dieId].size());
+            return U64_INVALID;
+        }
         return ccuResData_.v1Res[rankId]->gsa_[dieId][gsaId];
     } else if (ccuResData_.version == RunnerCcuVersion::CCU_V2) {
+        if (gsaId >= ccuResData_.v2Res[rankId]->gsa_[dieId].size()) {
+            HCCL_VM_ERROR(
+                "GetGsaValue gsaId {} out of range (max {})", gsaId, ccuResData_.v2Res[rankId]->gsa_[dieId].size());
+            return U64_INVALID;
+        }
         return ccuResData_.v2Res[rankId]->gsa_[dieId][gsaId];
     } else {
         HCCL_VM_ERROR("ccu version {} not supported", static_cast<int>(version));
@@ -165,8 +198,18 @@ uint16_t CcuResourceManager::GetCkeValue(int rankId, int dieId, uint16_t ckeId) 
 {
     auto version = ccuResData_.version;
     if (version == RunnerCcuVersion::CCU_V1) {
+        if (ckeId >= ccuResData_.v1Res[rankId]->cke_[dieId].size()) {
+            HCCL_VM_ERROR(
+                "GetCkeValue ckeId {} out of range (max {})", ckeId, ccuResData_.v1Res[rankId]->cke_[dieId].size());
+            return U16_INVALID;
+        }
         return ccuResData_.v1Res[rankId]->cke_[dieId][ckeId];
     } else if (ccuResData_.version == RunnerCcuVersion::CCU_V2) {
+        if (ckeId >= ccuResData_.v2Res[rankId]->cke_[dieId].size()) {
+            HCCL_VM_ERROR(
+                "GetCkeValue ckeId {} out of range (max {})", ckeId, ccuResData_.v2Res[rankId]->cke_[dieId].size());
+            return U16_INVALID;
+        }
         return ccuResData_.v2Res[rankId]->cke_[dieId][ckeId];
     } else {
         HCCL_VM_ERROR("ccu version {} not supported", static_cast<int>(version));
@@ -208,8 +251,18 @@ void CcuResourceManager::UpdateXnValue(int rankId, int dieId, uint16_t xnId, uin
 {
     auto version = ccuResData_.version;
     if (version == RunnerCcuVersion::CCU_V1) {
+        if (xnId >= ccuResData_.v1Res[rankId]->xn_[dieId].size()) {
+            HCCL_VM_ERROR(
+                "UpdateXnValue xnId {} out of range (max {})", xnId, ccuResData_.v1Res[rankId]->xn_[dieId].size());
+            return;
+        }
         ccuResData_.v1Res[rankId]->xn_[dieId][xnId] = value;
     } else if (ccuResData_.version == RunnerCcuVersion::CCU_V2) {
+        if (xnId >= ccuResData_.v2Res[rankId]->xn_[dieId].size()) {
+            HCCL_VM_ERROR(
+                "UpdateXnValue xnId {} out of range (max {})", xnId, ccuResData_.v2Res[rankId]->xn_[dieId].size());
+            return;
+        }
         ccuResData_.v2Res[rankId]->xn_[dieId][xnId] = value;
     } else {
         HCCL_VM_ERROR("ccu version {} not supported", static_cast<int>(version));
@@ -220,8 +273,18 @@ void CcuResourceManager::UpdateGsaValue(int rankId, int dieId, uint16_t gsaId, u
 {
     auto version = ccuResData_.version;
     if (version == RunnerCcuVersion::CCU_V1) {
+        if (gsaId >= ccuResData_.v1Res[rankId]->gsa_[dieId].size()) {
+            HCCL_VM_ERROR(
+                "UpdateGsaValue gsaId {} out of range (max {})", gsaId, ccuResData_.v1Res[rankId]->gsa_[dieId].size());
+            return;
+        }
         ccuResData_.v1Res[rankId]->gsa_[dieId][gsaId] = value;
     } else if (ccuResData_.version == RunnerCcuVersion::CCU_V2) {
+        if (gsaId >= ccuResData_.v2Res[rankId]->gsa_[dieId].size()) {
+            HCCL_VM_ERROR(
+                "UpdateGsaValue gsaId {} out of range (max {})", gsaId, ccuResData_.v2Res[rankId]->gsa_[dieId].size());
+            return;
+        }
         ccuResData_.v2Res[rankId]->gsa_[dieId][gsaId] = value;
     } else {
         HCCL_VM_ERROR("ccu version {} not supported", static_cast<int>(version));
@@ -232,12 +295,126 @@ void CcuResourceManager::UpdateCkeValue(int rankId, int dieId, uint16_t ckeId, u
 {
     auto version = ccuResData_.version;
     if (version == RunnerCcuVersion::CCU_V1) {
+        if (ckeId >= ccuResData_.v1Res[rankId]->cke_[dieId].size()) {
+            HCCL_VM_ERROR(
+                "UpdateCkeValue ckeId {} out of range (max {})", ckeId, ccuResData_.v1Res[rankId]->cke_[dieId].size());
+            return;
+        }
         ccuResData_.v1Res[rankId]->cke_[dieId][ckeId] = value;
     } else if (ccuResData_.version == RunnerCcuVersion::CCU_V2) {
+        if (ckeId >= ccuResData_.v2Res[rankId]->cke_[dieId].size()) {
+            HCCL_VM_ERROR(
+                "UpdateCkeValue ckeId {} out of range (max {})", ckeId, ccuResData_.v2Res[rankId]->cke_[dieId].size());
+            return;
+        }
         ccuResData_.v2Res[rankId]->cke_[dieId][ckeId] = value;
     } else {
         HCCL_VM_ERROR("ccu version {} not supported", static_cast<int>(version));
     }
+}
+
+bool CcuResourceManager::IsDfxCounterRange(uint64_t addr, uint64_t len) const
+{
+    if (addr == 0 || len == 0 || len > std::numeric_limits<uint64_t>::max() - addr) {
+        return false;
+    }
+    const uint64_t end = addr + len;
+    std::lock_guard<std::mutex> lock(privateAddrMutex_);
+    for (const auto& range : dfxCounterRanges_) {
+        const bool hitDevMapped
+            = range.devMappedAddr != 0 && addr >= range.devMappedAddr && end <= range.devMappedAddr + range.size;
+        const bool hitVir = range.virAddr != 0 && addr >= range.virAddr && end <= range.virAddr + range.size;
+        if (hitDevMapped || hitVir) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool CcuResourceManager::TranslateDevMappedAddr(uint64_t addr, uint64_t& virAddr) const
+{
+    if (addr == 0) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(privateAddrMutex_);
+    bool found = false;
+    for (const auto& range : devMappedRanges_) {
+        if (addr < range.devMappedAddr || addr >= range.devMappedAddr + range.size) {
+            continue;
+        }
+        const uint64_t candidate = range.virAddr + (addr - range.devMappedAddr);
+        if (found && candidate != virAddr) {
+            return false; // 跨 device 映射址重复且结果不同：归属不唯一，放弃（对齐 checker）
+        }
+        virAddr = candidate;
+        found = true;
+    }
+    return found;
+}
+
+void CcuResourceManager::RefreshPrivateAddrTables()
+{
+    std::vector<DfxCounterRange> counters;
+    std::vector<sim::operation::OpMemInfoTab> mems;
+    if (sim::operation::QueryAllCounterOpMemInfos(mems) != 0) {
+        HCCL_VM_WARN("QueryAllCounterOpMemInfos failed, dfx counter table stays empty");
+    }
+    for (const auto& mem : mems) {
+        uint64_t commId = 0;
+        uint32_t rankId = 0;
+        uint32_t deviceId = 0;
+        if (sim::operation::QueryOpDetailIdentity(mem.opDetailId, commId, rankId, deviceId) != 0) {
+            HCCL_VM_WARN("QueryOpDetailIdentity failed, opDetailId={}, skip counter range", mem.opDetailId);
+            continue;
+        }
+        const bool known = std::any_of(counters.begin(), counters.end(), [&](const DfxCounterRange& range) {
+            return range.deviceId == deviceId && range.virAddr == mem.counterAddr;
+        });
+        if (!known) {
+            counters.push_back(DfxCounterRange{deviceId, mem.counterAddr, mem.counterDevAddr, mem.counterSize});
+        }
+    }
+
+    std::vector<DevMappedVirRange> mapped;
+    const auto rows = sim::runtime::Db::GetByPred<sim::runtime::VirtualMemBlock>(
+        HcclSim::Storage::All<sim::runtime::VirtualMemBlock>());
+    if (!rows.ok() || !rows.value.has_value()) {
+        HCCL_VM_WARN("RefreshPrivateAddrTables: cannot read VirtualMemBlock, dev-mapped translation disabled");
+    } else {
+        for (const auto& row : *rows.value) {
+            if (row.src_type != static_cast<uint8_t>(sim::runtime::VIR_MEM_TYPE_DEV) || row.is_dev_access == 0
+                || row.dev_mapped_ptr == 0 || row.start_ptr == 0 || row.size == 0) {
+                continue;
+            }
+            // is_freed 行保留：销毁只打标不删行，迟到解析仍需命中（对齐 checker ResolveAllDevMappedRanges）
+            mapped.push_back(DevMappedVirRange{row.dev_mapped_ptr, row.start_ptr, row.size, row.device_id});
+        }
+    }
+
+    std::lock_guard<std::mutex> lock(privateAddrMutex_);
+    dfxCounterRanges_ = std::move(counters);
+    devMappedRanges_ = std::move(mapped);
+    HCCL_VM_INFO(
+        "Private addr tables refreshed: counterRanges={}, devMappedRanges={}", dfxCounterRanges_.size(),
+        devMappedRanges_.size());
+}
+
+void* CcuResourceManager::ResolveGmBuf(void* buf, sim::runtime::PhyMemBlock& phyMem)
+{
+    void* ptr = sim::AcquireDevPtrInNoHostProcess(buf, phyMem);
+    if (ptr != nullptr) {
+        return ptr;
+    }
+    uint64_t virAddr = 0;
+    if (TranslateDevMappedAddr(reinterpret_cast<uint64_t>(buf), virAddr)) {
+        ptr = sim::AcquireDevPtrInNoHostProcess(reinterpret_cast<void*>(virAddr), phyMem);
+        if (ptr != nullptr) {
+            HCCL_VM_INFO(
+                "GM addr translated from dev-mapped to vir, devAddr=0x{:x}, virAddr=0x{:x}",
+                reinterpret_cast<uint64_t>(buf), virAddr);
+        }
+    }
+    return ptr;
 }
 
 void CcuResourceManager::TransMemToMem(
@@ -248,30 +425,38 @@ void CcuResourceManager::TransMemToMem(
         HCCL_VM_ERROR("srcBuf invalid...");
         return;
     }
-
     if (dstBuf == nullptr) {
         HCCL_VM_ERROR("dstBuf invalid...");
         return;
     }
 
+    const uint64_t srcAddr = reinterpret_cast<uint64_t>(srcBuf);
+    const uint64_t dstAddr = reinterpret_cast<uint64_t>(dstBuf);
+    // 计数预计先于任何 Acquire：命中按 DFX 语义跳过，CKE 仍由上层 executor 设置
+    if (IsDfxCounterRange(srcAddr, length) || IsDfxCounterRange(dstAddr, length)) {
+        HCCL_VM_INFO("Skip DFX counter transfer, srcBuf=0x{:x}, dstBuf=0x{:x}, length={}", srcAddr, dstAddr, length);
+        return;
+    }
+
     sim::runtime::PhyMemBlock srcPhyMem{};
-    auto srcAddr = sim::AcquireDevPtrInNoHostProcess((void*)srcBuf, srcPhyMem);
-    if (srcAddr == nullptr) {
-        HCCL_VM_ERROR("无法获取srcBuf的设备地址(addr= {:x})！", reinterpret_cast<uintptr_t>(srcBuf));
+    auto srcPtr = ResolveGmBuf(srcBuf, srcPhyMem);
+    if (srcPtr == nullptr) {
+        HCCL_VM_ERROR("无法获取srcBuf的设备地址(addr= {:x})！", srcAddr);
         return;
     }
 
     sim::runtime::PhyMemBlock dstPhyMem{};
-    auto dstAddr = sim::AcquireDevPtrInNoHostProcess((void*)dstBuf, dstPhyMem);
-    if (dstAddr == nullptr) {
-        HCCL_VM_ERROR("无法获取dstBuf的设备地址(addr= {:x})！", reinterpret_cast<uintptr_t>(dstBuf));
+    auto dstPtr = ResolveGmBuf(dstBuf, dstPhyMem);
+    if (dstPtr == nullptr) {
+        HCCL_VM_ERROR("无法获取dstBuf的设备地址(addr= {:x})！", dstAddr);
+        sim::ReleaseInNoHostProcess(srcPhyMem);
         return;
     }
 
     if (reduceEn) {
-        ReduceProcess(srcAddr, dstAddr, length, dataType, reduceOp, ccuResData_.version);
+        ReduceProcess(srcPtr, dstPtr, length, dataType, reduceOp, ccuResData_.version);
     } else {
-        memcpy(dstAddr, srcAddr, length);
+        memcpy(dstPtr, srcPtr, length);
     }
 
     sim::ReleaseInNoHostProcess(srcPhyMem);
@@ -640,7 +825,13 @@ void CcuResourceManager::DumpCcuXnResouceInfo(int rankId) const
             "==========================All CCU XN Resouce Info Start: rank[{}], dieId[{}]===========================",
             rankId, dieId);
         HCCL_VM_DEBUG("-------------------------DieId[{}] XN Resouce Info Start-------------------------", dieId);
-        for (uint32_t xnId = 0; xnId < SimCcuV1::CCU_RESOURCE_XN_MAX; xnId++) {
+        size_t xnCount = 0;
+        if (ccuResData_.version == RunnerCcuVersion::CCU_V1) {
+            xnCount = ccuResData_.v1Res[rankId]->xn_[dieId].size();
+        } else if (ccuResData_.version == RunnerCcuVersion::CCU_V2) {
+            xnCount = ccuResData_.v2Res[rankId]->xn_[dieId].size();
+        }
+        for (uint32_t xnId = 0; xnId < xnCount; xnId++) {
             auto xnValue = GetXnValue(rankId, dieId, xnId);
             if (xnValue != 0) {
                 HCCL_VM_TRACE("[XN: Id = {}, Value = {:x}]", xnId, xnValue);
@@ -660,7 +851,13 @@ void CcuResourceManager::DumpCcuGsaResouceInfo(int rankId) const
             "==========================All CCU GSA Resouce Info Start: rank[{}], dieId[{}]===========================",
             rankId, dieId);
         HCCL_VM_DEBUG("-------------------------DieId[{}] GSA Resouce Info Start-------------------------", dieId);
-        for (uint32_t gsaId = 0; gsaId < SimCcuV1::CCU_RESOURCE_GSA_MAX; gsaId++) {
+        size_t gsaCount = 0;
+        if (ccuResData_.version == RunnerCcuVersion::CCU_V1) {
+            gsaCount = ccuResData_.v1Res[rankId]->gsa_[dieId].size();
+        } else if (ccuResData_.version == RunnerCcuVersion::CCU_V2) {
+            gsaCount = ccuResData_.v2Res[rankId]->gsa_[dieId].size();
+        }
+        for (uint32_t gsaId = 0; gsaId < gsaCount; gsaId++) {
             auto gsaValue = GetGsaValue(rankId, dieId, gsaId);
             if (gsaValue != 0) {
                 HCCL_VM_TRACE("[GSA: Id = {}, Value = {:x}]", gsaId, gsaValue);
@@ -680,7 +877,13 @@ void CcuResourceManager::DumpCcuCkeResouceInfo(int rankId) const
             "==========================All CCU CKE Resouce Info Start: rank[{}], dieId[{}]===========================",
             rankId, dieId);
         HCCL_VM_DEBUG("-------------------------DieId[{}] CKE Resouce Info Start-------------------------", dieId);
-        for (uint32_t ckeId = 0; ckeId < SimCcuV1::CCU_RESOURCE_MS_NUM; ckeId++) {
+        size_t ckeCount = 0;
+        if (ccuResData_.version == RunnerCcuVersion::CCU_V1) {
+            ckeCount = ccuResData_.v1Res[rankId]->cke_[dieId].size();
+        } else if (ccuResData_.version == RunnerCcuVersion::CCU_V2) {
+            ckeCount = ccuResData_.v2Res[rankId]->cke_[dieId].size();
+        }
+        for (uint32_t ckeId = 0; ckeId < ckeCount; ckeId++) {
             auto ckeValue = GetCkeValue(rankId, dieId, ckeId);
             if (ckeValue != 0) {
                 HCCL_VM_TRACE("[CKE: Id = {}, Value = {:x}]", ckeId, ckeValue);

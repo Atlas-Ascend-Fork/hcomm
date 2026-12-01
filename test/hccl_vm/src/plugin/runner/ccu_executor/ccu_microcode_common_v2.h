@@ -79,9 +79,6 @@ constexpr uint16_t CCU_RESOURCE_XN_NUM = 3024;         // max:3072
 constexpr uint16_t CCU_RESOURCE_CKE_NUM = 1008;        // max:1024
 constexpr uint16_t CCU_RESOURCE_LOOP_ENGINE_NUM = 192; // max:200
 
-constexpr uint16_t CCU_RESOURCE_GSA_MAX = 4096;
-constexpr uint16_t CCU_RESOURCE_XN_MAX = 4096;
-constexpr uint16_t CCU_RESOURCE_CKE_MAX = 1024;
 constexpr uint16_t CCU_RESOURCE_LOOP_ENGINE_MAX = 200;
 constexpr uint16_t CCU_RESOURCE_MEM_SLICE_4K = 4096;
 }; // namespace SimCcuV2

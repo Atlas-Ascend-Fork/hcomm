@@ -735,6 +735,101 @@ def load_soc_version(db_path: str, device_id: Optional[int] = None) -> str:
     return soc_version
 
 
+# 端口角色 (linktype): 拓扑权威为 server/pod 配置 pin_map (1=device直连→"direct",
+# 2=device连交换机→"clos", 3=d2h 不入表); 运行时经 hccl_sim.db 的
+# Link.type (0=peer2peer / 1=peer2net, topo_ascend_cluster_parser.cc AddLinkInfo
+# 写入) + EndPointPortMapping + Port join 判定。性能仿真按角色查 device yaml
+# 的 bandwidth.port_gbps[linktype][port_type] 速率常数派生端口带宽 (GBps)。
+PORT_ROLE_DIRECT = "direct"
+PORT_ROLE_CLOS = "clos"
+
+
+def load_port_roles(db_path: str) -> Optional[dict]:
+    """读取 runnerdb (db 同目录 hccl_sim.db) 的 per-device 端口角色 (直连/clos)。
+
+    判定式: direct ⟺ Link.type==0 且 remote_endpoint_id!=0 (p2p 链路两端落库);
+    其余 (type==1, 或旧库 type 恒 0 时 remote_endpoint_id==0 的 p2n 行) → clos。
+    p2p 链路两端设备的端口都标记 (各自 device_id 归属)。d2h/HOST 层端口不建
+    Link 行 (AddLinkInfo 跳过), 不在返回值中, 仿真恒走 d2h_bandwidth。
+
+    Returns:
+        {device_id: {port_name: "direct"|"clos"}}, port_name 与 ranktable 口径
+        一致 ("die_id/port_number", Port.name 列); 文件/表/列缺失 (旧库) 或
+        读取失败返回 None, 调用方回退 default_port_bandwidth。
+    """
+    sim_db_path = os.path.join(
+        os.path.dirname(os.path.abspath(db_path)), "hccl_sim.db")
+    if not os.path.isfile(sim_db_path):
+        return None
+    try:
+        conn = sqlite3.connect(f"file:{sim_db_path}?mode=ro", uri=True)
+        try:
+            cur = conn.cursor()
+            tables = {r[0] for r in cur.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            missing = [t for t in ("Link", "EndPointPortMapping", "Port")
+                       if t not in tables]
+            if missing:
+                logger.info("port role table(s) %s missing in %s (old db), "
+                            "port roles unavailable", missing, sim_db_path)
+                return None
+            link_cols = {r[1] for r in cur.execute("PRAGMA table_info(Link)")}
+            if not {"local_endpoint_id", "remote_endpoint_id"} <= link_cols:
+                logger.info("Link table has no endpoint columns (old db), "
+                            "port roles unavailable")
+                return None
+            # 旧库无 type 列时按 0 处理 (判定式退化为 remote_endpoint_id 口径)
+            type_expr = "type" if "type" in link_cols else "0"
+            ports = {}      # port_id → (device_id, port_name)
+            for pid, dev, name in cur.execute(
+                    "SELECT id, device_id, name FROM Port"):
+                ports[pid] = (dev, str(name or "").strip())
+            ep_ports = {}   # endpoint_id → [port_id]
+            for epid, pid in cur.execute(
+                    "SELECT endpoint_id, port_id FROM EndPointPortMapping"):
+                ep_ports.setdefault(epid, []).append(pid)
+            roles: dict = {}
+            sql = (f"SELECT local_endpoint_id, remote_endpoint_id, "
+                   f"{type_expr} FROM Link")
+            for local_ep, remote_ep, ltype in cur.execute(sql):
+                remote = int(remote_ep or 0)
+                is_direct = int(ltype or 0) == 0 and remote != 0
+                role = PORT_ROLE_DIRECT if is_direct else PORT_ROLE_CLOS
+                endpoints = [local_ep] + ([remote] if remote != 0 else [])
+                for ep in endpoints:
+                    for pid in ep_ports.get(ep, ()):
+                        entry = ports.get(pid)
+                        if entry is None:
+                            continue
+                        dev, name = entry
+                        if not name:
+                            continue
+                        dev_roles = roles.setdefault(dev, {})
+                        old = dev_roles.get(name)
+                        if old is None:
+                            dev_roles[name] = role
+                        elif old != role:
+                            # pin_map 每端口单一角色, 冲突即数据异常; direct 优先
+                            logger.warning(
+                                "port %s (device %s) has conflicting link roles "
+                                "%s/%s, keeping %s", name, dev, old, role,
+                                PORT_ROLE_DIRECT)
+                            dev_roles[name] = PORT_ROLE_DIRECT
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        logger.warning("failed to read port roles from %s: %s",
+                       sim_db_path, exc)
+        return None
+    if not roles:
+        logger.info("no port roles resolved from %s "
+                    "(Link/EndPointPortMapping/Port empty)", sim_db_path)
+        return None
+    logger.info("port roles: %d port(s) across %d device(s)",
+                sum(len(v) for v in roles.values()), len(roles))
+    return roles
+
+
 def load_pair_jetty_counts(db_path: str,
                            device_id: Optional[int] = None) -> Optional[dict]:
     """读取 runnerdb (db 同目录 hccl_sim.db) RaJetty 表: (leid_hex, reid_hex) → 实际 jetty 数。
@@ -870,7 +965,8 @@ def build_rank_index(db_path: str, ranktable_path: str = None) -> dict:
 
     优先 runnerdb (db 同目录 hccl_sim.db) 的 RankEidMap 表 (ranktable 解析
     产物, mock-comm 随通信域初始化整体重写, 权威); 表空/文件缺失时回退
-    ranktable.json 展开 (rank_list[].rank_id ↔ rank_addr_list[].addr)。
+    ranktable.json 展开 (rank_list[].rank_id ↔ rank_addr_list[].addr;
+    EID 型直译, UBOE 的 IPV4 型转 v4-mapped EID)。
     """
     index = _load_rank_eid_map(os.path.join(
         os.path.dirname(os.path.abspath(db_path)), "hccl_sim.db"))
@@ -878,6 +974,13 @@ def build_rank_index(db_path: str, ranktable_path: str = None) -> dict:
         logger.info("eid→rank index: RankEidMap table %s entries", len(index))
         return index
     if ranktable_path and os.path.isfile(ranktable_path):
+        # UBOE 层地址为 addr_type=="IPV4" 点分 IPv4, 需转 v4-mapped EID 串
+        # 方可与任务 eid / RankEidMap 表口径一致; 复用 topo_resolver 的转换
+        # (惰性导入: 仅回退路径需要, 不引入模块级 simulator 包依赖)
+        try:
+            from .simulator.topo_resolver import ipv4_to_v4mapped_eid
+        except ImportError:
+            ipv4_to_v4mapped_eid = None
         try:
             with open(ranktable_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
@@ -885,10 +988,16 @@ def build_rank_index(db_path: str, ranktable_path: str = None) -> dict:
                 rank_id = rank_entry.get("rank_id")
                 for level in rank_entry.get("level_list", []):
                     for addr in level.get("rank_addr_list", []):
-                        if addr.get("addr_type") == "EID":
-                            eid = str(addr.get("addr", "")).lower()
-                            if eid and rank_id is not None:
-                                index[eid] = rank_id
+                        addr_type = addr.get("addr_type")
+                        raw_addr = str(addr.get("addr", ""))
+                        if addr_type == "EID":
+                            eid = raw_addr.lower()
+                        elif addr_type == "IPV4" and ipv4_to_v4mapped_eid is not None:
+                            eid = ipv4_to_v4mapped_eid(raw_addr)
+                        else:
+                            continue
+                        if eid and rank_id is not None:
+                            index[eid] = rank_id
             if index:
                 logger.info("eid→rank index: ranktable.json fallback %s entries",
                             len(index))

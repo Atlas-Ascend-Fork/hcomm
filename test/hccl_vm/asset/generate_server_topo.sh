@@ -307,11 +307,13 @@ export OUTPUT_NAME
 export BARE_MODE
 
 python3 << 'PYTHON_SCRIPT'
+import fcntl
 import json
 import os
 import re
 import sys
 import socket
+import struct
 
 # 脚本日志级别(与C++日志一致: 0-trace 1-debug 2-info 3-warn 4-error 5-critical 6-off):
 # bash侧从config/log_config.yaml的script段读取console_level后经SCRIPT_LOG_LEVEL环境变量传入
@@ -454,8 +456,8 @@ if per_board_raw is not None:
 if node_device_num <= 0:
     log_error(f"[错误] 每board(叶子节点)卡数为0, device_num={device_num}, board_num={board_num}")
     sys.exit(1)
-if is_pod_form and board_num > 255:
-    log_error(f"[错误] board_num({board_num}) 超出IP地址CC段容量(255), 请调整组网规模")
+if is_pod_form and board_num > 256:
+    log_error(f"[错误] board_num({board_num}) 超出IP地址CC段容量(256, board_id取值0~255), 请调整组网规模")
     sys.exit(1)
 
 # net_instance_scope: 逐层覆盖net_instance_id的作用域(scope)。
@@ -780,6 +782,55 @@ def build_plane_id(configured_plane_id=0):
     if configured_plane_id is None:
         configured_plane_id = 0
     return f'plane_pg_{configured_plane_id}'
+
+# ============================================================
+# 本机真实 host IPv4 获取 (rootinfo HOST 层下发用)
+# ============================================================
+# 与 C++ 侧 GetLocalHostIp (src/topo/topo_ascend_cluster_parser.cc) 同思路: 枚举本机网卡,
+# 取第一个非 loopback 且 IFF_UP 的有效 IPv4 地址; 全部不可用时回退 127.0.0.1 (单机模拟
+# 场景 lo 可通)。单进程模拟多 server 时所有 server 共用一个宿主 IP, 与真实单机多卡环境一致。
+#
+# 背景: rootinfo 中 position=HOST 的层 (如 hostdpu 场景的 layer2 ROCE 口 0/7、layer3 d2h),
+# 消费侧是 hcomm RankInfoDetectClient::HostListenPortDetect → RsSocketListenStart 真监听:
+# 若按 EID(16字节)下发, hcomm IpAddress 按 AF_INET6 处理, RsGetIpv6ScopeId 在本机查无此
+# v6 地址直接失败; 与真机 rootinfo 对齐 (真机 ProcessLayerRoce 用 AddrSetIP 写真实 RoCE
+# IPv4), HOST 层必须下发 addr_type=IPV4 的真实本机地址。
+_LOCAL_HOST_IP_CACHE = None
+
+def get_local_host_ip():
+    """获取本机真实 host IPv4 (首个非loopback且IFF_UP的网卡IPv4, 兜底127.0.0.1), 进程内缓存"""
+    global _LOCAL_HOST_IP_CACHE
+    if _LOCAL_HOST_IP_CACHE is not None:
+        return _LOCAL_HOST_IP_CACHE
+    found = None
+    try:
+        for _ifidx, ifname in socket.if_nameindex():
+            if ifname == 'lo':
+                continue
+            # IFF_UP 判断与 C++ getifaddrs 遍历的 (ifa_flags & IFF_UP) 对齐
+            try:
+                with open(f'/sys/class/net/{ifname}/flags') as f:
+                    if (int(f.read().strip(), 16) & 0x1) == 0:
+                        continue
+            except OSError:
+                continue
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                # SIOCGIFADDR: 取该接口 IPv4 地址 (接口无 IPv4 地址时 OSError 跳过)
+                packed = fcntl.ioctl(sock.fileno(), 0x8915, struct.pack('256s', ifname.encode('utf-8')[:15]))
+                found = socket.inet_ntoa(packed[20:24])
+                break
+            except OSError:
+                continue
+            finally:
+                sock.close()
+    except OSError as e:
+        log_warn(f"[警告] 枚举本机网卡失败, rootinfo HOST层回退127.0.0.1: {e}")
+    if found is None:
+        log_warn("[警告] 未找到非loopback的有效IPv4网卡, rootinfo HOST层回退127.0.0.1")
+        found = '127.0.0.1'
+    _LOCAL_HOST_IP_CACHE = found
+    return found
 
 # ============================================================
 # 2. 解析port_group (端口绑定关系, 支持group_id扩展)
@@ -1315,6 +1366,42 @@ def get_p2n_edges_info(layer, device_id=None, board_id=0):
     if port_strs:
         return [{'topo_instance_id': 0, 'tiid_explicit': False, 'plane_id': 0, 'port_strs': port_strs, 'position': 'DEVICE', 'protocols': ['UB_CTP', 'UB_MEM']}]
     return None
+
+def validate_host_position_consistency():
+    """校验port_group声明position=HOST的层与topo.json edge生成语义一致, 矛盾时fail-fast.
+
+    rootinfo生成(build_board_rootinfo)对HOST声明层下发真实IPv4(方案B), 而C++ BuildLevelList
+    的HOST判定只看topo.json edge的position: edge生成的级联语义(port_list优先→port_group
+    兜底→DEVICE缺省, 见get_p2n_edges_info)若落在DEVICE, 同一批端口rootinfo写IPV4、edge写
+    DEVICE, C++会把IPv4串当EID写入ranktable, hcomm RanktableCheck将其硬解为垃圾EID报错
+    (errNo 0x5010001). 典型误配: 纯device互连层(如CLOS)的端口在port_group照抄hostdpu
+    模板误加position:"HOST".
+    """
+    for gid, data in group_port_groups.items():
+        for layer, planes in data['entries'].items():
+            for plane in planes:
+                pg_pos, _ = resolve_position_protocols(plane.get('position'), plane.get('protocols'))
+                if pg_pos != 'HOST':
+                    continue
+                # 复刻get_p2n_edges_info的port_list优先级联, 取该层edge的实际语义
+                pl_groups = None
+                if gid in group_port_lists and layer in group_port_lists[gid]['entries']:
+                    pl_groups = group_port_lists[gid]['entries'][layer]
+                elif layer in parsed_port_lists:
+                    pl_groups = parsed_port_lists[layer]
+                if not pl_groups:
+                    continue  # edge回退port_group=HOST, 与rootinfo判定一致, 无矛盾
+                edge_positions = [resolve_position_protocols(i.get('position'), None)[0] for i in pl_groups]
+                if 'HOST' in edge_positions:
+                    continue  # edge该层含HOST条目, 混合plane归属以C++按edge/ports匹配为准, 不判矛盾
+                ports = port_group_to_strs(plane['entries'])
+                log_error(f"[错误] port_group与port_list的position语义矛盾: group{gid} layer{layer} "
+                          f"ports={ports} 在port_group声明position:\"HOST\", 但port_list同层条目未声明"
+                          f"HOST(position缺省DEVICE)——topo.json edge将按DEVICE生成, 而rootinfo按HOST"
+                          f"写真实IPv4, C++ BuildLevelList按edge判定会把IPv4串当EID写入ranktable, "
+                          f"导致RanktableCheck失败。修正: 该层确为device互连(如CLOS)请删除port_group"
+                          f"的HOST声明; 确为HOST口请在port_list同层条目补position:\"HOST\"")
+                sys.exit(1)
 
 def port_group_to_strs(pg_entries):
     port_strs = []
@@ -2197,7 +2284,8 @@ def build_board_rootinfo(board_id):
                 port_counter += 1
                 p2p_rank_addr_list.append({
                     'addr_type': 'EID',
-                    'addr': eid_str,
+                    # rootinfo 与真机格式对齐: addr 不带 0x 前缀 (ranktable 侧同样无前缀)
+                    'addr': eid_str[2:] if eid_str.startswith('0x') else eid_str,
                     'ports': [port_str],
                     'plane_id': 'plane_0'
                 })
@@ -2261,10 +2349,23 @@ def build_board_rootinfo(board_id):
                             eid_str = build_eid_string(ip_addr, SUPERPOD_ID, die_id, port_num)
                         port_counter += 1
 
+                        # HOST层(如hostdpu layer2 ROCE口): 下发本机真实IPv4——消费侧hcomm
+                        # HostListenPortDetect按该addr真监听, EID(16字节)会被当IPv6地址监听导致
+                        # RsGetIpv6ScopeId失败; 与C++侧ranktable的GetLocalHostIp处理对齐。
+                        # EID分配照旧占用序号, 保证DEVICE层EID编号与既有产物一致。
+                        group_position, _ = resolve_position_protocols(group.get('position'), group.get('protocols'))
+                        if group_position == 'HOST':
+                            pg_addr_type = 'IPV4'
+                            pg_addr_value = get_local_host_ip()
+                        else:
+                            pg_addr_type = 'EID'
+                            # rootinfo 与真机格式对齐: addr 不带 0x 前缀
+                            pg_addr_value = eid_str[2:] if eid_str.startswith('0x') else eid_str
+
                         # Peer2Net端口: plane_id为"plane_pg_" + str(configured_plane_id), 默认0 → "plane_pg_0"
                         rank_addr_list.append({
-                            'addr_type': 'EID',
-                            'addr': eid_str,
+                            'addr_type': pg_addr_type,
+                            'addr': pg_addr_value,
                             'ports': port_strs,
                             'plane_id': build_plane_id(group.get('plane_id', 0))
                         })
@@ -2286,9 +2387,17 @@ def build_board_rootinfo(board_id):
                                     die_id, port_num = derive_eid_die_port(layer, [port_str])
                                     eid_str = build_eid_string(ip_addr, SUPERPOD_ID, die_id, port_num)
                                 port_counter += 1
+                                # HOST层同样下发本机真实IPv4 (group_position见上方主条目处理)
+                                if group_position == 'HOST':
+                                    pp_addr_type = 'IPV4'
+                                    pp_addr_value = get_local_host_ip()
+                                else:
+                                    pp_addr_type = 'EID'
+                                    # rootinfo 与真机格式对齐: addr 不带 0x 前缀
+                                    pp_addr_value = eid_str[2:] if eid_str.startswith('0x') else eid_str
                                 rank_addr_list.append({
-                                    'addr_type': 'EID',
-                                    'addr': eid_str,
+                                    'addr_type': pp_addr_type,
+                                    'addr': pp_addr_value,
                                     'ports': [port_str],
                                     'plane_id': build_plane_id(group.get('plane_id', 0))
                                 })
@@ -2311,10 +2420,25 @@ def build_board_rootinfo(board_id):
                 eid_str = build_eid_string(ip_addr, SUPERPOD_ID, die_id, port_num)
                 port_counter += 1
 
+                # 回退分支position与topo.json edge生成对齐(get_p2n_edges_info): 优先port_list
+                # 条目配置, 否则默认DEVICE; HOST层同样下发本机真实IPv4 (原因见port_group分支)
+                fb_position, _ = resolve_position_protocols('DEVICE', None)
+                dev_pl_entries_fb = group_port_lists.get(dev_gid, {}).get('entries', parsed_port_lists)
+                if layer in dev_pl_entries_fb:
+                    fb_item = dev_pl_entries_fb[layer][0]
+                    fb_position, _ = resolve_position_protocols(fb_item.get('position'), fb_item.get('protocols'))
+                if fb_position == 'HOST':
+                    fb_addr_type = 'IPV4'
+                    fb_addr_value = get_local_host_ip()
+                else:
+                    fb_addr_type = 'EID'
+                    # rootinfo 与真机格式对齐: addr 不带 0x 前缀
+                    fb_addr_value = eid_str[2:] if eid_str.startswith('0x') else eid_str
+
                 # Peer2Net端口: plane_id默认为"plane_pg_0"
                 rank_addr_list = [{
-                    'addr_type': 'EID',
-                    'addr': eid_str,
+                    'addr_type': fb_addr_type,
+                    'addr': fb_addr_value,
                     'ports': port_strs,
                     'plane_id': build_plane_id(0)
                 }]
@@ -2357,6 +2481,17 @@ def build_board_rootinfo(board_id):
                 for group in dev_pg_entries_d2h[d2h_net_layer]:
                     d2h_plane_id = group.get('plane_id', 0)
                     break
+            # d2h层position: 与topo.json d2h edge生成保持同一优先级 (port_list > port_group > 默认HOST);
+            # HOST层下发本机真实IPv4 (消费侧HostListenPortDetect真监听, 原因见P2N port_group分支)
+            d2h_position, _ = resolve_position_protocols('HOST', None)
+            if d2h_net_layer in dev_pl_entries_d2h:
+                for item in dev_pl_entries_d2h[d2h_net_layer]:
+                    d2h_position, _ = resolve_position_protocols(item.get('position') or 'HOST', item.get('protocols'))
+                    break
+            elif d2h_net_layer in dev_pg_entries_d2h:
+                for group in dev_pg_entries_d2h[d2h_net_layer]:
+                    d2h_position, _ = resolve_position_protocols(group.get('position') or 'HOST', group.get('protocols'))
+                    break
             # d2h层net_instance_id: 支持port_group条目显式配置(通道A, int序号或字符串模板,
             # 模板按device渲染); 多个条目显式配置且渲染值不同时报错; 未配置回退默认0
             d2h_niid = None
@@ -2377,9 +2512,16 @@ def build_board_rootinfo(board_id):
                 d2h_net_layer, d2h_niid if d2h_niid is not None else 0, board_id))
             if d2h_key not in level_map:
                 level_map[d2h_key] = []
+            if d2h_position == 'HOST':
+                d2h_addr_type = 'IPV4'
+                d2h_addr_value = get_local_host_ip()
+            else:
+                d2h_addr_type = 'EID'
+                # rootinfo 与真机格式对齐: addr 不带 0x 前缀
+                d2h_addr_value = eid_str[2:] if eid_str.startswith('0x') else eid_str
             level_map[d2h_key].extend([{
-                'addr_type': 'EID',
-                'addr': eid_str,
+                'addr_type': d2h_addr_type,
+                'addr': d2h_addr_value,
                 'ports': ['d2h'],
                 'plane_id': build_plane_id(d2h_plane_id)
             }])
@@ -2426,6 +2568,7 @@ with open(server_topo_path, 'w') as f:
 generated_nodes = []
 last_counter = 0
 total_eid_count = 0
+validate_host_position_consistency()
 for board_id in range(board_num):
     # POD形态: rootinfo输出到 board{b}/ 子目录(每board一个独立host节点); server形态: 直接输出到OUTPUT_DIR
     if is_pod_form:

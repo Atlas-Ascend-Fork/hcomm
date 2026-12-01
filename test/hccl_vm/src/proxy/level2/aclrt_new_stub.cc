@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cstdint>
 #include <iostream>
+#include <map>
 #include <unistd.h>
 #include <vector>
 
@@ -26,6 +27,7 @@
 #include "sim_log.h"
 #include "rts_device.h"
 #include "sim_capacity_limits.h"
+#include "device_spec/ccu_address_space.h"
 #include "runtime_state/sim_models.h"
 #include "runtime_state/db_sim_runner_common.h"
 #include "runtime_state/db_sim_runner_ops.h"
@@ -106,17 +108,79 @@ rtError_t rtsCntNotifyGetId(rtCntNotify_t cntNotify, uint32_t* notifyId)
     return ACL_SUCCESS;
 }
 
+static const std::map<rtDevResType_t, sim::devspec::CcuResType> kRtCcuResTypeMap = {
+    {rtDevResType_t::RT_RES_TYPE_CCU_XN, sim::devspec::CcuResType::XN},
+    {rtDevResType_t::RT_RES_TYPE_CCU_CKE, sim::devspec::CcuResType::CKE},
+};
+
+static rtError_t GetCcuResAddress(rtDevResInfo* const resInfo, rtDevResAddrInfo* const addrInfo)
+{
+    const auto it = kRtCcuResTypeMap.find(resInfo->resType);
+    if (it == kRtCcuResTypeMap.end()) {
+        HCCL_VM_ERROR(
+            "rtGetDevResAddress: unsupported ccu res type, resType={}", static_cast<int32_t>(resInfo->resType));
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    const sim::devspec::CcuResType resType = it->second;
+    const uint64_t deviceKey = sim::runtime::GetCurrDeviceId();
+    if (deviceKey == 0) {
+        HCCL_VM_ERROR(
+            "rtGetDevResAddress: no current device, dieId={}, resType={}, resId={}", resInfo->dieId,
+            static_cast<int32_t>(resInfo->resType), resInfo->resId);
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    uint64_t dieBase = 0;
+    if (!sim::runtime::GetCcuResourceBaseAddr(deviceKey, resInfo->dieId, dieBase) || dieBase == 0) {
+        HCCL_VM_ERROR("rtGetDevResAddress: get ccu die base failed, deviceKey={}, dieId={}", deviceKey, resInfo->dieId);
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    const sim::devspec::DeviceSpec* spec = sim::runtime::GetDeviceSpec(deviceKey);
+    if (spec == nullptr) {
+        HCCL_VM_ERROR("rtGetDevResAddress: device spec not found, deviceKey={}", deviceKey);
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    const sim::devspec::CcuAddressSpace cas(*spec);
+    uint64_t addr = 0;
+    if (!cas.ResIdToAddr(dieBase, resType, resInfo->resId, addr)) {
+        HCCL_VM_ERROR(
+            "rtGetDevResAddress: res id to addr failed, dieBase={:#x}, resType={}, resId={}", dieBase,
+            static_cast<int32_t>(resInfo->resType), resInfo->resId);
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    bool entryOk = false;
+    const uint32_t entrySize = cas.EntrySize(resType, entryOk);
+    if (!entryOk || entrySize == 0) {
+        HCCL_VM_ERROR("rtGetDevResAddress: entry size not found, resType={}", static_cast<int32_t>(resInfo->resType));
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    *(addrInfo->resAddress) = addr;
+    *(addrInfo->len) = entrySize;
+    HCCL_VM_INFO(
+        "rtGetDevResAddress: ccu res mapped, deviceKey={}, dieId={}, resType={}, resId={}, addr={:#x}, len={}",
+        deviceKey, resInfo->dieId, static_cast<int32_t>(resInfo->resType), resInfo->resId, addr, entrySize);
+    return RT_ERROR_NONE;
+}
+
 rtError_t rtGetDevResAddress(rtDevResInfo* const resInfo, rtDevResAddrInfo* const addrInfo)
 {
-    if (resInfo == nullptr
-        || (resInfo->resType != rtDevResType_t::RT_RES_TYPE_STARS_NOTIFY_RECORD
-            && resInfo->resType != rtDevResType_t::RT_RES_TYPE_STARS_CNT_NOTIFY_BIT_WR)) {
-        // 非NotifyRecord场景暂不处理
+    if (resInfo == nullptr || addrInfo == nullptr || addrInfo->resAddress == nullptr || addrInfo->len == nullptr) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+
+    // CCU资源地址
+    if (resInfo->resType == rtDevResType_t::RT_RES_TYPE_CCU_XN
+        || resInfo->resType == rtDevResType_t::RT_RES_TYPE_CCU_CKE) {
+        return GetCcuResAddress(resInfo, addrInfo);
+    }
+
+    // Notify资源地址
+    if (resInfo->resType == rtDevResType_t::RT_RES_TYPE_STARS_NOTIFY_RECORD
+        || resInfo->resType == rtDevResType_t::RT_RES_TYPE_STARS_CNT_NOTIFY_BIT_WR) {
+        *(addrInfo->resAddress) = resInfo->resId;
+        *(addrInfo->len) = 8;
         return RT_ERROR_NONE;
     }
-    uint32_t len = 8;
-    *(addrInfo->resAddress) = resInfo->resId;
-    *(addrInfo->len) = len;
+    // 其他场景暂不处理
     return RT_ERROR_NONE;
 }
 

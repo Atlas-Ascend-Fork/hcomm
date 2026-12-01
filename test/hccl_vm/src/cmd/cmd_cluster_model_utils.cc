@@ -26,4 +26,7 @@ constexpr const char* HVM_RANK_NUM_ENV_KEY = "HCCL_VM_RANK_NUM";
 constexpr const char* HVM_PROCESSES_PER_SERVER_ENV_KEY = "HCCL_VM_PROCESSES_PER_SERVER";
 } // namespace
 
-bool ParseYamlTopo(const std::string& fileName, TopoMeta& topo) { return ParseTopoMetaYaml(fileName, topo); }
+bool ParseYamlTopo(const std::string& fileName, TopoMeta& topo, bool strict)
+{
+    return ParseTopoMetaYaml(fileName, topo, strict);
+}

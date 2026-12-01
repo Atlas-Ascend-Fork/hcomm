@@ -19,7 +19,12 @@
 
 #include "ccu_microcode_common_v1.h"
 #include "ccu_resource_manager.h"
+#include "ccu_test_caps.h"
 #include "ccu_resource_v1.h"
+
+namespace {
+sim::devspec::CcuCaps TestCaps() { return MakeCcuCaps(3072, 3072, 1024, 1536); }
+} // namespace
 
 class CcuResourceV1Test : public testing::Test {
 protected:
@@ -29,13 +34,13 @@ protected:
 };
 
 // Test: Constructor with valid parameters
-TEST_F(CcuResourceV1Test, ConstructorValidParams) { EXPECT_NO_THROW(CcuResourceV1 resource(0, 4)); }
+TEST_F(CcuResourceV1Test, ConstructorValidParams) { EXPECT_NO_THROW(CcuResourceV1 resource(0, 4, TestCaps())); }
 
 // Test: Constructor with different rank IDs
 TEST_F(CcuResourceV1Test, ConstructorDifferentRankIds)
 {
     for (int rankId = 0; rankId < 8; rankId++) {
-        EXPECT_NO_THROW(CcuResourceV1 resource(rankId, 8));
+        EXPECT_NO_THROW(CcuResourceV1 resource(rankId, 8, TestCaps()));
     }
 }
 
@@ -44,30 +49,31 @@ TEST_F(CcuResourceV1Test, ConstructorDifferentRankSizes)
 {
     uint32_t rankSizes[] = {1, 2, 4, 8, 16, 32, 64, 128};
     for (auto rankSize : rankSizes) {
-        EXPECT_NO_THROW(CcuResourceV1 resource(0, rankSize));
+        EXPECT_NO_THROW(CcuResourceV1 resource(0, rankSize, TestCaps()));
     }
 }
 
 // Test: Reset method
 TEST_F(CcuResourceV1Test, ResetMethod)
 {
-    CcuResourceV1 resource(0, 4);
+    CcuResourceV1 resource(0, 4, TestCaps());
     EXPECT_NO_THROW(resource.Reset());
 }
 
 // Test: Default destructor
 TEST_F(CcuResourceV1Test, DefaultDestructor)
 {
-    CcuResourceV1* resource = new CcuResourceV1(0, 4);
+    CcuResourceV1* resource = new CcuResourceV1(0, 4, TestCaps());
     EXPECT_NO_THROW(delete resource);
 }
 
 // Test: Resource size constants
 TEST_F(CcuResourceV1Test, ResourceSizeConstants)
 {
-    EXPECT_GT(SimCcuV1::CCU_RESOURCE_XN_MAX, 0);
-    EXPECT_GT(SimCcuV1::CCU_RESOURCE_GSA_MAX, 0);
-    EXPECT_GT(SimCcuV1::CCU_RESOURCE_CKE_MAX, 0);
+    auto caps = TestCaps();
+    EXPECT_GT(caps.xnNum, 0);
+    EXPECT_GT(caps.gsaNum, 0);
+    EXPECT_GT(caps.ckeNum, 0);
     EXPECT_GT(SimCcuV1::CCU_RESOURCE_MS_NUM, 0);
     EXPECT_GT(SimCcuV1::CCU_RESOURCE_MS_SIZE, 0);
 }
@@ -152,33 +158,45 @@ TEST_F(CcuResourceV1Test, LoopEngineResource)
 // Test: Memory slice 4K constant
 TEST_F(CcuResourceV1Test, MemSlice4KConstant) { EXPECT_EQ(SimCcuV1::CCU_RESOURCE_MEM_SLICE_4K, 4096); }
 
-// Test: XN resource limits
-TEST_F(CcuResourceV1Test, XnResourceLimits)
+// Test: XN resource capacity is dynamic (sized from injected caps, not a fixed constant)
+TEST_F(CcuResourceV1Test, XnResourceDynamicCapacity)
 {
-    EXPECT_EQ(SimCcuV1::CCU_RESOURCE_XN_NUM, 3024);
-    EXPECT_EQ(SimCcuV1::CCU_RESOURCE_XN_MAX, 3072);
+    auto& mgr = CcuResourceManager::GetInstance();
+    auto caps = MakeCcuCaps(4096, 3072, 1024, 1536);
+    mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {}, caps);
+    uint16_t maxXnId = static_cast<uint16_t>(caps.xnNum - 1);
+    mgr.UpdateXnValue(0, 0, maxXnId, 0x1234ULL);
+    EXPECT_EQ(mgr.GetXnValue(0, 0, maxXnId), 0x1234ULL);
 }
 
-// Test: GSA resource limits
-TEST_F(CcuResourceV1Test, GsaResourceLimits)
+// Test: GSA resource capacity is dynamic
+TEST_F(CcuResourceV1Test, GsaResourceDynamicCapacity)
 {
-    EXPECT_EQ(SimCcuV1::CCU_RESOURCE_GSA_NUM, 3024);
-    EXPECT_EQ(SimCcuV1::CCU_RESOURCE_GSA_MAX, 3072);
+    auto& mgr = CcuResourceManager::GetInstance();
+    auto caps = MakeCcuCaps(3072, 2048, 1024, 1536);
+    mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {}, caps);
+    uint16_t maxGsaId = static_cast<uint16_t>(caps.gsaNum - 1);
+    mgr.UpdateGsaValue(0, 0, maxGsaId, 0x5678ULL);
+    EXPECT_EQ(mgr.GetGsaValue(0, 0, maxGsaId), 0x5678ULL);
 }
 
-// Test: CKE resource limits
-TEST_F(CcuResourceV1Test, CkeResourceLimits)
+// Test: CKE resource capacity is dynamic
+TEST_F(CcuResourceV1Test, CkeResourceDynamicCapacity)
 {
-    EXPECT_EQ(SimCcuV1::CCU_RESOURCE_CKE_NUM, 1008);
-    EXPECT_EQ(SimCcuV1::CCU_RESOURCE_CKE_MAX, 1024);
+    auto& mgr = CcuResourceManager::GetInstance();
+    auto caps = MakeCcuCaps(3072, 3072, 512, 1536);
+    mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {}, caps);
+    uint16_t maxCkeId = static_cast<uint16_t>(caps.ckeNum - 1);
+    mgr.UpdateCkeValue(0, 0, maxCkeId, 0x9ABC);
+    EXPECT_EQ(mgr.GetCkeValue(0, 0, maxCkeId), 0x9ABC);
 }
 
 // Test: Multiple instances
 TEST_F(CcuResourceV1Test, MultipleInstances)
 {
-    CcuResourceV1 resource1(0, 4);
-    CcuResourceV1 resource2(1, 4);
-    CcuResourceV1 resource3(2, 4);
+    CcuResourceV1 resource1(0, 4, TestCaps());
+    CcuResourceV1 resource2(1, 4, TestCaps());
+    CcuResourceV1 resource3(2, 4, TestCaps());
 
     EXPECT_NO_THROW(resource1.Reset());
     EXPECT_NO_THROW(resource2.Reset());
@@ -188,22 +206,22 @@ TEST_F(CcuResourceV1Test, MultipleInstances)
 // Test: Boundary rank ID
 TEST_F(CcuResourceV1Test, BoundaryRankId)
 {
-    EXPECT_NO_THROW(CcuResourceV1 resource(0, 128));
-    EXPECT_NO_THROW(CcuResourceV1 resource(127, 128));
+    EXPECT_NO_THROW(CcuResourceV1 resource(0, 128, TestCaps()));
+    EXPECT_NO_THROW(CcuResourceV1 resource(127, 128, TestCaps()));
 }
 
 // Test: Boundary rank size
 TEST_F(CcuResourceV1Test, BoundaryRankSize)
 {
-    EXPECT_NO_THROW(CcuResourceV1 resource(0, 1));
-    EXPECT_NO_THROW(CcuResourceV1 resource(0, 256));
+    EXPECT_NO_THROW(CcuResourceV1 resource(0, 1, TestCaps()));
+    EXPECT_NO_THROW(CcuResourceV1 resource(0, 256, TestCaps()));
 }
 
 // Test: Resource creation through manager
 TEST_F(CcuResourceV1Test, ResourceThroughManager)
 {
     CcuResourceManager& mgr = CcuResourceManager::GetInstance();
-    EXPECT_NO_THROW(mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {}));
+    EXPECT_NO_THROW(mgr.Init(0, 4, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536)));
 }
 
 // Test: DIE_NUM constant

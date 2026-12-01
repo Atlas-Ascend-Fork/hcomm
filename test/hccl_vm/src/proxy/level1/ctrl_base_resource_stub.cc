@@ -96,8 +96,8 @@ constexpr uint64_t HCOMM_BASIC_COMM_ID = 0u;
 constexpr uint64_t HCOMM_BASIC_REMOTE_RANK_ID = 0u;
 
 constexpr uint32_t HCOMM_BASIC_MAX_THREAD_NUM = 40u;
-// 与 HcclThreadAcquire 的 MAX_NOTIFY_PER_COMM 同口径：满配线程数 x 单线程 Notify 容量
-// （容量对齐真实 hcomm HCOMM_NOTIFY_MAX_NUM=256，见 sim_models.h）
+// 与 HcclThreadAcquire 的单线程 Notify 容量同口径：满配线程数 x 单线程 Notify 槽位容量
+// （容量取 u16 全量 65536，受理上限对齐真实 hcomm UINT16_MAX，见 sim_models.h）
 constexpr uint64_t HCOMM_BASIC_MAX_NOTIFY_TOTAL
     = static_cast<uint64_t>(HCOMM_BASIC_MAX_THREAD_NUM) * sim::runtime::SIM_HCCL_THREAD_MAX_NOTIFY;
 constexpr uint32_t HCOMM_BASIC_MAX_CHANNEL_NUM = 4096u;

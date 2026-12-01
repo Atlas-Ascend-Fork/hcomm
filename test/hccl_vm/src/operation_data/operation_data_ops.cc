@@ -361,6 +361,56 @@ int InsertOpDetailAndMem(OpDetailTab& detail, OpMemInfoTab& mem)
     return FailWith("insert opDetails with opMemInfo", "transaction conflict retries exhausted");
 }
 
+// 注册本 rank 本轮算子的 output 信息（汇合表写入端）。
+// 同一 (commHash, opIter, rankId) 先删后插，因此重复下发同一轮不会堆积旧行。
+int RegisterAivUrmaOutput(AivUrmaOutputTab& rec)
+{
+    const auto key = HcclSim::Storage::And(
+        HcclSim::Storage::Eq(&AivUrmaOutputTab::commHash, rec.commHash),
+        HcclSim::Storage::Eq(&AivUrmaOutputTab::opIter, rec.opIter),
+        HcclSim::Storage::Eq(&AivUrmaOutputTab::subCommRankLevel, rec.subCommRankLevel),
+        HcclSim::Storage::Eq(&AivUrmaOutputTab::rankId, rec.rankId));
+    auto existing = HcclSim::Storage::Select<AivUrmaOutputTab>(key);
+    if (!existing.ok()) {
+        HCCL_VM_ERROR("query AIV URMA output registration failed, opIter={}, rank={}", rec.opIter, rec.rankId);
+        return -1;
+    }
+    if (!existing.value->empty()) {
+        auto removed = HcclSim::Storage::Delete<AivUrmaOutputTab>(key);
+        if (!removed.ok()) {
+            HCCL_VM_ERROR("replace AIV URMA output registration failed, opIter={}, rank={}", rec.opIter, rec.rankId);
+            return -1;
+        }
+    }
+    rec.id = 0;
+    auto inserted = HcclSim::Storage::Insert<AivUrmaOutputTab>(rec);
+    if (!inserted.ok()) {
+        HCCL_VM_ERROR(
+            "insert AIV URMA output registration failed, opIter={}, rank={}, reason={}", rec.opIter, rec.rankId,
+            inserted.diagnostic);
+        return -1;
+    }
+    return 0;
+}
+
+int QueryAivUrmaOutputs(
+    uint64_t commHash, uint32_t opIter, uint32_t subCommRankLevel, std::vector<AivUrmaOutputTab>& out)
+{
+    // 按级过滤：同一轮算子的各级视图不同，跨级的行不能混用。
+    auto result = HcclSim::Storage::Select<AivUrmaOutputTab>(
+        HcclSim::Storage::And(
+            HcclSim::Storage::Eq(&AivUrmaOutputTab::commHash, commHash),
+            HcclSim::Storage::Eq(&AivUrmaOutputTab::opIter, opIter),
+            HcclSim::Storage::Eq(&AivUrmaOutputTab::subCommRankLevel, subCommRankLevel)),
+        HcclSim::Storage::OrderBy(&AivUrmaOutputTab::rankId, HcclSim::Storage::SortDirection::ASC));
+    if (!result.ok()) {
+        HCCL_VM_ERROR("query AIV URMA outputs failed, opIter={}, level={}", opIter, subCommRankLevel);
+        return -1;
+    }
+    out = *result.value;
+    return 0;
+}
+
 // 更新本 rank 当前 OpMem出血的 ccl 缓冲区地址与大小（按 OpMem 槽位键）。
 // @param cclAddr 目标 ccl 地址；@param cclSize 目标 ccl 尺寸。
 // @return 0 成功；非 0 失败。

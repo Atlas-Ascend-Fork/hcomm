@@ -31,11 +31,16 @@ namespace {
 
 uint64_t ResolveSerializedDataSliceOffset(const AivKernelExecutor& executor, const AivDataSlice& slice)
 {
+    // globalOffsetBase 描述的是"本 rank 这一级的视图相对 op 基址的偏移"。只有本 rank 拥有的
+    // 切片才能叠加它：对端 OUTPUT 切片的 offset 是对端 buffer 内的偏移，叠加本 rank 的视图
+    // 偏移会凭空多出一段（多级算法里各级偏移不同，尤其明显）。对端切片一律按原始偏移落盘，
+    // 绝对地址看 virtualAddr。
+    const bool ownedByCurrentRank = slice.GetDeviceId() == executor.GetDeviceId(executor.GetRankId());
     if (slice.GetType() == AivBufferType::INPUT) {
-        return slice.GetOffset() + executor.GetInputGlobalOffsetBase();
+        return ownedByCurrentRank ? slice.GetOffset() + executor.GetInputGlobalOffsetBase() : slice.GetOffset();
     }
     if (slice.GetType() == AivBufferType::OUTPUT) {
-        return slice.GetOffset() + executor.GetOutputGlobalOffsetBase();
+        return ownedByCurrentRank ? slice.GetOffset() + executor.GetOutputGlobalOffsetBase() : slice.GetOffset();
     }
     return slice.GetOffset();
 }
@@ -64,10 +69,16 @@ std::string SerializeKernelName(const AivOpParam& opParam)
 json SerializeOpParam(const AivOpParam& opParam)
 {
     return json{
-        {"dataType", opParam.dataType},         {"len", opParam.len},
-        {"reduceOp", opParam.reduceOp},         {"root", opParam.root},
-        {"sliceId", opParam.sliceId},           {"inputStride", opParam.inputStride},
-        {"outputStride", opParam.outputStride}, {"kernelName", SerializeKernelName(opParam)},
+        {"dataType", opParam.dataType},
+        {"len", opParam.len},
+        {"reduceOp", opParam.reduceOp},
+        {"root", opParam.root},
+        {"sliceId", opParam.sliceId},
+        {"inputStride", opParam.inputStride},
+        {"outputStride", opParam.outputStride},
+        {"kernelName", SerializeKernelName(opParam)},
+        {"subCommRankLevel", opParam.subCommRankLevel},
+        {"level0ChannelNumPerRank", opParam.level0ChannelNumPerRank},
     };
 }
 
@@ -117,6 +128,13 @@ json SerializeTaskByDynamicType(const AivKernelExecutor& executor, const std::sh
         payload["dataType"] = reduceTask->GetDataType();
         payload["reduceOp"] = reduceTask->GetReduceOp();
         payload["reduceOpName"] = GetReduceOpName(static_cast<ReduceOp>(reduceTask->GetReduceOp()));
+    } else if (const auto* computeTask = dynamic_cast<const AivTaskCompute*>(task.get()); computeTask != nullptr) {
+        payload["src0"] = SerializeDataSlice(executor, computeTask->GetSrc0());
+        payload["src1"] = SerializeDataSlice(executor, computeTask->GetSrc1());
+        payload["dst"] = SerializeDataSlice(executor, computeTask->GetDst());
+        payload["dataType"] = computeTask->GetDataType();
+        payload["reduceOp"] = computeTask->GetReduceOp();
+        payload["reduceOpName"] = GetReduceOpName(static_cast<ReduceOp>(computeTask->GetReduceOp()));
     } else if (const auto* setFlagTask = dynamic_cast<const AivTaskSetFlag*>(task.get()); setFlagTask != nullptr) {
         payload["srcPipe"] = static_cast<uint32_t>(setFlagTask->GetSrcPipe());
         payload["srcPipeName"] = AscendC::GetPipeName(setFlagTask->GetSrcPipe());
@@ -133,7 +151,7 @@ json SerializeTaskByDynamicType(const AivKernelExecutor& executor, const std::sh
                pipeBarrierTask != nullptr) {
         payload["pipeType"] = static_cast<uint32_t>(pipeBarrierTask->GetPipeType());
         payload["pipeTypeName"] = AscendC::GetPipeName(pipeBarrierTask->GetPipeType());
-        payload["barrierGroupTaskIds"] = SerializeTaskIds(pipeBarrierTask->GetBarrierGroup());
+        payload["barrierGroupTaskIds"] = pipeBarrierTask->GetBarrierGroupTaskIds();
     } else if (const auto* syncAllTask = dynamic_cast<const AivTaskSyncAll*>(task.get()); syncAllTask != nullptr) {
         payload["syncRound"] = syncAllTask->GetSyncRound();
     } else if (const auto* sendFlagTask = dynamic_cast<const AivTaskSendFlag*>(task.get()); sendFlagTask != nullptr) {
@@ -144,6 +162,38 @@ json SerializeTaskByDynamicType(const AivKernelExecutor& executor, const std::sh
         payload["targetRank"] = recvFlagTask->GetTargetRank();
         payload["flagBuffer"] = SerializeDataSlice(executor, recvFlagTask->GetFlagBuffer());
         payload["flagValue"] = recvFlagTask->GetFlagValue();
+        payload["clearAfter"] = recvFlagTask->GetClearAfter();
+    } else if (task->GetTaskType() == AivTaskType::TRANS_VALUE) {
+        // 目的切片是 TransValue 的效果载体（写 notify 槽或 output 地址槽），必须落盘；
+        // 用基类虚接口取，避免按模板 T 做 downcast。
+        if (const AivDataSlice* dst = task->GetInlineValueDst(); dst != nullptr) {
+            payload["dst"] = SerializeDataSlice(executor, *dst);
+        }
+        // 真机 WQE 内联区只承载 sizeof(T) 字节原始数据，没有 dtype。
+        uint8_t rawValue[AIV_WQE_INLINE_MAX_BYTES] = {};
+        const uint32_t valueSize = task->ExportInlineValue(rawValue, sizeof(rawValue));
+        // value 保留低 8 字节：Checker 用它做 notify 值匹配，日志也够读；
+        // 9~16 字节的宽值额外用 valueBytes 如实导出，避免高 8 字节丢失。
+        uint64_t inlineValue = 0;
+        std::memcpy(&inlineValue, rawValue, std::min<uint32_t>(valueSize, sizeof(uint64_t)));
+        payload["value"] = inlineValue;
+        payload["valueSize"] = valueSize;
+        if (valueSize > sizeof(uint64_t)) {
+            payload["valueBytes"] = std::vector<uint8_t>(rawValue, rawValue + valueSize);
+        }
+    } else if (const auto* commitStartTask = dynamic_cast<const AivTaskCommitStart*>(task.get());
+               commitStartTask != nullptr) {
+        payload["pairTaskId"] = commitStartTask->GetPairTaskId();
+    } else if (const auto* commitEndTask = dynamic_cast<const AivTaskCommitEnd*>(task.get());
+               commitEndTask != nullptr) {
+        payload["channelHandle"] = commitEndTask->GetChannelHandle();
+        payload["pairTaskId"] = commitEndTask->GetPairTaskId();
+    } else if (const auto* drainStartTask = dynamic_cast<const AivTaskDrainStart*>(task.get());
+               drainStartTask != nullptr) {
+        payload["channelHandle"] = drainStartTask->GetChannelHandle();
+        payload["pairTaskId"] = drainStartTask->GetPairTaskId();
+    } else if (const auto* drainEndTask = dynamic_cast<const AivTaskDrainEnd*>(task.get()); drainEndTask != nullptr) {
+        payload["pairTaskId"] = drainEndTask->GetPairTaskId();
     }
 
     taskJson["payload"] = std::move(payload);
@@ -231,8 +281,18 @@ json SerializeExecutor(const AivKernelExecutor& executor, uint32_t launchIndex)
     rankJson["rankSize"] = executor.GetRankSize();
     rankJson["inputGlobalOffsetBase"] = executor.GetInputGlobalOffsetBase();
     rankJson["outputGlobalOffsetBase"] = executor.GetOutputGlobalOffsetBase();
+    // 视图（本级 kernel 入参）与 op 级基址同时落盘：base = 视图 - globalOffsetBase，
+    // totalSize = 视图可用长度 + 偏移。这样单看快照就能还原"本 rank 本次算子申请的 output"，
+    const uint64_t inBaseOff = executor.GetInputGlobalOffsetBase();
+    const uint64_t outBaseOff = executor.GetOutputGlobalOffsetBase();
+    const uint64_t inViewAddr = executor.GetInBuffer().addr;
+    const uint64_t outViewAddr = executor.GetOutBuffer().addr;
+    rankJson["inBufferBase"] = (inViewAddr >= inBaseOff) ? inViewAddr - inBaseOff : 0;
+    rankJson["outBufferBase"] = (outViewAddr >= outBaseOff) ? outViewAddr - outBaseOff : 0;
     rankJson["inBufferSize"] = executor.GetInBuffer().size;
     rankJson["outBufferSize"] = executor.GetOutBuffer().size;
+    rankJson["inBufferTotalSize"] = (inViewAddr >= inBaseOff) ? executor.GetInBuffer().size + inBaseOff : 0;
+    rankJson["outBufferTotalSize"] = (outViewAddr >= outBaseOff) ? executor.GetOutBuffer().size + outBaseOff : 0;
     rankJson["cclBufferSize"] = ResolveBufferSize(executor, true);
     rankJson["aivCommInfoSize"] = ResolveBufferSize(executor, false);
     rankJson["ubBufferSize"] = executor.GetUbBufferSize();
@@ -271,6 +331,35 @@ json SerializeExecutor(const AivKernelExecutor& executor, uint32_t launchIndex)
         }
     }
     rankJson["aivCores"] = std::move(coreArray);
+
+    // ---- AIV URMA：channel 虚拟流 + 下发注册元数据 ----
+    // 效果任务不在 aivCores 里出现，只按所属 channel 队列落在这里；
+    // 两个消费方（runner/checker）用同一个 queueId 作为队列身份，不能各自重新编号。
+    json urmaChannelArray = json::array();
+    for (const auto& channel : executor.GetUrmaChannels()) {
+        urmaChannelArray.push_back(json{
+            {"queueId", channel.queueId},
+            {"channelHandle", channel.meta.channelHandle},
+            {"peerRank", channel.meta.peerRank},
+            {"channelIndex", channel.meta.channelIndex},
+            {"portNum", channel.meta.portNum},
+            {"submittedSeq", channel.submittedSeq},
+            // 尚未 BatchCommit 的效果任务数。tasks 里只有已提交组和边界标记，
+            // 未提交任务都在 pendingTasks；正常情况下落盘前已空（aiv_dump_tasks 会拒绝非空）。
+            {"pendingEffectCount", channel.pendingTasks.size()},
+            {"tasks", SerializeTaskArray(executor, channel.tasks)},
+        });
+    }
+    rankJson["urmaChannels"] = std::move(urmaChannelArray);
+
+    // 记录期各 owner 的 output 地址（本 rank 视角，已含偏移），来自 host 预填的输出槽。
+    // 完整的注册信息（deviceId/viewSize/peerOffsets）由 proxy 侧持有，快照不再重复落盘。
+    json preRegisteredOutputs = json::array();
+    const auto& outputAddrs = executor.GetUrmaPeerOutputAddrs();
+    for (size_t rank = 0; rank < outputAddrs.size(); ++rank) {
+        preRegisteredOutputs.push_back(json{{"rank", rank}, {"outputVirtualAddr", outputAddrs[rank]}});
+    }
+    rankJson["preRegisteredOutputs"] = std::move(preRegisteredOutputs);
     return rankJson;
 }
 

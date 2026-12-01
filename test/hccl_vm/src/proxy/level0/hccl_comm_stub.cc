@@ -44,11 +44,14 @@ using sim::runtime::g_cur_device_key;
 
 extern "C" void SimBindHcclCommMember(HcclComm comm, uint64_t communicatorId);
 
-// HostDPU level1 的通信域清理入口（定义于 libhccl_proxy_level1.so dpu_executor.cc，
+// HostDPU/CCU level1 的通信域清理入口（定义于 libhccl_proxy_level1.so，
 // 本库链接期以 --unresolved-symbols 放行，运行时经 LD_PRELOAD 全局符号域解析）。
 namespace HcclSim {
 namespace DpuSim {
     void DpuCleanupByCommId(uint64_t commId);
+}
+namespace CcuSim {
+    void CcuCleanupByCommId(uint64_t commId);
 }
 } // namespace HcclSim
 
@@ -539,11 +542,12 @@ HcclResult DestroyLevel1Communicator(HcclComm comm)
                 HcclSim::Storage::Eq(&sim::runtime::HcclMem::id, memory.id));
         }
     }
-    // HostDPU：level1 模式下清理该通信域的 DPU 共享内存与回调注册（DPU 子模块定义于
-    // libhccl_proxy_level1.so dpu_executor.cc，运行时经 LD_PRELOAD 全局符号域解析；
-    // 非 level1 模式库未加载，按 IsLevel1Mode 守卫避免悬空调用；非 DPU 通信域为 no-op）。
+    // HostDPU/CCU：level1 模式下清理该通信域的共享内存、回调注册及自有 CCU 实例。
+    // 子模块定义于 libhccl_proxy_level1.so，运行时经 LD_PRELOAD 全局符号域解析；
+    // 非 level1 模式库未加载，按 IsLevel1Mode 守卫避免悬空调用；无对应资源时为 no-op。
     if (IsLevel1Mode()) {
         HcclSim::DpuSim::DpuCleanupByCommId(commId);
+        HcclSim::CcuSim::CcuCleanupByCommId(commId);
     }
     // Communicator 记录同时被 opDetails.commId 引用，必须保留到 checker 完成读取后，
     // 由 HcclVmResetCommDomain 统一清理，不能在单个 HcclComm 销毁时删除。
@@ -715,8 +719,20 @@ HcclResult HcclGetRootInfo(HcclRootInfo* rootInfo)
     if (IsLevel1Mode()) {
         return GetLevel1RootInfo(rootInfo);
     }
-    (void)rootInfo;
-    return HCCL_SUCCESS;
+    // estimate 模式(业务进程 -np 1, 无 root 对端): 不走真实 rootInfo/topo 探测,
+    // 按原流程直接返回成功; 建域由 HcclCommInitRootInfo[Config] 转 ranktable 静态流程.
+    if (sim::IsEstimateMode()) {
+        (void)rootInfo;
+        return HCCL_SUCCESS;
+    }
+    // level2: 放行真实流程, root节点产出真实rootInfo(含真实host IP/listen端口)广播给各rank,
+    // 是RootInfo模式topo探测的第一步
+    using GetRootInfoFunc = HcclResult (*)(HcclRootInfo*);
+    const auto getRootInfo = reinterpret_cast<GetRootInfoFunc>(DlsymRealHccl("HcclGetRootInfo"));
+    if (getRootInfo == nullptr) {
+        return HCCL_E_NOT_SUPPORT;
+    }
+    return getRootInfo(rootInfo);
 }
 
 /**
@@ -909,16 +925,50 @@ HcclResult HcclCreateSubCommConfig(
  */
 HcclResult HcclCommInitRootInfo(uint32_t nRanks, const HcclRootInfo* rootInfo, uint32_t rank, HcclComm* comm)
 {
-    (void)nRanks;
-    (void)rootInfo;
-    // 解析ranktable文件，初始化通信域相关数据库表项
-    const char* clusterInfo = std::getenv("RANK_TABLE_FILE");
-    if (!clusterInfo) {
-        HCCL_VM_ERROR("RANK_TABLE_FILE env not set, please check your config.");
-        return HcclResult::HCCL_E_INTERNAL;
+    // estimate 模式(业务进程 -np 1)与 level1 模式: 绕过真实 rootInfo/topo 探测, 忽略 nRanks/rootInfo,
+    // 按 RANK_TABLE_FILE 静态建域。level1 的 HcclGetRootInfo 产出的是合成 rootinfo(127.0.1.1),
+    // 若放行真实 hcomm 探测会 connect 拒绝/超时, 必须与 estimate 一样走静态路径
+    // (HcclCommInitClusterInfo 内部按 IsLevel1Mode 分派 CreateLevel1Communicator)。
+    if (sim::IsEstimateMode() || IsLevel1Mode()) {
+        (void)nRanks;
+        (void)rootInfo;
+        if (comm == nullptr) {
+            HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+            return HCCL_E_PTR;
+        }
+        const char* clusterInfo = std::getenv("RANK_TABLE_FILE");
+        if (clusterInfo == nullptr) {
+            HCCL_VM_ERROR("{}: RANK_TABLE_FILE env not set in estimate/level1 mode", __func__);
+            return HCCL_E_INTERNAL;
+        }
+        return HcclCommInitClusterInfo(clusterInfo, rank, comm);
+    }
+    // level2: 放行真实RootInfo流程, 由HcclGetRootInfo产出的真实rootInfo驱动topo探测(腿A/B/C真跑),
+    // 依赖方案A下发的ranktable host层真实IPv4(否则rootInfo内合成IP导致bind/connect失败).
+    // 成功后照旧簿记rank->comm映射, 与ClusterInfo桩同构.
+    if (rootInfo == nullptr || comm == nullptr) {
+        HCCL_VM_ERROR("{}: rootInfo or comm is nullptr", __func__);
+        return HCCL_E_PTR;
+    }
+    using InitRootInfoFunc = HcclResult (*)(uint32_t, const HcclRootInfo*, uint32_t, HcclComm*);
+    const auto initRootInfo = reinterpret_cast<InitRootInfoFunc>(DlsymRealHccl("HcclCommInitRootInfo"));
+    if (initRootInfo == nullptr) {
+        return HCCL_E_NOT_SUPPORT;
+    }
+    const HcclResult hcclRet = initRootInfo(nRanks, rootInfo, rank, comm);
+    if (hcclRet != HCCL_SUCCESS || *comm == nullptr) {
+        return hcclRet;
     }
 
-    return HcclCommInitClusterInfo(clusterInfo, rank, comm);
+    // 真函数完成主域创建后, 再为当前 rank 建模并关联返回的 HcclComm.
+    uint64_t communicatorId = 0;
+    if (BuildWorldMember(*comm, communicatorId)) {
+        SimBindHcclCommMember(*comm, communicatorId);
+    } else {
+        HCCL_VM_ERROR("BuildWorldMember fail.");
+        return HCCL_E_INTERNAL;
+    }
+    return HCCL_SUCCESS;
 }
 
 /**
@@ -945,11 +995,50 @@ HcclResult HcclCommInitRootInfo(uint32_t nRanks, const HcclRootInfo* rootInfo, u
 HcclResult HcclCommInitRootInfoConfig(
     uint32_t nRanks, const HcclRootInfo* rootInfo, uint32_t rank, const HcclCommConfig* config, HcclComm* comm)
 {
-    (void)nRanks;
-    (void)rootInfo;
-    const char* clusterInfo = getenv("RANK_TABLE_FILE");
-    HcclCommConfig* cfg = const_cast<HcclCommConfig*>(config);
-    return HcclCommInitClusterInfoConfig(clusterInfo, rank, cfg, comm);
+    // estimate 模式(业务进程 -np 1)与 level1 模式: 绕过真实 rootInfo/topo 探测, 忽略 nRanks/rootInfo,
+    // 按 RANK_TABLE_FILE 静态建域。level1 的 HcclGetRootInfo 产出的是合成 rootinfo(127.0.1.1),
+    // 若放行真实 hcomm 探测会 connect 拒绝/超时, 必须与 estimate 一样走静态路径
+    // (HcclCommInitClusterInfoConfig 内部按 IsLevel1Mode 分派 CreateLevel1Communicator)。
+    if (sim::IsEstimateMode() || IsLevel1Mode()) {
+        (void)nRanks;
+        (void)rootInfo;
+        if (comm == nullptr) {
+            HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+            return HCCL_E_PTR;
+        }
+        const char* clusterInfo = std::getenv("RANK_TABLE_FILE");
+        if (clusterInfo == nullptr) {
+            HCCL_VM_ERROR("{}: RANK_TABLE_FILE env not set in estimate/level1 mode", __func__);
+            return HCCL_E_INTERNAL;
+        }
+        return HcclCommInitClusterInfoConfig(clusterInfo, rank, const_cast<HcclCommConfig*>(config), comm);
+    }
+    // level2: 放行真实RootInfo流程, 携带config透传真实init, topo探测真跑, 成功后照旧簿记
+    if (rootInfo == nullptr || comm == nullptr) {
+        HCCL_VM_ERROR("{}: rootInfo or comm is nullptr", __func__);
+        return HCCL_E_PTR;
+    }
+    using InitRootInfoConfigFunc
+        = HcclResult (*)(uint32_t, const HcclRootInfo*, uint32_t, const HcclCommConfig*, HcclComm*);
+    const auto initRootInfoConfig
+        = reinterpret_cast<InitRootInfoConfigFunc>(DlsymRealHccl("HcclCommInitRootInfoConfig"));
+    if (initRootInfoConfig == nullptr) {
+        return HCCL_E_NOT_SUPPORT;
+    }
+    const HcclResult hcclRet = initRootInfoConfig(nRanks, rootInfo, rank, config, comm);
+    if (hcclRet != HCCL_SUCCESS || *comm == nullptr) {
+        return hcclRet;
+    }
+
+    // 真函数完成主域创建后, 再为当前 rank 建模并关联返回的 HcclComm.
+    uint64_t communicatorId = 0;
+    if (BuildWorldMember(*comm, communicatorId)) {
+        SimBindHcclCommMember(*comm, communicatorId);
+    } else {
+        HCCL_VM_ERROR("BuildWorldMember fail.");
+        return HCCL_E_INTERNAL;
+    }
+    return HCCL_SUCCESS;
 }
 
 HcclResult SimGetDeviceComm(uint32_t ndev, const uint32_t rank, const uint32_t logicDeviceId, HcclComm& comm)

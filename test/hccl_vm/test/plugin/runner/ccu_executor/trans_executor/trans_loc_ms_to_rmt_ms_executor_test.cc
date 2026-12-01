@@ -20,6 +20,7 @@
 #include "ccu_executor_base.h"
 #include "ccu_microcode_common_v1.h"
 #include "ccu_resource_manager.h"
+#include "ccu_test_caps.h"
 #include "ccu_simulator.h"
 #include "trans_loc_ms_to_rmt_ms_executor.h"
 
@@ -138,7 +139,7 @@ TEST_F(TransLocMSToRmtMSExecutorTest, InheritanceCheck)
 TEST_F(TransLocMSToRmtMSExecutorTest, ProcessWithInvalidChannelId)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
     instr.v1.transLocMSToRmtMS.channelId = SimCcuV1::MAX_CCU_CHANNEL_NUM;
@@ -171,8 +172,8 @@ TEST_F(TransLocMSToRmtMSExecutorTest, RunWithCkeNotSatisfied)
 TEST_F(TransLocMSToRmtMSExecutorTest, ProcessWithDieIdMismatch)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
-    mgr.Init(1, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
+    mgr.Init(1, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));
     instr.v1.transLocMSToRmtMS.channelId = 0;
@@ -188,8 +189,8 @@ TEST_F(TransLocMSToRmtMSExecutorTest, ProcessWithDieIdMismatch)
 TEST_F(TransLocMSToRmtMSExecutorTest, ProcessWithValidChannel)
 {
     auto& mgr = CcuResourceManager::GetInstance();
-    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {});
-    mgr.Init(1, 2, RunnerCcuVersion::CCU_V1, {});
+    mgr.Init(0, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
+    mgr.Init(1, 2, RunnerCcuVersion::CCU_V1, {}, MakeCcuCaps(3072, 3072, 1024, 1536));
     mgr.UpdateXnValue(0, 0, 0, 4096);
     CcuInstr instr;
     memset(&instr, 0, sizeof(instr));

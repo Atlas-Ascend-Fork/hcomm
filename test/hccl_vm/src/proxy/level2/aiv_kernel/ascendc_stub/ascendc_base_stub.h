@@ -74,6 +74,9 @@ typedef enum {
     PIPE_MTE2 = 1, // MTE2 Pipe: GM->UB
     PIPE_MTE3 = 2, // MTE3 Pipe: UB->GM
     PIPE_ALL,
+    // “不属于任何 AIV pipe”。用于 URMA channel 任务：它们由 URMA 硬件执行，
+    // 不挂在 scalar/MTE2/MTE3 上；此前默认成 PIPE_ALL，日志会被误读成“全 pipe 屏障”。
+    PIPE_NONE = 4,
 } pipe_t;
 
 std::string GetPipeName(pipe_t pipe);

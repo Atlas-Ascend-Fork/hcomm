@@ -161,6 +161,18 @@ constexpr uint64_t PING_OFFSET = 18ULL * 1024ULL * 1024ULL;
 constexpr uint64_t PONG_OFFSET = 34ULL * 1024ULL * 1024ULL;
 constexpr uint64_t SYNC_CELL_BYTES = 128ULL;
 constexpr uint32_t FIXED_TAG = 1;
+
+// ---- AIV 直驱 URMA（Hcomm 层打桩）新增的三段布局 ----
+// 与 hccl 侧 aiv_defines.h / hccl_aiv_utils.h 以及设备侧 AivUrmaCommBase 一致。
+constexpr uint64_t URMA_CHANNEL_INFO_OFFSET = 32ULL * 1024ULL;         // AivUrmaChannelInfo
+constexpr uint64_t URMA_SUBCOMM_RANKS_START_OFFSET = 256ULL * 1024ULL; // 分级 rank 表起点
+constexpr uint64_t URMA_SUBCOMM_RANKS_PER_LEVEL_BYTES = 16ULL * 1024ULL;
+constexpr uint64_t URMA_SUBCOMM_RANKS_AREA_END = 512ULL * 1024ULL;
+constexpr uint64_t URMA_OUTPUT_ADDR_SLOT_OFFSET = 50ULL * 1024ULL * 1024ULL; // output 地址槽
+
+constexpr uint32_t URMA_MAX_RANK_SIZE = 1024;
+constexpr uint32_t URMA_MAX_CHANNELS_PER_RANK = 8;
+constexpr uint64_t URMA_NOTIFY_BYTES = 8ULL;
 } // namespace AivCommInfoLayout
 
 // 通信域拓扑元数据(mock-comm配置/ranktable反解析结果), 4层结构:

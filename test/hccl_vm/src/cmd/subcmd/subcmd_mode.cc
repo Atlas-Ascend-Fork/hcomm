@@ -32,7 +32,7 @@ void ModeCommand::ShowMode()
     // SQLite(data/hccl_vm_data.db) 随之被清空重建，RunModeConfig 行不会跨重启残留。
     std::cout << "Supported modes:" << std::endl;
     std::cout << "\t" << sim::ModeName(sim::RUN_MODE_CHECK_ONLY)
-              << " : 仅校验模式，大块内存复用共享池 HcclCommPool（默认 4GB，可用 "
+              << " : 仅校验模式，大块内存复用共享池 HcclCommPool（默认与最小 4GB，可用 "
                  "mode check-only --kpoolsize N 指定），大幅降低 /dev/shm 占用；"
                  "只保证校验链路，缓冲区数据内容不保证正确"
               << std::endl;
@@ -143,7 +143,8 @@ void ModeCommand::Setup(CLI::App& app)
     sub_mode
         ->add_option(
             "--kpoolsize", kPoolSize_,
-            "切换到 check-only 时复用区(HcclCommPool)大小(字节)，默认沿用当前配置或 4GB。支持k,m,G")
+            "切换到 check-only 时复用区(HcclCommPool)大小(字节)，省略时按默认 4GB 重建(已扩容的池会被重置)，最小 "
+            "4GB。支持k,m,G")
         ->transform(CLI::AsSizeValue(false));
     sub_mode->callback([this]() {
         if (targetMode_.empty() || targetMode_ == "show") {

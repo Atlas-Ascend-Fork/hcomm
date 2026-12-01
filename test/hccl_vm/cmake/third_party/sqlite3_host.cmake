@@ -82,7 +82,8 @@ else()
 endif()
 
 # 源码就绪后再创建 target，避免引用尚未下载的源文件
-if(NOT TARGET sqlite3)
+# device 顶层配置只需源码缓存与交接变量，不建 host 架构 target（避免冗余编译）
+if(NOT BUILD_DEVICE_ARM AND NOT TARGET sqlite3)
     add_library(sqlite3 STATIC ${SQLITE3_TARGET_DIR}/sqlite3.c)
     target_include_directories(sqlite3 PUBLIC ${SQLITE3_TARGET_DIR})
     set_target_properties(sqlite3 PROPERTIES

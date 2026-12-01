@@ -29,7 +29,6 @@ target_sources(hccl_proxy_level2 PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/aclrt_exception_stub.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/aclrt_exec_control.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/aclrt_kernel_stub.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/ascend_hal_stub.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/tsd_client_stub.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/aprofiling_stub.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/aclrt_stub.cc

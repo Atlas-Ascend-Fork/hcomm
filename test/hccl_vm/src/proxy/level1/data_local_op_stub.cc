@@ -38,9 +38,7 @@ namespace {
 
 bool GetTaskDeviceId(uint64_t commId, uint32_t rankId, uint32_t& deviceId)
 {
-    sim::runtime::Device device{};
-    if (sim::runtime::GetDeviceByCommRank(commId, rankId, device) == ACL_SUCCESS) {
-        deviceId = static_cast<uint32_t>(device.id);
+    if (sim::runtime::GetDeviceIdByCommRank(commId, rankId, deviceId) == ACL_SUCCESS) {
         return true;
     }
     const int rankTableDeviceId = sim::RankTable::Instance().GetDeviceId(rankId);
@@ -117,16 +115,6 @@ bool NormalizeLevel1Task(HcclTaskMetaData* task)
             if (!GetTaskDeviceId(task->commId, task->taskData.reduce.srcDeviceId, task->taskData.reduce.srcDeviceId)
                 || !GetTaskDeviceId(
                     task->commId, task->taskData.reduce.dstDeviceId, task->taskData.reduce.dstDeviceId)) {
-                return false;
-            }
-            break;
-        case HccLTaskMetaType::NOTIFY_RECORD:
-        case HccLTaskMetaType::NOTIFY_WAIT:
-            normalizeEndpoint(task->taskData.notify.srcDeviceId);
-            normalizeEndpoint(task->taskData.notify.dstDeviceId);
-            if (!GetTaskDeviceId(task->commId, task->taskData.notify.srcDeviceId, task->taskData.notify.srcDeviceId)
-                || !GetTaskDeviceId(
-                    task->commId, task->taskData.notify.dstDeviceId, task->taskData.notify.dstDeviceId)) {
                 return false;
             }
             break;
@@ -401,13 +389,15 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
     taskMetaData.rankId = curRank; // 任务发起方（发送方线程）
     taskMetaData.streamId = streamId;
 
+    if (!GetTaskDeviceId(commId, curRank, taskMetaData.taskData.notify.srcDeviceId)) { // 发送方：本节点
+        HCCL_VM_ERROR("{}: cannot map commId={:d}, rankId={:d} to deviceId", __func__, commId, curRank);
+        return static_cast<int32_t>(HCCL_E_INTERNAL);
+    }
     // notifyId = 目标线程真实 Notify id；notifyCount = 目标线程上的 notify 槽位索引
-    const uint32_t deviceKey = static_cast<uint32_t>(sim::runtime::GetCurrDeviceKey());
-    const uint64_t notifyTaskId = HcclSim::MakeNotifyTaskId(deviceKey, notifyIdVal);
+    const uint64_t notifyTaskId = HcclSim::MakeNotifyTaskId(taskMetaData.taskData.notify.srcDeviceId, notifyIdVal);
     taskMetaData.taskData.notify.notifyId = notifyTaskId;
     taskMetaData.taskData.notify.notifyCount = static_cast<uint8_t>(dstNotifyIdx);
-    taskMetaData.taskData.notify.srcDeviceId = curRank; // 发送方：本节点
-    taskMetaData.taskData.notify.dstDeviceId = curRank; // 接收方：同节点
+    taskMetaData.taskData.notify.dstDeviceId = taskMetaData.taskData.notify.srcDeviceId; // 接收方：同节点
 
     // 【核心步骤 4】插入任务到集合
     uint32_t taskIndex = 0u;
@@ -472,13 +462,15 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
     taskMetaData.rankId = curRank; // 任务发起方（等待方线程）
     taskMetaData.streamId = streamId;
 
+    if (!GetTaskDeviceId(commId, curRank, taskMetaData.taskData.notify.srcDeviceId)) {
+        HCCL_VM_ERROR("{}: cannot map commId={:d}, rankId={:d} to deviceId", __func__, commId, curRank);
+        return static_cast<int32_t>(HCCL_E_INTERNAL);
+    }
     // notifyId = 本线程真实 Notify id；notifyCount = 本线程上的 notify 槽位索引
-    const uint32_t deviceKey = static_cast<uint32_t>(sim::runtime::GetCurrDeviceKey());
-    const uint64_t notifyTaskId = HcclSim::MakeNotifyTaskId(deviceKey, notifyIdVal);
+    const uint64_t notifyTaskId = HcclSim::MakeNotifyTaskId(taskMetaData.taskData.notify.srcDeviceId, notifyIdVal);
     taskMetaData.taskData.notify.notifyId = notifyTaskId;
     taskMetaData.taskData.notify.notifyCount = static_cast<uint8_t>(notifyIdx);
-    taskMetaData.taskData.notify.srcDeviceId = curRank; // 期望的发送方（同节点匹配）
-    taskMetaData.taskData.notify.dstDeviceId = curRank; // 等待方：本节点
+    taskMetaData.taskData.notify.dstDeviceId = taskMetaData.taskData.notify.srcDeviceId; // 等待方：本节点
 
     // 【核心步骤 4】插入任务到集合
     uint32_t taskIndex = 0u;

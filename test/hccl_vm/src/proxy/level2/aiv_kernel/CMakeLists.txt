@@ -83,7 +83,6 @@ add_library(hccl_aiv_kernel SHARED
 target_link_libraries(hccl_aiv_kernel PRIVATE
         -Wl,--start-group
         runtime_state
-        operation_data
         storage
         store
         -Wl,--end-group

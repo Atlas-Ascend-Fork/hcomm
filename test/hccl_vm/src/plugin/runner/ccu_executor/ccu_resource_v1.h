@@ -23,13 +23,14 @@
 
 #include "ccu_resource_common.h"
 #include "ccu_simulator.h"
+#include "device_spec/device_spec_types.h"
 #include "sim_common_defs.h"
 
 class CcuResourceManager;
 
 class CcuResourceV1 {
 public:
-    CcuResourceV1(int rankId, uint32_t rankSize);
+    CcuResourceV1(int rankId, uint32_t rankSize, const sim::devspec::CcuCaps& caps);
     ~CcuResourceV1() = default;
     void Reset();
 
@@ -39,9 +40,10 @@ private:
     friend CcuResourceManager; // 声明资源管理类为友元类
     std::array<CcuTask, HcclSim::DIE_NUM> ccuTaskInfos_;
 
-    std::array<uint64_t, SimCcuV1::CCU_RESOURCE_XN_MAX> xn_[HcclSim::DIE_NUM];
-    std::array<uint64_t, SimCcuV1::CCU_RESOURCE_GSA_MAX> gsa_[HcclSim::DIE_NUM];
-    std::array<uint64_t, SimCcuV1::CCU_RESOURCE_CKE_MAX> cke_[HcclSim::DIE_NUM];
+    // 寄存器堆容量运行时取自 device 规格 yaml（GetCaps），不再用编译期常量
+    std::vector<uint64_t> xn_[HcclSim::DIE_NUM];
+    std::vector<uint64_t> gsa_[HcclSim::DIE_NUM];
+    std::vector<uint64_t> cke_[HcclSim::DIE_NUM];
     std::array<std::vector<char>, HcclSim::DIE_NUM> ms_;
     std::array<CcuInstrData, HcclSim::DIE_NUM> instrSpace_;
 

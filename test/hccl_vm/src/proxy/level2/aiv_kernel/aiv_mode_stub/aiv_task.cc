@@ -32,6 +32,18 @@ string GetTypeName(AivTaskType taskType)
             return "SendFlag";
         case AivTaskType::RECV_FLAG:
             return "RecvFlag";
+        case AivTaskType::COMPUTE:
+            return "Compute";
+        case AivTaskType::TRANS_VALUE:
+            return "TransValue";
+        case AivTaskType::COMMIT_START:
+            return "CommitStart";
+        case AivTaskType::COMMIT_END:
+            return "CommitEnd";
+        case AivTaskType::DRAIN_START:
+            return "DrainStart";
+        case AivTaskType::DRAIN_END:
+            return "DrainEnd";
         default:
             return "UnknownTask";
     }

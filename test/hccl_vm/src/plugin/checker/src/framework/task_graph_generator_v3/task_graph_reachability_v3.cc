@@ -31,12 +31,8 @@ namespace TaskGraphGeneratorV3 {
             return ((row[idx / BITS_PER_WORD] >> (idx % BITS_PER_WORD)) & 1ULL) != 0;
         }
 
-        bool IsDataMoveTask(const TaskNode* node)
-        {
-            return node != nullptr
-                   && (node->GetType() == TaskType::TRANS_MEM || node->GetType() == TaskType::BATCH_TRANS_MEM
-                       || node->GetType() == TaskType::REDUCE || node->GetType() == TaskType::BATCH_REDUCE);
-        }
+        // 口径统一到 task_def_v3.h 的 IsDataMoveTaskNode，避免与内存冲突分析漂移。
+        bool IsDataMoveTask(const TaskNode* node) { return IsDataMoveTaskNode(node); }
 
         bool IsMainGraphStartNode(const TaskNode* node)
         {

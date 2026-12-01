@@ -4,26 +4,28 @@ This document is intended for users who use and troubleshoot HCCL-VM logs. It co
 
 ## Table of Contents
 
-- [1. Key Features](#1-key-features)
-- [2. Quick Start](#2-quick-start)
-- [3. On-Disk Log Locations of Each Process](#3-on-disk-log-locations-of-each-process)
-- [4. stub Mode](#4-stub-mode)
-  - [4.1 Configuration Sources](#41-configuration-sources)
-  - [4.2 Configuration File Field Table](#42-configuration-file-field-table)
-  - [4.3 On-Disk Location and Naming](#43-on-disk-location-and-naming)
-  - [4.4 Output Format](#44-output-format)
-- [5. cann Mode](#5-cann-mode)
-  - [5.1 Directly Reusing the Genuine CANN Library](#51-directly-reusing-the-genuine-cann-library)
-  - [5.2 Log Levels](#52-log-levels)
-  - [5.3 Device Simulation Processes Started by qemu: Using spdlog to Emulate CANN Text](#53-device-simulation-processes-started-by-qemu-using-spdlog-to-emulate-cann-text)
-- [6. When Configuration Takes Effect, Priorities, and Process Boundaries](#6-when-configuration-takes-effect-priorities-and-process-boundaries)
-  - [6.1 Taking Effect Only at Startup](#61-taking-effect-only-at-startup)
-  - [6.2 Priorities](#62-priorities)
-  - [6.3 Where export HCCL_VM_LOG_MODE Is Written Affects the Log Attribution of Plugins](#63-where-export-hccl_vm_log_mode-is-written-affects-the-log-attribution-of-plugins)
-  - [6.4 The Log Directory of stub Mode Is Cleared at Each Startup](#64-the-log-directory-of-stub-mode-is-cleared-at-each-startup)
-- [7. Terminal Flag Logs](#7-terminal-flag-logs)
-  - [7.1 Overview](#71-overview)
-  - [7.2 Points Requiring Attention](#72-points-requiring-attention)
+- [Simulator Log Usage Guide (stub/cann Dual Backends)](#simulator-log-usage-guide-stubcann-dual-backends)
+  - [Table of Contents](#table-of-contents)
+  - [1. Key Features](#1-key-features)
+  - [2. Quick Start](#2-quick-start)
+  - [3. On-Disk Log Locations of Each Process](#3-on-disk-log-locations-of-each-process)
+  - [4. stub Mode](#4-stub-mode)
+    - [4.1 Configuration Sources](#41-configuration-sources)
+    - [4.2 Configuration File Field Table](#42-configuration-file-field-table)
+    - [4.3 On-Disk Location and Naming](#43-on-disk-location-and-naming)
+    - [4.4 Output Format](#44-output-format)
+  - [5. cann Mode](#5-cann-mode)
+    - [5.1 Directly Reusing the Genuine CANN Library](#51-directly-reusing-the-genuine-cann-library)
+    - [5.2 Log Levels](#52-log-levels)
+    - [5.3 Device Simulation Processes Started by qemu: Using spdlog to Emulate CANN Text](#53-device-simulation-processes-started-by-qemu-using-spdlog-to-emulate-cann-text)
+  - [6. When Configuration Takes Effect, Priorities, and Process Boundaries](#6-when-configuration-takes-effect-priorities-and-process-boundaries)
+    - [6.1 Taking Effect Only at Startup](#61-taking-effect-only-at-startup)
+    - [6.2 Priorities](#62-priorities)
+    - [6.3 Where export HCCL\_VM\_LOG\_MODE Is Written Affects the Log Attribution of Plugins](#63-where-export-hccl_vm_log_mode-is-written-affects-the-log-attribution-of-plugins)
+    - [6.4 The Log Directory of stub Mode Is Cleared at Each Startup](#64-the-log-directory-of-stub-mode-is-cleared-at-each-startup)
+  - [7. Terminal Flag Logs](#7-terminal-flag-logs)
+    - [7.1 Overview](#71-overview)
+    - [7.2 Points Requiring Attention](#72-points-requiring-attention)
 
 ## 1. Key Features
 
@@ -167,7 +169,7 @@ In cann mode, trace and debug are merged into DEBUG, and critical is downgraded 
 
 | CANN Module | moduleId | Tags Belonging to the Module |
 | --- | --- | --- |
-| HCCL | 3 | `CDM_STUB` `CDR_STUB` `COMM_OP` `COMM_STUB` `HCOMM_DEV_STUB` `HCOMM_LOCAL` `HCOMM_STUB` `OP_STUB` `OTHER_OP` `SCATTER_STUB` `TOPO` `TOPO_ADDR_STUB` `TOPO_QUERY_STUB` |
+| HCCL | 3 | `CDM_STUB` `CDR_STUB` `COMM_OP` `COMM_STUB` `HCOMM_DEV_STUB` `HCOMM_LOCAL` `HCOMM_STUB` `OP_STUB` `OTHER_OP` `SCATTER_STUB` `TOPO` `TOPO_ADDR_STUB` `TOPO_QUERY_STUB` `HCCL_LOG` |
 | HCCP | 28 | `BR_STUB` `HCCP_STUB` `IBV_DPU_STUB` `NEGOTIATION_STUB` `RASOCKET_STUB` |
 | CCU | 5 | `CCU_CTRL_STUB` `CCU_DATA_STUB` `CCU_KERNEL_SIM` `CCU_L1_COMMON` `CCU_L1_RES` `CCU_RES_STUB` `CCU_STUB` `DPU_CTRL_STUB` `DPU_DATA_STUB` `DPU_EXEC` `DPU_KERNEL_MGR_STUB` `DPU_RES` `DPU_RPC_DEV` |
 | RUNTIME | 7 | `ACLGRAPH_STUB` `CTX_STUB` `EVENT_STUB` `EXEC_STUB` `GRAPH_CAPTURE` `MEM_STUB` `MODEL_STUB` `NEW_STUB` `NOTIFY_STUB` `RTS_STUB` `STREAM_STUB` `TSD_STUB` |
@@ -179,15 +181,15 @@ In cann mode, trace and debug are merged into DEBUG, and critical is downgraded 
 | OP | 63 | `OPERATION_DATA` |
 | SLOG | 0 | No tag (empty tag) and all unmapped tags |
 
-Tags that are currently unmapped and uniformly fall into SLOG(0) (26 in total):
+Tags that are currently unmapped and uniformly fall into SLOG(0) (25 in total):
 
 ```
 CHECKER CMD CONFIG_STUB DEVICE DEVICE_STUB DEVSPEC DEV_L1_COMM DEV_L1_DATA_OP DEV_L1_DFX
-DEV_L1_OTHER DLOPEN_STUB DLSYM_STUB DPU_RING EXCEPTION_STUB HCCL_LOG MPI_STUB OTHER_STUB
+DEV_L1_OTHER DLOPEN_STUB DLSYM_STUB DPU_RING EXCEPTION_STUB MPI_STUB OTHER_STUB
 PROXY_COMMON PROXY_STUB RUNNER RUNTIME_STATE SIMULATOR_STORAGE STAT STORE STUB UTILS
 ```
 
-This means that in cann mode, to separately adjust the levels of the logs of proxy itself (tag `HCCL_LOG`) or the plugin logs (`CHECKER`/`RUNNER`), you can only use `ASCEND_MODULE_LOG_LEVEL=SLOG=<level>` or the global level control. Writing `HCCL_LOG=0` by name does not take effect. When you add a module, remember to add the tag to `kCannLogModules`.
+This means that in cann mode, to separately adjust the level of the logs of proxy itself, you can only configure it by the mapped module name or use the global level control. When you add a module, remember to add the tag to `kCannLogModules`.
 
 ### 5.3 Device Simulation Processes Started by qemu: Using spdlog to Emulate CANN Text
 
@@ -201,16 +203,16 @@ Device processes **do not dlopen the genuine library**. Instead, a logger with o
 - Line format:
 
 ```
-[level] HCCL-VM-<TAG>(<parent pid>,<parent process name>):<Y-m-d-H:M:S>.<3-digit millisecond>.<3-digit microsecond> [<file>:<line>] <body>
+[level] <CANN module name>(<parent pid>,<parent process name>):<Y-m-d-H:M:S>.<3-digit millisecond>.<3-digit microsecond> [<file>:<line>][HCCL-VM-<TAG>] <body>
 ```
 
 Example (derived from the formatter):
 
 ```
-[INFO] HCCL-VM-COMM_STUB(153778,proxy):2026-11-17-10:46:20.123.456 [log_stub.cc:88] batch connect success
+[INFO] SLOG(153778,proxy):2026-11-17-10:46:20.123.456 [log_stub.cc:88][HCCL-VM-COMM_STUB] batch connect success
 ```
 
-The module name is taken from the message prefix `[HCCL-VM-<TAG>]`, and the parent process name is read from `/proc/<parent pid>/comm` (note that this is the process name, not the host name).
+The module field shares the `kCannLogModules` mapping with the host cann and takes the real CANN module name (`SLOG`/`HCCL`/`RUNTIME`..., and unmapped tags fall into `SLOG`). Therefore, the module name contains only `[A-Za-z0-9_]`, satisfying the `module_name(pid,process_name)` rule of logcheck. `[HCCL-VM-<TAG>]` is retained in the body as is, so the source information is not lost. The parent process name is read from `/proc/<parent pid>/comm` (note that this is the process name, not the host name).
 
 ## 6. When Configuration Takes Effect, Priorities, and Process Boundaries
 

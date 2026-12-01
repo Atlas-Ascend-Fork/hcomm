@@ -491,12 +491,10 @@ namespace {
         return ret;
     }
 
-    // 方案二（屏障真等）配套降级判定：reduce 类算子（AllReduce/Reduce/ReduceScatter/ReduceScatterV）
-    // 且（64bit 数据类型 或 PROD 归约）——恰为 hccl LocalReduce→AicpuReduce 分支的命中条件
-    // （alg_data_trans_wrapper.cc:905）。该类算子的归约由 device 进程内联 CPU 计算完成，
-    // 不产生 REDUCE 任务制品（方案二固有盲区，设计文档 §9.2），任务图缺失归约节点，
-    // 语义校验（按 DAG 模拟内存来源、校验输出布局/归并来源）必然报"归并来源不足"
-    // （ErrorCode 409 类）——属预期盲区而非业务错误，故跳过语义校验；
+    // 方案二（屏障真等）配套降级候选判定：reduce 类算子（AllReduce/Reduce/ReduceScatter/ReduceScatterV）
+    // 且命中 64bit 数据类型或 PROD 归约。AICPU 内联 CPU 归约不产生 REDUCE 任务制品，
+    // 任务图缺失归约节点，语义校验会误报"归并来源不足"，因此跳过；
+    // AIV Reduce64 会生成 REDUCE/BATCH_REDUCE，由 HasAivReduceTask 识别并继续语义校验。
     // 单任务内存/同步资源/内存冲突等校验不受影响、照常执行。
     bool IsReduceSemanticBlindSpotOp(const CheckerParam& param)
     {
@@ -513,7 +511,22 @@ namespace {
         return is64BitType || isProdOp;
     }
 
-    HcclResult CheckGraphV3Semantic(const V3TaskNode* start)
+    bool HasAivReduceTask(const TaskGraphGeneratorV3::TaskGraphGeneratorV3& graph)
+    {
+        for (const auto& node : graph.GetNodes()) {
+            if (!IsAivSyntheticDataNode(node.get())) {
+                continue;
+            }
+            const TaskGraphGeneratorV3::TaskType type = node->GetType();
+            if (type == TaskGraphGeneratorV3::TaskType::REDUCE
+                || type == TaskGraphGeneratorV3::TaskType::BATCH_REDUCE) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    HcclResult CheckGraphV3Semantic(const V3TaskNode* start, const TaskGraphGeneratorV3::TaskGraphGeneratorV3& graph)
     {
         V3StageTimer timer("SemanticCheck");
         if (start == nullptr) {
@@ -522,9 +535,10 @@ namespace {
             return HCCL_SUCCESS;
         }
 
-        // 按需降级（IsReduceSemanticBlindSpotOp 注释）：64bit/PROD 的 reduce 类算子跳过语义校验。
+        // 仅缺少归约任务制品的 AICPU 内联路径需要降级；AIV Reduce64 已展开为 REDUCE/BATCH_REDUCE，
+        // 任务图包含完整归约节点，继续进行语义校验。
         const CheckerParam opParam = StorageManager::GetInstance().GetCheckerParam();
-        if (IsReduceSemanticBlindSpotOp(opParam)) {
+        if (IsReduceSemanticBlindSpotOp(opParam) && !HasAivReduceTask(graph)) {
             HCCL_VM_WARN(
                 "[SemanticCheckSkip] 当前算子为 reduce 类且命中 64bit 数据类型或 PROD 归约"
                 "（cmdType={}, dataType={}, reduceType={}）：该场景下归约由 device 侧 AICPU 内联计算完成，"
@@ -592,7 +606,7 @@ HcclResult GenAndCheckGraphV3()
         CHK_RET(CheckGraphV3MemConflict(dummyStartV3, &queueEntryFlags));
     }
     if (ENABLE_V3_SEMANTIC_CHECK) {
-        CHK_RET(CheckGraphV3Semantic(dummyStartV3));
+        CHK_RET(CheckGraphV3Semantic(dummyStartV3, *graphGeneratorV3));
     }
     return HCCL_SUCCESS;
 }

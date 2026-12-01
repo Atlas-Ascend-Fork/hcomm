@@ -126,6 +126,16 @@ namespace {
                 return "AIV_SEND_FLAG";
             case TaskType::AIV_RECV_FLAG:
                 return "AIV_RECV_FLAG";
+            case TaskType::AIV_URMA_TRANS_VALUE:
+                return "AIV_URMA_TRANS_VALUE";
+            case TaskType::AIV_URMA_COMMIT_START:
+                return "AIV_URMA_COMMIT_START";
+            case TaskType::AIV_URMA_COMMIT_END:
+                return "AIV_URMA_COMMIT_END";
+            case TaskType::AIV_URMA_DRAIN_START:
+                return "AIV_URMA_DRAIN_START";
+            case TaskType::AIV_URMA_DRAIN_END:
+                return "AIV_URMA_DRAIN_END";
             case TaskType::START:
                 return "START";
             case TaskType::END:

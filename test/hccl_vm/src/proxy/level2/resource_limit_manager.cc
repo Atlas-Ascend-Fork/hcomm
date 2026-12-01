@@ -27,9 +27,9 @@ namespace HcclSim {
 
 ResourceLimitManager& ResourceLimitManager::GetInstance()
 {
-    // Meyers singleton：C++11 保证局部 static 初始化的线程安全。
-    static ResourceLimitManager instance;
-    return instance;
+    // Leaky singleton：计数器须活到进程退出（退出期通信域兜底析构仍回减计数）。
+    static ResourceLimitManager* instance = new ResourceLimitManager();
+    return *instance;
 }
 
 bool ResourceLimitManager::AcquireLocked(
