@@ -17,6 +17,7 @@
 #include "aicpu_hccl_sqcq.h"
 #include "error_message_v2.h"
 #include "coll_comm_aicpu_mgr.h"
+#include "hcomm/hcomm_exception.h"
 
 namespace Hccl {
 template <typename T, uint32_t CAPACITY>
@@ -49,6 +50,7 @@ private:
     HcclResult ProcessCqe(
         CollCommAicpu* aicpuComm, const rtLogicCqReport_t& exceptionInfo, const CqeStatus& cqeStatus,
         const std::vector<std::pair<std::string, CollCommAicpu*>>& aicpuCommInfo);
+    void FillExceptionInfo(HcommExceptionInfo& info, const rtLogicCqReport_t& exceptionInfo);
 
     // errMsg上报到host
     HcclResult ReportErrMsg(CollCommAicpu* aicpuComm, const rtLogicCqReport_t& exceptionInfo);

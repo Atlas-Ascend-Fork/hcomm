@@ -19,6 +19,7 @@
 #include "stream_lite.h"
 #include "comm_engine/thread/device/device_thread_pub.h"
 #include "hcomm_task_scheduler_error.h"
+#include "dfx/hcomm_exception_execute_callback_pub.h"
 #include "task_param.h"
 #include "task_struct_v2.h"
 #include "dlhal_function_v2.h"
@@ -246,6 +247,18 @@ HcclResult HcclCommTaskExceptionLite::ProcessCqe(
         return HCCL_SUCCESS;
     }
 
+    // 先回传再走报告开关
+    if (cqeStatus == dfx::CqeStatus::kCqeException) {
+        HcommExceptionInfo info{};
+        FillExceptionInfo(info, exceptionInfo);
+        HCCL_RUN_INFO(
+            "[AICPU]send exception info from hcomm to asc-comm: sqId[%u], rawTaskId[%u], streamId[%u], "
+            "fullTaskId[%u], errorCode[0x%x], errorType[0x%x], sqeType[%u]",
+            exceptionInfo.sqId, exceptionInfo.taskId, exceptionInfo.streamId, info.taskId, exceptionInfo.errorCode,
+            exceptionInfo.errorType, exceptionInfo.sqeType);
+        hcomm::HcommExceptionExecuteCallback(info);
+    }
+
     if (hcomm::GetTaskExceptionEnable() == false) {
         HCCL_ERROR("[TaskException][AICPU]taskException enable is false, skip print taskException");
         return HCCL_SUCCESS;
@@ -283,6 +296,17 @@ HcclResult HcclCommTaskExceptionLite::ProcessCqe(
 u32 HcclCommTaskExceptionLite::GetSqeId(uint16_t taskId, uint16_t streamId)
 {
     return (static_cast<u32>(taskId) << TASK_ID_SHIFT_BITS) | static_cast<u32>(streamId);
+}
+
+// 组装异常回调载荷
+void HcclCommTaskExceptionLite::FillExceptionInfo(HcommExceptionInfo& info, const rtLogicCqReport_t& exceptionInfo)
+{
+    info.taskId = GetSqeId(exceptionInfo.taskId, exceptionInfo.streamId); // 32 位拼合全量
+    info.retCode = exceptionInfo.errorCode;                               // 原始 CQE errorCode
+    info.expandInfo.type = HCOMM_EXCEPTION_STARS;
+    info.expandInfo.detail.starsInfo.starsErrcode = exceptionInfo.errorType;
+    info.expandInfo.detail.starsInfo.sqeType = exceptionInfo.sqeType;
+    info.expandInfo.detail.starsInfo.statusMerged = exceptionInfo.errorCode & UB_CQE_STATUS_MASK;
 }
 
 HcclResult HcclCommTaskExceptionLite::ReportErrMsg(CollCommAicpu* aicpuComm, const rtLogicCqReport_t& exceptionInfo)
@@ -861,15 +885,16 @@ std::string HcclCommTaskExceptionLite::GetConciseTaskName(const Hccl::DfxTaskInf
     u32 remoteRank = GetRemoteRankId(taskInfo);
     std::string rankStr = (remoteRank == Hccl::DFX_INVALID_RANKID) ? "/" : std::to_string(remoteRank);
     auto taskType = static_cast<Hccl::TaskParamTypeVal>(taskInfo.taskType);
+    const std::string taskIdStr = std::to_string(taskInfo.taskId); // 与 base information 的 taskID、asccomm 报告同键
     if (taskType == Hccl::TaskParamTypeVal::TASK_RDMA || taskType == Hccl::TaskParamTypeVal::TASK_NOTIFY_RECORD
         || taskType == Hccl::TaskParamTypeVal::TASK_NOTIFY_WAIT || taskType == Hccl::TaskParamTypeVal::TASK_SEND_NOTIFY
         || taskType == Hccl::TaskParamTypeVal::TASK_WRITE_WITH_NOTIFY
         || taskType == Hccl::TaskParamTypeVal::TASK_WRITE_REDUCE_WITH_NOTIFY
         || taskType == Hccl::TaskParamTypeVal::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY
         || taskType == Hccl::TaskParamTypeVal::TASK_UB_INLINE_WRITE) {
-        return name + "(" + rankStr + "," + GetNotifyInfo(taskInfo) + ")";
+        return name + "[" + taskIdStr + "](" + rankStr + "," + GetNotifyInfo(taskInfo) + ")";
     }
-    return name + "(" + rankStr + ")";
+    return name + "[" + taskIdStr + "](" + rankStr + ")";
 }
 
 u32 HcclCommTaskExceptionLite::GetOpIndex(const Hccl::DfxTaskInfo* taskInfo)

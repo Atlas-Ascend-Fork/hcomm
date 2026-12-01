@@ -19,6 +19,7 @@
 #include "hcclCommTaskException.h"
 #undef private
 #include "hcomm_task_scheduler_error.h"
+#include "hcomm/hcomm_exception.h"
 #include "common/device/aicpu_indop_env_pub.h"
 #include "comm_engine_res_aicpu_mgr.h"
 #include "adapter_hal_pub.h"
@@ -58,6 +59,30 @@ static HcommResult StubHcommThreadGetStreamLite(ThreadHandle handle, void** stre
     return (*streamLite == nullptr) ? HCOMM_E_PTR : HCOMM_SUCCESS;
 }
 
+// ==================== MC2 回调异常转发 ====================
+
+static int g_utMc2ExcCnt = 0;
+static HcommExceptionInfo g_utMc2ExcLastInfo{};
+
+static void UtMc2ExcCb(const HcommExceptionInfo* info, void* userData)
+{
+    (void)userData;
+    g_utMc2ExcCnt++;
+    g_utMc2ExcLastInfo = *info;
+}
+
+static rtLogicCqReport_t MakeMc2ExcCqe(u32 sqId, u32 taskId, u32 streamId)
+{
+    rtLogicCqReport_t exceptionInfo{};
+    exceptionInfo.sqId = static_cast<uint16_t>(sqId);
+    exceptionInfo.taskId = static_cast<uint16_t>(taskId);
+    exceptionInfo.streamId = static_cast<uint16_t>(streamId);
+    exceptionInfo.errorCode = 0x262402;
+    exceptionInfo.errorType = 0x3F;
+    exceptionInfo.sqeType = 11;
+    return exceptionInfo;
+}
+
 class hcclCommTaskExceptionLiteTest : public testing::Test {
 protected:
     virtual void SetUp() override
@@ -79,11 +104,13 @@ protected:
         HcclCommTaskExceptionLite::GetInstance().Init(0);
         HcclCommTaskExceptionLite::GetInstance().stopCall_ = false;
         HcclCommTaskExceptionLite::GetInstance().threadsPrinted_.clear();
+        (void)HcommExceptionUnregisterCallback(UtMc2ExcCb);
         CollCommAicpuMgr::GetInstance().GetTaskExpDevMemRegistry().Clear();
     }
 
     virtual void TearDown() override
     {
+        (void)HcommExceptionUnregisterCallback(UtMc2ExcCb);
         CollCommAicpuMgr::GetInstance().GetTaskExpDevMemRegistry().Clear();
         GlobalMockObject::verify();
     }
@@ -399,8 +426,10 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_GetConciseTaskName_When_NotifyWait_Expe
     Hccl::DfxTaskInfo taskInfo{};
     taskInfo.taskType = static_cast<u8>(Hccl::TaskParamTypeVal::TASK_NOTIFY_WAIT);
     taskInfo.dfxOpInfo = DFX_INVALID_U64;
+    taskInfo.taskId = 42;
     std::string name = HcclCommTaskExceptionLite::GetInstance().GetConciseTaskName(taskInfo);
     EXPECT_FALSE(name.empty());
+    EXPECT_NE(name.find("[42]"), std::string::npos);
 }
 
 TEST_F(hcclCommTaskExceptionLiteTest, Ut_GetConciseTaskName_When_Sdma_Expect_ReturnName)
@@ -408,8 +437,10 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_GetConciseTaskName_When_Sdma_Expect_Ret
     Hccl::DfxTaskInfo taskInfo{};
     taskInfo.taskType = static_cast<u8>(Hccl::TaskParamTypeVal::TASK_SDMA);
     taskInfo.dfxOpInfo = DFX_INVALID_U64;
+    taskInfo.taskId = 123;
     std::string name = HcclCommTaskExceptionLite::GetInstance().GetConciseTaskName(taskInfo);
     EXPECT_FALSE(name.empty());
+    EXPECT_NE(name.find("[123]"), std::string::npos);
 }
 
 TEST_F(hcclCommTaskExceptionLiteTest, Ut_GetNotifyInfo_When_UbDma_Expect_ReturnNotifyId)
@@ -1711,4 +1742,56 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_HcommThreadSetStatus_When_NotAicpuKerne
 {
     HcommResult ret = HcommThreadSetStatus(0, ThreadStatus::THREAD_EXCEPTION);
     EXPECT_EQ(ret, HCOMM_E_NOT_SUPPORT);
+}
+
+// ==================== MC2 回调异常转发 ====================
+
+TEST_F(hcclCommTaskExceptionLiteTest, Ut_ProcessCqe_When_ReportDisabled_Expect_Mc2ExcForwarded)
+{
+    EXPECT_EQ(HcommExceptionRegisterCallback(UtMc2ExcCb, nullptr), HCCL_SUCCESS);
+    g_utMc2ExcCnt = 0;
+    hcomm::SetTaskExceptionEnable(false);
+
+    std::vector<std::pair<std::string, CollCommAicpu*>> aicpuCommInfo;
+    HcclResult ret = HcclCommTaskExceptionLite::GetInstance().ProcessCqe(
+        nullptr, MakeMc2ExcCqe(5, 0x1234, 0x5678), dfx::CqeStatus::kCqeException, aicpuCommInfo);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(g_utMc2ExcCnt, 1); // 回传先于报告开关
+    // 关键回归：taskId 必须是 GetSqeId 拼合的 32 位全量，16 位直塞会导致查账 miss
+    EXPECT_EQ(g_utMc2ExcLastInfo.taskId, 0x12345678U);
+    EXPECT_EQ(g_utMc2ExcLastInfo.retCode, 0x262402U); // 原始 CQE errorCode
+    EXPECT_EQ(g_utMc2ExcLastInfo.expandInfo.type, HCOMM_EXCEPTION_STARS);
+    EXPECT_EQ(g_utMc2ExcLastInfo.expandInfo.detail.starsInfo.starsErrcode, 0x3FU);
+    EXPECT_EQ(g_utMc2ExcLastInfo.expandInfo.detail.starsInfo.sqeType, 11U);
+    EXPECT_EQ(g_utMc2ExcLastInfo.expandInfo.detail.starsInfo.statusMerged, 0x02U);
+
+    hcomm::SetTaskExceptionEnable(true);
+}
+
+TEST_F(hcclCommTaskExceptionLiteTest, Ut_ProcessCqe_When_NoRegistrant_Expect_NoCallback)
+{
+    g_utMc2ExcCnt = 0;
+    hcomm::SetTaskExceptionEnable(false);
+
+    std::vector<std::pair<std::string, CollCommAicpu*>> aicpuCommInfo;
+    HcclResult ret = HcclCommTaskExceptionLite::GetInstance().ProcessCqe(
+        nullptr, MakeMc2ExcCqe(3, 0x1234, 0x5678), dfx::CqeStatus::kCqeException, aicpuCommInfo);
+    EXPECT_EQ(ret, HCCL_SUCCESS); // 无注册方：空转不报错
+    EXPECT_EQ(g_utMc2ExcCnt, 0);
+
+    hcomm::SetTaskExceptionEnable(true);
+}
+
+TEST_F(hcclCommTaskExceptionLiteTest, Ut_ProcessCqe_When_ReportEnabled_Expect_Mc2ExcStillForwarded)
+{
+    EXPECT_EQ(HcommExceptionRegisterCallback(UtMc2ExcCb, nullptr), HCCL_SUCCESS);
+    g_utMc2ExcCnt = 0;
+
+    // 报告链路正常走（任务查不到打 not found），回传不受影响
+    auto p = PrepareCommWithOneTask(static_cast<u32>(Hccl::TaskParamTypeVal::TASK_UB), 0, 1);
+    std::vector<std::pair<std::string, CollCommAicpu*>> aicpuCommInfo;
+    (void)HcclCommTaskExceptionLite::GetInstance().ProcessCqe(
+        p.aicpuComm, MakeMc2ExcCqe(9, 1, 1), dfx::CqeStatus::kCqeException, aicpuCommInfo);
+    EXPECT_EQ(g_utMc2ExcCnt, 1);
+    delete p.aicpuComm;
 }
