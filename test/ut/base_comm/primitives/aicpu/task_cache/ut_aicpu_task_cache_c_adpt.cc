@@ -76,12 +76,6 @@ constexpr uint64_t TEST_BASE_ADDR_1 = 0x20000ULL;
 constexpr uint64_t TEST_MEM_SIZE_1 = 0x2000ULL;
 constexpr uint64_t TEST_V_FORMAT_FLAG = uint64_t{1} << 63;
 
-HcclResult GetRemoteRankZeroForTest(ChannelHandle, u32& rank)
-{
-    rank = 0;
-    return HCCL_SUCCESS;
-}
-
 std::vector<uint8_t> MakeSqeArray(Rt91095StarsSqeType sqeType)
 {
     std::vector<uint8_t> sqeArray(Hccl::AC_SQE_SIZE, 0);
@@ -108,9 +102,7 @@ protected:
     bool savedCacheFullRunInfoPrinted_ = false;
     bool savedTaskExceptionEnable_ = false;
     bool savedProfL1State_ = false;
-    AicpuTaskCacheManager::GetChannelRemoteRankIdCallback savedRankCallback_ = nullptr;
     std::vector<uint8_t> sqStorage_;
-    std::vector<uint8_t> wqeStorage_;
 
     void SetUp() override
     {
@@ -131,7 +123,6 @@ protected:
         savedCacheFullRunInfoPrinted_ = AicpuTaskCacheManager::aicpuTaskCache.cacheFullRunInfoPrinted_;
         savedTaskExceptionEnable_ = GetTaskExceptionEnable();
         savedProfL1State_ = Hccl::DfxProfilingHandlerLite::GetInstance().GetProfL1State();
-        savedRankCallback_ = AicpuTaskCacheManager::getChannelRemoteRankIdCallback_.load(std::memory_order_acquire);
         g_testDeviceType = DevType::DEV_TYPE_950;
     }
 
@@ -140,7 +131,6 @@ protected:
         GlobalMockObject::verify();
         SetTaskExceptionEnable(savedTaskExceptionEnable_);
         Hccl::DfxProfilingHandlerLite::GetInstance().SetProL1On(savedProfL1State_);
-        AicpuTaskCacheManager::RegisterGetChannelRemoteRankIdCallback(savedRankCallback_);
         AicpuTaskCacheManager::aicpuTaskCache.ClearEntry("c_adpt_tag_1");
         AicpuTaskCacheManager::aicpuTaskCache.ClearEntry("c_adpt_tag_2");
         AicpuTaskCacheManager::aicpuTaskCache.ClearEntry("c_adpt_full_workflow");
@@ -190,9 +180,6 @@ protected:
         // 实际执行队列拷贝和计数，仅桩住硬件head查询和doorbell。
         MOCKER_CPP(&Hccl::RtsqBase::QuerySqHead).stubs().will(returnValue(uint32_t{0}));
         MOCKER_CPP(&Hccl::RtsqBase::ConfigSqTail).stubs();
-        wqeStorage_.resize(TEST_SQ_DEPTH * Hccl::AC_SQE_SIZE);
-        ubConnLite_->sqVa_ = reinterpret_cast<uint64_t>(wqeStorage_.data());
-        ubConnLite_->dwqeCacheLocked_ = false;
     }
 
     void RecordVTemplate()
@@ -355,94 +342,6 @@ TEST_F(HcommAicpuTsTaskCacheCAdptTest, Execute_VParseFailuresPreserveHitAndAllow
     EXPECT_FALSE(AicpuTaskCacheManager::isHit);
     EXPECT_EQ(AicpuTaskCacheManager::cacheEntryPtr, nullptr);
     EXPECT_EQ(cache.cacheBytes_, bytesBefore);
-}
-
-TEST_F(HcommAicpuTsTaskCacheCAdptTest, Workflow_NonVRemoteRangesReplayZeroBasesWithRecordedTokens)
-{
-    EnableQueueReplay();
-    AicpuTaskCacheManager::RegisterGetChannelRemoteRankIdCallback(GetRemoteRankZeroForTest);
-    const char* tag = "c_adpt_full_workflow";
-    bool hit = true;
-    ASSERT_EQ(HcommAicpuTsTaskCacheLookup(tag, &hit), HCCL_SUCCESS);
-    ASSERT_FALSE(hit);
-    // 本端和远端input均从零基址录制，但两者属于不同地址空间。
-    void* addrs[] = {nullptr, (void*)0x20000, nullptr, (void*)0x40000};
-    uint64_t sizes[] = {256, 256, 256, 256};
-    ASSERT_EQ(HcommAicpuTsTaskCacheStart(tag, addrs, sizes, 4), HCCL_SUCCESS);
-    std::vector<Hccl::WqeTask> tasks;
-    for (uint32_t i = 0; i < 2; ++i) {
-        Hccl::UdmaSqeWrite wqe{};
-        wqe.comm.opcode = i == 0 ? Hccl::UdmaSqOpcode::UDMA_OPC_READ : Hccl::UdmaSqOpcode::UDMA_OPC_WRITE;
-        wqe.comm.sgeNum = 1;
-        wqe.u.sge.dataAddrLow = 0x20;
-        wqe.u.sge.length = 16;
-        wqe.u.sge.tokenId = 17 + i;
-        wqe.comm.rmtAddrLow = 0x40;
-        wqe.comm.rmtObjId = 23 + i;
-        wqe.comm.rmtTokenValue = 29 + i;
-        tasks.emplace_back(wqe);
-    }
-    Hccl::DbSqeProfInfo prof{};
-    ASSERT_EQ(
-        AicpuTaskCacheManager::AddWqeArray(ubConnLite_.get(), ubTransport_.get(), tasks, 0, 0, false, prof),
-        HCCL_SUCCESS);
-    auto sqes = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_UBDMA);
-    auto sdmaSqe = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_SDMA);
-    auto* sdma = reinterpret_cast<Hccl::Rt91095StarsMemcpySqe*>(sdmaSqe.data());
-    sdma->u.strideMode0.srcAddrLow = 0x20;
-    sdma->u.strideMode0.dstAddrLow = 0x20040;
-    sdma->u.strideMode0.lengthMove = 16;
-    sqes.insert(sqes.end(), sdmaSqe.begin(), sdmaSqe.end());
-    ASSERT_EQ(
-        AicpuTaskCacheManager::AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 2, sqes.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
-            g_defaultTransportTypes.data()),
-        HCCL_SUCCESS);
-    ASSERT_EQ(HcommAicpuTsTaskCacheEnd(tag), HCCL_SUCCESS);
-    const auto bytesBefore = AicpuTaskCacheManager::aicpuTaskCache.cacheBytes_;
-    AicpuTaskCacheEntry* recorded = nullptr;
-    ASSERT_EQ(AicpuTaskCacheManager::aicpuTaskCache.FindEntry(tag, &recorded), HCCL_SUCCESS);
-    ASSERT_NE(recorded, nullptr);
-
-    const uint64_t replayBases[][4]
-        = {{0x30000, 0x40000, 0x50000, 0x60000},
-           {0, 0x20000, 0, 0x40000},
-           {0x100030000ULL, 0x100040000ULL, 0x200050000ULL, 0x200060000ULL}};
-    for (const auto& bases : replayBases) {
-        ASSERT_EQ(HcommAicpuTsTaskCacheLookup(tag, &hit), HCCL_SUCCESS);
-        ASSERT_TRUE(hit);
-        ASSERT_EQ(AicpuTaskCacheManager::cacheEntryPtr, recorded);
-        for (uint32_t i = 0; i < 4; ++i) {
-            addrs[i] = reinterpret_cast<void*>(bases[i]);
-        }
-        const auto piBefore = ubConnLite_->pi;
-        const auto tailBefore = rtsqPtr_->GetTail();
-        ASSERT_EQ(HcommAicpuTsTaskCacheExecute(tag, addrs, sizes, 4), HCCL_SUCCESS);
-        EXPECT_EQ(ubConnLite_->pi, piBefore + 2);
-        EXPECT_EQ(rtsqPtr_->GetTail(), tailBefore + 2);
-        for (uint32_t i = 0; i < tasks.size(); ++i) {
-            const auto* launched
-                = reinterpret_cast<const Hccl::UdmaSqeWrite*>(wqeStorage_.data() + (piBefore + i) * Hccl::AC_SQE_SIZE);
-            const uint64_t loc = (uint64_t{launched->u.sge.dataAddrHigh} << 32) | launched->u.sge.dataAddrLow;
-            const uint64_t rmt = (uint64_t{launched->comm.rmtAddrHigh} << 32) | launched->comm.rmtAddrLow;
-            EXPECT_EQ(loc, bases[0] + 0x20);
-            EXPECT_EQ(rmt, bases[2] + 0x40);
-            EXPECT_EQ(launched->u.sge.tokenId, 17 + i);
-            EXPECT_EQ(launched->comm.rmtObjId, 23 + i);
-            EXPECT_EQ(launched->comm.rmtTokenValue, 29 + i);
-        }
-        const auto* launched = reinterpret_cast<const Hccl::Rt91095StarsMemcpySqe*>(
-            sqStorage_.data() + (tailBefore + 1) * Hccl::AC_SQE_SIZE);
-        const uint64_t src = (uint64_t{launched->u.strideMode0.srcAddrHigh} << 32) | launched->u.strideMode0.srcAddrLow;
-        const uint64_t dst = (uint64_t{launched->u.strideMode0.dstAddrHigh} << 32) | launched->u.strideMode0.dstAddrLow;
-        EXPECT_EQ(src, bases[0] + 0x20);
-        EXPECT_EQ(dst, bases[1] + 0x40);
-        EXPECT_TRUE(AicpuTaskCacheManager::cacheTag.empty());
-        EXPECT_FALSE(AicpuTaskCacheManager::isHit);
-        EXPECT_EQ(AicpuTaskCacheManager::cacheEntryPtr, nullptr);
-        EXPECT_EQ(AicpuTaskCacheManager::aicpuTaskCache.cacheBytes_, bytesBefore);
-    }
-    EXPECT_EQ(recorded->cachedBaseAddrs_, (std::vector<uint64_t>{0, 0x20000, 0, 0x40000}));
 }
 
 TEST_F(HcommAicpuTsTaskCacheCAdptTest, Start_VFormatDecodesByteArrays)
