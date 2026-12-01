@@ -479,6 +479,97 @@ TEST_F(AicpuUbConnLiteTest, test_UBConnLite_WriteWithNotify_Detour)
     EXPECT_EQ(2, ubConn.piDetourCount);
 }
 
+/* MemorySetAndCopy 越界修复测试
+ * 以下用例不 mock memset_s/memcpy_sp
+ */
+TEST_F(AicpuUbConnLiteTest, WriteWithNotify_NonRingTail_Copy96BytesAndZeroTail)
+{
+    UbJettyLiteId id(1, 1, 1);
+    alignas(16) u8 sqVa[512];
+    u64 sqVAaddr = reinterpret_cast<u64>(sqVa);
+    const u32 sqDepth = 4;
+    UbJettyLiteAttr attr(1, sqVAaddr, sqDepth, 1, false);
+    Eid rmtEid;
+    rmtEid.raw[0] = 1;
+
+    UbConnLite ubConn(id, attr, rmtEid);
+    ubConn.pi = 0;
+    ubConn.ci = 0;
+    ubConn.EnableWqeTasks();
+    (void)memset_s(sqVa, sizeof(sqVa), 0xAA, sizeof(sqVa));
+
+    RmaBufSliceLite loc(0x1111, 64, 1, 1);
+    RmtRmaBufSliceLite rmt(0x2222, 64, 1, 1, 1, UINT32_MAX);
+    RmtRmaBufSliceLite notify(0x3333, 64, 1, 1, 1, UINT32_MAX);
+    u64 notifyData(0xdeadbeefULL);
+    SqeConfigLite cfg;
+    ConnLiteOperationOut out;
+    std::vector<char> uniqueId{};
+    StreamLite stream(uniqueId);
+    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().with(mockcpp::any()).will(returnValue(1));
+    MOCKER_CPP(&RtsqBase::QuerySqTail).stubs().with(mockcpp::any()).will(returnValue(1));
+
+    EXPECT_EQ(ubConn.WriteWithNotify(loc, rmt, cfg, out, notify, stream, notifyData), HCCL_SUCCESS);
+
+    const std::vector<WqeTask> tasks = ubConn.GetWqeTasks();
+    ASSERT_EQ(1u, tasks.size());
+    const u8* sqeBytes = reinterpret_cast<const u8*>(&tasks[0].wqeWriteWithNotify);
+    constexpr u32 SQE_SIZE_64 = 64;
+    constexpr u32 SQE_SIZE_96 = 96;
+    constexpr u32 SQE_SIZE_128 = 128;
+    static_assert(sizeof(UdmaSqeWriteWithNotify) == SQE_SIZE_96, "notify WQE must be 96 bytes");
+
+    EXPECT_EQ(0, memcmp(sqVa, sqeBytes, SQE_SIZE_96));
+    for (u32 i = SQE_SIZE_96; i < SQE_SIZE_128; i++) {
+        EXPECT_EQ(0, sqVa[i]) << "non-ringtail tail byte " << i << " must be zero";
+    }
+}
+
+TEST_F(AicpuUbConnLiteTest, WriteWithNotify_RingTail_SplitCopyAcrossTwoSlots)
+{
+    UbJettyLiteId id(1, 1, 1);
+    alignas(16) u8 sqVa[512];
+    u64 sqVAaddr = reinterpret_cast<u64>(sqVa);
+    const u32 sqDepth = 4;
+    UbJettyLiteAttr attr(1, sqVAaddr, sqDepth, 1, false);
+    Eid rmtEid;
+    rmtEid.raw[0] = 1;
+
+    UbConnLite ubConn(id, attr, rmtEid);
+    ubConn.pi = sqDepth - 1;
+    ubConn.ci = sqDepth - 2;
+    ubConn.EnableWqeTasks();
+
+    (void)memset_s(sqVa, sizeof(sqVa), 0xAA, sizeof(sqVa));
+
+    RmaBufSliceLite loc(0x1111, 64, 1, 1);
+    RmtRmaBufSliceLite rmt(0x2222, 64, 1, 1, 1, UINT32_MAX);
+    RmtRmaBufSliceLite notify(0x3333, 64, 1, 1, 1, UINT32_MAX);
+    u64 notifyData(0xdeadbeefULL);
+    SqeConfigLite cfg;
+    ConnLiteOperationOut out;
+    std::vector<char> uniqueId{};
+    StreamLite stream(uniqueId);
+    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().with(mockcpp::any()).will(returnValue(1));
+    MOCKER_CPP(&RtsqBase::QuerySqTail).stubs().with(mockcpp::any()).will(returnValue(1));
+
+    EXPECT_EQ(ubConn.WriteWithNotify(loc, rmt, cfg, out, notify, stream, notifyData), HCCL_SUCCESS);
+
+    const std::vector<WqeTask> tasks = ubConn.GetWqeTasks();
+    ASSERT_EQ(1u, tasks.size());
+    const u8* sqeBytes = reinterpret_cast<const u8*>(&tasks[0].wqeWriteWithNotify);
+    constexpr u32 SQE_SIZE_64 = 64;
+    constexpr u32 SQE_SIZE_96 = 96;
+    static_assert(sizeof(UdmaSqeWriteWithNotify) == SQE_SIZE_96, "notify WQE must be 96 bytes");
+    const u32 tailSlot = (sqDepth - 1) * SQE_SIZE_64;
+
+    EXPECT_EQ(0, memcmp(sqVa + tailSlot, sqeBytes, SQE_SIZE_64));
+    EXPECT_EQ(0, memcmp(sqVa, sqeBytes + SQE_SIZE_64, SQE_SIZE_96 - SQE_SIZE_64));
+    for (u32 i = SQE_SIZE_96 - SQE_SIZE_64; i < SQE_SIZE_64; i++) {
+        EXPECT_EQ(0, sqVa[i]) << "ringtail head-slot tail byte " << i << " must be zero";
+    }
+}
+
 TEST_F(AicpuUbConnLiteTest, test_UBConnLite_WriteWithNotify_Expect_E_Internal)
 {
     UbJettyLiteId id(1, 1, 1);

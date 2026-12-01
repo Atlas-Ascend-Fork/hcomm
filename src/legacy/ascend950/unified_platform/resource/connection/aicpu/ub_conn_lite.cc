@@ -40,6 +40,7 @@ namespace Hccl {
 constexpr u32 ADDR_BIT_OFFSET = 32;
 constexpr u32 SQE_SIZE_128 = 128;
 constexpr u32 SQE_SIZE_64 = 64;
+constexpr u32 SQE_SIZE_96 = 96;
 constexpr u32 SQE_INLINE_DATA_SIZE = 16;
 constexpr u32 RAW_SIZE = 16;
 constexpr u32 RMT_EID_BYTE_SIZE = 16;
@@ -49,6 +50,8 @@ constexpr u32 ADDR_BIT_LOW = 0xffffffff;
 constexpr u32 UB_DMA_MAX_READ_WEITE_SIZE = 256 * 1024 * 1024; // Byte, UB协议一次传输的最大size
 constexpr u32 UB_RELAX_ORDER = 0x1; // Relax Order表示当前SQE与后续Strong Order SQE有保序要求
 constexpr u32 UB_STRONG_ORDER = 0x2; // Strong Order表示当前SQE有保序要求，该SQE不能超越前面的Relax Order SQE
+
+static_assert(sizeof(UdmaSqeWriteWithNotify) == SQE_SIZE_96, "notify WQE size must be 96 bytes");
 
 static std::map<DataType, u32> g_ubmaDataTypeMap
     = {{DataType::INT8, 0x0},   {DataType::INT16, 0x1},   {DataType::INT32, 0x2}, {DataType::UINT8, 0x3},
@@ -348,11 +351,12 @@ HcclResult UbConnLite::LaunchOneWqeWithNotify(UdmaSqeWriteWithNotify* sqe, u32 o
     if (!dwqeCacheLocked_) {
         // 带notify的wqe是96字节, 需要占用两个wqebb, 实际占用128字节
         if (sqOffset == sqDepth_ - 1) {
-            CHK_RET(MemorySetAndCopy(va, SQE_SIZE_64, sqe));
+            CHK_RET(MemorySetAndCopy(va, SQE_SIZE_64, sqe, SQE_SIZE_64));
             va = ReinterpretAs<u8*>(sqVa_);
-            CHK_RET(MemorySetAndCopy(va, SQE_SIZE_64, ReinterpretAs<u8*>(sqe) + SQE_SIZE_64));
+            CHK_RET(MemorySetAndCopy(
+                va, SQE_SIZE_64, ReinterpretAs<const u8*>(sqe) + SQE_SIZE_64, SQE_SIZE_96 - SQE_SIZE_64));
         } else {
-            CHK_RET(MemorySetAndCopy(va, SQE_SIZE_128, sqe));
+            CHK_RET(MemorySetAndCopy(va, SQE_SIZE_128, sqe, SQE_SIZE_96));
         }
         HCOMM_DSB();
     }
@@ -363,16 +367,17 @@ HcclResult UbConnLite::LaunchOneWqeWithNotify(UdmaSqeWriteWithNotify* sqe, u32 o
     return HCCL_SUCCESS;
 }
 
-HcclResult UbConnLite::MemorySetAndCopy(u8* va, u32 sqeSize, void* sqe)
+HcclResult UbConnLite::MemorySetAndCopy(u8* va, u32 destSize, const void* sqe, u32 srcSize)
 {
-    auto ret = memset_s(va, sqeSize, 0, sqeSize);
+    auto ret = memset_s(va, destSize, 0, destSize);
     if (UNLIKELY(ret != 0)) {
         HCCL_ERROR("[UbConnLite::%s] memset fail, ret = %d", __func__, ret);
         return HCCL_E_INTERNAL;
     }
-    ret = memcpy_sp(va, sqeSize, sqe, sqeSize);
+    ret = memcpy_sp(va, destSize, sqe, srcSize);
     if (UNLIKELY(ret != 0)) {
-        HCCL_ERROR("[UbConnLite::%s] memcpy_sp fail, ret = %d", __func__, ret);
+        HCCL_ERROR(
+            "[UbConnLite::%s] memcpy_sp fail, ret = %d, destSize[%u], srcSize[%u]", __func__, ret, destSize, srcSize);
         return HCCL_E_INTERNAL;
     }
     return HCCL_SUCCESS;
