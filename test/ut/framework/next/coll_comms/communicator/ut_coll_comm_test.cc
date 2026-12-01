@@ -941,6 +941,7 @@ public:
     }
     HcclResult GetInstRanksByNetLayer(uint32_t netLayer, uint32_t** rankList, uint32_t* rankNum) override
     {
+        getInstRanksByNetLayerCalls++;
         auto it = layerRanks.find(netLayer);
         if (it == layerRanks.end()) {
             *rankList = nullptr;
@@ -949,6 +950,17 @@ public:
         }
         *rankList = it->second.data();
         *rankNum = static_cast<uint32_t>(it->second.size());
+        return HCCL_SUCCESS;
+    }
+    HcclResult GetPhysicalInstRanksByNetLayer(uint32_t netLayer, std::vector<uint32_t>& rankList) const override
+    {
+        getPhysicalInstRanksCalls++;
+        auto it = layerRanks.find(netLayer);
+        if (it == layerRanks.end()) {
+            rankList.clear();
+            return HCCL_E_NOT_FOUND;
+        }
+        rankList = it->second;
         return HCCL_SUCCESS;
     }
     HcclResult
@@ -1054,6 +1066,8 @@ public:
     HcclResult getReachableRanksRet{HCCL_SUCCESS};
     uint32_t getLinksCalls{0};
     mutable uint32_t getReachableRanksCalls{0};
+    uint32_t getInstRanksByNetLayerCalls{0};
+    mutable uint32_t getPhysicalInstRanksCalls{0};
 };
 
 CommLink MakeLink(CommProtocol proto)
@@ -1285,6 +1299,34 @@ TEST_F(TestCollComm, Ut_InitWorldTeams_When_UbMemHasHigherLayer_Expect_SelectHig
     EXPECT_EQ(coll.InitWorldTeams(), HCCL_SUCCESS);
     EXPECT_EQ(hccl::HcclTeamMgr::GetInstance().FindWorldTeamByProtoLayer(&coll, COMM_PROTOCOL_UB_MEM, 2), nullptr);
     EXPECT_NE(hccl::HcclTeamMgr::GetInstance().FindWorldTeamByProtoLayer(&coll, COMM_PROTOCOL_UB_MEM, 3), nullptr);
+
+    hccl::HcclTeamMgr::GetInstance().ClearByCollComm(&coll);
+    coll.rankgraph_ = nullptr;
+    GlobalMockObject::verify();
+}
+
+// WorldTeam 预制名单走物理口径：InitWorldTeamLayer 仅经 GetPhysicalInstRanksByNetLayer 取成员，
+// 不触碰分段口径成员查询 GetInstRanksByNetLayer（物理/分段两条成员查询链各归其位）。
+TEST_F(TestCollComm, Ut_InitWorldTeams_When_BuildRoster_Expect_UsePhysicalCaliberQuery)
+{
+    MOCKER(HcommTeamCreate).stubs().will(invoke(UtStubHcommTeamCreateOk));
+    hccl::CollComm coll(nullptr, 0, "ut_iwt_physical", hccl::ManagerCallbacks{});
+
+    UtRankGraphStub graph;
+    graph.layerBuf = {0, 1};
+    graph.layerRanks[0] = {0, 1};
+    graph.layerRanks[1] = {0, 1};
+    graph.layerLinks[0] = {MakeLink(COMM_PROTOCOL_UB_MEM)};
+    graph.layerLinks[1] = {MakeLink(COMM_PROTOCOL_UB_MEM)};
+    coll.rankgraph_ = &graph;
+
+    EXPECT_EQ(coll.InitWorldTeams(), HCCL_SUCCESS);
+    EXPECT_GT(graph.getPhysicalInstRanksCalls, 0U);   // 名单来自物理口径查询
+    EXPECT_EQ(graph.getInstRanksByNetLayerCalls, 0U); // 不再触碰分段口径成员查询
+    // 名单效果锚点：物理名单被真正用于建队——layer1（2 成员、UB_MEM 可达）按最高层竞选预建 (UB_MEM,1)，
+    // 低层不建；拦截"名单结果被丢弃/清空"类回归
+    EXPECT_NE(hccl::HcclTeamMgr::GetInstance().FindWorldTeamByProtoLayer(&coll, COMM_PROTOCOL_UB_MEM, 1), nullptr);
+    EXPECT_EQ(hccl::HcclTeamMgr::GetInstance().FindWorldTeamByProtoLayer(&coll, COMM_PROTOCOL_UB_MEM, 0), nullptr);
 
     hccl::HcclTeamMgr::GetInstance().ClearByCollComm(&coll);
     coll.rankgraph_ = nullptr;

@@ -944,6 +944,31 @@ TEST_F(RankGraphTest, Ut_VirtualGroups_When_MixedSegments_Expect_GlobalOrderAndS
     EXPECT_EQ(ranks, (std::vector<u32>{2, 1, 2, 3}));
 }
 
+// 物理口径名单与分段口径成员查询并存：分段视图激活时，GetPhysicalInstRanksByNetLayer 经 V2
+// 生产链路返回实例全量成员（WorldTeam 预制名单口径），GetLocalInstRanks 保持分段口径（服务算法层）。
+TEST_F(RankGraphTest, Ut_GetPhysicalInstRanksByNetLayer_When_VirtualGroupSplit_Return_FullInstanceMembers)
+{
+    auto graph = MakeVirtualTestGraph(0, VirtualTestThreeLayers());
+    ASSERT_EQ(graph->BuildVirtualGroups(), HCCL_SUCCESS);
+
+    // 分段口径锚点：layer1 本 rank 分段 = {0,1,2,3}（分段激活）
+    std::vector<u32> segRanks;
+    u32 segNum = 0;
+    ASSERT_EQ(graph->GetLocalInstRanks(1, segRanks, segNum), HCCL_SUCCESS);
+    EXPECT_EQ(segRanks, VirtualTestRange(0, 4));
+
+    hccl::RankGraphV2 v2(static_cast<void*>(graph.get()));
+    // 物理口径：layer1 实例全量成员，分段视图不过滤
+    std::vector<uint32_t> allRanks;
+    ASSERT_EQ(v2.GetPhysicalInstRanksByNetLayer(1, allRanks), HCCL_SUCCESS);
+    EXPECT_EQ(allRanks, (std::vector<uint32_t>{0, 1, 2, 3, 8, 9, 10, 11}));
+
+    // 无分段层两者一致：layer2 为全域单实例 {0..15}
+    std::vector<uint32_t> layer2Ranks;
+    ASSERT_EQ(v2.GetPhysicalInstRanksByNetLayer(2, layer2Ranks), HCCL_SUCCESS);
+    EXPECT_EQ(layer2Ranks, VirtualTestRange(0, 16));
+}
+
 TEST_F(RankGraphTest, Ut_VirtualGroups_When_AllBreaks_Expect_SingletonGroups)
 {
     auto graph = MakeVirtualTestGraph(3, {{{0, 1}, {2, 3}}, {{0, 2}, {1, 3}}, {{0, 1, 2, 3}}});
@@ -1236,7 +1261,7 @@ const std::set<CommProtocol>& UtDuelFocusedProtocols()
     return protocols;
 }
 
-// 旧路径等价聚合：逐 peer GetLinks 后按协议分桶（全量 std::find 去重，不依赖遍历顺序）。
+// 逐 peer GetLinks 聚合辅助：按协议分桶（全量 std::find 去重，不依赖遍历顺序）。
 // EXPECT 而非 ASSERT：失败时留痕并继续聚合，避免辅助函数提前 return 掩盖 GetLinks 错误码
 void UtAggregateLegacyByGetLinks(
     hccl::RankGraphV2& graph, uint32_t netLayer, uint32_t selfRank, const std::vector<uint32_t>& peerRanks,
@@ -1429,11 +1454,11 @@ TEST_F(RankGraphTest, Ut_GetReachableRanksPerProtocolVsGetLinks_When_ClosRealGra
     EXPECT_TRUE(batch.at(COMM_PROTOCOL_UB_RTP).empty());
 }
 
-// 对拍（虚拟分段图）：分段激活且段间存在物理边时，批量收集限定在本 rank 分段内——
-// 与老路径口径一致（老路径经 GetInstRanksByNetLayer 枚举分段成员逐 peer GetLinks，跨段 rank 不入桶）。
+// 对拍（虚拟分段图）：分段激活且段间存在物理边时，批量收集保持物理口径——图遍历可达即入桶，
+// 分段视图不过滤（WorldTeam 预制收集不受虚拟分组影响）；与逐 peer GetLinks（物理口径）对拍一致。
 // 图形：layer1 单实例含 rank {0,1,5,6}（数值不连续触发分段：段A={0,1}、段B={5,6}），
-// 直达边 0→1（段内）与 0→5（跨段）均存在——批量必须过滤跨段 rank 5，仅 CTP={1}
-TEST_F(RankGraphTest, Ut_GetReachableRanksPerProtocolVsGetLinks_When_VirtualGroupSplit_Return_SegmentScopedBuckets)
+// 直达边 0→1（段内）与 0→5（跨段）均存在——批量应含跨段 rank 5，CTP={1,5}
+TEST_F(RankGraphTest, Ut_GetReachableRanksPerProtocolVsGetLinks_When_VirtualGroupSplit_Return_PhysicalScopedBuckets)
 {
     // enableVirtualGroups=true 构图；分段视图须 InitFinish 前建（BuildVirtualGroups 契约）
     RankGraph rankGraph(myRank, true);
@@ -1459,7 +1484,7 @@ TEST_F(RankGraphTest, Ut_GetReachableRanksPerProtocolVsGetLinks_When_VirtualGrou
 
     const std::set<LinkProtocol> ctp = {LinkProtocol::UB_CTP};
     const std::set<std::string> ports1 = {"0/0"};
-    // 直达边：0→1（段内）与 0→5（跨段——图上真实存在，但分段语义下不应入桶）
+    // 直达边：0→1（段内）与 0→5（跨段——图上真实存在，物理口径下入桶）
     netInst->AddLink(std::make_shared<NetInstance::Link>(
         graphPeers[0], graphPeers[1], UtMakeRankGraphIface(ports1, ctp, AddrPosition::DEVICE),
         UtMakeRankGraphIface(ports1, ctp, AddrPosition::DEVICE), LinkType::PEER2PEER, ctp, LinkDirection::BOTH, 1));
@@ -1476,19 +1501,20 @@ TEST_F(RankGraphTest, Ut_GetReachableRanksPerProtocolVsGetLinks_When_VirtualGrou
     ASSERT_EQ(rankGraph.GetLocalInstRanks(1, segRanks, segNum), HCCL_SUCCESS);
     ASSERT_EQ(segRanks, (std::vector<uint32_t>{0, 1}));
 
-    // 新路径：批量（应限定分段，跨段 rank 5 被过滤）
+    // 新路径：批量（物理口径，不因分段视图过滤）
     std::unordered_map<CommProtocol, std::vector<uint32_t>> batch;
     ASSERT_EQ(v2.GetReachableRanksPerProtocol(1, myRank, protocols, batch), HCCL_SUCCESS);
 
-    // 语义锚点：CTP 仅含段内 rank 1，跨段 rank 5 不入桶（无过滤实现将得 {1,5}）
+    // 语义锚点：物理口径 CTP 含跨段 rank 5（带分段过滤的实现将得 {1}）
     ASSERT_EQ(batch.count(COMM_PROTOCOL_UB_CTP), 1U);
-    EXPECT_EQ(batch.at(COMM_PROTOCOL_UB_CTP), (std::vector<uint32_t>{1}));
+    EXPECT_EQ(batch.at(COMM_PROTOCOL_UB_CTP), (std::vector<uint32_t>{1, 5}));
 
-    // 老路径：按生产口径枚举分段成员逐 peer GetLinks（ranks 来自 GetInstRanksByNetLayer 分段口径）
+    // GetLinks 聚合对拍：枚举段内与跨段可达 peer 逐 peer 查询（0→6 无边不入桶），锚定的是
+    // GetLinks 物理链路查询语义；生产老路径枚举域为分段成员（按其取法 CTP={1}），不适用本对拍
     std::unordered_map<CommProtocol, std::vector<uint32_t>> legacy;
     for (CommProtocol protocol : protocols) {
         legacy[protocol] = {};
     }
-    UtAggregateLegacyByGetLinks(v2, 1, myRank, {1}, legacy);
+    UtAggregateLegacyByGetLinks(v2, 1, myRank, {1, 5}, legacy);
     EXPECT_TRUE(UtDuelCompareBuckets(batch, legacy, protocols));
 }

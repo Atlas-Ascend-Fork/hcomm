@@ -448,6 +448,21 @@ HcclResult RankGraph::GetLocalInstRanks(const u32 netLayer, vector<u32>& rankLis
     return HCCL_SUCCESS;
 }
 
+HcclResult RankGraph::GetLocalPhysicalInstRanks(const u32 netLayer, vector<u32>& rankList) const
+{
+    const NetInstance* netInstance = GetNetInstanceByRankId(netLayer, myRank_);
+    if (netInstance == nullptr) {
+        HCCL_ERROR("[%s] myRank %u has no netInstance on layer %u", __func__, myRank_, netLayer);
+        return HCCL_E_PTR;
+    }
+    set<RankId> rankSet = netInstance->GetRankIds();
+    rankList.clear();
+    for (const RankId& rank : rankSet) {
+        rankList.push_back(static_cast<u32>(rank));
+    }
+    return HCCL_SUCCESS;
+}
+
 HcclResult RankGraph::GetReachableRanksPerProtocol(
     u32 netLayer, RankId selfRank, const std::set<CommProtocol>& focusedProtocols,
     std::unordered_map<CommProtocol, std::vector<uint32_t>>& reachableRanks) const
@@ -461,13 +476,7 @@ HcclResult RankGraph::GetReachableRanksPerProtocol(
         netInstance == nullptr, HCCL_ERROR("[%s] rank %u has no netInstance on layer %u", __func__, selfRank, netLayer),
         HCCL_E_PTR);
 
-    // 口径对齐老路径：虚拟分段视图存在时，收集域限定在本 rank 所在分段内（老逐 peer 路径经
-    // GetInstRanksByNetLayer→GetLocalInstRanks 枚举分段成员；无分段视图时不过滤，行为不变）
-    const std::vector<u32>* virtualGroup = nullptr;
-    if (selfRank == myRank_) {
-        CHK_RET(FindLocalVirtualGroup(netLayer, virtualGroup));
-    }
-
+    // 物理口径：图遍历可达即入桶，不受虚拟分段视图影响
     std::map<LinkProtocol, std::set<RankId>> reachableByProtocol; // 未过滤（LinkProtocol 域）
     netInstance->GetReachableRanks(selfRank, reachableByProtocol);
     // 出参自洽：先按聚焦协议预置空桶再填充，未命中协议的桶不依赖调用方预置
@@ -480,23 +489,7 @@ HcclResult RankGraph::GetReachableRanksPerProtocol(
         if (focusedProtocols.count(commProto) == 0) {
             continue;
         }
-        if (virtualGroup != nullptr) {
-            // 分段交集过滤（rankSet 与分段各自升序，双指针求交保持升序去重）
-            std::vector<uint32_t> filtered;
-            filtered.reserve(rankSet.size());
-            auto groupIt = virtualGroup->begin();
-            for (RankId rank : rankSet) {
-                while (groupIt != virtualGroup->end() && *groupIt < static_cast<uint32_t>(rank)) {
-                    ++groupIt;
-                }
-                if (groupIt != virtualGroup->end() && *groupIt == static_cast<uint32_t>(rank)) {
-                    filtered.push_back(static_cast<uint32_t>(rank));
-                }
-            }
-            reachableRanks[commProto] = std::move(filtered);
-        } else {
-            reachableRanks[commProto] = std::vector<uint32_t>(rankSet.begin(), rankSet.end()); // set 天然升序去重
-        }
+        reachableRanks[commProto] = std::vector<uint32_t>(rankSet.begin(), rankSet.end()); // set 天然升序去重
     }
     return HCCL_SUCCESS;
 }

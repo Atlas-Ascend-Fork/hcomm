@@ -119,6 +119,12 @@ HcclResult RankGraphV2::GetReachableRanksPerProtocol(
     return rankGraph_->GetReachableRanksPerProtocol(netLayer, selfRank, protocols, reachableRanks);
 }
 
+HcclResult RankGraphV2::GetPhysicalInstRanksByNetLayer(uint32_t netLayer, std::vector<uint32_t>& rankList) const
+{
+    CHK_PTR_NULL(rankGraph_);
+    return rankGraph_->GetLocalPhysicalInstRanks(netLayer, rankList);
+}
+
 HcclResult RankGraphV2::GetRankSize(uint32_t* rankSize) { return pImpl->GetRankSize(rankSize); }
 
 HcclResult RankGraphV2::GetDevicePort(const uint32_t rank, uint32_t* devPort)
