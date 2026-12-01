@@ -3069,6 +3069,19 @@ static HcclResult GetAicpuOrderLaunchEnableConfig(uint32_t infoLen, void* info)
     return HcclResult::HCCL_SUCCESS;
 }
 
+// AI CPU任务缓存开关为进程级配置，读取通信域配置管理器中的三态缓存。
+static HcclResult GetAicpuTaskCacheConfig(uint32_t infoLen, void* info)
+{
+    constexpr size_t infoExpectedLen = sizeof(int32_t);
+    if (static_cast<size_t>(infoLen) != infoExpectedLen) {
+        HCCL_ERROR("[%s] infoLen[%u] not expected[%zu].", __func__, infoLen, infoExpectedLen);
+        return HcclResult::HCCL_E_PARA;
+    }
+    const auto& configMgr = hccl::CollCommMgr::GetInstance().GetConfigMgr();
+    *static_cast<int32_t*>(info) = configMgr.GetEnvAicpuTaskCacheConfig().GetAicpuTaskCacheEnable();
+    return HcclResult::HCCL_SUCCESS;
+}
+
 static HcclResult GetDeterministicConfig(hccl::CollComm* collComm, uint32_t infoLen, void* info)
 {
     constexpr size_t infoExpectedLen = sizeof(uint32_t);
@@ -3122,6 +3135,8 @@ HcclResult HcclConfigGetInfo(
             return GetDeterministicConfig(collComm, infoLen, info);
         case HcclConfigType::HCCL_CONFIG_TYPE_UDI:
             return GetUdiConfig(collComm, infoLen, info);
+        case HcclConfigType::HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE:
+            return GetAicpuTaskCacheConfig(infoLen, info);
         case HcclConfigType::HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE:
             return GetAicpuOrderLaunchEnableConfig(infoLen, info);
         default:

@@ -110,6 +110,33 @@ TEST_F(OpBaseMiscTest, Ut_HcclConfigGetInfo_When_CfgTypeIsOP_EXPANSION_MODE_Expe
     Ut_Comm_Destroy(comm);
 }
 
+TEST_F(OpBaseMiscTest, Ut_HcclConfigGetInfo_When_TaskCacheConfig_Expect_ForwardToConfigMgr)
+{
+    UT_COMM_CREATE_DEFAULT(comm);
+    CollComm collComm(nullptr, 0, "ut_comm", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+    MOCKER_CPP(&hcclComm::GetCollComm).stubs().will(returnValue(&collComm));
+    // 解析行为由配置管理器UT覆盖；此处控制getter，独立验证三态转发及失败时输出不变。
+    MOCKER_CPP(&hccl::EnvAicpuTaskCacheConfig::GetAicpuTaskCacheEnable)
+        .expects(mockcpp::exactly(3))
+        .will(returnValue(int32_t{-1}))
+        .then(returnValue(int32_t{0}))
+        .then(returnValue(int32_t{1}));
+    constexpr int32_t OUTPUT_SENTINEL = -2;
+    for (const int32_t expected : {-1, 0, 1}) {
+        int32_t value = OUTPUT_SENTINEL;
+        EXPECT_EQ(
+            HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE, sizeof(value), &value), HCCL_SUCCESS);
+        EXPECT_EQ(value, expected);
+
+        value = OUTPUT_SENTINEL;
+        EXPECT_EQ(HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE, 1, &value), HCCL_E_PARA);
+        EXPECT_EQ(value, OUTPUT_SENTINEL);
+        EXPECT_EQ(
+            HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE, sizeof(value), nullptr), HCCL_E_PTR);
+    }
+    Ut_Comm_Destroy(comm);
+}
+
 // 正向映射: 内部值10(AIV_URMA_MODE)应返回HCCL_OP_EXPANSION_MODE_AIV_URMA, 防查询映射被误改
 TEST_F(OpBaseMiscTest, Ut_HcclConfigGetInfo_When_OpExpansionModeIsAivUrmaMode_Expect_ReturnIsAivUrma)
 {
