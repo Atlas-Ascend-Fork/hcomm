@@ -31,10 +31,12 @@
 #include "stream_lite.h"
 #include "sqe_build_a5.h"
 #include "adapter_rts_common.h"
+#include "device/thread_poll_callback_mgr.h"
 #undef protected
 #undef private
 
 using namespace Hccl;
+using hcomm::ThreadPollCallbackManager;
 class RtsqA5Test : public testing::Test {
 protected:
     static void SetUpTestCase() { std::cout << "RtsqA5 tests set up." << std::endl; }
@@ -1415,6 +1417,424 @@ TEST_F(RtsqA5Test, UpdateSqTailTotal_SharedValueOutOfRange_ExpectKeepLocalLedger
     rtsq.UpdateSqTailTotal();
 
     EXPECT_EQ(13u, rtsq.sqTailTotal_); // 不采信越界值
+}
+
+/* ---------- RTSQ 线程轮询完成回调 ---------- */
+class ThreadPollCallbackTest : public RtsqA5Test {
+protected:
+    static constexpr uint64_t kHandle1 = 0x1111U;
+    static constexpr uint64_t kHandle2 = 0x2222U;
+
+    static void Callback(uint64_t threadHandle, uint32_t newHead)
+    {
+        state.invokes.fetch_add(1, std::memory_order_acq_rel);
+        state.lastThreadHandle.store(threadHandle, std::memory_order_release);
+        state.lastNewHead.store(newHead, std::memory_order_release);
+    }
+
+    static void BlockingCallback(uint64_t threadHandle, uint32_t newHead)
+    {
+        (void)threadHandle;
+        (void)newHead;
+        state.invokes.fetch_add(1, std::memory_order_acq_rel);
+        state.callbackStarted.store(true, std::memory_order_release);
+        while (!state.allowFinish.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        state.callbackFinished.store(true, std::memory_order_release);
+    }
+
+    static uint32_t QuerySqHead() { return state.queryHead; }
+
+    void SetUp() override
+    {
+        RtsqA5Test::SetUp();
+        state.invokes.store(0, std::memory_order_relaxed);
+        state.lastThreadHandle.store(0, std::memory_order_relaxed);
+        state.lastNewHead.store(0, std::memory_order_relaxed);
+        state.queryHead = 4U;
+        state.callbackStarted.store(false, std::memory_order_release);
+        state.allowFinish.store(false, std::memory_order_release);
+        state.callbackFinished.store(false, std::memory_order_release);
+        EXPECT_EQ(HcommThreadUnregisterPollCompletionCallback(kHandle1), HCCL_SUCCESS);
+        EXPECT_EQ(HcommThreadUnregisterPollCompletionCallback(kHandle2), HCCL_SUCCESS);
+    }
+
+    void TearDown() override
+    {
+        EXPECT_EQ(HcommThreadUnregisterPollCompletionCallback(kHandle1), HCCL_SUCCESS);
+        EXPECT_EQ(HcommThreadUnregisterPollCompletionCallback(kHandle2), HCCL_SUCCESS);
+        RtsqA5Test::TearDown();
+    }
+
+    struct CallbackState {
+        std::atomic<uint32_t> invokes{0};
+        std::atomic<uint64_t> lastThreadHandle{0};
+        std::atomic<uint32_t> lastNewHead{0};
+        uint32_t queryHead{4};
+        std::atomic<bool> callbackStarted{false};
+        std::atomic<bool> allowFinish{false};
+        std::atomic<bool> callbackFinished{false};
+    };
+    static CallbackState state;
+};
+
+ThreadPollCallbackTest::CallbackState ThreadPollCallbackTest::state;
+
+// 注册后首轮轮询补一次回调: head 未前进(while 不执行)也要建立 anchor, 同一登记只补一次
+TEST_F(ThreadPollCallbackTest, PrimeInvokesOnceWithoutNewCompletion)
+{
+    RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
+    rtsq.SetSqTailShared(&mockTailSlot);
+    rtsq.threadHandle_ = ThreadPollCallbackTest::kHandle1;
+    rtsq.sqDepth_ = 8;
+    rtsq.dbSendDepth_ = 16;
+    rtsq.dbSendSlots_.assign(rtsq.dbSendDepth_, DbSendSlotMeta{});
+    rtsq.lastHead_ = 4;
+    rtsq.baseSqHead_ = 4;
+    rtsq.dbSendTail_ = 0;
+
+    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(invoke(&ThreadPollCallbackTest::QuerySqHead));
+    ASSERT_EQ(
+        HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
+        HCCL_SUCCESS);
+    state.queryHead = 4U; // head 未前进: notifyThreadCompletionCallback 不成立
+
+    rtsq.PollCompletion(); // 首轮: prime 命中
+    EXPECT_EQ(1U, state.invokes.load());
+    EXPECT_EQ(ThreadPollCallbackTest::kHandle1, state.lastThreadHandle.load());
+    EXPECT_EQ(4U, state.lastNewHead.load());
+
+    rtsq.PollCompletion(); // 次轮: 标记已取走, 不再补
+    EXPECT_EQ(1U, state.invokes.load());
+    EXPECT_EQ(4U, rtsq.lastHead_);
+    GlobalMockObject::reset();
+}
+
+// prime 与常规通知同轮命中时合并为一次回调, 避免同一 newHead 重复通知
+TEST_F(ThreadPollCallbackTest, PrimeAndNotifyInvokeOnceInSameRound)
+{
+    RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
+    rtsq.SetSqTailShared(&mockTailSlot);
+    rtsq.threadHandle_ = ThreadPollCallbackTest::kHandle1;
+    rtsq.sqDepth_ = 8;
+    rtsq.dbSendDepth_ = 16;
+    rtsq.dbSendSlots_.assign(rtsq.dbSendDepth_, DbSendSlotMeta{});
+    rtsq.lastHead_ = 4;
+    rtsq.baseSqHead_ = 4;
+    rtsq.dbSendTail_ = 0;
+
+    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(invoke(&ThreadPollCallbackTest::QuerySqHead));
+    ASSERT_EQ(
+        HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
+        HCCL_SUCCESS);
+    state.queryHead = 6U; // head 前进且 dbSendSlots_ 为空, notifyThreadCompletionCallback 与 prime 同时命中
+
+    rtsq.PollCompletion();
+
+    EXPECT_EQ(1U, state.invokes.load());
+    EXPECT_EQ(ThreadPollCallbackTest::kHandle1, state.lastThreadHandle.load());
+    EXPECT_EQ(6U, state.lastNewHead.load());
+    EXPECT_EQ(6U, rtsq.lastHead_);
+    GlobalMockObject::reset();
+}
+
+// 时机(a): dbSendSlots_ 为空, 通知一次且携带本轮 newHead
+TEST_F(ThreadPollCallbackTest, NotifyOnceWhenDbSendQueueEmpty)
+{
+    RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
+    rtsq.SetSqTailShared(&mockTailSlot);
+    rtsq.threadHandle_ = ThreadPollCallbackTest::kHandle1;
+    rtsq.sqDepth_ = 8;
+    rtsq.dbSendDepth_ = 16;
+    rtsq.dbSendSlots_.assign(rtsq.dbSendDepth_, DbSendSlotMeta{});
+    rtsq.lastHead_ = 4;
+    rtsq.baseSqHead_ = 4;
+    rtsq.dbSendTail_ = 0;
+
+    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(invoke(&ThreadPollCallbackTest::QuerySqHead));
+    ASSERT_EQ(
+        HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
+        HCCL_SUCCESS);
+    state.queryHead = 6U;
+
+    rtsq.PollCompletion();
+
+    EXPECT_EQ(1U, state.invokes.load());
+    EXPECT_EQ(ThreadPollCallbackTest::kHandle1, state.lastThreadHandle.load());
+    EXPECT_EQ(6U, state.lastNewHead.load());
+    EXPECT_EQ(6U, rtsq.lastHead_);
+    GlobalMockObject::reset();
+}
+
+// 时机(b): 当前完成位置不是 hcomm 下发槽位, 每轮至多通知一次, 且不消费该位置
+TEST_F(ThreadPollCallbackTest, NotifyAtMostOnceOnForeignSlot)
+{
+    RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
+    rtsq.SetSqTailShared(&mockTailSlot);
+    rtsq.threadHandle_ = ThreadPollCallbackTest::kHandle1;
+    rtsq.sqDepth_ = 8;
+    rtsq.dbSendDepth_ = 16;
+    rtsq.dbSendSlots_.assign(rtsq.dbSendDepth_, DbSendSlotMeta{});
+    rtsq.lastHead_ = 4;
+    rtsq.baseSqHead_ = 4;
+    rtsq.dbSendTail_ = 1;
+    rtsq.dbSendSlots_[0].wrapSlotIdx = 7; // 与本轮任一完成位置都不匹配
+
+    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(invoke(&ThreadPollCallbackTest::QuerySqHead));
+    ASSERT_EQ(
+        HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
+        HCCL_SUCCESS);
+    state.queryHead = 6U;
+
+    rtsq.PollCompletion();
+
+    EXPECT_EQ(1U, state.invokes.load()); // (b) 命中两次也仅通知一次
+    EXPECT_EQ(ThreadPollCallbackTest::kHandle1, state.lastThreadHandle.load());
+    EXPECT_EQ(6U, state.lastNewHead.load());
+    EXPECT_EQ(6U, rtsq.lastHead_);
+    EXPECT_EQ(0U, rtsq.dbSendHead_); // 未消费外来位置
+    GlobalMockObject::reset();
+}
+
+// 无新完成 (lastHead_ == newHead) 时 while 不执行, 不通知
+TEST_F(ThreadPollCallbackTest, NoNotifyWithoutNewCompletion)
+{
+    RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
+    rtsq.SetSqTailShared(&mockTailSlot);
+    rtsq.threadHandle_ = ThreadPollCallbackTest::kHandle1;
+    rtsq.sqDepth_ = 8;
+    rtsq.dbSendDepth_ = 16;
+    rtsq.dbSendSlots_.assign(rtsq.dbSendDepth_, DbSendSlotMeta{});
+    rtsq.lastHead_ = 4;
+    rtsq.baseSqHead_ = 4;
+    rtsq.dbSendTail_ = 0;
+
+    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(invoke(&ThreadPollCallbackTest::QuerySqHead));
+    ASSERT_EQ(
+        HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
+        HCCL_SUCCESS);
+    state.queryHead = 4U;
+    // 先取走注册后的首轮锚点补发标记，本用例只验证无新完成时不触发常规通知。
+    ASSERT_TRUE(ThreadPollCallbackManager::GetInstance().TakePrime(ThreadPollCallbackTest::kHandle1));
+
+    rtsq.PollCompletion();
+
+    EXPECT_EQ(0U, state.invokes.load());
+    EXPECT_EQ(4U, rtsq.lastHead_);
+    GlobalMockObject::reset();
+}
+
+// 伪回退守卫命中时 newHead 不可信, 不通知且 lastHead_ 保持不变
+TEST_F(ThreadPollCallbackTest, NoNotifyWhenBackwardGuardHits)
+{
+    RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
+    rtsq.SetSqTailShared(&mockTailSlot);
+    rtsq.threadHandle_ = ThreadPollCallbackTest::kHandle1;
+    rtsq.sqDepth_ = 8;
+    rtsq.dbSendDepth_ = 16;
+    rtsq.dbSendSlots_.assign(rtsq.dbSendDepth_, DbSendSlotMeta{});
+    rtsq.baseSqHeadMaxSize_ = 16;
+    rtsq.lastHead_ = 2;
+    rtsq.baseSqHead_ = 12;
+    rtsq.dbSendTail_ = 2;
+    rtsq.dbSendSlots_[0] = DbSendSlotMeta{nullptr, 2, 0, 800};
+    rtsq.dbSendSlots_[1] = DbSendSlotMeta{nullptr, 3, 1, 801};
+
+    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(returnValue(6u));
+    ASSERT_EQ(
+        HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
+        HCCL_SUCCESS);
+
+    rtsq.PollCompletion();
+
+    EXPECT_EQ(0U, state.invokes.load());
+    EXPECT_EQ(2U, rtsq.lastHead_);
+    EXPECT_EQ(0U, rtsq.dbSendHead_);
+    GlobalMockObject::reset();
+}
+
+// 仅消费 hcomm 自有槽位、未命中两时机时不通知
+TEST_F(ThreadPollCallbackTest, NoNotifyWhenOnlyHcommSlotConsumed)
+{
+    RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
+    rtsq.SetSqTailShared(&mockTailSlot);
+    rtsq.threadHandle_ = ThreadPollCallbackTest::kHandle1;
+    rtsq.sqDepth_ = 8;
+    rtsq.dbSendDepth_ = 16;
+    rtsq.dbSendSlots_.assign(rtsq.dbSendDepth_, DbSendSlotMeta{});
+    rtsq.lastHead_ = 4;
+    rtsq.baseSqHead_ = 4;
+    rtsq.dbSendTail_ = 1;
+    rtsq.dbSendSlots_[0].wrapSlotIdx = 4;
+
+    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(invoke(&ThreadPollCallbackTest::QuerySqHead));
+    ASSERT_EQ(
+        HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
+        HCCL_SUCCESS);
+    state.queryHead = 5U;
+    // 先取走注册后的首轮锚点补发标记，本用例只验证仅消费 HCOMM 自有槽位时不触发常规通知。
+    ASSERT_TRUE(ThreadPollCallbackManager::GetInstance().TakePrime(ThreadPollCallbackTest::kHandle1));
+
+    rtsq.PollCompletion();
+
+    EXPECT_EQ(0U, state.invokes.load());
+    EXPECT_EQ(5U, rtsq.lastHead_);
+    EXPECT_EQ(1U, rtsq.dbSendHead_);
+    GlobalMockObject::reset();
+}
+
+TEST_F(ThreadPollCallbackTest, UnregisterDoesNotWaitForInflightCallback)
+{
+    std::atomic<bool> unregisterReturned{false};
+
+    ASSERT_EQ(
+        HcommThreadRegisterPollCompletionCallback(
+            ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::BlockingCallback),
+        HCCL_SUCCESS);
+    std::thread pollThread([]() {
+        ThreadPollCallbackManager::GetInstance().Invoke(ThreadPollCallbackTest::kHandle1, 0);
+    });
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+    while (!state.callbackStarted.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::yield();
+    }
+    ASSERT_TRUE(state.callbackStarted.load(std::memory_order_acquire));
+    std::thread unregisterThread([&unregisterReturned]() {
+        HcommThreadUnregisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1);
+        unregisterReturned.store(true, std::memory_order_release);
+    });
+
+    const auto unregisterDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(5000);
+    while (!unregisterReturned.load(std::memory_order_acquire)
+           && std::chrono::steady_clock::now() < unregisterDeadline) {
+        std::this_thread::yield();
+    }
+    EXPECT_TRUE(unregisterReturned.load(std::memory_order_acquire));
+    EXPECT_FALSE(state.callbackFinished.load(std::memory_order_acquire));
+    state.allowFinish.store(true, std::memory_order_release);
+    pollThread.join();
+    unregisterThread.join();
+    EXPECT_TRUE(state.callbackFinished.load(std::memory_order_acquire));
+    // 注销后不再发起新调用; 不保证等待已经开始执行的在途回调结束
+    ThreadPollCallbackManager::GetInstance().Invoke(ThreadPollCallbackTest::kHandle1, 7);
+    EXPECT_EQ(1U, state.invokes.load());
+}
+
+// 未注册的 handle 即使命中两时机也不通知
+TEST_F(ThreadPollCallbackTest, UnregisteredHandleNotNotified)
+{
+    RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
+    rtsq.SetSqTailShared(&mockTailSlot);
+    rtsq.threadHandle_ = ThreadPollCallbackTest::kHandle2;
+    rtsq.sqDepth_ = 8;
+    rtsq.dbSendDepth_ = 16;
+    rtsq.dbSendSlots_.assign(rtsq.dbSendDepth_, DbSendSlotMeta{});
+    rtsq.lastHead_ = 4;
+    rtsq.baseSqHead_ = 4;
+    rtsq.dbSendTail_ = 0;
+
+    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(invoke(&ThreadPollCallbackTest::QuerySqHead));
+    ASSERT_EQ(
+        HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
+        HCCL_SUCCESS);
+    state.queryHead = 6U;
+
+    rtsq.PollCompletion();
+
+    EXPECT_EQ(0U, state.invokes.load());
+    EXPECT_EQ(6U, rtsq.lastHead_); // hcomm 自有轮询不受影响
+    GlobalMockObject::reset();
+}
+
+// 多 handle 各自独立: 通知 H2 不会触发 H1 的记录, 反之亦然
+TEST_F(ThreadPollCallbackTest, MultipleHandlesAreIndependent)
+{
+    ASSERT_EQ(
+        HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
+        HCCL_SUCCESS);
+    ASSERT_EQ(
+        HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle2, &ThreadPollCallbackTest::Callback),
+        HCCL_SUCCESS);
+
+    ThreadPollCallbackManager::GetInstance().Invoke(ThreadPollCallbackTest::kHandle2, 100U);
+    EXPECT_EQ(1U, state.invokes.load());
+    EXPECT_EQ(ThreadPollCallbackTest::kHandle2, state.lastThreadHandle.load());
+    EXPECT_EQ(100U, state.lastNewHead.load());
+
+    ThreadPollCallbackManager::GetInstance().Invoke(ThreadPollCallbackTest::kHandle1, 200U);
+    EXPECT_EQ(2U, state.invokes.load());
+    EXPECT_EQ(ThreadPollCallbackTest::kHandle1, state.lastThreadHandle.load());
+    EXPECT_EQ(200U, state.lastNewHead.load());
+}
+
+// 参数校验与同 handle 重复注册
+TEST_F(ThreadPollCallbackTest, RegisterRejectsInvalidAndDuplicate)
+{
+    EXPECT_EQ(
+        HcommThreadRegisterPollCompletionCallback(0U, &ThreadPollCallbackTest::Callback),
+        static_cast<int32_t>(HCCL_E_PARA));
+    EXPECT_EQ(
+        HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, nullptr),
+        static_cast<int32_t>(HCCL_E_PARA));
+    ASSERT_EQ(
+        HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
+        HCCL_SUCCESS);
+    EXPECT_EQ(
+        HcommThreadRegisterPollCompletionCallback(
+            ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::BlockingCallback),
+        static_cast<int32_t>(HCCL_E_INTERNAL));
+    // 重复注册被拒绝后旧回调仍在生效
+    ThreadPollCallbackManager::GetInstance().Invoke(ThreadPollCallbackTest::kHandle1, 8U);
+    EXPECT_EQ(1U, state.invokes.load());
+    EXPECT_EQ(ThreadPollCallbackTest::kHandle1, state.lastThreadHandle.load());
+}
+
+// 按 handle 注销只影响该 handle
+TEST_F(ThreadPollCallbackTest, UnregisterByHandleIsIsolated)
+{
+    ASSERT_EQ(
+        HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
+        HCCL_SUCCESS);
+    ASSERT_EQ(
+        HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle2, &ThreadPollCallbackTest::Callback),
+        HCCL_SUCCESS);
+    ASSERT_EQ(HcommThreadUnregisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1), HCCL_SUCCESS);
+    // 重复注销幂等
+    EXPECT_EQ(HcommThreadUnregisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1), HCCL_SUCCESS);
+
+    ThreadPollCallbackManager::GetInstance().Invoke(ThreadPollCallbackTest::kHandle1, 9U);
+    EXPECT_EQ(0U, state.invokes.load());
+    ThreadPollCallbackManager::GetInstance().Invoke(ThreadPollCallbackTest::kHandle2, 10U);
+    EXPECT_EQ(1U, state.invokes.load());
+    EXPECT_EQ(ThreadPollCallbackTest::kHandle2, state.lastThreadHandle.load());
+}
+
+// threadHandle 未绑定(0)时即使命中时机也不通知
+TEST_F(ThreadPollCallbackTest, NoNotifyWhenThreadHandleZero)
+{
+    RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
+    rtsq.SetSqTailShared(&mockTailSlot);
+    rtsq.threadHandle_ = 0;
+    rtsq.sqDepth_ = 8;
+    rtsq.dbSendDepth_ = 16;
+    rtsq.dbSendSlots_.assign(rtsq.dbSendDepth_, DbSendSlotMeta{});
+    rtsq.lastHead_ = 4;
+    rtsq.baseSqHead_ = 4;
+    rtsq.dbSendTail_ = 0;
+
+    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(invoke(&ThreadPollCallbackTest::QuerySqHead));
+    ASSERT_EQ(
+        HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
+        HCCL_SUCCESS);
+    state.queryHead = 6U;
+
+    rtsq.PollCompletion();
+
+    EXPECT_EQ(0U, state.invokes.load());
+    EXPECT_EQ(6U, rtsq.lastHead_);
+    GlobalMockObject::reset();
 }
 
 /* ---------- Reset ---------- */

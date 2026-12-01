@@ -196,6 +196,7 @@ set(CCL_KERNEL_PLF_INCLUDE_LIST
     ${HCOMM_DIR}/src/base_comm/resources/comm_engine_res/engine_ctxs
     ${HCOMM_DIR}/src/base_comm/resources/comm_engine_res/launch
     ${HCOMM_DIR}/src/base_comm/resources/comm_engine_res/threads
+    ${HCOMM_DIR}/src/base_comm/resources/comm_engine_res/threads/device
     ${HCOMM_DIR}/src/base_comm/resources/endpoint_pairs/sockets/
     ${HCOMM_DIR}/src/base_comm/resources/endpoints/
     ${HCOMM_DIR}/src/coll_communicator_mgr/resource_mgr/local/my_rank/endpoints
@@ -419,6 +420,7 @@ set(CCL_KERNEL_PLF_RESOURCE_SRC_LIST
     ${HCOMM_DIR}/src/legacy/ascend950/unified_platform/resource/stream/aicpu/stream_lite.cc
     ${HCOMM_DIR}/src/legacy/ascend950/unified_platform/resource/stream/aicpu/rtsq_base.cc
     ${HCOMM_DIR}/src/legacy/ascend950/unified_platform/resource/stream/aicpu/rtsq_a5.cc
+    ${HCOMM_DIR}/src/legacy/ascend950/unified_platform/resource/stream/aicpu/thread_poll_callback_mgr.cc
     ${HCOMM_DIR}/src/legacy/ascend950/unified_platform/resource/stream/aicpu/sqe_build_a5.cc
     ${HCOMM_DIR}/src/legacy/ascend950/unified_platform/resource/connection/aicpu/rma_conn_lite.cc
     ${HCOMM_DIR}/src/legacy/ascend950/unified_platform/resource/connection/aicpu/ub_conn_lite.cc

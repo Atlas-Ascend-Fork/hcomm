@@ -93,6 +93,7 @@
         <file value="hcomm_res_entity_defs.h"/>
         <file value="hcomm_team_entity_defs.h"/>
         <file value="hcomm_exception.h"/>
+        <file value="hcomm_thread_expt.h"/>
     </file_info>
     <file_info value="device" copy_type="delivery" src_path="build" dst_path="opp/built-in/op_impl/aicpu/kernel" install_path="opp/built-in/op_impl/aicpu/kernel" install_type="all" install_mod="440" optional="true">
         <file value="aicpu_hcomm.tar.gz"/>

@@ -15,6 +15,7 @@ set(src_list
     sqe_build_a5.cc
     rtsq_a5.cc
     rtsq_base.cc
+    thread_poll_callback_mgr.cc
 )
 
 if(TARGET hccl_v2)

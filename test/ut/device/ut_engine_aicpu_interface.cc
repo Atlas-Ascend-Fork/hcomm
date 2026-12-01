@@ -334,6 +334,12 @@ TEST_F(Test_Engine_Aicpu_Interface, BaseThreadInitPreservesHostFieldsAndRefreshe
     EXPECT_EQ(entity->sqContextAddr->contextInfo.rtsqContext.sqId, sq.contextInfo.rtsqContext.sqId);
     EXPECT_EQ(entity->sqContextAddr->contextInfo.rtsqContext.localSqAddr, sq.contextInfo.rtsqContext.localSqAddr);
     EXPECT_EQ(entity->sqContextAddr->contextInfo.rtsqContext.localSqDepth, sq.contextInfo.rtsqContext.localSqDepth);
+    // 完成回调的线程定向句柄必须绑定共享实体地址，不能误绑 compatThreadHandle。
+    auto* restoredRtsqA5
+        = static_cast<Hccl::RtsqA5*>(static_cast<Hccl::StreamLite*>(host.GetStreamLitePtr())->GetRtsq());
+    ASSERT_NE(restoredRtsqA5, nullptr);
+    EXPECT_EQ(restoredRtsqA5->GetThreadHandle(), reinterpret_cast<ThreadHandle>(entity));
+    EXPECT_NE(restoredRtsqA5->GetThreadHandle(), entity->compatThreadHandle);
     EXPECT_EQ(AicpuThreadProcess::AicpuThreadDestroy(&param), HCCL_SUCCESS);
 }
 

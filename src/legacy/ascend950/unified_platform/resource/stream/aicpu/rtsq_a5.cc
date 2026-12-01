@@ -21,6 +21,7 @@
 #include "sqe_build_a5.h"
 #include "sqe.h"
 #include "ub_conn_lite_mgr.h"
+#include "device/thread_poll_callback_mgr.h"
 #ifdef CCL_KERNEL_AICPU
 #include "aicpu_ts_primitives_c_adpt.h"
 #endif
@@ -814,6 +815,7 @@ void RtsqA5::PollCompletion()
     }
 
     u32 dbSendHead = dbSendHead_;
+    bool notifyThreadCompletionCallback = false; // 每轮 PollCompletion 至多通知一次线程完成回调
     /* lastHead_==newHead时while不执行的两种情况：
      * 1. head无变化：SQ无新完成，跳过这是正确的
      * 2. PollCompletion10ms进一次，数据面下发太快，两轮poll间sqHead会多次回绕
@@ -823,12 +825,16 @@ void RtsqA5::PollCompletion()
     while (lastHead != newHead) {
         if (dbSendHead == dbSendTail_) // dbSendSlots_队列空的情况
         {
+            // 时机(a)：本轮完成位置不含 hcomm 自有槽位，需要通知线程完成回调
+            notifyThreadCompletionCallback = true;
             lastHead = newHead;
             break;
         }
 
         DbSendSlotMeta& slot = dbSendSlots_[dbSendHead];
         if (slot.wrapSlotIdx != lastHead) {
+            // 时机(b)：当前完成位置不是 hcomm 下发的 DbSendSlotMeta，需要通知线程完成回调
+            notifyThreadCompletionCallback = true;
             lastHead = (lastHead + 1 == baseSqHeadMaxSize_) ? 0 : (lastHead + 1);
             continue;
         }
@@ -852,6 +858,15 @@ void RtsqA5::PollCompletion()
     if (!pollSnapshot_.empty()) {
         UbConnLiteMgr::GetInstance().AppendCompletedCis(lastTransport, pollSnapshot_.data(), pollSnapshot_.size());
         pollSnapshot_.clear();
+    }
+
+    const bool needPrime
+        = threadHandle_ != 0 && hcomm::ThreadPollCallbackManager::GetInstance().TakePrime(threadHandle_);
+    if ((notifyThreadCompletionCallback || needPrime) && threadHandle_ != 0) {
+        // 放在 hcomm 账本回写与 AppendCompletedCis 之后，按线程定向通知本轮观测到的展开绝对 head。
+        // 注册后的首轮轮询即使 head 未前进也通知一次，用于上层建立 head 域锚点；
+        // 与常规通知合并门控，保证同一轮 PollCompletion 至多调用一次回调。
+        hcomm::ThreadPollCallbackManager::GetInstance().Invoke(threadHandle_, newHead);
     }
 }
 
