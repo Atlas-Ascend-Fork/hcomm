@@ -162,7 +162,7 @@ int32_t HcommLocalReduceOnThread(
             "[%s] FAIL. thread[0x%llx], dst[0x%llx], src[0x%llx], count[%llu], dataType[%d], reduceOp[%d].", __func__,
             thread, dst, src, count, dataType, reduceOp),
         ret);
-    HCCL_INFO("[%s] SUCCESS.", __func__);
+    HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
 }
 
@@ -198,7 +198,7 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
             "[%s] FAIL. thread[0x%llx], dstThread[0x%llx], dstNotifyIdx[%u].", __func__, thread, dstThread,
             dstNotifyIdx),
         ret);
-    HCCL_INFO("[%s] SUCCESS.", __func__);
+    HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
 }
 
@@ -228,7 +228,7 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
         ret != HCCL_SUCCESS,
         HCCL_ERROR("[%s] FAIL. thread[0x%llx], notifyIdx[%u], timeOut[%u]s.", __func__, thread, notifyIdx, timeOut),
         ret);
-    HCCL_INFO("[%s] SUCCESS.", __func__);
+    HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
 }
 
@@ -254,7 +254,7 @@ int32_t HcommAclrtNotifyRecordOnThread(ThreadHandle thread, uint64_t dstNotifyId
     CHK_PRT_RET(
         ret != HCCL_SUCCESS, HCCL_ERROR("[%s] FAIL. thread[0x%llx], dstNotifyId[%llu].", __func__, thread, dstNotifyId),
         ret);
-    HCCL_INFO("[%s] SUCCESS.", __func__);
+    HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
 }
 
@@ -283,7 +283,7 @@ int32_t HcommAclrtNotifyWaitOnThread(ThreadHandle thread, uint64_t notifyId, uin
         ret != HCCL_SUCCESS,
         HCCL_ERROR("[%s] FAIL. thread[0x%llx], notifyId[%llu], timeOut[%u]s.", __func__, thread, notifyId, timeOut),
         ret);
-    HCCL_INFO("[%s] SUCCESS.", __func__);
+    HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
 }
 
@@ -447,7 +447,7 @@ int32_t HcommThreadResAcquireTimeOut(float timeOut)
 int32_t
 HcommChannelNotifyWaitOnThreadWithDefaultTimeout(ThreadHandle thread, ChannelHandle channel, uint32_t localNotifyIdx)
 {
-    HCCL_INFO(
+    HCCL_DEBUG(
         "[%s] START. thread[0x%llx], channel[0x%llx], localNotifyIdx[%u].", __func__, thread, channel, localNotifyIdx);
 
     uint32_t notifyWaitTimeOut;
@@ -463,13 +463,13 @@ HcommChannelNotifyWaitOnThreadWithDefaultTimeout(ThreadHandle thread, ChannelHan
         return ret;
     }
 
-    HCCL_INFO("[%s] SUCCESS.", __func__);
+    HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
 }
 
 int32_t HcommThreadNotifyWaitOnThreadWithDefaultTimeout(ThreadHandle thread, uint32_t notifyIdx)
 {
-    HCCL_INFO("[%s] START. thread[0x%llx], notifyIdx[%u].", __func__, thread, notifyIdx);
+    HCCL_DEBUG("[%s] START. thread[0x%llx], notifyIdx[%u].", __func__, thread, notifyIdx);
 
     uint32_t notifyWaitTimeOut;
     g_threadLaunchCtx.GetNotifyWaitTimeOut(notifyWaitTimeOut);
@@ -484,7 +484,7 @@ int32_t HcommThreadNotifyWaitOnThreadWithDefaultTimeout(ThreadHandle thread, uin
         return ret;
     }
 
-    HCCL_INFO("[%s] SUCCESS.", __func__);
+    HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
 }
 
@@ -537,7 +537,7 @@ int32_t HcommWriteOnThread(ThreadHandle thread, ChannelHandle channel, void* dst
             "[%s] FAIL. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], len[%llu].", __func__, thread,
             channel, dst, src, len),
         ret);
-    HCCL_INFO("[%s] SUCCESS.", __func__);
+    HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
 }
 
@@ -619,7 +619,7 @@ int32_t HcommWriteReduceOnThread(
             "reduceOp[%d].",
             __func__, thread, channel, dst, src, count, dataType, reduceOp),
         ret);
-    HCCL_INFO("[%s] SUCCESS.", __func__);
+    HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
 }
 
@@ -704,7 +704,7 @@ int32_t HcommWriteWithNotifyOnThread(
             "[%s] FAIL. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], len[%llu], remoteNotifyIdx[%u].",
             __func__, thread, channel, dst, src, len, remoteNotifyIdx),
         ret);
-    HCCL_INFO("[%s] SUCCESS.", __func__);
+    HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
 }
 
@@ -773,7 +773,7 @@ int32_t HcommWriteReduceWithNotifyOnThread(
             "reduceOp[%d], remoteNotifyIdx[%u].",
             __func__, thread, channel, dst, src, count, dataType, reduceOp, remoteNotifyIdx),
         ret);
-    HCCL_INFO("[%s] SUCCESS.", __func__);
+    HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
 }
 
@@ -828,7 +828,7 @@ int32_t HcommReadOnThread(ThreadHandle thread, ChannelHandle channel, void* dst,
             "[%s] FAIL. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], len[%llu].", __func__, thread,
             channel, dst, src, len),
         ret);
-    HCCL_INFO("[%s] SUCCESS.", __func__);
+    HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
 }
 
@@ -906,7 +906,7 @@ int32_t HcommReadReduceOnThread(
             "reduceOp[%d].",
             __func__, thread, channel, dst, src, count, dataType, reduceOp),
         ret);
-    HCCL_INFO("[%s] SUCCESS.", __func__);
+    HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
 }
 
@@ -949,7 +949,7 @@ int32_t HcommBatchTransferOnThread(
     }
     CHK_PRT_RET(ret != HCCL_SUCCESS, HCCL_ERROR("[%s] BatchTransferAsync failed.", __func__), ret);
 
-    HCCL_INFO("[%s] SUCCESS. transferDescNum[%u].", __func__, transferDescNum);
+    HCCL_DEBUG("[%s] SUCCESS. transferDescNum[%u].", __func__, transferDescNum);
     return ret;
 }
 
@@ -1059,7 +1059,7 @@ int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle chan
             "[%s] FAIL. thread[0x%llx], channel[0x%llx], remoteNotifyIdx[%u].", __func__, thread, entryChannel,
             remoteNotifyIdx),
         ret);
-    HCCL_INFO("[%s] SUCCESS.", __func__);
+    HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
 }
 
@@ -1104,7 +1104,7 @@ HcommChannelNotifyWaitOnThread(ThreadHandle thread, ChannelHandle channel, uint3
             "[%s] FAIL. thread[0x%llx], channel[0x%llx], localNotifyIdx[%u], timeOut[%u]s.", __func__, thread,
             entryChannel, localNotifyIdx, timeOut),
         ret);
-    HCCL_INFO("[%s] SUCCESS.", __func__);
+    HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
 }
 
