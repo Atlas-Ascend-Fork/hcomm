@@ -112,3 +112,96 @@ TEST_F(AicpuKernelLauncherTest, test_SetHcclKernelLaunchParam_opbase)
     HcclKernelLaunchParam param;
     EXPECT_NO_THROW(aicpuKernelLauncher.SetHcclKernelLaunchParam(param));
 }
+
+TEST_F(AicpuKernelLauncherTest, test_AicpuKernelLaunch_collServiceNotDeviceMode_throw)
+{
+    // 通信域服务不是 CollServiceDeviceMode 时不得解引用转型结果，须抛可捕获异常
+    CollServiceAiCpuImpl collService{&comm};
+    comm.collService = &collService;
+    MOCKER(HrtGetStreamId).stubs().with(mockcpp::any(), outBound(0)).will(returnValue(HcclResult::HCCL_SUCCESS));
+
+    AicpuKernelLauncher aicpuKernelLauncher(comm);
+    Stream stream(reinterpret_cast<aclrtStream>(0x1));
+    EXPECT_THROW(aicpuKernelLauncher.AicpuKernelLaunch(stream, "testAlg"), NullPtrException);
+}
+
+TEST_F(AicpuKernelLauncherTest, test_AicpuKernelLaunch_resBufferNotExist_throw)
+{
+    // 指定 algName 的资源缓冲不存在时，沿用 GetAicpuResBuffer 的 NullPtrException
+    CollServiceDeviceMode collService{&comm};
+    comm.collService = &collService;
+    MOCKER(HrtGetStreamId).stubs().with(mockcpp::any(), outBound(0)).will(returnValue(HcclResult::HCCL_SUCCESS));
+
+    AicpuKernelLauncher aicpuKernelLauncher(comm);
+    Stream stream(reinterpret_cast<aclrtStream>(0x1));
+    EXPECT_THROW(aicpuKernelLauncher.AicpuKernelLaunch(stream, "notExistAlg"), NullPtrException);
+}
+
+TEST_F(AicpuKernelLauncherTest, test_AicpuKernelLaunch_collServiceNullptr_throw)
+{
+    // 通信域服务未初始化时须明确报 collService 为空，而不是误报类型不匹配
+    comm.collService = nullptr;
+    MOCKER(HrtGetStreamId).stubs().with(mockcpp::any(), outBound(0)).will(returnValue(HcclResult::HCCL_SUCCESS));
+
+    AicpuKernelLauncher aicpuKernelLauncher(comm);
+    Stream stream(reinterpret_cast<aclrtStream>(0x1));
+    try {
+        aicpuKernelLauncher.AicpuKernelLaunch(stream, "testAlg");
+        FAIL() << "AicpuKernelLaunch should throw NullPtrException when collService is nullptr";
+    } catch (const NullPtrException& e) {
+        const string msg = e.what();
+        EXPECT_NE(msg.find("collService is nullptr"), string::npos) << msg;
+        EXPECT_EQ(msg.find("is not CollServiceDeviceMode"), string::npos) << msg;
+    }
+}
+
+TEST_F(AicpuKernelLauncherTest, test_SetHcclKernelLaunchParam_alltoallvNotDeviceMode_throw)
+{
+    // SetHcclKernelLaunchParam 被 UT/ST 直接调用（绕过入口校验），须防御转型失败解引用
+    CollServiceAiCpuImpl collService{&comm};
+    comm.collService = &collService;
+    comm.collService->counterBuf = DevBuffer::Create(0x100, 10);
+    comm.currentCollOperator->opMode = OpMode::OPBASE;
+    comm.currentCollOperator->opType = OpType::ALLTOALLV;
+
+    AicpuKernelLauncher aicpuKernelLauncher(comm);
+    HcclKernelLaunchParam param;
+    EXPECT_THROW(aicpuKernelLauncher.SetHcclKernelLaunchParam(param), NullPtrException);
+}
+
+TEST_F(AicpuKernelLauncherTest, test_SetHcclKernelLaunchParam_collServiceNullptr_throw)
+{
+    // 直接调用路径上 collService 为空时，须在解引用前抛出，且消息明确是 collService 为空
+    comm.collService = nullptr;
+    comm.currentCollOperator->opMode = OpMode::OPBASE;
+
+    AicpuKernelLauncher aicpuKernelLauncher(comm);
+    HcclKernelLaunchParam param;
+    try {
+        aicpuKernelLauncher.SetHcclKernelLaunchParam(param);
+        FAIL() << "SetHcclKernelLaunchParam should throw when collService is nullptr";
+    } catch (const NullPtrException& e) {
+        const string msg = e.what();
+        EXPECT_NE(msg.find("collService is nullptr"), string::npos) << msg;
+        EXPECT_EQ(msg.find("counterBuf is nullptr"), string::npos) << msg;
+    }
+}
+
+TEST_F(AicpuKernelLauncherTest, test_SetHcclKernelLaunchParam_counterBufNullptr_throw)
+{
+    // 对照场景：collService 非空但 counterBuf 为空，须报 counterBuf is nullptr 而不是解引用
+    CollServiceAiCpuImpl collService{&comm};
+    comm.collService = &collService;
+    comm.currentCollOperator->opMode = OpMode::OPBASE;
+
+    AicpuKernelLauncher aicpuKernelLauncher(comm);
+    HcclKernelLaunchParam param;
+    try {
+        aicpuKernelLauncher.SetHcclKernelLaunchParam(param);
+        FAIL() << "SetHcclKernelLaunchParam should throw when counterBuf is nullptr";
+    } catch (const NullPtrException& e) {
+        const string msg = e.what();
+        EXPECT_NE(msg.find("counterBuf is nullptr"), string::npos) << msg;
+        EXPECT_EQ(msg.find("collService is nullptr"), string::npos) << msg;
+    }
+}

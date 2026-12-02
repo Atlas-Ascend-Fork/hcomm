@@ -45,8 +45,18 @@ void AicpuKernelLauncher::AicpuKernelLaunch(const Stream& stream, const string& 
         "AicpuKernelLauncher::AicpuKernelLaunch param.kernel.algName: %s, opTag %s", param.kernel.algName,
         op->opTag.c_str());
 
-    auto aicpuInsPreprocessor = dynamic_cast<CollServiceDeviceMode*>(comm->GetCollService())->GetAicpuInsPreprocessor();
+    auto collServiceBase = comm->GetCollService();
+    CHECK_NULLPTR(collServiceBase, StringFormat("[AicpuKernelLauncher::%s] comm collService is nullptr.", __func__));
+
+    auto collService = dynamic_cast<CollServiceDeviceMode*>(collServiceBase);
+    CHECK_NULLPTR(
+        collService,
+        StringFormat("[AicpuKernelLauncher::%s] comm collService is not CollServiceDeviceMode.", __func__));
+
+    auto aicpuInsPreprocessor = collService->GetAicpuInsPreprocessor();
+
     DevBuffer* mem = aicpuInsPreprocessor->GetAicpuResBuffer(algName);
+
     param.kernel.binaryResAddr = mem->GetAddr();
     param.kernel.binaryResSize = mem->GetSize();
     aicpuInsPreprocessor->SetAicpuResExisted(algName);
@@ -142,7 +152,10 @@ void AicpuKernelLauncher::SetHcclKernelLaunchParam(HcclKernelLaunchParam& param)
     param.kernel.comm.devType = comm->GetDevType();
     param.kernel.comm.devPhyId = comm->GetDevicePhyId();
     auto collService = comm->GetCollService();
-    param.kernel.comm.opCounterAddr = static_cast<u64>(collService->GetOpCounterBuf()->GetAddr());
+    CHECK_NULLPTR(collService, StringFormat("[AicpuKernelLauncher::%s] comm collService is nullptr.", __func__));
+    auto counterBuf = collService->GetOpCounterBuf();
+    CHECK_NULLPTR(counterBuf, StringFormat("[AicpuKernelLauncher::%s] collService counterBuf is nullptr.", __func__));
+    param.kernel.comm.opCounterAddr = static_cast<u64>(counterBuf->GetAddr());
 
     if (op.opMode == OpMode::OPBASE) {
         SetOpbaseBufferParam(param, op);
@@ -159,8 +172,14 @@ void AicpuKernelLauncher::SetHcclKernelLaunchParam(HcclKernelLaunchParam& param)
     if (op.opType == OpType::ALLTOALL) {
         param.kernel.op.algOperator.all2AllDataDes = op.all2AllDataDes;
     } else if (op.opType == OpType::ALLTOALLV) {
-        auto aicpuInsPreprocessor
-            = dynamic_cast<CollServiceDeviceMode*>(comm->GetCollService())->GetAicpuInsPreprocessor();
+        // collService 非空已在上方校验；此处校验转型结果，防止直接调用路径上服务类型不匹配时解引用
+        auto collServiceDeviceMode = dynamic_cast<CollServiceDeviceMode*>(collService);
+        CHECK_NULLPTR(
+            collServiceDeviceMode,
+            StringFormat("[AicpuKernelLauncher::%s] comm collService is not CollServiceDeviceMode.", __func__));
+
+        auto aicpuInsPreprocessor = collServiceDeviceMode->GetAicpuInsPreprocessor();
+
         aicpuInsPreprocessor->SetAicpuKernelLaunchParam(param);
     }
 
