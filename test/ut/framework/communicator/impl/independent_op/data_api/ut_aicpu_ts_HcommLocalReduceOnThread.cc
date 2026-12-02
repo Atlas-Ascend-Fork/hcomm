@@ -105,3 +105,15 @@ TEST_F(
     res = HcommLocalReduceOnThread(thread, dst, src, count, dataType, reduceOp);
     EXPECT_EQ(res, HCCL_E_PARA);
 }
+
+TEST_F(
+    UtAicpuTsHcommLocalReduceOnThread, Ut_HcommLocalReduceOnThread_When_DispatcherCtxNotBound_Expect_ReturnIsHCCL_E_PTR)
+{
+    GlobalMockObject::verify();
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910)).will(returnValue(HCCL_SUCCESS));
+    mainDevThread->stream_.reset(new Stream());
+    MOCKER(GetDispatcherCtx).stubs().will(returnValue(static_cast<DispatcherCtxPtr>(nullptr)));
+
+    res = HcommLocalReduceOnThread(thread, dst, src, count, dataType, reduceOp);
+    EXPECT_EQ(res, HCCL_E_PTR);
+}

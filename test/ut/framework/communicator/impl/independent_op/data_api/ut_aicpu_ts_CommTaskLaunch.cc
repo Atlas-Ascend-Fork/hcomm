@@ -32,6 +32,8 @@
 
 using namespace hccl;
 
+extern HcclResult CommTaskLaunch(ThreadHandle* threads, uint32_t threadNum); // host ffts+或aicpu stars使用
+
 /**
  * @class UtAicpuTsCommTaskLaunch
  * @brief CommTaskLaunch接口测试类
@@ -77,4 +79,15 @@ TEST_F(UtAicpuTsCommTaskLaunch, Ut_CommTaskLaunch_When_ThreadNum_IsZero_Expect_R
 {
     res = CommTaskLaunch(&thread, 0);
     EXPECT_EQ(res, HCCL_E_PARA);
+}
+
+TEST_F(UtAicpuTsCommTaskLaunch, Ut_CommTaskLaunch_When_DispatcherCtxNotBound_Expect_ReturnIsHCCL_E_PTR)
+{
+    GlobalMockObject::verify();
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910)).will(returnValue(HCCL_SUCCESS));
+    threadOnDevice.stream_.reset(new Stream());
+    MOCKER(GetDispatcherCtx).stubs().will(returnValue(static_cast<DispatcherCtxPtr>(nullptr)));
+
+    res = CommTaskLaunch(&thread, 1);
+    EXPECT_EQ(res, HCCL_E_PTR);
 }

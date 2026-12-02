@@ -55,3 +55,16 @@ TEST_F(
     res = HcommThreadNotifyWaitOnThread(0, notifyIdx, timeOut);
     EXPECT_EQ(res, HCCL_E_PTR);
 }
+
+TEST_F(
+    UtAicpuTsHcommThreadNotifyWaitOnThread,
+    Ut_HcommThreadNotifyWaitOnThread_When_DispatcherCtxNotBound_Expect_ReturnIsHCCL_E_PTR)
+{
+    GlobalMockObject::verify();
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910)).will(returnValue(HCCL_SUCCESS));
+    mainDevThread->stream_.reset(new Stream());
+    MOCKER(GetDispatcherCtx).stubs().will(returnValue(static_cast<DispatcherCtxPtr>(nullptr)));
+
+    res = HcommThreadNotifyWaitOnThread(thread, notifyIdx, timeOut);
+    EXPECT_EQ(res, HCCL_E_PTR);
+}

@@ -84,3 +84,14 @@ TEST_F(UtAicpuTsHcommLocalCopyOnThread, Ut_HcommLocalCopyOnThread_When_SizeExcee
     res = HcommLocalCopyOnThread(thread, largeDst, largeSrc, sizeExceeds4GB);
     EXPECT_EQ(res, HCCL_SUCCESS);
 }
+
+TEST_F(UtAicpuTsHcommLocalCopyOnThread, Ut_HcommLocalCopyOnThread_When_DispatcherCtxNotBound_Expect_ReturnIsHCCL_E_PTR)
+{
+    GlobalMockObject::verify();
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910)).will(returnValue(HCCL_SUCCESS));
+    mainDevThread->stream_.reset(new Stream());
+    MOCKER(GetDispatcherCtx).stubs().will(returnValue(static_cast<DispatcherCtxPtr>(nullptr)));
+
+    res = HcommLocalCopyOnThread(thread, dst, src, len);
+    EXPECT_EQ(res, HCCL_E_PTR);
+}
