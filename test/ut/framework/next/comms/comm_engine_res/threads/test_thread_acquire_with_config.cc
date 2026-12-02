@@ -23,6 +23,7 @@
 #define protected public
 #include "coll_comm.h"
 #include "comm_engine_res_manager.h"
+#include "cpu_thread.h"
 #undef protected
 #undef private
 
@@ -392,4 +393,29 @@ TEST_F(TestHcclThreadAcquireWithConfig, Ut_When_V2_DfxFail_Expect_Error)
     void* comm = static_cast<HcclComm>(hcclCommPtr.get());
     HcclResult ret = HcclThreadAcquireWithConfig(comm, COMM_ENGINE_CPU, 1, THREAD_TYPE_TS, &threadConfig, &thread);
     EXPECT_EQ(ret, HCCL_E_INTERNAL);
+}
+
+// 参数块尾部的 notify id 表长度由 notifyNum 推出：id 表短时缺的槽位必须填无效值，
+// 长时按 notifyNum 截断，否则 kernel 侧按 notifyNum 反序列化会读到未初始化或越界内容
+TEST_F(TestHcclThreadAcquireWithConfig, Ut_BuildNotifyIdTable_When_IdTableShorterThanNotifyNum_Expect_PadInvalid)
+{
+    CpuThread cpuThread;
+    cpuThread.notifyNum_ = 3;
+    cpuThread.notifyIds_ = {11U, 12U};
+    const std::vector<uint32_t> idTable = AicpuThreadLaunchMgr::BuildNotifyIdTable(cpuThread);
+    ASSERT_EQ(3U, idTable.size());
+    EXPECT_EQ(11U, idTable[0]);
+    EXPECT_EQ(12U, idTable[1]);
+    EXPECT_EQ(UINT32_MAX, idTable[2]);
+}
+
+TEST_F(TestHcclThreadAcquireWithConfig, Ut_BuildNotifyIdTable_When_IdTableLongerThanNotifyNum_Expect_Truncate)
+{
+    CpuThread cpuThread;
+    cpuThread.notifyNum_ = 2;
+    cpuThread.notifyIds_ = {11U, 12U, 13U};
+    const std::vector<uint32_t> idTable = AicpuThreadLaunchMgr::BuildNotifyIdTable(cpuThread);
+    ASSERT_EQ(2U, idTable.size());
+    EXPECT_EQ(11U, idTable[0]);
+    EXPECT_EQ(12U, idTable[1]);
 }

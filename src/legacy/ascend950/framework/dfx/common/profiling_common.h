@@ -52,6 +52,8 @@ const std::map<TaskParamType, std::string> PROF_TASK_OP_NAME_V2 = {
     {TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY, "Dpu_Write_With_Notify"},
     {TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY, "Dpu_Write_Reduce_With_Notify"},
     {TaskParamType::TASK_DPU_CHANNEL_DRAIN, "Dpu_ChannelDrain"},
+    {TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD, "Dpu_ThreadNotify_Record"},
+    {TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT, "Dpu_ThreadNotify_Wait"},
 };
 
 inline std::string GetProfTaskOpNameV2(TaskParamType type)

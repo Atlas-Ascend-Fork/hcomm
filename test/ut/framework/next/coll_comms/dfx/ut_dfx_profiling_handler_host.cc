@@ -148,6 +148,30 @@ TEST_F(DfxProfilingHandlerTest, Ut_GetTaskTypeValue_When_DpuTask_Expect_DpuInfo)
         static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO));
 }
 
+TEST_F(DfxProfilingHandlerTest, Ut_GetTaskTypeValue_When_DpuThreadTask_Expect_DpuInfo)
+{
+    // 线程级 fence / notify 任务与其它 DPU 类型同口径：都映射到 DPU track
+    EXPECT_EQ(
+        handler_.GetTaskTypeValue(TaskParamType::TASK_DPU_THREAD_FENCE),
+        static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO));
+    EXPECT_EQ(
+        handler_.GetTaskTypeValue(TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD),
+        static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO));
+    EXPECT_EQ(
+        handler_.GetTaskTypeValue(TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT),
+        static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO));
+}
+
+TEST_F(DfxProfilingHandlerTest, Ut_IsSkipReportTaskType_When_DpuThreadTask_Expect_Skip)
+{
+    // 这批类型已由 DPU track 上报，API 视图跳过，避免同一任务出现两条记录
+    EXPECT_TRUE(handler_.IsSkipReportTaskType(TaskParamType::TASK_DPU_THREAD_FENCE));
+    EXPECT_TRUE(handler_.IsSkipReportTaskType(TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD));
+    EXPECT_TRUE(handler_.IsSkipReportTaskType(TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT));
+    EXPECT_TRUE(handler_.IsSkipReportTaskType(TaskParamType::TASK_DPU_KERNEL));
+    EXPECT_FALSE(handler_.IsSkipReportTaskType(TaskParamType::TASK_NOTIFY_RECORD));
+}
+
 TEST_F(DfxProfilingHandlerTest, Ut_GetTaskTypeValue_When_OtherTask_Expect_HcclInfo)
 {
     EXPECT_EQ(handler_.GetTaskTypeValue(TaskParamType::TASK_SDMA), static_cast<uint32_t>(ProfTaskType::TASK_HCCL_INFO));

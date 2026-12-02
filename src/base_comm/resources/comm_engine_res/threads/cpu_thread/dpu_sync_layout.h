@@ -72,6 +72,8 @@ typedef enum : uint16_t {
 
 constexpr uint64_t DPU_CHANNEL_NONE = 0U;       // 句柄为 0 = 本操作不用 channel
 constexpr uint32_t DPU_TASK_NONE = 0xFFFFFFFFU; // 只出现在 CQE 侧（此条不属于任何任务）
+// SQE 未携带算子序：执行段见到它就不把本条任务归到任何算子
+constexpr uint64_t DPU_SQE_DFX_DATA_NONE = 0xFFFFFFFFFFFFFFFFULL;
 
 // SQE payload 各变体（40B union 内互斥解释）；提为命名空间级类型，供 CpuTaskPipe 等按类型名引用
 struct DpuChannelReadInfo {
@@ -112,6 +114,7 @@ struct DpuChannelDrainOrFenceInfo {
 struct DpuThreadNotifyRecordToDpuInfo {
     // host 视角绝对地址（执行段在 host 侧直写）：烧地址免执行侧查表，勿改成句柄+idx 解析
     uint64_t addr;
+    uint32_t notifyId;
 };
 struct DpuThreadNotifyRecordToNpuInfo {
     uint32_t notifyId;
@@ -135,7 +138,8 @@ struct DpuSqe {      // 64 字节定长
     uint16_t opKind; // +0  判别式，见 DpuOpKind；0 = 空元素
     uint32_t taskId; // +4  与 CQE 配对认领
     // 8B 识别前缀 + 本字段 16B = 24B 头部，恰好接上 +24 的 40B union 凑足 64B；
-    uint64_t reserved[2]; // +8..+23
+    uint64_t userDfxData; // +8  生产侧填的算子序号，执行段据此把本条任务归到所属算子
+    uint64_t reserved;    // +16
     union { // +24, 40 字节；raws 定宽，各变体只声明自己用到的字段，余量由 raws 覆盖
         uint8_t raws[40];
         DpuChannelReadInfo channelRead;
@@ -155,6 +159,7 @@ struct DpuSqe {      // 64 字节定长
     } u;
 };
 static_assert(sizeof(DpuSqe) == DPU_SQE_SIZE, "DpuSqe must be 64B");
+static_assert(offsetof(DpuSqe, userDfxData) == 8, "SQE userDfxData offset check");
 static_assert(offsetof(DpuSqe, u) == 24, "DpuSqe union must be 8B-aligned");
 
 // ─────────────────────────────────────────────────────────────
@@ -194,10 +199,16 @@ struct DpuCqMeta { // 4KB
     uint32_t pi;      // kernel 写回执后推进
     uint32_t ci;      // device 侧守护消费后推进
     uint32_t opIndex; // 当前算子序号：入队侧 DFX 关联用
-    uint8_t reserved[4096 - 20];
+    // 失败留痕：CQE 会被 CQ 守护消费掉，host 的异常回调只能读这份不被覆盖的记录
+    uint32_t errCode;     // +20 执行段的失败错误码；非 0 即有待上报的失败，host 清理后归零
+    uint32_t errTaskId;   // +24 失败任务号
+    uint32_t errStreamId; // +28 失败任务所属流号
+    uint32_t errOpIndex;  // +32 失败任务所属算子序号
+    uint8_t reserved[4096 - 36];
 };
 static_assert(sizeof(DpuCqMeta) == 4096, "DpuCqMeta must be 4KB");
 static_assert(offsetof(DpuCqMeta, opIndex) == 16, "CqMeta.opIndex offset check");
+static_assert(offsetof(DpuCqMeta, errCode) == 20, "CqMeta.errCode offset check");
 
 // ─────────────────────────────────────────────────────────────
 // 5. 队列名片：只说地址和尺寸，不说指针语义（跨核只传地址 + 尺寸）
@@ -222,7 +233,7 @@ static_assert(sizeof(QueueDescriptor) == 32, "QueueDescriptor must be 32B");
 //     [4096, 69632)   DpuSqe[1024]（64KB）：SQ 环形任务队列，每格 64B
 //     [69632, 128KB)  保留（60KB）
 //   CQ 半区 [128KB, 256KB)：
-//     [0, 4096)       DpuCqMeta（4KB）：depth/elemSize/pi/ci/opIndex
+//     [0, 4096)       DpuCqMeta（4KB）：depth/elemSize/pi/ci/opIndex/失败留痕
 //     [4096, 4160)    DpuCqe[1]（64B）：CQ 单槽回执队列
 //     [4160, 128KB)   保留
 //   32 个 DPU 线程合计 8MB
@@ -273,6 +284,10 @@ static_assert(offsetof(DpuQueueLaunchParam, deviceId) == 8, "DpuQueueLaunchParam
 // ─────────────────────────────────────────────────────────────
 // 8. 队列名片投递：host → device 侧（DPU 线程实体回填）的 kernel 参数块
 // ─────────────────────────────────────────────────────────────
+constexpr uint32_t DPU_THREAD_NOTIFY_NUM_MAX = 4096U;
+// host 未追加 id 表或两侧布局不一致时，device 侧据此拒绝直接读取块尾
+constexpr uint32_t DPU_PARAM_MAGIC = 0x44505531U;
+
 struct DpuQueueNamecardParam { // 纯 POD：整张名片按句柄投给 device 侧实体，跨核不传 std::string
     QueueDescriptor cqDesc;    // 地址为 device 视角（host侧用 DpuShmemMgr::DevPtr 换算）
     // ── 以下为 DPU 线程改挂 AICPU 引擎后追加：按句柄把整张队列名片回填 device 侧实体 ──
@@ -282,6 +297,8 @@ struct DpuQueueNamecardParam { // 纯 POD：整张名片按句柄投给 device �
     uint32_t notifyNum{0};
     uint64_t notifyHostAddr{0};
     uint64_t notifyDevAddr{0};
+    uint32_t magic{DPU_PARAM_MAGIC};
+    // 参数块尾部紧跟 notifyNum 个 uint32 的 notify id 表；本结构保持定长，尾部由 notifyNum 解析
 };
 static_assert(
     offsetof(DpuQueueNamecardParam, threadHandle) == sizeof(QueueDescriptor),
@@ -290,8 +307,10 @@ static_assert(
 struct CpuThreadNotifyAddrUpdateParam {
     uint64_t threadHandle;
     uint32_t notifyNum{0};
+    uint32_t magic{DPU_PARAM_MAGIC};
     uint64_t notifyHostAddr{0};
     uint64_t notifyDevAddr{0};
+    // notify id 表同样接在尾部，供扩容后重发
 };
 static_assert(sizeof(CpuThreadNotifyAddrUpdateParam) == 32, "CpuThreadNotifyAddrUpdateParam ABI layout check");
 

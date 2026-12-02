@@ -124,6 +124,7 @@ private:
     HcclResult LocalCopyReport(uint32_t taskId, uint64_t srcAddr, uint64_t dstAddr, uint64_t size) const;
     HcclResult
     LocalReduceReport(uint32_t taskId, void* dst, const void* src, uint64_t size, HcommReduceOp reduceOp) const;
+    void ReportNotifyRecordDfxSlot(Hccl::StreamLite* streamLite, uint32_t taskId, uint32_t notifyId) const;
 
     // 成员变量（适配 AICPU-TS）
     bool isDeviceSide_ = false;

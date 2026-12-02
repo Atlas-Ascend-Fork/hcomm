@@ -17,7 +17,13 @@
 #include "hccl_types.h"
 #include "dpu_queue_copy.h"
 #include "dpu_sync_layout.h"
+#include "dfx/task_dfx_reporter_pub.h"
 #include "log.h"
+
+namespace aicpu {
+enum DfxStatusT : uint8_t { AICPU_ERROR_NONE = 0, AICPU_ERROR_FAILED = 1 };
+DfxStatusT __attribute__((weak)) GetTaskAndStreamId(uint64_t& taskId, uint32_t& streamId);
+} // namespace aicpu
 
 namespace hccl {
 
@@ -58,6 +64,11 @@ public:
 
     bool IsInited() const { return inited_; }
     const QueueDescriptor& GetSqDesc() const { return sqDesc_; }
+    void SetDfxOpIndex(uint32_t opIndex)
+    {
+        opIndex_ = opIndex;
+        aicpuTaskIdValid_ = false;
+    }
 
     /**
      * @brief 通用入队：SQE 由数据面填好，本接口补 taskId、判环满、落格、发布 pi
@@ -76,11 +87,49 @@ private:
     HcclResult WaitRoom(uint32_t timeOutMs) const;
     DpuSqe* SqeAt(uint32_t slot) const;
 
+    uint64_t PackUserDfxData();
+    void RefreshAicpuTaskId();
+
     QueueDescriptor sqDesc_{};
     uint32_t pi_{0};
     uint32_t nextTaskId_{0};
+    uint32_t opIndex_{TASK_DFX_OP_INDEX_INVALID};
+    uint32_t aicpuTaskId_{TASK_DFX_AICPU_TASK_ID_INVALID};
+    bool aicpuTaskIdValid_{false};
     bool inited_{false};
 };
+
+inline void CpuDeviceSqSubmitter::RefreshAicpuTaskId()
+{
+    // 避免算子间的aicpu task id重复
+    aicpuTaskIdValid_ = true;
+    aicpuTaskId_ = TASK_DFX_AICPU_TASK_ID_INVALID;
+    const char* how = "unavailable";
+    if (aicpu::GetTaskAndStreamId != nullptr) {
+        uint64_t taskId = 0;
+        uint32_t streamId = 0;
+        if (aicpu::GetTaskAndStreamId(taskId, streamId) != aicpu::DfxStatusT::AICPU_ERROR_NONE) {
+            how = "query-failed";
+        } else if (taskId > static_cast<uint64_t>(UINT32_MAX)) {
+            how = "out-of-range";
+        } else {
+            aicpuTaskId_ = static_cast<uint32_t>(taskId);
+            how = "ok";
+        }
+    }
+    HCCL_INFO("[CpuDeviceSqSubmitter][%s] opIndex[%u] aicpuTaskId[%u] (%s)", __func__, opIndex_, aicpuTaskId_, how);
+}
+
+inline uint64_t CpuDeviceSqSubmitter::PackUserDfxData()
+{
+    if (opIndex_ == TASK_DFX_OP_INDEX_INVALID) {
+        return DPU_SQE_DFX_DATA_NONE;
+    }
+    if (!aicpuTaskIdValid_) {
+        RefreshAicpuTaskId();
+    }
+    return (static_cast<uint64_t>(aicpuTaskId_) << 32) | opIndex_;
+}
 
 inline uint32_t CpuDeviceSqSubmitter::LoadU32(uint64_t addr)
 {
@@ -162,13 +211,10 @@ inline HcclResult CpuDeviceSqSubmitter::Submit(DpuSqe& sqe, uint32_t& taskId, ui
     // 身份由本接口盖章：taskId 分配权单一，失败 CQE 靠它归因到具体任务
     taskId = nextTaskId_++;
     sqe.taskId = taskId;
+    sqe.userDfxData = PackUserDfxData();
 
     // 整格写全：落格即完整，消费侧取出元素不需要再补任何字段
-    DpuSqe* slot = SqeAt(pi_ % sqDesc_.depth);
-    if (!CopyQueueElem(*slot, sqe)) {
-        HCCL_ERROR("[CpuDeviceSqSubmitter][%s] write SQE failed, taskId[%u]", __func__, taskId);
-        return HCCL_E_INTERNAL;
-    }
+    CopyQueueElem(SqeAt(pi_ % sqDesc_.depth), &sqe);
     // 顺序铁律：本体写全才发布 pi；少了这一步，消费侧可能读到半截元素
     pi_ += 1U;
     StoreU32(sqDesc_.piAddr, pi_);

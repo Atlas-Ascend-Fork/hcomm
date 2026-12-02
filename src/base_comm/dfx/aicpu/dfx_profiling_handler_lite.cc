@@ -75,6 +75,8 @@ static const std::map<TaskParamTypeVal, std::string> TASK_PARAM_TYPE_NAME_MAP = 
     {TaskParamTypeVal::TASK_DPU_NOTIFY_WAIT, "Dpu_Notify_Wait"},
     {TaskParamTypeVal::TASK_DPU_WRITE_WITH_NOTIFY, "Dpu_Write_With_Notify"},
     {TaskParamTypeVal::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY, "Dpu_Write_Reduce_With_Notify"},
+    {TaskParamTypeVal::TASK_DPU_THREAD_NOTIFY_RECORD, "Dpu_ThreadNotify_Record"},
+    {TaskParamTypeVal::TASK_DPU_THREAD_NOTIFY_WAIT, "Dpu_ThreadNotify_Wait"},
     {TaskParamTypeVal::TASK_CCORE_NOTIFY_WAIT, "CCore_Wait"},
     {TaskParamTypeVal::TASK_CCORE_NOTIFY_RECORD, "CCore_Record"},
 };

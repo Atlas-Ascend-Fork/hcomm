@@ -160,6 +160,9 @@ uint32_t DfxProfilingHandler::GetTaskTypeValue(TaskParamType taskType) const
         case TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY:
         case TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY:
         case TaskParamType::TASK_DPU_CHANNEL_FENCE:
+        case TaskParamType::TASK_DPU_THREAD_FENCE:
+        case TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD:
+        case TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT:
             return static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO);
         default:
             return static_cast<uint32_t>(ProfTaskType::TASK_HCCL_INFO);
@@ -174,6 +177,9 @@ bool DfxProfilingHandler::IsSkipReportTaskType(TaskParamType taskType) const
         case TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY:
         case TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY:
         case TaskParamType::TASK_DPU_CHANNEL_FENCE:
+        case TaskParamType::TASK_DPU_THREAD_FENCE:
+        case TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD:
+        case TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT:
         case TaskParamType::TASK_DPU_KERNEL:
         case TaskParamType::TASK_AICPU_KERNEL:
             return true;
@@ -194,6 +200,9 @@ HcclResult DfxProfilingHandler::FillTaskAdditionInfo(const TaskInfo& taskInfo, M
         case TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY:
         case TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY:
         case TaskParamType::TASK_DPU_CHANNEL_FENCE:
+        case TaskParamType::TASK_DPU_THREAD_FENCE:
+        case TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD:
+        case TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT:
             reporterData.type = static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO);
             FillDpuProfInfo(taskInfo, reporterData);
             break;
@@ -413,6 +422,8 @@ void DfxProfilingHandler::FillDpuTaskParaDetails(const TaskInfo& taskInfo, Mspro
             break;
         case TaskParamType::TASK_DPU_NOTIFY_WAIT:
         case TaskParamType::TASK_DPU_CHANNEL_FENCE:
+        case TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD:
+        case TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT:
             dpuProfInfo->notifyID = taskPara.Notify.notifyID;
             break;
         default:

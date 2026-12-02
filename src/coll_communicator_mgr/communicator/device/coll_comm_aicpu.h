@@ -90,6 +90,8 @@ public:
 private:
     HcclResult InitHDCommunicate(CommAicpuParam* commAicpuParam);
     HcclResult WriteOpIndexToTaskExpMem(u32 opIndex);
+    // 把算子序下发到本域全部队列线程，随其后的每条 SQE 带出
+    void UpdateCpuDeviceThreadOpIndex(u32 opIndex);
 
     u32 devId_{0};
     // 通用的通道

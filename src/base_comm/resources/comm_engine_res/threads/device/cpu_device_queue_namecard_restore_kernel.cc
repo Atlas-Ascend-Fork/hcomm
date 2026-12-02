@@ -26,6 +26,13 @@ extern "C" __attribute__((visibility("default"))) uint32_t RunDpuQueueNamecardRe
         return DPU_QUEUE_NAMECARD_RESTORE_FAIL;
     }
     const auto* param = reinterpret_cast<const hccl::DpuQueueNamecardParam*>(args);
+    // 尾表长度由 notifyNum 决定，块不带长度：魔数拦截 host 未追加 id 表或两侧布局不一致
+    if (param->magic != hccl::DPU_PARAM_MAGIC) {
+        HCCL_ERROR(
+            "[RunDpuQueueNamecardRestore] param magic mismatch, got[0x%x] expect[0x%x], kernel/host version skewed",
+            param->magic, hccl::DPU_PARAM_MAGIC);
+        return DPU_QUEUE_NAMECARD_RESTORE_FAIL;
+    }
     // CQ 深度恒为单槽，depth 不合契约会让下游 ci % depth 寻址越界
     if (param->cqDesc.base == 0 || param->cqDesc.piAddr == 0 || param->cqDesc.ciAddr == 0
         || param->cqDesc.elemSize != hccl::DPU_CQE_SIZE || param->cqDesc.depth != hccl::DPU_CQ_DEPTH) {
@@ -48,6 +55,13 @@ extern "C" __attribute__((visibility("default"))) uint32_t RunDpuQueueNamecardRe
         return DPU_QUEUE_NAMECARD_RESTORE_FAIL;
     }
 
+    // 尾部 id 表长度由 notifyNum 推出，参数块本身不带长度，越界只能在这里拦
+    if (param->notifyNum > hccl::DPU_THREAD_NOTIFY_NUM_MAX) {
+        HCCL_ERROR(
+            "[RunDpuQueueNamecardRestore] notifyNum[%u] exceeds limit[%u], param block may be mismatched",
+            param->notifyNum, hccl::DPU_THREAD_NOTIFY_NUM_MAX);
+        return DPU_QUEUE_NAMECARD_RESTORE_FAIL;
+    }
     // 名片只落到线程实体上：handle 为 0 就没有落点，CQ 与 SQ 都会丢失
     if (param->threadHandle == 0) {
         HCCL_ERROR("[RunDpuQueueNamecardRestore] thread handle is null, namecard has no destination.");
@@ -66,8 +80,9 @@ extern "C" __attribute__((visibility("default"))) uint32_t RunDpuQueueNamecardRe
         // 实体未登记：线程销毁与投递竞争时的正常可能，不上报为错误，只是名片落空
         HCCL_WARNING("[RunDpuQueueNamecardRestore] dpu thread entity not found, handle[0x%llx]", param->threadHandle);
     } else {
+        const uint32_t* notifyIds = reinterpret_cast<const uint32_t*>(param + 1);
         entity->SetQueueNamecard(
-            param->sqDesc, param->cqDesc, param->notifyNum, param->notifyHostAddr, param->notifyDevAddr);
+            param->sqDesc, param->cqDesc, param->notifyNum, param->notifyHostAddr, param->notifyDevAddr, notifyIds);
         HCCL_INFO(
             "[RunDpuQueueNamecardRestore] handle[0x%llx], sqBase[0x%llx], cqBase[0x%llx], depth[%u], elemSize[%u], "
             "piAddr[0x%llx], ciAddr[0x%llx]",

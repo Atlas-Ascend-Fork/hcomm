@@ -11,12 +11,18 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <limits>
+#include <memory>
+#include <mutex>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 #include "mockcpp/ApiHook.h"
 #include "../../../hccl_api_base_test.h"
+#define private public
 #include "cpu_thread.h"
+#undef private
 #include "orion_adapter_rts.h"
 #include "orion_adapter_hal.h"
 #include "driver/ascend_hal.h"
@@ -157,6 +163,34 @@ TEST_F(TestCpuThread, Ut_CpuThread_Init_When_Normal_Expect_Return_HCCL_SUCCESS)
     EXPECT_NO_THROW(thread.LaunchTask());
     // 手动 DeInit 完成 teardown：析构前把 isKernelLaunched_ 清掉，避免 StopTaskexpService 自旋等待
     EXPECT_EQ(HCCL_SUCCESS, thread.GetLegacy()->DeInit());
+}
+
+// 扩容只追加增量段：老下标的 id 必须原样保留，否则旧 id 被回收后可能被其他线程复用，
+// device 侧按老下标取到的 DFX 标识会失效或串号
+TEST_F(TestCpuThread, Ut_CpuThread_SupplementNotifyIds_When_Expand_Expect_OldIdsKept)
+{
+    CpuThread thread;
+    thread.SupplementNotifyIds(0, 3);
+    const std::vector<uint32_t> firstIds = thread.GetNotifyIds();
+    ASSERT_EQ(3u, firstIds.size());
+    const uint32_t invalidId = std::numeric_limits<uint32_t>::max();
+    for (uint32_t id : firstIds) {
+        EXPECT_NE(invalidId, id);
+    }
+
+    thread.SupplementNotifyIds(3, 5);
+    const std::vector<uint32_t>& expandedIds = thread.GetNotifyIds();
+    ASSERT_EQ(5u, expandedIds.size());
+    for (size_t i = 0; i < firstIds.size(); ++i) {
+        EXPECT_EQ(firstIds[i], expandedIds[i]) << "old index " << i << " must keep its id";
+    }
+    // 增量段：id 有效，且与老段及彼此都不重复
+    for (size_t i = firstIds.size(); i < expandedIds.size(); ++i) {
+        EXPECT_NE(invalidId, expandedIds[i]);
+        for (size_t j = 0; j < i; ++j) {
+            EXPECT_NE(expandedIds[j], expandedIds[i]) << "duplicated id at index " << i;
+        }
+    }
 }
 
 // 页锁定内存额度比普通内存紧张：aclrtMallocHost 失败时应降级 malloc，通信域仍能正常拉起

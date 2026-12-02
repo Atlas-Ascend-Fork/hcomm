@@ -73,6 +73,10 @@ inline DpuNotifyManager& GetDpuNotifyManager()
 {
     return BaseCommMgr::GetInstance().GetNotifyMgrProc().GetDpuNotifyManager();
 }
+inline DpuNotifyManager& GetCpuThreadNotifyIdManager()
+{
+    return BaseCommMgr::GetInstance().GetNotifyMgrProc().GetCpuThreadNotifyIdManager();
+}
 
 // 设备级访问器：越界回落备份设备并回写 devPhyId_（定义在 base_comm_node_accessors.cc）
 EidInfoMgr& GetEidInfoMgr(uint32_t devPhyId);

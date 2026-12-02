@@ -29,10 +29,16 @@ taskException/
 │   ├── ccuTaskException.h                   # CcuTaskException 类声明
 │   ├── ccuTaskException.cc                  # CCU 任务异常处理实现（指令解析、寄存器读取、错误信息生成）
 │   ├── ndaTaskException.h                   # NdaTaskException 类声明（NDA/RoCE 任务异常独立处理）
-│   └── ndaTaskException.cc                  # NDA（RoCE）异常处理实现（通信域快照、KFC D2H 报文读取、EI0002/EI0018 上报）
-└── aicpu/                                   # AICPU 侧异常处理
-    ├── hcclCommTaskExceptionLite.h          # HcclCommTaskExceptionLite 类声明
-    └── hcclCommTaskExceptionLite.cc         # AICPU 侧异常检测、CQE 解析、错误上报实现
+│   ├── ndaTaskException.cc                  # NDA（RoCE）异常处理实现（通信域快照、KFC D2H 报文读取、EI0002/EI0018 上报）
+│   ├── dpuTaskException.h                   # DpuTaskException / DpuExceptionRecord 类声明（Host DPU 任务异常）
+│   └── dpuTaskException.cc                  # Host DPU 任务异常：legacy 异常区与队列 CQ 失败留痕双来源定位
+├── aicpu/                                   # AICPU 侧异常处理
+│   ├── hcclCommTaskExceptionLite.h          # HcclCommTaskExceptionLite 类声明
+│   ├── hcclCommTaskExceptionLite.cc         # AICPU 侧异常检测、CQE 解析、错误上报实现
+│   ├── dpu_task_exception_lite.h            # DpuTaskExceptionLite 类声明（消费 DPU 线程 CQ）
+│   ├── dpu_task_exception_lite.cc           # CQ 守护：轮询 CQE、组织错误、推进 ci
+│   └── dpu_taskexp_dev_mem_registry.h/.cc   # DPU 异常共享内存注册表
+└── common/res_TE.h                          # 异常区布局等公共定义
 ```
 
 ```text
@@ -54,6 +60,8 @@ ccu_dfx/（位于 base_comm/resources/ccu/ccu_dfx/）
 | `ccu_error_info_v2.h`（位于 `base_comm/resources/ccu/ccu_dfx/`） | Ascend 960 错误信息数据结构定义（CcuLoopContextV2、CcuMissionContextV2） | 被 `ccuTaskException.h` 引用；零外部依赖 |
 | `ccu_dfx_schema.h`（位于 `base_comm/resources/ccu/ccu_dfx/`） | V1/V2 schema 分派接口声明，定义 CcuMissionInfo/CcuLoopInfo 语义输出结构与 CcuVersionOps 分派表项，声明 GetCcuOps 入口 | 依赖 `hccl_types.h` 定义 HcclResult；被 `ccu_dfx_schema.cc` 实现并被 `ccuTaskException.cc` 引用（GetCcuOps 被 ProcessCcuException / PrintPanicLogInfo / DecodeRawMissionInfo / FetchAndDecodeLoopInfo 调用） |
 | `ccu_dfx_schema.cc`（位于 `base_comm/resources/ccu/ccu_dfx/`） | V1/V2 schema 分派实现，按设备类型（950→V1 / 960→V2）选取对应的 Mission/Loop 上下文解码与 CCUM DFX 寄存器打印实现 | 依赖 `ccu_dfx_schema.h` 接口；依赖 `ccu_error_info_v1.h` 的 CcuMissionContext / CcuLoopContext；依赖 `ccu_error_info_v2.h` 的 CcuMissionContextV2 / CcuLoopContextV2；依赖 `adapter_rts_common.h` 的 hrtGetDeviceType 获取设备类型 |
+| `dpuTaskException.h/.cc` | Host DPU 任务异常入口：按 `(deviceId, streamId, taskId)` 定位失败任务，打印上下文并上报 EI0002 | 依赖 `coll_comm_mgr.h` 按 commId 反查线程/设备/异常区；依赖 `cpu_task_pipe.h` 读队列失败留痕（`GetDpuException`/`ClearDpuException`）；依赖 `global_mirror_tasks.h` 查找 TaskInfo |
+| `dpu_task_exception_lite.h/.cc` | AICPU 侧 DPU 线程 CQ 守护：轮询 CQ、解析 CQE、推进 `ci` | 依赖 `coll_comm_aicpu.h` 取通信域 CQ 名片；依赖 `res_TE.h` 的异常区布局 |
 | `hcclCommTaskExceptionLite.h/.cc` | AICPU 侧守护线程，检测 CQE 异常并上报 Host | 依赖 `coll_comm_aicpu.h` 获取 AICPU 通信域；依赖 `error_message_v2.h` 组织 ErrorMessageReport 并通过 HDC 上报 Host |
 
 ### TaskException文件交互
@@ -234,6 +242,44 @@ sequenceDiagram
 ```
 
 ### 异常处理流程
+
+#### Host DPU（队列模式）异常处理流程
+
+Host DPU 模式下任务由通信域内的 DPU 线程通过 SQ/CQ 队列执行，失败痕迹与 legacy 不同：legacy 写独立的 20B 异常区，队列模式则写进 `DpuCqMeta` 的 err 字段——CQE 会被 AICPU 侧 CQ 守护消费掉，只有这份元数据是持久可读的。
+
+```mermaid
+sequenceDiagram
+    participant Runtime
+    participant TaskExceptionHost
+    participant DpuTaskException
+    participant CollCommMgr
+    participant CpuTaskPipe
+    participant GlobalMirrorTasks
+
+    Runtime->>TaskExceptionHost: ProcessCallback
+    TaskExceptionHost->>DpuTaskException: ProcessDpuException(exceptionInfo, host)
+    DpuTaskException->>CollCommMgr: SnapshotCollComms()
+    loop 每个 commId
+        DpuTaskException->>DpuTaskException: GetLegacyExceptionInfo（20B 异常区）
+        alt legacy 命中
+            Note right of DpuTaskException: 读 dstret/opIndex/taskId/streamId，fromQueue=false
+        else 未命中
+            DpuTaskException->>CollCommMgr: GetCpuThread(commId)
+            DpuTaskException->>CpuTaskPipe: GetDpuException(errCode, taskId, streamId, opIndex)
+            Note right of CpuTaskPipe: 读 CqMeta.err*，fromQueue=true
+        end
+    end
+    alt record.errCode == 0
+        DpuTaskException-->>TaskExceptionHost: HCCL_E_NOT_FOUND（非 DPU 任务，继续下一级分发）
+    else 命中
+        DpuTaskException->>GlobalMirrorTasks: FindTaskInfo(deviceid, streamId, taskId)
+        DpuTaskException->>DpuTaskException: HandleDpuErrorReport（打印上下文 + EI0002）
+        DpuTaskException->>CpuTaskPipe: ClearDpuException()
+        Note right of CpuTaskPipe: 失败记录只一份，不清会让下次回调重复上报
+    end
+```
+
+**失败留痕的写入约定**：执行段失败时先写 `errTaskId`/`errStreamId`/`errOpIndex`，内存屏障之后再写 `errCode`；读侧见到 `errCode` 非 0 才认为其余字段已落全。清理同样只由 host 侧异常回调做一次。
 
 #### Aicpu模式Host侧异常处理流程
 
@@ -629,6 +675,19 @@ classDiagram
 | `GetGroupRankInfo(const TaskInfo&)` | 私有 | [in] taskInfo | string | 从 TaskInfo 中获取 group/rankSize/rankId 信息 |
 | `GetAicpuCqeErrRemoteLocalIdByRankId(CollComm*, uint32_t, u32&)` | 私有 | [in] collComm, [in] rankid, [out] remoteLocalId | void | 通过 RankGraph 获取远端 rank 对应的 LocalId |
 | `GetAicpuCqeErrNetInstanceByRankId(CollComm*, uint32_t, string&)` | 私有 | [in] collComm, [in] rankid, [out] netInstanceId | void | 通过 RankGraph 获取远端 rank 对应的 NetInstanceId |
+
+### DpuTaskException
+
+| 接口 | 类型 | 参数 | 返回值 | 功能说明 |
+|------|------|------|--------|----------|
+| `ProcessDpuException(const rtExceptionInfo_t*, const TaskExceptionHost&)` | 公有静态 | [in] exceptionInfo, [in] host | `HcclResult` | DPU 任务异常入口：双来源定位失败任务（legacy 20B 异常区 / 队列 `CqMeta` err 字段），命中后上报 EI0002 并清零留痕；未命中返回 `HCCL_E_NOT_FOUND`，由调用方继续 NDA / 通用分发 |
+| `GetLegacyExceptionInfo(const rtExceptionInfo_t*, const string&, DpuExceptionRecord&, DpuTaskExpMemRef&)` | 私有静态 | [in] exceptionInfo, [in] commId, [out] record, [out] expRef | `HcclResult` | legacy 来源：按 commId 反查异常区地址，读 dstret（错误码）、opIndex、taskId、streamId |
+| `GetQueueExceptionInfo(const rtExceptionInfo_t*, const string&, DpuExceptionRecord&, shared_ptr<CpuThread>&)` | 私有静态 | [in] exceptionInfo, [in] commId, [out] record, [out] cpuThread | `HcclResult` | 队列来源：取通信域 CpuThread 的 `CpuTaskPipe`，`GetDpuException` 读失败留痕；deviceId 不匹配视为非本设备 |
+| `ClearDpuExceptionInfo(const rtExceptionInfo_t*, const string&, CpuTaskPipe*)` | 私有静态 | [in] exceptionInfo, [in] commId, [in] queuePipe | `HcclResult` | 队列来源清 `errCode` 等字段；legacy 来源 memset 异常区。失败记录只一份，不清会重复上报 |
+| `ReportDpuException(const rtExceptionInfo_t*, const DpuExceptionRecord&, const string&, const TaskExceptionHost&)` | 私有静态 | [in] exceptionInfo, [in] record, [in] commId, [in] host | `HcclResult` | 按 `(deviceid, streamId, taskId)` 在镜像队列定位失败任务，交给 `HandleDpuErrorReport` 打印上下文并上报 |
+| `PrintDpuTaskContextInfo(uint32_t, const TaskInfo&, const string&)` | 私有静态 | [in] deviceId, [in] taskInfo, [in] stageErrInfo | void | 打印失败任务前最多 50 条上下文，图例覆盖 SDMA 与 DPU 线程级类型 |
+
+`DpuExceptionRecord` 为定位结果载体：`errCode`（错误码）、`taskId` / `streamId` / `opIndex`（失败任务标识）、`fromQueue`（区分 legacy / 队列来源）。
 
 ### CcuTaskException
 

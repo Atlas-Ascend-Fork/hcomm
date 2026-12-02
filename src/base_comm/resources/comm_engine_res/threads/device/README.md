@@ -92,8 +92,9 @@ device/
 | 接口 | 说明 |
 |------|------|
 | `HcclResult MakeCpuDeviceThread(ThreadType threadType, const char* commId, int32_t deviceLogicId, uint32_t deviceType, bool& isCpuDeviceThread, std::shared_ptr<hccl::Thread>& outThread)` | 按参数块 `threadType` 分流：非 `THREAD_TYPE_CPU` 返回成功且 `isCpuDeviceThread == false`，调用方走 `AicpuTsThread` 原路；是则构建实体并登记进登记表，`outThread` 必定非空；构建失败直接上抛，退回原路会造出错类型的实体。 |
-| `void SetQueueNamecard(const QueueDescriptor& sqDesc, const QueueDescriptor& cqDesc, uint32_t notifyNum, uint64_t notifyHostAddr, uint64_t notifyDevAddr)` | 队列名片回填：初始化 SQ 提交器、保存 CQ 描述与 notify 寻址，成功才置 `namecardReady_`；SQ 提交器初始化失败时名片不置就绪。 |
-| `void UpdateNotifyInfo(uint32_t notifyNum, uint64_t notifyHostAddr, uint64_t notifyDevAddr)` | notify 扩容后回填新的容量与 host/device 侧 notify 寻址。 |
+| `void SetQueueNamecard(const QueueDescriptor& sqDesc, const QueueDescriptor& cqDesc, uint32_t notifyNum, uint64_t notifyHostAddr, uint64_t notifyDevAddr, const uint32_t* notifyIds)` | 队列名片回填：初始化 SQ 提交器、保存 CQ 描述、notify 寻址与 id 表，成功才置 `namecardReady_`；SQ 提交器初始化失败时名片不置就绪。 |
+| `void UpdateNotifyInfo(uint32_t notifyNum, uint64_t notifyHostAddr, uint64_t notifyDevAddr, const uint32_t* notifyIds)` | notify 扩容后回填新的容量、host/device 侧 notify 寻址与 id 表。 |
+| `HcclResult GetDfxNotifyId(uint32_t notifyIdx, uint32_t& notifyId) const` | 按 notify 下标从 id 表取 DFX 标识；表由 host 侧随参数块带来，该 id 与硬件 notify id 不同源。 |
 
 ### cpu_device_thread_registry.h（handle → 实体登记表）
 
@@ -112,8 +113,8 @@ device/
 
 | 接口 | 说明 |
 |------|------|
-| `uint32_t RunDpuQueueNamecardRestore(void* args)` | 队列名片投递入口（参数块 `DpuQueueNamecardParam`）：校验 SQ/CQ 描述与句柄后按 `threadHandle` 反查实体，回填名片（`SetQueueNamecard`）；实体未登记（线程销毁与投递竞争）仅告警并返回成功。 |
-| `uint32_t RunCpuThreadNotifyAddrUpdate(void* args)` | notify 地址更新入口（参数块 `CpuThreadNotifyAddrUpdateParam`）：校验句柄/容量/地址非零后按 `threadHandle` 反查实体，回填新 notify 寻址（`UpdateNotifyInfo`）；实体未登记报错。 |
+| `uint32_t RunDpuQueueNamecardRestore(void* args)` | 队列名片投递入口（参数块 `DpuQueueNamecardParam`，尾部紧跟 `notifyNum` 个 notify id）：校验 SQ/CQ 描述与句柄后按 `threadHandle` 反查实体，回填名片（`SetQueueNamecard`）；实体未登记（线程销毁与投递竞争）仅告警并返回成功。 |
+| `uint32_t RunCpuThreadNotifyAddrUpdate(void* args)` | notify 地址更新入口（参数块 `CpuThreadNotifyAddrUpdateParam`，尾部同样紧跟 notify id 表）：校验句柄/容量/地址非零后按 `threadHandle` 反查实体，回填新 notify 寻址与 id 表（`UpdateNotifyInfo`）；实体未登记报错。 |
 
 ### device_thread_pub.h（device 侧线程 C 接口族）
 
