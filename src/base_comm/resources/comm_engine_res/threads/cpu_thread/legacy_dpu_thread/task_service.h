@@ -11,6 +11,7 @@
 #ifndef TASK_SERVICE_H
 #define TASK_SERVICE_H
 
+#include <atomic>
 #include <functional>
 #include <unordered_map>
 #include <mutex>
@@ -23,7 +24,7 @@
 namespace Hccl {
 /**
  * 1. 使用共享 HBM 内存传递任务信息和数据
- * 2. 内存布局(shmemPtr_)分为两块等长区域：
+ * 2. 内存布局(npu2dpuMem_/dpu2npuMem_)分为两块等长区域：
  *    - NPU -> DPU (npu2dpuShmem)
  * +----------------+---------------------------+------------------+--------------------+----------------+
  * | flag (uint8_t) | taskType (256字节定长空间) | msgId (uint32_t) | timeout (uint32_t) |      data      |
@@ -38,7 +39,7 @@ namespace Hccl {
  * +----------------+
  */
 /**
- * @note ABI：本类经 ccl_dpu.map 跨 so 导出，两库必须同版本配套；新增成员会改变 sizeof/布局，
+ * @note ABI：本类经 ccl_dpu.map 跨 so 导出，两库必须同版本配套；新增非静态数据成员会改变 sizeof/布局，
  *       修改构造/析构签名会改变导出符号并须同步 ccl_dpu.map。
  */
 class TaskService {
@@ -62,11 +63,24 @@ public:
     void* GetTaskExpMem() const { return taskExpMem_; }
 
 private:
-    HcclResult WriteFlag(uint8_t* flagPtr, uint8_t newFlag) const;
+    // 控制头布局常量：CTRL_HDR_READ_LEN 同时作为 ctrlHdr 定长数组的编译期尺寸
+    static constexpr uint32_t CTRL_HDR_FLAG_LENGTH = 1;
+    static constexpr uint32_t TASKTYPE_ADDR_LENGTH = 256;
+    static constexpr uint32_t CTRL_HDR_MSG_ID_LEN = 4;
+    static constexpr uint32_t TIMEOUT_SIZE_BYTE = 4; // timeout字段长度为4字节，表示超时时间，单位为秒
+    static constexpr uint32_t CTRL_HDR_DATA_SIZE_LEN = 8; // size_t 在不同平台上长度不同，取最大值
+    static constexpr uint32_t CTRL_HDR_DEFAULT_DATA_LEN = 512;
+    // 控制信息长度：|flag|taskType|msgId|timeout|dataSize|，其后的 data 段长度由 dataSize 字段在运行期给出
+    static constexpr uint32_t CTRL_HDR_BASE_LEN = CTRL_HDR_FLAG_LENGTH + TASKTYPE_ADDR_LENGTH + CTRL_HDR_MSG_ID_LEN
+                                                  + TIMEOUT_SIZE_BYTE + CTRL_HDR_DATA_SIZE_LEN;
+    // 单次从 deviceMem 读入的长度 = 控制信息 + 随行默认数据，编译期常量，避免运行期长度放大为栈溢出
+    static constexpr uint32_t CTRL_HDR_READ_LEN = CTRL_HDR_BASE_LEN + CTRL_HDR_DEFAULT_DATA_LEN;
+
+    HcclResult WriteFlag(std::atomic<uint8_t>* flagPtr, uint8_t newFlag) const;
     // 空闲只读 1 字节 flag，确认有任务后再读整块控制头
     HcclResult ReadFlag(uint8_t& flag) const;
-    // ctrlHdr 尺寸由 CTRL_HDR_READ_LEN 固定，不接收调用方长度
-    HcclResult ReadControlHeader(uint8_t* ctrlHdr) const;
+    // ctrlHdr 以定长数组引用传入，长度由类型携带，避免退化为裸指针
+    HcclResult ReadControlHeader(uint8_t (&ctrlHdr)[CTRL_HDR_READ_LEN]) const;
     HcclResult ReadTaskType(const uint8_t* ctrlHdr, const uint8_t* srcTaskTypePtr, std::string& taskTypeStr) const;
     HcclResult ExecuteTask(uint8_t* ctrlHdr, uint8_t* srcPtr, std::string taskTypeStr);
     HcclResult SynchronizeControlInfo();

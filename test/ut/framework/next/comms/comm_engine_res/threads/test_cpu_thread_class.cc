@@ -535,7 +535,7 @@ TEST_F(TestCpuThread, Ut_CpuThread_WaitKernelTerminate_When_AckAlreadySet_Expect
 
 TEST_F(TestCpuThread, Ut_CpuThread_WaitKernelTerminate_When_PeerAck_Expect_Success)
 {
-    // 宿主 CAS 写 2（DEVICE_SIGNAL_SECOND）后，观察线程原子回写 3，握手循环应正常退出
+    // 宿主原子写 2（DEVICE_SIGNAL_SECOND）后，观察线程原子回写 3，握手循环应正常退出
     g_signalBuf[0] = 0;
     std::atomic<bool> sawSecond{false};
     std::thread ackThread(WaitAndAckTerminateSignal, &sawSecond);

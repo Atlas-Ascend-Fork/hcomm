@@ -23,6 +23,7 @@
 #include "orion_adapter_hal.h"
 #include "driver/ascend_hal.h"
 #include "log.h"
+#include "common/cast_utils_pub.h"
 #include "env_config/env_config_v2.h"
 
 namespace hccl {
@@ -284,22 +285,15 @@ HcclResult CpuThreadBase::WaitKernelTerminate()
     }
 
     // 先读取是否有dpu线程回写的退出信号
-    uint8_t flag = __atomic_load_n(static_cast<uint8_t*>(dputagHostPtr_), __ATOMIC_ACQUIRE);
+    auto* flagAtomic = ReinterpretAs<std::atomic<uint8_t>*>(dputagHostPtr_);
+    uint8_t flag = flagAtomic->load(std::memory_order_acquire);
     if (flag == DEVICE_SIGNAL_THIRD) {
         return HCCL_SUCCESS; // dpu线程已退出
     }
-    // CAS 写 2：若 TaskRun 已回写 3，CAS 失败并保留 3，避免 2 覆盖 3 后永久等待
-    while (!__atomic_compare_exchange_n(
-        static_cast<uint8_t*>(dputagHostPtr_), &flag, DEVICE_SIGNAL_SECOND, false, __ATOMIC_ACQ_REL,
-        __ATOMIC_ACQUIRE)) {
-        if (flag == DEVICE_SIGNAL_THIRD) {
-            return HCCL_SUCCESS;
-        }
-        std::this_thread::sleep_for(std::chrono::microseconds(1));
-    }
+    flagAtomic->store(DEVICE_SIGNAL_SECOND, std::memory_order_release);
     // 无超时上限：kernel 未退出就释放共享内存会与其读写冲突，必须等到退出信号
     do {
-        flag = __atomic_load_n(static_cast<uint8_t*>(dputagHostPtr_), __ATOMIC_ACQUIRE);
+        flag = flagAtomic->load(std::memory_order_acquire);
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     } while (flag != DEVICE_SIGNAL_THIRD);
     return HCCL_SUCCESS;

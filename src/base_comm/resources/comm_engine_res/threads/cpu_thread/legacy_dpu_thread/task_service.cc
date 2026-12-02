@@ -17,23 +17,13 @@
 #include <mutex>
 #include "orion_adapter_rts.h"
 #include "log.h"
+#include "common/cast_utils_pub.h"
 #include "dpu_kernel_entrance.h"
 #include "dpu_types.h"
 
 namespace Hccl {
-constexpr uint32_t CTRL_HDR_FLAG_LENGTH = 1;
-constexpr uint32_t TASKTYPE_ADDR_LENGTH = 256;
-constexpr uint32_t CTRL_HDR_MSG_ID_LEN = 4;
-constexpr uint32_t TIMEOUT_SIZE_BYTE = 4;      // timeout字段长度为4字节，表示超时时间，单位为秒
-constexpr uint32_t CTRL_HDR_DATA_SIZE_LEN = 8; // size_t 在不同平台上长度不同，取最大值
-constexpr uint32_t CTRL_HDR_DEFAULT_DATA_LEN = 512;
-
-// 控制信息长度：|flag|taskType|msgId|timeout|dataSize|，其后的 data 段长度由 dataSize 字段在运行期给出
-constexpr uint32_t CTRL_HDR_BASE_LEN
-    = CTRL_HDR_FLAG_LENGTH + TASKTYPE_ADDR_LENGTH + CTRL_HDR_MSG_ID_LEN + TIMEOUT_SIZE_BYTE + CTRL_HDR_DATA_SIZE_LEN;
-// 单次从 deviceMem 读入的长度 = 控制信息 + 随行默认数据。必须是编译期常量：它既是 ctrlHdr 栈缓冲尺寸，
-// 也是 ReadControlHeader 的拷贝上限；写成运行期值即成 VLA（非标准 C++），且任一加数改为可配置长度会放大为栈溢出
-constexpr uint32_t CTRL_HDR_READ_LEN = CTRL_HDR_BASE_LEN + CTRL_HDR_DEFAULT_DATA_LEN;
+// flag 字节位于裸共享内存，按 std::atomic<uint8_t> 访问的前提是平台实现 lock-free
+static_assert(std::atomic<uint8_t>::is_always_lock_free, "TaskService 依赖 uint8_t 原子 lock-free");
 
 constexpr uint8_t MEMORY_DEVIDE = 2;
 
@@ -117,24 +107,24 @@ HcclResult TaskService::TaskGetDpuTaskInfoRegister(GetDpuTaskInfoCallbackTemplat
     return HCCL_SUCCESS;
 }
 
-HcclResult TaskService::WriteFlag(uint8_t* flagPtr, uint8_t newFlag) const
+HcclResult TaskService::WriteFlag(std::atomic<uint8_t>* flagPtr, uint8_t newFlag) const
 {
-    // 与 ProcessTaskOk CAS、DeInit 握手共用同一字节，统一原子写
-    __atomic_store_n(flagPtr, newFlag, __ATOMIC_RELEASE);
+    // 与 ProcessTaskOk 清 flag、DeInit 握手共用同一字节，统一原子写
+    flagPtr->store(newFlag, std::memory_order_release);
     return HCCL_SUCCESS;
 }
 
 HcclResult TaskService::ReadFlag(uint8_t& flag) const
 {
-    // 只读 flag 字节，与 CAS/WriteFlag 保持原子口径
-    flag = __atomic_load_n(static_cast<uint8_t*>(npu2dpuMem_), __ATOMIC_ACQUIRE);
+    // 只读 flag 字节，与 WriteFlag 保持原子口径
+    flag = ReinterpretAs<std::atomic<uint8_t>*>(npu2dpuMem_)->load(std::memory_order_acquire);
     return HCCL_SUCCESS;
 }
 
-HcclResult TaskService::ReadControlHeader(uint8_t* ctrlHdr) const
+HcclResult TaskService::ReadControlHeader(uint8_t (&ctrlHdr)[CTRL_HDR_READ_LEN]) const
 {
     // flag 字节单独原子读，其余控制头一次性拷贝，避免整块 memcpy_s 触碰 flag
-    ctrlHdr[0] = __atomic_load_n(static_cast<uint8_t*>(npu2dpuMem_), __ATOMIC_ACQUIRE);
+    ctrlHdr[0] = ReinterpretAs<std::atomic<uint8_t>*>(npu2dpuMem_)->load(std::memory_order_acquire);
     errno_t ret = memcpy_s(
         ctrlHdr + 1, CTRL_HDR_READ_LEN - 1, static_cast<const uint8_t*>(npu2dpuMem_) + 1, CTRL_HDR_READ_LEN - 1);
     if (ret != EOK) {
@@ -264,7 +254,7 @@ HcclResult TaskService::ExecuteTask(uint8_t* ctrlHdr, uint8_t* srcPtr, std::stri
     }
 
     // copy data
-    // ctrlHdr 是 1 字节对齐的栈缓冲，reinterpret_cast 直读 size_t 属未对齐 UB，改 memcpy_s 读
+    // ctrlHdr 为 1 字节对齐的栈缓冲，用 memcpy_s 读取 dataLen，避免未对齐访问
     uint64_t dataLen{0};
     errno_t ret = memcpy_s(
         &dataLen, sizeof(dataLen),
@@ -281,20 +271,19 @@ HcclResult TaskService::ExecuteTask(uint8_t* ctrlHdr, uint8_t* srcPtr, std::stri
         return HCCL_E_PARA;
     }
     uint32_t ctrlHdrLen = CTRL_HDR_BASE_LEN;
-    /* ctrlHdr提前从deviceMem copy一定长度，如果长度够，直接从ctrlHdr copy，减少一次aclmemcpy耗时 */
     bool dataInCtrlHdr = false;
     uint8_t* dataPtr = nullptr;
 
     // srcPtr 必须落在 npu2dpuMem_ 内；统一换算偏移供大小包使用
-    const uintptr_t srcAddr = reinterpret_cast<uintptr_t>(srcPtr);
-    const uintptr_t baseAddr = reinterpret_cast<uintptr_t>(npu2dpuMem_);
+    const uintptr_t srcAddr = ReinterpretAs<uintptr_t>(srcPtr);
+    const uintptr_t baseAddr = ReinterpretAs<uintptr_t>(npu2dpuMem_);
     if (srcAddr < baseAddr) {
         HCCL_ERROR("[TaskService::%s] srcPtr[%p] before npu2dpuMem_[%p]", __func__, srcPtr, npu2dpuMem_);
         return HCCL_E_PTR;
     }
     const uint64_t srcOffset = static_cast<uint64_t>(srcAddr - baseAddr);
 
-    // 仅 srcPtr 无偏移且 payload 已预读进快照时，才直接从 ctrlHdr 取数
+    // 仅 srcPtr 无偏移且 payload 已预读进快照时，才直接从 ctrlHdr 取数，省去一次 device 拷贝
     const bool payloadInCtrlHdr = (CTRL_HDR_READ_LEN >= ctrlHdrLen + dataLen) && (srcOffset == 0);
     if (!payloadInCtrlHdr) {
         if (srcOffset + ctrlHdrLen + dataLen > static_cast<uint64_t>(shmemSize_)) {
@@ -335,7 +324,7 @@ HcclResult TaskService::ExecuteTask(uint8_t* ctrlHdr, uint8_t* srcPtr, std::stri
             return HCCL_E_MEMORY;
         }
     }
-    auto callbackRet = callback(reinterpret_cast<uint64_t>(hostMem_), dataLen);
+    auto callbackRet = callback(ReinterpretAs<uint64_t>(hostMem_), dataLen);
     HcclResult retVal = HCCL_SUCCESS;
     if (callbackRet != 0) {
         // 读取最后入队DPU任务的taskId/streamId，写入共享内存供host侧taskexception回调使用
@@ -368,7 +357,7 @@ HcclResult TaskService::SynchronizeControlInfo()
     CHK_PTR_NULL(dpu2npuMem_);
     // 只拷贝 taskType/msgId，跳过 flag 字节；响应 flag 先原子清 0，拷贝完成后再置 1
     int32_t controlDataSize = sizeof(char) * TASKTYPE_ADDR_LENGTH + sizeof(uint32_t);
-    __atomic_store_n(static_cast<uint8_t*>(dpu2npuMem_), 0, __ATOMIC_RELEASE);
+    ReinterpretAs<std::atomic<uint8_t>*>(dpu2npuMem_)->store(0, std::memory_order_release);
     HCCL_INFO("[TaskService::TaskRun] Send response: npu2dpu -> dpu2npu memcpy");
     errno_t ret = memcpy_s(
         static_cast<uint8_t*>(dpu2npuMem_) + sizeof(uint8_t), controlDataSize,
@@ -382,21 +371,15 @@ HcclResult TaskService::SynchronizeControlInfo()
 
     uint8_t newFlag = 1;
     HCCL_INFO("[TaskService::TaskRun] Send response: Set dpu2npu flag -> 1");
-    static_cast<std::atomic<uint8_t>*>(dpu2npuMem_)->store(newFlag, std::memory_order_release);
+    ReinterpretAs<std::atomic<uint8_t>*>(dpu2npuMem_)->store(newFlag, std::memory_order_release);
     return HCCL_SUCCESS;
 }
 
 HcclResult TaskService::ProcessTaskOk(uint8_t* ctrlHdr, uint8_t* srcFlagPtr, uint8_t* srcTaskTypePtr)
 {
     std::string taskTypeStr;
-    // CAS 清 TASK_OK：若 DeInit 已写 TASK_TERMINATE，失败并保留终止信号，避免 0 覆盖 2
-    auto* flagAtomic = reinterpret_cast<std::atomic<uint8_t>*>(srcFlagPtr);
-    uint8_t expected = TASK_OK;
-    if (!flagAtomic->compare_exchange_strong(expected, TASK_UNSET, std::memory_order_acq_rel)) {
-        HCCL_INFO("[TaskService::%s] flag changed from TASK_OK to [%u] before ack, skip task.", __func__, expected);
-        return HCCL_SUCCESS;
-    }
     HCCL_INFO("[TaskService::TaskRun] Set npu2dpu flag -> %u.", TASK_UNSET);
+    CHK_RET(WriteFlag(ReinterpretAs<std::atomic<uint8_t>*>(srcFlagPtr), TASK_UNSET));
     CHK_RET(ReadTaskType(ctrlHdr, srcTaskTypePtr, taskTypeStr));
     CHK_RET(ExecuteTask(ctrlHdr, srcFlagPtr, taskTypeStr));
     // 取副本后锁外执行，避免回调体再触发注册时自锁（同 callbacks_ 口径）
@@ -414,7 +397,7 @@ HcclResult TaskService::ProcessTaskOk(uint8_t* ctrlHdr, uint8_t* srcFlagPtr, uin
 
 HcclResult TaskService::ExecuteExit(uint8_t* srcFlagPtr) const
 {
-    CHK_RET(WriteFlag(srcFlagPtr, TASK_TERMINATE_RESPONSE));
+    CHK_RET(WriteFlag(ReinterpretAs<std::atomic<uint8_t>*>(srcFlagPtr), TASK_TERMINATE_RESPONSE));
     HCCL_INFO("[TaskService::TaskRun] Exiting.");
     return HCCL_SUCCESS;
 }
@@ -446,7 +429,7 @@ HcclResult TaskService::TaskRun()
     // 收编前由 kernel 入口在 TaskRun 失败时写退出信号，现下沉进本类：异常退出也要让 NPU 侧看到终止响应
     if (ret != HCCL_SUCCESS) {
         // 失败退出也走原子写，避免与终止握手混用
-        HcclResult writeRet = WriteFlag(static_cast<uint8_t*>(npu2dpuMem_), TASK_TERMINATE_RESPONSE);
+        HcclResult writeRet = WriteFlag(ReinterpretAs<std::atomic<uint8_t>*>(npu2dpuMem_), TASK_TERMINATE_RESPONSE);
         if (writeRet != HCCL_SUCCESS) {
             HCCL_ERROR("[TaskService::%s] set exit flag failed: %d", __func__, writeRet);
             return writeRet;
@@ -492,8 +475,9 @@ HcclResult TaskService::TaskRunImpl()
         switch (flag) {
             case TASK_OK:
                 CHK_RET(ReadControlHeader(ctrlHdr));
-                // flag 与控制头是两次读：若期间被改成 TASK_TERMINATE，先复检快照首字节；
-                // 复检到 CAS 之间的残余窗口由 ProcessTaskOk 的 CAS 兜底
+                // flag 与整块控制头来自两次独立读：若两次读之间 DeInit 写入 TASK_TERMINATE，
+                // ProcessTaskOk 的 WriteFlag(TASK_UNSET) 会覆盖终止请求，导致 WaitKernelTerminate 永久等待。
+                // 以控制头快照首字节为准，发现 flag 已变化则回主循环按最新值处理。
                 if (ctrlHdr[0] != TASK_OK) {
                     HCCL_INFO(
                         "[TaskService::TaskRun] flag changed during ctrlHdr read: snapshot[%u], expect[%u], re-poll.",

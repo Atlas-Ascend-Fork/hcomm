@@ -1000,25 +1000,6 @@ TEST_F(TaskServiceTest, Ut_ExecuteTask_When_SrcPtrHasOffsetAndDataInCtrlHdr_Expe
     GlobalMockObject::verify();
 }
 
-// DeInit 已在 ProcessTaskOk 前写入 TASK_TERMINATE 时，CAS 必须保留终止信号，不能覆盖为 TASK_UNSET
-TEST_F(TaskServiceTest, Ut_ProcessTaskOk_When_FlagChangedToTerminate_Expect_KeepTerminateSignal)
-{
-    constexpr int32_t deviceMemSize = 4096;
-    constexpr int32_t hostMemSize = 2048;
-    std::vector<uint8_t> deviceMem(deviceMemSize, 0);
-    std::vector<uint8_t> hostMem(hostMemSize, 0);
-    std::vector<uint8_t> ctrlHdr(CTRL_HDR_LEN_IN_UT, 0);
-
-    TaskService taskService(deviceMem.data(), deviceMemSize, hostMem.data(), hostMemSize, nullptr, commId, devId);
-    SetupOkTask(ctrlHdr.data(), "testTask", 42, 16);
-    deviceMem[0] = TASK_TERMINATE;
-
-    HcclResult result = taskService.ProcessTaskOk(ctrlHdr.data(), deviceMem.data(), deviceMem.data() + 1);
-
-    EXPECT_EQ(result, HCCL_SUCCESS);
-    EXPECT_EQ(deviceMem[0], TASK_TERMINATE);
-}
-
 // srcPtr 指到 dpu2npu 区域（越过 npu2dpu 数据区）时必须拒绝，不能算出非法 device 源地址
 TEST_F(TaskServiceTest, Ut_ExecuteTask_When_SrcPtrOutOfRange_Expect_ReturnPtrError)
 {

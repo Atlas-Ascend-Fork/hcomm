@@ -11,7 +11,6 @@
 #ifndef HCOMM_ADAPTER_RTS_H
 #define HCOMM_ADAPTER_RTS_H
 
-#include <cstddef>
 #include <cstdint>
 
 #include "acl/acl_rt.h"
