@@ -40,12 +40,16 @@ std::string P2PTransport::Describe() const
     msg += StringFormat("exchangeDataSize=%u, ", exchangeDataSize);
     u32 pos = 0;
     for (auto& it : rmtNotifyVec) {
-        msg += StringFormat("rmtNotify[%u]=%s, ", pos, it->Describe().c_str());
+        if (it != nullptr) {
+            msg += StringFormat("rmtNotify[%u]=%s, ", pos, it->Describe().c_str());
+        } else {
+            msg += StringFormat("rmtNotify[%u]=nullptr, ", pos);
+        }
         pos++;
     }
 
     pos = 0;
-    for (auto& it : rmtNotifyVec) {
+    for (auto& it : rmtBufferVec) {
         if (it != nullptr) {
             msg += StringFormat("rmtBuffer[%u]=%s, ", pos, it->Describe().c_str());
         } else {
