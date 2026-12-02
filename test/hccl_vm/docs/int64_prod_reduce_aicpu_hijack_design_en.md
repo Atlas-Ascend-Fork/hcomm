@@ -615,7 +615,7 @@ LD_PRELOAD a strong definition of the mangled C++ symbol for `RunAicpuReduce` to
 | Northbound data-plane reduction primitive | `include/hcomm_primitives.h:164`; implementation `src/base_comm/primitives/api_c_adpt/{cpu,aicpu_ts}_primitives_c_adpt.cc` |
 | Southbound SDMA reduce (rejects 64-bit/PROD) | `src/legacy/ascend950/interface/aicpu_ts_thread_interface.cc:35 / :39 / :148` |
 | Export allowlist (symbol hiding mechanism) | `src/legacy/ascend950/ccl_dpu.map` |
-| **version-script (seam ❌ not deployed)**: host `libhccl_v2.so`←`hccl_v2.map`, device `libccl_kernel.so`←`ascend910/framework/ccl_kernel.map`, `libaicpu_custom.so`←`aicpu_custom.map` — all three **do not** register `HcclAicpuLocalReduce` (because this symbol does not exist in the hcomm source code at all); for the hcomm device side to take effect, it must be added to `ccl_kernel.map` and `aicpu_custom.map` | `hccl_v2.map:15` / `ccl_kernel.map` / `aicpu_custom.map` |
+| **version-script (seam ❌ not deployed)**: host `libhccl_v2.so`←`hccl_v2.map`, device `libccl_kernel.so`←`src/ccl_kernel.map`, `libaicpu_custom.so`←`src/aicpu_custom.map` — all three **do not** register `HcclAicpuLocalReduce` (because this symbol does not exist in the hcomm source code at all); for the hcomm device side to take effect, it must be added to `ccl_kernel.map` and `aicpu_custom.map` | `hccl_v2.map:15` / `ccl_kernel.map` / `aicpu_custom.map` |
 | Default-visibility exported symbol reference | `src/base_comm/resources/comm_engine_res/threads/device/aicpu_thread_kernel.h:17` |
 | Enumeration forward/reverse mappings | `src/legacy/ascend950/common/types/data_type.h:94 / :103`; `reduce_op.h:42 / :51` |
 | 910 cross-.so vector reduce entry point | `test/stub/depends/include/hcomm-legacy/hccl_tbe_task.h:19 / :44` |

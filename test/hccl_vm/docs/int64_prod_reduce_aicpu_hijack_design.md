@@ -614,7 +614,7 @@ LD_PRELOAD 强定义 `RunAicpuReduce` 的 mangled C++ 符号抢占 `ccl_kernel`�
 | 北向数据面归约原语 | `include/hcomm_primitives.h:164`；实现 `src/base_comm/primitives/api_c_adpt/{cpu,aicpu_ts}_primitives_c_adpt.cc` |
 | 南向 SDMA reduce（拒 64bit/PROD） | `src/legacy/ascend950/interface/aicpu_ts_thread_interface.cc:35 / :39 / :148` |
 | 导出白名单（符号隐藏机制） | `src/legacy/ascend950/ccl_dpu.map` |
-| **version-script（接缝 ❌ 未落地）**：host `libhccl_v2.so`←`hccl_v2.map`、device `libccl_kernel.so`←`ascend910/framework/ccl_kernel.map`、`libaicpu_custom.so`←`aicpu_custom.map`——三者**均未**登记 `HcclAicpuLocalReduce`（因该符号在 hcomm 源码中根本不存在）；若要 hcomm device 侧生效须补进 `ccl_kernel.map` 与 `aicpu_custom.map` | `hccl_v2.map:15` / `ccl_kernel.map` / `aicpu_custom.map` |
+| **version-script（接缝 ❌ 未落地）**：host `libhccl_v2.so`←`hccl_v2.map`、device `libccl_kernel.so`←`src/ccl_kernel.map`、`libaicpu_custom.so`←`src/aicpu_custom.map`——三者**均未**登记 `HcclAicpuLocalReduce`（因该符号在 hcomm 源码中根本不存在）；若要 hcomm device 侧生效须补进 `ccl_kernel.map` 与 `aicpu_custom.map` | `hccl_v2.map:15` / `ccl_kernel.map` / `aicpu_custom.map` |
 | 默认可见导出符号范例 | `src/base_comm/resources/comm_engine_res/threads/device/aicpu_thread_kernel.h:17` |
 | 枚举正/反向映射 | `src/legacy/ascend950/common/types/data_type.h:94 / :103`；`reduce_op.h:42 / :51` |
 | 910 跨 .so 向量归约入口 | `test/stub/depends/include/hcomm-legacy/hccl_tbe_task.h:19 / :44` |

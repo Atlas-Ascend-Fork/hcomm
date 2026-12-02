@@ -11,7 +11,7 @@
 # 定义 ccl_kernel 动态链接库，在 device 侧使用
 add_library(ccl_kernel SHARED)
 target_sources(ccl_kernel PRIVATE
-    ${CMAKE_CURRENT_LIST_DIR}/plf_resource_runtime_register.cc
+    ${HCOMM_DIR}/src/legacy/ascend910/framework/plf_resource_runtime_register.cc
 )
 
 # 预处理宏定义
@@ -370,7 +370,7 @@ endif()
 add_custom_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/ccl_kernel.json
     COMMAND ${HI_PYTHON} ${HCOMM_DIR}/cmake/scripts/parser_ini.py
-                         ${CMAKE_CURRENT_LIST_DIR}/device/framework/ccl_kernel.ini
+                         ${CMAKE_CURRENT_LIST_DIR}/ccl_kernel.ini
                          ${CMAKE_CURRENT_BINARY_DIR}/ccl_kernel.json
     WORKING_DIRECTORY ${CMAKE_CURRENT_LIST_DIR}
     COMMENT "Generating ccl_kernel.json"

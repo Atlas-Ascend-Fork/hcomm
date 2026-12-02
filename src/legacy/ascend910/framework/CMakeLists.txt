@@ -8,12 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-if(PRODUCT_SIDE STREQUAL "host")
-    # 定义 hcomm 库，在 host 侧使用
-    include(hcomm.cmake)
-else()
-    # 定义 ccl_kernel 库，在 device 侧使用
-    include(ccl_kernel.cmake)
+if(PRODUCT_SIDE STREQUAL "device")
     # 添加 device 子目录
     add_subdirectory(device)
 endif()

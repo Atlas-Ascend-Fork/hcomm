@@ -110,8 +110,8 @@ device 侧
 |--------------|-------------|
 | `src/base_comm/resources/endpoint_pairs/channels/aicpu/CMakeLists.txt` | `hcomm_base_obj`（host 目录） |
 | `src/legacy/ascend950/hccl_v2.cmake` | `hccl_v2`（host + device 目录） |
-| `src/legacy/ascend910/framework/ccl_kernel.cmake` | `ccl_kernel`（host + device 目录） |
-| `src/legacy/ascend910/framework/hcomm.cmake` | `hcomm`（host + device 目录） |
+| `src/ccl_kernel.cmake` | `ccl_kernel`（host + device 目录） |
+| `src/hcomm.cmake` | `hcomm`（host + device 目录） |
 | `test/CMakeLists.txt`（`UT_COMMON_INCLUDE_LIST`，已由 `test/ut` 提级到 test 级） | UT 公共（host + device 目录） |
 | `test/ut/stub/CMakeLists.txt` | `hccl_llt`（host + device 目录，需同时登记源文件） |
 
