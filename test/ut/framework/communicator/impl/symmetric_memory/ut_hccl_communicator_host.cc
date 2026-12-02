@@ -583,9 +583,9 @@ TEST_F(
     EXPECT_EQ(dynamicDataSize, baseSize + sizeof(collectBuffer));
 }
 
-/* FullMesh + unfold + rankSize > HCCL_ALLTOALLV_P2P_SIZE：不预留 index4+ 空间，与 device 侧门控对齐 */
+/* FullMesh + unfold + rankSize > HCCL_ALLTOALLV_P2P_SIZE：门控不再按 rankSize 限制，仍预留 index4+ 空间 */
 TEST_F(
-    HcclCommunicatorHostTest, Ut_CalcOpTilingDynamicDataSize_When_FullMeshUnfoldLargeRank_Expect_ExcludeCollectBuffer)
+    HcclCommunicatorHostTest, Ut_CalcOpTilingDynamicDataSize_When_FullMeshUnfoldLargeRank_Expect_IncludeCollectBuffer)
 {
     std::unique_ptr<HcclCommunicator> hcclCommunicator(new (std::nothrow) HcclCommunicator());
     ASSERT_NE(hcclCommunicator, nullptr);
@@ -599,7 +599,7 @@ TEST_F(
         opParam, HcclCMDType::HCCL_CMD_ALLTOALLV, rankSize, "RunAlltoAllVFullMesh");
 
     u64 baseSize = sizeof(struct OpTilingAlltoallvDataDes) + rankSize * ALLTOALLV_INFO_MATRIX_SIZE * sizeof(u64);
-    EXPECT_EQ(dynamicDataSize, baseSize);
+    EXPECT_EQ(dynamicDataSize, baseSize + sizeof(collectBuffer));
 }
 
 /* FullMesh + 非 unfold：不预留 index4+ 空间 */
@@ -672,8 +672,8 @@ TEST_F(HcclCommunicatorHostTest, Ut_SetDynamicTilingDataAlltoallv_When_FullMeshU
     EXPECT_EQ(tilingBuffer[TILING_SENDRECV_START_IDX + 1], 0x2222); // SendRecvInfo[1]
 }
 
-/* FullMesh + unfold + rankSize > HCCL_ALLTOALLV_P2P_SIZE：不拷贝全量 SendRecvInfo，index4+ 保持原值 */
-TEST_F(HcclCommunicatorHostTest, Ut_SetDynamicTilingDataAlltoallv_When_FullMeshUnfoldLargeRank_Expect_CollectSkipped)
+/* Staged + unfold + rankSize > HCCL_ALLTOALLV_P2P_SIZE：门控新增 Staged 算法，拷贝全量 SendRecvInfo */
+TEST_F(HcclCommunicatorHostTest, Ut_SetDynamicTilingDataAlltoallv_When_StagedUnfoldLargeRank_Expect_CollectCopied)
 {
     std::unique_ptr<HcclCommunicator> hcclCommunicator(new (std::nothrow) HcclCommunicator());
     ASSERT_NE(hcclCommunicator, nullptr);
@@ -702,10 +702,10 @@ TEST_F(HcclCommunicatorHostTest, Ut_SetDynamicTilingDataAlltoallv_When_FullMeshU
     }
     HostMem dynamicDataMem = HostMem::create(tilingBuffer, sizeof(tilingBuffer));
 
-    HcclResult ret = hcclCommunicator->SetDynamicTilingDataAlltoallv(opParam, dynamicDataMem, "RunAlltoAllVFullMesh");
+    HcclResult ret = hcclCommunicator->SetDynamicTilingDataAlltoallv(opParam, dynamicDataMem, "RunAlltoAllVStaged");
     EXPECT_EQ(ret, HCCL_SUCCESS);
 
-    EXPECT_EQ(tilingBuffer[1], 1);                                    // sendCounts[0] 正常填充
-    EXPECT_EQ(tilingBuffer[sendRecvStartIdx], SENDRECV_SENTINEL);     // SendRecvInfo 区域未被覆盖
-    EXPECT_EQ(tilingBuffer[sendRecvStartIdx + 1], SENDRECV_SENTINEL); // SendRecvInfo 区域未被覆盖
+    EXPECT_EQ(tilingBuffer[1], 1);                         // sendCounts[0] 正常填充
+    EXPECT_EQ(tilingBuffer[sendRecvStartIdx], 0x1111);     // SendRecvInfo[0] 全量拷入
+    EXPECT_EQ(tilingBuffer[sendRecvStartIdx + 1], 0x2222); // SendRecvInfo[1] 全量拷入
 }

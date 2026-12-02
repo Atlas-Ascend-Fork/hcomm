@@ -114,12 +114,13 @@ TEST_F(AlltoAllOperatorTest, Ut_JudgeIfNeedPreProcess_UnfoldRank2_Expect_PreProc
     EXPECT_EQ(preMetaInfo->opType, HcclCMDType::HCCL_CMD_ALLGATHER);
 }
 
-/* 910B + 单算子模式 + unfold + rankSize > 2：维持跳过 PreProcess 的存量行为 */
+/* 910_93 + 单算子模式 + unfold：门控按机型判断，不再按 rankSize 限制，跳过 PreProcess */
 TEST_F(AlltoAllOperatorTest, Ut_JudgeIfNeedPreProcess_UnfoldRank8_Expect_Skip)
 {
     SetWorkflowMode(HcclWorkflowMode::HCCL_WORKFLOW_MODE_OP_BASE);
     MockRouteConditions();
     // 双机各4卡
+    op->deviceType_ = DevType::DEV_TYPE_910_93;
     op->userRankSize_ = RANK_SIZE_EIGHT;
     op->serverNum_ = RANK_SIZE_TWO;
     OpParam param;
