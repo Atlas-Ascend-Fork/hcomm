@@ -11,6 +11,8 @@
 #ifndef CCU_REPRESENTATION_TYPE_H
 #define CCU_REPRESENTATION_TYPE_H
 
+#include <unordered_map>
+
 namespace hcomm {
 namespace CcuRep {
 
@@ -90,6 +92,72 @@ namespace CcuRep {
         LOAD_ADD_IMM,
         STORE_ADD_IMM,
     };
+
+    inline const char* GetCcuRepTypeStr(CcuRepType repType)
+    {
+        static const std::unordered_map<CcuRepType, const char*> CCU_REP_TYPE_STR_MAP = {
+            {CcuRepType::BASE, "BASE"},
+            {CcuRepType::BLOCK, "BLOCK"},
+            {CcuRepType::NOP, "NOP"},
+            {CcuRepType::LOAD, "LOAD"},
+            {CcuRepType::STORE, "STORE"},
+            {CcuRepType::LOAD_ARG, "LOAD_ARG"},
+            {CcuRepType::LOAD_VAR, "LOAD_VAR"},
+            {CcuRepType::STORE_VAR, "STORE_VAR"},
+            {CcuRepType::ASSIGN, "ASSIGN"},
+            {CcuRepType::ADD, "ADD"},
+            {CcuRepType::MUL, "MUL"},
+            {CcuRepType::SUB, "SUB"},
+            {CcuRepType::AND, "AND"},
+            {CcuRepType::OR, "OR"},
+            {CcuRepType::XOR, "XOR"},
+            {CcuRepType::NOT, "NOT"},
+            {CcuRepType::JUMP, "JUMP"},
+            {CcuRepType::JUMP_NE, "JUMP_NE"},
+            {CcuRepType::JUMP_EQ, "JUMP_EQ"},
+            {CcuRepType::JUMP_LT, "JUMP_LT"},
+            {CcuRepType::JUMP_LE, "JUMP_LE"},
+            {CcuRepType::JUMP_GT, "JUMP_GT"},
+            {CcuRepType::JUMP_GE, "JUMP_GE"},
+            {CcuRepType::JUMP_LABEL, "JUMP_LABEL"},
+            {CcuRepType::FUNC_CALL, "FUNC_CALL"},
+            {CcuRepType::FUNC_BLOCK, "FUNC_BLOCK"},
+            {CcuRepType::ADDRESSABLE_FUNC_BLOCK, "ADDRESSABLE_FUNC_BLOCK"},
+            {CcuRepType::ADDR_FUNC_CALL, "ADDR_FUNC_CALL"},
+            {CcuRepType::LOOP, "LOOP"},
+            {CcuRepType::LOOPGROUP, "LOOPGROUP"},
+            {CcuRepType::LOOP_BLOCK, "LOOP_BLOCK"},
+            {CcuRepType::LOOPGROUP_BLOCK, "LOOPGROUP_BLOCK"},
+            {CcuRepType::LOC_RECORD_EVENT, "LOC_RECORD_EVENT"},
+            {CcuRepType::LOC_WAIT_EVENT, "LOC_WAIT_EVENT"},
+            {CcuRepType::LOC_WAIT_NOTIFY, "LOC_WAIT_NOTIFY"},
+            {CcuRepType::REM_POST_SEM, "REM_POST_SEM"},
+            {CcuRepType::REM_WAIT_SEM, "REM_WAIT_SEM"},
+            {CcuRepType::REM_POST_VAR, "REM_POST_VAR"},
+            {CcuRepType::REM_WAIT_GROUP, "REM_WAIT_GROUP"},
+            {CcuRepType::READ, "READ"},
+            {CcuRepType::WRITE, "WRITE"},
+            {CcuRepType::LOCAL_CPY, "LOCAL_CPY"},
+            {CcuRepType::LOCAL_REDUCE, "LOCAL_REDUCE"},
+            {CcuRepType::REM_MEM, "REM_MEM"},
+            {CcuRepType::BUF_READ, "BUF_READ"},
+            {CcuRepType::BUF_WRITE, "BUF_WRITE"},
+            {CcuRepType::BUF_LOC_READ, "BUF_LOC_READ"},
+            {CcuRepType::BUF_LOC_WRITE, "BUF_LOC_WRITE"},
+            {CcuRepType::BUF_REDUCE, "BUF_REDUCE"},
+            {CcuRepType::SHR, "SHR"},
+            {CcuRepType::SHL, "SHL"},
+            {CcuRepType::RECORD_SHARED_NOTIFY, "RECORD_SHARED_NOTIFY"},
+            {CcuRepType::WRITE_VAR_ATOMIC, "WRITE_VAR_ATOMIC"},
+            {CcuRepType::WRITE_WITH_CNT_INC, "WRITE_WITH_CNT_INC"},
+            {CcuRepType::CASC_CNT_WAIT, "CASC_CNT_WAIT"},
+            {CcuRepType::CASC_CNT_CLEAR, "CASC_CNT_CLEAR"},
+            {CcuRepType::LOAD_ADD_IMM, "LOAD_ADD_IMM"},
+            {CcuRepType::STORE_ADD_IMM, "STORE_ADD_IMM"},
+        };
+        auto it = CCU_REP_TYPE_STR_MAP.find(repType);
+        return (it != CCU_REP_TYPE_STR_MAP.end()) ? it->second : "UNKNOWN";
+    }
 
     enum class AssignSubType { INVALID, IMD_TO_VARIABLE, IMD_TO_ADDR, VAR_TO_ADDR, ADDR_TO_ADDR, VAR_TO_VAR };
 
