@@ -12,8 +12,6 @@
 #include "aicpu_init_param.h"
 #include "dfx/device/dfx_res_pub.h"
 #include "coll_comm_aicpu_mgr.h"
-#include "comm_engine/thread/device/device_thread_pub.h"
-#include "stream_lite.h"
 #include "aicpu_communicator.h"
 #include "adapter_hal_pub.h"
 #include "dlhal_function_v2.h"
@@ -27,7 +25,6 @@
 #include "aicpu_channel_process.h"
 #include "log.h"
 #include "common/cast_utils_pub.h"
-#include <shared_mutex>
 #include <unordered_set>
 
 using hcomm::IsValidLiteTransportHandle;
@@ -167,14 +164,13 @@ HcclResult CollCommAicpu::Resume(HcclChannelUrmaRes* commParam)
     CHK_RET(ResumeChannels(commParam));
     nsRecoveryLitePtr_->SetNeedClean(false);
 
-    // 重置Rtsq维护的 sq tail/head（仅真线程：host侧流导出的桩线程不在threads_中）
-    // 必须取写锁: Reset会清零dbSendSlots_与各索引, 与后台轮询线程(PollCompletion)竞争
-    std::unique_lock<std::shared_mutex> lock(GetCommEngineResMgr()->GetThreadMutex());
-    const std::vector<ThreadHandle>& threads = GetCommEngineResMgr()->GetAllThread();
-    for (auto thread : threads) {
-        void* streamLite = nullptr;
-        CHK_RET(static_cast<HcclResult>(HcommThreadGetStreamLite(thread, &streamLite)));
-        reinterpret_cast<Hccl::StreamLite*>(streamLite)->GetRtsq()->Reset(true);
+    auto* engineResMgr = GetCommEngineResMgr();
+    CHK_SMART_PTR_NULL(engineResMgr);
+    // 取写锁：Reset 会清 RTSQ 账本，与后台轮询线程竞争
+    std::unique_lock<std::shared_mutex> threadRwlock(engineResMgr->GetThreadMutex());
+    const auto& resumeHandles = engineResMgr->GetAllThreadHandle();
+    for (auto handle : resumeHandles) {
+        CHK_RET(static_cast<HcclResult>(HcommThreadReset(handle)));
     }
 
     SetErrorReported(false);

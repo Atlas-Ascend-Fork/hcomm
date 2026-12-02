@@ -1513,6 +1513,15 @@ HcclResult ChannelProcess::ChannelResume(const ChannelHandle* channelList, uint3
         HCCL_INFO(
             "[ChannelProcess::%s] all channels connected successfully, channelNum[%u], elapsed[%lld]ms, retryCount[%u]",
             __func__, channelNum, elapsed, retryCount);
+        // 快恢新增逻辑：根据 channelList 对 ChannelEntity 进行更新
+        for (uint32_t i = 0; i < channelNum; ++i) {
+            CHK_RET(WithChannelByHandleLocked(channelList[i], [](Channel& channel) -> HcclResult {
+                if (channel.GetChannelKind() != HcommChannelKind::AICPU_TS_URMA) {
+                    return HCCL_SUCCESS;
+                }
+                return ReinterpretAs<AicpuTsUrmaChannel*>(&channel)->RefreshDeviceEntity();
+            }));
+        }
         break;
     }
 

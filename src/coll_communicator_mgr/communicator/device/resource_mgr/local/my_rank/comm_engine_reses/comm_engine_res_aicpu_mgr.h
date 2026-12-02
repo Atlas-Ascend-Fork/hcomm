@@ -23,6 +23,7 @@ public:
     HcclResult InitThreads(ThreadMgrAicpuParam* param);
     const std::vector<ThreadHandle>& GetAllThread();
     const std::vector<ThreadHandle>& GetAllCpuDeviceThread();
+    const std::vector<ThreadHandle>& GetAllThreadHandle();
     std::shared_mutex& GetThreadMutex();
 
 private:

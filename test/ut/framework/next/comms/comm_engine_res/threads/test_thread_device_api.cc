@@ -253,3 +253,122 @@ TEST_F(ThreadDeviceApiTest, SetStatus_RegisteredHandle_Expect_SuccessAndStateSet
     EXPECT_TRUE(reinterpret_cast<hccl::AicpuTsThread*>(handle)->IsExceptionState());
     EXPECT_EQ(HcommThreadDestroy(handle), static_cast<HcommResult>(HCOMM_SUCCESS));
 }
+
+// HcommThreadSetNsStatus 参数校验：句柄为 0 → HCOMM_E_PARA
+TEST_F(ThreadDeviceApiTest, SetNsStatus_ZeroHandle_Expect_ParaError)
+{
+    EXPECT_EQ(HcommThreadSetNsStatus(0, HCOMM_THREAD_STATUS_SUSPENDING), static_cast<HcommResult>(HCOMM_E_PARA));
+}
+
+// HcommThreadSetNsStatus 成功路径：屏障 + volatile 写入后状态可读回，且可在 READY/SUSPENDING 间往返
+TEST_F(ThreadDeviceApiTest, SetNsStatus_ValidEntity_Expect_SuccessAndStatusWritten)
+{
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+    HcommThreadEntity entity{};
+    const ThreadHandle entityHandle = reinterpret_cast<ThreadHandle>(&entity);
+    EXPECT_EQ(entity.status, HCOMM_THREAD_STATUS_READY);
+    EXPECT_EQ(
+        HcommThreadSetNsStatus(entityHandle, HCOMM_THREAD_STATUS_SUSPENDING), static_cast<HcommResult>(HCOMM_SUCCESS));
+    EXPECT_EQ(entity.status, HCOMM_THREAD_STATUS_SUSPENDING);
+    EXPECT_EQ(HcommThreadSetNsStatus(entityHandle, HCOMM_THREAD_STATUS_READY), static_cast<HcommResult>(HCOMM_SUCCESS));
+    EXPECT_EQ(entity.status, HCOMM_THREAD_STATUS_READY);
+}
+
+// HcommThreadSetNsStatus 非 950 系：不写状态位，直接返回不支持
+TEST_F(ThreadDeviceApiTest, SetNsStatus_NotGe950_Expect_NotSupportAndStatusUnchanged)
+{
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910_93)).will(returnValue(HCCL_SUCCESS));
+    HcommThreadEntity entity{};
+    entity.status = HCOMM_THREAD_STATUS_SUSPENDING;
+    const ThreadHandle entityHandle = reinterpret_cast<ThreadHandle>(&entity);
+
+    EXPECT_EQ(
+        HcommThreadSetNsStatus(entityHandle, HCOMM_THREAD_STATUS_READY), static_cast<HcommResult>(HCOMM_E_NOT_SUPPORT));
+    EXPECT_EQ(entity.status, HCOMM_THREAD_STATUS_SUSPENDING);
+}
+
+// HcommThreadReset 参数校验：句柄为 0 → HCOMM_E_PARA；空 sqContextAddr → HCOMM_E_PTR（先于线程查找）
+TEST_F(ThreadDeviceApiTest, EntityReset_ZeroHandleOrNullSqContext_Expect_ParaOrPtrError)
+{
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+    EXPECT_EQ(HcommThreadReset(0), static_cast<HcommResult>(HCOMM_E_PARA));
+    HcommThreadEntity entity{};
+    EXPECT_EQ(HcommThreadReset(reinterpret_cast<ThreadHandle>(&entity)), static_cast<HcommResult>(HCOMM_E_PTR));
+}
+
+// HcommThreadReset 非 950 系直接报不支持：不清账、不查线程（句柄未注册也不报 NOT_FOUND）、不改状态位
+TEST_F(ThreadDeviceApiTest, EntityReset_NotGe950_Expect_NotSupportAndUntouched)
+{
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910_93)).will(returnValue(HCCL_SUCCESS));
+    HcommThreadSqContext sq{};
+    sq.contextInfo.rtsqContext.pendingSqeCnt = 5U;
+    sq.contextInfo.rtsqContext.taskId = 5U;
+    sq.contextInfo.rtsqContext.taskIdEnd = 8U;
+    HcommThreadEntity entity{};
+    entity.compatThreadHandle = static_cast<ThreadHandle>(0x1234U);
+    entity.sqContextAddr = &sq;
+    entity.status = HCOMM_THREAD_STATUS_SUSPENDING;
+    const ThreadHandle entityHandle = reinterpret_cast<ThreadHandle>(&entity);
+
+    EXPECT_EQ(HcommThreadReset(entityHandle), static_cast<HcommResult>(HCOMM_E_NOT_SUPPORT));
+    EXPECT_EQ(sq.contextInfo.rtsqContext.pendingSqeCnt, 5U);
+    EXPECT_EQ(sq.contextInfo.rtsqContext.taskId, 5U);
+    EXPECT_EQ(sq.contextInfo.rtsqContext.taskIdEnd, 8U);
+    EXPECT_EQ(entity.status, HCOMM_THREAD_STATUS_SUSPENDING);
+}
+
+// HcommThreadReset 清账先于线程查找：句柄未注册 → HCOMM_E_NOT_FOUND，旧账本已丢弃且状态保持挂起
+TEST_F(ThreadDeviceApiTest, EntityReset_UnregisteredHandle_Expect_NotFoundAndLedgerNotReady)
+{
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+    HcommThreadSqContext sq{};
+    sq.contextInfo.rtsqContext.pendingSqeCnt = 5U;
+    sq.contextInfo.rtsqContext.taskId = 5U;
+    sq.contextInfo.rtsqContext.taskIdEnd = 8U;
+    HcommThreadEntity entity{};
+    entity.compatThreadHandle = static_cast<ThreadHandle>(0x1234U);
+    entity.sqContextAddr = &sq;
+    entity.status = HCOMM_THREAD_STATUS_SUSPENDING;
+    const ThreadHandle entityHandle = reinterpret_cast<ThreadHandle>(&entity);
+
+    EXPECT_EQ(HcommThreadReset(entityHandle), static_cast<HcommResult>(HCOMM_E_NOT_FOUND));
+    EXPECT_EQ(sq.contextInfo.rtsqContext.pendingSqeCnt, 0U);
+    EXPECT_EQ(sq.contextInfo.rtsqContext.taskId, 0U);
+    EXPECT_EQ(sq.contextInfo.rtsqContext.taskIdEnd, 0U);
+    EXPECT_EQ(entity.status, HCOMM_THREAD_STATUS_SUSPENDING);
+}
+
+// HcommThreadReset 成功路径：旧代账本清零 → RTSQ 原位 Reset(true) → Fill 重发布 → 置 READY
+TEST_F(ThreadDeviceApiTest, EntityReset_RegisteredHandle_Expect_SuccessAndLedgerRepublishedAndReady)
+{
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+    Hccl::StreamLite stream(126, 7, 0, 0);
+    hccl::AicpuTsThread mockThread{std::string()};
+    MOCKER_CPP_VIRTUAL(mockThread, &hccl::AicpuTsThread::Init).stubs().will(returnValue(HCCL_SUCCESS));
+    void* expectedStream = &stream;
+    MOCKER_CPP_VIRTUAL(mockThread, &hccl::AicpuTsThread::GetStreamLitePtr).stubs().will(returnValue(expectedStream));
+    ThreadHandle handle = 0;
+    ASSERT_EQ(HcommThreadCreateAicpu("t", 1, &handle), HCOMM_SUCCESS);
+    HcommThreadSqContext sq{};
+    sq.contextInfo.rtsqContext.pendingSqeCnt = 5U;
+    sq.contextInfo.rtsqContext.taskId = 5U;
+    sq.contextInfo.rtsqContext.taskIdEnd = 8U;
+    HcommThreadEntity entity{};
+    entity.compatThreadHandle = handle;
+    entity.sqContextAddr = &sq;
+    entity.status = HCOMM_THREAD_STATUS_SUSPENDING;
+    const ThreadHandle entityHandle = reinterpret_cast<ThreadHandle>(&entity);
+
+    EXPECT_EQ(HcommThreadReset(entityHandle), HCOMM_SUCCESS);
+    EXPECT_EQ(sq.contextInfo.rtsqContext.pendingSqeCnt, 0U);
+    // Fill 重发布：清零后的账本按 RTSQ 当前 taskId 区间重新发布，而非保持清零态
+    void* streamLite = nullptr;
+    ASSERT_EQ(HcommThreadGetStreamLite(handle, &streamLite), HCOMM_SUCCESS);
+    auto* rtsq = static_cast<Hccl::StreamLite*>(streamLite)->GetRtsq();
+    ASSERT_NE(rtsq, nullptr);
+    EXPECT_EQ(sq.contextInfo.rtsqContext.taskId, rtsq->GetTaskId());
+    EXPECT_EQ(sq.contextInfo.rtsqContext.taskIdEnd, rtsq->GetTaskIdEnd());
+    EXPECT_LT(sq.contextInfo.rtsqContext.taskId, sq.contextInfo.rtsqContext.taskIdEnd);
+    EXPECT_EQ(entity.status, HCOMM_THREAD_STATUS_READY);
+    EXPECT_EQ(HcommThreadDestroy(handle), HCOMM_SUCCESS);
+}

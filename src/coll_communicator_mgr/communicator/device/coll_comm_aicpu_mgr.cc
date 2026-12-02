@@ -163,6 +163,17 @@ CollCommAicpu* CollCommAicpuMgr::FindCommByGroup(const std::string& group)
     return iter->second.comm.get();
 }
 
+bool CollCommAicpuMgr::FindCommByGroupOutStatus(const std::string& group, HcclCommStatus& status)
+{
+    std::shared_lock<std::shared_mutex> lock(commMapMutex_);
+    auto iter = commMap_.find(group);
+    if (iter == commMap_.end()) {
+        return false;
+    }
+    status = iter->second.comm->GetCommmStatus();
+    return true;
+}
+
 CollCommAicpu* CollCommAicpuMgr::GetCurrentComm(const std::string& group)
 {
     if (group.empty()) {

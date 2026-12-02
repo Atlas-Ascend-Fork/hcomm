@@ -90,12 +90,12 @@ HcclResult ThreadAicpuMgr::InitThreads(ThreadMgrAicpuParam* param)
         CHK_PTR_NULL(entityList[i]);
     }
     std::string hcomId(param->hcomId);
-    // 创建期即分流：真线程入outHandles（comm容器），GE桩入stubHandles（cpuExportThread_，comm
-    // 容器），order控制流真线程（OPBASE/ACLGRAPH）入进程级Registry
     std::vector<ThreadHandle> outHandles;
+    std::vector<ThreadHandle> outResumeHandles;
     std::vector<ThreadHandle> stubHandles;
     std::vector<ThreadHandle> orderCtrlHandles;
     outHandles.reserve(threadNum);
+    outResumeHandles.reserve(threadNum);
     stubHandles.reserve(threadNum);
     orderCtrlHandles.reserve(threadNum);
     // 失败时释放本函数已创建（已登记进 base_comm 注册表）的线程，避免泄漏；order 控制流线程同样纳入，
@@ -209,6 +209,7 @@ HcclResult ThreadAicpuMgr::InitThreads(ThreadMgrAicpuParam* param)
             "[ThreadAicpuMgr][%s] thread[%llu] dispatch to comm container, comm[%s]", __func__,
             static_cast<unsigned long long>(handle), hcomId.c_str());
         outHandles.push_back(handle);
+        outResumeHandles.push_back(reinterpret_cast<ThreadHandle>(entityList[i]));
     }
 
     // 循环内校验/查询失败：释放本函数已创建并登记进 base_comm 注册表的线程，避免泄漏
@@ -235,6 +236,7 @@ HcclResult ThreadAicpuMgr::InitThreads(ThreadMgrAicpuParam* param)
     std::unique_lock<std::shared_mutex> rwLock(threadMutex_);
     threads_.insert(threads_.end(), outHandles.begin(), outHandles.end());
     cpuExportThread_.insert(cpuExportThread_.end(), stubHandles.begin(), stubHandles.end());
+    resumeThreads_.insert(resumeThreads_.end(), outResumeHandles.begin(), outResumeHandles.end());
     HCCL_INFO(
         "[ThreadAicpuMgr][%s] comm identifier[%s], init threads num[%u] success", __func__, hcomId.c_str(), threadNum);
     return HCCL_SUCCESS;

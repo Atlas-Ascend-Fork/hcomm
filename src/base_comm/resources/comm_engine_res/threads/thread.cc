@@ -822,6 +822,70 @@ HcommResult HcommThreadFillEntityRtsq(ThreadHandle handle, HcommThreadEntity* en
 #endif
 }
 
+HcommResult HcommThreadReset(ThreadHandle handle)
+{
+#ifndef CCL_KERNEL_AICPU
+    (void)handle;
+    return static_cast<HcommResult>(HCOMM_E_NOT_SUPPORT);
+#else
+    CHK_PRT_RET(handle == 0, HCCL_ERROR("[%s] thread handle is 0", __func__), HCOMM_E_PARA);
+    auto* entity = reinterpret_cast<HcommThreadEntity*>(handle);
+    auto isGe950 = hcomm::EqualToOrGreaterThan950();
+    CHK_PRT_RET(!isGe950.has_value(), HCCL_ERROR("[%s] get device type failed.", __func__), HCOMM_E_INTERNAL);
+    CHK_PRT_RET(
+        !*isGe950, HCCL_ERROR("[%s] thread reset is not supported on non-950 platform.", __func__),
+        HCOMM_E_NOT_SUPPORT);
+    CHK_PRT_RET(
+        entity->sqContextAddr == nullptr,
+        HCCL_ERROR(
+            "[%s] invalid thread sq context, thread[0x%llx]", __func__,
+            static_cast<unsigned long long>(entity->compatThreadHandle)),
+        HCOMM_E_PTR);
+    // 快恢后先丢弃旧账本，再按硬件现场重新发布
+    HcommThreadSqContext& sqContext = *entity->sqContextAddr;
+    sqContext.contextInfo.rtsqContext.pendingSqeCnt = 0U;
+    sqContext.contextInfo.rtsqContext.taskId = 0U;
+    sqContext.contextInfo.rtsqContext.taskIdEnd = 0U;
+    std::shared_ptr<hccl::Thread> thread;
+    HcommResult ret = GetThreadByHandle(entity->compatThreadHandle, thread);
+    CHK_PRT_RET(
+        ret != HCOMM_SUCCESS,
+        HCCL_ERROR(
+            "[%s] GetThreadByHandle fail, thread[0x%llx], ret[%d]", __func__,
+            static_cast<unsigned long long>(entity->compatThreadHandle), static_cast<int>(ret)),
+        ret);
+    auto* threadPtr = dynamic_cast<hccl::AicpuTsThread*>(thread.get());
+    CHK_PTR_NULL(threadPtr);
+    // 原位恢复 RTSQ，保留 head/tail 现场
+    auto* streamLite = static_cast<Hccl::StreamLite*>(threadPtr->GetStreamLitePtr());
+    CHK_PTR_NULL(streamLite);
+    auto* rtsq = streamLite->GetRtsq();
+    CHK_PTR_NULL(rtsq);
+    rtsq->Reset(true);
+    CHK_RET(threadPtr->FillThreadEntityRtsq(*entity));
+    return HcommThreadSetNsStatus(handle, HCOMM_THREAD_STATUS_READY);
+#endif
+}
+
+HcommResult HcommThreadSetNsStatus(ThreadHandle handle, HcommThreadStatus status)
+{
+    CHK_PRT_RET(handle == 0, HCCL_ERROR("[%s] thread handle is 0", __func__), HCOMM_E_PARA);
+    auto* entity = reinterpret_cast<HcommThreadEntity*>(handle);
+    auto isGe950 = hcomm::EqualToOrGreaterThan950();
+    CHK_PRT_RET(!isGe950.has_value(), HCCL_ERROR("[%s] get device type failed.", __func__), HCOMM_E_INTERNAL);
+    CHK_PRT_RET(
+        !*isGe950, HCCL_ERROR("[%s] set ns status is not supported on non-950 platform.", __func__),
+        HCOMM_E_NOT_SUPPORT);
+#if defined(__aarch64__) || defined(__arm__)
+    asm volatile("dmb sy" ::: "memory");
+#else
+    asm volatile("" ::: "memory");
+#endif
+    auto* statusAddr = reinterpret_cast<volatile HcommThreadStatus*>(&entity->status);
+    *statusAddr = status;
+    return HCOMM_SUCCESS;
+}
+
 HcommResult HcommThreadUnwrapHandle(ThreadHandle* handle)
 {
 #ifndef CCL_KERNEL_AICPU

@@ -32,9 +32,11 @@ HcclResult HcclCommGetStatus(const char* commId, HcclCommStatus* status)
     auto isGe950 = hcomm::EqualToOrGreaterThan950();
     CHK_PRT_RET(!isGe950.has_value(), HCCL_ERROR("[%s] get device type failed.", __func__), HCCL_E_RUNTIME);
     if (*isGe950) {
-        CollCommAicpu* collCommAicpu = CollCommAicpuMgr::GetInstance().GetCurrentComm(commId);
-        CHK_PRT_RET(!collCommAicpu, HCCL_ERROR("%s AicpuGetComm is null, commId[%s]", __func__, commId), HCCL_E_PTR);
-        *status = collCommAicpu->GetCommmStatus();
+        HcclCommStatus commStatus = HcclCommStatus::HCCL_COMM_STATUS_INVALID;
+        CHK_PRT_RET(
+            !CollCommAicpuMgr::GetInstance().FindCommByGroupOutStatus(commId, commStatus),
+            HCCL_ERROR("%s AicpuGetComm is null, commId[%s]", __func__, commId), HCCL_E_PTR);
+        *status = commStatus;
     } else if (deviceType == DevType::DEV_TYPE_910B) {
         HCCL_INFO("[%s] deviceType[%d] comm status ready", __func__, deviceType);
         *status = HcclCommStatus::HCCL_COMM_STATUS_READY;
