@@ -15,6 +15,7 @@
 #include "dfx/device/dfx_profiling_handler_lite_pub.h"
 #include "plf_debug_config.h"
 #include "hccl_api_data.h"
+#include "new/hccl_dispatcher_ctx.h"
 #include "new/hccl_primitive_local.h"
 #include "new/hccl_primitive_remote.h"
 #include "thread.h"
@@ -98,6 +99,8 @@ int32_t HcommLocalCopyOnThread(ThreadHandle thread, void* dst, const void* src, 
         HcclBuf dstBuf{dst, len, nullptr};
         Stream* stream = GetStream(thread);
         CHK_PTR_NULL(stream);
+        // 未绑定ctx在此拦下, 防止下游兜底新建DEFAULT dispatcher错配下发
+        CHK_PTR_NULL(GetDispatcherCtx());
         ret = HcclLocalCopy(stream, &dstBuf, &srcBuf);
     }
     CHK_PRT_RET(
@@ -154,6 +157,7 @@ int32_t HcommLocalReduceOnThread(
         HcclReduceInfo reduceInfo{static_cast<HcclDataType>(dataType), static_cast<HcclReduceOp>(reduceOp)};
         Stream* stream = GetStream(thread);
         CHK_PTR_NULL(stream);
+        CHK_PTR_NULL(GetDispatcherCtx());
         ret = HcclLocalCopyReduce(stream, &dstBuf, &srcBuf, reduceInfo);
     }
     CHK_PRT_RET(
@@ -188,6 +192,7 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
     } else {
         Stream* stream = GetStream(thread);
         CHK_PTR_NULL(stream);
+        CHK_PTR_NULL(GetDispatcherCtx());
         LocalNotify* notify = GetNotify(dstThread, dstNotifyIdx);
         CHK_PTR_NULL(notify);
         ret = HcclLocalNotifyRecord(stream, notify);
@@ -220,6 +225,7 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
     } else {
         Stream* stream = GetStream(thread);
         CHK_PTR_NULL(stream);
+        CHK_PTR_NULL(GetDispatcherCtx());
         LocalNotify* notify = GetNotify(thread, notifyIdx);
         CHK_PTR_NULL(notify);
         ret = HcclLocalNotifyWait(stream, notify, timeOut);
@@ -249,6 +255,7 @@ int32_t HcommAclrtNotifyRecordOnThread(ThreadHandle thread, uint64_t dstNotifyId
     } else {
         Stream* stream = GetStream(thread);
         CHK_PTR_NULL(stream);
+        CHK_PTR_NULL(GetDispatcherCtx());
         ret = HcclLocalBareNotifyRecord(stream, dstNotifyId);
     }
     CHK_PRT_RET(
@@ -277,6 +284,7 @@ int32_t HcommAclrtNotifyWaitOnThread(ThreadHandle thread, uint64_t notifyId, uin
     } else {
         Stream* stream = GetStream(thread);
         CHK_PTR_NULL(stream);
+        CHK_PTR_NULL(GetDispatcherCtx());
         ret = HcclLocalBareNotifyWait(stream, notifyId, timeOut);
     }
     CHK_PRT_RET(
@@ -332,6 +340,7 @@ HcclResult CommTaskLaunch(ThreadHandle* threads, uint32_t threadNum) // host fft
         streams.push_back(*stream);
     }
 
+    CHK_PTR_NULL(GetDispatcherCtx());
     return HcclTaskLaunch(streams.data(), threadNum);
 }
 
@@ -896,6 +905,7 @@ int32_t HcommReadReduceOnThread(
 
         Stream* stream = GetStream(thread);
         CHK_PTR_NULL(stream);
+        CHK_PTR_NULL(GetDispatcherCtx());
 
         ret = HcclRemoteReadReduce(stream, ReinterpretAs<void*>(channel), &locBuf, &rmtBuf, reduceInfo);
     }

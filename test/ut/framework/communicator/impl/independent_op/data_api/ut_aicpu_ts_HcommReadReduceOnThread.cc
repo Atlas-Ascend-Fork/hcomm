@@ -85,3 +85,15 @@ TEST_F(
     res = HcommReadReduceOnThread(thread, devHandle, dst, src, count, dataType, reduceOp);
     EXPECT_EQ(res, HCCL_E_INTERNAL);
 }
+
+TEST_F(
+    UtAicpuTsHcommReadReduceOnThread, Ut_HcommReadReduceOnThread_When_DispatcherCtxNotBound_Expect_ReturnIsHCCL_E_PTR)
+{
+    GlobalMockObject::verify();
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910)).will(returnValue(HCCL_SUCCESS));
+    mainDevThread->stream_.reset(new Stream());
+    MOCKER(GetDispatcherCtx).stubs().will(returnValue(static_cast<DispatcherCtxPtr>(nullptr)));
+
+    res = HcommReadReduceOnThread(thread, devHandle, dst, src, count, dataType, reduceOp);
+    EXPECT_EQ(res, HCCL_E_PTR);
+}

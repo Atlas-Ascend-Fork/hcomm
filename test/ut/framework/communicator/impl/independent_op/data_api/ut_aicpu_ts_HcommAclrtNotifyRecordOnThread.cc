@@ -42,8 +42,11 @@ class UtAicpuTsHcommAclrtNotifyRecordOnThread : public testing::Test {
 protected:
     virtual void SetUp() override
     {
-        threadOnDevice.devType_ = DevType::DEV_TYPE_950;
-        threadOnDevice.pImpl_ = std::make_unique<Hccl::IAicpuTsThread>();
+        MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+        MOCKER_CPP_VIRTUAL(
+            threadOnDevice, &hccl::AicpuTsThread::LocalNotifyRecord, HcclResult(hccl::AicpuTsThread::*)(uint32_t) const)
+            .stubs()
+            .will(returnValue(HCCL_SUCCESS));
     }
 
     virtual void TearDown() override { GlobalMockObject::verify(); }
@@ -80,5 +83,18 @@ TEST_F(
     Ut_HcommAclrtNotifyRecordOnThread_When_Thread_IsNull_Expect_ReturnIsHCCL_E_PTR)
 {
     res = HcommAclrtNotifyRecordOnThread(0, notifyId);
+    EXPECT_EQ(res, HCCL_E_PTR);
+}
+
+TEST_F(
+    UtAicpuTsHcommAclrtNotifyRecordOnThread,
+    Ut_HcommAclrtNotifyRecordOnThread_When_DispatcherCtxNotBound_Expect_ReturnIsHCCL_E_PTR)
+{
+    GlobalMockObject::verify();
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910)).will(returnValue(HCCL_SUCCESS));
+    threadOnDevice.stream_.reset(new Stream());
+    MOCKER(GetDispatcherCtx).stubs().will(returnValue(static_cast<DispatcherCtxPtr>(nullptr)));
+
+    res = HcommAclrtNotifyRecordOnThread(thread, notifyId);
     EXPECT_EQ(res, HCCL_E_PTR);
 }
