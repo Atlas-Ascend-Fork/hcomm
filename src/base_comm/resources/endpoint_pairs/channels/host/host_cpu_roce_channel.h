@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "hccl/base.h"
 #include "../channel.h"
 #include "step_transfer.h"
 #include "enum_factory.h"

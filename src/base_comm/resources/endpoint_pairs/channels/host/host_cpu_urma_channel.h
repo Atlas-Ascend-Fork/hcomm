@@ -16,6 +16,7 @@
 #include <mutex>
 #include <vector>
 #include "../channel.h"
+#include "hccl/base.h"
 #include "urma_types.h"
 
 // Orion

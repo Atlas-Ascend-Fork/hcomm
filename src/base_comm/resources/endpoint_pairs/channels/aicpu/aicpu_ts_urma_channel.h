@@ -17,6 +17,7 @@
 #include <mutex>
 #include <vector>
 #include "../channel.h"
+#include "hccl/base.h"
 #include "aicpu_ts_channel_entity.h"
 #include "aicpu_ts_channel_entity_resources.h"
 

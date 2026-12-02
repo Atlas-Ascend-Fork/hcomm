@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "hccl/base.h"
 #include "../channel.h"
 #include "aicpu_ts_channel_entity.h"
 #include "aicpu_ts_channel_entity_resources.h"

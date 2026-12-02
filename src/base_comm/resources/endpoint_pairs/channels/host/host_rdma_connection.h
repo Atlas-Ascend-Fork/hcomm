@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <memory>
 
+#include "hccl/base.h"
 #include "enum_factory.h"
 #include "hccl_common.h"
 #include "exchange_rdma_conn_dto.h"

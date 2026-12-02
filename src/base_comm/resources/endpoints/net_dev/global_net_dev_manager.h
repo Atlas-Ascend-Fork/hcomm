@@ -53,7 +53,7 @@ public:
     HcclResult UnRefNetDevCtx(NicType nicType, const HcclIpAddress& ipAddr, u32 port);
 
     HcclResult ServerInit(u32 port);
-    HcclResult ServerDeInit(u32 port);
+    HcclResult ServerDeInit(u32 port) const;
 
     HcclResult ConnectToServer(
         uint32_t localPort, hccl::HcclIpAddress remoteIp, uint32_t remotePort, std::string& socketTag,

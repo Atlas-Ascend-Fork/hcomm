@@ -247,7 +247,7 @@ HcclResult GlobalNetDevMgr::ServerInit(u32 port)
     return HCCL_SUCCESS;
 }
 
-HcclResult GlobalNetDevMgr::ServerDeInit(u32 port)
+HcclResult GlobalNetDevMgr::ServerDeInit(u32 port) const
 {
     HcclIpAddress localIp{0};
     {

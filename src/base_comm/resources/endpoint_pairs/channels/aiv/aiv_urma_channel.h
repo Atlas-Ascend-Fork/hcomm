@@ -16,6 +16,7 @@
 #include <vector>
 #include "../channel.h"
 #include "comm_queue_context/jetty_context.h"
+#include "hccl/base.h"
 
 // Orion
 #include "aiv_urma_transport.h"

@@ -15,8 +15,6 @@
 #include "ccu_types.h"
 #include "ccu_res_desc.h"
 #include "comm_engine/ccu/ccu_device_pub.h"
-#include "ccu_res_specs.h"
-#include <memory>
 #include <vector>
 #include <utility>
 #include <unordered_map>
