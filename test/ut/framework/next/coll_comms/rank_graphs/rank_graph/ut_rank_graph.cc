@@ -72,6 +72,7 @@ protected:
     virtual void TearDown()
     {
         GlobalMockObject::verify();
+        hccl::PhyTopo::GetInstance()->Clear(); // 进程级单例：清理分段判定数据源，防跨用例残留串扰
         std::cout << "A Test case in RankGraphTest TearDown" << std::endl;
     }
     RankId myRank = 0;
@@ -754,8 +755,9 @@ std::vector<u32> VirtualTestRange(u32 first, u32 count)
 }
 
 // Build real NetInstances and peer associations; group IDs deliberately differ from topo IDs.
-std::unique_ptr<RankGraph>
-MakeVirtualTestGraph(u32 myRank, const std::vector<VirtualTestLayer>& layers, bool enableVirtualGroups = true)
+std::unique_ptr<RankGraph> MakeVirtualTestGraph(
+    u32 myRank, const std::vector<VirtualTestLayer>& layers, bool enableVirtualGroups = true,
+    Hccl::TopoType label = Hccl::TopoType::CLOS)
 {
     auto graph = std::make_unique<RankGraph>(myRank, enableVirtualGroups);
     std::set<u32> allRanks;
@@ -775,7 +777,7 @@ MakeVirtualTestGraph(u32 myRank, const std::vector<VirtualTestLayer>& layers, bo
                 auto peer = graph->GetPeer(rank);
                 EXPECT_EQ(inst->AddNode(peer), HCCL_SUCCESS);
                 EXPECT_EQ(peer->AddNetInstance(inst), HCCL_SUCCESS);
-                inst->UpdateTopoInst(VIRTUAL_TEST_TOPO_ID, Hccl::TopoType::CLOS, rank);
+                inst->UpdateTopoInst(VIRTUAL_TEST_TOPO_ID, label, rank);
             }
             EXPECT_EQ(graph->AddNetInstance(inst), HCCL_SUCCESS);
         }
@@ -1114,7 +1116,7 @@ TEST_F(RankGraphTest, Ut_VirtualGroups_When_SubGraph_Expect_ChildInheritsBoundAn
     std::unique_ptr<RankGraph> child;
     ASSERT_EQ(graph->CreateSubRankGraph({0, 4, 8, 12}, child), HCCL_SUCCESS);
     ASSERT_NE(child, nullptr);
-    EXPECT_EQ(2U, child->physicalSuperPodLayer_); // 继承父图上界
+    EXPECT_EQ(2, child->physicalSuperPodLayer_); // 继承父图上界
 
     std::vector<u32> ranks;
     u32 count = 0;
@@ -1128,17 +1130,17 @@ TEST_F(RankGraphTest, Ut_VirtualGroups_When_SubGraph_Expect_ChildInheritsBoundAn
     EXPECT_EQ(ranks, (std::vector<u32>{2})); // 子图层2=上界：同样切段，口径=父图段投影
 }
 
-// 父图上界为禁止切段值0（builder告警跳过写入）：子图继承后同样不建视图，不回落全域切段旧行为
-TEST_F(RankGraphTest, Ut_VirtualGroups_When_ParentBoundZero_Expect_ChildAlsoNoView)
+// 父图上界为禁止值（builder 判定失败写入）：子图继承后同样不建视图，不回落全域切段旧行为
+TEST_F(RankGraphTest, Ut_VirtualGroups_When_ParentBoundForbidden_Expect_ChildAlsoNoView)
 {
     auto graph = MakeVirtualTestGraph(8, VirtualTestThreeLayers());
-    graph->physicalSuperPodLayer_ = 0;
+    graph->physicalSuperPodLayer_ = SUPER_POD_LAYER_FORBIDDEN;
     ASSERT_EQ(graph->BuildVirtualGroups(), HCCL_SUCCESS);
     graph->InitFinish();
     std::unique_ptr<RankGraph> child;
     ASSERT_EQ(graph->CreateSubRankGraph({0, 4, 8, 12}, child), HCCL_SUCCESS);
     ASSERT_NE(child, nullptr);
-    EXPECT_EQ(0U, child->physicalSuperPodLayer_); // 继承禁止值0
+    EXPECT_EQ(SUPER_POD_LAYER_FORBIDDEN, child->physicalSuperPodLayer_); // 继承禁止哨兵：低于一切层号，各层均不切段
 
     std::vector<u32> ranks;
     u32 count = 0;
@@ -1517,4 +1519,269 @@ TEST_F(RankGraphTest, Ut_GetReachableRanksPerProtocolVsGetLinks_When_VirtualGrou
     }
     UtAggregateLegacyByGetLinks(v2, 1, myRank, {1, 5}, legacy);
     EXPECT_TRUE(UtDuelCompareBuckets(batch, legacy, protocols));
+}
+
+// ===================== fullmesh 边界放行（PhyTopo 全局拓扑口径） =====================
+
+namespace {
+// 为边界放行判定构建确定的 PhyTopo 状态：层内每个分组两两补双向 PEER2PEER 边（携带 label 与
+// per-group 递增 topoInstId：VIRTUAL_TEST_TOPO_ID+组序号，同层各组 id 各异——锁定"同 id 才并组、
+// 异 id 组间切段"的分组语义）；label 非 MESH_1D 时仅建节点不建边（分组映射为空，边界照常切段）。
+// 先 Clear 防跨用例残留（判定数据源是进程级 PhyTopo 单例）。
+void UtPopulatePhyTopo(const std::vector<VirtualTestLayer>& layers, Hccl::TopoType label)
+{
+    hccl::PhyTopo::GetInstance()->Clear();
+    const hccl::PhyTopo::LinkAttributes attr{Hccl::LinkType::PEER2PEER, {Hccl::LinkProtocol::UB_CTP}};
+    for (u32 layer = 0; layer < layers.size(); ++layer) {
+        auto phyGraph = std::make_shared<hccl::Graph<hccl::PhyTopo::Node, hccl::PhyTopo::Link>>();
+        for (size_t groupIdx = 0; groupIdx < layers[layer].size(); ++groupIdx) {
+            const auto& group = layers[layer][groupIdx];
+            std::vector<std::shared_ptr<hccl::PhyTopo::Peer>> groupPeers;
+            for (u32 rank : group) {
+                auto peer = std::make_shared<hccl::PhyTopo::Peer>(rank);
+                phyGraph->AddNode(hccl::PhyTopo::Peer::GetId(rank), peer);
+                groupPeers.push_back(peer);
+            }
+            if (label != Hccl::TopoType::MESH_1D) {
+                continue;
+            }
+            const u32 groupTopoId = VIRTUAL_TEST_TOPO_ID + static_cast<u32>(groupIdx);
+            for (size_t i = 0; i < groupPeers.size(); ++i) {
+                for (size_t j = i + 1; j < groupPeers.size(); ++j) {
+                    const auto idA = hccl::PhyTopo::Peer::GetId(group[i]);
+                    const auto idB = hccl::PhyTopo::Peer::GetId(group[j]);
+                    phyGraph->AddEdge(
+                        idA, idB,
+                        std::make_shared<hccl::PhyTopo::Link>(groupPeers[i], groupPeers[j], attr, label, groupTopoId));
+                    phyGraph->AddEdge(
+                        idB, idA,
+                        std::make_shared<hccl::PhyTopo::Link>(groupPeers[j], groupPeers[i], attr, label, groupTopoId));
+                }
+            }
+        }
+        (void)hccl::PhyTopo::GetInstance()->AddTopoGraph(layer, phyGraph);
+    }
+    hccl::PhyTopo::GetInstance()->InitFinish();
+}
+} // namespace
+
+// 跨 rank 视角一致（修复目标场景）：层0 双实例（A={0,1,5,6}、B={4,9,12,13}）均声明 1DMESH 全互联
+// 且各自内部 rankId 不连续——任一 rank 视角（本卡在 A 或 B）分段结论一致（双实例内部边界均放行）。
+// 旧实现（分组映射取本卡实例的图内 topoInsts）下 rank0 会切 B、rank4 会切 A，视图分叉
+TEST_F(RankGraphTest, Ut_VirtualGroups_When_MultiInstanceFullmesh_Expect_CrossRankConsistent)
+{
+    const std::vector<VirtualTestLayer> layers = {{{0, 1, 5, 6}, {4, 9, 12, 13}}};
+    std::map<u32, std::vector<u32>> views; // myRank → GetNetInstanceList(0)
+    for (const u32 rank : {0U, 4U}) {      // 分别从 A、B 实例内视角构建
+        auto graph = MakeVirtualTestGraph(rank, layers, true, Hccl::TopoType::MESH_1D);
+        UtPopulatePhyTopo(layers, Hccl::TopoType::MESH_1D);
+        ASSERT_EQ(graph->BuildVirtualGroups(), HCCL_SUCCESS);
+        std::vector<u32> sizes;
+        u32 count = 0;
+        ASSERT_EQ(graph->GetNetInstanceList(0, sizes, count), HCCL_SUCCESS);
+        views[rank] = sizes;
+    }
+    // 双实例内部边界均放行 → 无分段视图 → 返回物理实例大小 [4,4]；两个视角逐字节一致
+    EXPECT_EQ(views[0], (std::vector<u32>{4, 4}));
+    EXPECT_EQ(views[0], views[4]);
+}
+
+// 边界级放行粒度：实例 {0,1,5,6,9}，1DMESH 分组={0,1,5,6}（9 不在组内）→
+// 边界 (1,5) 同组放行、边界 (6,9) 不同组切段 → 段 {0,1,5,6}、{9}
+TEST_F(RankGraphTest, Ut_VirtualGroups_When_PartialGroupBoundary_Expect_SelectiveSplit)
+{
+    const std::vector<VirtualTestLayer> layers = {{{0, 1, 5, 6, 9}}};
+    auto graph = MakeVirtualTestGraph(0, layers, true, Hccl::TopoType::MESH_1D);
+    UtPopulatePhyTopo({{{0, 1, 5, 6}, {9}}}, Hccl::TopoType::MESH_1D); // 分组覆盖 {0,1,5,6}，9 无边不属组
+
+    ASSERT_EQ(graph->BuildVirtualGroups(), HCCL_SUCCESS);
+    std::vector<u32> ranks;
+    u32 count = 0;
+    ASSERT_EQ(graph->GetLocalInstRanks(0, ranks, count), HCCL_SUCCESS);
+    EXPECT_EQ(ranks, (std::vector<u32>{0, 1, 5, 6})); // (1,5) 放行、(6,9) 切段 → 段{0,1,5,6}、{9}
+    EXPECT_EQ(count, 4U);
+    std::vector<u32> sizes;
+    ASSERT_EQ(graph->GetNetInstanceList(0, sizes, count), HCCL_SUCCESS);
+    EXPECT_EQ(sizes, (std::vector<u32>{4, 1}));
+}
+
+// 组成员经边聚合（传递性）：链边 0-1、1-5 同 topoInstId 声明 MESH_1D → {0,1,5} 同组
+// （标签不校验两两直连，无 0-5 直连边仍同组）；7 无边不属任何组 → 不连续边界 (5,7) 切段
+TEST_F(RankGraphTest, Ut_VirtualGroups_When_ChainEdgesSameTopoInst_Expect_TransitiveMembership)
+{
+    const std::vector<VirtualTestLayer> layers = {{{0, 1, 5, 7}}};
+    auto graph = MakeVirtualTestGraph(0, layers, true, Hccl::TopoType::MESH_1D);
+    // 手工构建链式 PhyTopo（仅 0-1、1-5 两条双向边，覆盖全互联生成逻辑）
+    hccl::PhyTopo::GetInstance()->Clear();
+    auto phyGraph = std::make_shared<hccl::Graph<hccl::PhyTopo::Node, hccl::PhyTopo::Link>>();
+    std::map<u32, std::shared_ptr<hccl::PhyTopo::Peer>> chainPeers;
+    for (u32 rank : {0U, 1U, 5U, 7U}) {
+        chainPeers[rank] = std::make_shared<hccl::PhyTopo::Peer>(rank);
+        phyGraph->AddNode(hccl::PhyTopo::Peer::GetId(rank), chainPeers[rank]);
+    }
+    const hccl::PhyTopo::LinkAttributes attr{Hccl::LinkType::PEER2PEER, {Hccl::LinkProtocol::UB_CTP}};
+    auto addChainEdge = [&](u32 a, u32 b) {
+        const auto idA = hccl::PhyTopo::Peer::GetId(a);
+        const auto idB = hccl::PhyTopo::Peer::GetId(b);
+        phyGraph->AddEdge(
+            idA, idB,
+            std::make_shared<hccl::PhyTopo::Link>(
+                chainPeers[a], chainPeers[b], attr, Hccl::TopoType::MESH_1D, VIRTUAL_TEST_TOPO_ID));
+        phyGraph->AddEdge(
+            idB, idA,
+            std::make_shared<hccl::PhyTopo::Link>(
+                chainPeers[b], chainPeers[a], attr, Hccl::TopoType::MESH_1D, VIRTUAL_TEST_TOPO_ID));
+    };
+    addChainEdge(0, 1);
+    addChainEdge(1, 5);
+    (void)hccl::PhyTopo::GetInstance()->AddTopoGraph(0, phyGraph);
+    hccl::PhyTopo::GetInstance()->InitFinish();
+
+    ASSERT_EQ(graph->BuildVirtualGroups(), HCCL_SUCCESS);
+    std::vector<u32> ranks;
+    u32 count = 0;
+    ASSERT_EQ(graph->GetLocalInstRanks(0, ranks, count), HCCL_SUCCESS);
+    EXPECT_EQ(ranks, (std::vector<u32>{0, 1, 5})); // (1,5) 同组放行、(5,7) 切段 → 段{0,1,5}、{7}
+    EXPECT_EQ(count, 3U);
+    std::vector<u32> sizes;
+    ASSERT_EQ(graph->GetNetInstanceList(0, sizes, count), HCCL_SUCCESS);
+    EXPECT_EQ(sizes, (std::vector<u32>{3, 1}));
+}
+
+// 组间边界切段（per-instance topoInstId 分组语义）：图实例 {0,1,5,6}，PhyTopo 双 1DMESH 分组
+// A={0,1}（id 17）、B={5,6}（id 18）→ 不连续边界 (1,5) 两侧分属不同分组（无单组同时含两侧）
+// → 不放行照常切段 → 段 {0,1}、{5,6}（若按共享 id 并组会误放行为单段 {0,1,5,6}）
+TEST_F(RankGraphTest, Ut_VirtualGroups_When_Distinct1DMeshGroups_Expect_BoundaryBetweenGroupsCut)
+{
+    const std::vector<VirtualTestLayer> layers = {{{0, 1, 5, 6}}};
+    auto graph = MakeVirtualTestGraph(0, layers, true, Hccl::TopoType::MESH_1D);
+    UtPopulatePhyTopo({{{0, 1}, {5, 6}}}, Hccl::TopoType::MESH_1D);
+
+    ASSERT_EQ(graph->BuildVirtualGroups(), HCCL_SUCCESS);
+    std::vector<u32> ranks;
+    u32 count = 0;
+    ASSERT_EQ(graph->GetLocalInstRanks(0, ranks, count), HCCL_SUCCESS);
+    EXPECT_EQ(ranks, (std::vector<u32>{0, 1})); // (1,5) 异组切段 → 段{0,1}、{5,6}
+    EXPECT_EQ(count, 2U);
+    std::vector<u32> sizes;
+    ASSERT_EQ(graph->GetNetInstanceList(0, sizes, count), HCCL_SUCCESS);
+    EXPECT_EQ(sizes, (std::vector<u32>{2, 2}));
+}
+
+// ===================== layer0 fullmesh 放行（rankId 不连续修复集成 BuildVirtualGroups） =====================
+
+// issue 主场景：层0声明 1DMESH（fullmesh）+ rankId 不连续 → 不连续边界 (1,5) 两侧同属 1DMESH 分组
+// （分组映射自 PhyTopo 全局拓扑构建，各 rank 视角一致），放行不切（实例成员口径），层1照旧切段
+TEST_F(RankGraphTest, Ut_VirtualGroups_When_Layer0FullmeshAndDiscontinuous_Expect_Layer0PassAndLayer1Segmented)
+{
+    const std::vector<VirtualTestLayer> layers = {{{0, 1, 5, 6}}, {{0, 1, 5, 6}}};
+    auto graph = MakeVirtualTestGraph(0, layers, true, Hccl::TopoType::MESH_1D); // 层0/层1 分组均声明 1DMESH
+    UtPopulatePhyTopo(layers, Hccl::TopoType::MESH_1D); // PhyTopo 层0 全互联边（MESH_1D，判定数据源）
+
+    ASSERT_EQ(graph->BuildVirtualGroups(), HCCL_SUCCESS);
+    std::vector<u32> ranks;
+    u32 count = 0;
+    // 层0放行：无分段视图，按实例成员口径返回（不连续边界同组放行）
+    ASSERT_EQ(graph->GetLocalInstRanks(0, ranks, count), HCCL_SUCCESS);
+    EXPECT_EQ(ranks, (std::vector<u32>{0, 1, 5, 6}));
+    EXPECT_EQ(count, 4U);
+    // 层1照旧按不连续切段：段{0,1}、{5,6}，本 rank 段{0,1}
+    ASSERT_EQ(graph->GetLocalInstRanks(1, ranks, count), HCCL_SUCCESS);
+    EXPECT_EQ(ranks, (std::vector<u32>{0, 1}));
+    EXPECT_EQ(count, 2U);
+    std::vector<u32> sizes;
+    ASSERT_EQ(graph->GetNetInstanceList(1, sizes, count), HCCL_SUCCESS);
+    EXPECT_EQ(sizes, (std::vector<u32>{2, 2}));
+}
+
+// 修复点：层0非 fullmesh（CLOS 标签）+ rankId 不连续 → PhyTopo 无 1DMESH 分组（仅建节点不建边），
+// 分组映射为空，边界照常切段
+// （旧逻辑跳过层0不切：不连续 rankId 在非全互联层0上被放过，即 issue 所述建联错误场景）
+TEST_F(RankGraphTest, Ut_VirtualGroups_When_Layer0NonFullmeshAndDiscontinuous_Expect_Layer0Segmented)
+{
+    const std::vector<VirtualTestLayer> layers = {{{0, 1, 5, 6}}};
+    auto graph = MakeVirtualTestGraph(0, layers);    // 层0分组声明 CLOS
+    UtPopulatePhyTopo(layers, Hccl::TopoType::CLOS); // CLOS：清空残留并仅建节点，无 1DMESH 边
+    ASSERT_EQ(graph->BuildVirtualGroups(), HCCL_SUCCESS);
+    std::vector<u32> ranks;
+    u32 count = 0;
+    ASSERT_EQ(graph->GetLocalInstRanks(0, ranks, count), HCCL_SUCCESS);
+    EXPECT_EQ(ranks, (std::vector<u32>{0, 1})); // 层0切段：段{0,1}、{5,6}
+    EXPECT_EQ(count, 2U);
+    std::vector<u32> sizes;
+    ASSERT_EQ(graph->GetNetInstanceList(0, sizes, count), HCCL_SUCCESS);
+    EXPECT_EQ(sizes, (std::vector<u32>{2, 2}));
+}
+
+// 回归：层0声明 1DMESH 且 rankId 连续 → 无层0分段视图（与放行结果一致，行为同旧逻辑）
+TEST_F(RankGraphTest, Ut_VirtualGroups_When_Layer0FullmeshAndContinuous_Expect_NoLayer0View)
+{
+    const std::vector<VirtualTestLayer> layers = {{{0, 1, 2, 3}}};
+    auto graph = MakeVirtualTestGraph(0, layers, true, Hccl::TopoType::MESH_1D);
+    UtPopulatePhyTopo(layers, Hccl::TopoType::MESH_1D);
+    ASSERT_EQ(graph->BuildVirtualGroups(), HCCL_SUCCESS);
+    std::vector<u32> ranks;
+    u32 count = 0;
+    ASSERT_EQ(graph->GetLocalInstRanks(0, ranks, count), HCCL_SUCCESS);
+    EXPECT_EQ(ranks, (std::vector<u32>{0, 1, 2, 3}));
+    EXPECT_EQ(count, 4U);
+}
+
+// 各 rank 视角一致：层0声明 1DMESH 放行对实例内每个 rank 成立，层1分段口径与成员视角对齐
+TEST_F(RankGraphTest, Ut_VirtualGroups_When_Layer0FullmeshEachRank_Expect_AllRanksPassLayer0)
+{
+    for (const u32 rank : {0U, 1U, 5U, 6U}) {
+        const std::vector<VirtualTestLayer> layers = {{{0, 1, 5, 6}}, {{0, 1, 5, 6}}};
+        auto graph = MakeVirtualTestGraph(rank, layers, true, Hccl::TopoType::MESH_1D);
+        UtPopulatePhyTopo(layers, Hccl::TopoType::MESH_1D);
+        ASSERT_EQ(graph->BuildVirtualGroups(), HCCL_SUCCESS);
+        std::vector<u32> ranks;
+        u32 count = 0;
+        ASSERT_EQ(graph->GetLocalInstRanks(0, ranks, count), HCCL_SUCCESS);
+        EXPECT_EQ(ranks, (std::vector<u32>{0, 1, 5, 6})); // 每个 rank 均放行
+        ASSERT_EQ(graph->GetLocalInstRanks(1, ranks, count), HCCL_SUCCESS);
+        const std::vector<u32> expectedSeg = (rank <= 1U) ? std::vector<u32>{0, 1} : std::vector<u32>{5, 6};
+        EXPECT_EQ(ranks, expectedSeg);
+    }
+}
+
+// bound=0 为合法成功值（仅层0可切段，950 典型场景：层0=超节点内层、层1=首个跨超层）：
+// 层0照常边界级判定切段，层≥1 超过上界保持物理口径；禁止值见 -1（ParentBoundForbidden 用例）
+TEST_F(RankGraphTest, Ut_VirtualGroups_When_BoundZeroLayer0NonFullmesh_Expect_Layer0StillSegmented)
+{
+    const std::vector<VirtualTestLayer> layers = {{{0, 1, 5, 6}}, {{0, 1, 5, 6}}};
+    auto graph = MakeVirtualTestGraph(0, layers);
+    UtPopulatePhyTopo(layers, Hccl::TopoType::CLOS); // 清空残留：无 1DMESH 分组，边界照常切段
+    graph->physicalSuperPodLayer_ = 0;
+    ASSERT_EQ(graph->BuildVirtualGroups(), HCCL_SUCCESS);
+    std::vector<u32> ranks;
+    u32 count = 0;
+    ASSERT_EQ(graph->GetLocalInstRanks(0, ranks, count), HCCL_SUCCESS);
+    EXPECT_EQ(ranks, (std::vector<u32>{0, 1})); // 层0为唯一可切段层：照常切段
+    ASSERT_EQ(graph->GetLocalInstRanks(1, ranks, count), HCCL_SUCCESS);
+    EXPECT_EQ(ranks, (std::vector<u32>{0, 1, 5, 6})); // 层1超过上界：物理口径
+}
+
+// rank 无 netLayer0（levels[0]=1）时放行判定不生效：门为层值 levels[i]==0（对齐 issue netLayer0 口径），
+// 无 netLayer0 的图不做放行判定（不在最低层构建分组映射），层1不连续照常切段
+TEST_F(RankGraphTest, Ut_VirtualGroups_When_NoLayer0InGraph_Expect_LowestLayerSegmented)
+{
+    hccl::PhyTopo::GetInstance()->Clear(); // 清空残留：层1 无 1DMESH 分组（GetTopoGraph 返回空 → 空映射）
+    RankGraph rankGraph(0, true);
+    const std::vector<RankId> rankIds = {0, 1, 5, 6};
+    auto netInst = std::make_shared<InnerNetInstance>(1, "ut_nol0_layer1");
+    for (RankId rankId : rankIds) {
+        auto peer = std::make_shared<NetInstance::Peer>(rankId, rankId, rankId, rankId);
+        EXPECT_EQ(peer->AddNetInstance(netInst), HCCL_SUCCESS);
+        EXPECT_EQ(rankGraph.AddPeer(peer), HCCL_SUCCESS);
+        netInst->AddRankId(rankId);
+        (void)netInst->AddNode(peer);
+    }
+    EXPECT_EQ(rankGraph.AddNetInstance(netInst), HCCL_SUCCESS);
+    EXPECT_EQ(rankGraph.SetInnerRanks({0, 1, 5, 6}), HCCL_SUCCESS); // 无 layer0 图用 SetInnerRanks
+    ASSERT_EQ(rankGraph.BuildVirtualGroups(), HCCL_SUCCESS);
+    std::vector<u32> ranks;
+    u32 count = 0;
+    ASSERT_EQ(rankGraph.GetLocalInstRanks(1, ranks, count), HCCL_SUCCESS);
+    EXPECT_EQ(ranks, (std::vector<u32>{0, 1})); // 层1不连续照常切段（无 layer0 不适用放行）
 }

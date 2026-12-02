@@ -1087,20 +1087,20 @@ HcclResult RankGraphBuilder::BuildRankGraph(bool enableVirtualGroups)
             // 首个跨超协议层是最低层、其下没有网络层：告警后不建虚拟分组视图
             HCCL_WARNING(
                 "[RankGraphBuilder][%s] inter layer is the lowest layer, skip building virtual groups", __func__);
-            rankGraph_->physicalSuperPodLayer_ = 0; // 禁止切段；子图继承 0 后同样不建视图
+            rankGraph_->physicalSuperPodLayer_ = SUPER_POD_LAYER_FORBIDDEN; // 禁止切段；子图继承后同样不建视图
         } else if (superPodRet == HCCL_E_NOT_FOUND) {
             // 全表无已注册层：单独告警跳过，坏表由后续建图以各自错误报出
             HCCL_WARNING(
                 "[RankGraphBuilder][%s] no net layer registered in table, skip building virtual groups", __func__);
-            rankGraph_->physicalSuperPodLayer_ = 0; // 禁止切段；子图继承 0 后同样不建视图
+            rankGraph_->physicalSuperPodLayer_ = SUPER_POD_LAYER_FORBIDDEN;
         } else if (superPodRet == HCCL_E_PTR) {
             // topo 解析缺失（如 PhyTopo 已初始化但 topoInfo 未发布）：告警后不建虚拟分组视图
             HCCL_WARNING("[RankGraphBuilder][%s] topoInfo is nullptr, skip building virtual groups", __func__);
-            rankGraph_->physicalSuperPodLayer_ = 0; // 禁止切段；子图继承 0 后同样不建视图
+            rankGraph_->physicalSuperPodLayer_ = SUPER_POD_LAYER_FORBIDDEN;
         } else {
             CHK_RET(superPodRet);
             // 上界随图保存供子图继承，写入方式与 buildLayerSelection_ 一致。
-            rankGraph_->physicalSuperPodLayer_ = physicalSuperPodLayer;
+            rankGraph_->physicalSuperPodLayer_ = static_cast<s32>(physicalSuperPodLayer);
             CHK_RET(rankGraph_->BuildVirtualGroups());
         }
     }

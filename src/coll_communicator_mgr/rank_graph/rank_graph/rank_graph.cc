@@ -19,6 +19,7 @@
 #include "null_ptr_exception.h"
 #include "internal_exception.h"
 #include "not_support_exception.h"
+#include "phy_topo.h"
 #include "rank_gph.h"
 #include "link_data_adapter.h"
 #include "net_layer_config.h"
@@ -28,6 +29,7 @@ namespace Hccl {
 using namespace std;
 
 string RankIds2Str(const set<RankId>& rankIds);
+string SegmentRanks2Str(const vector<u32>& segment);
 
 HcclResult RankGraph::AddPeer(const shared_ptr<NetInstance::Peer>& peer)
 {
@@ -106,9 +108,66 @@ HcclResult RankGraph::SetInnerRanks(const std::set<RankId>& ranks)
 
 void RankGraph::InitFinish() { initFlag_ = true; }
 
-HcclResult RankGraph::BuildLayerVirtualGroups(u32 netLayer, LayerVirtualGroups& view, bool& hasSplit) const
+bool RankGraph::IsBoundaryInFullmeshGroup(const std::map<u32, std::set<RankId>>& groups, RankId prev, RankId cur)
+{
+    for (const auto& group : groups) {
+        if (group.second.count(prev) > 0 && group.second.count(cur) > 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+HcclResult RankGraph::BuildLayer1DMeshGroups(u32 netLayer, std::map<u32, std::set<RankId>>& groups) const
+{
+    groups.clear();
+    auto phyGraph = hccl::PhyTopo::GetInstance()->GetTopoGraph(netLayer);
+    if (phyGraph == nullptr) {
+        HCCL_WARNING("[RankGraph][%s] phyTopo graph not found on layer[%u], skip fullmesh groups", __func__, netLayer);
+        return HCCL_SUCCESS;
+    }
+    std::unordered_map<LocalId, RankId> localId2RankId;
+    for (const auto& entry : peers_) {
+        localId2RankId.emplace(entry.second->GetLocalId(), entry.first);
+    }
+    phyGraph->TraverseNode([&phyGraph, &localId2RankId,
+                            &groups](Hccl::NodeId srcNodeId, const std::shared_ptr<hccl::PhyTopo::Node>& node) {
+        if (node == nullptr || node->GetType() != hccl::PhyTopo::Node::NodeType::PEER) {
+            return;
+        }
+        const auto* outEdges = phyGraph->GetOutEdges(srcNodeId);
+        if (outEdges == nullptr) {
+            return;
+        }
+        for (const auto& dstEdges : *outEdges) {
+            for (const auto& link : dstEdges.second) {
+                if (link == nullptr || link->GetType() != LinkType::PEER2PEER
+                    || link->GetTopoType() != TopoType::MESH_1D) {
+                    continue;
+                }
+                auto srcIt = localId2RankId.find(static_cast<LocalId>(srcNodeId));
+                auto dstIt = localId2RankId.find(static_cast<LocalId>(dstEdges.first));
+                if (srcIt == localId2RankId.end() || dstIt == localId2RankId.end()) {
+                    continue;
+                }
+                auto& members = groups[link->GetTopoInstId()];
+                members.insert(srcIt->second);
+                members.insert(dstIt->second);
+            }
+        }
+    });
+    return HCCL_SUCCESS;
+}
+
+HcclResult
+RankGraph::BuildLayerVirtualGroups(u32 netLayer, bool isNetLayer0, LayerVirtualGroups& view, bool& hasSplit) const
 {
     hasSplit = false;
+    // netLayer0从 PhyTopo 全局物理拓扑构建 MESH_1D 分组映射
+    std::map<u32, std::set<RankId>> fullmeshGroups;
+    if (isNetLayer0) {
+        CHK_RET(BuildLayer1DMeshGroups(netLayer, fullmeshGroups));
+    }
     for (const auto& entry : netInsts_[netLayer]) {
         CHK_PTR_NULL(entry.second);
         const auto ranks = entry.second->GetRankIds();
@@ -118,13 +177,22 @@ HcclResult RankGraph::BuildLayerVirtualGroups(u32 netLayer, LayerVirtualGroups& 
         std::vector<u32> segment;
         for (RankId rank : ranks) {
             if (!segment.empty() && static_cast<u64>(rank) != static_cast<u64>(segment.back()) + 1) {
-                HCCL_RUN_WARNING(
-                    "[BuildVirtualGroups] non-contiguous ranks trigger virtual grouping, myRank[%d], layer[%u], "
-                    "netInstId[%s], segment[%u..%u], nextRank[%d]",
-                    myRank_, netLayer, entry.first.c_str(), segment.front(), segment.back(), rank);
-                view.groups.push_back(std::move(segment));
-                segment.clear();
-                hasSplit = true;
+                if (IsBoundaryInFullmeshGroup(fullmeshGroups, segment.back(), rank)) {
+                    // 边界两侧同属一个 MESH_1D 分组：同一 fullmesh 拓扑内的不连续，放行不切段
+                    HCCL_RUN_INFO(
+                        "[BuildVirtualGroups] myRank[%d], layer[%u], boundary[%u->%u] in fullmesh group, skip "
+                        "discontinuous split",
+                        myRank_, netLayer, segment.back(), rank);
+                } else {
+                    HCCL_RUN_WARNING(
+                        "[BuildVirtualGroups] non-contiguous ranks trigger virtual grouping, myRank[%d], layer[%u], "
+                        "netInstId[%s], superPodLayer[%d], segment[%u..%u], nextRank[%d]",
+                        myRank_, netLayer, entry.first.c_str(), physicalSuperPodLayer_, segment.front(), segment.back(),
+                        rank);
+                    view.groups.push_back(std::move(segment));
+                    segment.clear();
+                    hasSplit = true;
+                }
             }
             segment.push_back(static_cast<u32>(rank));
         }
@@ -145,9 +213,15 @@ HcclResult RankGraph::BuildLayerVirtualGroups(u32 netLayer, LayerVirtualGroups& 
                 return HCCL_E_PARA;
             }
         }
-        HCCL_INFO(
-            "[BuildVirtualGroups] layer[%u] _HCCLSPLIT_ group[%u] ranks[%u..%u]", netLayer, index, group.front(),
-            group.back());
+        std::string netInstId;
+        const NetInstance* netInst = GetNetInstanceByRankId(netLayer, group.front());
+        if (netInst != nullptr) {
+            netInstId = netInst->GetNetInstId();
+        }
+        HCCL_RUN_INFO(
+            "[BuildVirtualGroups] myRank[%d], layer[%u], netInstId[%s], superPodLayer[%d], _HCCLSPLIT_ group[%u] "
+            "ranks[%s]",
+            myRank_, netLayer, netInstId.c_str(), physicalSuperPodLayer_, index, SegmentRanks2Str(group).c_str());
     }
     return HCCL_SUCCESS;
 }
@@ -166,14 +240,14 @@ HcclResult RankGraph::BuildVirtualGroups()
     TRY_CATCH_RETURN(localLevels = GetLevels(myRank_););
     const std::vector<u32> levels(localLevels.begin(), localLevels.end());
     std::unordered_map<u32, LayerVirtualGroups> newViews;
-    // 当前策略：跳过当前 rank 加入的最低层级；分段上界为物理超节点层（层值），levels 升序，超过上界即停止切分。
-    for (size_t i = 1; i < levels.size(); ++i) {
-        if (levels[i] > physicalSuperPodLayer_) {
+    // netLayer0的不连续边界落在同一 MESH_1D 分组内时放行，其余边界照常切段；分段上界为物理超节点层，超过上界即停止切分
+    for (size_t i = 0; i < levels.size(); ++i) {
+        if (static_cast<s32>(levels[i]) > physicalSuperPodLayer_) {
             break;
         }
         LayerVirtualGroups view;
         bool hasSplit = false;
-        CHK_RET(BuildLayerVirtualGroups(levels[i], view, hasSplit));
+        CHK_RET(BuildLayerVirtualGroups(levels[i], levels[i] == 0, view, hasSplit));
         if (hasSplit) {
             newViews.emplace(levels[i], std::move(view));
         }
@@ -1323,6 +1397,20 @@ string RankIds2Str(const set<RankId>& rankIds)
         ranks << *it;
     }
     return ranks.str();
+}
+
+string SegmentRanks2Str(const vector<u32>& segment)
+{
+    const bool contiguous = adjacent_find(
+                                segment.begin(), segment.end(),
+                                [](u32 lhs, u32 rhs) {
+                                    return rhs != lhs + 1;
+                                })
+                            == segment.end();
+    if (contiguous) {
+        return to_string(segment.front()) + ".." + to_string(segment.back());
+    }
+    return RankIds2Str(set<RankId>(segment.begin(), segment.end()));
 }
 
 void RankGraph::Dump() const

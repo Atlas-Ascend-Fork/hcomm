@@ -233,7 +233,9 @@ Per-class table (Hccl::RankGraph batch-collection core):
 | GetReachableRanksPerProtocol(netLayer, selfRank, focusedProtocols, reachableRanks) | public | Validates the layer (E_PARA) and instance (E_PTR) → graph traversal → pre-seeds focused-protocol empty buckets → protocol mapping filter (physical semantics, no segment filtering); failures never write the output. |
 | GetReachableRanks(srcRankId, reachableByProtocol) | public (NetInstance pure virtual) | Collects reachable ranks in a single graph traversal, bucketed by LinkProtocol; Inner: direct edges + union of all fabric combinations; Clos: representative links (last in bucket) with port pairing. |
 | HasLevel(rankId, netLayer) | public | netLayers_ set lookup, replacing by-value GetLevels deep copies. |
-| BuildVirtualGroups() | public | Called before InitFinish; cuts layers with non-contiguous ranks into segments to build the virtualGroups_ view (lowest layer skipped). |
+| BuildVirtualGroups() | public | Called before InitFinish; cuts layers with non-contiguous ranks into segments to build the virtualGroups_ view; on netLayer 0, builds the MESH_1D group mapping from the PhyTopo global physical topology (consistent across ranks), a discontinuous boundary whose two sides belong to the same group is passed (not split), other boundaries are segmented as usual; graphs without netLayer 0 are not eligible for the pass. |
+| BuildLayer1DMeshGroups(netLayer, groups) | private | Aggregates MESH_1D-declared group mappings per layer from the PhyTopo global physical topology (key=topoInstId, value=member set); identical inputs across ranks yield identical results, feeding the netLayer-0 discontinuous boundary pass. |
+| FindLocalVirtualGroup(netLayer, ranks) | public | Returns the segment containing myRank; returns nullptr when no view exists (physical semantics). |
 
 hccl::RankGraph::GetReachableRanksPerProtocol (default implementation, rank_graph_base.h): returns HCCL_E_NOT_SUPPORT — the WorldTeam prebuild path (InitFullMode) is always RankGraphV2 which must implement it; the default serves only as fail-fast defense for non-V2 paths.
 
