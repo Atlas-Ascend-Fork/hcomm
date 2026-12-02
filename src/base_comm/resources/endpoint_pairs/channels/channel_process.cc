@@ -472,6 +472,7 @@ HcclResult ChannelProcess::GetChannelsInfo(
     const ChannelHandle* channelList, uint32_t listNum, std::vector<CommEngine>& engines,
     std::vector<HcommChannelDesc>& channelDescs, std::vector<ChannelStatus>& statusList)
 {
+    EXCEPTION_HANDLE_BEGIN
     CHK_PTR_NULL(channelList);
     CHK_PRT_RET(
         (listNum == 0), HCCL_ERROR("[ChannelProcess::%s] Invalid listNum, listNum[%u]", __func__, listNum),
@@ -498,6 +499,7 @@ HcclResult ChannelProcess::GetChannelsInfo(
     }
     PrintChannelStatusDistribution(channelList, listNum, statusList);
     HCCL_DEBUG("[ChannelProcess::%s] SUCCESS.", __func__);
+    EXCEPTION_HANDLE_END
     return HCCL_SUCCESS;
 }
 

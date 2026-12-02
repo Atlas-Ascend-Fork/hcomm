@@ -107,6 +107,14 @@ StubGetStuckDetectCounter(hcomm::ClusterMonitor*, const std::string&, hcomm::Stu
 
 } // namespace
 
+static HcommChannelDesc g_sharedUboeDesc{};
+static HcommResult
+CaptureSharedUboeDesc(EndpointHandle, CommEngine, HcommChannelDesc* descs, uint32_t, HcommChannelConfig, ChannelHandle*)
+{
+    g_sharedUboeDesc = descs[0];
+    return HCCL_SUCCESS;
+}
+
 static HcclMemHandle g_userMemHandle = reinterpret_cast<HcclMemHandle>(0x1111);
 static HcclMemHandle g_symMemHandle = reinterpret_cast<HcclMemHandle>(0x2222);
 static const std::string g_symMemTag = "__hccl_sym_win__ut";
@@ -242,6 +250,7 @@ class HcclChannelDescTest : public testing::Test {
 public:
     void SetUp() override
     {
+        g_sharedUboeDesc = {};
         g_capturedChannelDesc = {};
         g_capturedMemHandles.clear();
         g_remoteHasSymMemTag = false;
@@ -397,7 +406,9 @@ protected:
         MOCKER_CPP(&EndpointMgr::GetWithTag).stubs().will(returnValue(HCCL_SUCCESS));
         MOCKER_CPP(&MyRank::PrepareMemHandles).stubs().will(returnValue(HCCL_SUCCESS));
         MOCKER_CPP(&MyRank::BatchCreateSockets).stubs().will(returnValue(HCCL_SUCCESS));
-        MOCKER(HcommChannelCreateWithConfig).stubs().will(returnValue(0));
+        auto& commConfig = hcclCommPtr->GetCollComm()->GetCommConfig();
+        ASSERT_EQ(commConfig.SetConfigHcclQos(6), HCCL_SUCCESS);
+        MOCKER(HcommChannelCreateWithConfig).expects(once()).will(invoke(CaptureSharedUboeDesc));
         g_sharedJettyGetStatusCallCount = 0;
         MOCKER(HcommChannelGetStatus).stubs().will(invoke(StubHcommChannelGetStatus));
         MOCKER_CPP(&Hccl::EnvSocketConfig::GetLinkTimeOut).stubs().will(returnValue(static_cast<s32>(5)));
@@ -406,6 +417,8 @@ protected:
         ret = HcclChannelAcquireWithConfig(
             comm, CommEngine::COMM_ENGINE_AIV, channelDesc.data(), 1, config, channels.data());
         EXPECT_EQ(ret, HCCL_SUCCESS);
+
+        EXPECT_EQ(g_sharedUboeDesc.qos, 4U);
 
         // 清理共享 jetty 池中本 MyRank 的条目，避免 MyRank 析构时以 null handle 调用真实 HcommChannelDestroy
         MOCKER(HcommChannelDestroy).stubs().will(returnValue(0));
@@ -1338,4 +1351,34 @@ TEST_F(HcclChannelDescTest, Ut_HcclStuckDetectGetCounterAddr_When_GetCounterThro
     EXPECT_EQ(head, 0U);
     EXPECT_EQ(tail, 0U);
     EXPECT_EQ(addOne, 0U);
+}
+
+TEST_F(HcclChannelDescTest, Ut_HcclChannelAcquire_When_AivUboe_ConvertsHostHandleToDeviceEntity)
+{
+    HcclChannelDesc channelDesc{};
+    ASSERT_EQ(HcclChannelDescInit(&channelDesc, 1), HCCL_SUCCESS);
+    channelDesc.remoteRank = 2;
+    channelDesc.channelProtocol = COMM_PROTOCOL_UBOE;
+
+    HcommChannelDesc desc{};
+    desc.remoteEndpoint.protocol = COMM_PROTOCOL_UBOE;
+    hcomm::AivUrmaChannel channel(reinterpret_cast<EndpointHandle>(0x1), desc, COMM_ENGINE_AIV);
+    g_testChannel = reinterpret_cast<ChannelHandle>(&channel);
+
+    MOCKER(&hcomm::ClusterMonitor::RegisterToClusterMonitor).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&MyRank::CreateChannels).stubs().will(invoke(StubCreateChannelsCapture));
+    MOCKER_CPP(&hcomm::ChannelProcess::ChannelBuildDeviceEntity)
+        .expects(once())
+        .will(invoke(StubChannelBuildDeviceEntity));
+    MOCKER_CPP(&hcomm::ChannelProcess::RegisterChannelD2HMap).expects(once()).will(returnValue(HCCL_SUCCESS));
+
+    ChannelHandle outputChannel = 0;
+    ret = HcclChannelAcquire(comm, CommEngine::COMM_ENGINE_AIV, &channelDesc, 1, &outputChannel);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(outputChannel, static_cast<ChannelHandle>(reinterpret_cast<uintptr_t>(g_testDevChannelEntity)));
+}
+
+TEST_F(HcclChannelDescTest, Ut_HcclChannelAcquireWithConfig_When_SharedJetty_Uboe_Expect_Success)
+{
+    DoSharedJettyAcquireTest(COMM_PROTOCOL_UBOE, "ut_sj_uboe");
 }

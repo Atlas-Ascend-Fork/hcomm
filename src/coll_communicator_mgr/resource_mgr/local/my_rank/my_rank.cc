@@ -1575,7 +1575,7 @@ HcclResult MyRank::ConfigSqDepthByExpansionMode(CommEngine engine, HcommChannelD
     const CommProtocol remoteProtocol = hcommDesc.remoteEndpoint.protocol;
     const bool isAivUrma = (engine == COMM_ENGINE_AIV)
                            && (remoteProtocol == COMM_PROTOCOL_UBC_TP || remoteProtocol == COMM_PROTOCOL_UBC_CTP
-                               || remoteProtocol == COMM_PROTOCOL_UBG);
+                               || remoteProtocol == COMM_PROTOCOL_UBG || remoteProtocol == COMM_PROTOCOL_UBOE);
     if (configuredSqDepth != HCCL_COMM_SQ_DEPTH_CONFIG_NOT_SET) {
         if (isAivUrma) {
             hcommDesc.ubAttr.sqDepth = configuredSqDepth;

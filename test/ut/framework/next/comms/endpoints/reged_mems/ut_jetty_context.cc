@@ -19,6 +19,7 @@
 #include <thread>
 #include <vector>
 #include "adapter_rts_common.h"
+#include "env_config/env_config_v2.h"
 
 #define private public
 #define protected public
@@ -112,6 +113,27 @@ TEST_F(JettyContextTest, Acquire_Reuse_When_AlreadyValid)
     EXPECT_EQ(ctx.Acquire(provideCtx2, out2), HCCL_SUCCESS);
     EXPECT_EQ(out2.handle, 0xAAABULL);
     EXPECT_EQ(ctx.inner_.refCount, 2U);
+}
+
+TEST_F(JettyContextTest, SharedUboeResourcesSurvivePublishAndReuse)
+{
+    JettyContext ctx;
+    JettyContext::Ctx first{};
+    JettyContext::Ctx second{};
+    int created = 0;
+    auto provide = [&created](JettyContext::Ctx& out, JettyContext::TpReleaseCb&) {
+        ++created;
+        out = MakeValidCtx();
+        return HCCL_SUCCESS;
+    };
+    ASSERT_EQ(ctx.Acquire(provide, first), HCCL_SUCCESS);
+    ASSERT_EQ(ctx.Acquire(provide, second), HCCL_SUCCESS);
+    EXPECT_EQ(created, 1);
+    EXPECT_EQ(first.handle, second.handle);
+    EXPECT_EQ(first.jfcHandle, second.jfcHandle);
+    EXPECT_EQ(first.sqPiPtr, second.sqPiPtr);
+    EXPECT_EQ(ctx.Release(), HCCL_SUCCESS);
+    EXPECT_EQ(ctx.Release(), HCCL_SUCCESS);
 }
 
 TEST_F(JettyContextTest, Acquire_When_ProvideCtxFails_ReturnsError)
@@ -228,8 +250,9 @@ TEST_F(JettyContextTest, Acquire_When_ProvideCtxThrows_ClearsCreatingAndRetrySuc
 
 TEST_F(JettyContextTest, Acquire_When_Creating_BlocksUntilCreatingCleared)
 {
+    MOCKER_CPP(&EnvSocketConfig::GetLinkTimeOut).stubs().will(returnValue(s32(120)));
     // 模拟另一个线程正在创建：手动设置 creating=true，valid=false。
-    // 主线程 Acquire 应阻塞在 cv_.wait_for 上。为避免 UT 等 32s，用 async + 短超时检测
+    // 主线程 Acquire 应阻塞在 cv_.wait_for 上，用 async + 短超时检测
     // 验证 Acquire 确实阻塞，然后手动清除 creating 并 notify 让其继续。
     // 这覆盖了 wait_for 等待路径与被唤醒后抢占创建权的分支。
     ctx.inner_.creating = true;
@@ -744,4 +767,27 @@ TEST_F(JettyContextTest, PublishSharedRemoteJetty_Success)
     EXPECT_EQ(ctx.inner_.remoteJettys[0].handle, 0x9999ULL);
     EXPECT_EQ(ctx.inner_.remoteJettys[0].handlePtr, publishedPtr);
     EXPECT_EQ(ctx.inner_.remoteJettys[0].tpn, 5U);
+}
+
+TEST_F(JettyContextTest, ConcurrentWaitUsesConfiguredTimeout)
+{
+    // 桩返回一秒以快速验证等待期限，生产配置的取值校验由配置模块负责。
+    MOCKER_CPP(&EnvSocketConfig::GetLinkTimeOut).stubs().will(returnValue(s32(1)));
+    ctx.inner_.creating = true;
+    JettyContext::Ctx out;
+    bool providerCalled = false;
+    auto start = std::chrono::steady_clock::now();
+    auto result = ctx.Acquire(
+        [&](JettyContext::Ctx&, JettyContext::TpReleaseCb&) {
+            providerCalled = true;
+            return HCCL_SUCCESS;
+        },
+        out);
+    auto elapsed = std::chrono::steady_clock::now() - start;
+    EXPECT_EQ(result, HCCL_E_TIMEOUT);
+    EXPECT_FALSE(providerCalled);
+    EXPECT_GE(elapsed, std::chrono::seconds(1));
+    EXPECT_LT(elapsed, std::chrono::seconds(5));
+    EXPECT_TRUE(ctx.inner_.creating);
+    ctx.inner_.creating = false;
 }

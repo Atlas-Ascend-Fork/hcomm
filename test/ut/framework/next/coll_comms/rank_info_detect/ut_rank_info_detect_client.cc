@@ -546,6 +546,7 @@ TEST_F(RankInfoDetectClientTest, Ut_ConstructRankTable_When_SelectedSingleRank_E
         rank["level_list"].push_back(level3);
     }
     std::string testJsonContent = rootInfoJson.dump();
+    // 本机可能存在 /etc/hccl_rootinfo.json；文件和驱动两种来源都使用本用例的数据。
     MOCKER(hccl::ParseRootInfoConfigFile)
         .stubs()
         .with(mockcpp::any(), outBound(testJsonContent))

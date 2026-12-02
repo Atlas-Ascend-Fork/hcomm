@@ -12,8 +12,9 @@
 #include "endpoint.h"
 #include "../sockets/socket_mgr.h"
 #include "base_comm_node_accessors.h"
-#include "comm_queue_context/jetty_context.h"
 #include "orion_adpt_utils.h"
+#include "common/protocol_utils_pub.h"
+#include "rdma_handle_manager.h"
 #include "shared_jetty_channel_helper.h"
 
 #include "hcomm_c_adpt.h"
@@ -61,15 +62,13 @@ HcclResult AivUrmaChannel::BuildSocket()
 
 HcclResult AivUrmaChannel::BuildConnection()
 {
+    UbConnBuildContext ctx;
     CHK_RET(Channel::BuildConnection());
     CHK_RET(BuildAttr());
     CHK_RET(HccpRaGetDevBaseAttr(local_.rdmaHandle, &devBaseAttr_));
-
-    UbConnBuildContext ctx;
     CHK_RET(PrepareUbConnBuildContext(local_.ep, remote_.ep, channelDesc_, ctx));
     CHK_RET(CheckUbSqDepth(ctx, devBaseAttr_));
     CHK_RET(CheckUbScqDepth(ctx, HrtUbJfcMode::USER_CTL));
-
     /* 需求边界：scqDepth 仅在独占 JFC 场景（CreateUbConnectionByProtocol 走 SELF_CREATE）生效；
      * 共享 jetty 模式（EXTERNAL_INJECT）复用同 Endpoint 已创建的 jetty，不创建独占 JFC，
      * scqDepth 的"独占创建"语义不适用，深度由 SetSharedJettyFields 的 sDepth 统一决定。
@@ -81,7 +80,14 @@ HcclResult AivUrmaChannel::BuildConnection()
             "depth is determined by SetSharedJettyFields.",
             channelClassName_, __func__, ctx.scqDepth);
     }
+    if (IsUboeProtocol()) {
+        return InitUboeEidExchange(ctx);
+    }
+    return BuildUbConnection(ctx);
+}
 
+HcclResult AivUrmaChannel::BuildUbConnection(const UbConnBuildContext& ctx)
+{
     // 共享 jetty 模式：主 connection 构造时传 EXTERNAL_INJECT，跳过建 JFC/jetty，等 SetSharedJettyFields 填充
     auto jettyMode = IsSharedQueue() ? Hccl::DevUbConnection::JettyMode::EXTERNAL_INJECT :
                                        Hccl::DevUbConnection::JettyMode::SELF_CREATE;
@@ -115,7 +121,12 @@ HcclResult AivUrmaChannel::BuildNotify()
 
 HcclResult AivUrmaChannel::BuildBuffer()
 {
+    // UBoE 仅在本轮 WAIT_CONNECTION 阶段创建 transport，其他阶段暂缓或保留已有 transport。
+    if (IsUboeProtocol() && uboeState_ != UboeState::WAIT_CONNECTION) {
+        return HCCL_SUCCESS;
+    }
     CHK_RET(Channel::BuildBuffer());
+    CHK_PTR_NULL(local_.socket);
     const Hccl::Socket& socket = *local_.socket;
 
     Hccl::LinkData linkData = BuildDefaultLinkData();
@@ -140,37 +151,54 @@ HcclResult AivUrmaChannel::GetNotifyNum([[maybe_unused]] uint32_t* notifyNum) co
 
 HcclResult AivUrmaChannel::GetRemoteMems(uint32_t* memNum, CommMem** remoteMem, char*** memInfos)
 {
+    CHK_SMART_PTR_NULL(transport_);
     return transport_->GetRemoteMems(memNum, remoteMem, memInfos);
 }
 
 ChannelStatus AivUrmaChannel::GetStatus()
 {
+    if (!IsUboeProtocol()) {
+        return QueryTransportStatus();
+    }
+    if (channelStatus_ == ChannelStatus::FAILED || channelStatus_ == ChannelStatus::SOCKET_TIMEOUT) {
+        return channelStatus_;
+    }
+    if (uboeState_ != UboeState::TRANSPORT) {
+        channelStatus_ = ProgressUboeConnectionSetup();
+    } else {
+        channelStatus_ = QueryTransportStatus();
+    }
+    return channelStatus_;
+}
+
+ChannelStatus AivUrmaChannel::QueryTransportStatus()
+{
+    if (transport_ == nullptr) {
+        HCCL_ERROR(
+            "[%s::%s] transport is null, channel[%p] protocol[%s]", channelClassName_, __func__,
+            static_cast<void*>(this),
+            GetEnumToString(GetCommProtocolStrMap(), channelDesc_.remoteEndpoint.protocol).c_str());
+        return ChannelStatus::FAILED;
+    }
     Hccl::TransportStatus transportStatus = transport_->GetStatus();
-    ChannelStatus out = ChannelStatus::INIT;
     switch (transportStatus) {
         case Hccl::TransportStatus::INIT:
-            out = ChannelStatus::INIT;
-            break;
+            return ChannelStatus::INIT;
         case Hccl::TransportStatus::SOCKET_OK:
-            out = ChannelStatus::SOCKET_OK;
-            break;
+            return ChannelStatus::SOCKET_OK;
         case Hccl::TransportStatus::SOCKET_TIMEOUT:
-            out = ChannelStatus::SOCKET_TIMEOUT;
-            break;
+            return ChannelStatus::SOCKET_TIMEOUT;
         case Hccl::TransportStatus::READY:
-            out = ChannelStatus::READY;
-            break;
+            return ChannelStatus::READY;
         default:
             HCCL_ERROR("[%s::%s] Invalid TransportStatus[%d]", channelClassName_, __func__, transportStatus);
-            out = ChannelStatus::FAILED;
-            break;
+            return ChannelStatus::FAILED;
     }
-    return out;
 }
 
 HcclResult AivUrmaChannel::UpdateMemInfo(HcommMemHandle* memHandles, uint32_t memHandleNum)
 {
-    CHK_PTR_NULL(transport_.get());
+    CHK_SMART_PTR_NULL(transport_);
     return transport_->UpdateMemInfo(memHandles, memHandleNum);
 }
 
@@ -179,11 +207,20 @@ HcclResult AivUrmaChannel::Clean()
     PLF_CONFIG_INFO(PLF_CHANNEL, "[%s::%s] clean channel resource.", channelClassName_, __func__);
     aivChannelEntity_.ReleaseDeviceEntitySlab();
     transport_.reset();
+    if (IsUboeProtocol()) {
+        uboeState_ = UboeState::SEND_EID;
+        // Clean 后停止推进 EID 交换，等待 Resume 重新初始化。
+        channelStatus_ = ChannelStatus::FAILED;
+    }
     return HCCL_SUCCESS;
 }
 
 HcclResult AivUrmaChannel::Resume()
 {
+    if (IsUboeProtocol()) {
+        // UBoE 异步重建连接，先释放旧 Transport，避免替换 connection 后留下悬空指针。
+        transport_.reset();
+    }
     CHK_RET(BuildConnection());
     CHK_RET(BuildBuffer());
     return HCCL_SUCCESS;
@@ -204,17 +241,23 @@ HcclResult AivUrmaChannel::CreateUbConnectionByProtocol(
     Hccl::OpMode opMode = Hccl::OpMode::OPBASE;
     bool devUsed = true;
     Hccl::HrtUbJfcMode jfcMode = Hccl::HrtUbJfcMode::USER_CTL;
-    // UB_CTP → HCOMM_TA_CTP_UB_TIMEOUT，UB_TP/UB_RTP → HCOMM_TA_RTP_UB_TIMEOUT
     u8 taTimeOut = 0;
     uint32_t taTimeOutValue = 0;
-    if (ctx.protocol == Hccl::LinkProtocol::UB_CTP) {
-        CHK_RET(hcomm::GetConfigMgr().GetRdmaConfig().GetTaCtpUbTimeOut(taTimeOutValue));
-    } else {
-        CHK_RET(hcomm::GetConfigMgr().GetRdmaConfig().GetTaRtpUbTimeOut(taTimeOutValue));
-    }
-    taTimeOut = static_cast<u8>(taTimeOutValue);
     switch (ctx.protocol) {
+        case Hccl::LinkProtocol::UBOE:
+            CHK_RET(hcomm::GetConfigMgr().GetRdmaConfig().GetTaRtpUboeTimeOut(taTimeOutValue));
+            taTimeOut = static_cast<u8>(taTimeOutValue);
+            EXCEPTION_CATCH(
+                ubConn = std::make_unique<Hccl::DevUbUboeConnection>(
+                    local_.rdmaHandle, localEid_, remoteEid_, opMode, devUsed, jfcMode, ctx.locAddr, ctx.rmtAddr,
+                    ctx.qosPre, taTimeOut, COMM_ENGINE_AIV, ctx.sqDepth, ctx.scqDepth, jettyMode),
+                return HCCL_E_PTR);
+            ubConn->SetMaxReadSize(devBaseAttr_.maxReadSize);
+            ubConn->SetMaxWriteSize(devBaseAttr_.maxWriteSize);
+            break;
         case Hccl::LinkProtocol::UB_TP:
+            CHK_RET(hcomm::GetConfigMgr().GetRdmaConfig().GetTaRtpUbTimeOut(taTimeOutValue));
+            taTimeOut = static_cast<u8>(taTimeOutValue);
             EXCEPTION_CATCH(
                 ubConn = std::make_unique<Hccl::DevUbTpConnection>(
                     local_.rdmaHandle, ctx.locAddr, ctx.rmtAddr, opMode, devUsed, jfcMode, Hccl::IpAddress(),
@@ -222,6 +265,8 @@ HcclResult AivUrmaChannel::CreateUbConnectionByProtocol(
                 return HCCL_E_PTR);
             break;
         case Hccl::LinkProtocol::UB_CTP:
+            CHK_RET(hcomm::GetConfigMgr().GetRdmaConfig().GetTaCtpUbTimeOut(taTimeOutValue));
+            taTimeOut = static_cast<u8>(taTimeOutValue);
             EXCEPTION_CATCH(
                 ubConn = std::make_unique<Hccl::DevUbCtpConnection>(
                     local_.rdmaHandle, ctx.locAddr, ctx.rmtAddr, opMode, devUsed, jfcMode, Hccl::IpAddress(),
@@ -229,6 +274,8 @@ HcclResult AivUrmaChannel::CreateUbConnectionByProtocol(
                 return HCCL_E_PTR);
             break;
         case Hccl::LinkProtocol::UB_RTP:
+            CHK_RET(hcomm::GetConfigMgr().GetRdmaConfig().GetTaRtpUbTimeOut(taTimeOutValue));
+            taTimeOut = static_cast<u8>(taTimeOutValue);
             EXCEPTION_CATCH(
                 ubConn = std::make_unique<Hccl::DevUbRtpConnection>(
                     local_.rdmaHandle, ctx.locAddr, ctx.rmtAddr, opMode, devUsed, jfcMode, ctx.locAddr, ctx.rmtAddr,
@@ -237,7 +284,7 @@ HcclResult AivUrmaChannel::CreateUbConnectionByProtocol(
             break;
         default:
             HCCL_ERROR("[%s::%s] No LinkProtocol to match", channelClassName_, __func__);
-            break;
+            return HCCL_E_NOT_SUPPORT;
     }
     return HCCL_SUCCESS;
 }
@@ -245,7 +292,9 @@ HcclResult AivUrmaChannel::CreateUbConnectionByProtocol(
 HcclResult
 AivUrmaChannel::AcquireSharedJettyInBuildConnection(const UbConnBuildContext& ctx, Hccl::DevUbConnection* connection)
 {
-    // 共享 jetty 模式：复用同 Endpoint 下已创建的 jetty
+    if (ctx.protocol == Hccl::LinkProtocol::UBOE) {
+        return AcquireSharedUboeJetty(ctx, connection);
+    }
     Endpoint* endpoint = static_cast<Endpoint*>(endpointHandle_);
     // UB_CTP → HCOMM_TA_CTP_UB_TIMEOUT，UB_TP/UB_RTP → HCOMM_TA_RTP_UB_TIMEOUT
     u8 taTimeOut = 0;
@@ -261,14 +310,7 @@ AivUrmaChannel::AcquireSharedJettyInBuildConnection(const UbConnBuildContext& ct
                         taTimeOut = taTimeOut]() -> std::unique_ptr<Hccl::DevUbConnection> {
         return CreateSharedJettyConnection(rdmaHandle, ctxLoc, ctxRmt, qosPre, protocol, taTimeOut, sqDepth);
     };
-    JettyContext::Ctx sharedCtx{};
-    CHK_RET(hcomm::AcquireSharedJettyForChannel(endpoint, connection, tempFactory, sharedCtx));
-    // 保存共享 PI/CI 指针，供 BuildChannelEntityToDevice 绑给 transport
-    sharedSqPiPtr_ = sharedCtx.sqPiPtr;
-    sharedSqCiPtr_ = sharedCtx.sqCiPtr;
-    sharedCqPiPtr_ = sharedCtx.cqPiPtr;
-    sharedCqCiPtr_ = sharedCtx.cqCiPtr;
-    return HCCL_SUCCESS;
+    return hcomm::AcquireSharedJettyForChannel(endpoint, connection, tempFactory, sharedJettyCtx_);
 }
 
 std::unique_ptr<Hccl::DevUbConnection> AivUrmaChannel::CreateSharedJettyConnection(
@@ -309,6 +351,178 @@ std::unique_ptr<Hccl::DevUbConnection> AivUrmaChannel::CreateSharedJettyConnecti
                 protocol.Describe().c_str());
             return nullptr;
     }
+}
+
+HcclResult AivUrmaChannel::InitUboeEidExchange(const UbConnBuildContext& ctx)
+{
+    CHK_PRT_RET(
+        devBaseAttr_.maxReadSize == 0 || devBaseAttr_.maxWriteSize == 0,
+        HCCL_ERROR("UBoE maxReadSize/maxWriteSize must not be zero"), HCCL_E_PARA);
+    auto ret = Hccl::RdmaHandleManager::GetInstance().GetEidByIpv4Addr(ctx.locAddr, localEid_);
+    CHK_PRT_RET(
+        ret != HCCL_SUCCESS,
+        HCCL_ERROR(
+            "UBoE local EID lookup failed, channel[%p] localIp[%s] ret[%d]", static_cast<void*>(this),
+            ctx.locAddr.Describe().c_str(), ret),
+        ret);
+    CHK_PRT_RET(
+        localEid_.GetEid() == Hccl::Eid{},
+        HCCL_ERROR(
+            "All-zero local UBoE EID, channel[%p] localIp[%s]", static_cast<void*>(this),
+            ctx.locAddr.Describe().c_str()),
+        HCCL_E_PARA);
+    // 与 AICPU UBoE 使用相同的 EID 序列化格式和异步收发接口。
+    sendEidData_ = localEid_.GetUniqueId();
+    recvEidData_.assign(sendEidData_.size(), 0);
+    uboeState_ = UboeState::SEND_EID;
+    uboeSocketWaitLogged_ = false;
+    channelStatus_ = ChannelStatus::INIT;
+    return HCCL_SUCCESS;
+}
+
+const char* AivUrmaChannel::GetUboeStateName() const
+{
+    switch (uboeState_) {
+        case UboeState::SEND_EID:
+            return "SEND_EID";
+        case UboeState::RECV_EID:
+            return "RECV_EID";
+        case UboeState::BUILD_CONNECTION:
+            return "BUILD_CONNECTION";
+        case UboeState::WAIT_CONNECTION:
+            return "WAIT_CONNECTION";
+        case UboeState::TRANSPORT:
+            return "TRANSPORT";
+        default:
+            return "UNKNOWN";
+    }
+}
+
+ChannelStatus AivUrmaChannel::ProgressUboeConnectionSetup()
+{
+    if (local_.socket == nullptr) {
+        HCCL_ERROR("[%s] UBoE socket is null, channel[%p]", __func__, static_cast<void*>(this));
+        return ChannelStatus::FAILED;
+    }
+    // 同时检查 socket 建连和上一笔异步收发；完成前不执行下一阶段。
+    auto socketStatus = local_.socket->GetAsyncStatus();
+    if (socketStatus == Hccl::SocketStatus::TIMEOUT) {
+        HCCL_ERROR(
+            "[%s] UBoE connection setup timed out, channel[%p], state[%s], socket[%s]", __func__,
+            static_cast<void*>(this), GetUboeStateName(), local_.socket->Describe().c_str());
+        return ChannelStatus::SOCKET_TIMEOUT;
+    }
+    if (socketStatus != Hccl::SocketStatus::OK) {
+        if (socketStatus == Hccl::SocketStatus::CONNECTING && uboeState_ == UboeState::SEND_EID
+            && !uboeSocketWaitLogged_) {
+            HCCL_INFO(
+                "[%s] UBoE waiting for socket connection before sending EID, channel[%p], socket[%s]", __func__,
+                static_cast<void*>(this), local_.socket->Describe().c_str());
+            uboeSocketWaitLogged_ = true;
+        }
+        return channelStatus_;
+    }
+    HcclResult ret = StepUboeStateMachine();
+    if (ret != HCCL_SUCCESS) {
+        HCCL_ERROR(
+            "[%s] UBoE connection setup failed, channel[%p], state[%s], ret[%d]", __func__, static_cast<void*>(this),
+            GetUboeStateName(), static_cast<int>(ret));
+        return ChannelStatus::FAILED;
+    }
+    return ChannelStatus::SOCKET_OK;
+}
+
+HcclResult AivUrmaChannel::StepUboeStateMachine()
+{
+    switch (uboeState_) {
+        case UboeState::SEND_EID:
+            CHK_RET(SendEidData());
+            uboeState_ = UboeState::RECV_EID;
+            break;
+        case UboeState::RECV_EID:
+            CHK_RET(RecvEidData());
+            uboeState_ = UboeState::BUILD_CONNECTION;
+            break;
+        case UboeState::BUILD_CONNECTION:
+            CHK_RET(BuildUboeConnectionFromPeerEid());
+            uboeState_ = UboeState::WAIT_CONNECTION;
+            break;
+        case UboeState::WAIT_CONNECTION: {
+            CHK_PRT_RET(
+                connections_.size() != 1, HCCL_ERROR("UBoE expects one connection per channel"), HCCL_E_INTERNAL);
+            auto status = connections_.front()->GetStatus();
+            if (status == Hccl::RmaConnStatus::CONN_INVALID || status == Hccl::RmaConnStatus::CLOSE) {
+                return HCCL_E_INTERNAL;
+            }
+            if (status != Hccl::RmaConnStatus::EXCHANGEABLE && status != Hccl::RmaConnStatus::READY) {
+                break;
+            }
+            CHK_RET(BuildBuffer());
+            uboeState_ = UboeState::TRANSPORT;
+            break;
+        }
+        case UboeState::TRANSPORT:
+            break;
+        default:
+            HCCL_ERROR("[%s] Invalid UBoE state[%d]", __func__, static_cast<int>(uboeState_));
+            return HCCL_E_INTERNAL;
+    }
+    return HCCL_SUCCESS;
+}
+
+HcclResult AivUrmaChannel::BuildUboeConnectionFromPeerEid()
+{
+    remoteEid_ = Hccl::IpAddress(recvEidData_);
+    UbConnBuildContext ctx;
+    CHK_RET(PrepareUbConnBuildContext(local_.ep, remote_.ep, channelDesc_, ctx));
+    CHK_PRT_RET(
+        remoteEid_.GetEid() == Hccl::Eid{},
+        HCCL_ERROR("Received all-zero UBoE EID from remoteIp[%s]", ctx.rmtAddr.Describe().c_str()), HCCL_E_PARA);
+    CHK_PRT_RET(
+        remoteEid_.GetEid() == localEid_.GetEid(),
+        HCCL_ERROR(
+            "Identical local and remote UBoE EIDs, channel[%p] localIp[%s] remoteIp[%s] eid[%s]",
+            static_cast<void*>(this), ctx.locAddr.Describe().c_str(), ctx.rmtAddr.Describe().c_str(),
+            localEid_.GetEid().Describe().c_str()),
+        HCCL_E_PARA);
+    HCCL_INFO(
+        "[AivUrmaChannel::%s] EID exchange complete, channel[%p], localIp[%s] localEid[%s], "
+        "remoteIp[%s] remoteEid[%s].",
+        __func__, static_cast<void*>(this), ctx.locAddr.Describe().c_str(), localEid_.Describe().c_str(),
+        ctx.rmtAddr.Describe().c_str(), remoteEid_.Describe().c_str());
+    return BuildUbConnection(ctx);
+}
+
+HcclResult AivUrmaChannel::SendEidData()
+{
+    TRY_CATCH_RETURN(local_.socket->SendAsync(sendEidData_.data(), sendEidData_.size()););
+    return HCCL_SUCCESS;
+}
+
+HcclResult AivUrmaChannel::RecvEidData()
+{
+    TRY_CATCH_RETURN(local_.socket->RecvAsync(recvEidData_.data(), recvEidData_.size()););
+    return HCCL_SUCCESS;
+}
+
+HcclResult AivUrmaChannel::AcquireSharedUboeJetty(const UbConnBuildContext& ctx, Hccl::DevUbConnection* connection)
+{
+    Endpoint* endpoint = static_cast<Endpoint*>(endpointHandle_);
+    uint32_t taTimeOutValue = 0;
+    CHK_RET(hcomm::GetConfigMgr().GetRdmaConfig().GetTaRtpUboeTimeOut(taTimeOutValue));
+    auto uboeFactory
+        = [this, &ctx, taTimeOut = static_cast<u8>(taTimeOutValue)]() -> std::unique_ptr<Hccl::DevUbConnection> {
+        std::unique_ptr<Hccl::DevUbConnection> conn;
+        EXCEPTION_CATCH(
+            conn = std::make_unique<Hccl::DevUbUboeConnection>(
+                local_.rdmaHandle, localEid_, remoteEid_, Hccl::OpMode::OPBASE, true, Hccl::HrtUbJfcMode::USER_CTL,
+                ctx.locAddr, ctx.rmtAddr, ctx.qosPre, taTimeOut, COMM_ENGINE_AIV, ctx.sqDepth),
+            return nullptr);
+        conn->SetMaxReadSize(devBaseAttr_.maxReadSize);
+        conn->SetMaxWriteSize(devBaseAttr_.maxWriteSize);
+        return conn;
+    };
+    return hcomm::AcquireSharedJettyForChannel(endpoint, connection, uboeFactory, sharedJettyCtx_);
 }
 
 } // namespace hcomm

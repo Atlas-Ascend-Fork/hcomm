@@ -10,6 +10,7 @@
 
 #include "gtest/gtest.h"
 #include <functional>
+#include <chrono>
 #include <mockcpp/mokc.h>
 #include <mockcpp/mockcpp.hpp>
 
@@ -119,6 +120,28 @@ TEST_F(SharedJettyChannelHelperTest, Ut_AcquireSharedJettyForChannel_When_FirstC
     EXPECT_EQ(AcquireSharedJettyForChannel(&endpoint, conn.get(), factory, outCtx), HCCL_SUCCESS);
     EXPECT_EQ(factoryCallCount, 1U);
     EXPECT_EQ(conn->jettyMode_, DevUbConnection::JettyMode::EXTERNAL_INJECT);
+}
+
+TEST_F(SharedJettyChannelHelperTest, BindFailurePreservesOutputContext)
+{
+    StubEndpointForHelper endpoint;
+    auto conn = MakeTestJettyConnection(DevUbConnection::JettyMode::EXTERNAL_INJECT);
+    uint32_t factoryCallCount = 0;
+    auto factory = MakeCountingFactory(factoryCallCount);
+    uint32_t indices[4]{};
+    JettyContext::Ctx outCtx{};
+    outCtx.sqPiPtr = &indices[0];
+    outCtx.sqCiPtr = &indices[1];
+    outCtx.cqPiPtr = &indices[2];
+    outCtx.cqCiPtr = &indices[3];
+    MOCKER(SetSharedJettyFieldsToConn).expects(once()).will(returnValue(HcclResult::HCCL_E_INTERNAL));
+
+    EXPECT_EQ(AcquireSharedJettyForChannel(&endpoint, conn.get(), factory, outCtx), HCCL_E_INTERNAL);
+    EXPECT_FALSE(endpoint.jettyContext_->inner_.valid);
+    EXPECT_EQ(outCtx.sqPiPtr, &indices[0]);
+    EXPECT_EQ(outCtx.sqCiPtr, &indices[1]);
+    EXPECT_EQ(outCtx.cqPiPtr, &indices[2]);
+    EXPECT_EQ(outCtx.cqCiPtr, &indices[3]);
 }
 
 TEST_F(SharedJettyChannelHelperTest, Ut_AcquireSharedJettyForChannel_When_CacheHit_Expect_Success)
@@ -256,4 +279,39 @@ TEST_F(SharedJettyChannelHelperTest, Ut_AcquireSharedJettyForChannel_When_TempCo
     EXPECT_TRUE(endpoint.jettyContext_->inner_.tpReleaseCb == nullptr);
 
     EXPECT_EQ(endpoint.jettyContext_->Release(), HCCL_SUCCESS);
+}
+
+namespace {
+std::chrono::steady_clock::time_point jettyTestTime;
+uint32_t jettyTestPolls = 0;
+std::chrono::steady_clock::time_point GetJettyTestTime() { return jettyTestTime; }
+class PendingJettyConnection : public DevUbConnection {
+public:
+    PendingJettyConnection() : DevUbConnection(nullptr, IpAddress(), IpAddress(), OpMode::OPBASE) {}
+    RmaConnStatus GetStatus() override
+    {
+        ++jettyTestPolls;
+        jettyTestTime = std::chrono::steady_clock::time_point(std::chrono::seconds(jettyTestPolls == 1 ? 17 : 300));
+        return RmaConnStatus::INIT;
+    }
+};
+} // namespace
+
+TEST_F(SharedJettyChannelHelperTest, CreationUsesConfiguredTimeoutAndClearsCreatingOnTimeout)
+{
+    StubEndpointForHelper endpoint;
+    auto conn = MakeTestJettyConnection(DevUbConnection::JettyMode::EXTERNAL_INJECT);
+    JettyContext::Ctx out;
+    MOCKER_CPP(&EnvSocketConfig::GetLinkTimeOut).stubs().will(returnValue(s32(300)));
+    using Clock = std::chrono::steady_clock;
+    jettyTestTime = Clock::time_point{};
+    jettyTestPolls = 0;
+    MOCKER_CPP(&Clock::now).stubs().will(invoke(GetJettyTestTime));
+    auto factory = []() -> std::unique_ptr<DevUbConnection> {
+        return std::make_unique<PendingJettyConnection>();
+    };
+    EXPECT_EQ(AcquireSharedJettyForChannel(&endpoint, conn.get(), factory, out), HCCL_E_TIMEOUT);
+    EXPECT_EQ(jettyTestPolls, 2U);
+    EXPECT_FALSE(endpoint.jettyContext_->inner_.creating);
+    EXPECT_FALSE(endpoint.jettyContext_->inner_.valid);
 }

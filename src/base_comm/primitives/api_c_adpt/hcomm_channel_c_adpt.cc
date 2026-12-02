@@ -197,17 +197,14 @@ HcommResult CreateOnePluginChannel(
 
 } // namespace
 
-HcommResult CheckUbAttr(HcommChannelDesc& channelDesc, [[maybe_unused]] CommEngine engine)
+HcommResult CheckUbAttr(HcommChannelDesc& channelDesc, CommEngine engine)
 {
-    if (channelDesc.remoteEndpoint.protocol != COMM_PROTOCOL_UBC_TP
-        && channelDesc.remoteEndpoint.protocol != COMM_PROTOCOL_UBOE
-        && channelDesc.remoteEndpoint.protocol != COMM_PROTOCOL_UB_RTP
-        && channelDesc.remoteEndpoint.protocol != COMM_PROTOCOL_UB_CTP) {
+    const auto protocol = channelDesc.remoteEndpoint.protocol;
+    // 以下情况无需校验 UB 队列深度，直接继续后续检查。
+    if (!IsUbProtocol(protocol)) {
         return HCCL_SUCCESS;
     }
-
-    // 暂不支持UBOE场景下配置SqDepth
-    if (channelDesc.remoteEndpoint.protocol == COMM_PROTOCOL_UBOE) {
+    if (protocol == COMM_PROTOCOL_UBOE && engine != COMM_ENGINE_AIV) {
         return HCCL_SUCCESS;
     }
 
@@ -838,18 +835,13 @@ HcommResult HcommChannelConfigSetInt(HcommChannelConfig config, HcommChannelConf
     return static_cast<HcommResult>(hcomm::ChannelConfigSetInt(config, type, value));
 }
 
-static bool IsUbProtocol(CommProtocol protocol)
-{
-    return protocol == COMM_PROTOCOL_UB_CTP || protocol == COMM_PROTOCOL_UBC_TP || protocol == COMM_PROTOCOL_UB_RTP;
-}
-
 static HcclResult ValidateSharedQueueConfig(const std::vector<HcommChannelDesc>& channelDescs)
 {
     for (uint32_t i = 0; i < channelDescs.size(); ++i) {
         CommProtocol protocol = channelDescs[i].remoteEndpoint.protocol;
         if (!IsUbProtocol(protocol)) {
             HCCL_ERROR(
-                "[%s] IS_SHARED_QUEUE only supports UB protocols (UB_CTP/UBC_TP/UB_RTP), "
+                "[%s] IS_SHARED_QUEUE only supports UB protocols (UB_CTP/UBC_TP/UB_RTP/UBOE), "
                 "channelDesc[%u] protocol[%s(%d)].",
                 __func__, i, GetEnumToString(GetCommProtocolStrMap(), protocol).c_str(), protocol);
             return HCCL_E_NOT_SUPPORT;

@@ -519,3 +519,65 @@ TEST_F(UtChannelRoceFactory, Channel_DecideSocketRole_WhenIpTextOrderDiffers_Exp
     EXPECT_EQ(ch.DecideSocketRole(), HCCL_SUCCESS);
     EXPECT_FALSE(ch.local_.isSocketServer);
 }
+
+TEST_F(UtChannelRoceFactory, CreateChannel_AivUboe_On950_ReturnsAivUrmaChannel)
+{
+    EndpointDesc ep{};
+    ep.protocol = COMM_PROTOCOL_UBOE;
+    ep.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    ep.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    ASSERT_EQ(inet_pton(AF_INET, "10.20.30.43", &ep.commAddr.addr), 1);
+    StubEndpointForChannelFactory stub(ep);
+
+    HcommChannelDesc desc{};
+    desc.remoteEndpoint = ep;
+    desc.ubAttr.sqDepth = UB_SQ_DEPTH_NOT_SET;
+    Hccl::Socket socket(
+        nullptr, Hccl::IpAddress(), 0, Hccl::IpAddress(), "ut", Hccl::SocketRole::CLIENT,
+        Hccl::NicType::DEVICE_NIC_TYPE);
+    desc.socket = &socket;
+
+    DevType deviceType = DevType::DEV_TYPE_950;
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(deviceType)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDevice).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Hccl::TpManager::Init).stubs();
+
+    DevBaseAttr attr{};
+    attr.sqMaxDepth = 8192;
+    attr.maxReadSize = 4096;
+    attr.maxWriteSize = 4096;
+    MOCKER(HccpRaGetDevBaseAttr).stubs().with(mockcpp::any(), outBoundP(&attr)).will(returnValue(HCCL_SUCCESS));
+    Hccl::IpAddress eid("::1", AF_INET6);
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetEidByIpv4Addr)
+        .expects(once())
+        .with(mockcpp::any(), outBound(eid))
+        .will(returnValue(HCCL_SUCCESS));
+
+    std::shared_ptr<Channel> channel;
+    EXPECT_EQ(
+        Channel::CreateChannel(reinterpret_cast<EndpointHandle>(&stub), COMM_ENGINE_AIV, desc, nullptr, channel),
+        HCCL_SUCCESS);
+    ASSERT_NE(channel, nullptr);
+    auto aivChannel = std::dynamic_pointer_cast<AivUrmaChannel>(channel);
+    ASSERT_NE(aivChannel, nullptr);
+    EXPECT_EQ(aivChannel->localEid_, eid);
+    EXPECT_EQ(aivChannel->sendEidData_, eid.GetUniqueId());
+    EXPECT_EQ(aivChannel->uboeState_, AivUrmaChannel::UboeState::SEND_EID);
+}
+
+extern HcommResult CheckUbAttr(HcommChannelDesc& channelDesc, CommEngine engine);
+
+TEST_F(UtChannelRoceFactory, AivUboeQueueDepthAlignment)
+{
+    HcommChannelDesc desc{};
+    HcommChannelDescInit(&desc, 1);
+    desc.remoteEndpoint.protocol = COMM_PROTOCOL_UBOE;
+    desc.ubAttr.sqDepth = 129;
+    desc.ubAttr.scqDepth = 257;
+    ASSERT_EQ(CheckUbAttr(desc, COMM_ENGINE_AIV), HCCL_SUCCESS);
+    EXPECT_EQ(desc.ubAttr.sqDepth, 256U);
+    EXPECT_EQ(desc.ubAttr.scqDepth, 512U);
+    desc.ubAttr.sqDepth = UB_SQ_DEPTH_NOT_SET;
+    desc.ubAttr.scqDepth = UB_SCQ_DEPTH_NOT_SET;
+    EXPECT_EQ(CheckUbAttr(desc, COMM_ENGINE_AIV), HCCL_SUCCESS);
+}

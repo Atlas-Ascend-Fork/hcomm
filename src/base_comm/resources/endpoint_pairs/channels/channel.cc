@@ -532,12 +532,15 @@ HcclResult Channel::CreateChannel(
             } else if (
                 channelDesc.remoteEndpoint.protocol == COMM_PROTOCOL_UB_CTP
                 || channelDesc.remoteEndpoint.protocol == COMM_PROTOCOL_UBC_TP
-                || channelDesc.remoteEndpoint.protocol == COMM_PROTOCOL_UB_RTP) {
-                if (channelDesc.remoteEndpoint.protocol == COMM_PROTOCOL_UB_RTP
+                || channelDesc.remoteEndpoint.protocol == COMM_PROTOCOL_UB_RTP
+                || channelDesc.remoteEndpoint.protocol == COMM_PROTOCOL_UBOE) {
+                if ((channelDesc.remoteEndpoint.protocol == COMM_PROTOCOL_UB_RTP
+                     || channelDesc.remoteEndpoint.protocol == COMM_PROTOCOL_UBOE)
                     && !hcomm::EqualToOrGreaterThan950().value_or(false)) {
                     HCCL_ERROR(
-                        "[Channel::%s] UB_RTP protocol only support DEV_TYPE_950/960, current deviceType=%d", __func__,
-                        static_cast<int>(deviceType));
+                        "[Channel::%s] protocol[%s] only supports DEV_TYPE_950/960, current deviceType[%s]", __func__,
+                        GetEnumToString(GetCommProtocolStrMap(), channelDesc.remoteEndpoint.protocol).c_str(),
+                        GetDevTypeStr(deviceType));
                     return HCCL_E_NOT_SUPPORT;
                 }
                 uniqueChannelPtr.reset(new (std::nothrow) AivUrmaChannel(endpointHandle, channelDesc, engine));

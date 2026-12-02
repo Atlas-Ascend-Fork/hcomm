@@ -26,4 +26,10 @@ inline const std::unordered_map<CommProtocol, std::string>& GetCommProtocolStrMa
     return COMM_PROTOCOL_STR_MAP;
 }
 
+inline bool IsUbProtocol(CommProtocol protocol)
+{
+    return protocol == COMM_PROTOCOL_UB_CTP || protocol == COMM_PROTOCOL_UBC_TP || protocol == COMM_PROTOCOL_UB_RTP
+           || protocol == COMM_PROTOCOL_UBOE;
+}
+
 #endif

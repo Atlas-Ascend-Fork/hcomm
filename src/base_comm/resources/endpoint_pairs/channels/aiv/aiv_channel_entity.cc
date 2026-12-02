@@ -171,8 +171,10 @@ HcclResult AivEntitySlabBase::CheckSlabCapacity(const DeviceChannelEntityLayout&
 {
     if (layout.slabSize > devChannelEntitySlabSize_) {
         HCCL_ERROR(
-            "[AivEntitySlabBase::%s] slabSize[%zu] > preAllocSize[%zu]", __func__, layout.slabSize,
-            devChannelEntitySlabSize_);
+            "[AivEntitySlabBase::%s] slabSize[%zu] > preAllocSize[%zu], localBufferNum[%zu], remoteBufferNum[%zu]",
+            __func__, layout.slabSize, devChannelEntitySlabSize_,
+            layout.localBufferSection.size / sizeof(RegedBufferEntity),
+            layout.remoteBufferSection.size / sizeof(RegedBufferEntity));
         return HCCL_E_INTERNAL;
     }
     return HCCL_SUCCESS;
@@ -227,6 +229,7 @@ void AivEntitySlabBase::ReleaseDeviceEntitySlab()
         devChannelEntitySlabSize_ = 0;
     }
     devChannelEntity_ = nullptr;
+    deviceEntityReady_ = false;
 }
 
 AivChannelEntity::AivChannelEntity(AivUrmaChannel& owner) : owner_(owner) {}
@@ -252,13 +255,13 @@ HcclResult AivChannelEntity::BuildChannelEntityToDevice(void** devChannelPtr)
     AclDeviceSlabGuard slabGuard;
     slabGuard.Reset(slabPtr, layout.slabSize);
     uint32_t queueNum = std::max(hostChannel.sqNum, hostChannel.cqNum);
-    if (owner_.IsSharedQueue() && owner_.sharedSqPiPtr_ != nullptr) {
+    const auto& ctx = owner_.sharedJettyCtx_;
+    if (owner_.IsSharedQueue() && ctx.sqPiPtr != nullptr) {
         owner_.transport_->SetQueueIndexDeviceMem(
-            owner_.sharedSqPiPtr_, owner_.sharedSqCiPtr_, owner_.sharedCqPiPtr_, owner_.sharedCqCiPtr_,
-            queueNum * QUEUE_INDEX_MEM_UNIT_SIZE);
+            ctx.sqPiPtr, ctx.sqCiPtr, ctx.cqPiPtr, ctx.cqCiPtr, queueNum * QUEUE_INDEX_MEM_UNIT_SIZE);
     } else {
         CHK_RET(InitQueueIndexSections(slabPtr, layout, queueNum));
-        SetQueueIndexDeviceMem(slabPtr, layout, queueNum);
+        SetQueueIndexDeviceMemFromSlab(slabPtr, layout, queueNum);
     }
 
     CHK_RET(SecureMemset(&hostChannel, sizeof(ChannelEntity), 0, sizeof(ChannelEntity), "hostChannel"));
@@ -276,6 +279,7 @@ HcclResult AivChannelEntity::BuildChannelEntityToDevice(void** devChannelPtr)
     devChannelEntitySlabSize_ = layout.slabSize;
     devChannelEntity_ = entityDevPtr;
     *devChannelPtr = devChannelEntity_;
+    SetDeviceEntityReady();
     HCCL_INFO(
         "[AivChannelEntity::%s] Build channel entity to device success, devPtr[%p], slabPtr[%p], slabSize[%zu]",
         __func__, devChannelEntity_, devChannelEntitySlab_, devChannelEntitySlabSize_);
@@ -288,7 +292,10 @@ HcclResult AivChannelEntity::PreAllocChannelEntityToDevice(void** devChannelPtr)
         HCCL_ERROR("[AivChannelEntity::%s] devChannelPtr is nullptr", __func__);
         return HCCL_E_PTR;
     }
-    CHK_PTR_NULL(owner_.transport_.get());
+    // UBoE 在交换对端 EID 后才创建 transport，预分配设备实体时允许 transport 为空。
+    if (!owner_.IsUboeProtocol()) {
+        CHK_SMART_PTR_NULL(owner_.transport_);
+    }
 
     if (devChannelEntitySlab_ != nullptr) {
         *devChannelPtr = devChannelEntity_;
@@ -296,9 +303,9 @@ HcclResult AivChannelEntity::PreAllocChannelEntityToDevice(void** devChannelPtr)
         return HCCL_SUCCESS;
     }
 
-    uint32_t bufNum = 0;
-    uint32_t connNum = 0;
-    owner_.transport_->GetEntityCountsForLayout(bufNum, connNum);
+    const auto bufNum = static_cast<uint32_t>(owner_.local_.commonRes.bufferVec.size());
+    // 每条 AIV URMA channel 对应一个 connection。
+    constexpr uint32_t connNum = 1;
 
     ChannelEntity tmp{};
     tmp.localBufferNum = bufNum;
@@ -315,25 +322,47 @@ HcclResult AivChannelEntity::PreAllocChannelEntityToDevice(void** devChannelPtr)
     slabGuard.Reset(slabPtr, layout.slabSize);
 
     uint32_t queueNum = std::max(tmp.sqNum, tmp.cqNum);
-    if (owner_.IsSharedQueue() && owner_.sharedSqPiPtr_ != nullptr) {
+    const auto& ctx = owner_.sharedJettyCtx_;
+    if (owner_.transport_ != nullptr && owner_.IsSharedQueue() && ctx.sqPiPtr != nullptr) {
         owner_.transport_->SetQueueIndexDeviceMem(
-            owner_.sharedSqPiPtr_, owner_.sharedSqCiPtr_, owner_.sharedCqPiPtr_, owner_.sharedCqCiPtr_,
-            queueNum * QUEUE_INDEX_MEM_UNIT_SIZE);
-    } else {
+            ctx.sqPiPtr, ctx.sqCiPtr, ctx.cqPiPtr, ctx.cqCiPtr, queueNum * QUEUE_INDEX_MEM_UNIT_SIZE);
+    } else if (owner_.transport_ != nullptr) {
         CHK_RET(InitQueueIndexSections(slabPtr, layout, queueNum));
     }
 
     devChannelEntitySlab_ = slabGuard.Release();
     devChannelEntitySlabSize_ = layout.slabSize;
     devChannelEntity_ = GetSlabPtr(devChannelEntitySlab_, layout.entitySection);
-    if (!owner_.IsSharedQueue() || owner_.sharedSqPiPtr_ == nullptr) {
-        SetQueueIndexDeviceMem(devChannelEntitySlab_, layout, queueNum);
+    if (owner_.transport_ != nullptr && (!owner_.IsSharedQueue() || ctx.sqPiPtr == nullptr)) {
+        SetQueueIndexDeviceMemFromSlab(devChannelEntitySlab_, layout, queueNum);
     }
     *devChannelPtr = devChannelEntity_;
 
     HCCL_INFO(
-        "[AivChannelEntity::%s] pre-alloc success, devPtr[%p], slabPtr[%p], slabSize[%zu]", __func__, devChannelEntity_,
-        devChannelEntitySlab_, devChannelEntitySlabSize_);
+        "[AivChannelEntity::%s] pre-alloc success, devPtr[%p], slabPtr[%p], slabSize[%zu], bufNum[%u], connNum[%u]",
+        __func__, devChannelEntity_, devChannelEntitySlab_, devChannelEntitySlabSize_, bufNum, connNum);
+    return HCCL_SUCCESS;
+}
+
+HcclResult AivChannelEntity::BindUboeQueueIndexMemory(ChannelEntity& hostChannel)
+{
+    CHK_RET(owner_.transport_->PrepareHostChannelEntity(&hostChannel));
+    DeviceChannelEntityLayout layout;
+    CHK_RET(BuildDeviceChannelEntityLayout(hostChannel, layout, true));
+    CHK_RET(CheckSlabCapacity(layout));
+    uint32_t queueNum = std::max(hostChannel.sqNum, hostChannel.cqNum);
+    if (owner_.IsSharedQueue()) {
+        const auto& ctx = owner_.sharedJettyCtx_;
+        CHK_PTR_NULL(ctx.sqPiPtr);
+        CHK_PTR_NULL(ctx.sqCiPtr);
+        CHK_PTR_NULL(ctx.cqPiPtr);
+        CHK_PTR_NULL(ctx.cqCiPtr);
+        owner_.transport_->SetQueueIndexDeviceMem(
+            ctx.sqPiPtr, ctx.sqCiPtr, ctx.cqPiPtr, ctx.cqCiPtr, queueNum * QUEUE_INDEX_MEM_UNIT_SIZE);
+    } else {
+        CHK_RET(InitQueueIndexSections(devChannelEntitySlab_, layout, queueNum));
+        SetQueueIndexDeviceMemFromSlab(devChannelEntitySlab_, layout, queueNum);
+    }
     return HCCL_SUCCESS;
 }
 
@@ -347,6 +376,9 @@ HcclResult AivChannelEntity::FillChannelEntityToDevice()
 
     ChannelEntity hostChannel;
     CHK_RET(SecureMemset(&hostChannel, sizeof(ChannelEntity), 0, sizeof(ChannelEntity), "hostChannel"));
+    if (owner_.IsUboeProtocol()) {
+        CHK_RET(BindUboeQueueIndexMemory(hostChannel));
+    }
     CHK_RET(owner_.transport_->GetHostChannelEntity(&hostChannel));
     hostChannel.abiHeader = owner_.channelDesc_.header;
     hostChannel.engine = COMM_ENGINE_AIV;
@@ -396,7 +428,7 @@ HcclResult AivChannelEntity::PreAllocChannels(
         CommProtocol protocol = channelDescs[i].remoteEndpoint.protocol;
 
         if (protocol == COMM_PROTOCOL_ROCE || protocol == COMM_PROTOCOL_UB_CTP || protocol == COMM_PROTOCOL_UBC_TP
-            || protocol == COMM_PROTOCOL_UB_RTP) {
+            || protocol == COMM_PROTOCOL_UB_RTP || protocol == COMM_PROTOCOL_UBOE) {
             needD2HMap = true;
             auto* channel = ReinterpretAs<Channel*>(targetChannels[i]);
             CHK_PTR_NULL(channel);
@@ -442,7 +474,8 @@ AivChannelEntity::InitQueueIndexSections(void* slabPtr, const DeviceChannelEntit
     return HCCL_SUCCESS;
 }
 
-void AivChannelEntity::SetQueueIndexDeviceMem(void* slabPtr, const DeviceChannelEntityLayout& layout, uint32_t queueNum)
+void AivChannelEntity::SetQueueIndexDeviceMemFromSlab(
+    void* slabPtr, const DeviceChannelEntityLayout& layout, uint32_t queueNum)
 {
     owner_.transport_->SetQueueIndexDeviceMem(
         GetSlabPtr(slabPtr, layout.sqPiSection), GetSlabPtr(slabPtr, layout.sqCiSection),
@@ -489,7 +522,7 @@ HcclResult AivChannelEntity::FillDevEntities(
         }
 
         if (protocol == COMM_PROTOCOL_ROCE || protocol == COMM_PROTOCOL_UB_CTP || protocol == COMM_PROTOCOL_UBC_TP
-            || protocol == COMM_PROTOCOL_UB_RTP) {
+            || protocol == COMM_PROTOCOL_UB_RTP || protocol == COMM_PROTOCOL_UBOE) {
             CHK_PRT_RET(
                 entity == nullptr,
                 HCCL_ERROR(

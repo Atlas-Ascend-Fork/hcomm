@@ -10,13 +10,13 @@
 
 #include "jetty_context.h"
 #include "log.h"
+#include "env_config/env_config_v2.h"
 #include "adapter_rts_common.h"
 #include <exception>
 
 namespace hcomm {
 namespace {
 
-    constexpr uint32_t JETTY_CREATE_TIMEOUT_SECONDS = 32; // 覆盖 provideCtx 内部 16s jetty 创建 + 余量
     bool IsSameRemoteJetty(const JettyContext::SharedRemoteJettyCtx& ctx, const uint8_t* remoteQpKey, uint32_t keySize)
     {
         return ctx.remoteQpKey.size() == keySize && std::memcmp(ctx.remoteQpKey.data(), remoteQpKey, keySize) == 0;
@@ -117,12 +117,14 @@ HcclResult JettyContext::Acquire(const std::function<HcclResult(Ctx&, TpReleaseC
 HcclResult JettyContext::WaitReuseOrCreateClaim(Ctx& outCtx, bool& needCreate)
 {
     // 第一段（持锁）：检查是否已创建或正在创建。
+    // 与共享 Jetty 创建使用同一建链超时，避免等待方提前退出。
+    const auto timeoutS = Hccl::EnvConfig::GetInstance().GetSocketConfig().GetLinkTimeOut();
     needCreate = false;
     std::unique_lock<std::mutex> lk(mtx_);
-    if (!cv_.wait_for(lk, std::chrono::seconds(JETTY_CREATE_TIMEOUT_SECONDS), [this] {
+    if (!cv_.wait_for(lk, std::chrono::seconds(timeoutS), [this] {
             return inner_.valid || !inner_.creating;
         })) {
-        HCCL_ERROR("[JettyContext][Acquire] wait for shared jetty creation timeout[32s].");
+        HCCL_ERROR("[JettyContext][Acquire] wait for shared jetty creation timeout[%ds].", timeoutS);
         return HCCL_E_TIMEOUT;
     }
     if (inner_.valid) {
@@ -188,7 +190,7 @@ JettyContext::PublishCreatedCtx(Ctx& createdCtx, TpReleaseCb& inTpReleaseCb, Ctx
     // tpReleaseCb 先于其他字段写入：后续 memcpy_s/InnerToCtx 失败回滚走 DestroyJettyResources，
     // 届时已移交的 TP 引用随之释放，不泄漏。
     // 用 std::move 赋值（noexcept）：拷贝赋值 lambda 捕获 TpOwnership（含 IpAddress）必然堆分配、
-    // 可能 bad_alloc，异常穿出时 creating 尚未清除（同 endpoint 后续 Acquire 等满 32s 超时），
+    // 可能 bad_alloc，异常穿出时 creating 尚未清除（同 endpoint 后续 Acquire 等到配置期限后超时），
     // 且回调随出参析构丢弃、已移交的 TP 引用泄漏
     inner_.tpReleaseCb = std::move(inTpReleaseCb);
     inner_.handle = createdCtx.handle;
