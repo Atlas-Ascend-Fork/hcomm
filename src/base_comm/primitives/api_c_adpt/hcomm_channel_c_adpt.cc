@@ -268,6 +268,27 @@ HcommResult CheckChannelDescQos(const HcommChannelDesc& channelDesc)
     return HCOMM_E_PARA;
 }
 
+static HcommResult CheckChannelDescMemHandles(const HcommChannelDesc& channelDesc)
+{
+    if (channelDesc.exchangeAllMems == true || channelDesc.memHandleNum == 0) {
+        return HCOMM_SUCCESS;
+    }
+    CHK_PRT_RET(
+        (channelDesc.memHandles == nullptr),
+        HCCL_ERROR(
+            "[%s] invalid memHandles, memHandleNum[%u] is non-zero but memHandles is null when exchangeAllMems is "
+            "false.",
+            __func__, channelDesc.memHandleNum),
+        HCOMM_E_PARA);
+    for (uint32_t idx = 0; idx < channelDesc.memHandleNum; ++idx) {
+        CHK_PRT_RET(
+            (channelDesc.memHandles[idx] == nullptr),
+            HCCL_ERROR("[%s] invalid memHandles, idx[%u] is null when exchangeAllMems is false.", __func__, idx),
+            HCOMM_E_PARA);
+    }
+    return HCOMM_SUCCESS;
+}
+
 // RoCE队列深度校验：SQ/SCQ须成对配置；未配置（0/INVALID_UINT）走默认值，否则需为2^n且在合法范围内，
 // 且scqDepth >= sqDepth（防CQ overrun）；host场景按网卡规格（maxQpWr/maxCqe）校验上限
 static HcclResult
@@ -510,6 +531,7 @@ HcommResult NormalizeHcommChannelDescs(
             HCCL_ERROR("[%s] CheckChannelDescQos failed, ret[%d].", __func__, ret);
             return ret;
         }
+        CHK_RET(static_cast<HcclResult>(CheckChannelDescMemHandles(channelDescFinal)));
         ret = CheckUbAttr(channelDescFinal, engine);
         if (ret != HCOMM_SUCCESS) {
             HCCL_ERROR("[%s] CheckUbAttr failed, ret[%d].", __func__, ret);

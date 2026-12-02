@@ -122,6 +122,92 @@ TEST_F(TestHcommChannel, Ut_TestHcommChannelCreate_When_CcuUbRtp_Return_NotSuppo
     EXPECT_EQ(channels[0], static_cast<ChannelHandle>(0));
 }
 
+TEST_F(TestHcommChannel, Ut_TestHcommChannelCreate_When_MemHandlesNullButNumNonZero_Return_HCCL_E_PARA)
+{
+    ScopedChannelStubEndpoint stubEndpoint;
+    HcommChannelDesc desc;
+    ASSERT_EQ(HcommChannelDescInit(&desc, 1), HCCL_SUCCESS);
+    desc.remoteEndpoint.protocol = COMM_PROTOCOL_PCIE;
+    desc.exchangeAllMems = false;
+    desc.memHandles = nullptr;
+    desc.memHandleNum = 1;
+
+    ChannelHandle channels[1] = {0};
+    HcommResult ret = HcommChannelCreate(stubEndpoint.Get(), COMM_ENGINE_AICPU, &desc, 1, channels);
+    EXPECT_EQ(ret, HCCL_E_PARA);
+    EXPECT_EQ(channels[0], static_cast<ChannelHandle>(0));
+}
+
+TEST_F(TestHcommChannel, Ut_TestHcommChannelCreate_When_MemHandlesHasNullElement_Return_HCCL_E_PARA)
+{
+    ScopedChannelStubEndpoint stubEndpoint;
+    HcommChannelDesc desc;
+    ASSERT_EQ(HcommChannelDescInit(&desc, 1), HCCL_SUCCESS);
+    desc.remoteEndpoint.protocol = COMM_PROTOCOL_PCIE;
+    desc.exchangeAllMems = false;
+    HcommMemHandle memHandles[1] = {nullptr};
+    desc.memHandles = memHandles;
+    desc.memHandleNum = 1;
+
+    ChannelHandle channels[1] = {0};
+    HcommResult ret = HcommChannelCreate(stubEndpoint.Get(), COMM_ENGINE_AICPU, &desc, 1, channels);
+    EXPECT_EQ(ret, HCCL_E_PARA);
+    EXPECT_EQ(channels[0], static_cast<ChannelHandle>(0));
+}
+
+// exchangeAllMems=true 放行分支：memHandleNum>0 且 memHandles 为空也不拦截，创建流程正常
+TEST_F(TestHcommChannel, Ut_HcommChannelCreate_When_ExchangeAllMemsTrue_Expect_ReturnSuccess)
+{
+    ScopedChannelStubEndpoint stubEndpoint;
+    EndpointHandle ep = stubEndpoint.Get();
+    HcommChannelDesc desc{};
+    ASSERT_EQ(HcommChannelDescInit(&desc, 1), HCCL_SUCCESS);
+    desc.remoteEndpoint.protocol = COMM_PROTOCOL_UB_MEM;
+    desc.ubMemAttr.pathMode = 0;
+    desc.socket = nullptr;
+    desc.role = HCOMM_SOCKET_ROLE_SERVER;
+    desc.port = 60001;
+    desc.exchangeAllMems = true;
+    desc.memHandles = nullptr;
+    desc.memHandleNum = 1;
+    ChannelHandle channels[1] = {0};
+
+    MOCKER(HcommResMgrInit).stubs().will(returnValue(static_cast<HcommResult>(HCCL_SUCCESS)));
+    MOCKER(&hcomm::ChannelProcess::CreateChannelsLoop).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(&hcomm::ChannelProcess::PrepareUserChannels).stubs().will(returnValue(HCCL_SUCCESS));
+
+    HcommResult ret = HcommChannelCreate(ep, COMM_ENGINE_AIV, &desc, 1, channels);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    hcomm::GetSharedJettyMgr().UnregisterEndpoint(ep);
+}
+
+// exchangeAllMems=false 且 memHandles 元素均非空：合法显式句柄路径应正常放行，不触发判空拦截
+TEST_F(TestHcommChannel, Ut_HcommChannelCreate_When_MemHandlesValid_Expect_ReturnSuccess)
+{
+    ScopedChannelStubEndpoint stubEndpoint;
+    EndpointHandle ep = stubEndpoint.Get();
+    HcommChannelDesc desc{};
+    ASSERT_EQ(HcommChannelDescInit(&desc, 1), HCCL_SUCCESS);
+    desc.remoteEndpoint.protocol = COMM_PROTOCOL_UB_MEM;
+    desc.ubMemAttr.pathMode = 0;
+    desc.socket = nullptr;
+    desc.role = HCOMM_SOCKET_ROLE_SERVER;
+    desc.port = 60001;
+    desc.exchangeAllMems = false;
+    HcommMemHandle memHandles[1] = {reinterpret_cast<HcommMemHandle>(0x1)};
+    desc.memHandles = memHandles;
+    desc.memHandleNum = 1;
+    ChannelHandle channels[1] = {0};
+
+    MOCKER(HcommResMgrInit).stubs().will(returnValue(static_cast<HcommResult>(HCCL_SUCCESS)));
+    MOCKER(&hcomm::ChannelProcess::CreateChannelsLoop).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(&hcomm::ChannelProcess::PrepareUserChannels).stubs().will(returnValue(HCCL_SUCCESS));
+
+    HcommResult ret = HcommChannelCreate(ep, COMM_ENGINE_AIV, &desc, 1, channels);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    hcomm::GetSharedJettyMgr().UnregisterEndpoint(ep);
+}
+
 TEST_F(TestHcommChannel, Ut_TestHcommChannelCreate_When_ParamsNull_Return_HCCL_E_PTR)
 {
     ChannelHandle channels[1];
