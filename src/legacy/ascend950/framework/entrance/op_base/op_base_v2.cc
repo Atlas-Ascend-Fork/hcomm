@@ -663,6 +663,7 @@ HcclResult HcclGetRootInfoV2(HcclRootInfo* rootInfo)
     HcclRootHandleV2 rootHandle{};
     CHK_SAFETY_FUNC_RET(memcpy_s(&rootHandle, sizeof(rootHandle), rootInfo->internal, sizeof(rootHandle)));
     std::string identifier(rootHandle.identifier);
+    CHK_RET(CallSingletons()); // 临时规避，在初始化通信域前声明单例保证时序
     HcclCommInfoV2& commInfo = GetCommInfoV2();
     {
         std::lock_guard<std::mutex> lock(commInfo.pendingDetectMutex);

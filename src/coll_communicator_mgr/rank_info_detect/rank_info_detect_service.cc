@@ -291,7 +291,6 @@ HcclResult RankInfoDetectService::Shutdown()
     }
     // 关闭已建立的连接，打断 Grow中可能阻塞在已建连接上的 recv/send，
     // 确保 serviceThread_ 不会因阻塞 recv/send 而无法退出，避免 join 永久阻塞。
-    // 此处只关闭连接，不修改 connSockets_ 容器结构；待 serviceThread_ join 后再由 TearDown 统一清理。
     std::vector<std::shared_ptr<Socket>> socketsToClose;
     {
         std::lock_guard<std::mutex> lock(connMtx_);
