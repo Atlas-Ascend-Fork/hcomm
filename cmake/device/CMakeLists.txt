@@ -32,7 +32,6 @@ message(STATUS "LAUNCH_COMPILE_TOOL=${LAUNCH_COMPILE_TOOL}")
 
 # cmake 配置
 include(${HCOMM_DIR}/cmake/config.cmake)
-include(${HCOMM_DIR}/cmake/func.cmake)
 include(${HCOMM_DIR}/version.cmake)
 
 # 查找依赖包

@@ -11,7 +11,6 @@ HCCL代码仓提供了自定义算子编译打包工程，开发者可参考[自
 ├── CMakeLists.txt                          # HCCL代码仓根目录编译/构建配置文件
 ├── cmake/                                  # CMake函数
 │   ├── config.cmake
-│   ├── func.cmake
 │   ├── package.cmake
 │   └── makeself_custom.cmake
 ├── scripts/

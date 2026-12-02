@@ -232,7 +232,7 @@ bash build.sh --ut
 
 | 开源软件        | 版本            | 下载地址                                                                                                                                                             |
 | --------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| cann-cmake      | master-061      | [cmake-master-061.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/cmake/cmake-master-061.tar.gz)                                                           |
+| cann-cmake      | master-066      | [cmake-master-066.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/cmake/cmake-master-066.tar.gz)                                                           |
 | hcomm_utils     | 9.2.0 (aarch64) | [cann-hcomm-utils_9.2.0_linux-aarch64.tar.gz](https://ascend-cann.obs.cn-north-4.myhuaweicloud.com/CANN/20260729_newest/cann-hcomm-utils_9.2.0_linux-aarch64.tar.gz) |
 | hcomm_utils     | 9.2.0 (x86_64)  | [cann-hcomm-utils_9.2.0_linux-x86_64.tar.gz](https://ascend-cann.obs.cn-north-4.myhuaweicloud.com/CANN/20260729_newest/cann-hcomm-utils_9.2.0_linux-x86_64.tar.gz)   |
 | json            | 3.12.0          | [json-3.12.0.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/json/json-3.12.0.tar.gz)                                                                      |
@@ -255,6 +255,6 @@ bash build.sh --ut
 | protobuf         | 25.1          | [protobuf-25.1.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/protobuf/protobuf-25.1.tar.gz)                                          |
 
 > [!NOTE]说明
-> 下载列表和补丁布局适配 [cann/cmake master-061](https://gitcode.com/cann/cmake/tree/master-061/third_party)，下载地址和 SHA256 校验值固定在 `scripts/download_3rd_party.sh` 中。
+> 下载列表和补丁布局适配 [cann/cmake master-066](https://gitcode.com/cann/cmake/tree/master-066/third_party)，下载地址和 SHA256 校验值固定在 `scripts/download_3rd_party.sh` 中。
 > 如果您从其他地址下载依赖包，请确保版本号和 SHA256 校验值一致。
 > rdma-core 与 abseil-cpp 补丁保存在 `patch` 目录，并复制一份到 `patch/device` 目录，分别供 Host 和 Device 离线构建使用。

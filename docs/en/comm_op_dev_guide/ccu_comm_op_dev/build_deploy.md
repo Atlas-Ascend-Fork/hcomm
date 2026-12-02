@@ -13,7 +13,6 @@ The HCCL code repository provides a custom operator build and packaging project.
 ├── CMakeLists.txt                          # HCCL repository root build configuration file
 ├── cmake/                                  # CMake functions
 │   ├── config.cmake
-│   ├── func.cmake
 │   ├── package.cmake
 │   └── makeself_custom.cmake
 ├── scripts/
