@@ -138,7 +138,7 @@ HcclResult ChannelProcess::CreateChannelsLoop(
     return HCCL_SUCCESS;
 }
 
-std::vector<ChannelHandle> ChannelProcess::GetAliveChannels(EndpointHandle endpointHandle)
+std::vector<ChannelHandle> ChannelProcess::GetAliveChannels(const EndpointHandle endpointHandle)
 {
     std::lock_guard<std::mutex> lock(ChannelRegistry().ChannelMapMtx());
     std::vector<ChannelHandle> aliveChannels;

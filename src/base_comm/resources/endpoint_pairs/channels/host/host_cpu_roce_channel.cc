@@ -2151,7 +2151,7 @@ HcclResult HostCpuRoceChannel::FindLocalBuffer(
         HCCL_ERROR(
             "[HostCpuRoceChannel::%s] FAIL. Can not Found Target Buffer addr[0x%llx], len[0x%llx], addr+len[0x%llx]. "
             "channel[0x%llx], localIp[%s].",
-            __func__, addr, len, addr + len, reinterpret_cast<uint64_t>(this), local_.ip.GetIpStr().c_str()),
+            __func__, addr, len, addr + len, ReinterpretAs<uint64_t>(this), local_.ip.GetIpStr().c_str()),
         findRet);
     CHK_PRT_RET(
         localBuffer == nullptr || localBuffer->GetRmaType() != Hccl::RmaType::RDMA,

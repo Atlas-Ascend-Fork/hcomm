@@ -14,6 +14,7 @@
 #include "hccl/hccl_res.h"
 #include "log.h"
 #include "roce_reged_mem_mgr.h"
+#include "common/cast_utils_pub.h"
 #include "common/orion_adpt_utils_pub.h"
 #include "endpoint_remote_reged_mem_mgr.h"
 #include "proc_reged_mem_mgr_cache.h"
@@ -168,8 +169,8 @@ HcclResult CpuRoceEndpoint::GetAllLocalMemHandles(void** memHandles, uint32_t* m
     std::lock_guard<std::mutex> lock(localMemMtx_);
     getAllKeepAlive_ = std::atomic_load(&memRecordsPublished_);
     *memHandleNum = static_cast<uint32_t>(getAllKeepAlive_->size());
-    *memHandles
-        = getAllKeepAlive_->empty() ? nullptr : const_cast<void*>(static_cast<const void*>(getAllKeepAlive_->data()));
+    *memHandles = getAllKeepAlive_->empty() ? nullptr :
+                                              ReinterpretAs<void*>(ReinterpretAs<uintptr_t>(getAllKeepAlive_->data()));
     return HCCL_SUCCESS;
 }
 

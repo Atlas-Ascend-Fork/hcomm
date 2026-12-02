@@ -175,14 +175,14 @@ private:
         HcclDataType dataType) const;
     // 单个 QP 的下发：无数据时下发空 WRITE_WITH_IMM 传递 notify，否则按 maxReduceChunk 切片 reduce
     HcclResult PostWriteReducePerQp(
-        const char* caller, const QpRef& qpRef, const void* localAddr, void* remoteAddr, uint64_t chunkLen,
-        uint32_t elemSize, uint8_t mappedReduceOp, uint8_t mappedReduceType, uint32_t dpuNotifyId, uint32_t lkey,
-        size_t rmtIdx, bool& anyPosted);
+        const char* caller, const QpRef& qpRef, const void* localAddr, void* remoteAddr, const uint64_t chunkLen,
+        const uint32_t elemSize, const uint8_t mappedReduceOp, const uint8_t mappedReduceType,
+        const uint32_t dpuNotifyId, const uint32_t lkey, const size_t rmtIdx, bool& anyPosted);
     // 第一级切片：按 QP 分配数据量并逐 QP 下发；任一 QP 失败即终止（inline-reduce 不可重放）
     HcclResult PostWriteReduceChunks(
         const char* caller, const std::vector<Hccl::QpInfo>& qpInfo, const void* localAddr, void* remoteAddr,
-        uint64_t len, uint32_t elemSize, uint8_t mappedReduceOp, uint8_t mappedReduceType, uint32_t dpuNotifyId,
-        uint32_t lkey, size_t rmtIdx);
+        const uint64_t len, const uint32_t elemSize, const uint8_t mappedReduceOp, const uint8_t mappedReduceType,
+        const uint32_t dpuNotifyId, const uint32_t lkey, const size_t rmtIdx);
     void BuildRdmaWr(
         const char* caller, ibv_wr_opcode opcode, const void* localAddr, const void* remoteAddr, uint64_t len,
         uint32_t localKey, size_t rmtIdx, int sendFlags, uint32_t immData, struct ibv_send_wr& wr,
