@@ -24,7 +24,7 @@
 
 通过传入端点描述信息和特性类型，查询底层硬件/网络驱动是否支持该特性，结果通过value参数返回。该接口主要用于在创建端点之前进行能力探测，以便上层根据硬件能力选择不同的通信策略。
 
-当前支持查询NDA（NPU Direct RDMA Async）和Inline-Reduce（主机网卡内联规约）两种特性。
+当前支持查询NDA（NPU Direct RDMA Async）和Inline-Reduce（主机网卡内联归约）两种特性。
 
 ## 函数原型
 
@@ -46,10 +46,9 @@ HcommResult：接口成功返回0（HCCL_SUCCESS）；返回5（HCCL_E_NOT_SUPPO
 
 ## 约束说明
 
-- 查询HCOMM_ENDPOINT_FEATURE_NDA与HCOMM_ENDPOINT_FEATURE_INLINE_REDUCE特性时，仅支持Ascend 950系列及后续代际产品，其他产品型号调用返回5（HCCL_E_NOT_SUPPORT）。
+- 设备代际判断优先于协议/位置校验：查询HCOMM_ENDPOINT_FEATURE_NDA与HCOMM_ENDPOINT_FEATURE_INLINE_REDUCE特性时，仅支持[产品支持情况](#产品支持情况)中标注“支持”的产品；未标注“支持”的产品调用统一返回5（HCCL_E_NOT_SUPPORT），不进入协议/位置校验。
+- 在[产品支持情况](#产品支持情况)中标注“支持”的产品上，查询上述两种特性时，EndpointDesc的协议需为COMM_PROTOCOL_ROCE、端点位置类型需为ENDPOINT_LOC_TYPE_HOST，否则返回0（HCCL_SUCCESS）且value为false。
 - 调用前无需创建Endpoint，仅需填充EndpointDesc描述信息。
-- 查询HCOMM_ENDPOINT_FEATURE_NDA特性时，EndpointDesc中的协议需为COMM_PROTOCOL_ROCE，端点位置类型需为ENDPOINT_LOC_TYPE_HOST，否则返回false。
-- 查询HCOMM_ENDPOINT_FEATURE_INLINE_REDUCE特性时，EndpointDesc中的协议需为COMM_PROTOCOL_ROCE，端点位置类型需为ENDPOINT_LOC_TYPE_HOST，否则返回false。
 - featureType传入不支持的值时，返回0（HCCL_SUCCESS）且value为false，兼容调用方使用后续版本新增的特性枚举值。
 - 返回5（HCCL_E_NOT_SUPPORT）仅表示设备不支持本接口，调用方应按“不支持该特性”处理并回退到其他通信方式，而非当作失败中断。
 - 该接口主要用于能力探测阶段，不应在通信过程中频繁调用。
