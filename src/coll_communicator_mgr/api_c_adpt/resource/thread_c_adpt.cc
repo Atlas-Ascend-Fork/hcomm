@@ -31,6 +31,7 @@
 #include "dfx/prof_utils_pub.h"
 #include "common/cast_utils_pub.h"
 #include "dfx/res_pub.h"
+#include "common/dev_type_utils_pub.h"
 using namespace hccl;
 constexpr u32 MAX_EXPORT_THREAD_NUM = 40U;
 static const std::unordered_set<HcclDedicatedThreadType> ORDER_LAUNCH_TYPES = {
@@ -417,6 +418,10 @@ HcclResult HcclDedicatedThreadAcquire(
     HCCL_INFO(
         "Entry-%s:comm[%s] HcclDedicatedThreadType[%u] notifyNumPerThread[%u]", __func__, commId.c_str(), useType,
         notifyNumPerThread);
+    CHK_PRT_RET(
+        !hcomm::EqualToOrGreaterThan950().value_or(false),
+        HCCL_ERROR("[%s]comm[%s] only supports DEV_TYPE_950 and later devices.", __func__, commId.c_str()),
+        HCCL_E_NOT_SUPPORT);
     hccl::CollComm* collComm = hcclComm->GetCollComm();
     CHK_PTR_NULL(collComm);
     /* 保序场景：委托给 OrderLaunchThreadMgr（进程粒度） */
