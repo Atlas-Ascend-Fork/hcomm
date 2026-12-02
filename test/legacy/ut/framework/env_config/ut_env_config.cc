@@ -160,6 +160,41 @@ TEST_F(EnvConfigTest, Ut_CastDfsConfig_When_StuckDetectionInvalid_ExpectThrow)
     EXPECT_THROW(CastDfsConfig("stuck_detection:invalid"), InvalidParamsException);
 }
 
+TEST_F(EnvConfigTest, Ut_CastDfsConfig_When_InconsistentCheckValid_ExpectMapped)
+{
+    EXPECT_EQ(CastDfsConfig("inconsistent_check:off").rankConsistentState, RANK_CONSISTENT_STATE_OFF);
+    EXPECT_EQ(CastDfsConfig("inconsistent_check:first").rankConsistentState, RANK_CONSISTENT_STATE_FIRST);
+    EXPECT_EQ(CastDfsConfig("inconsistent_check:on").rankConsistentState, RANK_CONSISTENT_STATE_ON);
+}
+
+TEST_F(EnvConfigTest, Ut_CastDfsConfig_When_InconsistentCheckInvalid_ExpectThrow)
+{
+    // 数值'-1'/'0'/'1'与大小写变体均非法；报错文案回显非法值并提示 on/first/off
+    try {
+        CastDfsConfig("inconsistent_check:1");
+        FAIL() << "expect InvalidParamsException";
+    } catch (const InvalidParamsException& e) {
+        const std::string message = e.what();
+        EXPECT_NE(
+            message.find("inconsistent_check value[1] is invalid, please set it to 'on', 'first' or 'off'."),
+            std::string::npos);
+    }
+    EXPECT_THROW(CastDfsConfig("inconsistent_check:-1"), InvalidParamsException);
+    EXPECT_THROW(CastDfsConfig("inconsistent_check:FIRST"), InvalidParamsException);
+}
+
+TEST_F(EnvConfigTest, Ut_CastDfsConfig_When_OtherFieldsSet_ExpectInconsistentCheckDefaultFirst)
+{
+    Hccl::DfsConfig config
+        = CastDfsConfig("task_exception:off,cluster_heartbeat:off,connection_fault_detection_time:30");
+    EXPECT_EQ(config.rankConsistentState, RANK_CONSISTENT_STATE_FIRST);
+    EXPECT_FALSE(config.taskExceptionEnable);
+    EXPECT_FALSE(config.clusterHeartBeatEnable);
+    EXPECT_EQ(config.connectionFaultDetectionTime, 30);
+    EXPECT_TRUE(config.stuckDetectionEnable);
+    EXPECT_EQ(config.taskMonitorInterval, 0U);
+}
+
 TEST_F(EnvConfigTest, Ut_EnvAlgoConfigParse_WhenDeterministicSetByEnv_ExpectEnvironmentSource)
 {
     MOCKER(getenv).stubs().with(mockcpp::any()).will(invoke(getenv_stub));
