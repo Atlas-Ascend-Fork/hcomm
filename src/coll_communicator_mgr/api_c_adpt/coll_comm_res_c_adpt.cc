@@ -1344,7 +1344,7 @@ static HcclResult ParseSharedQueueConfig(
 }
 
 static void DestroyAndClearSharedJettyChannels(
-    hccl::hcclComm* hcclComm, const std::string& sharedQueueTag, uint32_t channelNum, ChannelHandle* channels,
+    const hccl::hcclComm* hcclComm, const std::string& sharedQueueTag, uint32_t channelNum, ChannelHandle* channels,
     const std::vector<bool>& isNewChannel, const std::vector<ChannelHandle>& channelsCopy,
     const std::vector<HcclChannelDesc>& channelDescFinals)
 {
