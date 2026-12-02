@@ -60,8 +60,8 @@ case "$(uname -m)" in
         ;;
 esac
 HCOMM_UTILS_FILE="cann-hcomm-utils_9.2.0_linux-${HCOMM_UTILS_ARCH}.tar.gz"
-# Source: https://gitcode.com/cann/cmake/tree/master-061/third_party
-# Tag commit: 738d391e5bc046d6823f8a04af7b30e2afa9ba96
+# Source: https://gitcode.com/cann/cmake/tree/master-066/third_party
+# Tag commit: 554820eb5034fecde3a1b3bcc68023e8f6872cf4
 # Format: "URL SHA256 Path relative to third_party"
 DOWNLOAD_LIST=(
     "${OBS_URL}/abseil-cpp/abseil-cpp-20230802.1.tar.gz 987ce98f02eefbaf930d6e38ab16aa05737234d7afbab2d5c4ea7adbe50c28ed abseil-cpp-20230802.1.tar.gz"
@@ -69,7 +69,7 @@ DOWNLOAD_LIST=(
     "${OBS_URL}/boost/boost_1_87_0.tar.gz f55c340aa49763b1925ccf02b2e83f35fdcf634c9d5164a2acb87540173c741d boost_1_87_0.tar.gz"
     "https://ascend-cann.obs.cn-north-4.myhuaweicloud.com/CANN/20260729_newest/${HCOMM_UTILS_FILE} ${HCOMM_UTILS_SHA256} ${HCOMM_UTILS_FILE}"
     # Version and SHA256 match cmake/fetch_cann_cmake.cmake.
-    "${OBS_URL}/cmake/cmake-master-061.tar.gz d609b42d3acbb4c5a0177b6d85cf3c120839c123978e953fd20630d5585e3f78 cmake-master-061.tar.gz"
+    "${OBS_URL}/cmake/cmake-master-066.tar.gz dc3b4b2af23dfac66cf39760efc475181fc2d57844312d846c1dab5818c9e509 cmake-master-066.tar.gz"
     "${OBS_URL}/googletest/googletest-1.14.0.tar.gz 8ad598c73ad796e0d8280b082cebd82a630d73e73cd3c70057938a6501bba5d7 googletest-1.14.0.tar.gz"
     "${OBS_URL}/json/json-3.12.0.tar.gz 4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187 json-3.12.0.tar.gz"
     "${OBS_URL}/makeself/makeself-release-2.5.0.tar.gz 705d0376db9109a8ef1d4f3876c9997ee6bed454a23619e1dbc03d25033e46ea makeself-release-2.5.0.tar.gz"
@@ -131,7 +131,7 @@ for ITEM in "${DOWNLOAD_LIST[@]}"; do
     echo "Downloaded and verified: ${FILE_NAME}"
 done
 
-# master-061 reads the rdma-core and abseil-cpp patches from separate Host and Device directories.
+# master-066 reads the rdma-core and abseil-cpp patches from separate Host and Device directories.
 mkdir -p -- "${WORK_DIR}/patch/device"
 cp -f -- "${WORK_DIR}/patch/backport-CVE-2025-0838.patch" "${WORK_DIR}/patch/device/backport-CVE-2025-0838.patch"
 cp -f -- "${WORK_DIR}/patch/rdma-core-42.7.patch" "${WORK_DIR}/patch/device/rdma-core-42.7.patch"

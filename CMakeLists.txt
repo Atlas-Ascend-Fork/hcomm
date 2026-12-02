@@ -125,7 +125,6 @@ if(ENABLE_TEST)
 elseif(BUILD_OPEN_PROJECT)
     include(cmake/config.cmake)
     include(cmake/package.cmake)
-    include(cmake/func.cmake)
     include(version.cmake)
     # 三方件
     include(cmake/hcomm_utils.cmake)
@@ -148,7 +147,13 @@ elseif(BUILD_OPEN_PROJECT)
     find_cann_package(unified_dlog MODULE REQUIRED)
     # 检查构建依赖
     check_cann_pkg_build_deps("hcomm")
-    add_version_info_targets()
+    # host_only 供 install.sh 判断 host/device 包升级关系
+    if(ENABLE_DEVICE)
+        set(HOST_ONLY "false")
+    else()
+        set(HOST_ONLY "true")
+    endif()
+    add_cann_version_info_targets(EXTRA_FIELDS "host_only=${HOST_ONLY}")
     # 配置打包
     pack_built_in()
     # 添加子目录

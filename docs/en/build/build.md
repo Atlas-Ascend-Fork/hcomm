@@ -232,7 +232,7 @@ When compiling this project, the following third-party open source software depe
 
 | Open Source Software | Version         | Download URL                                                                                                                                                         |
 | -------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| cann-cmake           | master-061      | [cmake-master-061.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/cmake/cmake-master-061.tar.gz)                                                           |
+| cann-cmake           | master-066      | [cmake-master-066.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/cmake/cmake-master-066.tar.gz)                                                           |
 | hcomm_utils          | 9.2.0 (aarch64) | [cann-hcomm-utils_9.2.0_linux-aarch64.tar.gz](https://ascend-cann.obs.cn-north-4.myhuaweicloud.com/CANN/20260729_newest/cann-hcomm-utils_9.2.0_linux-aarch64.tar.gz) |
 | hcomm_utils          | 9.2.0 (x86_64)  | [cann-hcomm-utils_9.2.0_linux-x86_64.tar.gz](https://ascend-cann.obs.cn-north-4.myhuaweicloud.com/CANN/20260729_newest/cann-hcomm-utils_9.2.0_linux-x86_64.tar.gz)   |
 | json                 | 3.12.0          | [json-3.12.0.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/json/json-3.12.0.tar.gz)                                                                      |
@@ -255,6 +255,6 @@ When compiling this project, the following third-party open source software depe
 | protobuf             | 25.1          | [protobuf-25.1.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/protobuf/protobuf-25.1.tar.gz)                                          |
 
 > [!NOTE]Note
-> The download list and patch layout match [cann/cmake master-061](https://gitcode.com/cann/cmake/tree/master-061/third_party). The download URLs and SHA256 checksums are fixed in `scripts/download_3rd_party.sh`.
+> The download list and patch layout match [cann/cmake master-066](https://gitcode.com/cann/cmake/tree/master-066/third_party). The download URLs and SHA256 checksums are fixed in `scripts/download_3rd_party.sh`.
 > If you download the packages from other addresses, ensure that the version numbers and SHA256 checksums are consistent.
 > The rdma-core and abseil-cpp patches are saved in the `patch` directory and copied to the `patch/device` directory, for offline Host and Device builds respectively.
