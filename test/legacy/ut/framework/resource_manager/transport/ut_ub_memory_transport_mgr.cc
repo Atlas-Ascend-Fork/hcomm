@@ -130,6 +130,30 @@ TEST_F(UbMemoryTransportMgrTest, should_return_success_when_calling_TransportsCo
     transportManager.TransportsConnect();
 }
 
+TEST_F(UbMemoryTransportMgrTest, should_skip_when_link_not_found_in_ubMemLink2TransportMap)
+{
+    CommunicatorImpl comm;
+    unique_ptr<StubAivSocket> fakeSocket = make_unique<StubAivSocket>();
+    UbMemoryTransportMgr transportManager(comm);
+
+    LinkData missingLink(BasePortType(PortDeploymentType::DEV_NET, ConnectProtoType::UB), 0, 1, 0, 1);
+    LinkData hitLink(BasePortType(PortDeploymentType::DEV_NET, ConnectProtoType::UB), 0, 2, 0, 1);
+    transportManager.tempTransport.push_back(missingLink);
+    transportManager.tempTransport.push_back(hitLink);
+
+    std::shared_ptr<Buffer> cclBuffer = DevBuffer::Create(0x100, 10);
+    DevId devLogicId = 0;
+    std::unique_ptr<UbMemoryTransport> transport
+        = make_unique<UbMemoryTransport>(cclBuffer, cclBuffer, cclBuffer, fakeSocket.get(), devLogicId);
+    transportManager.ubMemLink2TransportMap[hitLink] = std::move(transport);
+
+    auto unConfirmedTrans = transportManager.GetUnconfirmedTrans();
+
+    ASSERT_EQ(unConfirmedTrans.size(), 1);
+    EXPECT_EQ(unConfirmedTrans[0].first, transportManager.ubMemLink2TransportMap[hitLink].get());
+    EXPECT_EQ(unConfirmedTrans[0].second, hitLink);
+}
+
 TEST_F(UbMemoryTransportMgrTest, should_return_success_when_calling_GetLocMemBuffer)
 {
     std::shared_ptr<Buffer> cclBuffer = DevBuffer::Create(0x100, 10);

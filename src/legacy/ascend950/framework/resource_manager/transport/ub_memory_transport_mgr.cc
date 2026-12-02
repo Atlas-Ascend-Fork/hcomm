@@ -176,6 +176,12 @@ vector<std::pair<UbMemoryTransport*, LinkData>> UbMemoryTransportMgr::GetUnconfi
     vector<std::pair<UbMemoryTransport*, LinkData>> unConfirmedTrans;
     for (const auto& linkId : tempTransport) {
         auto iterLink = ubMemLink2TransportMap.find(linkId);
+        if (iterLink == ubMemLink2TransportMap.end()) {
+            HCCL_WARNING(
+                "[UbMemoryTransportMgr::%s] ubMemLink2TransportMap not found for link %s, skipped.", __func__,
+                linkId.Describe().c_str());
+            continue;
+        }
         unConfirmedTrans.emplace_back(std::make_pair(iterLink->second.get(), linkId));
     }
     return unConfirmedTrans;
