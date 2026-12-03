@@ -232,8 +232,7 @@ void CpuThread::ReleaseNotifyIds()
 HcclResult CpuThread::CreateCpuTaskPipe()
 {
     // 实例归 host 侧持有（与 TaskService 同口径）：kernel 只取裸指针，故 Init 必须在 launch 之前完成
-    dpuTaskPipe_ = std::unique_ptr<CpuTaskPipe>(new (std::nothrow) CpuTaskPipe());
-    CHK_SMART_PTR_NULL(dpuTaskPipe_);
+    dpuTaskPipe_ = std::make_unique<CpuTaskPipe>();
     CHK_RET(dpuTaskPipe_->Init(queueLayout_));
     dpuTaskPipe_->SetNotifyInfo(notifyNum_, notifyAddr_, notifyIds_.data());
     dpuTaskPipe_->SetDevId(args_.devId);

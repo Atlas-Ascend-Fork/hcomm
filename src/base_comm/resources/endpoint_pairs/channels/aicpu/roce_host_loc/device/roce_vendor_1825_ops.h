@@ -35,6 +35,8 @@ namespace Hccl {
 #define ROCE_WQE_TASK_SEG_LAST_EXT_LEN 4
 #define ROCE_WQE_TASK_REDUCE_OP_OFFSET 4
 #define WQE_SECTION_ALIGN_SHIFT 3
+#define SQ_HEAD_PI_SHIFT_BITS 8
+#define SQ_HEAD_DB_ADDR_SHIFT_BITS 3
 
 #define ROCE_WQE_NEXT_SGE_INVALID (1u << 31)
 
@@ -205,7 +207,7 @@ public:
         dbEntry.dw0.bs.qpn = sqContext_->qpn;
         dbEntry.dw0.bs.subType = 0;
         dbEntry.dw0.bs.resv = 0;
-        dbEntry.dw0.bs.pi = ((sqHead_ >> 8) & 0xff);
+        dbEntry.dw0.bs.pi = ((sqHead_ >> SQ_HEAD_PI_SHIFT_BITS) & 0xff);
         dbEntry.dw0.bs.sgidIndex = ROCE_INIT_SQ_DB_SGIT_IDX;
         dbEntry.dw0.bs.type = ROCE_SQ_DOORBELL_TYPE;
 
@@ -214,7 +216,7 @@ public:
         dbEntry.dw0.bs.cos = static_cast<uint32_t>(
             (sqContext_->dbVendorSpecified >> UB_DB_VENDOR_COS_SHIFT) & UB_DB_VENDOR_FIELD_MASK);
 
-        dbAddr = sqContext_->dbHwVa + ((sqHead_ & 0xff) << 3);
+        dbAddr = sqContext_->dbHwVa + ((sqHead_ & 0xff) << SQ_HEAD_DB_ADDR_SHIFT_BITS);
         dbValue = dbEntry.dw0.db_value;
 
         HCCL_INFO(

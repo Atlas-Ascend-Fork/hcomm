@@ -67,7 +67,10 @@ struct hash<EndpointDescPair> {
         size_t h1 = std::hash<EndpointDesc>{}(p.first);
         size_t h2 = std::hash<EndpointDesc>{}(p.second);
         size_t h = h1;
-        h ^= h2 + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        constexpr size_t HASH_COMBINE_GOLDEN_RATIO = 0x9e3779b97f4a7c15ULL;
+        constexpr size_t HASH_COMBINE_LEFT_SHIFT = 6;
+        constexpr size_t HASH_COMBINE_RIGHT_SHIFT = 2;
+        h ^= h2 + HASH_COMBINE_GOLDEN_RATIO + (h << HASH_COMBINE_LEFT_SHIFT) + (h >> HASH_COMBINE_RIGHT_SHIFT);
         return h;
     }
 };

@@ -36,8 +36,12 @@ struct RemoteMemOwnerKeyHash {
     {
         size_t h1 = std::hash<EndpointDesc>{}(key.desc);
         size_t h2 = std::hash<uint64_t>{}(key.pid);
+        constexpr size_t HASH_COMBINE_GOLDEN_RATIO = 0x9e3779b97f4a7c15ULL;
+        constexpr size_t HASH_COMBINE_LEFT_SHIFT = 6;
+        constexpr size_t HASH_COMBINE_RIGHT_SHIFT = 2;
         // boost::hash_combine 组合，避免简单异或导致低位冲突
-        return h1 ^ (h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6) + (h1 >> 2));
+        return h1
+               ^ (h2 + HASH_COMBINE_GOLDEN_RATIO + (h1 << HASH_COMBINE_LEFT_SHIFT) + (h1 >> HASH_COMBINE_RIGHT_SHIFT));
     }
 };
 

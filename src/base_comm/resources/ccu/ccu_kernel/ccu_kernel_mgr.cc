@@ -935,10 +935,12 @@ HcclResult CcuKernelMgr::InstantiationTranslator(const uint16_t dieId)
     // 跨kernel调用的传参与返回地址寄存器：caller与callee分属不同kernel和mission，必须落在同一批物理Xn上，
     // 因此按die分配一份，不随mission划分。代价是同一die上同时只能有一条跨kernel调用链在执行。
     // funcAddrs_ 与 translators/referenceMgrs 生命周期一致，在 Deinit 中同步 clear
+    constexpr uint32_t CCU_FUNC_EXTRA_XN_COUNT = 2;
     auto& addr = funcAddrs_[dieId];
     addr.argVars.resize(CCU_FUNC_XKERNEL_ARG_MAX);
     CcuResReq addrResReq{};
-    addrResReq.xnReq[dieId] = CCU_FUNC_XKERNEL_ARG_MAX + 2; // 传参寄存器 + 返回地址寄存器 + 跳转暂存寄存器
+    addrResReq.xnReq[dieId]
+        = CCU_FUNC_XKERNEL_ARG_MAX + CCU_FUNC_EXTRA_XN_COUNT; // 传参寄存器 + 返回地址寄存器 + 跳转暂存寄存器
     MergeCcuResReq(totalResReq, addrResReq);
 
     DumpResReqInfo(totalResReq);
