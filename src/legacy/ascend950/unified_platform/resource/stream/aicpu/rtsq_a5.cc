@@ -497,9 +497,6 @@ void RtsqA5::NotifyWait(u32 notifyId) { NotifyWait(notifyId, GetKernelExecTimeou
 void RtsqA5::NotifyWait(u32 notifyId, u32 timeout)
 {
     BuildA5SqeNotifyWait(streamId_, CurrentTaskId(), notifyId, timeout, GetCurrSqeBuffer());
-    HCCL_INFO(
-        "RtsqA5::NotifyWait: streamId %u, taskId %u, notifyId %u, timeout[%u s]", streamId_, CurrentTaskId(), notifyId,
-        timeout);
     RefreshInfo();
 }
 
@@ -513,7 +510,6 @@ void RtsqA5::NotifyRecordLoc(u32 notifyId)
 void RtsqA5::Cnt1toNNotifyWait(u32 notifyId, u32 value)
 {
     BuildA5SqeCnt1toNNotifyWait(streamId_, CurrentTaskId(), notifyId, value, GetCurrSqeBuffer());
-    HCCL_INFO("RtsqA5::Cnt1toNNotifyWait: streamId %u, taskId %u, notifyId %u", streamId_, CurrentTaskId(), notifyId);
     RefreshInfo();
 }
 
@@ -527,7 +523,6 @@ void RtsqA5::Cnt1toNNotifyRecord(u32 notifyId, u32 value)
 void RtsqA5::CntNto1NotifyWait(u32 notifyId, u32 value)
 {
     BuildA5SqeCntNto1NotifyWait(streamId_, CurrentTaskId(), notifyId, value, GetCurrSqeBuffer());
-    HCCL_INFO("RtsqA5::CntNto1NotifyWait: streamId %u, taskId %u, notifyId %u", streamId_, CurrentTaskId(), notifyId);
     RefreshInfo();
 }
 
@@ -734,9 +729,6 @@ void RtsqA5::RecordCCoreDfxTask(bool isWait) const
 HcclResult RtsqA5::CCoreNotifyWait(u64 waitAddr, u64 curTurnCntAddr, bool last)
 {
     BuildA5SqeCCoreNotifyWait(streamId_, CurrentTaskId(), waitAddr, curTurnCntAddr, last, GetCurrSqeBuffer());
-    HCCL_INFO(
-        "RtsqA5::CCoreNotifyWait: streamId %u, taskId %u, waitAddr 0x%llx, curTurnCntAddr 0x%llx, last %d", streamId_,
-        taskId_, waitAddr, curTurnCntAddr, last);
     RecordCCoreDfxTask(true);
     RefreshInfo();
     return HcclResult::HCCL_SUCCESS;
