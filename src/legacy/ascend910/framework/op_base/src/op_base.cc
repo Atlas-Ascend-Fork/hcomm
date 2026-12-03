@@ -4630,10 +4630,7 @@ static HcclResult RegisterTaskReportCallback(hccl::CollComm* collComm, Hccl::Tas
     CHK_PTR_NULL(hcclCommDfx);
     CHK_PTR_NULL(taskService);
     auto reportCallback = [hcclCommDfx]() -> HcclResult {
-        bool isOpBase = false;
-        bool isCached = false;
-        CHK_RET(hcclCommDfx->GetOpModeFlags(isOpBase, isCached));
-        return hcclCommDfx->ReportAllTasks(isCached);
+        return hcclCommDfx->ReportAllTasks(false);
     };
     HcclResult ret = taskService->TaskReportRegister(reportCallback);
     CHK_PRT_RET(
