@@ -246,7 +246,7 @@ Ping的`PingQpAttr`同时描述RDMA QP与UB Jetty。流程为`RaPingInit` → `R
 
 维测接口包括`RaRdevGetPortStatus`、`RaRdevGetAttr`、`RaGetCqeErrInfo`、`RaRdevGetCqeErrInfoList`、`RaCtxGetAsyncEvents`、`RaCtxGetCrErrInfoList`、`RaCtxGetAuxInfo`、`RaCtxGetJettyContext`、`RaGetHccnCfg`、`RaSetDebugConfig`，以及`RaSaveSnapshot` / `RaRestoreSnapshot`。
 
-错误码分段定义在`hccp_opcode.h`：初始化`128001`起、RoCE / UB`128101`起、Socket`128201`起。错误码可通过`RaGetErrorString`转为简略英文描述，用于日志可读：先查精确覆盖表（`0`、`HCCP_ELINKDOWN`等特殊/多义码），未命中再按编码反解为`模块: errno描述`，原始负errno直接返回其errno描述；非法或反解不到的码返回`unknown error`，入参`0`返回`success`。
+错误码分段定义在`hccp_opcode.h`：初始化`128001`起、RoCE / UB`128101`起、Socket`128201`起。
 
 ## 代码路径
 

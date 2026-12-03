@@ -192,6 +192,36 @@ struct RaRdmaOps gRaPeerRdmaOps = {
     .raDestroySrq = RaPeerDestroySrq,
 };
 
+struct ErrcodeInfo gErrcodeInfoList[] = {
+    {-EPERM, 1, 0},
+    {-EAGAIN, 1, 1},
+    {-EACCES, 1, 2},
+    {-EINVAL, 1, 3},
+    {-ESYSFUNC, 1, 4},
+    {-EADDRINUSE, 1, 5},
+    {-EADDRNOTAVAIL, 1, 6},
+    {-ESOCKCLOSED, 1, 7},
+    {-EUSERS, TYPE_CODE_OR_ENV_ERR, 8},
+    {-ENOENT, 2, 0},
+    {-ESRCH, 2, 1},
+    {-ENODEV, 2, 2},
+    {-ENOSPC, 2, 3},
+    {-EPROTONOSUPPORT, 2, 4},
+    {-EFILEOPER, 2, 5},
+    {-ENOSR, 2, 6},
+    {-ENOMEM, 3, 0},
+    {-EFAULT, 3, 1},
+    {-EEXIST, 3, 2},
+    {-EPIPE, 3, 3},
+    {-ENOLINK, 3, 4},
+    {-ENETUNREACH, 3, 5},
+    {-ESAFEFUNC, 3, 6},
+    {-EDEFAULT, 3, 7},
+    {-EINVALIDIP, 3, 8},
+    {-EOPENSRC, 5, 1},
+    {-ENOTSUPP, 5, 2},
+};
+
 int RaInetPton(int family, union HccpIpAddr ip, char netAddr[], unsigned int len)
 {
     const char *str = inet_ntop(family, &(ip.addr), netAddr, len);
@@ -1811,6 +1841,33 @@ HCCP_ATTRI_VISI_DEF int RaGetInterfaceVersion(unsigned int phyId, unsigned int i
 
     ret = RaHdcGetInterfaceVersion(phyId, interfaceOpcode, interfaceVersion);
     return ConverReturnCode(OTHERS, ret);
+}
+
+int ConverReturnCode(enum ModuleType module, int erroCode)
+{
+    unsigned int i;
+    unsigned int num = sizeof(gErrcodeInfoList) / sizeof(gErrcodeInfoList[0]);
+    int ret = CONVER_ERROR_CODE(module, DEFAULT_ERRCODE_TYPE, DEFAULT_MODULE_ERRCODE);
+
+    if (erroCode == 0) {
+        return 0;
+    }
+
+    if (erroCode / ACL_ERRCODE_DIGIT) { /* ACL error codes are transparently transmitted */
+        return erroCode;
+    }
+
+    for (i = 0; i < num; i++) {
+        if (erroCode == gErrcodeInfoList[i].origErrcode) {
+            ret = CONVER_ERROR_CODE(module, gErrcodeInfoList[i].errType, gErrcodeInfoList[i].moduleErrcode);
+            break;
+        }
+    }
+
+    if (erroCode != -EAGAIN) { // 防止刷屏
+        hccp_info_others("ConverReturnCode: orig_errcode[%d] curr_errcode[%d]", erroCode, ret);
+    }
+    return ret;
 }
 
 HCCP_ATTRI_VISI_DEF int RaRecvWrlist(void *qpHandle, struct RecvWrlistData *wr, unsigned int recvNum,

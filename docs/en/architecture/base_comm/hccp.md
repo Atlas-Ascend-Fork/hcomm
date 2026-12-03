@@ -246,7 +246,7 @@ TLV is a plugin channel and is used only for device NICs. After `RaTlvInit`, `Ra
 
 Observability APIs include `RaRdevGetPortStatus`, `RaRdevGetAttr`, `RaGetCqeErrInfo`, `RaRdevGetCqeErrInfoList`, `RaCtxGetAsyncEvents`, `RaCtxGetCrErrInfoList`, `RaCtxGetAuxInfo`, `RaCtxGetJettyContext`, `RaGetHccnCfg`, `RaSetDebugConfig`, and `RaSaveSnapshot` / `RaRestoreSnapshot`.
 
-Error code ranges are defined in `hccp_opcode.h`: init from `128001`, RoCE / UB from `128101`, and Socket from `128201`. Error codes can be converted to a brief human-readable description via `RaGetErrorString` for log readability: it first checks an exact-override table for special/ambiguous codes (`0`, `HCCP_ELINKDOWN`, etc.), otherwise decodes the code into `module: errno description`, and a raw negative errno returns its errno description; invalid or undecodable codes return `unknown error`, and input `0` returns `success`.
+Error code ranges are defined in `hccp_opcode.h`: init from `128001`, RoCE / UB from `128101`, and Socket from `128201`.
 
 ## Code path
 
