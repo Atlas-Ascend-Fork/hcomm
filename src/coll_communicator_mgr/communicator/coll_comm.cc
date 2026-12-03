@@ -512,19 +512,20 @@ CollComm::CreateUrmaWorldTeams(uint32_t netLayer, uint32_t selfRankId, const Pro
 
 HcclResult CollComm::InitWorldTeamLayer(uint32_t netLayer, uint32_t selfRankId, UbWorldTeamCandidate& ubCandidate)
 {
-    uint32_t* ranks = nullptr;
-    uint32_t rankNum = 0;
-    CHK_RET(rankgraph_->GetInstRanksByNetLayer(netLayer, &ranks, &rankNum));
-    if (ranks == nullptr || rankNum <= 1) {
+    // 物理口径：WorldTeam 预制不受虚拟分组影响，成员名单取实例全量（分段口径的成员查询服务算法层）
+    std::vector<uint32_t> ranks;
+    CHK_RET(rankgraph_->GetPhysicalInstRanksByNetLayer(netLayer, ranks));
+    const uint32_t rankNum = static_cast<uint32_t>(ranks.size());
+    if (rankNum <= 1) {
         HCCL_INFO("[CollComm][%s] netLayer[%u] has no valid ranks, rankNum[%u], skip", __func__, netLayer, rankNum);
         return HCCL_SUCCESS;
     }
-    const uint32_t* selfIt = std::find(ranks, ranks + rankNum, selfRankId);
-    if (selfIt == ranks + rankNum) {
+    auto selfIt = std::find(ranks.begin(), ranks.end(), selfRankId);
+    if (selfIt == ranks.end()) {
         HCCL_INFO("[CollComm][%s] self rank[%u] is not in netLayer[%u], skip", __func__, selfRankId, netLayer);
         return HCCL_SUCCESS;
     }
-    uint32_t selfMemberId = static_cast<uint32_t>(selfIt - ranks);
+    uint32_t selfMemberId = static_cast<uint32_t>(selfIt - ranks.begin());
     // WorldTeam 预制链路（InitFullMode）恒为 RankGraphV2（批量接口必实现），直接批量收集；
     ProtocolRankMap reachableRanksByProtocol;
     CHK_RET(CollectReachableRanksPerProtocol(netLayer, reachableRanksByProtocol));
@@ -544,7 +545,7 @@ HcclResult CollComm::InitWorldTeamLayer(uint32_t netLayer, uint32_t selfRankId, 
     if (hasLeftUbMemLink && hasRightUbMemLink && (ubCandidate.ranks.empty() || netLayer > ubCandidate.netLayer)) {
         ubCandidate.netLayer = netLayer;
         ubCandidate.selfMemberId = selfMemberId;
-        ubCandidate.ranks.assign(ranks, ranks + rankNum);
+        ubCandidate.ranks = ranks;
     }
     return HCCL_SUCCESS;
 }

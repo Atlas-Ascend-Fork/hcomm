@@ -12,7 +12,7 @@ Core capabilities:
 
 1. Aggregated graph building: ranktable self-description + PhyTopo physical graphs → RankGraph ((netLayer, netInstId) two-level key).
 2. Link queries: GetLinks with linkListCache_ caching; on miss, materialization via GetPaths + BuildLinkList.
-3. Batch reachability collection: a single graph traversal replaces per-peer materialization (Inner union of all combinations / Clos representative-link take-last), with segment filtering when the virtual grouping view is active.
+3. Batch reachability collection: a single graph traversal replaces per-peer materialization (Inner union of all combinations / Clos representative-link take-last), physical semantics, unaffected by the virtual grouping view.
 4. Virtual grouping view: BuildVirtualGroups cuts layers with non-contiguous ranks into segments; membership queries return the segment view while link queries keep physical semantics.
 5. Zero-copy validation: HasLevel replaces by-value GetLevels deep copies (error codes and logs unchanged).
 
@@ -126,15 +126,17 @@ sequenceDiagram
     participant V2 as RankGraphV2
     participant RG as Hccl::RankGraph
     participant NI as Inner/ClosNetInstance
+    CC->>V2: GetPhysicalInstRanksByNetLayer(netLayer) (physical roster, no segment view)
+    V2->>RG: Direct forwarding (override)
+    RG-->>CC: Full members of the local real instance
     CC->>V2: GetReachableRanksPerProtocol(netLayer, selfRank, focusedProtocols)
     V2->>RG: Direct forwarding (override)
     RG->>RG: Validate layer (E_PARA) / instance (E_PTR)
-    RG->>RG: FindLocalVirtualGroup (segment view, when selfRank==myRank)
     RG->>NI: GetReachableRanks (graph traversal, physical full domain)
     NI-->>RG: Bucketed by LinkProtocol (sets, ascending, deduplicated)
-    RG->>RG: Pre-seed focused-protocol empty buckets + 1:1 protocol mapping + segment intersection filtering
-    RG-->>CC: Buckets = segment members ∩ physically reachable (failures never write the output)
-    CC->>CC: CreateUrmaWorldTeams + UB_MEM ring-neighbor election (segment-scoped ranks)
+    RG->>RG: Pre-seed focused-protocol empty buckets + 1:1 protocol mapping
+    RG-->>CC: Buckets = physically reachable (failures never write the output)
+    CC->>CC: CreateUrmaWorldTeams + UB_MEM ring-neighbor election (physical-scoped ranks)
 ```
 
 ## Data Description
@@ -145,6 +147,7 @@ classDiagram
         <<interface, rank_graph_base.h>>
         +GetLinks(netLayer, src, dst) HcclResult
         +GetInstRanksByNetLayer(netLayer, rankList, rankNum) HcclResult
+        +GetPhysicalInstRanksByNetLayer(netLayer, rankList) HcclResult
         +GetReachableRanksPerProtocol(netLayer, selfRank, protocols, reachableRanks) HcclResult
     }
     class hccl_RankGraphV1 {
@@ -215,7 +218,8 @@ External interface index:
 | Interface | Owner Class | One-line Description |
 |---|---|---|
 | GetLinks | hccl::RankGraph | Per-pair link query (cache first, for CollComm/algorithm layer) |
-| GetInstRanksByNetLayer | hccl::RankGraph | Layer membership query (segment view, for WorldTeam ring-neighbor election) |
+| GetInstRanksByNetLayer | hccl::RankGraph | Layer membership query (segment view, for the algorithm layer) |
+| GetPhysicalInstRanksByNetLayer | hccl::RankGraph | Layer membership query (physical view, for the WorldTeam prebuild roster) |
 | GetReachableRanksPerProtocol | hccl::RankGraph | Batch reachability collection (WorldTeam prebuild core) |
 | GetNetLayers / GetLocalInstRanks / GetLocalInstSize | hccl::RankGraph | Layer enumeration and membership queries (algorithm layer) |
 | GetRanksByTopoInst / GetTopoInstsByLayer | hccl::RankGraph | Topo-instance membership queries (algorithm layer, segment intersection) |
@@ -226,11 +230,10 @@ Per-class table (Hccl::RankGraph batch-collection core):
 
 | Interface | Type | Description |
 |---|---|---|
-| GetReachableRanksPerProtocol(netLayer, selfRank, focusedProtocols, reachableRanks) | public | Validates the layer (E_PARA) and instance (E_PTR) → graph traversal → pre-seeds focused-protocol empty buckets → protocol mapping filter → segment intersection filter (when a view exists and selfRank==myRank); failures never write the output. |
+| GetReachableRanksPerProtocol(netLayer, selfRank, focusedProtocols, reachableRanks) | public | Validates the layer (E_PARA) and instance (E_PTR) → graph traversal → pre-seeds focused-protocol empty buckets → protocol mapping filter (physical semantics, no segment filtering); failures never write the output. |
 | GetReachableRanks(srcRankId, reachableByProtocol) | public (NetInstance pure virtual) | Collects reachable ranks in a single graph traversal, bucketed by LinkProtocol; Inner: direct edges + union of all fabric combinations; Clos: representative links (last in bucket) with port pairing. |
 | HasLevel(rankId, netLayer) | public | netLayers_ set lookup, replacing by-value GetLevels deep copies. |
 | BuildVirtualGroups() | public | Called before InitFinish; cuts layers with non-contiguous ranks into segments to build the virtualGroups_ view (lowest layer skipped). |
-| FindLocalVirtualGroup(netLayer, ranks) | public | Returns the segment containing myRank; returns nullptr when no view exists (physical semantics). |
 
 hccl::RankGraph::GetReachableRanksPerProtocol (default implementation, rank_graph_base.h): returns HCCL_E_NOT_SUPPORT — the WorldTeam prebuild path (InitFullMode) is always RankGraphV2 which must implement it; the default serves only as fail-fast defense for non-V2 paths.
 
@@ -247,7 +250,7 @@ Supported scenarios:
 Specification constraints:
 
 1. The WorldTeam prebuild path is always RankGraphV2 (hard-coded in InitFullMode); non-SUCCESS results from the batch interface are treated as hard failures by the caller (no fallback path).
-2. The virtual grouping view is valid only for myRank (FindLocalVirtualGroup binds to myRank_); GetReachableRanksPerProtocol filters only when selfRank == myRank — queries for other ranks keep physical semantics.
+2. The WorldTeam prebuild path keeps physical semantics: both batch collection (GetReachableRanksPerProtocol) and the member roster (GetPhysicalInstRanksByNetLayer) bypass the virtual grouping view; segment scoping applies only to algorithm-layer membership queries (GetInstRanksByNetLayer/GetLocalInstRanks/GetLocalInstSize/GetRanksByTopoInst).
 3. PEER2NET edge contract: the sLink (peer→Fabric) targetIface is null (net_instance.h Link comment), and the dLink (Fabric→peer) sourceIface is null (see the peer2netLink/net2peerLink construction with a null fourth parameter in rank_graph_builder.cc); batch pairing semantics rely on this contract, and malformed graphs outside the contract are not endorsed.
 4. graph.h was migrated to namespace hccl in this batch; the legacy side was renamed to graph_legacy950.h (guard GROUP_LEGACY950_H), so the sole graph.h in the repository is this module's version — the former same-name same-guard mirror no longer exists.
 5. Link::GetLinkProtocols returns a const reference: the symbol is consumed only within this repository's package (host + aicpu fully rebuilt and released in the same package); the mangled name is unchanged, and the calling convention changes from sret to register return.

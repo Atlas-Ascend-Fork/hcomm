@@ -87,13 +87,15 @@ public:
     const std::shared_ptr<NetInstance::Peer> GetPeer(RankId rankId) const;
     std::vector<NetInstance::Path> GetPaths(u32 netLayer, RankId sRankId, RankId dRankId) const;
     // 按协议批量收集 selfRank 在 netLayer 内的可达 rank；出参自洽：预置聚焦协议空桶再填充（失败路径不写出参），
-    // 虚拟分段视图激活且 selfRank==myRank 时限本 rank 分段内（图遍历结果与分段求交），其余保持物理口径
+    // 物理口径：图遍历可达即入桶，不受虚拟分段视图影响
     HcclResult GetReachableRanksPerProtocol(
         u32 netLayer, RankId selfRank, const std::set<CommProtocol>& focusedProtocols,
         std::unordered_map<CommProtocol, std::vector<uint32_t>>& reachableRanks) const;
     u32 GetLayerRanks(const u32 netLayer) const; // 获取myRank在指定netLayer包含的rank总数
     // 查询myRank在该netLayer下所在虚拟分段组的ranks列表及总数；未建立虚拟分组视图时返回其netInstance成员。
     HcclResult GetLocalInstRanks(const u32 netLayer, vector<u32>& rankList, u32& rankNum) const;
+    // 物理口径：查询myRank在该netLayer下所在netInstance的全量成员，不经虚拟分段视图（分段口径见GetLocalInstRanks）。
+    HcclResult GetLocalPhysicalInstRanks(const u32 netLayer, vector<u32>& rankList) const;
     // 查询myRank在该netLayer下所在虚拟分段组的rank总数；未建立虚拟分组视图时返回其netInstance成员总数。
     HcclResult GetLocalInstSize(const u32 netLayer, u32& rankSize) const;
     const NetType GetNetType(const u32 netLayer) const; //  查询netLayer的NetType

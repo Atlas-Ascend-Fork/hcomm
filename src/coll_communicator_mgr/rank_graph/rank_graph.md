@@ -12,7 +12,7 @@ rank_graph 是 HCCM（集合通信域管理）的拓扑查询与图模型模块�
 
 1. 聚合建图：ranktable 自述 + PhyTopo 物理图 → RankGraph（(netLayer, netInstId) 二级键）。
 2. 链路查询：GetLinks 带 linkListCache_ 缓存，miss 时经 GetPaths + BuildLinkList 物化。
-3. 批量可达性收集：单次图遍历替代逐 peer 物化（Inner 全组合并集 / Clos 代表链路取尾），虚拟分段视图激活时限段过滤。
+3. 批量可达性收集：单次图遍历替代逐 peer 物化（Inner 全组合并集 / Clos 代表链路取尾），物理口径，不受虚拟分段视图影响。
 4. 虚拟分组视图：BuildVirtualGroups 对不连续 rank 层切段，成员查询返回分段口径，链路查询保持物理语义。
 5. 零拷贝校验：HasLevel 替代按值 GetLevels 深拷贝（错误码与日志保持）。
 
@@ -126,15 +126,17 @@ sequenceDiagram
     participant V2 as RankGraphV2
     participant RG as Hccl::RankGraph
     participant NI as Inner/ClosNetInstance
+    CC->>V2: GetPhysicalInstRanksByNetLayer(netLayer)（物理名单，不经分段视图）
+    V2->>RG: 直连转发（override）
+    RG-->>CC: 本 rank 所在实例全量成员
     CC->>V2: GetReachableRanksPerProtocol(netLayer, selfRank, focusedProtocols)
     V2->>RG: 直连转发（override）
     RG->>RG: 校验层号（E_PARA）/ 实例（E_PTR）
-    RG->>RG: FindLocalVirtualGroup（分段视图，selfRank==myRank 时）
     RG->>NI: GetReachableRanks（图遍历，物理全域）
     NI-->>RG: 按 LinkProtocol 分桶（set 升序去重）
-    RG->>RG: 预置聚焦协议空桶 + 1:1 协议映射 + 分段交集过滤
-    RG-->>CC: 桶内 = 分段成员 ∩ 物理可达（失败不写出参）
-    CC->>CC: CreateUrmaWorldTeams + UB_MEM 环邻居判定（分段口径 ranks）
+    RG->>RG: 预置聚焦协议空桶 + 1:1 协议映射
+    RG-->>CC: 桶内 = 物理可达（失败不写出参）
+    CC->>CC: CreateUrmaWorldTeams + UB_MEM 环邻居判定（物理口径 ranks）
 ```
 
 ## 数据描述
@@ -145,6 +147,7 @@ classDiagram
         <<interface, rank_graph_base.h>>
         +GetLinks(netLayer, src, dst) HcclResult
         +GetInstRanksByNetLayer(netLayer, rankList, rankNum) HcclResult
+        +GetPhysicalInstRanksByNetLayer(netLayer, rankList) HcclResult
         +GetReachableRanksPerProtocol(netLayer, selfRank, protocols, reachableRanks) HcclResult
     }
     class hccl_RankGraphV1 {
@@ -215,7 +218,8 @@ classDiagram
 | 接口 | 所属类 | 一句话说明 |
 |---|---|---|
 | GetLinks | hccl::RankGraph | 逐对链路查询（缓存优先，供 CollComm/算法层） |
-| GetInstRanksByNetLayer | hccl::RankGraph | 层成员查询（分段口径，供 WorldTeam 环邻居判定） |
+| GetInstRanksByNetLayer | hccl::RankGraph | 层成员查询（分段口径，服务算法层） |
+| GetPhysicalInstRanksByNetLayer | hccl::RankGraph | 层成员查询（物理口径，供 WorldTeam 预制名单） |
 | GetReachableRanksPerProtocol | hccl::RankGraph | 批量可达性收集（WorldTeam 预制核心） |
 | GetNetLayers / GetLocalInstRanks / GetLocalInstSize | hccl::RankGraph | 层枚举与成员查询（算法层） |
 | GetRanksByTopoInst / GetTopoInstsByLayer | hccl::RankGraph | 拓扑实例成员查询（算法层，分段交集） |
@@ -226,11 +230,10 @@ classDiagram
 
 | 接口 | 类型 | 说明 |
 |---|---|---|
-| GetReachableRanksPerProtocol(netLayer, selfRank, focusedProtocols, reachableRanks) | 公有 | 校验层（E_PARA）与实例（E_PTR）→ 图遍历 → 预置聚焦协议空桶 → 协议映射过滤 → 分段交集过滤（视图存在且 selfRank==myRank 时）；失败不写出参。 |
+| GetReachableRanksPerProtocol(netLayer, selfRank, focusedProtocols, reachableRanks) | 公有 | 校验层（E_PARA）与实例（E_PTR）→ 图遍历 → 预置聚焦协议空桶 → 协议映射过滤（物理口径，分段视图不过滤）；失败不写出参。 |
 | GetReachableRanks(srcRankId, reachableByProtocol) | 公有（NetInstance 纯虚） | 单次图遍历收集可达 rank 按 LinkProtocol 分桶；Inner 直达边 + fabric 全组合并集；Clos 代表链路（桶内末条）端口配对。 |
 | HasLevel(rankId, netLayer) | 公有 | netLayers_ 集合查询，替代按值 GetLevels 深拷贝。 |
 | BuildVirtualGroups() | 公有 | InitFinish 前调用；层内 rank 数值不连续时切段建 virtualGroups_ 视图（跳过最低层）。 |
-| FindLocalVirtualGroup(netLayer, ranks) | 公有 | 取 myRank 所在分段；无视图返回 nullptr（物理口径）。 |
 
 hccl::RankGraph::GetReachableRanksPerProtocol（默认实现，rank_graph_base.h）：返回 HCCL_E_NOT_SUPPORT——WorldTeam 预制链路（InitFullMode）恒为 RankGraphV2 必实现，默认仅作非 V2 链路 fail-fast 防御。
 
@@ -247,7 +250,7 @@ hccl::RankGraph::GetReachableRanksPerProtocol（默认实现，rank_graph_base.h
 规格约束：
 
 1. WorldTeam 预制链路恒为 RankGraphV2（InitFullMode 硬编码），批量接口非 SUCCESS 由调用方按硬失败处理（无降级路径）。
-2. 虚拟分组视图仅对 myRank 有效（FindLocalVirtualGroup 绑定 myRank_）；GetReachableRanksPerProtocol 以 selfRank==myRank 为过滤前提，非本人查询保持物理口径。
+2. WorldTeam 预制链路为物理口径：批量收集（GetReachableRanksPerProtocol）与成员名单（GetPhysicalInstRanksByNetLayer）均不经虚拟分段视图；分段口径限定仅作用于算法层成员查询族（GetInstRanksByNetLayer/GetLocalInstRanks/GetLocalInstSize/GetRanksByTopoInst）。
 3. PEER2NET 边契约：sLink（peer→Fabric）的 targetIface 为空（net_instance.h Link 注释）、dLink（Fabric→peer）的 sourceIface 为空（构造见 rank_graph_builder.cc 构建处 peer2netLink/net2peerLink 第四参）；批量配对语义依赖该契约，契约外畸形构图不背书。
 4. graph.h 本批已迁 namespace hccl，legacy 侧改名为 graph_legacy950.h（guard GROUP_LEGACY950_H），全仓唯一 graph.h 为本模块版本，不再存在同名同 guard 镜像。
 5. Link::GetLinkProtocols 返回 const 引用：符号仅本仓包内消费（host+aicpu 全量重编同包发布）；mangled name 不变，调用约定由 sret 变为寄存器返回。

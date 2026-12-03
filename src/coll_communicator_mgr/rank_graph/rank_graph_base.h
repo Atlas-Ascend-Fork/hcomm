@@ -61,6 +61,14 @@ public:
     virtual HcclResult GetInstTopoTypeByNetLayer(uint32_t netLayer, CommTopo* topoType) = 0;
     virtual HcclResult GetInstSizeByNetLayer(uint32_t netLayer, uint32_t* rankNum) = 0;
     virtual HcclResult GetInstRanksByNetLayer(uint32_t netLayer, uint32_t** rankList, uint32_t* rankNum) = 0;
+    // 物理口径的层成员查询：返回本 Rank 所在 netLayer 实例的全量成员，不经虚拟分段视图
+    // （分段口径见 GetInstRanksByNetLayer，服务算法层）。WorldTeam 预制链路（InitFullMode）恒为
+    // RankGraphV2 必实现，默认 NOT_SUPPORT 作非 V2 链路 fail-fast 防御。
+    virtual HcclResult GetPhysicalInstRanksByNetLayer(
+        [[maybe_unused]] uint32_t netLayer, [[maybe_unused]] std::vector<uint32_t>& rankList) const
+    {
+        return HCCL_E_NOT_SUPPORT;
+    }
     virtual HcclResult GetInstSizeListByNetLayer(uint32_t netLayer, uint32_t** instSizeList, uint32_t* listSize) = 0;
     virtual HcclResult GetDeviceId(uint32_t rankId, uint32_t* deviceId) = 0;
     virtual HcclResult GetEndpointInfo(

@@ -53,6 +53,7 @@ public:
     HcclResult GetReachableRanksPerProtocol(
         uint32_t netLayer, uint32_t selfRank, const std::set<CommProtocol>& protocols,
         std::unordered_map<CommProtocol, std::vector<uint32_t>>& reachableRanks) const override;
+    HcclResult GetPhysicalInstRanksByNetLayer(uint32_t netLayer, std::vector<uint32_t>& rankList) const override;
 
 private:
     // 选层图拒绝查询未选择的层；默认图沿用原接口检查。
