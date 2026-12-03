@@ -924,8 +924,11 @@ void SelectAlgType(hccl::HcclCommAicpu* commAicpu, const std::string& algConfig,
     uint32_t level = 0;
     AlgTypeLevel1 algType1 = AlgTypeLevel1::ALG_LEVEL1_RESERVED;
 
+    std::string curAlgConfig = algConfig; // 缺少'='时保留整串，避免 npos + 1 回绕后再截取
     std::size_t found = algConfig.find("=");
-    std::string curAlgConfig = algConfig.substr(found + 1);
+    if (found != std::string::npos) {
+        curAlgConfig = algConfig.substr(found + 1);
+    }
     bool useDefault = SplitHcclAlgoGetLevel1Res(curAlgConfig, algos);
     if (useDefault == false) {
         ParserHcclAlgoLevel1(algos, level, level1AlgoConfig);
