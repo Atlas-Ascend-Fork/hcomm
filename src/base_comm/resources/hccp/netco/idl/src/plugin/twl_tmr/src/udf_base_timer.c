@@ -184,7 +184,7 @@ void BaseTimerDestroy(BaseTimerInfo *tmrInfo)
         return;
     }
 
-    if (tmrInfo->tmrFd > 0) {
+    if (tmrInfo->tmrFd >= 0) {
         (void)close(tmrInfo->tmrFd);
         tmrInfo->tmrFd = -1;
     }
