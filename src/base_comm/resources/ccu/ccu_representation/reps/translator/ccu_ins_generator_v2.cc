@@ -170,7 +170,8 @@ namespace CcuRep {
     uint32_t CcuInsGeneratorV2::GetInstrCount(CcuRepType repType)
     {
         if (repTypeInstrCount.find(repType) == repTypeInstrCount.end()) {
-            Hccl::THROW<Hccl::CcuApiException>("[%s] Unsupported repType[%d]", __func__, repType);
+            Hccl::THROW<Hccl::CcuApiException>(
+                "[%s] CCU_V2 Unsupported repType[%s]", __func__, GetCcuRepTypeStr(repType));
         }
         return repTypeInstrCount[repType];
     }
