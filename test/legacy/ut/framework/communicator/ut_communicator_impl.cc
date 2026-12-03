@@ -1912,6 +1912,25 @@ TEST_F(CommunicatorImplTest, Ut_SetAccelerator_When_CcumsAndPciestd_Return_HCCL_
     EXPECT_EQ(comm.SetAccelerator(accelerator, isCcuMsAvailable), HCCL_E_NOT_SUPPORT);
 }
 
+TEST_F(CommunicatorImplTest, Ut_SetAccelerator_When_AivUrma_Expect_AccStateIsAiv)
+{
+    GlobalMockObject::verify();
+    CommunicatorImpl comm;
+    comm.devLogicId = 0;
+    comm.callback = [](const std::string&, bool, bool) {
+        return HcclResult::HCCL_SUCCESS;
+    };
+    MOCKER(HrtGetMainboardId).stubs().will(invoke(HrtGetMainboardIdStub));
+    MOCKER_CPP(&TpManager::Init).stubs();
+
+    HcclAccelerator accelerator{HcclAccelerator::AIV_URMA};
+    bool isCcuMsAvailable = false;
+
+    EXPECT_EQ(comm.SetAccelerator(accelerator, isCcuMsAvailable), HCCL_SUCCESS);
+    EXPECT_EQ(comm.commExecuteConfig.accState, AcceleratorState::AIV);
+    EXPECT_EQ(comm.opExecuteConfig.accState, AcceleratorState::AIV);
+}
+
 TEST_F(CommunicatorImplTest, ut_RefreshSubmittedOpcnt_1)
 {
     CommunicatorImpl comm;
