@@ -70,7 +70,11 @@ HcclResult HcclCommSymWinRegister(HcclComm comm, void *addr, uint64_t size, Hccl
 ### comm说明
 
 <!-- npu="950" id13 -->
-- Ascend 950PR&950DT系列产品的URMA场景下，无需通过hcclSymWinMaxMemSizePerRank配置预留的对称内存大小。
+- 针对Ascend 950PR&950DT系列产品：
+
+  - URMA场景下，无需通过hcclSymWinMaxMemSizePerRank配置预留的对称内存大小。
+
+  - UB Memory场景下，初始化通信域时可通过[HcclCommConfig](./data_type_definition/HcclCommConfig.md)的hcclSymWinMaxMemSizePerRank参数配置每个rank预留的对称虚拟地址空间大小，单位GB，默认值16，取值约束请参见该参数说明。当前通信域在本进程中预留的对称虚拟地址空间总大小为：当前通信域的LSA WorldTeam成员数 × HcclCommConfig.hcclSymWinMaxMemSizePerRank，单位GB。同一进程内多个通信域分别预留各自的对称虚拟地址空间，进程内的总预留量为各通信域预留量之和。
 <!-- end id13 -->
 <!-- npu="A3" id14 -->
 - Atlas A3系列产品的HCCS场景下，建议使用超节点内最大的通信域，即覆盖最大卡数的通信域。初始化通信域时可以通过[HcclCommConfig](./data_type_definition/HcclCommConfig.md)的hcclSymWinMaxMemSizePerRank参数设置每个rank预留的对称内存大小，若不设置hcclSymWinMaxMemSizePerRank，使用默认值16GB。当前通信域预留的总虚拟对称内存大小为：rankSize * HcclCommConfig.hcclSymWinMaxMemSizePerRank。

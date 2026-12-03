@@ -317,7 +317,7 @@ typedef struct HcclCommConfigDef {
    针对Ascend 950PR&950DT系列产品，默认值为：4
    针对Atlas A3系列产品和Atlas A2系列产品，默认值为：6
 
-- **hcclSymWinMaxMemSizePerRank**：Atlas A3系列产品的HCCS场景下，为当前通信域中每个rank预留的对称内存大小，单位GB，取值范围：\[1, 当前环境中允许分配的物理内存最大值\]，默认值16。该参数仅在Atlas A3系列产品的HCCS场景下生效。Ascend 950PR&950DT系列产品的URMA场景使用已申请的Device内存注册对称内存窗口，不依赖该参数配置预留的对称内存大小。
+- **hcclSymWinMaxMemSizePerRank**：用于配置当前通信域中每个rank预留的对称虚拟地址空间大小，单位GB，默认值16。该参数适用于Atlas A3系列产品的HCCS场景和Ascend 950PR&950DT系列产品的UB Memory场景。Atlas A3系列产品的HCCS场景下，取值范围：\[1, 当前环境中允许分配的物理内存最大值\]。Ascend 950PR&950DT系列产品的UB Memory场景下，配置值必须大于0，换算后的字节数不得超过设备总HBM容量，并须满足运行时内存分配粒度的对齐要求；该参数配置的是虚拟地址空间容量，不代表实际分配的物理内存大小。Ascend 950PR&950DT系列产品的URMA场景使用已申请的Device内存注册对称内存窗口，不依赖该参数配置预留的对称内存大小。
 
 - **hcclChannelSqDepth**：用于配置通信发送队列（SQ）深度，目前仅支持Ascend 950PR&950DT系列产品，且仅在AIV展开模式和UB_CTP、UB_RTP协议下可配置。配置值会向上调整为最近的2的整数次幂，调整后的有效取值范围为[16, 设备的max_jfs_depth]。其余场景下保持为无效值。当hcclChannelSqDepth与hcclChannelScqDepth同时配置时，hcclChannelScqDepth不得小于hcclChannelSqDepth（HOST、AIV场景），否则通道创建返回HCCL_E_PARA。
 
