@@ -20,10 +20,14 @@
 
 #define RS_PING_SEC_TO_USEC 1000000
 #define RS_PING_MSEC_TO_USEC 1000
+#define RS_PING_USEC_TO_NSEC 1000
 #define RS_PING_PERIOD_TIME_USEC 10000
+#define RS_PING_RC_RETRY_INTERVAL_USEC 1
 #define RS_PING_PAYLOAD_HEADER_RESV_GRH 40U
 #define RS_PING_PAYLOAD_HEADER_MASK_SIZE 104U
 #define RS_PING_PAYLOAD_HEADER_RESV_CUSTOM sizeof(struct RsPingPayloadHeader)
+
+#define RS_PING_MAX_ERR_TIMEOUT 31
 
 enum RsPingThreadStatus { RS_PING_THREAD_RESET = 0, RS_PING_THREAD_RUNNING = 1, RS_PING_THREAD_FINISH = 2 };
 
@@ -128,7 +132,7 @@ struct RsPingTargetInfo {
 
     pthread_mutex_t tripMutex;
     struct PingResultSummary resultSummary;
-    struct timeval t1;
+    struct timeval t1; /* send timestamp (t1) for RTT measurement */
 
     struct RsListHead list;
     uint64_t uuid;

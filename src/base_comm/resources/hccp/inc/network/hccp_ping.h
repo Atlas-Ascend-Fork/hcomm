@@ -65,7 +65,11 @@ struct PingLocalCommInfo {
             uint64_t tpHandle;
             uint32_t tpPsn;
             uint32_t reserved[4U];
-        } __attribute__((packed)) ub; /* packed: keep the ub branch 4-byte aligned, PingLocalCommInfo ABI stays 52 */
+        }
+        __attribute__((packed)) ub; /* packed: the ub branch itself is 1-byte aligned; the union's 4-byte alignment
+                                     * comes from the rdma branch (u32 members). Packing avoids u64 padding for
+                                     * tpHandle, so PingLocalCommInfo ABI stays 52 bytes. Note tpHandle is NOT 8-byte
+                                     * aligned here, so it must be accessed by value (never cast a pointer to u64*). */
     };
 };
 
@@ -173,7 +177,9 @@ struct PingTargetInfo {
                 uint64_t tpHandle;
                 uint32_t tpPsn;
                 uint32_t reserved[9U];
-            } __attribute__((packed)) ub;
+            } __attribute__((packed)) ub; /* packed: 1-byte aligned; the union's 4-byte alignment comes from the
+                                           * reserved[15U] branch. Packing avoids u64 padding so PingTargetInfo ABI
+                                           * stays unchanged; tpHandle is NOT 8-byte aligned, access by value only. */
         } remoteExInfo;
         uint32_t reserved[15U];
     };

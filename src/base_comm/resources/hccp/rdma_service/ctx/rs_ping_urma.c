@@ -16,6 +16,7 @@
 #include <arpa/inet.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <time.h>
 #include <urma_opcode.h>
 #include "securec.h"
 #include "dl_hal_function.h"
@@ -33,6 +34,21 @@
 
 urma_cr_t gPingJettyRecvCr[RS_PING_URMA_RECV_WC_NUM] = {0};
 urma_cr_t gPongJettyRecvCr[RS_PING_URMA_RECV_WC_NUM] = {0};
+
+STATIC void RsPingGetMonoTime(struct timeval *tv)
+{
+    struct timespec ts = {0};
+    int ret = clock_gettime(CLOCK_MONOTONIC, &ts);
+    if (ret) {
+        // We trust clock_gettime(CLOCK_MONOTONIC) to be highly reliable, so log a warning only.
+        hccp_run_warn("RsPingGetMonoTime clock_gettime(CLOCK_MONOTONIC) unsuccessful, errno:%d", errno);
+        tv->tv_sec = 0;
+        tv->tv_usec = 0;
+        return;
+    }
+    tv->tv_sec = (time_t)ts.tv_sec;
+    tv->tv_usec = (suseconds_t)(ts.tv_nsec / RS_PING_USEC_TO_NSEC);
+}
 
 STATIC bool RsPingUrmaCheckFd(struct RsPingCtxCb *pingCb, int fd)
 {
@@ -202,7 +218,7 @@ STATIC int RsPingCommonInitJettyWithAttr(struct RsPingCtxCb *pingCb, union PingQ
     jfsCfg.rnr_retry = URMA_TYPICAL_RNR_RETRY;
     if (pingCb->udevCb.transMode == URMA_TM_RC) {
         jfsCfg.flag.bs.order_type = URMA_OL;
-        jfsCfg.err_timeout = URMA_TYPICAL_ERR_TIMEOUT;
+        jfsCfg.err_timeout = RS_PING_MAX_ERR_TIMEOUT;
     } else if (pingCb->udevCb.transMode == URMA_TM_UM && pingCb->udevCb.tpType == URMA_CTP) {
         jfsCfg.flag.bs.order_type = URMA_OL;
     }
@@ -671,6 +687,12 @@ STATIC int RsPingUrmaPingCbInit(unsigned int phyId, struct PingInitAttr *attr, s
         ret = -EINVAL;
         goto get_urma_dev_fail;
     }
+    // RC mode is TP-based; UTP (unnumbered) has no TP handle/PSN, so reject the RC+UTP combination.
+    if (pingCb->udevCb.transMode == URMA_TM_RC && pingCb->udevCb.tpType == URMA_UTP) {
+        hccp_err("RC mode does not support UTP, tpType:%u", pingCb->udevCb.tpType);
+        ret = -EINVAL;
+        goto get_urma_dev_fail;
+    }
     (void)memcpy_s(eid.raw, sizeof(eid.raw), attr->dev.ub.eid.raw, sizeof(attr->dev.ub.eid.raw));
     pingCb->udevCb.urmaDev = RsUrmaGetDeviceByEid(eid, URMA_TRANSPORT_UB);
     RS_URMA_PTR_TO_ERRNO(pingCb->udevCb.urmaDev, ret);
@@ -968,7 +990,7 @@ STATIC int RsPingUrmaPostSend(struct RsPingCtxCb *pingCb, struct RsPingTargetInf
     urma_eid_t targetEid = {0};
     urma_jfs_wr_t wr = {0};
     urma_sge_t list = {0};
-    uint32_t sgeIdx;
+    uint32_t sgeIdx = 0;
     int ret = 0;
 
     RsGetJettyInfo(&target->qpInfo, &targetJettyId, &targetEid);
@@ -1001,7 +1023,7 @@ STATIC int RsPingUrmaPostSend(struct RsPingCtxCb *pingCb, struct RsPingTargetInf
     RsPingJettyBuildUpWr(pingCb, target, &list, &wr);
 
     // record timestamp t1
-    (void)gettimeofday(&target->t1, NULL);
+    RsPingGetMonoTime(&target->t1);
     header->timestamp.tvSec1 = (uint64_t)target->t1.tv_sec;
     header->timestamp.tvUsec1 = (uint64_t)target->t1.tv_usec;
     header->taskId = pingCb->taskId;
@@ -1018,36 +1040,19 @@ STATIC int RsPingUrmaPostSend(struct RsPingCtxCb *pingCb, struct RsPingTargetInf
     return ret;
 }
 
-STATIC int RsPingUrmaPollScq(struct RsPingCtxCb *pingCb, struct RsPingTargetInfo *target)
+STATIC int RsPingUrmaPollScqUm(struct RsPingCtxCb *pingCb, struct RsPingTargetInfo *target)
 {
-    int packetIntervalUs = pingCb->taskAttr.packetInterval * RS_PING_MSEC_TO_USEC;
-    int maxRetries = packetIntervalUs;
-    struct RsPingTimestamp ts = {0};
-    struct timeval tvNow = {0};
-    int retryIntervalUs = 1;
     urma_cr_t sendCr = {0};
-    int retryCount = 0;
     int polledCnt = 0;
-    uint32_t rtt = 0;
 
-    // make sure thread will exit
-    if (pingCb->udevCb.transMode != URMA_TM_RC) {
-        usleep(packetIntervalUs);
-        maxRetries = 1;
-    }
+    usleep(pingCb->taskAttr.packetInterval * RS_PING_MSEC_TO_USEC);
+    polledCnt = RsUrmaPollJfc(pingCb->pingJetty.sendJfc.jfc, 1, &sendCr);
+    RS_URMA_RET_TO_ERRNO(polledCnt);
 
-    while (retryCount < maxRetries) {
-        polledCnt = RsUrmaPollJfc(pingCb->pingJetty.sendJfc.jfc, 1, &sendCr);
-        RS_URMA_RET_TO_ERRNO(polledCnt);
-
-        if (polledCnt == 1) {
-            (void)gettimeofday(&tvNow, NULL);
-            break;
-        }
-        retryCount++;
-        if (pingCb->udevCb.transMode == URMA_TM_RC) {
-            usleep(retryIntervalUs);
-        }
+    if (polledCnt < 0) {
+        hccp_err("uuid:0x%llx urma_poll_jfc failed, polled_cnt:%d, errno:%d", target->uuid, polledCnt, errno);
+        target->state = RS_PING_PONG_TARGET_ERROR;
+        return polledCnt;
     }
     if (polledCnt != 1) {
         hccp_err("uuid:0x%llx urma_poll_jfc polled_cnt:%d, errno:%d", target->uuid, polledCnt, errno);
@@ -1056,30 +1061,84 @@ STATIC int RsPingUrmaPollScq(struct RsPingCtxCb *pingCb, struct RsPingTargetInfo
     }
     if (sendCr.status != URMA_CR_SUCCESS) {
         target->state = RS_PING_PONG_TARGET_ERROR;
-        hccp_err("wr_id:0x%llx error cqe cr_status(%d)", sendCr.user_ctx, sendCr.status);
+        hccp_err("uuid:0x%llx wr_id:0x%llx error cqe cr_status(%d)", target->uuid, sendCr.user_ctx, sendCr.status);
+        return -EOPENSRC;
+    }
+    return 0;
+}
+
+STATIC int RsPingUrmaPollScqRc(struct RsPingCtxCb *pingCb, struct RsPingTargetInfo *target)
+{
+    int64_t packetIntervalUs = (int64_t)pingCb->taskAttr.packetInterval * RS_PING_MSEC_TO_USEC;
+    int64_t timeoutUs = (int64_t)pingCb->taskAttr.timeoutInterval * RS_PING_MSEC_TO_USEC;
+    int64_t maxRetries = timeoutUs / RS_PING_RC_RETRY_INTERVAL_USEC;
+    struct RsPingTimestamp ts = {0};
+    struct timeval tvNow = {0};
+    urma_cr_t sendCr = {0};
+    int64_t retryCount = 0;
+    int64_t elapsedUs = 0;
+    int polledCnt = 0;
+
+    while (retryCount < maxRetries && elapsedUs < timeoutUs) {
+        polledCnt = RsUrmaPollJfc(pingCb->pingJetty.sendJfc.jfc, 1, &sendCr);
+        RS_URMA_RET_TO_ERRNO(polledCnt);
+
+        if (polledCnt < 0) {
+            hccp_err("uuid:0x%llx urma_poll_jfc failed, polled_cnt:%d, errno:%d", target->uuid, polledCnt, errno);
+            target->state = RS_PING_PONG_TARGET_ERROR;
+            return polledCnt;
+        }
+
+        RsPingGetMonoTime(&tvNow);
+        elapsedUs = (tvNow.tv_sec - target->t1.tv_sec) * (int64_t)RS_PING_SEC_TO_USEC +
+                    (tvNow.tv_usec - target->t1.tv_usec);
+
+        if (elapsedUs < 0) {
+            // We trust clock_gettime(CLOCK_MONOTONIC) to be highly reliable; this is only a basic fallback.
+            elapsedUs = retryCount * (int64_t)RS_PING_RC_RETRY_INTERVAL_USEC;
+        }
+        if (polledCnt == 1) {
+            break;
+        }
+        retryCount++;
+        usleep((useconds_t)RS_PING_RC_RETRY_INTERVAL_USEC);
+    }
+    if (polledCnt != 1) {
+        hccp_err("uuid:0x%llx urma_poll_jfc polled_cnt:%d, errno:%d", target->uuid, polledCnt, errno);
+        target->state = RS_PING_PONG_TARGET_ERROR;
+        return -ENODATA;
+    }
+    if (sendCr.status != URMA_CR_SUCCESS) {
+        target->state = RS_PING_PONG_TARGET_ERROR;
+        hccp_err("uuid:0x%llx wr_id:0x%llx error cqe cr_status(%d)", target->uuid, sendCr.user_ctx, sendCr.status);
         return -EOPENSRC;
     }
 
-    if (pingCb->udevCb.transMode == URMA_TM_RC) {
-        ts.tvSec1 = (uint64_t)target->t1.tv_sec;
-        ts.tvUsec1 = (uint64_t)target->t1.tv_usec;
-        ts.tvSec4 = (uint64_t)tvNow.tv_sec;
-        ts.tvUsec4 = (uint64_t)tvNow.tv_usec;
-        rtt = RsPingGetTripTime(&ts);
-        RsPingUpdateResultSummary(target, rtt, pingCb->taskId);
-        usleep(packetIntervalUs - retryCount * retryIntervalUs);
+    ts.tvSec1 = (uint64_t)target->t1.tv_sec;
+    ts.tvUsec1 = (uint64_t)target->t1.tv_usec;
+    ts.tvSec4 = (uint64_t)tvNow.tv_sec;
+    ts.tvUsec4 = (uint64_t)tvNow.tv_usec;
+    RsPingUpdateResultSummary(target, RsPingGetTripTime(&ts), pingCb->taskId);
+    if (elapsedUs < packetIntervalUs) {
+        usleep((useconds_t)(packetIntervalUs - elapsedUs));
     }
     return 0;
+}
+
+STATIC int RsPingUrmaPollScq(struct RsPingCtxCb *pingCb, struct RsPingTargetInfo *target)
+{
+    return (pingCb->udevCb.transMode == URMA_TM_RC) ? RsPingUrmaPollScqRc(pingCb, target)
+                                                    : RsPingUrmaPollScqUm(pingCb, target);
 }
 
 STATIC int RsPingUrmaPollRcq(struct RsPingCtxCb *pingCb, int *polledCnt, struct timeval *timestamp2)
 {
     urma_jfc_t *evJfc = NULL;
     uint32_t ackCnt = 1;
-    int waitCnt;
+    int waitCnt = 0;
 
     // record timestamp t2
-    (void)gettimeofday(timestamp2, NULL);
+    RsPingGetMonoTime(timestamp2);
 
     waitCnt = RsUrmaWaitJfc(pingCb->pingJetty.jfce, 1, 0, &evJfc);
     RS_URMA_RET_TO_ERRNO(waitCnt);
@@ -1210,9 +1269,9 @@ STATIC int RsPongJettyPostSend(struct RsPingCtxCb *pingCb, urma_cr_t *cr, struct
     urma_sge_t recvList = {0};
     urma_sge_t sendList = {0};
     urma_jfs_wr_t *badWr = NULL;
+    uint32_t recvSgeIdx = 0;
+    uint32_t sendSgeIdx = 0;
     urma_jfs_wr_t wr = {0};
-    uint32_t recvSgeIdx;
-    uint32_t sendSgeIdx;
     int ret = 0;
 
     // poll send jfc
@@ -1258,7 +1317,7 @@ STATIC int RsPongJettyPostSend(struct RsPingCtxCb *pingCb, urma_cr_t *cr, struct
     wr.next = NULL;
 
     // record timestamp t3
-    (void)gettimeofday(&timestamp3, NULL);
+    RsPingGetMonoTime(&timestamp3);
     header->timestamp.tvSec2 = (uint64_t)timestamp2->tv_sec;
     header->timestamp.tvUsec2 = (uint64_t)timestamp2->tv_usec;
     header->timestamp.tvSec3 = (uint64_t)timestamp3.tv_sec;
@@ -1349,15 +1408,16 @@ STATIC void RsPongUrmaPollRcq(struct RsPingCtxCb *pingCb)
 {
     struct timeval timestamp = {0};
     urma_jfc_t *evJfc = NULL;
-    uint32_t recvSgeIdx;
+    uint32_t recvSgeIdx = 0;
     urma_cr_t *cr = NULL;
     uint32_t ackCnt = 1;
-    int polledCnt, i;
-    int waitCnt;
-    int ret;
+    int polledCnt = 0;
+    int i = 0;
+    int waitCnt = 0;
+    int ret = 0;
 
     // record timestamp t4
-    (void)gettimeofday(&timestamp, NULL);
+    RsPingGetMonoTime(&timestamp);
 
     waitCnt = RsUrmaWaitJfc(pingCb->pongJetty.jfce, 1, 0, &evJfc);
     RS_URMA_RET_TO_ERRNO(waitCnt);
