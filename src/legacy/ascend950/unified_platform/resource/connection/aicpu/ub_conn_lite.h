@@ -252,7 +252,7 @@ private:
     HcclResult FillOneSqeWrite(
         const RmaBufSliceLite& loc, const RmtRmaBufSliceLite& rmt, const SqeConfigLite& cfg, UdmaSqeWrite* sqe,
         UdmaSqOpcode opCode, SlicePosition slicePos);
-    HcclResult MemorySetAndCopy(u8* va, u32 destSize, const void* sqe, u32 srcSize);
+    HcclResult MemorySetAndCopy(u8* va, u32 destSize, const void* sqe, u32 srcSize) const;
 
     // 用于aicpu task cache或者WQE打印
     bool isTrackWqeTasks_{false};

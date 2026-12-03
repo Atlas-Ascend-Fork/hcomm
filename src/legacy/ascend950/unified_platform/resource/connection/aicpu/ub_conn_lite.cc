@@ -367,7 +367,7 @@ HcclResult UbConnLite::LaunchOneWqeWithNotify(UdmaSqeWriteWithNotify* sqe, u32 o
     return HCCL_SUCCESS;
 }
 
-HcclResult UbConnLite::MemorySetAndCopy(u8* va, u32 destSize, const void* sqe, u32 srcSize)
+HcclResult UbConnLite::MemorySetAndCopy(u8* va, u32 destSize, const void* sqe, u32 srcSize) const
 {
     auto ret = memset_s(va, destSize, 0, destSize);
     if (UNLIKELY(ret != 0)) {
