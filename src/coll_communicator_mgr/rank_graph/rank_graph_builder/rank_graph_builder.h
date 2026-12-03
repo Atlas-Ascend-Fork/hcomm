@@ -91,8 +91,6 @@ private:
     HcclResult AddTopoDescFabricInfo();
     HcclResult UpdateTopoInstForMyRankOnly();
     const hccl::RankLevelInfo& GetRankLevelInfoByNetLayer(const hccl::NewRankInfo& rankInfo, u32 netLayer) const;
-    std::shared_ptr<NetInstance> GetNetInstance(const hccl::RankLevelInfo& levelInfo);
-    std::shared_ptr<NetInstance> CreateNetInstance(const hccl::RankLevelInfo& levelInfo);
 };
 
 struct NetInstIdUpdate {

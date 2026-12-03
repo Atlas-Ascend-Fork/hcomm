@@ -676,37 +676,6 @@ HcclResult RankGraphBuilder::SetEndpointDesc()
     return HCCL_SUCCESS;
 }
 
-std::shared_ptr<NetInstance> RankGraphBuilder::GetNetInstance(const hccl::RankLevelInfo& levelInfo)
-{
-    auto it = tempNetInsts_[levelInfo.netLayer].find(levelInfo.netInstId);
-    if (it == tempNetInsts_[levelInfo.netLayer].end()) {
-        return nullptr;
-    }
-    // 若NetInstance存在, type不一致则报错
-    NetType netType = it->second->GetNetType();
-    if (netType != levelInfo.netType) {
-        HCCL_WARNING(
-            "[CreateNetInstance]FabType [%s] and [%s] no match", netType.Describe().c_str(),
-            levelInfo.netType.Describe().c_str());
-        return nullptr;
-    }
-    return it->second;
-}
-
-std::shared_ptr<NetInstance> RankGraphBuilder::CreateNetInstance(const hccl::RankLevelInfo& levelInfo)
-{
-    std::shared_ptr<NetInstance> netInst;
-    if (levelInfo.netType == NetType::TOPO_FILE_DESC) {
-        netInst = std::make_shared<InnerNetInstance>(levelInfo.netLayer, levelInfo.netInstId);
-    } else if (levelInfo.netType == NetType::CLOS) {
-        netInst = std::make_shared<ClosNetInstance>(levelInfo.netLayer, levelInfo.netInstId);
-    } else {
-        THROW<NotSupportException>(
-            StringFormat("[RankGraphBuilder][CreateNetInstance] netType: %s is not support", levelInfo.netType));
-    }
-    return netInst;
-}
-
 // 从phytopo和ranktable中读取数据共同构建peer2peer的边。
 HcclResult RankGraphBuilder::BuildPeer2PeerLinks()
 {
