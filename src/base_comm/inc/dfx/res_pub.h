@@ -19,9 +19,8 @@ constexpr uint32_t INVALID_U32 = UINT32_MAX;
 constexpr uint64_t DFX_INVALID_U64 = UINT64_MAX;
 constexpr int32_t INVALID_RANKID = INT32_MAX;
 
-// 以下枚举来源于 legacy/ascend950，独立定义使本头脱离 legacy 依赖；取值与 legacy MAKE_ENUM 对齐，
-// 其中 TASK_DPU_WRITE_REDUCE_WITH_NOTIFY(24) 与 TASK_CCORE_NOTIFY_WAIT/RECORD(25/26) 为 base_comm 侧扩展，
-// OP_TYPE_INVALID 为 base_comm 侧非法哨兵。
+// 以下枚举来源于 legacy/ascend950，独立定义使本头脱离 legacy 依赖。与 host 侧 TaskParamType 共享的
+// 前缀必须逐值一致（两者经 static_cast<u8> 互转），device-lite 独有类型排在共享号段之后。
 namespace Hccl {
 
 enum OpTypeVal : uint8_t {
@@ -89,9 +88,10 @@ enum TaskParamTypeVal : uint8_t {
     // 与 host TaskParamType 数值保持一致（host: TASK_DPU_WRITE_REDUCE_WITH_NOTIFY = 24），
     // 保证 device-lite 的 taskType(u8) 向 host 侧 TaskParamType 转换时语义正确
     TASK_DPU_WRITE_REDUCE_WITH_NOTIFY = 24,
-    // 以下为 device-lite 独有类型，host 侧无对应枚举，取值仅需在 device-lite 内唯一
-    TASK_CCORE_NOTIFY_WAIT = 25,
-    TASK_CCORE_NOTIFY_RECORD = 26,
+    TASK_DPU_THREAD_NOTIFY_RECORD = 25,
+    TASK_DPU_THREAD_NOTIFY_WAIT = 26,
+    TASK_CCORE_NOTIFY_WAIT = 27,
+    TASK_CCORE_NOTIFY_RECORD = 28,
     TASK_PARAM_TYPE_COUNT
 };
 
@@ -156,6 +156,8 @@ inline std::string TaskParamTypeValToStr(uint8_t val)
         {TaskParamTypeVal::TASK_DPU_NOTIFY_WAIT, "TASK_DPU_NOTIFY_WAIT"},
         {TaskParamTypeVal::TASK_DPU_WRITE_WITH_NOTIFY, "TASK_DPU_WRITE_WITH_NOTIFY"},
         {TaskParamTypeVal::TASK_DPU_CHANNEL_DRAIN, "TASK_DPU_CHANNEL_DRAIN"},
+        {TaskParamTypeVal::TASK_DPU_THREAD_NOTIFY_RECORD, "TASK_DPU_THREAD_NOTIFY_RECORD"},
+        {TaskParamTypeVal::TASK_DPU_THREAD_NOTIFY_WAIT, "TASK_DPU_THREAD_NOTIFY_WAIT"},
         {TaskParamTypeVal::TASK_CCORE_NOTIFY_WAIT, "TASK_CCORE_NOTIFY_WAIT"},
         {TaskParamTypeVal::TASK_CCORE_NOTIFY_RECORD, "TASK_CCORE_NOTIFY_RECORD"},
         {TaskParamTypeVal::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY, "TASK_DPU_WRITE_REDUCE_WITH_NOTIFY"},

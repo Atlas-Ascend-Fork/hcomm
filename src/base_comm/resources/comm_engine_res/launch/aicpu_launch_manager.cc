@@ -9,6 +9,7 @@
  */
 
 #include "comm_engine/aicpu_launch_manager_pub.h"
+#include <cstring>
 #include "thread.h"
 #include "aicpu_thread_launch_mgr.h"
 #include "common/dev_type_utils_pub.h"
@@ -257,6 +258,17 @@ HcclResult AicpuThreadLaunchMgr::SupplementNotifyKernelLaunch(
     return ThreadKernelLaunchImpl(newThreads, aicpuHandle, config);
 }
 
+std::vector<uint32_t> AicpuThreadLaunchMgr::BuildNotifyIdTable(const CpuThread& cpuThread)
+{
+    std::vector<uint32_t> idTable(cpuThread.GetNotifyNum(), UINT32_MAX);
+    const std::vector<uint32_t> notifyIds = cpuThread.GetNotifyIds();
+    const size_t copyNum = notifyIds.size() < idTable.size() ? notifyIds.size() : idTable.size();
+    for (size_t i = 0; i < copyNum; ++i) {
+        idTable[i] = notifyIds[i];
+    }
+    return idTable;
+}
+
 // 名片只在 host 侧算好后按句柄投给 device 侧实体；投递失败则后续任务无处可查，按失败返回
 HcclResult AicpuThreadLaunchMgr::CpuQueueNamecardLaunch(
     std::vector<std::shared_ptr<Thread>>& newThreads, const ThreadHandle* threadHandles, const std::string& commId,
@@ -283,12 +295,16 @@ HcclResult AicpuThreadLaunchMgr::CpuQueueNamecardLaunch(
             param.layout, param.sqDesc, param.cqDesc, param.notifyHostAddr, param.notifyDevAddr));
         param.threadHandle = threadHandles[i];
         param.notifyNum = cpuThread->GetNotifyNum();
+        const std::vector<uint32_t> idTable = BuildNotifyIdTable(*cpuThread);
+        std::vector<uint8_t> args(sizeof(param) + idTable.size() * sizeof(uint32_t), 0);
+        std::memcpy(args.data(), &param, sizeof(param));
+        std::memcpy(args.data() + sizeof(param), idTable.data(), idTable.size() * sizeof(uint32_t));
 
         Stream namecardStream;
         CHK_RET(CreateLocalStream(namecardStream));
         CHK_RET(AicpuAclKernelLaunch(
-            namecardStream.ptr(), &param, sizeof(param), binHandle, DPU_QUEUE_NAMECARD_RESTORE_KERNEL_NAME, true,
-            timeOut));
+            namecardStream.ptr(), args.data(), static_cast<u32>(args.size()), binHandle,
+            DPU_QUEUE_NAMECARD_RESTORE_KERNEL_NAME, true, timeOut));
         // 等名片落地再返回：申请入口返回即代表 device 侧已能按句柄找到这对 SQ/CQ
         CHK_RET(hcclStreamSynchronize(namecardStream.ptr(), timeOut));
     }
@@ -308,12 +324,16 @@ HcclResult AicpuThreadLaunchMgr::CpuNotifyAddrUpdateLaunch(
     CHK_RET(cpuThread.GetNotifyShmemAddrs(param.notifyHostAddr, param.notifyDevAddr));
     param.threadHandle = threadHandle;
     param.notifyNum = cpuThread.GetNotifyNum();
+    const std::vector<uint32_t> idTable = BuildNotifyIdTable(cpuThread);
+    std::vector<uint8_t> args(sizeof(param) + idTable.size() * sizeof(uint32_t), 0);
+    std::memcpy(args.data(), &param, sizeof(param));
+    std::memcpy(args.data() + sizeof(param), idTable.data(), idTable.size() * sizeof(uint32_t));
 
     Stream localStream;
     CHK_RET(CreateLocalStream(localStream));
     CHK_RET(AicpuAclKernelLaunch(
-        localStream.ptr(), &param, sizeof(param), binHandle, CPU_THREAD_NOTIFY_ADDR_UPDATE_KERNEL_NAME, true,
-        NOTIFY_DEFAULT_WAIT_TIME));
+        localStream.ptr(), args.data(), static_cast<u32>(args.size()), binHandle,
+        CPU_THREAD_NOTIFY_ADDR_UPDATE_KERNEL_NAME, true, NOTIFY_DEFAULT_WAIT_TIME));
     // 同步返回后 device 侧才按新地址收发，调用方补配完即可继续用这对线程
     CHK_RET(hcclStreamSynchronize(localStream.ptr(), CommConfiger::GetInstance().GetCommConfigExecTimeOut(commId)));
     HCCL_INFO(

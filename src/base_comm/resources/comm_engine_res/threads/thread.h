@@ -108,6 +108,11 @@ public:
         return HCCL_E_NOT_SUPPORT;
     }
 
+    virtual HcclResult GetDfxNotifyId([[maybe_unused]] uint32_t notifyIdx, [[maybe_unused]] uint32_t& notifyId) const
+    {
+        return HCCL_E_NOT_SUPPORT;
+    }
+
     virtual HcclResult LocalCopy(void* dst, const void* src, uint64_t sizeByte) const = 0;
     virtual HcclResult
     LocalReduce(void* dst, const void* src, uint64_t sizeByte, HcommDataType dataType, HcommReduceOp reduceOp) const

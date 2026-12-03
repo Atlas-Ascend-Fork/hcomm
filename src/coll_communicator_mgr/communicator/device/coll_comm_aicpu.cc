@@ -19,6 +19,8 @@
 #include "hcclCommTaskExceptionLite.h"
 #include "hccl_diag.h"
 #include "hcclCommDfxLite.h"
+#include "cpu_device_thread_registry.h"
+#include "env_config/env_config_v2.h"
 #include "aicpu_res_package_helper.h"
 #include "base_transport_lite_impl.h"
 #include "endpoint_pair/channel/device/aicpu_channel_pub.h"
@@ -308,9 +310,26 @@ HcclResult CollCommAicpu::InitDfxOpInfo(HcclDfxOpInfo* aicpuDfxInfo)
         memcpy_s(newDfxOpInfo.algTag, sizeof(newDfxOpInfo.algTag) - 1, aicpuDfxInfo->algTag, algTagLen));
 
     (void)WriteOpIndexToTaskExpMem(newDfxOpInfo.opIndex);
+    UpdateCpuDeviceThreadOpIndex(newDfxOpInfo.opIndex);
 
     CHK_RET(dfx_.SetCurrDfxOpInfo(&newDfxOpInfo));
     return HCCL_SUCCESS;
+}
+
+// 队列模式没有异常区可回读算子序，只能由编排侧随 SQE 下发：执行段上报与 host 异常定位都靠它
+void CollCommAicpu::UpdateCpuDeviceThreadOpIndex(u32 opIndex)
+{
+    CommEngineResAicpuMgr* resMgr = GetCommEngineResMgr();
+    if (resMgr == nullptr) {
+        return;
+    }
+    std::shared_lock<std::shared_mutex> threadRwlock(resMgr->GetThreadMutex());
+    for (const ThreadHandle handle : resMgr->GetAllCpuDeviceThread()) {
+        std::shared_ptr<hccl::CpuDeviceThread> entity = FindCpuDeviceThread(handle);
+        if (entity != nullptr) {
+            entity->SetDfxOpIndex(opIndex);
+        }
+    }
 }
 
 HcclResult CollCommAicpu::WriteOpIndexToTaskExpMem(u32 opIndex)

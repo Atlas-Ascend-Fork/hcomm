@@ -21,6 +21,7 @@
 #include "common.h"
 #include "task_param.h"
 #include "task_info.h"
+#include "dfx/task_dfx_reporter_pub.h"
 
 namespace hccl {
 
@@ -38,17 +39,16 @@ public:
     Init(u32 deviceId, const std::string& commTag, EnqueueTaskFunc enqueueFunc, GetCurrDfxOpInfoFunc getCurrOpInfoFunc);
 
     HcclResult AddDpuTaskInfoCallback(const Hccl::TaskParam& taskParam, u64 handle);
+    HcclResult AddDpuTaskInfoCallback(const Hccl::TaskParam& taskParam, u64 handle, const TaskDfxCtx& ctx);
     std::function<HcclResult(const Hccl::TaskParam&, u64)> GetDpuCallback() const { return dpuCallback_; }
     void SetDpuStreamId(u32 dpuStreamId);
-    void SetAicpuTaskIdAndStreamId(u32 taskId, u32 streamId)
-    {
-        aicpuTaskId_ = taskId;
-        aicpuStreamId_ = streamId;
-    }
     void InitPendingWriteInfo(u64 handle);
     void SetDpuTaskOpInfo(std::shared_ptr<Hccl::DfxOpInfo> dfxOpInfo);
     bool IsDpuOpInfoEnabled() const { return dpuOpInfoEnabled_.load(std::memory_order_relaxed); }
-    static u32 GetTaskId(u32 streamId);
+    // 镜像任务是否有消费者：task exception 与 profiling 都关时不必上报
+    static bool IsTaskReportEnabled();
+    // 任务号按本通信域自增：多个通信域共用一张表会互相串号
+    u32 GetTaskId(u32 streamId);
 
     struct DpuTaskInfoEntry {
         u32 taskId{0};
@@ -58,6 +58,14 @@ public:
     u32 GetChannelStreamIdBase() const { return channelStreamIdBase_; }
 
 private:
+    struct TaskIdentity {
+        u32 streamId{0};
+        u32 taskId{0};
+    };
+    bool GetExecutingTaskInfo(TaskDfxCtx& ctx) const;
+    TaskIdentity ResolveIdentity(u32 legacyStreamId, const TaskDfxCtx& ctx);
+    // legacy 分配：通道任务按句柄分合成流号，其余落本域流号
+    TaskIdentity AllocLegacyIdentity(Hccl::TaskParamType taskType, u64 handle);
     u32 GetDpuChannelStreamId(u64 handle);
     u32 GetReportStreamId(u32 stored) const
     {
@@ -66,25 +74,28 @@ private:
         }
         return stored - channelStreamIdBase_;
     }
-    bool HandleWNotifyCache(const Hccl::TaskParam& taskParam, u64 handle, std::shared_ptr<Hccl::DfxOpInfo> dpuOpInfo);
+    bool HandleWNotifyCache(
+        const Hccl::TaskParam& taskParam, u64 handle, std::shared_ptr<Hccl::DfxOpInfo> dpuOpInfo,
+        const TaskDfxCtx& ctx);
     void CacheWNotify(
         const Hccl::TaskParam& taskParam, u64 handle, std::shared_ptr<Hccl::TaskParam>& failedTaskParam,
         bool& needEnqueueFailed, bool& cached, bool& needFlushCached, std::shared_ptr<Hccl::TaskParam>& cachedTaskParam,
-        u64& cachedTotalSize, u32& cachedCount, u64& cachedTotalSizeLog, u64& failTime);
+        u64& cachedTotalSize, u32& cachedCount, u64& cachedTotalSizeLog, u64& failTime, const TaskDfxCtx& ctx);
     HcclResult EnqueueWNotifyFailed(
         u64 handle, std::shared_ptr<Hccl::DfxOpInfo> dpuOpInfo, bool needFlushCached, bool needEnqueueFailed,
         u64 failTime, std::shared_ptr<Hccl::TaskParam> cachedTaskParam, u64 cachedTotalSize,
-        std::shared_ptr<Hccl::TaskParam> failedTaskParam);
-    HcclResult
-    HandleFenceOrDrain(const Hccl::TaskParam& taskParam, u64 handle, std::shared_ptr<Hccl::DfxOpInfo> dpuOpInfo);
+        std::shared_ptr<Hccl::TaskParam> failedTaskParam, const TaskDfxCtx& ctx);
+    HcclResult HandleFenceOrDrain(
+        const Hccl::TaskParam& taskParam, u64 handle, std::shared_ptr<Hccl::DfxOpInfo> dpuOpInfo,
+        const TaskDfxCtx& ctx);
     std::shared_ptr<Hccl::DfxOpInfo> GetDpuTaskOpInfo();
+    std::shared_ptr<Hccl::DfxOpInfo> GetDpuTaskOpInfo(u32 opIndex);
+    u32 ResolveAicpuTaskId(const TaskDfxCtx& ctx);
 
     EnqueueTaskFunc enqueueTaskFunc_{};
     GetCurrDfxOpInfoFunc getCurrDfxOpInfoFunc_{};
     u32 deviceId_{0};
     std::string commTag_{};
-    u32 aicpuTaskId_{INVALID_UINT};
-    u32 aicpuStreamId_{INVALID_UINT};
 
     struct PendingWriteInfo {
         std::shared_ptr<Hccl::TaskParam> taskParam;
@@ -105,8 +116,9 @@ private:
     std::array<std::shared_ptr<Hccl::DfxOpInfo>, DPU_OP_INFO_RING_CAPACITY> opInfoRing_{};
     std::mutex opInfoRingMutex_;
     std::atomic<bool> dpuOpInfoEnabled_{false};
-    static std::mutex taskIdMutex_;
-    static std::unordered_map<u32, u32> streamIdToTaskId_;
+    std::mutex taskIdMutex_;
+    std::unordered_map<u32, u32> streamIdToTaskId_;
+    // 合成流号的基址按通信域切片分配，各域的 reportStreamId 才不会重叠
     static std::atomic<u32> g_nextChannelStreamIdBase;
 };
 

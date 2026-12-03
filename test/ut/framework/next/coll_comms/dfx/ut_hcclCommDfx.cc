@@ -14,6 +14,8 @@
 #include <mockcpp/mockcpp.hpp>
 #include <memory>
 #include <functional>
+#include <mutex>
+#include <string>
 #define private public
 #include "hcclCommDfx.h"
 #include "dpu_comm_dfx.h"
@@ -21,6 +23,9 @@
 #include "task_param.h"
 #include "mirror_task_manager.h"
 #include "hcclCommDfxLite.h"
+#include "cpu_thread.h"
+#include "cpu_task_pipe.h"
+#include "coll_comm_mgr.h"
 using namespace hccl;
 
 class HcclCommDfxTest : public testing::Test {
@@ -62,7 +67,6 @@ TEST_F(HcclCommDfxTest, Ut_AddDpuTaskInfoCallback_When_Normal_Expect_ReturnSucce
 
     // 设置 dpuStreamId_ 和 aicpuTaskId_
     dfx_->GetDpuCommDfx()->SetDpuStreamId(100);
-    dfx_->GetDpuCommDfx()->SetAicpuTaskIdAndStreamId(200, 300);
 
     HcclResult ret = dfx_->AddDpuTaskInfoCallback(taskParam, handle);
     EXPECT_EQ(ret, HCCL_SUCCESS);
@@ -82,7 +86,7 @@ TEST_F(HcclCommDfxTest, Ut_AddDpuTaskInfoCallback_When_EmptyTaskParam_Expect_Ret
 TEST_F(HcclCommDfxTest, Ut_GetTaskId_When_FirstCall_Expect_ReturnZero)
 {
     u32 streamId = 123;
-    u32 taskId = DpuCommDfx::GetTaskId(streamId);
+    u32 taskId = dfx_->GetDpuCommDfx()->GetTaskId(streamId);
     EXPECT_EQ(taskId, 1u);
 }
 
@@ -91,13 +95,13 @@ TEST_F(HcclCommDfxTest, Ut_GetTaskId_When_MultipleCalls_Expect_Increment)
 {
     u32 streamId = 456;
 
-    u32 taskId1 = DpuCommDfx::GetTaskId(streamId);
+    u32 taskId1 = dfx_->GetDpuCommDfx()->GetTaskId(streamId);
     EXPECT_EQ(taskId1, 1u);
 
-    u32 taskId2 = DpuCommDfx::GetTaskId(streamId);
+    u32 taskId2 = dfx_->GetDpuCommDfx()->GetTaskId(streamId);
     EXPECT_EQ(taskId2, 2u);
 
-    u32 taskId3 = DpuCommDfx::GetTaskId(streamId);
+    u32 taskId3 = dfx_->GetDpuCommDfx()->GetTaskId(streamId);
     EXPECT_EQ(taskId3, 3u);
 }
 
@@ -108,10 +112,10 @@ TEST_F(HcclCommDfxTest, Ut_GetTaskId_When_ExceedsLimit_Expect_ReturnToZero)
 
     // 先设置到 65535
     for (int i = 0; i < 65536; i++) {
-        DpuCommDfx::GetTaskId(streamId);
+        dfx_->GetDpuCommDfx()->GetTaskId(streamId);
     }
 
-    u32 taskId = DpuCommDfx::GetTaskId(streamId);
+    u32 taskId = dfx_->GetDpuCommDfx()->GetTaskId(streamId);
     EXPECT_EQ(taskId, 1u);
 }
 
@@ -152,22 +156,31 @@ TEST_F(HcclCommDfxTest, Ut_GetDpuCallback_When_CallCallback_Expect_ReturnSuccess
     EXPECT_EQ(ret, HCCL_SUCCESS);
 }
 
-// 测试 SetAicpuTaskIdAndStreamId - 正常设置
-TEST_F(HcclCommDfxTest, Ut_SetAicpuTaskIdAndStreamId_When_Normal_Expect_SetSuccess)
+TEST_F(HcclCommDfxTest, Ut_ResolveAicpuTaskId_When_CtxValid_Expect_CtxValue)
 {
-    u32 taskId = 555;
-    u32 streamId = 666;
-    dfx_->GetDpuCommDfx()->SetAicpuTaskIdAndStreamId(taskId, streamId);
-    EXPECT_EQ(dfx_->GetDpuCommDfx()->aicpuTaskId_, taskId);
-    EXPECT_EQ(dfx_->GetDpuCommDfx()->aicpuStreamId_, streamId);
+    TaskDfxCtx ctx{};
+    ctx.valid = true;
+    ctx.opIndex = 5;
+    ctx.aicpuTaskId = 100;
+    EXPECT_EQ(dfx_->GetDpuCommDfx()->ResolveAicpuTaskId(ctx), 100U);
+
+    ctx.opIndex = 6;
+    ctx.aicpuTaskId = 200;
+    EXPECT_EQ(dfx_->GetDpuCommDfx()->ResolveAicpuTaskId(ctx), 200U);
 }
 
-// 测试 SetAicpuTaskIdAndStreamId - 设置 INVALID_UINT
-TEST_F(HcclCommDfxTest, Ut_SetAicpuTaskIdAndStreamId_When_InvalidValue_Expect_SetSuccess)
+TEST_F(HcclCommDfxTest, Ut_ResolveAicpuTaskId_When_NoExecCtx_Expect_Invalid)
 {
-    dfx_->GetDpuCommDfx()->SetAicpuTaskIdAndStreamId(INVALID_UINT, INVALID_UINT);
-    EXPECT_EQ(dfx_->GetDpuCommDfx()->aicpuTaskId_, INVALID_UINT);
-    EXPECT_EQ(dfx_->GetDpuCommDfx()->aicpuStreamId_, INVALID_UINT);
+    TaskDfxCtx noCtx{};
+    EXPECT_EQ(dfx_->GetDpuCommDfx()->ResolveAicpuTaskId(noCtx), TASK_DFX_AICPU_TASK_ID_INVALID);
+}
+
+TEST_F(HcclCommDfxTest, Ut_ResolveAicpuTaskId_When_TaskIdMissing_Expect_Invalid)
+{
+    TaskDfxCtx ctx{};
+    ctx.valid = true;
+    ctx.opIndex = 7;
+    EXPECT_EQ(dfx_->GetDpuCommDfx()->ResolveAicpuTaskId(ctx), TASK_DFX_AICPU_TASK_ID_INVALID);
 }
 
 // 测试不同 streamId 的 taskId 独立
@@ -176,16 +189,16 @@ TEST_F(HcclCommDfxTest, Ut_GetTaskId_When_DifferentStreamId_Expect_Independent)
     u32 streamId1 = 111;
     u32 streamId2 = 222;
 
-    u32 taskId1 = DpuCommDfx::GetTaskId(streamId1);
+    u32 taskId1 = dfx_->GetDpuCommDfx()->GetTaskId(streamId1);
     EXPECT_EQ(taskId1, 1u);
 
-    u32 taskId2 = DpuCommDfx::GetTaskId(streamId2);
+    u32 taskId2 = dfx_->GetDpuCommDfx()->GetTaskId(streamId2);
     EXPECT_EQ(taskId2, 1u);
 
-    taskId1 = DpuCommDfx::GetTaskId(streamId1);
+    taskId1 = dfx_->GetDpuCommDfx()->GetTaskId(streamId1);
     EXPECT_EQ(taskId1, 2u);
 
-    taskId2 = DpuCommDfx::GetTaskId(streamId2);
+    taskId2 = dfx_->GetDpuCommDfx()->GetTaskId(streamId2);
     EXPECT_EQ(taskId2, 2u);
 }
 
@@ -383,7 +396,6 @@ TEST_F(HcclCommDfxTest, Ut_AddDpuTaskInfoCallback_When_WNotifyFailedAndHandleExi
     u64 handle = 0x1000;
     dfx_->GetDpuCommDfx()->InitPendingWriteInfo(handle);
     dfx_->GetDpuCommDfx()->SetDpuStreamId(100);
-    dfx_->GetDpuCommDfx()->SetAicpuTaskIdAndStreamId(200, 300);
     HcclCommDfx::AddChannelRemoteRankId("test_comm", handle, 1);
 
     Hccl::TaskParam taskParam{};
@@ -407,7 +419,6 @@ TEST_F(HcclCommDfxTest, Ut_AddDpuTaskInfoCallback_When_WNotifyFirstCache_Expect_
     u64 handle = 0x2000;
     dfx_->GetDpuCommDfx()->InitPendingWriteInfo(handle);
     dfx_->GetDpuCommDfx()->SetDpuStreamId(100);
-    dfx_->GetDpuCommDfx()->SetAicpuTaskIdAndStreamId(200, 300);
     HcclCommDfx::AddChannelRemoteRankId("test_comm", handle, 1);
 
     Hccl::TaskParam taskParam{};
@@ -432,7 +443,6 @@ TEST_F(HcclCommDfxTest, Ut_AddDpuTaskInfoCallback_When_WNotifySecondCache_Expect
     u64 handle = 0x3000;
     dfx_->GetDpuCommDfx()->InitPendingWriteInfo(handle);
     dfx_->GetDpuCommDfx()->SetDpuStreamId(100);
-    dfx_->GetDpuCommDfx()->SetAicpuTaskIdAndStreamId(200, 300);
     HcclCommDfx::AddChannelRemoteRankId("test_comm", handle, 1);
 
     Hccl::TaskParam taskParam1{};
@@ -465,7 +475,6 @@ TEST_F(HcclCommDfxTest, Ut_AddDpuTaskInfoCallback_When_WNotifyHandleNotInit_Expe
 {
     u64 handle = 0x4000;
     dfx_->GetDpuCommDfx()->SetDpuStreamId(100);
-    dfx_->GetDpuCommDfx()->SetAicpuTaskIdAndStreamId(200, 300);
     HcclCommDfx::AddChannelRemoteRankId("test_comm", handle, 1);
 
     Hccl::TaskParam taskParam{};
@@ -486,7 +495,6 @@ TEST_F(HcclCommDfxTest, Ut_AddDpuTaskInfoCallback_When_FenceWithPending_Expect_F
     u64 handle = 0x5000;
     dfx_->GetDpuCommDfx()->InitPendingWriteInfo(handle);
     dfx_->GetDpuCommDfx()->SetDpuStreamId(100);
-    dfx_->GetDpuCommDfx()->SetAicpuTaskIdAndStreamId(200, 300);
     HcclCommDfx::AddChannelRemoteRankId("test_comm", handle, 1);
 
     Hccl::TaskParam wParam{};
@@ -519,7 +527,6 @@ TEST_F(HcclCommDfxTest, Ut_AddDpuTaskInfoCallback_When_FenceNoPending_Expect_Ski
     u64 handle = 0x6000;
     dfx_->GetDpuCommDfx()->InitPendingWriteInfo(handle);
     dfx_->GetDpuCommDfx()->SetDpuStreamId(100);
-    dfx_->GetDpuCommDfx()->SetAicpuTaskIdAndStreamId(200, 300);
     HcclCommDfx::AddChannelRemoteRankId("test_comm", handle, 1);
 
     Hccl::TaskParam fParam{};
@@ -541,7 +548,6 @@ TEST_F(HcclCommDfxTest, Ut_AddDpuTaskInfoCallback_When_DpuKernel_Expect_NoDpuTas
     u64 handle = 0x7000;
     dfx_->GetDpuCommDfx()->InitPendingWriteInfo(handle);
     dfx_->GetDpuCommDfx()->SetDpuStreamId(100);
-    dfx_->GetDpuCommDfx()->SetAicpuTaskIdAndStreamId(200, 300);
     HcclCommDfx::AddChannelRemoteRankId("test_comm", handle, 1);
 
     dfx_->GetDpuCommDfx()->dpuTaskInfo_ = {999, 888};
@@ -566,7 +572,6 @@ TEST_F(HcclCommDfxTest, Ut_AddDpuTaskInfoCallback_When_NotifyWait_Expect_DpuTask
     u64 handle = 0x8000;
     dfx_->GetDpuCommDfx()->InitPendingWriteInfo(handle);
     dfx_->GetDpuCommDfx()->SetDpuStreamId(100);
-    dfx_->GetDpuCommDfx()->SetAicpuTaskIdAndStreamId(200, 300);
     HcclCommDfx::AddChannelRemoteRankId("test_comm", handle, 1);
 
     Hccl::TaskParam taskParam{};
@@ -611,6 +616,29 @@ TEST_F(HcclCommDfxTest, Ut_InitPendingWriteInfo_When_SecondCall_Expect_NoDuplica
 // ==================== GetDpuChannelStreamId 测试 ====================
 
 // 决策点#8: handle 已预初始化
+TEST_F(HcclCommDfxTest, Ut_Destructor_When_InitializedAndReportEnabled_Expect_ReportAllOnce)
+{
+    MOCKER_CPP(&hccl::DpuCommDfx::IsTaskReportEnabled).stubs().will(returnValue(true));
+    MOCKER_CPP(&HcclCommProfiling::ReportAllTasks).expects(once()).will(returnValue(HCCL_SUCCESS));
+
+    dfx_.reset();
+}
+
+TEST_F(HcclCommDfxTest, Ut_Destructor_When_ReportDisabled_Expect_NoReportAll)
+{
+    MOCKER_CPP(&hccl::DpuCommDfx::IsTaskReportEnabled).stubs().will(returnValue(false));
+    MOCKER_CPP(&HcclCommProfiling::ReportAllTasks).expects(never()).will(returnValue(HCCL_SUCCESS));
+
+    dfx_.reset();
+}
+
+TEST_F(HcclCommDfxTest, Ut_Destructor_When_NotInitialized_Expect_NoReportAll)
+{
+    MOCKER_CPP(&HcclCommProfiling::ReportAllTasks).expects(never()).will(returnValue(HCCL_SUCCESS));
+
+    HcclCommDfx notInited;
+}
+
 TEST_F(HcclCommDfxTest, Ut_GetDpuChannelStreamId_When_HandleExists_Expect_ReturnMappedId)
 {
     u64 handle = 0xB001;
@@ -621,6 +649,30 @@ TEST_F(HcclCommDfxTest, Ut_GetDpuChannelStreamId_When_HandleExists_Expect_Return
 }
 
 // 决策点#8 else: handle 未预初始化，fallback 到 dpuStreamId_
+TEST_F(HcclCommDfxTest, Ut_GetExecutingTaskInfo_When_ExecCtx_Expect_AicpuTaskIdFilled)
+{
+    auto thread = std::make_shared<CpuThread>();
+    thread->dpuTaskPipe_ = std::make_unique<CpuTaskPipe>();
+    thread->dpuTaskPipe_->SetDfxStreamId(11);
+    DpuSqe sqe{};
+    sqe.taskId = 9;
+    sqe.userDfxData = (static_cast<uint64_t>(27) << 32) | 5U;
+    thread->dpuTaskPipe_->SetDfxCurrTask(sqe);
+
+    MOCKER_CPP(&hccl::CollCommMgr::GetCpuThread)
+        .stubs()
+        .with(mockcpp::any(), outBound(thread))
+        .will(returnValue(HCCL_SUCCESS));
+
+    TaskDfxCtx ctx{};
+    ctx.valid = dfx_->GetDpuCommDfx()->GetExecutingTaskInfo(ctx);
+    EXPECT_TRUE(ctx.valid);
+    EXPECT_EQ(11U, ctx.streamId);
+    EXPECT_EQ(9U, ctx.taskId);
+    EXPECT_EQ(5U, ctx.opIndex);
+    EXPECT_EQ(27U, ctx.aicpuTaskId);
+}
+
 TEST_F(HcclCommDfxTest, Ut_GetDpuChannelStreamId_When_HandleNotExists_Expect_ReturnDpuStreamId)
 {
     u64 handle = 0xB002;
@@ -644,7 +696,6 @@ TEST_F(HcclCommDfxTest, Ut_GetDpuTaskInfo_When_AfterWNotifyCache_Expect_Updated)
     u64 handle = 0xC001;
     dfx_->GetDpuCommDfx()->InitPendingWriteInfo(handle);
     dfx_->GetDpuCommDfx()->SetDpuStreamId(100);
-    dfx_->GetDpuCommDfx()->SetAicpuTaskIdAndStreamId(200, 300);
     HcclCommDfx::AddChannelRemoteRankId("test_comm", handle, 1);
 
     Hccl::TaskParam wParam{};

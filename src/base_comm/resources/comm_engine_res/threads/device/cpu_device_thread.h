@@ -14,7 +14,9 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <vector>
 #include "thread.h"
 #include "cpu_device_sq_submitter.h"
 #include "dpu_sync_layout.h"
@@ -67,9 +69,10 @@ public:
 
     void SetQueueNamecard(
         const QueueDescriptor& sqDesc, const QueueDescriptor& cqDesc, uint32_t notifyNum, uint64_t notifyHostAddr,
-        uint64_t notifyDevAddr);
+        uint64_t notifyDevAddr, const uint32_t* notifyIds);
 
-    void UpdateNotifyInfo(uint32_t notifyNum, uint64_t notifyHostAddr, uint64_t notifyDevAddr);
+    void
+    UpdateNotifyInfo(uint32_t notifyNum, uint64_t notifyHostAddr, uint64_t notifyDevAddr, const uint32_t* notifyIds);
 
     const std::string& GetCommId() const { return commId_; }
     int32_t GetDeviceLogicId() const { return deviceLogicId_; }
@@ -80,10 +83,15 @@ public:
     const QueueDescriptor& GetCqDesc() const { return cqDesc_; }
     CpuDeviceSqSubmitter& GetSqSubmitter() const { return sqSubmitter_; }
 
+    void SetDfxOpIndex(uint32_t opIndex) { sqSubmitter_.SetDfxOpIndex(opIndex); }
+
     HcclResult GetNotifyDevShmAddr(uint32_t notifyIdx, uint64_t& shmAddr) const override;
     HcclResult GetNotifyHostShmAddr(uint32_t notifyIdx, uint64_t& shmAddr) const override;
+    HcclResult GetDfxNotifyId(uint32_t notifyIdx, uint32_t& notifyId) const override;
 
 private:
+    void SetNotifyIds(uint32_t notifyNum, const uint32_t* notifyIds);
+
     std::string commId_;
     int32_t deviceLogicId_{-1};
     uint32_t deviceType_{0};
@@ -94,6 +102,9 @@ private:
     std::atomic<uint32_t> notifyNum_{0};
     std::atomic<uint8_t*> notifyHostAddr_{nullptr};
     std::atomic<uint8_t*> notifyDevAddr_{nullptr};
+    mutable std::mutex notifyIdsMutex_;
+    std::vector<uint32_t> notifyIds_;
+    mutable std::atomic<bool> notifyIdMissLogged_{false};
     mutable CpuDeviceSqSubmitter sqSubmitter_{};
     QueueDescriptor cqDesc_{}; // 在 namecardReady_ 置真之前写全，之后不再改动
     std::atomic<bool> namecardReady_{false};

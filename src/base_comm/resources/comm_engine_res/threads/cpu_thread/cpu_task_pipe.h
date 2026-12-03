@@ -13,13 +13,16 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
+#include <mutex>
 #include "hccl_types.h"
 #include "hcomm_res_defs.h"
 #include "dpu_sync_layout.h"
+#include "dfx/task_dfx_reporter_pub.h"
 
 namespace hccl {
 
-// stream id 未设置时的取值：CQE 带上它是为了让异常面不去误命中真实的流
+constexpr uint64_t DPU_DFX_TASK_ID_INVALID = 0xFFFFFFFFFFFFFFFFULL;
 constexpr uint32_t DPU_DFX_STREAM_ID_INVALID = 0xFFFFFFFFU;
 
 /**
@@ -62,15 +65,40 @@ public:
     DpuCqMeta* CqMeta() const { return reinterpret_cast<DpuCqMeta*>(layout_.cqMeta); }
     const DpuSyncLayout& GetLayout() const { return layout_; }
     bool IsInited() const { return inited_; }
-    void SetNotifyInfo(uint32_t notifyNum, uint8_t* notifyAddr)
+    void SetNotifyInfo(uint32_t notifyNum, uint8_t* notifyAddr, const uint32_t* notifyIds = nullptr)
     {
         notifyNum_ = notifyNum;
         notifyAddr_ = notifyAddr;
+        notifyIds_ = notifyIds;
     }
     void SetDevId(uint32_t devId) { devId_ = devId; }
+    uint32_t GetDevId() const { return devId_; }
     void SetThreadHandle(ThreadHandle threadHandle) { threadHandle_ = threadHandle; }
-    // 回执里带出的 stream id，供异常面按流定位；取自所属 CpuThread 的 rtStream
     void SetDfxStreamId(uint32_t streamId) { dfxStreamId_ = streamId; }
+
+    bool GetDfxCurrTask(uint32_t& streamId, uint32_t& taskId) const;
+    bool GetDfxCurrOpIndex(uint32_t& opIndex) const;
+    uint32_t GetDfxCurrAicpuTaskId() const;
+
+    // CQE 会被 device 侧守护消费掉，host 只能读这份不被覆盖的记录
+    bool GetDpuException(uint32_t& errCode, uint32_t& taskId, uint32_t& streamId, uint32_t& opIndex) const;
+    // 上报完一轮即清零，避免下一次异常回调把同一次失败再报一遍
+    void ClearDpuException();
+
+    // 出口由上层注入，未注入即不上报；注入与执行侧读取须串行
+    void ReportAllDfx()
+    {
+        auto reportAll = GetDfxReportAll();
+        if (reportAll) {
+            reportAll();
+        }
+    }
+
+    void SetDfxReporter(TaskDfxReporter reporter)
+    {
+        std::lock_guard<std::mutex> lock(dfxReporterMtx_);
+        dfxReporter_ = std::move(reporter);
+    }
 
     // 终止与复位都由 host 控制面触发（实例 host 构造、kernel 只取裸指针，两侧同进程同地址空间），
     // 无需落共享内存；destroy 由 kernel 写回 false 作为「已退出」回执
@@ -85,6 +113,34 @@ public:
 private:
     HcclResult RunLoop();
     HcclResult ExecuteByOpKind(const DpuSqe& sqe);
+    // 执行结束须复位，否则非执行路径的回调会挂到上一条任务
+    void SetDfxCurrTask(const DpuSqe& sqe);
+    void ClearDfxCurrTask();
+    void ReportDfxTask(Hccl::TaskParam& taskParam);
+    void ReportDfxNotifyTask(
+        Hccl::TaskParamType taskType, uint64_t notifyId, uint64_t beginTime, uint64_t endTime, bool isFailed);
+    uint64_t NotifyDfxIdByIndex(uint32_t notifyIdx) const;
+    void ReportDfxLocalCopy(const DpuLocalCopyInfo& info, uint64_t beginTime, uint64_t endTime, bool isFailed);
+    void ReportDfxThreadFence(uint64_t beginTime, uint64_t endTime, bool isFailed);
+    uint64_t NowForDfx() const
+    {
+        std::function<uint64_t()> now;
+        {
+            std::lock_guard<std::mutex> lock(dfxReporterMtx_);
+            now = dfxReporter_.now;
+        }
+        return now ? now() : 0;
+    }
+    std::function<void(Hccl::TaskParam&, bool, const TaskDfxCtx&)> GetDfxReport() const
+    {
+        std::lock_guard<std::mutex> lock(dfxReporterMtx_);
+        return dfxReporter_.report;
+    }
+    std::function<void()> GetDfxReportAll() const
+    {
+        std::lock_guard<std::mutex> lock(dfxReporterMtx_);
+        return dfxReporter_.reportAll;
+    }
     HcclResult ExecuteThreadNotifyWait(const DpuThreadNotifyWaitInfo& info);
     HcclResult ExecuteThreadNotifyRecordToDpu(const DpuThreadNotifyRecordToDpuInfo& info);
     HcclResult ExecuteThreadNotifyRecordToNpu(const DpuThreadNotifyRecordToNpuInfo& info);
@@ -95,6 +151,7 @@ private:
     HcclResult ExecuteChannelFence(const DpuChannelDrainOrFenceInfo& info);
     HcclResult ExecuteFence();
     HcclResult ExecuteLocalCopy(const DpuLocalCopyInfo& info);
+    void RecordDpuException(const DpuCqe& cqe, uint32_t opIndex);
     // 清空 SQ 元素区并重置 pi/ci（复位请求触发，不退出轮询）
     HcclResult ResetSq();
     DpuSqe* SqeAt(uint32_t slot) const { return reinterpret_cast<DpuSqe*>(layout_.sqElem + slot * layout_.elemSize); }
@@ -108,9 +165,15 @@ private:
     DpuSyncLayout layout_{};
     uint32_t notifyNum_{0};
     uint8_t* notifyAddr_{nullptr};
+    const uint32_t* notifyIds_{nullptr};
     uint32_t devId_{0};
     ThreadHandle threadHandle_{0};
     uint32_t dfxStreamId_{DPU_DFX_STREAM_ID_INVALID};
+    std::atomic<uint32_t> dfxCurrTaskId_{static_cast<uint32_t>(DPU_DFX_TASK_ID_INVALID)};
+    std::atomic<uint32_t> dfxCurrOpIndex_{TASK_DFX_OP_INDEX_INVALID};
+    std::atomic<uint32_t> dfxCurrAicpuTaskId_{TASK_DFX_AICPU_TASK_ID_INVALID};
+    mutable std::mutex dfxReporterMtx_; // 注入侧与执行侧并发访问 dfxReporter_ 的串行化
+    TaskDfxReporter dfxReporter_{};
     bool inited_{false};
     std::atomic<bool> destroyFlag_{false}; // host 写 true 请退出，kernel 写回 false 表示已退出
     std::atomic<bool> resetFlag_{false};   // host 写 true 请复位，kernel 复位后写回 false

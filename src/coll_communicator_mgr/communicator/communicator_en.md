@@ -577,6 +577,7 @@ classDiagram
         -InitSymmetricMemory() HcclResult
         -InitHDCommunicate() HcclResult
         -InitTaskExceptionHandler() HcclResult
+        -InitThreadTaskDfxReporter() HcclResult
         -DestroyAicpuComm() HcclResult
         -ReExchangeWindowsForBoundTeams() HcclResult
         -ReExchangeSymMemForEstablishedChannels() HcclResult
@@ -791,7 +792,7 @@ classDiagram
 
 | Interface | Description |
 |------|----------|
-| `InitFullMode(...)` | Full initialization for fullMode: DlHalFunctionInit→RankGraphV2→GetRankSize→GetRankIpPortMap→GetLocalRankInfo (copies CommunicatorImpl's localId/hostPort/netLayer/EID/rootinfoDetail)→CommEngineResMgr→ContextMgr→MyRank→hrtGetDevice→hrtGetDevicePhyIdByIndex→PrintCommKeyInfo→InitWorldTeams→InitSymmetricMemory→InitHDCommunicate→HcclCommDfx→InitTaskExceptionHandler→InitKfcAndRegisterCollComm→InitFlushHandle (InitLocalRankInfo is an internal step of CommunicatorImpl::InitRankGraph, completed before RankGraphV2) |
+| `InitFullMode(...)` | Full initialization for fullMode: DlHalFunctionInit→RankGraphV2→GetRankSize→GetRankIpPortMap→GetLocalRankInfo (copies CommunicatorImpl's localId/hostPort/netLayer/EID/rootinfoDetail)→CommEngineResMgr→ContextMgr→MyRank→hrtGetDevice→hrtGetDevicePhyIdByIndex→PrintCommKeyInfo→InitWorldTeams→InitSymmetricMemory→InitHDCommunicate→HcclCommDfx→InitTaskExceptionHandler→InitThreadTaskDfxReporter→InitKfcAndRegisterCollComm→InitFlushHandle (InitLocalRankInfo is an internal step of CommunicatorImpl::InitRankGraph, completed before RankGraphV2) |
 | `InitSimpleMode(...)` | Simplified initialization for simpleMode: only DlHalFunctionInit→RankGraph bare pointer→MyRank; the fullMode resources below are not created |
 | `InitWorldTeams()` | Prebuilds A5 URMA/UB Memory worldTeams by protocol + netLayer during communication domain initialization: traverses netLayers→GetPhysicalInstRanksByNetLayer (physical roster, bypassing the segment view)→CollectReachableRanksPerProtocol (batch-only; the WorldTeam prebuild path always uses RankGraphV2)→CreateUrmaWorldTeams (UB_CTP/UBC_TP/UBOE/UB_RTP)→UB_MEM LSA candidate (the largest netLayer where both left and right neighbors have UB_MEM links) |
 | `CreatePrebuiltWorldTeam(protocol, netLayer, ranks, rankNum, selfMemberId)` | Creates and registers a prebuilt worldTeam (no communication, no syncMem created; barrierCount: UB_MEM=0, others=1); destroys the team on failure |
@@ -799,6 +800,7 @@ classDiagram
 | `InitSymmetricMemory()` | Creates the URMA SymmetricMemory; when an LSA Team exists, creates UbMemSymmetricMemory and Init; an absent prebuilt LSA Team means only URMA is used (a normal scenario) |
 | `InitHDCommunicate()` | Creates the KFC control channel H2D (sizeof(KfcCommand)) and status channel D2H (sizeof(KfcExecStatus)) shared memory and calls InitHost |
 | `InitTaskExceptionHandler()` | Registers this communication domain with TaskExceptionHost::GetInstance(deviceLogicId_) (commHandle=this pointer) |
+| `InitThreadTaskDfxReporter()` | Injects a provider into ThreadMgr that builds the thread-level DFX reporter; the reporter is created when a DPU thread is acquired and handed to CpuTaskPipe, and the outlet checks the current DFX switch before reporting |
 | `InitKfcAndRegisterCollComm()` | Attaches the KFC channels through myRank_->SetKfcControlTransfer and sets commStatus_ to READY |
 | `DestroyAicpuComm()` | When the AICPU communication domain exists (getAicpuCommState), sends DESTROY_AICPU_COMM through the KFC channel, polls for DESTROY_AICPU_COMM_DONE with a maximum wait of 10 seconds |
 | `PrepareSharedSymmetricWindow(...)` | URMA registration→HcommTeamWindowRegister→RegisterHcommWindowMapping→SetSelfInfo; rolls back registered resources on any failure |

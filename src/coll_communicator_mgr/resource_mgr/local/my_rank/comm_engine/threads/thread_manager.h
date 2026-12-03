@@ -23,7 +23,7 @@
 #include "log.h"
 #include "manager_common.h"
 #include "cpu_thread_service.h"
-#include "task_param.h"
+#include "dfx/task_dfx_reporter_pub.h"
 
 namespace hccl {
 
@@ -108,7 +108,15 @@ public:
      */
     CpuThreadService* GetCpuThreadService() { return cpuThreadService_.get(); }
 
+    // 队列线程的执行段要到上层注入上报出口后才会发 DFX，注入点收在 acquire 内，两个申请入口才对称
+    void SetThreadTaskDfxReporterProvider(std::function<TaskDfxReporter()> provider)
+    {
+        threadTaskDfxReporterProvider_ = std::move(provider);
+    }
+
 private:
+    void
+    AttachThreadTaskDfxReporter(CommEngine engine, ThreadType type, const ThreadHandle* threads, uint32_t threadNum);
     // CPU 类线程补配 notify：队列通道还要把新的地址与数量同步给 device 侧实体
     HcclResult
     SupplementCpuThreadNotify(const ThreadHandle* handles, const uint32_t* supplementNums, uint32_t threadNum);
@@ -149,6 +157,7 @@ private:
     std::map<std::pair<CommEngine, ThreadType>, std::vector<ThreadMeta>> engineToThreadsMap_;
 
     ManagerCallbacks callbacks_;
+    std::function<TaskDfxReporter()> threadTaskDfxReporterProvider_;
 
     std::mutex dedicatedThreadMutex_;
     std::unordered_map<HcclDedicatedThreadType, ThreadHandle> dedicatedThreadMap_;

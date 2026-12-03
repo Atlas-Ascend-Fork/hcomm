@@ -23,6 +23,11 @@ HcclCommDfx::HcclCommDfx() {}
 
 HcclCommDfx::~HcclCommDfx()
 {
+    // dpu thread析构前把已添加任务导出
+    // Init 中途失败时 profilingReporter_ 未创建，只有走完初始化的域才导出
+    if (initializedFlag_ && profiling_ != nullptr && DpuCommDfx::IsTaskReportEnabled()) {
+        (void)profiling_->ReportAllTasks(false);
+    }
     setAddTaskCallback_ = nullptr;
     dpuDfx_ = nullptr;
 }
@@ -54,7 +59,7 @@ HcclResult HcclCommDfx::Init(u32 deviceId, const std::string& comTag, u32 myRank
         return this->AddTaskInfoCallback(streamId, taskId, taskParam, handle);
     };
     // 4. 创建 DPU 专属 DFX 管理类
-    dpuDfx_ = std::make_unique<DpuCommDfx>();
+    dpuDfx_ = std::make_shared<DpuCommDfx>();
     dpuDfx_->Init(
         deviceId_, commTag_,
         [this](

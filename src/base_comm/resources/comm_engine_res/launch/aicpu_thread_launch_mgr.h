@@ -62,6 +62,8 @@ public:
     ThreadKernelLaunchDestroy(ThreadHandle* threadHandles, uint32_t listNum, aclrtBinHandle binHandle);
 
 private:
+    // notify id 表接在参数块尾部下发：长度取 notifyNum，表不足的槽位填无效值
+    static std::vector<uint32_t> BuildNotifyIdTable(const CpuThread& cpuThread);
     static HcclResult ThreadKernelLaunchImpl(
         std::vector<std::shared_ptr<Thread>>& newThreads, std::unique_ptr<ThreadHandle[]>& aicpuHandle,
         const ThreadKernelLaunchConfig& config);

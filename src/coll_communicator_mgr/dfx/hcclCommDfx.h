@@ -64,6 +64,7 @@ public:
     // DPU 专属接口
     HcclResult AddDpuTaskInfoCallback(const Hccl::TaskParam& taskParam, u64 handle);
     DpuCommDfx* GetDpuCommDfx() const { return dpuDfx_.get(); }
+    std::shared_ptr<DpuCommDfx> GetDpuCommDfxShared() const { return dpuDfx_; }
 
 private:
     void AddTaskInfoCallbackLog(const Hccl::TaskParam& taskParam, const std::unordered_map<u64, u32>& handleMap) const;
@@ -83,7 +84,7 @@ private:
     bool initializedFlag_{false};
 
     // DPU 专属成员
-    std::unique_ptr<DpuCommDfx> dpuDfx_{nullptr};
+    std::shared_ptr<DpuCommDfx> dpuDfx_{nullptr};
 };
 
 } // namespace hccl

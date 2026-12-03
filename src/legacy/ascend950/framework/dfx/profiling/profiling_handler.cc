@@ -149,6 +149,8 @@ uint32_t ProfilingHandler::GetTaskTypeValue(TaskParamType taskType) const
         case TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY:
         case TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY:
         case TaskParamType::TASK_DPU_CHANNEL_FENCE:
+        case TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD:
+        case TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT:
             return static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO);
         default:
             return static_cast<uint32_t>(ProfTaskType::TASK_HCCL_INFO);
@@ -167,6 +169,8 @@ void ProfilingHandler::FillTaskAdditionInfo(const TaskInfo& taskInfo, MsprofAddi
         case TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY:
         case TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY:
         case TaskParamType::TASK_DPU_CHANNEL_FENCE:
+        case TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD:
+        case TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT:
             reporterData.type = static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO);
             FillDpuProfInfo(taskInfo, reporterData);
             break;

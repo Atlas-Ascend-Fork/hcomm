@@ -110,8 +110,15 @@ public:
     inline void SetThreadHandle(ThreadHandle thread) { threadHandle_ = thread; }
     inline ThreadHandle GetThreadHandle() const { return threadHandle_; }
 
-    inline u32 GetTail() const { return *sqTailShared_; }
-    inline void SetTail(u32 v) { *sqTailShared_ = v; }
+    inline u32 GetTail() const { return (sqTailShared_ != nullptr) ? *sqTailShared_ : RtsqBase::GetTail(); }
+    inline void SetTail(u32 v)
+    {
+        if (sqTailShared_ != nullptr) {
+            *sqTailShared_ = v;
+        } else {
+            sqTail_ = v;
+        }
+    }
     inline void SetSqTailShared(uint32_t* p)
     {
         sqTailShared_ = p;

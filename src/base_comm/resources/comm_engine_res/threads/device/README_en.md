@@ -92,8 +92,9 @@ After registration, `AicpuDaemonService::ServiceRun` periodically calls `Call()`
 | Interface | Description |
 |-----------|-------------|
 | `HcclResult MakeCpuDeviceThread(ThreadType threadType, const char* commId, int32_t deviceLogicId, uint32_t deviceType, bool& isCpuDeviceThread, std::shared_ptr<hccl::Thread>& outThread)` | Routes by the param block's `threadType`: for non-`THREAD_TYPE_CPU`, returns success with `isCpuDeviceThread == false` and the caller follows the original `AicpuTsThread` path; otherwise builds the entity and registers it into the registry, with `outThread` guaranteed non-null; build failures must be propagated directly — falling back to the original path would create an entity of the wrong type. |
-| `void SetQueueNamecard(const QueueDescriptor& sqDesc, const QueueDescriptor& cqDesc, uint32_t notifyNum, uint64_t notifyHostAddr, uint64_t notifyDevAddr)` | Queue namecard backfill: initializes the SQ submitter, saves the CQ descriptor and notify addressing, and marks `namecardReady_` only on success; if SQ submitter initialization fails, the namecard is not marked ready. |
-| `void UpdateNotifyInfo(uint32_t notifyNum, uint64_t notifyHostAddr, uint64_t notifyDevAddr)` | Backfills the new capacity and host/device-side notify addressing after notify expansion. |
+| `void SetQueueNamecard(const QueueDescriptor& sqDesc, const QueueDescriptor& cqDesc, uint32_t notifyNum, uint64_t notifyHostAddr, uint64_t notifyDevAddr, const uint32_t* notifyIds)` | Queue namecard backfill: initializes the SQ submitter, saves the CQ descriptor, notify addressing and the id table, and marks `namecardReady_` only on success; if SQ submitter initialization fails, the namecard is not marked ready. |
+| `void UpdateNotifyInfo(uint32_t notifyNum, uint64_t notifyHostAddr, uint64_t notifyDevAddr, const uint32_t* notifyIds)` | Backfills the new capacity, host/device-side notify addressing and the id table after notify expansion. |
+| `HcclResult GetDfxNotifyId(uint32_t notifyIdx, uint32_t& notifyId) const` | Reads the DFX identifier of a notify from the id table by index; the table is carried by the host side in the param block, and the id does not share its source with hardware notify ids. |
 
 ### cpu_device_thread_registry.h (handle → entity registry)
 
@@ -112,8 +113,8 @@ Launched by the host side (`AicpuThreadLaunchMgr::CpuQueueNamecardLaunch`/`CpuNo
 
 | Interface | Description |
 |-----------|-------------|
-| `uint32_t RunDpuQueueNamecardRestore(void* args)` | Queue namecard delivery entry (param block `DpuQueueNamecardParam`): validates the SQ/CQ descriptors and the handle, looks up the entity by `threadHandle`, and backfills the namecard (`SetQueueNamecard`); an unregistered entity (race between thread destruction and delivery) only logs a warning and returns success. |
-| `uint32_t RunCpuThreadNotifyAddrUpdate(void* args)` | Notify address update entry (param block `CpuThreadNotifyAddrUpdateParam`): validates that handle/capacity/addresses are non-zero, looks up the entity by `threadHandle`, and backfills the new notify addressing (`UpdateNotifyInfo`); an unregistered entity is an error. |
+| `uint32_t RunDpuQueueNamecardRestore(void* args)` | Queue namecard delivery entry (param block `DpuQueueNamecardParam`, followed by `notifyNum` notify ids): validates the SQ/CQ descriptors and the handle, looks up the entity by `threadHandle`, and backfills the namecard (`SetQueueNamecard`); an unregistered entity (race between thread destruction and delivery) only logs a warning and returns success. |
+| `uint32_t RunCpuThreadNotifyAddrUpdate(void* args)` | Notify address update entry (param block `CpuThreadNotifyAddrUpdateParam`, also followed by the notify id table): validates that handle/capacity/addresses are non-zero, looks up the entity by `threadHandle`, and backfills the new notify addressing and id table (`UpdateNotifyInfo`); an unregistered entity is an error. |
 
 ### device_thread_pub.h (device-side thread C interface family)
 

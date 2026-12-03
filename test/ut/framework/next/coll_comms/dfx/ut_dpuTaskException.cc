@@ -19,6 +19,8 @@
 #define protected public
 #include "dpuTaskException.h"
 #include "hcclCommTaskException.h"
+#include "cpu_thread.h"
+#include "cpu_task_pipe.h"
 #undef private
 #undef protected
 #include "hccl_types.h"
@@ -115,13 +117,15 @@ TEST_F(DpuTaskExceptionTest, Ut_ProcessDpuException_When_MemcpyFailed_Expect_Ret
 TEST_F(DpuTaskExceptionTest, Ut_GetDpuExceptionInfo_When_NoDpuError_Expect_ReturnSuccess)
 {
     rtExceptionInfo_t exceptionInfo{};
-    uint16_t dpuErrCode = 0;
+    DpuExceptionRecord record;
     std::string commId;
     hccl::DpuTaskExpMemRef expRef;
-    HcclResult ret = DpuTaskException::GetDpuExceptionInfo(&exceptionInfo, dpuErrCode, commId, expRef);
+    std::shared_ptr<hccl::CpuThread> cpuThread;
+    HcclResult ret = DpuTaskException::GetDpuExceptionInfo(&exceptionInfo, record, commId, expRef, cpuThread);
     EXPECT_EQ(ret, HCCL_SUCCESS);
-    EXPECT_EQ(dpuErrCode, 0);
+    EXPECT_EQ(record.errCode, 0);
     EXPECT_EQ(expRef.addr, nullptr);
+    EXPECT_EQ(cpuThread, nullptr);
 }
 
 TEST_F(DpuTaskExceptionTest, Ut_ProcessDpuException_When_DpuCommExistsButErrCodeZero_Expect_ReturnNotFound)
@@ -151,4 +155,86 @@ TEST_F(DpuTaskExceptionTest, Ut_ProcessDpuException_When_DpuCommExistsButErrCode
 
     HcclResult ret = DpuTaskException::ProcessDpuException(&exceptionInfo, *host);
     EXPECT_EQ(ret, HCCL_E_NOT_FOUND);
+}
+
+namespace {
+std::shared_ptr<CpuThread> MakeQueueThreadWithException(uint32_t deviceId, std::vector<uint8_t>& cqMetaMem)
+{
+    auto thread = std::make_shared<CpuThread>();
+    thread->dpuTaskPipe_ = std::make_unique<CpuTaskPipe>();
+    CpuTaskPipe* pipe = thread->dpuTaskPipe_.get();
+    pipe->layout_.cqMeta = reinterpret_cast<uint64_t>(cqMetaMem.data());
+    pipe->inited_ = true;
+    pipe->devId_ = deviceId;
+    auto* meta = reinterpret_cast<DpuCqMeta*>(cqMetaMem.data());
+    meta->errCode = 5;
+    meta->errTaskId = 77;
+    meta->errStreamId = 88;
+    meta->errOpIndex = 99;
+    return thread;
+}
+} // namespace
+
+TEST_F(DpuTaskExceptionTest, Ut_GetQueueExceptionInfo_When_PipeHasFailure_Expect_Hit)
+{
+    const s32 testDeviceId = 9;
+    std::vector<uint8_t> cqMetaMem(sizeof(DpuCqMeta), 0);
+    std::shared_ptr<CpuThread> thread = MakeQueueThreadWithException(static_cast<uint32_t>(testDeviceId), cqMetaMem);
+    MOCKER_CPP(&CollCommMgr::GetCpuThread)
+        .stubs()
+        .with(mockcpp::any(), outBound(thread))
+        .will(returnValue(HCCL_SUCCESS));
+
+    rtExceptionInfo_t exceptionInfo{};
+    exceptionInfo.deviceid = static_cast<uint32_t>(testDeviceId);
+    DpuExceptionRecord record{};
+    std::shared_ptr<hccl::CpuThread> gotThread;
+    HcclResult ret = DpuTaskException::GetQueueExceptionInfo(&exceptionInfo, "comm", record, gotThread);
+    EXPECT_EQ(HCCL_SUCCESS, ret);
+    EXPECT_EQ(5, record.errCode);
+    EXPECT_EQ(77U, record.taskId);
+    EXPECT_EQ(88U, record.streamId);
+    EXPECT_EQ(99U, record.opIndex);
+    EXPECT_TRUE(record.fromQueue);
+}
+
+TEST_F(DpuTaskExceptionTest, Ut_GetQueueExceptionInfo_When_DeviceIdMismatch_Expect_NotFound)
+{
+    const s32 testDeviceId = 9;
+    std::vector<uint8_t> cqMetaMem(sizeof(DpuCqMeta), 0);
+    // 留痕属于别的设备：不能认领，否则会把别的设备的失败挂到本通信域
+    std::shared_ptr<CpuThread> thread
+        = MakeQueueThreadWithException(static_cast<uint32_t>(testDeviceId + 1), cqMetaMem);
+    MOCKER_CPP(&CollCommMgr::GetCpuThread)
+        .stubs()
+        .with(mockcpp::any(), outBound(thread))
+        .will(returnValue(HCCL_SUCCESS));
+
+    rtExceptionInfo_t exceptionInfo{};
+    exceptionInfo.deviceid = static_cast<uint32_t>(testDeviceId);
+    DpuExceptionRecord record{};
+    std::shared_ptr<hccl::CpuThread> gotThread;
+    EXPECT_EQ(HCCL_E_NOT_FOUND, DpuTaskException::GetQueueExceptionInfo(&exceptionInfo, "comm", record, gotThread));
+}
+
+TEST_F(DpuTaskExceptionTest, Ut_ClearDpuException_When_ReadAgain_Expect_NotFound)
+{
+    // 清零后二次读取必须返回 false：失败记录只一份，不清会让下一次回调重复上报同一次失败
+    std::vector<uint8_t> cqMetaMem(sizeof(DpuCqMeta), 0);
+    CpuTaskPipe pipe;
+    pipe.layout_.cqMeta = reinterpret_cast<uint64_t>(cqMetaMem.data());
+    pipe.inited_ = true;
+    auto* meta = reinterpret_cast<DpuCqMeta*>(cqMetaMem.data());
+    meta->errCode = 5;
+    meta->errTaskId = 77;
+    meta->errStreamId = 88;
+    meta->errOpIndex = 99;
+
+    uint32_t errCode = 0;
+    uint32_t taskId = 0;
+    uint32_t streamId = 0;
+    uint32_t opIndex = 0;
+    EXPECT_TRUE(pipe.GetDpuException(errCode, taskId, streamId, opIndex));
+    pipe.ClearDpuException();
+    EXPECT_FALSE(pipe.GetDpuException(errCode, taskId, streamId, opIndex));
 }

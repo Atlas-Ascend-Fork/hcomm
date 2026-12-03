@@ -18,11 +18,28 @@
 #include "driver/ascend_hal.h"
 #include "hcomm_primitives.h"
 #include "acl/acl_rt.h"
+#include "dfx/res_pub.h"
 
 namespace hccl {
 
 namespace {
     constexpr uint32_t DPU_QUEUE_WAIT_INTERVAL_US = 1;
+
+    uint32_t ToDfxOpIndex(const DpuSqe& sqe)
+    {
+        if (sqe.userDfxData == DPU_SQE_DFX_DATA_NONE) {
+            return TASK_DFX_OP_INDEX_INVALID;
+        }
+        return static_cast<uint32_t>(sqe.userDfxData);
+    }
+
+    uint32_t ToDfxAicpuTaskId(const DpuSqe& sqe)
+    {
+        if (sqe.userDfxData == DPU_SQE_DFX_DATA_NONE) {
+            return TASK_DFX_AICPU_TASK_ID_INVALID;
+        }
+        return static_cast<uint32_t>(sqe.userDfxData >> 32);
+    }
 } // namespace
 
 HcclResult CpuTaskPipe::Init(const DpuSyncLayout& layout)
@@ -76,7 +93,6 @@ HcclResult CpuTaskPipe::Run()
 
     runExited_.store(false, std::memory_order_release);
     const HcclResult ret = RunLoop();
-    // 循环未必等到终止请求才退出（如 SQE 执行失败），那时没人回写 destroyFlag_，退出状态只能在这里记
     runExited_.store(true, std::memory_order_release);
     return ret;
 }
@@ -107,17 +123,17 @@ HcclResult CpuTaskPipe::RunLoop()
         }
 
         DpuSqe sqe{};
-        if (!CopyQueueElem(sqe, *SqeAt(ci % layout_.sqDepth))) {
-            HCCL_ERROR("[CpuTaskPipe][%s] read sqe failed, ci[%u]", __func__, ci);
-            return HCCL_E_INTERNAL;
-        }
+        CopyQueueElem(&sqe, SqeAt(ci % layout_.sqDepth));
         HcclResult ret = ExecuteByOpKind(sqe);
+        // 本条任务的标识只在本条执行期间有效，离开即清，非执行路径的回调才不会挂错
+        ClearDfxCurrTask();
         if (ret != HCCL_SUCCESS) {
             // 任何失败都要回执：CQ 是队列唯一的失败通知通道，漏掉这一格上层只能看到后续操作超时
             DpuCqe cqe{};
             cqe.hcclErrCode = static_cast<int32_t>(ret);
             cqe.taskId = sqe.taskId;
             cqe.streamId = dfxStreamId_;
+            RecordDpuException(cqe, ToDfxOpIndex(sqe));
             (void)PushCqe(cqe);
             return ret;
         }
@@ -152,16 +168,92 @@ HcclResult CpuTaskPipe::PushCqe(const DpuCqe& cqe)
         HCCL_WARNING("[CpuTaskPipe][%s] cq full, drop cqe of taskId[%u]", __func__, cqe.taskId);
         return HCCL_SUCCESS;
     }
-    if (!CopyQueueElem(*CqeAt(pi % layout_.cqDepth), cqe)) {
-        HCCL_ERROR("[CpuTaskPipe][%s] write cqe failed, pi[%u]", __func__, pi);
-        return HCCL_E_INTERNAL;
-    }
+    CopyQueueElem(CqeAt(pi % layout_.cqDepth), &cqe);
     WriteU32(&CqMeta()->pi, pi + 1U);
     return HCCL_SUCCESS;
 }
 
+void CpuTaskPipe::RecordDpuException(const DpuCqe& cqe, uint32_t opIndex)
+{
+    if (!inited_) {
+        return;
+    }
+    DpuCqMeta* meta = CqMeta();
+    WriteU32(&meta->errTaskId, cqe.taskId);
+    WriteU32(&meta->errStreamId, cqe.streamId);
+    WriteU32(&meta->errOpIndex, opIndex);
+    // 错误码最后写：读侧见到非 0 即说明其余字段已经落全
+    WriteU32(&meta->errCode, static_cast<uint32_t>(cqe.hcclErrCode));
+}
+
+bool CpuTaskPipe::GetDpuException(uint32_t& errCode, uint32_t& taskId, uint32_t& streamId, uint32_t& opIndex) const
+{
+    if (!inited_) {
+        return false;
+    }
+    DpuCqMeta* meta = CqMeta();
+    const uint32_t code = ReadU32(&meta->errCode);
+    if (code == 0) {
+        return false;
+    }
+    errCode = code;
+    taskId = ReadU32(&meta->errTaskId);
+    streamId = ReadU32(&meta->errStreamId);
+    opIndex = ReadU32(&meta->errOpIndex);
+    return true;
+}
+
+void CpuTaskPipe::ClearDpuException()
+{
+    if (!inited_) {
+        return;
+    }
+    WriteU32(&CqMeta()->errCode, 0);
+}
+
+bool CpuTaskPipe::GetDfxCurrOpIndex(uint32_t& opIndex) const
+{
+    const uint32_t index = dfxCurrOpIndex_.load(std::memory_order_acquire);
+    if (index == TASK_DFX_OP_INDEX_INVALID) {
+        return false;
+    }
+    opIndex = index;
+    return true;
+}
+
+uint32_t CpuTaskPipe::GetDfxCurrAicpuTaskId() const { return dfxCurrAicpuTaskId_.load(std::memory_order_acquire); }
+
+bool CpuTaskPipe::GetDfxCurrTask(uint32_t& streamId, uint32_t& taskId) const
+{
+    const uint32_t invalidId = static_cast<uint32_t>(DPU_DFX_TASK_ID_INVALID);
+    const uint32_t id = dfxCurrTaskId_.load(std::memory_order_acquire);
+    if (id == invalidId || dfxStreamId_ == invalidId) {
+        return false;
+    }
+    streamId = dfxStreamId_;
+    taskId = id;
+    return true;
+}
+
+void CpuTaskPipe::SetDfxCurrTask(const DpuSqe& sqe)
+{
+    // 先写算子序再写任务号：读到有效任务号时，算子序一定已经是本条的值
+    dfxCurrOpIndex_.store(ToDfxOpIndex(sqe), std::memory_order_release);
+    dfxCurrAicpuTaskId_.store(ToDfxAicpuTaskId(sqe), std::memory_order_release);
+    dfxCurrTaskId_.store(sqe.taskId, std::memory_order_release);
+}
+
+void CpuTaskPipe::ClearDfxCurrTask()
+{
+    // 先清任务号：读侧以它为有效性判据，清掉即不再读算子序
+    dfxCurrTaskId_.store(static_cast<uint32_t>(DPU_DFX_TASK_ID_INVALID), std::memory_order_release);
+    dfxCurrOpIndex_.store(TASK_DFX_OP_INDEX_INVALID, std::memory_order_release);
+    dfxCurrAicpuTaskId_.store(TASK_DFX_AICPU_TASK_ID_INVALID, std::memory_order_release);
+}
+
 HcclResult CpuTaskPipe::ExecuteByOpKind(const DpuSqe& sqe)
 {
+    SetDfxCurrTask(sqe);
     switch (sqe.opKind) {
         case DPU_OP_THREAD_NOTIFY_WAIT:
             return ExecuteThreadNotifyWait(sqe.u.threadNotifyWait);
@@ -241,14 +333,24 @@ extern "C" __attribute__((visibility("default"), noinline, noclone)) HcclResult 
 
 HcclResult CpuTaskPipe::ExecuteThreadNotifyWait(const DpuThreadNotifyWaitInfo& info)
 {
-    return HcommCpuThreadNotifyWaitHook(
+    const uint64_t dfxBeginTime = NowForDfx();
+    const HcclResult ret = HcommCpuThreadNotifyWaitHook(
         notifyAddr_, notifyNum_, info.notifyIdx, info.timeOut, &destroyFlag_, devId_, threadHandle_);
+    // 上报放在调用侧：hook 是跨 so ABI，桩替换后上报仍要生效
+    ReportDfxNotifyTask(
+        Hccl::TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT, NotifyDfxIdByIndex(info.notifyIdx), dfxBeginTime, NowForDfx(),
+        ret != HCCL_SUCCESS);
+    return ret;
 }
 
 HcclResult CpuTaskPipe::ExecuteThreadNotifyRecordToDpu(const DpuThreadNotifyRecordToDpuInfo& info)
 {
+    const uint64_t dfxBeginTime = NowForDfx();
+    const uint64_t dfxNotifyId = info.notifyId;
     if (notifyAddr_ == nullptr) {
         HCCL_ERROR("[CpuTaskPipe][%s] notify shmem is not set", __func__);
+        ReportDfxNotifyTask(
+            Hccl::TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD, dfxNotifyId, dfxBeginTime, NowForDfx(), true);
         return HCCL_E_INTERNAL;
     }
     const uintptr_t dst = static_cast<uintptr_t>(info.addr);
@@ -257,14 +359,19 @@ HcclResult CpuTaskPipe::ExecuteThreadNotifyRecordToDpu(const DpuThreadNotifyReco
         HCCL_ERROR(
             "[CpuTaskPipe][%s] notify addr[0x%llx] out of range, base[0x%llx] capacity[%u]", __func__,
             static_cast<unsigned long long>(info.addr), static_cast<unsigned long long>(base), notifyNum_);
+        ReportDfxNotifyTask(
+            Hccl::TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD, dfxNotifyId, dfxBeginTime, NowForDfx(), true);
         return HCCL_E_PARA;
     }
     WriteU8(reinterpret_cast<uint8_t*>(info.addr), 1U);
+    ReportDfxNotifyTask(
+        Hccl::TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD, dfxNotifyId, dfxBeginTime, NowForDfx(), false);
     return HCCL_SUCCESS;
 }
 
 HcclResult CpuTaskPipe::ExecuteThreadNotifyRecordToNpu(const DpuThreadNotifyRecordToNpuInfo& info)
 {
+    const uint64_t dfxBeginTime = NowForDfx();
     struct halResourceIdInputInfo in {};
     in.type = DRV_NOTIFY_ID;
     in.tsId = 0;
@@ -277,9 +384,77 @@ HcclResult CpuTaskPipe::ExecuteThreadNotifyRecordToNpu(const DpuThreadNotifyReco
         HCCL_ERROR(
             "[CpuTaskPipe][%s] notify record to npu failed, devId[%u], notifyId[%u], ret[%d]", __func__, devId_,
             info.notifyId, ret);
+        ReportDfxNotifyTask(
+            Hccl::TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD, info.notifyId, dfxBeginTime, NowForDfx(), true);
         return HCCL_E_INTERNAL;
     }
+    ReportDfxNotifyTask(
+        Hccl::TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD, info.notifyId, dfxBeginTime, NowForDfx(), false);
     return HCCL_SUCCESS;
+}
+
+void CpuTaskPipe::ReportDfxTask(Hccl::TaskParam& taskParam)
+{
+    auto report = GetDfxReport();
+    if (!report) {
+        return;
+    }
+    TaskDfxCtx ctx{};
+    ctx.valid = GetDfxCurrTask(ctx.streamId, ctx.taskId);
+    if (!ctx.valid) {
+        ctx.streamId = dfxStreamId_;
+    } else {
+        (void)GetDfxCurrOpIndex(ctx.opIndex);
+        ctx.aicpuTaskId = dfxCurrAicpuTaskId_.load(std::memory_order_acquire);
+    }
+    report(taskParam, taskParam.isFailed, ctx);
+}
+
+uint64_t CpuTaskPipe::NotifyDfxIdByIndex(uint32_t notifyIdx) const
+{
+    if (notifyIds_ == nullptr || notifyIdx >= notifyNum_) {
+        return DFX_INVALID_U64;
+    }
+    return notifyIds_[notifyIdx];
+}
+
+void CpuTaskPipe::ReportDfxNotifyTask(
+    Hccl::TaskParamType taskType, uint64_t notifyId, uint64_t beginTime, uint64_t endTime, bool isFailed)
+{
+    Hccl::TaskParam taskParam{};
+    taskParam.taskType = taskType;
+    taskParam.taskPara.Notify.notifyID = (notifyId == static_cast<uint64_t>(INVALID_U32)) ? DFX_INVALID_U64 : notifyId;
+    taskParam.taskPara.Notify.value = 1U;
+    taskParam.beginTime = beginTime;
+    taskParam.endTime = endTime;
+    taskParam.isFailed = isFailed;
+    ReportDfxTask(taskParam);
+}
+
+void CpuTaskPipe::ReportDfxLocalCopy(const DpuLocalCopyInfo& info, uint64_t beginTime, uint64_t endTime, bool isFailed)
+{
+    Hccl::TaskParam taskParam{};
+    taskParam.taskType = Hccl::TaskParamType::TASK_SDMA;
+    taskParam.taskPara.DMA.src = reinterpret_cast<const void*>(info.src);
+    taskParam.taskPara.DMA.dst = reinterpret_cast<const void*>(info.dst);
+    taskParam.taskPara.DMA.size = info.len;
+    taskParam.taskPara.DMA.notifyID = DFX_INVALID_U64;
+    taskParam.taskPara.DMA.linkType = Hccl::DfxLinkType::ONCHIP;
+    taskParam.taskPara.DMA.dmaOp = Hccl::DmaOp::HCCL_DMA_READ;
+    taskParam.beginTime = beginTime;
+    taskParam.endTime = endTime;
+    taskParam.isFailed = isFailed;
+    ReportDfxTask(taskParam);
+}
+
+void CpuTaskPipe::ReportDfxThreadFence(uint64_t beginTime, uint64_t endTime, bool isFailed)
+{
+    Hccl::TaskParam taskParam{};
+    taskParam.taskType = Hccl::TaskParamType::TASK_DPU_THREAD_FENCE;
+    taskParam.beginTime = beginTime;
+    taskParam.endTime = endTime;
+    taskParam.isFailed = isFailed;
+    ReportDfxTask(taskParam);
 }
 
 HcclResult CpuTaskPipe::ExecuteChannelNotifyWait(const DpuChannelNotifyWaitInfo& info)
@@ -336,7 +511,9 @@ HcclResult CpuTaskPipe::ExecuteChannelFence(const DpuChannelDrainOrFenceInfo& in
 
 HcclResult CpuTaskPipe::ExecuteFence()
 {
+    const uint64_t dfxBeginTime = NowForDfx();
     const HcclResult ret = Hccl::FlushManager::GetInstance().Flush();
+    ReportDfxThreadFence(dfxBeginTime, NowForDfx(), ret != HCCL_SUCCESS);
     if (ret != HCCL_SUCCESS) {
         HCCL_ERROR("[CpuTaskPipe][%s] fence failed, ret[%d]", __func__, ret);
         return ret;
@@ -346,9 +523,13 @@ HcclResult CpuTaskPipe::ExecuteFence()
 
 HcclResult CpuTaskPipe::ExecuteLocalCopy(const DpuLocalCopyInfo& info)
 {
+    const uint64_t dfxBeginTime = NowForDfx();
     aclError ret = aclrtMemcpy(
         reinterpret_cast<void*>(info.dst), info.len, reinterpret_cast<const void*>(info.src), info.len,
         ACL_MEMCPY_DEVICE_TO_DEVICE);
+    if (info.len != 0) {
+        ReportDfxLocalCopy(info, dfxBeginTime, NowForDfx(), ret != ACL_SUCCESS);
+    }
     if (ret != ACL_SUCCESS) {
         HCCL_ERROR(
             "[CpuTaskPipe][%s] local copy failed, ret[%d], dst[0x%llx], src[0x%llx], len[%llu].", __func__, ret,

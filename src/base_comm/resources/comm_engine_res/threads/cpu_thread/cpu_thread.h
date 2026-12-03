@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 #include "thread.h"
 #include "cpu_thread_base.h"
 #include "dpu_sync_layout.h"
@@ -95,6 +96,9 @@ public:
 
     HcclResult GetNotifyShmemAddrs(uint64_t& notifyHostAddr, uint64_t& notifyDevAddr) const;
 
+    // notify 下标→id 表（host 侧）；下发参数块时随名片一起带到 device
+    std::vector<uint32_t> GetNotifyIds() const { return notifyIds_; }
+
     /**
      * @brief 取整张队列名片，供地址投递 kernel 按句柄回填 device 侧实体；
      *        队列描述与 notifyDevAddr 为 device 视角，notifyHostAddr 为 host 视角（SQE 执行段在 host 侧直写）
@@ -106,6 +110,10 @@ public:
 private:
     HcclResult InitQueueShmem();
     HcclResult InitNotifyShmem();
+    // notify 的 DFX 标识随 notify 一起申请；分配失败只降级，不阻断数据面
+    void AllocNotifyIds(uint32_t notifyNum);
+    void SupplementNotifyIds(uint32_t oldNum, uint32_t newNum);
+    void ReleaseNotifyIds();
     HcclResult CreateCpuTaskPipe();
     // InitQueueMode 的下半程（XPU 切换 → 取入口 → 建流 → 下发），失败由调用方决定回滚
     HcclResult PrepareAndLaunchQueueKernel();
@@ -127,6 +135,7 @@ private:
     DpuSyncLayout queueLayout_{};
     uint32_t notifyNum_{0};
     uint8_t* notifyAddr_{nullptr};
+    std::vector<uint32_t> notifyIds_;
 };
 
 } // namespace hccl

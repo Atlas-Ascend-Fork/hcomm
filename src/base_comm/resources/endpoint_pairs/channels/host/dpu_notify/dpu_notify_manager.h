@@ -20,7 +20,7 @@ namespace hcomm {
 
 class DpuNotifyManager {
 public:
-    explicit DpuNotifyManager(int numEntries);
+    explicit DpuNotifyManager(int numEntries, uint32_t idBase = 0);
     ~DpuNotifyManager();
 
     HcclResult AllocNotifyIds(uint32_t notifyNum, std::vector<uint32_t>& notifyIds);
@@ -30,14 +30,15 @@ private:
     std::vector<unsigned char> notifyIdBitMap; // 存放notify的位图
     std::vector<uint32_t> freeBit;             // 存放每个字节第一个非0的位
     uint32_t byteSize;                         // 字节为单位，即8192的bit对应1024字节
+    uint32_t idBase;                           // 本实例 id 空间起点
 
     void UpdateFreeBit(uint32_t index);
 
     int AllocSingleNotifyId();                  // 申请单个notify
     void FreeSingleNotifyId(uint32_t notifyId); // 回收单个notify
 
-    std::mutex mtxAlloc_;
-    std::mutex mtxFree_;
+    // alloc 与 free 改同一张 notifyIdBitMap，必须共用一把锁，否则同字节的 |= / &=~ 读改写会互相覆盖
+    std::mutex mtxIdBitmap_;
 };
 } // namespace hcomm
 

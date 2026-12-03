@@ -21,6 +21,7 @@
 #include "common/hccl_log_keywords_pub.h"
 #include "task_info.h"
 #include "global_mirror_tasks.h"
+#include "cpu_thread.h" // 队列模式的失败痕迹落在 CpuTaskPipe 上，无异常区可读
 
 namespace hcomm {
 
@@ -33,93 +34,133 @@ std::string AicpuGetAndPrintClusterMonitorErr(const rtExceptionInfo* exceptionIn
 
 HcclResult DpuTaskException::ProcessDpuException(const rtExceptionInfo_t* exceptionInfo, const TaskExceptionHost& host)
 {
-    uint16_t dpuErrCode = 0;
+    DpuExceptionRecord record;
     std::string commId;
-    // 异常区随 DPU 线程实体释放，expRef 须持有到读完并清零为止
+    // 痕迹随 DPU 线程实体释放，expRef 与 cpuThread 须持有到读完并清零为止
     hccl::DpuTaskExpMemRef expRef;
-    CHK_RET(GetDpuExceptionInfo(exceptionInfo, dpuErrCode, commId, expRef));
-    if (dpuErrCode == 0) {       // 没有dpu任务出错
+    std::shared_ptr<hccl::CpuThread> cpuThread;
+    CHK_RET(GetDpuExceptionInfo(exceptionInfo, record, commId, expRef, cpuThread));
+    if (record.errCode == 0) {   // 没有dpu任务出错
         return HCCL_E_NOT_FOUND; // 调用处根据返回值判断执行逻辑，如果是success则代表dpu
                                  // taskexception执行成功，流程结束。notfound则表示不是dpu任务出错，执行后续流程。
     }
 
     HCCL_ERROR("[DpuTaskException][ProcessDpuException] Task from HCCL run failed.");
 
-    CHK_RET(ReportDpuException(exceptionInfo, dpuErrCode, commId, static_cast<uint8_t*>(expRef.addr), host));
+    CHK_RET(ReportDpuException(exceptionInfo, record, commId, host));
 
-    return ClearDpuExceptionInfo(exceptionInfo, commId);
+    hccl::CpuTaskPipe* queuePipe = (record.fromQueue && cpuThread != nullptr) ? cpuThread->GetTaskPipe() : nullptr;
+    return ClearDpuExceptionInfo(exceptionInfo, commId, queuePipe);
 }
 
 HcclResult DpuTaskException::GetDpuExceptionInfo(
-    const rtExceptionInfo_t* exceptionInfo, uint16_t& dpuErrCode, std::string& commId, hccl::DpuTaskExpMemRef& expRef)
+    const rtExceptionInfo_t* exceptionInfo, DpuExceptionRecord& record, std::string& commId,
+    hccl::DpuTaskExpMemRef& expRef, std::shared_ptr<hccl::CpuThread>& cpuThread)
 {
     expRef.addr = nullptr;
     expRef.keepAlive = nullptr;
+    cpuThread = nullptr;
     // 收编后异常区随 DPU 线程走 ThreadMgr 链，不再跨 so 读 g_taskExpMemMap；快照只取 commId，
-    // 遍历中经 GetDpuTaskExpMem 按 id 反查，避免直接解引用快照里的裸指针（可能已被并发销毁）。
+    // 遍历中按 id 反查，避免直接解引用快照里的裸指针（可能已被并发销毁）。
     std::vector<std::string> commIds = hccl::CollCommMgr::GetInstance().SnapshotCollComms();
     for (const std::string& curCommId : commIds) {
-        uint32_t devId = 0;
-        if (hccl::CollCommMgr::GetInstance().GetDpuDevId(curCommId, devId) != HCCL_SUCCESS
-            || devId != exceptionInfo->deviceid) {
-            continue; // 该通信域未拉起 DPU 线程，或 legacy 实体缺失、非本设备的 DPU 任务
+        HcclResult ret = GetLegacyExceptionInfo(exceptionInfo, curCommId, record, expRef);
+        if (ret == HCCL_SUCCESS) {
+            commId = curCommId;
+            return HCCL_SUCCESS;
         }
-        hccl::DpuTaskExpMemRef curRef;
-        if (hccl::CollCommMgr::GetInstance().GetDpuTaskExpMem(curCommId, curRef) != HCCL_SUCCESS
-            || curRef.addr == nullptr) {
-            continue;
+        CHK_PRT_RET(ret != HCCL_E_NOT_FOUND, HCCL_ERROR("[%s] get legacy exception info failed", __func__), ret);
+
+        ret = GetQueueExceptionInfo(exceptionInfo, curCommId, record, cpuThread);
+        if (ret == HCCL_SUCCESS) {
+            commId = curCommId;
+            return HCCL_SUCCESS;
         }
-        // 读 dstret[2]（排布：|stopflag[1]|hcclret[2]|dstret[2]|opIndex[4]|taskId[4]|streamId[4]|reserved[3]|）。
-        // dstret 是 host 侧读出的槽位；hcclret 由 AICPU 侧读完即清零，host 读它可能已被清零。
-        errno_t ret = memcpy_s(
-            &dpuErrCode, sizeof(uint16_t), static_cast<uint8_t*>(curRef.addr) + sizeof(uint8_t) + sizeof(uint16_t),
-            sizeof(uint16_t));
-        if (ret != EOK) {
-            HCCL_ERROR("[%s] memcpy_s get dpu dstRet failed, ret[%d].", __func__, ret);
-            return HCCL_E_INTERNAL;
-        }
-        if (dpuErrCode == 0) {
-            continue; // 错误码为空说明不是本通信域的异常，继续找
-        }
-        expRef = curRef;
-        commId = curCommId;
-        break;
+        CHK_PRT_RET(ret != HCCL_E_NOT_FOUND, HCCL_ERROR("[%s] get queue exception info failed", __func__), ret);
     }
-    if (dpuErrCode == 0 || expRef.addr == nullptr) {
-        HCCL_RUN_WARNING(
-            "[%s] dpuErrCode[%u], taskExpPtr[%p], possibly not a dpu task, please check if the dpu task was "
-            "unsuccessful earlier.",
-            __func__, dpuErrCode, expRef.addr);
+    HCCL_RUN_WARNING("[%s] no dpu exception found. maybe not dpu task, please check if dpu ERROR before.", __func__);
+    return HCCL_SUCCESS;
+}
+
+HcclResult DpuTaskException::GetLegacyExceptionInfo(
+    const rtExceptionInfo_t* exceptionInfo, const std::string& commId, DpuExceptionRecord& record,
+    hccl::DpuTaskExpMemRef& expRef)
+{
+    uint32_t devId = 0;
+    if (hccl::CollCommMgr::GetInstance().GetDpuDevId(commId, devId) != HCCL_SUCCESS
+        || devId != exceptionInfo->deviceid) {
+        return HCCL_E_NOT_FOUND; // 该通信域未拉起 DPU 线程，或 legacy 实体缺失、非本设备的 DPU 任务
     }
+    hccl::DpuTaskExpMemRef curRef;
+    if (hccl::CollCommMgr::GetInstance().GetDpuTaskExpMem(commId, curRef) != HCCL_SUCCESS || curRef.addr == nullptr) {
+        return HCCL_E_NOT_FOUND;
+    }
+    // 排布：|stopflag[1]|hcclret[2]|dstret[2]|opIndex[4]|taskId[4]|streamId[4]|reserved[3]|
+    // dstret 是 host 侧读出的槽位；hcclret 由 AICPU 侧读完即清零，host 读它可能已被清零。
+    uint8_t* const base = static_cast<uint8_t*>(curRef.addr);
+    constexpr size_t DSTRET_OFFSET = sizeof(uint8_t) + sizeof(uint16_t);
+    constexpr size_t OPINDEX_OFFSET = DSTRET_OFFSET + sizeof(uint16_t);
+    uint16_t dpuErrCode = 0;
+    errno_t ret = memcpy_s(&dpuErrCode, sizeof(uint16_t), base + DSTRET_OFFSET, sizeof(uint16_t));
+    if (ret != EOK) {
+        HCCL_ERROR("[%s] memcpy_s get dpu dstRet failed, ret[%d].", __func__, ret);
+        return HCCL_E_INTERNAL;
+    }
+    if (dpuErrCode == 0) {
+        return HCCL_E_NOT_FOUND; // 错误码为空说明不是本通信域的异常，继续找
+    }
+    ret = memcpy_s(&record.opIndex, sizeof(u32), base + OPINDEX_OFFSET, sizeof(u32));
+    ret |= memcpy_s(&record.taskId, sizeof(u32), base + OPINDEX_OFFSET + sizeof(u32), sizeof(u32));
+    ret |= memcpy_s(&record.streamId, sizeof(u32), base + OPINDEX_OFFSET + 2 * sizeof(u32), sizeof(u32));
+    if (ret != EOK) {
+        HCCL_ERROR("[%s] memcpy_s get dpu task identity failed, ret[%d].", __func__, ret);
+        return HCCL_E_INTERNAL;
+    }
+    record.errCode = dpuErrCode;
+    record.fromQueue = false;
+    expRef = curRef;
+    return HCCL_SUCCESS;
+}
+
+HcclResult DpuTaskException::GetQueueExceptionInfo(
+    const rtExceptionInfo_t* exceptionInfo, const std::string& commId, DpuExceptionRecord& record,
+    std::shared_ptr<hccl::CpuThread>& cpuThread)
+{
+    std::shared_ptr<hccl::CpuThread> curThread;
+    if (hccl::CollCommMgr::GetInstance().GetCpuThread(commId, curThread) != HCCL_SUCCESS || curThread == nullptr) {
+        return HCCL_E_NOT_FOUND;
+    }
+    hccl::CpuTaskPipe* pipe = curThread->GetTaskPipe();
+    if (pipe == nullptr || pipe->GetDevId() != exceptionInfo->deviceid) {
+        return HCCL_E_NOT_FOUND; // 未走队列模式，或不是本设备的失败记录
+    }
+    uint32_t errCode = 0;
+    if (!pipe->GetDpuException(errCode, record.taskId, record.streamId, record.opIndex)) {
+        return HCCL_E_NOT_FOUND;
+    }
+    record.errCode = static_cast<u16>(errCode);
+    record.fromQueue = true;
+    cpuThread = curThread;
     return HCCL_SUCCESS;
 }
 
 HcclResult DpuTaskException::ReportDpuException(
-    const rtExceptionInfo_t* exceptionInfo, uint16_t dpuErrCode, const std::string& commId, uint8_t* taskExpPtr,
+    const rtExceptionInfo_t* exceptionInfo, const DpuExceptionRecord& record, const std::string& commId,
     const TaskExceptionHost& host)
 {
-    u32 infoStreamId = 0;
-    u32 infoTaskId = 0;
-    {
-        // 排布：|stopflag[1]|hcclret[2]|dstret[2]|opIndex[4]|taskId[4]|streamId[4]|reserved[3]|
-        uint8_t* infoPtr = taskExpPtr + sizeof(uint8_t) + sizeof(uint16_t) + sizeof(uint16_t) + sizeof(u32);
-        errno_t ret = memcpy_s(&infoTaskId, sizeof(u32), infoPtr, sizeof(u32));
-        CHK_PRT_RET(
-            ret != EOK, HCCL_ERROR("[%s] memcpy_s get dpu taskId failed, ret[%d].", __func__, ret), HCCL_E_INTERNAL);
-        ret = memcpy_s(&infoStreamId, sizeof(u32), infoPtr + sizeof(u32), sizeof(u32));
-        CHK_PRT_RET(
-            ret != EOK, HCCL_ERROR("[%s] memcpy_s get dpu streamId failed, ret[%d].", __func__, ret), HCCL_E_INTERNAL);
-    }
+    const uint16_t dpuErrCode = record.errCode;
+    const u32 infoStreamId = record.streamId;
+    const u32 infoTaskId = record.taskId;
     Hccl::TaskInfo* lastDpuTask = nullptr;
     if (infoTaskId != 0 || infoStreamId != 0) {
         HcclResult findRet = Hccl::GlobalMirrorTasks::Instance().FindTaskInfo(
             exceptionInfo->deviceid, infoStreamId, infoTaskId, lastDpuTask);
         if (findRet != HCCL_SUCCESS || lastDpuTask == nullptr) {
             HCCL_ERROR(
-                "[DpuTaskException][%s] FindTaskInfo fail, deviceId[%u], streamId[%u], taskId[%u], ret[%d], "
-                "dpuErrCode[%u], commId[%s].",
-                __func__, exceptionInfo->deviceid, StoredToReportStreamId(commId, infoStreamId), infoTaskId, findRet,
-                dpuErrCode, commId.c_str());
+                "[DpuTaskException][%s] FindTaskInfo fail, deviceId[%u], streamId[%u], taskId[%u], opIndex[%u], "
+                "ret[%d], dpuErrCode[%u], commId[%s].",
+                __func__, exceptionInfo->deviceid, StoredToReportStreamId(commId, infoStreamId), infoTaskId,
+                record.opIndex, findRet, dpuErrCode, commId.c_str());
             return HCCL_SUCCESS;
         }
     }
@@ -128,14 +169,20 @@ HcclResult DpuTaskException::ReportDpuException(
         HandleDpuErrorReport(exceptionInfo, *lastDpuTask, dpuErrCode, commId, host);
     } else {
         HCCL_ERROR(
-            "[DpuTaskException][%s] errorCode[%d], devId[%u], commId[%s] (task info not found in queue)", __func__,
-            dpuErrCode, exceptionInfo->deviceid, commId.c_str());
+            "[DpuTaskException][%s] errorCode[%d], devId[%u], opIndex[%u], commId[%s] (task info not found in queue)",
+            __func__, dpuErrCode, exceptionInfo->deviceid, record.opIndex, commId.c_str());
     }
     return HCCL_SUCCESS;
 }
 
-HcclResult DpuTaskException::ClearDpuExceptionInfo(const rtExceptionInfo_t* exceptionInfo, const std::string& commId)
+HcclResult DpuTaskException::ClearDpuExceptionInfo(
+    const rtExceptionInfo_t* exceptionInfo, const std::string& commId, hccl::CpuTaskPipe* queuePipe)
 {
+    if (queuePipe != nullptr) {
+        // 不清会导致下一次回调重复上报
+        queuePipe->ClearDpuException();
+        return HCCL_SUCCESS;
+    }
     hccl::DpuTaskExpMemRef expRef;
     if (hccl::CollCommMgr::GetInstance().GetDpuTaskExpMem(commId, expRef) != HCCL_SUCCESS || expRef.addr == nullptr) {
         HCCL_ERROR(
@@ -234,9 +281,10 @@ void DpuTaskException::PrintDpuTaskContextInfo(
 
     HCCL_ERROR(
         "%s Task run failed, context sequence before error task is "
-        "[DpuNotifyWait:DPU_NW(rank,id), DpuInlineWrite:DPU_IW(rank,id), DpuWriteWithNotify:DPU_WWN(rank,id), "
-        "DpuWriteReduceWithNotify:DPU_WRN(rank,id), "
-        "DpuChannelFence:DPU_CF(rank), DpuThreadFence:DPU_TF(rank)]:",
+        "[SDMA:M(rank), DpuNotifyWait:DPU_NW(rank,id), DpuInlineWrite:DPU_IW(rank,id), "
+        "DpuWriteWithNotify:DPU_WWN(rank,id), "
+        "DpuWriteReduceWithNotify:DPU_WRN(rank,id), DpuChannelFence:DPU_CF(rank), DpuThreadFence:DPU_TF(rank), "
+        "DpuThreadNotifyRecord:DPU_TNR(rank,id), DpuThreadNotifyWait:DPU_TNW(rank,id)]:",
         stageErrInfo.c_str());
 
     std::string taskContextInfo = "";

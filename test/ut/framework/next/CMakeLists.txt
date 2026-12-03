@@ -31,6 +31,7 @@ set(src_to_test_list
     comms/comm_engine_res/threads/test_cpu_thread_class.cc
     comms/comm_engine_res/threads/test_dpu_shmem_mgr.cc
     comms/comm_engine_res/threads/test_cpu_task_pipe.cc
+    comms/comm_engine_res/threads/test_cpu_device_thread_notify_id.cc
     comms/comm_engine_res/threads/test_cpu_thread_service.cc
     comms/comm_engine_res/threads/test_iaicpu_ts_thread_interface.cc
     comms/comm_engine_res/threads/test_thread_api.cc

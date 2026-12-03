@@ -29,10 +29,16 @@ taskException/
 │   ├── ccuTaskException.h                   # CcuTaskException class declaration
 │   ├── ccuTaskException.cc                  # CCU task exception handling implementation (instruction parsing, register reading, error information generation)
 │   ├── ndaTaskException.h                   # NdaTaskException class declaration (independent NDA/RoCE task exception handling)
-│   └── ndaTaskException.cc                  # NDA (RoCE) exception handling implementation (communication-domain snapshot, KFC D2H message reading, EI0002/EI0018 reporting)
-└── aicpu/                                   # AICPU-side exception handling
-    ├── hcclCommTaskExceptionLite.h          # HcclCommTaskExceptionLite class declaration
-    └── hcclCommTaskExceptionLite.cc         # AICPU-side exception detection, CQE parsing, and error reporting implementation
+│   ├── ndaTaskException.cc                  # NDA (RoCE) exception handling implementation (communication-domain snapshot, KFC D2H message reading, EI0002/EI0018 reporting)
+│   ├── dpuTaskException.h                   # DpuTaskException / DpuExceptionRecord declarations (Host DPU task exceptions)
+│   └── dpuTaskException.cc                  # Host DPU task exceptions: dual-source lookup (legacy exception area / queue CQ failure trail)
+├── aicpu/                                   # AICPU-side exception handling
+│   ├── hcclCommTaskExceptionLite.h          # HcclCommTaskExceptionLite class declaration
+│   ├── hcclCommTaskExceptionLite.cc         # AICPU-side exception detection, CQE parsing, and error reporting implementation
+│   ├── dpu_task_exception_lite.h            # DpuTaskExceptionLite declaration (consumes DPU thread CQ)
+│   ├── dpu_task_exception_lite.cc           # CQ guard: poll CQE, build errors, advance ci
+│   └── dpu_taskexp_dev_mem_registry.h/.cc   # DPU exception shared-memory registry
+└── common/res_TE.h                          # Common definitions such as exception-area layout
 ```
 
 ```text
@@ -54,6 +60,8 @@ ccu_dfx/ (located at base_comm/resources/ccu/ccu_dfx/)
 | `ccu_error_info_v2.h` (located at `base_comm/resources/ccu/ccu_dfx/`) | Ascend 960 error information data structure definitions (CcuLoopContextV2, CcuMissionContextV2) | Referenced by `ccuTaskException.h`; zero external dependencies |
 | `ccu_dfx_schema.h` (located at `base_comm/resources/ccu/ccu_dfx/`) | V1/V2 schema dispatch interface declarations, defines CcuMissionInfo/CcuLoopInfo semantic output structures and CcuVersionOps dispatch table entry, declares GetCcuOps entry | Depends on `hccl_types.h` for HcclResult; implemented by `ccu_dfx_schema.cc` and referenced by `ccuTaskException.cc` (GetCcuOps called by ProcessCcuException / PrintPanicLogInfo / DecodeRawMissionInfo / FetchAndDecodeLoopInfo) |
 | `ccu_dfx_schema.cc` (located at `base_comm/resources/ccu/ccu_dfx/`) | V1/V2 schema dispatch implementation, selects corresponding Mission/Loop context decode and CCUM DFX register print implementation by device type (950->V1 / 960->V2) | Depends on `ccu_dfx_schema.h` interface; depends on `ccu_error_info_v1.h` for CcuMissionContext / CcuLoopContext; depends on `ccu_error_info_v2.h` for CcuMissionContextV2 / CcuLoopContextV2; depends on `adapter_rts_common.h` for hrtGetDeviceType to obtain device type |
+| `dpuTaskException.h/.cc` | Host DPU task exception entry: locate the failed task by `(deviceId, streamId, taskId)`, print context, report EI0002 | Depends on `coll_comm_mgr.h` to look up thread/device/exception area by commId; depends on `cpu_task_pipe.h` for the queue failure trail (`GetDpuException`/`ClearDpuException`); depends on `global_mirror_tasks.h` to find the TaskInfo |
+| `dpu_task_exception_lite.h/.cc` | AICPU-side DPU thread CQ guard: poll CQ, parse CQE, advance `ci` | Depends on `coll_comm_aicpu.h` for the CQ namecard; depends on `res_TE.h` for the exception-area layout |
 | `hcclCommTaskExceptionLite.h/.cc` | AICPU-side daemon thread, detects CQE exceptions and reports to Host | Depends on `coll_comm_aicpu.h` for the AICPU communication domain; depends on `error_message_v2.h` for organizing ErrorMessageReport and reporting to the Host through HDC |
 
 ### TaskException File Interaction
@@ -234,6 +242,44 @@ sequenceDiagram
 ```
 
 ### Exception Handling Flow
+
+#### Host DPU (Queue Mode) Exception Handling Flow
+
+In Host DPU mode, tasks are executed by a per-communication-domain DPU thread over SQ/CQ queues. The failure trail differs from legacy: legacy writes a dedicated 20-byte exception area, while queue mode writes into the err fields of `DpuCqMeta` — the CQE is consumed by the AICPU-side CQ guard, so only this metadata stays persistently readable.
+
+```mermaid
+sequenceDiagram
+    participant Runtime
+    participant TaskExceptionHost
+    participant DpuTaskException
+    participant CollCommMgr
+    participant CpuTaskPipe
+    participant GlobalMirrorTasks
+
+    Runtime->>TaskExceptionHost: ProcessCallback
+    TaskExceptionHost->>DpuTaskException: ProcessDpuException(exceptionInfo, host)
+    DpuTaskException->>CollCommMgr: SnapshotCollComms()
+    loop each commId
+        DpuTaskException->>DpuTaskException: GetLegacyExceptionInfo (20B exception area)
+        alt legacy hit
+            Note right of DpuTaskException: read dstret/opIndex/taskId/streamId, fromQueue=false
+        else miss
+            DpuTaskException->>CollCommMgr: GetCpuThread(commId)
+            DpuTaskException->>CpuTaskPipe: GetDpuException(errCode, taskId, streamId, opIndex)
+            Note right of CpuTaskPipe: read CqMeta.err*, fromQueue=true
+        end
+    end
+    alt record.errCode == 0
+        DpuTaskException-->>TaskExceptionHost: HCCL_E_NOT_FOUND (not a DPU task, continue dispatching)
+    else hit
+        DpuTaskException->>GlobalMirrorTasks: FindTaskInfo(deviceid, streamId, taskId)
+        DpuTaskException->>DpuTaskException: HandleDpuErrorReport (print context + EI0002)
+        DpuTaskException->>CpuTaskPipe: ClearDpuException()
+        Note right of CpuTaskPipe: single failure record; skipping the clear causes duplicate reports
+    end
+```
+
+**Write ordering of the failure trail**: on failure the execution side stores `errTaskId`/`errStreamId`/`errOpIndex` first, then a memory barrier, then `errCode`; the reader only trusts the other fields when `errCode` is non-zero. Clearing is also performed exactly once, by the host-side exception callback.
 
 #### Aicpu Mode Host-Side Exception Handling Flow
 
@@ -629,6 +675,19 @@ classDiagram
 | `GetGroupRankInfo(const TaskInfo&)` | Private | [in] taskInfo | string | Gets group/rankSize/rankId information from TaskInfo. |
 | `GetAicpuCqeErrRemoteLocalIdByRankId(CollComm*, uint32_t, u32&)` | Private | [in] collComm, [in] rankid, [out] remoteLocalId | void | Gets the LocalId corresponding to the remote rank through RankGraph. |
 | `GetAicpuCqeErrNetInstanceByRankId(CollComm*, uint32_t, string&)` | Private | [in] collComm, [in] rankid, [out] netInstanceId | void | Gets the NetInstanceId corresponding to the remote rank through RankGraph. |
+
+### DpuTaskException
+
+| Interface | Type | Parameters | Return | Description |
+|------|------|------|--------|----------|
+| `ProcessDpuException(const rtExceptionInfo_t*, const TaskExceptionHost&)` | public static | [in] exceptionInfo, [in] host | `HcclResult` | Entry for DPU task exceptions: locates the failed task from two sources (legacy 20B exception area / queue `CqMeta` err fields), reports EI0002 and clears the trail; returns `HCCL_E_NOT_FOUND` when nothing matches so the caller continues with NDA / general dispatch |
+| `GetLegacyExceptionInfo(const rtExceptionInfo_t*, const string&, DpuExceptionRecord&, DpuTaskExpMemRef&)` | private static | [in] exceptionInfo, [in] commId, [out] record, [out] expRef | `HcclResult` | Legacy source: resolves the exception area by commId and reads dstret (error code), opIndex, taskId, streamId |
+| `GetQueueExceptionInfo(const rtExceptionInfo_t*, const string&, DpuExceptionRecord&, shared_ptr<CpuThread>&)` | private static | [in] exceptionInfo, [in] commId, [out] record, [out] cpuThread | `HcclResult` | Queue source: takes the communication domain's `CpuTaskPipe` and reads the failure trail via `GetDpuException`; a deviceId mismatch means the record belongs to another device |
+| `ClearDpuExceptionInfo(const rtExceptionInfo_t*, const string&, CpuTaskPipe*)` | private static | [in] exceptionInfo, [in] commId, [in] queuePipe | `HcclResult` | Clears the queue err fields, or memsets the legacy exception area. There is only one failure record, so skipping the clear causes duplicate reports |
+| `ReportDpuException(const rtExceptionInfo_t*, const DpuExceptionRecord&, const string&, const TaskExceptionHost&)` | private static | [in] exceptionInfo, [in] record, [in] commId, [in] host | `HcclResult` | Looks up the failed task in the mirror queue by `(deviceid, streamId, taskId)` and hands it to `HandleDpuErrorReport` |
+| `PrintDpuTaskContextInfo(uint32_t, const TaskInfo&, const string&)` | private static | [in] deviceId, [in] taskInfo, [in] stageErrInfo | void | Prints up to 50 preceding tasks; the legend covers SDMA and DPU thread-level types |
+
+`DpuExceptionRecord` carries the lookup result: `errCode`, `taskId` / `streamId` / `opIndex`, and `fromQueue` (legacy vs queue source).
 
 ### CcuTaskException
 

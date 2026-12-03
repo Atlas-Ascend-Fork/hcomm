@@ -368,7 +368,8 @@ HcclResult HcclCommTaskExceptionLite::PrintTaskExceptionBySqeId(CollCommAicpu* a
 
     HCCL_ERROR("[TaskException][AICPU]group information is %s.", GetGroupInfo(aicpuComm).c_str());
 
-    if (curTask->taskType != static_cast<u8>(Hccl::TaskParamTypeVal::TASK_NOTIFY_WAIT)) {
+    if (curTask->taskType != static_cast<u8>(Hccl::TaskParamTypeVal::TASK_NOTIFY_WAIT)
+        && curTask->taskType != static_cast<u8>(Hccl::TaskParamTypeVal::TASK_DPU_THREAD_NOTIFY_WAIT)) {
         PrintOpDataInfo(curTask);
     } else {
         CHK_RET(PrintTaskContextInfo(aicpuComm, sqId, sqeId));
@@ -440,6 +441,8 @@ void HcclCommTaskExceptionLite::GenerateTaskErrMsg(
             break;
         case Hccl::TaskParamTypeVal::TASK_NOTIFY_WAIT:
         case Hccl::TaskParamTypeVal::TASK_NOTIFY_RECORD:
+        case Hccl::TaskParamTypeVal::TASK_DPU_THREAD_NOTIFY_RECORD:
+        case Hccl::TaskParamTypeVal::TASK_DPU_THREAD_NOTIFY_WAIT:
             FillNotifyErrMsg(taskInfo, errMsgInfo);
             break;
         case Hccl::TaskParamTypeVal::TASK_UB_REDUCE_INLINE:
@@ -863,7 +866,9 @@ std::string HcclCommTaskExceptionLite::GetNotifyInfo(const Hccl::DfxTaskInfo& ta
             break;
         case Hccl::TaskParamTypeVal::TASK_NOTIFY_RECORD:
         case Hccl::TaskParamTypeVal::TASK_NOTIFY_WAIT:
-        case Hccl::TaskParamTypeVal::TASK_SEND_NOTIFY: {
+        case Hccl::TaskParamTypeVal::TASK_SEND_NOTIFY:
+        case Hccl::TaskParamTypeVal::TASK_DPU_THREAD_NOTIFY_RECORD:
+        case Hccl::TaskParamTypeVal::TASK_DPU_THREAD_NOTIFY_WAIT: {
             notifyId = taskInfo.taskPara.Notify.notifyId;
             break;
         }
@@ -888,6 +893,8 @@ std::string HcclCommTaskExceptionLite::GetConciseTaskName(const Hccl::DfxTaskInf
     const std::string taskIdStr = std::to_string(taskInfo.taskId); // 与 base information 的 taskID、asccomm 报告同键
     if (taskType == Hccl::TaskParamTypeVal::TASK_RDMA || taskType == Hccl::TaskParamTypeVal::TASK_NOTIFY_RECORD
         || taskType == Hccl::TaskParamTypeVal::TASK_NOTIFY_WAIT || taskType == Hccl::TaskParamTypeVal::TASK_SEND_NOTIFY
+        || taskType == Hccl::TaskParamTypeVal::TASK_DPU_THREAD_NOTIFY_RECORD
+        || taskType == Hccl::TaskParamTypeVal::TASK_DPU_THREAD_NOTIFY_WAIT
         || taskType == Hccl::TaskParamTypeVal::TASK_WRITE_WITH_NOTIFY
         || taskType == Hccl::TaskParamTypeVal::TASK_WRITE_REDUCE_WITH_NOTIFY
         || taskType == Hccl::TaskParamTypeVal::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY
@@ -959,6 +966,8 @@ std::string HcclCommTaskExceptionLite::GetParaInfo(const Hccl::DfxTaskInfo& task
         }
         case Hccl::TaskParamTypeVal::TASK_NOTIFY_RECORD:
         case Hccl::TaskParamTypeVal::TASK_NOTIFY_WAIT:
+        case Hccl::TaskParamTypeVal::TASK_DPU_THREAD_NOTIFY_RECORD:
+        case Hccl::TaskParamTypeVal::TASK_DPU_THREAD_NOTIFY_WAIT:
             return Hccl::StringFormat(
                 "notify id:[%u], value:[%u], remote rank:[%s]", taskInfo.taskPara.Notify.notifyId, 1,
                 remoteRankStr.c_str());

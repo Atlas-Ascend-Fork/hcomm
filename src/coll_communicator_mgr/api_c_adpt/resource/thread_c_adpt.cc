@@ -30,6 +30,7 @@
 #include "comm_engine/aicpu_comm_def_pub.h"
 #include "dfx/prof_utils_pub.h"
 #include "common/cast_utils_pub.h"
+#include "dfx/res_pub.h"
 using namespace hccl;
 constexpr u32 MAX_EXPORT_THREAD_NUM = 40U;
 static const std::unordered_set<HcclDedicatedThreadType> ORDER_LAUNCH_TYPES = {
@@ -80,21 +81,24 @@ HcclResult HcclGetNotifyNumInThread(HcclComm comm, ThreadHandle thread, CommEngi
 }
 
 HcclResult HcclThreadAcquireWithConfigDfx(
-    hccl::CollComm* collComm, const std::string& commId, CommEngine engine, u64 beginTime, uint32_t threadNum,
-    ThreadHandle* threads, std::vector<uint32_t>& threadId)
+    hccl::CollComm* collComm, const std::string& commId, CommEngine engine, ThreadType type, u64 beginTime,
+    uint32_t threadNum, ThreadHandle* threads, std::vector<uint32_t>& threadId)
 {
     CHK_PTR_NULL(threads);
     HcclCommDfx* hcclCommDfx = collComm->GetHcclCommDfx();
     CHK_PTR_NULL(hcclCommDfx);
     if (engine == CommEngine::COMM_ENGINE_AICPU) {
-        Mc2CommInfo mc2CommInfo;
-        mc2CommInfo.FreeStreamId = 0;
-        mc2CommInfo.streamsId = threadId;
-        mc2CommInfo.groupname = commId;
-        mc2CommInfo.myRankId = collComm->GetMyRankId();
-        mc2CommInfo.rankSize = collComm->GetRankSize();
-        CHK_RET(collComm->GetParentRankId(mc2CommInfo.parentRankId));
-        CHK_RET(hcclCommDfx->ReportMc2CommInfo(mc2CommInfo));
+        // DPU 类型线程无 TS 真流，streamsId 恒为 0，Mc2 上报无意义而跳过；下方 kernel 上报保留
+        if (type != ThreadType::THREAD_TYPE_CPU) {
+            Mc2CommInfo mc2CommInfo;
+            mc2CommInfo.FreeStreamId = 0;
+            mc2CommInfo.streamsId = threadId;
+            mc2CommInfo.groupname = commId;
+            mc2CommInfo.myRankId = collComm->GetMyRankId();
+            mc2CommInfo.rankSize = collComm->GetRankSize();
+            CHK_RET(collComm->GetParentRankId(mc2CommInfo.parentRankId));
+            CHK_RET(hcclCommDfx->ReportMc2CommInfo(mc2CommInfo));
+        }
         HCCL_INFO("[HcclThreadAcquireWithConfigDfx] ReportThreadAcquireKernel begin");
         const std::string KernelName = "RunAicpuIndOpThreadInit";
         // 这个地方获取不到当前是单算子还是图模式，所以全部都不保存
@@ -181,7 +185,8 @@ HcclResult HcclThreadAcquireWithConfig(
                 GetEnumToString(GetCommEngineStatusStrMap(), engine).c_str(), threadNum, ret);
             return ret;
         }
-        CHK_RET(HcclThreadAcquireWithConfigDfx(collComm, commId, engine, beginTime, threadNum, threads, threadId));
+        CHK_RET(
+            HcclThreadAcquireWithConfigDfx(collComm, commId, engine, type, beginTime, threadNum, threads, threadId));
         return HCCL_SUCCESS;
     } else {
         auto& engineResMgr = hcclComm->GetIndependentOp().GetCommEngineResMgr();
@@ -288,7 +293,8 @@ HcclResult HcclThreadAcquire(
                 GetEnumToString(GetCommEngineStatusStrMap(), newEngine).c_str(), threadNum, ret);
             return ret;
         }
-        CHK_RET(HcclThreadAcquireWithConfigDfx(collComm, commId, newEngine, beginTime, threadNum, threads, threadId));
+        CHK_RET(
+            HcclThreadAcquireWithConfigDfx(collComm, commId, newEngine, type, beginTime, threadNum, threads, threadId));
     } else {
         auto& engineResMgr = hcclComm->GetIndependentOp().GetCommEngineResMgr();
         ret = engineResMgr.HcclThreadAcquire(newEngine, threadNum, type, config.get(), threads, threadId);

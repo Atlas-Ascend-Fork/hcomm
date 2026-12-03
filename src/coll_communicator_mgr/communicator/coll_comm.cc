@@ -49,6 +49,8 @@
 #include "launch_aicpu.h"
 #include "launch_device.h"
 #include "flush_manager.h"
+#include "dfx/prof_utils_pub.h"
+#include "dfx/res_pub.h"
 
 namespace hccl {
 namespace {
@@ -349,10 +351,11 @@ CollComm::InitFullMode(void* rankGraph, aclrtBinHandle binHandle, HcclMem cclBuf
     CHK_RET(InitHDCommunicate());
 
     if (!hcclCommDfx_) {
-        EXCEPTION_CATCH(hcclCommDfx_ = std::make_unique<HcclCommDfx>(), return HCCL_E_PTR);
+        EXCEPTION_CATCH(hcclCommDfx_ = std::make_shared<HcclCommDfx>(), return HCCL_E_PTR);
     }
     CHK_RET(hcclCommDfx_->Init(deviceLogicId_, commId_, rankId_));
     CHK_RET(InitTaskExceptionHandler());
+    CHK_RET(InitThreadTaskDfxReporter());
 
     CHK_RET(InitKfcAndRegisterCollComm());
 
@@ -1654,6 +1657,41 @@ HcclResult CollComm::InitTaskExceptionHandler()
     hcomm::TaskExceptionHost* handler = hcomm::TaskExceptionHost::GetInstance(deviceLogicId_);
     CHK_PTR_NULL(handler);
     CHK_RET(handler->Register(reinterpret_cast<u64>(this)));
+    return HCCL_SUCCESS;
+}
+
+HcclResult CollComm::InitThreadTaskDfxReporter()
+{
+    ThreadMgr* threadMgr = GetThreadMgr();
+    CHK_PTR_NULL(threadMgr);
+    threadMgr->SetThreadTaskDfxReporterProvider([this]() -> TaskDfxReporter {
+        TaskDfxReporter reporter;
+        // pipe 生命周期比 DpuCommDfx/HcclCommDfx 长，只持弱引用，调用前判活
+        const std::weak_ptr<DpuCommDfx> weakDpuDfx = hcclCommDfx_->GetDpuCommDfxShared();
+        const std::weak_ptr<HcclCommDfx> weakHcclDfx = hcclCommDfx_;
+        if (weakDpuDfx.lock() == nullptr || weakHcclDfx.lock() == nullptr) {
+            return reporter;
+        }
+        reporter.now = []() -> uint64_t {
+            return hcomm::GetProfCycleTime();
+        };
+        reporter.report = [weakDpuDfx](Hccl::TaskParam& taskParam, bool isFailed, const TaskDfxCtx& ctx) {
+            const std::shared_ptr<DpuCommDfx> dpuDfx = weakDpuDfx.lock();
+            if (dpuDfx == nullptr || !DpuCommDfx::IsTaskReportEnabled()) {
+                return;
+            }
+            taskParam.isFailed = isFailed;
+            (void)dpuDfx->AddDpuTaskInfoCallback(taskParam, DFX_INVALID_U64, ctx);
+        };
+        reporter.reportAll = [weakHcclDfx]() {
+            const std::shared_ptr<HcclCommDfx> hcclCommDfx = weakHcclDfx.lock();
+            if (hcclCommDfx == nullptr || !DpuCommDfx::IsTaskReportEnabled()) {
+                return;
+            }
+            (void)hcclCommDfx->ReportAllTasks(false);
+        };
+        return reporter;
+    });
     return HCCL_SUCCESS;
 }
 

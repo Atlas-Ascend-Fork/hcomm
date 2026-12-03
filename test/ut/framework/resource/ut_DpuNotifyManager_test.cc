@@ -129,6 +129,72 @@ TEST_F(DpuNotifyManagerTest, ut_DpuNotifyManager_When_Alloc2Free1AllocBigger1_Ex
     EXPECT_EQ(ret, HCCL_SUCCESS);
 }
 
+TEST_F(DpuNotifyManagerTest, ut_DpuNotifyManager_When_BatchInsufficient_Expect_RollbackAndReturnMemory)
+{
+    hcomm::DpuNotifyManager mgr(8);
+
+    std::vector<uint32_t> taken;
+    ASSERT_EQ(HCCL_SUCCESS, mgr.AllocNotifyIds(5, taken));
+
+    std::vector<uint32_t> tooMany;
+    EXPECT_EQ(HCCL_E_MEMORY, mgr.AllocNotifyIds(4, tooMany));
+
+    ASSERT_EQ(HCCL_SUCCESS, mgr.FreeNotifyIds(5, taken));
+    std::vector<uint32_t> all;
+    EXPECT_EQ(HCCL_SUCCESS, mgr.AllocNotifyIds(8, all));
+}
+
+TEST_F(DpuNotifyManagerTest, ut_DpuNotifyManager_When_IdBaseSet_Expect_IdsInBaseRange)
+{
+    constexpr uint32_t base = 65536U;
+    hcomm::DpuNotifyManager mgr(8, base);
+
+    std::vector<uint32_t> ids;
+    ASSERT_EQ(HCCL_SUCCESS, mgr.AllocNotifyIds(8, ids));
+    ASSERT_EQ(8u, ids.size());
+
+    std::vector<bool> covered(8, false);
+    for (uint32_t id : ids) {
+        ASSERT_GE(id, base);
+        ASSERT_LT(id, base + 8U);
+        covered[id - base] = true;
+    }
+    for (bool hit : covered) {
+        EXPECT_TRUE(hit);
+    }
+}
+
+TEST_F(DpuNotifyManagerTest, ut_DpuNotifyManager_When_FreedIdWithBase_Expect_SameIdReused)
+{
+    constexpr uint32_t base = 65536U;
+    hcomm::DpuNotifyManager mgr(8, base);
+
+    std::vector<uint32_t> ids;
+    ASSERT_EQ(HCCL_SUCCESS, mgr.AllocNotifyIds(8, ids));
+    std::vector<uint32_t> one{ids[3]};
+    ASSERT_EQ(HCCL_SUCCESS, mgr.FreeNotifyIds(1, one));
+
+    std::vector<uint32_t> again;
+    ASSERT_EQ(HCCL_SUCCESS, mgr.AllocNotifyIds(1, again));
+    ASSERT_EQ(1u, again.size());
+    EXPECT_EQ(ids[3], again[0]);
+}
+
+TEST_F(DpuNotifyManagerTest, ut_DpuNotifyManager_When_FreeForeignId_Expect_BitmapUntouched)
+{
+    constexpr uint32_t base = 65536U;
+    hcomm::DpuNotifyManager mgr(8, base);
+
+    std::vector<uint32_t> ids;
+    ASSERT_EQ(HCCL_SUCCESS, mgr.AllocNotifyIds(8, ids));
+
+    std::vector<uint32_t> foreign{5U, 6U};
+    EXPECT_EQ(HCCL_SUCCESS, mgr.FreeNotifyIds(2, foreign));
+
+    std::vector<uint32_t> extra;
+    EXPECT_EQ(HCCL_E_MEMORY, mgr.AllocNotifyIds(1, extra));
+}
+
 TEST_F(DpuNotifyManagerTest, ut_DpuNotifyManager_When_notifyNumIsZero_Expect_ReturnIsHCCL_SUCCESS)
 {
     HcclResult ret = HCCL_E_RESERVED;

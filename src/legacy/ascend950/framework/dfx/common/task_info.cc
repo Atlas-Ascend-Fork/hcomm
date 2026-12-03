@@ -89,6 +89,8 @@ string TaskInfo::GetParaInfo() const
         case TaskParamType::TASK_SEND_NOTIFY:
         case TaskParamType::TASK_DPU_NOTIFY_WAIT:
         case TaskParamType::TASK_DPU_CHANNEL_FENCE:
+        case TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD:
+        case TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT:
             return GetParaNotify();
         case TaskParamType::TASK_AIV:
             return GetParaAiv();
@@ -175,7 +177,9 @@ string TaskInfo::GetTaskConciseName() const
         {TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY, "DPU_WRN"},
         {TaskParamType::TASK_DPU_CHANNEL_FENCE, "DPU_CF"},
         {TaskParamType::TASK_DPU_CHANNEL_DRAIN, "DPU_CD"},
-        {TaskParamType::TASK_DPU_THREAD_FENCE, "DPU_TF"}};
+        {TaskParamType::TASK_DPU_THREAD_FENCE, "DPU_TF"},
+        {TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD, "DPU_TNR"},
+        {TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT, "DPU_TNW"}};
 
     const auto taskName = taskConciseNameMap.find(this->taskParam_.taskType);
     if (taskName == taskConciseNameMap.end()) {
@@ -201,6 +205,8 @@ string TaskInfo::GetNotifyInfo() const
         case TaskParamType::TASK_SEND_NOTIFY:
         case TaskParamType::TASK_WRITE_WITH_NOTIFY:
         case TaskParamType::TASK_DPU_NOTIFY_WAIT:
+        case TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD:
+        case TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT:
             notifyInfo = taskPara.Notify.notifyID;
             break;
         // WRN 类任务的参数按 ParaReduce 填写（notifyID 在偏移 24），不能按 ParaNotify 读：
@@ -233,7 +239,9 @@ string TaskInfo::GetConciseBaseInfo() const
         || taskType == TaskParamType::TASK_WRITE_WITH_NOTIFY || taskType == TaskParamType::TASK_WRITE_REDUCE_WITH_NOTIFY
         || taskType == TaskParamType::TASK_UB_INLINE_WRITE || taskType == TaskParamType::TASK_DPU_NOTIFY_WAIT
         || taskType == TaskParamType::TASK_DPU_INLINE_WRITE || taskType == TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY
-        || taskType == TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY) {
+        || taskType == TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY
+        || taskType == TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD
+        || taskType == TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT) {
         taskConciseInfo << "," << this->GetNotifyInfo();
     }
     taskConciseInfo << ")";
@@ -343,6 +351,8 @@ void PrintTaskLog(u32 streamId, u32 taskId, const TaskParam& taskParam, u32 remo
         case TaskParamType::TASK_SEND_NOTIFY:
         case TaskParamType::TASK_DPU_NOTIFY_WAIT:
         case TaskParamType::TASK_DPU_CHANNEL_FENCE:
+        case TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD:
+        case TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT:
             PLF_CONFIG_INFO(
                 PLF_TASK,
                 "[AddTaskInfo] streamId=%u, taskId=%u, taskType=%s, "

@@ -58,6 +58,9 @@ HcclResult CpuDeviceThread::LocalNotifyRecord(ThreadHandle dstThread, uint32_t d
         DpuSqe sqe = {};
         sqe.opKind = DPU_OP_THREAD_NOTIFY_RECORD_TO_DPU;
         sqe.u.threadNotifyRecordToDpu.addr = notifyHostAddr;
+        uint32_t dstNotifyId = INVALID_U32;
+        (void)dst->GetDfxNotifyId(dstNotifyIdx, dstNotifyId);
+        sqe.u.threadNotifyRecordToDpu.notifyId = dstNotifyId;
         uint32_t taskId = 0;
         return GetSqSubmitter().Submit(sqe, taskId);
     }
@@ -103,6 +106,22 @@ HcclResult CpuDeviceThread::GetNotifyHostShmAddr(uint32_t notifyIdx, uint64_t& s
         return HCCL_E_INTERNAL;
     }
     shmAddr = reinterpret_cast<uint64_t>(hostAddr + notifyIdx);
+    return HCCL_SUCCESS;
+}
+
+HcclResult CpuDeviceThread::GetDfxNotifyId(uint32_t notifyIdx, uint32_t& notifyId) const
+{
+    // 换表与读 id 跨线程，持锁避免撞上换表
+    std::lock_guard<std::mutex> lock(notifyIdsMutex_);
+    if (notifyIdx >= notifyIds_.size()) {
+        if (!notifyIdMissLogged_.exchange(true, std::memory_order_relaxed)) {
+            HCCL_RUN_WARNING(
+                "[CpuDeviceThread][%s] notifyIdx[%u] out of range, table[%zu], dfx id falls back to invalid", __func__,
+                notifyIdx, notifyIds_.size());
+        }
+        return HCCL_E_PARA;
+    }
+    notifyId = notifyIds_[notifyIdx];
     return HCCL_SUCCESS;
 }
 
@@ -210,9 +229,32 @@ HcclResult CpuDeviceThread::LocalReduce(
     return HCCL_E_NOT_SUPPORT;
 }
 
+void CpuDeviceThread::SetNotifyIds(uint32_t notifyNum, const uint32_t* notifyIds)
+{
+    std::lock_guard<std::mutex> lock(notifyIdsMutex_);
+    if (notifyNum == 0 || notifyIds == nullptr) {
+        notifyIds_.clear();
+        return;
+    }
+    try {
+        notifyIds_.assign(notifyIds, notifyIds + notifyNum);
+        return;
+    } catch (...) {
+        // 降级表也要与 notifyNum_ 等长，否则每条 notify 都走越界分支
+        try {
+            notifyIds_.assign(notifyNum, UINT32_MAX);
+        } catch (...) {
+            notifyIds_.clear();
+        }
+    }
+    HCCL_ERROR(
+        "[CpuDeviceThread][%s] set notify id table failed, notifyNum[%u], dfx ids fall back to invalid", __func__,
+        notifyNum);
+}
+
 void CpuDeviceThread::SetQueueNamecard(
     const QueueDescriptor& sqDesc, const QueueDescriptor& cqDesc, uint32_t notifyNum, uint64_t notifyHostAddr,
-    uint64_t notifyDevAddr)
+    uint64_t notifyDevAddr, const uint32_t* notifyIds)
 {
     // SQ 描述只有 Init 会校验；初始化失败不能让名片进入「已就绪」，否则提交恒失败且无恢复路径
     HcclResult ret = sqSubmitter_.Init(sqDesc);
@@ -222,6 +264,7 @@ void CpuDeviceThread::SetQueueNamecard(
     }
     notifyHostAddr_.store(reinterpret_cast<uint8_t*>(notifyHostAddr), std::memory_order_relaxed);
     notifyDevAddr_.store(reinterpret_cast<uint8_t*>(notifyDevAddr), std::memory_order_relaxed);
+    SetNotifyIds(notifyNum, notifyIds);
     notifyNum_.store(notifyNum, std::memory_order_release);
     cqDesc_ = cqDesc;
     // 置 ready 前 cqDesc_ 与 notify 字段都已写完，读侧 acquire 到 true 即可用
@@ -231,10 +274,12 @@ void CpuDeviceThread::SetQueueNamecard(
         static_cast<unsigned long long>(sqDesc.base), static_cast<unsigned long long>(cqDesc.base));
 }
 
-void CpuDeviceThread::UpdateNotifyInfo(uint32_t notifyNum, uint64_t notifyHostAddr, uint64_t notifyDevAddr)
+void CpuDeviceThread::UpdateNotifyInfo(
+    uint32_t notifyNum, uint64_t notifyHostAddr, uint64_t notifyDevAddr, const uint32_t* notifyIds)
 {
     notifyHostAddr_.store(reinterpret_cast<uint8_t*>(notifyHostAddr), std::memory_order_relaxed);
     notifyDevAddr_.store(reinterpret_cast<uint8_t*>(notifyDevAddr), std::memory_order_relaxed);
+    SetNotifyIds(notifyNum, notifyIds);
     // 地址先写、数量最后写；读侧看到新数量才取地址
     notifyNum_.store(notifyNum, std::memory_order_release);
     HCCL_INFO(

@@ -11,28 +11,24 @@
 #ifndef DPU_QUEUE_COPY_H
 #define DPU_QUEUE_COPY_H
 
+#include <cstddef>
 #include <cstdint>
-#include <type_traits>
-#include "securec.h"
+#include "dpu_sync_layout.h"
 
 /**
- * @note SQ/CQ 元素落格与出格的拷贝：SQE/CQE 每格 64B，走 securec 的 memcpy_s 要担一次参数校验，
- *       比几条定长块搬移还贵，故小块直接整体赋值；上限只对元素变宽的情形生效，超过才回到带边界校验的路径。
+ * @note SQ/CQ 元素拷贝
  */
 namespace hccl {
 
-constexpr uint32_t DPU_ELEM_COPY_LIMIT = 1024U;
+static_assert(DPU_SQE_SIZE == DPU_CQE_SIZE, "SQ/CQ element copy requires equal width");
+static_assert(DPU_SQE_SIZE % sizeof(uint64_t) == 0, "element width must be word multiple");
 
-// 返回 false 只可能出在超限的慢路径上；两参同型定长，快路径不会失败
-template <typename T>
-inline bool CopyQueueElem(T& dst, const T& src)
+inline void CopyQueueElem(void* dst, const void* src)
 {
-    static_assert(std::is_trivially_copyable<T>::value, "queue element must be trivially copyable");
-    if constexpr (sizeof(T) <= DPU_ELEM_COPY_LIMIT) {
-        dst = src;
-        return true;
-    } else {
-        return memcpy_s(&dst, sizeof(dst), &src, sizeof(src)) == EOK;
+    uint8_t* d = reinterpret_cast<uint8_t*>(dst);
+    const uint8_t* s = reinterpret_cast<const uint8_t*>(src);
+    for (size_t off = 0; off < DPU_SQE_SIZE; off += sizeof(uint64_t)) {
+        *reinterpret_cast<uint64_t*>(d + off) = *reinterpret_cast<const uint64_t*>(s + off);
     }
 }
 

@@ -24,8 +24,12 @@ public:
     void DeInit() {}
 
     static constexpr int DPU_NOTIFY_ENTRIES = 8192;
+    // 线程 notify 的 id 只用于 DFX 标识，从 65536 起分配以避开 AICPU 侧分配的 notify id
+    static constexpr int CPU_THREAD_NOTIFY_ID_ENTRIES = 8192;
+    static constexpr uint32_t CPU_THREAD_NOTIFY_ID_BASE = 65536;
 
     DpuNotifyManager& GetDpuNotifyManager() { return dpuNotifyManager_; }
+    DpuNotifyManager& GetCpuThreadNotifyIdManager() { return cpuThreadNotifyIdMgr_; }
 
 public:
     ~NotifyMgrProc() = default;
@@ -38,6 +42,7 @@ private:
     NotifyMgrProc& operator=(const NotifyMgrProc&) = delete;
 
     DpuNotifyManager dpuNotifyManager_{DPU_NOTIFY_ENTRIES};
+    DpuNotifyManager cpuThreadNotifyIdMgr_{CPU_THREAD_NOTIFY_ID_ENTRIES, CPU_THREAD_NOTIFY_ID_BASE};
 };
 
 } // namespace hcomm

@@ -157,6 +157,15 @@ TEST_F(TaskInfoTest, test_get_concise_base_info)
     taskInfo.remoteRank_ = 3;
     taskInfo.taskParam_.taskPara.Notify.notifyID = 123;
     EXPECT_EQ(taskInfo.GetConciseBaseInfo(), "NR(3,123)");
+
+    // 线程级 notify 任务同样要拼出 notify id，否则图例标示的 (rank,id) 里 id 缺失
+    taskInfo.taskParam_.taskType = TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD;
+    taskInfo.remoteRank_ = 3;
+    taskInfo.taskParam_.taskPara.Notify.notifyID = 123;
+    EXPECT_EQ(taskInfo.GetConciseBaseInfo(), "DPU_TNR(3,123)");
+
+    taskInfo.taskParam_.taskType = TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT;
+    EXPECT_EQ(taskInfo.GetConciseBaseInfo(), "DPU_TNW(3,123)");
 }
 
 TEST_F(TaskInfoTest, test_get_para_ccu)

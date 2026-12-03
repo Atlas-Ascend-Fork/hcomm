@@ -315,6 +315,18 @@ public:
 private:
     std::string uniqueId_{"npu_peer_thread"};
 };
+
+// 名片参数块与尾部的 notify id 表须落在同一块连续内存：device kernel 按 notifyNum 反序列化
+std::vector<uint8_t> MakeNamecardArgs(const DpuQueueNamecardParam& param)
+{
+    std::vector<uint8_t> args(sizeof(param) + param.notifyNum * sizeof(uint32_t), 0);
+    std::memcpy(args.data(), &param, sizeof(param));
+    auto* notifyIds = reinterpret_cast<uint32_t*>(args.data() + sizeof(param));
+    for (uint32_t i = 0; i < param.notifyNum; ++i) {
+        notifyIds[i] = i;
+    }
+    return args;
+}
 } // namespace
 
 class TestCpuTaskPipe : public BaseInit {
@@ -342,6 +354,7 @@ TEST_F(TestCpuTaskPipe, Ut_Layout_When_StaticContract_Expect_ExactSizes)
 {
     // 头里已有 static_assert，这里运行期再钉一遍：跨核 POD 的尺寸一旦漂移就是静默错位
     EXPECT_EQ(64u, sizeof(DpuSqe));
+    EXPECT_EQ(8u, offsetof(DpuSqe, userDfxData));
     EXPECT_EQ(24u, offsetof(DpuSqe, u));
     EXPECT_EQ(24u, offsetof(DpuSqe, u.channelWrite.channelHandle)); // channelHandle 已下沉进 channel 变体首字段
     EXPECT_EQ(64u, sizeof(DpuCqe));
@@ -351,6 +364,7 @@ TEST_F(TestCpuTaskPipe, Ut_Layout_When_StaticContract_Expect_ExactSizes)
     EXPECT_EQ(4096u, sizeof(DpuSqMeta));
     EXPECT_EQ(4096u, sizeof(DpuCqMeta));
     EXPECT_EQ(16u, offsetof(DpuCqMeta, opIndex));
+    EXPECT_EQ(20u, offsetof(DpuCqMeta, errCode));
     EXPECT_EQ(32u, sizeof(QueueDescriptor));
     EXPECT_EQ(48u, sizeof(DpuSyncLayout));
     EXPECT_EQ(16u, sizeof(DpuQueueLaunchParam));
@@ -536,6 +550,33 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_UnsupportedSqe_Expect_StopWithNotSu
     EXPECT_EQ(6u, cqe.streamId);
 }
 
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_SqeFailed_Expect_ExceptionRecordedForHost)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+
+    DpuSqe sqe{};
+    sqe.opKind = 0x18;
+    sqe.taskId = 7;
+    sqe.userDfxData = 3; // 生产侧盖的算子序
+    RunSqeExpectErrorCqe(mem, pipe, sqe, HCCL_E_NOT_SUPPORT);
+
+    // CQ 回执会被 device 侧守护消费掉，host 的异常回调读的是这份留痕
+    uint32_t errCode = 0;
+    uint32_t taskId = 0;
+    uint32_t streamId = 0;
+    uint32_t opIndex = 0;
+    EXPECT_TRUE(pipe.GetDpuException(errCode, taskId, streamId, opIndex));
+    EXPECT_EQ(static_cast<uint32_t>(HCCL_E_NOT_SUPPORT), errCode);
+    EXPECT_EQ(7u, taskId);
+    EXPECT_EQ(6u, streamId);
+    EXPECT_EQ(3u, opIndex);
+
+    pipe.ClearDpuException();
+    EXPECT_FALSE(pipe.GetDpuException(errCode, taskId, streamId, opIndex));
+}
+
 TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_LocalCopySqe_Expect_DstCopiedAndCiAdvances)
 {
     FakeDputag mem;
@@ -609,6 +650,294 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyWaitSqe_Expect_ConsumeA
     pipe.RequestDestroy();
     runner.join();
     EXPECT_TRUE(exited.load());
+}
+
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_ThreadNotifyWait_When_IdDegraded_Expect_InvalidSentinelReported)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+
+    uint8_t notifyShmem[NOTIFY_TEST_NUM] = {0};
+    uint32_t notifyIds[NOTIFY_TEST_NUM] = {0};
+    notifyIds[2] = UINT32_MAX;
+    pipe.SetNotifyInfo(NOTIFY_TEST_NUM, notifyShmem, notifyIds);
+    pipe.SetDfxStreamId(11);
+    notifyShmem[2] = 1;
+
+    uint32_t reportCount = 0;
+    uint64_t reportedNotifyId = 0;
+    pipe.SetDfxReporter(TaskDfxReporter{
+        []() -> uint64_t {
+            return 0;
+        },
+        [&](Hccl::TaskParam& taskParam, bool, const TaskDfxCtx&) {
+            ++reportCount;
+            reportedNotifyId = taskParam.taskPara.Notify.notifyID;
+        }});
+
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_THREAD_NOTIFY_WAIT;
+    sqe.taskId = 7;
+    sqe.u.threadNotifyWait.notifyIdx = 2;
+    sqe.u.threadNotifyWait.timeOut = 2;
+    mem.PokeSqElem(0, sqe);
+    mem.PokeSqPi(1);
+
+    std::thread runner([&pipe]() {
+        (void)pipe.Run();
+    });
+    ThreadJoiner joiner(runner, [&pipe]() {
+        pipe.RequestDestroy();
+    });
+    ASSERT_TRUE(WaitUntil([&pipe]() {
+        return LoadCursor(&pipe.SqMeta()->ci) == 1u;
+    }));
+    pipe.RequestDestroy();
+    runner.join();
+
+    EXPECT_EQ(1u, reportCount);
+    EXPECT_EQ(DFX_INVALID_U64, reportedNotifyId);
+}
+
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_ThreadNotifyWait_When_ReporterInjected_Expect_ReportWithExecutingTask)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+
+    uint8_t notifyShmem[NOTIFY_TEST_NUM] = {0};
+    pipe.SetNotifyInfo(NOTIFY_TEST_NUM, notifyShmem);
+    pipe.SetDfxStreamId(11);
+    notifyShmem[2] = 1; // 对端已 record：wait 首轮即命中
+
+    uint32_t reportCount = 0;
+    uint32_t reportedStreamId = 0;
+    uint32_t reportedTaskId = 0;
+    bool reportedFailed = true;
+    Hccl::TaskParamType reportedType = Hccl::TaskParamType::TASK_SDMA;
+    pipe.SetDfxReporter(TaskDfxReporter{
+        []() -> uint64_t {
+            return 0;
+        },
+        [&](Hccl::TaskParam& taskParam, bool isFailed, const TaskDfxCtx& ctx) {
+            ++reportCount;
+            reportedType = taskParam.taskType;
+            reportedFailed = isFailed;
+            reportedStreamId = ctx.valid ? ctx.streamId : 0;
+            reportedTaskId = ctx.taskId;
+        }});
+
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_THREAD_NOTIFY_WAIT;
+    sqe.taskId = 7;
+    sqe.u.threadNotifyWait.notifyIdx = 2;
+    sqe.u.threadNotifyWait.timeOut = 2;
+    mem.PokeSqElem(0, sqe);
+    mem.PokeSqPi(1);
+
+    std::thread runner([&pipe]() {
+        (void)pipe.Run();
+    });
+    ThreadJoiner joiner(runner, [&pipe]() {
+        pipe.RequestDestroy();
+    });
+    ASSERT_TRUE(WaitUntil([&pipe]() {
+        return LoadCursor(&pipe.SqMeta()->ci) == 1u;
+    }));
+    pipe.RequestDestroy();
+    runner.join(); // join 之后 runner 的写对这里可见
+
+    // 上报的标识由执行段给出：流号取本线程的 rtStream，任务号取当前 SQE，不必回查通信域
+    EXPECT_EQ(1u, reportCount);
+    EXPECT_EQ(Hccl::TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT, reportedType);
+    EXPECT_FALSE(reportedFailed);
+    EXPECT_EQ(11u, reportedStreamId);
+    EXPECT_EQ(7u, reportedTaskId);
+}
+
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_LocalCopy_When_ReporterInjected_Expect_Reported)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+
+    uint8_t srcBuf[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+    uint8_t dstBuf[sizeof(srcBuf)] = {0};
+
+    uint32_t reportCount = 0;
+    Hccl::TaskParamType reportedType = Hccl::TaskParamType::TASK_AICPU_KERNEL;
+    uint64_t reportedSize = 0;
+    bool reportedFailed = true;
+    pipe.SetDfxReporter(TaskDfxReporter{
+        []() -> uint64_t {
+            return 0;
+        },
+        [&](Hccl::TaskParam& taskParam, bool isFailed, const TaskDfxCtx&) {
+            ++reportCount;
+            reportedType = taskParam.taskType;
+            reportedSize = taskParam.taskPara.DMA.size;
+            reportedFailed = isFailed;
+        }});
+
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_LOCAL_COPY;
+    sqe.taskId = 7;
+    sqe.u.localCopy.dst = reinterpret_cast<uint64_t>(dstBuf);
+    sqe.u.localCopy.src = reinterpret_cast<uint64_t>(srcBuf);
+    sqe.u.localCopy.len = sizeof(srcBuf);
+    mem.PokeSqElem(0, sqe);
+    mem.PokeSqPi(1);
+
+    std::thread runner([&pipe]() {
+        (void)pipe.Run();
+    });
+    ThreadJoiner joiner(runner, [&pipe]() {
+        pipe.RequestDestroy();
+    });
+    ASSERT_TRUE(WaitUntil([&pipe]() {
+        return LoadCursor(&pipe.SqMeta()->ci) == 1u;
+    }));
+    pipe.RequestDestroy();
+    runner.join();
+
+    EXPECT_EQ(1u, reportCount);
+    EXPECT_EQ(Hccl::TaskParamType::TASK_SDMA, reportedType);
+    EXPECT_EQ(sizeof(srcBuf), reportedSize);
+    EXPECT_FALSE(reportedFailed);
+}
+
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_LocalCopy_When_LenZero_Expect_NoReport)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+
+    uint8_t buf[8] = {0};
+    uint32_t reportCount = 0;
+    pipe.SetDfxReporter(TaskDfxReporter{
+        []() -> uint64_t {
+            return 0;
+        },
+        [&](Hccl::TaskParam&, bool, const TaskDfxCtx&) {
+            ++reportCount;
+        }});
+
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_LOCAL_COPY;
+    sqe.taskId = 8;
+    sqe.u.localCopy.dst = reinterpret_cast<uint64_t>(buf);
+    sqe.u.localCopy.src = reinterpret_cast<uint64_t>(buf);
+    sqe.u.localCopy.len = 0U;
+    mem.PokeSqElem(0, sqe);
+    mem.PokeSqPi(1);
+
+    std::thread runner([&pipe]() {
+        (void)pipe.Run();
+    });
+    ThreadJoiner joiner(runner, [&pipe]() {
+        pipe.RequestDestroy();
+    });
+    ASSERT_TRUE(WaitUntil([&pipe]() {
+        return LoadCursor(&pipe.SqMeta()->ci) == 1u;
+    }));
+    pipe.RequestDestroy();
+    runner.join();
+
+    EXPECT_EQ(0u, reportCount);
+}
+
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_ThreadNotifyRecordToDpu_When_ShmemMissing_Expect_ReportedFailed)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+
+    uint32_t reportCount = 0;
+    uint64_t reportedNotifyId = 0;
+    bool reportedFailed = false;
+    Hccl::TaskParamType reportedType = Hccl::TaskParamType::TASK_AICPU_KERNEL;
+    pipe.SetDfxReporter(TaskDfxReporter{
+        []() -> uint64_t {
+            return 0;
+        },
+        [&](Hccl::TaskParam& taskParam, bool isFailed, const TaskDfxCtx&) {
+            ++reportCount;
+            reportedType = taskParam.taskType;
+            reportedNotifyId = taskParam.taskPara.Notify.notifyID;
+            reportedFailed = isFailed;
+        }});
+
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_THREAD_NOTIFY_RECORD_TO_DPU;
+    sqe.taskId = 9;
+    sqe.u.threadNotifyRecordToDpu.addr = 0x1000U;
+    sqe.u.threadNotifyRecordToDpu.notifyId = 42U;
+    mem.PokeSqElem(0, sqe);
+    mem.PokeSqPi(1);
+
+    std::atomic<bool> exited{false};
+    std::thread runner([&pipe, &exited]() {
+        (void)pipe.Run();
+        exited = true;
+    });
+    ThreadJoiner joiner(runner, [&pipe]() {
+        pipe.RequestDestroy();
+    });
+    ASSERT_TRUE(WaitUntil([&exited]() {
+        return exited.load();
+    }));
+    runner.join();
+
+    EXPECT_EQ(0u, pipe.SqMeta()->ci);
+    EXPECT_EQ(1u, reportCount);
+    EXPECT_EQ(Hccl::TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD, reportedType);
+    EXPECT_TRUE(reportedFailed);
+    EXPECT_EQ(42U, reportedNotifyId);
+}
+
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_CommFence_When_ReporterInjected_Expect_Reported)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+
+    MOCKER(&Hccl::FlushManager::Flush).stubs().will(returnValue(HCCL_SUCCESS));
+
+    uint32_t reportCount = 0;
+    bool reportedFailed = true;
+    Hccl::TaskParamType reportedType = Hccl::TaskParamType::TASK_AICPU_KERNEL;
+    pipe.SetDfxReporter(TaskDfxReporter{
+        []() -> uint64_t {
+            return 0;
+        },
+        [&](Hccl::TaskParam& taskParam, bool isFailed, const TaskDfxCtx&) {
+            ++reportCount;
+            reportedType = taskParam.taskType;
+            reportedFailed = isFailed;
+        }});
+
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_COMM_FENCE;
+    sqe.taskId = 3;
+    mem.PokeSqElem(0, sqe);
+    mem.PokeSqPi(1);
+
+    std::thread runner([&pipe]() {
+        (void)pipe.Run();
+    });
+    ThreadJoiner joiner(runner, [&pipe]() {
+        pipe.RequestDestroy();
+    });
+    ASSERT_TRUE(WaitUntil([&pipe]() {
+        return LoadCursor(&pipe.SqMeta()->ci) == 1u;
+    }));
+    pipe.RequestDestroy();
+    runner.join();
+
+    EXPECT_EQ(1u, reportCount);
+    EXPECT_EQ(Hccl::TaskParamType::TASK_DPU_THREAD_FENCE, reportedType);
+    EXPECT_FALSE(reportedFailed);
 }
 
 TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyWaitTimeout_Expect_TimeoutCqe)
@@ -1545,7 +1874,8 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyWait_When_NamecardGiven_Expect_SqeSub
     param.layout = mem.Layout();
     param.threadHandle = reinterpret_cast<ThreadHandle>(entity.get());
     param.notifyNum = NOTIFY_TEST_NUM;
-    ASSERT_EQ(0u, RunDpuQueueNamecardRestore(&param));
+    std::vector<uint8_t> args = MakeNamecardArgs(param);
+    ASSERT_EQ(0u, RunDpuQueueNamecardRestore(args.data()));
 
     EXPECT_EQ(HCCL_SUCCESS, entity->LocalNotifyWait(3, 7));
 
@@ -1588,15 +1918,19 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyRecord_When_DstVariants_Expect_Matche
     // 对端是 DPU 线程：烧对端的 host 视角绝对地址（notifyHostAddr + dstNotifyIdx）
     uint8_t devShmem[NOTIFY_TEST_NUM] = {0};
     uint8_t hostShmem[NOTIFY_TEST_NUM] = {0};
+    uint32_t notifyIdShmem[NOTIFY_TEST_NUM] = {0};
+    notifyIdShmem[5] = 0x1234U;
     CpuDeviceThread dpuDst("dpuDst", 0, static_cast<uint32_t>(DevType::DEV_TYPE_950));
     dpuDst.SetQueueNamecard(
         mem.SqDesc(), mem.CqDesc(), NOTIFY_TEST_NUM, reinterpret_cast<uint64_t>(hostShmem),
-        reinterpret_cast<uint64_t>(devShmem));
+        reinterpret_cast<uint64_t>(devShmem), notifyIdShmem);
     EXPECT_EQ(HCCL_SUCCESS, entity->LocalNotifyRecord(reinterpret_cast<ThreadHandle>(&dpuDst), 5));
 
     DpuSqe got = mem.PeekSqElem(0);
     EXPECT_EQ(static_cast<uint16_t>(DPU_OP_THREAD_NOTIFY_RECORD_TO_DPU), got.opKind);
     EXPECT_EQ(reinterpret_cast<uint64_t>(hostShmem + 5), got.u.threadNotifyRecordToDpu.addr);
+    // 上报要目的 notify 的真实 id：由提交侧按目的 handle 从 id 表解析后随 SQE 带过去
+    EXPECT_EQ(0x1234U, got.u.threadNotifyRecordToDpu.notifyId);
     EXPECT_EQ(0u, got.taskId);
 
     // 对端是 NPU 线程：地址口径不适用，退化为 notifyId
@@ -1708,7 +2042,8 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyShmAddr_When_IdxAndNamecard_Expect_Ad
     param.notifyDevAddr = reinterpret_cast<uint64_t>(devShmem);
     param.notifyHostAddr = reinterpret_cast<uint64_t>(hostShmem);
     param.notifyNum = NOTIFY_TEST_NUM;
-    ASSERT_EQ(0u, RunDpuQueueNamecardRestore(&param));
+    std::vector<uint8_t> args = MakeNamecardArgs(param);
+    ASSERT_EQ(0u, RunDpuQueueNamecardRestore(args.data()));
 
     // 名片的两个 notify 地址各自随下标偏移一字节
     EXPECT_EQ(HCCL_SUCCESS, entity->GetNotifyDevShmAddr(7, shmAddr));

@@ -26,6 +26,13 @@ extern "C" __attribute__((visibility("default"))) uint32_t RunCpuThreadNotifyAdd
         return CPU_NOTIFY_ADDR_UPDATE_FAIL;
     }
     const auto* param = reinterpret_cast<const hccl::CpuThreadNotifyAddrUpdateParam*>(args);
+    // 尾表长度由 notifyNum 决定，块不带长度：魔数拦截 host 未追加 id 表或两侧布局不一致
+    if (param->magic != hccl::DPU_PARAM_MAGIC) {
+        HCCL_ERROR(
+            "[RunCpuThreadNotifyAddrUpdate] param magic mismatch, got[0x%x] expect[0x%x], kernel/host version skewed",
+            param->magic, hccl::DPU_PARAM_MAGIC);
+        return CPU_NOTIFY_ADDR_UPDATE_FAIL;
+    }
     if (param->threadHandle == 0 || param->notifyNum == 0 || param->notifyHostAddr == 0 || param->notifyDevAddr == 0) {
         HCCL_ERROR(
             "[RunCpuThreadNotifyAddrUpdate] invalid param, threadHandle[0x%llx], notifyNum[%u], "
@@ -34,6 +41,13 @@ extern "C" __attribute__((visibility("default"))) uint32_t RunCpuThreadNotifyAdd
         return CPU_NOTIFY_ADDR_UPDATE_FAIL;
     }
 
+    // 尾部 id 表长度由 notifyNum 推出，参数块本身不带长度，越界只能在这里拦
+    if (param->notifyNum > hccl::DPU_THREAD_NOTIFY_NUM_MAX) {
+        HCCL_ERROR(
+            "[RunCpuThreadNotifyAddrUpdate] notifyNum[%u] exceeds limit[%u], param block may be mismatched",
+            param->notifyNum, hccl::DPU_THREAD_NOTIFY_NUM_MAX);
+        return CPU_NOTIFY_ADDR_UPDATE_FAIL;
+    }
     auto threadHandle = param->threadHandle;
     HcclResult unwrapRet = hccl::UnwrapThreadHandle(threadHandle);
     if (unwrapRet != HCCL_SUCCESS) {
@@ -47,6 +61,7 @@ extern "C" __attribute__((visibility("default"))) uint32_t RunCpuThreadNotifyAdd
         HCCL_ERROR("[RunCpuThreadNotifyAddrUpdate] dpu thread not found, handle[0x%llx]", param->threadHandle);
         return CPU_NOTIFY_ADDR_UPDATE_FAIL;
     }
-    thread->UpdateNotifyInfo(param->notifyNum, param->notifyHostAddr, param->notifyDevAddr);
+    thread->UpdateNotifyInfo(
+        param->notifyNum, param->notifyHostAddr, param->notifyDevAddr, reinterpret_cast<const uint32_t*>(param + 1));
     return CPU_NOTIFY_ADDR_UPDATE_OK;
 }

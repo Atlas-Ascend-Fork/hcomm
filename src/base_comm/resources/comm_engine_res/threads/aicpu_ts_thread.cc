@@ -343,6 +343,21 @@ HcclResult AicpuTsThread::LocalNotifyWait([[maybe_unused]] uint32_t notifyId) co
     return HCCL_E_NOT_SUPPORT;
 }
 
+void AicpuTsThread::ReportNotifyRecordDfxSlot(Hccl::StreamLite* streamLite, uint32_t taskId, uint32_t notifyId) const
+{
+    auto* slot = streamLite->NextTaskSlot();
+    slot->taskType = Hccl::TaskParamTypeVal::TASK_NOTIFY_RECORD;
+    slot->sqId = streamLite->GetSqId();
+    slot->taskId = taskId;
+    const void* opInfo = streamLite->GetLatestDfxOpInfo();
+    slot->dfxOpInfo = (opInfo != nullptr) ? ReinterpretAs<u64>(opInfo) : DFX_INVALID_U64;
+    slot->linkType = Hccl::DfxLinkTypeVal::LINK_ONCHIP;
+    slot->transportType = static_cast<u8>(Hccl::DfxTransportType::DFX_TRANSPORT_TYPE_LOCAL);
+    slot->channelHandle = DFX_INVALID_U64;
+    slot->taskPara.Notify.notifyId = notifyId;
+    PLF_CONFIG_INFO(Hccl::PLF_TASK, "[%s] %s", __func__, slot->Describe().c_str());
+}
+
 HcclResult AicpuTsThread::LocalNotifyRecord(uint32_t notifyId) const
 {
     if (fakeDeviceRes_) { // host侧流导出线程无流，无法作为record src提交SQE
@@ -355,17 +370,7 @@ HcclResult AicpuTsThread::LocalNotifyRecord(uint32_t notifyId) const
 
     CHK_RET(pImpl_->NotifyRecordLoc(notifyId));
 
-    auto* slot = streamLite->NextTaskSlot();
-    slot->taskType = Hccl::TaskParamTypeVal::TASK_NOTIFY_RECORD;
-    slot->sqId = streamLite->GetSqId();
-    slot->taskId = taskId;
-    const void* notifyRecordOpInfo = streamLite->GetLatestDfxOpInfo();
-    slot->dfxOpInfo = (notifyRecordOpInfo != nullptr) ? ReinterpretAs<u64>(notifyRecordOpInfo) : DFX_INVALID_U64;
-    slot->linkType = Hccl::DfxLinkTypeVal::LINK_ONCHIP;
-    slot->transportType = static_cast<u8>(Hccl::DfxTransportType::DFX_TRANSPORT_TYPE_LOCAL);
-    slot->channelHandle = DFX_INVALID_U64;
-    slot->taskPara.Notify.notifyId = notifyId;
-    PLF_CONFIG_INFO(Hccl::PLF_TASK, "[%s] %s", __func__, slot->Describe().c_str());
+    ReportNotifyRecordDfxSlot(streamLite, taskId, notifyId);
 
     return HCCL_SUCCESS;
 }
@@ -383,7 +388,14 @@ AicpuTsThread::LocalNotifyRecord([[maybe_unused]] ThreadHandle dstThread, [[mayb
     uint64_t devShmAddr = 0;
     HcclResult ret = dst->GetNotifyDevShmAddr(dstNotifyIdx, devShmAddr);
     if (ret == HCCL_SUCCESS) {
+        Hccl::StreamLite* streamLite = static_cast<Hccl::StreamLite*>(GetStreamLitePtr());
+        CHK_PTR_NULL(streamLite);
+        u32 taskId = streamLite->GetRtsq()->GetTaskId();
         CHK_RET(pImpl_->P2PWriteValue(devShmAddr, 1));
+
+        uint32_t dstNotifyId = INVALID_U32;
+        (void)dst->GetDfxNotifyId(dstNotifyIdx, dstNotifyId);
+        ReportNotifyRecordDfxSlot(streamLite, taskId, dstNotifyId);
         return HCCL_SUCCESS;
     }
     if (ret != HCCL_E_NOT_SUPPORT) {

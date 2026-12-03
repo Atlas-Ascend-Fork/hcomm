@@ -14,6 +14,7 @@
 #include <memory>
 #include <new>
 #include <thread>
+#include "base_comm_node_accessors.h"
 #include "cpu_queue_kernel_entrance.h"
 #include "common/cast_utils_pub.h"
 #include "hccl_common.h"
@@ -37,6 +38,7 @@ CpuThread::~CpuThread()
     // 派生析构先于基类析构执行：本类必须先终止 kernel 再收队列管道，基类析构随后才释放 DPUTAG
     (void)DeInit();
     ResetQueuePipe();
+    ReleaseNotifyIds();
 }
 
 HcclResult CpuThread::Init()
@@ -133,7 +135,6 @@ HcclResult CpuThread::PrepareAndLaunchQueueKernel()
 
     stream_.reset(new (std::nothrow) Stream(rtStream_));
     CHK_SMART_PTR_NULL(stream_);
-    // 回执的 stream id 用本线程真实流：执行段写 CQE 时取这里
     dpuTaskPipe_->SetDfxStreamId(static_cast<uint32_t>(stream_->id()));
 
     CHK_RET(LaunchDpuQueueKernel());
@@ -186,7 +187,46 @@ HcclResult CpuThread::InitNotifyShmem()
         HCCL_ERROR("[CpuThread][%s] memset_s failed, ret[%d]", __func__, memRet);
         return HCCL_E_MEMORY;
     }
+    AllocNotifyIds(notifyNum_);
     return HCCL_SUCCESS;
+}
+
+void CpuThread::AllocNotifyIds(uint32_t notifyNum)
+{
+    notifyIds_.assign(notifyNum, UINT32_MAX);
+    const HcclResult ret = hcomm::GetCpuThreadNotifyIdManager().AllocNotifyIds(notifyNum, notifyIds_);
+    if (ret != HCCL_SUCCESS) {
+        // id 只用于 DFX 标识，分配失败不能阻断 notify 本身的收发
+        HCCL_ERROR("[CpuThread][%s] alloc notify id failed, notifyNum[%u], ret[%d]", __func__, notifyNum, ret);
+        notifyIds_.assign(notifyNum, UINT32_MAX);
+    }
+}
+
+void CpuThread::SupplementNotifyIds(uint32_t oldNum, uint32_t newNum)
+{
+    // 老下标 id 保持不变，避免 device 侧 DFX 标识漂移
+    notifyIds_.resize(newNum, UINT32_MAX);
+    if (newNum <= oldNum) {
+        return;
+    }
+    std::vector<uint32_t> added;
+    const HcclResult ret = hcomm::GetCpuThreadNotifyIdManager().AllocNotifyIds(newNum - oldNum, added);
+    if (ret != HCCL_SUCCESS) {
+        // id 只用于 DFX 标识，分配失败不能阻断 notify 本身的收发
+        HCCL_ERROR("[CpuThread][%s] alloc notify id failed, notifyNum[%u], ret[%d]", __func__, newNum - oldNum, ret);
+        return;
+    }
+    for (size_t i = 0; i < added.size(); ++i) {
+        notifyIds_[oldNum + i] = added[i];
+    }
+}
+
+void CpuThread::ReleaseNotifyIds()
+{
+    if (!notifyIds_.empty()) {
+        (void)hcomm::GetCpuThreadNotifyIdManager().FreeNotifyIds(static_cast<uint32_t>(notifyIds_.size()), notifyIds_);
+        notifyIds_.clear();
+    }
 }
 
 HcclResult CpuThread::CreateCpuTaskPipe()
@@ -195,7 +235,7 @@ HcclResult CpuThread::CreateCpuTaskPipe()
     dpuTaskPipe_ = std::unique_ptr<CpuTaskPipe>(new (std::nothrow) CpuTaskPipe());
     CHK_SMART_PTR_NULL(dpuTaskPipe_);
     CHK_RET(dpuTaskPipe_->Init(queueLayout_));
-    dpuTaskPipe_->SetNotifyInfo(notifyNum_, notifyAddr_);
+    dpuTaskPipe_->SetNotifyInfo(notifyNum_, notifyAddr_, notifyIds_.data());
     dpuTaskPipe_->SetDevId(args_.devId);
     dpuTaskPipe_->SetThreadHandle(ReinterpretAs<ThreadHandle>(this));
     return HCCL_SUCCESS;
@@ -277,6 +317,7 @@ void CpuThread::ResetQueueModeResources()
 {
     ResetQueuePipe();
     notifyAddr_ = nullptr;
+    ReleaseNotifyIds();
     queueLayout_ = DpuSyncLayout{};
     int32_t deviceLogicId = 0;
     if (ResolveDeviceLogicId(deviceLogicId) != HCCL_SUCCESS) {
@@ -354,6 +395,7 @@ HcclResult CpuThread::SupplementNotify(uint32_t notifyNum)
     CHK_RET(ResolveDeviceLogicId(deviceLogicId));
     dpuTaskPipe_->SetNotifyInfo(0U, nullptr);
     notifyAddr_ = nullptr;
+    // id 表不随内存重分配释放：老 id 被回收后可能被其他线程复用
     shmemMgr_.Free(DPU_NOTIFY_TAG, deviceLogicId);
     const HcclResult reallocRet = [&]() -> HcclResult {
         try {
@@ -365,6 +407,7 @@ HcclResult CpuThread::SupplementNotify(uint32_t notifyNum)
                 HCCL_ERROR("[CpuThread][%s] memset_s failed, ret[%d]", __func__, memRet);
                 return HCCL_E_MEMORY;
             }
+            SupplementNotifyIds(notifyNum_, newNum);
             return HCCL_SUCCESS;
         } catch (const std::exception& e) {
             HCCL_ERROR("[CpuThread][%s] exception caught: %s", __func__, e.what());
@@ -377,10 +420,11 @@ HcclResult CpuThread::SupplementNotify(uint32_t notifyNum)
     if (reallocRet != HCCL_SUCCESS) {
         shmemMgr_.Free(DPU_NOTIFY_TAG, deviceLogicId);
         notifyAddr_ = nullptr;
+        ReleaseNotifyIds();
         return reallocRet;
     }
     notifyNum_ = newNum;
-    dpuTaskPipe_->SetNotifyInfo(notifyNum_, notifyAddr_);
+    dpuTaskPipe_->SetNotifyInfo(notifyNum_, notifyAddr_, notifyIds_.data());
     HCCL_INFO("[CpuThread][%s] notify shmem reallocated, notifyNum[%u]", __func__, notifyNum_);
     return HCCL_SUCCESS;
 }

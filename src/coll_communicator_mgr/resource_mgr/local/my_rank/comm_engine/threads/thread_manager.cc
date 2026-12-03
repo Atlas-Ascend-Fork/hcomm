@@ -185,11 +185,36 @@ HcclResult ThreadMgr::HcclThreadAcquireV2(
         threadId.push_back(id);
     }
 
+    // 4. 队列线程的 DFX 出口随句柄一起就绪：返回即可直接下发任务
+    AttachThreadTaskDfxReporter(engine, type, threads, threadNum);
+
     HCCL_INFO(
         "[ThreadMgr][%s] Hcom[%s] HcclThreadAcquire done: engine[%s] threadNum[%u]%s", __func__, commId_.c_str(),
         GetEnumToString(GetCommEngineStatusStrMap(), engine).c_str(), threadNum,
         (engine == COMM_ENGINE_AICPU) ? " (AICPU token ready)" : "");
     return HCCL_SUCCESS;
+}
+
+void ThreadMgr::AttachThreadTaskDfxReporter(
+    CommEngine engine, ThreadType type, const ThreadHandle* threads, uint32_t threadNum)
+{
+    // 仅队列通道有线程级上报；TaskService 通道的状态由上层自持
+    if (engine != COMM_ENGINE_AICPU || type != THREAD_TYPE_CPU || !threadTaskDfxReporterProvider_) {
+        return;
+    }
+
+    TaskDfxReporter reporter = threadTaskDfxReporterProvider_();
+    for (u32 i = 0; i < threadNum; ++i) {
+        std::shared_ptr<Thread> thread;
+        if (GetThread(threads[i], thread) != HCCL_SUCCESS) {
+            continue;
+        }
+        auto cpuThread = std::dynamic_pointer_cast<CpuThread>(thread);
+        if (cpuThread == nullptr || cpuThread->GetTaskPipe() == nullptr) {
+            continue;
+        }
+        cpuThread->GetTaskPipe()->SetDfxReporter(reporter);
+    }
 }
 
 HcclResult
@@ -803,8 +828,8 @@ HcclResult ThreadMgr::GetThread(ThreadHandle handle, std::shared_ptr<Thread>& th
 HcclResult ThreadMgr::GetCpuThread(std::shared_ptr<Thread>& cpuThread) const
 {
     cpuThread = nullptr;
-    // DPU 线程按引擎落在两个池键下：(AICPU,CPU) 队列通道与 (CPU,CPU) TaskService 通道。一个通信域只走
-    // 其中一条（算子侧二选一），故至多命中其一；两条路产的都是 CpuThread 宿主薄壳，故两个键都查
+    // DPU 线程按引擎落在两个池键下：(AICPU,CPU) 队列通道、(CPU,CPU) TaskService 通道，一个通信域只走其一。
+    // 取首条成立的前提是单键内只有一条线程：hccl 侧 THREAD_TYPE_CPU 申请恒为 1，多条目时（下方告警）需按 handle 映射
     static const std::pair<CommEngine, ThreadType> dpuKeys[]
         = {{CommEngine::COMM_ENGINE_AICPU, ThreadType::THREAD_TYPE_CPU},
            {CommEngine::COMM_ENGINE_CPU, ThreadType::THREAD_TYPE_CPU}};

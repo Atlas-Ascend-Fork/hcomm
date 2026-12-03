@@ -14,11 +14,12 @@ namespace hcomm {
 
 constexpr uint32_t BYTE_SIZE = 8; // 一个字节占8位，用于比较赋值等，避免使用魔法数字
 
-DpuNotifyManager::DpuNotifyManager(int numEntries)
+DpuNotifyManager::DpuNotifyManager(int numEntries, uint32_t base)
 {
     if (numEntries <= 0) {
         numEntries = 1;
     }
+    idBase = base;
     byteSize = (numEntries + BYTE_SIZE - 1) / BYTE_SIZE;
     notifyIdBitMap = std::vector<unsigned char>(byteSize, 0x00);
     freeBit = std::vector<uint32_t>(byteSize, 0);
@@ -44,7 +45,7 @@ int DpuNotifyManager::AllocSingleNotifyId()
             notifyIdBitMap[i] |= (1 << freeBit[i]); // 设置为1
             size_t tmp = freeBit[i];                // 后续update会覆盖，所以先存起来。
             UpdateFreeBit(i);
-            return i * BYTE_SIZE + tmp;
+            return static_cast<int>(idBase + i * BYTE_SIZE + tmp);
         }
     }
     return -1; // 无可用资源
@@ -66,15 +67,16 @@ HcclResult DpuNotifyManager::AllocNotifyIds(
         return HCCL_E_PARA;
     }
 
-    std::lock_guard<std::mutex> lock(mtxAlloc_);
+    std::lock_guard<std::mutex> lock(mtxIdBitmap_); // 与 FreeNotifyIds 共用一把锁：两者改同一张位图
 
     notifyIds.resize(notifyNum);
 
     for (uint32_t i = 0; i < notifyNum; ++i) {
         int notifyId = AllocSingleNotifyId();
         if (notifyId == -1) {
-            // 空间不足，释放之前的申请，并报错
-            FreeNotifyIds(i, notifyIds);
+            for (uint32_t released = 0; released < i; ++released) {
+                FreeSingleNotifyId(notifyIds[released]);
+            }
             HCCL_ERROR("[DpuNotifyManager::%s] no free notify to alloc.", __func__);
             return HCCL_E_MEMORY;
         }
@@ -85,13 +87,13 @@ HcclResult DpuNotifyManager::AllocNotifyIds(
 
 void DpuNotifyManager::FreeSingleNotifyId(uint32_t notifyId)
 {
-    // 校验输入是否溢出
-    if (notifyId >= byteSize * BYTE_SIZE) {
+    if (notifyId < idBase || notifyId - idBase >= byteSize * BYTE_SIZE) {
         HCCL_INFO("[DpuNotifyManager::%s] no need to free.", __func__);
         return;
     }
-    uint32_t byteIndex = notifyId / BYTE_SIZE;
-    uint32_t bitIndex = notifyId % BYTE_SIZE;
+    const uint32_t localId = notifyId - idBase;
+    uint32_t byteIndex = localId / BYTE_SIZE;
+    uint32_t bitIndex = localId % BYTE_SIZE;
     notifyIdBitMap[byteIndex] &= ~(1 << bitIndex);
     UpdateFreeBit(byteIndex);
     return;
@@ -110,7 +112,7 @@ HcclResult DpuNotifyManager::FreeNotifyIds(uint32_t notifyNum, std::vector<uint3
         return HCCL_E_PARA;
     }
 
-    std::lock_guard<std::mutex> lock(mtxFree_);
+    std::lock_guard<std::mutex> lock(mtxIdBitmap_);
 
     for (uint32_t i = 0; i < notifyNum; ++i) {
         FreeSingleNotifyId(notifyIds[i]);
