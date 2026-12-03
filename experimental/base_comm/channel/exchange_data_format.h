@@ -55,7 +55,7 @@ struct RoCECapability {
         if (len < sizeof(RoCECapability)) {
             return false;
         }
-        if (memcpy_s(this, sizeof(RoCECapability), buffer, sizeof(RoCECapability)) < 0) {
+        if (memcpy_s(this, sizeof(RoCECapability), buffer, sizeof(RoCECapability)) != EOK) {
             return false;
         }
         return true;
@@ -67,7 +67,7 @@ struct RoCECapability {
             return false;
         }
         uint32_t magic;
-        if (memcpy_s(&magic, sizeof(magic), buffer, sizeof(magic)) < 0) {
+        if (memcpy_s(&magic, sizeof(magic), buffer, sizeof(magic)) != EOK) {
             return false;
         }
         return magic == EXCHANGE_DATA_MAGIC;

@@ -1376,7 +1376,7 @@ HcclResult TransportHeterogRoce::CreateHostMemForNotify(DeviceMem& devMem, u64 s
 
     devMem = DeviceMem::create(devVirAddr, size);
     s32 ret = memcpy_s(ptrVoid, notifyMem_.size(), &value, sizeof(u32));
-    if (ret < 0) {
+    if (ret != EOK) {
         HCCL_ERROR("memcpy_s fail[%d]", ret);
         return HCCL_E_MEMORY;
     }
