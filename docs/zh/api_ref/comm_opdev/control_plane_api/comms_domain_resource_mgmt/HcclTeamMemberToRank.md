@@ -44,13 +44,13 @@ HcclResult HcclTeamMemberToRank(
 | --- | --- |
 | HCCL_SUCCESS | 转换成功。 |
 | HCCL_E_PTR | comm、team或rankId为NULL。 |
-| HCCL_E_NOT_SUPPORT | comm不是CommunicatorV2通信域。 |
+| HCCL_E_NOT_SUPPORT | 当前产品不支持此接口。 |
 | HCCL_E_NOT_FOUND | team未在comm对应的Team管理器中注册。 |
 | HCCL_E_PARA | team不属于comm，或memberId超出Team成员范围。 |
 
 ## 约束说明
 
-1. 仅支持CommunicatorV2通信域。
+1. 本接口仅支持Ascend 950PR&950DT系列产品。
 2. team必须属于comm，并在调用期间保持有效。
 3. comm必须为有效的通信域句柄（由通信域创建接口获得，调用期间保持有效）。禁止传入空指针、野指针或已销毁的句柄。
 
