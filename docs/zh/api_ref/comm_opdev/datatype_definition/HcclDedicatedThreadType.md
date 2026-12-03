@@ -27,7 +27,7 @@ typedef enum {
 | HCCL_DED_THREAD_TYPE_AICPU_LAUNCH_GE | 图模式下用于AI CPU任务下发的专用线程。 |
 | HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_OPBASE | 单算子模式下用于AI CPU保序任务下发的专用线程。 |
 | HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_ACLGRAPH | aclgraph模式下用于AI CPU保序任务下发的专用线程。 |
-| HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_GE | 图模式下用于AI CPU保序任务下发的专用线程，需预先通过HcomSetAttachedStream设置附属流。 |
+| HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_GE | 图模式下用于AI CPU保序任务下发的专用线程，需预先设置附属流。 |
 | HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_DEVICE | 设备侧用于AI CPU保序任务下发的专用线程。 |
 
 ## 约束说明

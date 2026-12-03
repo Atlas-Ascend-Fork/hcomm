@@ -62,15 +62,14 @@ HcclResult HcclDedicatedThreadAcquire(HcclComm comm, HcclDedicatedThreadType use
 
    - **HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_OPBASE**: Caches the CPU_TS thread by **aclrtContext**. Repeated calls under the same context reuse the same thread.
    - **HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_ACLGRAPH**: Caches the CPU_TS thread by **aclrtContext**, with a cache independent of OPBASE.
-   - **HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_GE**: Obtains the thread from the attached stream that has been set. Before calling, set the attached stream through the **HcomSetAttachedStream** API. If it is not set, the returned thread handle is 0.
+   - **HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_GE**: Obtains the thread from the attached stream that has been set. If no attached stream is set, the returned thread handle is 0.
    - **HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_DEVICE**: Caches the AICPU_TS thread by communicator identifier.
 
-4. For the order-preservation types, the returned thread handle is 0 in the following scenarios (the API still returns **HCCL_SUCCESS**), indicating that no dedicated order-preservation thread needs to be created:
+4. For the order-preservation types, the returned thread handle is 0 in the following scenario (the API still returns **HCCL_SUCCESS**), indicating that no dedicated order-preservation thread needs to be created:
 
-   - When the number of communicators registered under the current context does not exceed the number of device AI CPU blocks, the OPBASE/ACLGRAPH/DEVICE/GE types do not create a dedicated thread.
-   - The GE type does not set an attached stream through **HcomSetAttachedStream**.
+   - The GE type does not have an attached stream set.
 
-5. In graph mode (when **useType** is **HCCL_DED_THREAD_TYPE_AICPU_LAUNCH_GE**), if the dedicated thread has not been cached in the communicator, the API does not actually create a thread, and the returned thread handle is 0.
+5. In graph mode (when **useType** is **HCCL_DED_THREAD_TYPE_AICPU_LAUNCH_GE**), if no attached stream is set, the API does not actually create a thread, and the returned thread handle is 0.
 
 6. Before calling the **HcclDedicatedThreadAcquire** API to allocate a dedicated thread, you must first call the **aclrtSetDevice** API on the same thread to specify **deviceId**.
 
@@ -97,7 +96,7 @@ The following is an example of allocating a dedicated thread in graph mode:
 // Communicator handle.
 HcclComm comm;
 // Allocate a dedicated thread of the AICPU_LAUNCH_GE type in graph mode.
-// If the thread is not cached in the communicator, the returned thread is 0 and the thread is not actually created.
+// If no attached stream is set, the returned thread is 0 and the thread is not actually created.
 ThreadHandle dedThread;
 HcclResult ret = HcclDedicatedThreadAcquire(comm, HCCL_DED_THREAD_TYPE_AICPU_LAUNCH_GE, 2, &dedThread);
 if (ret != HCCL_SUCCESS) {
@@ -116,7 +115,6 @@ HcclResult ret = HcclDedicatedThreadAcquire(comm, HCCL_DED_THREAD_TYPE_AICPU_ORD
 if (ret != HCCL_SUCCESS) {
     // Error handling.
 }
-// If orderThread is 0, no dedicated order-preservation thread is required, and the default dispatch path can be used directly.
 ```
 
 The following is an example of allocating a dedicated thread for order-preservation task dispatch in graph mode:
@@ -124,17 +122,13 @@ The following is an example of allocating a dedicated thread for order-preservat
 ```c
 // Communicator handle.
 HcclComm comm;
-// In graph mode, set the attached stream through HcomSetAttachedStream first.
-aclrtStream stream;
-aclrtCreateStream(&stream);
-HcomSetAttachedStream(nullptr, graphId, &stream, 1);
-// Allocate dedicated threads of the GE order-preservation type.
+// In graph mode, set the attached stream first, then allocate dedicated threads of the GE order-preservation type.
 ThreadHandle geOrderThread;
 HcclResult ret = HcclDedicatedThreadAcquire(comm, HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_GE, 1, &geOrderThread);
 if (ret != HCCL_SUCCESS) {
     // Error handling.
 }
-// If geOrderThread is 0, it indicates that no attached stream is set or no dedicated order-preservation thread is currently required.
+// If geOrderThread is 0, it indicates that no attached stream is set.
 ```
 
 The following shows an example of allocating a dedicated thread for device-side order-preservation task dispatch:

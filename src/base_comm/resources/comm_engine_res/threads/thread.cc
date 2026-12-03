@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <algorithm>
 #include <cstddef>
 #include <mutex>
 #include <shared_mutex>
@@ -364,6 +365,25 @@ static HcclResult FreeThreadHandlesLocked(
         }
         if (inHandle != mappedHandle) {
             deviceHandles.push_back(inHandle);
+        }
+
+        // order 控制流线程的持有者仅握 host 句柄，按入参收集的常规路径抓不到其 device 实体：
+        // 按引擎查该线程记录的导出句柄，补进 deviceHandles，随后续 kernel 统一下发到 device 销毁
+        if (IsOrderCtrlThread(mappedHandle)) {
+            for (CommEngine engine : {COMM_ENGINE_AICPU_TS, COMM_ENGINE_AICPU}) {
+                ThreadHandle exportedHandle = itC->second->FindThreadHandleByCommEngine(engine);
+                bool exported = exportedHandle != 0; // 该引擎是否导出过 device 实体
+                bool alreadyInDestroyList
+                    = exportedHandle == inHandle || exportedHandle == mappedHandle
+                      || std::find(deviceHandles.begin(), deviceHandles.end(), exportedHandle) != deviceHandles.end();
+                if (!exported || alreadyInDestroyList) {
+                    continue; // 未导出或已在销毁清单（入参带入/本批已收集），保持幂等
+                }
+                HCCL_INFO(
+                    "[%s] order ctrl thread[0x%llx] cascade destroy exported entity[0x%llx]", __func__, mappedHandle,
+                    exportedHandle);
+                deviceHandles.push_back(exportedHandle);
+            }
         }
 
         // 暂缓析构 host 侧线程，待 device 侧线程销毁（停止守护线程轮询）后再释放其 SQ/CQ 资源

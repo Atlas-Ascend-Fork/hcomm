@@ -29,7 +29,7 @@ typedef enum {
 | HCCL_DED_THREAD_TYPE_AICPU_LAUNCH_GE | Dedicated thread used for AI CPU task launch in graph mode. |
 | HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_OPBASE | Dedicated thread used for AI CPU ordered task launch in single operator mode. |
 | HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_ACLGRAPH | Dedicated thread used for AI CPU ordered task launch in aclgraph mode. |
-| HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_GE | Dedicated thread used for AI CPU ordered task launch in graph mode. An attached stream must be set in advance through **HcomSetAttachedStream**. |
+| HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_GE | Dedicated thread used for AI CPU ordered task launch in graph mode. An attached stream must be set in advance. |
 | HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_DEVICE | Dedicated thread used for AI CPU ordered task launch on the device side. |
 
 ## Constraints

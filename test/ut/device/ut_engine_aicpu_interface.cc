@@ -343,6 +343,36 @@ TEST_F(Test_Engine_Aicpu_Interface, BaseThreadInitPreservesHostFieldsAndRefreshe
     EXPECT_EQ(AicpuThreadProcess::AicpuThreadDestroy(&param), HCCL_SUCCESS);
 }
 
+static ThreadHandle g_indOpDestroyedHandle = 0;
+static HcommResult StubHcommThreadDestroyCapture(ThreadHandle handle)
+{
+    g_indOpDestroyedHandle = handle;
+    return HCOMM_SUCCESS;
+}
+
+// indop/导出通道线程不在 AicpuThreadProcess::threads_（登记于设备全局注册表）：
+// 销毁须兜底路由到 HcommThreadDestroy（含销毁回调，如 order Registry 反注册）
+TEST_F(Test_Engine_Aicpu_Interface, AicpuThreadDestroyFallsBackToGlobalRegistryForIndOpThreads)
+{
+    MOCKER_CPP(&AicpuThreadProcess::StopBackGroundThread).stubs();
+    g_indOpDestroyedHandle = 0;
+
+    HcommThreadEntity entity{};
+    entity.abiHeader = {HCOMM_THREAD_ENTITY_VERSION, HCOMM_THREAD_ENTITY_MAGIC_WORD, sizeof(HcommThreadEntity), 0};
+    constexpr ThreadHandle indOpThreadHandle = 0x4321;
+    entity.compatThreadHandle = indOpThreadHandle;
+    HcommThreadEntity* entities[]{&entity};
+    ThreadMgrAicpuParam param{};
+    param.threadNum = 1;
+    param.engine = COMM_ENGINE_AICPU_TS;
+    param.deviceHandle = entities;
+
+    MOCKER(HcommThreadDestroy).stubs().will(invoke(StubHcommThreadDestroyCapture));
+
+    EXPECT_EQ(AicpuThreadProcess::AicpuThreadDestroy(&param), HCCL_SUCCESS);
+    EXPECT_EQ(g_indOpDestroyedHandle, indOpThreadHandle);
+}
+
 TEST_F(Test_Engine_Aicpu_Interface, AicpuThreadDestroySkipsInvalidEntity)
 {
     HcommThreadEntity entity{};

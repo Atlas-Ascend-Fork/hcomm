@@ -83,7 +83,6 @@ private:
     HcclResult GetCurrentContext(u64& currentContext) const;
     HcclResult EnsureContextRes(u64 context);
     void UpdateGroupContextMapping(const std::string& group, u64 currentContext);
-    bool IsOrderLaunchDisabled(u64 currentContext);
 
     std::mutex mutex_;
     std::unordered_map<std::string, u64> groupCtxMap_;
@@ -99,7 +98,6 @@ private:
     // group -> GE 保序 LocalNotify（唯一所有者）。线程仅借用引用不销毁；换图重建线程时复用
     // （notify 身份跨图保持），仅 UnRegisterOrderLaunch/进程退出时销毁
     std::unordered_map<std::string, std::vector<std::unique_ptr<LocalNotify>>> groupGeNotifys_;
-    u32 blockNum_{0}; // AICPU block 数（懒加载缓存，0=未查询）
 };
 
 } // namespace hccl

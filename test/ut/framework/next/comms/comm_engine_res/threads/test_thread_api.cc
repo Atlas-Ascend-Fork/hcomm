@@ -2576,3 +2576,91 @@ TEST_F(TestHcclThread, AicpuSupplementUpdatesEntityBeforeExistingDeviceLaunch)
     EXPECT_EQ(reinterpret_cast<HcommThreadEntity*>(handle)->localNotifyNum, 2U);
     EXPECT_EQ(HcommThreadFree(&handle, 1), HCCL_SUCCESS);
 }
+
+// order 控制流线程以 host 句柄释放时，级联销毁其已发布的设备实体（先 device 后 host）
+TEST_F(TestHcclThread, OrderCtrlExportedThreadFreeCascadesEntityDestroy)
+{
+    bool isDeviceSide{false};
+    MOCKER(GetRunSideIsDevice).stubs().with(outBound(isDeviceSide)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+
+    g_destroyCalled = false;
+    g_aliveAtDestroy = -1;
+    g_destroyDeviceHandle = 0;
+    g_destroyListNum = 0;
+    SpyThreadForFree::aliveCount = 0;
+
+    auto spyThread = std::make_shared<SpyThreadForFree>();
+    ThreadHandle hostHandle = reinterpret_cast<ThreadHandle>(spyThread.get());
+    ThreadHandle entityHandle = hostHandle + 0x2000;
+    ASSERT_EQ(SaveThreads(std::vector<std::shared_ptr<Thread>>{spyThread}), HCCL_SUCCESS);
+    ASSERT_EQ(spyThread->AddThreadHandleToMap(COMM_ENGINE_AICPU_TS, entityHandle), HCCL_SUCCESS);
+    MarkOrderCtrlThread(hostHandle);
+    EXPECT_TRUE(IsOrderCtrlThread(hostHandle));
+    spyThread.reset(); // 释放测试栈引用，仅剩全局映射表持有 host 线程
+
+    MOCKER_CPP(&AicpuThreadLaunchMgr::ThreadKernelLaunchDestroy).stubs().will(invoke(StubThreadKernelLaunchDestroy));
+
+    EXPECT_EQ(FreeThreads(&hostHandle, 1, nullptr), HCCL_SUCCESS);
+
+    EXPECT_TRUE(g_destroyCalled);
+    EXPECT_EQ(g_destroyListNum, 1U);
+    EXPECT_EQ(g_destroyDeviceHandle, entityHandle);
+    EXPECT_EQ(g_aliveAtDestroy, 1);             // device 侧销毁时 host 线程仍存活
+    EXPECT_EQ(SpyThreadForFree::aliveCount, 0); // FreeThreads 返回后 host 线程已释放
+    EXPECT_FALSE(IsOrderCtrlThread(hostHandle));
+}
+
+// order 控制流线程未导出（句柄未发布）时，host 释放不触发设备侧销毁
+TEST_F(TestHcclThread, OrderCtrlThreadWithoutExportSkipsDeviceDestroy)
+{
+    bool isDeviceSide{false};
+    MOCKER(GetRunSideIsDevice).stubs().with(outBound(isDeviceSide)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+
+    SpyThreadForFree::aliveCount = 0;
+    auto spyThread = std::make_shared<SpyThreadForFree>();
+    ThreadHandle hostHandle = reinterpret_cast<ThreadHandle>(spyThread.get());
+    ASSERT_EQ(SaveThreads(std::vector<std::shared_ptr<Thread>>{spyThread}), HCCL_SUCCESS);
+    MarkOrderCtrlThread(hostHandle);
+    spyThread.reset();
+
+    MOCKER_CPP(&AicpuThreadLaunchMgr::ThreadKernelLaunchDestroy).expects(never());
+
+    EXPECT_EQ(FreeThreads(&hostHandle, 1, nullptr), HCCL_SUCCESS);
+    EXPECT_EQ(SpyThreadForFree::aliveCount, 0);
+    EXPECT_FALSE(IsOrderCtrlThread(hostHandle));
+}
+
+// 调用方直接传设备实体句柄时走原有收集路径，级联不重复入列（幂等）
+TEST_F(TestHcclThread, OrderCtrlThreadFreeByEntityHandleDestroysOnce)
+{
+    bool isDeviceSide{false};
+    MOCKER(GetRunSideIsDevice).stubs().with(outBound(isDeviceSide)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+
+    g_destroyCalled = false;
+    g_aliveAtDestroy = -1;
+    g_destroyDeviceHandle = 0;
+    g_destroyListNum = 0;
+    SpyThreadForFree::aliveCount = 0;
+
+    auto spyThread = std::make_shared<SpyThreadForFree>();
+    ThreadHandle hostHandle = reinterpret_cast<ThreadHandle>(spyThread.get());
+    ThreadHandle entityHandle = hostHandle + 0x2000;
+    ASSERT_EQ(SaveThreads(std::vector<std::shared_ptr<Thread>>{spyThread}), HCCL_SUCCESS);
+    ASSERT_EQ(FillThreadD2HMap(&entityHandle, &hostHandle, 1), HCCL_SUCCESS);
+    ASSERT_EQ(spyThread->AddThreadHandleToMap(COMM_ENGINE_AICPU_TS, entityHandle), HCCL_SUCCESS);
+    MarkOrderCtrlThread(hostHandle);
+    spyThread.reset();
+
+    MOCKER_CPP(&AicpuThreadLaunchMgr::ThreadKernelLaunchDestroy).stubs().will(invoke(StubThreadKernelLaunchDestroy));
+
+    EXPECT_EQ(FreeThreads(&entityHandle, 1, nullptr), HCCL_SUCCESS);
+
+    EXPECT_TRUE(g_destroyCalled);
+    EXPECT_EQ(g_destroyListNum, 1U);
+    EXPECT_EQ(g_destroyDeviceHandle, entityHandle);
+    EXPECT_EQ(SpyThreadForFree::aliveCount, 0);
+    EXPECT_FALSE(IsOrderCtrlThread(hostHandle));
+}

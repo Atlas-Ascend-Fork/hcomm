@@ -23,7 +23,7 @@ device/
 ├── aicpu_thread_kernel.h                       # extern "C" 线程入口声明（RunAicpuThreadInit 等）
 ├── aicpu_thread_kernel.cc                      # 线程入口实现，委托给 AicpuThreadProcess
 ├── aicpu_thread_process.h                      # 线程管理类声明（静态方法 + 静态成员）
-├── aicpu_thread_process.cc                     # 线程管理实现（Init/Destroy/BackgroundThread，DPU 线程建实体与销毁分支）
+├── aicpu_thread_process.cc                     # 线程管理实现（Init/Destroy/BackgroundThread，DPU 线程建实体与销毁分支，indop 句柄全局注册表兜底销毁）
 ├── aicpu_rtsq_poll_daemon.h                    # RTSQ 轮询守护类声明（单例，继承 Hccl::DaemonFunc）
 ├── aicpu_rtsq_poll_daemon.cc                   # Call() 实现：遍历线程 → PollCompletion
 ├── cpu_device_thread.h                         # DPU 线程 device 侧实体声明（CpuDeviceThread、MakeCpuDeviceThread）
@@ -55,7 +55,7 @@ device/
 |------|------|
 | `static HcclResult InitThreads(ThreadMgrAicpuParam* param)` | 创建并注册 AICPU 线程，向入参中的 `HcommThreadEntity` 指针数组回填 `compatThreadHandle`。 |
 | `static HcclResult AicpuThreadInit(ThreadMgrAicpuParam* param)` | 线程初始化入口（设设备、初始化线程、启动后台线程）。 |
-| `static HcclResult AicpuThreadDestroy(ThreadMgrAicpuParam* param)` | 按入参中的 `HcommThreadEntity` 指针数组读取 `compatThreadHandle` 并销毁指定线程，线程列表清空时停止后台线程。 |
+| `static HcclResult AicpuThreadDestroy(ThreadMgrAicpuParam* param)` | 按入参中的 `HcommThreadEntity` 指针数组读取 `compatThreadHandle` 并销毁指定线程；句柄不在 `threads_` 时（indop/导出通道线程，登记于设备全局注册表）收集后锁外兜底经 `HcommThreadDestroy` 销毁并触发进程级销毁回调（如 order Registry 反注册），失败仅告警跳过；线程列表清空时停止后台线程。 |
 | `static HcclResult AicpuThreadSupplementNotify(ThreadMgrAicpuParam* param)` | 补充通知线程。 |
 | `static const std::vector<std::shared_ptr<hccl::Thread>>& GetThreads()` | 获取当前已注册的线程列表（需持读锁）。 |
 | `static std::shared_mutex& GetMutex()` | 获取线程列表读写锁。 |
