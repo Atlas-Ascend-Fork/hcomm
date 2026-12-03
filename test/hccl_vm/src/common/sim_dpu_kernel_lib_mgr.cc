@@ -11,6 +11,7 @@
 #define HCCL_VM_MODULE "DPU_KERNEL_MGR_STUB"
 
 #include "sim_dpu_kernel_lib_mgr.h"
+#include <atomic>
 #include <cstdlib>
 #include <dlfcn.h>
 #include <thread>
@@ -22,6 +23,18 @@
 #include "runtime_state/db_sim_runner_common.h"
 
 namespace sim {
+
+namespace {
+    // DPU kernel 入口（hcomm ccl_dpu.ini）：RunDpuRpcSrvLaunch=旧流程（TaskService/RPC），
+    // 其余（含 RunDpuRpcSrvLaunchNew 新流程及未知名）一律按新流程。
+    constexpr const char* OLD_DPU_KERNEL_ENTRY = "RunDpuRpcSrvLaunch";
+
+    bool IsOldDpuKernelEntry(const std::string& kernelName) { return kernelName == OLD_DPU_KERNEL_ENTRY; }
+
+    // 进程级新旧流程标记：新老流程由部署形态决定（单进程单流程），launch 时刻唯一知情，
+    // last-launch-wins；读写均无锁（relaxed 足够：store 先于线程孵化，读者经孵化因果链可见）
+    std::atomic<bool> s_oldDpuFlow{false};
+} // namespace
 
 DpuKernelLibManager::DpuKernelLibManager() = default;
 
@@ -104,10 +117,15 @@ void DpuKernelLibManager::Launch(const std::string& kernelName, DpuKernelFunc fn
     // 同 taskPipe 重复 launch 会分配新 slot——非幂等，旧流终止新流起号，属已接受取舍）。
     const uint64_t commKeySnapshot = sim::runtime::g_cur_comm_key;
     const uint64_t deviceKeySnapshot = sim::runtime::g_cur_device_key;
+    const bool isOldFlow = IsOldDpuKernelEntry(kernelName);
+    s_oldDpuFlow.store(isOldFlow, std::memory_order_relaxed);
     uint32_t slotSnapshot = 0;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        slotSnapshot = m_dpuThreadSlots[deviceKeySnapshot]++;
+        if (!isOldFlow) {
+            // 旧流程任务挂 DpuDeviceInfo 真实流，不占虚拟流 slot
+            slotSnapshot = m_dpuThreadSlots[deviceKeySnapshot]++;
+        }
     }
     if (slotSnapshot >= DPU_VIRTUAL_STREAM_MAX_THREADS) {
         HCCL_VM_WARN(
@@ -127,6 +145,8 @@ void DpuKernelLibManager::Launch(const std::string& kernelName, DpuKernelFunc fn
 
     HCCL_VM_INFO("DPU kernel {} launched successfully", kernelName);
 }
+
+bool DpuKernelLibManager::IsOldDpuFlow() { return s_oldDpuFlow.load(std::memory_order_relaxed); }
 
 void DpuKernelLibManager::Cleanup()
 {

@@ -30,6 +30,9 @@ public:
 
     void Launch(const std::string& kernelName, DpuKernelFunc fn, void* hostArgs, size_t argsSize);
 
+    // 判断最近一次 DPU kernel launch 是否为旧流程（进程级，入口名 "RunDpuRpcSrvLaunch" 判定）
+    static bool IsOldDpuFlow();
+
     void Cleanup();
 
 private:

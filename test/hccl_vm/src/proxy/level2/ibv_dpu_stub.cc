@@ -28,6 +28,7 @@
 #include "runtime_state/db_sim_runner_common.h"
 #include "ibv_dpu_stub.h"
 #include "hccl_proxy_common.h"
+#include "sim_dpu_kernel_lib_mgr.h"
 
 static uint64_t GetElapsedUs()
 {
@@ -54,6 +55,15 @@ static constexpr uint8_t DPU_PROTOCOL_ROCE = 2;
 
 static uint64_t GetDpuStreamIdByDeviceId(uint32_t deviceId)
 {
+    // 旧流程→ 标准 SQE 与 hostDPU SQE 共用 DpuDeviceInfo.stream_id（PR#1164 前模型）；
+    // 新流程 → 每 DPU 线程一条虚拟流。
+    if (sim::DpuKernelLibManager::IsOldDpuFlow()) {
+        auto dpuRet = sim::runtime::Db::GetOneByPred<sim::runtime::DpuDeviceInfo>(
+            HcclSim::Storage::Eq(&sim::runtime::DpuDeviceInfo::device_id, deviceId));
+        if (dpuRet.ok() && dpuRet->stream_id != 0) {
+            return dpuRet->stream_id;
+        }
+    }
     // 归属流随调用线程：slot 取 launch 快照 TLS（每条 DPU 线程各自持有，wait 与数据任务共流保程序序）；
     // 非 DPU 线程 TLS 默认 0；deviceId 取 QP 侧权威值
     return HcclSim::MakeDpuVirtualStreamId(deviceId, sim::runtime::g_dpuThreadSlot);
