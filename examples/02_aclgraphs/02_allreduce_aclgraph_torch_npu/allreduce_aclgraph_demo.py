@@ -34,12 +34,11 @@ torch.npu.NPUGraph 把 aclmdlRICaptureBegin/End/ExecuteAsync 封装为
 
 运行前提：
   - 安装 torch + torch_npu，CANN >= 8.5
-  - 多卡环境，通过 torchrun / mpirun 拉起，HCCL 后端
-运行示例：
-  torchrun --nproc_per_node=2 allreduce_aclgraph_demo.py
+  - 多卡环境，通过 torchrun 拉起，HCCL 后端
+运行方式：见同目录 Makefile（make run N=<卡数>）及 README.md。
 
-  参考：ACL Graph 基础 API 用法见 cann/runtime 仓示例
-  https://gitcode.com/cann/runtime/blob/master/example/2_advanced_features/model_ri/0_simple_model/main.cpp
+参考：ACL Graph 基础 API 用法见 cann/runtime 仓示例
+https://gitcode.com/cann/runtime/blob/master/example/2_advanced_features/model_ri/0_simple_model/main.cpp
 """
 
 
@@ -70,6 +69,7 @@ def main() -> None:
     # ===== 4. 取回结果并打印 =====
     #    期望：out = 2 * sum(0..world_size-1) = world_size*(world_size-1)
     result = out.cpu().tolist()
+    print(f"[rank {rank}] AllReduce(sum) replayed {REPLAY_TIMES} times, out = {result}")
 
     # ===== 5. 释放（顺序约束见 §2.4）=====
     #    先 reset 图（释放 ACL mempool）→ 再 destroy_process_group（HCCL watchdog join）

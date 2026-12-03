@@ -91,7 +91,7 @@ The core ACL Graph APIs (`aclmdlRICaptureBegin` / `aclmdlRICaptureEnd` / `aclmdl
 
 Two things:
 
-1. **Drain HCCL watchdog** — The `ProcessGroupHCCL` background watchdog thread calls `aclrtEventQuery` to check collective completion. If it calls query during capture, the "event query" would also be written into the capture context. The `NPUGraph::capture_begin` function ([NPUGraph.cpp L240-340](https://github.com/Ascend/pytorch/blob/master/torch_npu/csrc/core/npu/NPUGraph.cpp#L240)) completes mempool binding and stream checking before calling `AclmdlRICaptureBegin`, ensuring the capture context is ready.
+1. **Defer status queries of in-graph events until after capture_end** — `ProcessGroupHCCL` calls `aclrtQueryEventStatus` to check collective completion (call chain `WorkHCCL::isCompleted()` → `NPUEvent::query()`). If an **event already captured into the graph** is queried during capture, the Runtime rejects the call with `ACL_ERROR_RT_EVENT_CAPTURED` (107028); the "event query" is **not** written into the capture DAG. The `NPUGraph::capture_begin` function ([NPUGraph.cpp L247-346](https://gitcode.com/Ascend/pytorch/blob/master/torch_npu/csrc/core/npu/NPUGraph.cpp#L247)) completes mempool binding and stream checking before calling `AclmdlRICaptureBegin`, ensuring the capture context is ready.
 2. **Route allocator to private pool** — Tensors allocated during capture have their lifecycle bound to `model_ri_`, and are released together with the mempool upon destruction.
 
 ### 2.3 Constraints During Capture (HCCL Perspective)
@@ -182,7 +182,7 @@ Categorized by "user-perceived impact", each category gives trigger conditions a
 
 | Failure Mode | Trigger Condition | Mitigation |
 | --------- | --------- | ------ |
-| `aclrtEventQuery` pollutes DAG | watchdog / user code calls query during capture | `NPUGraph::capture_begin` entry check + mempool pre-binding drain |
+| `aclrtQueryEventStatus` returns `ACL_ERROR_RT_EVENT_CAPTURED` (107028) | An **event captured into the graph** is queried during capture (e.g. user code calls `work.isCompleted()` / `NPUEvent::query()`) | Defer status queries of captured events until after `capture_end`; troubleshoot by error code 107028 — this is not DAG pollution |
 | `aclrtMemcpy` rejected in GLOBAL mode | Business has synchronous memory functions | Call `aclmdlRICaptureThreadExchangeMode` to downgrade to RELAXED |
 | Cross-stream tasks don't return to main stream | Cross-stream capture not ended on main stream | Strictly follow §2.3 capture topology design |
 | Default stream operations | `with torch.npu.stream(s_default)` nested during capture | Explicitly switch to non-default stream |
@@ -248,15 +248,15 @@ Complete examples are in the cann/runtime repository [`example/2_advanced_featur
 
 ## Appendix B: torch_npu Source Code Integration
 
-> This appendix is for internal developers, introducing how torch_npu wraps ACL Graph into PyTorch high-level APIs. The following source code is from the [Ascend/pytorch](https://github.com/Ascend/pytorch) public repository.
+> This appendix is for internal developers, introducing how torch_npu wraps ACL Graph into PyTorch high-level APIs. The following source code is from the [Ascend/pytorch](https://gitcode.com/Ascend/pytorch) public repository.
 
 ### B.1 C++ Core: `c10_npu::NPUGraph`
 
-Source file: [`torch_npu/csrc/core/npu/NPUGraph.cpp`](https://github.com/Ascend/pytorch/blob/master/torch_npu/csrc/core/npu/NPUGraph.cpp). The `capture_begin` call chain and `replay` implementation are in source lines L240-340 (mempool binding -> `AclmdlRICaptureBegin` -> `AclmdlRICaptureGetInfo`).
+Source file: [`torch_npu/csrc/core/npu/NPUGraph.cpp`](https://gitcode.com/Ascend/pytorch/blob/master/torch_npu/csrc/core/npu/NPUGraph.cpp). The `capture_begin` call chain and `replay` implementation are in source lines L247-410 (mempool binding -> `AclmdlRICaptureBegin` -> `AclmdlRICaptureGetInfo`).
 
 ### B.2 Python Entry: `torch.npu.graph` / `torch.npu.NPUGraph`
 
-Source files: [`torch_npu/csrc/npu/Graph.cpp`](https://github.com/Ascend/pytorch/blob/master/torch_npu/csrc/npu/Graph.cpp) (PyBind11 binding) and [`torch_npu/csrc/npu/Graph.h`](https://github.com/Ascend/pytorch/blob/master/torch_npu/csrc/npu/Graph.h) (declaration).
+Source files: [`torch_npu/csrc/npu/Graph.cpp`](https://gitcode.com/Ascend/pytorch/blob/master/torch_npu/csrc/npu/Graph.cpp) (PyBind11 binding) and [`torch_npu/csrc/npu/Graph.h`](https://gitcode.com/Ascend/pytorch/blob/master/torch_npu/csrc/npu/Graph.h) (declaration).
 
 ```python
 g = torch.npu.NPUGraph()                              # Create
@@ -267,11 +267,11 @@ g.replay()                                             # Execute multiple times
 
 ### B.3 OpHandler Framework: Operator-Level Preprocessing
 
-Source directory: [`torch_npu/npu/_npugraph_handlers/`](https://github.com/Ascend/pytorch/tree/master/torch_npu/npu/_npugraph_handlers).
+Source directory: [`torch_npu/npu/_npugraph_handlers/`](https://gitcode.com/Ascend/pytorch/tree/master/torch_npu/npu/_npugraph_handlers).
 
 ### B.4 Collective Communication Integration: `ProcessGroupHCCL`
 
-Source file: [`torch_npu/csrc/distributed/ProcessGroupHCCL.cpp`](https://github.com/Ascend/pytorch/blob/master/torch_npu/csrc/distributed/ProcessGroupHCCL.cpp). Key coordination points:
+Source file: [`torch_npu/csrc/distributed/ProcessGroupHCCL.cpp`](https://gitcode.com/Ascend/pytorch/blob/master/torch_npu/csrc/distributed/ProcessGroupHCCL.cpp). Key coordination points:
 
-- Header `#include "torch_npu/csrc/core/npu/NPUGraph.h"` ([L43](https://github.com/Ascend/pytorch/blob/master/torch_npu/csrc/distributed/ProcessGroupHCCL.cpp#L43), compile-time binding)
-- `kWatchdogThreadSleepMillis = 1000` ([L441](https://github.com/Ascend/pytorch/blob/master/torch_npu/csrc/distributed/ProcessGroupHCCL.cpp#L441), HCCL-side watchdog polling interval)
+- Header `#include "torch_npu/csrc/core/npu/NPUGraph.h"` ([L52](https://gitcode.com/Ascend/pytorch/blob/master/torch_npu/csrc/distributed/ProcessGroupHCCL.cpp#L52), compile-time binding)
+- `kWatchdogThreadSleepMillis = 1000` ([L631](https://gitcode.com/Ascend/pytorch/blob/master/torch_npu/csrc/distributed/ProcessGroupHCCL.cpp#L631), HCCL-side watchdog polling interval)

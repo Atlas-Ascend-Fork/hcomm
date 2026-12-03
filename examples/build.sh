@@ -21,9 +21,11 @@ if [ -f "/root/set_davinci.txt" ]; then
 fi
 
 for dir in ${CURRENT_DIR}/*/*/;do
-    # 检查是否是需要跳过的目录
+    # 检查是否是需要跳过的目录（依赖 MPI / torch 等外部运行环境，构建环境不执行）
     if [ "$dir" = "${CURRENT_DIR}/01_communicators/01_one_device_per_process/" ] ||
-        [ "$dir" = "${CURRENT_DIR}/01_communicators/02_one_device_per_process_rank_table/" ]; then
+        [ "$dir" = "${CURRENT_DIR}/01_communicators/02_one_device_per_process_rank_table/" ] ||
+        [ "$dir" = "${CURRENT_DIR}/02_aclgraphs/01_allreduce_aclgraph/" ] ||
+        [ "$dir" = "${CURRENT_DIR}/02_aclgraphs/02_allreduce_aclgraph_torch_npu/" ]; then
         echo "Skipping directory: $dir" | tee -a ${BUILD_DIR}/build.log
         continue
     fi

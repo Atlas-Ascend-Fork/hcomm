@@ -16,10 +16,7 @@
  *   4. aclmdlRIExecuteAsync  —— 整体重放（可多次）
  *
  * 运行前提：CANN >= 8.5（通信 kernel 下发 stream 能进入 model_ri）；多卡环境通过 MPI 拉起。
- * 编译示例（链接 hccl / acl / mpi）：
- *   mpic++ -std=c++14 allreduce_aclgraph_demo.cpp -lhccl -lacl -lmpi -o allreduce_aclgraph_demo
- * 运行示例：
- *   mpirun -n 2 ./allreduce_aclgraph_demo
+ * 编译与运行：见同目录 Makefile（make / make test N=<卡数>）及 README.md。
  *
  * 参考：ACL Graph 基础 API 用法见 cann/runtime 仓示例
  * https://gitcode.com/cann/runtime/blob/master/example/2_advanced_features/model_ri/0_simple_model/main.cpp
@@ -30,6 +27,7 @@
 #include <cstring>
 #include <vector>
 
+#include <acl/acl.h>
 #include <hccl/hccl.h>
 #include <hccl/hccl_types.h>
 #include <mpi.h>
@@ -218,9 +216,10 @@ static bool PrintResult(const DemoCtx* ctx, int32_t* errCode)
     return true;
 }
 
-// ===== 5. 释放（顺序约束见 §2.4）=====
-//    先销毁图对象 → 再销毁通信域 → 最后释放设备资源。
-//    颠倒会因通信域 work 元数据指向已释放 buffer 导致 use-after-free。
+// ===== 5. 释放 =====
+//    aclmdlRIDestroy 必须最先执行：图对象持有捕获期引用的 stream 与收发 buffer，先释放它们会留下悬空引用。
+//    之后通信已同步完成，按 raw HCCL 惯例依次释放 stream / buffer → HcclCommDestroy → ResetDevice，
+//    与 examples/01_communicators 的顺序一致。
 static void Cleanup(DemoCtx* ctx)
 {
     // modelRI 可能为 nullptr（捕获前失败），aclmdlRIDestroy 对 nullptr 容错，这里仍判空避免误用。

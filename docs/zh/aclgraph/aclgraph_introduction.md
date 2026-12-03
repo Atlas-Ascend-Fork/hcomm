@@ -91,7 +91,7 @@ ACL Graph的核心API（`aclmdlRICaptureBegin` / `aclmdlRICaptureEnd` / `aclmdlR
 
 两件事：
 
-1. **派发HCCL watchdog排空**——`ProcessGroupHCCL` 后台watchdog线程会调 `aclrtEventQuery` 检查collective完成情况。capture期间若它调query，会把"事件查询"也写入捕获上下文。`NPUGraph::capture_begin` 函数（[NPUGraph.cpp L240-340](https://github.com/Ascend/pytorch/blob/master/torch_npu/csrc/core/npu/NPUGraph.cpp#L240)）在调用 `AclmdlRICaptureBegin` 前完成mempool绑定与stream检查，确保capture上下文就绪。
+1. **入图event的状态查询推迟到capture_end之后**——`ProcessGroupHCCL` 检查collective完成情况时会调 `aclrtQueryEventStatus`（调用链 `WorkHCCL::isCompleted()` → `NPUEvent::query()`）。capture期间若查询**已入图的event**，Runtime会直接拒绝并返回 `ACL_ERROR_RT_EVENT_CAPTURED`（107028），**不会**把"事件查询"写入捕获DAG。`NPUGraph::capture_begin` 函数（[NPUGraph.cpp L247-346](https://gitcode.com/Ascend/pytorch/blob/master/torch_npu/csrc/core/npu/NPUGraph.cpp#L247)）在调用 `AclmdlRICaptureBegin` 前完成mempool绑定与stream检查，确保capture上下文就绪。
 2. **路由allocator到私有池**——capture期间分配的tensor生命周期绑到 `model_ri_` 上，销毁时连同mempool一起释放。
 
 ### 2.3捕获中约束（HCCL视角）
@@ -182,7 +182,7 @@ ACL Graph基础约束（同一stream捕获、跨流event/notify引入、捕获�
 
 | 失败模式 | 触发条件 | 规避 |
 | --------- | --------- | ------ |
-| `aclrtEventQuery` 污染DAG | watchdog / 用户代码在capture期间调query | `NPUGraph::capture_begin` 入口检查 + mempool预绑定排空 |
+| `aclrtQueryEventStatus` 返回 `ACL_ERROR_RT_EVENT_CAPTURED`（107028） | capture期间查询**已入图的event**（如用户代码调 `work.isCompleted()` / `NPUEvent::query()`） | 入图event的状态查询推迟到 `capture_end` 之后；按错误码107028排查，该错误不是DAG污染 |
 | `aclrtMemcpy` 在GLOBAL模式被拒 | 业务有同步内存函数 | 调 `aclmdlRICaptureThreadExchangeMode` 降级到RELAXED |
 | 跨流任务不返回主流 | 跨流捕获未在主流上 `End` | 严格按 §2.3设计捕获拓扑 |
 | 默认Stream操作 | `with torch.npu.stream(s_default)` 嵌套在capture期间 | 显式切到非默认stream |
@@ -248,15 +248,15 @@ ACL Graph全部API的函数签名、参数说明与类型定义见cann/runtime�
 
 ## 附录B torch_npu源码对接
 
-> 本附录面向内部开发同学，介绍torch_npu如何把ACL Graph包装成PyTorch高级API。以下源码均来自 [Ascend/pytorch](https://github.com/Ascend/pytorch) 公开仓。
+> 本附录面向内部开发同学，介绍torch_npu如何把ACL Graph包装成PyTorch高级API。以下源码均来自 [Ascend/pytorch](https://gitcode.com/Ascend/pytorch) 公开仓。
 
 ### B.1 C++ 核心：`c10_npu::NPUGraph`
 
-源码文件：[`torch_npu/csrc/core/npu/NPUGraph.cpp`](https://github.com/Ascend/pytorch/blob/master/torch_npu/csrc/core/npu/NPUGraph.cpp)。`capture_begin` 调用链与 `replay` 实现见源码L240-340（mempool绑定 → `AclmdlRICaptureBegin` → `AclmdlRICaptureGetInfo`）。
+源码文件：[`torch_npu/csrc/core/npu/NPUGraph.cpp`](https://gitcode.com/Ascend/pytorch/blob/master/torch_npu/csrc/core/npu/NPUGraph.cpp)。`capture_begin` 调用链与 `replay` 实现见源码L247-410（mempool绑定 → `AclmdlRICaptureBegin` → `AclmdlRICaptureGetInfo`）。
 
 ### B.2 Python端入口：`torch.npu.graph` / `torch.npu.NPUGraph`
 
-源码文件：[`torch_npu/csrc/npu/Graph.cpp`](https://github.com/Ascend/pytorch/blob/master/torch_npu/csrc/npu/Graph.cpp)（PyBind11绑定）和 [`torch_npu/csrc/npu/Graph.h`](https://github.com/Ascend/pytorch/blob/master/torch_npu/csrc/npu/Graph.h)（声明）。
+源码文件：[`torch_npu/csrc/npu/Graph.cpp`](https://gitcode.com/Ascend/pytorch/blob/master/torch_npu/csrc/npu/Graph.cpp)（PyBind11绑定）和 [`torch_npu/csrc/npu/Graph.h`](https://gitcode.com/Ascend/pytorch/blob/master/torch_npu/csrc/npu/Graph.h)（声明）。
 
 ```python
 g = torch.npu.NPUGraph()                              # 创建
@@ -267,11 +267,11 @@ g.replay()                                             # 多次执行
 
 ### B.3 OpHandler框架：算子级预处理
 
-源码目录：[`torch_npu/npu/_npugraph_handlers/`](https://github.com/Ascend/pytorch/tree/master/torch_npu/npu/_npugraph_handlers)。
+源码目录：[`torch_npu/npu/_npugraph_handlers/`](https://gitcode.com/Ascend/pytorch/tree/master/torch_npu/npu/_npugraph_handlers)。
 
 ### B.4集合通信对接：`ProcessGroupHCCL`
 
-源码文件：[`torch_npu/csrc/distributed/ProcessGroupHCCL.cpp`](https://github.com/Ascend/pytorch/blob/master/torch_npu/csrc/distributed/ProcessGroupHCCL.cpp)。关键协同点：
+源码文件：[`torch_npu/csrc/distributed/ProcessGroupHCCL.cpp`](https://gitcode.com/Ascend/pytorch/blob/master/torch_npu/csrc/distributed/ProcessGroupHCCL.cpp)。关键协同点：
 
-- 头部 `#include "torch_npu/csrc/core/npu/NPUGraph.h"`（[L43](https://github.com/Ascend/pytorch/blob/master/torch_npu/csrc/distributed/ProcessGroupHCCL.cpp#L43)，编译期绑定）
-- `kWatchdogThreadSleepMillis = 1000`（[L441](https://github.com/Ascend/pytorch/blob/master/torch_npu/csrc/distributed/ProcessGroupHCCL.cpp#L441)，HCCL端watchdog轮询间隔）
+- 头部 `#include "torch_npu/csrc/core/npu/NPUGraph.h"`（[L52](https://gitcode.com/Ascend/pytorch/blob/master/torch_npu/csrc/distributed/ProcessGroupHCCL.cpp#L52)，编译期绑定）
+- `kWatchdogThreadSleepMillis = 1000`（[L631](https://gitcode.com/Ascend/pytorch/blob/master/torch_npu/csrc/distributed/ProcessGroupHCCL.cpp#L631)，HCCL端watchdog轮询间隔）
