@@ -2064,7 +2064,7 @@ HcclResult MyRank::ChannelGetRemoteMems(
     return HCCL_SUCCESS;
 }
 
-std::vector<ChannelHandle> MyRank::GetAllChannelList()
+std::vector<ChannelHandle> MyRank::GetAllChannelList() const
 {
     std::vector<ChannelExchangeInfo> channelInfos = GetAllChannelInfos();
     std::vector<ChannelHandle> channelList;
@@ -2075,7 +2075,7 @@ std::vector<ChannelHandle> MyRank::GetAllChannelList()
     return channelList;
 }
 
-std::vector<ChannelExchangeInfo> MyRank::GetAllChannelInfos()
+std::vector<ChannelExchangeInfo> MyRank::GetAllChannelInfos() const
 {
     if (rankPairMgr_ == nullptr) {
         HCCL_WARNING("[%s] rankPairMgr_ is not initialized, no channel to enumerate.", __func__);
@@ -2137,7 +2137,7 @@ HcclResult MyRank::ChannelAppendExchangeMemInfo(
 
 // 把 host 句柄解析成 device 句柄，然后把地址表下发到 AICPU 的 device 侧副本
 HcclResult MyRank::LaunchSymMemDeviceUpdate(
-    const std::vector<ChannelHandle>& hostChannels, const std::vector<std::vector<MemHandle>>& allHandles)
+    const std::vector<ChannelHandle>& hostChannels, const std::vector<std::vector<MemHandle>>& allHandles) const
 {
     CHK_PRT_RET(
         hostChannels.size() != allHandles.size(),
