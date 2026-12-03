@@ -129,15 +129,15 @@ public:
     // Ns recovery
     void SetKfcControlTransfer(
         std::shared_ptr<HDCommunicate> kfcControlTransferH2D, std::shared_ptr<HDCommunicate> kfcStatusTransferD2H);
-    std::vector<ChannelHandle> GetAllChannelList();
-    std::vector<ChannelExchangeInfo> GetAllChannelInfos();
+    std::vector<ChannelHandle> GetAllChannelList() const;
+    std::vector<ChannelExchangeInfo> GetAllChannelInfos() const;
     bool IsChannelReady(ChannelHandle channel) const;
     // 在指定通道上与对端交换对称内存句柄
     HcclResult ChannelAppendExchangeMemInfo(
         const ChannelExchangeInfo& info, std::vector<HcclMemHandle>& memHandles, std::vector<MemHandle>& rmaHandles);
     // AICPU/AICPU_TS 引擎通道的 device 侧对称内存地址表更新。
     HcclResult LaunchSymMemDeviceUpdate(
-        const std::vector<ChannelHandle>& hostChannels, const std::vector<std::vector<MemHandle>>& allHandles);
+        const std::vector<ChannelHandle>& hostChannels, const std::vector<std::vector<MemHandle>>& allHandles) const;
     HcclResult StopLaunch();
     HcclResult Clean();
     HcclResult Resume();
