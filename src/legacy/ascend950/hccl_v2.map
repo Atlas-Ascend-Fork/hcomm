@@ -311,6 +311,7 @@ global:
         "Hccl::HrtGetHostIf(unsigned int)";  # _ZN4Hccl12HrtGetHostIfEj
         "Hccl::HrtGetMainboardId(unsigned int, Hccl::HcclMainboardId&)";  # _ZN4Hccl17HrtGetMainboardIdEjRNS_15HcclMainboardIdE
         "Hccl::HrtGetQpNum(void*)";  # _ZN4Hccl11HrtGetQpNumEPv
+        "Hccl::HrtGetServerId(unsigned int, unsigned long long&)";  # _ZN4Hccl14HrtGetServerIdEjRy
         "Hccl::HrtGetStreamId(void*)";  # _ZN4Hccl14HrtGetStreamIdEPv
         "Hccl::HrtHalGetDeviceInfo(unsigned int, int, int, long&)";  # _ZN4Hccl19HrtHalGetDeviceInfoEjiiRl
         "Hccl::HrtHalHostRegister(void*, unsigned long, unsigned int, int, void**)";  # _ZN4Hccl18HrtHalHostRegisterEPvmjiPS0_
@@ -370,8 +371,9 @@ global:
         "Hccl::IpcLocalNotify::IpcLocalNotify(bool)";  # _ZN4Hccl14IpcLocalNotifyC1Eb
         "Hccl::LinkData::GetUniqueId() const";  # _ZNK4Hccl8LinkData11GetUniqueIdEv
         "Hccl::LinkData::UpdateIpAddrWithPCIE()";  # _ZN4Hccl8LinkData20UpdateIpAddrWithPCIEEv
-        "Hccl::LocalIpcRmaBuffer::LocalIpcRmaBuffer(std::shared_ptr<Hccl::Buffer>)";  # _ZN4Hccl17LocalIpcRmaBufferC1ESt10shared_ptrINS_6BufferEE
-        "Hccl::LocalIpcRmaBuffer::LocalIpcRmaBuffer(std::shared_ptr<Hccl::Buffer>, Hccl::LocalIpcRmaBuffer const&)";  # _ZN4Hccl17LocalIpcRmaBufferC1ESt10shared_ptrINS_6BufferEERKS0_
+        "Hccl::LocalIpcRmaBuffer::LocalIpcRmaBuffer(std::shared_ptr<Hccl::Buffer>, unsigned long long)";  # _ZN4Hccl17LocalIpcRmaBufferC1ESt10shared_ptrINS_6BufferEEy
+        "Hccl::LocalIpcRmaBuffer::LocalIpcRmaBuffer(std::shared_ptr<Hccl::Buffer>, Hccl::LocalIpcRmaBuffer const&, unsigned long long)";  # _ZN4Hccl17LocalIpcRmaBufferC1ESt10shared_ptrINS_6BufferEERKS0_y
+        "Hccl::LocalIpcRmaBuffer::GetServerId() const";  # _ZNK4Hccl17LocalIpcRmaBuffer11GetServerIdEv
         "Hccl::LocalRdmaRmaBuffer::LocalRdmaRmaBuffer(std::shared_ptr<Hccl::Buffer>, void*)";  # _ZN4Hccl18LocalRdmaRmaBufferC1ESt10shared_ptrINS_6BufferEEPv
         "Hccl::LocalRdmaRmaBuffer::LocalRdmaRmaBuffer(std::shared_ptr<Hccl::Buffer>, void*, unsigned int, unsigned int, void*)";  # _ZN4Hccl18LocalRdmaRmaBufferC1ESt10shared_ptrINS_6BufferEEPvjjS4_
         "Hccl::LocalUbRmaBuffer::GetTokenId() const";  # _ZNK4Hccl16LocalUbRmaBuffer10GetTokenIdEv
@@ -427,7 +429,7 @@ global:
         "Hccl::RegisterRankGraphBuilderBridge(Hccl::RankGraphBuilderBridge const&, unsigned int, unsigned int)";
         "Hccl::RegisterRootInfoDetectBridge(Hccl::RootInfoDetectBridge const&, unsigned int, unsigned int)";
         "Hccl::ReleaseUbConnectionTp(int, Hccl::IpAddress const&, Hccl::IpAddress const&, Hccl::TpProtocol, Hccl::TpInfo&, unsigned int)";  # _ZN4Hccl21ReleaseUbConnectionTpEiRKNS_9IpAddressES2_NS_10TpProtocolERNS_6TpInfoEj
-        "Hccl::RemoteIpcRmaBuffer::RemoteIpcRmaBuffer(Hccl::Serializable const&, unsigned char)";  # _ZN4Hccl18RemoteIpcRmaBufferC1ERKNS_12SerializableEh
+        "Hccl::RemoteIpcRmaBuffer::RemoteIpcRmaBuffer(Hccl::Serializable const&, unsigned char, unsigned long long)";  # _ZN4Hccl18RemoteIpcRmaBufferC1ERKNS_12SerializableEh
         "Hccl::RemoteRdmaRmaBuffer::RemoteRdmaRmaBuffer(void*, Hccl::Serializable const&)";  # _ZN4Hccl19RemoteRdmaRmaBufferC1EPvRKNS_12SerializableE
         "Hccl::RemoteUbRmaBuffer::Describe() const";  # _ZNK4Hccl17RemoteUbRmaBuffer8DescribeEv
         "Hccl::RemoteUbRmaBuffer::RemoteUbRmaBuffer(unsigned long, unsigned long long, unsigned int, unsigned int, HcclMemType, std::string const&)";  # _ZN4Hccl17RemoteUbRmaBufferC1Emyjj11HcclMemTypeRKSs
