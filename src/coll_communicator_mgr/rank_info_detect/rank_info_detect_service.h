@@ -256,6 +256,8 @@ private:
         std::shared_ptr<Socket> connSocket, u32& expectedSocketNum, u32& previousRankSize, bool isInitCollect);
     // 半握手连接清理
     void EraseIncompleteHandshakeConnection(const std::string& agentId, bool isInitCollect);
+    // 收不到表的 rank 记入失败列表
+    void MarkSilentAgentFailed(const std::string& agentId);
     bool VerifyRemoteRankSize(u32& previousRankSize, u32 remoteRankSize) const;
     // 白名单开启时校验远端IP是否在拓扑探测白名单内：仅校验remoteIp(tag 由驱动层白名单校验)
     bool IsRemoteIpInWhiteList(const IpAddress& remoteIp) const;

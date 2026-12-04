@@ -253,6 +253,57 @@ void StubClientRptInputErr(std::string error_code, std::vector<std::string> key,
     (void)value;
     g_clientCapturedErrorCode = error_code;
 }
+
+std::vector<char> g_clientIncoming;
+HcclResult SupplyClientIRecv(Socket*, void* data, u64 size, u64& recvSize)
+{
+    if (g_clientIncoming.size() < size) {
+        return HCCL_E_TCP_TRANSFER;
+    }
+    if (memcpy_s(data, size, g_clientIncoming.data(), size) != EOK) {
+        return HCCL_E_TCP_TRANSFER;
+    }
+    g_clientIncoming.erase(g_clientIncoming.begin(), g_clientIncoming.begin() + size);
+    recvSize = size;
+    return HCCL_SUCCESS;
+}
+
+void AppendFramedMsg(std::vector<char>& stream, const std::vector<char>& msg)
+{
+    const u64 msgLen = msg.size();
+    const auto* lenBytes = reinterpret_cast<const char*>(&msgLen);
+    stream.insert(stream.end(), lenBytes, lenBytes + sizeof(msgLen));
+    stream.insert(stream.end(), msg.begin(), msg.end());
+}
+
+u32 g_clientEagainFirst = 0;
+u32 g_clientFeedCap = 0;
+HcclResult SupplyClientIRecvTunable(Socket*, void* data, u64 size, u64& recvSize)
+{
+    recvSize = 0;
+    if (g_clientEagainFirst > 0) {
+        g_clientEagainFirst--;
+        return HCCL_E_AGAIN;
+    }
+    const u64 avail = (g_clientIncoming.size() < size) ? g_clientIncoming.size() : size;
+    if (avail == 0) {
+        return HCCL_E_AGAIN;
+    }
+    const u64 feed = (g_clientFeedCap == 0) ? avail : (avail < g_clientFeedCap ? avail : g_clientFeedCap);
+    if (memcpy_s(data, feed, g_clientIncoming.data(), feed) != EOK) {
+        return HCCL_E_TCP_TRANSFER;
+    }
+    g_clientIncoming.erase(g_clientIncoming.begin(), g_clientIncoming.begin() + feed);
+    recvSize = feed;
+    return HCCL_SUCCESS;
+}
+
+HcclResult SupplyClientIRecvClosed(Socket*, void*, u64, u64& recvSize)
+{
+    recvSize = 0;
+    return HCCL_SUCCESS;
+}
+
 std::string BuildRootInfoJsonString()
 {
     nlohmann::json rootInfo;
@@ -1180,14 +1231,10 @@ TEST_F(RankInfoDetectClientTest, Ut_RecvRankTable_When_Normal_Expect_Success)
     std::vector<char> hostAlloc(MAX_BUFFER_LEN);
     MOCKER(HrtMallocHost).stubs().with(mockcpp::any()).will(returnValue(static_cast<void*>(hostAlloc.data())));
     MOCKER(HrtFreeHost).stubs().with(mockcpp::any()).will(ignoreReturnValue());
-    void* msg = rankInfoMsg.data();
-    u64 msgLen = rankInfoMsg.size();
-    u64 revMsgLenOut = msgLen;
-    u64& revMsgLen = revMsgLenOut;
-    MOCKER_CPP(&SocketAgent::RecvMsg)
-        .stubs()
-        .with(outBoundP(msg, msgLen), outBound(revMsgLen), mockcpp::any())
-        .will(returnValue(true));
+    g_clientIncoming.clear();
+    AppendFramedMsg(g_clientIncoming, rankInfoMsg);
+    AppendFramedMsg(g_clientIncoming, rankInfoMsg);
+    MOCKER_CPP(&Socket::IRecv).stubs().will(invoke(SupplyClientIRecv));
 
     MOCKER_CPP(&RankInfoDetectClient::VerifyRankTable).stubs().will(returnValue(HcclResult::HCCL_SUCCESS));
 
@@ -1195,6 +1242,60 @@ TEST_F(RankInfoDetectClientTest, Ut_RecvRankTable_When_Normal_Expect_Success)
     RankTableInfo nextRankTable;
     EXPECT_EQ(rankInfoDetectClient_->WaitForNextBroadcast(nextRankTable, 1), HCCL_SUCCESS);
     EXPECT_EQ(nextRankTable.rankCount, 1U);
+}
+
+TEST_F(RankInfoDetectClientTest, Ut_RecvRankTable_When_EagainAndTrickleFeed_Expect_Success)
+{
+    vector<char> rankInfoMsg = BuildMockRankInfoMsg("");
+    MOCKER(aclrtMallocHostWithCfg).stubs().will(returnValue(1));
+    std::vector<char> hostAlloc(MAX_BUFFER_LEN);
+    MOCKER(HrtMallocHost).stubs().with(mockcpp::any()).will(returnValue(static_cast<void*>(hostAlloc.data())));
+    MOCKER(HrtFreeHost).stubs().with(mockcpp::any()).will(ignoreReturnValue());
+    g_clientIncoming.clear();
+    AppendFramedMsg(g_clientIncoming, rankInfoMsg);
+    g_clientEagainFirst = 2;
+    g_clientFeedCap = 3;
+    MOCKER_CPP(&Socket::IRecv).stubs().will(invoke(SupplyClientIRecvTunable));
+    MOCKER_CPP(&RankInfoDetectClient::VerifyRankTable).stubs().will(returnValue(HcclResult::HCCL_SUCCESS));
+    EXPECT_EQ(rankInfoDetectClient_->RecvRankTable(), HcclResult::HCCL_SUCCESS);
+}
+
+TEST_F(RankInfoDetectClientTest, Ut_RecvRankTable_When_PeerClosed_Expect_NetworkError)
+{
+    MOCKER(aclrtMallocHostWithCfg).stubs().will(returnValue(1));
+    std::vector<char> hostAlloc(MAX_BUFFER_LEN);
+    MOCKER(HrtMallocHost).stubs().with(mockcpp::any()).will(returnValue(static_cast<void*>(hostAlloc.data())));
+    MOCKER(HrtFreeHost).stubs().with(mockcpp::any()).will(ignoreReturnValue());
+    MOCKER_CPP(&Socket::IRecv).stubs().will(invoke(SupplyClientIRecvClosed));
+    EXPECT_EQ(rankInfoDetectClient_->RecvRankTable(), HcclResult::HCCL_E_NETWORK);
+}
+
+TEST_F(RankInfoDetectClientTest, Ut_RecvRankTable_When_DeadlineReached_Expect_NetworkError)
+{
+    MOCKER(aclrtMallocHostWithCfg).stubs().will(returnValue(1));
+    std::vector<char> hostAlloc(MAX_BUFFER_LEN);
+    MOCKER(HrtMallocHost).stubs().with(mockcpp::any()).will(returnValue(static_cast<void*>(hostAlloc.data())));
+    MOCKER(HrtFreeHost).stubs().with(mockcpp::any()).will(ignoreReturnValue());
+    g_clientIncoming.clear();
+    g_clientEagainFirst = 1000000;
+    g_clientFeedCap = 0;
+    MOCKER_CPP(&Socket::IRecv).stubs().will(invoke(SupplyClientIRecvTunable));
+    MOCKER_CPP(&std::chrono::steady_clock::now)
+        .stubs()
+        .then(returnValue(std::chrono::time_point<std::chrono::steady_clock>(std::chrono::seconds(0))))
+        .then(returnValue(std::chrono::time_point<std::chrono::steady_clock>(std::chrono::seconds(10000))));
+    EXPECT_EQ(rankInfoDetectClient_->RecvRankTable(), HcclResult::HCCL_E_NETWORK);
+}
+
+TEST_F(RankInfoDetectClientTest, Ut_RecvRankTable_When_IRecvError_Expect_NetworkError)
+{
+    MOCKER(aclrtMallocHostWithCfg).stubs().will(returnValue(1));
+    std::vector<char> hostAlloc(MAX_BUFFER_LEN);
+    MOCKER(HrtMallocHost).stubs().with(mockcpp::any()).will(returnValue(static_cast<void*>(hostAlloc.data())));
+    MOCKER(HrtFreeHost).stubs().with(mockcpp::any()).will(ignoreReturnValue());
+    g_clientIncoming.clear();
+    MOCKER_CPP(&Socket::IRecv).stubs().will(invoke(SupplyClientIRecv));
+    EXPECT_EQ(rankInfoDetectClient_->RecvRankTable(), HcclResult::HCCL_E_NETWORK);
 }
 
 TEST_F(RankInfoDetectClientTest, Ut_VerifyTlsConsistency_When_AllRanksEnable_Expect_ReturnSuccess)

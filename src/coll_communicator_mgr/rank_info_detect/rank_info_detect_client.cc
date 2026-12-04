@@ -97,6 +97,42 @@ namespace {
         return true;
     }
 
+    // 读满 dataLen 字节：收得到就一直收，收不到且到点才失败（0 字节视为对端关闭）
+    bool
+    RecvWithDeadline(Socket& socket, void* data, u64 dataLen, const std::chrono::steady_clock::time_point& deadline)
+    {
+        char* recvBuf = static_cast<char*>(data);
+        u64 recvLen = 0;
+        while (recvLen < dataLen) {
+            u64 recvSize = 0;
+            HcclResult ret = socket.IRecv(recvBuf + recvLen, dataLen - recvLen, recvSize);
+            if (ret != HCCL_SUCCESS && ret != HCCL_E_AGAIN) {
+                HCCL_ERROR(
+                    "[RankInfoDetectClient::%s] IRecv fail, ret[%d], dataLen[%llu], recvLen[%llu].", __func__,
+                    static_cast<int>(ret), dataLen, recvLen);
+                return false;
+            }
+            if (ret == HCCL_SUCCESS) {
+                if (recvSize == 0) {
+                    HCCL_ERROR(
+                        "[RankInfoDetectClient::%s] recv fail, peer closed, dataLen[%llu], recvLen[%llu].", __func__,
+                        dataLen, recvLen);
+                    return false;
+                }
+                recvLen += recvSize;
+                continue;
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                HCCL_ERROR(
+                    "[RankInfoDetectClient::%s] recv timeout, dataLen[%llu], recvLen[%llu].", __func__, dataLen,
+                    recvLen);
+                return false;
+            }
+            SaluSleep(ONE_MILLISECOND_OF_USLEEP);
+        }
+        return true;
+    }
+
     // 打印临终遗言：格式化（截断 + 计数）
     void PrintFailedAgentIdList(const std::string& failedAgentIdList)
     {
@@ -522,8 +558,19 @@ HcclResult RankInfoDetectClient::RecvRankTableMsg(vector<char>& rankInfoMsg)
     u64 revMsgLen = 0;
     std::unique_ptr<HostBuffer> msg = std::make_unique<HostBuffer>(MAX_BUFFER_LEN);
     char* msgAddr = reinterpret_cast<char*>(msg->GetAddr());
-    bool recvOk = false;
-    TRY_CATCH_RETURN(recvOk = socketAgent_.RecvMsg(msgAddr, revMsgLen););
+    // 多等 SOCKET_LINK_EXTRA_TIMEOUT：root 建链超时后还要做 mesh 和广播，遗言会晚于 linkTimeOut 才到。
+    const s32 linkTimeOut = EnvConfig::GetInstance().GetSocketConfig().GetLinkTimeOut();
+    const auto deadline
+        = std::chrono::steady_clock::now()
+          + std::chrono::seconds((linkTimeOut > 0 ? linkTimeOut : 0) + static_cast<s32>(SOCKET_LINK_EXTRA_TIMEOUT));
+    bool recvOk = RecvWithDeadline(*clientSocket_, &revMsgLen, sizeof(revMsgLen), deadline);
+    if (recvOk && (revMsgLen == 0 || revMsgLen > MAX_BUFFER_LEN)) {
+        HCCL_ERROR("[RankInfoDetectClient::%s] Invalid length[%llu].", __func__, revMsgLen);
+        recvOk = false;
+    }
+    if (recvOk) {
+        recvOk = RecvWithDeadline(*clientSocket_, msgAddr, revMsgLen, deadline);
+    }
     CHK_PRT_RET(!recvOk, HCCL_ERROR("RankInfoDetectClient::%s, recv rankTable error.", __func__), HCCL_E_NETWORK);
 
     // 以vector<char>格式保存

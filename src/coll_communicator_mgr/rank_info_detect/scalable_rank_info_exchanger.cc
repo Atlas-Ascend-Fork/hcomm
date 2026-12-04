@@ -330,9 +330,11 @@ HcclResult ScalableRankInfoExchanger::MeshExchangeRankInfo(
     const auto elapsedSinceAccept = std::chrono::steady_clock::now() - acceptStartTime;
     const s32 elapsedSec
         = static_cast<s32>(std::chrono::duration_cast<std::chrono::seconds>(elapsedSinceAccept).count());
-    const u32 timeoutSec = (linkTimeOutSec - elapsedSec > static_cast<s32>(SOCKET_LINK_EXTRA_TIMEOUT)) ?
-                               static_cast<u32>(linkTimeOutSec - elapsedSec) - SOCKET_LINK_EXTRA_TIMEOUT :
-                               1U;
+    // mesh 截止 = acceptStart + linkTimeOut + MESH_LATE_ROOT_WAIT：所有 root 同一时刻截止，
+    // 晚进 mesh 的 root（组内缺 rank 拖满建链超时）仍能与其他 root 交换
+    const u32 timeoutSec = (linkTimeOutSec + static_cast<s32>(MESH_LATE_ROOT_WAIT) > elapsedSec) ?
+                               static_cast<u32>(linkTimeOutSec + static_cast<s32>(MESH_LATE_ROOT_WAIT) - elapsedSec) :
+                               MESH_LATE_ROOT_WAIT;
     return RunPeerExchange(timeoutSec);
 }
 
@@ -468,7 +470,7 @@ HcclResult ScalableRankInfoExchanger::AcceptSmallerRootsCore(u32 timeoutSec)
             }
             break;
         }
-        const u32 perPeerSec = SliceMeshWaitSeconds(remainTimeSec, info_.rootIndex - peer);
+        const u32 perPeerSec = remainTimeSec;
         const auto tag = BuildMeshTag(peer, info_.rootIndex, meshListenSocket_->GetListenPort(), info_.meshIdentifier);
         std::shared_ptr<Socket> socket;
         HcclResult ret = HCCL_SUCCESS;

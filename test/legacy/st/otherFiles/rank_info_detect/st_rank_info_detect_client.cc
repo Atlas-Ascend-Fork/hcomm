@@ -11,6 +11,7 @@
 #include "gtest/gtest.h"
 #include <mockcpp/mokc.h>
 #include <mockcpp/mockcpp.hpp>
+#include "securec.h"
 
 #define private public
 #include "hccp_peer_manager.h"
@@ -131,6 +132,20 @@ TEST_F(RankInfoDetectClientTest, st_ConstructRankTable_When_Normal_Expect_Succes
     EXPECT_EQ(localRankTable.rankCount, 2U);
 }
 
+static std::vector<char> g_stClientIncoming;
+HcclResult StSupplyClientIRecv(Socket*, void* data, u64 size, u64& recvSize)
+{
+    if (g_stClientIncoming.size() < size) {
+        return HCCL_E_TCP_TRANSFER;
+    }
+    if (memcpy_s(data, size, g_stClientIncoming.data(), size) != EOK) {
+        return HCCL_E_TCP_TRANSFER;
+    }
+    g_stClientIncoming.erase(g_stClientIncoming.begin(), g_stClientIncoming.begin() + size);
+    recvSize = size;
+    return HCCL_SUCCESS;
+}
+
 TEST_F(RankInfoDetectClientTest, st_RecvRankTable_When_Normal_Expect_Success)
 {
     RankTableInfo localRankTable;
@@ -163,13 +178,12 @@ std:
         .with(mockcpp::any(), outBound((void*)rankInfoMsg.data()))
         .will(returnValue(HcclResult::HCCL_SUCCESS));
     MOCKER(HrtFreeHost).stubs().with(mockcpp::any()).will(returnValue(HcclResult::HCCL_SUCCESS));
-    void* msg = rankInfoMsg.data();
-    u64 msgLen = rankInfoMsg.size();
-    u64& revMsgLen = msgLen;
-    MOCKER_CPP(&SocketAgent::RecvMsg)
-        .stubs()
-        .with(outBound(msg), outBound(revMsgLen), mockcpp::any())
-        .will(returnValue(true));
+    g_stClientIncoming.clear();
+    const u64 msgLen = rankInfoMsg.size();
+    const auto* lenBytes = reinterpret_cast<const char*>(&msgLen);
+    g_stClientIncoming.insert(g_stClientIncoming.end(), lenBytes, lenBytes + sizeof(msgLen));
+    g_stClientIncoming.insert(g_stClientIncoming.end(), rankInfoMsg.begin(), rankInfoMsg.end());
+    MOCKER_CPP(&Socket::IRecv).stubs().will(invoke(StSupplyClientIRecv));
 
     MOCKER_CPP(&RankInfoDetectClient::VerifyRankTable).stubs().will(returnValue(HcclResult::HCCL_SUCCESS));
 
