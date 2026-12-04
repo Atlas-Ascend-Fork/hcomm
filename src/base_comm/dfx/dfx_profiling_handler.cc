@@ -23,6 +23,16 @@
 namespace Hccl {
 constexpr uint32_t DPU_DEV_ID_MASK = (1U << 12);
 
+// 防刷屏标志：与 device 侧 dfx_profiling_handler_lite.cc 中的实现独立，各自文件内 static
+static std::atomic<bool> g_msprofErrWarned{false};
+static void WarnMsprofErrorOnce(const char* func, int32_t ret)
+{
+    if (!g_msprofErrWarned.exchange(true)) {
+        HCCL_RUN_WARNING(
+            "[Profiling][%s] msprof interface call failed, ret[%d], subsequent errors will be suppressed", func, ret);
+    }
+}
+
 DfxProfilingHandler DfxProfilingHandler::instance_;
 std::atomic<uint64_t> DfxProfilingHandler::g_profSwitchVersion{0};
 
@@ -57,16 +67,14 @@ HcclResult DfxProfilingHandler::Init()
         return HCCL_SUCCESS;
     }
     if (Hccl::DfxDlProfFunction::GetInstance().DfxDlProfFunctionInit() != HCCL_SUCCESS) {
-        HCCL_ERROR("[ProfilingHandler][Init] DlProfFunctionInit failed.");
-        return HCCL_E_INTERNAL;
+        WarnMsprofErrorOnce("DfxDlProfFunctionInit", static_cast<int32_t>(HCCL_E_PROFILING));
+        return HCCL_SUCCESS;
     }
     ProfCommandHandle callback = CommandHandleWrapper;
     auto ret = DfxDlProfFunction::GetInstance().dlMsprofRegisterCallback(HCCL, callback);
     if (ret != 0) {
-        HCCL_ERROR(
-            "[ProfilingHandler][Init]errNo[0x%016llx] Prof Register CtrlCallback fail, return[%d]",
-            HCCL_ERROR_CODE(HCCL_E_RUNTIME), ret);
-        return HCCL_E_RUNTIME;
+        WarnMsprofErrorOnce("dlMsprofRegisterCallback", ret);
+        return HCCL_SUCCESS;
     }
     cachedAlgTypeHashId_.store(GetProfHashId("AlgType::NHR", strlen("AlgType::NHR")));
     initializedFlag_.store(true, std::memory_order_relaxed);
@@ -132,8 +140,8 @@ HcclResult DfxProfilingHandler::ReportHcclTaskApi(
         cachedReq);
     s32 ret = DfxDlProfFunction::GetInstance().dlMsprofReportApi(1, &reporterData);
     if (ret != 0) {
-        HCCL_ERROR("[%s] Call MsprofReportApi fail, return[%d]", __func__, ret);
-        return HCCL_E_INTERNAL;
+        WarnMsprofErrorOnce("dlMsprofReportApi", ret);
+        return HCCL_SUCCESS;
     }
     return HCCL_SUCCESS;
 }
@@ -218,8 +226,8 @@ HcclResult DfxProfilingHandler::FillTaskAdditionInfo(const TaskInfo& taskInfo, M
     s32 ret
         = DfxDlProfFunction::GetInstance().dlMsprofReportAdditionalInfo(1, &reporterData, sizeof(MsprofAdditionalInfo));
     if (ret != 0) {
-        HCCL_ERROR("[%s] Call MsprofReportAdditionalInfo failed, return[%d]", __func__, ret);
-        return HCCL_E_INTERNAL;
+        WarnMsprofErrorOnce("dlMsprofReportAdditionalInfo", ret);
+        return HCCL_SUCCESS;
     }
     return HCCL_SUCCESS;
 }
@@ -813,8 +821,8 @@ HcclResult DfxProfilingHandler::ReportAclApi(
     s32 ret = DfxDlProfFunction::GetInstance().dlMsprofReportApi(1, &reporterData);
     HCCL_INFO("Call dlMsprofReportApi, return value[%d]", ret);
     if (ret != 0) {
-        HCCL_ERROR("[%s] Call dlMsprofReportApi failed, return[%d]", __func__, ret);
-        return HCCL_E_INTERNAL;
+        WarnMsprofErrorOnce("dlMsprofReportApi", ret);
+        return HCCL_SUCCESS;
     }
     return HCCL_SUCCESS;
 }
@@ -845,8 +853,8 @@ HcclResult DfxProfilingHandler::ReportNodeApi(
         reporterData.level, reporterData.type, reporterData.threadId, reporterData.beginTime, reporterData.endTime,
         reporterData.itemId, ret);
     if (ret != 0) {
-        HCCL_ERROR("[%s] Call MsprofReportApi failed, return[%d]", __func__, ret);
-        return HCCL_E_INTERNAL;
+        WarnMsprofErrorOnce("dlMsprofReportApi", ret);
+        return HCCL_SUCCESS;
     }
     return HCCL_SUCCESS;
 }
@@ -879,8 +887,8 @@ DfxProfilingHandler::ReportNodeBasicInfo(uint64_t timeStamp, uint64_t cmdItemId,
     s32 ret = DfxDlProfFunction::GetInstance().dlMsprofReportCompactInfo(1, &reporterData, sizeof(MsprofCompactInfo));
     HCCL_INFO("Call MsprofReportCompactInfo, return value[%d]", ret);
     if (ret != 0) {
-        HCCL_ERROR("[%s] Call MsprofReportCompactInfo failed, return[%d]", __func__, ret);
-        return HCCL_E_INTERNAL;
+        WarnMsprofErrorOnce("dlMsprofReportCompactInfo", ret);
+        return HCCL_SUCCESS;
     }
     return HCCL_SUCCESS;
 }
@@ -916,8 +924,8 @@ DfxProfilingHandler::ReportHcclOpInfo(uint64_t timeStamp, const DfxOpInfo& opInf
         reporterData.data.hcclopInfo.groupName, reporterData.data.hcclopInfo.count);
     s32 ret = DfxDlProfFunction::GetInstance().dlMsprofReportCompactInfo(1, &reporterData, sizeof(MsprofCompactInfo));
     if (ret != 0) {
-        HCCL_ERROR("[%s] Call dlMsprofReportCompactInfo failed, return[%d]", __func__, ret);
-        return HCCL_E_INTERNAL;
+        WarnMsprofErrorOnce("dlMsprofReportCompactInfo", ret);
+        return HCCL_SUCCESS;
     }
     return HCCL_SUCCESS;
 }
@@ -932,8 +940,8 @@ HcclResult DfxProfilingHandler::ReportAdditionInfo(MsprofAdditionalInfo& reporte
         reporterData.level, reporterData.type, reporterData.threadId, reporterData.dataLen, reporterData.timeStamp,
         ret);
     if (ret != 0) {
-        HCCL_ERROR("[%s] Call MsprofReportAdditionalInfo failed, return[%d]", __func__, ret);
-        return HCCL_E_INTERNAL;
+        WarnMsprofErrorOnce("dlMsprofReportAdditionalInfo", ret);
+        return HCCL_SUCCESS;
     }
     return HCCL_SUCCESS;
 }
@@ -941,7 +949,7 @@ HcclResult DfxProfilingHandler::ReportAdditionInfo(MsprofAdditionalInfo& reporte
 HcclResult DfxProfilingHandler::CommandHandle(uint32_t rtType, void* data, uint32_t len) const
 {
     if (data == nullptr || len < sizeof(rtProfCommandHandle_t) || rtType != rtProfCtrlType_t::RT_PROF_CTRL_SWITCH) {
-        HCCL_ERROR("[ProfilingHandler][CommandHandle] data is nullptr or rtType is invalid, rtType[%u]", rtType);
+        WarnMsprofErrorOnce("CommandHandle", static_cast<int32_t>(HCCL_E_PARA));
         return HCCL_E_PARA;
     }
     rtProfCommandHandle_t* profConfigParam = static_cast<rtProfCommandHandle_t*>(data);
@@ -1005,8 +1013,8 @@ HcclResult DfxProfilingHandler::CallProfRegHostApi() const
             MSPROF_REPORT_ACL_LEVEL, static_cast<uint32_t>(type) + MSPROF_REPORT_ACL_HOST_HCCL_BASE_TYPE,
             type.Describe().c_str());
         if (ret != 0) {
-            HCCL_ERROR("[%s] Call MsprofRegTypeInfo fail, return[%d]", __func__, ret);
-            return HCCL_E_INTERNAL;
+            WarnMsprofErrorOnce("dlMsprofRegTypeInfo", ret);
+            return HCCL_SUCCESS;
         }
     }
     for (auto i = 0; i < OpType::__COUNT__; ++i) {
@@ -1015,23 +1023,23 @@ HcclResult DfxProfilingHandler::CallProfRegHostApi() const
             MSPROF_REPORT_NODE_LEVEL, static_cast<uint32_t>(type) + MSPROF_REPORT_NODE_HCCL_BASE_TYPE,
             type.Describe().c_str());
         if (ret != 0) {
-            HCCL_ERROR("[%s] Call MsprofRegTypeInfo fail, return[%d]", __func__, ret);
-            return HCCL_E_INTERNAL;
+            WarnMsprofErrorOnce("dlMsprofRegTypeInfo", ret);
+            return HCCL_SUCCESS;
         }
     }
     const std::string hcclType("hccl_op_info");
     s32 ret = profFunction.dlMsprofRegTypeInfo(
         MSPROF_REPORT_NODE_LEVEL, MSPROF_REPORT_NODE_HCCL_OP_INFO_TYPE, hcclType.c_str());
     if (ret != 0) {
-        HCCL_ERROR("[%s] Call MsprofRegTypeInfo fail, return[%d]", __func__, ret);
-        return HCCL_E_INTERNAL;
+        WarnMsprofErrorOnce("dlMsprofRegTypeInfo", ret);
+        return HCCL_SUCCESS;
     }
 
     ret = DfxDlProfFunction::GetInstance().dlMsprofRegTypeInfo(
         MSPROF_REPORT_NODE_LEVEL, MSPROF_REPORT_NODE_MC2_COMMINFO_TYPE, "mc2_comm_info");
     if (ret != 0) {
-        HCCL_ERROR("[%s] Call MsprofRegTypeInfo fail, return[%d]", __func__, ret);
-        return HCCL_E_INTERNAL;
+        WarnMsprofErrorOnce("dlMsprofRegTypeInfo", ret);
+        return HCCL_SUCCESS;
     }
     return HCCL_SUCCESS;
 }
@@ -1046,8 +1054,8 @@ HcclResult DfxProfilingHandler::ReportStoragedCompactInfo()
         tempCompactInfo.pop();
         s32 ret = DfxDlProfFunction::GetInstance().dlMsprofReportCompactInfo(0, &reportData, sizeof(MsprofCompactInfo));
         if (ret != 0) {
-            HCCL_ERROR("[%s] Call dlMsprofReportCompactInfo failed, return[%d]", __func__, ret);
-            return HCCL_E_INTERNAL;
+            WarnMsprofErrorOnce("dlMsprofReportCompactInfo", ret);
+            return HCCL_SUCCESS;
         }
     }
     return HCCL_SUCCESS;
@@ -1063,8 +1071,8 @@ HcclResult DfxProfilingHandler::ReportStoragedNodeBasicInfo()
         tempNodeBasicInfo.pop();
         s32 ret = DfxDlProfFunction::GetInstance().dlMsprofReportCompactInfo(0, &reportData, sizeof(MsprofCompactInfo));
         if (ret != 0) {
-            HCCL_ERROR("[%s] Call MsprofReportCompactInfo failed, return[%d]", __func__, ret);
-            return HCCL_E_INTERNAL;
+            WarnMsprofErrorOnce("dlMsprofReportCompactInfo", ret);
+            return HCCL_SUCCESS;
         }
     }
     return HCCL_SUCCESS;
@@ -1081,8 +1089,8 @@ HcclResult DfxProfilingHandler::ReportMc2AdditionInfo()
         s32 ret = DfxDlProfFunction::GetInstance().dlMsprofReportAdditionalInfo(
             1, &reportData, sizeof(MsprofAdditionalInfo));
         if (ret != 0) {
-            HCCL_ERROR("[%s] Call dlMsprofReportAdditionalInfo failed, return[%d]", __func__, ret);
-            return HCCL_E_INTERNAL;
+            WarnMsprofErrorOnce("dlMsprofReportAdditionalInfo", ret);
+            return HCCL_SUCCESS;
         }
     }
     return HCCL_SUCCESS;
@@ -1107,16 +1115,16 @@ HcclResult DfxProfilingHandler::CallProfRegTaskTypeApi() const
     s32 sret = DfxDlProfFunction::GetInstance().dlMsprofRegTypeInfo(
         MSPROF_REPORT_HCCL_NODE_LEVEL, static_cast<uint32_t>(ProfTaskType::TASK_HCCL_INFO), hcclType.c_str());
     if (sret != 0) {
-        HCCL_ERROR("[%s] Call MsprofRegTypeInfo fail, return[%d]", __func__, sret);
-        return HCCL_E_INTERNAL;
+        WarnMsprofErrorOnce("dlMsprofRegTypeInfo", sret);
+        return HCCL_SUCCESS;
     }
 
     const std::string dpuhcclType("dpu_hccl_info");
     sret = DfxDlProfFunction::GetInstance().dlMsprofRegTypeInfo(
         MSPROF_REPORT_HCCL_NODE_LEVEL, static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO), dpuhcclType.c_str());
     if (sret != 0) {
-        HCCL_ERROR("[%s] Call MsprofRegTypeInfo fail, return[%d]", __func__, sret);
-        return HCCL_E_INTERNAL;
+        WarnMsprofErrorOnce("dlMsprofRegTypeInfo", sret);
+        return HCCL_SUCCESS;
     }
     const std::vector<std::pair<uint32_t, std::string>> taskTypes
         = {{MSPROF_REPORT_NODE_CONTEXT_ID_INFO_TYPE, "context_id_info"}};
@@ -1127,16 +1135,16 @@ HcclResult DfxProfilingHandler::CallProfRegTaskTypeApi() const
         s32 ret = DfxDlProfFunction::GetInstance().dlMsprofRegTypeInfo(
             MSPROF_REPORT_HCCL_NODE_LEVEL, it.first, it.second.c_str());
         if (ret != 0) {
-            HCCL_ERROR("[%s] Call dlMsprofRegTypeInfo failed, return[%d]", __func__, ret);
-            return HCCL_E_INTERNAL;
+            WarnMsprofErrorOnce("dlMsprofRegTypeInfo", ret);
+            return HCCL_SUCCESS;
         }
     }
     for (auto& it : taskOtherTypes) {
         s32 ret = DfxDlProfFunction::GetInstance().dlMsprofRegTypeInfo(
             MSPROF_REPORT_NODE_LEVEL, it.first, it.second.c_str());
         if (ret != 0) {
-            HCCL_ERROR("[%s] Call dlMsprofRegTypeInfo failed, return[%d]", __func__, ret);
-            return HCCL_E_INTERNAL;
+            WarnMsprofErrorOnce("dlMsprofRegTypeInfo", ret);
+            return HCCL_SUCCESS;
         }
     }
     return HCCL_SUCCESS;
@@ -1153,8 +1161,8 @@ HcclResult DfxProfilingHandler::ReportStoragedTaskApi()
             tempTaskApi.pop();
             s32 ret = DfxDlProfFunction::GetInstance().dlMsprofReportApi(0, &reportData);
             if (ret != 0) {
-                HCCL_ERROR("[%s] Call dlMsprofReportApi failed, return[%d]", __func__, ret);
-                return HCCL_E_INTERNAL;
+                WarnMsprofErrorOnce("dlMsprofReportApi", ret);
+                return HCCL_SUCCESS;
             }
         }
     }
@@ -1172,8 +1180,8 @@ HcclResult DfxProfilingHandler::ReportStoragedAclApi()
             tempAclApi.pop();
             s32 ret = DfxDlProfFunction::GetInstance().dlMsprofReportApi(0, &reportData);
             if (ret != 0) {
-                HCCL_ERROR("[%s] Call dlMsprofReportApi failed, return[%d]", __func__, ret);
-                return HCCL_E_INTERNAL;
+                WarnMsprofErrorOnce("dlMsprofReportApi", ret);
+                return HCCL_SUCCESS;
             }
         }
     }
@@ -1203,8 +1211,8 @@ HcclResult DfxProfilingHandler::CallProfRegHcclOpApi() const
             MSPROF_REPORT_HCCL_NODE_LEVEL, static_cast<uint32_t>(type) + MSPROF_REPORT_ACL_HOST_HCCL_BASE_TYPE,
             type.Describe().c_str());
         if (ret != 0) {
-            HCCL_ERROR("[%s] Call MsprofReportApi fail, return[%d]", __func__, ret);
-            return HCCL_E_INTERNAL;
+            WarnMsprofErrorOnce("dlMsprofRegTypeInfo", ret);
+            return HCCL_SUCCESS;
         }
     }
     return HCCL_SUCCESS;
@@ -1260,8 +1268,8 @@ HcclResult DfxProfilingHandler::StartCcuSubscribe()
         s32 ret = DfxDlProfFunction::GetInstance().dlMsprofRegTypeInfo(
             MSPROF_REPORT_HCCL_NODE_LEVEL, it.first, it.second.c_str());
         if (ret != 0) {
-            HCCL_ERROR("[%s] Call dlMsprofRegTypeInfo failed, return[%d]", __func__, ret);
-            return HCCL_E_INTERNAL;
+            WarnMsprofErrorOnce("dlMsprofRegTypeInfo", ret);
+            return HCCL_SUCCESS;
         }
     }
     std::lock_guard<std::mutex> lock(cacheTaskInfosMutex_);
@@ -1434,8 +1442,8 @@ HcclResult DfxProfilingHandler::ReportMc2AdditionInfo(uint64_t timeStamp, const 
         = DfxDlProfFunction::GetInstance().dlMsprofReportAdditionalInfo(1, &reporterData, sizeof(MsprofAdditionalInfo));
     HCCL_INFO("Call MsprofReportAdditionalInfo, return value[%d]", ret);
     if (ret != 0) {
-        HCCL_ERROR("[%s] Call MsprofReportAdditionalInfo failed, return[%d]", __func__, ret);
-        return HCCL_E_INTERNAL;
+        WarnMsprofErrorOnce("dlMsprofReportAdditionalInfo", ret);
+        return HCCL_SUCCESS;
     }
     return HCCL_SUCCESS;
 }

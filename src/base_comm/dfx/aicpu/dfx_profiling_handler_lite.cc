@@ -13,6 +13,7 @@
 #include "common/cast_utils_pub.h"
 #include "log.h"
 #include "prof_sal_lite.h"
+#include <atomic>
 #include <limits>
 #include <map>
 
@@ -22,6 +23,16 @@ DfxStatusT __attribute__((weak)) GetTaskAndStreamId(uint64_t& taskId, uint32_t& 
 } // namespace aicpu
 
 namespace Hccl {
+
+// 防刷屏标志：与 host 侧 dfx_profiling_handler.cc 中的实现独立，各自文件内 static
+static std::atomic<bool> g_msprofErrWarned{false};
+static void WarnMsprofErrorOnce(const char* func, int32_t ret)
+{
+    if (!g_msprofErrWarned.exchange(true)) {
+        HCCL_RUN_WARNING(
+            "[Profiling][%s] msprof interface call failed, ret[%d], subsequent errors will be suppressed", func, ret);
+    }
+}
 
 static constexpr u32 aging = 1;
 constexpr std::uint32_t HCCLINFO_REPORT_BATCH_NUM = 2;
@@ -153,13 +164,12 @@ HcclResult DfxProfilingHandlerLite::Init()
     }
     BindProfilingHandles();
     if (reportAdditionalInfo_ == nullptr) {
-        HCCL_ERROR(
-            "[DfxProfilingHandlerLite][Init] reportAdditionalInfo_ is nullptr, profiling report will be skipped");
-        return HCCL_E_PROFILING;
+        WarnMsprofErrorOnce("reportAdditionalInfo_", static_cast<int32_t>(HCCL_E_PROFILING));
+        return HCCL_SUCCESS;
     }
     if (getProfHashId_ == nullptr) {
-        HCCL_ERROR("[DfxProfilingHandlerLite][Init] getProfHashId_ is nullptr, profiling hash will be invalid");
-        return HCCL_E_PROFILING;
+        WarnMsprofErrorOnce("getProfHashId_", static_cast<int32_t>(HCCL_E_PROFILING));
+        return HCCL_SUCCESS;
     }
     InitHashCaches();
     initializedFlag_ = true;
@@ -251,8 +261,11 @@ void DfxProfilingHandlerLite::ReportMainStreamTask(const DfxFlagTaskInfo& flagTa
 
 void DfxProfilingHandlerLite::ReportAdditionInfo(const MsprofAdditionalInfo& reporterData) const
 {
+    if (reportAdditionalInfo_ == nullptr) {
+        return;
+    }
     if (reportAdditionalInfo_(aging, &reporterData, sizeof(MsprofAdditionalInfo)) != 0) {
-        HCCL_ERROR("[DfxProfilingHandlerLite] ReportAdditionalInfo failed.");
+        WarnMsprofErrorOnce("reportAdditionalInfo_", static_cast<int32_t>(HCCL_E_PROFILING));
     }
 }
 
@@ -282,7 +295,7 @@ bool DfxProfilingHandlerLite::ReportBatchAddInfo(
     addInfoIndx++;
     if (addInfoIndx == maxBatchNum || isLastBatch) {
         if (reportBatchAdditionalInfo_(aging, addInfoVec, addInfoIndx * sizeof(MsprofAdditionalInfo)) != 0) {
-            HCCL_WARNING("[DfxProfilingHandlerLite][ReportStreamTaskDetails] reportBatchAdditionalInfo failed");
+            WarnMsprofErrorOnce("reportBatchAdditionalInfo_", static_cast<int32_t>(HCCL_E_PROFILING));
             return false;
         }
         addInfoIndx = 0;
