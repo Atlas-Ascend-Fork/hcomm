@@ -667,6 +667,78 @@ void TcRsSocketBatchConnect2()
     return;
 }
 
+void TcRsSocketBatchConnectScopeIdAbnormal()
+{
+    int ret = 0;
+    int scopeIdErr[2] = {-EINVAL, -ESYSFUNC};
+    struct RsInitConfig cfg = {0};
+    struct SocketConnectInfo connV1 = {0};
+    struct SocketConnectInfoV2 connV2 = {0};
+    struct SocketConnectInfoV2 connBatch[2] = {0};
+    struct RsConnCb* connCb = NULL;
+    struct RsConnInfo* connInfo = NULL;
+    unsigned int i;
+
+    /* +++++Resource Prepare+++++ */
+    cfg.chipId = 0;
+    cfg.hccpMode = NETWORK_OFFLINE;
+    ret = RsInit(&cfg);
+    EXPECT_INT_EQ(ret, 0);
+
+    connV1.phyId = 0;
+    connV1.family = AF_INET6;
+    inet_pton(AF_INET6, "::1", &connV1.localIp.addr6);
+    inet_pton(AF_INET6, "::1", &connV1.remoteIp.addr6);
+    connV1.port = 16666;
+
+    connV2.phyId = 0;
+    connV2.family = AF_INET6;
+    inet_pton(AF_INET6, "::1", &connV2.localIp.addr6);
+    inet_pton(AF_INET6, "::1", &connV2.remoteIp.addr6);
+    connV2.port = 16666;
+    connV2.tagChkDis = true;
+
+    /* scope_id 获取失败属于异常流程，错误码须原样透传给调用方，不能吞成 0 */
+    for (i = 0; i < sizeof(scopeIdErr) / sizeof(scopeIdErr[0]); i++) {
+        mocker((stub_fn_t)RsGetIpv6ScopeId, 10, scopeIdErr[i]);
+        ret = RsSocketBatchConnect(&connV1, 1);
+        EXPECT_INT_EQ(ret, scopeIdErr[i]);
+        mocker_clean();
+
+        mocker((stub_fn_t)RsGetIpv6ScopeId, 10, scopeIdErr[i]);
+        ret = RsSocketBatchConnectV2(&connV2, 1);
+        EXPECT_INT_EQ(ret, scopeIdErr[i]);
+        mocker_clean();
+    }
+
+    /* 批量场景：conn[0] 正常建节点，conn[1] scope_id 获取失败，须报错并回滚已建节点 */
+    connBatch[0].phyId = 0;
+    connBatch[0].family = AF_INET;
+    connBatch[0].localIp.addr.s_addr = inet_addr("127.0.0.1");
+    connBatch[0].remoteIp.addr.s_addr = inet_addr("127.0.0.1");
+    connBatch[0].port = 16666;
+    connBatch[0].tagChkDis = true;
+    strcpy(connBatch[0].tag, "1111");
+    connBatch[1] = connV2;
+    strcpy(connBatch[1].tag, "2222");
+
+    mocker((stub_fn_t)RsGetIpv6ScopeId, 10, -EINVAL);
+    ret = RsSocketBatchConnectV2(connBatch, 2);
+    EXPECT_INT_EQ(ret, -EINVAL);
+    mocker_clean();
+
+    ret = RsDev2conncb(0, &connCb);
+    EXPECT_INT_EQ(ret, 0);
+    ret = RsGetConnInfo(connCb, (struct SocketConnectInfo*)&connBatch[0], &connInfo, 16666);
+    EXPECT_INT_EQ(ret, -ENODEV);
+
+    /* ------Resource CLEAN-------- */
+    ret = RsDeinit(&cfg);
+    EXPECT_INT_EQ(ret, 0);
+    rs_ut_msg("!!!!!!tc_rs_socket_batch_connect_scope_id_abnormal: RsDeinit\n");
+    return;
+}
+
 void TcRsSetTsqpDepthAbnormal()
 {
     int ret = 0;

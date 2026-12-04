@@ -1699,6 +1699,7 @@ RS_ATTRI_VISI_DEF int RsSocketBatchConnect(struct SocketConnectInfo conn[], uint
             connCb->scopeId = RsGetIpv6ScopeId(conn[i].localIp.addr6);
             if (connCb->scopeId < 0) {
                 hccp_err("scope_id[%d] is invalid", connCb->scopeId);
+                ret = connCb->scopeId;
                 connCb->scopeId = 0;
                 goto conn_node_err_handle;
             }
@@ -1848,6 +1849,7 @@ RS_ATTRI_VISI_DEF int RsSocketBatchConnectV2(struct SocketConnectInfoV2 conn[], 
             connCb->scopeId = RsGetIpv6ScopeId(conn[i].localIp.addr6);
             if (connCb->scopeId < 0) {
                 hccp_err("scope_id[%d] is invalid", connCb->scopeId);
+                ret = connCb->scopeId;
                 connCb->scopeId = 0;
                 goto conn_node_err_handle;
             }
