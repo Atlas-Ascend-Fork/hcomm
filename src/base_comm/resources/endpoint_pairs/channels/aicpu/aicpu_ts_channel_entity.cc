@@ -18,6 +18,8 @@
 #include "adapter_rts_common.h"
 #include "base_comm_node_accessors.h"
 
+#include <chrono>
+
 namespace hcomm {
 
 HcclResult AicpuTsChannelEntity::HandleStatus(
@@ -171,6 +173,7 @@ HcclResult AicpuTsChannelEntity::LaunchKernel(
         HCCL_INFO("[AicpuTsChannelEntity::%s] all channels already ready, skip kernel launch.", __func__);
         return HCCL_SUCCESS;
     }
+    const auto start = std::chrono::steady_clock::now();
     std::vector<ChannelHandle> devHandles(subHostHandles.size());
     CHK_RET(ChannelProcess::LaunchChannelKernel(
         devHandles.data(), subHostHandles.data(), subDescs.data(), subHostHandles.size(), binHandle));
@@ -210,9 +213,14 @@ HcclResult AicpuTsChannelEntity::LaunchKernel(
         CHK_PTR_NULL(entity);
         entity->SetDeviceEntityReady();
     }
+    const auto end = std::chrono::steady_clock::now();
+    const auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
     HCCL_INFO(
         "[AicpuTsChannelEntity::%s] aicpu kernel launch success, launched[%zu]/total[%u].", __func__,
         subHostHandles.size(), listNum);
+    HCCL_RUN_INFO(
+        "[AicpuTsChannelEntity::%s] AICPU channel device init elapsed[%lld]us, launched[%zu]/total[%u].", __func__,
+        static_cast<long long>(duration), subHostHandles.size(), listNum);
     return HCCL_SUCCESS;
 }
 
