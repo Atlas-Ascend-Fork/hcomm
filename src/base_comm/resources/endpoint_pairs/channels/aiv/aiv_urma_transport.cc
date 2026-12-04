@@ -123,12 +123,6 @@ std::string AivUrmaTransport::Describe() const
     return msg;
 }
 
-void AivUrmaTransport::GetEntityCountsForLayout(uint32_t& bufNum, uint32_t& connNum) const
-{
-    bufNum = static_cast<uint32_t>(commonLocRes_.bufferVec.size());
-    connNum = connNum_;
-}
-
 HcclResult AivUrmaTransport::EnsureQueueIndexDeviceMem()
 {
     if (connNum_ == 0) {

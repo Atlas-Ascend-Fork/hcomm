@@ -85,8 +85,9 @@ public:
         uint32_t channelNum);
 
 private:
+    HcclResult BindUboeQueueIndexMemory(ChannelEntity& hostChannel);
     HcclResult InitQueueIndexSections(void* slabPtr, const DeviceChannelEntityLayout& layout, uint32_t queueNum);
-    void SetQueueIndexDeviceMem(void* slabPtr, const DeviceChannelEntityLayout& layout, uint32_t queueNum);
+    void SetQueueIndexDeviceMemFromSlab(void* slabPtr, const DeviceChannelEntityLayout& layout, uint32_t queueNum);
     HcclResult ZeroQueueIndexSection(
         void* slabPtr, const std::vector<uint8_t>& zeroQueueIndexMem, const DeviceEntitySection& section);
 

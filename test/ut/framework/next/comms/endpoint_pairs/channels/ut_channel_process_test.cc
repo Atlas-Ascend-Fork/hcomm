@@ -33,6 +33,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <stdexcept>
 
 using hcomm::HCOMM_AICPU_CHANNEL_CTX_MAGIC_WORD;
 using hcomm::HCOMM_AICPU_CHANNEL_CTX_VERSION;
@@ -1080,6 +1081,22 @@ TEST_F(TestChannelProcess, Ut_HcommChannelBuildDeviceEntity_When_AivUrma_Expect_
     EXPECT_NE(devEntity, 0u);
 }
 
+TEST_F(TestChannelProcess, Ut_HcommChannelBuildDeviceEntity_When_AivUboe_Expect_DelegateAivBuild)
+{
+    MOCKER(hrtGetDevice).stubs().will(returnValue(HCCL_SUCCESS));
+    HcommChannelDesc desc{};
+    desc.remoteEndpoint.protocol = COMM_PROTOCOL_UBOE;
+    std::shared_ptr<hcomm::Channel> ch
+        = std::make_shared<hcomm::AivUrmaChannel>(EndpointHandle{0}, desc, COMM_ENGINE_AIV);
+    ChannelHandle handle = RegisterChannel(ch);
+    MOCKER_CPP_VIRTUAL(*ch->GetChannelEntity(), &hcomm::IChannelEntity::BuildChannelEntityToDevice)
+        .stubs()
+        .will(invoke(StubBuildAivChannelEntity));
+    uint64_t devEntity = 0;
+    EXPECT_EQ(HcommChannelBuildDeviceEntity(handle, &devEntity), static_cast<HcommResult>(HCCL_SUCCESS));
+    EXPECT_EQ(devEntity, 1U);
+}
+
 // --- GetChannelsInfo 参数校验 ---
 TEST_F(TestChannelProcess, Ut_GetChannelsInfo_When_Nullptr_Return_E_PTR)
 {
@@ -1110,6 +1127,20 @@ TEST_F(TestChannelProcess, Ut_GetChannelsInfo_When_Normal_Return_Success)
     EXPECT_EQ(hcomm::ChannelProcess::GetChannelsInfo(&handle, 1, engines, descs, status), HCCL_SUCCESS);
     EXPECT_EQ(engines[0], COMM_ENGINE_AICPU);
     EXPECT_EQ(status[0], hcomm::ChannelStatus::READY);
+}
+
+TEST_F(TestChannelProcess, GetChannelsInfoConvertsStatusExceptionToError)
+{
+    class ThrowingChannel : public FakeChannel {
+    public:
+        hcomm::ChannelStatus GetStatus() override { throw std::runtime_error("status query failed"); }
+    };
+    std::shared_ptr<FakeChannel> ch = std::make_shared<ThrowingChannel>();
+    ChannelHandle handle = RegisterFakeChannel(ch);
+    std::vector<CommEngine> engines;
+    std::vector<HcommChannelDesc> descs;
+    std::vector<hcomm::ChannelStatus> status;
+    EXPECT_EQ(hcomm::ChannelProcess::GetChannelsInfo(&handle, 1, engines, descs, status), HCCL_E_RUNTIME);
 }
 
 // --- GetChannelsInfo channel not found ---

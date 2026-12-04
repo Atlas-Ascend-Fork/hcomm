@@ -54,6 +54,7 @@ HcclResult DeviceServerSocketContext::ServerSocketListen(const uint32_t port)
 
     CHK_RET(GetServerSocketMgr().ServerSocketStartListen(
         localPort, Hccl::NicType::DEVICE_NIC_TYPE, devPhyId_, &requestPort));
+    HCCL_INFO("[DeviceServerSocketContext][%s] Listening on device[%u] port[%u].", __func__, devPhyId_, requestPort);
     return HCCL_SUCCESS;
 }
 

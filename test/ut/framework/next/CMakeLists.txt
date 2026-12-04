@@ -116,6 +116,7 @@ set(src_to_test_list
     comms/endpoint_pairs/channels/aiv/ut_aiv_ub_mem_channel.cc
     comms/endpoint_pairs/channels/aiv/ut_aiv_ub_mem_transport.cc
     comms/endpoint_pairs/channels/aiv/ut_aiv_urma_channel.cc
+    comms/endpoint_pairs/channels/aiv/ut_aiv_uboe_channel.cc
     comms/endpoint_pairs/channels/aiv/ut_aiv_roce_host_loc_channel.cc
     comms/endpoint_pairs/ut_endpoint_pair_mgr.cc
     comms/ccu/ccu_device/ccu_comp/ut_ccu_comp_pub.cc
@@ -246,6 +247,23 @@ target_link_libraries(hccl_utest_test_next_resource PRIVATE
     -ldl
 )
 add_dependencies(hccl_utest_test_next_resource hccl_llt)
+
+# UBoE 资源生命周期需要真实 connection；通用 hccl_llt 中的 connection 构造/析构为空桩。
+# 单独链接避免改变原有测试套件的桩语义，南向 runtime/HCCP 仍使用 CPU stub。
+add_executable(hccl_utest_aiv_uboe_resource
+    main.cc
+    comms/endpoint_pairs/channels/aiv/ut_uboe_connection_resource.cc
+    ${HCCL_CODE_ROOT}/src/legacy/ascend950/unified_platform/resource/connection/dev_ub_connection.cc
+)
+target_include_directories(hccl_utest_aiv_uboe_resource PRIVATE
+    $<TARGET_GENEX_EVAL:hccl_utest_test_next_resource,$<TARGET_PROPERTY:hccl_utest_test_next_resource,INCLUDE_DIRECTORIES>>)
+target_compile_definitions(hccl_utest_aiv_uboe_resource PRIVATE
+    $<TARGET_GENEX_EVAL:hccl_utest_test_next_resource,$<TARGET_PROPERTY:hccl_utest_test_next_resource,COMPILE_DEFINITIONS>>)
+target_compile_options(hccl_utest_aiv_uboe_resource PRIVATE
+    $<TARGET_GENEX_EVAL:hccl_utest_test_next_resource,$<TARGET_PROPERTY:hccl_utest_test_next_resource,COMPILE_OPTIONS>>)
+target_link_libraries(hccl_utest_aiv_uboe_resource PRIVATE
+    $<TARGET_GENEX_EVAL:hccl_utest_test_next_resource,$<TARGET_PROPERTY:hccl_utest_test_next_resource,LINK_LIBRARIES>>)
+add_test(NAME hccl_utest_aiv_uboe_resource COMMAND hccl_utest_aiv_uboe_resource)
 
 enable_testing()
 add_test(NAME hccl_utest_test_next_resource COMMAND hccl_utest_test_next_resource)

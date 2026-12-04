@@ -27,6 +27,7 @@ namespace hcomm {
 class EidInfoMgr {
 public:
     HcclResult GetEidInfos(std::vector<DevEidInfo>& eidInfos);
+    HcclResult GetEidInfoByEndpoint(const EndpointDesc& endpoint, DevEidInfo& eidInfo);
     HcclResult GetEidInfoByAddr(const CommAddr& commAddr, DevEidInfo& eidInfo);
 
     // 构造/析构公有：std::array 的元素访问检查在其内部做，friend 放行不到

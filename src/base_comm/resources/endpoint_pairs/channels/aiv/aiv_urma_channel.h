@@ -15,6 +15,7 @@
 #include <memory>
 #include <vector>
 #include "../channel.h"
+#include "comm_queue_context/jetty_context.h"
 
 // Orion
 #include "aiv_urma_transport.h"
@@ -52,8 +53,8 @@ private:
     HcclResult BuildConnection() override;
     HcclResult BuildNotify() override;
     HcclResult BuildBuffer() override;
-
     HcclResult BuildAttr();
+    HcclResult BuildUbConnection(const UbConnBuildContext& ctx);
     HcclResult CreateUbConnectionByProtocol(
         const UbConnBuildContext& ctx, std::unique_ptr<Hccl::DevUbConnection>& ubConn,
         Hccl::DevUbConnection::JettyMode jettyMode = Hccl::DevUbConnection::JettyMode::SELF_CREATE);
@@ -61,6 +62,17 @@ private:
     static std::unique_ptr<Hccl::DevUbConnection> CreateSharedJettyConnection(
         Hccl::RdmaHandle rdmaHandle, const Hccl::IpAddress& locAddr, const Hccl::IpAddress& rmtAddr, u8 qosPre,
         Hccl::LinkProtocol protocol, u8 taTimeOut, u32 sqDepth);
+
+    bool IsUboeProtocol() const { return local_.ep.protocol == COMM_PROTOCOL_UBOE; }
+    // UBoE 先交换 EID，再进入公共 connection / transport 流程。
+    HcclResult InitUboeEidExchange(const UbConnBuildContext& ctx);
+    ChannelStatus ProgressUboeConnectionSetup();
+    HcclResult StepUboeStateMachine();
+    HcclResult BuildUboeConnectionFromPeerEid();
+    ChannelStatus QueryTransportStatus();
+    HcclResult SendEidData();
+    HcclResult RecvEidData();
+    HcclResult AcquireSharedUboeJetty(const UbConnBuildContext& ctx, Hccl::DevUbConnection* connection);
 
     // --------------------- 转换参数 ---------------------
     DevBaseAttr devBaseAttr_{};
@@ -70,11 +82,17 @@ private:
     std::unique_ptr<Hccl::AivUrmaTransport> transport_{nullptr};
     std::vector<std::unique_ptr<Hccl::DevUbConnection>> connections_{};
 
-    // 共享 jetty 模式下从 JettyContext::Ctx 取得的 PI/CI device 内存指针，
-    void* sharedSqPiPtr_{nullptr};
-    void* sharedSqCiPtr_{nullptr};
-    void* sharedCqPiPtr_{nullptr};
-    void* sharedCqCiPtr_{nullptr};
+    JettyContext::Ctx sharedJettyCtx_{};
+
+    // IP 保留在 Endpoint；交换出的 EID 单独存储，供 UBoE connection 使用。
+    enum class UboeState { SEND_EID, RECV_EID, BUILD_CONNECTION, WAIT_CONNECTION, TRANSPORT };
+    const char* GetUboeStateName() const;
+    UboeState uboeState_{UboeState::SEND_EID};
+    bool uboeSocketWaitLogged_{false};
+    Hccl::IpAddress localEid_{};
+    Hccl::IpAddress remoteEid_{};
+    std::vector<char> sendEidData_{};
+    std::vector<char> recvEidData_{};
 };
 
 } // namespace hcomm

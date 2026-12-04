@@ -12,16 +12,18 @@
 #define UBOE_ENDPOINT_H
 
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <shared_mutex>
 #include <vector>
 #include "ub_device_endpoint_base.h"
+#include "comm_queue_context/jetty_context.h"
 #include "server_socket_context/device_server_socket_context.h"
 #include "ub_reged_mem_mgr.h"
 
 namespace hcomm {
 /**
- * @note 职责：AICPU通信引擎+UBOE协议的通信设备Endpoint，管理通信设备上下文，以及设备上的注册内存。
+ * @note 职责：UBOE协议的通信设备Endpoint，管理通信设备上下文，以及设备上的注册内存。
  *       UBOE的Init需要做IP→EID转换。
  */
 class UboeEndpoint : public UbDeviceEndpointBase {
@@ -38,6 +40,7 @@ public:
     HcclResult GetAllLocalMemHandles(void** memHandles, uint32_t* memHandleNum) override;
     void* GetRdmaHandle() override { return ctxHandle_; }
     bool IsCtxHandleValid() const override;
+    CommQueueContext* GetCommQueueContext() override;
     ServerSocketContext* GetServerSocketContext() override
     {
         return serverSocketContext_.has_value() ? &serverSocketContext_.value() : nullptr;
@@ -59,6 +62,8 @@ private:
     MemMgrCacheKey cacheKey_{};
     // 非 owning 别名（空 deleter）：实例寿命由 EndpointMgr 声明序保证（R3），reset 不触发释放
     std::shared_ptr<ProcRegedMemMgrCache> cacheAlias_{};
+    std::unique_ptr<JettyContext> jettyContext_{};
+    std::once_flag jettyContextOnce_;
 };
 } // namespace hcomm
 

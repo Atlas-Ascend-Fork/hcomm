@@ -337,7 +337,8 @@ static HcclResult
 BuildAivDeviceChannelEntity(const HcclChannelDesc& channelDesc, ChannelHandle hostChannel, ChannelHandle& deviceChannel)
 {
     if (channelDesc.channelProtocol != COMM_PROTOCOL_ROCE && channelDesc.channelProtocol != COMM_PROTOCOL_UB_CTP
-        && channelDesc.channelProtocol != COMM_PROTOCOL_UBC_TP && channelDesc.channelProtocol != COMM_PROTOCOL_UB_RTP) {
+        && channelDesc.channelProtocol != COMM_PROTOCOL_UBC_TP && channelDesc.channelProtocol != COMM_PROTOCOL_UB_RTP
+        && channelDesc.channelProtocol != COMM_PROTOCOL_UBOE) {
         HCCL_ERROR("[%s] protocol[%d] is not AIV direct channel protocol", __func__, channelDesc.channelProtocol);
         return HCCL_E_PARA;
     }
@@ -362,7 +363,8 @@ static HcclResult ConvertAivChannelHandlesToDevicePtrs(
         if (channelDescs[idx].channelProtocol != COMM_PROTOCOL_ROCE
             && channelDescs[idx].channelProtocol != COMM_PROTOCOL_UB_CTP
             && channelDescs[idx].channelProtocol != COMM_PROTOCOL_UBC_TP
-            && channelDescs[idx].channelProtocol != COMM_PROTOCOL_UB_RTP) {
+            && channelDescs[idx].channelProtocol != COMM_PROTOCOL_UB_RTP
+            && channelDescs[idx].channelProtocol != COMM_PROTOCOL_UBOE) {
             continue;
         }
         CHK_RET(BuildAivDeviceChannelEntity(channelDescs[idx], hostChannels[idx], deviceChannels[idx]));
@@ -385,16 +387,11 @@ static HcclResult ConvertAivChannelHandlesToDevicePtrs(
     }
     return HCCL_SUCCESS;
 }
-static bool IsUbUrmaChannelProtocol(CommProtocol protocol)
-{
-    return protocol == COMM_PROTOCOL_UB_CTP || protocol == COMM_PROTOCOL_UBC_TP || protocol == COMM_PROTOCOL_UBOE
-           || protocol == COMM_PROTOCOL_UB_RTP;
-}
 
 static bool HasUbUrmaChannel(const std::vector<HcclChannelDesc>& channelDescFinals)
 {
     for (const HcclChannelDesc& channelDesc : channelDescFinals) {
-        if (IsUbUrmaChannelProtocol(channelDesc.channelProtocol)) {
+        if (IsUbProtocol(channelDesc.channelProtocol)) {
             return true;
         }
     }
@@ -415,7 +412,7 @@ static HcclResult MergeSymmetricMemHandles(
     HcclChannelDesc& channelDesc, const std::vector<HcclMemHandle>& symmetricMemHandles,
     std::vector<HcclMemHandle>& mergedHandles)
 {
-    if (!IsUbUrmaChannelProtocol(channelDesc.channelProtocol)) {
+    if (!IsUbProtocol(channelDesc.channelProtocol)) {
         return HCCL_SUCCESS;
     }
     // 保留通道原有的业务内存句柄，再与对称内存句柄去重合并，避免直接覆盖调用方入参。
@@ -444,7 +441,7 @@ static HcclResult BuildChannelSymMemHandles(
     size_t& appendedChannelCount)
 {
     for (size_t idx = 0; idx < channelDescFinals.size(); ++idx) {
-        if (!IsUbUrmaChannelProtocol(channelDescFinals[idx].channelProtocol)) {
+        if (!IsUbProtocol(channelDescFinals[idx].channelProtocol)) {
             continue;
         }
 
@@ -555,7 +552,7 @@ static HcclResult UpdateSymmetricRemoteMems(
             continue;
         }
         const HcclChannelDesc& channelDesc = channelDescFinals[idx];
-        if (!IsUbUrmaChannelProtocol(channelDesc.channelProtocol)) {
+        if (!IsUbProtocol(channelDesc.channelProtocol)) {
             continue;
         }
         CommMem* remoteMems = nullptr;
@@ -1053,10 +1050,7 @@ HcclResult HcclGroupEnqueueOp(HcclComm comm, const HcclOpDesc* opDesc, aclrtStre
     return collComm->groupQueueMgr.AppendGroupOpTask(comm, *opDesc, stream, func);
 }
 
-static bool IsSharedQueueUbProtocol(CommProtocol protocol)
-{
-    return protocol == COMM_PROTOCOL_UB_CTP || protocol == COMM_PROTOCOL_UBC_TP || protocol == COMM_PROTOCOL_UB_RTP;
-}
+static bool IsSharedQueueUbProtocol(CommProtocol protocol) { return IsUbProtocol(protocol); }
 
 static bool IsSameLocalEndpoint(const EndpointDesc& a, const EndpointDesc& b)
 {
@@ -1070,7 +1064,7 @@ static HcclResult ValidateSharedQueueDescs(const std::vector<HcclChannelDesc>& c
     for (uint32_t i = 0; i < channelDescs.size(); ++i) {
         if (!IsSharedQueueUbProtocol(channelDescs[i].channelProtocol)) {
             HCCL_ERROR(
-                "[%s] IS_SHARED_QUEUE only supports UB protocols (UB_CTP/UBC_TP/UB_RTP), "
+                "[%s] IS_SHARED_QUEUE only supports UB protocols (UB_CTP/UBC_TP/UB_RTP/UBOE), "
                 "channelDesc[%u] protocol[%s(%d)].",
                 __func__, i, GetEnumToString(GetCommProtocolStrMap(), channelDescs[i].channelProtocol).c_str(),
                 channelDescs[i].channelProtocol);

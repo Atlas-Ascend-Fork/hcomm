@@ -21,6 +21,11 @@
 #include "endpoint.h"
 #include "adapter_rts.h"
 #include "ep_mem_table_launch.h"
+#include "server_socket_mgr.h"
+#include "endpoint_pair/endpoint_c_adpt_pub.h"
+#include "eid_info_mgr.h"
+#include "hcomm_adapter_hccp.h"
+#include "rdma_handle_manager.h"
 
 class AicpuUboeEndpointTest : public testing::Test {
 protected:
@@ -85,6 +90,89 @@ TEST_F(AicpuUboeEndpointTest, Ut_HcommEndpointCreate_When_Uboe_Device_Expect_Ret
 
     HcommResult ret = HcommEndpointCreate(&endpointDesc, &endpointHandle);
     EXPECT_EQ(ret, HCCL_SUCCESS);
+}
+
+TEST_F(AicpuUboeEndpointTest, CreateNotifiesSnapshotForResolvedEidAndDeviceDie)
+{
+    Hccl::IpAddress eid("::42", AF_INET6);
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetEidByIpv4Addr)
+        .expects(once())
+        .with(any(), outBound(eid))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hcomm::EidInfoMgr::GetEidInfoByAddr)
+        .expects(once())
+        .will(invoke(+[](hcomm::EidInfoMgr*, const CommAddr& addr, hcomm::DevEidInfo& info) {
+            const auto expected = Hccl::IpAddress("::42", AF_INET6).GetEid();
+            EXPECT_EQ(addr.type, COMM_ADDR_TYPE_EID);
+            EXPECT_EQ(std::memcmp(addr.eid, expected.raw, sizeof(expected.raw)), 0);
+            info.dieId = 1;
+            return HCCL_SUCCESS;
+        }));
+    uint32_t phyId = 3;
+    MOCKER(hrtGetDevicePhyIdByIndex).stubs().with(any(), outBound(phyId)).will(returnValue(HCCL_SUCCESS));
+    static void* notifiedHandle;
+    notifiedHandle = nullptr;
+    MOCKER(hcomm::HccpNotifyDfxSnapshot)
+        .expects(once())
+        .with(any(), eq(phyId), eq(1U), eq(true))
+        .will(invoke(+[](void* ctx, u32, u32, bool) {
+            notifiedHandle = ctx;
+            return HCCL_SUCCESS;
+        }));
+    EndpointHandle handle{};
+    ASSERT_EQ(CreateEndpoint(handle), HCCL_SUCCESS);
+    EXPECT_NE(notifiedHandle, nullptr);
+    EXPECT_EQ(notifiedHandle, static_cast<hcomm::Endpoint*>(handle)->GetRdmaHandle());
+    EXPECT_EQ(HcommEndpointDestroy(handle), HCCL_SUCCESS);
+}
+
+TEST_F(AicpuUboeEndpointTest, CreateSkipsSnapshotWhenDieLookupFails)
+{
+    Hccl::IpAddress eid("::42", AF_INET6);
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetEidByIpv4Addr)
+        .expects(once())
+        .with(any(), outBound(eid))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hcomm::EidInfoMgr::GetEidInfoByAddr).expects(once()).will(returnValue(HCCL_E_NOT_FOUND));
+    MOCKER(hcomm::HccpNotifyDfxSnapshot).expects(never());
+    EndpointHandle handle{};
+    ASSERT_EQ(CreateEndpoint(handle), HCCL_SUCCESS);
+    EXPECT_EQ(HcommEndpointDestroy(handle), HCCL_SUCCESS);
+}
+
+TEST_F(AicpuUboeEndpointTest, Ut_StartListen_When_Uboe_Expect_DeviceListenOnRequestedPorts)
+{
+    EndpointHandle endpointHandle{};
+    ASSERT_EQ(CreateEndpoint(endpointHandle), HCCL_SUCCESS);
+    MOCKER_CPP(&hcomm::ServerSocketMgr::ServerSocketStartListen)
+        .expects(once())
+        .with(any(), any(), any(), checkWith(+[](uint32_t* port) {
+                  return port != nullptr && *port == 25003;
+              }))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hcomm::ServerSocketMgr::ServerSocketStartListen)
+        .expects(once())
+        .with(any(), any(), any(), checkWith(+[](uint32_t* port) {
+                  return port != nullptr && *port == 25004;
+              }))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hcomm::ServerSocketMgr::ServerSocketStopListen).expects(exactly(2)).will(returnValue(HCCL_SUCCESS));
+
+    EXPECT_EQ(HcommEndpointStartListen(endpointHandle, 25003, nullptr), HCCL_SUCCESS);
+    EXPECT_EQ(HcommEndpointStartListen(endpointHandle, 25004, nullptr), HCCL_SUCCESS);
+    EXPECT_EQ(HcommEndpointStopListen(endpointHandle, 25003), HCCL_SUCCESS);
+    EXPECT_EQ(HcommEndpointStopListen(endpointHandle, 25004), HCCL_SUCCESS);
+    EXPECT_EQ(HcommEndpointDestroy(endpointHandle), HCCL_SUCCESS);
+}
+
+TEST_F(AicpuUboeEndpointTest, Ut_StartListen_When_DeviceListenFails_Expect_Error)
+{
+    EndpointHandle endpointHandle{};
+    ASSERT_EQ(CreateEndpoint(endpointHandle), HCCL_SUCCESS);
+    MOCKER_CPP(&hcomm::ServerSocketMgr::ServerSocketStartListen).expects(once()).will(returnValue(HCCL_E_NETWORK));
+
+    EXPECT_EQ(HcommEndpointStartListen(endpointHandle, 25003, nullptr), HCCL_E_NETWORK);
+    EXPECT_EQ(HcommEndpointDestroy(endpointHandle), HCCL_SUCCESS);
 }
 
 TEST_F(AicpuUboeEndpointTest, Ut_HcommEndpointCreate_When_Uboe_Host_Expect_Return_ERROR)

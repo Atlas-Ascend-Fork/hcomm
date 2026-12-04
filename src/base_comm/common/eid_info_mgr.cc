@@ -11,6 +11,7 @@
 #include "eid_info_mgr.h"
 
 #include "hccl_common.h"
+#include "rdma_handle_manager.h"
 #include "common/orion_adpt_utils_pub.h"
 
 namespace hcomm {
@@ -51,6 +52,22 @@ HcclResult EidInfoMgr::GetEidInfos(std::vector<DevEidInfo>& eidInfos)
     HCCL_INFO("[EidInfoMgr][%s] found %zu eid info, devPhyId[%u].", __func__, eidInfos.size(), devPhyId_);
 
     return HCCL_SUCCESS;
+}
+
+HcclResult EidInfoMgr::GetEidInfoByEndpoint(const EndpointDesc& endpoint, DevEidInfo& eidInfo)
+{
+    CommAddr addr = endpoint.commAddr;
+    if (endpoint.protocol == COMM_PROTOCOL_UBOE && addr.type == COMM_ADDR_TYPE_IP_V4) {
+        // UBoE 的 IPv4 地址在初始化设备上下文时已映射为设备 EID。
+        Hccl::IpAddress localIp{};
+        Hccl::IpAddress localEid{};
+        CHK_RET(CommAddrToIpAddress(addr, localIp));
+        CHK_RET(Hccl::RdmaHandleManager::GetInstance().GetEidByIpv4Addr(localIp, localEid));
+        addr.type = COMM_ADDR_TYPE_EID;
+        const auto& eid = localEid.GetEid();
+        CHK_SAFETY_FUNC_RET(memcpy_s(addr.eid, sizeof(addr.eid), eid.raw, sizeof(eid.raw)));
+    }
+    return GetEidInfoByAddr(addr, eidInfo);
 }
 
 HcclResult EidInfoMgr::GetEidInfoByAddr(const CommAddr& commAddr, DevEidInfo& eidInfo)

@@ -402,8 +402,7 @@ TEST_F(TestHcommChannel, Ut_HcommChannelCreateWithConfig_When_SharedQueue_Roce_E
     HcommChannelConfigDestroy(config);
 }
 
-// 反向：UBOE 协议 + IS_SHARED_QUEUE=true，ValidateSharedQueueConfig 拦截
-TEST_F(TestHcommChannel, Ut_HcommChannelCreateWithConfig_When_SharedQueue_Uboe_Expect_NotSupport)
+TEST_F(TestHcommChannel, Ut_HcommChannelCreateWithConfig_When_SharedQueue_Uboe_Expect_Success)
 {
     HcommChannelConfig config = MakeSharedQueueConfig();
     HcommChannelDesc desc = MakeSharedQueueChannelDesc(COMM_PROTOCOL_UBOE);
@@ -413,8 +412,12 @@ TEST_F(TestHcommChannel, Ut_HcommChannelCreateWithConfig_When_SharedQueue_Uboe_E
 
     MOCKER(HcommResMgrInit).stubs().will(returnValue(static_cast<HcommResult>(HCCL_SUCCESS)));
 
+    MOCKER(&hcomm::ChannelProcess::CreateChannelsLoop).expects(once()).will(returnValue(HCCL_SUCCESS));
+    MOCKER(&hcomm::ChannelProcess::PrepareUserChannels).stubs().will(returnValue(HCCL_SUCCESS));
+
     HcommResult ret = HcommChannelCreateWithConfig(ep, COMM_ENGINE_AIV, &desc, 1, config, channels);
-    EXPECT_EQ(ret, static_cast<HcommResult>(HCCL_E_NOT_SUPPORT));
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    hcomm::GetSharedJettyMgr().UnregisterEndpoint(ep);
     HcommChannelConfigDestroy(config);
 }
 

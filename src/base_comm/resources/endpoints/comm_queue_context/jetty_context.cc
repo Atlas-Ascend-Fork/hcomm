@@ -10,13 +10,13 @@
 
 #include "jetty_context.h"
 #include "log.h"
+#include "env_config/env_config_v2.h"
 #include "adapter_rts_common.h"
 #include <exception>
 
 namespace hcomm {
 namespace {
 
-    constexpr uint32_t JETTY_CREATE_TIMEOUT_SECONDS = 32; // 覆盖 provideCtx 内部 16s jetty 创建 + 余量
     bool IsSameRemoteJetty(const JettyContext::SharedRemoteJettyCtx& ctx, const uint8_t* remoteQpKey, uint32_t keySize)
     {
         return ctx.remoteQpKey.size() == keySize && std::memcmp(ctx.remoteQpKey.data(), remoteQpKey, keySize) == 0;
@@ -99,13 +99,14 @@ JettyContext::~JettyContext()
 HcclResult JettyContext::Acquire(const std::function<HcclResult(Ctx&)>& provideCtx, Ctx& outCtx)
 {
     // 第一段（持锁）：检查是否已创建或正在创建。已创建则 refCount++ 返回；未创建则标记 creating。
-    // 超时上限 32s（覆盖 provideCtx 内部 16s jetty 创建 + 余量），避免创建线程异常崩溃后其他线程永久阻塞。
+    // 与共享 Jetty 创建使用同一建链超时，避免等待方提前退出。
+    const auto timeoutS = Hccl::EnvConfig::GetInstance().GetSocketConfig().GetLinkTimeOut();
     {
         std::unique_lock<std::mutex> lk(mtx_);
-        if (!cv_.wait_for(lk, std::chrono::seconds(JETTY_CREATE_TIMEOUT_SECONDS), [this] {
+        if (!cv_.wait_for(lk, std::chrono::seconds(timeoutS), [this] {
                 return inner_.valid || !inner_.creating;
             })) {
-            HCCL_ERROR("[JettyContext][Acquire] wait for shared jetty creation timeout[32s].");
+            HCCL_ERROR("[JettyContext][Acquire] wait for shared jetty creation timeout[%ds].", timeoutS);
             return HCCL_E_TIMEOUT;
         }
         if (inner_.valid) {
@@ -124,7 +125,7 @@ HcclResult JettyContext::Acquire(const std::function<HcclResult(Ctx&)>& provideC
     // 创建期间不持锁，其他线程的 Acquire 在 cv_ 上等待，Release 不被阻塞。
     // provideCtx 抛异常（如 WaitForJettyCreated 轮询 GetStatus 触发的 ThrowAbnormalStatus/
     // CheckRequestResult THROW 经连接状态机上抛）时：先持锁清理 creating 并唤醒等待方再原样上抛，
-    // 否则 creating 永久滞留，同 endpoint 后续 Acquire 每次等满 32s 超时（共享 jetty 槽位失效）
+    // 否则 creating 永久滞留，同 endpoint 后续 Acquire 每次等到配置期限后超时（共享 jetty 槽位失效）
     Ctx createdCtx;
     HcclResult createRet;
     try {
@@ -160,7 +161,7 @@ HcclResult JettyContext::Acquire(const std::function<HcclResult(Ctx&)>& provideC
     // 第三段（持锁，委托 PublishCreatedCtx）：写入缓存，清除 creating 标记，设置 refCount=1。
     // 失败回滚的 TP 释放回调先移出到 rollbackTpReleaseCb，待锁作用域结束再执行：回调链经适配层进入
     // TpManager 信息锁域，持 mtx_ 执行会把单 endpoint 临界区与全设备同协议 TP 信息操作串行化，
-    // 放大其他 channel 的 Acquire 等待方至 32s 超时风险（本特性目标恰是高频建链/销毁场景）。
+    // 放大其他 channel 的 Acquire 等待方的超时风险（本特性目标恰是高频建链/销毁场景）。
     std::function<HcclResult()> rollbackTpReleaseCb;
     HcclResult publishRet = PublishCreatedCtx(createdCtx, outCtx, rollbackTpReleaseCb);
     HcclResult tpRet = ExecuteTpReleaseCb(std::move(rollbackTpReleaseCb));
@@ -182,7 +183,7 @@ HcclResult JettyContext::PublishCreatedCtx(Ctx& createdCtx, Ctx& outCtx, std::fu
     // tpReleaseCb 先于其他字段写入：后续 memcpy_s/InnerToCtx 失败回滚走 DestroyJettyResources，
     // 届时已移交的 TP 引用随之释放，不泄漏。
     // 用 std::move 赋值（noexcept）：拷贝赋值 lambda 捕获 TpOwnership（含 IpAddress）必然堆分配、
-    // 可能 bad_alloc，异常穿出时 creating 尚未清除（同 endpoint 后续 Acquire 等满 32s 超时），
+    // 可能 bad_alloc，异常穿出时 creating 尚未清除（同 endpoint 后续 Acquire 等到配置期限后超时），
     // 且回调随 createdCtx 析构丢弃、已移交的 TP 引用泄漏
     inner_.tpReleaseCb = std::move(createdCtx.tpReleaseCb);
     inner_.handle = createdCtx.handle;

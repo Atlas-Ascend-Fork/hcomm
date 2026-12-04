@@ -219,17 +219,17 @@ HcclResult CreateBuiltinEndpoint(const EndpointDesc* endpoint, EndpointHandle* e
 
     // UB 协议 endpoint 完整创建成功后，通知 HCCP 开始 DFX 快照采集（避免后续步骤失败时 start 去重占位无回滚）；
     // 仅 DEVICE loc 生效（HOST loc 的 UB endpoint 无 device 语义，loc.device.devPhyId 无效）；
-    // 仅通知本 endpoint 所属 die：rdmaHandle 绑定本 EID（per-EID ctx），复用 EidInfoMgr 按本 endpoint 的
-    // commAddr 直接查得 dieId（内部经 IpAddress(GetEid()) 归一化后查 map，EID/IP 两种地址形式均可命中）
+    // 用本端 EID 查所属 die，使通知的 dieId 与 rdmaHandle 对应。
     // （UB_MEM 无 RDMA 上下文，rdmaHandle 恒为 nullptr，不参与快照通知）
     if (endpoint->loc.locType == ENDPOINT_LOC_TYPE_DEVICE
         && (endpoint->protocol == COMM_PROTOCOL_UB_CTP || endpoint->protocol == COMM_PROTOCOL_UBC_TP
-            || endpoint->protocol == COMM_PROTOCOL_UB_RTP)) {
+            || endpoint->protocol == COMM_PROTOCOL_UB_RTP || endpoint->protocol == COMM_PROTOCOL_UBOE)) {
         // 查询失败（EID 列表未覆盖本 endpoint）时跳过快照通知，不影响 endpoint 创建
         DevEidInfo eidInfo;
-        if (GetEidInfoMgr(endpoint->loc.device.devPhyId).GetEidInfoByAddr(endpoint->commAddr, eidInfo)
+        const auto initializedDesc = rawEndpoint->GetEndpointDesc();
+        if (GetEidInfoMgr(initializedDesc.loc.device.devPhyId).GetEidInfoByEndpoint(initializedDesc, eidInfo)
             == HCCL_SUCCESS) {
-            (void)HccpNotifyDfxSnapshot(rdmaHandle, endpoint->loc.device.devPhyId, eidInfo.dieId, true);
+            (void)HccpNotifyDfxSnapshot(rdmaHandle, initializedDesc.loc.device.devPhyId, eidInfo.dieId, true);
         }
     }
 

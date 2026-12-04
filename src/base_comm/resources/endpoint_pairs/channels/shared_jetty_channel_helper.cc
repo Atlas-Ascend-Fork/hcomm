@@ -10,6 +10,7 @@
 
 #include "shared_jetty_channel_helper.h"
 #include "log.h"
+#include "env_config/env_config_v2.h"
 #include "adapter_rts_common.h"
 #include <chrono>
 #include <thread>
@@ -17,9 +18,9 @@
 namespace hcomm {
 
 // 轮询临时 connection 状态机到 EXCHANGEABLE（jetty 已创建），或超时失败
-static HcclResult WaitForJettyCreated(Hccl::DevUbConnection& conn, uint32_t timeoutMs)
+static HcclResult WaitForJettyCreated(Hccl::DevUbConnection& conn, uint32_t timeoutS)
 {
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeoutS);
     while (true) {
         Hccl::RmaConnStatus st = conn.GetStatus();
         if (st == Hccl::RmaConnStatus::EXCHANGEABLE || st == Hccl::RmaConnStatus::READY) {
@@ -35,7 +36,7 @@ static HcclResult WaitForJettyCreated(Hccl::DevUbConnection& conn, uint32_t time
         }
         if (std::chrono::steady_clock::now() >= deadline) {
             HCCL_ERROR(
-                "[SharedJettyChannelHelper::%s] wait jetty create timeout[%ums], conn[%s].", __func__, timeoutMs,
+                "[SharedJettyChannelHelper::%s] wait jetty create timeout[%us], conn[%s].", __func__, timeoutS,
                 conn.Describe().c_str());
             return HCCL_E_TIMEOUT;
         }
@@ -68,9 +69,9 @@ ProvideSharedJettyCtx(const TempConnFactory& tempConnFactory, uint64_t sharedQue
 {
     std::unique_ptr<Hccl::DevUbConnection> tempConn = tempConnFactory();
     CHK_SMART_PTR_NULL(tempConn);
-    // 16s 覆盖 TP 建链(~8s) + jetty 异步创建(~8s) 的串行最坏时长, 与 jettyTimeOut hwValue=16(=8s) 配套
-    constexpr uint32_t kJettyCreateTimeOutMs = 16000;
-    CHK_RET(WaitForJettyCreated(*tempConn, kJettyCreateTimeOutMs));
+    // 使用 HCCL_CONNECT_TIMEOUT
+    const auto timeoutS = static_cast<uint32_t>(Hccl::EnvConfig::GetInstance().GetSocketConfig().GetLinkTimeOut());
+    CHK_RET(WaitForJettyCreated(*tempConn, timeoutS));
 
     // 通过适配层提取 jetty 字段（含 sqDepth），不直接调 legacy GetJettyInfo
     CHK_RET(ExtractJettyInfoFromConn(tempConn.get(), ctx));
@@ -166,7 +167,6 @@ HcclResult AcquireSharedJettyForChannel(
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
         HCCL_ERROR("[SharedJettyChannelHelper::%s] Acquire shared jetty failed, ret[%d].", __func__, ret), ret);
-    outCtx = ctx;
 
     // 命中复用或首次创建完成：通过适配层填充 jetty 字段到主 connection
     // releaseCb: connection 销毁时通知 Endpoint 减引用计数
@@ -187,6 +187,7 @@ HcclResult AcquireSharedJettyForChannel(
         (void)jettyCtx->Release();
         return injectRet;
     }
+    outCtx = ctx;
     HCCL_INFO(
         "[SharedJettyChannelHelper::%s] shared jetty acquired and fields set, handle[0x%llx], sqPi[%p] sqCi[%p] "
         "cqPi[%p] cqCi[%p].",

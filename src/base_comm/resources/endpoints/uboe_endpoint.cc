@@ -27,8 +27,19 @@ UboeEndpoint::UboeEndpoint(const EndpointDesc& endpointDesc) : UbDeviceEndpointB
 
 UboeEndpoint::~UboeEndpoint() noexcept
 {
+    // Jetty/JFC 和 TP 的释放依赖仍然有效的设备上下文。
+    jettyContext_.reset();
+    serverSocketContext_.reset();
     (void)ReleaseCache();
     (void)ReleaseEndpointCtx();
+}
+
+CommQueueContext* UboeEndpoint::GetCommQueueContext()
+{
+    std::call_once(jettyContextOnce_, [this]() {
+        jettyContext_ = std::make_unique<JettyContext>();
+    });
+    return jettyContext_.get();
 }
 
 bool UboeEndpoint::IsCtxHandleValid() const
