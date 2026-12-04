@@ -12,6 +12,7 @@ set(src_to_test_list
     main.cc
     ut_root_group_strategy_grouping_utest.cc
     ut_rank_info_detect_scalable_utest.cc
+    ut_scalable_rank_info_exchanger_utest.cc
 )
 
 add_executable(hccl_utest_rank_info_detect_scalable ${src_to_test_list})

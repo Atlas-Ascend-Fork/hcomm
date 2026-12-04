@@ -22,6 +22,7 @@
 #include "env_config/env_config_v2.h"
 #include "bootstrap_ip.h"
 #include "preempt_port_manager_v2.h"
+#include "rank_info_utils.h"
 #include "common/hccl_log_keywords_pub.h"
 
 namespace Hccl {
@@ -242,11 +243,17 @@ HcclResult RankInfoDetect::SetupServer(HcclRootHandleV2& rootHandle)
     CHK_PRT_RET(hostIp_.IsInvalid(), HCCL_ERROR("[RankInfoDetect::%s] get hostIp fail.", __func__), HCCL_E_INTERNAL);
 
     // 获取端口号port
-    TRY_CATCH_RETURN(hostPort_ = GetHostListenPort());
+    TRY_CATCH_RETURN(hostPort_ = RankInfoUtils::DecideListenPort(devPhyId_, 0););
 
     // 1. 创建serverSocket，启动监听并获取实际端口
     shared_ptr<Socket> serverSocket = nullptr;
-    TRY_CATCH_RETURN(serverSocket = ServerInit(););
+    HcclResult serverInitRet = HCCL_SUCCESS;
+    TRY_CATCH_RETURN(serverInitRet = ServerInit(serverSocket););
+    if (serverInitRet != HCCL_SUCCESS) {
+        HCCL_ERROR("[RankInfoDetect::%s] ServerInit failed, ret[%d].", __func__, static_cast<int>(serverInitRet));
+        CHK_RET(ReleaseServerResource(serverSocket));
+        return serverInitRet;
+    }
 
     // 2. 构建rootHandle
     HcclResult rootRet = GetRootHandle(rootHandle);
@@ -328,34 +335,26 @@ SocketHandle RankInfoDetect::GetHostSocketHandle()
     return hostSocketHandle;
 }
 
-shared_ptr<Socket> RankInfoDetect::ServerInit()
+HcclResult RankInfoDetect::ServerInit(shared_ptr<Socket>& serverSocket)
 {
     HCCL_DEBUG("[RankInfoDetect::%s] server init start.", __func__);
 
     bool whiteListDisable = EnvConfig::GetInstance().GetHostNicConfig().GetWhitelistDisable();
     SocketHandle hccpHostSocketHandle = GetHostSocketHandle();
-    std::shared_ptr<Socket> serverSocket = std::make_shared<Socket>(
+    serverSocket = std::make_shared<Socket>(
         hccpHostSocketHandle, hostIp_, hostPort_, hostIp_, "server", SocketRole::SERVER, NicType::HOST_NIC_TYPE,
         whiteListDisable);
-    if (hostPort_ == HCCL_INVALID_PORT) {
-        auto portRange = EnvConfig::GetInstance().GetHostNicConfig().GetHostSocketPortRange();
-        if (portRange.empty()) {
-            SocketPortRange defaultRange = {HOST_CONTROL_BASE_PORT, HOST_CONTROL_BASE_PORT + HOST_CONTROL_PORT_COUNT};
-            portRange.push_back(defaultRange);
-        } else {
-            // 控制面使用后半端口范围
-            std::vector<SocketPortRange> frontHalf;
-            std::vector<SocketPortRange> backHalf;
-            SplitPortRange(portRange, frontHalf, backHalf);
-            portRange = backHalf;
-        }
-        PreemptPortManager::GetInstance(devLogicId_).ListenPreempt(serverSocket, portRange, hostPort_);
-    } else {
-        serverSocket->Listen();
-    }
+
+    HcclResult listenRet = RankInfoUtils::ListenOrPreempt(devLogicId_, serverSocket, hostPort_);
+    CHK_PRT_RET(
+        listenRet != HCCL_SUCCESS,
+        HCCL_ERROR(
+            "[RankInfoDetect::%s] serverSocket[%s] listen failed, ret[%d].", __func__, serverSocket->Describe().c_str(),
+            static_cast<int>(listenRet)),
+        listenRet);
 
     HCCL_INFO("[RankInfoDetect::%s] serverSocket[%s] listen success.", __func__, serverSocket->Describe().c_str());
-    return serverSocket;
+    return HCCL_SUCCESS;
 }
 
 HcclResult RankInfoDetect::GetHandleAndAddHostSocketWhitelist()
@@ -411,16 +410,8 @@ HcclResult RankInfoDetect::ReleaseServerResource(shared_ptr<Socket>& serverSocke
         }
         wlistInfo_.clear();
     }
-    // 释放已抢占的端口
-    s32 devLogicId = devLogicId_;
-    if (EnvConfig::GetInstance().GetHostNicConfig().GetHostSocketPortRange().size() > 0
-        || EnvConfig::GetInstance().GetHostNicConfig().GetIfBasePort() == HCCL_INVALID_PORT) {
-        PreemptPortManager::GetInstance(devLogicId).Release(serverSocket);
-    } else {
-        EXCEPTION_CATCH(serverSocket->StopListen(),
-                        HCCL_ERROR("[RankInfoDetect::%s] exception when releasing server socket", __func__);
-                        return HCCL_E_INTERNAL);
-    }
+    // 释放监听端口、销毁 socket 并归还 host socket handle
+    RankInfoUtils::ReleaseListenSocketResources(devLogicId_, devPhyId_, serverSocket, hostIp_, 0);
     serverSocket = nullptr;
     HCCL_INFO("[RankInfoDetect::%s] released server socket and port.", __func__);
     return HCCL_SUCCESS;
@@ -543,32 +534,6 @@ HcclResult RankInfoDetect::SetupRankInfoDetectService(
 
     HCCL_DEBUG("[RankInfoDetect::%s] end, ret[%d].", __func__, setupRet);
     return setupRet;
-}
-
-u32 RankInfoDetect::GetHostListenPort()
-{
-    // 端口监听范围配置
-    u32 listenPort = HCCL_INVALID_PORT;
-    auto portRange = EnvConfig::GetInstance().GetHostNicConfig().GetHostSocketPortRange();
-    if (portRange.size() > 0) {
-        HCCL_INFO("[RankInfoDetect::%s] SocketPortRange is configured.", __func__);
-        return listenPort;
-    }
-
-    // Host网卡起始端口号
-    u32 basePort = EnvConfig::GetInstance().GetHostNicConfig().GetIfBasePort();
-    if (basePort != HCCL_INVALID_PORT) {
-        listenPort = basePort + devPhyId_;
-        HCCL_INFO("[RankInfoDetect::%s] BasePort is configured, listenPort[%u].", __func__, listenPort);
-        return listenPort;
-    }
-
-    // 无环境变量设置，返回HCCL_INVALID_PORT触发PreemptPortManager轮询查找端口[60016, 60031]
-    listenPort = HCCL_INVALID_PORT;
-    HCCL_INFO(
-        "[RankInfoDetect::%s] No port configuration, using default port range[%u, %u]", __func__,
-        HOST_CONTROL_BASE_PORT, HOST_CONTROL_BASE_PORT + HOST_CONTROL_PORT_COUNT);
-    return listenPort;
 }
 
 HcclResult RankInfoDetect::SetDerivationIdentifier(const std::string& topParentId, uint32_t generationIndex)

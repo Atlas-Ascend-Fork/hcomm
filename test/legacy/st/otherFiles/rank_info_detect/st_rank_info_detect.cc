@@ -30,6 +30,7 @@
 #include "env_func.h"
 #include "bootstrap_ip.h"
 #include "preempt_port_manager_v2.h"
+#include "rank_info_utils.h"
 #include "rank_info_detect.h"
 #include "env_config_v2.h"
 #undef private
@@ -95,7 +96,6 @@ TEST_F(RankInfoDetectTest, St_SetupServer_When_Invalid_Ip_Expect_E_INTERNAL)
 {
     // when
     MOCKER(GetBootstrapIp).stubs().with(mockcpp::any()).will(returnValue(IpAddress()));
-    MOCKER_CPP(&RankInfoDetect::GetHostListenPort).stubs().with().will(returnValue(60000));
     SocketHandle socketHandle;
     MOCKER_CPP(&RankInfoDetect::GetHostSocketHandle).stubs().with().will(returnValue(socketHandle));
     MOCKER_CPP(&RankInfoDetect::SetupRankInfoDetectService)
@@ -147,6 +147,8 @@ TEST_F(RankInfoDetectTest, St_ClientInit_When_InpSt_Expect_NO_THROW)
 TEST_F(RankInfoDetectTest, St_ServerInit_When_Invalid_Port_Expect_ListenPreempt)
 {
     // when
+    SocketHandle hostSocketHandle = nullptr;
+    MOCKER_CPP(&RankInfoDetect::GetHostSocketHandle).stubs().with().will(returnValue(hostSocketHandle));
     MOCKER_CPP(&PreemptPortManager::ListenPreempt)
         .stubs()
         .with(mockcpp::any(), mockcpp::any(), mockcpp::any())
@@ -155,7 +157,8 @@ TEST_F(RankInfoDetectTest, St_ServerInit_When_Invalid_Port_Expect_ListenPreempt)
     // check
     shared_ptr<RankInfoDetect> rankInfoDetect = make_shared<RankInfoDetect>();
     rankInfoDetect->hostPort_ = HCCL_INVALID_PORT;
-    EXPECT_THROW(rankInfoDetect->ServerInit(), InternalException);
+    shared_ptr<Socket> serverSocket;
+    EXPECT_EQ(rankInfoDetect->ServerInit(serverSocket), HCCL_E_INTERNAL);
 }
 
 TEST_F(RankInfoDetectTest, St_SetupAgent_When_InpSt_Expect_NO_THROW)
@@ -231,14 +234,14 @@ TEST_F(RankInfoDetectTest, St_SetupRankInfoDetectService_When_Setup_Fail_Expect_
     EXPECT_EQ(actualStatus, RANKINFO_DETECT_SERVER_STATUS_ERROR);
 }
 
-TEST_F(RankInfoDetectTest, St_GetHostListenPort_When_InpSt_Expect_NO_THROW)
+TEST_F(RankInfoDetectTest, St_DecideListenPort_When_InpSt_Expect_NO_THROW)
 {
     // check
     RankInfoDetect rankInfoDetect;
-    EXPECT_EQ(rankInfoDetect.GetHostListenPort(), 60000); // HOST_CONTROL_BASE_PORT
+    EXPECT_EQ(RankInfoUtils::DecideListenPort(rankInfoDetect.devPhyId_, 0), 60000); // HOST_CONTROL_BASE_PORT
 }
 
-TEST_F(RankInfoDetectTest, St_GetHostListenPort_When_Config_PORT_RANGE_Expect_Right)
+TEST_F(RankInfoDetectTest, St_DecideListenPort_When_Config_PORT_RANGE_Expect_Right)
 {
     // when
     EnvHostNicConfig envConfig;
@@ -254,10 +257,10 @@ TEST_F(RankInfoDetectTest, St_GetHostListenPort_When_Config_PORT_RANGE_Expect_Ri
 
     // check
     RankInfoDetect rankInfoDetect;
-    EXPECT_EQ(rankInfoDetect.GetHostListenPort(), HCCL_INVALID_PORT);
+    EXPECT_EQ(RankInfoUtils::DecideListenPort(rankInfoDetect.devPhyId_, 0), HCCL_INVALID_PORT);
 }
 
-TEST_F(RankInfoDetectTest, St_GetHostListenPort_When_Config_PORT_BASE_Expect_Right)
+TEST_F(RankInfoDetectTest, St_DecideListenPort_When_Config_PORT_BASE_Expect_Right)
 {
     // when
     EnvHostNicConfig envConfig;
@@ -269,7 +272,7 @@ TEST_F(RankInfoDetectTest, St_GetHostListenPort_When_Config_PORT_BASE_Expect_Rig
 
     // check
     RankInfoDetect rankInfoDetect;
-    EXPECT_EQ(rankInfoDetect.GetHostListenPort(), 40000);
+    EXPECT_EQ(RankInfoUtils::DecideListenPort(rankInfoDetect.devPhyId_, 0), 40000);
 }
 
 TEST_F(RankInfoDetectTest, St_GetRootHandle_When_InpSt_Expect_NO_THROW)
