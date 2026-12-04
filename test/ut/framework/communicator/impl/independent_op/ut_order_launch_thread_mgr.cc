@@ -21,7 +21,6 @@ using namespace hccl;
 
 static u64 g_mockCtx = 0;
 static ThreadHandle g_mockThreadHandle = 0;
-static int64_t g_mockCoreNum = 0;
 static HcommResult g_mockAllocRet = HCCL_SUCCESS;
 static HcommResult g_mockAllocWithStreamRet = HCCL_SUCCESS;
 static ThreadHandle g_nextMockHandle = 0x1000;
@@ -62,12 +61,6 @@ StubHcommThreadAcquireByNotify(void* stream, void** notifys, uint32_t notifyNum,
         *handle = g_nextMockHandle++;
     }
     return g_mockAcquireByNotifyRet;
-}
-
-static aclError StubAclrtGetDeviceInfo(uint32_t deviceId, aclrtDevAttr attr, int64_t* val)
-{
-    *val = g_mockCoreNum;
-    return ACL_SUCCESS;
 }
 
 static HcclResult StubHrtGetStreamId(void* stream, s32& streamId)
@@ -128,19 +121,12 @@ public:
 
     void MockHcommThreadFree(HcommResult ret) { MOCKER(HcommThreadFree).stubs().will(returnValue(ret)); }
 
-    void MockAclrtGetDeviceInfo(u32 blockNum)
-    {
-        g_mockCoreNum = static_cast<int64_t>(blockNum);
-        MOCKER(aclrtGetDeviceInfo).stubs().will(invoke(StubAclrtGetDeviceInfo));
-    }
-
     void SetupGeEnvironment()
     {
         MockGetCurrentContext(0x100);
         MockHcommThreadAllocWithStream(HCCL_SUCCESS);
         MockHcommThreadAcquireByNotify(HCCL_SUCCESS);
         MockHcommThreadFree(HCCL_SUCCESS);
-        MockAclrtGetDeviceInfo(1);
         mgr_->RegisterOrderLaunch("group1");
         mgr_->RegisterOrderLaunch("group2");
 
@@ -205,7 +191,6 @@ TEST_F(OrderLaunchThreadMgrTest, Ut_EnsureContextRes_When_NewContext_Expect_Succ
 {
     MockGetCurrentContext(0x100);
     MockHcommThreadAlloc(HCCL_SUCCESS);
-    MockAclrtGetDeviceInfo(0);
 
     ThreadHandle thread = 0;
     HcclResult ret = mgr_->EnsureOrderThread(OrderThreadMode::OPBASE, "group1", 1, thread);
@@ -218,7 +203,6 @@ TEST_F(OrderLaunchThreadMgrTest, Ut_EnsureOrderThread_When_HcommThreadAllocFails
 {
     MockGetCurrentContext(0x100);
     MockHcommThreadAlloc(static_cast<HcommResult>(HCCL_E_RUNTIME));
-    MockAclrtGetDeviceInfo(0);
 
     ThreadHandle warmup = 0;
     mgr_->EnsureOrderThread(OrderThreadMode::OPBASE, "warmup", 1, warmup);
@@ -237,32 +221,16 @@ TEST_F(OrderLaunchThreadMgrTest, Ut_EnsureOrderThread_When_GetCurrentContextFail
     EXPECT_NE(ret, HCCL_SUCCESS);
 }
 
-TEST_F(OrderLaunchThreadMgrTest, Ut_EnsureOrderThread_When_GroupCountLeBlockNum_Expect_ThreadZero)
+TEST_F(OrderLaunchThreadMgrTest, Ut_EnsureOrderThread_When_AlwaysCreate_Expect_ThreadCreated)
 {
+    // 按序下发动态开关已移除：不再比较 context 内 group 数与 AICPU block 数，无条件创建并
+    // 返回有效保序线程（决策背景见 PR 关联 Issue）
     MockGetCurrentContext(0x100);
-    MockAclrtGetDeviceInfo(10);
+    MockHcommThreadAlloc(HCCL_SUCCESS);
     mgr_->RegisterOrderLaunch("group1");
 
     ThreadHandle thread = 0;
     HcclResult ret = mgr_->EnsureOrderThread(OrderThreadMode::OPBASE, "group1", 1, thread);
-    EXPECT_EQ(ret, HCCL_SUCCESS);
-    EXPECT_EQ(thread, static_cast<ThreadHandle>(0));
-}
-
-TEST_F(OrderLaunchThreadMgrTest, Ut_EnsureOrderThread_When_GroupCountGtBlockNum_Expect_ThreadCreated)
-{
-    MockGetCurrentContext(0x100);
-    MockAclrtGetDeviceInfo(1);
-    MockHcommThreadAlloc(HCCL_SUCCESS);
-    mgr_->RegisterOrderLaunch("group1");
-    mgr_->RegisterOrderLaunch("group2");
-    mgr_->RegisterOrderLaunch("group3");
-
-    ThreadHandle warmup = 0;
-    mgr_->EnsureOrderThread(OrderThreadMode::OPBASE, "group1", 1, warmup);
-
-    ThreadHandle thread = 0;
-    HcclResult ret = mgr_->EnsureOrderThread(OrderThreadMode::OPBASE, "group2", 1, thread);
     EXPECT_EQ(ret, HCCL_SUCCESS);
     EXPECT_NE(thread, static_cast<ThreadHandle>(0));
 }
@@ -270,7 +238,6 @@ TEST_F(OrderLaunchThreadMgrTest, Ut_EnsureOrderThread_When_GroupCountGtBlockNum_
 TEST_F(OrderLaunchThreadMgrTest, Ut_EnsureOrderThread_When_ThreadExists_Expect_Reuse)
 {
     MockGetCurrentContext(0x100);
-    MockAclrtGetDeviceInfo(1);
     MockHcommThreadAlloc(HCCL_SUCCESS);
     mgr_->RegisterOrderLaunch("group1");
     mgr_->RegisterOrderLaunch("group2");
@@ -290,7 +257,6 @@ TEST_F(OrderLaunchThreadMgrTest, Ut_EnsureOrderThread_When_ThreadExists_Expect_R
 TEST_F(OrderLaunchThreadMgrTest, Ut_EnsureOrderThread_When_AclgraphMode_Expect_Success)
 {
     MockGetCurrentContext(0x100);
-    MockAclrtGetDeviceInfo(1);
     MockHcommThreadAlloc(HCCL_SUCCESS);
     mgr_->RegisterOrderLaunch("group1");
     mgr_->RegisterOrderLaunch("group2");
@@ -350,7 +316,6 @@ TEST_F(OrderLaunchThreadMgrTest, Ut_UnRegisterOrderLaunch_When_GroupOnGraph_Expe
 TEST_F(OrderLaunchThreadMgrTest, Ut_GetHcomAttachedThreadByGroup_When_SameGraphDifferentGroup_Expect_DifferentThreads)
 {
     MockHcommThreadAcquireByNotify(HCCL_SUCCESS);
-    MockAclrtGetDeviceInfo(1);
 
     void* fakeStream = reinterpret_cast<void*>(0x1234);
     mgr_->SetAttachedStream("group1", 100, fakeStream);
@@ -369,7 +334,6 @@ TEST_F(OrderLaunchThreadMgrTest, Ut_GetHcomAttachedThreadByGroup_When_SameGraphD
 TEST_F(OrderLaunchThreadMgrTest, Ut_SetAttachedStream_When_GroupSwitchGraph_Expect_ThreadRebuilt)
 {
     MockHcommThreadAcquireByNotify(HCCL_SUCCESS);
-    MockAclrtGetDeviceInfo(1);
 
     void* streamA = reinterpret_cast<void*>(0x1234);
     void* streamB = reinterpret_cast<void*>(0x5678);
@@ -387,7 +351,6 @@ TEST_F(OrderLaunchThreadMgrTest, Ut_SetAttachedStream_When_GroupSwitchGraph_Expe
 TEST_F(OrderLaunchThreadMgrTest, Ut_SetAttachedStream_When_GroupSwitchGraphBackAndForth_Expect_RebuiltEachTime)
 {
     MockHcommThreadAcquireByNotify(HCCL_SUCCESS);
-    MockAclrtGetDeviceInfo(1);
 
     void* streamA = reinterpret_cast<void*>(0x1234);
     void* streamB = reinterpret_cast<void*>(0x5678);
@@ -410,7 +373,6 @@ TEST_F(OrderLaunchThreadMgrTest, Ut_SetAttachedStream_When_GroupSwitchGraphBackA
 TEST_F(OrderLaunchThreadMgrTest, Ut_SetAttachedStream_When_GraphStreamChanged_Expect_ThreadInvalidated)
 {
     MockHcommThreadAcquireByNotify(HCCL_SUCCESS);
-    MockAclrtGetDeviceInfo(1);
 
     void* streamA = reinterpret_cast<void*>(0x1234);
     void* streamB = reinterpret_cast<void*>(0x5678);
@@ -482,7 +444,6 @@ TEST_F(OrderLaunchThreadMgrTest, Ut_OrderLaunchThreadAcquire_When_InvalidUseType
 TEST_F(OrderLaunchThreadMgrTest, Ut_OrderLaunchThreadAcquire_When_Opbase_Expect_Success)
 {
     MockGetCurrentContext(0x100);
-    MockAclrtGetDeviceInfo(0);
     MockHcommThreadAlloc(HCCL_SUCCESS);
 
     ThreadHandle warmup = 0;
@@ -498,7 +459,6 @@ TEST_F(OrderLaunchThreadMgrTest, Ut_OrderLaunchThreadAcquire_When_Opbase_Expect_
 TEST_F(OrderLaunchThreadMgrTest, Ut_OrderLaunchThreadAcquire_When_Aclgraph_Expect_Success)
 {
     MockGetCurrentContext(0x100);
-    MockAclrtGetDeviceInfo(0);
     MockHcommThreadAlloc(HCCL_SUCCESS);
 
     ThreadHandle warmup = 0;
@@ -514,7 +474,6 @@ TEST_F(OrderLaunchThreadMgrTest, Ut_OrderLaunchThreadAcquire_When_Aclgraph_Expec
 TEST_F(OrderLaunchThreadMgrTest, Ut_OrderLaunchThreadAcquire_When_Ge_Expect_Success)
 {
     SetupGeEnvironment();
-    MockAclrtGetDeviceInfo(1);
 
     void* fakeStream = reinterpret_cast<void*>(0x1234);
     mgr_->SetAttachedStream("group1", 100, fakeStream);
@@ -540,7 +499,6 @@ TEST_F(OrderLaunchThreadMgrTest, Ut_OrderLaunchThreadAcquire_When_DeviceCollComm
 {
     MockGetCurrentContext(0x100);
     MockHcommThreadAlloc(HCCL_SUCCESS);
-    MockAclrtGetDeviceInfo(1);
     mgr_->RegisterOrderLaunch("group1");
     mgr_->RegisterOrderLaunch("group2");
 
@@ -566,7 +524,6 @@ TEST_F(OrderLaunchThreadMgrTest, Ut_Destroy_When_NoResources_Expect_NoCrash)
 TEST_F(OrderLaunchThreadMgrTest, Ut_Destroy_When_HasResources_Expect_NoCrash)
 {
     MockGetCurrentContext(0x100);
-    MockAclrtGetDeviceInfo(0);
     MockHcommThreadAlloc(HCCL_SUCCESS);
     MockHcommThreadFree(HCCL_SUCCESS);
 
@@ -580,7 +537,6 @@ TEST_F(OrderLaunchThreadMgrTest, Ut_Destroy_When_HasResources_Expect_NoCrash)
 TEST_F(OrderLaunchThreadMgrTest, Ut_Destroy_When_HasDeviceOrderThread_Expect_NoCrash)
 {
     MockGetCurrentContext(0x100);
-    MockAclrtGetDeviceInfo(1);
     mgr_->RegisterOrderLaunch("group1");
     mgr_->RegisterOrderLaunch("group2");
 

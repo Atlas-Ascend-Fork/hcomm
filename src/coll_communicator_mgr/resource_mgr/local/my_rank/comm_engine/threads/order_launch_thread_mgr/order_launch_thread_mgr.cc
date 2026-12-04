@@ -27,21 +27,6 @@ namespace hccl {
 
 constexpr u32 ORDER_THREAD_NOTIFY_NUM = 1;
 
-static u32 GetAicpuBlockNum(s32 deviceLogicId)
-{
-    int64_t coreNum = 0;
-    aclError ret = aclrtGetDeviceInfo(static_cast<uint32_t>(deviceLogicId), ACL_DEV_ATTR_AICPU_CORE_NUM, &coreNum);
-    HCCL_INFO(
-        "[GetAicpuBlockNum] deviceLogicId[%d], aclrtGetDeviceInfo ret[%d], coreNum[%lld]", deviceLogicId, ret, coreNum);
-    if (ret != ACL_SUCCESS || coreNum <= 0) {
-        HCCL_WARNING(
-            "[GetAicpuBlockNum] aclrtGetDeviceInfo is unsuccessful, ret[%d], coreNum[%lld], use default 1", ret,
-            coreNum);
-        return 1U;
-    }
-    return static_cast<u32>(coreNum);
-}
-
 // GE保序线程统一经标准接口释放（回收流等资源，确保销毁发生在context存活期内，避免推迟到
 // 进程退出时context已失效才回收）；失败仅告警，不影响主流程
 static void FreeGeThread(ThreadHandle handle)
@@ -276,25 +261,6 @@ void OrderLaunchThreadMgr::UpdateGroupContextMapping(const std::string& group, u
     }
 }
 
-bool OrderLaunchThreadMgr::IsOrderLaunchDisabled(u64 currentContext)
-{
-    if (blockNum_ == 0U) {
-        s32 devId = 0;
-        CHK_RET_THROW(
-            Hccl::InternalException, "[IsOrderLaunchDisabled] HrtGetDevice failed", Hccl::HrtGetDevice(devId));
-        blockNum_ = GetAicpuBlockNum(devId);
-    }
-    if (blockNum_ == 0U) {
-        return false;
-    }
-    auto ctxGroupsIt = contextGroupsMap_.find(currentContext);
-    u32 groupCount = (ctxGroupsIt != contextGroupsMap_.end()) ? static_cast<u32>(ctxGroupsIt->second.size()) : 0U;
-    HCCL_DEBUG(
-        "[OrderLaunchThreadMgr][%s] blockNum[%u] groupCount[%u] context[0x%llx]", __func__, blockNum_, groupCount,
-        currentContext);
-    return groupCount <= blockNum_;
-}
-
 HcclResult OrderLaunchThreadMgr::EnsureOrderThread(
     OrderThreadMode mode, const std::string& group, uint32_t notifyNumPerThread, ThreadHandle& thread)
 {
@@ -308,14 +274,6 @@ HcclResult OrderLaunchThreadMgr::EnsureOrderThread(
     auto& ctxRes = contextResMap_[currentContext];
 
     UpdateGroupContextMapping(group, currentContext);
-
-    if (IsOrderLaunchDisabled(currentContext)) {
-        HCCL_DEBUG(
-            "[OrderLaunchThreadMgr][%s] order launch disabled, group[%s], context[0x%llx]", __func__, group.c_str(),
-            currentContext);
-        thread = 0;
-        return HCCL_SUCCESS;
-    }
 
     ThreadHandle& targetThread = (mode == OrderThreadMode::ACLGRAPH) ? ctxRes.aclgraphThread : ctxRes.opbaseThread;
 

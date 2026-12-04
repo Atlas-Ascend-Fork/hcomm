@@ -23,7 +23,7 @@ device/
 ├── aicpu_thread_kernel.h                       # extern "C" thread entry declarations (RunAicpuThreadInit, etc.)
 ├── aicpu_thread_kernel.cc                      # Thread entry implementation, delegates to AicpuThreadProcess
 ├── aicpu_thread_process.h                      # Thread management class declaration (static methods + static members)
-├── aicpu_thread_process.cc                     # Thread management implementation (Init/Destroy/BackgroundThread, DPU thread entity creation and destruction branches)
+├── aicpu_thread_process.cc                     # Thread management implementation (Init/Destroy/BackgroundThread, DPU thread entity creation and destruction branches, indop handle fallback destroy via global registry)
 ├── aicpu_rtsq_poll_daemon.h                    # RTSQ polling daemon class declaration (singleton, inherits Hccl::DaemonFunc)
 ├── aicpu_rtsq_poll_daemon.cc                   # Call() implementation: iterate threads → PollCompletion
 ├── cpu_device_thread.h                         # DPU thread device-side entity declaration (CpuDeviceThread, MakeCpuDeviceThread)
@@ -55,7 +55,7 @@ device/
 |-----------|-------------|
 | `static HcclResult InitThreads(ThreadMgrAicpuParam* param)` | Creates and registers AICPU threads and fills `compatThreadHandle` in the input `HcommThreadEntity` pointer array. |
 | `static HcclResult AicpuThreadInit(ThreadMgrAicpuParam* param)` | Thread initialization entry (sets device, initializes threads, starts background thread). |
-| `static HcclResult AicpuThreadDestroy(ThreadMgrAicpuParam* param)` | Reads `compatThreadHandle` from the input `HcommThreadEntity` pointer array and destroys specified threads; stops background thread when thread list is empty. |
+| `static HcclResult AicpuThreadDestroy(ThreadMgrAicpuParam* param)` | Reads `compatThreadHandle` from the input `HcommThreadEntity` pointer array and destroys specified threads; handles not in `threads_` (indop/exported-channel threads registered in the device global registry) are collected and destroyed outside the lock via `HcommThreadDestroy`, triggering process-level destroy callbacks (e.g., order Registry unregistration) with failures warning-only and skipped; stops background thread when thread list is empty. |
 | `static HcclResult AicpuThreadSupplementNotify(ThreadMgrAicpuParam* param)` | Supplementary notification for threads. |
 | `static const std::vector<std::shared_ptr<hccl::Thread>>& GetThreads()` | Returns the currently registered thread list (requires read lock). |
 | `static std::shared_mutex& GetMutex()` | Returns the thread list read-write lock. |

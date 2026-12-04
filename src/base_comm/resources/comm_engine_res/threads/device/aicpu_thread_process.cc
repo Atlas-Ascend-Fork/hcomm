@@ -11,6 +11,7 @@
 #include "aicpu_thread_process.h"
 #include "common/dev_type_utils_pub.h"
 #include "exception_handle.h"
+#include "comm_engine/thread/device/device_thread_pub.h"
 #include "stream_lite.h"
 #include "aicpu_rtsq_poll_daemon.h"
 #include "cpu_device_thread.h"
@@ -103,6 +104,7 @@ HcclResult AicpuThreadProcess::AicpuThreadDestroy(ThreadMgrAicpuParam* param)
     HCCL_INFO("[AicpuThreadProcess][%s] threadNum[%u]", __func__, param->threadNum);
 
     bool needStopBgThread = false;
+    std::vector<ThreadHandle> indOpThreadHandles;
     {
         std::unique_lock<std::shared_mutex> rwlock(mutex_);
         auto** deviceHandle = static_cast<HcommThreadEntity**>(param->deviceHandle);
@@ -132,7 +134,10 @@ HcclResult AicpuThreadProcess::AicpuThreadDestroy(ThreadMgrAicpuParam* param)
                     HCCL_DEBUG("[AicpuThreadProcess][%s] destroyed cpu device thread handle[0x%llx]", __func__, handle);
                     continue;
                 }
-                HCCL_WARNING("[AicpuThreadProcess][%s] thread handle[0x%llx] not found in threads_", __func__, handle);
+                // 该句柄是 indop/导出通道线程，登记在设备全局注册表、不在本模块的 threads_ 里：
+                // 先收集，出锁后再用 HcommThreadDestroy 逐个销毁
+                HCCL_DEBUG("[AicpuThreadProcess][%s] thread handle[0x%llx] not found in threads_", __func__, handle);
+                indOpThreadHandles.push_back(handle);
                 continue;
             }
             Hccl::StreamLite* streamLite = static_cast<Hccl::StreamLite*>((*it)->GetStreamLitePtr());
@@ -145,6 +150,15 @@ HcclResult AicpuThreadProcess::AicpuThreadDestroy(ThreadMgrAicpuParam* param)
 
         if (threads_.empty()) {
             needStopBgThread = true;
+        }
+    }
+
+    for (ThreadHandle handle : indOpThreadHandles) {
+        HcommResult ret = HcommThreadDestroy(handle);
+        if (ret != HCOMM_SUCCESS) {
+            HCCL_WARNING(
+                "[AicpuThreadProcess][%s] skip thread handle[0x%llx], HcommThreadDestroy ret[0x%016llx]", __func__,
+                handle, HCOM_ERROR_CODE(ret));
         }
     }
 
