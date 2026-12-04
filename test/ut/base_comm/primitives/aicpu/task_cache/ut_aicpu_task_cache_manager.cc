@@ -87,7 +87,7 @@ class AicpuTaskCacheManagerTest : public testing::Test {
 protected:
     std::unique_ptr<Hccl::RtsqA5> rtsq_;
     Hccl::RtsqA5* rtsqPtr_ = nullptr;
-    std::unique_ptr<hccl::AicpuTsThread> aicpuTsThread_;
+    std::shared_ptr<hccl::AicpuTsThread> aicpuTsThread_;
     std::unique_ptr<Hccl::UbConnLite> ubConnLite_;
     std::unique_ptr<Hccl::UbTransportLiteImpl> ubTransport_;
     std::unique_ptr<AicpuTaskCacheEntry> entry_;
@@ -100,7 +100,7 @@ protected:
     {
         rtsq_ = std::make_unique<Hccl::RtsqA5>(0, 0, 0);
         rtsqPtr_ = rtsq_.get();
-        aicpuTsThread_ = std::make_unique<hccl::AicpuTsThread>(std::string("ut_mgr_thread"));
+        aicpuTsThread_ = std::make_shared<hccl::AicpuTsThread>(std::string("ut_mgr_thread"));
         ubConnLite_ = std::make_unique<Hccl::UbConnLite>(
             Hccl::UbJettyLiteId(0, 0, 0), Hccl::UbJettyLiteAttr(0, 0, TEST_SQ_DEPTH, 0, true), Hccl::Eid{});
         emptyUniqueId_ = MakeEmptyUbV2UniqueId();
@@ -216,6 +216,25 @@ TEST_F(AicpuTaskCacheManagerTest, AddWqeArray_Success_DelegatesToEntry)
 
 // ===================== AddSqeArray Tests =====================
 
+TEST_F(AicpuTaskCacheManagerTest, RecordCallbackRejectsMismatchedOrExpiredOwner)
+{
+    SetNeedCacheTaskState(entry_.get());
+    auto other = std::make_shared<hccl::AicpuTsThread>(std::string("ut_other_thread"));
+    auto callback = AicpuTaskCacheManager::MakeAddSqeArrayCallback(aicpuTsThread_);
+    std::vector<uint8_t> sqe(Hccl::AC_SQE_SIZE, 0);
+    auto record = [&]() {
+        return callback(
+            rtsqPtr_, other.get(), 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data());
+    };
+    EXPECT_EQ(record(), HCCL_E_PTR);
+    std::weak_ptr<hccl::AicpuTsThread> oldOwner = aicpuTsThread_;
+    aicpuTsThread_.reset();
+    ASSERT_TRUE(oldOwner.expired());
+    EXPECT_EQ(record(), HCCL_E_PTR);
+    EXPECT_TRUE(entry_->sqeArrayInfos_.empty());
+}
+
 TEST_F(AicpuTaskCacheManagerTest, AddSqeArray_NeedCacheTaskFalse_ReturnsInternal)
 {
     SetCacheFullState();
@@ -224,8 +243,8 @@ TEST_F(AicpuTaskCacheManagerTest, AddSqeArray_NeedCacheTaskFalse_ReturnsInternal
     header->type = static_cast<uint8_t>(Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_WAIT);
     EXPECT_EQ(
         AicpuTaskCacheManager::AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_E_INTERNAL);
 }
 
@@ -237,8 +256,8 @@ TEST_F(AicpuTaskCacheManagerTest, AddSqeArray_CacheHit_ReturnsInternal)
     header->type = static_cast<uint8_t>(Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_WAIT);
     EXPECT_EQ(
         AicpuTaskCacheManager::AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_E_INTERNAL);
 }
 
@@ -248,7 +267,7 @@ TEST_F(AicpuTaskCacheManagerTest, AddSqeArray_NullRtsqPtr_ReturnsPtrError)
     std::vector<uint8_t> sqeArray(Hccl::AC_SQE_SIZE, 0);
     EXPECT_EQ(
         AicpuTaskCacheManager::AddSqeArray(
-            nullptr, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            nullptr, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
             g_defaultTransportTypes.data()),
         HCCL_E_PTR);
 }
@@ -272,8 +291,8 @@ TEST_F(AicpuTaskCacheManagerTest, AddSqeArray_Success_DelegatesToEntry)
     header->type = static_cast<uint8_t>(Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_WAIT);
     EXPECT_EQ(
         AicpuTaskCacheManager::AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     EXPECT_EQ(entry_->sqeArrayInfos_.size(), 1U);
 }

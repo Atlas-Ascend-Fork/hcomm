@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 #include "aicpu_task_cache_entry.h"
 #include "aicpu_task_cache_manager.h"
@@ -208,11 +209,11 @@ HcclResult AicpuTaskCacheEntry::InitCacheEntry(
 }
 
 HcclResult AicpuTaskCacheEntry::AddSqeArray(
-    RtsqA5* rtsqPtr, AicpuTsThread* aicpuTsThreadPtr, const uint64_t sqeCount, const uint8_t* sqeArray,
+    RtsqA5* rtsqPtr, const std::shared_ptr<AicpuTsThread>& thread, const uint64_t sqeCount, const uint8_t* sqeArray,
     const uint32_t streamId, const u64* sqeTransports, const u8* sqeLinkTypes, const u8* sqeTransportTypes)
 {
     CHK_PTR_NULL(rtsqPtr);
-    CHK_PTR_NULL(aicpuTsThreadPtr);
+    CHK_PTR_NULL(thread.get());
     CHK_PTR_NULL(sqeArray);
     CHK_PTR_NULL(sqeTransports);
     CHK_PTR_NULL(sqeLinkTypes);
@@ -233,7 +234,7 @@ HcclResult AicpuTaskCacheEntry::AddSqeArray(
     SqeArrayInfo& sqeArrayInfo = sqeArrayInfos_.back();
     sqeArrayInfo.sqeArray = newSqeArray;
     sqeArrayInfo.rtsqPtr = rtsqPtr;
-    sqeArrayInfo.aicpuTsThreadPtr = aicpuTsThreadPtr;
+    sqeArrayInfo.threadOwner = thread;
     sqeArrayInfo.sqeCount = sqeCount;
     sqeArrayInfo.srcAddrRefreshInfoArray.resize(sqeCount);
     sqeArrayInfo.dstAddrRefreshInfoArray.resize(sqeCount);
@@ -740,6 +741,20 @@ inline HcclResult AicpuTaskCacheEntry::ValidateLaunchOrder_()
         }
     }
     return HCCL_SUCCESS;
+}
+
+bool AicpuTaskCacheEntry::TryPinReplayThreads(std::vector<std::shared_ptr<AicpuTsThread>>& pins) const
+{
+    pins.clear();
+    for (const auto& info : sqeArrayInfos_) {
+        auto thread = info.threadOwner.lock();
+        if (!thread || thread->GetStreamLitePtr() == nullptr) {
+            pins.clear();
+            return false;
+        }
+        pins.emplace_back(std::move(thread));
+    }
+    return true;
 }
 
 HcclResult AicpuTaskCacheEntry::RefreshAndLaunch(
@@ -2245,8 +2260,9 @@ HcclResult AicpuTaskCacheEntry::ReportSqeArrayProfiling_(
     uint64_t sqeCount = sqeArrayInfo.sqeCount;
 
     // 获取SQE对应的sqId
-    // 注意: aicpuTsThreadPtr已在AddSqeArray校验, 无需再校验
-    StreamLite* streamLite = ReinterpretAs<StreamLite*>(sqeArrayInfo.aicpuTsThreadPtr->GetStreamLitePtr());
+    auto thread = sqeArrayInfo.threadOwner.lock();
+    CHK_PTR_NULL(thread.get());
+    StreamLite* streamLite = ReinterpretAs<StreamLite*>(thread->GetStreamLitePtr());
     CHK_PTR_NULL(streamLite);
     const u32 sqId = streamLite->GetSqId();
     for (size_t sqeIdx = 0; sqeIdx < sqeCount; ++sqeIdx) {

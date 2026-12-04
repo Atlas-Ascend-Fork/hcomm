@@ -996,7 +996,8 @@ HcommResult HcommThreadRegisterCacheCallback(ThreadHandle handle)
     CHK_PTR_NULL(rtsqA5);
     CHK_RET(rtsqA5->SetAicpuTsThreadPtr(threadPtr));
     CHK_RET(rtsqA5->SetNeedCacheTaskCallback(hcomm::AicpuTaskCacheManager::NeedCacheTask));
-    CHK_RET(rtsqA5->SetAddSqeArrayCallback(hcomm::AicpuTaskCacheManager::AddSqeArray));
+    CHK_RET(rtsqA5->SetAddSqeArrayCallback(
+        hcomm::AicpuTaskCacheManager::MakeAddSqeArrayCallback(std::static_pointer_cast<hccl::AicpuTsThread>(thread))));
     return HCOMM_SUCCESS;
 #endif
 }

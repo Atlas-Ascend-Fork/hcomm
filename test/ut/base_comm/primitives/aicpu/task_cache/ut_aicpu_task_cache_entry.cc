@@ -229,7 +229,7 @@ protected:
     uint32_t mockCiSlot{};
     std::unique_ptr<Hccl::RtsqA5> rtsq_;
     Hccl::RtsqA5* rtsqPtr_ = nullptr;
-    std::unique_ptr<hccl::AicpuTsThread> aicpuTsThread_;
+    std::shared_ptr<hccl::AicpuTsThread> aicpuTsThread_;
     std::unique_ptr<Hccl::UbConnLite> ubConnLite_;
     std::unique_ptr<Hccl::UbTransportLiteImpl> ubTransport_;
     std::vector<char> emptyUniqueId_;
@@ -243,7 +243,7 @@ protected:
         wqeRemoteRank = 1;
         rtsq_ = std::make_unique<Hccl::RtsqA5>(0, 0, 0);
         rtsqPtr_ = rtsq_.get();
-        aicpuTsThread_ = std::make_unique<hccl::AicpuTsThread>(std::string("ut_thread"));
+        aicpuTsThread_ = std::make_shared<hccl::AicpuTsThread>(std::string("ut_thread"));
         rtsq_->SetSqTailShared(&mockTailSlot);
         ubConnLite_ = std::make_unique<Hccl::UbConnLite>(
             Hccl::UbJettyLiteId(0, 0, 0), Hccl::UbJettyLiteAttr(0, 0, TEST_SQ_DEPTH, 0, true), Hccl::Eid{});
@@ -268,7 +268,7 @@ protected:
         auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_UBDMA);
         ASSERT_EQ(
             entry.AddSqeArray(
-                rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), streamId, g_defaultTransports.data(),
+                rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), streamId, g_defaultTransports.data(),
                 g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
             HCCL_SUCCESS);
     }
@@ -312,8 +312,8 @@ protected:
             reinterpret_cast<Rt91095StarsNotifySqe*>(sqe.data())->notifyId = id;
             ASSERT_EQ(
                 entry.AddSqeArray(
-                    rtsqPtr_, aicpuTsThread_.get(), 1, sqe.data(), 0, g_defaultTransports.data(),
-                    g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+                    rtsqPtr_, aicpuTsThread_, 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+                    g_defaultTransportTypes.data()),
                 HCCL_SUCCESS);
         }
         // 通过真实的 PreCopy/PostCopy 录制路径识别模式，避免直接写 cache 私有状态。
@@ -335,8 +335,8 @@ protected:
         reinterpret_cast<Rt91095StarsMemcpySqe*>(copy.data())->opcode = 0; // SDMA memcpy
         ASSERT_EQ(
             entry.AddSqeArray(
-                rtsqPtr_, aicpuTsThread_.get(), 1, copy.data(), 0, g_defaultTransports.data(),
-                g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+                rtsqPtr_, aicpuTsThread_, 1, copy.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+                g_defaultTransportTypes.data()),
             HCCL_SUCCESS);
     }
 
@@ -603,8 +603,8 @@ TEST_F(AicpuTaskCacheEntryTest, Destructor_WithSqeArray_FreesMemory)
         auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_WAIT);
         ASSERT_EQ(
             entry.AddSqeArray(
-                rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-                g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+                rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+                g_defaultTransportTypes.data()),
             HCCL_SUCCESS);
     }
     SUCCEED();
@@ -864,7 +864,7 @@ TEST_F(AicpuTaskCacheEntryTest, AddSqeArray_NullRtsqPtr)
 
     EXPECT_EQ(
         entry.AddSqeArray(
-            nullptr, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            nullptr, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
             g_defaultTransportTypes.data()),
         HCCL_E_PTR);
 }
@@ -889,7 +889,7 @@ TEST_F(AicpuTaskCacheEntryTest, AddSqeArray_NullSqeArray)
 
     EXPECT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, nullptr, 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            rtsqPtr_, aicpuTsThread_, 1, nullptr, 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
             g_defaultTransportTypes.data()),
         HCCL_E_PTR);
 }
@@ -902,8 +902,8 @@ TEST_F(AicpuTaskCacheEntryTest, AddSqeArray_ZeroSqeCount)
 
     EXPECT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 0, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 0, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_E_INTERNAL);
 }
 
@@ -915,8 +915,8 @@ TEST_F(AicpuTaskCacheEntryTest, AddSqeArray_Success)
 
     EXPECT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     EXPECT_EQ(entry.sqeArrayInfos_.size(), 1U);
     EXPECT_EQ(entry.sqeArrayInfos_[0].sqeCount, 1U);
@@ -1028,8 +1028,8 @@ TEST_F(AicpuTaskCacheEntryTest, SubmitCacheEntry_Success_OnlySqe_NotifyWait)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_WAIT);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
 
     EXPECT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
@@ -1045,8 +1045,8 @@ TEST_F(AicpuTaskCacheEntryTest, SubmitCacheEntry_Success_OnlySqe_NotifyRecord)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_RECORD);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
 
     EXPECT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
@@ -1059,8 +1059,8 @@ TEST_F(AicpuTaskCacheEntryTest, SubmitCacheEntry_Success_OnlySqe_Ubdma)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_UBDMA);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
 
     EXPECT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
@@ -1124,7 +1124,7 @@ TEST_F(AicpuTaskCacheEntryTest, SubmitCacheEntry_VSelfCopyRecordsBothRankIds)
         = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_SDMA, TEST_BASE_ADDR_0 + 32, TEST_BASE_ADDR_1 + 64, 16);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            rtsqPtr_, aicpuTsThread_, 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
             g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
@@ -1141,7 +1141,7 @@ TEST_F(AicpuTaskCacheEntryTest, SubmitCacheEntry_VRankMismatchReturnsError)
     auto sqe = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_SDMA, TEST_BASE_ADDR_0 + 8, 0x900000, 8);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            rtsqPtr_, aicpuTsThread_, 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
             g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     EXPECT_EQ(entry.SubmitCacheEntry(), HCCL_E_PARA);
@@ -1156,8 +1156,8 @@ TEST_F(AicpuTaskCacheEntryTest, SubmitCacheEntry_Success_OnlySqe_Sdma_AddrInRang
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_SDMA, srcAddr, dstAddr);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
 
     EXPECT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
@@ -1175,8 +1175,8 @@ TEST_F(AicpuTaskCacheEntryTest, SubmitCacheEntry_Success_OnlySqe_Sdma_AddrNotInR
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_SDMA, outOfRangeAddr, outOfRangeAddr);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
 
     EXPECT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
@@ -1192,8 +1192,8 @@ TEST_F(AicpuTaskCacheEntryTest, SubmitCacheEntry_Success_OnlySqe_WriteValue)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_WRITE_VALUE, 0, dstAddr);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
 
     EXPECT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
@@ -1209,8 +1209,8 @@ TEST_F(AicpuTaskCacheEntryTest, SubmitCacheEntry_InvalidSqeType)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_AIC);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
 
     EXPECT_EQ(entry.SubmitCacheEntry(), HCCL_E_INTERNAL);
@@ -1487,8 +1487,8 @@ TEST_F(AicpuTaskCacheEntryTest, SubmitCacheEntry_Success_BothSqeWqe)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_UBDMA);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
 
     EXPECT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
@@ -1651,7 +1651,7 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshAndLaunch_RejectsChangedOverlapBeforeTask
     auto sqe = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_SDMA, addrs[0], addrs[1], 0x40);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            rtsqPtr_, aicpuTsThread_, 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
             g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
@@ -1709,7 +1709,7 @@ TEST_F(AicpuTaskCacheEntryTest, InplaceSqeRefresh_DoesNotAccumulateOffsets)
         auto sqe = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_SDMA, src, dst, 0x20);
         ASSERT_EQ(
             entry.AddSqeArray(
-                rtsqPtr_, aicpuTsThread_.get(), 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+                rtsqPtr_, aicpuTsThread_, 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
                 g_defaultTransportTypes.data()),
             HCCL_SUCCESS);
         ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
@@ -1850,8 +1850,8 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshAndLaunch_RejectsInvalidVwqeMetadataBefor
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_SDMA, TEST_BASE_ADDR_0, TEST_BASE_ADDR_1);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     const std::vector<uint8_t> originalSqe(
         entry.sqeArrayInfos_[0].sqeArray, entry.sqeArrayInfos_[0].sqeArray + Hccl::AC_SQE_SIZE);
@@ -1907,7 +1907,7 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshAndLaunch_RejectsUnequalVArraySizesBefore
     auto sqe = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_SDMA, oldAddrs[0], oldAddrs[1], 16);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            rtsqPtr_, aicpuTsThread_, 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
             g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
@@ -1945,8 +1945,8 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshAndLaunch_CountMismatch)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_WAIT);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
 
@@ -1967,7 +1967,7 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshAndLaunch_VZeroBaseRefreshesSqeAddresses)
         auto sqe = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_SDMA, baseAddrs[0], baseAddrs[1], 16);
         ASSERT_EQ(
             entry.AddSqeArray(
-                rtsqPtr_, aicpuTsThread_.get(), 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+                rtsqPtr_, aicpuTsThread_, 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
                 g_defaultTransportTypes.data()),
             HCCL_SUCCESS);
         ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
@@ -2040,7 +2040,7 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshAndLaunch_ZeroBaseOverlapKeepsAliasAndRej
     auto sqe = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_SDMA, 0xc0, 0x100, 0x10);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            rtsqPtr_, aicpuTsThread_, 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
             g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
@@ -2069,7 +2069,7 @@ TEST_F(AicpuTaskCacheEntryTest, ZeroBaseInputOutputAliasCannotReplayAsIndependen
     auto sqe = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_SDMA, 0x20, 0x40, 0x10);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            rtsqPtr_, aicpuTsThread_, 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
             g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
@@ -2106,8 +2106,8 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshAndLaunch_Success_SqeAndWqe)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_SDMA, srcAddr, dstAddr);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
 
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
@@ -2203,8 +2203,8 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshSqeTasks_NotifyWait_Success)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_WAIT);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
 
@@ -2223,8 +2223,8 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshSqeTasks_NotifyRecord_Success)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_RECORD);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
 
@@ -2240,8 +2240,8 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshSqeTasks_Ubdma_Success)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_UBDMA);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
 
@@ -2259,8 +2259,8 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshSqeTasks_Sdma_BothAddrsRefreshed)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_SDMA, srcAddr, dstAddr);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
 
@@ -2290,8 +2290,8 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshSqeTasks_VSdma_UsesCurrentCountsAndDispla
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_SDMA, TEST_BASE_ADDR_0, TEST_BASE_ADDR_1, 16);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
 
@@ -2332,8 +2332,8 @@ TEST_F(AicpuTaskCacheEntryTest, LaunchTasksByOrder_VSdmaRestoresTypesAfterRefres
         sqes.insert(sqes.end(), secondSqe.begin(), secondSqe.end());
         ASSERT_EQ(
             entry.AddSqeArray(
-                rtsqPtr_, aicpuTsThread_.get(), 2, sqes.data(), 0, g_defaultTransports.data(),
-                g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+                rtsqPtr_, aicpuTsThread_, 2, sqes.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+                g_defaultTransportTypes.data()),
             HCCL_SUCCESS);
         ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
 
@@ -2387,7 +2387,7 @@ TEST_F(AicpuTaskCacheEntryTest, LaunchTasksByOrder_VRejectsInvalidSqeMetadata)
     sqes.insert(sqes.end(), second.begin(), second.end());
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 2, sqes.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            rtsqPtr_, aicpuTsThread_, 2, sqes.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
             g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
@@ -2431,8 +2431,8 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshSqeTasks_Sdma_AddrNotInRange)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_SDMA, outOfRangeAddr, outOfRangeAddr);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
 
@@ -2460,8 +2460,8 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshSqeTasks_WriteValue_DstAddrRefreshed)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_WRITE_VALUE, 0, dstAddr);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
 
@@ -2493,8 +2493,8 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshSqeTasks_MultipleSqes)
 
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 3, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 3, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
 
@@ -2530,8 +2530,8 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshSqeTasks_InvalidSqeType)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_AIC);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
 
     uint64_t newBaseAddrs[] = {0x50000, 0x60000};
@@ -2546,8 +2546,8 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshSqeTasks_TaskConfigDebug)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_WAIT);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
 
@@ -2850,8 +2850,8 @@ TEST_F(AicpuTaskCacheEntryTest, GetEntryBytes_AfterInit)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_WAIT);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     EXPECT_GT(entry.GetEntryBytes(), bytesAfterInit);
 }
@@ -2927,7 +2927,7 @@ TEST_F(AicpuTaskCacheEntryTest, AddSqeArray_CachesNonDefaultTransportContext_Sin
 
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, transports.data(), linkTypes.data(),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, transports.data(), linkTypes.data(),
             transportTypes.data()),
         HCCL_SUCCESS);
 
@@ -2968,7 +2968,7 @@ TEST_F(AicpuTaskCacheEntryTest, AddSqeArray_CachesNonDefaultTransportContext_Mul
 
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), sqeCount, sqeArray.data(), 0, transports.data(), linkTypes.data(),
+            rtsqPtr_, aicpuTsThread_, sqeCount, sqeArray.data(), 0, transports.data(), linkTypes.data(),
             transportTypes.data()),
         HCCL_SUCCESS);
 
@@ -3035,7 +3035,7 @@ TEST_F(AicpuTaskCacheEntryTest, ReportSqeProfiling_WriteValue_PropagatesNonDefau
 
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, transports.data(), linkTypes.data(),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, transports.data(), linkTypes.data(),
             transportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);

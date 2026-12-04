@@ -12,6 +12,7 @@
 #include "hcomm_primitives.h"
 
 #include <cstring>
+#include <memory>
 #include <vector>
 
 #include "dtype_common.h"
@@ -23,12 +24,24 @@ using namespace hcomm;
 
 namespace {
 constexpr uint64_t TASK_CACHE_V_FORMAT_FLAG = uint64_t{1} << 63;
+// 同一调用线程的 Lookup -> Execute 间持有录制对象，防止判活后、下发前析构。
+thread_local std::vector<std::shared_ptr<hccl::AicpuTsThread>> replayThreadPins;
+
+// Execute 作用域内持有命中时获取的强引用；覆盖所有 CHK_* 提前返回路径，避免线程析构被无限期推迟。
+class ReplayThreadPinsGuard {
+public:
+    ReplayThreadPinsGuard() = default;
+    ReplayThreadPinsGuard(const ReplayThreadPinsGuard&) = delete;
+    ReplayThreadPinsGuard& operator=(const ReplayThreadPinsGuard&) = delete;
+    ~ReplayThreadPinsGuard() { replayThreadPins.clear(); }
+};
 
 void DiscardUnsubmittedTaskCacheEntry(const char* tag)
 {
     if (tag == nullptr || AicpuTaskCacheManager::cacheTag != tag || AicpuTaskCacheManager::isHit) {
         return;
     }
+    replayThreadPins.clear();
     if (AicpuTaskCacheManager::cacheEntryPtr != nullptr) {
         const HcclResult ret = AicpuTaskCacheManager::aicpuTaskCache.ClearEntry(tag, false);
         if (ret != HCCL_SUCCESS) {
@@ -117,8 +130,15 @@ HcommResult HcommAicpuTsTaskCacheLookup(const char* tag, bool* isHit)
     // 当前tag的缓存状态不会被其他threads改变, 可以直接AddEntry
 
     // 查询tag对应的cache entry
+    replayThreadPins.clear();
     AicpuTaskCacheManager::cacheEntryPtr = nullptr;
     CHK_RET(AicpuTaskCacheManager::aicpuTaskCache.FindEntry(tag, &AicpuTaskCacheManager::cacheEntryPtr));
+    if (AicpuTaskCacheManager::cacheEntryPtr != nullptr
+        && !AicpuTaskCacheManager::cacheEntryPtr->TryPinReplayThreads(replayThreadPins)) {
+        HCCL_INFO("[%s] stale replay thread or stream for tag[%s], re-record cache entry", __func__, tag);
+        CHK_RET(AicpuTaskCacheManager::aicpuTaskCache.ClearEntry(tag));
+        AicpuTaskCacheManager::cacheEntryPtr = nullptr;
+    }
 
     // 判断并记录是否为cache hit
     AicpuTaskCacheManager::isHit = (AicpuTaskCacheManager::cacheEntryPtr != nullptr);
@@ -251,6 +271,9 @@ HcommResult HcommAicpuTsTaskCacheExecute(const char* tag, void** addrs, uint64_t
         return HCCL_E_NOT_SUPPORT;
     }
 
+    // 无论后续校验失败还是回放完成，函数退出即释放命中时获取的强引用
+    ReplayThreadPinsGuard pinsGuard;
+
     CHK_PTR_NULL(tag);
     CHK_PTR_NULL(addrs);
     CHK_PTR_NULL(sizes);
@@ -303,6 +326,8 @@ HcommResult HcommAicpuTsTaskCacheClear(const char* tag)
 
     // 清除tag对应的cache entry (if any)
     CHK_RET(AicpuTaskCacheManager::aicpuTaskCache.ClearEntry(tag));
+    // 被清除的条目可能正是当前线程命中待回放的条目，pins 无条件释放
+    replayThreadPins.clear();
     if (strcmp(AicpuTaskCacheManager::cacheTag.c_str(), tag) == 0) {
         // 重置cache上下文
         AicpuTaskCacheManager::cacheTag.clear();
