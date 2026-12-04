@@ -50,6 +50,13 @@ protected:
     std::string tag = "test";
 };
 
+template <uint32_t expectedPort>
+static int CheckTypicalQpLagPort(void*, struct TypicalQp* localQp, struct TypicalQp*)
+{
+    EXPECT_EQ(localQp->lagPort, expectedPort);
+    return 0;
+}
+
 TEST_F(HostRdmaConnectionTest, Ut_When_Normal_Call_Expect_Status_Consisitent)
 {
     DevType devType = DevType::DEV_TYPE_950;
@@ -108,6 +115,8 @@ TEST_F(HostRdmaConnectionTest, Ut_When_Normal_Call_Expect_Status_Consisitent)
     ret = hostRdmaConnection.ParseRmtExchangeDto(*locQpAttrserial);
     EXPECT_EQ(ret, HCCL_SUCCESS);
     std::cout << "modify" << std::endl;
+    MOCKER(RaTypicalQpModify).expects(once()).will(invoke(CheckTypicalQpLagPort<0>));
+    MOCKER(RaSetQpLbValue).expects(never());
     hostRdmaConnection.ModifyQp();
     std::cout << hostRdmaConnection.rdmaConnStatus_.Describe() << std::endl;
     EXPECT_EQ(hcomm::HostRdmaConnection::RdmaConnStatus::QP_MODIFIED, hostRdmaConnection.rdmaConnStatus_);
@@ -316,14 +325,11 @@ TEST_F(HostRdmaConnectionTest, Ut_RaSetQpAttrRetryCnt_Fail)
     EXPECT_EQ(ret, HCCL_E_NETWORK);
 }
 
-// 覆盖 host_rdma_connection.cc ModifyQp 中 RaSetQpLbValue 分支
-// 前置依赖：rdmaConnStatus_==QP_CREATED、rmtQpAttr_ 有效、RaGetQpAttr/RaTypicalQpModify 成功
-// 用例1: lbValue >= 0 且 RaSetQpLbValue 成功 -> ModifyQp 返回 HCCL_SUCCESS
 TEST_F(HostRdmaConnectionTest, Ut_RaSetQpLbValue_Success_When_LbValue_NonNegative)
 {
     MOCKER(RaGetQpAttr).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(0));
-    MOCKER(RaTypicalQpModify).stubs().with(mockcpp::any(), mockcpp::any(), mockcpp::any()).will(returnValue(0));
-    MOCKER(RaSetQpLbValue).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(0));
+    MOCKER(RaTypicalQpModify).expects(once()).will(invoke(CheckTypicalQpLagPort<1>));
+    MOCKER(RaSetQpLbValue).expects(once()).with(mockcpp::any(), eq(5)).will(returnValue(0));
 
     RdmaHandle rdmaHandle = (void*)0x1000000;
     hcomm::HostRdmaConnection conn(fakeSocket, rdmaHandle);
@@ -338,6 +344,7 @@ TEST_F(HostRdmaConnectionTest, Ut_RaSetQpLbValue_Success_When_LbValue_NonNegativ
     conn.qpInfo_.qp = &fakeQp;
     conn.qpInfo_.qpHandle = (void*)0x2000000;
     conn.qpInfo_.lbValue = 5;
+    conn.SetLagPort(1);
 
     HcclResult ret = conn.ModifyQp();
     EXPECT_EQ(ret, HCCL_SUCCESS);
@@ -348,8 +355,8 @@ TEST_F(HostRdmaConnectionTest, Ut_RaSetQpLbValue_Success_When_LbValue_NonNegativ
 TEST_F(HostRdmaConnectionTest, Ut_RaSetQpLbValue_Fail_When_LbValue_NonNegative)
 {
     MOCKER(RaGetQpAttr).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(0));
-    MOCKER(RaTypicalQpModify).stubs().with(mockcpp::any(), mockcpp::any(), mockcpp::any()).will(returnValue(0));
-    MOCKER(RaSetQpLbValue).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(-1));
+    MOCKER(RaTypicalQpModify).expects(once()).will(returnValue(0));
+    MOCKER(RaSetQpLbValue).expects(once()).with(mockcpp::any(), eq(5)).will(returnValue(-1));
 
     RdmaHandle rdmaHandle = (void*)0x1000000;
     hcomm::HostRdmaConnection conn(fakeSocket, rdmaHandle);

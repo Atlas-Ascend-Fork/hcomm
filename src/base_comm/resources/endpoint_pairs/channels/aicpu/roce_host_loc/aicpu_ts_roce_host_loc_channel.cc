@@ -9,6 +9,7 @@
  */
 
 #include "common/cast_utils_pub.h"
+#include "base_comm_node_accessors.h"
 #include "endpoint.h"
 #include "aicpu_res_package_helper.h"
 #include "hcomm_c_adpt.h"
@@ -62,6 +63,9 @@ AicpuTsRoceHostLocChannel::~AicpuTsRoceHostLocChannel() {}
 HcclResult AicpuTsRoceHostLocChannel::ParseInputParam()
 {
     CHK_RET(Channel::ParseInputParam());
+    if (!channelDesc_.exchangeAllMems) {
+        CHK_RET(GetConfigMgr().GetRocePortBindingConfig().Get(local_.devicePhyId, netPorts_, busPorts_));
+    }
     return HCCL_SUCCESS;
 }
 
@@ -86,13 +90,15 @@ HcclResult AicpuTsRoceHostLocChannel::BuildSocket()
 HcclResult AicpuTsRoceHostLocChannel::BuildConnection()
 {
     CHK_RET(Channel::BuildConnection());
-    u32 loopTimes = (channelDesc_.roceAttr.queueNum == 0xFFFFFFFF || channelDesc_.roceAttr.queueNum == 0) ?
-                        1 :
-                        channelDesc_.roceAttr.queueNum;
+    const u32 queueNum = channelDesc_.roceAttr.queueNum;
+    const u32 loopTimes = (queueNum == 0xFFFFFFFF || queueNum == 0) ? 1 : queueNum;
     HCCL_INFO(
         "[%s::%s] queueNum[%u], loopTimes[%u]", channelClassName_, __func__, channelDesc_.roceAttr.queueNum, loopTimes);
-    const bool useSrcPortList = !channelDesc_.exchangeAllMems && channelDesc_.roceAttr.srcPortList != nullptr
-                                && channelDesc_.roceAttr.queueNum > 0 && channelDesc_.roceAttr.queueNum != 0xFFFFFFFF;
+    int lbMax = 0;
+    if (RaGetLbMax(local_.rdmaHandle, &lbMax) != 0 || lbMax < 0) {
+        lbMax = 0;
+    }
+    CHK_RET(CheckRoceBusPorts(busPorts_, loopTimes, static_cast<u32>(lbMax)));
     for (u32 i = 0; i < loopTimes; i++) {
         std::unique_ptr<RoceHostLocConnection> conn;
         EXCEPTION_CATCH(
@@ -101,24 +107,37 @@ HcclResult AicpuTsRoceHostLocChannel::BuildConnection()
             return HCCL_E_INTERNAL);
         CHK_PTR_NULL(conn);
         CHK_RET(conn->Init());
-        Hccl::QpInfo& qpInfo = conn->GetQpInfo();
-        qpInfo.serviceLevel = channelDesc_.roceAttr.sl == 0xFF ? SL_TEMP : channelDesc_.roceAttr.sl;
-        qpInfo.trafficClass = channelDesc_.roceAttr.tc == 0xFF ? TC_TEMP : channelDesc_.roceAttr.tc;
-        qpInfo.retryCnt
-            = channelDesc_.roceAttr.retryCnt == 0xFFFFFFFF ? RETRY_CNT_TEMP : channelDesc_.roceAttr.retryCnt;
-        qpInfo.retryInterval
-            = channelDesc_.roceAttr.retryInterval == 0xFFFFFFFF ? RETRY_TIME_TEMP : channelDesc_.roceAttr.retryInterval;
-        qpInfo.udpSport = useSrcPortList ? channelDesc_.roceAttr.srcPortList[i % channelDesc_.roceAttr.queueNum] : 0;
-        HCCL_INFO(
-            "[%s::%s] QpInfo[%u]: serviceLevel[%u], trafficClass[%u], retryCnt[%u], "
-            "retryInterval[%u], udpSport[%u].",
-            channelClassName_, __func__, i, qpInfo.serviceLevel, qpInfo.trafficClass, qpInfo.retryCnt,
-            qpInfo.retryInterval, qpInfo.udpSport);
+        ConfigureQp(*conn, i, static_cast<u32>(lbMax));
         connections_.emplace_back(std::move(conn));
     }
     connNum_ = connections_.size();
     HCCL_INFO("[AicpuTsRoceHostLocChannel::%s] connection num [%u]", __func__, connNum_);
     return HCCL_SUCCESS;
+}
+
+void AicpuTsRoceHostLocChannel::ConfigureQp(RoceHostLocConnection& conn, u32 qpIndex, u32 lbMax) const
+{
+    const auto& attr = channelDesc_.roceAttr;
+    const u32 queueNum = attr.queueNum;
+    Hccl::QpInfo& qpInfo = conn.GetQpInfo();
+    qpInfo.serviceLevel = attr.sl == 0xFF ? SL_TEMP : attr.sl;
+    qpInfo.trafficClass = attr.tc == 0xFF ? TC_TEMP : attr.tc;
+    qpInfo.retryCnt = attr.retryCnt == 0xFFFFFFFF ? RETRY_CNT_TEMP : attr.retryCnt;
+    qpInfo.retryInterval = attr.retryInterval == 0xFFFFFFFF ? RETRY_TIME_TEMP : attr.retryInterval;
+
+    if (lbMax > 0 && !busPorts_.empty()) {
+        conn.SetLbValue(busPorts_[qpIndex % busPorts_.size()]);
+    }
+    const bool useSrcPortList
+        = !channelDesc_.exchangeAllMems && attr.srcPortList != nullptr && queueNum > 0 && queueNum != 0xFFFFFFFF;
+    qpInfo.udpSport = useSrcPortList ? attr.srcPortList[qpIndex % queueNum] : 0;
+    const uint16_t lagPort = netPorts_.empty() ? 0 : netPorts_[qpIndex % netPorts_.size()] + 1;
+    conn.SetLagPort(lagPort);
+    HCCL_INFO(
+        "[%s::%s] QpInfo[%u]: serviceLevel[%u], trafficClass[%u], retryCnt[%u], "
+        "retryInterval[%u], udpSport[%u], lbValue[%d], lagPort[%u].",
+        channelClassName_, __func__, qpIndex, qpInfo.serviceLevel, qpInfo.trafficClass, qpInfo.retryCnt,
+        qpInfo.retryInterval, qpInfo.udpSport, qpInfo.lbValue, lagPort);
 }
 
 HcclResult AicpuTsRoceHostLocChannel::BuildNotify()

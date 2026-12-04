@@ -680,10 +680,17 @@ classDiagram
 | Host URMA | `COMM_ENGINE_CPU` | `COMM_PROTOCOL_UB_CTP`/`COMM_PROTOCOL_UBC_TP` | `HostCpuUrmaChannel` | 单连接jetty读写 |
 | Device侧通道 | `COMM_ENGINE_AICPU`/`COMM_ENGINE_AIV`等 | 见各协议 | 不在本模块 | 位于同级`aicpu/`、`aiv/`目录 |
 
+**RoCE 端口绑定**
+
+`exchangeAllMems = false` 时，Host RoCE 通道使用 `/etc/hcomm.cfg` 中的以下可选列表，键名后缀为物理设备 ID。每个列表最多 32 项，以逗号分隔，从 QP 0 起独立循环使用；首次成功读取后按设备缓存。
+
+- `qp_net_port_index_0=0,1`：设备 0 的网络侧 bond 成员端口，索引从 0 开始，支持的端口由网卡驱动决定；空列表或未配置时不绑定。
+- `qp_bus_port_index_0=0,1`：设备 0 的总线侧端口。`lbMax > 0` 时，使用的端口须小于 `lbMax`，空列表或未配置时按 `qpIndex % lbMax` 轮转；`lbMax = 0` 时跳过总线侧设置。
+
 **规格约束**
 
 1. **单WR上限**：Read/Write/WRITE_WITH_IMM共用`maxMsgSize_`；来自`CpuRoceEndpoint::GetCapabilities`（最终由`RaRdevGetAttr`查询），为0时`ParseInputParam`返回`HCCL_E_PARA`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:252-259`）。
-2. **QP数量**：`lbMax_ > 0`且`queueNum == 1`时按`lbMax_`建立连接，否则按`queueNum`建立；`wqeNums_`初始化为`connNum_`个0（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:331-332`）。
+2. **QP数量**：`lbMax_ > 0`且`queueNum == 1`时按`lbMax_`建立连接，否则按`queueNum`建立；`wqeNums_`初始化为`connNum_`个0（源码：`HostCpuRoceChannel::BuildConnection()`）。
 3. **第一级切片**：`chunkSizePerQp = max(qpThreshold, ceil(len/qpNum))`，分配到0长度的QP仍下发空WR（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:818-824`）。
 4. **第二级切片**：`wrNum = DivCeil(len, maxMsgSize_)`；`len == 0`时`wrNum = 1`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:873`）。
 5. **尾片标志**：尾片固定`IBV_SEND_SIGNALED | IBV_SEND_FENCE`；强制保序时（`fenceFlag_ == true`）首片额外加`IBV_SEND_FENCE`；中间片无标志（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:883-888`）。

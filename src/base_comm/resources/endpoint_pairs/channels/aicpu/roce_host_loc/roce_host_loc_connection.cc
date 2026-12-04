@@ -359,6 +359,7 @@ HcclResult RoceHostLocConnection::ModifyQp()
     localQp.psn = localQpAttr.psn;
     localQp.gidIdx = localQpAttr.gidIdx;
     localQp.udpSport = qpInfo_.udpSport;
+    localQp.lagPort = qpInfo_.lagPort;
     (void)memcpy_s(localQp.gid, HCCP_GID_RAW_LEN, localQpAttr.gid, HCCP_GID_RAW_LEN);
     rmtQp.sl = qpInfo_.serviceLevel;
     rmtQp.tc = qpInfo_.trafficClass;
@@ -372,6 +373,13 @@ HcclResult RoceHostLocConnection::ModifyQp()
     if (ret != 0) {
         HCCL_ERROR("[RoceHostLocConnection::%s] modify qp failed, ret(%d)", __func__, ret);
         return HCCL_E_ROCE_CONNECT;
+    }
+    if (qpInfo_.lbValue >= 0) {
+        ret = RaSetQpLbValue(qpHandle_, qpInfo_.lbValue);
+        if (ret != 0) {
+            HCCL_ERROR("[RoceHostLocConnection::%s] set lbValue[%d] failed, ret(%d)", __func__, qpInfo_.lbValue, ret);
+            return HCCL_E_ROCE_CONNECT;
+        }
     }
     rdmaConnStatus_ = RdmaConnStatus::QP_MODIFIED;
     return HCCL_SUCCESS;

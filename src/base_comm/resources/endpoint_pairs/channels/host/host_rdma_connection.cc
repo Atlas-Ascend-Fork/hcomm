@@ -257,6 +257,7 @@ HcclResult HostRdmaConnection::ModifyQp()
     localQp.psn = localQpAttr.psn;
     localQp.gidIdx = localQpAttr.gidIdx;
     localQp.udpSport = qpInfo_.udpSport;
+    localQp.lagPort = qpInfo_.lagPort;
     CHK_SAFETY_FUNC_RET(memcpy_s(localQp.gid, HCCP_GID_RAW_LEN, localQpAttr.gid, HCCP_GID_RAW_LEN));
     rmtQp.sl = qpInfo_.serviceLevel;
     rmtQp.tc = qpInfo_.trafficClass;

@@ -81,6 +81,7 @@ private:
     HcclResult CheckSocketStatus();
     HcclResult CreateQp();
     HcclResult ExchangeData();
+    void ConfigureQp(RoceHostLocConnection& conn, u32 qpIndex, u32 lbMax) const;
     HcclResult ModifyQp();
     void NotifyVecPack(Hccl::BinaryStream& binaryStream);
     HcclResult BufferVecPack(Hccl::BinaryStream& binaryStream);
@@ -103,6 +104,8 @@ private:
     uint32_t logicalNotifyNum_{0};
 
     AicpuTsChannelEntity aicpuTsEntity_;
+    std::vector<uint16_t> netPorts_;
+    std::vector<uint16_t> busPorts_;
     std::vector<std::unique_ptr<RoceHostLocConnection>> connections_{};
     std::vector<Hccl::LocalRdmaRmaBuffer*> localRmaBuffers_{};
     std::shared_ptr<Hccl::DevBuffer> notifyValueMem_{nullptr};

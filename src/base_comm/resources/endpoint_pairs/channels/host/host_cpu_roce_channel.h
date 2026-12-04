@@ -86,6 +86,7 @@ private:
     HcclResult CheckSocketStatus();
     HcclResult CreateQp();
     HcclResult ExchangeData();
+    void ConfigureQp(HostRdmaConnection& conn, u32 qpIndex) const;
     HcclResult ModifyQp();
     HcclResult SyncAfterModifyQp();
 
@@ -226,6 +227,8 @@ private:
     uint32_t bufferNum_{0};
     uint32_t connNum_{0};
 
+    std::vector<uint16_t> netPorts_;
+    std::vector<uint16_t> busPorts_;
     std::vector<std::unique_ptr<HostRdmaConnection>> connections_{};
     std::vector<Hccl::LocalRdmaRmaBuffer*> localRmaBuffers_{};
     std::vector<uint32_t> localDpuNotifyIds_{};

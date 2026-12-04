@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include "config_mgr/roce_port_binding_config.h"
 #include "gtest/gtest.h"
 #include "mockcpp/mokc.h"
 #include <mockcpp/mockcpp.hpp>
@@ -128,6 +129,7 @@ protected:
         channelDesc.memHandles = &memHandle;
         channelDesc.memHandleNum = 1;
         channelDesc.exchangeAllMems = false;
+        MOCKER_CPP(&RocePortBindingConfig::Get).stubs().will(returnValue(HCCL_SUCCESS));
     }
 
     virtual void TearDown()
@@ -143,6 +145,14 @@ protected:
     EndpointHandle endpointHandle{};
     HcommChannelDesc channelDesc{};
     Hccl::Socket* fakeSocket;
+
+    HcclResult BuildPortConnections(AicpuTsRoceHostLocChannel& channel, int lbMax)
+    {
+        channel.local_.devicePhyId = 3;
+        CHK_RET(channel.ParseInputParam());
+        MOCKER(RaGetLbMax).stubs().with(mockcpp::any(), outBoundP(&lbMax)).will(returnValue(0));
+        return channel.BuildConnection();
+    }
 };
 
 TEST_F(AicpuTsRoceHostLocChannelTest, Ut_When_Normal_Init_Expect_HCCL_SUCCESS)
@@ -666,18 +676,68 @@ TEST_F(AicpuTsRoceHostLocChannelTest, Ut_BuildConnection_SrcPortList_Expect_PerQ
     EXPECT_EQ(channel->connections_[1]->GetQpInfo().udpSport, 10002);
 }
 
+TEST_F(AicpuTsRoceHostLocChannelTest, Ut_BuildConnection_Expect_PerQpPorts)
+{
+    const uint16_t expectedNet[] = {1, 33, 1, 33};
+    uint16_t srcPorts[] = {10001, 10002, 10003, 10004};
+    channelDesc.roceAttr.srcPortList = srcPorts;
+    const struct {
+        u32 queueNum;
+        int lbMax;
+        std::vector<uint16_t> busPorts;
+        HcclResult result;
+        std::vector<int> expectedBus;
+    } cases[] = {
+        {4, 5, {2, 0, 3}, HCCL_SUCCESS, {2, 0, 3, 2}},
+        {4, 4, {2, 4, 3}, HCCL_E_PARA, {}},
+        {3, 2, {}, HCCL_SUCCESS, {-1, -1, -1}},
+        {1, 0, {1}, HCCL_SUCCESS, {-1}},
+        {0, 4, {3, 4}, HCCL_SUCCESS, {3}},
+        {0, 4, {4, 3}, HCCL_E_PARA, {}},
+    };
+    for (const auto& tc : cases) {
+        SCOPED_TRACE(
+            testing::Message() << "queueNum=" << tc.queueNum << " busPorts=" << testing::PrintToString(tc.busPorts));
+        MOCKER(RaGetLbMax).reset();
+        MOCKER_CPP(&RocePortBindingConfig::Get).reset();
+        const std::vector<uint16_t> netPorts{0, 32};
+        MOCKER_CPP(&RocePortBindingConfig::Get)
+            .expects(once())
+            .with(mockcpp::any(), outBound(netPorts), outBound(tc.busPorts))
+            .will(returnValue(HCCL_SUCCESS));
+        channelDesc.roceAttr.queueNum = tc.queueNum;
+        AicpuTsRoceHostLocChannel channel(endpointHandle, channelDesc, COMM_ENGINE_AICPU);
+        ASSERT_EQ(BuildPortConnections(channel, tc.lbMax), tc.result);
+        ASSERT_EQ(channel.connections_.size(), tc.expectedBus.size());
+        for (size_t i = 0; i < tc.expectedBus.size(); ++i) {
+            const auto& conn = channel.connections_[i];
+            EXPECT_EQ(conn->GetQpInfo().lagPort, expectedNet[i]);
+            EXPECT_EQ(conn->GetQpInfo().lbValue, tc.expectedBus[i]);
+            EXPECT_EQ(conn->GetQpInfo().udpSport, tc.queueNum == 0 ? 0 : srcPorts[i]);
+        }
+    }
+}
+
+TEST_F(AicpuTsRoceHostLocChannelTest, Ut_ParseInputParam_When_PortConfigFails_Expect_PropagateError)
+{
+    MOCKER_CPP(&RocePortBindingConfig::Get).reset();
+    MOCKER_CPP(&RocePortBindingConfig::Get).expects(once()).will(returnValue(HCCL_E_PARA));
+    AicpuTsRoceHostLocChannel channel(endpointHandle, channelDesc, COMM_ENGINE_AICPU);
+    channel.local_.devicePhyId = 3;
+    EXPECT_EQ(channel.ParseInputParam(), HCCL_E_PARA);
+}
+
 TEST_F(AicpuTsRoceHostLocChannelTest, Ut_BuildConnection_ExchangeAllMems_Expect_SrcPortsDisabled)
 {
+    MOCKER_CPP(&RocePortBindingConfig::Get).reset();
+    MOCKER_CPP(&RocePortBindingConfig::Get).expects(never());
     uint16_t srcPorts[] = {10001, 10002};
     channelDesc.roceAttr.queueNum = 2;
     channelDesc.roceAttr.srcPortList = srcPorts;
     channelDesc.exchangeAllMems = true;
     auto channel
         = std::make_unique<AicpuTsRoceHostLocChannel>(endpointHandle, channelDesc, CommEngine::COMM_ENGINE_AICPU);
-    channel->local_.socket = fakeSocket;
-    channel->local_.rdmaHandle = reinterpret_cast<void*>(0x1000000);
-
-    EXPECT_EQ(channel->BuildConnection(), HCCL_SUCCESS);
+    ASSERT_EQ(BuildPortConnections(*channel, 0), HCCL_SUCCESS);
     ASSERT_EQ(channel->connections_.size(), 2);
     EXPECT_EQ(channel->connections_[0]->GetQpInfo().udpSport, 0);
     EXPECT_EQ(channel->connections_[1]->GetQpInfo().udpSport, 0);
@@ -685,19 +745,20 @@ TEST_F(AicpuTsRoceHostLocChannelTest, Ut_BuildConnection_ExchangeAllMems_Expect_
 
 TEST_F(AicpuTsRoceHostLocChannelTest, Ut_BuildConnection_InvalidQueueNum_Expect_SingleQpWithoutSrcPort)
 {
+    int lbMax = 4;
+    MOCKER(RaGetLbMax).stubs().with(mockcpp::any(), outBoundP(&lbMax)).will(returnValue(0));
+    uint16_t srcPorts[] = {10001};
+    channelDesc.roceAttr.srcPortList = srcPorts;
     for (u32 queueNum : {0U, 0xFFFFFFFFU}) {
-        uint16_t srcPorts[] = {10001};
+        SCOPED_TRACE(queueNum);
         channelDesc.roceAttr.queueNum = queueNum;
-        channelDesc.roceAttr.srcPortList = srcPorts;
-        channelDesc.exchangeAllMems = false;
-        auto channel
-            = std::make_unique<AicpuTsRoceHostLocChannel>(endpointHandle, channelDesc, CommEngine::COMM_ENGINE_AICPU);
-        channel->local_.socket = fakeSocket;
-        channel->local_.rdmaHandle = reinterpret_cast<void*>(0x1000000);
-
-        EXPECT_EQ(channel->BuildConnection(), HCCL_SUCCESS);
-        ASSERT_EQ(channel->connections_.size(), 1);
-        EXPECT_EQ(channel->connections_[0]->GetQpInfo().udpSport, 0);
+        AicpuTsRoceHostLocChannel channel(endpointHandle, channelDesc, COMM_ENGINE_AICPU);
+        channel.local_.socket = fakeSocket;
+        channel.local_.rdmaHandle = reinterpret_cast<void*>(0x1000000);
+        ASSERT_EQ(channel.BuildConnection(), HCCL_SUCCESS);
+        ASSERT_EQ(channel.connections_.size(), 1U);
+        EXPECT_EQ(channel.connections_[0]->GetQpInfo().udpSport, 0);
+        EXPECT_EQ(channel.connections_[0]->GetQpInfo().lbValue, -1);
     }
 }
 

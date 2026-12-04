@@ -68,6 +68,7 @@ public:
     Hccl::QpInfo& GetQpInfo() { return qpInfo_; }
     void SetLbValue(s32 lbValue) { qpInfo_.lbValue = lbValue; }
     void SetUdpSport(uint32_t udpSport) { qpInfo_.udpSport = udpSport; }
+    void SetLagPort(uint16_t lagPort) { qpInfo_.lagPort = lagPort; }
     void SetRoceAttr(const RoceAttr& roceAttr)
     {
         roceAttr_ = roceAttr;

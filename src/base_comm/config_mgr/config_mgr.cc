@@ -16,4 +16,6 @@ ConfigMgr::ConfigMgr() = default;
 
 EnvRdmaConfig& ConfigMgr::GetRdmaConfig() { return rdmaCfg_; }
 
+RocePortBindingConfig& ConfigMgr::GetRocePortBindingConfig() { return rocePortBindingCfg_; }
+
 } // namespace hcomm

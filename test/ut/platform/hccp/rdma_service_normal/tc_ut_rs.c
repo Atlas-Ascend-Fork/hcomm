@@ -6149,6 +6149,26 @@ int stub_RsIbvQueryQp_init(struct ibv_qp* qp, struct ibv_qp_attr* attr, int attr
     return 0;
 }
 
+static int gDriverLagPort;
+static enum ibv_qp_state gExpectedLagPortState;
+
+static int CaptureDriverLagPort(struct ibv_context_extend* context, struct ibv_qp_attr_extend* attr, int attrMask)
+{
+    (void)context;
+    if (attrMask == IBV_QP_ATTR_EXTEND_LAG_PORT) {
+        EXPECT_INT_EQ(attr->qp->state, gExpectedLagPortState);
+        gDriverLagPort = attr->lag_port;
+    }
+    return 0;
+}
+
+static struct TypicalQp TypicalQpFromResp(const struct RsQpResp* resp)
+{
+    struct TypicalQp qp = {.qpn = resp->qpn, .psn = resp->psn, .gidIdx = resp->gidIdx};
+    (void)memcpy_s(qp.gid, sizeof(qp.gid), resp->gid.raw, HCCP_GID_RAW_LEN);
+    return qp;
+}
+
 void TcRsTypicalQpModify()
 {
     int ret = 0;
@@ -6174,13 +6194,13 @@ void TcRsTypicalQpModify()
     ret = RsRdevInit(rdevInfo, NOTIFY, &rdevIndex);
     EXPECT_INT_EQ(ret, 0);
 
-    struct TypicalQp localQpInfo = {0};
-    struct TypicalQp remoteQpInfo = {0};
     struct TypicalQpAttr qpAttr = {0};
 
     struct RsQpNorm qpNorm = {0};
     struct RsQpResp resp = {0};
     struct RsQpResp resp2 = {0};
+    struct RsQpResp boundResp = {0};
+    struct RsQpResp pcieResp = {0};
     int flag = 0; /* RC */
     int qpMode = 4;
     qpNorm.flag = flag;
@@ -6193,22 +6213,60 @@ void TcRsTypicalQpModify()
     EXPECT_INT_EQ(ret, 0);
     ret = RsQpCreate(phyId, rdevIndex, qpNorm, &resp2);
     EXPECT_INT_EQ(ret, 0);
+    ret = RsQpCreate(phyId, rdevIndex, qpNorm, &boundResp);
+    EXPECT_INT_EQ(ret, 0);
+    ret = RsQpCreate(phyId, rdevIndex, qpNorm, &pcieResp);
+    EXPECT_INT_EQ(ret, 0);
 
-    localQpInfo.qpn = resp.qpn;
-    localQpInfo.psn = resp.psn;
-    localQpInfo.gidIdx = resp.gidIdx;
-    (void)memcpy_s(localQpInfo.gid, HCCP_GID_RAW_LEN, resp.gid.raw, HCCP_GID_RAW_LEN);
-    remoteQpInfo.qpn = resp2.qpn;
-    remoteQpInfo.psn = resp2.psn;
-    remoteQpInfo.gidIdx = resp2.gidIdx;
-    (void)memcpy_s(remoteQpInfo.gid, HCCP_GID_RAW_LEN, resp2.gid.raw, HCCP_GID_RAW_LEN);
+    struct TypicalQp localQpInfo = TypicalQpFromResp(&resp);
+    struct TypicalQp remoteQpInfo = TypicalQpFromResp(&resp2);
 
     mocker_invoke(RsIbvQueryQp, stub_RsIbvQueryQp_init, 10);
     mocker(RsRoceQueryQpc, 10, 1);
+    gDriverLagPort = -1;
+    mocker_invoke(ibv_modify_qp_extend, CaptureDriverLagPort, 10);
+
+    // Zero-initialized descriptors skip binding without a version check.
+    localQpInfo.lagPort = 0;
     ret = RsTypicalQpModify(phyId, rdevIndex, localQpInfo, remoteQpInfo, &qpAttr);
     EXPECT_INT_EQ(ret, 0);
-    ret = RsTypicalQpModify(phyId, rdevIndex, remoteQpInfo, localQpInfo, &qpAttr);
+    EXPECT_INT_EQ(gDriverLagPort, -1);
+
+    struct TypicalQp boundQp = TypicalQpFromResp(&boundResp);
+    struct TypicalQp pcieQp = TypicalQpFromResp(&pcieResp);
+    int originalDirectFlag;
+    struct ibv_context_extend* savedCtxEx;
+    struct RsQpCb* qpCb = NULL;
+    ret = RsQpn2qpcb(phyId, rdevIndex, remoteQpInfo.qpn, &qpCb);
     EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(qpCb != NULL, true);
+    if (ret != 0 || qpCb == NULL) {
+        mocker_clean();
+        goto destroy_qps;
+    }
+    savedCtxEx = qpCb->rdevCb->ibCtxEx;
+    qpCb->rdevCb->ibCtxEx = NULL;
+    remoteQpInfo.lagPort = 1;
+    ret = RsTypicalQpModify(phyId, rdevIndex, remoteQpInfo, localQpInfo, &qpAttr);
+    qpCb->rdevCb->ibCtxEx = savedCtxEx;
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(qpCb->state, RS_QP_STATUS_CONNECTED);
+    EXPECT_INT_EQ(gDriverLagPort, -1);
+
+    originalDirectFlag = qpCb->rdevCb->directFlag;
+    qpCb->rdevCb->directFlag = DIRECT_FLAG_UB;
+    gExpectedLagPortState = IBV_QPS_RTR;
+    boundQp.lagPort = 1;
+    ret = RsTypicalQpModify(phyId, rdevIndex, boundQp, remoteQpInfo, &qpAttr);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(gDriverLagPort, 1);
+    qpCb->rdevCb->directFlag = DIRECT_FLAG_PCIE;
+    gExpectedLagPortState = IBV_QPS_RTS;
+    pcieQp.lagPort = 33;
+    ret = RsTypicalQpModify(phyId, rdevIndex, pcieQp, remoteQpInfo, &qpAttr);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(gDriverLagPort, pcieQp.lagPort);
+    qpCb->rdevCb->directFlag = originalDirectFlag;
     mocker_clean();
 
     batchModifyQpn[0] = resp.qpn;
@@ -6222,9 +6280,14 @@ void TcRsTypicalQpModify()
     ret = RsQpBatchModify(phyId, rdevIndex, 1, batchModifyQpn, 2);
     EXPECT_INT_NE(ret, 0);
 
+destroy_qps:
     ret = RsQpDestroy(phyId, rdevIndex, resp.qpn);
     EXPECT_INT_EQ(ret, 0);
     ret = RsQpDestroy(phyId, rdevIndex, resp2.qpn);
+    EXPECT_INT_EQ(ret, 0);
+    ret = RsQpDestroy(phyId, rdevIndex, boundResp.qpn);
+    EXPECT_INT_EQ(ret, 0);
+    ret = RsQpDestroy(phyId, rdevIndex, pcieResp.qpn);
     EXPECT_INT_EQ(ret, 0);
 
     ret = RsRdevDeinit(phyId, NOTIFY, rdevIndex);
@@ -6854,7 +6917,7 @@ void TcRsGetHccnCfg()
     EXPECT_INT_EQ(-ENOTSUPP, ret);
 
     mocker_invoke_p5(
-        "FileReadCfg", "StubRsHccnCfgFileRead", (stub_fn_t)FileReadCfg, (stub_fn_t)StubRsHccnCfgFileRead, 2);
+        "FileReadCfg", "StubRsHccnCfgFileRead", (stub_fn_t)FileReadCfg, (stub_fn_t)StubRsHccnCfgFileRead, 4);
     info.mode = NETWORK_OFFLINE;
     ret = RsGetHccnCfg(&info, HCCN_CFG_UDP_PORT_MODE, value, &valueLen);
     EXPECT_INT_EQ(0, ret);
@@ -6876,6 +6939,13 @@ void TcRsGetHccnCfg()
     EXPECT_INT_EQ((int)sizeof(value), (int)gRsHccnCfgBufLen);
     EXPECT_STR_EQ("stub_value", value);
     EXPECT_INT_EQ((int)sizeof("stub_value"), (int)valueLen);
+
+    valueLen = sizeof(value);
+    EXPECT_INT_EQ(0, RsGetHccnCfg(&info, HCCN_CFG_QP_NET_PORT_INDEX, value, &valueLen));
+    EXPECT_STR_EQ("qp_net_port_index", gRsHccnCfgKeyName);
+    valueLen = sizeof(value);
+    EXPECT_INT_EQ(0, RsGetHccnCfg(&info, HCCN_CFG_QP_BUS_PORT_INDEX, value, &valueLen));
+    EXPECT_STR_EQ("qp_bus_port_index", gRsHccnCfgKeyName);
     mocker_clean();
 }
 
