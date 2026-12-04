@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -35,9 +36,22 @@ public:
         const std::vector<Hccl::WqeTask>& wqeTasks, const uint32_t streamId, const uint32_t dbSqeIdx,
         const bool isReportTask, const Hccl::DbSqeProfInfo& dbSqeProfInfo);
 
+    // 回调与 SQ 队列同寿命，只捕获注册时的弱引用，不能延长线程寿命。
+    static auto MakeAddSqeArrayCallback(std::weak_ptr<hccl::AicpuTsThread> owner)
+    {
+        return [owner](Hccl::RtsqA5* rtsq, hccl::AicpuTsThread* rawThread, auto... args) -> HcclResult {
+            auto thread = owner.lock();
+            if (!thread || thread.get() != rawThread) {
+                return HCCL_E_PTR;
+            }
+            return AddSqeArray(rtsq, thread, args...);
+        };
+    }
+
     static HcclResult AddSqeArray(
-        Hccl::RtsqA5* rtsqPtr, hccl::AicpuTsThread* aicpuTsThreadPtr, const uint64_t sqeCount, const uint8_t* sqeArray,
-        const uint32_t streamId, const u64* sqeTransports, const u8* sqeLinkTypes, const u8* sqeTransportTypes);
+        Hccl::RtsqA5* rtsqPtr, const std::shared_ptr<hccl::AicpuTsThread>& thread, const uint64_t sqeCount,
+        const uint8_t* sqeArray, const uint32_t streamId, const u64* sqeTransports, const u8* sqeLinkTypes,
+        const u8* sqeTransportTypes);
 
     static void RegisterGetChannelRemoteRankIdCallback(GetChannelRemoteRankIdCallback callback);
     static HcclResult GetChannelRemoteRankId(ChannelHandle channelHandle, u32& remoteRankId);

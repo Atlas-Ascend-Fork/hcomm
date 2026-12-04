@@ -12,6 +12,7 @@
 #define HCOMM_AICPU_TASK_CACHE_ENTRY_H
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 #include <unordered_map>
 
@@ -87,7 +88,7 @@ struct NotifyRefreshInfo {
 struct SqeArrayInfo {
     uint8_t* sqeArray = nullptr;
     Hccl::RtsqA5* rtsqPtr = nullptr;
-    hccl::AicpuTsThread* aicpuTsThreadPtr = nullptr;
+    std::weak_ptr<hccl::AicpuTsThread> threadOwner;
     uint64_t sqeCount = 0;
     std::vector<AddrRefreshInfo> srcAddrRefreshInfoArray;
     std::vector<AddrRefreshInfo> dstAddrRefreshInfoArray;
@@ -99,7 +100,7 @@ struct SqeArrayInfo {
 
     uint64_t GetSize() const
     {
-        return sqeCount * Hccl::AC_SQE_SIZE + sizeof(Hccl::RtsqA5*) + sizeof(hccl::AicpuTsThread*) + sizeof(uint64_t)
+        return sqeCount * Hccl::AC_SQE_SIZE + sizeof(Hccl::RtsqA5*) + sizeof(threadOwner) + sizeof(uint64_t)
                + sizeof(AddrRefreshInfo) * sqeCount + sizeof(AddrRefreshInfo) * sqeCount + sizeof(u64) * sqeCount
                + sizeof(u8) * sqeCount + sizeof(u8) * sqeCount + sizeof(NotifyRefreshInfo) * notifyRefreshInfos.size()
                + originalTypes.size();
@@ -195,8 +196,9 @@ public:
         const uint64_t* baseAddrs, const uint64_t* memSizes, const uint32_t count, const VOpInfo& vOpInfo = {},
         bool hasRemoteMem = false);
     HcclResult AddSqeArray(
-        Hccl::RtsqA5* rtsqPtr, hccl::AicpuTsThread* aicpuTsThreadPtr, const uint64_t sqeCount, const uint8_t* sqeArray,
-        const uint32_t streamId, const u64* sqeTransports, const u8* sqeLinkTypes, const u8* sqeTransportTypes);
+        Hccl::RtsqA5* rtsqPtr, const std::shared_ptr<hccl::AicpuTsThread>& thread, const uint64_t sqeCount,
+        const uint8_t* sqeArray, const uint32_t streamId, const u64* sqeTransports, const u8* sqeLinkTypes,
+        const u8* sqeTransportTypes);
     HcclResult AddWqeArray(
         Hccl::UbConnLite* ubConnLitePtr, Hccl::UbTransportLiteImpl* ubTransportLiteImplPtr,
         const std::vector<Hccl::WqeTask>& wqeTasks, const uint32_t streamId, const uint32_t dbSqeIdx,
@@ -205,6 +207,7 @@ public:
     inline uint64_t GetEntryBytes() const { return entryBytes_; }
 
     // Cache hit
+    bool TryPinReplayThreads(std::vector<std::shared_ptr<hccl::AicpuTsThread>>& pins) const;
     // 注意: 如果需要支持profiling, 参考AicpuTsThread和UbTransportLiteImpl填充DfxTaskInfo并经NextTaskSlot上报
     // 注意: inplace刷新缓存的task, 下发完成后需要更新缓存的user input/output memory range
     HcclResult RefreshAndLaunch(

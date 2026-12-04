@@ -76,6 +76,15 @@ constexpr uint64_t TEST_BASE_ADDR_1 = 0x20000ULL;
 constexpr uint64_t TEST_MEM_SIZE_1 = 0x2000ULL;
 constexpr uint64_t TEST_V_FORMAT_FLAG = uint64_t{1} << 63;
 
+class ReplayThread : public hccl::AicpuTsThread {
+public:
+    ReplayThread() : AicpuTsThread(std::string("ut_c_adpt_thread")) {}
+    void* GetStreamLitePtr() const override { return streamPtr; }
+
+    Hccl::StreamLite stream{0, 0, 0, 0};
+    void* streamPtr = &stream;
+};
+
 std::vector<uint8_t> MakeSqeArray(Rt91095StarsSqeType sqeType)
 {
     std::vector<uint8_t> sqeArray(Hccl::AC_SQE_SIZE, 0);
@@ -93,7 +102,7 @@ protected:
     uint32_t mockCiSlot{};
     std::unique_ptr<Hccl::RtsqA5> rtsq_;
     Hccl::RtsqA5* rtsqPtr_ = nullptr;
-    std::unique_ptr<hccl::AicpuTsThread> aicpuTsThread_;
+    std::shared_ptr<ReplayThread> aicpuTsThread_;
     std::unique_ptr<Hccl::UbConnLite> ubConnLite_;
     std::unique_ptr<Hccl::UbTransportLiteImpl> ubTransport_;
     std::vector<char> emptyUniqueId_;
@@ -113,7 +122,7 @@ protected:
         rtsq_ = std::make_unique<Hccl::RtsqA5>(0, 0, 0);
         rtsqPtr_ = rtsq_.get();
         rtsq_->SetSqTailShared(&mockTailSlot);
-        aicpuTsThread_ = std::make_unique<hccl::AicpuTsThread>(std::string("ut_c_adpt_thread"));
+        aicpuTsThread_ = std::make_shared<ReplayThread>();
         ubConnLite_ = std::make_unique<Hccl::UbConnLite>(
             Hccl::UbJettyLiteId(0, 0, 0), Hccl::UbJettyLiteAttr(0, 0, TEST_SQ_DEPTH, 0, true), Hccl::Eid{});
         ubConnLite_->SetSqPiCi(&mockPiSlot, &mockCiSlot);
@@ -188,11 +197,8 @@ protected:
         MOCKER_CPP(&Hccl::RtsqBase::ConfigSqTail).stubs();
     }
 
-    void RecordVTemplate()
+    void RecordAfterMiss()
     {
-        bool hit = true;
-        ASSERT_EQ(HcommAicpuTsTaskCacheLookup("c_adpt_full_workflow", &hit), HCCL_SUCCESS);
-        ASSERT_FALSE(hit);
         void* addrs[] = {(void*)0x10000, (void*)0x20000, (void*)0x10020, (void*)0x20040};
         uint64_t sizes[] = {256, 256, 16, 16};
         ASSERT_EQ(
@@ -203,15 +209,61 @@ protected:
         sdma->u.strideMode0.dstAddrLow = 0x20040;
         sdma->u.strideMode0.lengthMove = 16;
         ASSERT_EQ(
-            AicpuTaskCacheManager::AddSqeArray(
+            AicpuTaskCacheManager::MakeAddSqeArrayCallback(aicpuTsThread_)(
                 rtsqPtr_, aicpuTsThread_.get(), 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
                 g_defaultTransportTypes.data()),
             HCCL_SUCCESS);
         ASSERT_EQ(HcommAicpuTsTaskCacheEnd("c_adpt_full_workflow"), HCCL_SUCCESS);
+    }
+
+    void RecordVTemplate()
+    {
+        bool hit = true;
+        ASSERT_EQ(HcommAicpuTsTaskCacheLookup("c_adpt_full_workflow", &hit), HCCL_SUCCESS);
+        ASSERT_FALSE(hit);
+        RecordAfterMiss();
         ASSERT_EQ(HcommAicpuTsTaskCacheLookup("c_adpt_full_workflow", &hit), HCCL_SUCCESS);
         ASSERT_TRUE(hit);
     }
 };
+
+TEST_F(HcommAicpuTsTaskCacheCAdptTest, Lookup_ExpiredRecordedThreadMissesAndRerecords)
+{
+    constexpr auto tag = "c_adpt_full_workflow";
+    bool hit = true;
+    ASSERT_EQ(HcommAicpuTsTaskCacheLookup(tag, &hit), HCCL_SUCCESS);
+    ASSERT_FALSE(hit);
+    RecordAfterMiss();
+    std::weak_ptr<ReplayThread> old = aicpuTsThread_;
+    aicpuTsThread_ = std::make_shared<ReplayThread>();
+    ASSERT_TRUE(old.expired());
+    ASSERT_EQ(HcommAicpuTsTaskCacheLookup(tag, &hit), HCCL_SUCCESS);
+    ASSERT_FALSE(hit);
+    EXPECT_EQ(AicpuTaskCacheManager::aicpuTaskCache.cacheBytes_, savedCacheBytes_);
+    RecordAfterMiss();
+    ASSERT_EQ(HcommAicpuTsTaskCacheLookup(tag, &hit), HCCL_SUCCESS);
+    ASSERT_TRUE(hit);
+    std::weak_ptr<ReplayThread> current = aicpuTsThread_;
+    aicpuTsThread_.reset();
+    EXPECT_FALSE(current.expired()); // 命中后直到 Execute 返回均须持有线程
+    EnableQueueReplay();
+    void* addrs[] = {(void*)0x10000, (void*)0x20000, (void*)0x10020, (void*)0x20040};
+    uint64_t sizes[] = {256, 256, 16, 16};
+    EXPECT_EQ(HcommAicpuTsTaskCacheExecute(tag, addrs, sizes, TEST_V_FORMAT_FLAG | 4), HCCL_SUCCESS);
+    EXPECT_TRUE(current.expired());
+}
+
+TEST_F(HcommAicpuTsTaskCacheCAdptTest, Lookup_LiveThreadWithoutStreamReturnsMiss)
+{
+    bool hit = true;
+    ASSERT_EQ(HcommAicpuTsTaskCacheLookup("c_adpt_full_workflow", &hit), HCCL_SUCCESS);
+    ASSERT_FALSE(hit);
+    RecordAfterMiss();
+    aicpuTsThread_->streamPtr = nullptr;
+    ASSERT_EQ(HcommAicpuTsTaskCacheLookup("c_adpt_full_workflow", &hit), HCCL_SUCCESS);
+    EXPECT_FALSE(hit);
+    EXPECT_TRUE(AicpuTaskCacheManager::NeedCacheTask());
+}
 
 TEST_F(HcommAicpuTsTaskCacheCAdptTest, Start_VFormatAcceptsRankLimit)
 {
@@ -466,7 +518,7 @@ TEST_F(HcommAicpuTsTaskCacheCAdptTest, Execute_VFormatRejectsSdmaCountAboveUint3
     sdma->u.strideMode0.lengthMove = 16;
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            rtsqPtr_, aicpuTsThread_, 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
             g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
@@ -542,7 +594,7 @@ TEST_F(HcommAicpuTsTaskCacheCAdptTest, Execute_VFormatRejectsRankSizeMismatchBef
         sdma->u.strideMode0.lengthMove = 16;
         ASSERT_EQ(
             entry.AddSqeArray(
-                rtsqPtr_, aicpuTsThread_.get(), 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+                rtsqPtr_, aicpuTsThread_, 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
                 g_defaultTransportTypes.data()),
             HCCL_SUCCESS);
         ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
@@ -731,8 +783,8 @@ TEST_F(HcommAicpuTsTaskCacheCAdptTest, Lookup_CacheHit_ReturnsSuccess)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_WAIT);
     ASSERT_EQ(
         entry->AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry->SubmitCacheEntry(), HCCL_SUCCESS);
     uint64_t entryBytes = entry->GetEntryBytes();
@@ -932,8 +984,8 @@ TEST_F(HcommAicpuTsTaskCacheCAdptTest, End_Device960_ReturnsSuccess)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_WAIT);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
 
     EXPECT_EQ(HcommAicpuTsTaskCacheEnd("c_adpt_tag_2"), HCCL_SUCCESS);
@@ -993,8 +1045,8 @@ TEST_F(HcommAicpuTsTaskCacheCAdptTest, End_CacheMissWithSubmittedEntry_ReturnsSu
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_WAIT);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
 
     EXPECT_EQ(HcommAicpuTsTaskCacheEnd("c_adpt_tag_2"), HCCL_SUCCESS);
@@ -1042,8 +1094,8 @@ TEST_F(HcommAicpuTsTaskCacheCAdptTest, End_SubmitFailureRemovesEntryWithoutChang
             sdma->u.strideMode0.lengthMove = 8;
             ASSERT_EQ(
                 entry->AddSqeArray(
-                    rtsqPtr_, aicpuTsThread_.get(), 1, sqe.data(), 0, g_defaultTransports.data(),
-                    g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+                    rtsqPtr_, aicpuTsThread_, 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+                    g_defaultTransportTypes.data()),
                 HCCL_SUCCESS);
         }
         EXPECT_EQ(HcommAicpuTsTaskCacheEnd("c_adpt_tag_2"), scenario == 0 ? HCCL_E_INTERNAL : HCCL_E_PARA);
@@ -1090,8 +1142,8 @@ TEST_F(HcommAicpuTsTaskCacheCAdptTest, Execute_Device960_CountMismatch_ReturnsIn
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_WAIT);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
     SetCacheHitState(&entry);
@@ -1161,8 +1213,8 @@ TEST_F(HcommAicpuTsTaskCacheCAdptTest, Execute_CountMismatch_ReturnsInternal)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_WAIT);
     ASSERT_EQ(
         entry.AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
     SetCacheHitState(&entry);
@@ -1241,8 +1293,8 @@ TEST_F(HcommAicpuTsTaskCacheCAdptTest, Workflow_LookupStartAddEndLookupExecute)
     auto sqeArray = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_WAIT);
     EXPECT_EQ(
         AicpuTaskCacheManager::AddSqeArray(
-            rtsqPtr_, aicpuTsThread_.get(), 1, sqeArray.data(), 0, g_defaultTransports.data(),
-            g_defaultLinkTypes.data(), g_defaultTransportTypes.data()),
+            rtsqPtr_, aicpuTsThread_, 1, sqeArray.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+            g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
 
     // Step 4: End (submit cache entry)
