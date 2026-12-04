@@ -11,6 +11,7 @@
 #include "gtest/gtest.h"
 #include "mockcpp/mokc.h"
 #include <mockcpp/mockcpp.hpp>
+#include <vector>
 
 #include "coll_comm_aicpu.h"
 #include "coll_comm_aicpu_mgr.h"
@@ -19,9 +20,44 @@
 #include "aicpu_res_package_helper.h"
 #include "binary_stream.h"
 #include "adapter_hal_pub.h"
+// Resume 用例 mock HcommThreadReset
+#include "comm_engine/thread/device/device_thread_pub.h"
 
 #define private public
 using namespace hccl;
+
+namespace {
+// 重置桩记录：非捕获 lambda 只能经文件级变量传递桩参数
+std::vector<ThreadHandle> g_resetHandles;
+
+// Resume 快恢句柄表用例的公共构造：挂起态 comm + 两个预分配实体（地址作为快恢句柄登记）+ 空链路 commParam。
+// Resume 只遍历快恢句柄表调用 HcommThreadReset，不读 threads_，故不登记线程句柄。
+struct ResumeHandleSetup {
+    HcommThreadEntity handleStorage[2]{};
+    CollCommAicpu coll;
+    HcclChannelUrmaRes commParam{};
+    ChannelHandle channelList[1] = {0};
+    u8 uniqueIdAddr[1] = {0};
+    u32 channelSizeAddr[1] = {0};
+
+    ResumeHandleSetup()
+    {
+        coll.nsRecoveryLitePtr_ = std::make_shared<NsRecoveryLite>();
+        coll.commEngineResMgr_ = std::make_unique<CommEngineResAicpuMgr>(coll.dfx_, [](bool) {
+            return HCCL_SUCCESS;
+        });
+        coll.SetCommmStatus(HcclCommStatus::HCCL_COMM_STATUS_SUSPENDING);
+
+        ThreadHandle handleList[]
+            = {reinterpret_cast<ThreadHandle>(&handleStorage[0]), reinterpret_cast<ThreadHandle>(&handleStorage[1])};
+        coll.commEngineResMgr_->threadMgr_->resumeThreads_.assign(handleList, handleList + 2);
+
+        commParam.channelList = channelList;
+        commParam.uniqueIdAddr = uniqueIdAddr;
+        commParam.channelSizeAddr = channelSizeAddr;
+    }
+};
+} // namespace
 
 class CollCommAicpuTest : public testing::Test {
 protected:
@@ -56,7 +92,7 @@ TEST_F(CollCommAicpuTest, Ut_Resume_When_EmptyList_Expect_Success_And_ResetsNsRe
 
     // 初始化 nsRecovery 使其可调用 Resume
     coll.nsRecoveryLitePtr_ = std::make_shared<NsRecoveryLite>();
-    // 初始化 commEngineResMgr_，避免 GetCommEngineResMgr()->GetAllThread() 解引用 nullptr
+    // 初始化 commEngineResMgr_，避免 GetCommEngineResMgr()->GetAllThreadHandle() 解引用 nullptr
     coll.commEngineResMgr_ = std::make_unique<CommEngineResAicpuMgr>(coll.dfx_, [](bool) {
         return HCCL_SUCCESS;
     });
@@ -78,6 +114,40 @@ TEST_F(CollCommAicpuTest, Ut_Resume_When_EmptyList_Expect_Success_And_ResetsNsRe
 
     // null 入参由 ResumeChannels 前的 CHK_PTR_NULL 拦截
     EXPECT_NE(coll.Resume(nullptr), HCCL_SUCCESS);
+}
+
+// Resume — 快恢句柄重置失败（设备未就绪等）：首个失败即停止并上抛错误，comm 状态保持 SUSPENDING。
+// 清账→RTSQ 对齐→Fill 的内部顺序由 base_comm 设备侧用例（test_thread_device_api）覆盖。
+TEST_F(CollCommAicpuTest, Ut_Resume_When_HandleResetFail_Expect_ErrorAndStaySuspended)
+{
+    ResumeHandleSetup fx;
+    g_resetHandles.clear();
+    MOCKER(HcommThreadReset).stubs().will(invoke(+[](ThreadHandle handle) -> HcommResult {
+        g_resetHandles.push_back(handle);
+        return HCOMM_E_NOT_FOUND;
+    }));
+
+    EXPECT_EQ(fx.coll.Resume(&fx.commParam), static_cast<HcclResult>(HCOMM_E_NOT_FOUND));
+    EXPECT_EQ(g_resetHandles, (std::vector<ThreadHandle>{reinterpret_cast<ThreadHandle>(&fx.handleStorage[0])}));
+    EXPECT_EQ(fx.coll.GetCommmStatus(), HcclCommStatus::HCCL_COMM_STATUS_SUSPENDING);
+}
+
+// Resume — 快恢句柄重置成功：逐个句柄委托 HcommThreadReset，全部成功后 comm 翻 READY
+TEST_F(CollCommAicpuTest, Ut_Resume_When_HandleResetSucceeds_Expect_ResumeSuccessAndReady)
+{
+    ResumeHandleSetup fx;
+    g_resetHandles.clear();
+    MOCKER(HcommThreadReset).stubs().will(invoke(+[](ThreadHandle handle) -> HcommResult {
+        g_resetHandles.push_back(handle);
+        return HCOMM_SUCCESS;
+    }));
+
+    EXPECT_EQ(fx.coll.Resume(&fx.commParam), HCCL_SUCCESS);
+    EXPECT_EQ(
+        g_resetHandles, (std::vector<ThreadHandle>{
+                            reinterpret_cast<ThreadHandle>(&fx.handleStorage[0]),
+                            reinterpret_cast<ThreadHandle>(&fx.handleStorage[1])}));
+    EXPECT_EQ(fx.coll.GetCommmStatus(), HcclCommStatus::HCCL_COMM_STATUS_READY);
 }
 
 // Resume — channelList 为空句柄时被 ResumeChannels 的空指针校验拦截
@@ -247,4 +317,46 @@ TEST_F(CollCommAicpuTest, Ut_SetLegacy910CollCommBusy_Works)
     EXPECT_TRUE(coll.IsLegacy910CollCommBusy());
     coll.SetLegacy910CollCommBusy(false);
     EXPECT_FALSE(coll.IsLegacy910CollCommBusy());
+}
+
+// FindCommByGroupOutStatus：查找与状态拷贝在共享锁内完成，与 DestroyComm 写锁互斥
+class CollCommAicpuMgrStatusTest : public testing::Test {
+protected:
+    void SetUp() override {}
+    void TearDown() override
+    {
+        // 单例注册表跨用例存活，仅清理本组用例注册的条目
+        std::unique_lock<std::shared_mutex> lock(CollCommAicpuMgr::GetInstance().GetMutex());
+        for (const auto& group : registeredGroups_) {
+            CollCommAicpuMgr::GetInstance().commMap_.erase(group);
+        }
+        GlobalMockObject::verify();
+    }
+
+    void RegisterComm(const std::string& group, HcclCommStatus status)
+    {
+        CollCommAicpuMgr::CommEntry entry;
+        entry.comm = std::make_unique<CollCommAicpu>();
+        entry.comm->SetCommmStatus(status);
+        CollCommAicpuMgr::GetInstance().commMap_[group] = std::move(entry);
+        registeredGroups_.push_back(group);
+    }
+
+private:
+    std::vector<std::string> registeredGroups_;
+};
+
+TEST_F(CollCommAicpuMgrStatusTest, Ut_FindCommByGroupOutStatus_When_CommRegistered_Expect_SnapshotStatus)
+{
+    RegisterComm("ut_status_grp", HcclCommStatus::HCCL_COMM_STATUS_READY);
+
+    HcclCommStatus status = HcclCommStatus::HCCL_COMM_STATUS_INVALID;
+    EXPECT_TRUE(CollCommAicpuMgr::GetInstance().FindCommByGroupOutStatus("ut_status_grp", status));
+    EXPECT_EQ(status, HcclCommStatus::HCCL_COMM_STATUS_READY);
+}
+
+TEST_F(CollCommAicpuMgrStatusTest, Ut_FindCommByGroupOutStatus_When_CommAbsent_Expect_False)
+{
+    HcclCommStatus status = HcclCommStatus::HCCL_COMM_STATUS_READY;
+    EXPECT_FALSE(CollCommAicpuMgr::GetInstance().FindCommByGroupOutStatus("ut_absent_grp", status));
 }

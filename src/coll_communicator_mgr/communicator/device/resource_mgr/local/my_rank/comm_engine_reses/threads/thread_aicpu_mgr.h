@@ -30,6 +30,8 @@ public:
     HcclResult InitThreads(ThreadMgrAicpuParam* param);
     // L1 层只持 handle，不暴露 base_comm 私有 Thread 类
     const std::vector<ThreadHandle>& GetAllThread() { return threads_; }
+    // 只读实体表快照引用；调用方须持有 GetThreadMutex()，实体生命周期由 Host 侧持有
+    const std::vector<ThreadHandle>& GetAllThreadHandle() { return resumeThreads_; }
     // DPU 线程句柄：CQ 守护按句柄到 base_comm 侧取实体与它的 CQ 描述
     const std::vector<ThreadHandle>& GetAllCpuDeviceThread() { return cpuDeviceThreads_; }
     std::shared_mutex& GetThreadMutex() { return threadMutex_; }
@@ -51,6 +53,8 @@ private:
     std::vector<ThreadHandle> cpuExportThread_;
     // cpuDeviceThreads_：DPU 线程句柄（fakeDeviceRes_），实体所有权在 cpu_device_thread_registry
     std::vector<ThreadHandle> cpuDeviceThreads_;
+    // 当前仅用于存放用于快恢的threadHandle
+    std::vector<ThreadHandle> resumeThreads_;
     hccl::HcclCommDfxLite& dfx_;
     std::function<HcclResult(bool)> checkExecStatusCallback_;
 

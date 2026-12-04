@@ -36,6 +36,7 @@ public:
     void ReleaseComm(const std::string& group);               // 释放使用标记 (原 AicpuReleaseCommMgrbyGroup)
     CollCommAicpu* GetCurrentComm(const std::string& group);  // 获取当前线程通信域 (原 AicpuGetComm)
     CollCommAicpu* FindCommByGroup(const std::string& group); // 从 map 按 group 查找
+    bool FindCommByGroupOutStatus(const std::string& group, HcclCommStatus& status);
     HcclResult DestroyComm(const std::string& group);
     HcclResult GetAllComms(std::vector<std::pair<std::string, CollCommAicpu*>>& aicpuCommInfo);
     std::shared_mutex& GetMutex();

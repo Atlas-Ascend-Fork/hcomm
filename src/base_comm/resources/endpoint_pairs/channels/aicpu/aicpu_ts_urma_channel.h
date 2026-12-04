@@ -48,6 +48,7 @@ public:
 
     HcclResult H2DResPack(std::vector<char>& buffer);
     HcclResult BuildDeviceEntity(ChannelHandle compatChannelHandle, ChannelHandle& entityHandle);
+    HcclResult RefreshDeviceEntity();
     HcclResult PreAllocSqContexts();
     HcclResult EnsureSqContextDevAddr() override { return PreAllocSqContexts(); }
     uint64_t GetSqContextDevAddr() const override { return entityResources_.GetSqContextsDevAddr(); }

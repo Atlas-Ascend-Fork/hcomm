@@ -17,6 +17,7 @@
 #define private public
 #include "threads/thread_aicpu_mgr.h"
 #include "comm_engine/thread/device/device_thread_pub.h"
+#include "comm_engine/thread/dfx/thread_dfx_pub.h"
 #include "aicpu_ts_thread.h"
 #include "stream_lite.h"
 #include "rtsq_a5.h"
@@ -31,6 +32,47 @@ void GetSqeId(const uint32_t num, uint32_t& start, uint32_t& end)
     end = start + num;
 }
 } // namespace aicpu
+
+namespace {
+// 非捕获 lambda 只能经文件级变量传递桩参数
+ThreadHandle g_createdHandle = 0U;
+
+// InitThreads 依赖桩：创建/分类/注册各打一次桩，多批次用例复用同一套桩，仅切换 g_createdHandle
+void MockInitThreadDeps()
+{
+    MOCKER_CPP(&ThreadAicpuMgr::RegisterThreadAddDfxTaskInfo).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(HcommThreadRegisterCacheCallback).stubs().will(returnValue(static_cast<HcommResult>(HCOMM_SUCCESS)));
+    MOCKER(HcommThreadCreateAicpu).stubs().will(invoke(+[](const char*, size_t, ThreadHandle* handle) -> HcommResult {
+        *handle = g_createdHandle;
+        return HCOMM_SUCCESS;
+    }));
+    MOCKER(HcommThreadFillEntityRtsq).stubs().will(returnValue(static_cast<HcommResult>(HCOMM_SUCCESS)));
+    MOCKER(HcommThreadIsFakeDeviceRes).stubs().will(invoke(+[](ThreadHandle, bool* isFake) -> HcommResult {
+        *isFake = false;
+        return HCOMM_SUCCESS;
+    }));
+    // 析构链会对 threads_ 残留句柄回调注册执行状态检查，host 构建下该回调会解引用句柄，打桩保证安全
+    MOCKER(HcommThreadRegisterCheckExecStatus).stubs().will(returnValue(static_cast<HcommResult>(HCOMM_SUCCESS)));
+}
+
+// 单条真线程批次：模拟 host 按流懒创建、每批 threadNum=1 下发一次 InitThreads；
+// createdHandle 为 HcommThreadCreateAicpu 桩返回句柄，entity 为 Host 预分配实体
+HcclResult
+InitThreadBatch(ThreadAicpuMgr& mgr, const std::string& uid, ThreadHandle createdHandle, HcommThreadEntity& entity)
+{
+    g_createdHandle = createdHandle;
+    std::vector<char> uidBuf(uid.begin(), uid.end());
+    ThreadParamEntry entry{0U, static_cast<uint32_t>(uidBuf.size()), 0U};
+    HcommThreadEntity* entities[]{&entity};
+    ThreadMgrAicpuParam param{};
+    param.threadNum = 1U;
+    param.deviceHandle = entities;
+    param.entryTableAddr = reinterpret_cast<uint64_t>(&entry);
+    param.paramBufAddr = reinterpret_cast<uint64_t>(uidBuf.data());
+    param.paramBufSize = uidBuf.size();
+    return mgr.InitThreads(&param);
+}
+} // namespace
 
 class ThreadAicpuMgrTest : public testing::Test {
 protected:
@@ -100,6 +142,7 @@ TEST_F(ThreadAicpuMgrTest, DeviceThreadCApi_HostContract_NullArgs_Expect_NotSupp
 {
     EXPECT_EQ(HcommThreadCreateAicpu(nullptr, 0, nullptr), static_cast<HcommResult>(HCOMM_E_NOT_SUPPORT));
     EXPECT_EQ(HcommThreadFillEntityRtsq(0, nullptr), static_cast<HcommResult>(HCOMM_E_NOT_SUPPORT));
+    EXPECT_EQ(HcommThreadReset(0), static_cast<HcommResult>(HCOMM_E_NOT_SUPPORT));
     EXPECT_EQ(HcommThreadUnwrapHandle(nullptr), static_cast<HcommResult>(HCOMM_E_NOT_SUPPORT));
     EXPECT_EQ(HcommThreadGetStreamLite(0, nullptr), static_cast<HcommResult>(HCOMM_E_NOT_SUPPORT));
     EXPECT_EQ(HcommThreadRegisterCacheCallback(0), static_cast<HcommResult>(HCOMM_E_NOT_SUPPORT));
@@ -127,4 +170,33 @@ TEST_F(ThreadAicpuMgrTest, InvalidThreadParamRejectsBeforeCreate)
     EXPECT_EQ(entity.compatThreadHandle, 0U);
     EXPECT_TRUE(mgr.GetAllThread().empty());
     EXPECT_TRUE(mgr.cpuExportThread_.empty());
+}
+
+// 多批次：host 按流懒创建线程，每条流单独下发一次 InitThreads（threadNum=1）。实体表须按批追加，
+// 早批活线程实体不得被后续批次覆盖——快恢直接遍历实体表按 compatThreadHandle 刷新，漏实体即漏刷新
+TEST_F(ThreadAicpuMgrTest, InitThreads_MultiBatch_AppendsEntitiesAndKeepsEarlierBatch)
+{
+    HcclCommDfxLite dfx;
+    ThreadAicpuMgr mgr(dfx, [](bool) {
+        return HCCL_SUCCESS;
+    });
+    HcommThreadEntity entityA{};
+    HcommThreadEntity entityB{};
+    MockInitThreadDeps();
+    constexpr ThreadHandle handleA = 0x3000U;
+    constexpr ThreadHandle handleB = 0x4000U;
+
+    ASSERT_EQ(InitThreadBatch(mgr, "uid_stream_a", handleA, entityA), HCCL_SUCCESS);
+    ASSERT_EQ(InitThreadBatch(mgr, "uid_stream_b", handleB, entityB), HCCL_SUCCESS);
+
+    EXPECT_EQ(mgr.GetAllThread(), (std::vector<ThreadHandle>{handleA, handleB}));
+    EXPECT_EQ(
+        mgr.GetAllThreadHandle(),
+        (std::vector<ThreadHandle>{
+            reinterpret_cast<ThreadHandle>(&entityA), reinterpret_cast<ThreadHandle>(&entityB)}));
+    // 每个实体自带对应线程句柄：快恢直接遍历实体表，无需按句柄反查
+    EXPECT_EQ(entityA.compatThreadHandle, handleA);
+    EXPECT_EQ(entityB.compatThreadHandle, handleB);
+    EXPECT_TRUE(mgr.cpuExportThread_.empty());
+    EXPECT_TRUE(mgr.cpuDeviceThreads_.empty());
 }

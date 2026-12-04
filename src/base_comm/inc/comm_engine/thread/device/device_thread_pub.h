@@ -44,6 +44,30 @@ HcommResult HcommThreadCreateAicpu(const char* uniqueId, size_t uniqueIdLen, Thr
 HcommResult HcommThreadFillEntityRtsq(ThreadHandle handle, HcommThreadEntity* entity);
 
 /**
+ * @brief Reset a preallocated ThreadEntity after AICPU thread recovery: clear the old RTSQ ledger, reset the
+ *        RTSQ in place, re-fill the entity from hardware, then mark it READY. Supported on 950 series and later only
+ *        (not A2/A3); on other platforms nothing is modified and HCOMM_E_NOT_SUPPORT is returned.
+ * @param[in] handle fast-recovery ThreadHandle (address of an initialized ThreadEntity to reset).
+ * @return HcommResult HCOMM_SUCCESS on success, HCOMM_E_PARA if handle is 0, HCOMM_E_NOT_SUPPORT on non-950
+ *         platforms, error code otherwise.
+ * @note 在此函数中进行 1、rtsq->reset，2、根据 rtsq 更新 threadEntity，3、重置 threadEntity status。
+ */
+HcommResult HcommThreadReset(ThreadHandle handle);
+
+/**
+ * @brief Set the suspend status in a preallocated ThreadEntity.
+ *        Barrier + volatile store make the write visible to asc-comm; usable on both host and device.
+ *        Supported on 950 series and later only (not A2/A3); on other platforms nothing is written and
+ *        HCOMM_E_NOT_SUPPORT is returned.
+ * @param[in] handle fast-recovery ThreadHandle (address of an initialized ThreadEntity to update).
+ * @param[in] status target status to set.
+ * @return HcommResult HCOMM_SUCCESS on success, HCOMM_E_PARA if handle is 0, HCOMM_E_NOT_SUPPORT on non-950
+ *         platforms.
+ * @note 在此函数中进行 threadEntity status 状态位的设置。
+ */
+HcommResult HcommThreadSetNsStatus(ThreadHandle handle, HcommThreadStatus status);
+
+/**
  * @brief Unwrap a device ThreadEntity handle in place; raw thread handles are preserved.
  * @param[in,out] handle thread handle to unwrap; must refer to a live ThreadEntity or Thread object
  * @return HcommResult HCOMM_SUCCESS on success, error code otherwise

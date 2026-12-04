@@ -33,4 +33,9 @@ const std::vector<ThreadHandle>& CommEngineResAicpuMgr::GetAllCpuDeviceThread()
     return threadMgr_->GetAllCpuDeviceThread();
 }
 
+const std::vector<ThreadHandle>& CommEngineResAicpuMgr::GetAllThreadHandle()
+{
+    return threadMgr_->GetAllThreadHandle();
+}
+
 std::shared_mutex& CommEngineResAicpuMgr::GetThreadMutex() { return threadMgr_->GetThreadMutex(); }

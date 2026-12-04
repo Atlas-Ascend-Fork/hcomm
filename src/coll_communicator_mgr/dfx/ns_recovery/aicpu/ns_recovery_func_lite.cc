@@ -54,6 +54,18 @@ void NsRecoveryFuncLite::HandleStopLaunch(CollCommAicpu* deviceComm) const
     deviceComm->GetNsRecoveryLitePtr()->BackGroundSetStatus(Hccl::KfcStatus::NONE);
     deviceComm->GetNsRecoveryLitePtr()->SetNeedClean(true);
     deviceComm->SetCommmStatus(HcclCommStatus::HCCL_COMM_STATUS_SUSPENDING);
+    auto* resMgr = deviceComm->GetCommEngineResMgr();
+    if (resMgr == nullptr) {
+        HCCL_WARNING(
+            "[BackGround][NsRecovery][%s] commEngineResMgr is null, skip resume handle status write, commId[%s]",
+            __func__, deviceComm->GetIdentifier().c_str());
+    } else {
+        std::shared_lock<std::shared_mutex> threadRwlock(resMgr->GetThreadMutex());
+        const auto& resumeHandles = resMgr->GetAllThreadHandle();
+        for (auto handle : resumeHandles) {
+            (void)HcommThreadSetNsStatus(handle, HCOMM_THREAD_STATUS_SUSPENDING);
+        }
+    }
     deviceComm->GetNsRecoveryLitePtr()->BackGroundSetStatus(Hccl::KfcStatus::STOP_LAUNCH_DONE);
     HCCL_RUN_INFO(
         "[BackGround][NsRecovery][%s] commId[%s] send KfcStatus[STOP_LAUNCH_DONE]", __func__,

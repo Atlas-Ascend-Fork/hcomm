@@ -43,6 +43,8 @@ public:
         const std::vector<char>& packedChannelData, CommEngine engine, CommProtocol protocol,
         ChannelHandle originHandle, ChannelHandle& entityHandle);
 
+    HcclResult Refresh(const std::vector<char>& packedChannelData, CommEngine engine, CommProtocol protocol);
+
 private:
     ChannelEntity entity_{};
     DeviceMem localNotifies_;

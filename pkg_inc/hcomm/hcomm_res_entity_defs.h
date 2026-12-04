@@ -234,6 +234,12 @@ typedef struct {
     } contextInfo;
 } HcommThreadSqContext; // 128B
 
+typedef enum {
+    HCOMM_THREAD_STATUS_INVALID = -1,
+    HCOMM_THREAD_STATUS_READY = 0,
+    HCOMM_THREAD_STATUS_SUSPENDING = 1,
+} HcommThreadStatus;
+
 typedef struct {
     CommAbiHeader abiHeader;
     CommEngine engine;
@@ -244,8 +250,9 @@ typedef struct {
                                         // Notify 槽和 1 个链接槽，链接槽首 8 字节为下一段地址，0 表示末段
     HcommThreadSqContext* sqContextAddr;
     ThreadHandle compatThreadHandle; // Device 侧 AICPU Thread 对象地址，仅供 hcomm 内部兼容解包，跨仓消费者不得解引用
-    uint8_t reserve[160]; // 预留字段，当前必须清零
-} HcommThreadEntity;      // 256B
+    HcommThreadStatus status; // hcomm 写，初始 READY
+    uint8_t reserve[156];     // 预留字段，当前必须清零
+} HcommThreadEntity;          // 256B
 
 // AICPU数据面跨SO资源ABI。ChannelEntity/HcommThreadEntity同时作为hcomm内部实体和
 // asc-comm按句柄直取的公开POD契约，必须保持跨仓二进制布局一致。

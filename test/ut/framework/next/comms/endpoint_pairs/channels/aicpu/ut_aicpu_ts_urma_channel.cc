@@ -22,6 +22,9 @@
 #undef protected
 #include "socket_handle_manager.h"
 #include "dev_ub_connection.h"
+#include "adapter_rts_common.h"
+#include "orion_adapter_rts.h" // Hccl::HrtMemcpy：Refresh 拷贝桩所需声明
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -532,4 +535,289 @@ TEST_F(AicpuTsUrmaChannelTest, Ut_GetNotifyBuildMode_Expect_BUILD_LOCAL)
     EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
     AicpuTsUrmaChannel ch(ep, desc, COMM_ENGINE_RESERVED);
     EXPECT_EQ(ch.GetNotifyBuildMode(), NotifyBuildMode::BUILD_LOCAL);
+}
+
+// ============== RefreshDeviceEntity：快恢 ChannelEntity 原位刷新 ==============
+
+namespace {
+std::vector<void*> g_refreshFreedPtrs;
+uint32_t g_stagedAddrBase = 0x5000U;
+ChannelHandle g_stagedOriginHandle = 0;
+u64 g_stagedSqContextsSize = 64U;
+constexpr ChannelHandle g_publishedCompatHandle = 0xABCDU; // 旧代兼容句柄：device 原始通道句柄
+
+HcclResult StubRecordHrtFree(void* devPtr)
+{
+    g_refreshFreedPtrs.push_back(devPtr);
+    return HCCL_SUCCESS;
+}
+
+// Refresh 内部对局部 staged 对象调用 Build：桩直接填充 staged 的 4 张新表与 sqContexts，不分配真实设备内存
+HcclResult StubRefreshBuildFillStaged(
+    AicpuChannelEntityResources* self, const std::vector<char>&, CommEngine, CommProtocol, ChannelHandle originHandle,
+    ChannelHandle& out)
+{
+    self->entity_.compatChannelHandle = originHandle;
+    g_stagedOriginHandle = originHandle;
+    self->localNotifies_ = DeviceMem(reinterpret_cast<void*>(g_stagedAddrBase), 16U, true);
+    self->remoteNotifies_ = DeviceMem(reinterpret_cast<void*>(g_stagedAddrBase + 1U), 16U, true);
+    self->localBuffers_ = DeviceMem(reinterpret_cast<void*>(g_stagedAddrBase + 2U), 16U, true);
+    self->remoteBuffers_ = DeviceMem(reinterpret_cast<void*>(g_stagedAddrBase + 3U), 16U, true);
+    self->sqContexts_ = DeviceMem(reinterpret_cast<void*>(g_stagedAddrBase + 4U), g_stagedSqContextsSize, false);
+    out = static_cast<ChannelHandle>(0x5005U);
+    return HCCL_SUCCESS;
+}
+
+HcclResult StubHrtMemcpySuccess(void*, uint64_t, const void*, uint64_t, Hccl::tagRtMemcpyKind) { return HCCL_SUCCESS; }
+
+// 计数型 HrtMemcpy 桩：记录拷贝序列调用（失败原子性用例注入失败；未确认拒绝用例断言零新增）
+uint32_t g_memSyncCallCount = 0;
+uint32_t g_memSyncFailAt = 0; // 1-based，0 表示全部成功
+std::vector<std::pair<void*, const void*>> g_memSyncCalls;
+
+HcclResult StubHrtMemcpySequenced(void* dst, uint64_t, const void* src, uint64_t, Hccl::tagRtMemcpyKind)
+{
+    ++g_memSyncCallCount;
+    g_memSyncCalls.emplace_back(dst, src);
+    return (g_memSyncFailAt != 0U && g_memSyncCallCount == g_memSyncFailAt) ? HCCL_E_INTERNAL : HCCL_SUCCESS;
+}
+
+using HrtMemcpyType = HcclResult (*)(void*, uint64_t, const void*, uint64_t, Hccl::tagRtMemcpyKind);
+
+// 已发布态预置：sqContexts/entityMem 为非 owner 占位，旧代 4 张表 owner=true 以便断言提交期释放
+void SetupPublishedEntity(AicpuTsUrmaChannel& ch)
+{
+    ch.deviceEntityHandle_ = static_cast<ChannelHandle>(0x1234U);
+    ch.entityResources_.sqContexts_ = DeviceMem(reinterpret_cast<void*>(0x2000U), 64U, false);
+    ch.entityResources_.entityMem_ = DeviceMem(reinterpret_cast<void*>(0x2100U), 64U, false);
+    ch.entityResources_.localNotifies_ = DeviceMem(reinterpret_cast<void*>(0x3000U), 16U, true);
+    ch.entityResources_.remoteNotifies_ = DeviceMem(reinterpret_cast<void*>(0x3001U), 16U, true);
+    ch.entityResources_.localBuffers_ = DeviceMem(reinterpret_cast<void*>(0x3002U), 16U, true);
+    ch.entityResources_.remoteBuffers_ = DeviceMem(reinterpret_cast<void*>(0x3003U), 16U, true);
+    ch.entityResources_.entity_.compatChannelHandle = g_publishedCompatHandle;
+}
+} // namespace
+
+TEST_F(AicpuTsUrmaChannelTest, Ut_RefreshDeviceEntity_When_NotPublished_Expect_Skip)
+{
+    HcommChannelDesc desc{};
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
+    AicpuTsUrmaChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+
+    MOCKER_CPP(&AicpuTsUrmaChannel::H2DResPack, HcclResult(AicpuTsUrmaChannel::*)(std::vector<char>&)).expects(never());
+
+    EXPECT_EQ(ch.RefreshDeviceEntity(), HCCL_SUCCESS);
+}
+
+TEST_F(AicpuTsUrmaChannelTest, Ut_RefreshDeviceEntity_When_PackFail_Expect_PropagateAndNoBuild)
+{
+    HcommChannelDesc desc{};
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
+    AicpuTsUrmaChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+
+    MOCKER_CPP(&AicpuTsUrmaChannel::H2DResPack, HcclResult(AicpuTsUrmaChannel::*)(std::vector<char>&))
+        .expects(exactly(1))
+        .will(returnValue(HCCL_E_INTERNAL));
+    MOCKER_CPP(&AicpuChannelEntityResources::Build).expects(never());
+
+    ch.deviceEntityHandle_ = static_cast<ChannelHandle>(0x1234U);
+    EXPECT_EQ(ch.RefreshDeviceEntity(), HCCL_E_INTERNAL);
+}
+
+// 预分配校验前置于 staged.Build 之前：已发布但实体资源未预分配时快速失败，不触发 Build、无任何设备拷贝
+TEST_F(AicpuTsUrmaChannelTest, Ut_RefreshDeviceEntity_When_NotPreallocated_Expect_RejectWithoutBuild)
+{
+    HcommChannelDesc desc{};
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
+    AicpuTsUrmaChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+
+    MOCKER_CPP(&AicpuTsUrmaChannel::H2DResPack, HcclResult(AicpuTsUrmaChannel::*)(std::vector<char>&))
+        .expects(exactly(1))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&AicpuChannelEntityResources::Build).expects(never());
+    MOCKER((Hccl::HrtMemcpy)).stubs().will(invoke(static_cast<HrtMemcpyType>(StubHrtMemcpySequenced)));
+
+    ch.deviceEntityHandle_ = static_cast<ChannelHandle>(0x1234U);
+    g_memSyncCallCount = 0U;
+    g_memSyncFailAt = 0U;
+    g_memSyncCalls.clear();
+    EXPECT_EQ(ch.RefreshDeviceEntity(), HCCL_E_PTR);
+    EXPECT_TRUE(g_memSyncCalls.empty());
+}
+
+// 提交阶段：旧代数据已失效，提交即释放旧代 4 张表（不保活）；staged 新代表 move 接管，
+// 发布地址（entityMem_/sqContexts_）不动。原位拷贝/过户链路依赖真实设备内存，由 device/ST 覆盖。
+TEST_F(AicpuTsUrmaChannelTest, Ut_RefreshDeviceEntity_When_Committed_Expect_OldGenReleasedAndStagedPromoted)
+{
+    HcommChannelDesc desc{};
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
+    AicpuTsUrmaChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+
+    g_stagedAddrBase = 0x5000U;
+    MOCKER_CPP(&AicpuTsUrmaChannel::H2DResPack, HcclResult(AicpuTsUrmaChannel::*)(std::vector<char>&))
+        .expects(exactly(1))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&AicpuChannelEntityResources::Build).expects(exactly(1)).will(invoke(StubRefreshBuildFillStaged));
+    MOCKER((Hccl::HrtMemcpy)).stubs().will(invoke(static_cast<HrtMemcpyType>(StubHrtMemcpySuccess)));
+    MOCKER(hrtFree).stubs().will(invoke(StubRecordHrtFree));
+    SetupPublishedEntity(ch);
+
+    g_refreshFreedPtrs.clear();
+    EXPECT_EQ(ch.RefreshDeviceEntity(), HCCL_SUCCESS);
+
+    // 旧代表提交即释放；新代表被持有；发布地址不动
+    const void* oldGenPtrs[]
+        = {reinterpret_cast<const void*>(0x3000U), reinterpret_cast<const void*>(0x3001U),
+           reinterpret_cast<const void*>(0x3002U), reinterpret_cast<const void*>(0x3003U)};
+    for (const void* oldPtr : oldGenPtrs) {
+        EXPECT_TRUE(
+            std::find(g_refreshFreedPtrs.begin(), g_refreshFreedPtrs.end(), oldPtr) != g_refreshFreedPtrs.end());
+    }
+    EXPECT_EQ(g_refreshFreedPtrs.size(), 4U);
+    EXPECT_EQ(ch.entityResources_.localNotifies_.ptr(), reinterpret_cast<void*>(0x5000U));
+    EXPECT_EQ(ch.entityResources_.remoteNotifies_.ptr(), reinterpret_cast<void*>(0x5001U));
+    EXPECT_EQ(ch.entityResources_.localBuffers_.ptr(), reinterpret_cast<void*>(0x5002U));
+    EXPECT_EQ(ch.entityResources_.remoteBuffers_.ptr(), reinterpret_cast<void*>(0x5003U));
+    EXPECT_EQ(ch.entityResources_.sqContexts_.ptr(), reinterpret_cast<void*>(0x2000U));
+    EXPECT_EQ(ch.entityResources_.entityMem_.ptr(), reinterpret_cast<void*>(0x2100U));
+
+    // 兼容句柄契约：staged.Build 收到的必须是已发布实体的兼容句柄（device 原始通道句柄），提交后保持不变；
+    // 覆写为实体地址将破坏 UnwrapChannelHandle 契约（设备侧把实体误当 transport 虚调用）
+    EXPECT_EQ(g_stagedOriginHandle, g_publishedCompatHandle);
+    EXPECT_EQ(ch.entityResources_.entity_.compatChannelHandle, g_publishedCompatHandle);
+}
+
+// 连续刷新：每次提交直接覆写发布态——上一代新表（0x5000系）在第二次提交时释放，
+// 第二代新表（0x6000系）接管；发布地址与兼容句柄不动。
+TEST_F(AicpuTsUrmaChannelTest, Ut_RefreshDeviceEntity_When_CommittedTwice_Expect_SequentialCommitAndRelease)
+{
+    HcommChannelDesc desc{};
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
+    AicpuTsUrmaChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+
+    g_stagedAddrBase = 0x5000U;
+    MOCKER_CPP(&AicpuTsUrmaChannel::H2DResPack, HcclResult(AicpuTsUrmaChannel::*)(std::vector<char>&))
+        .stubs()
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&AicpuChannelEntityResources::Build).stubs().will(invoke(StubRefreshBuildFillStaged));
+    MOCKER((Hccl::HrtMemcpy)).stubs().will(invoke(static_cast<HrtMemcpyType>(StubHrtMemcpySequenced)));
+    MOCKER(hrtFree).stubs().will(invoke(StubRecordHrtFree));
+    SetupPublishedEntity(ch);
+
+    g_refreshFreedPtrs.clear();
+    g_memSyncCallCount = 0U;
+    g_memSyncFailAt = 0U;
+    g_memSyncCalls.clear();
+    ASSERT_EQ(ch.RefreshDeviceEntity(), HCCL_SUCCESS); // 第一次提交：0x3000系释放，0x5000系接管
+    EXPECT_EQ(g_refreshFreedPtrs.size(), 4U);
+
+    // 第二次提交直接放行：0x5000系释放，0x6000系接管
+    g_stagedAddrBase = 0x6000U;
+    EXPECT_EQ(ch.RefreshDeviceEntity(), HCCL_SUCCESS);
+
+    const void* firstGenPtrs[]
+        = {reinterpret_cast<const void*>(0x3000U), reinterpret_cast<const void*>(0x3001U),
+           reinterpret_cast<const void*>(0x3002U), reinterpret_cast<const void*>(0x3003U)};
+    for (const void* oldPtr : firstGenPtrs) {
+        EXPECT_TRUE(
+            std::find(g_refreshFreedPtrs.begin(), g_refreshFreedPtrs.end(), oldPtr) != g_refreshFreedPtrs.end());
+    }
+    const void* secondGenPtrs[]
+        = {reinterpret_cast<const void*>(0x5000U), reinterpret_cast<const void*>(0x5001U),
+           reinterpret_cast<const void*>(0x5002U), reinterpret_cast<const void*>(0x5003U)};
+    for (const void* secondPtr : secondGenPtrs) {
+        EXPECT_TRUE(
+            std::find(g_refreshFreedPtrs.begin(), g_refreshFreedPtrs.end(), secondPtr) != g_refreshFreedPtrs.end());
+    }
+    EXPECT_EQ(g_refreshFreedPtrs.size(), 8U);
+    EXPECT_EQ(ch.entityResources_.localNotifies_.ptr(), reinterpret_cast<void*>(0x6000U));
+    EXPECT_EQ(ch.entityResources_.remoteNotifies_.ptr(), reinterpret_cast<void*>(0x6001U));
+    EXPECT_EQ(ch.entityResources_.localBuffers_.ptr(), reinterpret_cast<void*>(0x6002U));
+    EXPECT_EQ(ch.entityResources_.remoteBuffers_.ptr(), reinterpret_cast<void*>(0x6003U));
+    EXPECT_EQ(ch.entityResources_.sqContexts_.ptr(), reinterpret_cast<void*>(0x2000U));
+    EXPECT_EQ(ch.entityResources_.entityMem_.ptr(), reinterpret_cast<void*>(0x2100U));
+    EXPECT_EQ(ch.entityResources_.entity_.compatChannelHandle, g_publishedCompatHandle);
+}
+
+// 失败快速报错：拷贝序列为 sqContexts(D2D)→entity(H2D)，entity 步注入失败后直接返回错误，
+// 不缓存旧代数据、不回滚（旧代内容已失效）；host 侧不退役不提交，staged 由 Refresh 栈对象析构兜底。
+TEST_F(AicpuTsUrmaChannelTest, Ut_RefreshDeviceEntity_When_EntityCopyFail_Expect_FailFastNoRollback)
+{
+    HcommChannelDesc desc{};
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
+    AicpuTsUrmaChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+
+    g_stagedAddrBase = 0x5000U;
+    MOCKER_CPP(&AicpuTsUrmaChannel::H2DResPack, HcclResult(AicpuTsUrmaChannel::*)(std::vector<char>&))
+        .expects(exactly(1))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&AicpuChannelEntityResources::Build).expects(exactly(1)).will(invoke(StubRefreshBuildFillStaged));
+    MOCKER(hrtFree).stubs().will(invoke(StubRecordHrtFree));
+    MOCKER((Hccl::HrtMemcpy)).stubs().will(invoke(static_cast<HrtMemcpyType>(StubHrtMemcpySequenced)));
+    SetupPublishedEntity(ch);
+
+    g_refreshFreedPtrs.clear();
+    g_memSyncCallCount = 0;
+    g_memSyncFailAt = 2U; // 第 2 次调用 = entity H2D，注入失败
+    g_memSyncCalls.clear();
+    EXPECT_EQ(ch.RefreshDeviceEntity(), HCCL_E_INTERNAL);
+
+    // 无回滚拷贝：序列止于 sqContexts 覆写 + entity(失败)，不再有后续设备拷贝
+    ASSERT_EQ(g_memSyncCalls.size(), 2U);
+    EXPECT_EQ(g_memSyncCalls[0].first, reinterpret_cast<void*>(0x2000U)); // sqContexts D2D 目标
+    EXPECT_EQ(g_memSyncCalls[1].first, reinterpret_cast<void*>(0x2100U)); // entity H2D 目标
+
+    // host 侧未提交：旧代表(0x3000系)仍被持有不释放（staged 自身 0x5000 系表随析构释放）
+    const void* keptOldGenPtrs[]
+        = {reinterpret_cast<const void*>(0x3000U), reinterpret_cast<const void*>(0x3001U),
+           reinterpret_cast<const void*>(0x3002U), reinterpret_cast<const void*>(0x3003U)};
+    for (const void* keptPtr : keptOldGenPtrs) {
+        EXPECT_TRUE(
+            std::find(g_refreshFreedPtrs.begin(), g_refreshFreedPtrs.end(), keptPtr) == g_refreshFreedPtrs.end());
+    }
+    EXPECT_EQ(ch.entityResources_.localNotifies_.ptr(), reinterpret_cast<void*>(0x3000U));
+    EXPECT_EQ(ch.entityResources_.remoteNotifies_.ptr(), reinterpret_cast<void*>(0x3001U));
+    EXPECT_EQ(ch.entityResources_.localBuffers_.ptr(), reinterpret_cast<void*>(0x3002U));
+    EXPECT_EQ(ch.entityResources_.remoteBuffers_.ptr(), reinterpret_cast<void*>(0x3003U));
+    EXPECT_EQ(ch.entityResources_.entity_.compatChannelHandle, g_publishedCompatHandle);
+}
+
+// 跨代 sqContexts 大小不一致：提交前拦截，无拷贝无释放，发布态全旧
+TEST_F(AicpuTsUrmaChannelTest, Ut_RefreshDeviceEntity_When_StagedSqSizeMismatch_Expect_RejectAndNoCopy)
+{
+    HcommChannelDesc desc{};
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
+    AicpuTsUrmaChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+
+    g_stagedAddrBase = 0x5000U;
+    g_stagedSqContextsSize = 32U;
+    MOCKER_CPP(&AicpuTsUrmaChannel::H2DResPack, HcclResult(AicpuTsUrmaChannel::*)(std::vector<char>&))
+        .expects(exactly(1))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&AicpuChannelEntityResources::Build).expects(exactly(1)).will(invoke(StubRefreshBuildFillStaged));
+    MOCKER(hrtFree).stubs().will(invoke(StubRecordHrtFree));
+    MOCKER((Hccl::HrtMemcpy)).stubs().will(invoke(static_cast<HrtMemcpyType>(StubHrtMemcpySequenced)));
+    SetupPublishedEntity(ch);
+
+    g_refreshFreedPtrs.clear();
+    g_memSyncCallCount = 0U;
+    g_memSyncFailAt = 0U;
+    g_memSyncCalls.clear();
+    EXPECT_EQ(ch.RefreshDeviceEntity(), HCCL_E_PARA);
+    g_stagedSqContextsSize = 64U;
+
+    // 无任何设备拷贝，不释放旧代/published，发布态全旧；
+    // staged 自身 4 张表（owner=true）随析构释放属预期，不计入提交释放
+    EXPECT_TRUE(g_memSyncCalls.empty());
+    const void* oldGenPtrs[]
+        = {reinterpret_cast<const void*>(0x3000U), reinterpret_cast<const void*>(0x3001U),
+           reinterpret_cast<const void*>(0x3002U), reinterpret_cast<const void*>(0x3003U)};
+    for (const void* oldPtr : oldGenPtrs) {
+        EXPECT_TRUE(
+            std::find(g_refreshFreedPtrs.begin(), g_refreshFreedPtrs.end(), oldPtr) == g_refreshFreedPtrs.end());
+    }
+    EXPECT_EQ(ch.entityResources_.sqContexts_.ptr(), reinterpret_cast<void*>(0x2000U));
+    EXPECT_EQ(ch.entityResources_.entityMem_.ptr(), reinterpret_cast<void*>(0x2100U));
+    EXPECT_EQ(ch.entityResources_.localNotifies_.ptr(), reinterpret_cast<void*>(0x3000U));
+    EXPECT_EQ(ch.entityResources_.entity_.compatChannelHandle, g_publishedCompatHandle);
 }

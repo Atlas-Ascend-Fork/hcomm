@@ -20,6 +20,7 @@
 #include "binary_stream.h"
 #include "endpoint_pair/channel/channel_param_pub.h" // UB_UNIQUE_ID_EXT_*：建链序列化扩展区契约
 #include "log.h"
+#include "orion_adapter_rts.h"
 
 namespace {
 
@@ -624,6 +625,51 @@ HcclResult AicpuChannelEntityResources::Build(
         entityMem_.ptr(), sizeof(ChannelEntity), &entity, sizeof(ChannelEntity),
         HcclRtMemcpyKind::HCCL_RT_MEMCPY_KIND_HOST_TO_DEVICE));
     entityHandle = reinterpret_cast<ChannelHandle>(entityMem_.ptr());
+    return HCCL_SUCCESS;
+}
+
+HcclResult AicpuChannelEntityResources::Refresh(
+    const std::vector<char>& packedChannelData, CommEngine engine, CommProtocol protocol)
+{
+    CHK_PRT_RET(
+        !sqContexts_ || !entityMem_,
+        HCCL_ERROR(
+            "[%s] published entity resources are not preallocated, sqContexts[%p], entity[%p].", __func__,
+            static_cast<void*>(sqContexts_.ptr()), static_cast<void*>(entityMem_.ptr())),
+        HCCL_E_PTR);
+    AicpuChannelEntityResources staged;
+    ChannelHandle stagedHandle = 0;
+    CHK_RET(staged.Build(packedChannelData, engine, protocol, entity_.compatChannelHandle, stagedHandle));
+    CHK_PRT_RET(
+        staged.sqContexts_.size() != sqContexts_.size(),
+        HCCL_ERROR(
+            "[%s] staged sqContexts size[%zu] mismatch published[%zu].", __func__, staged.sqContexts_.size(),
+            sqContexts_.size()),
+        HCCL_E_PARA);
+    HcclResult ret = Hccl::HrtMemcpy(
+        sqContexts_.ptr(), sqContexts_.size(), staged.sqContexts_.ptr(), staged.sqContexts_.size(),
+        Hccl::tagRtMemcpyKind::RT_MEMCPY_DEVICE_TO_DEVICE);
+    CHK_PRT_RET(
+        ret != HCCL_SUCCESS,
+        HCCL_ERROR("[%s] publish sqContexts failed, ret[0x%016llx].", __func__, HCCL_ERROR_CODE(ret)), ret);
+    staged.entity_.sqContextAddr = static_cast<SqContext*>(sqContexts_.ptr());
+    staged.entity_.compatChannelHandle = entity_.compatChannelHandle;
+    ret = Hccl::HrtMemcpy(
+        entityMem_.ptr(), entityMem_.size(), &staged.entity_, sizeof(staged.entity_),
+        Hccl::tagRtMemcpyKind::RT_MEMCPY_HOST_TO_DEVICE);
+    CHK_PRT_RET(
+        ret != HCCL_SUCCESS, HCCL_ERROR("[%s] publish entity failed, ret[0x%016llx].", __func__, HCCL_ERROR_CODE(ret)),
+        ret);
+
+    localNotifies_.free();
+    remoteNotifies_.free();
+    localBuffers_.free();
+    remoteBuffers_.free();
+    entity_ = staged.entity_;
+    localNotifies_ = std::move(staged.localNotifies_);
+    remoteNotifies_ = std::move(staged.remoteNotifies_);
+    localBuffers_ = std::move(staged.localBuffers_);
+    remoteBuffers_ = std::move(staged.remoteBuffers_);
     return HCCL_SUCCESS;
 }
 
