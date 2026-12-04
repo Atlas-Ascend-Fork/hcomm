@@ -100,6 +100,7 @@ private:
 
     uint32_t bufferNum_{0};
     uint32_t connNum_{0};
+    uint32_t logicalNotifyNum_{0};
 
     AicpuTsChannelEntity aicpuTsEntity_;
     std::vector<std::unique_ptr<RoceHostLocConnection>> connections_{};

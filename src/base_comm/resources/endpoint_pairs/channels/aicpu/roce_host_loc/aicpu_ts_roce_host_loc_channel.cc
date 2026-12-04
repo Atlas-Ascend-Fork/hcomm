@@ -23,7 +23,6 @@
 #include "dev_capability.h"
 #include "orion_adapter_rts.h"
 #include "aicpu_ts_roce_host_loc_channel.h"
-#include "roce_host_loc_proto_defs.h"
 #include "../../../../../common/orion_adpt_utils.h"
 #include "../../../sockets/socket_mgr.h"
 #include "adapter_rts.h"
@@ -125,17 +124,12 @@ HcclResult AicpuTsRoceHostLocChannel::BuildConnection()
 HcclResult AicpuTsRoceHostLocChannel::BuildNotify()
 {
     CHK_RET(Channel::BuildNotify());
-    CHK_PRT_RET(
-        local_.notifyNum != RDMA_NOTIFY_NUM,
-        HCCL_ERROR(
-            "[AicpuTsRoceHostLocChannel::%s] rdma notify num false, actual num [%u], expected num [%u]", __func__,
-            local_.notifyNum, RDMA_NOTIFY_NUM),
-        HCCL_E_PARA);
 
-    local_.notifyNum = RDMA_NOTIFY_NUM * connNum_;
+    logicalNotifyNum_ = local_.notifyNum;
+    local_.notifyNum = logicalNotifyNum_ * connNum_;
     HCCL_INFO(
-        "[AicpuTsRoceHostLocChannel::%s] expand notify num to [%u] (RDMA_NOTIFY_NUM[%u] * connNum_[%u])", __func__,
-        local_.notifyNum, RDMA_NOTIFY_NUM, connNum_);
+        "[AicpuTsRoceHostLocChannel::%s] expand notify num to [%u] (logicalNotifyNum_[%u] * connNum_[%u])", __func__,
+        local_.notifyNum, logicalNotifyNum_, connNum_);
 
     local_.notifies.clear();
     bool devUsed = true;
@@ -196,7 +190,7 @@ HcclResult AicpuTsRoceHostLocChannel::BuildBuffer()
 HcclResult AicpuTsRoceHostLocChannel::GetNotifyNum(uint32_t* notifyNum) const
 {
     CHK_PTR_NULL(notifyNum);
-    *notifyNum = RDMA_NOTIFY_NUM;
+    *notifyNum = logicalNotifyNum_;
     return HCCL_SUCCESS;
 }
 

@@ -21,7 +21,6 @@
 #include "internal_exception.h"
 #include "dfx/device/dfx_profiling_handler_lite_pub.h"
 #include "unified_platform/pub_inc/config_plf_log_v2.h"
-#include "roce_host_loc_proto_defs.h"
 
 namespace Hccl {
 
@@ -39,12 +38,9 @@ void RoceHostLocTransportLiteImpl::Init(std::vector<char>& uniqueId)
     binaryStream >> connNum_;
     binaryStream >> qpThreshold_;
 
-    if (connNum_ == 0 || static_cast<u64>(notifyNum_) != static_cast<u64>(hcomm::RDMA_NOTIFY_NUM) * connNum_) {
+    if (connNum_ == 0) {
         MACRO_THROW(
-            InternalException,
-            StringFormat(
-                "Init: invalid notifyNum_[%u] / connNum_[%u]. notifyNum must be RDMA_NOTIFY_NUM[%u] * connNum_ ",
-                notifyNum_, connNum_, hcomm::RDMA_NOTIFY_NUM));
+            InternalException, StringFormat("Init: invalid connNum_[%u], connNum must be greater than 0", connNum_));
     }
 
     std::vector<char> locNotifyUniqueIds;
