@@ -33,5 +33,5 @@
 | 网络层级| 说明 |
 |:-------| :-----------|
 |0  | 由于是mesh组网为主，因此有多对通信地址， 在topo addr info中表达为每个NPU上每个端口的地址， 地址类型为EID |
-|1  | 根据组网平面填写地址， 多平面组网时，地址数量于平面数量相同 ， 集合通信在不同平面之间做流量分担 ，地址类型为EID|
-|2  |地址规划域层1相同， 地址类型为IP地址。 RoCE IP地址来源：优先解析拓扑XML（/var/run/ascend-topologyd/virtualTopology.xml）提取NPU×NIC亲和分组；XML不可用（文件缺失/解析失败/无NIC定义）时回退到驱动topo接口，先通过 libibverbs 的 ibv_get_device_list 枚举本进程可用的 HCA 名，再逐个查询各NPU与该 HCA 的拓扑类型（驱动接口dcmiv2_get_topo_info_by_device_id_and_nic_name），类型为DCMI_TOPO_TYPE_UB的NPU×HCA记为亲和并构建亲和矩阵；最终依据亲和关系轮询分发各NPU的RoCE IP|
+|1  | 根据组网平面填写地址， 多平面组网时，地址数量与平面数量相同 ， 集合通信在不同平面之间做流量分担 ，地址类型为EID|
+|2  |地址规划与层1相同， 地址类型为IP地址。 RoCE IP地址来源：优先解析拓扑XML（/var/run/ascend-topologyd/virtualTopology.xml）提取NPU×NIC亲和分组；XML不可用（文件缺失/解析失败/无NIC定义）时回退到驱动topo接口，先通过 libibverbs 的 ibv_get_device_list 枚举本进程可用的 HCA 名，再逐个查询各NPU与该 HCA 的拓扑类型（驱动接口dcmiv2_get_topo_info_by_device_id_and_nic_name），类型为DCMI_TOPO_TYPE_UB的NPU×HCA记为亲和并构建亲和矩阵；最终依据亲和关系轮询分发各NPU的RoCE IP。HCA 名到 IP 的解析优先读取该 HCA 的 GID 表（/sys/class/infiniband/&lt;hca&gt;/ports/&lt;port&gt;/gids），仅采用端口 state 为 ACTIVE、GID 类型为 RoCE v2（gid_attrs/types）的条目，过滤全零、环回、链路本地地址，IPv4（v4-mapped）优先、IPv6 兜底；解析前校验 device/net 下网卡同时满足 IFF_UP 与 IFF_RUNNING，GID 表无可用地址或网卡不可用时回退 device/net + getifaddrs（IPv4 优先，其次首个非链路本地 IPv6）|

@@ -28,7 +28,8 @@ typedef struct {
 /**
  * 从 virtualTopology.xml 获取指定 NPU 的 RoCE IP 及其类型。
  *
- * 解析 XML → 构建 NPU-NIC 亲和矩阵 → 轮询匹配 → HCA名 → eth → getifaddrs → IP
+ * 解析 XML → 构建 NPU-NIC 亲和矩阵 → 轮询匹配 → HCA名 → GID 表
+ * 无可用 GID 时回退 device/net + getifaddrs → IP
  * 无 XML 时，通过 hal_get_topo_info_by_device_id_and_nic_name 驱动接口构建亲和矩阵。
  *
  * @param npuId NPU 物理 ID

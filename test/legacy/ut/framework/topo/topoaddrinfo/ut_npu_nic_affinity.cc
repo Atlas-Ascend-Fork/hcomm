@@ -13,8 +13,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dirent.h>
 #include <dlfcn.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <ifaddrs.h>
 #include <arpa/inet.h>
 #include <net/if.h>
@@ -115,14 +117,182 @@ static void BuildFakeIfaddrsChain(struct ifaddrs** outHead, const FakeIfaddr* li
     *outHead = head;
 }
 
+/* ──────── 假 HCA GID 表 ────────
+   生产代码以 /sys/class/infiniband/<hca>/ports/<port>/gids/<idx> 解析 HCA 地址，
+   并要求 <port>/state 为 ACTIVE、gid_attrs/types/<idx> 为 RoCE v2。
+   UT 将“HCA → eth → 假网卡 IP”映射写成等价 GID（IPv4 写成 v4-mapped 形式），
+   使既有用例的 IP 期望保持不变；GID 解析/过滤类用例可用 WriteFakeGidAt 显式覆盖。 */
+struct FakeHcaEntry {
+    std::string hca;
+    std::string eth;
+};
+static std::vector<FakeHcaEntry> g_fakeHcas;
+
+/* 逐级创建目录（mkdir -p 语义） */
+static void EnsureDir(const char* path)
+{
+    char tmp[512];
+    strncpy_s(tmp, sizeof(tmp), path, sizeof(tmp) - 1);
+    for (char* c = tmp + 1; *c != '\0'; c++) {
+        if (*c == '/') {
+            *c = '\0';
+            mkdir(tmp, 0755);
+            *c = '/';
+        }
+    }
+    mkdir(tmp, 0755);
+}
+
+/* 写端口 state 文件（内容形如 "4: ACTIVE"），GID 扫描要求端口 ACTIVE */
+static void WriteFakePortState(const char* hca, unsigned int port, const char* state)
+{
+    char dir[512];
+    sprintf_s(dir, sizeof(dir), "/tmp/ut_hca/%s/ports/%u", hca, port);
+    EnsureDir(dir);
+    char path[576];
+    sprintf_s(path, sizeof(path), "%s/state", dir);
+    FILE* fp = fopen(path, "w");
+    ASSERT_NE(fp, nullptr);
+    fprintf(fp, "%s\n", state);
+    fclose(fp);
+}
+
+/* 写 GID 类型文件（gid_attrs/types/<idx>），非 RoCE v2 的 GID 不参与择优 */
+static void WriteFakeGidType(const char* hca, unsigned int port, unsigned int idx, const char* type)
+{
+    char dir[512];
+    sprintf_s(dir, sizeof(dir), "/tmp/ut_hca/%s/ports/%u/gid_attrs/types", hca, port);
+    EnsureDir(dir);
+    char path[576];
+    sprintf_s(path, sizeof(path), "%s/%u", dir, idx);
+    FILE* fp = fopen(path, "w");
+    ASSERT_NE(fp, nullptr);
+    fprintf(fp, "%s\n", type);
+    fclose(fp);
+}
+
+/* 显式写单个 GID：IPv4 文本转成 v4-mapped GID（::ffff:a.b.c.d），IPv6 原样写入 */
+static void WriteFakeGidAt(const char* hca, unsigned int port, unsigned int idx, const char* ipStr)
+{
+    char dir[512];
+    sprintf_s(dir, sizeof(dir), "/tmp/ut_hca/%s/ports/%u/gids", hca, port);
+    EnsureDir(dir);
+    char path[576];
+    sprintf_s(path, sizeof(path), "%s/%u", dir, idx);
+    FILE* fp = fopen(path, "w");
+    ASSERT_NE(fp, nullptr);
+    if (strchr(ipStr, ':') != NULL) {
+        fputs(ipStr, fp);
+    } else {
+        fprintf(fp, "::ffff:%s", ipStr);
+    }
+    fputc('\n', fp);
+    fclose(fp);
+    /* 生产代码要求端口 ACTIVE 且类型为 RoCE v2，默认随 GID 一起生成，用例可覆盖 */
+    WriteFakePortState(hca, port, "4: ACTIVE");
+    WriteFakeGidType(hca, port, idx, "RoCE v2");
+}
+
+/* 为 HCA 补建老路径目录骨架：/tmp/ut_hca/<hca>/device/net/<eth>（GID 不可用时的回退路径） */
+static void SetupFakeNetDev(const char* hca, const char* eth)
+{
+    char path[512];
+    sprintf_s(path, sizeof(path), "/tmp/ut_hca/%s/device/net/%s", hca, eth);
+    EnsureDir(path);
+}
+
+/* 清空 HCA 所有端口的 GID 文件，模拟“GID 表为空/无可用地址” */
+static void ClearFakeGids(const char* hca)
+{
+    char portsPath[512];
+    sprintf_s(portsPath, sizeof(portsPath), "/tmp/ut_hca/%s/ports", hca);
+    DIR* portsDir = opendir(portsPath);
+    if (portsDir == NULL) {
+        return;
+    }
+    struct dirent* portEntry = NULL;
+    while ((portEntry = readdir(portsDir)) != NULL) {
+        if (portEntry->d_name[0] < '0' || portEntry->d_name[0] > '9') {
+            continue;
+        }
+        char gidsPath[512];
+        sprintf_s(gidsPath, sizeof(gidsPath), "%s/%s/gids", portsPath, portEntry->d_name);
+        DIR* gidsDir = opendir(gidsPath);
+        if (gidsDir == NULL) {
+            continue;
+        }
+        struct dirent* gidEntry = NULL;
+        while ((gidEntry = readdir(gidsDir)) != NULL) {
+            if (gidEntry->d_name[0] < '0' || gidEntry->d_name[0] > '9') {
+                continue;
+            }
+            char gidPath[576];
+            sprintf_s(gidPath, sizeof(gidPath), "%s/%s", gidsPath, gidEntry->d_name);
+            unlink(gidPath);
+        }
+        closedir(gidsDir);
+    }
+    closedir(portsDir);
+}
+
+/* 从假网卡链取 eth 的可用地址：IPv4 优先，无 IPv4 时取首个非链路本地 IPv6 */
+static bool FindFakeIpByEth(const char* eth, char* out, size_t outSize)
+{
+    bool hasIpv6 = false;
+    char ipv6[64] = {0};
+    for (struct ifaddrs* ifa = g_fakeIfaddr; ifa != NULL; ifa = ifa->ifa_next) {
+        if (ifa->ifa_addr == NULL || ifa->ifa_name == NULL || strcmp(ifa->ifa_name, eth) != 0) {
+            continue;
+        }
+        if ((ifa->ifa_flags & (IFF_UP | IFF_RUNNING)) != (IFF_UP | IFF_RUNNING)) {
+            continue;
+        }
+        if (ifa->ifa_addr->sa_family == AF_INET) {
+            struct sockaddr_in* sin = (struct sockaddr_in*)ifa->ifa_addr;
+            if (inet_ntop(AF_INET, &sin->sin_addr, out, (socklen_t)outSize) != NULL) {
+                return true;
+            }
+            continue;
+        }
+        if (ifa->ifa_addr->sa_family == AF_INET6 && !hasIpv6) {
+            struct sockaddr_in6* sin6 = (struct sockaddr_in6*)ifa->ifa_addr;
+            /* 链路本地 fe80::/64 不可用，与生产代码 EthToIp 一致 */
+            if (sin6->sin6_addr.s6_addr32[0] == htonl(0xfe800000) && sin6->sin6_addr.s6_addr32[1] == 0) {
+                continue;
+            }
+            if (inet_ntop(AF_INET6, &sin6->sin6_addr, ipv6, (socklen_t)sizeof(ipv6)) != NULL) {
+                hasIpv6 = true;
+            }
+        }
+    }
+    if (hasIpv6) {
+        return strcpy_s(out, outSize, ipv6) == 0;
+    }
+    return false;
+}
+
+/* 按当前假网卡链刷新所有已登记 HCA 的 GID 表：eth 可用 → gid0 写该地址，否则清空 */
+static void SyncFakeGidsFromNet()
+{
+    for (size_t i = 0; i < g_fakeHcas.size(); i++) {
+        char ip[64] = {0};
+        if (FindFakeIpByEth(g_fakeHcas[i].eth.c_str(), ip, sizeof(ip))) {
+            WriteFakeGidAt(g_fakeHcas[i].hca.c_str(), 1, 0, ip);
+        } else {
+            ClearFakeGids(g_fakeHcas[i].hca.c_str());
+        }
+    }
+}
+
 static void SetupFakeNet(const char* ethName, const char* ipStr)
 {
     TeardownFakeNet();
     FakeIfaddr one = {ethName, IFF_UP | IFF_RUNNING, ipStr};
     BuildFakeIfaddrsChain(&g_fakeIfaddr, &one, 1);
+    SyncFakeGidsFromNet();
 }
 
-/* ──────── 假 HCA：名字登记到 libibverbs 设备列表（枚举用），并创建 sysfs 目录（HcaToIp 用） ──────── */
+/* ──────── 假 HCA：名字登记到 libibverbs 设备列表（枚举用），并创建 GID sysfs 目录（HcaToIpByDevGid 用） ──────── */
 static bool g_ibvAvailable = false;                 /* libibverbs 是否可加载 */
 static bool g_ibvListFail = false;                  /* ibv_get_device_list 是否返回 NULL */
 static std::vector<std::string> g_ibvDevNames;      /* ibv_get_device_list 返回的设备名 */
@@ -142,30 +312,36 @@ static void RegisterFakeHca(const char* hca)
     g_ibvDevNames.push_back(hca);
 }
 
-/* ──────── 创建 /tmp/ut_hca/<hca>/device/net/<eth> ──────── */
+/* ──────── 创建 /tmp/ut_hca/<hca>/ports/1/gids，并按 eth 的假网卡地址生成 GID ──────── */
 static void SetupFakeHca(const char* hca, const char* eth)
 {
     RegisterFakeHca(hca);
     char path[512];
-    sprintf_s(path, sizeof(path), "/tmp/ut_hca/%s/device/net", hca);
-    char p[512];
-    strncpy_s(p, sizeof(p), path, sizeof(p) - 1);
-    for (char* c = p + 1; *c; c++) {
-        if (*c == '/') {
-            *c = '\0';
-            mkdir(p, 0755);
-            *c = '/';
+    sprintf_s(path, sizeof(path), "/tmp/ut_hca/%s/ports/1/gids", hca);
+    EnsureDir(path);
+    SetupFakeNetDev(hca, eth); /* 供 GID 路径读取 device/net 校验网卡状态 */
+    /* 登记 HCA→eth 映射：后续假网卡链变化时据此刷新 GID 表 */
+    bool found = false;
+    for (size_t i = 0; i < g_fakeHcas.size(); i++) {
+        if (g_fakeHcas[i].hca == hca) {
+            g_fakeHcas[i].eth = eth;
+            found = true;
+            break;
         }
     }
-    mkdir(p, 0755);
-    char ethPath[576];
-    sprintf_s(ethPath, sizeof(ethPath), "%s/%s", path, eth);
-    mkdir(ethPath, 0755);
+    if (!found) {
+        FakeHcaEntry entry;
+        entry.hca = hca;
+        entry.eth = eth;
+        g_fakeHcas.push_back(entry);
+    }
+    SyncFakeGidsFromNet();
 }
 
 static void TeardownFakeHca()
 {
     g_ibvDevNames.clear();
+    g_fakeHcas.clear();
     char cmd[256];
     sprintf_s(cmd, sizeof(cmd), "rm -rf /tmp/ut_hca");
     system(cmd);
@@ -429,6 +605,7 @@ protected:
         MOCKER(hal_dlclose).stubs().with(mockcpp::any()).will(mockcpp::invoke(mock_dlclose_ibv));
 
         remove("/tmp/ut_virtualTopology.xml");
+        system("rm -rf /tmp/ut_sysfs"); /* 清理上个用例残留的假 bond sysfs */
         memset_s(g_pi, sizeof(g_pi), 0, sizeof(g_pi));
         memset(g_visibleMask, 1, sizeof(g_visibleMask)); // all visible by default
         SetupFakeHca("hrn5_0", "eth0");
@@ -443,6 +620,7 @@ protected:
         remove("/tmp/ut_virtualTopology.xml");
         TeardownFakeHca();
         system("rm -rf /tmp/ut_hca_sym_target"); /* 符号链接用例的真实目录 */
+        system("rm -rf /tmp/ut_sysfs");          /* 假 bond sysfs（NET_CLASS_PATH_TEMPLATE） */
         TeardownFakeNet();
         g_ibvAvailable = false;
         g_ibvListFail = false;
@@ -511,6 +689,16 @@ protected:
         g_pi[0].bdf_deviceid = 0;
         g_pi[0].bdf_funcid = 0;
         TeardownFakeNet();
+    }
+    /* GID 解析类用例脚手架：单 NPU，只保留指定 HCA 的 GID 表；
+       假网卡链仅保留一张无地址、UP|RUNNING 的 eth0，供 GID 路径的 netdev 校验，且不会自动生成 GID */
+    void SetUpGidOnlyHca(const char* hca)
+    {
+        SetUpSingleNpuNic(3);
+        TeardownFakeHca();
+        FakeIfaddr netdev = {"eth0", IFF_UP | IFF_RUNNING, NULL};
+        BuildFakeIfaddrsChain(&g_fakeIfaddr, &netdev, 1);
+        SetupFakeHca(hca, "eth0");
     }
     /* 校验 GetRoceIpFromXml 成功并返回期望 IP */
     void AssertRoceIpOk(unsigned int npuId, const char* expectIp)
@@ -1498,6 +1686,7 @@ TEST_F(NpuNicAffinityTest, ProcessLayerRoce_Ipv6Fallback)
         inet_pton(AF_INET6, "2001:db8::1", &sin6->sin6_addr);
         ifa->ifa_addr = (struct sockaddr*)sin6;
         g_fakeIfaddr = ifa;
+        SyncFakeGidsFromNet(); /* 手工构造假网卡链后同步 GID 表 */
     }
     W("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
       "<pci busid=\"0000:01:00.0\">\n"
@@ -1541,11 +1730,11 @@ TEST_F(NpuNicAffinityTest, Nic_HcaSysfsMissing)
     ASSERT_NE(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
 }
 
-/* NIC 故障：HCA 目录存在但 net 子目录为空 */
+/* NIC 故障：HCA 目录存在但 GID 表为空 */
 TEST_F(NpuNicAffinityTest, Nic_HcaSysfsEmptyDir)
 {
     TeardownFakeHca();
-    system("mkdir -p /tmp/ut_hca/hrn5_0/device/net"); /* 只创空目录，不放 eth */
+    system("mkdir -p /tmp/ut_hca/hrn5_0/ports/1/gids"); /* 只创空目录，不放 GID 项 */
     S(1, 1);
     g_pi[0].domain = 0;
     g_pi[0].bdf_busid = 3;
@@ -1556,6 +1745,530 @@ TEST_F(NpuNicAffinityTest, Nic_HcaSysfsEmptyDir)
       "<nic>\n<net name=\"hrn5_0\"/>\n</nic>\n"
       "<pci busid=\"0000:03:00.0\"/>\n"
       "</pci>\n</cpu>\n</system>\n");
+    NpuNicIp ip = {0};
+    ASSERT_NE(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+}
+
+/* 单 NPU（BDF=0000:03:00.0）+ 指定 NIC 名的 PCIE XML，用于 GID 解析类用例 */
+static std::string SingleNicPcieXml(const char* nicName)
+{
+    std::string xml = "<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+                      "<pci busid=\"0000:00:01.0\">\n"
+                      "<nic>\n<net name=\"";
+    xml += nicName;
+    xml += "\"/>\n</nic>\n<pci busid=\"0000:03:00.0\"/>\n</pci>\n</cpu>\n</system>\n";
+    return xml;
+}
+
+/* GID 为 v4-mapped（::ffff:a.b.c.d）时取内嵌 IPv4，且优先于 IPv6 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidV4MappedPreferred)
+{
+    SetUpGidOnlyHca("gid_hca");
+    /* 先写 IPv6 再写 v4-mapped；GID 文本与 sysfs 的展开形式一致 */
+    WriteFakeGidAt("gid_hca", 1, 0, "2001:db8::1");
+    WriteFakeGidAt("gid_hca", 1, 1, "0000:0000:0000:0000:0000:ffff:0a00:0002");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "10.0.0.2");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV4);
+}
+
+/* 环回 GID（::1）被过滤：不参与 IPv6 回退 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidSkipLoopback)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "::1");
+    WriteFakeGidAt("gid_hca", 1, 1, "2001:db8::1");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "2001:db8::1");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV6);
+}
+
+/* 全零 GID 与 IPv4 环回（::ffff:127.0.0.0/8）均被过滤 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidSkipZeroAndV4Loopback)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "::");
+    WriteFakeGidAt("gid_hca", 1, 1, "::ffff:127.0.0.1");
+    WriteFakeGidAt("gid_hca", 1, 2, "2001:db8::3");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "2001:db8::3");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV6);
+}
+
+/* 只剩链路本地 GID（fe80::）时视为不可用，与 eth 路径一致 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidOnlyLinkLocal)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "::1");
+    WriteFakeGidAt("gid_hca", 1, 1, "fe80::1");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_NE(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+}
+
+/* 多端口 HCA：逐端口扫描 GID，任一端口有可用地址即可解析 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidMultiPort)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "::1");                                     /* port1 仅有环回 */
+    WriteFakeGidAt("gid_hca", 2, 0, "0000:0000:0000:0000:0000:ffff:0a00:0004"); /* port2 → 10.0.0.4 */
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "10.0.0.4");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV4);
+}
+
+/* 跨端口择优：端口1有可用 IPv6、端口2有 v4-mapped IPv4 → IPv4 覆盖已写入的 IPv6 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidCrossPortV4Preferred)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "2001:db8::1");
+    WriteFakeGidAt("gid_hca", 2, 0, "0000:0000:0000:0000:0000:ffff:0a00:0004"); /* v4-mapped → 10.0.0.4 */
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    /* 与端口遍历顺序无关：port2 先访问则已命中 IPv4 并 break；port1 先访问则被 port2 覆盖 */
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "10.0.0.4");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV4);
+}
+
+/* 读目录下首个数字条目名：与生产 readdir 扫描顺序一致，避免用例依赖文件系统目录序 */
+static std::string FirstNumericEntry(const char* dirPath)
+{
+    DIR* dir = opendir(dirPath);
+    if (dir == NULL) {
+        return std::string();
+    }
+    std::string first;
+    for (struct dirent* ent = readdir(dir); ent != NULL; ent = readdir(dir)) {
+        if (ent->d_name[0] < '0' || ent->d_name[0] > '9') {
+            continue;
+        }
+        first = ent->d_name;
+        break;
+    }
+    closedir(dir);
+    return first;
+}
+
+/* 单端口多个可用 IPv6：取扫描顺序中的第一个，后续 IPv6 不得覆盖 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidFirstIpv6Wins)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "2001:db8::1");
+    WriteFakeGidAt("gid_hca", 1, 1, "2001:db8::2");
+    std::string firstIdx = FirstNumericEntry("/tmp/ut_hca/gid_hca/ports/1/gids");
+    ASSERT_FALSE(firstIdx.empty());
+    std::string expect = (firstIdx == "0") ? "2001:db8::1" : "2001:db8::2";
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, expect.c_str());
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV6);
+}
+
+/* 双端口各一个可用 IPv6：取扫描顺序中的第一个端口，后续端口 IPv6 不得覆盖 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidCrossPortFirstIpv6Wins)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "2001:db8::1");
+    WriteFakeGidAt("gid_hca", 2, 0, "2001:db8::2");
+    std::string firstPort = FirstNumericEntry("/tmp/ut_hca/gid_hca/ports");
+    ASSERT_FALSE(firstPort.empty());
+    std::string expect = (firstPort == "1") ? "2001:db8::1" : "2001:db8::2";
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, expect.c_str());
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV6);
+}
+
+/* down 端口残留的 GID 不参与择优：跳过非 ACTIVE 端口，取 ACTIVE 端口的地址 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidSkipDownPort)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "0000:0000:0000:0000:0000:ffff:0a00:0001"); /* port1 残留 10.0.0.1 */
+    WriteFakePortState("gid_hca", 1, "1: DOWN");
+    WriteFakeGidAt("gid_hca", 2, 0, "0000:0000:0000:0000:0000:ffff:0a00:0002"); /* port2 → 10.0.0.2 */
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "10.0.0.2");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV4);
+}
+
+/* 仅剩 down 端口：残留 GID 全部跳过，解析失败 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidDownPortOnly)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "0000:0000:0000:0000:0000:ffff:0a00:0001");
+    WriteFakePortState("gid_hca", 1, "1: DOWN");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_NE(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+}
+
+/* ACTIVE_DEFER（5）不是 ACTIVE，同样跳过 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidActiveDeferSkipped)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "0000:0000:0000:0000:0000:ffff:0a00:0001");
+    WriteFakePortState("gid_hca", 1, "5: ACTIVE_DEFER");
+    WriteFakeGidAt("gid_hca", 2, 0, "0000:0000:0000:0000:0000:ffff:0a00:0002");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "10.0.0.2");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV4);
+}
+
+/* 端口 state 缺失按非 ACTIVE 处理（fail-closed） */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidPortStateMissing)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "0000:0000:0000:0000:0000:ffff:0a00:0001");
+    unlink("/tmp/ut_hca/gid_hca/ports/1/state");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_NE(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+}
+
+/* 仅 RoCE v2 类型参与择优：v1 类型 GID 被跳过 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidSkipNonRoceV2)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "0000:0000:0000:0000:0000:ffff:0a00:0001");
+    WriteFakeGidType("gid_hca", 1, 0, "RoCE v1");
+    WriteFakeGidAt("gid_hca", 1, 1, "0000:0000:0000:0000:0000:ffff:0a00:0002");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "10.0.0.2");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV4);
+}
+
+/* 全部 GID 类型均非 RoCE v2 → 解析失败 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidOnlyRoceV1)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "0000:0000:0000:0000:0000:ffff:0a00:0001");
+    WriteFakeGidType("gid_hca", 1, 0, "RoCE v1");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_NE(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+}
+
+/* GID 类型文件缺失按不可用处理（fail-closed） */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidTypeMissing)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "0000:0000:0000:0000:0000:ffff:0a00:0001");
+    unlink("/tmp/ut_hca/gid_hca/ports/1/gid_attrs/types/0");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_NE(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+}
+
+/* v4-mapped 全零（::ffff:0.0.0.0）被过滤，不参与 IPv4 优先 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidSkipV4MappedZero)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "0000:0000:0000:0000:0000:ffff:0000:0000"); /* ::ffff:0.0.0.0 */
+    WriteFakeGidAt("gid_hca", 1, 1, "2001:db8::5");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "2001:db8::5");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV6);
+}
+
+/* fe80::/10 内的链路本地（如 fe90::）同样被过滤 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidSkipLinkLocalOutside64)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "fe90::1");
+    WriteFakeGidAt("gid_hca", 1, 1, "2001:db8::6");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "2001:db8::6");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV6);
+}
+
+/* device/net 网卡 down 时 GID 路径跳过（GID 表可能残留未清除的地址） */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidSkipDownNetdev)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "0000:0000:0000:0000:0000:ffff:0a00:0001");
+    TeardownFakeNet();
+    FakeIfaddr downDev = {"eth0", 0, "10.0.0.1"};
+    BuildFakeIfaddrsChain(&g_fakeIfaddr, &downDev, 1);
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_NE(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+}
+
+/* 网卡 IFF_UP 置位但 IFF_RUNNING 未置位（carrier down，如 bond 从口链路故障）：
+   双位判定任一位缺失都应跳过 GID 路径，且回退路径同样不可用 → 解析失败 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidSkipNoRunningNetdev)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "0000:0000:0000:0000:0000:ffff:0a00:0001");
+    TeardownFakeNet();
+    /* 仅 IFF_UP、无 IFF_RUNNING；地址保留，确保失败原因是 flags 而非缺地址 */
+    FakeIfaddr noRunningDev = {"eth0", IFF_UP, "10.0.0.1"};
+    BuildFakeIfaddrsChain(&g_fakeIfaddr, &noRunningDev, 1);
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_NE(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+}
+
+/* ──────── 假 bond sysfs：NET_CLASS_PATH_TEMPLATE 已重定向到 /tmp/ut_sysfs/net ──────── */
+
+/* 写 /tmp/ut_sysfs/net/<iface>/<attr>，内容补行尾换行（与真实 sysfs 一致） */
+static void WriteFakeSysfsAttr(const char* iface, const char* attr, const char* value)
+{
+    char dir[512];
+    sprintf_s(dir, sizeof(dir), "/tmp/ut_sysfs/net/%s", iface);
+    EnsureDir(dir);
+    char path[576];
+    sprintf_s(path, sizeof(path), "%s/%s", dir, attr);
+    FILE* fp = fopen(path, "w");
+    ASSERT_NE(fp, nullptr);
+    fprintf(fp, "%s\n", value);
+    fclose(fp);
+}
+
+/* 把 iface 配成 bond 从口：master 链接指向主口，并写主口 carrier/operstate */
+static void SetupFakeBondSlave(const char* iface, const char* master, const char* carrier, const char* operstate)
+{
+    char dir[512];
+    sprintf_s(dir, sizeof(dir), "/tmp/ut_sysfs/net/%s", iface);
+    EnsureDir(dir);
+    char linkPath[576];
+    sprintf_s(linkPath, sizeof(linkPath), "%s/master", dir);
+    (void)unlink(linkPath);
+    char target[576];
+    sprintf_s(target, sizeof(target), "../../devices/virtual/net/%s", master);
+    ASSERT_EQ(symlink(target, linkPath), 0);
+    WriteFakeSysfsAttr(master, "carrier", carrier);
+    WriteFakeSysfsAttr(master, "operstate", operstate);
+}
+
+/* 把 iface 配成 bond 主口：bonding 子目录标记 + 自身 carrier/operstate */
+static void SetupFakeBondMaster(const char* iface, const char* carrier, const char* operstate)
+{
+    char bondingDir[576];
+    sprintf_s(bondingDir, sizeof(bondingDir), "/tmp/ut_sysfs/net/%s/bonding", iface);
+    EnsureDir(bondingDir);
+    WriteFakeSysfsAttr(iface, "carrier", carrier);
+    WriteFakeSysfsAttr(iface, "operstate", operstate);
+}
+
+/* bond 从口自身 carrier down，但主口 up：GID 路径应可用（以主口状态为准） */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidBondSlaveMasterUp)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "10.0.0.1");
+    TeardownFakeNet();
+    FakeIfaddr slaveDown = {"eth0", 0, nullptr};
+    BuildFakeIfaddrsChain(&g_fakeIfaddr, &slaveDown, 1);
+    SetupFakeBondSlave("eth0", "bond_ut0", "1", "up");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "10.0.0.1");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV4);
+}
+
+/* bond 从口自身 up 且有地址，但主口 down：GID 路径跳过，回退 device/net 自身地址 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidBondSlaveMasterDown)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "10.0.0.1");
+    TeardownFakeNet();
+    FakeIfaddr slaveUp = {"eth0", IFF_UP | IFF_RUNNING, "10.0.0.9"};
+    BuildFakeIfaddrsChain(&g_fakeIfaddr, &slaveUp, 1);
+    SetupFakeBondSlave("eth0", "bond_ut0", "0", "down");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "10.0.0.9");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV4);
+}
+
+/* bond 主口：自身 ifaddrs down，但 sysfs carrier/operstate 均 up → GID 路径可用 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidBondMasterSelfStateUp)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "10.0.0.1");
+    TeardownFakeNet();
+    FakeIfaddr masterDown = {"eth0", 0, nullptr};
+    BuildFakeIfaddrsChain(&g_fakeIfaddr, &masterDown, 1);
+    SetupFakeBondMaster("eth0", "1", "up");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "10.0.0.1");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV4);
+}
+
+/* bond 主口：自身 ifaddrs up 且有地址，但 sysfs carrier=0 → GID 路径跳过，走回退 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidBondMasterCarrierDown)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "10.0.0.1");
+    TeardownFakeNet();
+    FakeIfaddr masterUp = {"eth0", IFF_UP | IFF_RUNNING, "10.0.0.9"};
+    BuildFakeIfaddrsChain(&g_fakeIfaddr, &masterUp, 1);
+    SetupFakeBondMaster("eth0", "0", "up");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "10.0.0.9");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV4);
+}
+
+/* bond 主口：carrier=1 但 operstate 非 up → 同样判为不可用，走回退 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidBondMasterOperstateDown)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "10.0.0.1");
+    TeardownFakeNet();
+    FakeIfaddr masterUp = {"eth0", IFF_UP | IFF_RUNNING, "10.0.0.9"};
+    BuildFakeIfaddrsChain(&g_fakeIfaddr, &masterUp, 1);
+    SetupFakeBondMaster("eth0", "1", "down");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "10.0.0.9");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV4);
+}
+
+/* master 路径存在但不是符号链接（readlink 返回 EINVAL）：无法确定是否从口，
+   GID 路径跳过而不是按"非从口"回退到自身状态 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidBondLinkAbnormal)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "10.0.0.1");
+    TeardownFakeNet();
+    FakeIfaddr netUp = {"eth0", IFF_UP | IFF_RUNNING, "10.0.0.9"};
+    BuildFakeIfaddrsChain(&g_fakeIfaddr, &netUp, 1);
+    WriteFakeSysfsAttr("eth0", "master", "not_a_symlink");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "10.0.0.9");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV4);
+}
+
+/* device/net 缺失时 GID 路径跳过 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidNetdevMissing)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "0000:0000:0000:0000:0000:ffff:0a00:0001");
+    system("rm -rf /tmp/ut_hca/gid_hca/device");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_NE(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+}
+
+/* GID 表无可用地址（全被过滤）→ 回退老路径 device/net/<eth> → getifaddrs */
+TEST_F(NpuNicAffinityTest, Nic_HcaFallbackToNetDev)
+{
+    SetUpSingleNpuNic(3); /* 单 NPU + 清空假网卡链 */
+    TeardownFakeHca();
+    SetupFakeHca("gid_hca", "eth0");            /* 仅建 GID 目录 */
+    SetupFakeNet("eth0", "10.0.0.9");           /* eth0 有地址，同时 sync 会写 gid0 */
+    ClearFakeGids("gid_hca");                   /* 清掉自动生成的 GID */
+    WriteFakeGidAt("gid_hca", 1, 0, "::1");     /* 仅环回 */
+    WriteFakeGidAt("gid_hca", 1, 1, "fe80::1"); /* 仅链路本地 */
+    SetupFakeNetDev("gid_hca", "eth0");         /* 老路径入口 device/net/eth0 */
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "10.0.0.9");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV4);
+}
+
+/* ports 目录缺失（GID 路径整体不可用）→ 直接回退老路径 */
+TEST_F(NpuNicAffinityTest, Nic_HcaFallbackNoGidDir)
+{
+    SetUpSingleNpuNic(3);
+    TeardownFakeHca();
+    RegisterFakeHca("gid_hca");
+    SetupFakeNet("eth0", "10.0.0.8");   /* 假网卡 eth0 有地址 */
+    SetupFakeNetDev("gid_hca", "eth0"); /* 无 ports 目录，仅 device/net */
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "10.0.0.8");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV4);
+}
+
+/* 两条路径都有可用地址时，GID 路径优先于 device/net 回退 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidPriorityOverNetDev)
+{
+    SetUpSingleNpuNic(3);
+    TeardownFakeHca();
+    SetupFakeHca("gid_hca", "eth0");
+    SetupFakeNet("eth0", "10.0.0.9");               /* 回退路径可用：eth0 → 10.0.0.9 */
+    WriteFakeGidAt("gid_hca", 1, 0, "2001:db8::9"); /* GID 路径也可用，应优先取它 */
+    SetupFakeNetDev("gid_hca", "eth0");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "2001:db8::9");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV6);
+}
+
+/* NIC 故障：GID 无可用项，且回退路径 device/net 目录为空 → 解析失败 */
+TEST_F(NpuNicAffinityTest, Nic_HcaNetDevEmptyDir)
+{
+    SetUpSingleNpuNic(3);
+    TeardownFakeHca();
+    SetupFakeHca("gid_hca", "eth0");        /* 建 GID 目录；假网卡链已清空，不会自动生成 GID */
+    WriteFakeGidAt("gid_hca", 1, 0, "::1"); /* 仅环回 → GID 路径失败 */
+    /* 回退目录存在但为空 */
+    system("rm -rf /tmp/ut_hca/gid_hca/device/net && mkdir -p /tmp/ut_hca/gid_hca/device/net");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
     NpuNicIp ip = {0};
     ASSERT_NE(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
 }
@@ -2081,6 +2794,7 @@ static void BuildFakeNetChain(
         head = ifa;
     }
     *outHead = head;
+    SyncFakeGidsFromNet();
 }
 
 /* 多 NPU 多 HCA 全正常：驱动全量查询，轮询把各列 IP 分给不同 NPU */
@@ -2118,7 +2832,7 @@ TEST_F(NpuNicAffinityTest, Fallback_MultiNpuMultiNic)
 TEST_F(NpuNicAffinityTest, Fallback_NoXml_Basic)
 {
     S(1, 0);
-    Affine(0, "hrn5_0"); /* SetUp 已造出 /tmp/ut_hca/hrn5_0/device/net/eth0 → 10.0.0.1 */
+    Affine(0, "hrn5_0"); /* SetUp 已为 hrn5_0 写好 GID（::ffff:10.0.0.1）→ 10.0.0.1 */
     AssertRoceIpOk(0, "10.0.0.1");
 }
 
@@ -2126,7 +2840,7 @@ TEST_F(NpuNicAffinityTest, Fallback_NoXml_Basic)
 TEST_F(NpuNicAffinityTest, Fallback_VerbsEnumeration)
 {
     S(1, 0);
-    /* hrn5_0 有假 sysfs 路径可解出 IP；verbs_only 只用于确认枚举来源是 verbs */
+    /* hrn5_0 有假 GID 表可解出 IP；verbs_only 只用于确认枚举来源是 verbs */
     g_ibvDevNames = {"hrn5_0", "verbs_only"};
     Affine(0, "hrn5_0");
     AssertRoceIpOk(0, "10.0.0.1");
@@ -2402,33 +3116,52 @@ TEST_F(NpuNicAffinityTest, Fallback_NoUbAffinity)
     AssertRoceIpFail(0);
 }
 
-/* HCA 名来自 libibverbs，IP 解析仍走 sysfs 路径：链接目录同样可解析 */
+/* HCA 名来自 libibverbs，IP 解析走 GID sysfs 路径：链接目录同样可解析 */
 TEST_F(NpuNicAffinityTest, Fallback_HcaEntrySymlink)
 {
     S(1, 0);
     TeardownFakeHca(); /* 清掉默认 hrn5_0 的目录与设备登记 */
     char cmd[512];
     sprintf_s(
-        cmd, sizeof(cmd), "rm -rf /tmp/ut_hca_sym_target && mkdir -p /tmp/ut_hca_sym_target/real_hca/device/net/eth0");
+        cmd, sizeof(cmd), "rm -rf /tmp/ut_hca_sym_target && mkdir -p /tmp/ut_hca_sym_target/real_hca/ports/1/gids");
     system(cmd);
+    char gidPath[576];
+    sprintf_s(gidPath, sizeof(gidPath), "/tmp/ut_hca_sym_target/real_hca/ports/1/gids/0");
+    FILE* fp = fopen(gidPath, "w");
+    ASSERT_NE(fp, nullptr);
+    fputs("::ffff:10.0.0.1\n", fp); /* v4-mapped GID → 10.0.0.1 */
+    fclose(fp);
     sprintf_s(cmd, sizeof(cmd), "mkdir -p /tmp/ut_hca");
     system(cmd);
     sprintf_s(cmd, sizeof(cmd), "ln -s /tmp/ut_hca_sym_target/real_hca /tmp/ut_hca/sym_hca");
     system(cmd);
+    SetupFakeNetDev("sym_hca", "eth0");
+    WriteFakePortState("sym_hca", 1, "4: ACTIVE");
+    WriteFakeGidType("sym_hca", 1, 0, "RoCE v2");
     RegisterFakeHca("sym_hca");
-    SetupFakeNet("eth0", "10.0.0.1");
     Affine(0, "sym_hca");
 
     AssertRoceIpOk(0, "10.0.0.1");
     EXPECT_EQ(g_driverCallCount, 1);
 }
 
-/* 枚举成功但所有 HCA 都解不出 IP（getifaddrs 失败）→ 构建成功但分配不到 IP */
-TEST_F(NpuNicAffinityTest, Fallback_HcaIpGetifaddrsFail)
+/* getifaddrs 失败时无法确认 netdev 状态：GID 路径跳过且回退失败 */
+TEST_F(NpuNicAffinityTest, Fallback_HcaGidSkipWhenIfaddrsFail)
 {
     S(1, 0);
     Affine(0, "hrn5_0");
     g_fakeIfaddrsFail = true;
+    AssertRoceIpFail(0);
+    EXPECT_EQ(g_driverCallCount, 1);
+}
+
+/* 枚举成功但所有 HCA 的 GID 表都为空（无可用地址）→ 构建成功但分配不到 IP */
+TEST_F(NpuNicAffinityTest, Fallback_HcaGidMissing)
+{
+    S(1, 0);
+    TeardownFakeNet(); /* 清掉 eth0 地址，避免 SetupFakeHca 自动生成 GID */
+    ClearFakeGids("hrn5_0");
+    Affine(0, "hrn5_0");
     AssertRoceIpFail(0, TOPO_ERR_NOT_FOUND);
     EXPECT_EQ(g_driverCallCount, 1);
 }
@@ -2453,7 +3186,7 @@ TEST_F(NpuNicAffinityTest, Fallback_NpuCountTooLarge)
 TEST_F(NpuNicAffinityTest, Fallback_NicNoIp)
 {
     S(2, 0);
-    /* hca1 的 net 目录存在，但 eth1 不在 getifaddrs 链中 → 解不出 IP */
+    /* hca1 的 ports 目录存在，但 GID 表为空 → 解不出 IP */
     TeardownFakeHca();
     SetupFakeHca("hca0", "eth0");
     SetupFakeHca("hca1", "eth1");

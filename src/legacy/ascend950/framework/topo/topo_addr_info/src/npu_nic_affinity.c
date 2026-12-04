@@ -20,6 +20,7 @@
 #include <string.h>
 #include <stdbool.h>
 #include <sys/socket.h>
+#include <unistd.h>
 
 #include "hal.h"
 #include "securec.h"
@@ -30,13 +31,23 @@
 #ifndef XML_PATH
 #define XML_PATH "/var/run/ascend-topologyd/virtualTopology.xml"
 #endif
+#ifndef HCA_PORTS_PATH_TEMPLATE
+#define HCA_PORTS_PATH_TEMPLATE "/sys/class/infiniband/%s/ports"
+#endif
 #ifndef HCA_NET_PATH_TEMPLATE
 #define HCA_NET_PATH_TEMPLATE "/sys/class/infiniband/%s/device/net"
 #endif
+#ifndef NET_CLASS_PATH_TEMPLATE
+#define NET_CLASS_PATH_TEMPLATE "/sys/class/net/%s"
+#endif
 #define MAX_PATH_LEN 512
+#define MAX_GID_TEXT_LEN 64
+#define MAX_STATE_TEXT_LEN 32
+#define MAX_TYPE_TEXT_LEN 32
 #define MAX_GROUP_CNT 16
 #define MAX_HCA_COUNT 64
 #define MAX_NAME_LEN 64
+#define PORT_STATE_ACTIVE 4
 
 /* ───────── 业务结构 ───────── */
 typedef struct {
@@ -683,39 +694,499 @@ static TopoAddrResult EthToIp(const char* eth, NpuNicIp* out)
     return TOPO_ERR_NOT_FOUND;
 }
 
-/* 以 HCA 名查 IP：/sys/class/infiniband/<hca>/device/net/<eth> */
-static TopoAddrResult HcaToIp(const char* hca, NpuNicIp* out)
+/* 读取 device/net 下首个网卡名 */
+static TopoAddrResult GetHcaNetdevName(const char* hca, char* eth, size_t ethSize)
 {
     char netPath[MAX_PATH_LEN];
     int ret = sprintf_s(netPath, sizeof(netPath), HCA_NET_PATH_TEMPLATE, hca);
     if (ret < 0) {
-        TOPO_ERR("HcaToIp: sprintf_s failed for hca=%s ret=%d", hca, ret);
+        TOPO_ERR("GetHcaNetdevName: sprintf_s failed for hca=%s ret=%d", hca, ret);
         return TOPO_ERR_INTERNAL;
     }
 
     DIR* dir = opendir(netPath);
     if (dir == NULL) {
-        TOPO_INFO("HcaToIp: opendir(%s) failed, errno=%d(%s)", netPath, errno, strerror(errno));
+        TOPO_INFO("GetHcaNetdevName: opendir(%s) failed, errno=%d(%s)", netPath, errno, strerror(errno));
         return TOPO_ERR_NOT_FOUND;
     }
 
-    char eth[MAX_NAME_LEN] = {0};
-    struct dirent* entry = NULL;
-    while ((entry = readdir(dir)) != NULL) {
+    eth[0] = '\0';
+    for (struct dirent* entry = readdir(dir); entry != NULL; entry = readdir(dir)) {
         if (entry->d_name[0] == '.') {
             continue;
         }
-        (void)strncpy_s(eth, sizeof(eth), entry->d_name, sizeof(eth) - 1);
+        (void)strncpy_s(eth, ethSize, entry->d_name, ethSize - 1);
         break;
     }
     closedir(dir);
 
     if (eth[0] == '\0') {
-        TOPO_INFO("HcaToIp: no net entry under %s", netPath);
+        TOPO_INFO("GetHcaNetdevName: no net entry for hca=%s", hca);
+        return TOPO_ERR_NOT_FOUND;
+    }
+    return TOPO_SUCCESS;
+}
+
+/* 读取 sysfs 单行文本并去掉行尾换行符 */
+static TopoAddrResult ReadSysfsLine(const char* path, char* buf, size_t bufSize)
+{
+    TOPO_RET_PTR_NULL(path);
+    TOPO_RET_PTR_NULL(buf);
+    if (bufSize == 0) {
+        TOPO_ERR("ReadSysfsLine: bufSize is 0");
+        return TOPO_ERR_PARA;
+    }
+
+    FILE* fp = fopen(path, "r");
+    if (fp == NULL) {
+        TOPO_INFO("ReadSysfsLine: fopen(%s) failed, errno=%d(%s)", path, errno, strerror(errno));
+        return TOPO_ERR_NOT_FOUND;
+    }
+    bool ok = (fgets(buf, (int)bufSize, fp) != NULL);
+    (void)fclose(fp);
+    if (!ok) {
+        return TOPO_ERR_NOT_FOUND;
+    }
+    buf[strcspn(buf, "\r\n")] = '\0';
+    return TOPO_SUCCESS;
+}
+
+/* 获取 bond 主口名；非从口返回 TOPO_ERR_NOT_FOUND */
+static TopoAddrResult GetBondMasterName(const char* eth, char* master, size_t masterSize)
+{
+    TOPO_RET_PTR_NULL(eth);
+    TOPO_RET_PTR_NULL(master);
+    if (masterSize == 0) {
+        TOPO_ERR("GetBondMasterName: masterSize is 0");
+        return TOPO_ERR_PARA;
+    }
+
+    char linkPath[MAX_PATH_LEN];
+    int ret = sprintf_s(linkPath, sizeof(linkPath), NET_CLASS_PATH_TEMPLATE "/master", eth);
+    if (ret < 0) {
+        TOPO_ERR("GetBondMasterName: sprintf_s failed for eth=%s ret=%d", eth, ret);
+        return TOPO_ERR_INTERNAL;
+    }
+
+    char target[MAX_PATH_LEN];
+    ssize_t len = readlink(linkPath, target, sizeof(target) - 1);
+    if (len < 0) {
+        if (errno == ENOENT) {
+            return TOPO_ERR_NOT_FOUND;
+        }
+        TOPO_ERR("GetBondMasterName: readlink(%s) failed, errno=%d(%s)", linkPath, errno, strerror(errno));
+        return TOPO_ERR_SYSCALL;
+    }
+    target[len] = '\0';
+
+    const char* name = strrchr(target, '/');
+    name = (name == NULL) ? target : (name + 1);
+    if (name[0] == '\0') {
+        TOPO_ERR("GetBondMasterName: invalid master link for eth=%s, target=%s", eth, target);
+        return TOPO_ERR_INTERNAL;
+    }
+    if (strcpy_s(master, masterSize, name) != 0) {
+        TOPO_ERR("GetBondMasterName: master name too long, eth=%s, name=%s", eth, name);
+        return TOPO_ERR_INTERNAL;
+    }
+    return TOPO_SUCCESS;
+}
+
+/* 判断 bond 主口是否 up：carrier 与 operstate 都满足 */
+static TopoAddrResult IsBondMasterUp(const char* master)
+{
+    TOPO_RET_PTR_NULL(master);
+
+    char path[MAX_PATH_LEN];
+    char carrier[MAX_STATE_TEXT_LEN] = {0};
+    char operstate[MAX_STATE_TEXT_LEN] = {0};
+
+    int ret = sprintf_s(path, sizeof(path), NET_CLASS_PATH_TEMPLATE "/carrier", master);
+    if (ret < 0) {
+        TOPO_ERR("IsBondMasterUp: sprintf_s failed for master=%s ret=%d", master, ret);
+        return TOPO_ERR_INTERNAL;
+    }
+    TopoAddrResult stateRet = ReadSysfsLine(path, carrier, sizeof(carrier));
+    if (stateRet != TOPO_SUCCESS) {
+        return stateRet;
+    }
+    ret = sprintf_s(path, sizeof(path), NET_CLASS_PATH_TEMPLATE "/operstate", master);
+    if (ret < 0) {
+        TOPO_ERR("IsBondMasterUp: sprintf_s failed for master=%s ret=%d", master, ret);
+        return TOPO_ERR_INTERNAL;
+    }
+    stateRet = ReadSysfsLine(path, operstate, sizeof(operstate));
+    if (stateRet != TOPO_SUCCESS) {
+        return stateRet;
+    }
+    TOPO_INFO("IsBondMasterUp: master=%s carrier=%s operstate=%s", master, carrier, operstate);
+    return ((carrier[0] == '1') && (strcmp(operstate, "up") == 0)) ? TOPO_SUCCESS : TOPO_ERR_NOT_FOUND;
+}
+
+/* 非 bond 普通网卡是否可用 */
+static TopoAddrResult IsNetdevSelfUp(const char* eth)
+{
+    TOPO_RET_PTR_NULL(eth);
+
+    struct ifaddrs* ifaddr = NULL;
+    if (getifaddrs(&ifaddr) == -1) {
+        TOPO_ERR("IsNetdevSelfUp: getifaddrs failed, errno=%d(%s)", errno, strerror(errno));
+        return TOPO_ERR_SYSCALL;
+    }
+
+    TopoAddrResult ret = TOPO_ERR_NOT_FOUND;
+    for (struct ifaddrs* ifa = ifaddr; ifa != NULL; ifa = ifa->ifa_next) {
+        if (ifa->ifa_name == NULL || strcmp(ifa->ifa_name, eth) != 0) {
+            continue;
+        }
+        if ((ifa->ifa_flags & (IFF_UP | IFF_RUNNING)) == (IFF_UP | IFF_RUNNING)) {
+            ret = TOPO_SUCCESS;
+        }
+        break;
+    }
+    freeifaddrs(ifaddr);
+    return ret;
+}
+
+/* 判断是否为 bond 主口：sysfs 下有 bonding 子目录 */
+static TopoAddrResult IsBondMaster(const char* eth)
+{
+    TOPO_RET_PTR_NULL(eth);
+    if (eth[0] == '\0') {
+        TOPO_ERR("IsBondMaster: eth is empty");
+        return TOPO_ERR_PARA;
+    }
+    char path[MAX_PATH_LEN];
+    int ret = sprintf_s(path, sizeof(path), NET_CLASS_PATH_TEMPLATE "/bonding", eth);
+    if (ret < 0) {
+        TOPO_ERR("IsBondMaster: sprintf_s failed for eth=%s ret=%d", eth, ret);
+        return TOPO_ERR_INTERNAL;
+    }
+    return (access(path, F_OK) == 0) ? TOPO_SUCCESS : TOPO_ERR_NOT_FOUND;
+}
+
+/* 网卡是否可用 */
+static TopoAddrResult IsNetdevUp(const char* eth)
+{
+    TOPO_RET_PTR_NULL(eth);
+
+    char master[MAX_NAME_LEN] = {0};
+    TopoAddrResult ret = GetBondMasterName(eth, master, sizeof(master));
+
+    if (ret == TOPO_ERR_NOT_FOUND) {
+        /* bond 主口：直接看自身 carrier/operstate；普通网卡：按自身 IFF_UP | IFF_RUNNING 判断 */
+        return (IsBondMaster(eth) == TOPO_SUCCESS) ? IsBondMasterUp(eth) : IsNetdevSelfUp(eth);
+    }
+    if (ret != TOPO_SUCCESS) {
+        return ret;
+    }
+    ret = IsBondMasterUp(master);
+    TOPO_INFO("IsNetdevUp: eth=%s bond master=%s, ret=%d", eth, master, ret);
+    return ret;
+}
+
+/* HCA 的 device/net 网卡是否可用 */
+static TopoAddrResult IsHcaNetdevUp(const char* hca)
+{
+    char eth[MAX_NAME_LEN] = {0};
+    TopoAddrResult ret = GetHcaNetdevName(hca, eth, sizeof(eth));
+    if (ret != TOPO_SUCCESS) {
+        return ret;
+    }
+    return IsNetdevUp(eth);
+}
+
+/* ports/gids 目录下仅端口号、GID 索引为有效条目，其余名字忽略 */
+static TopoAddrResult IsNumericName(const char* name)
+{
+    if (name == NULL) {
+        return TOPO_ERR_PTR;
+    }
+    if (name[0] == '\0') {
+        return TOPO_ERR_NOT_FOUND;
+    }
+    for (const char* p = name; *p != '\0'; p++) {
+        if (*p < '0' || *p > '9') {
+            return TOPO_ERR_NOT_FOUND;
+        }
+    }
+    return TOPO_SUCCESS;
+}
+
+/* 读取 sysfs GID 文件（IPv6 文本）并解析为地址 */
+static TopoAddrResult ReadGidFromFile(const char* gidPath, struct in6_addr* gid)
+{
+    FILE* fp = fopen(gidPath, "r");
+    if (fp == NULL) {
+        TOPO_INFO("ReadGidFromFile: fopen(%s) failed, errno=%d(%s)", gidPath, errno, strerror(errno));
+        return TOPO_ERR_OPEN_FILE;
+    }
+    char text[MAX_GID_TEXT_LEN] = {0};
+    bool parsed = false;
+    if (fgets(text, (int)sizeof(text), fp) != NULL) {
+        size_t len = strlen(text);
+        while (len > 0 && (text[len - 1] == '\n' || text[len - 1] == '\r')) {
+            len--;
+            text[len] = '\0';
+        }
+        parsed = (len > 0) && (inet_pton(AF_INET6, text, gid) == 1);
+    }
+    (void)fclose(fp);
+    if (!parsed) {
+        TOPO_INFO("ReadGidFromFile: invalid GID content in %s", gidPath);
+        return TOPO_ERR_PARA;
+    }
+    return TOPO_SUCCESS;
+}
+
+/* 全零、环回、链路本地 GID 不可用 */
+static bool IsUnusableGid(const struct in6_addr* gid)
+{
+    if (IN6_IS_ADDR_UNSPECIFIED(gid) || IN6_IS_ADDR_LOOPBACK(gid) || IN6_IS_ADDR_LINKLOCAL(gid)) {
+        return true;
+    }
+    return IN6_IS_ADDR_V4MAPPED(gid) && ((gid->s6_addr32[3] == 0) || (gid->s6_addr[12] == 127));
+}
+
+/* 读取 ports/<port>/state，仅 ACTIVE 端口可用 */
+static bool IsPortActive(const char* portPath)
+{
+    char statePath[MAX_PATH_LEN];
+    int ret = sprintf_s(statePath, sizeof(statePath), "%s/state", portPath);
+    if (ret < 0) {
+        TOPO_ERR("IsPortActive: sprintf_s failed for portPath=%s ret=%d", portPath, ret);
+        return false;
+    }
+
+    FILE* fp = fopen(statePath, "r");
+    if (fp == NULL) {
+        TOPO_INFO("IsPortActive: fopen(%s) failed, errno=%d(%s)", statePath, errno, strerror(errno));
+        return false;
+    }
+
+    char text[MAX_STATE_TEXT_LEN] = {0};
+    int state = -1;
+    if (fgets(text, (int)sizeof(text), fp) != NULL) {
+        state = atoi(text);
+    }
+    (void)fclose(fp);
+
+    if (state != PORT_STATE_ACTIVE) {
+        TOPO_INFO("IsPortActive: port not ACTIVE, state=%d, path=%s", state, statePath);
+        return false;
+    }
+    return true;
+}
+
+/* 回退路径：HCA 名 → device/net/<eth> → eth 地址 */
+static TopoAddrResult HcaToIpByNetDev(const char* hca, NpuNicIp* out)
+{
+    TOPO_RET_PTR_NULL(hca);
+    TOPO_RET_PTR_NULL(out);
+    char eth[MAX_NAME_LEN] = {0};
+    TopoAddrResult ret = GetHcaNetdevName(hca, eth, sizeof(eth));
+    if (ret != TOPO_SUCCESS) {
+        TOPO_INFO("HcaToIpByNetDev: no net entry for hca=%s, ret=%d", hca, ret);
+        return ret;
+    }
+    ret = EthToIp(eth, out);
+    if (ret != TOPO_SUCCESS) {
+        TOPO_INFO("HcaToIpByNetDev: eth=%s resolve failed, hca=%s, ret=%d", eth, hca, ret);
+    }
+    return ret;
+}
+
+/* 仅 RoCE v2 类型 GID 可用 */
+static TopoAddrResult IsRoceV2Gid(const char* gidsPath, const char* idx)
+{
+    char typePath[MAX_PATH_LEN];
+    int ret = sprintf_s(typePath, sizeof(typePath), "%s/../gid_attrs/types/%s", gidsPath, idx);
+    if (ret < 0) {
+        TOPO_ERR("IsRoceV2Gid: sprintf_s failed, gidsPath=%s idx=%s ret=%d", gidsPath, idx, ret);
+        return TOPO_ERR_INTERNAL;
+    }
+    FILE* fp = fopen(typePath, "r");
+    if (fp == NULL) {
+        TOPO_INFO("IsRoceV2Gid: fopen(%s) failed, errno=%d(%s)", typePath, errno, strerror(errno));
+        return TOPO_ERR_OPEN_FILE;
+    }
+    char text[MAX_TYPE_TEXT_LEN] = {0};
+    bool isRoceV2 = false;
+    if (fgets(text, (int)sizeof(text), fp) != NULL) {
+        isRoceV2 = (strstr(text, "RoCE v2") != NULL);
+    }
+    (void)fclose(fp);
+    if (!isRoceV2) {
+        return TOPO_ERR_NOT_FOUND;
+    }
+    return TOPO_SUCCESS;
+}
+
+/* 解析单个 GID 写入 out，择优由调用方负责 */
+static TopoAddrResult ClassifyGid(const char* gidPath, NpuNicIp* out)
+{
+    TOPO_RET_PTR_NULL(gidPath);
+    TOPO_RET_PTR_NULL(out);
+    (void)memset_s(out, sizeof(*out), 0, sizeof(*out));
+    struct in6_addr gid;
+    TopoAddrResult ret = ReadGidFromFile(gidPath, &gid);
+    if (ret != TOPO_SUCCESS) {
+        return ret;
+    }
+    if (IsUnusableGid(&gid)) {
+        return TOPO_ERR_NOT_FOUND;
+    }
+    if (IN6_IS_ADDR_V4MAPPED(&gid)) {
+        struct in_addr v4;
+        v4.s_addr = gid.s6_addr32[3];
+        if (inet_ntop(AF_INET, &v4, out->addr, (socklen_t)sizeof(out->addr)) == NULL) {
+            return TOPO_ERR_INTERNAL;
+        }
+        out->type = NPU_NIC_ADDR_TYPE_IPV4;
+        return TOPO_SUCCESS;
+    }
+    if (inet_ntop(AF_INET6, &gid, out->addr, (socklen_t)sizeof(out->addr)) == NULL) {
+        return TOPO_ERR_INTERNAL;
+    }
+    out->type = NPU_NIC_ADDR_TYPE_IPV6;
+    return TOPO_SUCCESS;
+}
+
+/* 扫描单个端口的 GID 表：更新 out 中的最优候选（IPv4 优先，其次首个 IPv6） */
+static TopoAddrResult ScanPortGids(const char* gidsPath, NpuNicIp* out)
+{
+    TOPO_RET_PTR_NULL(gidsPath);
+    TOPO_RET_PTR_NULL(out);
+    DIR* gidsDir = opendir(gidsPath);
+    if (gidsDir == NULL) {
+        TOPO_INFO("ScanPortGids: opendir(%s) failed, errno=%d(%s)", gidsPath, errno, strerror(errno));
         return TOPO_ERR_NOT_FOUND;
     }
 
-    return EthToIp(eth, out);
+    (void)memset_s(out, sizeof(*out), 0, sizeof(*out));
+    out->type = NPU_NIC_ADDR_TYPE_UNKNOWN;
+    for (struct dirent* gidEntry = readdir(gidsDir); gidEntry != NULL; gidEntry = readdir(gidsDir)) {
+        TopoAddrResult nameRet = IsNumericName(gidEntry->d_name);
+        if (nameRet != TOPO_SUCCESS) {
+            TOPO_INFO("ScanPortGids: skip non-numeric entry %s, ret=%d", gidEntry->d_name, nameRet);
+            continue;
+        }
+        TopoAddrResult typeRet = IsRoceV2Gid(gidsPath, gidEntry->d_name);
+        if (typeRet != TOPO_SUCCESS) {
+            TOPO_INFO("ScanPortGids: skip GID %s/%s, type ret=%d", gidsPath, gidEntry->d_name, typeRet);
+            continue;
+        }
+        char gidPath[MAX_PATH_LEN];
+        int ret = sprintf_s(gidPath, sizeof(gidPath), "%s/%s", gidsPath, gidEntry->d_name);
+        if (ret < 0) {
+            TOPO_ERR(
+                "ScanPortGids: sprintf_s failed for gidPath, gidsPath=%s idx=%s ret=%d", gidsPath, gidEntry->d_name,
+                ret);
+            continue;
+        }
+        NpuNicIp candidate = {0};
+        TopoAddrResult classifyRet = ClassifyGid(gidPath, &candidate);
+        if (classifyRet != TOPO_SUCCESS) {
+            TOPO_INFO("ScanPortGids: skip GID %s, ret=%d", gidPath, classifyRet);
+            continue;
+        }
+        if (candidate.type == NPU_NIC_ADDR_TYPE_IPV4) {
+            *out = candidate;
+            break;
+        }
+        if (candidate.type == NPU_NIC_ADDR_TYPE_IPV6 && out->type == NPU_NIC_ADDR_TYPE_UNKNOWN) {
+            *out = candidate;
+        }
+    }
+    closedir(gidsDir);
+    return TOPO_SUCCESS;
+}
+
+/* 按 GID 表（ports/<port>/gids）解析 HCA 的 IP：IPv4 优先，其次首个可用 IPv6 */
+static TopoAddrResult HcaToIpByDevGid(const char* hca, NpuNicIp* out)
+{
+    TOPO_RET_PTR_NULL(hca);
+    TOPO_RET_PTR_NULL(out);
+    TopoAddrResult netRet = IsHcaNetdevUp(hca);
+    if (netRet != TOPO_SUCCESS) {
+        TOPO_INFO("HcaToIpByDevGid: netdev not available, skip GID path, hca=%s, ret=%d", hca, netRet);
+        return netRet;
+    }
+    char portsPath[MAX_PATH_LEN];
+    int ret = sprintf_s(portsPath, sizeof(portsPath), HCA_PORTS_PATH_TEMPLATE, hca);
+    if (ret < 0) {
+        TOPO_ERR("HcaToIpByDevGid: sprintf_s failed for hca=%s ret=%d", hca, ret);
+        return TOPO_ERR_INTERNAL;
+    }
+
+    DIR* portsDir = opendir(portsPath);
+    if (portsDir == NULL) {
+        TOPO_INFO("HcaToIpByDevGid: opendir(%s) failed, errno=%d(%s)", portsPath, errno, strerror(errno));
+        return TOPO_ERR_NOT_FOUND;
+    }
+
+    (void)memset_s(out, sizeof(*out), 0, sizeof(*out));
+    out->type = NPU_NIC_ADDR_TYPE_UNKNOWN;
+    for (struct dirent* portEntry = readdir(portsDir); portEntry != NULL; portEntry = readdir(portsDir)) {
+        TopoAddrResult nameRet = IsNumericName(portEntry->d_name);
+        if (nameRet != TOPO_SUCCESS) {
+            TOPO_INFO("HcaToIpByDevGid: skip non-numeric entry %s, ret=%d", portEntry->d_name, nameRet);
+            continue;
+        }
+        char portPath[MAX_PATH_LEN];
+        ret = sprintf_s(portPath, sizeof(portPath), "%s/%s", portsPath, portEntry->d_name);
+        if (ret < 0) {
+            TOPO_ERR(
+                "HcaToIpByDevGid: sprintf_s failed for portPath, hca=%s port=%s ret=%d", hca, portEntry->d_name, ret);
+            continue;
+        }
+        /* 非 ACTIVE 端口 GID 可能残留，跳过 */
+        if (!IsPortActive(portPath)) {
+            TOPO_INFO("HcaToIpByDevGid: skip non-ACTIVE port, hca=%s port=%s", hca, portEntry->d_name);
+            continue;
+        }
+        char gidsPath[MAX_PATH_LEN];
+        ret = sprintf_s(gidsPath, sizeof(gidsPath), "%s/%s/gids", portsPath, portEntry->d_name);
+        if (ret < 0) {
+            TOPO_ERR(
+                "HcaToIpByDevGid: sprintf_s failed for gidsPath, hca=%s port=%s ret=%d", hca, portEntry->d_name, ret);
+            continue;
+        }
+        NpuNicIp portIp = {0};
+        TopoAddrResult scanRet = ScanPortGids(gidsPath, &portIp);
+        if (scanRet != TOPO_SUCCESS) {
+            TOPO_INFO("HcaToIpByDevGid: ScanPortGids failed, hca=%s port=%s ret=%d", hca, portEntry->d_name, scanRet);
+            continue;
+        }
+        if (portIp.type == NPU_NIC_ADDR_TYPE_IPV4) {
+            *out = portIp;
+            break;
+        }
+        if (portIp.type == NPU_NIC_ADDR_TYPE_IPV6 && out->type == NPU_NIC_ADDR_TYPE_UNKNOWN) {
+            *out = portIp;
+        }
+    }
+    closedir(portsDir);
+
+    if (out->type == NPU_NIC_ADDR_TYPE_UNKNOWN) {
+        TOPO_INFO("HcaToIpByDevGid: no usable GID under %s", portsPath);
+        return TOPO_ERR_NOT_FOUND;
+    }
+    TOPO_INFO(
+        "HcaToIpByDevGid: hca=%s resolved %s %s", hca, out->type == NPU_NIC_ADDR_TYPE_IPV4 ? "ipv4" : "ipv6",
+        out->addr);
+    return TOPO_SUCCESS;
+}
+
+/* 以 HCA 名查 IP：优先按 GID 表解析，GID 路径不可用时回退路径 device/net */
+static TopoAddrResult HcaToIp(const char* hca, NpuNicIp* out)
+{
+    TopoAddrResult ret = HcaToIpByDevGid(hca, out);
+    if (ret == TOPO_SUCCESS) {
+        return ret;
+    }
+    TOPO_INFO("HcaToIp: GID path failed (ret=%d), fallback to net device path, hca=%s", ret, hca);
+    return HcaToIpByNetDev(hca, out);
 }
 
 /* name 可能是 eth 名或 HCA 名：先尝试 eth，再尝试 HCA */
