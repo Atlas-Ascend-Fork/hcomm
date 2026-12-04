@@ -14,6 +14,9 @@
 #include <pthread.h>
 #include <stddef.h>
 #include <errno.h>
+#include <unistd.h>
+#include <sys/time.h>
+#include <time.h>
 #include "ascend_hal.h"
 #include "dl_hal_function.h"
 #include "dl_urma_function.h"
@@ -127,6 +130,56 @@ int RsUrmaPollJfcStubPing0(urma_jfc_t* jfc, int crCnt, urma_cr_t* cr)
 {
     cr->status = URMA_CR_LOC_LEN_ERR;
     return 1;
+}
+
+static long gRsMockClockStepUs = 0;
+static struct timespec gRsMockMonoClock = {0, 0};
+int RsClockGetTimeStub(clockid_t clk, struct timespec* ts)
+{
+    (void)clk;
+    *ts = gRsMockMonoClock;
+    gRsMockMonoClock.tv_nsec += gRsMockClockStepUs * 1000L;
+    while (gRsMockMonoClock.tv_nsec >= 1000000000L) {
+        gRsMockMonoClock.tv_nsec -= 1000000000L;
+        gRsMockMonoClock.tv_sec += 1;
+    }
+    return 0;
+}
+
+static int gRsUsleepCnt = 0;
+static useconds_t gRsUsleepMaxUs = 0;
+int RsUsleepStub(useconds_t usec)
+{
+    gRsUsleepCnt++;
+    if (usec > gRsUsleepMaxUs) {
+        gRsUsleepMaxUs = usec;
+    }
+    return 0;
+}
+
+static int gRsPollSuccessAt = -1;
+static int gRsPollCnt = 0;
+int RsUrmaPollJfcSeqStub(urma_jfc_t* jfc, int crCnt, urma_cr_t* cr)
+{
+    (void)jfc;
+    (void)crCnt;
+    gRsPollCnt++;
+    if (gRsPollSuccessAt > 0 && gRsPollCnt == gRsPollSuccessAt) {
+        cr->status = URMA_CR_SUCCESS;
+        return 1;
+    }
+    return 0;
+}
+
+static void RsPingMockClockReset(long stepUs, int pollSuccessAt)
+{
+    gRsMockMonoClock.tv_sec = 0;
+    gRsMockMonoClock.tv_nsec = 0;
+    gRsMockClockStepUs = stepUs;
+    gRsUsleepCnt = 0;
+    gRsUsleepMaxUs = 0;
+    gRsPollCnt = 0;
+    gRsPollSuccessAt = pollSuccessAt;
 }
 
 int RsUrmaPollJfcStubPing1(urma_jfc_t* jfc, int crCnt, urma_cr_t* cr)
@@ -264,6 +317,14 @@ urma_jetty_t* RsUrmaCreateJettyStub(urma_context_t* ctx, urma_jetty_cfg_t* cfg)
 {
     static urma_jetty_t jetty;
     return &jetty;
+}
+
+static uint8_t gRsPingJettyCfgErrTimeout;
+
+urma_jetty_t* RsUrmaCreateJettyErrTimeoutCaptureStub(urma_context_t* ctx, urma_jetty_cfg_t* cfg)
+{
+    gRsPingJettyCfgErrTimeout = cfg->jfs_cfg.err_timeout;
+    return NULL;
 }
 
 void TcRsPingInitDeinitUrma()
@@ -581,7 +642,7 @@ void TcRsPingServerPostSendUrma()
 
     mocker(RsPingCommonPollSendJfc, 1, 0);
     mocker_invoke(RsPongJettyFindAllocTargetNode, RsPongJettyFindAllocTargetNodeStub, 1);
-    mocker(gettimeofday, 20, 1);
+    mocker(clock_gettime, 20, 1);
     mocker(RsUrmaPostJettySendWr, 1, -1);
     ret = RsPongJettyPostSend(&pingCb, &cr, &timestamp2);
     EXPECT_INT_EQ(ret, -1);
@@ -1150,30 +1211,172 @@ void TcRsPingUrmaPollScqRc()
     struct RsPingCtxCb pingCb = {0};
     struct RsPingTargetInfo target = {0};
     int ret = 0;
+    pingCb.taskStatus = RS_PING_TASK_RUNNING;
 
-    // g260915: maxRetries = taskAttr.packetInterval * RS_PING_MSEC_TO_USEC(1000),
-    // packetInterval=1 guarantees the loop can enter (sufficient retry window)
-    pingCb.taskAttr.packetInterval = 1;
+    // Case 1: timeout<interval, completes on the first poll => elapsed=0, pad the full interval (10000us).
+    RsPingMockClockReset(0, 0);
+    pingCb.taskAttr.packetInterval = 10;
+    pingCb.taskAttr.timeoutInterval = 5;
     pingCb.udevCb.transMode = URMA_TM_RC;
-    mocker_invoke(RsUrmaPollJfc, RsUrmaPollJfcStubPing1, 1);
+    mocker_invoke(clock_gettime, RsClockGetTimeStub, 20);
+    mocker_invoke(RsUrmaPollJfc, RsUrmaPollJfcStubPing1, 20);
+    mocker_invoke(usleep, RsUsleepStub, 20);
     ret = RsPingUrmaPollScq(&pingCb, &target);
     EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(gRsUsleepCnt, 1);
+    EXPECT_INT_EQ((int)gRsUsleepMaxUs, 10000);
     mocker_clean();
 
-    pingCb.taskAttr.packetInterval = 1;
+    // Case 2: timeout<=interval, completes on the 3rd poll (mono elapsed 6ms) => pad the remaining 4ms
+    // (10000-6000) to keep the interval cadence.
+    RsPingMockClockReset(3000, 3);
+    pingCb.taskAttr.packetInterval = 10;
+    pingCb.taskAttr.timeoutInterval = 10;
     pingCb.udevCb.transMode = URMA_TM_RC;
-    // packetInterval=1 => maxRetries=1000; mock up to 1000 poll/usleep calls for the timeout path
-    mocker(RsUrmaPollJfc, 1000, 0);
-    mocker(usleep, 1000, 0);
+    mocker_invoke(clock_gettime, RsClockGetTimeStub, 20);
+    mocker_invoke(RsUrmaPollJfc, RsUrmaPollJfcSeqStub, 20);
+    mocker_invoke(usleep, RsUsleepStub, 20);
+    ret = RsPingUrmaPollScq(&pingCb, &target);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ((int)gRsUsleepMaxUs, 4000);
+    mocker_clean();
+
+    // Case 3: timeout>interval, completes on the 4th poll (mono elapsed 15ms, within [interval, timeout])
+    // => no padding, return immediately.
+    RsPingMockClockReset(5000, 4);
+    pingCb.taskAttr.packetInterval = 10;
+    pingCb.taskAttr.timeoutInterval = 100;
+    pingCb.udevCb.transMode = URMA_TM_RC;
+    mocker_invoke(clock_gettime, RsClockGetTimeStub, 20);
+    mocker_invoke(RsUrmaPollJfc, RsUrmaPollJfcSeqStub, 20);
+    mocker_invoke(usleep, RsUsleepStub, 20);
+    ret = RsPingUrmaPollScq(&pingCb, &target);
+    EXPECT_INT_EQ(ret, 0);
+    // Only the short poll-wait sleep (1us) is allowed; no interval-scale padding.
+    EXPECT_INT_EQ((int)gRsUsleepMaxUs, 1);
+    mocker_clean();
+
+    // Case 4: timeout<interval dead peer => wait budget=timeout (5ms), returns -ENODATA.
+    RsPingMockClockReset(1000, -1);
+    pingCb.taskAttr.packetInterval = 10;
+    pingCb.taskAttr.timeoutInterval = 5;
+    pingCb.udevCb.transMode = URMA_TM_RC;
+    mocker_invoke(clock_gettime, RsClockGetTimeStub, 50);
+    mocker_invoke(RsUrmaPollJfc, RsUrmaPollJfcSeqStub, 50);
+    mocker_invoke(usleep, RsUsleepStub, 50);
     ret = RsPingUrmaPollScq(&pingCb, &target);
     EXPECT_INT_EQ(ret, -ENODATA);
     mocker_clean();
 
-    pingCb.taskAttr.packetInterval = 1;
+    // Case 5: timeout>interval dead peer => wait budget relaxed to timeout (100ms), timeout returns -ENODATA.
+    RsPingMockClockReset(5000, -1);
+    pingCb.taskAttr.packetInterval = 10;
+    pingCb.taskAttr.timeoutInterval = 100;
     pingCb.udevCb.transMode = URMA_TM_RC;
-    mocker_invoke(RsUrmaPollJfc, RsUrmaPollJfcStubPing0, 1);
+    mocker_invoke(clock_gettime, RsClockGetTimeStub, 100);
+    mocker_invoke(RsUrmaPollJfc, RsUrmaPollJfcSeqStub, 100);
+    mocker_invoke(usleep, RsUsleepStub, 100);
+    ret = RsPingUrmaPollScq(&pingCb, &target);
+    EXPECT_INT_EQ(ret, -ENODATA);
+    mocker_clean();
+
+    // Case 6: completed but CQE status is abnormal => -EOPENSRC.
+    RsPingMockClockReset(0, 0);
+    pingCb.taskAttr.packetInterval = 10;
+    pingCb.taskAttr.timeoutInterval = 5;
+    pingCb.udevCb.transMode = URMA_TM_RC;
+    mocker_invoke(clock_gettime, RsClockGetTimeStub, 20);
+    mocker_invoke(RsUrmaPollJfc, RsUrmaPollJfcStubPing0, 20);
     ret = RsPingUrmaPollScq(&pingCb, &target);
     EXPECT_INT_EQ(ret, -EOPENSRC);
+    mocker_clean();
+
+    // Case 7: poll returns a negative error code => exit immediately and propagate the exact error (-1),
+    // no spin until timeout and no -ENODATA substitution.
+    RsPingMockClockReset(0, -1);
+    pingCb.taskAttr.packetInterval = 10;
+    pingCb.taskAttr.timeoutInterval = 5;
+    pingCb.udevCb.transMode = URMA_TM_RC;
+    target.state = RS_PING_PONG_TARGET_READY;
+    mocker_invoke(clock_gettime, RsClockGetTimeStub, 20);
+    mocker(RsUrmaPollJfc, 1, -1);
+    ret = RsPingUrmaPollScq(&pingCb, &target);
+    EXPECT_INT_EQ(ret, -1);
+    EXPECT_INT_EQ(target.state, RS_PING_PONG_TARGET_ERROR);
+    mocker_clean();
+
+    // Case 8: timeout<interval, completion would land at 8ms inside (timeout, interval] => the pure-timeout
+    // budget (5ms) gives up first, returns -ENODATA and marks the target ERROR. Regression guard for the
+    // deliberate "timeout is the authoritative wait budget" semantics: under a max(timeout, interval)
+    // budget the same completion would have succeeded (8ms < 10ms) and padded to interval.
+    RsPingMockClockReset(1000, 8);
+    pingCb.taskAttr.packetInterval = 10;
+    pingCb.taskAttr.timeoutInterval = 5;
+    pingCb.udevCb.transMode = URMA_TM_RC;
+    target.state = RS_PING_PONG_TARGET_READY;
+    mocker_invoke(clock_gettime, RsClockGetTimeStub, 50);
+    mocker_invoke(RsUrmaPollJfc, RsUrmaPollJfcSeqStub, 50);
+    mocker_invoke(usleep, RsUsleepStub, 50);
+    ret = RsPingUrmaPollScq(&pingCb, &target);
+    EXPECT_INT_EQ(ret, -ENODATA);
+    EXPECT_INT_EQ(target.state, RS_PING_PONG_TARGET_ERROR);
+    mocker_clean();
+
+    // Case 10: the clock is frozen (elapsed can never advance) and the poll never succeeds: the
+    // retryCount bound is what keeps the loop finite. The loop must actually run to the retryCount
+    // limit (timeoutUs iterations) and return -ENODATA instead of spinning forever.
+    struct RsPingTargetInfo targetClockFail = {0};
+    RsPingMockClockReset(0, -1);
+    pingCb.taskAttr.packetInterval = 10;
+    pingCb.taskAttr.timeoutInterval = 5;
+    pingCb.udevCb.transMode = URMA_TM_RC;
+    pingCb.taskStatus = RS_PING_TASK_RUNNING;
+    targetClockFail.state = RS_PING_PONG_TARGET_READY;
+    mocker_invoke(clock_gettime, RsClockGetTimeStub, 6000);
+    mocker_invoke(RsUrmaPollJfc, RsUrmaPollJfcSeqStub, 6000);
+    mocker_invoke(usleep, RsUsleepStub, 6000);
+    ret = RsPingUrmaPollScq(&pingCb, &targetClockFail);
+    EXPECT_INT_EQ(ret, -ENODATA);
+    EXPECT_INT_EQ(targetClockFail.state, RS_PING_PONG_TARGET_ERROR);
+    // loop ran to the retryCount bound: timeoutUs=5000 -> 5000 poll iterations
+    EXPECT_INT_EQ(gRsPollCnt, 5000);
+    mocker_clean();
+
+    // Case 11: t1 was captured with a valid value, but the loop clock read then fails (tvNow stays 0):
+    // the raw delta is negative and the fallback estimates elapsed from the retry cadence. The first
+    // poll completes before any retry (retryCount = 0), so the pad sleep is exactly the interval
+    // instead of underflowing useconds_t into a multi-second sleep.
+    RsPingMockClockReset(0, 1); // frozen clock at 0, first poll completes
+    target.t1.tv_sec = 2;       // t1 2s in the past => raw delta = -2000000us
+    pingCb.taskAttr.packetInterval = 10;
+    pingCb.taskAttr.timeoutInterval = 5;
+    pingCb.udevCb.transMode = URMA_TM_RC;
+    mocker_invoke(clock_gettime, RsClockGetTimeStub, 20);
+    mocker_invoke(RsUrmaPollJfc, RsUrmaPollJfcSeqStub, 20);
+    mocker_invoke(usleep, RsUsleepStub, 20);
+    ret = RsPingUrmaPollScq(&pingCb, &target);
+    EXPECT_INT_EQ(ret, 0);
+    // pad sleep of exactly the full interval (10000us), not (useconds_t)(10000 - (-2000000))
+    EXPECT_INT_EQ(gRsUsleepCnt, 1);
+    EXPECT_INT_EQ((int)gRsUsleepMaxUs, 10000);
+    mocker_clean();
+
+    // Case 12: the clock read keeps failing while the poll succeeds only on the 3rd attempt: elapsed
+    // is estimated as retryCount x retry-interval (2 x 1us), so the pad sleep is interval - 2us —
+    // inside the timeout budget, and far from the multi-second underflow of the raw negative delta.
+    RsPingMockClockReset(0, 3); // frozen clock at 0, 3rd poll completes
+    target.t1.tv_sec = 2;       // t1 2s in the past => raw delta = -2000000us
+    pingCb.taskAttr.packetInterval = 10;
+    pingCb.taskAttr.timeoutInterval = 5;
+    pingCb.udevCb.transMode = URMA_TM_RC;
+    mocker_invoke(clock_gettime, RsClockGetTimeStub, 6000);
+    mocker_invoke(RsUrmaPollJfc, RsUrmaPollJfcSeqStub, 6000);
+    mocker_invoke(usleep, RsUsleepStub, 6000);
+    ret = RsPingUrmaPollScq(&pingCb, &target);
+    EXPECT_INT_EQ(ret, 0);
+    // 2 retry sleeps at 1us + 1 pad sleep of (10000 - 2*1) = 9998us
+    EXPECT_INT_EQ(gRsUsleepCnt, 3);
+    EXPECT_INT_EQ((int)gRsUsleepMaxUs, 9998);
     mocker_clean();
 }
 
@@ -1227,6 +1430,20 @@ void TcRsPingCommonInitJettyWithAttr()
     mocker(RsUrmaCreateJetty, 1, 0);
     ret = RsPingCommonInitJettyWithAttr(&pingCb, &attr, &jettyCb3);
     EXPECT_INT_EQ(ret, -EOPENSRC);
+    mocker_clean();
+
+    // RC mode must configure the max TA (err) timeout so error reporting never preempts a long
+    // configured ping timeout; capture the cfg passed to create_jetty to guard the value.
+    struct RsPingLocalJettyCb jettyCb4 = {0};
+    jettyCb4.sendJfc.jfc = &jfc;
+    jettyCb4.recvJfc.jfc = &jfc;
+    pingCb.udevCb.transMode = URMA_TM_RC;
+    gRsPingJettyCfgErrTimeout = 0;
+    mocker_invoke(RsUrmaCreateJetty, RsUrmaCreateJettyErrTimeoutCaptureStub, 1);
+    errno = 0;
+    ret = RsPingCommonInitJettyWithAttr(&pingCb, &attr, &jettyCb4);
+    EXPECT_INT_EQ(ret, -EOPENSRC);
+    EXPECT_INT_EQ(gRsPingJettyCfgErrTimeout, RS_PING_MAX_ERR_TIMEOUT);
     mocker_clean();
 }
 
@@ -1357,7 +1574,7 @@ void TcRsPingUrmaPostSendRc()
     pingCb.pingJetty.jetty = &jetty;
     pingCb.pingJetty.sendJfc.jfc = &jfc;
     mocker(RsGetJettyInfo, 1, 0);
-    mocker(gettimeofday, 1, 0);
+    mocker(clock_gettime, 1, 0);
     mocker(RsUrmaPostJettySendWr, 1, 0);
     ret = RsPingUrmaPostSend(&pingCb, &target);
     EXPECT_INT_EQ(ret, 0);
@@ -1376,7 +1593,7 @@ void TcRsPingUrmaPostSendRc()
     pingCb.pingJetty.jetty = &jetty;
     pingCb.pingJetty.sendJfc.jfc = &jfc;
     mocker(RsGetJettyInfo, 1, 0);
-    mocker(gettimeofday, 1, 0);
+    mocker(clock_gettime, 1, 0);
     mocker(RsUrmaPostJettySendWr, 1, -1);
     ret = RsPingUrmaPostSend(&pingCb, &target);
     EXPECT_INT_NE(ret, 0);
@@ -1552,6 +1769,16 @@ void TcRsPingUrmaPingCbInitTransMode()
     attr.ub.tpType = 0xFFFF;
     mocker_invoke(RsGetRsCb, RsGetRsCbUrmaStub, 1);
     ret = RsPingUrmaPingCbInit(0, &attr, &info, &devIndex, &pingCb);
+    EXPECT_INT_EQ(ret, -EINVAL);
+    mocker_clean();
+
+    // RC+UTP combination: rejected at init (RC is TP-based, UTP has no TP handle/PSN)
+    struct PingInitAttr attrRcUtp = {0};
+    attrRcUtp.version = 1;
+    attrRcUtp.ub.transMode = URMA_TM_RC;
+    attrRcUtp.ub.tpType = URMA_UTP;
+    mocker_invoke(RsGetRsCb, RsGetRsCbUrmaStub, 1);
+    ret = RsPingUrmaPingCbInit(0, &attrRcUtp, &info, &devIndex, &pingCb);
     EXPECT_INT_EQ(ret, -EINVAL);
     mocker_clean();
 
