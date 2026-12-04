@@ -25,7 +25,9 @@ target_sources(hccl_v2_utest PRIVATE
 # 覆盖路径宏，使测试在 /tmp 下构造假文件系统（HCA 枚举由 mock libibverbs 提供设备名）
 target_compile_definitions(hccl_v2_utest PRIVATE
     XML_PATH="/tmp/ut_virtualTopology.xml"
+    HCA_PORTS_PATH_TEMPLATE="/tmp/ut_hca/%s/ports"
     HCA_NET_PATH_TEMPLATE="/tmp/ut_hca/%s/device/net"
+    NET_CLASS_PATH_TEMPLATE="/tmp/ut_sysfs/net/%s"
 )
 
 # 拦截 getifaddrs/freeifaddrs，返回假网络接口数据
