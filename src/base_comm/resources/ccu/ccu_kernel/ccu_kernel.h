@@ -26,22 +26,14 @@
 #include "ccu_instr_info_v1.h"
 #include "ccu_rep_context_v1.h"
 
-#include "ccu_funccall_v1.h"
+#include "ccu_rep_v1.h"
 
 #include "hccl_types.h"
 #include "hcomm_primitives.h"
-#include "ccu_datatype_v1.h"
-#include "ccu_interface_assist_v1.h"
 
 #include "ccu_res_repo.h"
 #include "ccu_dev_mgr_imp.h" // CcuVersion
 
-#include "ccu_rep_jump_v1.h"
-#include "ccu_rep_jumplabel_v1.h"
-#include "ccu_rep_loopblock_v1.h"
-#include "ccu_rep_funcblock_v1.h"
-#include "ccu_rep_addr_funcblock_v1.h"
-#include "ccu_rep_addr_funccall_v1.h"
 #include "ccu_assist_pub.h"
 
 #ifndef CCU_PROFILING // 和hccl仓兼容性使用

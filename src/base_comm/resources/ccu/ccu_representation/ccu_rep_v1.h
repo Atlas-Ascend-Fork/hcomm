@@ -19,7 +19,6 @@
 #include "ccu_rep_sub_v1.h"
 
 #include "ccu_rep_jump_v1.h"
-#include "ccu_rep_jumplabel_v1.h"
 
 #include "ccu_rep_loopgroup_bundle_v1.h"
 
@@ -79,4 +78,4 @@
 #include "ccu_rep_load_add_imm.h"
 #include "ccu_rep_store_add_imm.h"
 
-#endif // HCCL_CCU_REPRESENTATION
+#endif // HCOMM_CCU_REPRESENTATION

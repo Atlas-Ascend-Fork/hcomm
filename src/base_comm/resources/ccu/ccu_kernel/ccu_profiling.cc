@@ -27,6 +27,9 @@ namespace hcomm {
 
 namespace {
 
+    // 一次通信任务拆成主循环段与剩余段两段下发
+    constexpr uint32_t LOOP_GROUP_SEGMENT_NUM = 2;
+
     void DumpCcuProfilingInfo(const std::vector<CcuProfilingInfo>& ccuProfilingInfo)
     {
         if (UNLIKELY(!HcclCheckLogLevel(HCCL_LOG_INFO))) {
@@ -176,7 +179,7 @@ HcclResult CcuProfiling::ResolveArgIndex(
 HcclResult CcuProfiling::ResolveArgIndex(
     const std::unordered_map<uint16_t, uint16_t>& varId2VarIdMap,
     const std::unordered_map<uint16_t, uint32_t>& varId2ArgIndexMap, const uint64_t* taskArgs, uint32_t argSize,
-    uint16_t varId, uint64_t& argValue)
+    uint16_t varId, uint64_t& argValue) const
 {
     uint32_t idx = 0;
     HcclResult ret = ResolveArgIndex(varId2VarIdMap, varId2ArgIndexMap, varId, idx);
@@ -381,7 +384,7 @@ HcclResult CcuProfiling::CollectLoopGroupProfilingInfo(
     // 步长 2：一次通信任务拆成两段下发——主循环段(loopParam 完整循环次数)和不足一轮的
     // 剩余段(parallelParam)，各建一个 LoopGroupBundle；故相邻两个 rep 属于同一任务，
     // rep[i] 取主循环段、rep[i+1] 取剩余段(见 CollectSingleLoopGroupProfiling)。
-    for (uint32_t i = 0; i < safeSize; i += 2) {
+    for (uint32_t i = 0; i < safeSize; i += LOOP_GROUP_SEGMENT_NUM) {
         CHK_RET(CollectSingleLoopGroupProfiling(i, repSize, taskArgs, argSize, varId2ArgIndexMap, varId2VarIdMap));
     }
     return HCCL_SUCCESS;
@@ -407,7 +410,7 @@ HcclResult CcuProfiling::GetCcuProfilingInfo(
         vec.clear();
         auto& ccuProfilingCache = repCtx_.GetProfilingInfo();
         auto& lgProfInfo = repCtx_.GetLGProfilingInfo();
-        size_t estimatedSize = ccuProfilingCache.size() + lgProfInfo.ccuProfilingInfos.size() * 2;
+        size_t estimatedSize = ccuProfilingCache.size() + lgProfInfo.ccuProfilingInfos.size() * LOOP_GROUP_SEGMENT_NUM;
         if (vec.capacity() < estimatedSize) {
             vec.reserve(estimatedSize);
         }

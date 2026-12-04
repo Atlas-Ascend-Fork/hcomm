@@ -46,6 +46,13 @@ namespace CcuRep {
         constexpr uint64_t LOOP_GSA_OFFSET_MASK = 0xFFFFFFFFULL;
         constexpr uint64_t LOOP_FIELD_MASK = 0x7FULL;
         constexpr uint64_t LSX_NUM_GUARD_JMP_OFFSET = 2; // 护栏跳距: 从 Jump 跳过陷阱 Wait 落到 lsx
+        // 操作数表的行下标，与 subtype 枚举值一一对应
+        constexpr size_t LOGIC_ROW_VAR_OP_VAR = 1;
+        constexpr size_t LOGIC_ROW_SELF_OP_VAR = 2;
+        constexpr size_t SHIFT_ROW_VAR_EQ_VAR_SHIFT = 1;
+        constexpr size_t SHIFT_ROW_VAR_SHIFT_ASSIGN = 2;
+        constexpr size_t SHIFT_ROW_ADDR_EQ_VAR_SHIFT = 3;
+        constexpr size_t SHIFT_ROW_ADDR_SHIFT_ASSIGN = 4;
 
         HcclResult GetUrmaChannel(ChannelHandle channelHandle, CcuUrmaChannel*& channelImpl)
         {
@@ -111,16 +118,16 @@ namespace CcuRep {
             {true, true},   // SELF_AND_VAR_VARIABLE、SELF_OR_VAR_VARIABLE、SELF_XOR_VAR_VARIABLE
         };
         static_assert(
-            static_cast<size_t>(AndSubType::VAR_AND_VAR_TO_VAR) == 1
-                && static_cast<size_t>(AndSubType::SELF_AND_VAR_VARIABLE) == 2,
+            static_cast<size_t>(AndSubType::VAR_AND_VAR_TO_VAR) == LOGIC_ROW_VAR_OP_VAR
+                && static_cast<size_t>(AndSubType::SELF_AND_VAR_VARIABLE) == LOGIC_ROW_SELF_OP_VAR,
             "LOGIC_OPERAND_TABLE rows must match AndSubType values");
         static_assert(
-            static_cast<size_t>(OrSubType::VAR_OR_VAR_TO_VAR) == 1
-                && static_cast<size_t>(OrSubType::SELF_OR_VAR_VARIABLE) == 2,
+            static_cast<size_t>(OrSubType::VAR_OR_VAR_TO_VAR) == LOGIC_ROW_VAR_OP_VAR
+                && static_cast<size_t>(OrSubType::SELF_OR_VAR_VARIABLE) == LOGIC_ROW_SELF_OP_VAR,
             "LOGIC_OPERAND_TABLE rows must match OrSubType values");
         static_assert(
-            static_cast<size_t>(XorSubType::VAR_XOR_VAR_TO_VAR) == 1
-                && static_cast<size_t>(XorSubType::SELF_XOR_VAR_VARIABLE) == 2,
+            static_cast<size_t>(XorSubType::VAR_XOR_VAR_TO_VAR) == LOGIC_ROW_VAR_OP_VAR
+                && static_cast<size_t>(XorSubType::SELF_XOR_VAR_VARIABLE) == LOGIC_ROW_SELF_OP_VAR,
             "LOGIC_OPERAND_TABLE rows must match XorSubType values");
 
         template <typename SubType>
@@ -150,10 +157,10 @@ namespace CcuRep {
             {true, true, true},    // ADDR_SHIFT_ASSIGN_VAR
         };
         static_assert(
-            static_cast<size_t>(ShiftSubType::VAR_EQUALS_VAR_SHIFT_VAR) == 1
-                && static_cast<size_t>(ShiftSubType::VAR_SHIFT_ASSIGN_VAR) == 2
-                && static_cast<size_t>(ShiftSubType::ADDR_EQUALS_VAR_SHIFT_VAR) == 3
-                && static_cast<size_t>(ShiftSubType::ADDR_SHIFT_ASSIGN_VAR) == 4,
+            static_cast<size_t>(ShiftSubType::VAR_EQUALS_VAR_SHIFT_VAR) == SHIFT_ROW_VAR_EQ_VAR_SHIFT
+                && static_cast<size_t>(ShiftSubType::VAR_SHIFT_ASSIGN_VAR) == SHIFT_ROW_VAR_SHIFT_ASSIGN
+                && static_cast<size_t>(ShiftSubType::ADDR_EQUALS_VAR_SHIFT_VAR) == SHIFT_ROW_ADDR_EQ_VAR_SHIFT
+                && static_cast<size_t>(ShiftSubType::ADDR_SHIFT_ASSIGN_VAR) == SHIFT_ROW_ADDR_SHIFT_ASSIGN,
             "SHIFT_OPERAND_TABLE rows must match ShiftSubType values");
 
         const ShiftOperandSpec* FindShiftOperandSpec(ShiftSubType subType)

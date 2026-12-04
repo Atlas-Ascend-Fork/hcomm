@@ -128,7 +128,7 @@ private:
     HcclResult ResolveArgIndex(
         const std::unordered_map<uint16_t, uint16_t>& varId2VarIdMap,
         const std::unordered_map<uint16_t, uint32_t>& varId2ArgIndexMap, const uint64_t* taskArgs, uint32_t argSize,
-        uint16_t varId, uint64_t& argValue);
+        uint16_t varId, uint64_t& argValue) const;
 
     CcuRep::CcuRepContext& repCtx_;
     std::string name_{};
