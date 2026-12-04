@@ -1700,6 +1700,20 @@ TEST_F(TestHcclThread, Ut_HcclDedicatedThreadAcquire_When_UseTypeInvalid_Return_
     EXPECT_EQ(ret, HCCL_E_PARA);
 }
 
+TEST_F(TestHcclThread, Ut_HcclDedicatedThreadAcquire_When_DevTypeLessThan950_Return_HCCL_E_NOT_SUPPORT)
+{
+    // 设备类型低于 950（如 910B），门控直接拒绝
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910B)).will(returnValue(HCCL_SUCCESS));
+
+    char commName[Hccl::ROOTINFO_IDENTIFIER_MAX_LENGTH] = {};
+    std::shared_ptr<hccl::hcclComm> hcclCommPtr = make_shared<hccl::hcclComm>(1, 1, commName);
+
+    ThreadHandle thread;
+    void* comm = static_cast<HcclComm>(hcclCommPtr.get());
+    HcclResult ret = HcclDedicatedThreadAcquire(comm, HCCL_DED_THREAD_TYPE_AICPU_LAUNCH, 2, &thread);
+    EXPECT_EQ(ret, HCCL_E_NOT_SUPPORT);
+}
+
 // 专用线程路径（ORDER_LAUNCH_DEVICE）UINT16_MAX 入口边界：65536 应被 HcclDeviceOrderThreadCreate 拦截
 TEST_F(TestHcclThread, Ut_HcclDedicatedThreadAcquire_When_DeviceOrderNotifyExceedsUint16Max_Expect_HCCL_E_PARA)
 {
