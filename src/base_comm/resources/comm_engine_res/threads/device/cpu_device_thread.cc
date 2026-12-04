@@ -180,6 +180,26 @@ HcclResult CpuDeviceThread::LocalChannelWriteWithNotifyNbi(
     return HCCL_SUCCESS;
 }
 
+HcclResult CpuDeviceThread::LocalChannelWriteReduceWithNotify(
+    const ChannelHandle channel, void* dst, const void* src, uint64_t count, HcommDataType dataType,
+    HcommReduceOp reduceOp, uint32_t notifyIdx) const
+{
+    // DPU 侧按该 op 走 inline-reduce-over-write：非尾片用 ROCE_WR_INLINE_REDUCE_OVER_WRITE，
+    // 尾片用 ROCE_WR_INLINE_REDUCE_OVER_WRITE_WITH_IMM 捎带 notify
+    DpuSqe sqe = {};
+    sqe.opKind = DPU_OP_CHANNEL_WRITE_REDUCE_WITH_NOTIFY;
+    sqe.u.channelWriteReduceWithNotify.channelHandle = channel;
+    sqe.u.channelWriteReduceWithNotify.dstAddr = ReinterpretAs<uint64_t>(dst);
+    sqe.u.channelWriteReduceWithNotify.srcAddr = ReinterpretAs<uint64_t>(src);
+    sqe.u.channelWriteReduceWithNotify.count = count;
+    sqe.u.channelWriteReduceWithNotify.dataType = static_cast<uint8_t>(dataType);
+    sqe.u.channelWriteReduceWithNotify.reduceOp = static_cast<uint8_t>(reduceOp);
+    sqe.u.channelWriteReduceWithNotify.notifyIdx = notifyIdx;
+    uint32_t taskId = 0;
+    CHK_RET(GetSqSubmitter().Submit(sqe, taskId));
+    return HCCL_SUCCESS;
+}
+
 HcclResult CpuDeviceThread::LocalChannelDrain(ChannelHandle channel) const
 {
     DpuSqe sqe = {};

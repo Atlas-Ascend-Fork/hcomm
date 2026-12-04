@@ -164,6 +164,13 @@ set(hccl_list
 
 add_library(hccl_llt SHARED  ${hccl_list})
 
+# UT 在 host 上验证 AICPU-ts 数据面实现：该 TU 依赖 RmaBufferLite，需按 device 分支编译
+# （两个 rma 源已在 orion_list 中编入 hccl_llt，不重复加入）。
+set_source_files_properties(
+    ${HCCL_CODE_ROOT}/src/base_comm/resources/comm_engine_res/threads/aicpu_ts_thread.cc
+    PROPERTIES COMPILE_DEFINITIONS CCL_KERNEL_AICPU
+)
+
 target_compile_definitions(hccl_llt PRIVATE
     OPEN_BUILD_PROJECT
     ENABLE_EXPERIMENTAL

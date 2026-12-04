@@ -60,10 +60,16 @@ public:
     HcclResult LocalNotifyRecord(ThreadHandle dstThread, uint32_t dstNotifyIdx) const override;
     HcclResult LocalNotifyWait(uint32_t notifyIdx, uint32_t timeout) const override;
 
+    // 注意：以下 LocalChannel* 系列为不合理接口封装——入参是裸 ChannelHandle，内部隐含句柄解包与
+    // device transport 强转，调用方无法从签名判断句柄的 host/device 语义。仅为兼容既有实现保留，
+    // 后续请勿参考或扩展此模式；新增能力请走统一句柄归一化与显式 device/host 边界。
     HcclResult LocalChannelNotifyWait(ChannelHandle channel, uint32_t notifyIdx, uint32_t timeout) const override;
     HcclResult LocalChannelNotifyRecord(ChannelHandle channel, uint32_t notifyIdx) const override;
     HcclResult LocalChannelDrain(ChannelHandle channel) const override;
     HcclResult LocalChannelFence(ChannelHandle channel) const override;
+    HcclResult LocalChannelWriteReduceWithNotify(
+        const ChannelHandle channel, void* dst, const void* src, uint64_t count, HcommDataType dataType,
+        HcommReduceOp reduceOp, uint32_t notifyIdx) const override;
 
     HcclResult LocalNotifyWaitById(uint32_t notifyId, uint32_t timeout) const override;
 
