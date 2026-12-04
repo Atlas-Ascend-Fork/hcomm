@@ -146,6 +146,9 @@ constexpr u64 MAX_MESH_FAILED_LIST_LEN = 1 * 1024 * 1024;
 
 constexpr u32 SOCKET_LINK_EXTRA_TIMEOUT = 40;
 
+// mesh 等晚到 root 的余量：mesh 截止 = acceptStart + linkTimeOut + 本值。
+constexpr u32 MESH_LATE_ROOT_WAIT = SOCKET_LINK_EXTRA_TIMEOUT / 2;
+
 constexpr u32 ONE_MILLISECOND_OF_USLEEP = 1000;
 
 // 临终遗言失败 rankId 列表的区间压缩编码段追加：单点 "a"、连续段 "a-b"，段间逗号分隔。

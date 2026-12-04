@@ -342,6 +342,60 @@ TEST_F(RankInfoDetectServiceTest, Ut_GetRankTable_When_Normal_Expect_Success)
     EXPECT_EQ(rankInfoDetectService_->GetRankTable(true), HcclResult::HCCL_SUCCESS);
 }
 
+TEST_F(RankInfoDetectServiceTest, Ut_GetRankTable_When_RecvFail_Expect_TolerateAndMarkFailed)
+{
+    IpAddress hostIp = rankInfoDetectService_->serverSocket_->GetLocalIp();
+    auto mockSocket0 = std::make_shared<Socket>(
+        hccpSocketHandle, hostIp, 12301, hostIp, "rank_info_test_0", SocketRole::SERVER, NicType::DEVICE_NIC_TYPE);
+    auto mockSocket1 = std::make_shared<Socket>(
+        hccpSocketHandle, hostIp, 12302, hostIp, "rank_info_test_1", SocketRole::SERVER, NicType::DEVICE_NIC_TYPE);
+    rankInfoDetectService_->connSockets_["0"] = mockSocket0;
+    rankInfoDetectService_->connSockets_["1"] = mockSocket1;
+    EXPECT_EQ(rankInfoDetectService_->connSockets_.size(), 2U);
+
+    RankTableInfo localRankTable;
+    localRankTable.version = "1.0";
+    localRankTable.rankCount = 1;
+    hccl::NewRankInfo rankInfo{};
+    rankInfo.rankId = 0;
+    rankInfo.rankLevelInfos.emplace_back(RankLevelInfo{});
+    localRankTable.ranks.emplace_back(rankInfo);
+    BinaryStream binaryStream;
+    EXPECT_EQ(localRankTable.GetBinStream(true, binaryStream), HCCL_SUCCESS);
+    binaryStream << rankInfoDetectService_->currentStep_;
+    vector<char> rankInfoMsg;
+    binaryStream.Dump(rankInfoMsg);
+
+    MOCKER(aclrtMallocHostWithCfg).stubs().will(returnValue(1));
+    MOCKER(HrtMallocHost).stubs().with(mockcpp::any()).will(returnValue((void*)rankInfoMsg.data()));
+    void* msg = rankInfoMsg.data();
+    u64 msgLen = rankInfoMsg.size();
+    u64& revMsgLen = msgLen;
+    MOCKER_CPP(&SocketAgent::RecvMsg)
+        .stubs()
+        .with(outBoundP(msg, msgLen), outBound(revMsgLen), mockcpp::any())
+        .will(returnValue(true))
+        .then(returnValue(false));
+
+    EXPECT_EQ(rankInfoDetectService_->GetRankTable(true), HcclResult::HCCL_SUCCESS);
+    EXPECT_EQ(rankInfoDetectService_->connSockets_.size(), 1U);
+    EXPECT_TRUE(rankInfoDetectService_->failedAgentIdList_ == "0" || rankInfoDetectService_->failedAgentIdList_ == "1");
+    EXPECT_EQ(rankInfoDetectService_->rankTable_.rankCount, 1U);
+}
+
+TEST_F(RankInfoDetectServiceTest, Ut_MarkSilentAgentFailed_When_VariousAgentId_Expect_OnlyValidMarked)
+{
+    rankInfoDetectService_->failedAgentIdList_.clear();
+    rankInfoDetectService_->MarkSilentAgentFailed("0000000000000005");
+    EXPECT_EQ(rankInfoDetectService_->failedAgentIdList_, "5");
+    rankInfoDetectService_->MarkSilentAgentFailed("");
+    rankInfoDetectService_->MarkSilentAgentFailed("abc");
+    rankInfoDetectService_->MarkSilentAgentFailed("12x3");
+    EXPECT_EQ(rankInfoDetectService_->failedAgentIdList_, "5");
+    rankInfoDetectService_->MarkSilentAgentFailed("0000000000000012");
+    EXPECT_EQ(rankInfoDetectService_->failedAgentIdList_, "5,12");
+}
+
 TEST_F(RankInfoDetectServiceTest, Ut_BroadcastRankTable_When_Normal_Expect_Success)
 {
     MOCKER_CPP(&RankInfoDispatcher::BroadcastRankTable)

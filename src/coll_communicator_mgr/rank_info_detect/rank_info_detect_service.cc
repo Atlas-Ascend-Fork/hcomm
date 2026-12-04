@@ -569,13 +569,21 @@ HcclResult RankInfoDetectService::GetRankTable(bool isInitCollect)
         // Init：从空表开始，全量 recv 所有连接（全是新连接）构建 rankTable_
         rankTable_ = RankTableInfo{};
         netLayerCheckInfos_.clear();
-        for (auto& iter : connSockets_) {
+        // 快照遍历，剔除收表失败的连接
+        auto sockets = SnapshotConnSockets();
+        for (auto& iter : sockets) {
             vector<char> rankInfoMsg{};
             SocketAgent socketAgent(iter.second.get());
             HcclResult ret = RecvRankInfoMsg(socketAgent, rankInfoMsg);
-            CHK_PRT_RET(
-                ret != HCCL_SUCCESS,
-                HCCL_ERROR("[RankInfoDetectService::%s] RecvRankInfoMsg failed, ret[%d].", __func__, ret), ret);
+            if (ret != HCCL_SUCCESS) {
+                // 连上但收不到表的 rank：记入失败列表、剔除连接后继续，不中断全组
+                HCCL_ERROR(
+                    "[RankInfoDetectService::%s] RecvRankInfoMsg failed, ret[%d], agentId[%s].", __func__,
+                    static_cast<int>(ret), iter.first.c_str());
+                MarkSilentAgentFailed(iter.first);
+                EraseIncompleteHandshakeConnection(iter.first, true);
+                continue;
+            }
             ret = ParseRankTable(rankInfoMsg, false);
             CHK_PRT_RET(
                 ret != HCCL_SUCCESS,
@@ -1028,6 +1036,24 @@ void RankInfoDetectService::EraseIncompleteHandshakeConnection(const std::string
         agentId.c_str(), static_cast<int>(isInitCollect));
 }
 
+// 收不到表的 rank 按其 agentId记入失败列表
+void RankInfoDetectService::MarkSilentAgentFailed(const std::string& agentId)
+{
+    u32 rankId = 0;
+    if (agentId.empty() || agentId.find_first_not_of("0123456789") != std::string::npos
+        || SalStrToULong(agentId, HCCL_BASE_DECIMAL, rankId) != HCCL_SUCCESS) {
+        HCCL_WARNING(
+            "[RankInfoDetectService::%s] invalid agentId[%s], cannot append to failed list.", __func__,
+            agentId.c_str());
+        return;
+    }
+    AppendFailedIdSegment(failedAgentIdList_, rankId, rankId);
+    HCCL_WARNING(
+        "[RankInfoDetectService::%s] agentId[%s] connected but rank table not received, rankId[%u] appended to "
+        "failed list.",
+        __func__, agentId.c_str(), rankId);
+}
+
 bool RankInfoDetectService::VerifyRemoteRankSize(u32& previousRankSize, u32 remoteRankSize) const
 {
     HCCL_INFO("[RankInfoDetectService::%s] start.", __func__);
@@ -1375,8 +1401,7 @@ HcclResult RankInfoDetectService::SetupScalable(u32 groupSize, const MeshMergeCa
     CHK_PRT_RET(
         ret != HCCL_SUCCESS && ret != HCCL_E_SUSPENDING,
         HCCL_ERROR("[RankInfoDetectService::%s] GetConnectionsScalable failed, ret[%d].", __func__, ret), ret);
-    const bool partialFailed = (ret == HCCL_E_SUSPENDING);
-    const bool zeroConnected = (GetConnSocketCount() == 0);
+    bool partialFailed = (ret == HCCL_E_SUSPENDING);
 
     // 2. 组内收集 localRankTable
     TRY_CATCH_RETURN(CHK_RET(GetRankTable(true)););
@@ -1395,11 +1420,13 @@ HcclResult RankInfoDetectService::SetupScalable(u32 groupSize, const MeshMergeCa
         }
     }
 
-    // 4. 组内广播全局表（直接复用 BroadcastRankTable：广播的已是 mesh 合并后的全局/缺员表）。
-    // 零连接跳过本组广播
+    // 4. 组内广播全局表（广播的已是 mesh 合并后的全局/缺员表）；连接全没了就跳过
+    const bool zeroConnected = (GetConnSocketCount() == 0);
     if (!zeroConnected) {
         TRY_CATCH_RETURN(CHK_RET(BroadcastRankTable()););
     }
+    // 失败列表非空说明表缺员，按部分失败上报
+    partialFailed = partialFailed || !failedAgentIdList_.empty();
     return partialFailed ? HCCL_E_SUSPENDING : HCCL_SUCCESS;
 }
 

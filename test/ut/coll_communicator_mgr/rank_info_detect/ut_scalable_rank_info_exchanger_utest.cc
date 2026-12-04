@@ -822,8 +822,8 @@ TEST_F(ScalableRankInfoExchangerTest, Ut_AcceptSmallerRootsCore_When_OnePeerFail
     ioOrder.clear();
 
     EXPECT_EQ(detect.AcceptSmallerRootsCore(60), HcclResult::HCCL_E_TIMEOUT); // 透出首个失败错误码
-    // 预算按剩余对端数切片：60/3=20、剩余/2=30、最后一个对端独享剩余预算，缺席对端不独占全量预算
-    EXPECT_EQ(acceptTimeouts, std::vector<u32>({20, 30, 60}));
+    // accept 侧不切片：每对端等满剩余预算（桩即时返回，均为 60）
+    EXPECT_EQ(acceptTimeouts, std::vector<u32>({60, 60, 60}));
     EXPECT_EQ(detect.partials_[0], std::vector<char>({'A'}));
     EXPECT_TRUE(detect.partials_[1].empty());                 // 超时对端空槽（状态未知，不反推）
     EXPECT_EQ(detect.partials_[2], std::vector<char>({'B'})); // peer 2 仍完成交换
@@ -1108,18 +1108,18 @@ TEST_F(ScalableRankInfoExchangerTest, Ut_Exchange_When_AcceptElapsed_Expect_Mesh
     incoming.clear();
     outgoing.clear();
 
-    // accept 起始时刻 0s：mesh 预算 = 100 - 10(elapsed) - 40(余量) = 50
+    // accept 起始时刻 0s：mesh 预算 = 100 + 20(MESH_LATE_ROOT_WAIT) - 10(elapsed) = 110
     const auto acceptStartTime = std::chrono::time_point<std::chrono::steady_clock>(std::chrono::seconds(0));
     EXPECT_EQ(detect.MeshExchangeRankInfo(RankTableInfo(), "", 8, acceptStartTime), HCCL_SUCCESS);
-    // 单对端独享全额预算 50s（若未扣 elapsed 会得 60，漏计的收集耗时恰好暴露算式错误）
-    EXPECT_EQ(getStatusTimeouts, std::vector<u32>({50}));
+    // 单对端独享全额预算 110s（若未扣 elapsed 会得 120，漏计的收集耗时恰好暴露算式错误）
+    EXPECT_EQ(getStatusTimeouts, std::vector<u32>({110}));
     EXPECT_EQ(detect.peerMeshStates_[1], MeshPeerState::CONNECT_TIMEOUT);
 }
 
-// mesh 预算 1s 兜底分支：剩余 ≤ SOCKET_LINK_EXTRA_TIMEOUT(40) 时退化 1s（缺员/零连接场景 accept 耗满
-// linkTimeOut 后 elapsed ≥ linkTimeOut-40 的实际路径）——linkTimeOut=100、accept 起点 0s、
-// now()=60s → 剩余 40 不大于余量 → timeoutSec=1，单对端以 1s 预等供建链超时
-TEST_F(ScalableRankInfoExchangerTest, Ut_Exchange_When_BudgetBelowMargin_Expect_FallbackToOneSecond)
+// 已用超过 linkTimeOut + MESH_LATE_ROOT_WAIT 时退化 MESH_LATE_ROOT_WAIT（缺员/零连接场景
+// accept 耗满 linkTimeOut 后的实际路径）——linkTimeOut=100、accept 起点 0s、
+// now()=125s → 100+20 < 125 → timeoutSec=20，单对端以 20s 预等供建链超时
+TEST_F(ScalableRankInfoExchangerTest, Ut_Exchange_When_BudgetBelowMargin_Expect_FallbackToLateRootWait)
 {
     ScalableRankInfoExchanger detect(0, 0);
     auto info = MakeServerInfo(2, 0, 1);
@@ -1141,10 +1141,10 @@ TEST_F(ScalableRankInfoExchangerTest, Ut_Exchange_When_BudgetBelowMargin_Expect_
     fallbackEnvSocketConfig.linkTimeOut.isParsed = true;
     MOCKER_CPP(&EnvConfig::GetSocketConfig).stubs().will(returnValue(fallbackEnvSocketConfig));
 
-    // 固定时钟 60s：剩余 100-60=40，不大于 40 余量 → 兜底 1s
+    // 固定时钟 125s：100+20 < 125 →  MESH_LATE_ROOT_WAIT=20s
     MOCKER_CPP(&std::chrono::steady_clock::now)
         .stubs()
-        .will(returnValue(std::chrono::time_point<std::chrono::steady_clock>(std::chrono::seconds(60))));
+        .will(returnValue(std::chrono::time_point<std::chrono::steady_clock>(std::chrono::seconds(125))));
 
     getStatusTimeouts.clear();
     MOCKER_CPP(&Socket::GetStatus).stubs().will(invoke(StubGetStatusAlwaysTimeout));
@@ -1154,8 +1154,8 @@ TEST_F(ScalableRankInfoExchangerTest, Ut_Exchange_When_BudgetBelowMargin_Expect_
 
     const auto acceptStartTime = std::chrono::time_point<std::chrono::steady_clock>(std::chrono::seconds(0));
     EXPECT_EQ(detect.MeshExchangeRankInfo(RankTableInfo(), "", 8, acceptStartTime), HCCL_SUCCESS);
-    // 兜底预算 1s（若误走正常分支会得 0 或 100-60-40=0 的 max(…,1) 混淆——精确断言 1 区分）
-    EXPECT_EQ(getStatusTimeouts, std::vector<u32>({1}));
+    // 兜底预算 20s
+    EXPECT_EQ(getStatusTimeouts, std::vector<u32>({20}));
     EXPECT_EQ(detect.peerMeshStates_[1], MeshPeerState::CONNECT_TIMEOUT);
 }
 
