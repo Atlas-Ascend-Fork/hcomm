@@ -680,10 +680,17 @@ classDiagram
 | Host URMA | `COMM_ENGINE_CPU` | `COMM_PROTOCOL_UB_CTP`/`COMM_PROTOCOL_UBC_TP` | `HostCpuUrmaChannel` | Single-connection jetty read/write |
 | Device-side channel | `COMM_ENGINE_AICPU`/`COMM_ENGINE_AIV`, etc. | See each protocol | Not in this module | Located in sibling `aicpu/` and `aiv/` directories |
 
+**RoCE port binding**
+
+When `exchangeAllMems = false`, Host RoCE channels use these optional lists in `/etc/hcomm.cfg`, with the physical device ID as the key suffix. Each list accepts up to 32 comma-separated values and is cycled independently starting with QP 0. Configuration is cached per device after the first successful read.
+
+- `qp_net_port_index_0=0,1`: network-side bond member ports for device 0, indexed from 0. The NIC driver determines which ports are supported. An empty or absent list skips binding.
+- `qp_bus_port_index_0=0,1`: bus-side ports for device 0. When `lbMax > 0`, each port used must be less than `lbMax`; an empty or absent list selects `qpIndex % lbMax`. When `lbMax = 0`, the bus-side setting is skipped.
+
 **Constraint specifications**
 
 1. **Single-WR limit**: Read/Write/WRITE_WITH_IMM share `maxMsgSize_`, which comes from `CpuRoceEndpoint::GetCapabilities` (ultimately queried through `RaRdevGetAttr`). If it is 0, `ParseInputParam` returns `HCCL_E_PARA` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:252-259`).
-2. **QP count**: when `lbMax_ > 0` and `queueNum == 1`, connections are created according to `lbMax_`; otherwise according to `queueNum`. `wqeNums_` is initialized to `connNum_` zeros (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:331-332`).
+2. **QP count**: when `lbMax_ > 0` and `queueNum == 1`, connections are created according to `lbMax_`; otherwise according to `queueNum`. `wqeNums_` is initialized to `connNum_` zeros (source: `HostCpuRoceChannel::BuildConnection()`).
 3. **First-level slicing**: `chunkSizePerQp = max(qpThreshold, ceil(len/qpNum))`; a QP assigned zero length still posts an empty WR (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:818-824`).
 4. **Second-level slicing**: `wrNum = DivCeil(len, maxMsgSize_)`; when `len == 0`, `wrNum = 1` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:873`).
 5. **Tail-slice flags**: the tail slice always uses `IBV_SEND_SIGNALED | IBV_SEND_FENCE`; when strict ordering is required (`fenceFlag_ == true`), the first slice additionally sets `IBV_SEND_FENCE`; intermediate slices have no flags (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:883-888`).

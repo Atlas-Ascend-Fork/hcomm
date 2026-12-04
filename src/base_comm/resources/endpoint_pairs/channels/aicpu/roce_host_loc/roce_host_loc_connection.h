@@ -57,6 +57,8 @@ public:
 
     std::string Describe() const;
     Hccl::QpInfo& GetQpInfo() { return qpInfo_; }
+    void SetLbValue(s32 lbValue) { qpInfo_.lbValue = lbValue; }
+    void SetLagPort(uint16_t lagPort) { qpInfo_.lagPort = lagPort; }
 
     HcclResult BuildSqContext(SqContext* context);
     HcclResult BuildCqContext(CqContext* context);

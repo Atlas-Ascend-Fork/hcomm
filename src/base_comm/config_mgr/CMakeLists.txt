@@ -12,6 +12,7 @@ set(src_list
     base_config.cc
     config_mgr.cc
     config_mgr_proc.cc
+    roce_port_binding_config.cc
 )
 
 if(TARGET hcomm_base_obj)

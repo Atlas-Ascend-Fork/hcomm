@@ -87,7 +87,7 @@ base_comm/
 BaseCommMgr（进程级树根，base_comm 唯一新增单例；存量函数级 static 工厂见 R1 例外清单，由 R8 锚定）
 ├── [基础设施] isDeInited_ / lastDeinitWasReset_                   ← 声明最前 = 全树最后死
 ├── Legacy950ResMgrProc    legacy950 单例锚定节点（libhccl_v2.so，只锚定不入树）
-├── ConfigMgrProc          配置（ConfigMgr 值成员；CommConfiger 转发）
+├── ConfigMgrProc          配置（ConfigMgr 持有 EnvRdmaConfig 和 RocePortBindingConfig，后者按物理设备 ID 缓存 /etc/hcomm.cfg 端口列表；CommConfiger 转发）
 ├── DlsymProc              动态库符号表（DlUrmaFunction）
 ├── DfxProc                异常上报 / profiling
 ├── EndpointProcMgr        进程级网络资源：网卡/连接表 + ServerSocketMgr

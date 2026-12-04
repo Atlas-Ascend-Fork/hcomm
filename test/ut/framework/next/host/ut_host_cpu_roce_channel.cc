@@ -20,6 +20,7 @@
 #include "cpu_roce_endpoint.h"
 #include "buffer/local_rdma_rma_buffer_v2.h"
 #include "host/host_cpu_roce_channel.h"
+#include "config_mgr/roce_port_binding_config.h"
 #include "network_api_exception.h"
 #include "sockets/socket_mgr.h"
 #include "host/host_rdma_connection.h"
@@ -335,6 +336,8 @@ protected:
         channelDesc.memHandles = &memHandle_;
         channelDesc.memHandleNum = 1;
         channelDesc.exchangeAllMems = false;
+        // 通道用例隔离设备级缓存；真实读取及缓存行为由 RocePortBindingConfigTest 覆盖。
+        MOCKER_CPP(&RocePortBindingConfig::Get).stubs().will(returnValue(HCCL_SUCCESS));
         g_capturedPosts.clear();
         g_capturedExtPosts.clear();
         g_capturedExtSends.clear();
@@ -349,6 +352,14 @@ protected:
         std::cout << "A Test case in HostCpuRoceChannelTest TearDown" << std::endl;
         delete fakeSocket;
     }
+    std::unique_ptr<HostCpuRoceChannel> CreateChannelForPortTest(int lbMax)
+    {
+        auto channel = std::make_unique<HostCpuRoceChannel>(endpointHandle, channelDesc, COMM_ENGINE_RESERVED);
+        channel->local_.devicePhyId = 2;
+        endpoint->capabilities_.lbMax = lbMax;
+        return channel;
+    }
+
     void SetupSuccessfulConnectionMocks()
     {
         DevType devType = DevType::DEV_TYPE_950;
@@ -3524,30 +3535,77 @@ TEST_F(HostCpuRoceChannelTest, Ut_BuildConnection_When_PortsCountLessThanLoopTim
     EXPECT_EQ(impl->connections_[3]->qpInfo_.udpSport, 10002u);
 }
 
-// BC4: exchangeAllMems=true（hixl场景）→ 即使 srcPortList 可用，udpSport 仍为 0
-TEST_F(HostCpuRoceChannelTest, Ut_BuildConnection_When_ExchangeAllMemsTrue_Expect_AllUdpSportZero)
+TEST_F(HostCpuRoceChannelTest, Ut_BuildConnection_Expect_PerQpPorts)
 {
     SetupBcMocks();
-    auto& portMap = Hccl::EnvConfig::GetInstance().rdmaCfg.multiQpSrcPortConfig_.ipPairToPorts;
-    portMap.clear();
-    portMap["1.0.0.0,2.0.0.0"] = {10001, 10002};
+    uint16_t srcPorts[] = {10001, 10002, 10003};
+    channelDesc.roceAttr.srcPortList = srcPorts;
+    const uint16_t unbound = 0;
+    const struct {
+        u32 queueNum;
+        int lbMax;
+        std::vector<uint16_t> netPorts;
+        std::vector<uint16_t> busPorts;
+        HcclResult result;
+        std::vector<uint16_t> expectedNet;
+        std::vector<int> expectedBus;
+    } cases[] = {
+        {1, 4, {31, 0}, {2, 1, 0, 10}, HCCL_E_PARA, {}, {}},
+        {3, 4, {65534, 0}, {2, 1, 0, 10}, HCCL_SUCCESS, {65535, 1, 65535}, {2, 1, 0}},
+        {1, 4, {7, 8}, {2, 3}, HCCL_SUCCESS, {8, 9, 8, 9}, {2, 3, 2, 3}},
+        {1, 0, {7}, {2}, HCCL_SUCCESS, {8}, {-1}},
+        {3, 2, {}, {}, HCCL_SUCCESS, {unbound, unbound, unbound}, {0, 1, 0}},
+    };
+    for (const auto& tc : cases) {
+        SCOPED_TRACE(testing::Message() << "queueNum=" << tc.queueNum << " lbMax=" << tc.lbMax);
+        MOCKER_CPP(&RocePortBindingConfig::Get).reset();
+        MOCKER_CPP(&RocePortBindingConfig::Get)
+            .expects(once())
+            .with(mockcpp::any(), outBound(tc.netPorts), outBound(tc.busPorts))
+            .will(returnValue(HCCL_SUCCESS));
+        channelDesc.roceAttr.queueNum = tc.queueNum;
+        auto channel = CreateChannelForPortTest(tc.lbMax);
+        ASSERT_EQ(channel->ParseInputParam(), HCCL_SUCCESS);
+        ASSERT_EQ(channel->BuildConnection(), tc.result);
+        ASSERT_EQ(channel->connections_.size(), tc.expectedNet.size());
+        ASSERT_EQ(channel->connections_.size(), tc.expectedBus.size());
+        for (size_t i = 0; i < tc.expectedBus.size(); ++i) {
+            const auto& conn = channel->connections_[i];
+            EXPECT_EQ(conn->GetQpInfo().lagPort, tc.expectedNet[i]);
+            EXPECT_EQ(conn->qpInfo_.lbValue, tc.expectedBus[i]);
+            EXPECT_EQ(conn->qpInfo_.udpSport, srcPorts[i % tc.queueNum]);
+        }
+    }
+}
 
-    auto impl = std::make_unique<hcomm::HostCpuRoceChannel>(endpointHandle, channelDesc, COMM_ENGINE_RESERVED);
-    Endpoint* localEpPtr = reinterpret_cast<Endpoint*>(endpointHandle);
-    impl->local_.ep = localEpPtr->GetEndpointDesc();
-    impl->remote_.ep = channelDesc.remoteEndpoint;
-    impl->lbMax_ = 0;
-    impl->channelDesc_.roceAttr.queueNum = 2;
-    impl->channelDesc_.exchangeAllMems = true;
-    impl->local_.socket = fakeSocket;
-    impl->local_.rdmaHandle = (void*)0x1000000;
+TEST_F(HostCpuRoceChannelTest, Ut_ParseInputParam_When_PortConfigFails_Expect_PropagateError)
+{
+    MOCKER_CPP(&RocePortBindingConfig::Get).reset();
+    MOCKER_CPP(&RocePortBindingConfig::Get).expects(once()).will(returnValue(HCCL_E_PARA));
+    auto channel = CreateChannelForPortTest(4);
+    EXPECT_EQ(channel->ParseInputParam(), HCCL_E_PARA);
+}
 
-    EXPECT_EQ(impl->BuildConnection(), HCCL_SUCCESS);
-    ASSERT_EQ(impl->connections_.size(), 2u);
-    EXPECT_EQ(impl->connections_[0]->qpInfo_.udpSport, 0u);
-    EXPECT_EQ(impl->connections_[1]->qpInfo_.udpSport, 0u);
+TEST_F(HostCpuRoceChannelTest, Ut_BuildConnection_When_ExchangeAllMems_Expect_IgnorePortLists)
+{
+    SetupBcMocks();
+    MOCKER_CPP(&RocePortBindingConfig::Get).reset();
+    MOCKER_CPP(&RocePortBindingConfig::Get).expects(never());
+    MOCKER(HcommMemGetAllMemHandles).stubs().will(returnValue(static_cast<HcommResult>(HCCL_SUCCESS)));
+    uint16_t srcPorts[] = {10001, 10002};
+    channelDesc.roceAttr.queueNum = 2;
+    channelDesc.roceAttr.srcPortList = srcPorts;
+    channelDesc.exchangeAllMems = true;
+    auto channel = CreateChannelForPortTest(4);
 
-    portMap.clear();
+    ASSERT_EQ(channel->ParseInputParam(), HCCL_SUCCESS);
+    ASSERT_EQ(channel->BuildConnection(), HCCL_SUCCESS);
+    ASSERT_EQ(channel->connections_.size(), 2U);
+    for (size_t i = 0; i < channel->connections_.size(); ++i) {
+        EXPECT_EQ(channel->connections_[i]->GetQpInfo().lagPort, 0);
+        EXPECT_EQ(channel->connections_[i]->qpInfo_.lbValue, static_cast<int>(i));
+        EXPECT_EQ(channel->connections_[i]->qpInfo_.udpSport, 0U);
+    }
 }
 
 // 拆拍改造后收发走 IRecv：对端声明尺寸为 0 的注入桩

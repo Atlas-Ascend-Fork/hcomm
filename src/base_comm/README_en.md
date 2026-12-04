@@ -105,7 +105,7 @@ BaseCommMgr (process-level root, the only newly-added singleton in base_comm;
 pre-existing function-static factories are listed in R1 exceptions, anchored per R8)
 ├── [Infrastructure] isDeInited_ / lastDeinitWasReset_                   ← declared first = dies last
 ├── Legacy950ResMgrProc    legacy950 singleton anchor node (libhccl_v2.so, anchored only, not in tree)
-├── ConfigMgrProc          configuration (ConfigMgr value member; CommConfiger forwards)
+├── ConfigMgrProc          configuration (ConfigMgr holds EnvRdmaConfig and RocePortBindingConfig, which caches port lists from /etc/hcomm.cfg per physical device; CommConfiger forwards)
 ├── DlsymProc              dynamic library symbol table (DlUrmaFunction)
 ├── DfxProc                exception reporting / profiling
 ├── EndpointProcMgr        network base: process-level netdev/connection tables + ServerSocketMgr

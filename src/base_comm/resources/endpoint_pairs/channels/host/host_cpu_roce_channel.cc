@@ -242,6 +242,7 @@ HcclResult HostCpuRoceChannel::ParseInputParam()
             auto* localRdmaBuffer = static_cast<Hccl::LocalRdmaRmaBuffer*>(channelDesc_.memHandles[i]);
             localRmaBuffers_.emplace_back(localRdmaBuffer);
         }
+        CHK_RET(GetConfigMgr().GetRocePortBindingConfig().Get(local_.devicePhyId, netPorts_, busPorts_));
     }
 
     auto* localCpuRoceEpPtr = dynamic_cast<CpuRoceEndpoint*>(local_.epPtr);
@@ -283,6 +284,7 @@ HcclResult HostCpuRoceChannel::BuildSocket()
 HostRdmaConnection::RoceAttr HostCpuRoceChannel::BuildRoceAttrFromDesc() const
 {
     HostRdmaConnection::RoceAttr roceAttr;
+    roceAttr.queueNum = channelDesc_.roceAttr.queueNum;
     roceAttr.sl = channelDesc_.roceAttr.sl;
     roceAttr.tc = channelDesc_.roceAttr.tc;
     roceAttr.retryCnt = channelDesc_.roceAttr.retryCnt;
@@ -302,6 +304,7 @@ HcclResult HostCpuRoceChannel::BuildConnection()
     } else {
         loopTimes = channelDesc_.roceAttr.queueNum;
     }
+    CHK_RET(CheckRoceBusPorts(busPorts_, loopTimes, lbMax_));
     HostRdmaConnection::RoceAttr roceAttr = BuildRoceAttrFromDesc();
     for (u32 i = 0; i < loopTimes; i++) {
         std::unique_ptr<HostRdmaConnection> conn;
@@ -310,28 +313,36 @@ HcclResult HostCpuRoceChannel::BuildConnection()
         CHK_PTR_NULL(conn);
         CHK_RET(conn->Init());
         conn->SetRoceAttr(roceAttr);
-        if (lbMax_ > 0) {
-            conn->SetLbValue(static_cast<s32>(i % lbMax_));
-        }
-        conn->SetUdpSport(
-            (!channelDesc_.exchangeAllMems && channelDesc_.roceAttr.srcPortList != nullptr) ?
-                static_cast<u32>(channelDesc_.roceAttr.srcPortList[i % channelDesc_.roceAttr.queueNum]) :
-                0);
-        HCCL_INFO(
-            "[%s::%s] QpInfo[%u]: lbValue[%d], serviceLevel[%u], trafficClass[%u], "
-            "retryCnt[%u], retryInterval[%u], udpSport[%u], sqDepth[%u], scqDepth[%u].",
-            channelClassName_, __func__, i, (lbMax_ > 0) ? static_cast<s32>(i % lbMax_) : -1, roceAttr.sl, roceAttr.tc,
-            roceAttr.retryCnt, roceAttr.retryInterval,
-            (!channelDesc_.exchangeAllMems && channelDesc_.roceAttr.srcPortList != nullptr) ?
-                static_cast<u32>(channelDesc_.roceAttr.srcPortList[i % channelDesc_.roceAttr.queueNum]) :
-                0,
-            roceAttr.sqDepth, roceAttr.scqDepth);
+        ConfigureQp(*conn, i);
         connections_.emplace_back(std::move(conn));
     }
     connNum_ = connections_.size();
     wqeNums_.resize(connNum_, 0);
     HCCL_INFO("[%s::%s] Success, Qp count = %u", channelClassName_, __func__, connNum_);
     return HCCL_SUCCESS;
+}
+
+void HostCpuRoceChannel::ConfigureQp(HostRdmaConnection& conn, u32 qpIndex) const
+{
+    const auto& roceAttr = conn.GetRoceAttr();
+    s32 lbValue = -1;
+    if (lbMax_ > 0) {
+        const u32 port = busPorts_.empty() ? qpIndex % lbMax_ : busPorts_[qpIndex % busPorts_.size()];
+        lbValue = static_cast<s32>(port);
+        conn.SetLbValue(lbValue);
+    }
+    const auto* srcPortList = channelDesc_.roceAttr.srcPortList;
+    const u32 udpSport = (!channelDesc_.exchangeAllMems && srcPortList != nullptr) ?
+                             static_cast<u32>(srcPortList[qpIndex % roceAttr.queueNum]) :
+                             0;
+    conn.SetUdpSport(udpSport);
+    const uint16_t lagPort = netPorts_.empty() ? 0 : netPorts_[qpIndex % netPorts_.size()] + 1;
+    conn.SetLagPort(lagPort);
+    HCCL_INFO(
+        "[%s::%s] QpInfo[%u]: lbValue[%d], serviceLevel[%u], trafficClass[%u], "
+        "retryCnt[%u], retryInterval[%u], udpSport[%u], sqDepth[%u], scqDepth[%u], lagPort[%u].",
+        channelClassName_, __func__, qpIndex, lbValue, roceAttr.sl, roceAttr.tc, roceAttr.retryCnt,
+        roceAttr.retryInterval, udpSport, roceAttr.sqDepth, roceAttr.scqDepth, static_cast<u32>(lagPort));
 }
 
 HcclResult HostCpuRoceChannel::BuildNotify()

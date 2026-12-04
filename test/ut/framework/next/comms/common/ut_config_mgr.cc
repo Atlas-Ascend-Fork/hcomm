@@ -561,3 +561,163 @@ TEST(ConfigMgrTest, Ut_EnvField_NoParser_Expect_Error)
     EnvField<uint32_t> field("HCOMM_TEST_NO_PARSER", 0U, nullptr);
     EXPECT_NE(field.Parse(), HCCL_SUCCESS);
 }
+
+class RocePortBindingConfigTest : public testing::Test {
+protected:
+    void TearDown() override { GlobalMockObject::verify(); }
+};
+
+static void StubRocePortConfig(uint32_t phyId, HccnCfgKey key, std::string value, unsigned int callCount = 1)
+{
+    RaInfo info{NETWORK_PEER_ONLINE, phyId};
+    unsigned int length = value.empty() ? 0U : static_cast<unsigned int>(value.size() + 1);
+    MOCKER(RaGetHccnCfg)
+        .expects(exactly(callCount))
+        .with(mirror(&info, sizeof(info)), eq(key), outBoundP(value.data(), value.size() + 1), outBoundP(&length))
+        .will(returnValue(0));
+}
+
+TEST_F(RocePortBindingConfigTest, ConcurrentAccessCachesPerDeviceAndReturnsCopies)
+{
+    RocePortBindingConfig config;
+    const struct {
+        const char* netPorts;
+        const char* busPorts;
+        std::vector<uint16_t> expectedNetPorts;
+        std::vector<uint16_t> expectedBusPorts;
+    } cases[] = {
+        {"32,65534", "", {32, 65534}, {}},
+        {"", "33,65535", {}, {33, 65535}},
+        {"", "", {}, {}},
+    };
+    for (size_t i = 0; i < 3; ++i) {
+        const uint32_t phyId = static_cast<uint32_t>(i + 1);
+        StubRocePortConfig(phyId, HCCN_CFG_QP_NET_PORT_INDEX, cases[i].netPorts);
+        StubRocePortConfig(phyId, HCCN_CFG_QP_BUS_PORT_INDEX, cases[i].busPorts);
+    }
+    for (size_t i = 0; i < 3; ++i) {
+        const uint32_t phyId = static_cast<uint32_t>(i + 1);
+        std::atomic<size_t> ready{0};
+        auto readConfig = [&]() {
+            SCOPED_TRACE(i);
+            ready.fetch_add(1);
+            while (ready.load() != 2) {
+                std::this_thread::yield();
+            }
+            std::vector<uint16_t> netPorts;
+            std::vector<uint16_t> busPorts;
+            for (size_t pass = 0; pass < 2; ++pass) {
+                ASSERT_EQ(config.Get(phyId, netPorts, busPorts), HCCL_SUCCESS);
+                EXPECT_EQ(netPorts, cases[i].expectedNetPorts);
+                EXPECT_EQ(busPorts, cases[i].expectedBusPorts);
+                netPorts = {9};
+                busPorts = {3};
+            }
+        };
+        std::thread reader(readConfig);
+        readConfig();
+        reader.join();
+    }
+}
+
+TEST_F(RocePortBindingConfigTest, ParsesPortListsAndLimits)
+{
+    std::string maxPorts = "0";
+    for (unsigned int i = 1; i < 32U; ++i) {
+        maxPorts += ",0";
+    }
+    const struct {
+        std::string value;
+        std::vector<uint16_t> expected;
+    } cases[] = {
+        {"0,1,2 \t\r\n", {0, 1, 2}},
+        {" 0,+1,0x1f\r", {0, 1, 31}},
+        {"010,0x10", {8, 16}},
+        {maxPorts, std::vector<uint16_t>(32U, 0)},
+    };
+    for (const auto& tc : cases) {
+        SCOPED_TRACE(tc.value);
+        RocePortBindingConfig config;
+        StubRocePortConfig(0, HCCN_CFG_QP_NET_PORT_INDEX, tc.value);
+        StubRocePortConfig(0, HCCN_CFG_QP_BUS_PORT_INDEX, tc.value);
+        std::vector<uint16_t> netPorts;
+        std::vector<uint16_t> busPorts;
+        ASSERT_EQ(config.Get(0, netPorts, busPorts), HCCL_SUCCESS);
+        EXPECT_EQ(netPorts, tc.expected);
+        EXPECT_EQ(busPorts, tc.expected);
+        GlobalMockObject::verify();
+    }
+}
+
+TEST_F(RocePortBindingConfigTest, PortListLimitsAndInvalidValues)
+{
+    std::string maxPorts = "0";
+    for (unsigned int i = 1; i < 32U; ++i) {
+        maxPorts += ",0";
+    }
+    const struct {
+        HccnCfgKey key;
+        std::string value;
+    } cases[] = {
+        {HCCN_CFG_QP_NET_PORT_INDEX, "65535"},
+        {HCCN_CFG_QP_BUS_PORT_INDEX, "65536"},
+        {HCCN_CFG_QP_NET_PORT_INDEX, "0,,1"},
+        {HCCN_CFG_QP_NET_PORT_INDEX, "0abc,1"},
+        {HCCN_CFG_QP_BUS_PORT_INDEX, "0,1abc\r"},
+        {HCCN_CFG_QP_NET_PORT_INDEX, "0, \r\n"},
+        {HCCN_CFG_QP_NET_PORT_INDEX, " \t\r\n"},
+        {HCCN_CFG_QP_NET_PORT_INDEX, "0 ,1"},
+        {HCCN_CFG_QP_NET_PORT_INDEX, "-1\r"},
+        {HCCN_CFG_QP_NET_PORT_INDEX, "999999999999999999999999999999999999"},
+        {HCCN_CFG_QP_NET_PORT_INDEX, maxPorts + ",0\r"},
+    };
+    for (const auto& tc : cases) {
+        SCOPED_TRACE(tc.value);
+        RocePortBindingConfig config;
+        if (tc.key == HCCN_CFG_QP_BUS_PORT_INDEX) {
+            StubRocePortConfig(0, HCCN_CFG_QP_NET_PORT_INDEX, "7");
+        }
+        StubRocePortConfig(0, tc.key, tc.value);
+        std::vector<uint16_t> netPorts{1};
+        std::vector<uint16_t> busPorts{2};
+        EXPECT_EQ(config.Get(0, netPorts, busPorts), HCCL_E_PARA);
+        EXPECT_EQ(netPorts, (std::vector<uint16_t>{1}));
+        EXPECT_EQ(busPorts, (std::vector<uint16_t>{2}));
+        GlobalMockObject::verify();
+    }
+}
+
+TEST_F(RocePortBindingConfigTest, RejectsInvalidDeviceWithoutReading)
+{
+    MOCKER(RaGetHccnCfg).expects(never());
+    RocePortBindingConfig config;
+    std::vector<uint16_t> netPorts;
+    std::vector<uint16_t> busPorts;
+    EXPECT_EQ(config.Get(MAX_MODULE_DEVICE_NUM, netPorts, busPorts), HCCL_E_PARA);
+    EXPECT_EQ(config.Get(UINT32_MAX, netPorts, busPorts), HCCL_E_PARA);
+}
+
+TEST_F(RocePortBindingConfigTest, FailedLoadPreservesOutputAndCanRetry)
+{
+    RocePortBindingConfig config;
+    StubRocePortConfig(2, HCCN_CFG_QP_NET_PORT_INDEX, "7", 2);
+    RaInfo info{NETWORK_PEER_ONLINE, 2};
+    std::string value = "1";
+    unsigned int length = static_cast<unsigned int>(value.size() + 1);
+    MOCKER(RaGetHccnCfg)
+        .expects(exactly(2))
+        .with(
+            mirror(&info, sizeof(info)), eq(HCCN_CFG_QP_BUS_PORT_INDEX), outBoundP(value.data(), value.size() + 1),
+            outBoundP(&length))
+        .will(returnValue(-1))
+        .then(returnValue(0));
+
+    std::vector<uint16_t> netPorts{9};
+    std::vector<uint16_t> busPorts{3};
+    EXPECT_EQ(config.Get(2, netPorts, busPorts), HCCL_E_PARA);
+    EXPECT_EQ(netPorts, (std::vector<uint16_t>{9}));
+    EXPECT_EQ(busPorts, (std::vector<uint16_t>{3}));
+    ASSERT_EQ(config.Get(2, netPorts, busPorts), HCCL_SUCCESS);
+    EXPECT_EQ(netPorts, (std::vector<uint16_t>{7}));
+    EXPECT_EQ(busPorts, (std::vector<uint16_t>{1}));
+}

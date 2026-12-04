@@ -2451,6 +2451,28 @@ STATIC void RsTypicalQpModifyUdpSport(struct RsQpCb *qpCb, uint32_t udpSport)
     qpCb->udpSport = udpSport;
 }
 
+STATIC int RsTypicalQpModifyLagPort(struct RsQpCb *qpCb, uint32_t lagPort, bool isStateRtr)
+{
+    struct ibv_qp_attr_extend attr = {0};
+    const bool bindAtRtr = qpCb->rdevCb->directFlag == DIRECT_FLAG_UB;
+    int ret;
+
+    if (qpCb->rdevCb->ibCtxEx == NULL || lagPort == 0 || isStateRtr != bindAtRtr) {
+        return 0;
+    }
+
+    hccp_info_rma("qpn:%u lagPort:%u", qpCb->ibQp->qp_num, lagPort);
+    attr.qp = qpCb->ibQp;
+    attr.lag_port = lagPort;
+    ret = RsIbvModifyQpExtend(qpCb->rdevCb->ibCtxEx, &attr, IBV_QP_ATTR_EXTEND_LAG_PORT);
+    CHK_PRT_RETURN(ret != 0,
+        hccp_err("RsIbvModifyQpExtend lagPort:%u failed, ret:%d qpn:%u errno:%d", lagPort, ret, qpCb->ibQp->qp_num,
+            errno),
+        ret);
+
+    return 0;
+}
+
 STATIC void RsTypicalQpModifyExtend(struct RsQpCb *qpCb, struct TypicalQp *localQpInfo, struct TypicalQp *remoteQpInfo)
 {
     struct ibv_hyroce_feature output = {0};
@@ -2563,11 +2585,17 @@ RS_ATTRI_VISI_DEF int RsTypicalQpModify(unsigned int phyId, unsigned int rdevInd
             ret),
         ret);
 
+    ret = RsTypicalQpModifyLagPort(qpCb, localQpInfo.lagPort, true);
+    CHK_PRT_RETURN(ret, hccp_err("bind lag port in RTR failed, qpn:%u ret:%d", localQpInfo.qpn, ret), ret);
+
     ret = RsTypicalQpStateModifytoRts(qpCb, &localQpInfo);
     CHK_PRT_RETURN(ret != 0,
         hccp_err("[modify]local_qpn:%u remote_qpn:%u modify to rts failed, ret %d", localQpInfo.qpn, remoteQpInfo.qpn,
             ret),
         ret);
+
+    ret = RsTypicalQpModifyLagPort(qpCb, localQpInfo.lagPort, false);
+    CHK_PRT_RETURN(ret, hccp_err("bind lag port in RTS failed, qpn:%u ret:%d", localQpInfo.qpn, ret), ret);
 
     RsTypicalQpModifyUdpSport(qpCb, localQpInfo.udpSport);
 

@@ -649,7 +649,8 @@ struct TypicalQp {
     int version;
     struct HyperFeature feature;
     uint32_t udpSport;
-    uint32_t reserved[15U];
+    uint32_t lagPort;
+    uint32_t reserved[14U];
     uint8_t resv2[4U]; // for compatibility issue
 };
 

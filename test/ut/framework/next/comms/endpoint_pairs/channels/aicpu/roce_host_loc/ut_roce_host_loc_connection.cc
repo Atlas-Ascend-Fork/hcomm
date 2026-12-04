@@ -104,6 +104,7 @@ TEST_F(RoceHostLocConnectionTest, Ut_When_Normal_Call_Expect_Status_Consistent)
     ret = connection.ParseRmtExchangeDto(*locDto);
     EXPECT_EQ(ret, HCCL_SUCCESS);
 
+    MOCKER(RaSetQpLbValue).expects(never());
     ret = connection.ModifyQp();
     EXPECT_EQ(ret, HCCL_SUCCESS);
     EXPECT_EQ(connection.rdmaConnStatus_, RoceHostLocConnection::RdmaConnStatus::QP_MODIFIED);
@@ -443,4 +444,29 @@ TEST_F(RoceHostLocConnectionTest, Ut_When_NdaMemcpy_Expect_Correct)
     EXPECT_EQ(connection.ndaOps_.memcpy_s(dst, sizeof(dst), src, sizeof(src), MEMCPY_DIRECT_HOST_TO_DEVICE), -1);
 
     std::cout << "End Ut_When_NdaMemcpy_Expect_Correct" << std::endl;
+}
+
+TEST_F(RoceHostLocConnectionTest, Ut_ModifyQp_RetryThenSetPorts)
+{
+    MOCKER(RaTypicalQpModify)
+        .expects(exactly(2))
+        .will(returnValue(-1))
+        .then(invoke(+[](void*, TypicalQp* localQp, TypicalQp*) {
+            EXPECT_EQ(localQp->lagPort, 2U);
+            return 0;
+        }))
+        .id("modifyQp");
+    MOCKER(RaSetQpLbValue).expects(once()).with(mockcpp::any(), eq(3)).after("modifyQp").will(returnValue(0));
+    RoceHostLocConnection connection(fakeSocket, (void*)0x1000000, 0);
+    ASSERT_EQ(connection.Init(), HCCL_SUCCESS);
+    connection.rdmaConnStatus_ = RoceHostLocConnection::RdmaConnStatus::QP_CREATED;
+    connection.rmtQpAttr_.qpn = 100;
+    connection.rmtQpAttr_.psn = 200;
+    connection.SetLagPort(2);
+    connection.SetLbValue(3);
+
+    EXPECT_EQ(connection.ModifyQp(), HCCL_E_ROCE_CONNECT);
+    EXPECT_EQ(connection.rdmaConnStatus_, RoceHostLocConnection::RdmaConnStatus::QP_CREATED);
+    EXPECT_EQ(connection.ModifyQp(), HCCL_SUCCESS);
+    EXPECT_EQ(connection.rdmaConnStatus_, RoceHostLocConnection::RdmaConnStatus::QP_MODIFIED);
 }
