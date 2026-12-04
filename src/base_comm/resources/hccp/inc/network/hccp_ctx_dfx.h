@@ -13,6 +13,7 @@
 
 #include <stdint.h>
 #include <sys/time.h>
+#include "hccp_common.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -20,6 +21,35 @@ extern "C" {
 
 #define CONTEXT_MAX_LEN 512U
 #define ASYNC_EVENT_MAX_NUM 4U
+
+#define NET_DFX_SNAPSHOT_EVENT_TYPE 1U // 必须与 aubdfx_api.h 的 NET_DFX_SNAPSHOT_CMD 保持一致
+
+struct CtxNotifyEvent {
+    unsigned int eventType;
+    union {
+        struct {
+            uint8_t resv0;
+            uint8_t resv1;
+            uint8_t serviceType;
+            uint8_t errorType;
+            union HccpEid srcEid;
+            union HccpEid dstEid;
+            uint32_t resv2;
+            union {
+                uint32_t tpn; // corresponding serviceType URMA_TYPE:0
+                uint64_t hpa; // corresponding serviceType UBMEM_TYPE:1
+                uint64_t value;
+            } errorInfo;
+        } serviceErrInfo; // eventType 0
+
+        struct {
+            uint32_t pid;
+            uint32_t resv0;
+            uint8_t status; // 1:start, 0:end
+            uint8_t resv1[3U];
+        } netDfxInfo; // eventType 1
+    } eventInfo;
+};
 
 struct AsyncEvent {
     uint32_t resId;

@@ -27,7 +27,6 @@
 #include "../../endpoint_pairs/channels/ccu/ccu_urma_channel.h"
 #include "common/orion_adpt_utils_pub.h"
 #include "orion_adapter_hccp.h"
-#include "aubdfx_api.h"
 #include "hcomm_adapter_hccp.h"
 #include "hccp_tlv_hdc_manager.h"
 #include "adapter_rts_common.h"
@@ -2304,7 +2303,7 @@ void CcuTaskException::NotifyJettyErrorToControlPlane(
 
         struct CtxNotifyEvent event = {};
         event.eventType = 0;
-        event.eventInfo.serviceErrInfo.serviceType = URMA_TYPE;
+        event.eventInfo.serviceErrInfo.serviceType = 0; // URMA_TYPE
         event.eventInfo.serviceErrInfo.errorType = missionStatus;
         s32 sRet = memcpy_s(
             event.eventInfo.serviceErrInfo.srcEid.raw, sizeof(event.eventInfo.serviceErrInfo.srcEid.raw),

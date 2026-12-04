@@ -83,10 +83,7 @@ target_include_directories(hcomm_base_obj PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/resources/ccu/pub_inc
     ${CMAKE_CURRENT_SOURCE_DIR}/resources/hccp/inc
     ${CMAKE_CURRENT_SOURCE_DIR}/resources/hccp/inc/network
-    ${CMAKE_CURRENT_SOURCE_DIR}/resources/hccp/inc/private
-    ${CMAKE_CURRENT_SOURCE_DIR}/resources/hccp/inc/private/network
     ${CMAKE_CURRENT_SOURCE_DIR}/resources/southbound_adpt
-    ${CMAKE_CURRENT_SOURCE_DIR}/resources/hccp/external_depends/aubdfx
     ${CMAKE_CURRENT_SOURCE_DIR}/resources/hccp/external_depends/ubengine
     ${CMAKE_CURRENT_SOURCE_DIR}/resources/endpoints
 

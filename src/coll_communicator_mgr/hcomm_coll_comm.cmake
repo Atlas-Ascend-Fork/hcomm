@@ -60,7 +60,6 @@ target_include_directories(hcomm_coll_comm_obj PRIVATE
     # hccp internal headers (coll_comm is allowed to depend on resources/hccp/inc)
     ${HCOMM_DIR}/src/base_comm/resources/hccp/inc
     ${HCOMM_DIR}/src/base_comm/resources/hccp/inc/network
-    ${HCOMM_DIR}/src/base_comm/resources/hccp/external_depends/aubdfx
     ${HCOMM_DIR}/src/base_comm/resources/endpoints
 
     # southbound adapter (hosts hcomm_adapter_hccp.h) — not hccp; coll depended on it in mainline

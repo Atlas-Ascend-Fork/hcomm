@@ -19,7 +19,6 @@
 #include "common/dev_type_utils_pub.h"
 #include "server_socket_mgr.h"
 #include "rdma_handle_manager.h"
-#include "ra_rs_comm.h"
 #include "mgr/endpoint_ctx_mgr.h"
 #include "common/orion_adpt_utils_pub.h"
 
@@ -183,22 +182,7 @@ CcuChannelCtxPool* UrmaEndpoint::GetCcuChannelCtxPool() { return ccuChannelCtxPo
 
 HcclResult UrmaEndpoint::GetAsyncEvents(uint32_t devPhyId, struct AsyncEvent events[], uint32_t& num)
 {
-    uint32_t interfaceVersion{0};
-
     int ret;
-    // 对RaCtxGetAsyncEvents接口的版本检验
-    ret = RaGetInterfaceVersion(devPhyId, RA_RS_CTX_GET_ASYNC_EVENTS, &interfaceVersion);
-    if (ret != 0) {
-        HCCL_ERROR(
-            "[%s] devPhyId[%u] epHandle[%p] RaGetInterfaceVersion failed, ret[%d]", __func__, devPhyId, this, ret);
-        return HCCL_E_INTERNAL;
-    }
-
-    if (interfaceVersion <= 1) {
-        HCCL_ERROR(
-            "[%s] devPhyId[%u] epHandle[%p] version[%u] not support", __func__, devPhyId, this, interfaceVersion);
-        return HCCL_E_NOT_SUPPORT;
-    }
 
     if (!IsCtxHandleValid()) {
         HCCL_ERROR(

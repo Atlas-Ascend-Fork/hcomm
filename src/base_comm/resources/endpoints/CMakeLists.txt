@@ -27,7 +27,6 @@ if(TARGET hcomm_base_obj)
     )
     target_include_directories(hcomm_base_obj PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${PROJECT_SOURCE_DIR}/src/base_comm/resources/hccp/inc/private/network
     )
 endif()
 

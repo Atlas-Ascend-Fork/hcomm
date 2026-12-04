@@ -15,7 +15,6 @@
 #include "coll_comm.h"
 #include "acl/acl_rt.h"
 #include "orion_adapter_hccp.h"
-#include "aubdfx_api.h"
 #include "hcomm_adapter_hccp.h"
 #include <adapter_error_manager_pub.h>
 #include "op_type.h"
@@ -420,7 +419,7 @@ void TaskExceptionHost::NotifyControlPlaneOnUbError(
 
     struct CtxNotifyEvent event = {};
     event.eventType = 0;
-    event.eventInfo.serviceErrInfo.serviceType = URMA_TYPE;
+    event.eventInfo.serviceErrInfo.serviceType = 0; // URMA_TYPE
     event.eventInfo.serviceErrInfo.errorType = static_cast<uint8_t>(errorMessage.ubCqeStatus);
     s32 sRet = memcpy_s(
         event.eventInfo.serviceErrInfo.srcEid.raw, sizeof(event.eventInfo.serviceErrInfo.srcEid.raw),
