@@ -22,11 +22,11 @@
 
 开始一个组调用。
 
-在HcclGroupStart和HcclGroupEnd之间调用多个函数，作为一个整体执行，组调用支持以下三种场景：
+在HcclGroupStart和HcclGroupEnd之间调用多个函数，组调用支持以下三种场景：
 
 - 单进程多线程管理NPU：支持调用通信域管理接口[HcclCommInitClusterInfo](HcclCommInitClusterInfo.md)、[HcclCommInitClusterInfoConfig](HcclCommInitClusterInfoConfig.md)、[HcclCommInitRootInfo](HcclCommInitRootInfo.md)、[HcclCommInitRootInfoConfig](HcclCommInitRootInfoConfig.md)  、[HcclCommDestroy](HcclCommDestroy.md)。
-- 合并多个集合通信（Ascend 950PR&950DT系列产品暂不支持）。
-- 合并多个点对点通信。
+- 支持集合通信（Ascend 950PR&950DT系列产品暂不支持）。
+- 支持点对点通信，并合并处理。
 
 ## 函数原型
 
@@ -46,8 +46,8 @@ HcclResult HcclGroupStart()
 
 - 仅支持在单机环境中使用组调用接口进行通信域管理。
 - 在一个组调用中，通信域管理、集合通信、点对点通信类型的接口不可混用。
-- 合并多个点对点通信时，不支持调用[HcclBatchSendRecv](https://gitcode.com/cann/hccl/blob/9.3.0/docs/zh/api_ref/comm_op_interface/HcclBatchSendRecv.md)接口。
-- 合并多个集合通信时，须确保各集合通信间无依赖关系。
+- 组调用接口使用时，不支持调用[HcclBatchSendRecv](https://gitcode.com/cann/hccl/blob/9.3.0/docs/zh/api_ref/comm_op_interface/HcclBatchSendRecv.md)接口。
+- 组调用接口使用时，须确保各集合通信间无依赖关系。
 - HcclGroupStart必须和HcclGroupEnd配套使用，HcclGroupStart在前，HcclGroupEnd在后。
 
 ## 调用示例
@@ -65,7 +65,7 @@ HcclResult HcclGroupStart()
     HcclGroupEnd();
     ```
 
-- 示例二：合并多个集合通信操作
+- 示例二：集合通信调用示例
 
     ```c
     HcclGroupStart();
@@ -74,7 +74,7 @@ HcclResult HcclGroupStart()
     HcclGroupEnd();
     ```
 
-- 示例三：合并多个点对点通信
+- 示例三：点对点通信调用示例
 
     ```c
     HcclGroupStart();
