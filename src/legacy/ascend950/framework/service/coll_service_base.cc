@@ -34,11 +34,11 @@ void CollServiceBase::RegisterCclLocRmaBuffer() const // 注册CCL buffer
     if (comm->GetRankSize() == 1) {
         return;
     }
-    CHECK_NULLPTR(comm->GetRankGraph(), "[CollServiceBase::RegisterCclLocRmaBuffer] comm->newVirtualTopo is nullptr!");
+    CHECK_NULLPTR(comm->GetRankGraph(), "[CollServiceBase::RegisterCclLocRmaBuffer] comm->GetRankGraph() is nullptr!");
+
     auto myself = comm->GetRankGraph()->GetPeer(comm->GetMyRank());
-    if (myself == nullptr) {
-        THROW<NullPtrException>(StringFormat("CollServiceAiCpuImpl::Init ptr is null"));
-    }
+    CHECK_NULLPTR(myself, "[CollServiceBase::RegisterCclLocRmaBuffer] comm->GetRankGraph()->GetPeer() is nullptr!");
+
     bool p2pRegistered = false;
     const auto& interfacesMap = myself->GetInterfacesMap();
     for (const auto& pair : interfacesMap) {
@@ -109,11 +109,10 @@ void CollServiceBase::RegisterOpbasedLocalRmaBuf(const std::string& opTag) const
     }
 
     CHECK_NULLPTR(
-        comm->GetRankGraph(), "[CollServiceBase::RegisterOpbasedLocalRmaBuf] comm->newVirtualTopo is nullptr!");
+        comm->GetRankGraph(), "[CollServiceBase::RegisterOpbasedLocalRmaBuf] comm->GetRankGraph() is nullptr!");
     auto myself = comm->GetRankGraph()->GetPeer(comm->GetMyRank());
-    if (myself == nullptr) {
-        THROW<NullPtrException>(StringFormat("CollServiceDefaultImpl::Init ptr is null"));
-    }
+    CHECK_NULLPTR(myself, "[CollServiceBase::RegisterOpbasedLocalRmaBuf] comm->GetRankGraph()->GetPeer() is nullptr!");
+
     auto& localRmaBufManager = comm->GetLocalRmaBufManager();
     const auto& interfacesMap = myself->GetInterfacesMap();
     for (const auto& pair : interfacesMap) {
@@ -154,11 +153,10 @@ void CollServiceBase::RegisterOffloadLocalRmaBuf(const std::string& opTag) const
     }
 
     CHECK_NULLPTR(
-        comm->GetRankGraph(), "[CollServiceBase::RegisterOffloadLocalRmaBuf] comm->newVirtualTopo is nullptr!");
+        comm->GetRankGraph(), "[CollServiceBase::RegisterOffloadLocalRmaBuf] comm->GetRankGraph() is nullptr!");
     auto myself = comm->GetRankGraph()->GetPeer(comm->GetMyRank());
-    if (myself == nullptr) {
-        THROW<NullPtrException>(StringFormat("CollServiceDefaultImpl::Init ptr is null"));
-    }
+    CHECK_NULLPTR(myself, "[CollServiceBase::RegisterOffloadLocalRmaBuf] comm->GetRankGraph()->GetPeer() is nullptr!");
+
     auto& localRmaBufManager = comm->GetLocalRmaBufManager();
     const auto& interfacesMap = myself->GetInterfacesMap();
     for (const auto& pair : interfacesMap) {
@@ -424,7 +422,7 @@ void CollServiceBase::AddCountTask(bool isHead)
     aclrtReduceKind rtReduceOp = ACL_RT_MEMCPY_SDMA_AUTOMATIC_SUM;
     aclDataType rtDataType = ACL_FLOAT;
     aclrtStream streamPtr = comm->GetStreamManager().GetMaster()->GetPtr();
-    CHECK_NULLPTR(streamPtr, "master stream pointer is nullptr!");
+    CHECK_NULLPTR(streamPtr, "[CollServiceBase::AddCountTask] master stream pointer is nullptr!");
     CHK_RET_THROW(
         InternalException, "[AddCountTask] HrtReduceAsync failed",
         HrtReduceAsync(dst, size, src, size, rtReduceOp, rtDataType, streamPtr));
