@@ -154,7 +154,7 @@ static HcclResult ResumeChannels(HcclChannelUrmaRes* commParam)
         CHK_RET(impl->Resume(transpUniqueId));
 
         if (commParam->entityPiCiAddrList != nullptr) {
-            auto** piCiAddrList = reinterpret_cast<void**>(commParam->entityPiCiAddrList);
+            auto** piCiAddrList = ReinterpretAs<void**>(commParam->entityPiCiAddrList);
             if (piCiAddrList[i] != nullptr) {
                 CHK_RET(AicpuChannelProcess::SetSqPiCiByTransport(impl, piCiAddrList[i], i));
             }
