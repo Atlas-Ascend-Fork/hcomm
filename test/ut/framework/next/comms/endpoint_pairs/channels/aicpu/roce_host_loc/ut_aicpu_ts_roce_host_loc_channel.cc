@@ -232,6 +232,58 @@ TEST_F(AicpuTsRoceHostLocChannelTest, Ut_When_GetNotifyNum_Expect_Correct)
     std::cout << "End Ut_When_GetNotifyNum_Expect_Correct" << std::endl;
 }
 
+// BuildNotify 不再要求 notifyNum 必须等于 3，取 0 时 Init 不报错
+TEST_F(AicpuTsRoceHostLocChannelTest, Ut_BuildNotify_When_NotifyNumZero_Expect_InitSuccess)
+{
+    void* memHandle = static_cast<void*>(localRdmaRmaBuffer.get());
+    channelDesc.memHandles = &memHandle;
+    channelDesc.memHandleNum = 1;
+    channelDesc.notifyNum = 0;
+    auto channel
+        = std::make_unique<AicpuTsRoceHostLocChannel>(endpointHandle, channelDesc, CommEngine::COMM_ENGINE_AICPU);
+    EXPECT_EQ(channel->Init(), HCCL_SUCCESS);
+
+    uint32_t notifyNum = 1; // 初值取非期望值，排除未写入即通过的假阳性
+    EXPECT_EQ(channel->GetNotifyNum(&notifyNum), HCCL_SUCCESS);
+    EXPECT_EQ(notifyNum, 0U);
+    EXPECT_TRUE(channel->local_.notifies.empty());
+}
+
+// BuildNotify 不再要求 notifyNum 必须等于 3，大于 3 时按传入值创建 notify
+TEST_F(AicpuTsRoceHostLocChannelTest, Ut_BuildNotify_When_NotifyNumGreaterThanThree_Expect_InitSuccess)
+{
+    void* memHandle = static_cast<void*>(localRdmaRmaBuffer.get());
+    channelDesc.memHandles = &memHandle;
+    channelDesc.memHandleNum = 1;
+    channelDesc.notifyNum = 5;
+    auto channel
+        = std::make_unique<AicpuTsRoceHostLocChannel>(endpointHandle, channelDesc, CommEngine::COMM_ENGINE_AICPU);
+    EXPECT_EQ(channel->Init(), HCCL_SUCCESS);
+
+    uint32_t notifyNum = 0;
+    EXPECT_EQ(channel->GetNotifyNum(&notifyNum), HCCL_SUCCESS);
+    EXPECT_EQ(notifyNum, 5U);
+    EXPECT_EQ(channel->local_.notifies.size(), 5U);
+}
+
+// notifyNum 非 3 且多 QP 时，物理 notify 数按连接数扩展（4 * 2 = 8），GetNotifyNum 仍返回逻辑数 4
+TEST_F(AicpuTsRoceHostLocChannelTest, Ut_BuildNotify_When_NotifyNumFourAndTwoQp_Expect_ExpandedByConnNum)
+{
+    void* memHandle = static_cast<void*>(localRdmaRmaBuffer.get());
+    channelDesc.memHandles = &memHandle;
+    channelDesc.memHandleNum = 1;
+    channelDesc.notifyNum = 4;
+    channelDesc.roceAttr.queueNum = 2;
+    auto channel
+        = std::make_unique<AicpuTsRoceHostLocChannel>(endpointHandle, channelDesc, CommEngine::COMM_ENGINE_AICPU);
+    EXPECT_EQ(channel->Init(), HCCL_SUCCESS);
+
+    uint32_t notifyNum = 0;
+    EXPECT_EQ(channel->GetNotifyNum(&notifyNum), HCCL_SUCCESS);
+    EXPECT_EQ(notifyNum, 4U);
+    EXPECT_EQ(channel->local_.notifies.size(), 8U);
+}
+
 TEST_F(AicpuTsRoceHostLocChannelTest, Ut_When_GetBufferNum_Expect_Correct)
 {
     std::cout << "Start Ut_When_GetBufferNum_Expect_Correct" << std::endl;

@@ -16,7 +16,9 @@
 #include "hccl_common.h"
 #include "binary_stream.h"
 #include "mem_transport_common.h"
-#include "roce_host_loc_proto_defs.h"
+
+// 构造最小分发 blob 时每条连接的 notify 数量；device 侧 Init 不校验 notifyNum，该值只决定 blob 中 notify 项的个数
+constexpr u32 RDMA_NOTIFY_NUM = 3;
 
 // AICPU 通道建链分发 blob 构造 helper：以 AicpuChannelProcess::ParsePackData 可解析的最小分发数据构造真实 lite
 // transport（入 transportMap_）
@@ -51,7 +53,7 @@ inline std::vector<char> BuildOuterPackData(const std::vector<char>& transpUniqu
 inline std::vector<char> BuildRocePackData(u64 notifyAddr = 0x3000)
 {
     Hccl::BinaryStream locNotifyStream;
-    for (u32 i = 0; i < hcomm::RDMA_NOTIFY_NUM; i++) {
+    for (u32 i = 0; i < RDMA_NOTIFY_NUM; i++) {
         locNotifyStream << static_cast<u32>(i + 1) << static_cast<u32>(i);
     }
     std::vector<char> locNotify;
@@ -77,17 +79,17 @@ inline std::vector<char> BuildRocePackData(u64 notifyAddr = 0x3000)
     connStream.Dump(connUniqueId);
 
     std::vector<char> rmtNotify;
-    for (u32 i = 0; i < hcomm::RDMA_NOTIFY_NUM; i++) {
+    for (u32 i = 0; i < RDMA_NOTIFY_NUM; i++) {
         auto single = BuildSingleRmaBufferUniqueId(notifyAddr + i * 0x100, 0x200, 0x300 + i);
         rmtNotify.insert(rmtNotify.end(), single.begin(), single.end());
     }
 
     Hccl::BinaryStream inner;
     inner << static_cast<u32>(Hccl::TransportType::ROCE);
-    inner << static_cast<u32>(hcomm::RDMA_NOTIFY_NUM); // notifyNum
-    inner << static_cast<u32>(0);                      // bufferNum
-    inner << static_cast<u32>(1);                      // connNum
-    inner << static_cast<u32>(0);                      // qpThreshold
+    inner << static_cast<u32>(RDMA_NOTIFY_NUM); // notifyNum
+    inner << static_cast<u32>(0);               // bufferNum
+    inner << static_cast<u32>(1);               // connNum
+    inner << static_cast<u32>(0);               // qpThreshold
     inner << locNotify;
     inner << rmtNotify;
     inner << BuildSingleRmaBufferUniqueId(notifyAddr, 0x200, 0x300); // notifyValue

@@ -1094,19 +1094,30 @@ TEST_F(RoceHostLocTransportLiteImplTest, Ut_WaitWithTimeout_MultiQp_Expect_OnlyM
     EXPECT_EQ(g_notifyWaitCalls, expectedCalls);
 }
 
-TEST_F(RoceHostLocTransportLiteImplTest, Ut_Init_InvalidNotifyNumConnNum_Expect_Throw)
+TEST_F(RoceHostLocTransportLiteImplTest, Ut_Init_ZeroConnNumExpectThrow_OtherNotifyNumNoThrow)
 {
     // connNum=0 应抛出异常
     auto zeroConnId = BuildTransportUniqueId(0, BUFFER_NUM, 0, 0);
     EXPECT_THROW(RoceHostLocTransportLiteImpl transport(zeroConnId), InternalException);
 
-    // notifyNum=4, connNum=2 不满足 notifyNum == 3 * connNum，应抛出异常
+    // notifyNum=4, connNum=2：不再要求 notifyNum == RDMA_NOTIFY_NUM * connNum，不抛出异常
     auto mismatchId = BuildTransportUniqueId(4, BUFFER_NUM, 2, 0);
-    EXPECT_THROW(RoceHostLocTransportLiteImpl transport(mismatchId), InternalException);
+    EXPECT_NO_THROW(RoceHostLocTransportLiteImpl transport(mismatchId));
 
-    // notifyNum=2, connNum=1 不满足 notifyNum == 3 * connNum，应抛出异常
+    // notifyNum=2, connNum=1：不再要求 notifyNum == RDMA_NOTIFY_NUM * connNum，不抛出异常
     auto singleMismatchId = BuildTransportUniqueId(2, BUFFER_NUM, 1, 0);
-    EXPECT_THROW(RoceHostLocTransportLiteImpl transport(singleMismatchId), InternalException);
+    EXPECT_NO_THROW(RoceHostLocTransportLiteImpl transport(singleMismatchId));
+}
+
+TEST_F(RoceHostLocTransportLiteImplTest, Ut_Init_ZeroNotifyNumExpectNoThrowAndEmptyParse)
+{
+    // notifyNum=0：Init 不抛出异常，本地/远端 notify 均按空解析
+    auto zeroNotifyId = BuildTransportUniqueId(0, BUFFER_NUM, 1, 0);
+    ASSERT_NO_THROW(RoceHostLocTransportLiteImpl transport(zeroNotifyId));
+    RoceHostLocTransportLiteImpl transport(zeroNotifyId);
+    const std::string desc = transport.Describe();
+    EXPECT_NE(desc.find("localNotifies=[]"), std::string::npos);
+    EXPECT_NE(desc.find("remoteNotifies=[]"), std::string::npos);
 }
 
 TEST_F(RoceHostLocTransportLiteImplTest, Ut_Post_MultiQp_Expect_PerQpNotifyFanout)
