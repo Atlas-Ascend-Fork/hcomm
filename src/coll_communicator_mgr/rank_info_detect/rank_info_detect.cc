@@ -10,6 +10,7 @@
 
 #include "acl/acl_rt.h"
 #include "rank_info_detect.h"
+#include <algorithm>
 #include <thread>
 #include "sal.h"
 #include "hccp_peer_manager.h"
@@ -624,6 +625,41 @@ HcclResult RankInfoDetect::GetRootHandle(HcclRootHandleV2& rootHandle)
 }
 
 void RankInfoDetect::GetRankTable(RankTableInfo& ranktable) const { ranktable = rankTable_; }
+
+HcclResult RankInfoDetect::PruneRankState(const std::unordered_map<u32, u32>& rankIdRemap)
+{
+    if (rankIdRemap.empty()) {
+        return HCCL_SUCCESS;
+    }
+
+    // 先让 service 完成 connSockets_ 重映射；service 失败时本地 rankTable_ 保持原样。
+    if (rankInfoDetectService_ != nullptr) {
+        CHK_RET(rankInfoDetectService_->PruneRankState(rankIdRemap));
+    }
+
+    const u32 oldRankCount = rankTable_.rankCount;
+    // 按新域编号重映射 rankTable_，未在映射中的 rank 视为已剔除
+    for (auto iter = rankTable_.ranks.begin(); iter != rankTable_.ranks.end();) {
+        auto remapIter = rankIdRemap.find(iter->rankId);
+        if (remapIter == rankIdRemap.end()) {
+            iter = rankTable_.ranks.erase(iter);
+        } else {
+            iter->rankId = remapIter->second;
+            ++iter;
+        }
+    }
+    std::sort(
+        rankTable_.ranks.begin(), rankTable_.ranks.end(),
+        [](const hccl::NewRankInfo& lhs, const hccl::NewRankInfo& rhs) {
+            return lhs.rankId < rhs.rankId;
+        });
+    rankTable_.rankCount = static_cast<u32>(rankTable_.ranks.size());
+
+    HCCL_INFO(
+        "[RankInfoDetect::%s] remapCount[%zu], rankCount[%u->%u].", __func__, rankIdRemap.size(), oldRankCount,
+        rankTable_.rankCount);
+    return HCCL_SUCCESS;
+}
 
 HcclResult RankInfoDetect::WaitComplete(u32 listenPort, u32 listenStatus) const
 {

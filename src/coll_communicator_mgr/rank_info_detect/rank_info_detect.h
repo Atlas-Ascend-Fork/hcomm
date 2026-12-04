@@ -31,6 +31,8 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace Hccl {
 
@@ -65,6 +67,8 @@ public:
     HcclResult WaitForNextBroadcast(RankTableInfo& rankTable, uint32_t expectedRankCount);
     /** @brief 停止持久服务（通信域销毁时调用）。 */
     HcclResult StopPersistentServer();
+    /** @brief Shrink 后按新域编号重映射本域探测缓存，避免 Grow 复用 rankId 时发生连接冲突。 */
+    HcclResult PruneRankState(const std::unordered_map<u32, u32>& rankIdRemap);
     /** @brief 显式释放本进程持有的探测资源；最后一个 CollComm 引用释放时由析构兜底调用。 */
     HcclResult Shutdown();
 

@@ -197,7 +197,9 @@ public:
     // -- 通信域缩容/扩容 --
     HcclResult CommShrink(
         const uint32_t* excludeRanksList, uint32_t excludeRanksCount, std::unique_ptr<CollComm>& newCollComm,
-        const HcclCommConfig* config = nullptr);
+        const HcclCommConfig* config = nullptr, std::vector<uint32_t>* survivorRanks = nullptr);
+    // Shrink 后按派生域编号重映射 RankInfoDetect 中的连接与拓扑
+    HcclResult PruneShrunkRankState(const std::vector<uint32_t>& survivorRanks);
     HcclResult CommGrow(
         uint32_t nRanks, uint32_t rank, std::unique_ptr<CollComm>& newCollComm, const HcclRootInfo* rootInfo,
         const HcclCommConfig* config = nullptr);
@@ -379,7 +381,6 @@ private:
     HcclResult HandleGrowNormal(uint32_t nRanks, Hccl::RankTableInfo& mergedRankTable) const;
     HcclResult BuildShrinkSurvivorRanks(
         const uint32_t* excludeRanksList, uint32_t excludeRanksCount, ShrinkSurvivorResult& result) const;
-
     void* comm_{nullptr};
     // 持有 HcclCommunicator 的 shared_ptr，延长其生命周期至 CollComm 析构。
     std::shared_ptr<Hccl::HcclCommunicator> hcclCommunicator_{nullptr};
