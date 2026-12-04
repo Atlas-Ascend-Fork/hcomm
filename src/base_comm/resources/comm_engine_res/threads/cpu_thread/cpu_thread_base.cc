@@ -13,7 +13,6 @@
 #include <chrono>
 #include <climits>
 #include <cstdlib>
-#include <limits>
 #include <thread>
 #include "legacy_dpu_thread/dpu_kernel_entrance.h" // SetDpuExecTimeout
 #include "hccl_common.h"
@@ -33,6 +32,8 @@ namespace {
     constexpr uint8_t DEVICE_SIGNAL_THIRD = 3;
     constexpr uint32_t TEMP_DEV_TYPE_DPU = 0; // 临时适配，后续 rts 接口上库之后使用 rts 的定义
     constexpr u32 DPU_KERNEL_NUM_BLOCKS = 1;
+    // runtime 约定 timeout=0 表示永不超时；DPU RPC 服务 kernel 常驻至通信域销毁
+    constexpr uint16_t DPU_KERNEL_TIMEOUT_NO_LIMIT = 0;
 } // namespace
 
 std::atomic<uint32_t> CpuThreadBase::commNum_{0};
@@ -242,9 +243,8 @@ HcclResult CpuThreadBase::LaunchDpuKernelWithArgs(const void* args, size_t argsS
     aclrtLaunchKernelCfg cfg;
     aclrtLaunchKernelAttr kernelAttr;
     kernelAttr.id = ACL_RT_LAUNCH_KERNEL_ATTR_TIMEOUT;
-    kernelAttr.value.timeout = NOTIFY_DEFAULT_WAIT_TIME > std::numeric_limits<uint16_t>::max() ?
-                                   std::numeric_limits<uint16_t>::max() :
-                                   NOTIFY_DEFAULT_WAIT_TIME;
+    // 注意：不设置timeout属性是"默认超时"
+    kernelAttr.value.timeout = DPU_KERNEL_TIMEOUT_NO_LIMIT;
     cfg.numAttrs = 1;
     cfg.attrs = &kernelAttr;
     CHK_RET(RefreshStreamId());
