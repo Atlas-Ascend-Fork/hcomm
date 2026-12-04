@@ -13,6 +13,8 @@ set(rootinfo_detect_sources
     rank_info_detect_client.cc
     rank_info_detect.cc
     rank_info_detect_scalable.cc
+    scalable_rank_info_exchanger.cc
+    rank_info_utils.cc
     root_group_strategy.cc
     bootstrap_ip.cc
     rank_info_dispatcher.cc
