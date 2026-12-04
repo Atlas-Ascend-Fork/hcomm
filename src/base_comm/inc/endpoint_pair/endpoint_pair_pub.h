@@ -17,6 +17,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -78,6 +79,7 @@ struct hash<EndpointDescPair> {
 } // namespace std
 
 namespace hcomm {
+
 /**
  * @note 职责：通信设备Endpoint对（EndpointPair，或连接）的C++类声明，
  * 管理该Endpoint对上的本地和远端注册内存、多个Channel、以及socket等。两个Endpoint的通信协议一致。
@@ -102,9 +104,6 @@ public:
     HcclResult ServerInit(
         const uint32_t myRank, const uint32_t rmtRank, const std::string& socketTag, u32 reuseIdx, uint32_t devicePhyId,
         uint32_t remoteDevicePhyId);
-    HcclResult GetConnectedSocket(
-        const uint32_t myRank, const uint32_t rmtRank, const std::string& socketTag, u32 reuseIdx,
-        const uint32_t listenPort, Hccl::Socket*& socket, uint32_t devicePhyId, uint32_t remoteDevicePhyId);
 
     // channels 出参为 host Channel*；deviceChannels 出参为该引擎用户可见句柄
     // （AICPU/AICPU_TS 为 ctxPtr、AIV 为 device entity、其余与 channels 同值），二者一一对应
@@ -133,21 +132,14 @@ public:
     }
 
 private:
-    HcclResult EnsureSocketMgrCompat(const uint32_t myRank, const std::string& socketTag);
-    Hccl::SocketConfig BuildSocketConfig(const Hccl::LinkData& linkData, const std::string& socketTag) const;
     HcclResult HandleHostSocketOrBuildLinkData(
         const uint32_t myRank, const uint32_t rmtRank, const std::string& socketTag, u32 reuseIdx,
         const uint32_t listenPort, Hccl::Socket*& socket, uint32_t devicePhyId, uint32_t remoteDevicePhyId,
         Hccl::LinkData& linkData, bool& isHost);
-    HcclResult GetSocketInternal(
-        const uint32_t myRank, const uint32_t rmtRank, const std::string& socketTag, u32 reuseIdx,
-        const uint32_t listenPort, Hccl::Socket*& socket, uint32_t devicePhyId, uint32_t remoteDevicePhyId,
-        bool connectMode);
+    void ResolveServerListenPort(const Hccl::PortData& localPort, uint32_t& listenPort) const;
 
     EndpointDesc localEndpointDesc_{};
     EndpointDesc remoteEndpointDesc_{};
-    std::unique_ptr<Hccl::SocketManager> socketMgrCompat_;
-    std::mutex socketMgrMtx_;
     std::unordered_map<CommEngine, std::vector<ChannelHandle>> channelHandles_{};
     // handle -> (engine, 真实槽位) 反查索引
     std::unordered_map<ChannelHandle, std::pair<CommEngine, u32>> handleToLoc_{};

@@ -10,7 +10,17 @@
 
 #include "server_socket_mgr.h"
 
+#include "base_comm_node_accessors.h"
+
 namespace hcomm {
+
+ServerSocketMgr& GetServerSocketMgr() { return GetEndpointProcMgr().GetServerSocketMgr(); }
+
+HcclResult ServerSocketMgr::ServerInitAll(hccl::NewRankInfo& rankInfo)
+{
+    EXCEPTION_CATCH(Hccl::SocketManager::ServerInitAll(rankInfo), return HCCL_E_INTERNAL);
+    return HCCL_SUCCESS;
+}
 
 HcclResult ServerSocketMgr::ServerSocketStartListen(
     const Hccl::PortData& localPort, const Hccl::NicType nicType, const uint32_t devPhyId, uint32_t* port)
@@ -338,6 +348,30 @@ HcclResult ServerSocketMgr::DeleteWhiteList(
         devPhyId, localPort.Describe().c_str(), tag.c_str(), connLimit);
 
     return HCCL_SUCCESS;
+}
+
+bool ServerSocketMgr::RegisterHostListen(
+    const Hccl::PortData& portData, std::shared_ptr<Hccl::Socket>& listenSocket, uint32_t& registeredPort)
+{
+    registeredPort = 0;
+    if (listenSocket == nullptr) {
+        HCCL_ERROR("[ServerSocketMgr][%s] listenSocket is null, key[%s]", __func__, portData.Describe().c_str());
+        return false;
+    }
+
+    const uint32_t listenPort = listenSocket->GetListenPort();
+
+    std::lock_guard<std::mutex> lock(hostMutex_);
+    auto portIt = hostServerSocketMap_.find(portData);
+    if (portIt != hostServerSocketMap_.end() && portIt->second.find(listenPort) != portIt->second.end()) {
+        listenSocket = portIt->second[listenPort].first;
+        registeredPort = listenPort;
+        portIt->second[listenPort].second++;
+        return true;
+    }
+    registeredPort = listenPort;
+    hostServerSocketMap_[portData][listenPort] = std::make_pair(listenSocket, 1);
+    return true;
 }
 
 } // namespace hcomm

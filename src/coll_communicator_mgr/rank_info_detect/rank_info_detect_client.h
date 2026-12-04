@@ -31,7 +31,6 @@
 #include "root_handle_v2.h"
 
 namespace Hccl {
-
 #ifdef OPEN_HCCL_TEST
 const u32 WAIT_ERROR_BROADCAST_TIME = 1;
 #endif
@@ -84,7 +83,7 @@ private:
     SocketAgent socketAgent_;
     std::mutex hostSocketLock_;
     std::shared_ptr<Socket> hostSocket_ = nullptr;
-    bool hostSocketRegistered_ = false; // 标记 hostSocket_ 是否已登记到 SocketManager::GetServerSocketMap()
+    bool hostSocketRegistered_ = false; // 标记 hostSocket_ 是否已登记到 ServerSocketMgr
     std::atomic<bool> shutdownDone_{false};
 
     void SetupHostListenPort(u32 devLogicId, u32 devPhyId, const IpAddress& hostIp, uint32_t& hostPort);

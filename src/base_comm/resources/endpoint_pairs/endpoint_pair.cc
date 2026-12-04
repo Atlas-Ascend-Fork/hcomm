@@ -16,14 +16,17 @@
 #include "orion_adpt_utils.h"
 #include "endpoint_pair/channel/channel_process_pub.h"
 #include "common/comm_engine_utils_pub.h"
-
-#include "opbase_adpt.h"
+#include "server_socket/server_socket_mgr.h"
+#include "base_comm_node_accessors.h"
 #include "adapter_rts_common.h"
 #include "exception_handler.h"
 #include "config_plf_log_v2.h"
+#include "env_config/env_config_v2.h"
 
 namespace hcomm {
 using Hccl::PLF_CHANNEL;
+
+constexpr uint32_t DEFAULT_SOCKET_LISTEN_PORT = 16666;
 
 EndpointPair::EndpointPair(
     EndpointDesc localEndpointDesc, EndpointDesc remoteEndpointDesc, const Hccl::RankIpPortMapPtr& rankIpPortMap)
@@ -81,43 +84,16 @@ HcclResult EndpointPair::GetHostSocketWithRank(
     return HCCL_SUCCESS;
 }
 
-HcclResult EndpointPair::EnsureSocketMgrCompat(const uint32_t myRank, const std::string& socketTag)
-{
+namespace {
+    Hccl::SocketConfig BuildSocketConfig(const Hccl::LinkData& linkData, const std::string& socketTag)
     {
-        std::lock_guard<std::mutex> lock(socketMgrMtx_);
-        if (socketMgrCompat_) {
-            return HCCL_SUCCESS;
+        std::string linkTag = socketTag;
+        if (linkData.GetReuseIdx() != "0") {
+            linkTag += ("_" + linkData.GetReuseIdx());
         }
+        return Hccl::SocketConfig(linkData.GetRemoteRankId(), linkData, linkTag);
     }
-
-    int32_t devLogicId = HcclGetThreadDeviceId();
-    uint32_t devPhyId{0};
-    CHK_RET(hrtGetDevicePhyIdByIndex(static_cast<uint32_t>(devLogicId), devPhyId));
-    std::unique_ptr<Hccl::SocketManager> newMgr = nullptr;
-    EXCEPTION_CATCH(
-        newMgr = std::make_unique<Hccl::SocketManager>(myRank, devPhyId, devLogicId, socketTag), return HCCL_E_PTR);
-    CHK_PTR_NULL(rankIpPortMap_);
-    CHK_RET(newMgr->SetDeviceServerListenPortMap(rankIpPortMap_));
-
-    {
-        std::lock_guard<std::mutex> lock(socketMgrMtx_);
-        if (socketMgrCompat_) {
-            return HCCL_SUCCESS;
-        }
-        socketMgrCompat_ = std::move(newMgr);
-    }
-
-    return HCCL_SUCCESS;
-}
-
-Hccl::SocketConfig EndpointPair::BuildSocketConfig(const Hccl::LinkData& linkData, const std::string& socketTag) const
-{
-    std::string linkTag = socketTag;
-    if (linkData.GetReuseIdx() != "0") {
-        linkTag += ("_" + linkData.GetReuseIdx());
-    }
-    return Hccl::SocketConfig(linkData.GetRemoteRankId(), linkData, linkTag);
-}
+} // namespace
 
 HcclResult EndpointPair::HandleHostSocketOrBuildLinkData(
     const uint32_t myRank, const uint32_t rmtRank, const std::string& socketTag, u32 reuseIdx,
@@ -131,7 +107,7 @@ HcclResult EndpointPair::HandleHostSocketOrBuildLinkData(
         } else {
             socketTagPrefix += "_" + std::to_string(rmtRank) + "_" + std::to_string(myRank);
         }
-        CHK_RET(this->GetHostSocketWithRank(myRank, rmtRank, socketTagPrefix, listenPort, reuseIdx, socket));
+        CHK_RET(GetHostSocketWithRank(myRank, rmtRank, socketTagPrefix, listenPort, reuseIdx, socket));
         isHost = true;
         return HCCL_SUCCESS;
     }
@@ -140,33 +116,6 @@ HcclResult EndpointPair::HandleHostSocketOrBuildLinkData(
         myRank, rmtRank, localEndpointDesc_, remoteEndpointDesc_, linkData, devicePhyId, remoteDevicePhyId, reuseIdx));
     linkData.SetLocalIpIndex(localIpIndex_);
     linkData.SetRemoteIpIndex(remoteIpIndex_);
-    return HCCL_SUCCESS;
-}
-
-HcclResult EndpointPair::GetSocketInternal(
-    const uint32_t myRank, const uint32_t rmtRank, const std::string& socketTag, u32 reuseIdx,
-    const uint32_t listenPort, Hccl::Socket*& socket, uint32_t devicePhyId, uint32_t remoteDevicePhyId,
-    bool connectMode)
-{
-    Hccl::LinkData linkData = BuildDefaultLinkData();
-    bool isHost = false;
-    CHK_RET(HandleHostSocketOrBuildLinkData(
-        myRank, rmtRank, socketTag, reuseIdx, listenPort, socket, devicePhyId, remoteDevicePhyId, linkData, isHost));
-    if (isHost) {
-        return HCCL_SUCCESS;
-    }
-    EXCEPTION_HANDLE_BEGIN
-    Hccl::SocketConfig socketConfig = BuildSocketConfig(linkData, socketTag);
-    if (connectMode) {
-        CHK_PTR_NULL(socketMgrCompat_);
-        socketMgrCompat_->ConnectSockets(socketConfig);
-    } else {
-        CHK_RET(EnsureSocketMgrCompat(myRank, socketTag));
-        socketMgrCompat_->BatchCreateSockets(socketConfig);
-    }
-    socket = socketMgrCompat_->GetConnectedSocket(socketConfig);
-    CHK_PTR_NULL(socket);
-    EXCEPTION_HANDLE_END
     return HCCL_SUCCESS;
 }
 
@@ -185,31 +134,64 @@ HcclResult EndpointPair::ServerInit(
     linkData.SetLocalIpIndex(localIpIndex_);
     linkData.SetRemoteIpIndex(remoteIpIndex_);
     EXCEPTION_HANDLE_BEGIN
-    CHK_RET(EnsureSocketMgrCompat(myRank, socketTag));
-    Hccl::SocketConfig socketConfig = BuildSocketConfig(linkData, socketTag);
-    // 调用sock的server监听接口
-    socketMgrCompat_->ServerListen(socketConfig);
+    if (linkData.GetLocalRankId() < linkData.GetRemoteRankId()) {
+        Hccl::PortData localPort = linkData.GetLocalPort();
+        uint32_t listenPort = 0;
+        ResolveServerListenPort(localPort, listenPort);
+        CHK_RET(hcomm::GetServerSocketMgr().ServerSocketStartListen(
+            localPort, Hccl::NicType::DEVICE_NIC_TYPE, devicePhyId, &listenPort));
+    }
     EXCEPTION_HANDLE_END
 
     return HCCL_SUCCESS;
 }
 
-HcclResult EndpointPair::GetConnectedSocket(
-    const uint32_t myRank, const uint32_t rmtRank, const std::string& socketTag, u32 reuseIdx,
-    const uint32_t listenPort, Hccl::Socket*& socket, uint32_t devicePhyId, uint32_t remoteDevicePhyId)
+void EndpointPair::ResolveServerListenPort(const Hccl::PortData& localPort, uint32_t& listenPort) const
 {
-    // 该接口内进行建链和获取socket
-    return GetSocketInternal(
-        myRank, rmtRank, socketTag, reuseIdx, listenPort, socket, devicePhyId, remoteDevicePhyId, true);
+    const Hccl::IpAddress keyIp = localPort.GetAddr();
+    // 先查端口表
+    auto rankIter = rankIpPortMap_->find(localPort.GetRankId());
+    if (rankIter != rankIpPortMap_->end()) {
+        auto ipIter = rankIter->second.find(keyIp);
+        if (ipIter != rankIter->second.end()) {
+            listenPort = ipIter->second;
+            return;
+        }
+    }
+    // 查不到则回落默认端口（端口段首或默认监听端口）
+    const auto portRanges = Hccl::EnvConfig::GetInstance().GetHostNicConfig().GetDeviceSocketPortRange();
+    listenPort = portRanges.empty() ? DEFAULT_SOCKET_LISTEN_PORT : portRanges[0].min;
+    HCCL_INFO(
+        "[EndpointPair][%s] listen port fallback, rankId[%u], ip[%s], port[%u]", __func__, localPort.GetRankId(),
+        keyIp.GetIpStr().c_str(), listenPort);
 }
 
 HcclResult EndpointPair::GetSocket(
     const uint32_t myRank, const uint32_t rmtRank, const std::string& socketTag, u32 reuseIdx,
     const uint32_t listenPort, Hccl::Socket*& socket, uint32_t devicePhyId, uint32_t remoteDevicePhyId)
 {
-    // 临时方案：支持混跑新增，非Roce场景走orion socketMgr实现server socket复用
-    return GetSocketInternal(
-        myRank, rmtRank, socketTag, reuseIdx, listenPort, socket, devicePhyId, remoteDevicePhyId, false);
+    bool isHost = false;
+    Hccl::LinkData linkData = BuildDefaultLinkData();
+    CHK_RET(HandleHostSocketOrBuildLinkData(
+        myRank, rmtRank, socketTag, reuseIdx, listenPort, socket, devicePhyId, remoteDevicePhyId, linkData, isHost));
+    if (isHost) {
+        return HCCL_SUCCESS;
+    }
+    Hccl::SocketConfig socketConfig = BuildSocketConfig(linkData, socketTag);
+    socketConfig.listeningPort = listenPort;
+    if (socketConfig.GetRole() == Hccl::SocketRole::SERVER) {
+        Hccl::PortData localPort = linkData.GetLocalPort();
+        uint32_t resolvedListenPort = 0;
+        ResolveServerListenPort(localPort, resolvedListenPort);
+        socketConfig.listeningPort = resolvedListenPort;
+    }
+    HcclResult ret = socketMgr_->GetConnectedSocket(socketConfig, socket);
+    if (ret == HCCL_E_NOT_FOUND) {
+        ret = socketMgr_->GetSocket(socketConfig, socket);
+    }
+    CHK_RET(ret);
+    CHK_PTR_NULL(socket);
+    return HCCL_SUCCESS;
 }
 
 HcclResult EndpointPair::CreateChannel(

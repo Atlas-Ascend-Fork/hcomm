@@ -31,6 +31,7 @@
 #include "env_config/env_config_v2.h"
 #define private public
 #include "my_rank.h"
+#include "socket_mgr.h"
 #include "roce_channel_desc_configurator.h"
 #undef private
 #include "hccl_comm_pub.h"
@@ -51,6 +52,21 @@
 using namespace hccl;
 
 namespace {
+
+HcclResult StubGetDeviceId(Hccl::IRankGraph*, uint32_t rankId, uint32_t* deviceId)
+{
+    *deviceId = rankId;
+    return HCCL_SUCCESS;
+}
+
+HcclResult StubEndpointGetSocket(
+    hcomm::EndpointPair* /*self*/, uint32_t /*myRank*/, uint32_t /*rmtRank*/, const std::string& /*tag*/,
+    u32 /*reuseIdx*/, uint32_t /*listenPort*/, Hccl::Socket*& socket, uint32_t /*devicePhyId*/,
+    uint32_t /*remoteDevicePhyId*/)
+{
+    socket = reinterpret_cast<Hccl::Socket*>(0xab);
+    return HCCL_SUCCESS;
+}
 
 constexpr u32 HOST_MULTI_QP_DEVICE_LOGIC_ID = 4U;
 constexpr u32 HOST_MULTI_QP_DEVICE_PHY_ID = 3U;
@@ -272,10 +288,6 @@ protected:
 
     void MockerFuncs()
     {
-        MOCKER_CPP(&Hccl::SocketManager::GetConnectedSocket)
-            .stubs()
-            .with(mockcpp::any())
-            .will(returnValue((Hccl::Socket*)0xab));
         MOCKER_CPP(&hccl::CommMems::GetAllMemory).stubs().will(invoke(GetAllMemoryStub));
         MOCKER_CPP(&hccl::EndpointMgr::RegisterMemory).stubs().will(invoke(RegisterMemoryStub));
         MOCKER_CPP(&hccl::EndpointMgr::GetMemHandlesByTags).stubs().will(invoke(GetMemHandlesByTagsStub));
@@ -288,7 +300,7 @@ protected:
     {
         MockerFuncs();
         MOCKER_CPP(&Hccl::IRankGraph::GetDevicePort).stubs().will(returnValue(HCCL_SUCCESS));
-        MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId).stubs().will(returnValue(static_cast<int>(HCCL_SUCCESS)));
+        MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId).stubs().will(invoke(StubGetDeviceId));
         CreateCclBuffer(cclBuffer);
         EXPECT_EQ(myRank->Init(cclBuffer, 2, 2), HCCL_SUCCESS);
         CreateEndpointDesc(localEp, COMM_PROTOCOL_UB_MEM, "1.0.0.0");
@@ -439,10 +451,8 @@ TEST_F(MyRankTest, Ut_When_BatchCreateChannels_Expect_SUCCESS)
         .stubs()
         .with(mockcpp::any(), outBoundP(&devPort))
         .will(returnValue(HCCL_SUCCESS));
-    MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId)
-        .stubs()
-        .with(mockcpp::any())
-        .will(returnValue(static_cast<int>(HCCL_SUCCESS)));
+    MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId).stubs().will(invoke(StubGetDeviceId));
+    MOCKER_CPP(&hcomm::EndpointPair::GetSocket).stubs().will(invoke(StubEndpointGetSocket));
     MockerFuncs();
     MOCKER_CPP(&hccl::MyRank::CollectDcaPeerInfo).stubs().will(returnValue(HCCL_SUCCESS));
     ChannelHandle channelHandle = 0xab;
@@ -614,10 +624,7 @@ TEST_F(MyRankTest, Ut_CreateChannels_When_CpuEngine_UbCtp_Expect_PARAM_ERROR)
         .stubs()
         .with(mockcpp::any(), outBoundP(&devPort))
         .will(returnValue(HCCL_SUCCESS));
-    MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId)
-        .stubs()
-        .with(mockcpp::any())
-        .will(returnValue(static_cast<int>(HCCL_SUCCESS)));
+    MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId).stubs().will(invoke(StubGetDeviceId));
     MockerFuncs();
 
     HcclMem cclBuffer;
@@ -648,10 +655,7 @@ TEST_F(MyRankTest, Ut_CreateChannels_When_CpuEngine_UbcTp_Expect_PARAM_ERROR)
         .stubs()
         .with(mockcpp::any(), outBoundP(&devPort))
         .will(returnValue(HCCL_SUCCESS));
-    MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId)
-        .stubs()
-        .with(mockcpp::any())
-        .will(returnValue(static_cast<int>(HCCL_SUCCESS)));
+    MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId).stubs().will(invoke(StubGetDeviceId));
     MockerFuncs();
 
     HcclMem cclBuffer;
@@ -2023,16 +2027,10 @@ TEST_F(MyRankTest, Ut_BatchCreateChannels_HcommDescsEquivalence)
         .stubs()
         .with(mockcpp::any(), outBoundP(&devPort))
         .will(returnValue(HCCL_SUCCESS));
-    MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId)
-        .stubs()
-        .with(mockcpp::any())
-        .will(returnValue(static_cast<int>(HCCL_SUCCESS)));
+    MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId).stubs().will(invoke(StubGetDeviceId));
+    MOCKER_CPP(&hcomm::EndpointPair::GetSocket).stubs().will(invoke(StubEndpointGetSocket));
     // 独立mock: 不走MockerFuncs(), 让GetAllMemory+RegisterMemory跑真实代码
     // COMM_PROTOCOL_UB_MEM → UbMemEndpoint → UbMemRegedMemMgr, 纯内存操作无需硬件资源
-    MOCKER_CPP(&Hccl::SocketManager::GetConnectedSocket)
-        .stubs()
-        .with(mockcpp::any())
-        .will(returnValue((Hccl::Socket*)0xab));
     MOCKER(hcomm::ChannelProcess::CreateChannelsLoop).stubs().will(returnValue(HCCL_SUCCESS));
     MOCKER(hcomm::ChannelProcess::PrepareUserChannels).stubs().will(returnValue(HCCL_SUCCESS));
     MOCKER(hcomm::ChannelProcess::ResolveUserHandleToHost).stubs().will(returnValue(HCCL_SUCCESS));
@@ -2172,14 +2170,8 @@ TEST_F(MyRankTest, Ut_BatchCreateChannels_RegisterMemoryPerEndpoint)
         .stubs()
         .with(mockcpp::any(), outBoundP(&devPort))
         .will(returnValue(HCCL_SUCCESS));
-    MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId)
-        .stubs()
-        .with(mockcpp::any())
-        .will(returnValue(static_cast<int>(HCCL_SUCCESS)));
-    MOCKER_CPP(&Hccl::SocketManager::GetConnectedSocket)
-        .stubs()
-        .with(mockcpp::any())
-        .will(returnValue((Hccl::Socket*)0xab));
+    MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId).stubs().will(invoke(StubGetDeviceId));
+    MOCKER_CPP(&hcomm::EndpointPair::GetSocket).stubs().will(invoke(StubEndpointGetSocket));
     MOCKER_CPP(&hccl::CommMems::GetAllMemory).stubs().will(invoke(GetAllMemoryStub));
     MOCKER_CPP(&hccl::EndpointMgr::RegisterMemory).stubs().will(invoke(RegisterMemorySpyStub));
     MOCKER_CPP(&hccl::EndpointMgr::GetMemHandlesByTags).stubs().will(invoke(GetMemHandlesByTagsStub));
@@ -2255,6 +2247,7 @@ TEST_F(MyRankTest, Ut_MemRegAndAcquireLifecycle)
         .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any())
         .will(invoke(E2EMemRegStub));
     MOCKER(HcommMemUnreg).stubs().with(mockcpp::any(), mockcpp::any()).will(invoke(E2EMemUnregStub));
+    MOCKER_CPP(&hcomm::EndpointPair::GetSocket).stubs().will(invoke(StubEndpointGetSocket));
     MOCKER(HcommEndpointDestroy).stubs().with(mockcpp::any()).will(invoke(E2EEndpointDestroyStub));
     // 硬件
     MOCKER(hrtGetDevice).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
@@ -2269,20 +2262,13 @@ TEST_F(MyRankTest, Ut_MemRegAndAcquireLifecycle)
     MOCKER(hcomm::ChannelProcess::ResolveUserHandleToHost).stubs().will(returnValue(HCCL_SUCCESS));
     MOCKER(hcomm::ChannelProcess::ResolveHostHandleToDevice).stubs().will(returnValue(HCCL_SUCCESS));
     // socket
-    MOCKER_CPP(&Hccl::SocketManager::GetConnectedSocket)
-        .stubs()
-        .with(mockcpp::any())
-        .will(returnValue((Hccl::Socket*)0xab));
     // port / device
     uint32_t devPort = 60001;
     MOCKER_CPP(&Hccl::IRankGraph::GetDevicePort)
         .stubs()
         .with(mockcpp::any(), outBoundP(&devPort))
         .will(returnValue(HCCL_SUCCESS));
-    MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId)
-        .stubs()
-        .with(mockcpp::any())
-        .will(returnValue(static_cast<int>(HCCL_SUCCESS)));
+    MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId).stubs().will(invoke(StubGetDeviceId));
     // CCU（Init 中 TryInitCcuInstance 永不走，但以防万一）
     MOCKER_CPP(&hccl::MyRank::TryInitCcuInstance).stubs().will(returnValue(HCCL_SUCCESS));
 
@@ -2400,10 +2386,7 @@ TEST_F(MyRankTest, Ut_BatchCreateChannels_When_DefaultPort_EnvConfigured_Expect_
         .stubs()
         .with(mockcpp::any(), outBoundP(&defaultPort))
         .will(returnValue(HCCL_SUCCESS));
-    MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId)
-        .stubs()
-        .with(mockcpp::any())
-        .will(returnValue(static_cast<int>(HCCL_SUCCESS)));
+    MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId).stubs().will(invoke(StubGetDeviceId));
     MockerFuncs();
 
     const Hccl::EnvHostNicConfig& fakeEnvConfig = Hccl::EnvConfig::GetInstance().GetHostNicConfig();
@@ -2463,10 +2446,7 @@ TEST_F(MyRankTest, Ut_BatchCreateChannels_When_DefaultPort_EnvNotConfigured_Expe
         .stubs()
         .with(mockcpp::any(), outBoundP(&defaultPort))
         .will(returnValue(HCCL_SUCCESS));
-    MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId)
-        .stubs()
-        .with(mockcpp::any())
-        .will(returnValue(static_cast<int>(HCCL_SUCCESS)));
+    MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId).stubs().will(invoke(StubGetDeviceId));
     MockerFuncs();
 
     const Hccl::EnvHostNicConfig& fakeEnvConfig = Hccl::EnvConfig::GetInstance().GetHostNicConfig();

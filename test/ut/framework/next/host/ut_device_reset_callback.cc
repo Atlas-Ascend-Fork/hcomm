@@ -30,8 +30,20 @@ class DeviceResetCallbackTest : public testing::Test {
 protected:
     static void SetUpTestCase() { std::cout << "DeviceResetCallbackTest set up." << std::endl; }
     static void TearDownTestCase() { std::cout << "DeviceResetCallbackTest tear down." << std::endl; }
-    virtual void SetUp() {}
-    virtual void TearDown() { GlobalMockObject::verify(); }
+
+    virtual void SetUp()
+    {
+        hcomm::GetServerSocketMgr().DeInit(0);
+        hcomm::GetServerSocketMgr().DeInit(1);
+    }
+
+    virtual void TearDown()
+    {
+        GlobalMockObject::verify();
+        GlobalMockObject::reset();
+        hcomm::GetServerSocketMgr().DeInit(0);
+        hcomm::GetServerSocketMgr().DeInit(1);
+    }
 };
 
 TEST_F(DeviceResetCallbackTest, Ut_When_RegisterDeviceResetCallback_Expect_AclrtRegDeviceStateCallbackCalled)
@@ -78,70 +90,20 @@ TEST_F(DeviceResetCallbackTest, Ut_When_HccpHdcManagerInitThenDeInit_Expect_Inst
 
 TEST_F(DeviceResetCallbackTest, Ut_When_SocketMgrDeInit_Expect_NoCrash) { hcomm::SocketMgr::DeInit(0); }
 
-TEST_F(DeviceResetCallbackTest, Ut_When_ServerSocketMgrDeInit_Expect_NoCrash) { hcomm::GetServerSocketMgr().DeInit(0); }
-
-TEST_F(DeviceResetCallbackTest, Ut_When_ServerSocketMgrDeInit_WithDeviceSockets_Expect_Clear)
-{
-    Hccl::IpAddress ipAddr("1.0.0.0");
-    Hccl::DevNetPortType type = Hccl::DevNetPortType(Hccl::ConnectProtoType::UB);
-    Hccl::PortData localPort = Hccl::PortData(0, type, 0, ipAddr);
-    uint32_t port = 43210;
-    HcclResult ret
-        = hcomm::GetServerSocketMgr().ServerSocketStartListen(localPort, Hccl::NicType::DEVICE_NIC_TYPE, 0, &port);
-    EXPECT_EQ(ret, HCCL_SUCCESS);
-    hcomm::GetServerSocketMgr().DeInit(0);
-    EXPECT_EQ(hcomm::GetServerSocketMgr().deviceServerSocketMap_.size(), 0);
-}
-
-TEST_F(DeviceResetCallbackTest, Ut_When_ServerSocketMgrDeInit_WithHostSockets_Expect_Clear)
-{
-    Hccl::IpAddress ipAddr("1.0.0.0");
-    Hccl::DevNetPortType type = Hccl::DevNetPortType(Hccl::ConnectProtoType::RDMA);
-    Hccl::PortData localPort = Hccl::PortData(0, type, 0, ipAddr);
-    uint32_t port = 0;
-    HcclResult ret
-        = hcomm::GetServerSocketMgr().ServerSocketStartListen(localPort, Hccl::NicType::HOST_NIC_TYPE, 0, &port);
-    EXPECT_EQ(ret, HCCL_SUCCESS);
-    EXPECT_NE(port, 0);
-    hcomm::GetServerSocketMgr().DeInit(0);
-    EXPECT_EQ(hcomm::GetServerSocketMgr().hostServerSocketMap_.size(), 0);
-}
-
-TEST_F(DeviceResetCallbackTest, Ut_When_ServerSocketMgrDeInit_WithBothSockets_Expect_Clear)
-{
-    Hccl::IpAddress ipAddr("1.0.0.0");
-    Hccl::DevNetPortType typeUb = Hccl::DevNetPortType(Hccl::ConnectProtoType::UB);
-    Hccl::PortData localPortUb = Hccl::PortData(0, typeUb, 0, ipAddr);
-    uint32_t port1 = 43210;
-    HcclResult ret1
-        = hcomm::GetServerSocketMgr().ServerSocketStartListen(localPortUb, Hccl::NicType::DEVICE_NIC_TYPE, 0, &port1);
-    EXPECT_EQ(ret1, HCCL_SUCCESS);
-
-    Hccl::DevNetPortType typeRdma = Hccl::DevNetPortType(Hccl::ConnectProtoType::RDMA);
-    Hccl::PortData localPortRdma = Hccl::PortData(0, typeRdma, 0, ipAddr);
-    uint32_t port2 = 0;
-    HcclResult ret2
-        = hcomm::GetServerSocketMgr().ServerSocketStartListen(localPortRdma, Hccl::NicType::HOST_NIC_TYPE, 0, &port2);
-    EXPECT_EQ(ret2, HCCL_SUCCESS);
-    EXPECT_NE(port2, 0);
-
-    hcomm::GetServerSocketMgr().DeInit(0);
-    EXPECT_EQ(hcomm::GetServerSocketMgr().deviceServerSocketMap_.size(), 0);
-    EXPECT_EQ(hcomm::GetServerSocketMgr().hostServerSocketMap_.size(), 0);
-}
-
-TEST_F(DeviceResetCallbackTest, Ut_When_ResetAfterResourceTreeTeardown_Expect_OnlyLegacyResourcesCleaned)
+TEST_F(DeviceResetCallbackTest, Ut_When_ResetAfterResourceTreeTeardown_Expect_TreeResourceSkippedLegacyCleaned)
 {
     constexpr u32 devPhyId = 0;
     constexpr s32 deviceId = 0;
-    auto& socketMgr = hcomm::GetSocketMgr(devPhyId);
-    socketMgr.isLoaded_ = true;
 
     Hccl::IpAddress ipAddr("1.0.0.0");
     Hccl::DevNetPortType type = Hccl::DevNetPortType(Hccl::ConnectProtoType::UB);
-    Hccl::PortData localPort = Hccl::PortData(devPhyId, type, 0, ipAddr);
-    auto& serverSocketMgr = hcomm::GetServerSocketMgr();
-    serverSocketMgr.deviceServerSocketMap_[localPort][43210] = {nullptr, 1};
+    Hccl::PortData localPort = Hccl::PortData(static_cast<Hccl::RankId>(0U), type, 0, ipAddr);
+    const uint32_t listenPort = 43210;
+    auto listenSocket = std::make_shared<Hccl::Socket>(
+        nullptr, ipAddr, listenPort, ipAddr, "reset_skip", Hccl::SocketRole::SERVER, Hccl::NicType::DEVICE_NIC_TYPE);
+    uint32_t listenPortOut = listenPort;
+    hcomm::GetServerSocketMgr().ServerSocketStartListen(
+        localPort, Hccl::NicType::DEVICE_NIC_TYPE, devPhyId, &listenPortOut);
 
     auto& rdmaMgr = Hccl::RdmaHandleManager::GetInstance();
     RdmaHandle fakeUbHandle = (RdmaHandle)0xABCD;
@@ -160,17 +122,32 @@ TEST_F(DeviceResetCallbackTest, Ut_When_ResetAfterResourceTreeTeardown_Expect_On
         .with(mockcpp::any(), outBound(callbackDevPhyId), mockcpp::any())
         .will(returnValue(HCCL_SUCCESS));
     MOCKER(hcomm::IsResourceTreeTeardownFinished).stubs().will(returnValue(true));
+    MOCKER_CPP(&Hccl::Socket::Destroy).expects(never());
     hcomm::OnDeviceResetPre(deviceId, ACL_RT_DEVICE_STATE_RESET_PRE, nullptr);
 
-    EXPECT_TRUE(socketMgr.isLoaded_);
-    EXPECT_EQ(serverSocketMgr.deviceServerSocketMap_.size(), 1);
+    std::shared_ptr<Hccl::Socket> queried{nullptr};
+    EXPECT_EQ(
+        hcomm::GetServerSocketMgr().GetServerSocket(localPort, Hccl::NicType::DEVICE_NIC_TYPE, 43210U, queried),
+        HCCL_SUCCESS);
+    EXPECT_NE(queried, nullptr);
     EXPECT_EQ(rdmaMgr.rdmaHandleMap[devPhyId][3].size(), 0);
     EXPECT_EQ(rdmaMgr.tokenInfoMap.count(fakeUbHandle), 0);
     EXPECT_EQ(socketHandleMgr.hccpSocketHandleMap[devPhyId][0].size(), 0);
     EXPECT_EQ(hdcMgr.instances.count(deviceId), 0);
 
-    socketMgr.isLoaded_ = false;
-    serverSocketMgr.deviceServerSocketMap_.clear();
+    GlobalMockObject::verify();
+    GlobalMockObject::reset();
+    MOCKER(hrtGetDevicePhyIdByIndex)
+        .stubs()
+        .with(mockcpp::any(), outBound(callbackDevPhyId), mockcpp::any())
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER(hcomm::IsResourceTreeTeardownFinished).stubs().will(returnValue(false));
+    MOCKER_CPP(&Hccl::Socket::Destroy).expects(once());
+    hcomm::OnDeviceResetPre(deviceId, ACL_RT_DEVICE_STATE_RESET_PRE, nullptr);
+    std::shared_ptr<Hccl::Socket> afterTeardown{nullptr};
+    EXPECT_EQ(
+        hcomm::GetServerSocketMgr().GetServerSocket(localPort, Hccl::NicType::DEVICE_NIC_TYPE, 43210U, afterTeardown),
+        HCCL_E_NOT_FOUND);
 }
 
 TEST_F(DeviceResetCallbackTest, Ut_When_AllDeInitCalled_WithNonZeroDevPhyId_Expect_NoCrash)
@@ -202,23 +179,6 @@ TEST_F(DeviceResetCallbackTest, Ut_When_HccpHdcManagerDeInit_WithDestroyed_Expec
     Hccl::HccpHdcManager::GetInstance().destroyed.store(true);
     Hccl::HccpHdcManager::GetInstance().DeInit(0);
     Hccl::HccpHdcManager::GetInstance().destroyed.store(false);
-}
-
-TEST_F(DeviceResetCallbackTest, Ut_When_ServerSocketMgrDeInit_SelectiveDevPhyId_Expect_OnlyMatchingCleared)
-{
-    Hccl::IpAddress ipAddr("1.0.0.0");
-    Hccl::DevNetPortType typeUb = Hccl::DevNetPortType(Hccl::ConnectProtoType::UB);
-    Hccl::PortData localPort0 = Hccl::PortData(0, typeUb, 0, ipAddr);
-    uint32_t port0 = 43210;
-    HcclResult ret0
-        = hcomm::GetServerSocketMgr().ServerSocketStartListen(localPort0, Hccl::NicType::DEVICE_NIC_TYPE, 0, &port0);
-    EXPECT_EQ(ret0, HCCL_SUCCESS);
-
-    hcomm::GetServerSocketMgr().DeInit(999);
-    EXPECT_NE(hcomm::GetServerSocketMgr().deviceServerSocketMap_.size(), 0);
-
-    hcomm::GetServerSocketMgr().DeInit(0);
-    EXPECT_EQ(hcomm::GetServerSocketMgr().deviceServerSocketMap_.size(), 0);
 }
 
 TEST_F(DeviceResetCallbackTest, Ut_When_RdmaHandleManagerDeInit_WithRdmaHandle_Expect_CleanupRdmaEntry)
@@ -290,8 +250,6 @@ TEST_F(DeviceResetCallbackTest, Ut_When_RdmaHandleManagerDeInit_WithJfcHandle_Ex
 TEST_F(DeviceResetCallbackTest, Ut_When_RdmaHandleManagerDeInit_WithMixedHandles_Expect_AllCleaned)
 {
     auto& mgr = Hccl::RdmaHandleManager::GetInstance();
-    // 隔离历史残留：前置用例经 mock handle（未登记 rdmaHandleMap，DeInit 收集不到）真实调用
-    // GetJfcHandle/GetDieAndFuncId 会在 per-handle map 留下条目；本用例对这三个 map 做 size 全量断言，先清空
     mgr.jfcHandleMap.clear();
     mgr.DieAndFuncIdMap.clear();
     mgr.RtpEnableMap.clear();

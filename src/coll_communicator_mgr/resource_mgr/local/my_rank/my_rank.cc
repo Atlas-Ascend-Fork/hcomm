@@ -720,7 +720,7 @@ HcclResult MyRank::BatchGetSocketsForChannels(
             devicePhyId, remoteRank, remoteDevicePhyId);
         Hccl::Socket* socket = nullptr;
         const std::string socketTagAddProto = AddProtocolToSocketTag(socketTag, &channelDescs[i]);
-        auto ret = endpointPair->GetConnectedSocket(
+        auto ret = endpointPair->GetSocket(
             rankId_, remoteRank, socketTagAddProto, reuseIdx, listenPort, socket, devicePhyId, remoteDevicePhyId);
         CHK_PRT_RET(
             ret != HCCL_SUCCESS,

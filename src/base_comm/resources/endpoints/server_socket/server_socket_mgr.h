@@ -33,13 +33,15 @@ public:
         (void)Hccl::SocketHandleManager::GetInstance();
         (void)Hccl::HostSocketHandleManager::GetInstance();
     };
-    // 进程级唯一实例：EndpointProcMgr 值成员
     ServerSocketMgr(const ServerSocketMgr&) = delete;
     ServerSocketMgr& operator=(const ServerSocketMgr&) = delete;
     ServerSocketMgr(ServerSocketMgr&&) = delete;
     ServerSocketMgr& operator=(ServerSocketMgr&&) = delete;
 
     ~ServerSocketMgr() {};
+
+    // 间接调用 legacy SocketManager::ServerInitAll（设备侧监听预创建）
+    HcclResult ServerInitAll(hccl::NewRankInfo& rankInfo);
 
     HcclResult ServerSocketStartListen(
         const Hccl::PortData& localPort, const Hccl::NicType nicType, const uint32_t devPhyId, uint32_t* port);
@@ -56,6 +58,9 @@ public:
     HcclResult DeleteWhiteList(
         const Hccl::PortData& localPort, const Hccl::NicType nicType, const uint32_t devPhyId, const std::string& tag,
         uint32_t connLimit);
+    // 登记 host 抢占监听（ListenPreempt 自建 socket）供跨实例共享：同 (PortData, 端口) 已登记则复用
+    bool RegisterHostListen(
+        const Hccl::PortData& portData, std::shared_ptr<Hccl::Socket>& listenSocket, uint32_t& registeredPort);
 
 private:
     HcclResult DeviceSocketListen(const Hccl::PortData& localPort, const uint32_t devPhyId, uint32_t* port);
@@ -81,6 +86,9 @@ private:
     std::mutex hostMutex_{};
     std::mutex deviceMutex_{};
 };
+
+// 进程级唯一实例（EndpointProcMgr 值成员）访问器；定义在 server_socket_mgr.cc
+ServerSocketMgr& GetServerSocketMgr();
 
 } // namespace hcomm
 

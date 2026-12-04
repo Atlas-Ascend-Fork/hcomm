@@ -14,6 +14,10 @@
 #include <fstream>
 #include <limits.h>
 #include <cstring>
+#include <algorithm>
+#include <set>
+#include <string>
+#include <vector>
 #include "rank_info_detect_client.h"
 #include "ip_address.h"
 #include "bootstrap_ip.h"
@@ -26,7 +30,6 @@
 #include "orion_adapter_hccp.h"
 #include "orion_adapter_rts.h"
 #include "host_socket_handle_manager.h"
-#include "socket_manager.h"
 #include "topo_addr_info.h"
 #include "adapter_error_manager_pub.h"
 #include "common/hccl_log_keywords_pub.h"
@@ -36,6 +39,9 @@
 #include "preempt_port_manager_v2.h"
 #include "sal.h"
 #include "json/json_api.h"
+#include "rank_table_report_macro.h"
+#include "server_socket/server_socket_mgr.h"
+#include "port.h"
 
 namespace Hccl {
 namespace {
@@ -220,7 +226,7 @@ HcclResult RankInfoDetectClient::Setup(RankTableInfo& rankTable)
     PrepareNetLayerCheck(localRankTable.ranks.front());
 
     // 若启用单卡多进程抢占端口则执行
-    TRY_CATCH_RETURN(SocketManager::ServerInitAll(localRankTable.ranks[0]););
+    TRY_CATCH_RETURN(hcomm::GetServerSocketMgr().ServerInitAll(localRankTable.ranks[0]););
     ret = HostListenPortDetect(localRankTable.ranks[0]);
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
@@ -926,13 +932,15 @@ void RankInfoDetectClient::SetupHostListenPort(
     PreemptPortManager::GetInstance(devLogicId).ListenPreempt(hostSocket_, portRange, listenPort);
     HCCL_INFO("[RankInfoDetectClient::%s] preempt hostPort[%u] success.", __func__, listenPort);
 
-    // 登记到进程级 map，供算子下发阶段复用，避免跨阶段端口竞争
+    // 登记到进程级 ServerSocketMgr，供算子下发阶段复用，避免跨阶段端口竞争
     DevNetPortType portType(ConnectProtoType::RDMA);
     PortData portData(static_cast<RankId>(devPhyId), portType, 0, hostIp);
-    SocketManager socketMgr(0, devPhyId, static_cast<u32>(devLogicId), "hostport_preempt");
-    hostSocketRegistered_ = socketMgr.RegisterHostListenSocket(portData, hostSocket_);
-
-    hostPort = listenPort;
+    std::shared_ptr<Socket> registeredSocket = hostSocket_;
+    uint32_t registeredPort = 0;
+    hostSocketRegistered_ = hcomm::GetServerSocketMgr().RegisterHostListen(portData, registeredSocket, registeredPort);
+    hostSocket_ = registeredSocket;
+    // 上报端口取实际登记监听的端口
+    hostPort = registeredPort;
 }
 
 void RankInfoDetectClient::SocketTearDown(u32 devPhyId)
@@ -948,10 +956,10 @@ void RankInfoDetectClient::SocketTearDown(u32 devPhyId)
         HCCL_WARNING("[RankInfoDetectClient::SocketTearDown] HrtGetDevice failed");
     }
     if (hostSocketRegistered_) {
-        // 已登记到 SocketManager::GetServerSocketMap()，所有权已转移给 map，
-        // 由算子下发阶段 HostSocketStopListen refcount 归 0 时清理，此处跳过 Release/Destroy
+        // 已登记到 ServerSocketMgr：所有权已转移，由算子下发阶段 StopListen refcount 归 0 时清理，
+        // 此处只释放本地引用
         HCCL_INFO(
-            "[RankInfoDetectClient::%s] hostSocket already registered to ServerSocketMap, "
+            "[RankInfoDetectClient::%s] hostSocket already registered to ServerSocketMgr, "
             "skip Release/Destroy, only release local ref.",
             __func__);
     } else {

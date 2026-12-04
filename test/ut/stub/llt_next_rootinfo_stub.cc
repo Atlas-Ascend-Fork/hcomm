@@ -223,6 +223,17 @@ bool HostBuffer::GetSelfOwned() const { return selfOwned; }
 
 void SocketManager::ServerInitAll(hccl::NewRankInfo& rankInfo) { (void)rankInfo; }
 
+bool SocketManager::CheckServerPortListening(const PortData& portData, const uint32_t port) const
+{
+    (void)portData;
+    (void)port;
+    return true;
+}
+
+void SocketManager::ServerDeInit(PortData& localPort) const { (void)localPort; }
+
+SocketManager::~SocketManager() = default;
+
 void HostSocketHandleManager::Destroy(DevId devicePhyId, const IpAddress& hostIp)
 {
     (void)devicePhyId;

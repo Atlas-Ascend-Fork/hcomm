@@ -15,6 +15,7 @@
 #include "rank_pair.h"
 #include "endpoint_pair/endpoint_pair_mgr_pub.h"
 #include "endpoint_pair/endpoint_pair_pub.h"
+#include "ip_address.h"
 
 using namespace hccl;
 using namespace hcomm;

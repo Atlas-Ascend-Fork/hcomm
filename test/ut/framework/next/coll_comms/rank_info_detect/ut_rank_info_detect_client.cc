@@ -53,7 +53,7 @@
 #include "phy_topo_builder.h"
 #include "rank_graph_test_data_builder.h"
 #include "preempt_port_manager_v2.h"
-#include "socket_manager.h"
+#include "server_socket/server_socket_mgr.h"
 #include "orion_adapter_hccp.h"
 #include "json/json_api.h"
 
@@ -205,7 +205,6 @@ protected:
             socketHandle, hostIp_, hostPort, serverIp, clientSocketTag, SocketRole::CLIENT, NicType::DEVICE_NIC_TYPE);
         SocketAgent socketAgent_ = SocketAgent(clientSocket_.get());
         rankInfoDetectClient_ = new RankInfoDetectClient(devPhyId_, rankSize_, rankId_, clientSocket_);
-        rankInfoDetectClient_->SetDevLogicId(0);
     }
 
     virtual void TearDown()
@@ -1568,6 +1567,28 @@ TEST_F(RankInfoDetectClientTest, Ut_TearDown_HostSocketNull_Expect_EarlyReturn)
     EXPECT_NO_THROW(rankInfoDetectClient_->SocketTearDown(0));
 }
 
+namespace {
+std::shared_ptr<Hccl::Socket> g_reuseEntrySocket = nullptr;
+uint32_t g_stubRegisteredPort = 0U;
+
+bool StubRegisterHostListen(
+    hcomm::ServerSocketMgr*, const Hccl::PortData&, std::shared_ptr<Hccl::Socket>& listenSocket,
+    uint32_t& registeredPort)
+{
+    if (g_reuseEntrySocket != nullptr) {
+        listenSocket = g_reuseEntrySocket;
+    }
+    registeredPort = g_stubRegisteredPort;
+    return true;
+}
+
+int g_rollbackReleaseCount = 0;
+void StubCountRollbackRelease(Hccl::PreemptPortManager*, const std::shared_ptr<Hccl::Socket>&)
+{
+    ++g_rollbackReleaseCount;
+}
+} // namespace
+
 TEST_F(RankInfoDetectClientTest, Ut_TearDown_When_DeviceChanged_Expect_UseBoundDevLogicId)
 {
     constexpr s32 boundDevLogicId = 7;
@@ -1610,25 +1631,54 @@ TEST_F(RankInfoDetectClientTest, Ut_SetupHostListenPort_PreemptSuccess_Expect_Re
     GlobalMockObject::verify();
 }
 
-// hostSocket_ 已登记 map 时，SocketTearDown 应跳过 Release/Destroy，只释放 shared_ptr
-TEST_F(RankInfoDetectClientTest, Ut_SocketTearDown_Registered_Expect_SkipReleaseDestroy)
+TEST_F(RankInfoDetectClientTest, Ut_SetupHostListenPort_ReuseHit_Expect_HostPortFromRegisteredPort)
 {
-    // Given: 手动构造 hostSocket_ 并标记已登记
+    EnvHostNicConfig fakeConfig = BuildHostPortRangeConfig();
+    MOCKER_CPP(&EnvConfig::GetHostNicConfig).stubs().will(returnValue(fakeConfig));
+
     IpAddress hostIp("192.168.1.8");
-    auto socket = std::make_shared<Socket>(
-        socketHandle, hostIp, 60001, hostIp, "hostport_preempt", SocketRole::SERVER, NicType::HOST_NIC_TYPE);
-    rankInfoDetectClient_->hostSocket_ = socket;
-    rankInfoDetectClient_->hostSocketRegistered_ = true;
+    g_reuseEntrySocket = std::make_shared<Socket>(
+        socketHandle, hostIp, 50001, hostIp, "hostport_preempt_existing", SocketRole::SERVER, NicType::HOST_NIC_TYPE);
+    g_stubRegisteredPort = 50001U;
 
-    // mock Release 和 Destroy，期望不被调用
-    MOCKER_CPP(&PreemptPortManager::Release).expects(never()).with(mockcpp::any());
-    MOCKER_CPP(&HostSocketHandleManager::Destroy).expects(never()).with(mockcpp::any(), mockcpp::any());
+    MOCKER_CPP(&hcomm::ServerSocketMgr::RegisterHostListen).stubs().will(invoke(StubRegisterHostListen));
+    g_rollbackReleaseCount = 0;
+    MOCKER_CPP(&PreemptPortManager::Release).stubs().will(invoke(StubCountRollbackRelease));
 
-    // When: 调 SocketTearDown
+    uint32_t hostPort = 0;
+    EXPECT_NO_THROW(rankInfoDetectClient_->SetupHostListenPort(0, 0, hostIp, hostPort));
+
+    EXPECT_EQ(hostPort, 50001U);
+    ASSERT_NE(rankInfoDetectClient_->hostSocket_, nullptr);
+    EXPECT_EQ(rankInfoDetectClient_->hostSocket_.get(), g_reuseEntrySocket.get());
+    EXPECT_TRUE(rankInfoDetectClient_->hostSocketRegistered_);
+    EXPECT_EQ(g_rollbackReleaseCount, 0);
+
+    g_reuseEntrySocket = nullptr;
+}
+
+TEST_F(RankInfoDetectClientTest, Ut_SetupHostListenPort_NormalRegister_ThenTearDown_Expect_OwnershipKept)
+{
+    EnvHostNicConfig fakeConfig = BuildHostPortRangeConfig();
+    MOCKER_CPP(&EnvConfig::GetHostNicConfig).stubs().will(returnValue(fakeConfig));
+    g_reuseEntrySocket = nullptr;
+    g_stubRegisteredPort = 50000U;
+    MOCKER_CPP(&hcomm::ServerSocketMgr::RegisterHostListen).stubs().will(invoke(StubRegisterHostListen));
+    g_rollbackReleaseCount = 0;
+    MOCKER_CPP(&PreemptPortManager::Release).stubs().will(invoke(StubCountRollbackRelease));
+    MOCKER_CPP(&hcomm::ServerSocketMgr::ServerSocketStopListen).expects(never()).will(returnValue(HCCL_SUCCESS));
+
+    IpAddress hostIp("192.168.1.8");
+    uint32_t hostPort = 0;
+    EXPECT_NO_THROW(rankInfoDetectClient_->SetupHostListenPort(0, 0, hostIp, hostPort));
+
+    ASSERT_NE(rankInfoDetectClient_->hostSocket_, nullptr);
+    EXPECT_EQ(hostPort, g_stubRegisteredPort);
+    EXPECT_TRUE(rankInfoDetectClient_->hostSocketRegistered_);
+
+    // 已登记：所有权归 ServerSocketMgr，teardown 只释放本地引用，不主动 Release/StopListen
     EXPECT_NO_THROW(rankInfoDetectClient_->SocketTearDown(0));
 
-    // Then: hostSocket_ 被置空，且 Release/Destroy 未被调用
+    EXPECT_EQ(g_rollbackReleaseCount, 0);
     EXPECT_EQ(rankInfoDetectClient_->hostSocket_, nullptr);
-
-    GlobalMockObject::verify();
 }

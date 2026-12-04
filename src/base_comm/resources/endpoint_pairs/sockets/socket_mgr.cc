@@ -59,7 +59,6 @@ HcclResult SocketMgr::AddWhiteList(const Hccl::SocketConfig& socketConfig, const
 
     // 1. 创建 wlistInfo 对象
     Hccl::RaSocketWhitelist wlistInfo{};
-    ;
     wlistInfo.connLimit = 1;
     wlistInfo.remoteIp = socketConfig.link.GetRemoteAddr();
     wlistInfo.tag = socketConfig.GetHccpTag();
@@ -271,6 +270,21 @@ HcclResult SocketMgr::GetSocket(const Hccl::SocketConfig& socketConfig, Hccl::So
             newIt->second.refCount);
     }
     return HCCL_SUCCESS;
+}
+
+HcclResult SocketMgr::GetConnectedSocket(const Hccl::SocketConfig& socketConfig, Hccl::Socket*& socket)
+{
+    std::unique_lock<std::mutex> lock(mutex_);
+    socket = nullptr;
+    for (auto it = socketMap_.begin(); it != socketMap_.end(); ++it) {
+        if (std::equal_to<Hccl::SocketConfig>{}(socketConfig, it->first)) {
+            socket = it->second.socket.get();
+            return HCCL_SUCCESS;
+        }
+    }
+    // 这里是查不到自己去建立，所以是info日志，属于预期中
+    HCCL_INFO("[SocketMgr][%s] socket with tag[%s] not found.", __func__, socketConfig.GetHccpTag().c_str());
+    return HCCL_E_NOT_FOUND;
 }
 
 // 仅通信域管理层的host网卡使用，后续需归一到通信域管理层的socket管理模块

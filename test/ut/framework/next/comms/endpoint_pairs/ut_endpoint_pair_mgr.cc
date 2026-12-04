@@ -16,6 +16,7 @@
 #define private public
 #include "endpoint_pair/endpoint_pair_mgr_pub.h"
 #include "endpoint_pair/endpoint_pair_pub.h"
+#include "ip_address.h"
 #undef private
 
 using namespace hcomm;

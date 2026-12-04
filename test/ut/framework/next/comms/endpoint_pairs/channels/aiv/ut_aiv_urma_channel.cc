@@ -487,10 +487,9 @@ TEST_F(AivUrmaChannelTest, Ut_Destroy_WhenBorrowOnNonZeroPhyId_PutsSocketBackToS
         borrowedCfg = std::make_unique<Hccl::SocketConfig>(*ch.local_.socketConfig);
 
         // 实例 3 预登记借用态：refCount=2，析构归还一次后剩 1，不触发真实 Socket::Destroy
-        SocketMgr::SocketEntry entry;
-        entry.socket = std::move(ownedSocket);
+        SocketMgr::SocketEntry entry{std::move(ownedSocket), 0};
         entry.refCount = 2;
-        phyIdMgr.socketMap_[*borrowedCfg] = std::move(entry);
+        phyIdMgr.socketMap_.emplace(*borrowedCfg, std::move(entry));
         phyIdMgr.socketInUseMap_[rawSocket] = true;
     } // ch 析构 → ~Channel → PutSocketIfNeeded → GetInstance(local_.devicePhyId).DestroySocket
 

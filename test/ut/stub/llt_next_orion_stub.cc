@@ -1182,34 +1182,6 @@ std::unique_ptr<Serializable> LocalIpcRmaBuffer::GetExchangeDto()
 
 void LocalIpcRmaBuffer::Grant(u32 pid) {}
 
-SocketManager::SocketManager(u32 localRank, u32 devicePhyId, u32 deviceLogicId, const std::string& socketTag) {}
-
-void SocketManager::BatchCreateSockets(const vector<LinkData>& links) {}
-
-void SocketManager::ServerListen(const SocketConfig& socketConfig) {}
-
-void SocketManager::ConnectSockets(const SocketConfig& socketConfig) {}
-
-void SocketManager::BatchCreateSockets(const SocketConfig& socketConfig) {}
-
-SocketManager::~SocketManager() {}
-
-Socket* SocketManager::GetConnectedSocket(const SocketConfig& socketConfig) const { return nullptr; }
-
-bool SocketManager::CheckServerPortListening(const PortData& portData, const uint32_t port) const { return true; }
-
-bool SocketManager::RegisterHostListenSocket(const PortData& portData, std::shared_ptr<Socket> listenSocket) const
-{
-    return true;
-}
-
-void SocketManager::ServerDeInit(PortData& portData) const {}
-
-HcclResult SocketManager::SetDeviceServerListenPortMap(const RankIpPortMapPtr& rankListenPortMap)
-{
-    return HCCL_SUCCESS;
-}
-
 HccpTlvHdcManager& HccpTlvHdcManager::GetInstance()
 {
     static HccpTlvHdcManager HccpTlvHdcManager;

@@ -5399,7 +5399,7 @@ TEST_F(OpbaseTest, ut_topoInfoExchangeServer_PreemptPortManager_releaseSocket)
 
     const std::string identifier = "releaseSocket";
     TopoInfoExchangeServer topoExServer(hostIP, hostPort, whitelist, netDevCtx, listenSocket, identifier);
-    MOCKER_CPP(&PreemptPortManager::Release).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&PreemptPortManager::Release).stubs().with(mockcpp::any()).will(returnValue(0));
     bool portSwitch = 1;
     MOCKER(GetExternalInputHostPortSwitch).stubs().will(returnValue(portSwitch));
 

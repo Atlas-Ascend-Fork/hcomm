@@ -275,24 +275,24 @@ const u64 HCCL_MODULE_ID = 5;
         }                                                                           \
     } while (0)
 
-#define EXCEPTION_CATCH(expression, retExp)                                       \
-    do {                                                                          \
-        try {                                                                     \
-            expression;                                                           \
-        } catch (HcclException & e) {                                             \
-            HCCL_ERROR("[%s]Failed, exception caught:%s", __func__, e.what());    \
-            auto backTraces = e.GetBackTraceStrings();                            \
-            std::for_each(backTraces.begin(), backTraces.end(), [](string item) { \
-                HCCL_ERROR(item.c_str());                                         \
-            });                                                                   \
-            retExp;                                                               \
-        } catch (std::exception & e) {                                            \
-            HCCL_ERROR("[%s]Failed, exception caught:%s", __func__, e.what());    \
-            retExp;                                                               \
-        } catch (...) {                                                           \
-            HCCL_ERROR("exception caught others");                                \
-            retExp;                                                               \
-        }                                                                         \
+#define EXCEPTION_CATCH(expression, retExp)                                            \
+    do {                                                                               \
+        try {                                                                          \
+            expression;                                                                \
+        } catch (Hccl::HcclException & e) {                                            \
+            HCCL_ERROR("[%s]Failed, exception caught:%s", __func__, e.what());         \
+            auto backTraces = e.GetBackTraceStrings();                                 \
+            std::for_each(backTraces.begin(), backTraces.end(), [](std::string item) { \
+                HCCL_ERROR(item.c_str());                                              \
+            });                                                                        \
+            retExp;                                                                    \
+        } catch (std::exception & e) {                                                 \
+            HCCL_ERROR("[%s]Failed, exception caught:%s", __func__, e.what());         \
+            retExp;                                                                    \
+        } catch (...) {                                                                \
+            HCCL_ERROR("exception caught others");                                     \
+            retExp;                                                                    \
+        }                                                                              \
     } while (0)
 
 #endif

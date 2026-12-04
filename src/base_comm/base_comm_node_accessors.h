@@ -59,7 +59,8 @@ inline std::shared_ptr<ProcRegedMemMgrCache> GetProcRegedMemMgrCacheHolder()
 
 inline EndpointProcMgr& GetEndpointProcMgr() { return BaseCommMgr::GetInstance().GetEndpointProcMgr(); }
 
-inline ServerSocketMgr& GetServerSocketMgr() { return GetEndpointProcMgr().GetServerSocketMgr(); }
+// 定义在 server_socket/server_socket_mgr.cc（非 inline，避免本头闭包扩散到下游依赖者）
+ServerSocketMgr& GetServerSocketMgr();
 
 inline ChannelHandleRegistryProc& GetChannelHandleRegistryProc()
 {

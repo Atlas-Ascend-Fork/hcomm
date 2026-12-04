@@ -11,14 +11,24 @@
 #include "../../hccl_api_base_test.h"
 #include "endpoint_pair/endpoint_pair_pub.h"
 #include "socket_mgr.h"
+#include "server_socket_mgr.h"
+#include "base_comm_node_accessors.h"
 using namespace hcomm;
+using Hccl::HrtRaSocketWhiteListAdd;
+using Hccl::HrtRaSocketWhiteListDel;
 class TestEndpointPair : public BaseInit {
 public:
-    void SetUp() override { BaseInit::SetUp(); }
+    void SetUp() override
+    {
+        BaseInit::SetUp();
+        rankIpPortMap = std::make_shared<Hccl::RankIpPortMap>();
+        (*rankIpPortMap)[0U][Hccl::IpAddress("223.0.0.10")] = 16666U;
+    }
     void TearDown() override
     {
         BaseInit::TearDown();
         GlobalMockObject::verify();
+        GlobalMockObject::reset();
     }
     Hccl::RankIpPortMapPtr rankIpPortMap;
 };
@@ -75,8 +85,109 @@ TEST_F(TestEndpointPair, Ut_EndpointPair_Create_Host_Socket_Expect_HCCL_SUCCESS)
     Hccl::Socket* socket = nullptr;
     ret = endpointPair.ServerInit(0, 1, "Hccl_Test_Group", 0, 0, 0);
     EXPECT_EQ(ret, HCCL_SUCCESS);
-    ret = endpointPair.GetConnectedSocket(0, 1, "Hccl_Test_Group", 0, 60001, socket, 0, 0);
+    ret = endpointPair.GetSocket(0, 1, "Hccl_Test_Group", 0, 60001, socket, 0, 0);
     EXPECT_EQ(ret, HCCL_SUCCESS);
+}
+
+namespace {
+EndpointDesc BuildDeviceSocketEndpoint(const char* ip)
+{
+    EndpointDesc desc{};
+    desc.protocol = COMM_PROTOCOL_ROCE;
+    desc.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    desc.commAddr.addr = Hccl::IpAddress(ip).GetBinaryAddress().addr;
+    desc.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    return desc;
+}
+
+HcclResult StubStartListenOk(
+    ServerSocketMgr* /*self*/, const Hccl::PortData& /*localPort*/, Hccl::NicType /*nicType*/, uint32_t /*devPhyId*/,
+    uint32_t* port)
+{
+    *port = 16666U;
+    return HCCL_SUCCESS;
+}
+
+Hccl::PortData BuildDeviceLocalPort(const char* localIp)
+{
+    Hccl::LinkData link(
+        Hccl::PortDeploymentType::DEV_NET, Hccl::LinkProtocol::ROCE, 0U, 1U, Hccl::IpAddress(localIp),
+        Hccl::IpAddress("223.0.0.28"), 0U, 1U, 0U);
+    return link.GetLocalPort();
+}
+
+} // namespace
+
+TEST_F(TestEndpointPair, Ut_ServerInit_When_ServerRole_Expect_ListenCreated)
+{
+    EndpointPair endpointPair(
+        BuildDeviceSocketEndpoint("223.0.0.10"), BuildDeviceSocketEndpoint("223.0.0.28"), rankIpPortMap);
+    ASSERT_EQ(endpointPair.Init(), HCCL_SUCCESS);
+    MOCKER_CPP(&ServerSocketMgr::ServerSocketStartListen).expects(once()).will(invoke(StubStartListenOk));
+
+    EXPECT_EQ(endpointPair.ServerInit(0, 1, "UT_BUSINESS", 0, 0, 1), HCCL_SUCCESS);
+}
+
+TEST_F(TestEndpointPair, Ut_Destructor_KeepListenerRegistered)
+{
+    auto portMap = std::make_shared<Hccl::RankIpPortMap>();
+    (*portMap)[0U][Hccl::IpAddress("223.0.0.10")] = 16666U;
+
+    auto first = std::make_unique<EndpointPair>(
+        BuildDeviceSocketEndpoint("223.0.0.10"), BuildDeviceSocketEndpoint("223.0.0.28"), portMap);
+    ASSERT_EQ(first->Init(), HCCL_SUCCESS);
+    ASSERT_EQ(first->ServerInit(0, 1, "UT_LISTEN_FIRST", 0, 0, 1), HCCL_SUCCESS);
+
+    auto second = std::make_unique<EndpointPair>(
+        BuildDeviceSocketEndpoint("223.0.0.10"), BuildDeviceSocketEndpoint("223.0.0.28"), portMap);
+    ASSERT_EQ(second->Init(), HCCL_SUCCESS);
+    ASSERT_EQ(second->ServerInit(0, 1, "UT_LISTEN_SECOND", 0, 0, 1), HCCL_SUCCESS);
+
+    const Hccl::PortData localPort = BuildDeviceLocalPort("223.0.0.10");
+
+    second.reset();
+    std::shared_ptr<Hccl::Socket> listener{};
+    ASSERT_EQ(
+        GetServerSocketMgr().GetServerSocket(localPort, Hccl::NicType::DEVICE_NIC_TYPE, 16666U, listener),
+        HCCL_SUCCESS);
+    EXPECT_NE(listener, nullptr);
+    EXPECT_EQ(listener->GetListenPort(), 16666U);
+
+    first.reset();
+    ASSERT_EQ(
+        GetServerSocketMgr().GetServerSocket(localPort, Hccl::NicType::DEVICE_NIC_TYPE, 16666U, listener),
+        HCCL_SUCCESS);
+    EXPECT_NE(listener, nullptr);
+}
+
+TEST_F(TestEndpointPair, Ut_ServerInit_PortMapMiss_Expect_FallbackListen)
+{
+    auto portMap = std::make_shared<Hccl::RankIpPortMap>();
+    (*portMap)[1U][Hccl::IpAddress("223.0.0.28")] = 16666U;
+
+    EndpointPair endpointPair(
+        BuildDeviceSocketEndpoint("223.0.0.10"), BuildDeviceSocketEndpoint("223.0.0.28"), portMap);
+    ASSERT_EQ(endpointPair.Init(), HCCL_SUCCESS);
+    MOCKER_CPP(&ServerSocketMgr::ServerSocketStartListen).expects(once()).will(invoke(StubStartListenOk));
+
+    EXPECT_EQ(endpointPair.ServerInit(0, 1, "UT_PORT_MISS", 0, 0, 1), HCCL_SUCCESS);
+}
+
+TEST_F(TestEndpointPair, Ut_GetSocket_ServerSocketCreatedWithoutBlockingAccept)
+{
+    EndpointPair endpointPair(
+        BuildDeviceSocketEndpoint("223.0.0.10"), BuildDeviceSocketEndpoint("223.0.0.28"), rankIpPortMap);
+    ASSERT_EQ(endpointPair.Init(), HCCL_SUCCESS);
+    auto handle = reinterpret_cast<Hccl::SocketHandle>(0x1);
+    MOCKER_CPP(&Hccl::SocketHandleManager::Get).stubs().will(returnValue(handle));
+    MOCKER_CPP(&Hccl::SocketHandleManager::Create).stubs().will(returnValue(handle));
+    MOCKER(HrtRaSocketWhiteListAdd).stubs().with(mockcpp::any(), mockcpp::any()).will(ignoreReturnValue());
+    MOCKER(HrtRaSocketWhiteListDel).stubs().with(mockcpp::any(), mockcpp::any()).will(ignoreReturnValue());
+    MOCKER_CPP(&SocketMgr::AcceptSocket).expects(never());
+
+    Hccl::Socket* socket = nullptr;
+    EXPECT_EQ(endpointPair.GetSocket(0, 1, "UT_BUSINESS", 0, 16666, socket, 0, 1), HCCL_SUCCESS);
+    EXPECT_NE(socket, nullptr);
 }
 
 // 测试销毁不存在的channel，返回HCCL_SUCCESS

@@ -88,6 +88,7 @@ target_include_directories(hcomm_base_obj PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/resources/southbound_adpt
     ${CMAKE_CURRENT_SOURCE_DIR}/resources/hccp/external_depends/aubdfx
     ${CMAKE_CURRENT_SOURCE_DIR}/resources/hccp/external_depends/ubengine
+    ${CMAKE_CURRENT_SOURCE_DIR}/resources/endpoints
 
 
     # ============================================================

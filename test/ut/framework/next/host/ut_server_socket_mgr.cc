@@ -9,6 +9,8 @@
  */
 
 #include <iostream>
+#include <string>
+#include <vector>
 #include "gtest/gtest.h"
 #include "mockcpp/mokc.h"
 #include <mockcpp/mockcpp.hpp>
@@ -16,7 +18,11 @@
 #include "server_socket/server_socket_mgr.h"
 #include "socket_exception.h"
 #include "base_comm_node_accessors.h"
+#include "env_config/env_config_v2.h"
+#include "socket_mgr.h"
+#include "new_rank_info.h"
 #define private public
+#include "endpoint_pair/endpoint_pair_pub.h"
 using namespace hcomm;
 
 class ServerSocketMgrTest : public testing::Test {
@@ -459,4 +465,92 @@ TEST_F(ServerSocketMgrTest, Ut_BuildWhiteList_When_TagAndConnLimit_Expect_EntryM
     ASSERT_EQ(wlists.size(), 1u);
     EXPECT_EQ(wlists[0].tag, "server");
     EXPECT_EQ(wlists[0].connLimit, 3u);
+}
+
+TEST_F(ServerSocketMgrTest, Ut_ServerInitAll_When_LegacyStub_Expect_Success)
+{
+    hccl::NewRankInfo rankInfo{};
+    EXPECT_EQ(GetServerSocketMgr().ServerInitAll(rankInfo), HCCL_SUCCESS);
+}
+
+namespace {
+Hccl::EnvHostNicConfig MakeDevicePortRangeConfig(bool configured, uint32_t minPort = 16666U)
+{
+    std::vector<Hccl::SocketPortRange> portRanges;
+    if (configured) {
+        portRanges.push_back(Hccl::SocketPortRange{minPort, 18888});
+    }
+    Hccl::EnvHostNicConfig fakeConfig;
+    fakeConfig.hcclDeviceSocketPortRange = Hccl::CfgField<std::vector<Hccl::SocketPortRange>>{
+        "HCCL_NPU_SOCKET_PORT_RANGE", portRanges, [](const std::string& s) -> std::vector<Hccl::SocketPortRange> {
+            return Hccl::CastSocketPortRange(s, "HCCL_NPU_SOCKET_PORT_RANGE");
+        }};
+    fakeConfig.hcclDeviceSocketPortRange.isParsed = true;
+    return fakeConfig;
+}
+} // namespace
+
+class ServerSocketMgrInterfaceTest : public testing::Test {
+protected:
+    void TearDown() override
+    {
+        GetServerSocketMgr().DeInit(0);
+        GlobalMockObject::verify();
+        GlobalMockObject::reset();
+    }
+};
+
+TEST_F(ServerSocketMgrInterfaceTest, ResolveServerListenPortUsesDefaultWithoutConfiguredRange)
+{
+    MOCKER_CPP(&Hccl::EnvConfig::GetHostNicConfig).expects(once()).will(returnValue(MakeDevicePortRangeConfig(false)));
+    EndpointPair endpointPair(EndpointDesc{}, EndpointDesc{}, std::make_shared<Hccl::RankIpPortMap>());
+    Hccl::IpAddress ip("1.7.0.1");
+    Hccl::DevNetPortType type(Hccl::ConnectProtoType::UB);
+    Hccl::PortData localPort(0, type, 0, ip);
+    uint32_t port = 0;
+    endpointPair.ResolveServerListenPort(localPort, port);
+    EXPECT_EQ(port, 16666U);
+}
+
+TEST_F(ServerSocketMgrInterfaceTest, ResolveServerListenPortUsesRangeMinimumWhenMapAbsent)
+{
+    MOCKER_CPP(&Hccl::EnvConfig::GetHostNicConfig)
+        .expects(once())
+        .will(returnValue(MakeDevicePortRangeConfig(true, 17777U)));
+    EndpointPair endpointPair(EndpointDesc{}, EndpointDesc{}, std::make_shared<Hccl::RankIpPortMap>());
+    Hccl::IpAddress ip("1.7.0.1");
+    Hccl::DevNetPortType type(Hccl::ConnectProtoType::UB);
+    Hccl::PortData localPort(3, type, 0, ip);
+    uint32_t port = 0;
+    endpointPair.ResolveServerListenPort(localPort, port);
+    EXPECT_EQ(port, 17777U);
+}
+
+TEST_F(ServerSocketMgrInterfaceTest, ResolveServerListenPortPrefersConfiguredMapEntry)
+{
+    const Hccl::IpAddress ip("1.7.0.1");
+    auto ports = std::make_shared<Hccl::RankIpPortMap>();
+    (*ports)[3U][ip] = 60003U;
+    EndpointPair endpointPair(EndpointDesc{}, EndpointDesc{}, ports);
+    Hccl::DevNetPortType type(Hccl::ConnectProtoType::UB);
+    Hccl::PortData localPort(3, type, 0, ip);
+    uint32_t port = 0;
+    endpointPair.ResolveServerListenPort(localPort, port);
+    EXPECT_EQ(port, 60003U);
+}
+
+TEST_F(ServerSocketMgrInterfaceTest, ResolveServerListenPortWhenRankOrIpMissingInConfiguredMapExpectFallbackPort)
+{
+    const Hccl::IpAddress ip("1.7.0.1");
+    auto ports = std::make_shared<Hccl::RankIpPortMap>();
+    (*ports)[3U][ip] = 60003U;
+    EndpointPair endpointPair(EndpointDesc{}, EndpointDesc{}, ports);
+    Hccl::DevNetPortType type(Hccl::ConnectProtoType::UB);
+    Hccl::PortData rankMiss(4, type, 0, ip);
+    Hccl::PortData ipMiss(3, type, 0, Hccl::IpAddress("1.7.0.2"));
+    uint32_t port = 0;
+    endpointPair.ResolveServerListenPort(rankMiss, port);
+    EXPECT_EQ(port, 16666U);
+    endpointPair.ResolveServerListenPort(ipMiss, port);
+    EXPECT_EQ(port, 16666U);
 }

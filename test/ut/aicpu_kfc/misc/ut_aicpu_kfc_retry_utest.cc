@@ -893,39 +893,22 @@ TEST_F(MC2AicpuRetry_UT, allreduce_fp16_retry_when_sdma_taskexception)
     init_kfc_args(initTask);
     EXPECT_EQ(0, RunAicpuKfcResInit(&initTask));
 
-    KfcExecControl request;
-    memset_s(&request, sizeof(KfcExecControl), 0, sizeof(KfcExecControl));
-    KfcExecStatus response;
-    memset_s(&response, sizeof(KfcExecStatus), 0, sizeof(KfcExecStatus));
-    thread threadHandle([&] {
-        while (true) {
-            d2hTransfer->Get(0, sizeof(KfcExecStatus), (u8*)&response);
-            if ((response.execStatus.kfcStatus == KfcStatus::kRuning)) {
-                break;
+    MOCKER(&AicpuHdcUtils::GetOpExecCtrlCmd)
+        .stubs()
+        .will(invoke(+[](std::shared_ptr<HDCommunicate>, KfcCommand& cmd) -> HcclResult {
+            KfcExecStatus status{};
+            auto ret
+                = AicpuGetComContext()->kfcStatusTransferD2H->Get(0, sizeof(status), reinterpret_cast<u8*>(&status));
+            if (ret != HCCL_SUCCESS) {
+                return ret;
             }
-        }
-        EXPECT_EQ(response.execStatus.kfcStatus, KfcStatus::kRuning);
-
-        while (true) {
-            d2hTransfer->Get(0, sizeof(KfcExecStatus), (u8*)&response);
-            if ((response.execStatus.kfcStatus != KfcStatus::kRuning)
-                && (response.execStatus.kfcStatus != KfcStatus::kStoplaunch)) {
-                break;
+            cmd = KfcCommand::kNone;
+            if (status.execStatus.kfcStatus == KfcStatus::kStopExec) {
+                EXPECT_EQ(status.execStatus.kfcError, KfcError::kSdma);
+                cmd = KfcCommand::kRetry;
             }
-        }
-        EXPECT_EQ(response.execStatus.kfcStatus, KfcStatus::kStopExec);
-
-        request.kfcCmd = KfcCommand::kRetry;
-        h2dTransfer->Put(0, sizeof(KfcExecControl), (u8*)&request);
-        while (true) {
-            d2hTransfer->Get(0, sizeof(KfcExecStatus), (u8*)&response);
-            if ((response.execStatus.kfcStatus != KfcStatus::kStopExec)
-                && (response.execStatus.kfcStatus != KfcStatus::kRuning)) {
-                break;
-            }
-        }
-        EXPECT_EQ(response.execStatus.kfcStatus, KfcStatus::kEnd);
-    });
+            return HCCL_SUCCESS;
+        }));
 
     HcclKFCTilingData tilingData = {0};
     init_tiling_data(tilingData);
@@ -950,12 +933,14 @@ TEST_F(MC2AicpuRetry_UT, allreduce_fp16_retry_when_sdma_taskexception)
         .then(returnValue(true))
         .then(returnValue(false));
 
-    usleep(10000);
-
     StubSqeBuffer sqeBufferStub;
     EXPECT_EQ(0, RunAicpuRpcSrvLaunch(&kfcTask));
 
-    threadHandle.join();
+    KfcExecStatus response{};
+    EXPECT_EQ(d2hTransfer->Get(0, sizeof(response), reinterpret_cast<u8*>(&response)), HCCL_SUCCESS);
+    EXPECT_EQ(response.execStatus.kfcStatus, KfcStatus::kEnd);
+    EXPECT_EQ(response.execStatus.kfcError, KfcError::kNone);
+    EXPECT_EQ(response.execStatus.retryInfo.retryCount, 1u);
     deinit();
 }
 
