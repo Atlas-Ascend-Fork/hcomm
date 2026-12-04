@@ -303,7 +303,8 @@ HcclResult HcclCommShrink(
     CHK_RET(collComm->ValidateShrinkParams(excludeRanksList, excludeRanksCount));
 
     std::unique_ptr<hccl::CollComm> newCollComm;
-    CHK_RET(collComm->CommShrink(excludeRanksList, excludeRanksCount, newCollComm, config));
+    std::vector<uint32_t> survivorRanks;
+    CHK_RET(collComm->CommShrink(excludeRanksList, excludeRanksCount, newCollComm, config, &survivorRanks));
 
     HcclCommPtr newHcclComm = std::make_shared<hccl::hcclComm>(0, 0, newCollComm->GetCommId());
     CHK_PRT_RET(newHcclComm == nullptr, HCCL_ERROR("[HcclCommShrink] new hcclComm failed."), HCCL_E_PTR);
@@ -314,7 +315,8 @@ HcclResult HcclCommShrink(
         std::unique_lock<std::mutex> lock(opBaseHcom.opGroupMapMutex);
         opBaseHcom.opGroup2CommMap[newHcclComm->GetIdentifier()] = newHcclComm;
     }
-    // 所有可能失败的注册步骤完成后，再提交 detect 所有权转移。
+    // 所有可能失败的注册步骤完成后，再提交父域 detect 状态和所有权转移
+    CHK_RET(collComm->PruneShrunkRankState(survivorRanks));
     collComm->TransferRankInfoDetect(*newHcclComm->GetCollComm());
     *newComm = static_cast<HcclComm>(newHcclComm.get());
 

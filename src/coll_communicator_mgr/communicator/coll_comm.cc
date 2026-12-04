@@ -1370,6 +1370,22 @@ void CollComm::TransferRankInfoDetect(CollComm& target)
     }
 }
 
+HcclResult CollComm::PruneShrunkRankState(const std::vector<uint32_t>& survivorRanks)
+{
+    if (rankInfoDetect_ == nullptr) {
+        return HCCL_SUCCESS;
+    }
+    // 将 survivorRanks 中的原 rankId 映射到新的连续 rankId（0..survivorCount-1）
+    std::unordered_map<u32, u32> rankIdRemap;
+    rankIdRemap.reserve(survivorRanks.size());
+    const u32 survivorCount = static_cast<u32>(survivorRanks.size());
+    for (u32 newRankId = 0; newRankId < survivorCount; ++newRankId) {
+        rankIdRemap.emplace(survivorRanks[newRankId], newRankId);
+    }
+    CHK_RET(rankInfoDetect_->PruneRankState(rankIdRemap));
+    return HCCL_SUCCESS;
+}
+
 HcclResult CollComm::TakeRankInfoDetectFromCommunicator()
 {
     Hccl::HcclCommunicator* comV2 = static_cast<Hccl::HcclCommunicator*>(comm_);
@@ -2085,7 +2101,7 @@ HcclResult CollComm::BuildShrinkSurvivorRanks(
 
 HcclResult CollComm::CommShrink(
     const uint32_t* excludeRanksList, uint32_t excludeRanksCount, std::unique_ptr<CollComm>& newCollComm,
-    const HcclCommConfig* config)
+    const HcclCommConfig* config, std::vector<uint32_t>* survivorRanks)
 {
     HCCL_INFO("[%s] START. excludeRanksCount[%u].", __func__, excludeRanksCount);
 
@@ -2100,10 +2116,9 @@ HcclResult CollComm::CommShrink(
         GetInitSource() == CommInitSource::clusterInfo,
         HCCL_ERROR("[%s] clusterInfo-initialized communicator does not support Shrink.", __func__), HCCL_E_NOT_SUPPORT);
 
-    // 防止 excludeRanksCount >= rankSize 导致 reserve 下溢、自身被剔除等越界风险。
     CHK_RET(ValidateShrinkParams(excludeRanksList, excludeRanksCount));
 
-    // 两路径 config：config != nullptr 用用户 config（未设置字段走默认）；config == nullptr 继承父域全量 config
+    // config != nullptr 时使用入参 config；config == nullptr 继承父域全量 config
     HcclCommConfig subConfig;
     bool inheritParentConfig = false;
     if (config != nullptr) {
@@ -2116,6 +2131,9 @@ HcclResult CollComm::CommShrink(
     // 构建存活 rank 列表，计算自身在新域中的 rank 编号
     ShrinkSurvivorResult result;
     CHK_RET(BuildShrinkSurvivorRanks(excludeRanksList, excludeRanksCount, result));
+    if (survivorRanks != nullptr) {
+        *survivorRanks = result.survivorRanks;
+    }
     uint32_t newRankSize = static_cast<uint32_t>(result.survivorRanks.size());
 
     HCCL_INFO("[%s] rootExcluded[%d], childRootRank[%u].", __func__, result.rootExcluded, result.childRootRank);
@@ -2150,7 +2168,6 @@ HcclResult CollComm::CommShrink(
         HCCL_INFO("[%s] root alive, rootHandle inherited, rootRankId[%u].", __func__, result.childRootRank);
     }
 
-    // 创建派生通信域（CreateDerivedComm 内部已注册到 CollCommMgr）
     std::unique_ptr<CollComm> derivedComm;
     Hccl::RankTableInfo emptyRankTable{};
     DerivedCommParams derivedParams{

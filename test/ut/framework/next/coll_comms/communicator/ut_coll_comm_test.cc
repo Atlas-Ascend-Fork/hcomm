@@ -3402,6 +3402,12 @@ TEST_F(CollCommShrinkGrowTest, Ut_Chain_NonZeroRootRemappedAndInheritedByGrow)
 {
     MockRankGraphSG mockGraph;
     auto detect = std::make_shared<RankInfoDetect>();
+    detect->rankTable_.rankCount = 4;
+    for (u32 rankId = 0; rankId < 4U; ++rankId) {
+        hccl::NewRankInfo rankInfo{};
+        rankInfo.rankId = rankId;
+        detect->rankTable_.ranks.push_back(rankInfo);
+    }
     auto parentComm = MakeCommForChain(mockGraph, 4, 2, 3, detect);
 
     MOCKER_CPP(&CollComm::CreateDerivedComm, CreateDerivedCommMockType)
@@ -3411,13 +3417,21 @@ TEST_F(CollCommShrinkGrowTest, Ut_Chain_NonZeroRootRemappedAndInheritedByGrow)
 
     uint32_t excludeList[] = {0, 1};
     std::unique_ptr<CollComm> shrinkedComm;
-    ASSERT_EQ(parentComm->CommShrink(excludeList, 2, shrinkedComm, nullptr), HCCL_SUCCESS);
+    std::vector<uint32_t> survivorRanks;
+    ASSERT_EQ(parentComm->CommShrink(excludeList, 2, shrinkedComm, nullptr, &survivorRanks), HCCL_SUCCESS);
     ASSERT_NE(shrinkedComm, nullptr);
+    // 注册阶段完成前不修改父域 detect 状态
+    ASSERT_EQ(4U, detect->rankTable_.ranks.size());
+    ASSERT_EQ(parentComm->PruneShrunkRankState(survivorRanks), HCCL_SUCCESS);
     CommitDetectTransfer(parentComm.get(), shrinkedComm.get());
 
     // survivors = [2, 3]，root rank3 在新域中重映射为 rank1
     EXPECT_EQ(shrinkedComm->GetRootRankId(), 1u);
     EXPECT_TRUE(shrinkedComm->IsRootHandleValid());
+    ASSERT_EQ(2U, detect->rankTable_.ranks.size());
+    EXPECT_EQ(0U, detect->rankTable_.ranks[0].rankId);
+    EXPECT_EQ(1U, detect->rankTable_.ranks[1].rankId);
+    EXPECT_EQ(2U, detect->rankTable_.rankCount);
 
     mockGraph.mockRankSize = 2;
     MOCKER_CPP(&RankInfoDetect::IsRoot, bool(RankInfoDetect::*)() const).stubs().will(returnValue(true));

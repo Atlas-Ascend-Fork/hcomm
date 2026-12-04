@@ -14,10 +14,13 @@
 #include <vector>
 #include <climits>
 #include <cstdint>
+#include <string>
 #include "socket.h"
 #include <chrono>
 #include <functional>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
@@ -88,6 +91,8 @@ public:
     HcclResult WaitForCollectComplete(RankTableInfo& rankTable);
     // 通知 accept 线程退出（通信域销毁时调用）
     HcclResult Shutdown();
+    // Shrink 后按新域编号重映射连接与拓扑，避免 Grow 复用相同 rankId 时被判定为重复连接
+    HcclResult PruneRankState(const std::unordered_map<u32, u32>& rankIdRemap);
     // 完成后线程退出时置 true，TriggerGrowCollect 据此判断是否需重启 SetupGrowLoop 线程
     bool IsThreadExited() const { return threadExited_.load(); }
     void SetRootRankId(u32 rootRankId) { rootRankId_.store(rootRankId); }
@@ -170,6 +175,9 @@ private:
 
     HcclResult GetConnections(bool isInitCollect);
     HcclResult GetConnectionsScalable(u32 groupSize, std::chrono::steady_clock::time_point& acceptStartTime);
+    HcclResult RemapConnections(
+        const std::unordered_map<u32, u32>& rankIdRemap, std::vector<std::shared_ptr<Socket>>& socketsToClose);
+    HcclResult RemapRankTable(const std::unordered_map<u32, u32>& rankIdRemap, u32& oldRankCount, u32& newRankCount);
     HcclResult AcceptGroupConnections(
         SocketHandle hccpHostSocketHandle, u32 hostPort, const std::chrono::steady_clock::time_point& startTime,
         const std::chrono::seconds& timeOut, u32& expectedSocketNum);
@@ -200,7 +208,7 @@ private:
     GrowState growState_{GrowState::STARTING};
     HcclResult growResult_{HCCL_SUCCESS};
 
-    // 本次 Grow新增连接的 agentId 列表（后续收集只从新连接 recv info）
+    // 当前这一轮 Grow 新接入连接的 agentId 列表；每轮 Grow 开始时清空
     std::vector<std::string> newAgentIds_{};
 
     std::unordered_map<std::string, std::shared_ptr<Socket>> SnapshotConnSockets() const

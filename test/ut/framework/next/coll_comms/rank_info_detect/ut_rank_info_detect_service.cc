@@ -21,6 +21,7 @@
 #include "socket.h"
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "new_rank_info.h"
 #include "rank_table_info.h"
@@ -1635,4 +1636,93 @@ TEST_F(RankInfoDetectServiceTest, Ut_GrowLoop_When_RoundStart_Expect_FailedListC
     growThread.join();
     // 本轮 grow 连接全部成功：残留列表在轮起始被 clear，未随广播下发
     EXPECT_TRUE(rankInfoDetectService_->failedAgentIdList_.empty());
+}
+
+// Shrink 后同 rankId 会被 Grow 复用：旧连接与旧拓扑必须先清理，否则新连接会被判为 duplicate。
+TEST_F(RankInfoDetectServiceTest, Ut_PruneRankState_When_RankRemoved_Expect_ConnectionAndRankTablePruned)
+{
+    rankInfoDetectService_->connSockets_["0000000000000000"] = nullptr;
+    rankInfoDetectService_->connSockets_["0000000000000001"] = nullptr;
+    rankInfoDetectService_->connSockets_["0000000000000002"] = nullptr;
+    rankInfoDetectService_->netLayerCheckInfos_[0] = NetLayerCheckInfo{};
+    rankInfoDetectService_->netLayerCheckInfos_[2] = NetLayerCheckInfo{};
+
+    rankInfoDetectService_->rankTable_.rankCount = 3;
+    for (u32 rankId : {0U, 1U, 2U}) {
+        hccl::NewRankInfo rankInfo{};
+        rankInfo.rankId = rankId;
+        rankInfoDetectService_->rankTable_.ranks.push_back(rankInfo);
+    }
+
+    const std::unordered_map<u32, u32> rankIdRemap{{0U, 0U}, {2U, 1U}};
+    EXPECT_EQ(HCCL_SUCCESS, rankInfoDetectService_->PruneRankState(rankIdRemap));
+
+    EXPECT_EQ(2U, rankInfoDetectService_->connSockets_.size());
+    EXPECT_EQ(1U, rankInfoDetectService_->connSockets_.count("0000000000000000"));
+    EXPECT_EQ(1U, rankInfoDetectService_->connSockets_.count("0000000000000001"));
+    EXPECT_EQ(0U, rankInfoDetectService_->connSockets_.count("0000000000000002"));
+    EXPECT_EQ(1U, rankInfoDetectService_->netLayerCheckInfos_.count(0U));
+    EXPECT_EQ(1U, rankInfoDetectService_->netLayerCheckInfos_.count(1U));
+    EXPECT_EQ(0U, rankInfoDetectService_->netLayerCheckInfos_.count(2U));
+    ASSERT_EQ(2U, rankInfoDetectService_->rankTable_.ranks.size());
+    EXPECT_EQ(0U, rankInfoDetectService_->rankTable_.ranks[0].rankId);
+    EXPECT_EQ(1U, rankInfoDetectService_->rankTable_.ranks[1].rankId);
+    EXPECT_EQ(2U, rankInfoDetectService_->rankTable_.rankCount);
+}
+
+TEST_F(RankInfoDetectServiceTest, Ut_PruneRankState_When_MiddleRankRemoved_Expect_NewRankIdAccepted)
+{
+    rankInfoDetectService_->connSockets_["0000000000000000"] = nullptr;
+    rankInfoDetectService_->connSockets_["0000000000000002"] = nullptr;
+    rankInfoDetectService_->connSockets_["0000000000000003"] = nullptr;
+    rankInfoDetectService_->netLayerCheckInfos_[0] = NetLayerCheckInfo{};
+    rankInfoDetectService_->netLayerCheckInfos_[2] = NetLayerCheckInfo{};
+    rankInfoDetectService_->netLayerCheckInfos_[3] = NetLayerCheckInfo{};
+    rankInfoDetectService_->rankTable_.rankCount = 3;
+    for (u32 rankId : {0U, 2U, 3U}) {
+        hccl::NewRankInfo rankInfo{};
+        rankInfo.rankId = rankId;
+        rankInfoDetectService_->rankTable_.ranks.push_back(rankInfo);
+    }
+
+    // 父域 {0,1,2,3} 剔除中间 rank 1 后，新域编号为 {0->0, 2->1, 3->2}
+    const std::unordered_map<u32, u32> rankIdRemap{{0U, 0U}, {2U, 1U}, {3U, 2U}};
+    EXPECT_EQ(HCCL_SUCCESS, rankInfoDetectService_->PruneRankState(rankIdRemap));
+
+    MOCKER_CPP(&RankInfoDetectService::RecvRemoteAgentId)
+        .stubs()
+        .will(invoke(+[](RankInfoDetectService*, SocketAgent&, std::string& agentId) {
+            agentId = "0000000000000003";
+            return true;
+        }));
+    MOCKER_CPP(&RankInfoDetectService::RecvRemoteRankSize).stubs().will(returnValue(true));
+
+    u32 expectedSocketNum = 1;
+    u32 previousRankSize = 0;
+    EXPECT_TRUE(rankInfoDetectService_->RecvAndVerifyRemoteAgentIdAndRankSize(
+        rankInfoDetectService_->serverSocket_, expectedSocketNum, previousRankSize, false));
+    EXPECT_EQ(1U, rankInfoDetectService_->connSockets_.count("0000000000000003"));
+    ASSERT_EQ(1U, rankInfoDetectService_->newAgentIds_.size());
+    EXPECT_EQ(std::string("0000000000000003"), rankInfoDetectService_->newAgentIds_.front());
+    rankInfoDetectService_->connSockets_.erase("0000000000000003");
+}
+
+TEST_F(RankInfoDetectServiceTest, Ut_PruneRankState_When_DuplicateMappedAgentId_Expect_InternalAndStateUnchanged)
+{
+    rankInfoDetectService_->connSockets_["1"] = nullptr;
+    rankInfoDetectService_->connSockets_["0000000000000001"] = nullptr;
+    rankInfoDetectService_->rankTable_.rankCount = 1;
+    hccl::NewRankInfo rankInfo{};
+    rankInfo.rankId = 1;
+    rankInfoDetectService_->rankTable_.ranks.push_back(rankInfo);
+
+    const std::unordered_map<u32, u32> rankIdRemap{{1U, 0U}};
+    EXPECT_EQ(HCCL_E_INTERNAL, rankInfoDetectService_->PruneRankState(rankIdRemap));
+
+    EXPECT_EQ(2U, rankInfoDetectService_->connSockets_.size());
+    EXPECT_EQ(1U, rankInfoDetectService_->connSockets_.count("1"));
+    EXPECT_EQ(1U, rankInfoDetectService_->connSockets_.count("0000000000000001"));
+    ASSERT_EQ(1U, rankInfoDetectService_->rankTable_.ranks.size());
+    EXPECT_EQ(1U, rankInfoDetectService_->rankTable_.ranks[0].rankId);
+    EXPECT_EQ(1U, rankInfoDetectService_->rankTable_.rankCount);
 }

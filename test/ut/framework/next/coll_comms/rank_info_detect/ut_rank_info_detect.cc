@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unordered_map>
 
 #define private public
 #include "rank_info_detect.h"
@@ -109,6 +110,17 @@ protected:
             .with(mockcpp::any())
             .will(returnValue(HcclResult::HCCL_SUCCESS));
         MOCKER_CPP(&RankInfoDetect::GetHandleAndAddHostSocketWhitelist).stubs().with().will(returnValue(ret));
+    }
+
+    std::shared_ptr<RankInfoDetectService> CreatePruneTestService()
+    {
+        auto serverSocket = std::make_shared<Socket>(
+            socketHandle, localIp, 0, remoteIp, tag, SocketRole::SERVER, Hccl::NicType::DEVICE_NIC_TYPE);
+        std::shared_ptr<RankInfoDetectService> service
+            = std::make_shared<RankInfoDetectService>(0, serverSocket, tag, std::vector<RaSocketWhitelist>{});
+        // 避免测试析构时对真实 socket 做 TearDown，仅验证 PruneRankState 的容器裁剪逻辑。
+        service->serverSocket_ = nullptr;
+        return service;
     }
 
     IpAddress remoteIp;
@@ -465,6 +477,104 @@ TEST_F(RankInfoDetectTest, Ut_StopPersistentServer_When_FlagFalseButResourcesPre
     EXPECT_EQ(rankInfoDetect.rankInfoDetectService_, nullptr);
     EXPECT_FALSE(rankInfoDetect.serviceThread_.joinable());
     EXPECT_FALSE(rankInfoDetect.persistentStarted_);
+}
+
+TEST_F(RankInfoDetectTest, Ut_PruneRankState_When_RankRemoved_Expect_DetectAndServicePruned)
+{
+    RankInfoDetect rankInfoDetect;
+    rankInfoDetect.rankTable_.rankCount = 3;
+    for (u32 rankId : {0U, 1U, 2U}) {
+        hccl::NewRankInfo rankInfo{};
+        rankInfo.rankId = rankId;
+        rankInfoDetect.rankTable_.ranks.push_back(rankInfo);
+    }
+
+    auto service = CreatePruneTestService();
+    service->connSockets_["0000000000000000"] = nullptr;
+    service->connSockets_["0000000000000001"] = nullptr;
+    service->connSockets_["0000000000000002"] = nullptr;
+    service->netLayerCheckInfos_[0] = NetLayerCheckInfo{};
+    service->netLayerCheckInfos_[2] = NetLayerCheckInfo{};
+    service->rankTable_.rankCount = 3;
+    for (u32 rankId : {0U, 1U, 2U}) {
+        hccl::NewRankInfo rankInfo{};
+        rankInfo.rankId = rankId;
+        service->rankTable_.ranks.push_back(rankInfo);
+    }
+
+    rankInfoDetect.rankInfoDetectService_ = service;
+    rankInfoDetect.shutdownDone_ = true;
+    const std::unordered_map<u32, u32> rankIdRemap{{0U, 0U}, {2U, 1U}};
+    EXPECT_EQ(rankInfoDetect.PruneRankState(rankIdRemap), HCCL_SUCCESS);
+
+    ASSERT_EQ(rankInfoDetect.rankTable_.ranks.size(), 2U);
+    EXPECT_EQ(rankInfoDetect.rankTable_.ranks[0].rankId, 0U);
+    EXPECT_EQ(rankInfoDetect.rankTable_.ranks[1].rankId, 1U);
+    EXPECT_EQ(rankInfoDetect.rankTable_.rankCount, 2U);
+
+    EXPECT_EQ(service->connSockets_.size(), 2U);
+    EXPECT_EQ(service->connSockets_.count("0000000000000000"), 1U);
+    EXPECT_EQ(service->connSockets_.count("0000000000000001"), 1U);
+    EXPECT_EQ(service->connSockets_.count("0000000000000002"), 0U);
+    EXPECT_EQ(service->netLayerCheckInfos_.count(0U), 1U);
+    EXPECT_EQ(service->netLayerCheckInfos_.count(1U), 1U);
+    EXPECT_EQ(service->netLayerCheckInfos_.count(2U), 0U);
+    ASSERT_EQ(service->rankTable_.ranks.size(), 2U);
+    EXPECT_EQ(service->rankTable_.ranks[0].rankId, 0U);
+    EXPECT_EQ(service->rankTable_.ranks[1].rankId, 1U);
+    EXPECT_EQ(service->rankTable_.rankCount, 2U);
+}
+
+TEST_F(RankInfoDetectTest, Ut_PruneRankState_When_RemovedSetEmpty_Expect_EarlyReturnWithoutServiceCall)
+{
+    RankInfoDetect rankInfoDetect;
+    rankInfoDetect.rankTable_.rankCount = 2;
+    for (u32 rankId : {0U, 1U}) {
+        hccl::NewRankInfo rankInfo{};
+        rankInfo.rankId = rankId;
+        rankInfoDetect.rankTable_.ranks.push_back(rankInfo);
+    }
+
+    auto service = CreatePruneTestService();
+    service->connSockets_["0000000000000001"] = nullptr;
+    service->rankTable_.rankCount = 2;
+    for (u32 rankId : {0U, 1U}) {
+        hccl::NewRankInfo rankInfo{};
+        rankInfo.rankId = rankId;
+        service->rankTable_.ranks.push_back(rankInfo);
+    }
+    rankInfoDetect.rankInfoDetectService_ = service;
+    rankInfoDetect.shutdownDone_ = true;
+
+    MOCKER_CPP(&RankInfoDetectService::PruneRankState).expects(never());
+    EXPECT_EQ(rankInfoDetect.PruneRankState(std::unordered_map<u32, u32>{}), HCCL_SUCCESS);
+
+    ASSERT_EQ(rankInfoDetect.rankTable_.ranks.size(), 2U);
+    EXPECT_EQ(rankInfoDetect.rankTable_.rankCount, 2U);
+    EXPECT_EQ(service->connSockets_.size(), 1U);
+    EXPECT_EQ(service->connSockets_.count("0000000000000001"), 1U);
+    ASSERT_EQ(service->rankTable_.ranks.size(), 2U);
+    EXPECT_EQ(service->rankTable_.rankCount, 2U);
+}
+
+TEST_F(RankInfoDetectTest, Ut_PruneRankState_When_ServiceNull_Expect_OnlyDetectRankTablePruned)
+{
+    RankInfoDetect rankInfoDetect;
+    rankInfoDetect.shutdownDone_ = true;
+    rankInfoDetect.rankTable_.rankCount = 3;
+    for (u32 rankId : {0U, 1U, 2U}) {
+        hccl::NewRankInfo rankInfo{};
+        rankInfo.rankId = rankId;
+        rankInfoDetect.rankTable_.ranks.push_back(rankInfo);
+    }
+
+    const std::unordered_map<u32, u32> rankIdRemap{{0U, 0U}, {2U, 1U}};
+    EXPECT_EQ(rankInfoDetect.PruneRankState(rankIdRemap), HCCL_SUCCESS);
+
+    ASSERT_EQ(rankInfoDetect.rankTable_.ranks.size(), 2U);
+    EXPECT_EQ(rankInfoDetect.rankTable_.ranks[0].rankId, 0U);
+    EXPECT_EQ(rankInfoDetect.rankTable_.ranks[1].rankId, 1U);
+    EXPECT_EQ(rankInfoDetect.rankTable_.rankCount, 2U);
 }
 
 // 全局注册表已移除，detect 现通过 bridge move 给通信域，不再有 Register/Lookup/LookupAndTake API。

@@ -22,6 +22,7 @@
 #include "host_socket_handle_manager.h"
 #include "adapter_error_manager_pub.h"
 #include "common/hccl_log_keywords_pub.h"
+#include "config/base_config_pub.h"
 #include "sal.h"
 #include "rank_info_detect.h"
 
@@ -306,6 +307,116 @@ HcclResult RankInfoDetectService::Shutdown()
                 socket->Close(), HCCL_ERROR("[RankInfoDetectService::%s] connSocket Close exception", __func__));
         }
     }
+    return HCCL_SUCCESS;
+}
+
+HcclResult RankInfoDetectService::PruneRankState(const std::unordered_map<u32, u32>& rankIdRemap)
+{
+    if (rankIdRemap.empty()) {
+        return HCCL_SUCCESS;
+    }
+
+    std::vector<std::shared_ptr<Socket>> socketsToClose;
+    CHK_RET(RemapConnections(rankIdRemap, socketsToClose));
+    u32 oldRankCount = 0;
+    u32 newRankCount = 0;
+    CHK_RET(RemapRankTable(rankIdRemap, oldRankCount, newRankCount));
+
+    // 只关闭被剔除 rank 的 socket，存活 rank 的连接继续保留，供后续 Grow 广播使用。
+    for (auto& socket : socketsToClose) {
+        if (socket == nullptr) {
+            continue;
+        }
+        EXCEPTION_CATCH(socket->Close(), HCCL_ERROR("[RankInfoDetectService::%s] socket Close exception", __func__));
+    }
+
+    HCCL_INFO(
+        "[RankInfoDetectService::%s] remapCount[%zu], removedConnCount[%zu], rankCount[%u->%u].", __func__,
+        rankIdRemap.size(), socketsToClose.size(), oldRankCount, newRankCount);
+    return HCCL_SUCCESS;
+}
+
+HcclResult RankInfoDetectService::RemapConnections(
+    const std::unordered_map<u32, u32>& rankIdRemap, std::vector<std::shared_ptr<Socket>>& socketsToClose)
+{
+    socketsToClose.clear();
+    std::unordered_map<std::string, std::shared_ptr<Socket>> remappedConnSockets;
+
+    std::lock_guard<std::mutex> lock(connMtx_);
+    socketsToClose.reserve(connSockets_.size());
+    remappedConnSockets.reserve(connSockets_.size());
+    for (const auto& entry : connSockets_) {
+        // 根据 agentId 从 connSocket_ 解析出旧 rankId，并查找映射表获取新 rankId
+        bool parseOk = false;
+        const u32 oldRankId = hcomm::StrToNum<uint32_t>(entry.first, parseOk);
+        if (!parseOk) {
+            HCCL_WARNING(
+                "[RankInfoDetectService::%s] invalid agentId[%s], keep it unchanged.", __func__, entry.first.c_str());
+            remappedConnSockets.emplace(entry.first, entry.second);
+            continue;
+        }
+        auto remapIter = rankIdRemap.find(oldRankId);
+        if (remapIter == rankIdRemap.end()) {
+            // 映射中没有这个父域 rankId，说明该 rank 已被 Shrink 剔除，连接需要关闭
+            socketsToClose.push_back(entry.second);
+            continue;
+        }
+        // 存活 rank 只换 key，socket 本身不重建；这样旧 rank 仍然可以继续接收后续 Grow 广播
+        const std::string newRankIdStr = std::to_string(remapIter->second);
+        const std::string newAgentId = std::string(16 - newRankIdStr.length(), '0') + newRankIdStr;
+        auto insertResult = remappedConnSockets.emplace(newAgentId, entry.second);
+        if (!insertResult.second) {
+            // 两个旧 rank 被映射到同一个新 rankId 属于内部状态异常，不能继续提交这份连接表。
+            HCCL_ERROR(
+                "[RankInfoDetectService::%s] duplicated remapped agentId[%s], oldAgentId[%s].", __func__,
+                newAgentId.c_str(), entry.first.c_str());
+            return HCCL_E_INTERNAL;
+        }
+    }
+    connSockets_.swap(remappedConnSockets);
+    // newAgentIds_ 是下一轮 Grow 的临时列表，由 TriggerGrowCollect 在轮次开始时清空，这里不处理。
+    return HCCL_SUCCESS;
+}
+
+HcclResult RankInfoDetectService::RemapRankTable(
+    const std::unordered_map<u32, u32>& rankIdRemap, u32& oldRankCount, u32& newRankCount)
+{
+    std::lock_guard<std::mutex> lock(mtx_);
+    std::map<u32, NetLayerCheckInfo> remappedNetLayerCheckInfos;
+    for (const auto& entry : netLayerCheckInfos_) {
+        auto remapIter = rankIdRemap.find(entry.first);
+        if (remapIter == rankIdRemap.end()) {
+            continue;
+        }
+        auto insertResult = remappedNetLayerCheckInfos.emplace(remapIter->second, entry.second);
+        if (!insertResult.second) {
+            HCCL_ERROR(
+                "[RankInfoDetectService::%s] duplicated remapped netLayer rankId[%u], oldRankId[%u].", __func__,
+                remapIter->second, entry.first);
+            return HCCL_E_INTERNAL;
+        }
+    }
+
+    // rankTable_.ranks 里的 rankId 还是父域编号。这里按映射删掉被剔除 rank，并把存活 rank 改成派生域编号。
+    oldRankCount = rankTable_.rankCount;
+    for (auto iter = rankTable_.ranks.begin(); iter != rankTable_.ranks.end();) {
+        auto remapIter = rankIdRemap.find(iter->rankId);
+        if (remapIter == rankIdRemap.end()) {
+            iter = rankTable_.ranks.erase(iter);
+        } else {
+            iter->rankId = remapIter->second;
+            ++iter;
+        }
+    }
+    // 修改 rankId 后顺序可能变化，重新按新编号排序，保证后续 Check 和广播看到的是连续、有序的 rankTable。
+    std::sort(
+        rankTable_.ranks.begin(), rankTable_.ranks.end(),
+        [](const hccl::NewRankInfo& lhs, const hccl::NewRankInfo& rhs) {
+            return lhs.rankId < rhs.rankId;
+        });
+    rankTable_.rankCount = static_cast<u32>(rankTable_.ranks.size());
+    netLayerCheckInfos_.swap(remappedNetLayerCheckInfos);
+    newRankCount = rankTable_.rankCount;
     return HCCL_SUCCESS;
 }
 
@@ -780,10 +891,9 @@ HcclResult RankInfoDetectService::FailedConnectionAgentIdString(u32 rankSize)
     std::vector<bool> connectedRank(rankSize, false);
     auto sockets = SnapshotConnSockets();
     for (auto it : sockets) {
-        u32 rankid = 0;
-        if (it.first.empty() || it.first.find_first_not_of("0123456789") != std::string::npos
-            || SalStrToULong(it.first, HCCL_BASE_DECIMAL, rankid) != HCCL_SUCCESS || rankid < groupFirstRank_
-            || rankid - groupFirstRank_ >= rankSize) {
+        bool parseOk = false;
+        const u32 rankid = hcomm::StrToNum<uint32_t>(it.first, parseOk);
+        if (!parseOk || rankid < groupFirstRank_ || rankid - groupFirstRank_ >= rankSize) {
             HCCL_WARNING(
                 "[RankInfoDetectService::%s] invalid agentId[%s], firstRank[%u], rankSize[%u], skip it.", __func__,
                 it.first.c_str(), groupFirstRank_, rankSize);
