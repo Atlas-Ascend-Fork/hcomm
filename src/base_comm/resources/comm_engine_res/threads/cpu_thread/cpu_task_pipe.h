@@ -25,6 +25,10 @@ namespace hccl {
 constexpr uint64_t DPU_DFX_TASK_ID_INVALID = 0xFFFFFFFFFFFFFFFFULL;
 constexpr uint32_t DPU_DFX_STREAM_ID_INVALID = 0xFFFFFFFFU;
 
+// E_AGAIN 重放上界：宿主 SQ 打满时返回 E_AGAIN，本次零 WR 下发、可安全重放，但需先 drain 回收 WQE 才有进展；
+// 有界重试以避免长期自旋（drain 自带超时，失败即回执）
+constexpr uint32_t DPU_AGAIN_MAX_DRAIN_RETRY = 3;
+
 /**
  * @note SQ/CQ 队列的任务管道：一条通信域一个实例，同时持有 SQ（取任务）与 CQ（回执）两端。
  *       实例由host构造、kernel 侧只取裸指针，见 dpu_sync_layout.h 同址约定。
@@ -147,6 +151,7 @@ private:
     HcclResult ExecuteChannelNotifyWait(const DpuChannelNotifyWaitInfo& info);
     HcclResult ExecuteChannelNotifyRecord(const DpuChannelNotifyRecordInfo& info);
     HcclResult ExecuteChannelWriteWithNotifyNbi(const DpuChannelWriteWithNotifyInfo& info);
+    HcclResult ExecuteChannelWriteReduceWithNotify(const DpuChannelWriteReduceWithNotifyInfo& info);
     HcclResult ExecuteChannelDrain(const DpuChannelDrainOrFenceInfo& info);
     HcclResult ExecuteChannelFence(const DpuChannelDrainOrFenceInfo& info);
     HcclResult ExecuteFence();
@@ -175,6 +180,7 @@ private:
     mutable std::mutex dfxReporterMtx_; // 注入侧与执行侧并发访问 dfxReporter_ 的串行化
     TaskDfxReporter dfxReporter_{};
     bool inited_{false};
+    uint32_t againRetryCnt_{0}; // 当前 SQE 连续 E_AGAIN 重放次数（成功后清零），用于给重放加上界
     std::atomic<bool> destroyFlag_{false}; // host 写 true 请退出，kernel 写回 false 表示已退出
     std::atomic<bool> resetFlag_{false};   // host 写 true 请复位，kernel 复位后写回 false
     std::atomic<bool> runExited_{false};   // 主循环已退出：此后不会再有人回写 destroyFlag_

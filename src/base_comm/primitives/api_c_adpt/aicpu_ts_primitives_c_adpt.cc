@@ -723,20 +723,25 @@ int32_t HcommWriteReduceWithNotifyOnThread(
 {
     CHK_PTR_NULL(dst);
     CHK_PTR_NULL(src);
-    CHK_RET(hcomm::UnwrapChannelHandle(channel));
+    CHK_PRT_RET(channel == 0, HCCL_ERROR("[%s] channel handle is null", __func__), HCCL_E_PTR);
     CHK_RET(UnwrapThreadHandle(thread));
+    // 快照解包前句柄，入口日志与失败日志打印同一值
+    const ChannelHandle entryChannel = channel;
 
     PLF_CONFIG_INFO(
         PLF_DATA_OP,
         "[%s] thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], count[%llu], dataType[%d], reduceOp[%d], "
         "remoteNotifyIdx[%u].",
-        __func__, thread, channel, dst, src, count, dataType, reduceOp, remoteNotifyIdx);
-
-    AddThread(thread);
-    LogAddrAlignCheck512B(__func__, dst, src);
+        __func__, thread, entryChannel, dst, src, count, dataType, reduceOp, remoteNotifyIdx);
 
     Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
     CHK_PTR_NULL(threadPtr);
+    // DPU(THREAD_TYPE_CPU) 线程的 channel 为 host 侧句柄，数据面只透传给 SQE、由 DPU 侧消费，禁止在此解包。
+    if (threadPtr->GetThreadType() != THREAD_TYPE_CPU) {
+        CHK_RET(hcomm::UnwrapChannelHandle(channel));
+    }
+
+    LogAddrAlignCheck512B(__func__, dst, src);
 
     HcclResult ret = HCCL_SUCCESS;
     if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
@@ -747,31 +752,12 @@ int32_t HcommWriteReduceWithNotifyOnThread(
             HCCL_ERROR(
                 "[%s] FAIL at CheckDataTypeAndReduceOp. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], "
                 "count[%llu], dataType[%d], reduceOp[%d], remoteNotifyIdx[%u].",
-                __func__, thread, channel, dst, src, count, dataType, reduceOp, remoteNotifyIdx),
+                __func__, thread, entryChannel, dst, src, count, dataType, reduceOp, remoteNotifyIdx),
             ret);
-        uint64_t len = count * SIZE_TABLE[dataType];
-
-        auto* const transportLitePtr = ReinterpretAs<Hccl::BaseTransportLiteImpl*>(channel);
-        CHK_PTR_NULL(transportLitePtr);
-        auto* const streamLitePtr = static_cast<Hccl::StreamLite*>(threadPtr->GetStreamLitePtr());
-        CHK_PTR_NULL(streamLitePtr);
-
-        Hccl::RmaBufferLite locRmaBuf;
-        ret = transportLitePtr->BuildLocRmaBufferLite(ReinterpretAs<uintptr_t>(src), len, locRmaBuf);
-        CHK_PRT_RET(
-            ret != HCCL_SUCCESS,
-            HCCL_ERROR(
-                "[%s] FAIL at BuildLocRmaBufferLite. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], "
-                "count[%llu], dataType[%d], reduceOp[%d], remoteNotifyIdx[%u].",
-                __func__, thread, channel, dst, src, count, dataType, reduceOp, remoteNotifyIdx),
-            ret);
-        const Hccl::Buffer rmtBuf{ReinterpretAs<uintptr_t>(dst), len};
-
-        Hccl::ReduceIn reduceIn{mapHcommDataTypeToA5.at(dataType), mapHcommReduceOpToA5.at(reduceOp)};
-
-        Hccl::WithNotifyIn withNotify{Hccl::TransportNotifyType::NORMAL, remoteNotifyIdx};
-
-        CHK_RET(transportLitePtr->WriteReduceWithNotify(locRmaBuf, rmtBuf, reduceIn, withNotify, *streamLitePtr));
+        EXCEPTION_CATCH(
+            ret = threadPtr->LocalChannelWriteReduceWithNotify(
+                channel, dst, src, count, dataType, reduceOp, remoteNotifyIdx),
+            ret = HCCL_E_INTERNAL);
     } else {
         ret = HCCL_E_NOT_SUPPORT;
     }
@@ -780,8 +766,10 @@ int32_t HcommWriteReduceWithNotifyOnThread(
         HCCL_ERROR(
             "[%s] FAIL. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], count[%llu], dataType[%d], "
             "reduceOp[%d], remoteNotifyIdx[%u].",
-            __func__, thread, channel, dst, src, count, dataType, reduceOp, remoteNotifyIdx),
+            __func__, thread, entryChannel, dst, src, count, dataType, reduceOp, remoteNotifyIdx),
         ret);
+    // 全部校验与下发成功后再登记线程，避免 BATCH 模式失败路径残留未就绪线程记录
+    AddThread(thread);
     HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
 }

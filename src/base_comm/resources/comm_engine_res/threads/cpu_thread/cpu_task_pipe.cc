@@ -11,6 +11,7 @@
 #include "cpu_task_pipe.h"
 #include <chrono>
 #include <thread>
+#include "common/cast_utils_pub.h"
 #include "dpu_queue_copy.h"
 #include "flush_manager.h"
 #include "log.h"
@@ -128,6 +129,24 @@ HcclResult CpuTaskPipe::RunLoop()
         // 本条任务的标识只在本条执行期间有效，离开即清，非执行路径的回调才不会挂错
         ClearDfxCurrTask();
         if (ret != HCCL_SUCCESS) {
+            // 仅 WRITE_REDUCE_WITH_NOTIFY 保证 E_AGAIN 时零 WR 下发、可重放；
+            // 其余 op（如 NotifyRecord/WriteWithNotify）可能已部分下发，重放会重复 notify
+            if (ret == HCCL_E_AGAIN && sqe.opKind == DPU_OP_CHANNEL_WRITE_REDUCE_WITH_NOTIFY
+                && againRetryCnt_ < DPU_AGAIN_MAX_DRAIN_RETRY) {
+                // WQE 槽位只在 drain/fence 的 WaitForWqeCompletion 里回收，而对应 SQE 排在当前 SQE 之后、
+                // 管道进不去，只 sleep 重放会永久自旋。故重放前先主动 drain 该通道回收 WQE（自带超时），
+                // 让重放有进展；重放次数有上界，drain 失败或超界则按失败回执，交上层处理。
+                const int32_t drainRet = HcommChannelDrainOnThread(0, sqe.u.channelWriteReduceWithNotify.channelHandle);
+                if (drainRet != HCCL_SUCCESS) {
+                    HCCL_ERROR(
+                        "[CpuTaskPipe][%s] reclaim WQE by drain failed, ret[%d], taskId[%u]", __func__, drainRet,
+                        sqe.taskId);
+                } else {
+                    ++againRetryCnt_;
+                    std::this_thread::sleep_for(std::chrono::microseconds(DPU_QUEUE_WAIT_INTERVAL_US));
+                    continue;
+                }
+            }
             // 任何失败都要回执：CQ 是队列唯一的失败通知通道，漏掉这一格上层只能看到后续操作超时
             DpuCqe cqe{};
             cqe.hcclErrCode = static_cast<int32_t>(ret);
@@ -137,6 +156,7 @@ HcclResult CpuTaskPipe::RunLoop()
             (void)PushCqe(cqe);
             return ret;
         }
+        againRetryCnt_ = 0;
         WriteU32(&SqMeta()->ci, ci + 1U);
     }
     return HCCL_SUCCESS;
@@ -267,6 +287,8 @@ HcclResult CpuTaskPipe::ExecuteByOpKind(const DpuSqe& sqe)
             return ExecuteChannelNotifyRecord(sqe.u.channelNotifyRecord);
         case DPU_OP_CHANNEL_WRITE_WITH_NOTIFY_NBI:
             return ExecuteChannelWriteWithNotifyNbi(sqe.u.channelWriteWithNotify);
+        case DPU_OP_CHANNEL_WRITE_REDUCE_WITH_NOTIFY:
+            return ExecuteChannelWriteReduceWithNotify(sqe.u.channelWriteReduceWithNotify);
         case DPU_OP_CHANNEL_DRAIN:
             return ExecuteChannelDrain(sqe.u.channelDrainOrFence);
         case DPU_OP_CHANNEL_FENCE:
@@ -484,6 +506,18 @@ HcclResult CpuTaskPipe::ExecuteChannelWriteWithNotifyNbi(const DpuChannelWriteWi
         info.len, info.notifyIdx);
     if (ret != HCCL_SUCCESS) {
         HCCL_ERROR("[CpuTaskPipe][%s] channel write with notify nbi failed, ret[%d]", __func__, ret);
+        return static_cast<HcclResult>(ret);
+    }
+    return HCCL_SUCCESS;
+}
+
+HcclResult CpuTaskPipe::ExecuteChannelWriteReduceWithNotify(const DpuChannelWriteReduceWithNotifyInfo& info)
+{
+    const int32_t ret = HcommWriteReduceWithNotifyOnThread(
+        0, info.channelHandle, ReinterpretAs<void*>(info.dstAddr), ReinterpretAs<const void*>(info.srcAddr), info.count,
+        static_cast<HcommDataType>(info.dataType), static_cast<HcommReduceOp>(info.reduceOp), info.notifyIdx);
+    if (ret != HCCL_SUCCESS) {
+        HCCL_ERROR("[CpuTaskPipe][%s] channel write reduce with notify failed, ret[%d]", __func__, ret);
         return static_cast<HcclResult>(ret);
     }
     return HCCL_SUCCESS;

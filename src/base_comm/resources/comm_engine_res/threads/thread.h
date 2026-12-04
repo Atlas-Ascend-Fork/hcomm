@@ -65,6 +65,9 @@ public:
         return HCCL_E_NOT_SUPPORT;
     }
 
+    // 注意：以下 LocalChannel* 系列基类接口为不合理封装——入参是裸 ChannelHandle，内部隐含句柄解包与
+    // device transport 强转，调用方无法从签名判断句柄的 host/device 语义。仅供既有子类覆盖实现，
+    // 后续请勿参考或扩展此模式。
     virtual HcclResult LocalChannelNotifyWait(
         [[maybe_unused]] ChannelHandle channel, [[maybe_unused]] uint32_t notifyIdx,
         [[maybe_unused]] uint32_t timeout) const
@@ -81,6 +84,15 @@ public:
     virtual HcclResult LocalChannelWriteWithNotifyNbi(
         [[maybe_unused]] ChannelHandle channel, [[maybe_unused]] void* dst, [[maybe_unused]] const void* src,
         [[maybe_unused]] uint64_t len, [[maybe_unused]] uint32_t notifyIdx) const
+    {
+        return HCCL_E_NOT_SUPPORT;
+    }
+
+    // 通道级 inline-reduce-over-write（RoCE 侧对应 IBV_WR_RDMA_WRITE / _WITH_IMM 叠加 reduce overlay）
+    virtual HcclResult LocalChannelWriteReduceWithNotify(
+        [[maybe_unused]] const ChannelHandle channel, [[maybe_unused]] void* dst, [[maybe_unused]] const void* src,
+        [[maybe_unused]] uint64_t count, [[maybe_unused]] HcommDataType dataType,
+        [[maybe_unused]] HcommReduceOp reduceOp, [[maybe_unused]] uint32_t notifyIdx) const
     {
         return HCCL_E_NOT_SUPPORT;
     }

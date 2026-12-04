@@ -54,6 +54,8 @@
 #include "rmt_rma_buffer_lite.h"
 #include "rts_notify.h"
 #include "rdma_local_notify.h"
+#include "aicpu_ts_thread.h"
+#include "thread_entity_resources.h"
 
 #include "../../../legacy/ascend950/unified_platform/resource/buffer/local_ipc_rma_buffer_v2.h"
 #include "../../../base_comm/resources/endpoint_pairs/channels/aicpu/device/aicpu_channel_process.h"
@@ -2303,3 +2305,19 @@ HcclResult Socket::Accept(const std::string& tag, std::shared_ptr<Socket>& accep
     return HCCL_E_AGAIN;
 }
 } // namespace Hccl
+
+namespace hccl {
+// UT 侧适配：aicpu_ts_thread.cc 在 UT(hccl_llt) 中以 CCL_KERNEL_AICPU 编入，用于验证 AICPU-ts 通道级
+// inline-reduce 数据面分支；该宏会同时编掉其 #ifndef CCL_KERNEL_AICPU 的 Entity 导出实现，而 host 侧
+// thread.cc / thread_entity_resources.cc 仍引用这两个成员。此处补齐同语义实现（委托仓库既有 *Common
+// 辅助函数），行为与未定义该宏的 host 编译完全一致，仅用于消除 UT 链接期的未定义符号。
+HcclResult AicpuTsThread::PreAllocThreadEntity(ThreadHandle& handle, CommEngine targetEngine)
+{
+    return PreAllocThreadEntityCommon(*this, threadHandleMap_, handle, targetEngine);
+}
+
+ThreadEntityResources* AicpuTsThread::GetThreadEntityResources(CommEngine targetEngine) const
+{
+    return GetThreadEntityResourcesCommon(threadHandleMap_, targetEngine);
+}
+} // namespace hccl

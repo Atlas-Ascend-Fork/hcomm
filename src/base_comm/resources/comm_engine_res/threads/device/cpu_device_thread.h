@@ -58,6 +58,9 @@ public:
     HcclResult LocalChannelNotifyRecord(ChannelHandle channel, uint32_t notifyIdx) const override;
     HcclResult LocalChannelWriteWithNotifyNbi(
         ChannelHandle channel, void* dst, const void* src, uint64_t len, uint32_t notifyIdx) const override;
+    HcclResult LocalChannelWriteReduceWithNotify(
+        const ChannelHandle channel, void* dst, const void* src, uint64_t count, HcommDataType dataType,
+        HcommReduceOp reduceOp, uint32_t notifyIdx) const override;
     HcclResult LocalChannelDrain(ChannelHandle channel) const override;
     HcclResult LocalChannelFence(ChannelHandle channel) const override;
     HcclResult LocalCommFence() const override;

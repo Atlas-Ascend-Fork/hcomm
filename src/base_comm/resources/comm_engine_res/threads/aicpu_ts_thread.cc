@@ -471,6 +471,46 @@ HcclResult AicpuTsThread::LocalChannelFence(ChannelHandle channel) const
     return transportLitePtr->Fence();
 }
 
+HcclResult AicpuTsThread::LocalChannelWriteReduceWithNotify(
+    const ChannelHandle channel, void* dst, const void* src, uint64_t count, HcommDataType dataType,
+    HcommReduceOp reduceOp, uint32_t notifyIdx) const
+{
+#ifdef CCL_KERNEL_AICPU
+    // 句柄解包已上移到 C 入口 HcommWriteReduceWithNotifyOnThread，此处 channel 已是可解引用的 device 句柄
+    auto* const transportLitePtr = ReinterpretAs<Hccl::BaseTransportLiteImpl*>(channel);
+    CHK_PTR_NULL(transportLitePtr);
+    auto* const streamLitePtr = static_cast<Hccl::StreamLite*>(GetStreamLitePtr());
+    CHK_PTR_NULL(streamLitePtr);
+
+    const uint64_t len = count * SIZE_TABLE[dataType];
+    Hccl::RmaBufferLite locRmaBuf;
+    CHK_RET(transportLitePtr->BuildLocRmaBufferLite(ReinterpretAs<uintptr_t>(src), len, locRmaBuf));
+    const Hccl::Buffer rmtBuf{ReinterpretAs<uintptr_t>(dst), len};
+    // HcommDataType/HcommReduceOp 与 Hccl::DataType/Hccl::ReduceOp 枚举值一一对应，经底层 Value 转换
+    const Hccl::ReduceIn reduceIn{
+        Hccl::DataType(static_cast<Hccl::DataType::Value>(static_cast<uint32_t>(dataType))),
+        Hccl::ReduceOp(static_cast<Hccl::ReduceOp::Value>(static_cast<uint32_t>(reduceOp)))};
+    const Hccl::WithNotifyIn withNotify{Hccl::TransportNotifyType::NORMAL, notifyIdx};
+
+    HcclResult ret = HCCL_SUCCESS;
+    EXCEPTION_CATCH(
+        ret = transportLitePtr->WriteReduceWithNotify(locRmaBuf, rmtBuf, reduceIn, withNotify, *streamLitePtr),
+        ret = HCCL_E_INTERNAL);
+    return ret;
+#else
+    // host 侧不编入 legacy RmaBufferLite 实现（见 base_comm/CMakeLists.txt），
+    // 通道级 inline-reduce-over-write 下发仅在 AICPU(CCL_KERNEL_AICPU) 侧支持，host 侧返回不支持。
+    (void)channel;
+    (void)dst;
+    (void)src;
+    (void)count;
+    (void)dataType;
+    (void)reduceOp;
+    (void)notifyIdx;
+    return HCCL_E_NOT_SUPPORT;
+#endif
+}
+
 HcclResult AicpuTsThread::LocalNotifyWaitById(uint32_t notifyId, uint32_t timeout) const
 {
     if (fakeDeviceRes_) {

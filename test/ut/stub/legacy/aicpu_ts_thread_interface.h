@@ -30,6 +30,8 @@ public:
 
     HcclResult NotifyRecordLoc(uint32_t notifyId) const { return HCCL_SUCCESS; }
 
+    HcclResult P2PWriteValue(uint64_t remoteAddr, uint32_t writeValue) const { return HCCL_SUCCESS; }
+
     HcclResult SdmaCopy(uint64_t dstAddr, uint64_t srcAddr, uint64_t sizeByte) const { return HCCL_SUCCESS; }
 
     HcclResult

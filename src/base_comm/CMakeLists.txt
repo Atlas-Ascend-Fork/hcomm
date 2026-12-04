@@ -41,6 +41,16 @@ if(PRODUCT_SIDE STREQUAL "device" AND TARGET base_comm_aicpu)
     )
 endif()
 
+# inline-reduce 下发依赖 RmaBufferLite 定义（rma_buffer_lite.cc → rma_buf_slice_lite.cc）。
+# 该实现属 AICPU/Lite 数据面（legacy ascend950），仅编入 device 侧 base_comm_aicpu；
+# host 侧对该实现的使用已在 aicpu_ts_thread.cc 用 #ifdef CCL_KERNEL_AICPU 隔离，不再跨层引入。
+if(TARGET base_comm_aicpu)
+    target_sources(base_comm_aicpu PRIVATE
+        ${HCOMM_DIR}/src/legacy/ascend950/unified_platform/resource/buffer/aicpu/rma_buf_slice_lite.cc
+        ${HCOMM_DIR}/src/legacy/ascend950/unified_platform/resource/buffer/aicpu/rma_buffer_lite.cc
+    )
+endif()
+
 set(src_list
     base_comm_mgr.cc
     handle_registry_procs.cc

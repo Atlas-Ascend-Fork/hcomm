@@ -1191,6 +1191,90 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelOpsSqe_Expect_ConsumedWithou
     EXPECT_TRUE(exited.load());
 }
 
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_WriteReduceAgain_Expect_RetryWithoutExit)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+
+    // 宿主侧 SQ 打满时 inline-reduce 返回 HCCL_E_AGAIN（本次未下发、可重放），
+    // RunLoop 必须先 drain 回收 WQE 再重放当前 SQE，而不是回执失败并退出轮询
+    MOCKER(HcommChannelDrainOnThread).stubs().will(returnValue(static_cast<int32_t>(HCCL_SUCCESS)));
+    MOCKER(HcommWriteReduceWithNotifyOnThread)
+        .expects(exactly(2))
+        .will(returnValue(static_cast<int32_t>(HCCL_E_AGAIN)))
+        .then(returnValue(static_cast<int32_t>(HCCL_SUCCESS)));
+
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_CHANNEL_WRITE_REDUCE_WITH_NOTIFY;
+    sqe.taskId = 21;
+    sqe.u.channelWriteReduceWithNotify.channelHandle = 0x3000ULL;
+    mem.PokeSqElem(0, sqe);
+    mem.PokeSqPi(1);
+
+    std::atomic<bool> exited{false};
+    std::thread runner([&pipe, &exited]() {
+        (void)pipe.Run();
+        exited = true;
+    });
+    ThreadJoiner joiner(runner, [&pipe]() {
+        pipe.RequestDestroy();
+    });
+
+    ASSERT_TRUE(WaitUntil([&pipe]() {
+        return pipe.SqMeta()->ci == 1u;
+    }));
+    EXPECT_EQ(0u, pipe.CqMeta()->pi); // E_AGAIN 不得回执失败 CQE
+    EXPECT_FALSE(exited.load());      // 管道线程不得退出
+
+    pipe.RequestDestroy();
+    runner.join();
+    EXPECT_TRUE(exited.load());
+}
+
+// WQ 被 drain 也回收不了的 WR 持续占满（drain 成功但写规约恒 E_AGAIN）：
+// 重放必须有上界，超界后回执失败 CQE 并退出，不能永久自旋
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_WriteReduceAgainPersist_Expect_BoundedRetryThenErrorCqe)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+
+    MOCKER(HcommChannelDrainOnThread).stubs().will(returnValue(static_cast<int32_t>(HCCL_SUCCESS)));
+    // 首次 + 上界次重放，共 DPU_AGAIN_MAX_DRAIN_RETRY + 1 次；exactly 同时锁住"不越界重放"
+    MOCKER(HcommWriteReduceWithNotifyOnThread)
+        .expects(exactly(static_cast<int>(DPU_AGAIN_MAX_DRAIN_RETRY + 1U)))
+        .will(returnValue(static_cast<int32_t>(HCCL_E_AGAIN)));
+
+    pipe.SetDfxStreamId(6);
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_CHANNEL_WRITE_REDUCE_WITH_NOTIFY;
+    sqe.taskId = 22;
+    sqe.u.channelWriteReduceWithNotify.channelHandle = 0x3000ULL;
+    mem.PokeSqElem(0, sqe);
+    mem.PokeSqPi(1);
+
+    std::atomic<bool> exited{false};
+    std::atomic<int32_t> runRet{0};
+    std::thread runner([&pipe, &exited, &runRet]() {
+        runRet = static_cast<int32_t>(pipe.Run());
+        exited = true;
+    });
+
+    ASSERT_TRUE(WaitUntil([&exited]() {
+        return exited.load();
+    }));
+    runner.join();
+
+    EXPECT_EQ(static_cast<int32_t>(HCCL_E_AGAIN), runRet.load());
+    EXPECT_EQ(0u, pipe.SqMeta()->ci); // 失败格不消费：SQ 停在出错现场
+    EXPECT_EQ(1u, pipe.CqMeta()->pi); // 有界重放耗尽后仍要回执
+    const DpuCqe cqe = mem.PeekCqElem(0);
+    EXPECT_EQ(static_cast<int32_t>(HCCL_E_AGAIN), cqe.hcclErrCode);
+    EXPECT_EQ(22u, cqe.taskId);
+    EXPECT_EQ(6u, cqe.streamId);
+}
+
 TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelNotifyWaitFailed_Expect_InternalCqe)
 {
     FakeDputag mem;
@@ -1222,6 +1306,25 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelNotifyRecordFailed_Expect_In
     sqe.u.channelNotifyRecord.channelHandle = 0x3000ULL;
     sqe.u.channelNotifyRecord.notifyIdx = 5;
     RunSqeExpectErrorCqe(mem, pipe, sqe, HCCL_E_INTERNAL);
+}
+
+// NotifyRecord 的 E_AGAIN 可能发生在部分 QP 已下发之后，不具备重放安全性，
+// 必须保持失败回执语义，不能像 write-reduce 那样重放当前 SQE
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelNotifyRecordAgain_Expect_ErrorCqeNotReplay)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+
+    // once() 同时锁住"不重放"：若 RunLoop 重放，第二次调用会打破 mock 预期
+    MOCKER(HcommChannelNotifyRecordOnThread).expects(once()).will(returnValue(static_cast<int32_t>(HCCL_E_AGAIN)));
+
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_CHANNEL_NOTIFY_RECORD;
+    sqe.taskId = 12;
+    sqe.u.channelNotifyRecord.channelHandle = 0x3000ULL;
+    sqe.u.channelNotifyRecord.notifyIdx = 5;
+    RunSqeExpectErrorCqe(mem, pipe, sqe, HCCL_E_AGAIN);
 }
 
 TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelWriteWithNotifyNbiFailed_Expect_InternalCqe)
