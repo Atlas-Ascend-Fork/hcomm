@@ -20,6 +20,7 @@ cpu_thread/
 ├── cpu_thread_base.h/.cc                       # Thread base class: XPU context switching, kernel launch, terminate handshake
 ├── cpu_thread.h/.cc                            # Host-side DPU thread: shared memory, notify id table, CpuTaskPipe creation and launch
 ├── cpu_task_pipe.h/.cc                         # SQ/CQ queue execution segment: poll and execute, write receipts, failure trail, DFX reporting
+├── cpu_abort_flag.h/.cc                        # Thread-local registration and query of the abort flag, checked by data-plane poll points
 ├── cpu_device_sq_submitter.h                   # Header-only: SQ producer side; assigns taskId, waits for room, writes the slot, publishes pi
 ├── cpu_queue_kernel_entrance.h/.cc             # Queue polling kernel entry (RunDpuRpcSrvLaunchNew)
 ├── dpu_sync_layout.h                           # SQ/CQ shared-memory layout contract (shared by host / kernel / device)
@@ -36,6 +37,7 @@ cpu_thread/
 **Directory characteristics**:
 
 - `cpu_task_pipe.cc` is compiled into both `ccl_dpu` (kernel side) and the host-side target — one source, built twice.
+- `cpu_abort_flag.cc` is compiled into the host-side target only; `SetCpuAbortFlag`/`UnsetCpuAbortFlag` are exported via `hcomm.map` and resolved by the `ccl_dpu` side main loop at load time. The thread-local registration exists only once; compiling it into both libraries would leave the query side always reading null.
 - `dpu_sync_layout.h` is a contract shared by host / kernel / device; everything in it is fixed-size POD with `static_assert`.
 - This directory does not include any header from `coll_communicator_mgr`; DFX reporting is injected through plain POD structures.
 

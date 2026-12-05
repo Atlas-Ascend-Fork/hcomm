@@ -38,6 +38,7 @@ if(TARGET hcomm_base_obj)
         cpu_thread/legacy_dpu_thread/dpu_shmem_mgr.cc
         # SQ/CQ 任务管道：与 ccl_dpu 共用同一份源码（编两遍），两侧各内部绑定
         cpu_thread/cpu_task_pipe.cc
+        cpu_thread/cpu_abort_flag.cc
     )
     target_include_directories(hcomm_base_obj PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}

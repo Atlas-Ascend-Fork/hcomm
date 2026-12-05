@@ -325,7 +325,7 @@ sequenceDiagram
 ```
 
 - 原生模式下`NotifyRecord`的WR为`IBV_WR_RDMA_WRITE_WITH_IMM`，`send_flags = IBV_SEND_SIGNALED`、`length = 0`，`imm_data`为远端DPU notify id原始值（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:505-559`（`NotifyRecord`本体）、原生模式 WR 构造见 `...:1800-1841`（`PrepareNotifyWrResource`））。Hybrid模式下`NotifyRecord`由`...:1497-1513，WR 构造 1501-1510`（`BuildNotifyWrHybird`）构造普通`IBV_WR_RDMA_WRITE`写入对端notify内存（长度取自`localMemMsg_[NOTIFY_SRC_MEM]`，非0），不携带immediate。
-- `NotifyWait`原生模式按QP轮询`recvCq`，CQE的`imm_data`低24bit必须等于`dpuNotifyId`的低24bit（`(wc.imm_data & 0xffffff) == (dpuNotifyId & 0xffffff)`，忽略bit24 record标志与驱动高位）；超时时间在`timeout > 5`时减5秒（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:562-675`）。
+- `NotifyWait`原生模式按QP轮询`recvCq`，CQE的`imm_data`低24bit必须等于`dpuNotifyId`的低24bit（`(wc.imm_data & 0xffffff) == (dpuNotifyId & 0xffffff)`，忽略bit24 record标志与驱动高位）；超时时间在`timeout > 5`时减5秒；中止标志（`IsCpuAbortFlagSet`）置位时提前返回`HCCL_E_SUSPENDING`，不再等超时（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:562-675`）。
 
 ### 完成等待（`ChannelFence`/`ChannelDrain`）
 
@@ -359,7 +359,7 @@ sequenceDiagram
 ```
 
 - `ChannelDrain`只等待并返回`WaitForWqeCompletion`的结果（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:971-983`）。
-- `WaitForWqeCompletion`的超时取`ExecTimeOut`减5秒（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:2198-2199`）。
+- `WaitForWqeCompletion`的超时取`ExecTimeOut`减5秒；`WaitForSingleQpWqeCompletion`在中止标志（`IsCpuAbortFlagSet`）置位时提前返回`HCCL_E_SUSPENDING`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:2198-2199`）。
 
 ### Hybrid模式建链与数据面
 

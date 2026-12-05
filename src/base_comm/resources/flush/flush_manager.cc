@@ -9,8 +9,10 @@
  */
 
 #include "flush_manager.h"
+#include "cpu_thread/cpu_abort_flag.h"
 #include "env_config/env_config_v2.h"
 #include "orion_adapter_hccp.h"
+#include <limits>
 
 namespace Hccl {
 FlushManager::FlushManager() {}
@@ -125,6 +127,11 @@ HcclResult FlushManager::Flush()
             HCCL_INFO("[Flush] Set work request unsuccessfully.");
             return paramsRet;
         }
+        if (nextWrId_ == std::numeric_limits<uint64_t>::max()) {
+            HCCL_ERROR("[Flush] Work request ID exhausted.");
+            return HCCL_E_INTERNAL;
+        }
+        swr.wr_id = nextWrId_++;
         HCCL_DEBUG("[FlushParamPrepare] Posting RDMA_READ operation... ");
 
         // 执行读和轮训操作
@@ -144,7 +151,6 @@ HcclResult FlushManager::Flush()
 HcclResult FlushManager::FlushParamPrepare(std::shared_ptr<FlushHandle> flushHandlePtr, ibv_send_wr* swr) const
 {
     CHK_PTR_NULL(swr);
-    swr->wr_id = 0;
     CHK_PTR_NULL(swr->sg_list);
     swr->sg_list->addr = reinterpret_cast<uint64_t>(flushHandlePtr->loopBackQpMrLocalInfo.addr);
     swr->sg_list->length = flushHandlePtr->loopBackQpMrLocalInfo.size;
@@ -163,11 +169,11 @@ HcclResult FlushManager::ExecuteRdmaRead(ibv_qp* loopbackqp0, ibv_cq* cq, ibv_se
     ibv_send_wr* send_wr = nullptr;
     int ret = FlushPostSend(loopbackqp0, &swr, &send_wr);
     if (ret != 0) {
-        HCCL_ERROR("[ExecuteRdmaRead] ibv_post_send failed: %s", strerror(errno));
+        HCCL_ERROR("[%s] ibv_post_send failed: %s", __func__, strerror(errno));
         return HCCL_E_NETWORK;
     }
 
-    HCCL_DEBUG("[ExecuteRdmaRead] RDMA_READ posted successfully. Starting polling for completion...");
+    HCCL_DEBUG("[%s] RDMA_READ posted successfully. Starting polling for completion...", __func__);
     ibv_wc wc{};
     struct timespec start;
     struct timespec current;
@@ -180,27 +186,35 @@ HcclResult FlushManager::ExecuteRdmaRead(ibv_qp* loopbackqp0, ibv_cq* cq, ibv_se
         // 超时判断
         if (elapsedSec >= timeoutSec) {
             HCCL_ERROR(
-                "[ExecuteRdmaRead] Failed: Wait for completion queue timeout (elapsed=%d s, max=%d s)", elapsedSec,
+                "[%s] Failed: Wait for completion queue timeout (elapsed=%d s, max=%d s)", __func__, elapsedSec,
                 timeoutSec);
             return HCCL_E_TIMEOUT;
+        }
+
+        if (hccl::IsCpuAbortFlagSet()) {
+            HCCL_RUN_INFO(
+                "[%s] recv abort request during flush, wr_id[%llu], qp_num[%u]", __func__, wc.wr_id,
+                loopbackqp0->qp_num);
+            return HCCL_E_SUSPENDING;
         }
 
         // 轮询 CQ
         int numCqes = FlushPollCq(cq, 1, &wc);
         if (numCqes < 0) {
-            HCCL_ERROR("[ExecuteRdmaRead] ibv_poll_cq returned error: %s", strerror(errno));
+            HCCL_ERROR("[%s] ibv_poll_cq returned error: %s", __func__, strerror(errno));
             return HCCL_E_NETWORK;
         }
         // 成功收到完成事件
         if (numCqes > 0) {
             if (wc.status == IBV_WC_SUCCESS) {
+                if (wc.wr_id != swr.wr_id) {
+                    continue;
+                }
                 HCCL_DEBUG(
-                    "[ExecuteRdmaRead] RDMA_READ completed successfully. "
-                    "wr_id=%llu, status=%d",
-                    wc.wr_id, wc.status);
+                    "[%s] RDMA_READ completed successfully. wr_id=%llu, status=%d", __func__, wc.wr_id, wc.status);
                 return HCCL_SUCCESS;
             } else {
-                HCCL_ERROR("[ExecuteRdmaRead] RDMA_READ operation failed: status=%d, wr_id=%llu", wc.status, wc.wr_id);
+                HCCL_ERROR("[%s] RDMA_READ operation failed: status=%d, wr_id=%llu", __func__, wc.status, wc.wr_id);
                 return HCCL_E_NETWORK;
             }
         }

@@ -136,6 +136,7 @@
     - [HcommChannelGetRemoteMems](./control_plane_api/basic_resource_mgmt/HcommChannelGetRemoteMems.md)
     - [HcommChannelDestroy](./control_plane_api/basic_resource_mgmt/HcommChannelDestroy.md)
     - [HcommThreadAlloc](./control_plane_api/basic_resource_mgmt/HcommThreadAlloc.md)
+    - [HcommThreadAbort](./control_plane_api/basic_resource_mgmt/HcommThreadAbort.md)
     - [HcommThreadFree](./control_plane_api/basic_resource_mgmt/HcommThreadFree.md)
     - [HcommThreadResGetInfo](./control_plane_api/basic_resource_mgmt/HcommThreadResGetInfo.md)
     - [HcommExceptionRegisterCallback](./control_plane_api/basic_resource_mgmt/HcommExceptionRegisterCallback.md)

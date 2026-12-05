@@ -33,7 +33,6 @@ public:
     HcclResult EnsureCpuKernelLaunched(
         const HcclComm commV2, uint32_t devId, std::shared_ptr<CpuThread>& cpuThread, bool* newCreated) const;
     HcclResult StopTaskexpService() const;
-    // 终止 DPU kernel 的 WaitKernelTerminate 握手；须在 ~CollComm 释放 dfx 之前调用（kernel 错误路径经回调读 dfx）
     HcclResult StopCpuKernel() const;
     HcclResult AcquireCpuTagShmem(
         const HcclComm commV2, uint32_t devId, const uint64_t* size, void** addr, bool* newCreated) const;

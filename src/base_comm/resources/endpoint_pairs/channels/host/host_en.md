@@ -325,7 +325,7 @@ sequenceDiagram
 ```
 
 - In native mode, the `NotifyRecord` WR is `IBV_WR_RDMA_WRITE_WITH_IMM` with `send_flags = IBV_SEND_SIGNALED` and `length = 0`, and `imm_data` is the raw remote DPU notify ID (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:505-559` (`NotifyRecord` body); the native-mode WR is built in `...:1800-1841` (`PrepareNotifyWrResource`)). In Hybrid mode, `NotifyRecord` builds a plain `IBV_WR_RDMA_WRITE` in `...:1497-1513, WR construction 1501-1510` (`BuildNotifyWrHybird`) that writes the peer notify memory (length taken from `localMemMsg_[NOTIFY_SRC_MEM]`, non-zero) and carries no immediate.
-- In native mode, `NotifyWait` polls `recvCq` per QP, and the low 24 bits of the CQE `imm_data` must equal the low 24 bits of `dpuNotifyId` (`(wc.imm_data & 0xffffff) == (dpuNotifyId & 0xffffff)`, ignoring bit 24 and driver high bits); the timeout is reduced by 5 seconds when `timeout > 5` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:562-675`).
+- In native mode, `NotifyWait` polls `recvCq` per QP, and the low 24 bits of the CQE `imm_data` must equal the low 24 bits of `dpuNotifyId` (`(wc.imm_data & 0xffffff) == (dpuNotifyId & 0xffffff)`, ignoring bit 24 and driver high bits); the timeout is reduced by 5 seconds when `timeout > 5`; when the abort flag (`IsCpuAbortFlagSet`) is set, it returns `HCCL_E_SUSPENDING` early instead of waiting for the timeout (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:562-675`).
 
 ### Completion Wait (`ChannelFence`/`ChannelDrain`)
 
@@ -359,7 +359,7 @@ sequenceDiagram
 ```
 
 - `ChannelDrain` only waits for and returns the result of `WaitForWqeCompletion` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:971-983`).
-- The timeout of `WaitForWqeCompletion` is `ExecTimeOut` minus 5 seconds (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:2198-2199`).
+- The timeout of `WaitForWqeCompletion` is `ExecTimeOut` minus 5 seconds; `WaitForSingleQpWqeCompletion` returns `HCCL_E_SUSPENDING` early when the abort flag (`IsCpuAbortFlagSet`) is set (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:2198-2199`).
 
 ### Hybrid Mode Link Establishment and Data Plane
 
