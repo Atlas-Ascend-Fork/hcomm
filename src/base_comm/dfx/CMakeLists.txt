@@ -35,3 +35,4 @@ if(TARGET base_comm_aicpu)
 endif()
 
 add_subdirectory(aicpu)
+add_subdirectory(esched_listener)

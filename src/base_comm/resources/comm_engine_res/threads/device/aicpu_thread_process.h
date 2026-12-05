@@ -13,6 +13,7 @@
 
 #include <shared_mutex>
 #include <mutex>
+#include <unordered_map>
 #include "common.h"
 #include "comm_engine/aicpu_launch_manager_pub.h"
 #include "aicpu_ts_thread.h"
@@ -27,17 +28,24 @@ public:
     static HcclResult AicpuThreadDestroy(ThreadMgrAicpuParam* param);
     static HcclResult AicpuThreadSupplementNotify(ThreadMgrAicpuParam* param);
     static const std::vector<std::shared_ptr<hccl::Thread>>& GetThreads();
+    static const std::unordered_map<ThreadHandle, hccl::Thread*>& GetHandleThreadMap();
     static std::shared_mutex& GetMutex();
 
 private:
     static HcclResult ResumeThread(
         ThreadMgrAicpuParam* param, std::vector<std::shared_ptr<hccl::Thread>>& outThreads, bool isSupplementNotify);
-    static void InitBackGroundThread();
+    static void InitBackGroundThread(int32_t userDevId);
     static void StopBackGroundThread();
     static std::shared_mutex mutex_;
     static std::vector<std::shared_ptr<hccl::Thread>> threads_;
+    /* esched 异常上报以线程句柄标识线程：HcommThreadAlloc 返回的句柄值 -> 线程对象的非拥有索引；
+     * threads_ 为唯一持有者，本表插入/摘除与其同临界区，指针不跨写锁生命周期使用 */
+    static std::unordered_map<ThreadHandle, hccl::Thread*> handleThreadMap_;
     static std::mutex bgThreadMutex_;
     static bool daemonFuncRegistered_;
+    static int32_t bgUserDevId_;    /* host上下文设备ID（userDevId），teardown载荷与esched兜底用 */
+    static uint32_t bgEschedDevId_; /* 驱动路由 esched 事件的时候用的 device id */
+    static bool bgEschedAttached_; /* init 时 attach 真正成功才置 true，stop 据此决定是否 detach（1:1 对称） */
     static Hccl::CommandToBackGroud commandToBackGroud_;
     static std::function<HcclResult(u32, u32, const Hccl::TaskParam&, u64)> defaultDfxCallback_;
 };

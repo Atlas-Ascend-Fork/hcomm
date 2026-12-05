@@ -17,13 +17,14 @@ set(src_list
     hcomm_channel_c_adpt.cc
     hcomm_thread_c_adpt.cc
     hcomm_engine_ctx_c_adpt.cc
+    hcomm_exception_host_c_adpt.cc
     hccl_comm_socket_c_adpt.cc
     cpu_primitives_c_adpt.cc
     cpu_task_cache_c_adpt.cc
 )
 
 add_subdirectory(nic_plugin)
- 
+
 if(TARGET hcomm_base_obj)
     target_sources(hcomm_base_obj PRIVATE
         ${src_list}

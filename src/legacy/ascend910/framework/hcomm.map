@@ -382,6 +382,8 @@ global:
     HcommEndpointGetDescNum;
     HcommEndpointGetDescs;
     HcommEndpointGetListenPort;
+    HcommExceptionRegisterCallback;
+    HcommExceptionUnregisterCallback;
     HcommFenceOnThread;
     HcommFlush;
     HcommGetProfilingSysCycleTime;

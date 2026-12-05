@@ -16,7 +16,7 @@
 #include <shared_mutex>
 #include <cstdint>
 #include "hccl_types.h"
-#include "hcomm/hcomm_exception.h"
+#include "hcomm_exception.h"
 
 namespace hcomm {
 
@@ -27,7 +27,6 @@ public:
     HcclResult Register(HcommExceptionCallback cb, void* userData);
     HcclResult Unregister(HcommExceptionCallback cb);
     void NotifyAll(const HcommExceptionInfo& exceptionInfo);
-    bool IsEmpty();
 
 private:
     ExceptionCallbackMgr() = default;

@@ -14,6 +14,7 @@ set(BASE_COMM_AICPU_INCLUDE_DIRS
     ${HCOMM_DIR}/pkg_inc/legacy/hccl
     ${HCOMM_DIR}/src/base_comm
     ${HCOMM_DIR}/src/base_comm/inc
+    ${HCOMM_DIR}/src/base_comm/common
     ${HCOMM_DIR}/src/base_comm/primitives/api_c_adpt
     ${HCOMM_DIR}/src/base_comm/resources/ccu/ccu_device
     ${HCOMM_DIR}/src/base_comm/resources/endpoint_pairs/channels
@@ -33,6 +34,8 @@ set(BASE_COMM_AICPU_INCLUDE_DIRS
     ${HCOMM_DIR}/src/legacy/ascend910/framework/common/src/exception
     ${HCOMM_DIR}/src/legacy/ascend910/framework/inc
     ${HCOMM_DIR}/src/legacy/ascend910/platform/common
+    ${HCOMM_DIR}/src/legacy/ascend910/platform/inc
+    ${HCOMM_DIR}/src/legacy/ascend910/platform/inc/adapter
     ${HCOMM_DIR}/src/legacy/ascend910/pub_inc
     ${HCOMM_DIR}/src/legacy/ascend910/pub_inc/new
     ${HCOMM_DIR}/src/legacy/ascend950

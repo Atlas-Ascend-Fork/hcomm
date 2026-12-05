@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Copyright (c) 2025 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
@@ -16,13 +16,21 @@
 #include "aicpu_rtsq_poll_daemon.h"
 #include "cpu_device_thread.h"
 #include "cpu_device_thread_registry.h"
+#include "ascend_hal.h"
+#include "esched_event_pub.h"
+#include "adapter/adapter_hal.h"
+#include "adapter_hal_pub.h"
 
 using namespace hccl;
 
 std::shared_mutex AicpuThreadProcess::mutex_;
 std::vector<std::shared_ptr<hccl::Thread>> AicpuThreadProcess::threads_;
+std::unordered_map<ThreadHandle, hccl::Thread*> AicpuThreadProcess::handleThreadMap_;
 std::mutex AicpuThreadProcess::bgThreadMutex_;
 bool AicpuThreadProcess::daemonFuncRegistered_ = false;
+int32_t AicpuThreadProcess::bgUserDevId_ = -1;
+uint32_t AicpuThreadProcess::bgEschedDevId_ = 0;
+bool AicpuThreadProcess::bgEschedAttached_ = false;
 Hccl::CommandToBackGroud AicpuThreadProcess::commandToBackGroud_ = Hccl::CommandToBackGroud::Default;
 std::function<HcclResult(u32, u32, const Hccl::TaskParam&, u64)> AicpuThreadProcess::defaultDfxCallback_;
 
@@ -64,6 +72,9 @@ HcclResult AicpuThreadProcess::InitThreads(ThreadMgrAicpuParam* param)
                 ret, i);
         }
     }
+    for (u32 i = 0; i < threadNum; ++i) {
+        handleThreadMap_[reinterpret_cast<ThreadHandle>(deviceHandle[i])] = outThreads[i].get();
+    }
     threads_.insert(
         threads_.end(), std::make_move_iterator(outThreads.begin()), std::make_move_iterator(outThreads.end()));
     HCCL_INFO(
@@ -74,6 +85,11 @@ HcclResult AicpuThreadProcess::InitThreads(ThreadMgrAicpuParam* param)
 
 const std::vector<std::shared_ptr<hccl::Thread>>& AicpuThreadProcess::GetThreads() { return threads_; }
 
+const std::unordered_map<ThreadHandle, hccl::Thread*>& AicpuThreadProcess::GetHandleThreadMap()
+{
+    return handleThreadMap_;
+}
+
 std::shared_mutex& AicpuThreadProcess::GetMutex() { return mutex_; }
 
 HcclResult AicpuThreadProcess::AicpuThreadInit(ThreadMgrAicpuParam* param)
@@ -81,6 +97,7 @@ HcclResult AicpuThreadProcess::AicpuThreadInit(ThreadMgrAicpuParam* param)
     CHK_RET(hrtSetWorkModeAicpu(true));
     CHK_RET(hrtSetlocalDevice(param->deviceLogicId));
     CHK_RET(hrtSetlocalDeviceType(static_cast<DevType>(param->deviceType)));
+
     {
         std::unique_lock<std::shared_mutex> rwlock(mutex_);
         HcclResult ret = InitThreads(param);
@@ -93,7 +110,7 @@ HcclResult AicpuThreadProcess::AicpuThreadInit(ThreadMgrAicpuParam* param)
 
     // 谓词经 hrtSetlocalDeviceType 取数；原站点忽略失败，按 value_or(false) 兜底不启后台线程
     if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
-        InitBackGroundThread();
+        InitBackGroundThread(param->deviceLogicId);
     }
     return HCCL_SUCCESS;
 }
@@ -123,6 +140,8 @@ HcclResult AicpuThreadProcess::AicpuThreadDestroy(ThreadMgrAicpuParam* param)
                 HCCL_WARNING("[AicpuThreadProcess][%s] skip empty thread handle[%u]", __func__, i);
                 continue;
             }
+            // 登记句柄即映射表 key，销毁同步摘除
+            handleThreadMap_.erase(reinterpret_cast<ThreadHandle>(deviceHandle[i]));
             // DPU 线程由 L2 建实体并在 device 侧登记，销毁恒走这里：无论本容器里有没有该句柄，
             // 都先按句柄摘一次登记（幂等），避免留下指向已析构实体的悬垂映射
             bool isCpuDeviceThread = EraseCpuDeviceThread(handle);
@@ -170,12 +189,51 @@ HcclResult AicpuThreadProcess::AicpuThreadDestroy(ThreadMgrAicpuParam* param)
     return HCCL_SUCCESS;
 }
 
-void AicpuThreadProcess::InitBackGroundThread()
+void AicpuThreadProcess::InitBackGroundThread(int32_t userDevId)
 {
     std::lock_guard<std::mutex> lock(bgThreadMutex_);
+
+    /* 记录host能识别的设备ID（userDevId），上报给host的event需要用 */
+    bgUserDevId_ = userDevId;
+    hcomm::ExceptionHandle::GetInstance().SetUserDevId(userDevId);
     if (daemonFuncRegistered_) {
         HCCL_INFO("[AicpuThreadProcess][%s] background thread already started, skip.", __func__);
         return;
+    }
+    uint32_t eschedDevId = 0;
+    bool devIdFound = false;
+    {
+        std::shared_lock<std::shared_mutex> rlock(mutex_);
+        for (const auto& t : threads_) {
+            auto* streamLite = static_cast<Hccl::StreamLite*>(t != nullptr ? t->GetStreamLitePtr() : nullptr);
+            if (streamLite == nullptr) {
+                continue; /* fake 流/DPU 线程无 StreamLite，取下一个 */
+            }
+            uint32_t phyId = streamLite->GetDevPhyId();
+            drvError_t idRet = drvGetLocalDevIDByHostDevID(phyId, &eschedDevId);
+            if (idRet != DRV_ERROR_NONE) {
+                HCCL_WARNING(
+                    "[AicpuThreadProcess][%s] get local devid fail, ret[%d], phyId[%u]", __func__, idRet, phyId);
+                continue;
+            }
+            devIdFound = true;
+            break;
+        }
+    }
+    if (!devIdFound) {
+        eschedDevId = static_cast<uint32_t>(bgUserDevId_);
+        HCCL_RUN_WARNING(
+            "[AicpuThreadProcess][%s] no usable stream, fallback to userDevId[%u] for esched attach", __func__,
+            eschedDevId);
+    }
+    HcclResult attachRet = hrtHalEschedAttachDevice(eschedDevId);
+    HCCL_INFO("[AicpuThreadProcess][%s] esched attach localDevId[%u] ret[%d]", __func__, eschedDevId, attachRet);
+    if (attachRet != HCCL_SUCCESS) {
+        HCCL_RUN_WARNING(
+            "[AicpuThreadProcess][%s] esched attach fail, ret[%d], localDevId[%u]", __func__, attachRet, eschedDevId);
+    } else {
+        bgEschedDevId_ = eschedDevId;
+        bgEschedAttached_ = true;
     }
     // 注册守护进程函数
     Hccl::AicpuDaemonService::GetInstance().Register(&hcomm::ExceptionHandle::GetInstance());
@@ -195,7 +253,7 @@ void AicpuThreadProcess::InitBackGroundThread()
     if (Hccl::StartMC2MaintenanceThread != nullptr) {
         Hccl::StartMC2MaintenanceThread(
             daemonServiceRun, &commandToBackGroud_, daemonServiceStop, &commandToBackGroud_);
-        HCCL_RUN_INFO("[%s]start BackGround thread success.", __func__);
+        HCCL_INFO("[%s]start BackGround thread success.", __func__);
     } else {
         HCCL_WARNING("[%s]StartMC2MaintenanceThread func is nullptr", __func__);
     }
@@ -208,6 +266,17 @@ void AicpuThreadProcess::StopBackGroundThread()
     Hccl::AicpuDaemonService::GetInstance().Unregister(&hcomm::ExceptionHandle::GetInstance());
     Hccl::AicpuDaemonService::GetInstance().Unregister(&hcomm::RtsqPollCompletionDaemon::GetInstance());
     daemonFuncRegistered_ = false;
+    // device 本地监听已结束：上报 teardown 给 host，再 detach 自己；
+    HcommEschedExceptionMsg teardownMsg = {};
+    teardownMsg.deviceId = static_cast<uint32_t>(bgUserDevId_); /* payload 保持 userDevId 口径 */
+
+    if (bgEschedAttached_) {
+        (void)HcommEschedNotifyHost(bgEschedDevId_, HCOMM_ESCHED_SUB_EVENT_TEARDOWN, &teardownMsg);
+        (void)hrtHalEschedDettachDevice(bgEschedDevId_);
+        bgEschedAttached_ = false;
+        bgEschedDevId_ = 0;
+    }
+    bgUserDevId_ = -1;
     HCCL_INFO("[AicpuThreadProcess][%s] success", __func__);
 }
 

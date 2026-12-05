@@ -17,7 +17,7 @@
 #include "aicpu_hccl_sqcq.h"
 #include "error_message_v2.h"
 #include "coll_comm_aicpu_mgr.h"
-#include "hcomm/hcomm_exception.h"
+#include "hcomm_exception.h"
 
 namespace Hccl {
 template <typename T, uint32_t CAPACITY>

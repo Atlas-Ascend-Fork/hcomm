@@ -70,10 +70,4 @@ void ExceptionCallbackMgr::NotifyAll(const HcommExceptionInfo& exceptionInfo)
     }
 }
 
-bool ExceptionCallbackMgr::IsEmpty()
-{
-    std::shared_lock<std::shared_mutex> lock(mutex_);
-    return callbacks_.empty();
-}
-
 } // namespace hcomm

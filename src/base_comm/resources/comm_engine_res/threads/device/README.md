@@ -11,6 +11,7 @@
 1. **线程生命周期管理**（`AicpuThreadProcess`）：管理 AICPU 线程的初始化、销毁、补充通知，维护全局线程列表及读写锁。
 2. **线程入口接口**（`aicpu_thread_kernel.h`）：声明 `extern "C"` 可见的线程入口函数，供 runtime 调用。
 3. **RTSQ 完成轮询守护**（`RtsqPollCompletionDaemon`）：后台线程周期性轮询所有 AICPU 线程的 RTSQ 完成事件，推进 CI。
+3.5. **CQE异常检测守护**（`ExceptionHandle`）：后台线程周期性轮询AICPU线程的CQE完成队列，检测error CQE并经esched通道上报host（详见[esched_listener模块](../../../../dfx/esched_listener/README.md)）。
 4. **DPU 线程 device 侧实体与队列名片投递**（`CpuDeviceThread` + `cpu_device_thread_registry`）：在 device 侧为 DPU 线程构建实体并按句柄登记，接收 host 侧投递的队列名片（SQ/CQ 描述与 notify 寻址）及 notify 地址更新；实体持有 SQ 提交器、CQ 描述与 notify 寻址，供 AICPU 编排侧按句柄提交 SQE、CQ 守护按句柄取 CQ。
 
 ---
@@ -80,8 +81,8 @@ device/
 
 | 时机 | 调用方 | 操作 |
 |------|--------|------|
-| 线程初始化 | `AicpuThreadProcess::InitBackGroundThread()` | `AicpuDaemonService::Register(&RtsqPollCompletionDaemon::GetInstance())` |
-| 最后一个线程销毁 | `AicpuThreadProcess::StopBackGroundThread()` | `AicpuDaemonService::Unregister(&RtsqPollCompletionDaemon::GetInstance())` |
+| 线程初始化 | `AicpuThreadProcess::InitBackGroundThread(userDevId)` | ①esched attach（经`drvGetLocalDevIDByHostDevID`转换local devid，attach成功记录`bgEschedAttached_`/`bgEschedDevId_`）②注册守护函数：`AicpuDaemonService::Register(&ExceptionHandle::GetInstance())`、`AicpuDaemonService::Register(&RtsqPollCompletionDaemon::GetInstance())` |
+| 最后一个线程销毁 | `AicpuThreadProcess::StopBackGroundThread()` | ①esched teardown上报给host（`HcommEschedNotifyHost`）+esched detach（与attach严格1:1，`bgEschedAttached_`为真才执行）②注销守护函数：`AicpuDaemonService::Unregister(&ExceptionHandle::GetInstance())`、`AicpuDaemonService::Unregister(&RtsqPollCompletionDaemon::GetInstance())` |
 
 注册后，`AicpuDaemonService::ServiceRun` 在后台线程中周期性调用 `Call()`。后台线程由 `StartMC2MaintenanceThread`（runtime 弱符号）启动，多个 Daemon 共享同一个后台线程。
 
@@ -146,6 +147,7 @@ sequenceDiagram
     participant TP as AicpuThreadProcess
     participant Svc as AicpuDaemonService
     participant Daemon as RtsqPollCompletionDaemon
+    participant ExcH as ExceptionHandle
     participant Rtsq as RtsqBase
 
     rect rgb(230, 245, 255)
@@ -153,6 +155,7 @@ sequenceDiagram
     Runtime->>Kernel: RunAicpuThreadInit(args)
     Kernel->>TP: AicpuThreadInit(param)
     TP->>TP: InitThreads(param) [write lock]
+    TP->>Svc: Register(&ExceptionHandle::GetInstance())
     TP->>Svc: Register(&RtsqPollCompletionDaemon::GetInstance())
     TP->>Svc: StartMC2MaintenanceThread(ServiceRun, ...)
     end
@@ -174,6 +177,7 @@ sequenceDiagram
     Runtime->>Kernel: RunAicpuThreadDestroy(args)
     Kernel->>TP: AicpuThreadDestroy(param) [write lock]
     alt threads_ 为空
+    TP->>Svc: Unregister(&ExceptionHandle::GetInstance())
     TP->>Svc: Unregister(&RtsqPollCompletionDaemon::GetInstance())
     end
     end
@@ -188,7 +192,7 @@ sequenceDiagram
 | **平台依赖** | 仅 `DEV_TYPE_950` / `DEV_TYPE_960` 设备启用后台线程（`AicpuThreadInit` 中判断设备类型）。 |
 | **线程模型** | Daemon `Call()` 在 `StartMC2MaintenanceThread` 启动的后台线程中执行，与数据面线程分离。 |
 | **并发安全** | `AicpuThreadProcess::mutex_`（`shared_mutex`）保护 `threads_` 列表；`Call()` 中持读锁遍历，`Init/Destroy` 中持写锁修改。 |
-| **后台线程启停** | `InitBackGroundThread` 由 `daemonFuncRegistered_` 守护，幂等；`StopBackGroundThread` 在最后一个线程销毁时注销 Daemon，但不停止后台线程本身（背景线程由 runtime 管理）。 |
+| **后台线程启停** | `InitBackGroundThread`由`daemonFuncRegistered_`守护，幂等；首次执行时esched attach（local devid与CheckExceptionCqe异常路径同口径：取线程StreamLite的host下发phyId经`drvGetLocalDevIDByHostDevID`转换，无可用流时回退userDevId口径），attach真正成功才置`bgEschedAttached_`。`StopBackGroundThread`在最后一个线程销毁时：esched teardown上报+esched detach（用init时缓存的`bgEschedDevId_`，与attach严格1:1）+注销Daemon；不停止后台线程本身（背景线程由runtime管理）。 |
 | **层级归属** | L3（`base_comm`），与 L2 层 `CollRtsqPollCompletionDaemon` 功能对称，区别在于遍历线程的来源不同（`AicpuThreadProcess` vs `CollCommAicpuMgr`）。 |
 | **依赖方向** | 依赖 `aicpu_daemon_service.h`、`stream_lite.h`、`daemon_func.h`，均为 L3 层或更底层，符合分层依赖方向约束。 |
 | **DPU 实体资源** | `CpuDeviceThread` 不持有设备流资源（无 `StreamLite`/`pImpl_`/`Rtsq`），构造即置 `fakeDeviceRes_`，资源注册与任务下发按该标志统一拦截跳过，与 GE 保序桩线程共用同一口径（见 `thread.h` 的 `SetFakeDeviceRes`）；`InitThreads` 中的 DFX 注册按 `IsFakeDeviceRes()` 跳过。 |

@@ -4657,6 +4657,19 @@ namespace hccl {
         {"TsdCapabilityGet", (void*)&TsdCapabilityGet},
     };
 
+    /* esched 扩展符号 stub（task exception 链路 UT 用），与 dlHalFuntionPtrMap 同文件以避免跨文件链接问题 */
+    drvError_t halEschedSubmitEventEx(unsigned int devId, unsigned int dstDevId, struct event_summary* event)
+    {
+        return DRV_ERROR_NONE;
+    }
+    drvError_t halGetHostID(uint32_t* hostId)
+    {
+        if (hostId == nullptr) {
+            return DRV_ERROR_INVALID_VALUE;
+        }
+        *hostId = 1;
+        return DRV_ERROR_NONE;
+    }
     std::map<std::string, void*> dlHalFuntionPtrMap = {
         {"halEschedSubmitEvent", (void*)&halEschedSubmitEvent},
         {"halEschedAttachDevice", (void*)&halEschedAttachDevice},
@@ -4686,6 +4699,8 @@ namespace hccl {
         {"halSensorNodeUpdateState", (void*)&halSensorNodeUpdateState},
         {"halSdmaCopy", (void*)&halSdmaCopy},
         {"drvQueryProcessHostPid", (void*)&drvQueryProcessHostPid},
+        {"halEschedSubmitEventEx", (void*)&halEschedSubmitEventEx},
+        {"halGetHostID", (void*)&halGetHostID},
         {"drvGetDevIDByLocalDevID", (void*)&drvGetDevIDByLocalDevID},
     };
     std::map<std::string, void*> dlIbvFuntionPtrMap

@@ -8,7 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#include "hcomm/hcomm_exception.h"
+#include "hcomm_exception.h"
 #include "exception_callback_mgr.h"
 #include "log.h"
 

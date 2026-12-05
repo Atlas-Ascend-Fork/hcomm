@@ -11,6 +11,8 @@
 set(hccl_utest_dfx_list
     main.cc
     ut_dfx.cc
+    ut_esched_listener.cc
+    ${HCCL_CODE_ROOT}/src/base_comm/primitives/api_c_adpt/hcomm_exception_host_c_adpt.cc
 )
 
 add_executable(hccl_utest_dfx ${hccl_utest_dfx_list})

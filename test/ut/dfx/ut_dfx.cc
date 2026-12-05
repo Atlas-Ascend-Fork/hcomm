@@ -13,11 +13,15 @@
 #include <stdexcept>
 #include <cstring>
 
+#include <mockcpp/mockcpp.hpp>
+
 #include "exception_callback_mgr.h"
 #include "aicpu_daemon_service.h"
 #include "daemon_func.h"
 #include "exception_handle.h"
-#include "hcomm/hcomm_exception.h"
+#include "hcomm_exception.h"
+#include "esched_event_pub.h"
+#include "ascend_hal.h"
 
 #define private public
 #include "stream_task_monitor.h"
@@ -433,7 +437,7 @@ TEST_F(ExceptionHandleTest, CheckRepeatBySqeIdWithNullStreamLiteReturnsError)
 TEST_F(ExceptionHandleTest, CheckExceptionCqeWithNullThreadReturnsError)
 {
     auto& eh = ExceptionHandle::GetInstance();
-    EXPECT_EQ(eh.CheckExceptionCqe(nullptr, 0), HCCL_E_PTR);
+    EXPECT_EQ(eh.CheckExceptionCqe(nullptr, 0, 0), HCCL_E_PTR);
 }
 
 TEST_F(ExceptionHandleTest, ClearStreamStateAfterSqeErrorAllowsRecheck)
@@ -523,6 +527,8 @@ protected:
         eh.sqCqeErrorSet_.clear();
         ResetCqReportRecvStub();
         ExceptionCallbackMgr::GetInstance().Unregister(cqeCb_);
+        /* 清理本 fixture 内 MOCKER(HcommEschedNotifyHost) 残留桩，避免泄漏到后续直调用例 */
+        GlobalMockObject::verify();
     }
 
     static void cqeCb(const HcommExceptionInfo* info, void* userData)
@@ -611,7 +617,7 @@ TEST_F(ExceptionHandleCqeTest, CheckExceptionCqeWithSqInErrorSetReturnsSuccess)
 {
     auto& eh = ExceptionHandle::GetInstance();
     eh.sqCqeErrorSet_.insert(SQ_ID);
-    EXPECT_EQ(eh.CheckExceptionCqe(&fakeThread_, 0), HCCL_SUCCESS);
+    EXPECT_EQ(eh.CheckExceptionCqe(&fakeThread_, 0, 0), HCCL_SUCCESS);
 }
 
 TEST_F(ExceptionHandleCqeTest, CheckExceptionCqeWithNullStreamLiteReturnsError)
@@ -619,7 +625,7 @@ TEST_F(ExceptionHandleCqeTest, CheckExceptionCqeWithNullStreamLiteReturnsError)
     auto& eh = ExceptionHandle::GetInstance();
     FakeThread emptyThread;
     emptyThread.SetStreamLite(nullptr);
-    EXPECT_EQ(eh.CheckExceptionCqe(&emptyThread, 0), HCCL_E_PTR);
+    EXPECT_EQ(eh.CheckExceptionCqe(&emptyThread, 0, 0), HCCL_E_PTR);
 }
 
 TEST_F(ExceptionHandleCqeTest, CheckExceptionCqeDefaultReturnsSuccess)
@@ -627,7 +633,7 @@ TEST_F(ExceptionHandleCqeTest, CheckExceptionCqeDefaultReturnsSuccess)
     auto& eh = ExceptionHandle::GetInstance();
     g_halCqReportRecvResult = DRV_ERROR_NONE;
     g_reportCqeNum = 0;
-    EXPECT_EQ(eh.CheckExceptionCqe(&fakeThread_, 0), HCCL_SUCCESS);
+    EXPECT_EQ(eh.CheckExceptionCqe(&fakeThread_, 0, 0), HCCL_SUCCESS);
 }
 
 TEST_F(ExceptionHandleCqeTest, CheckExceptionCqeTimeOutReturnsSuccessDueToSqeType)
@@ -635,7 +641,7 @@ TEST_F(ExceptionHandleCqeTest, CheckExceptionCqeTimeOutReturnsSuccessDueToSqeTyp
     auto& eh = ExceptionHandle::GetInstance();
     g_halCqReportRecvResult = DRV_ERROR_WAIT_TIMEOUT;
     g_reportCqeNum = 0;
-    EXPECT_EQ(eh.CheckExceptionCqe(&fakeThread_, 0), HCCL_SUCCESS);
+    EXPECT_EQ(eh.CheckExceptionCqe(&fakeThread_, 0, 0), HCCL_SUCCESS);
 }
 
 TEST_F(ExceptionHandleCqeTest, CheckExceptionCqeInnerErrorAddsToErrorSet)
@@ -643,7 +649,7 @@ TEST_F(ExceptionHandleCqeTest, CheckExceptionCqeInnerErrorAddsToErrorSet)
     auto& eh = ExceptionHandle::GetInstance();
     g_halCqReportRecvResult = DRV_ERROR_INNER_ERR;
     g_reportCqeNum = 0;
-    EXPECT_EQ(eh.CheckExceptionCqe(&fakeThread_, 0), HCCL_E_INTERNAL);
+    EXPECT_EQ(eh.CheckExceptionCqe(&fakeThread_, 0, 0), HCCL_E_INTERNAL);
     EXPECT_EQ(eh.sqCqeErrorSet_.count(SQ_ID), 1u);
 }
 
@@ -655,7 +661,7 @@ TEST_F(ExceptionHandleCqeTest, CheckExceptionCqeExceptionWithNonUdmaSqeTypeRetur
     g_cqeReport = {};
     g_cqeReport.errorType = RT_STARS_EXIST_ERROR;
     g_cqeReport.sqeType = 0;
-    EXPECT_EQ(eh.CheckExceptionCqe(&fakeThread_, 0), HCCL_SUCCESS);
+    EXPECT_EQ(eh.CheckExceptionCqe(&fakeThread_, 0, 0), HCCL_SUCCESS);
 }
 
 TEST_F(ExceptionHandleCqeTest, CheckExceptionCqeExceptionWithRepeatReturnsSuccess)
@@ -669,7 +675,7 @@ TEST_F(ExceptionHandleCqeTest, CheckExceptionCqeExceptionWithRepeatReturnsSucces
     g_cqeReport.taskId = 1;
     g_cqeReport.streamId = 2;
     eh.threadsPrinted_[SQ_ID] = ExceptionHandle::GetSqeId(1, 2);
-    EXPECT_EQ(eh.CheckExceptionCqe(&fakeThread_, 0), HCCL_SUCCESS);
+    EXPECT_EQ(eh.CheckExceptionCqe(&fakeThread_, 0, 0), HCCL_SUCCESS);
 }
 
 TEST_F(ExceptionHandleCqeTest, CheckExceptionCqeExceptionNoErrorBitsReturnsSuccess)
@@ -682,7 +688,7 @@ TEST_F(ExceptionHandleCqeTest, CheckExceptionCqeExceptionNoErrorBitsReturnsSucce
     g_cqeReport.sqeType = DFX_SQE_TYPE_UDMA;
     g_cqeReport.taskId = 1;
     g_cqeReport.streamId = 2;
-    EXPECT_EQ(eh.CheckExceptionCqe(&fakeThread_, 0), HCCL_SUCCESS);
+    EXPECT_EQ(eh.CheckExceptionCqe(&fakeThread_, 0, 0), HCCL_SUCCESS);
 }
 
 TEST_F(ExceptionHandleCqeTest, CheckExceptionCqeExceptionDetectedNotifiesCallback)
@@ -701,7 +707,10 @@ TEST_F(ExceptionHandleCqeTest, CheckExceptionCqeExceptionDetectedNotifiesCallbac
     lastCqeInfo = {};
     EXPECT_EQ(ExceptionCallbackMgr::GetInstance().Register(cqeCb_, &called), HCCL_SUCCESS);
 
-    HcclResult ret = eh.CheckExceptionCqe(&fakeThread_, 0);
+    // esched 上报依赖真实 HAL dlsym 符号（UT 无 libascend_hal 环境），打桩隔离边界函数；
+    // 用例聚焦本地回调分发语义，跨设备投递链路由真机验证
+    MOCKER(HcommEschedNotifyHost).stubs().will(returnValue(HCCL_SUCCESS));
+    HcclResult ret = eh.CheckExceptionCqe(&fakeThread_, 0, 0);
     EXPECT_EQ(ret, HCCL_E_ROCE_TRANSFER);
     EXPECT_EQ(called.load(), 1);
     EXPECT_EQ(lastCqeInfo.taskId, 0x1234u);
@@ -742,16 +751,14 @@ TEST_F(ExceptionMgrCAdptTest, UnregisterNullptrCallbackReturnsError)
     EXPECT_NE(HcommExceptionUnregisterCallback(nullptr), 0);
 }
 
-TEST_F(ExceptionMgrCAdptTest, RegisterValidCallbackReturnsSuccess)
-{
-    std::atomic<int> called{0};
-    EXPECT_EQ(HcommExceptionRegisterCallback(testCb, &called), 0);
-}
+/* RegisterValidCallbackReturnsSuccess（MOCKER EschedEventListener::Register 验证
+ * host C adapter 返回值透传）已拆分至 ut_esched_listener.cc：
+ * MOCKER 目标类经 hcomm_exception_host.h 引入，与 device 侧头同名异类型禁止同 TU。 */
 
 TEST_F(ExceptionMgrCAdptTest, RegisterAndNotifyViaCallback)
 {
     std::atomic<int> called{0};
-    HcommExceptionRegisterCallback(testCb, &called);
+    ASSERT_EQ(ExceptionCallbackMgr::GetInstance().Register(testCb, &called), HCCL_SUCCESS);
 
     HcommExceptionInfo info{};
     info.taskId = 99;
@@ -766,8 +773,8 @@ TEST_F(ExceptionMgrCAdptTest, RegisterAndNotifyViaCallback)
 TEST_F(ExceptionMgrCAdptTest, UnregisterStopsCallback)
 {
     std::atomic<int> called{0};
-    HcommExceptionRegisterCallback(testCb, &called);
-    HcommExceptionUnregisterCallback(testCb);
+    ASSERT_EQ(ExceptionCallbackMgr::GetInstance().Register(testCb, &called), HCCL_SUCCESS);
+    ExceptionCallbackMgr::GetInstance().Unregister(testCb);
 
     HcommExceptionInfo info{};
     ExceptionCallbackMgr::GetInstance().NotifyAll(info);
@@ -779,8 +786,8 @@ TEST_F(ExceptionMgrCAdptTest, RegisterSameCallbackTwiceUpdatesUserData)
 {
     std::atomic<int> called1{0};
     std::atomic<int> called2{0};
-    HcommExceptionRegisterCallback(testCb, &called1);
-    HcommExceptionRegisterCallback(testCb, &called2);
+    ASSERT_EQ(ExceptionCallbackMgr::GetInstance().Register(testCb, &called1), HCCL_SUCCESS);
+    ASSERT_EQ(ExceptionCallbackMgr::GetInstance().Register(testCb, &called2), HCCL_SUCCESS);
 
     HcommExceptionInfo info{};
     ExceptionCallbackMgr::GetInstance().NotifyAll(info);
@@ -792,14 +799,14 @@ TEST_F(ExceptionMgrCAdptTest, RegisterSameCallbackTwiceUpdatesUserData)
 TEST_F(ExceptionMgrCAdptTest, RegisterUnregisterReregisterWorks)
 {
     std::atomic<int> called{0};
-    HcommExceptionRegisterCallback(testCb, &called);
-    HcommExceptionUnregisterCallback(testCb);
+    ASSERT_EQ(ExceptionCallbackMgr::GetInstance().Register(testCb, &called), HCCL_SUCCESS);
+    ExceptionCallbackMgr::GetInstance().Unregister(testCb);
 
     HcommExceptionInfo info1{};
     ExceptionCallbackMgr::GetInstance().NotifyAll(info1);
     EXPECT_EQ(called.load(), 0);
 
-    HcommExceptionRegisterCallback(testCb, &called);
+    ASSERT_EQ(ExceptionCallbackMgr::GetInstance().Register(testCb, &called), HCCL_SUCCESS);
     HcommExceptionInfo info2{};
     ExceptionCallbackMgr::GetInstance().NotifyAll(info2);
     EXPECT_EQ(called.load(), 1);
@@ -970,3 +977,23 @@ TEST_F(StreamTaskMonitorTest, IsNeedRefreshMonitorDataTrueWhenIntraCardNotifyWai
  * 当前 UT 未打桩，故不对 MonitorStream 实际执行路径做端到端覆盖。
  * 上方用例仅验证 StreamTaskMonitor 可直接测试的判定逻辑（阈值开关、编码、字段比较、卡内 notify wait 判定）。
  */
+
+/* ======================= EschedEventListener lifecycle UT =================== */
+/* EschedEventListener 生命周期用例已拆分至 ut_esched_listener.cc：
+ * host 侧 hcomm_exception_host.h 与 device 侧 hcomm_exception.h 的
+ * HcommExceptionInfo 为同名异类型，禁止同编译单元（本文件含 device 侧头）。 */
+
+/* ================ HcommEschedNotifyHost 直调 UT ========================= */
+/* 测试理由：载荷组装逻辑（event_summary 字段填充 + 降级分支）在调用点 UT 中全被
+ * MOCKER 掩盖，函数体零覆盖；直调验证字段正确性与 hostPid==0 降级。 */
+
+class HcommNotifyHostTest : public testing::Test {
+protected:
+    void SetUp() override {}
+};
+
+TEST_F(HcommNotifyHostTest, NullMsgReturnsError)
+{
+    /* msg=nullptr 在任何 HAL 状态下都在首行 CHK_PTR_NULL 拦截 */
+    EXPECT_NE(HcommEschedNotifyHost(0, 0, nullptr), HCCL_SUCCESS);
+}

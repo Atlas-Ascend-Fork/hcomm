@@ -80,8 +80,8 @@ device/
 
 | Timing | Caller | Operation |
 |--------|--------|-----------|
-| Thread initialization | `AicpuThreadProcess::InitBackGroundThread()` | `AicpuDaemonService::Register(&RtsqPollCompletionDaemon::GetInstance())` |
-| Last thread destruction | `AicpuThreadProcess::StopBackGroundThread()` | `AicpuDaemonService::Unregister(&RtsqPollCompletionDaemon::GetInstance())` |
+| Thread initialization | `AicpuThreadProcess::InitBackGroundThread(userDevId)` | ①esched attach (local devid converted via `drvGetLocalDevIDByHostDevID`; on success records `bgEschedAttached_`/`bgEschedDevId_`) ② register daemons: `AicpuDaemonService::Register(&ExceptionHandle::GetInstance())`, `AicpuDaemonService::Register(&RtsqPollCompletionDaemon::GetInstance())` |
+| Last thread destruction | `AicpuThreadProcess::StopBackGroundThread()` | ① esched teardown notify to host (`HcommEschedNotifyHost`) + esched detach (strictly 1:1 with attach, executed only when `bgEschedAttached_` is true) ② unregister daemons: `AicpuDaemonService::Unregister(&ExceptionHandle::GetInstance())`, `AicpuDaemonService::Unregister(&RtsqPollCompletionDaemon::GetInstance())` |
 
 After registration, `AicpuDaemonService::ServiceRun` periodically calls `Call()` in a background thread. The background thread is started by `StartMC2MaintenanceThread` (runtime weak symbol), shared across multiple Daemons.
 
@@ -188,7 +188,7 @@ sequenceDiagram
 | **Platform dependency** | Background thread only enabled on `DEV_TYPE_950` / `DEV_TYPE_960` devices (checked in `AicpuThreadInit`). |
 | **Threading model** | Daemon `Call()` executes in the background thread started by `StartMC2MaintenanceThread`, separated from data-plane threads. |
 | **Concurrency safety** | `AicpuThreadProcess::mutex_` (`shared_mutex`) protects `threads_`; `Call()` holds read lock during iteration, `Init/Destroy` hold write lock during modification. |
-| **Background thread start/stop** | `InitBackGroundThread` is guarded by `daemonFuncRegistered_`, idempotent; `StopBackGroundThread` unregisters the Daemon when the last thread is destroyed, but does not stop the background thread itself (managed by runtime). |
+| **Background thread start/stop** | `InitBackGroundThread` is guarded by `daemonFuncRegistered_`, idempotent; the first execution performs esched attach (local dev id sourced the same way as the CheckExceptionCqe exception path: the thread StreamLite's host-delivered phyId converted via `drvGetLocalDevIDByHostDevID`, falling back to the userDevId when no usable stream exists), and sets `bgEschedAttached_` only on real attach success. `StopBackGroundThread`, at last-thread destruction: esched teardown notify + esched detach (using `bgEschedDevId_` cached at init, strictly 1:1 with attach) + Daemon unregistration; does not stop the background thread itself (managed by runtime). |
 | **Layer attribution** | L3 (`base_comm`), symmetric with the L2-layer `CollRtsqPollCompletionDaemon`; the difference is the source of thread enumeration (`AicpuThreadProcess` vs `CollCommAicpuMgr`). |
 | **Dependency direction** | Depends on `aicpu_daemon_service.h`, `stream_lite.h`, `daemon_func.h`, all at L3 layer or lower, complying with layered dependency direction constraints. |
 | **DPU entity resources** | `CpuDeviceThread` holds no device stream resources (no `StreamLite`/`pImpl_`/`Rtsq`); the constructor sets `fakeDeviceRes_` immediately, and resource registration and task submission are uniformly intercepted and skipped by this flag, sharing the same policy as GE ordering stub threads (see `SetFakeDeviceRes` in `thread.h`); DFX registration in `InitThreads` is skipped via `IsFakeDeviceRes()`. |
