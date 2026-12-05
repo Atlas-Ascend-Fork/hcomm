@@ -39,7 +39,7 @@ STATIC void RsPingGetMonoTime(struct timeval *tv)
 {
     struct timespec ts = {0};
     int ret = clock_gettime(CLOCK_MONOTONIC, &ts);
-    if (ret) {
+    if (ret != 0) {
         // We trust clock_gettime(CLOCK_MONOTONIC) to be highly reliable, so log a warning only.
         hccp_run_warn("RsPingGetMonoTime clock_gettime(CLOCK_MONOTONIC) unsuccessful, errno:%d", errno);
         tv->tv_sec = 0;
