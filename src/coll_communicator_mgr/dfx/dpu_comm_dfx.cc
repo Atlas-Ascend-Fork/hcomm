@@ -108,6 +108,7 @@ void DpuCommDfx::CacheWNotify(
     bool& needEnqueueFailed, bool& cached, bool& needFlushCached, std::shared_ptr<Hccl::TaskParam>& cachedTaskParam,
     u64& cachedTotalSize, u32& cachedCount, u64& cachedTotalSizeLog, u64& failTime)
 {
+    std::lock_guard<std::mutex> lock(pendingWriteMutex_);
     auto it = pendingWriteInfos_.find(handle);
     if (it == pendingWriteInfos_.end()) {
         return;
@@ -188,16 +189,22 @@ DpuCommDfx::HandleFenceOrDrain(const Hccl::TaskParam& taskParam, u64 handle, std
     u32 count = 0;
     bool needEnqueue = false;
     u32 fenceStreamId = 0;
-    auto it = pendingWriteInfos_.find(handle);
-    if (it != pendingWriteInfos_.end() && it->second.valid) {
-        auto& info = it->second;
-        writeTaskParam = std::make_shared<Hccl::TaskParam>(*info.taskParam);
-        totalSize = info.totalSize;
-        count = info.count;
-        info.valid = false;
-        info.count = 0;
-        info.totalSize = 0;
-        needEnqueue = true;
+    {
+        std::lock_guard<std::mutex> lock(pendingWriteMutex_);
+        auto it = pendingWriteInfos_.find(handle);
+        if (it != pendingWriteInfos_.end() && it->second.valid) {
+            auto& info = it->second;
+            writeTaskParam = std::make_shared<Hccl::TaskParam>(*info.taskParam);
+            totalSize = info.totalSize;
+            count = info.count;
+            info.valid = false;
+            info.count = 0;
+            info.totalSize = 0;
+            needEnqueue = true;
+        }
+    }
+    if (needEnqueue) {
+        std::lock_guard<std::mutex> lock(channelStreamIdMutex_);
         auto sidIt = channelStreamIdMap_.find(handle);
         fenceStreamId = (sidIt != channelStreamIdMap_.end()) ? sidIt->second : dpuStreamId_;
     }
@@ -224,21 +231,27 @@ DpuCommDfx::HandleFenceOrDrain(const Hccl::TaskParam& taskParam, u64 handle, std
 void DpuCommDfx::InitPendingWriteInfo(u64 handle)
 {
     dpuOpInfoEnabled_.store(true, std::memory_order_relaxed);
-    pendingWriteInfos_[handle] = PendingWriteInfo{};
-    if (channelStreamIdMap_.find(handle) == channelStreamIdMap_.end()) {
-        channelStreamIdMap_[handle] = nextChannelStreamId_++;
+    {
+        std::lock_guard<std::mutex> lock(pendingWriteMutex_);
+        pendingWriteInfos_[handle] = PendingWriteInfo{};
+    }
+    {
+        std::lock_guard<std::mutex> lock(channelStreamIdMutex_);
+        if (channelStreamIdMap_.find(handle) == channelStreamIdMap_.end()) {
+            channelStreamIdMap_[handle] = nextChannelStreamId_++;
+        }
     }
 }
 
 u32 DpuCommDfx::GetDpuChannelStreamId(u64 handle)
 {
+    std::lock_guard<std::mutex> lock(channelStreamIdMutex_);
     auto it = channelStreamIdMap_.find(handle);
     if (it != channelStreamIdMap_.end()) {
-        u32 stored = it->second;
         HCCL_INFO(
             "[%s] commTag[%s] channel stream id for handle[0x%llx]: stored[%u], report[%u]", __func__, commTag_.c_str(),
-            handle, stored, stored - channelStreamIdBase_);
-        return stored;
+            handle, it->second, it->second - channelStreamIdBase_);
+        return it->second;
     }
     HCCL_ERROR(
         "[%s] commTag[%s] handle[0x%llx] not found, fallback to dpuStreamId_[%u].", __func__, commTag_.c_str(), handle,
