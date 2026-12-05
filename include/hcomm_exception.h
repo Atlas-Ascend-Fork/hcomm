@@ -13,6 +13,7 @@
 
 #include <stdint.h>
 #include "hcomm_res_defs.h"
+#include "securec.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -49,18 +50,45 @@ typedef struct tagHcommExceptionExpandInfo {
     } detail;
 } HcommExceptionExpandInfo;
 
+static const uint32_t HCOMM_EXCEPTION_MAGIC_WORD = 0x0f0f0f4fU;
+/** ABI v1：初始版本 */
+/** ABI v2：相对 v1 新增 deviceId 字段 */
+static const uint32_t HCOMM_EXCEPTION_VERSION = 2U;
+
 /**
  * @brief 异常信息结构体
+ * @note 结构体末尾扩展需要自增版本号，并补充兼容处理逻辑
  */
 typedef struct tagHcommExceptionInfo {
-    CommAbiHeader header;
-    uint64_t thread;
-    uint64_t channel;
-    uint32_t taskId;
-    uint32_t retCode;
-    uint8_t rsvd[40];
-    HcommExceptionExpandInfo expandInfo;
+    CommAbiHeader header;                ///< ABI头部，包含版本等信息
+    uint64_t thread;                     ///< 线程
+    uint64_t channel;                    ///< 预留通道字段
+    uint32_t taskId;                     ///< 出错任务ID
+    uint32_t retCode;                    ///< 错误码
+    uint32_t deviceId;                   ///< 设备ID
+    uint8_t rsvd[36];                    ///< 预留
+    HcommExceptionExpandInfo expandInfo; ///< 设备侧错误详情
 } HcommExceptionInfo;
+
+/**
+ * @brief 初始化HcommExceptionInfo结构体
+ *
+ * @param[inout] exceptionInfo 待初始化的异常信息结构体指针
+ * @return HcommResult 执行结果状态码
+ */
+static inline HcommResult HcommExceptionInfoInit(HcommExceptionInfo* exceptionInfo)
+{
+    const HcommResult hcommEPointer = (HcommResult)2; // 对齐HCCL_E_PTR
+    if (exceptionInfo == NULL) {
+        return hcommEPointer;
+    }
+    (void)memset_s(exceptionInfo, sizeof(HcommExceptionInfo), 0, sizeof(HcommExceptionInfo));
+    exceptionInfo->header.version = HCOMM_EXCEPTION_VERSION;
+    exceptionInfo->header.magicWord = HCOMM_EXCEPTION_MAGIC_WORD;
+    exceptionInfo->header.size = sizeof(HcommExceptionInfo);
+    exceptionInfo->expandInfo.type = HCOMM_EXCEPTION_INVALID;
+    return 0;
+}
 
 /**
  * @brief 异常回调函数原型
@@ -73,16 +101,16 @@ typedef void (*HcommExceptionCallback)(const HcommExceptionInfo* exceptionInfo, 
  * @brief 注册异常回调
  * @param[in] cb 回调函数指针
  * @param[in] userData 用户自定义数据指针，回调时透传
- * @return 0表示成功，非0表示失败
+ * @return 0表示成功，非0表示失败；
  */
-int32_t HcommExceptionRegisterCallback(HcommExceptionCallback cb, void* userData);
+HcommResult HcommExceptionRegisterCallback(HcommExceptionCallback cb, void* userData);
 
 /**
  * @brief 注销异常回调
  * @param[in] cb 需要注销的回调函数指针
- * @return 0表示成功，非0表示失败
+ * @return 0表示成功，非0表示失败；
  */
-int32_t HcommExceptionUnregisterCallback(HcommExceptionCallback cb);
+HcommResult HcommExceptionUnregisterCallback(HcommExceptionCallback cb);
 
 #ifdef __cplusplus
 }

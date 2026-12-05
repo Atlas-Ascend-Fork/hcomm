@@ -16,7 +16,7 @@
 // ccl_kernel 两根目录都挂了，两种编译路径均可解析
 #include "daemon/daemon_func.h"
 #include "hccl_types.h"
-#include "hcomm/hcomm_exception.h"
+#include "hcomm_exception.h"
 #include "thread.h"
 #include "stream_lite.h"
 #include <unordered_map>
@@ -32,9 +32,11 @@ public:
     HcclResult HandleExceptionCqe();
     void Call() override;
     void ClearStreamState(uint32_t sqId);
+    /* esched 异常 payload 的 deviceId 字段取值：AicpuThreadProcess 初始化时下发一份 */
+    void SetUserDevId(int32_t userDevId) { userDevId_ = userDevId; }
 
 private:
-    HcclResult CheckExceptionCqe(hccl::Thread* thread, uint32_t devId);
+    HcclResult CheckExceptionCqe(hccl::Thread* thread, uint32_t devId, ThreadHandle threadHandle);
     HcclResult FillExceptionInfo(
         HcommExceptionInfo& exceptionInfo, hccl::Thread* thread, uint32_t taskId,
         const rtLogicCqReport_t& cqeException);
@@ -45,6 +47,7 @@ private:
 
     std::unordered_map<uint32_t, uint32_t> threadsPrinted_; // sqId -> sqeId
     std::unordered_set<uint32_t> sqCqeErrorSet_;            // 记录CqReportRecv返回kCqeInnerError的sqId
+    int32_t userDevId_{-1}; // host上下文设备ID（userDevId），未下发时 -1，降级用本地 id
 };
 
 } // namespace hcomm

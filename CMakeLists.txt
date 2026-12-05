@@ -206,6 +206,7 @@ elseif(BUILD_OPEN_PROJECT)
         include/hcomm_res_defs.h
         include/hcomm_channel.h
         include/hcomm_team_defs.h
+        include/hcomm_exception.h
         DESTINATION ${INSTALL_INCLUDE_DIR}/hcomm/ ${INSTALL_OPTIONAL}
         COMPONENT hcomm
     )
@@ -267,8 +268,8 @@ elseif(BUILD_OPEN_PROJECT)
         pkg_inc/hcomm/hcomm_res_expt.h
         pkg_inc/hcomm/hcomm_res_entity_defs.h
         pkg_inc/hcomm/hcomm_team_entity_defs.h
-        pkg_inc/hcomm/hcomm_exception.h
         pkg_inc/hcomm/hcomm_thread_expt.h
+        include/hcomm_exception.h
     )
     install(FILES
         ${HCOMM_PKG_HEAD}

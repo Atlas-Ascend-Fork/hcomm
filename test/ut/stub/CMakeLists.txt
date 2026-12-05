@@ -97,6 +97,7 @@ list(FILTER BASE_COMM EXCLUDE REGEX ".*src/base_comm/primitives/aicpu/.*")
 list(FILTER BASE_COMM EXCLUDE REGEX "src/base_comm/primitives/api_c_adpt/aicpu_ts_primitives_c_adpt.cc")
 list(FILTER BASE_COMM EXCLUDE REGEX "src/base_comm/primitives/api_c_adpt/aicpu_ts_sync_data_c_adpt.cc")
 list(FILTER BASE_COMM EXCLUDE REGEX "src/base_comm/primitives/api_c_adpt/aicpu_ts_diag_c_adapt.cc")
+list(FILTER BASE_COMM EXCLUDE REGEX "src/base_comm/primitives/api_c_adpt/hcomm_exception_host_c_adpt.cc")
 list(FILTER BASE_COMM EXCLUDE REGEX "src/base_comm/dfx/dfx_dlprof_function.cc")
 
 list(FILTER FRAMEWORK_HOST_SOURCES EXCLUDE REGEX "src/legacy/ascend910/framework/common/src/topo/topo_device/topoinfo_ranktableParser_device.cc")
@@ -411,6 +412,7 @@ target_include_directories(hccl_llt  PRIVATE
     ${HCCL_CODE_ROOT}/src/base_comm/dfx/aicpu
     ${HCCL_CODE_ROOT}/src/base_comm/dfx/aicpu/common
     ${HCCL_CODE_ROOT}/src/base_comm/dfx/
+    ${HCCL_CODE_ROOT}/src/base_comm/dfx/esched_listener
     ${HCCL_CODE_ROOT}/src/base_comm/resources/endpoint_pairs/channels
     ${HCCL_CODE_ROOT}/src/base_comm/resources/endpoint_pairs/channels/aicpu
     ${HCCL_CODE_ROOT}/src/base_comm/resources/endpoint_pairs/channels/aicpu/roce_host_loc

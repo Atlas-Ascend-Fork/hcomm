@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
@@ -17,10 +17,74 @@
 #include "exception_callback_mgr.h"
 #include "exception_util.h"
 #include "ascend_hal.h"
+#include "esched_event_pub.h"
+#include "adapter_hal_pub.h"
+#include <unistd.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+__attribute__((weak)) drvError_t
+halEschedSubmitEventEx(unsigned int devId, unsigned int hostId, struct event_summary* event);
+__attribute__((weak)) drvError_t halGetHostID(uint32_t* host_id);
+#ifdef __cplusplus
+}
+#endif
 
 using Hccl::HcclException;
 using std::exception;
 using std::string;
+
+HcclResult HcommEschedNotifyHost(uint32_t devId, uint32_t subEventId, const HcommEschedExceptionMsg* msg)
+{
+    CHK_PTR_NULL(msg);
+    if (halEschedSubmitEventEx == nullptr) {
+        HCCL_ERROR("[HcommEschedNotifyHost] esched symbols unavailable, skip notify");
+        return HCCL_E_NOT_SUPPORT;
+    }
+
+    uint32_t hostPid = 0;
+    uint32_t vfId = 0;
+    HcclResult pidRet = HrtHalDrvQueryProcessHostPid(getpid(), nullptr, &vfId, &hostPid, nullptr);
+    CHK_PRT_RET(
+        pidRet != HCCL_SUCCESS, HCCL_ERROR("[HcommEschedNotifyHost] query process host pid failed, ret[%d]", pidRet),
+        HCCL_E_DRV);
+    if (hostPid == 0) {
+        HCCL_RUN_WARNING("[HcommEschedNotifyHost] hostpid unavailable, skip notify");
+        return HCCL_E_NOT_SUPPORT;
+    }
+
+    if (halGetHostID == nullptr) {
+        HCCL_ERROR("[HcommEschedNotifyHost] halGetHostID unavailable, skip notify");
+        return HCCL_E_NOT_SUPPORT;
+    }
+    uint32_t hostId = 0;
+    drvError_t hostIdRet = halGetHostID(&hostId);
+    CHK_PRT_RET(
+        hostIdRet != DRV_ERROR_NONE, HCCL_ERROR("[HcommEschedNotifyHost] halGetHostID failed, ret[%d]", hostIdRet),
+        HCCL_E_INTERNAL);
+    struct event_summary event = {};
+    event.pid = hostPid;                       /* host 业务进程 pid，事件按此路由 */
+    event.grp_id = HCOMM_ESCHED_HOST_GROUP_ID; /* 与 host CreateGrp 的组号一致 */
+    event.dst_engine = CCPU_HOST;              /* host 侧引擎，内核据此跨设备转发 */
+    event.policy = ONLY;
+    event.event_id = static_cast<EVENT_ID>(HCOMM_ESCHED_EVENT_ID);
+    event.subevent_id = subEventId;
+    event.msg_len = sizeof(HcommEschedExceptionMsg);
+    event.msg = const_cast<char_t*>(reinterpret_cast<const char_t*>(msg));
+
+    drvError_t ret = halEschedSubmitEventEx(devId, hostId, &event);
+    CHK_PRT_RET(
+        ret != DRV_ERROR_NONE,
+        HCCL_ERROR(
+            "[HcommEschedNotifyHost] SubmitEventEx failed, ret[%d], devId[%u], hostId[%u], eventId[%u], subEvent[%u]",
+            ret, devId, hostId, event.event_id, subEventId),
+        HCCL_E_DRV);
+    HCCL_INFO(
+        "[HcommEschedNotifyHost] notify submitted, devId[%u], hostId[%u], eventId[%u], subEvent[%u], taskId[%u]", devId,
+        hostId, event.event_id, subEventId, msg->taskId);
+    return HCCL_SUCCESS;
+}
 
 namespace hcomm {
 constexpr u32 URMA_STARTS_CQE_FAILEDERR = 0x5;
@@ -71,7 +135,7 @@ ExceptionHandle::ReceiveCqeReport(uint32_t devId, Hccl::StreamLite* streamLite, 
     return CqReportRecv(cqeQueryInput, cqeException);
 }
 
-HcclResult ExceptionHandle::CheckExceptionCqe(hccl::Thread* thread, uint32_t devId)
+HcclResult ExceptionHandle::CheckExceptionCqe(hccl::Thread* thread, uint32_t devId, ThreadHandle threadHandle)
 {
     CHK_PTR_NULL(thread);
 
@@ -123,6 +187,21 @@ HcclResult ExceptionHandle::CheckExceptionCqe(hccl::Thread* thread, uint32_t dev
     CHK_RET(FillExceptionInfo(exceptionInfo, thread, cqeException.taskId, cqeException));
     ExceptionCallbackMgr::GetInstance().NotifyAll(exceptionInfo);
 
+    // 跨设备投递给 host 侧 EschedEventListener
+    HcommEschedExceptionMsg eschedMsg = {};
+    /* 异常上报的 thread 是 HcommThreadAlloc 返回的线程句柄，由调用方随线程传入 */
+    eschedMsg.thread = ReinterpretAs<uint64_t>(threadHandle);
+    eschedMsg.taskId = cqeException.taskId;
+    eschedMsg.retCode = exceptionInfo.retCode; /* 复用 FillExceptionInfo 已换算的错误码 */
+
+    int32_t userDevId = userDevId_;
+    if (userDevId < 0) {
+        HCCL_RUN_WARNING("[ExceptionHandle][CheckExceptionCqe] userDevId unavailable, fallback to local[%u]", devId);
+        userDevId = static_cast<int32_t>(devId);
+    }
+    eschedMsg.deviceId = static_cast<uint32_t>(userDevId);
+    (void)HcommEschedNotifyHost(devId, HCOMM_ESCHED_SUB_EVENT_EXCEPTION, &eschedMsg);
+
     return HCCL_E_ROCE_TRANSFER;
 }
 
@@ -142,6 +221,12 @@ HcclResult ExceptionHandle::FillExceptionInfo(
 {
     CHK_PTR_NULL(thread);
 
+    exceptionInfo = {};
+    exceptionInfo.header.version = HCOMM_EXCEPTION_VERSION;
+    exceptionInfo.header.magicWord = HCOMM_EXCEPTION_MAGIC_WORD;
+    exceptionInfo.header.size = sizeof(HcommExceptionInfo);
+    exceptionInfo.expandInfo.type = HCOMM_EXCEPTION_INVALID;
+
     exceptionInfo.thread = ReinterpretAs<uint64_t>(thread);
     exceptionInfo.channel = 0;
     exceptionInfo.taskId = taskId;
@@ -158,9 +243,9 @@ HcclResult ExceptionHandle::FillExceptionInfo(
 HcclResult ExceptionHandle::HandleExceptionCqe()
 {
     std::shared_lock<std::shared_mutex> rwlock(AicpuThreadProcess::GetMutex());
-    std::vector<std::shared_ptr<hccl::Thread>> threads = AicpuThreadProcess::GetThreads();
+    const auto& handleThreads = AicpuThreadProcess::GetHandleThreadMap();
 
-    for (auto& thread : threads) {
+    for (const auto& [threadHandle, thread] : handleThreads) {
         if (thread == nullptr) {
             continue;
         }
@@ -180,16 +265,14 @@ HcclResult ExceptionHandle::HandleExceptionCqe()
             continue;
         }
 
-        CheckExceptionCqe(thread.get(), localDevId);
+        CheckExceptionCqe(thread, localDevId, threadHandle);
     }
     return HCCL_SUCCESS;
 }
 
 void ExceptionHandle::Call()
 {
-    if (ExceptionCallbackMgr::GetInstance().IsEmpty()) {
-        return;
-    }
+    // host 回调注册后 device 侧回调表常态为空，移除 IsEmpty 判空改为无条件轮询
     TRY_CATCH_PRINT_ERROR(HandleExceptionCqe());
 }
 

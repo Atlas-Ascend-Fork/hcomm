@@ -568,6 +568,9 @@ global:
         "hrtGetPairDeviceLinkType(unsigned int, unsigned int, LinkTypeInServer&)";
         "hrtGetRaQpStatus(void*, int*)";
         "hrtGetStreamId(void*, int&)";
+        "hrtHalEschedAttachDevice(unsigned int)";
+        "hrtHalEschedCreateGrp(unsigned int, unsigned int, group_type)";
+        "hrtHalEschedDettachDevice(unsigned int)";
         "hrtHalGetDeviceInfo(unsigned int, int, int, long*)";
         "hrtHalGetDeviceType(unsigned int, DevType&)";
         "hrtHalResourceIdRestore(unsigned int, unsigned int, tagDrvIdType, unsigned int, unsigned int)";

@@ -19,7 +19,7 @@
 #include "hcclCommTaskException.h"
 #undef private
 #include "hcomm_task_scheduler_error.h"
-#include "hcomm/hcomm_exception.h"
+#include "hcomm_exception.h"
 #include "common/device/aicpu_indop_env_pub.h"
 #include "comm_engine_res_aicpu_mgr.h"
 #include "adapter_hal_pub.h"

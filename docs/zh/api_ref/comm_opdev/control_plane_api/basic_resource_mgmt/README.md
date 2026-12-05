@@ -26,3 +26,6 @@
 - [HcommThreadAlloc](HcommThreadAlloc.md)
 - [HcommThreadFree](HcommThreadFree.md)
 - [HcommThreadResGetInfo](HcommThreadResGetInfo.md)
+- [HcommExceptionRegisterCallback](HcommExceptionRegisterCallback.md)
+- [HcommExceptionUnregisterCallback](HcommExceptionUnregisterCallback.md)
+- [HcommExceptionInfoInit](HcommExceptionInfoInit.md)

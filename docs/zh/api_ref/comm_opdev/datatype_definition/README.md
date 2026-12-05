@@ -62,3 +62,5 @@
 - [CcuKernelArg](CcuKernelArg.md)
 - [HcommCcuResDescHandle](HcommCcuResDescHandle.md)
 - [HcommCcuResType](HcommCcuResType.md)
+- [HcommExceptionCallback](HcommExceptionCallback.md)
+- [HcommExceptionInfo](HcommExceptionInfo.md)

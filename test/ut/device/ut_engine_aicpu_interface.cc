@@ -25,6 +25,7 @@
 #include "op_base.h"
 #include "comm_engine/aicpu_launch_manager_pub.h"
 #include "aicpu_thread_kernel.h"
+#include "esched_event_pub.h"
 #include "aicpu_communicator.h"
 #include "coll_comm_aicpu_mgr.h"
 #include "coll_comm_aicpu.h"
@@ -375,6 +376,9 @@ TEST_F(Test_Engine_Aicpu_Interface, AicpuThreadDestroyFallsBackToGlobalRegistryF
 
 TEST_F(Test_Engine_Aicpu_Interface, AicpuThreadDestroySkipsInvalidEntity)
 {
+    // esched teardown 上报依赖 HAL dlsym 符号，UT 环境无真实 libascend_hal；打桩为边界函数，
+    // 用例语义聚焦"无效实体跳过清理"，不测真实 esched 链路
+    MOCKER(HcommEschedNotifyHost).stubs().will(returnValue(HCCL_SUCCESS));
     HcommThreadEntity entity{};
     HcommThreadEntity* entities[]{&entity};
     ThreadMgrAicpuParam param{};

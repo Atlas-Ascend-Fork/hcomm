@@ -332,6 +332,7 @@ set(UT_COMMON_INCLUDE_LIST
     ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/profiling/aicpu
     ${HCCL_CODE_ROOT}/src/base_comm/dfx/aicpu
     ${HCCL_CODE_ROOT}/src/base_comm/dfx/aicpu/common
+    ${HCCL_CODE_ROOT}/src/base_comm/dfx/esched_listener
     ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/profiling/host
     ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/taskException
     ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/taskException/aicpu

@@ -496,6 +496,9 @@ global:
         "hrtGetPairDeviceLinkType(unsigned int, unsigned int, LinkTypeInServer&)";
         "hrtGetRaQpStatus(void*, int*)";
         "hrtGetStreamId(void*, int&)";
+        "hrtHalEschedAttachDevice(unsigned int)";
+        "hrtHalEschedCreateGrp(unsigned int, unsigned int, group_type)";
+        "hrtHalEschedDettachDevice(unsigned int)";
         "hrtMemcpy(void*, unsigned long, void const*, unsigned long, HcclRtMemcpyKind)";
         "hrtNotifyReset(void*)";
         "hrtRaCreateEventHandle(int&)";

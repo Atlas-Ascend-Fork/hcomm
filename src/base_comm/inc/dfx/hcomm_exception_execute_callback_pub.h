@@ -12,7 +12,7 @@
 #ifndef HCOMM_EXCEPTION_EXECUTE_CALLBACK_PUB_H
 #define HCOMM_EXCEPTION_EXECUTE_CALLBACK_PUB_H
 
-#include "hcomm/hcomm_exception.h"
+#include "hcomm_exception.h"
 
 namespace hcomm {
 

@@ -37,6 +37,7 @@
 #include "base_comm_mgr.h"
 #include "handle_registry_procs.h"
 #include "common/dev_type_utils_pub.h"
+#include "esched_listener.h"
 
 using namespace hcomm;
 
@@ -96,6 +97,13 @@ HcommThreadAlloc(CommEngine engine, uint32_t threadNum, const uint32_t* notifyNu
 
     // 4. 最后才放入全局线程表：若先放入而句柄登记失败，线程会留在表里却没人拿到有效句柄，造成泄漏
     CHK_RET(hccl::SaveThreads(newThreads));
+
+    // 5. EschedEventListener 监听挂钩：首次建 AICPU 线程时拉起监听并登记句柄/计数
+    if (engine == COMM_ENGINE_AICPU || engine == COMM_ENGINE_AICPU_TS) {
+        int32_t userDevId = 0;
+        CHK_RET(hrtGetDevice(&userDevId));
+        EschedEventListener::GetInstance().OnHostThreadAlloc(userDevId, threadNum, threads);
+    }
 
     HCCL_INFO(
         "[HcommThreadAlloc] ThreadAcquire done: engine[%s] threadNum[%u]",
@@ -184,6 +192,14 @@ HcommResult HcommThreadFree(const ThreadHandle* threads, uint32_t threadNum)
     CHK_PRT_RET(
         hcommRet != HCCL_SUCCESS,
         HCCL_ERROR("[%s] HcommResMgrInit failed, ret[%d]", __func__, static_cast<int32_t>(hcommRet)), hcommRet);
+    // EschedEventListener 注销记录的线程
+    int32_t userDevId = 0;
+    if (hrtGetDeviceRefresh(&userDevId) == HCCL_SUCCESS) {
+        EschedEventListener::GetInstance().OnHostThreadFree(userDevId, threads, threadNum);
+    } else {
+        HCCL_RUN_WARNING(
+            "[%s] get device context failed, skip listener accounting, threadNum[%u]", __func__, threadNum);
+    }
     return hccl::FreeThreads(threads, threadNum, GetAicpuCommEngineBinProc().GetBinHandle());
     EXCEPTION_HANDLE_END
 }
