@@ -199,10 +199,10 @@ extern HccnResult HccnRpingInit(uint32_t devLogicId, HccnRpingInitAttr* initAttr
  * @brief Init rping resource on a device with cfg (support RC+CTP).
  *        老接口 HccnRpingInit 保持不变, 新接口通过initCfg分离传入事务模式与传输平面模式。
  * @param devLogicId : Device logic ID.
- * @param initAttr: init attribute, mode 应设为 HCCN_RPING_MODE_UB。
- * @param initCfg: init config, ub.taMode/tpMode 决定具体组合(如 RC+CTP)。
- *                 validCfgLen 必须设置为 sizeof(HccnRpingInitCfg)，用于前向兼容校验，
- *                 小于该值时 HccnRpingInitWithCfg 返回 HCCN_E_PARA。
+ * @param initAttr: init attribute, mode is recommended to be HCCN_RPING_MODE_UB.
+ * @param initCfg: init config, ub.taMode/tpMode determine the specific combo (e.g. RC+CTP).
+ *                 validCfgLen must be set to sizeof(HccnRpingInitCfg) for forward-compatibility check,
+ *                 a smaller value makes HccnRpingInitWithCfg return HCCN_E_PARA.
  * @param rpingCtx: context of rping resource.
  * @return HccnResult
  */

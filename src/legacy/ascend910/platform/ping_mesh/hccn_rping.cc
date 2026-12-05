@@ -32,6 +32,53 @@ constexpr u32 LINK_TYPE_MODE_ROCE = 3;
 constexpr u32 LINK_TYPE_MODE_UB = 7;
 constexpr u32 RPING_RESULT_STATE_VALID = 2;
 constexpr u32 TARGET_NUM_MAX = 16;
+constexpr u32 HCCN_RPING_TC_MAX = 255;
+
+#define CHK_PRT_RET_PARA(result, format, ...) CHK_PRT_RET(result, HCCL_ERROR(format, ##__VA_ARGS__), HCCN_E_PARA)
+
+inline HccnResult HccnRpingCheckInitAttr(const HccnRpingInitAttr* initAttr, HccnRpingCtx* rpingCtx)
+{
+    CHK_PRT_RET_PARA(initAttr == nullptr, "[HccnRpingCheckInitAttr]initAttr is null.");
+    CHK_PRT_RET_PARA(rpingCtx == nullptr, "[HccnRpingCheckInitAttr]rpingCtx is null.");
+    CHK_PRT_RET_PARA(
+        initAttr->mode != HCCN_RPING_MODE_ROCE && initAttr->mode != HCCN_RPING_MODE_UB,
+        "[HccnRpingCheckInitAttr]LinkMode[%d] not support, use HCCN_RPING_MODE_UB or HCCN_RPING_MODE_ROCE.",
+        initAttr->mode);
+    CHK_PRT_RET_PARA(
+        initAttr->tc > HCCN_RPING_TC_MAX, "[HccnRpingCheckInitAttr]invalid tc[%u], range: 0~%u.", initAttr->tc,
+        HCCN_RPING_TC_MAX);
+    if (initAttr->mode == HCCN_RPING_MODE_ROCE) {
+        CHK_PRT_RET_PARA(initAttr->ipAddr == nullptr, "[HccnRpingCheckInitAttr]ipAddr is null in RoCE mode.");
+    }
+    if (initAttr->mode == HCCN_RPING_MODE_UB) {
+        CHK_PRT_RET_PARA(initAttr->eid == nullptr, "[HccnRpingCheckInitAttr]eid is null in UB mode.");
+    }
+    return HCCN_SUCCESS;
+}
+
+inline HccnResult HccnRpingCheckInitCfg(const HccnRpingInitCfg* initCfg, HccnRpingMode mode)
+{
+    CHK_PRT_RET_PARA(initCfg == nullptr, "[HccnRpingCheckInitCfg]initCfg is null.");
+    CHK_PRT_RET_PARA(
+        initCfg->validCfgLen < sizeof(HccnRpingInitCfg),
+        "[HccnRpingCheckInitCfg]invalid validCfgLen[%u], expect no less than %zu.", initCfg->validCfgLen,
+        sizeof(HccnRpingInitCfg));
+    if (mode == HCCN_RPING_MODE_ROCE) {
+        return HCCN_SUCCESS;
+    }
+    CHK_PRT_RET_PARA(
+        initCfg->ub.taMode != HCCN_RPING_UB_RC && initCfg->ub.taMode != HCCN_RPING_UB_UM,
+        "[HccnRpingCheckInitCfg]invalid taMode[%d].", initCfg->ub.taMode);
+    CHK_PRT_RET_PARA(
+        initCfg->ub.tpMode != HCCN_RPING_UB_RTP && initCfg->ub.tpMode != HCCN_RPING_UB_CTP
+            && initCfg->ub.tpMode != HCCN_RPING_UB_UTP,
+        "[HccnRpingCheckInitCfg]invalid tpMode[%d].", initCfg->ub.tpMode);
+    CHK_PRT_RET_PARA(
+        initCfg->ub.taMode == HCCN_RPING_UB_RC && initCfg->ub.tpMode == HCCN_RPING_UB_UTP,
+        "[HccnRpingCheckInitCfg]RC only supports RTP/CTP, taMode[%d] tpMode[%d] not support.", initCfg->ub.taMode,
+        initCfg->ub.tpMode);
+    return HCCN_SUCCESS;
+}
 
 inline HccnResult HccnRpingInitInter(
     uint32_t& devLogicIdInter, HccnRpingInitAttr* initAttrInter, PingMesh* rpingInter, u32& npuNumInter,
@@ -163,12 +210,9 @@ inline HccnResult HccnRpingInitInterWithCfg(
 
 HccnResult HccnRpingInit(uint32_t devLogicId, HccnRpingInitAttr* initAttr, HccnRpingCtx* rpingCtx)
 {
-    // 校验入参
-    CHK_PRT_RET(initAttr == nullptr, HCCL_ERROR("[HccnRpingInit]initAttr is null."), HCCN_E_PARA);
     CHK_PRT_RET(
-        initAttr->mode == PING_MODE_IPoUB || initAttr->mode >= HCCN_RPING_MODE_RESERVED,
-        HCCL_ERROR("[HccnRpingInit]LinkMode[%d] not support.", initAttr->mode), HCCN_E_PARA);
-    CHK_PRT_RET(rpingCtx == nullptr, HCCL_ERROR("[HccnRpingInit]rpingCtx is null."), HCCN_E_PARA);
+        HccnRpingCheckInitAttr(initAttr, rpingCtx) != HCCN_SUCCESS, HCCL_ERROR("[HccnRpingInit]invalid initAttr."),
+        HCCN_E_PARA);
     // 初始化ra接口
     CHK_PRT_RET(
         DlRaFunction::GetInstance().DlRaFunctionInit() != HCCL_SUCCESS,
@@ -178,7 +222,7 @@ HccnResult HccnRpingInit(uint32_t devLogicId, HccnRpingInitAttr* initAttr, HccnR
         initAttrDes = std::string(initAttr->ipAddr).c_str();
     }
     const char* socNamePtr = aclrtGetSocName();
-    CHK_PRT_RET(socNamePtr == nullptr, HCCL_ERROR("[HccnRpingInit]socNamePtr is null."), HCCN_E_PARA);
+    CHK_PRT_RET_PARA(socNamePtr == nullptr, "[HccnRpingInit]socNamePtr is null.");
     if (initAttr->mode == HCCN_RPING_MODE_UB && IsSupportHCCLV2(socNamePtr)) {
         initAttrDes = std::string(initAttr->eid).c_str();
     }
@@ -227,53 +271,12 @@ HccnResult HccnRpingInit(uint32_t devLogicId, HccnRpingInitAttr* initAttr, HccnR
 HccnResult HccnRpingInitWithCfg(
     uint32_t devLogicId, HccnRpingInitAttr* initAttr, HccnRpingInitCfg* initCfg, HccnRpingCtx* rpingCtx)
 {
-    CHK_PRT_RET(initAttr == nullptr, HCCL_ERROR("[HccnRpingInitWithCfg]initAttr is null."), HCCN_E_PARA);
-    // 新接口 mode 应为 ROCE 或 UB;UB_RC_TP 是老接口值,新接口由 initCfg.ub.taMode 表达 RC,不应传入
     CHK_PRT_RET(
-        initAttr->mode != HCCN_RPING_MODE_ROCE && initAttr->mode != HCCN_RPING_MODE_UB,
-        HCCL_ERROR(
-            "[HccnRpingInitWithCfg]LinkMode[%d] not support, use HCCN_RPING_MODE_UB or HCCN_RPING_MODE_ROCE.",
-            initAttr->mode),
-        HCCN_E_PARA);
-    CHK_PRT_RET(initCfg == nullptr, HCCL_ERROR("[HccnRpingInitWithCfg]initCfg is null."), HCCN_E_PARA);
-    CHK_PRT_RET(rpingCtx == nullptr, HCCL_ERROR("[HccnRpingInitWithCfg]rpingCtx is null."), HCCN_E_PARA);
+        HccnRpingCheckInitAttr(initAttr, rpingCtx) != HCCN_SUCCESS,
+        HCCL_ERROR("[HccnRpingInitWithCfg]invalid initAttr."), HCCN_E_PARA);
     CHK_PRT_RET(
-        initCfg->validCfgLen < sizeof(HccnRpingInitCfg),
-        HCCL_ERROR(
-            "[HccnRpingInitWithCfg]invalid validCfgLen[%u], expect no less than %zu.", initCfg->validCfgLen,
-            sizeof(HccnRpingInitCfg)),
-        HCCN_E_PARA);
-    // ROCE 模式不使用 taMode/tpMode, 必须保持默认组合(UM/UTP), 显式拒绝歧义配置
-    CHK_PRT_RET(
-        initAttr->mode == HCCN_RPING_MODE_ROCE
-            && (initCfg->ub.taMode != HCCN_RPING_UB_UM || initCfg->ub.tpMode != HCCN_RPING_UB_UTP),
-        HCCL_ERROR(
-            "[HccnRpingInitWithCfg]ROCE mode does not take taMode/tpMode, taMode[%d] tpMode[%d] should be default "
-            "UM/UTP.",
-            initCfg->ub.taMode, initCfg->ub.tpMode),
-        HCCN_E_PARA);
-    CHK_PRT_RET(
-        initCfg->ub.taMode != HCCN_RPING_UB_RC && initCfg->ub.taMode != HCCN_RPING_UB_UM,
-        HCCL_ERROR("[HccnRpingInitWithCfg]invalid taMode[%d].", initCfg->ub.taMode), HCCN_E_PARA);
-    CHK_PRT_RET(
-        initCfg->ub.tpMode != HCCN_RPING_UB_RTP && initCfg->ub.tpMode != HCCN_RPING_UB_CTP
-            && initCfg->ub.tpMode != HCCN_RPING_UB_UTP,
-        HCCL_ERROR("[HccnRpingInitWithCfg]invalid tpMode[%d].", initCfg->ub.tpMode), HCCN_E_PARA);
-    CHK_PRT_RET(
-        initAttr->mode == HCCN_RPING_MODE_UB && initCfg->ub.taMode == HCCN_RPING_UB_UM
-            && initCfg->ub.tpMode != HCCN_RPING_UB_UTP,
-        HCCL_ERROR(
-            "[HccnRpingInitWithCfg]UM only supports UTP, taMode[%d] tpMode[%d] not support.", initCfg->ub.taMode,
-            initCfg->ub.tpMode),
-        HCCN_E_PARA);
-    // 组合校验(仅 UB 模式生效):RC 仅支持 RTP/CTP(下游 RsPingUrmaGetLocalTpInfo 将非 CTP 一律按 RTP 查询)
-    CHK_PRT_RET(
-        initAttr->mode == HCCN_RPING_MODE_UB && initCfg->ub.taMode == HCCN_RPING_UB_RC
-            && initCfg->ub.tpMode == HCCN_RPING_UB_UTP,
-        HCCL_ERROR(
-            "[HccnRpingInitWithCfg]RC only supports RTP/CTP, taMode[%d] tpMode[%d] not support.", initCfg->ub.taMode,
-            initCfg->ub.tpMode),
-        HCCN_E_PARA);
+        HccnRpingCheckInitCfg(initCfg, initAttr->mode) != HCCN_SUCCESS,
+        HCCL_ERROR("[HccnRpingInitWithCfg]invalid initCfg."), HCCN_E_PARA);
     CHK_PRT_RET(
         DlRaFunction::GetInstance().DlRaFunctionInit() != HCCL_SUCCESS,
         HCCL_ERROR("[HccnRpingInitWithCfg]dlrafunction failed."), HCCN_E_FAIL);
@@ -282,7 +285,7 @@ HccnResult HccnRpingInitWithCfg(
         initAttrDes = std::string(initAttr->ipAddr).c_str();
     }
     const char* socNamePtr = aclrtGetSocName();
-    CHK_PRT_RET(socNamePtr == nullptr, HCCL_ERROR("[HccnRpingInitWithCfg]socNamePtr is null."), HCCN_E_PARA);
+    CHK_PRT_RET_PARA(socNamePtr == nullptr, "[HccnRpingInitWithCfg]socNamePtr is null.");
     if (initAttr->mode == HCCN_RPING_MODE_UB && IsSupportHCCLV2(socNamePtr)) {
         initAttrDes = std::string(initAttr->eid).c_str();
     }
