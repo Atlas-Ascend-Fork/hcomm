@@ -952,30 +952,6 @@ TEST_F(HccnRping_UT, ut_HccnRpingInitWithCfg_InvalidTpMode)
     delete initCfg;
 }
 
-TEST_F(HccnRping_UT, ut_HccnRpingInitWithCfg_UM_NotUTP)
-{
-    u32 devId = 1;
-    HccnRpingInitAttr* initAttr = new HccnRpingInitAttr();
-    initAttr->mode = HCCN_RPING_MODE_UB;
-    initAttr->port = 13886;
-    initAttr->npuNum = 128;
-    initAttr->bufferSize = 4096 * 10;
-    initAttr->sl = 0;
-    initAttr->tc = 0;
-    initAttr->ipAddr = new char[ipLen_];
-    strcpy_s(initAttr->ipAddr, ipLen_, deviceIp_[devId]);
-    HccnRpingInitCfg* initCfg = new HccnRpingInitCfg();
-    initCfg->validCfgLen = sizeof(HccnRpingInitCfg);
-    initCfg->ub.taMode = HCCN_RPING_UB_UM;
-    initCfg->ub.tpMode = HCCN_RPING_UB_CTP;
-    void* pingmesh = nullptr;
-    auto ret = HccnRpingInitWithCfg(devId, initAttr, initCfg, &pingmesh);
-    EXPECT_EQ(ret, HCCN_E_PARA);
-    delete[] initAttr->ipAddr;
-    delete initAttr;
-    delete initCfg;
-}
-
 TEST_F(HccnRping_UT, ut_HccnRpingInitWithCfg_DevIdMismatch)
 {
     // hrtGetDeviceRefresh is mocked in SetUp to return 1; passing devId=2 triggers mismatch (HCCN_E_FAIL)
@@ -1122,12 +1098,45 @@ TEST_F(HccnRping_UT, ut_HccnRpingInit_IPoUB_Rejected)
     delete initAttr;
 }
 
-// ROCE mode disallows custom taMode/tpMode: ROCE + taMode=RC -> HCCN_E_PARA (collaborator new)
-TEST_F(HccnRping_UT, ut_HccnRpingInitWithCfg_RoCeNonDefaultTaMode_Rejected)
+HccnRpingInitAttr* CreateValidRoceInitAttr()
 {
-    u32 devId = 1;
     HccnRpingInitAttr* initAttr = new HccnRpingInitAttr();
     initAttr->mode = HCCN_RPING_MODE_ROCE;
+    initAttr->port = 13886;
+    initAttr->npuNum = 128;
+    initAttr->bufferSize = 4096 * 10;
+    initAttr->sl = 0;
+    initAttr->tc = 0;
+    initAttr->ipAddr = new char[16];
+    strcpy_s(initAttr->ipAddr, 16, "192.1.1.58");
+    return initAttr;
+}
+
+// ROCE ignores ub.taMode/tpMode: non-default combo passes the checks and reaches the device match check -> HCCN_E_FAIL
+TEST_F(HccnRping_UT, ut_HccnRpingInitWithCfg_RoCeIgnoresUbTaMode)
+{
+    u32 devId = 2; // hrtGetDeviceRefresh mocked to return 1 -> mismatch after checks pass
+    HccnRpingInitAttr* initAttr = CreateValidRoceInitAttr();
+    HccnRpingInitCfg* initCfg = new HccnRpingInitCfg();
+    initCfg->validCfgLen = sizeof(HccnRpingInitCfg);
+    initCfg->ub.taMode = HCCN_RPING_UB_RC;  // would be rejected in UB mode, ignored by ROCE
+    initCfg->ub.tpMode = HCCN_RPING_UB_UTP; // RC+UTP is invalid in UB mode, ignored by ROCE
+    void* pingmesh = nullptr;
+    auto ret = HccnRpingInitWithCfg(devId, initAttr, initCfg, &pingmesh);
+    EXPECT_EQ(ret, HCCN_E_FAIL);
+    EXPECT_TRUE(pingmesh == nullptr);
+    delete[] initAttr->ipAddr;
+    delete initAttr;
+    delete initCfg;
+}
+
+// UM+CTP is allowed after the "UM only supports UTP" restriction is removed: passes the checks and
+// reaches the device match check -> HCCN_E_FAIL (same shape as ut_HccnRpingInitWithCfg_DevIdMismatch)
+TEST_F(HccnRping_UT, ut_HccnRpingInitWithCfg_UmCtp_Allowed)
+{
+    u32 devId = 2; // hrtGetDeviceRefresh mocked to return 1 -> mismatch after checks pass
+    HccnRpingInitAttr* initAttr = new HccnRpingInitAttr();
+    initAttr->mode = HCCN_RPING_MODE_UB;
     initAttr->port = 13886;
     initAttr->npuNum = 128;
     initAttr->bufferSize = 4096 * 10;
@@ -1137,11 +1146,11 @@ TEST_F(HccnRping_UT, ut_HccnRpingInitWithCfg_RoCeNonDefaultTaMode_Rejected)
     strcpy_s(initAttr->ipAddr, ipLen_, deviceIp_[devId]);
     HccnRpingInitCfg* initCfg = new HccnRpingInitCfg();
     initCfg->validCfgLen = sizeof(HccnRpingInitCfg);
-    initCfg->ub.taMode = HCCN_RPING_UB_RC; // ROCE mode should not set RC
+    initCfg->ub.taMode = HCCN_RPING_UB_UM;
     initCfg->ub.tpMode = HCCN_RPING_UB_CTP;
     void* pingmesh = nullptr;
     auto ret = HccnRpingInitWithCfg(devId, initAttr, initCfg, &pingmesh);
-    EXPECT_EQ(ret, HCCN_E_PARA);
+    EXPECT_EQ(ret, HCCN_E_FAIL);
     EXPECT_TRUE(pingmesh == nullptr);
     delete[] initAttr->ipAddr;
     delete initAttr;
@@ -1168,4 +1177,91 @@ TEST_F(HccnRping_UT, ut_HccnRpingAddTargetWithCfg_RcMultiTarget_Rejected)
     auto ret = HccnRpingAddTargetWithCfg(rpingCtx, 2, target, &config);
     EXPECT_EQ(ret, HCCN_E_PARA);
     delete rping;
+}
+
+TEST_F(HccnRping_UT, ut_HccnRpingInit_NullIpAddr_Rejected)
+{
+    u32 devId = 1;
+    HccnRpingInitAttr* initAttr = CreateValidRoceInitAttr();
+    delete[] initAttr->ipAddr;
+    initAttr->ipAddr = nullptr;
+    void* pingmesh = nullptr;
+    auto ret = HccnRpingInit(devId, initAttr, &pingmesh);
+    EXPECT_EQ(ret, HCCN_E_PARA);
+    EXPECT_TRUE(pingmesh == nullptr);
+    delete initAttr;
+}
+
+TEST_F(HccnRping_UT, ut_HccnRpingInit_NullEid_Ub_Rejected)
+{
+    u32 devId = 1;
+    HccnRpingInitAttr* initAttr = CreateValidRoceInitAttr();
+    delete[] initAttr->ipAddr;
+    initAttr->ipAddr = nullptr;
+    initAttr->mode = HCCN_RPING_MODE_UB;
+    void* pingmesh = nullptr;
+    auto ret = HccnRpingInit(devId, initAttr, &pingmesh);
+    EXPECT_EQ(ret, HCCN_E_PARA);
+    EXPECT_TRUE(pingmesh == nullptr);
+    delete initAttr;
+}
+
+TEST_F(HccnRping_UT, ut_HccnRpingInit_TcTooLarge_Rejected)
+{
+    u32 devId = 1;
+    HccnRpingInitAttr* initAttr = CreateValidRoceInitAttr();
+    initAttr->tc = 256;
+    void* pingmesh = nullptr;
+    auto ret = HccnRpingInit(devId, initAttr, &pingmesh);
+    EXPECT_EQ(ret, HCCN_E_PARA);
+    EXPECT_TRUE(pingmesh == nullptr);
+    delete[] initAttr->ipAddr;
+    delete initAttr;
+}
+
+TEST_F(HccnRping_UT, ut_HccnRpingInitWithCfg_NullEid_Ub_Rejected)
+{
+    u32 devId = 1;
+    HccnRpingInitAttr* initAttr = CreateValidRoceInitAttr();
+    delete[] initAttr->ipAddr;
+    initAttr->ipAddr = nullptr;
+    initAttr->mode = HCCN_RPING_MODE_UB;
+    HccnRpingInitCfg* initCfg = new HccnRpingInitCfg();
+    initCfg->validCfgLen = sizeof(HccnRpingInitCfg);
+    initCfg->ub.taMode = HCCN_RPING_UB_UM;
+    initCfg->ub.tpMode = HCCN_RPING_UB_UTP;
+    void* pingmesh = nullptr;
+    auto ret = HccnRpingInitWithCfg(devId, initAttr, initCfg, &pingmesh);
+    EXPECT_EQ(ret, HCCN_E_PARA);
+    EXPECT_TRUE(pingmesh == nullptr);
+    delete initAttr;
+    delete initCfg;
+}
+
+TEST_F(HccnRping_UT, ut_HccnRpingInit_NullRpingCtx_Rejected)
+{
+    u32 devId = 1;
+    HccnRpingInitAttr* initAttr = CreateValidRoceInitAttr();
+    auto ret = HccnRpingInit(devId, initAttr, nullptr);
+    EXPECT_EQ(ret, HCCN_E_PARA);
+    delete[] initAttr->ipAddr;
+    delete initAttr;
+}
+
+TEST_F(HccnRping_UT, ut_HccnRpingInitWithCfg_RoCeDevIdMismatch)
+{
+    // ROCE + default UM/UTP passes both check functions, then devId mismatch -> HCCN_E_FAIL
+    u32 devId = 2;
+    HccnRpingInitAttr* initAttr = CreateValidRoceInitAttr();
+    HccnRpingInitCfg* initCfg = new HccnRpingInitCfg();
+    initCfg->validCfgLen = sizeof(HccnRpingInitCfg);
+    initCfg->ub.taMode = HCCN_RPING_UB_UM;
+    initCfg->ub.tpMode = HCCN_RPING_UB_UTP;
+    void* pingmesh = nullptr;
+    auto ret = HccnRpingInitWithCfg(devId, initAttr, initCfg, &pingmesh);
+    EXPECT_EQ(ret, HCCN_E_FAIL);
+    EXPECT_TRUE(pingmesh == nullptr);
+    delete[] initAttr->ipAddr;
+    delete initAttr;
+    delete initCfg;
 }
