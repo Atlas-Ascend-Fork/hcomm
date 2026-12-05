@@ -27,6 +27,7 @@
 #include "log.h"
 #include "thread.h"
 #include "cpu_ts_thread.h"
+#include "cpu_thread/cpu_thread.h"
 #include "comm_engine/aicpu_launch_manager_pub.h"
 #include "aicpu_thread_launch_mgr.h"
 #include "thread_entity_resources.h"
@@ -182,6 +183,21 @@ HcommResult HcommThreadAllocWithCommConfig(
     EXCEPTION_HANDLE_END
 
     return HCOMM_SUCCESS;
+}
+
+HcommResult HcommThreadAbort(ThreadHandle thread, uint32_t timeOut)
+{
+    std::shared_ptr<hccl::Thread> threadPtr;
+    CHK_RET(hccl::LookupThreadByHandle(thread, threadPtr));
+    if (threadPtr->GetThreadType() != THREAD_TYPE_CPU) {
+        HCCL_ERROR(
+            "[%s] thread type[%d] is not CPU, not supported", __func__,
+            static_cast<int32_t>(threadPtr->GetThreadType()));
+        return HCOMM_E_NOT_SUPPORT;
+    }
+    auto* cpuThread = static_cast<hccl::CpuThread*>(threadPtr.get());
+    CHK_RET(cpuThread->RequestAbort());
+    return cpuThread->WaitAbortDone(timeOut);
 }
 
 HcommResult HcommThreadFree(const ThreadHandle* threads, uint32_t threadNum)

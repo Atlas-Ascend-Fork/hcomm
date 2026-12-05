@@ -20,10 +20,6 @@
 
 namespace hccl {
 
-namespace {
-    constexpr u32 WAIT_CMD_TIMEOUT = 10 * 1000; // taskexception 停止握手等待 10 秒
-} // namespace
-
 LegacyDpuThread::~LegacyDpuThread()
 {
     // 收编后 teardown 全部收敛进析构：由 ThreadMgr 析构 → HcommThreadFree → 本析构触发，
@@ -218,7 +214,7 @@ HcclResult LegacyDpuThread::StopTaskexpService()
         HCCL_ERROR("[LegacyDpuThread][%s] set stop flag failed: %d", __func__, ret);
         return HCCL_E_INTERNAL;
     }
-    auto timeout = std::chrono::milliseconds(WAIT_CMD_TIMEOUT);
+    auto timeout = std::chrono::milliseconds(DPU_THREAD_TERMINATE_WAIT_TIMEOUT_MS);
     auto startTime = std::chrono::steady_clock::now();
     do { // 等待 aicpu 背景线程 response
         ret = memcpy_s(&flag, sizeof(flag), taskExpMem_, sizeof(flag));
@@ -228,7 +224,8 @@ HcclResult LegacyDpuThread::StopTaskexpService()
         }
         if ((std::chrono::steady_clock::now() - startTime) >= timeout) {
             HCCL_WARNING(
-                "[LegacyDpuThread][%s] wait device destroy response timeout[%u ms].", __func__, WAIT_CMD_TIMEOUT);
+                "[LegacyDpuThread][%s] wait device destroy response timeout[%u ms].", __func__,
+                DPU_THREAD_TERMINATE_WAIT_TIMEOUT_MS);
             return HCCL_E_TIMEOUT;
         }
     } while (flag != 0);

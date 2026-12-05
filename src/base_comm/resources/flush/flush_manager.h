@@ -42,6 +42,7 @@ private:
     HcclResult DestroyAll();
     // 保护 flushHandleMap_ 的结构性访问：initFlushHandle/DestroyAll/Flush 共用
     std::mutex mutex_;
+    uint64_t nextWrId_{0};
     int FlushPostSend(struct ibv_qp* qp, struct ibv_send_wr* wr, struct ibv_send_wr** bad_wr) const
     {
         return ibv_post_send(qp, wr, bad_wr);

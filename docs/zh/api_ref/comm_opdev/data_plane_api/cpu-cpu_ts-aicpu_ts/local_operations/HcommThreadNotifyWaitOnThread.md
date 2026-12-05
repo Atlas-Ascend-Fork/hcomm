@@ -34,7 +34,7 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
 | --- | --- | --- |
 | thread | 输入 | 线程句柄，为通过[HcclThreadAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md)或[HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md)接口获取到的threads；Host CPU线程（`THREAD_TYPE_CPU`）仅可由[HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md)接口申请。<br>ThreadHandle类型的定义请参见[ThreadHandle](../../../datatype_definition/ThreadHandle.md)。 |
 | notifyIdx | 输入 | 需等待的Notify索引。<br>取值范围为：[0, 申请该线程时配置的notifyNumPerThread参数的值)。 |
-| timeOut | 输入 | 超时时间，单位：秒。<br>  - 0：表示永久等待；Host CPU线程模式下表示立即超时返回。<br>  - >0：配置的具体超时时间。<br> |
+| timeOut | 输入 | 超时时间，单位：秒。<br>  - 0：表示永久等待。<br>  - >0：配置的具体超时时间。<br> |
 
 ## 返回值
 
@@ -46,7 +46,7 @@ int32_t：接口成功返回0，其他失败。
 
 <!-- npu="950" id6 -->
 - 在Ascend 950PR&950DT系列产品上，支持AICPU_TS模式下在Device侧调用，也支持以Host CPU线程（[HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md)接口申请的`THREAD_TYPE_CPU`线程）在Device侧调用。
-- Host CPU线程模式下，该接口将等待任务提交至Host CPU线程的任务队列后立即返回，由Host侧按提交顺序执行，接口返回成功仅表示提交成功；`timeOut`须大于0，为0时立即超时返回，不表示永久等待。
+- Host CPU线程模式下，该接口将等待任务提交至Host CPU线程的任务队列后立即返回，由Host侧按提交顺序执行，接口返回成功仅表示提交成功。
 <!-- end id6 -->
 
 - 同一个`ThreadHandle`不支持多线程并发访问。

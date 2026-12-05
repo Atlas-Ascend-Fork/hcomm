@@ -12,6 +12,7 @@
 #include <chrono>
 #include <thread>
 #include "common/cast_utils_pub.h"
+#include "cpu_abort_flag.h"
 #include "dpu_queue_copy.h"
 #include "flush_manager.h"
 #include "log.h"
@@ -92,9 +93,9 @@ HcclResult CpuTaskPipe::Run()
         return HCCL_E_INTERNAL;
     }
 
-    runExited_.store(false, std::memory_order_release);
+    hccl::ScopedCpuAbortFlag abortGuard(&abortFlag_);
     const HcclResult ret = RunLoop();
-    runExited_.store(true, std::memory_order_release);
+    hasExited_.store(true, std::memory_order_release);
     return ret;
 }
 
@@ -102,17 +103,16 @@ HcclResult CpuTaskPipe::RunLoop()
 {
     HCCL_RUN_INFO("[CpuTaskPipe][%s] start polling SQ", __func__);
     for (;;) {
-        // 1. 终止请求每轮最先查：host 置 true 请退出，kernel 写回 false 表示已退出
         if (destroyFlag_.load(std::memory_order_acquire)) {
             destroyFlag_.store(false, std::memory_order_release);
             HCCL_RUN_INFO("[CpuTaskPipe][%s] recv destroy request, exit", __func__);
             return HCCL_SUCCESS;
         }
 
-        // 2. 复位请求：清空 SQ 并重置游标后继续轮询，不退出
-        if (resetFlag_.load(std::memory_order_acquire)) {
+        if (abortFlag_.load(std::memory_order_acquire)) {
             CHK_RET(ResetSq());
-            resetFlag_.store(false, std::memory_order_release);
+            abortFlag_.store(false, std::memory_order_release);
+            HCCL_RUN_INFO("[CpuTaskPipe][%s] recv abort request, SQ cleared", __func__);
             continue;
         }
 
@@ -128,6 +128,10 @@ HcclResult CpuTaskPipe::RunLoop()
         HcclResult ret = ExecuteByOpKind(sqe);
         // 本条任务的标识只在本条执行期间有效，离开即清，非执行路径的回调才不会挂错
         ClearDfxCurrTask();
+        if (ret == HCCL_E_SUSPENDING) {
+            HCCL_RUN_INFO("[CpuTaskPipe][%s] task suspended, taskId[%u]", __func__, sqe.taskId);
+            continue;
+        }
         if (ret != HCCL_SUCCESS) {
             // 仅 WRITE_REDUCE_WITH_NOTIFY 保证 E_AGAIN 时零 WR 下发、可重放；
             // 其余 op（如 NotifyRecord/WriteWithNotify）可能已部分下发，重放会重复 notify
@@ -172,6 +176,7 @@ HcclResult CpuTaskPipe::ResetSq()
     }
     WriteU32(&SqMeta()->pi, 0);
     WriteU32(&SqMeta()->ci, 0);
+    againRetryCnt_ = 0;
     HCCL_INFO("[CpuTaskPipe][%s] SQ cleared, pi/ci reset", __func__);
     return HCCL_SUCCESS;
 }
@@ -313,7 +318,7 @@ HcclResult CpuTaskPipe::ExecuteByOpKind(const DpuSqe& sqe)
  *       deviceId 与 threadHandle（CpuThread 对象地址，host 形态句柄）仅供桩识别线程，真身不消费。
  */
 extern "C" __attribute__((visibility("default"), noinline, noclone)) HcclResult HcommCpuThreadNotifyWaitHook(
-    uint8_t* notifyBase, uint32_t notifyNum, uint32_t notifyIdx, uint32_t timeOut, const std::atomic<bool>* destroyFlag,
+    uint8_t* notifyBase, uint32_t notifyNum, uint32_t notifyIdx, uint32_t timeOut, const std::atomic<bool>* abortFlag,
     uint32_t, ThreadHandle)
 {
     if (notifyBase == nullptr) {
@@ -321,8 +326,8 @@ extern "C" __attribute__((visibility("default"), noinline, noclone)) HcclResult 
         return HCCL_E_PARA;
     }
 
-    if (destroyFlag == nullptr) {
-        HCCL_ERROR("[CpuTaskPipe][%s] destroyFlag is null", __func__);
+    if (abortFlag == nullptr) {
+        HCCL_ERROR("[CpuTaskPipe][%s] abortFlag is null", __func__);
         return HCCL_E_PARA;
     }
 
@@ -331,22 +336,20 @@ extern "C" __attribute__((visibility("default"), noinline, noclone)) HcclResult 
         return HCCL_E_PARA;
     }
     uint8_t* const notifyAddr = notifyBase + notifyIdx;
-    const auto timeStart = std::chrono::steady_clock::now();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeOut);
     while (true) {
         if (__atomic_load_n(notifyAddr, __ATOMIC_ACQUIRE) == 1U) {
             __atomic_store_n(notifyAddr, 0U, __ATOMIC_RELEASE);
             return HCCL_SUCCESS;
         }
-        if (destroyFlag->load(std::memory_order_acquire)) {
+        if (abortFlag->load(std::memory_order_acquire)) {
             HCCL_RUN_INFO(
-                "[CpuTaskPipe][%s] recv destroy request during notify wait, notifyIdx[%u]", __func__, notifyIdx);
-            return HCCL_SUCCESS;
+                "[CpuTaskPipe][%s] recv abort request during notify wait, notifyIdx[%u]", __func__, notifyIdx);
+            return HCCL_E_SUSPENDING;
         }
         std::this_thread::sleep_for(std::chrono::microseconds(DPU_QUEUE_WAIT_INTERVAL_US));
 
-        const auto elapsed
-            = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - timeStart);
-        if (elapsed >= std::chrono::seconds(timeOut)) {
+        if (timeOut != 0 && std::chrono::steady_clock::now() >= deadline) {
             HCCL_ERROR("[CpuTaskPipe][%s] timeout, notifyIdx[%u], timeout[%u]s", __func__, notifyIdx, timeOut);
             return HCCL_E_TIMEOUT;
         }
@@ -357,7 +360,7 @@ HcclResult CpuTaskPipe::ExecuteThreadNotifyWait(const DpuThreadNotifyWaitInfo& i
 {
     const uint64_t dfxBeginTime = NowForDfx();
     const HcclResult ret = HcommCpuThreadNotifyWaitHook(
-        notifyAddr_, notifyNum_, info.notifyIdx, info.timeOut, &destroyFlag_, devId_, threadHandle_);
+        notifyAddr_, notifyNum_, info.notifyIdx, info.timeOut, &abortFlag_, devId_, threadHandle_);
     // 上报放在调用侧：hook 是跨 so ABI，桩替换后上报仍要生效
     ReportDfxNotifyTask(
         Hccl::TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT, NotifyDfxIdByIndex(info.notifyIdx), dfxBeginTime, NowForDfx(),

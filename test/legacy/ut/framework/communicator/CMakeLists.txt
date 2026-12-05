@@ -39,6 +39,7 @@ target_sources(hccl_v2_utest
         ${HCCL_V2_CODE_ROOT}/framework/communicator/aicpu/hccl_mc2_ex.cc
         ${HCCL_CODE_ROOT}/src/base_comm/resources/flush/flush_manager.cc
         ${HCCL_CODE_ROOT}/src/base_comm/resources/flush/flush_handle.cc
+        ${HCCL_CODE_ROOT}/src/base_comm/resources/comm_engine_res/threads/cpu_thread/cpu_abort_flag.cc
         ${HCCL_CODE_ROOT}/src/base_comm/resources/comm_engine_res/threads/cpu_thread/legacy_dpu_thread/dpu_kernel_entrance.cc
         ${HCCL_CODE_ROOT}/src/base_comm/resources/comm_engine_res/threads/cpu_thread/legacy_dpu_thread/task_service.cc
         ${HCCL_V2_CODE_ROOT}/framework/communicator/comm_topo_desc.cc

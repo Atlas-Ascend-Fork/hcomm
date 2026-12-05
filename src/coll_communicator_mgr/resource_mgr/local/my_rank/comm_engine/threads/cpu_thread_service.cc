@@ -176,12 +176,7 @@ HcclResult CpuThreadService::StopCpuKernel() const
         return HCCL_SUCCESS; // 未拉起 DPU：无 kernel 可停
     }
     CHK_RET(ret);
-    LegacyDpuThread* legacy = cpuThread->GetLegacy();
-    if (legacy == nullptr) {
-        return HCCL_SUCCESS;
-    }
-    // DeInit 幂等（isKernelLaunched_ 首行清标志），~LegacyDpuThread 二次进入空转
-    HcclResult deinitRet = legacy->DeInit();
+    HcclResult deinitRet = cpuThread->DeInit();
     HCCL_INFO("[%s] dpu kernel stopped, comm[%s], ret[%d]", __func__, commId.c_str(), deinitRet);
     return deinitRet;
 }

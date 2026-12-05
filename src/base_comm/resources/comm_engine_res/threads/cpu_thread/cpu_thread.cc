@@ -345,14 +345,20 @@ HcclResult CpuThread::GetNotifyShmemAddrs(uint64_t& notifyHostAddr, uint64_t& no
 HcclResult CpuThread::WaitKernelTerminate()
 {
     if (dpuTaskPipe_ == nullptr) {
-        // 队列通道的终止只靠 destroyFlag_，无共享内存握手可等
         HCCL_ERROR("[CpuThread][%s] dpuTaskPipe is nullptr, nothing to wait", __func__);
         return HCCL_E_INTERNAL;
     }
-    dpuTaskPipe_->RequestDestroy();
 
-    // 等 kernel 写回 destroyFlag_（已退出）：与 TaskService 通道同口径，不设上限
-    while (!dpuTaskPipe_->IsDestroyAcked()) {
+    HcclResult abortRet = RequestAbort();
+    if (abortRet == HCCL_SUCCESS) {
+        abortRet = WaitAbortDone(DPU_THREAD_TERMINATE_WAIT_TIMEOUT_MS);
+    }
+    if (abortRet != HCCL_SUCCESS) {
+        HCCL_WARNING("[CpuThread][%s] abort before destroy failed, ret[%d], continue to destroy", __func__, abortRet);
+    }
+
+    dpuTaskPipe_->RequestDestroy();
+    while (dpuTaskPipe_->IsDestroyFlagSet() && dpuTaskPipe_->HasNotExited()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     return HCCL_SUCCESS;
@@ -365,6 +371,42 @@ HcclResult CpuThread::DeInit()
         return legacy_->DeInit();
     }
     return CpuThreadBase::DeInit();
+}
+
+HcclResult CpuThread::RequestAbort()
+{
+    if (legacy_ != nullptr && legacy_->IsKernelLaunched()) {
+        HCCL_ERROR("[CpuThread][%s] legacy kernel is launched, abort is not supported", __func__);
+        return HCCL_E_NOT_SUPPORT;
+    }
+    if (dpuTaskPipe_ == nullptr) {
+        HCCL_ERROR("[CpuThread][%s] no kernel launched, nothing to abort", __func__);
+        return HCCL_E_NOT_SUPPORT;
+    }
+    dpuTaskPipe_->RequestAbort();
+    return HCCL_SUCCESS;
+}
+
+HcclResult CpuThread::WaitAbortDone(uint32_t timeout)
+{
+    if (legacy_ != nullptr && legacy_->IsKernelLaunched()) {
+        HCCL_ERROR("[CpuThread][%s] legacy kernel is launched, abort is not supported", __func__);
+        return HCCL_E_NOT_SUPPORT;
+    }
+    if (dpuTaskPipe_ == nullptr) {
+        HCCL_ERROR("[CpuThread][%s] no kernel launched, nothing to wait", __func__);
+        return HCCL_E_NOT_SUPPORT;
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout);
+    while (dpuTaskPipe_->IsAbortFlagSet() && dpuTaskPipe_->HasNotExited()) {
+        if (timeout != 0 && std::chrono::steady_clock::now() >= deadline) {
+            HCCL_ERROR("[CpuThread][%s] wait abort response timeout[%u ms]", __func__, timeout);
+            return HCCL_E_TIMEOUT;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return HCCL_SUCCESS;
 }
 
 std::string& CpuThread::GetUniqueId() { return uniqueIdStr_; }

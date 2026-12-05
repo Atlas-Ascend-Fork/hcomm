@@ -409,6 +409,7 @@ global:
     HcommRegOpTaskException;
     HcommReleaseComm;
     HcommSetNotifyWaitTimeOut;
+    HcommThreadAbort;
     HcommThreadAlloc;
     HcommThreadAllocWithStream;
     HcommThreadFree;
@@ -433,6 +434,8 @@ global:
     _CcuLoopBodyEnter;
     _CcuLoopBodyExit;
     extern "C++" {
+        "hccl::UnsetCpuAbortFlag()";
+        "hccl::SetCpuAbortFlag(std::atomic<bool>*)";
         "Hccl::FlushManager::Flush()";
         "Hccl::FlushManager::GetInstance()";
         "Hccl::GetCommAddr(CommAddr&, Hccl::IpAddress const&)";

@@ -21,6 +21,10 @@
 
 namespace hccl {
 
+// DPU 线程终止/中止握手的等待上限，单位毫秒。取 10 秒与 TaskService 通道停止握手（LegacyDpuThread）
+// 一致：两条通道共用同一套销毁时序，超时口径须对齐，避免一侧先放弃、另一侧仍在等回执
+constexpr uint32_t DPU_THREAD_TERMINATE_WAIT_TIMEOUT_MS = 10 * 1000;
+
 /**
  * @note 职责：DPU 线程的公共机制层。host 侧两个实体都派生自本类 ——
  *       `LegacyDpuThread`（TaskService + taskexception）与 `CpuThread`（SQ/CQ 队列）——

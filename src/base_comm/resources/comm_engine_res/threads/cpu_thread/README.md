@@ -20,6 +20,7 @@ cpu_thread/
 ├── cpu_thread_base.h/.cc                       # 线程基类：XPU 上下文切换、kernel 下发、终止握手
 ├── cpu_thread.h/.cc                            # Host 侧 DPU 线程：共享内存、notify id 表、CpuTaskPipe 创建与拉起
 ├── cpu_task_pipe.h/.cc                         # SQ/CQ 队列执行段：轮询取任务、执行、写回执、失败留痕、DFX 上报
+├── cpu_abort_flag.h/.cc                        # 中止标志的线程局部登记与查询，供数据面轮询点检查
 ├── cpu_device_sq_submitter.h                   # 纯头：SQ 生产侧入口，补 taskId、判环满、落格、发布 pi
 ├── cpu_queue_kernel_entrance.h/.cc             # 队列轮询 kernel 入口（RunDpuRpcSrvLaunchNew）
 ├── dpu_sync_layout.h                           # SQ/CQ 共享内存布局契约（host / kernel / device 三方共用）
@@ -36,6 +37,7 @@ cpu_thread/
 **目录特征**：
 
 - `cpu_task_pipe.cc` 同时编入 `ccl_dpu`（kernel 侧）与 host 侧目标，同一份源码编两遍。
+- `cpu_abort_flag.cc`只编入host侧目标，`SetCpuAbortFlag`/`UnsetCpuAbortFlag`经`hcomm.map`导出，供`ccl_dpu`侧主循环在加载期解析；`thread_local`登记只有一份，两库各编一份会让查询端永远读到空。
 - `dpu_sync_layout.h` 是 host / kernel / device 三方共用契约，全部为定长 POD + `static_assert`。
 - 本目录不 include `coll_communicator_mgr` 的任何头；DFX 上报通过纯 POD 结构注入。
 

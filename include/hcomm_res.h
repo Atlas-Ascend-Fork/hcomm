@@ -59,6 +59,15 @@ extern HcommResult HcommMemUnimport(EndpointHandle endpointHandle, const void* m
 extern HcommResult
 HcommThreadAlloc(CommEngine engine, uint32_t threadNum, const uint32_t* notifyNumPerThread, ThreadHandle* threads);
 
+/**
+ * @brief 中止Host CPU线程当前正在执行的任务并清空其任务队列，线程本身继续服务后续任务
+ * @param[in] thread 通信线程句柄，须为Host CPU线程（THREAD_TYPE_CPU）
+ * @param[in] timeOut 等待中止回执的超时时间，单位：毫秒，0表示不设上限
+ * @return HcommResult 执行结果状态码；线程非Host CPU线程返回HCOMM_E_NOT_SUPPORT，等待回执超时返回HCCL_E_TIMEOUT
+ * @note 同一ThreadHandle不支持多线程并发访问
+ */
+extern HcommResult HcommThreadAbort(ThreadHandle thread, uint32_t timeOut);
+
 extern HcommResult HcommThreadFree(const ThreadHandle* threads, uint32_t threadNum);
 
 extern HcommResult HcommEndpointGetListenPort(EndpointHandle endpointHandle, uint32_t* port);

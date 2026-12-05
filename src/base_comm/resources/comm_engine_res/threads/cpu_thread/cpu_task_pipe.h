@@ -104,15 +104,11 @@ public:
         dfxReporter_ = std::move(reporter);
     }
 
-    // 终止与复位都由 host 控制面触发（实例 host 构造、kernel 只取裸指针，两侧同进程同地址空间），
-    // 无需落共享内存；destroy 由 kernel 写回 false 作为「已退出」回执
     void RequestDestroy() { destroyFlag_.store(true, std::memory_order_release); }
-    void RequestReset() { resetFlag_.store(true, std::memory_order_release); }
-    // kernel 先退出后就不会再回写 destroyFlag_，此时按已退出回执，否则 host 的终止等待永远等不到
-    bool IsDestroyAcked() const
-    {
-        return runExited_.load(std::memory_order_acquire) || !destroyFlag_.load(std::memory_order_acquire);
-    }
+    void RequestAbort() { abortFlag_.store(true, std::memory_order_release); }
+    bool IsDestroyFlagSet() const { return destroyFlag_.load(std::memory_order_acquire); }
+    bool IsAbortFlagSet() const { return abortFlag_.load(std::memory_order_acquire); }
+    bool HasNotExited() const { return !hasExited_.load(std::memory_order_acquire); }
 
 private:
     HcclResult RunLoop();
@@ -181,9 +177,9 @@ private:
     TaskDfxReporter dfxReporter_{};
     bool inited_{false};
     uint32_t againRetryCnt_{0}; // 当前 SQE 连续 E_AGAIN 重放次数（成功后清零），用于给重放加上界
-    std::atomic<bool> destroyFlag_{false}; // host 写 true 请退出，kernel 写回 false 表示已退出
-    std::atomic<bool> resetFlag_{false};   // host 写 true 请复位，kernel 复位后写回 false
-    std::atomic<bool> runExited_{false};   // 主循环已退出：此后不会再有人回写 destroyFlag_
+    std::atomic<bool> destroyFlag_{false};
+    std::atomic<bool> abortFlag_{false};
+    std::atomic<bool> hasExited_{false};
 };
 
 } // namespace hccl

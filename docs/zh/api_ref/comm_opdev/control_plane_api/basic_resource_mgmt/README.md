@@ -22,6 +22,7 @@
 - [HcommChannelGetRemoteMems](HcommChannelGetRemoteMems.md)
 - [HcommChannelDestroy](HcommChannelDestroy.md)
 - [HcommThreadAlloc](HcommThreadAlloc.md)
+- [HcommThreadAbort](HcommThreadAbort.md)
 - [HcommThreadFree](HcommThreadFree.md)
 - [HcommThreadResGetInfo](HcommThreadResGetInfo.md)
 - [HcommExceptionRegisterCallback](HcommExceptionRegisterCallback.md)

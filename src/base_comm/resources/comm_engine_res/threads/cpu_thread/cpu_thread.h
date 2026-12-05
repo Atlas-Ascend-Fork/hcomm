@@ -11,6 +11,7 @@
 #ifndef CPU_THREAD_H
 #define CPU_THREAD_H
 
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -41,6 +42,8 @@ public:
     HcclResult Init() override;
     // 覆盖 Thread::DeInit 与 CpuThreadBase::DeInit：按 legacy_ 是否已拉起区分终止哪一侧 kernel
     HcclResult DeInit() override;
+    HcclResult RequestAbort();
+    HcclResult WaitAbortDone(uint32_t timeout);
     std::string& GetUniqueId() override;
     uint32_t GetNotifyNum() const override;
     size_t GetNotifySize() const override;

@@ -23,6 +23,7 @@
 #include "dpu_sync_layout.h"
 #include "cpu_device_sq_submitter.h"
 #include "cpu_task_pipe.h"
+#include "cpu_abort_flag.h"
 #include "flush_manager.h"
 #include "cpu_device_queue_namecard_restore_kernel.h"
 #include "cpu_device_thread.h"
@@ -125,6 +126,13 @@ public:
     {
         ASSERT_EQ(EOK, memcpy_s(&pipeCqMeta()->pi, sizeof(pi), &pi, sizeof(pi)));
         ASSERT_EQ(EOK, memcpy_s(&pipeCqMeta()->ci, sizeof(ci), &ci, sizeof(ci)));
+    }
+
+    uint32_t PeekCqPi() const
+    {
+        uint32_t pi = 0;
+        EXPECT_EQ(EOK, memcpy_s(&pi, sizeof(pi), &pipeCqMeta()->pi, sizeof(pi)));
+        return pi;
     }
 
     void PokeCqElem(uint32_t slot, const DpuCqe& cqe)
@@ -451,9 +459,8 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_DestroyFlag_Expect_ExitAndAck)
 
     pipe.RequestDestroy();               // host 写 destroyFlag_
     EXPECT_EQ(HCCL_SUCCESS, pipe.Run()); // Run 读到即写回并退出
-    // IsDestroyAcked 还认 runExited_，只有直接读标志才验得到「kernel 把 destroyFlag_ 写回 false」
-    EXPECT_FALSE(pipe.destroyFlag_.load(std::memory_order_acquire));
-    EXPECT_TRUE(pipe.IsDestroyAcked());
+    EXPECT_FALSE(pipe.IsDestroyFlagSet());
+    EXPECT_FALSE(pipe.HasNotExited());
 }
 
 TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ErrorExit_Then_Destroy_Expect_Acked)
@@ -463,23 +470,25 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ErrorExit_Then_Destroy_Expect_Acked
     ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
 
     DpuSqe sqe{};
-    sqe.opKind = 0x18; // 不支持的类型：Run 直接返回，不会写回 destroyFlag_
+    sqe.opKind = 0x18; // 不支持的类型：Run 直接返回
     sqe.taskId = 7;
     mem.PokeSqElem(0, sqe);
     mem.PokeSqPi(1);
     EXPECT_EQ(HCCL_E_NOT_SUPPORT, pipe.Run());
 
-    pipe.RequestDestroy(); // kernel 已退出后才来终止，仍应立刻拿到回执
-    EXPECT_TRUE(pipe.IsDestroyAcked());
+    EXPECT_FALSE(pipe.HasNotExited()); // 主循环已退出，host 据此不再等回写
+
+    pipe.RequestDestroy();
+    EXPECT_TRUE(pipe.IsDestroyFlagSet()); // 没人回写了，只有 HasNotExited 能兜住
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ResetFlag_Expect_ClearSqAndResetCursorWithoutExit)
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_AbortFlag_Expect_ClearSqAndResetCursorWithoutExit)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
     ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
 
-    // 先让消费侧取走一条把 ci 推到 1，再补一条抬高 pi：reset 应把两者归零、清空元素区且不退出
+    // 先让消费侧取走一条把 ci 推到 1，再补一条抬高 pi：abort 应把两者归零、清空元素区且不退出
     uint8_t scratch[8] = {0};
     pipe.SetNotifyInfo(sizeof(scratch), scratch);
     DpuSqe sqe{};
@@ -501,12 +510,12 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ResetFlag_Expect_ClearSqAndResetCur
 
     mem.PokeSqElem(1, sqe);
     mem.PokeSqPi(2);
-    pipe.RequestReset();
+    pipe.RequestAbort();
 
     EXPECT_TRUE(WaitUntil([&pipe]() {
         return LoadCursor(&pipe.SqMeta()->pi) == 0u && LoadCursor(&pipe.SqMeta()->ci) == 0u;
     }));
-    EXPECT_FALSE(exited.load());             // reset 只清空、不退出轮询
+    EXPECT_FALSE(exited.load());             // abort 只清空、不退出轮询
     EXPECT_EQ(0u, mem.PeekSqElem(0).taskId); // 元素区已清零
 
     pipe.RequestDestroy(); // 收尾：让 runner 退出
@@ -954,7 +963,8 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyWaitTimeout_Expect_Time
     sqe.opKind = DPU_OP_THREAD_NOTIFY_WAIT;
     sqe.taskId = 7;
     sqe.u.threadNotifyWait.notifyIdx = 3;
-    sqe.u.threadNotifyWait.timeOut = 0; // 0 秒预算：首轮退避后即超时，不必真等满秒
+    // 超时单位为秒，1 是最小有效值；0 表示永久等待，本用例不得使用
+    sqe.u.threadNotifyWait.timeOut = 1;
     mem.PokeSqElem(0, sqe);
     mem.PokeSqPi(1);
 
@@ -967,9 +977,12 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyWaitTimeout_Expect_Time
     ThreadJoiner joiner(runner, [&pipe]() {
         pipe.RequestDestroy();
     });
-    ASSERT_TRUE(WaitUntil([&exited]() {
-        return exited.load();
-    }));
+    // notify 超时预算为 1 秒，等待窗口须留足 CI 慢机的调度与轮询粒度余量
+    ASSERT_TRUE(WaitUntil(
+        [&exited]() {
+            return exited.load();
+        },
+        10000));
     runner.join();
 
     EXPECT_EQ(static_cast<int32_t>(HCCL_E_TIMEOUT), runRet.load());
@@ -2240,4 +2253,75 @@ TEST_F(TestCpuTaskPipe, Ut_CreateThread_When_ThreadTypeCpu_Expect_CpuThreadForBo
         EXPECT_EQ(engine, thread->GetCommEngine());
         EXPECT_EQ(THREAD_TYPE_CPU, thread->GetThreadType());
     }
+}
+
+// ==================== cpu_abort_flag ====================
+
+TEST_F(TestCpuTaskPipe, Ut_CpuAbortFlag_When_NotSet_Expect_False)
+{
+    // 未登记时检查恒为 false：控制面线程与老流程都走这条，不得误判
+    EXPECT_FALSE(hccl::IsCpuAbortFlagSet());
+}
+
+TEST_F(TestCpuTaskPipe, Ut_CpuAbortFlag_When_Set_Expect_ReflectAbortFlag)
+{
+    std::atomic<bool> abortFlag{false};
+    {
+        hccl::ScopedCpuAbortFlag guard(&abortFlag);
+        EXPECT_FALSE(hccl::IsCpuAbortFlagSet());
+
+        abortFlag.store(true, std::memory_order_release);
+        EXPECT_TRUE(hccl::IsCpuAbortFlagSet());
+    }
+    // 守卫析构后登记被清除，不再跟随 abortFlag
+    EXPECT_FALSE(hccl::IsCpuAbortFlagSet());
+    abortFlag.store(true, std::memory_order_release);
+    EXPECT_FALSE(hccl::IsCpuAbortFlagSet());
+}
+
+TEST_F(TestCpuTaskPipe, Ut_CpuAbortFlag_When_SetRepeatedly_Expect_FirstFlagKept)
+{
+    std::atomic<bool> first{true};
+    std::atomic<bool> second{false};
+    {
+        hccl::ScopedCpuAbortFlag guard(&first);
+        // 重复登记被拒绝、不改写已有登记：仍读第一个 flag
+        hccl::ScopedCpuAbortFlag duplicate(&second);
+        EXPECT_TRUE(hccl::IsCpuAbortFlagSet());
+
+        first.store(false, std::memory_order_release);
+        second.store(true, std::memory_order_release);
+        EXPECT_FALSE(hccl::IsCpuAbortFlagSet());
+    }
+    EXPECT_FALSE(hccl::IsCpuAbortFlagSet());
+}
+
+TEST_F(TestCpuTaskPipe, Ut_CpuThread_Abort_When_LegacyLaunched_Expect_NotSupport)
+{
+    MockInitDeps(DevType::DEV_TYPE_950);
+    MOCKER(HrtSetXpuDevice).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
+    MOCKER(aclrtDestroyStreamForce).stubs().with(mockcpp::any()).will(returnValue(ACL_SUCCESS));
+    MOCKER(HrtResetXpuDevice).stubs().will(returnValue(HCCL_SUCCESS));
+
+    CpuThread thread;
+    Hccl::TaskServiceArgs args{"testCommId", 0};
+    ASSERT_EQ(HCCL_SUCCESS, thread.InitLegacy(args));
+    ASSERT_TRUE(thread.GetLegacy()->IsKernelLaunched());
+
+    EXPECT_EQ(HCCL_E_NOT_SUPPORT, thread.RequestAbort());
+    EXPECT_EQ(HCCL_E_NOT_SUPPORT, thread.WaitAbortDone(1));
+
+    *static_cast<uint8_t*>(thread.GetLegacy()->GetDputagAddr()) = EXIT_SIGNAL;
+    EXPECT_EQ(HCCL_SUCCESS, thread.DeInit());
+}
+
+TEST_F(TestCpuTaskPipe, Ut_CpuThread_Abort_When_NoKernel_Expect_NotSupport)
+{
+    CpuThread thread;
+    ASSERT_EQ(nullptr, thread.GetTaskPipe());
+
+    EXPECT_EQ(HCCL_E_NOT_SUPPORT, thread.RequestAbort());
+    EXPECT_EQ(HCCL_E_NOT_SUPPORT, thread.WaitAbortDone(1));
+
+    EXPECT_EQ(HCCL_E_NOT_SUPPORT, thread.WaitAbortDone(0));
 }

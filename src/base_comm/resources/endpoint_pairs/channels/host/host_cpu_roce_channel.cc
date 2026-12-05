@@ -11,6 +11,7 @@
 #include "common/cast_utils_pub.h"
 #include "host_cpu_roce_channel.h"
 #include "ibv_ext_post_send_abi.h"
+#include "cpu_thread/cpu_abort_flag.h"
 #include "endpoint.h"
 #include "dpu_notify/dpu_notify_manager.h"
 #include "base_comm_node_accessors.h"
@@ -616,6 +617,13 @@ HcclResult HostCpuRoceChannel::NotifyWait(const uint32_t localNotifyIdx, const u
             HCCL_ERROR("[HostCpuRoceChannel::%s] recvCq[%u]->context is null", __func__, i), HCCL_E_INTERNAL);
 
         while (true) {
+            if (hccl::IsCpuAbortFlagSet()) {
+                HCCL_RUN_INFO(
+                    "[HostCpuRoceChannel::%s] recv abort request during notify wait, localNotifyIdx[%u]", __func__,
+                    localNotifyIdx);
+                (void)ReportDfxTaskEnd(taskParam, true);
+                return HCCL_E_SUSPENDING;
+            }
             auto actualNum = ibv_poll_cq(qpInfo[i].recvCq, 1, &wc);
             if (actualNum < 0) {
                 HCCL_ERROR(
@@ -2225,6 +2233,12 @@ HostCpuRoceChannel::WaitForSingleQpWqeCompletion(const Hccl::QpInfo& qpInfo, uin
     const auto timeout = std::chrono::milliseconds(timeoutMs);
     auto startTime = std::chrono::steady_clock::now();
     while (true) {
+        if (hccl::IsCpuAbortFlagSet()) {
+            HCCL_RUN_INFO(
+                "[%s::%s] recv abort request during wqe wait, qp[%u] remaining wqeNum[%u].", channelClassName_,
+                __func__, qpIdx, wqeNums_[qpIdx]);
+            return HCCL_E_SUSPENDING;
+        }
         const int actualNum = IbvPollCq(qpInfo.sendCq, wqeNums_[qpIdx], wc.data());
         CHK_RET(CheckPollCqResult(qpInfo, qpIdx, actualNum, wc.data()));
         if (actualNum > 0) {
