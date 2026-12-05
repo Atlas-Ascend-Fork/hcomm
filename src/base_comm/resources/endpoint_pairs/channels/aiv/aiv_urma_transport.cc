@@ -240,7 +240,8 @@ HcclResult AivUrmaTransport::ResolveLocalBufferTokens()
         return HCCL_SUCCESS;
     }
 
-    localBufferTokens_.resize(commonLocRes_.bufferVec.size());
+    // 按当前 buffer 数量初始化 token 数组，清除旧的 useProcessToken 状态。
+    localBufferTokens_.assign(commonLocRes_.bufferVec.size(), BufferTokenInfo{});
     hcomm::rtMemUbTokenInfo processTokenInfo{};
     bool processTokenResolved = false;
     int32_t currentDeviceId = 0;
@@ -680,6 +681,8 @@ HcclResult AivUrmaTransport::UpdateMemInfo(HcommMemHandle* memHandles, uint32_t 
     }
     size_t origBufNum = commonLocRes_.bufferVec.size();
     commonLocRes_.bufferVec.insert(commonLocRes_.bufferVec.end(), newBufs.begin(), newBufs.end());
+    // buffer 列表追加后使缓存失效，确保打包前重新解析全部 buffer 的 token。
+    localBufferTokensResolved_ = false;
     HCCL_INFO("[AivUrmaTransport::%s] bufferNum after append[%zu]", __func__, commonLocRes_.bufferVec.size());
 
     // 2. 双向交换：仅含全量 bufferVec（connVec 已建链不重做）
@@ -704,6 +707,7 @@ HcclResult AivUrmaTransport::UpdateMemInfo(HcommMemHandle* memHandles, uint32_t 
             "[AivUrmaTransport::%s] buffer num mismatch after update, loc[%zu] rmt[%zu]", __func__,
             commonLocRes_.bufferVec.size(), rmtBufferVec_.size());
         commonLocRes_.bufferVec.resize(origBufNum);
+        localBufferTokensResolved_ = false;
         return HCCL_E_INTERNAL;
     }
 

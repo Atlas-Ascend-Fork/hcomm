@@ -217,6 +217,8 @@ HcclResult AivUrmaChannel::Clean()
 
 HcclResult AivUrmaChannel::Resume()
 {
+    // Resume 会重建底层连接，旧实体中的队列描述不可继续作为就绪缓存返回。
+    aivChannelEntity_.InvalidateDeviceEntity();
     if (IsUboeProtocol()) {
         // UBoE 异步重建连接，先释放旧 Transport，避免替换 connection 后留下悬空指针。
         transport_.reset();

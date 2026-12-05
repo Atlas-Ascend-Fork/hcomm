@@ -205,6 +205,7 @@ TEST_F(AivUrmaUboeTest, UboeResumeWithoutCleanReallocatesEntityOnExplicitBuild)
         watchedSlab = ch.aivChannelEntity_.devChannelEntitySlab_;
         watchedSlabFreed = false;
         ASSERT_EQ(ch.Resume(), HCCL_SUCCESS);
+        EXPECT_FALSE(ch.aivChannelEntity_.IsDeviceEntityReady());
         void* rebuilt = nullptr;
         EXPECT_NE(ch.aivChannelEntity_.BuildChannelEntityToDevice(&rebuilt), HCCL_SUCCESS);
         EXPECT_EQ(ch.aivChannelEntity_.devChannelEntity_, first);
@@ -219,6 +220,7 @@ TEST_F(AivUrmaUboeTest, UboeResumeWithoutCleanReallocatesEntityOnExplicitBuild)
         EXPECT_NE(ch.aivChannelEntity_.BuildChannelEntityToDevice(&rebuilt), HCCL_SUCCESS);
         EXPECT_EQ(ch.aivChannelEntity_.devChannelEntity_, first);
         EXPECT_EQ(entity->sqContextAddr[0].contextInfo.ubJfs.sqVa, 0x2000U);
+        EXPECT_FALSE(ch.aivChannelEntity_.IsDeviceEntityReady());
         EXPECT_FALSE(watchedSlabFreed);
 
         ch.transport_->transportStatus_ = TransportStatus::READY;

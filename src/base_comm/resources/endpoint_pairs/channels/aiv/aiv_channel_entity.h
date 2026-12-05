@@ -73,6 +73,9 @@ class AivChannelEntity : public AivEntitySlabBase {
 public:
     explicit AivChannelEntity(AivUrmaChannel& owner);
 
+    // 连接重建时使实体失效，旧 slab 保留至新实体构建成功或 Clean。
+    void InvalidateDeviceEntity() { deviceEntityReady_ = false; }
+
     HcclResult BuildChannelEntityToDevice(void** devChannelPtr) override;
     HcclResult PreAllocChannelEntityToDevice(void** devChannelPtr) override;
     HcclResult FillChannelEntityToDevice() override;
