@@ -22,6 +22,7 @@
 #include "sqe.h"
 #include "ub_conn_lite_mgr.h"
 #include "device/thread_poll_callback_mgr.h"
+#include "ub_transport_lite_impl.h"
 #ifdef CCL_KERNEL_AICPU
 #include "aicpu_ts_primitives_c_adpt.h"
 #endif
@@ -670,6 +671,17 @@ HcclResult RtsqA5::RecordDbSendSlot(UbTransportLiteImpl* transport, u32 dbSqeIdx
 void RtsqA5::UbDbSend(const UbJettyLiteId& jettyLiteId, u16 piValue, u16 seqIdx, UbTransportLiteImpl* transport)
 {
     // 消耗pi调用UbDbDSend，不消耗pi的也会占用rtsq的槽位但是不会调用UbDbDSend
+    // 环满提前检查: 下发DbSqe前pendingSqeCnt_即本DbSqe落位(PostLaunchWqe已按此值经AddWqeArray登记),
+    // 若在此进入RecordDbSendSlot的反压等待dispatch会清零pendingSqeCnt_致落位错位;
+    // 故环满直接上抛, 反压等待保留给RecordDbSendSlot的其它调用方(如RefreshDbSqe_重放路径)
+    u32 nextTail = (dbSendTail_ + 1 == dbSendDepth_) ? 0 : (dbSendTail_ + 1);
+    if (UNLIKELY(nextTail == dbSendHead_)) {
+        HCCL_ERROR(
+            "[%s] dbSendSlots full before dispatch, drop db send. sqId:%u, dbSendTail:%u, dbSendHead:%u, "
+            "dbSendDepth:%u",
+            __func__, sqId_, dbSendTail_, dbSendHead_, dbSendDepth_);
+        THROW<InternalException>("[RtsqA5::UbDbSend] dbSendSlots full before dispatch, sqId:%u", sqId_);
+    }
     CHK_RET_THROW(
         InternalException, "[RtsqA5::UbDbSend] RecordDbSendSlot failed",
         RecordDbSendSlot(transport, pendingSqeCnt_, seqIdx, piValue));

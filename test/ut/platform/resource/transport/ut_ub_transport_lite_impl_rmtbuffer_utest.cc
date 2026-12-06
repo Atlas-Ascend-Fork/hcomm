@@ -659,3 +659,120 @@ TEST_F(
     std::vector<char> readRmtBufferUniqueIds;
     readStream >> readRmtBufferUniqueIds;
 }
+
+TEST_F(UbTransportLiteImplRmtbuffer_UT, Ut_GetDescWqeCount_PlainDesc_DataSplit)
+{
+    constexpr uint64_t slice = 256UL * 1024UL * 1024UL;
+    // 普通 desc：WQEBB = ceil(len / maxSliceSize)，len 未超阈值时 1 个 slice
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::WRITE, 0, slice), 0u);
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::WRITE, 1, slice), 1u);
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::READ, slice, slice), 1u);
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::WRITE_REDUCE, slice, slice), 1u);
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::READ_REDUCE, slice, slice), 1u);
+    // 超过 256MiB 按向上取整拆多个 slice
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::WRITE, slice + 1, slice), 2u);
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::WRITE, slice * 2, slice), 2u);
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::WRITE, slice * 2 + 1, slice), 3u);
+}
+
+TEST_F(UbTransportLiteImplRmtbuffer_UT, Ut_GetDescWqeCount_NotifyDesc_ExtraOne)
+{
+    constexpr uint64_t slice = 256UL * 1024UL * 1024UL;
+    // notify 的 WQE 占 2 个 wqebb（额外 +1）
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::WRITE_WITH_NOTIFY, 1, slice), 2u);
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::WRITE_WITH_NOTIFY, slice + 1, slice), 3u);
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::WRITE_REDUCE_WITH_NOTIFY, slice + 1, slice), 3u);
+}
+
+TEST_F(UbTransportLiteImplRmtbuffer_UT, Ut_GetDescWqeCount_NotifyRecord_One)
+{
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::NOTIFY_RECORD, 0, 0), 1u);
+}
+
+TEST_F(UbTransportLiteImplRmtbuffer_UT, Ut_GetDescWqeCount_UsesNegotiatedMaxSliceSize)
+{
+    // maxSliceSize 采用连接协商值而非固定 256MiB：协商值较小时按该值向上取整拆 slice
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::WRITE, 100, 64), 2u);
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::WRITE, 65, 64), 2u);
+    // maxSliceSize 为 0（未协商/conn 无效）时回退默认 256MiB
+    constexpr uint64_t slice = 256UL * 1024UL * 1024UL;
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::WRITE, slice + 1, 0), 2u);
+}
+
+TEST_F(UbTransportLiteImplRmtbuffer_UT, Ut_GetDescWqeCount_ReadType_NoNotifyExtra)
+{
+    // READ/READ_REDUCE 每片只发 1 个普通 WQE，没有 notify WQE，不能按 notify 类多加 1
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::READ, 64, 64), 1u);
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::READ, 65, 64), 2u);
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::READ_REDUCE, 100, 64, 4), 2u);
+}
+
+TEST_F(UbTransportLiteImplRmtbuffer_UT, Ut_GetDescWqeCount_ReduceSliceAlignedByDataType)
+{
+    // maxSliceSize=100 不是元素大小 8 的整数倍：切片上限按 96 对齐，300 需切 4 片(3 满片 + 12 字节尾片)，
+    // 尾片为 notify WQE 占 2 个 WQEBB，故 WRITE_REDUCE_WITH_NOTIFY 共 5 个 WQEBB
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::WRITE_REDUCE_WITH_NOTIFY, 300, 100, 8), 5u);
+    // dataTypeSize=0（不对齐）时按 100 切 3 片 + 1 = 4，与上一行对比锁定"对齐已生效"
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::WRITE_REDUCE_WITH_NOTIFY, 300, 100, 0), 4u);
+    // 非 notify 的 reduce 同样按对齐后的切片计数
+    EXPECT_EQ(UbTransportLiteImpl::GetDescWqeCount(Hccl::TransferType::WRITE_REDUCE, 300, 100, 8), 4u);
+}
+
+TEST_F(UbTransportLiteImplRmtbuffer_UT, Ut_SplitDescSegments_When_TotalWithinBudget_Expect_SingleSegment)
+{
+    std::vector<uint32_t> wqeCounts = {1, 1, 1, 1, 1};
+    auto segments = UbTransportLiteImpl::SplitDescSegments(wqeCounts, 10);
+    ASSERT_EQ(segments.size(), 1u);
+    EXPECT_EQ(segments[0].first, 0u);
+    EXPECT_EQ(segments[0].second, 5u);
+}
+
+TEST_F(UbTransportLiteImplRmtbuffer_UT, Ut_SplitDescSegments_When_TotalOverBudget_Expect_MultipleSegments)
+{
+    std::vector<uint32_t> wqeCounts = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+    auto segments = UbTransportLiteImpl::SplitDescSegments(wqeCounts, 4);
+    ASSERT_EQ(segments.size(), 3u);
+    EXPECT_EQ(segments[0].first, 0u);
+    EXPECT_EQ(segments[0].second, 4u);
+    EXPECT_EQ(segments[1].first, 4u);
+    EXPECT_EQ(segments[1].second, 8u);
+    EXPECT_EQ(segments[2].first, 8u);
+    EXPECT_EQ(segments[2].second, 10u);
+}
+
+TEST_F(UbTransportLiteImplRmtbuffer_UT, Ut_SplitDescSegments_When_NotifyDesc_Expect_CountTwo)
+{
+    std::vector<uint32_t> wqeCounts = {1, 2, 1, 2};
+    // 预算 3：累加 1->3(切)->1->3，得到 [0,2) 与 [2,4)
+    auto segments = UbTransportLiteImpl::SplitDescSegments(wqeCounts, 3);
+    ASSERT_EQ(segments.size(), 2u);
+    EXPECT_EQ(segments[0].first, 0u);
+    EXPECT_EQ(segments[0].second, 2u);
+    EXPECT_EQ(segments[1].first, 2u);
+    EXPECT_EQ(segments[1].second, 4u);
+}
+
+TEST_F(UbTransportLiteImplRmtbuffer_UT, Ut_SplitDescSegments_When_SingleDescOverBudget_Expect_Standalone)
+{
+    std::vector<uint32_t> wqeCounts = {2, 2};
+    // 预算 1：单个 notify desc 已超预算，各自独立成段
+    auto segments = UbTransportLiteImpl::SplitDescSegments(wqeCounts, 1);
+    ASSERT_EQ(segments.size(), 2u);
+    EXPECT_EQ(segments[0].first, 0u);
+    EXPECT_EQ(segments[0].second, 1u);
+    EXPECT_EQ(segments[1].first, 1u);
+    EXPECT_EQ(segments[1].second, 2u);
+}
+
+TEST_F(UbTransportLiteImplRmtbuffer_UT, Ut_SplitDescSegments_When_BigDescDataSplit_Expect_CountSlices)
+{
+    // 大 desc 的 wqeCounts 可能 > 1（数据按 256MiB 拆多个 slice），分段需按真实 WQEBB 累计；
+    // 两个 4-wqe 的大 desc 在预算 4 下各自独占一段
+    std::vector<uint32_t> wqeCounts = {4, 4};
+    auto segments = UbTransportLiteImpl::SplitDescSegments(wqeCounts, 4);
+    ASSERT_EQ(segments.size(), 2u);
+    EXPECT_EQ(segments[0].first, 0u);
+    EXPECT_EQ(segments[0].second, 1u);
+    EXPECT_EQ(segments[1].first, 1u);
+    EXPECT_EQ(segments[1].second, 2u);
+}

@@ -209,6 +209,30 @@ public:
 
     HcclResult MakeSureAvailableSpace(u32 wqeCount) const;
 
+    // 单次传输拆 slice 的粒度上限（经连接协商，默认 256MiB，可被设备侧 SetMaxReadSize/SetMaxWriteSize 覆盖）
+    inline u32 GetMaxReadSize() const { return maxReadSize; }
+    inline u32 GetMaxWriteSize() const { return maxWriteSize; }
+
+    // 切片上限按数据元素大小向下对齐：reduce 类必须保证每片是数据类型的整数倍。
+    // dataTypeSize 为 0/1 时不对齐（非 reduce 类型传 0）。ProcessSlices/ProcessSlicesWithNotify 与
+    // WQEBB 预算 GetDescWqeCount 共用本规则，避免预算与实际下发两套算法漂移。
+    static inline u32 AlignSliceSize(u32 maxSliceSize, u32 dataTypeSize)
+    {
+        if (dataTypeSize <= 1) {
+            return maxSliceSize;
+        }
+        return maxSliceSize / dataTypeSize * dataTypeSize;
+    }
+
+    // 按切片大小计算数据展开的 WQE 个数（每片 1 个普通 WQE），是 WQEBB 计数的唯一入口
+    static inline u64 CalcSliceNum(u64 bufSize, u64 sliceSize)
+    {
+        if (sliceSize == 0) {
+            return 0;
+        }
+        return bufSize / sliceSize + ((bufSize % sliceSize) != 0 ? 1U : 0U);
+    }
+
 private:
     inline u16 GetPi() const { return static_cast<u16>(*piSlot_); }
     inline u16 GetCi() const { return static_cast<u16>(*ciSlot_); }

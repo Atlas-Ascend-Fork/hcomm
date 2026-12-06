@@ -415,9 +415,6 @@ HcclResult UbTransportLiteImpl::Post(u32 index, const StreamLite& stream)
     UbConnLite* ubConnLitePtr = nullptr;
     bool needCacheTask = false;
     CHK_RET(PreLaunchWqe(ubConnLitePtr, needCacheTask, conn));
-    // 下发DbSqe前, 备份相关信息
-    const uint32_t pendingSqeCnt = needCacheTask ? stream.GetRtsq()->GetPendingSqeCnt() : 0;
-
     // 展开下发WQE
     RmtRmaBufSliceLite rmtBuffSliceLite;
     CHK_RET(GetRmtNotifySliceLite(index, rmtBuffSliceLite));
@@ -425,7 +422,7 @@ HcclResult UbTransportLiteImpl::Post(u32 index, const StreamLite& stream)
         ReinterpretAs<u8*>(&inlineData), UB_INLINE_WRITE_SIZE, rmtBuffSliceLite, cfg, stream, connOut));
 
     // 展开下发WQE后, 展开下发DbSqe前, 按需缓存wqe及DbSqeIdx
-    // 注意: pendingSqeCnt在下发DbSqe前已备份
+    // 注意: pendingSqeCnt由PostLaunchWqe在展开后、下发DbSqe前读取
     // 注意: 一定要在展开下发DbSqe前调用PostLaunchWqe, 否则如果下发DbSqe触发LaunchTask,
     // 而尚未调用PostLaunchWqe插入当前WQE数组，
     //     会导致AicpuTaskCache找不到当前WQE数组, 无法正确更新对应的DbSqeLocation
@@ -439,7 +436,7 @@ HcclResult UbTransportLiteImpl::Post(u32 index, const StreamLite& stream)
             dbSqeProfInfo);
         dbSqeProfInfo.notifyId = rmtBuffSliceLite.GetNotifyId();
     }
-    CHK_RET(PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, pendingSqeCnt, isReportTask, dbSqeProfInfo));
+    CHK_RET(PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, isReportTask, dbSqeProfInfo));
 
     // 构建rts 的 sqe
     CHK_RET(BuildUbDbSendTask(stream, conn, connOut.pi));
@@ -662,9 +659,6 @@ HcclResult UbTransportLiteImpl::Read(const RmaBufferLite& loc, const Buffer& rmt
     UbConnLite* ubConnLitePtr = nullptr;
     bool needCacheTask = false;
     CHK_RET(PreLaunchWqe(ubConnLitePtr, needCacheTask, conn));
-    // 下发DbSqe前, 备份相关信息
-    const uint32_t pendingSqeCnt = needCacheTask ? stream.GetRtsq()->GetPendingSqeCnt() : 0;
-
     // 展开下发WQE
     auto locRmaBufSlicelite = GetRmaBufSlicelite(loc);
     RmtRmaBufSliceLite rmtRmaBufSlicelite;
@@ -672,7 +666,7 @@ HcclResult UbTransportLiteImpl::Read(const RmaBufferLite& loc, const Buffer& rmt
     CHK_RET(conn->Read(locRmaBufSlicelite, rmtRmaBufSlicelite, cfg, stream, connOut));
 
     // 展开下发WQE后, 展开下发DbSqe前, 按需缓存wqe及DbSqeIdx
-    // 注意: pendingSqeCnt在下发DbSqe前已备份
+    // 注意: pendingSqeCnt由PostLaunchWqe在展开后、下发DbSqe前读取
     // 注意: 一定要在展开下发DbSqe前调用PostLaunchWqe, 否则如果下发DbSqe触发LaunchTask,
     // 而尚未调用PostLaunchWqe插入当前WQE数组，
     //     会导致AicpuTaskCache找不到当前WQE数组, 无法正确更新对应的DbSqeLocation
@@ -683,7 +677,7 @@ HcclResult UbTransportLiteImpl::Read(const RmaBufferLite& loc, const Buffer& rmt
             ReinterpretAs<void*>(locRmaBufSlicelite.GetAddr()), ReinterpretAs<void*>(rmtRmaBufSlicelite.GetAddr()),
             locRmaBufSlicelite.GetSize(), DmaOp::HCCL_DMA_READ, dbSqeProfInfo);
     }
-    CHK_RET(PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, pendingSqeCnt, isReportTask, dbSqeProfInfo));
+    CHK_RET(PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, isReportTask, dbSqeProfInfo));
 
     CHK_RET(BuildUbDbSendTask(stream, conn, connOut.pi));
 
@@ -708,9 +702,6 @@ HcclResult UbTransportLiteImpl::Write(const RmaBufferLite& loc, const Buffer& rm
     UbConnLite* ubConnLitePtr = nullptr;
     bool needCacheTask = false;
     CHK_RET(PreLaunchWqe(ubConnLitePtr, needCacheTask, conn));
-    // 下发DbSqe前, 备份相关信息
-    const uint32_t pendingSqeCnt = needCacheTask ? stream.GetRtsq()->GetPendingSqeCnt() : 0;
-
     // 展开下发WQE
     auto locRmaBufSlicelite = GetRmaBufSlicelite(loc);
     RmtRmaBufSliceLite rmtRmaBufSlicelite;
@@ -718,7 +709,7 @@ HcclResult UbTransportLiteImpl::Write(const RmaBufferLite& loc, const Buffer& rm
     CHK_RET(conn->Write(locRmaBufSlicelite, rmtRmaBufSlicelite, cfg, stream, connOut));
 
     // 展开下发WQE后, 展开下发DbSqe前, 按需缓存wqe及DbSqeIdx
-    // 注意: pendingSqeCnt在下发DbSqe前已备份
+    // 注意: pendingSqeCnt由PostLaunchWqe在展开后、下发DbSqe前读取
     // 注意: 一定要在展开下发DbSqe前调用PostLaunchWqe, 否则如果下发DbSqe触发LaunchTask,
     // 而尚未调用PostLaunchWqe插入当前WQE数组，
     //     会导致AicpuTaskCache找不到当前WQE数组, 无法正确更新对应的DbSqeLocation
@@ -729,7 +720,7 @@ HcclResult UbTransportLiteImpl::Write(const RmaBufferLite& loc, const Buffer& rm
             ReinterpretAs<void*>(locRmaBufSlicelite.GetAddr()), ReinterpretAs<void*>(rmtRmaBufSlicelite.GetAddr()),
             locRmaBufSlicelite.GetSize(), DmaOp::HCCL_DMA_WRITE, dbSqeProfInfo);
     }
-    CHK_RET(PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, pendingSqeCnt, isReportTask, dbSqeProfInfo));
+    CHK_RET(PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, isReportTask, dbSqeProfInfo));
 
     CHK_RET(BuildUbDbSendTask(stream, conn, connOut.pi));
 
@@ -757,9 +748,6 @@ void UbTransportLiteImpl::ReadReduce(
     CHK_RET_THROW(
         InternalException, "[UbTransportLiteImpl]PreLaunchWqe failed",
         PreLaunchWqe(ubConnLitePtr, needCacheTask, conn));
-    // 下发DbSqe前, 备份相关信息
-    const uint32_t pendingSqeCnt = needCacheTask ? stream.GetRtsq()->GetPendingSqeCnt() : 0;
-
     // 展开下发WQE
     auto locRmaBufSlicelite = GetRmaBufSlicelite(loc);
     RmtRmaBufSliceLite rmtRmaBufSlicelite;
@@ -771,7 +759,7 @@ void UbTransportLiteImpl::ReadReduce(
         conn->ReadReduce(reduceIn, locRmaBufSlicelite, rmtRmaBufSlicelite, stream, cfg, connOut));
 
     // 展开下发WQE后, 展开下发DbSqe前, 按需缓存wqe及DbSqeIdx
-    // 注意: pendingSqeCnt在下发DbSqe前已备份
+    // 注意: pendingSqeCnt由PostLaunchWqe在展开后、下发DbSqe前读取
     // 注意: 一定要在展开下发DbSqe前调用PostLaunchWqe, 否则如果下发DbSqe触发LaunchTask,
     // 而尚未调用PostLaunchWqe插入当前WQE数组，
     //     会导致AicpuTaskCache找不到当前WQE数组, 无法正确更新对应的DbSqeLocation
@@ -784,7 +772,7 @@ void UbTransportLiteImpl::ReadReduce(
     }
     CHK_RET_THROW(
         InternalException, "[UbTransportLiteImpl]PostLaunchWqe failed",
-        PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, pendingSqeCnt, isReportTask, dbSqeProfInfo));
+        PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, isReportTask, dbSqeProfInfo));
 
     CHK_RET_THROW(
         InternalException, "[UbTransportLiteImpl]BuildUbDbSendTask failed",
@@ -810,9 +798,6 @@ HcclResult UbTransportLiteImpl::WriteReduce(
     UbConnLite* ubConnLitePtr = nullptr;
     bool needCacheTask = false;
     CHK_RET(PreLaunchWqe(ubConnLitePtr, needCacheTask, conn));
-    // 下发DbSqe前, 备份相关信息
-    const uint32_t pendingSqeCnt = needCacheTask ? stream.GetRtsq()->GetPendingSqeCnt() : 0;
-
     // 展开下发WQE
     auto locRmaBufSlicelite = GetRmaBufSlicelite(loc);
     RmtRmaBufSliceLite rmtRmaBufSlicelite;
@@ -821,7 +806,7 @@ HcclResult UbTransportLiteImpl::WriteReduce(
         reduceIn.dataType, reduceIn.reduceOp, locRmaBufSlicelite, stream, rmtRmaBufSlicelite, cfg, connOut));
 
     // 展开下发WQE后, 展开下发DbSqe前, 按需缓存wqe及DbSqeIdx
-    // 注意: pendingSqeCnt在下发DbSqe前已备份
+    // 注意: pendingSqeCnt由PostLaunchWqe在展开后、下发DbSqe前读取
     // 注意: 一定要在展开下发DbSqe前调用PostLaunchWqe, 否则如果下发DbSqe触发LaunchTask,
     // 而尚未调用PostLaunchWqe插入当前WQE数组，
     //     会导致AicpuTaskCache找不到当前WQE数组, 无法正确更新对应的DbSqeLocation
@@ -832,7 +817,7 @@ HcclResult UbTransportLiteImpl::WriteReduce(
             ReinterpretAs<void*>(locRmaBufSlicelite.GetAddr()), ReinterpretAs<void*>(rmtRmaBufSlicelite.GetAddr()),
             locRmaBufSlicelite.GetSize(), reduceIn, dbSqeProfInfo);
     }
-    CHK_RET(PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, pendingSqeCnt, isReportTask, dbSqeProfInfo));
+    CHK_RET(PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, isReportTask, dbSqeProfInfo));
 
     CHK_RET(BuildUbDbSendTask(stream, conn, connOut.pi));
 
@@ -937,9 +922,6 @@ void UbTransportLiteImpl::BatchTransfer(
     CHK_RET_THROW(
         InternalException, "[UbTransportLiteImpl]PreLaunchWqe failed",
         PreLaunchWqe(ubConnLitePtr, needCacheTask, conn));
-    // 下发DbSqe前, 备份相关信息
-    const uint32_t pendingSqeCnt = needCacheTask ? stream.GetRtsq()->GetPendingSqeCnt() : 0;
-
     for (u32 i = 0; i < insNum; i++) {
         cfg.cqeEn = (i == insNum - 1) ? true : false; // 返回最后一个sqe的cqe
         cfg.placeOdr = UB_RELAX_ORDER;
@@ -982,7 +964,7 @@ void UbTransportLiteImpl::BatchTransfer(
     }
 
     // 展开下发WQE后, 展开下发DbSqe前, 按需缓存wqe及DbSqeIdx
-    // 注意: pendingSqeCnt在下发DbSqe前已备份
+    // 注意: pendingSqeCnt由PostLaunchWqe在展开后、下发DbSqe前读取
     // 注意: 一定要在展开下发DbSqe前调用PostLaunchWqe, 否则如果下发DbSqe触发LaunchTask,
     // 而尚未调用PostLaunchWqe插入当前WQE数组，
     //     会导致AicpuTaskCache找不到当前WQE数组, 无法正确更新对应的DbSqeLocation
@@ -995,7 +977,7 @@ void UbTransportLiteImpl::BatchTransfer(
     }
     CHK_RET_THROW(
         InternalException, "[UbTransportLiteImpl]PostLaunchWqe failed",
-        PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, pendingSqeCnt, isReportTask, dbSqeProfInfo));
+        PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, isReportTask, dbSqeProfInfo));
 
     CHK_RET_THROW(
         InternalException, "[UbTransportLiteImpl]BuildUbDbSendTask failed",
@@ -1139,7 +1121,74 @@ static HcclResult ParseData(
     return HCCL_SUCCESS;
 }
 constexpr uint32_t NOTIFYIDX_INVALID_VALUE = 0xFFFFFFFF; // NOTIFY idex非法值
+
 HcclResult UbTransportLiteImpl::ExecuteBatchTransfer(
+    StreamLite* streamLitePtr, const HcommBatchTransferDesc* transferDescs, uint32_t transferDescNum)
+{
+    if (transferDescNum == 0) {
+        return HCCL_SUCCESS;
+    }
+    // 预计算每个 desc 展开的 WQEBB 数：依赖 ParseData 解析出的 len（reduce 需乘 dataTypeSize），故在此单独解析。
+    // 此处只保留轻量参数校验（transType 无效 / dst、src 为空 / notifyIdx INVALID），地址查表
+    // (BuildLocRmaBufferLite、GetRmtRmaBufSliceLite)与 notifyIdx 越界等重活均留待下发阶段
+    // ExecuteBatchTransferRange 处理，避免在此重复查表拖慢数据面。
+    UbConnLite* ubConn = nullptr;
+    if (!connVec.empty()) {
+        ubConn = dynamic_cast<UbConnLite*>(connVec[0]);
+    }
+    std::vector<uint32_t> wqeCounts;
+    wqeCounts.reserve(transferDescNum);
+    for (uint32_t i = 0; i < transferDescNum; i++) {
+        void* rmt = nullptr;
+        void* loc = nullptr;
+        uint64_t len = 0;
+        Hccl::TransferType tfType;
+        HcommDataType dataType{HcommDataType::HCOMM_DATA_TYPE_RESERVED};
+        HcommReduceOp reduceOp{HcommReduceOp::HCOMM_REDUCE_RESERVED};
+        uint32_t notifyIdx = NOTIFYIDX_INVALID_VALUE;
+        CHK_RET(ParseData(transferDescs[i], rmt, loc, len, tfType, dataType, reduceOp, notifyIdx));
+        if (tfType != Hccl::TransferType::NOTIFY_RECORD) {
+            CHK_PTR_NULL(rmt);
+            CHK_PTR_NULL(loc);
+        }
+        if (tfType == Hccl::TransferType::NOTIFY_RECORD || tfType == Hccl::TransferType::WRITE_WITH_NOTIFY
+            || tfType == Hccl::TransferType::WRITE_REDUCE_WITH_NOTIFY) {
+            CHK_PRT_RET(
+                notifyIdx == NOTIFYIDX_INVALID_VALUE,
+                HCCL_ERROR(
+                    "[%s] FAIL at ParseData for index %u. tfType[%u], notifyIdx[%u].", __func__, i, tfType, notifyIdx),
+                HCCL_E_PARA);
+        }
+        // 单次传输拆 slice 上限取连接协商值：READ 类用 maxReadSize，WRITE 类用 maxWriteSize；
+        // conn 无效时传 0，GetDescWqeCount 内回退默认 256MiB 保守预算
+        uint64_t maxSliceSize = 0;
+        if (ubConn != nullptr) {
+            maxSliceSize = (tfType == Hccl::TransferType::READ || tfType == Hccl::TransferType::READ_REDUCE) ?
+                               ubConn->GetMaxReadSize() :
+                               ubConn->GetMaxWriteSize();
+        }
+        // reduce 类需按数据元素大小对齐切片上限，与 UbConnLite 的切片规则保持一致；
+        // SIZE_TABLE 只允许用合法 reduce 数据类型下标，非 reduce 类型传 0 不参与对齐
+        const uint32_t dataTypeSize = (reduceOp != HcommReduceOp::HCOMM_REDUCE_RESERVED) ? SIZE_TABLE[dataType] : 0;
+        // 把每个desc的 WQE cnt算出来，方便下面直接切段
+        wqeCounts.push_back(GetDescWqeCount(tfType, len, maxSliceSize, dataTypeSize));
+    }
+
+    // 每段 WQEBB 预算 = 1/4 Jetty SQ 深度（至少 1）：批量展开越界时按 desc 实际 WQEBB 分段下发，避免单批撑爆 SQ。
+    // connVec 为空（transport 未正确初始化，如空 uniqueId 构造）时无 SQ 深度可取，越界访问会崩溃；此处取 0，
+    // 后续按最小预算(segBudget=1)切段后走 ExecuteBatchTransferRange，与改造前(无预算切段)的失败/收尾路径保持一致
+    const uint32_t sqDepth = connVec.empty() ? 0 : connVec[0]->GetSqDepth();
+    const uint32_t segBudget = (sqDepth >= 4) ? (sqDepth / 4) : 1;
+
+    // 按 WQEBB 预算切段：只有一段(整批未超预算)时循环只走一次，多段时按 [begin, end) 分段多次下发
+    const std::vector<std::pair<uint32_t, uint32_t>> segments = SplitDescSegments(wqeCounts, segBudget);
+    for (const auto& seg : segments) {
+        CHK_RET(ExecuteBatchTransferRange(streamLitePtr, transferDescs + seg.first, seg.second - seg.first));
+    }
+    return HCCL_SUCCESS;
+}
+
+HcclResult UbTransportLiteImpl::ExecuteBatchTransferRange(
     StreamLite* streamLitePtr, const HcommBatchTransferDesc* transferDescs, uint32_t transferDescNum)
 {
     std::vector<Hccl::RmaBufferLite> locSlices;
@@ -1222,9 +1271,6 @@ void UbTransportLiteImpl::BatchTransferAll(
     CHK_RET_THROW(
         InternalException, "[UbTransportLiteImpl]PreLaunchWqe failed",
         PreLaunchWqe(ubConnLitePtr, needCacheTask, conn));
-    // 下发DbSqe前, 备份相关信息
-    const uint32_t pendingSqeCnt = needCacheTask ? stream.GetRtsq()->GetPendingSqeCnt() : 0;
-
     // 批量展开下发WQE
     u32 insNum = loc.size();
     u64 totalSize = 0;
@@ -1232,7 +1278,7 @@ void UbTransportLiteImpl::BatchTransferAll(
 
     const bool isReportTask = IsReportTask();
     // 展开下发WQE后, 展开下发DbSqe前, 按需缓存wqe及DbSqeIdx
-    // 注意: pendingSqeCnt在下发DbSqe前已备份
+    // 注意: pendingSqeCnt由PostLaunchWqe在展开后、下发DbSqe前读取
     // 注意: 一定要在展开下发DbSqe前调用PostLaunchWqe, 否则如果下发DbSqe触发LaunchTask,
     // 而尚未调用PostLaunchWqe插入当前WQE数组，
     //     会导致AicpuTaskCache找不到当前WQE数组, 无法正确更新对应的DbSqeLocation
@@ -1246,7 +1292,7 @@ void UbTransportLiteImpl::BatchTransferAll(
     }
     CHK_RET_THROW(
         InternalException, "[UbTransportLiteImpl]PostLaunchWqe failed",
-        PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, pendingSqeCnt, isReportTask, dbSqeProfInfo));
+        PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, isReportTask, dbSqeProfInfo));
 
     CHK_RET_THROW(
         InternalException, "[UbTransportLiteImpl]BuildUbDbSendTask failed",
@@ -1369,9 +1415,6 @@ void UbTransportLiteImpl::Drain(const StreamLite& stream)
     CHK_RET_THROW(
         InternalException, "[UbTransportLiteImpl]PreLaunchWqe failed",
         PreLaunchWqe(ubConnLitePtr, needCacheTask, conn));
-    // 下发DbSqe前, 备份相关信息
-    const uint32_t pendingSqeCnt = needCacheTask ? stream.GetRtsq()->GetPendingSqeCnt() : 0;
-
     // 展开下发WQE
     auto drainNotifyBufSlice = RmaBufSliceLite(drainNotify_.addr, drainNotify_.size, 0, drainNotify_.tokenId);
     auto drainConstBufSlice = RmtRmaBufSliceLite(
@@ -1382,7 +1425,7 @@ void UbTransportLiteImpl::Drain(const StreamLite& stream)
 
     const bool isReportTask = IsReportTask();
     // 展开下发WQE后, 展开下发DbSqe前, 按需缓存wqe及DbSqeIdx
-    // 注意: pendingSqeCnt在下发DbSqe前已备份
+    // 注意: pendingSqeCnt由PostLaunchWqe在展开后、下发DbSqe前读取
     // 注意: 一定要在展开下发DbSqe前调用PostLaunchWqe, 否则如果下发DbSqe触发LaunchTask,
     // 而尚未调用PostLaunchWqe插入当前WQE数组，
     //     会导致AicpuTaskCache找不到当前WQE数组, 无法正确更新对应的DbSqeLocation
@@ -1394,7 +1437,7 @@ void UbTransportLiteImpl::Drain(const StreamLite& stream)
     }
     CHK_RET_THROW(
         InternalException, "[UbTransportLiteImpl]PostLaunchWqe failed",
-        PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, pendingSqeCnt, isReportTask, dbSqeProfInfo));
+        PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, isReportTask, dbSqeProfInfo));
 
     CHK_RET_THROW(
         InternalException, "[UbTransportLiteImpl]BuildUbDbSendTask failed",
@@ -1434,9 +1477,6 @@ HcclResult UbTransportLiteImpl::WriteWithNotify(
     UbConnLite* ubConnLitePtr = nullptr;
     bool needCacheTask = false;
     CHK_RET(PreLaunchWqe(ubConnLitePtr, needCacheTask, conn));
-    // 下发DbSqe前, 备份相关信息
-    const uint32_t pendingSqeCnt = needCacheTask ? stream.GetRtsq()->GetPendingSqeCnt() : 0;
-
     // 展开下发WQE
     auto locRmaBufSlicelite = GetRmaBufSlicelite(loc);
     RmtRmaBufSliceLite rmtRmaBufSlicelite;
@@ -1447,7 +1487,7 @@ HcclResult UbTransportLiteImpl::WriteWithNotify(
         locRmaBufSlicelite, rmtRmaBufSlicelite, cfg, connOut, rmtNotifySliceLite, stream, notifyData));
 
     // 展开下发WQE后, 展开下发DbSqe前, 按需缓存wqe及DbSqeIdx
-    // 注意: pendingSqeCnt在下发DbSqe前已备份
+    // 注意: pendingSqeCnt由PostLaunchWqe在展开后、下发DbSqe前读取
     // 注意: 一定要在展开下发DbSqe前调用PostLaunchWqe, 否则如果下发DbSqe触发LaunchTask,
     // 而尚未调用PostLaunchWqe插入当前WQE数组，
     //     会导致AicpuTaskCache找不到当前WQE数组, 无法正确更新对应的DbSqeLocation
@@ -1458,7 +1498,7 @@ HcclResult UbTransportLiteImpl::WriteWithNotify(
             ReinterpretAs<void*>(locRmaBufSlicelite.GetAddr()), ReinterpretAs<void*>(rmtRmaBufSlicelite.GetAddr()),
             locRmaBufSlicelite.GetSize(), rmtNotifySliceLite.GetNotifyId(), dbSqeProfInfo);
     }
-    CHK_RET(PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, pendingSqeCnt, isReportTask, dbSqeProfInfo));
+    CHK_RET(PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, isReportTask, dbSqeProfInfo));
 
     CHK_RET(BuildUbDbSendTask(stream, conn, connOut.pi));
 
@@ -1486,9 +1526,6 @@ HcclResult UbTransportLiteImpl::WriteReduceWithNotify(
     UbConnLite* ubConnLitePtr = nullptr;
     bool needCacheTask = false;
     CHK_RET(PreLaunchWqe(ubConnLitePtr, needCacheTask, conn));
-    // 下发DbSqe前, 备份相关信息
-    const uint32_t pendingSqeCnt = needCacheTask ? stream.GetRtsq()->GetPendingSqeCnt() : 0;
-
     // 展开下发WQE
     auto locRmaBufSlicelite = GetRmaBufSlicelite(loc);
     RmtRmaBufSliceLite rmtRmaBufSlicelite;
@@ -1500,7 +1537,7 @@ HcclResult UbTransportLiteImpl::WriteReduceWithNotify(
         rmtNotifySliceLite, notifyData));
 
     // 展开下发WQE后, 展开下发DbSqe前, 按需缓存wqe及DbSqeIdx
-    // 注意: pendingSqeCnt在下发DbSqe前已备份
+    // 注意: pendingSqeCnt由PostLaunchWqe在展开后、下发DbSqe前读取
     // 注意: 一定要在展开下发DbSqe前调用PostLaunchWqe, 否则如果下发DbSqe触发LaunchTask,
     // 而尚未调用PostLaunchWqe插入当前WQE数组，
     //     会导致AicpuTaskCache找不到当前WQE数组, 无法正确更新对应的DbSqeLocation
@@ -1511,7 +1548,7 @@ HcclResult UbTransportLiteImpl::WriteReduceWithNotify(
             ReinterpretAs<void*>(locRmaBufSlicelite.GetAddr()), ReinterpretAs<void*>(rmtRmaBufSlicelite.GetAddr()),
             locRmaBufSlicelite.GetSize(), reduceIn, rmtNotifySliceLite.GetNotifyId(), dbSqeProfInfo);
     }
-    CHK_RET(PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, pendingSqeCnt, isReportTask, dbSqeProfInfo));
+    CHK_RET(PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, isReportTask, dbSqeProfInfo));
 
     CHK_RET(BuildUbDbSendTask(stream, conn, connOut.pi));
 
@@ -1537,20 +1574,17 @@ void UbTransportLiteImpl::BatchOneSidedRead(
     CHK_RET_THROW(
         InternalException, "[UbTransportLiteImpl]PreLaunchWqe failed",
         PreLaunchWqe(ubConnLitePtr, needCacheTask, conn));
-    // 下发DbSqe前, 备份相关信息
-    const uint32_t pendingSqeCnt = needCacheTask ? stream.GetRtsq()->GetPendingSqeCnt() : 0;
-
     // 展开下发WQE
     conn->BatchOneSidedRead(loc, rmt, cfg, stream, connOut);
 
     // 展开下发WQE后, 展开下发DbSqe前, 按需缓存wqe及DbSqeIdx
-    // 注意: pendingSqeCnt在下发DbSqe前已备份
+    // 注意: pendingSqeCnt由PostLaunchWqe在展开后、下发DbSqe前读取
     // 注意: 一定要在展开下发DbSqe前调用PostLaunchWqe, 否则如果下发DbSqe触发LaunchTask,
     // 而尚未调用PostLaunchWqe插入当前WQE数组，
     //     会导致AicpuTaskCache找不到当前WQE数组, 无法正确更新对应的DbSqeLocation
     CHK_RET_THROW(
         InternalException, "[UbTransportLiteImpl]PostLaunchWqe failed",
-        PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, pendingSqeCnt, false, DbSqeProfInfo()));
+        PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, false, DbSqeProfInfo()));
 
     CHK_RET_THROW(
         InternalException, "[UbTransportLiteImpl]BuildUbDbSendTask failed",
@@ -1572,20 +1606,17 @@ void UbTransportLiteImpl::BatchOneSidedWrite(
     CHK_RET_THROW(
         InternalException, "[UbTransportLiteImpl]PreLaunchWqe failed",
         PreLaunchWqe(ubConnLitePtr, needCacheTask, conn));
-    // 下发DbSqe前, 备份相关信息
-    const uint32_t pendingSqeCnt = needCacheTask ? stream.GetRtsq()->GetPendingSqeCnt() : 0;
-
     // 展开下发WQE
     conn->BatchOneSidedWrite(loc, rmt, cfg, stream, connOut);
 
     // 展开下发WQE后, 展开下发DbSqe前, 按需缓存wqe及DbSqeIdx
-    // 注意: pendingSqeCnt在下发DbSqe前已备份
+    // 注意: pendingSqeCnt由PostLaunchWqe在展开后、下发DbSqe前读取
     // 注意: 一定要在展开下发DbSqe前调用PostLaunchWqe, 否则如果下发DbSqe触发LaunchTask,
     // 而尚未调用PostLaunchWqe插入当前WQE数组，
     //     会导致AicpuTaskCache找不到当前WQE数组, 无法正确更新对应的DbSqeLocation
     CHK_RET_THROW(
         InternalException, "[UbTransportLiteImpl]PostLaunchWqe failed",
-        PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, pendingSqeCnt, false, DbSqeProfInfo()));
+        PostLaunchWqe(stream, ubConnLitePtr, needCacheTask, false, DbSqeProfInfo()));
 
     CHK_RET_THROW(
         InternalException, "[UbTransportLiteImpl]BuildUbDbSendTask failed",

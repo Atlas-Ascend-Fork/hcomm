@@ -80,4 +80,6 @@ u32 RmaConnLite::GetJettyId() const { return jettyId_; }
 
 u32 RmaConnLite::GetTpn() const { return tpn_; }
 
+u32 RmaConnLite::GetSqDepth() const { return sqDepth_; }
+
 } // namespace Hccl

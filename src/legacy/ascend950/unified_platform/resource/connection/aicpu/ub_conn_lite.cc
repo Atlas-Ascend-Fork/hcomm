@@ -58,6 +58,15 @@ static std::map<DataType, u32> g_ubmaDataTypeMap
        {DataType::UINT16, 0x4}, {DataType::UINT32, 0x5},  {DataType::FP16, 0x6},  {DataType::FP32, 0x7},
        {DataType::BFP16, 0x8},  {DataType::BF16_SAT, 0x9}};
 
+// reduce 类按数据元素大小对齐切片上限；非 reduce 类型（INVALID）返回 0 表示不参与对齐
+static u32 GetDataTypeSize(DataType dataType)
+{
+    if (dataType == DataType::INVALID) {
+        return 0;
+    }
+    return DATA_TYPE_SIZE_MAP.at(dataType);
+}
+
 static std::map<ReduceOp, u32> g_ubmaDataOpMap = {{ReduceOp::SUM, 0xA}, {ReduceOp::MAX, 0x8}, {ReduceOp::MIN, 0x9}};
 HcclResult UbConnLite::FillCommSqe(
     UdmaSqeCommon* sqe, const RmtRmaBufSliceLite& rmt, const SqeConfigLite& cfg, u32 opCode, SlicePosition slicePos)
@@ -137,9 +146,12 @@ HcclResult UbConnLite::ProcessSlices(
     std::function<HcclResult(const RmaBufSliceLite&, const RmtRmaBufSliceLite&, SlicePosition)> processOneSlice,
     DataType dataType) const
 {
-    (void)dataType;
-    // reduce操作需要保证切片大小是数据类型大小的整数倍
-    u64 sliceSize = static_cast<u64>(maxSliceSize);
+    // reduce操作需要保证切片大小是数据类型大小的整数倍：与 ProcessSlicesWithNotify/GetDescWqeCount 共用同一规则
+    const u64 sliceSize = AlignSliceSize(maxSliceSize, GetDataTypeSize(dataType));
+    if (UNLIKELY(sliceSize == 0)) {
+        HCCL_ERROR("[UbConnLite::%s] invalid slice size, maxSliceSize[%u]", __func__, maxSliceSize);
+        return HCCL_E_PARA;
+    }
 
     u64 locBufSize = loc.GetSize();
     u64 sliceNum = locBufSize / sliceSize;
@@ -152,7 +164,7 @@ HcclResult UbConnLite::ProcessSlices(
         return HCCL_E_INTERNAL;
     }
 
-    u64 wqeCount = lastSliceSize > 0 ? (sliceNum + 1) : sliceNum;
+    u64 wqeCount = CalcSliceNum(locBufSize, sliceSize);
     CHK_RET(MakeSureAvailableSpace(static_cast<u32>(wqeCount)));
 
     for (u64 sliceIdx = 0; sliceIdx < sliceNum; sliceIdx++) {
@@ -200,20 +212,19 @@ HcclResult UbConnLite::ProcessSlicesWithNotify(
 {
     HCCL_DEBUG("[UbConnLite::%s] start", __func__);
 
-    // reduce操作需要保证切片大小是数据类型大小的整数倍
-    u32 sliceSize = maxSliceSize;
-    if (dataType != DataType::INVALID) {
-        u32 dataTypeSize = DATA_TYPE_SIZE_MAP.at(dataType);
-        sliceSize = maxSliceSize / dataTypeSize * dataTypeSize;
+    // reduce操作需要保证切片大小是数据类型大小的整数倍：与 ProcessSlices/GetDescWqeCount 共用同一规则
+    const u32 sliceSize = AlignSliceSize(maxSliceSize, GetDataTypeSize(dataType));
+    if (UNLIKELY(sliceSize == 0)) {
+        HCCL_ERROR("[UbConnLite::%s] invalid slice size, maxSliceSize[%u]", __func__, maxSliceSize);
+        return HCCL_E_PARA;
     }
 
     u64 locBufSize = loc.GetSize();
     u64 sliceNum = locBufSize / sliceSize;
     u64 lastSliceSize = locBufSize % sliceSize;
 
-    u64 wqeCount = lastSliceSize > 0 ? (sliceNum + 1) : sliceNum;
-    // processOneSliceWithNotify里面的pi = pi + PI_NUM_TWO,所以额外加1
-    CHK_RET(MakeSureAvailableSpace(static_cast<u32>(wqeCount) + 1));
+    // processOneSliceWithNotify 的 notify WQE 是96字节, 占 2 个 WQEBB(PI+2), 比普通 WQE 多 1 个
+    CHK_RET(MakeSureAvailableSpace(static_cast<u32>(CalcSliceNum(locBufSize, sliceSize)) + 1));
 
     if (sliceNum > 0 && lastSliceSize == 0) {
         sliceNum--;
@@ -896,6 +907,19 @@ HcclResult UbConnLite::MakeSureAvailableSpace(u32 wqeCount) const
                 wqeCount, sqFullTimeout);
             return HCCL_E_INTERNAL;
         }
+
+#ifdef CCL_KERNEL_AICPU
+        // 等待期间强制下发所有流攒着的SQE(含本流pending的DbSqe): 否则doorbell滞留locBuf, ci永不推进,
+        // 反压死锁(与RtsqA5::MakeSureAvailableSpace/RecordDbSendSlot环满等待同型)
+        HcclResult dispatchRet = PlfHandleDispatchAllStreams();
+        if (UNLIKELY(dispatchRet != HCCL_SUCCESS)) {
+            HCCL_ERROR(
+                "[%s]jetty SQ overflow wait, HandleDispatchAllStreams failed, ret:%d, dieId:%u, funcId:%u, "
+                "jettyId:%u, sqDepth:%u, pi:%u, ci:%u, inflight:%u, wqeCount:%u",
+                __func__, dispatchRet, dieId_, funcId_, jettyId_, sqDepth_, GetPi(), GetCi(), GetInflight(), wqeCount);
+            return dispatchRet;
+        }
+#endif
     }
     return HCCL_SUCCESS;
 }
