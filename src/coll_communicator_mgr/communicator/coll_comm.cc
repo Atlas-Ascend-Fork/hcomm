@@ -257,6 +257,23 @@ CollComm::~CollComm()
     });
 }
 
+// 扩缩容时子资源管理器先创建并拿到父域回调；派生域绑定后必须换成派生域回调，
+// 否则父域销毁后子对象仍会访问父域对象，导致 UAF。
+HcclResult CollComm::SetCallbacks(const ManagerCallbacks& callbacks)
+{
+    callbacks_ = callbacks;
+    if (myRank_ != nullptr) {
+        CHK_RET(myRank_->SetCallbacks(callbacks));
+    }
+    if (commEngineResMgr_ != nullptr) {
+        CHK_RET(commEngineResMgr_->SetCallbacks(callbacks));
+    }
+    if (channelMgr_ != nullptr) {
+        CHK_RET(channelMgr_->SetCallbacks(callbacks));
+    }
+    return HCCL_SUCCESS;
+}
+
 HcclResult CollComm::Init(void* rankGraph, aclrtBinHandle binHandle, HcclMem cclBuffer, uint32_t opExpansionMode)
 {
     CHK_RET(CollCommMgr::GetInstance().InitConfigMgr());

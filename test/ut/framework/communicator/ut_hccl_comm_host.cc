@@ -110,6 +110,31 @@ TEST_F(HcclCommHostTest, Ut_AdoptCollComm_When_AicpuMode_Expect_KernelLaunched)
     EXPECT_TRUE(hcclCommPtr->GetAicpuCommState());
 }
 
+TEST_F(HcclCommHostTest, Ut_AdoptCollComm_When_Derived_ExpectCallbacksPropagatedToSubManagers)
+{
+    MockDerivedCommSetupDeps();
+    MOCKER(HcclDeviceRefresh).stubs().with(outBound(0)).will(returnValue(HCCL_SUCCESS));
+
+    auto hcclCommPtr = std::make_shared<hccl::hcclComm>();
+    auto collComm = MakeDerivedCollComm();
+    CollComm* collCommRaw = collComm.get();
+    collCommRaw->commEngineResMgr_ = std::make_unique<CommEngineResMgr>();
+    ASSERT_EQ(
+        collCommRaw->commEngineResMgr_->Init(0, 0, collCommRaw->GetCommId(), nullptr, ManagerCallbacks{}),
+        HCCL_SUCCESS);
+    ASSERT_NE(collCommRaw->commEngineResMgr_->GetThreadMgr(), nullptr);
+    EXPECT_FALSE(collCommRaw->myRank_->callbacks_.getAicpuCommState);
+    EXPECT_FALSE(collCommRaw->commEngineResMgr_->GetThreadMgr()->callbacks_.getAicpuCommState);
+
+    ASSERT_EQ(hcclCommPtr->AdoptCollComm(std::move(collComm)), HCCL_SUCCESS);
+    EXPECT_TRUE(collCommRaw->myRank_->callbacks_.getAicpuCommState);
+    EXPECT_TRUE(collCommRaw->myRank_->callbacks_.setAicpuCommState);
+    EXPECT_TRUE(collCommRaw->myRank_->callbacks_.kernelLaunchAicpuCommInit);
+    EXPECT_TRUE(collCommRaw->commEngineResMgr_->GetThreadMgr()->callbacks_.getAicpuCommState);
+    EXPECT_TRUE(collCommRaw->commEngineResMgr_->GetThreadMgr()->callbacks_.setAicpuCommState);
+    EXPECT_TRUE(collCommRaw->commEngineResMgr_->GetThreadMgr()->callbacks_.kernelLaunchAicpuCommInit);
+}
+
 TEST_F(HcclCommHostTest, Ut_InheritParentCommContext_When_RankIdsReordered_ExpectContextInherited)
 {
     MockDerivedCommSetupDeps();

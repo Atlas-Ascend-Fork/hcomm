@@ -52,6 +52,13 @@ ThreadMgr::~ThreadMgr()
     HCCL_INFO("[~ThreadMgr] Hcom[%s] destroy done.", commId_.c_str());
 }
 
+// 更新线程管理器的通信域回调，确保线程导出和 AICPU 初始化使用当前派生域的回调。
+HcclResult ThreadMgr::SetCallbacks(const ManagerCallbacks& callbacks)
+{
+    callbacks_ = callbacks;
+    return HCCL_SUCCESS;
+}
+
 void ThreadMgr::FreeDedicatedThreads()
 {
     // dedicatedThreadMap_ 以 HcclDedicatedThreadType 枚举为 key，容量上界即枚举值个数：

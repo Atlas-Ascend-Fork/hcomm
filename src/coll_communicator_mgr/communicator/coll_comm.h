@@ -162,7 +162,7 @@ public:
 
     // 获取 ManagerCallbacks
     const ManagerCallbacks& GetCallbacks() const { return callbacks_; }
-    void SetCallbacks(const ManagerCallbacks& callbacks) { callbacks_ = callbacks; }
+    HcclResult SetCallbacks(const ManagerCallbacks& callbacks);
 
     // 检查是否为 rootInfo 初始化的通信域
     CommInitSource GetInitSource() const { return initSource_; }
