@@ -37,6 +37,9 @@ from .comm import (
     comm_destroy,
     init_rank_config,
     Comm,
+    group_start,
+    group_end,
+    group,
 )
 
 __all__ = [
@@ -63,6 +66,9 @@ __all__ = [
     "comm_init_cluster_info_config",
     "comm_destroy",
     "init_rank_config",
+    "group_start",
+    "group_end",
+    "group",
     "Comm",
 ]
 

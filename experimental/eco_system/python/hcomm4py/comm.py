@@ -10,6 +10,7 @@
 
 """Communication-domain Python bindings (task 3.1.1 - hcomm)."""
 
+import contextlib
 import ctypes
 import threading
 from typing import Optional
@@ -86,6 +87,11 @@ _DOMAIN_SYMBOLS = (
     "HcclCommDestroy",
 )
 
+# Experimental group symbols (hccl_comm.h marks them experimental). Bound
+# optionally: group_start/group_end raise a clear error when the loaded
+# libhcomm predates them.
+_GROUP_SYMBOLS = ("HcclGroupStart", "HcclGroupEnd")
+
 _CAPABILITY_BOUND = False
 _CACHED_CAPABILITY: Optional[int] = None
 
@@ -114,6 +120,7 @@ def _bind():
         if _BOUND:
             return lib
         _require_domain_symbols(lib)
+        _bind_group_symbols(lib)
         lib.HcclGetRootInfo.argtypes = [ctypes.POINTER(HcclRootInfo)]
         lib.HcclGetRootInfo.restype = ctypes.c_int
 
@@ -306,3 +313,79 @@ __all__ = [
     "init_rank_config",
     "Comm",
 ]
+
+def _bind_group_symbols(lib) -> None:
+    """Bind experimental HcclGroupStart/End when present (CANN >= 9.2)."""
+    global _GROUP_BOUND
+    if _GROUP_BOUND:
+        return
+    if all(hasattr(lib, name) for name in _GROUP_SYMBOLS):
+        lib.HcclGroupStart.argtypes = []
+        lib.HcclGroupStart.restype = ctypes.c_int
+        lib.HcclGroupEnd.argtypes = []
+        lib.HcclGroupEnd.restype = ctypes.c_int
+    _GROUP_BOUND = True
+
+
+_GROUP_BOUND = False
+
+
+def group_start() -> int:
+    """Begin a batched-op window (experimental HCCL group API).
+
+    Ops issued between group_start/group_end may be fused into one
+    launch at group_end. Pair every group_start with group_end, including
+    on exception; prefer the ``group()`` context manager.
+    """
+    lib = _bind()
+    if not hasattr(lib, "HcclGroupStart"):
+        raise HcclError(
+            0,
+            "HcclGroupStart/HcclGroupEnd not available in loaded libhcomm "
+            "(requires CANN >= 9.2); cannot start a group",
+        )
+    code = lib.HcclGroupStart()
+    check(code, "HcclGroupStart")
+    return int(code)
+
+
+def group_end() -> int:
+    """Close a batched-op window (experimental HCCL group API).
+
+    Fuses queued ops (per-domain first stream, see hccl_comm.h). Must be
+    called once per group_start, including when ops raised.
+    """
+    lib = _bind()
+    if not hasattr(lib, "HcclGroupEnd"):
+        raise HcclError(
+            0,
+            "HcclGroupStart/HcclGroupEnd not available in loaded libhcomm "
+            "(requires CANN >= 9.2); cannot end a group",
+        )
+    code = lib.HcclGroupEnd()
+    check(code, "HcclGroupEnd")
+    return int(code)
+
+
+class group(contextlib.AbstractContextManager):
+    """Context manager fusing ops issued inside the ``with`` block.
+
+    ``group_end`` runs in ``finally`` so an op failure still closes the
+    window; the end error then chains after the original exception.
+    Mirrors nccl4py's ``nccl.group()`` semantics.
+
+    Nested groups are not supported by HCCL (experimental API); opening a
+    second one raises from the library.
+    """
+
+    def __enter__(self) -> "group":
+        group_start()
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        try:
+            group_end()
+        except HcclError:
+            if exc is None:
+                raise
+        return False
