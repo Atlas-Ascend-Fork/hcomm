@@ -157,6 +157,23 @@ TEST_F(HcclVmLogTest, CloseDisablesLogging)
     EXPECT_EQ(evaluated, 0);
 }
 
+// 仅 stub：验证 HCCL_VM_LOG_LEVEL 覆盖 YAML，因 static 缓存需独立进程，
+// 由 CTest log_stub_envlevel_* 注入期望值、未注入时跳过。
+#ifndef HCCLVM_TEST_CANN
+TEST_F(HcclVmLogTest, EnvLevelOverridesYaml)
+{
+    const char* expectConsole = std::getenv("TEST_LOG_EXPECT_CONSOLE");
+    const char* expectFile = std::getenv("TEST_LOG_EXPECT_FILE");
+    if (!expectConsole || !expectFile)
+        GTEST_SKIP() << "由 log_stub_envlevel_* CTest 注入 HCCL_VM_LOG_LEVEL 与期望值后运行";
+    LogConfig loaded = LoadLogConfig("proxy");
+    // 合法值：console 与 file 同值；非法值：告警并回落 YAML(proxy console=2 file=1)。
+    EXPECT_EQ(loaded.consoleLevel, std::atoi(expectConsole))
+        << "HCCL_VM_LOG_LEVEL=" << std::getenv("HCCL_VM_LOG_LEVEL");
+    EXPECT_EQ(loaded.fileLevel, std::atoi(expectFile)) << "HCCL_VM_LOG_LEVEL=" << std::getenv("HCCL_VM_LOG_LEVEL");
+}
+#endif
+
 #ifdef HCCLVM_TEST_CANN_HOST
 TEST_F(HcclVmLogTest, NativeForwardingPreservesRunMask)
 {

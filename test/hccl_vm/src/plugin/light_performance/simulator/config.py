@@ -28,12 +28,22 @@ JSON 配置单位 (在 JSON 文件中用注释标注):
   notify 固定时延 (notify_latency_us)、带宽利用率标定 (utilization, 按芯片
   代际各自标定)、hbm/d2h/默认端口带宽, 以及端口基础速率常数表 port_gbps
   (linktype × port_type → GBps)。
-  per-port 带宽**不再静态配置**, 运行时纯函数派生 (with_device_ports):
+  per-port 带宽**不再静态配置**, 运行时纯函数派生 (with_device_ports /
+  get_port_bandwidth):
       bw(port) = port_gbps[linktype][port_type]
-  linktype (direct/clos) 来自 db Link.type + EndPointPortMapping/Port join
-  (db_reader.load_port_roles, 拓扑权威为 server/pod 配置 pin_map);
-  port_type (x2/x4) 来自 db Server.port_type (server/pod 拓扑配置字段);
+  端口宽度 (x2/x4) **只由 port_type 决定, 与端口是否有 Link/角色记录无关**
+  (port_type 为 server 级拓扑配置字段, 声明该 server 全部端口的宽度):
+  有角色记录的端口 linktype (direct/clos) 取 db Link.type +
+  EndPointPortMapping/Port join (db_reader.load_port_roles, 端口角色的
+  拓扑权威为 server/pod 配置 pin_map); 无记录端口 linktype 缺省取 clos
+  (无 clos 档取任一含该宽度的档位), 同样按 port_type 查速率表。
+  port_type (x2/x4) 来自 db Server.port_type (server/pod 拓扑配置字段,
+  缺省 x4);
   d2h 端口不走速率表, 恒用 d2h_bandwidth。
+  device spec 为性能仿真必选项: 定位失败 (无 config/device 目录) 即
+  fail-fast 报错中止 (device_spec.load_bandwidth_spec_for_soc); 无速率表
+  (legacy JSON 静态表/显式 per-port 配置) 时表外端口查询同样 fail-fast
+  报错, 不再回退任何静态默认带宽 (原 default_port_bandwidth 已删除)。
   旧格式 JSON (per-port 静态表 "<表名>_port_bandwidth" / "port_bandwidth",
   及其余带宽/时延/利用率键) 仍兼容 (legacy 模式, 弃用告警), 显式提供的键
   优先于 device yaml (经 --config / --bw-profile 调试覆盖通道)。
@@ -107,15 +117,17 @@ class SimConfig:
     Attributes:
         port_bandwidth: {"die/port": 带宽 (bytes/s)}, 当前生效的 per-port 带宽。
             派生模式下由 with_device_ports() 按 device yaml 速率表 ×
-            db 端口角色逐 device 生成; 旧格式 JSON / standalone 直接配置时
-            即静态值 (不被派生覆盖)
+            db 端口角色逐 device 生成 (仅覆盖有角色记录的端口, 其余端口
+            由 get_port_bandwidth 按 port_type 查速率表派生, 宽度不随
+            记录变化); 旧格式 JSON / standalone 直接配置时即为静态值
+            (不被派生覆盖)
         port_gbps: device yaml bandwidth.port_gbps 速率常数表
             {linktype: {port_type: GBps}} (apply_bandwidth_spec 注入);
-            None 表示未注入 (无 device yaml, 端口回退 default_port_bandwidth)
+            None 表示未注入 (legacy JSON 静态表 / 显式 per-port 配置),
+            此时表外端口查询将 fail-fast 报错 (无静态默认带宽回退)
         all_port_bandwidths: {"表名": {"die/port": 带宽}}, 旧格式全部端口带宽表
             (表名即配置键 "<表名>_port_bandwidth" 去掉后缀); 非空即 legacy 模式
         topo_type: 旧格式静态表选表键 (legacy 模式专用, 派生模式下无意义)
-        default_port_bandwidth: 未配置/角色未知端口的默认带宽 (bytes/s)
         soc_version: 芯片版本 (默认 "Ascend950"), 来自 db Device.soc_version 字段
             (集群配置 soc_version 字段经 servers_info.json 入库); 用于匹配
             device yaml (大小写不敏感最长前缀) 与旧格式选表
@@ -142,9 +154,8 @@ class SimConfig:
     port_bandwidth: dict[str, float] = field(default_factory=dict)  # 当前生效的端口带宽
     all_port_bandwidths: dict[str, dict[str, float]] = field(default_factory=dict)  # 旧格式全部端口带宽表
     # device yaml bandwidth.port_gbps 速率常数表 {linktype: {port_type: GBps}}
-    # (apply_bandwidth_spec 注入; None = 未注入, 端口回退 default_port_bandwidth)
+    # (apply_bandwidth_spec 注入; None = 未注入, 表外端口查询 fail-fast 报错)
     port_gbps: Optional[dict] = None
-    default_port_bandwidth: float = 53.125e9  # 53.125 GB/s, JSON 值单位: GBps
     # 芯片版本 (db Device.soc_version): 匹配 device yaml (最长前缀) 与旧格式选表
     soc_version: str = _SOC_VERSION_DEFAULT
     # 端口类型 ("x2"/"x4", db Server.port_type): 派生模式下为速率表宽度键;
@@ -209,7 +220,12 @@ class SimConfig:
                 "config/device/*.yaml and device_spec.py",
                 sorted(legacy_tables) if legacy_tables else ["port_bandwidth"])
         if "default_port_bandwidth" in d:
-            cfg.default_port_bandwidth = float(d["default_port_bandwidth"]) * _GBPS_TO_BPS
+            raise ValueError(
+                "config key 'default_port_bandwidth' is no longer supported: "
+                "port bandwidth is derived from device yaml "
+                "bandwidth.port_gbps (linktype x port_type rates) and device "
+                "spec is now mandatory (fail-fast when not locatable); "
+                "remove the key and migrate to config/device/*.yaml")
         # soc_version / port_type: 派生模式下匹配 device yaml / 作速率表宽度键;
         # legacy 模式下共同决定静态表选择。权威来源为 db Device.soc_version /
         # Server.port_type (pipeline 覆盖); 配置文件可给缺省值。
@@ -253,7 +269,6 @@ class SimConfig:
                                    for k, v in self.port_bandwidth.items()}
         if self.port_gbps is not None:
             d["port_gbps"] = self.port_gbps
-        d["default_port_bandwidth"] = self.default_port_bandwidth / _GBPS_TO_BPS
         d["soc_version"] = self.soc_version
         d["port_type"] = self.port_type
         d["hbm_bandwidth"] = self.hbm_bandwidth / _GBPS_TO_BPS
@@ -274,7 +289,7 @@ class SimConfig:
 
         优先级: JSON 显式提供 (from_dict 记录 _json_provided) / 显式
         --bw-profile > device yaml > 代码默认。注入项: hbm 带宽/利用率/时延、
-        default_port_bandwidth、d2h 带宽/利用率、notify 固定时延 4 项
+        d2h 带宽/利用率、notify 固定时延 4 项
         (notify_latency_us, 原 sim_config.json)、带宽利用率标定
         (utilization, 原 bw_profile.json; 仅 bw_profile_set 为 None 时注入),
         以及速率常数表 port_gbps (仅在未提供旧格式静态表/per-port 表时注入,
@@ -287,7 +302,6 @@ class SimConfig:
             ("hbm_bandwidth", spec.hbm_gbps * _GBPS_TO_BPS),
             ("hbm_utilization", spec.hbm_utilization),
             ("hbm_latency", spec.hbm_latency_us * _US_TO_S),
-            ("default_port_bandwidth", spec.default_port_gbps * _GBPS_TO_BPS),
             ("d2h_bandwidth", spec.d2h_gbps * _GBPS_TO_BPS),
             ("d2h_utilization", spec.d2h_utilization),
             ("local_record_delay", notify["local_record"] * _US_TO_S),
@@ -315,10 +329,15 @@ class SimConfig:
 
         Args:
             port_roles: {port_name: "direct"|"clos"} (db_reader.load_port_roles
-                按 device_id 查出的该设备端口角色); None/空 (旧库、standalone)
-                或无速率表时原样返回 self, 端口回退 default_port_bandwidth。
+                按设备查出的该设备端口角色); None/空 (旧库、standalone、无
+                Link 记录) 或无速率表时原样返回 self, 端口带宽在
+                get_port_bandwidth 中同样按 port_type 查速率表派生
+                (宽度不随是否有记录变化, linktype 缺省 clos);
+                无速率表时表外端口查询 fail-fast 报错。
 
-        派生公式: bw(port) = port_gbps[role][port_type] (GBps → bytes/s)。
+        派生公式: bw(port) = port_gbps[role][port_type] (GBps → bytes/s),
+        仅覆盖 port_roles 中有角色记录的端口; 无记录端口不走本表, 由
+        get_port_bandwidth 按 port_type 查表 (见 _default_link_type)。
         legacy 模式 (JSON 显式提供静态表) 与已显式配置 per-port 带宽时不派生。
         d2h 端口不入角色表 (get_port_bandwidth 特判恒走 d2h_bandwidth)。
         (linktype, port_type) 组合在速率表缺失 → fail-fast 报错
@@ -346,6 +365,26 @@ class SimConfig:
                 f"supports port_type {sorted(rates)}, got '{self.port_type}'")
         return float(rates[self.port_type])
 
+    def _default_link_type(self) -> str:
+        """角色未知 (无 Link 记录) 端口的缺省 linktype, 宽度键仍为 port_type。
+
+        优先 clos (交换网为无 Link 记录端口的常态形态);
+        clos 档缺失或不含当前 port_type 宽度时, 取任一含该宽度的档位
+        (名称序); 全部档位均不含该宽度时回退 clos/首档, 由 _rate_gbps
+        统一 fail-fast 报出组合缺失 (正常已被 _validate_port_type_rates
+        在配置阶段拦截, 此处兜底)。
+        """
+        rates = self.port_gbps or {}
+        if not rates:
+            return "clos"
+        if self.port_type in (rates.get("clos") or {}):
+            return "clos"
+        candidates = sorted(link_type for link_type, widths in rates.items()
+                            if self.port_type in (widths or {}))
+        if candidates:
+            return candidates[0]
+        return "clos" if "clos" in rates else sorted(rates)[0]
+
     def _validate_port_type_rates(self) -> None:
         """派生模式下的 port_type 早期校验: 速率表须含该宽度的任一档位。
 
@@ -370,33 +409,49 @@ class SimConfig:
             return "explicit per-port bandwidth (json/standalone)"
         if self.port_gbps:
             return (f"derived from device spec rates "
-                    f"port_gbps[linktype][{self.port_type}]={self.port_gbps}")
-        return (f"default_port_bandwidth fallback "
-                f"({self.default_port_bandwidth / _GBPS_TO_BPS:.3f} GBps)")
+                    f"port_gbps[linktype][{self.port_type}]={self.port_gbps} "
+                    f"(all ports keyed by port_type, ports without link "
+                    f"records default to linktype "
+                    f"'{self._default_link_type()}')")
+        return ("no port bandwidth source (no device spec rates and no "
+                "per-port table); port queries will fail fast")
 
     # ------------------------------------------------------------------
     # 端口带宽查询
     # ------------------------------------------------------------------
 
     def get_port_bandwidth(self, port_id: str) -> float:
-        """查单个端口带宽 (bytes/s), 未配置则回退 default_port_bandwidth。
+        """查单个端口带宽 (bytes/s)。
 
         d2h 端口使用 d2h_bandwidth, 不受速率表/派生影响。
-        其余端口取当前 port_bandwidth 表 (派生模式为 with_device_ports 生成,
-        legacy 模式为静态表选择结果)。
+        其余端口取当前 port_bandwidth 表 (派生模式为 with_device_ports
+        生成, legacy 模式为静态表选择结果); 表中无该端口 (无 Link/角色
+        记录) 时, 派生模式下**同样按 port_type 查速率表派生** —— 端口
+        宽度 (x2/x4) 只由 port_type 决定, 与是否有建链记录无关,
+        linktype 缺省取 clos (无 clos 档取任一含该宽度的档位)。
+        无速率表 (legacy JSON 静态表 / 显式 per-port 配置) 时无任何默认
+        带宽回退, 表外端口直接 fail-fast 报错 (device spec 为必选项)。
         """
         if port_id == "d2h":
             return self.d2h_bandwidth
-        if port_id not in self.port_bandwidth:
-            _logger.warning(
-                "port '%s' not resolved in port bandwidth map "
-                "(soc_version=%s, port_type=%s, source=%s), "
-                "falling back to default_port_bandwidth (%.3f GBps)",
-                port_id, self.soc_version, self.port_type,
-                "device spec rates" if self.port_gbps else "static/default",
-                self.default_port_bandwidth / _GBPS_TO_BPS)
-            return self.default_port_bandwidth
-        return self.port_bandwidth[port_id]
+        if port_id in self.port_bandwidth:
+            return self.port_bandwidth[port_id]
+        if self.port_gbps:
+            link_type = self._default_link_type()
+            rate = self._rate_gbps(link_type)
+            _logger.info(
+                "port '%s' has no role record, bandwidth derived from device "
+                "spec rates port_gbps[%s][%s] = %.4f GBps (port_type only, "
+                "independent of link records)",
+                port_id, link_type, self.port_type, rate)
+            return rate * _GBPS_TO_BPS
+        raise ValueError(
+            f"port '{port_id}' has no bandwidth source: not in the per-port "
+            f"bandwidth map and no device spec rate table "
+            f"(soc_version={self.soc_version}, port_type={self.port_type}); "
+            f"legacy JSON static table / explicit per-port config must cover "
+            f"every queried port, or migrate to device yaml "
+            f"bandwidth.port_gbps (config/device/*.yaml, mandatory)")
 
     @property
     def soc_family(self) -> str:
@@ -519,7 +574,6 @@ class SimConfig:
             topo_type="8p_server",
             port_bandwidth={},
             all_port_bandwidths={},
-            default_port_bandwidth=53.125e9,
             soc_version=_SOC_VERSION_DEFAULT,
             hbm_bandwidth=4e12,
             hbm_utilization=0.7,

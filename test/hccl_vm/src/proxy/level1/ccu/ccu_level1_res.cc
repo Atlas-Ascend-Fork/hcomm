@@ -654,7 +654,7 @@ namespace CcuSim {
     {
         const auto* spec = CurrDeviceSpec("SyncSlotNum");
         if (spec == nullptr) {
-            HCCL_VM_ERROR("SyncSlotNum: device spec unavailable, sync slots fall back to 0（不预留同步区）");
+            HCCL_VM_ERROR("SyncSlotNum: device spec unavailable, sync slots fall back to 0 (no sync region reserved)");
             return 0;
         }
         return spec->reservedSyncSlots;

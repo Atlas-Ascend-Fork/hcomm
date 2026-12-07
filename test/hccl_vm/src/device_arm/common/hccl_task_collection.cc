@@ -20,7 +20,7 @@ int32_t InsertTaskToCollectionDev(const HcclTaskMetaData* task)
 {
     // 1. 入参合法性检查（避免空指针访问）
     if (task == nullptr) {
-        HCCL_VM_ERROR("错误：输入任务指针 task 不能为空！");
+        HCCL_VM_ERROR("Error: input task pointer task must not be null!");
         return -1;
     }
 
@@ -38,7 +38,7 @@ int32_t InsertTaskToCollectionDev(const HcclTaskMetaData* task)
     // 4. 将设备侧任务写入当前进程对应的任务表
     auto ret = sim::operation::InsertOpTask(opTaskInfo, true);
     if (ret != 0) {
-        HCCL_VM_ERROR("错误：插入任务到数据库失败 - {}", ret);
+        HCCL_VM_ERROR("Error: failed to insert task into database - {}", ret);
         return ret;
     }
     return 0;

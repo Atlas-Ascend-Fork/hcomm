@@ -214,6 +214,182 @@ static HcclResult AcquireThreadPool(
     return HCCL_SUCCESS;
 }
 
+// ==================== HostDPU 新流程（THREAD_TYPE_CPU）DPU 子池 ====================
+// DPU 线程行 = engine 复合标记 + 虚拟流号（不入 Stream 表）+ shadow 流（仅供 ResGetInfo）。
+// 池化对齐真实 ThreadMgr（同 (commId, 0x80|engine) 复用 + max 补 Notify）；常规池按裸
+// CommEngine 查询永不命中哨兵行，天然隔离。
+// shadow 流缓存：ThreadHandle→流表流句柄，不落 DB 行；ResGetInfo 未命中懒建，任务永不挂其上。
+static std::mutex g_dpuShadowStreamMapMtx;
+static std::map<ThreadHandle, aclrtStream> g_dpuShadowStreamMap;
+
+/**
+ * @brief 为指定设备分配 DPU 线程 slot（[0,31] 从 0 起，永不回收）。
+ *        slot 高水位 = 段内 DPU 行计数（按 engine 哨兵过滤；行永不回收，旧任务仍引用旧 streamId）；
+ *        计满 32 拒绝，与业务 hostDPU 线程上限一致。
+ * @param deviceKey 输入：Device 表主键。
+ * @param slot      输出：分配到的槽位号。
+ * @return HcclResult 成功返回 HCCL_SUCCESS，槽位耗尽/查询失败返回错误码。
+ */
+static HcclResult AllocateDpuThreadSlot(uint64_t deviceKey, uint32_t& slot)
+{
+    const uint64_t segBase = HcclSim::DPU_VIRTUAL_STREAM_BASE + deviceKey * HcclSim::DPU_VIRTUAL_STREAM_MAX_THREADS;
+    auto seg = sim::runtime::Db::GetByPred<sim::runtime::HcclThread>(HcclSim::Storage::And(
+        HcclSim::Storage::Ge(&sim::runtime::HcclThread::streamId, segBase),
+        HcclSim::Storage::Lt(&sim::runtime::HcclThread::streamId, segBase + HcclSim::DPU_VIRTUAL_STREAM_MAX_THREADS)));
+    if (!seg.ok()) {
+        HCCL_VM_ERROR("query device segment failed, deviceKey={:d}", deviceKey);
+        return HCCL_E_INTERNAL;
+    }
+    uint32_t dpuRows = 0;
+    for (const auto& row : *seg) {
+        if (sim::runtime::IsDpuEngine(row.engine)) {
+            ++dpuRows;
+        }
+    }
+    if (dpuRows >= HcclSim::DPU_VIRTUAL_STREAM_MAX_THREADS) {
+        HCCL_VM_ERROR(
+            "DPU thread slots exhausted, deviceKey={:d}, cap={:d}", deviceKey, HcclSim::DPU_VIRTUAL_STREAM_MAX_THREADS);
+        return HCCL_E_INTERNAL;
+    }
+    slot = dpuRows;
+    return HCCL_SUCCESS;
+}
+
+/**
+ * @brief 创建 DPU 线程行（含逐条 Notify、shadow 流与失败回滚）。
+ *
+ * 与 CreateStreamThreadRecord 的差异：①engine 存复合标记 0x80|真实engine（问题 A）；
+ * ②streamId = 虚拟流号（MakeDpuVirtualStreamId，不入 Stream 表——任务归属标签与 slot 载体）；
+ * ③同步建 shadow 流表流并登记进程内 map（B.3 乙：供 HcclThreadResGetInfo 返回真句柄，
+ * 任务永不挂它）。Notify 行按 ThreadConfig 口径照建（对 DPU 行降级为纯记账，B.2 方案 iv：
+ * DPU 编码为索引制，不查 Notify 行）。
+ *
+ * @param commId      输入：通信域 id。
+ * @param engine      输入：调用方传入的真实通信引擎类型。
+ * @param notifyNum   输入：线程携带的 Notify 数量（ThreadConfig.notifyNumPerThread）。
+ * @param createCtxId 输入：Notify 记录的 create_ctx_id。
+ * @param deviceKey   输入：Device 表主键（虚拟流编号分量）。
+ * @param thread      输出：返回的线程句柄（DB 主键）。
+ * @return HcclResult 成功返回 HCCL_SUCCESS，否则返回对应错误码。
+ */
+static HcclResult CreateDpuThreadRecord(
+    uint64_t commId, CommEngine engine, uint32_t notifyNum, uint64_t createCtxId, uint64_t deviceKey,
+    ThreadHandle* thread)
+{
+    uint32_t slot = 0;
+    HcclResult ret = AllocateDpuThreadSlot(deviceKey, slot);
+    if (ret != HCCL_SUCCESS) {
+        return ret;
+    }
+
+    sim::runtime::HcclThread hcclThread{};
+    hcclThread.commId = commId;
+    hcclThread.engine = sim::runtime::HCCL_VM_DPU_ENGINE_SENTINEL | static_cast<uint8_t>(engine); // 复合标记
+    hcclThread.notifyNum = static_cast<uint16_t>(notifyNum);
+    hcclThread.streamId = HcclSim::MakeDpuVirtualStreamId(deviceKey, slot); // 虚拟流号，不入 Stream 表
+
+    // 逐条创建 Notify 记录：device_notify_seq / value 不填写，create_ctx_id 取自 runner
+    for (uint32_t n = 0; n < notifyNum; ++n) {
+        sim::runtime::Notify notify{};
+        notify.create_ctx_id = createCtxId;
+        auto nidResult = sim::runtime::Db::Add<sim::runtime::Notify>(notify);
+        if (!nidResult.ok()) {
+            HCCL_VM_ERROR("failed to add Notify record (n={:d})", n);
+            ReleaseThreadNotifies(hcclThread);
+            return HCCL_E_INTERNAL;
+        }
+        hcclThread.notifyId[n] = static_cast<uint32_t>(notify.id);
+    }
+
+    // shadow 流表流：只服务 ResGetInfo 查询；行内 streamId 保持虚拟号。
+    // 创建失败时回滚 Notify；shadow 流本身永不销毁（泄漏上界 ≤32/设备，slot 域封顶，
+    // 进程生命周期内无害，留通信域销毁钩子备将来收口）。
+    aclrtStream shadowStream = nullptr;
+    if (aclrtCreateStream(&shadowStream) != ACL_SUCCESS) {
+        HCCL_VM_ERROR("aclrtCreateStream(shadow) failed");
+        ReleaseThreadNotifies(hcclThread);
+        return HCCL_E_INTERNAL;
+    }
+
+    if (!sim::runtime::Db::Add<sim::runtime::HcclThread>(hcclThread).ok()) {
+        HCCL_VM_ERROR("failed to add HcclThread record");
+        ReleaseThreadNotifies(hcclThread);
+        return HCCL_E_INTERNAL;
+    }
+    *thread = static_cast<ThreadHandle>(hcclThread.id);
+    {
+        std::lock_guard<std::mutex> lock(g_dpuShadowStreamMapMtx);
+        g_dpuShadowStreamMap[*thread] = shadowStream;
+    }
+    HCCL_VM_INFO(
+        "commId={:d}, engine={:d}(real), slot={:d}, streamId={:d}(virtual), thread={:d}, notifyNum={:d}", commId,
+        static_cast<int>(engine), slot, hcclThread.streamId, *thread, notifyNum);
+    return HCCL_SUCCESS;
+}
+
+/**
+ * @brief DPU 线程子池获取：复用已有 → 按需补 Notify → 只建缺口。
+ *
+ * 池键 = (commId, 0x80|engine) 复合标记（保留 engine 维度），与常规 AcquireThreadPool
+ * 物理隔离；复用线程按 max 语义补 Notify（SupplementDedicatedThreadNotify），仅为差额
+ * 新建 DPU 行（虚拟流 + shadow 流）。新建失败回滚缺口部分（复用线程的 Notify 补充
+ * 保持只增不减，不回退）。
+ *
+ * @param commId        输入：通信域 id。
+ * @param engine        输入：真实通信引擎类型。
+ * @param threadNum     输入：本次请求线程数（非零，调用方已校验）。
+ * @param notifyTargets 输入：每条线程的目标 Notify 数。
+ * @param threads       输出：线程句柄数组；失败时新建部分回滚清零。
+ * @return HcclResult 成功返回 HCCL_SUCCESS，其他失败。
+ */
+static HcclResult AcquireDpuThreadPool(
+    uint64_t commId, CommEngine engine, uint32_t threadNum, const uint32_t* notifyTargets, ThreadHandle* threads)
+{
+    sim::runtime::Runner runner;
+    if (!sim::runtime::GetCurrRunnerTls(g_cur_server_key, runner)) {
+        HCCL_VM_ERROR("GetCurrRunnerTls failed");
+        return HCCL_E_INTERNAL;
+    }
+    const auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
+    if (!optComm.ok()) {
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
+        return HCCL_E_INTERNAL;
+    }
+    // deviceKey 取通信域行 device_id（虚拟流编号分量，全局唯一）
+    const uint64_t deviceKey = optComm->device_id;
+
+    auto pool = sim::runtime::Db::GetByPred<sim::runtime::HcclThread>(HcclSim::Storage::And(
+        HcclSim::Storage::Eq(&sim::runtime::HcclThread::commId, commId),
+        HcclSim::Storage::Eq(
+            &sim::runtime::HcclThread::engine,
+            sim::runtime::HCCL_VM_DPU_ENGINE_SENTINEL | static_cast<uint8_t>(engine))));
+    if (!pool.ok()) {
+        HCCL_VM_ERROR("query DPU thread pool failed, commId={:d}", commId);
+        return HCCL_E_INTERNAL;
+    }
+    for (uint32_t i = 0; i < threadNum; ++i) {
+        threads[i] = 0u;
+    }
+
+    const uint32_t reuseNum = std::min(static_cast<uint32_t>(pool->size()), threadNum);
+    for (uint32_t i = 0; i < reuseNum; ++i) {
+        threads[i] = static_cast<ThreadHandle>((*pool)[i].id);
+        HcclResult ret = SupplementDedicatedThreadNotify(threads[i], notifyTargets[i], runner.current_ctx_id);
+        if (ret != HCCL_SUCCESS) {
+            return ret;
+        }
+    }
+    for (uint32_t i = reuseNum; i < threadNum; ++i) {
+        HcclResult ret
+            = CreateDpuThreadRecord(commId, engine, notifyTargets[i], runner.current_ctx_id, deviceKey, &threads[i]);
+        if (ret != HCCL_SUCCESS) {
+            RollbackNewThreads(threads, reuseNum, i);
+            return ret;
+        }
+    }
+    return HCCL_SUCCESS;
+}
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -451,6 +627,20 @@ HcclResult HcclThreadAcquireWithConfig(
     for (uint32_t i = 0; i < threadNum; ++i) {
         notifyTargets[i] = config[i].notifyNumPerThread;
     }
+
+    // THREAD_TYPE_CPU = HostDPU 新流程（hccl 全调用点唯一： 其余 3 处均 THREAD_TYPE_TS——走 DPU 子池（复合标记键 +
+    // 虚拟流 + shadow 流） 与常规池物理隔离；
+    if (type == THREAD_TYPE_CPU) {
+        ret = AcquireDpuThreadPool(commId, engine, threadNum, notifyTargets.data(), threads);
+        if (ret != HCCL_SUCCESS) {
+            return ret;
+        }
+        HCCL_VM_INFO(
+            "success(dpu), commId={:d}, engine={:d}(real), threadNum={:d}, thread[0]={:d}", commId,
+            static_cast<int>(engine), threadNum, threads[0]);
+        return HCCL_SUCCESS;
+    }
+
     ret = AcquireThreadPool(commId, engine, threadNum, notifyTargets.data(), threads);
     if (ret != HCCL_SUCCESS) {
         return ret;
@@ -907,6 +1097,33 @@ HcclThreadResGetInfo(HcclComm comm, ThreadHandle thread, ThreadResType resType, 
     if (!optThread.ok()) {
         HCCL_VM_ERROR("{}: HcclThread {:d} not found", __func__, thread);
         return HCCL_E_INTERNAL;
+    }
+
+    // DPU 行的 streamId 是虚拟流号（不入 Stream 表），直接外发会被运行时层按约定查流表报 "stream not found"；经 shadow
+    // 流表流返回真句柄。 map 未命中时懒建（跨进程查询场景：行经 shm Db 可见而 map 进程私有，任一合法流均可——任务永不挂
+    // shadow 流，空 lane 不进 checker 图）。普通行行为不变。
+    if (sim::runtime::IsDpuEngine(optThread->engine)) {
+        aclrtStream shadowStream = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(g_dpuShadowStreamMapMtx);
+            const auto it = g_dpuShadowStreamMap.find(thread);
+            if (it != g_dpuShadowStreamMap.end()) {
+                shadowStream = it->second;
+            }
+        }
+        if (shadowStream == nullptr) {
+            if (aclrtCreateStream(&shadowStream) != ACL_SUCCESS) {
+                HCCL_VM_ERROR("aclrtCreateStream(shadow lazy) failed, thread={:d}", thread);
+                return HCCL_E_INTERNAL;
+            }
+            std::lock_guard<std::mutex> lock(g_dpuShadowStreamMapMtx);
+            g_dpuShadowStreamMap[thread] = shadowStream;
+        }
+        *reinterpret_cast<ThreadResTypeStream*>(info) = shadowStream;
+        HCCL_VM_INFO(
+            "success(dpu shadow), thread={:d}, virtualStreamId={:d}, shadowStream={:p}", thread, optThread->streamId,
+            shadowStream);
+        return HCCL_SUCCESS;
     }
 
     // 从数据库读取存储的 stream 地址，转换回指针类型

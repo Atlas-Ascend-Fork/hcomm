@@ -320,7 +320,10 @@ compute:
 #       2=device连交换机→clos，3=d2h 端口单独走 d2h_gbps）；运行时经 db Link.type
 #       （0=peer2peer→direct / 1=peer2net→clos）+ EndPointPortMapping/Port join
 #       得到 per-device 的端口角色（db_reader.load_port_roles）。
-#     port_type: db Server.port_type（x2/x4，server/pod 拓扑配置 port_type 字段）。
+#     port_type: db Server.port_type（x2/x4，server/pod 拓扑配置 port_type 字段，
+#       server 级声明：该 server 全部端口同宽度，未配置缺省 x4）。**端口宽度只由
+#       port_type 决定，与端口是否有 Link 记录无关**——无 Link 记录的端口
+#       linktype 缺省取 clos，同样按 port_type 查本表派生。
 #     (linktype, port_type) 组合缺失 → fail-fast 报错，不静默回退。
 #
 #   ★ 速率值由原 light_performance/sim_config.json 的 ascend960_x2 / ascend960_x4
@@ -336,7 +339,6 @@ bandwidth:
   hbm_gbps:          4000.0     # HBM 带宽 (GBps)，用于 Reduce_Inline / Memcpy
   hbm_utilization:   0.7        # HBM 带宽利用率，有效带宽 = hbm_gbps × hbm_utilization
   hbm_latency_us:    0.05       # HBM 固定时延 (us)
-  default_port_gbps: 53.125     # 角色未知/未建链端口的默认带宽 (GBps)
   d2h_gbps:          50.0       # DPU d2h (Device-to-Host) 单卡可用带宽 (GBps)，不受 port_type 影响
   d2h_utilization:   0.8        # d2h 带宽利用率
 

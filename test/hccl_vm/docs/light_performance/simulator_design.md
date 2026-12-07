@@ -1636,9 +1636,8 @@ result = sim.run(trace_filepath=None, max_trace_events=0)   # → dict
 | `remote_record_delay` | float | `1e-6` | 远端 record 固定耗时；device yaml `notify_latency_us.remote_record` 注入 |
 | `local_wait_delay` | float | `30e-9` | 本地 wait 固定耗时；device yaml `notify_latency_us.local_wait` 注入 |
 | `remote_wait_delay` | float | `1e-6` | 远端 wait / 未匹配本地 wait 固定耗时；device yaml `notify_latency_us.remote_wait` 注入 |
-| `port_bandwidth` | dict | `{}` | `"die/port"` → 带宽（B/s）。派生模式下由 `with_device_ports()` 按 device yaml 速率表 × db 端口角色逐 device 生成；一个 eid 可对应多端口，总带宽求和 |
-| `port_gbps` | dict? | `None` | device yaml `bandwidth.port_gbps` 速率常数表 `{linktype: {port_type: GBps}}`（`apply_bandwidth_spec` 注入）；None 表示未注入，端口回退 `default_port_bandwidth` |
-| `default_port_bandwidth` | float | `53.125e9` | 角色未知/未建链端口默认带宽（425 Gbps = 53.125 GBps）；device yaml `bandwidth.default_port_gbps` 注入 |
+| `port_bandwidth` | dict | `{}` | `"die/port"` → 带宽（B/s）。派生模式下由 `with_device_ports()` 按 device yaml 速率表 × db 端口角色逐 device 生成（仅覆盖有角色记录的端口，其余端口由 `get_port_bandwidth()` 按 port_type 查速率表派生）；一个 eid 可对应多端口，总带宽求和 |
+| `port_gbps` | dict? | `None` | device yaml `bandwidth.port_gbps` 速率常数表 `{linktype: {port_type: GBps}}`（`apply_bandwidth_spec` 注入）；None 表示未注入（legacy JSON 静态表/显式 per-port 配置），此时表外端口查询 **fail-fast 报错**（无静态默认带宽回退，device spec 为必选项） |
 | `soc_version` | str | `"Ascend950"` | 芯片版本，权威来源 db `Device.soc_version`（集群配置 `soc_version` 字段经 servers_info.json 入库）。按最长前缀匹配 device yaml（`device_spec.match_device_spec`），零命中报错 |
 | `port_type` | str | `"x4"` | 端口类型（`x2`/`x4`），权威来源 db `Server.port_type`（server/pod 拓扑配置 `port_type` 字段经 servers_info.json 入库）。作为速率表宽度键 `port_gbps[linktype][port_type]`；ascend950 只有 x4 端口，`x2` 组合缺失报错 |
 | `hbm_bandwidth` | float | `4e12` | 片上内存带宽，用于 Reduce_Inline/Memcpy；device yaml `bandwidth.hbm_gbps` 注入（JSON 单位 GBps） |
@@ -1653,28 +1652,43 @@ result = sim.run(trace_filepath=None, max_trace_events=0)   # → dict
 
 #### 端口带宽派生（`port_gbps[linktype][port_type]`，取代静态表）
 
-per-port 带宽**不再静态配置**，运行时纯函数派生（`SimConfig.with_device_ports`）：
+per-port 带宽**不再静态配置**，运行时纯函数派生（`SimConfig.with_device_ports` /
+`SimConfig.get_port_bandwidth`）：
 
 ```
 bw(port) = port_gbps[linktype][port_type]        # GBps → ×1e9 → B/s
 ```
 
+**端口宽度（x2/x4）只由 `port_type` 决定，与端口是否有 Link/角色记录无关**
+（`port_type` 为 server 级拓扑配置字段，声明该 server 全部端口的宽度；
+未配置或配置为 x4 时全部端口按 x4 计算）：
+
 | 输入 | 来源 | 说明 |
 |------|------|------|
-| `linktype`（direct/clos） | db `Link.type`（0=peer2peer→direct，1=peer2net→clos；`topo_ascend_cluster_parser.cc AddLinkInfo` 写入）join `EndPointPortMapping` + `Port` → **per-device** 端口角色（`db_reader.load_port_roles`） | 拓扑权威为 server/pod 配置 `pin_map`（1=直连，2=连交换机，3=d2h）；旧库 `Link.type` 恒 0 时按 `remote_endpoint_id != 0` 口径兼容判定 |
-| `port_type`（x2/x4） | db `Server.port_type`（既有链路） | 速率表宽度键 |
+| `linktype`（direct/clos） | db `Link.type`（0=peer2peer→direct，1=peer2net→clos；`topo_ascend_cluster_parser.cc AddLinkInfo` 写入）join `EndPointPortMapping` + `Port` → **per-device** 端口角色（`db_reader.load_port_roles`） | 拓扑权威为 server/pod 配置 `pin_map`（1=直连，2=连交换机，3=d2h）；旧库 `Link.type` 恒 0 时按 `remote_endpoint_id != 0` 口径兼容判定。**仅覆盖有 Link 记录的端口**；无记录端口 linktype 缺省取 `clos`（交换网形态，无 clos 档时取任一含该宽度的档位，`SimConfig._default_link_type`） |
+| `port_type`（x2/x4） | db `Server.port_type`（server/pod 拓扑配置 `port_type` 字段，server 级声明、缺省 `x4`） | 速率表宽度键，**全部端口统一生效**（不按是否有记录区分） |
 | 速率常数 | device yaml `bandwidth.port_gbps` | ascend950：`{direct: {x4: 48.0}, clos: {x4: 53.125}}`；ascend960：`{direct/clos: {x4: 53.125, x2: 26.5625}}`（x2 为 x4 一半，直连与 clos 同速） |
 
 - **d2h 端口**不入角色表（HOST 层不建 `Link` 行），`get_port_bandwidth("d2h")`
   恒走 `d2h_bandwidth`；
 - `(linktype, port_type)` 组合在速率表缺失 → **fail-fast 报错**（如
-  ascend950+x2）；角色未知/未建链端口被查询 → 回退 `default_port_bandwidth`
-  并打 WARNING；
+  ascend950+x2）；角色未知/未建链端口被查询 → **同样按 `port_type` 查速率表
+  派生**（linktype 缺省 clos，INFO 日志）——修复了旧版"有 Link 记录的端口按
+  port_type 宽度、无记录端口回退按 x4 标定的 `default_port_gbps` 静态值"
+  导致 x2 拓扑下带宽口径不一致的问题（`default_port_gbps`/
+  `default_port_bandwidth` 已随之删除，不再保留静态默认带宽回退）；
 - 派生为 **per-device**（`port_roles[device_id]`），修复了旧静态表对
   1dpod64 等多 device_group 拓扑只能取一张表导致的失真（group2 交换口曾被
   误配直连速率 48）；
-- 无 db（standalone `simulator/__main__.py`）或旧库无 Link 数据时不派生，
-  端口回退 `default_port_bandwidth`（除非 JSON 显式给 per-port 表）。
+- 无 db（standalone `simulator/__main__.py`）或旧库无 Link 数据时不做
+  per-device 角色派生，端口带宽仍按 `port_gbps[缺省 linktype][port_type]`
+  查速率表（除非 JSON 显式给 per-port 表）；速率表未注入（legacy JSON）时
+  无默认带宽回退，表外端口查询直接 fail-fast 报错。
+- **device spec 为性能仿真必选项**：目录定位失败（无 `config/device`，
+  显式指定/环境变量路径无效，自动上溯两级均未命中）或 yaml 解析/匹配失败
+  → 直接报错中止（`load_bandwidth_spec_for_soc` raise，各入口不再"回退内置
+  默认值"）；legacy JSON 中残留 `default_port_bandwidth` 键、device yaml 中
+  残留 `default_port_gbps` 键均报"no longer supported"错误（帮助迁移）。
 
 server/pod 拓扑配置文件的 `port_type` 字段（`x2`/`x4`，缺省 `x4`，非法值报错；
 ascend950 拓扑配置 `x2` 由 `generate_server_topo.sh`/`generate_cluster_topo.sh`

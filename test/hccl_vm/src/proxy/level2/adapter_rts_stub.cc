@@ -46,14 +46,14 @@ extern "C" {
 int RaIsFirstUsed(int insId)
 {
     (void)insId;
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaIsLastUsed(int insId)
 {
     (void)insId;
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -61,7 +61,7 @@ int ibv_get_cq_event_stub(struct ibv_comp_channel* channel, struct ibv_cq** cq, 
 {
     (void)cq;
     (void)cq_context;
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     if (!channel) {
         HCCL_VM_ERROR("channel is null");
         return -1;
@@ -73,7 +73,7 @@ void ibv_ack_cq_events_stub(struct ibv_cq* cq, unsigned int nevents)
 {
     (void)cq;
     (void)nevents;
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return;
 }
 
@@ -83,7 +83,7 @@ void ibv_query_qp_stub(struct ibv_qp* qp, struct ibv_qp_attr* attr, int attr_mas
     (void)attr;
     (void)attr_mask;
     (void)init_attr;
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return;
 }
 
@@ -92,7 +92,7 @@ int32_t UtraceCreateWithAttr(int32_t tracerType, const char* objName, const Trac
     (void)(tracerType);
     (void)(objName);
     (void)(attr);
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -101,14 +101,14 @@ HcclResult UtraceSubmit(int32_t handle, const void* buffer, uint32_t bufSize)
     (void)(handle);
     (void)(buffer);
     (void)(bufSize);
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return HCCL_SUCCESS;
 }
 
 int32_t UtraceSetGlobalAttr(const TraceGlobalAttr* attr)
 {
     (void)(attr);
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -116,14 +116,14 @@ int32_t UtraceSave(TracerType tracerType, bool syncFlag)
 {
     (void)(tracerType);
     (void)(syncFlag);
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 void UtraceDestroy(int32_t handle)
 {
     (void)(handle);
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return;
 }
 
@@ -136,7 +136,7 @@ int ibv_exp_post_send_stub(
     (void)bad_wr;
     (void)ext_attr;
     (void)ext_resp;
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -149,7 +149,7 @@ int ibv_ext_post_send_stub(
     (void)bad_wr;
     (void)ext_attr;
     (void)ext_resp;
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 

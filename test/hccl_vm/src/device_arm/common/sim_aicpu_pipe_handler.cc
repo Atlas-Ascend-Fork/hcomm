@@ -34,10 +34,11 @@
 namespace sim {
 
 namespace {
-    std::map<std::string, void*> g_commPoolMappings;
+    // 通信域池映射：memName → {映射基址, 池大小}
+    std::map<std::string, std::pair<void*, size_t>> g_commPoolMappings;
 
     // HostDPU 排空屏障：等待 aicpu kernel 返回前等 DPU 侧 ci==pi 排空
-    // pi/ci 地址取自 namecard kernel 的 sqDesc（device 进程内有效）
+    // pi/ci 取自 namecard kernel 的 sqDesc，生命周期随通信域池映射（释放时按区间清除）
     std::vector<std::pair<uint64_t, uint64_t>> g_dpuSqCursors; // {piAddr, ciAddr}
 
     void CaptureDpuSqNamecard(const void* argsPtr)
@@ -75,14 +76,30 @@ namespace {
             }
         }
     }
+
+    // 映射释放时按区间清除其内 SQ 游标，防 DrainDpuSq 轮询悬空/被复用地址
+    void PurgeDpuSqCursorsInRange(const void* base, size_t size)
+    {
+        const char* lo = static_cast<const char*>(base);
+        const char* hi = lo + size;
+        g_dpuSqCursors.erase(
+            std::remove_if(
+                g_dpuSqCursors.begin(), g_dpuSqCursors.end(),
+                [&](const auto& cur) {
+                    const char* pi = reinterpret_cast<const char*>(cur.first);
+                    return pi >= lo && pi < hi;
+                }),
+            g_dpuSqCursors.end());
+    }
 } // namespace
 
 void CleanupCommPoolMappings()
 {
     for (const auto& entry : g_commPoolMappings) {
-        ShmClose(entry.second);
+        ShmClose(entry.second.first);
     }
     g_commPoolMappings.clear();
+    g_dpuSqCursors.clear(); // 游标与映射同生命周期，进程收尾一并清空
 }
 
 int HandlePipeCmdSetDevId(uint8_t* payload, uint32_t payloadLen)
@@ -115,7 +132,7 @@ int HandlePipeCmdGetDevPtr(uint8_t* payload, uint32_t payloadLen)
     if (req->useCommPool) {
         const auto it = g_commPoolMappings.find(req->memName);
         if (it != g_commPoolMappings.end()) {
-            shmptr = it->second;
+            shmptr = it->second.first;
         } else {
             size_t poolSize = 0;
             // 不使用按池名缓存的 AcquireMemByName：每次 ShmOpen 都建立独立 MAP_SHARED 映射。
@@ -126,7 +143,7 @@ int HandlePipeCmdGetDevPtr(uint8_t* payload, uint32_t payloadLen)
                 shmptr = nullptr;
             }
             if (shmptr != nullptr) {
-                g_commPoolMappings.emplace(req->memName, shmptr);
+                g_commPoolMappings.emplace(req->memName, std::make_pair(shmptr, poolSize));
             }
         }
     } else {
@@ -276,7 +293,8 @@ int HandlePipeCmdFreeDevPtr(uint8_t* payload, uint32_t payloadLen)
     DevMemOpPayload* req = reinterpret_cast<DevMemOpPayload*>(payload);
     const auto it = g_commPoolMappings.find(req->memName);
     if (it != g_commPoolMappings.end()) {
-        ShmClose(it->second);
+        PurgeDpuSqCursorsInRange(it->second.first, it->second.second);
+        ShmClose(it->second.first);
         g_commPoolMappings.erase(it);
     } else {
         sim::MemoryManager::GetInstance().ReleaseMemByName(req->memName);

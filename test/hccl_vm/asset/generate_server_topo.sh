@@ -20,8 +20,8 @@
 #      - Host IP: 1.1.0.0 (固定为AA.BB.0.0，仅供host使用)
 #      - Device port IPs: 1.1.0.1, 1.1.0.2, ... 依次递增 (从0.1开始，d2h端口也从此段分配)
 #      - IP→EID: 在IPV4地址基础上，按EID分配规则填充高位字段
-#        | 127~92 |   91~88   | 87~86 | 85~80 | 79~32 |    31~0    |
-#        |  全0   | sp id[8:5]| die id| 端口号 |  全0  | IPV4地址   |
+#        | 127~104 |  103~96   |   95~88    | 87~86 | 85~80 | 79~32 |    31~0    |
+#        |   全0   | sp id[20:13]| sp id[12:5] | die id| 端口号 |  全0  | IPV4地址   |
 #        端口类型按文档"PG端口和物理端口说明"划分:
 #          - PG端口: 仅当port_group对应ports列表中有多个物理端口时, 端口号固定为0x3F
 #          - 普通物理端口: 单个"die/port"端口的portGroup或未在port_group中指定的端口,
@@ -1121,8 +1121,10 @@ EID_PG_PORT_NUM = 0x3F
 def build_eid_string(ip, superpod_id=0, die_id=0, port_num=0):
     """按EID地址分配规则构造128bit EID字符串 (与allocate_eid.sh保持一致):
     EID布局(位序从高到低, 共128bit):
-      127~92: 保留位, 固定全0
-      91~88:  super pod id[8:5] (super pod id的第8~5位, 低5位由IPV4的superpod段承载)
+      127~104: 保留位, 固定全0
+      103~96:  super pod id[20:13] (eid[3]; 超节点数>8192时非零)
+      95~88:   super pod id[12:5] (eid[4]; 低5位[4:0]由IPV4的superpod段承载;
+               超节点数<=511时仅低4位[8:5]非零, 与旧4bit编码逐字节兼容)
       87~86:  die id
       85~80:  端口号 (普通物理端口0-62; PG端口固定0x3F)
       79~32:  保留位, 固定全0
@@ -1139,7 +1141,12 @@ def build_eid_string(ip, superpod_id=0, die_id=0, port_num=0):
     """
     ip_bytes = socket.inet_pton(socket.AF_INET, ip)
     eid = bytearray(URMA_EID_LEN)
-    eid[4] = (superpod_id >> 5) & 0xF                      # 91~88: super pod id[8:5]
+    # super pod id高位[20:5]承载于eid[3..4](低5位[4:0]由IPV4 superpod段承载):
+    #   eid[4]=sp_id[12:5](95~88), eid[3]=sp_id[20:13](103~96)。
+    # superpod_id<=511时sp_high<=15, 仅eid[4]低4位([8:5])非零且eid[3]=0, 与旧4bit编码逐字节兼容。
+    sp_high = superpod_id >> 5
+    eid[4] = sp_high & 0xFF                                # 95~88: super pod id[12:5]
+    eid[3] = (sp_high >> 8) & 0xFF                         # 103~96: super pod id[20:13]
     eid[5] = ((die_id & 0x3) << 6) | (port_num & 0x3F)     # 87~86: die id; 85~80: 端口号
     eid[12:16] = ip_bytes                                  # 31~0: IPV4地址
     hex_str = ''.join(f'{b:02x}' for b in eid)
@@ -2354,20 +2361,29 @@ def build_board_rootinfo(board_id):
                         # RsGetIpv6ScopeId失败; 与C++侧ranktable的GetLocalHostIp处理对齐。
                         # EID分配照旧占用序号, 保证DEVICE层EID编号与既有产物一致。
                         group_position, _ = resolve_position_protocols(group.get('position'), group.get('protocols'))
+                        group_is_uboe = is_uboe_protocol_group(group)
                         if group_position == 'HOST':
                             pg_addr_type = 'IPV4'
                             pg_addr_value = get_local_host_ip()
+                            pg_plane_id = build_plane_id(group.get('plane_id', 0))
+                        elif group_is_uboe:
+                            # UBOE DEVICE层: hcomm TP属性下发(sip/dip, inet_pton AF_INET)强制点分IPv4,
+                            # 下发EID内嵌IPv4(低32位), 与C++ ranktable isUboeLayer分支/真机LayerAddUBOE对齐
+                            pg_addr_type = 'IPV4'
+                            pg_addr_value = ip_addr
+                            pg_plane_id = 'plane_uboe'
                         else:
                             pg_addr_type = 'EID'
                             # rootinfo 与真机格式对齐: addr 不带 0x 前缀
                             pg_addr_value = eid_str[2:] if eid_str.startswith('0x') else eid_str
+                            pg_plane_id = build_plane_id(group.get('plane_id', 0))
 
-                        # Peer2Net端口: plane_id为"plane_pg_" + str(configured_plane_id), 默认0 → "plane_pg_0"
+                        # Peer2Net端口: plane_id为"plane_pg_" + str(configured_plane_id), 默认0 → "plane_pg_0"; UBOE固定plane_uboe
                         rank_addr_list.append({
                             'addr_type': pg_addr_type,
                             'addr': pg_addr_value,
                             'ports': port_strs,
-                            'plane_id': build_plane_id(group.get('plane_id', 0))
+                            'plane_id': pg_plane_id
                         })
                         total_eid_count += 1
 
@@ -2387,19 +2403,25 @@ def build_board_rootinfo(board_id):
                                     die_id, port_num = derive_eid_die_port(layer, [port_str])
                                     eid_str = build_eid_string(ip_addr, SUPERPOD_ID, die_id, port_num)
                                 port_counter += 1
-                                # HOST层同样下发本机真实IPv4 (group_position见上方主条目处理)
+                                # HOST层同样下发本机真实IPv4 (group_position见上方主条目处理); UBOE层下发点分IPv4
                                 if group_position == 'HOST':
                                     pp_addr_type = 'IPV4'
                                     pp_addr_value = get_local_host_ip()
+                                    pp_plane_id = build_plane_id(group.get('plane_id', 0))
+                                elif group_is_uboe:
+                                    pp_addr_type = 'IPV4'
+                                    pp_addr_value = ip_addr
+                                    pp_plane_id = 'plane_uboe'
                                 else:
                                     pp_addr_type = 'EID'
                                     # rootinfo 与真机格式对齐: addr 不带 0x 前缀
                                     pp_addr_value = eid_str[2:] if eid_str.startswith('0x') else eid_str
+                                    pp_plane_id = build_plane_id(group.get('plane_id', 0))
                                 rank_addr_list.append({
                                     'addr_type': pp_addr_type,
                                     'addr': pp_addr_value,
                                     'ports': [port_str],
-                                    'plane_id': build_plane_id(group.get('plane_id', 0))
+                                    'plane_id': pp_plane_id
                                 })
                                 total_eid_count += 1
 
@@ -2415,32 +2437,44 @@ def build_board_rootinfo(board_id):
                     port_strs.extend([f"{d['die_id']}/{p}" for p in get_peer2net_ports(d['die_id'], dev_id)])
 
                 ip_addr = alloc_endpoint_ip(port_counter)
-                # 无port_group配置时的回退分支: 聚合多端口按PG端口处理, 单端口按物理端口处理
-                die_id, port_num = derive_eid_die_port(layer, port_strs)
-                eid_str = build_eid_string(ip_addr, SUPERPOD_ID, die_id, port_num)
-                port_counter += 1
-
                 # 回退分支position与topo.json edge生成对齐(get_p2n_edges_info): 优先port_list
                 # 条目配置, 否则默认DEVICE; HOST层同样下发本机真实IPv4 (原因见port_group分支)
-                fb_position, _ = resolve_position_protocols('DEVICE', None)
+                fb_position, fb_protocols = resolve_position_protocols('DEVICE', None)
                 dev_pl_entries_fb = group_port_lists.get(dev_gid, {}).get('entries', parsed_port_lists)
                 if layer in dev_pl_entries_fb:
                     fb_item = dev_pl_entries_fb[layer][0]
-                    fb_position, _ = resolve_position_protocols(fb_item.get('position'), fb_item.get('protocols'))
+                    fb_position, fb_protocols = resolve_position_protocols(fb_item.get('position'), fb_item.get('protocols'))
+                fb_is_uboe = 'UBOE' in fb_protocols
+                # 无port_group配置时的回退分支: 聚合多端口按PG端口处理, 单端口按物理端口处理;
+                # UBOE协议端口EID高位全0(纯v4映射形态), 与port_group分支同规则
+                if fb_is_uboe:
+                    eid_str = build_eid_string(ip_addr, 0, 0, 0)
+                else:
+                    die_id, port_num = derive_eid_die_port(layer, port_strs)
+                    eid_str = build_eid_string(ip_addr, SUPERPOD_ID, die_id, port_num)
+                port_counter += 1
+
                 if fb_position == 'HOST':
                     fb_addr_type = 'IPV4'
                     fb_addr_value = get_local_host_ip()
+                    fb_plane_id = build_plane_id(0)
+                elif fb_is_uboe:
+                    # UBOE DEVICE层下发点分IPv4(hcomm TP sip/dip要求), 见port_group分支说明
+                    fb_addr_type = 'IPV4'
+                    fb_addr_value = ip_addr
+                    fb_plane_id = 'plane_uboe'
                 else:
                     fb_addr_type = 'EID'
                     # rootinfo 与真机格式对齐: addr 不带 0x 前缀
                     fb_addr_value = eid_str[2:] if eid_str.startswith('0x') else eid_str
+                    fb_plane_id = build_plane_id(0)
 
-                # Peer2Net端口: plane_id默认为"plane_pg_0"
+                # Peer2Net端口: plane_id默认为"plane_pg_0"; UBOE固定plane_uboe
                 rank_addr_list = [{
                     'addr_type': fb_addr_type,
                     'addr': fb_addr_value,
                     'ports': port_strs,
-                    'plane_id': build_plane_id(0)
+                    'plane_id': fb_plane_id
                 }]
                 total_eid_count += 1
 

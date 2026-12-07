@@ -86,6 +86,9 @@ protected:
     void TearDown() override
     {
         auto& executor = AivKernelExecutor::GetInstance();
+        // URMA output 视图不随 Reset 清理（只在换通信域时清），用例间必须显式复位，
+        // 否则上一个用例的视图会串进下一个用例的地址解析。
+        executor.SetUrmaOutputViews({});
         executor.ClearUbBufferInfosForTest();
         executor.Reset();
     }
@@ -240,6 +243,93 @@ TEST_F(AivTaskJsonTest, SerializeDataSlice_Ccl)
     EXPECT_EQ(j["size"], 0x200);
 }
 
+// ========== URMA output 视图解析 ==========
+
+// 每个 owner 的视图大小必须各取各的：AllToAllV / AllGatherV 各 rank 的 output 总量本来可以不同。
+TEST_F(AivTaskJsonTest, UrmaOutputViewsUsePerOwnerViewSize)
+{
+    auto& executor = AivKernelExecutor::GetInstance();
+    std::vector<SimUrmaOutputView> views(2);
+    views[0] = {10, 0x100000, 0x100};
+    views[1] = {11, 0x200000, 0x800};
+    executor.SetUrmaOutputViews(views);
+
+    RankId rank = UINT32_MAX;
+    AivDataSlice slice = executor.ResolveGlobalDataSlice(0x100080, 0x80, &rank);
+    EXPECT_EQ(slice.GetType(), AivBufferType::OUTPUT);
+    EXPECT_EQ(rank, 0U);
+    EXPECT_EQ(slice.GetDeviceId(), 10U);
+    EXPECT_EQ(slice.GetOffset(), 0x80U);
+
+    // 0x600 远超本 rank 自己的 outputSize（0x200），但仍在 owner1 的真实视图内：
+    // 若沿用本 rank 的视图大小，这里会解析失败并报 record error。
+    rank = UINT32_MAX;
+    slice = executor.ResolveGlobalDataSlice(0x200600, 0x100, &rank);
+    EXPECT_EQ(slice.GetType(), AivBufferType::OUTPUT);
+    EXPECT_EQ(rank, 1U);
+    EXPECT_EQ(slice.GetDeviceId(), 11U);
+    EXPECT_EQ(slice.GetOffset(), 0x600U);
+}
+
+// 相邻 owner 视图之间不能靠"本 rank 的放大视图"互相吞并：按 ownerRank 顺序匹配，
+// 首个命中即返回，owner 视图偏大就会把下一个 owner 的写误判成自己的。
+TEST_F(AivTaskJsonTest, UrmaOutputViewsDisambiguateAdjacentOwnerViews)
+{
+    auto& executor = AivKernelExecutor::GetInstance();
+    std::vector<SimUrmaOutputView> views(2);
+    views[0] = {10, 0x100000, 0x100};
+    views[1] = {11, 0x100100, 0x400};
+    executor.SetUrmaOutputViews(views);
+
+    // 0x100150 距 owner0 视图基址 0x150，已超出 owner0 的 0x100，只能属于 owner1；
+    // 若两个 owner 都套用本 rank 的视图大小（0x200），这里会被 owner0 抢先命中。
+    RankId rank = UINT32_MAX;
+    AivDataSlice slice = executor.ResolveGlobalDataSlice(0x100150, 0x10, &rank);
+    EXPECT_EQ(slice.GetType(), AivBufferType::OUTPUT);
+    EXPECT_EQ(rank, 1U);
+    EXPECT_EQ(slice.GetDeviceId(), 11U);
+    EXPECT_EQ(slice.GetOffset(), 0x50U);
+}
+
+// owner 视图的边界必须按真实大小收紧：越界 1 字节就不能再算成该 owner 的 OUTPUT 切片，
+// 否则真正越界写的 kernel 会被静默放行。
+TEST_F(AivTaskJsonTest, UrmaOutputViewsRespectOwnerViewSizeBoundary)
+{
+    auto& executor = AivKernelExecutor::GetInstance();
+    std::vector<SimUrmaOutputView> views(1);
+    views[0] = {10, 0x100000, 0x100};
+    executor.SetUrmaOutputViews(views);
+
+    RankId rank = UINT32_MAX;
+    const AivDataSlice lastByte = executor.ResolveGlobalDataSlice(0x1000FF, 1, &rank);
+    EXPECT_EQ(lastByte.GetType(), AivBufferType::OUTPUT);
+    EXPECT_EQ(rank, 0U);
+    EXPECT_EQ(lastByte.GetOffset(), 0xFFU);
+
+    rank = UINT32_MAX;
+    const AivDataSlice pastEnd = executor.ResolveGlobalDataSlice(0x100100, 1, &rank);
+    EXPECT_EQ(pastEnd.GetSize(), 0U);
+    EXPECT_EQ(rank, UINT32_MAX);
+}
+
+// 未参与本轮汇合的 owner 以 {0, 0} 占位，必须整条跳过，不能命中最前面的零区间。
+TEST_F(AivTaskJsonTest, UrmaOutputViewsSkipUnregisteredOwners)
+{
+    auto& executor = AivKernelExecutor::GetInstance();
+    std::vector<SimUrmaOutputView> views(3);
+    views[0] = {UINT32_MAX, 0, 0};
+    views[1] = {UINT32_MAX, 0, 0};
+    views[2] = {12, 0x300000, 0x100};
+    executor.SetUrmaOutputViews(views);
+
+    RankId rank = UINT32_MAX;
+    const AivDataSlice slice = executor.ResolveGlobalDataSlice(0x300040, 0x40, &rank);
+    EXPECT_EQ(slice.GetType(), AivBufferType::OUTPUT);
+    EXPECT_EQ(rank, 2U);
+    EXPECT_EQ(slice.GetDeviceId(), 12U);
+    EXPECT_EQ(slice.GetOffset(), 0x40U);
+}
+
 // ========== SerializeTaskBase ==========
 
 TEST_F(AivTaskJsonTest, SerializeTaskBase_AllFields)
@@ -384,6 +474,36 @@ TEST_F(AivTaskJsonTest, DynamicType_RecvFlag)
     EXPECT_EQ(j["payload"]["flagBuffer"]["deviceId"], 12);
     EXPECT_EQ(j["payload"]["flagBuffer"]["offset"], 0x300);
     EXPECT_EQ(j["payload"]["flagValue"], 88);
+}
+
+TEST_F(AivTaskJsonTest, DynamicType_TransValueThreeBytes)
+{
+    auto& executor = AivKernelExecutor::GetInstance();
+    AivDataSlice dst(AivBufferType::AIV_COMM, 11, 0x200, 0x5200, 8);
+    AivInlineValue<3> value{};
+    value.bytes[0] = 0x01;
+    value.bytes[1] = 0x02;
+    value.bytes[2] = 0x03;
+    auto task = std::make_shared<AivTaskTransValue<AivInlineValue<3>>>(dst, value, 0x1234ULL);
+
+    json j = SerializeTaskByDynamicType(executor, task);
+    EXPECT_EQ(j["taskTypeName"], "TransValue");
+    EXPECT_EQ(j["payload"]["valueSize"], 3);
+    EXPECT_EQ(j["payload"]["value"], 0x030201U);
+    EXPECT_FALSE(j["payload"].contains("valueBytes"));
+}
+
+TEST_F(AivTaskJsonTest, DynamicType_TransValueEightBytes)
+{
+    auto& executor = AivKernelExecutor::GetInstance();
+    AivDataSlice dst(AivBufferType::AIV_COMM, 11, 0x200, 0x5200, 8);
+    auto task = std::make_shared<AivTaskTransValue<uint64_t>>(dst, 0x0807060504030201ULL, 0x1234ULL);
+
+    json j = SerializeTaskByDynamicType(executor, task);
+    EXPECT_EQ(j["taskTypeName"], "TransValue");
+    EXPECT_EQ(j["payload"]["valueSize"], 8);
+    EXPECT_EQ(j["payload"]["value"], 0x0807060504030201ULL);
+    EXPECT_FALSE(j["payload"].contains("valueBytes"));
 }
 
 // ========== SerializeTaskArray ==========

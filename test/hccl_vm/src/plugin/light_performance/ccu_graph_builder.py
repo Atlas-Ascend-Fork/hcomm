@@ -115,6 +115,7 @@ from __future__ import annotations
 
 import logging
 import struct
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -2213,7 +2214,7 @@ def expand_ccu_graph(device_id: int, dev_type: int, placeholders: list,
     # 彼此并发不复用, 跨 mission 复用安全 (复用虚拟流的链内串行保证
     # 后一 mission 单元晚于前一 mission 单元)
     vstream_seq: dict = {}     # queue_key → 已创建 #v 序号
-    vstream_free: dict = {}    # queue_key → 前一 mission 释放的可复用 key
+    vstream_free: dict = {}    # queue_key → 前一 mission 释放的可复用 key (FIFO, deque 保证 popleft O(1))
     vstream_busy: dict = {}    # queue_key → 本 mission 占用中的 key
     prev_completion: dict = {}  # queue 流 id → 前一 mission 完成集
 
@@ -2247,13 +2248,13 @@ def expand_ccu_graph(device_id: int, dev_type: int, placeholders: list,
         # 进入本 mission: 前一 mission 的虚拟流全部释放 (其单元链上先于
         # 本 mission 任意单元, 时间轴无重叠)
         qkey = f"ccu_d{ctx.die_id}_q{ctx.first_placeholder.queue}"
-        free = vstream_free.setdefault(qkey, [])
+        free = vstream_free.setdefault(qkey, deque())
         free.extend(vstream_busy.get(qkey, ()))
         vstream_busy[qkey] = []
 
         unit_tails: list = []
         for unit_ids, parent_id in units:
-            vkey = free.pop(0) if free else None
+            vkey = free.popleft() if free else None
             if vkey is None:
                 vstream_seq[qkey] = vstream_seq.get(qkey, 0) + 1
                 vkey = f"{qkey}#v{vstream_seq[qkey]}"

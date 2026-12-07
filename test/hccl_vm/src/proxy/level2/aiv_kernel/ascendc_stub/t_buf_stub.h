@@ -27,7 +27,7 @@ public:
     template <typename T>
     __aicore__ LocalTensor<T> Get()
     {
-        return LocalTensor<T>{TPosition::LCM, block_.ptr, block_.len / sizeof(T)};
+        return LocalTensor<T>{TPosition::LCM, block_.ptr, static_cast<uint32_t>(block_.len / sizeof(T))};
     }
 
     template <typename T>

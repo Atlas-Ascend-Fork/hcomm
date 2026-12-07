@@ -15,17 +15,19 @@
 轻量性能仿真参数的唯一权威源为 device yaml (设计文档
 ccu_memory_model_refactor_design.md T11/O7 第二期收敛; 原插件目录
 sim_config.json / bw_profile.json 已删除, 内容全部并入本段):
-    hbm 带宽/利用率/时延、d2h 带宽/利用率、端口默认带宽,
-    端口基础速率常数表 port_gbps (linktype × port_type → GBps),
+    hbm 带宽/利用率/时延、d2h 带宽/利用率、端口基础速率常数表 port_gbps (linktype × port_type → GBps),
     notify 固定时延 notify_latency_us (原 sim_config.json 4 项),
     带宽利用率标定 utilization (原 bw_profile.json, 按芯片代际各自标定,
     A5/A6 当前恰好同值, 两份独立演化)。
 
 per-port 带宽不再静态配置, 由仿真运行时纯函数派生 (simulator/config.py):
     bw(port) = port_gbps[linktype][port_type]
-linktype (direct/clos) 来自 db Link.type + EndPointPortMapping/Port join
-(db_reader.load_port_roles, 端口角色的拓扑权威为 server/pod 配置 pin_map);
-port_type (x2/x4) 来自 db Server.port_type (server/pod 拓扑配置字段);
+端口宽度 (x2/x4) 只由 port_type 决定, 与端口是否有 Link 记录无关:
+linktype (direct/clos) 取 db Link.type + EndPointPortMapping/Port join
+(db_reader.load_port_roles, 端口角色的拓扑权威为 server/pod 配置 pin_map),
+无记录端口 linktype 缺省取 clos (无 clos 档取任一含该宽度的档位);
+port_type (x2/x4) 来自 db Server.port_type (server/pod 拓扑配置字段,
+server 级声明、缺省 x4);
 d2h 端口不走速率表, 恒用 d2h_gbps × d2h_utilization。
 
 匹配规则与 C++ DeviceSpecRegistry 一致 (device_spec_registry.cc):
@@ -38,9 +40,9 @@ d2h 端口不走速率表, 恒用 d2h_gbps × d2h_utilization。
     2. 环境变量 HCCL_VM_DEVICE_SPEC_DIR
     3. 自插件目录逐级上溯找 <ancestor>/config/device (安装树 <installRoot>)
     4. 自插件目录逐级上溯找 <ancestor>/asset/cluster_model/config/device (源码树)
-定位失败返回 None, 调用方回退 SimConfig 内置默认值 (与旧库/standalone 行为一致);
-目录存在但 yaml 缺失 bandwidth 段任一必填子项或值非法 → fail-fast 报错
-(配置错不允许静默)。
+定位失败 fail-fast 报错中止 (device spec 为性能仿真必选项, 无静态默认带宽
+回退); 目录存在但 yaml 缺失 bandwidth 段任一必填子项或值非法 → 同样
+fail-fast 报错 (配置错不允许静默)。
 """
 
 from __future__ import annotations
@@ -89,7 +91,6 @@ class BandwidthSpec:
         hbm_gbps: HBM 带宽 (GBps)
         hbm_utilization: HBM 带宽利用率 (有效带宽 = hbm_gbps × hbm_utilization)
         hbm_latency_us: HBM 固定时延 (us)
-        default_port_gbps: 角色未知/未建链端口的默认带宽 (GBps)
         d2h_gbps: DPU d2h 单卡可用带宽 (GBps), 不受 port_type 影响
         d2h_utilization: d2h 带宽利用率
         notify_latency_us: notify 固定时延 {local_record/remote_record/
@@ -103,7 +104,6 @@ class BandwidthSpec:
     hbm_gbps: float = 0.0
     hbm_utilization: float = 0.0
     hbm_latency_us: float = 0.0
-    default_port_gbps: float = 0.0
     d2h_gbps: float = 0.0
     d2h_utilization: float = 0.0
     notify_latency_us: dict = field(default_factory=dict)
@@ -295,6 +295,13 @@ def load_bandwidth_spec(yaml_path: str) -> BandwidthSpec:
             f"{yaml_path}: missing 'bandwidth' section (device spec 带宽规格"
             f"为性能仿真必填段, 见 ccu_memory_model_refactor_design.md T11)")
     path = f"{yaml_path}: bandwidth"
+    if "default_port_gbps" in bandwidth:
+        # 已删除的键: 端口带宽只按 port_gbps[linktype][port_type] 派生,
+        # 残留键静默忽略会掩盖迁移遗漏, fail-fast 提示删除
+        raise ValueError(
+            f"{path}: 'default_port_gbps' is no longer supported (port "
+            f"bandwidth is derived from port_gbps[linktype][port_type] "
+            f"only, no static default fallback); remove the key")
     spec = BandwidthSpec(
         name=name,
         path=yaml_path,
@@ -303,8 +310,6 @@ def load_bandwidth_spec(yaml_path: str) -> BandwidthSpec:
         hbm_utilization=_parse_utilization(bandwidth, "hbm_utilization", path),
         hbm_latency_us=_require_positive(bandwidth, "hbm_latency_us", path,
                                          allow_zero=True),
-        default_port_gbps=_require_positive(bandwidth, "default_port_gbps",
-                                            path),
         d2h_gbps=_require_positive(bandwidth, "d2h_gbps", path),
         d2h_utilization=_parse_utilization(bandwidth, "d2h_utilization", path),
         notify_latency_us=_parse_notify_latency_us(
@@ -316,7 +321,7 @@ def load_bandwidth_spec(yaml_path: str) -> BandwidthSpec:
 
 
 def find_device_config_dir(explicit: str = None) -> str:
-    """定位 device yaml 目录, 找不到返回 None (调用方回退内置默认值)。
+    """定位 device yaml 目录, 找不到返回 None (由调用方 fail-fast 报错)。
 
     查找顺序见模块 docstring; explicit 非空但不存在时报错 (显式指定不容错)。
     """
@@ -394,17 +399,23 @@ def match_device_spec(soc_version: str, specs: dict) -> BandwidthSpec:
 def load_bandwidth_spec_for_soc(soc_version: str, spec_dir: str = None):
     """组合入口: 定位目录 → 加载全部 spec → 按 soc_version 匹配。
 
+    device spec 为性能仿真必选项: 目录定位失败 (无 config/device, 显式
+    指定/环境变量路径无效, 自动上溯两级均未命中) 直接 raise ValueError
+    中止 —— 不再回退任何静态默认带宽; 目录存在但 yaml 解析/匹配失败
+    同样 raise (fail-fast, 配置错不允许静默)。
+
     Returns:
-        (BandwidthSpec, spec_dir); 目录定位失败返回 (None, None),
-        调用方回退 SimConfig 内置默认值 (旧库/standalone 场景)。
+        (BandwidthSpec, spec_dir)。
     """
     resolved = find_device_config_dir(spec_dir)
     if resolved is None:
-        logger.warning(
-            "device spec dir not found (looked for %s upward from plugin dir, "
-            "env %s unset), falling back to built-in bandwidth defaults",
-            list(_DEVICE_DIR_RELPATHS), DEVICE_SPEC_DIR_ENV)
-        return None, None
+        raise ValueError(
+            f"device spec dir not found (looked for "
+            f"{list(_DEVICE_DIR_RELPATHS)} upward from the plugin dir, env "
+            f"{DEVICE_SPEC_DIR_ENV} unset): performance simulation requires "
+            f"device yaml bandwidth rates and has no static default "
+            f"fallback; install config/device/*.yaml or set "
+            f"{DEVICE_SPEC_DIR_ENV}/--device-spec-dir")
     specs = load_device_specs(resolved)
     spec = match_device_spec(soc_version, specs)
     logger.info("device spec matched: %s (%s)", spec.name, spec.path)

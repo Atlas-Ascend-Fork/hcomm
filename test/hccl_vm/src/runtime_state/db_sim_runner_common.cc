@@ -738,8 +738,7 @@ aclError GetDeviceByPhysicalId(uint32_t deviceId, sim::runtime::Device& device)
             "[{}] cannot find device by physical id {:d}, server_key {:d}", __func__, deviceId, g_cur_server_key);
         return ACL_ERROR_INVALID_PARAM;
     }
-    HCCL_VM_INFO(
-        "GetDeviceByPhysicalId: device.physical_id = {:d}, serverkey = {:d}", ret->physical_id, g_cur_server_key);
+    HCCL_VM_INFO("device.physical_id = {:d}, serverkey = {:d}", ret->physical_id, g_cur_server_key);
 
     device = *ret;
     return ACL_SUCCESS;
@@ -1073,26 +1072,27 @@ bool GetCcuResourceBaseAddr(uint64_t deviceKey, uint32_t dieId, uint64_t& baseAd
     const devspec::DeviceSpec* spec = FindSpecBySocVersion(socVer);
     if (spec == nullptr) {
         HCCL_VM_ERROR(
-            "GetCcuResourceBaseAddr: device {:d} soc_version \"{}\" 未命中任何 device spec，"
-            "且 DB 中 Ccu.resource_addr 为空 —— 拒绝回退到硬编码常量（设计文档 §2.2）",
+            "GetCcuResourceBaseAddr: device {:d} soc_version \"{}\" matched no device spec, "
+            "and Ccu.resource_addr is empty in DB -- refusing to fall back to hard-coded constants "
+            "(design doc section 2.2)",
             deviceKey, socVer);
         return false;
     }
     uint32_t rankIdx = 0;
     if (!devspec::RankAddressSpace::RankIdxOfDeviceKey(deviceKey, rankIdx)) {
-        HCCL_VM_ERROR("GetCcuResourceBaseAddr: invalid deviceKey {:d}（见 O14 id 空间不一致）", deviceKey);
+        HCCL_VM_ERROR("GetCcuResourceBaseAddr: invalid deviceKey {:d} (see O14 id space inconsistency)", deviceKey);
         return false;
     }
     const devspec::RankAddressSpace ras(spec->addr);
     baseAddr = ras.CcuDieBase(rankIdx, dieId);
     if (baseAddr == 0) {
         HCCL_VM_ERROR(
-            "GetCcuResourceBaseAddr: dieId {} 越界（spec {} 的 die_num={}）", dieId, spec->name, spec->dieNum);
+            "GetCcuResourceBaseAddr: dieId {} out of range (spec {} die_num={})", dieId, spec->name, spec->dieNum);
         return false;
     }
     CacheCcuBase(deviceKey, dieId, baseAddr);
     HCCL_VM_INFO(
-        "GetCcuResourceBaseAddr: dev={:d} die={} → {:#x}（yaml 回退路径，spec={}）", deviceKey, dieId, baseAddr,
+        "GetCcuResourceBaseAddr: dev={:d} die={} -> {:#x} (yaml fallback path, spec={})", deviceKey, dieId, baseAddr,
         spec->name);
     return true;
 }
@@ -1106,8 +1106,8 @@ const devspec::DeviceSpec* GetDeviceSpec(uint64_t deviceKey)
     const devspec::DeviceSpec* spec = FindSpecBySocVersion(socVer);
     if (spec == nullptr) {
         HCCL_VM_ERROR(
-            "GetDeviceSpec: device {:d} soc_version \"{}\" 未命中任何 device spec（{}）——"
-            "拒绝回退到硬编码常量（设计文档 §2.2）",
+            "GetDeviceSpec: device {:d} soc_version \"{}\" matched no device spec ({}) -- "
+            "refusing to fall back to hard-coded constants (design doc section 2.2)",
             deviceKey, socVer, devspec::DeviceSpecRegistry::GetInstance().LastError());
         return nullptr;
     }

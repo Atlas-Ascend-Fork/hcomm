@@ -249,19 +249,6 @@ namespace TaskGraphGeneratorV3 {
         std::ostringstream os;
         os << "[TaskReduce] node=" << nodeId_ << ", " << DescribePosition(loc_) << ", protocol=" << ToString(protocol_)
            << ", dataType=" << static_cast<uint32_t>(dataType_) << ", reduceOp=" << static_cast<uint32_t>(reduceOp_);
-        if (srcs_.size() <= 1U) {
-            os << ", src=" << DescribeMemSlice(src_);
-        } else {
-            os << ", srcs=[";
-            for (size_t index = 0; index < srcs_.size(); ++index) {
-                if (index != 0U) {
-                    os << ", ";
-                }
-                os << DescribeMemSlice(srcs_[index]);
-            }
-            os << "]";
-        }
-        os << ", dst=" << DescribeMemSlice(dst_);
         if (HasCcuTrace()) {
             os << DescribeCcuTrace(GetCcuTrace());
         }
@@ -279,6 +266,26 @@ namespace TaskGraphGeneratorV3 {
         }
         os << ", dst=" << DescribeMemSlice(dst_);
         return os.str();
+    }
+
+    bool TaskBatchReduce::HasValidCcuMsSlotSequentialShape(DeviceId deviceId) const
+    {
+        if (protocol_ != ProtocolType::CCU || srcs_.empty() || srcs_.size() != dsts_.size()) {
+            return false;
+        }
+        for (size_t groupIndex = 0; groupIndex < srcs_.size(); ++groupIndex) {
+            const auto& srcGroup = srcs_[groupIndex];
+            const auto& dst = dsts_[groupIndex];
+            if (srcGroup.empty() || dst.deviceId != deviceId || dst.memType != MemType::MS_CCU || dst.len == 0) {
+                return false;
+            }
+            for (const auto& src : srcGroup) {
+                if (src.deviceId != deviceId || src.memType != MemType::MS_CCU || src.len != dst.len) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     std::string TaskBatchReduce::Describe() const

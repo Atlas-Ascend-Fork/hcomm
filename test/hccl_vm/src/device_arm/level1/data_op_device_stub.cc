@@ -28,6 +28,10 @@
  *                批量传输（按描述符展开为 MEM_CPY / REDUCE / NOTIFY_RECORD 任务序列）。
  *              - HcommWriteOnThread / HcommReadOnThread
  *                单条跨节点内存写入/读取（Write: src=本端→远端；Read: 远端→本端）。
+ *              - HcommWriteWithNotifyNbiOnThread / HcommWriteNbiOnThread / HcommReadNbiOnThread /
+ *                HcommWriteNbi / HcommWriteWithNotifyNbi / HcommReadNbi / HcommWriteReduceWithNotifyOnThread
+ *                Nbi 非阻塞写读族与单条 with-notify（转调既有单条桩或公共批量采集路径，
+ *                任务元数据与阻塞版/批量描述符展开一致）。
  *              - HcommWriteReduceOnThread / HcommReadReduceOnThread
  *                单条跨节点归约写入/读取（WriteReduce: src=本端→远端；ReadReduce: 远端→本端）。
  *              - HcommLocalCopyOnThread / HcommLocalReduceOnThread
@@ -36,6 +40,9 @@
  *                ACL notify 记录与等待（notifyId 直接由调用方给出，反查远端 rank）。
  *              - HcommThreadResAcquireTimeOut / HcommSetNotifyWaitTimeOut
  *                超时配置（桩仅校验参数，不保存状态）。
+ *              - HcommFenceOnThread / HcommChannelDrainOnThread / HcommChannelFenceOnThread /
+ *                HcommChannelFence / HcommFlush
+ *                保序/排空/全局 flush（no-op——记录模型下无在途任务）。
  * Create: 2026-07-27
  */
 
@@ -422,6 +429,29 @@ HcclTaskMetaData MakeNotifyTask(
         taskMeta.taskData.notify.notifyId = HcclSim::MakeNotifyTaskId(taskMeta.taskData.notify.srcDeviceId, notifyId);
     }
     return taskMeta;
+}
+
+// 共享 helper：DPU 线程行的 (threadRow, notifyIdx) → 三段编码 notifyId，
+// record/wait 两入口共用
+// 返回 false = 非 DPU 行（调用方走既有行 id 路径）；返回 true = 已编码（INVALID 须显式拒绝）。
+bool EncodeDpuNotifyTaskId(const sim::runtime::HcclThread& threadRow, uint32_t notifyIdx, uint64_t& notifyTaskId)
+{
+    if (!sim::runtime::IsDpuEngine(threadRow.engine)) {
+        return false;
+    }
+    // 虚拟流号反解（行即事实源，不查 DB）：deviceKey = 段号，slot = 段内偏移
+    const uint64_t streamId = threadRow.streamId;
+    if (streamId < HcclSim::DPU_VIRTUAL_STREAM_BASE) {
+        // streamId 未落在虚拟流域——行数据不一致，按 INVALID 拒绝（拒绝原因由调用方日志呈现）
+        notifyTaskId = HcclSim::HCCL_VM_INVALID_NOTIFY_TASK_ID;
+        return true;
+    }
+    const uint64_t rel = streamId - HcclSim::DPU_VIRTUAL_STREAM_BASE;
+    const uint64_t deviceKey = rel / HcclSim::DPU_VIRTUAL_STREAM_MAX_THREADS;
+    const uint32_t slot = static_cast<uint32_t>(rel % HcclSim::DPU_VIRTUAL_STREAM_MAX_THREADS);
+    // shmIdx = slot + 1 ∈ [1,32]；notifyIdx 直取 API 参数
+    notifyTaskId = HcclSim::MakeNotifyTaskId(deviceKey, notifyIdx, slot + 1);
+    return true;
 }
 
 // 构造内存传输任务（MEM_CPY）。
@@ -855,7 +885,8 @@ int32_t GetReverseChannelNotifyId(
 // 公共采集路径
 //
 // 以下函数被公开桩接口复用，避免在每个公开接口里重复"校验+构造+入库"的样板。
-// 本身不对外导出，仅供 HcommBatchTransfer* 系列调用。
+// 本身不对外导出，供 HcommBatchTransfer* 系列及 Nbi/单条 with-notify 桩
+// （构造单描述符转调）复用。
 // ============================================================================
 
 // 预校验并展开一个批量描述符。
@@ -1183,7 +1214,9 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
         return ret;
     }
 
-    // 【核心步骤 2】校验目标线程资源并解析 notifyId
+    // 【核心步骤 2】校验目标线程资源并解析通知 ID：目标行为 DPU 线程行 → 三段编码（索引制：notifyIdx 直取 API
+    // 参数，不查 Notify 行、免行数校验）； 非 DPU 行走既有行 id 路径（按 dstNotifyIdx 取目标线程 Notify
+    // 槽位并校验行存在）
     sim::runtime::HcclThread dstThreadRes{};
     ret = GetThreadResource(dstThread, dstThreadRes);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
@@ -1194,18 +1227,29 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
     }
 
     uint64_t notifyIdVal = 0;
-    if (dstNotifyIdx >= dstThreadRes.notifyNum || dstNotifyIdx >= MAX_NOTIFY_PER_THREAD) {
+    uint64_t dpuTaskId = 0;
+    const bool isDpuEncoded = EncodeDpuNotifyTaskId(dstThreadRes, dstNotifyIdx, dpuTaskId);
+    if (isDpuEncoded) {
+        if (!HcclSim::IsValidNotifyTaskId(dpuTaskId)) {
+            // 容量（notifyIdx ≥ 2^17）或哨兵行数据异常校验
+            HCCL_VM_ERROR(
+                "failed: DPU encode rejected, dstThread={:d}, dstNotifyIdx={:d}, ret={:d}", dstThread, dstNotifyIdx,
+                static_cast<int32_t>(HCCL_E_PARA));
+            return static_cast<int32_t>(HCCL_E_PARA);
+        }
+    } else if (dstNotifyIdx >= dstThreadRes.notifyNum || dstNotifyIdx >= MAX_NOTIFY_PER_THREAD) {
         HCCL_VM_ERROR(
             "{} failed: dstNotifyIdx={:d} out of range (notifyNum={:d}), thread={:d}, dstThread={:d}, ret={:d}",
             __func__, dstNotifyIdx, dstThreadRes.notifyNum, thread, dstThread, static_cast<int32_t>(HCCL_E_PTR));
         return static_cast<int32_t>(HCCL_E_PTR);
-    }
-    notifyIdVal = static_cast<uint64_t>(dstThreadRes.notifyId[dstNotifyIdx]);
-    if (notifyIdVal == 0 || !sim::runtime::Db::GetById<sim::runtime::Notify>(notifyIdVal).ok()) {
-        HCCL_VM_ERROR(
-            "{} failed: notifyId={:d} not found in DB, thread={:d}, dstThread={:d}, dstNotifyIdx={:d}, ret={:d}",
-            __func__, notifyIdVal, thread, dstThread, dstNotifyIdx, static_cast<int32_t>(HCCL_E_NOT_FOUND));
-        return static_cast<int32_t>(HCCL_E_NOT_FOUND);
+    } else {
+        notifyIdVal = static_cast<uint64_t>(dstThreadRes.notifyId[dstNotifyIdx]);
+        if (notifyIdVal == 0 || !sim::runtime::Db::GetById<sim::runtime::Notify>(notifyIdVal).ok()) {
+            HCCL_VM_ERROR(
+                "failed: notifyId={:d} not found in DB, thread={:d}, dstThread={:d}, dstNotifyIdx={:d}, ret={:d}",
+                notifyIdVal, thread, dstThread, dstNotifyIdx, static_cast<int32_t>(HCCL_E_NOT_FOUND));
+            return static_cast<int32_t>(HCCL_E_NOT_FOUND);
+        }
     }
 
     // 【核心步骤 3】校验源线程所属通信域与当前 rank 一致
@@ -1238,7 +1282,7 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
     }
 
     taskMetaData.taskData.notify.notifyId
-        = HcclSim::MakeNotifyTaskId(taskMetaData.taskData.notify.srcDeviceId, notifyIdVal);
+        = isDpuEncoded ? dpuTaskId : HcclSim::MakeNotifyTaskId(taskMetaData.taskData.notify.srcDeviceId, notifyIdVal);
     taskMetaData.taskData.notify.notifyCount = static_cast<uint8_t>(dstNotifyIdx);
     taskMetaData.taskData.notify.dstDeviceId = taskMetaData.taskData.notify.srcDeviceId;
 
@@ -1253,9 +1297,10 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, dstThread={:d}, "
+        "success, thread={:d}, dstThread={:d}, "
         "dstNotifyIdx={:d}, commId={:d}, rankId={:d}, streamId={:d}, notifyId={:d}",
-        __func__, thread, dstThread, dstNotifyIdx, srcThread.commId, curRank, srcThread.streamId, notifyIdVal);
+        thread, dstThread, dstNotifyIdx, srcThread.commId, curRank, srcThread.streamId,
+        isDpuEncoded ? dpuTaskId : notifyIdVal);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -1289,20 +1334,32 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
         return ret;
     }
 
-    // 【核心步骤 2】解析通知 ID 并校验在 DB 中存在
+    // 【核心步骤 2】解析通知 ID：本线程行为 DPU 线程行 → 三段编码（索引制：notifyIdx直取 API 参数，不查 Notify
+    // 行、免行数校验，与 record 侧对同一行解码同值配对）； 非 DPU 行走既有二元组包装（按 notifyIdx 取本线程 Notify
+    // 槽位）
     uint64_t notifyIdVal = 0;
-    if (notifyIdx >= threadRes.notifyNum || notifyIdx >= MAX_NOTIFY_PER_THREAD) {
+    uint64_t dpuTaskId = 0;
+    const bool isDpuEncoded = EncodeDpuNotifyTaskId(threadRes, notifyIdx, dpuTaskId);
+    if (isDpuEncoded) {
+        if (!HcclSim::IsValidNotifyTaskId(dpuTaskId)) {
+            HCCL_VM_ERROR(
+                "failed: DPU encode rejected, thread={:d}, notifyIdx={:d}, ret={:d}", thread, notifyIdx,
+                static_cast<int32_t>(HCCL_E_PARA));
+            return static_cast<int32_t>(HCCL_E_PARA);
+        }
+    } else if (notifyIdx >= threadRes.notifyNum || notifyIdx >= MAX_NOTIFY_PER_THREAD) {
         HCCL_VM_ERROR(
             "{} failed: notifyIdx={:d} out of range (notifyNum={:d}), thread={:d}, ret={:d}", __func__, notifyIdx,
             threadRes.notifyNum, thread, static_cast<int32_t>(HCCL_E_PTR));
         return static_cast<int32_t>(HCCL_E_PTR);
-    }
-    notifyIdVal = static_cast<uint64_t>(threadRes.notifyId[notifyIdx]);
-    if (notifyIdVal == 0 || !sim::runtime::Db::GetById<sim::runtime::Notify>(notifyIdVal).ok()) {
-        HCCL_VM_ERROR(
-            "{} failed: notifyId={:d} not found in DB, thread={:d}, notifyIdx={:d}, ret={:d}", __func__, notifyIdVal,
-            thread, notifyIdx, static_cast<int32_t>(HCCL_E_NOT_FOUND));
-        return static_cast<int32_t>(HCCL_E_NOT_FOUND);
+    } else {
+        notifyIdVal = static_cast<uint64_t>(threadRes.notifyId[notifyIdx]);
+        if (notifyIdVal == 0 || !sim::runtime::Db::GetById<sim::runtime::Notify>(notifyIdVal).ok()) {
+            HCCL_VM_ERROR(
+                "failed: notifyId={:d} not found in DB, thread={:d}, notifyIdx={:d}, ret={:d}", notifyIdVal, thread,
+                notifyIdx, static_cast<int32_t>(HCCL_E_NOT_FOUND));
+            return static_cast<int32_t>(HCCL_E_NOT_FOUND);
+        }
     }
 
     // 【核心步骤 3】校验线程所属通信域与当前 rank 一致
@@ -1326,7 +1383,7 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
     taskMetaData.taskData.notify.notifyId
-        = HcclSim::MakeNotifyTaskId(taskMetaData.taskData.notify.srcDeviceId, notifyIdVal);
+        = isDpuEncoded ? dpuTaskId : HcclSim::MakeNotifyTaskId(taskMetaData.taskData.notify.srcDeviceId, notifyIdVal);
     taskMetaData.taskData.notify.notifyCount = static_cast<uint8_t>(notifyIdx);
     taskMetaData.taskData.notify.dstDeviceId = taskMetaData.taskData.notify.srcDeviceId;
 
@@ -1341,9 +1398,9 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, notifyIdx={:d}, "
+        "success, thread={:d}, notifyIdx={:d}, "
         "commId={:d}, rankId={:d}, streamId={:d}, notifyId={:d}",
-        __func__, thread, notifyIdx, threadRes.commId, curRank, threadRes.streamId, notifyIdVal);
+        thread, notifyIdx, threadRes.commId, curRank, threadRes.streamId, isDpuEncoded ? dpuTaskId : notifyIdVal);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -2323,6 +2380,237 @@ int32_t HcommSetNotifyWaitTimeOut(float timeOut)
     }
 
     HCCL_VM_INFO("{} success, timeOutSeconds={:d}", __func__, normalized);
+    return static_cast<int32_t>(HCCL_SUCCESS);
+}
+
+/*==================== Nbi 非阻塞写读族 / 单条 with-notify（转调公共采集路径） ====================*/
+
+/**
+ * @brief 通过 channel 向远端写数据并发送 notify（非阻塞变体，设备侧数据面接口）。
+ *
+ * DPU 模板数据面主写路径（DpuBatchTransfer Phase 2）。对应 hcomm 仓同名接口。
+ * 真实语义为非阻塞下发 WQE + notify；VM"记录不执行"模型下非阻塞语义无差异，
+ * 任务元数据与批量传输 WRITE_WITH_NOTIFY 描述符一致（MEM_CPY + NOTIFY_RECORD）。
+ *
+ * 桩构造单条 WRITE_WITH_NOTIFY 描述符转调 CollectBatchTransfers，
+ * 复用批量路径的校验/反向通道 notifyId 解析/任务构造，保证语义逐点一致。
+ *
+ * @param thread          输入：线程句柄。
+ * @param channel         输入：通道句柄（含远端 rank 信息）。
+ * @param dst             输入：远端 device 内存地址（对端）。
+ * @param src             输入：本地 device 内存地址（本端）。
+ * @param len             输入：待写入字节数。
+ * @param remoteNotifyIdx 输入：远端节点上的 notify 索引。
+ * @return int32_t 成功返回HCCL_SUCCESS，参数或资源错误返回对应HcclResult。
+ */
+int32_t HcommWriteWithNotifyNbiOnThread(
+    ThreadHandle thread, ChannelHandle channel, void* dst, const void* src, uint64_t len, uint32_t remoteNotifyIdx)
+{
+    HcommBatchTransferDesc desc;
+    std::memset(static_cast<void*>(&desc), 0, sizeof(desc));
+    desc.transType = TRANSFER_TYPE_WRITE_WITH_NOTIFY;
+    desc.transferInfo.writeWithNotify.len = len;
+    desc.transferInfo.writeWithNotify.dst = dst;
+    desc.transferInfo.writeWithNotify.src = const_cast<void*>(src);
+    desc.transferInfo.writeWithNotify.notifyIdx = remoteNotifyIdx;
+    return CollectBatchTransfers(thread, channel, &desc, 1);
+}
+
+/**
+ * @brief 通过 channel 向远端写数据（非阻塞变体，设备侧数据面接口）。
+ *
+ * 对应 hcomm 仓同名接口。非阻塞语义在"记录不执行"模型下无差异，
+ * 直接转调阻塞版 HcommWriteOnThread（MEM_CPY 任务元数据一致）。
+ *
+ * @param thread  输入：线程句柄。
+ * @param channel 输入：通道句柄（含远端 rank 信息）。
+ * @param dst     输入：远端 device 内存地址（对端）。
+ * @param src     输入：本地 device 内存地址（本端）。
+ * @param len     输入：待写入字节数。
+ * @return int32_t 成功返回HCCL_SUCCESS，参数或资源错误返回对应HcclResult。
+ */
+int32_t HcommWriteNbiOnThread(ThreadHandle thread, ChannelHandle channel, void* dst, const void* src, uint64_t len)
+{
+    return HcommWriteOnThread(thread, channel, dst, src, len);
+}
+
+/**
+ * @brief 通过 channel 从远端读数据（非阻塞变体，设备侧数据面接口）。
+ *
+ * 对应 hcomm 仓同名接口。非阻塞语义在"记录不执行"模型下无差异，
+ * 直接转调阻塞版 HcommReadOnThread（MEM_CPY 任务元数据一致）。
+ *
+ * @param thread  输入：线程句柄。
+ * @param channel 输入：通道句柄（含远端 rank 信息）。
+ * @param dst     输入：本地 device 内存地址（本端）。
+ * @param src     输入：远端 device 内存地址（对端）。
+ * @param len     输入：待读取字节数。
+ * @return int32_t 成功返回HCCL_SUCCESS，参数或资源错误返回对应HcclResult。
+ */
+int32_t HcommReadNbiOnThread(ThreadHandle thread, ChannelHandle channel, void* dst, const void* src, uint64_t len)
+{
+    return HcommReadOnThread(thread, channel, dst, src, len);
+}
+
+/**
+ * @brief 通过 channel 向远端写数据（非阻塞、无线程变体，设备侧数据面接口）。
+ * @param channel 输入：通道句柄（含远端 rank 信息）。
+ * @param dst     输入：远端 device 内存地址（对端）。
+ * @param src     输入：本地 device 内存地址（本端）。
+ * @param len     输入：待写入字节数。
+ * @return int32_t 成功返回HCCL_SUCCESS，参数或资源错误返回对应HcclResult。
+ */
+int32_t HcommWriteNbi(ChannelHandle channel, void* dst, const void* src, uint64_t len)
+{
+    return HcommWriteOnThread(0, channel, dst, src, len);
+}
+
+/**
+ * @brief 通过 channel 向远端写数据并发送 notify（非阻塞、无线程变体，设备侧数据面接口）。
+ * @param channel         输入：通道句柄（含远端 rank 信息）。
+ * @param dst             输入：远端 device 内存地址（对端）。
+ * @param src             输入：本地 device 内存地址（本端）。
+ * @param len             输入：待写入字节数。
+ * @param remoteNotifyIdx 输入：远端节点上的 notify 索引。
+ * @return int32_t 成功返回HCCL_SUCCESS，参数或资源错误返回对应HcclResult。
+ */
+int32_t
+HcommWriteWithNotifyNbi(ChannelHandle channel, void* dst, const void* src, uint64_t len, uint32_t remoteNotifyIdx)
+{
+    return HcommWriteWithNotifyNbiOnThread(0, channel, dst, src, len, remoteNotifyIdx);
+}
+
+/**
+ * @brief 通过 channel 从远端读数据（非阻塞、无线程变体，设备侧数据面接口）。
+ * @param channel 输入：通道句柄（含远端 rank 信息）。
+ * @param dst     输入：本地 device 内存地址（本端）。
+ * @param src     输入：远端 device 内存地址（对端）。
+ * @param len     输入：待读取字节数。
+ * @return int32_t 成功返回HCCL_SUCCESS，参数或资源错误返回对应HcclResult。
+ */
+int32_t HcommReadNbi(ChannelHandle channel, void* dst, const void* src, uint64_t len)
+{
+    return HcommReadOnThread(0, channel, dst, src, len);
+}
+
+/**
+ * @brief 通过 channel 向远端归约写入并发送 notify（设备侧数据面接口）。
+ *
+ * DPU 模板归约传输路径（DpuWriteReduceTransfer）调用。对应 hcomm 仓同名接口。
+ * 将本端 src 的 count 个 dataType 元素与远端 dst 做 reduceOp 归约，结果写远端 dst，
+ * 完成后向远端 remoteNotifyIdx 发 notify（REDUCE + NOTIFY_RECORD 两段任务）。
+ *
+ * 桩构造单条 WRITE_REDUCE_WITH_NOTIFY 描述符转调 CollectBatchTransfers，
+ * 复用批量路径的 A5 支持矩阵校验/反向通道 notifyId 解析/任务构造。
+ *
+ * @param thread          输入：线程句柄。
+ * @param channel         输入：通道句柄（含远端 rank 信息）。
+ * @param dst             输入：远端 device 内存地址（对端）。
+ * @param src             输入：本地 device 内存地址（本端）。
+ * @param count           输入：元素个数（非字节数）。
+ * @param dataType        输入：元素数据类型。
+ * @param reduceOp        输入：归约操作类型。
+ * @param remoteNotifyIdx 输入：远端节点上的 notify 索引。
+ * @return int32_t 成功返回HCCL_SUCCESS，参数或资源错误返回对应HcclResult。
+ */
+int32_t HcommWriteReduceWithNotifyOnThread(
+    ThreadHandle thread, ChannelHandle channel, void* dst, const void* src, uint64_t count, HcommDataType dataType,
+    HcommReduceOp reduceOp, uint32_t remoteNotifyIdx)
+{
+    HcommBatchTransferDesc desc;
+    std::memset(static_cast<void*>(&desc), 0, sizeof(desc));
+    desc.transType = TRANSFER_TYPE_WRITE_REDUCE_WITH_NOTIFY;
+    desc.transferInfo.writeReduceWithNotify.count = count;
+    desc.transferInfo.writeReduceWithNotify.dst = dst;
+    desc.transferInfo.writeReduceWithNotify.src = const_cast<void*>(src);
+    desc.transferInfo.writeReduceWithNotify.reduceOp = reduceOp;
+    desc.transferInfo.writeReduceWithNotify.dataType = dataType;
+    desc.transferInfo.writeReduceWithNotify.notifyIdx = remoteNotifyIdx;
+    return CollectBatchTransfers(thread, channel, &desc, 1);
+}
+
+/*==================== Drain / Fence / Flush 族（保序/排空，no-op） ====================*/
+
+/**
+ * @brief 线程级全局栅栏（设备侧数据面接口）。
+ *
+ * 真实语义：等待该线程上所有 channel 的在途任务完成。A5 HostDPU 下南向
+ * （CpuDeviceThread::LocalCommFence）提交 DPU_OP_COMM_FENCE SQE 由硬件保序；
+ * AicpuTs 下走 transport Fence。对应 hcomm 仓同名接口。
+ *
+ * VM"记录不执行"模型无在途任务，等待恒成立，桩为 no-op。
+ * 不记录任务元数据（无数据语义，冲突分析依赖的 MEM_CPY/NOTIFY 已由对应操作桩采集）。
+ *
+ * @param thread 输入：线程句柄（仅日志，不解引用）。
+ * @return int32_t 始终返回 HCCL_SUCCESS。
+ */
+int32_t HcommFenceOnThread(ThreadHandle thread)
+{
+    HCCL_VM_INFO("{}: thread={:d}, no-op", __func__, thread);
+    return static_cast<int32_t>(HCCL_SUCCESS);
+}
+
+/**
+ * @brief 通道级排空（设备侧数据面接口）。
+ *
+ * 真实语义：等待指定 channel 上所有在途 WQE 完成。A5 HostDPU 下南向
+ * （CpuDeviceThread::LocalChannelDrain）提交 DPU_OP_CHANNEL_DRAIN SQE。
+ * 桩为 no-op，理由同 HcommFenceOnThread。
+ * 注意：HostDPU 场景 channel 为 host 侧句柄，设备侧不解引用（与南向约束一致）。
+ *
+ * @param thread  输入：线程句柄（仅日志）。
+ * @param channel 输入：通道句柄（仅日志）。
+ * @return int32_t 始终返回 HCCL_SUCCESS。
+ */
+int32_t HcommChannelDrainOnThread(ThreadHandle thread, ChannelHandle channel)
+{
+    HCCL_VM_INFO("{}: thread={:d}, channel={:d}, no-op", __func__, thread, channel);
+    return static_cast<int32_t>(HCCL_SUCCESS);
+}
+
+/**
+ * @brief 通道级栅栏（设备侧数据面接口）。
+ *
+ * 真实语义：保序/排空指定 channel（A5 HostDPU 下为 DPU_OP_CHANNEL_FENCE SQE）。
+ * 亦为 HcommChannelDrainOnThreadWithCompat 在 isDrainSupported=false 时的回退目标，
+ * 必须与 drain 同时提供。桩为 no-op。
+ *
+ * @param thread  输入：线程句柄（仅日志）。
+ * @param channel 输入：通道句柄（仅日志，host 侧句柄不解引用）。
+ * @return int32_t 始终返回 HCCL_SUCCESS。
+ */
+int32_t HcommChannelFenceOnThread(ThreadHandle thread, ChannelHandle channel)
+{
+    HCCL_VM_INFO("{}: thread={:d}, channel={:d}, no-op", __func__, thread, channel);
+    return static_cast<int32_t>(HCCL_SUCCESS);
+}
+
+/**
+ * @brief 通道级栅栏（无线程变体，设备侧数据面接口）。
+ *
+ * 真实语义等价 HcommChannelFenceOnThread(0, channel)（cpu 适配层即如此转调）。
+ * 桩为 no-op。
+ *
+ * @param channel 输入：通道句柄（仅日志）。
+ * @return int32_t 始终返回 HCCL_SUCCESS。
+ */
+int32_t HcommChannelFence(ChannelHandle channel)
+{
+    HCCL_VM_INFO("{}: channel={:d}, no-op", __func__, channel);
+    return static_cast<int32_t>(HCCL_SUCCESS);
+}
+
+/**
+ * @brief 全局 flush（设备侧数据面接口）。
+ *
+ * 真实语义等价 HcommFenceOnThread(0)（coll_comm_c_adpt.cc 即如此转调）。
+ * 桩为 no-op。
+ *
+ * @return int32_t 始终返回 HCCL_SUCCESS。
+ */
+int32_t HcommFlush()
+{
+    HCCL_VM_INFO("{}: no-op", __func__);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 

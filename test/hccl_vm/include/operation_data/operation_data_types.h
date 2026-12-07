@@ -61,6 +61,8 @@ struct OpDetailTab {
     // 嵌套调用(如算子内部 LaunchWarmupVOperator 再入 alltoallv)时 opIter 是入栈/开始序,
     // 与真实执行完成序相反; checker 按 endSeq 聚簇排序保证"先出栈的任务图在前"。
     uint32_t endSeq{0};
+    // 算子实际生效的确定性等级：0=非确定 1=确定 2=严格保序，0xFFFFFFFF=未知。
+    uint32_t deterministicLevel{0xFFFFFFFFu};
 };
 
 struct OpMemInfoTab {

@@ -699,7 +699,7 @@ static HcclResult GetUdiConfig(uint32_t infoLen, void* info)
     }
 
     static_cast<char*>(info)[0] = '\0';
-    HCCL_VM_INFO("{} success, udi is empty", __func__);
+    HCCL_VM_INFO("success, udi is empty");
     return HCCL_SUCCESS;
 }
 
@@ -747,7 +747,7 @@ static HcclResult GetHcclAlgoConfig(uint32_t infoLen, void* info)
     }
 
     std::memset(info, 0, infoLen);
-    HCCL_VM_INFO("{} success, hcclAlgo is empty", __func__);
+    HCCL_VM_INFO("success, hcclAlgo is empty");
     return HCCL_SUCCESS;
 }
 

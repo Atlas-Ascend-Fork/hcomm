@@ -41,18 +41,22 @@ constexpr uint32_t HCCL_VM_DEVICE_NOTIFY_ID_CAPACITY = 1U << HCCL_VM_DEVICE_NOTI
 constexpr uint32_t HCCL_VM_DEVICE_NOTIFY_ID_MASK = HCCL_VM_DEVICE_NOTIFY_ID_CAPACITY - 1;
 constexpr uint64_t HCCL_VM_INVALID_NOTIFY_TASK_ID = UINT64_MAX;
 
-// 三段式编码位布局：[42bit deviceId(Device表主键)][5bit shmIdx][17bit notifyIdx]，无 tag 位。
+// 三段式编码位布局：[39bit deviceId(Device表主键)][8bit shmIdx][17bit notifyIdx]，无 tag 位。
 // deviceId 取 Device 表主键（全局唯一）：多通信域下 rankId 在各域内独立编号必然重复，
 // 不得作为编码分量（checker 的 UpdateNotifyPeerDevices/跨卡配对按 id 全值聚合，撞号即错配）。
-// shmIdx==0 为"非 shm notify"（原二元组语义）；1~31 为 hostDpu shm 槽位。
+// shmIdx==0 为"非 shm notify"（原二元组语义）；1~255 为 hostDpu shm 槽位。
 // 低 17 位与二元组编码对齐，存放 notifyIdx。
-constexpr uint32_t HCCL_VM_SHM_IDX_BITS = 5;
+// 5bit→8bit
+constexpr uint32_t HCCL_VM_SHM_IDX_BITS = 8;
 constexpr uint32_t HCCL_VM_SHM_IDX_MASK = (1U << HCCL_VM_SHM_IDX_BITS) - 1;
 constexpr uint32_t HCCL_VM_SHM_IDX_SHIFT = HCCL_VM_DEVICE_NOTIFY_ID_BITS;
 constexpr uint64_t HCCL_VM_NOTIFY_DEVICE_KEY_BITS = 64 - HCCL_VM_DEVICE_NOTIFY_ID_BITS - HCCL_VM_SHM_IDX_BITS;
-// deviceId 上界取 MASK-1：deviceId=全1+shmIdx=31+notifyId=0x1FFFF 恰为 UINT64_MAX 哨兵，须避开
+// 事件 id tag 加固：顶 4 位（bits 60-63）为 0xD/0xE 事件 id tag 段；deviceKey 上界收紧为
+// 2^(39-4)-1，保证三段 id 永不落入 tag 区（见下方 static_assert）。实际 Device 表主键远小于该值。
+constexpr uint32_t HCCL_VM_EVENT_ID_TAG_BITS = 4;
 constexpr uint64_t HCCL_VM_NOTIFY_DEVICE_KEY_MASK = (1ULL << HCCL_VM_NOTIFY_DEVICE_KEY_BITS) - 1;
-constexpr uint64_t HCCL_VM_NOTIFY_DEVICE_KEY_MAX = HCCL_VM_NOTIFY_DEVICE_KEY_MASK - 1;
+constexpr uint64_t HCCL_VM_NOTIFY_DEVICE_KEY_MAX
+    = (1ULL << (HCCL_VM_NOTIFY_DEVICE_KEY_BITS - HCCL_VM_EVENT_ID_TAG_BITS)) - 1;
 
 // DPU 虚拟流（不入 Stream 表）：ID = BASE + deviceId*BLOCK + slot，即 (deviceId, 10000 起的流号)。
 // deviceId 全局唯一 → id 全局唯一（消费侧按裸 streamId 分组即可）；块式乘法而非移位拼接：
@@ -249,6 +253,22 @@ static_assert(
 // 每 rank 的 USER_CTL jetty 编号空间是硬件合同（4096 个），与集群 rank 数**无关**：
 // 全连接场景下单 rank 的对端 jetty 数超过 4096 时由 TryReserveAicpuJettyHwId 在运行期
 // 稳定返回 false（耗尽不回绕），调用方须按建链失败处理，不再由编译期断言代管。
+
+// 把最大合法 deviceKey 摆到它的字段起点（bit 25），结果仍低于事件 id tag 区（bit 60 起的 0xD 段）⇒ 任何合法三段 id 的顶
+// 4 位恒为 0 ⇒ 三段 id 与 0xD/0xE 事件 id 两个 64 位空间永不撞值
+static_assert(
+    (HCCL_VM_NOTIFY_DEVICE_KEY_MAX << (HCCL_VM_SHM_IDX_SHIFT + HCCL_VM_SHM_IDX_BITS))
+        < (0xDULL << (64 - HCCL_VM_EVENT_ID_TAG_BITS)),
+    "three-segment notify id space must stay below the event id tag region (top 4 bits)");
+// 8-bit shmIdx 容量覆盖北向 DPU 线程槽位需求：合法域 [1,32]（slot+1）须完整落在 [1, MASK] 内（slot∈[0,31] 从 0
+// 起，容量满 32）。
+static_assert(
+    HcclSim::HCCL_VM_SHM_IDX_MASK >= DPU_VIRTUAL_STREAM_MAX_THREADS,
+    "shmIdx capacity must cover 32 DPU thread slots (slot+1 in [1,32])");
+// 布局：39bit deviceKey + 8bit shmIdx + 17bit notifyIdx = 64bit，无空洞无溢出。
+static_assert(
+    HCCL_VM_NOTIFY_DEVICE_KEY_BITS + HCCL_VM_SHM_IDX_BITS + HCCL_VM_DEVICE_NOTIFY_ID_BITS == 64,
+    "notify task id layout must exactly fill 64 bits");
 } // namespace HcclSim
 
 #endif

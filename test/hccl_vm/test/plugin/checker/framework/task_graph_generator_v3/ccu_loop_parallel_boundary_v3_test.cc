@@ -528,5 +528,51 @@ namespace {
         EXPECT_TRUE(group.units.empty());
         EXPECT_EQ(Snapshot(), original);
     }
+
+    TEST_F(CcuLoopParallelBoundaryTest, CcuMsBatchReduceGenerationMarksOnlyValidLocalSlotOrder)
+    {
+        CcuSubGraphDesc desc;
+        desc.commId = 1;
+        desc.deviceId = 0;
+        desc.ccuParams.resize(1);
+        TaskCcuGraph ccuGraph(desc);
+        TaskPosition position;
+        position.commId = desc.commId;
+        position.deviceId = desc.deviceId;
+        ccuGraph.SetPosition(position);
+        CcuGraphStateV3 state(graph_, ccuGraph);
+        ASSERT_EQ(state.CreateHeadNode(), HCCL_SUCCESS);
+        state.tailNodes.assign(1, state.ccuHeadTaskNode);
+
+        const DataSlice dstSlice(MS, 0, 64);
+        const DataSlice srcSlice1(MS, 4096, 64);
+        const DataSlice srcSlice2(MS, 8192, 64);
+        AddLocalBatchReduce(0, 0, &state, {srcSlice1, srcSlice2}, dstSlice, DataType::FP32, HCCL_REDUCE_SUM);
+        ASSERT_EQ(graph_.GetNodes().size(), 2U);
+        const auto* local = dynamic_cast<const TaskBatchReduce*>(graph_.GetNodes().back().get());
+        ASSERT_NE(local, nullptr);
+        EXPECT_EQ(local->GetOperandOrder(), BatchReduceOperandOrder::CCU_MS_SLOT_SEQUENTIAL);
+
+        const MemSlice dst = MakeCcuMemSlice(0, dstSlice);
+        const std::vector<MemSlice> srcGroup{MakeCcuMemSlice(0, srcSlice1), MakeCcuMemSlice(0, srcSlice2)};
+        ASSERT_EQ(
+            AddBatchReduce(
+                0, 0, &state, {srcGroup}, {dst}, {srcGroup}, {dst}, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM,
+                CcuNodeRoleV3::LOCAL_BATCH_REDUCE),
+            HCCL_SUCCESS);
+        const auto* merged = dynamic_cast<const TaskBatchReduce*>(graph_.GetNodes().back().get());
+        ASSERT_NE(merged, nullptr);
+        EXPECT_EQ(merged->GetOperandOrder(), BatchReduceOperandOrder::CCU_MS_SLOT_SEQUENTIAL);
+
+        const MemSlice badLengthSrc = MakeCcuMemSlice(0, DataSlice(MS, 12288, 32));
+        ASSERT_EQ(
+            AddBatchReduce(
+                0, 0, &state, {{badLengthSrc}}, {dst}, {{badLengthSrc}}, {dst}, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM,
+                CcuNodeRoleV3::LOCAL_BATCH_REDUCE),
+            HCCL_SUCCESS);
+        const auto* invalid = dynamic_cast<const TaskBatchReduce*>(graph_.GetNodes().back().get());
+        ASSERT_NE(invalid, nullptr);
+        EXPECT_EQ(invalid->GetOperandOrder(), BatchReduceOperandOrder::UNKNOWN);
+    }
 } // namespace
 } // namespace HcclSim

@@ -363,6 +363,7 @@ HcclResult StorageManager::Trans2CheckerParam(sim::operation::OpDetailTab& detai
     m_checker_param.srcRank = detailTab.srcRank;
     m_checker_param.dstRank = detailTab.dstRank;
     m_checker_param.root = detailTab.root;
+    m_checker_param.deterministicLevel = detailTab.deterministicLevel;
     m_checker_param.all2AllDataDes.sendType = detail.opV2.sendDataType;
     m_checker_param.all2AllDataDes.recvType = detail.opV2.recvDataType;
     m_checker_param.all2AllDataDes.sendCount = detail.opV2.sendCount;

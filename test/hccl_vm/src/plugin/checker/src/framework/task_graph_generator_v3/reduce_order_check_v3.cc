@@ -317,5 +317,53 @@ namespace TaskGraphGeneratorV3 {
                                             + "; numerical bitwise equality is not verified";
         return HCCL_SUCCESS;
     }
+
+    // 规约顺序校验门禁
+    namespace {
+        // 与 hccl DeterministicEnableLevel 对齐；0xFFFFFFFF 表示录制侧未知。
+        constexpr uint32_t kDeterministicLevelUnknown = 0xFFFFFFFFu;
+        constexpr uint32_t kDeterministicLevelStrict = 2;
+        constexpr uint32_t kMinStrictRankSize = 2;
+
+        bool IsOrderCommand(HcclCMDType cmdType)
+        {
+            return cmdType == HCCL_CMD_ALLREDUCE || cmdType == HCCL_CMD_REDUCE_SCATTER;
+        }
+
+        bool IsOrderDataType(HcclDataType dataType)
+        {
+            return dataType == HCCL_DATA_TYPE_FP16 || dataType == HCCL_DATA_TYPE_FP32
+                   || dataType == HCCL_DATA_TYPE_BFP16 || dataType == HCCL_DATA_TYPE_FP64;
+        }
+
+        bool IsOrderReduceOp(HcclReduceOp reduceType)
+        {
+            return reduceType == HCCL_REDUCE_SUM || reduceType == HCCL_REDUCE_PROD;
+        }
+    } // namespace
+
+    bool ShouldEnableReduceOrderCheck(
+        HcclCMDType cmdType, HcclDataType dataType, HcclReduceOp reduceType, uint32_t rankSize,
+        uint32_t deterministicLevel, std::string& detail)
+    {
+        // 与迁移前完全一致：只有 AR/RS 的 strict 请求才进入契约判定。
+        const bool orderCommand = IsOrderCommand(cmdType);
+        const bool strictRequested = orderCommand && deterministicLevel == kDeterministicLevelStrict;
+        const bool enabled = strictRequested && IsOrderDataType(dataType) && IsOrderReduceOp(reduceType)
+                             && rankSize > kMinStrictRankSize;
+
+        if (strictRequested && !enabled) {
+            detail = "HCCL strict-order contract applies to floating-point SUM/PROD with rankSize > 2; level="
+                     + std::to_string(deterministicLevel);
+        } else if (!orderCommand && deterministicLevel == kDeterministicLevelStrict) {
+            // strict 契约目前只覆盖 AllReduce/ReduceScatter；Reduce/RSV 不建模归约树。
+            detail = "strict requested but reduce-order contract covers AllReduce/ReduceScatter only";
+        } else if (deterministicLevel == kDeterministicLevelUnknown) {
+            detail = "deterministic level unavailable; order check disabled (algorithm name is not used as a "
+                     "fallback)";
+        }
+        return enabled;
+    }
+
 } // namespace TaskGraphGeneratorV3
 } // namespace HcclSim

@@ -22,17 +22,31 @@
 //   - 正常 host-to-host 分类与拷贝行为保持不变。
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <memory>
+#include <fcntl.h>
+#include <sys/mman.h>
 #include <gtest/gtest.h>
 
 #include "ascend_hal.h"
 #include "hccl_proxy_common.h"
 #include "runtime_state/db_sim_runner_ops.h"
+#include "runtime_state/db_sim_runner_common.h"
+#include "runtime_state/sim_models.h"
+#include "store_sim_shm_ops.h"
+#include "store_sim_device_memory_manager.h"
+#include "store_sim_resource_root.h"
 #include "sqlite/simulation_storage_test_helper.h"
 #include "storage/storage_runtime.h"
 
 namespace {
 const std::string kTestDbPath = "/tmp/test_ascend_hal_proxy_stub.db";
+const std::string kUbDbPath = "/tmp/test_hal_ub_shmem.db";
 } // namespace
+extern uint64_t g_cur_server_key;
+extern bool TryResolveHostShmIdx(uint64_t addr, uint32_t& outShmIdx);
 
 class AscendHalProxyStubTest : public testing::Test {
 protected:
@@ -253,4 +267,188 @@ TEST_F(DrvGetDevNumTest, MissingCurrentContextReturnsNotSupportWithoutWritingOut
     uint32_t numDev = 3;
     EXPECT_EQ(drvGetDevNum(&numDev), DRV_ERROR_NOT_SUPPORT);
     EXPECT_EQ(numDev, 3U);
+}
+
+// ---- C1 HD 连接类型上报 ----
+TEST_F(AscendHalProxyStubTest, HdConnectType_DefaultPcie)
+{
+    ::unsetenv("HCCL_VM_HD_CONNECT_TYPE");
+    int64_t v = -1;
+    EXPECT_EQ(halGetDeviceInfo(0, MODULE_TYPE_SYSTEM, INFO_TYPE_HD_CONNECT_TYPE, &v), DRV_ERROR_NONE);
+    EXPECT_EQ(v, 0);
+}
+
+TEST_F(AscendHalProxyStubTest, HdConnectType_Ub)
+{
+    ::setenv("HCCL_VM_HD_CONNECT_TYPE", "ub", 1);
+    int64_t v = -1;
+    EXPECT_EQ(halGetDeviceInfo(0, MODULE_TYPE_SYSTEM, INFO_TYPE_HD_CONNECT_TYPE, &v), DRV_ERROR_NONE);
+    EXPECT_EQ(v, 2);
+    ::unsetenv("HCCL_VM_HD_CONNECT_TYPE");
+}
+
+TEST_F(AscendHalProxyStubTest, HdConnectType_InvalidFallsBackPcie)
+{
+    ::setenv("HCCL_VM_HD_CONNECT_TYPE", "bogus", 1);
+    EXPECT_EQ(sim::GetHdConnectType(), 0);
+    ::unsetenv("HCCL_VM_HD_CONNECT_TYPE");
+}
+
+// ---- C2/C3 UB host→device 注册（无 device 进程：IsAlive=false，accessVA 走 AllocVirMem 兜底） ----
+class HalUbShmemTest : public testing::Test {
+protected:
+    void SetUp() override
+    {
+        ASSERT_TRUE(runnerdb_test::ResetTestSession(kUbDbPath, kUbDbPath));
+        ASSERT_TRUE(sim::SimResourceRoot::GetInstance().Init());
+        // 身份上下文与 aclrt_memory_stub_test 同口径：Device + Runner TLS + Context
+        sim::runtime::Device device{};
+        device.server_id = 1;
+        device.logic_id = 0;
+        device.physical_id = 0;
+        deviceId_ = runnerdb_test::InsertRecord<sim::runtime::Device>(device);
+        ASSERT_NE(deviceId_, 0U);
+        g_cur_server_key = 1;
+        sim::runtime::Runner runner{};
+        ASSERT_TRUE(sim::runtime::GetCurrRunnerTls(1, runner));
+        sim::runtime::Context context{};
+        context.device_id = deviceId_;
+        context.is_default = 1;
+        context.ref_cnt = 1;
+        const uint64_t ctxId = runnerdb_test::InsertRecord<sim::runtime::Context>(context);
+        ASSERT_NE(ctxId, 0U);
+        ASSERT_TRUE(sim::runtime::SetCurrCtxTls(ctxId));
+        sim::runtime::g_cur_device_key = deviceId_;
+    }
+    void TearDown() override
+    {
+        g_cur_server_key = 0;
+        sim::runtime::g_cur_device_key = 0;
+        runnerdb_test::CleanUpDatabases(kUbDbPath, kUbDbPath);
+    }
+
+    // 复刻 hcomm UB 分支：malloc(size+4K) + std::align(4K, 0, ...)
+    static void* AllocAligned(uint64_t size, void** originOut)
+    {
+        void* origin = malloc(size + 4096);
+        if (origin == nullptr) {
+            return nullptr;
+        }
+        void* va = origin;
+        size_t space = size + 4096;
+        va = std::align(static_cast<size_t>(4096), static_cast<size_t>(0), va, space);
+        *originOut = origin;
+        return va;
+    }
+
+    uint64_t deviceId_ = 0;
+};
+
+// 非 4K 对齐：明确拒绝，不得静默 overlay
+TEST_F(HalUbShmemTest, UbRegister_UnalignedRejected)
+{
+    void* p = malloc(8192 + 4096);
+    ASSERT_NE(p, nullptr);
+    void* access = nullptr;
+    EXPECT_EQ(
+        halHostRegister(static_cast<char*>(p) + 1, 4096, HOST_MEM_MAP_DEV_PCIE_TH, 0, &access),
+        DRV_ERROR_INVALID_VALUE);
+    free(p);
+}
+
+// 注册成功：overlay 真共享（host 写 va_ → 独立 ShmOpen 读回一致）+ 表登记
+TEST_F(HalUbShmemTest, UbRegister_OverlayCoherentAndRegistered)
+{
+    constexpr uint64_t kSize = 8192;
+    void* origin = nullptr;
+    void* va = AllocAligned(kSize, &origin);
+    ASSERT_NE(va, nullptr);
+    void* access = nullptr;
+    ASSERT_EQ(halHostRegister(va, kSize, HOST_MEM_MAP_DEV_PCIE_TH, 0, &access), DRV_ERROR_NONE);
+    ASSERT_NE(access, nullptr);
+
+    // host 写 va_，经独立 shm 映射读回一致 → 证明 va_ 已 shm backing
+    static_cast<uint8_t*>(va)[0] = 0xAB;
+    // UB 不入 PhyMemBlock：扫资源根目录取 backing shm 名
+    std::string shmName;
+    for (const auto& ent : std::filesystem::directory_iterator(sim::SimResourceRoot::GetInstance().GetRoot())) {
+        const std::string fn = ent.path().filename().string();
+        if (fn.rfind("HcclSimUb_", 0) == 0) {
+            shmName = fn;
+            break;
+        }
+    }
+    ASSERT_FALSE(shmName.empty());
+    size_t shmSize = 0;
+    void* peer = ShmOpen(shmName.c_str(), &shmSize);
+    ASSERT_NE(peer, nullptr);
+    EXPECT_EQ(static_cast<uint8_t*>(peer)[0], 0xAB);
+    ShmClose(peer);
+
+    // UB 为 host 共享 ring 队列内存，不入 VirtualMemBlock（设备虚拟内存表）
+    auto virRes = sim::runtime::Db::GetOneByPred<sim::runtime::VirtualMemBlock>(HcclSim::Storage::Eq(
+        &sim::runtime::VirtualMemBlock::start_ptr, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(va))));
+    EXPECT_FALSE(virRes.ok());
+
+    // 表：host/dev 双向区间命中同一 idx
+    uint32_t idxHost = 0;
+    uint32_t idxDev = 0;
+    EXPECT_TRUE(TryResolveHostShmIdx(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(va)), idxHost));
+    EXPECT_TRUE(TryResolveHostShmIdx(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(access)), idxDev));
+    EXPECT_EQ(idxHost, idxDev);
+
+    EXPECT_EQ(halHostUnregister(va, 0), DRV_ERROR_NONE);
+    free(origin);
+}
+
+// 同 host 区间重复注册：拒绝（防二次 overlay）
+TEST_F(HalUbShmemTest, UbRegister_DuplicateHostRangeRejected)
+{
+    constexpr uint64_t kSize = 8192;
+    void* origin = nullptr;
+    void* va = AllocAligned(kSize, &origin);
+    ASSERT_NE(va, nullptr);
+    void* access = nullptr;
+    ASSERT_EQ(halHostRegister(va, kSize, HOST_MEM_MAP_DEV_PCIE_TH, 0, &access), DRV_ERROR_NONE);
+    void* access2 = nullptr;
+    EXPECT_EQ(halHostRegister(va, kSize, HOST_MEM_MAP_DEV_PCIE_TH, 0, &access2), DRV_ERROR_INVALID_VALUE);
+    EXPECT_EQ(halHostUnregister(va, 0), DRV_ERROR_NONE);
+    free(origin);
+}
+
+// C3：hcomm UB 全时序 malloc→align→register→unregister(传 host va_)→free 安全
+TEST_F(HalUbShmemTest, UbUnregister_ByHostVaRestoresAndFrees)
+{
+    constexpr uint64_t kSize = 8192;
+    void* origin = nullptr;
+    void* va = AllocAligned(kSize, &origin);
+    ASSERT_NE(va, nullptr);
+    void* access = nullptr;
+    ASSERT_EQ(halHostRegister(va, kSize, HOST_MEM_MAP_DEV_PCIE_TH, 0, &access), DRV_ERROR_NONE);
+
+    // unregister 传 host va_（hcomm UB 口径，非设备 VA）
+    EXPECT_EQ(halHostUnregister(va, 0), DRV_ERROR_NONE);
+
+    // 表已清：双向 miss
+    uint32_t idx = 0;
+    EXPECT_FALSE(TryResolveHostShmIdx(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(va)), idx));
+    EXPECT_FALSE(TryResolveHostShmIdx(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(access)), idx));
+
+    // backing shm 已按名 unlink（UB 不入 VMB/PhyMemBlock，生命周期由 MemoryManager 承载）
+    bool shmGone = true;
+    for (const auto& ent : std::filesystem::directory_iterator(sim::SimResourceRoot::GetInstance().GetRoot())) {
+        if (ent.path().filename().string().rfind("HcclSimUb_", 0) == 0) {
+            shmGone = false;
+            break;
+        }
+    }
+    EXPECT_TRUE(shmGone);
+
+    // 恢复私有页后 payload 可写；free 安全（glibc tcache 写落普通堆页，不段错误）
+    memset(va, 0x5A, kSize);
+    EXPECT_EQ(static_cast<uint8_t*>(va)[0], 0x5A);
+    free(origin);
+
+    // 幂等：再注销不崩溃、返回成功
+    EXPECT_EQ(halHostUnregister(va, 0), DRV_ERROR_NONE);
 }

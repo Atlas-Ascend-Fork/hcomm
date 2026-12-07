@@ -70,7 +70,7 @@ namespace devspec {
         type = CcuResType::UNKNOWN;
         id = 0;
         if (dieBase == 0 || addr < dieBase) {
-            HCCL_VM_ERROR("AddrToResId: addr {:#x} 小于 dieBase {:#x}", addr, dieBase);
+            HCCL_VM_ERROR("AddrToResId: addr {:#x} is less than dieBase {:#x}", addr, dieBase);
             return false;
         }
         const uint64_t off = addr - dieBase;
@@ -99,7 +99,7 @@ namespace devspec {
             const uint64_t local = off - r.offset;
             if (local % r.entrySize != 0) {
                 HCCL_VM_ERROR(
-                    "AddrToResId: addr {:#x} 未按 region \"{}\" 的 entry_size {} 对齐", addr, r.name.c_str(),
+                    "AddrToResId: addr {:#x} is not aligned to region \"{}\" entry_size {}", addr, r.name.c_str(),
                     r.entrySize);
                 return false;
             }
@@ -107,7 +107,7 @@ namespace devspec {
             // ★ 上界校验：修掉 ccu_resource_manager.cc:512,522 的 "需要判断界限 todo"
             if (rid >= r.count) {
                 HCCL_VM_ERROR(
-                    "AddrToResId: addr {:#x} 换算出 region \"{}\" 的 id {} ≥ count {}", addr, r.name.c_str(), rid,
+                    "AddrToResId: addr {:#x} converted to region \"{}\" id {} >= count {}", addr, r.name.c_str(), rid,
                     r.count);
                 return false;
             }
@@ -116,7 +116,8 @@ namespace devspec {
             return true;
         }
 
-        HCCL_VM_ERROR("AddrToResId: addr {:#x}（dieBase {:#x}，偏移 {:#x}）不落在任何已建模区域内", addr, dieBase, off);
+        HCCL_VM_ERROR(
+            "AddrToResId: addr {:#x} (dieBase {:#x}, offset {:#x}) is not in any modeled region", addr, dieBase, off);
         return false;
     }
 
@@ -124,7 +125,7 @@ namespace devspec {
     {
         addr = 0;
         if (dieBase == 0) {
-            HCCL_VM_ERROR("ResIdToAddr: dieBase 为 0");
+            HCCL_VM_ERROR("ResIdToAddr: dieBase is 0");
             return false;
         }
         if (type == CcuResType::MS) {
@@ -138,16 +139,19 @@ namespace devspec {
         const RegionSpec* r = FindRegion(type);
         if (r == nullptr) {
             HCCL_VM_ERROR(
-                "ResIdToAddr: 该 spec 无 \"{}\" 区域（A6 无 GSA 属正常，调用方应先判 HasGsa）",
+                "ResIdToAddr: no \"{}\" region in this spec (A6 has no GSA, which is normal; caller should check "
+                "HasGsa first)",
                 CcuResTypeToString(type));
             return false;
         }
         if (r->entrySize == 0) {
-            HCCL_VM_ERROR("ResIdToAddr: region \"{}\" 是不透明块（entry_size=0），不支持 id 编址", r->name.c_str());
+            HCCL_VM_ERROR(
+                "ResIdToAddr: region \"{}\" is an opaque block (entry_size=0), id addressing is not supported",
+                r->name.c_str());
             return false;
         }
         if (id >= r->count) {
-            HCCL_VM_ERROR("ResIdToAddr: region \"{}\" 的 id {} ≥ count {}", r->name.c_str(), id, r->count);
+            HCCL_VM_ERROR("ResIdToAddr: region \"{}\" id {} >= count {}", r->name.c_str(), id, r->count);
             return false;
         }
         const uint64_t off = r->offset + id * r->entrySize;
@@ -163,29 +167,29 @@ namespace devspec {
     {
         id = 0;
         if (dieBase == 0 || addr < dieBase) {
-            HCCL_VM_ERROR("AddrToIdOfType: addr {:#x} 小于 dieBase {:#x}", addr, dieBase);
+            HCCL_VM_ERROR("AddrToIdOfType: addr {:#x} is less than dieBase {:#x}", addr, dieBase);
             return false;
         }
         const RegionSpec* r = FindRegion(type);
         if (r == nullptr || r->entrySize == 0) {
-            HCCL_VM_ERROR("AddrToIdOfType: 无 \"{}\" 区域或其 entry_size 为 0", CcuResTypeToString(type));
+            HCCL_VM_ERROR("AddrToIdOfType: no \"{}\" region or its entry_size is 0", CcuResTypeToString(type));
             return false;
         }
         const uint64_t off = addr - dieBase;
         if (off < r->offset || off >= r->offset + r->size) {
             HCCL_VM_ERROR(
-                "AddrToIdOfType: addr {:#x}（偏移 {:#x}）不在 region \"{}\" [{:#x}, {:#x}) 内", addr, off,
+                "AddrToIdOfType: addr {:#x} (offset {:#x}) is not in region \"{}\" [{:#x}, {:#x})", addr, off,
                 r->name.c_str(), r->offset, r->offset + r->size);
             return false;
         }
         const uint64_t local = off - r->offset;
         if (local % r->entrySize != 0) {
-            HCCL_VM_ERROR("AddrToIdOfType: addr {:#x} 未按 entry_size {} 对齐", addr, r->entrySize);
+            HCCL_VM_ERROR("AddrToIdOfType: addr {:#x} is not aligned to entry_size {}", addr, r->entrySize);
             return false;
         }
         const uint64_t rid = local / r->entrySize;
         if (rid >= r->count) {
-            HCCL_VM_ERROR("AddrToIdOfType: region \"{}\" 换算 id {} ≥ count {}", r->name.c_str(), rid, r->count);
+            HCCL_VM_ERROR("AddrToIdOfType: region \"{}\" converted id {} >= count {}", r->name.c_str(), rid, r->count);
             return false;
         }
         id = rid;
@@ -202,12 +206,12 @@ namespace devspec {
         const uint64_t off = addr - dieBase;
         const MsWindow* w = FindMsWindow(off);
         if (w == nullptr) {
-            HCCL_VM_ERROR("MsAddrToId: addr {:#x}（偏移 {:#x}）不在任何 MS 窗口内", addr, off);
+            HCCL_VM_ERROR("MsAddrToId: addr {:#x} (offset {:#x}) is not in any MS window", addr, off);
             return false;
         }
         const uint64_t local = off - w->offset;
         if (local % m.msSize != 0) {
-            HCCL_VM_ERROR("MsAddrToId: addr {:#x} 未按 ms_size {} 对齐", addr, m.msSize);
+            HCCL_VM_ERROR("MsAddrToId: addr {:#x} is not aligned to ms_size {}", addr, m.msSize);
             return false;
         }
         const uint64_t localIdx = local / m.msSize;
@@ -215,7 +219,7 @@ namespace devspec {
         const uint64_t id = (localIdx / m.interleave) * groupTotal + static_cast<uint64_t>(w->index) * m.interleave
                             + (localIdx % m.interleave);
         if (id >= m.msNum) {
-            HCCL_VM_ERROR("MsAddrToId: addr {:#x} 换算出 msId {} ≥ ms_num {}", addr, id, m.msNum);
+            HCCL_VM_ERROR("MsAddrToId: addr {:#x} converted msId {} >= ms_num {}", addr, id, m.msNum);
             return false;
         }
         msId = static_cast<uint32_t>(id);
@@ -239,14 +243,16 @@ namespace devspec {
         const uint64_t posInGroup = msId % m.interleave;
         const uint64_t localIdx = groupIdx * m.interleave + posInGroup;
         if (ccuaIdx >= m.windows.size()) {
-            HCCL_VM_ERROR("MsIdToAddr: msId {} 换算出 ccuaIndex {} ≥ 窗口数 {}", msId, ccuaIdx, m.windows.size());
+            HCCL_VM_ERROR(
+                "MsIdToAddr: msId {} converted ccuaIndex {} >= window count {}", msId, ccuaIdx, m.windows.size());
             return false;
         }
         const MsWindow& w = m.windows[ccuaIdx];
         const uint64_t off = w.offset + localIdx * m.msSize;
         if (off >= w.offset + w.size) {
             HCCL_VM_ERROR(
-                "MsIdToAddr: msId {} 换算偏移 {:#x} 超出窗口 [{:#x}, {:#x})", msId, off, w.offset, w.offset + w.size);
+                "MsIdToAddr: msId {} converted offset {:#x} exceeds window [{:#x}, {:#x})", msId, off, w.offset,
+                w.offset + w.size);
             return false;
         }
         if (off > std::numeric_limits<uint64_t>::max() - dieBase) {

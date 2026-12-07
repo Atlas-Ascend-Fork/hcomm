@@ -78,6 +78,9 @@ struct CheckerParam {
     VDataDesTagInner vDataDes;
     std::vector<VRankParam> vRankParams;
     All2AllDataDesTagInner all2AllDataDes;
+
+    // 算子实际生效的确定性等级；0xFFFFFFFF 表示未知。
+    uint32_t deterministicLevel{0xFFFFFFFFu};
 };
 
 struct RemoteDieInfo {

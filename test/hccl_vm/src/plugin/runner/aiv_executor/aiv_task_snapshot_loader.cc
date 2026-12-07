@@ -11,8 +11,10 @@
 #include "aiv_task_snapshot_loader.h"
 #include "sim_common_api.h"
 
+#include <array>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -105,19 +107,27 @@ MakeTypedTransValue(const AivSim::AivDataSlice& dst, const uint8_t* rawBytes, ui
 }
 
 static std::shared_ptr<AivSim::AivTask>
-MakeTransValueTask(const AivSim::AivDataSlice& dst, const std::vector<uint8_t>& rawBytes, uint64_t channelHandle)
+MakeTransValueTask(const AivSim::AivDataSlice& dst, const uint8_t* rawBytes, uint32_t valueSize, uint64_t channelHandle)
 {
-    switch (rawBytes.size()) {
+    switch (valueSize) {
         case 1U:
-            return MakeTypedTransValue<uint8_t>(dst, rawBytes.data(), channelHandle);
+            return MakeTypedTransValue<uint8_t>(dst, rawBytes, channelHandle);
         case 2U:
-            return MakeTypedTransValue<uint16_t>(dst, rawBytes.data(), channelHandle);
+            return MakeTypedTransValue<uint16_t>(dst, rawBytes, channelHandle);
+        case 3U:
+            return MakeTypedTransValue<AivSim::AivInlineValue<3U>>(dst, rawBytes, channelHandle);
         case 4U:
-            return MakeTypedTransValue<uint32_t>(dst, rawBytes.data(), channelHandle);
+            return MakeTypedTransValue<uint32_t>(dst, rawBytes, channelHandle);
+        case 5U:
+            return MakeTypedTransValue<AivSim::AivInlineValue<5U>>(dst, rawBytes, channelHandle);
+        case 6U:
+            return MakeTypedTransValue<AivSim::AivInlineValue<6U>>(dst, rawBytes, channelHandle);
+        case 7U:
+            return MakeTypedTransValue<AivSim::AivInlineValue<7U>>(dst, rawBytes, channelHandle);
         case 8U:
-            return MakeTypedTransValue<uint64_t>(dst, rawBytes.data(), channelHandle);
+            return MakeTypedTransValue<uint64_t>(dst, rawBytes, channelHandle);
         default:
-            return MakeTypedTransValue<AivSim::AivInlineValue16>(dst, rawBytes.data(), channelHandle);
+            return nullptr;
     }
 }
 
@@ -217,21 +227,62 @@ static bool ParseRuntimeTaskArray(
                 if (!ParseDataSlice(payload, "dst", dst, errorMessage)) {
                     return false;
                 }
-                // 值类型由模板 T 决定，快照里已带 dataType/valueSize，按它如实还原成对应 T。
-                const uint32_t valueSize = payload.value("valueSize", 8U);
-                std::vector<uint8_t> rawBytes(valueSize, 0U);
-                if (payload.contains("valueBytes") && payload["valueBytes"].is_array()) {
-                    const auto bytes = payload["valueBytes"];
-                    for (size_t i = 0; i < rawBytes.size() && i < bytes.size(); ++i) {
-                        rawBytes[i] = bytes[i].get<uint8_t>();
-                    }
-                } else {
-                    const uint64_t rawValue = payload.value("value", 0ULL);
-                    std::memcpy(rawBytes.data(), &rawValue, std::min<size_t>(rawBytes.size(), sizeof(uint64_t)));
+
+                // 内联区上限 8B：valueSize 必填且只能是 1~8，value 承载全部原始字节。
+                if (!payload.contains("valueSize")) {
+                    SetCommonError(
+                        errorMessage,
+                        "TransValue valueSize missing, taskId=" + std::to_string(taskJson.value("taskId", 0U)));
+                    return false;
                 }
+                // 快照是外部输入：不能依赖写端 static_assert，类型/符号和范围都要在入口独立校验。
+                // 类型检查拒绝负值、浮点、字符串，避免 get<uint32_t> 窄化或抛异常。
+                const auto& valueSizeJson = payload.at("valueSize");
+                if (!valueSizeJson.is_number_unsigned()) {
+                    SetCommonError(
+                        errorMessage, "TransValue valueSize is not an unsigned integer, taskId="
+                                          + std::to_string(taskJson.value("taskId", 0U)));
+                    return false;
+                }
+                // is_number_unsigned 只保证非负，不保证 <= 8；0、9、16、超大值在这里拒绝。
+                const uint64_t valueSize64 = valueSizeJson.get<uint64_t>();
+                if (valueSize64 == 0U || valueSize64 > AivSim::AIV_WQE_INLINE_MAX_BYTES) {
+                    SetCommonError(
+                        errorMessage,
+                        "TransValue valueSize out of range, taskId=" + std::to_string(taskJson.value("taskId", 0U))
+                            + ", valueSize=" + std::to_string(valueSize64));
+                    return false;
+                }
+                const uint32_t valueSize = static_cast<uint32_t>(valueSize64);
+
+                if (!payload.contains("value") || !payload.at("value").is_number_unsigned()) {
+                    SetCommonError(
+                        errorMessage, "TransValue value missing or not an unsigned integer, taskId="
+                                          + std::to_string(taskJson.value("taskId", 0U)));
+                    return false;
+                }
+                const uint64_t rawValue = payload.at("value").get<uint64_t>();
+                std::array<uint8_t, AivSim::AIV_WQE_INLINE_MAX_BYTES> rawBytes{};
+                std::memcpy(rawBytes.data(), &rawValue, valueSize);
+
+                if (dst.GetSize() < valueSize) {
+                    SetCommonError(
+                        errorMessage, "TransValue dst too small, taskId=" + std::to_string(taskJson.value("taskId", 0U))
+                                          + ", valueSize=" + std::to_string(valueSize)
+                                          + ", dstSize=" + std::to_string(dst.GetSize()));
+                    return false;
+                }
+
                 task = MakeTransValueTask(
-                    dst, rawBytes,
+                    dst, rawBytes.data(), valueSize,
                     payload.value("channelHandle", static_cast<uint64_t>(AivSim::INVALID_CHANNEL_HANDLE)));
+                if (task == nullptr) {
+                    SetCommonError(
+                        errorMessage,
+                        "TransValue width unsupported, taskId=" + std::to_string(taskJson.value("taskId", 0U))
+                            + ", valueSize=" + std::to_string(valueSize));
+                    return false;
+                }
                 break;
             }
             // 成对边界只需还原对端任务号（pairTaskId），执行期靠它做跨队列门控。

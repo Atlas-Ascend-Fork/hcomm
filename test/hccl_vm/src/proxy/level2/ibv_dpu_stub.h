@@ -12,6 +12,7 @@
 #define IBV_DPU_STUB_H
 
 #include <cstdint>
+#include <deque>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
@@ -41,6 +42,7 @@ struct IbvDpuContext {
     std::unordered_map<ibv_cq*, ibv_qp*> sendCqToQp;
     std::unordered_map<ibv_cq*, ibv_qp*> recvCqToQp;
     std::unordered_map<ibv_cq*, int> pendingWqeCount;
+    std::unordered_map<ibv_cq*, std::deque<uint64_t>> pendingWrIds;
     std::unordered_set<uint64_t> hybridNotifyAddrSet;
     // 评估模式新增: channel句柄(ChannelHandle,uint64_t)->(槽位 idx -> (imm, 最近post的notifyId))
     std::unordered_map<uint64_t, std::unordered_map<uint32_t, std::pair<uint32_t, uint64_t>>> channelSlots;

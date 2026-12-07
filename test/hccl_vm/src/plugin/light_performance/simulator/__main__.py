@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 
 from .config import SimConfig
 from .simulator import HcclSimulator
@@ -39,20 +40,23 @@ from .task_model import Task, TaskType, INVALID
 
 try:
     # device yaml 带宽规格注入 (light_performance.device_spec);
-    # simulator 作为独立包部署时无父包, 注入不可用, 回退 JSON/内置默认值
+    # simulator 作为独立包部署时无父包, 注入不可用 → main() 直接报错中止
+    # (device spec 为必选项, 无静态默认带宽回退)
     from ..device_spec import load_bandwidth_spec_for_soc
 except ImportError:
     load_bandwidth_spec_for_soc = None
 
 
 def build_demo_input():
-    """构造内置演示场景。"""
+    """构造内置演示场景。
+
+    端口带宽走派生模式: 不设显式 per-port 表/静态表, device spec 注入
+    port_gbps 后由 get_port_bandwidth 按 port_type 查表派生 (无静态默认
+    带宽回退)。
+    """
     config = SimConfig(
         local_record_delay=1e-6, remote_record_delay=1e-6,
         remote_wait_delay=1e-6,
-        port_bandwidth={"1/0": 53.125e9},
-        all_port_bandwidths={},
-        default_port_bandwidth=53.125e9,
         hbm_bandwidth=1.4e12,
     )
     _EID_SDMA = "000000000040000000000000c0010001"
@@ -159,18 +163,23 @@ def main():
 
     # 带宽规格注入: device yaml bandwidth 段为唯一权威 (JSON 显式字段/显式
     # --bw-profile 优先)。本入口无 db, 无端口角色 (Link/pin_map) 来源,
-    # 不做 per-port 派生, 端口一律 default_port_bandwidth (除非 JSON 显式给
-    # 旧格式 per-port 表)
-    if load_bandwidth_spec_for_soc is not None:
-        try:
-            spec, _spec_dir = load_bandwidth_spec_for_soc(
-                args.soc_version or config.soc_version, args.device_spec_dir)
-        except ValueError as exc:
-            spec = None
-            print(f"WARNING: device spec not loaded: {exc}")
-        if spec is not None:
-            config = config.apply_bandwidth_spec(spec)
-            print(f"[DEVICE_SPEC] bandwidth spec: {spec.name} ({spec.path})")
+    # 不做 per-device 角色派生; 端口带宽仍按 port_gbps[linktype][port_type]
+    # 查速率表派生 (角色未知端口 linktype 缺省 clos, 宽度只由 port_type
+    # 决定)。device spec 为必选项: 加载器不可用或定位/解析失败直接报错
+    # 中止 (无静态默认带宽回退)
+    if load_bandwidth_spec_for_soc is None:
+        print("ERROR: device spec loader unavailable "
+              "(light_performance.device_spec not importable); performance "
+              "simulation requires device yaml bandwidth rates, aborting")
+        sys.exit(1)
+    try:
+        spec, _spec_dir = load_bandwidth_spec_for_soc(
+            args.soc_version or config.soc_version, args.device_spec_dir)
+    except ValueError as exc:
+        print(f"ERROR: device spec not loaded: {exc}")
+        sys.exit(1)
+    config = config.apply_bandwidth_spec(spec)
+    print(f"[DEVICE_SPEC] bandwidth spec: {spec.name} ({spec.path})")
 
     # 多 jetty 折算 (HCCL_UB_MULTI_CHANNEL_NUM): 本入口无 db, 只能显式指定。
     # 须在 device yaml 注入之后执行 (utilization 曲线此时才可用)

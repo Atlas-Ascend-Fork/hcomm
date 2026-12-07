@@ -12,6 +12,7 @@
 #define HCCL_VM_MODULE "PROXY_STUB"
 
 #include <cstdint>
+#include <cstdlib>
 #include "hccl_proxy_common.h"
 #include "sim_log.h"
 #include "sim_common_defs.h"
@@ -22,6 +23,21 @@
 #include <nlohmann_json/json.hpp>
 
 namespace sim {
+int64_t GetHdConnectType()
+{
+    int64_t kConnType = 0; // HOST_DEVICE_CONNECT_TYPE_PCIE
+    const char* env = std::getenv("HCCL_VM_HD_CONNECT_TYPE");
+    if (env != nullptr) {
+        const std::string v(env);
+        if (v == "ub") {
+            kConnType = 2; // 当前先用环境变量表述，后期需要业务改造接口，工具在按照机型开放
+        }
+    }
+    HCCL_VM_INFO("hd connect type {}", kConnType);
+
+    return kConnType;
+}
+
 // 三态合同见头文件声明：命中 OK+true / 确定未命中 OK+false / 查询无法完成原样传播。
 // P5：分类只需要存在性——改为字段投影（id）+ LIMIT 1，取消无业务必要的首行
 // 排序（旧行为 GetOneByPred 固定 id ASC 取首行，行选择对存在性判定无意义）。

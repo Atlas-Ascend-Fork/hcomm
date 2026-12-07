@@ -65,7 +65,7 @@ std::map<uint32_t, std::vector<uint64_t>> ResolveAllCcuBaseAddrs()
         const auto* spec = socVer.empty() ? nullptr : reg.FindBySocVersion(socVer);
         if (spec == nullptr || spec->dieNum == 0) {
             HCCL_VM_ERROR(
-                "ResolveAllCcuBaseAddrs: device spec/die_num unavailable, deviceId={}, soc_version=\"{}\"（{}）",
+                "ResolveAllCcuBaseAddrs: device spec/die_num unavailable, deviceId={}, soc_version=\"{}\" ({})",
                 device.id, socVer, reg.LastError());
             continue;
         }
@@ -86,8 +86,8 @@ std::map<uint32_t, std::vector<uint64_t>> ResolveAllCcuBaseAddrs()
             }
             if (base == 0) {
                 HCCL_VM_ERROR(
-                    "ResolveAllCcuBaseAddrs: resolve ccu base addr failed, deviceId={} dieId={}（写入 "
-                    "0，不回退假地址）",
+                    "ResolveAllCcuBaseAddrs: resolve ccu base addr failed, deviceId={} dieId={} (write "
+                    "0, no fallback to fake address)",
                     device.id, dieId);
                 base = 0;
             }

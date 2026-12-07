@@ -714,13 +714,21 @@ typedef struct {
 } HcclBuffer;
 
 // 北向打桩接口——HCCL_Thread表
+// DPU 线程行 engine 复合标记：高位 0x80 = DPU 标记，低位保留真实 CommEngine；
+// 判据恒为 (engine & 0x80)，禁止按裸 engine 或 streamId 值域判别。
+// 合法 CommEngine < 0x80，常规池按裸 engine 查询永不命中DPU 线程行。
+constexpr uint8_t HCCL_VM_DPU_ENGINE_SENTINEL = 0x80;
+
+// 行是否为 DPU 线程行
+constexpr bool IsDpuEngine(uint8_t engine) { return (engine & HCCL_VM_DPU_ENGINE_SENTINEL) != 0; }
+
 typedef struct {
     uint64_t id;                                   // thread的ID，PK
     uint64_t commId;                               // 所属的通信域FK
-    uint8_t engine;                                // 通信引起engine
+    uint8_t engine;                                // 通信引起engine（DPU行存 0x80|真实engine 复合标记）
     uint16_t notifyNum;                            // Notify的数量
     uint32_t notifyId[SIM_HCCL_THREAD_MAX_NOTIFY]; // 对应的NofifyId
-    uint64_t streamId;                             // 关联的流id
+    uint64_t streamId;                             // 关联的流id（DPU行=虚拟流号，不入Stream表）
 } HcclThread;
 
 // 北向打桩接口——HCCL_Channel表

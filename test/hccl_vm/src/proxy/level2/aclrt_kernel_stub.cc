@@ -244,7 +244,7 @@ aclError aclrtBinaryLoad(const aclrtBinary binary, aclrtBinHandle* binHandle)
 aclError aclrtBinaryUnLoad(aclrtBinHandle binHandle)
 {
     (void)binHandle;
-    HCCL_VM_WARN("is empty.");
+    HCCL_VM_DEBUG("is empty.");
     return ACL_SUCCESS;
 }
 
@@ -300,7 +300,7 @@ aclError aclrtBinaryLoadFromData(
     (void)length;
     (void)options;
     (void)binHandle;
-    HCCL_VM_WARN("is empty.");
+    HCCL_VM_DEBUG("is empty.");
     return ACL_SUCCESS;
 }
 
@@ -310,7 +310,7 @@ rtError_t rtRegisterFuncSymbol(void* binHandle, const void* symbol, const char* 
     (void)symbol;
     (void)kernelName;
     (void)reserve;
-    HCCL_VM_INFO("is empty.");
+    HCCL_VM_DEBUG("is empty.");
     return 0;
 }
 
@@ -330,7 +330,7 @@ aclError aclrtBinaryGetFunction(const aclrtBinHandle binHandle, const char* kern
     std::lock_guard lock(prog->funcMtx);
     auto funcIter = prog->funcs.find(funcName);
     if (funcIter == prog->funcs.end()) {
-        HCCL_VM_WARN("kernelName:{} not register insert it", kernelName);
+        HCCL_VM_DEBUG("kernelName:{} not register insert it", kernelName);
 
         sim::FuncHandle* func = new sim::FuncHandle;
         func->funcName = funcName;
@@ -346,7 +346,7 @@ aclError aclrtBinaryGetFunction(const aclrtBinHandle binHandle, const char* kern
         *funcHandle = reinterpret_cast<aclrtFuncHandle>(funcIter->second);
     }
 
-    HCCL_VM_INFO(" funcHandle:{:p}", *funcHandle);
+    HCCL_VM_DEBUG(" funcHandle:{:p}", *funcHandle);
     return ACL_SUCCESS;
 }
 
@@ -355,7 +355,7 @@ aclError aclrtBinaryGetFunctionByEntry(aclrtBinHandle binHandle, uint64_t funcEn
     (void)binHandle;
     (void)funcEntry;
     (void)funcHandle;
-    HCCL_VM_WARN("is empty.");
+    HCCL_VM_DEBUG("is empty.");
     return ACL_SUCCESS;
 }
 
@@ -364,7 +364,7 @@ aclError aclrtGetFunctionAddr(AclrtGetFunctionAddrArg funcHandle, void** aicAddr
     (void)funcHandle;
     (void)aicAddr;
     (void)aivAddr;
-    HCCL_VM_WARN("is empty.");
+    HCCL_VM_DEBUG("is empty.");
     return ACL_SUCCESS;
 }
 
@@ -395,7 +395,7 @@ aclError aclrtRegisterCpuFunc(
         return ACL_ERROR_RT_FEATURE_NOT_SUPPORT;
     }
     *funcHandle = reinterpret_cast<aclrtFuncHandle>(func);
-    HCCL_VM_INFO(" funcHandle:{:p}", *funcHandle);
+    HCCL_VM_DEBUG(" funcHandle:{:p}", *funcHandle);
     return ACL_SUCCESS;
 }
 
@@ -407,7 +407,7 @@ aclError aclrtKernelArgsInit(aclrtFuncHandle funcHandle, aclrtArgsHandle* argsHa
 
     auto iter = func->funArgs.rbegin();
     *argsHandle = (aclrtArgsHandle)args;
-    HCCL_VM_INFO("FuncHandle:{:p} ArgsHandle:{:p} ", funcHandle, *argsHandle);
+    HCCL_VM_DEBUG("FuncHandle:{:p} ArgsHandle:{:p} ", funcHandle, *argsHandle);
     return ACL_SUCCESS;
 }
 
@@ -415,7 +415,7 @@ aclError aclrtKernelArgsInitByUserMem(
     aclrtFuncHandle funcHandle, aclrtArgsHandle argsHandle, void* userHostMem, size_t actualArgsSize)
 {
     (void)funcHandle;
-    HCCL_VM_INFO(" argsHandle:{:p} userHostMem:{:p},actualArgsSize:{:d}", argsHandle, userHostMem, actualArgsSize);
+    HCCL_VM_DEBUG(" argsHandle:{:p} userHostMem:{:p},actualArgsSize:{:d}", argsHandle, userHostMem, actualArgsSize);
     sim::FuncArgs* args = (sim::FuncArgs*)argsHandle;
     args->ResetArgsBuff();
     args->argsBuff = (uint8_t*)userHostMem;
@@ -434,7 +434,7 @@ aclError aclrtKernelArgsGetMemSize(aclrtFuncHandle funcHandle, size_t userArgsSi
 
 aclError aclrtKernelArgsGetHandleMemSize(aclrtFuncHandle funcHandle, size_t* memSize)
 {
-    HCCL_VM_INFO("funcHandle:{:p} userArgsSize 64k", funcHandle);
+    HCCL_VM_DEBUG("funcHandle:{:p} userArgsSize 64k", funcHandle);
     // 句柄 + 参数的内存大小
     *memSize = sim::MAX_ARGS_BUFF_SIZE;
     return ACL_SUCCESS;
@@ -443,7 +443,7 @@ aclError aclrtKernelArgsGetHandleMemSize(aclrtFuncHandle funcHandle, size_t* mem
 aclError aclrtKernelArgsAppend(aclrtArgsHandle argsHandle, void* param, size_t paramSize, aclrtParamHandle* paramHandle)
 {
     sim::FuncArgs* args = (sim::FuncArgs*)(uintptr_t)argsHandle;
-    HCCL_VM_INFO(" argsHandle:{:p} paramSize:{:d}", argsHandle, paramSize);
+    HCCL_VM_DEBUG(" argsHandle:{:p} paramSize:{:d}", argsHandle, paramSize);
     sim::FuncArgsDetail* argsDetail = new sim::FuncArgsDetail;
     if (paramSize > args->argsBufferSize || args->useOffset > args->argsBufferSize - paramSize) {
         HCCL_VM_ERROR(
@@ -459,7 +459,7 @@ aclError aclrtKernelArgsAppend(aclrtArgsHandle argsHandle, void* param, size_t p
     args->useOffset += paramSize;
     args->argDetail.push_back(argsDetail);
     *paramHandle = (aclrtParamHandle)argsDetail;
-    HCCL_VM_INFO("argsHandle:{:p} paramHandle:{:p} ", argsHandle, *paramHandle);
+    HCCL_VM_DEBUG("argsHandle:{:p} paramHandle:{:p} ", argsHandle, *paramHandle);
     return ACL_SUCCESS;
 }
 
@@ -479,7 +479,7 @@ aclError aclrtKernelArgsAppendPlaceHolder(aclrtArgsHandle argsHandle, aclrtParam
 aclError aclrtKernelArgsGetPlaceHolderBuffer(
     aclrtArgsHandle argsHandle, aclrtParamHandle paramHandle, size_t dataSize, void** bufferAddr)
 {
-    HCCL_VM_INFO("argsHandle:{:p} ParamHandle:{:p} dataSize:{:d}", argsHandle, paramHandle, dataSize);
+    HCCL_VM_DEBUG("argsHandle:{:p} ParamHandle:{:p} dataSize:{:d}", argsHandle, paramHandle, dataSize);
     sim::FuncArgs* args = (sim::FuncArgs*)(uintptr_t)argsHandle;
 
     sim::FuncArgsDetail* detail = (sim::FuncArgsDetail*)(uintptr_t)paramHandle;
@@ -500,7 +500,7 @@ aclError aclrtKernelArgsGetPlaceHolderBuffer(
 aclError
 aclrtKernelArgsParaUpdate(aclrtArgsHandle argsHandle, aclrtParamHandle paramHandle, void* param, size_t paramSize)
 {
-    HCCL_VM_INFO("argsHandle:{:p} ParamHandle:{:p} paramSize:{:d}", argsHandle, paramHandle, paramSize);
+    HCCL_VM_DEBUG("argsHandle:{:p} ParamHandle:{:p} paramSize:{:d}", argsHandle, paramHandle, paramSize);
     sim::FuncArgs* args = (sim::FuncArgs*)(uintptr_t)argsHandle;
 
     sim::FuncArgsDetail* detail = (sim::FuncArgsDetail*)(uintptr_t)paramHandle;
@@ -517,7 +517,7 @@ aclrtKernelArgsParaUpdate(aclrtArgsHandle argsHandle, aclrtParamHandle paramHand
 aclError aclrtKernelArgsFinalize(aclrtArgsHandle argsHandle)
 {
     (void)argsHandle;
-    HCCL_VM_WARN("is empty.");
+    HCCL_VM_DEBUG("is empty.");
     return ACL_SUCCESS;
 }
 
@@ -529,31 +529,9 @@ aclError aclrtLaunchKernel(
     (void)argsData;
     (void)argsSize;
     (void)stream;
-    HCCL_VM_WARN("is empty.");
+    HCCL_VM_DEBUG("is empty.");
 
     return ACL_SUCCESS;
-}
-
-// 检查展开模式退化至AICPU模式
-void CheckExpansionModeDegradeToAICPU()
-{
-    // 避免同一轮次多次kernel下发重复更新展开模式
-    int curMode = sim::operation::QueryLatestOpExpansionMode();
-    if (curMode == static_cast<int>(sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_AICPU)) {
-        return;
-    }
-
-    // CCU/AIV退化为AICPU模式时，更新模型中展开模式为AICPU
-    const char* expanEnv = std::getenv("HCCL_OP_EXPANSION_MODE");
-    std::string expanMode = expanEnv == nullptr ? "" : std::string(expanEnv);
-    bool ccuEnabled = expanMode == "CCU_SCHED" || expanMode == "CCU_MS";
-    bool aivEnabled = expanMode == "AIV";
-    if (ccuEnabled || aivEnabled) {
-        HCCL_VM_INFO("Switch the expansion mode[{} -> AICPU].", aivEnabled ? "AIV" : "CCU");
-        constexpr uint8_t aicpuMode
-            = static_cast<uint8_t>(sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_AICPU);
-        sim::operation::UpdateOpExpansionMode(aicpuMode);
-    }
 }
 
 void TryLaunchAicpuDevProcForRank(int32_t rankId, uint32_t deviceKey)
@@ -583,8 +561,6 @@ static int LaunchAICPUKernelWithRawArgs(
     uint32_t devKey = (uint32_t)sim::runtime::GetCurrDeviceKey();
     HCCL_VM_INFO("deviceId:{}, devKey:{}, kernelName:{}.", deviceId, devKey, kernelName);
 
-    // 检查退化逻辑并在退化场景启动device进程
-    CheckExpansionModeDegradeToAICPU();
     TryLaunchAicpuDevProcForRank(deviceId, devKey);
 
     // 零拷贝发送：ExecKernelPayload 头与 args 分段，一次 writev 直写管道，不再拼连续 msgBuf
@@ -642,10 +618,9 @@ extern "C" void LaunchAicpuKernelRaw(
     uint32_t devKey = (uint32_t)sim::runtime::GetCurrDeviceKey();
     HCCL_VM_INFO("replay deviceId:{}, devKey:{}, kernelName:{}.", deviceId, devKey, kernelName);
 
-    // 检查退化逻辑并在退化场景启动device进程
+    // 重放按采集期固化的 action 重发 AICPU kernel：展开模式在采集期已由 DFX 上报写定，
+    // 重放 clone 会继承该值（采集期之后不再有其他更新展开模式的行为），此处无需再写。
     sim::operation::CurrOpDetailId() = opDetailId;
-    sim::operation::UpdateOpExpansionMode(
-        static_cast<uint8_t>(sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_AICPU));
     TryLaunchAicpuDevProcForRank(deviceId, devKey);
 
     ExecKernelPayload payload{};
@@ -973,7 +948,8 @@ using AivEnvInitFunc = bool (*)(
     uint64_t commId, uint32_t rankId, size_t blockNum, const void* buffIn, uint32_t rankSize, uint64_t input,
     uint64_t inputSize, uint64_t output, uint64_t outputSize, uint64_t inputGlobalOffsetBase,
     uint64_t outputGlobalOffsetBase, uint64_t cclBufferSize, uint64_t aivCommInfoSize, AivSim::AivOpParam opParam,
-    const uint64_t* urmaPeerOutputAddrs, const uint64_t* urmaOwnerOutputBases, uint32_t urmaOutputCount);
+    const uint64_t* urmaPeerOutputAddrs, const uint64_t* urmaOwnerOutputBases, const uint64_t* urmaOwnerOutputSizes,
+    uint32_t urmaOutputCount);
 using AivSetBlockIdxFunc = void (*)(int64_t blockIdx);
 using AivDumpTasksFunc = void (*)(uint32_t launchIndex);
 using AivHasRecordErrorFunc = bool (*)();
@@ -1964,11 +1940,10 @@ static_assert(
     "peerOffsets capacity must match AivCommInfoLayout::URMA_MAX_RANK_SIZE");
 
 // AIV URMA output 汇合
-// output 的注册、跨 rank 汇合与校验都在本层完成（aiv_env_init 之前），结果以两个平铺数组
-// 作为 env_init 的数据入参直传 kernel：
+// output 的注册、跨 rank 汇合与校验都在本层完成（aiv_env_init 之前），结果以三个平铺数组直传 kernel：
 //   · urmaPeerOutputAddrs[owner]：本 rank 该往 owner 写的地址（已含本 rank 的偏移）；
-//   · urmaOwnerOutputBases[owner]：owner 的本级 output 视图基址（供记录期解析 OUTPUT 切片）。
-// 两者都不写 buffIn，也不碰任何自造布局。
+//   · urmaOwnerOutputBases[owner]：owner 的本级 output 视图基址；
+//   · urmaOwnerOutputSizes[owner]：owner 的本级 output 视图大小。
 namespace {
     // AIV 直驱 URMA kernel 的命名口径。proxy 侧按前缀识别本趟是否需要做 output 汇合；
     // kernel 侧（aiv_model_init.cc）另有一份同口径实现，两者改动必须同步。
@@ -2117,7 +2092,7 @@ namespace {
         uint64_t commId, uint32_t rankId, uint32_t levelRankSize, uint32_t subCommRankLevel, uint32_t dataType,
         const uint64_t* recvDispls, uint32_t recvDisplsSize, uint64_t output, uint64_t outputSize,
         uint64_t outputGlobalOffsetBase, const void* buffIn, std::vector<uint64_t>& peerOutputAddrs,
-        std::vector<uint64_t>& ownerOutputBases)
+        std::vector<uint64_t>& ownerOutputBases, std::vector<uint64_t>& ownerOutputSizes)
     {
         if (buffIn == nullptr) {
             HCCL_VM_ERROR("URMA output registration requires aivCommInfo buffer, rankId={}", rankId);
@@ -2211,6 +2186,7 @@ namespace {
 
         peerOutputAddrs.assign(totalRankSize, 0);
         ownerOutputBases.assign(totalRankSize, 0);
+        ownerOutputSizes.assign(totalRankSize, 0);
         for (const auto& entry : registrations) {
             uint64_t requesterOffset = 0;
             if (!ValidateUrmaOutputRegistration(entry, rankId, totalRankSize, requesterOffset)) {
@@ -2218,8 +2194,9 @@ namespace {
             }
             // 本 rank 该往 owner 写的地址（= owner 视图 + 本 rank 的偏移），与真机交换值同义。
             peerOutputAddrs[entry.rankId] = entry.outputViewAddr + requesterOffset;
-            // owner 的本级视图基址：给记录期把"写到对端 output"的地址解析成 OUTPUT 切片。
+            // owner 的本级视图基址与大小：给记录期把"写到对端 output"的地址解析成 OUTPUT 切片。
             ownerOutputBases[entry.rankId] = entry.outputViewAddr;
+            ownerOutputSizes[entry.rankId] = entry.outputViewSize;
         }
         HCCL_VM_INFO(
             "URMA output prepared, rankId={}, level={}, opIter={}, ranks={}", rankId, subCommRankLevel, opIter,
@@ -2332,12 +2309,14 @@ static aclError VirtualExecuteAivKernel(
     // （kernel 侧要在 aiv_env_init 里解析地址槽与视图表）。
     std::vector<uint64_t> urmaPeerOutputAddrs;
     std::vector<uint64_t> urmaOwnerOutputBases;
+    std::vector<uint64_t> urmaOwnerOutputSizes;
     if (IsAivUrmaKernelName(curOpParam.kernelName)) {
         uint8_t* aivCommInfo = const_cast<uint8_t*>(static_cast<const uint8_t*>(resolvedArgs.args.buffersIn));
         if (!PrepareUrmaOutputs(
                 commId, resolvedArgs.args.rank, resolvedArgs.args.rankSize, curOpParam.subCommRankLevel,
                 curOpParam.dataType, curOpParam.recvDispls, curOpParam.recvDisplsSize, resolvedArgs.args.output,
-                outputSize, outputGlobalOffsetBase, aivCommInfo, urmaPeerOutputAddrs, urmaOwnerOutputBases)) {
+                outputSize, outputGlobalOffsetBase, aivCommInfo, urmaPeerOutputAddrs, urmaOwnerOutputBases,
+                urmaOwnerOutputSizes)) {
             HCCL_VM_ERROR("AIV URMA output preparation failed, kernel={}, rank={}", kernelName, resolvedArgs.args.rank);
             ReleaseHostPtr(resolvedArgs.buffersInHandle);
             return ACL_ERROR_INTERNAL_ERROR;
@@ -2348,7 +2327,7 @@ static aclError VirtualExecuteAivKernel(
         commId, resolvedArgs.args.rank, numBlocks, resolvedArgs.args.buffersIn, resolvedArgs.args.rankSize,
         resolvedArgs.args.input, inputSize, resolvedArgs.args.output, outputSize, inputGlobalOffsetBase,
         outputGlobalOffsetBase, cclBufferSize, aivCommInfoSize, curOpParam, urmaPeerOutputAddrs.data(),
-        urmaOwnerOutputBases.data(), static_cast<uint32_t>(urmaPeerOutputAddrs.size()));
+        urmaOwnerOutputBases.data(), urmaOwnerOutputSizes.data(), static_cast<uint32_t>(urmaPeerOutputAddrs.size()));
     if (!envInitSuccess) {
         HCCL_VM_ERROR(
             "AIV environment initialization failed, kernel={}, rank={}, blockNum={}", kernelName,

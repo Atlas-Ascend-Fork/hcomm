@@ -92,7 +92,7 @@ static uint64_t ResolveCcuResourceAddr(uint32_t devId, uint8_t dieId)
     uint64_t baseAddr = 0;
     if (!sim::runtime::GetCcuResourceBaseAddr(device.id, static_cast<uint32_t>(dieId), baseAddr)) {
         HCCL_VM_ERROR(
-            "resolve ccu resourceAddr: devId={} dieId={} 解析失败（DB 与 device 规格均不可用）", devId,
+            "resolve ccu resourceAddr: devId={} dieId={} resolve failed (both DB and device spec unavailable)", devId,
             static_cast<uint32_t>(dieId));
         return 0;
     }
@@ -117,8 +117,7 @@ static const sim::devspec::DeviceSpec* ResolveDeviceSpec(uint32_t devId)
     const sim::devspec::DeviceSpec* spec = reg.FindBySocVersion(device.soc_version);
     if (spec == nullptr) {
         HCCL_VM_ERROR(
-            "resolve device spec: soc_version \"{}\" 未命中任何 device spec（{}）", device.soc_version,
-            reg.LastError());
+            "resolve device spec: soc_version \"{}\" matched no device spec ({})", device.soc_version, reg.LastError());
     }
     return spec;
 }

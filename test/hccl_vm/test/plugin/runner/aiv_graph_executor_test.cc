@@ -384,14 +384,22 @@ TEST_F(AivGraphExecutorTest, Execute_UrmaBoundaryTasks_Success)
     // 一个只有边界任务的 URMA 提交组：CommitStart(scalar) -> CommitEnd(channel) -> Drain(scalar)。
     // 不触碰内存，只验证 channel 队列解析与 commit/drain 依赖。
     // 新语义：成对任务只靠 pairTaskId 互相指向，不再需要 commitSeq/targetCommitSeq。
-    auto commitStart = MakeTaskJson(9, 100, 0, 0, 0, {{"channelHandle", 1}, {"pairTaskId", 103}});
+    auto commitStart = MakeTaskJson(
+        static_cast<uint32_t>(AivSim::AivTaskType::COMMIT_START), 100, 0, 0, 0,
+        {{"channelHandle", 1}, {"pairTaskId", 103}});
     commitStart["urmaChannelQueueId"] = 1;
-    auto drainEnd = MakeTaskJson(12, 102, 0, 0, 0, {{"channelHandle", 1}, {"pairTaskId", 101}});
+    auto drainEnd = MakeTaskJson(
+        static_cast<uint32_t>(AivSim::AivTaskType::DRAIN_END), 102, 0, 0, 0,
+        {{"channelHandle", 1}, {"pairTaskId", 101}});
     drainEnd["urmaChannelQueueId"] = 1;
 
-    auto commitEnd = MakeTaskJson(10, 103, 0, 0, 0, {{"channelHandle", 1}, {"pairTaskId", 100}});
+    auto commitEnd = MakeTaskJson(
+        static_cast<uint32_t>(AivSim::AivTaskType::COMMIT_END), 103, 0, 0, 0,
+        {{"channelHandle", 1}, {"pairTaskId", 100}});
     commitEnd["urmaChannelQueueId"] = 1;
-    auto drainStart = MakeTaskJson(11, 101, 0, 0, 0, {{"channelHandle", 1}, {"pairTaskId", 102}});
+    auto drainStart = MakeTaskJson(
+        static_cast<uint32_t>(AivSim::AivTaskType::DRAIN_START), 101, 0, 0, 0,
+        {{"channelHandle", 1}, {"pairTaskId", 102}});
     drainStart["urmaChannelQueueId"] = 1;
 
     json channel = {{"queueId", 1}, {"channelHandle", 1}, {"tasks", json::array({commitEnd, drainStart})}};
@@ -413,7 +421,9 @@ TEST_F(AivGraphExecutorTest, Execute_UrmaBoundaryTasks_Success)
 // 由调度器返回 HOLD（"等不到就 hold"），而不是把快照判为非法。
 TEST_F(AivGraphExecutorTest, Execute_UrmaCommitEndWithoutCommitStart_Holds)
 {
-    auto commitEnd = MakeTaskJson(10, 103, 0, 0, 0, {{"channelHandle", 1}, {"pairTaskId", 100}});
+    auto commitEnd = MakeTaskJson(
+        static_cast<uint32_t>(AivSim::AivTaskType::COMMIT_END), 103, 0, 0, 0,
+        {{"channelHandle", 1}, {"pairTaskId", 100}});
     commitEnd["urmaChannelQueueId"] = 1;
 
     json channel = {{"queueId", 1}, {"channelHandle", 1}, {"tasks", json::array({commitEnd})}};

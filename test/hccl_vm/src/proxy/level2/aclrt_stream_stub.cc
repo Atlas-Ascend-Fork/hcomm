@@ -12,12 +12,15 @@
 #include "runtime_state/sim_models.h"
 #define HCCL_VM_MODULE "STREAM_STUB"
 
+#include <cerrno>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <ctime>
 #include <fcntl.h>
 #include <iostream>
 #include <sys/file.h>
+#include <thread>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -151,14 +154,37 @@ static bool IsDumpDataEnabled()
     return enableDumpData != nullptr && !std::string(enableDumpData).empty() && std::string(enableDumpData) != "0";
 }
 
+static uint64_t GetEnvSeconds(const char* name, uint64_t defaultSeconds)
+{
+    const char* value = std::getenv(name);
+    if (value == nullptr) {
+        return defaultSeconds;
+    }
+    char* end = nullptr;
+    errno = 0;
+    const long long parsedSeconds = std::strtoll(value, &end, 10);
+    if (end != value && *end == '\0' && errno == 0 && parsedSeconds > 0) {
+        return static_cast<uint64_t>(parsedSeconds);
+    }
+    HCCL_VM_WARN("invalid value of env {}:{}, fallback to default {} seconds", name, value, defaultSeconds);
+    return defaultSeconds;
+}
+
 /**
  * @brief 等待 stream 上的 runner 任务全部执行完成（doneTasks==totalTasks 轮询）。
  *
  * @param streamId 输入：待等待完成的 stream id。
- * @return aclError 全部完成返回 ACL_SUCCESS；完成度查询失败返回 ACL_ERROR_INTERNAL_ERROR。
+ * @return aclError 全部完成返回 ACL_SUCCESS；完成度查询失败返回 ACL_ERROR_INTERNAL_ERROR；
+ *         连续 HCCL_EXEC_TIMEOUT（未设置时按 120s）内无任务完成（无进展）返回 ACL_ERROR_RT_STREAM_SYNC_TIMEOUT。
  */
 static aclError WaitStreamTasksDone(uint64_t streamId)
 {
+    constexpr uint64_t defaultStallTimeoutSec = 120;
+    constexpr auto logInterval = std::chrono::seconds(5);
+    const auto stallTimeout = std::chrono::seconds(GetEnvSeconds("HCCL_EXEC_TIMEOUT", defaultStallTimeoutSec));
+    auto stallDeadline = std::chrono::steady_clock::now() + stallTimeout;
+    auto nextLogTime = std::chrono::steady_clock::time_point::min();
+    uint64_t lastDoneTasks = 0;
     while (true) {
         uint64_t totalTasks = 0;
         uint64_t doneTasks = 0;
@@ -167,10 +193,22 @@ static aclError WaitStreamTasksDone(uint64_t streamId)
             return ACL_ERROR_INTERNAL_ERROR;
         }
 
-        HCCL_VM_INFO("Waiting for stream[{:d}]... {:d}/{:d}", streamId, doneTasks, totalTasks);
-
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= nextLogTime) {
+            HCCL_VM_INFO("Waiting for stream[{:d}]... {:d}/{:d}", streamId, doneTasks, totalTasks);
+            nextLogTime = now + logInterval;
+        }
         if (doneTasks == totalTasks) {
             return ACL_SUCCESS;
+        }
+        if (doneTasks != lastDoneTasks) {
+            lastDoneTasks = doneTasks;
+            stallDeadline = now + stallTimeout;
+        } else if (now >= stallDeadline) {
+            HCCL_VM_ERROR(
+                "Wait stream[{:d}] stalled, no task done for {:d}s, {:d}/{:d} done", streamId, stallTimeout.count(),
+                doneTasks, totalTasks);
+            return ACL_ERROR_RT_STREAM_SYNC_TIMEOUT;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }

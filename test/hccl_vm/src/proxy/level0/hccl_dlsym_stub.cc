@@ -54,7 +54,7 @@ void* __HcclDlopenSub(const char* libName, int mode)
 void* __HcclDlsymSub(void* handle, const char* funcName)
 {
     const char* showFunc = (funcName != nullptr) ? funcName : "(nullptr)";
-    HCCL_VM_INFO("__HcclDlsymSub enter, handle={:p}, funcName={}", handle, showFunc);
+    HCCL_VM_DEBUG("handle={:p}, funcName={}", handle, showFunc);
 
     void* addr = dlsym(RTLD_DEFAULT, funcName);
     if (addr == nullptr) {

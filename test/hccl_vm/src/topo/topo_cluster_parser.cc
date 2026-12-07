@@ -9,10 +9,12 @@
  */
 
 #include <algorithm>
+#include <arpa/inet.h>
 #include <cctype>
 #include <climits>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <dirent.h>
 #include <fstream>
 #include <json.hpp>
@@ -33,6 +35,25 @@ ClusterTopoParser::ClusterTopoParser() {}
 ClusterTopoParser::~ClusterTopoParser() {}
 
 namespace {
+// 点分IPv4 → v4-mapped EID hex(高96位全0, 低32位网络字节序IPv4), 与eidToIP逆运算一致。
+// UBOE DEVICE层rootinfo下发addr_type=IPV4+plane_uboe的点分IPv4供hcomm TP sip/dip使用,
+// 本侧 ingest 转回EID hex, 使下游EndPoint/ranktable/链路绑定与EID形态产物完全一致。
+// 非法IPv4回退原串(交由下游IsValidEidHexString/IsIpv4DottedString判定)。
+std::string UboeIpv4ToV4MappedEidHex(const std::string& ip)
+{
+    struct in_addr addr4 {};
+    if (inet_pton(AF_INET, ip.c_str(), &addr4) != 1) {
+        return ip;
+    }
+    uint8_t eid[16] = {0};
+    std::memcpy(eid + 12, &addr4.s_addr, 4);
+    char hex[33];
+    for (int i = 0; i < 16; ++i) {
+        std::snprintf(hex + i * 2, 3, "%02x", eid[i]);
+    }
+    return std::string(hex, 32);
+}
+
 // 从集群目录名解析层级id: 取"前缀之后的尾部连续数字"。
 // 目录命名约定为 superpod<N> / server<N> / board<N> (如 superpod0、server10、board7)。
 //
@@ -605,17 +626,28 @@ ParseStatus ClusterTopoParser::ParseRootinfoJson(const std::string& rootinfoPath
                                 std::string eid;
                                 std::vector<std::string> portIds;
                                 std::string planeId;
+                                std::string addrType;
 
+                                if (addr.contains("addr_type")) {
+                                    addrType = addr["addr_type"].get<std::string>();
+                                }
+                                if (addr.contains("plane_id")) {
+                                    planeId = addr["plane_id"].get<std::string>();
+                                }
                                 if (addr.contains("addr")) {
-                                    eid = NormalizeEidString(addr["addr"].get<std::string>());
+                                    std::string rawAddr = addr["addr"].get<std::string>();
+                                    // UBOE DEVICE层(plane_uboe)rootinfo下发点分IPv4: 转回v4-mapped EID hex,
+                                    // 下游EndPoint/ranktable/链路绑定与EID形态产物一致; HOST层IPV4仍保留点分串
+                                    if (addrType == "IPV4" && planeId == "plane_uboe") {
+                                        eid = UboeIpv4ToV4MappedEidHex(rawAddr);
+                                    } else {
+                                        eid = NormalizeEidString(rawAddr);
+                                    }
                                 }
                                 if (addr.contains("ports") && addr["ports"].is_array()) {
                                     for (const auto& p : addr["ports"]) {
                                         portIds.push_back(p.get<std::string>());
                                     }
-                                }
-                                if (addr.contains("plane_id")) {
-                                    planeId = addr["plane_id"].get<std::string>();
                                 }
 
                                 if (portIds.empty()) {

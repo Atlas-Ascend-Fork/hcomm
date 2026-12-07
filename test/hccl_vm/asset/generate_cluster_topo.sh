@@ -281,8 +281,10 @@ EID_PG_PORT_NUM = 0x3F
 
 def build_eid_string(ip, superpod_id=0, die_id=0, port_num=0):
     """按EID地址分配规则构造128bit EID字符串 (与allocate_eid.sh保持一致):
-      127~92: 保留位, 固定全0
-      91~88:  super pod id[8:5] (super pod id的第8~5位, 低5位由IPV4的superpod段承载)
+      127~104: 保留位, 固定全0
+      103~96:  super pod id[20:13] (eid[3]; 超节点数>8192时非零)
+      95~88:   super pod id[12:5] (eid[4]; 低5位[4:0]由IPV4的superpod段承载;
+               超节点数<=511时仅低4位[8:5]非零, 与旧4bit编码逐字节兼容)
       87~86:  die id
       85~80:  端口号 (普通物理端口0-62; PG端口固定0x3F)
       79~32:  保留位, 固定全0
@@ -291,7 +293,12 @@ def build_eid_string(ip, superpod_id=0, die_id=0, port_num=0):
     (解析侧兼容带前缀的旧格式产物)"""
     ip_bytes = socket.inet_pton(socket.AF_INET, ip)
     eid = bytearray(URMA_EID_LEN)
-    eid[4] = (superpod_id >> 5) & 0xF                      # 91~88: super pod id[8:5]
+    # super pod id高位[20:5]承载于eid[3..4](低5位[4:0]由IPV4 superpod段承载):
+    #   eid[4]=sp_id[12:5](95~88), eid[3]=sp_id[20:13](103~96)。
+    # superpod_id<=511时sp_high<=15, 仅eid[4]低4位([8:5])非零且eid[3]=0, 与旧4bit编码逐字节兼容。
+    sp_high = superpod_id >> 5
+    eid[4] = sp_high & 0xFF                                # 95~88: super pod id[12:5]
+    eid[3] = (sp_high >> 8) & 0xFF                         # 103~96: super pod id[20:13]
     eid[5] = ((die_id & 0x3) << 6) | (port_num & 0x3F)     # 87~86: die id; 85~80: 端口号
     eid[12:16] = ip_bytes                                  # 31~0: IPV4地址
     hex_str = ''.join(f'{b:02x}' for b in eid)
@@ -675,12 +682,10 @@ def compute_host_aa_bb(sp_idx, srv_idx, mode, w_bb):
 # 集群规模: S = 超节点数(max sp_id + 1), N = 单超节点server数(取各超节点最大值)
 S_NUM = (max(sp_servers.keys()) + 1) if sp_servers else 0
 N_NUM = (max((srv['id'] for srvs in sp_servers.values() for srv in srvs), default=-1)) + 1
-# EID 91~88位仅承载 super pod id[8:5](4bit), 与IPV4 superpod段低5位合计9bit, 超节点id值域0~511;
-# 超节点数 > 511 时 build_eid_string 的 (superpod_id>>5)&0xF 会静默回绕(与allocate_eid.sh同口径), 此处显式拦截。
-if S_NUM > 511:
-    log_error(f"[错误] 超节点数(S={S_NUM})超出EID super pod段容量(上限511), "
-              f"超出会导致EID高位(91~88)静默回绕, 请减少超节点数或演进IPv6")
-    sys.exit(1)
+# EID高位(eid[3..4], 103~88位)承载 super pod id[20:5](16bit), 与IPV4 superpod段低5位合计21bit,
+# 超节点id值域0~2097151, 已远超IPv4 AA.BB联合16bit对超节点数的上限(S<=2^W_aa-1<=32767)。
+# 故不再对超节点数设EID侧硬上限(原511上限源于旧4bit编码, 现已扩展, 与allocate_eid.sh同口径);
+# 真实规模上限由compute_ip_layout的AA.BB位宽校验保证(超限时报错"集群规模超出AA.BB段总容量")。
 IP_MODE, W_AA, W_BB = compute_ip_layout(S_NUM, N_NUM)
 log_debug(f"  [信息] IP分配模式: {IP_MODE} (S={S_NUM}, N={N_NUM}"
           + (f", W_aa={W_AA}, W_bb={W_BB}" if IP_MODE == 'dynamic' else "") + ")")

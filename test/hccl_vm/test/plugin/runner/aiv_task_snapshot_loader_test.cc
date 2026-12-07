@@ -113,6 +113,26 @@ protected:
             {"blockIdx", blockIdx}, {"scalarTasks", scalarTasks}, {"mte2Tasks", mte2Tasks}, {"mte3Tasks", mte3Tasks}};
     }
 
+    json MakeTransValuePayload(uint64_t value, const json& valueSize, uint64_t dstSize = 8U) const
+    {
+        json payload = {{"dst", MakeDataSlice(4, 0, dstSize)}, {"value", value}};
+        if (!valueSize.is_null()) {
+            payload["valueSize"] = valueSize;
+        }
+        return payload;
+    }
+
+    void WriteSingleTransValueTask(const json& payload, uint32_t taskId = 1)
+    {
+        auto task = MakeTaskJson(static_cast<uint32_t>(AivSim::AivTaskType::TRANS_VALUE), taskId, 0, 0, 0, payload);
+        json content
+            = {{"rank", 0},
+               {"rankSize", 1},
+               {"launchIndex", 0},
+               {"aivCores", json::array({MakeBlockJson(0, json::array({task}))})}};
+        WriteTaskFile(0, 0, content);
+    }
+
     fs::path testDir_;
 };
 
@@ -483,4 +503,123 @@ TEST_F(AivTaskSnapshotLoaderTest, LoadByLaunchDirect_TaskDefaultValues_Success)
     EXPECT_EQ(snapshot.blocks[0].scalarTasks[0]->GetTaskId(), 0u);
     EXPECT_EQ(snapshot.blocks[0].scalarTasks[0]->GetRankId(), 0u);
     EXPECT_EQ(snapshot.blocks[0].scalarTasks[0]->GetBlockId(), 0u);
+}
+
+// ==================== TransValue 宽度校验 ====================
+
+TEST_F(AivTaskSnapshotLoaderTest, LoadByLaunchDirect_TransValueExactWidths)
+{
+    constexpr uint64_t value = 0x0807060504030201ULL;
+    for (uint32_t width = 1U; width <= AivSim::AIV_WQE_INLINE_MAX_BYTES; ++width) {
+        SCOPED_TRACE(width);
+        WriteSingleTransValueTask(MakeTransValuePayload(value, width));
+
+        AivRuntimeTaskSnapshot snapshot;
+        std::string errorMsg;
+        ASSERT_TRUE(AivTaskSnapshotLoader::LoadRuntimeTasks(0, 0, snapshot, &errorMsg)) << errorMsg;
+        ASSERT_EQ(snapshot.blocks.size(), 1U);
+        ASSERT_EQ(snapshot.blocks[0].scalarTasks.size(), 1U);
+
+        uint8_t raw[8] = {};
+        const uint32_t exported = snapshot.blocks[0].scalarTasks[0]->ExportInlineValue(raw, sizeof(raw));
+        EXPECT_EQ(exported, width);
+        for (uint32_t i = 0U; i < width; ++i) {
+            EXPECT_EQ(raw[i], static_cast<uint8_t>((value >> (8U * i)) & 0xFFU));
+        }
+    }
+}
+
+TEST_F(AivTaskSnapshotLoaderTest, LoadByLaunchDirect_TransValueMaxEightByteValue)
+{
+    WriteSingleTransValueTask(MakeTransValuePayload(0xFFFFFFFFFFFFFFFFULL, 8, 8));
+
+    AivRuntimeTaskSnapshot snapshot;
+    std::string errorMsg;
+    ASSERT_TRUE(AivTaskSnapshotLoader::LoadRuntimeTasks(0, 0, snapshot, &errorMsg)) << errorMsg;
+    ASSERT_EQ(snapshot.blocks.size(), 1U);
+    ASSERT_EQ(snapshot.blocks[0].scalarTasks.size(), 1U);
+
+    uint8_t raw[8] = {};
+    ASSERT_EQ(snapshot.blocks[0].scalarTasks[0]->ExportInlineValue(raw, sizeof(raw)), 8U);
+    for (uint8_t byte : raw) {
+        EXPECT_EQ(byte, 0xFFU);
+    }
+}
+
+TEST_F(AivTaskSnapshotLoaderTest, LoadByLaunchDirect_TransValueMissingValueSize_Rejected)
+{
+    WriteSingleTransValueTask(MakeTransValuePayload(0x0807060504030201ULL, json()));
+
+    AivRuntimeTaskSnapshot snapshot;
+    std::string errorMsg;
+    EXPECT_FALSE(AivTaskSnapshotLoader::LoadRuntimeTasks(0, 0, snapshot, &errorMsg));
+    EXPECT_NE(errorMsg.find("valueSize"), std::string::npos);
+}
+
+TEST_F(AivTaskSnapshotLoaderTest, LoadByLaunchDirect_TransValueInvalidValueSize_Rejected)
+{
+    const std::vector<json> invalidSizes = {
+        json(0), json(9), json(16), json(17), json(4294967295ULL), json(-1), json(4294967296ULL), json("3"), json(3.0)};
+    for (const auto& valueSize : invalidSizes) {
+        SCOPED_TRACE(valueSize.dump());
+        WriteSingleTransValueTask(MakeTransValuePayload(0x030201ULL, valueSize));
+
+        AivRuntimeTaskSnapshot snapshot;
+        std::string errorMsg;
+        EXPECT_FALSE(AivTaskSnapshotLoader::LoadRuntimeTasks(0, 0, snapshot, &errorMsg));
+        EXPECT_NE(errorMsg.find("valueSize"), std::string::npos);
+    }
+}
+
+TEST_F(AivTaskSnapshotLoaderTest, LoadByLaunchDirect_TransValueLegacyWideValue_Rejected)
+{
+    WriteSingleTransValueTask(MakeTransValuePayload(0x0807060504030201ULL, 12, 16));
+
+    AivRuntimeTaskSnapshot snapshot;
+    std::string errorMsg;
+    EXPECT_FALSE(AivTaskSnapshotLoader::LoadRuntimeTasks(0, 0, snapshot, &errorMsg));
+    EXPECT_NE(errorMsg.find("valueSize"), std::string::npos);
+}
+
+TEST_F(AivTaskSnapshotLoaderTest, LoadByLaunchDirect_TransValueMissingOrInvalidValue_Rejected)
+{
+    {
+        json payload = {{"dst", MakeDataSlice(4, 0, 8)}, {"valueSize", 3}};
+        WriteSingleTransValueTask(payload);
+
+        AivRuntimeTaskSnapshot snapshot;
+        std::string errorMsg;
+        EXPECT_FALSE(AivTaskSnapshotLoader::LoadRuntimeTasks(0, 0, snapshot, &errorMsg));
+        EXPECT_NE(errorMsg.find("value"), std::string::npos);
+    }
+    {
+        auto payload = MakeTransValuePayload(1, 3);
+        payload["value"] = "3";
+        WriteSingleTransValueTask(payload);
+
+        AivRuntimeTaskSnapshot snapshot;
+        std::string errorMsg;
+        EXPECT_FALSE(AivTaskSnapshotLoader::LoadRuntimeTasks(0, 0, snapshot, &errorMsg));
+        EXPECT_NE(errorMsg.find("value"), std::string::npos);
+    }
+}
+
+TEST_F(AivTaskSnapshotLoaderTest, LoadByLaunchDirect_TransValueDstTooSmall_Rejected)
+{
+    {
+        WriteSingleTransValueTask(MakeTransValuePayload(0x030201ULL, 3, 3));
+
+        AivRuntimeTaskSnapshot snapshot;
+        std::string errorMsg;
+        EXPECT_TRUE(AivTaskSnapshotLoader::LoadRuntimeTasks(0, 0, snapshot, &errorMsg)) << errorMsg;
+    }
+    for (const uint64_t dstSize : {0ULL, 2ULL}) {
+        SCOPED_TRACE(dstSize);
+        WriteSingleTransValueTask(MakeTransValuePayload(0x030201ULL, 3, dstSize));
+
+        AivRuntimeTaskSnapshot snapshot;
+        std::string errorMsg;
+        EXPECT_FALSE(AivTaskSnapshotLoader::LoadRuntimeTasks(0, 0, snapshot, &errorMsg));
+        EXPECT_NE(errorMsg.find("dst"), std::string::npos);
+    }
 }

@@ -28,6 +28,7 @@
 #include <netinet/in.h>
 #include <string>
 #include <sys/socket.h>
+#include <type_traits>
 #include <unordered_map>
 #include <unistd.h>
 #include <utility>
@@ -294,6 +295,24 @@ std::vector<std::pair<std::string, uint64_t>> GetV4CompatEidAliases(uint64_t dev
     return {it->second.begin(), it->second.end()};
 }
 
+namespace {
+// 业务 PR 将 RdevAttr.isInlineReduceSupported(bool) 改为 extCap(uint32_t), 探测成员以兼容新旧头文件
+template <typename T, typename = void>
+struct RdevAttrHasExtCap : std::false_type {};
+template <typename T>
+struct RdevAttrHasExtCap<T, std::void_t<decltype(std::declval<T&>().extCap)>> : std::true_type {};
+
+template <typename T>
+void SetRdevAttrInlineReduceCap(T& attr)
+{
+    if constexpr (RdevAttrHasExtCap<T>::value) {
+        attr.extCap = 1;
+    } else {
+        attr.isInlineReduceSupported = false;
+    }
+}
+} // namespace
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -392,12 +411,12 @@ int RaGetInterfaceVersion(unsigned int phyId, unsigned int interfaceOpcode, unsi
 
 int RaGetTsqpDepth(void* rdevHandle, unsigned int* tempDepth, unsigned int* qpNum)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 int RaSetTsqpDepth(void* rdevHandle, unsigned int tempDepth, unsigned int* qpNum)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -415,13 +434,13 @@ int RaRdevGetSupportLite(void* rdmaHandle, int* supportLite)
 
 int RaSocketSetWhiteListStatus(unsigned int enable)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaSocketGetWhiteListStatus(unsigned int* enable)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -510,6 +529,7 @@ static void CleanupOneFakeQp(const FakeQpCache& ctx)
         if (ctx.sendCq != nullptr) {
             g_dpuCtx.sendCqToQp.erase(ctx.sendCq);
             g_dpuCtx.pendingWqeCount.erase(ctx.sendCq);
+            g_dpuCtx.pendingWrIds.erase(ctx.sendCq);
         }
         if (ctx.recvCq != nullptr) {
             g_dpuCtx.recvCqToQp.erase(ctx.recvCq);
@@ -679,7 +699,7 @@ int RaRegisterMr(const void* rdmaHandle, struct MrInfoT* info, void** mrHandle)
 
 int RaRemapMr(const void* rdmaHandle, struct MemRemapInfo info[], unsigned int num)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -727,62 +747,62 @@ int RaSendWr(void* qpHandle, struct SendWr* wr, struct SendWrRsp* opRsp)
 
 int RaSetQpAttrQos(void* qpHandle, struct QosAttr* attr)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaSetQpAttrTimeout(void* qpHandle, unsigned int* timeout)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaSetQpAttrRetryCnt(void* qpHandle, unsigned int* retryCnt)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaGetCqeErrInfo(unsigned int phyId, struct CqeErrInfo* info)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaCreateSrq(const void* rdmaHandle, struct SrqAttr* attr)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaDestroySrq(const void* rdmaHandle, struct SrqAttr* attr)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaCreateEventHandle(int* eventHandle)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaCtlEventHandle(int eventHandle, const void* fdHandle, int opcode, enum RaEpollEvent event)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaWaitEventHandle(
     int eventHandle, struct SocketEventInfoT* eventInfos, int timeout, unsigned int maxevents, unsigned int* eventsNum)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaDestroyEventHandle(int* eventHandle)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -1054,7 +1074,7 @@ int RaQpBatchModify(void* rdmaHandle, void* qpHandle[], unsigned int num, int ex
 
 int RaRdevGetCqeErrInfoList(void* rdmaHandle, struct CqeErrInfo* infoList, unsigned int* num)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -1086,19 +1106,19 @@ int RaRdevGetHandle(unsigned int phyId, void** rdmaHandle)
 
 int RaSaveSnapshot(struct RaInfo* info, enum SaveSnapshotAction action)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaRestoreSnapshot(struct RaInfo* info)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 int RaRdevInitWithBackup(
     struct RdevInitInfo* initInfo, struct rdev* rdevInfo, struct rdev* backupRdevInfo, void** rdmaHandle)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -1215,13 +1235,13 @@ int RaSendNormalWrlist(
 
 int RaGetNotifyBaseAddr(void* rdevHandle, unsigned long long* va, unsigned long long* size)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaGetNotifyMrInfo(void* rdevHandle, struct MrInfoT* info)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -1235,17 +1255,15 @@ int RaInit(struct RaInitConfig* config)
         using InitFunc = int (*)(struct RaInitConfig*);
         const auto realInit = reinterpret_cast<InitFunc>(sim::DlsymRealWithFallback("RaInit", "libra.so"));
         if (realInit == nullptr) {
-            HCCL_VM_ERROR("[HCCP_STUB] PEER_ONLINE real RaInit unavailable");
+            HCCL_VM_ERROR("PEER_ONLINE real RaInit unavailable");
             return -1;
         }
         const int ret = realInit(config);
-        HCCL_VM_INFO(
-            "[HCCP_STUB] PEER_ONLINE real RaInit phyId:{} nicPosition:{} ret:{}", config->phyId, config->nicPosition,
-            ret);
+        HCCL_VM_INFO("PEER_ONLINE real RaInit phyId:{} nicPosition:{}", config->phyId, config->nicPosition);
         return ret;
     } else {
         HCCL_VM_INFO(
-            "[HCCP_STUB] RaInit stubbed phyId:{} nicPosition:{} (non-PEER_ONLINE, skip real RaHdcInit)", config->phyId,
+            "RaInit stubbed phyId:{} nicPosition:{} (non-PEER_ONLINE, skip real RaHdcInit)", config->phyId,
             config->nicPosition);
         return 0;
     }
@@ -1257,25 +1275,21 @@ int RaDeinit(struct RaInitConfig* config)
         using DeinitFunc = int (*)(struct RaInitConfig*);
         const auto realDeinit = reinterpret_cast<DeinitFunc>(sim::DlsymRealWithFallback("RaDeinit", "libra.so"));
         if (realDeinit == nullptr) {
-            HCCL_VM_ERROR("[HCCP_STUB] PEER_ONLINE real RaDeinit unavailable");
+            HCCL_VM_ERROR("PEER_ONLINE real RaDeinit unavailable");
             return -1;
         }
         const int ret = realDeinit(config);
-        HCCL_VM_INFO(
-            "[HCCP_STUB] PEER_ONLINE real RaDeinit phyId:{} nicPosition:{} ret:{}", config->phyId, config->nicPosition,
-            ret);
+        HCCL_VM_INFO("PEER_ONLINE real RaDeinit phyId:{} nicPosition:{}", config->phyId, config->nicPosition);
         return ret;
     } else {
-        HCCL_VM_INFO(
-            "[HCCP_STUB] RaDeinit stubbed phyId:{} nicPosition:{} (non-PEER_ONLINE)", config->phyId,
-            config->nicPosition);
+        HCCL_VM_INFO("RaDeinit stubbed phyId:{} nicPosition:{} (non-PEER_ONLINE)", config->phyId, config->nicPosition);
         return 0;
     }
 }
 
 int RaGetTlsEnable(struct RaInfo* info, bool* tlsEnable)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -2188,12 +2202,12 @@ int RaSocketWhiteListAdd(void* socketHandle, struct SocketWlistInfoT whiteList[]
         using WlFunc = int (*)(void*, struct SocketWlistInfoT[], unsigned int);
         const auto realAdd = reinterpret_cast<WlFunc>(sim::DlsymRealWithFallback("RaSocketWhiteListAdd", "libra.so"));
         if (realAdd == nullptr) {
-            HCCL_VM_ERROR("[HCCP_STUB] PEER_ONLINE real RaSocketWhiteListAdd unavailable");
+            HCCL_VM_ERROR("PEER_ONLINE real RaSocketWhiteListAdd unavailable");
             return -1;
         }
         return realAdd(socketHandle, whiteList, num);
     }
-    HCCL_VM_INFO("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -2203,12 +2217,12 @@ int RaSocketWhiteListDel(void* socketHandle, struct SocketWlistInfoT whiteList[]
         using WlFunc = int (*)(void*, struct SocketWlistInfoT[], unsigned int);
         const auto realDel = reinterpret_cast<WlFunc>(sim::DlsymRealWithFallback("RaSocketWhiteListDel", "libra.so"));
         if (realDel == nullptr) {
-            HCCL_VM_ERROR("[HCCP_STUB] PEER_ONLINE real RaSocketWhiteListDel unavailable");
+            HCCL_VM_ERROR("PEER_ONLINE real RaSocketWhiteListDel unavailable");
             return -1;
         }
         return realDel(socketHandle, whiteList, num);
     }
-    HCCL_VM_INFO("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -2244,7 +2258,7 @@ int RaSocketWhiteListBatchDel(
 
 int RaSocketAcceptCreditAdd(struct SocketListenInfoT conn[], unsigned int num, unsigned int creditLimit)
 {
-    HCCL_VM_INFO("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -2484,43 +2498,43 @@ int RaTlvRequest(void* tlvHandle, unsigned int moduleType, struct TlvMsg* sendMs
 
 int RaPingInit(struct PingInitAttr* initAttr, struct PingInitInfo* initInfo, void** pingHandle)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaPingDeinit(void* pingHandle)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaPingTargetAdd(void* pingHandle, struct PingTargetInfo target[], uint32_t num)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaPingTaskStart(void* pingHandle, struct PingTaskAttr* attr)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaPingGetResults(void* pingHandle, struct PingTargetResult target[], uint32_t* num)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaPingTargetDel(void* pingHandle, struct PingTargetCommInfo target[], uint32_t num)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int RaPingTaskStop(void* pingHandle)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -2547,7 +2561,7 @@ int RaCtxTokenIdAlloc(void* ctxHandle, struct HccpTokenId* info, void** tokenIdH
 
 int RaGetSecRandom(struct RaInfo* info, uint32_t* value)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -2937,7 +2951,7 @@ int RaCtxCqCreate(void* ctxHandle, struct CqInfoT* info, void** cqHandle)
 
 int RaCtxCqDestroy(void* ctxHandle, void* cqHandle)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -2955,7 +2969,7 @@ int ra_get_async_req_result(void* req_handle, int* req_result)
 
 int ra_get_qp_context(void* qpHandle, void** qp, void** sendCq, void** recvCq)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -2968,13 +2982,13 @@ int ra_get_tsqp_depth(void* rdev_handle, unsigned int* temp_depth, unsigned int*
 
 int ra_set_tsqp_depth(void* rdev_handle, unsigned int temp_depth, unsigned int* qp_num)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int ra_get_notify_mr_info(void* handle, struct mr_info* mrInfo)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -2982,7 +2996,7 @@ int ra_send_wrlist_ext(
     void* qp_handle, struct send_wrlist_data_ext wr[], struct send_wr_rsp op_rsp[], unsigned int send_num,
     unsigned int* complete_num)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -2999,25 +3013,25 @@ int ra_deregister_mr(const void* handle, void* mrHandle)
 
 int ra_is_first_used(int ins_id)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int ra_epoll_ctl_add(const void* fd_handle, RaEpollEvent event)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int ra_epoll_ctl_mod(const void* fd_handle, RaEpollEvent event)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
 int ra_epoll_ctl_del(const void* fd_handle)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -3089,7 +3103,7 @@ TraStatus AtraceSubmit(TraHandle handle, const void* buffer, uint32_t bufSize)
 
 rtError_t rtPointerGetAttributes(rtPointerAttributes_t* attributes, const void* ptr)
 {
-    HCCL_VM_WARN("is empty");
+    HCCL_VM_DEBUG("is empty");
     return 0;
 }
 
@@ -3190,7 +3204,7 @@ int RaRdevGetAttr(void* rdevHandle, struct RdevAttr* attr)
     attr->maxMsgSize = 256U * 1024U * 1024U;
     attr->maxQpWr = 32768U;
     attr->maxCqe = 65535U;
-    attr->isInlineReduceSupported = false;
+    SetRdevAttrInlineReduceCap(*attr);
     HCCL_VM_INFO("RaRdevGetAttr stub: return maxMsgSize={}", attr->maxMsgSize);
     return 0;
 }

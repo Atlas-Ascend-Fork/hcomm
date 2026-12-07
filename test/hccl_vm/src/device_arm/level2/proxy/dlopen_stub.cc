@@ -57,8 +57,7 @@ extern "C" void* dlopen(const char* filename, int flags)
         // 返回主程序句柄(NULL)，使后续 dlsym 走全局作用域搜索：
         // LD_PRELOAD 的本库桩符号优先于 CANN devlib 真实库符号被命中
         void* mainHandle = realDlopen(nullptr, flags);
-        HCCL_VM_INFO(
-            "dlopen stub: intercepted dlopen(\"{}\"), returning main-program handle {:p}", filename, mainHandle);
+        HCCL_VM_INFO("intercepted dlopen(\"{}\"), returning main-program handle {:p}", filename, mainHandle);
         return mainHandle;
     }
 

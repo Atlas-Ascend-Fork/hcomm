@@ -326,8 +326,8 @@ bool InitUrmaLaunchContext(
     }
     executor.SetUrmaSubCommRanks(subCommRanks);
 
-    // 本 rank 视角的各 owner output 地址与 owner 视图基址都由 host 经 aiv_env_init 入参直传，
-    // 录制期不再读写 buffIn 的地址槽（少一次拷贝，也不依赖地址交换任务是否执行）。
+    // 本 rank 视角的各 owner output 地址、owner 视图基址与视图大小都由 host 经 aiv_env_init
+    // 入参直传，录制期不再读写 buffIn 的地址槽（少一次拷贝，也不依赖地址交换任务是否执行）。
 
     HCCL_VM_INFO(
         "URMA launch context ready, rankId={}, level={}, levelRankSize={}, channelRankSize={}, channels={}, "
@@ -342,7 +342,8 @@ bool aiv_env_init(
     uint64_t commId, uint32_t rankId, size_t blockNum, const void* buffIn, uint32_t rankSize, uint64_t input,
     uint64_t inputSize, uint64_t output, uint64_t outputSize, uint64_t inputGlobalOffsetBase,
     uint64_t outputGlobalOffsetBase, uint64_t cclBufferSize, uint64_t aivCommInfoSize, AivSim::AivOpParam opParam,
-    const uint64_t* urmaPeerOutputAddrs, const uint64_t* urmaOwnerOutputBases, uint32_t urmaOutputCount)
+    const uint64_t* urmaPeerOutputAddrs, const uint64_t* urmaOwnerOutputBases, const uint64_t* urmaOwnerOutputSizes,
+    uint32_t urmaOutputCount)
 {
     AscendC::block_num = blockNum;
     auto& executor = AivSim::AivKernelExecutor::GetInstance();
@@ -421,18 +422,24 @@ bool aiv_env_init(
         }
         // 全局 output 视图由 host 在 launch 前收集好、经入参传进来：
         //   urmaPeerOutputAddrs[owner]：本 rank 该往 owner 写的地址（已含本 rank 的偏移）；
-        //   urmaOwnerOutputBases[owner]：owner 本级 output 视图基址（用于把对端 output 地址解析成切片）。
+        //   urmaOwnerOutputBases[owner]：owner 本级 output 视图基址；
+        //   urmaOwnerOutputSizes[owner]：owner 本级 output 视图大小。
         const uint32_t outputRankCount = std::min(urmaOutputCount, effectiveRankSize);
         if (urmaPeerOutputAddrs != nullptr && outputRankCount > 0) {
             executor.SetUrmaPeerOutputAddrs(
                 std::vector<uint64_t>(urmaPeerOutputAddrs, urmaPeerOutputAddrs + outputRankCount));
         }
+        if (urmaOwnerOutputBases != nullptr && urmaOwnerOutputSizes == nullptr) {
+            HCCL_VM_ERROR(
+                "URMA owner output sizes are missing while bases are provided, rankId={}, count={}", rankId,
+                outputRankCount);
+            return false;
+        }
         std::vector<AivSim::SimUrmaOutputView> outputViews(outputRankCount);
         for (uint32_t ownerRank = 0; urmaOwnerOutputBases != nullptr && ownerRank < outputRankCount; ++ownerRank) {
             outputViews[ownerRank].deviceId = executor.GetDeviceId(ownerRank);
             outputViews[ownerRank].viewAddr = urmaOwnerOutputBases[ownerRank];
-            // 同一次集合通信各 rank 的本级视图大小一致，直接复用本 rank 的 outputSize。
-            outputViews[ownerRank].viewSize = outputSize;
+            outputViews[ownerRank].viewSize = urmaOwnerOutputSizes[ownerRank];
         }
         executor.SetUrmaOutputViews(std::move(outputViews));
     }

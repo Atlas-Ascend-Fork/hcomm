@@ -117,7 +117,10 @@ target_sources(test_ccu_loop_parallel_boundary_v3 PRIVATE
     ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/framework/task_graph_generator_v3/task_def_v3.cc
     ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/framework/task_graph_generator_v3/task_graph_generator_v3.cc
     ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/framework/task_graph_generator_v3/ccu_graph_generator_v3/ccu_task_common_v3.cc
+    ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/framework/task_graph_generator_v3/ccu_graph_generator_v3/ccu_all_rank_param_recorder_v3.cc
     ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/dfx/ccu_resource_stats_dfx.cc
+    ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/utils/type_conversion.cc
+    ${CMAKE_SOURCE_DIR}/test/plugin/checker/ccu_base_resolver_test_stub.cc
     ${CHECKER_LOG_SRC}
 )
 target_include_directories(test_ccu_loop_parallel_boundary_v3 BEFORE PRIVATE
@@ -181,6 +184,35 @@ target_sources(test_composite_op_grouping PRIVATE
 )
 target_link_libraries(test_composite_op_grouping PRIVATE ${CHECKER_LIBC_SEC})
 configure_checker_test(test_composite_op_grouping)
+
+add_executable(test_task_graph_semantic_check_v3
+    task_graph_generator_v3/task_graph_semantic_check_v3_test.cc
+    main.cc
+)
+target_sources(test_task_graph_semantic_check_v3 PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/framework/task_graph_generator_v3/task_graph_semantic_check_v3.cc
+    ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/framework/task_graph_generator_v3/reduce_order_check_v3.cc
+    ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/framework/task_graph_generator_v3/task_def_v3.cc
+    ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/utils/storage_manager.cc
+    ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/utils/binary_data_operator.cc
+    ${CHECKER_UTILS_SRC}
+    ${CHECKER_DUMP_UTILS_SRC}
+    ${CHECKER_LOG_SRC}
+    ${CMAKE_SOURCE_DIR}/test/plugin/checker/ccu_base_resolver_test_stub.cc
+)
+foreach(SEMANTIC_NAME IN LISTS CHECKER_SEMANTICS_TESTS)
+    target_sources(test_task_graph_semantic_check_v3 PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/framework/semantics_check/${SEMANTIC_NAME}.cc
+    )
+endforeach()
+target_include_directories(test_task_graph_semantic_check_v3 BEFORE PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/framework/task_graph_generator_v3
+    ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/utils
+    ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/log
+    ${CMAKE_SOURCE_DIR}/src/plugin/checker/header/internal
+    ${CMAKE_SOURCE_DIR}/src/plugin/checker/header/external
+)
+configure_checker_test(test_task_graph_semantic_check_v3)
 
 add_executable(test_big_graph_checker_v3
     big_graph_check/big_graph_checker_v3_test.cc

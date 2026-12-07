@@ -418,7 +418,7 @@ int32_t DpuRingInsertDevTask(const HcclTaskMetaData* task)
 {
     // 1. 入参合法性检查（与 InsertTaskToCollectionDev 同约定）
     if (task == nullptr) {
-        HCCL_VM_ERROR("错误：输入任务指针 task 不能为空！");
+        HCCL_VM_ERROR("Error: input task pointer task must not be null!");
         return -1;
     }
 

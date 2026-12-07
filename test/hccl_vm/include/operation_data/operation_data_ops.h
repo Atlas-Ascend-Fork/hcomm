@@ -38,20 +38,23 @@
 #define Derived Ddl::Derived
 #define OnDelete Ddl::OnDelete
 
-#define HCCL_VM_OPDATA_DATABASE(Table)                                                                                                             \
-    /* (deviceId,id)：设备维度最新算子定位（deviceId 过滤 + id 倒序取首条），                                                 \
-       服务 QueryLatestOpDetailStreamByDeviceId；id 命中索引列，streamId 回表 */                                                        \
-    /* (pid,deviceId,streamId,endSeq)：流同步定位最近完成的主流算子；索引隐含主键 id，不加载 BLOB */                     \
-    /* Version(2)：新增列 ubMultiChannelNum（proxy 侧 HCCL_UB_MULTI_CHANNEL_NUM，每 channel 的 jetty 数），                            \
-       轻量性能仿真插件据此折算端口带宽利用率；仅加列不改索引 */                                                        \
-    /* Version(3)：新增列 endSeq（算子完成/出栈序号，算子桩退栈时打标；嵌套调用场景 opIter 为入栈序，            \
-       checker 依 endSeq 按完成序成图）；仅加列不改索引。数据库每次 hccl-vm start 随 data 目录重建，无存量迁移 */ \
+#define HCCL_VM_OPDATA_DATABASE(Table)                                                                                                                    \
+    /* (deviceId,id)：设备维度最新算子定位（deviceId 过滤 + id 倒序取首条），                                                        \
+       服务 QueryLatestOpDetailStreamByDeviceId；id 命中索引列，streamId 回表 */                                                               \
+    /* (pid,deviceId,streamId,endSeq)：流同步定位最近完成的主流算子；索引隐含主键 id，不加载 BLOB */                            \
+    /* Version(2)：新增列 ubMultiChannelNum（proxy 侧 HCCL_UB_MULTI_CHANNEL_NUM，每 channel 的 jetty 数），                                   \
+       轻量性能仿真插件据此折算端口带宽利用率；仅加列不改索引 */                                                               \
+    /* Version(3)：新增列 endSeq（算子完成/出栈序号，算子桩退栈时打标；嵌套调用场景 opIter 为入栈序，                   \
+       checker 依 endSeq 按完成序成图）；仅加列不改索引。数据库每次 hccl-vm start 随 data 目录重建，无存量迁移 */        \
+    /* Version(4)：新增列 deterministicLevel（算子实际生效的确定性等级），batch 一致性门禁只消费该值；仅加列不改索引 \
+     */                                                                                                                                                   \
     Table(                                                                                                                                         \
         sim::operation::OpDetailTab,                                                                                                               \
-        (Version(3), Scope::Static, Field(id, AutoIncrement), Field(pid), Field(deviceId), Field(rankId),                                          \
+        (Version(4), Scope::Static, Field(id, AutoIncrement), Field(pid), Field(deviceId), Field(rankId),                                          \
          Field(commId), Field(opIter), Field(syncIter), Field(streamId), Field(root), Field(opExpansionMode),                                      \
          Field(devType), Field(rankSize), Field(srcRank), Field(dstRank), Field(opDetail), Field(opExtInfo),                                       \
-         Field(algorithmName, Text), Field(ubMultiChannelNum), Field(endSeq), PrimaryKey(id), Index(pid, syncIter),                                \
+         Field(algorithmName, Text), Field(ubMultiChannelNum), Field(endSeq), Field(deterministicLevel),                                             \
+         PrimaryKey(id), Index(pid, syncIter),                                                                                                      \
          Index(commId, deviceId, id), Index(syncIter), Index(deviceId, id), Index(pid, deviceId, streamId, endSeq)))                               \
         /* Version(2)：新增列 counterAddr/counterSize（卡死检测计数槽 head/tail/addOne 的地址与大小，                    \
            算子桩按通信域向业务查询后回填）；计数归约 task 的地址落在该区间，checker 据此解析为 SCRATCH 切片。            \
@@ -224,8 +227,9 @@ int InsertOpDetail(OpDetailTab& rec);
 int InsertOpMem(OpMemInfoTab& rec);
 // OpDetail 与 OpMem 同事务原子提交（多表流程）。
 int InsertOpDetailAndMem(OpDetailTab& detail, OpMemInfoTab& mem);
-// 算法选择结果回填（日志截取）: 同一算子多次匹配时后写覆盖 (last-wins)，与最终生效算法一致
-int UpdateOpDetailAlgName(const std::string& algName);
+// DFX 上报信息回填: 算法名（algTag）+ 展开模式（engine）一次 UPDATE 写同一行，last-wins。
+// 只管写入——algName 非空、expansionMode 非 RESERVED 由调用方（HcclDfxRegOpInfoByCommId）保证。
+int UpdateOpDetailAlgNameAndExpansionMode(const std::string& algName, uint8_t expansionMode);
 int QueryNewestOpDeatailIdByPid(uint64_t pid, uint32_t& OpDetailId);
 // 同 syncIter 下目标 rank 的最新算子内存信息（组合查询）。
 int QueryCurrentOpMemInfoByRank(uint32_t rankId, OpMemInfoTab& out);
@@ -245,7 +249,6 @@ int UpdateOpMemCclBuffer(uint64_t cclAddr, uint64_t cclSize);
 // counterDevAddr 为业务侧持有的 device 进程映射址（CCU 指令立即数用的是它）。
 // 业务未开启卡死检测时不调用，计数列保持 0；checker 侧按 0 跳过该段布局。
 int UpdateOpMemCounterBuffer(uint64_t counterAddr, uint64_t counterSize, uint64_t counterDevAddr);
-int UpdateOpExpansionMode(uint8_t mode);
 // 把指定算子的主流 streamId 回写（graph 模式流绑定）。
 int UpdateOpDetailMainStream(uint32_t opDetailId, uint64_t streamId);
 int QueryLatestOpExpansionMode();

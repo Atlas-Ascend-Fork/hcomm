@@ -19,7 +19,6 @@
 #include <cstdint>
 #include <cstring>
 #include <dlfcn.h>
-#include <map>
 #include <mutex>
 
 #include "storage/database_result.h"
@@ -97,6 +96,9 @@ static inline void* DlsymRealWithFallback(const char* funcName, const char* fall
         "dlsym {} failed via RTLD_NEXT ({}), fallback {} ({})", funcName, nextError, fallbackSoName, fallbackError);
     return nullptr;
 }
+
+/// HD 连接类型配置开关：HCCL_VM_HD_CONNECT_TYPE=pcie(默认)/ub。
+int64_t GetHdConnectType();
 
 /// 地址分类（设备地址包含查询 src_type=DEV 且 dev_mapped_ptr<=addr<dev_mapped_end_ptr）。
 /// 三态合同——"确定未命中"与"查询无法完成"是不同状态，不得互相冒充：

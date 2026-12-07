@@ -605,7 +605,7 @@ TEST_F(SqliteOpDbOpsTest, NewestOpDetailIdByPidAndExpansionMode)
     EXPECT_EQ(newestId, detail.id);
 
     EXPECT_EQ(sim::operation::QueryLatestOpExpansionMode(), 1);
-    ASSERT_EQ(sim::operation::UpdateOpExpansionMode(2), 0);
+    ASSERT_EQ(sim::operation::UpdateOpDetailAlgNameAndExpansionMode("ut_alg", 2), 0);
     EXPECT_EQ(sim::operation::QueryLatestOpExpansionMode(), 2);
 }
 

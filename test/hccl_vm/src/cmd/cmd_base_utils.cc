@@ -101,6 +101,9 @@ static const int HOST_CLIENT_LONG_RESP_TIMEOUT_MS = 30 * 60 * 1000;
 static const int HOST_CLIENT_WAIT_SLICE_MS = 5000;
 // 等待提示输出间隔 (首次提示与普通命令上限对齐, 之后每 30s 一次)
 static const int HOST_CLIENT_HINT_INTERVAL_MS = 30000;
+// 客户端打开队列: ENOENT 重试上限 (覆盖 host 建队列前的启动竞态) 与轮询间隔
+static const int HOST_CLIENT_OPEN_TIMEOUT_MS = 5000;
+static const int HOST_CLIENT_OPEN_RETRY_INTERVAL_MS = 100;
 
 bool g_hcclVmBashFlag{false};
 #ifdef HCCLVM_LEVEL1_ONLY
@@ -222,6 +225,29 @@ public:
     PosixMessageQueue(const PosixMessageQueue&) = delete;
     PosixMessageQueue& operator=(const PosixMessageQueue&) = delete;
 
+    // 客户端打开: 仅对 ENOENT 有界重试 (覆盖 host 建队列前的启动竞态), 其余错误/超时清晰报错退出。
+    static PosixMessageQueue OpenClient(const char* name, int flags)
+    {
+        const std::string mqName = ToPosixMqName(name);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(HOST_CLIENT_OPEN_TIMEOUT_MS);
+        for (;;) {
+            mqd_t fd = ::mq_open(mqName.c_str(), flags);
+            if (fd != static_cast<mqd_t>(-1)) {
+                return PosixMessageQueue(fd, mqName);
+            }
+            const int err = errno;
+            if (err != ENOENT || std::chrono::steady_clock::now() >= deadline) {
+                fprintf(
+                    stderr,
+                    "[HVM] [ERROR] 打开 host 消息队列 %s 失败: %s。host 可能未就绪或已退出, "
+                    "请检查 hccl-vm start 是否存活\n",
+                    mqName.c_str(), std::strerror(err));
+                std::exit(EXIT_FAILURE);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(HOST_CLIENT_OPEN_RETRY_INTERVAL_MS));
+        }
+    }
+
     void Send(const void* data, size_t size, unsigned int priority) const
     {
         while (mq_send(mq_, static_cast<const char*>(data), size, priority) == -1) {
@@ -277,6 +303,8 @@ public:
     }
 
 private:
+    PosixMessageQueue(mqd_t fd, const std::string& name) : name_(name), mq_(fd) {}
+
     std::string name_;
     mqd_t mq_{static_cast<mqd_t>(-1)};
 };
@@ -409,25 +437,22 @@ void RemoveFromLDPreload(const std::string& targetValue)
     }
 }
 
-// hostdpu 共置仿真: 所有仿真 server 的 HOST 层 RoCE 口下发为同一个真实本机 IPv4,
+// 共置仿真(如 hostdpu): 所有仿真 server 的 HOST 层 RoCE 口下发为同一个真实本机 IPv4,
 // 每个 rank 建域探测阶段需抢占一个 host 数据面监听端口(hostport_preempt)。hcomm 默认
 // 端口段 [60000,60015] 仅 16 个, 大规格通信域(如 32-server 64-rank)必然耗尽, 导致
 // HostListenPortDetect 失败、root 等不齐连接而超时。此处注入 auto(hcomm 原生支持,
 // 由 OS 动态分配端口, 真实端口随 rootInfo/rankTable 上报, 不影响后续 QP 信息交换)。
-// 仅对 hostdpu 集群生效, 不覆盖用户显式配置。返回本次是否执行了注入, 供调用方恢复现场。
-bool SetupHostSocketPortRangeEnv(const std::string& clusterName)
+// 对所有集群统一注入(非共置场景 auto 亦无副作用), 不覆盖用户显式配置。
+// 只判定并打屏, 不修改本进程 environ: start 路径据此把值写进子 bash 的独立环境块。
+// 返回是否需要注入(用户已显式配置时为 false)。
+static bool ShouldInjectHostSocketPortRange(const std::string& clusterName)
 {
-    if (clusterName.find("hostdpu") == std::string::npos) {
-        return false;
-    }
     if (std::getenv("HCCL_HOST_SOCKET_PORT_RANGE") != nullptr) {
         HCCL_VM_INFO("HCCL_HOST_SOCKET_PORT_RANGE already set by user, keep it.");
         return false;
     }
-    setenv("HCCL_HOST_SOCKET_PORT_RANGE", "auto", 1);
     HCCL_VM_INFO(
-        "hostdpu cluster [{}]: set HCCL_HOST_SOCKET_PORT_RANGE=auto to avoid host data-plane port exhaustion.",
-        clusterName);
+        "cluster [{}]: set HCCL_HOST_SOCKET_PORT_RANGE=auto to avoid host data-plane port exhaustion.", clusterName);
     return true;
 }
 
@@ -1178,6 +1203,30 @@ HcclVmResult ShowCurrentLogLevel()
     return HcclVmResult::HCCL_SIM_HOST_ERROR_CMD;
 }
 
+namespace {
+// 为子 bash 构造独立环境块: 快照父进程 environ, 再覆盖子 bash 专属键,父进程 environ 全程不修改
+std::vector<std::string> BuildChildBashEnv(const std::vector<std::pair<std::string, std::string>>& overrides)
+{
+    std::map<std::string, std::string> env;
+    for (char* const* ep = environ; *ep != nullptr; ++ep) {
+        const std::string entry(*ep);
+        const size_t eq = entry.find('=');
+        if (eq != std::string::npos) {
+            env.emplace(entry.substr(0, eq), entry.substr(eq + 1));
+        }
+    }
+    for (const auto& kv : overrides) {
+        env[kv.first] = kv.second;
+    }
+    std::vector<std::string> block;
+    block.reserve(env.size());
+    for (const auto& kv : env) {
+        block.push_back(kv.first + "=" + kv.second);
+    }
+    return block;
+}
+} // namespace
+
 HcclVmResult StartHvmCmd()
 {
     // 初始化HOST通信队列
@@ -1273,7 +1322,41 @@ HcclVmResult StartHvmCmd()
         = {const_cast<char*>("bash"), const_cast<char*>("--rcfile"), const_cast<char*>(devFdPath.c_str()),
            const_cast<char*>("-i"), nullptr};
 
-    // Fork Bash
+    // 子 bash 专属环境: 构造独立 envp 经 execve 传入
+    const std::string stubDir = InstallPath::ResolveToInstallRoot("lib/" + GetArchStr() + "/stub");
+    const char* curLdLib = std::getenv("LD_LIBRARY_PATH");
+    // 假 libascend_hal.so 所在目录 prepend 到 LD_LIBRARY_PATH 最前: 使消费方两种加载方式
+    // (编译时 DT_NEEDED 的 libhcomm 等 / 运行时 dlopen("libascend_hal.so")) 都按搜索序命中假库,
+    // 替代原 dlopen 符号劫持。stub 目录须先于 CANN lib64/devlib(真实库所在)生效。
+    const std::string newLdLib = (curLdLib != nullptr && curLdLib[0] != '\0') ? (stubDir + ":" + curLdLib) : stubDir;
+    // g_configClusterDir 是 host 侧 ResolveToInstallRoot 后的完整集群目录，取 basename 即 cluster 名,
+    // 供 LD_PRELOAD 桩在业务进程内定位 config/network/cluster/<cluster>/... 下的资源（如 hccl_rootinfo.json）。
+    const std::string clusterName = std::filesystem::path(g_configClusterDir).filename().string();
+    std::vector<std::pair<std::string, std::string>> childEnvOverrides = {
+        {HVM_BASH_ENV_KEY, g_binDir},
+        {"LD_PRELOAD", preload},
+        {"HCCL_VM_INSTALL_ROOT", g_binDir},
+        {"LD_LIBRARY_PATH", newLdLib},
+        {"HCCL_VM_LEVEL", std::to_string(g_hcclVmLevel)},
+        {"RANK_TABLE_FILE", InstallPath::ResolveToInstallRoot("data/ranktable.json")},
+    };
+    if (!clusterName.empty()) {
+        childEnvOverrides.emplace_back("HCCL_VM_CLUSTER_NAME", clusterName);
+    }
+    // 共置大规格(如 hostdpu): 未显式配置时注入 host 数据面端口 auto, 仅写入子 bash 环境块;
+    // 判定与打屏在父进程完成(fork 前), 父进程 environ 不修改。
+    if (ShouldInjectHostSocketPortRange(clusterName)) {
+        childEnvOverrides.emplace_back("HCCL_HOST_SOCKET_PORT_RANGE", "auto");
+    }
+    const std::vector<std::string> childEnvBlock = BuildChildBashEnv(childEnvOverrides);
+    std::vector<char*> childEnvp;
+    childEnvp.reserve(childEnvBlock.size() + 1);
+    for (const auto& entry : childEnvBlock) {
+        childEnvp.push_back(const_cast<char*>(entry.c_str()));
+    }
+    childEnvp.push_back(nullptr);
+
+    // Fork Bash: 子进程只保留 execve 一个动作, 环境经 envp 传入, 父进程侧零修改。
     pid_t pid = fork();
     if (pid == -1) {
         HCCL_VM_ERROR("fork failed: {}", std::strerror(errno));
@@ -1281,32 +1364,7 @@ HcclVmResult StartHvmCmd()
         close(pipefds[0]);
         return (ret == HcclVmResult::HCCL_SIM_HOST_SUCCESS_CMD) ? HcclVmResult::HCCL_SIM_HOST_ERROR_CMD : ret;
     } else if (pid == 0) {
-        setenv(HVM_BASH_ENV_KEY.c_str(), g_binDir.c_str(), 1);
-        setenv("LD_PRELOAD", preload.c_str(), 1);
-        setenv("HCCL_VM_INSTALL_ROOT", g_binDir.c_str(), 1);
-        // 假 libascend_hal.so 所在目录 prepend 到 LD_LIBRARY_PATH 最前: 使消费方两种加载方式
-        // (编译时 DT_NEEDED 的 libhcomm 等 / 运行时 dlopen("libascend_hal.so")) 都按搜索序命中假库,
-        // 替代原 dlopen 符号劫持(方案①)。stub 目录须先于 CANN lib64/devlib(真实库所在)生效。
-        {
-            const std::string stubDir = InstallPath::ResolveToInstallRoot("lib/" + GetArchStr() + "/stub");
-            const char* curLdLib = std::getenv("LD_LIBRARY_PATH");
-            const std::string newLdLib
-                = (curLdLib != nullptr && curLdLib[0] != '\0') ? (stubDir + ":" + curLdLib) : stubDir;
-            setenv("LD_LIBRARY_PATH", newLdLib.c_str(), 1);
-        }
-        setenv("HCCL_VM_LEVEL", std::to_string(g_hcclVmLevel).c_str(), 1);
-        setenv("RANK_TABLE_FILE", InstallPath::ResolveToInstallRoot("data/ranktable.json").c_str(), 1);
-        // 供 LD_PRELOAD 桩在业务进程内定位 config/network/cluster/<cluster>/... 下的资源（如 hccl_rootinfo.json）。
-        // g_configClusterDir 是 host 侧 ResolveToInstallRoot 后的完整集群目录，取 basename 即 cluster 名。
-        {
-            const std::string clusterName = std::filesystem::path(g_configClusterDir).filename().string();
-            if (!clusterName.empty()) {
-                setenv("HCCL_VM_CLUSTER_NAME", clusterName.c_str(), 1);
-            }
-            // hostdpu 共置大规格: 注入 host 数据面端口 auto, 随子 bash 环境传给业务进程
-            SetupHostSocketPortRangeEnv(clusterName);
-        }
-        execv("/bin/bash", bashArgv);
+        execve("/bin/bash", bashArgv, childEnvp.data());
         // exec 失败必须 _exit：fork child 不运行继承进程的 atexit/静态析构
         // （可能触碰父进程 Storage 会话/SQLite 连接等继承对象）。
         _exit(1);
@@ -1353,9 +1411,17 @@ static bool IsEstimatePluginRunCmd(int argc, char* argv[])
 
 void StartHostClient(int argc, char* argv[])
 {
-    // 打开队列
-    PosixMessageQueue mqReq(MQ_REQ_NAME, O_RDWR);
-    PosixMessageQueue mqResp(MQ_RESP_NAME, O_RDWR);
+    // host 存活快速失败: 资源根目录由 host Init 创建、死亡清理器删除, 不在则 host 已退出, 立即报错
+    const char* resourceRoot = std::getenv("HCCL_VM_RESOURCE_ROOT");
+    if (resourceRoot != nullptr && resourceRoot[0] != '\0' && ::access(resourceRoot, F_OK) != 0) {
+        fprintf(
+            stderr, "[HVM] [ERROR] host 资源根目录不存在 (%s), host 可能已退出, 请重启 hccl-vm start\n", resourceRoot);
+        std::exit(EXIT_FAILURE);
+    }
+
+    // 打开队列: 对 ENOENT 有界重试, 覆盖 host 建队列前的启动竞态
+    PosixMessageQueue mqReq = PosixMessageQueue::OpenClient(MQ_REQ_NAME, O_RDWR);
+    PosixMessageQueue mqResp = PosixMessageQueue::OpenClient(MQ_RESP_NAME, O_RDWR);
 
     // 先排空回执队列: 上一个客户端超时退出后, 其命令的迟到回执会残留在队列里,
     // 若不清掉, 本次命令可能误读旧回执而提前返回 (同一命令重试时尤甚)

@@ -202,14 +202,23 @@ HcclVmResult DumpDataToFile(const std::string& dataId)
         return HcclVmResult::HCCL_SIM_E_INTERNAL;
     }
 
-    // 仅当恰好存在一个算子执行记录时才 dump; 0 个或大于 1 个都视为异常，不 dump 并返回错误.
-    if (keys.size() != 1) {
-        HCCL_VM_WARN(
-            "Expected exactly one operator execution to dump, but got {:d}, dataId={}, skip dump", keys.size(), dataId);
+    if (keys.empty()) {
+        HCCL_VM_WARN("No operator execution to dump, dataId={}, skip dump", dataId);
         return HcclVmResult::HCCL_SIM_E_INTERNAL;
     }
 
-    const sim::operation::OpExecutionKey& key = keys.front();
+    // AlltoAllV/AlltoAllVC 嵌套算子 warmup 场景 dump 用户真实算子调用轮次，其余多轮算子场景取首轮
+    const auto minOpIterIt = std::min_element(
+        keys.begin(), keys.end(),
+        [](const sim::operation::OpExecutionKey& lhs, const sim::operation::OpExecutionKey& rhs) {
+            return lhs.opIter < rhs.opIter;
+        });
+    const sim::operation::OpExecutionKey& key = *minOpIterIt;
+    if (keys.size() > 1) {
+        HCCL_VM_INFO(
+            "Multiple operator executions ({:d}) found, select user op with min opIter={}, dataId={}", keys.size(),
+            key.opIter, dataId);
+    }
     HCCL_VM_INFO(
         "Dumping op dataId={}, commName={}, commHash={}, opIter={}", dataId, key.commName, key.commHash, key.opIter);
 

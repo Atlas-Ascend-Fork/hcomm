@@ -216,7 +216,7 @@ void* DeviceMemoryManager::AllocVirMem(uint64_t devPhyId, size_t size)
 // 释放虚拟内存：**有意不回收 VA 水位**，详见头文件注释与设计文档 §4.5.7.5 / D17 / O13。
 void DeviceMemoryManager::FreeVirMem(uint64_t devPhyId, void* virAddr)
 {
-    HCCL_VM_INFO("dev:{:d} free vir mem:{:p} (VA 不回收，见 D17)", devPhyId, virAddr);
+    HCCL_VM_INFO("dev:{:d} free vir mem:{:p} (VA is not reclaimed, see D17)", devPhyId, virAddr);
 }
 
 std::vector<uint64_t> DeviceMemoryManager::GetUsedPerSegment(uint64_t devPhyId)

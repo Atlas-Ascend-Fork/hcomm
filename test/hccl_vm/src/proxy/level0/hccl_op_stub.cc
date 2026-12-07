@@ -12,6 +12,7 @@
 #define HCCL_VM_MODULE "OP_STUB"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -301,6 +302,95 @@ static void RecordOpCounterBuffer(HcclComm comm)
     HCCL_VM_INFO("opMem counter buffer recorded, addr=0x{:x}, devAddr=0x{:x}, size={}.", baseAddr, devBaseAddr, size);
 }
 
+namespace {
+    constexpr uint32_t kHcclConfigTypeDeterministic = 3;
+    constexpr uint32_t kDeterministicLevelUnknown = 0xFFFFFFFFu;
+    // hccl GetDeterministicLevel 仅在 HCOMM 版本 > 9.3.0.1 时查询 comm 配置；否则使用 HCCL_DETERMINISTIC。
+    constexpr int kHcommVersionQueryCommConfigThreshold = 90299801; // CANN_VERSION(9, 3, 0, 1)
+
+    // 与 hccl ParseDeterministic 的口径保持一致：
+    //   STRICT -> 2, TRUE -> 1, FALSE -> 0；未设置/空串默认 0(DISABLE)；非法值按默认 0 处理并告警。
+    uint32_t ParseDeterministicLevelFromEnv()
+    {
+        static const uint32_t level = [] {
+            const char* value = std::getenv("HCCL_DETERMINISTIC");
+            if (value == nullptr || *value == '\0') {
+                return 0u;
+            }
+            std::string mode(value);
+            std::transform(mode.begin(), mode.end(), mode.begin(), [](unsigned char c) {
+                return static_cast<char>(std::toupper(c));
+            });
+            if (mode == "STRICT") {
+                return 2u;
+            }
+            if (mode == "TRUE") {
+                return 1u;
+            }
+            if (mode == "FALSE") {
+                return 0u;
+            }
+            HCCL_VM_WARN("invalid HCCL_DETERMINISTIC=[{}], fallback to level 0", value);
+            return 0u;
+        }();
+        return level;
+    }
+
+    int QueryHcommVersion()
+    {
+        // 真实原型为 HcclResult GetHcommVersion(int32_t* version)（hccl hcomm_dlsym.h）：
+        // 版本号经出参返回，返回值是错误码（HCCL_SUCCESS=成功）。严禁按 int(*)() 无参调用：
+        // 残留的 rdi 会被当成出参指针（dlsym 经 RTLD_NEXT 命中返回时 rdi 恰为
+        // ld.so 的 dl_load_lock 地址），版本号被写进加载器锁字，后续所有 dlsym
+        // 在 pthread_mutex_lock(dl_load_lock) 上永久死锁（表现为北向卡死）。
+        using GetVersionFn = HcclResult (*)(int32_t*);
+        for (const char* soName : {"libhccl_compat.so", "libmc2_compat.so"}) {
+            auto fn = reinterpret_cast<GetVersionFn>(sim::DlsymRealWithFallback("GetHcommVersion", soName));
+            if (fn == nullptr) {
+                continue;
+            }
+            int32_t version = 0;
+            const HcclResult ret = fn(&version);
+            if (ret == HcclResult::HCCL_SUCCESS && version > 0) {
+                HCCL_VM_INFO(
+                    "[DeterministicLevel] GetHcommVersion from {} = {} (comm-config threshold={})", soName, version,
+                    kHcommVersionQueryCommConfigThreshold);
+                return version;
+            }
+            HCCL_VM_WARN("[DeterministicLevel] GetHcommVersion from {} failed, fallback to environment level", soName);
+        }
+        return 0; // 未知：按 hccl 的保守分支（env）处理
+    }
+
+    // 算子实际生效的确定性等级：
+    //   - HCOMM > 9.3.0.1：与 hccl 一致，向真实 libhcomm 查询 comm 配置；
+    //   - 否则/查询失败：回退 HCCL_DETERMINISTIC 环境变量（与 hccl 当前版本口径一致）。
+    uint32_t QueryEffectiveDeterministicLevel(HcclComm comm)
+    {
+        static const int hcommVersion = QueryHcommVersion();
+        const bool useCommConfig = hcommVersion > kHcommVersionQueryCommConfigThreshold;
+        HCCL_VM_INFO("[DeterministicLevel] hcommVersion={}, useCommConfig={}", hcommVersion, useCommConfig ? 1 : 0);
+        if (useCommConfig) {
+            // 用 int32_t 承接 HcclConfigType，避免旧 CANN 头未导出该枚举时的编译依赖。
+            using GetConfigFn = HcclResult (*)(HcclComm, int32_t, uint32_t, void*);
+            // 真机 hccl 也是 dlopen("libhcomm.so") 后 dlsym 该符号；libhccl.so 不导出它。
+            auto fn = reinterpret_cast<GetConfigFn>(sim::DlsymRealWithFallback("HcclConfigGetInfo", "libhcomm.so"));
+            if (fn != nullptr && comm != nullptr) {
+                uint32_t level = kDeterministicLevelUnknown;
+                if (fn(comm, static_cast<int32_t>(kHcclConfigTypeDeterministic), sizeof(level), &level)
+                        == HcclResult::HCCL_SUCCESS
+                    && level <= 2) {
+                    HCCL_VM_INFO("[DeterministicLevel] comm config level={}", level);
+                    return level;
+                }
+            }
+        }
+        const uint32_t envLevel = ParseDeterministicLevelFromEnv();
+        HCCL_VM_INFO("[DeterministicLevel] environment level={}", envLevel);
+        return envLevel;
+    }
+} // namespace
+
 int RecordOpDbInfo(
     HcclCMDType cmdType, uint32_t rankId, uint64_t streamId, const void* inputBuf, uint64_t inputSize,
     const void* outputBuf, uint64_t outputSize, const std::vector<uint8_t>& details, uint32_t root, uint32_t rankSize,
@@ -350,6 +440,8 @@ int RecordOpDbInfo(
     opDetailTab.streamId = streamId;
     opDetailTab.root = root;
     opDetailTab.opExpansionMode = GetOpExpansionMode();
+    // batch 一致性门禁优先使用实际生效等级，环境变量仅在查询不可用时兜底
+    opDetailTab.deterministicLevel = QueryEffectiveDeterministicLevel(comm);
     // UB 多 channel(jetty)数随算子落库: 轻量性能仿真插件据此折算端口带宽利用率
     // (env HCCL_UB_MULTI_CHANNEL_NUM 未设置/非法时为默认值 1, 即不使能多 jetty)
     opDetailTab.ubMultiChannelNum = HcclSim::GetUbMultiChannelNum();

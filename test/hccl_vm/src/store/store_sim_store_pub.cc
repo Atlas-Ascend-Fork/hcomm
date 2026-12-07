@@ -76,7 +76,7 @@ HcclVmResult GetAddrByOffset(uint64_t offset, uint32_t deviceId, VmUniquePtr& ad
 {
     // 1. 入参合法性检查（避免空指针和无效输出）
     if (addrPtr) {
-        HCCL_VM_ERROR("错误：指针已持有资源，不可重复获取！");
+        HCCL_VM_ERROR("Error: pointer already holds a resource, repeated acquire is not allowed!");
         return HcclVmResult::HCCL_SIM_E_PARA;
     }
 
@@ -97,12 +97,12 @@ HcclVmResult GetAddrByOffset(uint64_t offset, uint32_t deviceId, VmUniquePtr& ad
     sim::runtime::PhyMemBlock phyMem{};
     void* addr = sim::AcquireDevPtrInNoHostProcess(offserPtr, phyMem);
     if (addr == nullptr) {
-        HCCL_VM_ERROR("错误：无法获取设备地址(addr= {})！", offserPtr);
+        HCCL_VM_ERROR("Error: failed to get device address (addr={})!", offserPtr);
         return HcclVmResult::HCCL_SIM_E_PTR;
     }
 
     // 5. 日志打印（可选，便于问题排查）
-    HCCL_VM_DEBUG("计算成功, 虚拟地址: {}, 物理地址: {}", offset, addr);
+    HCCL_VM_DEBUG("Calculation succeeded, virtual addr: {}, physical addr: {}", offset, addr);
 
     addrPtr = VmUniquePtr(addr, VmPtrReleaser{phyMem});
 
@@ -113,11 +113,11 @@ HcclVmResult InsertTaskToCollection(HcclTaskMetaData* task, uint32_t* index)
 {
     // 1. 入参合法性检查（避免空指针访问）
     if (task == nullptr) {
-        HCCL_VM_ERROR("错误：输入任务指针 task 不能为空！");
+        HCCL_VM_ERROR("Error: input task pointer task must not be null!");
         return HcclVmResult::HCCL_SIM_E_PARA;
     }
     if (index == nullptr) {
-        HCCL_VM_ERROR("错误：输出索引指针 index 不能为空！");
+        HCCL_VM_ERROR("Error: output index pointer index must not be null!");
         return HcclVmResult::HCCL_SIM_E_PARA;
     }
 
@@ -136,7 +136,7 @@ HcclVmResult InsertTaskToCollection(HcclTaskMetaData* task, uint32_t* index)
 
     auto ret = sim::operation::InsertOpTask(opTaskInfo);
     if (ret != 0) {
-        HCCL_VM_ERROR("错误：插入任务到数据库失败 - {}", ret);
+        HCCL_VM_ERROR("Error: failed to insert task into database - {}", ret);
         return HcclVmResult::HCCL_SIM_SHM_FAIL;
     }
 

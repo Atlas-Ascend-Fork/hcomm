@@ -117,14 +117,9 @@ void RunCommand::Execute(CLI::App& app)
     }
     setenv("LD_PRELOAD", preload.c_str(), 1);
     setenv("HCCL_VM_LEVEL", std::to_string(g_hcclVmLevel).c_str(), 1);
-    // hostdpu 共置大规格: 注入 host 数据面端口 auto, 随 system() 子进程环境传给业务进程
-    const bool injectedHostPortRange = SetupHostSocketPortRangeEnv(configClusterName);
     int sysRet = std::system(syscmd.cmd().c_str()); // system() 会阻塞当前进程直到子命令结束
     if (sysRet != 0) {
         HCCL_VM_ERROR("Example execution failed: {}", sysRet);
-    }
-    if (injectedHostPortRange) {
-        unsetenv("HCCL_HOST_SOCKET_PORT_RANGE");
     }
     unsetenv("HCCL_VM_LEVEL");
     RemoveFromLDPreload(proxyPathL0);

@@ -40,7 +40,7 @@ public:
             if (!mem.isUse && !mem.inQue) {
                 mem.isUse = true;
                 tmp.SetPtr(mem.ptr);
-                tmp.SetSize(mem.len / sizeof(T));
+                tmp.SetSize(static_cast<uint32_t>(mem.len / sizeof(T)));
 
                 if (mem.needWait) {
                     WaitFlag<HardEvent::MTE3_MTE2>(dstEventID_); // todo
@@ -87,7 +87,7 @@ public:
             if (mem.isUse && mem.inQue) {
                 mem.inQue = false;
                 tmp.SetPtr(mem.ptr);
-                tmp.SetSize(mem.len / sizeof(T));
+                tmp.SetSize(static_cast<uint32_t>(mem.len / sizeof(T)));
                 break;
             }
         }

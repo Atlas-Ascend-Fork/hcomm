@@ -150,21 +150,27 @@ uint64_t CcuResourceManager::GetSqeArgValue(int rankId, int dieId, uint16_t argI
 
 uint64_t CcuResourceManager::GetXnValue(int rankId, int dieId, uint16_t xnId) const
 {
+    // 三层下标自防：rankId 界内且资源非空（HasResource），dieId 界内；
+    // 不查则越界 rankId/dieId 会先于 xnId 守卫崩溃（守卫自身的 size() 链同样踩这两层）
+    if (rankId < 0 || dieId < 0 || dieId >= HcclSim::DIE_NUM || !HasResource(rankId)) {
+        HCCL_VM_ERROR("GetXnValue invalid rankId[{}] or dieId[{}]", rankId, dieId);
+        return U64_INVALID;
+    }
     auto version = ccuResData_.version;
     if (version == RunnerCcuVersion::CCU_V1) {
-        if (xnId >= ccuResData_.v1Res[rankId]->xn_[dieId].size()) {
-            HCCL_VM_ERROR(
-                "GetXnValue xnId {} out of range (max {})", xnId, ccuResData_.v1Res[rankId]->xn_[dieId].size());
+        const auto& xn = ccuResData_.v1Res[rankId]->xn_[dieId];
+        if (xnId >= xn.size()) {
+            HCCL_VM_ERROR("GetXnValue xnId {} out of range (max {})", xnId, xn.size());
             return U64_INVALID;
         }
-        return ccuResData_.v1Res[rankId]->xn_[dieId][xnId];
+        return xn[xnId];
     } else if (ccuResData_.version == RunnerCcuVersion::CCU_V2) {
-        if (xnId >= ccuResData_.v2Res[rankId]->xn_[dieId].size()) {
-            HCCL_VM_ERROR(
-                "GetXnValue xnId {} out of range (max {})", xnId, ccuResData_.v2Res[rankId]->xn_[dieId].size());
+        const auto& xn = ccuResData_.v2Res[rankId]->xn_[dieId];
+        if (xnId >= xn.size()) {
+            HCCL_VM_ERROR("GetXnValue xnId {} out of range (max {})", xnId, xn.size());
             return U64_INVALID;
         }
-        return ccuResData_.v2Res[rankId]->xn_[dieId][xnId];
+        return xn[xnId];
     } else {
         HCCL_VM_ERROR("ccu version {} not supported", static_cast<int>(version));
         return U64_INVALID;
@@ -441,14 +447,14 @@ void CcuResourceManager::TransMemToMem(
     sim::runtime::PhyMemBlock srcPhyMem{};
     auto srcPtr = ResolveGmBuf(srcBuf, srcPhyMem);
     if (srcPtr == nullptr) {
-        HCCL_VM_ERROR("无法获取srcBuf的设备地址(addr= {:x})！", srcAddr);
+        HCCL_VM_ERROR("Failed to get device address of srcBuf (addr={:x})!", srcAddr);
         return;
     }
 
     sim::runtime::PhyMemBlock dstPhyMem{};
     auto dstPtr = ResolveGmBuf(dstBuf, dstPhyMem);
     if (dstPtr == nullptr) {
-        HCCL_VM_ERROR("无法获取dstBuf的设备地址(addr= {:x})！", dstAddr);
+        HCCL_VM_ERROR("Failed to get device address of dstBuf (addr={:x})!", dstAddr);
         sim::ReleaseInNoHostProcess(srcPhyMem);
         return;
     }
@@ -479,7 +485,7 @@ bool CcuResourceManager::TransMSToMem(int rankId, int dieId, uint16_t msId, void
     sim::runtime::PhyMemBlock dstPhyMem{};
     auto dstAddr = sim::AcquireDevPtrInNoHostProcess((void*)buf, dstPhyMem);
     if (dstAddr == nullptr) {
-        HCCL_VM_ERROR("无法获取buf的设备地址(addr= {:x})！", reinterpret_cast<uintptr_t>(buf));
+        HCCL_VM_ERROR("Failed to get device address of buf (addr={:x})!", reinterpret_cast<uintptr_t>(buf));
         return false;
     }
 
@@ -494,7 +500,7 @@ bool CcuResourceManager::TransMemToXn(int rankId, int dieId, uint16_t xnId, uint
     sim::runtime::PhyMemBlock srcPhyMem{};
     auto srcAddr = sim::AcquireDevPtrInNoHostProcess((void*)buf, srcPhyMem);
     if (srcAddr == nullptr) {
-        HCCL_VM_ERROR("无法获取buf的设备地址(addr= {:x})！", buf);
+        HCCL_VM_ERROR("Failed to get device address of buf (addr={:x})!", buf);
         return false;
     }
     memcpy(GetXnAddr(rankId, dieId, xnId), srcAddr, length);
@@ -508,7 +514,7 @@ bool CcuResourceManager::TransXnToMem(int rankId, int dieId, uint16_t xnId, uint
     sim::runtime::PhyMemBlock dstPhyMem{};
     auto dstAddr = sim::AcquireDevPtrInNoHostProcess((void*)buf, dstPhyMem);
     if (dstAddr == nullptr) {
-        HCCL_VM_ERROR("无法获取buf的设备地址(addr= {:x})！", buf);
+        HCCL_VM_ERROR("Failed to get device address of buf (addr={:x})!", buf);
         return false;
     }
     memcpy(dstAddr, GetXnAddr(rankId, dieId, xnId), length);
@@ -527,7 +533,7 @@ bool CcuResourceManager::TransMemToMS(int rankId, int dieId, uint16_t msId, void
     sim::runtime::PhyMemBlock srcPhyMem{};
     auto srcAddr = sim::AcquireDevPtrInNoHostProcess((void*)buf, srcPhyMem);
     if (srcAddr == nullptr) {
-        HCCL_VM_ERROR("无法获取buf的设备地址(addr= {:x})！", reinterpret_cast<uintptr_t>(buf));
+        HCCL_VM_ERROR("Failed to get device address of buf (addr={:x})!", reinterpret_cast<uintptr_t>(buf));
         return false;
     }
     memcpy(GetMsAddr(rankId, dieId, msId), srcAddr, length);

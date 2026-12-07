@@ -28,6 +28,7 @@
 #include "sim_common_api.h"
 #include "sim_yaml_config.h"
 #include "spdlog/details/os-inl.h"
+#include "spdlog/pattern_formatter.h"
 #include "spdlog/sinks/rotating_file_sink.h"
 #include "spdlog/sinks/stdout_color_sinks.h"
 #include "spdlog/sinks/stdout_sinks.h"
@@ -150,13 +151,38 @@ void WriteDeviceCannLog(
     fmt::vformat_to(std::back_inserter(body), format, args);
     g_logger->log(source, level, spdlog::string_view_t(body.data(), body.size()));
 }
+
+// 源位置自定义 flag（%Q）：带 source 时输出 "[文件名:行号][函数名] "，空 source（桩直写业务日志）整段省略
+class SourceLocFlag final : public spdlog::custom_flag_formatter {
+public:
+    void format(const spdlog::details::log_msg& msg, const std::tm&, spdlog::memory_buf_t& dest) override
+    {
+        if (msg.source.empty()) {
+            return;
+        }
+        const char* file = msg.source.filename != nullptr ? msg.source.filename : "unknown";
+        const char* slash = strrchr(file, '/');
+        fmt::format_to(
+            std::back_inserter(dest), "[{}:{}][{}] ", slash ? slash + 1 : file, msg.source.line, msg.source.funcname);
+    }
+    std::unique_ptr<spdlog::custom_flag_formatter> clone() const override { return std::make_unique<SourceLocFlag>(); }
+};
+
+// set_pattern 无法注册自定义 flag，必须整体构造带 %Q 的 pattern_formatter 再 set_formatter。
+std::unique_ptr<spdlog::formatter> MakeSourcePatternFormatter(const std::string& pattern)
+{
+    spdlog::pattern_formatter::custom_flags flags;
+    flags['Q'] = std::make_unique<SourceLocFlag>();
+    return std::make_unique<spdlog::pattern_formatter>(
+        pattern, spdlog::pattern_time_type::local, spdlog::details::os::default_eol, std::move(flags));
+}
 } // namespace
 
 std::shared_ptr<spdlog::sinks::stdout_color_sink_mt> InitConsoleSink(const LogConfig& config)
 {
     auto sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
     sink->set_level(static_cast<spdlog::level::level_enum>(config.consoleLevel));
-    sink->set_pattern("[%l][PID:%P][TID:%t][%s:%#][%!] %v");
+    sink->set_formatter(MakeSourcePatternFormatter("[%l][PID:%P][TID:%t]%Q%v"));
     return sink;
 }
 
@@ -198,7 +224,7 @@ std::shared_ptr<spdlog::sinks::rotating_file_sink_mt> InitFileSink(const LogConf
     if (IsDeviceCannLog())
         sink->set_formatter(std::make_unique<DeviceCannFormatter>());
     else
-        sink->set_pattern("[%Y-%m-%d %H:%M:%S.%f][%l][PID:%P][TID:%t][%s:%#][%!] %v");
+        sink->set_formatter(MakeSourcePatternFormatter("[%Y-%m-%d %H:%M:%S.%f][%l][PID:%P][TID:%t]%Q%v"));
     return sink;
 }
 
@@ -348,6 +374,17 @@ LogConfig LoadLogConfig(const std::string& process_name)
         cfg.fileBaseName = "proxy_" + std::to_string(getppid());
     } else {
         cfg.fileBaseName = process_name;
+    }
+
+    // 环境变量 HCCL_VM_LOG_LEVEL 优先于 YAML：只支持 0-6 数字，依次对应 trace/debug/info/warn/error/critical/off。
+    if (const char* envLevel = getenv("HCCL_VM_LOG_LEVEL")) {
+        const int parsed = SafeStoi(envLevel, -1, "HCCL_VM_LOG_LEVEL");
+        if (parsed >= 0 && parsed <= 6) {
+            cfg.consoleLevel = parsed;
+            cfg.fileLevel = parsed;
+        } else {
+            std::fprintf(stderr, "[HCCL-VM][WARN] invalid HCCL_VM_LOG_LEVEL=[%s]; use yaml\n", envLevel);
+        }
     }
     return cfg;
 }

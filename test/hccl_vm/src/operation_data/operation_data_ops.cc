@@ -549,32 +549,17 @@ int QueryAllCounterOpMemInfos(std::vector<OpMemInfoTab>& out)
     return 0;
 }
 
-int UpdateOpExpansionMode(uint8_t mode)
+int UpdateOpDetailAlgNameAndExpansionMode(const std::string& algName, uint8_t expansionMode)
 {
+    // 算法名与展开模式来自同一份 DFX 载荷，合并成一次 UPDATE 回填同一行。
+    // 入参合法性（algName 非空、expansionMode 非 RESERVED）由调用方校验.
     auto updated = HcclSim::Storage::Update<OpDetailTab>(
         HcclSim::Storage::Eq(&OpDetailTab::id, CurrOpDetailId()),
-        HcclSim::Storage::Set(&OpDetailTab::opExpansionMode, mode));
+        HcclSim::Storage::Set(&OpDetailTab::algorithmName, algName),
+        HcclSim::Storage::Set(&OpDetailTab::opExpansionMode, expansionMode));
     if (!updated.ok()) {
-        HCCL_VM_ERROR("Failed to update mode={}, id={}", mode, CurrOpDetailId());
-        return -1;
-    }
-    return 0;
-}
-
-int UpdateOpDetailAlgName(const std::string& algName)
-{
-    // 算法选择结果回填 (日志截取): level0 桩先 InsertOpDetail (置
-    // CurrOpDetailId()) 再调真实业务, 选择日志发生在业务调用内、与插入
-    // 同线程, 据此更新"当前算子"行; 同一算子多次匹配 (选择器 ->
-    // HcclGetAlgRes -> 降级重选) 时后写覆盖, 与最终生效算法一致
-    if (algName.empty() || CurrOpDetailId() == 0) {
-        return 0;
-    }
-    auto updated = HcclSim::Storage::Update<OpDetailTab>(
-        HcclSim::Storage::Eq(&OpDetailTab::id, CurrOpDetailId()),
-        HcclSim::Storage::Set(&OpDetailTab::algorithmName, algName));
-    if (!updated.ok()) {
-        HCCL_VM_ERROR("Failed to update opDetail algorithmName, id={}, algName={}", CurrOpDetailId(), algName);
+        HCCL_VM_ERROR(
+            "Failed to update opDetail algName={}, expansionMode={}, id={}", algName, expansionMode, CurrOpDetailId());
         return -1;
     }
     return 0;

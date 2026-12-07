@@ -17,6 +17,8 @@
 #define SHM_MAGIC 0x53484D50 // 'SHMP'
 #define SHM_VERSION 1
 
+#define SHM_HEAD_SIZE 4096
+
 typedef struct __attribute__((packed)) {
     uint32_t magic;             // 魔数
     uint32_t version;           // 版本号

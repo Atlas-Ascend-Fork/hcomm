@@ -746,6 +746,9 @@ namespace TaskGraphGeneratorV3 {
         task->SetDstMemSlices(std::move(dsts));
         task->SetMergedSrcMemSlices(std::move(mergedSrcGroups));
         task->SetMergedDstMemSlices(std::move(mergedDsts));
+        if (role == CcuNodeRoleV3::LOCAL_BATCH_REDUCE && task->HasValidCcuMsSlotSequentialShape(deviceId)) {
+            task->SetOperandOrder(BatchReduceOperandOrder::CCU_MS_SLOT_SEQUENTIAL);
+        }
 
         TaskNode* node = nullptr;
         HcclResult ret = curCcuTask->AppendGeneratedNode(std::move(task), deviceId, queId, role, node, peerDeviceId);
@@ -795,6 +798,9 @@ namespace TaskGraphGeneratorV3 {
         task->AddDstMemSlice(dstMemSlice);
         task->AddMergedSrcMemSlice(srcMemSlices);
         task->AddMergedDstMemSlice(dstMemSlice);
+        if (task->HasValidCcuMsSlotSequentialShape(deviceId)) {
+            task->SetOperandOrder(BatchReduceOperandOrder::CCU_MS_SLOT_SEQUENTIAL);
+        }
 
         TaskNode* node = nullptr;
         if (curCcuTask->AppendGeneratedNode(std::move(task), deviceId, queId, CcuNodeRoleV3::LOCAL_BATCH_REDUCE, node)

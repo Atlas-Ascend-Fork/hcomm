@@ -1040,7 +1040,7 @@ void PrintTaskMetaData(const HcclTaskMetaData& taskMeta)
     };
     switch (taskMeta.taskType) {
         case HccLTaskMetaType::MEM_CPY:
-            HCCL_VM_INFO(
+            HCCL_VM_DEBUG(
                 "rankId[{}] streamId[{}] taskType[MEM_CPY], jettyId[{}], srcOffset[{}] dstOffset[{}], len[{}], "
                 "srcDeviceId[{}] dstDeviceId[{}]{}",
                 taskMeta.rankId, taskMeta.streamId, taskMeta.jettyId, taskMeta.taskData.transMem.srcOffset,
@@ -1048,7 +1048,7 @@ void PrintTaskMetaData(const HcclTaskMetaData& taskMeta)
                 taskMeta.taskData.transMem.srcDeviceId, taskMeta.taskData.transMem.dstDeviceId, eidInfo());
             break;
         case HccLTaskMetaType::REDUCE:
-            HCCL_VM_INFO(
+            HCCL_VM_DEBUG(
                 "rankId[{}] streamId[{}] taskType[REDUCE], jettyId[{}], srcOffset[{}] dstOffset[{}], len[{}], "
                 "srcDeviceId[{}] dstDeviceId[{}], reduceOp[%{}], dataType[%{}]{}",
                 taskMeta.rankId, taskMeta.streamId, taskMeta.jettyId, taskMeta.taskData.reduce.srcOffset,
@@ -1057,21 +1057,21 @@ void PrintTaskMetaData(const HcclTaskMetaData& taskMeta)
                 taskMeta.taskData.reduce.reduceOp, taskMeta.taskData.reduce.dataType, eidInfo());
             break;
         case HccLTaskMetaType::NOTIFY_WAIT:
-            HCCL_VM_INFO(
+            HCCL_VM_DEBUG(
                 "rankId[{}] streamId[{}] taskType[NOTIFY_WAIT], jettyId[{}], notifyId[{}], recordDeviceId[{}], "
                 "waitDeviceId[{}]{}",
                 taskMeta.rankId, taskMeta.streamId, taskMeta.jettyId, taskMeta.taskData.notify.notifyId,
                 taskMeta.taskData.notify.srcDeviceId, taskMeta.taskData.notify.dstDeviceId, eidInfo());
             break;
         case HccLTaskMetaType::NOTIFY_RECORD:
-            HCCL_VM_INFO(
+            HCCL_VM_DEBUG(
                 "rankId[{}] streamId[{}] taskType[NOTIFY_RECORD], jettyId[{}], notifyId[{}], recordDeviceId[{}], "
                 "waitDeviceId[{}]{}",
                 taskMeta.rankId, taskMeta.streamId, taskMeta.jettyId, taskMeta.taskData.notify.notifyId,
                 taskMeta.taskData.notify.srcDeviceId, taskMeta.taskData.notify.dstDeviceId, eidInfo());
             break;
         case HccLTaskMetaType::WRITE_WITH_NOTIFY:
-            HCCL_VM_INFO(
+            HCCL_VM_DEBUG(
                 "pid{}: rankId[{}] streamId[{}] taskType[WRITE_WITH_NOTIFY], jettyId[{}], isReduce[{}], srcOffset[{}] "
                 "dstOffset[{}], len[{}], notifyId[{}], srcDeviceId[{}] dstDeviceId[{}]{}",
                 pid, taskMeta.rankId, taskMeta.streamId, taskMeta.jettyId, taskMeta.taskData.writeWithNotify.isReduce,

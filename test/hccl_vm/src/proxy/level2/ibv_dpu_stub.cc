@@ -17,6 +17,7 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <mutex>
+#include <set>
 #include <thread>
 #include "sim_log.h"
 #include "sim_capacity_limits.h"
@@ -53,6 +54,10 @@ IbvDpuContext g_dpuCtx;
 
 static constexpr uint8_t DPU_PROTOCOL_ROCE = 2;
 
+// 旧流程 stream_id 未就绪窗口记账：未就绪 ERROR 与就绪首条 INFO 配对圈出切换点
+static std::mutex s_streamMissingMtx;
+static std::set<uint32_t> s_streamMissing;
+
 static uint64_t GetDpuStreamIdByDeviceId(uint32_t deviceId)
 {
     // 旧流程→ 标准 SQE 与 hostDPU SQE 共用 DpuDeviceInfo.stream_id（PR#1164 前模型）；
@@ -61,8 +66,21 @@ static uint64_t GetDpuStreamIdByDeviceId(uint32_t deviceId)
         auto dpuRet = sim::runtime::Db::GetOneByPred<sim::runtime::DpuDeviceInfo>(
             HcclSim::Storage::Eq(&sim::runtime::DpuDeviceInfo::device_id, deviceId));
         if (dpuRet.ok() && dpuRet->stream_id != 0) {
+            {
+                std::lock_guard<std::mutex> lock(s_streamMissingMtx);
+                if (s_streamMissing.erase(deviceId) > 0) {
+                    HCCL_VM_INFO(
+                        "old flow: DpuDeviceInfo stream_id ready, deviceId={:d}, streamId={:d}", deviceId,
+                        dpuRet->stream_id);
+                }
+            }
             return dpuRet->stream_id;
         }
+        // 旧流程流号由首次 RPC 写库，头几条 SQE 可能赶在写库前，回落虚拟流须留痕
+        HCCL_VM_ERROR(
+            "old flow: DpuDeviceInfo stream_id not ready, deviceId={:d}, fall back to virtual stream", deviceId);
+        std::lock_guard<std::mutex> lock(s_streamMissingMtx);
+        s_streamMissing.insert(deviceId);
     }
     // 归属流随调用线程：slot 取 launch 快照 TLS（每条 DPU 线程各自持有，wait 与数据任务共流保程序序）；
     // 非 DPU 线程 TLS 默认 0；deviceId 取 QP 侧权威值
@@ -124,6 +142,7 @@ void RegisterDpuQp(
     g_dpuCtx.sendCqToQp[sendCq] = fakeQp;
     g_dpuCtx.recvCqToQp[recvCq] = fakeQp;
     g_dpuCtx.pendingWqeCount[sendCq] = 0;
+    g_dpuCtx.pendingWrIds[sendCq].clear();
 }
 
 // 时序绑定: RaGetQpAttr记录QP, 同线程下一次socket send绑定真实对端
@@ -677,6 +696,9 @@ int IbvPostSendStub(struct ibv_qp* qp, struct ibv_send_wr* wr, struct ibv_send_w
     }
     if (qp->send_cq != nullptr) {
         g_dpuCtx.pendingWqeCount[qp->send_cq] += wrCount;
+        for (struct ibv_send_wr* cur = wr; cur != nullptr; cur = cur->next) {
+            g_dpuCtx.pendingWrIds[qp->send_cq].push_back(cur->wr_id);
+        }
     }
 
     if (!it->second.isDpu) {
@@ -712,11 +734,16 @@ int IbvPollCqStub(struct ibv_cq* cq, int num_entries, struct ibv_wc* wc)
     auto recvIt = g_dpuCtx.recvCqToQp.find(cq);
     if (recvIt == g_dpuCtx.recvCqToQp.end()) {
         auto& wqeCnt = g_dpuCtx.pendingWqeCount[cq];
+        auto& wrIds = g_dpuCtx.pendingWrIds[cq];
         int toComplete = std::min(static_cast<int>(num_entries), wqeCnt);
         for (int i = 0; i < toComplete; i++) {
             std::memset(&wc[i], 0, sizeof(struct ibv_wc));
             wc[i].status = IBV_WC_SUCCESS;
             wc[i].opcode = IBV_WC_RDMA_WRITE;
+            if (!wrIds.empty()) {
+                wc[i].wr_id = wrIds.front();
+                wrIds.pop_front();
+            }
         }
         wqeCnt -= toComplete;
         return toComplete;

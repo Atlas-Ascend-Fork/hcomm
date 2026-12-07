@@ -65,14 +65,14 @@ namespace devspec {
             const YAML::Node& node, const std::string& key, const std::string& path, uint64_t& out, std::string& err)
         {
             if (!node[key]) {
-                err = path + "." + key + ": 字段缺失";
+                err = path + "." + key + ": missing field";
                 return false;
             }
             try {
                 out = node[key].as<uint64_t>();
             } catch (const std::exception& e) {
                 err = Fmt(
-                    "%s.%s: 无法解析为 uint64（标量=\"%s\"）: %s", path.c_str(), key.c_str(),
+                    "%s.%s: cannot parse as uint64 (scalar=\"%s\"): %s", path.c_str(), key.c_str(),
                     node[key].Scalar().c_str(), e.what());
                 return false;
             }
@@ -89,7 +89,8 @@ namespace devspec {
             }
             if (v > UINT32_MAX) {
                 err = Fmt(
-                    "%s.%s: 值 %llu 超出 uint32 范围", path.c_str(), key.c_str(), static_cast<unsigned long long>(v));
+                    "%s.%s: value %llu exceeds uint32 range", path.c_str(), key.c_str(),
+                    static_cast<unsigned long long>(v));
                 return false;
             }
             out = static_cast<uint32_t>(v);
@@ -101,17 +102,17 @@ namespace devspec {
             const YAML::Node& node, const std::string& key, const std::string& path, std::string& out, std::string& err)
         {
             if (!node[key]) {
-                err = path + "." + key + ": 字段缺失";
+                err = path + "." + key + ": missing field";
                 return false;
             }
             try {
                 out = node[key].as<std::string>();
             } catch (const std::exception& e) {
-                err = Fmt("%s.%s: 无法解析为字符串: %s", path.c_str(), key.c_str(), e.what());
+                err = Fmt("%s.%s: cannot parse as string: %s", path.c_str(), key.c_str(), e.what());
                 return false;
             }
             if (out.empty()) {
-                err = path + "." + key + ": 值为空";
+                err = path + "." + key + ": value is empty";
                 return false;
             }
             return true;
@@ -133,7 +134,7 @@ namespace devspec {
         {
             const auto compute = root["compute"];
             if (!compute || !compute.IsMap()) {
-                err = "compute: 段缺失或不是映射";
+                err = "compute: section missing or not a map";
                 return false;
             }
             return ReadU32(compute, "vector_core_num", "compute", spec.vectorCoreNum, err);
@@ -143,7 +144,7 @@ namespace devspec {
         {
             const auto res = root["device_res"];
             if (!res || !res.IsMap()) {
-                err = "device_res: 段缺失或不是映射";
+                err = "device_res: section missing or not a map";
                 return false;
             }
             DeviceResSpec& out = spec.deviceRes;
@@ -153,7 +154,7 @@ namespace devspec {
             }
             const auto jetty = res["ub_jetty"];
             if (!jetty || !jetty.IsMap()) {
-                err = "device_res.ub_jetty: 段缺失或不是映射";
+                err = "device_res.ub_jetty: section missing or not a map";
                 return false;
             }
             return ReadU32(jetty, "normal_pool_size", "device_res.ub_jetty", out.ubJetty.normalPoolSize, err);
@@ -165,11 +166,11 @@ namespace devspec {
             if (res.streamNum == 0 || res.notifyNum == 0 || res.ubJetty.normalPoolSize == 0
                 || spec.vectorCoreNum == 0) {
                 err = "device_res.stream_num/notify_num/ub_jetty.normal_pool_size/"
-                      "compute.vector_core_num 不得为 0";
+                      "compute.vector_core_num must not be 0";
                 return false;
             }
             if (res.notifyNum > HcclSim::HCCL_VM_DEVICE_NOTIFY_ID_CAPACITY) {
-                err = "device_res.notify_num: 超过 17bit Notify 编址容量 131072";
+                err = "device_res.notify_num: exceeds 17-bit Notify addressing capacity 131072";
                 return false;
             }
             return true;
@@ -179,7 +180,7 @@ namespace devspec {
         {
             const auto soc = root["soc"];
             if (!soc || !soc.IsMap()) {
-                err = "soc: 段缺失或不是映射";
+                err = "soc: section missing or not a map";
                 return false;
             }
             // ★ 决策 (i)：soc.soc_version 字段【完全不解析】——不参与匹配、不参与校验、不落库。
@@ -190,7 +191,7 @@ namespace devspec {
                 return false;
             }
             if (!CcuVersionFromString(ver, spec.ccuVersion)) {
-                err = Fmt("soc.ccu_version: 非法取值 \"%s\"（允许 CCU_V1 | CCU_V2 | CCU_V3）", ver.c_str());
+                err = Fmt("soc.ccu_version: invalid value \"%s\" (allowed: CCU_V1 | CCU_V2 | CCU_V3)", ver.c_str());
                 return false;
             }
             if (!ReadU32(soc, "die_num", "soc", spec.dieNum, err)) {
@@ -198,7 +199,8 @@ namespace devspec {
             }
             if (spec.dieNum == 0 || spec.dieNum > 2) {
                 // O4：本期仅支持 1/2；Ccu 表当前每 device 固定 2 行（topo_ascend_cluster_parser.cc:1125-1133）
-                err = Fmt("soc.die_num: 值 %u 本期仅支持 1 或 2（见开放问题 O4）", spec.dieNum);
+                err = Fmt(
+                    "soc.die_num: value %u, only 1 or 2 is supported in this release (see open issue O4)", spec.dieNum);
                 return false;
             }
             return true;
@@ -208,7 +210,7 @@ namespace devspec {
         {
             const auto as = root["address_space"];
             if (!as || !as.IsMap()) {
-                err = "address_space: 段缺失或不是映射";
+                err = "address_space: section missing or not a map";
                 return false;
             }
             AddrSpace& a = spec.addr;
@@ -220,7 +222,7 @@ namespace devspec {
 
             const auto parts = as["partitions"];
             if (!parts || !parts.IsSequence() || parts.size() == 0) {
-                err = "address_space.partitions: 缺失或不是非空序列";
+                err = "address_space.partitions: missing or not a non-empty sequence";
                 return false;
             }
             for (size_t i = 0; i < parts.size(); ++i) {
@@ -234,11 +236,12 @@ namespace devspec {
                 // 校验 5：name 白名单（本期只允许 user_mem / ccu）
                 if (part.name != PART_USER_MEM && part.name != PART_CCU) {
                     err = Fmt(
-                        "%s.name: 非法取值 \"%s\"（本期白名单：user_mem | ccu）", path.c_str(), part.name.c_str());
+                        "%s.name: invalid value \"%s\" (whitelist in this release: user_mem | ccu)", path.c_str(),
+                        part.name.c_str());
                     return false;
                 }
                 if (part.size == 0) {
-                    err = path + ".size: 不得为 0";
+                    err = path + ".size: must not be 0";
                     return false;
                 }
                 a.partitions.push_back(part);
@@ -246,19 +249,19 @@ namespace devspec {
 
             const auto ccu = as["ccu"];
             if (!ccu || !ccu.IsMap()) {
-                err = "address_space.ccu: 段缺失或不是映射";
+                err = "address_space.ccu: section missing or not a map";
                 return false;
             }
             const auto offs = ccu["die_offsets"];
             if (!offs || !offs.IsSequence()) {
-                err = "address_space.ccu.die_offsets: 缺失或不是序列";
+                err = "address_space.ccu.die_offsets: missing or not a sequence";
                 return false;
             }
             for (size_t i = 0; i < offs.size(); ++i) {
                 try {
                     a.ccuDieOffsets.push_back(offs[i].as<uint64_t>());
                 } catch (const std::exception& e) {
-                    err = Fmt("address_space.ccu.die_offsets[%zu]: 无法解析为 uint64: %s", i, e.what());
+                    err = Fmt("address_space.ccu.die_offsets[%zu]: cannot parse as uint64: %s", i, e.what());
                     return false;
                 }
             }
@@ -272,7 +275,7 @@ namespace devspec {
         {
             const auto regions = ccu["regions"];
             if (!regions || !regions.IsSequence() || regions.size() == 0) {
-                err = "ccu.regions: 缺失或不是非空序列";
+                err = "ccu.regions: missing or not a non-empty sequence";
                 return false;
             }
             for (size_t i = 0; i < regions.size(); ++i) {
@@ -290,17 +293,17 @@ namespace devspec {
                 }
                 if (!CcuResTypeFromString(typeStr, rs.type)) {
                     err = Fmt(
-                        "%s.type: 非法取值 \"%s\"（闭集见 device_spec_types.h 的 CcuResType）", path.c_str(),
-                        typeStr.c_str());
+                        "%s.type: invalid value \"%s\" (closed set, see CcuResType in device_spec_types.h)",
+                        path.c_str(), typeStr.c_str());
                     return false;
                 }
                 if (rs.size == 0) {
-                    err = path + ".size: 不得为 0";
+                    err = path + ".size: must not be 0";
                     return false;
                 }
                 // MS 不走 regions 表（其地址由 ms.ccua_windows 交织计算）
                 if (rs.type == CcuResType::MS) {
-                    err = path + ".type: MS 应在 ccu.ms.ccua_windows 中描述，不得作为 region";
+                    err = path + ".type: MS should be described in ccu.ms.ccua_windows, must not be used as a region";
                     return false;
                 }
                 spec.regions.push_back(rs);
@@ -309,7 +312,7 @@ namespace devspec {
             std::set<CcuResType> seen;
             for (const auto& rs : spec.regions) {
                 if (!seen.insert(rs.type).second) {
-                    err = Fmt("ccu.regions: type \"%s\" 重复出现", CcuResTypeToString(rs.type));
+                    err = Fmt("ccu.regions: type \"%s\" appears more than once", CcuResTypeToString(rs.type));
                     return false;
                 }
             }
@@ -320,7 +323,7 @@ namespace devspec {
         {
             const auto ms = ccu["ms"];
             if (!ms || !ms.IsMap()) {
-                err = "ccu.ms: 段缺失或不是映射";
+                err = "ccu.ms: section missing or not a map";
                 return false;
             }
             MsSpec& m = spec.ms;
@@ -330,12 +333,12 @@ namespace devspec {
                 return false;
             }
             if (m.msSize == 0 || m.msNum == 0 || m.ccuaNum == 0 || m.interleave == 0) {
-                err = "ccu.ms: ms_size/ms_num/ccua_num/interleave 均不得为 0";
+                err = "ccu.ms: none of ms_size/ms_num/ccua_num/interleave may be 0";
                 return false;
             }
             const auto wins = ms["ccua_windows"];
             if (!wins || !wins.IsSequence()) {
-                err = "ccu.ms.ccua_windows: 缺失或不是序列";
+                err = "ccu.ms.ccua_windows: missing or not a sequence";
                 return false;
             }
             for (size_t i = 0; i < wins.size(); ++i) {
@@ -347,7 +350,7 @@ namespace devspec {
                     return false;
                 }
                 if (mw.size == 0) {
-                    err = path + ".size: 不得为 0";
+                    err = path + ".size: must not be 0";
                     return false;
                 }
                 m.windows.push_back(mw);
@@ -378,13 +381,13 @@ namespace devspec {
             for (size_t i = 0; i < ivs.size(); ++i) {
                 if (ivs[i].hi > dieSize) {
                     err = Fmt(
-                        "校验1 失败: %s [%#llx, %#llx) 超出 [0, die_size=%#llx)", ivs[i].who.c_str(),
+                        "Check1 failed: %s [%#llx, %#llx) is out of [0, die_size=%#llx)", ivs[i].who.c_str(),
                         (unsigned long long)ivs[i].lo, (unsigned long long)ivs[i].hi, (unsigned long long)dieSize);
                     return false;
                 }
                 if (i + 1 < ivs.size() && ivs[i].hi > ivs[i + 1].lo) {
                     err = Fmt(
-                        "校验1 失败: %s [%#llx, %#llx) 与 %s [%#llx, %#llx) 重叠", ivs[i].who.c_str(),
+                        "Check1 failed: %s [%#llx, %#llx) overlaps with %s [%#llx, %#llx)", ivs[i].who.c_str(),
                         (unsigned long long)ivs[i].lo, (unsigned long long)ivs[i].hi, ivs[i + 1].who.c_str(),
                         (unsigned long long)ivs[i + 1].lo, (unsigned long long)ivs[i + 1].hi);
                     return false;
@@ -403,7 +406,7 @@ namespace devspec {
                 const uint64_t need = static_cast<uint64_t>(r.entrySize) * r.count;
                 if (need > r.size) {
                     err = Fmt(
-                        "校验2 失败: region \"%s\" entry_size(%u) × count(%u) = %#llx > size %#llx", r.name.c_str(),
+                        "Check2 failed: region \"%s\" entry_size(%u) * count(%u) = %#llx > size %#llx", r.name.c_str(),
                         r.entrySize, r.count, (unsigned long long)need, (unsigned long long)r.size);
                     return false;
                 }
@@ -422,18 +425,20 @@ namespace devspec {
         {
             const MsSpec& m = spec.ms;
             if (m.windows.size() != m.ccuaNum) {
-                err = Fmt("校验3 失败: ccua_num(%u) != len(ccua_windows)(%zu)", m.ccuaNum, m.windows.size());
+                err = Fmt("Check3 failed: ccua_num(%u) != len(ccua_windows)(%zu)", m.ccuaNum, m.windows.size());
                 return false;
             }
             for (size_t i = 0; i < m.windows.size(); ++i) {
                 if (m.windows[i].index != i) {
                     err = Fmt(
-                        "校验3 失败: ccua_windows[%zu].index = %u，期望 %zu（须有序无重复）", i, m.windows[i].index, i);
+                        "Check3 failed: ccua_windows[%zu].index = %u, expected %zu (must be ordered without "
+                        "duplicates)",
+                        i, m.windows[i].index, i);
                     return false;
                 }
                 if (m.windows[i].size % m.msSize != 0) {
                     err = Fmt(
-                        "校验3 失败: ccua_windows[%zu].size %#llx 不是 ms_size %u 的整数倍", i,
+                        "Check3 failed: ccua_windows[%zu].size %#llx is not an integer multiple of ms_size %u", i,
                         (unsigned long long)m.windows[i].size, m.msSize);
                     return false;
                 }
@@ -444,7 +449,7 @@ namespace devspec {
                 const uint64_t slots = w.size / m.msSize;
                 if (localIdxMax >= slots) {
                     err = Fmt(
-                        "校验3 失败: ccua_windows[%u] 槽数 %llu 不足，需 localIdx_max %llu "
+                        "Check3 failed: ccua_windows[%u] has %llu slots, not enough for localIdx_max %llu "
                         "(ms_num=%u, ccua_num=%u, interleave=%u)",
                         w.index, (unsigned long long)slots, (unsigned long long)localIdxMax, m.msNum, m.ccuaNum,
                         m.interleave);
@@ -460,7 +465,7 @@ namespace devspec {
             const AddrSpace& a = spec.addr;
             if (a.ccuDieOffsets.size() != spec.dieNum) {
                 err = Fmt(
-                    "校验4 失败: len(ccu.die_offsets)=%zu != soc.die_num=%u", a.ccuDieOffsets.size(), spec.dieNum);
+                    "Check4 failed: len(ccu.die_offsets)=%zu != soc.die_num=%u", a.ccuDieOffsets.size(), spec.dieNum);
                 return false;
             }
             std::vector<uint64_t> offs = a.ccuDieOffsets;
@@ -468,7 +473,7 @@ namespace devspec {
             for (size_t i = 0; i + 1 < offs.size(); ++i) {
                 if (offs[i] + a.ccuDieSize > offs[i + 1]) {
                     err = Fmt(
-                        "校验4 失败: die 窗口重叠 —— die_offsets[%zu]=%#llx + die_size %#llx > "
+                        "Check4 failed: die windows overlap -- die_offsets[%zu]=%#llx + die_size %#llx > "
                         "die_offsets[%zu]=%#llx",
                         i, (unsigned long long)offs[i], (unsigned long long)a.ccuDieSize, i + 1,
                         (unsigned long long)offs[i + 1]);
@@ -488,12 +493,12 @@ namespace devspec {
         {
             AddrSpace& a = spec.addr;
             if (a.rankStride == 0 || a.rankWindowSize == 0) {
-                err = "校验5 失败: rank_stride / rank_window_size 不得为 0";
+                err = "Check5 failed: rank_stride / rank_window_size must not be 0";
                 return false;
             }
             if (a.rankWindowSize > a.rankStride) {
                 err = Fmt(
-                    "校验5 失败: rank_window_size %#llx > rank_stride %#llx（相邻 rank 窗口会重叠）",
+                    "Check5 failed: rank_window_size %#llx > rank_stride %#llx (adjacent rank windows would overlap)",
                     (unsigned long long)a.rankWindowSize, (unsigned long long)a.rankStride);
                 return false;
             }
@@ -506,15 +511,16 @@ namespace devspec {
             // 完整铺满 [0, rank_window_size)：首段 offset==0、相邻首尾相接、末段抵达窗口末端
             if (sorted.front().offset != 0) {
                 err = Fmt(
-                    "校验5 失败: partitions 首段 offset = %#llx，须为 0", (unsigned long long)sorted.front().offset);
+                    "Check5 failed: offset of the first partition segment is %#llx, must be 0",
+                    (unsigned long long)sorted.front().offset);
                 return false;
             }
             for (size_t i = 0; i + 1 < sorted.size(); ++i) {
                 const uint64_t end = sorted[i].offset + sorted[i].size;
                 if (end != sorted[i + 1].offset) {
                     err = Fmt(
-                        "校验5 失败: partitions 未铺满 —— \"%s\" 末端 %#llx 与 \"%s\" 起点 %#llx "
-                        "不衔接（存在空洞或重叠）",
+                        "Check5 failed: partitions do not tile the window -- \"%s\" end %#llx and "
+                        "\"%s\" start %#llx do not meet (gap or overlap)",
                         sorted[i].name.c_str(), (unsigned long long)end, sorted[i + 1].name.c_str(),
                         (unsigned long long)sorted[i + 1].offset);
                     return false;
@@ -523,7 +529,7 @@ namespace devspec {
             const uint64_t lastEnd = sorted.back().offset + sorted.back().size;
             if (lastEnd != a.rankWindowSize) {
                 err = Fmt(
-                    "校验5 失败: partitions 末端 %#llx != rank_window_size %#llx", (unsigned long long)lastEnd,
+                    "Check5 failed: partitions end %#llx != rank_window_size %#llx", (unsigned long long)lastEnd,
                     (unsigned long long)a.rankWindowSize);
                 return false;
             }
@@ -542,11 +548,12 @@ namespace devspec {
                 }
             }
             if (ccuCnt != 1) {
-                err = Fmt("校验5 失败: partitions 中 name==\"ccu\" 的段数为 %zu，须恰好 1", ccuCnt);
+                err = Fmt(
+                    "Check5 failed: number of partition segments with name==\"ccu\" is %zu, must be exactly 1", ccuCnt);
                 return false;
             }
             if (userSegs.empty()) {
-                err = "校验5 失败: partitions 中没有 user_mem 段，rtMalloc 将无地址可分配";
+                err = "Check5 failed: no user_mem segment in partitions, rtMalloc would have no address to allocate";
                 return false;
             }
 
@@ -557,7 +564,7 @@ namespace devspec {
             }
             if (maxDieOff + a.ccuDieSize > ccuSize) {
                 err = Fmt(
-                    "校验5 失败: ccu 段 size %#llx 装不下 die 窗口 —— max(die_offsets) %#llx + "
+                    "Check5 failed: ccu segment size %#llx cannot hold the die windows -- max(die_offsets) %#llx + "
                     "die_size %#llx = %#llx",
                     (unsigned long long)ccuSize, (unsigned long long)maxDieOff, (unsigned long long)a.ccuDieSize,
                     (unsigned long long)(maxDieOff + a.ccuDieSize));
@@ -569,7 +576,7 @@ namespace devspec {
                 total += s.size;
             }
             if (total == 0) {
-                err = "校验5 失败: userMemTotal == 0";
+                err = "Check5 failed: userMemTotal == 0";
                 return false;
             }
 
@@ -584,20 +591,20 @@ namespace devspec {
         bool ValidateResourceSpaceSize(const DeviceSpec& spec, std::string& err)
         {
             if (spec.resourceSpaceSize == 0) {
-                err = "校验8 失败: ccu.resource_space_size 缺失或为 0";
+                err = "Check8 failed: ccu.resource_space_size missing or 0";
                 return false;
             }
             const uint64_t modelled = spec.MaxModelledEnd();
             if (modelled > spec.resourceSpaceSize) {
                 err = Fmt(
-                    "校验8 失败: max(regions ∪ ms 末端) = %#llx > resource_space_size %#llx "
-                    "—— 已建模区域超出 backing 范围，hcomm/runner 访问会落到 mmap 之外",
+                    "Check8 failed: max(end of regions U ms) = %#llx > resource_space_size %#llx "
+                    "-- modeled regions exceed the backing range, hcomm/runner accesses would land outside mmap",
                     (unsigned long long)modelled, (unsigned long long)spec.resourceSpaceSize);
                 return false;
             }
             if (spec.resourceSpaceSize > spec.addr.ccuDieSize) {
                 err = Fmt(
-                    "校验8 失败: resource_space_size %#llx > ccu.die_size %#llx",
+                    "Check8 failed: resource_space_size %#llx > ccu.die_size %#llx",
                     (unsigned long long)spec.resourceSpaceSize, (unsigned long long)spec.addr.ccuDieSize);
                 return false;
             }
@@ -616,11 +623,11 @@ namespace devspec {
         try {
             root = YAML::LoadFile(absPath);
         } catch (const std::exception& e) {
-            err = Fmt("%s: YAML 解析失败: %s", absPath.c_str(), e.what());
+            err = Fmt("%s: YAML parse failed: %s", absPath.c_str(), e.what());
             return false;
         }
         if (!root || !root.IsMap()) {
-            err = absPath + ": 顶层不是映射";
+            err = absPath + ": top level is not a map";
             return false;
         }
 
@@ -629,7 +636,7 @@ namespace devspec {
 
         std::string typeStr;
         if (!ReadStr(root, "type", "<root>", typeStr, err) || typeStr != "device_spec") {
-            err = err.empty() ? Fmt("<root>.type: 期望 \"device_spec\"，实际 \"%s\"", typeStr.c_str()) : err;
+            err = err.empty() ? Fmt("<root>.type: expected \"device_spec\", got \"%s\"", typeStr.c_str()) : err;
             return false;
         }
         if (!ReadU32(root, "spec_version", "<root>", spec.specVersion, err)
@@ -645,7 +652,7 @@ namespace devspec {
             }
         }
         if (ToLower(spec.name).empty()) {
-            err = "<root>.name: 不得为空";
+            err = "<root>.name: must not be empty";
             return false;
         }
 
@@ -655,7 +662,7 @@ namespace devspec {
 
         const auto ccu = root["ccu"];
         if (!ccu || !ccu.IsMap()) {
-            err = "ccu: 段缺失或不是映射";
+            err = "ccu: section missing or not a map";
             return false;
         }
         if (!ReadU64(ccu, "resource_space_size", "ccu", spec.resourceSpaceSize, err) || !ParseRegions(ccu, spec, err)
@@ -693,7 +700,7 @@ namespace devspec {
 #else
         (void)absPath;
         (void)out;
-        err = "device_spec: 编译时未启用 yaml-cpp（HAVE_YAML_CPP 未定义）";
+        err = "device_spec: yaml-cpp is not enabled at compile time (HAVE_YAML_CPP undefined)";
         return false;
 #endif
     }

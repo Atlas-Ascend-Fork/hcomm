@@ -241,7 +241,7 @@ TEST_F(AicpuMemoryTest, ExitCleanupClosesOutstandingPoolMappings)
     auto* second = Get("buffer_b");
     ASSERT_NE(first, nullptr);
     ASSERT_NE(second, nullptr);
-    const auto* head = reinterpret_cast<const ShmHead*>(static_cast<const char*>(pool_) - sizeof(ShmHead));
+    const auto* head = reinterpret_cast<const ShmHead*>(static_cast<const char*>(pool_) - SHM_HEAD_SIZE);
     EXPECT_EQ(static_cast<uint32_t>(head->refCount), 3U);
     sim::CleanupCommPoolMappings();
     mappings_.clear();

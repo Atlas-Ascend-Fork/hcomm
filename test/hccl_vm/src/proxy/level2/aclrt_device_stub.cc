@@ -141,7 +141,7 @@ aclError aclrtSetDevice(int32_t deviceId)
 
         // AICPU模式qemu进程拉取放在device身份确定后（按 deviceKey 共享，同 rank 的工作线程复用）
         if (!sim::GetAicpuProcMgr(deviceKey).IsAlive()) {
-            HCCL_VM_INFO("aclrtSetDevice on AICPU mode.");
+            HCCL_VM_INFO("on AICPU mode.");
             auto config = sim::CreateAicpuDeviceConfig(rankId, deviceKey);
             if (sim::GetAicpuProcMgr(deviceKey).CreateProcess(config) != 0) {
                 HCCL_VM_ERROR("failed to create device process.");
@@ -785,6 +785,9 @@ aclError aclrtGetDeviceInfo(uint32_t deviceId, aclrtDevAttr attr, int64_t* value
         std::string hardwareType = sim::runtime::GetHardwareTypeByDevice(deviceId);
         bool isPod = (hardwareType.find("POD") != std::string::npos) || (hardwareType.find("pod") != std::string::npos);
         count = isPod ? ACL_DEVICE_FORM_FACTOR_POD : ACL_DEVICE_FORM_FACTOR_A_K;
+    } else if (attr == ACL_DEV_ATTR_HD_CONNECT_TYPE) {
+        *value = sim::GetHdConnectType();
+        return ACL_SUCCESS;
     }
     *value = static_cast<int64_t>(count);
     return ACL_SUCCESS;
@@ -1004,7 +1007,7 @@ aclError aclrtGetPhyDevIdByUserDevId(const int32_t userDevId, int32_t* const phy
 
 aclError aclrtRegDeviceStateCallbackImpl(const char* regName, aclrtDeviceStateCallback callback, void* args)
 {
-    HCCL_VM_WARN("Enter aclrtRegDeviceStateCallbackImpl, regName: {:p}", (void*)regName);
+    HCCL_VM_DEBUG("regName: {:p}", (void*)regName);
 
     (void)regName;
     (void)callback;

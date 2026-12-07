@@ -23,6 +23,8 @@
 #include <string>
 
 #include "acl/acl_base.h"
+#include "acl/acl_rt.h"
+#include "hccl_proxy_common.h"
 #include "operation_data/operation_data_ops.h"
 #include "runtime_state/db_sim_runner_ops.h"
 #include "runtime_state/sim_models.h"
@@ -202,3 +204,13 @@ TEST_F(AclrtDeviceStubColdInitTest, aclFinalizeKeepsProcessStorageAvailableForLa
     // 5. 全部操作成功；测试无网络/线程/fork；fixture TearDown 显式 CloseProcessSession。
 }
 } // namespace
+
+// attr 408（ACL_DEV_ATTR_HD_CONNECT_TYPE）与 halGetDeviceInfo 同口径
+TEST(AclrtDeviceStubHdConnect, Attr408_Ub)
+{
+    ::setenv("HCCL_VM_HD_CONNECT_TYPE", "ub", 1);
+    int64_t v = -1;
+    EXPECT_EQ(aclrtGetDeviceInfo(0, static_cast<aclrtDevAttr>(408), &v), ACL_SUCCESS);
+    EXPECT_EQ(v, 2);
+    ::unsetenv("HCCL_VM_HD_CONNECT_TYPE");
+}

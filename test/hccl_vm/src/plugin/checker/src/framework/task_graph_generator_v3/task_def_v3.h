@@ -206,7 +206,6 @@ namespace TaskGraphGeneratorV3 {
         uint32_t width{4U};
         // 等待成功后是否把该通知槽写回 0（消费通知）。仅同步语义，不产生数据搬运节点。
         bool clearAfter{false};
-        // 是否在一次成功等待后消费该通知；仅作为同步语义，不产生数据搬运节点。
     };
 
     struct AivBarrierInfo {
@@ -480,6 +479,12 @@ namespace TaskGraphGeneratorV3 {
         ProtocolType protocol_{ProtocolType::INVALID};
     };
 
+    enum class BatchReduceOperandOrder : uint8_t {
+        UNKNOWN = 0,
+        // CCU 本地多 MS 归约：msId[0] 是累积目标，msId[1..] 按槽序参与归约。
+        CCU_MS_SLOT_SEQUENTIAL,
+    };
+
     class TaskBatchReduce : public TaskNode {
     public:
         TaskBatchReduce(uint8_t dataType, uint8_t reduceOp, ProtocolType protocol = ProtocolType::INVALID)
@@ -515,6 +520,9 @@ namespace TaskGraphGeneratorV3 {
         uint8_t GetDataType() const { return dataType_; }
         uint8_t GetReduceOp() const { return reduceOp_; }
         ProtocolType GetProtocol() const { return protocol_; }
+        BatchReduceOperandOrder GetOperandOrder() const { return operandOrder_; }
+        void SetOperandOrder(BatchReduceOperandOrder order) { operandOrder_ = order; }
+        bool HasValidCcuMsSlotSequentialShape(DeviceId deviceId) const;
 
     private:
         std::vector<std::vector<MemSlice>> srcs_{};
@@ -524,6 +532,7 @@ namespace TaskGraphGeneratorV3 {
         uint8_t dataType_{0};
         uint8_t reduceOp_{0};
         ProtocolType protocol_{ProtocolType::INVALID};
+        BatchReduceOperandOrder operandOrder_{BatchReduceOperandOrder::UNKNOWN};
     };
 
     class TaskRecordAICPU : public TaskNode {

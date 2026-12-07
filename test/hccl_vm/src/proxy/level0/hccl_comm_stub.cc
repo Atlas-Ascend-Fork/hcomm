@@ -760,6 +760,11 @@ HcclResult HcclCommInitClusterInfo(const char* clusterInfo, uint32_t rank, HcclC
     }
     const HcclResult ret = init(clusterInfo, rank, comm);
     if (ret != HCCL_SUCCESS || comm == nullptr || *comm == nullptr) {
+        // 真 init 返回 SUCCESS 但句柄未回填属异常：转显性错误，防业务拿空 comm 后续调用空指针
+        if (ret == HCCL_SUCCESS) {
+            HCCL_VM_ERROR("real init returned SUCCESS but comm handle not filled");
+            return HCCL_E_INTERNAL;
+        }
         return ret;
     }
 
@@ -812,6 +817,11 @@ HcclResult HcclCommInitClusterInfoConfig(const char* clusterInfo, uint32_t rank,
     }
     const HcclResult ret = init(clusterInfo, rank, config, comm);
     if (ret != HCCL_SUCCESS || comm == nullptr || *comm == nullptr) {
+        // 真 init 返回 SUCCESS 但句柄未回填属异常：转显性错误，防业务拿空 comm 后续调用空指针
+        if (ret == HCCL_SUCCESS) {
+            HCCL_VM_ERROR("real init returned SUCCESS but comm handle not filled");
+            return HCCL_E_INTERNAL;
+        }
         return ret;
     }
 
@@ -957,6 +967,11 @@ HcclResult HcclCommInitRootInfo(uint32_t nRanks, const HcclRootInfo* rootInfo, u
     }
     const HcclResult hcclRet = initRootInfo(nRanks, rootInfo, rank, comm);
     if (hcclRet != HCCL_SUCCESS || *comm == nullptr) {
+        // 真 init 返回 SUCCESS 但句柄未回填属异常：转显性错误，防业务拿空 comm 后续调用空指针
+        if (hcclRet == HCCL_SUCCESS) {
+            HCCL_VM_ERROR("real init returned SUCCESS but comm handle not filled");
+            return HCCL_E_INTERNAL;
+        }
         return hcclRet;
     }
 
@@ -1027,6 +1042,11 @@ HcclResult HcclCommInitRootInfoConfig(
     }
     const HcclResult hcclRet = initRootInfoConfig(nRanks, rootInfo, rank, config, comm);
     if (hcclRet != HCCL_SUCCESS || *comm == nullptr) {
+        // 真 init 返回 SUCCESS 但句柄未回填属异常：转显性错误，防业务拿空 comm 后续调用空指针
+        if (hcclRet == HCCL_SUCCESS) {
+            HCCL_VM_ERROR("real init returned SUCCESS but comm handle not filled");
+            return HCCL_E_INTERNAL;
+        }
         return hcclRet;
     }
 

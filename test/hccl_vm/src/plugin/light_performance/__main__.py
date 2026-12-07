@@ -125,14 +125,15 @@ def main():
         port_type=args.port_type
                   or load_port_type(args.db, groups[0].device_id))
     # 带宽规格注入: device yaml (config/device/*.yaml) bandwidth 段为唯一权威,
-    # JSON 显式字段优先; device yaml 不可定位时回退内置默认值 (与旧版一致)
+    # JSON 显式字段优先; device spec 为必选项, 定位/解析失败直接抛错中止
+    # (无静态默认带宽回退)
     spec, _spec_dir = load_bandwidth_spec_for_soc(config.soc_version,
                                                   args.device_spec_dir)
-    if spec is not None:
-        config = config.apply_bandwidth_spec(spec)
-        print(f"[DEVICE_SPEC] bandwidth spec: {spec.name} ({spec.path})")
+    config = config.apply_bandwidth_spec(spec)
+    print(f"[DEVICE_SPEC] bandwidth spec: {spec.name} ({spec.path})")
     # per-device 端口角色 (direct/clos): db Link.type join EndPointPortMapping/
-    # Port; 旧库无数据返回 None, 端口回退 default_port_bandwidth
+    # Port; 旧库无数据返回 None, 端口带宽在 get_port_bandwidth 中按
+    # port_type 查速率表派生 (宽度不随是否有记录变化)
     port_roles = load_port_roles(args.db)
     print(f"[SOC/PORT_TYPE] soc_version={config.soc_version}, "
           f"port_type={config.port_type}, port bandwidth: "
@@ -191,8 +192,9 @@ def main():
             print(f"[JETTY][WARN] comm{group.comm_id}/iter{group.op_iter}: "
                   f"{jetty_warn}")
         sim_config = config.for_jetty_num(group_jetty_num)
-        # per-device 端口带宽派生: bw = port_gbps[linktype][port_type]
-        # (角色来自 db Link.type join, 见 load_port_roles)
+        # per-device 端口带宽派生: 有角色记录的端口 bw = port_gbps[linktype]
+        # [port_type] (角色来自 db Link.type join, 见 load_port_roles);
+        # 无记录端口由 get_port_bandwidth 同样按 port_type 查速率表派生
         sim_config = sim_config.with_device_ports(
             port_roles.get(group.device_id) if port_roles else None)
         if group_jetty_num > 1:
@@ -243,4 +245,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ValueError as exc:
+        # 配置类 fail-fast (device spec 定位/解析失败、port_type/速率表组合
+        # 缺失等): 一行 ERROR + 非零退出码, 不落仿真输出
+        print(f"ERROR: {exc}")
+        raise SystemExit(1)

@@ -113,7 +113,8 @@ namespace {
 
         void Init(
             HcclCMDType command = HCCL_CMD_ALLREDUCE, uint32_t ranks = 4, uint64_t count = 8, bool enabled = true,
-            bool inplace = false, HcclDataType dataType = HCCL_DATA_TYPE_FP32, HcclReduceOp op = HCCL_REDUCE_SUM)
+            bool inplace = false, HcclDataType dataType = HCCL_DATA_TYPE_FP32, HcclReduceOp op = HCCL_REDUCE_SUM,
+            uint32_t deterministicLevel = 0xFFFFFFFEu)
         {
             nodes_.clear();
             storage_.Reset();
@@ -128,7 +129,6 @@ namespace {
             inplace_ = inplace;
             dataType_ = dataType;
             op_ = op;
-            ASSERT_EQ(::setenv("HCCL_DETERMINISTIC", enabled ? "STRICT" : "FALSE", 1), 0);
             storage_.BeginOpGroup("semantic-v3-ut", kCommHash, 0);
             for (uint32_t rank = 0; rank < ranks; ++rank) {
                 g_semanticTestMembers.push_back({kFirstCommId + rank, Device(rank), rank});
@@ -141,6 +141,8 @@ namespace {
                 row.rankId = rank;
                 row.commId = kFirstCommId + rank;
                 row.rankSize = ranks;
+                // 0xFFFFFFFE 表示“沿用 enabled”：enabled=true 视为 strict(2)，否则 non-strict(0)。
+                row.deterministicLevel = (deterministicLevel == 0xFFFFFFFEu) ? (enabled ? 2u : 0u) : deterministicLevel;
                 ::OpDetails detail{};
                 detail.opType = static_cast<uint16_t>(command);
                 detail.dataType = static_cast<uint16_t>(dataType);
@@ -213,6 +215,12 @@ namespace {
                                                                 ScratchBase(rank);
             result.rawAddr = base + offset;
             return result;
+        }
+
+        v3::MemSlice Ms(uint32_t owner, uint64_t slot, uint64_t len) const
+        {
+            constexpr uint64_t msSliceBytes = 4096;
+            return Slice(owner, v3::MemType::MS_CCU, slot * msSliceBytes, len);
         }
 
         v3::MemSlice Input(uint32_t rank, uint32_t owner, uint64_t offset, uint64_t len) const
@@ -289,6 +297,81 @@ namespace {
             }
             node->SetDstMemSlices(dsts);
             Append(std::move(node), owner);
+        }
+
+        void CcuMsBatchReduce(
+            const std::vector<std::vector<v3::MemSlice>>& srcGroups, const std::vector<v3::MemSlice>& dsts,
+            uint32_t owner, bool ordered = true, bool reverseMergedSources = false)
+        {
+            auto node = std::make_unique<v3::TaskBatchReduce>(
+                static_cast<uint8_t>(dataType_), static_cast<uint8_t>(op_), v3::ProtocolType::CCU);
+            node->SetSrcMemSlices(srcGroups);
+            node->SetDstMemSlices(dsts);
+            if (ordered) {
+                node->SetOperandOrder(v3::BatchReduceOperandOrder::CCU_MS_SLOT_SEQUENTIAL);
+            }
+            auto mergedGroups = srcGroups;
+            if (reverseMergedSources) {
+                for (auto& group : mergedGroups) {
+                    std::reverse(group.begin(), group.end());
+                }
+            }
+            node->SetMergedSrcMemSlices(std::move(mergedGroups));
+            node->SetMergedDstMemSlices(dsts);
+            Append(std::move(node), owner);
+        }
+
+        void WriteCcuMsOwner(
+            uint32_t owner, bool ordered = true, bool swapSources = false, bool reverseMergedSources = false)
+        {
+            // 两个逻辑 batch item 复用同一组物理 MS，通过 batchIndex 形成独立事务。
+            constexpr uint64_t itemCount = 2;
+            const uint64_t itemBytes = bytes_ / itemCount;
+            for (uint32_t slot = 0; slot < rankSize_; ++slot) {
+                std::vector<v3::MemSlice> srcs;
+                std::vector<v3::MemSlice> dsts;
+                for (uint64_t item = 0; item < itemCount; ++item) {
+                    srcs.push_back(Input(slot, owner, item * itemBytes, itemBytes));
+                    dsts.push_back(Ms(owner, slot, itemBytes));
+                }
+                BatchCopy(srcs, dsts, owner);
+            }
+
+            std::vector<std::vector<v3::MemSlice>> srcGroups;
+            std::vector<v3::MemSlice> reduced;
+            std::vector<v3::MemSlice> outputs;
+            for (uint64_t item = 0; item < itemCount; ++item) {
+                std::vector<v3::MemSlice> group;
+                for (uint32_t slot = 1; slot < rankSize_; ++slot) {
+                    group.push_back(Ms(owner, slot, itemBytes));
+                }
+                if (swapSources && group.size() > 1) {
+                    std::swap(group[0], group[1]);
+                }
+                srcGroups.push_back(std::move(group));
+                reduced.push_back(Ms(owner, 0, itemBytes));
+                outputs.push_back(Slice(owner, v3::MemType::OUTPUT, item * itemBytes, itemBytes));
+            }
+            CcuMsBatchReduce(srcGroups, reduced, owner, ordered, reverseMergedSources);
+            BatchCopy(reduced, outputs, owner);
+        }
+
+        void WriteCcuMsOwnerSerial(uint32_t owner)
+        {
+            constexpr uint64_t itemCount = 2;
+            const uint64_t itemBytes = bytes_ / itemCount;
+            for (uint64_t item = 0; item < itemCount; ++item) {
+                for (uint32_t slot = 0; slot < rankSize_; ++slot) {
+                    BatchCopy({Input(slot, owner, item * itemBytes, itemBytes)}, {Ms(owner, slot, itemBytes)}, owner);
+                }
+                std::vector<v3::MemSlice> group;
+                for (uint32_t slot = 1; slot < rankSize_; ++slot) {
+                    group.push_back(Ms(owner, slot, itemBytes));
+                }
+                CcuMsBatchReduce({group}, {Ms(owner, 0, itemBytes)}, owner);
+                BatchCopy(
+                    {Ms(owner, 0, itemBytes)}, {Slice(owner, v3::MemType::OUTPUT, item * itemBytes, itemBytes)}, owner);
+            }
         }
 
         void WriteBatchedOwner(uint32_t owner)
@@ -422,6 +505,7 @@ namespace {
         row.deviceId = Device(0);
         row.rankSize = rankSize_;
         row.commId = kFirstCommId;
+        row.deterministicLevel = 2;
         ::OpDetails detail{};
         detail.opType = static_cast<uint16_t>(HCCL_CMD_ALLREDUCE);
         detail.dataType = static_cast<uint16_t>(HCCL_DATA_TYPE_FP32);
@@ -649,6 +733,99 @@ namespace {
         ExpectFailure(v3::ReduceOrderStatus::INCOMPLETE);
     }
 
+    TEST_F(TaskGraphSemanticCheckV3Test, CcuMsSlotSequentialBatchLanesPassForArAndRs)
+    {
+        for (HcclCMDType command : {HCCL_CMD_ALLREDUCE, HCCL_CMD_REDUCE_SCATTER}) {
+            Init(command, 4, 16);
+            for (uint32_t owner = 0; owner < rankSize_; ++owner) {
+                WriteCcuMsOwner(owner);
+            }
+            ExpectPass();
+        }
+    }
+
+    TEST_F(TaskGraphSemanticCheckV3Test, CcuMsMergedAndSerialBatchTasksProduceSameOrder)
+    {
+        std::string serialDetail;
+        for (bool merged : {false, true}) {
+            Init(HCCL_CMD_REDUCE_SCATTER, 4, 16);
+            for (uint32_t owner = 0; owner < rankSize_; ++owner) {
+                if (merged) {
+                    WriteCcuMsOwner(owner);
+                } else {
+                    WriteCcuMsOwnerSerial(owner);
+                }
+            }
+            v3::SemanticCheckStats stats;
+            ASSERT_EQ(v3::CheckSemantics(start_, &stats), HCCL_SUCCESS) << stats.reduceOrder.detail;
+            ASSERT_EQ(stats.reduceOrder.status, v3::ReduceOrderStatus::PASS) << stats.reduceOrder.detail;
+            if (merged) {
+                EXPECT_EQ(stats.reduceOrder.detail, serialDetail);
+            } else {
+                serialDetail = stats.reduceOrder.detail;
+            }
+        }
+    }
+
+    TEST_F(TaskGraphSemanticCheckV3Test, CcuMsSlotSequentialUsesRawGroupsInsteadOfMergedView)
+    {
+        Init(HCCL_CMD_REDUCE_SCATTER, 4, 16);
+        for (uint32_t owner = 0; owner < rankSize_; ++owner) {
+            // mergedSrcs 故意逆序；语义必须消费原始 srcGroups 的 slot 顺序。
+            WriteCcuMsOwner(owner, true, false, true);
+        }
+        ExpectPass();
+    }
+
+    TEST_F(TaskGraphSemanticCheckV3Test, CcuMsSlotSequentialSourceReassociationIsMismatch)
+    {
+        Init(HCCL_CMD_REDUCE_SCATTER, 4, 16);
+        for (uint32_t owner = 0; owner < rankSize_; ++owner) {
+            WriteCcuMsOwner(owner, true, owner == 1);
+        }
+        ExpectFailure(v3::ReduceOrderStatus::MISMATCH);
+    }
+
+    TEST_F(TaskGraphSemanticCheckV3Test, CcuMsMultiSourceWithoutOrderMetadataIsIncomplete)
+    {
+        Init(HCCL_CMD_REDUCE_SCATTER, 4, 16);
+        for (uint32_t owner = 0; owner < rankSize_; ++owner) {
+            WriteCcuMsOwner(owner, false);
+        }
+        ExpectFailure(v3::ReduceOrderStatus::INCOMPLETE);
+    }
+
+    TEST_F(TaskGraphSemanticCheckV3Test, CcuMsOrderedMetadataRejectsInvalidRawShape)
+    {
+        Init();
+        for (uint32_t owner = 0; owner < rankSize_; ++owner) {
+            auto result = Slice(owner, v3::MemType::CCL, 0, bytes_);
+            Copy(Input(0, owner, 0, bytes_), result, owner);
+            auto batch = std::make_unique<v3::TaskBatchReduce>(
+                static_cast<uint8_t>(dataType_), static_cast<uint8_t>(op_), v3::ProtocolType::CCU);
+            batch->AddSrcMemSlice({Input(1, owner, 0, bytes_), Input(2, owner, 0, bytes_)});
+            batch->AddDstMemSlice(result);
+            batch->SetOperandOrder(v3::BatchReduceOperandOrder::CCU_MS_SLOT_SEQUENTIAL);
+            Append(std::move(batch), owner);
+        }
+        ExpectFailure(v3::ReduceOrderStatus::INCOMPLETE);
+    }
+
+    TEST_F(TaskGraphSemanticCheckV3Test, BatchMismatchedSourceAndDestinationCountsAreIncomplete)
+    {
+        Init();
+        auto reduce = std::make_unique<v3::TaskBatchReduce>(static_cast<uint8_t>(dataType_), static_cast<uint8_t>(op_));
+        reduce->AddSrcMemSlice({Input(1, 0, 0, bytes_)});
+        Append(std::move(reduce), 0);
+        ExpectFailure(v3::ReduceOrderStatus::INCOMPLETE);
+
+        Init();
+        auto copy = std::make_unique<v3::TaskBatchTransMem>();
+        copy->AddSrcMemSlice(Input(0, 0, 0, bytes_));
+        Append(std::move(copy), 0);
+        ExpectFailure(v3::ReduceOrderStatus::INCOMPLETE);
+    }
+
     TEST_F(TaskGraphSemanticCheckV3Test, BatchCopyGroupsWithSameDestinationAreIncomplete)
     {
         Init();
@@ -712,70 +889,26 @@ namespace {
         EXPECT_NE(stats.reduceOrder.status, v3::ReduceOrderStatus::PASS);
     }
 
-    TEST_F(TaskGraphSemanticCheckV3Test, NonStrictEnvironmentRetainsLegacyLeafSetBehaviorForArAndRs)
-    {
-        for (HcclCMDType command : {HCCL_CMD_ALLREDUCE, HCCL_CMD_REDUCE_SCATTER}) {
-            for (const char* value : {static_cast<const char*>(nullptr), "FALSE", "TRUE", "2", ""}) {
-                SCOPED_TRACE(
-                    testing::Message() << "command=" << command << ", env=" << (value == nullptr ? "<unset>" : value));
-                Init(command, 4, 8, false);
-                if (value == nullptr) {
-                    ASSERT_EQ(::unsetenv("HCCL_DETERMINISTIC"), 0);
-                } else {
-                    ASSERT_EQ(::setenv("HCCL_DETERMINISTIC", value, 1), 0);
-                }
-                for (uint32_t owner = 0; owner < rankSize_; ++owner) {
-                    WriteOwner(owner, owner == 1 ? TreeShape::LEFT_DEEP : TreeShape::BALANCED);
-                }
-                v3::SemanticCheckStats stats;
-                EXPECT_EQ(v3::CheckSemantics(start_, &stats), HCCL_SUCCESS);
-                EXPECT_EQ(stats.reduceOrder.status, v3::ReduceOrderStatus::DISABLED);
-                EXPECT_EQ(stats.reduceOrder.expressionNodes, 0U);
-            }
-        }
-    }
-
-    TEST_F(TaskGraphSemanticCheckV3Test, StrictEnvironmentIsCaseInsensitiveForArAndRs)
-    {
-        for (HcclCMDType command : {HCCL_CMD_ALLREDUCE, HCCL_CMD_REDUCE_SCATTER}) {
-            for (const char* value : {"STRICT", "strict", "StRiCt"}) {
-                SCOPED_TRACE(testing::Message() << "command=" << command << ", env=" << value);
-                Init(command, 4, 8, false);
-                ASSERT_EQ(::setenv("HCCL_DETERMINISTIC", value, 1), 0);
-                WriteAll();
-                ExpectPass();
-            }
-        }
-    }
-
-    TEST_F(TaskGraphSemanticCheckV3Test, EnvironmentChangedAfterInitCanEnableOrderCheck)
+    TEST_F(TaskGraphSemanticCheckV3Test, RecordedStrictLevelEnablesOrderCheck)
     {
         for (HcclCMDType command : {HCCL_CMD_ALLREDUCE, HCCL_CMD_REDUCE_SCATTER}) {
             SCOPED_TRACE(static_cast<int>(command));
-            Init(command, 4, 8, false);
-            for (uint32_t owner = 0; owner < rankSize_; ++owner) {
-                WriteOwner(owner, owner == 1 ? TreeShape::LEFT_DEEP : TreeShape::BALANCED);
-            }
-            v3::SemanticCheckStats stats;
-            ASSERT_EQ(v3::CheckSemantics(start_, &stats), HCCL_SUCCESS);
-            EXPECT_EQ(stats.reduceOrder.status, v3::ReduceOrderStatus::DISABLED);
-            EXPECT_EQ(stats.reduceOrder.expressionNodes, 0U);
-            // StorageManager 的初始化与上一次校验都不会缓存本进程的环境开关。
-            ASSERT_EQ(::setenv("HCCL_DETERMINISTIC", "STRICT", 1), 0);
-            ExpectFailure(v3::ReduceOrderStatus::MISMATCH);
+            // 录制侧实际生效等级为 strict：开启校验；checker 进程 env 不再参与。
+            Init(command, 4, 8, false, false, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM, 2);
+            WriteAll();
+            ExpectPass();
         }
     }
 
-    TEST_F(TaskGraphSemanticCheckV3Test, EnvironmentChangedAfterInitCanDisableOrderCheck)
+    TEST_F(TaskGraphSemanticCheckV3Test, RecordedNonStrictLevelDisablesOrderCheck)
     {
         for (HcclCMDType command : {HCCL_CMD_ALLREDUCE, HCCL_CMD_REDUCE_SCATTER}) {
             SCOPED_TRACE(static_cast<int>(command));
-            Init(command);
+            // 录制侧实际生效等级为 deterministic(1)：不应开启校验。
+            Init(command, 4, 8, true, false, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM, 1);
             for (uint32_t owner = 0; owner < rankSize_; ++owner) {
                 WriteOwner(owner, owner == 1 ? TreeShape::LEFT_DEEP : TreeShape::BALANCED);
             }
-            ExpectFailure(v3::ReduceOrderStatus::MISMATCH);
-            ASSERT_EQ(::setenv("HCCL_DETERMINISTIC", "FALSE", 1), 0);
             v3::SemanticCheckStats stats;
             EXPECT_EQ(v3::CheckSemantics(start_, &stats), HCCL_SUCCESS);
             EXPECT_EQ(stats.reduceOrder.status, v3::ReduceOrderStatus::DISABLED);
@@ -783,7 +916,7 @@ namespace {
         }
     }
 
-    TEST_F(TaskGraphSemanticCheckV3Test, OldOperatorExtensionCannotOverrideCheckerEnvironment)
+    TEST_F(TaskGraphSemanticCheckV3Test, OldOperatorExtensionCannotOverrideRecordedDeterministicLevel)
     {
         for (HcclCMDType command : {HCCL_CMD_ALLREDUCE, HCCL_CMD_REDUCE_SCATTER}) {
             for (bool enabled : {false, true}) {
@@ -795,6 +928,7 @@ namespace {
                     row.rankId = rank;
                     row.commId = kFirstCommId + rank;
                     row.rankSize = rankSize_;
+                    row.deterministicLevel = enabled ? 2u : 0u;
                     // 刻意构造非法的历史快照：检查器不允许解析这个扩展字段。
                     row.opExtInfo = {'B', 'C', 'C', 'F', 0xff, static_cast<uint8_t>(rank)};
                     ::OpDetails detail{};

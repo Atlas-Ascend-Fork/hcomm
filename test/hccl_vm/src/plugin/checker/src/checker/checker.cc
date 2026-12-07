@@ -540,10 +540,11 @@ namespace {
         const CheckerParam opParam = StorageManager::GetInstance().GetCheckerParam();
         if (IsReduceSemanticBlindSpotOp(opParam) && !HasAivReduceTask(graph)) {
             HCCL_VM_WARN(
-                "[SemanticCheckSkip] 当前算子为 reduce 类且命中 64bit 数据类型或 PROD 归约"
-                "（cmdType={}, dataType={}, reduceType={}）：该场景下归约由 device 侧 AICPU 内联计算完成，"
-                "缺少 REDUCE 的 SQE 任务（任务图不含归约节点），无法进行数据流归并推演，"
-                "故跳过语义校验流程；单任务内存/同步资源/内存冲突校验仍正常执行。",
+                "[SemanticCheckSkip] current op is a reduce op and hits a 64bit data type or PROD reduction"
+                " (cmdType={}, dataType={}, reduceType={}): the reduction in this scenario is computed inline "
+                "by the device-side AICPU, and no REDUCE SQE task exists (the task graph has no reduce node), "
+                "so data-flow merge inference cannot be performed; the semantic check is skipped, while "
+                "single-task memory/sync-resource/memory-conflict checks still run normally.",
                 static_cast<uint32_t>(opParam.cmdType), static_cast<uint32_t>(opParam.dataType),
                 static_cast<uint32_t>(opParam.reduceType));
             timer.SetStatus("skipped");

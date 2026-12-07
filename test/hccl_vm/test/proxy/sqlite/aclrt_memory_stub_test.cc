@@ -757,7 +757,7 @@ TEST_F(AclrtReserveOwnershipTest, PooledMappingFailuresReleasePoolReferences)
     const size_t size = sim::CommPoolPolicy::kBigBlockThreshold;
     std::unique_ptr<void, decltype(&ShmClose)> owner(ShmCreate(sim::CommPoolPolicy::kPoolName, size), &ShmClose);
     ASSERT_NE(owner.get(), nullptr);
-    const auto* head = reinterpret_cast<const ShmHead*>(static_cast<const char*>(owner.get()) - sizeof(ShmHead));
+    const auto* head = reinterpret_cast<const ShmHead*>(static_cast<const char*>(owner.get()) - SHM_HEAD_SIZE);
     const uint32_t initialRefs = head->refCount;
     for (const std::string response : {"null", "wrong_command", "short", "eof"}) {
         SCOPED_TRACE(response);
@@ -772,3 +772,5 @@ TEST_F(AclrtReserveOwnershipTest, PooledMappingFailuresReleasePoolReferences)
         }
     }
 }
+
+// ---- C4 已移除：UB 块改由 MemoryManager 按名直管，不再经 DeviceMemoryManager ----

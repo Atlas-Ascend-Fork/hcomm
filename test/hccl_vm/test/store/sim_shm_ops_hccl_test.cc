@@ -62,6 +62,15 @@ TEST_F(SimShmOpsTest, ShmCreate_Normal_Success)
     }
 }
 
+// R1：payload 必须页对齐，UB overlay 才能以 offset=SHM_HEAD_SIZE 做 MAP_FIXED mmap。
+TEST_F(SimShmOpsTest, ShmCreate_PayloadPageAligned)
+{
+    void* shm = ShmCreate("/test_shm_align", 4096);
+    ASSERT_NE(shm, nullptr);
+    EXPECT_EQ(reinterpret_cast<uintptr_t>(shm) % 4096u, 0u);
+    ShmClose(shm);
+}
+
 TEST_F(SimShmOpsTest, ShmCreate_NullName_ReturnsNull)
 {
     void* shm = ShmCreate(nullptr, 4096);
@@ -410,7 +419,7 @@ TEST_F(SimShmOpsTest, ShmOpen_InvalidMagic_ReturnsNull)
     int shmFd = open(FullName("/test_shm_create").c_str(), O_CREAT | O_RDWR, 0666);
     ASSERT_GE(shmFd, 0);
 
-    size_t totalSize = sizeof(ShmHead) + 1024;
+    size_t totalSize = SHM_HEAD_SIZE + 1024;
     ASSERT_EQ(ftruncate(shmFd, totalSize), 0);
 
     void* addr = mmap(nullptr, totalSize, PROT_READ | PROT_WRITE, MAP_SHARED, shmFd, 0);
@@ -438,7 +447,7 @@ TEST_F(SimShmOpsTest, ShmOpen_ZeroMagic_ReturnsNull)
     int shmFd = open(FullName("/test_shm_create").c_str(), O_CREAT | O_RDWR, 0666);
     ASSERT_GE(shmFd, 0);
 
-    size_t totalSize = sizeof(ShmHead) + 1024;
+    size_t totalSize = SHM_HEAD_SIZE + 1024;
     ASSERT_EQ(ftruncate(shmFd, totalSize), 0);
 
     void* addr = mmap(nullptr, totalSize, PROT_READ | PROT_WRITE, MAP_SHARED, shmFd, 0);

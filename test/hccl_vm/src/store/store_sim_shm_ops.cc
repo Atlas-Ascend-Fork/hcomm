@@ -24,8 +24,6 @@
 #include "sim_log.h"
 #include "store_sim_resource_root.h"
 
-#define SHM_HEAD_SIZE sizeof(ShmHead)
-
 static void* GetShmHead(void* shm) { return (char*)shm - SHM_HEAD_SIZE; }
 
 static size_t GetShmTotalSize(size_t dataSize) { return SHM_HEAD_SIZE + dataSize; }

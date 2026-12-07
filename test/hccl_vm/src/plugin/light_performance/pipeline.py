@@ -199,16 +199,16 @@ def run_perf_pipeline(
     config = config.with_soc_and_port_type(soc_version=db_soc_version,
                                            port_type=db_port_type)
     # 带宽规格注入: device yaml (config/device/*.yaml) bandwidth 段为唯一权威
-    # (设计文档 T11/O7 第二期收敛), JSON 显式字段优先; device yaml 不可定位时
-    # 回退内置默认值 (旧库/源码树缺 asset 场景, 行为与旧版一致)
+    # (设计文档 T11/O7 第二期收敛), JSON 显式字段优先; device spec 为必选项,
+    # 定位/解析失败直接抛错中止 (无静态默认带宽回退)
     spec, _spec_dir = load_bandwidth_spec_for_soc(config.soc_version,
                                                   device_spec_dir)
-    if spec is not None:
-        config = config.apply_bandwidth_spec(spec)
-        print(f"[DEVICE_SPEC] bandwidth spec: {spec.name} ({spec.path})")
+    config = config.apply_bandwidth_spec(spec)
+    print(f"[DEVICE_SPEC] bandwidth spec: {spec.name} ({spec.path})")
     # per-device 端口角色 (direct/clos): db Link.type join EndPointPortMapping/
     # Port (拓扑权威为 server/pod 配置 pin_map); 旧库无数据返回 None,
-    # 端口回退 default_port_bandwidth
+    # 端口带宽在 get_port_bandwidth 中按 port_type 查速率表派生
+    # (宽度不随是否有记录变化)
     port_roles = load_port_roles(db_path)
     print(f"[SOC/PORT_TYPE] soc_version={config.soc_version}, "
           f"port_type={config.port_type}, port bandwidth: "
@@ -272,9 +272,11 @@ def run_perf_pipeline(
             print(f"[JETTY][WARN] comm{group.comm_id}/iter{group.op_iter}: "
                   f"{jetty_warn}")
         sim_config = config.for_jetty_num(group_jetty_num)
-        # per-device 端口带宽派生: bw = port_gbps[linktype][port_type] (角色
-        # 来自 db Link.type join, 见 load_port_roles); 无角色数据 (旧库/
-        # standalone) 时保持空表, 端口回退 default_port_bandwidth
+        # per-device 端口带宽派生: 有角色记录的端口 bw = port_gbps[linktype]
+        # [port_type] (角色来自 db Link.type join, 见 load_port_roles);
+        # 无角色数据 (旧库/standalone) 或无记录端口由 get_port_bandwidth
+        # 同样按 port_type 查速率表派生 (linktype 缺省 clos), 端口宽度
+        # 不随是否有记录变化
         sim_config = sim_config.with_device_ports(
             port_roles.get(group.device_id) if port_roles else None)
         if group_jetty_num > 1:

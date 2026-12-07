@@ -43,8 +43,10 @@ namespace fs = std::filesystem;
 
 namespace {
 // EID(128bit)地址分配规则(位序从高到低):
-//   127~92: 保留位, 固定全0
-//   91~88:  super pod id[8:5] (super pod id的第8~5位, 供超节点数>32时追踪;
+//   127~104: 保留位, 固定全0
+//   103~96:  super pod id[20:13] (eid[3]; 超节点数>8192时非零)
+//   95~88:   super pod id[12:5] (eid[4]; super pod id低5位[4:0]由IPV4 superpod段承载,
+//            供超节点数>32时追踪; 超节点数<=511时仅低4位[8:5]非零, 与旧4bit编码逐字节兼容;
 //            IP侧superpod段AA按新规则从1起编: 默认模式AA=sp_id+1,
 //            动态模式按AA.BB联合编号V=((sp_id+1)<<W_bb)+(srv_id+1)拆解)
 //   87~86:  die id
@@ -55,10 +57,9 @@ namespace {
 //             配置文件pin_map中value=3(d2h端口)对应的portId
 //   79~32:  保留位, 固定全0
 //   31~0:   IPV4地址 (AA.BB.CC.DD)
-// 对应16字节EID数组(高位字节在前): eid[4]低4位为super pod id[8:5],
+// 对应16字节EID数组(高位字节在前): eid[3]为super pod id[20:13], eid[4]为super pod id[12:5],
 // eid[5]高2位为die id, eid[5]低6位为端口号, eid[12]~eid[15]为IPV4地址
-constexpr uint8_t EID_SUPERPOD_ID_HIGH_MASK = 0x0F; // eid[4]低4位: super pod id[8:5]
-constexpr uint8_t EID_DIE_ID_SHIFT = 6;             // eid[5]高2位: die id
+constexpr uint8_t EID_DIE_ID_SHIFT = 6; // eid[5]高2位: die id
 constexpr uint8_t EID_DIE_ID_MASK = 0x03;
 constexpr uint8_t EID_PORT_NUM_MASK = 0x3F; // eid[5]低6位: 端口号
 constexpr uint8_t EID_PORT_NUM_PG = 0x3F;   // PG端口固定端口号
@@ -167,10 +168,12 @@ static uint8_t eid_hex_byte_at(const std::string& eid, size_t byteIdx)
     return static_cast<uint8_t>((hi << 4) | lo);
 }
 
-// 按EID地址分配规则解码91~88位: super pod id[8:5]
-static uint8_t eid_superpod_id_high(const std::string& eid)
+// 按EID地址分配规则解码EID高位承载的super pod id[20:5](16bit):
+// eid[3]=sp_id[20:13], eid[4]=sp_id[12:5] (super pod id低5位[4:0]由IPV4 superpod段承载)。
+// S<=511时仅eid[4]低4位非零, 与旧4bit编码兼容。
+static uint32_t eid_superpod_id_high(const std::string& eid)
 {
-    return eid_hex_byte_at(eid, 4) & EID_SUPERPOD_ID_HIGH_MASK;
+    return (static_cast<uint32_t>(eid_hex_byte_at(eid, 3)) << 8) | eid_hex_byte_at(eid, 4);
 }
 
 // 按EID地址分配规则解码87~86位: die id
@@ -816,7 +819,7 @@ HcclVmResult AscendClusterTopoParser::BuildLevelList(
 
                 json addrEntry;
                 // addr为rootinfo中分配的EID(新EID地址分配规则:
-                // 91~88位super pod id[8:5], 87~86位die id, 85~80位端口号, 31~0位IPV4地址),
+                // 103~88位super pod id[20:5], 87~86位die id, 85~80位端口号, 31~0位IPV4地址),
                 // 去掉"0x"前缀后写入ranktable.json
                 std::string eid = srcPort->eid;
                 if (eid.size() > 2 && eid[0] == '0' && (eid[1] == 'x' || eid[1] == 'X')) {
@@ -1155,7 +1158,8 @@ HcclVmResult AscendClusterTopoParser::CreateRankTableFile(const TopoMeta& topoMe
                 const Board* board = server->GetBoard(static_cast<int>(boardId));
                 if (board == nullptr) {
                     HCCL_VM_ERROR(
-                        "board id {:d} not found in superpod{:d}/server{:d} (POD形态需在topo_meta中按board声明ranks)",
+                        "board id {:d} not found in superpod{:d}/server{:d} (in POD form, ranks must be declared per "
+                        "board in topo_meta)",
                         boardId, podId, serverId);
                     return HCCL_SIM_E_NOT_FOUND;
                 }
@@ -1623,8 +1627,8 @@ HcclVmResult AscendClusterTopoParser::InitClusterStaticTopoData()
                 }
             } else if (!socVer.empty()) {
                 HCCL_VM_WARN(
-                    "device {:d} soc_version \"{}\" 未命中任何 device spec，"
-                    "Ccu.resource_addr 将留 0（消费方须回退读 yaml）",
+                    "device {:d} soc_version \"{}\" matched no device spec, "
+                    "Ccu.resource_addr will be left as 0 (consumers must fall back to reading yaml)",
                     deviceKey, socVer);
             }
             for (uint32_t dieId = 0; dieId < dieNum; ++dieId) {
@@ -1753,8 +1757,8 @@ uint64_t AscendClusterTopoParser::InitServer(
     sim::runtime::Host host{};
     host.server_id = serverKey;
     strcpy(host.ip_addr, eidToIP(board.hostEid).c_str());
-    // 按EID地址分配规则解码高位字段(super pod id[8:5]), 便于日志追踪
-    HCCL_VM_DEBUG("host eid decoded: ip={}, superpod_id[8:5]={:d}", host.ip_addr, eid_superpod_id_high(board.hostEid));
+    // 按EID地址分配规则解码高位字段(super pod id[20:5]), 便于日志追踪
+    HCCL_VM_DEBUG("host eid decoded: ip={}, superpod_id[20:5]={:d}", host.ip_addr, eid_superpod_id_high(board.hostEid));
     host.id = 0;
     if (!HcclSim::Storage::Insert(host, txn).ok()) {
         return 0;

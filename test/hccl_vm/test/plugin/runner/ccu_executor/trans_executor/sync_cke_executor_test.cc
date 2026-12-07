@@ -192,7 +192,6 @@ TEST_F(SyncCkeExecutorTest, RunWithCkeNotSatisfied)
     executor.Parser();
     EXPECT_NO_THROW(executor.Run());
 }
-}
 
 TEST_F(SyncCkeExecutorTest, ProcessWithInvalidChannelId)
 {
@@ -210,19 +209,4 @@ TEST_F(SyncCkeExecutorTest, ProcessWithInvalidChannelId)
     SyncCkeExecutor executor(0, 0, 0, instr, &sim);
     executor.Parser();
     EXPECT_NO_THROW(executor.Process(mgr));
-}
-
-TEST_F(SyncCkeExecutorTest, RunWithCkeNotSatisfied)
-{
-    CcuInstr instr;
-    memset(&instr, 0, sizeof(instr));
-    instr.v1.syncCKE.channelId = 0;
-    instr.v1.syncCKE.waitCKEId = 0;
-    instr.v1.syncCKE.waitCKEMask = 0x0001;
-    instr.v1.syncCKE.clearType = 0;
-    CcuSimulator sim(0, 0, 0, 1, 1, RunnerCcuVersion::CCU_V1);
-    SyncCkeExecutor executor(0, 0, 0, instr, &sim);
-    executor.Parser();
-    executor.Run();
-}
 }

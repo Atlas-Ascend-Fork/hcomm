@@ -170,17 +170,13 @@ json SerializeTaskByDynamicType(const AivKernelExecutor& executor, const std::sh
             payload["dst"] = SerializeDataSlice(executor, *dst);
         }
         // 真机 WQE 内联区只承载 sizeof(T) 字节原始数据，没有 dtype。
+        // 当前内联区上限设置为 8B。
         uint8_t rawValue[AIV_WQE_INLINE_MAX_BYTES] = {};
         const uint32_t valueSize = task->ExportInlineValue(rawValue, sizeof(rawValue));
-        // value 保留低 8 字节：Checker 用它做 notify 值匹配，日志也够读；
-        // 9~16 字节的宽值额外用 valueBytes 如实导出，避免高 8 字节丢失。
         uint64_t inlineValue = 0;
         std::memcpy(&inlineValue, rawValue, std::min<uint32_t>(valueSize, sizeof(uint64_t)));
         payload["value"] = inlineValue;
         payload["valueSize"] = valueSize;
-        if (valueSize > sizeof(uint64_t)) {
-            payload["valueBytes"] = std::vector<uint8_t>(rawValue, rawValue + valueSize);
-        }
     } else if (const auto* commitStartTask = dynamic_cast<const AivTaskCommitStart*>(task.get());
                commitStartTask != nullptr) {
         payload["pairTaskId"] = commitStartTask->GetPairTaskId();

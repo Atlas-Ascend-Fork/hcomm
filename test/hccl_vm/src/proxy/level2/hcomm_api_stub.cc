@@ -34,8 +34,9 @@ namespace {
 // HcclDfxOpInfoCompat 布局复刻 (hccl 仓 hccl_res_dl.h / CANN hccl_diag.h,
 // CommAbiHeader 见 hcomm_res_defs.h): header(16B) + begin/endTime(16B) +
 // 5×u32(20B) + pad(4B) + dataCount(8B) + root(4B) → algTag 偏移 68, 长 288
-// (HCOMM_ALG_TAG_LENGTH)。结构体 algTag 之后的字段与本桩无关, 不复刻;
-// 业务侧头文件漂移由 algTag 内容校验兜底 (不匹配则跳过截取, 不影响转发)。
+// (HCOMM_ALG_TAG_LENGTH), 其后 engine 偏移 356。
+// 更靠后的字段与本桩无关, 不复刻。业务侧头文件漂移由 algTag 内容校验兜底
+// (不匹配则跳过截取, 不影响转发)。
 struct CommAbiHeaderReplica {
     uint32_t version;
     uint32_t magicWord;
@@ -54,10 +55,14 @@ struct HcclDfxOpInfoReplica {
     uint64_t dataCount;
     uint32_t root;
     char algTag[288];
+    CommEngine engine;
 };
 static_assert(
     offsetof(HcclDfxOpInfoReplica, algTag) == 68,
     "HcclDfxOpInfoCompat.algTag offset drifted from hccl_res_dl.h layout");
+static_assert(
+    offsetof(HcclDfxOpInfoReplica, engine) == 356,
+    "HcclDfxOpInfoCompat.engine offset drifted from hccl_res_dl.h layout");
 
 // algTag 格式 (hccl 仓 SetOpParamAlgTag/BuildCcuExtraTag):
 //   "{opType_commName}_{algName}_{host|device}[_{dataType}[_{reduceOp}[_r{root}]]]"
@@ -99,6 +104,76 @@ bool ExtractAlgNameFromDfxTag(const char* tag, const char* commId, std::string& 
     algName = s.substr(start, end - start);
     return !algName.empty() && algName.size() <= 128;
 }
+
+/**
+ * @brief DFX 上报的通信引擎（CommEngine）→ 模型展开模式（engine → opExpansionMode 映射）。
+ *
+ * 依据 hccl 侧 ConstructHcclDfxOpInfo（op_common.cc）：hcclDfxOpInfo.engine = param.engine，
+ * 而 param.engine 由 SetCommEngine/ApplyOpExpansionMode 按**最终** opExecuteConfig 赋值
+ * （含 CCU 资源不足退 SCHED、CCU/AIV 协商降级 AICPU、非法配置回退 AICPU_TS），
+ * 因此本函数拿到的是"本算子真正用哪个引擎执行"，比环境变量请求值可靠。
+ *
+ * @param engine DFX 上报的通信引擎取值。
+ * @return 对应的模型展开模式；返回 SIM_OP_EXPANSION_MODE_RESERVED 表示本次不刷新。
+ */
+uint8_t MapDfxEngineToExpansionMode(CommEngine engine)
+{
+    switch (static_cast<int>(engine)) {
+        case COMM_ENGINE_CPU:
+        case COMM_ENGINE_CPU_TS:
+        case COMM_ENGINE_AICPU:
+        case COMM_ENGINE_AICPU_TS:
+            return static_cast<uint8_t>(sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_AICPU);
+        case COMM_ENGINE_AIV:
+            return static_cast<uint8_t>(sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_AIV);
+        case COMM_ENGINE_CCU:
+            return static_cast<uint8_t>(sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_CCU);
+        default:
+            return static_cast<uint8_t>(sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_RESERVED);
+    }
+}
+
+/**
+ * @brief 直接读环境变量 HCCL_OP_EXPANSION_MODE，解析为模型展开模式。
+ * @return 对应的模型展开模式；无法识别返回 SIM_OP_EXPANSION_MODE_RESERVED。
+ */
+int CurrentExpansionModeFromEnv()
+{
+    const char* env = std::getenv("HCCL_OP_EXPANSION_MODE");
+    if (env == nullptr) {
+        return static_cast<int>(sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_RESERVED);
+    }
+    const std::string mode(env);
+    if (mode == "AI_CPU") {
+        return static_cast<int>(sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_AICPU);
+    }
+    if (mode == "AIV") {
+        return static_cast<int>(sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_AIV);
+    }
+    if (mode == "CCU_MS" || mode == "CCU_SCHED") {
+        return static_cast<int>(sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_CCU);
+    }
+    return static_cast<int>(sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_RESERVED);
+}
+
+/**
+ * @brief 展开模式的日志名（仅用于 DFX 刷新时的"模式切换"日志）。
+ * @param mode 展开模式取值。
+ * @return 可读名称。
+ */
+const char* ExpansionModeName(int mode)
+{
+    switch (mode) {
+        case sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_CCU:
+            return "CCU";
+        case sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_AICPU:
+            return "AICPU";
+        case sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_AIV:
+            return "AIV";
+        default:
+            return "RESERVED";
+    }
+}
 } // namespace
 
 #ifdef __cplusplus
@@ -113,8 +188,7 @@ extern "C" {
  * level0+level2, level1 的 dfx_stub 不在进程内; 本桩以 level2 (LD_PRELOAD)
  * 强符号抢占解析 (先于业务经 python 插件链加载的 libhcomm.so), 截取
  * algTag 中的算法名回填 opDetails.algorithmName 后转发真实实现:
- *   1. 解析 algTag → sim::UpdateOpDetailAlgName (last-wins, 与
- *      log_stub.cc 日志截取互为备份, 二者写入同值)
+ *   1. 解析 algTag 得算法名 + 读 engine 得展开模式，一次 UPDATE 回填同一行.
  *   2. DlsymRealWithFallback (RTLD_NEXT + libhcomm.so SONAME 回退) 转发,
  *      返回值透传, 保持原有调用流程与语义
  * Level=1 模式下 level1 的 dfx_stub 先于本桩参与解析, 本桩被遮蔽 (行为
@@ -125,14 +199,14 @@ HcclResult HcclDfxRegOpInfoByCommId(char* commId, void* hcclDfxOpInfo)
     // 防自调回环: 转发目标解析异常时重入会在此被打断, 避免无限递归
     static thread_local bool inCall = false;
     if (inCall) {
-        HCCL_VM_ERROR("{} re-entered (self-recursion detected), abort.", __func__);
+        HCCL_VM_ERROR("re-entered (self-recursion detected), abort.");
         return HCCL_E_INTERNAL;
     }
     inCall = true;
 
     if (commId == nullptr) {
         inCall = false;
-        HCCL_VM_ERROR("{}: commId is nullptr", __func__);
+        HCCL_VM_ERROR("commId is nullptr");
         return HCCL_E_PTR;
     }
 
@@ -140,10 +214,36 @@ HcclResult HcclDfxRegOpInfoByCommId(char* commId, void* hcclDfxOpInfo)
     if (hcclDfxOpInfo != nullptr) {
         const auto* info = static_cast<const HcclDfxOpInfoReplica*>(hcclDfxOpInfo);
         std::string algName;
-        if (ExtractAlgNameFromDfxTag(info->algTag, commId, algName)) {
-            (void)sim::operation::UpdateOpDetailAlgName(algName);
-            HCCL_VM_INFO("{}: commId={}, algTag algName={} captured", __func__, commId, algName);
+        (void)ExtractAlgNameFromDfxTag(info->algTag, commId, algName);
+        if (algName.empty()) {
+            algName = info->algTag;
         }
+
+        // 展开模式刷新：DFX 在算子入口之后、任务下发之前上报，engine 是本算子最终引擎
+        // （含 CCU_MS 退 SCHED、CCU/AIV 降 AICPU），据此覆盖算子入口按 env 写的请求值。
+        const uint8_t expansionMode = MapDfxEngineToExpansionMode(info->engine);
+        const int reserved = static_cast<int>(sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_RESERVED);
+
+        // engine 映射不到模型档位属异常，报错并跳过本次回填。
+        if (algName.empty()) {
+            HCCL_VM_ERROR("algTag is empty, skip opDetail update, commId={}", commId);
+        } else if (static_cast<int>(expansionMode) == reserved) {
+            HCCL_VM_ERROR(
+                "unmappable dfx engine[{}], skip opDetail update, commId={}, algName={}",
+                static_cast<int32_t>(info->engine), commId, algName);
+        } else {
+            // "是否发生切换"直接读环境变量判断（env 是算子入口写下的请求值），不回查 DB
+            const int envMode = CurrentExpansionModeFromEnv();
+            if (envMode != reserved && envMode != static_cast<int>(expansionMode)) {
+                HCCL_VM_INFO(
+                    "Switch the expansion mode[{} -> {}] by dfx engine.", ExpansionModeName(envMode),
+                    ExpansionModeName(expansionMode));
+            }
+            (void)sim::operation::UpdateOpDetailAlgNameAndExpansionMode(algName, expansionMode);
+        }
+        HCCL_VM_INFO(
+            "commId={}, algTag algName={} captured, engine={}, expansionMode={}", commId, algName,
+            static_cast<int32_t>(info->engine), ExpansionModeName(expansionMode));
     }
 
     // 转发真实 libhcomm 实现
@@ -151,7 +251,7 @@ HcclResult HcclDfxRegOpInfoByCommId(char* commId, void* hcclDfxOpInfo)
     const auto realFn = reinterpret_cast<RealFunc>(sim::DlsymRealWithFallback(__func__, "libhcomm.so"));
     if (realFn == nullptr) {
         inCall = false;
-        HCCL_VM_ERROR("{}: real libhcomm impl not found, skip forward (dfx info dropped)", __func__);
+        HCCL_VM_ERROR("real libhcomm impl not found, skip forward (dfx info dropped)");
         return HCCL_SUCCESS;
     }
     // 解析结果须来自真实库而非 proxy 桩 (防符号插入回环)
@@ -160,7 +260,7 @@ HcclResult HcclDfxRegOpInfoByCommId(char* commId, void* hcclDfxOpInfo)
         || std::string(resolvedInfo.dli_fname).find("libhccl_proxy") != std::string::npos) {
         inCall = false;
         HCCL_VM_ERROR(
-            "{} realFn comes from a proxy stub ({}), abort to avoid self-call.", __func__,
+            "realFn comes from a proxy stub ({}), abort to avoid self-call.",
             (resolvedInfo.dli_fname != nullptr) ? resolvedInfo.dli_fname : "unknown");
         return HCCL_E_INTERNAL;
     }
@@ -290,7 +390,7 @@ extern "C" HcclResult HcommCpuThreadNotifyWaitHook(
     uint32_t deviceId, uint64_t threadHandle)
 {
     HCCL_VM_INFO(
-        "{}: notifyBase={:p}, notifyNum={:d}, notifyIdx={:d}, timeOut={:d}, deviceId={:d}, threadHandle={:x}", __func__,
+        "notifyBase={:p}, notifyNum={:d}, notifyIdx={:d}, timeOut={:d}, deviceId={:d}, threadHandle={:x}",
         static_cast<const void*>(notifyBase), notifyNum, notifyIdx, timeOut, deviceId, threadHandle);
 
     // Communicator.device_id 存 Db 设备键（本线程经 launch 快照/kernel 入口置位）;业务传入的 deviceId 是逻辑
@@ -314,13 +414,13 @@ extern "C" HcclResult HcommCpuThreadNotifyWaitHook(
     if (TryResolveHostShmIdx(reinterpret_cast<uint64_t>(notifyBase), shmIdx)) {
         notifyTaskId = HcclSim::MakeNotifyTaskId(taskMetaData.deviceId, notifyIdx, shmIdx);
         HCCL_VM_INFO(
-            "{}: shm notify, deviceKey={}, notifyIdx={}, shmIdx={}, notifyTaskId={:#x}", __func__,
-            taskMetaData.deviceId, notifyIdx, shmIdx, notifyTaskId);
+            "shm notify, deviceKey={}, notifyIdx={}, shmIdx={}, notifyTaskId={:#x}", taskMetaData.deviceId, notifyIdx,
+            shmIdx, notifyTaskId);
     } else {
         notifyTaskId = HcclSim::MakeNotifyTaskId(taskMetaData.deviceId, notifyIdx);
         HCCL_VM_INFO(
-            "{}: device notify, deviceKey={}, notifyIdx={}, notifyTaskId={:#x}", __func__, taskMetaData.deviceId,
-            notifyIdx, notifyTaskId);
+            "device notify, deviceKey={}, notifyIdx={}, notifyTaskId={:#x}", taskMetaData.deviceId, notifyIdx,
+            notifyTaskId);
     }
     taskMetaData.taskData.notify.notifyId = notifyTaskId;
     taskMetaData.taskData.notify.notifyCount = static_cast<uint8_t>(notifyIdx);
@@ -335,13 +435,13 @@ extern "C" HcclResult HcommCpuThreadNotifyWaitHook(
     uint32_t taskIndex = 0u;
     auto insertRet = InsertTaskToCollection(&taskMetaData, &taskIndex);
     if (insertRet != HcclSim::HcclVmResult::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("{}: InsertTaskToCollection failed, ret={:d}", __func__, static_cast<int>(insertRet));
+        HCCL_VM_ERROR("InsertTaskToCollection failed, ret={:d}", static_cast<int>(insertRet));
         return HCCL_E_INTERNAL;
     }
 
     HCCL_VM_INFO(
-        "{} success, deviceId={:d}, threadHandle={:x}, notifyIdx={:d}, streamId={:d}, taskIndex={:d}", __func__,
-        deviceId, threadHandle, notifyIdx, taskMetaData.streamId, taskIndex);
+        "success, deviceId={:d}, threadHandle={:x}, notifyIdx={:d}, streamId={:d}, taskIndex={:d}", deviceId,
+        threadHandle, notifyIdx, taskMetaData.streamId, taskIndex);
 
     return HCCL_SUCCESS;
 }

@@ -40,6 +40,7 @@
 #include "utils/dump/dump_json_utils.h"
 #include "utils/error_codes.h"
 #include "utils/storage_manager.h"
+#include "reduce_order_check_v3.h"
 
 namespace HcclSim {
 namespace TaskGraphGeneratorV3 {
@@ -320,31 +321,12 @@ namespace TaskGraphGeneratorV3 {
                     DumpReduceOpToString(state.param.reduceType));
                 return HCCL_E_PARA;
             }
-            const bool orderCommand
-                = state.param.cmdType == HCCL_CMD_ALLREDUCE || state.param.cmdType == HCCL_CMD_REDUCE_SCATTER;
-            const bool orderType
-                = state.param.dataType == HCCL_DATA_TYPE_FP16 || state.param.dataType == HCCL_DATA_TYPE_FP32
-                  || state.param.dataType == HCCL_DATA_TYPE_BFP16 || state.param.dataType == HCCL_DATA_TYPE_FP64;
-            const bool orderOp
-                = state.param.reduceType == HCCL_REDUCE_SUM || state.param.reduceType == HCCL_REDUCE_PROD;
-            // 只依据检查器进程当前的环境变量开启，不采信用例里记录下来的 opExtInfo。
-            bool strictRequested = false;
-            if (orderCommand) {
-                const char* value = std::getenv("HCCL_DETERMINISTIC");
-                std::string mode = value == nullptr ? "" : value;
-                for (char& letter : mode) {
-                    if (letter >= 'a' && letter <= 'z') {
-                        letter = static_cast<char>(letter - 'a' + 'A');
-                    }
-                }
-                strictRequested = mode == "STRICT";
-            }
-            state.orderEnabled = strictRequested && orderType && orderOp && state.param.rankSize > 2;
-            if (strictRequested && !state.orderEnabled) {
-                // 请求了 strict 但算子不在契约内：不算失败，仅在 detail 里说明原因。
-                state.orderReport.detail
-                    = "HCCL strict-order contract applies to floating-point SUM/PROD with rankSize > 2";
-            }
+            // 门禁判定是否进入batch一致性检查
+            std::string gateDetail;
+            state.orderEnabled = ShouldEnableReduceOrderCheck(
+                state.param.cmdType, state.param.dataType, state.param.reduceType, state.param.rankSize,
+                state.param.deterministicLevel, gateDetail);
+            state.orderReport.detail = gateDetail;
             if (state.orderEnabled) {
                 // 元素总量按字节换算不能溢出，否则环绕后的窗口会被当成合法空输出。
                 const uint64_t width = CHECK_SIZE_TABLE[state.param.dataType];
@@ -990,30 +972,36 @@ namespace TaskGraphGeneratorV3 {
             return HCCL_SUCCESS;
         }
 
-        void GetSliceOpPairs(const TaskNode* node, std::vector<SliceOpPairV3>& pairs)
+        HcclResult GetSliceOpPairs(const TaskNode* node, std::vector<SliceOpPairV3>& pairs)
         {
             pairs.clear();
             if (node == nullptr || !IsDataTask(node)) {
-                return;
+                return HCCL_SUCCESS;
             }
+            const auto invalidShape = [node](const char* reason) {
+                HCCL_VM_ERROR(
+                    "{} Invalid data task shape, reason={}, task={}",
+                    MakeErrorCodeText(ErrorCode::SEMANTIC_SIMULATE_FAILED).c_str(), reason, node->Describe());
+                return HCCL_E_PARA;
+            };
 
             // 这里把不同 task 类型统一翻译成“src -> dst 的语义操作对”，
             // 后续模拟阶段不再关心原始 task 类型细节。
             if (node->GetType() == TaskType::TRANS_MEM) {
                 const auto* task = dynamic_cast<const TaskTransMem*>(node);
                 if (task == nullptr) {
-                    return;
+                    return HCCL_E_PTR;
                 }
                 pairs.push_back(SliceOpPairV3{
                     task->GetSrc().deviceId, task->GetDst().deviceId, task->GetSrc(), task->GetDst(),
                     node->GetPosition(), SliceOpV3::OVERRIDE, HCCL_REDUCE_RESERVED, 0});
-                return;
+                return HCCL_SUCCESS;
             }
 
             if (node->GetType() == TaskType::REDUCE) {
                 const auto* task = dynamic_cast<const TaskReduce*>(node);
                 if (task == nullptr) {
-                    return;
+                    return HCCL_E_PTR;
                 }
                 const auto& srcs = task->GetSrcs();
                 for (size_t index = 0; index < srcs.size(); ++index) {
@@ -1030,34 +1018,42 @@ namespace TaskGraphGeneratorV3 {
                     pair.knownReduceOrder = srcs.size() == 1;
                     pairs.push_back(std::move(pair));
                 }
-                return;
+                return HCCL_SUCCESS;
             }
 
             if (node->GetType() == TaskType::BATCH_TRANS_MEM) {
                 const auto* task = dynamic_cast<const TaskBatchTransMem*>(node);
                 if (task == nullptr) {
-                    return;
+                    return HCCL_E_PTR;
                 }
                 const auto& srcs = task->GetSrcs();
                 const auto& dsts = task->GetDsts();
-                const size_t count = std::min(srcs.size(), dsts.size());
-                for (size_t index = 0; index < count; ++index) {
+                if (srcs.size() != dsts.size()) {
+                    return invalidShape("batch transfer source/destination counts differ");
+                }
+                for (size_t index = 0; index < srcs.size(); ++index) {
                     pairs.push_back(SliceOpPairV3{
                         srcs[index].deviceId, dsts[index].deviceId, srcs[index], dsts[index], node->GetPosition(),
                         SliceOpV3::OVERRIDE, HCCL_REDUCE_RESERVED, static_cast<uint64_t>(index), true});
                 }
-                return;
+                return HCCL_SUCCESS;
             }
 
             if (node->GetType() == TaskType::BATCH_REDUCE) {
                 const auto* task = dynamic_cast<const TaskBatchReduce*>(node);
                 if (task == nullptr) {
-                    return;
+                    return HCCL_E_PTR;
                 }
                 const auto& srcGroups = task->GetSrcs();
                 const auto& dsts = task->GetDsts();
-                const size_t count = std::min(srcGroups.size(), dsts.size());
-                for (size_t index = 0; index < count; ++index) {
+                if (srcGroups.size() != dsts.size()) {
+                    return invalidShape("batch reduce source-group/destination counts differ");
+                }
+                const bool orderedCcuMs = task->GetOperandOrder() == BatchReduceOperandOrder::CCU_MS_SLOT_SEQUENTIAL;
+                if (orderedCcuMs && !task->HasValidCcuMsSlotSequentialShape(node->GetPosition().deviceId)) {
+                    return invalidShape("CCU MS slot-sequential metadata is inconsistent with raw slices");
+                }
+                for (size_t index = 0; index < srcGroups.size(); ++index) {
                     for (const auto& src : srcGroups[index]) {
                         SliceOpPairV3 pair;
                         pair.srcDeviceId = src.deviceId;
@@ -1068,13 +1064,16 @@ namespace TaskGraphGeneratorV3 {
                         pair.op = SliceOpV3::REDUCE;
                         pair.reduceType = static_cast<HcclReduceOp>(task->GetReduceOp());
                         pair.dataType = static_cast<HcclDataType>(task->GetDataType());
-                        pair.knownReduceOrder = srcGroups[index].size() == 1;
+                        // 只有显式声明 CCU MS 槽序的多源归约才可按原始 srcGroup 左折叠；
+                        // generic/AIV 多源仍保持 UNKNOWN，不臆造结合顺序。
+                        pair.knownReduceOrder = orderedCcuMs || srcGroups[index].size() == 1;
                         pair.index = static_cast<uint64_t>(index);
                         pair.useBatchIndex = true;
                         pairs.push_back(std::move(pair));
                     }
                 }
             }
+            return HCCL_SUCCESS;
         }
 
         HcclResult SimulateTask(const TaskNode* node, SemanticState& state)
@@ -1083,7 +1082,14 @@ namespace TaskGraphGeneratorV3 {
                 return HCCL_SUCCESS; // 只处理数据类节点
             }
             std::vector<SliceOpPairV3> pairs;
-            GetSliceOpPairs(node, pairs);
+            const HcclResult pairRet = GetSliceOpPairs(node, pairs);
+            if (pairRet != HCCL_SUCCESS) {
+                if (state.orderEnabled) {
+                    state.orderReport.status = ReduceOrderStatus::INCOMPLETE;
+                    state.orderReport.detail = "invalid data task shape or operand-order metadata";
+                }
+                return pairRet;
+            }
             // DFX 计数任务（卡死检测 head/tail 计数槽）不参与数据语义模拟：计数初值由业务在
             // 建链阶段预置，录制窗口内没有生产者任务，纳入模拟会被误判为“源数据缺失”。
             pairs.erase(
@@ -1312,8 +1318,9 @@ namespace TaskGraphGeneratorV3 {
                     = "output content comes from AIV preset memory (aivCommInfo) whose producer is outside the "
                       "recorded window; the reduce order cannot be derived";
                 HCCL_VM_WARN(
-                    "[ReduceOrderSkip] 结果窗口内容来自 AIV 预置区（aivCommInfo），其生产者在录制窗口之外："
-                    "presetBytes={}, seededBytes={}, collective={}，本次保序校验跳过，不判失败。",
+                    "[ReduceOrderSkip] result window content comes from the AIV preset area (aivCommInfo), "
+                    "whose producer is outside the recorded window: presetBytes={}, seededBytes={}, "
+                    "collective={}; the order check is skipped this time and not treated as a failure.",
                     presetBytes, state.aivCommInfoPresetBytes, HcclCmdTypeToString(state.param.cmdType));
                 HCCL_VM_INFO(
                     "ReduceOrder finished, collective={}, status={}, outputBlocks={}, exprNodes={}, "
@@ -1377,7 +1384,7 @@ namespace TaskGraphGeneratorV3 {
         const CheckerParam operatorParam = StorageManager::GetInstance().GetCheckerParam(operatorId);
         const std::map<DeviceId, RankId> deviceToRank
             = StorageManager::GetInstance().GetDeviceRankMappings(operatorParam.commId);
-        HcclResult ret = InitState(state, operatorId, start->GetPosition(), deviceToRank); // seed
+        HcclResult ret = InitState(state, operatorId, start->GetPosition(), deviceToRank);
         if (ret != HCCL_SUCCESS) {
             FillStats(state, 0, stats);
             return ret;

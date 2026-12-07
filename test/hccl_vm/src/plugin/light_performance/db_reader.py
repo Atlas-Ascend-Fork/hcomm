@@ -739,7 +739,8 @@ def load_soc_version(db_path: str, device_id: Optional[int] = None) -> str:
 # 2=device连交换机→"clos", 3=d2h 不入表); 运行时经 hccl_sim.db 的
 # Link.type (0=peer2peer / 1=peer2net, topo_ascend_cluster_parser.cc AddLinkInfo
 # 写入) + EndPointPortMapping + Port join 判定。性能仿真按角色查 device yaml
-# 的 bandwidth.port_gbps[linktype][port_type] 速率常数派生端口带宽 (GBps)。
+# 的 bandwidth.port_gbps[linktype][port_type] 速率常数派生端口带宽 (GBps);
+# 无 Link 记录的端口不区分宽度, 同样按 port_type 查表 (linktype 缺省 clos)。
 PORT_ROLE_DIRECT = "direct"
 PORT_ROLE_CLOS = "clos"
 
@@ -755,7 +756,8 @@ def load_port_roles(db_path: str) -> Optional[dict]:
     Returns:
         {device_id: {port_name: "direct"|"clos"}}, port_name 与 ranktable 口径
         一致 ("die_id/port_number", Port.name 列); 文件/表/列缺失 (旧库) 或
-        读取失败返回 None, 调用方回退 default_port_bandwidth。
+        读取失败返回 None, 调用方对无角色记录的端口在 get_port_bandwidth 中
+        同样按 port_type 查速率表派生 (端口宽度不随是否有记录变化)。
     """
     sim_db_path = os.path.join(
         os.path.dirname(os.path.abspath(db_path)), "hccl_sim.db")

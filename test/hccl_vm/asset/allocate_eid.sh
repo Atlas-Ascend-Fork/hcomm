@@ -45,8 +45,10 @@
 #
 # IP→EID转换规则 (按EID地址分配规则，在IPV4基础上填充高位字段):
 #   EID布局(位序从高到低, 共128bit):
-#     127~92: 保留位, 固定全0
-#     91~88:  super pod id[8:5] (super pod id的第8~5位, 低5位由IPV4的superpod段承载)
+#     127~104: 保留位, 固定全0
+#     103~96:  super pod id[20:13] (eid[3]; 超节点数>8192时非零)
+#     95~88:   super pod id[12:5] (eid[4]; super pod id低5位[4:0]由IPV4的superpod段承载;
+#              超节点数<=511时仅低4位[8:5]非零, 与旧4bit编码逐字节兼容)
 #     87~86:  die id (取rank_addr条目首个"die/port"端口的die号;
 #             d2h等不带端口序号的端口取pin_map中h2d端口所属die, 保留原EID高位字段)
 #     85~80:  端口号, 端口类型按文档"PG端口和物理端口说明"划分:
@@ -158,8 +160,9 @@ show_usage() {
       Device port IPs: AA.BB.0.1, AA.BB.0.2, ... (依次递增，d2h端口也从此段分配)
 
     IP→EID转换 (按EID地址分配规则):
-      127~92: 保留位, 全0
-      91~88:  super pod id[8:5]
+      127~104: 保留位, 全0
+      103~96:  super pod id[20:13]
+      95~88:   super pod id[12:5] (低5位[4:0]由IPV4 superpod段承载)
       87~86:  die id
       85~80:  端口号 (PG端口0x3F仅限多物理端口portGroup; 单物理端口portGroup/未分组端口
               取物理端口号0-62; d2h等端口名不带端口序号的端口, 端口号来自pin_map中
@@ -249,8 +252,10 @@ def build_eid_string(ip, superpod_id=0, die_id=0, port_num=0):
     将IP地址按EID地址分配规则构造EID字符串。
 
     EID布局(位序从高到低, 共128bit):
-      127~92: 保留位, 固定全0
-      91~88:  super pod id[8:5] (super pod id的第8~5位, 低5位由IPV4的superpod段承载)
+      127~104: 保留位, 固定全0
+      103~96:  super pod id[20:13] (eid[3]; 超节点数>8192时非零)
+      95~88:   super pod id[12:5] (eid[4]; super pod id低5位[4:0]由IPV4的superpod段承载;
+               超节点数<=511时仅低4位[8:5]非零, 与旧4bit编码逐字节兼容)
       87~86:  die id
       85~80:  端口号 (普通物理端口0-62; PG端口固定0x3F)
       79~32:  保留位, 固定全0
@@ -270,7 +275,12 @@ def build_eid_string(ip, superpod_id=0, die_id=0, port_num=0):
     """
     ip_bytes = socket.inet_pton(socket.AF_INET, ip)
     eid = bytearray(URMA_EID_LEN)
-    eid[4] = (superpod_id >> 5) & 0xF                      # 91~88: super pod id[8:5]
+    # super pod id高位[20:5]承载于eid[3..4](低5位[4:0]由IPV4 superpod段承载):
+    #   eid[4]=sp_id[12:5](95~88), eid[3]=sp_id[20:13](103~96)。
+    # superpod_id<=511时sp_high<=15, 仅eid[4]低4位([8:5])非零且eid[3]=0, 与旧4bit编码逐字节兼容。
+    sp_high = superpod_id >> 5
+    eid[4] = sp_high & 0xFF                                # 95~88: super pod id[12:5]
+    eid[3] = (sp_high >> 8) & 0xFF                         # 103~96: super pod id[20:13]
     eid[5] = ((die_id & 0x3) << 6) | (port_num & 0x3F)     # 87~86: die id; 85~80: 端口号
     eid[12:16] = ip_bytes                                  # 31~0: IPV4地址
     hex_str = ''.join(f'{b:02x}' for b in eid)
@@ -563,7 +573,7 @@ if not rootinfo_files:
 rootinfo_files.sort(key=extract_indices)
 
 log_debug(f"[信息] 找到 {len(rootinfo_files)} 个rootinfo文件")
-log_debug(f"[信息] IP→EID转换规则: 91~88位=super pod id[8:5], 87~86位=die id, "
+log_debug(f"[信息] IP→EID转换规则: 103~88位=super pod id[20:5], 87~86位=die id, "
       f"85~80位=端口号(多物理端口portGroup为PG端口0x3F, 单物理端口/未分组端口取物理端口号, "
       f"d2h等端口名不带序号的端口保留原EID高位字段), 31~0位=IPV4地址")
 log_debug("")
@@ -589,13 +599,10 @@ IS_POD_FORM = (B_NUM > 0)
 if IS_POD_FORM and B_NUM > 256:
     log_error(f"[错误] 单POD内board数({B_NUM})超出IP地址CC段容量(256, board_id取值0~255)")
     sys.exit(1)
-# EID 91~88位仅承载 super pod id[8:5](4bit), 与IPV4 superpod段低5位合计9bit, 超节点id值域0~511;
-# 超节点数 > 511 时 build_eid_string 的 (superpod_id>>5)&0xF 会静默回绕导致EID高位错误
-# (见设计文档IPV4_address_dynamic_allocation_design.md开放问题#1), 此处显式拦截。
-if S_NUM > 511:
-    log_error(f"[错误] 超节点数(S={S_NUM})超出EID super pod段容量(上限511), "
-              f"超出会导致EID高位(91~88)静默回绕, 请减少超节点数或演进IPv6")
-    sys.exit(1)
+# EID高位(eid[3..4], 103~88位)承载 super pod id[20:5](16bit), 与IPV4 superpod段低5位合计21bit,
+# 超节点id值域0~2097151, 已远超IPv4 AA.BB联合16bit对超节点数的上限(S<=2^W_aa-1<=32767)。
+# 故不再对超节点数设EID侧硬上限(原511上限源于旧4bit编码, 现已扩展);
+# 真实规模上限由compute_ip_layout的AA.BB位宽校验保证(超限时报错"集群规模超出AA.BB段总容量")。
 
 try:
     IP_MODE, W_AA, W_BB = compute_ip_layout(S_NUM, N_NUM)
@@ -825,9 +832,10 @@ for filepath in rootinfo_files:
                 if die_port is None:
                     die_port = (0, 0)
                 die_id, port_num = die_port
-                # UBOE协议端口(原EID高位全0的v4映射形态): 保持高位全0(含superpod段),
-                # 仅重写低32位IP地址, 见文档EID分配规则"注意"项
-                if is_v4_mapped_eid(addr_entry.get('addr', '')):
+                # UBOE协议端口: rootinfo已下发addr_type=IPV4+plane_uboe(点分IPv4), 或旧产物
+                # EID高位全0的v4映射形态; 两者均保持高位全0(含superpod段), 仅重写低32位IP地址
+                is_uboe_entry = (addr_entry.get('plane_id') == 'plane_uboe')
+                if is_uboe_entry or is_v4_mapped_eid(addr_entry.get('addr', '')):
                     sp_eid, die_id, port_num = 0, 0, 0
                 else:
                     sp_eid = sp_idx
@@ -845,6 +853,9 @@ for filepath in rootinfo_files:
                 if addr_entry.get('addr_type') == 'EID':
                     # rootinfo 与真机格式对齐: addr 不带 0x 前缀
                     addr_entry['addr'] = eid_str[2:] if eid_str.startswith('0x') else eid_str
+                elif is_uboe_entry:
+                    # UBOE DEVICE层下发点分IPv4(hcomm TP sip/dip要求), 按本server重分配IP重写
+                    addr_entry['addr'] = ip_addr
                 if first_device_eid is None:
                     first_device_eid = eid_str
                 last_device_eid = eid_str

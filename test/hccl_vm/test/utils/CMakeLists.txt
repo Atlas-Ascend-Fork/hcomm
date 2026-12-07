@@ -50,6 +50,29 @@ target_compile_definitions(test_log_device PRIVATE HCCLVM_TEST_CANN HCCLVM_LOG_P
 
 add_test(NAME log_stub COMMAND ${CMAKE_COMMAND} -E env
     "HCCL_VM_LOG_MODE=stub" "LD_PRELOAD=" "TEST_LOG_LEVEL=2" $<TARGET_FILE:test_sim_log>)
+# HCCL_VM_LOG_LEVEL 单旋钮：等级只在 LoadLogConfig 解析一次，独立进程验证数字/非法回落 YAML(proxy 2/1)，只支持 0-6 数字。格式: mode=value:期望console:期望file
+foreach(env_case IN ITEMS
+        "numeric=3:3:3" "debug_zero=0:0:0" "numeric_max=6:6:6"
+        "invalid_number=8:2:1" "invalid_text=bogus:2:1")
+    string(REGEX REPLACE "^([a-z_]+)=[^:]+:.*$" "\\1" env_mode "${env_case}")
+    string(REGEX REPLACE "^[a-z_]+=([^:]+):.*$" "\\1" env_value "${env_case}")
+    string(REGEX REPLACE "^[a-z_]+=[^:]+:([0-9]+):.*$" "\\1" env_expect_console "${env_case}")
+    string(REGEX REPLACE "^[a-z_]+=[^:]+:[0-9]+:([0-9]+)$" "\\1" env_expect_file "${env_case}")
+    add_test(NAME log_stub_envlevel_${env_mode} COMMAND ${CMAKE_COMMAND} -E env
+        "HCCL_VM_LOG_MODE=stub" "LD_PRELOAD="
+        "HCCL_VM_LOG_CONFIG_PATH=${CMAKE_SOURCE_DIR}/config/log_config.yaml"
+        "HCCL_VM_LOG_LEVEL=${env_value}"
+        "TEST_LOG_EXPECT_CONSOLE=${env_expect_console}" "TEST_LOG_EXPECT_FILE=${env_expect_file}"
+        $<TARGET_FILE:test_sim_log> --gtest_filter=HcclVmLogTest.EnvLevelOverridesYaml)
+    set_tests_properties(log_stub_envlevel_${env_mode} PROPERTIES TIMEOUT 20)
+endforeach()
+# 未设置 HCCL_VM_LOG_LEVEL：保持 YAML 值（回归基线）。
+add_test(NAME log_stub_envlevel_unset COMMAND ${CMAKE_COMMAND} -E env
+    "HCCL_VM_LOG_MODE=stub" "LD_PRELOAD=" "--unset=HCCL_VM_LOG_LEVEL"
+    "HCCL_VM_LOG_CONFIG_PATH=${CMAKE_SOURCE_DIR}/config/log_config.yaml"
+    "TEST_LOG_EXPECT_CONSOLE=2" "TEST_LOG_EXPECT_FILE=1"
+    $<TARGET_FILE:test_sim_log> --gtest_filter=HcclVmLogTest.EnvLevelOverridesYaml)
+set_tests_properties(log_stub_envlevel_unset PROPERTIES TIMEOUT 20)
 # 后端和等级在启动时确定，使用独立进程验证 INFO、默认 ERROR、模块覆盖及关闭。
 foreach(role host device)
     foreach(mode info default module off)

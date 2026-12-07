@@ -11,6 +11,7 @@
 #ifndef AIV_AIV_TASK_H
 #define AIV_AIV_TASK_H
 
+#include <cstdint>
 #include <iomanip>
 #include <limits>
 #include <memory>
@@ -44,13 +45,14 @@ enum class AivTaskType : uint16_t {
     INVALID_TYPE,
 };
 
-// 真机 WriteValueNbi 的内联区上限：一个 WQEBB(64B) 减去 SQE(48B) = 16B。
-// 超过该宽度的值放不进内联区（真机同样没有 static_assert 保护，这里显式拦住）。
-constexpr uint32_t AIV_WQE_INLINE_MAX_BYTES = 16U;
+// 当前按仿真桩/接口口径取 8B；若真机确认 16B，只需调整这一处并同步 WriteValueNbi 校验。
+constexpr uint32_t AIV_WQE_INLINE_MAX_BYTES = 8U;
 
-// 9~16 字节内联值的载体：真机只按字节搬运，不关心具体类型。
-struct AivInlineValue16 {
-    uint8_t bytes[AIV_WQE_INLINE_MAX_BYTES]{};
+// 任意 1~AIV_WQE_INLINE_MAX_BYTES 字节内联值的载体：真机只按字节搬运，不关心具体类型。
+template <uint32_t N>
+struct AivInlineValue {
+    static_assert(N > 0U && N <= AIV_WQE_INLINE_MAX_BYTES, "AivInlineValue width exceeds WQE inline area");
+    uint8_t bytes[N]{};
 };
 
 // 未挂载到任何 URMA channel 时 curChannelHandle 取该值。
@@ -461,7 +463,7 @@ template <typename T>
 class AivTaskTransValue : public AivTask {
 public:
     // 与真机 WriteValueNbi<T> 一致：WQE 内联区只承载 sizeof(T) 字节原始数据，不携带 dtype。
-    // 真机约束是 sizeof(T) 能放进一个 WQEBB 的内联区（64B - 48B SQE = 16B）。
+    // 当前桩按 8B 内联区约束 sizeof(T)。
     static_assert(sizeof(T) <= AIV_WQE_INLINE_MAX_BYTES, "WriteValueNbi inline value must fit the WQE inline area");
 
     AivTaskTransValue(const AivDataSlice& dst, T value, uint64_t channelHandle)

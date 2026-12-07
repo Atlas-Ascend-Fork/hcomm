@@ -122,8 +122,8 @@ void DpuKernelLibManager::Launch(const std::string& kernelName, DpuKernelFunc fn
     uint32_t slotSnapshot = 0;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
+        // 旧流程任务挂 DpuDeviceInfo 真实流、不占虚拟流 slot；仅新流程按设备孵化次序自增记账
         if (!isOldFlow) {
-            // 旧流程任务挂 DpuDeviceInfo 真实流，不占虚拟流 slot
             slotSnapshot = m_dpuThreadSlots[deviceKeySnapshot]++;
         }
     }

@@ -615,7 +615,7 @@ HcclVmResult AivGraphExecutor::ExecuteTask(std::shared_ptr<AivSim::AivTask> task
         return HcclVmResult::HCCL_SIM_E_INTERNAL;
     }
     const AivSim::AivDataSlice& dstSlice = *dstSlicePtr;
-    if (dstSlice.GetSize() != 0U && valueSize > dstSlice.GetSize()) {
+    if (dstSlice.GetSize() < valueSize) {
         HCCL_VM_ERROR(
             "TransValue dst too small, taskId={}, valueSize={}, dstSize={}", task->GetTaskId(), valueSize,
             dstSlice.GetSize());

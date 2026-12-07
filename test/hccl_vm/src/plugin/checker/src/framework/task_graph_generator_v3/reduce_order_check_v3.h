@@ -93,6 +93,16 @@ namespace TaskGraphGeneratorV3 {
         std::string detail;
     };
 
+    // 规约顺序校验门禁
+    // 判断当前算子是否落在 strict 保序契约内。
+    //   cmdType 属于 AllReduce/ReduceScatter、数据类型为浮点、reduceOp 为 SUM/PROD、rankSize > 2，
+    //   且录制侧实际生效等级为 strict(2)，才开启。
+    // detail 仅在“请求了 strict 但契约不满足”或“录制等级未知”时写入；
+    // 正常的非严格等级（0/1）保持空，避免逐算子刷日志。
+    bool ShouldEnableReduceOrderCheck(
+        HcclCMDType cmdType, HcclDataType dataType, HcclReduceOp reduceType, uint32_t rankSize,
+        uint32_t deterministicLevel, std::string& detail);
+
     // 仅在调用方开启校验时调用。
     // devices 是全量的全局设备号集合（不假设 rank 编号）；首个树合法的块的表达式作为参考树。
     // 调用方（CheckFinalReduceOrder）保证：spans 已按设备分组、组内按元素偏移有序、且完整覆盖输出；

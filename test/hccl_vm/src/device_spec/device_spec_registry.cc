@@ -93,7 +93,7 @@ namespace devspec {
             out.clear();
             DIR* dp = ::opendir(dir.c_str());
             if (dp == nullptr) {
-                err = "无法打开 device 配置目录: " + dir;
+                err = "cannot open device config directory: " + dir;
                 return false;
             }
             std::vector<std::string> names;
@@ -166,16 +166,17 @@ namespace devspec {
         std::lock_guard<std::mutex> lock(m_mutex);
         const std::string key = Lower(spec.name);
         if (m_specs.count(key) != 0) {
-            m_lastError = "device spec 名重复: " + spec.name + "（已加载自 " + m_specs[key]->sourcePath
-                          + "，又尝试加载 " + absPath + "）";
+            m_lastError = "duplicate device spec name: " + spec.name + " (already loaded from "
+                          + m_specs[key]->sourcePath + ", attempted to load again from " + absPath + ")";
             HCCL_VM_ERROR("{}", m_lastError);
             return false;
         }
         // 文件名必须能体现 name 字段，否则匹配规则（name 最长前缀）会与文件名脱节
         const std::string stem = StemOf(absPath.substr(absPath.find_last_of('/') + 1));
         if (!FileNameMatchesSpecName(stem, spec.name)) {
-            m_lastError = "device spec 的 name(\"" + spec.name + "\") 与文件名(\"" + stem
-                          + "\") 不一致；匹配规则以 name 为准，文件名须等于 name 或以 _/- 分隔的前缀形式包含它";
+            m_lastError = "device spec name(\"" + spec.name + "\") does not match file name(\"" + stem
+                          + "\"); matching is based on name, and the file name must equal name or contain it as a "
+                            "prefix separated by _/-";
             HCCL_VM_ERROR("{}", m_lastError);
             return false;
         }
@@ -198,7 +199,7 @@ namespace devspec {
         }
         if (files.empty()) {
             std::lock_guard<std::mutex> lock(m_mutex);
-            m_lastError = "device 配置目录为空: " + dir + "（期望至少一份 ascend*.yaml）";
+            m_lastError = "device config directory is empty: " + dir + " (expected at least one ascend*.yaml)";
             HCCL_VM_ERROR("{}", m_lastError);
             return false;
         }
@@ -217,14 +218,14 @@ namespace devspec {
             const std::string stem = StemOf(f.substr(f.find_last_of('/') + 1));
             if (!FileNameMatchesSpecName(stem, spec.name)) {
                 std::lock_guard<std::mutex> lock(m_mutex);
-                m_lastError = f + ": name(\"" + spec.name + "\") 与文件名(\"" + stem
-                              + "\") 不一致；文件名须等于 name 或以 _/- 分隔的前缀形式包含它";
+                m_lastError = f + ": name(\"" + spec.name + "\") does not match file name(\"" + stem
+                              + "\"); the file name must equal name or contain it as a prefix separated by _/-";
                 HCCL_VM_ERROR("{}", m_lastError);
                 return false;
             }
             if (loaded.count(key) != 0) {
                 std::lock_guard<std::mutex> lock(m_mutex);
-                m_lastError = "device spec 名重复: " + spec.name;
+                m_lastError = "duplicate device spec name: " + spec.name;
                 HCCL_VM_ERROR("{}", m_lastError);
                 return false;
             }
@@ -257,7 +258,7 @@ namespace devspec {
     const DeviceSpec* DeviceSpecRegistry::FindBySocVersion(const std::string& socVersion) const
     {
         if (socVersion.empty()) {
-            m_lastError = "FindBySocVersion: soc_version 为空";
+            m_lastError = "FindBySocVersion: soc_version is empty";
             return nullptr;
         }
         const std::string lowerSoc = Lower(socVersion);
@@ -289,7 +290,8 @@ namespace devspec {
                 }
                 candidates += kv.second->name;
             }
-            m_lastError = "soc_version \"" + socVersion + "\" 未命中任何 device spec；可用 spec: [" + candidates + "]";
+            m_lastError
+                = "soc_version \"" + socVersion + "\" matched no device spec; available specs: [" + candidates + "]";
             HCCL_VM_ERROR("{}", m_lastError);
             return nullptr;
         }
@@ -301,8 +303,8 @@ namespace devspec {
                 }
                 names += s->name;
             }
-            m_lastError = "soc_version \"" + socVersion + "\" 命中多份等长 device spec: [" + names
-                          + "]，无法确定唯一匹配（fail-fast，不做静默 fallback）";
+            m_lastError = "soc_version \"" + socVersion + "\" matched multiple device specs of equal length: [" + names
+                          + "], cannot determine a unique match (fail-fast, no silent fallback)";
             HCCL_VM_ERROR("{}", m_lastError);
             return nullptr;
         }
@@ -394,7 +396,7 @@ namespace devspec {
             std::vector<std::string> files;
             std::string err;
             if (!ListYamlFiles(dir, files, err)) {
-                HCCL_VM_WARN("校验9: 跳过不存在的目录 {}", dir);
+                HCCL_VM_WARN("Check9: skip non-existent directory {}", dir);
                 continue;
             }
             for (const auto& f : files) {
@@ -406,14 +408,14 @@ namespace devspec {
                         socValues.insert(v);
                     }
                 } catch (const std::exception& e) {
-                    violations.push_back(f + ": YAML 解析失败: " + e.what());
+                    violations.push_back(f + ": YAML parse failed: " + e.what());
                 }
             }
         }
 
         if (socValues.empty()) {
             violations.push_back(
-                "校验9: 在 " + root + "/{cluster,server_or_pod} 下未找到任何 soc_version，无法校验覆盖性");
+                "Check9: no soc_version found under " + root + "/{cluster,server_or_pod}, cannot check coverage");
             return false;
         }
 
@@ -422,7 +424,8 @@ namespace devspec {
         for (const auto& soc : socValues) {
             const DeviceSpec* spec = FindBySocVersion(soc);
             if (spec == nullptr) {
-                violations.push_back("校验9: soc_version \"" + soc + "\" 未唯一命中任何 device spec —— " + LastError());
+                violations.push_back(
+                    "Check9: soc_version \"" + soc + "\" did not uniquely match any device spec -- " + LastError());
                 continue;
             }
             usedSpecs.insert(Lower(spec->name));
@@ -432,8 +435,8 @@ namespace devspec {
         for (const auto* spec : All()) {
             if (usedSpecs.count(Lower(spec->name)) == 0) {
                 violations.push_back(
-                    "校验9: device spec \"" + spec->name
-                    + "\" 未被任何拓扑配置的 soc_version 命中（疑似废弃或命名不匹配）");
+                    "Check9: device spec \"" + spec->name
+                    + "\" is not matched by any soc_version in the topology config (possibly deprecated or misnamed)");
             }
         }
 
@@ -443,11 +446,13 @@ namespace devspec {
             }
             return false;
         }
-        HCCL_VM_INFO("校验9 通过: {} 个 soc_version 值唯一命中 {} 份 device spec", socValues.size(), usedSpecs.size());
+        HCCL_VM_INFO(
+            "Check9 passed: {} soc_version values uniquely matched {} device specs", socValues.size(),
+            usedSpecs.size());
         return true;
 #else
         (void)configRoot;
-        violations.push_back("校验9: 编译时未启用 yaml-cpp，无法执行 soc_version 覆盖性校验");
+        violations.push_back("Check9: yaml-cpp is not enabled at compile time, cannot run soc_version coverage check");
         return false;
 #endif
     }

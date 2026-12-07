@@ -35,7 +35,7 @@ hccl_vm:
 
 proxy:
     console_level: 2
-    file_level: 1
+    file_level: 3
     max_file_size: 52428800
     max_files: 65535
     file_path: logs/proxy

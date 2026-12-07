@@ -320,7 +320,8 @@ public:
     {
         (void)commitPipe;
         (void)reqPipe;
-        static_assert(sizeof(T) <= sizeof(uint64_t), "WriteValueNbi supports inline values up to 8 bytes");
+        static_assert(
+            sizeof(T) <= AivSim::AIV_WQE_INLINE_MAX_BYTES, "WriteValueNbi inline value must fit the WQE inline area");
         AivSim::SimUrmaChannelState* state = HcommSim::LookupChannel(channel, "WriteValueNbi");
         if (state == nullptr) {
             return HcommSim::HCOMM_SIM_FAILED;

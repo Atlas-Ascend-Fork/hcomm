@@ -505,14 +505,14 @@ aclError aclrtMalloc(void** devPtr, size_t size, aclrtMemMallocPolicy policy)
 
 aclError aclrtMallocAlign32(void** devPtr, size_t size, aclrtMemMallocPolicy policy)
 {
-    HCCL_VM_INFO("..");
+    HCCL_VM_DEBUG("..");
     size_t realSize = ((size + 31) / 32) * 32;
     return aclrtMalloc(devPtr, realSize, policy);
 }
 
 aclError aclrtMallocCached(void** devPtr, size_t size, aclrtMemMallocPolicy policy)
 {
-    HCCL_VM_INFO("..");
+    HCCL_VM_DEBUG("..");
     return aclrtMalloc(devPtr, size, policy);
 }
 
@@ -520,7 +520,7 @@ aclError aclrtMemFlush(void* devPtr, size_t size)
 {
     (void)devPtr;
     (void)size;
-    HCCL_VM_INFO("..");
+    HCCL_VM_DEBUG("..");
     return ACL_SUCCESS;
 }
 
@@ -528,7 +528,7 @@ aclError aclrtMemInvalidate(void* devPtr, size_t size)
 {
     (void)devPtr;
     (void)size;
-    HCCL_VM_INFO("..");
+    HCCL_VM_DEBUG("..");
     return ACL_SUCCESS;
 }
 
@@ -544,21 +544,21 @@ aclError aclrtMemP2PMap(void* devPtr, size_t size, int32_t dstDevId, uint64_t fl
     (void)size;
     (void)dstDevId;
     (void)flags;
-    HCCL_VM_INFO("..");
+    HCCL_VM_DEBUG("..");
     return ACL_SUCCESS;
 }
 
 aclError aclrtMallocWithCfg(void** devPtr, size_t size, aclrtMemMallocPolicy policy, aclrtMallocConfig* cfg)
 {
     (void)cfg;
-    HCCL_VM_INFO("..");
+    HCCL_VM_DEBUG("..");
     return aclrtMalloc(devPtr, size, policy);
 }
 
 aclError aclrtMallocForTaskScheduler(void** devPtr, size_t size, aclrtMemMallocPolicy policy, aclrtMallocConfig* cfg)
 {
     (void)cfg;
-    HCCL_VM_INFO("..");
+    HCCL_VM_DEBUG("..");
     return aclrtMalloc(devPtr, size, policy);
 }
 
@@ -685,7 +685,7 @@ aclError aclrtMemset(void* devPtr, size_t maxCount, int32_t value, size_t count)
 aclError aclrtMemsetAsync(void* devPtr, size_t maxCount, int32_t value, size_t count, aclrtStream stream)
 {
     (void)stream;
-    HCCL_VM_INFO("..");
+    HCCL_VM_DEBUG("..");
     // 当前先不生成任务，后续有需要再根据实际情况生成任务
     return aclrtMemset(devPtr, maxCount, value, count);
 }

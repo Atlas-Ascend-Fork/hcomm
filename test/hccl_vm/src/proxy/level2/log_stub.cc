@@ -15,6 +15,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 
 #include "sim_log.h"
@@ -50,6 +51,25 @@ int32_t acllogCheckDebugLevel(int32_t moduleId, int32_t logLevel)
     return 1;
 }
 
+// 业务日志门槛：ASCEND_GLOBAL_LOG_LEVEL（0=debug 1=info 2=warning 3=error 4=null），未设置/非法默认 3=ERROR。
+static int BusinessLogThreshold()
+{
+    static const int threshold = [] {
+        const char* value = getenv("ASCEND_GLOBAL_LOG_LEVEL");
+        if (value == nullptr || *value == '\0') {
+            return 3; // 默认 ERROR
+        }
+        char* end = nullptr;
+        const long parsed = std::strtol(value, &end, 10);
+        if (end != value && *end == '\0' && parsed >= 0 && parsed <= 4) {
+            return static_cast<int>(parsed);
+        }
+        std::fprintf(stderr, "[HCCL-VM][WARN] invalid ASCEND_GLOBAL_LOG_LEVEL=[%s]; use default 3(ERROR)\n", value);
+        return 3;
+    }();
+    return threshold;
+}
+
 void DlogPrintStub(int level, int moduleId, const char* msgBuffer)
 {
     std::call_once(log_initialized_flag, []() {
@@ -59,6 +79,35 @@ void DlogPrintStub(int level, int moduleId, const char* msgBuffer)
         LogConfig config = LoadLogConfig("proxy");
         InitLogger(config);
     });
+
+    // stub：业务日志按 ASCEND_GLOBAL_LOG_LEVEL 过滤（默认 3=ERROR）后直写 sink；cann device 走 g_cannModuleLevels。
+    if (hcclvm::g_logWriter == nullptr) {
+        if (g_logger == nullptr) {
+            return;
+        }
+        const int threshold = BusinessLogThreshold();
+        // CANN 语义：4=NULL 不输出任何日志；0-3 只放行级别不低于门槛的日志
+        if (threshold >= 4 || level < threshold) {
+            return;
+        }
+        spdlog::level::level_enum outLevel = spdlog::level::trace;
+        if (level == 0) {
+            outLevel = spdlog::level::debug;
+        } else if (level == 1) {
+            outLevel = spdlog::level::info;
+        } else if (level == 2) {
+            outLevel = spdlog::level::warn;
+        } else if (level == 3) {
+            outLevel = spdlog::level::err;
+        }
+        // 只输出业务侧原本的 msgBuffer（自带 [文件:行号][pid][模块] 前缀），不附加模拟器自身信息。
+        const std::string text(msgBuffer);
+        const spdlog::details::log_msg msg(spdlog::source_loc{}, g_logger->name(), outLevel, text);
+        for (const auto& sink : g_logger->sinks()) {
+            sink->log(msg);
+        }
+        return;
+    }
 
     switch (level) {
         case 0:

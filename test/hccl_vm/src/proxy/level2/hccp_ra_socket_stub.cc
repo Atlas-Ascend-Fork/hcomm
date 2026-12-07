@@ -263,16 +263,16 @@ int RaSocketInit(int mode, struct rdev rdevInfo, void** socketHandle)
         using InitFunc = int (*)(int, struct rdev, void**);
         const auto realInit = reinterpret_cast<InitFunc>(sim::DlsymRealWithFallback("RaSocketInit", "libra.so"));
         if (realInit == nullptr) {
-            HCCL_VM_ERROR("[RASOCKET_STUB] PEER_ONLINE real RaSocketInit unavailable");
+            HCCL_VM_ERROR("PEER_ONLINE real RaSocketInit unavailable");
             return -1;
         }
         const int ret = realInit(mode, rdevInfo, socketHandle);
         if (ret != 0) {
-            HCCL_VM_ERROR("[RASOCKET_STUB] PEER_ONLINE real RaSocketInit failed: {}", ret);
+            HCCL_VM_ERROR("PEER_ONLINE real RaSocketInit failed: {}", ret);
             return ret;
         }
         RegisterSocketMode(*socketHandle, NETWORK_PEER_ONLINE);
-        HCCL_VM_INFO("[RASOCKET_STUB] PEER_ONLINE real socketHandle:{:p} registered", *socketHandle);
+        HCCL_VM_INFO("PEER_ONLINE real socketHandle:{:p} registered", *socketHandle);
         return 0;
     } else {
         sim::runtime::Device device{};
@@ -331,19 +331,19 @@ int RaSocketDeinit(void* socketHandle)
     if (mode < 0) {
         // 重复 Deinit 或调用方传入未登记句柄时按幂等 no-op 处理，避免重复释放；
         // 正常晚期清理所需的 mode 登记由 process-lifetime SocketModeMap 保证。
-        HCCL_VM_WARN("[RASOCKET_STUB] deinit unregistered socketHandle:{:p}, tolerate as no-op", socketHandle);
+        HCCL_VM_WARN("deinit unregistered socketHandle:{:p}, tolerate as no-op", socketHandle);
         return 0;
     }
     if (mode == NETWORK_PEER_ONLINE) {
         using DeinitFunc = int (*)(void*);
         const auto realDeinit = reinterpret_cast<DeinitFunc>(sim::DlsymRealWithFallback("RaSocketDeinit", "libra.so"));
         if (realDeinit == nullptr) {
-            HCCL_VM_ERROR("[RASOCKET_STUB] PEER_ONLINE real RaSocketDeinit unavailable");
+            HCCL_VM_ERROR("PEER_ONLINE real RaSocketDeinit unavailable");
             return -1;
         }
         const int ret = realDeinit(socketHandle);
         UnregisterSocketMode(socketHandle);
-        HCCL_VM_INFO("[RASOCKET_STUB] PEER_ONLINE real deinit socketHandle:{:p} ret:{}", socketHandle, ret);
+        HCCL_VM_INFO("PEER_ONLINE real deinit socketHandle:{:p}", socketHandle);
         return ret;
     } else {
         auto* info = static_cast<SocketInfo*>(socketHandle);
@@ -381,7 +381,7 @@ int RaSocketListenStart(struct SocketListenInfoT conn[], uint32_t num)
     for (uint32_t i = 0; i < num; i++) {
         const int mode = QuerySocketMode(conn[i].socketHandle);
         if (mode < 0) {
-            HCCL_VM_ERROR("[RASOCKET_STUB] listenStart unregistered socketHandle:{:p}, refused", conn[i].socketHandle);
+            HCCL_VM_ERROR("listenStart unregistered socketHandle:{:p}, refused", conn[i].socketHandle);
             return -1;
         }
         if (mode == NETWORK_PEER_ONLINE) {
@@ -389,11 +389,11 @@ int RaSocketListenStart(struct SocketListenInfoT conn[], uint32_t num)
             const auto realFunc
                 = reinterpret_cast<ListenStartFunc>(sim::DlsymRealWithFallback("RaSocketListenStart", "libra.so"));
             if (realFunc == nullptr) {
-                HCCL_VM_ERROR("[RASOCKET_STUB] PEER_ONLINE real RaSocketListenStart unavailable");
+                HCCL_VM_ERROR("PEER_ONLINE real RaSocketListenStart unavailable");
                 return -1;
             }
             const int ret = realFunc(&conn[i], 1);
-            HCCL_VM_INFO("[RASOCKET_STUB] PEER_ONLINE listenStart socketHandle:{:p} ret:{}", conn[i].socketHandle, ret);
+            HCCL_VM_INFO("PEER_ONLINE listenStart socketHandle:{:p}", conn[i].socketHandle);
             if (ret != 0) {
                 return ret;
             }
@@ -414,7 +414,7 @@ int RaSocketListenStop(struct SocketListenInfoT conn[], unsigned int num)
     for (uint32_t i = 0; i < num; i++) {
         const int mode = QuerySocketMode(conn[i].socketHandle);
         if (mode < 0) {
-            HCCL_VM_ERROR("[RASOCKET_STUB] listenStop unregistered socketHandle:{:p}, refused", conn[i].socketHandle);
+            HCCL_VM_ERROR("listenStop unregistered socketHandle:{:p}, refused", conn[i].socketHandle);
             return -1;
         }
         if (mode == NETWORK_PEER_ONLINE) {
@@ -422,11 +422,11 @@ int RaSocketListenStop(struct SocketListenInfoT conn[], unsigned int num)
             const auto realFunc
                 = reinterpret_cast<ListenStopFunc>(sim::DlsymRealWithFallback("RaSocketListenStop", "libra.so"));
             if (realFunc == nullptr) {
-                HCCL_VM_ERROR("[RASOCKET_STUB] PEER_ONLINE real RaSocketListenStop unavailable");
+                HCCL_VM_ERROR("PEER_ONLINE real RaSocketListenStop unavailable");
                 return -1;
             }
             const int ret = realFunc(&conn[i], 1);
-            HCCL_VM_INFO("[RASOCKET_STUB] PEER_ONLINE listenStop socketHandle:{:p} ret:{}", conn[i].socketHandle, ret);
+            HCCL_VM_INFO("PEER_ONLINE listenStop socketHandle:{:p}", conn[i].socketHandle);
             if (ret != 0) {
                 return ret;
             }
@@ -451,7 +451,7 @@ int RaSocketBatchConnect(struct SocketConnectInfoT conn[], unsigned int num)
     for (unsigned int i = 0; i < num; i++) {
         const int mode = QuerySocketMode(conn[i].socketHandle);
         if (mode < 0) {
-            HCCL_VM_ERROR("[RASOCKET_STUB] batchConnect unregistered socketHandle:{:p}, refused", conn[i].socketHandle);
+            HCCL_VM_ERROR("batchConnect unregistered socketHandle:{:p}, refused", conn[i].socketHandle);
             return -1;
         }
         if (mode == NETWORK_PEER_ONLINE) {
@@ -459,13 +459,11 @@ int RaSocketBatchConnect(struct SocketConnectInfoT conn[], unsigned int num)
             const auto realFunc
                 = reinterpret_cast<BatchConnectFunc>(sim::DlsymRealWithFallback("RaSocketBatchConnect", "libra.so"));
             if (realFunc == nullptr) {
-                HCCL_VM_ERROR("[RASOCKET_STUB] PEER_ONLINE real RaSocketBatchConnect unavailable");
+                HCCL_VM_ERROR("PEER_ONLINE real RaSocketBatchConnect unavailable");
                 return -1;
             }
             const int ret = realFunc(&conn[i], 1);
-            HCCL_VM_INFO(
-                "[RASOCKET_STUB] PEER_ONLINE batchConnect socketHandle:{:p} tag:{} ret:{}", conn[i].socketHandle,
-                conn[i].tag, ret);
+            HCCL_VM_INFO("PEER_ONLINE batchConnect socketHandle:{:p} tag:{}", conn[i].socketHandle, conn[i].tag);
             if (ret != 0) {
                 return ret;
             }
@@ -584,7 +582,7 @@ int RaGetSockets(unsigned int role, struct SocketInfoT conn[], unsigned int num,
     for (int i = 0; i < num; i++) {
         const int mode = QuerySocketMode(conn[i].socketHandle);
         if (mode < 0) {
-            HCCL_VM_ERROR("[RASOCKET_STUB] getSockets unregistered socketHandle:{:p}, refused", conn[i].socketHandle);
+            HCCL_VM_ERROR("getSockets unregistered socketHandle:{:p}, refused", conn[i].socketHandle);
             return -1;
         }
         if (mode == NETWORK_PEER_ONLINE) {
@@ -592,14 +590,14 @@ int RaGetSockets(unsigned int role, struct SocketInfoT conn[], unsigned int num,
             const auto realFunc
                 = reinterpret_cast<GetSocketsFunc>(sim::DlsymRealWithFallback("RaGetSockets", "libra.so"));
             if (realFunc == nullptr) {
-                HCCL_VM_ERROR("[RASOCKET_STUB] PEER_ONLINE real RaGetSockets unavailable");
+                HCCL_VM_ERROR("PEER_ONLINE real RaGetSockets unavailable");
                 return -1;
             }
             unsigned int realConnected = 0;
             const int ret = realFunc(role, &conn[i], 1, &realConnected);
             HCCL_VM_INFO(
-                "[RASOCKET_STUB] PEER_ONLINE getSockets socketHandle:{:p} tag:{} fdHandle:{:p} ret:{}",
-                conn[i].socketHandle, conn[i].tag, conn[i].fdHandle, ret);
+                "PEER_ONLINE getSockets socketHandle:{:p} tag:{} fdHandle:{:p}", conn[i].socketHandle, conn[i].tag,
+                conn[i].fdHandle);
             if (ret != 0) {
                 return ret;
             }
@@ -685,6 +683,7 @@ int RaGetSockets(unsigned int role, struct SocketInfoT conn[], unsigned int num,
             }
         }
     }
+    HCCL_VM_INFO("RaGetSockets role:{} num:{} connectedNum:{}", role, num, *connectedNum);
     return 0;
 }
 
@@ -697,17 +696,23 @@ int RaSocketBatchClose(struct SocketCloseInfoT conn[], unsigned int num)
             const auto realFunc
                 = reinterpret_cast<BatchCloseFunc>(sim::DlsymRealWithFallback("RaSocketBatchClose", "libra.so"));
             if (realFunc == nullptr) {
-                HCCL_VM_ERROR("[RASOCKET_STUB] PEER_ONLINE real RaSocketBatchClose unavailable");
+                HCCL_VM_ERROR("PEER_ONLINE real RaSocketBatchClose unavailable");
                 return -1;
             }
+            // 真实库 close 会清零传出参数 fdHandle，注销/日志须用调用前快照
+            void* fdSnapshot = conn[i].fdHandle;
             const int ret = realFunc(&conn[i], 1);
-            UnregisterFdMode(conn[i].fdHandle);
-            HCCL_VM_INFO("[RASOCKET_STUB] PEER_ONLINE batchClose fdHandle:{:p} ret:{}", conn[i].fdHandle, ret);
+            UnregisterFdMode(fdSnapshot);
+            HCCL_VM_INFO("PEER_ONLINE batchClose fdHandle:{:p}", fdSnapshot);
             if (ret != 0) {
                 return ret;
             }
         } else {
             auto* fd = static_cast<FdInfo*>(conn[i].fdHandle);
+            if (fd == nullptr) {
+                HCCL_VM_ERROR("batchClose null/unregistered fdHandle:{:p}, refused", conn[i].fdHandle);
+                return -1;
+            }
             if (fd->tag.rfind(KUB_MEM_LSA_TAG, 0) == 0) { // 环 fd 关闭：状态复位，防跨通信域串用
                 g_ubmemPacket.clear();
                 g_ubmemTeamSize = 0;
@@ -756,6 +761,7 @@ int RaSocketBatchClose(struct SocketCloseInfoT conn[], unsigned int num)
             delete fd;
         }
     }
+    HCCL_VM_INFO("RaSocketBatchClose num:{}", num);
     return 0;
 }
 
@@ -764,7 +770,7 @@ int RaSocketBatchAbort(struct SocketConnectInfoT conn[], unsigned int num)
     for (unsigned int i = 0; i < num; i++) {
         const int mode = QuerySocketMode(conn[i].socketHandle);
         if (mode < 0) {
-            HCCL_VM_ERROR("[RASOCKET_STUB] batchAbort unregistered socketHandle:{:p}, refused", conn[i].socketHandle);
+            HCCL_VM_ERROR("batchAbort unregistered socketHandle:{:p}, refused", conn[i].socketHandle);
             return -1;
         }
         if (mode == NETWORK_PEER_ONLINE) {
@@ -772,11 +778,11 @@ int RaSocketBatchAbort(struct SocketConnectInfoT conn[], unsigned int num)
             const auto realFunc
                 = reinterpret_cast<BatchAbortFunc>(sim::DlsymRealWithFallback("RaSocketBatchAbort", "libra.so"));
             if (realFunc == nullptr) {
-                HCCL_VM_ERROR("[RASOCKET_STUB] PEER_ONLINE real RaSocketBatchAbort unavailable");
+                HCCL_VM_ERROR("PEER_ONLINE real RaSocketBatchAbort unavailable");
                 return -1;
             }
             const int ret = realFunc(&conn[i], 1);
-            HCCL_VM_INFO("[RASOCKET_STUB] PEER_ONLINE batchAbort socketHandle:{:p} ret:{}", conn[i].socketHandle, ret);
+            HCCL_VM_INFO("PEER_ONLINE batchAbort socketHandle:{:p}", conn[i].socketHandle);
             if (ret != 0) {
                 return ret;
             }
@@ -794,8 +800,7 @@ int RaSocketBatchDisconnectNorm(
     for (unsigned int i = 0; i < num; i++) {
         const int mode = QuerySocketMode(socketHandleArray[i]);
         if (mode < 0) {
-            HCCL_VM_ERROR(
-                "[RASOCKET_STUB] disconnectNorm unregistered socketHandle:{:p}, refused", socketHandleArray[i]);
+            HCCL_VM_ERROR("disconnectNorm unregistered socketHandle:{:p}, refused", socketHandleArray[i]);
             return -1;
         }
         if (mode == NETWORK_PEER_ONLINE) {
@@ -803,13 +808,14 @@ int RaSocketBatchDisconnectNorm(
             const auto realFunc = reinterpret_cast<DisconnectNormFunc>(
                 sim::DlsymRealWithFallback("RaSocketBatchDisconnectNorm", "libra.so"));
             if (realFunc == nullptr) {
-                HCCL_VM_ERROR("[RASOCKET_STUB] PEER_ONLINE real RaSocketBatchDisconnectNorm unavailable");
+                HCCL_VM_ERROR("PEER_ONLINE real RaSocketBatchDisconnectNorm unavailable");
                 return -1;
             }
+            // 同上：先快照；断开后 wrap 仍存活，mode 由 RaSocketDeinit 注销
+            void* sockSnapshot = socketHandleArray[i];
             unsigned int realErrNum = 0;
             const int ret = realFunc(&socketHandleArray[i], 1, &errInfoArray[*errNum], &realErrNum);
-            HCCL_VM_INFO(
-                "[RASOCKET_STUB] PEER_ONLINE disconnectNorm socketHandle:{:p} ret:{}", socketHandleArray[i], ret);
+            HCCL_VM_INFO("PEER_ONLINE disconnectNorm socketHandle:{:p}", sockSnapshot);
             if (ret != 0) {
                 *errNum += realErrNum;
                 return ret;
@@ -846,12 +852,17 @@ int RaSocketSend(const void* fdHandle, const void* data, unsigned long long size
         using SendFunc = int (*)(const void*, const void*, unsigned long long, unsigned long long*);
         const auto realFunc = reinterpret_cast<SendFunc>(sim::DlsymRealWithFallback("RaSocketSend", "libra.so"));
         if (realFunc == nullptr) {
-            HCCL_VM_ERROR("[RASOCKET_STUB] PEER_ONLINE real RaSocketSend unavailable");
+            HCCL_VM_ERROR("PEER_ONLINE real RaSocketSend unavailable");
             return -1;
         }
         return realFunc(fdHandle, data, size, sentSize);
     } else {
         auto* fd = const_cast<FdInfo*>(static_cast<const FdInfo*>(fdHandle));
+        if (fd == nullptr) {
+            // 未登记句柄：拒绝而非解引用
+            HCCL_VM_ERROR("send null/unregistered fdHandle:{:p}, refused", fdHandle);
+            return -1;
+        }
         if (sim::IsEstimateMode() && fd != nullptr) {
             // 时序关联——RaGetQpAttr已记录待绑QP, 此刻绑定到本socket真实对端
             BindDpuPendingQps(fd->peerDeviceId, fd->peerEid, fd->localEid);
@@ -874,7 +885,7 @@ int RaSocketSend(const void* fdHandle, const void* data, unsigned long long size
         *sentSize = ret;
         if (ret > 0) {
             fd->totalSent += static_cast<uint64_t>(ret);
-            HCCL_VM_INFO(" send tag:{} slotIdx:{} size:{} totalSent:{}", fd->tag, fd->slot_idx, ret, fd->totalSent);
+            HCCL_VM_DEBUG(" send tag:{} slotIdx:{} size:{} totalSent:{}", fd->tag, fd->slot_idx, ret, fd->totalSent);
         }
         return 0;
     }
@@ -887,12 +898,17 @@ int RaSocketRecv(const void* fdHandle, void* data, unsigned long long size, unsi
         using RecvFunc = int (*)(const void*, void*, unsigned long long, unsigned long long*);
         const auto realFunc = reinterpret_cast<RecvFunc>(sim::DlsymRealWithFallback("RaSocketRecv", "libra.so"));
         if (realFunc == nullptr) {
-            HCCL_VM_ERROR("[RASOCKET_STUB] PEER_ONLINE real RaSocketRecv unavailable");
+            HCCL_VM_ERROR("PEER_ONLINE real RaSocketRecv unavailable");
             return -1;
         }
         return realFunc(fdHandle, data, size, receivedSize);
     } else {
         auto* fd = const_cast<FdInfo*>(static_cast<const FdInfo*>(fdHandle));
+        if (fd == nullptr) {
+            // 未登记句柄：拒绝而非解引用
+            HCCL_VM_ERROR("recv null/unregistered fdHandle:{:p}, refused", fdHandle);
+            return -1;
+        }
         if (sim::IsEstimateMode() && fd != nullptr) {
             (void)HandleUbmemLsaRingEstimate(fd, nullptr, 0U); // LSA 环按需应答（收一条给一条）
             // 幻影对端：空槽不再返回 SOCK_EAGAIN，改为从镜像字节流按序排出对端消息
@@ -919,7 +935,8 @@ int RaSocketRecv(const void* fdHandle, void* data, unsigned long long size, unsi
         *receivedSize = ret;
         if (ret > 0) {
             fd->totalReceived += static_cast<uint64_t>(ret);
-            HCCL_VM_INFO(" recv tag:{} slotIdx:{} size:{} totalRecv:{}", fd->tag, fd->slot_idx, ret, fd->totalReceived);
+            HCCL_VM_DEBUG(
+                " recv tag:{} slotIdx:{} size:{} totalRecv:{}", fd->tag, fd->slot_idx, ret, fd->totalReceived);
         }
         return 0;
     }
@@ -932,7 +949,7 @@ int RaEpollCtlAdd(const void* fdHandle, enum RaEpollEvent event)
         using EpollCtlFunc = int (*)(const void*, enum RaEpollEvent);
         const auto realFunc = reinterpret_cast<EpollCtlFunc>(sim::DlsymRealWithFallback("RaEpollCtlAdd", "libra.so"));
         if (realFunc == nullptr) {
-            HCCL_VM_ERROR("[RASOCKET_STUB] PEER_ONLINE real RaEpollCtlAdd unavailable");
+            HCCL_VM_ERROR("PEER_ONLINE real RaEpollCtlAdd unavailable");
             return -1;
         }
         return realFunc(fdHandle, event);
@@ -951,7 +968,7 @@ int RaEpollCtlMod(const void* fdHandle, enum RaEpollEvent event)
         using EpollCtlFunc = int (*)(const void*, enum RaEpollEvent);
         const auto realFunc = reinterpret_cast<EpollCtlFunc>(sim::DlsymRealWithFallback("RaEpollCtlMod", "libra.so"));
         if (realFunc == nullptr) {
-            HCCL_VM_ERROR("[RASOCKET_STUB] PEER_ONLINE real RaEpollCtlMod unavailable");
+            HCCL_VM_ERROR("PEER_ONLINE real RaEpollCtlMod unavailable");
             return -1;
         }
         return realFunc(fdHandle, event);
@@ -969,7 +986,7 @@ int RaEpollCtlDel(const void* fdHandle)
         using EpollCtlFunc = int (*)(const void*);
         const auto realFunc = reinterpret_cast<EpollCtlFunc>(sim::DlsymRealWithFallback("RaEpollCtlDel", "libra.so"));
         if (realFunc == nullptr) {
-            HCCL_VM_ERROR("[RASOCKET_STUB] PEER_ONLINE real RaEpollCtlDel unavailable");
+            HCCL_VM_ERROR("PEER_ONLINE real RaEpollCtlDel unavailable");
             return -1;
         }
         return realFunc(fdHandle);
@@ -987,7 +1004,7 @@ int RaSetTcpRecvCallback(const void* socketHandle, const void* callback)
         const auto realFunc
             = reinterpret_cast<SetCallbackFunc>(sim::DlsymRealWithFallback("RaSetTcpRecvCallback", "libra.so"));
         if (realFunc == nullptr) {
-            HCCL_VM_ERROR("[RASOCKET_STUB] PEER_ONLINE real RaSetTcpRecvCallback unavailable");
+            HCCL_VM_ERROR("PEER_ONLINE real RaSetTcpRecvCallback unavailable");
             return -1;
         }
         return realFunc(socketHandle, callback);
@@ -1009,8 +1026,7 @@ int RaExChangeDataAsync(struct SocketExchInfo sockExchInfoArray[], unsigned int 
         const int mode = QuerySocketMode(sockExchInfoArray[i].socketHandle);
         if (mode < 0) {
             HCCL_VM_ERROR(
-                "[RASOCKET_STUB] exChangeDataAsync unregistered socketHandle:{:p}, refused",
-                sockExchInfoArray[i].socketHandle);
+                "exChangeDataAsync unregistered socketHandle:{:p}, refused", sockExchInfoArray[i].socketHandle);
             return -1;
         }
         if (mode == NETWORK_PEER_ONLINE) {
@@ -1022,13 +1038,13 @@ int RaExChangeDataAsync(struct SocketExchInfo sockExchInfoArray[], unsigned int 
         const auto realFunc
             = reinterpret_cast<ExChangeFunc>(sim::DlsymRealWithFallback("RaExChangeDataAsync", "libra.so"));
         if (realFunc == nullptr) {
-            HCCL_VM_ERROR("[RASOCKET_STUB] PEER_ONLINE real RaExChangeDataAsync unavailable");
+            HCCL_VM_ERROR("PEER_ONLINE real RaExChangeDataAsync unavailable");
             return -1;
         }
         // 混合批不允许(真实函数处理全部条目的 socketHandle 语义), 混合场景上游不应出现
         for (unsigned int i = 0; i < num; i++) {
             if (QuerySocketMode(sockExchInfoArray[i].socketHandle) != NETWORK_PEER_ONLINE) {
-                HCCL_VM_ERROR("[RASOCKET_STUB] exChangeDataAsync mixed-mode batch refused");
+                HCCL_VM_ERROR("exChangeDataAsync mixed-mode batch refused");
                 return -1;
             }
         }

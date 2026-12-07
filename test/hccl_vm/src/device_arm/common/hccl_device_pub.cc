@@ -50,7 +50,7 @@ char g_crash_file_name[64] = "crash_default.log";
 
 HcclVmResult SetCurRankId(uint32_t rankId)
 {
-    HCCL_VM_INFO("SetCurRankId, old rankId: {}, new rankId: {}", g_rankId, rankId);
+    HCCL_VM_INFO("old rankId: {}, new rankId: {}", g_rankId, rankId);
     g_rankId = rankId;
     return HcclVmResult::HCCL_SIM_SUCCESS;
 }
@@ -63,7 +63,7 @@ HcclVmResult GetCurRankId(uint32_t* rankId)
 
 void SetCurDeviceKey(uint32_t deviceKey)
 {
-    HCCL_VM_INFO("SetCurDeviceKey, old deviceKey: {}, new deviceKey: {}", g_deviceKey, deviceKey);
+    HCCL_VM_INFO("old deviceKey: {}, new deviceKey: {}", g_deviceKey, deviceKey);
     g_deviceKey = deviceKey;
 }
 

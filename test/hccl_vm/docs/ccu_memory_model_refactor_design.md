@@ -361,12 +361,13 @@ compute:                              # T10 占位，本期不消费（O7）
   ai_cpu_num: 0
 bandwidth:                            # T11 已落地：light_performance 第二期收敛（Python 侧消费，C++ 加载器仍不解析）
   port_gbps:                          # 端口速率常数表 linktype × port_type → GBps；per-port 带宽运行时派生
+                                       # （端口宽度 x2/x4 只由 port_type 决定——server 级声明、缺省 x4，
+                                       #  与端口是否有 Link 记录无关；无记录端口 linktype 缺省取 clos）
     direct: {x4: 53.125, x2: 26.5625} # A5 为 {direct: {x4: 48.0}, clos: {x4: 53.125}}
     clos:   {x4: 53.125, x2: 26.5625}
   hbm_gbps: 4000.0
   hbm_utilization: 0.7
   hbm_latency_us: 0.05
-  default_port_gbps: 53.125
   d2h_gbps: 50.0
   d2h_utilization: 0.8
   notify_latency_us:                  # 原 sim_config.json 4 项（文件已删除）
@@ -432,7 +433,7 @@ bandwidth:                            # T11 已落地：light_performance 第二
 | T8 | `ccu.reserved_sync_slots` | 跨 rank 同步预留槽数 | ✅ 4 | ✅ 4 | 沿用 L1 `SYNC_SLOT_NUM=4`（`ccu_level1_res.h:250`）。⚠ L1 实为 per-type 三水位（`:293-295` xn/gsa/cke 各 4），本标量语义是"统一作用于三类"；若未来需分别配置须改为映射形式 |
 | T9 | ~~`caps`~~ → `DeviceSpec::GetCaps()` | 上报 hcomm 的能力口径**不入 yaml**，由库推导 | ✅ 推导值与 `hccp_ccu_stub.cc:98-125` **10/10 命中** | ✅ 与 `:69-96` **10/10 命中** | 消除"同一数字两处维护"；原校验 6 取消。推导值同时作为 T5/T7 的**交叉验证**：不命中即说明 regions 填错 |
 | T10 | `compute` | `ai_core_num` / `vector_core_num` / `ai_cpu_num` | ⏸ 占位（0，不消费） | ⏸ 占位 | O7：第二期落 `TaskSchedulerDevice`/`ComputeDie` 表 |
-| T11 | `bandwidth` | `port_gbps`（linktype×port_type 速率常数表）/ `hbm_gbps` / `hbm_utilization` / `hbm_latency_us` / `default_port_gbps` / `d2h_gbps` / `d2h_utilization` / `notify_latency_us`（4 项）/ `utilization`（利用率标定，按芯片代际各自标定） | ✅ 已落地 | ✅ 已落地（占位 0.0 → 收敛值） | **第二期已收敛 `light_performance/sim_config.json` 与 `bw_profile.json`（两文件已删除）**：Python 插件经 `device_spec.py` 直读 yaml（per-port 静态表废除，带宽 = `port_gbps[linktype][port_type]` 运行时派生，linktype 来自 db `Link.type`+`EndPointPortMapping`+`Port` join；notify 时延与利用率标定同段注入）；C++ 加载器仍不解析本段（S6 落库时补） |
+| T11 | `bandwidth` | `port_gbps`（linktype×port_type 速率常数表）/ `hbm_gbps` / `hbm_utilization` / `hbm_latency_us` / `d2h_gbps` / `d2h_utilization` / `notify_latency_us`（4 项）/ `utilization`（利用率标定，按芯片代际各自标定） | ✅ 已落地 | ✅ 已落地（占位 0.0 → 收敛值） | **第二期已收敛 `light_performance/sim_config.json` 与 `bw_profile.json`（两文件已删除）**：Python 插件经 `device_spec.py` 直读 yaml（per-port 静态表废除，带宽 = `port_gbps[linktype][port_type]` 运行时派生，linktype 来自 db `Link.type`+`EndPointPortMapping`+`Port` join；notify 时延与利用率标定同段注入；~~`default_port_gbps`~~ 静态默认带宽键已删除——device spec 为必选项，定位失败 fail-fast，无默认回退）；C++ 加载器仍不解析本段（S6 落库时补） |
 | T12 | 未来芯片 | 新 soc 文件 / `die_num>2` / 新区域增删 / **CCU_V3** | — | — | O4：本期 `die_num` 仅支持 1/2。**V3 扩展位**：`CCU_V3_RESOURCE_SIZE=128 MiB`、CCUA 4→8、`XN_TOTAL_NUM_LIMIT=16K`、`CKE_TOTAL_NUM_LIMIT=2048`、私有/共享双区 + per-block 起始 id（`CcuResSpecInfo`，`ccu_res_specs.h:95-135`）。现有 `regions` 列表 + `ms.ccua_num` 可表达 CCUA 与容量变化，但分块语义需新增 `ccu.blocks`/`ccu.shared` 段（S1 预留、不填不消费）；`ccu_version` 枚举须含 `CCU_V3` |
 | **T13** | ~~`ccu.regions[WQE]`~~ | **WQE / SQ buffer 区**：位置与偏移**未经硬件规格确认**，本期**不建模** | ➖ 不建模 | ➖ 不建模 | ⚠ **TODO（O12）**：hcomm 侧确有计算路径 —— `ccu_res_specs.h:32` `CCU_V1_WQE_BASIC_BLOCK_OFFSET = 0x1000000`；`ccu_jetty_ctx_mgr.cc:149` `GetSqeBuffVa` → `:172` `sqeBuffVa = ccuResBaseVa + 0x1000000 + jettyCtxId × CCU_SQ_BUFFER_SIZE(256K)`；`:222` 由 `jettyType == CCUM_CACHED_JETTY` 触发、**非版本门控**（V1/V2 共用）。确认后手动加一条 region（`offset 0x1000000, size 128×256K = 32 MiB, entry_size 0x40000, count 128`）并复核校验 8 |
 

@@ -70,7 +70,8 @@ HcclVmResult StorageManager::PrintAllRankInputBuffer()
             auto srcAddr = sim::AcquireDevPtrInNoHostProcess((void*)startAddr, srcPhyMem);
             if (srcAddr == nullptr) {
                 HCCL_VM_ERROR(
-                    "无法获取startAddr的设备地址(addr= {:x})！", reinterpret_cast<uintptr_t>((void*)startAddr));
+                    "Failed to get device address of startAddr (addr={:x})!",
+                    reinterpret_cast<uintptr_t>((void*)startAddr));
                 return HcclVmResult::HCCL_SIM_E_INTERNAL;
             }
             m_allPhyMem.push_back(srcPhyMem);
@@ -332,7 +333,8 @@ HcclVmResult StorageManager::InitCcuResource(std::vector<sim::operation::CcuInst
             uint64_t baseAddr = 0;
             if (!sim::runtime::GetCcuResourceBaseAddr(rankId, dieId, baseAddr) || baseAddr == 0) {
                 HCCL_VM_ERROR(
-                    "resolve ccu resource base addr failed: rankId={} dieId={}（写入 0，不回退假地址）", rankId, dieId);
+                    "resolve ccu resource base addr failed: rankId={} dieId={} (write 0, no fallback to fake address)",
+                    rankId, dieId);
                 baseAddr = 0;
             }
             ccuResourceBaseAddr.push_back(baseAddr);

@@ -23,7 +23,7 @@ extern "C" {
 
 HcclResult CheckCcuResNegotiationC(HcclComm comm, const void* param, bool localResAvailable)
 {
-    HCCL_VM_INFO("this func is empty");
+    HCCL_VM_DEBUG("this func is empty");
     if (!localResAvailable) {
         return HcclResult::HCCL_E_UNAVAIL;
     }
@@ -33,7 +33,7 @@ HcclResult CheckCcuResNegotiationC(HcclComm comm, const void* param, bool localR
 HcclResult
 CheckCcuParamAndFallbackC(HcclComm comm, void* param, void** topoInfo, char* algNameBuf, uint32_t algNameBufLen)
 {
-    HCCL_VM_INFO("this func is empty");
+    HCCL_VM_DEBUG("this func is empty");
     return HcclResult::HCCL_SUCCESS;
 }
 
@@ -41,7 +41,7 @@ HcclResult NegotiateCommC(
     HcclComm comm, const char* typeTag, int op, const void* sendBuf, uint64_t sendSize, void* recvBuf,
     uint64_t recvSize)
 {
-    HCCL_VM_INFO("this func is empty");
+    HCCL_VM_DEBUG("this func is empty");
     return HcclResult::HCCL_SUCCESS;
 }
 

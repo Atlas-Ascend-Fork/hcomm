@@ -53,6 +53,10 @@
                 <filteritem type="filename" name=".pre-commit-config.yaml" desc="skip pre-commit config"/>
                 <filteritem type="filename" name="OAT.xml" desc="skip OAT config"/>
                 <filteritem type="filename" name="*.md" desc="skip markdown documentation"/>
+                <!-- CheckerL2: PR auto-review tooling (internal CI scripts, not open-source deliverables) -->
+                <filteritem type="filepath" name="ai_skills/skills/pr-auto-review/.*" desc="PR auto-review skill sources and test fixtures"/>
+                <filteritem type="filepath" name=".gitcode/.*" desc="GitCode CI workflow and helper scripts"/>
+                <filteritem type="filename" name="*.diff" desc="skip diff test fixtures"/>
             </filefilter>
             <filefilter name="copyrightPolicyFilter" desc="Filters for copyright header policies">
             </filefilter>
