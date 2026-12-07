@@ -10,8 +10,12 @@
 
 #ifndef HCOMM_DFX_RES_PUB_H
 #define HCOMM_DFX_RES_PUB_H
+#include <algorithm>
+#include <cctype>
 #include <map>
+#include <set>
 #include <string>
+#include <vector>
 #include "hccl/hccl_types.h"
 #include <cstdint>
 #include "string_util.h"
@@ -204,6 +208,57 @@ inline std::string DfxTransportTypeToStr(uint8_t val)
         return "DfxTransportType(" + std::to_string(val) + ")";
     }
     return iter->second;
+}
+
+inline const std::vector<std::pair<std::string, std::string>>& GetAlgKeywordMap()
+{
+    static const std::vector<std::pair<std::string, std::string>> ALG_KEYWORD_MAP = {
+        {"parallel", "AlgType::PARALLEL"},
+        {"sequence", "AlgType::SEQUENCE"},
+        {"omnipipe", "AlgType::OMNIPIPE"},
+        {"pipeline", "AlgType::PIPELINE"},
+        {"pair_wise", "AlgType::PAIR_WISE"},
+        {"fullmesh", "AlgType::MESH"},
+        {"multi_ring", "AlgType::MULTI_RING"},
+        {"recursive_hd", "AlgType::RECURSIVE_HD"},
+        {"binary_hd", "AlgType::BINARY_HD"},
+        {"ahc_broke", "AlgType::AHC_BROKE"},
+        {"nhr_v1", "AlgType::NHR_V1"},
+        {"h-d", "AlgType::H-D"},
+        {"ahc", "AlgType::AHC"},
+        {"nhr", "AlgType::NHR"},
+        {"ring", "AlgType::RING"},
+        {"mesh", "AlgType::MESH"},
+        {"nb", "AlgType::NB"},
+    };
+    return ALG_KEYWORD_MAP;
+}
+
+inline std::string ParseAlgTypeNameFromTag(const std::string& algStr)
+{
+    std::string lowerAlgStr = algStr;
+    std::transform(lowerAlgStr.begin(), lowerAlgStr.end(), lowerAlgStr.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+
+    for (const auto& item : GetAlgKeywordMap()) {
+        if (lowerAlgStr.find(item.first) != std::string::npos) {
+            return item.second;
+        }
+    }
+    return "AlgType::NA";
+}
+
+inline const std::vector<std::string>& GetAlgTypeNames()
+{
+    static const std::vector<std::string> ALG_TYPE_NAMES = []() {
+        std::set<std::string> nameSet;
+        for (const auto& item : GetAlgKeywordMap()) {
+            nameSet.insert(item.second);
+        }
+        return std::vector<std::string>(nameSet.begin(), nameSet.end());
+    }();
+    return ALG_TYPE_NAMES;
 }
 
 } // namespace Hccl

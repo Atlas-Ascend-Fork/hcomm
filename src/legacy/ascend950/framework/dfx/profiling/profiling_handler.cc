@@ -11,6 +11,7 @@
 #include <cstring>
 #include <algorithm>
 #include "profiling_handler.h"
+#include "dfx/res_pub.h"
 #include "dlprof_function_v2.h"
 #include "exception_util.h"
 #include "internal_exception.h"
@@ -65,7 +66,10 @@ HcclResult ProfilingHandler::Init()
             HCCL_ERROR_CODE(HCCL_E_RUNTIME), ret);
         return HCCL_E_RUNTIME;
     }
-    cachedAlgTypeHashId_.store(GetProfHashId("AlgType::NHR", strlen("AlgType::NHR")));
+    cachedAlgTypeHashId_.store(GetProfHashId("AlgType::NA", strlen("AlgType::NA")));
+    for (const auto& name : GetAlgTypeNames()) {
+        algTypeNameHashCache_[name] = GetProfHashId(name.c_str(), name.length());
+    }
     initializedFlag_ = true;
     InitLog();
     return HCCL_SUCCESS;
@@ -935,7 +939,11 @@ void ProfilingHandler::ReportHcclOpInfo(uint64_t timeStamp, const DfxOpInfo& opI
     reporterData.data.hcclopInfo.relay = 0;
     reporterData.data.hcclopInfo.retry = 0;
     reporterData.data.hcclopInfo.dataType = opInfo.op_.dataType;
-    reporterData.data.hcclopInfo.algType = cachedAlgTypeHashId_.load();
+    std::string algSrc = opInfo.algType_.empty() ? opInfo.algTag_ : opInfo.algType_;
+    std::string algTypeName = ParseAlgTypeNameFromTag(algSrc);
+    auto algTypeIt = algTypeNameHashCache_.find(algTypeName);
+    reporterData.data.hcclopInfo.algType
+        = (algTypeIt != algTypeNameHashCache_.end()) ? algTypeIt->second : cachedAlgTypeHashId_.load();
     uint64_t groupName = GetProfHashId(opInfo.op_.opTag.c_str(), opInfo.op_.opTag.length());
     reporterData.data.hcclopInfo.groupName = groupName;
     u32 ranksize{0};
@@ -1022,7 +1030,7 @@ void ProfilingHandler::StartSubscribe(uint64_t profconfig)
 {
     HCCL_RUN_INFO("[Profiling][CommandHandle] profSwitch is[%llu]", profconfig);
     SetCachedCclTag();
-    cachedAlgTypeHashId_ = GetProfHashId("AlgType::NHR", strlen("AlgType::NHR"));
+    cachedAlgTypeHashId_ = GetProfHashId("AlgType::NA", strlen("AlgType::NA"));
 
     StartHostApiSubscribe();    // 上报AclApi和Mc2CommInfo的缓存数据
     StartTaskApiSubscribe();    // 上报TaskApi和NodeApi的缓存数据

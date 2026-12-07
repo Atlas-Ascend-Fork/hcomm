@@ -139,7 +139,7 @@ void CommunicatorImplLite::UnfoldOp(HcclKernelParamLite* kernelParam)
     UpdateUserStreamId(kernelParam);
     UpdateRes(kernelParam);
     UpdateDynamicOpData(kernelParam);
-    SetDfxOpInfo(beginTime);
+    SetDfxOpInfo(beginTime, kernelParam->algName);
 
     UpdateHDCommnicate(kernelParam);
     RegisterRtsqCallback();
@@ -489,13 +489,13 @@ void CommunicatorImplLite::InitCurrentOp(HcclKernelParamLite* kernelParam)
 }
 
 constexpr u32 TAILADDR_OFFSET_MULTIPLIER = 2;
-void CommunicatorImplLite::SetDfxOpInfo(uint64_t beginTime)
+void CommunicatorImplLite::SetDfxOpInfo(uint64_t beginTime, const std::string& algName)
 {
     u64 size = 4;
     auto dfxopInfo = std::make_shared<DfxOpInfo>();
     dfxopInfo->op_ = currentOp;
     dfxopInfo->tag_ = currentOp.opTag;
-    dfxopInfo->algType_ = AlgType{AlgType::MESH}.Describe();
+    dfxopInfo->algType_ = algName;
     dfxopInfo->commIndex_ = idIndex_;
     dfxopInfo->beginTime_ = beginTime;
     dfxopInfo->comm_ = this;

@@ -137,7 +137,7 @@ public:
     void InitCurrentOp(HcclKernelParamLite* kernelParam);
     void UpdateUserStreamId(HcclKernelParamLite* kernelParam);
     std::shared_ptr<InsQueue> GetInsQueue(HcclKernelParamLite* kernelParam);
-    void SetDfxOpInfo(uint64_t beginTime);
+    void SetDfxOpInfo(uint64_t beginTime, const std::string& algName);
 
 private:
     std::unique_ptr<StreamLiteMgr> streamLiteMgr = std::make_unique<StreamLiteMgr>();

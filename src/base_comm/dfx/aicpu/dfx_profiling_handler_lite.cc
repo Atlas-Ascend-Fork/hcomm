@@ -142,7 +142,10 @@ void DfxProfilingHandlerLite::InitHashCaches()
         taskTypeHashCache_[static_cast<uint32_t>(taskTypeValue)]
             = GetProfHashId(item.second.c_str(), item.second.length());
     }
-    cachedAlgTypeHashId_ = GetProfHashId("AlgType::NHR", strlen("AlgType::NHR"));
+    cachedAlgTypeHashId_ = GetProfHashId("AlgType::NA", strlen("AlgType::NA"));
+    for (const auto& name : GetAlgTypeNames()) {
+        algTypeNameHashCache_[name] = GetProfHashId(name.c_str(), name.length());
+    }
     for (const auto& item : OP_TYPE_NAME_MAP) {
         u8 opTypeValue = static_cast<u8>(item.first);
         if (opTypeHashCache_.find(opTypeValue) == opTypeHashCache_.end()) {
@@ -204,7 +207,9 @@ void DfxProfilingHandlerLite::ReportHcclOpInfo(const DfxDfxOpInfo& opInfo, const
     reporterData.timeStamp = ProfGetCurCpuTimestampLite();
     auto* hcclOpInfo = reinterpret_cast<MsprofAicpuHCCLOPInfo*>(reporterData.data);
 
-    hcclOpInfo->algType = cachedAlgTypeHashId_;
+    std::string algTypeName = ParseAlgTypeNameFromTag(std::string(opInfo.algTag));
+    auto algTypeIt = algTypeNameHashCache_.find(algTypeName);
+    hcclOpInfo->algType = (algTypeIt != algTypeNameHashCache_.end()) ? algTypeIt->second : cachedAlgTypeHashId_;
     hcclOpInfo->taskId = static_cast<uint32_t>(taskId);
     hcclOpInfo->streamId = streamId;
     hcclOpInfo->count = opInfo.count;

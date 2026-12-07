@@ -474,7 +474,7 @@ HcclResult AicpuUtils::RestoreOpRes(CommunicatorImplLite* communicatorImplLite)
     communicatorImplLite->UpdateLocBuffer(kernelParam_);
 
     uint64_t beginTime = ProfGetCurCpuTimestamp();
-    communicatorImplLite->SetDfxOpInfo(beginTime);
+    communicatorImplLite->SetDfxOpInfo(beginTime, kernelParam_->algName);
 
     // 使用op信息分配input，output
     communicatorImplLite->UpdateHDCommnicate(kernelParam_);

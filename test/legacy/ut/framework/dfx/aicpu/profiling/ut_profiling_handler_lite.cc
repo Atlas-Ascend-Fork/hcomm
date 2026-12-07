@@ -77,12 +77,15 @@ int32_t MsprofReportAdditionalInfo(uint32_t agingFlag, const VOID_PTR data, uint
         return value;
     }
 }
+
+uint64_t MsprofStr2Id(const char* hashInfo, size_t length) { return 1; }
 }
 
 // 全局状态为false：测试ReportHcclOpInfo接口
 TEST_F(ProfilingHandlerLiteTest, ReportHcclOpInfo_test)
 {
     ProfilingHandlerLite& handler = Hccl::ProfilingHandlerLite::GetInstance();
+    handler.Init();
     GlobalMirrorTasks& globalMirrorTasks = GlobalMirrorTasks::Instance();
     MirrorTaskManager mirrorTaskManager(0, &globalMirrorTasks, 0);
     std::shared_ptr<DfxOpInfo> dfxOpInfo = std::make_shared<DfxOpInfo>();
@@ -105,6 +108,7 @@ TEST_F(ProfilingHandlerLiteTest, ReportHcclOpInfo_test)
 TEST_F(ProfilingHandlerLiteTest, ReportHcclOpInfo1_test)
 {
     ProfilingHandlerLite& handler = Hccl::ProfilingHandlerLite::GetInstance();
+    handler.Init();
     GlobalMirrorTasks& globalMirrorTasks = GlobalMirrorTasks::Instance();
     MirrorTaskManager mirrorTaskManager(0, &globalMirrorTasks, 0);
     std::shared_ptr<DfxOpInfo> dfxOpInfo = std::make_shared<DfxOpInfo>();
@@ -127,6 +131,7 @@ TEST_F(ProfilingHandlerLiteTest, ReportHcclOpInfo1_test)
 TEST_F(ProfilingHandlerLiteTest, ReportHcclOpInfo2_test)
 {
     ProfilingHandlerLite& handler = Hccl::ProfilingHandlerLite::GetInstance();
+    handler.Init();
     GlobalMirrorTasks& globalMirrorTasks = GlobalMirrorTasks::Instance();
     MirrorTaskManager mirrorTaskManager(0, &globalMirrorTasks, 0);
     std::shared_ptr<DfxOpInfo> dfxOpInfo = std::make_shared<DfxOpInfo>();
