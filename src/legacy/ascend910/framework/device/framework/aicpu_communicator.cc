@@ -4859,11 +4859,11 @@ HcclResult HcclCommAicpu::CommitBSRStoredException(HcclOpExecFSM& fsmState, KfcE
     if (GetBSRSendOpExecException()) {
         bsrRetryOp_ = HCCL_SEND;
         errorCode = KfcError::kSdma;
-        HCCL_INFO("CommitBSRStoredException: send stream remain retry error.");
+        HCCL_INFO("CommitBSRStoredException: send stream needs retry.");
     } else if (GetBSRRecvOpExecException()) {
         bsrRetryOp_ = HCCL_RECV;
         errorCode = KfcError::kSdma;
-        HCCL_INFO("CommitBSRStoredException: recv stream remain retry error.");
+        HCCL_INFO("CommitBSRStoredException: recv stream needs retry.");
     }
 
     u32 retryCnt = (bsrRetryOp_ == HCCL_SEND) ? bsrSendRetryCnt_ : bsrRecvRetryCnt_;

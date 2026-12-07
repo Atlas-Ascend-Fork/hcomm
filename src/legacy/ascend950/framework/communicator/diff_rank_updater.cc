@@ -161,7 +161,7 @@ static HcclResult GetRankMapAndChangeMap(
 HcclResult Hccl::DiffRankUpdater(const char* changeInfo, RankTableInfo& rankTableInfo)
 {
     CHK_PTR_NULL(changeInfo);
-    HCCL_INFO("[%s] Start to update rankTableInfo by changeInfo changeInfo[%s]", __func__, changeInfo);
+    HCCL_INFO("[%s] Start to update rankTableInfo by changeInfo[%s]", __func__, changeInfo);
     rankTableInfo.Dump();
 
     hccl::ChangedRankInfo changeTable;

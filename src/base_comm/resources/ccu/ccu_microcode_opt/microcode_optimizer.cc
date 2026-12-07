@@ -81,7 +81,7 @@ namespace CcuOpt {
             const uint16_t inStart = input.startInstrId;
             for (size_t i = 0; i < input.instrVec.size(); ++i) {
                 HCCL_INFO(
-                    "[CcuMicrocodeOpt][optlog] input   [%3zu] gid=%u: %s", i, static_cast<unsigned>(inStart + i),
+                    "[CcuMicrocodeOpt][optlog] input [%3zu] gid=%u: %s", i, static_cast<unsigned>(inStart + i),
                     CcuRep::CcuV2::ParseInstrV2(input.instrVec.data() + i).c_str());
             }
         }
@@ -107,9 +107,8 @@ namespace CcuOpt {
                     srcTag = "N/A (mapping omitted)";
                 }
                 HCCL_INFO(
-                    "[CcuMicrocodeOpt][optlog] output  [%3zu] gid=%u <- %s : %s", i,
-                    static_cast<unsigned>(outStart + i), srcTag.c_str(),
-                    CcuRep::CcuV2::ParseInstrV2(output.instrVec.data() + i).c_str());
+                    "[CcuMicrocodeOpt][optlog] output [%3zu] gid=%u <- %s : %s", i, static_cast<unsigned>(outStart + i),
+                    srcTag.c_str(), CcuRep::CcuV2::ParseInstrV2(output.instrVec.data() + i).c_str());
             }
         }
 

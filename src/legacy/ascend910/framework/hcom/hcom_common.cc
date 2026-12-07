@@ -1180,7 +1180,7 @@ HcclResult HcomDestroy(void)
         if (ret == HCCL_SUCCESS) {
             HCCL_INFO("[Destroy][Result]hcomInfo[%u].pComm HcomDestroyOneDevice success.", i);
         } else {
-            HCCL_INFO("[Destroy][Result]hcomInfo[%u].pComm HcomDestroyOneDevice fail.", i);
+            HCCL_ERROR("[Destroy][Result]hcomInfo[%u].pComm HcomDestroyOneDevice fail, ret[%d].", i, ret);
             return ret;
         }
 

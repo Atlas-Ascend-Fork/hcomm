@@ -213,15 +213,14 @@ HcclResult DpuCommDfx::EnqueueWNotifyFailed(
         cachedTaskParam->reportStreamId = GetReportStreamId(id.streamId);
         dpuTaskInfo_ = {id.taskId, id.streamId};
         HCCL_INFO(
-            "[%s] flush cached W+Notify before failed enqueue, handle[0x%llx], taskId[%u].", __func__, handle,
-            id.taskId);
+            "[%s] flush cached W+Notify before re-enqueue, handle[0x%llx], taskId[%u].", __func__, handle, id.taskId);
         (void)enqueueTaskFunc_(id.streamId, id.taskId, *cachedTaskParam, handle, dpuOpInfo);
     }
     if (needEnqueueFailed) {
         const TaskIdentity id = ResolveIdentity(failedStreamId, ctx);
         dpuTaskInfo_ = {id.taskId, id.streamId};
         failedTaskParam->reportStreamId = GetReportStreamId(id.streamId);
-        HCCL_INFO("[%s] W+Notify failed, direct enqueue, handle[0x%llx], taskId[%u].", __func__, handle, id.taskId);
+        HCCL_INFO("[%s] W+Notify abnormal, direct enqueue, handle[0x%llx], taskId[%u].", __func__, handle, id.taskId);
         return enqueueTaskFunc_(id.streamId, id.taskId, *failedTaskParam, handle, dpuOpInfo);
     }
     return HCCL_SUCCESS;

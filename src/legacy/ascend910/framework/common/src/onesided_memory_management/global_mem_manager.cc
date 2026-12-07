@@ -209,7 +209,8 @@ HcclResult GlobalMemRegMgr::InitNic()
 {
     std::lock_guard<std::mutex> lock(netDevCtxMtx_);
     if (nicInited_) {
-        HCCL_INFO("[InitNic] Nic has been inited. devicePhyId[%u], deviceLogicId[%d]", devicePhyId_, deviceLogicId_);
+        HCCL_INFO(
+            "[InitNic] Nic has been initialized. devicePhyId[%u], deviceLogicId[%d]", devicePhyId_, deviceLogicId_);
         return HCCL_SUCCESS;
     }
 
@@ -338,7 +339,8 @@ GlobalMemRegMgr::GetNetDevCtx(NicType nicType, const HcclIpAddress& ipAddr, u32 
         CHK_RET(socketManager_->ServerInit(netDevCtx, port));
     }
     HCCL_INFO(
-        "[GlobalMemRegMgr][GetNetDevCtx] nicType[%d] ip[%s] has been Init.", nicType, ipAddr.GetReadableAddress());
+        "[GlobalMemRegMgr][GetNetDevCtx] nicType[%d] ip[%s] has been initialized.", nicType,
+        ipAddr.GetReadableAddress());
     return HCCL_SUCCESS;
 }
 

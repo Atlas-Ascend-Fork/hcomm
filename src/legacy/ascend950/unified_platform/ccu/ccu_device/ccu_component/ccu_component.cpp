@@ -278,7 +278,7 @@ void CcuComponent::ChooseLoopEid(bool& dieDrvEnableFlag, uint8_t dieId)
 
     loopFeIpAddrMap[dieId] = {feId, ipAddr};
     dieEnableFlags[dieId] = dieDrvEnableFlag;
-    HCCL_INFO("[CcuComponent][%s] die[%u] is enable", __func__, dieId);
+    HCCL_INFO("[CcuComponent][%s] die[%u] is enabled", __func__, dieId);
 }
 
 HcclResult CcuComponent::GetLoopFeIpByDieId(const uint8_t dieId, uint32_t& feId, IpAddress& ipAddr)

@@ -77,7 +77,7 @@ bool ZeroCopyAclGraph::SetAclGraphZeroCopyMode(
         return false;
     }
     if (IsAclGraphZeroCopyAlgAvailable(opType, opParam) == false) {
-        HCCL_INFO("[ZeroCopyAclGraph][SetAclGraphZeroCopyMode] Hccl aclGraph was set disable mode.");
+        HCCL_INFO("[ZeroCopyAclGraph][SetAclGraphZeroCopyMode] Hccl aclGraph was set to disabled mode.");
         return false;
     }
 

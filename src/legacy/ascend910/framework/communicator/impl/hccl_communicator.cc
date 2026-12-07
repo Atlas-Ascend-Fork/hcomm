@@ -2865,7 +2865,10 @@ bool HcclCommunicator::GetGroupMode() const { return isGroupMode_; }
 HcclResult HcclCommunicator::GetCommUserMemSize(uint64_t& size)
 {
     if (!isUserMemRegisted_ || userMemMap_.empty()) {
-        HCCL_INFO("[HcclCommunicator][%s] get comm user mem size failed", __func__);
+        HCCL_INFO(
+            "[HcclCommunicator][%s] get comm user mem size, not registered or empty, isUserMemRegisted[%d], "
+            "userMemMapSize[%zu]",
+            __func__, static_cast<int>(isUserMemRegisted_), userMemMap_.size());
         return HCCL_E_NOT_FOUND;
     }
     size = userMemMap_.begin()->second->size();

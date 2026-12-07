@@ -37,7 +37,7 @@ HcclResult TempAllGatherMesh::CalcResDetour(const RankGraph* rankGraph, AlgTempR
     linkNumBtwPeers_ = GetLinkNum(rankGraph, myRank_, tempVTopo_[0][(myAlgRank + 1) % tempRankSize_]);
     if (linkNumBtwPeers_ == 1) {
         HCCL_INFO(
-            "[CollAlgFactory] [TempAllGatherMesh] [WARNING] Rank [%d], linkNum between rank [%d] and rank [%d] "
+            "[CollAlgFactory] [TempAllGatherMesh] Rank [%d], linkNum between rank [%d] and rank [%d] "
             "equals 1, not able to detour",
             myRank_, myRank_, tempVTopo_[0][(myAlgRank + 1) % tempRankSize_]);
         enableDetour_ = false;

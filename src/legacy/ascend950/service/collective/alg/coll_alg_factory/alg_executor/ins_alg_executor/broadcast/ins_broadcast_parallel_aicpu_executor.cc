@@ -115,7 +115,8 @@ InsBroadcastParallelAiCpuExecutor<AlgTopoMatch, InsAlgTemplate0, InsAlgTemplate1
     CHK_RET(CalcResLinks(myRank_, rankGraph, linkPriority_, resReqInterAllGather.links, algResReq.links));
 
     HCCL_INFO(
-        "[InsBroadcastParallelAiCpuExecutor] CalcRes end, rank[%d], required total que num [%u], que notify num [%u]",
+        "[InsBroadcastParallelAiCpuExecutor] CalcRes end, rank[%d], required total queue num [%u], queue notify num "
+        "[%u]",
         myRank_, algResReq.primQueueNum, algResReq.queueNotifys.size());
 
     return HcclResult::HCCL_SUCCESS;
@@ -145,7 +146,7 @@ InsBroadcastParallelAiCpuExecutor<AlgTopoMatch, InsAlgTemplate0, InsAlgTemplate1
                                + resReqIntraAllGather.streamNum + resReqInterAllGather.streamNum - 1;
 
     HCCL_INFO(
-        "[InsBroadcastParallelAiCpuExecutor] CalcResOffload end, rank[%d], required sub que num is [%u]", myRank_,
+        "[InsBroadcastParallelAiCpuExecutor] CalcResOffload end, rank[%d], required sub queue num is [%u]", myRank_,
         resReq.requiredSubQueNum);
 
     return HcclResult::HCCL_SUCCESS;

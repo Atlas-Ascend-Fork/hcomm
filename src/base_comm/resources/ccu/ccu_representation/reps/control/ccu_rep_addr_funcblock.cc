@@ -56,7 +56,7 @@ namespace CcuRep {
         inArgs.push_back(CcuRepArg(varList));
         HCCL_INFO("Define Input Arg: Index[%u], Type[Variable List]: ", inArgs.size());
         for (uint32_t index = 0; index < varList.size(); index++) {
-            HCCL_INFO("    Index[%u].Id[%u]", index, varList[index].Id());
+            HCCL_INFO(" Index[%u].Id[%u]", index, varList[index].Id());
         }
     }
 

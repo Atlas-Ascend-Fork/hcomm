@@ -297,7 +297,7 @@ HcclResult OpRetryServerHandleError::ProcessEvent(RetryContext* retryCtx)
         }
         errorRank.clear();
         SaluSleep(waitTime * TIME_MS_TO_US);
-        HCCL_INFO("[OpRetry][Server]no rank can retry, wait for [%u]ms for collect all error rank", waitTime);
+        HCCL_INFO("[OpRetry][Server]no rank can retry, wait for [%u]ms for collect all pending rank", waitTime);
     }
 }
 

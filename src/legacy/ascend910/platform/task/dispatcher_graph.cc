@@ -300,7 +300,7 @@ HcclResult DispatcherGraph::ReduceAsync(
         return DispatcherPub::ReduceAsync(src, dst, dataCount, datatype, redOp, stream, reduceType);
     }
     PLF_CONFIG_INFO(
-        PLF_TASK, "%s para: src[%p] dst[%p] dataCount[%llu] datatype[%s] redOp[%s] reduceType[%d]  streamID[%u]",
+        PLF_TASK, "%s para: src[%p] dst[%p] dataCount[%llu] datatype[%s] redOp[%s] reduceType[%d] streamID[%u]",
         __func__, src, dst, dataCount, GetDataTypeEnumStr(datatype).c_str(), GetReduceOpEnumStr(redOp).c_str(),
         reduceType, stream.id());
 
@@ -356,7 +356,7 @@ HcclResult DispatcherGraph::InlineReduceAsync(
     }
     PLF_CONFIG_INFO(
         PLF_TASK,
-        "%s para: src[%p] dst[%p] dataCount[%llu] datatype[%s] redOp[%s] inLinkType[%d] remoteUserRank[%u]  "
+        "%s para: src[%p] dst[%p] dataCount[%llu] datatype[%s] redOp[%s] inLinkType[%d] remoteUserRank[%u] "
         "streamID[%u]",
         __func__, src, dst, dataCount, GetDataTypeEnumStr(datatype).c_str(), GetReduceOpEnumStr(redOp).c_str(),
         inLinkType, remoteUserRank, stream.id());

@@ -31,12 +31,12 @@ void PrintPrimQueue(const PrimQueue& queue)
 {
     HCCL_INFO("Master queue: ");
     for (auto it = queue.Iter(); it.HasNext(); ++it) {
-        HCCL_INFO("    %s", it->Describe().c_str());
+        HCCL_INFO(" %s", it->Describe().c_str());
     }
     for (auto slaveIt = queue.IterSlaves(); slaveIt.HasNext(); ++slaveIt) {
         HCCL_INFO("Slave queue %u: ", slaveIt->GetId());
         for (auto it = slaveIt->Iter(); it.HasNext(); ++it) {
-            HCCL_INFO("    %s", it->Describe().c_str());
+            HCCL_INFO(" %s", it->Describe().c_str());
         }
     }
 }
