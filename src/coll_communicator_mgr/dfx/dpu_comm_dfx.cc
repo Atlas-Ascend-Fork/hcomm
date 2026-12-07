@@ -82,8 +82,13 @@ HcclResult DpuCommDfx::AddDpuTaskInfoCallback(const Hccl::TaskParam& taskParam, 
     // reduce 任务不参与 W+Notify 聚合缓存：taskPara.Reduce 与 taskPara.DMA 布局不同且不可合并为同一任务；
     // 但入队前需先刷出该通道已缓存的 W+Notify，否则 DFX 任务顺序会与实际下发顺序相反
     if (taskParam.taskType == Hccl::TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY) {
-        auto it = pendingWriteInfos_.find(handle);
-        if (it != pendingWriteInfos_.end() && it->second.valid) {
+        bool hasPendingWrite = false;
+        {
+            std::lock_guard<std::mutex> lock(pendingWriteMutex_);
+            auto it = pendingWriteInfos_.find(handle);
+            hasPendingWrite = (it != pendingWriteInfos_.end() && it->second.valid);
+        }
+        if (hasPendingWrite) {
             HcclResult flushRet = HandleFenceOrDrain(taskParam, handle, dpuOpInfo, ctx);
             if (flushRet != HCCL_SUCCESS) {
                 HCCL_WARNING("[%s] flush cached W+Notify before reduce failed, ret[%d].", __func__, flushRet);
@@ -147,6 +152,7 @@ void DpuCommDfx::CacheWNotify(
     bool& needEnqueueFailed, bool& cached, bool& needFlushCached, std::shared_ptr<Hccl::TaskParam>& cachedTaskParam,
     u64& cachedTotalSize, u32& cachedCount, u64& cachedTotalSizeLog, u64& failTime, const TaskDfxCtx& ctx)
 {
+    std::lock_guard<std::mutex> lock(pendingWriteMutex_);
     auto it = pendingWriteInfos_.find(handle);
     if (it == pendingWriteInfos_.end()) {
         return;
@@ -228,16 +234,19 @@ HcclResult DpuCommDfx::HandleFenceOrDrain(
     u64 totalSize = 0;
     u32 count = 0;
     bool needEnqueue = false;
-    auto it = pendingWriteInfos_.find(handle);
-    if (it != pendingWriteInfos_.end() && it->second.valid) {
-        auto& info = it->second;
-        writeTaskParam = std::make_shared<Hccl::TaskParam>(*info.taskParam);
-        totalSize = info.totalSize;
-        count = info.count;
-        info.valid = false;
-        info.count = 0;
-        info.totalSize = 0;
-        needEnqueue = true;
+    {
+        std::lock_guard<std::mutex> lock(pendingWriteMutex_);
+        auto it = pendingWriteInfos_.find(handle);
+        if (it != pendingWriteInfos_.end() && it->second.valid) {
+            auto& info = it->second;
+            writeTaskParam = std::make_shared<Hccl::TaskParam>(*info.taskParam);
+            totalSize = info.totalSize;
+            count = info.count;
+            info.valid = false;
+            info.count = 0;
+            info.totalSize = 0;
+            needEnqueue = true;
+        }
     }
     if (needEnqueue) {
         writeTaskParam->taskType = Hccl::TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY;
@@ -261,21 +270,27 @@ HcclResult DpuCommDfx::HandleFenceOrDrain(
 void DpuCommDfx::InitPendingWriteInfo(u64 handle)
 {
     dpuOpInfoEnabled_.store(true, std::memory_order_relaxed);
-    pendingWriteInfos_[handle] = PendingWriteInfo{};
-    if (channelStreamIdMap_.find(handle) == channelStreamIdMap_.end()) {
-        channelStreamIdMap_[handle] = nextChannelStreamId_++;
+    {
+        std::lock_guard<std::mutex> lock(pendingWriteMutex_);
+        pendingWriteInfos_[handle] = PendingWriteInfo{};
+    }
+    {
+        std::lock_guard<std::mutex> lock(channelStreamIdMutex_);
+        if (channelStreamIdMap_.find(handle) == channelStreamIdMap_.end()) {
+            channelStreamIdMap_[handle] = nextChannelStreamId_++;
+        }
     }
 }
 
 u32 DpuCommDfx::GetDpuChannelStreamId(u64 handle)
 {
+    std::lock_guard<std::mutex> lock(channelStreamIdMutex_);
     auto it = channelStreamIdMap_.find(handle);
     if (it != channelStreamIdMap_.end()) {
-        u32 stored = it->second;
         HCCL_INFO(
             "[%s] commTag[%s] channel stream id for handle[0x%llx]: stored[%u], report[%u]", __func__, commTag_.c_str(),
-            handle, stored, stored - channelStreamIdBase_);
-        return stored;
+            handle, it->second, it->second - channelStreamIdBase_);
+        return it->second;
     }
     HCCL_ERROR(
         "[%s] commTag[%s] handle[0x%llx] not found, fallback to dpuStreamId_[%u].", __func__, commTag_.c_str(), handle,
@@ -355,6 +370,9 @@ DpuCommDfx::TaskIdentity DpuCommDfx::AllocLegacyIdentity(Hccl::TaskParamType tas
 {
     u32 streamId = dpuStreamId_;
     if (taskType != Hccl::TaskParamType::TASK_DPU_KERNEL && handle != DFX_INVALID_U64) {
+        /* channelStreamIdMap_ 的读取与 InitPendingWriteInfo 的插入互斥;
+           ResolveIdentity(GetTaskId/ctx) 放锁外, 两把锁不嵌套 */
+        std::lock_guard<std::mutex> lock(channelStreamIdMutex_);
         auto it = channelStreamIdMap_.find(handle);
         if (it != channelStreamIdMap_.end()) {
             streamId = it->second;

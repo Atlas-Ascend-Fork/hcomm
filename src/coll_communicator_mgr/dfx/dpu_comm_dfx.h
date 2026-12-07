@@ -105,6 +105,8 @@ private:
     };
     std::unordered_map<u64, PendingWriteInfo> pendingWriteInfos_;
     std::unordered_map<u64, u32> channelStreamIdMap_;
+    mutable std::mutex pendingWriteMutex_;
+    mutable std::mutex channelStreamIdMutex_;
     static constexpr u32 CHANNEL_STREAM_ID_BASE = 0x80000000;
     static constexpr u32 CHANNEL_STREAM_ID_RANGE = 0x1000;
     u32 channelStreamIdBase_{CHANNEL_STREAM_ID_BASE};
