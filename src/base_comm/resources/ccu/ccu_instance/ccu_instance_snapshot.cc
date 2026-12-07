@@ -19,6 +19,7 @@
 #include "ccu_dev_mgr_imp.h"
 #include "hcomm_res_ccu_entity.h"
 #include "ccu_res_repo.h"
+#include "common/cast_utils_pub.h"
 
 namespace hcomm {
 namespace {
@@ -222,9 +223,9 @@ CcuResult CcuInstance::FillSnapshotDie(
 
 void CcuInstance::FillSnapshotControlSlots(HcommCcuInstanceEntity& snapshot)
 {
-    snapshot.ascCustom[HCOMM_CCU_CONTROL_SLOT_CHANNEL_ENTITY] = reinterpret_cast<uint64_t>(HcommCcuChannelGetEntity);
-    snapshot.ascCustom[HCOMM_CCU_CONTROL_SLOT_ALLOC_INST_SPACE] = reinterpret_cast<uint64_t>(HcommCcuAllocInstSpace);
-    snapshot.ascCustom[HCOMM_CCU_CONTROL_SLOT_SUBMIT_INSTS] = reinterpret_cast<uint64_t>(HcommCcuSubmitInsts);
+    snapshot.ascCustom[HCOMM_CCU_CONTROL_SLOT_CHANNEL_ENTITY] = ReinterpretAs<uint64_t>(HcommCcuChannelGetEntity);
+    snapshot.ascCustom[HCOMM_CCU_CONTROL_SLOT_ALLOC_INST_SPACE] = ReinterpretAs<uint64_t>(HcommCcuAllocInstSpace);
+    snapshot.ascCustom[HCOMM_CCU_CONTROL_SLOT_SUBMIT_INSTS] = ReinterpretAs<uint64_t>(HcommCcuSubmitInsts);
 }
 
 CcuResult

@@ -18,6 +18,7 @@
 #include "exception_handler.h"
 #include "hcomm_adapter_hccp.h"
 #include "log.h"
+#include "common/cast_utils_pub.h"
 
 namespace {
 constexpr uint32_t CCU_INSTR_WIDTH_BYTES = 32U; // 单条 CCU 微码指令宽度
@@ -75,7 +76,7 @@ HcclResult SubmitInstsToDevice(
     inBuff.data.dataInfo.udieIdx = dieId;
     inBuff.data.dataInfo.dataArraySize = 1;
     inBuff.data.dataInfo.dataLen = static_cast<uint32_t>(byteSize);
-    inBuff.data.dataInfo.dataArray[0].insinfo.resourceAddr = reinterpret_cast<uint64_t>(devMem);
+    inBuff.data.dataInfo.dataArray[0].insinfo.resourceAddr = ReinterpretAs<uint64_t>(devMem);
 
     HcclResult ret
         = hcomm::HccpRaTlvCcuCustomChannel(deviceLogicId, static_cast<void*>(&inBuff), static_cast<void*>(&outBuff));

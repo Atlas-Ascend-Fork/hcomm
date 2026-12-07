@@ -50,7 +50,7 @@ inline ::hcomm::Channel* ChannelFromHandle(ChannelHandle h)
 
 inline ::hcomm::PluginChannelHolder* PluginChannelFromHandle(ChannelHandle h)
 {
-    return reinterpret_cast<::hcomm::PluginChannelHolder*>(
+    return ReinterpretAs<::hcomm::PluginChannelHolder*>(
         static_cast<uintptr_t>(h) & ~static_cast<uintptr_t>(HCOMM_PLUGIN_HANDLE_FLAG));
 }
 #define PLUGIN_CHANNEL_FROM_HANDLE(h) ::hcomm::PluginChannelFromHandle(h)

@@ -12,6 +12,7 @@
 // 三处缺一都只在 Release 运行期报「函数解析失败」，可用 nm/json 自检兜底
 #include "cpu_queue_kernel_entrance.h"
 #include "cpu_task_pipe.h"
+#include "common/cast_utils_pub.h"
 #include "log.h"
 #include "acl/acl_rt.h"
 
@@ -26,7 +27,7 @@ __attribute__((visibility("default"))) uint32_t RunDpuRpcSrvLaunchNew(const uint
         return HCCL_E_PARA;
     }
     // 溢出预检（与 RunDpuRpcSrvLaunch 一致）：args 由 host 传入，非法地址只能在此拦截
-    if (reinterpret_cast<uint64_t>(args) + sizeof(DpuQueueLaunchParam) < reinterpret_cast<uint64_t>(args)) {
+    if (args + sizeof(DpuQueueLaunchParam) < args) {
         HCCL_ERROR("[%s] Invalid args address.", __func__);
         return HCCL_E_PARA;
     }
@@ -35,7 +36,7 @@ __attribute__((visibility("default"))) uint32_t RunDpuRpcSrvLaunchNew(const uint
         HCCL_ERROR("[%s] args is not 8-byte aligned: 0x%lx", __func__, args);
         return HCCL_E_PARA;
     }
-    DpuQueueLaunchParam* params = reinterpret_cast<DpuQueueLaunchParam*>(args);
+    DpuQueueLaunchParam* params = ReinterpretAs<DpuQueueLaunchParam*>(args);
     HCCL_RUN_INFO("[%s] DpuQueueLaunchParam{taskPipe:%p; devId:%u}", __func__, params->taskPipe, params->deviceId);
 
     if (params->taskPipe == nullptr) {

@@ -16,6 +16,7 @@
 #include <sstream>
 #include <unordered_set>
 #include "thread.h"
+#include "common/cast_utils_pub.h"
 #include "common/process_exit_flag.h"
 #include "dfx/res_pub.h"
 #include "cpu_ts_thread.h"
@@ -745,7 +746,7 @@ std::string Thread::FormatThreadInfo() const
     s32 streamId = GetStreamId();
     size_t notifySize = GetNotifySize();
     std::ostringstream oss;
-    oss << "threadHandle[0x" << std::hex << reinterpret_cast<uintptr_t>(this) << std::dec << "], ";
+    oss << "threadHandle[0x" << std::hex << ReinterpretAs<uintptr_t>(this) << std::dec << "], ";
     oss << "streamId[" << streamId << "], ";
     oss << "notifyIds[";
     for (size_t idx = 0; idx < notifySize; ++idx) {

@@ -24,6 +24,7 @@
 #include "hccl/hccl_types.h"
 #include "hcomm_res_defs.h"
 #include "hcomm_channel.h"
+#include "common/cast_utils_pub.h"
 #include "socket_manager.h"
 
 namespace hcomm {
@@ -45,7 +46,7 @@ struct hash<EndpointDesc> {
     size_t operator()(const EndpointDesc& e) const noexcept
     {
         // FNV-1a（64位）对字节序列做hash
-        const uint8_t* p = reinterpret_cast<const uint8_t*>(&e);
+        const uint8_t* p = ReinterpretAs<const uint8_t*>(&e);
         size_t h
             = sizeof(size_t) == 8 ? static_cast<size_t>(14695981039346656037ull) : static_cast<size_t>(2166136261u);
 

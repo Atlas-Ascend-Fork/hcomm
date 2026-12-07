@@ -153,7 +153,7 @@ HcclResult CpuThread::InitQueueShmem()
     CHK_RET(AllocDputagShmem(deviceLogicId, DPU_TAG_QUEUE_BYTES));
 
     // 地址一律显式给全、消费侧不做偏移算术：半区布局约定只在这里出现一次
-    const uint64_t sqHalf = reinterpret_cast<uint64_t>(dputagAddr_);
+    const uint64_t sqHalf = ReinterpretAs<uint64_t>(dputagAddr_);
     const uint64_t cqHalf = sqHalf + DPU_TAG_HALF_BYTES;
     queueLayout_.sqMeta = sqHalf + DPU_SQ_META_OFF;
     queueLayout_.sqElem = sqHalf + DPU_SQ_ELEM_OFF;
@@ -276,8 +276,8 @@ HcclResult CpuThread::GetDevSyncLayout(
     }
 
     // 同一块内存在两个地址空间里的相对偏移一致，故 device 地址 = device 基址 + (host 地址 - host 基址)
-    const uint64_t hostBase = reinterpret_cast<uint64_t>(dputagAddr_);
-    const uint64_t devBaseVal = reinterpret_cast<uint64_t>(devBase);
+    const uint64_t hostBase = ReinterpretAs<uint64_t>(dputagAddr_);
+    const uint64_t devBaseVal = ReinterpretAs<uint64_t>(devBase);
     const auto toDev = [devBaseVal, hostBase](uint64_t hostAddr) {
         return devBaseVal + (hostAddr - hostBase);
     };
@@ -336,8 +336,8 @@ HcclResult CpuThread::GetNotifyShmemAddrs(uint64_t& notifyHostAddr, uint64_t& no
         HCCL_ERROR("[CpuThread][%s] notify shmem addr is null", __func__);
         return HCCL_E_PTR;
     }
-    notifyHostAddr = reinterpret_cast<uint64_t>(notifyAddr_);
-    notifyDevAddr = reinterpret_cast<uint64_t>(notifyDevBase);
+    notifyHostAddr = ReinterpretAs<uint64_t>(notifyAddr_);
+    notifyDevAddr = ReinterpretAs<uint64_t>(notifyDevBase);
     return HCCL_SUCCESS;
 }
 

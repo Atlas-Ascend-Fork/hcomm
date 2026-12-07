@@ -183,26 +183,26 @@ HcclResult AicpuThreadLaunchMgr::ThreadKernelLaunchImpl(
     size_t blobSize = sizeof(pack.header) + entryLen + pack.uidBuf.size();
     DeviceMem paramBlob = DeviceMem::alloc(blobSize);
     CHK_SMART_PTR_NULL(paramBlob);
-    pack.header.entryTableAddr = reinterpret_cast<uint64_t>(paramBlob.ptr()) + sizeof(pack.header);
+    pack.header.entryTableAddr = ReinterpretAs<uint64_t>(paramBlob.ptr()) + sizeof(pack.header);
     pack.header.paramBufAddr = pack.header.entryTableAddr + entryLen;
     pack.header.paramBufSize = pack.uidBuf.size();
     CHK_RET(hrtMemSyncCopy(
         paramBlob.ptr(), sizeof(pack.header), &pack.header, sizeof(pack.header),
         HcclRtMemcpyKind::HCCL_RT_MEMCPY_KIND_HOST_TO_DEVICE));
     if (entryLen > 0) {
-        void* entryDst = reinterpret_cast<void*>(static_cast<uintptr_t>(pack.header.entryTableAddr));
+        void* entryDst = ReinterpretAs<void*>(static_cast<uintptr_t>(pack.header.entryTableAddr));
         CHK_RET(hrtMemSyncCopy(
             entryDst, entryLen, pack.entries.data(), entryLen, HcclRtMemcpyKind::HCCL_RT_MEMCPY_KIND_HOST_TO_DEVICE));
     }
     if (pack.uidBuf.size() > 0) {
-        void* bufDst = reinterpret_cast<void*>(static_cast<uintptr_t>(pack.header.paramBufAddr));
+        void* bufDst = ReinterpretAs<void*>(static_cast<uintptr_t>(pack.header.paramBufAddr));
         CHK_RET(hrtMemSyncCopy(
             bufDst, pack.uidBuf.size(), pack.uidBuf.data(), pack.uidBuf.size(),
             HcclRtMemcpyKind::HCCL_RT_MEMCPY_KIND_HOST_TO_DEVICE));
     }
 
     // Step 5. 调用 KernelLaunch
-    uint64_t context = reinterpret_cast<uint64_t>(paramBlob.ptr());
+    uint64_t context = ReinterpretAs<uint64_t>(paramBlob.ptr());
     HCCL_INFO("AicpuLaunchMgr::%s, call KernelLaunch", __func__);
     HcclResult ret = KernelLaunchAicpuCustom(context, config.kernelName.c_str(), localStream.ptr(), config.binHandle);
     CHK_PRT_RET(
@@ -371,7 +371,7 @@ AicpuThreadLaunchMgr::ThreadKernelLaunchDestroy(ThreadHandle* threadHandles, uin
     DeviceMem addr = DeviceMem::alloc(sizeof(opParam));
     CHK_RET(hrtMemSyncCopy(
         addr.ptr(), sizeof(opParam), &opParam, sizeof(opParam), HcclRtMemcpyKind::HCCL_RT_MEMCPY_KIND_HOST_TO_DEVICE));
-    uint64_t context = reinterpret_cast<uint64_t>(addr.ptr());
+    uint64_t context = ReinterpretAs<uint64_t>(addr.ptr());
     HcclResult ret = KernelLaunchAicpuCustom(context, kernelName.c_str(), localStream.ptr(), binHandle);
     CHK_PRT_RET(
         ret != HCCL_SUCCESS, HCCL_ERROR("[AicpuLaunchMgr][%s] KernelLaunch failed, return [%d].", __func__, ret), ret);

@@ -18,6 +18,7 @@
 #include "adapter_rts_common.h"
 #include "aicpu_res_package_helper.h"
 #include "binary_stream.h"
+#include "common/cast_utils_pub.h"
 #include "endpoint_pair/channel/channel_param_pub.h" // UB_UNIQUE_ID_EXT_*：建链序列化扩展区契约
 #include "log.h"
 #include "orion_adapter_rts.h"
@@ -624,7 +625,7 @@ HcclResult AicpuChannelEntityResources::Build(
     CHK_RET(hrtMemSyncCopy(
         entityMem_.ptr(), sizeof(ChannelEntity), &entity, sizeof(ChannelEntity),
         HcclRtMemcpyKind::HCCL_RT_MEMCPY_KIND_HOST_TO_DEVICE));
-    entityHandle = reinterpret_cast<ChannelHandle>(entityMem_.ptr());
+    entityHandle = ReinterpretAs<ChannelHandle>(entityMem_.ptr());
     return HCCL_SUCCESS;
 }
 

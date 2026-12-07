@@ -19,6 +19,7 @@
 #include "hcomm_res_defs.h"
 #include "dpu_sync_layout.h"
 #include "dfx/task_dfx_reporter_pub.h"
+#include "common/cast_utils_pub.h"
 
 namespace hccl {
 
@@ -65,8 +66,8 @@ public:
      */
     HcclResult PushCqe(const DpuCqe& cqe);
 
-    DpuSqMeta* SqMeta() const { return reinterpret_cast<DpuSqMeta*>(layout_.sqMeta); }
-    DpuCqMeta* CqMeta() const { return reinterpret_cast<DpuCqMeta*>(layout_.cqMeta); }
+    DpuSqMeta* SqMeta() const { return ReinterpretAs<DpuSqMeta*>(layout_.sqMeta); }
+    DpuCqMeta* CqMeta() const { return ReinterpretAs<DpuCqMeta*>(layout_.cqMeta); }
     const DpuSyncLayout& GetLayout() const { return layout_; }
     bool IsInited() const { return inited_; }
     void SetNotifyInfo(uint32_t notifyNum, uint8_t* notifyAddr, const uint32_t* notifyIds = nullptr)
@@ -155,8 +156,8 @@ private:
     void RecordDpuException(const DpuCqe& cqe, uint32_t opIndex);
     // 清空 SQ 元素区并重置 pi/ci（复位请求触发，不退出轮询）
     HcclResult ResetSq();
-    DpuSqe* SqeAt(uint32_t slot) const { return reinterpret_cast<DpuSqe*>(layout_.sqElem + slot * layout_.elemSize); }
-    DpuCqe* CqeAt(uint32_t slot) const { return reinterpret_cast<DpuCqe*>(layout_.cqElem + slot * layout_.elemSize); }
+    DpuSqe* SqeAt(uint32_t slot) const { return ReinterpretAs<DpuSqe*>(layout_.sqElem + slot * layout_.elemSize); }
+    DpuCqe* CqeAt(uint32_t slot) const { return ReinterpretAs<DpuCqe*>(layout_.cqElem + slot * layout_.elemSize); }
     // 游标与标志位由另一侧写：与 CpuDeviceSqSubmitter 的 LoadU32/StoreU32 同口径用 acquire/release 定序，
     // 值不会被缓存进寄存器，也免去 memcpy_s 的逐次参数校验
     static void WriteU8(uint8_t* dst, uint8_t value);
