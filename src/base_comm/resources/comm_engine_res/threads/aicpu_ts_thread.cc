@@ -85,7 +85,7 @@ HcclResult AicpuTsThread::FillThreadEntityRtsq(HcommThreadEntity& entity)
     auto* rtsqA5 = static_cast<Hccl::RtsqA5*>(rtsq);
     // 完成头回调按线程定向：entity 即共享 HcommThreadEntity 实体地址，等同 asc-comm 的 ThreadHandle
     // (非 compatThreadHandle)；在此绑定后 RtsqA5 通知时原样带回该句柄。
-    rtsqA5->SetThreadHandle(reinterpret_cast<ThreadHandle>(&entity));
+    rtsqA5->SetThreadHandle(ReinterpretAs<ThreadHandle>(&entity));
     sq.contextInfo.rtsqContext.sqTail = rtsq->QuerySqTail();
     rtsqA5->SetSqTailShared(&sq.contextInfo.rtsqContext.sqTail);
     if (sq.contextInfo.rtsqContext.taskId >= sq.contextInfo.rtsqContext.taskIdEnd) {
