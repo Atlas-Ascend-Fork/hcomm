@@ -43,6 +43,7 @@ HcclResult HcclCommMemReg(HcclComm comm, const char *memTag, const CommMem *mem,
 
 ## 约束说明
 
+- AIV直驱URMA场景不支持通信通道建立后追加注册内存。用户须在通信通道首次建立前，通过本接口完成所有需要参与通信的内存注册。
 - 一个通信域内，同一个memTag，只允许注册一块内存。
 - 一个通信域内，相同memTag重复注册会返回HCCL_E_PARA报错，不会复用已有的注册内存句柄。
 - 一个通信域内，不同memTag可映射到重叠或相同的内存区域。

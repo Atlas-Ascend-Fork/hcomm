@@ -243,6 +243,14 @@ HcclResult AivChannelEntity::BuildChannelEntityToDevice(void** devChannelPtr)
 
     CHK_PTR_NULL(owner_.transport_.get());
 
+    // 复用已就绪的设备实体，保留队列索引状态和设备实体地址。
+    if (IsDeviceEntityReady()) {
+        CHK_PTR_NULL(devChannelEntity_);
+        *devChannelPtr = devChannelEntity_;
+        HCCL_INFO("[AivChannelEntity::%s] reuse ready device entity, devPtr[%p]", __func__, devChannelEntity_);
+        return HCCL_SUCCESS;
+    }
+
     ChannelEntity hostChannel;
     CHK_RET(SecureMemset(&hostChannel, sizeof(ChannelEntity), 0, sizeof(ChannelEntity), "hostChannel"));
 

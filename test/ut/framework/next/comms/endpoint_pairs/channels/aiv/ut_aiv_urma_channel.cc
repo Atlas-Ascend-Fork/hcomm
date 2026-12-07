@@ -128,6 +128,17 @@ aclError StubAclrtFree(void* devPtr)
     return ACL_SUCCESS;
 }
 
+void* g_watchedResumeSlab = nullptr;
+uint32_t g_resumeSlabFreeCount = 0;
+
+aclError StubAclrtFreeForResume(void* devPtr)
+{
+    if (devPtr == g_watchedResumeSlab) {
+        ++g_resumeSlabFreeCount;
+    }
+    return StubAclrtFree(devPtr);
+}
+
 HcclResult StubRecvDataProcessNeedFinish(AivUrmaTransport*, bool& needFinish)
 {
     needFinish = true;
@@ -157,6 +168,14 @@ bool IsPtrInRange(const void* ptr, const void* base, size_t size)
     uintptr_t ptrValue = reinterpret_cast<uintptr_t>(ptr);
     uintptr_t baseValue = reinterpret_cast<uintptr_t>(base);
     return ptrValue >= baseValue && ptrValue < baseValue + size;
+}
+
+HcclResult
+StubUnpackUpdatedBuffers(AivUrmaTransport*, uint32_t count, BinaryStream&, AivUrmaTransport::RemoteBufferVec& buffers)
+{
+    // 本组用例验证本端更新和打包，远端交换只模拟数量匹配。
+    buffers.resize(count);
+    return HCCL_SUCCESS;
 }
 
 void BuildReadyTransport(AivUrmaChannel& ch, DevUbCtpConnection& conn)
@@ -197,7 +216,12 @@ class AivUrmaChannelTest : public testing::Test {
 protected:
     static void TearDownTestCase() { GlobalMockObject::verify(); }
 
-    void TearDown() override { GlobalMockObject::verify(); }
+    void TearDown() override
+    {
+        g_watchedResumeSlab = nullptr;
+        g_resumeSlabFreeCount = 0;
+        GlobalMockObject::verify();
+    }
 
     HcommChannelDesc MakeDefaultDesc()
     {
@@ -220,6 +244,7 @@ TEST_F(AivUrmaChannelTest, Ut_Resume_WhenBuildsMocked_Returns_SUCCESS)
 {
     EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
     AivUrmaChannel ch(ep, MakeDefaultDesc(), COMM_ENGINE_RESERVED);
+    ch.GetChannelEntity()->SetDeviceEntityReady();
 
     MOCKER_CPP_VIRTUAL(ch, &AivUrmaChannel::BuildConnection, HcclResult(AivUrmaChannel::*)())
         .stubs()
@@ -231,6 +256,7 @@ TEST_F(AivUrmaChannelTest, Ut_Resume_WhenBuildsMocked_Returns_SUCCESS)
         .will(returnValue(HCCL_SUCCESS));
 
     EXPECT_EQ(ch.Resume(), HCCL_SUCCESS);
+    EXPECT_FALSE(ch.GetChannelEntity()->IsDeviceEntityReady());
 }
 
 // ===================== Resume 错误码传播钉住 =====================
@@ -240,6 +266,7 @@ TEST_F(AivUrmaChannelTest, Ut_Resume_WhenBuildConnectionFails_Expect_ErrorPropag
 {
     EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
     AivUrmaChannel ch(ep, MakeDefaultDesc(), COMM_ENGINE_RESERVED);
+    ch.GetChannelEntity()->SetDeviceEntityReady();
 
     MOCKER_CPP_VIRTUAL(ch, &AivUrmaChannel::BuildConnection, HcclResult(AivUrmaChannel::*)())
         .stubs()
@@ -247,6 +274,7 @@ TEST_F(AivUrmaChannelTest, Ut_Resume_WhenBuildConnectionFails_Expect_ErrorPropag
         .will(returnValue(HCCL_E_INTERNAL));
 
     EXPECT_NE(ch.Resume(), HCCL_SUCCESS);
+    EXPECT_FALSE(ch.GetChannelEntity()->IsDeviceEntityReady());
 }
 
 TEST_F(AivUrmaChannelTest, Ut_Resume_WhenBuildBufferFails_Expect_ErrorPropagated)
@@ -779,6 +807,103 @@ TEST_F(AivUrmaChannelTest, Ut_BuildChannelEntityToDevice_WhenTransportReady_Retu
         ch.aivChannelEntity_.devChannelEntitySlab_, ch.aivChannelEntity_.devChannelEntitySlabSize_));
 }
 
+TEST_F(AivUrmaChannelTest, Ut_BuildChannelEntityToDevice_WhenReused_PreservesQueueProgress)
+{
+    AivUrmaChannel ch(reinterpret_cast<EndpointHandle>(0x1), MakeDefaultDesc(), COMM_ENGINE_RESERVED);
+    DevUbCtpConnection conn(reinterpret_cast<RdmaHandle>(0x1), IpAddress(), IpAddress(), OpMode::OPBASE);
+    BuildReadyTransport(ch, conn);
+    MOCKER(aclrtMallocWithCfg).expects(once()).will(invoke(StubAclrtMalloc));
+    MOCKER(aclrtFree).expects(once()).will(invoke(StubAclrtFree));
+    using HrtMemcpyType = HcclResult (*)(void*, uint64_t, const void*, uint64_t, Hccl::tagRtMemcpyKind);
+    MOCKER((Hccl::HrtMemcpy)).stubs().will(invoke(static_cast<HrtMemcpyType>(StubHrtMemcpyReal)));
+
+    void* first = nullptr;
+    ASSERT_EQ(ch.GetChannelEntity()->BuildChannelEntityToDevice(&first), HCCL_SUCCESS);
+    ASSERT_NE(first, nullptr);
+    auto* entity = static_cast<ChannelEntity*>(first);
+    uint64_t* indices[]
+        = {reinterpret_cast<uint64_t*>(entity->sqContextAddr[0].contextInfo.ubJfs.headAddr),
+           reinterpret_cast<uint64_t*>(entity->sqContextAddr[0].contextInfo.ubJfs.tailAddr),
+           reinterpret_cast<uint64_t*>(entity->cqContextAddr[0].contextInfo.ubJfc.headAddr),
+           reinterpret_cast<uint64_t*>(entity->cqContextAddr[0].contextInfo.ubJfc.tailAddr)};
+    // 模拟首个算子执行后四组队列索引已推进。
+    for (size_t i = 0; i < 4; ++i) {
+        ASSERT_NE(indices[i], nullptr);
+        *indices[i] = 10 + i;
+    }
+    void* second = nullptr;
+    ASSERT_EQ(ch.GetChannelEntity()->BuildChannelEntityToDevice(&second), HCCL_SUCCESS);
+    ASSERT_EQ(second, first);
+    EXPECT_TRUE(ch.GetChannelEntity()->IsDeviceEntityReady());
+    for (size_t i = 0; i < 4; ++i) {
+        EXPECT_EQ(*indices[i], 10 + i);
+    }
+    ASSERT_EQ(ch.Clean(), HCCL_SUCCESS);
+    EXPECT_FALSE(ch.GetChannelEntity()->IsDeviceEntityReady());
+}
+
+TEST_F(AivUrmaChannelTest, Ut_Resume_WhenNonUboe_RebuildsEntityAndResetsQueueProgress)
+{
+    AivUrmaChannel ch(reinterpret_cast<EndpointHandle>(0x1), MakeDefaultDesc(), COMM_ENGINE_AIV);
+    ch.local_.ep.protocol = COMM_PROTOCOL_UB_CTP;
+    ch.SetSharedQueue(false);
+    ASSERT_FALSE(ch.IsUboeProtocol());
+    DevUbCtpConnection conn(reinterpret_cast<RdmaHandle>(0x1), IpAddress(), IpAddress(), OpMode::OPBASE);
+    BuildReadyTransport(ch, conn);
+    MOCKER(aclrtMallocWithCfg).expects(exactly(2)).will(invoke(StubAclrtMalloc));
+    MOCKER(aclrtFree).expects(exactly(2)).will(invoke(StubAclrtFreeForResume));
+    MOCKER(HrtMemcpy).stubs().will(invoke(StubHrtMemcpyReal));
+    MOCKER_CPP_VIRTUAL(ch, &AivUrmaChannel::BuildConnection, HcclResult(AivUrmaChannel::*)())
+        .expects(once())
+        .with(mockcpp::any())
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP_VIRTUAL(ch, &AivUrmaChannel::BuildBuffer, HcclResult(AivUrmaChannel::*)())
+        .expects(once())
+        .with(mockcpp::any())
+        .will(returnValue(HCCL_SUCCESS));
+
+    void* first = nullptr;
+    ASSERT_EQ(ch.GetChannelEntity()->BuildChannelEntityToDevice(&first), HCCL_SUCCESS);
+    ASSERT_NE(first, nullptr);
+    ASSERT_TRUE(ch.GetChannelEntity()->IsDeviceEntityReady());
+    auto* entity = static_cast<ChannelEntity*>(first);
+    const uint64_t oldIndexAddrs[]
+        = {entity->sqContextAddr[0].contextInfo.ubJfs.headAddr, entity->sqContextAddr[0].contextInfo.ubJfs.tailAddr,
+           entity->cqContextAddr[0].contextInfo.ubJfc.headAddr, entity->cqContextAddr[0].contextInfo.ubJfc.tailAddr};
+    for (uint32_t i = 0; i < 4; ++i) {
+        ASSERT_NE(oldIndexAddrs[i], 0U);
+        *reinterpret_cast<uint32_t*>(oldIndexAddrs[i]) = 10U + i;
+    }
+    g_watchedResumeSlab = ch.aivChannelEntity_.devChannelEntitySlab_;
+    g_resumeSlabFreeCount = 0;
+
+    ASSERT_EQ(ch.Resume(), HCCL_SUCCESS);
+    EXPECT_FALSE(ch.GetChannelEntity()->IsDeviceEntityReady());
+    EXPECT_EQ(ch.aivChannelEntity_.devChannelEntity_, first);
+    EXPECT_EQ(ch.aivChannelEntity_.devChannelEntitySlab_, g_watchedResumeSlab);
+    ASSERT_EQ(g_resumeSlabFreeCount, 0U);
+    for (uint32_t i = 0; i < 4; ++i) {
+        EXPECT_EQ(*reinterpret_cast<uint32_t*>(oldIndexAddrs[i]), 10U + i);
+    }
+
+    void* rebuilt = nullptr;
+    ASSERT_EQ(ch.GetChannelEntity()->BuildChannelEntityToDevice(&rebuilt), HCCL_SUCCESS);
+    ASSERT_NE(rebuilt, nullptr);
+    EXPECT_NE(rebuilt, first);
+    EXPECT_EQ(g_resumeSlabFreeCount, 1U);
+    EXPECT_TRUE(ch.GetChannelEntity()->IsDeviceEntityReady());
+    entity = static_cast<ChannelEntity*>(rebuilt);
+    const uint64_t newIndexAddrs[]
+        = {entity->sqContextAddr[0].contextInfo.ubJfs.headAddr, entity->sqContextAddr[0].contextInfo.ubJfs.tailAddr,
+           entity->cqContextAddr[0].contextInfo.ubJfc.headAddr, entity->cqContextAddr[0].contextInfo.ubJfc.tailAddr};
+    for (uint32_t i = 0; i < 4; ++i) {
+        ASSERT_NE(newIndexAddrs[i], 0U);
+        EXPECT_EQ(*reinterpret_cast<uint32_t*>(newIndexAddrs[i]), 0U);
+    }
+    ASSERT_EQ(ch.Clean(), HCCL_SUCCESS);
+    EXPECT_EQ(g_resumeSlabFreeCount, 1U);
+}
+
 TEST_F(AivUrmaChannelTest, Ut_BuildChannelEntityToDevice_WhenAclrtMallocFail_ReturnsMemoryError)
 {
     EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
@@ -943,6 +1068,109 @@ TEST_F(AivUrmaTransportTest, Ut_BufferVecPack_WhenBufferVecHasLocalBuffer_Preser
     EXPECT_EQ(pos, 0U);
     EXPECT_EQ(dto.tokenId, STUB_TOKEN_ID);
     EXPECT_EQ(dto.tokenValue, STUB_TOKEN_VALUE);
+}
+
+TEST_F(AivUrmaTransportTest, Ut_UpdateMemInfo_WhenAppending_RebuildsTokensAndPacksAllBuffers)
+{
+    auto conn = MakeConn();
+    Socket socket(nullptr, IpAddress(), 0, IpAddress(), "ut", SocketRole::CLIENT, Hccl::NicType::DEVICE_NIC_TYPE);
+    auto transport = MakeTransport(*conn, socket);
+    auto first = std::make_shared<StubLocalUbRmaBufferWithExchangeDto>(
+        std::make_shared<Hccl::Buffer>(0x99880000U, 0x1000U, "first"));
+    auto second = std::make_shared<StubLocalUbRmaBufferWithExchangeDto>(
+        std::make_shared<Hccl::Buffer>(0x99890000U, 0x1000U, "second"));
+    MOCKER(aclrtGetDevice).stubs().will(returnValue(ACL_SUCCESS));
+    MOCKER(aclrtPointerGetAttributes).stubs().will(returnValue(ACL_ERROR_RT_PARAM_INVALID));
+    MOCKER_CPP(&Socket::SendAsync).expects(exactly(2)).will(ignoreReturnValue());
+    MOCKER_CPP(&Socket::RecvAsync).expects(exactly(2)).will(ignoreReturnValue());
+    MOCKER_CPP(&AivUrmaTransport::CheckSocketStatus).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&AivUrmaTransport::RmtBufferVecUnpackProc).stubs().will(invoke(StubUnpackUpdatedBuffers));
+    transport->commonLocRes_.bufferVec.push_back(first.get());
+    BinaryStream initial;
+    ASSERT_EQ(transport->BufferVecPack(initial), HCCL_SUCCESS);
+    ASSERT_EQ(transport->localBufferTokens_.size(), 1U);
+    // 模拟旧缓存使用 process token，重解析回退到注册 token 时不得保留该标志。
+    transport->localBufferTokens_[0].useProcessToken = true;
+
+    HcommMemHandle handles[] = {first.get(), second.get()};
+    for (size_t update = 0; update < 2; ++update) {
+        ASSERT_EQ(transport->UpdateMemInfo(&handles[update], 1), HCCL_SUCCESS);
+        const size_t expectedCount = update + 2;
+        ASSERT_EQ(transport->commonLocRes_.bufferVec.size(), expectedCount);
+        ASSERT_EQ(transport->localBufferTokens_.size(), expectedCount);
+        EXPECT_TRUE(transport->localBufferTokensResolved_);
+        BinaryStream packed(transport->sendData_);
+        uint32_t count = 0;
+        packed >> count;
+        ASSERT_EQ(count, expectedCount);
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t pos = 0;
+            ExchangeUbBufferDto dto;
+            packed >> pos;
+            dto.Deserialize(packed);
+            EXPECT_EQ(pos, i);
+            EXPECT_EQ(dto.tokenId, STUB_TOKEN_ID);
+            EXPECT_EQ(dto.tokenValue, STUB_TOKEN_VALUE);
+            EXPECT_FALSE(transport->localBufferTokens_[i].useProcessToken);
+        }
+    }
+}
+
+TEST_F(AivUrmaTransportTest, Ut_UpdateMemInfo_WhenTokenResolutionFails_CanRetryPacking)
+{
+    auto conn = MakeConn();
+    Socket socket(nullptr, IpAddress(), 0, IpAddress(), "ut", SocketRole::CLIENT, Hccl::NicType::DEVICE_NIC_TYPE);
+    auto transport = MakeTransport(*conn, socket);
+    auto localBuffer = std::make_shared<StubLocalUbRmaBufferWithExchangeDto>(
+        std::make_shared<Hccl::Buffer>(0x99880000U, 0x1000U, "retry"));
+    transport->localBufferTokensResolved_ = true;
+    MOCKER(aclrtGetDevice)
+        .expects(exactly(2))
+        .will(returnValue(ACL_ERROR_RT_PARAM_INVALID))
+        .then(returnValue(ACL_SUCCESS));
+    MOCKER(aclrtPointerGetAttributes).stubs().will(returnValue(ACL_ERROR_RT_PARAM_INVALID));
+    MOCKER_CPP(&Socket::SendAsync).expects(never());
+    HcommMemHandle handle = localBuffer.get();
+    EXPECT_EQ(transport->UpdateMemInfo(&handle, 1), HCCL_E_INTERNAL);
+    EXPECT_FALSE(transport->localBufferTokensResolved_);
+    BinaryStream packed;
+    ASSERT_EQ(transport->BufferVecPack(packed), HCCL_SUCCESS);
+    EXPECT_TRUE(transport->localBufferTokensResolved_);
+    ASSERT_EQ(transport->localBufferTokens_.size(), 1U);
+    uint32_t count = 0;
+    uint32_t pos = 0;
+    ExchangeUbBufferDto dto;
+    packed >> count >> pos;
+    dto.Deserialize(packed);
+    EXPECT_EQ(count, 1U);
+    EXPECT_EQ(dto.tokenId, STUB_TOKEN_ID);
+    EXPECT_EQ(dto.tokenValue, STUB_TOKEN_VALUE);
+}
+
+TEST_F(AivUrmaTransportTest, Ut_UpdateMemInfo_WhenBufferCountMismatch_InvalidatesTokensAfterRollback)
+{
+    auto conn = MakeConn();
+    Socket socket(nullptr, IpAddress(), 0, IpAddress(), "ut", SocketRole::CLIENT, Hccl::NicType::DEVICE_NIC_TYPE);
+    auto transport = MakeTransport(*conn, socket);
+    auto localBuffer = std::make_shared<StubLocalUbRmaBufferWithExchangeDto>(
+        std::make_shared<Hccl::Buffer>(0x99880000U, 0x1000U, "rollback"));
+    MOCKER(aclrtGetDevice).stubs().will(returnValue(ACL_SUCCESS));
+    MOCKER(aclrtPointerGetAttributes).stubs().will(returnValue(ACL_ERROR_RT_PARAM_INVALID));
+    MOCKER_CPP(&Socket::SendAsync).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&Socket::RecvAsync).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&AivUrmaTransport::CheckSocketStatus).stubs().will(returnValue(HCCL_SUCCESS));
+    // 解包返回成功但没有对端条目，触发数量校验及本端回滚。
+    MOCKER_CPP(&AivUrmaTransport::RmtBufferVecUnpackProc).stubs().will(returnValue(HCCL_SUCCESS));
+    HcommMemHandle handle = localBuffer.get();
+    EXPECT_EQ(transport->UpdateMemInfo(&handle, 1), HCCL_E_INTERNAL);
+    EXPECT_TRUE(transport->commonLocRes_.bufferVec.empty());
+    EXPECT_FALSE(transport->localBufferTokensResolved_);
+    BinaryStream packed;
+    ASSERT_EQ(transport->BufferVecPack(packed), HCCL_SUCCESS);
+    EXPECT_TRUE(transport->localBufferTokens_.empty());
+    uint32_t count = 1;
+    packed >> count;
+    EXPECT_EQ(count, 0U);
 }
 
 TEST_F(AivUrmaTransportTest, Ut_IsResReadyAndConnsReady_WhenConnReady_ReturnsTrue)
