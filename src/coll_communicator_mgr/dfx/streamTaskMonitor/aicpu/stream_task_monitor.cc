@@ -231,8 +231,7 @@ HcclResult StreamTaskMonitor::MonitorStream(CollCommAicpu* aicpuComm, Hccl::Stre
 
     // 7. 打印监控日志
     if (taskExceptionEnable_) {
-        Hccl::DfxTaskInfo* taskInfo
-            = HcclCommTaskExceptionLite::GetInstance().FindDfxTaskInfoNoLock(aicpuComm, sqId, sqeId);
+        Hccl::DfxTaskInfo* taskInfo = HcclCommTaskExceptionLite::GetInstance().FindDfxTaskInfo(aicpuComm, sqId, sqeId);
         if (taskInfo == nullptr) {
             // notify 类型 SQE（尤其纯 notify_wait）在 DfxTaskInfo 队列中可能无记录，属正常情况，
             // 不应返回错误码导致 Call() 置 stopCall_ 永久停止监控，故此处 return SUCCESS 跳过本轮。
