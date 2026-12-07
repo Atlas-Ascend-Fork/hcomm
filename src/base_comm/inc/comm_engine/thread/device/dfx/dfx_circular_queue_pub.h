@@ -14,7 +14,6 @@
 #include "securec.h"
 #include "common/cast_utils_pub.h"
 #include "hccl/base.h"
-#include "log.h"
 #include "dfx/device/dfx_res_pub.h"
 
 namespace Hccl {

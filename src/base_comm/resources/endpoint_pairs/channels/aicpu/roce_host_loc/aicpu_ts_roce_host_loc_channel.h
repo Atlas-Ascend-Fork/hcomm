@@ -26,7 +26,6 @@
 #include "../../host/exchange_rdma_conn_dto.h"
 
 // Orion
-#include "../../../../../../legacy/ascend950/unified_platform/resource/socket/socket.h"
 #include "../../../../../../legacy/ascend950/unified_platform/resource/buffer/local_rdma_rma_buffer_v2.h"
 #include "remote_rma_buffer.h"
 #include "./roce_host_loc_connection.h"

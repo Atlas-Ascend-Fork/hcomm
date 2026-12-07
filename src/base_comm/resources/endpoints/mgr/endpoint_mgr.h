@@ -12,7 +12,6 @@
 #define HCOMM_ENDPOINT_MGR_H
 
 #include <array>
-#include "hccl/hccl_types.h"
 #include "hccl_common.h"
 #include "common/exit_profile.h"
 #include "resources/endpoints/mgr/endpoint_handle_mgr.h"

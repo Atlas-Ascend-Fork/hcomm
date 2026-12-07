@@ -23,8 +23,6 @@
 #include "aicpu_ts_channel_entity.h"
 
 // Orion
-#include "../../../../../../src/legacy/ascend950/unified_platform/resource/socket/socket.h"
-#include "rma_connection.h"
 #include "ub_mem_transport.h"
 #include "dev_ub_connection.h"
 #include "ub_local_notify.h"

@@ -21,7 +21,6 @@
 #include "aicpu_ts_channel_entity.h"
 #include "aicpu_ts_channel_entity_resources.h"
 
-#include "../../../../../../legacy/ascend950/unified_platform/resource/socket/socket.h"
 #include "p2p_transport.h"
 #include "p2p_connection.h"
 #include "ipc_local_notify.h"

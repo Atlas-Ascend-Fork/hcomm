@@ -13,9 +13,7 @@
 
 #include <cstdint>
 #include <vector>
-#include <array>
 #include <string>
-#include <functional>
 #include "hccl_mem_defs.h"
 #include "hccl/hccl_types.h"
 #include "log.h"

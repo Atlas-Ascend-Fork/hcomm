@@ -22,12 +22,10 @@
 #include "aicpu_ts_channel_entity_resources.h"
 
 // Orion
-#include "../../../../../../src/legacy/ascend950/unified_platform/resource/socket/socket.h"
 #include "buffer_key.h"
 #include "rma_connection.h"
 #include "ub_mem_transport.h"
 #include "dev_ub_connection.h"
-#include "ub_local_notify.h"
 #include "hcomm_adapter_hccp.h"
 
 namespace hcomm {

@@ -11,7 +11,6 @@
 #include "common/cast_utils_pub.h"
 #include "aicpu_ts_urma_channel.h"
 #include "endpoint.h"
-#include "../../sockets/socket_mgr.h"
 #include "base_comm_node_accessors.h"
 #include "orion_adpt_utils.h"
 #include "hcomm_c_adpt.h"

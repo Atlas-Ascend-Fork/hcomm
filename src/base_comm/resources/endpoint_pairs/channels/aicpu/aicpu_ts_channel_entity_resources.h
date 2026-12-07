@@ -12,11 +12,8 @@
 #define AICPU_TS_CHANNEL_ENTITY_RESOURCES_H
 
 #include <cstdint>
-#include <memory>
-#include <string>
 #include <vector>
 
-#include "common/cast_utils_pub.h"
 #include "mem_device_pub.h"
 #include "hccl/hccl_types.h"
 #include "hcomm_res_entity_defs.h"

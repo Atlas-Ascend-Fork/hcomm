@@ -11,7 +11,6 @@
 #ifndef HCOMM_SERVER_SOCKET_MGR_PROC_H
 #define HCOMM_SERVER_SOCKET_MGR_PROC_H
 
-#include "hccl/hccl_types.h"
 #include "resources/endpoint_pairs/sockets/socket_mgr.h"
 
 namespace hcomm {

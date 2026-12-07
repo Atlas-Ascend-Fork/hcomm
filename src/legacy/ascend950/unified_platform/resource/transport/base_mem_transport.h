@@ -11,9 +11,6 @@
 #ifndef BASE_MEM_TRANSPORT_H
 #define BASE_MEM_TRANSPORT_H
 
-#include <memory>
-#include <unordered_map>
-
 #include "task.h"
 #include "local_rma_buffer.h"
 #include "remote_rma_buffer.h"

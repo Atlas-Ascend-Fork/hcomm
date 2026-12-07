@@ -12,7 +12,6 @@
 #include "aicpu_ts_uboe_ub_rtp_channel_helper.h"
 #include "endpoint.h"
 #include "endpoint_pair/channel/channel_param_pub.h" // UB_UNIQUE_ID_EXT_*：建链序列化扩展区契约
-#include "../../sockets/socket_mgr.h"
 #include "base_comm_node_accessors.h"
 #include "orion_adpt_utils.h"
 #include "env_config/env_config_v2.h"

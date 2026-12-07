@@ -11,8 +11,6 @@
 #ifndef HCOMM_CONFIG_MGR_CONFIG_MGR_PROC_H
 #define HCOMM_CONFIG_MGR_CONFIG_MGR_PROC_H
 
-#include "hccl/hccl_types.h"
-#include "hccl_common.h"
 #include "config_mgr/config_mgr.h"
 
 namespace hccl {

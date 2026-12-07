@@ -12,9 +12,8 @@
 #define HCOMM_CHANNEL_MAP_REGISTRY_H
 
 #include <memory>
-#include <mutex>
-#include <unordered_map>
-#include "endpoint_pair/channel/channel_pub.h"
+#include "hccl/hccl_types.h"
+#include "hcomm_res_defs.h"
 
 namespace hcomm {
 

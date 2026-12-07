@@ -10,7 +10,6 @@
 
 #include "aiv_urma_channel.h"
 #include "endpoint.h"
-#include "../sockets/socket_mgr.h"
 #include "base_comm_node_accessors.h"
 #include "orion_adpt_utils.h"
 #include "common/protocol_utils_pub.h"
