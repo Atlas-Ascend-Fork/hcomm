@@ -48,6 +48,7 @@ public:
         uint32_t threadNum, uint32_t notifyNumPerThread, std::string commId, aclrtBinHandle binHandle,
         const ManagerCallbacks& callbacks);
     ~ThreadMgr();
+    HcclResult SetCallbacks(const ManagerCallbacks& callbacks);
     HcclResult HcclThreadAcquire(
         CommEngine engine, uint32_t threadNum, ThreadType type, const ThreadConfig* config, ThreadHandle* threads,
         std::vector<uint32_t>& threadId);

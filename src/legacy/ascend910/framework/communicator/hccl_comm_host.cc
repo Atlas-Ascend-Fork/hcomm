@@ -660,7 +660,7 @@ HcclResult hcclComm::SetupAicpuCommForDerivedComm()
     newCallbacks.reportProfilingKernel = [this](uint64_t beginTime, std::string kernelName) {
         return this->ReportProfilingKernel(beginTime, std::move(kernelName));
     };
-    collComm_->SetCallbacks(newCallbacks);
+    CHK_RET(collComm_->SetCallbacks(newCallbacks));
 
     // 3. 仅 AICPU 模式需要下发 RunAicpuCommInit kernel，将派生 commId 注册到 AICPU commMap_
     //    与 InitCollComm 一致：InitCollComm 将 kernelLaunchAicpuCommInit 注册为 callback

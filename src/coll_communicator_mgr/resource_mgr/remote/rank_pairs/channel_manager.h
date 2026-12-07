@@ -56,6 +56,7 @@ public:
     ChannelManager() = default;
     ~ChannelManager() = default;
     HcclResult Init(aclrtBinHandle binHandle, u32 userRank, const ManagerCallbacks& callbacks);
+    HcclResult SetCallbacks(const ManagerCallbacks& callbacks);
     HcclResult SetChannelCallbacks(const ChannelManagerCallbacks& channelCallbacks);
     HcclResult ChannelCommCreate(
         const std::string& commId, CommEngine engine, const HcclChannelDesc* channelDescList, uint32_t listNum,

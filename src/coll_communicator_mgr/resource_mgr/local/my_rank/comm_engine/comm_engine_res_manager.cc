@@ -29,6 +29,15 @@ HcclResult CommEngineResMgr::Init(
     return HCCL_SUCCESS;
 }
 
+// 通信域扩缩容场景，将通信域回调同步到内部线程管理器
+HcclResult CommEngineResMgr::SetCallbacks(const ManagerCallbacks& callbacks)
+{
+    if (threadMgr_ == nullptr) {
+        return HCCL_E_PTR;
+    }
+    return threadMgr_->SetCallbacks(callbacks);
+}
+
 HcclResult CommEngineResMgr::HcclThreadAcquireV2(
     CommEngine engine, uint32_t threadNum, ThreadType type, const ThreadConfig* config, ThreadHandle* threads,
     std::vector<uint32_t>& threadId)

@@ -32,6 +32,13 @@ HcclResult ChannelManager::Init(aclrtBinHandle binHandle, u32 userRank, const Ma
     return HCCL_SUCCESS;
 }
 
+// 通信域扩缩容场景，更新通道管理器的通信域回调
+HcclResult ChannelManager::SetCallbacks(const ManagerCallbacks& callbacks)
+{
+    callbacks_ = callbacks;
+    return HCCL_SUCCESS;
+}
+
 HcclResult ChannelManager::SetChannelCallbacks(const ChannelManagerCallbacks& channelCallbacks)
 {
     channelCallbacks_ = channelCallbacks;

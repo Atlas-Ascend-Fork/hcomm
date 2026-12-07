@@ -24,6 +24,7 @@ public:
     HcclResult Init(
         uint32_t threadNum, uint32_t notifyNumPerThread, const std::string& commId, const aclrtBinHandle binHandle,
         const ManagerCallbacks& callbacks);
+    HcclResult SetCallbacks(const ManagerCallbacks& callbacks);
     HcclResult HcclThreadAcquireV2(
         CommEngine engine, uint32_t threadNum, ThreadType type, const ThreadConfig* config, ThreadHandle* threads,
         std::vector<uint32_t>& threadId);

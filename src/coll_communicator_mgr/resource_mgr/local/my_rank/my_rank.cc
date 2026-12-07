@@ -163,6 +163,14 @@ void MyRank::SetCcuInstance(CcuInsHandle ccuInsHandle) { ccuInsHandle_ = ccuInsH
 
 void MyRank::SetAssignedCcuInstance(CcuInsHandle ccuInsHandle) { assignedCcuInsHandle_ = ccuInsHandle; }
 
+// 更新本 rank 资源管理器的回调。建链完成后，CreateChannels 会通过这些回调
+// 检查 AICPU 侧通信域是否已初始化，未初始化时触发 RunAicpuCommInit。
+HcclResult MyRank::SetCallbacks(const ManagerCallbacks& callbacks)
+{
+    callbacks_ = callbacks;
+    return HCCL_SUCCESS;
+}
+
 MyRank::~MyRank()
 {
     HCCL_INFO("[MyRank][~MyRank] MyRank deinit, rankId_[%u], devLogicId_[%d]", rankId_, devLogicId_);

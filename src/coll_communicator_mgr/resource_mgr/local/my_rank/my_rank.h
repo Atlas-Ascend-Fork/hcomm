@@ -93,6 +93,7 @@ public:
     ~MyRank();
 
     HcclResult Init(HcclMem cclBuffer, const uint32_t opExpansionMode, uint32_t rankNum);
+    HcclResult SetCallbacks(const ManagerCallbacks& callbacks);
 
     CommMems* GetCommMems() const { return commMems_.get(); }
 
