@@ -67,7 +67,8 @@ typedef struct {
         struct {
             uint32_t sqDepth; ///< UB SQ队列深度，0和0xffffffff表示使用默认值
             // UB SCQ队列深度，0和0xffffffff表示使用默认值；有效值时JFC以独占模式创建；
-            // HOST场景取值范围[64, 32768]，AICPU场景[64, 16384]，AIV场景[64, 32768]
+            // HOST场景取值范围[64, 32768]，AICPU场景[64, 16384]，AIV场景[64, 32768]；
+            // 双侧显式配置时，非STARS_POLL模式（HOST/AIV）要求 scqDepth >= 4*sqDepth
             uint32_t scqDepth;
         } ubAttr;
         struct {
