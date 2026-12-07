@@ -35,14 +35,16 @@ std::string AicpuTaskUtils::FormatWqeRemoteEid(const uint32_t (&reversedEid)[4])
     // WQE stores the EID with all 16 bytes reversed; restore the order used by Eid::Describe().
     constexpr char HEX_DIGITS[] = "0123456789abcdef";
     constexpr std::size_t EID_BYTE_COUNT = sizeof(reversedEid);
+    constexpr std::size_t HEX_DIGITS_PER_BYTE = 2;
+    constexpr std::size_t EID_GROUP_BYTE_SIZE = 2;
     const auto* bytes = reinterpret_cast<const uint8_t*>(reversedEid);
     std::string eid;
-    eid.reserve(EID_BYTE_COUNT * 2 + EID_BYTE_COUNT / 2 - 1);
+    eid.reserve(EID_BYTE_COUNT * HEX_DIGITS_PER_BYTE + EID_BYTE_COUNT / EID_GROUP_BYTE_SIZE - 1);
     for (std::size_t i = 0; i < EID_BYTE_COUNT; ++i) {
         const uint8_t byte = bytes[EID_BYTE_COUNT - 1 - i];
         eid.push_back(HEX_DIGITS[byte >> 4]);
         eid.push_back(HEX_DIGITS[byte & 0x0f]);
-        if (i % 2 == 1 && i + 1 < EID_BYTE_COUNT) {
+        if (i % EID_GROUP_BYTE_SIZE == 1 && i + 1 < EID_BYTE_COUNT) {
             eid.push_back(':');
         }
     }

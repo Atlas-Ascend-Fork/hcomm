@@ -957,7 +957,6 @@ inline HcclResult AicpuTaskCacheEntry::LaunchTasksByOrder_(
             const uint64_t sqeCount = sqeArrayInfo.sqeCount;
             // 刷新SQE数组
             HcclResult sqeResult = RefreshSqeTasks_(sqeArrayInfo, baseAddrs, vOpInfo);
-
             // 下发SQE
             if (sqeResult == HCCL_SUCCESS) {
                 sqeResult = LaunchSqeTasks_(sqeArrayInfo);

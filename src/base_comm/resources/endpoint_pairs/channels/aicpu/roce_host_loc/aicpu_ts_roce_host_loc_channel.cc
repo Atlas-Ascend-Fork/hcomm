@@ -620,8 +620,7 @@ std::vector<char> AicpuTsRoceHostLocChannel::GetRemoteNotifyUniqueIds() const
     std::vector<char> result(0);
     Hccl::BinaryStream binaryStream;
     for (auto& it : remoteNotifies_) {
-        std::vector<char> uniqueId;
-        uniqueId = GetSingleRmaBufferUniqueId(static_cast<uint64_t>(it->GetAddr()), it->GetSize(), it->GetRkey());
+        auto uniqueId = GetSingleRmaBufferUniqueId(static_cast<uint64_t>(it->GetAddr()), it->GetSize(), it->GetRkey());
         HCCL_INFO(
             "[%s::%s] AicpuTsRoceHostLocChannel remote notify %s", channelClassName_, __func__, it->Describe().c_str());
         result.insert(result.end(), uniqueId.begin(), uniqueId.end());
@@ -675,8 +674,7 @@ std::vector<char> AicpuTsRoceHostLocChannel::GetRmtBufferUniqueIds() const
 std::vector<char> AicpuTsRoceHostLocChannel::GetNotifyValueBufferUniqueIds() const
 {
     HCCL_DEBUG("[%s::%s] start packing notify value buffer uniqueIds", channelClassName_, __func__);
-    std::vector<char> uniqueId;
-    uniqueId = GetSingleRmaBufferUniqueId(
+    auto uniqueId = GetSingleRmaBufferUniqueId(
         static_cast<uint64_t>(notifyValueBuffer_->GetAddr()), notifyValueBuffer_->GetSize(),
         notifyValueBuffer_->GetLkey());
     HCCL_INFO(

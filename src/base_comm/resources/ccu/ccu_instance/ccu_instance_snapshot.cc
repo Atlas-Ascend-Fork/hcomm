@@ -28,7 +28,8 @@ namespace {
         CCU_MAX_IODIE_NUM == HCOMM_CCU_MAX_DIE_NUM, "CCU_MAX_IODIE_NUM and HCOMM_CCU_MAX_DIE_NUM must stay consistent");
     // The compact list is filled from all internal batch resource types and must fit in the ABI slot array.
     static_assert(
-        HCOMM_CCU_BATCH_RES_TYPE_COUNT <= 32, "HcommCcuDieRes.resTypes cannot hold all CCU batch resource types");
+        HCOMM_CCU_BATCH_RES_TYPE_COUNT <= sizeof(HcommCcuDieRes::resTypes) / sizeof(HcommCcuDieRes::resTypes[0]),
+        "HcommCcuDieRes.resTypes cannot hold all CCU batch resource types");
 
     using DieRanges = std::array<std::vector<ResInfo>, CCU_MAX_IODIE_NUM>;
 

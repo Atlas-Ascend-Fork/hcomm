@@ -55,7 +55,10 @@ public:
             return false;
         }
         if (size != 0) {
-            (void)std::memcpy(dst, data_ + offset_, size);
+            errno_t ret = memcpy_s(dst, size, data_ + offset_, size);
+            if (ret != EOK) {
+                return false;
+            }
         }
         offset_ += size;
         return true;
