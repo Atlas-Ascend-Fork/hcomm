@@ -14,7 +14,6 @@
 #include <unordered_map>
 
 #include "ccu_datatype_v1.h"
-#include "comm_engine/ccu/ccu_common_pub.h"
 
 namespace hcomm {
 
