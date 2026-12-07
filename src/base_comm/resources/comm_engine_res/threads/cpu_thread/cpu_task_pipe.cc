@@ -21,6 +21,7 @@
 #include "hcomm_primitives.h"
 #include "acl/acl_rt.h"
 #include "dfx/res_pub.h"
+#include "common/cast_utils_pub.h"
 
 namespace hccl {
 
@@ -60,7 +61,7 @@ HcclResult CpuTaskPipe::Init(const DpuSyncLayout& layout)
 
     // DpuShmemMgr::Alloc 只清零首字节，游标与算子序号必须在此显式清零，否则是上一轮的垃圾值
     auto zero = [](uint64_t addr, uint64_t bytes) -> HcclResult {
-        if (memset_s(reinterpret_cast<void*>(addr), bytes, 0, bytes) != EOK) {
+        if (memset_s(ReinterpretAs<void*>(addr), bytes, 0, bytes) != EOK) {
             return HCCL_E_INTERNAL;
         }
         return HCCL_SUCCESS;
@@ -170,7 +171,7 @@ HcclResult CpuTaskPipe::ResetSq()
 {
     // SQ 元素区与 pi/ci 仍落共享内存（生产侧是 device 侧 AICPU，跨地址空间），故照旧走共享内存写
     const uint64_t sqElemBytes = static_cast<uint64_t>(layout_.sqDepth) * layout_.elemSize;
-    if (memset_s(reinterpret_cast<void*>(layout_.sqElem), sqElemBytes, 0, sqElemBytes) != EOK) {
+    if (memset_s(ReinterpretAs<void*>(layout_.sqElem), sqElemBytes, 0, sqElemBytes) != EOK) {
         HCCL_ERROR("[CpuTaskPipe][%s] clear SQ elem failed", __func__);
         return HCCL_E_INTERNAL;
     }
@@ -379,7 +380,7 @@ HcclResult CpuTaskPipe::ExecuteThreadNotifyRecordToDpu(const DpuThreadNotifyReco
         return HCCL_E_INTERNAL;
     }
     const uintptr_t dst = static_cast<uintptr_t>(info.addr);
-    const uintptr_t base = reinterpret_cast<uintptr_t>(notifyAddr_);
+    const uintptr_t base = ReinterpretAs<uintptr_t>(notifyAddr_);
     if (dst < base || dst - base >= notifyNum_) {
         HCCL_ERROR(
             "[CpuTaskPipe][%s] notify addr[0x%llx] out of range, base[0x%llx] capacity[%u]", __func__,
@@ -388,7 +389,7 @@ HcclResult CpuTaskPipe::ExecuteThreadNotifyRecordToDpu(const DpuThreadNotifyReco
             Hccl::TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD, dfxNotifyId, dfxBeginTime, NowForDfx(), true);
         return HCCL_E_PARA;
     }
-    WriteU8(reinterpret_cast<uint8_t*>(info.addr), 1U);
+    WriteU8(ReinterpretAs<uint8_t*>(info.addr), 1U);
     ReportDfxNotifyTask(
         Hccl::TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD, dfxNotifyId, dfxBeginTime, NowForDfx(), false);
     return HCCL_SUCCESS;
@@ -505,8 +506,8 @@ HcclResult CpuTaskPipe::ExecuteChannelNotifyRecord(const DpuChannelNotifyRecordI
 HcclResult CpuTaskPipe::ExecuteChannelWriteWithNotifyNbi(const DpuChannelWriteWithNotifyInfo& info)
 {
     const int32_t ret = HcommWriteWithNotifyNbiOnThread(
-        0, info.channelHandle, reinterpret_cast<void*>(info.dstAddr), reinterpret_cast<const void*>(info.srcAddr),
-        info.len, info.notifyIdx);
+        0, info.channelHandle, ReinterpretAs<void*>(info.dstAddr), ReinterpretAs<const void*>(info.srcAddr), info.len,
+        info.notifyIdx);
     if (ret != HCCL_SUCCESS) {
         HCCL_ERROR("[CpuTaskPipe][%s] channel write with notify nbi failed, ret[%d]", __func__, ret);
         return static_cast<HcclResult>(ret);
@@ -562,7 +563,7 @@ HcclResult CpuTaskPipe::ExecuteLocalCopy(const DpuLocalCopyInfo& info)
 {
     const uint64_t dfxBeginTime = NowForDfx();
     aclError ret = aclrtMemcpy(
-        reinterpret_cast<void*>(info.dst), info.len, reinterpret_cast<const void*>(info.src), info.len,
+        ReinterpretAs<void*>(info.dst), info.len, ReinterpretAs<const void*>(info.src), info.len,
         ACL_MEMCPY_DEVICE_TO_DEVICE);
     if (info.len != 0) {
         ReportDfxLocalCopy(info, dfxBeginTime, NowForDfx(), ret != ACL_SUCCESS);

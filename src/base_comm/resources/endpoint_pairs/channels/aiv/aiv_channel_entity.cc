@@ -74,13 +74,12 @@ namespace {
                 "[CopyArrayToSlab] %s size mismatch, sectionSize[%zu], expect[%zu]", arrayName, section.size,
                 static_cast<size_t>(arrayNum) * sizeof(T)),
             HCCL_E_PARA);
-        void* sectionPtr = (section.size == 0) ?
-                               nullptr :
-                               reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(slabBase) + section.offset);
+        void* sectionPtr
+            = (section.size == 0) ? nullptr : ReinterpretAs<void*>(ReinterpretAs<uintptr_t>(slabBase) + section.offset);
         CHK_PTR_NULL(sectionPtr);
         CHK_RET(Hccl::HrtMemcpy(
             sectionPtr, section.size, hostArray, section.size, Hccl::tagRtMemcpyKind::RT_MEMCPY_HOST_TO_DEVICE));
-        *deviceArrayPtr = reinterpret_cast<T*>(sectionPtr);
+        *deviceArrayPtr = ReinterpretAs<T*>(sectionPtr);
         HCCL_INFO(
             "[CopyArrayToSlab] %s: host[%p] -> dev[%p], num[%u], size[%zu]", arrayName, hostArray, sectionPtr, arrayNum,
             section.size);
@@ -164,7 +163,7 @@ void* AivEntitySlabBase::GetSlabPtr(void* base, const DeviceEntitySection& secti
     if (section.size == 0) {
         return nullptr;
     }
-    return reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(base) + section.offset);
+    return ReinterpretAs<void*>(ReinterpretAs<uintptr_t>(base) + section.offset);
 }
 
 HcclResult AivEntitySlabBase::CheckSlabCapacity(const DeviceChannelEntityLayout& layout) const

@@ -15,6 +15,7 @@
 #include "orion_adpt_utils.h"
 
 #include "exception_handler.h"
+#include "common/cast_utils_pub.h"
 #include "common/mem_type_convert_pub.h"
 #include "common/protocol_utils_pub.h"
 
@@ -294,7 +295,7 @@ ChannelStatus CcuUrmaChannel::GetStatusLocked()
 
     if (isFirstPrintChannelInfo_ && out == ChannelStatus::READY) {
         std::string channelInfo = "create channel info:channel handle[";
-        channelInfo.append(std::to_string(reinterpret_cast<uint64_t>(this)));
+        channelInfo.append(std::to_string(ReinterpretAs<uint64_t>(this)));
         channelInfo.append("] ");
         HcclResult ret = impl_->Describe(channelInfo);
         if (ret != HCCL_SUCCESS) {

@@ -1603,7 +1603,7 @@ HcclResult ChannelProcess::ChannelBuildDeviceEntity(ChannelHandle channelHandle,
             void* devChannelPtr = nullptr;
             CHK_RET(aivUrma->GetChannelEntity()->BuildChannelEntityToDevice(&devChannelPtr));
             CHK_PTR_NULL(devChannelPtr);
-            *devChannelEntity = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(devChannelPtr));
+            *devChannelEntity = static_cast<uint64_t>(ReinterpretAs<uintptr_t>(devChannelPtr));
             return HcclResult::HCCL_SUCCESS;
         }
         HCCL_ERROR(

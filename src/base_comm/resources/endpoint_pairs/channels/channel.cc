@@ -155,7 +155,7 @@ HcclResult Channel::ParseInputParam()
             "[%s::%s] channelDesc port is 0, use default port [%u]", channelClassName_, __func__, local_.serverPort);
     }
 
-    local_.socket = reinterpret_cast<Hccl::Socket*>(channelDesc_.socket);
+    local_.socket = ReinterpretAs<Hccl::Socket*>(channelDesc_.socket);
     local_.rdmaHandle = local_.epPtr->GetRdmaHandle();
 
     CHK_RET(GetEndpointIp(local_.ep, local_.ip));

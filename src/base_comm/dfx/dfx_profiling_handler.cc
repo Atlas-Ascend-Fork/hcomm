@@ -218,7 +218,7 @@ HcclResult DfxProfilingHandler::FillTaskAdditionInfo(const TaskInfo& taskInfo, M
             return HCCL_SUCCESS;
         default:
             reporterData.type = static_cast<uint32_t>(ProfTaskType::TASK_HCCL_INFO);
-            CHK_RET(FillProfTaskSpecificInfo(taskInfo, reinterpret_cast<MsprofHcclInfo*>(reporterData.data)));
+            CHK_RET(FillProfTaskSpecificInfo(taskInfo, ReinterpretAs<MsprofHcclInfo*>(reporterData.data)));
             break;
     }
     DumpHCCLReportData(taskInfo, reporterData);

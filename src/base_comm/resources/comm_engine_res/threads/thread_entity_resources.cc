@@ -21,6 +21,7 @@
 #include "cpu_thread/cpu_thread.h"
 #include "cpu_ts_thread.h"
 #include "common/dev_type_utils_pub.h"
+#include "common/cast_utils_pub.h"
 #include "common/comm_engine_utils_pub.h"
 #include "thread.h"
 
@@ -47,8 +48,8 @@ namespace {
     HcclResult WriteNotifyLink(DeviceMem& mem, const void* nextSegmentAddr)
     {
         HcommNotifySegmentLink link{};
-        link.nextSegmentAddr = reinterpret_cast<uint64_t>(nextSegmentAddr);
-        auto* dst = reinterpret_cast<HcommNotifySegmentLink*>(
+        link.nextSegmentAddr = ReinterpretAs<uint64_t>(nextSegmentAddr);
+        auto* dst = ReinterpretAs<HcommNotifySegmentLink*>(
             static_cast<RegedNotifyEntity*>(mem.ptr()) + NOTIFY_SEGMENT_DATA_NUM);
         return hrtMemSyncCopy(
             dst, sizeof(link), &link, sizeof(link), HcclRtMemcpyKind::HCCL_RT_MEMCPY_KIND_HOST_TO_DEVICE);
@@ -198,12 +199,12 @@ HcclResult ThreadEntityResources::Init(const InitParam& param)
         auto* base = static_cast<uint8_t*>(fixedMem.ptr());
         entity.devInfo = param.devInfo;
         if (param.hasRtsq) {
-            entity.sqContextAddr = reinterpret_cast<HcommThreadSqContext*>(base + RTSQ_OFFSET);
+            entity.sqContextAddr = ReinterpretAs<HcommThreadSqContext*>(base + RTSQ_OFFSET);
             HcommThreadSqContext sq{};
             sq.type = HCOMM_THREAD_SQ_CONTEXT_TYPE_RTSQ;
             sq.contextInfo.rtsqContext.streamId = param.streamId;
             sq.contextInfo.rtsqContext.sqId = param.sqId;
-            sq.contextInfo.rtsqContext.localSqAddr = reinterpret_cast<uintptr_t>(base + SQE_OFFSET);
+            sq.contextInfo.rtsqContext.localSqAddr = ReinterpretAs<uintptr_t>(base + SQE_OFFSET);
             sq.contextInfo.rtsqContext.localSqDepth = RTSQ_SQE_BATCH_SIZE;
             CHK_RET(hrtMemSyncCopy(
                 entity.sqContextAddr, sizeof(sq), &sq, sizeof(sq),

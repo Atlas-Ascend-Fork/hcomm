@@ -11,6 +11,7 @@
 #ifndef HCCLV2_PLF_DEBUG_CONFIG_H
 #define HCCLV2_PLF_DEBUG_CONFIG_H
 
+#include "common/cast_utils_pub.h"
 #include "common/debug/plf_debug_config_pub.h"
 #include "hccl/base.h"
 #include <atomic>
@@ -23,7 +24,7 @@ constexpr u64 PLF_ADDR_ALIGN_512B = 512ULL;
 
 inline bool IsAddrAligned512B(const void* addr)
 {
-    return (reinterpret_cast<uintptr_t>(addr) & (PLF_ADDR_ALIGN_512B - 1)) == 0;
+    return (ReinterpretAs<uintptr_t>(addr) & (PLF_ADDR_ALIGN_512B - 1)) == 0;
 }
 
 constexpr u64 PLF_ALG = 0x1ULL << 0;
