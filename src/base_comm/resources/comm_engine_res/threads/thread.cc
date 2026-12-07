@@ -40,6 +40,7 @@
 #ifdef CCL_KERNEL_AICPU
 #include "common/device/aicpu_indop_env_pub.h"
 #include "device/thread_entity_utils.h"
+#include "common/cast_utils_pub.h"
 #include "rtsq_a5.h"
 #include "aicpu_task_cache_manager.h"
 #endif
@@ -850,7 +851,7 @@ HcommResult HcommThreadReset(ThreadHandle handle)
     return static_cast<HcommResult>(HCOMM_E_NOT_SUPPORT);
 #else
     CHK_PRT_RET(handle == 0, HCCL_ERROR("[%s] thread handle is 0", __func__), HCOMM_E_PARA);
-    auto* entity = reinterpret_cast<HcommThreadEntity*>(handle);
+    auto* entity = ReinterpretAs<HcommThreadEntity*>(handle);
     auto isGe950 = hcomm::EqualToOrGreaterThan950();
     CHK_PRT_RET(!isGe950.has_value(), HCCL_ERROR("[%s] get device type failed.", __func__), HCOMM_E_INTERNAL);
     CHK_PRT_RET(
@@ -891,7 +892,7 @@ HcommResult HcommThreadReset(ThreadHandle handle)
 HcommResult HcommThreadSetNsStatus(ThreadHandle handle, HcommThreadStatus status)
 {
     CHK_PRT_RET(handle == 0, HCCL_ERROR("[%s] thread handle is 0", __func__), HCOMM_E_PARA);
-    auto* entity = reinterpret_cast<HcommThreadEntity*>(handle);
+    auto* entity = ReinterpretAs<HcommThreadEntity*>(handle);
     auto isGe950 = hcomm::EqualToOrGreaterThan950();
     CHK_PRT_RET(!isGe950.has_value(), HCCL_ERROR("[%s] get device type failed.", __func__), HCOMM_E_INTERNAL);
     CHK_PRT_RET(
@@ -902,7 +903,7 @@ HcommResult HcommThreadSetNsStatus(ThreadHandle handle, HcommThreadStatus status
 #else
     asm volatile("" ::: "memory");
 #endif
-    auto* statusAddr = reinterpret_cast<volatile HcommThreadStatus*>(&entity->status);
+    auto* statusAddr = ReinterpretAs<volatile HcommThreadStatus*>(&entity->status);
     *statusAddr = status;
     return HCOMM_SUCCESS;
 }
