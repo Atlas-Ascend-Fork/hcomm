@@ -21,13 +21,13 @@
 #include "endpoint_pair/channel/channel_param_pub.h" // UB_UNIQUE_ID_EXT_*：建链序列化扩展区契约
 #include "log.h"
 #include "orion_adapter_rts.h"
+#include "orion_adpt_utils.h"
 
 namespace {
 
 using namespace hcomm;
 using HcommJfsContext = decltype(((SqContext*)nullptr)->contextInfo.ubJfs);
 
-constexpr uint32_t UB_WQE_NUM_PER_SQE = 4U; // URMA约束每个SQE包含4个WQEBB
 constexpr size_t URMA_EID_SIZE = 16U;
 constexpr u32 STREAM_RES_TYPE = static_cast<u32>(Hccl::AicpuResMgrType::STREAM);
 constexpr size_t DRAIN_RESOURCE_NUM = 2U; // drain notify + drain buffer
@@ -251,7 +251,7 @@ bool FillJfsContext(const std::vector<char>& data, HcommJfsContext& jfs, HcommDe
     jfs.wqeSize = 64U;
     jfs.dbVa = dbVa;
     jfs.tailAddr = sqCiAddr;
-    jfs.sqDepth = serializedSqDepth * UB_WQE_NUM_PER_SQE;
+    jfs.sqDepth = serializedSqDepth * UB_WQEBB_NUM_PER_WQE;
     // 契约(CHANNEL ABI=2起)：remoteEID填最终消费值(硬件逆序形态)，数据面零转换直取。
     // 序列化流中为正序业务形态，与WQE.rmtEid硬件格式(逐字节逆序)对齐在此完成。
     for (uint32_t i = 0; i < URMA_EID_SIZE / 2U; i++) {

@@ -304,11 +304,12 @@ HcclResult CheckUbScqDepth(const UbConnBuildContext& ctx, HrtUbJfcMode jfcMode)
             scqMaxDepth);
         return HCCL_E_PARA;
     }
-    // 非硬件轮询模式（NORMAL/USER_CTL）校验 SQ 深度不大于 CQ 深度，避免 CQ overflow
+    // 非硬件轮询模式（NORMAL/USER_CTL）校验 SQ 对应的 WQEBB 数（WQE 数×4）不大于 CQE 数，避免 CQ overflow。
     if (jfcMode != HrtUbJfcMode::STARS_POLL && ctx.sqDepth != UB_SQ_DEPTH_NOT_SET && ctx.sqDepth != 0
-        && ctx.sqDepth > ctx.scqDepth) {
+        && (ctx.sqDepth * UB_WQEBB_NUM_PER_WQE) > ctx.scqDepth) {
         HCCL_ERROR(
-            "[%s] ubAttr.sqDepth[%u] > scqDepth[%u], may cause CQ overflow.", __func__, ctx.sqDepth, ctx.scqDepth);
+            "[%s] ubAttr.sqDepth[%u] * %u > scqDepth[%u], may cause CQ overflow.", __func__, ctx.sqDepth,
+            UB_WQEBB_NUM_PER_WQE, ctx.scqDepth);
         return HCCL_E_PARA;
     }
     return HCCL_SUCCESS;

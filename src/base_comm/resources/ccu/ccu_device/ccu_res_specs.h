@@ -25,8 +25,7 @@ constexpr uint64_t CCU_V2_CCUM_OFFSET = 0x0;             // V2 CCUM 偏移，位
 
 constexpr uint64_t CCU_V1_WQE_BASIC_BLOCK_OFFSET = (CCU_V1_CCUM_OFFSET + 0x800000);
 
-constexpr uint32_t CCU_ONE_WQE_SIZE = 64;   // Bytes
-constexpr uint32_t CCU_WQE_NUM_PER_SQE = 4; // URMA 约束每个SQE包含4个WQEBB
+constexpr uint32_t CCU_ONE_WQE_SIZE = 64; // Bytes
 constexpr uint32_t CCU_MIN_SQ_DEPTH = 16;
 constexpr uint32_t CCU_MAX_SQ_DEPTH = 256;
 constexpr uint16_t CCU_START_TA_JETTY_ID = 1024;    // IMP给系统预留给CCU的jetty Id起始编号

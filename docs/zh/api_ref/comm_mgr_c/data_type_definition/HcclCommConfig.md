@@ -319,9 +319,9 @@ typedef struct HcclCommConfigDef {
 
 - **hcclSymWinMaxMemSizePerRank**：用于配置当前通信域中每个rank预留的对称虚拟地址空间大小，单位GB，默认值16。该参数适用于Atlas A3系列产品的HCCS场景和Ascend 950PR&950DT系列产品的UB Memory场景。Atlas A3系列产品的HCCS场景下，取值范围：\[1, 当前环境中允许分配的物理内存最大值\]。Ascend 950PR&950DT系列产品的UB Memory场景下，配置值必须大于0，换算后的字节数不得超过设备总HBM容量，并须满足运行时内存分配粒度的对齐要求；该参数配置的是虚拟地址空间容量，不代表实际分配的物理内存大小。Ascend 950PR&950DT系列产品的URMA场景使用已申请的Device内存注册对称内存窗口，不依赖该参数配置预留的对称内存大小。
 
-- **hcclChannelSqDepth**：用于配置通信发送队列（SQ）深度，目前仅支持Ascend 950PR&950DT系列产品，且仅在AIV展开模式和UB_CTP、UB_RTP、UBoE协议下可配置。配置值会向上调整为最近的2的整数次幂，调整后的有效取值范围为[16, 设备的max_jfs_depth]。其余场景下保持为无效值。当hcclChannelSqDepth与hcclChannelScqDepth同时配置时，hcclChannelScqDepth不得小于hcclChannelSqDepth（HOST、AIV场景），否则通道创建返回HCCL_E_PARA。
+- **hcclChannelSqDepth**：用于配置通信发送队列（SQ）深度，目前仅支持Ascend 950PR&950DT系列产品，且仅在AIV展开模式和UB_CTP、UB_RTP、UBoE协议下可配置。配置值会向上调整为最近的2的整数次幂，调整后的有效取值范围为[16, 设备的max_jfs_depth]。其余场景下保持为无效值。当hcclChannelSqDepth与hcclChannelScqDepth同时配置时，hcclChannelScqDepth不得小于4倍的hcclChannelSqDepth（每个WQE（Work Queue Element，工作队列元素）占用4个WQEBB（WQE Building Block，WQE构建块），HOST、AIV场景），否则通道创建返回HCCL_E_PARA。例如：hcclChannelSqDepth=512、hcclChannelScqDepth=512时，4×hcclChannelSqDepth=4×512=2048，大于hcclChannelScqDepth（512），不满足hcclChannelScqDepth≥4×hcclChannelSqDepth的要求，故通道创建被拒绝。
 
-- **hcclChannelScqDepth**：用于配置通信发送完成队列（SCQ）深度，目前仅支持Ascend 950PR&950DT系列产品，且仅在AIV展开模式和UB_CTP、UBC_TP、UB_RTP、UBoE协议下可配置。配置值会向上调整为最近的2的整数次幂，调整后的有效取值范围为[64, 32768]。独占队列未配置该字段时，默认深度为32768。共享jetty模式会校验配置的深度，实际深度由共享队列决定。在不支持配置该字段的场景中，该字段不生效。当hcclChannelSqDepth与hcclChannelScqDepth同时配置时，hcclChannelScqDepth不得小于hcclChannelSqDepth（HOST、AIV场景），否则通道创建返回HCCL_E_PARA。
+- **hcclChannelScqDepth**：用于配置通信发送完成队列（SCQ）深度，目前仅支持Ascend 950PR&950DT系列产品，且仅在AIV展开模式和UB_CTP、UBC_TP、UB_RTP、UBoE协议下可配置。配置值会向上调整为最近的2的整数次幂，调整后的有效取值范围为[64, 32768]。独占队列未配置该字段时，默认深度为32768。共享jetty模式会校验配置的深度，实际深度由共享队列决定。在不支持配置该字段的场景中，该字段不生效。当hcclChannelSqDepth与hcclChannelScqDepth同时配置时，hcclChannelScqDepth不得小于4倍的hcclChannelSqDepth（每个WQE（Work Queue Element，工作队列元素）占用4个WQEBB（WQE Building Block，WQE构建块），HOST、AIV场景），否则通道创建返回HCCL_E_PARA，被拒示例见hcclChannelSqDepth条目。
 
 - **hcclUseNetLayer**：配置通信域允许使用的Net Layer，仅支持Ascend 950PR&950DT系列产品。V13新增字段，默认为空字符串（未配置），旧版本配置不读取此字段。容量为32字节，包含字符串结束符，表达式最多31字节。
 

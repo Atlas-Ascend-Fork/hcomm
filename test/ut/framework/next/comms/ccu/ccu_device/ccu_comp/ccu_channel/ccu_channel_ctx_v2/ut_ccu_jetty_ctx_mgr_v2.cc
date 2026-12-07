@@ -15,6 +15,7 @@
 #include "ccu_wqebb_mgr_v2.h"
 #include "ccu_res_specs.h"
 #include "ccu_pfe_cfg_mgr.h"
+#include "common/orion_adpt_utils.h"
 #include "hcomm_adapter_hccp.h"
 #include "hccl_common.h"
 
@@ -102,7 +103,7 @@ TEST_F(CcuJettyCtxMgrV2Test, Ut_Alloc_When_Normal_Expect_ReturnSuccess)
     ASSERT_FALSE(jettyInfos.empty());
     EXPECT_EQ(jettyInfos[0].jettyCtxId, 0);
     EXPECT_EQ(jettyInfos[0].taJettyId, CCU_START_TA_JETTY_ID);
-    EXPECT_EQ(jettyInfos[0].sqDepth, CCU_V2_FIXED_SQ_SIZE / CCU_WQE_NUM_PER_SQE);
+    EXPECT_EQ(jettyInfos[0].sqDepth, CCU_V2_FIXED_SQ_SIZE / UB_WQEBB_NUM_PER_WQE);
 }
 
 TEST_F(CcuJettyCtxMgrV2Test, Ut_Alloc_When_SqSizeNot32_Expect_ForcedTo32)
@@ -114,7 +115,7 @@ TEST_F(CcuJettyCtxMgrV2Test, Ut_Alloc_When_SqSizeNot32_Expect_ForcedTo32)
     std::vector<JettyInfo> jettyInfos;
     EXPECT_EQ(mgr.Alloc(2, 1, 64, jettyInfos), HcclResult::HCCL_SUCCESS);
     ASSERT_FALSE(jettyInfos.empty());
-    EXPECT_EQ(jettyInfos[0].sqDepth, CCU_V2_FIXED_SQ_SIZE / CCU_WQE_NUM_PER_SQE);
+    EXPECT_EQ(jettyInfos[0].sqDepth, CCU_V2_FIXED_SQ_SIZE / UB_WQEBB_NUM_PER_WQE);
 }
 
 TEST_F(CcuJettyCtxMgrV2Test, Ut_Alloc_When_AllGroupsUsed_Expect_ReturnHCCL_E_UNAVAIL)

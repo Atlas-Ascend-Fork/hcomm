@@ -46,7 +46,7 @@ typedef struct {
         } hccsAttr;
         struct {
             uint32_t sqDepth;         /* UB队列深度，0和0xffffffff表示使用默认值 */
-            uint32_t scqDepth;        /* UB SCQ队列深度，0和0xffffffff表示使用默认值；有效值时JFC以独占模式创建；HOST场景取值范围[64, 32768]，AI CPU场景[64, 16384]，AIV场景[64, 32768] */
+            uint32_t scqDepth;        /* UB SCQ队列深度，0和0xffffffff表示使用默认值；有效值时JFC以独占模式创建；HOST场景取值范围[64, 32768]，AI CPU场景[64, 16384]，AIV场景[64, 32768]；双侧显式配置时，非硬件轮询STARS_POLL模式（即软件轮询，HOST/AIV场景）要求scqDepth >= 4*sqDepth——SQ的每个WQE（Work Queue Element，工作队列元素）占用4个WQEBB（WQE Building Block，WQE构建块，队列最小分配单元），故SQ在途WQEBB数为sqDepth的4倍——否则建链返回参数错误 */
         } ubAttr;
         struct {
             uint8_t pathMode;         /* UB_MEM访问路径模式，取值范围：0、1、2和0xFF（默认值为0，配置为0xFF时按照0处理）。0：自动模式（优先单路径，若无则使用多路径），1：强制单路径模式，2：强制多路径模式 */

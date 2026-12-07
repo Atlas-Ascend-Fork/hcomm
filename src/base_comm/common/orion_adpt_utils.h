@@ -29,6 +29,7 @@ constexpr u32 UB_SCQ_DEPTH_MAX_NORMAL = 32768U;     // Host UB (normal 模式)
 constexpr u32 UB_SCQ_DEPTH_MAX_STARS_POLL = 16384U; // AICPU UB (stars poll 模式)
 constexpr u32 UB_SQ_DEPTH_NOT_SET = 0xFFFFFFFFU;    // sqDepth 哨兵值，表示使用默认值
 constexpr u32 UB_SCQ_DEPTH_NOT_SET = 0xFFFFFFFFU;   // scqDepth 哨兵值，表示使用默认值
+constexpr uint32_t UB_WQEBB_NUM_PER_WQE = 4U;       // URMA约束每个WQE包含4个WQEBB，SQ在途WQEBB数 = WQE数×4
 
 HcclResult CommAddrToIpAddress(const CommAddr& commAddr, Hccl::IpAddress& ipAddr);
 Hccl::IpAddress HcclIpAddressToIpAddress(const hccl::HcclIpAddress& v1);

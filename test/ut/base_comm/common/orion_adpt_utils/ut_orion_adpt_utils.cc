@@ -278,6 +278,45 @@ TEST(CheckUbScqDepthTest, InvalidJfcMode_ReturnsError)
     EXPECT_EQ(hcomm::CheckUbScqDepth(ctx, HrtUbJfcMode::CCU_POLL), HCCL_E_PARA);
 }
 
+/**
+ * 场景：非STARS_POLL模式下，SQ在途WQEBB数(sqDepth*4)超出CQ容量
+ * 预期：返回 HCCL_E_PARA（CQ overflow拦截）
+ */
+TEST(CheckUbScqDepthTest, SqDepthTimesFour_ExceedScq_ReturnsError)
+{
+    hcomm::UbConnBuildContext ctx{};
+    ctx.sqDepth = 512;
+    ctx.scqDepth = 1024; // 512 * 4 = 2048 > 1024
+
+    EXPECT_EQ(hcomm::CheckUbScqDepth(ctx, HrtUbJfcMode::USER_CTL), HCCL_E_PARA);
+}
+
+/**
+ * 场景：非STARS_POLL模式下，SQ在途WQEBB数(sqDepth*4)恰好等于CQ容量
+ * 预期：返回 HCCL_SUCCESS（边界合法）
+ */
+TEST(CheckUbScqDepthTest, SqDepthTimesFour_EqualScq_ReturnsSuccess)
+{
+    hcomm::UbConnBuildContext ctx{};
+    ctx.sqDepth = 256;
+    ctx.scqDepth = 1024; // 256 * 4 = 1024 = 1024
+
+    EXPECT_EQ(hcomm::CheckUbScqDepth(ctx, HrtUbJfcMode::USER_CTL), HCCL_SUCCESS);
+}
+
+/**
+ * 场景：STARS_POLL模式下不校验SQ与SCQ联动（硬件轮询语义）
+ * 预期：返回 HCCL_SUCCESS
+ */
+TEST(CheckUbScqDepthTest, StarsPollMode_SkipSqScqLinkCheck)
+{
+    hcomm::UbConnBuildContext ctx{};
+    ctx.sqDepth = 4096;
+    ctx.scqDepth = 64; // 若校验联动会拦截，STARS_POLL模式跳过
+
+    EXPECT_EQ(hcomm::CheckUbScqDepth(ctx, HrtUbJfcMode::STARS_POLL), HCCL_SUCCESS);
+}
+
 // ============================================================================
 // HcclIpAddressToIpAddress / IpAddressToHcclIpAddress 测试用例集
 // ============================================================================

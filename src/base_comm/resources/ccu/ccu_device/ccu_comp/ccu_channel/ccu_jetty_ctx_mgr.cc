@@ -12,6 +12,8 @@
 
 #include "ccu_res_specs.h"
 
+#include "common/orion_adpt_utils.h"
+
 #include "hccp_ctx.h"
 
 #include "hcomm_adapter_hccp.h"
@@ -66,7 +68,7 @@ BuildJettyCtxData(const uint8_t dieId, const uint32_t pfeId, const JettyInfo& je
     data.tokenValueMiddle = (jettyCfg.dbTokenValue >> Hccl::SHIFT_4BITS) & MASK_TK_VALUE_MID; // tokenValue右移4位
     data.tokenValueHigh = (jettyCfg.dbTokenValue >> Hccl::SHIFT_20BITS) & MASK_TK_VALUE_HIGH; // tokenValue右移20位
 
-    const uint16_t wqeBBShift = Log2OfPowerOfTwo(jettyInfo.sqDepth * CCU_WQE_NUM_PER_SQE);
+    const uint16_t wqeBBShift = Log2OfPowerOfTwo(jettyInfo.sqDepth * UB_WQEBB_NUM_PER_WQE);
     data.sqeBasicBlockLeftShifts = wqeBBShift;
 
     const uint16_t wqeBBIdx = jettyInfo.wqeBBStartId;
@@ -215,7 +217,7 @@ HcclResult CcuJettyCtxMgr::TryAllocWqeBBResource(
         jettyInfo.taJettyId = static_cast<uint16_t>(taJettyStartId + i);
 
         const uint32_t wqeBBReqNum = wqeBBInfo.num;
-        jettyInfo.sqDepth = wqeBBReqNum / CCU_WQE_NUM_PER_SQE;
+        jettyInfo.sqDepth = wqeBBReqNum / UB_WQEBB_NUM_PER_WQE;
         jettyInfo.wqeBBStartId = wqeBBInfo.startId;
         if (jettyType == CcuJettyType::CCUM_CACHED_JETTY) {
             jettyInfo.sqBufSize = wqeBBReqNum * CCU_ONE_WQE_SIZE;
@@ -237,7 +239,7 @@ HcclResult CcuJettyCtxMgr::ReleaseWqeBBResource(const std::vector<JettyInfo>& je
 
         uint32_t wqeBBIdx = static_cast<uint32_t>(jettyInfo.wqeBBStartId);
         // jettyInfo 为内部数据，分配保证不会溢出
-        uint32_t wqeBBNum = jettyInfo.sqDepth * CCU_WQE_NUM_PER_SQE;
+        uint32_t wqeBBNum = jettyInfo.sqDepth * UB_WQEBB_NUM_PER_WQE;
         const auto resInfo = ResInfo(wqeBBIdx, wqeBBNum);
         CHK_RET(wqeBBMgr_->Release(resInfo));
     }
