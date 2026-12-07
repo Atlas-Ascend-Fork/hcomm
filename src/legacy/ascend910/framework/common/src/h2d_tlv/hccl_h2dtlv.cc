@@ -27,7 +27,7 @@ HcclResult hcclH2dTlv::InitHccpChannel(u32 devicePhyId)
 {
     /* 避免重复初始化  */
     if (hcclH2dTlvInitFlag_ == true) {
-        HCCL_INFO("hcclNslbDp getHccpInitFlag is init");
+        HCCL_INFO("hcclH2dTlv hcclH2dTlvInitFlag_ is initialized");
         return HCCL_SUCCESS;
     }
 

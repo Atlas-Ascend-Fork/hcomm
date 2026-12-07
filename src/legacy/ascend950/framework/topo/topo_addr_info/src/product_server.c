@@ -693,7 +693,7 @@ static int ProcessLayer(
         }
         if (ret != 0) {
             TOPO_INFO(
-                "Unable to add UB Entity to NetLayer %d  dieId = %d feId = %d type = %d, maybe not configured",
+                "Unable to add UB Entity to NetLayer %d dieId = %d feId = %d type = %d, maybe not configured",
                 levelInfo->level, die, fe, type);
             break;
         }

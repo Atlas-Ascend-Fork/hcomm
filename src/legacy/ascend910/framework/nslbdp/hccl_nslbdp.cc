@@ -150,7 +150,7 @@ u32 hcclNslbDp::ipToUint32(const std::string& ipAddress)
 {
     struct sockaddr_in sa {};
     if (inet_pton(AF_INET, ipAddress.c_str(), &(sa.sin_addr)) != 1) {
-        HCCL_INFO("[NSLB-DP] ipToUint32 parse ip[%s] fail, return 0.", ipAddress.c_str());
+        HCCL_INFO("[NSLB-DP] ipToUint32 parse ip[%s] invalid, return 0.", ipAddress.c_str());
         return 0;
     }
     return ntohl(sa.sin_addr.s_addr); // Convert to host byte order
@@ -222,7 +222,9 @@ bool hcclNslbDp::CheckAhcSupport(u8 algType, std::string identifier)
 
     s32 ret = strncpy_s(commDesc, COMM_DESC_MAX_LENGTH, identifier.c_str(), identifier.size());
     if (ret != EOK) {
-        HCCL_INFO("strncpy_s commDesc fail");
+        HCCL_INFO(
+            "strncpy_s commDesc ret[%d], destMax[%u], count[%zu], identifier[%s]", ret, COMM_DESC_MAX_LENGTH,
+            identifier.size(), identifier.c_str());
         return true;
     }
     commDesc[COMM_DESC_MAX_LENGTH - 1] = '\0';
@@ -463,7 +465,9 @@ hcclNslbDp::SetCommInfo_NoRankTable(const hccl::RankTable_t rankTable, std::stri
     // 获取通信域唯一标识
     s32 ret = strncpy_s(globalCommInfo.commDesc, COMM_DESC_MAX_LENGTH, identifier.c_str(), identifier.size());
     if (ret != EOK) {
-        HCCL_INFO("strncpy_s globalCommInfo.commDesc fail");
+        HCCL_ERROR(
+            "strncpy_s globalCommInfo.commDesc fail, ret[%d], destMax[%u], count[%zu], identifier[%s]", ret,
+            COMM_DESC_MAX_LENGTH, identifier.size(), identifier.c_str());
         return HCCL_E_MEMORY;
     }
     globalCommInfo.commDesc[COMM_DESC_MAX_LENGTH - 1] = '\0';
@@ -779,7 +783,9 @@ HcclResult hcclNslbDp::SetNslbDpRootRank(HcclCMDType opType, u32 rootRank, std::
         s32 ret
             = strncpy_s(hcclNslbDpRootRankVal_.commDesc, COMM_DESC_MAX_LENGTH, identifier.c_str(), identifier.size());
         if (ret != EOK) {
-            HCCL_INFO("strncpy_s hcclNslbDpRootRankVal_.commDesc fail");
+            HCCL_INFO(
+                "strncpy_s hcclNslbDpRootRankVal_.commDesc ret[%d], destMax[%u], count[%zu], identifier[%s]", ret,
+                COMM_DESC_MAX_LENGTH, identifier.size(), identifier.c_str());
             return HCCL_SUCCESS;
         }
         hcclNslbDpRootRankVal_.commDesc[COMM_DESC_MAX_LENGTH - 1] = '\0';
@@ -1287,7 +1293,7 @@ bool hcclNslbDp::FillAlgInfoAdjInfo(NslbDpAlgorithmInfo& algorithmInfo, const Ad
 
     if (nslbAdjInfo.nsAdjInfo.size() == 0) {
         algorithmInfo.dstRankNum = 0;
-        HCCL_INFO("[NSLB-DP] get nsAdjInfo fail dstRankNum:[%u]", algorithmInfo.dstRankNum);
+        HCCL_INFO("[NSLB-DP] get nsAdjInfo empty dstRankNum:[%u]", algorithmInfo.dstRankNum);
         return false;
     }
 
@@ -1327,7 +1333,9 @@ void hcclNslbDp::fullcommDescInitTime(std::string identifier, NslbDpOperatorInfo
     // 使用最小 commInitTime 对应的 commDesc 赋值
     s32 ret = strncpy_s(OperatorInfo.commDesc, COMM_DESC_MAX_LENGTH, minCommDesc.c_str(), minCommDesc.size());
     if (ret != EOK) {
-        HCCL_INFO("[NSLB-DP] strncpy_s OperatorInfo.commDesc fail");
+        HCCL_INFO(
+            "[NSLB-DP] strncpy_s OperatorInfo.commDesc ret[%d], destMax[%u], count[%zu], minCommDesc[%s]", ret,
+            COMM_DESC_MAX_LENGTH, minCommDesc.size(), minCommDesc.c_str());
         return;
     }
     HCCL_DEBUG(
@@ -1534,7 +1542,8 @@ void hcclNslbDp::fullCommConfigInfo(NslbDpCommConfigInfo& tab_f, NslbDpCommConfi
     tab_f.taskId = cominfo.taskId;
     s32 sRet = memcpy_s(tab_f.commDesc, sizeof(tab_f.commDesc), cominfo.commDesc, COMM_DESC_MAX_LENGTH);
     if (sRet != EOK) {
-        HCCL_INFO("memcpy_s commDesc fail");
+        HCCL_INFO(
+            "memcpy_s commDesc ret[%d], destMax[%zu], count[%u]", sRet, sizeof(tab_f.commDesc), COMM_DESC_MAX_LENGTH);
     }
     tab_f.commInitTime = cominfo.commInitTime;
 
@@ -1547,7 +1556,9 @@ void hcclNslbDp::fullCommConfigInfo(NslbDpCommConfigInfo& tab_f, NslbDpCommConfi
     }
     sRet = memcpy_s(tab_f.commMd5Sum, sizeof(tab_f.commMd5Sum), cominfo.commMd5Sum, sizeof(cominfo.commMd5Sum));
     if (sRet != EOK) {
-        HCCL_INFO("memcpy_s commmd5 fail");
+        HCCL_INFO(
+            "memcpy_s commmd5 ret[%d], destMax[%zu], count[%zu]", sRet, sizeof(tab_f.commMd5Sum),
+            sizeof(cominfo.commMd5Sum));
     }
 }
 
@@ -1623,7 +1634,7 @@ HcclResult hcclNslbDp::SendRankTable(NslbDpCommConfigInfo tab_f)
     HCCL_INFO("[NSLB-DP] SendRankTable tlvData.len:[%u] success.", datlen);
 
     if (nslbdp_handle_ == nullptr) {
-        HCCL_INFO("[NSLB-DP] ndlbdp nslbdp_handle_ error SendRankTable.");
+        HCCL_INFO("[NSLB-DP] nslbdp nslbdp_handle_ null, skip SendRankTable.");
         return HCCL_SUCCESS;
     }
 
@@ -1635,7 +1646,7 @@ HcclResult hcclNslbDp::SendRankTable(NslbDpCommConfigInfo tab_f)
     s32 ret = H2DTlvRequest(
         nslbdp_handle_, MODULE_TYPE_NSLB, reinterpret_cast<TlvMsg*>(&sendMsg), reinterpret_cast<TlvMsg*>(&recvMsg));
 
-    HCCL_INFO("[NSLBDP-SENDTABLE] hccl send table NSLBDP_TYPE_TBL_COMM_INFO(1001) to hccp. ret(%d)\n", ret);
+    HCCL_INFO("[NSLBDP-SENDTABLE] hccl send table NSLBDP_TYPE_TBL_COMM_INFO(1001) to hccp. ret(%d)", ret);
     return HCCL_SUCCESS;
 }
 
@@ -1716,7 +1727,7 @@ HcclResult hcclNslbDp::SendRankTableOpAndAdj(NslbDpOperatorInfo& tab_f)
     s32 ret = H2DTlvRequest(
         nslbdp_handle_, MODULE_TYPE_NSLB, reinterpret_cast<TlvMsg*>(&sendMsg), reinterpret_cast<TlvMsg*>(&recvMsg));
 
-    HCCL_INFO("[NSLBDP-SENDTABLE] hccl send table NSLBDP_TYPE_TBL_OPER(1002) to hccp. ret(%d)\n", ret);
+    HCCL_INFO("[NSLBDP-SENDTABLE] hccl send table NSLBDP_TYPE_TBL_OPER(1002) to hccp. ret(%d)", ret);
 
     return HCCL_SUCCESS;
 }
@@ -1842,7 +1853,7 @@ HcclResult hcclNslbDp::SendRankTableAlgorithmInfo(NslbDpAlgorithmTlv& tab_f)
     s32 ret = H2DTlvRequest(
         nslbdp_handle_, MODULE_TYPE_NSLB, reinterpret_cast<TlvMsg*>(&sendMsg), reinterpret_cast<TlvMsg*>(&recvMsg));
 
-    HCCL_INFO("[NSLBDP-SENDTABLE] hccl send table NSLBDP_TYPE_TBL_ADJ(1003) to hccp. ret(%d)\n", ret);
+    HCCL_INFO("[NSLBDP-SENDTABLE] hccl send table NSLBDP_TYPE_TBL_ADJ(1003) to hccp. ret(%d)", ret);
     return HCCL_SUCCESS;
 }
 
@@ -1850,7 +1861,7 @@ HcclResult hcclNslbDp::SendRankTableAlgorithmInfo(NslbDpAlgorithmTlv& tab_f)
 HcclResult hcclNslbDp::SendAlgorithmInfoTable()
 {
     u32 size = hcclNslbDpAlgorithmInfo_.size();
-    HCCL_INFO("[NSLB-DP] ndlbdp entry SendAlgorithmInfoTable size=[%u].", size);
+    HCCL_INFO("[NSLB-DP] nslbdp entry SendAlgorithmInfoTable size=[%u].", size);
 
     for (size_t i = 0; i < hcclNslbDpAlgorithmInfo_.size(); i++) {
         if (hcclNslbDpAlgorithmInfo_[i].sedFlag == 1) {
@@ -1864,7 +1875,9 @@ HcclResult hcclNslbDp::SendAlgorithmInfoTable()
             tab_f.commMd5Sum, sizeof(tab_f.commMd5Sum), hcclNslbDpAlgorithmInfo_[i].commMd5Sum,
             sizeof(hcclNslbDpAlgorithmInfo_[i].commMd5Sum));
         if (sRet != EOK) {
-            HCCL_INFO("memcpy_s commDesc fail");
+            HCCL_INFO(
+                "memcpy_s commMd5Sum ret[%d], destMax[%zu], count[%zu], index[%zu]", sRet, sizeof(tab_f.commMd5Sum),
+                sizeof(hcclNslbDpAlgorithmInfo_[i].commMd5Sum), i);
         }
         tab_f.srcLocalRankId = hcclNslbDpAlgorithmInfo_[i].srcLocalRankId;
         tab_f.rootRank = hcclNslbDpAlgorithmInfo_[i].rootRank;
@@ -1995,7 +2008,7 @@ HcclResult hcclNslbDp::SendRankTableGlobalRank(NslbDpGlobalRankInfo& tab_f)
     s32 ret = H2DTlvRequest(
         nslbdp_handle_, MODULE_TYPE_NSLB, reinterpret_cast<TlvMsg*>(&sendMsg), reinterpret_cast<TlvMsg*>(&recvMsg));
 
-    HCCL_INFO("[NSLBDP-SENDTABLE] hccl send table NSLBDP_TYPE_TBL_RANK(1004) to hccp. ret(%d)\n", ret);
+    HCCL_INFO("[NSLBDP-SENDTABLE] hccl send table NSLBDP_TYPE_TBL_RANK(1004) to hccp. ret(%d)", ret);
 
     return HCCL_SUCCESS;
 }
@@ -2132,7 +2145,7 @@ HcclResult hcclNslbDp::SendRankTableGlobalDisRankVal(NslbDpGlobalDisRankVal& tab
     s32 ret = H2DTlvRequest(
         nslbdp_handle_, MODULE_TYPE_NSLB, reinterpret_cast<TlvMsg*>(&sendMsg), reinterpret_cast<TlvMsg*>(&recvMsg));
 
-    HCCL_INFO("[NSLBDP-SENDTABLE] hccl send table NSLBDP_TYPE_TBL_RANK_DIST(1005) to hccp. ret(%d)\n", ret);
+    HCCL_INFO("[NSLBDP-SENDTABLE] hccl send table NSLBDP_TYPE_TBL_RANK_DIST(1005) to hccp. ret(%d)", ret);
     return HCCL_SUCCESS;
 }
 
@@ -2149,7 +2162,9 @@ HcclResult hcclNslbDp::SendGlobalDisRankTable()
     s32 sRet = memcpy_s(
         tab_f.rev, sizeof(tab_f.rev), hcclNslbDpGlobalDisRankVal_.rev, sizeof(hcclNslbDpGlobalDisRankVal_.rev));
     if (sRet != EOK) {
-        HCCL_INFO("memcpy_s rev info fail");
+        HCCL_INFO(
+            "memcpy_s rev info ret[%d], destMax[%zu], count[%zu]", sRet, sizeof(tab_f.rev),
+            sizeof(hcclNslbDpGlobalDisRankVal_.rev));
     }
     tab_f.rankTotalNum = hcclNslbDpGlobalDisRankVal_.rankTotalNum;
 
@@ -2233,7 +2248,7 @@ HcclResult hcclNslbDp::SendRankTableRootRank(NslbDpRootRank& tab_f)
     s32 ret = H2DTlvRequest(
         nslbdp_handle_, MODULE_TYPE_NSLB, reinterpret_cast<TlvMsg*>(&sendMsg), reinterpret_cast<TlvMsg*>(&recvMsg));
 
-    HCCL_INFO("[NSLBDP-SENDTABLE] hccl send table NSLBDP_TYPE_TBL_ROOT_RANK(1006) to hccp. ret(%d)\n", ret);
+    HCCL_INFO("[NSLBDP-SENDTABLE] hccl send table NSLBDP_TYPE_TBL_ROOT_RANK(1006) to hccp. ret(%d)", ret);
     return HCCL_SUCCESS;
 }
 
@@ -2247,7 +2262,9 @@ HcclResult hcclNslbDp::SendRootRankTable()
         tab_f.commDesc, sizeof(tab_f.commDesc), hcclNslbDpRootRankVal_.commDesc,
         sizeof(hcclNslbDpRootRankVal_.commDesc));
     if (sRet != EOK) {
-        HCCL_INFO("memcpy_s commDesc info fail");
+        HCCL_INFO(
+            "memcpy_s commDesc info ret[%d], destMax[%zu], count[%zu]", sRet, sizeof(tab_f.commDesc),
+            sizeof(hcclNslbDpRootRankVal_.commDesc));
     }
     tab_f.commInitTime = hcclNslbDpRootRankVal_.commInitTime;
     tab_f.oper = hcclNslbDpRootRankVal_.oper;

@@ -196,7 +196,7 @@ HcclResult HcclOpExecFsmStoppedProcess(
     CHK_RET(QuerySqStatusByType(ctx->devId, ctx->streamInfo[ctx->rankId].sqId, DRV_SQCQ_PROP_SQ_HEAD, sqHead));
     if (sqHead == endSqePos) {
         HCCL_INFO(
-            "hccl aicpu record complete task is complete, can not retry. params: sqHead %u, beginSqePos %u "
+            "hccl aicpu record complete task is completed, can not retry. params: sqHead %u, beginSqePos %u "
             "endSqePos %u",
             sqHead, beginSqePos, endSqePos);
         state = HcclOpExecFSM::HCCL_OP_EXEC_FSM_END;

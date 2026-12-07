@@ -1929,7 +1929,7 @@ HcclResult hrtEnableP2P([[maybe_unused]] u32 deviceLogicId, [[maybe_unused]] u32
 #ifndef HCCD
     rtError_t ret = rtEnableP2P(deviceLogicId, devicePhyId, 0);
 
-    HCCL_INFO("rt enableP2P deviceLogicId[%u] and devicePhyId[%u] fail[%d]", deviceLogicId, devicePhyId, ret);
+    HCCL_INFO("rt enableP2P deviceLogicId[%u] and devicePhyId[%u] ret[%d]", deviceLogicId, devicePhyId, ret);
 
     CHK_PRT_RET(
         ret != RT_ERROR_NONE,
@@ -1951,7 +1951,7 @@ HcclResult hrtDisableP2P([[maybe_unused]] u32 deviceLogicId, [[maybe_unused]] u3
 #ifndef HCCD
     rtError_t ret = rtDisableP2P(deviceLogicId, devicePhyId);
 
-    HCCL_INFO("rt disableP2P deviceLogicId[%u] and devicePhyId[%u] fail[%d]", deviceLogicId, devicePhyId, ret);
+    HCCL_INFO("rt disableP2P deviceLogicId[%u] and devicePhyId[%u] ret[%d]", deviceLogicId, devicePhyId, ret);
 
     CHK_PRT_RET(
         ret != RT_ERROR_NONE,

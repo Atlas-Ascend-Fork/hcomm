@@ -41,7 +41,7 @@ HcclResult OpRetryConnectionPub::GetConns(
     std::map<u32, std::shared_ptr<HcclSocket>>& server)
 {
     if (!IsOpRetryConnEnable()) {
-        HCCL_INFO("[OpRetryConnection][Init] op retry is disable, so don't need get conns");
+        HCCL_INFO("[OpRetryConnection][%s] op retry is disabled, so don't need get conns", __func__);
         return HCCL_SUCCESS;
     }
 
@@ -71,7 +71,7 @@ HcclResult OpRetryConnection::Init(
     u32 rootRank)
 {
     if (!IsOpRetryConnEnable()) {
-        HCCL_INFO("[OpRetryConnection][Init] op retry is disable");
+        HCCL_INFO("[OpRetryConnection][%s] op retry is disabled", __func__);
         return HCCL_SUCCESS;
     }
     u32 rankId = agentInfo.userRank;

@@ -831,13 +831,12 @@ bool TaskExceptionHandler::DealExceptionGroupRank(
     auto groupRankIt = groupRankMap[exceptionInfo->deviceid].find(tag);
     CHK_PRT_RET(
         groupRankIt == groupRankMap[exceptionInfo->deviceid].end(),
-        HCCL_INFO("tag not found. the fail tag is not from HCCL. tag[%s]", tag.c_str()), false);
+        HCCL_INFO("tag not found, tag is not from HCCL. tag[%s]", tag.c_str()), false);
 
     auto groupUdiIt = groupUdiMap[exceptionInfo->deviceid].find(groupRankIt->second.first);
     CHK_PRT_RET(
         groupUdiIt == groupUdiMap[exceptionInfo->deviceid].end(),
-        HCCL_INFO("group not found. the fail group is not from HCCL. group[%s]", groupRankIt->second.first.c_str()),
-        false);
+        HCCL_INFO("group not found, group is not from HCCL. group[%s]", groupRankIt->second.first.c_str()), false);
 
     string peerRankStr;
     if ((groupRankIt->second.second)->remoteRankId != INVALID_VALUE_RANKSIZE) {

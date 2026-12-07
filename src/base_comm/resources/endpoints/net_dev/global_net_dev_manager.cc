@@ -60,7 +60,8 @@ HcclResult GlobalNetDevMgr::Init(u32 devicePhyId, u32 deviceLogicId)
     // need to check again
     if (isInited_.load(std::memory_order_relaxed)) {
         HCCL_INFO(
-            "[GlobalNetDevMgr][Init]Has been inited. devicePhyId[%u], deviceLogicId[%u]", devicePhyId, deviceLogicId);
+            "[GlobalNetDevMgr][Init]Has been initialized. devicePhyId[%u], deviceLogicId[%u]", devicePhyId,
+            deviceLogicId);
         return HCCL_SUCCESS;
     }
 
@@ -174,7 +175,7 @@ GlobalNetDevMgr::RefNetDevCtx(NicType nicType, const HcclIpAddress& ipAddr, u32 
     netDevCtx = tempNetDevCtx;
     netDevCtx_ = netDevCtx;
     HCCL_INFO(
-        "[GlobalNetDevMgr][RefNetDevCtx] nicType[%d] ip[%s] has been Init.", static_cast<int>(nicType),
+        "[GlobalNetDevMgr][RefNetDevCtx] nicType[%d] ip[%s] has been initialized.", static_cast<int>(nicType),
         ipAddr.GetReadableAddress());
     return HCCL_SUCCESS;
 }

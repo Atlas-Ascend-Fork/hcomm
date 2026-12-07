@@ -1091,7 +1091,7 @@ HcclDetourType CastDetourType(const std::string& s)
         HCCL_INFO("HCCL detour type is 2P (detour:1).");
         return HcclDetourType::HCCL_DETOUR_ENABLE_2P;
     } else if (s == "detour:0") {
-        HCCL_INFO("HCCL detour type is disable (detour:0).");
+        HCCL_INFO("HCCL detour type is disabled (detour:0).");
     } else {
         THROW<NotSupportException>(StringFormat("environment variable HCCL_DETOUR currently only supports"
                                                 " detour:1 and detour:0 or not set."));

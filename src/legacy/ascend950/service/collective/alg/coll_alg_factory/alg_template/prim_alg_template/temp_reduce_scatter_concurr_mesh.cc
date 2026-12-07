@@ -339,7 +339,7 @@ HcclResult TempReduceScatterConcurrMesh::RunSingleDimension(
         // link
         LinkData neighborLinkData = tempLinks.at(neighborRank)[0];
         HCCL_INFO(
-            "[CollAlgFactory] [TempReduceScatterConcurrMesh] Rank [%d], [%u]-th Que, queId [%u], neighborRank [%d].",
+            "[CollAlgFactory] [TempReduceScatterConcurrMesh] Rank [%d], [%u]-th Queue, queId [%u], neighborRank [%d].",
             myRank_, queIdx, dimPrimQues[queIdx]->GetId(), neighborRank);
 
         // PrimGroup

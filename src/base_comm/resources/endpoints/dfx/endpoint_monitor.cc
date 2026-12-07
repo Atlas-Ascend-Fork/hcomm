@@ -152,7 +152,7 @@ void EndpointMonitor::RemoveEpHandleFromEndpointMonitor(EndpointHandle epHandle)
         if (it != epHandleSet_.end()) {
             epHandleSet_.erase(it);
             HCCL_INFO(
-                "[EndpointMonitor][%s] epHandle[%p] is remove from deviceId[%d]", __func__, epHandle, deviceLogicId_);
+                "[EndpointMonitor][%s] epHandle[%p] is removed from deviceId[%d]", __func__, epHandle, deviceLogicId_);
         }
     }
 }
