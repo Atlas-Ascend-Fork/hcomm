@@ -73,7 +73,7 @@ HcommResult：接口成功返回0，其他失败。
 - 针对Ascend 950PR&950DT系列产品，支持HCOMM_CHANNEL_CONFIG_TYPE_IS_SHARED_QUEUE设置为true。
 
   当HCOMM_CHANNEL_CONFIG_TYPE_IS_SHARED_QUEUE=true时，有以下额外约束：
-    - 仅支持UB网络语义协议（COMM_PROTOCOL_UB_CTP/COMM_PROTOCOL_UB_RTP），不支持UBMem/RoCE/UBOE。
+    - 仅支持UB网络语义协议（COMM_PROTOCOL_UB_CTP/COMM_PROTOCOL_UB_RTP/COMM_PROTOCOL_UBOE），不支持UBMem/RoCE。
     - engine参数仅支持配置为COMM_ENGINE_AIV。
     - 使用相同endpointHandle多次调用本接口创建的Channel共享同一个Jetty。
     - 使用不同endpointHandle调用创建的Channel不共享Jetty。
