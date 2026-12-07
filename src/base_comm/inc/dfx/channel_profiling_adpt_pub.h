@@ -11,7 +11,6 @@
 #ifndef HCOMM_CHANNEL_PROFILING_ADPT_PUB_H
 #define HCOMM_CHANNEL_PROFILING_ADPT_PUB_H
 
-#include <cstdint>
 #include <string>
 #include "hccl_types.h"
 #include "hccl/base.h"

@@ -11,8 +11,6 @@
 #ifndef HCOMM_COMMON_DLSYM_PROC_H
 #define HCOMM_COMMON_DLSYM_PROC_H
 
-#include "hccl/hccl_types.h"
-#include "hccl_common.h"
 #include "common/dlurma_function.h"
 
 namespace hcomm {

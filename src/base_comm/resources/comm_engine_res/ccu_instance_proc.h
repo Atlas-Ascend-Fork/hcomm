@@ -11,7 +11,6 @@
 #ifndef HCOMM_CCU_INSTANCE_PROC_H
 #define HCOMM_CCU_INSTANCE_PROC_H
 
-#include "hccl/hccl_types.h"
 #include "common/exit_profile.h"
 #include "resources/ccu/ccu_kernel/ccu_kernel_mgr.h"
 #include "resources/ccu/ccu_instance/ccu_instance_mgr.h"

@@ -11,9 +11,6 @@
 #ifndef HCOMM_DFX_DFX_PROCS_H
 #define HCOMM_DFX_DFX_PROCS_H
 
-#include "hccl/hccl_types.h"
-#include "hccl_common.h"
-
 namespace hcomm {
 
 /**

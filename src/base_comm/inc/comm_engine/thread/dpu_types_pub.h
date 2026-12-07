@@ -11,10 +11,8 @@
 #ifndef DPU_TYPES_PUB_H
 #define DPU_TYPES_PUB_H
 
-#include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <string>
 #include <utility>
 #include "hccl_types.h"
 #include "task_param.h"

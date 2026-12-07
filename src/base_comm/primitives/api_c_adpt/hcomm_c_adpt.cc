@@ -20,7 +20,6 @@
 #include "aicpu_ts_urma_channel.h"
 #include "mem_device_pub.h"
 #include "channel_param.h"
-#include "env_config/env_config_v2.h"
 #include "param_check_pub.h"
 #include "common/comm_engine_utils_pub.h"
 #include "exception_handler.h"

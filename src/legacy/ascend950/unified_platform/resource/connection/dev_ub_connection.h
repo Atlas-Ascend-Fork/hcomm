@@ -17,7 +17,6 @@
 #include "../../../framework/env_config/env_config_v2.h"
 #include "tp_manager.h"
 #include "local_ub_rma_buffer.h"
-#include "stream.h"
 #include "task.h"
 #include "mc2_type.h"
 #include "hcomm_res_entity_defs.h"

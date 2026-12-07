@@ -11,7 +11,6 @@
 #ifndef HCOMM_HDC_PROC_H
 #define HCOMM_HDC_PROC_H
 
-#include "hccl/hccl_types.h"
 #include "common/exit_profile.h"
 #include "common/hccp_tlv_hdc_mgr.h"
 #include "log.h"

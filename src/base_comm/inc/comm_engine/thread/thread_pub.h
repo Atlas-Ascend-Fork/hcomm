@@ -15,7 +15,6 @@
 #ifndef HCOMM_THREAD_PUB_H
 #define HCOMM_THREAD_PUB_H
 
-#include <stddef.h>
 #include "hcomm_res_defs.h"
 
 /**

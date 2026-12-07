@@ -11,7 +11,6 @@
 #ifndef HCOMM_NET_DEV_PROC_H
 #define HCOMM_NET_DEV_PROC_H
 
-#include "hccl/hccl_types.h"
 #include "resources/endpoints/net_dev/global_net_dev_manager.h"
 
 namespace hcomm {

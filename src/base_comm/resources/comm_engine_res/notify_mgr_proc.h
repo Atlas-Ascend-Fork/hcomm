@@ -11,7 +11,6 @@
 #ifndef HCOMM_NOTIFY_MGR_PROC_H
 #define HCOMM_NOTIFY_MGR_PROC_H
 
-#include "hccl/hccl_types.h"
 #include "resources/endpoint_pairs/channels/host/dpu_notify/dpu_notify_manager.h"
 
 namespace hcomm {
