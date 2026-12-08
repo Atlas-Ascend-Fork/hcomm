@@ -119,6 +119,67 @@ public:
     HcclResult ExecuteBatchTransfer(
         StreamLite* streamLitePtr, const HcommBatchTransferDesc* transferDescs, uint32_t transferDescNum);
 
+    // 预算单个 desc 展开的 WQEBB 数（PI 推进量）：数据按 maxSliceSize 拆 slice，每个 slice 一个 WQE；
+    // 普通 WQE 占 1 个 wqebb，带 notify 的 WQE(96 字节) 占 2 个 wqebb，NOTIFY_RECORD 为 inline write 占 1 个 wqebb。
+    // 切片规则（含 reduce 按 dataTypeSize 向下对齐）复用 UbConnLite::AlignSliceSize/CalcSliceNum，
+    // 与 ProcessSlices/ProcessSlicesWithNotify 完全一致，避免预算与实际下发漂移。
+    // 入参 tfType/len 为 ParseData 后的解析结果（len 已是字节数，reduce 已乘 dataTypeSize）；
+    // maxSliceSize 为连接协商的单次传输拆 slice 上限（READ 类取 conn maxReadSize，WRITE 类取 maxWriteSize），
+    // 0 视为未协商，回退默认 256MiB 保守预算（与 UbConnLite 默认 UB_DMA_MAX_READ_WEITE_SIZE 一致）；
+    // dataTypeSize 为 reduce 类型的数据元素字节数，非 reduce 类型传 0（不参与切片对齐）。
+    static inline uint32_t
+    GetDescWqeCount(Hccl::TransferType tfType, uint64_t len, uint64_t maxSliceSize, uint32_t dataTypeSize = 0)
+    {
+        if (tfType == Hccl::TransferType::NOTIFY_RECORD) {
+            return 1;
+        }
+        if (maxSliceSize == 0) {
+            maxSliceSize = RSV_MAX_SLICE_SIZE;
+        }
+        // maxSliceSize 来自连接协商的 u32 上限，收窄安全
+        const uint64_t effectiveSliceSize
+            = UbConnLite::AlignSliceSize(static_cast<uint32_t>(maxSliceSize), dataTypeSize);
+        const uint64_t sliceCount = UbConnLite::CalcSliceNum(len, effectiveSliceSize);
+        switch (tfType) {
+            case Hccl::TransferType::WRITE_WITH_NOTIFY:
+            case Hccl::TransferType::WRITE_REDUCE_WITH_NOTIFY:
+                // 尾片是 notify WQE，占 2 个 WQEBB，比普通 WQE 多 1 个
+                return static_cast<uint32_t>(sliceCount + 1);
+            case Hccl::TransferType::WRITE:
+            case Hccl::TransferType::WRITE_REDUCE:
+            case Hccl::TransferType::READ:
+            case Hccl::TransferType::READ_REDUCE:
+                return static_cast<uint32_t>(sliceCount);
+            default:
+                // 新增类型必须显式声明 WQEBB 占用：未知类型按超预算处理、独占一段（fail-closed）
+                HCCL_ERROR(
+                    "[%s] unexpected transfer type[%u], treat as single segment", __func__,
+                    static_cast<uint32_t>(tfType));
+                return UINT32_MAX;
+        }
+    }
+
+    // 按每段 WQEBB 预算(segBudget)把 desc 切成若干 [begin, end) 区间：入参 wqeCounts 为各 desc 展开的 WQEBB 数，
+    // 整批 WQEBB 不超过 segBudget 时只有一段 [0, wqeCounts.size())
+    static std::vector<std::pair<uint32_t, uint32_t>>
+    SplitDescSegments(const std::vector<uint32_t>& wqeCounts, uint32_t segBudget)
+    {
+        std::vector<std::pair<uint32_t, uint32_t>> segments;
+        uint32_t begin = 0;
+        uint32_t curWqe = 0;
+        for (uint32_t i = 0; i < wqeCounts.size(); i++) {
+            // 用相减比较，避免 curWqe + wqeCounts[i] 溢出（wqeCounts 可能是 fail-closed 的超大值）
+            if (curWqe > 0 && (curWqe >= segBudget || wqeCounts[i] > segBudget - curWqe)) {
+                segments.emplace_back(begin, i);
+                begin = i;
+                curWqe = 0;
+            }
+            curWqe += wqeCounts[i];
+        }
+        segments.emplace_back(begin, wqeCounts.size());
+        return segments;
+    }
+
     // 用于aicpu task cache
     inline HcclResult SetNeedCacheTaskCallback(std::function<bool()> callback)
     {
@@ -135,12 +196,13 @@ public:
         addWqeArrayCallback_ = callback;
         return HCCL_SUCCESS;
     }
-
     std::function<void(u32, u32, const TaskParam&)> GetCallback() { return callback_; }
 
     friend class hcomm::AicpuTaskCacheEntry;
 
 private:
+    // 未协商，回退默认 256MiB 保守预算（与 UbConnLite 默认 UB_DMA_MAX_READ_WEITE_SIZE 一致);
+    const static uint32_t RSV_MAX_SLICE_SIZE = 256 * 1024 * 1024;
     u32 notifyNum{0};
     u32 bufferNum{0};
     u32 rmtbufferNum{0};
@@ -185,6 +247,10 @@ private:
     ConnLiteOperationOut connOut; // connection的输出
 
     void ClearConnOut();
+
+    // 单段 [begin, end) 批量下发：ParseData + BatchTransferAll，ExecuteBatchTransfer 分段后逐段调用
+    HcclResult ExecuteBatchTransferRange(
+        StreamLite* streamLitePtr, const HcommBatchTransferDesc* transferDescs, uint32_t transferDescNum);
 
     using RmtUbBufLiteVec = std::vector<RmtUbBufLite>;
     using RmtUbBufLiteMap = std::map<uintptr_t, RmtUbBufLite>;
@@ -489,8 +555,8 @@ private:
 
     // 展开下发WQE后, 展开下发DbSqe前, 按需缓存wqe及DbSqeIdx 或者 打印正常展开的WQE
     inline HcclResult PostLaunchWqe(
-        const StreamLite& stream, UbConnLite* ubConnLitePtr, bool needCacheTask, const uint32_t pendingSqeCnt,
-        const bool isReportTask, const DbSqeProfInfo& dbSqeProfInfo)
+        const StreamLite& stream, UbConnLite* ubConnLitePtr, bool needCacheTask, const bool isReportTask,
+        const DbSqeProfInfo& dbSqeProfInfo)
     {
         // 校验是否需要打印WQE
         bool needDumpWqe = false;
@@ -518,7 +584,11 @@ private:
                 }
 
                 // 调用addWqeArrayCallback_函数, 缓存wqe
-                // 注意: pendingSqeCnt即下发DbSqe前, SqeRingBuffer的tailSqeIdx
+                // 注意: pendingSqeCnt即下发DbSqe前RtsqA5的pendingSqeCnt_(DbSqe落位下标),
+                //       此处(PostLaunchWqe在WQE展开完成后被调用)重新读取, 保证与本批DbSqe真实落位一致;
+                //       展开期间SQ满可能触发MakeSureAvailableSpace的dispatch下发本流pending批次并清零pendingSqeCnt_,
+                //       若沿用展开前快照会与UbDbSend(按展开后计数)错位
+                const uint32_t pendingSqeCnt = stream.GetRtsq()->GetPendingSqeCnt();
                 ret = addWqeArrayCallback_(
                     ubConnLitePtr, this, ubConnLitePtr->GetWqeTasks(), stream.GetId(), pendingSqeCnt, isReportTask,
                     dbSqeProfInfo);

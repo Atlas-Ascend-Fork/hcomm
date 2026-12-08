@@ -35,6 +35,8 @@
 #undef protected
 #undef private
 
+#include "ub_transport_lite_impl.h"
+
 using namespace Hccl;
 using hcomm::ThreadPollCallbackManager;
 class RtsqA5Test : public testing::Test {
@@ -962,8 +964,9 @@ TEST_F(RtsqA5Test, UbDbSend_ExpectAllRecordedInOrder)
     EXPECT_EQ(10u, rtsq.dbSendSlots_[slot3].piValue);
 }
 
-// 环满+SUSPENDING: 跳过记录视同成功, SQE照常构建入批次(挂起不抛异常, 批次由挂起/恢复流程善后)
-TEST_F(RtsqA5Test, Ut_UbDbSend_DbSendSlotsFull_Suspending_ExpectSkipRecordOnly)
+// 环满: UbDbSend在调用RecordDbSendSlot前提前检查并上抛, 避免进入反压等待dispatch清零pendingSqeCnt_
+// 致AddWqeArray已登记的落位错位; 并在构建SQE前中止, 不产生无记录SQE(其CI将永久丢失)
+TEST_F(RtsqA5Test, Ut_UbDbSend_DbSendSlotsFull_ExpectThrowAndNoSqeBuilt)
 {
     RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
     rtsq.SetSqTailShared(&mockTailSlot);
@@ -972,33 +975,6 @@ TEST_F(RtsqA5Test, Ut_UbDbSend_DbSendSlotsFull_Suspending_ExpectSkipRecordOnly)
     rtsq.dbSendSlots_.assign(16, DbSendSlotMeta{});
     rtsq.dbSendHead_ = 0;
     rtsq.dbSendTail_ = 15; // nextTail回绕到0 == dbSendHead_, 环满
-    rtsq.sqFullTimeout_ = 10;
-    rtsq.checkExecStatusCallback_ = [](bool isTimeout) {
-        return HCCL_E_SUSPENDING;
-    };
-    u32 taskIdBefore = rtsq.taskId_;
-
-    EXPECT_NO_THROW(rtsq.UbDbSend(UbJettyLiteId(18, 18, 18), 1, 0, nullptr));
-    EXPECT_EQ(15u, rtsq.dbSendTail_);   // 跳过记录, 不推进tail
-    EXPECT_EQ(1u, rtsq.pendingSqeCnt_); // SQE照常构建: CheckLaunchTaskStatus清0后RefreshInfo重新计入
-    EXPECT_EQ(taskIdBefore + 1, rtsq.taskId_);
-}
-
-// 环满+通信域异常(非SUSPENDING): RecordDbSendSlot收口为错误码, UbDbSend经CHK_RET_THROW上抛InternalException
-// 并在构建SQE前中止; 若记录失败被静默吞掉继续下发无记录SQE, 该SQE的CI将永久丢失
-TEST_F(RtsqA5Test, Ut_UbDbSend_DbSendSlotsFull_ExecError_ExpectThrowAndNoSqeBuilt)
-{
-    RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
-    rtsq.SetSqTailShared(&mockTailSlot);
-    rtsq.sqDepth_ = 8;
-    rtsq.dbSendDepth_ = 16;
-    rtsq.dbSendSlots_.assign(16, DbSendSlotMeta{});
-    rtsq.dbSendHead_ = 0;
-    rtsq.dbSendTail_ = 15; // nextTail回绕到0 == dbSendHead_, 环满
-    rtsq.sqFullTimeout_ = 10;
-    rtsq.checkExecStatusCallback_ = [](bool isTimeout) {
-        return HCCL_E_INTERNAL;
-    };
     u32 taskIdBefore = rtsq.taskId_;
 
     EXPECT_THROW(rtsq.UbDbSend(UbJettyLiteId(18, 18, 18), 1, 0, nullptr), Hccl::InternalException);
@@ -1030,7 +1006,7 @@ TEST_F(RtsqA5Test, Ut_RecordDbSendSlot_RecordsWrapSlotIdxAndAdvancesTail)
     EXPECT_EQ(100u, rtsq.dbSendSlots_[0].piValue);
 }
 
-// 环满+通信域异常(非SUSPENDING): 内部经TRY_CATCH_RETURN收口, 以错误码返回不再上抛
+// 环满+通信域异常(非SUSPENDING): 等待内CheckLaunchTaskStatus收口为错误码, 不再上抛
 TEST_F(RtsqA5Test, Ut_RecordDbSendSlot_DbSendSlotsFull_ExecError_Expect_ReturnErrorCode)
 {
     RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
@@ -1045,8 +1021,8 @@ TEST_F(RtsqA5Test, Ut_RecordDbSendSlot_DbSendSlotsFull_ExecError_Expect_ReturnEr
         return HCCL_E_INTERNAL;
     };
 
-    EXPECT_EQ(HCCL_E_INTERNAL, rtsq.RecordDbSendSlot(nullptr, 0, 0, 0)); // InternalException收口为错误码
-    EXPECT_EQ(15u, rtsq.dbSendTail_);                                    // 记录未写入
+    EXPECT_EQ(HCCL_E_INTERNAL, rtsq.RecordDbSendSlot(nullptr, 0, 0, 0)); // 异常收口为错误码
+    EXPECT_EQ(15u, rtsq.dbSendTail_);                                    // 记录未写入, tail不推进
 }
 
 // 环满+SUSPENDING: 跳过记录视同成功

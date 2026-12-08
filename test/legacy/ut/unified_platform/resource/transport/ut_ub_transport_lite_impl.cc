@@ -269,6 +269,72 @@ TEST_F(UbTransportLiteImplTest, construct_test)
     transportLite.BatchOneSidedWrite({locRmaBufferLite}, {rmtRmaBufferLite}, stream);
 }
 
+// ExecuteBatchTransfer 分段编排：多 desc 超预算时按 WQEBB 预算切段并逐段下发。
+// mock ExecuteBatchTransferRange 捕获逐段下发参数，断言分段边界与逐段下发顺序。
+namespace {
+struct SegCallRec {
+    const HcommBatchTransferDesc* descs;
+    uint32_t num;
+};
+std::vector<SegCallRec> g_segCalls;
+
+// mockcpp::invoke 对成员函数：首参为 this 指针，其后为成员函数形参
+HcclResult RecordSegCall(UbTransportLiteImpl*, StreamLite*, const HcommBatchTransferDesc* descs, uint32_t num)
+{
+    g_segCalls.push_back({descs, num});
+    return HCCL_SUCCESS;
+}
+} // namespace
+
+TEST_F(UbTransportLiteImplTest, ExecuteBatchTransfer_MultiDescOverBudget_ExpectSegmentedDispatch)
+{
+    // 1. 构造 UbConnLite，sqDepth=8 -> segBudget = sqDepth/4 = 2（每段至多 2 个 1-wqe desc）
+    UbJettyLiteId id(1, 1, 1);
+    UbJettyLiteAttr attr(1, 1, 8, 1, false);
+    Eid rmtEid;
+    auto ubConn = std::make_unique<UbConnLite>(id, attr, rmtEid);
+    uint32_t mockPiSlot{};
+    uint32_t mockCiSlot{};
+    ubConn->SetSqPiCi(&mockPiSlot, &mockCiSlot);
+    ubConn->sqDepth_ = 8; // 显式锁定 sqDepth：segBudget = 2
+
+    // 2. mock UbConnLiteMgr::Get 复用该 conn（构造期 ParseConnVec 经它取 conn）
+    MOCKER_CPP(&UbConnLiteMgr::Get).stubs().will(returnValue(static_cast<RmaConnLite*>(ubConn.get())));
+    MOCKER_CPP(static_cast<void (MirrorTaskManager::*)(std::unique_ptr<TaskInfo>&&)>(&MirrorTaskManager::AddTaskInfo))
+        .stubs()
+        .with(mockcpp::any());
+
+    // 3. 构造 transport（含 conn）
+    std::vector<char> liteData = BuildUbTransportLiteUniqueId();
+    LinkData linkData(BasePortType(PortDeploymentType::DEV_NET, ConnectProtoType::UB), 0, 1, 0, 1);
+    MirrorTaskManager mirrorTaskMgr(0, &GlobalMirrorTasks::Instance(), true);
+    auto transportCallback = MemTransportCallback(linkData, mirrorTaskMgr);
+    MemTransportLite transportLite(liteData, transportCallback);
+    auto& ubTransportLite = *(dynamic_cast<UbTransportLiteImpl*>(transportLite.impl.get()));
+
+    // 4. 构造 4 个 NOTIFY_RECORD desc（无需地址查表，每个展开 1 个 WQEBB），
+    //    总 4 > segBudget 2 -> 切 [0,2) [2,4)
+    HcommBatchTransferDesc descs[4] = {};
+    for (uint32_t i = 0; i < 4; i++) {
+        descs[i].transType = HCOMM_TRANSFER_TYPE_NOTIFY_RECORD;
+        descs[i].transferInfo.notifyRecord.notifyIdx = i;
+    }
+
+    // 5. mock ExecuteBatchTransferRange 记录逐段下发参数
+    g_segCalls.clear();
+    MOCKER_CPP(&UbTransportLiteImpl::ExecuteBatchTransferRange).stubs().will(mockcpp::invoke(RecordSegCall));
+
+    // 6. 调用（stream 交给 mock 的 range 不真正下发，可为 nullptr）
+    EXPECT_EQ(HCCL_SUCCESS, ubTransportLite.ExecuteBatchTransfer(nullptr, descs, 4));
+
+    // 7. 断言分段边界与逐段下发顺序：两段 [0,2) [2,4)
+    ASSERT_EQ(2u, g_segCalls.size());
+    EXPECT_EQ(&descs[0], g_segCalls[0].descs);
+    EXPECT_EQ(2u, g_segCalls[0].num);
+    EXPECT_EQ(&descs[2], g_segCalls[1].descs);
+    EXPECT_EQ(2u, g_segCalls[1].num);
+}
+
 // 版本化（V2）数据误入 V1 解析路径（带 callback 构造）：固定头后的魔数岗哨快速失败，
 // 而非把表指针 8 字节当 vector 长度前缀（超大分配/越界读）
 TEST_F(UbTransportLiteImplTest, construct_v2_blob_into_v1_path_expect_throw)

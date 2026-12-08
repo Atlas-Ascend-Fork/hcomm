@@ -64,6 +64,7 @@ public:
     u64 GetJettyHandle() const;
     u32 GetJettyId() const;
     u32 GetTpn() const;
+    u32 GetSqDepth() const; // Jetty SQ 深度，单位 WQEBB(= host sqDepth * 4)
 
     virtual std::string Describe();
 
