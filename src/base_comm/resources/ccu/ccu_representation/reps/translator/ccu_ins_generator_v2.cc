@@ -250,8 +250,8 @@ namespace CcuRep {
         CcuV2::TransMemReduceInfo reduce = {};
         CcuV2::TransMemConfig config = {};
         config.dmaOpCode = URMA_DMA_OP_WRITE; // UB URMA WQEBB opcode: write
-        config.src_mode = 0;
-        config.dst_mode = 1;
+        config.src_mode = 1; // 偏移模式：loop 迭代地址步进（0 为绝对地址，不步进）
+        config.dst_mode = 1; // 偏移模式：loop 迭代地址步进（0 为绝对地址，不步进）
 
         if (repWrite->GetReduceFlag() == 1) {
             config.udfEnable = 1;
@@ -287,6 +287,8 @@ namespace CcuRep {
         CcuV2::TransMemReduceInfo reduce = {};
         CcuV2::TransMemConfig config = {};
         config.dmaOpCode = URMA_DMA_OP_READ; // UB URMA WQEBB opcode: read
+        config.src_mode = 1; // 偏移模式：loop 迭代地址步进（0 为绝对地址，不步进）
+        config.dst_mode = 1; // 偏移模式：loop 迭代地址步进（0 为绝对地址，不步进）
 
         if (repRemMem->GetReduceFlag() == 1) {
             config.udfEnable = 1;
@@ -349,6 +351,8 @@ namespace CcuRep {
             CcuV2::TransMemReduceInfo reduce = {};
             CcuV2::TransMemConfig config = {};
             config.dmaOpCode = URMA_DMA_OP_WRITE; // UB URMA WQEBB opcode: write
+            config.src_mode = 1; // 偏移模式：loop 迭代地址步进（0 为绝对地址，不步进）
+            config.dst_mode = 1; // 偏移模式：loop 迭代地址步进（0 为绝对地址，不步进）
             if (ccuRepLocCpy->GetReduceFlag() == 1) {
                 config.udfEnable = 1;
                 reduce.udfType = 0;
