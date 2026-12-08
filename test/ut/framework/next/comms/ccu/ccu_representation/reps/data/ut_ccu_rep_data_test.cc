@@ -627,19 +627,21 @@ namespace CcuRep {
         }
 
         // SUM 输出 fp16(1)、bf16(2) 时 castEn 透传输出类型，其他类型时为 0
+        // 输出须为 FS 允许组合（低精度输入仅 {FP32,FP16,BF16}，无同类型）
         TEST_F(CcuRepBufReduceTest, Translate_Sum_CastEnByOutputType)
         {
             ExpectSumCastEn(1, 1);
             ExpectSumCastEn(2, 2);
-            ExpectSumCastEn(3, 0);
+            ExpectSumCastEn(0, 0);
         }
 
         // SUM 输出 fp16(1)、bf16(2) 时 castEn 透传输出类型，其他类型时为 0
+        // 输出须为 FS 允许组合（低精度输入仅 {FP32,FP16,BF16}，无同类型）
         TEST_F(CcuRepBufReduceV2Test, Translate_Sum_CastEnByOutputType)
         {
             ExpectSumCastEn(1, 1);
             ExpectSumCastEn(2, 2);
-            ExpectSumCastEn(3, 0);
+            ExpectSumCastEn(0, 0);
         }
 
         TEST_F(CcuRepLocCpyTest, Constructor_Basic)

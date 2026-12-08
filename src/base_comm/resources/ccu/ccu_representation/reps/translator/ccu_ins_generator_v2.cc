@@ -241,6 +241,9 @@ namespace CcuRep {
     {
         CHK_PTR_NULL(repWrite);
         CHK_PTR_NULL(ccuKernel);
+        if (repWrite->GetReduceFlag() == 1) {
+            CHK_RET(CheckInstrReduceDataType(repWrite->GetDataType()));
+        }
         CcuUrmaChannel* channelImpl{nullptr};
         CHK_RET(GetUrmaChannel(repWrite->GetChannel(), channelImpl));
         CcuV2::TransMemNotifyInfo notify = {};
@@ -274,6 +277,9 @@ namespace CcuRep {
     {
         CHK_PTR_NULL(repRemMem);
         CHK_PTR_NULL(ccuKernel);
+        if (repRemMem->GetReduceFlag() == 1) {
+            CHK_RET(CheckInstrReduceDataType(repRemMem->GetDataType()));
+        }
         CcuUrmaChannel* channelImpl{nullptr};
         CHK_RET(GetUrmaChannel(repRemMem->GetChannel(), channelImpl));
 
@@ -326,6 +332,9 @@ namespace CcuRep {
         CcuKernel* ccuKernel, CcuInstr*& instr, CcuRepLocCpy* ccuRepLocCpy, const TransDep& dep)
     {
         CHK_PTR_NULL(ccuRepLocCpy);
+        if (ccuRepLocCpy->GetReduceFlag() == 1) {
+            CHK_RET(CheckInstrReduceDataType(ccuRepLocCpy->GetDataType()));
+        }
         if (ccuRepLocCpy->GetReduceFlag() == 0 && ccuRepLocCpy->GetUseCcuBuffer() == true) {
             uint16_t firstBufId;
             CHK_RET(static_cast<HcclResult>(ccuRepLocCpy->GetFirstBufId(firstBufId)));
@@ -394,6 +403,8 @@ namespace CcuRep {
     {
         UNUSED(ccuKernel);
         CHK_PTR_NULL(ccuRepBufReduce);
+        CHK_RET(CheckInstrBufReduceDataType(
+            ccuRepBufReduce->GetOpType(), ccuRepBufReduce->GetDataType(), ccuRepBufReduce->GetOutputDataType()));
         if (ccuRepBufReduce->GetCount() > CCU_REDUCE_MAX_MS || ccuRepBufReduce->GetMem().size() > CCU_REDUCE_MAX_MS) {
             HCCL_ERROR(
                 "count[%u] and mem size[%zu] must be less than %u", ccuRepBufReduce->GetCount(),

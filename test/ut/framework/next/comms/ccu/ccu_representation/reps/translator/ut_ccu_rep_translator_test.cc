@@ -21,6 +21,7 @@
 #include "src/base_comm/resources/ccu/ccu_kernel/ccu_kernel.h"
 #include "src/base_comm/resources/ccu/ccu_microcode/ccu_microcode_v1.h"
 #include "src/base_comm/resources/ccu/ccu_representation/reps/sync/ccu_rep_record_shared_notify.h"
+#include "ccu_assist_v1.h"
 #include <gtest/gtest.h>
 #include <string>
 
@@ -80,6 +81,316 @@ namespace CcuRep {
             EXPECT_EQ(insGen.GetInstrCount(CcuRepType::RECORD_SHARED_NOTIFY), 3u);
         }
 
+        // UINT8/UINT16 的 reduceDataType 编码为 3/4，A6硬件 reserved，V2翻译期拦截
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, WriteReduce_Uint8DataType_Rejected)
+        {
+            CcuKernel kernel{};
+            CcuRep::CcuRepWrite rep(
+                &insGen, 0, CcuRep::RemoteAddr{}, CcuRep::LocalAddr{}, CcuRep::Variable{}, 3, 10,
+                CcuRep::CompletedEvent{}, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepWriteTranslate(&kernel, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, ReadReduce_Uint16DataType_Rejected)
+        {
+            CcuKernel kernel{};
+            CcuRep::CcuRepRead rep(
+                &insGen, 0, CcuRep::LocalAddr{}, CcuRep::RemoteAddr{}, CcuRep::Variable{}, 4, 8,
+                CcuRep::CompletedEvent{}, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepReadTranslate(&kernel, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, LocalReduce_Uint8DataType_Rejected)
+        {
+            CcuKernel kernel{};
+            CcuRep::CcuRepLocCpy rep(
+                &insGen, CcuRep::LocalAddr{}, CcuRep::LocalAddr{}, CcuRep::Variable{}, 3, 10, CcuRep::CompletedEvent{},
+                1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            TransDep dep{};
+            EXPECT_EQ(insGen.CcuRepLocCpyTranslate(&kernel, instrPtr, &rep, dep), HcclResult::HCCL_E_PARA);
+        }
+
+        // BufferReduce: Add 的 dataType=10~15 为 Reserved，V2翻译期拦截
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, BufReduce_AddReservedDataType_Rejected)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 10, 0, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        // BufferReduce: Max/Min 的 3~5 为 Reserved（HiF8=3 仅 Add 合法），V2翻译期拦截
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, BufReduce_MaxReservedDataType_Rejected)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 3, 3, CCU_REDUCE_MAX, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        // BufferReduce: SUM 下 UINT8(7) 为 CastEn NA 仅同精度，升精度输出需拦截
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, BufReduce_SumNaCast_Rejected)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 7, 9, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        // BufferReduce: SUM Int8(6) 升精度到 Fp32(0) 合法，校验 castEn/dataType 下发正确
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, BufReduce_SumInt8ToFp32_Accepted)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 6, 0, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v2.reduce.castEn, 0);
+            EXPECT_EQ(instr.v2.reduce.dataType, 6);
+        }
+
+        // BufferReduce: SUM Int8(6) 升精度到 FP16(1)，断言 castEn 编码 1 档
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, BufReduce_SumInt8ToFp16_Accepted)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 6, 1, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v2.reduce.castEn, 1);
+            EXPECT_EQ(instr.v2.reduce.dataType, 6);
+        }
+
+        // BufferReduce: SUM HiF8(3) 升精度到 BFP16(2)，断言 castEn 编码 2 档
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, BufReduce_SumHif8ToBf16_Accepted)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 3, 2, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v2.reduce.castEn, 2);
+            EXPECT_EQ(instr.v2.reduce.dataType, 3);
+        }
+
+        // BufferReduce: SUM UINT8(7) 同精度（CastEn NA），断言 castEn 折算为 0
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, BufReduce_SumUint8SamePrecision_Accepted)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 7, 7, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v2.reduce.castEn, 0);
+            EXPECT_EQ(instr.v2.reduce.dataType, 7);
+        }
+
+        // BufferReduce: FP16 输出仅限 {FP16, FP32}，FP16->BF16 拦截
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, BufReduce_SumFp16ToBf16_Rejected)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 1, 2, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        // BufferReduce: BF16 输出仅限 {BF16, FP32}，BF16->FP16 拦截
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, BufReduce_SumBf16ToFp16_Rejected)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 2, 1, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        // BufferReduce: 合法组合FP16(1)->FP32(0)，翻译层放行
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, BufReduce_SumFp16ToFp32_Accepted)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 1, 0, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v2.reduce.castEn, 0);
+            EXPECT_EQ(instr.v2.reduce.dataType, 1);
+        }
+
+        // BufferReduce: Int8 使用 FP32 计算，输出限 {0,1,2}，同类型拦截
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, BufReduce_SumInt8SamePrecision_Rejected)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 6, 6, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        // BufferReduce: SUM FP8E4M3(4) 升精度到 FP16(1)，断言 castEn 编码 1 档
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, BufReduce_SumFp8E4M3ToFp16_Accepted)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 4, 1, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v2.reduce.castEn, 1);
+            EXPECT_EQ(instr.v2.reduce.dataType, 4);
+        }
+
+        // BufferReduce: SUM FP8E5M2(5) 升精度到 BFP16(2)，断言 castEn 编码 2 档
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, BufReduce_SumFp8E5M2ToBf16_Accepted)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 5, 2, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v2.reduce.castEn, 2);
+            EXPECT_EQ(instr.v2.reduce.dataType, 5);
+        }
+
+        // BufferReduce: MAX/Min 无 cast 语义，输出不等于输入拦截
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, BufReduce_MaxFp32ToFp16_Rejected)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 0, 1, CCU_REDUCE_MAX, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        // BufferReduce: MAX FP32(0) 同精度放行
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, BufReduce_MaxFp32SamePrecision_Accepted)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 0, 0, CCU_REDUCE_MAX, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v2.reduce.dataType, 0);
+        }
+
+        // BufferReduce: MIN INT8(6) 同精度放行
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, BufReduce_MinInt8SamePrecision_Accepted)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 6, 6, CCU_REDUCE_MIN, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v2.reduce.dataType, 6);
+        }
+
+        // 合法类型不拦截，并覆盖 4bit 编码域边界：合法 {0,1,2,5,6,7,8}，reserved {3,4} 及未定义 {9~15}
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, InstrReduceDataType_FullDomain_Accepted)
+        {
+            for (uint16_t dataType : {0, 1, 2, 5, 6, 7, 8}) {
+                EXPECT_EQ(CcuRep::CheckInstrReduceDataType(dataType), HcclResult::HCCL_SUCCESS);
+            }
+            for (uint16_t dataType : {3, 4, 9, 10, 11, 12, 13, 14, 15}) {
+                EXPECT_EQ(CcuRep::CheckInstrReduceDataType(dataType), HcclResult::HCCL_E_PARA);
+            }
+        }
+
+        // 合法 dataType 放行路径校验
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, WriteReduce_Fp32DataType_Accepted)
+        {
+            CcuKernel kernel{};
+            CcuRep::CcuRepWrite rep(
+                &insGen, 0, CcuRep::RemoteAddr{}, CcuRep::LocalAddr{}, CcuRep::Variable{}, 7, 10,
+                CcuRep::CompletedEvent{}, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_NE(insGen.CcuRepWriteTranslate(&kernel, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, ReadReduce_Fp32DataType_Accepted)
+        {
+            CcuKernel kernel{};
+            CcuRep::CcuRepRead rep(
+                &insGen, 0, CcuRep::LocalAddr{}, CcuRep::RemoteAddr{}, CcuRep::Variable{}, 7, 8,
+                CcuRep::CompletedEvent{}, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_NE(insGen.CcuRepReadTranslate(&kernel, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        TEST_F(CcuInsGeneratorV2GetInstrCountTest, LocalReduce_Fp32DataType_Accepted)
+        {
+            CcuKernel kernel{};
+            kernel.SetDieId(0);
+            ASSERT_EQ(kernel.Add2ConstValue2VarMap({0}), HcclResult::HCCL_SUCCESS);
+            CcuRep::CcuRepLocCpy rep(
+                &insGen, CcuRep::LocalAddr{}, CcuRep::LocalAddr{}, CcuRep::Variable{}, 7, 10, CcuRep::CompletedEvent{},
+                1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            TransDep dep{};
+            EXPECT_EQ(insGen.CcuRepLocCpyTranslate(&kernel, instrPtr, &rep, dep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v2.transMem.reduceDataType, 7);
+            EXPECT_EQ(instr.v2.transMem.reduceOpCode, 10);
+            EXPECT_EQ(instr.v2.transMem.udfEnable, 1);
+        }
+
         class CcuInsGeneratorV1GetInstrCountTest : public ::testing::Test {
         protected:
             CcuInsGeneratorV1 insGen;
@@ -97,6 +408,307 @@ namespace CcuRep {
         TEST_F(CcuInsGeneratorV1GetInstrCountTest, Shr_ThrowsException_WhenNotInTable)
         {
             EXPECT_THROW(insGen.GetInstrCount(CcuRepType::SHR), Hccl::CcuApiException);
+        }
+
+        // UINT8/UINT16 的 reduceDataType 编码为 3/4，A5硬件 reserved，V1翻译期拦截
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, WriteReduce_Uint8DataType_Rejected)
+        {
+            CcuRep::CcuRepWrite rep(
+                &insGen, 0, CcuRep::RemoteAddr{}, CcuRep::LocalAddr{}, CcuRep::Variable{}, 3, 10,
+                CcuRep::CompletedEvent{}, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepWriteTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, ReadReduce_Uint16DataType_Rejected)
+        {
+            CcuRep::CcuRepRead rep(
+                &insGen, 0, CcuRep::LocalAddr{}, CcuRep::RemoteAddr{}, CcuRep::Variable{}, 4, 8,
+                CcuRep::CompletedEvent{}, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepReadTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, LocalReduce_Uint8DataType_Rejected)
+        {
+            CcuRep::CcuRepLocCpy rep(
+                &insGen, CcuRep::LocalAddr{}, CcuRep::LocalAddr{}, CcuRep::Variable{}, 3, 10, CcuRep::CompletedEvent{},
+                1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            TransDep dep{};
+            EXPECT_EQ(insGen.CcuRepLocCpyTranslate(nullptr, instrPtr, &rep, dep), HcclResult::HCCL_E_PARA);
+        }
+
+        // BufferReduce: Add 的 dataType=10~15 为 Reserved，V1翻译期拦截
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, BufReduce_AddReservedDataType_Rejected)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 10, 0, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        // BufferReduce: Max/Min 的 3~5 为 Reserved（HiF8=3 仅 Add 合法），V1翻译期拦截
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, BufReduce_MaxReservedDataType_Rejected)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 3, 3, CCU_REDUCE_MAX, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        // BufferReduce: SUM 下 UINT8(7) 为 CastEn NA 仅同精度，升精度输出拦截
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, BufReduce_SumNaCast_Rejected)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 7, 9, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        // BufferReduce: SUM Int8(6) 升精度到 Fp32(0) 合法，校验 castEn/dataType 下发正确
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, BufReduce_SumInt8ToFp32_Accepted)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 6, 0, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v1.add.castEn, 0);
+            EXPECT_EQ(instr.v1.add.dataType, 6);
+        }
+
+        // BufferReduce: SUM Int8(6) 升精度到 FP16(1)，断言 castEn 编码 1 档
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, BufReduce_SumInt8ToFp16_Accepted)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 6, 1, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v1.add.castEn, 1);
+            EXPECT_EQ(instr.v1.add.dataType, 6);
+        }
+
+        // BufferReduce: SUM HiF8(3) 升精度到 BFP16(2)，断言 castEn 编码 2 档
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, BufReduce_SumHif8ToBf16_Accepted)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 3, 2, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v1.add.castEn, 2);
+            EXPECT_EQ(instr.v1.add.dataType, 3);
+        }
+
+        // BufferReduce: SUM UINT8(7) 同精度（CastEn NA），断言 castEn 折算为 0
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, BufReduce_SumUint8SamePrecision_Accepted)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 7, 7, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v1.add.castEn, 0);
+            EXPECT_EQ(instr.v1.add.dataType, 7);
+        }
+
+        // BufferReduce: FP16 输出仅限 {FP16, FP32}，FP16->BF16 拦截
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, BufReduce_SumFp16ToBf16_Rejected)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 1, 2, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        // BufferReduce: BF16 输出仅限 {BF16, FP32}，BF16->FP16 拦截
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, BufReduce_SumBf16ToFp16_Rejected)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 2, 1, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        // BufferReduce: 合法组合FP16(1)->FP32(0)，翻译层放行
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, BufReduce_SumFp16ToFp32_Accepted)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 1, 0, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v1.add.castEn, 0);
+            EXPECT_EQ(instr.v1.add.dataType, 1);
+        }
+
+        // BufferReduce: Int8 使用 FP32 计算，输出限 {0,1,2}，同类型拦截
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, BufReduce_SumInt8SamePrecision_Rejected)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 6, 6, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        // BufferReduce: SUM FP8E4M3(4) 升精度到 FP16(1)，断言 castEn 编码 1 档
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, BufReduce_SumFp8E4M3ToFp16_Accepted)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 4, 1, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v1.add.castEn, 1);
+            EXPECT_EQ(instr.v1.add.dataType, 4);
+        }
+
+        // BufferReduce: SUM FP8E5M2(5) 升精度到 BFP16(2)，断言 castEn 编码 2 档
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, BufReduce_SumFp8E5M2ToBf16_Accepted)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 5, 2, CCU_REDUCE_SUM, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v1.add.castEn, 2);
+            EXPECT_EQ(instr.v1.add.dataType, 5);
+        }
+
+        // BufferReduce: MAX/Min 无 cast 语义，输出不等于输入拦截
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, BufReduce_MaxFp32ToFp16_Rejected)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 0, 1, CCU_REDUCE_MAX, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_E_PARA);
+        }
+
+        // BufferReduce: MAX FP32(0) 同精度放行
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, BufReduce_MaxFp32SamePrecision_Accepted)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 0, 0, CCU_REDUCE_MAX, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v1.max.dataType, 0);
+        }
+
+        // BufferReduce: MIN INT8(6) 同精度放行
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, BufReduce_MinInt8SamePrecision_Accepted)
+        {
+            CcuRepContext context;
+            std::vector<CcuBuf> mem = {CcuBuf{&context}, CcuBuf{&context}};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+            CcuRep::CcuRepBufReduce rep(&insGen, mem, 2, 6, 6, CCU_REDUCE_MIN, sem, len, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepBufReduceTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v1.min.dataType, 6);
+        }
+
+        // 合法类型不拦截，并覆盖 4bit 编码域边界：合法 {0,1,2,5,6,7,8}，reserved {3,4} 及未定义 {9~15}
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, InstrReduceDataType_FullDomain_Accepted)
+        {
+            for (uint16_t dataType : {0, 1, 2, 5, 6, 7, 8}) {
+                EXPECT_EQ(CcuRep::CheckInstrReduceDataType(dataType), HcclResult::HCCL_SUCCESS);
+            }
+            for (uint16_t dataType : {3, 4, 9, 10, 11, 12, 13, 14, 15}) {
+                EXPECT_EQ(CcuRep::CheckInstrReduceDataType(dataType), HcclResult::HCCL_E_PARA);
+            }
+        }
+
+        // 合法 dataType 放行路径校验
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, WriteReduce_Fp32DataType_Accepted)
+        {
+            CcuRep::CcuRepWrite rep(
+                &insGen, 0, CcuRep::RemoteAddr{}, CcuRep::LocalAddr{}, CcuRep::Variable{}, 7, 10,
+                CcuRep::CompletedEvent{}, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepWriteTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_E_INTERNAL);
+        }
+
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, ReadReduce_Fp32DataType_Accepted)
+        {
+            CcuRep::CcuRepRead rep(
+                &insGen, 0, CcuRep::LocalAddr{}, CcuRep::RemoteAddr{}, CcuRep::Variable{}, 7, 8,
+                CcuRep::CompletedEvent{}, 1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            EXPECT_EQ(insGen.CcuRepReadTranslate(nullptr, instrPtr, &rep), HcclResult::HCCL_E_INTERNAL);
+        }
+
+        TEST_F(CcuInsGeneratorV1GetInstrCountTest, LocalReduce_Fp32DataType_Accepted)
+        {
+            CcuRep::CcuRepLocCpy rep(
+                &insGen, CcuRep::LocalAddr{}, CcuRep::LocalAddr{}, CcuRep::Variable{}, 7, 10, CcuRep::CompletedEvent{},
+                1);
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            TransDep dep{};
+            EXPECT_EQ(insGen.CcuRepLocCpyTranslate(nullptr, instrPtr, &rep, dep), HcclResult::HCCL_SUCCESS);
+            EXPECT_EQ(instr.v1.transLocMemToRmtMem.reduceDataType, 7);
+            EXPECT_EQ(instr.v1.transLocMemToRmtMem.reduceOpCode, 10);
         }
 
         class CcuRepReferenceManagerTest : public ::testing::Test {
