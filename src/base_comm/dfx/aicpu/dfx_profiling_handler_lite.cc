@@ -388,6 +388,8 @@ void DfxProfilingHandlerLite::GetTaskDetailInfosFromDfxTaskInfo(
     taskDetailsInfos.rankSize = ctx.rankSize;
     taskDetailsInfos.stage = 0;
     taskDetailsInfos.timeStamp = ProfGetCurCpuTimestampLite();
+    // durationEstimated 已废弃：msprof 不再读取该字段，固定填 0（910/950 仍在赋值，同样无效）。
+    // 字段本身不能删：msprof 按固定的字段位置解析上报数据，删字段会导致解析错位。
     taskDetailsInfos.durationEstimated = 0;
 
     switch (static_cast<TaskParamTypeVal>(it->taskType)) {
