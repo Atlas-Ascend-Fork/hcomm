@@ -10,6 +10,7 @@
 
 #include <cstdlib>
 #include <string>
+#include <utility>
 #include <thread>
 #include <vector>
 
@@ -20,6 +21,7 @@
 #include "env_logic_superpod_config.h"
 #include "base_comm_node_accessors.h"
 #include "env_aicpu_order_launch_config.h"
+#include "env_aicpu_task_cache_config.h"
 #include "env_ub_config.h"
 
 using namespace hcomm;
@@ -384,10 +386,12 @@ TEST_F(CollCommConfigMgrTest, Ut_Init_When_AllConfigsValid_Expect_ParseOnce)
     MOCKER_CPP(&hccl::EnvAicpuOrderLaunchConfig::Parse)
         .expects(mockcpp::once())
         .will(mockcpp::returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hccl::EnvAicpuTaskCacheConfig::Parse).expects(mockcpp::once()).will(mockcpp::returnValue(HCCL_SUCCESS));
     hccl::CollCommConfigMgr configMgr;
 
     EXPECT_EQ(configMgr.Init(), HCCL_SUCCESS);
     EXPECT_EQ(configMgr.Init(), HCCL_SUCCESS);
+    EXPECT_EQ(configMgr.GetEnvAicpuTaskCacheConfig().GetAicpuTaskCacheEnable(), -1);
 }
 
 TEST_F(CollCommConfigMgrTest, Ut_Init_When_UbConfigInvalid_Expect_SkipHostMultiQpConfig)
@@ -395,9 +399,76 @@ TEST_F(CollCommConfigMgrTest, Ut_Init_When_UbConfigInvalid_Expect_SkipHostMultiQ
     MOCKER_CPP(&hccl::EnvUbConfig::Parse).expects(mockcpp::once()).will(mockcpp::returnValue(HCCL_E_PARA));
     MOCKER_CPP(&hccl::HostMultiQpConfig::Parse).expects(mockcpp::never());
     MOCKER_CPP(&hccl::EnvAicpuOrderLaunchConfig::Parse).expects(mockcpp::never());
+    MOCKER_CPP(&hccl::EnvAicpuTaskCacheConfig::Parse).expects(mockcpp::never());
     hccl::CollCommConfigMgr configMgr;
 
     EXPECT_EQ(configMgr.Init(), HCCL_E_PARA);
+}
+
+TEST(ConfigMgrTest, Ut_TaskCacheConfig_When_ValidValues_Expect_TriState)
+{
+    EnvGuard guard("HCCL_AICPU_TASK_CACHE_ENABLE");
+    const std::pair<const char*, int32_t> cases[]
+        = {{nullptr, -1}, {"", -1}, {" \t\n", -1}, {"1", 1}, {" TrUe ", 1}, {"0", 0}, {" FALSE\t", 0}};
+    for (const auto& item : cases) {
+        SCOPED_TRACE(item.first == nullptr ? "<unset>" : item.first);
+        if (item.first == nullptr) {
+            guard.Unset();
+        } else {
+            guard.Set(item.first);
+        }
+        hccl::EnvAicpuTaskCacheConfig cfg;
+        ASSERT_EQ(cfg.Parse(), HCCL_SUCCESS);
+        EXPECT_EQ(cfg.GetAicpuTaskCacheEnable(), item.second);
+        guard.Set("invalid");
+        EXPECT_EQ(cfg.Parse(), HCCL_SUCCESS);
+        EXPECT_EQ(cfg.GetAicpuTaskCacheEnable(), item.second);
+    }
+}
+
+TEST(ConfigMgrTest, Ut_TaskCacheConfig_When_InvalidValue_Expect_RetryAfterCorrection)
+{
+    EnvGuard guard("HCCL_AICPU_TASK_CACHE_ENABLE");
+    hccl::EnvAicpuTaskCacheConfig cfg;
+    for (const char* value : {"yes", "2", "-1", "true false", "trueX"}) {
+        guard.Set(value);
+        EXPECT_EQ(cfg.Parse(), HCCL_E_PARA);
+        EXPECT_EQ(cfg.GetAicpuTaskCacheEnable(), -1);
+    }
+    guard.Set("0");
+    EXPECT_EQ(cfg.Parse(), HCCL_SUCCESS);
+    EXPECT_EQ(cfg.GetAicpuTaskCacheEnable(), 0);
+}
+
+TEST_F(CollCommConfigMgrTest, Ut_AicpuConfigs_When_InitRetried_Expect_IndependentCachedValues)
+{
+    EnvGuard orderGuard("HCCL_AICPU_ORDER_LAUNCH_ENABLE");
+    EnvGuard cacheGuard("HCCL_AICPU_TASK_CACHE_ENABLE");
+    MOCKER_CPP(&hccl::EnvUbConfig::Parse).stubs().will(mockcpp::returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hccl::HostMultiQpConfig::Parse).stubs().will(mockcpp::returnValue(HCCL_SUCCESS));
+    hccl::CollCommConfigMgr configMgr;
+
+    orderGuard.Set("invalid");
+    cacheGuard.Set("1");
+    EXPECT_EQ(configMgr.Init(), HCCL_E_PARA);
+    EXPECT_EQ(configMgr.GetEnvAicpuTaskCacheConfig().GetAicpuTaskCacheEnable(), -1);
+
+    orderGuard.Set("0");
+    cacheGuard.Set("invalid");
+    EXPECT_EQ(configMgr.Init(), HCCL_E_PARA);
+    EXPECT_FALSE(configMgr.GetEnvAicpuOrderLaunchConfig().GetAicpuOrderLaunchEnable());
+    EXPECT_EQ(configMgr.GetEnvAicpuTaskCacheConfig().GetAicpuTaskCacheEnable(), -1);
+
+    cacheGuard.Set("1");
+    ASSERT_EQ(configMgr.Init(), HCCL_SUCCESS);
+    EXPECT_FALSE(configMgr.GetEnvAicpuOrderLaunchConfig().GetAicpuOrderLaunchEnable());
+    EXPECT_EQ(configMgr.GetEnvAicpuTaskCacheConfig().GetAicpuTaskCacheEnable(), 1);
+
+    orderGuard.Set("1");
+    cacheGuard.Set("0");
+    EXPECT_EQ(configMgr.Init(), HCCL_SUCCESS);
+    EXPECT_FALSE(configMgr.GetEnvAicpuOrderLaunchConfig().GetAicpuOrderLaunchEnable());
+    EXPECT_EQ(configMgr.GetEnvAicpuTaskCacheConfig().GetAicpuTaskCacheEnable(), 1);
 }
 
 // ==================== HCCL_LOGIC_SUPERPOD_ID ====================
