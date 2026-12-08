@@ -279,7 +279,7 @@ HcclResult AicpuTsUrmaChannel::RefreshDeviceEntity()
     CHK_RET(entityResources_.Refresh(packedData, GetEngine(), channelDesc_.remoteEndpoint.protocol));
     HCCL_INFO(
         "[%s] refresh published entity done, entity[0x%llx], sqContexts[0x%llx].", __func__,
-        static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(deviceEntityHandle_)),
+        static_cast<unsigned long long>(ReinterpretAs<uintptr_t>(deviceEntityHandle_)),
         static_cast<unsigned long long>(entityResources_.GetSqContextsDevAddr()));
     return HCCL_SUCCESS;
 }
