@@ -571,14 +571,6 @@ HcclResult HrtMalloc(u64 size, aclrtMemType_t memType, void*& devPtr)
 
 HcclResult HrtFree(void* devPtr)
 {
-    if ((GetPlfDebugConfigValue() & PLF_RES) != 0) {
-        s32 deviceId = 0;
-        HcclResult devRet = HrtGetDevice(deviceId);
-        if (devRet != HCCL_SUCCESS) {
-            HCCL_WARNING("[HrtFree] HrtGetDevice failed, ret=%d.", devRet);
-        }
-        PLF_CONFIG_INFO(PLF_RES, "Free DevMem para: deviceId[%d] devPtr[%p]", deviceId, devPtr);
-    }
     aclError ret = aclrtFree(devPtr);
     if (ret != RT_ERROR_NONE) {
         HCCL_ERROR(
