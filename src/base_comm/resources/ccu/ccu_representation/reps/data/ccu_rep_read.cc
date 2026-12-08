@@ -73,7 +73,7 @@ namespace CcuRep {
     std::string CcuRepRead::Describe()
     {
         return Hccl::StringFormat(
-            "Read LocalAddr[%u] To RemoteAddr[%u], length[%u], set sem[%u] with mask[%04x], dataType[%u], opType[%u]",
+            "Read RemoteAddr[%u] To LocalAddr[%u], length[%u], set sem[%u] with mask[%04x], dataType[%u], opType[%u]",
             rem.addr.Id(), loc.addr.Id(), len.Id(), sem.Id(), mask, dataType, opType);
     }
 

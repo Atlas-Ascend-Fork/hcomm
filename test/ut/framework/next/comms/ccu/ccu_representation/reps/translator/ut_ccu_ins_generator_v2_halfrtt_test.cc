@@ -385,6 +385,12 @@ namespace CcuRep {
                 // config 字段: 写带计数递增 opcode 与按包切分模式(用字面量固化指令语义)
                 EXPECT_EQ(transMem.dmaOpCode, 0x1A);
                 EXPECT_EQ(transMem.splitMode, 1u);
+                // 偏移模式保持 0: 当前语义为单次绝对地址搬运(配合级联计数), 现有调用方均未排进 loop;
+                // 若未来要排进 loop/LoopGroup, 需连同 src/dst_mode=1 与 hccl_vm 对 0x1A 的支持一并评估验证
+                const uint16_t cntIncSrcMode = transMem.src_mode;
+                const uint16_t cntIncDstMode = transMem.dst_mode;
+                EXPECT_EQ(cntIncSrcMode, 0u);
+                EXPECT_EQ(cntIncDstMode, 0u);
             }
         }
 
