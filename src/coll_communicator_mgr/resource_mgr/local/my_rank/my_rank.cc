@@ -1367,12 +1367,12 @@ void MyRank::StartDcaDetectByFailedRanks(
         HCCL_WARNING("[%s] failedRanks is empty, skip DCA detect", __func__);
         return;
     }
-    DevType devType = DevType::DEV_TYPE_COUNT;
-    HcclResult devRet = hrtGetDeviceType(devType);
-    if (devRet != HCCL_SUCCESS || devType != DevType::DEV_TYPE_950) {
+    auto isGe950 = hcomm::EqualToOrGreaterThan950();
+    if (!isGe950.has_value() || !(*isGe950)) {
+        DevType devType = DevType::DEV_TYPE_COUNT;
+        hrtGetDeviceType(devType);
         HCCL_WARNING(
-            "[%s] device gate not pass, ret[%d], deviceType[%d], skip DCA detect", __func__, devRet,
-            static_cast<int32_t>(devType));
+            "[%s] device gate not pass, devType[%d], skip DCA detect", __func__, static_cast<int32_t>(devType));
         return;
     }
     std::vector<hcomm::DcaPeerInfo> peers;

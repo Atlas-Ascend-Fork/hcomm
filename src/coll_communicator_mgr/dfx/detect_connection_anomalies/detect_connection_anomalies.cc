@@ -12,6 +12,7 @@
 #include "internal_exception.h"
 
 #include "base_comm_node_accessors.h"
+#include "common/dev_type_utils_pub.h"
 #include "env_config_v2.h"
 #include "orion_adpt_utils.h"
 
@@ -148,10 +149,11 @@ void DetectConnectionAnomalies::AddIpQueue(
         return;
     }
     // 检查设备类型是否支持
-    Hccl::DevType devType = Hccl::DevType::INVALID;
-    CHK_RET_THROW(Hccl::InternalException, "[AddIpQueue] HrtGetDeviceType failed", Hccl::HrtGetDeviceType(devType));
-    if (devType != Hccl::DevType::DEV_TYPE_950) {
-        HCCL_WARNING("[AddIpQueue] not support deviceType[%d]", static_cast<int>(devType));
+    auto isGe950 = hcomm::EqualToOrGreaterThan950();
+    if (!isGe950.has_value() || !(*isGe950)) {
+        DevType devType = DevType::DEV_TYPE_COUNT;
+        hrtGetDeviceType(devType);
+        HCCL_WARNING("[AddIpQueue] device gate not pass, devType[%d], skip detect", static_cast<int>(devType));
         RPT_INPUT_ERR(
             true, "EI0006", std::vector<std::string>({"reason"}),
             std::vector<std::string>({GET_SOCKET_TIMEOUT_REASON_CLOSE_DETECT}));

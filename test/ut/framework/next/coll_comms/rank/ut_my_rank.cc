@@ -3439,6 +3439,24 @@ TEST_F(MyRankTest, Ut_StartDcaDetectByFailedRanks_When_Valid_Expect_AddIpQueueCa
     GlobalMockObject::verify();
 }
 
+TEST_F(MyRankTest, Ut_StartDcaDetectByFailedRanks_When_DevType960_Expect_AddIpQueueCalled)
+{
+    // 960 设备门放行：经 StartDcaDetectByFailedRanks 下发到 DCA 队列（AddIpQueue 桩计数递增）
+    hcomm::DcaStubResetCounts();
+    HcclChannelDesc descs[1]{};
+    descs[0].remoteRank = 1;
+    std::unordered_map<uint32_t, uint32_t> failedRanks{{1, 0}};
+    GlobalMockObject::verify();
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_960)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDevicePhyIdByIndex).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hccl::MyRank::CollectDcaPeerInfo).stubs().will(invoke(StubDcaCollectPeerInfo));
+    MOCKER_CPP(&hccl::MyRank::CollectDcaLocalInfo).stubs().will(invoke(StubDcaCollectLocalInfo));
+    MOCKER_CPP(&hccl::MyRank::GetNetInstId).stubs().will(invoke(StubDcaGetNetInstId));
+    myRank->StartDcaDetectByFailedRanks(descs, 1, failedRanks, COMM_ENGINE_AICPU_TS);
+    EXPECT_EQ(hcomm::DcaStubAddIpQueueCallCount(), 1u);
+    GlobalMockObject::verify();
+}
+
 TEST_F(MyRankTest, Ut_StartDcaDetectByFailedRanks_When_GetPhyIdFails_Expect_SkipDetect)
 {
     // 本端 phyId 获取失败：跳过本次探测，不下发 DCA 队列
@@ -3470,9 +3488,9 @@ TEST_F(MyRankTest, Ut_DcaStub_InitDeinit_Expect_CallCountsBalanced)
 // ---------------------------------------------------------------------------
 // DCA 覆盖补齐：CollectEndpointDescs/CollectDcaLocalInfo/GetNetInstId/触发点
 // ---------------------------------------------------------------------------
-static HcclResult StubDcaGetDeviceType960(DevType& devType)
+static HcclResult StubDcaGetDeviceType910B(DevType& devType)
 {
-    devType = DevType::DEV_TYPE_960; // 设备门未通过（非 950）
+    devType = DevType::DEV_TYPE_910B; // 设备门未通过（非 950/960）
     return HCCL_SUCCESS;
 }
 
@@ -3607,10 +3625,16 @@ TEST_F(MyRankTest, Ut_StartDcaDetectByFailedRanks_When_GuardsNotPass_Expect_Skip
     myRank->StartDcaDetectByFailedRanks(descs, 1, emptyRanks, COMM_ENGINE_AICPU_TS);
     EXPECT_EQ(hcomm::DcaStubAddIpQueueCallCount(), 0u);
 
-    // 轮3：设备门未通过（非 950）。
-    // 先 verify 清掉 SetUp 注册的默认 hrtGetDeviceType 桩，再挂本轮的 960 桩（同函数后注册 MOCKER 不覆盖先注册）
+    // 轮3：设备门未通过（非 950/960）。
+    // 先 verify 清掉 SetUp 注册的默认 hrtGetDeviceType 桩，再挂本轮的 910B 桩（同函数后注册 MOCKER 不覆盖先注册）
     GlobalMockObject::verify();
-    MOCKER(hrtGetDeviceType).stubs().will(invoke(StubDcaGetDeviceType960));
+    MOCKER(hrtGetDeviceType).stubs().will(invoke(StubDcaGetDeviceType910B));
+    myRank->StartDcaDetectByFailedRanks(descs, 1, failedRanks, COMM_ENGINE_AICPU_TS);
+    EXPECT_EQ(hcomm::DcaStubAddIpQueueCallCount(), 0u);
+    GlobalMockObject::verify();
+
+    // 轮4：hrtGetDeviceType 返回失败（nullopt 分支），静默跳过
+    MOCKER(hrtGetDeviceType).stubs().will(returnValue(HCCL_E_RUNTIME));
     myRank->StartDcaDetectByFailedRanks(descs, 1, failedRanks, COMM_ENGINE_AICPU_TS);
     EXPECT_EQ(hcomm::DcaStubAddIpQueueCallCount(), 0u);
     GlobalMockObject::verify();
