@@ -72,8 +72,10 @@ __all__ = [
     "Comm",
 ]
 
+__version__ = "0.1.0"  # literal kept for setup.py's regex (single source is _version.py)
+
 from ._version import (  # noqa: E402
-    HCOMM4PY_VERSION as __version__,
+    HCOMM4PY_VERSION,
     BUILT_AGAINST_HCCL,
     BUILT_AGAINST_CONFIG_VERSION,
     BUILT_AGAINST_COMM_CONFIG_BYTES,

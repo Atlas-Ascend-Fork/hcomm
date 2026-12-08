@@ -161,3 +161,52 @@ class TestCommApiOffline(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGroupOffline(unittest.TestCase):
+    """Offline coverage for the experimental group binding."""
+
+    def test_group_exports_exist(self):
+        import hcomm4py
+
+        for name in ("group_start", "group_end", "group"):
+            self.assertTrue(hasattr(hcomm4py, name), name)
+            self.assertIn(name, hcomm4py.__all__)
+
+    def test_group_start_without_lib_reports_clearly(self):
+        # On hosts without CANN, _bind raises OSError/NameError-ish paths;
+        # the requirement is a *clear* error, never a silent success.
+        from hcomm4py import comm as c
+
+        orig = c._bind
+        def no_group_lib():
+            class L:
+                pass
+            return L()  # loaded library without the group symbols
+        c._bind = no_group_lib
+        try:
+            with self.assertRaises((c.HcclError, Exception)):
+                c.group_start()
+        finally:
+            c._bind = orig
+
+    def test_group_exit_chains_end_error(self):
+        # __exit__ must chain a failing group_end to the original exception.
+        from hcomm4py import comm as c
+        from hcomm4py.types import HcclError
+
+        g = c.group()
+        orig_start, orig_end = c.group_start, c.group_end
+        c.group_start = lambda: 0
+        def failing_end():
+            raise HcclError(1, "end failed")
+        c.group_end = failing_end
+        class Boom(RuntimeError):
+            pass
+        try:
+            with g:
+                raise Boom("body")
+        except Boom as b:
+            self.assertIsInstance(b.__cause__, HcclError)
+        finally:
+            c.group_start, c.group_end = orig_start, orig_end

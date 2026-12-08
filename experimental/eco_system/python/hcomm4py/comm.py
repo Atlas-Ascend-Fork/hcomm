@@ -20,6 +20,7 @@ from .types import (
     HCCL_COMM_CONFIG_MAGIC_WORD,
     HcclComm,
     HcclCommConfig,
+    HcclError,
     HcclRootInfo,
     _OFF,
     check,
@@ -385,7 +386,12 @@ class group(contextlib.AbstractContextManager):
     def __exit__(self, exc_type, exc, tb) -> bool:
         try:
             group_end()
-        except HcclError:
+        except HcclError as end_err:
             if exc is None:
                 raise
+            # group_end failed mid-batch: the queued ops may not have been
+            # launched. Surface the end failure chained to the original
+            # exception instead of silently dropping it (docstring says
+            # the end error chains after the original).
+            raise exc from end_err
         return False

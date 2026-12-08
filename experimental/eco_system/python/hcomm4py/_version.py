@@ -29,7 +29,9 @@ HCOMM4PY_VERSION = "0.1.0"
 # at the time of writing); the toolkit version must be recorded here.
 BUILT_AGAINST_HCCL = "9.2"
 
-# Config ABI facts mirrored from hccl_types.h (kept in sync by
-# test_comm_config_offline.py's offsetof probe and gold table).
+# Config ABI facts mirrored from hccl_types.h. These are *facts recorded
+# at binding time*; the authoritative runtime constants live in
+# hcomm4py.types (HCCL_COMM_CONFIG_VERSION_MAX etc.) and the offsetof
+# probe keeps the layout honest. If they drift apart the probe goes red.
 BUILT_AGAINST_CONFIG_VERSION = 12
 BUILT_AGAINST_COMM_CONFIG_BYTES = 2304
