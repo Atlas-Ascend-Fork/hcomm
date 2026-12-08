@@ -506,7 +506,7 @@ struct MsprofHcclProfNotify {
     uint32_t remoteRank;
     uint32_t transportType;
     uint32_t role; // role {0: dst, 1:src}
-    double durationEstimated;
+    double durationEstimated; // 已废弃：msprof 不读此字段，固定填 0；不能删，msprof 按此结构体解析上报数据
 };
 
 struct MsprofHcclProfReduce {
@@ -520,7 +520,7 @@ struct MsprofHcclProfReduce {
     uint32_t remoteRank;
     uint32_t transportType; // transport type {0: SDMA, 1: RDMA, 2:LOCAL}
     uint32_t role;          // role {0: dst, 1:src}
-    double durationEstimated;
+    double durationEstimated; // 已废弃：msprof 不读此字段，固定填 0；不能删，msprof 按此结构体解析上报数据
 };
 
 struct MsprofHcclProfRDMA {
@@ -534,7 +534,7 @@ struct MsprofHcclProfRDMA {
     uint32_t transportType; // transport type {0: RDMA, 1:SDMA, 2:LOCAL}
     uint32_t role;          // role {0: dst, 1:src}
     uint32_t type;          // RDMA type {0: RDMASendNotify, 1:RDMASendPayload}
-    double durationEstimated;
+    double durationEstimated; // 已废弃：msprof 不读此字段，固定填 0；不能删，msprof 按此结构体解析上报数据
 };
 
 struct MsprofHcclProfMemcpy {
@@ -547,7 +547,7 @@ struct MsprofHcclProfMemcpy {
     uint32_t remoteRank;
     uint32_t transportType; // transport type {0: RDMA, 1:SDMA, 2:LOCAL}
     uint32_t role;          // role {0: dst, 1:src}
-    double durationEstimated;
+    double durationEstimated; // 已废弃：msprof 不读此字段，固定填 0；不能删，msprof 按此结构体解析上报数据
 };
 
 struct MsprofHcclProfStageStep {
@@ -576,7 +576,7 @@ struct MsprofHcclInfo {
     uint64_t notifyID;
     uint32_t stage;
     uint32_t role; // role {0: dst, 1:src}
-    double durationEstimated;
+    double durationEstimated; // 已废弃：msprof 不读此字段，固定填 0；不能删，msprof 按此结构体解析上报数据
     uint64_t srcAddr;
     uint64_t dstAddr;
     uint64_t dataSize;      // bytes
@@ -608,7 +608,7 @@ struct MsprofDpuHcclTrack {
     uint32_t stage;
     uint64_t notifyID;
     uint64_t timeStamp;
-    double durationEstimated;
+    double durationEstimated; // 已废弃：msprof 不读此字段，固定填 0；不能删，msprof 按此结构体解析上报数据
     uint64_t srcAddr;
     uint64_t dstAddr;
     uint64_t dataSize; // bytes
@@ -673,7 +673,7 @@ struct MsprofAicpuMC2HcclInfo {
     uint64_t notifyID;
     uint32_t stage;
     uint32_t role; // role {0: dst, 1:src}
-    double durationEstimated;
+    double durationEstimated; // 已废弃：msprof 不读此字段，固定填 0；不能删，msprof 按此结构体解析上报数据
     uint64_t srcAddr;
     uint64_t dstAddr;
     uint64_t dataSize;      // bytes
@@ -729,7 +729,7 @@ struct MsprofAicpuHcclTaskInfo {
     uint32_t stage;
     uint64_t notifyID;
     uint64_t timeStamp;
-    double durationEstimated;
+    double durationEstimated; // 已废弃：msprof 不读此字段，固定填 0；不能删，msprof 按此结构体解析上报数据
     uint64_t srcAddr;
     uint64_t dstAddr;
     uint64_t dataSize; // bytes

@@ -330,6 +330,8 @@ void DfxProfilingHandler::FillProfCommonInfo(const TaskInfo& taskInfo, MsprofAdd
     profInfo->planeID = 0;
     profInfo->stage = 0;
     profInfo->role = static_cast<uint32_t>(TaskRole::DST);
+    // durationEstimated 已废弃：msprof 不再读取该字段，固定填 0（910/950 仍在赋值，同样无效）。
+    // 字段本身不能删：msprof 按固定的字段位置解析上报数据，删字段会导致解析错位。
     profInfo->durationEstimated = 0;
     profInfo->localRank = taskInfo.dfxOpInfo_->op_.myRank;
     profInfo->remoteRank = taskInfo.remoteRank_;
@@ -391,6 +393,8 @@ void DfxProfilingHandler::ConvertHcclInfoToDpuTrack(MsprofAdditionalInfo& report
     uint16_t planeID = static_cast<uint16_t>(profInfo->planeID);
     uint32_t stage = profInfo->stage;
     uint32_t role = profInfo->role;
+    // durationEstimated 已废弃：msprof 不再读取该字段，仅原样拷贝到 DPU 结构体，无业务含义
+    // 字段本身不能删：msprof 按固定的字段位置解析上报数据，删字段会导致解析错位。
     double durationEstimated = profInfo->durationEstimated;
 
     reporterData.dataLen = sizeof(MsprofDpuHcclTrack);
@@ -590,7 +594,8 @@ void DfxProfilingHandler::ReportCcuInfoLog(const TaskInfo& taskInfo) const
     uint64_t groupName = taskInfo.dfxOpInfo_->groupNameHash_;
     u32 rankId = taskInfo.dfxOpInfo_->op_.myRank;
     u32 ranksize = taskInfo.dfxOpInfo_->rankSize_;
-    auto logFn = [&](const std::shared_ptr<std::vector<CcuProfilingInfo>>& detailInfo) {
+    auto logFn = [this, &taskInfo, groupName, rankId,
+                  ranksize](const std::shared_ptr<std::vector<CcuProfilingInfo>>& detailInfo) {
         if (detailInfo == nullptr) {
             return;
         }
@@ -629,7 +634,8 @@ HcclResult DfxProfilingHandler::ReportCcuInfo(const TaskInfo& taskInfo) const
     u32 rankId = taskInfo.dfxOpInfo_->op_.myRank;
     u32 ranksize = taskInfo.dfxOpInfo_->rankSize_;
 
-    auto reportFn = [&](const std::shared_ptr<std::vector<CcuProfilingInfo>>& detailInfo) -> HcclResult {
+    auto reportFn = [this, &taskInfo, batchTimestamp, groupName, rankId,
+                     ranksize](const std::shared_ptr<std::vector<CcuProfilingInfo>>& detailInfo) -> HcclResult {
         if (detailInfo == nullptr) {
             return HCCL_SUCCESS;
         }
