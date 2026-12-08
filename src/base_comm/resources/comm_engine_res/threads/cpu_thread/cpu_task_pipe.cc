@@ -153,6 +153,9 @@ HcclResult CpuTaskPipe::RunLoop()
                 }
             }
             // 任何失败都要回执：CQ 是队列唯一的失败通知通道，漏掉这一格上层只能看到后续操作超时
+            HCCL_ERROR(
+                "[CpuTaskPipe][%s] dpu task failed, opKind[%u], taskId[%u], streamId[%u], ret[%d]", __func__,
+                static_cast<uint32_t>(sqe.opKind), sqe.taskId, dfxStreamId_, static_cast<int32_t>(ret));
             DpuCqe cqe{};
             cqe.hcclErrCode = static_cast<int32_t>(ret);
             cqe.taskId = sqe.taskId;
@@ -351,7 +354,9 @@ extern "C" __attribute__((visibility("default"), noinline, noclone)) HcclResult 
         std::this_thread::sleep_for(std::chrono::microseconds(DPU_QUEUE_WAIT_INTERVAL_US));
 
         if (timeOut != 0 && std::chrono::steady_clock::now() >= deadline) {
-            HCCL_ERROR("[CpuTaskPipe][%s] timeout, notifyIdx[%u], timeout[%u]s", __func__, notifyIdx, timeOut);
+            HCCL_ERROR(
+                "[CpuTaskPipe][%s] timeout, notifyIdx[%u], notifyAddr[%p], timeout[%u]s", __func__, notifyIdx,
+                notifyAddr, timeOut);
             return HCCL_E_TIMEOUT;
         }
     }
@@ -383,8 +388,9 @@ HcclResult CpuTaskPipe::ExecuteThreadNotifyRecordToDpu(const DpuThreadNotifyReco
     const uintptr_t base = ReinterpretAs<uintptr_t>(notifyAddr_);
     if (dst < base || dst - base >= notifyNum_) {
         HCCL_ERROR(
-            "[CpuTaskPipe][%s] notify addr[0x%llx] out of range, base[0x%llx] capacity[%u]", __func__,
-            static_cast<unsigned long long>(info.addr), static_cast<unsigned long long>(base), notifyNum_);
+            "[CpuTaskPipe][%s] notify addr[0x%llx] out of range, notifyId[%u], base[0x%llx] capacity[%u]", __func__,
+            static_cast<unsigned long long>(info.addr), info.notifyId, static_cast<unsigned long long>(base),
+            notifyNum_);
         ReportDfxNotifyTask(
             Hccl::TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD, dfxNotifyId, dfxBeginTime, NowForDfx(), true);
         return HCCL_E_PARA;
