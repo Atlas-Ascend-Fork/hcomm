@@ -12,7 +12,10 @@
 
 #include "hccp_ctx.h"
 #include "hccl_common.h"
+#include "common/cast_utils_pub.h"
 #include "hcomm_adapter_hccp.h"
+#include "hccp_tlv.h"
+#include "hccp_tlv_hdc_manager.h"
 
 namespace hcomm {
 
@@ -184,6 +187,80 @@ static HcclResult CheckResSpecifications(
     return HcclResult::HCCL_SUCCESS;
 }
 
+HcclResult CcuGetMemInfo(
+    const int32_t userDevId, const uint32_t udieIdx, const uint64_t memTypeBitmap, CcuMemSegment* memInfoList,
+    uint32_t& memInfoNum)
+{
+    CHK_PTR_NULL(memInfoList);
+
+    const uint32_t capacity = memInfoNum;
+    const uint32_t expectNum = CountSetBits(memTypeBitmap);
+    CHK_PRT_RET(
+        expectNum == 0 || expectNum > capacity,
+        HCCL_ERROR(
+            "[%s] failed, memTypeBitmap[0x%llx] segNum[%u] exceeds caller capacity[%u], udieIdx[%u].", __func__,
+            static_cast<unsigned long long>(memTypeBitmap), expectNum, capacity, udieIdx),
+        HcclResult::HCCL_E_PARA);
+
+    void* tlvHandle = Hccl::HccpTlvHdcManager::GetInstance().GetTlvHandle(userDevId);
+    CHK_PTR_NULL(tlvHandle);
+
+    CcuMemReq req{};
+    req.udieIdx = udieIdx;
+    req.memTypeBitmap = memTypeBitmap;
+
+    CcuMemTlvRsp rsp{};
+
+    struct TlvMsg sendMsg {};
+    sendMsg.type = MSG_TYPE_CCU_GET_MEM_INFO;
+    sendMsg.length = sizeof(CcuMemReq);
+    sendMsg.data = ReinterpretAs<char*>(&req);
+
+    struct TlvMsg recvMsg {};
+    recvMsg.type = 0;
+    recvMsg.length = sizeof(CcuMemTlvRsp);
+    recvMsg.data = ReinterpretAs<char*>(&rsp);
+
+    int32_t ret = RaTlvRequest(tlvHandle, TLV_MODULE_TYPE_CCU, &sendMsg, &recvMsg);
+    CHK_PRT_RET(
+        ret != 0,
+        HCCL_ERROR("[%s] RaTlvRequest fail, tlvHandle[%p], udieIdx[%u], ret[%d].", __func__, tlvHandle, udieIdx, ret),
+        HCCL_E_NETWORK);
+
+    CHK_PRT_RET(
+        rsp.dieId != udieIdx || rsp.num != expectNum,
+        HCCL_ERROR(
+            "[%s] rsp mismatch, dieId[%u] expect[%u], num[%u] expect[%u], bitmap[0x%llx], udieIdx[%u].", __func__,
+            rsp.dieId, udieIdx, rsp.num, expectNum, static_cast<unsigned long long>(memTypeBitmap), udieIdx),
+        HcclResult::HCCL_E_INTERNAL);
+
+    for (uint32_t i = 0; i < expectNum; i++) {
+        memInfoList[i].memVa = rsp.list[i].memVa;
+        memInfoList[i].memSize = rsp.list[i].memSize;
+        CHK_PRT_RET(
+            memInfoList[i].memVa == 0 || memInfoList[i].memSize == 0,
+            HCCL_ERROR(
+                "[%s] failed, seg[%u] memVa[0x%llx] memSize[%u] is invalid, udieIdx[%u].", __func__, i,
+                static_cast<unsigned long long>(memInfoList[i].memVa), memInfoList[i].memSize, udieIdx),
+            HcclResult::HCCL_E_INTERNAL);
+    }
+    memInfoNum = expectNum;
+    return HcclResult::HCCL_SUCCESS;
+}
+
+HcclResult CcuResSpecifications::GetCcuMemInfoList(
+    const uint8_t dieId, std::array<CcuMemSegment, CCU_EXCHANGE_SEG_NUM>& memInfoList, uint32_t& memInfoNum)
+{
+    uint32_t num = CCU_EXCHANGE_SEG_NUM;
+    CHK_RET(CcuGetMemInfo(userDevId_, dieId, CCU_MEM_TYPE_BITMAP, memInfoList.data(), num));
+    memInfoNum = num;
+    HCCL_INFO(
+        "[CcuResSpecifications][%s] dieId[%u] memInfoNum[%u], seg0[0x%llx/%u], seg1[0x%llx/%u].", __func__, dieId,
+        memInfoNum, static_cast<unsigned long long>(memInfoList[0].memVa), memInfoList[0].memSize,
+        static_cast<unsigned long long>(memInfoList[1].memVa), memInfoList[1].memSize);
+    return HcclResult::HCCL_SUCCESS;
+}
+
 /*
  * 获取Mainboard ID 5-7位，输出整机形态枚举值
  * Mainboard ID描述说明
@@ -292,6 +369,7 @@ HcclResult CcuResSpecifications::Init()
         }
 
         CHK_RET(CheckResSpecifications(userDevId_, dieId, ccuVersion_, resSpecs_[dieId]));
+        CHK_RET(GetCcuMemInfoList(dieId, resSpecs_[dieId].memInfoList, resSpecs_[dieId].memInfoNum));
     }
 
     initFlag_ = true;
@@ -517,6 +595,36 @@ HcclResult CcuResSpecifications::GetCkeOffsetCcumAddrById(const uint8_t dieId, u
     HCCL_DEBUG(
         "[CcuResSpecifications][%s] userDevId[%d], dieId[%u], ckeBaseAddr[0x%llx], ckeAddr[%d][0x%llx]", __func__,
         userDevId_, dieId, ckeBaseAddr, id, ckeAddr);
+    return HcclResult::HCCL_SUCCESS;
+}
+
+HcclResult
+CcuResSpecifications::GetCcuMemInfoByType(const uint8_t dieId, const CcuMemType memType, CcuMemSegment& memInfo) const
+{
+    CHK_RET(CheckDieValid(__func__, userDevId_, dieId, dieEnableFlags_));
+    CHK_PRT_RET(
+        !IsSingleSegType(memType),
+        HCCL_ERROR(
+            "[CcuResSpecifications][%s] failed, memType[0x%llx] is not a single segment in bitmap[0x%llx], dieId[%u].",
+            __func__, static_cast<unsigned long long>(memType), static_cast<unsigned long long>(CCU_MEM_TYPE_BITMAP),
+            dieId),
+        HcclResult::HCCL_E_PARA);
+    CHK_PRT_RET(
+        resSpecs_[dieId].memInfoNum < CCU_EXCHANGE_SEG_NUM,
+        HCCL_ERROR(
+            "[CcuResSpecifications][%s] failed, memInfoNum[%u] < expected[%u], dieId[%u].", __func__,
+            resSpecs_[dieId].memInfoNum, CCU_EXCHANGE_SEG_NUM, dieId),
+        HcclResult::HCCL_E_NOT_FOUND);
+
+    const uint32_t index = static_cast<uint32_t>(CcuMemTypeToSegIndex(memType));
+    CHK_PRT_RET(
+        index >= resSpecs_[dieId].memInfoNum,
+        HCCL_ERROR(
+            "[CcuResSpecifications][%s] failed, memType[%llu] out of range, index[%u], memInfoNum[%u], dieId[%u].",
+            __func__, static_cast<unsigned long long>(memType), index, resSpecs_[dieId].memInfoNum, dieId),
+        HcclResult::HCCL_E_NOT_FOUND);
+
+    memInfo = resSpecs_[dieId].memInfoList[index];
     return HcclResult::HCCL_SUCCESS;
 }
 

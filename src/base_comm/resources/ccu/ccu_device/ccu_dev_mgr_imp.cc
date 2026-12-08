@@ -514,6 +514,23 @@ HcclResult CcuDevMgrImp::GetCcuResourceSpaceTokenInfo(
     return ret;
 }
 
+HcclResult CcuDevMgrImp::GetCcuResourceSpaceExchangeTokenInfo(
+    const int32_t userDevId, const uint8_t dieId, uint64_t& tokenId, uint64_t& tokenValue)
+{
+    HcclResult ret;
+    EXCEPTION_HANDLE_BEGIN
+    if (CheckCcuOpenSourceEnable()) {
+        // 960 为段化布局，与对端交换用 XN 段的 token；XN 与 CKE 段不重叠、复用同一组 tokenId 和 tokenvalue
+        ret = CcuComponent::GetInstance(userDevId).GetCcuResourceSpaceSegTokenInfo(
+            dieId, CcuMemType::XN, tokenId, tokenValue);
+    } else {
+        // legacy 流程直接取 72M 的
+        ret = Hccl::CcuComponent::GetInstance(userDevId).GetCcuResourceSpaceTokenInfo(dieId, tokenId, tokenValue);
+    }
+    EXCEPTION_HANDLE_END
+    return ret;
+}
+
 HcclResult CcuDevMgrImp::ConfigChannel(const int32_t userDevId, const uint8_t dieId, ChannelCfg& cfg)
 {
     HcclResult ret;

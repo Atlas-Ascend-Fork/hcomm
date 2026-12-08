@@ -44,6 +44,10 @@ public:
     HcclResult GetCcuResourceSpaceBufInfo(const uint8_t dieId, uint64_t& addr, uint64_t& size) const;
     HcclResult GetCcuResourceSpaceTokenInfo(const uint8_t dieId, uint64_t& tokenId, uint64_t& tokenValue) const;
 
+    // 按段类型取本端已注册段的 token；建链时换给对端的是 XN 段（XN 与 CKE 段不重叠，复用同一组 token）
+    HcclResult GetCcuResourceSpaceSegTokenInfo(
+        const uint8_t dieId, const CcuMemType memType, uint64_t& tokenId, uint64_t& tokenValue) const;
+
     HcclResult
     AllocChannels(const uint8_t dieId, const ChannelPara& channelPara, std::vector<ChannelInfo>& channelInfos);
     HcclResult ConfigChannel(const uint8_t dieId, const ChannelCfg& cfg);
@@ -136,6 +140,9 @@ private:
     std::unordered_map<uint8_t, std::pair<uint32_t, CommAddr>> loopFeCommAddrMap_{};
     // 记录CCU资源空间Buffer，避免重复内存注册
     std::unordered_map<uint8_t, std::unique_ptr<Hccl::LocalUbRmaBuffer>> ccuRmaBufferMap_{};
+    // 记录本端XN段/CKE段注册结果，供conn建链时取token交换给对端；按 (dieId, 段类型) 二维存放
+    std::unordered_map<uint8_t, std::array<std::unique_ptr<Hccl::LocalUbRmaBuffer>, CCU_EXCHANGE_SEG_NUM>>
+        segCcuRmaBufferMap_{};
     // 资源管理器
     std::array<std::unique_ptr<CcuChannelCtxMgr>, CCU_MAX_IODIE_NUM> channelCtxMgrs_{};
     std::array<std::unique_ptr<CcuResAllocator>, CCU_MAX_IODIE_NUM> resAllocators_{};

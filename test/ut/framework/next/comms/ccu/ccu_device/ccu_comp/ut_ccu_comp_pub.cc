@@ -287,6 +287,174 @@ TEST_F(CcuCompPubTest, Ut_CreateAndImportLoopJettys_When_NoMappedPriority_Expect
     EXPECT_EQ(gCapturedLoopJettyQos, static_cast<uint32_t>(EnvConfig::UB_QOS_DEFAULT));
 }
 
+TEST_F(CcuCompPubTest, Ut_CreateCcuRmaBuffer_When_XnSegQueryFailed_Expect_NoResidualInMaps)
+{
+    CcuComponent comp{};
+    comp.userDevId_ = 0;
+    comp.devPhyId_ = 0U;
+    comp.dieEnableFlags_ = {true, false};
+    comp.loopFeCommAddrMap_[0] = std::make_pair(0U, MakeLoopCommAddr("127.0.0.1"));
+
+    auto& specs = CcuResSpecifications::GetInstance(comp.userDevId_);
+    specs.dieEnableFlags_ = {true, false};
+    specs.resSpecs_[0].resourceAddr = 0xE7FFBF800000ULL;
+
+    const std::pair<Hccl::TokenIdHandle, uint32_t> fakeTokenInfo
+        = std::make_pair(reinterpret_cast<Hccl::TokenIdHandle>(0x88888888ULL), 1U);
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetTokenIdInfo).stubs().will(returnValue(fakeTokenInfo));
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByIp).stubs().will(returnValue(reinterpret_cast<RdmaHandle>(0x300)));
+    MOCKER_CPP(&Hccl::RdmaHandleManager::IsHandleValid).stubs().will(returnValue(true));
+    MOCKER(Hccl::HrtRaUbLocalMemReg).stubs().will(returnValue(Hccl::HrtRaUbLocalMemRegOutParam()));
+    // XN 取段失败：此时 ccu 段缓冲已构造，必须随局部变量析构而解注册
+    MOCKER_CPP(&CcuResSpecifications::GetCcuMemInfoByType).stubs().will(returnValue(HcclResult::HCCL_E_PARA));
+
+    EXPECT_EQ(comp.CreateCcuRmaBuffer(), HcclResult::HCCL_E_PARA);
+    EXPECT_TRUE(comp.ccuRmaBufferMap_.empty());
+    EXPECT_TRUE(comp.segCcuRmaBufferMap_.empty());
+}
+
+namespace {
+// 与 XnSegQueryFailed 用例一致的前置：填好 die 使能、资源基址与 XN/CKE 段规格
+void PrepareSegSpecs(CcuResSpecifications& specs, const uint64_t resourceAddr)
+{
+    specs.dieEnableFlags_ = {true, false};
+    specs.resSpecs_[0].resourceAddr = resourceAddr;
+    specs.resSpecs_[0].memInfoNum = CCU_EXCHANGE_SEG_NUM;
+    auto& segList = specs.resSpecs_[0].memInfoList;
+    segList[CcuMemTypeToSegIndex(CcuMemType::XN)] = CcuMemSegment{resourceAddr + 0x100000ULL, 256U * 1024U};
+    segList[CcuMemTypeToSegIndex(CcuMemType::CKE)] = CcuMemSegment{resourceAddr + 0x140000ULL, 64U * 1024U};
+}
+
+// 注册返回非 0 handle：真实 LocalUbRmaBuffer 以 reqReg.handle != 0 作为解注册前提
+Hccl::HrtRaUbLocalMemRegOutParam MakeRegOutParamWithHandle(const Hccl::LocMemHandle handle)
+{
+    Hccl::HrtRaUbLocalMemRegOutParam outParam{};
+    outParam.handle = handle;
+    return outParam;
+}
+} // namespace
+
+TEST_F(CcuCompPubTest, Ut_CreateCcuRmaBuffer_When_Normal_Expect_SegMapsFilled)
+{
+    CcuComponent comp{};
+    comp.userDevId_ = 0;
+    comp.devPhyId_ = 0U;
+    comp.dieEnableFlags_ = {true, false};
+    comp.loopFeCommAddrMap_[0] = std::make_pair(0U, MakeLoopCommAddr("127.0.0.1"));
+
+    const uint64_t resourceAddr = 0xE7FFBF800000ULL;
+    auto& specs = CcuResSpecifications::GetInstance(comp.userDevId_);
+    PrepareSegSpecs(specs, resourceAddr);
+
+    const std::pair<Hccl::TokenIdHandle, uint32_t> fakeTokenInfo
+        = std::make_pair(reinterpret_cast<Hccl::TokenIdHandle>(0x88888888ULL), 1U);
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetTokenIdInfo).stubs().will(returnValue(fakeTokenInfo));
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByIp).stubs().will(returnValue(reinterpret_cast<RdmaHandle>(0x300)));
+    MOCKER_CPP(&Hccl::RdmaHandleManager::IsHandleValid).stubs().will(returnValue(true));
+    MOCKER(Hccl::HrtRaUbLocalMemReg).stubs().will(returnValue(Hccl::HrtRaUbLocalMemRegOutParam()));
+
+    ASSERT_EQ(comp.CreateCcuRmaBuffer(), HcclResult::HCCL_SUCCESS);
+    ASSERT_EQ(comp.ccuRmaBufferMap_.count(0), 1U);
+    ASSERT_EQ(comp.segCcuRmaBufferMap_.count(0), 1U);
+    const auto& segRow = comp.segCcuRmaBufferMap_[0];
+    const auto& xnRmaBuffer = segRow[CcuMemTypeToSegIndex(CcuMemType::XN)];
+    const auto& ckeRmaBuffer = segRow[CcuMemTypeToSegIndex(CcuMemType::CKE)];
+    // 两段都按规格里的地址/长度注册，且互不串位
+    ASSERT_NE(xnRmaBuffer, nullptr);
+    ASSERT_NE(ckeRmaBuffer, nullptr);
+    EXPECT_EQ(xnRmaBuffer->GetBuf()->GetAddr(), resourceAddr + 0x100000ULL);
+    EXPECT_EQ(xnRmaBuffer->GetBuf()->GetSize(), 256ULL * 1024ULL);
+    EXPECT_EQ(ckeRmaBuffer->GetBuf()->GetAddr(), resourceAddr + 0x140000ULL);
+    EXPECT_EQ(ckeRmaBuffer->GetBuf()->GetSize(), 64ULL * 1024ULL);
+}
+
+TEST_F(CcuCompPubTest, Ut_Deinit_After_SegFilled_Expect_MapsCleared)
+{
+    CcuComponent comp{};
+    comp.userDevId_ = 0;
+    comp.devPhyId_ = 0U;
+    comp.dieEnableFlags_ = {true, false};
+    comp.loopFeCommAddrMap_[0] = std::make_pair(0U, MakeLoopCommAddr("127.0.0.1"));
+
+    auto& specs = CcuResSpecifications::GetInstance(comp.userDevId_);
+    PrepareSegSpecs(specs, 0xE7FFBF800000ULL);
+
+    const std::pair<Hccl::TokenIdHandle, uint32_t> fakeTokenInfo
+        = std::make_pair(reinterpret_cast<Hccl::TokenIdHandle>(0x88888888ULL), 1U);
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetTokenIdInfo).stubs().will(returnValue(fakeTokenInfo));
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByIp).stubs().will(returnValue(reinterpret_cast<RdmaHandle>(0x300)));
+    MOCKER_CPP(&Hccl::RdmaHandleManager::IsHandleValid).stubs().will(returnValue(true));
+    MOCKER(Hccl::HrtRaUbLocalMemReg).stubs().will(returnValue(MakeRegOutParamWithHandle(0x1ULL)));
+
+    ASSERT_EQ(comp.CreateCcuRmaBuffer(), HcclResult::HCCL_SUCCESS);
+    // 整块 + XN + CKE 三份注册都已入账
+    ASSERT_EQ(comp.ccuRmaBufferMap_.count(0), 1U);
+    ASSERT_EQ(comp.segCcuRmaBufferMap_.count(0), 1U);
+
+    EXPECT_EQ(comp.Deinit(), HcclResult::HCCL_SUCCESS);
+    // Deinit 必须清账：删掉 clear 这两行，map 会只增不减，本用例立刻失败
+    EXPECT_TRUE(comp.ccuRmaBufferMap_.empty());
+    EXPECT_TRUE(comp.segCcuRmaBufferMap_.empty());
+    EXPECT_FALSE(comp.initFlag_);
+}
+
+TEST_F(CcuCompPubTest, Ut_CreateCcuRmaBuffer_When_TokenMismatch_Expect_ReturnHCCL_E_INTERNAL)
+{
+    CcuComponent comp{};
+    comp.userDevId_ = 0;
+    comp.devPhyId_ = 0U;
+    comp.dieEnableFlags_ = {true, false};
+    comp.loopFeCommAddrMap_[0] = std::make_pair(0U, MakeLoopCommAddr("127.0.0.1"));
+
+    auto& specs = CcuResSpecifications::GetInstance(comp.userDevId_);
+    PrepareSegSpecs(specs, 0xE7FFBF800000ULL);
+
+    const std::pair<Hccl::TokenIdHandle, uint32_t> fakeTokenInfo
+        = std::make_pair(reinterpret_cast<Hccl::TokenIdHandle>(0x88888888ULL), 1U);
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetTokenIdInfo).stubs().will(returnValue(fakeTokenInfo));
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByIp).stubs().will(returnValue(reinterpret_cast<RdmaHandle>(0x300)));
+    MOCKER_CPP(&Hccl::RdmaHandleManager::IsHandleValid).stubs().will(returnValue(true));
+    MOCKER(Hccl::HrtRaUbLocalMemReg).stubs().will(returnValue(Hccl::HrtRaUbLocalMemRegOutParam()));
+    // 连续两次取 tokenId：XN 得 0x1111、CKE 得 0x2222，模拟分段分组异常
+    MOCKER_CPP(&Hccl::LocalUbRmaBuffer::GetTokenId).stubs().will(returnValue(0x1111U)).then(returnValue(0x2222U));
+
+    EXPECT_EQ(comp.CreateCcuRmaBuffer(), HcclResult::HCCL_E_INTERNAL);
+    EXPECT_TRUE(comp.ccuRmaBufferMap_.empty());
+    EXPECT_TRUE(comp.segCcuRmaBufferMap_.empty());
+}
+
+TEST_F(CcuCompPubTest, Ut_CreateCcuRmaBuffer_When_CkeSegQueryFailed_Expect_NoResidualInMaps)
+{
+    CcuComponent comp{};
+    comp.userDevId_ = 0;
+    comp.devPhyId_ = 0U;
+    comp.dieEnableFlags_ = {true, false};
+    comp.loopFeCommAddrMap_[0] = std::make_pair(0U, MakeLoopCommAddr("127.0.0.1"));
+
+    auto& specs = CcuResSpecifications::GetInstance(comp.userDevId_);
+    PrepareSegSpecs(specs, 0xE7FFBF800000ULL);
+
+    const std::pair<Hccl::TokenIdHandle, uint32_t> fakeTokenInfo
+        = std::make_pair(reinterpret_cast<Hccl::TokenIdHandle>(0x88888888ULL), 1U);
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetTokenIdInfo).stubs().will(returnValue(fakeTokenInfo));
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByIp).stubs().will(returnValue(reinterpret_cast<RdmaHandle>(0x300)));
+    MOCKER_CPP(&Hccl::RdmaHandleManager::IsHandleValid).stubs().will(returnValue(true));
+    MOCKER(Hccl::HrtRaUbLocalMemReg).stubs().will(returnValue(Hccl::HrtRaUbLocalMemRegOutParam()));
+    // 逐类型打桩：CKE 取段失败、XN 正常返回，覆盖 CreateCcuRmaBuffer 的 CKE 失败分支
+    MOCKER_CPP(&CcuResSpecifications::GetCcuMemInfoByType)
+        .stubs()
+        .with(mockcpp::any(), mockcpp::eq(CcuMemType::XN), mockcpp::any())
+        .will(returnValue(HcclResult::HCCL_SUCCESS));
+    MOCKER_CPP(&CcuResSpecifications::GetCcuMemInfoByType)
+        .stubs()
+        .with(mockcpp::any(), mockcpp::eq(CcuMemType::CKE), mockcpp::any())
+        .will(returnValue(HcclResult::HCCL_E_NOT_FOUND));
+
+    EXPECT_EQ(comp.CreateCcuRmaBuffer(), HcclResult::HCCL_E_NOT_FOUND);
+    EXPECT_TRUE(comp.ccuRmaBufferMap_.empty());
+    EXPECT_TRUE(comp.segCcuRmaBufferMap_.empty());
+}
+
 TEST_F(CcuCompPubTest, Ut_RequestNewLoopTpInfo_When_Called_Expect_LoopGetTpInfoParamFlags)
 {
     gCapturedLoopTpParam = GetTpInfoParam{};
@@ -303,4 +471,114 @@ TEST_F(CcuCompPubTest, Ut_RequestNewLoopTpInfo_When_Called_Expect_LoopGetTpInfoP
     EXPECT_TRUE(gCapturedLoopTpParam.ccuLoopbackGetTpInfo);
     EXPECT_EQ(gCapturedLoopTpParam.tpProtocol, TpProtocol::RTP);
     EXPECT_EQ(tpInfo.mappedJettyPriority, 2U);
+}
+
+namespace {
+// 构造一个已注册的 XN/CKE 段 buffer；tokenId 由 GetTokenId 桩注入
+// GetTokenIdInfo 返回 std::pair，此处桩值不可靠，仅用于绕过真实 token 管理
+std::unique_ptr<Hccl::LocalUbRmaBuffer> MakeCcuRmaBufferWithToken(const uint32_t tokenId)
+{
+    const std::pair<Hccl::TokenIdHandle, uint32_t> fakeTokenInfo
+        = std::make_pair(reinterpret_cast<Hccl::TokenIdHandle>(0x88888888ULL), tokenId);
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetTokenIdInfo).stubs().will(returnValue(fakeTokenInfo));
+    MOCKER_CPP(&Hccl::LocalUbRmaBuffer::GetTokenId).stubs().will(returnValue(tokenId));
+    MOCKER(Hccl::HrtRaUbLocalMemReg).stubs().will(returnValue(Hccl::HrtRaUbLocalMemRegOutParam()));
+
+    auto buffer = std::make_shared<Hccl::Buffer>(0x1000ULL, 4096ULL);
+    return std::make_unique<Hccl::LocalUbRmaBuffer>(buffer, reinterpret_cast<RdmaHandle>(0x200));
+}
+} // namespace
+
+TEST_F(CcuCompPubTest, Ut_GetCcuResourceSpaceSegTokenInfo_When_MapEmpty_Expect_ReturnHCCL_E_NOT_FOUND)
+{
+    CcuComponent comp{};
+    comp.userDevId_ = 0;
+    comp.dieEnableFlags_[0] = true;
+    uint64_t tokenId = 0;
+    uint64_t tokenValue = 0;
+    EXPECT_EQ(
+        comp.GetCcuResourceSpaceSegTokenInfo(0, CcuMemType::XN, tokenId, tokenValue), HcclResult::HCCL_E_NOT_FOUND);
+}
+
+TEST_F(CcuCompPubTest, Ut_GetCcuResourceSpaceSegTokenInfo_When_DieIdInvalid_Expect_ReturnHCCL_E_PARA)
+{
+    CcuComponent comp{};
+    comp.userDevId_ = 0;
+    uint64_t tokenId = 0;
+    uint64_t tokenValue = 0;
+    EXPECT_EQ(comp.GetCcuResourceSpaceSegTokenInfo(5, CcuMemType::XN, tokenId, tokenValue), HcclResult::HCCL_E_PARA);
+}
+
+TEST_F(CcuCompPubTest, Ut_GetCcuResourceSpaceSegTokenInfo_When_Normal_Expect_ReturnRegistToken)
+{
+    CcuComponent comp{};
+    comp.userDevId_ = 0;
+    comp.dieEnableFlags_[0] = true;
+    comp.segCcuRmaBufferMap_[0][CcuMemTypeToSegIndex(CcuMemType::XN)] = MakeCcuRmaBufferWithToken(0x1234U);
+
+    // tokenId 与 tokenValue 取不同值，任一字段错位都会被断言拦住
+    const uint32_t expectTokenId = 0x1234U;
+    const uint32_t expectTokenValue = 0xAAAA5678U;
+    MOCKER_CPP(&Hccl::LocalUbRmaBuffer::GetTokenValue).stubs().will(returnValue(expectTokenValue));
+
+    uint64_t tokenId = 0;
+    uint64_t tokenValue = 0;
+    EXPECT_EQ(comp.GetCcuResourceSpaceSegTokenInfo(0, CcuMemType::XN, tokenId, tokenValue), HcclResult::HCCL_SUCCESS);
+    EXPECT_EQ(tokenId, expectTokenId);
+    EXPECT_EQ(tokenValue, expectTokenValue);
+}
+
+TEST_F(CcuCompPubTest, Ut_GetCcuResourceSpaceSegTokenInfo_When_MemTypeNotInBitmap_Expect_ReturnHcclEPara)
+{
+    CcuComponent comp{};
+    comp.userDevId_ = 0;
+    comp.dieEnableFlags_[0] = true;
+    comp.segCcuRmaBufferMap_[0][CcuMemTypeToSegIndex(CcuMemType::XN)] = MakeCcuRmaBufferWithToken(0x1234U);
+
+    // 段类型不在 bitmap 内：不能因下标推导命中 0 而静默返回 XN 的 token
+    uint64_t tokenId = 0;
+    uint64_t tokenValue = 0;
+    EXPECT_EQ(
+        comp.GetCcuResourceSpaceSegTokenInfo(0, static_cast<CcuMemType>(1), tokenId, tokenValue),
+        HcclResult::HCCL_E_PARA);
+    EXPECT_EQ(tokenId, 0U);
+    EXPECT_EQ(tokenValue, 0U);
+}
+
+TEST_F(CcuCompPubTest, Ut_GetCcuResourceSpaceSegTokenInfo_When_MemTypeIsCombination_Expect_ReturnHcclEPara)
+{
+    CcuComponent comp{};
+    comp.userDevId_ = 0;
+    comp.dieEnableFlags_[0] = true;
+    comp.segCcuRmaBufferMap_[0][CcuMemTypeToSegIndex(CcuMemType::XN)] = MakeCcuRmaBufferWithToken(0x1234U);
+
+    // XN|CKE 组合值：下标推导会落到 CKE 段，绝不能静默把其中一段的 token 返回给调用方
+    uint64_t tokenId = 0;
+    uint64_t tokenValue = 0;
+    EXPECT_EQ(
+        comp.GetCcuResourceSpaceSegTokenInfo(0, static_cast<CcuMemType>(CCU_MEM_TYPE_BITMAP), tokenId, tokenValue),
+        HcclResult::HCCL_E_PARA);
+    EXPECT_EQ(tokenId, 0U);
+    EXPECT_EQ(tokenValue, 0U);
+}
+
+TEST_F(CcuCompPubTest, Ut_GetCcuResourceSpaceSegTokenInfo_When_CkeSegRegistered_Expect_ReturnCkeToken)
+{
+    CcuComponent comp{};
+    comp.userDevId_ = 0;
+    comp.dieEnableFlags_[0] = true;
+    comp.segCcuRmaBufferMap_[0][CcuMemTypeToSegIndex(CcuMemType::CKE)] = MakeCcuRmaBufferWithToken(0x5678U);
+
+    uint64_t tokenId = 0;
+    uint64_t tokenValue = 0;
+    EXPECT_EQ(comp.GetCcuResourceSpaceSegTokenInfo(0, CcuMemType::CKE, tokenId, tokenValue), HcclResult::HCCL_SUCCESS);
+    EXPECT_EQ(tokenId, 0x5678U);
+
+    // 未注册的段返回 NOT_FOUND，不能静默返回同组其它段
+    tokenId = 0;
+    tokenValue = 0;
+    EXPECT_EQ(
+        comp.GetCcuResourceSpaceSegTokenInfo(0, CcuMemType::XN, tokenId, tokenValue), HcclResult::HCCL_E_NOT_FOUND);
+    EXPECT_EQ(tokenId, 0U);
+    EXPECT_EQ(tokenValue, 0U);
 }

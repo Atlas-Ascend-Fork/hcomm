@@ -112,7 +112,7 @@ HcclResult CcuConnection::GetLocalCcuRmaBufferInfo()
 
     uint64_t tokenId = 0;
     uint64_t tokenValue = 0;
-    CHK_RET(CcuDevMgrImp::GetCcuResourceSpaceTokenInfo(userDevId_, dieId_, tokenId, tokenValue));
+    CHK_RET(CcuDevMgrImp::GetCcuResourceSpaceExchangeTokenInfo(userDevId_, dieId_, tokenId, tokenValue));
     ccuBufTokenId_ = static_cast<uint32_t>(tokenId);
     ccuBufTokenValue_ = static_cast<uint32_t>(tokenValue);
     return HcclResult::HCCL_SUCCESS;

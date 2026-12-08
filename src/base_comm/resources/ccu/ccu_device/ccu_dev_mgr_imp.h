@@ -282,6 +282,9 @@ public:
     GetCcuResourceSpaceBufInfo(const int32_t userDevId, const uint8_t dieId, uint64_t& addr, uint64_t& size);
     static HcclResult
     GetCcuResourceSpaceTokenInfo(const int32_t userDevId, const uint8_t dieId, uint64_t& tokenId, uint64_t& tokenValue);
+    // 取本端资源空间中用于与对端交换的一组 token（960 段化布局取 XN 段，legacy 取整块）
+    static HcclResult GetCcuResourceSpaceExchangeTokenInfo(
+        const int32_t userDevId, const uint8_t dieId, uint64_t& tokenId, uint64_t& tokenValue);
 
     static HcclResult ConfigChannel(const int32_t userDevId, const uint8_t dieId, ChannelCfg& cfg);
     static HcclResult

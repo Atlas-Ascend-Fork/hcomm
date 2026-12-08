@@ -44,6 +44,7 @@ set(src_to_test_list
     ./ccu_device/ccu_comp/ccu_channel/ccu_channel_ctx_v2/ut_ccu_channel_ctx_mgr_v2.cc
     ./ccu_device/ccu_comp/ut_ccu_res_allocator.cc
     ./ccu_device/ut_ccu_res_specs.cc
+    ./ccu_device/ut_ccu_dev_mgr_imp.cc
     ./ut_ccu_transport_test.cc
     ./ut_ccu_kernel_declared_locxns_test.cc
     ./ut_ccu_common_process_sec_test.cc

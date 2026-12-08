@@ -16,6 +16,8 @@
 #include <string>
 #include <utility>
 #include "ccu_dev_mgr_imp.h"
+#include "dev_type.h"
+#include "orion_adapter_hccp.h"
 
 namespace hcomm {
 
@@ -46,6 +48,39 @@ constexpr uint32_t CCU_RESOURCE_XN_V1_RESERVE_SIZE = 32 * 1024;  // xn预留空�
 constexpr uint32_t CCU_RESOURCE_XN_V2_RESERVE_SIZE = 256 * 1024; // xn预留空间256K
 constexpr uint16_t CCU_RESOURCE_INSTR_PER_SIZE = 32;
 constexpr uint32_t CCU_V2_RESOURCE_TOTAL_CNT_XNS_NUM = 4; // 0.5RTT配置寄存器共4组
+
+enum class CcuMemType : uint64_t {
+    XN = 1ULL << 2,
+    CKE = 1ULL << 3,
+};
+
+constexpr uint64_t CCU_MEM_TYPE_BITMAP = static_cast<uint64_t>(CcuMemType::XN) | static_cast<uint64_t>(CcuMemType::CKE);
+
+constexpr uint32_t CountSetBits(uint64_t value)
+{
+    uint32_t count = 0;
+    while (value != 0) {
+        value &= (value - 1);
+        ++count;
+    }
+    return count;
+}
+
+constexpr uint32_t CCU_EXCHANGE_SEG_NUM = CountSetBits(CCU_MEM_TYPE_BITMAP);
+
+// 段位 -> 段列表下标（XN -> 0，CKE -> 1）；入参须为单个段位，合法性由 IsSingleSegType 校验
+constexpr size_t CcuMemTypeToSegIndex(const CcuMemType memType)
+{
+    // 比该段位低的段个数即为下标
+    return static_cast<size_t>(CountSetBits(CCU_MEM_TYPE_BITMAP & (static_cast<uint64_t>(memType) - 1)));
+}
+
+// CcuMemTypeToSegIndex 的入参校验：位唯一且在 CCU_MEM_TYPE_BITMAP 内
+constexpr bool IsSingleSegType(const CcuMemType memType)
+{
+    const uint64_t value = static_cast<uint64_t>(memType);
+    return CountSetBits(value) == 1 && (CCU_MEM_TYPE_BITMAP & value) != 0;
+}
 
 constexpr uint32_t MOVE_16_BITS = 16;
 constexpr uint32_t MOVE_20_BITS = 20;
@@ -79,6 +114,11 @@ constexpr CcuChannelJettyMap CCU_CHANNEL_JETTY_MAP[]{
     {32, 4},
 };
 
+struct CcuMemSegment {
+    uint64_t memVa{0};
+    uint32_t memSize{0};
+};
+
 struct CcuResSpecInfo {
     // 基础信息
     uint32_t msId{0};
@@ -101,9 +141,29 @@ struct CcuResSpecInfo {
     uint32_t wqeBBNum{CCU_WQEBB_RESOURCE_NUM};
     uint32_t dieNum{CCU_MAX_IODIE_NUM};
     CcuChannelJettyMap channelJettyMap{8, 1};
+    std::array<CcuMemSegment, CCU_EXCHANGE_SEG_NUM> memInfoList{};
+    uint32_t memInfoNum{0};
 };
 
 HcclResult CcuGetMainboardId(uint32_t userDevId, Hccl::HcclMainboardId& hcclMainboardId);
+
+// 与驱动 ccu_mem_rsp.list[64] 保持一致，TLV 应答按该长度传递
+constexpr uint32_t CCU_TLV_MEM_INFO_MAX_NUM = 64;
+struct CcuMemTlvInfo {
+    uint64_t memVa;
+    uint32_t memSize;
+    uint32_t resv[1];
+};
+
+struct CcuMemTlvRsp {
+    uint32_t dieId;
+    uint32_t num;
+    CcuMemTlvInfo list[CCU_TLV_MEM_INFO_MAX_NUM];
+};
+
+// memInfoList 由调用方分配；memInfoNum 入参为其可容纳的段数，出参为实际回填的段数
+HcclResult CcuGetMemInfo(
+    int32_t userDevId, uint32_t udieIdx, uint64_t memTypeBitmap, CcuMemSegment* memInfoList, uint32_t& memInfoNum);
 
 MAKE_ENUM(ServeMode, ARMX86, NORMAL);
 
@@ -123,6 +183,7 @@ public:
     uint64_t GetCkeOffsetCcumBaseAddr(const uint8_t dieId) const;
     HcclResult GetXnOffsetCcumAddrById(const uint8_t dieId, uint32_t id, uint64_t& xnAddr) const;
     HcclResult GetCkeOffsetCcumAddrById(const uint8_t dieId, uint32_t id, uint64_t& ckeAddr) const;
+    HcclResult GetCcuMemInfoByType(const uint8_t dieId, CcuMemType memType, CcuMemSegment& memInfo) const;
 
     HcclResult GetMsId(const uint8_t dieId, uint32_t& msId) const;
     HcclResult GetMissionKey(const uint8_t dieId, uint32_t& missionKey) const;
@@ -172,6 +233,9 @@ private:
     HcclResult CheckDieValid(
         const std::string& funcName, const int32_t userDevId, const uint8_t dieId,
         const std::array<bool, CCU_MAX_IODIE_NUM>& dieEnableFlags) const;
+
+    HcclResult GetCcuMemInfoList(
+        const uint8_t dieId, std::array<CcuMemSegment, CCU_EXCHANGE_SEG_NUM>& memInfoList, uint32_t& memInfoNum);
 
 private:
     bool initFlag_{false};

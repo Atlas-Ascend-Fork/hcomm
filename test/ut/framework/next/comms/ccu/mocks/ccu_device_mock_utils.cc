@@ -61,6 +61,13 @@ HcclResult InitMockCcuResourcesForDevice(int32_t devLogicId, hcomm::CcuVersion c
         ccuResSpecs.resSpecs_[dieId].pfeNum = 10;
 
         ccuResSpecs.resSpecs_[dieId].resourceAddr = 0xE7FFBF800000;
+
+        // 填充段内存信息，供 CreateCcuRmaBuffer 注册 XN/CKE 段
+        ccuResSpecs.resSpecs_[dieId].memInfoNum = hcomm::CCU_EXCHANGE_SEG_NUM;
+        ccuResSpecs.resSpecs_[dieId].memInfoList[0].memVa = ccuResSpecs.resSpecs_[dieId].resourceAddr + 0x100000;
+        ccuResSpecs.resSpecs_[dieId].memInfoList[0].memSize = 256 * 1024;
+        ccuResSpecs.resSpecs_[dieId].memInfoList[1].memVa = ccuResSpecs.resSpecs_[dieId].resourceAddr + 0x140000;
+        ccuResSpecs.resSpecs_[dieId].memInfoList[1].memSize = 64 * 1024;
     }
 
     CHK_RET(hcomm::CcuPfeCfgMgr::GetInstance(devLogicId).Init());

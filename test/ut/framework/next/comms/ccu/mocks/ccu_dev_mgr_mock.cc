@@ -168,6 +168,13 @@ static HcclResult MockGetCcuResourceSpaceTokenInfo(
     return CcuComponent::GetInstance(deviceLogicId).GetCcuResourceSpaceTokenInfo(dieId, tokenId, tokenValue);
 }
 
+static HcclResult MockGetCcuResourceSpaceExchangeTokenInfo(
+    const int32_t deviceLogicId, const uint8_t dieId, uint64_t& tokenId, uint64_t& tokenValue)
+{
+    return CcuComponent::GetInstance(deviceLogicId)
+        .GetCcuResourceSpaceSegTokenInfo(dieId, CcuMemType::XN, tokenId, tokenValue);
+}
+
 static HcclResult MockGetCcuVersion(const int32_t deviceLogicId, CcuVersion& ccuVersion)
 {
     ccuVersion = CcuResSpecifications::GetInstance(deviceLogicId).GetCcuVersion();
@@ -235,6 +242,9 @@ void MockCcuDevMgr()
     MOCKER(hcomm::CcuDevMgrImp::GetCcuResourceSpaceTokenInfo)
         .stubs()
         .will(invoke(hcomm::MockGetCcuResourceSpaceTokenInfo));
+    MOCKER(hcomm::CcuDevMgrImp::GetCcuResourceSpaceExchangeTokenInfo)
+        .stubs()
+        .will(invoke(hcomm::MockGetCcuResourceSpaceExchangeTokenInfo));
     MOCKER(hcomm::CcuDevMgrImp::GetCcuVersion).stubs().will(invoke(hcomm::MockGetCcuVersion));
     MOCKER(hcomm::CcuAllocChannels).stubs().will(invoke(hcomm::MockCcuAllocChannels));
     MOCKER(hcomm::CcuReleaseChannel).stubs().will(invoke(hcomm::MockCcuReleaseChannel));

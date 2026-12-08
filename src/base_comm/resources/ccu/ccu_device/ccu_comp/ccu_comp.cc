@@ -106,6 +106,7 @@ HcclResult CcuComponent::Deinit()
 
     loopFeCommAddrMap_.clear();
     ccuRmaBufferMap_.clear();
+    segCcuRmaBufferMap_.clear();
 
     for (uint8_t dieId = 0; dieId < CCU_MAX_IODIE_NUM; dieId++) {
         channelCtxMgrs_[dieId] = nullptr;
@@ -299,7 +300,33 @@ HcclResult CcuComponent::CreateCcuRmaBuffer()
         const CtxHandle ctxHandle = static_cast<CtxHandle>(rdmaHandleMgr.GetByIp(devPhyId_, ipAddr));
         CHK_PTR_NULL(ctxHandle);
         const auto ccuBuffer = std::make_shared<Hccl::Buffer>(ccuResAddr, CCU_RESOURCE_SIZE);
-        ccuRmaBufferMap_.emplace(dieId, std::make_unique<Hccl::LocalUbRmaBuffer>(ccuBuffer, ctxHandle));
+        auto ccuRmaBuffer = std::make_unique<Hccl::LocalUbRmaBuffer>(ccuBuffer, ctxHandle);
+
+        CcuMemSegment xnInfo{};
+        CHK_RET(ccuResSpecs.GetCcuMemInfoByType(dieId, CcuMemType::XN, xnInfo));
+        const auto xnBuffer = std::make_shared<Hccl::Buffer>(xnInfo.memVa, xnInfo.memSize);
+        auto xnRmaBuffer = std::make_unique<Hccl::LocalUbRmaBuffer>(xnBuffer, ctxHandle);
+
+        CcuMemSegment ckeInfo{};
+        CHK_RET(ccuResSpecs.GetCcuMemInfoByType(dieId, CcuMemType::CKE, ckeInfo));
+        const auto ckeBuffer = std::make_shared<Hccl::Buffer>(ckeInfo.memVa, ckeInfo.memSize);
+        auto ckeRmaBuffer = std::make_unique<Hccl::LocalUbRmaBuffer>(ckeBuffer, ctxHandle);
+
+        // XN段和CKE段内存不重叠，理论上复用同一个tokenId/tokenValue（TokenInfoManager按不相交分组复用）。
+        // 校验一致性，若不同说明分组逻辑异常，后续按统一token交换会访存越权。
+        CHK_PRT_RET(
+            xnRmaBuffer->GetTokenId() != ckeRmaBuffer->GetTokenId()
+                || xnRmaBuffer->GetTokenValue() != ckeRmaBuffer->GetTokenValue(),
+            HCCL_ERROR(
+                "[CcuComponent][%s] failed, XN token info is inconsistent with CKE token info, "
+                "dieId[%u] userDevId[%d].",
+                __func__, dieId, userDevId_),
+            HcclResult::HCCL_E_INTERNAL);
+
+        ccuRmaBufferMap_.emplace(dieId, std::move(ccuRmaBuffer));
+        auto& segRow = segCcuRmaBufferMap_[dieId];
+        segRow[CcuMemTypeToSegIndex(CcuMemType::XN)] = std::move(xnRmaBuffer);
+        segRow[CcuMemTypeToSegIndex(CcuMemType::CKE)] = std::move(ckeRmaBuffer);
 
         EXCEPTION_HANDLE_END
     }
@@ -763,6 +790,40 @@ CcuComponent::GetCcuResourceSpaceTokenInfo(const uint8_t dieId, uint64_t& tokenI
     const auto& ccuRmaBuffer = res->second;
     tokenId = static_cast<uint64_t>(ccuRmaBuffer->GetTokenId());
     tokenValue = static_cast<uint64_t>(ccuRmaBuffer->GetTokenValue());
+    return HcclResult::HCCL_SUCCESS;
+}
+
+HcclResult CcuComponent::GetCcuResourceSpaceSegTokenInfo(
+    const uint8_t dieId, const CcuMemType memType, uint64_t& tokenId, uint64_t& tokenValue) const
+{
+    CHK_RET(CheckDieValid(__func__, userDevId_, dieId, dieEnableFlags_));
+    CHK_PRT_RET(
+        !IsSingleSegType(memType),
+        HCCL_ERROR(
+            "[CcuComponent][%s] failed, memType[0x%llx] is not a single segment in bitmap[0x%llx], "
+            "dieId[%u] userDevId[%d].",
+            __func__, static_cast<unsigned long long>(memType), static_cast<unsigned long long>(CCU_MEM_TYPE_BITMAP),
+            dieId, userDevId_),
+        HcclResult::HCCL_E_PARA);
+
+    auto res = segCcuRmaBufferMap_.find(dieId);
+    CHK_PRT_RET(
+        res == segCcuRmaBufferMap_.end(),
+        HCCL_WARNING(
+            "[CcuComponent][%s] is unsuccessful, seg rma buffer of die[%u] is not existed, userDevId[%d].", __func__,
+            dieId, userDevId_),
+        HcclResult::HCCL_E_NOT_FOUND);
+
+    const auto& segRmaBuffer = res->second[CcuMemTypeToSegIndex(memType)];
+    CHK_PRT_RET(
+        segRmaBuffer == nullptr,
+        HCCL_ERROR(
+            "[CcuComponent][%s] failed, memType[%llu] rma buffer of die[%u] is not existed, userDevId[%d].", __func__,
+            static_cast<unsigned long long>(memType), dieId, userDevId_),
+        HcclResult::HCCL_E_NOT_FOUND);
+
+    tokenId = static_cast<uint64_t>(segRmaBuffer->GetTokenId());
+    tokenValue = static_cast<uint64_t>(segRmaBuffer->GetTokenValue());
     return HcclResult::HCCL_SUCCESS;
 }
 
