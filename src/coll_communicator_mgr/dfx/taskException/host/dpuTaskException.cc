@@ -78,7 +78,6 @@ HcclResult DpuTaskException::GetDpuExceptionInfo(
         }
         CHK_PRT_RET(ret != HCCL_E_NOT_FOUND, HCCL_ERROR("[%s] get queue exception info failed", __func__), ret);
     }
-    HCCL_RUN_WARNING("[%s] no dpu exception found. maybe not dpu task, please check if dpu ERROR before.", __func__);
     return HCCL_SUCCESS;
 }
 
