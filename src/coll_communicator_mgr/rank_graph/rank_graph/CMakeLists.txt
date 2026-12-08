@@ -30,6 +30,9 @@ if(TARGET ccl_kernel)
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${HCOMM_DIR}/src/coll_communicator_mgr/config_mgr
     )
+    target_include_directories(ccl_kernel BEFORE PRIVATE
+        ${HCOMM_DIR}/src/coll_communicator_mgr/rank_graph/phy_topo
+    )
 endif()
 
 if(TARGET hccl_v2)

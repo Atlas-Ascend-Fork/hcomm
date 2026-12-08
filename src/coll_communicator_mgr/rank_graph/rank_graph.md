@@ -233,7 +233,9 @@ classDiagram
 | GetReachableRanksPerProtocol(netLayer, selfRank, focusedProtocols, reachableRanks) | 公有 | 校验层（E_PARA）与实例（E_PTR）→ 图遍历 → 预置聚焦协议空桶 → 协议映射过滤（物理口径，分段视图不过滤）；失败不写出参。 |
 | GetReachableRanks(srcRankId, reachableByProtocol) | 公有（NetInstance 纯虚） | 单次图遍历收集可达 rank 按 LinkProtocol 分桶；Inner 直达边 + fabric 全组合并集；Clos 代表链路（桶内末条）端口配对。 |
 | HasLevel(rankId, netLayer) | 公有 | netLayers_ 集合查询，替代按值 GetLevels 深拷贝。 |
-| BuildVirtualGroups() | 公有 | InitFinish 前调用；层内 rank 数值不连续时切段建 virtualGroups_ 视图（跳过最低层）。 |
+| BuildVirtualGroups() | 公有 | InitFinish 前调用；层内 rank 数值不连续时切段建 virtualGroups_ 视图；netLayer0 从 PhyTopo 全局物理拓扑构建 MESH_1D 分组映射（各 rank 一致），其不连续边界两侧同组时放行（不切该边界），其余边界照常切段；无 netLayer0 的图不适用放行。 |
+| BuildLayer1DMeshGroups(netLayer, groups) | 私有 | 从 PhyTopo 全局物理拓扑按层聚合声明 MESH_1D 的分组映射（key=topoInstId，value=成员 LocalId 集合，模板语义、localId 跨实例复用）；各 rank 构建输入相同故结果一致，供 netLayer0 不连续边界放行判定。 |
+| FindLocalVirtualGroup(netLayer, ranks) | 公有 | 取 myRank 所在分段；无视图返回 nullptr（物理口径）。 |
 
 hccl::RankGraph::GetReachableRanksPerProtocol（默认实现，rank_graph_base.h）：返回 HCCL_E_NOT_SUPPORT——WorldTeam 预制链路（InitFullMode）恒为 RankGraphV2 必实现，默认仅作非 V2 链路 fail-fast 防御。
 

@@ -36,6 +36,7 @@ using RankId2PeerMap = std::unordered_map<RankId, std::shared_ptr<NetInstance::P
 using RankIpIndexList = std::vector<std::pair<IpAddress, uint32_t>>; // (addr, ipIndex) 有序表，按 IpAddress 升序
 constexpr u32 MAX_NET_LAYER = 8;
 static_assert(MAX_NET_LAYER == MAX_VALUE_NETLAYER + 1, "RankGraph layer count must match RankTable layer range");
+constexpr s32 SUPER_POD_LAYER_FORBIDDEN = -1;
 
 class RankGraph {
 public:
@@ -167,8 +168,10 @@ private:
         std::unordered_map<RankId, u32> rankToGroup;
     };
     std::unordered_map<u32, LayerVirtualGroups> virtualGroups_;
-    HcclResult BuildLayerVirtualGroups(u32 netLayer, LayerVirtualGroups& view, bool& hasSplit) const;
+    HcclResult BuildLayerVirtualGroups(u32 netLayer, bool isNetLayer0, LayerVirtualGroups& view, bool& hasSplit) const;
+    static bool IsBoundaryInFullmeshGroup(const std::map<u32, std::set<LocalId>>& groups, LocalId prev, LocalId cur);
     HcclResult FindLocalVirtualGroup(u32 netLayer, const std::vector<u32>*& ranks) const;
+    HcclResult BuildLayer1DMeshGroups(u32 netLayer, std::map<u32, std::set<LocalId>>& groups) const;
 
     friend class RankGraphBuilder;
     RankId2PeerMap peers_;      // <rankId, Peer>
@@ -180,8 +183,8 @@ private:
     bool level0PcieFallback_{false};             // 本rank的level0是否为无UB兜底层
     u32 logicSuperPodSplitLayer_{MAX_NET_LAYER}; // 逻辑超节点拆分生效的目标层，MAX_NET_LAYER表示未生效
     bool logicSuperPodSplitEnabled_{false};      // 是否已启用逻辑超节点拆分
-    u32 physicalSuperPodLayer_{
-        MAX_NET_LAYER}; // 虚拟分组分段上界：默认 MAX_NET_LAYER 不限制；0 表示禁止；由 RankGraphBuilder 写入，子图继承
+    // 分段上界，builder 写入、子图继承：默认不限制；0=合法上界（仅层0可切段），禁止值 SUPER_POD_LAYER_FORBIDDEN
+    s32 physicalSuperPodLayer_{MAX_NET_LAYER};
     std::map<RankId, std::string> logicSuperPodGroupIds_;    // rankId→逻辑ID，SetLogicSuperPodSplit时拷入
     std::unordered_map<RankId, RankIpIndexList> ipIndexMap_; // ipIndex 映射表，由 RankGraphBuilder 统一设置
     std::optional<BuildLayerSelection> buildLayerSelection_;
