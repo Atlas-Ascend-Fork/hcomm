@@ -12,7 +12,6 @@
 #define HCCL_RANK_INFO_DETECT_SCALABLE_H
 
 #include <atomic>
-#include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -65,7 +64,7 @@ private:
     void CleanupOnSetupFailure();
     // server 线程失败/捕获异常统一收尾
     void CleanupWorkerOnFailure(u32 serverPort);
-    void ReleaseListenResources();
+    void ReleaseListenResources() const;
 
     HcclResult SetDetectServerFinalStatus(u32 serverPort, bool failed) const;
 
