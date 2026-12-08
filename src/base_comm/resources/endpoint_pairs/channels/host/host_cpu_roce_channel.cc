@@ -60,9 +60,9 @@ namespace {
 #define ROCE_WR_OPCODE_OVERLAY_SET(overlay_op) ((overlay_op) << ROCE_WR_OPCODE_OVERLAY_OFFSET)
 
 #define ROCE_WR_INLINE_REDUCE_OVER_WRITE \
-    (ROCE_WR_OPCODE_OVERLAY_SET(ROCE_WR_OVERLAY_INLINE_REDUCE_OP) | IBV_WR_RDMA_WRITE)
+    (ROCE_WR_OPCODE_OVERLAY_SET(ROCE_WR_OVERLAY_INLINE_REDUCE_OP) | static_cast<int>(IBV_WR_RDMA_WRITE))
 #define ROCE_WR_INLINE_REDUCE_OVER_WRITE_WITH_IMM \
-    (ROCE_WR_OPCODE_OVERLAY_SET(ROCE_WR_OVERLAY_INLINE_REDUCE_OP) | IBV_WR_RDMA_WRITE_WITH_IMM)
+    (ROCE_WR_OPCODE_OVERLAY_SET(ROCE_WR_OVERLAY_INLINE_REDUCE_OP) | static_cast<int>(IBV_WR_RDMA_WRITE_WITH_IMM))
 
     using IbvExtPostSendFunc = ibvExtPostSend::PostSendFunc;
 
@@ -90,7 +90,7 @@ namespace {
                 return nullptr;
             }
             HCCL_INFO("[HostCpuRoceChannel] ibv_ext_post_send is available.");
-            return reinterpret_cast<IbvExtPostSendFunc>(symbol);
+            return ReinterpretAs<IbvExtPostSendFunc>(symbol);
         }();
         return extPostSend;
     }
@@ -1878,7 +1878,7 @@ HcclResult HostCpuRoceChannel::PrepareReduceWrResource(
         withNotify ? ROCE_WR_INLINE_REDUCE_OVER_WRITE_WITH_IMM : ROCE_WR_INLINE_REDUCE_OVER_WRITE);
     // 同一 QP 内 WR 天然保序，中间片无需完成通知；只有携带 notify 的尾片置 SIGNALED|FENCE，
     // 逐片置标志会让 CQE 数随分片数线性增长，放大 WaitForWqeCompletion 的轮询开销
-    reduceWr.send_flags = withNotify ? static_cast<int>(IBV_SEND_SIGNALED | IBV_SEND_FENCE) : 0;
+    reduceWr.send_flags = withNotify ? (static_cast<int>(IBV_SEND_SIGNALED) | static_cast<int>(IBV_SEND_FENCE)) : 0;
     reduceWr.next = nullptr;
     reduceWr.num_sge = 1;
     reduceWr.wr_id = 0;
@@ -2095,7 +2095,7 @@ HcclResult HostCpuRoceChannel::PostWriteReduceChunks(
 
 HcclResult HostCpuRoceChannel::ExtPostSend(
     struct ibv_qp* qp, struct ibv_send_wr& wr, uint8_t mappedReduceOp, uint8_t mappedReduceType,
-    struct ibv_send_wr** badWr, int& driverRet)
+    struct ibv_send_wr** badWr, int& driverRet) const
 {
     IbvExtPostSendFunc extPostSend = GetIbvExtPostSendFunc();
     if (extPostSend == nullptr) {
@@ -2196,7 +2196,7 @@ HcclResult HostCpuRoceChannel::FindRemoteBuffer(const uint64_t addr, const uint6
     HCCL_ERROR(
         "[HostCpuRoceChannel::%s] FAIL. Can not Found Target Buffer addr[0x%llx], len[0x%llx], addr+len[0x%llx]. "
         "channel[0x%llx], remoteIp[%s].",
-        __func__, addr, len, endAddr, reinterpret_cast<uint64_t>(this), remote_.ip.GetIpStr().c_str());
+        __func__, addr, len, endAddr, ReinterpretAs<uint64_t>(this), remote_.ip.GetIpStr().c_str());
     return HCCL_E_NOT_FOUND;
 }
 

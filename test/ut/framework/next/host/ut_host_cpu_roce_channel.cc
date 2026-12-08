@@ -15,6 +15,7 @@
 #include <iostream>
 #include <cstdio>
 #include <cstring>
+#include <cerrno>
 #include "adapter_error_manager_pub.h"
 #include "host_socket_handle_manager.h"
 #include "cpu_roce_endpoint.h"
@@ -215,6 +216,24 @@ HcclResult CaptureExtPostSendStub(
     driverRet = 0;
     return HCCL_SUCCESS;
 }
+
+// 驱动扩展失败注入：控制驱动返回码与 badWr 出参，覆盖 PostAndCheckSendExt 的错误映射
+int g_extPostDriverRet{0};
+struct ibv_send_wr* g_extPostBadWr{nullptr};
+
+HcclResult ExtPostSendFailStub(
+    HostCpuRoceChannel* channel, struct ibv_qp* qp, struct ibv_send_wr& wr, uint8_t mappedReduceOp,
+    uint8_t mappedReduceType, struct ibv_send_wr** badWr, int& driverRet)
+{
+    (void)channel;
+    (void)qp;
+    (void)wr;
+    (void)mappedReduceOp;
+    (void)mappedReduceType;
+    *badWr = g_extPostBadWr;
+    driverRet = g_extPostDriverRet;
+    return HCCL_SUCCESS;
+}
 } // namespace
 
 // 拆拍 I* 成功桩：mockcpp returnValue 不写引用出参，须 invoke 显式回填进度
@@ -343,6 +362,8 @@ protected:
         g_capturedExtSends.clear();
         g_extFailAtPost = -1;
         g_extFailRet = HCCL_E_NETWORK;
+        g_extPostDriverRet = 0;
+        g_extPostBadWr = nullptr;
     }
 
     virtual void TearDown()
@@ -1703,6 +1724,64 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteReduceWithNotify_When_PostExtFails_Expect
             reinterpret_cast<void*>(remoteAddr), reinterpret_cast<void*>(localAddr), 32, HCCL_DATA_TYPE_FP32,
             HCCL_REDUCE_SUM, 0),
         HCCL_E_NETWORK);
+}
+
+// 失败注入：覆盖 PostAndCheckSendExt 对驱动返回值的三条错误映射
+TEST_F(HostCpuRoceChannelTest, Ut_WriteReduceWithNotify_When_ExtPostSendFails_Expect_ErrorMapped)
+{
+    SetupSuccessfulConnectionMocks();
+    auto impl_ = CreateInitAndConnect();
+    impl_->maxMsgSize_ = 4096;
+    impl_->remoteDpuNotifyIds_ = {0};
+    impl_->wqeNums_ = {0};
+
+    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
+    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
+    const uint64_t localAddr = bufInfo.first + 1;
+    ASSERT_GE(bufInfo.second, 33u);
+    const uint64_t remoteAddr = 0x100000;
+    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
+    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
+    impl_->rmtRmaBuffers_.back()->size = 1024;
+
+    std::vector<Hccl::QpInfo> qpInfos(1);
+    qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
+    MOCKER_CPP(&HostCpuRoceChannel::GetQpInfos).stubs().will(returnValue(qpInfos));
+    MOCKER_CPP(&HostCpuRoceChannel::ExtPostSend).stubs().will(invoke(ExtPostSendFailStub));
+
+    ibv_sge badSge{};
+    ibv_send_wr badWr{};
+    badWr.sg_list = &badSge;
+
+    // wqe 溢出：ENOMEM 且驱动给出 badWr -> HCCL_E_AGAIN
+    g_extPostDriverRet = ENOMEM;
+    g_extPostBadWr = &badWr;
+    EXPECT_EQ(
+        impl_->WriteReduceWithNotify(
+            reinterpret_cast<void*>(remoteAddr), reinterpret_cast<void*>(localAddr), 32, HCCL_DATA_TYPE_FP32,
+            HCCL_REDUCE_SUM, 0),
+        HCCL_E_AGAIN);
+
+    // 驱动返回非 0 但未给出 badWr -> HCCL_E_INTERNAL
+    g_extPostDriverRet = -EIO;
+    g_extPostBadWr = nullptr;
+    EXPECT_EQ(
+        impl_->WriteReduceWithNotify(
+            reinterpret_cast<void*>(remoteAddr), reinterpret_cast<void*>(localAddr), 32, HCCL_DATA_TYPE_FP32,
+            HCCL_REDUCE_SUM, 0),
+        HCCL_E_INTERNAL);
+
+    // 其他驱动错误 -> HCCL_E_NETWORK
+    g_extPostDriverRet = -EIO;
+    g_extPostBadWr = &badWr;
+    EXPECT_EQ(
+        impl_->WriteReduceWithNotify(
+            reinterpret_cast<void*>(remoteAddr), reinterpret_cast<void*>(localAddr), 32, HCCL_DATA_TYPE_FP32,
+            HCCL_REDUCE_SUM, 0),
+        HCCL_E_NETWORK);
+
+    // 三条失败路径均不得记账 wqe
+    EXPECT_EQ(impl_->wqeNums_[0], 0u);
 }
 
 // len==0 属于非法参数：在参数校验中直接拦截，不下发任何 WR

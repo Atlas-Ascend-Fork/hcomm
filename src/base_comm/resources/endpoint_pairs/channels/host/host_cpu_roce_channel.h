@@ -61,7 +61,7 @@ public:
     HcclResult NotifyWait(const uint32_t localNotifyIdx, const uint32_t timeout) override;
     HcclResult WriteWithNotify(void* dst, const void* src, const uint64_t len, const uint32_t remoteNotifyIdx) override;
     HcclResult WriteReduceWithNotify(
-        void* dst, const void* src, const uint64_t len, HcclDataType dataType, HcclReduceOp reduceOp,
+        void* dst, const void* src, const uint64_t len, const HcclDataType dataType, const HcclReduceOp reduceOp,
         const uint32_t remoteNotifyIdx) override;
     HcclResult Write(void* dst, const void* src, const uint64_t len) override;
     HcclResult Read(void* dst, const void* src, const uint64_t len) override;
@@ -164,15 +164,15 @@ private:
     HcclResult PostReduceOp(const ReduceOpCtx& ctx);
     // WriteReduceWithNotify 前置校验：通道就绪、QP/远端注册 buffer 非空、notify 索引合法，输出 DPU notify id
     HcclResult CheckWriteReducePrecondition(
-        const char* caller, const std::vector<Hccl::QpInfo>& qpInfo, uint32_t remoteNotifyIdx,
+        const char* caller, const std::vector<Hccl::QpInfo>& qpInfo, const uint32_t remoteNotifyIdx,
         uint32_t& dpuNotifyId) const;
     // 映射并校验 reduce 数据类型/操作，长度需按元素大小对齐，输出映射结果与元素大小
     HcclResult MapAndCheckReduceParam(
-        const char* caller, HcclDataType dataType, HcclReduceOp reduceOp, uint64_t len, uint8_t& mappedReduceType,
-        uint8_t& mappedReduceOp, uint32_t& elemSize) const;
+        const char* caller, const HcclDataType dataType, const HcclReduceOp reduceOp, const uint64_t len,
+        uint8_t& mappedReduceType, uint8_t& mappedReduceOp, uint32_t& elemSize) const;
     Hccl::TaskParam BuildWriteReduceTaskParam(
-        void* dst, const void* src, uint64_t len, uint32_t dpuNotifyId, HcclReduceOp reduceOp,
-        HcclDataType dataType) const;
+        void* dst, const void* src, const uint64_t len, const uint32_t dpuNotifyId, const HcclReduceOp reduceOp,
+        const HcclDataType dataType) const;
     // 单个 QP 的下发：无数据时下发空 WRITE_WITH_IMM 传递 notify，否则按 maxReduceChunk 切片 reduce
     HcclResult PostWriteReducePerQp(
         const char* caller, const QpRef& qpRef, const void* localAddr, void* remoteAddr, const uint64_t chunkLen,
@@ -204,7 +204,7 @@ private:
     // 返回 HCCL_E_NOT_SUPPORT 表示扩展库或符号不可用，driverRet 透传驱动原始返回值。
     HcclResult ExtPostSend(
         struct ibv_qp* qp, struct ibv_send_wr& wr, uint8_t mappedReduceOp, uint8_t mappedReduceType,
-        struct ibv_send_wr** badWr, int& driverRet);
+        struct ibv_send_wr** badWr, int& driverRet) const;
     HcclResult FindLocalBuffer(uint64_t addr, uint64_t len, std::shared_ptr<Hccl::LocalRdmaRmaBuffer>& buffer) const;
     HcclResult FindRemoteBuffer(const uint64_t addr, const uint64_t len, size_t& targetIdx) const;
     HcclResult ReportWcStatusError(enum ibv_wc_status status);
