@@ -382,7 +382,7 @@ void RankInfoDetectScalable::CleanupWorkerOnFailure(u32 serverPort)
 }
 
 // 线程出口统一收尾。调用顺序约束：mesh 与 server 资源须已释放
-void RankInfoDetectScalable::ReleaseListenResources()
+void RankInfoDetectScalable::ReleaseListenResources() const
 {
     TRY_CATCH_PRINT_ERROR(HccpPeerManager::GetInstance().DeInit(devLogicId_););
     if (deviceSet_) {
