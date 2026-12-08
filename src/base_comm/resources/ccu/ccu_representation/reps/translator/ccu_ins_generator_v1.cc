@@ -82,6 +82,9 @@ namespace CcuRep {
     {
         UNUSED(ccuKernel);
         CHK_PTR_NULL(repWrite);
+        if (repWrite->GetReduceFlag() == 1) {
+            CHK_RET(CheckInstrReduceDataType(repWrite->GetDataType()));
+        }
         CcuUrmaChannel* channelImpl{nullptr};
         CHK_RET(GetUrmaChannelV1(repWrite->GetChannel(), repWrite->Type(), channelImpl));
         TransLocMemToRmtMemInstr(
@@ -97,6 +100,9 @@ namespace CcuRep {
     {
         UNUSED(ccuKernel);
         CHK_PTR_NULL(repRemMem);
+        if (repRemMem->GetReduceFlag() == 1) {
+            CHK_RET(CheckInstrReduceDataType(repRemMem->GetDataType()));
+        }
         CcuUrmaChannel* channelImpl{nullptr};
         CHK_RET(GetUrmaChannelV1(repRemMem->GetChannel(), repRemMem->Type(), channelImpl));
         TransRmtMemToLocMemInstr(
@@ -136,6 +142,9 @@ namespace CcuRep {
     {
         UNUSED(ccuKernel);
         CHK_PTR_NULL(ccuRepLocCpy);
+        if (ccuRepLocCpy->GetReduceFlag() == 1) {
+            CHK_RET(CheckInstrReduceDataType(ccuRepLocCpy->GetDataType()));
+        }
         if (ccuRepLocCpy->GetReduceFlag() == 0) {
             TransLocMemToLocMemInstr(
                 instr++, ccuRepLocCpy->GetDst().addr.Id(), ccuRepLocCpy->GetDst().token.Id(),
@@ -174,6 +183,8 @@ namespace CcuRep {
     {
         UNUSED(ccuKernel);
         CHK_PTR_NULL(ccuRepBufReduce);
+        CHK_RET(CheckInstrBufReduceDataType(
+            ccuRepBufReduce->GetOpType(), ccuRepBufReduce->GetDataType(), ccuRepBufReduce->GetOutputDataType()));
         if (ccuRepBufReduce->GetCount() < CCU_REDUCE_MIN_MS) {
             HCCL_ERROR("count[%u] must be at least %u", ccuRepBufReduce->GetCount(), CCU_REDUCE_MIN_MS);
             return HCCL_E_PARA;

@@ -17,6 +17,8 @@
 #include "exception_util.h"
 #include "ccu_api_exception.h"
 
+#include <set>
+
 namespace hcomm {
 namespace CcuRep {
 
@@ -176,6 +178,62 @@ namespace CcuRep {
         }
         result = ubDataTypeMap[dataType];
         return HcclResult::HCCL_SUCCESS;
+    }
+
+    HcclResult CheckInstrReduceDataType(uint16_t reduceDataType)
+    {
+        // 硬件 Trans*Mem 指令 reduceDataType(4bit) 支持矩阵，V1/A5 与 V2/A6 翻译器共用本矩阵：
+        // 0=INT8 1=INT16 2=INT32 3=reserved 4=reserved 5=UINT32 6=FP_NORMAL(fp16) 7=FP32 8=BF16
+        // 其他=reserved。 UINT8(3)/UINT16(4) 的映射条目保留在 ubDataTypeMap 作为编码全集，经本矩阵拒绝，避免 reserved
+        // 挂死 HA。
+        static const std::set<uint16_t> instrReduceDataTypeSupported = {0, 1, 2, 5, 6, 7, 8};
+        if (instrReduceDataTypeSupported.find(reduceDataType) == instrReduceDataTypeSupported.end()) {
+            HCCL_ERROR("reduceDataType[%u] is not supported by Trans*Mem instr reduce.", reduceDataType);
+            return HcclResult::HCCL_E_PARA;
+        }
+        return HcclResult::HCCL_SUCCESS;
+    }
+
+    // 校验 Add/Max/Min 指令 dataType 字段（5bit，见 CcuInstrAdd/Max/Min/Reduce 位域）与输出组合是否在硬件支持矩阵内。
+    // Add（A5/A6 FS 已核对一致）：dataType 0~9 合法，输入->允许输出编码映射关系如下：
+    //   FP32(0)->{0}；FP16(1)->{1,0}；BF16(2)->{2,0}；
+    //   HiF8(3)/FP8E4M3(4)/FP8E5M2(5)/Int8(6)->{0,1,2}（FS32 计算，无同类型）；
+    //   UINT8(7)/INT16(8)/INT32(9)->仅同类型。
+    // Max/Min：0,1,2,6~9 合法，3~5 与 10~15 Reserved，仅同精度输出。
+    // FS 未定义 16~31；软件按白名单校验，>9 编码一律拦截。
+    HcclResult CheckInstrBufReduceDataType(uint16_t opType, uint16_t dataType, uint16_t outputDataType)
+    {
+        static const std::map<uint16_t, std::set<uint16_t>> sumOutputAllowedMap = {
+            {0, {0}},       {1, {1, 0}},    {2, {2, 0}}, {3, {0, 1, 2}}, {4, {0, 1, 2}},
+            {5, {0, 1, 2}}, {6, {0, 1, 2}}, {7, {7}},    {8, {8}},       {9, {9}},
+        };
+        static const std::set<uint16_t> maxMinTypeSet = {0, 1, 2, 6, 7, 8, 9};
+
+        if (opType == CCU_REDUCE_SUM) {
+            auto it = sumOutputAllowedMap.find(dataType);
+            if (it == sumOutputAllowedMap.end()) {
+                HCCL_ERROR("Sum dataType[%u] is invalid", dataType);
+                return HcclResult::HCCL_E_PARA;
+            }
+            if (it->second.find(outputDataType) == it->second.end()) {
+                HCCL_ERROR("Sum dataType[%u] to outputDataType[%u] is not allowed", dataType, outputDataType);
+                return HcclResult::HCCL_E_PARA;
+            }
+            return HcclResult::HCCL_SUCCESS;
+        }
+        if (opType == CCU_REDUCE_MAX || opType == CCU_REDUCE_MIN) {
+            if (maxMinTypeSet.find(dataType) == maxMinTypeSet.end()) {
+                HCCL_ERROR("Max/Min dataType[%u] is invalid", dataType);
+                return HcclResult::HCCL_E_PARA;
+            }
+            if (outputDataType != dataType) {
+                HCCL_ERROR("Max/Min has no cast, outputDataType[%u] must equal dataType[%u]", outputDataType, dataType);
+                return HcclResult::HCCL_E_PARA;
+            }
+            return HcclResult::HCCL_SUCCESS;
+        }
+        HCCL_ERROR("Unsupported opType[%u] for bufferReduce", opType);
+        return HcclResult::HCCL_E_PARA;
     }
 
     uint64_t GetTokenInfo(uint64_t va, uint64_t size)

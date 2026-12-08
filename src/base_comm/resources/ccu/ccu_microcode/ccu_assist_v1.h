@@ -33,6 +33,15 @@ namespace CcuRep {
     HcclResult GetUBReduceType(Hccl::ReduceOp reduceOp, uint16_t& result);
     HcclResult GetUBDataType(Hccl::DataType dataType, uint16_t& result);
 
+    // 校验 Trans*Mem 指令 reduceDataType(4bit) 是否在硬件支持矩阵内，拦截 reserved
+    // 编码（含 UINT8/UINT16，对应3/4）以防挂死 HA。矩阵明细见 ccu_assist.cc 中
+    // instrReduceDataTypeSupported 定义处注释。
+    HcclResult CheckInstrReduceDataType(uint16_t reduceDataType);
+    // 校验 Add/Max/Min 指令 dataType(5bit) 与输出组合是否在硬件 FS 支持矩阵内。
+    // 输入->输出映射白名单及编码明细见 ccu_assist.cc 中 sumOutputAllowedMap/
+    // maxMinTypeSet 定义处注释。
+    HcclResult CheckInstrBufReduceDataType(uint16_t opType, uint16_t dataType, uint16_t outputDataType);
+
     uint64_t GetLoopParam(uint64_t loopCtxId, uint64_t gsaOffset, uint64_t loopIterNum);
     uint64_t GetParallelParam(uint64_t repeatNum, uint64_t repeatLoopIndex, uint64_t totalLoopNum);
     uint64_t GetParallelParamV2(uint64_t repeatNum, uint64_t repeatLoopIndex, uint64_t totalLoopNum);
