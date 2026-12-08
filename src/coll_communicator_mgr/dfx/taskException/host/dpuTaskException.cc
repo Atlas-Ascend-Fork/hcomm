@@ -100,6 +100,8 @@ HcclResult DpuTaskException::GetLegacyExceptionInfo(
     uint8_t* const base = static_cast<uint8_t*>(curRef.addr);
     constexpr size_t DSTRET_OFFSET = sizeof(uint8_t) + sizeof(uint16_t);
     constexpr size_t OPINDEX_OFFSET = DSTRET_OFFSET + sizeof(uint16_t);
+    constexpr size_t TASKID_OFFSET = OPINDEX_OFFSET + sizeof(u32);
+    constexpr size_t STREAMID_OFFSET = TASKID_OFFSET + sizeof(u32);
     uint16_t dpuErrCode = 0;
     errno_t ret = memcpy_s(&dpuErrCode, sizeof(uint16_t), base + DSTRET_OFFSET, sizeof(uint16_t));
     if (ret != EOK) {
@@ -110,12 +112,14 @@ HcclResult DpuTaskException::GetLegacyExceptionInfo(
         return HCCL_E_NOT_FOUND; // 错误码为空说明不是本通信域的异常，继续找
     }
     ret = memcpy_s(&record.opIndex, sizeof(u32), base + OPINDEX_OFFSET, sizeof(u32));
-    ret |= memcpy_s(&record.taskId, sizeof(u32), base + OPINDEX_OFFSET + sizeof(u32), sizeof(u32));
-    ret |= memcpy_s(&record.streamId, sizeof(u32), base + OPINDEX_OFFSET + 2 * sizeof(u32), sizeof(u32));
-    if (ret != EOK) {
-        HCCL_ERROR("[%s] memcpy_s get dpu task identity failed, ret[%d].", __func__, ret);
-        return HCCL_E_INTERNAL;
-    }
+    CHK_PRT_RET(
+        ret != EOK, HCCL_ERROR("[%s] memcpy_s get dpu opIndex failed, ret[%d].", __func__, ret), HCCL_E_INTERNAL);
+    ret = memcpy_s(&record.taskId, sizeof(u32), base + TASKID_OFFSET, sizeof(u32));
+    CHK_PRT_RET(
+        ret != EOK, HCCL_ERROR("[%s] memcpy_s get dpu taskId failed, ret[%d].", __func__, ret), HCCL_E_INTERNAL);
+    ret = memcpy_s(&record.streamId, sizeof(u32), base + STREAMID_OFFSET, sizeof(u32));
+    CHK_PRT_RET(
+        ret != EOK, HCCL_ERROR("[%s] memcpy_s get dpu streamId failed, ret[%d].", __func__, ret), HCCL_E_INTERNAL);
     record.errCode = dpuErrCode;
     record.fromQueue = false;
     expRef = curRef;

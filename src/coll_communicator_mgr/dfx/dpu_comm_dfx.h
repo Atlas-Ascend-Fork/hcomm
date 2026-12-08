@@ -90,7 +90,7 @@ private:
         const TaskDfxCtx& ctx);
     std::shared_ptr<Hccl::DfxOpInfo> GetDpuTaskOpInfo();
     std::shared_ptr<Hccl::DfxOpInfo> GetDpuTaskOpInfo(u32 opIndex);
-    u32 ResolveAicpuTaskId(const TaskDfxCtx& ctx);
+    u32 ResolveAicpuTaskId(const TaskDfxCtx& ctx) const;
 
     EnqueueTaskFunc enqueueTaskFunc_{};
     GetCurrDfxOpInfoFunc getCurrDfxOpInfoFunc_{};
