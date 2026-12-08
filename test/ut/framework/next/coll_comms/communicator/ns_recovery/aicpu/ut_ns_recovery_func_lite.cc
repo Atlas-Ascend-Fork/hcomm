@@ -12,8 +12,10 @@
 #include <mockcpp/mokc.h>
 #include <mockcpp/mockcpp.hpp>
 
+#define private public
 #include "ns_recovery/aicpu/ns_recovery_func_lite.h"
 #include "coll_comm_aicpu_mgr.h"
+#undef private
 
 using namespace hccl;
 
@@ -151,4 +153,17 @@ TEST_F(NsRecoveryFuncLiteTest, Ut_Call_When_CommStatusInvalid_Expect_SkipComm)
 
     EXPECT_EQ(CollCommAicpuMgr::GetInstance().DestroyComm(commAicpuParam.hcomId), HCCL_SUCCESS);
     GlobalMockObject::verify();
+}
+
+// 回归：通信域已处于 SUSPENDING 时，HandleStopLaunch 必须直接早退，不重复执行挂起动作
+TEST_F(NsRecoveryFuncLiteTest, Ut_HandleStopLaunch_When_CommAlreadySuspending_Expect_EarlyReturn)
+{
+    CollCommAicpu coll;
+    coll.SetCommmStatus(HcclCommStatus::HCCL_COMM_STATUS_SUSPENDING);
+    coll.nsRecoveryLitePtr_ = std::make_shared<hccl::NsRecoveryLite>();
+
+    NsRecoveryFuncLite::GetInstance().HandleStopLaunch(&coll);
+
+    EXPECT_EQ(coll.GetCommmStatus(), HcclCommStatus::HCCL_COMM_STATUS_SUSPENDING);
+    EXPECT_FALSE(coll.nsRecoveryLitePtr_->IsNeedClean());
 }

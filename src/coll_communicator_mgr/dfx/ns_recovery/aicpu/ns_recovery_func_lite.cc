@@ -43,6 +43,10 @@ void NsRecoveryFuncLite::Call()
 
 void NsRecoveryFuncLite::HandleStopLaunch(CollCommAicpu* deviceComm) const
 {
+    if (deviceComm->GetCommmStatus() == HcclCommStatus::HCCL_COMM_STATUS_SUSPENDING) {
+        return;
+    }
+
     Hccl::KfcCommand cmd = deviceComm->GetNsRecoveryLitePtr()->BackGroundGetCmd();
     if (cmd != Hccl::KfcCommand::NS_STOP_LAUNCH) {
         return;
@@ -50,8 +54,6 @@ void NsRecoveryFuncLite::HandleStopLaunch(CollCommAicpu* deviceComm) const
     HCCL_INFO(
         "[BackGround][NsRecovery][%s] received KfcCommand[NS_STOP_LAUNCH], commId[%s], commStatus[%d]", __func__,
         deviceComm->GetIdentifier().c_str(), static_cast<int>(deviceComm->GetCommmStatus()));
-    // D2H状态由AICPU侧写入。先清空上一轮Clean遗留状态，避免host在等待STOP_LAUNCH_DONE时读到旧值。
-    deviceComm->GetNsRecoveryLitePtr()->BackGroundSetStatus(Hccl::KfcStatus::NONE);
     deviceComm->GetNsRecoveryLitePtr()->SetNeedClean(true);
     deviceComm->SetCommmStatus(HcclCommStatus::HCCL_COMM_STATUS_SUSPENDING);
     auto* resMgr = deviceComm->GetCommEngineResMgr();
