@@ -36,6 +36,7 @@ constexpr u32 RTSQ_A5_PART_ID = 0;
 constexpr u32 PRINT_INTERVAL = 30;
 constexpr u32 POLL_SNAPSHOT_RESERVE = 256;
 constexpr u32 DB_SEND_DEPTH_MULTIPLE = 8;
+constexpr u32 ANCHOR_LAG_PRINT_LIMIT = 5;
 // head追踪空间上限: u32内sqDepth的最大整数倍再减一个sqDepth余量(约42.9亿):
 constexpr u32 BaseSqHeadMaxSize(u32 sqDepth) { return (UINT32_MAX / sqDepth) * sqDepth - sqDepth; }
 
@@ -80,6 +81,7 @@ void RtsqA5::InitSendTrackingState()
     pollSnapshot_.reserve(POLL_SNAPSHOT_RESERVE);
     lastHead_ = sqHead_;
     baseSqHead_ = sqHead_;
+    anchorLagPrintCnt_ = 0;
     baseSqHeadMaxSize_ = BaseSqHeadMaxSize(sqDepth_);
     const u32 tailNow = (sqTailShared_ != nullptr) ? GetTail() : RtsqBase::GetTail();
     sqTailTotal_ = baseSqHead_ + (tailNow + sqDepth_ - sqHead_) % sqDepth_;
@@ -811,12 +813,17 @@ void RtsqA5::PollCompletion()
         backward -= baseSqHeadMaxSize_;
     }
     if (backward != 0 && backward < sqDepth_) {
-        HCCL_RUN_INFO(
-            "[%s] jetty SQ overflow check, anchor lag detected, skip poll. sqId:%u, lastHead:%u, newHead:%u, "
-            "baseSqHead:%u",
-            __func__, sqId_, lastHead, newHead, baseSqHead_);
+        if (anchorLagPrintCnt_ < ANCHOR_LAG_PRINT_LIMIT) {
+            PLF_CONFIG_DEBUG(
+                PLF_TASK,
+                "[%s] jetty SQ overflow check, anchor lag detected, skip poll. sqId:%u, lastHead:%u, newHead:%u, "
+                "baseSqHead:%u",
+                __func__, sqId_, lastHead, newHead, baseSqHead_);
+            ++anchorLagPrintCnt_;
+        }
         return;
     }
+    anchorLagPrintCnt_ = 0;
 
     u32 dbSendHead = dbSendHead_;
     bool notifyThreadCompletionCallback = false; // 每轮 PollCompletion 至多通知一次线程完成回调

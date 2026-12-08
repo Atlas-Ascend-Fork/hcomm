@@ -253,10 +253,11 @@ private:
     std::vector<DbSendSlotMeta> dbSendSlots_;
 
     u32 baseSqHeadMaxSize_{0}; // sqDepth_整数倍的一个很大的值,具体数值看它赋值的地方
-    u32 lastHead_{0};    // PollCompletion推进,保存上次ci推进到的绝对槽位号,baseSqHeadMaxSize_内回绕
-    u32 baseSqHead_{0};  // 数据面写,调用QuerySqHead()后计算相对上次推进的值，累加到此变量;
-                         // PollCompletion里面只读.
-    u32 sqTailTotal_{0}; // 绝对槽位序号,仅发送线程更新,baseSqHeadMaxSize_内回绕
+    u32 lastHead_{0};   // PollCompletion推进,保存上次ci推进到的绝对槽位号,baseSqHeadMaxSize_内回绕
+    u32 baseSqHead_{0}; // 数据面写,调用QuerySqHead()后计算相对上次推进的值，累加到此变量;
+                        // PollCompletion里面只读.
+    u32 anchorLagPrintCnt_{0}; // 记录打印日志次数, 防止PollCompletion周期调用刷屏
+    u32 sqTailTotal_{0};       // 绝对槽位序号,仅发送线程更新,baseSqHeadMaxSize_内回绕
     std::vector<std::pair<u16, u16>> pollSnapshot_; // (seqIdx, piValue)，复用避免每次PollCompletion栈上分配
 };
 
