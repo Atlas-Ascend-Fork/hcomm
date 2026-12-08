@@ -346,7 +346,7 @@ std::shared_ptr<Hccl::DfxOpInfo> DpuCommDfx::GetDpuTaskOpInfo(u32 opIndex)
 
 void DpuCommDfx::SetDpuStreamId(u32 dpuStreamId) { dpuStreamId_ = dpuStreamId; }
 
-u32 DpuCommDfx::ResolveAicpuTaskId(const TaskDfxCtx& ctx)
+u32 DpuCommDfx::ResolveAicpuTaskId(const TaskDfxCtx& ctx) const
 {
     if (!ctx.valid) {
         return TASK_DFX_AICPU_TASK_ID_INVALID;

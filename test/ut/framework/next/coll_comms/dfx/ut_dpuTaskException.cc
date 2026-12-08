@@ -30,6 +30,9 @@ using namespace hccl;
 
 constexpr size_t DPU_EXP_MEM_SIZE = 20;
 constexpr size_t DPU_ERRCODE_OFFSET = sizeof(uint8_t) + sizeof(uint16_t);
+constexpr size_t DPU_OPINDEX_OFFSET = DPU_ERRCODE_OFFSET + sizeof(uint16_t);
+constexpr size_t DPU_TASKID_OFFSET = DPU_OPINDEX_OFFSET + sizeof(uint32_t);
+constexpr size_t DPU_STREAMID_OFFSET = DPU_TASKID_OFFSET + sizeof(uint32_t);
 
 class DpuTaskExceptionTest : public testing::Test {
 protected:
@@ -112,6 +115,128 @@ TEST_F(DpuTaskExceptionTest, Ut_ProcessDpuException_When_MemcpyFailed_Expect_Ret
 
     HcclResult ret = DpuTaskException::ProcessDpuException(&exceptionInfo, *host);
     EXPECT_EQ(ret, HCCL_E_INTERNAL);
+}
+
+namespace {
+uint32_t g_memcpyCallCnt = 0;
+uint32_t g_memcpyFailCall = 0;
+
+errno_t MemcpyFailAtCall(void* dest, size_t destMax, const void* src, size_t count)
+{
+    ++g_memcpyCallCnt;
+    if (g_memcpyCallCnt == g_memcpyFailCall) {
+        return 1;
+    }
+    if (dest == nullptr || src == nullptr || count > destMax) {
+        return 1;
+    }
+    memcpy(dest, src, count);
+    return 0;
+}
+
+std::shared_ptr<std::vector<uint8_t>> MakeLegacyExceptionMem()
+{
+    auto memBuf = std::make_shared<std::vector<uint8_t>>(DPU_EXP_MEM_SIZE, 0);
+    uint16_t errCode = 1;
+    memcpy(memBuf->data() + DPU_ERRCODE_OFFSET, &errCode, sizeof(uint16_t));
+    return memBuf;
+}
+
+void SetupLegacyExceptionMocks(uint32_t devId, const std::shared_ptr<std::vector<uint8_t>>& memBuf)
+{
+    MOCKER_CPP(&CollCommMgr::GetDpuDevId).stubs().with(mockcpp::any(), outBound(devId)).will(returnValue(HCCL_SUCCESS));
+    DpuTaskExpMemRef mockRef;
+    mockRef.addr = memBuf->data();
+    mockRef.keepAlive = memBuf;
+    MOCKER_CPP(&CollCommMgr::GetDpuTaskExpMem)
+        .stubs()
+        .with(mockcpp::any(), outBound(mockRef))
+        .will(returnValue(HCCL_SUCCESS));
+}
+} // namespace
+
+TEST_F(DpuTaskExceptionTest, Ut_GetLegacyExceptionInfo_When_OpIndexMemcpyFailed_Expect_ReturnInternal)
+{
+    const uint32_t testDeviceId = 6;
+    const std::string testCommId = "dpuExpTestComm";
+    rtExceptionInfo_t exceptionInfo{};
+    exceptionInfo.deviceid = testDeviceId;
+
+    auto memBuf = MakeLegacyExceptionMem();
+    SetupLegacyExceptionMocks(testDeviceId, memBuf);
+
+    g_memcpyCallCnt = 0;
+    g_memcpyFailCall = 2;
+    MOCKER(memcpy_s).stubs().will(invoke(MemcpyFailAtCall));
+
+    DpuExceptionRecord record;
+    hccl::DpuTaskExpMemRef expRef;
+    EXPECT_EQ(DpuTaskException::GetLegacyExceptionInfo(&exceptionInfo, testCommId, record, expRef), HCCL_E_INTERNAL);
+}
+
+TEST_F(DpuTaskExceptionTest, Ut_GetLegacyExceptionInfo_When_TaskIdMemcpyFailed_Expect_ReturnInternal)
+{
+    const uint32_t testDeviceId = 6;
+    const std::string testCommId = "dpuExpTestComm";
+    rtExceptionInfo_t exceptionInfo{};
+    exceptionInfo.deviceid = testDeviceId;
+
+    auto memBuf = MakeLegacyExceptionMem();
+    SetupLegacyExceptionMocks(testDeviceId, memBuf);
+
+    g_memcpyCallCnt = 0;
+    g_memcpyFailCall = 3;
+    MOCKER(memcpy_s).stubs().will(invoke(MemcpyFailAtCall));
+
+    DpuExceptionRecord record;
+    hccl::DpuTaskExpMemRef expRef;
+    EXPECT_EQ(DpuTaskException::GetLegacyExceptionInfo(&exceptionInfo, testCommId, record, expRef), HCCL_E_INTERNAL);
+}
+
+TEST_F(DpuTaskExceptionTest, Ut_GetLegacyExceptionInfo_When_StreamIdMemcpyFailed_Expect_ReturnInternal)
+{
+    const uint32_t testDeviceId = 6;
+    const std::string testCommId = "dpuExpTestComm";
+    rtExceptionInfo_t exceptionInfo{};
+    exceptionInfo.deviceid = testDeviceId;
+
+    auto memBuf = MakeLegacyExceptionMem();
+    SetupLegacyExceptionMocks(testDeviceId, memBuf);
+
+    g_memcpyCallCnt = 0;
+    g_memcpyFailCall = 4;
+    MOCKER(memcpy_s).stubs().will(invoke(MemcpyFailAtCall));
+
+    DpuExceptionRecord record;
+    hccl::DpuTaskExpMemRef expRef;
+    EXPECT_EQ(DpuTaskException::GetLegacyExceptionInfo(&exceptionInfo, testCommId, record, expRef), HCCL_E_INTERNAL);
+}
+
+TEST_F(DpuTaskExceptionTest, Ut_GetLegacyExceptionInfo_When_MemcpySucceeds_Expect_RecordFilled)
+{
+    const uint32_t testDeviceId = 4;
+    const std::string testCommId = "dpuExpTestComm";
+    rtExceptionInfo_t exceptionInfo{};
+    exceptionInfo.deviceid = testDeviceId;
+
+    auto memBuf = MakeLegacyExceptionMem();
+    const uint32_t opIndex = 0x11;
+    const uint32_t taskId = 0x22;
+    const uint32_t streamId = 0x33;
+    memcpy(memBuf->data() + DPU_OPINDEX_OFFSET, &opIndex, sizeof(uint32_t));
+    memcpy(memBuf->data() + DPU_TASKID_OFFSET, &taskId, sizeof(uint32_t));
+    memcpy(memBuf->data() + DPU_STREAMID_OFFSET, &streamId, sizeof(uint32_t));
+    SetupLegacyExceptionMocks(testDeviceId, memBuf);
+
+    DpuExceptionRecord record;
+    hccl::DpuTaskExpMemRef expRef;
+    ASSERT_EQ(DpuTaskException::GetLegacyExceptionInfo(&exceptionInfo, testCommId, record, expRef), HCCL_SUCCESS);
+    EXPECT_EQ(record.errCode, 1);
+    EXPECT_EQ(record.opIndex, opIndex);
+    EXPECT_EQ(record.taskId, taskId);
+    EXPECT_EQ(record.streamId, streamId);
+    EXPECT_FALSE(record.fromQueue);
+    EXPECT_EQ(expRef.addr, memBuf->data());
 }
 
 TEST_F(DpuTaskExceptionTest, Ut_GetDpuExceptionInfo_When_NoDpuError_Expect_ReturnSuccess)
