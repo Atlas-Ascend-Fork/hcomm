@@ -13,6 +13,9 @@
 
 namespace hcomm {
 
+// 当前仅构造期级联初始化CcuInstanceMgr，保证后续可Deinit
+CcuResult CcuInstanceProc::Init() { return ccuInstanceMgr_.Init(); }
+
 // 引擎族收尾（幂等，initializedFlag_ 守护）：graceful 执行（清 insMap_ 触发 ~CcuInstance 触设备链）；
 // RESET 跳过并告警（README R5）
 void CcuInstanceProc::DeInit(ExitProfile profile)

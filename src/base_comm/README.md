@@ -260,6 +260,9 @@ cacheAlias_ 解引用 cache（R7 别名规则）；EndpointMgr 其余成员间�
 
 - 节点的子节点在**构造函数中一次建齐**（含 reserve 兜底子树），getter 直接返回成员引用。
   无锁的 `if (nullptr) reset(new)` 懒建是并发首访数据竞争，禁止新增，无例外。
+- 设备子树 `BaseCommResPerDev` 构造期通过 `CommEngineMgrProc::Init` 级联 Init 到 `CcuInstanceMgr`
+  （`CommEngineMgrProc::Init → CcuInstanceProc::Init → CcuInstanceMgr::Init`）。
+  `reserve_` 兜底子树不进行初始化（R9）。
 - 构造期禁止重入窄访问器（死锁红线，见 R2）。
 
 #### R7 调用点一律走窄访问器

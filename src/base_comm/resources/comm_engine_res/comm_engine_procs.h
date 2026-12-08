@@ -183,6 +183,9 @@ public:
         return HCCL_SUCCESS;
     }
 
+    // 构造期级联调用，仅为初始化下层的 CcuInstanceMgr
+    CcuResult Init() { return ccuInstanceProc_.Init(); }
+
     // 契约 [4] 引擎族收尾；停线程仅经 StopThreads（契约 [1]），HDC/CCU 收尾由节点内按 profile 分流（README R5）
     void DeInit(ExitProfile profile = ExitProfile::EXIT_PROFILE_GRACEFUL)
     {
