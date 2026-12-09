@@ -344,7 +344,6 @@ HcclResult HcclCommTaskExceptionLite::PrintTaskExceptionBySqeId(CollCommAicpu* a
 {
     CHK_PTR_NULL(aicpuComm);
 
-    // 已经打印过的不再重复打印
     auto it = threadsPrinted_.find(sqId);
     if (it != threadsPrinted_.end() && it->second == sqeId) {
         HCCL_RUN_INFO("[TaskException][AICPU]sqId:%u, sqeId:%u has been printed, skip", sqId, sqeId);
@@ -736,7 +735,7 @@ Hccl::DfxTaskInfo* HcclCommTaskExceptionLite::FindDfxTaskInfo(CollCommAicpu* aic
     u32 targetTaskId = sqeId;
     for (u16 idx = 0; idx < queue->GetCapacity(); idx++) {
         Hccl::DfxTaskInfo* slot = queue->GetSlot(idx);
-        if (slot != nullptr && slot->taskId == targetTaskId) {
+        if (slot != nullptr && slot->dfxOpInfo != 0 && slot->taskId == targetTaskId) {
             return slot;
         }
     }
@@ -745,7 +744,6 @@ Hccl::DfxTaskInfo* HcclCommTaskExceptionLite::FindDfxTaskInfo(CollCommAicpu* aic
 
 Hccl::TaskInfoCircularQueue* HcclCommTaskExceptionLite::GetTaskQueueBySqId(CollCommAicpu* aicpuComm, u32 sqId)
 {
-    std::shared_lock<std::shared_mutex> threadRwlock(aicpuComm->GetCommEngineResMgr()->GetThreadMutex());
     const std::vector<ThreadHandle>& threads = aicpuComm->GetCommEngineResMgr()->GetAllThread();
     for (auto& thread : threads) {
         void* streamLitePtr = nullptr;
@@ -762,7 +760,6 @@ Hccl::TaskInfoCircularQueue* HcclCommTaskExceptionLite::GetTaskQueueBySqId(CollC
 
 u32 HcclCommTaskExceptionLite::GetStreamIdBySqId(CollCommAicpu* aicpuComm, u32 sqId)
 {
-    std::shared_lock<std::shared_mutex> threadRwlock(aicpuComm->GetCommEngineResMgr()->GetThreadMutex());
     const std::vector<ThreadHandle>& threads = aicpuComm->GetCommEngineResMgr()->GetAllThread();
     for (auto& thread : threads) {
         void* streamLitePtr = nullptr;
@@ -776,38 +773,6 @@ u32 HcclCommTaskExceptionLite::GetStreamIdBySqId(CollCommAicpu* aicpuComm, u32 s
     }
     HCCL_ERROR("[TaskException][AICPU][%s] streamId not found by sqId[%u], devId[%u].", __func__, sqId, devId_);
     return INVALID_UINT;
-}
-
-Hccl::DfxTaskInfo* HcclCommTaskExceptionLite::FindDfxTaskInfoNoLock(CollCommAicpu* aicpuComm, u32 sqId, u32 sqeId)
-{
-    Hccl::TaskInfoCircularQueue* queue = GetTaskQueueBySqIdNoLock(aicpuComm, sqId);
-    if (queue == nullptr) {
-        return nullptr;
-    }
-    u32 targetTaskId = sqeId;
-    for (u16 idx = 0; idx < queue->GetCapacity(); idx++) {
-        Hccl::DfxTaskInfo* slot = queue->GetSlot(idx);
-        if (slot != nullptr && slot->taskId == targetTaskId) {
-            return slot;
-        }
-    }
-    return nullptr;
-}
-
-Hccl::TaskInfoCircularQueue* HcclCommTaskExceptionLite::GetTaskQueueBySqIdNoLock(CollCommAicpu* aicpuComm, u32 sqId)
-{
-    const std::vector<ThreadHandle>& threads = aicpuComm->GetCommEngineResMgr()->GetAllThread();
-    for (auto& thread : threads) {
-        void* streamLitePtr = nullptr;
-        if (HcommThreadGetStreamLite(thread, &streamLitePtr) != HCOMM_SUCCESS) {
-            continue;
-        }
-        Hccl::StreamLite* streamLite = static_cast<Hccl::StreamLite*>(streamLitePtr);
-        if (streamLite != nullptr && streamLite->GetSqId() == sqId) {
-            return streamLite->GetTaskInfos();
-        }
-    }
-    return nullptr;
 }
 
 void HcclCommTaskExceptionLite::GetEidFromChannelHandle(
