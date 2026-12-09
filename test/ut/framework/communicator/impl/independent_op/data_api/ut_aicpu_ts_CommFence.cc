@@ -43,6 +43,8 @@ protected:
     virtual void SetUp() override
     {
         threadOnDevice.devType_ = DevType::DEV_TYPE_950;
+        threadOnDevice.isGe950_
+            = (DevType::DEV_TYPE_950 == DevType::DEV_TYPE_950 || DevType::DEV_TYPE_950 == DevType::DEV_TYPE_960);
         threadOnDevice.pImpl_ = std::make_unique<Hccl::IAicpuTsThread>();
     }
 

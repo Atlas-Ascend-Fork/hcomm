@@ -67,6 +67,9 @@ protected:
 TEST_F(
     UtAicpuTsHcommAclrtNotifyRecordOnThread, Ut_HcommAclrtNotifyRecordOnThread_When_Normal_Expect_ReturnIsHCCL_SUCCESS)
 {
+    threadOnDevice.devType_ = DevType::DEV_TYPE_950;
+    threadOnDevice.isGe950_
+        = (DevType::DEV_TYPE_950 == DevType::DEV_TYPE_950 || DevType::DEV_TYPE_950 == DevType::DEV_TYPE_960);
     res = HcommAclrtNotifyRecordOnThread(thread, notifyId);
     EXPECT_EQ(res, HCCL_SUCCESS);
 }

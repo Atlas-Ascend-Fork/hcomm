@@ -68,6 +68,9 @@ protected:
  */
 TEST_F(UtAicpuTsHcommAclrtNotifyWaitOnThread, Ut_HcommAclrtNotifyWaitOnThread_When_Normal_Expect_ReturnIsHCCL_SUCCESS)
 {
+    threadOnDevice.devType_ = DevType::DEV_TYPE_950;
+    threadOnDevice.isGe950_
+        = (DevType::DEV_TYPE_950 == DevType::DEV_TYPE_950 || DevType::DEV_TYPE_950 == DevType::DEV_TYPE_960);
     res = HcommAclrtNotifyWaitOnThread(thread, notifyId, timeOut);
     EXPECT_EQ(res, HCCL_SUCCESS);
 }

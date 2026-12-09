@@ -125,7 +125,9 @@ TEST_F(
     Ut_HcommThreadNotifyRecordOnThread_When_DispatcherCtxNotBound_Expect_ReturnIsHCCL_E_PTR)
 {
     GlobalMockObject::verify();
-    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910)).will(returnValue(HCCL_SUCCESS));
+    mainDevThread->devType_ = DevType::DEV_TYPE_910;
+    mainDevThread->isGe950_
+        = (DevType::DEV_TYPE_910 == DevType::DEV_TYPE_950 || DevType::DEV_TYPE_910 == DevType::DEV_TYPE_960);
     mainDevThread->stream_.reset(new Stream());
     MOCKER(GetDispatcherCtx).stubs().will(returnValue(static_cast<DispatcherCtxPtr>(nullptr)));
 

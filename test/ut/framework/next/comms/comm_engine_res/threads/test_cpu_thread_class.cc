@@ -98,13 +98,12 @@ aclError StubDestroyStreamForce(aclrtStream stream)
     return ACL_SUCCESS;
 }
 
-// Init 完整成功路径（SetTaskServiceArgs + LegacyDpuThread::Init，内部已含 LaunchKernel），
-// 并预置退出信号防 WaitKernelTerminate 自旋等待
+// Init 完整成功路径（走生产入口 CpuThread::InitLegacy：设备类型缓存 + SetTaskServiceArgs +
+// LegacyDpuThread::Init，内部已含 LaunchKernel），并预置退出信号防 WaitKernelTerminate 自旋等待
 HcclResult InitAndLaunch(CpuThread& thread)
 {
     Hccl::TaskServiceArgs args{"testCommId", 0};
-    thread.GetLegacy()->SetTaskServiceArgs(args);
-    HcclResult ret = thread.GetLegacy()->Init();
+    HcclResult ret = thread.InitLegacy(args);
     if (ret != HCCL_SUCCESS) {
         return ret;
     }
@@ -154,6 +153,7 @@ TEST_F(TestCpuThread, Ut_CpuThread_Init_When_Normal_Expect_Return_HCCL_SUCCESS)
 
     CpuThread thread;
     EXPECT_EQ(HCCL_SUCCESS, InitAndLaunch(thread));
+    EXPECT_TRUE(thread.EqualToOrGreaterThan950()); // 已 Init 的 A5 线程与 IsDeviceA5 判定一致
     EXPECT_NE(nullptr, thread.GetStream());
     EXPECT_TRUE(thread.GetLegacy()->IsKernelLaunched());
     EXPECT_EQ(0u, thread.GetNotifyNum());
@@ -388,6 +388,21 @@ TEST_F(TestCpuThread, Ut_CpuThread_IsDeviceA5_When_A3Device_Expect_False)
     CpuThread thread;
     thread.GetLegacy()->devType_ = DevType::DEV_TYPE_910;
     EXPECT_FALSE(thread.IsDeviceA5());
+}
+
+TEST_F(TestCpuThread, Ut_CpuThread_EqualToOrGreaterThan950_When_A5Device_Expect_True)
+{
+    CpuThread thread;
+    // 判定读取 Init 阶段缓存的设备类型（-fno-access-control 可访问私有成员）
+    thread.isGe950_ = true;
+    EXPECT_TRUE(thread.EqualToOrGreaterThan950());
+}
+
+TEST_F(TestCpuThread, Ut_CpuThread_EqualToOrGreaterThan950_When_A3Device_Expect_False)
+{
+    CpuThread thread;
+    thread.isGe950_ = false;
+    EXPECT_FALSE(thread.EqualToOrGreaterThan950());
 }
 
 TEST_F(TestCpuThread, Ut_CpuThread_LocalPlaneOps_Expect_Return_HCCL_E_NOT_SUPPORT)

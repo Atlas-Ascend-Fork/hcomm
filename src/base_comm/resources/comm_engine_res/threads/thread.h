@@ -48,6 +48,8 @@ public:
 
     // A3 Stream & A5 Stream
     virtual bool IsDeviceA5() const = 0;
+    // A5/A6 设备判定：数据面高频路径使用，读各实现缓存的设备类型；调用方须保证线程已 Init
+    bool EqualToOrGreaterThan950() const { return isGe950_; };
     virtual Stream* GetStream() const = 0;
     virtual void* GetStreamLitePtr() const = 0;
     virtual s32 GetStreamId() const = 0;
@@ -178,11 +180,13 @@ protected:
         void* dst, const void* src, uint64_t sizeByte, HcommDataType dataType, HcommReduceOp reduceOp, u64 beginTime,
         bool isMaster) const;
     bool IsReportTask() const;
+    HcclResult GetIsGreaterThan950();
 
 private:
     std::function<HcclResult(u32, u32, const Hccl::TaskParam&, u64)> callback_; // 上报task信息的回调函数
     CommEngine engine_ = COMM_ENGINE_RESERVED;                                  // 创建时设置的引擎类型
     ThreadType threadType_ = THREAD_TYPE_TS;                                    // 创建时设置的线程类型
+    bool isGe950_{false};
 
 protected:
     bool fakeDeviceRes_{false}; // host侧流导出线程标记，见 SetFakeDeviceRes 注释

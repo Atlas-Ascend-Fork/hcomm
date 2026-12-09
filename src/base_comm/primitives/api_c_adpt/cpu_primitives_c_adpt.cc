@@ -9,6 +9,7 @@
  */
 
 #include <cmath>
+#include <optional>
 #include "common/cast_utils_pub.h"
 #include "hccl_api_data.h"
 #include "new/hccl_primitive_local.h"
@@ -46,6 +47,18 @@ bool IsSupportReduce(HcommDataType dataType, HcommReduceOp op)
     return checkDataType && checkReduceType;
 }
 
+namespace {
+/* thread 非 0 即有效句柄，直读线程缓存的设备类型（Init 阶段写入），避免数据面逐次查询；
+ * thread 为 0 时回退到全局设备类型查询；取数失败返回空 optional，由调用方定级，禁止 value_or(false) 误放行 */
+std::optional<bool> EqualToOrGreaterThan950(ThreadHandle thread)
+{
+    if (thread == 0) {
+        return hcomm::EqualToOrGreaterThan950();
+    }
+    return ReinterpretAs<Thread*>(thread)->EqualToOrGreaterThan950();
+}
+} // namespace
+
 int32_t HcommSetNotifyWaitTimeOut(float timeOut)
 {
     if (std::isnan(timeOut) || timeOut < 0.0f || timeOut > static_cast<float>(UINT32_MAX)) {
@@ -75,7 +88,7 @@ int32_t HcommLocalCopyOnThread(ThreadHandle thread, void* dst, const void* src, 
     Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
     CHK_PTR_NULL(threadPtr);
 
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         CHK_RET(threadPtr->LocalCopy(dst, src, len));
     } else {
         HcclBuf srcBuf{const_cast<void*>(src), len, nullptr};
@@ -118,7 +131,7 @@ int32_t HcommLocalReduceOnThread(
 
     uint64_t len = count * SIZE_TABLE[dataType];
 
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         CHK_RET(threadPtr->LocalReduce(dst, src, len, dataType, reduceOp));
     } else {
         HcclBuf srcBuf{const_cast<void*>(src), len, nullptr};
@@ -149,7 +162,7 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
     Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
     CHK_PTR_NULL(threadPtr);
 
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         HcclResult ret = threadPtr->LocalNotifyRecord(dstThread, dstNotifyIdx);
         CHK_PRT_RET(
             ret != HCCL_SUCCESS,
@@ -186,7 +199,7 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
     Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
     CHK_PTR_NULL(threadPtr);
 
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         HcclResult ret = threadPtr->LocalNotifyWait(notifyIdx, timeOut);
         CHK_PRT_RET(
             ret != HCCL_SUCCESS,
@@ -606,12 +619,11 @@ int32_t HcommWriteNbiOnThread(ThreadHandle thread, ChannelHandle channel, void* 
         "[%s] START. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], len[%llu].", __func__, thread, channel,
         dst, src, len);
 
-    (void)thread;
     CHK_PTR_NULL(src);
     CHK_PTR_NULL(dst);
 
     HcclResult ret = HCCL_SUCCESS;
-    auto isGe950 = hcomm::EqualToOrGreaterThan950();
+    auto isGe950 = EqualToOrGreaterThan950(thread);
     CHK_PRT_RET(!isGe950.has_value(), HCCL_ERROR("[%s] get device type failed.", __func__), HCCL_E_RUNTIME);
     if (*isGe950) {
         auto* const channelPtr = CHANNEL_FROM_HANDLE(channel);
@@ -655,12 +667,10 @@ int32_t HcommWriteWithNotifyNbiOnThread(
         "[%s] START. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], len[%llu], remoteNotifyIdx[%u].",
         __func__, thread, channel, dst, src, len, remoteNotifyIdx);
 
-    (void)thread;
     CHK_PTR_NULL(src);
     CHK_PTR_NULL(dst);
     HcclResult ret = HCCL_SUCCESS;
-    /* 复合条件含 thread == 0 分支，取数失败须显式返回错误，不得整体 value_or(false) 误放行 */
-    auto isGe950 = hcomm::EqualToOrGreaterThan950();
+    auto isGe950 = EqualToOrGreaterThan950(thread);
     CHK_PRT_RET(!isGe950.has_value(), HCCL_ERROR("[%s] get device type failed.", __func__), HCCL_E_INTERNAL);
     if (*isGe950 || thread == 0) {
         auto* const channelPtr = CHANNEL_FROM_HANDLE(channel);
@@ -701,12 +711,11 @@ int32_t HcommReadNbiOnThread(ThreadHandle thread, ChannelHandle channel, void* d
         "[%s] START. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], len[%llu].", __func__, thread, channel,
         dst, src, len);
 
-    (void)thread;
     CHK_PTR_NULL(src);
     CHK_PTR_NULL(dst);
 
     HcclResult ret = HCCL_SUCCESS;
-    auto isGe950 = hcomm::EqualToOrGreaterThan950();
+    auto isGe950 = EqualToOrGreaterThan950(thread);
     CHK_PRT_RET(!isGe950.has_value(), HCCL_ERROR("[%s] get device type failed.", __func__), HCCL_E_RUNTIME);
     if (*isGe950) {
         auto* const channelPtr = CHANNEL_FROM_HANDLE(channel);
@@ -750,10 +759,19 @@ int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle chan
         remoteNotifyIdx);
 
     HcclResult ret = HCCL_SUCCESS;
-    DevType devType;
-    CHK_RET(hrtGetDeviceType(devType));
-    /* 910B 分支无对应谓词，保留原始 devType 判断；上方 CHK_RET 已保证取数成功，value_or(false) 与原行为等价 */
-    if (hcomm::EqualToOrGreaterThan950().value_or(false) || (thread == 0 && devType == DevType::DEV_TYPE_910B)) {
+    bool useChannel = false;
+    if (thread != 0) {
+        auto isGe950 = EqualToOrGreaterThan950(thread);
+        CHK_PRT_RET(!isGe950.has_value(), HCCL_ERROR("[%s] get device type failed.", __func__), HCCL_E_RUNTIME);
+        useChannel = *isGe950;
+    } else {
+        DevType devType = DevType::DEV_TYPE_COUNT;
+        CHK_RET(hrtGetDeviceType(devType));
+        /* 直接比较已取到的 devType，避免谓词内部重复查询 */
+        useChannel
+            = devType == DevType::DEV_TYPE_950 || devType == DevType::DEV_TYPE_960 || devType == DevType::DEV_TYPE_910B;
+    }
+    if (useChannel) {
         auto* const channelPtr = ReinterpretAs<hcomm::Channel*>(channel);
         CHK_PTR_NULL(channelPtr);
         ret = channelPtr->NotifyRecord(remoteNotifyIdx);
@@ -817,10 +835,19 @@ HcommChannelNotifyWaitOnThread(ThreadHandle thread, ChannelHandle channel, uint3
         localNotifyIdx, timeOut);
 
     HcclResult ret = HCCL_SUCCESS;
-    DevType devType;
-    CHK_RET(hrtGetDeviceType(devType));
-    /* 910B 分支无对应谓词，保留原始 devType 判断；上方 CHK_RET 已保证取数成功，value_or(false) 与原行为等价 */
-    if (hcomm::EqualToOrGreaterThan950().value_or(false) || (thread == 0 && devType == DevType::DEV_TYPE_910B)) {
+    bool useChannel = false;
+    if (thread != 0) {
+        auto isGe950 = EqualToOrGreaterThan950(thread);
+        CHK_PRT_RET(!isGe950.has_value(), HCCL_ERROR("[%s] get device type failed.", __func__), HCCL_E_RUNTIME);
+        useChannel = *isGe950;
+    } else {
+        DevType devType = DevType::DEV_TYPE_COUNT;
+        CHK_RET(hrtGetDeviceType(devType));
+        /* 直接比较已取到的 devType，避免谓词内部重复查询 */
+        useChannel
+            = devType == DevType::DEV_TYPE_950 || devType == DevType::DEV_TYPE_960 || devType == DevType::DEV_TYPE_910B;
+    }
+    if (useChannel) {
         auto* const channelPtr = ReinterpretAs<hcomm::Channel*>(channel);
         CHK_PTR_NULL(channelPtr);
         ret = channelPtr->NotifyWait(localNotifyIdx, timeOut);
@@ -930,7 +957,7 @@ int32_t HcommChannelDrainOnThread(ThreadHandle thread, ChannelHandle channel)
         CHK_PTR_NULL(ch);
         ret = ch->GetNicOps()->drainOnThread(ch->GetNicCtx(), thread);
     } else {
-        auto isGe950 = hcomm::EqualToOrGreaterThan950();
+        auto isGe950 = EqualToOrGreaterThan950(thread);
         CHK_PRT_RET(!isGe950.has_value(), HCCL_ERROR("[%s] get device type failed.", __func__), HCCL_E_RUNTIME);
         if (*isGe950) {
             auto* ch = CHANNEL_FROM_HANDLE(channel);
@@ -960,10 +987,8 @@ int32_t HcommChannelFenceOnThread(ThreadHandle thread, ChannelHandle channel)
     }
     HCCL_INFO("[%s] START. thread[0x%llx], channel[0x%llx].", __func__, thread, channel);
 
-    (void)thread;
     HcclResult ret = HCCL_SUCCESS;
-    /* 复合条件含 thread == 0 分支，取数失败须显式返回错误，不得整体 value_or(false) 误放行 */
-    auto isGe950 = hcomm::EqualToOrGreaterThan950();
+    auto isGe950 = EqualToOrGreaterThan950(thread);
     CHK_PRT_RET(!isGe950.has_value(), HCCL_ERROR("[%s] get device type failed.", __func__), HCCL_E_INTERNAL);
     if (*isGe950 || thread == 0) {
         auto* const channelPtr = CHANNEL_FROM_HANDLE(channel);

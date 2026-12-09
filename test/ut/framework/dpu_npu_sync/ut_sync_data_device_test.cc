@@ -23,6 +23,15 @@ constexpr size_t MSG_TAG_SIZE_BYTE = 256;
 constexpr uint32_t TIMEOUT_SIZE_BYTE = 4;      // timeout字段长度(字节)
 constexpr uint32_t CTRL_HDR_DATA_SIZE_LEN = 8; // data size字段长度(字节)
 
+// 测试替身：HcommThreadSynchronize 现依据线程自身缓存的设备类型（EqualToOrGreaterThan950）判定分支，
+// 这里固定返回 A5/A6 语义，避免依赖未 Init 线程的 devType_ 或全局 hrtGetDeviceType 桩。
+class FakeA5AicpuTsThread : public hccl::AicpuTsThread {
+public:
+    FakeA5AicpuTsThread() : hccl::AicpuTsThread(std::string()) { isGe950_ = true; }
+    ~FakeA5AicpuTsThread() override = default;
+    bool IsDeviceA5() const override { return true; }
+};
+
 class SyncDataDeviceTest : public BaseInit {
 public:
     void SetUp() override { BaseInit::SetUp(); }
@@ -154,47 +163,50 @@ TEST_F(SyncDataDeviceTest, ut_HcommThreadSynchronize_When_ThreadIsNull_Expect_Re
 
 TEST_F(SyncDataDeviceTest, ut_HcommThreadSynchronize_When_ThreadIsValid_Expect_ReturnIsHCCL_SUCCESS)
 {
-    hccl::Thread* threadPtr = new (std::nothrow) hccl::AicpuTsThread(std::string());
-    ASSERT_NE(threadPtr, nullptr);
+    hccl::AicpuTsThread* aicpuTsThreadPtr = new (std::nothrow) FakeA5AicpuTsThread();
+    ASSERT_NE(aicpuTsThreadPtr, nullptr);
 
-    ThreadHandle thread = reinterpret_cast<ThreadHandle>(threadPtr);
+    // head==tail：进入 A5 轮询分支后首轮即退出
+    MOCKER_CPP(&hccl::AicpuTsThread::GetSqHeadAndTail, HcclResult(hccl::AicpuTsThread::*)(uint32_t&, uint32_t&) const)
+        .expects(once())
+        .will(invoke(+[](hccl::AicpuTsThread*, uint32_t& sqHead, uint32_t& sqTail) -> HcclResult {
+            sqHead = 0;
+            sqTail = 0;
+            return HCCL_SUCCESS;
+        }));
+
+    ThreadHandle thread = reinterpret_cast<ThreadHandle>(aicpuTsThreadPtr);
     int32_t ret = HcommThreadSynchronize(thread);
 
     EXPECT_EQ(ret, HCCL_SUCCESS);
 
-    delete threadPtr;
-    threadPtr = nullptr;
+    delete aicpuTsThreadPtr;
+    aicpuTsThreadPtr = nullptr;
 }
 
 // 线程置异常后，HcommThreadSynchronize 应返回 HCCL_E_INTERNAL 退出死循环
 // 本用例在调用前置位，验证循环入口的 IsExceptionState() 检查生效：置位后立即返回 HCCL_E_INTERNAL。
 TEST_F(SyncDataDeviceTest, ut_HcommThreadSynchronize_When_ExceptionState_Expect_ReturnIsHCCL_E_INTERNAL)
 {
-    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
-
-    hccl::Thread* threadPtr = new (std::nothrow) hccl::AicpuTsThread(std::string());
-    ASSERT_NE(threadPtr, nullptr);
-
-    hccl::AicpuTsThread* aicpuTsThreadPtr = dynamic_cast<hccl::AicpuTsThread*>(threadPtr);
+    hccl::AicpuTsThread* aicpuTsThreadPtr = new (std::nothrow) FakeA5AicpuTsThread();
     ASSERT_NE(aicpuTsThreadPtr, nullptr);
+
     aicpuTsThreadPtr->SetStatus(ThreadStatus::THREAD_EXCEPTION);
 
-    ThreadHandle thread = reinterpret_cast<ThreadHandle>(threadPtr);
+    ThreadHandle thread = reinterpret_cast<ThreadHandle>(aicpuTsThreadPtr);
     int32_t ret = HcommThreadSynchronize(thread);
 
     EXPECT_EQ(ret, HCCL_E_INTERNAL);
 
-    delete threadPtr;
-    threadPtr = nullptr;
+    delete aicpuTsThreadPtr;
+    aicpuTsThreadPtr = nullptr;
 }
 
 // 轮询中置位：GetSqHeadAndTail 首轮返回 head!=tail 使循环继续，并在桩内置 THREAD_EXCEPTION，
 // 第二轮循环 IsExceptionState() 为真即返回 HCCL_E_INTERNAL，验证"轮询中置位退出"核心修复路径
 TEST_F(SyncDataDeviceTest, ut_HcommThreadSynchronize_When_ExceptionSetDuringPolling_Expect_ReturnIsHCCL_E_INTERNAL)
 {
-    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
-
-    hccl::AicpuTsThread* aicpuTsThreadPtr = new (std::nothrow) hccl::AicpuTsThread(std::string());
+    hccl::AicpuTsThread* aicpuTsThreadPtr = new (std::nothrow) FakeA5AicpuTsThread();
     ASSERT_NE(aicpuTsThreadPtr, nullptr);
     ASSERT_FALSE(aicpuTsThreadPtr->IsExceptionState());
 

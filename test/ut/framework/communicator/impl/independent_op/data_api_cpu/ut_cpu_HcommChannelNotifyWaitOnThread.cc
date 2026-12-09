@@ -46,7 +46,9 @@ protected:
 TEST_F(
     UtCpuHcommChannelNotifyWaitOnThread, Ut_HcommChannelNotifyWaitOnThread_When_950_Normal_Expect_ReturnIsHCCL_SUCCESS)
 {
-    MOCKER(&hrtGetDeviceType).stubs().with(outBound(t950)).will(returnValue(HCCL_SUCCESS));
+    threadOnHost.devType_ = t950;
+    threadOnHost.isGe950_ = (t950 == DevType::DEV_TYPE_950 || t950 == DevType::DEV_TYPE_960);
+    MOCKER(&hrtGetDeviceType).expects(never());
     MOCKER_CPP_VIRTUAL(channelOnHost, &hcomm::HostCpuRoceChannel::NotifyWait)
         .stubs()
         .with(mockcpp::any(), mockcpp::any())
@@ -73,7 +75,9 @@ TEST_F(
     UtCpuHcommChannelNotifyWaitOnThread,
     Ut_HcommChannelNotifyWaitOnThread_When_950_Channel_IsNull_Expect_ReturnIsHCCL_E_PTR)
 {
-    MOCKER(&hrtGetDeviceType).stubs().with(outBound(t950)).will(returnValue(HCCL_SUCCESS));
+    threadOnHost.devType_ = t950;
+    threadOnHost.isGe950_ = (t950 == DevType::DEV_TYPE_950 || t950 == DevType::DEV_TYPE_960);
+    MOCKER(&hrtGetDeviceType).expects(never());
     res = HcommChannelNotifyWaitOnThread(thread, 0, notifyIdx, timeout);
     EXPECT_EQ(res, HCCL_E_PTR);
 }
@@ -82,7 +86,9 @@ TEST_F(
     UtCpuHcommChannelNotifyWaitOnThread,
     Ut_HcommChannelNotifyWaitOnThread_When_950_NotifyWait_Fails_Expect_ErrorCodePropagated)
 {
-    MOCKER(&hrtGetDeviceType).stubs().with(outBound(t950)).will(returnValue(HCCL_SUCCESS));
+    threadOnHost.devType_ = t950;
+    threadOnHost.isGe950_ = (t950 == DevType::DEV_TYPE_950 || t950 == DevType::DEV_TYPE_960);
+    MOCKER(&hrtGetDeviceType).expects(never());
     MOCKER_CPP_VIRTUAL(channelOnHost, &hcomm::HostCpuRoceChannel::NotifyWait)
         .stubs()
         .with(mockcpp::any(), mockcpp::any())
@@ -96,7 +102,9 @@ TEST_F(
 TEST_F(
     UtCpuHcommChannelNotifyWaitOnThread, Ut_HcommChannelNotifyWaitOnThread_When_910C_Normal_Expect_ReturnIsHCCL_SUCCESS)
 {
-    MOCKER(&hrtGetDeviceType).stubs().with(outBound(t910C)).will(returnValue(HCCL_SUCCESS));
+    threadOnHost.devType_ = t910C;
+    threadOnHost.isGe950_ = (t910C == DevType::DEV_TYPE_950 || t910C == DevType::DEV_TYPE_960);
+    MOCKER(&hrtGetDeviceType).expects(never());
     MOCKER(&HcclRemoteNotifyWait).stubs().will(returnValue(HCCL_SUCCESS));
     res = HcommChannelNotifyWaitOnThread(thread, channel910C, notifyIdx, timeout);
     EXPECT_EQ(res, HCCL_SUCCESS);
@@ -115,7 +123,9 @@ TEST_F(
     UtCpuHcommChannelNotifyWaitOnThread,
     Ut_HcommChannelNotifyWaitOnThread_When_910C_GetStream_IsNull_Expect_ReturnIsHCCL_E_PTR)
 {
-    MOCKER(&hrtGetDeviceType).stubs().with(outBound(t910C)).will(returnValue(HCCL_SUCCESS));
+    threadOnHost.devType_ = t910C;
+    threadOnHost.isGe950_ = (t910C == DevType::DEV_TYPE_950 || t910C == DevType::DEV_TYPE_960);
+    MOCKER(&hrtGetDeviceType).expects(never());
     threadOnHost.stream_.reset();
     res = HcommChannelNotifyWaitOnThread(thread, channel910C, notifyIdx, timeout);
     EXPECT_EQ(res, HCCL_E_PTR);
@@ -125,7 +135,9 @@ TEST_F(
     UtCpuHcommChannelNotifyWaitOnThread,
     Ut_HcommChannelNotifyWaitOnThread_When_910C_NotifyWait_Fails_Expect_ErrorCodePropagated)
 {
-    MOCKER(&hrtGetDeviceType).stubs().with(outBound(t910C)).will(returnValue(HCCL_SUCCESS));
+    threadOnHost.devType_ = t910C;
+    threadOnHost.isGe950_ = (t910C == DevType::DEV_TYPE_950 || t910C == DevType::DEV_TYPE_960);
+    MOCKER(&hrtGetDeviceType).expects(never());
     MOCKER(&HcclRemoteNotifyWait).stubs().will(returnValue(HCCL_E_INTERNAL));
     res = HcommChannelNotifyWaitOnThread(thread, channel910C, notifyIdx, timeout);
     EXPECT_EQ(res, HCCL_E_INTERNAL);

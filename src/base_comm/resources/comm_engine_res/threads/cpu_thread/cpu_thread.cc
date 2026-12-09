@@ -53,6 +53,7 @@ HcclResult CpuThread::Init()
         HCCL_ERROR("[CpuThread][%s] get current device failed, ret[%d]", __func__, devId);
         return HCCL_E_RUNTIME;
     }
+    CHK_RET(GetIsGreaterThan950());
     Hccl::TaskServiceArgs args{};
     args.devId = static_cast<uint32_t>(devId);
     return InitQueueMode(args);
@@ -69,6 +70,8 @@ HcclResult CpuThread::InitLegacy(const Hccl::TaskServiceArgs& args)
         HCCL_ERROR("[CpuThread][%s] thread is occupied by queue mode kernel, not supported", __func__);
         return HCCL_E_NOT_SUPPORT;
     }
+    // TaskService 通道同样在建链时定档设备类型：数据面按 thread 句柄读缓存，缺写会恒判 false
+    CHK_RET(GetIsGreaterThan950());
     std::lock_guard<std::mutex> lock(xpuLaunchMutex_);
     legacy_->SetTaskServiceArgs(args);
     return legacy_->Init();
