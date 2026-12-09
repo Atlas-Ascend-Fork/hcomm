@@ -30,6 +30,7 @@ void TcRsSetTsqpDepthAbnormal();
 
 void TcRsSocketListenStart2();
 void TcRsSocketBatchConnect2();
+void TcRsSocketBatchConnectScopeIdAbnormal();
 void TcRsQpCreate2();
 void TcRsQpCreateWithCQAbnormal();
 void TcRsMrOps2();
