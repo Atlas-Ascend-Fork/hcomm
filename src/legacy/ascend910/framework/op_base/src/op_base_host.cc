@@ -1315,6 +1315,7 @@ HcclResult HcclCommDestroyWrapper([[maybe_unused]] struct hcclAsyncJob* job_)
                 return HCCL_E_PARA;
             }
         }
+        HcomUnSetGroupTopoInfo(group.c_str());
         CHK_RET(HcclCommStateNotify(comm, HcclCommStatePhase::HCCL_COMM_STATE_PHASE_DESTROY_POST));
         return HCCL_SUCCESS;
     }());
@@ -1431,6 +1432,7 @@ HcclResult HcclCommDestroy([[maybe_unused]] HcclComm comm)
                 return HCCL_E_PARA;
             }
         }
+        HcomUnSetGroupTopoInfo(group.c_str());
         CHK_RET(HcclCommStateNotify(comm, HcclCommStatePhase::HCCL_COMM_STATE_PHASE_DESTROY_POST));
         HCCL_RUN_INFO(
             "Entry-HcclCommDestroy V2 group[%s] destroy success, deviceLogicId[%d], comm[%p]", group.c_str(),
