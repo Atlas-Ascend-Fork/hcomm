@@ -113,7 +113,7 @@ HcclResult RankInfoDispatcher::PrepareResource(
     BinaryStream binaryStream;
     CHK_RET(clusterInfo.GetBinStream(true, binaryStream));
     binaryStream << step;
-    const u32 rootRankId = rankInfoDetectServer_ == nullptr ? UINT32_MAX : rankInfoDetectServer_->GetRootRankId();
+    const u32 rootRankId = rankInfoDetectServer_ == nullptr ? INVALID_RANK_ID : rankInfoDetectServer_->GetRootRankId();
     binaryStream << rootRankId;
     binaryStream << failedAgentIdList;
     if (rankInfoDetectServer_ != nullptr) {

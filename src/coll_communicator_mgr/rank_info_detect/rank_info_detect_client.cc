@@ -586,7 +586,6 @@ HcclResult RankInfoDetectClient::ParseRankTable(vector<char>& rankInfoMsg)
 {
     HCCL_INFO("[RankInfoDetectClient::%s] start.", __func__);
 
-    // 消息体: [RankTable序列化数据][step(u32)][rootRankId(u32)][failedAgentIdList(string)][可选NetLayerCheckInfo]
     BinaryStream binStream(rankInfoMsg);
 
     // 解析localRankInfo
@@ -600,7 +599,6 @@ HcclResult RankInfoDetectClient::ParseRankTable(vector<char>& rankInfoMsg)
     u32 receivedStep;
     binStream >> receivedStep;
 
-    // 解析 root 节点广播的权威 rootRankId，后续派生域无需再根据 deviceId/IP 反推
     binStream >> rootRankId_;
 
     // 解析failedAgentIdList
@@ -662,7 +660,7 @@ HcclResult RankInfoDetectClient::VerifyRankTable()
         return HCCL_E_PARA;
     }
     CHK_PRT_RET(
-        rootRankId_ != UINT32_MAX && rootRankId_ >= rankSize_,
+        rootRankId_ != INVALID_RANK_ID && rootRankId_ >= rankSize_,
         HCCL_ERROR(
             "[RankInfoDetectClient::%s] invalid rootRankId[%u], rankSize[%u].", __func__, rootRankId_, rankSize_),
         HCCL_E_INTERNAL);

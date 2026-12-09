@@ -47,7 +47,7 @@ HcclResult HcclCommGrow(
 | nRanks | 输入 | 扩容后的通信域总rank数量，必须大于扩容前通信域rank数量。所有参与者必须传入相同值。 |
 | rootInfo | 输入 | 扩容后通信域的root信息，由[HcclCommGetRootInfo](HcclCommGetRootInfo.md)获取。所有参与者必须传入相同的`rootInfo`。 |
 | rank | 输入 | 本rank在扩容后通信域中的编号。存活rank保持原编号（0~N-1），新rank追加编号（N~N+M-1）。<br>其中N为扩容前rank数量，M为新增rank数量，且`rank < nRanks`。 |
-| config | 输入 | 新通信域配置。<br>传`NULL`时使用默认配置；非`NULL`时，建议先调用[HcclCommConfigInit](HcclCommConfigInit.md)初始化，未显式设置的字段使用默认值。所有参与者必须传入相同配置。<br>HcclCommConfig类型的定义可参见[HcclCommConfig](./data_type_definition/HcclCommConfig.md)。 |
+| config | 输入 | 新通信域配置。<br>传`NULL`时使用默认配置；非`NULL`时，必须先调用[HcclCommConfigInit](HcclCommConfigInit.md)初始化，未显式设置的字段使用默认值。两种情况下`hcclCommName`均不生效，扩容后的通信域名称由HCCL根据派生链自动生成。所有参与者必须传入相同配置。<br>HcclCommConfig类型的定义可参见[HcclCommConfig](./data_type_definition/HcclCommConfig.md)。 |
 | newComm | 输出 | 扩容后的新通信域句柄。接口成功时有效。<br>HcclComm类型的定义可参见[HcclComm](./data_type_definition/HcclComm.md)。 |
 
 ## 返回值
@@ -77,7 +77,7 @@ HcclResult HcclCommGrow(
 - 默认不产生编译期告警。若定义`HCCL_ENABLE_EXPERIMENTAL_WARNING`开启试验特性告警，且编译选项同时开启`-Werror`（或MSVC `/WX`），告警会导致编译失败。请仅在调用点附近局部抑制告警，并在调用后恢复告警设置。例如，GCC/Clang可使用`#pragma GCC diagnostic ignored "-Wattribute-warning"`，MSVC可使用`#pragma warning(disable: 4996)`。
 - 本接口不会自动销毁旧通信域。业务侧应在确认旧通信域不再使用后调用[HcclCommDestroy](HcclCommDestroy.md)。
 - 扩容后，对称内存窗口、CCU实例、Channel、Thread等资源不会自动迁移到新通信域，需在新通信域上重新注册、绑定或获取。
-- 传入的`comm`必须为有效的通信域句柄，禁止传入野指针或已销毁的句柄。
+- 存活rank传入的`comm`必须为有效的通信域句柄，禁止传入野指针或已销毁的句柄；新加入rank必须传入`NULL`。
 
 
 ## 调用示例

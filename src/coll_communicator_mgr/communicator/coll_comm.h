@@ -102,10 +102,10 @@ public:
     };
 
     struct ShrinkSurvivorResult {
-        std::vector<uint32_t> survivorRanks; // 存活 rank 列表（升序）
-        uint32_t myNewRank{UINT32_MAX};      // 本 rank 在新域中的编号
-        bool rootExcluded{false};            // root rank 是否被剔除
-        uint32_t childRootRank{UINT32_MAX};  // root 在新域中的编号（root 存活时有效）
+        std::vector<uint32_t> survivorRanks;
+        uint32_t myNewRank{Hccl::INVALID_RANK_ID};     // 本 rank 在新域中的编号
+        bool rootExcluded{false};                      // root rank 是否被剔除
+        uint32_t childRootRank{Hccl::INVALID_RANK_ID}; // root 在新域中的编号
     };
 
     // 初始化通信域；FullMode 直接使用图中选层结果，不重新解析配置或读取环境。
@@ -153,12 +153,11 @@ public:
     // 子通信域继承父域 root 身份: root 不在 rankIds 中时，子域显式置为无 root。
     HcclResult InheritRootFromParentComm(const CollComm& parent, const uint32_t* rankIds, uint32_t rankNum);
     HcclResult GetCollCommRootInfo(Hccl::HcclRootHandleV2& rootInfo);
-    bool IsRootIdentityValid() const
+    inline bool IsRootIdentityValid() const
     {
         return rootHandle_.listenPort != HCCL_INVALID_PORT && rootHandle_.identifier[0] != '\0'
-               && rootHandle_.rootRankId != UINT32_MAX;
+               && rootHandle_.rootRankId != Hccl::INVALID_RANK_ID;
     }
-    bool IsRootHandleValid() const { return IsRootIdentityValid(); }
 
     // 获取 ManagerCallbacks
     const ManagerCallbacks& GetCallbacks() const { return callbacks_; }
@@ -210,7 +209,7 @@ public:
         std::unique_ptr<CollComm>& newCollComm);
 
     HcclResult ValidateShrinkParams(const uint32_t* excludeRanksList, uint32_t excludeRanksCount) const;
-    HcclResult ValidateGrowParams(uint32_t nRanks, uint32_t rank, const HcclRootInfo*) const;
+    HcclResult ValidateGrowParams(uint32_t nRanks, uint32_t rank) const;
 
     // CommGrowNewRank 内部 helper：新 rank 拓扑探测 + 全量收集
     struct GrowNewRankDetectResult {

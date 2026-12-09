@@ -87,6 +87,7 @@ typedef struct HcclCommConfigDef {
   **注意事项：**
 
   - 指定的通信域名称需确保与其他通信域中的名称不重复；不指定时由HCCL自动生成。
+  - `HcclCommShrink`和`HcclCommGrow`创建派生通信域时，本字段不生效。派生通信域名称由HCCL根据派生链自动生成，不能继承或复用父通信域名称。
   - 当通信域算子展开模式配置为CCU时，算子内部会创建后缀为"_negotiation"的通信域用于保障不同rank上CCU资源使用的一致性。用户指定通信域名时应避免以"_negotiation"结尾，以防止通信域名称重复。
 
 - **hcclUdi**：用户自定义信息，最大长度为128，默认为空。

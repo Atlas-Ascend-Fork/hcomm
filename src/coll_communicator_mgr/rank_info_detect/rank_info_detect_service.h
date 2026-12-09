@@ -32,6 +32,7 @@
 #include "timeout_exception.h"
 #include "socket_exception.h"
 #include "socket_agent.h"
+#include "root_handle_v2.h"
 
 namespace Hccl {
 
@@ -118,7 +119,10 @@ public:
     bool IsInitialDetectRunning() const
     {
         std::lock_guard<std::mutex> lock(mtx_);
-        return !shutdown_ && !threadExited_ && growState_ == GrowState::STARTING;
+        if (shutdown_ || threadExited_) {
+            return false;
+        }
+        return growState_ == GrowState::STARTING;
     }
     // 旧 service 的 Grow 线程退出后，仅非终态允许重建 Grow 线程
     bool IsSupportGrowLoop() const
@@ -204,7 +208,7 @@ private:
 
     std::atomic<bool> tornDown_{false}; // TearDown 防重入 flag
     std::atomic<bool> threadExited_{false}; // Setup/Grow 线程退出后置 true，TriggerGrowCollect 据此判断是否需重启线程
-    std::atomic<u32> rootRankId_{UINT32_MAX};
+    std::atomic<u32> rootRankId_{INVALID_RANK_ID};
     GrowState growState_{GrowState::STARTING};
     HcclResult growResult_{HCCL_SUCCESS};
 

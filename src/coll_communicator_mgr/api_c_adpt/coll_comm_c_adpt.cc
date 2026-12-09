@@ -290,6 +290,7 @@ HcclResult HcclCommShrink(
     CHK_PTR_NULL(excludeRanksList);
     CHK_PTR_NULL(newComm);
     *newComm = nullptr;
+    CHK_PRT_RET(shrinkFlags != 0, HCCL_ERROR("[HcclCommShrink] shrinkFlags[%u] must be 0.", shrinkFlags), HCCL_E_PARA);
 
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     CHK_PRT_RET(
@@ -299,8 +300,6 @@ HcclResult HcclCommShrink(
     CHK_PRT_RET(
         collComm == nullptr, HCCL_ERROR("[HcclCommShrink] collComm is nullptr, can not map hcclComm to CollComm."),
         HCCL_E_PTR);
-
-    CHK_RET(collComm->ValidateShrinkParams(excludeRanksList, excludeRanksCount));
 
     std::unique_ptr<hccl::CollComm> newCollComm;
     std::vector<uint32_t> survivorRanks;
@@ -356,9 +355,6 @@ HcclResult HcclCommGrow(
         parentCollComm = collComm;
         CHK_RET(collComm->CommGrow(nRanks, rank, newCollComm, rootInfo, config));
     } else {
-        CHK_PRT_RET(
-            rootInfo == nullptr,
-            HCCL_ERROR("[HcclCommGrow] comm is null but rootInfo is also null, invalid combination."), HCCL_E_PARA);
         CHK_RET(hccl::CollComm::CommGrowNewRank(nRanks, rank, rootInfo, config, newCollComm));
     }
 

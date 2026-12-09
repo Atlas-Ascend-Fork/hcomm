@@ -49,7 +49,7 @@ HcclResult HcclCommGrow(
 | nRanks | Input | Total number of ranks in the communicator after scale-out. The value must be greater than the number of ranks in the communicator before scale-out. All participants must pass the same value. |
 | rootInfo | Input | Root information of the communicator after scale-out, obtained by calling [HcclCommGetRootInfo](HcclCommGetRootInfo.md). All participants must pass the same `rootInfo`. |
 | rank | Input | Rank ID of the current rank in the communicator after scale-out. Surviving ranks retain their original IDs (0 to N-1), and new ranks are assigned IDs (N to N+M-1).<br>N is the number of ranks before scale-out, M is the number of new ranks, and `rank < nRanks`. |
-| config | Input | Configuration of the new communicator.<br>If `NULL` is passed, the default configuration is used. If the value is not `NULL`, call [HcclCommConfigInit](HcclCommConfigInit.md) to initialize it first. Fields that are not explicitly set use default values. All participants must pass the same configuration.<br>For the definition of the HcclCommConfig type, see [HcclCommConfig](./data_type_definition/HcclCommConfig.md). |
+| config | Input | Configuration of the new communicator.<br>If `NULL` is passed, the default configuration is used. If the value is not `NULL`, you must call [HcclCommConfigInit](HcclCommConfigInit.md) to initialize it first. Fields that are not explicitly set use default values. In both cases, `hcclCommName` does not take effect. HCCL automatically generates the name of the scaled-out communicator from the derivation chain. All participants must pass the same configuration.<br>For the definition of the HcclCommConfig type, see [HcclCommConfig](./data_type_definition/HcclCommConfig.md). |
 | newComm | Output | Handle of the new communicator after scale-out. This parameter is valid when the API call is successful.<br>For the definition of the HcclComm type, see [HcclComm](./data_type_definition/HcclComm.md). |
 
 ## Return Value
@@ -79,7 +79,7 @@ HcclResult HcclCommGrow(
 - No compile-time warning is emitted by default. If `HCCL_ENABLE_EXPERIMENTAL_WARNING` is defined and `-Werror` (or MSVC `/WX`) is also enabled, the experimental feature warning causes compilation to fail. Disable the warning only locally around the call site and restore the warning settings afterward. For example, GCC/Clang can use `#pragma GCC diagnostic ignored "-Wattribute-warning"`, and MSVC can use `#pragma warning(disable: 4996)`.
 - This API does not automatically destroy the old communicator. The service must call [HcclCommDestroy](HcclCommDestroy.md) after confirming that the old communicator is no longer used.
 - After scale-out, symmetric memory windows, CCU instances, channels, threads, and other resources are not automatically migrated to the new communicator. Register, bind, or obtain them again on the new communicator.
-- The passed `comm` must be a valid communicator handle. Do not pass a wild pointer or a destroyed handle.
+- Surviving ranks must pass a valid communicator handle. Do not pass a wild pointer or a destroyed handle. New ranks must pass `NULL`.
 
 ## Example
 

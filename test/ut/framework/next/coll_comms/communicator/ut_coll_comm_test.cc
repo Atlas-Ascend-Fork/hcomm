@@ -2587,6 +2587,17 @@ TEST_F(CollCommGrowDetectTest, Ut_GetCollCommRootInfo_When_PendingDetect_Expect_
     EXPECT_TRUE(collComm.HasPendingDetect());
 }
 
+TEST_F(CollCommGrowDetectTest, Ut_GetCollCommRootInfo_When_PendingDetectAndGenerationOverflow_Expect_E_PARA)
+{
+    auto detect = std::make_shared<RankInfoDetect>();
+    CollComm collComm(nullptr, 0, "ut", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+    collComm.SetPendingDetect(detect);
+    collComm.SetGenerationIndex(UINT32_MAX);
+
+    HcclRootHandleV2 actualRootHandle{};
+    EXPECT_EQ(collComm.GetCollCommRootInfo(actualRootHandle), HCCL_E_PARA);
+}
+
 TEST_F(CollCommGrowDetectTest, Ut_GetCollCommRootInfo_When_RootSurvives_Expect_IdentifierLineage)
 {
     MockRankGraphForGrow mockGraph;
@@ -2645,41 +2656,21 @@ TEST_F(CollCommGrowDetectTest, Ut_ValidateGrowParams_When_NRanksZero_Expect_E_PA
 {
     MockRankGraphForGrow mockGraph;
     auto collComm = MakeCollCommWithDetect(mockGraph, 4, 0, 0, nullptr, false);
-    HcclRootInfo rootInfo{};
-    EXPECT_EQ(collComm->ValidateGrowParams(0, 0, &rootInfo), HCCL_E_PARA);
+    EXPECT_EQ(collComm->ValidateGrowParams(0, 0), HCCL_E_PARA);
 }
 
 TEST_F(CollCommGrowDetectTest, Ut_ValidateGrowParams_When_NRanksLEQRankSize_Expect_E_PARA)
 {
     MockRankGraphForGrow mockGraph;
     auto collComm = MakeCollCommWithDetect(mockGraph, 4, 0, 0, nullptr, false);
-    HcclRootInfo rootInfo{};
-    EXPECT_EQ(collComm->ValidateGrowParams(4, 0, &rootInfo), HCCL_E_PARA);
+    EXPECT_EQ(collComm->ValidateGrowParams(4, 0), HCCL_E_PARA);
 }
 
 TEST_F(CollCommGrowDetectTest, Ut_ValidateGrowParams_When_RankOutOfRange_Expect_E_PARA)
 {
     MockRankGraphForGrow mockGraph;
     auto collComm = MakeCollCommWithDetect(mockGraph, 4, 0, 0, nullptr, false);
-    HcclRootInfo rootInfo{};
-    EXPECT_EQ(collComm->ValidateGrowParams(8, 8, &rootInfo), HCCL_E_PARA);
-}
-
-TEST_F(CollCommGrowDetectTest, Ut_ValidateGrowParams_When_DetectNull_Expect_Success)
-{
-    MockRankGraphForGrow mockGraph;
-    auto collComm = MakeCollCommWithDetect(mockGraph, 4, 0, 0, nullptr, false);
-    HcclRootInfo rootInfo{};
-    EXPECT_EQ(collComm->ValidateGrowParams(8, 0, &rootInfo), HCCL_SUCCESS);
-}
-
-TEST_F(CollCommGrowDetectTest, Ut_ValidateGrowParams_When_RootHandleInvalid_Expect_Success)
-{
-    MockRankGraphForGrow mockGraph;
-    auto collComm = MakeCollCommWithDetect(mockGraph, 4, 0, 0, nullptr, false);
-    collComm->rootHandle_.listenPort = Hccl::HCCL_INVALID_PORT;
-    HcclRootInfo rootInfo{};
-    EXPECT_EQ(collComm->ValidateGrowParams(8, 0, &rootInfo), HCCL_SUCCESS);
+    EXPECT_EQ(collComm->ValidateGrowParams(8, 8), HCCL_E_PARA);
 }
 
 TEST_F(CollCommGrowDetectTest, Ut_ValidateGrowParams_When_NormalGrowAllValid_Expect_Success)
@@ -2687,7 +2678,7 @@ TEST_F(CollCommGrowDetectTest, Ut_ValidateGrowParams_When_NormalGrowAllValid_Exp
     MockRankGraphForGrow mockGraph;
     auto detect = std::make_shared<RankInfoDetect>();
     auto collComm = MakeCollCommWithDetect(mockGraph, 4, 0, 0, detect, true);
-    EXPECT_EQ(collComm->ValidateGrowParams(8, 0, nullptr), HCCL_SUCCESS);
+    EXPECT_EQ(collComm->ValidateGrowParams(8, 0), HCCL_SUCCESS);
 }
 
 TEST_F(CollCommGrowDetectTest, Ut_ValidateGrowParams_When_ClusterInfo_Expect_E_NOT_SUPPORT)
@@ -2696,8 +2687,7 @@ TEST_F(CollCommGrowDetectTest, Ut_ValidateGrowParams_When_ClusterInfo_Expect_E_N
     auto detect = std::make_shared<RankInfoDetect>();
     auto collComm = MakeCollCommWithDetect(mockGraph, 4, 0, 0, detect, true);
     collComm->initSource_ = CommInitSource::clusterInfo;
-    HcclRootInfo rootInfo{};
-    EXPECT_EQ(collComm->ValidateGrowParams(8, 0, &rootInfo), HCCL_E_NOT_SUPPORT);
+    EXPECT_EQ(collComm->ValidateGrowParams(8, 0), HCCL_E_NOT_SUPPORT);
 }
 
 TEST_F(CollCommGrowDetectTest, Ut_CommGrow_When_RootReselectRankMismatch_Expect_E_PARA)
@@ -2980,7 +2970,7 @@ TEST_F(CollCommGrowDetectTest, Ut_CommGrow_When_RootSurvivesNormal_Expect_Succes
     EXPECT_EQ(ret, HCCL_SUCCESS);
     EXPECT_NE(newCollComm, nullptr);
     CommitDetectTransfer(collComm.get(), newCollComm.get());
-    EXPECT_TRUE(g_derivedParamsCapture.inheritParentConfig);
+    EXPECT_FALSE(g_derivedParamsCapture.inheritParentConfig);
     EXPECT_TRUE(g_derivedParamsCapture.survivorRanks.empty());
     EXPECT_EQ(g_derivedParamsCapture.rankId, 0u);
     EXPECT_EQ(g_derivedParamsCapture.commName, "ut_grow_1");
@@ -3212,7 +3202,7 @@ TEST_F(CollCommShrinkGrowTest, Ut_InheritRootFromParentComm_When_RankIdsReordere
     CollComm child(nullptr, 0, "ut_child", ManagerCallbacks{}, CollCommInitMode::simpleMode);
     uint32_t rankIds[] = {1, 2, 3, 4};
     ASSERT_EQ(child.InheritRootFromParentComm(parent, rankIds, 4), HCCL_SUCCESS);
-    EXPECT_TRUE(child.IsRootHandleValid());
+    EXPECT_TRUE(child.IsRootIdentityValid());
     EXPECT_EQ(child.GetRootRankId(), 0u);
     EXPECT_EQ(child.GetCollCommRootHandle().listenPort, parentRootHandle.listenPort);
     EXPECT_STREQ(child.GetCollCommRootHandle().identifier, parentRootHandle.identifier);
@@ -3251,7 +3241,7 @@ TEST_F(CollCommShrinkGrowTest, Ut_InheritRootFromParentComm_When_RootNotInRankId
                 parent, testCase.rankIds.data(), static_cast<uint32_t>(testCase.rankIds.size())),
             HCCL_SUCCESS);
         EXPECT_EQ(child.GetRootRankId(), testCase.expectedChildRootRankId);
-        EXPECT_EQ(child.IsRootHandleValid(), testCase.expectedRootValid);
+        EXPECT_EQ(child.IsRootIdentityValid(), testCase.expectedRootValid);
     }
 }
 
@@ -3263,7 +3253,7 @@ TEST_F(CollCommShrinkGrowTest, Ut_InheritRootFromParentComm_When_ParentHasNoRoot
     CollComm child(nullptr, 0, "ut_child", ManagerCallbacks{}, CollCommInitMode::simpleMode);
     uint32_t rankIds[] = {0, 1, 2, 3};
     ASSERT_EQ(child.InheritRootFromParentComm(parent, rankIds, 4), HCCL_SUCCESS);
-    EXPECT_FALSE(child.IsRootHandleValid());
+    EXPECT_FALSE(child.IsRootIdentityValid());
     EXPECT_EQ(child.GetRootRankId(), UINT32_MAX);
 }
 
@@ -3357,7 +3347,7 @@ TEST_F(CollCommShrinkGrowTest, Ut_Chain_Shrink2to1_Grow1to2_DetectOwnershipPrese
     EXPECT_EQ(shrinkedComm->GetRankInfoDetect().get(), detect.get());
 
     // Verify rootHandle inherited
-    EXPECT_TRUE(shrinkedComm->IsRootHandleValid());
+    EXPECT_TRUE(shrinkedComm->IsRootIdentityValid());
     EXPECT_EQ(shrinkedComm->GetCollCommRootHandle().listenPort, 60040u);
 
     // Verify generationIndex incremented
@@ -3394,7 +3384,7 @@ TEST_F(CollCommShrinkGrowTest, Ut_Chain_Shrink2to1_Grow1to2_DetectOwnershipPrese
     EXPECT_EQ(grownComm->GetGenerationIndex(), 2u);
 
     // Verify rootHandle still valid
-    EXPECT_TRUE(grownComm->IsRootHandleValid());
+    EXPECT_TRUE(grownComm->IsRootIdentityValid());
 }
 
 // root 非 0：rank3 为 root，Shrink 排除 rank0/1 后 root 重映射为 rank1，Grow 必须继续继承 rank1
@@ -3427,7 +3417,7 @@ TEST_F(CollCommShrinkGrowTest, Ut_Chain_NonZeroRootRemappedAndInheritedByGrow)
 
     // survivors = [2, 3]，root rank3 在新域中重映射为 rank1
     EXPECT_EQ(shrinkedComm->GetRootRankId(), 1u);
-    EXPECT_TRUE(shrinkedComm->IsRootHandleValid());
+    EXPECT_TRUE(shrinkedComm->IsRootIdentityValid());
     ASSERT_EQ(2U, detect->rankTable_.ranks.size());
     EXPECT_EQ(0U, detect->rankTable_.ranks[0].rankId);
     EXPECT_EQ(1U, detect->rankTable_.ranks[1].rankId);
@@ -3472,7 +3462,7 @@ TEST_F(CollCommShrinkGrowTest, Ut_Chain_ShrinkExcludeRoot_GrowRootReselect)
     CommitDetectTransfer(parentComm.get(), shrinkedComm.get());
 
     // Verify shrinked: rootHandle cleared
-    EXPECT_FALSE(shrinkedComm->IsRootHandleValid());
+    EXPECT_FALSE(shrinkedComm->IsRootIdentityValid());
 
     // Verify generationIndex incremented
     EXPECT_EQ(shrinkedComm->GetGenerationIndex(), 1u);
@@ -3520,7 +3510,7 @@ TEST_F(CollCommShrinkGrowTest, Ut_Chain_ShrinkExcludeRoot_GrowRootReselect)
     EXPECT_NE(grownComm->GetRankInfoDetect(), nullptr);
 
     // Verify rootHandle updated to new rootInfo
-    EXPECT_TRUE(grownComm->IsRootHandleValid());
+    EXPECT_TRUE(grownComm->IsRootIdentityValid());
     EXPECT_EQ(grownComm->GetCollCommRootHandle().listenPort, 60050u);
     EXPECT_EQ(grownComm->GetRootRankId(), 1u);
 }
@@ -3744,7 +3734,7 @@ TEST_F(CollCommShrinkGrowTest, Ut_Shrink_When_RootExcluded_Expect_DetectPreserve
     ASSERT_NE(shrinkedComm, nullptr);
     CommitDetectTransfer(parentComm.get(), shrinkedComm.get());
 
-    EXPECT_FALSE(shrinkedComm->IsRootHandleValid());
+    EXPECT_FALSE(shrinkedComm->IsRootIdentityValid());
     EXPECT_EQ(shrinkedComm->GetRankInfoDetect().get(), detect.get());
 }
 
@@ -3928,12 +3918,16 @@ TEST_F(CollCommShrinkGrowTest, Ut_Shrink_When_ConfigNotNull_Expect_NotInheritPar
     EXPECT_EQ(g_derivedParamsCapture.derivationInfo.rootHandle.listenPort, 60040u);
 }
 
-// Grow config=nullptr -> inheritParentConfig=true
-TEST_F(CollCommShrinkGrowTest, Ut_Grow_When_ConfigNull_Expect_InheritParentConfig)
+// Grow config=nullptr -> use default config instead of inheriting parent
+TEST_F(CollCommShrinkGrowTest, Ut_Grow_When_ConfigNull_Expect_DefaultConfig)
 {
     MockRankGraphSG mockGraph;
     auto detect = std::make_shared<RankInfoDetect>();
     auto comm = MakeCommForChain(mockGraph, 4, 0, 0, detect);
+    HcclCommConfig parentConfig;
+    HcclCommConfigInit(&parentConfig);
+    parentConfig.hcclBufferSize = 777;
+    comm->SetHcclCommConfig(parentConfig);
 
     MOCKER_CPP(&RankInfoDetect::IsRoot, bool(RankInfoDetect::*)() const).stubs().will(returnValue(true));
     MOCKER_CPP(&RankInfoDetect::TriggerGrowCollect)
@@ -3951,14 +3945,60 @@ TEST_F(CollCommShrinkGrowTest, Ut_Grow_When_ConfigNull_Expect_InheritParentConfi
     std::unique_ptr<CollComm> grownComm;
     HcclResult ret = comm->CommGrow(8, 0, grownComm, nullptr, nullptr);
     ASSERT_EQ(ret, HCCL_SUCCESS);
-    EXPECT_TRUE(g_derivedCapture.inheritParentConfig);
-    EXPECT_TRUE(g_derivedParamsCapture.inheritParentConfig);
+    EXPECT_FALSE(g_derivedCapture.inheritParentConfig);
+    EXPECT_FALSE(g_derivedParamsCapture.inheritParentConfig);
+    EXPECT_EQ(g_derivedParamsCapture.subConfig.hcclBufferSize, HCCL_COMM_BUFFSIZE_CONFIG_NOT_SET);
+    EXPECT_EQ(g_derivedParamsCapture.subConfig.hcclDeterministic, HCCL_COMM_DETERMINISTIC_CONFIG_NOT_SET);
+    EXPECT_EQ(g_derivedParamsCapture.subConfig.hcclOpExpansionMode, HCCL_COMM_DEFAULT_OP_EXPANSION_MODE);
     EXPECT_TRUE(g_derivedParamsCapture.survivorRanks.empty());
     EXPECT_EQ(g_derivedParamsCapture.rankId, 0u);
     EXPECT_EQ(g_derivedParamsCapture.commName, "ut_chain_1");
     EXPECT_EQ(std::string(g_derivedParamsCapture.subConfig.hcclCommName), "ut_chain_1");
     EXPECT_TRUE(g_derivedParamsCapture.derivationInfo.isGrow);
     EXPECT_EQ(g_derivedParamsCapture.derivationInfo.rootHandle.listenPort, 60040u);
+}
+
+TEST_F(CollCommShrinkGrowTest, Ut_Shrink_When_ConfigInvalid_Expect_E_PARA)
+{
+    MockRankGraphSG mockGraph;
+    auto detect = std::make_shared<RankInfoDetect>();
+    auto parentComm = MakeCommForChain(mockGraph, 4, 1, 0, detect);
+
+    HcclCommConfig invalidConfig;
+    HcclCommConfigInit(&invalidConfig);
+    std::memset(invalidConfig.reserved, 0, sizeof(invalidConfig.reserved));
+
+    uint32_t excludeList[] = {2};
+    std::unique_ptr<CollComm> shrinkedComm;
+    EXPECT_EQ(parentComm->CommShrink(excludeList, 1, shrinkedComm, &invalidConfig), HCCL_E_PARA);
+    EXPECT_EQ(shrinkedComm, nullptr);
+}
+
+TEST_F(CollCommShrinkGrowTest, Ut_Grow_When_ConfigInvalid_Expect_E_PARA)
+{
+    MockRankGraphSG mockGraph;
+    auto detect = std::make_shared<RankInfoDetect>();
+    auto comm = MakeCommForChain(mockGraph, 4, 0, 0, detect);
+
+    HcclCommConfig invalidConfig;
+    HcclCommConfigInit(&invalidConfig);
+    std::memset(invalidConfig.reserved, 0, sizeof(invalidConfig.reserved));
+
+    std::unique_ptr<CollComm> grownComm;
+    EXPECT_EQ(comm->CommGrow(8, 0, grownComm, nullptr, &invalidConfig), HCCL_E_PARA);
+    EXPECT_EQ(grownComm, nullptr);
+}
+
+TEST_F(CollCommShrinkGrowTest, Ut_GrowNewRank_When_ConfigInvalid_Expect_E_PARA)
+{
+    HcclCommConfig invalidConfig;
+    HcclCommConfigInit(&invalidConfig);
+    std::memset(invalidConfig.reserved, 0, sizeof(invalidConfig.reserved));
+
+    HcclRootInfo rootInfo{};
+    std::unique_ptr<CollComm> newCollComm;
+    EXPECT_EQ(CollComm::CommGrowNewRank(2, 1, &rootInfo, &invalidConfig, newCollComm), HCCL_E_PARA);
+    EXPECT_EQ(newCollComm, nullptr);
 }
 
 // =============================================================================
@@ -4486,6 +4526,18 @@ TEST_F(CollCommShrinkTest, Ut_ValidateShrinkParams_When_AllValid_Expect_Success)
     EXPECT_EQ(ret, HCCL_SUCCESS);
 }
 
+// 分支6: excludeRanksList 包含重复 rank → HCCL_E_PARA
+TEST_F(CollCommShrinkTest, Ut_ValidateShrinkParams_When_DuplicateRank_Expect_E_PARA)
+{
+    MockRankGraph mockGraph;
+    CollComm collComm(nullptr, 1, "ut_shrink", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+    SetupShrinkFields(collComm, mockGraph, 4, 1, 0);
+
+    uint32_t excludeList[] = {2, 2};
+    HcclResult ret = collComm.ValidateShrinkParams(excludeList, 2);
+    EXPECT_EQ(ret, HCCL_E_PARA);
+}
+
 // ════════════════════════════════════════════════════════════════════════════
 // BuildShrinkSurvivorRanks 分支与逻辑覆盖
 // ════════════════════════════════════════════════════════════════════════════
@@ -4730,6 +4782,21 @@ TEST_F(CollCommShrinkTest, Ut_HcclCommShrink_When_NewCommNull_Expect_E_PTR)
     uint32_t excludeList[] = {0};
     HcclResult ret = HcclCommShrink(nullptr, excludeList, 1, nullptr, 0, nullptr);
     EXPECT_EQ(ret, HCCL_E_PTR);
+}
+
+// 分支: shrinkFlags != 0 → HCCL_E_PARA
+TEST_F(CollCommShrinkTest, Ut_HcclCommShrink_When_ShrinkFlagsNonZero_Expect_E_PARA)
+{
+    uint32_t excludeList[] = {0};
+    HcclComm newComm = nullptr;
+    auto ownerComm = std::make_shared<hccl::hcclComm>();
+    ownerComm->collComm_ = std::make_unique<hccl::CollComm>(
+        nullptr, 1, "ut_shrink_flags", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+    HcclComm comm = reinterpret_cast<HcclComm>(ownerComm.get());
+
+    HcclResult ret = HcclCommShrink(comm, excludeList, 1, nullptr, 1, &newComm);
+    EXPECT_EQ(ret, HCCL_E_PARA);
+    EXPECT_EQ(newComm, nullptr);
 }
 
 // ════════════════════════════════════════════════════════════════════════════

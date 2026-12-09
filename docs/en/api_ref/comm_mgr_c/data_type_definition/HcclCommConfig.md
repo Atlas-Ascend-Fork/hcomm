@@ -81,6 +81,7 @@ typedef struct HcclCommConfigDef {
   **Note:**
 
   - The specified communicator name must be unique among all communicators. If it is not specified, HCCL automatically generates one.
+  - This field does not take effect when `HcclCommShrink` or `HcclCommGrow` creates a derived communicator. HCCL automatically generates the derived communicator name from the derivation chain. The parent communicator name cannot be inherited or reused.
   - When the communicator operator expansion mode is configured as CCU, the operator internally creates a communicator with the suffix "_negotiation" to ensure the consistency of CCU resource usage across different ranks. When specifying a communicator name, avoid ending it with "_negotiation" to prevent duplicate communicator names.
 
 - **hcclUdi**: User-defined information, with a maximum length of 128. It is left empty by default.

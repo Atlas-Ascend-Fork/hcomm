@@ -1421,7 +1421,7 @@ HcclResult CollComm::TakeRankInfoDetectFromCommunicator()
             HCCL_ERROR("[CollComm][%s] rootHandle is not initialized by rank info detect.", __func__), HCCL_E_INTERNAL);
         // rootRankId 随初始拓扑广播下发，Init 完成时必须有效。
         CHK_PRT_RET(
-            rootHandle.rootRankId == UINT32_MAX || rootHandle.rootRankId >= GetRankSize(),
+            rootHandle.rootRankId >= GetRankSize(),
             HCCL_ERROR(
                 "[CollComm][%s] invalid root rankId[%u], rankSize[%u].", __func__, rootHandle.rootRankId,
                 GetRankSize()),
@@ -1436,11 +1436,11 @@ HcclResult CollComm::TakeRankInfoDetectFromCommunicator()
 
 HcclResult CollComm::GetCollCommRootInfo(Hccl::HcclRootHandleV2& rootInfo)
 {
+    CHK_PRT_RET(
+        generationIndex_ == UINT32_MAX,
+        HCCL_ERROR("[CollComm][%s] generationIndex overflow, current[%u].", __func__, generationIndex_), HCCL_E_PARA);
+
     if (IsRootIdentityValid()) {
-        CHK_PRT_RET(
-            generationIndex_ == UINT32_MAX,
-            HCCL_ERROR("[CollComm][%s] generationIndex overflow, current[%u].", __func__, generationIndex_),
-            HCCL_E_PARA);
         rootInfo = rootHandle_;
         CHK_SAFETY_FUNC_RET(memcpy_s(
             rootInfo.topParentIdentifier, sizeof(rootInfo.topParentIdentifier), topParentIdentifier_.c_str(),
@@ -1448,7 +1448,7 @@ HcclResult CollComm::GetCollCommRootInfo(Hccl::HcclRootHandleV2& rootInfo)
         rootInfo.generationIndex = generationIndex_ + 1;
         rootInfo.valid = 1;
         CHK_PRT_RET(
-            rootInfo.rootRankId == UINT32_MAX || rootInfo.rootRankId >= GetRankSize(),
+            rootInfo.rootRankId >= GetRankSize(),
             HCCL_ERROR(
                 "[CollComm][%s] invalid rootHandle, rootRankId[%u], rankSize[%u].", __func__, rootInfo.rootRankId,
                 GetRankSize()),
@@ -1920,14 +1920,16 @@ HcclResult CollComm::SetupDerivedCollComm(
     // 持有 HcclCommunicator 的 shared_ptr，防止 CreateDerivedComm 返回后 ctx.drivedHcclComm 释放导致 comm_ 悬垂
     collComm->hcclCommunicator_ = ctx.drivedHcclComm;
 
-    // 需注意：哨兵值 HCCL_COMM_DETERMINISTIC_CONFIG_NOT_SET 表示用户未设置 deterministic
-    int32_t processDeterministic = (subConfig.hcclDeterministic == HCCL_COMM_DETERMINISTIC_CONFIG_NOT_SET) ?
-                                       static_cast<int32_t>(config_.GetConfigDeterministic()) :
-                                       static_cast<int32_t>(subConfig.hcclDeterministic);
     if (inheritParentConfig) {
         collComm->GetCommConfig() = config_;
     } else {
-        CHK_RET(ApplyHcclCommConfig(&subConfig, collComm->GetCommConfig(), ctx.opExpansionMode, processDeterministic));
+        // 非继承路径下，未显式配置 deterministic 时与独立建域语义一致，使用进程级配置。
+        HcclConfigValue processDeterministicConfig{};
+        if (subConfig.hcclDeterministic == HCCL_COMM_DETERMINISTIC_CONFIG_NOT_SET) {
+            CHK_RET(HcclGetConfig(HCCL_DETERMINISTIC, &processDeterministicConfig));
+        }
+        CHK_RET(ApplyHcclCommConfig(
+            &subConfig, collComm->GetCommConfig(), ctx.opExpansionMode, processDeterministicConfig.value));
     }
     collComm->hcclCommConfig_ = subConfig;
 
@@ -2018,12 +2020,16 @@ HcclResult CollComm::ValidateShrinkParams(const uint32_t* excludeRanksList, uint
             excludeRanksCount, rankSize),
         HCCL_E_PARA);
 
-    // 逐个校验 excludeRanksList：rankId 不得越界，且不得包含自身 myRank
+    // 逐个校验 excludeRanksList：rankId 不得越界、不得重复，且不得包含自身 myRank
+    std::unordered_set<uint32_t> excludedRanks;
     for (uint32_t i = 0; i < excludeRanksCount; ++i) {
         uint32_t r = excludeRanksList[i];
         CHK_PRT_RET(
             r >= rankSize,
             HCCL_ERROR("[CommShrink][%s] excludeRank[%u] out of range, rankSize[%u].", __func__, r, rankSize),
+            HCCL_E_PARA);
+        CHK_PRT_RET(
+            !excludedRanks.insert(r).second, HCCL_ERROR("[CommShrink][%s] duplicate excludeRank[%u].", __func__, r),
             HCCL_E_PARA);
         // 不允许剔除自身 rank，避免新通信域中没有自己，导致后续通信无法进行
         CHK_PRT_RET(
@@ -2036,7 +2042,7 @@ HcclResult CollComm::ValidateShrinkParams(const uint32_t* excludeRanksList, uint
     return HCCL_SUCCESS;
 }
 
-HcclResult CollComm::ValidateGrowParams(uint32_t nRanks, uint32_t rank, const HcclRootInfo*) const
+HcclResult CollComm::ValidateGrowParams(uint32_t nRanks, uint32_t rank) const
 {
     CHK_PRT_RET(nRanks == 0, HCCL_ERROR("[ValidateGrowParams] nRanks must be greater than 0."), HCCL_E_PARA);
     CHK_PRT_RET(
@@ -2063,14 +2069,10 @@ HcclResult CollComm::BuildShrinkSurvivorRanks(
     uint32_t rankSize = GetRankSize();
     uint32_t myRank = GetMyRankId();
     uint32_t rootRankId = GetRootRankId();
-    // endpoint 与 rootRankId 共同构成有效的 root 身份。
     const bool hasRoot = IsRootIdentityValid();
     HCCL_INFO("[%s] excludeRanksCount[%u], rankSize[%u], myRank[%u].", __func__, excludeRanksCount, rankSize, myRank);
-    // root 存在时 rootRankId 必须已初始化且落在当前域内；root 被剔除后的派生域允许 root 不存在
+    // root 存在时 rootRankId 必须已初始化且 rankId 不得越界，否则后续派生域无法正确解析 rootRankId
     if (hasRoot) {
-        CHK_PRT_RET(
-            rootRankId == UINT32_MAX,
-            HCCL_ERROR("[%s] rootRankId is not initialized while rootHandle is valid.", __func__), HCCL_E_INTERNAL);
         CHK_PRT_RET(
             rootRankId >= rankSize,
             HCCL_ERROR("[%s] rootRankId[%u] out of range, rankSize[%u].", __func__, rootRankId, rankSize),
@@ -2083,7 +2085,7 @@ HcclResult CollComm::BuildShrinkSurvivorRanks(
     result.survivorRanks.reserve(rankSize - excludeRanksCount); // 预分配，避免 push_back 时多次扩容
     result.myNewRank = 0;
     result.rootExcluded = false;
-    result.childRootRank = hasRoot ? rootRankId : UINT32_MAX;
+    result.childRootRank = hasRoot ? rootRankId : Hccl::INVALID_RANK_ID;
     bool foundRootRank = false;
 
     // 遍历父域所有 rank，跳过被剔除的
@@ -2135,11 +2137,11 @@ HcclResult CollComm::CommShrink(
 
     CHK_RET(ValidateShrinkParams(excludeRanksList, excludeRanksCount));
 
-    // config != nullptr 时使用入参 config；config == nullptr 继承父域全量 config
-    HcclCommConfig subConfig;
+    // 两路径 config：config != nullptr 用用户 config（未设置字段走默认）；config == nullptr 继承父域全量 config
+    HcclCommConfig subConfig{};
     bool inheritParentConfig = false;
     if (config != nullptr) {
-        subConfig = *config;
+        CHK_RET(ReadHcclCommConfig(config, subConfig));
     } else {
         subConfig = this->GetHcclCommConfig();
         inheritParentConfig = true;
@@ -2230,7 +2232,7 @@ HcclResult CollComm::HandleGrowRootReselect(
         (void)TakePendingDetect();
     }
 
-    // 所有 rank 都走同一次 initial detect：SetupAgent 建链并收广播，WaitComplete 等 initial detect 完成。
+    // 所有 rank 都走 SetupAgent 并接收 ranktable 广播
     HcclResult ret = reselectDetect->SetupAgent(nRanks, rank, detectRootHandle);
     if (ret != HCCL_SUCCESS) {
         EXCEPTION_CATCH(
@@ -2246,8 +2248,7 @@ HcclResult CollComm::HandleGrowRootReselect(
     reselectDetect->GetRankTable(mergedRankTable);
     const Hccl::HcclRootHandleV2& detectedRootHandle = reselectDetect->GetRootHandleInfo();
     CHK_PRT_RET(
-        detectedRootHandle.listenPort == HCCL_INVALID_PORT || detectedRootHandle.rootRankId == UINT32_MAX
-            || detectedRootHandle.rootRankId >= nRanks,
+        detectedRootHandle.listenPort == HCCL_INVALID_PORT || detectedRootHandle.rootRankId >= nRanks,
         HCCL_ERROR(
             "[%s][RootReselect] invalid rootHandle, rankId[%u], nRanks[%u].", __func__, detectedRootHandle.rootRankId,
             nRanks),
@@ -2282,17 +2283,24 @@ HcclResult CollComm::CommGrow(
         "[%s] START. nRanks[%u], rank[%u], myRank[%u], rootRankId[%u], rootInfo[%s].", __func__, nRanks, rank,
         GetMyRankId(), GetRootRankId(), rootInfoDesc);
 
-    // detect 所有权已移交给链尾派生域，旧通信域只能由用户消费 ERROR 后重新触发新链路
+    // detect 所有权已移交给链尾派生域
     CHK_PRT_RET(
         !HasDetectOwnership(),
         HCCL_ERROR("[%s] detect ownership has been transferred to a derived communicator.", __func__),
         HCCL_E_NOT_SUPPORT);
 
     // 入参校验
-    CHK_RET(ValidateGrowParams(nRanks, rank, rootInfo));
+    CHK_RET(ValidateGrowParams(nRanks, rank));
+
+    // Grow 的 config 为空时使用默认配置，不继承父域。
+    HcclCommConfig subConfig{};
+    if (config != nullptr) {
+        CHK_RET(ReadHcclCommConfig(config, subConfig));
+    } else {
+        InitDefaultHcclCommConfig(subConfig);
+    }
 
     Hccl::RankTableInfo mergedRankTable{};
-    // HcclCommGetRootInfo 创建的新 root server 已暂存在 pendingDetect_ 中，优先按 root 重选处理
     bool rootReselect = HasPendingDetect();
     if (!rootReselect && !IsRootIdentityValid()) {
         // rootHandle 无效，必须走 root 重选
@@ -2352,15 +2360,6 @@ HcclResult CollComm::CommGrow(
             Hccl::ROOTINFO_IDENTIFIER_MAX_LENGTH),
         HCCL_E_PARA);
 
-    // 两路径 config（与 Shrink 一致）
-    HcclCommConfig subConfig;
-    bool inheritParentConfig = false;
-    if (config != nullptr) {
-        subConfig = *config;
-    } else {
-        subConfig = this->GetHcclCommConfig();
-        inheritParentConfig = true;
-    }
     CHK_SAFETY_FUNC_RET(
         memcpy_s(subConfig.hcclCommName, COMM_NAME_MAX_LENGTH, identifierNew.c_str(), identifierNew.size() + 1));
 
@@ -2368,8 +2367,7 @@ HcclResult CollComm::CommGrow(
     derivationInfo.isGrow = true;
     derivationInfo.rootHandle = GetCollCommRootHandle();
     CHK_PRT_RET(
-        derivationInfo.rootHandle.listenPort == HCCL_INVALID_PORT || derivationInfo.rootHandle.rootRankId == UINT32_MAX
-            || derivationInfo.rootHandle.rootRankId >= nRanks,
+        derivationInfo.rootHandle.listenPort == HCCL_INVALID_PORT || derivationInfo.rootHandle.rootRankId >= nRanks,
         HCCL_ERROR(
             "[%s] invalid rootHandle, rankId[%u], nRanks[%u].", __func__, derivationInfo.rootHandle.rootRankId, nRanks),
         HCCL_E_INTERNAL);
@@ -2381,7 +2379,7 @@ HcclResult CollComm::CommGrow(
     static const std::vector<uint32_t> emptySurvivorRanks;
     std::unique_ptr<CollComm> derivedComm;
     DerivedCommParams params{
-        emptySurvivorRanks,         myNewRank,      identifierNew, subConfig, derivationInfo, inheritParentConfig,
+        emptySurvivorRanks,         myNewRank,      identifierNew, subConfig, derivationInfo, false,
         CollCommInitMode::fullMode, mergedRankTable};
     CHK_RET(CreateDerivedComm(derivedComm, params));
 
@@ -2457,7 +2455,7 @@ HcclResult CollComm::CreateCommunicatorForNewRank(
     params.commDepth = 0;
 
     if (config != nullptr) {
-        result.subConfig = *config;
+        CHK_RET(ReadHcclCommConfig(config, result.subConfig));
     } else {
         InitDefaultHcclCommConfig(result.subConfig);
     }
@@ -2484,13 +2482,20 @@ HcclResult CollComm::CommGrowNewRank(
     std::unique_ptr<CollComm>& newCollComm)
 {
     HCCL_INFO("[%s] START. nRanks[%u], rank[%u], rootInfo[non-null(new-rank-join)].", __func__, nRanks, rank);
+    HcclCommConfig subConfig{};
+    if (config != nullptr) {
+        CHK_RET(ReadHcclCommConfig(config, subConfig));
+    } else {
+        InitDefaultHcclCommConfig(subConfig);
+    }
+
     // 1. 拓扑探测 + 全量收集
     GrowNewRankDetectResult detectResult;
     CHK_RET(DetectRankTableForNewRank(nRanks, rank, rootInfo, detectResult));
 
     // 2. 创建 HcclCommunicator，提取 rankGraph / cclBuffer
     GrowNewRankCommResult commResult;
-    CHK_RET(CreateCommunicatorForNewRank(nRanks, rank, detectResult, config, commResult));
+    CHK_RET(CreateCommunicatorForNewRank(nRanks, rank, detectResult, &subConfig, commResult));
 
     // 3. 组装 CollComm
     std::string identifierNew = BuildIdentifierFromRootHandle(detectResult.newRootHandle);
@@ -2537,12 +2542,11 @@ HcclResult CollComm::CommGrowNewRank(
 
     const Hccl::HcclRootHandleV2& detectedRootHandle = detectResult.reselectDetect->GetRootHandleInfo();
     CHK_PRT_RET(
-        detectedRootHandle.listenPort == HCCL_INVALID_PORT || detectedRootHandle.rootRankId == UINT32_MAX
-            || detectedRootHandle.rootRankId >= nRanks,
+        detectedRootHandle.listenPort == HCCL_INVALID_PORT || detectedRootHandle.rootRankId >= nRanks,
         HCCL_ERROR("[%s] invalid rootHandle, rankId[%u], nRanks[%u].", __func__, detectedRootHandle.rootRankId, nRanks),
         HCCL_E_INTERNAL);
     newCollComm->SetRootHandle(detectedRootHandle);
-    // 派生身份初始化：从 rootHandle 的谱系字段回填 topParentIdentifier_/generationIndex_，
+    // 从 rootHandle 的谱系字段回填 topParentIdentifier_/generationIndex_，
     CHK_RET(newCollComm->InitDerivationFields());
     newCollComm->SetRankInfoDetect(detectResult.reselectDetect);
     HCCL_INFO("[%s] root rankId resolved[%u] from rootHandle broadcast.", __func__, detectedRootHandle.rootRankId);

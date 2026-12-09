@@ -122,7 +122,7 @@ HcclResult RankInfoDetect::WaitForNextBroadcast(RankTableInfo& rankTable, uint32
     CHK_RET(rankInfoDetectClient->WaitForNextBroadcast(rankTable, expectedRankCount));
     rankTable_ = rankTable;
     const u32 broadcastRootRankId = rankInfoDetectClient->GetRootRankId();
-    if (broadcastRootRankId != UINT32_MAX) {
+    if (broadcastRootRankId != INVALID_RANK_ID) {
         rootHandle_.rootRankId = broadcastRootRankId;
     }
     return HCCL_SUCCESS;
@@ -472,7 +472,7 @@ HcclResult RankInfoDetect::SetupAgent(u32 rankSize, u32 rankId, const HcclRootHa
     rankInfoDetectClient->SetNetLayerSelection(netLayerSelection_);
     CHK_RET(rankInfoDetectClient->Setup(rankTable_));
     const u32 broadcastRootRankId = rankInfoDetectClient->GetRootRankId();
-    if (broadcastRootRankId != UINT32_MAX) {
+    if (broadcastRootRankId != INVALID_RANK_ID) {
         rootHandle_.rootRankId = broadcastRootRankId;
     }
 
