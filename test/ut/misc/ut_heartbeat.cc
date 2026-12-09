@@ -969,6 +969,17 @@ TEST_F(HeartBeatTest, ut_ClearAllCqeErr)
     GlobalMockObject::verify();
 }
 
+TEST_F(HeartBeatTest, ut_BroadcastCqeErr_IdentifierNotInMap)
+{
+    // rankMapForRetryAgent 中不存在该 identifier 时，BroadcastCqeErr/ClearAllCqeErr 须安全返回，
+    // 不得解引用 find() 返回的 end() 迭代器。
+    // 注意：identifier 必须是其它用例从未写入过的值，该 map 无清理逻辑，会跨用例残留。
+    const std::string unusedId = "comm_id_never_saved_by_any_test";
+
+    EXPECT_EQ(Heartbeat::GetInstance(0).BroadcastCqeErr(unusedId), HCCL_SUCCESS);
+    EXPECT_EQ(Heartbeat::GetInstance(0).ClearAllCqeErr(unusedId), HCCL_SUCCESS);
+}
+
 TEST_F(HeartBeatTest, ut_ClearCqeErr1)
 {
     // 清除不存在的通信域中的数据

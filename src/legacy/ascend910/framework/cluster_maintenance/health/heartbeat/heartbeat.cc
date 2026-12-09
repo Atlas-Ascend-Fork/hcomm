@@ -2001,19 +2001,22 @@ HcclResult Heartbeat::BroadcastCqeErr(const std::string& identifier)
     u32 cqeSize = 0;
     std::unique_lock<std::mutex> qpnMaplock(qpnMapMutexForRetry_);
     auto search = rankMapForRetryAgent.find(identifier);
-    if (search != rankMapForRetryAgent.end()) {
-        if (search->second.size() > 0) {
-            cqeSize = search->second.size();
-            for (auto& qpInfo : search->second) {
-                for (auto qpnset : qpInfo.second) {
-                    PrintAndBroadCastErrorCqe(qpnset);
-                    HCCL_RUN_INFO(
-                        "[BroadcastCqeErr][item]remoteIp[%s] remoteRank[%u] status[%u] qpn[%u]",
-                        qpnset.cqeInfo.remoteIp.GetReadableAddress(), qpInfo.first, qpnset.cqeInfo.status, qpnset.qpn);
-                }
+    if (search == rankMapForRetryAgent.end()) {
+        HCCL_RUN_INFO(
+            "[Heartbeat][BroadcastCqeErr]identifier[%s] is not found, no cqe err to clear", identifier.c_str());
+        return HCCL_SUCCESS;
+    }
+    if (search->second.size() > 0) {
+        cqeSize = search->second.size();
+        for (auto& qpInfo : search->second) {
+            for (auto qpnset : qpInfo.second) {
+                PrintAndBroadCastErrorCqe(qpnset);
+                HCCL_RUN_INFO(
+                    "[BroadcastCqeErr][item]remoteIp[%s] remoteRank[%u] status[%u] qpn[%u]",
+                    qpnset.cqeInfo.remoteIp.GetReadableAddress(), qpInfo.first, qpnset.cqeInfo.status, qpnset.qpn);
             }
-            search->second.clear();
         }
+        search->second.clear();
     }
     // 查询剩余量，一般为0
     HCCL_RUN_INFO(
@@ -2028,11 +2031,14 @@ HcclResult Heartbeat::ClearAllCqeErr(const std::string& identifier)
     std::unique_lock<std::mutex> qpnMaplock(qpnMapMutexForRetry_);
     u32 cqeSize = 0;
     auto search = rankMapForRetryAgent.find(identifier);
-    if (search != rankMapForRetryAgent.end()) {
-        if (search->second.size() > 0) {
-            cqeSize = search->second.size();
-            search->second.clear();
-        }
+    if (search == rankMapForRetryAgent.end()) {
+        HCCL_RUN_INFO(
+            "[Heartbeat][ClearAllCqeErr]identifier[%s] is not found, no cqe err to clear", identifier.c_str());
+        return HCCL_SUCCESS;
+    }
+    if (search->second.size() > 0) {
+        cqeSize = search->second.size();
+        search->second.clear();
     }
     // 查询剩余量，一般为0
     HCCL_RUN_INFO(
