@@ -284,6 +284,7 @@ HcclResult RankInfoDetectScalable::SetupScalableRoot(HcclScalableRootHandleV2& o
 void RankInfoDetectScalable::ScalableServerWorker(ErrContextPub errorContext)
 {
     hrtErrMSetErrorContextPub(errorContext);
+    SetThreadName("Hccl_ScaleServ");
     HCCL_INFO(
         "[RankInfoDetectScalable::%s] start, identifier[%s], deviceLogicId[%d].", __func__, rootHandle_.identifier,
         devLogicId_);

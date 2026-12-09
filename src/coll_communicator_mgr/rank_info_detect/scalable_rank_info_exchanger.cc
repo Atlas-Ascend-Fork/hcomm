@@ -23,6 +23,7 @@
 #include "orion_adapter_rts.h"
 #include "rank_info_utils.h"
 #include "root_group_strategy.h"
+#include "sal.h"
 #include "socket_agent.h"
 #include "whitelist.h"
 
@@ -347,6 +348,7 @@ HcclResult ScalableRankInfoExchanger::RunPeerExchange(u32 timeoutSec)
         EXCEPTION_CATCH(
             acceptThread = std::thread([this, &acceptRet, errorContext, timeoutSec] {
                 hrtErrMSetErrorContextPub(errorContext);
+                SetThreadName("Hccl_ScaleAcc");
                 acceptRet = AcceptSmallerRoots(timeoutSec);
             }),
             return HCCL_E_MEMORY);

@@ -76,6 +76,7 @@ HcclResult RankInfoDetect::TriggerGrowCollect(u32 newRankCount, RankTableInfo& m
         EXCEPTION_CATCH(
             (serviceThread_ = std::thread([service, listenPort, errorContext, devLogicIdCopy]() {
                  hrtErrMSetErrorContextPub(errorContext);
+                 SetThreadName("Hccl_CommGrow");
                  HCCL_INFO("[RankInfoDetect] grow loop thread start, listenPort[%u].", listenPort);
 
                  HcclResult ret = HrtSetDevice(devLogicIdCopy);
@@ -484,6 +485,7 @@ HcclResult RankInfoDetect::SetupRankInfoDetectService(
     [[maybe_unused]] vector<RaSocketWhitelist> wlistInfo)
 {
     hrtErrMSetErrorContextPub(errorContext);
+    SetThreadName("Hccl_DetectServ");
     HCCL_INFO(
         "[RankInfoDetect::%s] start, devLogicId[%d], devPhyId[%u], identifier[%s].", __func__, devLogicId, devPhyId,
         identifier.c_str());

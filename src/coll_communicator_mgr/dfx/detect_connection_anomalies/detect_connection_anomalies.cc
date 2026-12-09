@@ -236,7 +236,7 @@ HcclResult DetectConnectionAnomalies::Detect()
 
 void DetectConnectionAnomalies::DetectMonitor()
 {
-    SetThreadName("DcaMonitor");
+    SetThreadName("Hccl_DcaMon");
     while (threadRunning_.load()) {
         GetLocalIpQueue(); // server 侧：本端 IP 队列 → 每 IP 一条 server 线程
         GetPeerIpQueue();  // client 侧：失败对端队列 → 每 peer 一条 client 线程
@@ -304,7 +304,7 @@ DetectConnectionAnomalies::BuildLocalPortInfo(const LocalIpInfo& localInfo) cons
 HcclResult DetectConnectionAnomalies::ServerDetectThread(const LocalIpInfo& localInfo)
 {
     // 每个 server 线程只操作自己 localIp 的 socket
-    SetThreadName("DcaDetectServer");
+    SetThreadName("Hccl_DcaServer");
     if (deviceLogicId_ >= 0) {
         CHK_RET(Hccl::HrtSetDevice(deviceLogicId_));
     }
@@ -460,7 +460,7 @@ HcclResult DetectConnectionAnomalies::BroadcastToSockets(
 
 HcclResult DetectConnectionAnomalies::ClientDetectThread(const DcaPeerInfo& peer)
 {
-    SetThreadName("DcaDetectClient");
+    SetThreadName("Hccl_DcaClient");
     if (deviceLogicId_ >= 0) {
         CHK_RET(Hccl::HrtSetDevice(deviceLogicId_));
     }

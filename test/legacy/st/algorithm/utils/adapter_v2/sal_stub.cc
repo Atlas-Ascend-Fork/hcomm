@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include "sal.h"
 #include "log.h"
+#include <pthread.h>
 
 namespace Hccl {
 
@@ -96,3 +97,6 @@ HcclResult sal_memset(void* dest, size_t destMaxSize, int c, size_t count)
 }
 
 } // namespace Hccl
+
+// sal_pub.h 声明的全局接口在本目标链接集中无对应实现(产品侧定义于 Hccl 命名空间), 此处提供桩实现
+void SetThreadName(const std::string& threadStr) { (void)pthread_setname_np(pthread_self(), threadStr.c_str()); }

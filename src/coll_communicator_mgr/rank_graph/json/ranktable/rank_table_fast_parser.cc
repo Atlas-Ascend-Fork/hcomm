@@ -21,6 +21,7 @@
 #include <atomic>
 #include <set>
 #include "log.h"
+#include "sal_pub.h"
 #include "adapter_error_manager_pub.h"
 #include "common/hccl_log_keywords_pub.h"
 #include "ip_address.h"
@@ -1892,7 +1893,8 @@ namespace {
         std::atomic<size_t> nextChunk{0};
         std::atomic<bool> workerFailed{false};
         std::vector<char> chunkOk(chunks.size(), 0);
-        auto worker = [&text, &chunks, &partRanks, &nextChunk, &chunkOk, &workerFailed]() {
+        auto worker = [&text, &chunks, &partRanks, &nextChunk, &chunkOk, &workerFailed](size_t threadIdx) {
+            SetThreadName("Hccl_FParse_" + std::to_string(threadIdx));
             // 并行失败会回退串行路径统一报错, worker 内抑制字段级 RPT, 避免并发上报与回退后的重复上报
             gSuppressFastFieldReport = true;
             try {
@@ -1911,7 +1913,7 @@ namespace {
         pool.reserve(threadNum);
         try {
             for (size_t i = 0; i < threadNum; ++i) {
-                pool.emplace_back(worker);
+                pool.emplace_back(worker, i);
             }
         } catch (const std::exception&) {
             JoinThreads(pool);
