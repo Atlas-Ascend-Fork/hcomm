@@ -12,7 +12,6 @@
 #define EDGE_INFO_LEGACY950_H
 
 #include <string>
-#include <unordered_map>
 #include <set>
 #include "types.h"
 #include "topo_common_types.h"
@@ -57,10 +56,6 @@ public:
     void GetBinStream(Hccl::BinaryStream& binaryStream) const;
 
 private:
-    const static std::unordered_map<std::string, Hccl::LinkProtocol> strToLinkProtocol;
-    const static std::unordered_map<std::string, Hccl::TopoType> strToTopoType;
-    const static std::unordered_map<std::string, Hccl::LinkType> strToLinkType;
-    const static std::unordered_map<std::string, Hccl::AddrPosition> strToAddrPosition;
     bool CompareEndpoints(const EdgeInfo& other) const;
     std::string DescribePorts(std::set<std::string> ports) const;
 };
