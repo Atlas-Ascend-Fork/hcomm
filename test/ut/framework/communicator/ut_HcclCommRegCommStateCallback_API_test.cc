@@ -114,3 +114,33 @@ TEST_F(
 
     Ut_Comm_Destroy(comm);
 }
+
+TEST_F(
+    HcclCommRegCommStateCallbackTest,
+    Ut_HcclCommRegCommStateCallbackTest_When_RegNameIsInvalid_Expect_ReturnIsHCCL_E_PARA)
+{
+    UT_COMM_CREATE_DEFAULT(comm);
+
+    std::string regName = std::string(161, 'a');
+    HcclResult ret = HcclCommRegCommStateCallback(regName.c_str(), ClearCallBack, nullptr);
+    EXPECT_EQ(ret, HCCL_E_PARA);
+
+    regName = "";
+    ret = HcclCommRegCommStateCallback(regName.c_str(), ClearCallBack, nullptr);
+    EXPECT_EQ(ret, HCCL_E_PARA);
+
+    Ut_Comm_Destroy(comm);
+}
+
+TEST_F(
+    HcclCommRegCommStateCallbackTest,
+    Ut_HcclCommRegCommStateCallbackTest_When_RegNameIsValid_Expect_ReturnIsHCCL_SUCCESS)
+{
+    UT_COMM_CREATE_DEFAULT(comm);
+
+    std::string regName = std::string(160, 'b');
+    HcclResult ret = HcclCommRegCommStateCallback(regName.c_str(), ClearCallBack, nullptr);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+
+    Ut_Comm_Destroy(comm);
+}

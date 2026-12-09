@@ -32,7 +32,7 @@ HcclResult HcclCommRegCommStateCallback(const char *regName, HcclCommStateCallba
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| regName | 输入 | 注册的名称。<br>const char*类型，最大长度不超过160字节。 |
+| regName | 输入 | 注册的名称。<br>const char*类型，长度范围：\[1, 160\]字节，不含结束符。 |
 | cb | 输入 | 需要注册到HCOMM回调函数的类型，HcclCommStateCallback类型的定义可参见[HcclCommStateCallback](./data_type_definition/HcclCommStateCallback.md)。 |
 | args | 输入 | 回调函数传入的用户上下文指针。 |
 
@@ -42,7 +42,7 @@ HcclResult HcclCommRegCommStateCallback(const char *regName, HcclCommStateCallba
 
 ## 约束说明
 
-注册的回调函数会在调用[HcclCommResume](./HcclCommResume.md)（恢复阶段）和 [HcclCommDestroy](./HcclCommDestroy.md)（销毁阶段）的前后被调用，具体阶段由[HcclCommStatePhase](./data_type_definition/HcclCommStatePhase.md)枚举值标识。
+注册的回调函数会在调用[HcclCommResume](./HcclCommResume.md)（恢复阶段）和 [HcclCommDestroy](./HcclCommDestroy.md)（销毁阶段）的前后被调用，具体阶段由[HcclCommStatePhase](./data_type_definition/HcclCommStatePhase.md)枚举值标识。其中HCCL_COMM_STATE_PHASE_RESUME_PRE暂未实现，作为预留状态。
 
 ## 调用示例
 
