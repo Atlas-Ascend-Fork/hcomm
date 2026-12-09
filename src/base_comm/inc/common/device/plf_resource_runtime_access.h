@@ -15,6 +15,8 @@
 #include "hccl/base.h"
 
 // base_comm 内部桥接头：仅用于 legacy 资源层迁移期，不对外暴露。
+// 当前使用方：legacy rtsq（等环空、等 db slot）与 base_comm CpuDeviceSqSubmitter（环满冲刷）；
+// 桥接头删除前需把 dispatch 入口下沉到正式头。
 #ifdef HCOMM_PLF_RESOURCE
 #include <atomic>
 #include "common/device/plf_resource_runtime_pub.h"

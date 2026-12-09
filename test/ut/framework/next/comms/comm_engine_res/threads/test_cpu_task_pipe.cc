@@ -1497,6 +1497,31 @@ TEST_F(TestCpuTaskPipe, Ut_SqSubmitter_Submit_When_RingFull_Expect_Timeout)
     EXPECT_EQ(0u, taskId);
 }
 
+TEST_F(TestCpuTaskPipe, Ut_IsDispatchFailureRecoverable_When_NotSupport_Expect_True)
+{
+    EXPECT_TRUE(IsDispatchFailureRecoverable(HCCL_E_NOT_SUPPORT));
+}
+
+TEST_F(TestCpuTaskPipe, Ut_IsDispatchFailureRecoverable_When_Internal_Expect_False)
+{
+    EXPECT_FALSE(IsDispatchFailureRecoverable(HCCL_E_INTERNAL));
+}
+
+TEST_F(TestCpuTaskPipe, Ut_CalcSqFullTimeoutMs_When_Zero_Expect_Unlimited)
+{
+    EXPECT_EQ(UINT32_MAX, CalcSqFullTimeoutMs(0U));
+}
+
+TEST_F(TestCpuTaskPipe, Ut_CalcSqFullTimeoutMs_When_NormalSeconds_Expect_MilliSeconds)
+{
+    EXPECT_EQ(1856000U, CalcSqFullTimeoutMs(1856U));
+}
+
+TEST_F(TestCpuTaskPipe, Ut_CalcSqFullTimeoutMs_When_Overflow_Expect_ClampToMax)
+{
+    EXPECT_EQ(UINT32_MAX, CalcSqFullTimeoutMs(UINT32_MAX));
+}
+
 TEST_F(TestCpuTaskPipe, Ut_SqSubmitter_When_ProducerConsumer_Expect_SameSlotIndex)
 {
     FakeDputag mem;
