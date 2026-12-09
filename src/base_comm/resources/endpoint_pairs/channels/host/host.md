@@ -198,7 +198,7 @@ sequenceDiagram
 
 ### QP-first两级切片读写（`Write`/`Read`/`WriteWithNotify`）
 
-数据面入口统一走`PostRdmaOpAllQps`，第一级按QP划分数据，第二级在每个QP内按硬件单WR上限逐片单次下发（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:810-839`、`832-914`）。
+数据面入口统一走`PostRdmaOpAllQps`，第一级按QP划分数据，第二级在每个QP内按硬件单WR上限逐片单次下发（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:829-879`、`881-957`）。
 
 ```mermaid
 sequenceDiagram
@@ -216,10 +216,10 @@ sequenceDiagram
     else 非 0 长度
         HR->>AQ: PostRdmaOpAllQps(caller, opcode, localAddr, remoteAddr, len, immData)
         AQ->>AQ: qpInfos = GetQpInfos()
+        AQ->>AQ: FindLocalBuffer / FindRemoteBuffer（整段一次，得到 lkey/rmtIdx）
         AQ->>AQ: chunkSizePerQp = max(qpThreshold, ceil(len/qpNum))
         loop 每个 QP
-            AQ->>OP: PostRdmaMemOp(qpRef, 本 QP 的 [offset, chunkLen))
-            OP->>OP: FindLocalBuffer / FindRemoteBuffer
+            AQ->>OP: PostRdmaMemOp(qpRef, 本 QP 的 [offset, chunkLen), lkey, rmtIdx)
             OP->>OP: sliceSize = maxMsgSize_
             loop 每个 WR 片
                 OP->>PS: PostAndCheckSend(signaled = isTail)
@@ -235,16 +235,16 @@ sequenceDiagram
 
 **切片与标志规则**
 
-- 第一级：`chunkSizePerQp = max(qpThreshold, ceil(len/qpNum))`；分配不到数据的QP仍需下发一个空WR，保证每个QP都有CQE（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:818-824`）。
-- 第二级：`wrNum = (len == 0) ? 1 : DivCeil(len, maxMsgSize_)`；尾片使用入口传入的`opcode`，中间片统一为普通`IBV_WR_RDMA_WRITE`/`IBV_WR_RDMA_READ`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:871-912`）。
-- 标志位：尾片固定`IBV_SEND_SIGNALED | IBV_SEND_FENCE`；`fenceFlag_`为true时首片额外加`IBV_SEND_FENCE`；中间片无标志（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:883-888`）。
-- CQE契约：只有尾片产生CQE，`PostAndCheckSend`仅在`signaled == true`时累加`wqeNums_`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:769-807`）。
-- `len == 0`：通道已初始化（`maxMsgSize_`非0）时`Write`/`Read`直接返回成功，不产生WR/CQE，也不清`fenceFlag_`；上限为0时返回`HCCL_E_INTERNAL`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:921-952`）；`WriteWithNotify`的`len == 0`仍按每QP空WR下发。
-- `imm_data`编码（仅原生模式的notify WR）：`WriteWithNotify`/`WriteReduceWithNotify`/`NotifyRecord`在原生模式下携带的notify WR直接用原始`dpuNotifyId`作为`imm_data`；仅`WriteReduceWithNotify`的尾片在原始值上置bit24表示record语义（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:1865`）。`NotifyWait`原生模式仅比较低24bit（忽略bit24与驱动高位）。Hybrid模式的`NotifyRecord`/`WriteWithNotify`走内存语义（普通`IBV_WR_RDMA_WRITE`写对端notify内存），不携带immediate。
+- 第一级：`chunkSizePerQp = max(qpThreshold, ceil(len/qpNum))`；分配不到数据的QP仍需下发一个空WR，保证每个QP都有CQE（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:850-852`）。整段`[localAddr, len)`/`[remoteAddr, len)`的`FindLocalBuffer`/`FindRemoteBuffer`在切片前一次性完成（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:841-846`）。
+- 第二级：`wrNum = (len == 0) ? 1 : DivCeil(len, maxMsgSize_)`；尾片使用入口传入的`opcode`，中间片统一为普通`IBV_WR_RDMA_WRITE`/`IBV_WR_RDMA_READ`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:905-951`）。
+- 标志位：尾片固定`IBV_SEND_SIGNALED`（产生CQE）；`FENCE`规则：多WR（`len > maxMsgSize_`）时尾片置`IBV_SEND_FENCE`；强制保序（`fenceFlag_ == true`，`ChannelFence`后首个操作）时，单WR的唯一片、多WR的首片额外置`IBV_SEND_FENCE`；中间片无标志（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:916-925`）。
+- CQE契约：只有尾片产生CQE，`PostAndCheckSend`仅在`signaled == true`时累加`wqeNums_`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:790-827`）。
+- `len == 0`：通道已初始化（`maxMsgSize_`非0）时`Write`/`Read`直接返回成功，不产生WR/CQE，也不清`fenceFlag_`；上限为0时返回`HCCL_E_INTERNAL`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:965`、`:981`）；`WriteWithNotify`的`len == 0`仍按每QP空WR下发。
+- `imm_data`编码（仅原生模式的notify WR）：`WriteWithNotify`/`WriteReduceWithNotify`/`NotifyRecord`在原生模式下携带的notify WR直接用原始`dpuNotifyId`作为`imm_data`；仅`WriteReduceWithNotify`的尾片在原始值上置bit24表示record语义（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:1903`）。`NotifyWait`原生模式仅比较低24bit（忽略bit24与驱动高位）。Hybrid模式的`NotifyRecord`/`WriteWithNotify`走内存语义（普通`IBV_WR_RDMA_WRITE`写对端notify内存），不携带immediate。
 
 ### inline-reduce 写（`WriteReduceWithNotify`）
 
-`WriteReduceWithNotify`在QP-first两级切片的基础上做元素对齐，并通过hns驱动扩展接口`ibv_ext_post_send`下发带inline-reduce属性的WR（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:1937-2061`）。
+`WriteReduceWithNotify`在QP-first两级切片的基础上做元素对齐，并通过hns驱动扩展接口`ibv_ext_post_send`下发带inline-reduce属性的WR（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:1957-2083`）。
 
 ```mermaid
 sequenceDiagram
@@ -275,10 +275,10 @@ sequenceDiagram
 
 **inline-reduce 规则**
 
-- 切片：第一级每QP承担`max(qpThreshold, ceil(len/qpNum))`字节，并按`elemSize`上取整到元素边界，保证各QP容量之和覆盖全部`len`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:2047-2049`）；第二级在本QP内按`maxReduceChunk = (maxMsgSize_ / elemSize) * elemSize`切片（源码：`...:1878-1891`）。
-- opcode：中间片为`IBV_WR_RDMA_WRITE`，尾片为`IBV_WR_RDMA_WRITE_WITH_IMM`，两者的bit8同时置inline-reduce语义位；`reduce_op`/`reduce_type`经`ibv_post_send_ext_attr`传入驱动（源码：`...:1856-1881`、`...:2058-2114`）。
-- 完成标志：仅尾片（`withNotify == true`）置`IBV_SEND_SIGNALED | IBV_SEND_FENCE`并计入`wqeNums_`，中间片无完成标志、不计入，保证`wqeNums_`与CQE数一致（源码：`...:1860`、`...:2127-2135`）。
-- 不可重放：只要已有WR成功下发，后续`HCCL_E_AGAIN`统一转为`HCCL_E_NETWORK`，避免上层重放导致同一区间重复规约与重复递增notify（源码：`...:2061-2066`）。
+- 切片：第一级每QP承担`max(qpThreshold, ceil(len/qpNum))`字节，并按`elemSize`上取整到元素边界，保证各QP容量之和覆盖全部`len`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:2085-2087`）；第二级在本QP内按`maxReduceChunk = (maxMsgSize_ / elemSize) * elemSize`切片（源码：`...:1916`）。
+- opcode：中间片为`IBV_WR_RDMA_WRITE`，尾片为`IBV_WR_RDMA_WRITE_WITH_IMM`，两者的bit8同时置inline-reduce语义位；`reduce_op`/`reduce_type`经`ibv_post_send_ext_attr`传入驱动（源码：`...:1881-1907`、`...:2113-2175`）。
+- 完成标志：仅尾片（`withNotify == true`）置`IBV_SEND_SIGNALED | IBV_SEND_FENCE`并计入`wqeNums_`，中间片无完成标志、不计入，保证`wqeNums_`与CQE数一致（源码：`...:1898`、`...:2169-2173`）。
+- 不可重放：只要已有WR成功下发，后续`HCCL_E_AGAIN`统一转为`HCCL_E_NETWORK`，避免上层重放导致同一区间重复规约与重复递增notify（源码：`...:2099-2104`）。
 - 驱动依赖：`ibv_ext_post_send`按`libhrn5.so`懒加载（`RTLD_NOW | RTLD_GLOBAL`），库缺失时返回`HCCL_E_NOT_SUPPORT`（源码：`...:84-105`）。
 
 ### 通知记录与等待（`NotifyRecord`/`NotifyWait`）
@@ -359,7 +359,7 @@ sequenceDiagram
 ```
 
 - `ChannelDrain`只等待并返回`WaitForWqeCompletion`的结果（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:971-983`）。
-- `WaitForWqeCompletion`的超时取`ExecTimeOut`减5秒；`WaitForSingleQpWqeCompletion`在中止标志（`IsCpuAbortFlagSet`）置位时提前返回`HCCL_E_SUSPENDING`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:2198-2199`）。
+- `WaitForWqeCompletion`的超时取`ExecTimeOut`减5秒；`WaitForSingleQpWqeCompletion`在中止标志（`IsCpuAbortFlagSet`）置位时提前返回`HCCL_E_SUSPENDING`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:2236-2237`、`:2253-2258`）。
 
 ### Hybrid模式建链与数据面
 
@@ -486,7 +486,7 @@ classDiagram
         +ChannelFence() HcclResult
         +ChannelDrain() HcclResult
         -PostRdmaOpAllQps() HcclResult
-        -PostRdmaMemOp() HcclResult
+        -PostRdmaMemOp(PostRdmaOpCtx) HcclResult
         -PrepareReduceWrResource() HcclResult
         -PostReduceOp(ReduceOpCtx) HcclResult
         -PostAndCheckSend() HcclResult
@@ -619,8 +619,8 @@ classDiagram
 | `GetHcclBuffer` | 公有（对外） | [out] `addr`、[out] `size` | `HcclResult` | 返回第0个远端buffer的地址与大小 |
 | `GetStatus`/`ProcessStatus`/`Describe` | 公有（对外） | 见上/无 | `HcclResult`/`std::string` | 状态转换、状态判定与调试描述 |
 | `SetDfxCallback` | 公有（对外） | [in] `callback` | `HcclResult` | 保存DFX回调，后续`ReportDfxTaskEnd`调用 |
-| `PostRdmaOpAllQps` | 私有 | [in] `caller`、`opcode`、`localAddr`、`remoteAddr`、`len`、`immData` | `HcclResult` | 第一级按QP划分数据并逐QP调用`PostRdmaMemOp` |
-| `PostRdmaMemOp` | 私有 | [in] `caller`、`opcode`、`qpRef`、`localAddr`、`remoteAddr`、`len`、`immData` | `HcclResult` | 第二级按`maxMsgSize_`切片并逐WR下发；`qpRef`复用`PostRdmaOpAllQps`已取的QP句柄，避免每QP重复`GetQpInfos()` |
+| `PostRdmaOpAllQps` | 私有 | [in] `caller`、`opcode`、`localAddr`、`remoteAddr`、`len`、`immData` | `HcclResult` | 先对整段做`FindLocalBuffer`/`FindRemoteBuffer`，再按QP划分数据并逐QP调用`PostRdmaMemOp` |
+| `PostRdmaMemOp` | 私有 | [in] `ctx`（`PostRdmaOpCtx`：caller/opcode/qpRef/地址/len/immData/lkey/rmtIdx） | `HcclResult` | 第二级按`maxMsgSize_`切片并逐WR下发；`qpRef`复用`PostRdmaOpAllQps`已取的QP句柄，`lkey`/`rmtIdx`由整段一次性查找传入 |
 | `PostAndCheckSend` | 私有 | [in] `qp`、`qpIdx`、`caller`、`wr`、`signaled` | `HcclResult` | 封装`ibv_post_send`；仅在`signaled`为true时累加`wqeNums_` |
 | `PrepareReduceWrResource` | 私有 | [in] `dst`、`src`、`len`、`withNotify`、`dpuNotifyId`、`lkey`、`rmtIdx`、[out] `reduceWr` | `HcclResult` | 构造inline-reduce WR：尾片（`withNotify`）用`WRITE_WITH_IMM`并编码notify imm且置`SIGNALED\|FENCE`；中间片为普通`WRITE`、无完成标志 |
 | `PostReduceOp` | 私有 | [in] `ctx`（`ReduceOpCtx`：caller/qpRef/地址/len/elemSize/reduce映射/notifyId/lkey/rmtIdx/anyPosted） | `HcclResult` | 在单QP内按`maxReduceChunk`元素对齐切片并逐WR通过`PostAndCheckSendExt`下发；`elemSize==0`前置校验 |
@@ -691,13 +691,13 @@ classDiagram
 
 1. **单WR上限**：Read/Write/WRITE_WITH_IMM共用`maxMsgSize_`；来自`CpuRoceEndpoint::GetCapabilities`（最终由`RaRdevGetAttr`查询），为0时`ParseInputParam`返回`HCCL_E_PARA`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:252-259`）。
 2. **QP数量**：`lbMax_ > 0`且`queueNum == 1`时按`lbMax_`建立连接，否则按`queueNum`建立；`wqeNums_`初始化为`connNum_`个0（源码：`HostCpuRoceChannel::BuildConnection()`）。
-3. **第一级切片**：`chunkSizePerQp = max(qpThreshold, ceil(len/qpNum))`，分配到0长度的QP仍下发空WR（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:818-824`）。
-4. **第二级切片**：`wrNum = DivCeil(len, maxMsgSize_)`；`len == 0`时`wrNum = 1`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:873`）。
-5. **尾片标志**：尾片固定`IBV_SEND_SIGNALED | IBV_SEND_FENCE`；强制保序时（`fenceFlag_ == true`）首片额外加`IBV_SEND_FENCE`；中间片无标志（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:883-888`）。
-6. **CQE记账**：`wqeNums_`只统计会产生CQE的尾片WR；`ChannelFence`/`ChannelDrain`按该计数轮询`sendCq`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:804`、`2182-2205`、`955-983`）。
-7. **零长度语义**：`Write`/`Read`的`len == 0`在通道已初始化（`maxMsgSize_`非0）时为no-op（不post、不产生CQE、不清`fenceFlag_`），上限为0时返回`HCCL_E_INTERNAL`；`WriteWithNotify`的`len == 0`仍按每QP空WR下发；`WriteReduceWithNotify`的`len == 0`视为非法参数返回`HCCL_E_PARA`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:930`、`946`、`873-881`、`1985-1990`）。
-8. **inline-reduce切片**：`elemSize`由`dataType`映射得到，`len % elemSize != 0`返回`HCCL_E_PARA`；第一级每QP字节数按`elemSize`上取整，第二级按`maxReduceChunk = (maxMsgSize_ / elemSize) * elemSize`对齐，保证各QP容量之和覆盖全部`len`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:1933-1934`、`2047-2049`、`1878-1891`）。
-9. **inline-reduce完成记账**：仅尾片置`IBV_SEND_SIGNALED | IBV_SEND_FENCE`并计入`wqeNums_`，中间片无完成标志、不计入；`inline-reduce`不可重放，已下发WR后的`E_AGAIN`转为`HCCL_E_NETWORK`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:1860`、`2127-2135`、`2061-2066`）。
+3. **第一级切片**：`chunkSizePerQp = max(qpThreshold, ceil(len/qpNum))`，分配到0长度的QP仍下发空WR（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:850-852`）；整段`[localAddr, len)`/`[remoteAddr, len)`的`FindLocalBuffer`/`FindRemoteBuffer`在切片前一次性完成（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:841-846`），因此`Write`/`Read`/`WriteWithNotify`要求整段落在同一条已注册本地/远端buffer内，跨多条注册记录时返回`HCCL_E_NOT_FOUND`。
+4. **第二级切片**：`wrNum = DivCeil(len, maxMsgSize_)`；`len == 0`时`wrNum = 1`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:905`）。
+5. **尾片标志**：尾片固定`IBV_SEND_SIGNALED`（产生CQE）；`FENCE`规则：多WR（`len > maxMsgSize_`）时尾片置`IBV_SEND_FENCE`；强制保序时（`fenceFlag_ == true`，`ChannelFence`后首个操作），单WR的唯一片、多WR的首片额外置`IBV_SEND_FENCE`；中间片无标志（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:916-925`）。
+6. **CQE记账**：`wqeNums_`只统计会产生CQE的尾片WR；`ChannelFence`/`ChannelDrain`按该计数轮询`sendCq`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:790-827`、`:2220-2277`、`:991-1020`）。
+7. **零长度语义**：`Write`/`Read`的`len == 0`在通道已初始化（`maxMsgSize_`非0）时为no-op（不post、不产生CQE、不清`fenceFlag_`），上限为0时返回`HCCL_E_INTERNAL`；`WriteWithNotify`的`len == 0`仍按每QP空WR下发；`WriteReduceWithNotify`的`len == 0`视为非法参数返回`HCCL_E_PARA`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:965`、`:981`、`:905`、`:2024`）。
+8. **inline-reduce切片**：`elemSize`由`dataType`映射得到，`len % elemSize != 0`返回`HCCL_E_PARA`；第一级每QP字节数按`elemSize`上取整，第二级按`maxReduceChunk = (maxMsgSize_ / elemSize) * elemSize`对齐，保证各QP容量之和覆盖全部`len`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:2024`、`2085-2087`、`1916`）。
+9. **inline-reduce完成记账**：仅尾片置`IBV_SEND_SIGNALED | IBV_SEND_FENCE`并计入`wqeNums_`，中间片无完成标志、不计入；`inline-reduce`不可重放，已下发WR后的`E_AGAIN`转为`HCCL_E_NETWORK`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:1898`、`2169-2173`、`2099-2104`）。
 10. **交换数据上限**：`MAX_EXCHANGE_DATA_SIZE = 64MB`；对端buffer数量上限为`MAX_BUFFER_NUM`；对端`connNum_`、`queueNum`必须与本端一致（源码：`src/base_comm/resources/endpoint_pairs/channels/channel.h:231、src/base_comm/resources/endpoint_pairs/channels/step_transfer.cc:98-101`、`1198-1199`、`1230-1242`）。
 11. **URMA切片**：单WR上限为`devBaseAttr_.maxWriteSize`/`maxReadSize`；`len == 0`或上限为0返回`HCCL_E_PARA`；默认`place_order = RELAX_ORDER`、`fence = 0`，`fenceFlag_ == true`时所有切片`place_order = STRONG_ORDER`、`fence = 1`；最后一片固定`complete_enable = 1`且`place_order = STRONG_ORDER`（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_urma_channel.cc:193-268`）。
 12. **URMA单连接**：数据面固定使用`connections_[0]`的jetty与CQ（源码：`src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_urma_channel.cc:203-244`、`312-358`）。

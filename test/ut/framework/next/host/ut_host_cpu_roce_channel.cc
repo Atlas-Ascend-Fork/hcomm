@@ -441,6 +441,25 @@ protected:
         return impl;
     }
 
+    struct TestRdmaBuffers {
+        uint64_t localAddr;
+        uint64_t remoteAddr;
+        uint64_t localSize;
+    };
+    // 用例共用：取已注册本地 buffer 的可写地址/大小，并塞入一块远端 buffer
+    static TestRdmaBuffers PrepareTestRdmaBuffers(HostCpuRoceChannel* channel)
+    {
+        if (channel->localRmaBuffers_.empty()) {
+            ADD_FAILURE() << "localRmaBuffers_ is empty";
+            return {};
+        }
+        const auto bufInfo = channel->localRmaBuffers_[0]->GetBufferInfo();
+        channel->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
+        channel->rmtRmaBuffers_.back()->addr = 0x100000;
+        channel->rmtRmaBuffers_.back()->size = 1024;
+        return {bufInfo.first + 1, 0x100000, bufInfo.second};
+    }
+
     void SetupOneValidQpInfoMock()
     {
         std::vector<Hccl::QpInfo> qpInfos(1);
@@ -1222,13 +1241,60 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteAndRead_When_PostRdmaOpFails_Expect_Error
     impl_->maxMsgSize_ = 100;
     impl_->wqeNums_ = {0};
 
+    // buffer 查找已外提到 Write/Read 入口，需使用整段落在已注册 buffer 内的地址
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
+
     std::vector<Hccl::QpInfo> qpInfos(1);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
     MOCKER_CPP(&HostCpuRoceChannel::GetQpInfos).stubs().will(returnValue(qpInfos));
     MOCKER_CPP(&HostCpuRoceChannel::PostRdmaMemOp).stubs().will(returnValue(HCCL_E_NETWORK));
 
-    EXPECT_EQ(impl_->Write((void*)0x1, (void*)0x2, 100), HCCL_E_NETWORK);
-    EXPECT_EQ(impl_->Read((void*)0x1, (void*)0x2, 100), HCCL_E_NETWORK);
+    EXPECT_EQ(
+        impl_->Write(reinterpret_cast<void*>(remoteAddr), reinterpret_cast<void*>(localAddr), 100), HCCL_E_NETWORK);
+    EXPECT_EQ(
+        impl_->Read(reinterpret_cast<void*>(localAddr), reinterpret_cast<void*>(remoteAddr), 100), HCCL_E_NETWORK);
+}
+
+// Write: 对端 buffer 列表为空时保持连接类错误码，不降级为地址未找到
+TEST_F(HostCpuRoceChannelTest, Ut_Write_When_RemoteBuffersEmpty_Expect_RoceConnect)
+{
+    SetupSuccessfulConnectionMocks();
+    auto impl_ = CreateInitAndConnect();
+    impl_->maxMsgSize_ = 100;
+    impl_->wqeNums_ = {1};
+    impl_->rmtRmaBuffers_.clear();
+
+    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
+    const uint64_t localAddr = impl_->localRmaBuffers_[0]->GetBufferInfo().first + 1;
+
+    std::vector<Hccl::QpInfo> qpInfos(1);
+    qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
+    MOCKER_CPP(&HostCpuRoceChannel::GetQpInfos).stubs().will(returnValue(qpInfos));
+
+    EXPECT_EQ(
+        impl_->Write(reinterpret_cast<void*>(0x100000), reinterpret_cast<void*>(localAddr), 50), HCCL_E_ROCE_CONNECT);
+}
+
+// Write: 整段 [addr, len) 必须落在同一条已注册 buffer 内，超出返回 HCCL_E_NOT_FOUND
+TEST_F(HostCpuRoceChannelTest, Ut_Write_When_WholeRangeNotInSingleBuffer_Expect_NotFound)
+{
+    SetupSuccessfulConnectionMocks();
+    auto impl_ = CreateInitAndConnect();
+    impl_->maxMsgSize_ = 100;
+    impl_->wqeNums_ = {1};
+
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    std::vector<Hccl::QpInfo> qpInfos(1);
+    qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
+    MOCKER_CPP(&HostCpuRoceChannel::GetQpInfos).stubs().will(returnValue(qpInfos));
+
+    EXPECT_EQ(
+        impl_->Write(
+            reinterpret_cast<void*>(testBuffers.remoteAddr), reinterpret_cast<void*>(testBuffers.localAddr),
+            testBuffers.localSize + 1),
+        HCCL_E_NOT_FOUND);
 }
 
 // Write: QP 内按 maxMsgSize_ 逐片单 WR 下发，仅尾片 SIGNALED|FENCE
@@ -1239,13 +1305,9 @@ TEST_F(HostCpuRoceChannelTest, Ut_Write_When_LenExceedsMaxWriteSize_Expect_Slici
     impl_->maxMsgSize_ = 100;
     impl_->wqeNums_ = {0};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(1);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -1280,13 +1342,9 @@ TEST_F(HostCpuRoceChannelTest, Ut_Read_When_LenExceedsMaxReadSize_Expect_Slicing
     impl_->maxMsgSize_ = 100;
     impl_->wqeNums_ = {0};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(1);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -1314,13 +1372,9 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteWithNotify_When_LenExceedsMaxWriteSize_Ex
     impl_->wqeNums_ = {0};
     impl_->remoteDpuNotifyIds_ = {1};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(1);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -1475,14 +1529,10 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteReduceWithNotify_When_LenExceedsMaxWriteS
     impl_->remoteDpuNotifyIds_ = {0};
 
     // 使用真实注册的本地 buffer，移除 FindLocalBuffer/FindRemoteBuffer 打桩
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    ASSERT_GE(bufInfo.second, 253u);
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    ASSERT_GE(testBuffers.localSize, 253u);
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(1);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -1531,14 +1581,10 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteReduceWithNotify_When_MultiSlices_Expect_
     impl_->remoteDpuNotifyIds_ = {0};
     impl_->wqeNums_ = {0};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    ASSERT_GE(bufInfo.second, 253u);
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    ASSERT_GE(testBuffers.localSize, 253u);
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(1);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -1576,14 +1622,10 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteReduceWithNotify_When_TwoQpsAndLenNotAlig
     impl_->wqeNums_ = {0, 0};
     impl_->remoteDpuNotifyIds_ = {0};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    ASSERT_GE(bufInfo.second, 253u);
-    const uint64_t localAddr = bufInfo.first + 1;
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    ASSERT_GE(testBuffers.localSize, 253u);
+    const uint64_t localAddr = testBuffers.localAddr;
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(2);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -1625,14 +1667,10 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteReduceWithNotify_When_PostExtAgainAfterPa
     impl_->maxMsgSize_ = 100;
     impl_->remoteDpuNotifyIds_ = {0};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    ASSERT_GE(bufInfo.second, 253u);
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    ASSERT_GE(testBuffers.localSize, 253u);
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(1);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -1672,14 +1710,10 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteReduceWithNotify_When_PostExtAgainBeforeA
     impl_->maxMsgSize_ = 100;
     impl_->remoteDpuNotifyIds_ = {0};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    ASSERT_GE(bufInfo.second, 253u);
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    ASSERT_GE(testBuffers.localSize, 253u);
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(1);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -1704,13 +1738,9 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteReduceWithNotify_When_PostExtFails_Expect
     impl_->maxMsgSize_ = 100;
     impl_->remoteDpuNotifyIds_ = {0};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(1);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -1794,13 +1824,9 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteReduceWithNotify_When_LenZero_Expect_Para
     impl_->wqeNums_ = {0, 0};
     impl_->remoteDpuNotifyIds_ = {3};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(2);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -1832,14 +1858,10 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteReduceWithNotify_When_QpThresholdExceedsL
     impl_->wqeNums_ = {0, 0};
     impl_->remoteDpuNotifyIds_ = {2};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    ASSERT_GE(bufInfo.second, 33u);
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    ASSERT_GE(testBuffers.localSize, 33u);
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(2);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -1885,13 +1907,9 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteWithNotify_When_PostFails_Expect_ErrorAnd
     impl_->wqeNums_ = {0};
     impl_->remoteDpuNotifyIds_ = {1};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(1);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -1927,13 +1945,9 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteWithNotify_When_TwoQps_Expect_EachQpTailC
     impl_->wqeNums_ = {0, 0};
     impl_->remoteDpuNotifyIds_ = {1};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(2);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -1978,13 +1992,9 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteWithNotify_When_LenIsZero_Expect_EmptyWrP
     impl_->wqeNums_ = {0, 0};
     impl_->remoteDpuNotifyIds_ = {1};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(2);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -2005,7 +2015,8 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteWithNotify_When_LenIsZero_Expect_EmptyWrP
         EXPECT_EQ(post.sges[0].length, 0u);
         EXPECT_EQ(post.wrs[0].opcode, IBV_WR_RDMA_WRITE_WITH_IMM);
         EXPECT_EQ(post.wrs[0].imm_data, 1u);
-        EXPECT_EQ(post.wrs[0].send_flags, static_cast<int>(IBV_SEND_SIGNALED | IBV_SEND_FENCE));
+        // 单 WR 空包无前序片：仅 SIGNALED，不再固定叠加 FENCE
+        EXPECT_EQ(post.wrs[0].send_flags, static_cast<int>(IBV_SEND_SIGNALED));
         EXPECT_TRUE(post.signaled);
         EXPECT_EQ(impl_->wqeNums_[qp], 1);
     }
@@ -2020,13 +2031,9 @@ TEST_F(HostCpuRoceChannelTest, Ut_Write_When_QpThresholdExceedsLen_Expect_EmptyW
     impl_->wqeNums_ = {0, 0};
     impl_->channelDesc_.roceAttr.qpThreshold = 1000;
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(2);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -2039,13 +2046,14 @@ TEST_F(HostCpuRoceChannelTest, Ut_Write_When_QpThresholdExceedsLen_Expect_EmptyW
     EXPECT_EQ(impl_->Write(reinterpret_cast<void*>(remoteAddr), reinterpret_cast<void*>(localAddr), 100), HCCL_SUCCESS);
 
     ASSERT_EQ(g_capturedPosts.size(), 2u);
-    // QP0 分担全部 100B，QP1 分不到数据但必须有 1 条 len=0 的空 WR
+    // QP0 分担全部 100B，QP1 分不到数据但必须有 1 条 len=0 的空 WR；
+    // 两者均为单 WR 包，仅 SIGNALED，不再固定叠加 FENCE
     EXPECT_EQ(g_capturedPosts[0].qp, qpInfos[0].qp);
     EXPECT_EQ(g_capturedPosts[0].sges[0].length, 100u);
-    EXPECT_EQ(g_capturedPosts[0].wrs[0].send_flags, static_cast<int>(IBV_SEND_SIGNALED | IBV_SEND_FENCE));
+    EXPECT_EQ(g_capturedPosts[0].wrs[0].send_flags, static_cast<int>(IBV_SEND_SIGNALED));
     EXPECT_EQ(g_capturedPosts[1].qp, qpInfos[1].qp);
     EXPECT_EQ(g_capturedPosts[1].sges[0].length, 0u);
-    EXPECT_EQ(g_capturedPosts[1].wrs[0].send_flags, static_cast<int>(IBV_SEND_SIGNALED | IBV_SEND_FENCE));
+    EXPECT_EQ(g_capturedPosts[1].wrs[0].send_flags, static_cast<int>(IBV_SEND_SIGNALED));
     // 每个 QP 恰好 1 个 CQE
     EXPECT_EQ(impl_->wqeNums_[0], 1);
     EXPECT_EQ(impl_->wqeNums_[1], 1);
@@ -2060,13 +2068,9 @@ TEST_F(HostCpuRoceChannelTest, Ut_Read_When_TwoQps_Expect_PerQpSlicesWithReadOpc
     impl_->channelDesc_.roceAttr.qpThreshold = 0;
     impl_->wqeNums_ = {0, 0};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(2);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -2103,12 +2107,8 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_Write_Expect_PerWrSlicedAndOnlyT
     impl_->maxMsgSize_ = 100;
     impl_->wqeNums_ = {1};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = 0x100000;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(1);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -2118,8 +2118,11 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_Write_Expect_PerWrSlicedAndOnlyT
     impl_->fenceFlag_ = false;
     g_capturedPosts.clear();
     const HostCpuRoceChannel::QpRef qpRef{0, qpInfos[0].qp};
-    HcclResult ret = impl_->PostRdmaMemOp(
-        "ut", IBV_WR_RDMA_WRITE, qpRef, reinterpret_cast<void*>(localAddr), (void*)0x100000, 250, 0);
+    const uint32_t localKey = impl_->localRmaBuffers_[0]->GetLkey();
+    const size_t rmtIdx = impl_->rmtRmaBuffers_.size() - 1;
+    const HostCpuRoceChannel::PostRdmaOpCtx ctx{
+        "ut", IBV_WR_RDMA_WRITE, qpRef, reinterpret_cast<void*>(localAddr), (void*)0x100000, 250, 0, localKey, rmtIdx};
+    HcclResult ret = impl_->PostRdmaMemOp(ctx);
     EXPECT_EQ(ret, HCCL_SUCCESS);
     ASSERT_EQ(g_capturedPosts.size(), 3u);
     EXPECT_EQ(g_capturedPosts[0].sges[0].length, 100u);
@@ -2146,12 +2149,8 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_WriteWithImm_When_ForceFence_Exp
     impl_->maxMsgSize_ = 100;
     impl_->wqeNums_ = {1};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = 0x100000;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(1);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -2161,8 +2160,12 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_WriteWithImm_When_ForceFence_Exp
     impl_->fenceFlag_ = true;
     g_capturedPosts.clear();
     const HostCpuRoceChannel::QpRef qpRef{0, qpInfos[0].qp};
-    HcclResult ret = impl_->PostRdmaMemOp(
-        "ut", IBV_WR_RDMA_WRITE_WITH_IMM, qpRef, reinterpret_cast<void*>(localAddr), (void*)0x100000, 250, 7);
+    const uint32_t localKey = impl_->localRmaBuffers_[0]->GetLkey();
+    const size_t rmtIdx = impl_->rmtRmaBuffers_.size() - 1;
+    const HostCpuRoceChannel::PostRdmaOpCtx ctx{
+        "ut",  IBV_WR_RDMA_WRITE_WITH_IMM, qpRef, reinterpret_cast<void*>(localAddr), (void*)0x100000, 250, 7, localKey,
+        rmtIdx};
+    HcclResult ret = impl_->PostRdmaMemOp(ctx);
     EXPECT_EQ(ret, HCCL_SUCCESS);
     ASSERT_EQ(g_capturedPosts.size(), 3u);
     ASSERT_EQ(g_capturedPosts[0].wrs.size(), 1u);
@@ -2185,12 +2188,8 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_Read_Expect_PerWrSlicedWithReadO
     impl_->maxMsgSize_ = 100;
     impl_->wqeNums_ = {1};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = 0x100000;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(1);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -2200,8 +2199,11 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_Read_Expect_PerWrSlicedWithReadO
     impl_->fenceFlag_ = false;
     g_capturedPosts.clear();
     const HostCpuRoceChannel::QpRef qpRef{0, qpInfos[0].qp};
-    HcclResult ret = impl_->PostRdmaMemOp(
-        "ut", IBV_WR_RDMA_READ, qpRef, reinterpret_cast<void*>(localAddr), (void*)0x100000, 250, 0);
+    const uint32_t localKey = impl_->localRmaBuffers_[0]->GetLkey();
+    const size_t rmtIdx = impl_->rmtRmaBuffers_.size() - 1;
+    const HostCpuRoceChannel::PostRdmaOpCtx ctx{
+        "ut", IBV_WR_RDMA_READ, qpRef, reinterpret_cast<void*>(localAddr), (void*)0x100000, 250, 0, localKey, rmtIdx};
+    HcclResult ret = impl_->PostRdmaMemOp(ctx);
     EXPECT_EQ(ret, HCCL_SUCCESS);
     ASSERT_EQ(g_capturedPosts.size(), 3u);
     for (uint32_t i = 0; i < 3; ++i) {
@@ -2214,7 +2216,7 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_Read_Expect_PerWrSlicedWithReadO
     EXPECT_EQ(g_capturedPosts[2].wrs[0].send_flags, static_cast<int>(IBV_SEND_SIGNALED | IBV_SEND_FENCE));
 }
 
-// PostRdmaMemOp: len==0 时构造一条 0 长度 WR，尾片语义为 SIGNALED+FENCE
+// PostRdmaMemOp: len==0 时构造一条 0 长度 WR，单 WR 包仅 SIGNALED
 TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_When_LenIsZero_Expect_SingleEmptyWrWithTailFlags)
 {
     SetupSuccessfulConnectionMocks();
@@ -2222,12 +2224,8 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_When_LenIsZero_Expect_SingleEmpt
     impl_->maxMsgSize_ = 100;
     impl_->wqeNums_ = {1};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = 0x100000;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(1);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -2235,14 +2233,17 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_When_LenIsZero_Expect_SingleEmpt
     MOCKER_CPP(&HostCpuRoceChannel::PostAndCheckSend).stubs().will(invoke(CapturePostAndCheckSendStub));
 
     impl_->fenceFlag_ = false;
-    const int tailFlags = static_cast<int>(IBV_SEND_SIGNALED | IBV_SEND_FENCE);
+    // 单 WR 空包无前序片：仅 SIGNALED，不再固定叠加 FENCE
+    const int tailFlags = static_cast<int>(IBV_SEND_SIGNALED);
     const HostCpuRoceChannel::QpRef qpRef{0, qpInfos[0].qp};
+    const uint32_t localKey = impl_->localRmaBuffers_[0]->GetLkey();
+    const size_t rmtIdx = impl_->rmtRmaBuffers_.size() - 1;
 
     // WRITE
     g_capturedPosts.clear();
-    EXPECT_EQ(
-        impl_->PostRdmaMemOp("ut", IBV_WR_RDMA_WRITE, qpRef, reinterpret_cast<void*>(localAddr), (void*)0x100000, 0, 0),
-        HCCL_SUCCESS);
+    HostCpuRoceChannel::PostRdmaOpCtx ctx{
+        "ut", IBV_WR_RDMA_WRITE, qpRef, reinterpret_cast<void*>(localAddr), (void*)0x100000, 0, 0, localKey, rmtIdx};
+    EXPECT_EQ(impl_->PostRdmaMemOp(ctx), HCCL_SUCCESS);
     ASSERT_EQ(g_capturedPosts.size(), 1u);
     ASSERT_EQ(g_capturedPosts[0].wrs.size(), 1u);
     EXPECT_EQ(g_capturedPosts[0].sges[0].length, 0u);
@@ -2253,9 +2254,8 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_When_LenIsZero_Expect_SingleEmpt
 
     // READ
     g_capturedPosts.clear();
-    EXPECT_EQ(
-        impl_->PostRdmaMemOp("ut", IBV_WR_RDMA_READ, qpRef, reinterpret_cast<void*>(localAddr), (void*)0x100000, 0, 0),
-        HCCL_SUCCESS);
+    ctx.opcode = IBV_WR_RDMA_READ;
+    EXPECT_EQ(impl_->PostRdmaMemOp(ctx), HCCL_SUCCESS);
     ASSERT_EQ(g_capturedPosts.size(), 1u);
     ASSERT_EQ(g_capturedPosts[0].wrs.size(), 1u);
     EXPECT_EQ(g_capturedPosts[0].sges[0].length, 0u);
@@ -2265,10 +2265,9 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_When_LenIsZero_Expect_SingleEmpt
 
     // WRITE_WITH_IMM
     g_capturedPosts.clear();
-    EXPECT_EQ(
-        impl_->PostRdmaMemOp(
-            "ut", IBV_WR_RDMA_WRITE_WITH_IMM, qpRef, reinterpret_cast<void*>(localAddr), (void*)0x100000, 0, 7),
-        HCCL_SUCCESS);
+    ctx.opcode = IBV_WR_RDMA_WRITE_WITH_IMM;
+    ctx.immData = 7;
+    EXPECT_EQ(impl_->PostRdmaMemOp(ctx), HCCL_SUCCESS);
     ASSERT_EQ(g_capturedPosts.size(), 1u);
     ASSERT_EQ(g_capturedPosts[0].wrs.size(), 1u);
     EXPECT_EQ(g_capturedPosts[0].sges[0].length, 0u);
@@ -2276,6 +2275,38 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_When_LenIsZero_Expect_SingleEmpt
     EXPECT_EQ(g_capturedPosts[0].wrs[0].send_flags, tailFlags);
     EXPECT_EQ(g_capturedPosts[0].wrs[0].imm_data, 7u);
     EXPECT_EQ(g_capturedPosts[0].wrs[0].next, nullptr);
+}
+
+// PostRdmaMemOp: fenceFlag_=true 且单 WQE（len <= maxMsgSize_）时，唯一尾片 SIGNALED+FENCE
+TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_When_SingleWrAndForceFence_Expect_TailFenced)
+{
+    SetupSuccessfulConnectionMocks();
+    auto impl_ = CreateInitAndConnect();
+    impl_->maxMsgSize_ = 100;
+    impl_->wqeNums_ = {1};
+
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+
+    std::vector<Hccl::QpInfo> qpInfos(1);
+    qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
+    MOCKER_CPP(&HostCpuRoceChannel::GetQpInfos).stubs().will(returnValue(qpInfos));
+    MOCKER_CPP(&HostCpuRoceChannel::PostAndCheckSend).stubs().will(invoke(CapturePostAndCheckSendStub));
+
+    impl_->fenceFlag_ = true;
+    g_capturedPosts.clear();
+    const HostCpuRoceChannel::QpRef qpRef{0, qpInfos[0].qp};
+    const uint32_t localKey = impl_->localRmaBuffers_[0]->GetLkey();
+    const size_t rmtIdx = impl_->rmtRmaBuffers_.size() - 1;
+    EXPECT_EQ(
+        impl_->PostRdmaMemOp(HostCpuRoceChannel::PostRdmaOpCtx{
+            "ut", IBV_WR_RDMA_WRITE, qpRef, reinterpret_cast<void*>(localAddr), (void*)0x100000, 50, 0, localKey,
+            rmtIdx}),
+        HCCL_SUCCESS);
+    ASSERT_EQ(g_capturedPosts.size(), 1u);
+    ASSERT_EQ(g_capturedPosts[0].wrs.size(), 1u);
+    EXPECT_EQ(g_capturedPosts[0].wrs[0].send_flags, static_cast<int>(IBV_SEND_SIGNALED | IBV_SEND_FENCE));
+    EXPECT_TRUE(g_capturedPosts[0].signaled);
 }
 
 // PostRdmaMemOp: 中间片下发失败时立即返回错误；已下发的非尾片不产生 CQE，wqeNums_ 保持 0
@@ -2288,12 +2319,8 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_When_MidSlicePostFails_Expect_Er
     impl_->maxMsgSize_ = 100;
     impl_->wqeNums_ = {0};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = 0x100000;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(1);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -2306,8 +2333,11 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_When_MidSlicePostFails_Expect_Er
 
     impl_->fenceFlag_ = false;
     const HostCpuRoceChannel::QpRef qpRef{0, qpInfos[0].qp};
-    HcclResult ret = impl_->PostRdmaMemOp(
-        "ut", IBV_WR_RDMA_WRITE, qpRef, reinterpret_cast<void*>(localAddr), (void*)0x100000, 250, 0);
+    const uint32_t localKey = impl_->localRmaBuffers_[0]->GetLkey();
+    const size_t rmtIdx = impl_->rmtRmaBuffers_.size() - 1;
+    const HostCpuRoceChannel::PostRdmaOpCtx ctx{
+        "ut", IBV_WR_RDMA_WRITE, qpRef, reinterpret_cast<void*>(localAddr), (void*)0x100000, 250, 0, localKey, rmtIdx};
+    HcclResult ret = impl_->PostRdmaMemOp(ctx);
     EXPECT_EQ(ret, HCCL_E_NETWORK);
     // 非尾片不产生 CQE，也不计入 wqeNums_；失败路径不留下未完成计数
     EXPECT_EQ(impl_->wqeNums_[0], 0);
@@ -2322,13 +2352,9 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaOpAllQps_When_TwoQpsThreeSlices_Expect
     impl_->channelDesc_.roceAttr.qpThreshold = 0;
     impl_->wqeNums_ = {0, 0};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(2);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -2371,13 +2397,9 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaOpAllQps_WriteWithImm_When_ForceFence_
     impl_->channelDesc_.roceAttr.qpThreshold = 0;
     impl_->wqeNums_ = {0, 0};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(2);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -2418,13 +2440,9 @@ TEST_F(HostCpuRoceChannelTest, Ut_Write_When_MultiSlices_Expect_WqeNumCountsOnly
     impl_->maxMsgSize_ = 100;
     impl_->wqeNums_ = {0};
 
-    ASSERT_FALSE(impl_->localRmaBuffers_.empty());
-    const auto bufInfo = impl_->localRmaBuffers_[0]->GetBufferInfo();
-    const uint64_t localAddr = bufInfo.first + 1;
-    const uint64_t remoteAddr = 0x100000;
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
-    impl_->rmtRmaBuffers_.back()->addr = remoteAddr;
-    impl_->rmtRmaBuffers_.back()->size = 1024;
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(1);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -2574,7 +2592,10 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_PostSendSuccess_Expect_Success)
 
     impl_->wqeNums_ = {1};
     impl_->localRmaBuffers_.emplace_back(localRdmaRmaBuffer.get());
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
+    // buffer 查找已外提到 Write 入口，需使用整段落在已注册 buffer 内的地址
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(1);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -2584,7 +2605,7 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_PostSendSuccess_Expect_Success)
     // Mock PostRdmaOp返回成功
     MOCKER_CPP(&HostCpuRoceChannel::PostRdmaMemOp).stubs().will(returnValue(HCCL_SUCCESS));
 
-    HcclResult ret = impl_->Write((void*)0x0001, (void*)0x0002, 10);
+    HcclResult ret = impl_->Write(reinterpret_cast<void*>(remoteAddr), reinterpret_cast<void*>(localAddr), 10);
     EXPECT_EQ(ret, HCCL_SUCCESS);
 }
 
@@ -2597,7 +2618,10 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_PostSendFailed_Expect_NetworkErr
 
     impl_->wqeNums_ = {1};
     impl_->localRmaBuffers_.emplace_back(localRdmaRmaBuffer.get());
-    impl_->rmtRmaBuffers_.push_back(std::make_unique<Hccl::RemoteRdmaRmaBuffer>((Hccl::RdmaHandle)0x1000));
+    // buffer 查找已外提到 Write 入口，需使用整段落在已注册 buffer 内的地址
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
 
     std::vector<Hccl::QpInfo> qpInfos(1);
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
@@ -2607,7 +2631,7 @@ TEST_F(HostCpuRoceChannelTest, Ut_PostRdmaMemOp_PostSendFailed_Expect_NetworkErr
     // Mock PostRdmaOp返回失败
     MOCKER_CPP(&HostCpuRoceChannel::PostRdmaMemOp).stubs().will(returnValue(HCCL_E_NETWORK));
 
-    HcclResult ret = impl_->Write((void*)0x0001, (void*)0x0002, 10);
+    HcclResult ret = impl_->Write(reinterpret_cast<void*>(remoteAddr), reinterpret_cast<void*>(localAddr), 10);
     EXPECT_EQ(ret, HCCL_E_NETWORK);
 }
 

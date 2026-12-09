@@ -138,12 +138,23 @@ private:
         uint32_t idx;
         struct ibv_qp* qp;
     };
+    // 单次 RDMA 下发的上下文，收敛 PostRdmaMemOp 的入参
+    struct PostRdmaOpCtx {
+        const char* caller;
+        ibv_wr_opcode opcode;
+        QpRef qpRef;
+        const void* localAddr;
+        const void* remoteAddr;
+        uint64_t len;
+        uint32_t immData;
+        uint32_t localKey;
+        size_t rmtIdx;
+    };
     // 将本 QP 上的一段数据按硬件单 WR 上限切片，并逐 WR 单次下发；
-    // opcode 为尾片语义（WRITE/READ/WRITE_WITH_IMM），中间片统一为普通 WRITE/READ。
-    // immData 仅在尾片为 WRITE_WITH_IMM 时有效。
-    HcclResult PostRdmaMemOp(
-        const char* caller, ibv_wr_opcode opcode, const QpRef& qpRef, const void* localAddr, const void* remoteAddr,
-        const uint64_t len, uint32_t immData);
+    // ctx.opcode 为尾片语义（WRITE/READ/WRITE_WITH_IMM），中间片统一为普通 WRITE/READ。
+    // ctx.immData 仅在尾片为 WRITE_WITH_IMM 时有效。
+    // ctx.localKey/ctx.rmtIdx 由调用方对整段一次性查找到位后传入，避免每 QP 重复查找。
+    HcclResult PostRdmaMemOp(const PostRdmaOpCtx& ctx);
     // 单次 reduce 下发的上下文，收敛 PostReduceOp 的入参
     struct ReduceOpCtx {
         const char* caller;

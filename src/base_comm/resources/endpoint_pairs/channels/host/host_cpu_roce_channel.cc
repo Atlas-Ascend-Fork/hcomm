@@ -841,6 +841,17 @@ HcclResult HostCpuRoceChannel::PostRdmaOpAllQps(
     std::vector<Hccl::QpInfo> qpInfos = GetQpInfos();
     CHK_PRT_RET(
         qpInfos.empty(), HCCL_ERROR("[%s::%s] qpInfos is Empty", channelClassName_, caller), HCCL_E_ROCE_CONNECT);
+    // 保持旧实现“连接未就绪优先于地址查找失败”的错误码语义
+    CHK_PRT_RET(
+        rmtRmaBuffers_.empty(), HCCL_ERROR("[%s::%s] rmtRmaBuffers is Empty", channelClassName_, caller),
+        HCCL_E_ROCE_CONNECT);
+
+    // 查找[localAddr, len)/[remoteAddr, len)所在的rma buffer
+    std::shared_ptr<Hccl::LocalRdmaRmaBuffer> localBuffer;
+    CHK_RET(FindLocalBuffer(ReinterpretAs<uint64_t>(localAddr), len, localBuffer));
+    size_t rmtIdx = 0;
+    CHK_RET(FindRemoteBuffer(ReinterpretAs<uint64_t>(remoteAddr), len, rmtIdx));
+    const uint32_t localKey = localBuffer->GetLkey();
 
     // 第一级切片：每个 QP 承担 max(qpThreshold, ceil(len/qpNum)) 的数据量；
     // 分配不到数据的 QP 仍需下发空 WR。
@@ -853,9 +864,17 @@ HcclResult HostCpuRoceChannel::PostRdmaOpAllQps(
         const uint64_t chunkLen = std::min(chunkSizePerQp, len - offset);
         // 复用外层已取到的 QP 句柄，避免重复获取 QPs
         const QpRef qpRef{i, qpInfos[i].qp};
-        CHK_RET(PostRdmaMemOp(
-            caller, opcode, qpRef, static_cast<const char*>(localAddr) + offset,
-            static_cast<const char*>(remoteAddr) + offset, chunkLen, immData));
+        const PostRdmaOpCtx ctx{
+            caller,
+            opcode,
+            qpRef,
+            static_cast<const char*>(localAddr) + offset,
+            static_cast<const char*>(remoteAddr) + offset,
+            chunkLen,
+            immData,
+            localKey,
+            rmtIdx};
+        CHK_RET(PostRdmaMemOp(ctx));
         offset += chunkLen;
     }
     fenceFlag_ = false;
@@ -867,66 +886,63 @@ HcclResult HostCpuRoceChannel::PostRdmaOpAllQps(
     return HCCL_SUCCESS;
 }
 
-HcclResult HostCpuRoceChannel::PostRdmaMemOp(
-    const char* caller, ibv_wr_opcode opcode, const QpRef& qpRef, const void* localAddr, const void* remoteAddr,
-    const uint64_t len, uint32_t immData)
+HcclResult HostCpuRoceChannel::PostRdmaMemOp(const PostRdmaOpCtx& ctx)
 {
     HCCL_INFO(
         "[%s::%s] START. qpIdx[%u], opcode[%d], localAddr[%p], remoteAddr[%p], len[0x%llx], maxMsgSize_[0x%llx].",
-        channelClassName_, caller, qpRef.idx, static_cast<int32_t>(opcode), localAddr, remoteAddr, len, maxMsgSize_);
+        channelClassName_, ctx.caller, ctx.qpRef.idx, static_cast<int32_t>(ctx.opcode), ctx.localAddr, ctx.remoteAddr,
+        ctx.len, maxMsgSize_);
 
     // 1. 参数校验
     CHK_PRT_RET(
-        opcode != IBV_WR_RDMA_WRITE && opcode != IBV_WR_RDMA_READ && opcode != IBV_WR_RDMA_WRITE_WITH_IMM,
+        ctx.opcode != IBV_WR_RDMA_WRITE && ctx.opcode != IBV_WR_RDMA_READ && ctx.opcode != IBV_WR_RDMA_WRITE_WITH_IMM,
         HCCL_ERROR(
             "[%s::%s] invalid opcode[%d], only WRITE[%d], READ[%d] and WRITE_WITH_IMM[%d] are supported.",
-            channelClassName_, caller, static_cast<int32_t>(opcode), IBV_WR_RDMA_WRITE, IBV_WR_RDMA_READ,
+            channelClassName_, ctx.caller, static_cast<int32_t>(ctx.opcode), IBV_WR_RDMA_WRITE, IBV_WR_RDMA_READ,
             IBV_WR_RDMA_WRITE_WITH_IMM),
         HCCL_E_PARA);
     CHK_PRT_RET(
-        maxMsgSize_ == 0, HCCL_ERROR("[%s::%s] maxMsgSize_ is 0, channel not initialized", channelClassName_, caller),
+        maxMsgSize_ == 0,
+        HCCL_ERROR("[%s::%s] maxMsgSize_ is 0, channel not initialized", channelClassName_, ctx.caller),
         HCCL_E_INTERNAL);
     CHK_PRT_RET(
-        rmtRmaBuffers_.empty(), HCCL_ERROR("[%s::%s] rmtRmaBuffers is Empty", channelClassName_, caller),
+        rmtRmaBuffers_.empty(), HCCL_ERROR("[%s::%s] rmtRmaBuffers is Empty", channelClassName_, ctx.caller),
         HCCL_E_ROCE_CONNECT);
 
-    // 2. buffer 查找：确认 src/dst/len 不会跨已注册 buffer，整段只需查找一次
-    std::shared_ptr<Hccl::LocalRdmaRmaBuffer> localBuffer;
-    CHK_RET(FindLocalBuffer(ReinterpretAs<uint64_t>(localAddr), len, localBuffer));
-    size_t rmtIdx = 0;
-    CHK_RET(FindRemoteBuffer(ReinterpretAs<uint64_t>(remoteAddr), len, rmtIdx));
-
-    // 3. 切片参数计算：空数据也下发一个空 WR（标志同尾片），保证每个 QP 都有 CQE
-    const uint64_t wrNum = (len == 0) ? 1 : DivCeil(len, maxMsgSize_);
+    // 2. 切片参数计算：空数据也下发一个空 WR（标志同尾片），保证每个 QP 都有 CQE
+    const uint64_t wrNum = (ctx.len == 0) ? 1 : DivCeil(ctx.len, maxMsgSize_);
     HCCL_INFO(
-        "[%s::%s] maxMsgSize[0x%llx], wrNum[%llu], fenceFlag_[%u].", channelClassName_, caller, maxMsgSize_, wrNum,
+        "[%s::%s] maxMsgSize[0x%llx], wrNum[%llu], fenceFlag_[%u].", channelClassName_, ctx.caller, maxMsgSize_, wrNum,
         static_cast<uint32_t>(fenceFlag_));
 
-    // 4. 逐 WR 单次下发
+    // 3. 逐 WR 单次下发
     for (uint64_t i = 0; i < wrNum; ++i) {
         const uint64_t offset = i * maxMsgSize_;
-        const uint64_t wrLen = (len == 0) ? 0 : std::min(maxMsgSize_, len - offset);
+        const uint64_t wrLen = (ctx.len == 0) ? 0 : std::min(maxMsgSize_, ctx.len - offset);
         const bool isTail = (i + 1 == wrNum);
 
-        // 尾片固定 SIGNALED|FENCE；强制保序（fenceFlag_）时首片额外加 FENCE，中间片无标志
+        // 通知设置：仅尾片置 SIGNALED，产生 CQE（单 WQE 时即唯一一片）
+        // 保序设置：多 WQE 时尾片置 FENCE；强制保序（fenceFlag_，ChannelFence 后首个操作）时，
+        // 单 WQE 的唯一片、多 WQE 的首片额外置 FENCE
         int sendFlags = 0;
         if (isTail) {
-            sendFlags = static_cast<int>(IBV_SEND_SIGNALED) | static_cast<int>(IBV_SEND_FENCE);
-        } else if (fenceFlag_ && i == 0) {
-            sendFlags = static_cast<int>(IBV_SEND_FENCE);
+            sendFlags |= static_cast<int>(IBV_SEND_SIGNALED);
+        }
+        if ((wrNum > 1 && isTail) || (fenceFlag_ && i == 0)) {
+            sendFlags |= static_cast<int>(IBV_SEND_FENCE);
         }
 
         // 中间片统一为普通 WRITE/READ；WRITE_WITH_IMM 仅尾片携带 imm
         ibv_wr_opcode wrOpcode = IBV_WR_RDMA_WRITE;
         uint32_t wrImmData = 0;
-        switch (opcode) {
+        switch (ctx.opcode) {
             case IBV_WR_RDMA_WRITE:
             case IBV_WR_RDMA_READ:
-                wrOpcode = opcode;
+                wrOpcode = ctx.opcode;
                 break;
             case IBV_WR_RDMA_WRITE_WITH_IMM:
                 wrOpcode = isTail ? IBV_WR_RDMA_WRITE_WITH_IMM : IBV_WR_RDMA_WRITE;
-                wrImmData = isTail ? immData : 0;
+                wrImmData = isTail ? ctx.immData : 0;
                 break;
             default:
                 break;
@@ -935,15 +951,16 @@ HcclResult HostCpuRoceChannel::PostRdmaMemOp(
         struct ibv_send_wr wr {};
         struct ibv_sge sg {};
         BuildRdmaWr(
-            caller, wrOpcode, static_cast<const char*>(localAddr) + offset,
-            static_cast<const char*>(remoteAddr) + offset, wrLen, localBuffer->GetLkey(), rmtIdx, sendFlags, wrImmData,
+            ctx.caller, wrOpcode, static_cast<const char*>(ctx.localAddr) + offset,
+            static_cast<const char*>(ctx.remoteAddr) + offset, wrLen, ctx.localKey, ctx.rmtIdx, sendFlags, wrImmData,
             wr, sg);
         // 逐 WR 单次下发；仅尾片置 SIGNALED，因此只有尾片计入 wqeNums_
-        CHK_RET(PostAndCheckSend(qpRef.qp, qpRef.idx, caller, wr, isTail));
+        CHK_RET(PostAndCheckSend(ctx.qpRef.qp, ctx.qpRef.idx, ctx.caller, wr, isTail));
     }
 
     HCCL_INFO(
-        "[%s::%s] SUCCESS. qpIdx[%u], len[0x%llx], wrNum[%llu].", channelClassName_, caller, qpRef.idx, len, wrNum);
+        "[%s::%s] SUCCESS. qpIdx[%u], len[0x%llx], wrNum[%llu].", channelClassName_, ctx.caller, ctx.qpRef.idx, ctx.len,
+        wrNum);
     return HCCL_SUCCESS;
 }
 
@@ -2058,8 +2075,8 @@ HcclResult HostCpuRoceChannel::PostWriteReducePerQp(
         return PostReduceOp(ctx);
     }
     // 分配不到数据的 QP 改走普通 WRITE_WITH_IMM（原始 opcode），只传递 notify；整段 len==0 已在前置校验返回
-    const HcclResult sendRet
-        = PostRdmaMemOp(caller, IBV_WR_RDMA_WRITE_WITH_IMM, qpRef, localAddr, remoteAddr, 0, dpuNotifyId);
+    const HcclResult sendRet = PostRdmaMemOp(
+        PostRdmaOpCtx{caller, IBV_WR_RDMA_WRITE_WITH_IMM, qpRef, localAddr, remoteAddr, 0, dpuNotifyId, lkey, rmtIdx});
     if (sendRet == HCCL_SUCCESS) {
         anyPosted = true;
     }
