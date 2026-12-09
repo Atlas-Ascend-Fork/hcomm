@@ -700,7 +700,7 @@ HcclResult HcclGetCommAllV2(uint32_t ndev, int32_t* devices, HcclComm* comms)
     CHK_PTR_NULL(devices);
 
     // 给当前线程添加名字
-    SetThreadName("Hccl_GetCommAllV2");
+    SetThreadName("Hccl_CommAllV2");
 
     CHK_RET(HrtSetDevice(devices[0]));
 
@@ -762,6 +762,7 @@ HcclResult HcclCommInitAllV2(uint32_t ndev, int32_t* devices, HcclComm* comms)
     std::future<HcclResult> threadResult;
     std::unique_ptr<std::thread> getCommThread;
     getCommThread.reset(new (std::nothrow) std::thread([=, &threadResult]() {
+        SetThreadName("Hccl_CommInit");
         threadResult = std::async(std::launch::async, HcclGetCommAllV2, ndev, devices, comms);
     }));
     CHK_PRT_RET(!getCommThread, HCCL_ERROR("[HcclCommInitAll]thread reset failed "), HCCL_E_INTERNAL);
@@ -2901,6 +2902,7 @@ HcclResult HcclBatchSendRecvV2(HcclSendRecvItem* sendRecvInfo, uint32_t itemNum,
 // 功能说明：推动式建链，超时退出
 HcclResult WaitAllCommReady(s32 deviceLogicId)
 {
+    SetThreadName("Hccl_WaitReady");
     try {
         CHK_RET(HrtSetDevice(deviceLogicId));
         HcclCommInfoV2& opbasedCommInfoV2 = GetCommInfoV2();

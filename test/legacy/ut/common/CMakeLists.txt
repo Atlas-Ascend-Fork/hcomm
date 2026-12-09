@@ -15,6 +15,7 @@ target_sources(hccl_v2_utest
     PUBLIC
     slog_stub_ut.cc
     driver_stub.cc
+    sal_stub.cc
     ut_log.cc
     ut_rma_buffer_mgr_log.cc
     driver_stub.cc

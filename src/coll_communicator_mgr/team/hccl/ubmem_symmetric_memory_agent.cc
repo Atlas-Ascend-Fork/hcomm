@@ -19,6 +19,7 @@
 #include "env_config/env_config_v2.h"
 #include "hccl_common.h"
 #include "log.h"
+#include "sal_pub.h"
 
 namespace hccl {
 namespace {
@@ -308,6 +309,7 @@ HcclResult UbMemSymmetricMemoryAgent::ProcessReceivedPacket(const UbmemPacket& p
 
 void UbMemSymmetricMemoryAgent::DealWithRequest()
 {
+    SetThreadName("Hccl_SymmUbMem");
     if (hrtSetDevice(deviceLogicId_) != HCCL_SUCCESS) {
         return;
     }

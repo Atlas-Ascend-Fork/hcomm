@@ -94,7 +94,7 @@ HcclResult EndpointMonitor::RunMonitorThread()
 
 void EndpointMonitor::MonitorThread()
 {
-    SetThreadName("Hccl_Ub_Event_Monitor");
+    SetThreadName("Hccl_UbEvtMon");
 
     HcclResult ret = hrtSetDevice(deviceLogicId_);
     if (ret != HCCL_SUCCESS) {

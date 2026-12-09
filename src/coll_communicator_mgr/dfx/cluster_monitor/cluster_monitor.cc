@@ -364,7 +364,7 @@ void ClusterMonitor::CreateLinkWithRemotePonit(
     std::string commId, ClusterUIDType rem, ClusterMonitorSocketCtx needConnectRank)
 {
     // 给当前线程添加名字
-    const std::string threadName = "hb" + GetUID(rem);
+    const std::string threadName = "Hccl_Hb_" + GetUID(rem);
     SetThreadName(threadName);
     hrtSetDevice(deviceLogicId_);
 
