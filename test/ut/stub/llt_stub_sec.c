@@ -60,3 +60,8 @@ errno_t strcat_s(char* strDest, size_t destMax, const char* strSrc)
     }
     return 0;
 }
+
+SECUREC_API char* strtok_s(char* strToken, const char* strDelimit, char** context)
+{
+    return strtok_r(strToken, strDelimit, context);
+}

@@ -31,6 +31,9 @@
 #ifndef XML_PATH
 #define XML_PATH "/var/run/ascend-topologyd/virtualTopology.xml"
 #endif
+#ifndef XML_ETC_PATH
+#define XML_ETC_PATH "/etc/virtualTopology.xml"
+#endif
 #ifndef HCA_PORTS_PATH_TEMPLATE
 #define HCA_PORTS_PATH_TEMPLATE "/sys/class/infiniband/%s/ports"
 #endif
@@ -40,8 +43,12 @@
 #ifndef NET_CLASS_PATH_TEMPLATE
 #define NET_CLASS_PATH_TEMPLATE "/sys/class/net/%s"
 #endif
+#ifndef NETDEV_IB_PATH_TEMPLATE
+#define NETDEV_IB_PATH_TEMPLATE "/sys/class/net/%s/device/infiniband"
+#endif
 #define MAX_PATH_LEN 512
 #define MAX_GID_TEXT_LEN 64
+#define MAX_BOND_SLAVES_TEXT_LEN 1024
 #define MAX_STATE_TEXT_LEN 32
 #define MAX_TYPE_TEXT_LEN 32
 #define MAX_GROUP_CNT 16
@@ -402,6 +409,11 @@ static TopoAddrResult ParseXml(AffinityInfo* info)
     unsigned int tagCount = 0;
     TopoAddrResult ret = ParseXmlTags(XML_PATH, tags, &tagCount, MAX_TAG_ENTRIES);
     if (ret != TOPO_SUCCESS) {
+        TOPO_INFO("ParseXml: %s unavailable (ret=%d), try %s", XML_PATH, ret, XML_ETC_PATH);
+        ret = ParseXmlTags(XML_ETC_PATH, tags, &tagCount, MAX_TAG_ENTRIES);
+    }
+    if (ret != TOPO_SUCCESS) {
+        TOPO_INFO("ParseXml: both %s and %s unavailable (ret=%d)", XML_PATH, XML_ETC_PATH, ret);
         return ret;
     }
     return BuildAffinityGroups(tags, tagCount, info);
@@ -431,17 +443,6 @@ static TopoAddrResult EnumerateNicNames(AffinityInfo* info)
         }
         if (strlen(name) >= MAX_NAME_LEN) {
             continue;
-        }
-        /* 逐个 open 探测 HCA 是否可用：打不开的设备跳过不登记；成功后立即 close，仅作探测、不持有句柄 */
-        struct ibv_context* context = ops.openDevice(deviceList[devIdx]);
-        if (context == NULL) {
-            TOPO_WARN("EnumerateNicNames: ibv_open_device failed, hca=%s, errno=%d(%s)", name, errno, strerror(errno));
-            continue;
-        }
-        int closeRet = ops.closeDevice(context);
-        if (closeRet != 0) {
-            TOPO_WARN(
-                "EnumerateNicNames: ibv_close_device failed, hca=%s, ret=%d(%s)", name, closeRet, strerror(closeRet));
         }
         unsigned int nicIdx = 0;
         if (DedupNetNic(info, name, &nicIdx) == TOPO_ERR_MEMORY) {
@@ -694,9 +695,49 @@ static TopoAddrResult EthToIp(const char* eth, NpuNicIp* out)
     return TOPO_ERR_NOT_FOUND;
 }
 
+/* 读取目录下首个非隐藏目录项名 */
+static TopoAddrResult ReadFirstDirEntry(const char* dirPath, char* out, size_t outSize)
+{
+    TOPO_RET_PTR_NULL(dirPath);
+    TOPO_RET_PTR_NULL(out);
+    if (outSize == 0) {
+        TOPO_ERR("ReadFirstDirEntry: outSize is 0");
+        return TOPO_ERR_PARA;
+    }
+
+    DIR* dir = opendir(dirPath);
+    if (dir == NULL) {
+        TOPO_INFO("ReadFirstDirEntry: opendir(%s) failed, errno=%d(%s)", dirPath, errno, strerror(errno));
+        return TOPO_ERR_NOT_FOUND;
+    }
+
+    out[0] = '\0';
+    struct dirent* entry = readdir(dir);
+    while (entry != NULL) {
+        if (entry->d_name[0] != '.') {
+            (void)strncpy_s(out, outSize, entry->d_name, outSize - 1);
+            break;
+        }
+        entry = readdir(dir);
+    }
+    closedir(dir);
+
+    if (out[0] == '\0') {
+        TOPO_INFO("ReadFirstDirEntry: no entry under %s", dirPath);
+        return TOPO_ERR_NOT_FOUND;
+    }
+    return TOPO_SUCCESS;
+}
+
 /* 读取 device/net 下首个网卡名 */
 static TopoAddrResult GetHcaNetdevName(const char* hca, char* eth, size_t ethSize)
 {
+    TOPO_RET_PTR_NULL(hca);
+    TOPO_RET_PTR_NULL(eth);
+    if (ethSize == 0) {
+        TOPO_ERR("GetHcaNetdevName: ethSize is 0");
+        return TOPO_ERR_PARA;
+    }
     char netPath[MAX_PATH_LEN];
     int ret = sprintf_s(netPath, sizeof(netPath), HCA_NET_PATH_TEMPLATE, hca);
     if (ret < 0) {
@@ -704,27 +745,34 @@ static TopoAddrResult GetHcaNetdevName(const char* hca, char* eth, size_t ethSiz
         return TOPO_ERR_INTERNAL;
     }
 
-    DIR* dir = opendir(netPath);
-    if (dir == NULL) {
-        TOPO_INFO("GetHcaNetdevName: opendir(%s) failed, errno=%d(%s)", netPath, errno, strerror(errno));
-        return TOPO_ERR_NOT_FOUND;
+    TopoAddrResult dirRet = ReadFirstDirEntry(netPath, eth, ethSize);
+    if (dirRet != TOPO_SUCCESS) {
+        TOPO_INFO("GetHcaNetdevName: no net entry for hca=%s, ret=%d", hca, dirRet);
+    }
+    return dirRet;
+}
+
+/* 读取 device/infiniband 下首个 HCA 名 */
+static TopoAddrResult GetNetdevHcaName(const char* eth, char* hca, size_t hcaSize)
+{
+    TOPO_RET_PTR_NULL(eth);
+    TOPO_RET_PTR_NULL(hca);
+    if (hcaSize == 0) {
+        TOPO_ERR("GetNetdevHcaName: hcaSize is 0");
+        return TOPO_ERR_PARA;
+    }
+    char ibPath[MAX_PATH_LEN];
+    int ret = sprintf_s(ibPath, sizeof(ibPath), NETDEV_IB_PATH_TEMPLATE, eth);
+    if (ret < 0) {
+        TOPO_ERR("GetNetdevHcaName: sprintf_s failed for eth=%s ret=%d", eth, ret);
+        return TOPO_ERR_INTERNAL;
     }
 
-    eth[0] = '\0';
-    for (struct dirent* entry = readdir(dir); entry != NULL; entry = readdir(dir)) {
-        if (entry->d_name[0] == '.') {
-            continue;
-        }
-        (void)strncpy_s(eth, ethSize, entry->d_name, ethSize - 1);
-        break;
+    TopoAddrResult dirRet = ReadFirstDirEntry(ibPath, hca, hcaSize);
+    if (dirRet != TOPO_SUCCESS) {
+        TOPO_INFO("GetNetdevHcaName: no infiniband entry for eth=%s, ret=%d", eth, dirRet);
     }
-    closedir(dir);
-
-    if (eth[0] == '\0') {
-        TOPO_INFO("GetHcaNetdevName: no net entry for hca=%s", hca);
-        return TOPO_ERR_NOT_FOUND;
-    }
-    return TOPO_SUCCESS;
+    return dirRet;
 }
 
 /* 读取 sysfs 单行文本并去掉行尾换行符 */
@@ -749,6 +797,38 @@ static TopoAddrResult ReadSysfsLine(const char* path, char* buf, size_t bufSize)
     }
     buf[strcspn(buf, "\r\n")] = '\0';
     return TOPO_SUCCESS;
+}
+
+/* bond 主口：从成员口反查 HCA */
+static TopoAddrResult FindBondMemberHca(const char* bond, char* hca, size_t hcaSize)
+{
+    TOPO_RET_PTR_NULL(bond);
+    TOPO_RET_PTR_NULL(hca);
+    if (hcaSize == 0) {
+        TOPO_ERR("FindBondMemberHca: hcaSize is 0");
+        return TOPO_ERR_PARA;
+    }
+    char slavesPath[MAX_PATH_LEN];
+    int sprintfRet = sprintf_s(slavesPath, sizeof(slavesPath), NET_CLASS_PATH_TEMPLATE "/bonding/slaves", bond);
+    if (sprintfRet < 0) {
+        TOPO_ERR("FindBondMemberHca: sprintf_s failed for bond=%s ret=%d", bond, sprintfRet);
+        return TOPO_ERR_INTERNAL;
+    }
+    char slaves[MAX_BOND_SLAVES_TEXT_LEN] = {0};
+    if (ReadSysfsLine(slavesPath, slaves, sizeof(slaves)) != TOPO_SUCCESS) {
+        return TOPO_ERR_NOT_FOUND;
+    }
+
+    char* save = NULL;
+    for (char* member = strtok_s(slaves, " \t\r\n", &save); member != NULL; member = strtok_s(NULL, " \t\r\n", &save)) {
+        TopoAddrResult ret = GetNetdevHcaName(member, hca, hcaSize);
+        if (ret == TOPO_SUCCESS) {
+            TOPO_INFO("FindBondMemberHca: bond=%s resolved by member=%s, hca=%s", bond, member, hca);
+            return ret;
+        }
+        TOPO_INFO("FindBondMemberHca: bond=%s member=%s get HCA failed, ret=%d", bond, member, ret);
+    }
+    return TOPO_ERR_NOT_FOUND;
 }
 
 /* 获取 bond 主口名；非从口返回 TOPO_ERR_NOT_FOUND */
@@ -792,38 +872,38 @@ static TopoAddrResult GetBondMasterName(const char* eth, char* master, size_t ma
     return TOPO_SUCCESS;
 }
 
-/* 判断 bond 主口是否 up：carrier 与 operstate 都满足 */
-static TopoAddrResult IsBondMasterUp(const char* master)
+/* 判断网卡 carrier/operstate 是否 up */
+static TopoAddrResult IsNetdevLinkUp(const char* eth)
 {
-    TOPO_RET_PTR_NULL(master);
+    TOPO_RET_PTR_NULL(eth);
 
     char path[MAX_PATH_LEN];
     char carrier[MAX_STATE_TEXT_LEN] = {0};
     char operstate[MAX_STATE_TEXT_LEN] = {0};
 
-    int ret = sprintf_s(path, sizeof(path), NET_CLASS_PATH_TEMPLATE "/carrier", master);
+    int ret = sprintf_s(path, sizeof(path), NET_CLASS_PATH_TEMPLATE "/carrier", eth);
     if (ret < 0) {
-        TOPO_ERR("IsBondMasterUp: sprintf_s failed for master=%s ret=%d", master, ret);
+        TOPO_ERR("IsNetdevLinkUp: sprintf_s failed for eth=%s ret=%d", eth, ret);
         return TOPO_ERR_INTERNAL;
     }
     TopoAddrResult stateRet = ReadSysfsLine(path, carrier, sizeof(carrier));
     if (stateRet != TOPO_SUCCESS) {
         return stateRet;
     }
-    ret = sprintf_s(path, sizeof(path), NET_CLASS_PATH_TEMPLATE "/operstate", master);
+    ret = sprintf_s(path, sizeof(path), NET_CLASS_PATH_TEMPLATE "/operstate", eth);
     if (ret < 0) {
-        TOPO_ERR("IsBondMasterUp: sprintf_s failed for master=%s ret=%d", master, ret);
+        TOPO_ERR("IsNetdevLinkUp: sprintf_s failed for eth=%s ret=%d", eth, ret);
         return TOPO_ERR_INTERNAL;
     }
     stateRet = ReadSysfsLine(path, operstate, sizeof(operstate));
     if (stateRet != TOPO_SUCCESS) {
         return stateRet;
     }
-    TOPO_INFO("IsBondMasterUp: master=%s carrier=%s operstate=%s", master, carrier, operstate);
+    TOPO_INFO("IsNetdevLinkUp: eth=%s carrier=%s operstate=%s", eth, carrier, operstate);
     return ((carrier[0] == '1') && (strcmp(operstate, "up") == 0)) ? TOPO_SUCCESS : TOPO_ERR_NOT_FOUND;
 }
 
-/* 非 bond 普通网卡是否可用 */
+/* 判断网卡自身 IFF_UP | IFF_RUNNING 是否满足 */
 static TopoAddrResult IsNetdevSelfUp(const char* eth)
 {
     TOPO_RET_PTR_NULL(eth);
@@ -848,23 +928,6 @@ static TopoAddrResult IsNetdevSelfUp(const char* eth)
     return ret;
 }
 
-/* 判断是否为 bond 主口：sysfs 下有 bonding 子目录 */
-static TopoAddrResult IsBondMaster(const char* eth)
-{
-    TOPO_RET_PTR_NULL(eth);
-    if (eth[0] == '\0') {
-        TOPO_ERR("IsBondMaster: eth is empty");
-        return TOPO_ERR_PARA;
-    }
-    char path[MAX_PATH_LEN];
-    int ret = sprintf_s(path, sizeof(path), NET_CLASS_PATH_TEMPLATE "/bonding", eth);
-    if (ret < 0) {
-        TOPO_ERR("IsBondMaster: sprintf_s failed for eth=%s ret=%d", eth, ret);
-        return TOPO_ERR_INTERNAL;
-    }
-    return (access(path, F_OK) == 0) ? TOPO_SUCCESS : TOPO_ERR_NOT_FOUND;
-}
-
 /* 网卡是否可用 */
 static TopoAddrResult IsNetdevUp(const char* eth)
 {
@@ -874,13 +937,19 @@ static TopoAddrResult IsNetdevUp(const char* eth)
     TopoAddrResult ret = GetBondMasterName(eth, master, sizeof(master));
 
     if (ret == TOPO_ERR_NOT_FOUND) {
-        /* bond 主口：直接看自身 carrier/operstate；普通网卡：按自身 IFF_UP | IFF_RUNNING 判断 */
-        return (IsBondMaster(eth) == TOPO_SUCCESS) ? IsBondMasterUp(eth) : IsNetdevSelfUp(eth);
+        ret = IsNetdevLinkUp(eth);
+        if (ret != TOPO_SUCCESS) {
+            TOPO_INFO("IsNetdevUp: eth=%s carrier/operstate not up, ret=%d", eth, ret);
+            return ret;
+        }
+        ret = IsNetdevSelfUp(eth);
+        TOPO_INFO("IsNetdevUp: eth=%s self flag ret=%d", eth, ret);
+        return ret;
     }
     if (ret != TOPO_SUCCESS) {
         return ret;
     }
-    ret = IsBondMasterUp(master);
+    ret = IsNetdevLinkUp(master);
     TOPO_INFO("IsNetdevUp: eth=%s bond master=%s, ret=%d", eth, master, ret);
     return ret;
 }
@@ -1178,6 +1247,51 @@ static TopoAddrResult HcaToIpByDevGid(const char* hca, NpuNicIp* out)
     return TOPO_SUCCESS;
 }
 
+/* 判断 HCA 是否有效 */
+static TopoAddrResult CheckHcaValid(const char* name)
+{
+    TOPO_RET_PTR_NULL(name);
+    if (name[0] == '\0' || strlen(name) >= MAX_NAME_LEN) {
+        TOPO_ERR("CheckHcaValid: invalid hca name, len=%zu, max=%d", strlen(name), MAX_NAME_LEN);
+        return TOPO_ERR_PARA;
+    }
+    IbvVerbsOps ops;
+    if (hal_get_ibv_ops(&ops) != 0) {
+        TOPO_ERR("CheckHcaValid: hal_get_ibv_ops failed, hca=%s", name);
+        return TOPO_ERR_SYSCALL;
+    }
+    int numDevices = 0;
+    struct ibv_device** deviceList = ops.getDeviceList(&numDevices);
+    if (deviceList == NULL) {
+        TOPO_WARN("CheckHcaValid: ibv_get_device_list failed, errno=%d(%s)", errno, strerror(errno));
+        return TOPO_ERR_SYSCALL;
+    }
+    TopoAddrResult ret = TOPO_ERR_NOT_FOUND;
+    for (int devIdx = 0; devIdx < numDevices; devIdx++) {
+        const char* devName = ops.getDeviceName(deviceList[devIdx]);
+        if (devName == NULL || devName[0] == '\0') {
+            continue;
+        }
+        if (strlen(devName) >= MAX_NAME_LEN || strcmp(devName, name) != 0) {
+            continue;
+        }
+        /* 找到目标 HCA：open 探测是否可用，成功后立即 close，仅作探测、不持有句柄 */
+        struct ibv_context* context = ops.openDevice(deviceList[devIdx]);
+        if (context == NULL) {
+            TOPO_WARN("CheckHcaValid: ibv_open_device failed, hca=%s, errno=%d(%s)", name, errno, strerror(errno));
+            break;
+        }
+        int closeRet = ops.closeDevice(context);
+        if (closeRet != 0) {
+            TOPO_WARN("CheckHcaValid: ibv_close_device failed, hca=%s, ret=%d(%s)", name, closeRet, strerror(closeRet));
+        }
+        ret = TOPO_SUCCESS;
+        break;
+    }
+    ops.freeDeviceList(deviceList);
+    return ret;
+}
+
 /* 以 HCA 名查 IP：优先按 GID 表解析，GID 路径不可用时回退路径 device/net */
 static TopoAddrResult HcaToIp(const char* hca, NpuNicIp* out)
 {
@@ -1189,13 +1303,47 @@ static TopoAddrResult HcaToIp(const char* hca, NpuNicIp* out)
     return HcaToIpByNetDev(hca, out);
 }
 
-/* name 可能是 eth 名或 HCA 名：先尝试 eth，再尝试 HCA */
+/* 网卡名转 HCA 名 */
+static TopoAddrResult GetHcaNameByNicName(const char* nicName, char* hca, size_t hcaSize)
+{
+    if (GetNetdevHcaName(nicName, hca, hcaSize) == TOPO_SUCCESS) {
+        TOPO_INFO("GetHcaNameByNicName: nicName=%s resolved by device/infiniband, hca=%s", nicName, hca);
+        return TOPO_SUCCESS;
+    }
+
+    /* bond 主口：自身无 infiniband，尝试从成员口反查 */
+    if (FindBondMemberHca(nicName, hca, hcaSize) == TOPO_SUCCESS) {
+        TOPO_INFO("GetHcaNameByNicName: nicName=%s resolved by bond member, hca=%s", nicName, hca);
+        return TOPO_SUCCESS;
+    }
+
+    int ret = strcpy_s(hca, hcaSize, nicName);
+    if (ret != 0) {
+        TOPO_ERR("GetHcaNameByNicName: strcpy_s failed, nicName=%s ret=%d", nicName, ret);
+        return TOPO_ERR_INTERNAL;
+    }
+    TOPO_INFO("GetHcaNameByNicName: nicName=%s treated as HCA name", nicName);
+    return TOPO_SUCCESS;
+}
+
+/* name 可能是 eth 名或 HCA 名：先统一转成 HCA 名并校验可用性，再做 IP 解析 */
 static TopoAddrResult NameToIp(const char* name, NpuNicIp* out)
 {
+    char hca[MAX_NAME_LEN] = {0};
+    TopoAddrResult ret = GetHcaNameByNicName(name, hca, sizeof(hca));
+    if (ret != TOPO_SUCCESS) {
+        TOPO_WARN("NameToIp: get HCA name failed for %s, ret=%d", name, ret);
+        return ret;
+    }
+    ret = CheckHcaValid(hca);
+    if (ret != TOPO_SUCCESS) {
+        TOPO_WARN("NameToIp: HCA %s not valid, ret=%d", hca, ret);
+        return ret;
+    }
     if (EthToIp(name, out) == TOPO_SUCCESS) {
         return TOPO_SUCCESS;
     }
-    TopoAddrResult ret = HcaToIp(name, out);
+    ret = HcaToIp(hca, out);
     if (ret != TOPO_SUCCESS) {
         TOPO_WARN("NameToIp: cannot resolve IP for %s (eth+HCA)", name);
     }
