@@ -11,6 +11,7 @@
 #include <cstring>
 #include <algorithm>
 #include "dfx_profiling_handler.h"
+#include "dfx/res_pub.h"
 #include "dfx_dlprof_function.h"
 #include "internal_exception.h"
 #include "sal.h"
@@ -75,7 +76,10 @@ HcclResult DfxProfilingHandler::Init()
         WarnMsprofErrorOnce("dlMsprofRegisterCallback", ret);
         return HCCL_SUCCESS;
     }
-    cachedAlgTypeHashId_.store(GetProfHashId("AlgType::NHR", strlen("AlgType::NHR")));
+    cachedAlgTypeHashId_.store(GetProfHashId("AlgType::NA", strlen("AlgType::NA")));
+    for (const auto& name : GetAlgTypeNames()) {
+        algTypeNameHashCache_[name] = GetProfHashId(name.c_str(), name.length());
+    }
     initializedFlag_.store(true, std::memory_order_relaxed);
     InitLog();
     return HCCL_SUCCESS;
@@ -910,7 +914,11 @@ DfxProfilingHandler::ReportHcclOpInfo(uint64_t timeStamp, const DfxOpInfo& opInf
     reporterData.data.hcclopInfo.relay = 0;
     reporterData.data.hcclopInfo.retry = 0;
     reporterData.data.hcclopInfo.dataType = opInfo.op_.dataType;
-    reporterData.data.hcclopInfo.algType = cachedAlgTypeHashId_.load();
+    std::string algSrc = opInfo.algType_.empty() ? opInfo.algTag_ : opInfo.algType_;
+    std::string algTypeName = ParseAlgTypeNameFromTag(algSrc);
+    auto algTypeIt = algTypeNameHashCache_.find(algTypeName);
+    reporterData.data.hcclopInfo.algType
+        = (algTypeIt != algTypeNameHashCache_.end()) ? algTypeIt->second : cachedAlgTypeHashId_.load();
     reporterData.data.hcclopInfo.groupName = opInfo.groupNameHash_;
     reporterData.data.hcclopInfo.count = opInfo.op_.dataCount;
     if (cachedReq) {
@@ -981,7 +989,7 @@ HcclResult DfxProfilingHandler::StartSubscribe(uint64_t profconfig)
 {
     HCCL_RUN_INFO("[Profiling][CommandHandle] profSwitch is[%llu]", profconfig);
     SetCachedCclTag();
-    cachedAlgTypeHashId_.store(GetProfHashId("AlgType::NHR", strlen("AlgType::NHR")));
+    cachedAlgTypeHashId_.store(GetProfHashId("AlgType::NA", strlen("AlgType::NA")));
     NotifyProfSwitchChanged();
 
     CHK_RET(StartHostApiSubscribe());

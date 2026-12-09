@@ -112,6 +112,7 @@ private:
     std::unordered_map<uint32_t, uint64_t> taskTypeHashCache_;
     std::unordered_map<u8, uint64_t> opTypeHashCache_;
     std::unordered_map<u8, uint64_t> algTypeHashCache_;
+    std::unordered_map<std::string, uint64_t> algTypeNameHashCache_;
     uint64_t cachedAlgTypeHashId_{0};
     using ReportAdditionalInfoHandle = int32_t (*)(uint32_t, const void*, uint32_t);
     ReportAdditionalInfoHandle reportAdditionalInfo_{nullptr};

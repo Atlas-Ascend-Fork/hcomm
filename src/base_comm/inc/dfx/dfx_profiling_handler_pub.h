@@ -243,6 +243,7 @@ private:
     std::queue<MsprofAdditionalInfo> cacheHcclAdditionInfo_{};
     std::atomic<uint64_t> cachedAlgTypeHashId_{0};
     std::map<uint32_t, uint64_t> cachedNewCclTag_{};
+    std::map<std::string, uint64_t> algTypeNameHashCache_{};
     mutable std::mutex cachedCclTagMutex_;
     mutable std::mutex cacheTaskInfosMutex_;
     std::mutex cachedTaskApiInfoMutex_;

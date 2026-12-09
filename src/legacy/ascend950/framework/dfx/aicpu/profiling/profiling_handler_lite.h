@@ -97,6 +97,7 @@ private:
     uint32_t cachedTid_{0};
     std::unordered_map<uint32_t, uint64_t> taskTypeHashCache_;
     std::unordered_map<std::string, uint64_t> cachedCclTag_;
+    std::unordered_map<std::string, uint64_t> algTypeNameHashCache_;
     using ReportAdditionalInfoHandle = int32_t (*)(uint32_t, const void*, uint32_t);
     ReportAdditionalInfoHandle reportAdditionalInfo_{nullptr};
     using ReportBatchAdditionalInfoHandle = int32_t (*)(uint32_t, const void*, uint32_t);
