@@ -95,7 +95,7 @@ namespace {
     bool
     RecvWithDeadline(Socket& socket, void* data, u64 dataLen, const std::chrono::steady_clock::time_point& deadline)
     {
-        char* recvBuf = static_cast<char*>(data);
+        u8* recvBuf = static_cast<u8*>(data);
         u64 recvLen = 0;
         while (recvLen < dataLen) {
             u64 recvSize = 0;
