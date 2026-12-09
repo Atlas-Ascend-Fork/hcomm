@@ -129,6 +129,20 @@ namespace {
     {
         return engine == COMM_ENGINE_AICPU || engine == COMM_ENGINE_AICPU_TS;
     }
+
+    int EndpointAddrLocCompare(const EndpointDesc& a, const EndpointDesc& b)
+    {
+        if (a.commAddr.type != b.commAddr.type) {
+            return a.commAddr.type < b.commAddr.type ? -1 : 1;
+        }
+        if (int cmp = std::memcmp(a.commAddr.raws, b.commAddr.raws, sizeof(a.commAddr.raws)); cmp != 0) {
+            return cmp;
+        }
+        if (a.loc.locType != b.loc.locType) {
+            return a.loc.locType < b.loc.locType ? -1 : 1;
+        }
+        return std::memcmp(a.loc.raws, b.loc.raws, sizeof(a.loc.raws));
+    }
 } // namespace
 
 HcclResult RecordHcommWindowOwner(HcclCommSymWindow winHandle, HcclComm comm)
@@ -769,10 +783,27 @@ HcclResult CollComm::ReExchangeSymMemForEstablishedChannels()
     if (channelInfos.empty()) {
         return HCCL_SUCCESS;
     }
-    // 按 (remoteRank, protocol, engine) 排序，保证锁步交换期间多rank间不会环形等待。
+    // 按 (remoteRank, protocol, engine, endpoint) 排序，保证锁步交换期间多rank间不会环形等待。
     std::stable_sort(
-        channelInfos.begin(), channelInfos.end(), [](const ChannelExchangeInfo& a, const ChannelExchangeInfo& b) {
-            return std::tie(a.remoteRank, a.protocol, a.engine) < std::tie(b.remoteRank, b.protocol, b.engine);
+        channelInfos.begin(), channelInfos.end(), [this](const ChannelExchangeInfo& a, const ChannelExchangeInfo& b) {
+            if (a.remoteRank != b.remoteRank) {
+                return a.remoteRank < b.remoteRank;
+            }
+            if (a.protocol != b.protocol) {
+                return a.protocol < b.protocol;
+            }
+            if (a.engine != b.engine) {
+                return a.engine < b.engine;
+            }
+            const bool localFirst = rankId_ < a.remoteRank;
+            const EndpointDesc& aFirst = localFirst ? a.localEndpoint : a.remoteEndpoint;
+            const EndpointDesc& aSecond = localFirst ? a.remoteEndpoint : a.localEndpoint;
+            const EndpointDesc& bFirst = localFirst ? b.localEndpoint : b.remoteEndpoint;
+            const EndpointDesc& bSecond = localFirst ? b.remoteEndpoint : b.localEndpoint;
+            if (int cmp = EndpointAddrLocCompare(aFirst, bFirst); cmp != 0) {
+                return cmp < 0;
+            }
+            return EndpointAddrLocCompare(aSecond, bSecond) < 0;
         });
 
     CHK_RET(RegisterPendingSymmetricMemHandles());

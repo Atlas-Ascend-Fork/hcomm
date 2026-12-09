@@ -1604,6 +1604,7 @@ namespace {
 std::vector<ChannelExchangeInfo> g_utSymReexChannelInfos;
 uint32_t g_utSymReexAppendCalls = 0;
 std::vector<uint32_t> g_utSymReexAppendRanks;
+std::vector<ChannelHandle> g_utSymReexAppendHandles;
 uint32_t g_utSymReexDeviceUpdateCalls = 0;
 std::vector<HcommMemHandle> g_utSymReexCapturedUpdateHandles;
 ChannelHandle g_utSymReexCapturedUpdateChannel = 0;
@@ -1617,6 +1618,30 @@ ChannelExchangeInfo MakeSymReexChannelInfo(CommProtocol protocol, CommEngine eng
     info.engine = engine;
     info.remoteRank = remoteRank;
     info.protocol = protocol;
+    return info;
+}
+
+EndpointDesc MakeUtSymReexEndpoint(uint8_t commAddrRaw, uint8_t locRaw)
+{
+    EndpointDesc endpoint{};
+    endpoint.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    endpoint.commAddr.raws[0] = commAddrRaw;
+    endpoint.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    endpoint.loc.raws[0] = locRaw;
+    return endpoint;
+}
+
+ChannelExchangeInfo MakeSymReexChannelInfoFull(
+    CommProtocol protocol, CommEngine engine, uint32_t remoteRank, ChannelHandle hostHandle,
+    const EndpointDesc& localEndpoint, const EndpointDesc& remoteEndpoint)
+{
+    ChannelExchangeInfo info;
+    info.hostHandle = hostHandle;
+    info.engine = engine;
+    info.remoteRank = remoteRank;
+    info.protocol = protocol;
+    info.localEndpoint = localEndpoint;
+    info.remoteEndpoint = remoteEndpoint;
     return info;
 }
 
@@ -1641,6 +1666,7 @@ HcclResult StubSymReexAppendExchangeOk(
     (void)memHandles;
     g_utSymReexAppendCalls++;
     g_utSymReexAppendRanks.push_back(info.remoteRank);
+    g_utSymReexAppendHandles.push_back(info.hostHandle);
     // 与真实实现同构：[0] 为 cclBuffer 占位，其后为本次追加句柄
     rmaHandles.clear();
     rmaHandles.emplace_back(nullptr);
@@ -1848,6 +1874,115 @@ TEST_F(TestCollComm, Ut_ReExchangeSymMem_When_EnumerationUnordered_Expect_Sorted
     EXPECT_EQ(g_utSymReexAppendRanks[0], 1U);
     EXPECT_EQ(g_utSymReexAppendRanks[1], 9U);
     coll.myRank_ = nullptr;
+    GlobalMockObject::verify();
+}
+
+TEST_F(TestCollComm, Ut_ReExchangeSymMem_When_SameTripletDiffEndpoint_Expect_TiebreakSorted)
+{
+    hccl::CollComm coll(nullptr, 0, "ut_sym_reex_tiebreak", hccl::ManagerCallbacks{});
+    aclrtBinHandle binHandle{};
+    coll.myRank_ = std::make_shared<hccl::MyRank>(
+        binHandle, 0, coll.GetCommConfig(), hccl::ManagerCallbacks(), nullptr, nullptr);
+    coll.registeredSymMemHandleMap_["__hccl_sym_win__ut"] = reinterpret_cast<HcclMemHandle>(0x2222);
+    const EndpointDesc epFirstSmall = MakeUtSymReexEndpoint(1, 1);
+    const EndpointDesc epFirstBig = MakeUtSymReexEndpoint(2, 2);
+    const EndpointDesc epSecondSmall = MakeUtSymReexEndpoint(3, 3);
+    const EndpointDesc epSecondBig = MakeUtSymReexEndpoint(4, 4);
+    g_utSymReexChannelInfos
+        = {MakeSymReexChannelInfoFull(COMM_PROTOCOL_UBOE, COMM_ENGINE_AIV, 5, 0x2222, epFirstBig, epSecondBig),
+           MakeSymReexChannelInfoFull(COMM_PROTOCOL_UBOE, COMM_ENGINE_AIV, 5, 0x1111, epFirstSmall, epSecondSmall)};
+    g_utSymReexAppendRanks.clear();
+    g_utSymReexAppendHandles.clear();
+    g_utSymReexAppendCalls = 0;
+    MOCKER_CPP(&hccl::MyRank::GetAllChannelInfos, std::vector<ChannelExchangeInfo>(hccl::MyRank::*)() const)
+        .stubs()
+        .will(invoke(StubSymReexGetAllChannelInfos));
+    MOCKER_CPP(&hccl::MyRank::IsChannelReady, bool(hccl::MyRank::*)(ChannelHandle) const)
+        .stubs()
+        .will(invoke(StubSymReexChannelReady));
+    uint32_t remoteMemNum = 1;
+    CommMem remoteMem{};
+    CommMem* remoteMems = &remoteMem;
+    std::vector<std::string> remoteMemTags{"HcclBuffer"};
+    MOCKER_CPP(
+        &hccl::MyRank::ChannelGetRemoteMems,
+        HcclResult(hccl::MyRank::*)(ChannelHandle, uint32_t*, CommMem**, std::vector<std::string>&) const)
+        .stubs()
+        .with(mockcpp::any(), outBoundP(&remoteMemNum), outBoundP(&remoteMems), outBound(remoteMemTags))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(
+        &hccl::MyRank::ChannelAppendExchangeMemInfo,
+        HcclResult(hccl::MyRank::*)(const ChannelExchangeInfo&, std::vector<HcclMemHandle>&, std::vector<MemHandle>&))
+        .stubs()
+        .will(invoke(StubSymReexAppendExchangeOk));
+    MOCKER_CPP(&hccl::CollComm::UpdateSymmetricRemoteMem).stubs().will(returnValue(HCCL_SUCCESS));
+    EXPECT_EQ(coll.ReExchangeSymMemForEstablishedChannels(), HCCL_SUCCESS);
+    ASSERT_EQ(g_utSymReexAppendHandles.size(), 2U);
+    EXPECT_EQ(g_utSymReexAppendHandles[0], 0x1111U);
+    EXPECT_EQ(g_utSymReexAppendHandles[1], 0x2222U);
+    coll.myRank_ = nullptr;
+    GlobalMockObject::verify();
+}
+
+TEST_F(TestCollComm, Ut_ReExchangeSymMem_When_EndpointPairInverted_Expect_ConsistentOrderAcrossRanks)
+{
+    const EndpointDesc rank0A = MakeUtSymReexEndpoint(1, 1);
+    const EndpointDesc rank0B = MakeUtSymReexEndpoint(3, 3);
+    const EndpointDesc rank5A = MakeUtSymReexEndpoint(2, 2);
+    const EndpointDesc rank5B = MakeUtSymReexEndpoint(4, 4);
+    aclrtBinHandle binHandle{};
+
+    hccl::CollComm coll0(nullptr, 0, "ut_sym_reex_inv0", hccl::ManagerCallbacks{});
+    coll0.myRank_ = std::make_shared<hccl::MyRank>(
+        binHandle, 0, coll0.GetCommConfig(), hccl::ManagerCallbacks(), nullptr, nullptr);
+    coll0.registeredSymMemHandleMap_["__hccl_sym_win__ut"] = reinterpret_cast<HcclMemHandle>(0x2222);
+    g_utSymReexChannelInfos
+        = {MakeSymReexChannelInfoFull(COMM_PROTOCOL_UBOE, COMM_ENGINE_AIV, 5, 0x2222, rank0B, rank5B),
+           MakeSymReexChannelInfoFull(COMM_PROTOCOL_UBOE, COMM_ENGINE_AIV, 5, 0x1111, rank0A, rank5A)};
+    g_utSymReexAppendHandles.clear();
+    g_utSymReexAppendCalls = 0;
+    MOCKER_CPP(&hccl::MyRank::GetAllChannelInfos, std::vector<ChannelExchangeInfo>(hccl::MyRank::*)() const)
+        .stubs()
+        .will(invoke(StubSymReexGetAllChannelInfos));
+    MOCKER_CPP(&hccl::MyRank::IsChannelReady, bool(hccl::MyRank::*)(ChannelHandle) const)
+        .stubs()
+        .will(invoke(StubSymReexChannelReady));
+    uint32_t remoteMemNum = 1;
+    CommMem remoteMem{};
+    CommMem* remoteMems = &remoteMem;
+    std::vector<std::string> remoteMemTags{"HcclBuffer"};
+    MOCKER_CPP(
+        &hccl::MyRank::ChannelGetRemoteMems,
+        HcclResult(hccl::MyRank::*)(ChannelHandle, uint32_t*, CommMem**, std::vector<std::string>&) const)
+        .stubs()
+        .with(mockcpp::any(), outBoundP(&remoteMemNum), outBoundP(&remoteMems), outBound(remoteMemTags))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(
+        &hccl::MyRank::ChannelAppendExchangeMemInfo,
+        HcclResult(hccl::MyRank::*)(const ChannelExchangeInfo&, std::vector<HcclMemHandle>&, std::vector<MemHandle>&))
+        .stubs()
+        .will(invoke(StubSymReexAppendExchangeOk));
+    MOCKER_CPP(&hccl::CollComm::UpdateSymmetricRemoteMem).stubs().will(returnValue(HCCL_SUCCESS));
+    EXPECT_EQ(coll0.ReExchangeSymMemForEstablishedChannels(), HCCL_SUCCESS);
+    ASSERT_EQ(g_utSymReexAppendHandles.size(), 2U);
+    EXPECT_EQ(g_utSymReexAppendHandles[0], 0x1111U);
+    EXPECT_EQ(g_utSymReexAppendHandles[1], 0x2222U);
+
+    hccl::CollComm coll5(nullptr, 5, "ut_sym_reex_inv5", hccl::ManagerCallbacks{});
+    coll5.myRank_ = std::make_shared<hccl::MyRank>(
+        binHandle, 5, coll5.GetCommConfig(), hccl::ManagerCallbacks(), nullptr, nullptr);
+    coll5.registeredSymMemHandleMap_["__hccl_sym_win__ut"] = reinterpret_cast<HcclMemHandle>(0x2222);
+    g_utSymReexChannelInfos
+        = {MakeSymReexChannelInfoFull(COMM_PROTOCOL_UBOE, COMM_ENGINE_AIV, 0, 0x2222, rank5B, rank0B),
+           MakeSymReexChannelInfoFull(COMM_PROTOCOL_UBOE, COMM_ENGINE_AIV, 0, 0x1111, rank5A, rank0A)};
+    g_utSymReexAppendHandles.clear();
+    g_utSymReexAppendCalls = 0;
+    EXPECT_EQ(coll5.ReExchangeSymMemForEstablishedChannels(), HCCL_SUCCESS);
+    ASSERT_EQ(g_utSymReexAppendHandles.size(), 2U);
+    EXPECT_EQ(g_utSymReexAppendHandles[0], 0x1111U);
+    EXPECT_EQ(g_utSymReexAppendHandles[1], 0x2222U);
+    coll0.myRank_ = nullptr;
+    coll5.myRank_ = nullptr;
     GlobalMockObject::verify();
 }
 
