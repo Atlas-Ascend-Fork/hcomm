@@ -258,6 +258,7 @@ TEST_F(AicpuTsP2pChannelTest, Ut_Resume_WhenBuildBufferFails_Expect_ErrorPropaga
     desc.memHandles = memHandles;
     desc.memHandleNum = 1;
     AicpuTsP2pChannel ch(reinterpret_cast<EndpointHandle>(&endpoint), desc, COMM_ENGINE_RESERVED);
+    ch.channelStatus_ = ChannelStatus::SOCKET_TIMEOUT;
 
     MOCKER_CPP_VIRTUAL(ch, &AicpuTsP2pChannel::BuildSocket, HcclResult(AicpuTsP2pChannel::*)())
         .stubs()
@@ -273,6 +274,7 @@ TEST_F(AicpuTsP2pChannelTest, Ut_Resume_WhenBuildBufferFails_Expect_ErrorPropaga
         .will(returnValue(HCCL_E_INTERNAL));
 
     EXPECT_NE(ch.Resume(), HCCL_SUCCESS);
+    EXPECT_EQ(ch.channelStatus_, ChannelStatus::SOCKET_TIMEOUT);
 }
 
 // ===================== BuildNotify 收敛基类后的钉住用例 =====================

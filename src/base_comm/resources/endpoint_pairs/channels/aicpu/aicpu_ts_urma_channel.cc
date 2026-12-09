@@ -196,7 +196,12 @@ HcclResult AicpuTsUrmaChannel::GetRemoteMems(uint32_t* memNum, CommMem** remoteM
 
 ChannelStatus AicpuTsUrmaChannel::GetStatus()
 {
+    if (channelStatus_ == ChannelStatus::FAILED || channelStatus_ == ChannelStatus::SOCKET_TIMEOUT) {
+        return channelStatus_;
+    }
+
     ChannelStatus out = TransportStatusToChannelStatus(memTransport_->GetStatus(), local_.ep, GetChannelDesc());
+    channelStatus_ = out;
 
     if (isFirstPrintChannelInfo_ && out == ChannelStatus::READY) {
         std::string channelInfo = "create channel info:channel handle[";
@@ -237,6 +242,7 @@ HcclResult AicpuTsUrmaChannel::Resume()
     CHK_RET(BuildConnection());
     CHK_RET(ResetLocalNotifies());
     CHK_RET(BuildBuffer());
+    channelStatus_ = ChannelStatus::INIT;
     return HCCL_SUCCESS;
 }
 

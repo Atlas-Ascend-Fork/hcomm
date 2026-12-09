@@ -3732,6 +3732,25 @@ TEST_F(HostCpuRoceChannelTest, Ut_ExchangeData_When_RecvSizeZero_Expect_E_PARA)
     EXPECT_EQ(impl_->ExchangeData(), HCCL_E_PARA);
 }
 
+TEST_F(HostCpuRoceChannelTest, Ut_GetStatus_When_ConnCountMismatch_Expect_NoRepeatExchange)
+{
+    auto channel = std::make_unique<HostCpuRoceChannel>(endpointHandle, channelDesc, COMM_ENGINE_RESERVED);
+    channel->connNum_ = 1;
+    channel->rdmaStatus_ = HostCpuRoceChannel::RdmaStatus::QP_CREATED;
+    channel->channelStatus_ = ChannelStatus::SOCKET_OK;
+    MOCKER_CPP(&HostCpuRoceChannel::ExchangeData)
+        .expects(once())
+        .will(invoke(+[](HostCpuRoceChannel* impl) -> HcclResult {
+            Hccl::BinaryStream binaryStream;
+            binaryStream << u32{2};
+            return impl->ConnVecUnpackProc(binaryStream);
+        }));
+
+    EXPECT_EQ(channel->GetStatus(), ChannelStatus::FAILED);
+    EXPECT_EQ(channel->channelStatus_, ChannelStatus::FAILED);
+    EXPECT_EQ(channel->GetStatus(), ChannelStatus::FAILED);
+}
+
 TEST_F(HostCpuRoceChannelTest, Ut_RmtBufferVecUnpackProc_When_RmtNumExceedMax_Expect_E_PARA)
 {
     auto impl_ = std::make_unique<hcomm::HostCpuRoceChannel>(endpointHandle, channelDesc, COMM_ENGINE_RESERVED);

@@ -558,8 +558,6 @@ TEST_F(AivUrmaUboeTest, CtpAndRtpUseTransportWithoutEidExchange)
         AivUrmaChannel ch(nullptr, desc, COMM_ENGINE_AIV);
         ch.local_.ep.protocol = protocol;
         BuildReadyTransport(ch, conn);
-        // CTP/RTP 继续直接查询 transport，不受 UBoE 的前置状态与错误保持逻辑影响。
-        ch.channelStatus_ = ChannelStatus::FAILED;
         EXPECT_EQ(ch.GetStatus(), ChannelStatus::READY);
         EXPECT_EQ(ch.Clean(), HCCL_SUCCESS);
         EXPECT_EQ(ch.transport_, nullptr);

@@ -63,7 +63,8 @@ HcclResult AicpuTsUbRtpChannel::BuildBuffer()
 
 ChannelStatus AicpuTsUbRtpChannel::GetStatus()
 {
-    if (channelStatus_ == ChannelStatus::READY) {
+    if (channelStatus_ == ChannelStatus::READY || channelStatus_ == ChannelStatus::FAILED
+        || channelStatus_ == ChannelStatus::SOCKET_TIMEOUT) {
         return channelStatus_;
     }
     if (channelStatus_ == ChannelStatus::INIT)

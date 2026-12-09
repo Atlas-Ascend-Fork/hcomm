@@ -99,8 +99,12 @@ HcclResult AicpuTsP2pChannel::GetRemoteMems(uint32_t* memNum, CommMem** remoteMe
 
 ChannelStatus AicpuTsP2pChannel::GetStatus()
 {
-    ChannelStatus out = TransportStatusToChannelStatus(memTransport_->GetStatus(), local_.ep, GetChannelDesc());
-    return out;
+    if (channelStatus_ == ChannelStatus::FAILED || channelStatus_ == ChannelStatus::SOCKET_TIMEOUT) {
+        return channelStatus_;
+    }
+
+    channelStatus_ = TransportStatusToChannelStatus(memTransport_->GetStatus(), local_.ep, GetChannelDesc());
+    return channelStatus_;
 }
 
 HcclResult
@@ -121,6 +125,7 @@ HcclResult AicpuTsP2pChannel::Resume()
     CHK_RET(BuildSocket());
     CHK_RET(BuildConnection());
     CHK_RET(BuildBuffer());
+    channelStatus_ = ChannelStatus::INIT;
     return HCCL_SUCCESS;
 }
 

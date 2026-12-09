@@ -375,6 +375,10 @@ HcclResult HostCpuRoceChannel::GetRemoteMems(uint32_t* memNum, CommMem** remoteM
 // 当前AICPU和框架没有改为返回错误码形式，所有暂时使用该方法转换
 ChannelStatus HostCpuRoceChannel::GetStatus()
 {
+    if (channelStatus_ == ChannelStatus::SOCKET_TIMEOUT || channelStatus_ == ChannelStatus::FAILED) {
+        return ChannelStatus::FAILED;
+    }
+
     ChannelStatus status;
     HcclResult ret = GetStatus(status);
     if (ret != HCCL_SUCCESS && ret != HCCL_E_AGAIN) {
@@ -456,7 +460,11 @@ HcclResult HostCpuRoceChannel::GetStatus(ChannelStatus& status)
 
 HcclResult HostCpuRoceChannel::Clean() { return HCCL_SUCCESS; }
 
-HcclResult HostCpuRoceChannel::Resume() { return HCCL_SUCCESS; }
+HcclResult HostCpuRoceChannel::Resume()
+{
+    channelStatus_ = ChannelStatus::INIT;
+    return HCCL_SUCCESS;
+}
 
 HcclResult HostCpuRoceChannel::ProcessStatus()
 {
@@ -1251,6 +1259,7 @@ HcclResult HostCpuRoceChannel::ConnVecUnpackProc(Hccl::BinaryStream& binaryStrea
     if (connNum_ != rmtConnNum) {
         HCCL_ERROR(
             "[%s::%s] connNum=%u is not equal to rmtConnNum=%u", channelClassName_, __func__, connNum_, rmtConnNum);
+        channelStatus_ = ChannelStatus::FAILED;
         return HCCL_E_ROCE_CONNECT;
     }
 
@@ -1260,6 +1269,7 @@ HcclResult HostCpuRoceChannel::ConnVecUnpackProc(Hccl::BinaryStream& binaryStrea
         HCCL_ERROR(
             "[%s::%s] localQpNum[%u] is not equal to remoteQpNum[%u]", channelClassName_, __func__, localQpNum,
             channelDesc_.roceAttr.queueNum);
+        channelStatus_ = ChannelStatus::FAILED;
         return HCCL_E_ROCE_CONNECT;
     }
 
