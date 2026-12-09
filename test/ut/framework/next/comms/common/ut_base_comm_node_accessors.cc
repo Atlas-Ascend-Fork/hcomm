@@ -406,7 +406,7 @@ TEST_F(ResTreeAccessorsTest, Ut_When_GetTpMgr_Expect_OwnedByPerDevCommonNode)
     EXPECT_EQ(&GetTpMgr(phyId), &BaseCommMgr::GetInstance().GetBaseCommResPerDev(phyId).GetTpMgr());
 }
 
-// 用例 42：设备子树 DeInit 级联释放 CcuInstanceMgr；RESET profile 跳过并保持已初始化
+// 用例 42：graceful DeInit 级联释放 CcuInstanceMgr；RESET profile 跳过释放，保持已初始化且实例存活
 TEST_F(ResTreeAccessorsTest, Ut_When_DeviceSubtreeDeInit_Expect_CcuInstanceMgrReleasedOrKeptByProfile)
 {
     MOCKER(hrtGetDevicePhyIdByIndex).stubs().will(invoke(StubHrtGetDevicePhyIdByIndexIdentity));
@@ -416,7 +416,7 @@ TEST_F(ResTreeAccessorsTest, Ut_When_DeviceSubtreeDeInit_Expect_CcuInstanceMgrRe
     constexpr uint32_t gracefulPhyId = 5;
     constexpr uint32_t resetPhyId = 6;
 
-    // 构造期即级联 Init（README R6）
+    // 构造期即级联 Init（/src/base_comm/README.md R6）
     BaseCommResPerDev gracefulDev(gracefulPhyId, false);
     CcuInstanceMgr& gracefulMgr = gracefulDev.GetCommEngineMgrProc().GetCcuInstanceProc().GetCcuInstanceMgr();
     EXPECT_TRUE(gracefulMgr.IsInitialized());
@@ -429,10 +429,18 @@ TEST_F(ResTreeAccessorsTest, Ut_When_DeviceSubtreeDeInit_Expect_CcuInstanceMgrRe
     EXPECT_EQ(gracefulMgr.Get(insHandle), nullptr);
     EXPECT_FALSE(gracefulMgr.IsInitialized());
 
-    // RESET：跳过 CCU 实例释放，保持已初始化，残留清理延后到析构
+    // RESET：跳过 CCU 实例释放，保持已初始化；实例析构期清理不在本用例断言范围（/src/base_comm/README.md R5 已知限制）
     BaseCommResPerDev resetDev(resetPhyId, false);
     CcuInstanceMgr& resetMgr = resetDev.GetCommEngineMgrProc().GetCcuInstanceProc().GetCcuInstanceMgr();
     EXPECT_TRUE(resetMgr.IsInitialized());
+    // 必须先建实例，否则实例保留语义无断言可证伪：没有 insMap_ 条目时，RESET 路径误清表也无法观测
+    CcuInsHandle resetInsHandle = 0;
+    ASSERT_EQ(resetMgr.CreateByInsType(CCU_SCHED, resetInsHandle), CCU_SUCCESS);
+    CcuInstance* const keptIns = resetMgr.Get(resetInsHandle);
+    ASSERT_NE(keptIns, nullptr);
+
     resetDev.GetCommEngineMgrProc().DeInit(ExitProfile::EXIT_PROFILE_RESET);
+    // 生产 RESET 路径若误清 insMap_（提前释放实例），此处取不到实例或身份变化即失败
     EXPECT_TRUE(resetMgr.IsInitialized());
+    EXPECT_EQ(resetMgr.Get(resetInsHandle), keptIns);
 }
