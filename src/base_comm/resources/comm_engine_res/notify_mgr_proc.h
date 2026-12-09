@@ -20,7 +20,7 @@ namespace hcomm {
  */
 class NotifyMgrProc {
 public:
-    void DeInit() {}
+    void DeInit() const {}
 
     static constexpr int DPU_NOTIFY_ENTRIES = 8192;
     // 线程 notify 的 id 只用于 DFX 标识，从 65536 起分配以避开 AICPU 侧分配的 notify id

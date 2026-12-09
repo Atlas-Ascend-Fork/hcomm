@@ -101,7 +101,7 @@ void DpuShmemMgr::Free(const std::string& tag, int32_t deviceLogicId)
     shmems_.erase(it);
 }
 
-void DpuShmemMgr::ReleaseShmem(Hccl::DpuShmem& shmem, int32_t deviceLogicId)
+void DpuShmemMgr::ReleaseShmem(Hccl::DpuShmem& shmem, int32_t deviceLogicId) const
 {
     if (shmem.va_ == nullptr) {
         return;

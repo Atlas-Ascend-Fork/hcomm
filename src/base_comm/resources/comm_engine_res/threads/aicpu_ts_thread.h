@@ -82,7 +82,7 @@ public:
     // Non-override functions
     HcclResult GetExportRtsqInfo(int32_t& streamId, uint32_t& sqId);
     // Device 恢复线程后刷新 ThreadEntity 的 RTSQ 硬件字段；Notify 描述仍由 Host 发布。
-    HcclResult FillThreadEntityRtsq(HcommThreadEntity& entity);
+    HcclResult FillThreadEntityRtsq(HcommThreadEntity& entity) const;
 #ifndef CCL_KERNEL_AICPU
     // 本线程导出到目标引擎时持有的 Entity；生命周期随本线程对象。
     HcclResult PreAllocThreadEntity(ThreadHandle& handle, CommEngine targetEngine);

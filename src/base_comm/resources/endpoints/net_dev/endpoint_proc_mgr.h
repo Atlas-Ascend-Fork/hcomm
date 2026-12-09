@@ -27,7 +27,7 @@ namespace hcomm {
  */
 class PortResProc {
 public:
-    void DeInit() {}
+    void DeInit() const {}
 
 public:
     PortResProc() = default;

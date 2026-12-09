@@ -239,7 +239,7 @@ public:
 private:
     CcuResult EnsureLoopEnginePool(uint32_t maxLoopNum);
     // 登记一个要走 Addr 共享传参的调用点或命名 func 入口，入参个数超上限直接失败。
-    CcuResult RegisterAddrUser(uint32_t numIn);
+    CcuResult RegisterAddrUser(uint32_t numIn) const;
     // 新建 FuncBlock 并把录制点切进它，返回 handle；funcPtr 为空表示不按对象地址索引
     uint64_t OpenFuncBlock(const void* funcPtr);
 

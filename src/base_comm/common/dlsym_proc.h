@@ -21,7 +21,7 @@ namespace hcomm {
  */
 class DlsymProc {
 public:
-    void DeInit() {}
+    void DeInit() const {}
 
     DlUrmaFunction& GetDlUrmaFunction() { return dlUrmaFunction_; }
 

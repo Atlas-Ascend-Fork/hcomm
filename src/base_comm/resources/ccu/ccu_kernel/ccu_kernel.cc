@@ -1245,7 +1245,7 @@ CcuResult CcuKernel::FuncBlockBeginNamed(const char* name, uint64_t* outHandle)
     return CcuResult::CCU_SUCCESS;
 }
 
-CcuResult CcuKernel::RegisterAddrUser(uint32_t numIn)
+CcuResult CcuKernel::RegisterAddrUser(uint32_t numIn) const
 {
     if (numIn > CCU_FUNC_XKERNEL_ARG_MAX) {
         HCCL_ERROR(

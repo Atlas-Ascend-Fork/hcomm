@@ -25,7 +25,7 @@ namespace hcomm {
  */
 class AicpuCommEngineBinProc {
 public:
-    void DeInit() {}
+    void DeInit() const {}
 
     HcclResult EnsureKernelBinLoaded(CommEngine engine);
     aclrtBinHandle GetBinHandle() const { return binHandle_; }

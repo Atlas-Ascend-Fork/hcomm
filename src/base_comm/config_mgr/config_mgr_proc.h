@@ -25,11 +25,11 @@ namespace hcomm {
  */
 class ConfigMgrProc {
 public:
-    void DeInit() {}
+    void DeInit() const {}
 
     ConfigMgr& GetConfigMgr() { return configMgr_; }
     // 定义在 .cc，避免本头引入 legacy 头完整定义
-    hccl::CommConfiger& GetCommConfiger();
+    hccl::CommConfiger& GetCommConfiger() const;
 
 public:
     ~ConfigMgrProc() = default;

@@ -326,7 +326,7 @@ private:
 
     inline HcclResult BuildDbSqeProfInfoForExecProfiling(
         const RmaBufferLite& loc, const Buffer& rmt, const u64 totalSize,
-        const BaseTransportLiteImpl::TransferOp& transferOp, DbSqeProfInfo& dbSqeProfInfo)
+        const BaseTransportLiteImpl::TransferOp& transferOp, DbSqeProfInfo& dbSqeProfInfo) const
     {
         RmtRmaBufSliceLite rmtSlice;
         CHK_RET(GetRmtRmaBufSliceLite(rmt, rmtSlice));

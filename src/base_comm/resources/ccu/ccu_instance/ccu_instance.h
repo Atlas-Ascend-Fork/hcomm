@@ -125,7 +125,7 @@ private:
     // 从 resPack_ 取 CcuResRepository，把各 die 各资源类型的占用数量写入 totalResDescs_
     CcuResult FillTotalResDescs();
     // 查询设备 CCU 版本，并映射为跨 SO ABI 版本值
-    CcuResult GetSnapshotCcuVersion(HcommCcuVersion& ccuVersion);
+    CcuResult GetSnapshotCcuVersion(HcommCcuVersion& ccuVersion) const;
     // 清空上一次快照缓存的 range 数据，避免失败重试后残留旧视图
     void ResetSnapshotRanges();
     // 填充单个 die 的元数据与资源 range 视图
@@ -136,7 +136,7 @@ private:
     // 填充全部启用 die 的快照视图，并返回启用 die 数
     CcuResult FillSnapshotDies(HcommCcuInstanceEntity& snapshot, const CcuResRepository& repo, uint32_t& enabledDieNum);
     // 填充跨 SO 控制操作槽位
-    void FillSnapshotControlSlots(HcommCcuInstanceEntity& snapshot);
+    void FillSnapshotControlSlots(HcommCcuInstanceEntity& snapshot) const;
 
     enum class RegisterState { IDLE, REGISTERING, REGISTER_ABORTED };
     RegisterState registerState_{RegisterState::IDLE};

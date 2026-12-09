@@ -12,6 +12,7 @@
 #define CCU_REPRESENTATION_ADDR_FUNC_CALL_H
 
 #include "ccu_rep_base_v1.h"
+#include "ccu_rep_arg_v1.h"
 
 namespace hcomm {
 namespace CcuRep {

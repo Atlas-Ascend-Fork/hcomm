@@ -23,7 +23,7 @@ namespace hcomm {
  */
 class ServerSocketMgrProc {
 public:
-    void DeInit() {}
+    void DeInit() const {}
 
     SocketMgr& GetSocketMgr() { return socketMgr_; }
 

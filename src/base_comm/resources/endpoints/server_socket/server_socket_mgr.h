@@ -70,7 +70,7 @@ private:
     HcclResult GetSocketHandle(
         const Hccl::PortData& localPort, const Hccl::NicType nicType, const uint32_t devPhyId,
         Hccl::SocketHandle& socketHandle) const;
-    std::vector<Hccl::RaSocketWhitelist> BuildWhiteList(const std::string& tag, uint32_t connLimit);
+    std::vector<Hccl::RaSocketWhitelist> BuildWhiteList(const std::string& tag, uint32_t connLimit) const;
 
     // PortData : {ListenPort : {Socket, Count}}
     std::unordered_map<Hccl::PortData, std::unordered_map<uint32_t, std::pair<std::shared_ptr<Hccl::Socket>, uint32_t>>>

@@ -124,7 +124,7 @@ private:
  */
 class ThreadHandleRegistryProc {
 public:
-    void DeInit() {}
+    void DeInit() const {}
 
     std::unordered_map<ThreadHandle, std::shared_ptr<hccl::Thread>>& EngineThreadMap() { return engineThreadMap_; }
     std::unordered_map<DeviceThreadKey, ThreadHandle, DeviceThreadKeyHash>& EngineThreadD2HMap()

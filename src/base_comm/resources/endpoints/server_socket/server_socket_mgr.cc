@@ -297,7 +297,7 @@ HcclResult ServerSocketMgr::GetSocketHandle(
     return HCCL_SUCCESS;
 }
 
-std::vector<Hccl::RaSocketWhitelist> ServerSocketMgr::BuildWhiteList(const std::string& tag, uint32_t connLimit)
+std::vector<Hccl::RaSocketWhitelist> ServerSocketMgr::BuildWhiteList(const std::string& tag, uint32_t connLimit) const
 {
     Hccl::RaSocketWhitelist wlistEntry{};
     wlistEntry.remoteIp = Hccl::IpAddress{};

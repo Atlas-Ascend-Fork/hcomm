@@ -20,7 +20,7 @@ namespace hcomm {
  */
 class Legacy950ResMgrProc {
 public:
-    void DeInit() {}
+    void DeInit() const {}
 
 public:
     // 构造即完成单例锚定

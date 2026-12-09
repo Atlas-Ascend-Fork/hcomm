@@ -122,7 +122,7 @@ protected:
     template <typename MgrT, typename RecordT>
     HcclResult RecordLocalMemHandleImpl(
         void* memHandle, const std::shared_ptr<LocalRegedMemMgr>& mgr, std::shared_mutex& mtx,
-        std::vector<std::shared_ptr<RecordT>>& records)
+        std::vector<std::shared_ptr<RecordT>>& records) const
     {
         CHK_PTR_NULL(memHandle);
         // 注册在进程级 mgr 完成后反查共享指针，记入本实例归属；转型失败返回明确错误码，防止 mgr 实际类型与 MgrT 不符时
@@ -137,8 +137,8 @@ protected:
     }
 
     template <typename RecordT>
-    HcclResult
-    RemoveLocalMemHandleImpl(void* memHandle, std::shared_mutex& mtx, std::vector<std::shared_ptr<RecordT>>& records)
+    HcclResult RemoveLocalMemHandleImpl(
+        void* memHandle, std::shared_mutex& mtx, std::vector<std::shared_ptr<RecordT>>& records) const
     {
         CHK_PTR_NULL(memHandle);
         std::unique_lock<std::shared_mutex> lock(mtx);
@@ -165,7 +165,7 @@ protected:
     template <typename RecordT>
     HcclResult GetAllLocalMemHandlesImpl(
         std::shared_mutex& mtx, std::vector<std::shared_ptr<RecordT>>& records, void** memHandles,
-        uint32_t* memHandleNum)
+        uint32_t* memHandleNum) const
     {
         CHK_PTR_NULL(memHandles);
         CHK_PTR_NULL(memHandleNum);

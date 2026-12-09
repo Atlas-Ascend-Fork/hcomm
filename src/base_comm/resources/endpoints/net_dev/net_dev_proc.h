@@ -21,7 +21,7 @@ namespace hcomm {
  */
 class NetDevProc {
 public:
-    void DeInit() {}
+    void DeInit() const {}
 
     hccl::GlobalNetDevMgr& GetNetDev() { return netDev_; }
 

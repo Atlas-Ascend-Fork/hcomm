@@ -24,7 +24,7 @@ namespace hcomm {
  */
 class AivCommEngineBinProc {
 public:
-    void DeInit() {}
+    void DeInit() const {}
 
     ~AivCommEngineBinProc() = default;
 
@@ -41,7 +41,7 @@ private:
  */
 class DpuCommEngineBinProc {
 public:
-    void DeInit() {}
+    void DeInit() const {}
 
     ~DpuCommEngineBinProc() = default;
 
@@ -58,7 +58,7 @@ private:
  */
 class CommEngineBinMgrProc {
 public:
-    void DeInit()
+    void DeInit() const
     {
         dpuCommEngineBinProc_.DeInit();
         aivCommEngineBinProc_.DeInit();
@@ -90,7 +90,7 @@ private:
  */
 class TsThreadMgrProc {
 public:
-    void DeInit() {}
+    void DeInit() const {}
 
 public:
     ~TsThreadMgrProc() = default;
@@ -108,7 +108,7 @@ private:
  */
 class CpuThreadMgrProc {
 public:
-    void DeInit() {}
+    void DeInit() const {}
 
 public:
     ~CpuThreadMgrProc() = default;
@@ -126,7 +126,7 @@ private:
  */
 class ThreadMgrProc {
 public:
-    void DeInit()
+    void DeInit() const
     {
         cpuThreadMgrProc_.DeInit();
         tsThreadMgrProc_.DeInit();
@@ -155,7 +155,7 @@ private:
  */
 class MemMgrProc {
 public:
-    void DeInit() {}
+    void DeInit() const {}
 
 public:
     ~MemMgrProc() = default;

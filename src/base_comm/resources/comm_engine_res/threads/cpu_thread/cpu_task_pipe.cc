@@ -362,7 +362,7 @@ extern "C" __attribute__((visibility("default"), noinline, noclone)) HcclResult 
     }
 }
 
-HcclResult CpuTaskPipe::ExecuteThreadNotifyWait(const DpuThreadNotifyWaitInfo& info)
+HcclResult CpuTaskPipe::ExecuteThreadNotifyWait(const DpuThreadNotifyWaitInfo& info) const
 {
     const uint64_t dfxBeginTime = NowForDfx();
     const HcclResult ret = HcommCpuThreadNotifyWaitHook(
@@ -374,7 +374,7 @@ HcclResult CpuTaskPipe::ExecuteThreadNotifyWait(const DpuThreadNotifyWaitInfo& i
     return ret;
 }
 
-HcclResult CpuTaskPipe::ExecuteThreadNotifyRecordToDpu(const DpuThreadNotifyRecordToDpuInfo& info)
+HcclResult CpuTaskPipe::ExecuteThreadNotifyRecordToDpu(const DpuThreadNotifyRecordToDpuInfo& info) const
 {
     const uint64_t dfxBeginTime = NowForDfx();
     const uint64_t dfxNotifyId = info.notifyId;
@@ -401,7 +401,7 @@ HcclResult CpuTaskPipe::ExecuteThreadNotifyRecordToDpu(const DpuThreadNotifyReco
     return HCCL_SUCCESS;
 }
 
-HcclResult CpuTaskPipe::ExecuteThreadNotifyRecordToNpu(const DpuThreadNotifyRecordToNpuInfo& info)
+HcclResult CpuTaskPipe::ExecuteThreadNotifyRecordToNpu(const DpuThreadNotifyRecordToNpuInfo& info) const
 {
     const uint64_t dfxBeginTime = NowForDfx();
     struct halResourceIdInputInfo in {};
@@ -425,7 +425,7 @@ HcclResult CpuTaskPipe::ExecuteThreadNotifyRecordToNpu(const DpuThreadNotifyReco
     return HCCL_SUCCESS;
 }
 
-void CpuTaskPipe::ReportDfxTask(Hccl::TaskParam& taskParam)
+void CpuTaskPipe::ReportDfxTask(Hccl::TaskParam& taskParam) const
 {
     auto report = GetDfxReport();
     if (!report) {
@@ -451,7 +451,7 @@ uint64_t CpuTaskPipe::NotifyDfxIdByIndex(uint32_t notifyIdx) const
 }
 
 void CpuTaskPipe::ReportDfxNotifyTask(
-    Hccl::TaskParamType taskType, uint64_t notifyId, uint64_t beginTime, uint64_t endTime, bool isFailed)
+    Hccl::TaskParamType taskType, uint64_t notifyId, uint64_t beginTime, uint64_t endTime, bool isFailed) const
 {
     Hccl::TaskParam taskParam{};
     taskParam.taskType = taskType;
@@ -463,7 +463,8 @@ void CpuTaskPipe::ReportDfxNotifyTask(
     ReportDfxTask(taskParam);
 }
 
-void CpuTaskPipe::ReportDfxLocalCopy(const DpuLocalCopyInfo& info, uint64_t beginTime, uint64_t endTime, bool isFailed)
+void CpuTaskPipe::ReportDfxLocalCopy(
+    const DpuLocalCopyInfo& info, uint64_t beginTime, uint64_t endTime, bool isFailed) const
 {
     Hccl::TaskParam taskParam{};
     taskParam.taskType = Hccl::TaskParamType::TASK_SDMA;
@@ -479,7 +480,7 @@ void CpuTaskPipe::ReportDfxLocalCopy(const DpuLocalCopyInfo& info, uint64_t begi
     ReportDfxTask(taskParam);
 }
 
-void CpuTaskPipe::ReportDfxThreadFence(uint64_t beginTime, uint64_t endTime, bool isFailed)
+void CpuTaskPipe::ReportDfxThreadFence(uint64_t beginTime, uint64_t endTime, bool isFailed) const
 {
     Hccl::TaskParam taskParam{};
     taskParam.taskType = Hccl::TaskParamType::TASK_DPU_THREAD_FENCE;
@@ -489,7 +490,7 @@ void CpuTaskPipe::ReportDfxThreadFence(uint64_t beginTime, uint64_t endTime, boo
     ReportDfxTask(taskParam);
 }
 
-HcclResult CpuTaskPipe::ExecuteChannelNotifyWait(const DpuChannelNotifyWaitInfo& info)
+HcclResult CpuTaskPipe::ExecuteChannelNotifyWait(const DpuChannelNotifyWaitInfo& info) const
 {
     const int32_t ret = HcommChannelNotifyWaitOnThread(0, info.channelHandle, info.notifyIdx, info.timeOut);
     if (ret != HCCL_SUCCESS) {
@@ -499,7 +500,7 @@ HcclResult CpuTaskPipe::ExecuteChannelNotifyWait(const DpuChannelNotifyWaitInfo&
     return HCCL_SUCCESS;
 }
 
-HcclResult CpuTaskPipe::ExecuteChannelNotifyRecord(const DpuChannelNotifyRecordInfo& info)
+HcclResult CpuTaskPipe::ExecuteChannelNotifyRecord(const DpuChannelNotifyRecordInfo& info) const
 {
     const int32_t ret = HcommChannelNotifyRecordOnThread(0, info.channelHandle, info.notifyIdx);
     if (ret != HCCL_SUCCESS) {
@@ -509,7 +510,7 @@ HcclResult CpuTaskPipe::ExecuteChannelNotifyRecord(const DpuChannelNotifyRecordI
     return HCCL_SUCCESS;
 }
 
-HcclResult CpuTaskPipe::ExecuteChannelWriteWithNotifyNbi(const DpuChannelWriteWithNotifyInfo& info)
+HcclResult CpuTaskPipe::ExecuteChannelWriteWithNotifyNbi(const DpuChannelWriteWithNotifyInfo& info) const
 {
     const int32_t ret = HcommWriteWithNotifyNbiOnThread(
         0, info.channelHandle, ReinterpretAs<void*>(info.dstAddr), ReinterpretAs<const void*>(info.srcAddr), info.len,
@@ -521,7 +522,7 @@ HcclResult CpuTaskPipe::ExecuteChannelWriteWithNotifyNbi(const DpuChannelWriteWi
     return HCCL_SUCCESS;
 }
 
-HcclResult CpuTaskPipe::ExecuteChannelWriteReduceWithNotify(const DpuChannelWriteReduceWithNotifyInfo& info)
+HcclResult CpuTaskPipe::ExecuteChannelWriteReduceWithNotify(const DpuChannelWriteReduceWithNotifyInfo& info) const
 {
     const int32_t ret = HcommWriteReduceWithNotifyOnThread(
         0, info.channelHandle, ReinterpretAs<void*>(info.dstAddr), ReinterpretAs<const void*>(info.srcAddr), info.count,
@@ -533,7 +534,7 @@ HcclResult CpuTaskPipe::ExecuteChannelWriteReduceWithNotify(const DpuChannelWrit
     return HCCL_SUCCESS;
 }
 
-HcclResult CpuTaskPipe::ExecuteChannelDrain(const DpuChannelDrainOrFenceInfo& info)
+HcclResult CpuTaskPipe::ExecuteChannelDrain(const DpuChannelDrainOrFenceInfo& info) const
 {
     const int32_t ret = HcommChannelDrainOnThread(0, info.channelHandle);
     if (ret != HCCL_SUCCESS) {
@@ -543,7 +544,7 @@ HcclResult CpuTaskPipe::ExecuteChannelDrain(const DpuChannelDrainOrFenceInfo& in
     return HCCL_SUCCESS;
 }
 
-HcclResult CpuTaskPipe::ExecuteChannelFence(const DpuChannelDrainOrFenceInfo& info)
+HcclResult CpuTaskPipe::ExecuteChannelFence(const DpuChannelDrainOrFenceInfo& info) const
 {
     const int32_t ret = HcommChannelFenceOnThread(0, info.channelHandle);
     if (ret != HCCL_SUCCESS) {
@@ -553,7 +554,7 @@ HcclResult CpuTaskPipe::ExecuteChannelFence(const DpuChannelDrainOrFenceInfo& in
     return HCCL_SUCCESS;
 }
 
-HcclResult CpuTaskPipe::ExecuteFence()
+HcclResult CpuTaskPipe::ExecuteFence() const
 {
     const uint64_t dfxBeginTime = NowForDfx();
     const HcclResult ret = Hccl::FlushManager::GetInstance().Flush();
@@ -565,7 +566,7 @@ HcclResult CpuTaskPipe::ExecuteFence()
     return HCCL_SUCCESS;
 }
 
-HcclResult CpuTaskPipe::ExecuteLocalCopy(const DpuLocalCopyInfo& info)
+HcclResult CpuTaskPipe::ExecuteLocalCopy(const DpuLocalCopyInfo& info) const
 {
     const uint64_t dfxBeginTime = NowForDfx();
     aclError ret = aclrtMemcpy(

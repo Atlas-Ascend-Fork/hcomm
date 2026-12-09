@@ -124,7 +124,7 @@ namespace {
 
 } // namespace
 
-CcuResult CcuInstance::GetSnapshotCcuVersion(HcommCcuVersion& ccuVersion)
+CcuResult CcuInstance::GetSnapshotCcuVersion(HcommCcuVersion& ccuVersion) const
 {
     ccuVersion = HCOMM_CCU_VERSION_INVALID;
     CcuVersion version = CcuVersion::INVALID;
@@ -221,7 +221,7 @@ CcuResult CcuInstance::FillSnapshotDie(
     return CcuResult::CCU_SUCCESS;
 }
 
-void CcuInstance::FillSnapshotControlSlots(HcommCcuInstanceEntity& snapshot)
+void CcuInstance::FillSnapshotControlSlots(HcommCcuInstanceEntity& snapshot) const
 {
     snapshot.ascCustom[HCOMM_CCU_CONTROL_SLOT_CHANNEL_ENTITY] = ReinterpretAs<uint64_t>(HcommCcuChannelGetEntity);
     snapshot.ascCustom[HCOMM_CCU_CONTROL_SLOT_ALLOC_INST_SPACE] = ReinterpretAs<uint64_t>(HcommCcuAllocInstSpace);

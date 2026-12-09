@@ -115,7 +115,7 @@ namespace {
 } // namespace
 
 HcclResult AivEntitySlabBase::BuildDeviceChannelEntityLayout(
-    const ChannelEntity& hostChannel, DeviceChannelEntityLayout& layout, bool withQueueIdx)
+    const ChannelEntity& hostChannel, DeviceChannelEntityLayout& layout, bool withQueueIdx) const
 {
     layout.slabSize = AlignUp(sizeof(ChannelEntity), DEVICE_ENTITY_ALIGN_SIZE);
     CHK_RET(AddDeviceEntitySection(
@@ -148,7 +148,7 @@ HcclResult AivEntitySlabBase::BuildDeviceChannelEntityLayout(
     return HCCL_SUCCESS;
 }
 
-HcclResult AivEntitySlabBase::AllocDeviceEntitySlab(size_t slabSize, void*& slabPtr)
+HcclResult AivEntitySlabBase::AllocDeviceEntitySlab(size_t slabSize, void*& slabPtr) const
 {
     HcclResult ret = hrtMalloc(&slabPtr, slabSize);
     CHK_PRT_RET(
@@ -180,7 +180,8 @@ HcclResult AivEntitySlabBase::CheckSlabCapacity(const DeviceChannelEntityLayout&
 }
 
 HcclResult AivEntitySlabBase::CopyChannelEntityArraysToSlab(
-    void* slabPtr, const ChannelEntity& hostChannel, const DeviceChannelEntityLayout& layout, ChannelEntity& devChannel)
+    void* slabPtr, const ChannelEntity& hostChannel, const DeviceChannelEntityLayout& layout,
+    ChannelEntity& devChannel) const
 {
     devChannel = hostChannel;
     CHK_RET(CopyArrayToSlab(
@@ -205,7 +206,7 @@ HcclResult AivEntitySlabBase::CopyChannelEntityArraysToSlab(
 }
 
 HcclResult AivEntitySlabBase::CopyChannelEntityHeaderToSlab(
-    void* slabPtr, const DeviceChannelEntityLayout& layout, const ChannelEntity& devChannel, void*& entityDevPtr)
+    void* slabPtr, const DeviceChannelEntityLayout& layout, const ChannelEntity& devChannel, void*& entityDevPtr) const
 {
     entityDevPtr = GetSlabPtr(slabPtr, layout.entitySection);
     CHK_PTR_NULL(entityDevPtr);
@@ -491,7 +492,7 @@ void AivChannelEntity::SetQueueIndexDeviceMemFromSlab(
 }
 
 HcclResult AivChannelEntity::ZeroQueueIndexSection(
-    void* slabPtr, const std::vector<uint8_t>& zeroQueueIndexMem, const DeviceEntitySection& section)
+    void* slabPtr, const std::vector<uint8_t>& zeroQueueIndexMem, const DeviceEntitySection& section) const
 {
     if (section.size == 0) {
         return HCCL_SUCCESS;

@@ -49,7 +49,7 @@ ThreadEntityResources* AicpuTsThread::GetThreadEntityResources(CommEngine target
 }
 #endif
 
-HcclResult AicpuTsThread::FillThreadEntityRtsq(HcommThreadEntity& entity)
+HcclResult AicpuTsThread::FillThreadEntityRtsq(HcommThreadEntity& entity) const
 {
     auto isGe950 = hcomm::EqualToOrGreaterThan950();
     CHK_PRT_RET(!isGe950.has_value(), HCCL_ERROR("[%s] get device type failed.", __func__), HCCL_E_RUNTIME);

@@ -26,10 +26,10 @@ namespace CcuRep {
         bool Translate(CcuKernel* ccuKernel, CcuInstr*& instr, uint16_t& instrId, const TransDep& dep) override;
         std::string Describe() override;
 
-        uint16_t GetDstId() { return dst.Id(); }
-        uint16_t GetDstOffsetId() { return dstOffset.Id(); }
-        uint16_t GetSrcId() { return src.Id(); }
-        uint16_t GetImmAddValue() { return immAddValue; }
+        uint16_t GetDstId() const { return dst.Id(); }
+        uint16_t GetDstOffsetId() const { return dstOffset.Id(); }
+        uint16_t GetSrcId() const { return src.Id(); }
+        uint16_t GetImmAddValue() const { return immAddValue; }
         uint16_t GetDstNum() const { return dstNum; }
 
         const Variable& GetDst() const { return dst; }

@@ -18,7 +18,7 @@ namespace hcomm {
  */
 class ProfilingProc {
 public:
-    void DeInit() {}
+    void DeInit() const {}
 
     ~ProfilingProc() = default;
 
@@ -35,7 +35,7 @@ private:
  */
 class DfxProc {
 public:
-    void DeInit() { profilingProc_.DeInit(); }
+    void DeInit() const { profilingProc_.DeInit(); }
 
     ProfilingProc& GetProfilingProc() { return profilingProc_; }
 

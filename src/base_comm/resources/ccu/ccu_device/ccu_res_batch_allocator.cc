@@ -603,7 +603,8 @@ static HcclResult BuildCntXnBlock(
     return HcclResult::HCCL_SUCCESS;
 }
 
-HcclResult CcuResBatchAllocator::AllocCascCntRes(const CcuResReq& resReq, std::unique_ptr<CcuResRepository>& resRepoPtr)
+HcclResult
+CcuResBatchAllocator::AllocCascCntRes(const CcuResReq& resReq, std::unique_ptr<CcuResRepository>& resRepoPtr) const
 {
     // 必须在 XN 资源分配之后执行：CntXn 私有池耗尽时直接返回资源不足，
     // 不回退普通 XN 池，避免与实例自身的 XN 请求互相抢占。
@@ -846,7 +847,7 @@ HcclResult CcuResBatchAllocator::ReleaseResource(std::unique_ptr<CcuResRepositor
     return HcclResult::HCCL_SUCCESS;
 }
 
-void CcuResBatchAllocator::ReleaseCascCntRes(std::unique_ptr<CcuResRepository>& resRepoPtr)
+void CcuResBatchAllocator::ReleaseCascCntRes(std::unique_ptr<CcuResRepository>& resRepoPtr) const
 {
     for (uint8_t dieId = 0; dieId < CCU_MAX_IODIE_NUM; dieId++) {
         const uint32_t blockNum = static_cast<uint32_t>(resRepoPtr->cascCntBlock[dieId].size());

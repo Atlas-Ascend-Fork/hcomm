@@ -83,7 +83,7 @@ public:
 
 private:
     // 解注册并释放（不碰 map）：Free 与 Alloc 的失败回收路径共用
-    void ReleaseShmem(Hccl::DpuShmem& shmem, int32_t deviceLogicId);
+    void ReleaseShmem(Hccl::DpuShmem& shmem, int32_t deviceLogicId) const;
 
     std::unordered_map<std::string, Hccl::DpuShmem> shmems_;
 };

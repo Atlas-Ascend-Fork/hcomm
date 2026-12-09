@@ -117,12 +117,12 @@ private:
     // 执行结束须复位，否则非执行路径的回调会挂到上一条任务
     void SetDfxCurrTask(const DpuSqe& sqe);
     void ClearDfxCurrTask();
-    void ReportDfxTask(Hccl::TaskParam& taskParam);
+    void ReportDfxTask(Hccl::TaskParam& taskParam) const;
     void ReportDfxNotifyTask(
-        Hccl::TaskParamType taskType, uint64_t notifyId, uint64_t beginTime, uint64_t endTime, bool isFailed);
+        Hccl::TaskParamType taskType, uint64_t notifyId, uint64_t beginTime, uint64_t endTime, bool isFailed) const;
     uint64_t NotifyDfxIdByIndex(uint32_t notifyIdx) const;
-    void ReportDfxLocalCopy(const DpuLocalCopyInfo& info, uint64_t beginTime, uint64_t endTime, bool isFailed);
-    void ReportDfxThreadFence(uint64_t beginTime, uint64_t endTime, bool isFailed);
+    void ReportDfxLocalCopy(const DpuLocalCopyInfo& info, uint64_t beginTime, uint64_t endTime, bool isFailed) const;
+    void ReportDfxThreadFence(uint64_t beginTime, uint64_t endTime, bool isFailed) const;
     uint64_t NowForDfx() const
     {
         std::function<uint64_t()> now;
@@ -142,17 +142,17 @@ private:
         std::lock_guard<std::mutex> lock(dfxReporterMtx_);
         return dfxReporter_.reportAll;
     }
-    HcclResult ExecuteThreadNotifyWait(const DpuThreadNotifyWaitInfo& info);
-    HcclResult ExecuteThreadNotifyRecordToDpu(const DpuThreadNotifyRecordToDpuInfo& info);
-    HcclResult ExecuteThreadNotifyRecordToNpu(const DpuThreadNotifyRecordToNpuInfo& info);
-    HcclResult ExecuteChannelNotifyWait(const DpuChannelNotifyWaitInfo& info);
-    HcclResult ExecuteChannelNotifyRecord(const DpuChannelNotifyRecordInfo& info);
-    HcclResult ExecuteChannelWriteWithNotifyNbi(const DpuChannelWriteWithNotifyInfo& info);
-    HcclResult ExecuteChannelWriteReduceWithNotify(const DpuChannelWriteReduceWithNotifyInfo& info);
-    HcclResult ExecuteChannelDrain(const DpuChannelDrainOrFenceInfo& info);
-    HcclResult ExecuteChannelFence(const DpuChannelDrainOrFenceInfo& info);
-    HcclResult ExecuteFence();
-    HcclResult ExecuteLocalCopy(const DpuLocalCopyInfo& info);
+    HcclResult ExecuteThreadNotifyWait(const DpuThreadNotifyWaitInfo& info) const;
+    HcclResult ExecuteThreadNotifyRecordToDpu(const DpuThreadNotifyRecordToDpuInfo& info) const;
+    HcclResult ExecuteThreadNotifyRecordToNpu(const DpuThreadNotifyRecordToNpuInfo& info) const;
+    HcclResult ExecuteChannelNotifyWait(const DpuChannelNotifyWaitInfo& info) const;
+    HcclResult ExecuteChannelNotifyRecord(const DpuChannelNotifyRecordInfo& info) const;
+    HcclResult ExecuteChannelWriteWithNotifyNbi(const DpuChannelWriteWithNotifyInfo& info) const;
+    HcclResult ExecuteChannelWriteReduceWithNotify(const DpuChannelWriteReduceWithNotifyInfo& info) const;
+    HcclResult ExecuteChannelDrain(const DpuChannelDrainOrFenceInfo& info) const;
+    HcclResult ExecuteChannelFence(const DpuChannelDrainOrFenceInfo& info) const;
+    HcclResult ExecuteFence() const;
+    HcclResult ExecuteLocalCopy(const DpuLocalCopyInfo& info) const;
     void RecordDpuException(const DpuCqe& cqe, uint32_t opIndex);
     // 清空 SQ 元素区并重置 pi/ci（复位请求触发，不退出轮询）
     HcclResult ResetSq();

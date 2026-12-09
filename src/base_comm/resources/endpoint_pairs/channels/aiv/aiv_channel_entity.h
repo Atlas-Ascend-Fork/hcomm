@@ -52,15 +52,16 @@ public:
 
 protected:
     HcclResult BuildDeviceChannelEntityLayout(
-        const ChannelEntity& hostChannel, DeviceChannelEntityLayout& layout, bool withQueueIdx);
-    HcclResult AllocDeviceEntitySlab(size_t slabSize, void*& slabPtr);
+        const ChannelEntity& hostChannel, DeviceChannelEntityLayout& layout, bool withQueueIdx) const;
+    HcclResult AllocDeviceEntitySlab(size_t slabSize, void*& slabPtr) const;
     static void* GetSlabPtr(void* base, const DeviceEntitySection& section);
     HcclResult CheckSlabCapacity(const DeviceChannelEntityLayout& layout) const;
     HcclResult CopyChannelEntityArraysToSlab(
         void* slabPtr, const ChannelEntity& hostChannel, const DeviceChannelEntityLayout& layout,
-        ChannelEntity& devChannel);
+        ChannelEntity& devChannel) const;
     HcclResult CopyChannelEntityHeaderToSlab(
-        void* slabPtr, const DeviceChannelEntityLayout& layout, const ChannelEntity& devChannel, void*& entityDevPtr);
+        void* slabPtr, const DeviceChannelEntityLayout& layout, const ChannelEntity& devChannel,
+        void*& entityDevPtr) const;
 
     static constexpr size_t QUEUE_INDEX_MEM_UNIT_SIZE = sizeof(void*);
 
@@ -92,7 +93,7 @@ private:
     HcclResult InitQueueIndexSections(void* slabPtr, const DeviceChannelEntityLayout& layout, uint32_t queueNum);
     void SetQueueIndexDeviceMemFromSlab(void* slabPtr, const DeviceChannelEntityLayout& layout, uint32_t queueNum);
     HcclResult ZeroQueueIndexSection(
-        void* slabPtr, const std::vector<uint8_t>& zeroQueueIndexMem, const DeviceEntitySection& section);
+        void* slabPtr, const std::vector<uint8_t>& zeroQueueIndexMem, const DeviceEntitySection& section) const;
 
     static HcclResult FillDevEntities(
         const ChannelHandle* channelList, uint32_t listNum, const HcommChannelDesc* channelDescs,

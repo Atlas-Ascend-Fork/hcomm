@@ -15,6 +15,6 @@
 
 namespace hcomm {
 
-hccl::CommConfiger& ConfigMgrProc::GetCommConfiger() { return hccl::CommConfiger::GetInstance(); }
+hccl::CommConfiger& ConfigMgrProc::GetCommConfiger() const { return hccl::CommConfiger::GetInstance(); }
 
 } // namespace hcomm
