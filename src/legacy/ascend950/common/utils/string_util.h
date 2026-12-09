@@ -83,6 +83,9 @@ T String2T(const std::string& s)
 
 inline std::string Bytes2hex(const void* data, int size)
 {
+    if (data == nullptr) {
+        return std::string();
+    }
     constexpr int hexWidth = 2;
     std::stringstream ss;
     ss << std::hex << std::setfill('0');

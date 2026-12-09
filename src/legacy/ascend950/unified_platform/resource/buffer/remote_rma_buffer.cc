@@ -42,7 +42,8 @@ RemoteIpcRmaBuffer::RemoteIpcRmaBuffer(const Serializable& rmtDto, uint8_t pathM
     HCCL_INFO(
         "[RemoteIpcRmaBuffer][RemoteIpcRmaBuffer]ipcAddr[0x%llx] ipcOffset[%llu] ipcName[%s] memInfo[%s] pathMode[%u] "
         "remotePid[%u] remoteServerId[%llu] localServerId[%llu]",
-        ipcAddr, ipcOffset, ipcName, memInfo.c_str(), pathMode_, remotePid, remoteServerId, localServerId);
+        ipcAddr, ipcOffset, Bytes2hex(ipcName, RTS_IPC_MEM_NAME_LEN).c_str(), memInfo.c_str(), pathMode_, remotePid,
+        remoteServerId, localServerId);
     s32 tgid = 0;
     if (HrtDeviceGetBareTgid(tgid) != HCCL_SUCCESS) {
         THROW<InternalException>("HrtDeviceGetBareTgid failed");
@@ -58,7 +59,9 @@ RemoteIpcRmaBuffer::RemoteIpcRmaBuffer(const Serializable& rmtDto, uint8_t pathM
             "RemoteIpcRmaBuffer: open memory, myPid[%u] remotePid[%u] myServerId[%llu] remoteServerId[%llu].", myPid,
             remotePid, myServerId, remoteServerId);
         if (!OpenIpcMemory()) {
-            THROW<InternalException>("[RemoteIpcRmaBuffer] OpenIpcMemory failed, ipcName[%s].", ipcName);
+            THROW<InternalException>(
+                "[RemoteIpcRmaBuffer] OpenIpcMemory failed, ipcName[%s].",
+                Bytes2hex(ipcName, RTS_IPC_MEM_NAME_LEN).c_str());
         }
     }
 }
@@ -69,7 +72,8 @@ RemoteIpcRmaBuffer::RemoteIpcRmaBuffer(const Serializable& rmtDto, const string 
       isOpened(false)
 {
     const auto& dto = dynamic_cast<const ExchangeIpcBufferDto&>(rmtDto);
-    HCCL_INFO("[RemoteIpcRmaBuffer][RemoteIpcRmaBuffer] dtoName[%s]", dto.name);
+    HCCL_INFO(
+        "[RemoteIpcRmaBuffer][RemoteIpcRmaBuffer] dtoName[%s]", Bytes2hex(dto.name, RTS_IPC_MEM_NAME_LEN).c_str());
     ipcAddr = dto.addr;
     ipcOffset = dto.offset;
     size = dto.size;
@@ -79,9 +83,11 @@ RemoteIpcRmaBuffer::RemoteIpcRmaBuffer(const Serializable& rmtDto, const string 
     HCCL_INFO(
         "[RemoteIpcRmaBuffer][RemoteIpcRmaBuffer] tag[%s] ipcAddr[0x%llx] ipcOffset[%llu] ipcName[%s] memInfo[%s] "
         "pathMode[%u]",
-        tag.c_str(), ipcAddr, ipcOffset, ipcName, memInfo.c_str(), pathMode_);
+        tag.c_str(), ipcAddr, ipcOffset, Bytes2hex(ipcName, RTS_IPC_MEM_NAME_LEN).c_str(), memInfo.c_str(), pathMode_);
     if (!OpenIpcMemory()) {
-        THROW<InternalException>("[RemoteIpcRmaBuffer] OpenIpcMemory failed, ipcName[%s].", ipcName);
+        THROW<InternalException>(
+            "[RemoteIpcRmaBuffer] OpenIpcMemory failed, ipcName[%s].",
+            Bytes2hex(ipcName, RTS_IPC_MEM_NAME_LEN).c_str());
     }
 }
 
@@ -128,7 +134,9 @@ bool RemoteIpcRmaBuffer::OpenIpcMemory()
     }
     ipcPtr = nullptr;
     if (HrtIpcOpenMemory(ipcName, ipcPtr) != HCCL_SUCCESS) {
-        HCCL_ERROR("[OpenIpcMemory] HrtIpcOpenMemory failed for ipcName[%s]", ipcName);
+        HCCL_ERROR(
+            "[OpenIpcMemory] HrtIpcOpenMemory failed for ipcName[%s]",
+            Bytes2hex(ipcName, RTS_IPC_MEM_NAME_LEN).c_str());
         isOpened = false;
         return false;
     }
@@ -141,7 +149,9 @@ bool RemoteIpcRmaBuffer::OpenIpcMemoryLegacy()
 {
     ipcPtr = nullptr;
     if (HrtIpcOpenMemory(ipcName, ipcPtr) != HCCL_SUCCESS) {
-        HCCL_ERROR("[OpenIpcMemoryLegacy] HrtIpcOpenMemory failed for ipcName[%s]", ipcName);
+        HCCL_ERROR(
+            "[OpenIpcMemoryLegacy] HrtIpcOpenMemory failed for ipcName[%s]",
+            Bytes2hex(ipcName, RTS_IPC_MEM_NAME_LEN).c_str());
         isOpened = false;
         return false;
     }
@@ -168,8 +178,8 @@ string RemoteIpcRmaBuffer::Describe() const
         "RemoteIpcRmaBuffer[addr=0x%llx, size=0x%llx, myPid=%u, "
         "remotePid=%u, myServerId=%llu, remoteServerId=%llu, ipcAddr=0x%llx, ipcOffset=0x%llx, ipcPtr=%p, ipcName=%s, "
         "isOpened=%d, pathMode=%u]",
-        addr, size, myPid, remotePid, myServerId, remoteServerId, ipcAddr, ipcOffset, ipcPtr, ipcName, isOpened,
-        pathMode_);
+        addr, size, myPid, remotePid, myServerId, remoteServerId, ipcAddr, ipcOffset, ipcPtr,
+        Bytes2hex(ipcName, RTS_IPC_MEM_NAME_LEN).c_str(), isOpened, pathMode_);
 }
 
 RemoteRdmaRmaBuffer::RemoteRdmaRmaBuffer(RdmaHandle rdmaHandle)

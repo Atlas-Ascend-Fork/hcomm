@@ -417,7 +417,7 @@ TEST_F(AdapterRtsTest, HrtIpcSetMemoryName_return_nok)
     MOCKER(aclrtIpcMemGetExportKey).stubs().will(returnValue(1));
 
     // then
-    char_t fakeName[16] = "fakeName";
+    char_t fakeName[32] = "fakeName";
     EXPECT_EQ(Hccl::HrtIpcSetMemoryName(nullptr, &fakeName[0], 32, 32), HcclResult::HCCL_E_RUNTIME);
 }
 

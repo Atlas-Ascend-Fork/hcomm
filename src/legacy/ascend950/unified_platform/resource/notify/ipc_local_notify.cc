@@ -20,7 +20,9 @@ IpcLocalNotify::IpcLocalNotify(bool devUsed) : BaseLocalNotify(RmaType::IPC, dev
     auto name = GetNotify()->SetIpcName();
     s32 sRet = memcpy_s(ipcName, RTS_IPC_MEM_NAME_LEN, name.c_str(), name.size());
     if (sRet != EOK) {
-        THROW<RuntimeApiException>(StringFormat("[IpcLocalNotify]memcpy_s ipcname failed, cname[%s]", name.c_str()));
+        THROW<RuntimeApiException>(StringFormat(
+            "[IpcLocalNotify]memcpy_s ipcname failed, cname[%s]",
+            Bytes2hex(name.data(), static_cast<int>(name.size())).c_str()));
     }
 }
 

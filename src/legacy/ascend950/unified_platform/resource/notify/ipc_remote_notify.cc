@@ -76,7 +76,7 @@ IpcRemoteNotify::IpcRemoteNotify(const Serializable& rmtDto) : BaseRemoteNotify(
     HCCL_INFO(
         "IpcRemoteNotify[name=%s, handleAddr=0x%llx, id=%u, rmtPid=%u, rmtDevPhyId=%u, devUsed=%d, addr=0x%llx, "
         "handle=%p]",
-        name, handleAddr, id, rmtPid, rmtDevPhyId, devUsed, addr, handle);
+        Bytes2hex(name, RTS_IPC_MEM_NAME_LEN).c_str(), handleAddr, id, rmtPid, rmtDevPhyId, devUsed, addr, handle);
 }
 
 void IpcRemoteNotify::Post(const Stream& stream) const
@@ -90,7 +90,8 @@ string IpcRemoteNotify::Describe() const
     return StringFormat(
         "IpcRemoteNotify[name=%s, handleAddr=0x%llx, id=%u, rmtPid=%u, rmtDevPhyId=%u, devUsed=%d, "
         "handle=%p, addr=0x%llx, size=%llu]",
-        name, handleAddr, id, rmtPid, rmtDevPhyId, devUsed, handle, addr, size);
+        Bytes2hex(name, RTS_IPC_MEM_NAME_LEN).c_str(), handleAddr, id, rmtPid, rmtDevPhyId, devUsed, handle, addr,
+        size);
 }
 
 } // namespace Hccl

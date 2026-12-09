@@ -37,9 +37,9 @@ LocalIpcRmaBuffer::LocalIpcRmaBuffer(std::shared_ptr<Buffer> buf, const LocalIpc
     ipcSize = parent.ipcSize;
     this->serverId = serverId;
     HCCL_INFO(
-        "[LocalIpcRmaBuffer] alias constructor, parent name[%s] ipcPtr[%p] ipcOffset[%llu] ipcSize[%llu] buf=%s", name,
-        ipcPtr, static_cast<unsigned long long>(ipcOffset), static_cast<unsigned long long>(ipcSize),
-        buf->Describe().c_str());
+        "[LocalIpcRmaBuffer] alias constructor, parent name[%s] ipcPtr[%p] ipcOffset[%llu] ipcSize[%llu] buf=%s",
+        Bytes2hex(name, RTS_IPC_MEM_NAME_LEN).c_str(), ipcPtr, static_cast<unsigned long long>(ipcOffset),
+        static_cast<unsigned long long>(ipcSize), buf->Describe().c_str());
 }
 
 LocalIpcRmaBuffer::~LocalIpcRmaBuffer()
@@ -56,7 +56,7 @@ string LocalIpcRmaBuffer::Describe() const
 {
     return StringFormat(
         "LocalIpcRmaBuffer[buf=%s, ipcPtr=0x%llx, ipcOffset=0x%llx, ipcSize=0x%llx, name=%s]", buf->Describe().c_str(),
-        ReinterpretAs<uintptr_t>(ipcPtr), ipcOffset, ipcSize, name);
+        ReinterpretAs<uintptr_t>(ipcPtr), ipcOffset, ipcSize, Bytes2hex(name, RTS_IPC_MEM_NAME_LEN).c_str());
 }
 
 std::unique_ptr<Serializable> LocalIpcRmaBuffer::GetExchangeDto()
