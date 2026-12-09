@@ -201,6 +201,28 @@ static void SetupFakeNetDev(const char* hca, const char* eth)
     EnsureDir(path);
 }
 
+/* 建立 netdev→HCA 反向映射：/tmp/ut_sysfs/net/<eth>/device/infiniband/<hca> */
+static void SetupFakeNetdevHca(const char* eth, const char* hca)
+{
+    char path[512];
+    sprintf_s(path, sizeof(path), "/tmp/ut_sysfs/net/%s/device/infiniband/%s", eth, hca);
+    EnsureDir(path);
+}
+
+/* 写 /tmp/ut_sysfs/net/<iface>/<attr>，内容补行尾换行（与真实 sysfs 一致） */
+static void WriteFakeSysfsAttr(const char* iface, const char* attr, const char* value)
+{
+    char dir[512];
+    sprintf_s(dir, sizeof(dir), "/tmp/ut_sysfs/net/%s", iface);
+    EnsureDir(dir);
+    char path[576];
+    sprintf_s(path, sizeof(path), "%s/%s", dir, attr);
+    FILE* fp = fopen(path, "w");
+    ASSERT_NE(fp, nullptr);
+    fprintf(fp, "%s\n", value);
+    fclose(fp);
+}
+
 /* 清空 HCA 所有端口的 GID 文件，模拟“GID 表为空/无可用地址” */
 static void ClearFakeGids(const char* hca)
 {
@@ -319,7 +341,11 @@ static void SetupFakeHca(const char* hca, const char* eth)
     char path[512];
     sprintf_s(path, sizeof(path), "/tmp/ut_hca/%s/ports/1/gids", hca);
     EnsureDir(path);
-    SetupFakeNetDev(hca, eth); /* 供 GID 路径读取 device/net 校验网卡状态 */
+    SetupFakeNetDev(hca, eth);    /* 供 GID 路径读取 device/net 校验网卡状态 */
+    SetupFakeNetdevHca(eth, hca); /* 供网卡名→HCA 名反查 */
+    /* 默认网卡链路 up：GID 路径要求 carrier/operstate 与 IFF flags 同时满足 */
+    WriteFakeSysfsAttr(eth, "carrier", "1");
+    WriteFakeSysfsAttr(eth, "operstate", "up");
     /* 登记 HCA→eth 映射：后续假网卡链变化时据此刷新 GID 表 */
     bool found = false;
     for (size_t i = 0; i < g_fakeHcas.size(); i++) {
@@ -340,6 +366,13 @@ static void SetupFakeHca(const char* hca, const char* eth)
 
 static void TeardownFakeHca()
 {
+    for (size_t i = 0; i < g_fakeHcas.size(); i++) {
+        char path[512];
+        sprintf_s(
+            path, sizeof(path), "/tmp/ut_sysfs/net/%s/device/infiniband/%s", g_fakeHcas[i].eth.c_str(),
+            g_fakeHcas[i].hca.c_str());
+        rmdir(path);
+    }
     g_ibvDevNames.clear();
     g_fakeHcas.clear();
     char cmd[256];
@@ -605,6 +638,7 @@ protected:
         MOCKER(hal_dlclose).stubs().with(mockcpp::any()).will(mockcpp::invoke(mock_dlclose_ibv));
 
         remove("/tmp/ut_virtualTopology.xml");
+        remove("/tmp/ut_virtualTopology_etc.xml");
         system("rm -rf /tmp/ut_sysfs"); /* 清理上个用例残留的假 bond sysfs */
         memset_s(g_pi, sizeof(g_pi), 0, sizeof(g_pi));
         memset(g_visibleMask, 1, sizeof(g_visibleMask)); // all visible by default
@@ -618,6 +652,7 @@ protected:
     void TearDown() override
     {
         remove("/tmp/ut_virtualTopology.xml");
+        remove("/tmp/ut_virtualTopology_etc.xml");
         TeardownFakeHca();
         system("rm -rf /tmp/ut_hca_sym_target"); /* 符号链接用例的真实目录 */
         system("rm -rf /tmp/ut_sysfs");          /* 假 bond sysfs（NET_CLASS_PATH_TEMPLATE） */
@@ -634,13 +669,17 @@ protected:
         g_topo_CheckLogLevel = NULL;
         GlobalMockObject::verify();
     }
-    void W(const char* c)
+    void WTo(const char* path, const char* c)
     {
-        FILE* fp = fopen("/tmp/ut_virtualTopology.xml", "w");
+        FILE* fp = fopen(path, "w");
         ASSERT_NE(fp, nullptr);
         fputs(c, fp);
         fclose(fp);
     }
+    /* 写主路径 /tmp/ut_virtualTopology.xml（对应 XML_PATH） */
+    void W(const char* c) { WTo("/tmp/ut_virtualTopology.xml", c); }
+    /* 写备用路径 /tmp/ut_virtualTopology_etc.xml（对应 XML_ETC_PATH） */
+    void WEtc(const char* c) { WTo("/tmp/ut_virtualTopology_etc.xml", c); }
     /* 设置可见设备映射：ids[i] 即 userId i 对应的 phyId，模拟 ASCEND_RT_VISIBLE_DEVICES=ids */
     void SetVisibleDevices(const std::vector<int>& ids)
     {
@@ -1486,6 +1525,9 @@ TEST_F(NpuNicAffinityTest, MultiGroupUbAffinity)
     }
     TeardownFakeNet();
     g_fakeIfaddr = head;
+    for (int i = 0; i < 8; i++) {
+        SetupFakeHca(nicNames[i], nicNames[i]); /* 每个 eth 名对应一张可用 HCA，供网卡名过滤 */
+    }
 
     S(8, 0);
     W("<system version=\"1.0\" description=\"npu nic switch stand by\">\n"
@@ -1577,6 +1619,9 @@ TEST_F(NpuNicAffinityTest, MultiGroupPcieAffinity)
     }
     TeardownFakeNet();
     g_fakeIfaddr = head;
+    for (int i = 0; i < 6; i++) {
+        SetupFakeHca(nicNames[i], nicNames[i]); /* 每个 eth 名对应一张可用 HCA，供网卡名过滤 */
+    }
 
     /* PCIE BDF 信息：busId = 3 + phyId */
     for (int i = 0; i < 8; i++) {
@@ -2049,21 +2094,19 @@ TEST_F(NpuNicAffinityTest, Nic_HcaGidSkipNoRunningNetdev)
     ASSERT_NE(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
 }
 
-/* ──────── 假 bond sysfs：NET_CLASS_PATH_TEMPLATE 已重定向到 /tmp/ut_sysfs/net ──────── */
-
-/* 写 /tmp/ut_sysfs/net/<iface>/<attr>，内容补行尾换行（与真实 sysfs 一致） */
-static void WriteFakeSysfsAttr(const char* iface, const char* attr, const char* value)
+/* 普通网卡：IFF flags 均 up，但 carrier=0 → 两项需同时满足，GID 路径跳过且无可分配地址 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidNormalNetdevLinkDown)
 {
-    char dir[512];
-    sprintf_s(dir, sizeof(dir), "/tmp/ut_sysfs/net/%s", iface);
-    EnsureDir(dir);
-    char path[576];
-    sprintf_s(path, sizeof(path), "%s/%s", dir, attr);
-    FILE* fp = fopen(path, "w");
-    ASSERT_NE(fp, nullptr);
-    fprintf(fp, "%s\n", value);
-    fclose(fp);
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "10.0.0.1");
+    WriteFakeSysfsAttr("eth0", "carrier", "0"); /* 覆盖 SetupFakeHca 的默认 carrier=1 */
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_NE(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
 }
+
+/* ──────── 假 bond sysfs：NET_CLASS_PATH_TEMPLATE 已重定向到 /tmp/ut_sysfs/net ──────── */
 
 /* 把 iface 配成 bond 从口：master 链接指向主口，并写主口 carrier/operstate */
 static void SetupFakeBondSlave(const char* iface, const char* master, const char* carrier, const char* operstate)
@@ -2089,6 +2132,20 @@ static void SetupFakeBondMaster(const char* iface, const char* carrier, const ch
     EnsureDir(bondingDir);
     WriteFakeSysfsAttr(iface, "carrier", carrier);
     WriteFakeSysfsAttr(iface, "operstate", operstate);
+}
+
+/* 写 bond 主口的成员口列表：/tmp/ut_sysfs/net/<bond>/bonding/slaves（空格/制表符分隔） */
+static void WriteFakeBondSlaves(const char* bond, const char* slaves)
+{
+    char dir[576];
+    sprintf_s(dir, sizeof(dir), "/tmp/ut_sysfs/net/%s/bonding", bond);
+    EnsureDir(dir);
+    char path[640];
+    sprintf_s(path, sizeof(path), "%s/slaves", dir);
+    FILE* fp = fopen(path, "w");
+    ASSERT_NE(fp, nullptr);
+    fprintf(fp, "%s\n", slaves);
+    fclose(fp);
 }
 
 /* bond 从口自身 carrier down，但主口 up：GID 路径应可用（以主口状态为准） */
@@ -2125,8 +2182,25 @@ TEST_F(NpuNicAffinityTest, Nic_HcaGidBondSlaveMasterDown)
     EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV4);
 }
 
-/* bond 主口：自身 ifaddrs down，但 sysfs carrier/operstate 均 up → GID 路径可用 */
+/* bond 主口：carrier/operstate 与 IFF_UP|IFF_RUNNING 均满足 → GID 路径可用 */
 TEST_F(NpuNicAffinityTest, Nic_HcaGidBondMasterSelfStateUp)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "10.0.0.1");
+    TeardownFakeNet();
+    FakeIfaddr masterUp = {"eth0", IFF_UP | IFF_RUNNING, nullptr};
+    BuildFakeIfaddrsChain(&g_fakeIfaddr, &masterUp, 1);
+    SetupFakeBondMaster("eth0", "1", "up");
+    W(SingleNicPcieXml("gid_hca").c_str());
+
+    NpuNicIp ip = {0};
+    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
+    EXPECT_STREQ(ip.addr, "10.0.0.1");
+    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV4);
+}
+
+/* bond 主口：carrier/operstate 均 up，但 IFF flags down → 两项需同时满足，GID 路径跳过 */
+TEST_F(NpuNicAffinityTest, Nic_HcaGidBondMasterFlagsDown)
 {
     SetUpGidOnlyHca("gid_hca");
     WriteFakeGidAt("gid_hca", 1, 0, "10.0.0.1");
@@ -2137,9 +2211,7 @@ TEST_F(NpuNicAffinityTest, Nic_HcaGidBondMasterSelfStateUp)
     W(SingleNicPcieXml("gid_hca").c_str());
 
     NpuNicIp ip = {0};
-    ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
-    EXPECT_STREQ(ip.addr, "10.0.0.1");
-    EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV4);
+    ASSERT_NE(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
 }
 
 /* bond 主口：自身 ifaddrs up 且有地址，但 sysfs carrier=0 → GID 路径跳过，走回退 */
@@ -2192,6 +2264,61 @@ TEST_F(NpuNicAffinityTest, Nic_HcaGidBondLinkAbnormal)
     ASSERT_EQ(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
     EXPECT_STREQ(ip.addr, "10.0.0.9");
     EXPECT_EQ(ip.type, NPU_NIC_ADDR_TYPE_IPV4);
+}
+
+/* eth 名为 bond 主口：自身无 infiniband，通过 bonding/slaves 成员口反查到 HCA 并解析 IP */
+TEST_F(NpuNicAffinityTest, Nic_BondMasterMemberMapsHca)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "10.0.0.1");
+    WriteFakeBondSlaves("bond_ut0", "eth0");
+    W(SingleNicPcieXml("bond_ut0").c_str());
+
+    AssertRoceIpOk(0, "10.0.0.1");
+}
+
+/* bond 成员口按顺序尝试：无 infiniband 的成员跳过，继续下一个 */
+TEST_F(NpuNicAffinityTest, Nic_BondMasterMemberSkipsNoHcaMember)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "10.0.0.1");
+    WriteFakeBondSlaves("bond_ut0", "  eth1\teth0  ");
+    W(SingleNicPcieXml("bond_ut0").c_str());
+
+    AssertRoceIpOk(0, "10.0.0.1");
+}
+
+/* bond 主口没有 bonding/slaves 文件 → 退化为按 HCA 名处理，校验失败不分配 IP */
+TEST_F(NpuNicAffinityTest, Nic_BondSlavesMissing_TreatedAsHca)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "10.0.0.1");
+    W(SingleNicPcieXml("bond_ut0").c_str());
+
+    AssertRoceIpFail(0);
+}
+
+/* bond 主口 bonding/slaves 为空 → 无成员可查，退化为按 HCA 名处理，校验失败不分配 IP */
+TEST_F(NpuNicAffinityTest, Nic_BondSlavesEmpty_TreatedAsHca)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "10.0.0.1");
+    WriteFakeBondSlaves("bond_ut0", "");
+    W(SingleNicPcieXml("bond_ut0").c_str());
+
+    AssertRoceIpFail(0);
+}
+
+/* bond 成员口有 infiniband，但 HCA 不可用 → 映射成功但校验失败，不分配 IP */
+TEST_F(NpuNicAffinityTest, Nic_BondMemberHcaNotRegistered)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "10.0.0.1");
+    SetupFakeNetdevHca("eth2", "ghost_hca");
+    WriteFakeBondSlaves("bond_ut0", "eth2");
+    W(SingleNicPcieXml("bond_ut0").c_str());
+
+    AssertRoceIpFail(0);
 }
 
 /* device/net 缺失时 GID 路径跳过 */
@@ -2303,6 +2430,29 @@ TEST_F(NpuNicAffinityTest, Nic_EthNotInIfaddrs)
     ASSERT_NE(GetRoceIpFromXml(0, &ip), TOPO_SUCCESS);
 }
 
+/* eth 名无 netdev 地址：应使用反查到的 HCA 读取 GID 表，而不是用原始 eth 名查 HCA 路径 */
+TEST_F(NpuNicAffinityTest, Nic_EthNoAddrUsesMappedHcaGid)
+{
+    SetUpGidOnlyHca("gid_hca"); /* eth0 无地址、flags up、carrier/operstate up */
+    WriteFakeGidAt("gid_hca", 1, 0, "10.0.0.66");
+    W(SingleNicPcieXml("eth0").c_str()); /* XML 中直接写 eth 名 */
+
+    AssertRoceIpOk(0, "10.0.0.66");
+}
+
+/* eth 名有 netdev 地址时优先取自身地址，即使映射 HCA 的 GID 另有地址 */
+TEST_F(NpuNicAffinityTest, Nic_EthAddrPreferredOverGid)
+{
+    SetUpGidOnlyHca("gid_hca");
+    WriteFakeGidAt("gid_hca", 1, 0, "10.0.0.66");
+    TeardownFakeNet();
+    FakeIfaddr eth0Addr = {"eth0", IFF_UP | IFF_RUNNING, "10.0.0.9"};
+    BuildFakeIfaddrsChain(&g_fakeIfaddr, &eth0Addr, 1);
+    W(SingleNicPcieXml("eth0").c_str());
+
+    AssertRoceIpOk(0, "10.0.0.9");
+}
+
 /* NIC 故障：eth 存在但 ifa_addr 为 NULL */
 TEST_F(NpuNicAffinityTest, Nic_EthIfaAddrNull)
 {
@@ -2320,6 +2470,7 @@ TEST_F(NpuNicAffinityTest, Nic_EthIfaAddrNull)
         ifa->ifa_addr = NULL; /* 地址为空 */
         g_fakeIfaddr = ifa;
     }
+    ClearFakeGids("hrn5_0"); /* 清空 GID，聚焦 eth 地址解析失败 */
     W("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
       "<pci busid=\"0000:00:01.0\">\n"
       "<nic>\n<net name=\"eth0\"/>\n</nic>\n"
@@ -2379,6 +2530,7 @@ TEST_F(NpuNicAffinityTest, Nic_EthOnlyLinkLocalIpv6)
         ifa->ifa_addr = (struct sockaddr*)sin6;
         g_fakeIfaddr = ifa;
     }
+    ClearFakeGids("hrn5_0"); /* 清空 GID，聚焦链路本地地址过滤 */
     W("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
       "<pci busid=\"0000:00:01.0\">\n"
       "<nic>\n<net name=\"eth0\"/>\n</nic>\n"
@@ -2836,6 +2988,243 @@ TEST_F(NpuNicAffinityTest, Fallback_NoXml_Basic)
     AssertRoceIpOk(0, "10.0.0.1");
 }
 
+/* XML 双路径：主路径不存在、备用路径有效 → 使用 etc 兜底文件 */
+TEST_F(NpuNicAffinityTest, XmlPath_PrimaryMissing_EtcUsed)
+{
+    S(1, 0);
+    WEtc("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+         "<ub>\n<nic>\n<net name=\"hrn5_0\"/>\n</nic>\n"
+         "<npu chipphyid=\"0\"/>\n</ub>\n</cpu>\n</system>\n");
+    AssertRoceIpOk(0, "10.0.0.1");
+}
+
+/* XML 双路径：主路径为空文件（解析失败）→ 继续尝试备用路径 */
+TEST_F(NpuNicAffinityTest, XmlPath_PrimaryParseFail_EtcUsed)
+{
+    S(1, 0);
+    W("");
+    WEtc("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+         "<ub>\n<nic>\n<net name=\"hrn5_0\"/>\n</nic>\n"
+         "<npu chipphyid=\"0\"/>\n</ub>\n</cpu>\n</system>\n");
+    AssertRoceIpOk(0, "10.0.0.1");
+}
+
+/* strcpy_s 拷贝 fail_tag 标签名时返回失败：用于构造"主路径解析中途失败、tags 残留部分标签"的场景 */
+extern "C" int mock_strcpy_s_fail_tag(char* dest, size_t destMax, const char* src)
+{
+    (void)destMax;
+    if (strcmp(src, "fail_tag") == 0) {
+        return -1;
+    }
+    strcpy(dest, src);
+    return 0;
+}
+
+/* XML 双路径：主路径解析中途失败（tags 已残留部分标签）→ etc 路径重新解析不受影响 */
+TEST_F(NpuNicAffinityTest, XmlPath_PrimaryPartialResidue_EtcUsed)
+{
+    S(1, 0);
+    /* 主路径第 1 个标签 <system> 已写入 tags[0]，第 2 个标签名 fail_tag 拷贝失败 → 解析返回错误 */
+    W("<system version=\"1.0\">\n<fail_tag/>\n</system>\n");
+    WEtc("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+         "<ub>\n<nic>\n<net name=\"hrn5_0\"/>\n</nic>\n"
+         "<npu chipphyid=\"0\"/>\n</ub>\n</cpu>\n</system>\n");
+    MOCKER(strcpy_s).stubs().will(mockcpp::invoke(mock_strcpy_s_fail_tag));
+    AssertRoceIpOk(0, "10.0.0.1");
+}
+
+/* XML 双路径：主路径有效时优先使用，备用路径即使有效也被忽略 */
+TEST_F(NpuNicAffinityTest, XmlPath_PrimaryPriorityOverEtc)
+{
+    S(1, 0);
+    SetupFakeHca("hrn5_1", "eth1");
+    FakeIfaddr nets[] = {
+        {"eth0", IFF_UP | IFF_RUNNING, "10.0.0.1"},
+        {"eth1", IFF_UP | IFF_RUNNING, "10.0.0.2"},
+    };
+    TeardownFakeNet();
+    BuildFakeIfaddrsChain(&g_fakeIfaddr, nets, 2);
+    SyncFakeGidsFromNet();
+
+    W("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+      "<ub>\n<nic>\n<net name=\"hrn5_0\"/>\n</nic>\n"
+      "<npu chipphyid=\"0\"/>\n</ub>\n</cpu>\n</system>\n");
+    WEtc("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+         "<ub>\n<nic>\n<net name=\"hrn5_1\"/>\n</nic>\n"
+         "<npu chipphyid=\"0\"/>\n</ub>\n</cpu>\n</system>\n");
+    AssertRoceIpOk(0, "10.0.0.1");
+}
+
+/* XML 双路径：主路径与备用路径均不可用 → 回退驱动接口 */
+TEST_F(NpuNicAffinityTest, XmlPath_BothUnavailable_FallbackDriver)
+{
+    S(1, 0);
+    Affine(0, "hrn5_0");
+    W("");
+    WEtc("");
+    AssertRoceIpOk(0, "10.0.0.1");
+}
+
+/* 主路径能解析但无 NIC 定义：不尝试 etc，直接回退驱动接口 */
+TEST_F(NpuNicAffinityTest, XmlPath_PrimaryNoNic_EtcNotUsed)
+{
+    S(1, 0);
+    Affine(0, "hrn5_0");
+    SetupFakeHca("hrn5_1", "eth1");
+    FakeIfaddr nets[] = {
+        {"eth0", IFF_UP | IFF_RUNNING, "10.0.0.1"},
+        {"eth1", IFF_UP | IFF_RUNNING, "10.0.0.2"},
+    };
+    TeardownFakeNet();
+    BuildFakeIfaddrsChain(&g_fakeIfaddr, nets, 2);
+    SyncFakeGidsFromNet();
+
+    /* 主路径可解析、但没有 <net>；etc 里有 NIC 配置，若被读取结果会是 10.0.0.2 */
+    W("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+      "<pci busid=\"0000:03:00.0\"/>\n"
+      "</cpu>\n</system>\n");
+    WEtc("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+         "<ub>\n<nic>\n<net name=\"hrn5_1\"/>\n</nic>\n"
+         "<npu chipphyid=\"0\"/>\n</ub>\n</cpu>\n</system>\n");
+    AssertRoceIpOk(0, "10.0.0.1");
+}
+
+/* ─── 网卡名→HCA 名过滤：eth 名与 HCA 名都必须通过 HCA 可用性校验 ─── */
+
+/* eth 名映射到可用 HCA → 正常解析 IP */
+TEST_F(NpuNicAffinityTest, NicFilter_EthMappedHcaUsable)
+{
+    S(1, 0);
+    W("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+      "<ub>\n<nic>\n<net name=\"eth0\"/>\n</nic>\n"
+      "<npu chipphyid=\"0\"/>\n</ub>\n</cpu>\n</system>\n");
+    AssertRoceIpOk(0, "10.0.0.1");
+}
+
+/* eth 名无 infiniband 子目录（无关联 RDMA 设备）→ 过滤，不分配 IP */
+TEST_F(NpuNicAffinityTest, NicFilter_EthNoInfinibandDir)
+{
+    S(1, 0);
+    system("rm -rf /tmp/ut_sysfs/net/eth0/device/infiniband");
+    W("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+      "<ub>\n<nic>\n<net name=\"eth0\"/>\n</nic>\n"
+      "<npu chipphyid=\"0\"/>\n</ub>\n</cpu>\n</system>\n");
+    AssertRoceIpFail(0);
+}
+
+/* eth 名反查到的 HCA 不在 libibverbs 设备列表 → 过滤 */
+TEST_F(NpuNicAffinityTest, NicFilter_EthHcaNotRegistered)
+{
+    S(1, 0);
+    system("rm -rf /tmp/ut_sysfs/net/eth0/device/infiniband");
+    SetupFakeNetdevHca("eth0", "ghost_hca");
+    W("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+      "<ub>\n<nic>\n<net name=\"eth0\"/>\n</nic>\n"
+      "<npu chipphyid=\"0\"/>\n</ub>\n</cpu>\n</system>\n");
+    AssertRoceIpFail(0);
+}
+
+/* eth 名反查到的 HCA 打不开 → 过滤；eth 自身有地址也不分配 */
+TEST_F(NpuNicAffinityTest, NicFilter_EthHcaOpenFail)
+{
+    S(1, 0);
+    g_ibvOpenFailNames = {"hrn5_0"};
+    W("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+      "<ub>\n<nic>\n<net name=\"eth0\"/>\n</nic>\n"
+      "<npu chipphyid=\"0\"/>\n</ub>\n</cpu>\n</system>\n");
+    AssertRoceIpFail(0);
+}
+
+/* HCA 名不在 libibverbs 设备列表（仅 sysfs 可解析）→ 过滤 */
+TEST_F(NpuNicAffinityTest, NicFilter_HcaNotRegistered)
+{
+    S(1, 0);
+    SetupFakeNetDev("ghost_hca", "eth0");
+    WriteFakeGidAt("ghost_hca", 1, 0, "10.0.0.66"); /* sysfs 可解析，但未注册到 libibverbs */
+    W("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+      "<ub>\n<nic>\n<net name=\"ghost_hca\"/>\n</nic>\n"
+      "<npu chipphyid=\"0\"/>\n</ub>\n</cpu>\n</system>\n");
+    AssertRoceIpFail(0);
+}
+
+/* HCA 名在设备列表但打不开 → 过滤 */
+TEST_F(NpuNicAffinityTest, NicFilter_HcaOpenFail)
+{
+    S(1, 0);
+    g_ibvOpenFailNames = {"hrn5_0"};
+    W("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+      "<ub>\n<nic>\n<net name=\"hrn5_0\"/>\n</nic>\n"
+      "<npu chipphyid=\"0\"/>\n</ub>\n</cpu>\n</system>\n");
+    AssertRoceIpFail(0);
+}
+
+/* 同一组内混合可用与不可用 NIC：不可用的被过滤，可用 NIC 正常分配 */
+TEST_F(NpuNicAffinityTest, NicFilter_MixedUsableAndFiltered)
+{
+    S(1, 0);
+    SetupFakeNetDev("ghost_hca", "eth0");
+    WriteFakeGidAt("ghost_hca", 1, 0, "10.0.0.66");
+    W("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+      "<ub>\n<nic>\n<net name=\"ghost_hca\"/>\n<net name=\"hrn5_0\"/>\n</nic>\n"
+      "<npu chipphyid=\"0\"/>\n</ub>\n</cpu>\n</system>\n");
+    AssertRoceIpOk(0, "10.0.0.1");
+}
+
+/* 空网卡名 → 过滤，不分配 IP */
+TEST_F(NpuNicAffinityTest, NicFilter_EmptyNicName)
+{
+    S(1, 0);
+    W("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+      "<ub>\n<nic>\n<net name=\"\"/>\n</nic>\n"
+      "<npu chipphyid=\"0\"/>\n</ub>\n</cpu>\n</system>\n");
+    AssertRoceIpFail(0);
+}
+
+/* libibverbs 不可用 → HCA 过滤失败，不生成 L3 */
+TEST_F(NpuNicAffinityTest, NicFilter_NoIbvLibrary_NoL3)
+{
+    S(1, 0);
+    W("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+      "<ub>\n<nic>\n<net name=\"hrn5_0\"/>\n</nic>\n"
+      "<npu chipphyid=\"0\"/>\n</ub>\n</cpu>\n</system>\n");
+    g_ibvAvailable = false;
+    reinit_ibv_ops();
+
+    NpuNicIp ip = {0};
+    EXPECT_EQ(GetRoceIpFromXml(0, &ip), TOPO_ERR_NOT_FOUND);
+
+    NetLayer layer;
+    memset_s(&layer, sizeof(layer), 0, sizeof(layer));
+    EXPECT_NE(ProcessLayerRoce(0, &layer), TOPO_SUCCESS);
+    EXPECT_EQ(layer.addr_count, 0);
+}
+
+/* eth 名被过滤后 ProcessLayerRoce 不生成 L3 */
+TEST_F(NpuNicAffinityTest, NicFilter_EthFiltered_NoL3)
+{
+    S(1, 0);
+    system("rm -rf /tmp/ut_sysfs/net/eth0/device/infiniband");
+    W("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+      "<ub>\n<nic>\n<net name=\"eth0\"/>\n</nic>\n"
+      "<npu chipphyid=\"0\"/>\n</ub>\n</cpu>\n</system>\n");
+
+    NetLayer layer;
+    memset_s(&layer, sizeof(layer), 0, sizeof(layer));
+    EXPECT_NE(ProcessLayerRoce(0, &layer), TOPO_SUCCESS);
+    EXPECT_EQ(layer.addr_count, 0);
+}
+
+/* XML 备用路径同样执行网卡过滤 */
+TEST_F(NpuNicAffinityTest, NicFilter_EtcXmlEthFiltered)
+{
+    S(1, 0);
+    system("rm -rf /tmp/ut_sysfs/net/eth0/device/infiniband");
+    WEtc("<system version=\"1.0\">\n<cpu numaid=\"0\">\n"
+         "<ub>\n<nic>\n<net name=\"eth0\"/>\n</nic>\n"
+         "<npu chipphyid=\"0\"/>\n</ub>\n</cpu>\n</system>\n");
+    AssertRoceIpFail(0);
+}
+
 /* HCA 枚举全部来自 libibverbs：设备列表里的每个名字各查询一次 */
 TEST_F(NpuNicAffinityTest, Fallback_VerbsEnumeration)
 {
@@ -2867,7 +3256,7 @@ TEST_F(NpuNicAffinityTest, Fallback_IbvDeviceListFail)
     EXPECT_EQ(g_driverCallCount, 0);
 }
 
-/* 打不开的 HCA 不登记：只查询打开成功的设备 */
+/* 枚举阶段不再剔除打不开的 HCA：bad_hca 仍参与驱动查询，仅在 IP 解析阶段被过滤 */
 TEST_F(NpuNicAffinityTest, Fallback_VerbsOpenFailSkip)
 {
     S(1, 0);
@@ -2875,17 +3264,17 @@ TEST_F(NpuNicAffinityTest, Fallback_VerbsOpenFailSkip)
     g_ibvOpenFailNames = {"bad_hca"};
     Affine(0, "hrn5_0");
     AssertRoceIpOk(0, "10.0.0.1");
-    EXPECT_EQ(g_driverCallCount, 1); /* bad_hca 打开失败被跳过，仅查询 hrn5_0 */
+    EXPECT_EQ(g_driverCallCount, 2); /* hrn5_0 与 bad_hca 都参与驱动查询 */
 }
 
-/* 全部 HCA 都打不开 → 没有可登记的设备，回退构建失败 */
+/* 全部 HCA 都打不开 → 枚举仍成功，但 IP 解析阶段全部被过滤，无 IP 可用 */
 TEST_F(NpuNicAffinityTest, Fallback_VerbsAllOpenFail)
 {
     S(1, 0);
     g_ibvOpenFailNames = {"hrn5_0"};
     Affine(0, "hrn5_0");
     AssertRoceIpFail(0, TOPO_ERR_NOT_FOUND);
-    EXPECT_EQ(g_driverCallCount, 0);
+    EXPECT_EQ(g_driverCallCount, 1);
 }
 
 /* 入参为空 → 直接返回错误，不触发库加载 */
