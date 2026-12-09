@@ -4786,8 +4786,9 @@ HcclResult HcclCommRegCommStateCallback(const char* regName, HcclCommStateCallba
     constexpr uint32_t MAX_REG_NAME_LEN = 160;
     const uint32_t nameLen = strlen(regName);
     CHK_PRT_RET(
-        (nameLen == 0 || nameLen >= MAX_REG_NAME_LEN),
-        HCCL_ERROR("[%s]Invalid regName, valid length is (0, %u)", __func__, MAX_REG_NAME_LEN), HCCL_E_PARA);
+        (nameLen == 0 || nameLen > MAX_REG_NAME_LEN),
+        HCCL_ERROR("[%s]Invalid regName length[%u], valid length is [1, %u]", __func__, nameLen, MAX_REG_NAME_LEN),
+        HCCL_E_PARA);
     {
         std::unique_lock<std::shared_mutex> lock(g_callBackMtx); // 写锁
         g_commStateCallback[regName] = std::make_pair(cb, args);
