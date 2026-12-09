@@ -204,12 +204,21 @@ HcclResult HcomInitCollComm([[maybe_unused]] uint32_t rank, void** commV2, [[may
 
 void HcomUnSetGroupTopoInfo(const char* group)
 {
-    if (g_hcomUnsetGroupTopoInfo == nullptr) {
-        HCCL_INFO("[Hcom][HcomUnSetGroupTopoInfo] g_hcomUnsetGroupTopoInfo is null, can not unset");
-        return;
-    }
     if (group == nullptr) {
         HCCL_INFO("[Hcom][HcomUnSetGroupTopoInfo] group is null, can not unset");
+        return;
+    }
+    HcomInfo& hcomInfo = HcomGetCtxHomInfo();
+    {
+        std::lock_guard<std::mutex> lock(hcomInfo.groupRankNumMapLock);
+        auto iter = hcomInfo.groupRankNumMap.find(std::string(group));
+        if (iter != hcomInfo.groupRankNumMap.end()) {
+            hcomInfo.groupRankNumMap.erase(iter);
+            HCCL_RUN_INFO("[Hcom][HcomUnSetGroupTopoInfo] erase groupRankNumMap, group:%s", group);
+        }
+    }
+    if (g_hcomUnsetGroupTopoInfo == nullptr) {
+        HCCL_INFO("[Hcom][HcomUnSetGroupTopoInfo] g_hcomUnsetGroupTopoInfo is null, can not unset");
         return;
     }
     g_hcomUnsetGroupTopoInfo(group);

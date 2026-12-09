@@ -590,3 +590,106 @@ TEST_F(HcclCommInitCollCommGuardTest, Ut_HcclCommInitCollComm_When_SetGroupTopoI
     EXPECT_EQ(observedModes[0], TEST_OP_EXPANSION_MODE);
     EXPECT_EQ(observedModes[1], TEST_OP_EXPANSION_MODE);
 }
+
+namespace {
+const char* UT_UNSET_GROUP = "ut_unset_topo_group";
+std::string g_observedUnsetGroup;
+bool g_unsetCallbackInvoked = false;
+
+void StubUnsetGroupTopoInfo(const char* group)
+{
+    g_unsetCallbackInvoked = true;
+    g_observedUnsetGroup = (group == nullptr) ? std::string() : std::string(group);
+}
+} // namespace
+
+extern void (*g_hcomUnsetGroupTopoInfo)(const char*);
+extern HcclResult (*g_hcomSetGroupTopoInfo)(const char*, uint32_t);
+
+class HcomUnSetGroupTopoInfoTest : public testing::Test {
+protected:
+    void SetUp() override
+    {
+        savedUnsetCallback_ = g_hcomUnsetGroupTopoInfo;
+        savedSetCallback_ = g_hcomSetGroupTopoInfo;
+        g_hcomUnsetGroupTopoInfo = nullptr;
+        g_hcomSetGroupTopoInfo = nullptr;
+        g_unsetCallbackInvoked = false;
+        g_observedUnsetGroup.clear();
+        ClearGroupRankNumMap();
+    }
+
+    void TearDown() override
+    {
+        g_hcomUnsetGroupTopoInfo = savedUnsetCallback_;
+        g_hcomSetGroupTopoInfo = savedSetCallback_;
+        ClearGroupRankNumMap();
+    }
+
+    static void ClearGroupRankNumMap()
+    {
+        HcomInfo& hcomInfo = HcomGetCtxHomInfo();
+        std::lock_guard<std::mutex> lock(hcomInfo.groupRankNumMapLock);
+        hcomInfo.groupRankNumMap.clear();
+    }
+
+    static bool MapContainsGroup(const std::string& group)
+    {
+        HcomInfo& hcomInfo = HcomGetCtxHomInfo();
+        std::lock_guard<std::mutex> lock(hcomInfo.groupRankNumMapLock);
+        return hcomInfo.groupRankNumMap.find(group) != hcomInfo.groupRankNumMap.end();
+    }
+
+    void (*savedUnsetCallback_)(const char*) = nullptr;
+    HcclResult (*savedSetCallback_)(const char*, uint32_t) = nullptr;
+};
+
+TEST_F(HcomUnSetGroupTopoInfoTest, Ut_HcomUnSetGroupTopoInfo_When_CallbackNull_Expect_EraseGroupRankNumMap)
+{
+    ASSERT_EQ(HcomSetGroupTopoInfo(UT_UNSET_GROUP, 8U), HCCL_SUCCESS);
+    EXPECT_TRUE(MapContainsGroup(UT_UNSET_GROUP));
+
+    HcomUnSetGroupTopoInfo(UT_UNSET_GROUP);
+    EXPECT_FALSE(MapContainsGroup(UT_UNSET_GROUP));
+}
+
+TEST_F(HcomUnSetGroupTopoInfoTest, Ut_HcomUnSetGroupTopoInfo_When_GroupIsNull_Expect_MapUnchanged)
+{
+    ASSERT_EQ(HcomSetGroupTopoInfo(UT_UNSET_GROUP, 8U), HCCL_SUCCESS);
+
+    HcomUnSetGroupTopoInfo(nullptr);
+    EXPECT_TRUE(MapContainsGroup(UT_UNSET_GROUP));
+
+    HcomUnSetGroupTopoInfo(UT_UNSET_GROUP);
+    EXPECT_FALSE(MapContainsGroup(UT_UNSET_GROUP));
+}
+
+TEST_F(HcomUnSetGroupTopoInfoTest, Ut_HcomUnSetGroupTopoInfo_When_CallbackRegistered_Expect_EraseMapAndInvokeCallback)
+{
+    ASSERT_EQ(HcomSetGroupTopoInfo(UT_UNSET_GROUP, 8U), HCCL_SUCCESS);
+    g_hcomUnsetGroupTopoInfo = StubUnsetGroupTopoInfo;
+
+    HcomUnSetGroupTopoInfo(UT_UNSET_GROUP);
+    EXPECT_FALSE(MapContainsGroup(UT_UNSET_GROUP));
+    EXPECT_TRUE(g_unsetCallbackInvoked);
+    EXPECT_EQ(g_observedUnsetGroup, UT_UNSET_GROUP);
+}
+
+TEST_F(HcomUnSetGroupTopoInfoTest, Ut_HcomUnSetGroupTopoInfo_When_GroupNotInMap_Expect_CallbackStillInvoked)
+{
+    g_hcomUnsetGroupTopoInfo = StubUnsetGroupTopoInfo;
+    HcomInfo& hcomInfo = HcomGetCtxHomInfo();
+    std::size_t mapSizeBefore = 0;
+    {
+        std::lock_guard<std::mutex> lock(hcomInfo.groupRankNumMapLock);
+        mapSizeBefore = hcomInfo.groupRankNumMap.size();
+    }
+
+    HcomUnSetGroupTopoInfo(UT_UNSET_GROUP);
+    EXPECT_TRUE(g_unsetCallbackInvoked);
+    EXPECT_EQ(g_observedUnsetGroup, UT_UNSET_GROUP);
+    {
+        std::lock_guard<std::mutex> lock(hcomInfo.groupRankNumMapLock);
+        EXPECT_EQ(hcomInfo.groupRankNumMap.size(), mapSizeBefore);
+    }
+}
