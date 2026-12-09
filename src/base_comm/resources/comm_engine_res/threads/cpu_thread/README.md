@@ -47,7 +47,7 @@ cpu_thread/
 
 ### 1. SQ/CQ 队列
 
-- **SQ 生产侧**（`CpuDeviceSqSubmitter`，host 侧提交）：每条任务补 `taskId`、判环满（`WaitRoom`）、整格写 SQE、release 发布 `pi`。
+- **SQ 生产侧**（`CpuDeviceSqSubmitter`，host 侧提交）：每条任务补 `taskId`、判环满（`WaitRoom`）、整格写 SQE、release 发布 `pi`。环满时先冲刷调用线程的待发批次（依赖线程的 `LaunchContext`，即批量下发上下文），等待上限取每算子下发的 `fullTimeout`（0 按不设上限处理）。
 - **SQ 消费侧**（`CpuTaskPipe::RunLoop`，kernel 侧）：acquire 读 `pi`/`ci`，取格执行，成功后 release 推进 `ci`。
 - **CQ**：仅失败时写回执，单槽（`DPU_CQ_DEPTH == 1`），满则丢弃并告警。
 - **失败留痕**：失败时把 `taskId`/`streamId`/`opIndex`/`errCode` 另存到 `DpuCqMeta` 的 err 字段（CQE 会被 AIPCPU 侧守护消费，元数据持久可读）。

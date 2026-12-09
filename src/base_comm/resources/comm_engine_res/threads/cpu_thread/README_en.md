@@ -47,7 +47,7 @@ cpu_thread/
 
 ### 1. SQ/CQ queue
 
-- **SQ producer side** (`CpuDeviceSqSubmitter`, host side): assigns `taskId`, waits for room (`WaitRoom`), writes the whole slot, then release-stores `pi`.
+- **SQ producer side** (`CpuDeviceSqSubmitter`, host side): assigns `taskId`, waits for room (`WaitRoom`), writes the whole slot, then release-stores `pi`. On ring-full it first flushes the calling thread's pending batch (which depends on the calling thread's `LaunchContext`, i.e., the batch launch context); the wait limit is the per-op `fullTimeout` (0 means no limit).
 - **SQ consumer side** (`CpuTaskPipe::RunLoop`, kernel side): acquire-loads `pi`/`ci`, takes the slot, executes, and release-stores `ci` on success.
 - **CQ**: written only on failure, single slot (`DPU_CQ_DEPTH == 1`); a full CQ drops the event and logs a warning.
 - **Failure trail**: on failure the `taskId`/`streamId`/`opIndex`/`errCode` are stored into the err fields of `DpuCqMeta` — the CQE is consumed by the AICPU-side guard, while the metadata stays readable.
