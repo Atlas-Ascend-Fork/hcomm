@@ -44,10 +44,9 @@ public:
 
     std::string Describe() const override
     {
-        std::string strName(name, name + RTS_IPC_MEM_NAME_LEN);
         return StringFormat(
             "ExchangeIpcNotifyDto[handleAddr=0x%llx, id=%u, pid=%u, devPhyId=%u, devUsed=%d, name=%s]", handleAddr, id,
-            pid, devPhyId, devUsed, strName.c_str());
+            pid, devPhyId, devUsed, Bytes2hex(name, RTS_IPC_MEM_NAME_LEN).c_str());
     }
 
     u64 handleAddr{0}; // 两rank处于相同Server, 相同进程下, 携带指针 RtNotify 的值

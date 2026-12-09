@@ -45,11 +45,10 @@ public:
 
     std::string Describe() const override
     {
-        std::string strName(name, name + RTS_IPC_MEM_NAME_LEN);
         return StringFormat(
             "ExchangeIpcBufferDto[addr=0x%llx, size=0x%llx, offset=0x%llx, pid=%u, serverId=%llu, name=%s, "
             "memInfo=%s, memType=%d]",
-            addr, size, offset, pid, serverId, strName.c_str(), memInfo.c_str(), memType);
+            addr, size, offset, pid, serverId, Bytes2hex(name, RTS_IPC_MEM_NAME_LEN).c_str(), memInfo.c_str(), memType);
     }
 
     u64 addr{0};

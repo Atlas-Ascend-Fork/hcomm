@@ -18,6 +18,7 @@
 #include "adapter_error_manager_pub.h"
 #include "dlrts_function_v2.h"
 #include "dtype_common.h"
+#include "string_util.h"
 #include <map>
 
 using namespace std;
@@ -661,12 +662,13 @@ HcclResult HrtIpcSetMemoryName(void* ptr, char_t* name, u64 ptrMaxLen, u32 nameM
     aclError ret = aclrtIpcMemGetExportKey(ptr, ptrMaxLen, name, nameMaxLen, 1UL);
     HCCL_INFO(
         "Call aclrtIpcMemGetExportKey, return value[%d], para: ptr[%p], name[%s], byteCount[%llu], nameLen[%u]", ret,
-        ptr, name, ptrMaxLen, nameMaxLen);
+        ptr, Bytes2hex(name, static_cast<int>(nameMaxLen)).c_str(), ptrMaxLen, nameMaxLen);
     if (ret != ACL_SUCCESS) {
         HCCL_ERROR(
             "[Set][IpcMemoryName]errNo[0x%016llx] rtSet Ipc Memory Name. "
             "return[%d], para: ptr[%p], byteCount[%llu], name[%s].",
-            HCCL_ERROR_CODE(HcclResult::HCCL_E_RUNTIME), ret, ptr, ptrMaxLen, name);
+            HCCL_ERROR_CODE(HcclResult::HCCL_E_RUNTIME), ret, ptr, ptrMaxLen,
+            Bytes2hex(name, static_cast<int>(nameMaxLen)).c_str());
         return HCCL_E_RUNTIME;
     }
     return HCCL_SUCCESS;
@@ -675,12 +677,12 @@ HcclResult HrtIpcSetMemoryName(void* ptr, char_t* name, u64 ptrMaxLen, u32 nameM
 HcclResult HrtIpcDestroyMemoryName(const char_t* name)
 {
     aclError ret = aclrtIpcMemClose(ReinterpretAs<const char*>(name));
-    HCCL_INFO("Call aclrtIpcMemClose, return[%d], para: name[%s]", ret, ReinterpretAs<const char*>(name));
+    HCCL_INFO("Call aclrtIpcMemClose, return[%d], para: name[%s]", ret, Bytes2hex(name, RTS_IPC_MEM_NAME_LEN).c_str());
     if (ret != ACL_SUCCESS) {
         HCCL_ERROR(
             "[Destroy][IpcMemoryName]errNo[0x%016llx] "
             "rtDestroy Ipc memory name fail. return[%d], para: name[%s].",
-            HCCL_ERROR_CODE(HcclResult::HCCL_E_RUNTIME), ret, name);
+            HCCL_ERROR_CODE(HcclResult::HCCL_E_RUNTIME), ret, Bytes2hex(name, RTS_IPC_MEM_NAME_LEN).c_str());
         return HCCL_E_RUNTIME;
     }
     return HCCL_SUCCESS;
@@ -688,14 +690,14 @@ HcclResult HrtIpcDestroyMemoryName(const char_t* name)
 
 HcclResult HrtIpcOpenMemory(const char_t* name, void*& ptr)
 {
-    HCCL_INFO("[HrtIpcOpenMemory] name[%s].", name);
+    HCCL_INFO("[HrtIpcOpenMemory] name[%s].", Bytes2hex(name, RTS_IPC_MEM_NAME_LEN).c_str());
     ptr = nullptr;
     aclError ret = aclrtIpcMemImportByKey(&ptr, name, 0UL);
     if (ret != ACL_SUCCESS) {
         HCCL_ERROR(
             "[Open][IpcMemory]errNo[0x%016llx] "
             "rtOpen ipc memory fail. return[%d], para: ptr[%p], name[%s].",
-            HCCL_ERROR_CODE(HcclResult::HCCL_E_RUNTIME), ret, ptr, name);
+            HCCL_ERROR_CODE(HcclResult::HCCL_E_RUNTIME), ret, ptr, Bytes2hex(name, RTS_IPC_MEM_NAME_LEN).c_str());
         return HCCL_E_RUNTIME;
     }
     return HCCL_SUCCESS;
@@ -704,7 +706,7 @@ HcclResult HrtIpcOpenMemory(const char_t* name, void*& ptr)
 HcclResult HrtIpcCloseMemory(const void* ptr)
 {
     aclError ret = aclrtIpcMemClose(ReinterpretAs<const char*>(ptr));
-    HCCL_INFO("Call aclrtIpcMemClose, return[%d], para: name[%s].", ret, ReinterpretAs<const char*>(ptr));
+    HCCL_INFO("Call aclrtIpcMemClose, return[%d], para: name[%s].", ret, Bytes2hex(ptr, RTS_IPC_MEM_NAME_LEN).c_str());
     if (ret != ACL_SUCCESS) {
         HCCL_ERROR(
             "[Close][IpcMemory]errNo[0x%016llx] "
@@ -718,12 +720,14 @@ HcclResult HrtIpcCloseMemory(const void* ptr)
 HcclResult HrtIpcSetMemoryPid(const char_t* name, int pid)
 {
     aclError ret = aclrtIpcMemSetImportPid(name, &pid, 1);
-    HCCL_INFO("Call aclrtIpcMemSetImportPid, return value[%d], pid[%d], name[%s].", ret, pid, name);
+    HCCL_INFO(
+        "Call aclrtIpcMemSetImportPid, return value[%d], pid[%d], name[%s].", ret, pid,
+        Bytes2hex(name, RTS_IPC_MEM_NAME_LEN).c_str());
     if (ret != ACL_SUCCESS) {
         HCCL_ERROR(
             "[Set][IpcMemoryPid]errNo[0x%016llx] "
             "rtSet ipc memory pid fail. return[%d], pid[%d], name[%s].",
-            HCCL_ERROR_CODE(HcclResult::HCCL_E_RUNTIME), ret, pid, name);
+            HCCL_ERROR_CODE(HcclResult::HCCL_E_RUNTIME), ret, pid, Bytes2hex(name, RTS_IPC_MEM_NAME_LEN).c_str());
         return HCCL_E_RUNTIME;
     }
     return HCCL_SUCCESS;
@@ -879,12 +883,14 @@ HcclResult HrtNotifyDestroy(RtNotify_t ptr)
 HcclResult HrtIpcSetNotifyName(RtNotify_t ptr, char_t* name, uint32_t len)
 {
     aclError ret = aclrtNotifyGetExportKey(ptr, name, len, 2UL);
-    HCCL_INFO("[HrtIpcSetNotifyName] ptr[%p], name[%s], len[%u], ret[%d].", ptr, name, len, ret);
+    HCCL_INFO(
+        "[HrtIpcSetNotifyName] ptr[%p], name[%s], len[%u], ret[%d].", ptr,
+        Bytes2hex(name, static_cast<int>(len)).c_str(), len, ret);
     if (ret != ACL_SUCCESS) {
         HCCL_ERROR(
             "[Set][IPCNotify]errNo[0x%016llx] IPC set notify name fail. "
             "ptr[%p], name[%s], len[%u], return[%d].",
-            HCCL_ERROR_CODE(HcclResult::HCCL_E_RUNTIME), ptr, name, len, ret);
+            HCCL_ERROR_CODE(HcclResult::HCCL_E_RUNTIME), ptr, Bytes2hex(name, static_cast<int>(len)).c_str(), len, ret);
         return HCCL_E_RUNTIME;
     }
     return HCCL_SUCCESS;
@@ -941,12 +947,15 @@ HcclResult HrtIpcOpenNotify(const char_t* name, RtNotify_t& notify)
     uint64_t flags = 0;
     notify = nullptr;
     aclError ret = aclrtNotifyImportByKey(&notify, name, static_cast<uint64_t>(flags));
-    HCCL_INFO("[HrtIpcOpenNotify] ret[%d], para: notify[%p], name[%s].", ret, notify, name);
+    HCCL_INFO(
+        "[HrtIpcOpenNotify] ret[%d], para: notify[%p], name[%s].", ret, notify,
+        Bytes2hex(name, RTS_IPC_MEM_NAME_LEN).c_str());
     if (ret != ACL_SUCCESS) {
         HCCL_ERROR(
             "[rt][IpcOpenNotify]errNo[0x%016llx] rt ipc notify open fail. "
             "return[%d]. para: notify[%p], name[%s], flags[%llu].",
-            HCCL_ERROR_CODE(HcclResult::HCCL_E_RUNTIME), ret, notify, name, flags);
+            HCCL_ERROR_CODE(HcclResult::HCCL_E_RUNTIME), ret, notify, Bytes2hex(name, RTS_IPC_MEM_NAME_LEN).c_str(),
+            flags);
         return HCCL_E_RUNTIME;
     }
     return HCCL_SUCCESS;
@@ -1236,7 +1245,7 @@ HcclResult HrtNotifyCreateWithFlag(u32 devId, u32 flag, aclrtNotify& ptr)
 
 HcclResult HrtIpcOpenNotifyWithFlag(const char_t* name, uint32_t flags, RtNotify_t& ptr)
 {
-    HCCL_INFO("[HrtIpcOpenNotifyWithFlag] name[%s], flags[%u].", name, flags);
+    HCCL_INFO("[HrtIpcOpenNotifyWithFlag] name[%s], flags[%u].", Bytes2hex(name, RTS_IPC_MEM_NAME_LEN).c_str(), flags);
     ptr = nullptr;
     aclError ret = aclrtNotifyImportByKey(&ptr, name, static_cast<uint64_t>(flags));
     if (ret != ACL_SUCCESS) {
