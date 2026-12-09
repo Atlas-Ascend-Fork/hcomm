@@ -152,6 +152,15 @@ protected:
     }
 };
 
+TEST_F(OpbaseTestV2, Ut_HcclGetCommConfigCapabilityV2_When_Normal_Expect_Reserved)
+{
+    // A5 能力位返回 RESERVED：按枚举顺序覆盖到全部配置项，保证 BUFFER_NAME(11) 可被判定为支持；
+    // retry/worldRankID/jobID 等实际不支持项以 HcclCommConfigCapability 文档说明为准
+    uint32_t capability = HcclGetCommConfigCapabilityV2();
+    EXPECT_EQ(capability, static_cast<uint32_t>(HCCL_COMM_CONFIG_RESERVED));
+    EXPECT_GT(capability, static_cast<uint32_t>(HCCL_COMM_CONFIG_BUFFER_NAME));
+}
+
 TEST_F(OpbaseTestV2, Ut_HcclSetAndGetConfigV2_WhenLevelIsValid_ExpectSameLevel)
 {
     for (int32_t level = 0; level <= 2; ++level) {

@@ -27,7 +27,7 @@
 使用HcclGetCommConfigCapability接口判断当前软件是否支持某项配置的流程为：
 
 1. 调用HcclGetCommConfigCapability接口，获取一个代表当前软件通信域初始化配置能力的数值。
-2. 比较该数值与[HcclCommConfigCapability](./data_type_definition/HcclCommConfigCapability.md)中某项配置枚举值的大小，若该数值大于枚举值，代表当前软件支持[HcclCommConfigCapability](./data_type_definition/HcclCommConfigCapability.md)中对应枚举值的配置能力；若该数值小于等于枚举值，代表不支持。
+2. 比较该数值与[HcclCommConfigCapability](./data_type_definition/HcclCommConfigCapability.md)中某项配置枚举值的大小，若该数值大于枚举值，代表当前软件支持[HcclCommConfigCapability](./data_type_definition/HcclCommConfigCapability.md)中对应枚举值的配置能力；若该数值小于等于枚举值，代表不支持。该返回值仅表示枚举顺序上的支持范围，个别配置项在特定产品形态下可能不支持，实际支持情况以[HcclCommConfigCapability](./data_type_definition/HcclCommConfigCapability.md)中的说明为准。其中，Ascend 950PR&950DT系列产品不涉及HCCL_COMM_CONFIG_WORLD_RANKID、HCCL_COMM_CONFIG_JOBID，暂不支持HCCL_COMM_CONFIG_RETRY，即使返回值大于上述枚举值，这三项配置也应按不支持处理。
 
    例如，若想判断当前软件是否支持配置通信域名称，可使用HcclGetCommConfigCapability接口的返回值与枚举值“HCCL_COMM_CONFIG_COMM_NAME”做比较，若返回值大于“HCCL_COMM_CONFIG_COMM_NAME”，代表当前软件支持配置通信域名称；若返回值小于等于“HCCL_COMM_CONFIG_COMM_NAME”，代表当前软件不支持配置通信域名称。
 
