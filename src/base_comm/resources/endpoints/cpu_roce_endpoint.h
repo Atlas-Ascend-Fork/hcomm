@@ -72,8 +72,6 @@ private:
     using MemRecordsSnapshot = const MemRecords;
     std::mutex localMemMtx_; // 写-写串行 + 并发 GetAll 串行
     std::shared_ptr<MemRecordsSnapshot> memRecordsPublished_{std::make_shared<MemRecords>()};
-    // GetAll 出参裸指针的保活：钉住最近一次 GetAll 引用的代（data() 存活至下次 GetAll）
-    std::shared_ptr<MemRecordsSnapshot> getAllKeepAlive_{};
     std::shared_ptr<RemoteRegedMemMgr> remoteMemMgr_{}; // 实例级远端 mgr（EndpointRemoteRegedMemMgr，RoCE 适配）
     std::optional<HostServerSocketContext> serverSocketContext_{};
     MemMgrCacheKey cacheKey_{};

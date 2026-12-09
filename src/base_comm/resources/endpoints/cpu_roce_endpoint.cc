@@ -164,13 +164,11 @@ HcclResult CpuRoceEndpoint::GetAllLocalMemHandles(void** memHandles, uint32_t* m
     // 入参校验对齐共享模板 GetAllLocalMemHandlesImpl 首行（防传空出参在下方解引用段错误）
     CHK_PTR_NULL(memHandles);
     CHK_PTR_NULL(memHandleNum);
-    // keep-alive 钉住当前代：data() 裸指针存活至下次 GetAll——宽于原"锁返回即失效"，
-    // "同步立即消费"消费方（MyRank/UT）零改动兼容；并发 GetAll 经写锁串行（keep-alive 为共享出参缓冲）
+    // 返回的裸指针仅在本次调用内有效，调用方须同步立即消费且不得并发注册/注销
     std::lock_guard<std::mutex> lock(localMemMtx_);
-    getAllKeepAlive_ = std::atomic_load(&memRecordsPublished_);
-    *memHandleNum = static_cast<uint32_t>(getAllKeepAlive_->size());
-    *memHandles = getAllKeepAlive_->empty() ? nullptr :
-                                              ReinterpretAs<void*>(ReinterpretAs<uintptr_t>(getAllKeepAlive_->data()));
+    std::shared_ptr<MemRecordsSnapshot> snap = std::atomic_load(&memRecordsPublished_);
+    *memHandleNum = static_cast<uint32_t>(snap->size());
+    *memHandles = snap->empty() ? nullptr : ReinterpretAs<void*>(ReinterpretAs<uintptr_t>(snap->data()));
     return HCCL_SUCCESS;
 }
 
