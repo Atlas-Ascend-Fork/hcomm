@@ -83,12 +83,20 @@ pre-commit（clang-format + OAT 许可检查）本地跑法：`pip3 install pre-
 所有 PR 必须关联 Issue。先查重避免重复立项：
 
 ```bash
-# 按标题关键词查重（open+closed）；已有则复用输出编号，无则按仓惯例前缀创建
+# 先按本仓需求模板归一完整标题精确查重（含短标题），精确项优先，再按原关键词阈值查重
+# 已有则复用输出编号，无则按仓惯例前缀创建
 python3 .agents/skills/hcomm-contribute/scripts/contribute.py --issue-ensure \
   --repo hcomm --title "<需求标题>" --body-file <issue_body.md>
 ```
 
-输出 `action: reused`（复用已有 open Issue）/ `reused_closed`（同主题 Issue 已关闭，把 reopen 或新建的决定权交回调用方）/ `created`（新建，标题自动加 `【需求】` 前缀）。
+精确查重按 `ISSUE_TITLE_MATCH_PREFIXES` 的仓库语境逐层移除需求模板前缀，题名中的其它标签保持不变。在 hcomm 仓，精确查重同时支持创建器使用的 `【需求】` 和本仓 `.gitcode/ISSUE_TEMPLATE/feature-request.yml` 声明的 `[Requirement|需求建议]: `；后者不是 hccl 专属。hccl 仅移除其声明的 `[Requirement|需求建议]: `，不会吞掉 hcomm 的 `【需求】`。Bug、Documentation 及任意题名标签不作精确归一；原关键词阈值匹配保持不变。
+
+先完整读取 open state；若已有精确同名项，直接输出 `reused`，`existing` 仅取已经完整读取的 open 候选，按“精确 open、模糊 open”排序后输出前三项，不再读取不会改变首选项的 closed state。没有精确 open 时才完整读取 closed，按“精确 closed、模糊 open、模糊 closed”排序；精确 closed 仍优先于模糊 open，`action` 由首选项所属 state 决定，此时 `existing` 可同时包含两个 state 的候选。`reused` 和 `reused_closed` 均可能来自完整标题精确匹配。
+
+每个实际需要的 state 都在 1000 页安全上限内持续读到真正空页，包括第 11 页以后的记录；达到上限仍未读到空页、API 错误、无效列表或整页没有新记录时明确失败，不使用不完整候选，也不进入创建。即使已经在 open 的前页看到精确项，也不能跳过该 state 的完整性检查。重叠页及跨 state 的同一 Issue 按稳定记录标识保序去重。
+2026-11-11 使用生产端点 `GET https://gitcode.com/api/v5/repos/cann/hcomm/issues` 实测，固定 `sort=created&direction=desc&per_page=100`。当次 `state=open` 第 2 页返回 55 条、第 3 页为 HTTP 200 `[]`，`state=closed` 第 11 页返回 15 条、第 12 页为 HTTP 200 `[]`。响应没有 `Link` 或总页数头。整页重复时，客户端无法确认末页或查重完整性。
+
+输出 `action: reused`（复用已有 open Issue）/ `reused_closed`（同主题 Issue 已关闭，把 reopen 或新建的决定权交回调用方）/ `created`（新建；无本仓已声明需求前缀时才添加创建前缀，已带合法前缀则保留，不再叠加）。
 
 ## Step 5 PR 创建与提交（可独立运行，需 token）
 

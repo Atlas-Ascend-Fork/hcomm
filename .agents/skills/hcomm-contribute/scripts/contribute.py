@@ -164,35 +164,70 @@ def api_request_once(method, path, token, payload=None):
         return code, body
 
 
+ABSOLUTE_MAX_PAGES = 1000
+
+
+def _first_occurrence_by_identity(data, seen_records):
+    """按稳定标识保留首次出现的记录，供跨页累积和跨状态候选列表共同使用。"""
+    fresh = []
+    for item in data:
+        if isinstance(item, dict) and item.get("id") is not None:
+            identity = ["id", item["id"]]
+        elif isinstance(item, dict) and item.get("number") is not None:
+            identity = ["number", item["number"]]
+        else:
+            identity = item
+        key = json.dumps(identity, ensure_ascii=False, sort_keys=True)
+        if key not in seen_records:
+            seen_records.add(key)
+            fresh.append(item)
+    return fresh
+
+
 def api_get_all(path, token, max_pages=50, page_size=100):
-    """分页拉全量列表。防两类死循环：返回数 < page_size 终止、首条 id 重复终止。"""
+    """分页取列表；max_pages=None 时须读到空页，超安全上限、错误或整页无进展则失败。"""
     items = []
     first_id_prev = None
+    seen_records = set()
+    complete = max_pages is None
     # 剥离调用方可能已带的分页参数，避免 URL 出现重复参数
     clean_path = re.sub(r"[?&](per_page|page)=\d+", "", path)
     clean_path = clean_path.rstrip("?")
-    for page in range(1, max_pages + 1):
+    page = 1
+    while complete or page <= max_pages:
+        if complete and page > ABSOLUTE_MAX_PAGES:
+            raise RuntimeError("API 分页超过安全上限 {} 页: {}".format(ABSOLUTE_MAX_PAGES, clean_path))
         sep = "&" if "?" in clean_path else "?"
         code, data = api_request(
             "GET", "{}{}per_page={}&page={}".format(clean_path, sep, page_size, page),
             token,
         )
         if code != 200 or not isinstance(data, (list, dict)):
+            if complete:
+                raise RuntimeError("API 分页失败 (HTTP {}): {}".format(code, clean_path))
             break
         if isinstance(data, dict):
             # v4 端点返回 {data:[...], end_id} 包装，需解包
-            data = data.get("data") or []
+            data = data.get("data") if complete else data.get("data") or []
             if not isinstance(data, list):
+                if complete:
+                    raise RuntimeError("API 分页响应不是列表: {}".format(clean_path))
                 break
         if not data:
             break
-        first_id = data[0].get("id") if isinstance(data[0], dict) else None
-        if first_id is not None and first_id == first_id_prev:
-            break  # 翻页重复返回第一页（GitCode 已知行为）
+        if complete:
+            data = _first_occurrence_by_identity(data, seen_records)
+            if not data:
+                raise RuntimeError("API 分页重复且无新增记录: {}".format(clean_path))
+        else:
+            first_id = data[0].get("id") if isinstance(data[0], dict) else None
+            if first_id is not None and first_id == first_id_prev:
+                break  # 翻页重复返回第一页（GitCode 已知行为）
+            first_id_prev = first_id
         items.extend(data)
-        first_id_prev = first_id
-        if len(data) < page_size:
+        if not complete and len(data) < page_size:
             break
+        page += 1
     return items
 
 
@@ -524,16 +559,43 @@ def emit_json(obj):
 # 子命令：--issue-ensure
 # ---------------------------------------------------------------------------
 
+REQUIREMENT_TEMPLATE_PREFIX = "[Requirement|需求建议]: "
 ISSUE_TITLE_PREFIXES = {
-    "hccl": "[Requirement|需求建议]: ",
+    "hccl": REQUIREMENT_TEMPLATE_PREFIX,
     "hcomm": "【需求】",
 }
+
+# hcomm 的 feature-request.yml 同样声明 Requirement 前缀，并非 hccl 专属。
+# 仅列本仓确认的需求模板，Bug/Documentation/任意标签仍属于完整题名。
+ISSUE_TITLE_MATCH_PREFIXES = {
+    "hccl": (ISSUE_TITLE_PREFIXES["hccl"],),
+    "hcomm": (ISSUE_TITLE_PREFIXES["hcomm"], REQUIREMENT_TEMPLATE_PREFIX),
+}
+
+
+def strip_issue_title_prefix(title):
+    """按原有宽松规则去除前缀，仅用于关键词匹配。"""
+    cleaned = re.sub(r"^\[.*?\]:\s*", "", title)
+    return re.sub(r"^【.*?】\s*", "", cleaned)
+
+
+def normalize_issue_title(title, repo_name):
+    """逐层移除当前仓声明的需求模板前缀，保留其它仓/类型及题名标签。"""
+    cleaned = title.strip().lower()
+    markers = [prefix.strip().lower()
+               for prefix in ISSUE_TITLE_MATCH_PREFIXES.get(repo_name, ())]
+    while True:
+        for marker in markers:
+            if cleaned.startswith(marker):
+                cleaned = cleaned[len(marker):].strip()
+                break
+        else:
+            return cleaned
 
 
 def issue_keywords(title):
     """从标题提取查重关键词（去前缀/标点；中文串取 2 字滑窗片段 + 英文整词）。"""
-    cleaned = re.sub(r"^\[.*?\]:\s*", "", title)
-    cleaned = re.sub(r"^【.*?】\s*", "", cleaned)
+    cleaned = strip_issue_title_prefix(title)
     keywords = []
     for seg in re.split(r"[（）()\[\]【】:：,，。.\s]+", cleaned):
         if not seg:
@@ -547,25 +609,32 @@ def issue_keywords(title):
 
 
 def search_existing_issue(repo_name, title, token, state):
-    """按标题关键词在 open/all issues 中找已有 Issue，返回匹配列表。
+    """按标题在指定 state 查找 Issue，分别返回精确匹配和模糊匹配。
 
-    命中标准：过半关键词出现在已有 Issue 标题中。
+    优先匹配去白名单模板前缀后的非空完整标题，否则按原关键词阈值匹配。
     """
     path = "/repos/{}/{}/issues?state={}&sort=created&direction=desc".format(
         UPSTREAM_OWNER, repo_name, state)
-    issues = api_get_all(path, token, max_pages=10)
+    issues = api_get_all(path, token, max_pages=None)
     keywords = issue_keywords(title)
-    matches = []
+    normalized_title = normalize_issue_title(title, repo_name)
+    exact_matches, fuzzy_matches = [], []
     threshold = max(2, len(keywords) // 2)
     for issue in issues:
         if not isinstance(issue, dict):
             continue
         issue_title = (issue.get("title") or "").lower()
         hits = sum(1 for kw in keywords if kw.lower() in issue_title)
-        if keywords and hits >= threshold:
-            matches.append({"number": issue.get("number"), "title": issue.get("title"),
-                            "state": issue.get("state"), "web_url": issue.get("html_url")})
-    return matches
+        exact_match = normalized_title and (
+            normalize_issue_title(issue_title, repo_name) == normalized_title)
+        if exact_match or (keywords and hits >= threshold):
+            entry = {"number": issue.get("number"), "title": issue.get("title"),
+                     "state": issue.get("state"), "web_url": issue.get("html_url")}
+            if exact_match:
+                exact_matches.append(entry)
+            else:
+                fuzzy_matches.append(entry)
+    return exact_matches, fuzzy_matches
 
 
 def cmd_issue_ensure(args):
@@ -574,19 +643,25 @@ def cmd_issue_ensure(args):
     repo_name = args.repo
     if not repo_name:
         raise RuntimeError("请用 --repo hcomm 指定仓")
-    matches = search_existing_issue(repo_name, args.title, token, "open")
-    if matches:
+    open_exact, open_fuzzy = search_existing_issue(repo_name, args.title, token, "open")
+    if open_exact:
+        matches = _first_occurrence_by_identity(open_exact + open_fuzzy, set())
         emit_json({"action": "reused", "existing": matches[:3],
                    "note": "已有同主题 open Issue，未重复创建"})
         return
-    closed_matches = search_existing_issue(repo_name, args.title, token, "closed")
-    if closed_matches:
-        emit_json({"action": "reused_closed", "existing": closed_matches[:3],
-                   "note": "同主题 Issue 已关闭。请确认是否应 reopen 该 Issue 或另建新 Issue；"
-                           "未自动创建"})
+    closed_exact, closed_fuzzy = search_existing_issue(repo_name, args.title, token, "closed")
+    matches = _first_occurrence_by_identity(closed_exact + open_fuzzy + closed_fuzzy, set())
+    if matches:
+        # action 由排序后的首选 Issue 所属 state 决定。
+        action = "reused" if open_fuzzy and not closed_exact else "reused_closed"
+        note = "已有同主题 open Issue，未重复创建" if action == "reused" else (
+            "同主题 Issue 已关闭。请确认是否应 reopen 该 Issue 或另建新 Issue；未自动创建")
+        emit_json({"action": action, "existing": matches[:3], "note": note})
         return
     prefix = ISSUE_TITLE_PREFIXES.get(repo_name, "")
-    full_title = "{}{}".format(prefix, args.title) if prefix else args.title
+    has_prefix = any(args.title.strip().lower().startswith(marker.strip().lower())
+                     for marker in ISSUE_TITLE_MATCH_PREFIXES.get(repo_name, ()))
+    full_title = "{}{}".format(prefix, args.title) if prefix and not has_prefix else args.title
     body = read_text_arg(args.body, args.body_file)
     code, data = api_request(
         "POST", "/repos/{}/{}/issues".format(UPSTREAM_OWNER, repo_name), token,
@@ -956,7 +1031,10 @@ def main():
         cmd_sync_repo(args)
         return
     if args.issue_ensure:
-        cmd_issue_ensure(args)
+        try:
+            cmd_issue_ensure(args)
+        except RuntimeError as exc:
+            parser.exit(1, "{}\n".format(exc))
         return
     if args.submit_pr:
         cmd_submit_pr(args)

@@ -297,6 +297,426 @@ class TestIssueEnsure(unittest.TestCase):
         self.assertEqual(payload["action"], "reused_closed")
         self.assertEqual(payload["existing"][0]["number"], 7)
 
+    def test_reuse_exact_short_open_title(self):
+        cases = [
+            ("Crash", "【需求】Crash"),
+            ("cRaSh", "[Requirement|需求建议]: Crash"),
+            ("死锁", "【需求】死锁"),
+            ("锁", "【需求】锁"),
+            ("  【需求】锁", "【需求】锁"),
+            ("UT", "【需求】UT"),
+            ("x", "【需求】x"),
+            (" Crash ", "【需求】Crash "),
+        ]
+        for title, existing in cases:
+            with self.subTest(title=title, existing=existing):
+                issues = [{"number": 42, "title": existing, "state": "open"}]
+                with mock.patch.object(contribute, "api_get_all", return_value=issues), \
+                     mock.patch.object(contribute, "api_request", return_value=(201, {"number": 100})) as request, \
+                     mock.patch.object(contribute, "emit_json") as emit, \
+                     mock.patch.object(contribute, "get_token", return_value="t"):
+                    contribute.cmd_issue_ensure(make_issue_args(title))
+                self.assertEqual(emit.call_args[0][0]["action"], "reused")
+                self.assertEqual(emit.call_args[0][0]["existing"][0]["number"], 42)
+                request.assert_not_called()
+
+    def test_reuse_exact_short_closed_title(self):
+        for title in ("Crash", "死锁", "锁"):
+            with self.subTest(title=title):
+                closed = [{"number": 7, "title": "【需求】" + title, "state": "closed"}]
+                with mock.patch.object(contribute, "api_get_all", side_effect=[[], closed]), \
+                     mock.patch.object(contribute, "api_request", return_value=(201, {"number": 100})) as request, \
+                     mock.patch.object(contribute, "emit_json") as emit, \
+                     mock.patch.object(contribute, "get_token", return_value="t"):
+                    contribute.cmd_issue_ensure(make_issue_args(title))
+                self.assertEqual(emit.call_args[0][0]["action"], "reused_closed")
+                self.assertEqual(emit.call_args[0][0]["existing"][0]["number"], 7)
+                request.assert_not_called()
+
+    def test_short_title_does_not_reuse_longer_title(self):
+        cases = [("Crash", "Crash x"), ("Crash", "Crash in transport"),
+                 ("Crash", "Crasher"), ("锁", "死锁"), ("UT", "UT runtime"),
+                 ("[Bug] crash [x]: y", "[Bug] other [x]: y"),
+                 ("【PR6086】死锁", "【PR6171】死锁")]
+        for title, existing in cases:
+            with self.subTest(title=title, existing=existing):
+                with mock.patch.object(contribute, "api_get_all", return_value=[
+                        {"number": 42, "title": "【需求】" + existing, "state": "open"}]):
+                    self.assertEqual(contribute.search_existing_issue("hcomm", title, "t", "open"), ([], []))
+
+    def test_empty_normalized_title_is_not_exact_match(self):
+        for title in ("", " ", "【需求】", "【需求】 ", "[Bug-Report|缺陷反馈]: "):
+            with self.subTest(title=title):
+                with mock.patch.object(contribute, "api_get_all", return_value=[
+                        {"number": 42, "title": "", "state": "open"},
+                        {"number": 43, "title": "【需求】", "state": "open"}]):
+                    self.assertEqual(contribute.search_existing_issue("hcomm", title, "t", "open"), ([], []))
+
+    def test_original_fuzzy_keyword_threshold_is_unchanged(self):
+        for existing, expected in [("hccl build on arm", True), ("hccl on arm", False)]:
+            with self.subTest(existing=existing):
+                with mock.patch.object(contribute, "api_get_all", return_value=[
+                        {"number": 42, "title": existing, "state": "open"}]):
+                    exact, fuzzy = contribute.search_existing_issue("hcomm", "hccl build failure", "t", "open")
+                self.assertEqual(exact, [])
+                self.assertEqual(bool(fuzzy), expected)
+
+    def test_invalid_issue_records_and_error_response_are_not_matches(self):
+        with mock.patch.object(contribute, "api_get_all", return_value=[None, "Crash", {}, {"title": None}]):
+            self.assertEqual(contribute.search_existing_issue("hcomm", "Crash", "t", "open"), ([], []))
+        with mock.patch.object(contribute, "api_request", return_value=(503, {"message": "unavailable"})):
+            with self.assertRaisesRegex(RuntimeError, "API 分页失败"):
+                contribute.search_existing_issue("hcomm", "Crash", "t", "open")
+
+
+ISSUE_FIXTURE_TRANSPORT = r'''
+import io
+import json
+import os
+import socket
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+config = json.loads(Path(os.environ["ISSUE_FIXTURE_CONFIG"]).read_text())
+ledger = Path(os.environ["ISSUE_FIXTURE_LEDGER"])
+
+def forbidden_connect(self, address):
+    raise AssertionError("Real network access is forbidden in this fixture")
+
+socket.socket.connect = forbidden_connect
+
+class Response:
+    status = 200
+
+    def __init__(self, data, status=200):
+        self.status = status
+        self.body = json.dumps(data).encode("utf-8")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return self.body
+
+def fake_urlopen(request, timeout=None):
+    url = urllib.parse.urlsplit(request.full_url)
+    expected = "/api/v5/repos/cann/{}/issues".format(config["repo"])
+    if url.hostname != "gitcode.com" or url.path != expected:
+        raise AssertionError("Unexpected API path in fixture: " + url.path)
+    method = request.get_method()
+    query = urllib.parse.parse_qs(url.query)
+    state = query.get("state", [""])[0]
+    page = int(query.get("page", ["1"])[0])
+    size = int(query.get("per_page", ["100"])[0])
+    event = {"method": method, "state": state, "page": page}
+    events = json.loads(ledger.read_text())
+    if method == "POST":
+        payload = json.loads(request.data)
+        event["payload"] = payload
+        events.append(event)
+        ledger.write_text(json.dumps(events))
+        return Response({"number": 9000, "title": payload["title"],
+                         "html_url": "https://fixture.invalid/issues/9000"}, 201)
+    if method != "GET":
+        raise AssertionError("Unexpected method in fixture: " + method)
+    mode = config.get("state_modes", {}).get(state) or (config.get("mode") if state == "open" else None)
+    issues = config.get(state, [])
+    if mode == "repeat":
+        data = issues[:size]
+    elif mode == "cycle":
+        offset = ((page - 1) % 2) * size
+        data = issues[offset:offset + size]
+    elif state in config.get("pages", {}):
+        pages = config["pages"][state]
+        data = pages[page - 1] if page <= len(pages) else []
+    else:
+        data = issues[(page - 1) * size:page * size]
+    event["returned"] = len(data)
+    events.append(event)
+    ledger.write_text(json.dumps(events))
+    if mode == "error":
+        raise urllib.error.HTTPError(request.full_url, 503, "fixture unavailable", {},
+                                     io.BytesIO(b'{"message":"fixture unavailable"}'))
+    if mode == "timeout":
+        raise urllib.error.URLError(socket.timeout("synthetic closed timeout"))
+    if mode == "malformed":
+        return Response({"unexpected": "not a list envelope"})
+    return Response({"data": data} if config.get("envelope") else data)
+
+urllib.request.urlopen = fake_urlopen
+'''
+
+
+class TestIssueEnsureCompleteLookup(unittest.TestCase):
+    """Run the production CLI with a local HTTP boundary fixture, never GitCode."""
+
+    def run_fixture_cli(self, title, config, repo="hcomm"):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = dict(config, repo=repo)
+            (root / "config.json").write_text(json.dumps(config), encoding="utf-8")
+            (root / "ledger.json").write_text("[]", encoding="utf-8")
+            (root / "sitecustomize.py").write_text(ISSUE_FIXTURE_TRANSPORT, encoding="utf-8")
+            env = os.environ.copy()
+            env.update(GITCODE_TOKEN="fixture-only-not-a-real-token", PYTHONPATH=str(root),
+                       PYTHONNOUSERSITE="1", PYTHONDONTWRITEBYTECODE="1",
+                       ISSUE_FIXTURE_CONFIG=str(root / "config.json"),
+                       ISSUE_FIXTURE_LEDGER=str(root / "ledger.json"))
+            result = subprocess.run(
+                [sys.executable, str(Path(contribute.__file__).resolve()),
+                 "--issue-ensure", "--repo", repo, "--title", title, "--body", "fixture body"],
+                env=env, capture_output=True, text=True, encoding="utf-8", timeout=10,
+            )
+            calls = json.loads((root / "ledger.json").read_text(encoding="utf-8"))
+        payloads = [json.loads(line) for line in result.stdout.splitlines()
+                    if line.startswith("{")]
+        return result, payloads[-1] if payloads else None, calls
+
+    def test_exact_match_precedes_newer_fuzzy_matches(self):
+        issues = [{"id": n, "number": n, "title": title, "state": "open"}
+                  for n, title in [(501, "hccl build on arm"),
+                                   (502, "hccl build regression"),
+                                   (503, "hccl failure on linux"),
+                                   (100, "【需求】hccl build failure")]]
+        result, payload, calls = self.run_fixture_cli("hccl build failure", {"open": issues})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(payload["action"], "reused")
+        self.assertEqual([x["number"] for x in payload["existing"]], [100, 501, 502])
+        self.assertFalse(any(x["method"] != "GET" for x in calls))
+
+    def test_closed_lookup_reads_oldest_twelve_beyond_ten_pages(self):
+        issues = [{"id": n, "number": n, "title": "unrelated item {}".format(n),
+                   "state": "closed"} for n in range(1012, 0, -1)]
+        issues[-1]["title"] = "【需求】锁"
+        for envelope in (False, True):
+            with self.subTest(envelope=envelope):
+                result, payload, calls = self.run_fixture_cli(
+                    "锁", {"closed": issues, "envelope": envelope})
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(payload["action"], "reused_closed")
+                self.assertEqual(payload["existing"][0]["number"], 1)
+                closed = [x for x in calls if x["state"] == "closed"]
+                self.assertEqual([x["page"] for x in closed], list(range(1, 13)))
+                self.assertEqual(closed[-2]["returned"], 12)
+                self.assertEqual(closed[-1]["returned"], 0)
+                self.assertFalse(any(x["method"] != "GET" for x in calls))
+
+    def test_repeated_declared_requirement_prefixes_reuse(self):
+        cases = [
+            ("hcomm", "【需求】Crash", "【需求】【需求】Crash"),
+            ("hcomm", "Crash", "【需求】[Requirement|需求建议]: 【需求】Crash"),
+            ("hccl", "[Requirement|需求建议]: Crash",
+             "[Requirement|需求建议]: [Requirement|需求建议]: Crash"),
+        ]
+        for repo, title, existing in cases:
+            with self.subTest(repo=repo, title=title, existing=existing):
+                issue = {"id": 42, "number": 42, "title": existing, "state": "open"}
+                result, payload, calls = self.run_fixture_cli(title, {"open": [issue]}, repo)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(payload["action"], "reused")
+                self.assertEqual(payload["existing"][0]["number"], 42)
+                self.assertFalse(any(x["method"] != "GET" for x in calls))
+
+    def test_foreign_or_other_type_prefix_keeps_exact_title_identity(self):
+        cases = [
+            ("hccl", "Crash", "【需求】Crash"),
+            ("hcomm", "Crash", "[Bug-Report|缺陷反馈]: Crash"),
+            ("hcomm", "Crash", "[Documentation|文档反馈]: Crash"),
+            ("hcomm", "【PR6086】锁", "【需求】【PR6171】锁"),
+        ]
+        for repo, title, existing in cases:
+            with self.subTest(repo=repo, title=title, existing=existing):
+                issue = {"id": 42, "number": 42, "title": existing, "state": "open"}
+                result, payload, calls = self.run_fixture_cli(title, {"open": [issue]}, repo)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(payload["action"], "created")
+                posts = [x for x in calls if x["method"] == "POST"]
+                self.assertEqual(len(posts), 1)
+                self.assertEqual(posts[0]["payload"]["title"],
+                                 contribute.ISSUE_TITLE_PREFIXES[repo] + title)
+
+    def test_create_does_not_add_another_declared_prefix(self):
+        cases = [("hcomm", "【需求】NewUnique"),
+                 ("hcomm", "[Requirement|需求建议]: NewUnique"),
+                 ("hccl", "[Requirement|需求建议]: NewUnique")]
+        for repo, title in cases:
+            with self.subTest(repo=repo, title=title):
+                result, payload, calls = self.run_fixture_cli(title, {}, repo)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(payload["action"], "created")
+                self.assertEqual(payload["title"], title)
+                self.assertEqual([x["payload"]["title"] for x in calls
+                                  if x["method"] == "POST"], [title])
+
+    def test_incomplete_or_repeated_pagination_fails_without_post(self):
+        issues = [{"id": n, "number": n, "title": "unrelated item {}".format(n)}
+                  for n in range(200)]
+        for mode in ("error", "malformed", "repeat", "cycle"):
+            with self.subTest(mode=mode):
+                result, payload, calls = self.run_fixture_cli(
+                    "锁", {"open": issues, "mode": mode})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIsNone(payload)
+                self.assertTrue(calls)
+                self.assertFalse(any(x["method"] != "GET" for x in calls))
+                self.assertLessEqual(len(calls), 3)
+
+    def test_overlapping_page_keeps_new_record_even_with_same_first_id(self):
+        first = [{"id": n, "number": n, "title": "unrelated item"} for n in range(100)]
+        second = [first[0]] + [{"id": n, "number": n, "title": "unrelated item"}
+                               for n in range(100, 199)]
+        second[-1]["title"] = "【需求】UT"
+        result, payload, calls = self.run_fixture_cli(
+            "UT", {"pages": {"open": [first, second, []]}})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(payload["action"], "reused")
+        self.assertEqual(payload["existing"][0]["number"], 198)
+        self.assertFalse(any(x["method"] != "GET" for x in calls))
+
+    def test_overlapping_exact_record_does_not_hide_another_exact_match(self):
+        pages = []
+        for page in range(3):
+            records = [{"id": 42, "number": 42, "title": "【需求】Crash"}]
+            records.extend({"id": 100 + page * 100 + i,
+                            "number": 100 + page * 100 + i, "title": "unrelated item"}
+                           for i in range(99))
+            if page == 2:
+                records[-1] = {"id": 7, "number": 7, "title": "【需求】Crash"}
+            pages.append(records)
+        result, payload, calls = self.run_fixture_cli(
+            "Crash", {"pages": {"open": pages + [[]]}})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(payload["action"], "reused")
+        self.assertEqual([x["number"] for x in payload["existing"]], [42, 7])
+        self.assertFalse(any(x["method"] != "GET" for x in calls))
+
+    def test_exact_priority_across_open_and_closed_states(self):
+        exact_open = {"id": 42, "number": 42, "title": "【需求】hccl build failure"}
+        exact_closed = {"id": 7, "number": 7, "title": "【需求】hccl build failure"}
+        fuzzy_open = {"id": 501, "number": 501, "title": "hccl build on arm"}
+        fuzzy_closed = {"id": 502, "number": 502, "title": "hccl build regression"}
+        cases = [
+            ([fuzzy_open], [exact_closed], "reused_closed", [7, 501]),
+            ([exact_open, fuzzy_open], [exact_closed, fuzzy_closed], "reused", [42, 501]),
+            ([fuzzy_open], [fuzzy_closed], "reused", [501, 502]),
+            ([], [fuzzy_closed], "reused_closed", [502]),
+        ]
+        for opened, closed, action, numbers in cases:
+            with self.subTest(action=action, numbers=numbers):
+                result, payload, calls = self.run_fixture_cli(
+                    "hccl build failure", {"open": opened, "closed": closed})
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(payload["action"], action)
+                self.assertEqual([x["number"] for x in payload["existing"]], numbers)
+                self.assertEqual({x["state"] for x in calls},
+                                 {"open"} if exact_open in opened else {"open", "closed"})
+                self.assertFalse(any(x["method"] != "GET" for x in calls))
+
+    def test_cross_state_same_issue_keeps_first_priority_once(self):
+        issue = {"id": 42, "number": 42, "title": "【需求】Crash"}
+        result, payload, calls = self.run_fixture_cli(
+            "Crash", {"open": [dict(issue, state="open")],
+                      "closed": [dict(issue, state="closed")]})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(payload["action"], "reused")
+        self.assertEqual([x["number"] for x in payload["existing"]], [42])
+        self.assertEqual(payload["existing"][0]["state"], "open")
+        self.assertEqual({x["state"] for x in calls}, {"open"})
+        self.assertFalse(any(x["method"] != "GET" for x in calls))
+
+    def test_complete_lookup_absolute_budget_fails_without_post(self):
+        pages = [[{"id": n, "number": n, "title": "unrelated item"}]
+                 for n in range(1000)]
+        result, payload, calls = self.run_fixture_cli(
+            "锁", {"pages": {"open": pages}})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIsNone(payload)
+        self.assertIn("API 分页超过安全上限 1000 页", result.stderr)
+        self.assertEqual(len(calls), 1000)
+        self.assertTrue(all(x["state"] == "open" for x in calls))
+        self.assertFalse(any(x["method"] != "GET" for x in calls))
+
+    def test_complete_budget_boundaries_and_bounded_mode(self):
+        with mock.patch.object(contribute, "ABSOLUTE_MAX_PAGES", 2, create=True):
+            with mock.patch.object(contribute, "api_request", side_effect=[
+                    (200, [{"id": 1}]), (200, [{"id": 2}]), (200, [])]) as request:
+                with self.assertRaisesRegex(RuntimeError, "API 分页超过安全上限"):
+                    contribute.api_get_all("/x", "fixture", max_pages=None)
+                self.assertEqual(request.call_count, 2)
+            with mock.patch.object(contribute, "api_request", side_effect=[
+                    (200, [{"id": 1}]), (200, [])]) as request:
+                self.assertEqual(contribute.api_get_all("/x", "fixture", max_pages=None),
+                                 [{"id": 1}])
+                self.assertEqual(request.call_count, 2)
+        with mock.patch.object(contribute, "ABSOLUTE_MAX_PAGES", 1, create=True):
+            with mock.patch.object(contribute, "api_request", side_effect=[
+                    (200, [{"id": 1}]), (200, [{"id": 2}])]) as request:
+                self.assertEqual(contribute.api_get_all(
+                    "/x", "fixture", max_pages=2, page_size=1), [{"id": 1}, {"id": 2}])
+                self.assertEqual(request.call_count, 2)
+
+    def test_closed_lookup_error_cannot_hide_behind_open_fuzzy_match(self):
+        opened = [{"id": 501, "number": 501, "title": "hccl build on arm"}]
+        result, payload, calls = self.run_fixture_cli(
+            "hccl build failure", {"open": opened,
+                                   "pages": {"closed": [{"unexpected": "not a list"}]}})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIsNone(payload)
+        self.assertEqual({x["state"] for x in calls}, {"open", "closed"})
+        self.assertFalse(any(x["method"] != "GET" for x in calls))
+
+    def test_open_exact_skips_failing_closed_lookup(self):
+        issue = {"id": 42, "number": 42, "title": "【需求】锁", "state": "open"}
+        for mode in ("error", "malformed", "timeout"):
+            with self.subTest(closed_failure=mode):
+                result, payload, calls = self.run_fixture_cli(
+                    "锁", {"open": [issue], "state_modes": {"closed": mode}})
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(payload["action"], "reused")
+                self.assertEqual([item["number"] for item in payload["existing"]], [42])
+                self.assertEqual({item["state"] for item in calls}, {"open"})
+                self.assertFalse(any(item["method"] != "GET" for item in calls))
+
+    def test_open_fuzzy_still_requires_closed_lookup_after_transport_failure(self):
+        issue = {"id": 501, "number": 501, "title": "hccl build on arm", "state": "open"}
+        for mode in ("error", "timeout"):
+            with self.subTest(closed_failure=mode):
+                result, payload, calls = self.run_fixture_cli(
+                    "hccl build failure", {"open": [issue], "state_modes": {"closed": mode}})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIsNone(payload)
+                expected_status = 0 if mode == "timeout" else 503
+                self.assertIn(f"API 分页失败 (HTTP {expected_status})", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertEqual({item["state"] for item in calls}, {"open", "closed"})
+                self.assertFalse(any(item["method"] != "GET" for item in calls))
+
+    def test_open_exact_does_not_bypass_incomplete_open_pagination(self):
+        issues = [{"id": n, "number": n, "title": "unrelated item"} for n in range(100)]
+        issues[0]["title"] = "【需求】锁"
+        result, payload, calls = self.run_fixture_cli("锁", {"open": issues, "mode": "repeat"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIsNone(payload)
+        self.assertIn("API 分页重复且无新增记录", result.stderr)
+        self.assertFalse(any(item["method"] != "GET" for item in calls))
+
+    def test_cross_state_fuzzy_same_issue_still_deduplicates(self):
+        issue = {"id": 42, "number": 42, "title": "hccl build on arm"}
+        result, payload, calls = self.run_fixture_cli(
+            "hccl build failure", {"open": [dict(issue, state="open")],
+                                   "closed": [dict(issue, state="closed")]})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(payload["action"], "reused")
+        self.assertEqual([item["number"] for item in payload["existing"]], [42])
+        self.assertEqual(payload["existing"][0]["state"], "open")
+        self.assertEqual({item["state"] for item in calls}, {"open", "closed"})
+        self.assertFalse(any(item["method"] != "GET" for item in calls))
+
 
 REAL_RUN_GIT_REF = contribute.run_git  # 模块级保存真实函数引用（mock 前捕获）
 
@@ -792,6 +1212,18 @@ class TestApiGetAll(unittest.TestCase):
             contribute.api_get_all("/x?per_page=100", "t", max_pages=5, page_size=100)
         self.assertIn("per_page=100&page=1", captured[0])
         self.assertEqual(captured[0].count("per_page="), 1)
+
+    def test_complete_mode_preserves_all_pages_through_empty_envelope(self):
+        for envelope in (False, True):
+            with self.subTest(envelope=envelope):
+                issues = [{"id": n} for n in range(1012)]
+                pages = [issues[start:start + 100] for start in range(0, 1100, 100)] + [[]]
+                data = [{"data": page} for page in pages] if envelope else pages
+                with mock.patch.object(contribute, "api_request",
+                                       side_effect=[(200, page) for page in data]) as request:
+                    items = contribute.api_get_all("/x", "t", max_pages=None)
+                self.assertEqual(items, issues)
+                self.assertEqual(request.call_count, 12)
 
 
 class TestApiRequestRetry(unittest.TestCase):
