@@ -12,7 +12,6 @@
 #define EDGE_INFO_H
 
 #include <string>
-#include <unordered_map>
 #include <set>
 #include "nlohmann/json.hpp"
 #include "types.h"
@@ -53,10 +52,6 @@ public:
     void GetBinStream(BinaryStream& binaryStream) const;
 
 private:
-    const static std::unordered_map<std::string, LinkProtocol> strToLinkProtocol;
-    const static std::unordered_map<std::string, TopoType> strToTopoType;
-    const static std::unordered_map<std::string, LinkType> strToLinkType;
-    const static std::unordered_map<std::string, AddrPosition> strToAddrPosition;
     bool CompareEndpoints(const EdgeInfo& other) const;
     void DeserializeProtocol(const nlohmann::json& edgeInfoJson);
     void DeserializeEndpoint(const nlohmann::json& edgeInfoJson);

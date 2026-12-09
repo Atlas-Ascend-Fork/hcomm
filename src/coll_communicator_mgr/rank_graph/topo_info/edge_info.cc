@@ -9,6 +9,7 @@
  */
 
 #include "edge_info.h"
+#include <cstddef>
 #include "log.h"
 #include "string_util.h"
 #include "invalid_params_exception.h"
@@ -16,30 +17,46 @@
 
 namespace Hccl {
 
-const unordered_map<string, LinkProtocol> EdgeInfo::strToLinkProtocol = (unordered_map<string, LinkProtocol>{
-    {"UB_CTP", LinkProtocol::UB_CTP},
-    {"UB_TP", LinkProtocol::UB_TP},
-    {"ROCE", LinkProtocol::ROCE},
-    {"HCCS", LinkProtocol::HCCS},
-    {"PCIE", LinkProtocol::PCIE},
-    {"TCP", LinkProtocol::TCP},
-    {"UB_MEM", LinkProtocol::UB_MEM},
-    {"UBOE", LinkProtocol::UBOE},
-    {"UB_RTP", LinkProtocol::UB_RTP},
-    {"UBG", LinkProtocol::UB_RTP}});
+// 本文件同时编入 hcomm/hccl_v2：静态/全局放匿名命名空间，勿用类静态成员，常量优先 constexpr
+namespace {
 
-const unordered_map<std::string, TopoType> EdgeInfo::strToTopoType = (unordered_map<string, TopoType>{
-    {"CLOS", TopoType::CLOS},
-    {"1DMESH", TopoType::MESH_1D},
-    {"2DMESH", TopoType::MESH_2D},
-    {"A3_SERVER", TopoType::A3_SERVER},
-    {"A2_AX_SERVER", TopoType::A2_AX_SERVER}});
+    template <typename T>
+    struct StrEnumEntry {
+        const char* name;
+        T value;
+    };
 
-const unordered_map<string, LinkType> EdgeInfo::strToLinkType
-    = (unordered_map<string, LinkType>{{"PEER2PEER", LinkType::PEER2PEER}, {"PEER2NET", LinkType::PEER2NET}});
+    template <typename T, std::size_t N>
+    const T* StrEnumFind(const StrEnumEntry<T> (&table)[N], const string& key)
+    {
+        for (const auto& entry : table) {
+            if (key == entry.name) {
+                return &entry.value;
+            }
+        }
+        return nullptr;
+    }
 
-const unordered_map<string, AddrPosition> EdgeInfo::strToAddrPosition
-    = (unordered_map<string, AddrPosition>{{"DEVICE", AddrPosition::DEVICE}, {"HOST", AddrPosition::HOST}});
+    constexpr StrEnumEntry<LinkProtocol> STR_TO_LINK_PROTOCOL[]
+        = {{"UB_CTP", LinkProtocol::UB_CTP}, {"UB_TP", LinkProtocol::UB_TP}, {"ROCE", LinkProtocol::ROCE},
+           {"HCCS", LinkProtocol::HCCS},     {"PCIE", LinkProtocol::PCIE},   {"TCP", LinkProtocol::TCP},
+           {"UB_MEM", LinkProtocol::UB_MEM}, {"UBOE", LinkProtocol::UBOE},   {"UB_RTP", LinkProtocol::UB_RTP},
+           {"UBG", LinkProtocol::UB_RTP}};
+
+    constexpr StrEnumEntry<TopoType> STR_TO_TOPO_TYPE[]
+        = {{"CLOS", TopoType::CLOS},
+           {"1DMESH", TopoType::MESH_1D},
+           {"2DMESH", TopoType::MESH_2D},
+           {"A3_SERVER", TopoType::A3_SERVER},
+           {"A2_AX_SERVER", TopoType::A2_AX_SERVER}};
+
+    constexpr StrEnumEntry<LinkType> STR_TO_LINK_TYPE[]
+        = {{"PEER2PEER", LinkType::PEER2PEER}, {"PEER2NET", LinkType::PEER2NET}};
+
+    constexpr StrEnumEntry<AddrPosition> STR_TO_ADDR_POSITION[]
+        = {{"DEVICE", AddrPosition::DEVICE}, {"HOST", AddrPosition::HOST}};
+
+} // namespace
 
 bool EdgeInfo::operator==(const EdgeInfo& other) const
 {
@@ -69,10 +86,10 @@ bool EdgeInfo::CompareEndpoints(const EdgeInfo& other) const
 LinkProtocol EdgeInfo::GetLinkProtocol(string str) const
 {
     CHK_PRT_THROW(
-        strToLinkProtocol.count(str) == 0,
+        StrEnumFind(STR_TO_LINK_PROTOCOL, str) == nullptr,
         HCCL_ERROR("[EdgeInfo::%s] string['%s'] is not type of LinkProtocol.", __func__, str.c_str()),
         InvalidParamsException, "string is not type of LinkProtocol");
-    return strToLinkProtocol.at(str);
+    return *StrEnumFind(STR_TO_LINK_PROTOCOL, str);
 }
 
 TopoType EdgeInfo::GetTopoType(std::string topoTypeStr) const
@@ -81,19 +98,19 @@ TopoType EdgeInfo::GetTopoType(std::string topoTypeStr) const
         return TopoType::CLOS; // 不填写时，取默认值
     }
     CHK_PRT_THROW(
-        strToTopoType.count(topoTypeStr) == 0,
+        StrEnumFind(STR_TO_TOPO_TYPE, topoTypeStr) == nullptr,
         HCCL_ERROR("[EdgeInfo::%s] string['%s'] is not type of TopoType.", __func__, topoTypeStr.c_str()),
         InvalidParamsException, "string is not type of TopoType");
-    return strToTopoType.at(topoTypeStr);
+    return *StrEnumFind(STR_TO_TOPO_TYPE, topoTypeStr);
 }
 
 LinkType EdgeInfo::GetLinkType(std::string linkTypeStr) const
 {
     CHK_PRT_THROW(
-        strToLinkType.count(linkTypeStr) == 0,
+        StrEnumFind(STR_TO_LINK_TYPE, linkTypeStr) == nullptr,
         HCCL_ERROR("[EdgeInfo::%s] string['%s'] is not type of LinkType.", __func__, linkTypeStr.c_str()),
         InvalidParamsException, "string is not type of LinkType");
-    return strToLinkType.at(linkTypeStr);
+    return *StrEnumFind(STR_TO_LINK_TYPE, linkTypeStr);
 }
 
 AddrPosition EdgeInfo::GetAddrPosition(string str) const
@@ -103,10 +120,10 @@ AddrPosition EdgeInfo::GetAddrPosition(string str) const
         return AddrPosition::DEVICE; //  默认取值为DEVICE
     }
     CHK_PRT_THROW(
-        strToAddrPosition.count(str) == 0,
+        StrEnumFind(STR_TO_ADDR_POSITION, str) == nullptr,
         HCCL_ERROR("[EdgeInfo::%s] string['%s'] is not type of AddrPosition.", __func__, str.c_str()),
         InvalidParamsException, "string is not type of AddrPosition");
-    return strToAddrPosition.at(str);
+    return *StrEnumFind(STR_TO_ADDR_POSITION, str);
 }
 
 std::string EdgeInfo::Describe() const

@@ -12,7 +12,6 @@
 #define EDGE_INFO_H
 
 #include <string>
-#include <unordered_map>
 #include <set>
 #include "types.h"
 #include "topo_common_types.h"
@@ -51,10 +50,6 @@ public:
     void GetBinStream(BinaryStream& binaryStream) const;
 
 private:
-    const static std::unordered_map<std::string, LinkProtocol> strToLinkProtocol;
-    const static std::unordered_map<std::string, TopoType> strToTopoType;
-    const static std::unordered_map<std::string, LinkType> strToLinkType;
-    const static std::unordered_map<std::string, AddrPosition> strToAddrPosition;
     bool CompareEndpoints(const EdgeInfo& other) const;
     std::string DescribePorts(std::set<std::string> ports) const;
 };
