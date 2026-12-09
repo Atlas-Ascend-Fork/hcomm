@@ -3616,7 +3616,7 @@ HcclResult HcclCommDeactivateCommMemoryV2(const HcclComm comm, const void* virPt
     return HCCL_E_NOT_SUPPORT;
 }
 
-uint32_t HcclGetCommConfigCapabilityV2() { return static_cast<uint32_t>(HCCL_COMM_CONFIG_BUFFER_NAME); }
+uint32_t HcclGetCommConfigCapabilityV2() { return static_cast<uint32_t>(HCCL_COMM_CONFIG_RESERVED); }
 
 #ifdef __cplusplus
 }
