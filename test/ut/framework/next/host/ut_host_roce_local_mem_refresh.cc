@@ -216,25 +216,39 @@ TEST_F(HostRoceLocalMemRefreshTest, Ut_FindLocalBuffer_When_RecordRemoved_Expect
     EXPECT_TRUE(weak.expired()); // Only object lifetime is asserted, not in-flight hardware MR lifetime.
 }
 
-TEST_F(HostRoceLocalMemRefreshTest, Ut_GetAll_When_RegAfterGetAll_Expect_HandleStaysValid)
+TEST_F(HostRoceLocalMemRefreshTest, Ut_GetAll_When_ConsumedSynchronously_Expect_CorrectHandles)
 {
     auto first = Register(0x1000, 0x1000, 11);
     void* handles = nullptr;
     uint32_t num = 0;
     ASSERT_EQ(endpoint.GetAllLocalMemHandles(&handles, &num), HCCL_SUCCESS);
     ASSERT_EQ(num, 1U);
+    // 同步立即消费：调用返回后立刻读取出参数组，内容应为当前已注册的句柄
     auto* records = static_cast<std::shared_ptr<Hccl::LocalRdmaRmaBuffer>*>(handles);
     EXPECT_EQ(records[0].get(), first.get());
 
-    // keep-alive：Reg 发布新一代后，旧出参数组仍可读（原 shared_lock 契约下可能已因扩容搬移失效）
+    // 再次调用反映最新注册状态
     Register(0x3000, 0x1000, 33);
-    EXPECT_EQ(records[0].get(), first.get());
-
-    // 契约边界：下次 GetAll 覆盖 keep-alive（旧指针从此不再触碰）
     void* handles2 = nullptr;
     uint32_t num2 = 0;
     ASSERT_EQ(endpoint.GetAllLocalMemHandles(&handles2, &num2), HCCL_SUCCESS);
     EXPECT_EQ(num2, 2U);
+}
+
+// GetAll 不再持有快照引用：枚举后注销内存，记录对象应随注销立即释放
+TEST_F(HostRoceLocalMemRefreshTest, Ut_GetAll_When_UnregAfterGetAll_Expect_RecordReleased)
+{
+    auto record = Register(0x1000, 0x1000, 11);
+    std::weak_ptr<Hccl::LocalRmaBuffer> weak = record;
+    void* handles = nullptr;
+    uint32_t num = 0;
+    ASSERT_EQ(endpoint.GetAllLocalMemHandles(&handles, &num), HCCL_SUCCESS);
+    ASSERT_EQ(num, 1U);
+
+    mgr->handlesRecords_.clear(); // 模拟 UnregisterMemory 已摘除 mgr 侧引用
+    ASSERT_EQ(endpoint.RemoveLocalMemHandle(record.get()), HCCL_SUCCESS);
+    record.reset();
+    EXPECT_TRUE(weak.expired()); // keep-alive 移除前，该记录被钉住不析构，此处为 false
 }
 
 // 快照隔离下并发 Reg/Remove ↔ Find 为契约内安全场景：读者每次只可能看到某个完整发布过的代，

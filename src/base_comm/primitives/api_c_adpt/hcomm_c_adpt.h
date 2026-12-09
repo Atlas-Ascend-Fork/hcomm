@@ -80,6 +80,8 @@ HcommResult HcommEndpointGet(EndpointHandle endpointHandle, void** endpoint);
 
 HcommResult HcommDfxKernelLaunch(const std::string& commTag, aclrtBinHandle binHandle, HcclDfxOpInfo dfxOpInfo);
 
+// 返回内部存储的裸指针，仅可同步立即消费，不得保存或跨越后续注册/注销使用；
+// 调用期间不得并发注册或注销内存，否则返回的数组可能在消费前失效
 HcommResult HcommMemGetAllMemHandles(EndpointHandle endpointHandle, void** memHandles, uint32_t* memHandleNum);
 
 HcommResult HcommChannelUpdateMemInfo(HcommMemHandle* memHandles, uint32_t memHandleNum, ChannelHandle channelHandle);

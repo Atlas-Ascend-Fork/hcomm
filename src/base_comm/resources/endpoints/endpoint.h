@@ -66,7 +66,8 @@ public:
     // 本端 memHandle 归属记账：默认不记录，GetAllLocalMemHandles 维持 mgr 全量返回（行为不变）；
     // 共享进程级 mgr 的 endpoint（CpuUrma/Uboe/Urma/CpuRoce）override 三者，枚举只返回本实例注册的 handle；
     // UbMemEndpoint 同享进程级 mgr 但有意不接入：其 mgr 未实现枚举，UB_MEM 通道按 tag 取句柄
-    // 枚举契约：返回实例/mgr 内部存储的裸指针，仅可同步立即消费，不得保存或跨越后续注册/注销使用
+    // 枚举契约：返回实例/mgr 内部存储的裸指针，仅可同步立即消费，不得保存或跨越后续注册/注销使用；
+    // 调用期间不得并发注册或注销内存，否则返回的数组可能在消费前失效
     virtual HcclResult RecordLocalMemHandle(void*) { return HCCL_SUCCESS; }
     virtual HcclResult RemoveLocalMemHandle(void*) { return HCCL_SUCCESS; }
     // 查询本实例当前注册的完整覆盖区间。对象引用不替代 MR 生命周期管理；注销前须等待相关通信完成。
