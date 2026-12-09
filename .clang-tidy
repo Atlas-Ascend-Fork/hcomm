@@ -32,13 +32,18 @@
 #
 # Which code is checked
 # ---------------------
-#   - The diff base is the LATEST target branch of the gitcode upstream remote
-#     (upstream/master, refreshed from the remote right before the check), so
-#     "newly added" always means "added by this branch relative to the latest
-#     upstream master". Lines added upstream are never attributed to you, and
-#     a stale local master can never become the base. If the developer's
-#     remotes are named differently or point elsewhere, the script fetches
-#     cann/<this repo> from gitcode directly as the final fallback.
+#   - The automatic diff base prefers eligible upstream/origin target refs,
+#     excluding GitCode forks and unsupported URL forms, then fetches cann/<repo>
+#     into gitcode-upstream/<branch>. Canonical URLs must be associated through
+#     upstream/origin, branch tracking or a matching repository basename.
+#     Ambiguous identities require explicit tracking or --base-ref selection.
+#   - Target refs are refreshed before use. If a refresh fails, a cached ref
+#     may be reused with a warning and can be stale.
+#   - Shallow checkout history is healed through its configured remote. A
+#     still-shallow canonical cache is then completed from its identified
+#     canonical repository; an ambiguous identity does not trigger that fetch.
+#   - An explicit --base-ref is used as requested, without this substitution;
+#     a ref that cannot be resolved exits 1, including on local machines.
 #   - Every changed C/C++ file in the repository (any path, any directory) is
 #     considered: *.cc *.cpp *.c *.cxx and headers *.h *.hpp *.hh *.hxx.
 #   - Changed sources that have a compile_commands.json entry are analyzed
@@ -100,8 +105,8 @@
 #   The gate runs automatically at the end of bash build.sh --pkg, so the
 #   whole self-check is just building twice:
 #   # 1) add a 7-parameter function on NEW lines in any src/*.cc and COMMIT it
-#   #    (the check compares committed changes against the upstream target
-#   #    branch - uncommitted edits are not intercepted, same as CI):
+#   #    (the check compares committed changes against the selected diff base
+#   #    - uncommitted edits are not intercepted, same as CI):
 #   git add src/xxx.cc && git commit -m "wip: complexity self-check"
 #   bash build.sh --pkg -j64
 #   #    -> build ends with exit 1 and "FAIL: ... violation(s)" (interception)

@@ -15,7 +15,9 @@
 # ENABLE_CLANG_TIDY_BLOCK=on restores blocking (the verdict propagates, exit 1);
 # ENABLE_CLANG_TIDY_CHECK=off in build.sh skips the check entirely. The
 # detector itself (clang_tidy_check.py) is unchanged and stays unit-tested.
-# Usage: bash scripts/clang-tidy/clang_tidy_check.sh [--build-dir build] [--base-ref upstream/master]
+# Usage: bash scripts/clang-tidy/clang_tidy_check.sh [--build-dir build]
+# --base-ref REF explicitly selects a baseline without canonical replacement.
+# Unavailable explicit refs fail the detector; the blocking policy above still applies.
 rc=0
 python3 "$(dirname "$0")/clang_tidy_check.py" "$@" || rc=$?
 clang_tidy_block="${ENABLE_CLANG_TIDY_BLOCK:-off}"

@@ -8,18 +8,25 @@
 # THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
-"""Clang-Tidy incremental check: block only complexity warnings on newly added lines.
+"""Clang-Tidy incremental check for complexity warnings on newly added lines.
 
-Usage: python3 scripts/clang-tidy/clang_tidy_check.py [--build-dir build] [--base-ref upstream/master]
-Exit 0: no new-code violation or an explicitly skipped check. Exit 1: a
-violation, malformed/unreadable database, an empty database with changed
-sources, or failed database-backed analysis. Header-only changes may still
-use standalone analysis with an empty database.
+Usage: python3 scripts/clang-tidy/clang_tidy_check.py [--build-dir build] [--base-ref REF]
+Omit --base-ref for automatic base selection; REF must resolve locally or be
+fetchable from its named remote. An explicit empty REF is invalid.
+Exit 0: no new-code violation or check skipped. Exit 1: violation, failed
+diff/source analysis, unrecoverable CI base, unresolved explicit base ref,
+malformed/unreadable database, or an empty database with changed sources.
+Header-only changes may still use standalone analysis with an empty database.
 
-Incremental base: the diff base defaults to the target branch of the gitcode
-upstream remote (upstream/master, or upstream/<TARGET_BRANCH> in CI) and is
-refreshed from the remote right before use, so "newly added" always means
-"added by this branch relative to the latest upstream target branch". The
+Incremental base: the default upstream/master (or upstream/<TARGET_BRANCH>
+in CI) is resolved from eligible upstream/origin remotes, excluding GitCode
+forks and unsupported GitCode URLs from that automatic selection. Otherwise
+the canonical cann/<repo> target is fetched as gitcode-upstream/<branch>.
+Refresh failures may reuse cached refs with a stale-data warning. An explicit
+remote-tracking ref, in short or full form, is refreshed from its own remote
+(the synthetic gitcode-upstream namespace uses the canonical URL);
+other explicit refs retain their meaning. An unavailable default base skips
+locally but fails in CI; an unavailable explicit --base-ref always fails. The
 three-dot diff (base...HEAD) only counts lines added on this branch; lines
 added upstream after the fork point are never attributed to this branch.
 
@@ -30,7 +37,7 @@ history (1/10/100 levels) from the base ref's remote (falling back to
 upstream/origin) until the merge base is reachable.
 
 Blocking vs skipping (layering): a gate that cannot even start (clang-tidy not
-installed, no compile_commands.json, no resolvable base ref, or a local
+installed, no compile_commands.json, no resolvable default base ref, or a local
 shallow clone whose merge base cannot be healed - typically an offline
 developer box) skips with a warning and exit 0; a gate that has started but
 cannot compute its incremental diff BLOCKS (exit 1) - a silently skipped diff
@@ -38,6 +45,7 @@ is an empty interception. In CI (TARGET_BRANCH set) an unresolvable base ref
 or an unhealable merge base also blocks, because there it means a broken
 pipeline rather than an offline box. The escape hatch for offline builds is
 ENABLE_CLANG_TIDY_CHECK=off.
+An unresolved explicit --base-ref always exits 1, including on local boxes.
 
 Exemptions (special cases):
   - // NOLINT(readability-function-size) / // NOLINTNEXTLINE(...) comments suppress
@@ -169,7 +177,9 @@ def ensure_merge_base(base_ref, root):
     after each step; each deepen fetch carries an explicit refspec for the
     target branch (the shallow boundaries themselves travel as protocol
     shallow-lines, so the healing does not depend on the refspec covering the
-    merge ref). Returns the sha, or '' when it stays unreachable.
+    merge ref). If deepening does not restore the merge base, try to complete
+    the canonical tracking ref before unshallowing the configured remote.
+    Returns the sha, or '' when it stays unreachable.
     """
     probe = run(["git", "merge-base", base_ref, "HEAD"], cwd=root)
     if probe.returncode == 0 and probe.stdout.strip():
@@ -179,7 +189,7 @@ def ensure_merge_base(base_ref, root):
     preferred = base_ref.split("/", 1)[0] if "/" in base_ref else "origin"
     remote = _first_available_remote(root, preferred)
     if not remote:
-        return ""
+        return _heal_canonical_merge_base(base_ref, root)
     tb = _target_branch_of(base_ref, remote)
     deepen_refspec = "+refs/heads/%s:refs/remotes/%s/%s" % (tb, remote, tb)
     for level in DEEPEN_LEVELS:
@@ -193,12 +203,13 @@ def ensure_merge_base(base_ref, root):
             log.warning("[clang-tidy] deepen fetch from '%s' failed (exit %d): %s", remote, fr.returncode, (fr.stderr or "").strip()[:200])
             # A failing deepen fetch is NOT proof of an unreachable remote: a
             # wrong target-branch name makes the refspec dangle ("couldn't
-            # find remote ref") while the remote is fine. Fall through to the
-            # refspec-less unshallow below - its expansion follows the client's
-            # shallow boundary and needs no refspec, so it heals exactly that
-            # case; a truly unreachable remote fails it fast (connection
-            # refused) or within the fetch timeout.
+            # find remote ref") while the remote is fine. Try canonical
+            # history first, then unshallow the configured remote without a
+            # refspec so a missing target branch does not prevent recovery.
             break
+    canonical_base = _heal_canonical_merge_base(base_ref, root)
+    if canonical_base:
+        return canonical_base
     # Last resort when the deepen ladder ran out of depth (boundary chains
     # longer than 1+10+100 levels, a merge ref whose pr-side ancestors the
     # ladder cannot deliver, or a dangling target-branch refspec): a full
@@ -217,6 +228,30 @@ def ensure_merge_base(base_ref, root):
             return probe.stdout.strip()
     else:
         log.warning("[clang-tidy] unshallow fetch from '%s' failed (exit %d): %s", remote, ur.returncode, (ur.stderr or "").strip()[:200])
+    return ""
+
+
+def _heal_canonical_merge_base(base_ref, root):
+    """Try to complete the history of a shallow canonical tracking ref."""
+    if not is_shallow_repo(root):
+        return ""
+    resolved = run(["git", "rev-parse", "--symbolic-full-name", "--verify", base_ref], cwd=root)
+    if resolved.returncode != 0 or not resolved.stdout.strip().startswith("refs/remotes/gitcode-upstream/"):
+        return ""
+    basename = detect_repo_basename(root)
+    if not basename:
+        return ""
+    url = "https://gitcode.com/cann/" + basename + ".git"
+    fetched = run(["git", "fetch", "--quiet", "--no-tags", "--unshallow", url],
+                  cwd=root, timeout=FETCH_TIMEOUT)
+    if fetched.returncode != 0:
+        log.warning("[clang-tidy] canonical unshallow failed (exit %d): %s", fetched.returncode,
+                    (fetched.stderr or "").strip()[:200])
+        return ""
+    probe = run(["git", "merge-base", base_ref, "HEAD"], cwd=root)
+    if probe.returncode == 0 and probe.stdout.strip():
+        log.info("[clang-tidy] shallow checkout: completed canonical history to restore the merge base")
+        return probe.stdout.strip()
     return ""
 
 
@@ -459,31 +494,85 @@ def warning_matches_source(warning_file, source, compile_dirs):
 
 
 def default_base_ref():
-    """Default diff base: the target branch of the gitcode upstream remote.
+    """Return the preferred upstream target name for automatic resolution.
 
-    TARGET_BRANCH (set by CI) only selects the branch name; the remote is
-    always upstream first (the gitcode canonical repo, e.g. cann/hcomm), so a
-    stale local branch can never become the base. resolve_base_ref refreshes
-    the remote-tracking ref right before use.
+    TARGET_BRANCH (set by CI) selects the branch name. resolve_base_ref tries
+    eligible upstream/origin remotes before fetching cann/<repo> directly,
+    excluding GitCode forks and unsupported GitCode URLs from that automatic
+    selection. A failed refresh may reuse a cached ref with a warning.
     """
     tb = os.environ.get("TARGET_BRANCH", "")
     return ("upstream/" + tb) if tb else "upstream/master"
 
 
-def detect_repo_basename():
-    """Infer the repository basename from any gitcode remote URL.
+def parse_gitcode_remote(url):
+    """Return (owner, repository) for GitCode HTTPS or SSH URLs, else None."""
+    match = re.match(
+        r"^(?:(?:https?|ssh|git\+ssh|ssh\+git)://(?:[^@/]+@)?gitcode\.com(?::[0-9]+)?/|"
+        r"(?:[^@/]+@)?gitcode\.com:)([^/?#]+)/([^/?#]+?)(?:\.git)?/?$",
+        url.strip(), re.IGNORECASE,
+    )
+    return (match.group(1), match.group(2)) if match else None
 
-    Works for the canonical repo (cann/hccl) and any fork (someone/hccl), for
-    https and ssh URL forms. Returns '' if no gitcode remote is configured.
-    """
-    for remote in ("upstream", "origin"):
-        r = run(["git", "remote", "get-url", remote])
-        if r.returncode != 0:
+
+def is_unrecognized_gitcode_remote(url):
+    """Reject unsupported GitCode URL forms when choosing an automatic base."""
+    value = url.strip()
+    has_gitcode_host = re.match(
+        r"^(?:(?:https?|ssh|git|git\+ssh|ssh\+git)://(?:[^@/]+@)?gitcode\.com(?::[0-9]+)?(?:[/?#]|$)|"
+        r"(?:[^@/]+@)?gitcode\.com:)", value, re.IGNORECASE,
+    )
+    return bool(has_gitcode_host) and parse_gitcode_remote(value) is None
+
+
+def is_fork_gitcode_remote(url):
+    """Return whether a recognized GitCode remote points outside cann."""
+    parsed = parse_gitcode_remote(url)
+    return bool(parsed) and parsed[0].lower() != "cann"
+
+
+def detect_repo_basename(root=None):
+    """Associate canonical remotes with this checkout; do not guess across repositories."""
+    remotes = run(["git", "remote"], cwd=root)
+    names = set(remotes.stdout.split()) if remotes.returncode == 0 else set()
+    parsed_remotes = {}
+    for remote in sorted(names | {"upstream", "origin"}):
+        result = run(["git", "remote", "get-url", remote], cwd=root)
+        if result.returncode != 0:
             continue
-        url = r.stdout.strip().rstrip("/")
-        m = re.match(r".*(?:gitcode\.com[/:])[^/]+/([^/]+?)(?:\.git)?$", url)
-        if m and m.group(1):
-            return m.group(1)
+        url = result.stdout.strip().split("?", 1)[0].split("#", 1)[0]
+        parsed = parse_gitcode_remote(url)
+        if parsed:
+            parsed_remotes[remote] = parsed
+    canonical = {name: parsed[1] for name, parsed in parsed_remotes.items()
+                 if parsed[0].lower() == "cann"}
+    for role in ("upstream", "origin"):
+        if role in canonical:
+            return canonical[role]
+    branch = run(["git", "symbolic-ref", "--quiet", "--short", "HEAD"], cwd=root)
+    if branch.returncode == 0:
+        tracking = run(["git", "config", "--get", "branch." + branch.stdout.strip() + ".remote"], cwd=root)
+        if tracking.returncode == 0 and tracking.stdout.strip() in canonical:
+            return canonical[tracking.stdout.strip()]
+    fallback = next((parsed_remotes[role][1] for role in ("upstream", "origin")
+                     if role in parsed_remotes), "")
+    candidates = set(canonical.values())
+    if fallback in candidates or not candidates:
+        return fallback
+    log.warning("[clang-tidy] WARNING: ambiguous GitCode repository identity; "
+                "configure a canonical upstream/tracking remote or pass --base-ref explicitly")
+    return ""
+
+
+def refresh_tracking_ref(remote, branch, candidate):
+    """Fetch a tracking ref; warn only when reusing a cached ref after failure."""
+    dest_ref = candidate if candidate.startswith("refs/remotes/") else "refs/remotes/" + candidate
+    fetched = run(["git", "fetch", "--quiet", "--no-tags", remote,
+                   "+refs/heads/" + branch + ":" + dest_ref], timeout=FETCH_TIMEOUT)
+    if run(["git", "rev-parse", "--verify", candidate]).returncode == 0:
+        if fetched.returncode != 0:
+            log.warning("[clang-tidy] WARNING: failed to refresh %s, using local (possibly stale) ref", candidate)
+        return candidate
     return ""
 
 
@@ -491,57 +580,88 @@ def fetch_canonical_target(tb):
     """Fetch the target branch straight from the canonical gitcode repository.
 
     Last-resort fallback for developers whose remotes are named differently
-    or point elsewhere: derive the repo name from any gitcode remote and
-    fetch cann/<repo> directly, so the diff base is always the true gitcode
-    upstream target branch. Returns the ref name or ''.
+    or point elsewhere: associate GitCode remotes with this checkout and
+    fetch cann/<repo> directly, declining ambiguous identities. If the fetch fails, an existing cached
+    canonical ref is returned with a warning and may be stale; otherwise ''.
     """
     basename = detect_repo_basename()
     if not basename:
         return ""
     url = "https://gitcode.com/cann/" + basename + ".git"
-    ref = "refs/remotes/gitcode-upstream/" + tb
-    if run(["git", "fetch", "--quiet", "--no-tags", url, "+refs/heads/" + tb + ":" + ref], timeout=FETCH_TIMEOUT).returncode == 0:
-        candidate = "gitcode-upstream/" + tb
-        if run(["git", "rev-parse", "--verify", candidate]).returncode == 0:
-            return candidate
+    candidate = "gitcode-upstream/" + tb
+    return refresh_tracking_ref(url, tb, candidate)
+
+
+def resolve_base_ref(base_ref, explicit=False):
+    """Resolve an explicit ref unchanged, or select an eligible default base."""
+    if explicit:
+        return _resolve_explicit_base_ref(base_ref)
+    return _resolve_default_base_ref(base_ref)
+
+
+def _resolve_explicit_base_ref(base_ref):
+    """Refresh named remote refs without substituting an unrelated base."""
+    if run(["git", "rev-parse", "--verify", base_ref]).returncode == 0:
+        resolved = run(["git", "rev-parse", "--symbolic-full-name", "--verify", base_ref])
+        match = re.fullmatch(r"refs/remotes/([^/]+)/(.+)", resolved.stdout.strip())
+        if resolved.returncode == 0 and match:
+            remote, branch = match.groups()
+            if remote == "gitcode-upstream" and run(["git", "remote", "get-url", remote]).returncode != 0:
+                if not fetch_canonical_target(branch):
+                    log.warning("[clang-tidy] WARNING: cannot refresh %s, using local (possibly stale) ref",
+                                base_ref)
+                return base_ref
+            refresh_tracking_ref(remote, branch, base_ref)
+        return base_ref
+    remote_ref = base_ref[len("refs/remotes/"):] if base_ref.startswith("refs/remotes/") else base_ref
+    if "/" in remote_ref:
+        remote, branch = remote_ref.split("/", 1)
+        if run(["git", "remote", "get-url", remote]).returncode == 0:
+            return refresh_tracking_ref(remote, branch, base_ref)
+        if remote == "gitcode-upstream":
+            return base_ref if fetch_canonical_target(branch) else ""
     return ""
 
 
-def resolve_base_ref(base_ref):
-    """Resolve the diff base: refresh the ref if it exists, else fetch the target branch.
-
-    A locally-present remote-tracking ref is refreshed before use so a stale
-    upstream/master cannot make the diff base outdated (which would count
-    upstream's lines as new and false-block). If the refresh fails (offline
-    development), the local ref is still used with a warning. The fallback
-    tries the remote named by the default base ref (upstream) first, then
-    origin (the only remote in CI clones of cann/<repo>), and finally the
-    canonical gitcode repository fetched directly (so the base is correct
-    even when the developer's remotes are named differently). The branch
-    name is taken from TARGET_BRANCH or derived from the default base ref.
-    """
+def _resolve_default_base_ref(base_ref):
+    """Try eligible remotes, then the canonical repository, warning on stale refs."""
     if run(["git", "rev-parse", "--verify", base_ref]).returncode == 0:
         if "/" in base_ref:
             remote, tb = base_ref.split("/", 1)
-            if run(["git", "remote", "get-url", remote]).returncode == 0:
-                fr = run(["git", "fetch", "--quiet", "--no-tags", remote, "+refs/heads/" + tb + ":refs/remotes/" + remote + "/" + tb], timeout=FETCH_TIMEOUT)
-                if fr.returncode != 0:
-                    log.warning("[clang-tidy] WARNING: failed to refresh %s, using local (possibly stale) ref", base_ref)
-                if run(["git", "rev-parse", "--verify", base_ref]).returncode == 0:
-                    return base_ref
+            remote_url = run(["git", "remote", "get-url", remote])
+            if remote_url.returncode == 0:
+                skip_remote = remote in ("upstream", "origin") and (
+                    is_unrecognized_gitcode_remote(remote_url.stdout) or
+                    is_fork_gitcode_remote(remote_url.stdout))
+                if skip_remote:
+                    log.info("[clang-tidy] skip fork or unsupported %s remote", remote)
+                else:
+                    candidate = refresh_tracking_ref(remote, tb, base_ref)
+                    if candidate:
+                        return candidate
             else:
-                # first segment is not a known remote (e.g. a local branch
-                # named feature/x): honor the explicitly passed ref as-is
-                return base_ref
+                # Preserve local branches containing '/', but do not trust a
+                # remote-tracking ref left behind after its remote was removed.
+                resolved = run(["git", "rev-parse", "--symbolic-full-name", "--verify", base_ref])
+                if resolved.returncode == 0 and resolved.stdout.strip() == "refs/remotes/" + base_ref:
+                    log.warning("[clang-tidy] WARNING: remote %s is unavailable; skip cached ref %s", remote, base_ref)
+                else:
+                    return base_ref
         else:
             return base_ref
     tb = _target_branch_of(base_ref, "upstream")
     for remote in ("upstream", "origin"):
-        if run(["git", "remote", "get-url", remote]).returncode != 0:
+        remote_url = run(["git", "remote", "get-url", remote])
+        if remote_url.returncode != 0:
             continue
-        run(["git", "fetch", "--quiet", "--no-tags", remote, "+refs/heads/" + tb + ":refs/remotes/" + remote + "/" + tb], timeout=FETCH_TIMEOUT)
-        candidate = remote + "/" + tb
-        if run(["git", "rev-parse", "--verify", candidate]).returncode == 0:
+        if is_unrecognized_gitcode_remote(remote_url.stdout):
+            log.warning("[clang-tidy] WARNING: unsupported GitCode remote %s; skip this remote", remote)
+            continue
+        if is_fork_gitcode_remote(remote_url.stdout):
+            log.info("[clang-tidy] skip fork remote %s; use canonical target", remote)
+            continue
+        candidate = refresh_tracking_ref(remote, tb, remote + "/" + tb)
+        if candidate:
             return candidate
     return fetch_canonical_target(tb)
 
@@ -549,7 +669,7 @@ def resolve_base_ref(base_ref):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--build-dir", default=os.environ.get("CLANG_TIDY_BUILD_DIR", "build"))
-    ap.add_argument("--base-ref", default=default_base_ref())
+    ap.add_argument("--base-ref", default=None, help="explicit diff base; unavailable refs are errors")
     ap.add_argument("--config-file", default=".clang-tidy")
     args = ap.parse_args()
 
@@ -570,17 +690,22 @@ def main():
     if not os.path.isfile(os.path.join(args.build_dir, "compile_commands.json")):
         log.warning("[clang-tidy] WARNING: %s/compile_commands.json not found, skip (build first)", args.build_dir)
         return 0
-    base = resolve_base_ref(args.base_ref)
+    explicit_base = args.base_ref is not None
+    requested_base = args.base_ref if explicit_base else default_base_ref()
+    base = resolve_base_ref(requested_base, explicit=explicit_base)
     if not base:
+        if explicit_base:
+            log.error("[clang-tidy] FAIL: cannot resolve explicitly requested base ref %s", requested_base)
+            return 1
         # Layering: a gate that cannot even start (no clang-tidy, no compile
         # database, no resolvable base ref - typically an offline developer
         # box) skips with a warning; a gate that starts but cannot compute its
         # diff blocks. CI always sets TARGET_BRANCH, so an unresolvable base
         # there is a broken pipeline, not an offline box: block it.
         if os.environ.get("TARGET_BRANCH"):
-            log.warning("[clang-tidy] FAIL: cannot resolve base ref %s in CI (TARGET_BRANCH=%s), interception incomplete", args.base_ref, os.environ["TARGET_BRANCH"])
+            log.warning("[clang-tidy] FAIL: cannot resolve base ref %s in CI (TARGET_BRANCH=%s), interception incomplete", requested_base, os.environ["TARGET_BRANCH"])
             return 1
-        log.warning("[clang-tidy] WARNING: cannot resolve base ref %s, skip (not a gitcode CI run)", args.base_ref)
+        log.warning("[clang-tidy] WARNING: cannot resolve base ref %s, skip (not a gitcode CI run)", requested_base)
         return 0
     if not ensure_merge_base(base, root):
         hint_remote = _first_available_remote(root, base.split("/", 1)[0] if "/" in base else "origin") or "origin"

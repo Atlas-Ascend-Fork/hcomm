@@ -21,6 +21,7 @@ paths (unreachable merge base, failed diff, unresolvable base ref in CI)
 block with exit 1.
 Requires git on PATH; all scenarios run inside throwaway repositories.
 """
+from contextlib import contextmanager
 import json
 import os
 import shutil
@@ -146,6 +147,107 @@ class TestGetChangedFiles(GitRepoTestCase):
 class TestShallowHealing(GitRepoTestCase):
     """CI checkouts are --depth=1 fetches of the PR merge ref: the merge base
     is unreachable until the history is deepened."""
+
+    def _fork_with_shallow_canonical(self, shallow_head=True, synced_fork=False):
+        server = Path(self.tmp) / "servers"
+        server.mkdir()
+        fork = server / "fork.git"
+        canonical = server / "canonical.git"
+        _git(["clone", "--quiet", "--bare", self.tmp, str(fork)], self.tmp)
+        self._write("src/upstream.cc", "int upstream;\n")
+        self._commit("src/upstream.cc")
+        _git(["clone", "--quiet", "--bare", self.tmp, str(canonical)], self.tmp)
+        if synced_fork:
+            self.assertEqual(_git(["push", "--quiet", str(fork), "master"], self.tmp).returncode, 0)
+        _git(["checkout", "-q", "-b", "feature", self.base_ref], self.tmp)
+        self._write("src/private.cc", "int private_change;\n")
+        self._commit("src/private.cc")
+        _git(["push", "--quiet", str(fork), "feature"], self.tmp)
+        checkout = Path(self.tmp) / "checkout"
+        depth = ["--depth=1"] if shallow_head else []
+        self.assertEqual(_git(["clone", "--quiet", *depth, "--branch=feature", fork.as_uri(), str(checkout)],
+                              self.tmp).returncode, 0)
+        self.assertEqual(_git(["fetch", "--quiet", "--depth=1", canonical.as_uri(),
+                               "+refs/heads/master:refs/remotes/gitcode-upstream/master"], checkout).returncode, 0)
+        _git(["config", "url." + canonical.as_uri() + ".insteadOf", "https://gitcode.com/cann/hcomm.git"], checkout)
+        return str(checkout), canonical
+
+    def test_shallow_fork_deepens_without_fetching_full_history(self):
+        checkout, _ = self._fork_with_shallow_canonical(synced_fork=True)
+        self.assertNotEqual(_git(["merge-base", "gitcode-upstream/master", "HEAD"], checkout).returncode, 0)
+        fetches = []
+        real_run = ctc.run
+
+        def trace_fetches(cmd, cwd=None, timeout=None):
+            if cmd[:2] == ["git", "fetch"]:
+                fetches.append(cmd)
+            return real_run(cmd, cwd=cwd, timeout=timeout)
+
+        # Keep Git object traversal and transport real; URL identity has its
+        # own real-remote tests and is isolated from this history fixture.
+        with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": "master"}), \
+             unittest.mock.patch.object(ctc, "detect_repo_basename", return_value="hcomm"), \
+             unittest.mock.patch.object(ctc, "run", side_effect=trace_fetches):
+            self.assertEqual(ctc.ensure_merge_base("gitcode-upstream/master", checkout), self.base_ref)
+        self.assertEqual([cmd[4:] for cmd in fetches],
+                         [["--deepen=1", "origin", "+refs/heads/master:refs/remotes/origin/master"]])
+        self.assertEqual(ctc.get_changed_files("gitcode-upstream/master", checkout), ["src/private.cc"])
+
+    def test_unsynced_fork_falls_back_to_canonical_after_deepening(self):
+        checkout, _ = self._fork_with_shallow_canonical(shallow_head=False)
+        self.assertNotEqual(_git(["merge-base", "gitcode-upstream/master", "HEAD"], checkout).returncode, 0)
+        with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": "master"}), \
+             unittest.mock.patch.object(ctc, "detect_repo_basename", return_value="hcomm"), \
+             unittest.mock.patch.object(ctc, "run", wraps=ctc.run) as git_run:
+            self.assertEqual(ctc.ensure_merge_base("gitcode-upstream/master", checkout), self.base_ref)
+        fetches = [call[0][0][4:] for call in git_run.call_args_list if call[0][0][:2] == ["git", "fetch"]]
+        refspec = "+refs/heads/master:refs/remotes/origin/master"
+        self.assertEqual(fetches, [
+            ["--deepen=1", "origin", refspec],
+            ["--deepen=10", "origin", refspec],
+            ["--deepen=100", "origin", refspec],
+            ["--unshallow", "https://gitcode.com/cann/hcomm.git"],
+        ])
+
+    def test_canonical_shallow_ref_recovers_without_configured_remote(self):
+        checkout, _ = self._fork_with_shallow_canonical(shallow_head=False)
+        self.assertEqual(_git(["remote", "remove", "origin"], checkout).returncode, 0)
+        self.assertEqual(_git(["remote", "add", "canonical-source", "git@gitcode.com:cann/hcomm.git"],
+                              checkout).returncode, 0)
+        self.assertEqual(_git(["config", "branch.feature.remote", "canonical-source"], checkout).returncode, 0)
+        self.assertNotEqual(_git(["merge-base", "gitcode-upstream/master", "HEAD"], checkout).returncode, 0)
+        with unittest.mock.patch.object(ctc, "run", wraps=ctc.run) as git_run:
+            self.assertEqual(ctc.ensure_merge_base("gitcode-upstream/master", checkout), self.base_ref)
+        fetches = [call[0][0][4:] for call in git_run.call_args_list if call[0][0][:2] == ["git", "fetch"]]
+        self.assertEqual(fetches, [["--unshallow", "https://gitcode.com/cann/hcomm.git"]])
+
+    def test_unavailable_shallow_canonical_cache_warns_without_success(self):
+        checkout, canonical = self._fork_with_shallow_canonical()
+        self.assertEqual(_git(["remote", "remove", "origin"], checkout).returncode, 0)
+        _git(["config", "--unset", "url." + canonical.as_uri() + ".insteadOf"], checkout)
+        missing = (Path(self.tmp) / "missing.git").as_uri()
+        _git(["config", "url." + missing + ".insteadOf", "https://gitcode.com/cann/hcomm.git"], checkout)
+        with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": "master"}), \
+             unittest.mock.patch.object(ctc, "detect_repo_basename", return_value="hcomm"):
+            with self.assertLogs(ctc.log, level="WARNING") as logs:
+                self.assertEqual(ctc.ensure_merge_base("refs/remotes/gitcode-upstream/master", checkout), "")
+        self.assertIn("canonical unshallow failed", " ".join(logs.output))
+
+    def test_ambiguous_shallow_canonical_cache_does_not_fetch(self):
+        checkout, canonical = self._fork_with_shallow_canonical()
+        self.assertEqual(_git(["config", "--unset", "url." + canonical.as_uri() + ".insteadOf"],
+                              checkout).returncode, 0)
+        self.assertEqual(_git(["remote", "rename", "origin", "fork"], checkout).returncode, 0)
+        self.assertEqual(_git(["remote", "add", "hccl", "https://gitcode.com/cann/hccl.git"],
+                              checkout).returncode, 0)
+        self.assertNotEqual(_git(["merge-base", "gitcode-upstream/master", "HEAD"], checkout).returncode, 0)
+        # Exercise real identity detection and local Git transports. A regression
+        # must fail without contacting an external canonical repository.
+        with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": "master", "GIT_ALLOW_PROTOCOL": "file"}):
+            with self.assertLogs(ctc.log, level="WARNING") as logs:
+                self.assertEqual(ctc.ensure_merge_base("gitcode-upstream/master", checkout), "")
+        self.assertIn("ambiguous GitCode repository identity", " ".join(logs.output))
+        self.assertNotIn("canonical unshallow", " ".join(logs.output))
 
     def _make_merge_ref(self):
         """Create a merge commit (base + PR head) like the CI merge ref and return its sha."""
@@ -370,6 +472,14 @@ class TestMainFailClosed(GitRepoTestCase):
             with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": ""}):
                 self.assertEqual(self._run_main(), 0)
 
+    def test_automatic_base_uses_default_ref_without_explicit_mode(self):
+        with unittest.mock.patch.object(ctc.shutil, "which", return_value="clang-tidy"), \
+             unittest.mock.patch.object(ctc, "default_base_ref", return_value="upstream/target"), \
+             unittest.mock.patch.object(ctc, "resolve_base_ref", return_value="") as resolve:
+            with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": ""}):
+                self.assertEqual(self._run_main(), 0)
+        resolve.assert_called_once_with("upstream/target", explicit=False)
+
     def test_disappeared_compile_db_blocks(self):
         # The database disappears between the existence check and loading;
         # main must block instead of silently skipping the changed sources.
@@ -480,6 +590,533 @@ class TestResolveBaseRefExplicitLocalBranch(GitRepoTestCase):
             os.chdir(old)
 
 
+class TestResolveBaseRefFork(GitRepoTestCase):
+    def test_explicit_canonical_ref_is_fetched_and_refreshed(self):
+        _git(["branch", "-M", "master"], self.tmp)
+        _git(["remote", "add", "origin", "https://gitcode.com/developer/hcomm.git"], self.tmp)
+        original_run = ctc.run
+        fetches = []
+
+        def local_canonical_fetch(cmd, cwd=None, timeout=None):
+            if cmd[:2] == ["git", "fetch"]:
+                fetches.append(cmd)
+                self.assertEqual(cmd[4], "https://gitcode.com/cann/hcomm.git")
+                cmd = list(cmd)
+                cmd[4] = self.tmp
+            return original_run(cmd, cwd=cwd, timeout=timeout)
+
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            for cached in (False, True):
+                for full in (False, True):
+                    with self.subTest(cached=cached, full=full):
+                        ref = "refs/remotes/gitcode-upstream/master"
+                        _git(["update-ref", "-d", ref], self.tmp)
+                        if cached:
+                            _git(["update-ref", ref, self.base_ref], self.tmp)
+                        requested = ref if full else "gitcode-upstream/master"
+                        with unittest.mock.patch.object(ctc, "run", side_effect=local_canonical_fetch):
+                            with unittest.mock.patch.object(ctc.log, "warning") as warning:
+                                self.assertEqual(ctc.resolve_base_ref(requested, explicit=True), requested)
+                                warning.assert_not_called()
+                        self.assertEqual(_git(["rev-parse", ref], self.tmp).stdout.strip(), self.base_ref)
+            self.assertEqual(len(fetches), 4)
+        finally:
+            os.chdir(old)
+
+    def test_explicit_canonical_cached_ref_warns_only_on_real_fetch_failure(self):
+        _git(["remote", "add", "origin", "https://gitcode.com/developer/hcomm.git"], self.tmp)
+        _git(["update-ref", "refs/remotes/gitcode-upstream/master", self.base_ref], self.tmp)
+        fetches = []
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with self._offline_and_capture(fetches=fetches) as logs:
+                self.assertEqual(ctc.resolve_base_ref("gitcode-upstream/master", explicit=True), "gitcode-upstream/master")
+            self.assertIn("possibly stale", " ".join(logs.output))
+            self.assertEqual([cmd[4] for cmd in fetches], ["https://gitcode.com/cann/hcomm.git"])
+        finally:
+            os.chdir(old)
+
+    def test_explicit_local_canonical_named_branch_is_preserved(self):
+        _git(["branch", "gitcode-upstream/local"], self.tmp)
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with unittest.mock.patch.object(ctc, "run", side_effect=self._guard_network(strict=True)):
+                self.assertEqual(ctc.resolve_base_ref("gitcode-upstream/local", explicit=True), "gitcode-upstream/local")
+        finally:
+            os.chdir(old)
+
+    def test_existing_explicit_canonical_ref_survives_unknown_repository(self):
+        _git(["update-ref", "refs/remotes/gitcode-upstream/master", self.base_ref], self.tmp)
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            for url in (None, "https://mirror.example/hcomm.git",
+                        "https://gitcode.com/fork/hcomm.git?token=example"):
+                with self.subTest(url=url):
+                    _git(["remote", "remove", "origin"], self.tmp)
+                    if url:
+                        _git(["remote", "add", "origin", url], self.tmp)
+                    for requested in ("gitcode-upstream/master", "refs/remotes/gitcode-upstream/master"):
+                        fetches = []
+                        with self._offline_and_capture(strict=not url or "?" not in url, fetches=fetches) as logs:
+                            self.assertEqual(ctc.resolve_base_ref(requested, explicit=True), requested)
+                        self.assertIn("possibly stale", " ".join(logs.output))
+                        if url and "?" in url:
+                            self.assertEqual([cmd[4] for cmd in fetches], ["https://gitcode.com/cann/hcomm.git"])
+        finally:
+            os.chdir(old)
+
+    def _guard_network(self, strict=False, fetches=None):
+        original_run = ctc.run
+
+        def run_without_fetch(cmd, cwd=None, timeout=None):
+            if cmd[:2] == ["git", "fetch"]:
+                self.assertEqual(timeout, ctc.FETCH_TIMEOUT)
+                self.assertIn("--no-tags", cmd)
+                if fetches is not None:
+                    fetches.append(list(cmd))
+                if strict:
+                    self.fail("unexpected network fetch")
+                return subprocess.CompletedProcess(cmd, 1, "", "offline")
+            if timeout is not None:
+                return original_run(cmd, cwd=cwd, timeout=timeout)
+            return original_run(cmd, cwd=cwd)
+
+        return run_without_fetch
+
+    @contextmanager
+    def _offline_and_capture(self, level="WARNING", strict=False, fetches=None):
+        with unittest.mock.patch.object(ctc, "run", side_effect=self._guard_network(strict, fetches)):
+            with self.assertLogs(ctc.log, level=level) as messages:
+                yield messages
+
+    def test_cached_upstream_refreshes_or_warns_when_offline(self):
+        self.assertEqual(_git(["branch", "-M", "master"], self.tmp).returncode, 0)
+        self.assertEqual(_git(["remote", "add", "upstream", self.tmp], self.tmp).returncode, 0)
+        self.assertEqual(_git(["update-ref", "refs/remotes/upstream/master", self.base_ref], self.tmp).returncode, 0)
+        self._write("src/new.cc", "int newer;\n")
+        self._commit("src/new.cc")
+        newest = _git(["rev-parse", "HEAD"], self.tmp).stdout.strip()
+        self.assertNotEqual(newest, self.base_ref)
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": ""}):
+                self.assertEqual(ctc.resolve_base_ref("upstream/master"), "upstream/master")
+                self.assertEqual(_git(["rev-parse", "upstream/master"], self.tmp).stdout.strip(), newest)
+                self.assertEqual(_git(["update-ref", "refs/remotes/upstream/master", self.base_ref], self.tmp).returncode, 0)
+                with self._offline_and_capture() as logs:
+                    self.assertEqual(ctc.resolve_base_ref("upstream/master"), "upstream/master")
+                self.assertIn("possibly stale", " ".join(logs.output))
+                self.assertEqual(_git(["rev-parse", "upstream/master"], self.tmp).stdout.strip(), self.base_ref)
+        finally:
+            os.chdir(old)
+
+    def test_removed_remote_tracking_ref_is_not_automatic_base(self):
+        self.assertEqual(_git(["update-ref", "refs/remotes/upstream/master", self.base_ref], self.tmp).returncode, 0)
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": ""}):
+                with unittest.mock.patch.object(ctc, "fetch_canonical_target", return_value=""):
+                    self.assertEqual(ctc.resolve_base_ref("upstream/master"), "")
+        finally:
+            os.chdir(old)
+
+    def test_non_gitcode_mirror_remains_eligible_as_automatic_base(self):
+        self.assertEqual(_git(["branch", "-M", "master"], self.tmp).returncode, 0)
+        self.assertEqual(_git(["remote", "add", "origin", self.tmp], self.tmp).returncode, 0)
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": ""}):
+                self.assertEqual(ctc.resolve_base_ref("upstream/master"), "origin/master")
+        finally:
+            os.chdir(old)
+
+    def test_cached_unsupported_upstream_is_not_automatic_base(self):
+        url = "https://gitcode.com/developer/hcomm.git?token=placeholder"
+        _git(["remote", "add", "upstream", url], self.tmp)
+        _git(["update-ref", "refs/remotes/upstream/master", self.base_ref], self.tmp)
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": ""}), \
+                 unittest.mock.patch.object(ctc, "fetch_canonical_target", return_value=""), \
+                 self._offline_and_capture(strict=True):
+                self.assertEqual(ctc.resolve_base_ref("upstream/master"), "")
+        finally:
+            os.chdir(old)
+
+    def test_unsupported_gitcode_remote_is_not_automatic_base(self):
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            for url in ("https://gitcode.com/fork/hcomm.git?token=example",
+                        "https://gitcode.com/group/subgroup/hcomm.git",
+                        "git://gitcode.com/fork/hcomm.git"):
+                with self.subTest(url=url):
+                    _git(["remote", "remove", "origin"], self.tmp)
+                    _git(["remote", "add", "origin", url], self.tmp)
+                    _git(["update-ref", "refs/remotes/origin/master", self.base_ref], self.tmp)
+                    fetches = []
+                    with self._offline_and_capture(strict="?" not in url, fetches=fetches):
+                        self.assertEqual(ctc.resolve_base_ref("upstream/master"), "")
+                    if "?" in url:
+                        self.assertEqual([cmd[4] for cmd in fetches], ["https://gitcode.com/cann/hcomm.git"])
+        finally:
+            os.chdir(old)
+
+    def test_missing_explicit_remote_ref_is_fetched_from_that_remote(self):
+        self.assertEqual(_git(["branch", "explicit-target"], self.tmp).returncode, 0)
+        self.assertEqual(_git(["remote", "add", "origin", self.tmp], self.tmp).returncode, 0)
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            self.assertEqual(ctc.resolve_base_ref("origin/explicit-target", explicit=True), "origin/explicit-target")
+        finally:
+            os.chdir(old)
+
+    def test_existing_explicit_remote_ref_is_refreshed(self):
+        self.assertEqual(_git(["branch", "explicit-target"], self.tmp).returncode, 0)
+        self.assertEqual(_git(["remote", "add", "origin", self.tmp], self.tmp).returncode, 0)
+        self.assertEqual(_git(["fetch", "origin", "explicit-target:refs/remotes/origin/explicit-target"], self.tmp).returncode, 0)
+        self._write("src/new.cc", "int later;\n")
+        self._commit("src/new.cc")
+        new_head = _git(["rev-parse", "HEAD"], self.tmp).stdout.strip()
+        self.assertEqual(_git(["branch", "-f", "explicit-target", new_head], self.tmp).returncode, 0)
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            self.assertEqual(ctc.resolve_base_ref("origin/explicit-target", explicit=True), "origin/explicit-target")
+            self.assertEqual(_git(["rev-parse", "origin/explicit-target"], self.tmp).stdout.strip(), new_head)
+        finally:
+            os.chdir(old)
+
+    def test_explicit_remote_ref_warns_and_uses_cached_ref_when_offline(self):
+        self.assertEqual(_git(["update-ref", "refs/remotes/origin/explicit-target", self.base_ref], self.tmp).returncode, 0)
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with self._offline_and_capture() as logs:
+                self.assertEqual(ctc.resolve_base_ref("origin/explicit-target", explicit=True), "origin/explicit-target")
+                self.assertIn("possibly stale", " ".join(logs.output))
+        finally:
+            os.chdir(old)
+
+    def test_explicit_local_branch_with_remote_name_is_not_refreshed(self):
+        self.assertEqual(_git(["branch", "origin/local"], self.tmp).returncode, 0)
+        self.assertEqual(_git(["remote", "add", "origin", self.tmp], self.tmp).returncode, 0)
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with unittest.mock.patch.object(ctc, "run", side_effect=self._guard_network(strict=True)):
+                self.assertEqual(ctc.resolve_base_ref("origin/local", explicit=True), "origin/local")
+        finally:
+            os.chdir(old)
+
+    def test_missing_explicit_full_remote_ref_is_fetched(self):
+        branch = "explicit/target"
+        ref = "refs/remotes/origin/" + branch
+        self.assertEqual(_git(["branch", branch], self.tmp).returncode, 0)
+        self.assertEqual(_git(["remote", "add", "origin", self.tmp], self.tmp).returncode, 0)
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            self.assertEqual(ctc.resolve_base_ref(ref, explicit=True), ref)
+            self.assertEqual(_git(["rev-parse", ref], self.tmp).stdout.strip(), self.base_ref)
+        finally:
+            os.chdir(old)
+
+    def test_existing_explicit_full_remote_ref_is_refreshed(self):
+        branch = "explicit/target"
+        ref = "refs/remotes/origin/" + branch
+        self.assertEqual(_git(["branch", branch], self.tmp).returncode, 0)
+        self.assertEqual(_git(["remote", "add", "origin", self.tmp], self.tmp).returncode, 0)
+        self.assertEqual(_git(["update-ref", ref, self.base_ref], self.tmp).returncode, 0)
+        self._write("src/new.cc", "int later;\n")
+        self._commit("src/new.cc")
+        new_head = _git(["rev-parse", "HEAD"], self.tmp).stdout.strip()
+        self.assertNotEqual(new_head, self.base_ref)
+        self.assertEqual(_git(["branch", "-f", branch, new_head], self.tmp).returncode, 0)
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            self.assertEqual(ctc.resolve_base_ref(ref, explicit=True), ref)
+            self.assertEqual(_git(["rev-parse", ref], self.tmp).stdout.strip(), new_head)
+        finally:
+            os.chdir(old)
+
+    def test_explicit_full_remote_ref_warns_and_keeps_cached_ref_when_offline(self):
+        ref = "refs/remotes/origin/explicit/target"
+        self.assertEqual(_git(["update-ref", ref, self.base_ref], self.tmp).returncode, 0)
+        fetches = []
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with self._offline_and_capture(fetches=fetches) as logs:
+                self.assertEqual(ctc.resolve_base_ref(ref, explicit=True), ref)
+            self.assertIn("possibly stale", " ".join(logs.output))
+            self.assertEqual(fetches, [["git", "fetch", "--quiet", "--no-tags", "origin",
+                                       "+refs/heads/explicit/target:" + ref]])
+            self.assertEqual(_git(["rev-parse", ref], self.tmp).stdout.strip(), self.base_ref)
+        finally:
+            os.chdir(old)
+
+    def test_main_rejects_missing_explicit_base(self):
+        self._write("build/compile_commands.json", "[]")
+        old = os.getcwd()
+        try:
+            with unittest.mock.patch.object(sys, "argv", ["clang_tidy_check.py", "--base-ref", "origin/missing"]):
+                with unittest.mock.patch.object(ctc, "get_repo_root", return_value=self.tmp):
+                    with unittest.mock.patch.object(ctc.shutil, "which", return_value="clang-tidy"):
+                        with unittest.mock.patch.object(ctc, "resolve_base_ref", return_value="") as resolve:
+                            self.assertEqual(ctc.main(), 1)
+                            resolve.assert_called_once_with("origin/missing", explicit=True)
+        finally:
+            os.chdir(old)
+
+    def test_main_rejects_empty_explicit_base(self):
+        self._write("build/compile_commands.json", "[]")
+        old = os.getcwd()
+        try:
+            with unittest.mock.patch.object(sys, "argv", ["clang_tidy_check.py", "--base-ref", ""]):
+                with unittest.mock.patch.object(ctc, "get_repo_root", return_value=self.tmp):
+                    with unittest.mock.patch.object(ctc.shutil, "which", return_value="clang-tidy"):
+                        self.assertEqual(ctc.main(), 1)
+        finally:
+            os.chdir(old)
+
+    def test_missing_explicit_fork_ref_never_uses_canonical_fallback(self):
+        _git(["remote", "add", "origin", "https://gitcode.com/developer/hcomm.git"], self.tmp)
+
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with unittest.mock.patch.object(ctc, "run", side_effect=self._guard_network()):
+                with unittest.mock.patch.object(ctc, "fetch_canonical_target") as canonical:
+                    self.assertEqual(ctc.resolve_base_ref("origin/missing", explicit=True), "")
+                    canonical.assert_not_called()
+        finally:
+            os.chdir(old)
+
+    def test_fallback_warns_when_canonical_remote_refresh_fails(self):
+        _git(["remote", "add", "origin", "https://gitcode.com/cann/hcomm.git"], self.tmp)
+        _git(["update-ref", "refs/remotes/origin/master", self.base_ref], self.tmp)
+
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": ""}):
+                with self._offline_and_capture() as logs:
+                    self.assertEqual(ctc.resolve_base_ref("upstream/master"), "origin/master")
+                    self.assertIn("failed to refresh origin/master", logs.output[0])
+        finally:
+            os.chdir(old)
+
+    def test_gitcode_remote_rejects_query_and_fragment(self):
+        self.assertEqual(ctc.parse_gitcode_remote("https://gitcode.com/cann/hcomm.git"), ("cann", "hcomm"))
+        self.assertIsNone(ctc.parse_gitcode_remote("https://gitcode.com/cann/hcomm.git?token=example"))
+        self.assertIsNone(ctc.parse_gitcode_remote("https://gitcode.com/cann/hcomm#fragment"))
+
+    def test_gitcode_ssh_aliases_classify_canonical_and_fork_remotes(self):
+        for scheme in ("git+ssh", "ssh+git"):
+            for owner in ("cann", "developer"):
+                url = f"{scheme}://git@gitcode.com:22/{owner}/hcomm.git"
+                with self.subTest(scheme=scheme, owner=owner):
+                    self.assertEqual(ctc.parse_gitcode_remote(url), (owner, "hcomm"))
+                    self.assertEqual(ctc.is_fork_gitcode_remote(url), owner != "cann")
+                    self.assertFalse(ctc.is_unrecognized_gitcode_remote(url))
+
+    def test_gitcode_ssh_aliases_reject_query_and_fragment(self):
+        for scheme in ("git+ssh", "ssh+git"):
+            for suffix in ("?view=raw", "#fragment"):
+                url = f"{scheme}://git@gitcode.com/cann/hcomm.git{suffix}"
+                with self.subTest(scheme=scheme, suffix=suffix):
+                    self.assertIsNone(ctc.parse_gitcode_remote(url))
+                    self.assertTrue(ctc.is_unrecognized_gitcode_remote(url))
+
+    def test_ssh_alias_fork_refs_are_not_automatic_bases(self):
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            for remote in ("upstream", "origin"):
+                _git(["remote", "add", remote, "ssh://git@gitcode.com/developer/hcomm.git"], self.tmp)
+                _git(["update-ref", f"refs/remotes/{remote}/master", self.base_ref], self.tmp)
+                for scheme in ("git+ssh", "ssh+git"):
+                    _git(["remote", "set-url", remote,
+                          f"{scheme}://git@gitcode.com/developer/hcomm.git"], self.tmp)
+                    with self.subTest(scheme=scheme, remote=remote):
+                        with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": ""}):
+                            with self._offline_and_capture(level="INFO"):
+                                self.assertEqual(ctc.resolve_base_ref("upstream/master"), "")
+                _git(["remote", "remove", remote], self.tmp)
+        finally:
+            os.chdir(old)
+
+    def test_offline_fork_without_cached_target_returns_empty(self):
+        _git(["remote", "add", "origin", "https://gitcode.com/developer/hcomm.git"], self.tmp)
+        fetches = []
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": ""}):
+                with unittest.mock.patch.object(ctc, "run", side_effect=self._guard_network(fetches=fetches)):
+                    self.assertEqual(ctc.resolve_base_ref("upstream/master"), "")
+            self.assertEqual([cmd[4] for cmd in fetches], ["https://gitcode.com/cann/hcomm.git"])
+        finally:
+            os.chdir(old)
+
+    def test_existing_origin_fork_is_not_an_automatic_base(self):
+        _git(["remote", "add", "origin", "https://gitcode.com/developer/hcomm.git"], self.tmp)
+        _git(["update-ref", "refs/remotes/origin/master", self.base_ref], self.tmp)
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with unittest.mock.patch.object(ctc, "refresh_tracking_ref", return_value="") as refresh:
+                with unittest.mock.patch.object(ctc, "fetch_canonical_target", return_value=""):
+                    self.assertEqual(ctc.resolve_base_ref("origin/master"), "")
+            refresh.assert_not_called()
+        finally:
+            os.chdir(old)
+
+    def test_upstream_fork_ref_is_not_used_as_canonical(self):
+        _git(["remote", "add", "upstream", "ssh://git@gitcode.com:22/developer/hcomm.git"], self.tmp)
+        _git(["update-ref", "refs/remotes/upstream/master", self.base_ref], self.tmp)
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": ""}):
+                with self._offline_and_capture(level="INFO") as messages:
+                    self.assertEqual(ctc.resolve_base_ref("upstream/master"), "")
+                    self.assertTrue(any("skip fork or unsupported upstream remote" in line
+                                        for line in messages.output))
+        finally:
+            os.chdir(old)
+
+    def test_offline_fork_with_stale_origin_ref_is_not_used(self):
+        _git(["remote", "add", "origin", "ssh://git@gitcode.com:22/developer/hcomm.git"], self.tmp)
+        _git(["update-ref", "refs/remotes/origin/master", self.base_ref], self.tmp)
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": ""}):
+                with self._offline_and_capture(level="INFO") as messages:
+                    self.assertEqual(ctc.resolve_base_ref("upstream/master"), "")
+                    self.assertTrue(any("skip fork remote origin" in line for line in messages.output))
+        finally:
+            os.chdir(old)
+
+    def test_offline_fork_reuses_cached_canonical_target(self):
+        _git(["remote", "add", "origin", "https://gitcode.com/developer/hcomm.git"], self.tmp)
+        _git(["update-ref", "refs/remotes/gitcode-upstream/master", self.base_ref], self.tmp)
+        fetches = []
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": ""}):
+                with self._offline_and_capture(fetches=fetches) as logs:
+                    self.assertEqual(ctc.resolve_base_ref("upstream/master"), "gitcode-upstream/master")
+                self.assertIn("failed to refresh gitcode-upstream/master", " ".join(logs.output))
+                self.assertIn("possibly stale", " ".join(logs.output))
+                self.assertEqual([cmd[4] for cmd in fetches], ["https://gitcode.com/cann/hcomm.git"])
+        finally:
+            os.chdir(old)
+
+    def test_fork_origin_uses_canonical_fetch_or_skips(self):
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            for url in ("https://gitcode.com/developer/hcomm.git", "git@gitcode.com:developer/hcomm.git"):
+                _git(["remote", "remove", "origin"], self.tmp)
+                _git(["remote", "add", "origin", url], self.tmp)
+                self.assertEqual(_git(["update-ref", "refs/remotes/origin/master", self.base_ref], self.tmp).returncode, 0)
+                for fetch_result in ("gitcode-upstream/master", ""):
+                    with self.subTest(url=url, fetch_result=fetch_result):
+                        with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": ""}):
+                            with unittest.mock.patch.object(ctc, "run", side_effect=self._guard_network()):
+                                with unittest.mock.patch.object(ctc, "fetch_canonical_target", return_value=fetch_result) as fetch:
+                                    self.assertEqual(ctc.resolve_base_ref("upstream/master"), fetch_result)
+                                    fetch.assert_called_once_with("master")
+        finally:
+            os.chdir(old)
+
+    def test_explicit_fork_base_remains_explicit(self):
+        _git(["remote", "add", "origin", "https://gitcode.com/developer/hcomm.git"], self.tmp)
+        _git(["update-ref", "refs/remotes/origin/master", self.base_ref], self.tmp)
+        original_run = ctc.run
+
+        def run_without_network(cmd, cwd=None, timeout=None):
+            if cmd[:2] == ["git", "fetch"]:
+                self.assertEqual(timeout, ctc.FETCH_TIMEOUT)
+                self.assertIn("--no-tags", cmd)
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if timeout is not None:
+                return original_run(cmd, cwd=cwd, timeout=timeout)
+            return original_run(cmd, cwd=cwd)
+
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with unittest.mock.patch.object(ctc, "run", side_effect=run_without_network):
+                with unittest.mock.patch.object(ctc, "fetch_canonical_target") as fetch:
+                    self.assertEqual(ctc.resolve_base_ref("origin/master", explicit=True), "origin/master")
+                    fetch.assert_not_called()
+        finally:
+            os.chdir(old)
+
+    def _canonical_origin(self):
+        original_run = ctc.run
+
+        def canonical_url(cmd, cwd=None, timeout=None):
+            if cmd == ["git", "remote", "get-url", "origin"]:
+                return subprocess.CompletedProcess(cmd, 0, "https://gitcode.com/cann/hcomm.git\n", "")
+            if cmd[:2] == ["git", "fetch"]:
+                self.assertEqual(timeout, ctc.FETCH_TIMEOUT)
+                self.assertIn("--no-tags", cmd)
+            if timeout is not None:
+                return original_run(cmd, cwd=cwd, timeout=timeout)
+            return original_run(cmd, cwd=cwd)
+
+        return canonical_url
+
+    def test_canonical_origin_is_used(self):
+        _git(["branch", "-M", "master"], self.tmp)
+        _git(["remote", "add", "origin", self.tmp], self.tmp)
+
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": ""}):
+                with unittest.mock.patch.object(ctc, "run", side_effect=self._canonical_origin()):
+                    with unittest.mock.patch.object(ctc, "fetch_canonical_target") as fetch:
+                        self.assertEqual(ctc.resolve_base_ref("upstream/master"), "origin/master")
+                        fetch.assert_not_called()
+        finally:
+            os.chdir(old)
+
+    def test_existing_upstream_fork_falls_back_to_canonical_origin(self):
+        _git(["branch", "-M", "master"], self.tmp)
+        _git(["remote", "add", "origin", self.tmp], self.tmp)
+        _git(["remote", "add", "upstream", "https://gitcode.com/developer/hcomm.git"], self.tmp)
+        _git(["update-ref", "refs/remotes/upstream/master", self.base_ref], self.tmp)
+
+        old = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": ""}):
+                with unittest.mock.patch.object(ctc, "run", side_effect=self._canonical_origin()):
+                    with unittest.mock.patch.object(ctc, "fetch_canonical_target") as fetch:
+                        self.assertEqual(ctc.resolve_base_ref("upstream/master"), "origin/master")
+                        fetch.assert_not_called()
+        finally:
+            os.chdir(old)
+
+
 class TestDetectRepoBasename(GitRepoTestCase):
     def _in_repo(self, fn):
         old = os.getcwd()
@@ -493,6 +1130,10 @@ class TestDetectRepoBasename(GitRepoTestCase):
         _git(["remote", "add", "origin", "https://gitcode.com/cann/hccl.git"], self.tmp)
         self.assertEqual(self._in_repo(ctc.detect_repo_basename), "hccl")
 
+    def test_explicit_checkout_root_controls_repository_identity(self):
+        _git(["remote", "add", "origin", "https://gitcode.com/cann/root-fixture.git"], self.tmp)
+        self.assertEqual(ctc.detect_repo_basename(self.tmp), "root-fixture")
+
     def test_fork_url_with_token(self):
         _git(["remote", "add", "origin", "https://user:token@gitcode.com/yanzhenghang/hccl.git"], self.tmp)
         self.assertEqual(self._in_repo(ctc.detect_repo_basename), "hccl")
@@ -504,6 +1145,99 @@ class TestDetectRepoBasename(GitRepoTestCase):
     def test_no_gitcode_remote_returns_empty(self):
         _git(["remote", "add", "origin", "https://mirror.example.com/team/hccl.git"], self.tmp)
         self.assertEqual(self._in_repo(ctc.detect_repo_basename), "")
+
+    def test_custom_named_canonical_remote(self):
+        _git(["remote", "add", "cann", "https://gitcode.com/cann/hcomm.git"], self.tmp)
+        _git(["config", "branch.master.remote", "cann"], self.tmp)
+        _git(["config", "branch.master.merge", "refs/heads/master"], self.tmp)
+        self.assertEqual(self._in_repo(ctc.detect_repo_basename), "hcomm")
+
+    def test_untracked_single_canonical_remote_cannot_establish_checkout_identity(self):
+        _git(["remote", "add", "fork", "https://gitcode.com/contributor/hcomm.git"], self.tmp)
+        _git(["config", "branch.master.remote", "fork"], self.tmp)
+        _git(["config", "branch.master.merge", "refs/heads/master"], self.tmp)
+        _git(["remote", "add", "community", "https://gitcode.com/cann/community.git"], self.tmp)
+        with self.assertLogs(ctc.log, level="WARNING"):
+            self.assertEqual(self._in_repo(ctc.detect_repo_basename), "")
+
+    def test_renamed_fork_without_repository_association_is_ambiguous(self):
+        _git(["remote", "add", "origin", "https://gitcode.com/contributor/hcomm_fork.git"], self.tmp)
+        _git(["remote", "add", "cann", "https://gitcode.com/cann/hcomm.git"], self.tmp)
+        with self.assertLogs(ctc.log, level="WARNING"):
+            self.assertEqual(self._in_repo(ctc.detect_repo_basename), "")
+
+    def test_unassociated_canonical_repositories_are_ambiguous(self):
+        _git(["remote", "add", "z", "https://gitcode.com/cann/last.git"], self.tmp)
+        _git(["remote", "add", "a", "https://gitcode.com/cann/first.git"], self.tmp)
+        with self.assertLogs(ctc.log, level="WARNING"):
+            self.assertEqual(self._in_repo(ctc.detect_repo_basename), "")
+
+    def test_named_canonical_upstream_wins_over_sibling(self):
+        _git(["remote", "add", "origin", "https://gitcode.com/contributor/hcomm_fork.git"], self.tmp)
+        _git(["remote", "add", "upstream", "https://gitcode.com/cann/hcomm.git"], self.tmp)
+        _git(["remote", "add", "a-sibling", "https://gitcode.com/cann/hccl.git"], self.tmp)
+        self.assertEqual(self._in_repo(ctc.detect_repo_basename), "hcomm")
+
+    def test_named_canonical_origin_wins_over_sibling(self):
+        _git(["remote", "add", "origin", "https://gitcode.com/cann/hcomm.git"], self.tmp)
+        _git(["remote", "add", "a-sibling", "https://gitcode.com/cann/community.git"], self.tmp)
+        self.assertEqual(self._in_repo(ctc.detect_repo_basename), "hcomm")
+
+    def test_matching_custom_canonical_wins_over_sibling(self):
+        _git(["remote", "add", "origin", "https://gitcode.com/contributor/hcomm.git"], self.tmp)
+        _git(["remote", "add", "a-sibling", "https://gitcode.com/cann/hccl.git"], self.tmp)
+        _git(["remote", "add", "z-canonical", "https://gitcode.com/cann/hcomm.git"], self.tmp)
+        self.assertEqual(self._in_repo(ctc.detect_repo_basename), "hcomm")
+
+    def test_tracked_custom_canonical_supports_renamed_fork(self):
+        _git(["remote", "add", "origin", "https://gitcode.com/contributor/hcomm_fork.git"], self.tmp)
+        _git(["remote", "add", "cann", "https://gitcode.com/cann/hcomm.git"], self.tmp)
+        _git(["remote", "add", "a-sibling", "https://gitcode.com/cann/hccl.git"], self.tmp)
+        _git(["config", "branch.master.remote", "cann"], self.tmp)
+        _git(["config", "branch.master.merge", "refs/heads/master"], self.tmp)
+        self.assertEqual(self._in_repo(ctc.detect_repo_basename), "hcomm")
+
+    def test_fork_with_only_sibling_remote_is_ambiguous(self):
+        _git(["remote", "add", "origin", "https://gitcode.com/contributor/hcomm.git"], self.tmp)
+        for name in ("hccl", "community"):
+            with self.subTest(sibling=name):
+                _git(["remote", "add", name, "https://gitcode.com/cann/" + name + ".git"], self.tmp)
+                try:
+                    with self.assertLogs(ctc.log, level="WARNING"):
+                        self.assertEqual(self._in_repo(ctc.detect_repo_basename), "")
+                finally:
+                    _git(["remote", "remove", name], self.tmp)
+
+    def test_ambiguous_identity_does_not_fetch_or_reuse_cached_canonical_ref(self):
+        _git(["remote", "add", "origin", "https://gitcode.com/contributor/hcomm.git"], self.tmp)
+        _git(["remote", "add", "hccl", "https://gitcode.com/cann/hccl.git"], self.tmp)
+        _git(["update-ref", "refs/remotes/gitcode-upstream/master", self.base_ref], self.tmp)
+        with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": "master"}), \
+             unittest.mock.patch.object(ctc, "refresh_tracking_ref") as refresh:
+            with self.assertLogs(ctc.log, level="WARNING"):
+                self.assertEqual(self._in_repo(lambda: ctc.resolve_base_ref("upstream/master")), "")
+        refresh.assert_not_called()
+        self.assertEqual(_git(["rev-parse", "gitcode-upstream/master"], self.tmp).stdout.strip(), self.base_ref)
+
+    def test_non_gitcode_origin_does_not_authorize_sibling_canonical(self):
+        _git(["remote", "add", "origin", "https://mirror.example.com/team/hcomm.git"], self.tmp)
+        _git(["remote", "add", "community", "https://gitcode.com/cann/community.git"], self.tmp)
+        with self.assertLogs(ctc.log, level="WARNING"):
+            self.assertEqual(self._in_repo(ctc.detect_repo_basename), "")
+
+    def test_query_and_fragment_only_affect_remote_selection(self):
+        url = "https://gitcode.com/cann/hcomm.git?token=test#fragment"
+        _git(["remote", "add", "origin", url], self.tmp)
+        self.assertIsNone(ctc.parse_gitcode_remote(url))
+        self.assertTrue(ctc.is_unrecognized_gitcode_remote(url))
+        self.assertEqual(self._in_repo(ctc.detect_repo_basename), "hcomm")
+
+    def test_query_remote_uses_clean_canonical_fallback(self):
+        _git(["remote", "add", "origin", "https://gitcode.com/cann/hcomm.git?token=test"], self.tmp)
+        with unittest.mock.patch.dict(os.environ, {"TARGET_BRANCH": ""}), \
+             unittest.mock.patch.object(ctc, "refresh_tracking_ref", return_value="gitcode-upstream/master") as refresh:
+            self.assertEqual(self._in_repo(lambda: ctc.resolve_base_ref("upstream/master")), "gitcode-upstream/master")
+        refresh.assert_called_once_with("https://gitcode.com/cann/hcomm.git", "master", "gitcode-upstream/master")
 
 
 class TestRunWithTimeout(unittest.TestCase):
@@ -677,7 +1411,6 @@ class TestRunClangTidy(unittest.TestCase):
                     self.assertIn("compilation database unavailable for file.cc", logs.output[0])
                     self.assertNotIn("exited", logs.output[0])
 
-
     def test_retry_does_not_hide_missing_command_or_tool_failure(self):
         with tempfile.TemporaryDirectory() as root:
             with open(os.path.join(root, "compile_commands.json"), "w", encoding="utf-8") as fp:
@@ -688,7 +1421,6 @@ class TestRunClangTidy(unittest.TestCase):
                     with unittest.mock.patch.object(ctc, "run_tool", side_effect=[skipped, second]):
                         _, code = ctc.run_clang_tidy("file.cc", root, "/config")
                     self.assertEqual(code, expected)
-
 
     def test_fallback_words_in_source_diagnostics_do_not_block(self):
         message = 'a.cc:1:1: note: Running without flags.\n  puts("Running without flags.");\n'
@@ -856,7 +1588,6 @@ class TestLoadCompileDb(unittest.TestCase):
         compile_dir = ctc.norm_path(os.path.join(self.tmp, "relative"))
         source = ctc.norm_path(os.path.join(compile_dir, "a.cc"))
         self.assertEqual(db, {source: [compile_dir]})
-
 
     def test_header_with_database_entry_analysis_failure_blocks(self):
         header = os.path.join(self.tmp, "header.h")
