@@ -297,8 +297,12 @@ HcclResult AicpuThreadLaunchMgr::CpuQueueNamecardLaunch(
         param.notifyNum = cpuThread->GetNotifyNum();
         const std::vector<uint32_t> idTable = BuildNotifyIdTable(*cpuThread);
         std::vector<uint8_t> args(sizeof(param) + idTable.size() * sizeof(uint32_t), 0);
-        std::memcpy(args.data(), &param, sizeof(param));
-        std::memcpy(args.data() + sizeof(param), idTable.data(), idTable.size() * sizeof(uint32_t));
+        CHK_SAFETY_FUNC_RET(memcpy_s(args.data(), args.size(), &param, sizeof(param)));
+        if (idTable.size() > 0) {
+            CHK_SAFETY_FUNC_RET(memcpy_s(
+                args.data() + sizeof(param), args.size() - sizeof(param), idTable.data(),
+                idTable.size() * sizeof(uint32_t)));
+        }
 
         Stream namecardStream;
         CHK_RET(CreateLocalStream(namecardStream));
@@ -326,8 +330,12 @@ HcclResult AicpuThreadLaunchMgr::CpuNotifyAddrUpdateLaunch(
     param.notifyNum = cpuThread.GetNotifyNum();
     const std::vector<uint32_t> idTable = BuildNotifyIdTable(cpuThread);
     std::vector<uint8_t> args(sizeof(param) + idTable.size() * sizeof(uint32_t), 0);
-    std::memcpy(args.data(), &param, sizeof(param));
-    std::memcpy(args.data() + sizeof(param), idTable.data(), idTable.size() * sizeof(uint32_t));
+    CHK_SAFETY_FUNC_RET(memcpy_s(args.data(), args.size(), &param, sizeof(param)));
+    if (idTable.size() > 0) {
+        CHK_SAFETY_FUNC_RET(memcpy_s(
+            args.data() + sizeof(param), args.size() - sizeof(param), idTable.data(),
+            idTable.size() * sizeof(uint32_t)));
+    }
 
     Stream localStream;
     CHK_RET(CreateLocalStream(localStream));
