@@ -46,7 +46,7 @@ HcclResult HcclCommShrink(
 | comm | 输入 | 待缩容的通信域句柄。该通信域必须由rootInfo方式创建，且为当前最新一代通信域。<br>HcclComm类型的定义可参见[HcclComm](./data_type_definition/HcclComm.md)。 |
 | excludeRanksList | 输入 | 待剔除的rank ID数组。rank ID为当前通信域中的编号。<br>数组不能为空，不能包含重复rank ID或调用者自身。所有存活rank必须传入相同内容，建议按rank ID升序排列。 |
 | excludeRanksCount | 输入 | 待剔除的rank数量。取值范围为(0, 当前通信域rank数量)。 |
-| config | 输入 | 新通信域配置。<br>传`NULL`时继承父通信域配置；非`NULL`时，建议先调用[HcclCommConfigInit](HcclCommConfigInit.md)初始化，未显式设置的字段使用默认值。所有存活rank必须传入相同配置。<br>HcclCommConfig类型的定义可参见[HcclCommConfig](./data_type_definition/HcclCommConfig.md)。 |
+| config | 输入 | 新通信域配置。<br>传`NULL`时继承父通信域配置，但`hcclCommName`除外；非`NULL`时，必须先调用[HcclCommConfigInit](HcclCommConfigInit.md)初始化，未显式设置的字段使用默认值。两种情况下`hcclCommName`均不生效，缩容后的通信域名称由HCCL根据派生链自动生成，避免与仍然存活的父通信域重名。所有存活rank必须传入相同配置。<br>HcclCommConfig类型的定义可参见[HcclCommConfig](./data_type_definition/HcclCommConfig.md)。 |
 | shrinkFlags | 输入 | 缩容标志，当前为保留参数，必须传入0。 |
 | newComm | 输出 | 缩容后的新通信域句柄。接口成功时有效。<br>HcclComm类型的定义可参见[HcclComm](./data_type_definition/HcclComm.md)。 |
 

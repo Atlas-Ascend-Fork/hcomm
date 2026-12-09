@@ -476,7 +476,9 @@ extern HcclResult HcclConfigGetInfo(HcclComm comm, HcclConfigType cfgType, uint3
  * @param comm 已有通信域句柄。
  * @param excludeRanksList 待剔除的 rank ID 数组。
  * @param excludeRanksCount 待剔除的 rank 数量。
- * @param config 新通信域配置。传 NULL 时继承父域配置；非 NULL 时未显式设置的字段使用默认值。
+ * @param config 新通信域配置。传 NULL 时继承父域配置；非 NULL 时必须先调用 HcclCommConfigInit 初始化，
+ * 未显式设置的字段使用默认值。两种情况下 hcclCommName 均不生效，由派生通信域自动生成。
+ * @param shrinkFlags 缩容标志位，保留字段，当前仅支持 0，0 表示静态缩容。
  * @param newComm [out] 缩容后的新通信域句柄。
  * @return HcclResult
  *
@@ -495,7 +497,8 @@ HCCL_EXPERIMENTAL extern HcclResult HcclCommShrink(
  * @param nRanks 扩容后通信域总 rank 数（存活 N + 新增 M）。
  * @param rootInfo 新通信域 root 信息，所有 rank 必须传入相同的 rootInfo。
  * @param rank 本 rank 在新通信域中的编号。存活 rank 保持原编号（0 ~ N-1），新 rank 追加编号（N ~ N+M-1）。
- * @param config 新通信域配置。传 NULL 时使用默认配置；非 NULL 时未显式设置的字段使用默认值。
+ * @param config 新通信域配置。传 NULL 时使用默认配置；非 NULL 时必须先调用 HcclCommConfigInit 初始化，
+ * 未显式设置的字段使用默认值。两种情况下 hcclCommName 均不生效，由派生通信域自动生成。
  * @param newComm [out] 扩容后的新通信域句柄。
  * @return HcclResult
  *

@@ -54,6 +54,7 @@ A communication domain produced by scale-in or scale-out is a derived communicat
 
 - The derived communication domain has a new communication domain handle and independent communication resources.
 - The regular resources of the parent communication domain are not modified in place.
+- HCCL automatically generates the name of a derived communication domain from the derivation chain. The parent communication domain name cannot be inherited or reused. The parent communication domain is still alive when the derived communication domain is created by scale-in or scale-out, so reusing the name would cause a duplicate-name conflict.
 - Only the tail communication domain in the derivation chain can continue to perform scale-in or scale-out.
 - The persistent topology detection resources are held by the tail derived communication domain for subsequent scale-in or scale-out operations.
 

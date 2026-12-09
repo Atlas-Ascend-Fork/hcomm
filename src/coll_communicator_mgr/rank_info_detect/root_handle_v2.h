@@ -118,6 +118,7 @@ struct NetLayerCheckInfo {
 // HcclRootHandleV2 定义
 constexpr u32 IP_ADDRESS_BUFFER_LEN = 64;
 constexpr u32 ROOTINFO_IDENTIFIER_MAX_LENGTH = 128;
+constexpr u32 INVALID_RANK_ID = UINT32_MAX;
 const std::string RANK_INFO_DETECT_TAG = "rank_info_detect_default_tag";
 
 using HcclRootHandleV2 = struct HcclRootHandleDefV2 {
@@ -128,8 +129,8 @@ using HcclRootHandleV2 = struct HcclRootHandleDefV2 {
     // 派生谱系：协调者填充，新 rank 回填，使 topParentIdentifier_/generationIndex_ 与 survivor 一致
     char topParentIdentifier[ROOTINFO_IDENTIFIER_MAX_LENGTH]{};
     u32 generationIndex{0};
-    u32 valid{0};               // 0=未填充（首轮/首父），新 rank 检测此标志决定是否回填谱系
-    u32 rootRankId{UINT32_MAX}; // 当前通信域内 root rank；UINT32_MAX 表示尚未解析/当前域没有 root
+    u32 valid{0}; // 0=未填充（首轮/首父），新 rank 检测此标志决定是否回填谱系
+    u32 rootRankId{INVALID_RANK_ID}; // 当前通信域内 root rank；INVALID_RANK_ID 表示尚未解析/当前域没有 root
 };
 
 // scalable 多 root 建链时单个 root 的完整信息（序列化进 HcclRootInfo.internal，

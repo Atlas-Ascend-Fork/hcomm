@@ -77,7 +77,7 @@ private:
     s32 devLogicId_{-1}; // 创建时绑定的设备逻辑号，TearDown DeInit 必须与 Init 保持一致
     u32 rankSize_{0};
     u32 rankId_{0};
-    u32 rootRankId_{UINT32_MAX};
+    u32 rootRankId_{INVALID_RANK_ID};
     std::shared_ptr<Socket> clientSocket_{nullptr};
     u32 currentStep_{0};
     RankTableInfo rankTable_{};
