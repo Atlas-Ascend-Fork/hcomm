@@ -2092,15 +2092,19 @@ std::vector<ChannelExchangeInfo> MyRank::GetAllChannelInfos() const
     ChannelTable channelTable = rankPairMgr_->GetChannelTable();
     std::vector<ChannelExchangeInfo> channelInfos;
     for (const auto& rankPair : channelTable) {
+        const uint32_t remoteRank = rankPair.first.second;
         for (const auto& endPointPair : rankPair.second) {
+            const EndpointDesc& localEndpoint = endPointPair.first.first;
+            const EndpointDesc& remoteEndpoint = endPointPair.first.second;
             for (const auto& comEngines : endPointPair.second) {
                 for (ChannelHandle hostHandle : comEngines.second) {
                     ChannelExchangeInfo info;
                     info.hostHandle = hostHandle;
                     info.engine = comEngines.first;
-                    info.remoteRank = rankPair.first.second;
-                    info.protocol = endPointPair.first.first.protocol;
-                    info.localEndpoint = endPointPair.first.first;
+                    info.remoteRank = remoteRank;
+                    info.protocol = localEndpoint.protocol;
+                    info.localEndpoint = localEndpoint;
+                    info.remoteEndpoint = remoteEndpoint;
                     channelInfos.emplace_back(info);
                 }
             }

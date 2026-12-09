@@ -80,6 +80,7 @@ struct ChannelExchangeInfo {
     uint32_t remoteRank{0};
     CommProtocol protocol{COMM_PROTOCOL_RESERVED};
     EndpointDesc localEndpoint{};
+    EndpointDesc remoteEndpoint{};
 };
 
 /**

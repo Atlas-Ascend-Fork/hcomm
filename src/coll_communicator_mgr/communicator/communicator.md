@@ -807,7 +807,7 @@ classDiagram
 | `RegisterHcommWindowMapping / FindLegacySymmetricWindow / UnregisterHcommWindowMapping` | 维护 HcommWindow 与 URMA 底层 Window 的双向索引（hcommToSymMap_ / symToHcommMap_，hcommWindowMutex_ 读写锁） |
 | `ReExchangeWindowsForBoundTeams()` | window 后注册补交换：对已建链 Team 重新调 CreateChannels，把新 window 的 memHandle 带入交换并回填；常规时序（window 先于 Team）为空操作 |
 | `ReExchangeChannelsForTeam(...)` | 单 team 补交换：组装 channelDesc 建链（symm memHandle 挂 desc 参与交换），建链后 UpdateSymmetricRemoteMem 双回填 |
-| `ReExchangeSymMemForEstablishedChannels()` | 对称内存窗口交换：利用通信域已建 URMA 通道，将还未与对端交换的对称内存窗口在既有通道上交换并回填窗口远端地址表。通道按 (remoteRank, protocol, engine) 排序保证锁步交换期间多 rank 间不会环形等待；仅处理 READY 的 URMA 通道，按通道远端账计算缺集后调 ChannelAppendExchangeMemInfo 交换；AICPU 引擎通道交换后补 launch 内核更新 device 侧地址表 |
+| `ReExchangeSymMemForEstablishedChannels()` | 对称内存窗口交换：利用通信域已建 URMA 通道，将还未与对端交换的对称内存窗口在既有通道上交换并回填窗口远端地址表。通道按 (remoteRank, protocol, engine, endpoint) 排序保证锁步交换期间多 rank 间不会环形等待，其中 endpoint 为无向端点对、按 rank 归一化为有序对；仅处理 READY 的 URMA 通道，按通道远端账计算缺集后调 ChannelAppendExchangeMemInfo 交换；AICPU 引擎通道交换后补 launch 内核更新 device 侧地址表 |
 | `UpdateHcommWindowRemoteMem(...)` | 按各 netLayer worldTeam 大小与层槽位（sum(sizes[0..L-1])+层内槽位）计算偏移，HcommTeamWindowSetSelfInfo 登记本端槽位（幂等）、HcommTeamUpdateWindowRemoteMemByRank 回填远端内存 |
 | `RegisterSymmetricMemoryResource / UnregisterSymmetricMemoryResource` | 单条对称内存的 CommRegMem（memTag = 前缀+commId+addr+size）与 CommUnregMem/UnregMemByTag |
 | `HcclBinaryUnLoad()` | 析构时 aclrtBinaryUnLoad 卸载 binHcclHandle_ |
