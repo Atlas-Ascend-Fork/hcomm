@@ -257,3 +257,4 @@ hccl::RankGraph::GetReachableRanksPerProtocol（默认实现，rank_graph_base.h
 4. graph.h 已迁至 hccl:: 命名空间，legacy 侧改名为 graph_legacy950.h（guard GRAPH_LEGACY950_H），全仓唯一 graph.h 为本模块版本，不再存在同名同 guard 镜像。
 5. Link::GetLinkProtocols 返回 const 引用：符号仅本仓包内消费（host+aicpu 全量重编同包发布）；mangled name 不变，调用约定由 sret 变为寄存器返回。
 6. net_instance.cc / rank_graph.cc 存量均超 500 行：新增代码为所在类方法实现，与老路径同文件对照检视，拆分计划另立独立重构任务。
+7. 通过 RootInfo 建域并配置 `HCCL_LOGIC_SUPERPOD_ID` 时，HCOMM 只检查通信域选用的最低网络层上由 `topo_type=1DMESH` 的边构成的实例。同一实例中分到同一逻辑超节点的 rank ID 必须连续。如果找不到最低层，或这些 rank ID 不连续，HCOMM 会打印告警，跳过拆分，按原拓扑继续建域。
