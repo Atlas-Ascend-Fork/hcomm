@@ -267,8 +267,8 @@ src/base_comm/resources/hccp/
 │   └── tlv/                     # 设备侧TLV，NSLB与CCU
 ├── hccp_service/                # 设备进程hccp_service.bin的main与参数解析
 ├── netco/                       # 设备侧libnet_co，计算节点与交换机的连接及表同步
-├── external_depends/            # ibverbs/hns、URMA、CCU、net_adapt、RDMA Lite等头文件
-└── stub_tsd/                    # 设备侧TSD（Train service daemon）事件客户端桩
+└── external_depends/            # 外部依赖本地承载目录：ibverbs/hns、URMA、CCU、net_adapt、RDMA Lite等头文件
+    └── stub_tsd/                # 设备侧TSD（Train service daemon）事件客户端桩
 ```
 
 构建入口是`src/base_comm/resources/hccp/CMakeLists.txt`：

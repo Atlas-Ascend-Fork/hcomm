@@ -10,7 +10,7 @@
 
 if(BUILD_OPEN_PROJECT AND (PRODUCT_SIDE STREQUAL "device"))
     # 添加子目录
-    add_subdirectory(stub_tsd)
+    add_subdirectory(external_depends/stub_tsd)
     add_subdirectory(netco)
     # 定义 hccp_service.bin 可执行文件，在 Device 侧使用
     include(hccp_service.cmake)

@@ -267,8 +267,8 @@ src/base_comm/resources/hccp/
 │   └── tlv/                     # Device-side TLV, NSLB and CCU
 ├── hccp_service/                # main and arg parsing for device process hccp_service.bin
 ├── netco/                       # Device-side libnet_co; compute-node-switch connectivity and table sync
-├── external_depends/            # Headers for ibverbs/hns, URMA, CCU, net_adapt, RDMA Lite, and so on
-└── stub_tsd/                    # Device-side TSD (Train service daemon) event client stub
+└── external_depends/            # Local carriers for external dependencies: headers for ibverbs/hns, URMA, CCU, net_adapt, RDMA Lite, and so on
+    └── stub_tsd/                # Device-side TSD (Train service daemon) event client stub
 ```
 
 The build entry is `src/base_comm/resources/hccp/CMakeLists.txt`:
