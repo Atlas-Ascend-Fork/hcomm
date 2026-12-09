@@ -32,6 +32,7 @@ public:
     CcuInstanceProc(const CcuInstanceProc&) = delete;
     CcuInstanceProc& operator=(const CcuInstanceProc&) = delete;
 
+    CcuResult Init();
     void DeInit(ExitProfile profile = ExitProfile::EXIT_PROFILE_GRACEFUL);
 
     CcuKernelMgr& GetCcuKernelMgr() { return ccuKernelMgr_; }

@@ -32,6 +32,8 @@ BaseCommResPerDev::BaseCommResPerDev(uint32_t devPhyId, bool skipAnchor) : devPh
     // 三个 Proc 节点为值成员，随构造建齐（构造均平凡，不触设备/legacy 单例）
     if (!skipAnchor) {
         AnchorDeviceSingletons(devPhyId_);
+        // 当前该函数仅置 CcuInstanceMgr 初始化标记为真并清空表，仅存在返回值为成功的情况。
+        (void)commEngineMgrProc_.Init();
     }
 }
 

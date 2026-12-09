@@ -78,6 +78,13 @@ HcclResult StubHrtGetDevicePhyIdByIndexIdentity(uint32_t deviceLogicId, uint32_t
     return HCCL_SUCCESS;
 }
 
+// 同上，quiet 变体：CCU 窄访问器（GetCcuSlotMgr）实际调 hrtTryGetDevicePhyIdByIndex，两处须同打桩
+HcclResult StubHrtTryGetDevicePhyIdByIndexIdentity(uint32_t deviceLogicId, uint32_t& devicePhyId)
+{
+    devicePhyId = deviceLogicId;
+    return HCCL_SUCCESS;
+}
+
 HcclResult StubHrtGetDeviceIndexByPhyIdIdentity(uint32_t devicePhyId, uint32_t& deviceLogicId)
 {
     deviceLogicId = devicePhyId;
@@ -225,6 +232,7 @@ TEST_F(ResTreeAccessorsTest, Ut_When_EidInfoMgrPerDeviceVsDpuNotifyProcLevel_Exp
 TEST_F(ResTreeAccessorsTest, Ut_When_SameDevPhyIdRepeated_Expect_SameDeviceAccessorRef)
 {
     MOCKER(hrtGetDevicePhyIdByIndex).stubs().will(invoke(StubHrtGetDevicePhyIdByIndexIdentity));
+    MOCKER(hrtTryGetDevicePhyIdByIndex).stubs().will(invoke(StubHrtTryGetDevicePhyIdByIndexIdentity));
     constexpr uint32_t phyId = 2;
     EXPECT_EQ(&GetEidInfoMgr(phyId), &GetEidInfoMgr(phyId));
     EXPECT_EQ(&GetEndpointCtxMgr(phyId), &GetEndpointCtxMgr(phyId));
@@ -234,6 +242,7 @@ TEST_F(ResTreeAccessorsTest, Ut_When_SameDevPhyIdRepeated_Expect_SameDeviceAcces
     const int32_t logicId = static_cast<int32_t>(phyId);
     EXPECT_EQ(&GetCcuKernelMgr(logicId), &GetCcuKernelMgr(logicId));
     EXPECT_EQ(&GetCcuInstanceMgr(logicId), &GetCcuInstanceMgr(logicId));
+    EXPECT_TRUE(GetCcuInstanceMgr(logicId).IsInitialized()); // 子树构造期级联 Init（README R6）
     EXPECT_EQ(&GetCcuVarEventResMgr(logicId), &GetCcuVarEventResMgr(logicId));
 }
 
@@ -302,6 +311,7 @@ TEST_F(ResTreeAccessorsTest, Ut_When_HrtConvertFails_Expect_ReserveFallbackNoCra
 {
     MOCKER(hrtGetDeviceIndexByPhyId).stubs().will(returnValue(HCCL_E_INTERNAL));
     MOCKER(hrtGetDevicePhyIdByIndex).stubs().will(returnValue(HCCL_E_INTERNAL));
+    MOCKER(hrtTryGetDevicePhyIdByIndex).stubs().will(returnValue(HCCL_E_INTERNAL));
 
     EXPECT_NE(&GetGlobalNetDevMgr(0), &GetGlobalNetDevMgr(3));
     EXPECT_EQ(&GetGlobalNetDevMgr(0), &GetGlobalNetDevMgr(0));
@@ -309,6 +319,7 @@ TEST_F(ResTreeAccessorsTest, Ut_When_HrtConvertFails_Expect_ReserveFallbackNoCra
     // CCU 三件套：不同入参回落同一 reserve 实例
     EXPECT_EQ(&GetCcuKernelMgr(0), &GetCcuKernelMgr(1));
     EXPECT_EQ(&GetCcuInstanceMgr(0), &GetCcuInstanceMgr(1));
+    EXPECT_FALSE(GetCcuInstanceMgr(0).IsInitialized()); // reserve 兜底子树不级联 Init
     EXPECT_EQ(&GetCcuVarEventResMgr(0), &GetCcuVarEventResMgr(1));
 }
 
@@ -316,6 +327,7 @@ TEST_F(ResTreeAccessorsTest, Ut_When_HrtConvertFails_Expect_ReserveFallbackNoCra
 TEST_F(ResTreeAccessorsTest, Ut_When_DeviceAccessorOutOfRange_Expect_ReserveDistinctFromValidRef)
 {
     MOCKER(hrtGetDevicePhyIdByIndex).stubs().will(invoke(StubHrtGetDevicePhyIdByIndexIdentity));
+    MOCKER(hrtTryGetDevicePhyIdByIndex).stubs().will(invoke(StubHrtTryGetDevicePhyIdByIndexIdentity));
     constexpr int32_t validLogicId = 0;
     const int32_t outOfRangeLogicId = static_cast<int32_t>(MAX_MODULE_DEVICE_NUM);
 
@@ -367,6 +379,7 @@ TEST_F(ResTreeAccessorsTest, Ut_When_DeviceAccessorsBoundaryKeys_Expect_NoCrash)
 TEST_F(ResTreeAccessorsTest, Ut_When_SameKeyAndReserveIsolation_Expect_NoCross)
 {
     MOCKER(hrtGetDevicePhyIdByIndex).stubs().will(invoke(StubHrtGetDevicePhyIdByIndexIdentity));
+    MOCKER(hrtTryGetDevicePhyIdByIndex).stubs().will(invoke(StubHrtTryGetDevicePhyIdByIndexIdentity));
     constexpr uint32_t phyId = 3;
     const int32_t logicId = static_cast<int32_t>(phyId);
     const int32_t reserveLogicId = static_cast<int32_t>(MAX_MODULE_DEVICE_NUM);
@@ -391,4 +404,35 @@ TEST_F(ResTreeAccessorsTest, Ut_When_GetTpMgr_Expect_OwnedByPerDevCommonNode)
 {
     constexpr uint32_t phyId = 4;
     EXPECT_EQ(&GetTpMgr(phyId), &BaseCommMgr::GetInstance().GetBaseCommResPerDev(phyId).GetTpMgr());
+}
+
+// 用例 42：设备子树 DeInit 级联释放 CcuInstanceMgr；RESET profile 跳过并保持已初始化
+TEST_F(ResTreeAccessorsTest, Ut_When_DeviceSubtreeDeInit_Expect_CcuInstanceMgrReleasedOrKeptByProfile)
+{
+    MOCKER(hrtGetDevicePhyIdByIndex).stubs().will(invoke(StubHrtGetDevicePhyIdByIndexIdentity));
+    MOCKER(hrtTryGetDevicePhyIdByIndex).stubs().will(invoke(StubHrtTryGetDevicePhyIdByIndexIdentity));
+    // 建实例只验证 insMap_ 清表；InitByInsType 的设备与资源依赖在 UT 环境不可用
+    MOCKER_CPP(&CcuInstance::InitByInsType).stubs().will(returnValue(CCU_SUCCESS));
+    constexpr uint32_t gracefulPhyId = 5;
+    constexpr uint32_t resetPhyId = 6;
+
+    // 构造期即级联 Init（README R6）
+    BaseCommResPerDev gracefulDev(gracefulPhyId, false);
+    CcuInstanceMgr& gracefulMgr = gracefulDev.GetCommEngineMgrProc().GetCcuInstanceProc().GetCcuInstanceMgr();
+    EXPECT_TRUE(gracefulMgr.IsInitialized());
+    CcuInsHandle insHandle = 0;
+    ASSERT_EQ(gracefulMgr.CreateByInsType(CCU_SCHED, insHandle), CCU_SUCCESS);
+    ASSERT_NE(gracefulMgr.Get(insHandle), nullptr);
+
+    // graceful：DeInit 清表触发实例释放（Get 不可再取到），并复位 flag
+    gracefulDev.GetCommEngineMgrProc().DeInit();
+    EXPECT_EQ(gracefulMgr.Get(insHandle), nullptr);
+    EXPECT_FALSE(gracefulMgr.IsInitialized());
+
+    // RESET：跳过 CCU 实例释放，保持已初始化，残留清理延后到析构
+    BaseCommResPerDev resetDev(resetPhyId, false);
+    CcuInstanceMgr& resetMgr = resetDev.GetCommEngineMgrProc().GetCcuInstanceProc().GetCcuInstanceMgr();
+    EXPECT_TRUE(resetMgr.IsInitialized());
+    resetDev.GetCommEngineMgrProc().DeInit(ExitProfile::EXIT_PROFILE_RESET);
+    EXPECT_TRUE(resetMgr.IsInitialized());
 }

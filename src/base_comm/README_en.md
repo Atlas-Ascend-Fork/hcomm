@@ -348,6 +348,10 @@ Registered (declaration-order changes, closing a review HIGH):
 - A node builds all its children **in its constructor** (including the reserve fallback
   subtree); getters simply return the member reference. Unlocked `if (nullptr) reset(new)`
   lazy init is a first-access data race and must not be added — no exceptions.
+- At construction, a device subtree (`BaseCommResPerDev`) cascades `Init` down to
+  `CcuInstanceMgr` via `CommEngineMgrProc::Init`
+  (`CommEngineMgrProc::Init -> CcuInstanceProc::Init -> CcuInstanceMgr::Init`). The
+  `reserve_` fallback subtree is not initialized (R9).
 - No re-entry via narrow accessors during construction (deadlock red line, see R2).
 
 #### R7 All call sites go through narrow accessors
