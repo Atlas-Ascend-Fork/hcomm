@@ -139,9 +139,13 @@ HcclResult HostCpuUrmaChannel::GetRemoteMems(uint32_t* memNum, CommMem** remoteM
 
 ChannelStatus HostCpuUrmaChannel::GetStatus()
 {
+    if (channelStatus_ == ChannelStatus::FAILED || channelStatus_ == ChannelStatus::SOCKET_TIMEOUT) {
+        return channelStatus_;
+    }
+
     memTransport_->SetIsHost();
-    ChannelStatus out = TransportStatusToChannelStatus(memTransport_->GetStatus(), local_.ep, GetChannelDesc());
-    return out;
+    channelStatus_ = TransportStatusToChannelStatus(memTransport_->GetStatus(), local_.ep, GetChannelDesc());
+    return channelStatus_;
 }
 
 HcclResult hcomm::HostCpuUrmaChannel::Write(void* dst, const void* src, uint64_t len)

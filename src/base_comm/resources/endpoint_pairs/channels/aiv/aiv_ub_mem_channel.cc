@@ -83,7 +83,12 @@ HcclResult AivUbMemChannel::GetRemoteMems(uint32_t* memNum, CommMem** remoteMem,
 
 ChannelStatus AivUbMemChannel::GetStatus()
 {
-    return TransportStatusToChannelStatus(transport_->GetStatus(), local_.ep, GetChannelDesc());
+    if (channelStatus_ == ChannelStatus::FAILED || channelStatus_ == ChannelStatus::SOCKET_TIMEOUT) {
+        return channelStatus_;
+    }
+
+    channelStatus_ = TransportStatusToChannelStatus(transport_->GetStatus(), local_.ep, GetChannelDesc());
+    return channelStatus_;
 }
 
 HcclResult AivUbMemChannel::UpdateMemInfo(HcommMemHandle* memHandles, uint32_t memHandleNum)
@@ -100,6 +105,7 @@ HcclResult AivUbMemChannel::Clean()
 HcclResult AivUbMemChannel::Resume()
 {
     // 该模式当前不支持N秒快恢
+    channelStatus_ = ChannelStatus::INIT;
     return HCCL_SUCCESS;
 }
 

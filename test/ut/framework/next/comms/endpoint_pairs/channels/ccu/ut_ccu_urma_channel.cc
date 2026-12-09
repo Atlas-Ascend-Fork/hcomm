@@ -153,11 +153,13 @@ TEST_F(CcuUrmaChannelTest, Ut_GetStatus_When_DfxDescribe_Expect_ReadyOrFailed)
     auto ret = ch.GetStatus();
     EXPECT_NE(ret, ChannelStatus::INIT);
 
+    ch.channelStatus_ = ChannelStatus::INIT;
     ch.impl_->transStatus_ = CcuTransport::TransStatus::CONNECT_FAILED;
     ret = ch.GetStatus();
     EXPECT_NE(ret, ChannelStatus::INIT);
 
     // 4. Mock 1：成功
+    ch.channelStatus_ = ChannelStatus::INIT;
     ch.impl_->transStatus_ = CcuTransport::TransStatus::READY;
     MOCKER_CPP(&CcuConnection::Describe, HcclResult(CcuConnection::*)(std::string&))
         .stubs()

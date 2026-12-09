@@ -677,9 +677,10 @@ TEST_F(AicpuTsRoceDevLocChannelTest, Ut_GetStatus_WhenSocketConnectingAndSocketT
         = std::shared_ptr<hccl::HcclSocket>(reinterpret_cast<hccl::HcclSocket*>(0x1), [](hccl::HcclSocket*) {});
 
     MOCKER_CPP(&hccl::HcclSocket::GetStatus).stubs().will(returnValue(hccl::HcclSocketStatus::SOCKET_TIMEOUT));
-    MOCKER_CPP(&hccl::HcclSocket::Close).stubs();
+    MOCKER_CPP(&hccl::HcclSocket::Close).expects(once());
 
     EXPECT_EQ(ch.GetStatus(), ChannelStatus::SOCKET_TIMEOUT);
+    EXPECT_EQ(ch.GetStatus(), ChannelStatus::FAILED);
     EXPECT_EQ(ch.roceStatus_, AicpuTsRoceDevLocChannel::RoceStatus::FAILED);
 }
 
@@ -692,8 +693,9 @@ TEST_F(AicpuTsRoceDevLocChannelTest, Ut_GetStatus_WhenSocketConnectingAndSocketE
         = std::shared_ptr<hccl::HcclSocket>(reinterpret_cast<hccl::HcclSocket*>(0x1), [](hccl::HcclSocket*) {});
 
     MOCKER_CPP(&hccl::HcclSocket::GetStatus).stubs().will(returnValue(hccl::HcclSocketStatus::SOCKET_ERROR));
-    MOCKER_CPP(&hccl::HcclSocket::Close).stubs();
+    MOCKER_CPP(&hccl::HcclSocket::Close).expects(once());
 
+    EXPECT_EQ(ch.GetStatus(), ChannelStatus::FAILED);
     EXPECT_EQ(ch.GetStatus(), ChannelStatus::FAILED);
     EXPECT_EQ(ch.roceStatus_, AicpuTsRoceDevLocChannel::RoceStatus::FAILED);
 }
@@ -732,9 +734,12 @@ TEST_F(AicpuTsRoceDevLocChannelTest, Ut_GetStatus_WhenSocketOkAndBuildFailed_Ret
     ch.dataSocket_
         = std::shared_ptr<hccl::HcclSocket>(reinterpret_cast<hccl::HcclSocket*>(0x1), [](hccl::HcclSocket*) {});
 
-    MOCKER_CPP(&AicpuTsRoceDevLocChannel::BuildDispatcherAndTransport).stubs().will(returnValue(HCCL_E_INTERNAL));
-    MOCKER_CPP(&hccl::HcclSocket::Close).stubs();
+    MOCKER_CPP(&AicpuTsRoceDevLocChannel::BuildDispatcherAndTransport)
+        .expects(once())
+        .will(returnValue(HCCL_E_INTERNAL));
+    MOCKER_CPP(&hccl::HcclSocket::Close).expects(once());
 
+    EXPECT_EQ(ch.GetStatus(), ChannelStatus::FAILED);
     EXPECT_EQ(ch.GetStatus(), ChannelStatus::FAILED);
     EXPECT_EQ(ch.roceStatus_, AicpuTsRoceDevLocChannel::RoceStatus::FAILED);
 }

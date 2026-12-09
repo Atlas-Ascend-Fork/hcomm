@@ -162,6 +162,10 @@ HcclResult AivRoceHostLocChannel::GetRemoteMems(uint32_t* memNum, CommMem** remo
 // 当前AICPU和框架没有改为返回错误码形式，所有暂时使用该方法转换
 ChannelStatus AivRoceHostLocChannel::GetStatus()
 {
+    if (channelStatus_ == ChannelStatus::SOCKET_TIMEOUT || channelStatus_ == ChannelStatus::FAILED) {
+        return ChannelStatus::FAILED;
+    }
+
     ChannelStatus status;
     HcclResult ret = GetStatus(status);
     if (ret != HCCL_SUCCESS && ret != HCCL_E_AGAIN) {
@@ -362,6 +366,7 @@ HcclResult AivRoceHostLocChannel::ConnVecUnpackProc(Hccl::BinaryStream& binarySt
     HCCL_INFO("start unpack conn, connNum=%u, rmtConnNum=%u", connNum_, rmtConnNum);
     if (connNum_ != rmtConnNum) {
         HCCL_ERROR("connNum=%u is not equal to rmtConnNum=%u", connNum_, rmtConnNum);
+        channelStatus_ = ChannelStatus::FAILED;
         return HCCL_E_ROCE_CONNECT;
     }
 
@@ -396,7 +401,11 @@ HcclResult AivRoceHostLocChannel::Clean()
     return HCCL_SUCCESS;
 }
 
-HcclResult AivRoceHostLocChannel::Resume() { return HCCL_SUCCESS; }
+HcclResult AivRoceHostLocChannel::Resume()
+{
+    channelStatus_ = ChannelStatus::INIT;
+    return HCCL_SUCCESS;
+}
 
 std::string AivRoceHostLocChannel::Describe() const
 {

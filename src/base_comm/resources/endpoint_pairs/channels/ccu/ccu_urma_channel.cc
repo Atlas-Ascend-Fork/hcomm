@@ -264,6 +264,10 @@ HcclResult CcuUrmaChannel::GetRemoteMems(uint32_t* memNum, CommMem** remoteMem, 
 ChannelStatus CcuUrmaChannel::GetStatus()
 {
     std::lock_guard<std::mutex> lock(statusMtx_);
+    if (channelStatus_ == ChannelStatus::FAILED || channelStatus_ == ChannelStatus::SOCKET_TIMEOUT
+        || channelStatus_ == ChannelStatus::RES_LOC_UNAVAIL || channelStatus_ == ChannelStatus::RES_RMT_UNAVAIL) {
+        return channelStatus_;
+    }
     return GetStatusLocked();
 }
 
@@ -286,7 +290,8 @@ ChannelStatus CcuUrmaChannel::GetStatusLocked()
 
     if (!impl_) {
         HCCL_ERROR("[%s::%s] failed, impl is nullptr.", channelClassName_, __func__);
-        return ChannelStatus::FAILED;
+        channelStatus_ = ChannelStatus::FAILED;
+        return channelStatus_;
     }
 
     CcuTransport::TransStatus status = impl_->GetStatus();
@@ -301,14 +306,13 @@ ChannelStatus CcuUrmaChannel::GetStatusLocked()
         if (ret != HCCL_SUCCESS) {
             HCCL_ERROR("[%s::%s] Describe channel info failed, ret=%d", channelClassName_, __func__, ret);
             out = ChannelStatus::FAILED;
-            channelStatus_ = out;
         } else {
             channelInfo.append(" TA[RM]"); // 目前TA只支持RM
             HCCL_CONFIG_DEBUG(hccl::HCCL_RES, "%s", channelInfo.c_str());
         }
         isFirstPrintChannelInfo_ = false;
     }
-    return channelStatus_;
+    return out;
 }
 
 // 获取设备逻辑 ID；impl 未建立时返回 -1。
@@ -345,7 +349,12 @@ HcclResult CcuUrmaChannel::Clean()
     return HcclResult::HCCL_SUCCESS;
 }
 
-HcclResult CcuUrmaChannel::Resume() { return HCCL_SUCCESS; }
+HcclResult CcuUrmaChannel::Resume()
+{
+    std::lock_guard<std::mutex> lock(statusMtx_);
+    channelStatus_ = ChannelStatus::INIT;
+    return HCCL_SUCCESS;
+}
 
 uint32_t CcuUrmaChannel::GetDieId() const
 {

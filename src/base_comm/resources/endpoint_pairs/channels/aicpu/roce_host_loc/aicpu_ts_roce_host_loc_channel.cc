@@ -235,6 +235,10 @@ HcclResult AicpuTsRoceHostLocChannel::GetRemoteMems(uint32_t* memNum, CommMem** 
 // 当前AICPU和框架没有改为返回错误码形式，所有暂时使用该方法转换
 ChannelStatus AicpuTsRoceHostLocChannel::GetStatus()
 {
+    if (channelStatus_ == ChannelStatus::SOCKET_TIMEOUT || channelStatus_ == ChannelStatus::FAILED) {
+        return ChannelStatus::FAILED;
+    }
+
     ChannelStatus status;
     HcclResult ret = GetStatus(status);
     if (ret != HCCL_SUCCESS && ret != HCCL_E_AGAIN) {
@@ -282,7 +286,11 @@ HcclResult AicpuTsRoceHostLocChannel::GetStatus(ChannelStatus& status)
 
 HcclResult AicpuTsRoceHostLocChannel::Clean() { return HCCL_SUCCESS; }
 
-HcclResult AicpuTsRoceHostLocChannel::Resume() { return HCCL_SUCCESS; }
+HcclResult AicpuTsRoceHostLocChannel::Resume()
+{
+    channelStatus_ = ChannelStatus::INIT;
+    return HCCL_SUCCESS;
+}
 
 HcclResult AicpuTsRoceHostLocChannel::ProcessStatus()
 {
@@ -589,6 +597,7 @@ HcclResult AicpuTsRoceHostLocChannel::ConnVecUnpackProc(Hccl::BinaryStream& bina
     if (connNum_ != rmtConnNum) {
         HCCL_ERROR(
             "[%s::%s] connNum=%u is not equal to rmtConnNum=%u", channelClassName_, __func__, connNum_, rmtConnNum);
+        channelStatus_ = ChannelStatus::FAILED;
         return HCCL_E_ROCE_CONNECT;
     }
 

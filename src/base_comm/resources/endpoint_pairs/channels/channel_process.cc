@@ -493,9 +493,6 @@ HcclResult ChannelProcess::GetChannelsInfo(
             HCCL_ERROR("[ChannelProcess::%s] Get channel[%u] info failed.", __func__, i);
             return ret;
         }
-        if (statusList[i] == ChannelStatus::FAILED || statusList[i] == ChannelStatus::SOCKET_TIMEOUT) {
-            HCCL_RUN_WARNING("[%s] channel idx[%u] status is abnormal, status[%d]", __func__, i, statusList[i]);
-        }
     }
     PrintChannelStatusDistribution(channelList, listNum, statusList);
     HCCL_DEBUG("[ChannelProcess::%s] SUCCESS.", __func__);

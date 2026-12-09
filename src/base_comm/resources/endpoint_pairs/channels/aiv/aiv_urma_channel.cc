@@ -156,12 +156,15 @@ HcclResult AivUrmaChannel::GetRemoteMems(uint32_t* memNum, CommMem** remoteMem, 
 
 ChannelStatus AivUrmaChannel::GetStatus()
 {
-    if (!IsUboeProtocol()) {
-        return QueryTransportStatus();
-    }
     if (channelStatus_ == ChannelStatus::FAILED || channelStatus_ == ChannelStatus::SOCKET_TIMEOUT) {
         return channelStatus_;
     }
+
+    if (!IsUboeProtocol()) {
+        channelStatus_ = QueryTransportStatus();
+        return channelStatus_;
+    }
+
     if (uboeState_ != UboeState::TRANSPORT) {
         channelStatus_ = ProgressUboeConnectionSetup();
     } else {
@@ -224,6 +227,7 @@ HcclResult AivUrmaChannel::Resume()
     }
     CHK_RET(BuildConnection());
     CHK_RET(BuildBuffer());
+    channelStatus_ = ChannelStatus::INIT;
     return HCCL_SUCCESS;
 }
 

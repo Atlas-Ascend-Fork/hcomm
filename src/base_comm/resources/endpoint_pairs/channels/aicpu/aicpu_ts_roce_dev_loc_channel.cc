@@ -147,6 +147,10 @@ HcclResult AicpuTsRoceDevLocChannel::GetRemoteMems(uint32_t* memNum, CommMem** r
 
 ChannelStatus AicpuTsRoceDevLocChannel::GetStatus()
 {
+    if (channelStatus_ == ChannelStatus::FAILED || channelStatus_ == ChannelStatus::SOCKET_TIMEOUT) {
+        return ChannelStatus::FAILED;
+    }
+
     switch (roceStatus_) {
         case RoceStatus::INIT:
             return ChannelStatus::INIT;
@@ -158,26 +162,32 @@ ChannelStatus AicpuTsRoceDevLocChannel::GetStatus()
             if (dataSocket_->GetStatus() == hccl::HcclSocketStatus::SOCKET_TIMEOUT) {
                 roceStatus_ = RoceStatus::FAILED;
                 dataSocket_->Close();
+                channelStatus_ = ChannelStatus::SOCKET_TIMEOUT;
                 return ChannelStatus::SOCKET_TIMEOUT;
             }
             if (dataSocket_->GetStatus() == hccl::HcclSocketStatus::SOCKET_ERROR) {
                 roceStatus_ = RoceStatus::FAILED;
                 dataSocket_->Close();
+                channelStatus_ = ChannelStatus::FAILED;
                 return ChannelStatus::FAILED;
             }
             return ChannelStatus::INIT; // socket尚未建立连接
         case RoceStatus::SOCKET_OK:
             if (BuildDispatcherAndTransport() == HCCL_SUCCESS) {
                 roceStatus_ = RoceStatus::READY;
+                channelStatus_ = ChannelStatus::READY;
                 return ChannelStatus::READY;
             }
             roceStatus_ = RoceStatus::FAILED;
             dataSocket_->Close();
+            channelStatus_ = ChannelStatus::FAILED;
             return ChannelStatus::FAILED;
         case RoceStatus::READY:
+            channelStatus_ = ChannelStatus::READY;
             return ChannelStatus::READY;
         case RoceStatus::FAILED:
             dataSocket_->Close();
+            channelStatus_ = ChannelStatus::FAILED;
             return ChannelStatus::FAILED;
     }
     return ChannelStatus::INIT;
