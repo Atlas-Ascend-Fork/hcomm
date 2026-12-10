@@ -21,7 +21,7 @@
 namespace Hccl {
 class DevEpMemTable {
 public:
-    // ABI 头（首成员）：kernel 下发侧与查找侧校验，防悬垂/错指针写花 AICPU 堆
+    // ABI 头（首成员）：kernel 下发侧校验，防悬垂/错指针写花 AICPU 堆
     struct AbiHeader {
         uint32_t magic{};
         uint32_t version{};
@@ -46,8 +46,7 @@ public:
 
     HcclResult Update(const LocUbBufLite& entry);
     HcclResult Remove(uint64_t addr, uint64_t size);
-    bool Find(uintptr_t addr, size_t size, LocUbBufLite& out) const;
-    bool FindFirst(LocUbBufLite& out) const;
+    HcclResult Find(uintptr_t addr, size_t size, LocUbBufLite& out) const;
     bool CheckAbi() const;
 
     AbiHeader abi{};

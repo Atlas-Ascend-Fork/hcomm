@@ -331,36 +331,14 @@ RmtRmaBufSliceLite UbTransportLiteImpl::GetRmtRmaBufSliceLite(const RmaBufferLit
     return RmtRmaBufSliceLite(lite.GetAddr(), lite.GetSize(), 0, lite.GetTokenId(), lite.GetTokenValue(), UINT32_MAX);
 }
 
-// 收发按址查表的唯一入口；调用方（primitives / ExecuteBatchTransfer / task cache）经同一虚函数，零改动。
-// 表（DevEpMemTable）为唯一数据来源：本函数仅做适配（判空 + 哨兵 + Find/FindFirst），
-// 算法与数据均在 device 侧表内；旧 channel 私有 locBufferMap 副本已删除。
 HcclResult
 UbTransportLiteImpl::BuildLocRmaBufferLite(const uintptr_t addr, const size_t size, RmaBufferLite& rmaBufferLite)
 {
-    if (UNLIKELY(devEpMemTablePtr_ == 0)) {
-        // 版本化生产端声明的"无表"（host 无表路径）或异常缺表：按址查表为唯一数据来源，快速失败
-        HCCL_ERROR("[UbTransportLiteImpl::%s] ep mem table not inited, tablePtr is null", __func__);
-        return HCCL_E_INTERNAL;
-    }
+    // 表指针由生命周期保证有效：endpoint 创建末端建表并校验，失败即回滚发布；销毁时先销毁残留 channel 再删表。
+    // 本函数位于收发热路径，为性能考虑不做入参校验。
     auto* table = ReinterpretAs<DevEpMemTable*>(devEpMemTablePtr_);
-    // 哨兵校验：表已销毁（endpoint 先于 channel 销毁的异常顺序）时快速失败，而非查野指针
-    if (!table->CheckAbi()) {
-        HCCL_ERROR("[UbTransportLiteImpl::%s] ep mem table bad abi, tablePtr[0x%llx]", __func__, devEpMemTablePtr_);
-        return HCCL_E_INTERNAL;
-    }
     LocUbBufLite hit{};
-    if (table->Find(addr, size, hit)) {
-        rmaBufferLite = RmaBufferLite(addr, size, hit.tokenId, hit.tokenValue);
-        return HCCL_SUCCESS;
-    }
-    // 未命中：保留既有回退语义（WARNING + 借用首条），行为与改造前一致
-    HCCL_WARNING(
-        "[UbTransportLiteImpl::%s] addr[0x%llx], size[0x%llx] not in any range of ep mem table, use the first",
-        __func__, static_cast<u64>(addr), static_cast<u64>(size));
-    if (!table->FindFirst(hit)) {
-        HCCL_ERROR("[UbTransportLiteImpl::%s] ep mem table is empty.", __func__);
-        return HCCL_E_INTERNAL;
-    }
+    CHK_RET(table->Find(addr, size, hit));
     rmaBufferLite = RmaBufferLite(addr, size, hit.tokenId, hit.tokenValue);
     return HCCL_SUCCESS;
 }
