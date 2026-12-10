@@ -10,6 +10,7 @@
 
 #include "coll_comm_aicpu_mgr.h"
 #include "aicpu_init_param.h"
+#include "aicpu_thread_process.h"
 #include "ns_recovery/aicpu/ns_recovery_func_lite.h"
 #include "rtsq_poll/aicpu/coll_rtsq_poll_completion_daemon.h"
 #include "aicpu_daemon_service.h"
@@ -133,6 +134,7 @@ CollCommAicpu* CollCommAicpuMgr::AcquireCommForUse(const std::string& group)
             continue;
         }
         iter->second.isLocked = true;
+        AicpuThreadProcess::GetMutex().lock_shared();
         currentComm_ = iter->second.comm.get();
         HCCL_INFO("[CollCommAicpuMgr][%s]success, group[%s]", __func__, group.c_str());
         return iter->second.comm.get();
@@ -149,6 +151,7 @@ void CollCommAicpuMgr::ReleaseComm(const std::string& group)
     currentComm_ = nullptr;
     if (iter->second.isLocked) {
         iter->second.isLocked = false;
+        AicpuThreadProcess::GetMutex().unlock_shared();
         iter->second.useMtx->unlock();
     }
 }
