@@ -48,6 +48,109 @@ RS_ATTRI_VISI_DEF int RsNdaGetDirectFlag(unsigned int phyId, unsigned int rdevIn
     return ret;
 }
 
+#define UBX_350L_MAINBOARD_ID 0x44
+#define NDA_FW_VER_UNSUPP_MAJOR 30
+#define NDA_FW_VER_UNSUPP_MINOR 5
+#define NDA_FW_VER_UNSUPP_PATCH 2
+#define NDA_FW_VER_UNSUPP_BUILD 15
+
+enum {
+    NDA_FW_VER_FIELD_IDX_0 = 0,
+    NDA_FW_VER_FIELD_IDX_1,
+    NDA_FW_VER_FIELD_IDX_2,
+    NDA_FW_VER_FIELD_IDX_3,
+    NDA_FW_VER_FIELD_NUM,
+};
+
+/*
+ * 按固件版本判断 NDA 是否不支持：30.5.2.15（UBX 入灰版本）以下版本不支持。
+ * 版本无法解析时返回 -EINVAL，由调用方决定后续处理。
+ */
+STATIC int RsGetNdaUnsupportedByFwVer(const char *fwVer, bool *ndaUnsupported)
+{
+    static const int ndaMinFwVersion[NDA_FW_VER_FIELD_NUM] = {
+        NDA_FW_VER_UNSUPP_MAJOR, NDA_FW_VER_UNSUPP_MINOR, NDA_FW_VER_UNSUPP_PATCH, NDA_FW_VER_UNSUPP_BUILD};
+    int ver[NDA_FW_VER_FIELD_NUM] = {0};
+    int num;
+    int i;
+
+    *ndaUnsupported = false;
+
+    num = sscanf_s(fwVer, "%d.%d.%d.%d", &ver[NDA_FW_VER_FIELD_IDX_0], &ver[NDA_FW_VER_FIELD_IDX_1],
+        &ver[NDA_FW_VER_FIELD_IDX_2], &ver[NDA_FW_VER_FIELD_IDX_3]);
+    CHK_PRT_RETURN(num != NDA_FW_VER_FIELD_NUM, hccp_warn_rma("parse fw ver unsuccessful, fwVer:%s", fwVer), -EINVAL);
+
+    for (i = 0; i < NDA_FW_VER_FIELD_NUM; i++) {
+        if (ver[i] != ndaMinFwVersion[i]) {
+            *ndaUnsupported = ver[i] < ndaMinFwVersion[i];
+            break;
+        }
+    }
+    return 0;
+}
+
+/*
+ * 判断本卡是否为 UBX(350L) 机型：该机型上报 PRODUCT_TYPE_950，特征主板 mainboard id 为 0x44。
+ * 注意 0x44 亦出现在 gUbMainboardIdList950 的 A+X Server 分组中，二者同为 950 下的 UB 直连板型；
+ * 命中判定要求 productType 为 950 且 mainboard id 为 0x44，产品类型或 mainboard id
+ * 查询失败时返回非 0，由调用方决定后续处理。
+ */
+STATIC int RsIsUbxMainboard(struct RsRdevCb *rdevCb, bool *isUbx)
+{
+    enum ProductType productType;
+    int64_t mainboardId = 0;
+    int ret;
+
+    *isUbx = false;
+    productType = RsGetProductType((int)rdevCb->rsCb->logicId);
+    /* 产品类型查询失败时按“无法确认机型”处理，避免兼容保护静默失效 */
+    CHK_PRT_RETURN(productType == PRODUCT_TYPE_INVALID,
+        hccp_warn_rma("RsGetProductType unsuccessful, logicId:%u, cannot confirm whether UBX 350L",
+            rdevCb->rsCb->logicId),
+        -EINVAL);
+    if (productType != PRODUCT_TYPE_950) {
+        return 0;
+    }
+
+    ret = DlHalGetDeviceInfo(rdevCb->rsCb->logicId, MODULE_TYPE_SYSTEM, INFO_TYPE_MAINBOARD_ID, &mainboardId);
+    CHK_PRT_RETURN(ret != 0,
+        hccp_warn_rma("DlHalGetDeviceInfo unsuccessful, ret:%d logicId:%u", ret, rdevCb->rsCb->logicId), ret);
+
+    *isUbx = ((uint64_t)mainboardId == UBX_350L_MAINBOARD_ID);
+    return 0;
+}
+
+/*
+ * UBX 350L 机型在 30.5.2.15（UBX 入灰版本）之前的固件不支持 NDA，
+ * 即使网卡扩展能力上报了 NDA 位也需要清除。
+ */
+bool RsNdaUnsupportedOnUbx350L(struct RsRdevCb *rdevCb)
+{
+    bool ndaUnsupported = false;
+    bool isUbx = false;
+    int ret;
+
+    ret = RsIsUbxMainboard(rdevCb, &isUbx);
+    if (ret != 0) {
+        /* 无法确认机型时按 directFlag 区分：仅 UB 直连形态可能为 UBX 350L，
+           保守按不支持 NDA 处理 */
+        hccp_warn_rma("RsIsUbxMainboard unsuccessful, ret:%d logicId:%u directFlag:%d", ret, rdevCb->rsCb->logicId,
+            rdevCb->directFlag);
+        return rdevCb->directFlag == DIRECT_FLAG_UB;
+    }
+    if (!isUbx) {
+        return false;
+    }
+
+    ret = RsGetNdaUnsupportedByFwVer(rdevCb->deviceAttr.fw_ver, &ndaUnsupported);
+    if (ret != 0) {
+        /* 版本解析失败按不支持 NDA 保守处理 */
+        hccp_warn_rma("RsGetNdaUnsupportedByFwVer unsuccessful, ret:%d, treat NDA as unsupported", ret);
+        return true;
+    }
+    return ndaUnsupported;
+}
+
 /*
  * 950 机型（天成 POD / A+K Server / A+X Server）的 D2N UB 直连 mainboard_id 白名单。
  * mainboard_id 取值随 product 不同而不同，须先按 productType 定位分组再匹配 mainboard_id。

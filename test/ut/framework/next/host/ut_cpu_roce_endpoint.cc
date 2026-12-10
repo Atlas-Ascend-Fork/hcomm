@@ -322,7 +322,7 @@ int RaRdevGetAttrMaxTransferStub(void* rdevHandle, struct RdevAttr* attr)
     attr->maxMsgSize = 96U * 1024U * 1024U;
     attr->maxQpWr = 32768U;
     attr->maxCqe = 65535U;
-    attr->isInlineReduceSupported = false;
+    attr->extCap = 0;
     return 0;
 }
 } // namespace
@@ -357,7 +357,7 @@ int RaRdevGetAttrZeroMsgSizeStub(void* rdevHandle, struct RdevAttr* attr)
     attr->maxMsgSize = 0;
     attr->maxQpWr = 32768U;
     attr->maxCqe = 65535U;
-    attr->isInlineReduceSupported = false;
+    attr->extCap = 0;
     return 0;
 }
 } // namespace

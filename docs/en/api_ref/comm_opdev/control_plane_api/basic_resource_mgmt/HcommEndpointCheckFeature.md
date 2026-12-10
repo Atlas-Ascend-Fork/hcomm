@@ -8,10 +8,10 @@
 - Ascend 950PR&950DT products: Supported
 <!-- end id1 -->
 <!-- npu="A3" id2 -->
-- Atlas A3 products: Supported
+- Atlas A3 products: Not supported
 <!-- end id2 -->
 <!-- npu="910b" id3 -->
-- Atlas A2 products: Supported
+- Atlas A2 products: Not supported
 <!-- end id3 -->
 <!-- npu="910" id4 -->
 - Atlas training products: Not supported
@@ -26,7 +26,9 @@ Queries whether a specified network endpoint supports a certain feature, without
 
 By passing in the endpoint description and the feature type, it queries whether the underlying hardware/network driver supports the feature, and returns the result through the value parameter. This API is mainly used for capability detection before creating an endpoint, so that the upper layer can select different communication strategies based on hardware capabilities.
 
-Currently, only the NPU Direct RDMA Async (NDA) feature can be queried.
+The following features can be queried: NPU Direct RDMA Async (NDA), Host NIC Proxy (PROXY), NDA Inline-Reduce, and Proxy Inline-Reduce.
+
+The caller can query each feature by calling this API separately. The capability information is cached per rdmaHandle, so subsequent queries reuse the cache instead of accessing the hardware again.
 
 ## Function Prototype
 
@@ -48,8 +50,10 @@ HcommResult HcommEndpointCheckFeature(HcommEndpointFeatureType featureType, cons
 
 ## Constraints
 
+- When querying **HCOMM_ENDPOINT_FEATURE_NDA**, **HCOMM_ENDPOINT_FEATURE_PROXY**, **HCOMM_ENDPOINT_FEATURE_NDA_INLINEREDUCE**, or **HCOMM_ENDPOINT_FEATURE_PROXY_INLINEREDUCE**, only Ascend 950 and later products are supported. Other products return **5 (HCCL_E_NOT_SUPPORT)**.
 - You do not need to create an endpoint before calling this API. You only need to fill in the **EndpointDesc** description information.
-- When querying the **HCOMM_ENDPOINT_FEATURE_NDA** feature, the protocol in **EndpointDesc** must be **COMM_PROTOCOL_ROCE** and the endpoint location type must be **ENDPOINT_LOC_TYPE_HOST**. Otherwise, **false** is returned.
+- When querying the **HCOMM_ENDPOINT_FEATURE_NDA**, **HCOMM_ENDPOINT_FEATURE_PROXY**, **HCOMM_ENDPOINT_FEATURE_NDA_INLINEREDUCE**, or **HCOMM_ENDPOINT_FEATURE_PROXY_INLINEREDUCE** feature, the protocol in **EndpointDesc** must be **COMM_PROTOCOL_ROCE** and the endpoint location type must be **ENDPOINT_LOC_TYPE_HOST**. Otherwise, **false** is returned.
+- If an unsupported **featureType** is passed, the API returns **0 (HCCL_SUCCESS)** and **false**, which is compatible with feature enumeration values added in later versions.
 - This API is mainly used in the capability detection phase and should not be called frequently during communication.
 
 ## Example

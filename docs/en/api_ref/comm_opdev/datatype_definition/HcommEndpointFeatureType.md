@@ -10,7 +10,11 @@ Defines the underlying feature types, used to specify the feature type to be que
 
 ```c
 typedef enum {
-    HCOMM_ENDPOINT_FEATURE_INVALID = -1,       /* Invalid feature type. Configuration is not supported. */
-    HCOMM_ENDPOINT_FEATURE_NDA = 0,            /* NPU Direct RDMA Async feature. */
+    HCOMM_ENDPOINT_FEATURE_INVALID = -1,           /* Invalid feature type. Configuration is not supported. */
+    HCOMM_ENDPOINT_FEATURE_NDA = 0,                /* NPU Direct RDMA Async feature. */
+    HCOMM_ENDPOINT_FEATURE_PROXY_INLINEREDUCE = 1, /* Host NIC Proxy Inline-Reduce feature. */
+    HCOMM_ENDPOINT_FEATURE_INLINE_REDUCE = HCOMM_ENDPOINT_FEATURE_PROXY_INLINEREDUCE, /* Host NIC Inline-Reduce feature, equivalent to Proxy Inline-Reduce. */
+    HCOMM_ENDPOINT_FEATURE_NDA_INLINEREDUCE = 2,   /* Host NIC NDA Inline-Reduce feature. */
+    HCOMM_ENDPOINT_FEATURE_PROXY = 3,              /* Host NIC Proxy feature. */
 } HcommEndpointFeatureType;
 ```

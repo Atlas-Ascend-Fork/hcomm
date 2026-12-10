@@ -14,6 +14,7 @@
 #include "socket_handle_manager.h"
 #include "orion_adapter_rts.h"
 #include "orion_adapter_hccp.h"
+#include "hccp.h"
 #include "exception_util.h"
 #include "internal_exception.h"
 #include "log.h"
@@ -291,6 +292,42 @@ HcclResult RdmaHandleManager::GetRtpEnable(RdmaHandle rdmaHandle, bool& result)
     return HcclResult::HCCL_SUCCESS;
 }
 
+HcclResult RdmaHandleManager::GetEndpointFeatureCapability(RdmaHandle rdmaHandle, EndpointFeatureCapability& capability)
+{
+    std::lock_guard<std::mutex> lock(managerMutex);
+
+    if (rdmaHandle == nullptr) {
+        HCCL_ERROR("[%s] rdmaHandle is nullptr, please check input.", __func__);
+        return HcclResult::HCCL_E_PTR;
+    }
+
+    auto it = endpointFeatureCapabilityMap.find(rdmaHandle);
+    if (it != endpointFeatureCapabilityMap.end()) {
+        capability = it->second;
+        return HcclResult::HCCL_SUCCESS;
+    }
+
+    // extCap 是网卡扩展能力的唯一对外表达，NDA/NDR 及其 INLINE_REDUCE 能力位统一来源于此
+    struct RdevAttr rdevAttr {};
+    s32 ret = RaRdevGetAttr(rdmaHandle, &rdevAttr);
+    if (ret != 0) {
+        // 底层查询失败时不写缓存，直接返回错误码，避免调用方把底层故障误判为“特性不支持”
+        HCCL_ERROR("[%s] failed to get rdev attr, ret[%d]", __func__, ret);
+        return HcclResult::HCCL_E_INTERNAL;
+    }
+
+    EndpointFeatureCapability cap{};
+    cap.ndaSupported = ((rdevAttr.extCap & HCCP_EXT_CAP_DEV_NDA) != 0);
+    cap.ndrSupported = ((rdevAttr.extCap & HCCP_EXT_CAP_DEV_NDR) != 0);
+    cap.ndaInlineReduceSupported = ((rdevAttr.extCap & HCCP_EXT_CAP_DEV_NDA_INLINE_REDUCE) != 0);
+    cap.ndrInlineReduceSupported = ((rdevAttr.extCap & HCCP_EXT_CAP_DEV_NDR_INLINE_REDUCE) != 0);
+
+    // 仅在底层查询成功时才缓存，后续同 handle 查询直接复用
+    endpointFeatureCapabilityMap[rdmaHandle] = cap;
+    capability = cap;
+    return HcclResult::HCCL_SUCCESS;
+}
+
 std::pair<TokenIdHandle, uint32_t>
 RdmaHandleManager::GetTokenIdInfo(RdmaHandle rdmaHandle, const BufferKey<uintptr_t, u64>& bufKey)
 {
@@ -375,6 +412,7 @@ void RdmaHandleManager::DestroyAll()
     rdmaHandleMap.clear();
     DieAndFuncIdMap.clear();
     RtpEnableMap.clear();
+    endpointFeatureCapabilityMap.clear();
     jfcHandleMap.clear();
     cqInfoMap.clear();
     netWorkModeMap.clear();
@@ -534,6 +572,7 @@ void RdmaHandleManager::CleanupAuxiliaryMaps(RdmaHandle handle)
 {
     DieAndFuncIdMap.erase(handle);
     RtpEnableMap.erase(handle);
+    endpointFeatureCapabilityMap.erase(handle);
 }
 
 void RdmaHandleManager::CleanupSingleHandle(const HandleInfo& info)

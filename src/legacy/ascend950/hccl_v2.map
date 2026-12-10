@@ -435,6 +435,7 @@ global:
         "Hccl::RdmaHandleManager::GetByAddr(unsigned int, Hccl::LinkProtoType const&, Hccl::IpAddress&, Hccl::PortDeploymentType)";
         "Hccl::RdmaHandleManager::GetByIp(unsigned int, Hccl::IpAddress const&)";
         "Hccl::RdmaHandleManager::GetEidByIpv4Addr(Hccl::IpAddress const&, Hccl::IpAddress&)";
+        "Hccl::RdmaHandleManager::GetEndpointFeatureCapability(void*, Hccl::EndpointFeatureCapability&)";
         "Hccl::RdmaHandleManager::GetInstance()";
         "Hccl::RdmaHandleManager::GetJfcHandle(void*, Hccl::CqCreateInfo&, Hccl::HrtUbJfcMode)";
         "Hccl::RdmaHandleManager::GetRtpEnable(void*, bool&)";

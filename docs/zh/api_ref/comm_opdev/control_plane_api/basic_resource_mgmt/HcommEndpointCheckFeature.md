@@ -24,7 +24,9 @@
 
 通过传入端点描述信息和特性类型，查询底层硬件/网络驱动是否支持该特性，结果通过value参数返回。该接口主要用于在创建端点之前进行能力探测，以便上层根据硬件能力选择不同的通信策略。
 
-当前支持查询NDA（NPU Direct RDMA Async）和Inline-Reduce（主机网卡内联归约）两种特性。
+当前支持查询NDA（NPU Direct RDMA Async）、Proxy（Host网卡Proxy特性）、NDA Inline-Reduce和Proxy Inline-Reduce（主机网卡内联归约）四种特性。
+
+调用方可对每种特性分别调用本接口查询；底层能力信息在rdmaHandle维度缓存，首次查询后再次查询直接复用缓存，不会重复访问硬件。
 
 ## 函数原型
 
@@ -46,9 +48,9 @@ HcommResult：接口成功返回0（HCCL_SUCCESS）；返回5（HCCL_E_NOT_SUPPO
 
 ## 约束说明
 
-- 设备代际判断优先于协议/位置校验：查询HCOMM_ENDPOINT_FEATURE_NDA与HCOMM_ENDPOINT_FEATURE_INLINE_REDUCE特性时，仅支持[产品支持情况](#产品支持情况)中标注“支持”的产品；未标注“支持”的产品调用统一返回5（HCCL_E_NOT_SUPPORT），不进入协议/位置校验。
-- 在[产品支持情况](#产品支持情况)中标注“支持”的产品上，查询上述两种特性时，EndpointDesc的协议需为COMM_PROTOCOL_ROCE、端点位置类型需为ENDPOINT_LOC_TYPE_HOST，否则返回0（HCCL_SUCCESS）且value为false。
+- 查询HCOMM_ENDPOINT_FEATURE_NDA、HCOMM_ENDPOINT_FEATURE_PROXY、HCOMM_ENDPOINT_FEATURE_NDA_INLINEREDUCE与HCOMM_ENDPOINT_FEATURE_PROXY_INLINEREDUCE特性时，仅支持Ascend 950系列及后续代际产品，其他产品型号调用返回5（HCCL_E_NOT_SUPPORT）。
 - 调用前无需创建Endpoint，仅需填充EndpointDesc描述信息。
+- 查询HCOMM_ENDPOINT_FEATURE_NDA、HCOMM_ENDPOINT_FEATURE_PROXY、HCOMM_ENDPOINT_FEATURE_NDA_INLINEREDUCE与HCOMM_ENDPOINT_FEATURE_PROXY_INLINEREDUCE特性时，EndpointDesc中的协议需为COMM_PROTOCOL_ROCE，端点位置类型需为ENDPOINT_LOC_TYPE_HOST，否则返回false。
 - featureType传入不支持的值时，返回0（HCCL_SUCCESS）且value为false，兼容调用方使用后续版本新增的特性枚举值。
 - 返回5（HCCL_E_NOT_SUPPORT）仅表示设备不支持本接口，调用方应按“不支持该特性”处理并回退到其他通信方式，而非当作失败中断。
 - 该接口主要用于能力探测阶段，不应在通信过程中频繁调用。
@@ -87,9 +89,9 @@ EndpointDesc endpointDesc;
 // 参考HcommEndpointCreate进行EndpointDesc的填充
 ...
 
-// 查询是否支持Inline-Reduce特性
+// 查询是否支持Proxy Inline-Reduce特性（其余特性按需分别调用查询）
 bool isInlineSupported = false;
-HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_INLINE_REDUCE, &endpointDesc, &isInlineSupported);
+HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_PROXY_INLINEREDUCE, &endpointDesc, &isInlineSupported);
 if (ret == HCCL_E_NOT_SUPPORT) {
     // 设备不支持本接口，value无实际含义，按不支持处理并回退
     isInlineSupported = false;

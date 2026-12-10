@@ -628,6 +628,20 @@ int RaNdaGetDirectFlag(void* rdmaHandle, int* directFlag)
     return 0;
 }
 
+int RaRdevGetAttr(void* rdevHandle, struct RdevAttr* attr)
+{
+    (void)rdevHandle;
+    if (attr == nullptr) {
+        return -1;
+    }
+    attr->status = PORT_STATUS_ACTIVE;
+    attr->maxMsgSize = 256U * 1024U * 1024U;
+    attr->maxQpWr = 32768U;
+    attr->maxCqe = 65535U;
+    attr->extCap = 0;
+    return 0;
+}
+
 int RaNdaCqCreate(void* rdmaHandle, struct NdaCqInitAttr* attr, struct NdaCqInfo* info, void** cqHandle) { return 0; }
 
 int RaNdaCqDestroy(void* rdmaHandle, void* cqHandle) { return 0; }

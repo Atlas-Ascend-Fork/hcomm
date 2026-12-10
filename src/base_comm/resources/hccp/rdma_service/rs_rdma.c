@@ -33,6 +33,7 @@
 #include "dl_ibv_extend_function.h"
 #include "rs_drv_socket.h"
 #include "rs_drv_rdma.h"
+#include "rs_nda.h"
 #include "rs_rdma.h"
 
 unsigned int gRsSendWrNum = 0;
@@ -1375,12 +1376,16 @@ RS_ATTRI_VISI_DEF int RsRdevGetAttr(unsigned int phyId, unsigned int rdevIndex, 
     attr->maxQpWr = rdevCb->deviceAttr.max_qp_wr;
     attr->maxCqe = rdevCb->deviceAttr.max_cqe;
 
-    // extDevCap 由 RsIbvQueryDeviceExtend 查询所得；仅当 D2N 直连形态为 UB 且网卡扩展能力支持 INLINE REDUCE 时才置位
-    attr->isInlineReduceSupported = ((rdevCb->directFlag == DIRECT_FLAG_UB) &&
-                                     ((rdevCb->extDevCap & IBV_EXTEND_DEV_NDR_INLINE_REDUCE) != 0));
+    attr->extCap = rdevCb->extDevCap;
+    if (((attr->extCap & (uint32_t)IBV_EXTEND_DEV_NDA) != 0) && RsNdaUnsupportedOnUbx350L(rdevCb)) {
+        /* UBX 350L 老固件不支持 NDA，清除对应能力位 */
+        hccp_warn_rma("UBX 350L fw:%s does not support NDA, clear NDA cap, phyId:%u rdevIndex:%u",
+            rdevCb->deviceAttr.fw_ver, phyId, rdevIndex);
+        attr->extCap &= ~(uint32_t)IBV_EXTEND_DEV_NDA;
+    }
 
-    hccp_dbg("phyId:%u status:%u maxMsgSize:%u maxQpWr:%u maxCqe:%u isInlineReduceSupported:%d", phyId, attr->status,
-        attr->maxMsgSize, attr->maxQpWr, attr->maxCqe, attr->isInlineReduceSupported);
+    hccp_dbg("phyId:%u status:%u maxMsgSize:%u maxQpWr:%u maxCqe:%u extCap:0x%x", phyId, attr->status, attr->maxMsgSize,
+        attr->maxQpWr, attr->maxCqe, attr->extCap);
     return 0;
 }
 
