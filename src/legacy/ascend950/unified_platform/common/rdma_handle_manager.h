@@ -38,6 +38,14 @@ struct HandleInfo {
     u32 protoIndex;
 };
 
+// 单个 rdmaHandle 的底层特性能力快照，首次查询后缓存复用
+struct EndpointFeatureCapability {
+    bool ndaSupported{false};
+    bool ndrSupported{false};
+    bool ndaInlineReduceSupported{false};
+    bool ndrInlineReduceSupported{false};
+};
+
 class RdmaHandleManager {
 public:
     static RdmaHandleManager& GetInstance();
@@ -52,6 +60,7 @@ public:
     JfcHandle GetJfcHandleAndCqInfo(RdmaHandle rdmaHandle, CqCreateInfo& cqInfo, HrtUbJfcMode jfcMode);
     std::pair<uint32_t, uint32_t> GetDieAndFuncId(RdmaHandle rdmaHandle);
     HcclResult GetRtpEnable(RdmaHandle rdmaHandle, bool& result);
+    HcclResult GetEndpointFeatureCapability(RdmaHandle rdmaHandle, EndpointFeatureCapability& capability);
 
     std::pair<TokenIdHandle, uint32_t> GetTokenIdInfo(RdmaHandle rdmaHandle, const BufferKey<uintptr_t, u64>& bufKey);
     void PutTokenIdInfo(RdmaHandle rdmaHandle, const BufferKey<uintptr_t, u64>& bufKey, TokenIdHandle tokenIdHandle);
@@ -78,6 +87,8 @@ private:
     std::unordered_map<RdmaHandle, std::pair<uint32_t, uint32_t>> DieAndFuncIdMap;
 
     std::unordered_map<RdmaHandle, bool> RtpEnableMap;
+
+    std::unordered_map<RdmaHandle, EndpointFeatureCapability> endpointFeatureCapabilityMap;
 
     std::unordered_map<RdmaHandle, std::unique_ptr<TokenInfoManager>> tokenInfoMap;
 

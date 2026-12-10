@@ -982,11 +982,13 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_SupportedFeature_Expect
     u32 devPhyId = 0;
     MOCKER(hrtGetDevicePhyIdByIndex).stubs().with(mockcpp::any(), outBound(devPhyId)).will(returnValue(HCCL_SUCCESS));
 
-    void* fakeRdmaHandle = reinterpret_cast<void*>(0x12345678);
+    // 每个用例使用独立假 rdmaHandle，避免 RdmaHandleManager 能力缓存跨用例命中导致互相影响
+    void* fakeRdmaHandle = reinterpret_cast<void*>(0x12345601);
     MOCKER_CPP(&Hccl::RdmaHandleManager::GetByAddr).stubs().will(returnValue(fakeRdmaHandle));
 
-    s32 directFlag = DIRECT_FLAG_PCIE;
-    MOCKER(RaNdaGetDirectFlag).stubs().with(mockcpp::any(), outBoundP(&directFlag)).will(returnValue(0));
+    struct RdevAttr rdevAttr {};
+    rdevAttr.extCap = HCCP_EXT_CAP_DEV_NDA;
+    MOCKER(RaRdevGetAttr).stubs().with(mockcpp::any(), outBoundP(&rdevAttr, sizeof(rdevAttr))).will(returnValue(0));
 
     bool value = false;
     HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_NDA, &endpointDesc, &value);
@@ -994,7 +996,7 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_SupportedFeature_Expect
     EXPECT_EQ(value, true);
 }
 
-TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_InlineReduceUB_Expect_True)
+TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_NdrExtCap_Expect_True)
 {
     MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
 
@@ -1014,20 +1016,22 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_InlineReduceUB_Expect_T
     u32 devPhyId = 0;
     MOCKER(hrtGetDevicePhyIdByIndex).stubs().with(mockcpp::any(), outBound(devPhyId)).will(returnValue(HCCL_SUCCESS));
 
-    void* fakeRdmaHandle = reinterpret_cast<void*>(0x12345678);
+    // 每个用例使用独立假 rdmaHandle，避免 RdmaHandleManager 能力缓存跨用例命中导致互相影响
+    void* fakeRdmaHandle = reinterpret_cast<void*>(0x12345609);
     MOCKER_CPP(&Hccl::RdmaHandleManager::GetByAddr).stubs().will(returnValue(fakeRdmaHandle));
 
+    // 仅 NDR 能力位置位，验证 NDR 单特性映射分支
     struct RdevAttr rdevAttr {};
-    rdevAttr.isInlineReduceSupported = true;
+    rdevAttr.extCap = HCCP_EXT_CAP_DEV_NDR;
     MOCKER(RaRdevGetAttr).stubs().with(mockcpp::any(), outBoundP(&rdevAttr, sizeof(rdevAttr))).will(returnValue(0));
 
     bool value = false;
-    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_INLINE_REDUCE, &endpointDesc, &value);
+    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_PROXY, &endpointDesc, &value);
     EXPECT_EQ(ret, HCCL_SUCCESS);
     EXPECT_EQ(value, true);
 }
 
-TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_InlineReducePCIE_Expect_False)
+TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_NdaInlineReduceExtCap_Expect_True)
 {
     MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
 
@@ -1047,15 +1051,85 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_InlineReducePCIE_Expect
     u32 devPhyId = 0;
     MOCKER(hrtGetDevicePhyIdByIndex).stubs().with(mockcpp::any(), outBound(devPhyId)).will(returnValue(HCCL_SUCCESS));
 
-    void* fakeRdmaHandle = reinterpret_cast<void*>(0x12345678);
+    // 每个用例使用独立假 rdmaHandle，避免 RdmaHandleManager 能力缓存跨用例命中导致互相影响
+    void* fakeRdmaHandle = reinterpret_cast<void*>(0x1234560A);
     MOCKER_CPP(&Hccl::RdmaHandleManager::GetByAddr).stubs().will(returnValue(fakeRdmaHandle));
 
+    // 仅 NDA_INLINE_REDUCE 能力位置位，验证 NDA_INLINE_REDUCE 单特性映射分支
     struct RdevAttr rdevAttr {};
-    rdevAttr.isInlineReduceSupported = false;
+    rdevAttr.extCap = HCCP_EXT_CAP_DEV_NDA_INLINE_REDUCE;
     MOCKER(RaRdevGetAttr).stubs().with(mockcpp::any(), outBoundP(&rdevAttr, sizeof(rdevAttr))).will(returnValue(0));
 
     bool value = false;
-    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_INLINE_REDUCE, &endpointDesc, &value);
+    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_NDA_INLINEREDUCE, &endpointDesc, &value);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(value, true);
+}
+
+TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_NdrInlineReduceExtCap_Expect_True)
+{
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+
+    EndpointDesc endpointDesc{};
+    (void)memset_s(&endpointDesc, sizeof(endpointDesc), 0, sizeof(endpointDesc));
+    endpointDesc.protocol = COMM_PROTOCOL_ROCE;
+    endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
+    endpointDesc.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+
+    MOCKER(hcomm::CommAddrToIpAddress).stubs().will(returnValue(HCCL_SUCCESS));
+
+    s32 devId = 0;
+    MOCKER(hrtGetDevice).stubs().with(outBoundP(&devId)).will(returnValue(HCCL_SUCCESS));
+
+    MOCKER_CPP(&Hccl::HccpPeerManager::Init).stubs().with(mockcpp::any()).will(ignoreReturnValue());
+
+    u32 devPhyId = 0;
+    MOCKER(hrtGetDevicePhyIdByIndex).stubs().with(mockcpp::any(), outBound(devPhyId)).will(returnValue(HCCL_SUCCESS));
+
+    // 每个用例使用独立假 rdmaHandle，避免 RdmaHandleManager 能力缓存跨用例命中导致互相影响
+    void* fakeRdmaHandle = reinterpret_cast<void*>(0x12345602);
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByAddr).stubs().will(returnValue(fakeRdmaHandle));
+
+    struct RdevAttr rdevAttr {};
+    rdevAttr.extCap = HCCP_EXT_CAP_DEV_NDR_INLINE_REDUCE;
+    MOCKER(RaRdevGetAttr).stubs().with(mockcpp::any(), outBoundP(&rdevAttr, sizeof(rdevAttr))).will(returnValue(0));
+
+    bool value = false;
+    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_PROXY_INLINEREDUCE, &endpointDesc, &value);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(value, true);
+}
+
+TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_NdrInlineReduceCapAbsent_Expect_False)
+{
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+
+    EndpointDesc endpointDesc{};
+    (void)memset_s(&endpointDesc, sizeof(endpointDesc), 0, sizeof(endpointDesc));
+    endpointDesc.protocol = COMM_PROTOCOL_ROCE;
+    endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
+    endpointDesc.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+
+    MOCKER(hcomm::CommAddrToIpAddress).stubs().will(returnValue(HCCL_SUCCESS));
+
+    s32 devId = 0;
+    MOCKER(hrtGetDevice).stubs().with(outBoundP(&devId)).will(returnValue(HCCL_SUCCESS));
+
+    MOCKER_CPP(&Hccl::HccpPeerManager::Init).stubs().with(mockcpp::any()).will(ignoreReturnValue());
+
+    u32 devPhyId = 0;
+    MOCKER(hrtGetDevicePhyIdByIndex).stubs().with(mockcpp::any(), outBound(devPhyId)).will(returnValue(HCCL_SUCCESS));
+
+    // 每个用例使用独立假 rdmaHandle，避免 RdmaHandleManager 能力缓存跨用例命中导致互相影响
+    void* fakeRdmaHandle = reinterpret_cast<void*>(0x12345603);
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByAddr).stubs().will(returnValue(fakeRdmaHandle));
+
+    struct RdevAttr rdevAttr {};
+    rdevAttr.extCap = 0;
+    MOCKER(RaRdevGetAttr).stubs().with(mockcpp::any(), outBoundP(&rdevAttr, sizeof(rdevAttr))).will(returnValue(0));
+
+    bool value = false;
+    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_PROXY_INLINEREDUCE, &endpointDesc, &value);
     EXPECT_EQ(ret, HCCL_SUCCESS);
     EXPECT_EQ(value, false);
 }
@@ -1087,7 +1161,7 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_DeviceNot950_Expect_Not
     endpointDesc.commAddr.type = COMM_ADDR_TYPE_IP_V4;
 
     bool value = false;
-    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_INLINE_REDUCE, &endpointDesc, &value);
+    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_PROXY_INLINEREDUCE, &endpointDesc, &value);
     EXPECT_EQ(ret, HCCL_E_NOT_SUPPORT);
     EXPECT_EQ(value, false);
 }
@@ -1128,15 +1202,16 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_Device960_Expect_Suppor
     u32 devPhyId = 0;
     MOCKER(hrtGetDevicePhyIdByIndex).stubs().with(mockcpp::any(), outBound(devPhyId)).will(returnValue(HCCL_SUCCESS));
 
-    void* fakeRdmaHandle = reinterpret_cast<void*>(0x12345678);
+    // 每个用例使用独立假 rdmaHandle，避免 RdmaHandleManager 能力缓存跨用例命中导致互相影响
+    void* fakeRdmaHandle = reinterpret_cast<void*>(0x12345604);
     MOCKER_CPP(&Hccl::RdmaHandleManager::GetByAddr).stubs().will(returnValue(fakeRdmaHandle));
 
     struct RdevAttr rdevAttr {};
-    rdevAttr.isInlineReduceSupported = true;
+    rdevAttr.extCap = HCCP_EXT_CAP_DEV_NDR_INLINE_REDUCE;
     MOCKER(RaRdevGetAttr).stubs().with(mockcpp::any(), outBoundP(&rdevAttr, sizeof(rdevAttr))).will(returnValue(0));
 
     bool value = false;
-    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_INLINE_REDUCE, &endpointDesc, &value);
+    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_PROXY_INLINEREDUCE, &endpointDesc, &value);
     EXPECT_EQ(ret, HCCL_SUCCESS);
     EXPECT_EQ(value, true);
 }
@@ -1161,11 +1236,13 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_NdaDevice960_Expect_Sup
     u32 devPhyId = 0;
     MOCKER(hrtGetDevicePhyIdByIndex).stubs().with(mockcpp::any(), outBound(devPhyId)).will(returnValue(HCCL_SUCCESS));
 
-    void* fakeRdmaHandle = reinterpret_cast<void*>(0x12345678);
+    // 每个用例使用独立假 rdmaHandle，避免 RdmaHandleManager 能力缓存跨用例命中导致互相影响
+    void* fakeRdmaHandle = reinterpret_cast<void*>(0x12345605);
     MOCKER_CPP(&Hccl::RdmaHandleManager::GetByAddr).stubs().will(returnValue(fakeRdmaHandle));
 
-    s32 directFlag = DIRECT_FLAG_PCIE;
-    MOCKER(RaNdaGetDirectFlag).stubs().with(mockcpp::any(), outBoundP(&directFlag)).will(returnValue(0));
+    struct RdevAttr rdevAttr {};
+    rdevAttr.extCap = HCCP_EXT_CAP_DEV_NDA;
+    MOCKER(RaRdevGetAttr).stubs().with(mockcpp::any(), outBoundP(&rdevAttr, sizeof(rdevAttr))).will(returnValue(0));
 
     bool value = false;
     HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_NDA, &endpointDesc, &value);
@@ -1196,7 +1273,7 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_GetByAddrNull_Expect_EP
     MOCKER_CPP(&Hccl::RdmaHandleManager::GetByAddr).stubs().will(returnValue(static_cast<RdmaHandle>(nullptr)));
 
     bool value = false;
-    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_INLINE_REDUCE, &endpointDesc, &value);
+    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_PROXY_INLINEREDUCE, &endpointDesc, &value);
     EXPECT_EQ(ret, HCCL_E_PTR);
     EXPECT_EQ(value, false);
 }
@@ -1221,15 +1298,61 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_RaRdevGetAttrFailed_Exp
     u32 devPhyId = 0;
     MOCKER(hrtGetDevicePhyIdByIndex).stubs().with(mockcpp::any(), outBound(devPhyId)).will(returnValue(HCCL_SUCCESS));
 
-    void* fakeRdmaHandle = reinterpret_cast<void*>(0x12345678);
+    // 每个用例使用独立假 rdmaHandle，避免 RdmaHandleManager 能力缓存跨用例命中导致互相影响
+    void* fakeRdmaHandle = reinterpret_cast<void*>(0x12345607);
     MOCKER_CPP(&Hccl::RdmaHandleManager::GetByAddr).stubs().will(returnValue(fakeRdmaHandle));
 
+    // RaRdevGetAttr（能力来源）查询失败，特性查询统一报错
     MOCKER(RaRdevGetAttr).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(-1));
 
     bool value = false;
-    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_INLINE_REDUCE, &endpointDesc, &value);
+    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_PROXY_INLINEREDUCE, &endpointDesc, &value);
     EXPECT_EQ(ret, HCCL_E_INTERNAL);
     EXPECT_EQ(value, false);
+}
+
+// 同一 rdmaHandle 二次查询命中缓存：底层 RaRdevGetAttr 只查询一次
+TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_SameHandleTwice_Expect_CacheHit)
+{
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+
+    EndpointDesc endpointDesc{};
+    (void)memset_s(&endpointDesc, sizeof(endpointDesc), 0, sizeof(endpointDesc));
+    endpointDesc.protocol = COMM_PROTOCOL_ROCE;
+    endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
+    endpointDesc.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+
+    MOCKER(hcomm::CommAddrToIpAddress).stubs().will(returnValue(HCCL_SUCCESS));
+
+    s32 devId = 0;
+    MOCKER(hrtGetDevice).stubs().with(outBoundP(&devId)).will(returnValue(HCCL_SUCCESS));
+
+    MOCKER_CPP(&Hccl::HccpPeerManager::Init).stubs().with(mockcpp::any()).will(ignoreReturnValue());
+
+    u32 devPhyId = 0;
+    MOCKER(hrtGetDevicePhyIdByIndex).stubs().with(mockcpp::any(), outBound(devPhyId)).will(returnValue(HCCL_SUCCESS));
+
+    // 每个用例使用独立假 rdmaHandle，避免 RdmaHandleManager 能力缓存跨用例命中导致互相影响
+    void* fakeRdmaHandle = reinterpret_cast<void*>(0x12345608);
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByAddr).stubs().will(returnValue(fakeRdmaHandle));
+
+    struct RdevAttr rdevAttr {};
+    rdevAttr.extCap = HCCP_EXT_CAP_DEV_NDA;
+    // 同一 handle 二次查询应命中缓存，底层仅查询一次
+    MOCKER(RaRdevGetAttr)
+        .expects(exactly(1))
+        .with(mockcpp::any(), outBoundP(&rdevAttr, sizeof(rdevAttr)))
+        .will(returnValue(0));
+
+    bool value = false;
+    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_NDA, &endpointDesc, &value);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(value, true);
+
+    value = false;
+    ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_NDA, &endpointDesc, &value);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(value, true);
 }
 
 TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_GetDeviceTypeFailed_Expect_EInternal)
@@ -1244,7 +1367,7 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_GetDeviceTypeFailed_Exp
     endpointDesc.commAddr.type = COMM_ADDR_TYPE_IP_V4;
 
     bool value = false;
-    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_INLINE_REDUCE, &endpointDesc, &value);
+    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_PROXY_INLINEREDUCE, &endpointDesc, &value);
     EXPECT_EQ(ret, HCCL_E_INTERNAL);
     EXPECT_EQ(value, false);
 }

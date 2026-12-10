@@ -306,6 +306,17 @@ enum PortStatus {
 
 /**
  * @ingroup librdma
+ * extended device capability
+ */
+enum {
+    HCCP_EXT_CAP_DEV_NDR = 1U << 0,               /* 网卡设备支持NDR */
+    HCCP_EXT_CAP_DEV_NDA = 1U << 1,               /* 网卡设备支持NDA */
+    HCCP_EXT_CAP_DEV_NDR_INLINE_REDUCE = 1U << 2, /* 网卡设备支持NDR INLINE REDUCE */
+    HCCP_EXT_CAP_DEV_NDA_INLINE_REDUCE = 1U << 3, /* 网卡设备支持NDA INLINE REDUCE */
+};
+
+/**
+ * @ingroup librdma
  * rdev attribute
  */
 struct RdevAttr {
@@ -317,7 +328,7 @@ struct RdevAttr {
     };
     uint32_t maxQpWr;
     uint32_t maxCqe;
-    bool isInlineReduceSupported;
+    uint32_t extCap; /* 网卡扩展能力，取值见 HCCP_EXT_CAP_DEV_* */
 };
 
 /**

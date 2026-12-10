@@ -51,6 +51,20 @@
 #include "rs_epoll.h"
 #include "tc_ut_rs.h"
 
+/* extCap 对外枚举与 ibv_extend 能力位必须逐位一致，防止任一侧新增或调整取值后静默错位 */
+_Static_assert(
+    (uint32_t)HCCP_EXT_CAP_DEV_NDR == (uint32_t)IBV_EXTEND_DEV_NDR,
+    "HCCP_EXT_CAP_DEV_NDR mismatch with IBV_EXTEND_DEV_NDR");
+_Static_assert(
+    (uint32_t)HCCP_EXT_CAP_DEV_NDA == (uint32_t)IBV_EXTEND_DEV_NDA,
+    "HCCP_EXT_CAP_DEV_NDA mismatch with IBV_EXTEND_DEV_NDA");
+_Static_assert(
+    (uint32_t)HCCP_EXT_CAP_DEV_NDR_INLINE_REDUCE == (uint32_t)IBV_EXTEND_DEV_NDR_INLINE_REDUCE,
+    "HCCP_EXT_CAP_DEV_NDR_INLINE_REDUCE mismatch with IBV_EXTEND_DEV_NDR_INLINE_REDUCE");
+_Static_assert(
+    (uint32_t)HCCP_EXT_CAP_DEV_NDA_INLINE_REDUCE == (uint32_t)IBV_EXTEND_DEV_NDA_INLINE_REDUCE,
+    "HCCP_EXT_CAP_DEV_NDA_INLINE_REDUCE mismatch with IBV_EXTEND_DEV_NDA_INLINE_REDUCE");
+
 extern void RsGetCurTime(struct timeval* time);
 extern int memset_s(void* dest, size_t destMax, int c, size_t count);
 extern int RsPthreadMutexInit(struct rs_cb* rscb, struct RsInitConfig* cfg);
@@ -7096,19 +7110,69 @@ void TcRsGetLbMax()
 static struct ibv_context gRdevGetAttrIbCtx;
 static uint32_t gRdevGetAttrExtDevCap = 0;
 static int gRdevGetAttrDirectFlag = 0;
+static struct rs_cb gRdevGetAttrRsCb;
+static char gRdevGetAttrFwVer[64] = {0};
+static enum ProductType gRdevGetAttrProductType = PRODUCT_TYPE_950;
+static int64_t gRdevGetAttrMainboardId = 0x44;
+static int gRdevGetAttrHalRet = 0;
+static uint32_t gRdevGetAttrHalCallCnt = 0;
 
 /* 构造带 ibCtx/deviceAttr/directFlag/extDevCap 的静态 rdevCb，供 RsRdevGetAttr 使用 */
 int RsQueryRdevCbGetAttrStub(unsigned int phyId, unsigned int rdevIndex, struct RsRdevCb** rdevCb)
 {
     static struct RsRdevCb stubRdevCb = {0};
+    stubRdevCb.rsCb = &gRdevGetAttrRsCb;
     stubRdevCb.ibCtx = &gRdevGetAttrIbCtx;
     stubRdevCb.ibPort = 1;
     stubRdevCb.deviceAttr.max_qp_wr = 1024;
     stubRdevCb.deviceAttr.max_cqe = 512;
     stubRdevCb.directFlag = gRdevGetAttrDirectFlag;
     stubRdevCb.extDevCap = gRdevGetAttrExtDevCap;
+    (void)strcpy_s(stubRdevCb.deviceAttr.fw_ver, sizeof(stubRdevCb.deviceAttr.fw_ver), gRdevGetAttrFwVer);
     *rdevCb = &stubRdevCb;
     return 0;
+}
+
+enum ProductType StubRsGetProductType(int devId)
+{
+    (void)devId;
+    return gRdevGetAttrProductType;
+}
+
+int StubDlHalGetDeviceInfoMainboard(uint32_t devId, int32_t moduleType, int32_t infoType, int64_t* value)
+{
+    (void)devId;
+    (void)moduleType;
+    (void)infoType;
+    gRdevGetAttrHalCallCnt++;
+    *value = gRdevGetAttrMainboardId;
+    return gRdevGetAttrHalRet;
+}
+
+/* UT 桩 mm.c 中 sscanf_s 固定返回 1，这里改用系统 sscanf 并返回真实解析个数。
+ * sscanf_s 有 6 个参数，默认 mocker_invoke 只转发前 4 个，必须使用 mocker_invoke_p6 */
+int StubSscanfFwVer(const char* buffer, const char* format, int* ver0, int* ver1, int* ver2, int* ver3)
+{
+    (void)format;
+    return sscanf(buffer, "%d.%d.%d.%d", ver0, ver1, ver2, ver3);
+}
+
+/* 注册 RsRdevGetAttr 的 UBX 350L 兼容场景所需桩，并恢复默认机型/版本参数 */
+static void RsRdevGetAttrUbxMockInit(const char* fwVer)
+{
+    mocker_clean();
+    gRdevGetAttrProductType = PRODUCT_TYPE_950;
+    gRdevGetAttrMainboardId = 0x44;
+    gRdevGetAttrHalRet = 0;
+    gRdevGetAttrHalCallCnt = 0;
+    gRdevGetAttrDirectFlag = DIRECT_FLAG_UB;
+    gRdevGetAttrExtDevCap = IBV_EXTEND_DEV_NDA | IBV_EXTEND_DEV_NDA_INLINE_REDUCE | IBV_EXTEND_DEV_NDR;
+    (void)strcpy_s(gRdevGetAttrFwVer, sizeof(gRdevGetAttrFwVer), fwVer);
+    mocker_invoke(RsQueryRdevCb, RsQueryRdevCbGetAttrStub, 10);
+    mocker_invoke((stub_fn_t)ibv_query_port, StubIbvQueryPort, 10);
+    mocker_invoke(RsGetProductType, StubRsGetProductType, 10);
+    mocker_invoke((stub_fn_t)DlHalGetDeviceInfo, StubDlHalGetDeviceInfoMainboard, 10);
+    mocker_invoke_p6("sscanf_s", "StubSscanfFwVer", (stub_fn_t)sscanf_s, (stub_fn_t)StubSscanfFwVer, 10);
 }
 
 void TcRsRdevGetAttr()
@@ -7133,18 +7197,18 @@ void TcRsRdevGetAttr()
     EXPECT_INT_NE(ret, 0);
     mocker_clean();
 
-    /* directFlag==UB 且 extDevCap 含 INLINE_REDUCE 位 -> isInlineReduceSupported==true */
+    /* extDevCap 含 INLINE_REDUCE 位 -> attr.extCap 透传该能力位 */
     mocker_clean();
     gRdevGetAttrDirectFlag = DIRECT_FLAG_UB;
-    gRdevGetAttrExtDevCap = IBV_EXTEND_DEV_INLINE_REDUCE;
+    gRdevGetAttrExtDevCap = IBV_EXTEND_DEV_NDR_INLINE_REDUCE;
     mocker_invoke(RsQueryRdevCb, RsQueryRdevCbGetAttrStub, 1);
     mocker_invoke((stub_fn_t)ibv_query_port, StubIbvQueryPort, 10);
     ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
     EXPECT_INT_EQ(ret, 0);
-    EXPECT_INT_EQ((int)attr.isInlineReduceSupported, (int)true);
+    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDR_INLINE_REDUCE);
     mocker_clean();
 
-    /* directFlag==UB 且 extDevCap 不含该位 -> isInlineReduceSupported==false */
+    /* extDevCap 不含该位 -> attr.extCap==0 */
     mocker_clean();
     gRdevGetAttrDirectFlag = DIRECT_FLAG_UB;
     gRdevGetAttrExtDevCap = 0;
@@ -7152,17 +7216,137 @@ void TcRsRdevGetAttr()
     mocker_invoke((stub_fn_t)ibv_query_port, StubIbvQueryPort, 10);
     ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
     EXPECT_INT_EQ(ret, 0);
-    EXPECT_INT_EQ((int)attr.isInlineReduceSupported, (int)false);
+    EXPECT_INT_EQ(attr.extCap, 0);
     mocker_clean();
 
-    /* directFlag==PCIE 且 extDevCap 含该位 -> isInlineReduceSupported==false */
+    /* INLINE_REDUCE 能力位不再按 directFlag 门控，直接透传 */
     mocker_clean();
     gRdevGetAttrDirectFlag = DIRECT_FLAG_PCIE;
-    gRdevGetAttrExtDevCap = IBV_EXTEND_DEV_INLINE_REDUCE;
+    gRdevGetAttrExtDevCap = IBV_EXTEND_DEV_NDR_INLINE_REDUCE;
     mocker_invoke(RsQueryRdevCb, RsQueryRdevCbGetAttrStub, 1);
     mocker_invoke((stub_fn_t)ibv_query_port, StubIbvQueryPort, 10);
     ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
     EXPECT_INT_EQ(ret, 0);
-    EXPECT_INT_EQ((int)attr.isInlineReduceSupported, (int)false);
+    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDR_INLINE_REDUCE);
+    mocker_clean();
+
+    /* UBX 350L 老固件 fw<30.5.2.15：仅清 NDA，NDA_INLINE_REDUCE 与 NDR 保留 */
+    RsRdevGetAttrUbxMockInit("30.5.2.14");
+    ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDA_INLINE_REDUCE | IBV_EXTEND_DEV_NDR);
+    mocker_clean();
+
+    /* 版本等于入灰版本 30.5.2.15：能力位保持透传 */
+    RsRdevGetAttrUbxMockInit("30.5.2.15");
+    ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDA | IBV_EXTEND_DEV_NDA_INLINE_REDUCE | IBV_EXTEND_DEV_NDR);
+    mocker_clean();
+
+    /* 版本段数不足、无法解析为四段：按低于入灰版本保守清 NDA */
+    RsRdevGetAttrUbxMockInit("30.5.2");
+    ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDA_INLINE_REDUCE | IBV_EXTEND_DEV_NDR);
+    mocker_clean();
+
+    /* 版本高于入灰版本：30.5.3.0 能力位保持透传 */
+    RsRdevGetAttrUbxMockInit("30.5.3.0");
+    ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDA | IBV_EXTEND_DEV_NDA_INLINE_REDUCE | IBV_EXTEND_DEV_NDR);
+    mocker_clean();
+
+    /* 更高 major/minor 版本（30.6.0.0、31.0.0.0）同样视为不低于入灰版本 */
+    RsRdevGetAttrUbxMockInit("30.6.0.0");
+    ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDA | IBV_EXTEND_DEV_NDA_INLINE_REDUCE | IBV_EXTEND_DEV_NDR);
+    mocker_clean();
+
+    RsRdevGetAttrUbxMockInit("31.0.0.0");
+    ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDA | IBV_EXTEND_DEV_NDA_INLINE_REDUCE | IBV_EXTEND_DEV_NDR);
+    mocker_clean();
+
+    /* 非法版本字符串：解析失败，按不支持 NDA 保守清 NDA */
+    RsRdevGetAttrUbxMockInit("invalid");
+    ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDA_INLINE_REDUCE | IBV_EXTEND_DEV_NDR);
+    mocker_clean();
+
+    /* 主板非 0x44：不命中 350L 机型，能力位保持透传 */
+    RsRdevGetAttrUbxMockInit("30.5.2.14");
+    gRdevGetAttrMainboardId = 0x43;
+    ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDA | IBV_EXTEND_DEV_NDA_INLINE_REDUCE | IBV_EXTEND_DEV_NDR);
+    mocker_clean();
+
+    /* 非 950 产品：不进入 350L 兼容判断，能力位保持透传 */
+    RsRdevGetAttrUbxMockInit("30.5.2.14");
+    gRdevGetAttrProductType = PRODUCT_TYPE_350;
+    ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDA | IBV_EXTEND_DEV_NDA_INLINE_REDUCE | IBV_EXTEND_DEV_NDR);
+    mocker_clean();
+
+    /* 获取主板信息失败且 directFlag==UB：可能为 UBX 350L，
+       按不支持 NDA 保守清 NDA */
+    RsRdevGetAttrUbxMockInit("30.5.2.15");
+    gRdevGetAttrHalRet = -1;
+    gRdevGetAttrDirectFlag = DIRECT_FLAG_UB;
+    ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDA_INLINE_REDUCE | IBV_EXTEND_DEV_NDR);
+    mocker_clean();
+
+    /* 获取主板信息失败且 directFlag==PCIE：非 UB 直连形态，不受 UBX 350L 兼容影响，能力位透传 */
+    RsRdevGetAttrUbxMockInit("30.5.2.15");
+    gRdevGetAttrHalRet = -1;
+    gRdevGetAttrDirectFlag = DIRECT_FLAG_PCIE;
+    ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDA | IBV_EXTEND_DEV_NDA_INLINE_REDUCE | IBV_EXTEND_DEV_NDR);
+    mocker_clean();
+
+    /* 产品类型查询失败且 directFlag==UB：可能为 UBX 350L，
+       按不支持 NDA 保守清 NDA */
+    RsRdevGetAttrUbxMockInit("30.5.2.15");
+    gRdevGetAttrProductType = PRODUCT_TYPE_INVALID;
+    gRdevGetAttrDirectFlag = DIRECT_FLAG_UB;
+    ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDA_INLINE_REDUCE | IBV_EXTEND_DEV_NDR);
+    mocker_clean();
+
+    /* 产品类型查询失败且 directFlag==PCIE：非 UB 直连形态，不受 UBX 350L 兼容影响，能力位透传 */
+    RsRdevGetAttrUbxMockInit("30.5.2.15");
+    gRdevGetAttrProductType = PRODUCT_TYPE_INVALID;
+    gRdevGetAttrDirectFlag = DIRECT_FLAG_PCIE;
+    ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDA | IBV_EXTEND_DEV_NDA_INLINE_REDUCE | IBV_EXTEND_DEV_NDR);
+    mocker_clean();
+
+    /* 未上报 NDA 位：兼容处理仅涉及 NDA，NDA_INLINE_REDUCE 原样透传且不查询机型 */
+    RsRdevGetAttrUbxMockInit("30.5.2.14");
+    gRdevGetAttrExtDevCap = IBV_EXTEND_DEV_NDA_INLINE_REDUCE;
+    ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDA_INLINE_REDUCE);
+    EXPECT_INT_EQ(gRdevGetAttrHalCallCnt, 0);
+    mocker_clean();
+
+    /* 未上报 NDA 相关能力位：无需查询机型，能力位原样透传 */
+    RsRdevGetAttrUbxMockInit("30.5.2.14");
+    gRdevGetAttrExtDevCap = IBV_EXTEND_DEV_NDR;
+    ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDR);
+    EXPECT_INT_EQ(gRdevGetAttrHalCallCnt, 0);
     mocker_clean();
 }

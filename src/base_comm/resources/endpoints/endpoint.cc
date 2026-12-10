@@ -19,7 +19,6 @@
 #include "ub_rtp_endpoint.h"
 #include "cpu_urma_endpoint.h"
 #include "aicputs_hccs_endpoint.h"
-#include "hccp_nda.h"
 #include "hccp_common.h"
 #include "hccp.h"
 #include "adapter_rts_common.h"
@@ -157,7 +156,7 @@ HcclResult Endpoint::CreateEndpointBase(const EndpointDesc& endpointDesc, std::u
     return HCCL_E_PARA;
 }
 
-// NDA / Inline-Reduce 特性查询共用：取host侧RDMA handle
+// 特性查询共用：取host侧RDMA handle
 static HcclResult GetRdmaHandleFromEndpointDesc(const EndpointDesc& endpointDesc, const char* caller, void*& rdmaHandle)
 {
     Hccl::IpAddress ipAddr{};
@@ -176,8 +175,10 @@ static HcclResult GetRdmaHandleFromEndpointDesc(const EndpointDesc& endpointDesc
     return HCCL_SUCCESS;
 }
 
-static HcclResult IsNdaSupport(const EndpointDesc& endpointDesc, bool& value)
+static HcclResult GetEndpointFeatureBitmap(const EndpointDesc& endpointDesc, uint64_t& bitmap)
 {
+    bitmap = 0;
+
     auto devTypeSupported = EqualToOrGreaterThan950();
     CHK_PRT_RET(
         !devTypeSupported.has_value(), HCCL_ERROR("[%s] failed to get device type.", __func__), HCCL_E_INTERNAL);
@@ -187,7 +188,7 @@ static HcclResult IsNdaSupport(const EndpointDesc& endpointDesc, bool& value)
 
     if (endpointDesc.protocol != COMM_PROTOCOL_ROCE || endpointDesc.loc.locType != ENDPOINT_LOC_TYPE_HOST) {
         HCCL_WARNING(
-            "[%s] not support NDA, protocol[%d], locType[%d]", __func__, endpointDesc.protocol,
+            "[%s] feature not supported, protocol[%d], locType[%d]", __func__, endpointDesc.protocol,
             endpointDesc.loc.locType);
         return HCCL_SUCCESS;
     }
@@ -195,41 +196,24 @@ static HcclResult IsNdaSupport(const EndpointDesc& endpointDesc, bool& value)
     void* rdmaHandle = nullptr;
     CHK_RET(GetRdmaHandleFromEndpointDesc(endpointDesc, __func__, rdmaHandle));
 
-    s32 directFlag = 0;
-    s32 ret = RaNdaGetDirectFlag(rdmaHandle, &directFlag);
-    CHK_PRT_RET(
-        ret != HCCL_SUCCESS, HCCL_ERROR("[%s] failed to get directFlag, ret[%d]", __func__, ret), HCCL_E_INTERNAL);
-    value = (directFlag != DIRECT_FLAG_NOTSUPP);
-    return HCCL_SUCCESS;
-}
+    // rdmaHandle 粒度缓存能力信息，首次查询后直接复用，避免重复查询底层；
+    // 底层查询失败时由 GetEndpointFeatureCapability 返回错误码，此处直接透传
+    Hccl::EndpointFeatureCapability capability{};
+    CHK_RET(Hccl::RdmaHandleManager::GetInstance().GetEndpointFeatureCapability(rdmaHandle, capability));
 
-static HcclResult IsInlineReduceSupport(const EndpointDesc& endpointDesc, bool& value)
-{
-    auto devTypeSupported = EqualToOrGreaterThan950();
-    CHK_PRT_RET(
-        !devTypeSupported.has_value(), HCCL_ERROR("[%s] failed to get device type.", __func__), HCCL_E_INTERNAL);
-    CHK_PRT_RET(
-        !devTypeSupported.value(), HCCL_ERROR("[%s] only supports DEV_TYPE_950 and later devices.", __func__),
-        HCCL_E_NOT_SUPPORT);
-
-    if (endpointDesc.protocol != COMM_PROTOCOL_ROCE || endpointDesc.loc.locType != ENDPOINT_LOC_TYPE_HOST) {
-        HCCL_WARNING(
-            "[%s] not support Inline-Reduce, protocol[%d], locType[%d]", __func__, endpointDesc.protocol,
-            endpointDesc.loc.locType);
-        return HCCL_SUCCESS;
+    if (capability.ndaSupported) {
+        bitmap |= 1ULL << HCOMM_ENDPOINT_FEATURE_NDA;
     }
-
-    void* rdmaHandle = nullptr;
-    CHK_RET(GetRdmaHandleFromEndpointDesc(endpointDesc, __func__, rdmaHandle));
-
-    struct RdevAttr rdevAttr {};
-    s32 ret = RaRdevGetAttr(rdmaHandle, &rdevAttr);
-    CHK_PRT_RET(
-        ret != HCCL_SUCCESS, HCCL_ERROR("[%s] failed to get rdev attr, ret[%d]", __func__, ret), HCCL_E_INTERNAL);
-    value = rdevAttr.isInlineReduceSupported;
-    HCCL_INFO(
-        "[%s] SUCCESS. isInlineReduceSupported[%d], value[%d]", __func__,
-        static_cast<int>(rdevAttr.isInlineReduceSupported), static_cast<int>(value));
+    if (capability.ndrSupported) {
+        bitmap |= 1ULL << HCOMM_ENDPOINT_FEATURE_PROXY;
+    }
+    if (capability.ndaInlineReduceSupported) {
+        bitmap |= 1ULL << HCOMM_ENDPOINT_FEATURE_NDA_INLINEREDUCE;
+    }
+    if (capability.ndrInlineReduceSupported) {
+        bitmap |= 1ULL << HCOMM_ENDPOINT_FEATURE_PROXY_INLINEREDUCE;
+    }
+    HCCL_INFO("[%s] SUCCESS. featureBitmap[0x%llx]", __func__, static_cast<unsigned long long>(bitmap));
     return HCCL_SUCCESS;
 }
 
@@ -237,17 +221,17 @@ HcclResult Endpoint::CheckFeature(const EndpointDesc& endpointDesc, HcommEndpoin
 {
     value = false; // 出参默认false
 
-    switch (featureType) {
-        case HCOMM_ENDPOINT_FEATURE_NDA:
-            return IsNdaSupport(endpointDesc, value);
-        case HCOMM_ENDPOINT_FEATURE_INLINE_REDUCE:
-            return IsInlineReduceSupport(endpointDesc, value);
-        default:
-            // HCCL_E_NOT_SUPPORT 仅用于设备不支持本接口；featureType 不受支持时按“查询成功、该特性不支持”返回，
-            // 兼容调用方传入后续版本新增的枚举值
-            HCCL_WARNING("[%s] unsupported featureType[%d]", __func__, featureType);
-            return HCCL_SUCCESS;
+    // HCCL_E_NOT_SUPPORT 仅用于设备不支持本接口；featureType 不受支持时按“查询成功、该特性不支持”返回，
+    // 兼容调用方传入后续版本新增的枚举值。HCOMM_ENDPOINT_FEATURE_PROXY 为当前最大合法取值。
+    if (featureType <= HCOMM_ENDPOINT_FEATURE_INVALID || featureType > HCOMM_ENDPOINT_FEATURE_PROXY) {
+        HCCL_WARNING("[%s] unsupported featureType[%d]", __func__, featureType);
+        return HCCL_SUCCESS;
     }
+
+    uint64_t bitmap = 0;
+    CHK_RET(GetEndpointFeatureBitmap(endpointDesc, bitmap));
+    value = (bitmap & (1ULL << static_cast<uint64_t>(featureType))) != 0;
+    return HCCL_SUCCESS;
 }
 
 void Endpoint::AttachMonitor(s32 logicId) { monitorKeepAlive_ = EndpointMonitor::GetHolder(logicId); }
@@ -283,9 +267,9 @@ HcclResult EndpointGetRdevAttr(EndpointHandle endpointHandle, struct RdevAttr& r
         ret != 0, HCCL_ERROR("[%s] RaRdevGetAttr fail, ret[%d], endpointHandle[%p].", __func__, ret, endpointHandle),
         HCCL_E_INTERNAL);
     HCCL_INFO(
-        "[%s] rdev attr: status[%u], maxMsgSize[%u], maxQpWr[%u], maxCqe[%u], isInlineReduceSupported[%d].", __func__,
+        "[%s] rdev attr: status[%u], maxMsgSize[%u], maxQpWr[%u], maxCqe[%u], extCap[0x%x].", __func__,
         static_cast<uint32_t>(rdevAttr.status), rdevAttr.maxMsgSize, rdevAttr.maxQpWr, rdevAttr.maxCqe,
-        static_cast<int>(rdevAttr.isInlineReduceSupported));
+        rdevAttr.extCap);
     return HCCL_SUCCESS;
 }
 } // namespace hcomm

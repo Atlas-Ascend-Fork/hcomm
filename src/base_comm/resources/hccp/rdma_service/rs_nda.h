@@ -82,6 +82,7 @@ static inline unsigned int RsNdaGenerateResId(uint32_t dbIdx, uint16_t guidIdx)
 int RsInitNdaCb(struct RsRdevCb *rdevCb);
 void RsDeinitNdaCb(struct RsRdevCb *rdevCb);
 RS_ATTRI_VISI_DEF int RsNdaGetDirectFlag(unsigned int phyId, unsigned int rdevIndex, int *directFlag);
+bool RsNdaUnsupportedOnUbx350L(struct RsRdevCb *rdevCb);
 RS_ATTRI_VISI_DEF int RsNdaCqCreate(unsigned int phyId, unsigned int rdevIndex, struct NdaCqInitAttr *attr,
     struct NdaCqInfo *info, void **ibvCqExt);
 RS_ATTRI_VISI_DEF int RsNdaCqDestroy(unsigned int phyId, unsigned int rdevIndex, void *ibvCqExt);

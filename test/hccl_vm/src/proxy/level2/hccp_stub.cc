@@ -3015,7 +3015,7 @@ int RaRdevGetAttr(void* rdevHandle, struct RdevAttr* attr)
     attr->maxMsgSize = 256U * 1024U * 1024U;
     attr->maxQpWr = 32768U;
     attr->maxCqe = 65535U;
-    attr->isInlineReduceSupported = false;
+    attr->extCap = 0;
     HCCL_VM_INFO("RaRdevGetAttr stub: return maxMsgSize={}", attr->maxMsgSize);
     return 0;
 }
