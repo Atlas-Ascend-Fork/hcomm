@@ -40,7 +40,7 @@ CcuResult LocalReduce(LocalAddr dst, LocalAddr src, Variable len,
                       HcclDataType dataType, HcclReduceOp opType,
                       Event event, uint16_t mask = 1);
 // 重载2：N 个本端CcuBuffer 归约到buffers[0]（2 ≤ count ≤ 8）
-CcuResult LocalReduce(CcuBuffer* buffers, uint32_t count,
+CcuResult LocalReduce(const CcuBuffer* buffers, uint32_t count,
                       HcclDataType dataType, HcclDataType outputDataType,
                       HcclReduceOp opType,
                       Variable len, Event event, uint16_t mask = 1);
@@ -66,7 +66,7 @@ CcuResult LocalReduce(CcuBuffer* buffers, uint32_t count,
 
 | 参数名            | 输入/输出 | 描述                                                                                                                                                                                                                                                                                                       |
 | -------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| buffers        | 输入/输出 | CcuBuffer数组首地址（`CcuBuffer*`），不可为`nullptr`。推荐通过`ccu::Array<CcuBuffer>`申请以保证物理连续。`buffers[0]`为归约结果的输出位置，调用前须写入有效初值。精度膨胀场景（低精度输入 + SUM 升精度输出，如INT8→FP32时输出元素4×于输入）下，传入的CcuBuffer数组须同时覆盖输入与膨胀后的输出占用（例如2路INT8输入升FP32输出时须预留4个CcuBuffer，而非2个）；预留不足会导致硬件读写越界、行为未定义。                                                          |
+| buffers        | 输入/输出 | CcuBuffer数组首地址（`const CcuBuffer*`），不可为`nullptr`。推荐通过`ccu::Array<CcuBuffer>`申请以保证物理连续。`buffers[0]`为归约结果的输出位置，调用前须写入有效初值。精度膨胀场景（低精度输入 + SUM升精度输出，如INT8→FP32时输出元素4×于输入）下，传入的CcuBuffer数组须同时覆盖输入与膨胀后的输出占用（例如2路INT8输入升FP32输出时须预留4个CcuBuffer，而非2个）；预留不足会导致硬件读写越界、行为未定义。                                                          |
 | count          | 输入    | CcuBuffer数量。取值范围为`[2, 8]`（超过上限会抛出异常并携带错误码）。`count == 0` 会被直接拒绝并返回`CCU_E_PARA`；`count == 1`不会被拒绝但硬件行为未定义，单个CcuBuffer场景请用重载1。`count`须等于`buffers`数组实际长度。                                                                                                                                                         |
 | dataType       | 输入    | 输入数据类型，取值见`HcclDataType`枚举。仅支持以下7种：`HCCL_DATA_TYPE_INT8`、`HCCL_DATA_TYPE_UINT8`、`HCCL_DATA_TYPE_INT16`、`HCCL_DATA_TYPE_INT32`、`HCCL_DATA_TYPE_FP16`、`HCCL_DATA_TYPE_FP32`、`HCCL_DATA_TYPE_BFP16`；其中`HCCL_DATA_TYPE_INT8`在`HCCL_REDUCE_SUM`下须升精度输出。其他取值会被拒绝并抛出异常（携带错误码）。 |
 | outputDataType | 输入    | 输出数据类型，取值见`HcclDataType`枚举。支持两种组合：①同精度——取值与`dataType`相同；②升精度——仅`opType == HCCL_REDUCE_SUM`时支持，将低精度输入归约后升至高精度输出（如`HCCL_DATA_TYPE_INT8`→`HCCL_DATA_TYPE_FP32`，见"调用示例 - 场景2"）。其他`dataType`/`outputDataType`组合返回`CCU_E_NOT_SUPPORT`（见返回值表）。升精度场景下`buffers`须按精度膨胀比例预留CcuBuffer，详见`buffers`参数说明。 |

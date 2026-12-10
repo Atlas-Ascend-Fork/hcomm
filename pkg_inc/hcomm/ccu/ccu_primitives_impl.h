@@ -122,8 +122,8 @@ extern CcuResult CcuLocalMemReduce(
     CcuLocalAddrHandle dst, CcuLocalAddrHandle src, CcuVariableHandle len, HcclDataType dataType, HcclReduceOp opType,
     CcuEventHandle event, uint16_t mask);
 extern CcuResult CcuLocalBufferReduce(
-    CcuBufferHandle* buffers, uint32_t count, HcclDataType dataType, HcclDataType outputDataType, HcclReduceOp opType,
-    CcuVariableHandle len, CcuEventHandle event, uint16_t mask);
+    const CcuBufferHandle* buffers, uint32_t count, HcclDataType dataType, HcclDataType outputDataType,
+    HcclReduceOp opType, CcuVariableHandle len, CcuEventHandle event, uint16_t mask);
 
 /*========== 远端数据传输操作 ==========*/
 extern CcuResult CcuReadMemToMem(

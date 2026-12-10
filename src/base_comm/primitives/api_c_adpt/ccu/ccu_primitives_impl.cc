@@ -574,8 +574,8 @@ CcuResult CcuLocalMemReduce(
 }
 
 CcuResult CcuLocalBufferReduce(
-    CcuBufferHandle* buffers, uint32_t count, HcclDataType dataType, HcclDataType outputDataType, HcclReduceOp opType,
-    CcuVariableHandle len, CcuEventHandle event, uint16_t mask)
+    const CcuBufferHandle* buffers, uint32_t count, HcclDataType dataType, HcclDataType outputDataType,
+    HcclReduceOp opType, CcuVariableHandle len, CcuEventHandle event, uint16_t mask)
 {
     if (buffers == nullptr || count == 0) {
         HCCL_ERROR("[CcuLocalBufferReduce] invalid args, buffers[%p] count[%u]", buffers, count);
