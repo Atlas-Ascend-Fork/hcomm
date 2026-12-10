@@ -135,6 +135,27 @@ public:
             "RtsqA5: TASK_ID_DIRECT bind range[%p, %p)", static_cast<void*>(taskIdSharedNext_),
             static_cast<void*>(taskIdSharedEnd_));
     }
+
+    inline void SetSqTailTotalShared(uint32_t* sqTailTotal)
+    {
+        // 实体由控制面零初始化：只在首次绑定且实体值为 0 时把当前累计 tail 搬运过去。
+        const uint32_t carried = GetSqTailTotal();
+        sqTailTotalShared_ = sqTailTotal;
+        if (sqTailTotal != nullptr && *sqTailTotal == 0 && carried != 0 && carried != UINT32_MAX) {
+            *sqTailTotal = carried;
+        }
+        HCCL_INFO(
+            "RtsqA5: SQ_TAIL_TOTAL_DIRECT bind tail[%p] carried[%u]", static_cast<void*>(sqTailTotalShared_), carried);
+    }
+    uint32_t GetSqTailTotal() const { return (sqTailTotalShared_ != nullptr) ? *sqTailTotalShared_ : sqTailTotal_; }
+    void StoreSqTailTotal(uint32_t value)
+    {
+        if (sqTailTotalShared_ != nullptr) {
+            *sqTailTotalShared_ = value;
+        } else {
+            sqTailTotal_ = value;
+        }
+    }
     inline void UpdateTaskId()
     {
         if (taskIdSharedNext_ != nullptr) {
@@ -211,6 +232,7 @@ private:
     hccl::AicpuTsThread* aicpuTsThreadPtr_{nullptr};
     ThreadHandle threadHandle_{0}; // 共享 HcommThreadEntity 实体地址，绑定后只读
     uint32_t* sqTailShared_{nullptr};
+    uint32_t* sqTailTotalShared_{nullptr};
     uint32_t* taskIdSharedNext_{nullptr};
     uint32_t* taskIdSharedEnd_{nullptr};
 
@@ -228,7 +250,7 @@ private:
 
     void RefreshSqHead();
 
-    u32 ReadUnwrappedSqHead() const;
+    u32 DeriveUnwrappedSqHead() const;
 
     u32 WrapAdd(u32 value, u32 step) const;
 
@@ -252,9 +274,9 @@ private:
     u32 baseSqHeadMaxSize_{0}; // sqDepth_整数倍的一个很大的值,具体数值看它赋值的地方
     u32 lastHead_{0};   // PollCompletion推进,保存上次ci推进到的绝对槽位号,baseSqHeadMaxSize_内回绕
     u32 baseSqHead_{0}; // 数据面写,调用QuerySqHead()后计算相对上次推进的值，累加到此变量;
-                        // PollCompletion里面只读.
+                        // 仅作 InitSendTrackingState 的账本种子与 RefreshSqHead 解回绕基准。
     u32 anchorLagPrintCnt_{0}; // 记录打印日志次数, 防止PollCompletion周期调用刷屏
-    u32 sqTailTotal_{0};       // 绝对槽位序号,仅发送线程更新,baseSqHeadMaxSize_内回绕
+    u32 sqTailTotal_{0};       // 未绑定 Entity 指针时的本地累计 tail（与主线私有字段一致）
     std::vector<std::pair<u16, u16>> pollSnapshot_; // (seqIdx, piValue)，复用避免每次PollCompletion栈上分配
 };
 

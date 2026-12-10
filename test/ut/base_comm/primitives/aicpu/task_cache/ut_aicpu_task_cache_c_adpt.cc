@@ -100,6 +100,7 @@ protected:
     uint32_t mockTailSlot{0};
     uint32_t mockPiSlot{};
     uint32_t mockCiSlot{};
+    HcommThreadSqContext mockTrackingContext{};
     std::unique_ptr<Hccl::RtsqA5> rtsq_;
     Hccl::RtsqA5* rtsqPtr_ = nullptr;
     std::shared_ptr<ReplayThread> aicpuTsThread_;
@@ -191,6 +192,8 @@ protected:
         rtsqPtr_->sqHead_ = 0;
         rtsqPtr_->sqTail_ = 0;
         rtsqPtr_->pendingSqeCnt_ = 0;
+        // 先绑共享账本指针，再走原初始化：让它把重算后的账本写入 Entity 字段（与生产绑定顺序一致）
+        rtsqPtr_->SetSqTailTotalShared(&mockTrackingContext.contextInfo.rtsqContext.sqTotaltail);
         rtsqPtr_->InitSendTrackingState();
         // 实际执行队列拷贝和计数，仅桩住硬件head查询和doorbell。
         MOCKER_CPP(&Hccl::RtsqBase::QuerySqHead).stubs().will(returnValue(uint32_t{0}));

@@ -311,6 +311,8 @@ TEST_F(Test_Engine_Aicpu_Interface, BaseThreadInitPreservesHostFieldsAndRefreshe
     const uint32_t localNotifyNum = entity->localNotifyNum;
     const auto localNotifyAddr = entity->localNotifyAddr;
     const auto sqContextAddr = entity->sqContextAddr;
+    // 控制面预置值；绑定仅补种实体为 0 的账本，不重置运行时游标，现场值保持 17。
+    entity->sqContextAddr->contextInfo.rtsqContext.sqTotaltail = 17;
     auto sq = *entity->sqContextAddr;
     HcommThreadEntity* entities[]{entity};
     ThreadMgrAicpuParam param{};
@@ -331,6 +333,8 @@ TEST_F(Test_Engine_Aicpu_Interface, BaseThreadInitPreservesHostFieldsAndRefreshe
     EXPECT_EQ(entity->sqContextAddr->contextInfo.rtsqContext.sqDepth, 2048U);
     EXPECT_EQ(entity->sqContextAddr->contextInfo.rtsqContext.sqHead, 13U);
     EXPECT_EQ(entity->sqContextAddr->contextInfo.rtsqContext.sqTail, 17U);
+    // 重锚后与硬件现场一致：sqHead=13, tailNow=17, depth=2048 → 13 + (17+2048-13)%2048 = 17
+    EXPECT_EQ(entity->sqContextAddr->contextInfo.rtsqContext.sqTotaltail, 17U);
     EXPECT_EQ(entity->sqContextAddr->contextInfo.rtsqContext.streamId, sq.contextInfo.rtsqContext.streamId);
     EXPECT_EQ(entity->sqContextAddr->contextInfo.rtsqContext.sqId, sq.contextInfo.rtsqContext.sqId);
     EXPECT_EQ(entity->sqContextAddr->contextInfo.rtsqContext.localSqAddr, sq.contextInfo.rtsqContext.localSqAddr);
@@ -341,6 +345,7 @@ TEST_F(Test_Engine_Aicpu_Interface, BaseThreadInitPreservesHostFieldsAndRefreshe
     ASSERT_NE(restoredRtsqA5, nullptr);
     EXPECT_EQ(restoredRtsqA5->GetThreadHandle(), reinterpret_cast<ThreadHandle>(entity));
     EXPECT_NE(restoredRtsqA5->GetThreadHandle(), entity->compatThreadHandle);
+    EXPECT_EQ(restoredRtsqA5->GetSqTailTotal(), entity->sqContextAddr->contextInfo.rtsqContext.sqTotaltail);
     EXPECT_EQ(AicpuThreadProcess::AicpuThreadDestroy(&param), HCCL_SUCCESS);
 }
 

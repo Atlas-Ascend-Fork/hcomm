@@ -84,7 +84,7 @@ void RtsqA5::InitSendTrackingState()
     anchorLagPrintCnt_ = 0;
     baseSqHeadMaxSize_ = BaseSqHeadMaxSize(sqDepth_);
     const u32 tailNow = (sqTailShared_ != nullptr) ? GetSharedTail() : RtsqBase::GetTail();
-    sqTailTotal_ = baseSqHead_ + (tailNow + sqDepth_ - sqHead_) % sqDepth_;
+    StoreSqTailTotal(baseSqHead_ + (tailNow + sqDepth_ - sqHead_) % sqDepth_);
 }
 
 // 计算head和tail之间的距离
@@ -117,25 +117,15 @@ void RtsqA5::RefreshSqHead()
     baseSqHead_ = newBase;
 }
 
-// 后台线程只读: 查询硬件head并解回绕, 不写sqHead_避免与发送线程并发写
-u32 RtsqA5::ReadUnwrappedSqHead() const
+// 仅 PollCompletion 使用：累计 head 由共享已发布绝对 tail 与硬件 HEAD/TAIL 槽位差推导。
+u32 RtsqA5::DeriveUnwrappedSqHead() const
 {
-    u32 baseSqHead = baseSqHead_; // 这里必须先读baseSqHead_再QuerySqHead
-    u32 hwHead = QuerySqHead();
-    u32 sqDepth = sqDepth_;
-    u32 baseSqHeadMaxSize = baseSqHeadMaxSize_;
-
-    u32 basePos = baseSqHead % sqDepth;
-    u32 step = hwHead + sqDepth - basePos;
-    if (step >= sqDepth) {
-        step -= sqDepth;
-    }
-
-    u32 newBase = baseSqHead + step;
-    if (newBase >= baseSqHeadMaxSize) {
-        newBase -= baseSqHeadMaxSize;
-    }
-    return newBase;
+    const u32 tail = GetSqTailTotal();
+    const u32 hwHead = QuerySqHead();
+    const u32 hwTail = GetSharedTail();
+    // 硬件只提供槽位；TAIL-HEAD 的前向差是未消费数量。从已发布绝对 tail 回推同数量。
+    const u32 lag = (hwTail + sqDepth_ - hwHead) % sqDepth_;
+    return (lag <= tail) ? (tail - lag) : (baseSqHeadMaxSize_ + tail - lag);
 }
 
 u32 RtsqA5::WrapAdd(u32 value, u32 step) const
@@ -150,12 +140,13 @@ void RtsqA5::UpdateSqTailTotal()
     if (UNLIKELY(sharedTail >= sqDepth_)) {
         return;
     }
-    const u32 ringPos = sqTailTotal_ % sqDepth_;
+    const u32 sqTailTotal = GetSqTailTotal();
+    const u32 ringPos = sqTailTotal % sqDepth_;
     if (sharedTail == ringPos) {
         return;
     }
     u32 delta = (sharedTail + sqDepth_ - ringPos) % sqDepth_;
-    sqTailTotal_ = WrapAdd(sqTailTotal_, delta);
+    StoreSqTailTotal(WrapAdd(sqTailTotal, delta));
 }
 
 HcclResult RtsqA5::MakeSureAvailableSpace()
@@ -346,11 +337,13 @@ void RtsqA5::LaunchTask()
         }
     }
 
+    UpdateSqTailTotal();
+
     // 更新tail，触发芯片执行
     u32 newTail = (GetSharedTail() + pendingSqeCnt_) % sqDepth_;
     ConfigSqTail(newTail);
     SetTail(newTail);
-    sqTailTotal_ = WrapAdd(sqTailTotal_, pendingSqeCnt_);
+    StoreSqTailTotal(WrapAdd(GetSqTailTotal(), pendingSqeCnt_));
 
     // 缓存sqe
     if (needCacheTask) {
@@ -400,7 +393,7 @@ HcclResult RtsqA5::LaunchNewTask(uint8_t* sqeArray, uint32_t sqeCount)
     u32 newTail = (GetSharedTail() + pendingSqeCnt_) % sqDepth_;
     ConfigSqTail(newTail);
     SetTail(newTail);
-    sqTailTotal_ = WrapAdd(sqTailTotal_, pendingSqeCnt_);
+    StoreSqTailTotal(WrapAdd(GetSqTailTotal(), pendingSqeCnt_));
 
     HCCL_INFO(
         "RtsqA5::%s: END, pendingSqeCnt_[%u], streamId_[%u] sqHead_[%u] sqTail[%u]", __func__, pendingSqeCnt_,
@@ -432,7 +425,7 @@ void RtsqA5::TryLaunchTask()
     u32 newTail = (GetSharedTail() + pendingSqeCnt_) % sqDepth_;
     ConfigSqTail(newTail);
     SetTail(newTail);
-    sqTailTotal_ = WrapAdd(sqTailTotal_, pendingSqeCnt_);
+    StoreSqTailTotal(WrapAdd(GetSqTailTotal(), pendingSqeCnt_));
 
     // 缓存sqe
     if (needCacheTask) {
@@ -620,9 +613,10 @@ HcclResult RtsqA5::RecordDbSendSlot(UbTransportLiteImpl* transport, u32 dbSqeIdx
     // 环满时等待后台线程出队腾出空位，避免覆盖未出队记录(参考MakeSureAvailableSpace的反压等待)。
     u32 nextTail = (dbSendTail + 1 == dbSendDepth) ? 0 : (dbSendTail + 1);
     UpdateSqTailTotal();
-    // 快照须在环满等待前计算: 等待中HandleDispatchAllStreams可能下发本流pending批次推进sqTailTotal_,
-    // 但本SQE落位恒为进入时的sqTailTotal_+dbSqeIdx(若已下发则成为新批第0条, 落位不变)
-    u32 wrapSlotIdx = WrapAdd(sqTailTotal_, dbSqeIdx);
+    // 快照须在环满等待前计算: 等待中HandleDispatchAllStreams可能下发本流pending批次推进公共sqTailTotal,
+    // 但本SQE落位恒为进入时的公共sqTailTotal+dbSqeIdx(若已下发则成为新批第0条, 落位不变)
+    const u32 sqTailTotal = GetSqTailTotal();
+    u32 wrapSlotIdx = WrapAdd(sqTailTotal, dbSqeIdx);
     if (UNLIKELY(nextTail == dbSendHead_)) {
 #ifdef CCL_KERNEL_AICPU
         sqFullTimeout_ = PlfGetSqFullTimeOut();
@@ -635,8 +629,8 @@ HcclResult RtsqA5::RecordDbSendSlot(UbTransportLiteImpl* transport, u32 dbSqeIdx
             if (UNLIKELY(curTime - lastPrintTime >= printInterval)) {
                 HCCL_RUN_WARNING(
                     "[%s] jetty SQ overflow check, dbSendSlots full, while loop. sqId:%u, dbSendTail:%u, "
-                    "dbSendHead:%u, dbSendDepth:%u, baseSqHead:%u",
-                    __func__, sqId_, dbSendTail, dbSendHead_, dbSendDepth, baseSqHead_);
+                    "dbSendHead:%u, dbSendDepth:%u, tailTotal:%u",
+                    __func__, sqId_, dbSendTail, dbSendHead_, dbSendDepth, GetSqTailTotal());
                 lastPrintTime = curTime;
             }
 
@@ -794,19 +788,13 @@ HcclResult RtsqA5::GetLastStreamIdAndTaskId(uint16_t& streamId, uint16_t& taskId
 // 由RtsqPollCompletionDaemon周期性调用（约10ms）
 void RtsqA5::PollCompletion()
 {
-    u32 newHead = ReadUnwrappedSqHead();
+    u32 newHead = DeriveUnwrappedSqHead();
     u32 dbSendDepth = dbSendDepth_;
     UbTransportLiteImpl* lastTransport{nullptr};
     pollSnapshot_.clear();
 
-    /* 回退守卫: baseSqHead_更新滞后整圈, QuerySqHead()读值偏小,
-     * newHead伪回退到lastHead_之后(回退量<sqDepth); 不守卫会误出队在途DbSend,
-     * 故跳过本轮保留lastHead_, 待恢复流程重锚
-     *
-     * baseSqHead_更新滞后小概率会发生ReadUnwrappedSqHead里,由下面两个条件触发
-     * u32 baseSqHead = baseSqHead_;这里因为同步的关系baseSqHead可能读取还是旧值
-     * u32 hwHead = QuerySqHead();这里可能硬件执行太快,sqHead回绕一圈后,hwHead的值比上次读到小
-     * 所以newHead伪回退到lastHead_之后会发生。
+    /* 回退守卫：硬件槽位解回绕后若相对 lastHead_ 出现小于 sqDepth 的伪回退，
+     * 说明采样与 tail 发布竞态或硬件回绕，跳过本轮保留 lastHead_。
      */
     u32 lastHead = lastHead_;
     u64 backward = static_cast<u64>(lastHead) + baseSqHeadMaxSize_ - newHead;
@@ -818,8 +806,8 @@ void RtsqA5::PollCompletion()
             PLF_CONFIG_DEBUG(
                 PLF_TASK,
                 "[%s] jetty SQ overflow check, anchor lag detected, skip poll. sqId:%u, lastHead:%u, newHead:%u, "
-                "baseSqHead:%u",
-                __func__, sqId_, lastHead, newHead, baseSqHead_);
+                "tailTotal:%u",
+                __func__, sqId_, lastHead, newHead, GetSqTailTotal());
             ++anchorLagPrintCnt_;
         }
         return;
@@ -831,7 +819,7 @@ void RtsqA5::PollCompletion()
     /* lastHead_==newHead时while不执行的两种情况：
      * 1. head无变化：SQ无新完成，跳过这是正确的
      * 2. PollCompletion10ms进一次，数据面下发太快，两轮poll间sqHead会多次回绕
-     * 为了防止情况2，每次回绕累计到baseSqHead_在[0, baseSqHeadMaxSize_)的u32近满空间(约42.9亿)内追踪，
+     * 为了防止情况2，head 在 [0, baseSqHeadMaxSize_) 的 u32 近满空间(约42.9亿)内推导，
      * dbSendSlots_环满则由RecordDbSendSlot发送侧等待后台出队保护，记录不会被覆盖
      */
     while (lastHead != newHead) {

@@ -88,6 +88,7 @@ HcclResult AicpuTsThread::FillThreadEntityRtsq(HcommThreadEntity& entity)
     rtsqA5->SetThreadHandle(ReinterpretAs<ThreadHandle>(&entity));
     sq.contextInfo.rtsqContext.sqTail = rtsq->QuerySqTail();
     rtsqA5->SetSqTailShared(&sq.contextInfo.rtsqContext.sqTail);
+    rtsqA5->SetSqTailTotalShared(&sq.contextInfo.rtsqContext.sqTotaltail);
     if (sq.contextInfo.rtsqContext.taskId >= sq.contextInfo.rtsqContext.taskIdEnd) {
         sq.contextInfo.rtsqContext.taskId = rtsq->GetTaskId();
         sq.contextInfo.rtsqContext.taskIdEnd = rtsq->GetTaskIdEnd();

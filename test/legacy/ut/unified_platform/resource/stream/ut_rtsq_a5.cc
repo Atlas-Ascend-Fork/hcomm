@@ -29,6 +29,7 @@
 #include "internal_exception.h"
 #include "aicpu_ts_thread.h"
 #include "stream_lite.h"
+#include "hcomm_res_entity_defs.h"
 #include "sqe_build_a5.h"
 #include "adapter_rts_common.h"
 #include "device/thread_poll_callback_mgr.h"
@@ -75,6 +76,18 @@ protected:
     u32 fakeSqId = 2;
     u8 mockSq[AC_SQE_SIZE * AC_SQE_MAX_CNT]{0};
     uint32_t mockTailSlot{0};
+    HcommThreadSqContext mockTrackingContext{};
+
+    void BindPublicSqTracking(Hccl::RtsqA5& rtsq, uint32_t sqTailTotal = 0)
+    {
+        mockTrackingContext = HcommThreadSqContext{};
+        mockTrackingContext.type = HCOMM_THREAD_SQ_CONTEXT_TYPE_RTSQ;
+        auto& context = mockTrackingContext.contextInfo.rtsqContext;
+        context.sqTotaltail = sqTailTotal;
+        rtsq.SetSqTailTotalShared(&context.sqTotaltail);
+    }
+
+    uint32_t& PublicSqTailTotal() { return mockTrackingContext.contextInfo.rtsqContext.sqTotaltail; }
 };
 
 TEST_F(RtsqA5Test, CCoreWithoutDfxStillSubmitsSqe)
@@ -148,7 +161,7 @@ TEST_F(IsRtsqQueueSpaceSufficientTest, Ut_IsRtsqQueueSpaceSufficient_RecheckComm
     fakeRtsqA5.sqDepth_ = 8;
     fakeRtsqA5.sqHead_ = 3; // 缓存估计: dist(2→3)=1
     fakeRtsqA5.SetTail(2);
-    fakeRtsqA5.baseSqHead_ = 3;    // 锚点与缓存head对齐
+    fakeRtsqA5.baseSqHead_ = 3;
     fakeRtsqA5.pendingSqeCnt_ = 1; // 第一级估计1 ≤ 2, 走复核分支
 
     MOCKER_CPP(&RtsqA5::QuerySqHead).stubs().will(returnValue(7u));
@@ -157,7 +170,7 @@ TEST_F(IsRtsqQueueSpaceSufficientTest, Ut_IsRtsqQueueSpaceSufficient_RecheckComm
 
     EXPECT_TRUE(result);                   // 复核后dist(2→7)=5 > 2
     EXPECT_EQ(7u, fakeRtsqA5.sqHead_);     // head缓存刷新
-    EXPECT_EQ(7u, fakeRtsqA5.baseSqHead_); // 解回绕基准同步提交(3+dist(3→7)=7)
+    EXPECT_EQ(7u, fakeRtsqA5.baseSqHead_); // 解回绕基准同步提交 3 + dist(3→7)=4
 }
 
 TEST_F(RtsqA5Test, launch_task_no_loop_back)
@@ -895,7 +908,7 @@ TEST_F(RtsqA5Test, Ut_RefreshSqHead_NormalAdvance_ExpectBaseUpdated)
 
     rtsq.RefreshSqHead();
     EXPECT_EQ(7u, rtsq.sqHead_);
-    EXPECT_EQ(7u, rtsq.baseSqHead_); // 刷新即提交(4+dist(4→7)=7)
+    EXPECT_EQ(7u, rtsq.baseSqHead_);
 }
 
 TEST_F(RtsqA5Test, Ut_RefreshSqHead_SqHeadWraparound_ExpectBaseUnwrapped)
@@ -911,7 +924,7 @@ TEST_F(RtsqA5Test, Ut_RefreshSqHead_SqHeadWraparound_ExpectBaseUnwrapped)
 
     rtsq.RefreshSqHead();
     EXPECT_EQ(2u, rtsq.sqHead_);
-    EXPECT_EQ(10u, rtsq.baseSqHead_); // 刷新即提交
+    EXPECT_EQ(10u, rtsq.baseSqHead_);
 }
 
 TEST_F(RtsqA5Test, Ut_RefreshSqHead_ReachMaxSize_ExpectWrapToStart)
@@ -927,7 +940,49 @@ TEST_F(RtsqA5Test, Ut_RefreshSqHead_ReachMaxSize_ExpectWrapToStart)
 
     rtsq.RefreshSqHead();
     EXPECT_EQ(0u, rtsq.sqHead_);
-    EXPECT_EQ(0u, rtsq.baseSqHead_); // 15+1=16 回绕到0
+    EXPECT_EQ(0u, rtsq.baseSqHead_); // 15+1=16 → 回绕 0
+}
+
+/* ---------- DeriveUnwrappedSqHead（账本→解回绕 head） ---------- */
+
+// 分支 1：正常推进，lag <= tail
+TEST_F(RtsqA5Test, Ut_DeriveUnwrappedSqHead_NormalAdvance_ExpectTailMinusLag)
+{
+    RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
+    rtsq.sqDepth_ = 8;
+    rtsq.baseSqHeadMaxSize_ = 4294967280U; // = (UINT32_MAX/8)*8-8，与生产取值一致
+    rtsq.SetSqTailShared(&mockTailSlot);
+    BindPublicSqTracking(rtsq, 20);
+    mockTailSlot = 7;
+    MOCKER_CPP(&RtsqA5::QuerySqHead).stubs().will(returnValue(5u));
+    // lag = (7 + 8 - 5) % 8 = 2 → newHead = 20 - 2 = 18
+    EXPECT_EQ(18U, rtsq.DeriveUnwrappedSqHead());
+}
+
+// 分支 2：tail < lag，走 baseSqHeadMaxSize_ 回绕分支
+TEST_F(RtsqA5Test, Ut_DeriveUnwrappedSqHead_LagExceedsTail_ExpectWrapped)
+{
+    RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
+    rtsq.sqDepth_ = 8;
+    rtsq.baseSqHeadMaxSize_ = 4294967280U;
+    rtsq.SetSqTailShared(&mockTailSlot);
+    BindPublicSqTracking(rtsq, 1);
+    mockTailSlot = 7;
+    MOCKER_CPP(&RtsqA5::QuerySqHead).stubs().will(returnValue(5u));
+    // lag = 2 > tail = 1 → newHead = 4294967280 + 1 - 2
+    EXPECT_EQ(4294967279U, rtsq.DeriveUnwrappedSqHead());
+}
+
+// 分支 3：未绑定共享指针，回退本地 sqTailTotal_ / GetTail()
+TEST_F(RtsqA5Test, Ut_DeriveUnwrappedSqHead_UnboundFallbackToLocal)
+{
+    RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
+    rtsq.sqDepth_ = 8;
+    rtsq.baseSqHeadMaxSize_ = 4294967280U;
+    rtsq.sqTailTotal_ = 30;
+    rtsq.SetTail(6);
+    MOCKER_CPP(&RtsqA5::QuerySqHead).stubs().will(returnValue(6u));
+    EXPECT_EQ(30U, rtsq.DeriveUnwrappedSqHead());
 }
 
 /* ---------- UbDbSend (seqIdx + DbSendSlotMeta) ---------- */
@@ -992,7 +1047,7 @@ TEST_F(RtsqA5Test, Ut_RecordDbSendSlot_RecordsWrapSlotIdxAndAdvancesTail)
     rtsq.dbSendDepth_ = 16;
     rtsq.dbSendSlots_.assign(16, DbSendSlotMeta{});
     rtsq.SetTail(2);
-    rtsq.sqTailTotal_ = 2; // 绝对tail与环内tail对齐(未回绕)
+    BindPublicSqTracking(rtsq, 2); // 绝对tail与环内tail对齐(未回绕)
     rtsq.dbSendHead_ = 0;
     rtsq.dbSendTail_ = 0;
     UbTransportLiteImpl* key = reinterpret_cast<UbTransportLiteImpl*>(0x9999);
@@ -1054,7 +1109,7 @@ TEST_F(RtsqA5Test, Ut_RecordDbSendSlot_DbSendSlotsFull_WaitUntilDrained_ExpectRe
     rtsq.dbSendDepth_ = 16;
     rtsq.dbSendSlots_.assign(16, DbSendSlotMeta{});
     rtsq.SetTail(2);
-    rtsq.sqTailTotal_ = 2; // 绝对tail与环内tail对齐(未回绕)
+    BindPublicSqTracking(rtsq, 2); // 绝对tail与环内tail对齐(未回绕)
     rtsq.dbSendHead_ = 0;
     rtsq.dbSendTail_ = 15;
     rtsq.sqFullTimeout_ = 10;
@@ -1082,13 +1137,13 @@ TEST_F(RtsqA5Test, PollCompletion_ExpectCorrectConsume)
     rtsq.sqDepth_ = 8;
     rtsq.dbSendDepth_ = 16;
     rtsq.lastHead_ = 4;
-    rtsq.baseSqHead_ = 4; // 发送侧解回绕基准与出队进度对齐
+    BindPublicSqTracking(rtsq, 4); // 发送侧解回绕基准与出队进度对齐
     rtsq.dbSendSlots_.assign(16, DbSendSlotMeta{});
     UbTransportLiteImpl* key1 = reinterpret_cast<UbTransportLiteImpl*>(0x1111);
     UbTransportLiteImpl* key2 = reinterpret_cast<UbTransportLiteImpl*>(0x2222);
 
     // 空数组: 无可消费slot, no-op
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(returnValue(4u));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(4u));
     EXPECT_NO_THROW(rtsq.PollCompletion());
     EXPECT_EQ(0u, rtsq.dbSendHead_);
     EXPECT_EQ(4u, rtsq.lastHead_);
@@ -1097,7 +1152,7 @@ TEST_F(RtsqA5Test, PollCompletion_ExpectCorrectConsume)
     // head无变化: 不消费
     rtsq.dbSendTail_ = 1;
     rtsq.dbSendSlots_[0] = {key1, 4, 0, 100};
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(returnValue(4u));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(4u));
     rtsq.PollCompletion();
     EXPECT_EQ(0u, rtsq.dbSendHead_);
     EXPECT_EQ(4u, rtsq.lastHead_);
@@ -1106,14 +1161,14 @@ TEST_F(RtsqA5Test, PollCompletion_ExpectCorrectConsume)
     // 部分消费: newHead只到5, 消费slot0后停止, slot1保留
     rtsq.dbSendTail_ = 2;
     rtsq.dbSendSlots_[1] = {key1, 6, 1, 101};
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(returnValue(5u));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(5u));
     rtsq.PollCompletion();
     EXPECT_EQ(1u, rtsq.dbSendHead_);
     EXPECT_EQ(5u, rtsq.lastHead_);
     GlobalMockObject::reset();
 
     // 跳过非DbSend slot + 同transport连续累积: 5无记录被跳过, 6匹配slot1(同key1)被消费
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(returnValue(7u));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(7u));
     rtsq.PollCompletion();
     EXPECT_EQ(2u, rtsq.dbSendHead_);
     EXPECT_EQ(7u, rtsq.lastHead_);
@@ -1122,7 +1177,7 @@ TEST_F(RtsqA5Test, PollCompletion_ExpectCorrectConsume)
     // 回绕 + 切换transport: 7匹配slot2(key2), lastHead在双倍深度空间推进到8(越过sqDepth_回绕点)
     rtsq.dbSendTail_ = 3;
     rtsq.dbSendSlots_[2] = {key2, 7, 2, 102};
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(returnValue(0u));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(8u));
     rtsq.PollCompletion();
     EXPECT_EQ(3u, rtsq.dbSendHead_);
     EXPECT_EQ(8u, rtsq.lastHead_);
@@ -1130,7 +1185,7 @@ TEST_F(RtsqA5Test, PollCompletion_ExpectCorrectConsume)
 }
 
 // 两轮poll之间head随提交累积多圈(此处2圈), 硬件head数值与lastHead_再次撞值
-// baseSqHead_解回绕后newHead=base+2圈, 全部出队
+// 公共baseSqHead解回绕后newHead=base+2圈, 全部出队
 TEST_F(RtsqA5Test, PollCompletion_FullLapAdvance_ExpectAllSlotsConsumed)
 {
     RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
@@ -1140,11 +1195,11 @@ TEST_F(RtsqA5Test, PollCompletion_FullLapAdvance_ExpectAllSlotsConsumed)
     rtsq.dbSendSlots_.assign(16, DbSendSlotMeta{});
     UbTransportLiteImpl* key = reinterpret_cast<UbTransportLiteImpl*>(0x3333);
 
-    // 上一轮poll后出队进度lastHead_=4, 发送侧随提交将baseSqHead_累积2圈到20(4+2*8)
+    // 上一轮poll后出队进度lastHead_=4, 发送侧随提交将公共 baseSqHead 累积2圈到20(4+2*8)
     rtsq.lastHead_ = 4;
-    rtsq.baseSqHead_ = 20;
+    BindPublicSqTracking(rtsq, 20);
     // 硬件head当前= 20 % 8 = 4, 数值上与lastHead_相同
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(returnValue(4u));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(20u));
 
     // 8条记录覆盖绝对序号12~19, 环内槽位依次为4,5,6,7,0,1,2,3, 跨两个回绕点(绝对8/16)
     rtsq.dbSendTail_ = 8;
@@ -1180,8 +1235,8 @@ TEST_F(RtsqA5Test, PollCompletion_TrackingSpaceWraparound_ExpectWrappedAdvanceAn
     // 上轮poll进度lastHead_=13(邻近回绕点); 锚点已推进至15, 硬件head环位2:
     // basePos=7, step=3, newHead=15+3=18回绕到2(数值上小于lastHead_, 实为跨回绕点前进)
     rtsq.lastHead_ = 13;
-    rtsq.baseSqHead_ = 15;
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(returnValue(2u));
+    BindPublicSqTracking(rtsq, 15);
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(2u));
 
     // 5条记录跨回绕点: 绝对序号13,14,15 | 0,1(越过baseSqHeadMaxSize_)
     rtsq.dbSendTail_ = 5;
@@ -1212,29 +1267,27 @@ TEST_F(RtsqA5Test, PollCompletion_PendingSqeNotPrematurelyDequeued)
 
     // 上一轮poll进度lastHead_=4; tail已整圈回绕(绝对序号12, 目标槽位ring 4)
     rtsq.lastHead_ = 4;
-    rtsq.baseSqHead_ = 4;
-    rtsq.sqTailTotal_ = 12;
+    BindPublicSqTracking(rtsq, 12);
     // 已记录未提交的DbSend: 绝对序号12
     rtsq.dbSendTail_ = 1;
     rtsq.dbSendSlots_[0] = {key, 12, 0, 300};
 
     // head前进到5: 位置4是目标槽位上一圈占用者的完成位置, 不得误匹配未提交的记录
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(returnValue(5u));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(5u));
     rtsq.PollCompletion();
     EXPECT_EQ(0u, rtsq.dbSendHead_); // 未提前出队
     EXPECT_EQ(5u, rtsq.lastHead_);   // 非DbSend位置正常跳过
     GlobalMockObject::reset();
 
     // 发送侧解回绕基准推进到12, SQE提交并真正完成后head到13: 位置12精确匹配出队
-    rtsq.baseSqHead_ = 12;
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(returnValue(5u));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(13u));
     rtsq.PollCompletion();
     EXPECT_EQ(1u, rtsq.dbSendHead_); // 真正完成后出队
     EXPECT_EQ(13u, rtsq.lastHead_);
     GlobalMockObject::reset();
 }
 
-// head解回绕走ReadUnwrappedSqHead只读函数; sqHead_缓存仅由数据面RefreshSqHead刷新
+// head 解回绕由 DeriveUnwrappedSqHead 从共享账本推导; sqHead_ 缓存仅由数据面 RefreshSqHead 刷新
 TEST_F(RtsqA5Test, PollCompletion_NotModifySqHeadMember)
 {
     RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
@@ -1245,12 +1298,11 @@ TEST_F(RtsqA5Test, PollCompletion_NotModifySqHeadMember)
     UbTransportLiteImpl* key = reinterpret_cast<UbTransportLiteImpl*>(0x5555);
 
     rtsq.lastHead_ = 4;
-    rtsq.baseSqHead_ = 4;
     rtsq.dbSendTail_ = 1;
     rtsq.dbSendSlots_[0] = {key, 4, 0, 400};
 
     rtsq.sqHead_ = 4; // 成员哨兵: 修复前PollCompletion经RefreshSqHead会将其改写为硬件查询值6
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(returnValue(6u));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(6u));
     rtsq.PollCompletion();
 
     EXPECT_EQ(4u, rtsq.sqHead_);     // sqHead_未被后台线程触碰
@@ -1259,7 +1311,7 @@ TEST_F(RtsqA5Test, PollCompletion_NotModifySqHeadMember)
     GlobalMockObject::reset();
 }
 
-// baseSqHead_滞后整圈时step回绕使newHead回退到lastHead_之前(回退量<sqDepth),
+// 公共baseSqHead滞后整圈时step回绕使newHead回退到lastHead_之前(回退量<sqDepth),
 // 回退守卫命中则跳过本轮出队(记录保留), 避免walk以环空为唯一出口一次性扫荡整环误出队在途DbSend
 TEST_F(RtsqA5Test, PollCompletion_AnchorLagRegression_ExpectSkipAndKeepRecords)
 {
@@ -1270,16 +1322,16 @@ TEST_F(RtsqA5Test, PollCompletion_AnchorLagRegression_ExpectSkipAndKeepRecords)
     rtsq.dbSendSlots_.assign(16, DbSendSlotMeta{});
     UbTransportLiteImpl* key = reinterpret_cast<UbTransportLiteImpl*>(0x6666);
 
-    // 锚点滞后: baseSqHead_=4未随进度提交, 上轮poll进度lastHead_=11(超出锚点窗口[4,12)),
+    // 锚点滞后: 公共baseSqHead=4未随进度提交, 上轮poll进度lastHead_=11(超出锚点窗口[4,12)),
     // 两条记录位于真实空间绝对序号12/13(在途未完成)
     rtsq.lastHead_ = 11;
-    rtsq.baseSqHead_ = 4;
+    BindPublicSqTracking(rtsq, 4);
     rtsq.dbSendTail_ = 2;
     rtsq.dbSendSlots_[0] = {key, 12, 0, 600};
     rtsq.dbSendSlots_[1] = {key, 13, 1, 601};
 
     // 硬件head越过锚点环位圈边界: step回绕, newHead=4+1=5 < lastHead_=11, 回退量6 < sqDepth
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(returnValue(5u));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(5u));
     rtsq.PollCompletion();
     EXPECT_EQ(0u, rtsq.dbSendHead_); // 守卫生效: 不出队(修复前12/13被提前出队)
     EXPECT_EQ(11u, rtsq.lastHead_);  // 出队进度不动
@@ -1288,10 +1340,9 @@ TEST_F(RtsqA5Test, PollCompletion_AnchorLagRegression_ExpectSkipAndKeepRecords)
     EXPECT_EQ(13u, rtsq.dbSendSlots_[1].wrapSlotIdx);
     GlobalMockObject::reset();
 
-    // 锚点重新提交后(baseSqHead_=14): newHead=14+7=21在lastHead_前方, 回退量为巨值, 守卫不误伤,
+    // 锚点重新提交后(公共baseSqHead=14): newHead=14+7=21在lastHead_前方, 回退量为巨值, 守卫不误伤,
     // walk [11,21) 正常出队12/13
-    rtsq.baseSqHead_ = 14;
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(returnValue(5u));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(21u));
     rtsq.PollCompletion();
     EXPECT_EQ(2u, rtsq.dbSendHead_); // 正常出队
     EXPECT_EQ(21u, rtsq.lastHead_);  // 出队进度推进到newHead
@@ -1314,11 +1365,11 @@ TEST_F(RtsqA5Test, PollCompletion_WraparoundAnchorLag_ExpectGuardSkipThenRecover
     // poll进度lastHead_=2(已越过回绕点), 在途记录位于2,3; 锚点滞后至12(窗口跨回绕点),
     // 硬件head环位6被滞后锚点映射为伪newHead=14(数值上>lastHead_, 实为回退4)
     rtsq.lastHead_ = 2;
-    rtsq.baseSqHead_ = 12;
+    BindPublicSqTracking(rtsq, 12);
     rtsq.dbSendTail_ = 2;
     rtsq.dbSendSlots_[0] = {key, 2, 0, 800};
     rtsq.dbSendSlots_[1] = {key, 3, 1, 801};
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(returnValue(6u));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(14u));
 
     rtsq.PollCompletion();
     EXPECT_EQ(0u, rtsq.dbSendHead_); // 守卫生效: 不出队(直接u32相减漏判时会误出队2/3并腐化lastHead_)
@@ -1326,10 +1377,9 @@ TEST_F(RtsqA5Test, PollCompletion_WraparoundAnchorLag_ExpectGuardSkipThenRecover
     EXPECT_EQ(2u, rtsq.dbSendTail_); // 记录保留
     GlobalMockObject::reset();
 
-    // 锚点恢复重锚到回绕点之后(baseSqHead_=4): newHead=6在lastHead_前方, 回退量为巨值, 守卫不误伤,
+    // 锚点恢复重锚到回绕点之后(公共baseSqHead=4): newHead=6在lastHead_前方, 回退量为巨值, 守卫不误伤,
     // walk [2,6) 正常出队2/3
-    rtsq.baseSqHead_ = 4;
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(returnValue(6u));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(6u));
     rtsq.PollCompletion();
     EXPECT_EQ(2u, rtsq.dbSendHead_); // 正常出队
     EXPECT_EQ(6u, rtsq.lastHead_);   // 出队进度推进到newHead
@@ -1338,18 +1388,18 @@ TEST_F(RtsqA5Test, PollCompletion_WraparoundAnchorLag_ExpectGuardSkipThenRecover
 
 /* ---------- UpdateSqTailTotal（写前重锚） ---------- */
 
-// 对齐态: 共享槽值 == sqTailTotal_ % sqDepth_, 账本已对齐, 重锚不动账本
+// 对齐态: 共享槽值 == 公共sqTailTotal % sqDepth_, 账本已对齐, 重锚不动账本
 TEST_F(RtsqA5Test, UpdateSqTailTotal_Aligned_ExpectUnchanged)
 {
     RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
     rtsq.SetSqTailShared(&mockTailSlot);
     rtsq.sqDepth_ = 8;
-    rtsq.sqTailTotal_ = 13; // 环位 13%8=5
-    mockTailSlot = 5u;      // 共享槽与环位一致
+    BindPublicSqTracking(rtsq, 13); // 环位 13%8=5
+    mockTailSlot = 5u;              // 共享槽与环位一致
 
     rtsq.UpdateSqTailTotal();
 
-    EXPECT_EQ(13u, rtsq.sqTailTotal_); // 无他引擎推进, 不重锚
+    EXPECT_EQ(13u, PublicSqTailTotal()); // 无他引擎推进, 不重锚
 }
 
 // 前向差重锚: 他引擎推进使共享槽领先环位 delta=3, 账本按 WrapAdd 前向推进
@@ -1358,12 +1408,12 @@ TEST_F(RtsqA5Test, UpdateSqTailTotal_DriftForward_ExpectAdvanceByDelta)
     RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
     rtsq.SetSqTailShared(&mockTailSlot);
     rtsq.sqDepth_ = 8;
-    rtsq.sqTailTotal_ = 10; // 环位 2
-    mockTailSlot = 5u;      // 他引擎已推进到环位 5, 前向差 delta=3
+    BindPublicSqTracking(rtsq, 10); // 环位 2
+    mockTailSlot = 5u;              // 他引擎已推进到环位 5, 前向差 delta=3
 
     rtsq.UpdateSqTailTotal();
 
-    EXPECT_EQ(13u, rtsq.sqTailTotal_); // 10 + 3, 环位对齐共享槽
+    EXPECT_EQ(13u, PublicSqTailTotal()); // 10 + 3, 环位对齐共享槽
 }
 
 // 前向差跨回绕边界: 账本环位 6, 共享槽环位 1, delta=(1+8-6)%8=3, 经 WrapAdd 推进
@@ -1372,13 +1422,13 @@ TEST_F(RtsqA5Test, UpdateSqTailTotal_DriftAcrossWrap_ExpectWrapAddAdvance)
     RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
     rtsq.SetSqTailShared(&mockTailSlot);
     rtsq.sqDepth_ = 8;
-    rtsq.baseSqHeadMaxSize_ = 16; // 测试用小上限, 等价模拟追踪空间回绕点
-    rtsq.sqTailTotal_ = 14;       // 环位 6
-    mockTailSlot = 1u;            // 他引擎推进到环位 1(已越过回绕点)
+    rtsq.baseSqHeadMaxSize_ = 16;   // 测试用小上限, 等价模拟追踪空间回绕点
+    BindPublicSqTracking(rtsq, 14); // 环位 6
+    mockTailSlot = 1u;              // 他引擎推进到环位 1(已越过回绕点)
 
     rtsq.UpdateSqTailTotal();
 
-    EXPECT_EQ(1u, rtsq.sqTailTotal_); // (14+3)%16=1, 越过追踪空间回绕点
+    EXPECT_EQ(1u, PublicSqTailTotal()); // (14+3)%16=1, 越过追踪空间回绕点
 }
 
 // 越界不采信: 共享槽值 >= sqDepth_(未初始化或异常), 维持本引擎账本不重锚
@@ -1387,12 +1437,12 @@ TEST_F(RtsqA5Test, UpdateSqTailTotal_SharedValueOutOfRange_ExpectKeepLocalLedger
     RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
     rtsq.SetSqTailShared(&mockTailSlot);
     rtsq.sqDepth_ = 8;
-    rtsq.sqTailTotal_ = 13;
+    BindPublicSqTracking(rtsq, 13);
     mockTailSlot = 100u; // 越界值
 
     rtsq.UpdateSqTailTotal();
 
-    EXPECT_EQ(13u, rtsq.sqTailTotal_); // 不采信越界值
+    EXPECT_EQ(13u, PublicSqTailTotal()); // 不采信越界值
 }
 
 /* ---------- RTSQ 线程轮询完成回调 ---------- */
@@ -1467,10 +1517,10 @@ TEST_F(ThreadPollCallbackTest, PrimeInvokesOnceWithoutNewCompletion)
     rtsq.dbSendDepth_ = 16;
     rtsq.dbSendSlots_.assign(rtsq.dbSendDepth_, DbSendSlotMeta{});
     rtsq.lastHead_ = 4;
-    rtsq.baseSqHead_ = 4;
+    BindPublicSqTracking(rtsq, 4);
     rtsq.dbSendTail_ = 0;
 
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(invoke(&ThreadPollCallbackTest::QuerySqHead));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(4u));
     ASSERT_EQ(
         HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
         HCCL_SUCCESS);
@@ -1497,10 +1547,10 @@ TEST_F(ThreadPollCallbackTest, PrimeAndNotifyInvokeOnceInSameRound)
     rtsq.dbSendDepth_ = 16;
     rtsq.dbSendSlots_.assign(rtsq.dbSendDepth_, DbSendSlotMeta{});
     rtsq.lastHead_ = 4;
-    rtsq.baseSqHead_ = 4;
+    BindPublicSqTracking(rtsq, 4);
     rtsq.dbSendTail_ = 0;
 
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(invoke(&ThreadPollCallbackTest::QuerySqHead));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(6u));
     ASSERT_EQ(
         HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
         HCCL_SUCCESS);
@@ -1525,10 +1575,10 @@ TEST_F(ThreadPollCallbackTest, NotifyOnceWhenDbSendQueueEmpty)
     rtsq.dbSendDepth_ = 16;
     rtsq.dbSendSlots_.assign(rtsq.dbSendDepth_, DbSendSlotMeta{});
     rtsq.lastHead_ = 4;
-    rtsq.baseSqHead_ = 4;
+    BindPublicSqTracking(rtsq, 4);
     rtsq.dbSendTail_ = 0;
 
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(invoke(&ThreadPollCallbackTest::QuerySqHead));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(6u));
     ASSERT_EQ(
         HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
         HCCL_SUCCESS);
@@ -1553,11 +1603,11 @@ TEST_F(ThreadPollCallbackTest, NotifyAtMostOnceOnForeignSlot)
     rtsq.dbSendDepth_ = 16;
     rtsq.dbSendSlots_.assign(rtsq.dbSendDepth_, DbSendSlotMeta{});
     rtsq.lastHead_ = 4;
-    rtsq.baseSqHead_ = 4;
+    BindPublicSqTracking(rtsq, 4);
     rtsq.dbSendTail_ = 1;
     rtsq.dbSendSlots_[0].wrapSlotIdx = 7; // 与本轮任一完成位置都不匹配
 
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(invoke(&ThreadPollCallbackTest::QuerySqHead));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(6u));
     ASSERT_EQ(
         HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
         HCCL_SUCCESS);
@@ -1583,7 +1633,8 @@ TEST_F(ThreadPollCallbackTest, NoNotifyWithoutNewCompletion)
     rtsq.dbSendDepth_ = 16;
     rtsq.dbSendSlots_.assign(rtsq.dbSendDepth_, DbSendSlotMeta{});
     rtsq.lastHead_ = 4;
-    rtsq.baseSqHead_ = 4;
+    BindPublicSqTracking(rtsq, 4);
+    mockTailSlot = 4u; // hwTail == hwHead → lag = 0 → newHead = 4 == lastHead_
     rtsq.dbSendTail_ = 0;
 
     MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(invoke(&ThreadPollCallbackTest::QuerySqHead));
@@ -1612,12 +1663,12 @@ TEST_F(ThreadPollCallbackTest, NoNotifyWhenBackwardGuardHits)
     rtsq.dbSendSlots_.assign(rtsq.dbSendDepth_, DbSendSlotMeta{});
     rtsq.baseSqHeadMaxSize_ = 16;
     rtsq.lastHead_ = 2;
-    rtsq.baseSqHead_ = 12;
+    BindPublicSqTracking(rtsq, 12);
     rtsq.dbSendTail_ = 2;
     rtsq.dbSendSlots_[0] = DbSendSlotMeta{nullptr, 2, 0, 800};
     rtsq.dbSendSlots_[1] = DbSendSlotMeta{nullptr, 3, 1, 801};
 
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(returnValue(6u));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(14u));
     ASSERT_EQ(
         HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
         HCCL_SUCCESS);
@@ -1640,11 +1691,11 @@ TEST_F(ThreadPollCallbackTest, NoNotifyWhenOnlyHcommSlotConsumed)
     rtsq.dbSendDepth_ = 16;
     rtsq.dbSendSlots_.assign(rtsq.dbSendDepth_, DbSendSlotMeta{});
     rtsq.lastHead_ = 4;
-    rtsq.baseSqHead_ = 4;
+    BindPublicSqTracking(rtsq, 4);
     rtsq.dbSendTail_ = 1;
     rtsq.dbSendSlots_[0].wrapSlotIdx = 4;
 
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(invoke(&ThreadPollCallbackTest::QuerySqHead));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(5u));
     ASSERT_EQ(
         HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
         HCCL_SUCCESS);
@@ -1708,10 +1759,10 @@ TEST_F(ThreadPollCallbackTest, UnregisteredHandleNotNotified)
     rtsq.dbSendDepth_ = 16;
     rtsq.dbSendSlots_.assign(rtsq.dbSendDepth_, DbSendSlotMeta{});
     rtsq.lastHead_ = 4;
-    rtsq.baseSqHead_ = 4;
+    BindPublicSqTracking(rtsq, 4);
     rtsq.dbSendTail_ = 0;
 
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(invoke(&ThreadPollCallbackTest::QuerySqHead));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(6u));
     ASSERT_EQ(
         HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
         HCCL_SUCCESS);
@@ -1797,10 +1848,10 @@ TEST_F(ThreadPollCallbackTest, NoNotifyWhenThreadHandleZero)
     rtsq.dbSendDepth_ = 16;
     rtsq.dbSendSlots_.assign(rtsq.dbSendDepth_, DbSendSlotMeta{});
     rtsq.lastHead_ = 4;
-    rtsq.baseSqHead_ = 4;
+    BindPublicSqTracking(rtsq, 4);
     rtsq.dbSendTail_ = 0;
 
-    MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().will(invoke(&ThreadPollCallbackTest::QuerySqHead));
+    MOCKER_CPP(&RtsqA5::DeriveUnwrappedSqHead).stubs().will(returnValue(6u));
     ASSERT_EQ(
         HcommThreadRegisterPollCompletionCallback(ThreadPollCallbackTest::kHandle1, &ThreadPollCallbackTest::Callback),
         HCCL_SUCCESS);
@@ -1819,6 +1870,7 @@ TEST_F(RtsqA5Test, Reset_ClearsBackpressureState)
 {
     RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
     rtsq.SetSqTailShared(&mockTailSlot);
+    BindPublicSqTracking(rtsq, 3);
     rtsq.sqDepth_ = 8;
     rtsq.dbSendDepth_ = 16;
     rtsq.lastHead_ = 5;
@@ -1839,9 +1891,8 @@ TEST_F(RtsqA5Test, Reset_ClearsBackpressureState)
     EXPECT_EQ(0u, rtsq.dbSendHead_);
     EXPECT_EQ(0u, rtsq.dbSendTail_);
     EXPECT_EQ(3u, rtsq.lastHead_);
-    EXPECT_EQ(3u, rtsq.baseSqHead_);
     // Reset 将共享槽归零后按新槽值重算: base(3) + (0 + depth - head(3)) % depth = depth
-    EXPECT_EQ(rtsq.sqDepth_, rtsq.sqTailTotal_);
+    EXPECT_EQ(rtsq.sqDepth_, PublicSqTailTotal());
     // 共享槽同步归零: 消除 Reset 后首 launch 按旧槽值算环位的双源不同步
     EXPECT_EQ(0u, mockTailSlot);
     EXPECT_EQ(0u, rtsq.GetSharedTail());
@@ -1849,6 +1900,37 @@ TEST_F(RtsqA5Test, Reset_ClearsBackpressureState)
     EXPECT_EQ(rtsq.sqDepth_ << 3, rtsq.dbSendDepth_);
     // 同步重算追踪空间上限: u32内sqDepth_最大整数倍再减一个sqDepth_余量
     EXPECT_EQ((UINT32_MAX / rtsq.sqDepth_) * rtsq.sqDepth_ - rtsq.sqDepth_, rtsq.baseSqHeadMaxSize_);
+    GlobalMockObject::reset();
+}
+
+// 混跑：公共账本先由他方引擎推进到跨圈绝对位，本引擎按共享槽重锚后继续前向推进。
+TEST_F(RtsqA5Test, UpdateSqTailTotal_MixedEngineSharedLedgerAcrossLap)
+{
+    RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
+    rtsq.SetSqTailShared(&mockTailSlot);
+    rtsq.sqDepth_ = 8;
+    rtsq.baseSqHeadMaxSize_ = 24;
+    BindPublicSqTracking(rtsq, 21); // 21 % 8 = 5
+    mockTailSlot = 1u;              // 他方引擎推进到槽1，delta=4
+
+    rtsq.UpdateSqTailTotal();
+
+    EXPECT_EQ(1u, PublicSqTailTotal()); // (21 + 4) % 24 = 1，跨追踪空间回绕点
+}
+
+// 快恢重绑：公共绝对账本保留，RefreshSqHead 继续在原绝对域解回绕，不从 0 重建。
+TEST_F(RtsqA5Test, FastRecoveryRebindKeepsPublicTrackingDomain)
+{
+    RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
+    rtsq.SetSqTailShared(&mockTailSlot);
+    rtsq.sqDepth_ = 8;
+    rtsq.dbSendDepth_ = 16;
+    BindPublicSqTracking(rtsq, 21);
+    mockTailSlot = 5u;
+
+    MOCKER_CPP(&RtsqA5::QuerySqHead).stubs().will(returnValue(5u));
+    // 反推到公共绝对账本域：tail=21, hwTail=5, hwHead=5 → lag=0 → newHead=21
+    EXPECT_EQ(21U, rtsq.DeriveUnwrappedSqHead());
     GlobalMockObject::reset();
 }
 
