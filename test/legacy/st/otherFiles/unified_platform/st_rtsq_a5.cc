@@ -49,8 +49,7 @@ protected:
     u32 fakeStreamId = 1;
     u32 fakeSqId = 2;
     u8 mockSq[AC_SQE_SIZE * AC_SQE_MAX_CNT]{0};
-    // GetTail/SetTail 直读直写共享槽(sqTailShared_)，未绑定时解引用空指针；
-    // ST 用例统一绑定此本地槽，替代已失效的冻结镜像 sqTail_ 直写
+    // 存 RtsqA5 的 tail。用例里用 SetSqTailShared(&mockTailSlot) 指定，之后 SetTail/GetSharedTail 都读写它。
     uint32_t mockTailSlot{0};
 };
 
@@ -118,10 +117,10 @@ TEST_F(RtsqA5Test, launch_task_no_loop_back)
     rtsq.sqDepth_ = AC_SQE_MAX_CNT;
 
     rtsq.RefreshInfo();
-    u32 newTail = (rtsq.GetTail() + rtsq.pendingSqeCnt_) % rtsq.sqDepth_;
+    u32 newTail = (rtsq.GetSharedTail() + rtsq.pendingSqeCnt_) % rtsq.sqDepth_;
     rtsq.LaunchTask();
 
-    EXPECT_EQ(rtsq.GetTail(), newTail);
+    EXPECT_EQ(rtsq.GetSharedTail(), newTail);
 }
 
 TEST_F(RtsqA5Test, launch_task_with_loop_back)
@@ -139,10 +138,10 @@ TEST_F(RtsqA5Test, launch_task_with_loop_back)
     MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().with(mockcpp::any()).will(returnValue(oldHead));
     rtsq.RefreshInfo();
     rtsq.RefreshInfo();
-    u32 newTail = (rtsq.GetTail() + rtsq.pendingSqeCnt_) % rtsq.sqDepth_;
+    u32 newTail = (rtsq.GetSharedTail() + rtsq.pendingSqeCnt_) % rtsq.sqDepth_;
     rtsq.LaunchTask();
 
-    EXPECT_EQ(rtsq.GetTail(), newTail);
+    EXPECT_EQ(rtsq.GetSharedTail(), newTail);
 }
 
 TEST_F(RtsqA5Test, notify_wait)

@@ -31,9 +31,6 @@
 
 using namespace Hccl;
 
-// 直接共享账本适配：StreamLite 构造即建 RtsqA5（sqTailShared_ 未绑定），
-// Write→RdmaDbSend→GetCurrSqeBuffer→GetTail() 会解引用空指针。
-// 统一经此 helper 构造并绑定 mock 槽位。
 namespace {
 struct BoundedStreamGuard {
     uint32_t mockTailSlot{0};

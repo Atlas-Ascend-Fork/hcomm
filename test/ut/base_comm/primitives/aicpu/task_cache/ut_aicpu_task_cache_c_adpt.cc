@@ -96,7 +96,7 @@ std::vector<uint8_t> MakeSqeArray(Rt91095StarsSqeType sqeType)
 
 class HcommAicpuTsTaskCacheCAdptTest : public testing::Test {
 protected:
-    // 直接共享账本 mock 槽位（GetTail/SetTail 与 GetPi/GetCi 的底层存储）
+    // 直接共享账本 mock 槽位（GetSharedTail/SetTail 与 GetPi/GetCi 的底层存储）
     uint32_t mockTailSlot{0};
     uint32_t mockPiSlot{};
     uint32_t mockCiSlot{};
@@ -354,7 +354,7 @@ TEST_F(HcommAicpuTsTaskCacheCAdptTest, Execute_VParseFailuresPreserveHitAndAllow
     const auto oldVInfo = entry->vOpInfo_;
     const std::vector<uint8_t> templateSqe(
         entry->sqeArrayInfos_[0].sqeArray, entry->sqeArrayInfos_[0].sqeArray + Hccl::AC_SQE_SIZE);
-    const auto tailBefore = rtsqPtr_->GetTail();
+    const auto tailBefore = rtsqPtr_->GetSharedTail();
     const auto pendingBefore = rtsqPtr_->GetPendingSqeCnt();
     const auto piBefore = ubConnLite_->GetPi();
     void* addrs[] = {(void*)0x30000, (void*)0x40000, (void*)0x30020, (void*)0x40040};
@@ -373,7 +373,7 @@ TEST_F(HcommAicpuTsTaskCacheCAdptTest, Execute_VParseFailuresPreserveHitAndAllow
         EXPECT_EQ(entry->vOpInfo_.sdispls, oldVInfo.sdispls);
         EXPECT_EQ(entry->vOpInfo_.rdispls, oldVInfo.rdispls);
         EXPECT_EQ(std::memcmp(entry->sqeArrayInfos_[0].sqeArray, templateSqe.data(), templateSqe.size()), 0);
-        EXPECT_EQ(rtsqPtr_->GetTail(), tailBefore);
+        EXPECT_EQ(rtsqPtr_->GetSharedTail(), tailBefore);
         EXPECT_EQ(rtsqPtr_->GetPendingSqeCnt(), pendingBefore);
         EXPECT_EQ(ubConnLite_->GetPi(), piBefore);
     };
@@ -391,7 +391,7 @@ TEST_F(HcommAicpuTsTaskCacheCAdptTest, Execute_VParseFailuresPreserveHitAndAllow
     }
     addrs[2] = (void*)0x30020;
     ASSERT_EQ(HcommAicpuTsTaskCacheExecute("c_adpt_full_workflow", addrs, sizes, TEST_V_FORMAT_FLAG | 4), HCCL_SUCCESS);
-    EXPECT_EQ(rtsqPtr_->GetTail(), tailBefore + 1);
+    EXPECT_EQ(rtsqPtr_->GetSharedTail(), tailBefore + 1);
     const auto* launched = reinterpret_cast<const Hccl::Rt91095StarsMemcpySqe*>(sqStorage_.data());
     EXPECT_EQ(launched->u.strideMode0.srcAddrLow, 0x30020U);
     EXPECT_EQ(launched->u.strideMode0.dstAddrLow, 0x40040U);
@@ -522,7 +522,7 @@ TEST_F(HcommAicpuTsTaskCacheCAdptTest, Execute_VFormatRejectsSdmaCountAboveUint3
             g_defaultTransportTypes.data()),
         HCCL_SUCCESS);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
-    const auto originalTail = rtsqPtr_->GetTail();
+    const auto originalTail = rtsqPtr_->GetSharedTail();
     const auto originalPending = rtsqPtr_->GetPendingSqeCnt();
 
     constexpr uint64_t LARGE_BUFFER = uint64_t{8} << 30;
@@ -531,7 +531,7 @@ TEST_F(HcommAicpuTsTaskCacheCAdptTest, Execute_VFormatRejectsSdmaCountAboveUint3
     uint64_t newSizes[] = {LARGE_BUFFER, 256, OVERSIZED_COUNT, 16};
     SetCacheHitState(&entry);
     EXPECT_EQ(HcommAicpuTsTaskCacheExecute("v_tag", newAddrs, newSizes, V_COUNT), HCCL_E_PARA);
-    EXPECT_EQ(rtsqPtr_->GetTail(), originalTail);
+    EXPECT_EQ(rtsqPtr_->GetSharedTail(), originalTail);
     EXPECT_EQ(rtsqPtr_->GetPendingSqeCnt(), originalPending);
     EXPECT_EQ(entry.vOpInfo_.sendCounts, (std::vector<uint64_t>{16}));
 }
@@ -600,7 +600,7 @@ TEST_F(HcommAicpuTsTaskCacheCAdptTest, Execute_VFormatRejectsRankSizeMismatchBef
         ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
         const std::vector<uint8_t> originalSqe(
             entry.sqeArrayInfos_[0].sqeArray, entry.sqeArrayInfos_[0].sqeArray + Hccl::AC_SQE_SIZE);
-        const auto originalTail = rtsqPtr_->GetTail();
+        const auto originalTail = rtsqPtr_->GetSharedTail();
         const auto originalPending = rtsqPtr_->GetPendingSqeCnt();
 
         // 每个地址范围均合法，仅回放 rankSize 与录制时的 2 不一致。
@@ -618,7 +618,7 @@ TEST_F(HcommAicpuTsTaskCacheCAdptTest, Execute_VFormatRejectsRankSizeMismatchBef
                 "v_tag", newAddrs.data(), newSizes.data(), (uint64_t{1} << 63) | (2 + 2 * rankSize)),
             HCCL_E_PARA);
         EXPECT_EQ(std::memcmp(entry.sqeArrayInfos_[0].sqeArray, originalSqe.data(), Hccl::AC_SQE_SIZE), 0);
-        EXPECT_EQ(rtsqPtr_->GetTail(), originalTail);
+        EXPECT_EQ(rtsqPtr_->GetSharedTail(), originalTail);
         EXPECT_EQ(rtsqPtr_->GetPendingSqeCnt(), originalPending);
         EXPECT_EQ(entry.vOpInfo_.sendCounts, (std::vector<uint64_t>{16, 16}));
         EXPECT_EQ(entry.vOpInfo_.recvCounts, (std::vector<uint64_t>{16, 16}));

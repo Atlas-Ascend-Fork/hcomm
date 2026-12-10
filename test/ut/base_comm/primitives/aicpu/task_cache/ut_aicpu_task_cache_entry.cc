@@ -223,7 +223,7 @@ TEST(AddrRefreshInfoTest, SelfAssignment)
 
 class AicpuTaskCacheEntryTest : public testing::Test {
 protected:
-    // 直接共享账本 mock 槽位（GetTail/SetTail 与 GetPi/GetCi 的底层存储）
+    // 直接共享账本 mock 槽位（GetSharedTail/SetTail 与 GetPi/GetCi 的底层存储）
     uint32_t mockTailSlot{0};
     uint32_t mockPiSlot{};
     uint32_t mockCiSlot{};
@@ -1913,7 +1913,7 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshAndLaunch_RejectsUnequalVArraySizesBefore
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
     const std::vector<uint8_t> originalSqe(
         entry.sqeArrayInfos_[0].sqeArray, entry.sqeArrayInfos_[0].sqeArray + Hccl::AC_SQE_SIZE);
-    const auto originalTail = rtsqPtr_->GetTail();
+    const auto originalTail = rtsqPtr_->GetSharedTail();
     const auto originalPending = rtsqPtr_->GetPendingSqeCnt();
     uint64_t newAddrs[] = {0x50000, 0x60000};
 
@@ -1928,7 +1928,7 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshAndLaunch_RejectsUnequalVArraySizesBefore
             arrays[field]->resize(arraySize);
             EXPECT_EQ(entry.RefreshAndLaunch(newAddrs, memSizes, 2, current), HCCL_E_PARA);
             EXPECT_EQ(std::memcmp(entry.sqeArrayInfos_[0].sqeArray, originalSqe.data(), Hccl::AC_SQE_SIZE), 0);
-            EXPECT_EQ(rtsqPtr_->GetTail(), originalTail);
+            EXPECT_EQ(rtsqPtr_->GetSharedTail(), originalTail);
             EXPECT_EQ(rtsqPtr_->GetPendingSqeCnt(), originalPending);
             EXPECT_EQ(entry.vOpInfo_.sendCounts, warmup.sendCounts);
             EXPECT_EQ(entry.vOpInfo_.recvCounts, warmup.recvCounts);

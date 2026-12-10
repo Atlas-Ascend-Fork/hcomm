@@ -110,7 +110,9 @@ public:
     inline void SetThreadHandle(ThreadHandle thread) { threadHandle_ = thread; }
     inline ThreadHandle GetThreadHandle() const { return threadHandle_; }
 
-    inline u32 GetTail() const { return (sqTailShared_ != nullptr) ? *sqTailShared_ : RtsqBase::GetTail(); }
+    // 取 tail，即发送队列下一个待写入的位置。
+    // 读的是 hcomm 与 asc-comm 共用的那块内存（SetSqTailShared 传入的指针），两边都会更新，读到的总是最新值。
+    inline u32 GetSharedTail() const { return (sqTailShared_ != nullptr) ? *sqTailShared_ : RtsqBase::GetTail(); }
     inline void SetTail(u32 v)
     {
         if (sqTailShared_ != nullptr) {
@@ -150,11 +152,6 @@ public:
         }
     }
     u32 CurrentTaskId();
-    inline u32 GetTaskId() const
-    {
-        const_cast<RtsqA5*>(this)->UpdateTaskId();
-        return taskId_;
-    }
 
     inline HcclResult SetNeedCacheTaskCallback(std::function<bool()> callback)
     {

@@ -59,7 +59,7 @@ HcclResult AicpuTsUboeUbRtpChannelHelper::EnsureSqContextDevAddr()
     CHK_RET(hrtMemSyncCopy(
         mem.ptr(), sizeof(SqContext), &sq, sizeof(SqContext), HcclRtMemcpyKind::HCCL_RT_MEMCPY_KIND_HOST_TO_DEVICE));
     sqContextMem_ = std::move(mem);
-    sqContextDevAddr_ = reinterpret_cast<uint64_t>(sqContextMem_.ptr());
+    sqContextDevAddr_ = ReinterpretAs<uint64_t>(sqContextMem_.ptr());
     HCCL_INFO(
         "[%s::%s] sqContext devAddr[0x%llx], jettyId[%u].", channelClassName_, __func__, sqContextDevAddr_,
         static_cast<uint32_t>(sq.contextInfo.ubJfs.jfsID));

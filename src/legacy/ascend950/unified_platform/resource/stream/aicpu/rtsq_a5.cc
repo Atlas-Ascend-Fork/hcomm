@@ -83,15 +83,15 @@ void RtsqA5::InitSendTrackingState()
     baseSqHead_ = sqHead_;
     anchorLagPrintCnt_ = 0;
     baseSqHeadMaxSize_ = BaseSqHeadMaxSize(sqDepth_);
-    const u32 tailNow = (sqTailShared_ != nullptr) ? GetTail() : RtsqBase::GetTail();
+    const u32 tailNow = (sqTailShared_ != nullptr) ? GetSharedTail() : RtsqBase::GetTail();
     sqTailTotal_ = baseSqHead_ + (tailNow + sqDepth_ - sqHead_) % sqDepth_;
 }
 
 // 计算head和tail之间的距离
 u32 RtsqA5::GetTailToHeadDist() const
 {
-    const u32 sqTail = GetTail();      // 单次快照，避免共享槽并发推进时三次读值不一致
-    if (UNLIKELY(sqHead_ == sqTail)) { // 头尾相同，则距离大小为sq深度
+    const u32 sqTail = GetSharedTail(); // 单次快照，避免共享槽并发推进时三次读值不一致
+    if (UNLIKELY(sqHead_ == sqTail)) {  // 头尾相同，则距离大小为sq深度
         return sqDepth_;
     }
     return (sqTail < sqHead_) ? (sqHead_ - sqTail) : (sqDepth_ - (sqTail - sqHead_));
@@ -146,7 +146,7 @@ u32 RtsqA5::WrapAdd(u32 value, u32 step) const
 
 void RtsqA5::UpdateSqTailTotal()
 {
-    const u32 sharedTail = GetTail();
+    const u32 sharedTail = GetSharedTail();
     if (UNLIKELY(sharedTail >= sqDepth_)) {
         return;
     }
@@ -168,7 +168,7 @@ HcclResult RtsqA5::MakeSureAvailableSpace()
     const std::chrono::seconds printInterval(PRINT_INTERVAL); // 打印间隔30s
     HCCL_INFO(
         "[%s]sqId:%u, sqFullTimeout_: %u s, sqHead:%u, sqTail:%u, pendingSqeCnt_:%u, dbSendHead:%u, dbSendTail:%u",
-        __func__, sqId_, sqFullTimeout_, sqHead_, GetTail(), pendingSqeCnt_, dbSendHead_, dbSendTail_);
+        __func__, sqId_, sqFullTimeout_, sqHead_, GetSharedTail(), pendingSqeCnt_, dbSendHead_, dbSendTail_);
 
     while (availableSpace <= pendingSqeCnt_) {
         RefreshSqHead();
@@ -182,7 +182,7 @@ HcclResult RtsqA5::MakeSureAvailableSpace()
             HCCL_RUN_INFO(
                 "[%s]while loop, sqId:%u, sqHead:%u, sqTail:%u, availableSpace:%u, pendingSqeCnt_:%u, dbSendHead:%u, "
                 "dbSendTail:%u, sqFullTimeout_:%u s",
-                __func__, sqId_, sqHead_, GetTail(), availableSpace, pendingSqeCnt_, dbSendHead_, dbSendTail_,
+                __func__, sqId_, sqHead_, GetSharedTail(), availableSpace, pendingSqeCnt_, dbSendHead_, dbSendTail_,
                 sqFullTimeout_);
             lastPrintTime_ = curTime;
         }
@@ -212,7 +212,7 @@ HcclResult RtsqA5::CheckLaunchTaskStatus(
         HCCL_ERROR(
             "%s, sqFullTimeout_:[%u s]. sqId:%u, sqHead:%u, sqTail:%u, pendingSqeCnt_:%u, dbSendHead:%u, "
             "dbSendTail:%u",
-            waitReason, sqFullTimeout_, sqId_, sqHead_, GetTail(), pendingSqeCnt_, dbSendHead_, dbSendTail_);
+            waitReason, sqFullTimeout_, sqId_, sqHead_, GetSharedTail(), pendingSqeCnt_, dbSendHead_, dbSendTail_);
     }
 
     HcclResult checkRet = (checkExecStatusCallback_ != nullptr) ? checkExecStatusCallback_(isTimeout) : HCCL_SUCCESS;
@@ -231,14 +231,14 @@ HcclResult RtsqA5::CheckLaunchTaskStatus(
 
 HcclResult RtsqA5::CopySqeBufToSq(u8* sqeBuf) const
 {
-    u8* sqCurrAddr = ReinterpretAs<u8*>(sqBaseAddr_) + GetTail() * RTSQ_SQE_SIZE;
-    if (GetTail() >= sqHead_) {
-        u32 depthLeft = sqDepth_ - GetTail();
+    u8* sqCurrAddr = ReinterpretAs<u8*>(sqBaseAddr_) + GetSharedTail() * RTSQ_SQE_SIZE;
+    if (GetSharedTail() >= sqHead_) {
+        u32 depthLeft = sqDepth_ - GetSharedTail();
         if (pendingSqeCnt_ <= depthLeft) { // 没有回绕
             HCCL_INFO(
                 "RtsqA5::%s copy sqe from sqe buffer, sqId_: %u, streamId_: %u, cur head: %u, cur tail: %u, size: %u, "
                 "depth remain: %u",
-                __func__, sqId_, streamId_, sqHead_, GetTail(), pendingSqeCnt_, depthLeft);
+                __func__, sqId_, streamId_, sqHead_, GetSharedTail(), pendingSqeCnt_, depthLeft);
             int ret = memcpy_sp(sqCurrAddr, pendingSqeCnt_ * AC_SQE_SIZE, sqeBuf, pendingSqeCnt_ * RTSQ_SQE_SIZE);
             if (UNLIKELY(ret != 0)) {
                 HCCL_ERROR("RtsqA5::%s sqe memcpy_sp failed, ret = %d", __func__, ret);
@@ -248,7 +248,7 @@ HcclResult RtsqA5::CopySqeBufToSq(u8* sqeBuf) const
             HCCL_INFO(
                 "RtsqA5::%s copy sqe twice, sqId_: %u, streamId_: %u, cur head: %u, cur tail: %u, cnt: %u, depth "
                 "remain: %u",
-                __func__, sqId_, streamId_, sqHead_, GetTail(), pendingSqeCnt_, depthLeft);
+                __func__, sqId_, streamId_, sqHead_, GetSharedTail(), pendingSqeCnt_, depthLeft);
             // 先拷贝rtsq里剩余空间大小
             int ret = memcpy_sp(sqCurrAddr, depthLeft * AC_SQE_SIZE, sqeBuf, depthLeft * RTSQ_SQE_SIZE);
             if (ret != 0) {
@@ -268,7 +268,7 @@ HcclResult RtsqA5::CopySqeBufToSq(u8* sqeBuf) const
         HCCL_INFO(
             "RtsqA5::%s copy sqe from sqe buffer, tail < head, sqId_: %u, streamId_: %u, cur head: %u, cur tail: %u, "
             "size: %u",
-            __func__, sqId_, streamId_, sqHead_, GetTail(), pendingSqeCnt_);
+            __func__, sqId_, streamId_, sqHead_, GetSharedTail(), pendingSqeCnt_);
         int ret = memcpy_sp(sqCurrAddr, pendingSqeCnt_ * AC_SQE_SIZE, sqeBuf, pendingSqeCnt_ * RTSQ_SQE_SIZE);
         if (UNLIKELY(ret != 0)) {
             HCCL_ERROR("RtsqA5::%s sqe memcpy_sp failed, ret = %d", __func__, ret);
@@ -347,7 +347,7 @@ void RtsqA5::LaunchTask()
     }
 
     // 更新tail，触发芯片执行
-    u32 newTail = (GetTail() + pendingSqeCnt_) % sqDepth_;
+    u32 newTail = (GetSharedTail() + pendingSqeCnt_) % sqDepth_;
     ConfigSqTail(newTail);
     SetTail(newTail);
     sqTailTotal_ = WrapAdd(sqTailTotal_, pendingSqeCnt_);
@@ -359,7 +359,7 @@ void RtsqA5::LaunchTask()
     // 清空本地的locBuffer和sqeCnt数目
     HCCL_INFO(
         "RtsqA5::%s: END, pendingSqeCnt_[%u], streamId_[%u] sqHead_[%u] sqTail[%u]", __func__, pendingSqeCnt_,
-        streamId_, sqHead_, GetTail());
+        streamId_, sqHead_, GetSharedTail());
     pendingSqeCnt_ = 0;
     (void)memset_s(locBuf, RTSQ_SQE_SIZE * PER_LAUNCH_SQE_CNT, 0, RTSQ_SQE_SIZE * PER_LAUNCH_SQE_CNT); // locBuffer清零
     currentTransport_ = DFX_INVALID_U64;
@@ -397,14 +397,14 @@ HcclResult RtsqA5::LaunchNewTask(uint8_t* sqeArray, uint32_t sqeCount)
     CHK_RET(CopySqeBufToSq(sqeArray));
 
     // 更新tail，触发芯片执行
-    u32 newTail = (GetTail() + pendingSqeCnt_) % sqDepth_;
+    u32 newTail = (GetSharedTail() + pendingSqeCnt_) % sqDepth_;
     ConfigSqTail(newTail);
     SetTail(newTail);
     sqTailTotal_ = WrapAdd(sqTailTotal_, pendingSqeCnt_);
 
     HCCL_INFO(
         "RtsqA5::%s: END, pendingSqeCnt_[%u], streamId_[%u] sqHead_[%u] sqTail[%u]", __func__, pendingSqeCnt_,
-        streamId_, sqHead_, GetTail());
+        streamId_, sqHead_, GetSharedTail());
 
     // 重置pendingSqeCnt_
     pendingSqeCnt_ = 0;
@@ -429,7 +429,7 @@ void RtsqA5::TryLaunchTask()
     UpdateSqTailTotal();
     CHK_RET_THROW(InternalException, "[RtsqA5::TryLaunchTask] CopySqeBufToSq failed", CopySqeBufToSq(locBuf));
 
-    u32 newTail = (GetTail() + pendingSqeCnt_) % sqDepth_;
+    u32 newTail = (GetSharedTail() + pendingSqeCnt_) % sqDepth_;
     ConfigSqTail(newTail);
     SetTail(newTail);
     sqTailTotal_ = WrapAdd(sqTailTotal_, pendingSqeCnt_);
@@ -445,12 +445,12 @@ void RtsqA5::TryLaunchTask()
     currentTransportType_ = static_cast<u8>(DfxTransportType::DFX_TRANSPORT_TYPE_LOCAL);
     HCCL_INFO(
         "RtsqA5::%s: END, pendingSqeCnt_[%u], streamId_[%u] sqHead_[%u] sqTail[%u]", __func__, pendingSqeCnt_,
-        streamId_, sqHead_, GetTail());
+        streamId_, sqHead_, GetSharedTail());
 }
 
 u8* RtsqA5::GetCurrSqeBuffer()
 {
-    lastSqeAddr_ = sqBaseAddr_ + static_cast<u64>((GetTail() + pendingSqeCnt_) % sqDepth_) * RTSQ_SQE_SIZE;
+    lastSqeAddr_ = sqBaseAddr_ + static_cast<u64>((GetSharedTail() + pendingSqeCnt_) % sqDepth_) * RTSQ_SQE_SIZE;
     return locBuf + pendingSqeCnt_ * RTSQ_SQE_SIZE;
 }
 
@@ -691,7 +691,7 @@ void RtsqA5::UbDbSend(const UbJettyLiteId& jettyLiteId, u16 piValue, u16 seqIdx,
     BuildA5SqeUbDbSend(streamId_, CurrentTaskId(), jettyLiteId, piValue, GetCurrSqeBuffer());
     HCCL_INFO(
         "RtsqA5::UbDbSend: seqId %u, streamId %u, taskId %u, piValue(UbPi) %u, SqTail(Rtsq Pi) %u", seqIdx, streamId_,
-        taskId_, piValue, GetTail());
+        taskId_, piValue, GetSharedTail());
     RefreshInfo();
 }
 
@@ -701,7 +701,8 @@ void RtsqA5::RdmaDbSend(const uint64_t& dbAddr, const uint64_t& dbValue)
     HCCL_INFO(
         "RtsqA5::RdmaDbSend: RdmaDbSend streamId %u, taskId %u, Sqe: %s, dbAddr:0x%llx, dbValue:0x%llx, SqTail(Rtsq "
         "Pi):%u",
-        streamId_, CurrentTaskId(), Bytes2hex(GetCurrSqeBuffer(), RTSQ_SQE_SIZE).c_str(), dbAddr, dbValue, GetTail());
+        streamId_, CurrentTaskId(), Bytes2hex(GetCurrSqeBuffer(), RTSQ_SQE_SIZE).c_str(), dbAddr, dbValue,
+        GetSharedTail());
     RefreshInfo();
 }
 
@@ -780,9 +781,9 @@ HcclResult RtsqA5::GetLastStreamIdAndTaskId(uint16_t& streamId, uint16_t& taskId
             sqId_, streamId, taskId);
         return HCCL_SUCCESS;
     }
-    const u32 lastIdx = (GetTail() + sqDepth_ - 1U) % sqDepth_;
+    const u32 lastIdx = (GetSharedTail() + sqDepth_ - 1U) % sqDepth_;
     HCCL_INFO(
-        "[%s] from rtsq, sqId[%u], sqTail[%u], sqDepth[%u], lastIdx[%u].", __func__, sqId_, GetTail(), sqDepth_,
+        "[%s] from rtsq, sqId[%u], sqTail[%u], sqDepth[%u], lastIdx[%u].", __func__, sqId_, GetSharedTail(), sqDepth_,
         lastIdx);
     u8 sqeType = 0;
     u32 notifyId = 0;
