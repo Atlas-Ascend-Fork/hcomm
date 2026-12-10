@@ -616,6 +616,12 @@ TEST_F(UtCpuHcommPluginChannelOps, Ut_BuiltinChannel_950_Expect_CpuPrimitiveApis
     ChannelHandle chHandle = 0;
     EXPECT_EQ(HcommChannelCreate(epHandle, COMM_ENGINE_CPU, &chDesc, 1, &chHandle), HCCL_SUCCESS);
 
+    hccl::CpuTsThread threadOnHost{hccl::StreamType::STREAM_TYPE_ONLINE, 1, hccl::NotifyLoadType::DEVICE_NOTIFY};
+    threadOnHost.devType_ = DevType::DEV_TYPE_950;
+    threadOnHost.isGe950_
+        = (DevType::DEV_TYPE_950 == DevType::DEV_TYPE_950 || DevType::DEV_TYPE_950 == DevType::DEV_TYPE_960);
+    const ThreadHandle builtinThread = reinterpret_cast<ThreadHandle>(&threadOnHost);
+
     // HOST+ROCE → HostCpuRoceChannel，MOCKER_CPP_VIRTUAL mock 子类虚函数
     hcomm::HostCpuRoceChannel* ch = nullptr;
     HcommChannelGet(chHandle, reinterpret_cast<void**>(&ch));
@@ -647,21 +653,21 @@ TEST_F(UtCpuHcommPluginChannelOps, Ut_BuiltinChannel_950_Expect_CpuPrimitiveApis
     // write/read/notify/fence 系列内置分支：原 g_BuiltinChannelOps 垫片逻辑已上收至 C API，
     // 内建句柄（无 PLUGIN_HANDLE_FLAG）在 950 上分发到 Channel 虚函数（上方已 mock 为 SUCCESS）
     EXPECT_EQ(HcommWriteNbi(chHandle, dstBuf, srcBuf, sizeof(srcBuf)), HCCL_SUCCESS);
-    EXPECT_EQ(HcommWriteNbiOnThread(FAKE_THREAD, chHandle, dstBuf, srcBuf, sizeof(srcBuf)), HCCL_SUCCESS);
+    EXPECT_EQ(HcommWriteNbiOnThread(builtinThread, chHandle, dstBuf, srcBuf, sizeof(srcBuf)), HCCL_SUCCESS);
     EXPECT_EQ(HcommWriteWithNotifyNbi(chHandle, dstBuf, srcBuf, sizeof(srcBuf), FAKE_NOTIFY_IDX), HCCL_SUCCESS);
     EXPECT_EQ(
-        HcommWriteWithNotifyNbiOnThread(FAKE_THREAD, chHandle, dstBuf, srcBuf, sizeof(srcBuf), FAKE_NOTIFY_IDX),
+        HcommWriteWithNotifyNbiOnThread(builtinThread, chHandle, dstBuf, srcBuf, sizeof(srcBuf), FAKE_NOTIFY_IDX),
         HCCL_SUCCESS);
     EXPECT_EQ(HcommReadNbi(chHandle, dstBuf, srcBuf, sizeof(srcBuf)), HCCL_SUCCESS);
-    EXPECT_EQ(HcommReadNbiOnThread(FAKE_THREAD, chHandle, dstBuf, srcBuf, sizeof(srcBuf)), HCCL_SUCCESS);
+    EXPECT_EQ(HcommReadNbiOnThread(builtinThread, chHandle, dstBuf, srcBuf, sizeof(srcBuf)), HCCL_SUCCESS);
     EXPECT_EQ(HcommChannelNotifyRecord(chHandle, FAKE_NOTIFY_IDX), HCCL_SUCCESS);
     EXPECT_EQ(HcommChannelNotifyWait(chHandle, FAKE_NOTIFY_IDX, FAKE_TIMEOUT), HCCL_SUCCESS);
     // 原内置 ops 表中即为 Default*（NOT_SUPPORT）的接口，上收后行为保持不变
     EXPECT_EQ(
-        HcommChannelNotifyWaitOnThreadWithDefaultTimeout(FAKE_THREAD, chHandle, FAKE_NOTIFY_IDX), HCCL_E_NOT_SUPPORT);
-    EXPECT_EQ(HcommBatchTransferOnThread(FAKE_THREAD, chHandle, &transferDesc, 1), HCCL_E_NOT_SUPPORT);
+        HcommChannelNotifyWaitOnThreadWithDefaultTimeout(builtinThread, chHandle, FAKE_NOTIFY_IDX), HCCL_E_NOT_SUPPORT);
+    EXPECT_EQ(HcommBatchTransferOnThread(builtinThread, chHandle, &transferDesc, 1), HCCL_E_NOT_SUPPORT);
     EXPECT_EQ(HcommChannelFence(chHandle), HCCL_SUCCESS);
-    EXPECT_EQ(HcommChannelFenceOnThread(FAKE_THREAD, chHandle), HCCL_SUCCESS);
+    EXPECT_EQ(HcommChannelFenceOnThread(builtinThread, chHandle), HCCL_SUCCESS);
 
     HcommChannelDestroy(&chHandle, 1);
     HcommEndpointDestroy(epHandle);
@@ -678,7 +684,9 @@ TEST_F(UtCpuHcommPluginChannelOps, Ut_BuiltinDrainOn950WithThread_Expect_Dispatc
     const ChannelHandle channel = reinterpret_cast<ChannelHandle>(&channelOnHost);
     DevType devType = DevType::DEV_TYPE_950;
 
-    MOCKER(&hrtGetDeviceType).stubs().with(outBound(devType)).will(returnValue(HCCL_SUCCESS));
+    threadOnHost.devType_ = devType;
+    threadOnHost.isGe950_ = (devType == DevType::DEV_TYPE_950 || devType == DevType::DEV_TYPE_960);
+    MOCKER(&hrtGetDeviceType).expects(never());
     MOCKER(&HcclRemoteDrain).expects(never());
     MOCKER_CPP_VIRTUAL(channelOnHost, &hcomm::HostCpuRoceChannel::ChannelDrain)
         .expects(once())

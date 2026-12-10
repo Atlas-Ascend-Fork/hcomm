@@ -86,7 +86,10 @@ TEST_F(UtLaunchContext, Ut_HandleDispatchAllStreams_When_Normal_Expect_ReturnHCC
 
 class CountingCtxThread : public hccl::AicpuTsThread {
 public:
-    CountingCtxThread() : AicpuTsThread(hccl::StreamType::STREAM_TYPE_DEVICE, 0, hccl::NotifyLoadType::DEVICE_NOTIFY) {}
+    CountingCtxThread() : AicpuTsThread(hccl::StreamType::STREAM_TYPE_DEVICE, 0, hccl::NotifyLoadType::DEVICE_NOTIFY)
+    {
+        isGe950_ = true;
+    }
     bool IsDeviceA5() const override { return true; }
     void LaunchTask() const override { ++launchCount; }
     void TryLaunchTask() const override { ++dispatchCount; }

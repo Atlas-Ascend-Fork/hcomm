@@ -529,7 +529,7 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_ReportErrMsg_When_CommNull_Expect_Retur
 
 class MockThreadForReportErr : public Thread {
 public:
-    MockThreadForReportErr(void* streamPtr) : streamPtr_(streamPtr) {}
+    MockThreadForReportErr(void* streamPtr) : streamPtr_(streamPtr) { isGe950_ = true; }
     HcclResult Init() override { return HCCL_SUCCESS; }
     HcclResult DeInit() override { return HCCL_SUCCESS; }
     std::string& GetUniqueId() override { return uniqueId_; }

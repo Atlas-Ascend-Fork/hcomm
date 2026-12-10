@@ -160,6 +160,8 @@ TEST_F(
     sqDesc.ciAddr = ReinterpretAs<uint64_t>(&sqCi);
 
     CpuDeviceThread dpuThread("ut_comm", 0, static_cast<uint32_t>(DevType::DEV_TYPE_950));
+    // 设备类型缓存由 Init 阶段写入（与 MakeCpuDeviceThread 一致），不 Init 则 isGe950_ 保持 false
+    ASSERT_EQ(dpuThread.Init(), HCCL_SUCCESS);
     dpuThread.SetThreadType(THREAD_TYPE_CPU);
     // 合并 master 后 SetQueueNamecard 为 6 形参（第 6 参 const uint32_t* notifyIds）
     dpuThread.SetQueueNamecard(sqDesc, QueueDescriptor{}, 0U, 0U, 0U, nullptr);

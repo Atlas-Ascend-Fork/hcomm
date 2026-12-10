@@ -58,7 +58,8 @@ protected:
     void MockRecord(DevType type)
     {
         source.devType_ = type;
-        // A5/A3 分支由全局芯片类型（hrtGetDeviceType）决定，与 thread 自身 devType_ 无关。
+        source.isGe950_ = (type == DevType::DEV_TYPE_950 || type == DevType::DEV_TYPE_960);
+        // A5/A3 分支由 thread 自身缓存的设备类型（isGe950_）决定，不再逐次查询 hrtGetDeviceType。
         MOCKER(hrtGetDeviceType).stubs().with(outBound(type)).will(returnValue(HCCL_SUCCESS));
         if (type == DevType::DEV_TYPE_950) {
             MOCKER_CPP(static_cast<HcclResult (LocalNotify::*)(Stream&)>(&LocalNotify::Post))

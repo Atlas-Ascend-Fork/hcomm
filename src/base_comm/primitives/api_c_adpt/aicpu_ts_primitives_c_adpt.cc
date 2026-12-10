@@ -36,7 +36,6 @@
 #include "endpoint_pair/channel/device/aicpu_channel_pub.h"
 #include "sqe_build_a5.h"
 #include "config_plf_log_v2.h"
-#include "common/dev_type_utils_pub.h"
 #include "hcomm_c_adpt_common.h"
 
 using Hccl::LogAddrAlignCheck512B;
@@ -92,7 +91,7 @@ int32_t HcommLocalCopyOnThread(ThreadHandle thread, void* dst, const void* src, 
     CHK_PTR_NULL(threadPtr);
 
     HcclResult ret = HCCL_SUCCESS;
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         EXCEPTION_CATCH(ret = threadPtr->LocalCopy(dst, src, len), ret = HCCL_E_INTERNAL);
     } else {
         HcclBuf srcBuf{const_cast<void*>(src), len, nullptr};
@@ -111,7 +110,8 @@ int32_t HcommLocalCopyOnThread(ThreadHandle thread, void* dst, const void* src, 
 }
 
 namespace {
-inline HcclResult ValidateReduceParams(HcommDataType dataType, HcommReduceOp reduceOp, bool& isGe950);
+// 定义在文件后部（依赖 A5 白名单表），此处前置声明供 LocalReduce 使用
+HcclResult CheckDataTypeAndReduceOp(HcommDataType dataType, HcommReduceOp reduceOp);
 } // namespace
 
 int32_t HcommLocalReduceOnThread(
@@ -131,9 +131,9 @@ int32_t HcommLocalReduceOnThread(
     Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
     CHK_PTR_NULL(threadPtr);
 
-    bool isGe950 = false;
-    HcclResult ret = ValidateReduceParams(dataType, reduceOp, isGe950);
-    if (isGe950) {
+    HcclResult ret = HCCL_SUCCESS;
+    if (threadPtr->EqualToOrGreaterThan950()) {
+        ret = CheckDataTypeAndReduceOp(dataType, reduceOp);
         CHK_PRT_RET(
             ret != HCCL_SUCCESS,
             HCCL_ERROR(
@@ -145,7 +145,7 @@ int32_t HcommLocalReduceOnThread(
         EXCEPTION_CATCH(ret = threadPtr->LocalReduce(dst, src, len, dataType, reduceOp), ret = HCCL_E_INTERNAL);
     } else {
         CHK_PRT_RET(
-            ret != HCCL_SUCCESS,
+            (IsSupportReduce(dataType, reduceOp) == false),
             HCCL_ERROR(
                 "[%s] Not support reduce, "
                 "dst[0x%llx], src[0x%llx], count[%llu], dataType[%d], reduceOp[%d]",
@@ -187,7 +187,7 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
     CHK_PTR_NULL(dstThreadPtr);
 
     HcclResult ret = HCCL_SUCCESS;
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         EXCEPTION_CATCH(ret = threadPtr->LocalNotifyRecord(dstThread, dstNotifyIdx), ret = HCCL_E_INTERNAL);
     } else {
         Stream* stream = GetStream(thread);
@@ -220,7 +220,7 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
     CHK_PTR_NULL(threadPtr);
 
     HcclResult ret = HCCL_SUCCESS;
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         EXCEPTION_CATCH(ret = threadPtr->LocalNotifyWait(notifyIdx, timeOut), ret = HCCL_E_INTERNAL);
     } else {
         Stream* stream = GetStream(thread);
@@ -250,7 +250,7 @@ int32_t HcommAclrtNotifyRecordOnThread(ThreadHandle thread, uint64_t dstNotifyId
     CHK_PTR_NULL(threadPtr);
 
     HcclResult ret = HCCL_SUCCESS;
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         EXCEPTION_CATCH(ret = threadPtr->LocalNotifyRecord(dstNotifyId), ret = HCCL_E_INTERNAL);
     } else {
         Stream* stream = GetStream(thread);
@@ -278,7 +278,7 @@ int32_t HcommAclrtNotifyWaitOnThread(ThreadHandle thread, uint64_t notifyId, uin
     CHK_PTR_NULL(threadPtr);
 
     HcclResult ret = HCCL_SUCCESS;
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         EXCEPTION_CATCH(
             ret = threadPtr->LocalNotifyWaitById(static_cast<uint32_t>(notifyId), timeOut), ret = HCCL_E_INTERNAL);
     } else {
@@ -322,7 +322,7 @@ HcclResult CommTaskLaunch(ThreadHandle* threads, uint32_t threadNum) // host fft
     Thread* threadPtr = ReinterpretAs<Thread*>(threads[0]);
     CHK_PTR_NULL(threadPtr);
 
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         HCCL_INFO("[%s] Running on A5.", __func__);
         for (uint32_t i = 0; i < threadNum; i++) {
             Thread* threadPtrLoop = ReinterpretAs<Thread*>(threads[i]);
@@ -358,7 +358,7 @@ HcclResult DispatchAllStreams(const ThreadHandle* threads, uint32_t threadNum)
     Thread* threadPtr = ReinterpretAs<Thread*>(threads[0]);
     CHK_PTR_NULL(threadPtr);
 
-    if (!hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (!threadPtr->EqualToOrGreaterThan950()) {
         HCCL_ERROR("[%s] DispatchAllStreams is only supported on A5 device.", __func__);
         return HCCL_E_NOT_SUPPORT;
     }
@@ -415,17 +415,6 @@ inline HcclResult CheckDataTypeAndReduceOp(HcommDataType dataType, HcommReduceOp
     }
 
     return HCCL_SUCCESS;
-}
-
-// 校验 dataType/reduceOp 合法性并返回是否为 950 及以上代际，供各 Reduce 类接口前置校验复用。
-// isGe950 出参：true 表示 950+（走 CheckDataTypeAndReduceOp 白名单）；false 表示旧代际（走 IsSupportReduce 白名单）。
-HcclResult ValidateReduceParams(HcommDataType dataType, HcommReduceOp reduceOp, bool& isGe950)
-{
-    isGe950 = hcomm::EqualToOrGreaterThan950().value_or(false);
-    if (isGe950) {
-        return CheckDataTypeAndReduceOp(dataType, reduceOp);
-    }
-    return IsSupportReduce(dataType, reduceOp) ? HCCL_SUCCESS : HCCL_E_PARA;
 }
 
 } // namespace
@@ -514,7 +503,7 @@ int32_t HcommWriteOnThread(ThreadHandle thread, ChannelHandle channel, void* dst
     CHK_PTR_NULL(threadPtr);
 
     HcclResult ret = HCCL_SUCCESS;
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         auto* const transportLitePtr = ReinterpretAs<Hccl::BaseTransportLiteImpl*>(channel);
         CHK_PTR_NULL(transportLitePtr);
         auto* const streamLitePtr = static_cast<Hccl::StreamLite*>(threadPtr->GetStreamLitePtr());
@@ -570,7 +559,7 @@ int32_t HcommWriteReduceOnThread(
     CHK_PTR_NULL(threadPtr);
 
     HcclResult ret = HCCL_SUCCESS;
-    auto isGe950 = hcomm::EqualToOrGreaterThan950().value_or(false);
+    auto isGe950 = threadPtr->EqualToOrGreaterThan950();
     if (isGe950) {
         ret = CheckDataTypeAndReduceOp(dataType, reduceOp);
         CHK_PRT_RET(
@@ -677,7 +666,7 @@ int32_t HcommWriteWithNotifyOnThread(
     CHK_PTR_NULL(threadPtr);
 
     HcclResult ret = HCCL_SUCCESS;
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         HCCL_DEBUG("[%s] Running on A5.", __func__);
         auto* const transportLitePtr = ReinterpretAs<Hccl::BaseTransportLiteImpl*>(channel);
         CHK_PTR_NULL(transportLitePtr);
@@ -744,7 +733,7 @@ int32_t HcommWriteReduceWithNotifyOnThread(
     LogAddrAlignCheck512B(__func__, dst, src);
 
     HcclResult ret = HCCL_SUCCESS;
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         HCCL_DEBUG("[%s] Running on A5.", __func__);
         ret = CheckDataTypeAndReduceOp(dataType, reduceOp);
         CHK_PRT_RET(
@@ -792,7 +781,7 @@ int32_t HcommReadOnThread(ThreadHandle thread, ChannelHandle channel, void* dst,
     CHK_PTR_NULL(threadPtr);
 
     HcclResult ret = HCCL_SUCCESS;
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         auto* const transportLitePtr = ReinterpretAs<Hccl::BaseTransportLiteImpl*>(channel);
         CHK_PTR_NULL(transportLitePtr);
         auto* const streamLitePtr = static_cast<Hccl::StreamLite*>(threadPtr->GetStreamLitePtr());
@@ -849,9 +838,9 @@ int32_t HcommReadReduceOnThread(
     Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
     CHK_PTR_NULL(threadPtr);
 
-    bool isGe950 = false;
-    HcclResult ret = ValidateReduceParams(dataType, reduceOp, isGe950);
-    if (isGe950) {
+    HcclResult ret = HCCL_SUCCESS;
+    if (threadPtr->EqualToOrGreaterThan950()) {
+        ret = CheckDataTypeAndReduceOp(dataType, reduceOp);
         CHK_PRT_RET(
             ret != HCCL_SUCCESS,
             HCCL_ERROR(
@@ -880,7 +869,7 @@ int32_t HcommReadReduceOnThread(
             transportLitePtr->ReadReduce(locRmaBuf, rmtBuf, reduceIn, *streamLitePtr), ret = HCCL_E_INTERNAL);
     } else {
         CHK_PRT_RET(
-            ret != HCCL_SUCCESS,
+            (IsSupportReduce(dataType, reduceOp) == false),
             HCCL_ERROR(
                 "[%s] Not support reduce, "
                 "dst[0x%llx], src[0x%llx], count[%llu], dataType[%d], reduceOp[%d]",
@@ -928,7 +917,7 @@ int32_t HcommBatchTransferOnThread(
     AddThread(thread);
 
     HcclResult ret = HCCL_SUCCESS;
-    auto isGe950 = hcomm::EqualToOrGreaterThan950().value_or(false);
+    auto isGe950 = threadPtr->EqualToOrGreaterThan950();
     if (isGe950) {
         auto* const ubTransportLitePtr = ReinterpretAs<Hccl::UbTransportLiteImpl*>(channel);
         CHK_PTR_NULL(ubTransportLitePtr);
@@ -984,7 +973,7 @@ int32_t HcommWriteWithNotifyNbiOnThread(
     CHK_PTR_NULL(threadPtr);
 
     HcclResult ret = HCCL_SUCCESS;
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         EXCEPTION_CATCH(
             ret = threadPtr->LocalChannelWriteWithNotifyNbi(channel, dst, src, len, remoteNotifyIdx),
             ret = HCCL_E_INTERNAL);
@@ -1041,7 +1030,7 @@ int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle chan
     }
 
     HcclResult ret = HCCL_SUCCESS;
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         EXCEPTION_CATCH(ret = threadPtr->LocalChannelNotifyRecord(channel, remoteNotifyIdx), ret = HCCL_E_INTERNAL);
     } else {
         CHK_RET(hcomm::UnwrapChannelHandle(channel));
@@ -1085,7 +1074,7 @@ HcommChannelNotifyWaitOnThread(ThreadHandle thread, ChannelHandle channel, uint3
     }
 
     HcclResult ret = HCCL_SUCCESS;
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         EXCEPTION_CATCH(
             ret = threadPtr->LocalChannelNotifyWait(channel, localNotifyIdx, timeOut), ret = HCCL_E_INTERNAL);
     } else {
@@ -1190,7 +1179,7 @@ int32_t HcommFenceOnThread(ThreadHandle thread)
     CHK_PTR_NULL(threadPtr);
 
     HcclResult ret = HCCL_SUCCESS;
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         EXCEPTION_CATCH(ret = threadPtr->LocalCommFence(), ret = HCCL_E_INTERNAL);
     } else {
         ret = HCCL_E_NOT_SUPPORT;
@@ -1236,7 +1225,7 @@ int32_t HcommChannelFenceOnThread(ThreadHandle thread, ChannelHandle channel)
     }
 
     HcclResult ret = HCCL_SUCCESS;
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         EXCEPTION_CATCH(ret = threadPtr->LocalChannelFence(channel), ret = HCCL_E_INTERNAL);
     } else {
         CHK_RET(hcomm::UnwrapChannelHandle(channel));
@@ -1260,7 +1249,7 @@ int32_t HcommThreadJoin(ThreadHandle thread, uint32_t timeout)
 
     HCCL_INFO("[%s] START. thread[0x%llx].", __func__, thread);
 
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         HCCL_INFO("[%s] Running on A5.", __func__);
         auto* const streamLitePtr = static_cast<Hccl::StreamLite*>(threadPtr->GetStreamLitePtr());
         CHK_PTR_NULL(streamLitePtr);
@@ -1310,7 +1299,7 @@ int32_t HcommChannelDrainOnThread(ThreadHandle thread, ChannelHandle channel)
     }
 
     HcclResult ret = HCCL_SUCCESS;
-    if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (threadPtr->EqualToOrGreaterThan950()) {
         EXCEPTION_CATCH(ret = threadPtr->LocalChannelDrain(channel), ret = HCCL_E_INTERNAL);
     } else {
         CHK_RET(hcomm::UnwrapChannelHandle(channel));

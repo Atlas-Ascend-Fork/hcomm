@@ -37,7 +37,7 @@ public:
     ~CpuDeviceThread() override = default;
 
     // Thread 协议面：本线程无设备流/notify，取值口径与host侧 CpuThread 保持一致
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init() override { return GetIsGreaterThan950(); }
     HcclResult DeInit() override { return HCCL_SUCCESS; }
     std::string& GetUniqueId() override { return uniqueIdStr_; }
     uint32_t GetNotifyNum() const override { return notifyNum_.load(std::memory_order_acquire); }

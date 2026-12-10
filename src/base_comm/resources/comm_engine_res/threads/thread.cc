@@ -21,6 +21,7 @@
 #include "dfx/res_pub.h"
 #include "cpu_ts_thread.h"
 #include "aicpu_ts_thread.h"
+#include "hccl_types.h"
 #ifndef CCL_KERNEL_AICPU
 #include "cpu_thread.h"
 #endif
@@ -765,6 +766,13 @@ std::string Thread::FormatThreadInfo() const
     return oss.str();
 }
 
+HcclResult Thread::GetIsGreaterThan950()
+{
+    auto isGe950 = hcomm::EqualToOrGreaterThan950();
+    CHK_PRT_RET(!isGe950.has_value(), HCCL_ERROR("[%s] get device type failed.", __func__), HCCL_E_RUNTIME);
+    isGe950_ = *isGe950;
+    return HCCL_SUCCESS;
+}
 } // namespace hccl
 
 #ifdef CCL_KERNEL_AICPU

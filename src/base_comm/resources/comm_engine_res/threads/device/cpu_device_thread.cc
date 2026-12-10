@@ -325,6 +325,7 @@ HcclResult MakeCpuDeviceThread(
     if (entity == nullptr) {
         return HCCL_E_PTR;
     }
+    CHK_RET(entity->Init());
     entity->SetThreadType(threadType);
     RegisterCpuDeviceThread(reinterpret_cast<ThreadHandle>(entity.get()), entity);
     isCpuDeviceThread = true;

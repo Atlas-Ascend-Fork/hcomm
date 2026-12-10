@@ -107,6 +107,7 @@ HcclResult AicpuTsThread::GetExportRtsqInfo(int32_t& streamId, uint32_t& sqId)
 HcclResult AicpuTsThread::Init()
 {
     CHK_RET(GetRunSideIsDevice(isDeviceSide_));
+    CHK_RET(GetIsGreaterThan950());
     if (!isDeviceSide_) {
         // host侧申请资源
         CHK_RET(HostInit());
@@ -317,7 +318,7 @@ Stream* AicpuTsThread::GetStream() const
 s32 AicpuTsThread::GetStreamId() const
 {
     // device侧 && 950：streamId 来自 StreamLite，避免走带副作用的 GetStream()
-    if (isDeviceSide_ && hcomm::EqualToOrGreaterThan950().value_or(false)) {
+    if (isDeviceSide_ && EqualToOrGreaterThan950()) {
         Hccl::StreamLite* streamLite = static_cast<Hccl::StreamLite*>(GetStreamLitePtr());
         return streamLite != nullptr ? static_cast<s32>(streamLite->GetId()) : -1;
     }
@@ -657,8 +658,6 @@ HcclResult AicpuTsThread::HostInit()
     CHK_RET(hrtGetDevice(&deviceLogicId));
     CHK_RET(hrtGetDevicePhyIdByIndex(static_cast<uint32_t>(deviceLogicId), devId_));
     CHK_RET(hrtGetDeviceType(devType_));
-    auto isGe950 = hcomm::EqualToOrGreaterThan950();
-    CHK_PRT_RET(!isGe950.has_value(), HCCL_ERROR("[%s] get device type failed.", __func__), HCCL_E_RUNTIME);
     if (stream_ == nullptr) {
         stream_.reset(new (std::nothrow) Stream(streamType_));
         CHK_SMART_PTR_NULL(stream_);
@@ -675,12 +674,12 @@ HcclResult AicpuTsThread::HostInit()
         notifys_[idx].reset(new (std::nothrow) LocalNotify());
         CHK_SMART_PTR_NULL(notifys_[idx]);
         CHK_RET(notifys_[idx]->Init(notifyLoadType_));
-        if (!(*isGe950)) {
+        if (!EqualToOrGreaterThan950()) {
             CHK_RET(notifys_[idx]->SetIpc());
         }
     }
 
-    if (streamType_ == StreamType::STREAM_TYPE_DEVICE && !(*isGe950)) {
+    if (streamType_ == StreamType::STREAM_TYPE_DEVICE && !EqualToOrGreaterThan950()) {
         uint64_t size = sizeof(SqCqeContext);
         sqCqeContext_ = DeviceMem::alloc(size);
         CHK_PTR_NULL(sqCqeContext_.ptr());
@@ -694,8 +693,6 @@ HcclResult AicpuTsThread::DeviceInit()
     CHK_PRT_RET(uniqueIdStr_.empty(), HCCL_ERROR("[AicpuTsThread][Init]uniqueIdStr is empty"), HCCL_E_INTERNAL);
     std::istringstream iss(uniqueIdStr_);
     CHK_RET(hrtGetDeviceType(devType_));
-    auto isGe950 = hcomm::EqualToOrGreaterThan950();
-    CHK_PRT_RET(!isGe950.has_value(), HCCL_ERROR("[%s] get device type failed.", __func__), HCCL_E_RUNTIME);
     uint32_t hostPhyId = 0;
     iss.read(ReinterpretAs<char_t*>(&streamType_), sizeof(streamType_));
     iss.read(ReinterpretAs<char_t*>(&notifyLoadType_), sizeof(notifyLoadType_));
@@ -712,7 +709,7 @@ HcclResult AicpuTsThread::DeviceInit()
     if (isFakeStream) {
         fakeDeviceRes_ = true; // 后续资源注册/任务下发按此标志统一拦截
         HCCL_INFO("[AicpuTsThread][Init] streamType[%d] is host online stream, skip stream init.", streamType_);
-    } else if (*isGe950) {
+    } else if (EqualToOrGreaterThan950()) {
         // 91095初始化streamlite，初始化rtsq接口
         CHK_RET(InitStreamLite(streamParam.streamInfo, hostPhyId));
     } else {
@@ -748,7 +745,7 @@ HcclResult AicpuTsThread::DeviceInit()
         iss.read(ReinterpretAs<char_t*>(&notifyInfo), sizeof(notifyInfo));
         notifys_[idx].reset(new (std::nothrow) LocalNotify());
         CHK_SMART_PTR_NULL(notifys_[idx]);
-        if (*isGe950) {
+        if (EqualToOrGreaterThan950()) {
             CHK_RET(notifys_[idx]->InitNotifyLite(notifyInfo));
             HCCL_INFO(
                 "[AicpuTsThread][Init]local notifyLite init success, resId[%u], devId[%u]", notifyInfo.resId,
@@ -792,7 +789,7 @@ HcclResult AicpuTsThread::SupplementNotify(uint32_t notifyNum)
     const u32 beginIdx = notifyNum_;
     const u32 allNotifyNum = notifyNum_ + notifyNum;
     notifys_.resize(allNotifyNum);
-    auto isGe950 = hcomm::EqualToOrGreaterThan950().value_or(false);
+    auto isGe950 = EqualToOrGreaterThan950();
 
     for (uint32_t idx = beginIdx; idx < allNotifyNum; idx++) {
         notifys_[idx].reset(new (std::nothrow) LocalNotify());
@@ -850,7 +847,7 @@ HcclResult AicpuTsThread::SupplementNotify(u32 notifyNum, const std::string& not
     std::istringstream iss(notifyDesc);
     const u32 beginIdx = notifyNum_;
     notifys_.resize(notifyNum);
-    auto isGe950 = hcomm::EqualToOrGreaterThan950().value_or(false);
+    auto isGe950 = EqualToOrGreaterThan950();
     for (uint32_t idx = 0; idx < beginIdx; idx++) {
         HcclSignalInfo notifyInfo;
         iss.read(ReinterpretAs<char_t*>(&notifyInfo), sizeof(notifyInfo));

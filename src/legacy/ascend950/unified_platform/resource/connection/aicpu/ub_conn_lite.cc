@@ -27,15 +27,6 @@
 constexpr u32 MAX_LOG_TIMEOUT_MS = 500;
 constexpr u32 SQ_FULL_PRINT_INTERVAL = 30; // 溢出等待时日志打印间隔30s
 
-// 内存屏障，确保wqe下到HBM里
-#if defined(__x86_64__)
-#define HCOMM_DSB() asm volatile("" ::: "memory")
-#elif defined(__aarch64__)
-#define HCOMM_DSB() asm volatile("dsb st" ::: "memory")
-#else
-#define HCOMM_DSB()
-#endif
-
 namespace Hccl {
 constexpr u32 ADDR_BIT_OFFSET = 32;
 constexpr u32 SQE_SIZE_128 = 128;
@@ -305,7 +296,6 @@ HcclResult UbConnLite::LaunchOneWqe(UdmaSqeWrite* sqe, UdmaSqOpcode opCode)
             HCCL_ERROR("[UbConnLite::%s] memcpy_sp failed, ret = %d", __func__, ret);
             return HCCL_E_INTERNAL;
         }
-        HCOMM_DSB();
     }
 
     HCCL_DEBUG(
@@ -369,7 +359,6 @@ HcclResult UbConnLite::LaunchOneWqeWithNotify(UdmaSqeWriteWithNotify* sqe, u32 o
         } else {
             CHK_RET(MemorySetAndCopy(va, SQE_SIZE_128, sqe, SQE_SIZE_96));
         }
-        HCOMM_DSB();
     }
 
     HCCL_DEBUG(
@@ -694,7 +683,6 @@ HcclResult UbConnLite::FillBatchOneWqe(
             HCCL_ERROR("UbConnLite::BatchWrite FillCommSqe memcpy failed, ret=%d", ret);
             return HCCL_E_INTERNAL;
         }
-        HCOMM_DSB();
     }
     HCCL_INFO("UbConnLite BatchWrite cp data to va end va(%p)", va);
 
