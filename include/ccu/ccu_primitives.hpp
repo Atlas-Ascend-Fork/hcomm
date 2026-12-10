@@ -164,8 +164,8 @@ namespace ccu {
         return CcuLocalMemReduce(dst.handle, src.handle, len.handle, dataType, opType, event.handle, mask);
     }
     inline CcuResult LocalReduce(
-        CcuBuffer* buffers, uint32_t count, HcclDataType dataType, HcclDataType outputDataType, HcclReduceOp opType,
-        Variable len, Event event, uint16_t mask = 1)
+        const CcuBuffer* buffers, uint32_t count, HcclDataType dataType, HcclDataType outputDataType,
+        HcclReduceOp opType, Variable len, Event event, uint16_t mask = 1)
     {
         if (buffers == nullptr || count == 0) {
             return CcuResult::CCU_E_PARA;

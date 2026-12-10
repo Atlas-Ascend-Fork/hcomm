@@ -721,8 +721,8 @@ CcuResult CcuLocalMemReduce(
 
 /** @brief 本地多缓冲归约：句柄数组入轨迹附加存储。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuLocalBufferReduce(
-    CcuBufferHandle* buffers, uint32_t count, HcclDataType dataType, HcclDataType outputDataType, HcclReduceOp opType,
-    CcuVariableHandle len, CcuEventHandle event, uint16_t mask)
+    const CcuBufferHandle* buffers, uint32_t count, HcclDataType dataType, HcclDataType outputDataType,
+    HcclReduceOp opType, CcuVariableHandle len, CcuEventHandle event, uint16_t mask)
 {
     HCCL_VM_INFO("enter");
     (void)outputDataType; // 与既有口径一致：任务模型仅记录入参 dataType
