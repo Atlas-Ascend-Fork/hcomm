@@ -73,6 +73,7 @@ HcclResult HcclRankGraphGetLinks(HcclComm comm, uint32_t netLayer, uint32_t srcR
 
 - 返回的内存由库内管理，调用者严禁释放。
 - 应及时复制返回数据，同一通信域重复调用可能使前次结果失效。
+- Ascend 950PR&950DT系列产品返回的links列表顺序：P2P链路在前且保持原相对顺序；CLOS链路按源端点端口数量降序追加。
 - comm必须为有效的通信域句柄（由通信域创建接口获得，调用期间保持有效）。禁止传入空指针、野指针或已销毁的句柄。
 
 ## 调用示例
