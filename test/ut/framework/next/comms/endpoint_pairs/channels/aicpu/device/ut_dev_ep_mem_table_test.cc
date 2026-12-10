@@ -35,7 +35,7 @@ TEST(DevEpMemTableTest, Ut_Update_When_NewKey_Expect_InsertedWithRefOne)
     EXPECT_EQ(table.abi.entryNum, 1U);
 
     LocUbBufLite hit{};
-    ASSERT_TRUE(table.Find(0x1000, 0x50, hit));
+    ASSERT_EQ(table.Find(0x1000, 0x50, hit), HCCL_SUCCESS);
     EXPECT_EQ(hit.tokenId, 1U);
     EXPECT_EQ(hit.tokenValue, 0x11U);
 }
@@ -60,13 +60,13 @@ TEST(DevEpMemTableTest, Ut_Update_When_SameKeyTwice_Expect_RefAggregated)
     EXPECT_EQ(table.Remove(0x1000, 0x50), HCCL_SUCCESS);
     EXPECT_EQ(table.abi.entryNum, 1U);
     LocUbBufLite hit{};
-    ASSERT_TRUE(table.Find(0x1000, 0x50, hit));
+    ASSERT_EQ(table.Find(0x1000, 0x50, hit), HCCL_SUCCESS);
     EXPECT_EQ(hit.tokenId, 1U);
 
-    // 第二次注销：ref 1->0，条目删除，查找未命中
+    // 第二次注销：ref 1->0，条目删除，表空报 INTERNAL
     EXPECT_EQ(table.Remove(0x1000, 0x50), HCCL_SUCCESS);
     EXPECT_EQ(table.abi.entryNum, 0U);
-    EXPECT_FALSE(table.Find(0x1000, 0x50, hit));
+    EXPECT_EQ(table.Find(0x1000, 0x50, hit), HCCL_E_INTERNAL);
 
     // 条目已删后再注销：键不存在 NOT_FOUND（幂等注销良性）
     EXPECT_EQ(table.Remove(0x1000, 0x50), HCCL_E_NOT_FOUND);
@@ -82,13 +82,13 @@ TEST(DevEpMemTableTest, Ut_Find_When_NestedSameBase_Expect_CoexistNoShadow)
 
     // 仅被大区间包含的查询命中大区间条目
     LocUbBufLite hit{};
-    ASSERT_TRUE(table.Find(0x10A0, 0x10, hit));
+    ASSERT_EQ(table.Find(0x10A0, 0x10, hit), HCCL_SUCCESS);
     EXPECT_EQ(hit.tokenId, 2U);
 
     // 注销小区间后大区间条目不受影响（原基址覆盖实现此查询将落空回退）
     EXPECT_EQ(table.Remove(0x1000, 0x50), HCCL_SUCCESS);
     EXPECT_EQ(table.abi.entryNum, 1U);
-    ASSERT_TRUE(table.Find(0x10A0, 0x10, hit));
+    ASSERT_EQ(table.Find(0x10A0, 0x10, hit), HCCL_SUCCESS);
     EXPECT_EQ(hit.tokenId, 2U);
 }
 
@@ -100,32 +100,38 @@ TEST(DevEpMemTableTest, Ut_Find_When_NearestBaseNotContaining_Expect_FallbackToF
 
     LocUbBufLite hit{};
     // 最近低位基址 (0x1080,0x10) 不包含该查询，全量回退命中更远的 (0x1000,0x100)
-    ASSERT_TRUE(table.Find(0x1090, 0x8, hit));
+    ASSERT_EQ(table.Find(0x1090, 0x8, hit), HCCL_SUCCESS);
     EXPECT_EQ(hit.tokenId, 2U);
 }
 
-TEST(DevEpMemTableTest, Ut_Find_When_QueryNotContained_Expect_Miss)
+TEST(DevEpMemTableTest, Ut_Find_When_QueryNotContained_Expect_FallbackToFirst)
 {
     Hccl::DevEpMemTable table;
+    // 先插入基址较大的条目：回退目标为首条（键序最小），与插入顺序无关
+    ASSERT_EQ(table.Update(MakeEntry(0x2000, 0x20, 4, 0x44)), HCCL_SUCCESS);
     ASSERT_EQ(table.Update(MakeEntry(0x1000, 0x50, 1, 0x11)), HCCL_SUCCESS);
     ASSERT_EQ(table.Update(MakeEntry(0x1020, 0x10, 3, 0x33)), HCCL_SUCCESS);
 
     LocUbBufLite hit{};
-    // 部分相交（越界尾）：任何条目均不完全包含
-    EXPECT_FALSE(table.Find(0x1030, 0x40, hit));
+    // 部分相交（越界尾）：任何条目均不完全包含，回退首条
+    EXPECT_EQ(table.Find(0x1030, 0x40, hit), HCCL_SUCCESS);
+    EXPECT_EQ(hit.tokenId, 1U);
     // 部分相交（越界头）
-    EXPECT_FALSE(table.Find(0xF00, 0x200, hit));
+    EXPECT_EQ(table.Find(0xF00, 0x200, hit), HCCL_SUCCESS);
+    EXPECT_EQ(hit.tokenId, 1U);
     // 完全在表外
-    EXPECT_FALSE(table.Find(0x4000, 0x10, hit));
+    EXPECT_EQ(table.Find(0x4000, 0x10, hit), HCCL_SUCCESS);
+    EXPECT_EQ(hit.addr, 0x1000U);
+    EXPECT_EQ(hit.tokenId, 1U);
 }
 
 TEST(DevEpMemTableTest, Ut_Remove_When_KeyAbsentOrMismatch_Expect_NotFound)
 {
     Hccl::DevEpMemTable table;
     LocUbBufLite hit{};
-    // 空表：Remove/Find 均 NOT_FOUND/未命中
+    // 空表：Remove 报 NOT_FOUND，Find 报 INTERNAL
     EXPECT_EQ(table.Remove(0x1000, 0x50), HCCL_E_NOT_FOUND);
-    EXPECT_FALSE(table.Find(0x1000, 0x50, hit));
+    EXPECT_EQ(table.Find(0x1000, 0x50, hit), HCCL_E_INTERNAL);
 
     ASSERT_EQ(table.Update(MakeEntry(0x1000, 0x50, 1, 0x11)), HCCL_SUCCESS);
     // 同基址不同 size 的键不匹配（(addr,size) 精确键）
@@ -133,18 +139,11 @@ TEST(DevEpMemTableTest, Ut_Remove_When_KeyAbsentOrMismatch_Expect_NotFound)
     EXPECT_EQ(table.abi.entryNum, 1U);
 }
 
-TEST(DevEpMemTableTest, Ut_FindFirst_When_TableStates_Expect_FirstOrFalse)
+TEST(DevEpMemTableTest, Ut_Find_When_EmptyTable_Expect_Internal)
 {
     Hccl::DevEpMemTable table;
-    LocUbBufLite first{};
-    EXPECT_FALSE(table.FindFirst(first));
-
-    ASSERT_EQ(table.Update(MakeEntry(0x2000, 0x20, 3, 0x33)), HCCL_SUCCESS);
-    ASSERT_EQ(table.Update(MakeEntry(0x1000, 0x50, 1, 0x11)), HCCL_SUCCESS);
-    // 首条 = 键序最小（基址最小）条目
-    ASSERT_TRUE(table.FindFirst(first));
-    EXPECT_EQ(first.tokenId, 1U);
-    EXPECT_EQ(first.addr, 0x1000U);
+    LocUbBufLite out{};
+    EXPECT_EQ(table.Find(0x1000, 0x50, out), HCCL_E_INTERNAL);
 }
 
 TEST(DevEpMemTableTest, Ut_CheckAbi_When_VersionMismatch_Expect_False)
@@ -161,7 +160,7 @@ TEST(DevEpMemTableTest, Ut_CheckAbi_When_VersionMismatch_Expect_False)
 }
 
 // ===================== 快照并发读写与异常回滚 UT（检视整改） =====================
-// Update/Remove 已改为拷贝-发布、Find/FindFirst 已改为 atomic_load 快照，
+// Update/Remove 已改为拷贝-发布、Find 已改为 atomic_load 快照，
 // 以下用例兜底发布代切换并发、ref 聚合跨拷贝与拷贝异常回滚三处新机制。
 
 // Update/Remove 的 try 块内为纯 stdlib 调用（make_shared/map 拷贝/atomic_store），无 mockcpp
@@ -191,9 +190,9 @@ public:
     ~BadAllocArmedGuard() { g_snapshotBadAllocArmed.store(false); }
 };
 
-// 快照隔离下并发 Find/FindFirst ↔ Update/Remove 为契约内安全场景（对齐 CpuRoce 侧
+// 快照隔离下并发 Find ↔ Update/Remove 为契约内安全场景（对齐 CpuRoce 侧
 // ut_host_roce_local_mem_refresh.cc 并发用例）：读者每次只可能看到某个完整发布过的代——
-// 稳定条目必命中且 info 不变，变更条目要么命中要么未命中（半截代不可见）；
+// 稳定条目必命中且 info 不变，变更条目要么命中要么回退首条（半截代不可见）；
 // 写者 Update×2+Remove×2 驱动 ref 聚合跨拷贝与删除/重插的代切换
 TEST(DevEpMemTableTest, Ut_Find_When_UpdateRemoveConcurrently_Expect_ConsistentSnapshotLookup)
 {
@@ -207,15 +206,17 @@ TEST(DevEpMemTableTest, Ut_Find_When_UpdateRemoveConcurrently_Expect_ConsistentS
     std::thread reader([&] {
         for (size_t i = 0; i < 1000; ++i) {
             LocUbBufLite hit{};
-            if (!table.Find(stable.addr, stable.size, hit) || hit.tokenId != stable.tokenId
+            if (table.Find(stable.addr, stable.size, hit) != HCCL_SUCCESS || hit.tokenId != stable.tokenId
                 || hit.tokenValue != stable.tokenValue) {
                 failed = true;
             }
-            if (table.Find(changing.addr, changing.size, hit) && hit.tokenId != changing.tokenId) {
+            // 变更条目在表则命中，不在表则回退首条（稳定条目）
+            if (table.Find(changing.addr, changing.size, hit) != HCCL_SUCCESS
+                || (hit.tokenId != changing.tokenId && hit.tokenId != stable.tokenId)) {
                 failed = true;
             }
-            // 键序最小者恒为稳定条目：FindFirst 不受变更条目增删影响
-            if (!table.FindFirst(hit) || hit.tokenId != stable.tokenId) {
+            // 键序最小者恒为稳定条目：表外查询回退首条，不受变更条目增删影响
+            if (table.Find(0x5000, 0x10, hit) != HCCL_SUCCESS || hit.tokenId != stable.tokenId) {
                 failed = true;
             }
         }
@@ -232,10 +233,11 @@ TEST(DevEpMemTableTest, Ut_Find_When_UpdateRemoveConcurrently_Expect_ConsistentS
     reader.join();
     EXPECT_FALSE(failed);
 
-    // 终态：变更条目已删净，稳定条目不受影响
+    // 终态：变更条目已删净（查询回退稳定条目），稳定条目不受影响
     LocUbBufLite hit{};
-    EXPECT_FALSE(table.Find(changing.addr, changing.size, hit));
-    ASSERT_TRUE(table.Find(stable.addr, stable.size, hit));
+    EXPECT_EQ(table.Find(changing.addr, changing.size, hit), HCCL_SUCCESS);
+    EXPECT_EQ(hit.tokenId, stable.tokenId);
+    ASSERT_EQ(table.Find(stable.addr, stable.size, hit), HCCL_SUCCESS);
     EXPECT_EQ(hit.tokenId, stable.tokenId);
     EXPECT_EQ(table.abi.entryNum, 1U);
 }
@@ -254,9 +256,11 @@ TEST(DevEpMemTableTest, Ut_Update_When_SnapshotCopyThrows_Expect_OldGenerationKe
     EXPECT_EQ(table.abi.entryNum, 1U);
 
     LocUbBufLite hit{};
-    ASSERT_TRUE(table.Find(0x1000, 0x100, hit));
+    ASSERT_EQ(table.Find(0x1000, 0x100, hit), HCCL_SUCCESS);
     EXPECT_EQ(hit.tokenId, 1U);
-    EXPECT_FALSE(table.Find(0x3000, 0x100, hit));
+    // 新键未插入：查询回退到旧条目
+    EXPECT_EQ(table.Find(0x3000, 0x100, hit), HCCL_SUCCESS);
+    EXPECT_EQ(hit.tokenId, 1U);
 
     // 异常后表仍可用：正常 Update 恢复
     EXPECT_EQ(table.Update(MakeEntry(0x3000, 0x100, 2, 0x22)), HCCL_SUCCESS);
@@ -277,12 +281,12 @@ TEST(DevEpMemTableTest, Ut_Remove_When_SnapshotCopyThrows_Expect_OldGenerationAn
     }
     EXPECT_EQ(table.abi.entryNum, 1U);
     LocUbBufLite hit{};
-    ASSERT_TRUE(table.Find(0x1000, 0x100, hit));
+    ASSERT_EQ(table.Find(0x1000, 0x100, hit), HCCL_SUCCESS);
 
     // ref 未被失败路径改动：需两次 Remove 删净
     EXPECT_EQ(table.Remove(0x1000, 0x100), HCCL_SUCCESS);
     EXPECT_EQ(table.abi.entryNum, 1U);
     EXPECT_EQ(table.Remove(0x1000, 0x100), HCCL_SUCCESS);
     EXPECT_EQ(table.abi.entryNum, 0U);
-    EXPECT_FALSE(table.Find(0x1000, 0x100, hit));
+    EXPECT_EQ(table.Find(0x1000, 0x100, hit), HCCL_E_INTERNAL);
 }

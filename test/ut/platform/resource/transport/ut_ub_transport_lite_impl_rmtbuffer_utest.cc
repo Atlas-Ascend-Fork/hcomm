@@ -274,14 +274,14 @@ TEST_F(UbTransportLiteImplRmtbuffer_UT, Ut_ParseLocBuffer_When_TableValid_Expect
     UbTransportLiteImpl transportDev(data);
 
     // 表唯一写入器 = Reg/Unreg kernel 路径（建链不写表）——经公共读路径观测空表（B1 快照化后
-    // bufferMap_ 成员已移除，空快照的 FindFirst 必然 miss）
+    // bufferMap_ 成员已移除，空快照的 Find 必然报 INTERNAL）
     LocUbBufLite out;
-    EXPECT_FALSE(table.FindFirst(out));
+    EXPECT_EQ(table.Find(0, 0, out), HCCL_E_INTERNAL);
     EXPECT_EQ(table.abi.entryNum, 0U);
 }
 
-// 表指针悬垂（endpoint 先于 channel 销毁）：构造路径不触表（CheckAbi 哨兵职责已移至
-// 运行期 BuildLocRmaBufferLite 查表路径），不向已释放内存写 map 节点
+// 表指针悬垂（endpoint 先于 channel 销毁）：构造路径不触表（构造与查表路径均不校验表指针），
+// 不向已释放内存写 map 节点
 TEST_F(UbTransportLiteImplRmtbuffer_UT, Ut_ParseLocBuffer_When_TableBadAbi_Expect_ConstructionNoTouch)
 {
     Hccl::DevEpMemTable table;
@@ -290,7 +290,7 @@ TEST_F(UbTransportLiteImplRmtbuffer_UT, Ut_ParseLocBuffer_When_TableBadAbi_Expec
 
     EXPECT_NO_THROW(UbTransportLiteImpl transportDev(data));
     LocUbBufLite out;
-    EXPECT_FALSE(table.FindFirst(out));
+    EXPECT_EQ(table.Find(0, 0, out), HCCL_E_INTERNAL);
 }
 
 // 析构即失效：delete 之后悬垂表指针的 CheckAbi 必须失败（use-after-free 兜底）

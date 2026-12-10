@@ -107,32 +107,26 @@ HcclResult DevEpMemTable::Remove(uint64_t addr, uint64_t size)
     return HCCL_SUCCESS;
 }
 
-bool DevEpMemTable::Find(uintptr_t addr, size_t size, LocUbBufLite& out) const
+HcclResult DevEpMemTable::Find(uintptr_t addr, size_t size, LocUbBufLite& out) const
 {
     std::shared_ptr<Snapshot> snap = std::atomic_load(&published_);
     if (snap->empty()) {
-        return false;
+        HCCL_ERROR("[DevEpMemTable][%s] ep mem table is empty.", __func__);
+        return HCCL_E_INTERNAL;
     }
-    // (addr, UINT64_MAX) 为上界哨兵键：upper_bound 之后所有 base<=addr 的条目均在其左侧，
-    // 全量回退保证嵌套/同基址多键下包含判定完备（算法骨架与原实现一致）
+
     auto it = snap->upper_bound(EpMemKey{static_cast<uint64_t>(addr), UINT64_MAX});
     while (it != snap->begin()) {
         --it;
         if (IsRangeIncluded(it->first.addr, it->first.size, static_cast<uint64_t>(addr), size)) {
             out = it->second.info;
-            return true;
+            return HCCL_SUCCESS;
         }
     }
-    return false;
-}
-
-bool DevEpMemTable::FindFirst(LocUbBufLite& out) const
-{
-    std::shared_ptr<Snapshot> snap = std::atomic_load(&published_);
-    if (snap->empty()) {
-        return false;
-    }
+    HCCL_WARNING(
+        "[DevEpMemTable][%s] addr[0x%llx], size[0x%llx] not in any range of ep mem table, use the first", __func__,
+        static_cast<uint64_t>(addr), static_cast<uint64_t>(size));
     out = snap->begin()->second.info;
-    return true;
+    return HCCL_SUCCESS;
 }
 } // namespace Hccl
