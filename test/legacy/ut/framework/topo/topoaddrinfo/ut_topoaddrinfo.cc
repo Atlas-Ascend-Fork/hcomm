@@ -20,6 +20,13 @@
 #include <dlfcn.h>
 #include <sys/stat.h>
 #include <stdarg.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <net/if_arp.h>
+#include <netpacket/packet.h>
+#include <arpa/inet.h>
+#include <cstring>
+#include <memory>
 #include <vector>
 #include <pthread.h>
 #include <map>
@@ -34,6 +41,104 @@
 extern "C" int load_dcmi();
 extern "C" void reinit();
 extern "C" const UBEntity* GetUBEntityByFilter(const UEList* ueList, int dieId, int ueId, int type);
+
+/* 链接时用 --wrap 把 getifaddrs 替换为测试桩 __wrap_getifaddrs，桩返回
+   UtSetGetifaddrsResult 写入的链表，用例因此不依赖运行机器的真实网卡。
+   每个 IfaddrNodeDesc 描述链表中的一个节点（网卡名、UP/DOWN 状态、地址类型、链路类型、MAC、IP），
+   BuildIfaddrsFromLinks 将其转成 ifaddrs 链表，UtFreeIfaddrsChain 负责释放；
+   UtSetSprintfFail 控制 __wrap_sprintf_s 返回失败，用于验证格式化失败分支。
+   以上 Ut* 函数均定义在 ut_npu_nic_affinity.cc。 */
+extern "C" void UtSetGetifaddrsResult(struct ifaddrs* head);
+extern "C" void UtSetGetifaddrsFail(bool fail);
+extern "C" void UtFreeIfaddrsChain(struct ifaddrs* head);
+extern "C" void UtSetSprintfFail(bool fail);
+
+/* 节点类型：Packet 为 AF_PACKET 链路层条目，Ipv4/Ipv6 为 IP 条目，NullAddr 的 ifa_addr 为 NULL */
+enum IfaddrNodeType { IFADDR_NODE_PACKET, IFADDR_NODE_IPV4, IFADDR_NODE_IPV6, IFADDR_NODE_NULL_ADDR };
+
+/* 一个 ifaddrs 节点的描述：ip 仅 Ipv4/Ipv6 使用，hatype/mac 仅 Packet 使用 */
+struct IfaddrNodeDesc {
+    const char* name;
+    unsigned int flags;
+    IfaddrNodeType type;
+    unsigned short hatype;
+    unsigned char mac[6];
+    const char* ip;
+};
+
+static IfaddrNodeDesc
+PacketNode(const char* name, unsigned int flags, unsigned short hatype, const unsigned char (&mac)[6])
+{
+    IfaddrNodeDesc node = {name, flags, IFADDR_NODE_PACKET, hatype, {0}, NULL};
+    memcpy(node.mac, mac, sizeof(node.mac));
+    return node;
+}
+
+static IfaddrNodeDesc Ipv4Node(const char* name, unsigned int flags, const char* ip)
+{
+    return {name, flags, IFADDR_NODE_IPV4, 0, {0}, ip};
+}
+
+static IfaddrNodeDesc Ipv6Node(const char* name, unsigned int flags, const char* ip)
+{
+    return {name, flags, IFADDR_NODE_IPV6, 0, {0}, ip};
+}
+
+static IfaddrNodeDesc NullAddrNode(const char* name, unsigned int flags)
+{
+    return {name, flags, IFADDR_NODE_NULL_ADDR, 0, {0}, NULL};
+}
+
+/* 按入参顺序把节点描述转成 ifaddrs 链表；ifa_addr 的内存由 UtFreeIfaddrsChain 释放 */
+static void BuildIfaddrsFromLinks(struct ifaddrs** outHead, const IfaddrNodeDesc* list, int n)
+{
+    struct ifaddrs* head = NULL;
+    struct ifaddrs* tail = NULL;
+    for (int i = 0; i < n; i++) {
+        struct ifaddrs* ifa = (struct ifaddrs*)calloc(1, sizeof(struct ifaddrs));
+        ASSERT_NE(ifa, nullptr);
+        ifa->ifa_name = strdup(list[i].name);
+        ASSERT_NE(ifa->ifa_name, nullptr);
+        ifa->ifa_flags = list[i].flags;
+        switch (list[i].type) {
+            case IFADDR_NODE_PACKET: {
+                struct sockaddr_ll* sll = (struct sockaddr_ll*)calloc(1, sizeof(struct sockaddr_ll));
+                ASSERT_NE(sll, nullptr);
+                sll->sll_family = AF_PACKET;
+                sll->sll_hatype = list[i].hatype;
+                sll->sll_halen = sizeof(list[i].mac);
+                memcpy(sll->sll_addr, list[i].mac, sizeof(list[i].mac));
+                ifa->ifa_addr = (struct sockaddr*)sll;
+                break;
+            }
+            case IFADDR_NODE_IPV4: {
+                struct sockaddr_in* sin = (struct sockaddr_in*)calloc(1, sizeof(struct sockaddr_in));
+                ASSERT_NE(sin, nullptr);
+                sin->sin_family = AF_INET;
+                ASSERT_EQ(inet_pton(AF_INET, list[i].ip, &sin->sin_addr), 1);
+                ifa->ifa_addr = (struct sockaddr*)sin;
+                break;
+            }
+            case IFADDR_NODE_IPV6: {
+                struct sockaddr_in6* sin6 = (struct sockaddr_in6*)calloc(1, sizeof(struct sockaddr_in6));
+                ASSERT_NE(sin6, nullptr);
+                sin6->sin6_family = AF_INET6;
+                ASSERT_EQ(inet_pton(AF_INET6, list[i].ip, &sin6->sin6_addr), 1);
+                ifa->ifa_addr = (struct sockaddr*)sin6;
+                break;
+            }
+            default:
+                break;
+        }
+        if (tail == NULL) {
+            head = ifa;
+        } else {
+            tail->ifa_next = ifa;
+        }
+        tail = ifa;
+    }
+    *outHead = head;
+}
 
 /**
  * @brief 将32字符十六进制字符串转为16字节二进制数组
@@ -830,7 +935,7 @@ TEST_F(TopoAddrInfoTest, ut_rootinfo_for_server_uboe)
 }
 
 // 解析350L rootinfo JSON并按拆层结构断言: level0=mesh(实例名带mesh组号), level1=clos
-static void Assert350LSplitLayerStructure(const char* buf)
+static void Assert350LSplitLayerStructure(const char* buf, const char* expectedLevel0InstanceId)
 {
     nlohmann::json rootinfo = nlohmann::json::parse(buf);
     // topo_file_path必须指向350L专属拓扑文件(mainboard 0x44的唯一投影)
@@ -849,10 +954,10 @@ static void Assert350LSplitLayerStructure(const char* buf)
     ASSERT_TRUE(layers.count(0) > 0);
     ASSERT_TRUE(layers.count(1) > 0);
 
-    // level0: mesh层, netType为TOPO_FILE_DESC, 实例名带mesh组号(npu_id=0 -> _mesh0)
+    // level0: mesh层, netType为TOPO_FILE_DESC, 实例名为 server MAC 前缀 + mesh组号(npu_id=0 -> _mesh0)
     const nlohmann::json& level0 = *layers[0];
     EXPECT_EQ(level0["net_type"].get<std::string>(), "TOPO_FILE_DESC");
-    EXPECT_NE(level0["net_instance_id"].get<std::string>().find("_mesh0"), std::string::npos);
+    EXPECT_EQ(level0["net_instance_id"].get<std::string>(), expectedLevel0InstanceId);
     // mesh EID在level0的地址列表中
     const std::string level0Addrs = level0["rank_addr_list"].dump();
     EXPECT_NE(level0Addrs.find("000000000f40030000100000df0088f8"), std::string::npos);
@@ -875,6 +980,23 @@ TEST_F(TopoAddrInfoTest, ut_rootinfo_for_350L)
     /*
     打桩350L机型, 预期正常输出: level0为按mesh组划分实例的mesh层, level1为clos层
      */
+    // 安装一张固定 MAC 的 UP 以太口，level0 实例名应以该 MAC 为前缀
+    const unsigned char fixedMac[6] = {0x00, 0x11, 0x22, 0x33, 0x44, 0x55};
+    const IfaddrNodeDesc nicList[] = {PacketNode("eth0", IFF_UP, ARPHRD_ETHER, fixedMac)};
+    struct ifaddrs* nicChain = NULL;
+    BuildIfaddrsFromLinks(&nicChain, nicList, 1);
+    UtSetGetifaddrsResult(nicChain);
+    /* RAII 守卫：无论用例从哪条路径退出（断言失败、JSON 解析抛异常），都复位桩并释放链表，
+       避免假网卡残留污染后续用例 */
+    struct NicGuard {
+        struct ifaddrs* chain;
+        ~NicGuard()
+        {
+            UtSetGetifaddrsResult(NULL);
+            UtFreeIfaddrsChain(chain);
+        }
+    } nicGuard = {nicChain};
+
     unsigned int mainboard_id = 0x44;
     char drv_path[256] = "/usr/local/Ascend2";
     UEList ueList;
@@ -911,15 +1033,14 @@ TEST_F(TopoAddrInfoTest, ut_rootinfo_for_350L)
 
     size_t bufSize = 0;
     EXPECT_EQ(TopoAddrInfoGetSize(0, &bufSize), 0);
-    char* buf = (char*)malloc(bufSize);
-    memset_s(buf, bufSize, 0x00, bufSize);
-    int ret = TopoAddrInfoGet(0, buf, &bufSize);
+    std::unique_ptr<char, decltype(&free)> buf((char*)malloc(bufSize), free);
+    memset_s(buf.get(), bufSize, 0x00, bufSize);
+    int ret = TopoAddrInfoGet(0, buf.get(), &bufSize);
     EXPECT_EQ(ret, 0);
-    printf("[%s]\n", buf);
+    printf("[%s]\n", buf.get());
 
     // 按350L拆层结构逐层断言: level0/level1的netType、实例名与EID归属
-    Assert350LSplitLayerStructure(buf);
-    free(buf);
+    Assert350LSplitLayerStructure(buf.get(), "001122334455_mesh0");
 }
 
 TEST_F(TopoAddrInfoTest, ut_rootinfo_for_ubx2)
@@ -1564,4 +1685,246 @@ TEST_F(TopoAddrInfoTest, ut_rootinfo_for_server_650e_4p)
     EXPECT_TRUE(strstr(buf, "atlas_650E.json") != NULL);
 
     free(buf);
+}
+
+class GetServerIdTest : public TopoAddrInfoTest {
+protected:
+    virtual void TearDown()
+    {
+        UtFreeIfaddrsChain(ifaddrsHead_);
+        ifaddrsHead_ = NULL;
+        UtSetGetifaddrsResult(NULL);
+        UtSetGetifaddrsFail(false);
+        UtSetSprintfFail(false);
+        TopoAddrInfoTest::TearDown();
+    }
+
+    void Install(const IfaddrNodeDesc* list, int n)
+    {
+        BuildIfaddrsFromLinks(&ifaddrsHead_, list, n);
+        UtSetGetifaddrsResult(ifaddrsHead_);
+    }
+
+    struct ifaddrs* ifaddrsHead_ = NULL;
+};
+
+/* 场景：一张 UP 的以太网卡未配置 IPv4 地址，链中只有它的 AF_PACKET 条目和 IPv6 链路本地地址条目。
+   预期：get_server_id 返回 0，输出该网卡 MAC 的大写十六进制串，日志记录选中的网卡名与 server_id。 */
+TEST_F(GetServerIdTest, Ut_GetServerId_SelectsEthernetWithoutIpv4)
+{
+    IfaddrNodeDesc list[] = {
+        PacketNode("eth0", IFF_UP, ARPHRD_ETHER, {0x00, 0x11, 0x22, 0x33, 0x44, 0x55}),
+        Ipv6Node("eth0", IFF_UP, "fe80::1"),
+    };
+    Install(list, 2);
+
+    char serverId[32] = {0};
+    EXPECT_EQ(get_server_id(serverId, sizeof(serverId)), 0);
+    EXPECT_STREQ(serverId, "001122334455");
+    EXPECT_TRUE(UtLogContains("select interface eth0"));
+    EXPECT_TRUE(UtLogContains("server_id=001122334455"));
+}
+
+/* 场景：仅回环口 lo，状态 UP、链路类型为 ARPHRD_LOOPBACK、MAC 全零。
+   预期：get_server_id 返回 -1，日志提示无可用以太口，AF_PACKET 网卡计数为 1。 */
+TEST_F(GetServerIdTest, Ut_GetServerId_SkipsLoopback)
+{
+    IfaddrNodeDesc list[] = {
+        PacketNode("lo", IFF_UP | IFF_LOOPBACK, ARPHRD_LOOPBACK, {0, 0, 0, 0, 0, 0}),
+    };
+    Install(list, 1);
+
+    char serverId[32] = {0};
+    EXPECT_EQ(get_server_id(serverId, sizeof(serverId)), -1);
+    EXPECT_STREQ(serverId, "");
+    EXPECT_TRUE(UtLogContains("no ethernet interface found"));
+    EXPECT_TRUE(UtLogContains("packet_if_num=1"));
+    EXPECT_FALSE(UtLogContains("all-zero mac"));
+}
+
+/* 场景：前一张 UP 的以太网卡 MAC 全零，后一张 MAC 正常。
+   预期：get_server_id 跳过全零 MAC，返回后一张网卡的 MAC。 */
+TEST_F(GetServerIdTest, Ut_GetServerId_SkipsZeroMac)
+{
+    IfaddrNodeDesc list[] = {
+        PacketNode("eth0", IFF_UP, ARPHRD_ETHER, {0, 0, 0, 0, 0, 0}),
+        PacketNode("eth1", IFF_UP, ARPHRD_ETHER, {0x00, 0x11, 0x22, 0x33, 0x44, 0x55}),
+    };
+    Install(list, 2);
+
+    char serverId[32] = {0};
+    EXPECT_EQ(get_server_id(serverId, sizeof(serverId)), 0);
+    EXPECT_STREQ(serverId, "001122334455");
+    EXPECT_TRUE(UtLogContains("skip interface eth0 with all-zero mac"));
+    EXPECT_TRUE(UtLogContains("select interface eth1"));
+}
+
+/* 场景：只有一张 UP 的以太网卡且 MAC 全零。
+   预期：get_server_id 返回 -1，并记录该网卡 MAC 全零。 */
+TEST_F(GetServerIdTest, Ut_GetServerId_OnlyZeroMac)
+{
+    IfaddrNodeDesc list[] = {
+        PacketNode("eth0", IFF_UP, ARPHRD_ETHER, {0, 0, 0, 0, 0, 0}),
+    };
+    Install(list, 1);
+
+    char serverId[32] = {0};
+    EXPECT_EQ(get_server_id(serverId, sizeof(serverId)), -1);
+    EXPECT_STREQ(serverId, "");
+    EXPECT_TRUE(UtLogContains("skip interface eth0 with all-zero mac"));
+    EXPECT_TRUE(UtLogContains("no ethernet interface found"));
+    EXPECT_TRUE(UtLogContains("packet_if_num=1"));
+}
+
+/* 场景：一张 UP 的以太网卡 MAC 前 5 个字节为 0、最后一个字节非 0。
+   预期：get_server_id 不将其判为全零，返回该网卡 MAC 的十六进制串。 */
+TEST_F(GetServerIdTest, Ut_GetServerId_AcceptsMacWithLastByteOnly)
+{
+    IfaddrNodeDesc list[] = {
+        PacketNode("eth0", IFF_UP, ARPHRD_ETHER, {0, 0, 0, 0, 0, 0x01}),
+    };
+    Install(list, 1);
+
+    char serverId[32] = {0};
+    EXPECT_EQ(get_server_id(serverId, sizeof(serverId)), 0);
+    EXPECT_STREQ(serverId, "000000000001");
+    EXPECT_FALSE(UtLogContains("all-zero mac"));
+}
+
+/* 场景：本地管理 MAC 的网卡在前，全球唯一 MAC 的网卡在后。
+   预期：get_server_id 跳过前者，返回后者 MAC 的十六进制串。 */
+TEST_F(GetServerIdTest, Ut_GetServerId_PrefersGloballyAdministeredMac)
+{
+    IfaddrNodeDesc list[] = {
+        PacketNode("eth0", IFF_UP, ARPHRD_ETHER, {0x02, 0x11, 0x22, 0x33, 0x44, 0x55}),
+        PacketNode("eth1", IFF_UP, ARPHRD_ETHER, {0x00, 0x11, 0x22, 0x33, 0x44, 0x66}),
+    };
+    Install(list, 2);
+
+    char serverId[32] = {0};
+    EXPECT_EQ(get_server_id(serverId, sizeof(serverId)), 0);
+    EXPECT_STREQ(serverId, "001122334466");
+    EXPECT_TRUE(UtLogContains("select interface eth1"));
+    EXPECT_FALSE(UtLogContains("no globally administered mac found"));
+}
+
+/* 场景：只有本地管理 MAC 的网卡。
+   预期：get_server_id 兜底选择该网卡，返回其 MAC 的十六进制串。 */
+TEST_F(GetServerIdTest, Ut_GetServerId_FallsBackToLocalMac)
+{
+    IfaddrNodeDesc list[] = {
+        PacketNode("eth0", IFF_UP, ARPHRD_ETHER, {0x02, 0x11, 0x22, 0x33, 0x44, 0x55}),
+    };
+    Install(list, 1);
+
+    char serverId[32] = {0};
+    EXPECT_EQ(get_server_id(serverId, sizeof(serverId)), 0);
+    EXPECT_STREQ(serverId, "021122334455");
+    EXPECT_TRUE(UtLogContains("select interface eth0"));
+    EXPECT_TRUE(UtLogContains("no globally administered mac found, fallback to interface eth0"));
+}
+
+/* 场景：两张以太网卡，前一张未启用、后一张 UP，MAC 均为全球唯一。
+   预期：get_server_id 不因接口未启用而跳过，返回前一张网卡的 MAC。 */
+TEST_F(GetServerIdTest, Ut_GetServerId_SelectsDownEthernet)
+{
+    IfaddrNodeDesc list[] = {
+        PacketNode("eth0", 0, ARPHRD_ETHER, {0x00, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA}),
+        PacketNode("eth1", IFF_UP, ARPHRD_ETHER, {0x00, 0xBB, 0xBB, 0xBB, 0xBB, 0xBB}),
+    };
+    Install(list, 2);
+
+    char serverId[32] = {0};
+    EXPECT_EQ(get_server_id(serverId, sizeof(serverId)), 0);
+    EXPECT_STREQ(serverId, "00AAAAAAAAAA");
+    EXPECT_TRUE(UtLogContains("select interface eth0"));
+}
+
+/* 场景：一张 UP 的 InfiniBand 网卡在前，一张 UP 的以太网卡在后。
+   预期：get_server_id 跳过非以太网卡，返回以太网卡的 MAC，日志记录选中的网卡名。 */
+TEST_F(GetServerIdTest, Ut_GetServerId_SkipsNonEtherLink)
+{
+    IfaddrNodeDesc list[] = {
+        PacketNode("ib0", IFF_UP, ARPHRD_INFINIBAND, {0x11, 0x11, 0x11, 0x11, 0x11, 0x11}),
+        PacketNode("eth0", IFF_UP, ARPHRD_ETHER, {0x00, 0x11, 0x22, 0x33, 0x44, 0x55}),
+    };
+    Install(list, 2);
+
+    char serverId[32] = {0};
+    EXPECT_EQ(get_server_id(serverId, sizeof(serverId)), 0);
+    EXPECT_STREQ(serverId, "001122334455");
+    EXPECT_TRUE(UtLogContains("select interface eth0"));
+}
+
+/* 场景：getifaddrs 系统调用失败。
+   预期：get_server_id 返回 -1，日志提示 getifaddrs 失败。 */
+TEST_F(GetServerIdTest, Ut_GetServerId_GetifaddrsFail)
+{
+    UtSetGetifaddrsFail(true);
+
+    char serverId[32] = {0};
+    EXPECT_EQ(get_server_id(serverId, sizeof(serverId)), -1);
+    EXPECT_STREQ(serverId, "");
+    EXPECT_TRUE(UtLogContains("getifaddrs failed"));
+}
+
+/* 场景：getifaddrs 成功但没有任何网卡条目。
+   预期：get_server_id 返回 -1，日志提示无可用以太口，AF_PACKET 网卡计数为 0。 */
+TEST_F(GetServerIdTest, Ut_GetServerId_NoPacketInterface)
+{
+    UtSetGetifaddrsResult(NULL);
+
+    char serverId[32] = {0};
+    EXPECT_EQ(get_server_id(serverId, sizeof(serverId)), -1);
+    EXPECT_STREQ(serverId, "");
+    EXPECT_TRUE(UtLogContains("no ethernet interface found"));
+    EXPECT_TRUE(UtLogContains("packet_if_num=0"));
+}
+
+/* 场景：同一张网卡的 IPv4、IPv6 地址条目排在 AF_PACKET 条目之前。
+   预期：get_server_id 跳过 sa_family 不是 AF_PACKET 的条目，取到以太网卡 MAC。 */
+TEST_F(GetServerIdTest, Ut_GetServerId_SkipsIpAddressEntries)
+{
+    IfaddrNodeDesc list[] = {
+        Ipv4Node("eth0", IFF_UP, "192.168.1.10"),
+        Ipv6Node("eth0", IFF_UP, "fe80::1"),
+        PacketNode("eth0", IFF_UP, ARPHRD_ETHER, {0x00, 0x11, 0x22, 0x33, 0x44, 0x55}),
+    };
+    Install(list, 3);
+
+    char serverId[32] = {0};
+    EXPECT_EQ(get_server_id(serverId, sizeof(serverId)), 0);
+    EXPECT_STREQ(serverId, "001122334455");
+    EXPECT_TRUE(UtLogContains("select interface eth0"));
+}
+
+/* 场景：链首节点的 ifa_addr 为 NULL，其后是 UP 的以太网卡。
+   预期：get_server_id 跳过空地址节点，取到以太网卡 MAC。 */
+TEST_F(GetServerIdTest, Ut_GetServerId_SkipsNullAddrEntry)
+{
+    IfaddrNodeDesc list[] = {
+        NullAddrNode("eth0", IFF_UP),
+        PacketNode("eth0", IFF_UP, ARPHRD_ETHER, {0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC}),
+    };
+    Install(list, 2);
+
+    char serverId[32] = {0};
+    EXPECT_EQ(get_server_id(serverId, sizeof(serverId)), 0);
+    EXPECT_STREQ(serverId, "123456789ABC");
+}
+
+/* 场景：选到 UP 的以太网卡，但 sprintf_s 格式化失败。
+   预期：get_server_id 返回 -1，日志提示格式化失败并带上缓冲区长度。 */
+TEST_F(GetServerIdTest, Ut_GetServerId_FormatMacFail)
+{
+    IfaddrNodeDesc list[] = {
+        PacketNode("eth0", IFF_UP, ARPHRD_ETHER, {0x00, 0x11, 0x22, 0x33, 0x44, 0x55}),
+    };
+    Install(list, 1);
+    UtSetSprintfFail(true);
+
+    char serverId[32] = {0};
+    EXPECT_EQ(get_server_id(serverId, sizeof(serverId)), -1);
+    EXPECT_TRUE(UtLogContains("format mac address failed"));
+    EXPECT_TRUE(UtLogContains("len=32"));
 }

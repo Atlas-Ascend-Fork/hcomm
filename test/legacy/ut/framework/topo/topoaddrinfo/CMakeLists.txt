@@ -32,9 +32,9 @@ target_compile_definitions(hccl_v2_utest PRIVATE
     NETDEV_IB_PATH_TEMPLATE="/tmp/ut_sysfs/net/%s/device/infiniband"
 )
 
-# 拦截 getifaddrs/freeifaddrs，返回假网络接口数据
+# 拦截 getifaddrs/freeifaddrs，返回假网络接口数据；拦截 sprintf_s，用于构造格式化失败分支
 # 拦截 stat/fopen/fstat/fread/fclose，隔离 /etc/hccl_rootinfo.json，使 TopoAddrInfoGetSize 与 PassThrough 均走 mock 路径
 target_link_options(hccl_v2_utest PRIVATE
-    -Wl,--wrap=getifaddrs,--wrap=freeifaddrs
+    -Wl,--wrap=getifaddrs,--wrap=freeifaddrs,--wrap=sprintf_s
     -Wl,--wrap=stat,--wrap=fopen,--wrap=fstat,--wrap=fread,--wrap=fclose
 )
