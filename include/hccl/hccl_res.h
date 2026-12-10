@@ -105,6 +105,20 @@ extern HcclResult HcclThreadAcquireWithConfig(
 extern HcclResult HcclThreadAcquireWithStream(
     HcclComm comm, CommEngine engine, aclrtStream stream, uint32_t notifyNum, ThreadHandle* thread);
 
+/**
+ * @brief 将Thread资源导出到指定通信引擎上
+ * @param[in] comm 通信域句柄
+ * @param[in] threadNum 待导出的通信线程数量
+ * @param[in] threads Thread句柄列表
+ * @param[in] dstCommEngine 目标通信引擎
+ * @param[out] exportedThreads 导出的Thread列表
+ * @return HcclResult 执行结果状态码
+ * @note 导出到目标通信引擎之后，在目标通信引擎直接引用，不需要导入操作
+ */
+extern HcclResult HcclThreadExportToCommEngine(
+    HcclComm comm, uint32_t threadNum, const ThreadHandle* threads, CommEngine dstCommEngine,
+    ThreadHandle* exportedThreads);
+
 typedef enum {
     HCCL_DED_THREAD_TYPE_INVALID = -1,
     HCCL_DED_THREAD_TYPE_AICPU_LAUNCH = 0,
