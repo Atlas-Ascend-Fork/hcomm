@@ -59,6 +59,7 @@ HcclResult TopoinfoRanktablePartition::GenerateSubRankTable(
             HCCL_E_PARA);
 
         hccl::RankInfo_t rankInfo = globalRankTable_.rankList[iter->second];
+        rankInfo.originalSuperPodId = rankInfo.superPodId;
         serverIdMap.emplace(rankInfo.serverId, serverIdMap.size());
         superPodIdMap.emplace(rankInfo.superPodId, superPodIdMap.size());
 

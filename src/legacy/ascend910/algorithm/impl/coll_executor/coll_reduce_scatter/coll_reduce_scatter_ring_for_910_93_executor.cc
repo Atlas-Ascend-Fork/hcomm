@@ -627,6 +627,10 @@ HcclResult CollReduceScatterRingFor91093Executor::KernelRun(const OpParam& param
     }
     const u32 level2RankSize = level2CommInfo.localRankSize;
     const u32 level1RankSize = logicalLevel1CommInfo_.localRankSize;
+    HCCL_INFO(
+        "[CollReduceScatterRingFor91093Executor][KernelRun] ringNum[%u], sliceNum[%u], level1RankSize[%u], "
+        "level2RankSize[%u]",
+        ringNum, sliceNum, level1RankSize, level2RankSize);
 
     // 节点内reduce scatter
     CHK_RET(ActiveSlaveStreams(param.stream));
