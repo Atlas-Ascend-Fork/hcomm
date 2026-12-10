@@ -356,6 +356,7 @@ HcclResult AicpuThreadProcess::AicpuThreadSupplementNotify(ThreadMgrAicpuParam* 
     u32 threadNum = param->threadNum;
     std::string hcomId(param->hcomId);
     std::vector<std::shared_ptr<Thread>> outThreads;
+    std::unique_lock<std::shared_mutex> rwlock(mutex_);
     CHK_RET(AicpuThreadProcess::ResumeThread(param, outThreads, true));
 
     HCCL_INFO(
