@@ -1888,3 +1888,77 @@ TEST_F(AdapterHccpTest, HrtRaWaitEventHandle_return_ok)
     HcclResult ret = HrtRaWaitEventHandle(0, eventInfos, 100, 1, eventsNum);
     EXPECT_EQ(ret, HCCL_SUCCESS);
 }
+
+// === 回滚分支 UT ===
+
+static uint32_t g_rollbackCallCount = 0;
+
+static int StubRaCtxLmemUnregister_Count(void*, void*)
+{
+    g_rollbackCallCount++;
+    return 0;
+}
+
+static int StubRaCtxQpDestroy_Count(void*)
+{
+    g_rollbackCallCount++;
+    return 0;
+}
+
+// HrtRaUbLocalMemReg: memcpy_s 失败时 RaCtxLmemUnregister 应被调用
+TEST_F(AdapterHccpTest, HrtRaUbLocalMemReg_MemcpyFail_RollbackLmemUnreg)
+{
+    g_rollbackCallCount = 0;
+    MOCKER(memcpy_s).stubs().will(returnValue(-1));
+    MOCKER(RaCtxLmemUnregister).stubs().will(invoke(StubRaCtxLmemUnregister_Count));
+
+    RdmaHandle handle = reinterpret_cast<RdmaHandle>(0x123);
+    HrtRaUbLocMemRegParam inParam(0, 0, 0, 0);
+
+    EXPECT_THROW(HrtRaUbLocalMemReg(handle, inParam), InternalException);
+    EXPECT_EQ(g_rollbackCallCount, 1U);
+}
+
+// HrtRaUbCreateJetty: memcpy_s 失败时 RaCtxQpDestroy 应被调用
+TEST_F(AdapterHccpTest, HrtRaUbCreateJetty_MemcpyFail_RollbackQpDestroy)
+{
+    g_rollbackCallCount = 0;
+    MOCKER(memcpy_s).stubs().will(returnValue(-1));
+    MOCKER(RaCtxQpDestroy).stubs().will(invoke(StubRaCtxQpDestroy_Count));
+
+    RdmaHandle handle = reinterpret_cast<RdmaHandle>(0x123);
+    HrtRaUbCreateJettyParam inParam{100, 100, 100, 100, HrtJettyMode::HOST_OPBASE, 0, 100, 100, 100, 100};
+
+    EXPECT_THROW(HrtRaUbCreateJetty(handle, inParam), InternalException);
+    EXPECT_EQ(g_rollbackCallCount, 1U);
+}
+
+// HrtRaCreateQpWithCq: QP 创建失败时 RaCqDestroy 应被调用
+static uint32_t g_cqDestroyCallCount = 0;
+
+static HcclResult StubHrtRaDestroyCq_Count(RdmaHandle, CqInfo&)
+{
+    g_cqDestroyCallCount++;
+    return HCCL_SUCCESS;
+}
+
+TEST_F(AdapterHccpTest, HrtRaCreateQpWithCq_QpCreateFail_RollbackDestroyCq)
+{
+    g_cqDestroyCallCount = 0;
+    MOCKER(HrtRaCreateCq).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(RaNormalQpCreate).stubs().will(returnValue(-1));
+    MOCKER(HrtRaDestroyCq).stubs().will(invoke(StubHrtRaDestroyCq_Count));
+
+    RdmaHandle handle = reinterpret_cast<RdmaHandle>(0x123);
+    QpInfo info;
+    CqInfo cq;
+    cq.depth = 1;
+    cq.sq = reinterpret_cast<struct ibv_cq*>(0x1);
+    cq.rq = reinterpret_cast<struct ibv_cq*>(0x1);
+    cq.context = reinterpret_cast<void*>(0x1);
+    void* fakeChannel = reinterpret_cast<void*>(0x1);
+
+    HcclResult ret = HrtRaCreateQpWithCq(handle, 0, 0, fakeChannel, fakeChannel, info, cq, false);
+    EXPECT_NE(ret, HCCL_SUCCESS);
+    EXPECT_EQ(g_cqDestroyCallCount, 1U);
+}

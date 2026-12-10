@@ -412,6 +412,7 @@ void HostUbConnection::SetImportInfo()
     remoteJettyVa_ = remOutParam_.targetJettyVa;
     remoteJettyHandle_ = remOutParam_.handle;
     tpn = remOutParam_.tpn;
+    remOutParam_.handle = 0; // 所有权转移到 remoteJettyHandle_，避免析构时重复释放
     return;
 }
 
@@ -431,21 +432,29 @@ void HostUbConnection::ReleaseTp()
     }
 }
 
+void HostUbConnection::UnimportRemoteJettyIfNeeded(TargetJettyHandle& handle, const char* handleName, bool ctxValid)
+{
+    if (!rdmaHandle || handle == 0) {
+        return;
+    }
+    if (!ctxValid) {
+        HCCL_WARNING(
+            "[HostUbConnection][%s] skip HrtRaUbUnimportJetty, "
+            "rdmaHandle=%p invalid (DeInit/DestroyAll done), %s=0x%llx",
+            __func__, rdmaHandle, handleName, static_cast<unsigned long long>(handle));
+    } else {
+        DECTOR_TRY_CATCH("HostUbConnection", HrtRaUbUnimportJetty(rdmaHandle, handle));
+    }
+    handle = 0;
+}
+
 void HostUbConnection::ReleaseResource()
 {
     const bool ctxValid = (rdmaHandle != nullptr) && RdmaHandleManager::GetInstance().IsHandleValid(rdmaHandle);
 
-    if (rdmaHandle && remoteJettyHandle_ != 0) {
-        if (!ctxValid) {
-            HCCL_WARNING(
-                "[HostUbConnection][%s] skip HrtRaUbUnimportJetty, "
-                "rdmaHandle=%p invalid (DeInit/DestroyAll done), remoteJettyHandle=0x%llx",
-                __func__, rdmaHandle, static_cast<unsigned long long>(remoteJettyHandle_));
-        } else {
-            HrtRaUbUnimportJetty(rdmaHandle, remoteJettyHandle_);
-        }
-        remoteJettyHandle_ = 0;
-    }
+    // remOutParam_.handle != 0 表示 import 完成但尚未经 SetImportInfo 转移到 remoteJettyHandle_
+    UnimportRemoteJettyIfNeeded(remOutParam_.handle, "remOutParam_.handle", ctxValid);
+    UnimportRemoteJettyIfNeeded(remoteJettyHandle_, "remoteJettyHandle_", ctxValid);
 
     ReleaseTp();
 

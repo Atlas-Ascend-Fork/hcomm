@@ -32,6 +32,42 @@
 
 using namespace Hccl;
 
+static RequestHandle RaUbTpImportJettyAsync_stub(
+    const RdmaHandle rdmaHandle, const HrtRaUbJettyImportedInParam& in, vector<char_t>& out, void*& remQpHandle)
+{
+    struct QpImportInfoT info = {};
+    info.out.ub.tjettyHandle = 0x12345678ULL;
+    info.out.ub.tpn = 1U;
+    out.resize(sizeof(info));
+    memcpy(out.data(), &info, sizeof(info));
+    remQpHandle = reinterpret_cast<void*>(0x1);
+    return static_cast<RequestHandle>(0x1);
+}
+
+static RequestHandle RaUbTpImportJettyAsync_nullRemHandle_stub(
+    const RdmaHandle rdmaHandle, const HrtRaUbJettyImportedInParam& in, vector<char_t>& out, void*& remQpHandle)
+{
+    struct QpImportInfoT info = {};
+    info.out.ub.tjettyHandle = 0x12345678ULL;
+    info.out.ub.tpn = 1U;
+    out.resize(sizeof(info));
+    memcpy(out.data(), &info, sizeof(info));
+    remQpHandle = nullptr;
+    return static_cast<RequestHandle>(0x1);
+}
+
+static uint32_t g_unimportCallCount = 0;
+static void UnimportJettyCountStub(RdmaHandle, TargetJettyHandle) { g_unimportCallCount++; }
+
+static uint32_t g_reqResultCallIdx = 0;
+static ReqHandleResult GetAsyncReqResult_partialStub(RequestHandle&)
+{
+    g_reqResultCallIdx++;
+    return g_reqResultCallIdx == 1 ? ReqHandleResult::COMPLETED : ReqHandleResult::NOT_COMPLETED;
+}
+
+static ReqHandleResult GetAsyncReqResult_completedStub(RequestHandle&) { return ReqHandleResult::COMPLETED; }
+
 class CcuConnectionTest : public testing::Test {
 protected:
     static void SetUpTestCase() { std::cout << "CcuConnectionTest tests set up." << std::endl; }
@@ -74,6 +110,8 @@ pair<unique_ptr<CcuConnection>, vector<unique_ptr<CcuJetty>>> MockMakeCcuConnect
     MOCKER_CPP(&RdmaHandleManager::GetDieAndFuncId).stubs().will(returnValue(fakeDieFuncPair));
     pair<TokenIdHandle, uint32_t> fakeTokenInfo = make_pair(0x12345678, 1);
     MOCKER_CPP(&RdmaHandleManager::GetTokenIdInfo).stubs().will(returnValue(fakeTokenInfo));
+
+    MOCKER(RaUbTpImportJettyAsync).stubs().will(invoke(RaUbTpImportJettyAsync_stub));
 
     constexpr uint64_t fakeMemAddr = 0x12345678;
 
@@ -360,4 +398,74 @@ TEST_F(CcuConnectionTest, Ut_Clean_When_InterfaceOk_Expect_Return_Ok)
     EXPECT_EQ(connection->GetStatus(), CcuConnStatus::CONNECTED);
 
     EXPECT_NO_THROW(connection->Clean());
+}
+
+// 部分完成场景：部分 jetty import 完成时析构，验证仅 unimport 已回填的远端 jetty
+TEST_F(CcuConnectionTest, Ut_PartialCompleted_When_Destruct_Expect_UnimportCompletedOnly)
+{
+    auto resPair = MockMakeCcuConnection(TpProtocol::CTP);
+    auto connection = resPair.first.get();
+
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::INIT);
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::INIT);
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::EXCHANGEABLE);
+
+    std::vector<char> dtoData;
+    connection->Serialize(dtoData);
+    connection->Deserialize(dtoData);
+
+    // 在 ImportJetty 前设置 mock：首次调用返回 COMPLETED，后续返回 NOT_COMPLETED
+    g_reqResultCallIdx = 0;
+    MOCKER(HrtRaGetAsyncReqResult).stubs().will(invoke(GetAsyncReqResult_partialStub));
+    connection->ImportJetty();
+
+    // 首次查询：第一个 jetty 完成，第二个未完成
+    EXPECT_NE(connection->GetStatus(), CcuConnStatus::CONNECTED);
+
+    // 验证部分完成回填
+    EXPECT_EQ(connection->importJettyCtxs[0].reqCompleted, true);
+    EXPECT_NE(connection->importJettyCtxs[0].outParam.handle, static_cast<TargetJettyHandle>(0));
+    EXPECT_EQ(connection->importJettyCtxs[1].reqCompleted, false);
+    EXPECT_EQ(connection->importJettyCtxs[1].outParam.handle, static_cast<TargetJettyHandle>(0));
+
+    // 析构时仅 unimport 已完成的远端 jetty
+    g_unimportCallCount = 0;
+    MOCKER(HrtRaUbUnimportJetty).stubs().will(invoke(UnimportJettyCountStub));
+    resPair.first.reset();
+
+    EXPECT_EQ(g_unimportCallCount, 1U);
+}
+
+// 完成标记与句柄值解耦：远端句柄为 0 时仍应判定为完成
+TEST_F(CcuConnectionTest, Ut_GetStatus_When_RemHandleZero_Expect_StillConnected)
+{
+    // 在 MockMakeCcuConnection 前注册 null handle 桩，确保 FIFO 优先于 MockMakeCcuConnection 中的非 null 桩
+    MOCKER(RaUbTpImportJettyAsync).stubs().will(invoke(RaUbTpImportJettyAsync_nullRemHandle_stub));
+
+    auto resPair = MockMakeCcuConnection(TpProtocol::CTP);
+    auto connection = resPair.first.get();
+
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::INIT);
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::INIT);
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::EXCHANGEABLE);
+
+    std::vector<char> dtoData;
+    connection->Serialize(dtoData);
+    connection->Deserialize(dtoData);
+
+    MOCKER(HrtRaGetAsyncReqResult).stubs().will(invoke(GetAsyncReqResult_completedStub));
+    connection->ImportJetty();
+
+    // remQpHandle 为 0 时仍应判完成
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::CONNECTED);
+    for (uint32_t i = 0; i < connection->jettyNum; i++) {
+        EXPECT_EQ(connection->importJettyCtxs[i].reqCompleted, true);
+        EXPECT_EQ(connection->importJettyCtxs[i].outParam.handle, static_cast<TargetJettyHandle>(0));
+    }
+
+    // 析构时不 unimport 句柄为 0 的远端 jetty
+    g_unimportCallCount = 0;
+    MOCKER(HrtRaUbUnimportJetty).stubs().will(invoke(UnimportJettyCountStub));
+    resPair.first.reset();
+    EXPECT_EQ(g_unimportCallCount, 0U);
 }

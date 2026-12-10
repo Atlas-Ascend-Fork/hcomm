@@ -55,7 +55,6 @@ void HccpHdcManager::DeInit(u32 deviceLogicId)
         HCCL_WARNING("[HccpHdcManager::%s] deviceLogicId[%u] not ra init", __func__, deviceLogicId);
         return;
     }
-    instances.erase(deviceLogicId);
 
     HRaInitConfig cfg;
     DevId phyIdOut = 0;
@@ -64,7 +63,9 @@ void HccpHdcManager::DeInit(u32 deviceLogicId)
         HrtGetDevicePhyIdByUserDevId(static_cast<s32>(deviceLogicId), phyIdOut));
     cfg.phyId = static_cast<u32>(phyIdOut);
     cfg.mode = HrtNetworkMode::HDC;
-    DECTOR_TRY_CATCH("HccpHdcManager", HrtRaDeInit(cfg));
+    // 仅 HrtRaDeInit 成功才 erase，失败时抛异常跳过 erase，保留 entry 供 DestroyAll 重试
+    TRY_CATCH_PROCESS_THROW(InternalException, HrtRaDeInit(cfg), "[HccpHdcManager::DeInit] HrtRaDeInit failed", );
+    instances.erase(deviceLogicId);
     HCCL_INFO("[HccpHdcManager::%s] devLogicId [%u] ra deinit success.", __func__, deviceLogicId);
 }
 
@@ -82,20 +83,22 @@ void HccpHdcManager::DestroyAll()
     for (auto deviceLogicId : instances) {
         HCCL_INFO("HccpHdcManager deinit");
 
-        HRaInitConfig cfg;
-        DevId phyIdOut = 0;
-        CHK_RET_THROW(
-            InternalException, "[HccpHdcManager::DestroyAll] HrtGetDevicePhyIdByUserDevId failed",
-            HrtGetDevicePhyIdByUserDevId(static_cast<s32>(deviceLogicId), phyIdOut));
-        cfg.phyId = static_cast<u32>(phyIdOut);
-        cfg.mode = HrtNetworkMode::HDC;
-        DECTOR_TRY_CATCH("HccpHdcManager", HrtRaDeInit(cfg));
-        HcclResult resetRet = HrtResetDevice(deviceLogicId);
-        if (resetRet != HCCL_SUCCESS) {
-            HCCL_ERROR(
-                "[HccpHdcManager] HrtResetDevice failed, deviceLogicId[%u], ret[%d].", static_cast<u32>(deviceLogicId),
-                resetRet);
-        }
+        DECTOR_TRY_CATCH("HccpHdcManager", [&] {
+            HRaInitConfig cfg;
+            DevId phyIdOut = 0;
+            CHK_RET_THROW(
+                InternalException, "[HccpHdcManager::DestroyAll] HrtGetDevicePhyIdByUserDevId failed",
+                HrtGetDevicePhyIdByUserDevId(static_cast<s32>(deviceLogicId), phyIdOut));
+            cfg.phyId = static_cast<u32>(phyIdOut);
+            cfg.mode = HrtNetworkMode::HDC;
+            DECTOR_TRY_CATCH("HccpHdcManager", HrtRaDeInit(cfg));
+            HcclResult resetRet = HrtResetDevice(deviceLogicId);
+            if (resetRet != HCCL_SUCCESS) {
+                HCCL_ERROR(
+                    "[HccpHdcManager] HrtResetDevice failed, deviceLogicId[%u], ret[%d].",
+                    static_cast<u32>(deviceLogicId), resetRet);
+            }
+        }());
     }
     instances.clear();
 }

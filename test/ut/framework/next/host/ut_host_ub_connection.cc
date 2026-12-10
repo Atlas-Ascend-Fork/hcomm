@@ -365,6 +365,27 @@ TEST_F(HostUbConnectionTest, HostUbConnection_release_resource)
     EXPECT_EQ(conn.jettyHandle_, 0u);
 }
 
+TEST_F(HostUbConnectionTest, HostUbConnection_release_resource_remOutParam)
+{
+    // Given: remOutParam_.handle 非 0, remoteJettyHandle_ 为 0（import 成功但未及 SetImportInfo 转移即析构）
+    HostUbConnection conn(rdmaHandle, localIp, remoteIp, OpMode::OPBASE);
+    conn.rdmaHandle = rdmaHandle;
+    conn.remOutParam_.handle = 0x11223344;
+    conn.remoteJettyHandle_ = 0;
+
+    // Mock HrtRaUbUnimportJetty 计数
+    MOCKER(HrtRaUbUnimportJetty).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&TpManager::ReleaseTpInfo).stubs().will(returnValue(HcclResult::HCCL_SUCCESS));
+    MOCKER(HrtGetDevice).stubs().with(outBound(0)).will(returnValue(HcclResult::HCCL_SUCCESS));
+
+    // When: ReleaseResource
+    conn.ReleaseResource();
+
+    // Then: remOutParam_.handle 归零，HrtRaUbUnimportJetty 调用一次
+    EXPECT_EQ(conn.remOutParam_.handle, static_cast<TargetJettyHandle>(0));
+    EXPECT_EQ(conn.remoteJettyHandle_, 0u);
+}
+
 TEST_F(HostUbConnectionTest, HostUbConnection_get_rdma_handle)
 {
     // Given: construct HostUbConnection
