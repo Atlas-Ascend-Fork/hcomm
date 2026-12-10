@@ -11,6 +11,7 @@
 #include "hal.h"
 #include "topo_addr_info_log.h"
 #include <stdint.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <time.h>
 #include <dlfcn.h>
@@ -20,10 +21,12 @@
 #include <ctype.h>
 #include <string.h>
 #include <unistd.h>
+#include <ifaddrs.h>
 #include <sys/socket.h>
-#include <sys/ioctl.h>
 #include <net/if.h>
 #include <net/if_arp.h>
+#include <net/ethernet.h>
+#include <netpacket/packet.h>
 #include <errno.h>
 #include <pthread.h>
 #include <syslog.h>
@@ -310,46 +313,68 @@ int hal_get_mainboard_id(int phyId, unsigned int* mainboardId)
     return ret;
 }
 
-#define MAX_IFREQ_NUM (16)
 int get_server_id(char* server_id, size_t len)
 {
-    int sock_fd;
-    struct ifconf ifc;
-    struct ifreq ifr[MAX_IFREQ_NUM];
-    int if_count, i;
-
-    if ((sock_fd = socket(AF_INET, SOCK_DGRAM, 0)) < 0) {
-        TOPO_ERR("get_server_id: failed to create socket");
+    struct ifaddrs* ifaddr = NULL;
+    if (getifaddrs(&ifaddr) != 0) {
+        TOPO_ERR("get_server_id: getifaddrs failed, errno=%d(%s)", errno, strerror(errno));
         return -1;
     }
 
-    ifc.ifc_len = sizeof(ifr);
-    ifc.ifc_buf = (char*)ifr;
-    if (ioctl(sock_fd, SIOCGIFCONF, &ifc) < 0) {
-        TOPO_ERR("get_server_id: ioctl SIOCGIFCONF failed");
-        close(sock_fd);
-        return -1;
+    const unsigned char* mac = NULL;
+    const char* ifName = NULL;
+    /* MAC 首字节的 U/L 位，置位表示本地管理地址，由软件分配，无法保证全球唯一 */
+    const unsigned char localAdminBit = 0x02;
+    int packetIfNum = 0;
+    for (struct ifaddrs* ifa = ifaddr; ifa != NULL; ifa = ifa->ifa_next) {
+        const struct sockaddr* addr = ifa->ifa_addr;
+        if (addr == NULL || addr->sa_family != AF_PACKET) {
+            continue;
+        }
+        ++packetIfNum;
+        const struct sockaddr_ll* sll = (const struct sockaddr_ll*)addr;
+        /* 只接受以太网口，其他链路类型（lo、隧道等）的地址不能作为机器标识 */
+        if (sll->sll_hatype != ARPHRD_ETHER) {
+            continue;
+        }
+        /* 全零 MAC 无法区分机器，跳过 */
+        bool allZero = true;
+        for (size_t i = 0; i < ETH_ALEN; ++i) {
+            if (sll->sll_addr[i] != 0) {
+                allZero = false;
+                break;
+            }
+        }
+        if (allZero) {
+            TOPO_WARN("get_server_id: skip interface %s with all-zero mac", ifa->ifa_name);
+            continue;
+        }
+        if ((sll->sll_addr[0] & localAdminBit) == 0) {
+            mac = sll->sll_addr;
+            ifName = ifa->ifa_name;
+            break;
+        }
+        if (mac == NULL) {
+            mac = sll->sll_addr;
+            ifName = ifa->ifa_name;
+        }
+    }
+    if (mac != NULL && (mac[0] & localAdminBit) != 0) {
+        TOPO_WARN("get_server_id: no globally administered mac found, fallback to interface %s", ifName);
     }
 
-    if_count = ifc.ifc_len / sizeof(struct ifreq);
-    for (i = 0; i < if_count; ++i) {
-        if (strcmp(ifr[i].ifr_name, "lo") == 0) {
-            continue;
-        }
-        if (ioctl(sock_fd, SIOCGIFHWADDR, &ifr[i]) < 0) {
-            continue;
-        }
-        if (ifr[i].ifr_hwaddr.sa_family != ARPHRD_ETHER) {
-            continue;
-        }
-        unsigned char* mac = (unsigned char*)ifr[i].ifr_hwaddr.sa_data;
-        (void)sprintf_s(server_id, len, "%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-        close(sock_fd);
-        return 0;
+    int ret = -1;
+    if (mac == NULL) {
+        TOPO_ERR("get_server_id: no ethernet interface found, packet_if_num=%d", packetIfNum);
+    } else if (
+        sprintf_s(server_id, len, "%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]) < 0) {
+        TOPO_ERR("get_server_id: format mac address failed, len=%zu", len);
+    } else {
+        ret = 0;
+        TOPO_INFO("get_server_id: select interface %s, server_id=%s", ifName, server_id);
     }
-    TOPO_ERR("get_server_id: no ethernet interface found");
-    close(sock_fd);
-    return -1;
+    freeifaddrs(ifaddr);
+    return ret;
 }
 
 int hal_get_eid_list_by_phy_id(int phyId, dcmi_urma_eid_info_t* eidList, size_t* eidCnt)

@@ -63,10 +63,33 @@ extern "C" int __wrap_getifaddrs(struct ifaddrs** ifap)
 
 extern "C" void __wrap_freeifaddrs(struct ifaddrs* ifa) { /* 我们的假数据是静态管理的，不需要释放 */ }
 
-/* 逐节点释放整条假网卡链：链由头插构建，不能只回收头节点 */
-static void TeardownFakeNet()
+/* 供同一测试二进制内的其他测试文件设置 getifaddrs 的返回值，或模拟 getifaddrs 调用失败 */
+extern "C" void UtSetGetifaddrsResult(struct ifaddrs* head) { g_fakeIfaddr = head; }
+extern "C" void UtSetGetifaddrsFail(bool fail) { g_fakeIfaddrsFail = fail; }
+
+static bool g_sprintfFail = false;
+
+/* 供同一测试二进制内的其他测试文件模拟 sprintf_s 失败 */
+extern "C" void UtSetSprintfFail(bool fail) { g_sprintfFail = fail; }
+
+/* 未开启失败开关时保持原桩行为：执行格式化并返回 1 */
+extern "C" int __wrap_sprintf_s(char* strDest, size_t destMax, const char* format, ...)
 {
-    struct ifaddrs* ifa = g_fakeIfaddr;
+    (void)destMax;
+    if (g_sprintfFail) {
+        return -1;
+    }
+    va_list args;
+    va_start(args, format);
+    (void)vsprintf(strDest, format, args);
+    va_end(args);
+    return 1;
+}
+
+/* 逐节点释放整条 ifaddrs 链：链由头插构建，不能只回收头节点；供同一测试二进制内的其他测试文件复用 */
+extern "C" void UtFreeIfaddrsChain(struct ifaddrs* head)
+{
+    struct ifaddrs* ifa = head;
     while (ifa != NULL) {
         struct ifaddrs* next = ifa->ifa_next;
         free(ifa->ifa_name);
@@ -74,6 +97,11 @@ static void TeardownFakeNet()
         free(ifa);
         ifa = next;
     }
+}
+
+static void TeardownFakeNet()
+{
+    UtFreeIfaddrsChain(g_fakeIfaddr);
     g_fakeIfaddr = NULL;
 }
 
