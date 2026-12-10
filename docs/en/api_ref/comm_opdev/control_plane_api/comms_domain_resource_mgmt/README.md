@@ -7,6 +7,7 @@
 - [HcclThreadAcquire](HcclThreadAcquire.md)
 - [HcclThreadAcquireWithStream](HcclThreadAcquireWithStream.md)
 - [HcclThreadAcquireWithConfig](HcclThreadAcquireWithConfig.md)
+- [HcclThreadExportToCommEngine](HcclThreadExportToCommEngine.md)
 - [HcclDedicatedThreadAcquire](HcclDedicatedThreadAcquire.md)
 - [ThreadConfigInit](ThreadConfigInit.md)
 - [HcclThreadResGetInfo](HcclThreadResGetInfo.md)

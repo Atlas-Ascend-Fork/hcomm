@@ -84,6 +84,7 @@
     - [HcclThreadAcquire](./control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md)
     - [HcclThreadAcquireWithStream](./control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithStream.md)
     - [HcclThreadAcquireWithConfig](./control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md)
+    - [HcclThreadExportToCommEngine](./control_plane_api/comms_domain_resource_mgmt/HcclThreadExportToCommEngine.md)
     - [HcclDedicatedThreadAcquire](./control_plane_api/comms_domain_resource_mgmt/HcclDedicatedThreadAcquire.md)
     - [ThreadConfigInit](./control_plane_api/comms_domain_resource_mgmt/ThreadConfigInit.md)
     - [HcclThreadResGetInfo](./control_plane_api/comms_domain_resource_mgmt/HcclThreadResGetInfo.md)
