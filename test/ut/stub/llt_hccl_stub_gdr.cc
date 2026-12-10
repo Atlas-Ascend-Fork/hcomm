@@ -2855,7 +2855,7 @@ int RaGetIfnum(struct RaGetIfattr* config, unsigned int* num)
 int RaGetIfaddrs(struct RaGetIfattr* config, struct InterfaceInfo ifaddr_infos[], unsigned int* num)
 {
     if (config->nicPosition == 0) {
-        // 网卡名使用lo系回环名：CheckHostNicLinkUp会对所选网卡做真实ioctl(SIOCGIFFLAGS)，
+        // 网卡名使用lo系回环名：GetLocalHostIP选卡时会对所选网卡做真实ioctl(SIOCGIFFLAGS)检测链路，
         // eth0/docker等名字并非所有机器都存在（曾导致无eth0机器上通信域初始化类用例失败）
         ifaddr_infos[0].ifaddr.ip.addr.s_addr = 0x100007f;
         ifaddr_infos[0].ifaddr.mask.s_addr = 0xffff;

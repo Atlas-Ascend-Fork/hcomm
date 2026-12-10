@@ -42,6 +42,7 @@ set(src_to_test_list
     ut_HcclGetRankId_API_test.cc
     ut_HcclGetRankSize_API_test.cc
     ut_HcclGetRootInfo_API_test.cc
+    ut_sal_host_ip.cc
     ut_HcclGetStreamNumforAivMode_API_test.cc
     ut_HcclChannelGetHcclBuffer_API_test.cc
     ut_HcclGroupLeaderListen_test.cc

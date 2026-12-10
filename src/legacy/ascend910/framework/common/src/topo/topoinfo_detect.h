@@ -31,7 +31,6 @@ public:
     HcclResult SetupAgent(
         u32 rankSize, u32 myrank, const HcclRootHandle& rootInfo, const HcclRankHandle& rankHandle,
         const CommConfig& commConfig, bool isScalable = false); // 分层建链时使用的SetupAgent，isScalable压制分层分支
-    HcclResult CheckHostNicLinkUp(const HcclIpAddress& hostIP) const;
     HcclResult PrepareHandle(HcclRankHandle& rankHandle, std::vector<HcclIpAddress>& whitelist); // 准备要发送的agent
     HcclResult SetupRank(std::shared_ptr<HcclSocket>& agentConnRoot); // 分层建链时获得每个GroupLeader的监听端口
     HcclResult SetupAgentByMasterInfo(HcclIpAddress& localHostIp, const HcclRootHandle& rootInfo);
@@ -74,7 +73,6 @@ protected:
     static UniversalConcurrentMap<u32, volatile u32> g_topoExchangeServerStatus_;
 
 private:
-    HcclResult CheckHostNicFlags(const std::string& ifName, u32 flags) const;
     HcclResult TeardownAgent();
     HcclResult TeardownServer();
     HcclResult Struct2JsonRankTable(const RankTable_t& clusterInfo, nlohmann::json& ClusterJson);

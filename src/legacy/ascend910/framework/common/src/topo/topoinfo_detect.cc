@@ -9,11 +9,8 @@
  */
 
 #include "topoinfo_detect.h"
-#include <cerrno>
 #include <string>
-#include <sys/ioctl.h>
 #include <sys/socket.h>
-#include <net/if.h>
 #include <unistd.h>
 #include "adapter_hccp.h"
 #include "adapter_rts_common.h"
@@ -182,15 +179,7 @@ TopoInfoDetect::SetupServerByMasterInfo(const HcclIpAddress& masterIP, u32 maste
     }
     rootInfo_ = rootInfo;
     CHK_RET(HcclNetInit(NICDeployment::NIC_DEPLOYMENT_HOST, devicePhysicID_, deviceLogicID_, true));
-    HcclResult ret = CheckHostNicLinkUp(masterIP);
-    CHK_PRT_RET(
-        ret != HCCL_SUCCESS,
-        HCCL_ERROR(
-            "[Setup][Server]host NIC status check failed, deviceLogicID[%d], devicePhysicID[%u], hostIP[%s], "
-            "ret[%d].",
-            deviceLogicID_, devicePhysicID_, masterIP.GetReadableAddress(), ret),
-        ret);
-    ret = StartRootNetwork(masterIP, masterPort, GetExternalInputHostSocketPortRange());
+    HcclResult ret = StartRootNetwork(masterIP, masterPort, GetExternalInputHostSocketPortRange());
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
         HCCL_ERROR(
@@ -255,19 +244,6 @@ HcclResult TopoInfoDetect::SetupRootServerNetwork(
     CHK_RET(HcclNetInit(NICDeployment::NIC_DEPLOYMENT_HOST, devicePhysicID_, deviceLogicID_, true));
     CHK_RET(GetRootHostIP(whitelist, hostIP, devicePhysicID_));
     SetBootstrapHostIP(hostIP);
-
-    HcclResult ret = CheckHostNicLinkUp(hostIP);
-    if (ret != HCCL_SUCCESS) {
-        HCCL_ERROR(
-            "[Setup][Server]host NIC status check failed, deviceLogicID[%d], devicePhysicID[%u], hostIP[%s], "
-            "ret[%d].",
-            deviceLogicID_, devicePhysicID_, hostIP.GetReadableAddress(), ret);
-        return ret;
-    }
-
-    HCCL_INFO(
-        "[Setup][Server]host NIC status check success, deviceLogicID[%d], devicePhysicID[%u], hostIP[%s].",
-        deviceLogicID_, devicePhysicID_, hostIP.GetReadableAddress());
 
     u32 deviceNum = 0;
     CHK_RET(hrtGetDeviceCount(&deviceNum));
@@ -536,62 +512,6 @@ HcclResult TopoInfoDetect::PrepareHandle(HcclRankHandle& rankHandle, std::vector
     return HCCL_SUCCESS;
 }
 
-HcclResult TopoInfoDetect::CheckHostNicLinkUp(const HcclIpAddress& hostIP) const
-{
-    const s32 family = hostIP.GetFamily();
-    CHK_PRT_RET(
-        (family != AF_INET) && (family != AF_INET6),
-        HCCL_ERROR(
-            "[Check][HostNicLink]address family[%d] is invalid, hostIP[%s].", family, hostIP.GetReadableAddress()),
-        HCCL_E_PARA);
-
-    const string ifName = hostIP.GetIfName();
-    CHK_PRT_RET(
-        ifName.empty() || (ifName.length() >= static_cast<size_t>(IFNAMSIZ)),
-        HCCL_ERROR("[Check][HostNicLink]interface name[%s] is invalid, length[%zu].", ifName.c_str(), ifName.length()),
-        HCCL_E_PARA);
-
-    struct ifreq ifr = {};
-    CHK_SAFETY_FUNC_RET(strncpy_s(ifr.ifr_name, sizeof(ifr.ifr_name), ifName.c_str(), ifName.length()));
-
-    const int fd = socket(family, SOCK_DGRAM, 0);
-    CHK_PRT_RET(
-        fd < 0,
-        HCCL_ERROR(
-            "[Check][HostNicLink]create socket failed, family[%d], interface[%s], errno[%d].", family, ifName.c_str(),
-            errno),
-        HCCL_E_SYSCALL);
-
-    if (ioctl(fd, SIOCGIFFLAGS, &ifr) < 0) {
-        const s32 errorNo = errno;
-        (void)close(fd);
-        HCCL_ERROR(
-            "[Check][HostNicLink]get interface flags failed, family[%d], interface[%s], errno[%d].", family,
-            ifName.c_str(), errorNo);
-        return HCCL_E_SYSCALL;
-    }
-    if (close(fd) != 0) {
-        HCCL_ERROR(
-            "[Check][HostNicLink]close socket failed, family[%d], interface[%s], errno[%d].", family, ifName.c_str(),
-            errno);
-        return HCCL_E_SYSCALL;
-    }
-    return CheckHostNicFlags(ifName, static_cast<u32>(static_cast<u16>(ifr.ifr_flags)));
-}
-
-HcclResult TopoInfoDetect::CheckHostNicFlags(const string& ifName, u32 flags) const
-{
-    const bool isUp = (flags & static_cast<u32>(IFF_UP)) != 0;
-    const bool isRunning = (flags & static_cast<u32>(IFF_RUNNING)) != 0;
-    if (!isUp || !isRunning) {
-        HCCL_ERROR(
-            "[Check][HostNicLink]host NIC link is down, interface[%s], ifrFlags[0x%x], isUp[%d], isRunning[%d].",
-            ifName.c_str(), flags, static_cast<s32>(isUp), static_cast<s32>(isRunning));
-        return HCCL_E_NETWORK;
-    }
-    return HCCL_SUCCESS;
-}
-
 HcclResult TopoInfoDetect::SetupAgent(
     u32 rankSize, u32 myrank, const HcclRootHandle& rootInfo, const HcclRankHandle& rankHandle,
     const CommConfig& commConfig, bool isScalable)
@@ -615,21 +535,9 @@ HcclResult TopoInfoDetect::SetupAgent(
     CHK_RET(GetLocalHostIP(hostIP, devicePhysicID_));
 
     SetBootstrapHostIP(hostIP);
-    HcclResult ret = CheckHostNicLinkUp(hostIP);
-    if (ret != HCCL_SUCCESS) {
-        HCCL_ERROR(
-            "[Setup][Agent]host NIC status check failed, deviceLogicID[%d], devicePhysicID[%u], hostIP[%s], "
-            "ret[%d].",
-            deviceLogicID_, devicePhysicID_, hostIP.GetReadableAddress(), ret);
-        return ret;
-    }
-
-    HCCL_INFO(
-        "[Setup][Agent]host NIC status check success, deviceLogicID[%d], devicePhysicID[%u], hostIP[%s].",
-        deviceLogicID_, devicePhysicID_, hostIP.GetReadableAddress());
 
     bool bInitDevNic = rankSize != 1 ? true : false;
-    ret = StartNetwork(hostIP, bInitDevNic);
+    HcclResult ret = StartNetwork(hostIP, bInitDevNic);
     CHK_PRT_RET(
         ret != HCCL_SUCCESS, HCCL_ERROR("[Setup][Agent]topo detect agent start network failed! rank[%u]", myrank), ret);
 
@@ -711,16 +619,8 @@ HcclResult TopoInfoDetect::SetupAgentByMasterInfo(HcclIpAddress& localHostIp, co
     SetBootstrapHostIP(localHostIp);
     CHK_RET(hrtGetDevicePhyIdByIndex(deviceLogicID_, devicePhysicID_));
     rootInfo_ = rootInfo;
-    HcclResult ret = CheckHostNicLinkUp(localHostIp);
-    CHK_PRT_RET(
-        ret != HCCL_SUCCESS,
-        HCCL_ERROR(
-            "[Setup][Agent]host NIC status check failed, deviceLogicID[%d], devicePhysicID[%u], hostIP[%s], "
-            "ret[%d].",
-            deviceLogicID_, devicePhysicID_, localHostIp.GetReadableAddress(), ret),
-        ret);
     bool bInitDevNic = GetExternalInputMasterInfo().rankSize != 1 ? true : false;
-    ret = StartNetwork(localHostIp, bInitDevNic);
+    HcclResult ret = StartNetwork(localHostIp, bInitDevNic);
     CHK_PRT_RET(ret != HCCL_SUCCESS, HCCL_ERROR("[Setup][Agent]topo detect agent start network failed!"), ret);
 
     bool errorFlag = false;

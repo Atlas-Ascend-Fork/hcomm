@@ -14,6 +14,9 @@
 #include <cstdlib>
 #include <fcntl.h>
 #include <mutex>
+#include <net/if.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <syscall.h>
 #include <sys/time.h> /* 获取时间 */
 #include <dlog_pub.h>
@@ -349,21 +352,77 @@ HcclResult GetLocalHostIP(hccl::HcclIpAddress& ip, u32 devPhyId)
     return HCCL_SUCCESS;
 }
 
+static HcclResult CheckHostNicFlags(const std::string& ifName, u32 flags)
+{
+    const bool isUp = (flags & static_cast<u32>(IFF_UP)) != 0;
+    const bool isRunning = (flags & static_cast<u32>(IFF_RUNNING)) != 0;
+    if (!isUp || !isRunning) {
+        HCCL_RUN_WARNING(
+            "[Check][HostNicLink]host NIC link is down, interface[%s], ifrFlags[0x%x], isUp[%d], isRunning[%d].",
+            ifName.c_str(), flags, static_cast<s32>(isUp), static_cast<s32>(isRunning));
+        return HCCL_E_NETWORK;
+    }
+    return HCCL_SUCCESS;
+}
+
+static HcclResult CheckHostNicLinkUp(const hccl::HcclIpAddress& hostIP)
+{
+    const s32 family = hostIP.GetFamily();
+    CHK_PRT_RET(
+        (family != AF_INET) && (family != AF_INET6),
+        HCCL_RUN_WARNING(
+            "[Check][HostNicLink]address family[%d] is invalid, hostIP[%s].", family, hostIP.GetReadableAddress()),
+        HCCL_E_PARA);
+
+    const std::string ifName = hostIP.GetIfName();
+    CHK_PRT_RET(
+        ifName.empty() || (ifName.length() >= static_cast<size_t>(IFNAMSIZ)),
+        HCCL_RUN_WARNING(
+            "[Check][HostNicLink]interface name[%s] is invalid, length[%zu].", ifName.c_str(), ifName.length()),
+        HCCL_E_PARA);
+
+    struct ifreq ifr = {};
+    CHK_SAFETY_FUNC_RET(strncpy_s(ifr.ifr_name, sizeof(ifr.ifr_name), ifName.c_str(), ifName.length()));
+
+    const s32 fd = socket(family, SOCK_DGRAM, 0);
+    CHK_PRT_RET(
+        fd < 0,
+        HCCL_RUN_WARNING(
+            "[Check][HostNicLink]create socket failed, family[%d], interface[%s], errno[%d].", family, ifName.c_str(),
+            errno),
+        HCCL_E_SYSCALL);
+
+    if (ioctl(fd, SIOCGIFFLAGS, &ifr) < 0) {
+        const s32 errorNo = errno;
+        (void)close(fd);
+        HCCL_RUN_WARNING(
+            "[Check][HostNicLink]get interface flags failed, family[%d], interface[%s], errno[%d].", family,
+            ifName.c_str(), errorNo);
+        return HCCL_E_SYSCALL;
+    }
+    if (close(fd) != 0) {
+        HCCL_RUN_WARNING(
+            "[Check][HostNicLink]close socket failed, family[%d], interface[%s], errno[%d].", family, ifName.c_str(),
+            errno);
+        return HCCL_E_SYSCALL;
+    }
+    return CheckHostNicFlags(ifName, static_cast<u32>(static_cast<u16>(ifr.ifr_flags)));
+}
+
 bool FindHostIPByNicClass(
     const std::map<std::string, std::map<std::string, hccl::HcclIpAddress>>& nicClassifyInfo,
     const std::string& nicClass, hccl::HcclIpAddress& ip)
 {
     auto iterClass = nicClassifyInfo.find(nicClass);
-    if (iterClass != nicClassifyInfo.end()) {
-        if (iterClass->second.empty()) {
-            HCCL_WARNING("nic class[%s]: no valid ip.", nicClass.c_str());
-            return false;
+    if (iterClass == nicClassifyInfo.end()) {
+        return false;
+    }
+    for (auto& nicInfo : iterClass->second) {
+        if (CheckHostNicLinkUp(nicInfo.second) == HCCL_SUCCESS) {
+            ip = nicInfo.second;
+            HCCL_INFO("get host ip success. host ifname[%s] ip[%s]", nicInfo.first.c_str(), ip.GetReadableAddress());
+            return true;
         }
-        ip = iterClass->second.begin()->second;
-        HCCL_INFO(
-            "get host ip success. host ifname[%s] ip[%s]", iterClass->second.begin()->first.c_str(),
-            ip.GetReadableAddress());
-        return true;
     }
     return false;
 }
@@ -427,15 +486,12 @@ HcclResult FindLocalHostIPDefault(
         HCCL_DEBUG("ifname[%s] addr[%s]", ifInfo.first.c_str(), ifInfo.second.GetReadableAddress());
     }
 
-    if (FindHostIPByNicClass(nicClassify, "normal", ip)) {
-        HCCL_RUN_INFO("nic class[normal]: find nic[%s] success.", ip.GetReadableAddress());
-        return HCCL_SUCCESS;
-    } else if (FindHostIPByNicClass(nicClassify, "docker", ip)) {
-        HCCL_RUN_INFO("nic class[docker]: find nic[%s] success.", ip.GetReadableAddress());
-        return HCCL_SUCCESS;
-    } else if (FindHostIPByNicClass(nicClassify, "lo", ip)) {
-        HCCL_RUN_INFO("nic class[lo]: find nic[%s] success.", ip.GetReadableAddress());
-        return HCCL_SUCCESS;
+    // 网卡类别优先级：normal > docker > lo
+    for (const char* nicClass : {"normal", "docker", "lo"}) {
+        if (FindHostIPByNicClass(nicClassify, nicClass, ip)) {
+            HCCL_RUN_INFO("nic class[%s]: find nic[%s] success.", nicClass, ip.GetReadableAddress());
+            return HCCL_SUCCESS;
+        }
     }
     return HCCL_E_NOT_FOUND;
 }
@@ -473,6 +529,13 @@ HcclResult FindLocalHostIP(std::vector<std::pair<std::string, hccl::HcclIpAddres
         for (auto& ifInfo : ifInfos) {
             if (ifInfo.second == tmpIp) {
                 ip = ifInfo.second;
+                HcclResult ret = CheckHostNicLinkUp(ip);
+                CHK_PRT_RET(
+                    ret != HCCL_SUCCESS,
+                    HCCL_ERROR(
+                        "[Find][LocalHostIP]host nic link check failed by if IP of [%s]. name[%s] ip[%s] ret[%d].",
+                        ipModleInfo.c_str(), ifInfo.first.c_str(), ip.GetReadableAddress(), ret),
+                    ret);
                 HCCL_RUN_INFO(
                     "get host ip success by if IP of [%s]. name[%s] ip[%s]", ipModleInfo.c_str(), ifInfo.first.c_str(),
                     ifInfo.second.GetReadableAddress());
@@ -517,10 +580,17 @@ HcclResult FindLocalHostIP(std::vector<std::pair<std::string, hccl::HcclIpAddres
             }
             return HCCL_E_NOT_FOUND;
         }
-    } else {
+        ret = CheckHostNicLinkUp(ip);
         CHK_PRT_RET(
-            FindLocalHostIPDefault(ifInfos, ip), HCCL_ERROR("[Find][LocalHostIP]there is no host if."),
-            HCCL_E_NOT_FOUND);
+            ret != HCCL_SUCCESS,
+            HCCL_ERROR(
+                "[Find][LocalHostIP]host nic link check failed by socket Ifname. name[%s] ip[%s] ret[%d].",
+                ip.GetIfName().c_str(), ip.GetReadableAddress(), ret),
+            ret);
+    } else {
+        HcclResult ret = FindLocalHostIPDefault(ifInfos, ip);
+        CHK_PRT_RET(ret == HCCL_E_NOT_FOUND, HCCL_ERROR("[Find][LocalHostIP]there is no host if."), HCCL_E_NOT_FOUND);
+        return ret;
     }
     return HCCL_SUCCESS;
 }
