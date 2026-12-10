@@ -195,7 +195,7 @@ int TopoAddrInfoGetTopoFilePath(int phyId, char* filePath, size_t bufSize)
     }
 
     (void)std::memcpy(filePath, topoPath.c_str(), topoPath.size() + 1);
-    HCCL_VM_INFO("[TopoAddrInfoGetTopoFilePath] return topo path directly: {}", topoPath);
+    HCCL_VM_INFO("return topo path directly: {}", topoPath);
     return 0;
 }
 
@@ -208,7 +208,7 @@ int TopoAddrInfoGetTopoFilePath(int phyId, char* filePath, size_t bufSize)
 int TopoAddrInfoGetSize(int phyId, size_t* size)
 {
     if (size == nullptr) {
-        HCCL_VM_ERROR("[TopoAddrInfoGetSize] invalid args: size is null");
+        HCCL_VM_ERROR("invalid args: size is null");
         return -1;
     }
 
@@ -220,11 +220,11 @@ int TopoAddrInfoGetSize(int phyId, size_t* size)
     // 返回"按 phyId 过滤成单 device 后"的内容大小，与 TopoAddrInfoGet 实际写出的字节数严格一致。
     const std::string content = ReadRootinfoFilteredByPhyId(rootinfoPath, phyId);
     if (content.empty()) {
-        HCCL_VM_ERROR("[TopoAddrInfoGetSize] read/filter failed: path={} phyId={}", rootinfoPath, phyId);
+        HCCL_VM_ERROR("read/filter failed: path={} phyId={}", rootinfoPath, phyId);
         return -1;
     }
     *size = content.size();
-    HCCL_VM_INFO("[TopoAddrInfoGetSize] phyId={} size={} path={}", phyId, *size, rootinfoPath);
+    HCCL_VM_INFO("phyId={} size={} path={}", phyId, *size, rootinfoPath);
     return 0;
 }
 
@@ -251,7 +251,7 @@ int TopoAddrInfoGet(int phyId, char* rankInfo, size_t* bufSize)
 
     const std::string content = ReadRootinfoFilteredByPhyId(rootinfoPath, phyId);
     if (content.empty()) {
-        HCCL_VM_ERROR("[TopoAddrInfoGet] read/filter failed: path={} phyId={}", rootinfoPath, phyId);
+        HCCL_VM_ERROR("read/filter failed: path={} phyId={}", rootinfoPath, phyId);
         return -1;
     }
     if (content.size() > *bufSize) {
@@ -263,7 +263,7 @@ int TopoAddrInfoGet(int phyId, char* rankInfo, size_t* bufSize)
 
     (void)std::memcpy(rankInfo, content.data(), content.size());
     *bufSize = content.size();
-    HCCL_VM_INFO("[TopoAddrInfoGet] phyId={} read {} bytes from {}", phyId, content.size(), rootinfoPath);
+    HCCL_VM_INFO("phyId={} read {} bytes from {}", phyId, content.size(), rootinfoPath);
     return 0;
 }
 

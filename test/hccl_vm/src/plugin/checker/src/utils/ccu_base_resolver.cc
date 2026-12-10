@@ -32,7 +32,7 @@ std::map<uint32_t, std::vector<uint64_t>> ResolveAllCcuBaseAddrs()
     const auto devices
         = sim::runtime::Db::GetByPred<sim::runtime::Device>(HcclSim::Storage::All<sim::runtime::Device>());
     if (!devices.ok() || !devices.value.has_value()) {
-        HCCL_VM_ERROR("ResolveAllCcuBaseAddrs: cannot read device table; ccu base addr table stays empty");
+        HCCL_VM_ERROR("cannot read device table; ccu base addr table stays empty");
         return result;
     }
 
@@ -50,7 +50,7 @@ std::map<uint32_t, std::vector<uint64_t>> ResolveAllCcuBaseAddrs()
             }
         }
     } else {
-        HCCL_VM_WARN("ResolveAllCcuBaseAddrs: cannot read ccu table, fall back to device spec for all devices");
+        HCCL_VM_WARN("cannot read ccu table, fall back to device spec for all devices");
     }
 
     // 规格来自 DeviceSpecRegistry（yaml，进程级常驻只读）：Device 行已在上手，
@@ -65,8 +65,8 @@ std::map<uint32_t, std::vector<uint64_t>> ResolveAllCcuBaseAddrs()
         const auto* spec = socVer.empty() ? nullptr : reg.FindBySocVersion(socVer);
         if (spec == nullptr || spec->dieNum == 0) {
             HCCL_VM_ERROR(
-                "ResolveAllCcuBaseAddrs: device spec/die_num unavailable, deviceId={}, soc_version=\"{}\" ({})",
-                device.id, socVer, reg.LastError());
+                "device spec/die_num unavailable, deviceId={}, soc_version=\"{}\" ({})", device.id, socVer,
+                reg.LastError());
             continue;
         }
         // yaml 回退路径（DB 无 Ccu 行或 resource_addr 为 0，如 mock-comm，§4.8.7 / O9）
@@ -86,7 +86,7 @@ std::map<uint32_t, std::vector<uint64_t>> ResolveAllCcuBaseAddrs()
             }
             if (base == 0) {
                 HCCL_VM_ERROR(
-                    "ResolveAllCcuBaseAddrs: resolve ccu base addr failed, deviceId={} dieId={} (write "
+                    "resolve ccu base addr failed, deviceId={} dieId={} (write "
                     "0, no fallback to fake address)",
                     device.id, dieId);
                 base = 0;
@@ -95,7 +95,7 @@ std::map<uint32_t, std::vector<uint64_t>> ResolveAllCcuBaseAddrs()
         }
         result[static_cast<uint32_t>(device.id)] = std::move(bases);
     }
-    HCCL_VM_INFO("ResolveAllCcuBaseAddrs: ccu base addr table filled, deviceCount={}", result.size());
+    HCCL_VM_INFO("ccu base addr table filled, deviceCount={}", result.size());
     return result;
 }
 
@@ -112,7 +112,7 @@ const sim::devspec::CcuAddressSpace* GetCcuAddrSpaceByDeviceId(uint32_t deviceId
     }
     const auto* spec = sim::runtime::GetDeviceSpec(static_cast<uint64_t>(deviceId));
     if (spec == nullptr) {
-        HCCL_VM_ERROR("GetCcuAddrSpaceByDeviceId: resolve device spec failed, deviceId={}", deviceId);
+        HCCL_VM_ERROR("resolve device spec failed, deviceId={}", deviceId);
         return nullptr;
     }
     auto space = std::make_unique<sim::devspec::CcuAddressSpace>(*spec);
@@ -127,7 +127,7 @@ std::vector<DevMappedVirRange> ResolveAllDevMappedRanges()
     const auto rows = sim::runtime::Db::GetByPred<sim::runtime::VirtualMemBlock>(
         HcclSim::Storage::All<sim::runtime::VirtualMemBlock>());
     if (!rows.ok() || !rows.value.has_value()) {
-        HCCL_VM_WARN("ResolveAllDevMappedRanges: cannot read VirtualMemBlock, dev-mapped translation disabled");
+        HCCL_VM_WARN("cannot read VirtualMemBlock, dev-mapped translation disabled");
         return ranges;
     }
 
@@ -140,7 +140,7 @@ std::vector<DevMappedVirRange> ResolveAllDevMappedRanges()
         // is_freed 行保留：释放路径只打标不删行，迟到解析仍需命中（见 VirtualMemBlock.is_freed 注释）。
         ranges.push_back(DevMappedVirRange{row.dev_mapped_ptr, row.start_ptr, row.size, row.device_id});
     }
-    HCCL_VM_INFO("ResolveAllDevMappedRanges: loaded {} dev-mapped ranges", ranges.size());
+    HCCL_VM_INFO("loaded {} dev-mapped ranges", ranges.size());
     return ranges;
 }
 

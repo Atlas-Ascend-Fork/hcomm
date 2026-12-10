@@ -88,7 +88,7 @@ static HcclResult SetupCommunicator(HcclComm comm, uint64_t deviceKey, uint32_t&
     // （如协商 comm worker），由下方 level2 分支按 comm 归属惰性自愈后再校验；
     // 自愈仍无法补出有效值时，由后续 member 校验沿用原报错路径。
     if (comm == nullptr) {
-        HCCL_VM_ERROR("SetupCommunicator requires a valid comm and current device");
+        HCCL_VM_ERROR("requires a valid comm and current device");
         return HcclResult::HCCL_E_PARA;
     }
 
@@ -118,8 +118,7 @@ static HcclResult SetupCommunicator(HcclComm comm, uint64_t deviceKey, uint32_t&
             if (healMember.ok()) {
                 deviceKey = healMember.value->device_id;
                 sim::runtime::g_cur_device_key = deviceKey;
-                HCCL_VM_INFO(
-                    "SetupCommunicator self-heal deviceKey={:d} from communicatorId={:d}", deviceKey, communicatorId);
+                HCCL_VM_INFO("self-heal deviceKey={:d} from communicatorId={:d}", deviceKey, communicatorId);
             }
         }
     }
@@ -162,13 +161,6 @@ static bool ResolveCommByGroup(const char* group, HcclComm& comm)
         }
     }
     return false;
-}
-
-static std::vector<uint8_t> BuildBatchSendRecvRingExtInfo(uint32_t itemNum)
-{
-    std::vector<uint8_t> extInfo(sizeof(itemNum));
-    std::memcpy(extInfo.data(), &itemNum, sizeof(itemNum));
-    return extInfo;
 }
 
 static std::vector<uint8_t>
@@ -396,7 +388,6 @@ int RecordOpDbInfo(
     const void* outputBuf, uint64_t outputSize, const std::vector<uint8_t>& details, uint32_t root, uint32_t rankSize,
     uint32_t srcRank, uint32_t dstRank, const std::vector<uint8_t>& extInfo, HcclComm comm)
 {
-    (void)cmdType;
     // 本次调用内复用相同 rank 的设备身份；不同 rank 仍按原顺序查询并传播失败。
     uint32_t memoRanks[4] = {UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
     uint32_t memoDevices[4] = {0, 0, 0, 0};
@@ -489,7 +480,7 @@ int RecordOpDbInfo(
             return -1;
         }
         if (cclBuffer == nullptr && cclSize == 0) {
-            if (rankSize == 1) {
+            if (rankSize == 1 || (cmdType == HCCL_CMD_BATCH_SEND_RECV && inputSize == 0 && outputSize == 0)) {
                 return 0;
             }
             HCCL_VM_ERROR("invalid empty HCCL CCL buffer for rankSize={}", rankSize);
@@ -507,66 +498,65 @@ int RecordOpDbInfo(
     return 0;
 }
 
-HcclResult RecordBatchSendRecvRing(
-    HcclSendRecvItem* sendRecvInfo, uint32_t itemNum, HcclComm comm, aclrtStream stream, uint32_t curRank,
+HcclResult RecordBatchSendRecv(
+    const HcclSendRecvItem* items, uint32_t itemNum, HcclComm comm, aclrtStream stream, uint32_t rank,
     uint32_t rankSize)
 {
-    if (sendRecvInfo == nullptr || comm == nullptr || stream == nullptr || rankSize < 2 || curRank >= rankSize
-        || itemNum != 2) {
-        HCCL_VM_ERROR(
-            "invalid HcclBatchSendRecv ring parameters: rank={}, rankSize={}, itemNum={}", curRank, rankSize, itemNum);
-        return HcclResult::HCCL_E_PARA;
+    using sim::operation::BatchSendRecvItemRecord;
+    if ((itemNum != 0 && items == nullptr) || comm == nullptr || stream == nullptr || rank >= rankSize
+        || itemNum > SIZE_MAX / sizeof(BatchSendRecvItemRecord)) {
+        return HCCL_E_PARA;
     }
-
-    const HcclSendRecvItem* sendItem = nullptr;
-    const HcclSendRecvItem* recvItem = nullptr;
+    std::vector<uint8_t> extInfo(static_cast<size_t>(itemNum) * sizeof(BatchSendRecvItemRecord));
+    auto* next = extInfo.data();
+    const void* input = nullptr;
+    const void* output = nullptr;
+    uint64_t inputSize = 0;
+    uint64_t outputSize = 0;
     for (uint32_t i = 0; i < itemNum; ++i) {
-        const auto& item = sendRecvInfo[i];
-        if (item.sendRecvType == HCCL_SEND && sendItem == nullptr) {
-            sendItem = &item;
-        } else if (item.sendRecvType == HCCL_RECV && recvItem == nullptr) {
-            recvItem = &item;
-        } else {
-            HCCL_VM_ERROR("HcclBatchSendRecv ring requires exactly one SEND and one RECV item");
-            return HcclResult::HCCL_E_PARA;
+        const auto& item = items[i];
+        uint32_t typeSize = 0;
+        if (item.remoteRank >= rankSize || (item.sendRecvType != HCCL_SEND && item.sendRecvType != HCCL_RECV)
+            || sim::GetDataTypeSize(item.dataType, typeSize) != HCCL_SUCCESS || item.count > UINT64_MAX / typeSize) {
+            HCCL_VM_ERROR("Invalid BatchSendRecv item, rank={}, item={}", rank, i);
+            return HCCL_E_PARA;
+        }
+        const uint64_t bytes = item.count * typeSize;
+        const uint64_t address
+            = bytes != 0 && item.buf != nullptr ? sim::GetVirPtrByDevPtr(reinterpret_cast<uint64_t>(item.buf)) : 0;
+        if (bytes != 0 && (address == 0 || bytes > UINT64_MAX - address)) {
+            HCCL_VM_ERROR("Invalid BatchSendRecv buffer, rank={}, item={}", rank, i);
+            return HCCL_E_PARA;
+        }
+        const BatchSendRecvItemRecord record{
+            address,
+            item.count,
+            bytes,
+            item.remoteRank,
+            static_cast<uint16_t>(item.dataType),
+            static_cast<uint8_t>(item.sendRecvType),
+            0};
+        std::memcpy(next, &record, sizeof(record));
+        next += sizeof(record);
+
+        // opMemInfo 用首个非空缓冲区标识是否有数据，完整区间从 opExtInfo 恢复。
+        if (bytes != 0 && item.sendRecvType == HCCL_SEND && input == nullptr) {
+            input = item.buf;
+            inputSize = bytes;
+        }
+        if (bytes != 0 && item.sendRecvType == HCCL_RECV && output == nullptr) {
+            output = item.buf;
+            outputSize = bytes;
         }
     }
 
-    const uint32_t sendPeer = (curRank + 1U) % rankSize;
-    const uint32_t recvPeer = (curRank + rankSize - 1U) % rankSize;
-    if (sendItem == nullptr || recvItem == nullptr || sendItem->remoteRank != sendPeer
-        || recvItem->remoteRank != recvPeer) {
-        HCCL_VM_ERROR(
-            "HcclBatchSendRecv ring peer mismatch at rank {}: expected sendPeer={}, recvPeer={}", curRank, sendPeer,
-            recvPeer);
-        return HcclResult::HCCL_E_PARA;
-    }
-    if (sendItem->count != recvItem->count || sendItem->dataType != recvItem->dataType
-        || (sendItem->count != 0 && (sendItem->buf == nullptr || recvItem->buf == nullptr))) {
-        HCCL_VM_ERROR("HcclBatchSendRecv ring requires matching SEND/RECV count, data type and valid buffers");
-        return HcclResult::HCCL_E_PARA;
-    }
-
-    uint32_t typeSize = 0;
-    if (sim::GetDataTypeSize(sendItem->dataType, typeSize) != HcclResult::HCCL_SUCCESS) {
-        return HcclResult::HCCL_E_NOT_SUPPORT;
-    }
-    if (typeSize != 0 && sendItem->count > UINT64_MAX / typeSize) {
-        HCCL_VM_ERROR(
-            "HcclBatchSendRecv ring buffer size overflows uint64, count={}, typeSize={}", sendItem->count, typeSize);
-        return HcclResult::HCCL_E_PARA;
-    }
-    const uint64_t dataBytes = sendItem->count * typeSize;
-    const auto details
-        = BuildOpDetailsV1(sendItem->count, sendItem->dataType, 0, 0, HcclCMDType::HCCL_CMD_BATCH_SEND_RECV);
-    const auto extInfo = BuildBatchSendRecvRingExtInfo(itemNum);
-    if (RecordOpDbInfo(
-            HcclCMDType::HCCL_CMD_BATCH_SEND_RECV, curRank, reinterpret_cast<uint64_t>(stream), sendItem->buf,
-            dataBytes, recvItem->buf, dataBytes, details, 0, rankSize, recvPeer, sendPeer, extInfo, comm)
-        != 0) {
-        return HcclResult::HCCL_E_PARA;
-    }
-    return HcclResult::HCCL_SUCCESS;
+    const auto details = BuildOpDetailsV1(0, HCCL_DATA_TYPE_INT8, 0, 0, HCCL_CMD_BATCH_SEND_RECV);
+    return RecordOpDbInfo(
+               HCCL_CMD_BATCH_SEND_RECV, rank, reinterpret_cast<uint64_t>(stream), input, inputSize, output, outputSize,
+               details, 0, rankSize, rank, rank, extInfo, comm)
+                   == 0 ?
+               HCCL_SUCCESS :
+               HCCL_E_PARA;
 }
 } // namespace
 
@@ -581,7 +571,7 @@ uint8_t GetOpExpansionMode()
     sim::runtime::SimOpExpansionMode mode = sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_RESERVED;
     const char* expanEnv = std::getenv("HCCL_OP_EXPANSION_MODE");
     if (expanEnv == nullptr) {
-        HCCL_VM_INFO("HCCL_OP_EXPANSION_MODE env is not set, use default value: [{}]", static_cast<uint8_t>(mode));
+        HCCL_VM_INFO("HCCL_OP_EXPANSION_MODE env is not set, using default value: [{}]", static_cast<uint8_t>(mode));
         return static_cast<uint8_t>(mode);
     }
 
@@ -611,7 +601,7 @@ HcclSend(void* sendBuf, uint64_t count, HcclDataType dataType, uint32_t destRank
     ScopedOperatorCommunicator scopedCommunicator;
     if (stream == nullptr || rankSize == 0 || curRank >= rankSize || destRank >= rankSize || destRank == curRank
         || (count != 0 && sendBuf == nullptr)) {
-        HCCL_VM_ERROR("invalid HcclSend parameters: rank={}, rankSize={}, destRank={}", curRank, rankSize, destRank);
+        HCCL_VM_ERROR("invalid parameters: rank={}, rankSize={}, destRank={}", curRank, rankSize, destRank);
         return HcclResult::HCCL_E_PARA;
     }
     uint32_t typeSize = 0;
@@ -649,7 +639,7 @@ HcclRecv(void* recvBuf, uint64_t count, HcclDataType dataType, uint32_t srcRank,
     ScopedOperatorCommunicator scopedCommunicator;
     if (stream == nullptr || rankSize == 0 || curRank >= rankSize || srcRank >= rankSize || srcRank == curRank
         || (count != 0 && recvBuf == nullptr)) {
-        HCCL_VM_ERROR("invalid HcclRecv parameters: rank={}, rankSize={}, srcRank={}", curRank, rankSize, srcRank);
+        HCCL_VM_ERROR("invalid parameters: rank={}, rankSize={}, srcRank={}", curRank, rankSize, srcRank);
         return HcclResult::HCCL_E_PARA;
     }
     uint32_t typeSize = 0;
@@ -684,7 +674,7 @@ HcclResult HcclBatchSendRecv(HcclSendRecvItem* sendRecvInfo, uint32_t itemNum, H
         return setupRet;
     }
     ScopedOperatorCommunicator scopedCommunicator;
-    const HcclResult ret = RecordBatchSendRecvRing(sendRecvInfo, itemNum, comm, stream, curRank, rankSize);
+    const HcclResult ret = RecordBatchSendRecv(sendRecvInfo, itemNum, comm, stream, curRank, rankSize);
     if (ret != HcclResult::HCCL_SUCCESS) {
         return ret;
     }
@@ -702,7 +692,7 @@ HcclResult HcclAlltoAll(
     const void* sendBuf, uint64_t sendCount, HcclDataType sendType, const void* recvBuf, uint64_t recvCount,
     HcclDataType recvType, HcclComm comm, aclrtStream stream)
 {
-    HCCL_VM_INFO("HcclAlltoAll called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
     HCCL_VM_INFO("sendCount = {}", sendCount);
@@ -753,7 +743,7 @@ HcclResult HcclAlltoAll(
         HCCL_VM_ERROR("record op db info failed");
         return HcclResult::HCCL_E_PARA;
     }
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using HcclAlltoAllFunc = HcclResult (*)(
         const void*, uint64_t, HcclDataType, const void*, uint64_t, HcclDataType, HcclComm, aclrtStream);
@@ -774,7 +764,7 @@ HcclResult HcclAlltoAllVC(
     const void* sendBuf, const void* sendCountMatrix, HcclDataType sendType, const void* recvBuf, HcclDataType recvType,
     HcclComm comm, aclrtStream stream)
 {
-    HCCL_VM_INFO("HcclAlltoAllVC called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("sendCountMatrix = {:p}", sendCountMatrix);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
@@ -833,7 +823,7 @@ HcclResult HcclAlltoAllVC(
         return HcclResult::HCCL_E_PARA;
     }
 
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using HcclAlltoAllVCFunc
         = HcclResult (*)(const void*, const void*, HcclDataType, const void*, HcclDataType, HcclComm, aclrtStream);
@@ -853,7 +843,7 @@ HcclResult HcclAlltoAllV(
     const void* sendBuf, const void* sendCounts, const void* sdispls, HcclDataType sendType, const void* recvBuf,
     const void* recvCounts, const void* rdispls, HcclDataType recvType, HcclComm comm, aclrtStream stream)
 {
-    HCCL_VM_INFO("HcclAlltoAllV called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
     HCCL_VM_INFO("sendType = {}", GetDataTypeStr(sendType));
@@ -862,12 +852,12 @@ HcclResult HcclAlltoAllV(
     HCCL_VM_INFO("stream = {:p}", stream);
 
     if (sendCounts == nullptr) {
-        HCCL_VM_ERROR("HcclAlltoAllV: sendCounts is nullptr");
+        HCCL_VM_ERROR("sendCounts is nullptr");
         g_cur_comm_key = 0;
         return HcclResult::HCCL_E_PTR;
     }
     if (recvCounts == nullptr) {
-        HCCL_VM_ERROR("HcclAlltoAllV: recvCounts is nullptr");
+        HCCL_VM_ERROR("recvCounts is nullptr");
         g_cur_comm_key = 0;
         return HcclResult::HCCL_E_PTR;
     }
@@ -928,7 +918,7 @@ HcclResult HcclAlltoAllV(
         return HcclResult::HCCL_E_PARA;
     }
 
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using HcclAlltoAllVFunc = HcclResult (*)(
         const void*, const void*, const void*, HcclDataType, const void*, const void*, const void*, HcclDataType,
@@ -949,7 +939,7 @@ HcclResult HcclAlltoAllV(
 HcclResult HcclAllGather(
     void* sendBuf, void* recvBuf, uint64_t sendCount, HcclDataType dataType, HcclComm comm, aclrtStream stream)
 {
-    HCCL_VM_INFO("HcclAllGather called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
     HCCL_VM_INFO("sendCount = {}", sendCount);
@@ -984,7 +974,7 @@ HcclResult HcclAllGather(
         return HcclResult::HCCL_E_PARA;
     }
 
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using HcclAllGatherFunc = HcclResult (*)(void*, void*, uint64_t, HcclDataType, HcclComm, aclrtStream);
     const auto hcclAllGatherFunc
@@ -1003,7 +993,7 @@ HcclResult HcclAllGatherV(
     void* sendBuf, uint64_t sendCount, void* recvBuf, const void* recvCounts, const void* recvDispls,
     HcclDataType dataType, HcclComm comm, aclrtStream stream)
 {
-    HCCL_VM_INFO("HcclAllGatherV called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("sendCount = {}", sendCount);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
@@ -1056,7 +1046,7 @@ HcclResult HcclAllGatherV(
         return HcclResult::HCCL_E_PARA;
     }
 
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using HcclAllGatherVFunc
         = HcclResult (*)(void*, uint64_t, void*, const void*, const void*, HcclDataType, HcclComm, aclrtStream);
@@ -1076,7 +1066,7 @@ HcclResult HcclAllGatherV(
 HcclResult
 HcclBroadcast(void* buf, uint64_t count, HcclDataType dataType, uint32_t root, HcclComm comm, aclrtStream stream)
 {
-    HCCL_VM_INFO("HcclBroadcast called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("buf = {:p}", buf);
     HCCL_VM_INFO("count = {}", count);
     HCCL_VM_INFO("dataType = {}", GetDataTypeStr(dataType));
@@ -1110,7 +1100,7 @@ HcclBroadcast(void* buf, uint64_t count, HcclDataType dataType, uint32_t root, H
         return HcclResult::HCCL_E_PARA;
     }
 
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using HcclBroadcastFunc = HcclResult (*)(void*, uint64_t, HcclDataType, uint32_t, HcclComm, aclrtStream);
     const auto hcclBroadcastFunc
@@ -1129,7 +1119,7 @@ HcclResult HcclAllReduce(
     void* sendBuf, void* recvBuf, uint64_t count, HcclDataType dataType, HcclReduceOp op, HcclComm comm,
     aclrtStream stream)
 {
-    HCCL_VM_INFO("HcclAllReduce called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
     HCCL_VM_INFO("count = {}", count);
@@ -1163,7 +1153,7 @@ HcclResult HcclAllReduce(
         HCCL_VM_ERROR("record op db info failed");
         return HcclResult::HCCL_E_PARA;
     }
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using HcclAddreduceFunc = HcclResult (*)(void*, void*, uint64_t, HcclDataType, HcclReduceOp, HcclComm, aclrtStream);
     const auto hcclAddreduceFunc
@@ -1182,7 +1172,7 @@ HcclResult HcclScatter(
     void* sendBuf, void* recvBuf, uint64_t recvCount, HcclDataType dataType, uint32_t root, HcclComm comm,
     aclrtStream stream)
 {
-    HCCL_VM_INFO("HcclScatter called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
     HCCL_VM_INFO("recvCount = {}", recvCount);
@@ -1221,7 +1211,7 @@ HcclResult HcclScatter(
         return HcclResult::HCCL_E_PARA;
     }
 
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using HcclScatterFunc = HcclResult (*)(void*, void*, uint64_t, HcclDataType, uint32_t, HcclComm, aclrtStream);
     const auto hcclScatterFunc = reinterpret_cast<HcclScatterFunc>(sim::DlsymRealWithFallback(__func__, "libhccl.so"));
@@ -1239,7 +1229,7 @@ HcclResult HcclReduce(
     void* sendBuf, void* recvBuf, uint64_t count, HcclDataType dataType, HcclReduceOp op, uint32_t root, HcclComm comm,
     aclrtStream stream)
 {
-    HCCL_VM_INFO("HcclReduce called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
     HCCL_VM_INFO("count = {}", count);
@@ -1276,7 +1266,7 @@ HcclResult HcclReduce(
         return HcclResult::HCCL_E_PARA;
     }
 
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using HcclReduceFunc
         = HcclResult (*)(void*, void*, uint64_t, HcclDataType, HcclReduceOp, uint32_t, HcclComm, aclrtStream);
@@ -1295,7 +1285,7 @@ HcclResult HcclReduceScatter(
     void* sendBuf, void* recvBuf, uint64_t recvCount, HcclDataType dataType, HcclReduceOp op, HcclComm comm,
     aclrtStream stream)
 {
-    HCCL_VM_INFO("HcclReduceScatter called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
     HCCL_VM_INFO("recvCount = {}", recvCount);
@@ -1333,7 +1323,7 @@ HcclResult HcclReduceScatter(
         return HcclResult::HCCL_E_PARA;
     }
 
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using HcclReduceScatterFunc
         = HcclResult (*)(void*, void*, uint64_t, HcclDataType, HcclReduceOp, HcclComm, aclrtStream);
@@ -1353,7 +1343,7 @@ HcclResult HcclReduceScatterV(
     void* sendBuf, const void* sendCounts, const void* sendDispls, void* recvBuf, uint64_t recvCount,
     HcclDataType dataType, HcclReduceOp op, HcclComm comm, aclrtStream stream)
 {
-    HCCL_VM_INFO("HcclReduceScatterV called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("sendCounts = {:p}", sendCounts);
     HCCL_VM_INFO("sendDispls = {:p}", sendDispls);
@@ -1408,7 +1398,7 @@ HcclResult HcclReduceScatterV(
         return HcclResult::HCCL_E_PARA;
     }
 
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using HcclReduceScatterVFunc = HcclResult (*)(
         void*, const void*, const void*, void*, uint64_t, HcclDataType, HcclReduceOp, HcclComm, aclrtStream);
@@ -1430,7 +1420,7 @@ HcclResult HcclAllReduceGraphMode(
     aclrtStream stream, const char* tag, void** streams, size_t streamCount, void* scratchMemAddr,
     uint64_t scratchMemSize)
 {
-    HCCL_VM_INFO("HcclAllReduceGraphMode called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
     HCCL_VM_INFO("sendCount = {}", sendCount);
@@ -1477,7 +1467,7 @@ HcclResult HcclAllReduceGraphMode(
         HCCL_VM_ERROR("record op db info failed");
         return HcclResult::HCCL_E_PARA;
     }
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using HcclAllReduceGraphModeFunc = HcclResult (*)(
         void*, void*, uint64_t, HcclDataType, HcclReduceOp, const char*, aclrtStream, const char*, void**, size_t,
@@ -1499,7 +1489,7 @@ HcclResult HcclBroadcastGraphMode(
     void* buf, uint64_t count, HcclDataType dataType, uint32_t root, const char* group, aclrtStream stream,
     const char* tag, void** streams, size_t streamCount, void* scratchMemAddr, uint64_t scratchMemSize)
 {
-    HCCL_VM_INFO("HcclBroadcastGraphMode called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("buf = {:p}", buf);
     HCCL_VM_INFO("count = {}", count);
     HCCL_VM_INFO("dataType = {}", GetDataTypeStr(dataType));
@@ -1542,14 +1532,14 @@ HcclResult HcclBroadcastGraphMode(
         HCCL_VM_ERROR("record op db info failed");
         return HcclResult::HCCL_E_PARA;
     }
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using Func = HcclResult (*)(
         void*, uint64_t, HcclDataType, uint32_t, const char*, aclrtStream, const char*, void**, size_t, void*,
         uint64_t);
     const auto func = reinterpret_cast<Func>(sim::DlsymRealWithFallback(__func__, "libhccl.so"));
     if (func == nullptr) {
-        HCCL_VM_ERROR("dlsym HcclBroadcastGraphMode failed");
+        HCCL_VM_ERROR("dlsym failed");
         return HcclResult::HCCL_E_NOT_SUPPORT;
     }
     return func(buf, count, dataType, root, group, stream, tag, streams, streamCount, scratchMemAddr, scratchMemSize);
@@ -1559,7 +1549,7 @@ HcclResult HcclAllGatherGraphMode(
     void* sendBuf, void* recvBuf, uint64_t sendCount, HcclDataType dataType, const char* group, aclrtStream stream,
     const char* tag, void** streams, size_t streamCount, void* scratchMemAddr, uint64_t scratchMemSize)
 {
-    HCCL_VM_INFO("HcclAllGatherGraphMode called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
     HCCL_VM_INFO("sendCount = {}", sendCount);
@@ -1603,13 +1593,13 @@ HcclResult HcclAllGatherGraphMode(
         HCCL_VM_ERROR("record op db info failed");
         return HcclResult::HCCL_E_PARA;
     }
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using Func = HcclResult (*)(
         void*, void*, uint64_t, HcclDataType, const char*, aclrtStream, const char*, void**, size_t, void*, uint64_t);
     const auto func = reinterpret_cast<Func>(sim::DlsymRealWithFallback(__func__, "libhccl.so"));
     if (func == nullptr) {
-        HCCL_VM_ERROR("dlsym HcclAllGatherGraphMode failed");
+        HCCL_VM_ERROR("dlsym failed");
         return HcclResult::HCCL_E_NOT_SUPPORT;
     }
     return func(
@@ -1622,7 +1612,7 @@ HcclResult HcclAllGatherVGraphMode(
     HcclDataType dataType, const char* group, aclrtStream stream, const char* tag, void** streams, size_t streamCount,
     void* scratchMemAddr, uint64_t scratchMemSize)
 {
-    HCCL_VM_INFO("HcclAllGatherVGraphMode called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("sendCount = {}", sendCount);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
@@ -1685,14 +1675,14 @@ HcclResult HcclAllGatherVGraphMode(
         HCCL_VM_ERROR("record op db info failed");
         return HcclResult::HCCL_E_PARA;
     }
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using Func = HcclResult (*)(
         void*, void*, uint64_t, const void*, const void*, HcclDataType, const char*, aclrtStream, const char*, void**,
         size_t, void*, uint64_t);
     const auto func = reinterpret_cast<Func>(sim::DlsymRealWithFallback(__func__, "libhccl.so"));
     if (func == nullptr) {
-        HCCL_VM_ERROR("dlsym HcclAllGatherVGraphMode failed");
+        HCCL_VM_ERROR("dlsym failed");
         return HcclResult::HCCL_E_NOT_SUPPORT;
     }
     return func(
@@ -1705,7 +1695,7 @@ HcclResult HcclReduceGraphMode(
     const char* group, aclrtStream stream, const char* tag, void** streams, size_t streamCount, void* scratchMemAddr,
     uint64_t scratchMemSize)
 {
-    HCCL_VM_INFO("HcclReduceGraphMode called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
     HCCL_VM_INFO("count = {}", count);
@@ -1750,14 +1740,14 @@ HcclResult HcclReduceGraphMode(
         HCCL_VM_ERROR("record op db info failed");
         return HcclResult::HCCL_E_PARA;
     }
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using Func = HcclResult (*)(
         void*, void*, uint64_t, HcclDataType, HcclReduceOp, uint32_t, const char*, aclrtStream, const char*, void**,
         size_t, void*, uint64_t);
     const auto func = reinterpret_cast<Func>(sim::DlsymRealWithFallback(__func__, "libhccl.so"));
     if (func == nullptr) {
-        HCCL_VM_ERROR("dlsym HcclReduceGraphMode failed");
+        HCCL_VM_ERROR("dlsym failed");
         return HcclResult::HCCL_E_NOT_SUPPORT;
     }
     return func(
@@ -1770,7 +1760,7 @@ HcclResult HcclReduceScatterGraphMode(
     aclrtStream stream, const char* tag, void** streams, size_t streamCount, void* scratchMemAddr,
     uint64_t scratchMemSize)
 {
-    HCCL_VM_INFO("HcclReduceScatterGraphMode called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
     HCCL_VM_INFO("recvCount = {}", recvCount);
@@ -1817,14 +1807,14 @@ HcclResult HcclReduceScatterGraphMode(
         HCCL_VM_ERROR("record op db info failed");
         return HcclResult::HCCL_E_PARA;
     }
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using Func = HcclResult (*)(
         void*, void*, uint64_t, HcclDataType, HcclReduceOp, const char*, aclrtStream, const char*, void**, size_t,
         void*, uint64_t);
     const auto func = reinterpret_cast<Func>(sim::DlsymRealWithFallback(__func__, "libhccl.so"));
     if (func == nullptr) {
-        HCCL_VM_ERROR("dlsym HcclReduceScatterGraphMode failed");
+        HCCL_VM_ERROR("dlsym failed");
         return HcclResult::HCCL_E_NOT_SUPPORT;
     }
     return func(
@@ -1837,7 +1827,7 @@ HcclResult HcclReduceScatterVGraphMode(
     HcclDataType dataType, HcclReduceOp op, const char* group, aclrtStream stream, const char* tag, void** streams,
     size_t streamCount, void* scratchMemAddr, uint64_t scratchMemSize)
 {
-    HCCL_VM_INFO("HcclReduceScatterVGraphMode called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("sendCounts = {:p}", sendCounts);
     HCCL_VM_INFO("sendDispls = {:p}", sendDispls);
@@ -1903,14 +1893,14 @@ HcclResult HcclReduceScatterVGraphMode(
         HCCL_VM_ERROR("record op db info failed");
         return HcclResult::HCCL_E_PARA;
     }
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using Func = HcclResult (*)(
         void*, const void*, const void*, void*, uint64_t, HcclDataType, HcclReduceOp, const char*, aclrtStream,
         const char*, void**, size_t, void*, uint64_t);
     const auto func = reinterpret_cast<Func>(sim::DlsymRealWithFallback(__func__, "libhccl.so"));
     if (func == nullptr) {
-        HCCL_VM_ERROR("dlsym HcclReduceScatterVGraphMode failed");
+        HCCL_VM_ERROR("dlsym failed");
         return HcclResult::HCCL_E_NOT_SUPPORT;
     }
     return func(
@@ -1922,7 +1912,7 @@ HcclResult HcclSendGraphMode(
     void* sendBuf, uint64_t count, HcclDataType dataType, uint32_t destRank, const char* group, aclrtStream stream,
     const char* tag, void** streams, size_t streamCount, void* scratchMemAddr, uint64_t scratchMemSize)
 {
-    HCCL_VM_INFO("HcclSendGraphMode called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("count = {}", count);
     HCCL_VM_INFO("dataType = {}", GetDataTypeStr(dataType));
@@ -1951,8 +1941,7 @@ HcclResult HcclSendGraphMode(
     ScopedOperatorCommunicator scopedCommunicator;
     if (stream == nullptr || rankSize == 0 || curRank >= rankSize || destRank >= rankSize || destRank == curRank
         || (count != 0 && sendBuf == nullptr)) {
-        HCCL_VM_ERROR(
-            "invalid HcclSendGraphMode parameters: rank={}, rankSize={}, destRank={}", curRank, rankSize, destRank);
+        HCCL_VM_ERROR("invalid parameters: rank={}, rankSize={}, destRank={}", curRank, rankSize, destRank);
         return HcclResult::HCCL_E_PARA;
     }
     uint32_t typeSize = 0;
@@ -1973,7 +1962,7 @@ HcclResult HcclSendGraphMode(
         uint64_t);
     const auto func = reinterpret_cast<Func>(sim::DlsymRealWithFallback(__func__, "libhccl.so"));
     if (func == nullptr) {
-        HCCL_VM_ERROR("dlsym HcclSendGraphMode failed");
+        HCCL_VM_ERROR("dlsym failed");
         return HcclResult::HCCL_E_NOT_SUPPORT;
     }
     return func(
@@ -1984,7 +1973,7 @@ HcclResult HcclRecvGraphMode(
     void* recvBuf, uint64_t count, HcclDataType dataType, uint32_t srcRank, const char* group, aclrtStream stream,
     const char* tag, void** streams, size_t streamCount, void* scratchMemAddr, uint64_t scratchMemSize)
 {
-    HCCL_VM_INFO("HcclRecvGraphMode called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
     HCCL_VM_INFO("count = {}", count);
     HCCL_VM_INFO("dataType = {}", GetDataTypeStr(dataType));
@@ -2013,8 +2002,7 @@ HcclResult HcclRecvGraphMode(
     ScopedOperatorCommunicator scopedCommunicator;
     if (stream == nullptr || rankSize == 0 || curRank >= rankSize || srcRank >= rankSize || srcRank == curRank
         || (count != 0 && recvBuf == nullptr)) {
-        HCCL_VM_ERROR(
-            "invalid HcclRecvGraphMode parameters: rank={}, rankSize={}, srcRank={}", curRank, rankSize, srcRank);
+        HCCL_VM_ERROR("invalid parameters: rank={}, rankSize={}, srcRank={}", curRank, rankSize, srcRank);
         return HcclResult::HCCL_E_PARA;
     }
     uint32_t typeSize = 0;
@@ -2035,7 +2023,7 @@ HcclResult HcclRecvGraphMode(
         uint64_t);
     const auto func = reinterpret_cast<Func>(sim::DlsymRealWithFallback(__func__, "libhccl.so"));
     if (func == nullptr) {
-        HCCL_VM_ERROR("dlsym HcclRecvGraphMode failed");
+        HCCL_VM_ERROR("dlsym failed");
         return HcclResult::HCCL_E_NOT_SUPPORT;
     }
     return func(
@@ -2047,7 +2035,7 @@ HcclResult HcclAlltoAllGraphMode(
     HcclDataType recvType, const char* group, aclrtStream stream, const char* tag, void** streams, size_t streamCount,
     void* scratchMemAddr, uint64_t scratchMemSize)
 {
-    HCCL_VM_INFO("HcclAlltoAllGraphMode called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
     HCCL_VM_INFO("sendCount = {}", sendCount);
@@ -2107,14 +2095,14 @@ HcclResult HcclAlltoAllGraphMode(
         HCCL_VM_ERROR("record op db info failed");
         return HcclResult::HCCL_E_PARA;
     }
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using Func = HcclResult (*)(
         const void*, uint64_t, HcclDataType, const void*, uint64_t, HcclDataType, const char*, aclrtStream, const char*,
         void**, size_t, void*, uint64_t);
     const auto func = reinterpret_cast<Func>(sim::DlsymRealWithFallback(__func__, "libhccl.so"));
     if (func == nullptr) {
-        HCCL_VM_ERROR("dlsym HcclAlltoAllGraphMode failed");
+        HCCL_VM_ERROR("dlsym failed");
         return HcclResult::HCCL_E_NOT_SUPPORT;
     }
     return func(
@@ -2127,7 +2115,7 @@ HcclResult HcclAlltoAllVGraphMode(
     const void* recvCounts, const void* rdispls, HcclDataType recvType, const char* group, aclrtStream stream,
     const char* tag, void** streams, size_t streamCount, void* scratchMemAddr, uint64_t scratchMemSize)
 {
-    HCCL_VM_INFO("HcclAlltoAllVGraphMode called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
     HCCL_VM_INFO("sendType = {}", GetDataTypeStr(sendType));
@@ -2140,12 +2128,12 @@ HcclResult HcclAlltoAllVGraphMode(
     HCCL_VM_INFO("scratchMemSize = {}", scratchMemSize);
 
     if (sendCounts == nullptr) {
-        HCCL_VM_ERROR("HcclAlltoAllVGraphMode: sendCounts is nullptr");
+        HCCL_VM_ERROR("sendCounts is nullptr");
         g_cur_comm_key = 0;
         return HcclResult::HCCL_E_PTR;
     }
     if (recvCounts == nullptr) {
-        HCCL_VM_ERROR("HcclAlltoAllVGraphMode: recvCounts is nullptr");
+        HCCL_VM_ERROR("recvCounts is nullptr");
         g_cur_comm_key = 0;
         return HcclResult::HCCL_E_PTR;
     }
@@ -2212,14 +2200,14 @@ HcclResult HcclAlltoAllVGraphMode(
         HCCL_VM_ERROR("record op db info failed");
         return HcclResult::HCCL_E_PARA;
     }
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using Func = HcclResult (*)(
         const void*, const void*, const void*, HcclDataType, const void*, const void*, const void*, HcclDataType,
         const char*, aclrtStream, const char*, void**, size_t, void*, uint64_t);
     const auto func = reinterpret_cast<Func>(sim::DlsymRealWithFallback(__func__, "libhccl.so"));
     if (func == nullptr) {
-        HCCL_VM_ERROR("dlsym HcclAlltoAllVGraphMode failed");
+        HCCL_VM_ERROR("dlsym failed");
         return HcclResult::HCCL_E_NOT_SUPPORT;
     }
     return func(
@@ -2232,7 +2220,7 @@ HcclResult HcclAlltoAllVCGraphMode(
     const char* group, aclrtStream stream, const char* tag, void** streams, size_t streamCount, void* scratchMemAddr,
     uint64_t scratchMemSize)
 {
-    HCCL_VM_INFO("HcclAlltoAllVCGraphMode called with parameters:");
+    HCCL_VM_INFO("called with parameters:");
     HCCL_VM_INFO("sendBuf = {:p}", sendBuf);
     HCCL_VM_INFO("sendCountMatrix = {:p}", sendCountMatrix);
     HCCL_VM_INFO("recvBuf = {:p}", recvBuf);
@@ -2302,14 +2290,14 @@ HcclResult HcclAlltoAllVCGraphMode(
         HCCL_VM_ERROR("record op db info failed");
         return HcclResult::HCCL_E_PARA;
     }
-    HCCL_VM_INFO("get op info: allRank= {}, curRank= {}.", rankSize, curRank);
+    HCCL_VM_INFO("op info: allRank= {}, curRank= {}.", rankSize, curRank);
 
     using Func = HcclResult (*)(
         const void*, const void*, HcclDataType, const void*, HcclDataType, const char*, aclrtStream, const char*,
         void**, size_t, void*, uint64_t);
     const auto func = reinterpret_cast<Func>(sim::DlsymRealWithFallback(__func__, "libhccl.so"));
     if (func == nullptr) {
-        HCCL_VM_ERROR("dlsym HcclAlltoAllVCGraphMode failed");
+        HCCL_VM_ERROR("dlsym failed");
         return HcclResult::HCCL_E_NOT_SUPPORT;
     }
     return func(
@@ -2376,8 +2364,7 @@ HcclResult HcclSendCustom(
     ScopedOperatorCommunicator scopedCommunicator;
     if (stream == nullptr || rankSize == 0 || curRank >= rankSize || destRank >= rankSize || destRank == curRank
         || (count != 0 && sendBuf == nullptr)) {
-        HCCL_VM_ERROR(
-            "invalid HcclSendCustom parameters: rank={}, rankSize={}, destRank={}", curRank, rankSize, destRank);
+        HCCL_VM_ERROR("invalid parameters: rank={}, rankSize={}, destRank={}", curRank, rankSize, destRank);
         return HcclResult::HCCL_E_PARA;
     }
 
@@ -2415,8 +2402,7 @@ HcclResult HcclRecvCustom(
     ScopedOperatorCommunicator scopedCommunicator;
     if (stream == nullptr || rankSize == 0 || curRank >= rankSize || srcRank >= rankSize || srcRank == curRank
         || (count != 0 && recvBuf == nullptr)) {
-        HCCL_VM_ERROR(
-            "invalid HcclRecvCustom parameters: rank={}, rankSize={}, srcRank={}", curRank, rankSize, srcRank);
+        HCCL_VM_ERROR("invalid parameters: rank={}, rankSize={}, srcRank={}", curRank, rankSize, srcRank);
         return HcclResult::HCCL_E_PARA;
     }
 

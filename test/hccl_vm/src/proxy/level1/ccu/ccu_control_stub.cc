@@ -87,18 +87,17 @@ extern "C" {
  */
 HcclResult HcclCommAssignCcuIns(HcclComm comm, CcuInsHandle insHandle)
 {
-    HCCL_VM_INFO("{}: enter, comm={}, insHandle=0x{:x}", __func__, reinterpret_cast<uint64_t>(comm), insHandle);
+    HCCL_VM_INFO("enter, comm={}, insHandle=0x{:x}", reinterpret_cast<uint64_t>(comm), insHandle);
     if (comm == nullptr) {
-        HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+        HCCL_VM_ERROR("comm is nullptr");
         return HCCL_E_PTR;
     }
     const uint64_t commId = reinterpret_cast<uint64_t>(comm);
     if (!CcuResMgr::Instance().BindInsToComm(commId, insHandle)) {
-        HCCL_VM_ERROR(
-            "{}: bind failed, commId={}, insHandle=0x{:x} invalid or already bound", __func__, commId, insHandle);
+        HCCL_VM_ERROR("bind failed, commId={}, insHandle=0x{:x} invalid or already bound", commId, insHandle);
         return HCCL_E_PARA;
     }
-    HCCL_VM_INFO("{}: exit, commId={}, insHandle=0x{:x}", __func__, commId, insHandle);
+    HCCL_VM_INFO("exit, commId={}, insHandle=0x{:x}", commId, insHandle);
     return HCCL_SUCCESS;
 }
 
@@ -121,16 +120,16 @@ HcclResult HcclCommAssignCcuIns(HcclComm comm, CcuInsHandle insHandle)
  */
 HcclResult HcclCommQueryCcuIns(HcclComm comm, CcuInsHandle* insHandles, uint32_t* insNum)
 {
-    HCCL_VM_INFO("{}: enter, comm={}", __func__, reinterpret_cast<uint64_t>(comm));
+    HCCL_VM_INFO("enter, comm={}", reinterpret_cast<uint64_t>(comm));
     if (comm == nullptr || insHandles == nullptr || insNum == nullptr) {
-        HCCL_VM_ERROR("{}: comm, insHandles or insNum is nullptr", __func__);
+        HCCL_VM_ERROR("comm, insHandles or insNum is nullptr");
         return HCCL_E_PTR;
     }
     *insNum = 0;
     insHandles[0] = 0;
     const uint64_t commId = reinterpret_cast<uint64_t>(comm);
     if (!IsCcuOpExpansionMode(commId)) {
-        HCCL_VM_INFO("{}: CCU op expansion mode is disabled", __func__);
+        HCCL_VM_INFO("CCU op expansion mode is disabled");
         return HCCL_E_UNAVAIL;
     }
 
@@ -138,16 +137,16 @@ HcclResult HcclCommQueryCcuIns(HcclComm comm, CcuInsHandle* insHandles, uint32_t
     uint64_t insHandle = 0;
     const CcuResult result = CcuResMgr::Instance().QueryOrCreateOwnIns(commId, DEFAULT_DIE_MASK, insHandle);
     if (result == CcuResult::CCU_E_NOT_FOUND) {
-        HCCL_VM_ERROR("{}: cached own ins is invalid, commId={}", __func__, commId);
+        HCCL_VM_ERROR("cached own ins is invalid, commId={}", commId);
         return HCCL_E_NOT_FOUND;
     }
     if (result != CcuResult::CCU_SUCCESS) {
-        HCCL_VM_ERROR("{}: create own ins failed, commId={}", __func__, commId);
+        HCCL_VM_ERROR("create own ins failed, commId={}", commId);
         return HCCL_E_UNAVAIL;
     }
     insHandles[0] = insHandle;
     *insNum = 1;
-    HCCL_VM_INFO("{}: exit, commId={}, insHandle=0x{:x}, insNum={}", __func__, commId, insHandle, *insNum);
+    HCCL_VM_INFO("exit, commId={}, insHandle=0x{:x}, insNum={}", commId, insHandle, *insNum);
     return HCCL_SUCCESS;
 }
 
@@ -170,9 +169,9 @@ HcclResult HcclCommQueryCcuIns(HcclComm comm, CcuInsHandle* insHandles, uint32_t
  */
 HcclResult HcclCommQueryAssignedCcuIns(HcclComm comm, CcuInsHandle* insHandles, uint32_t* insNum)
 {
-    HCCL_VM_INFO("{}: enter, comm={}", __func__, reinterpret_cast<uint64_t>(comm));
+    HCCL_VM_INFO("enter, comm={}", reinterpret_cast<uint64_t>(comm));
     if (comm == nullptr || insHandles == nullptr || insNum == nullptr) {
-        HCCL_VM_ERROR("{}: comm, insHandles or insNum is nullptr", __func__);
+        HCCL_VM_ERROR("comm, insHandles or insNum is nullptr");
         return HCCL_E_PTR;
     }
     *insNum = 0;
@@ -180,12 +179,12 @@ HcclResult HcclCommQueryAssignedCcuIns(HcclComm comm, CcuInsHandle* insHandles, 
     const uint64_t commId = reinterpret_cast<uint64_t>(comm);
     uint64_t insHandle = 0;
     if (!CcuResMgr::Instance().QueryBoundIns(commId, insHandle)) {
-        HCCL_VM_INFO("{}: no ins bound, commId={}", __func__, commId);
+        HCCL_VM_INFO("no ins bound, commId={}", commId);
         return HCCL_E_UNAVAIL;
     }
     insHandles[0] = insHandle;
     *insNum = 1;
-    HCCL_VM_INFO("{}: exit, commId={}, insHandle=0x{:x}, insNum={}", __func__, commId, insHandle, *insNum);
+    HCCL_VM_INFO("exit, commId={}, insHandle=0x{:x}, insNum={}", commId, insHandle, *insNum);
     return HCCL_SUCCESS;
 }
 
@@ -197,7 +196,7 @@ HcclResult HcclCommQueryAssignedCcuIns(HcclComm comm, CcuInsHandle* insHandles, 
  */
 CcuResult HcommCcuKernelRegisterStart(CcuInsHandle insHandle)
 {
-    HCCL_VM_INFO("{}: insHandle={}", __func__, insHandle);
+    HCCL_VM_INFO("insHandle={}", insHandle);
     return ToCcuResult(HcclSim::CcuSim::BeginRegister(insHandle));
 }
 
@@ -215,26 +214,26 @@ CcuResult HcommCcuKernelRegister(
     uint32_t argNum, CcuKernelHandle* kernelHandle)
 {
     HCCL_VM_INFO(
-        "{}: insHandle={}, dieId={}, name={}, argNum={}", __func__, insHandle, dieId,
+        "insHandle={}, dieId={}, name={}, argNum={}", insHandle, dieId,
         (kernelFuncName != nullptr) ? kernelFuncName : "", argNum);
 
     if (kernelFunc == nullptr) {
-        HCCL_VM_ERROR("{}: kernelFunc is null", __func__);
+        HCCL_VM_ERROR("kernelFunc is null");
         return CcuResult::CCU_E_PTR;
     }
     if (kernelHandle == nullptr) {
-        HCCL_VM_ERROR("{}: kernelHandle out param is null", __func__);
+        HCCL_VM_ERROR("kernelHandle out param is null");
         return CcuResult::CCU_E_PTR;
     }
     if (argNum > 1U) {
         // 与真实实现一致：注册参数当前仅支持 0 或 1 个。
-        HCCL_VM_ERROR("{}: argNum={} now only support 0 or 1", __func__, argNum);
+        HCCL_VM_ERROR("argNum={} now only support 0 or 1", argNum);
         return CcuResult::CCU_E_PARA;
     }
     const void* kernelArg = nullptr;
     if (argNum == 1U) {
         if (kernelArgs == nullptr || kernelArgs[0] == nullptr) {
-            HCCL_VM_ERROR("{}: kernelArgs is null while argNum=1", __func__);
+            HCCL_VM_ERROR("kernelArgs is null while argNum=1");
             return CcuResult::CCU_E_PTR;
         }
         kernelArg = kernelArgs[0];
@@ -259,7 +258,7 @@ CcuResult HcommCcuKernelRegister(
  */
 CcuResult HcommCcuKernelRegisterEnd(CcuInsHandle insHandle)
 {
-    HCCL_VM_INFO("{}: insHandle={}", __func__, insHandle);
+    HCCL_VM_INFO("insHandle={}", insHandle);
     return ToCcuResult(HcclSim::CcuSim::EndRegister(insHandle));
 }
 
@@ -279,19 +278,19 @@ CcuResult HcommCcuKernelRegisterEnd(CcuInsHandle insHandle)
  */
 CcuResult HcommCcuGetTaskArgsNum(CcuKernelHandle kernelHandle, uint32_t* taskArgsNum)
 {
-    HCCL_VM_INFO("{}: enter, kernelHandle={}", __func__, kernelHandle);
+    HCCL_VM_INFO("enter, kernelHandle={}", kernelHandle);
     if (taskArgsNum == nullptr) {
-        HCCL_VM_ERROR("{}: taskArgsNum is nullptr, kernelHandle={}", __func__, kernelHandle);
+        HCCL_VM_ERROR("taskArgsNum is nullptr, kernelHandle={}", kernelHandle);
         return CcuResult::CCU_E_PTR;
     }
     *taskArgsNum = 0;
     HcclSim::CcuSim::SimCcuKernelEntry entry;
     if (!HcclSim::CcuSim::FindKernel(kernelHandle, entry)) {
-        HCCL_VM_ERROR("{}: kernel handle {} not registered", __func__, kernelHandle);
+        HCCL_VM_ERROR("kernel handle {} not registered", kernelHandle);
         return CcuResult::CCU_E_NOT_FOUND;
     }
     *taskArgsNum = RT_CCU_SQE_ARGS_LEN;
-    HCCL_VM_INFO("{}: exit, kernelHandle={}, taskArgsNum={}", __func__, kernelHandle, *taskArgsNum);
+    HCCL_VM_INFO("exit, kernelHandle={}, taskArgsNum={}", kernelHandle, *taskArgsNum);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -314,25 +313,24 @@ CcuResult HcommCcuGetTaskArgsNum(CcuKernelHandle kernelHandle, uint32_t* taskArg
 CcuResult
 HcommCcuKernelLaunch(ThreadHandle threadHandle, CcuKernelHandle kernelHandle, const void* taskArgs, uint32_t argNum)
 {
-    HCCL_VM_INFO(
-        "{}: enter, threadHandle={}, kernelHandle={}, argNum={}", __func__, threadHandle, kernelHandle, argNum);
+    HCCL_VM_INFO("enter, threadHandle={}, kernelHandle={}, argNum={}", threadHandle, kernelHandle, argNum);
 
     if (threadHandle == 0U) {
-        HCCL_VM_ERROR("{}: thread handle is empty", __func__);
+        HCCL_VM_ERROR("thread handle is empty");
         return CcuResult::CCU_E_PARA;
     }
     if (kernelHandle == 0U) {
-        HCCL_VM_ERROR("{}: kernel handle is empty", __func__);
+        HCCL_VM_ERROR("kernel handle is empty");
         return CcuResult::CCU_E_PARA;
     }
     if (argNum > 0U && taskArgs == nullptr) {
-        HCCL_VM_ERROR("{}: taskArgs is null while argNum={}", __func__, argNum);
+        HCCL_VM_ERROR("taskArgs is null while argNum={}", argNum);
         return CcuResult::CCU_E_PTR;
     }
 
     HcclSim::CcuSim::SimCcuKernelEntry entry;
     if (!HcclSim::CcuSim::FindKernel(kernelHandle, entry)) {
-        HCCL_VM_ERROR("{}: kernel handle {} not registered", __func__, kernelHandle);
+        HCCL_VM_ERROR("kernel handle {} not registered", kernelHandle);
         return CcuResult::CCU_E_NOT_FOUND;
     }
 

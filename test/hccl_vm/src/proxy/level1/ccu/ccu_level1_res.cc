@@ -301,7 +301,9 @@ namespace CcuSim {
             return false;
         }
         if (resType >= CCU_RES_TYPE_MAX) {
-            HCCL_VM_ERROR("ccu ins res desc set-num: resType={} out of range", resType);
+            HCCL_VM_ERROR(
+                "ccu ins res desc set-num: resType={} out of range [0, {})", resType,
+                static_cast<uint32_t>(CCU_RES_TYPE_MAX));
             return false;
         }
         it->second.reqNum[resType] = reqNum;
@@ -637,7 +639,7 @@ namespace CcuSim {
     uint64_t CcuResMgr::GetDieBaseAddr(uint32_t dieId) const
     {
         if (dieId >= 2) {
-            HCCL_VM_ERROR("GetDieBaseAddr: dieId {} out of range", dieId);
+            HCCL_VM_ERROR("GetDieBaseAddr: dieId {} out of range [0, 2)", dieId);
             return 0;
         }
         const uint64_t deviceId = sim::runtime::GetCurrDeviceId();

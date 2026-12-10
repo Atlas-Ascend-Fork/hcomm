@@ -559,7 +559,6 @@ namespace TaskGraphGeneratorV3 {
             return;
         }
 
-        HCCL_VM_INFO("=======================================================");
         std::set<QueueId> printedQueues;
         for (TaskNode* child : dummyStart->GetChildren()) {
             if (child == nullptr) {
@@ -570,15 +569,12 @@ namespace TaskGraphGeneratorV3 {
                 continue;
             }
 
-            HCCL_VM_INFO("-------------------------------------------------------");
             HCCL_VM_INFO(
                 "deviceId={}, rankId={}, streamId={}, queueId={}", child->GetPosition().deviceId,
                 child->GetPosition().rankId, static_cast<uint32_t>(child->GetPosition().streamId),
                 static_cast<uint32_t>(queueId));
             PrintCcuSingleQueueV3(child);
         }
-        HCCL_VM_INFO("-------------------------------------------------------");
-        HCCL_VM_INFO("=======================================================");
     }
 
     HcclResult CollectBilateralWaitInfo(CcuGraphStateV3* curCcuTask, uint32_t queId, TaskNode* node)

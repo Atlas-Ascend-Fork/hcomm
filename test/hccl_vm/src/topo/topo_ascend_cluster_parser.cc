@@ -17,9 +17,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
-#include <ifaddrs.h>
 #include <map>
-#include <net/if.h>
 #include <netinet/in.h>
 #include "runtime_state/db_sim_runner_common.h"
 #include <sstream>
@@ -83,8 +81,8 @@ static uint8_t hex_char_to_val(char c)
 // 参数：eid_str - 输入字符串(如"0x000000000040000000000000c0010001"，"0x"前缀可选)
 //       eid_out - 输出数组(长度必须为16)
 // 校验字符串是否为裸32位十六进制EID(rootinfo/ranktable归一化后的形态, 无0x前缀)。
-// rootinfo的HOST层条目addr_type=IPV4(真实本机IPv4, 见generate_server_topo.sh的
-// HOST层改写): 其addr为点分IPv4串, 不得进入EID解码/EndPoint绑定链路, 否则会被
+// rootinfo的HOST层条目addr_type=IPV4(仿真回环IPv4, 每server一个, 见allocate_eid.sh的
+// sim_host_ip): 其addr为点分IPv4串, 不得进入EID解码/EndPoint绑定链路, 否则会被
 // eid_hex_to_uint8按十六进制硬解出垃圾字节、ip_addr撞成同一脏值。
 static bool IsValidEidHexString(const std::string& eid)
 {
@@ -213,43 +211,30 @@ std::string eidToIP(const std::string& eid)
     return std::to_string(o1) + "." + std::to_string(o2) + "." + std::to_string(o3) + "." + std::to_string(o4);
 }
 
-// 获取本机真实 host IPv4 地址, 供 ranktable host 层(net_layer>=2 的 PEER2NET/d2h)条目下发.
-// 与 hcomm bootstrap_ip.cc FindLocalHostIp 同思路: 枚举本机网卡, 取第一个非 loopback 的
-// 有效 IPv4 地址; 全部不可用时回退 127.0.0.1(单机模拟场景 lo 可通).
-// 单进程模拟多 server 时所有 server 共用一个宿主 IP, 与真实单机多卡环境行为一致.
-// UT golden 比对对该值的跨环境确定性由 NormalizePathFields 归一化兜底(见 topo_golden_test.cc),
-// 不再提供环境变量 override.
-std::string GetLocalHostIp()
+// ranktable HOST层(net_layer>=2 position=HOST)链路的源地址: 按"每模拟server一个回环IPv4"派生,
+// 规则 127.(1+superPodId).(serverId/256).(serverId%256), 同一server的所有rank取同一值.
+//
+// 为什么不能用真实宿主IP(旧实现 GetLocalHostIp): hcomm RsConnectBindClient(rs_socket.c:1332)
+// 对每条client腿做 bind(本端addr, port=0), 内核临时口池按源IP独立且容量约 ip_local_port_range
+// (本机32768-60999≈28232). 真机一server只8卡, 单IP最多承担8xchannel条腿(实测256x8=2048,
+// 余量13.8倍)故永不打穿; 而共置仿真把一个进程伪装成N台机器却共用一个宿主IP, 512卡时
+// 512x256=131072条腿挤同一池, 第28219条起 bind 返回 EADDRINUSE(98)——rs_epoll.c:662 bind
+// 失败即置 RS_CONN_STATE_ERR 不重试, 建链直接失败.
+// 改为按server分源IP后, 每池负载与真机同构, 从根上消除该问题(实测12500个假IP x2048条
+// 并发bind零失败, 支持10w卡). 段2编码superPodId(0-255), 段3-4编码superpod内server序号(0-65535),
+// 二维取值域255 x 65536 ≈ 1670万个server身份: 现有配置上限 super_node_num=80 且
+// server_id 为 superpod 内序号(见 server_list 的 super_pod_id/id_range), 取值远小于该值域,
+// 不同 superpod 的同序号 server 靠段2天然区分, 无需引入全局 server 计数器.
+//
+// 无需 ip addr add: 127.0.0.0/8 整体已在内核 local 路由表, 任意该段地址皆可bind;
+// 段2从1起避开 lo 默认地址 127.0.0.1; 地址数值>=0x7F000000 不进 hcomm vnic 表
+// (RsSocketNodeid2vnic 仅改写 nodeId<128), 不会误命中 vnic 改写路径;
+// HOST数据面腿只 bind+connect 不 listen(Socket::Connect 对SERVER角色直接return),
+// 故同server多rank共用一个假IP不存在监听口互撞.
+std::string SimServerHostIp(uint32_t superPodId, uint32_t serverId)
 {
-    static const std::string cached = []() -> std::string {
-        struct ifaddrs* ifaddrList = nullptr;
-        if (getifaddrs(&ifaddrList) != 0) {
-            HCCL_VM_WARN("getifaddrs failed, fallback host ip to 127.0.0.1");
-            return "127.0.0.1";
-        }
-        std::string found;
-        for (const struct ifaddrs* ifa = ifaddrList; ifa != nullptr; ifa = ifa->ifa_next) {
-            if (ifa->ifa_addr == nullptr || ifa->ifa_addr->sa_family != AF_INET) {
-                continue;
-            }
-            if ((ifa->ifa_flags & IFF_LOOPBACK) != 0 || (ifa->ifa_flags & IFF_UP) == 0) {
-                continue;
-            }
-            char ipBuf[INET_ADDRSTRLEN] = {0};
-            const void* src = &(reinterpret_cast<const struct sockaddr_in*>(ifa->ifa_addr)->sin_addr);
-            if (inet_ntop(AF_INET, src, ipBuf, sizeof(ipBuf)) != nullptr) {
-                found = ipBuf;
-                break;
-            }
-        }
-        freeifaddrs(ifaddrList);
-        if (found.empty()) {
-            HCCL_VM_WARN("no non-loopback IPv4 ifaddr found, fallback host ip to 127.0.0.1");
-            return "127.0.0.1";
-        }
-        return found;
-    }();
-    return cached;
+    return "127." + std::to_string(1 + (superPodId % 256)) + "." + std::to_string((serverId / 256) % 256) + "."
+           + std::to_string(serverId % 256);
 }
 
 // 点分IPv4字符串转v4-mapped EID字节(eidToIP的逆运算): 高96位全0, 低32位(eid[12..15])
@@ -270,11 +255,11 @@ bool ipToV4MappedEid(const std::string& ip, uint8_t* eidOut)
     return true;
 }
 
-// 按文档规则: 当net_layer总层数 > 3时, 超出部分不输出
-// (如配置文件中包含net_layer 0,1,2,3时, 只输出net_layer 0,1,2的内容)
+// 按文档规则: net_layer 0~3 全部保留; net_layer > 3 (超出layer0~3保留范围)的层
+// 忽略不输出, 由调用方输出warning日志提示用户
 // 统计**叶子节点**(server形态=server; POD形态=board)内所有net_layer
-// (topo.json的links + rootinfo.json的ports), 总层数 > 3时返回排序后前3层
-// (layer编号最小的3层)的集合, 否则返回空集合(表示不裁剪)
+// (topo.json的links + rootinfo.json的ports), 全部<=3时返回空集合(表示不裁剪);
+// 否则返回<=3的层的集合(>3的层被裁剪)
 std::set<int> CollectAllowedNetLayers(const Board& board)
 {
     std::set<int> boardNetLayers;
@@ -287,18 +272,17 @@ std::set<int> CollectAllowedNetLayers(const Board& board)
         }
     }
 
-    if (boardNetLayers.size() <= 3) {
-        return {};
-    }
-
     std::set<int> allowedNetLayers;
-    size_t kept = 0;
+    bool hasLayerAbove3 = false;
     for (int layer : boardNetLayers) {
-        if (kept >= 3) {
-            break;
+        if (layer <= 3) {
+            allowedNetLayers.insert(layer);
+        } else {
+            hasLayerAbove3 = true;
         }
-        allowedNetLayers.insert(layer);
-        kept++;
+    }
+    if (!hasLayerAbove3) {
+        return {};
     }
     return allowedNetLayers;
 }
@@ -597,7 +581,8 @@ HcclVmResult AscendClusterTopoParser::ParseRanktableAndInitCommDomain(const std:
  * 初始化本次算子的动态DB数据：Rank/Link等
  * 更新静态表字段：Device.logic_id
  */
-HcclVmResult AscendClusterTopoParser::InitCommunicationDomain(const TopoMeta& topoMeta, bool withRanktable)
+HcclVmResult AscendClusterTopoParser::InitCommunicationDomain(
+    const TopoMeta& topoMeta, bool withRanktable, const LeafOrder* leafOrder, const RankPlan* rankPlan)
 {
     HCCL_VM_DEBUG("Enter InitCommunicationDomain");
 
@@ -630,8 +615,9 @@ HcclVmResult AscendClusterTopoParser::InitCommunicationDomain(const TopoMeta& to
 
     // 通信域未初始化，则需创建ranktable.json文件
     if (status_ == HvmClusterStatus::COMM_DOMAIN_UNINIT && !withRanktable) {
-        // 根据topoMeta生成ranktable.json文件
-        if (CreateRankTableFile(topoMeta) != HcclVmResult::HCCL_SIM_SUCCESS) {
+        // 根据topoMeta生成ranktable.json文件(leafOrder非空时rank_id按其叶子序分块;
+        // rankPlan非空时(hlt模式)逐rank显式指定, 见§4.4/§5.4)
+        if (CreateRankTableFile(topoMeta, leafOrder, rankPlan) != HcclVmResult::HCCL_SIM_SUCCESS) {
             HCCL_VM_ERROR("create rank table file failed");
             return HcclVmResult::HCCL_SIM_E_INTERNAL;
         }
@@ -742,7 +728,7 @@ HcclVmResult AscendClusterTopoParser::BuildLevelList(
             continue;
         }
 
-        // net_layer总层数 > 3时, 超出部分(前3层之外)不输出
+        // net_layer > 3(超出保留范围layer0~3)的层不输出
         if (!allowedNetLayers.empty() && allowedNetLayers.find(netLayer) == allowedNetLayers.end()) {
             continue;
         }
@@ -903,10 +889,11 @@ HcclVmResult AscendClusterTopoParser::BuildLevelList(
                         }
                         // host侧层(position=HOST, d2h): 消费侧 SocketMgr/ServerSocketManager 按
                         // HOST_NET 部署类型取 addr 作为 hostIp 走 HrtRaSocketInit(PEER) 真建链
-                        // (host_socket_handle_manager.cc), 必须下发真实 host IPv4 而非合成EID.
-                        // 同机多 server 共用宿主 IP, 与真实单机多卡一致.
+                        // (host_socket_handle_manager.cc), 必须下发IPv4点分串而非合成EID.
+                        // addr 取"每模拟server一个回环IPv4"(见SimServerHostIp), 不复用真实宿主IP:
+                        // 共置仿真下所有rank同进程, 共用一个源IP会把内核临时口池打穿(EADDRINUSE).
                         if (p2nPosition == Position::HOST) {
-                            addrEntry["addr"] = GetLocalHostIp();
+                            addrEntry["addr"] = SimServerHostIp(pos.superPodId, pos.serverId);
                             addrEntry["addr_type"] = "IPV4";
                             auto planeIt = eidToPlaneId.find(eid);
                             addrEntry["plane_id"] = (planeIt != eidToPlaneId.end()) ? planeIt->second : "plane_pg_0";
@@ -962,7 +949,7 @@ HcclVmResult AscendClusterTopoParser::BuildLevelList(
             if (port.layer >= 3 && prunePolicy.skipLayerAbove2) {
                 continue;
             }
-            // net_layer总层数 > 3时, 超出部分(前3层之外)不输出
+            // net_layer > 3(超出保留范围layer0~3)的层不输出
             if (!allowedNetLayers.empty() && allowedNetLayers.find(port.layer) == allowedNetLayers.end()) {
                 continue;
             }
@@ -1009,9 +996,10 @@ HcclVmResult AscendClusterTopoParser::BuildLevelList(
                         cleanEid = cleanEid.substr(2);
                     }
                     // host侧层(position=HOST, d2h): 消费侧按HOST_NET取addr当hostIp走PEER真建链,
-                    // 下发真实host IPv4而非合成EID(与P2N有链路分支同规则)
+                    // 下发IPv4点分串而非合成EID(与P2N有链路分支同规则); addr按server取回环IPv4
+                    // (见SimServerHostIp), 避免共置仿真同进程所有rank共用一个源IP打穿临时口池
                     if (port.position == Position::HOST) {
-                        addrEntry["addr"] = GetLocalHostIp();
+                        addrEntry["addr"] = SimServerHostIp(pos.superPodId, pos.serverId);
                         addrEntry["addr_type"] = "IPV4";
                     } else {
                         addrEntry["addr"] = cleanEid;
@@ -1103,7 +1091,53 @@ json AscendClusterTopoParser::BuildRankEntry(
     return rankEntry;
 }
 
-HcclVmResult AscendClusterTopoParser::CreateRankTableFile(const TopoMeta& topoMeta)
+namespace {
+// rank→device 选卡策略(设计文档 §6 RankPlanGenerator 骨架, S2)。
+// 把原先内联在 CreateRankTableFile 的 `pytorchMode ? deviceIdx : rankId % N` 三元式
+// 拆为显式策略, 为 hostfile/hlt/use_devs 扩展预留位。
+enum class RankDevStrategy {
+    SequentialModulo, // default/hostfile: logicDevId = rankId % devNum (hccl_test 取余方式)
+    LocalOrder,       // pytorch: logicDevId = deviceIdx (本叶子 local_rank 顺序选卡)
+    // 预留(设计文档 §7 暂缓): UseDevs(HCCL_TEST_USE_DEVS), HltRankInfo(文件逐行绑定)
+};
+
+// 从环境变量解析选卡策略: HCCL_VM_ENABLE_PYTORCH=1 → LocalOrder, 否则 SequentialModulo
+RankDevStrategy ResolveRankDevStrategy()
+{
+    const char* enablePytorch = std::getenv("HCCL_VM_ENABLE_PYTORCH");
+    if (enablePytorch != nullptr && std::string(enablePytorch) == "1") {
+        return RankDevStrategy::LocalOrder;
+    }
+    return RankDevStrategy::SequentialModulo;
+}
+
+// 按策略计算 logicDevId(原 CreateRankTableFile 三元式的唯一出口)。
+// devNum==0 时返回0防除零(空叶子节点不产 rank, 实际不会进内层循环)。
+uint32_t ComputeLogicDevId(RankDevStrategy strategy, uint32_t rankId, uint32_t deviceIdx, uint32_t devNum)
+{
+    if (strategy == RankDevStrategy::LocalOrder) {
+        return deviceIdx;
+    }
+    return devNum == 0 ? 0 : rankId % devNum;
+}
+
+// topoMeta 按 map 迭代序(podId、serverId、boardId 升序)展平为叶子有序列表(缺省 rank 分配顺序)
+LeafOrder BuildLeafOrderFromTopoMeta(const TopoMeta& topoMeta)
+{
+    LeafOrder order;
+    for (const auto& [podId, superPodMeta] : topoMeta) {
+        for (const auto& [serverId, serverMeta] : superPodMeta) {
+            for (const auto& [boardId, nodeMeta] : serverMeta) {
+                order.emplace_back(podId, serverId, boardId);
+            }
+        }
+    }
+    return order;
+}
+} // namespace
+
+HcclVmResult AscendClusterTopoParser::CreateRankTableFile(
+    const TopoMeta& topoMeta, const LeafOrder* leafOrder, const RankPlan* rankPlan)
 {
     json rankTable;
     rankTable["rank_count"] = ShmGetPhyDeviceTotalCount(topoMeta);
@@ -1119,7 +1153,7 @@ HcclVmResult AscendClusterTopoParser::CreateRankTableFile(const TopoMeta& topoMe
         }
     }
     // 跨超节点通信域(topoMeta包含不止一个超节点/pod)时, layer3不过滤:
-    // 不执行"单叶子节点跳过net_layer>=3"与"net_layer总层数>3只保留前3层"两条裁剪规则
+    // 不执行"单叶子节点跳过net_layer>=3"与"net_layer>3(超出layer0~3)忽略"两条裁剪规则
     bool crossSuperPod = (topoMeta.size() > 1);
     bool skipLayerAbove2 = (leafNodeNum == 1) && !crossSuperPod;
     if (skipLayerAbove2) {
@@ -1135,62 +1169,127 @@ HcclVmResult AscendClusterTopoParser::CreateRankTableFile(const TopoMeta& topoMe
             topoMeta.size());
     }
 
-    const char* enablePytorch = std::getenv("HCCL_VM_ENABLE_PYTORCH");
-    const bool pytorchMode = enablePytorch != nullptr && std::string(enablePytorch) == "1";
-    uint32_t rankId = 0;
+    const RankDevStrategy strategy = ResolveRankDevStrategy();
 
-    // rank_id分配顺序: superpod → server(POD) → board → device, 从0递增
-    for (const auto& [podId, superPodMeta] : topoMeta) {
-        const SuperPod* superPod = network_.GetSuperPod(static_cast<int>(podId));
+    // 统一 rank 生成描述符: (rankId, 叶子三元组, logicDevId)。三种来源(优先级从高到低):
+    //   1. rankPlan(hlt模式): 每 MPI rank 显式指定 rankId/logicDevId(来自全局 hltRankInfo), 输出按 rankId 升序;
+    //   2. leafOrder(hostfile模式): 叶子按行序, 叶子内按策略选卡, rankId 从 0 连续递增;
+    //   3. 缺省: topoMeta map 升序 + 策略选卡(现状行为)。
+    struct RankGenDesc {
+        uint32_t rankId;
+        uint32_t podId;
+        uint32_t serverId;
+        uint32_t boardId;
+        uint32_t logicDevId;
+    };
+    std::vector<RankGenDesc> descs;
+    if (rankPlan != nullptr && !rankPlan->empty()) {
+        descs.reserve(rankPlan->size());
+        for (const auto& planEntry : *rankPlan) {
+            descs.push_back(RankGenDesc{
+                planEntry.rankId, planEntry.podId, planEntry.serverId, planEntry.boardId, planEntry.logicDevId});
+        }
+        // hlt 的 rankId 可为任意排列: rank_list 按 rankId 升序输出(与真机 ranktable 习惯一致;
+        // default/hostfile 模式下 rankId 本已升序, stable_sort 为恒等变换, 产物逐位不变)
+        std::stable_sort(descs.begin(), descs.end(), [](const RankGenDesc& a, const RankGenDesc& b) {
+            return a.rankId < b.rankId;
+        });
+    } else {
+        // 叶子遍历序: leafOrder 非空时按其顺序(hostfile 行序); 否则 map 升序(现状行为)。
+        const LeafOrder leaves
+            = (leafOrder != nullptr && !leafOrder->empty()) ? *leafOrder : BuildLeafOrderFromTopoMeta(topoMeta);
+        uint32_t seqRankId = 0;
+        for (const auto& [podId, serverId, boardId] : leaves) {
+            auto podIt = topoMeta.find(podId);
+            if (podIt == topoMeta.end()) {
+                HCCL_VM_ERROR("leaf order references unknown superpod {:d}", podId);
+                return HCCL_SIM_E_NOT_FOUND;
+            }
+            auto srvIt = podIt->second.find(serverId);
+            if (srvIt == podIt->second.end()) {
+                HCCL_VM_ERROR("leaf order references unknown server {:d} in superpod {:d}", serverId, podId);
+                return HCCL_SIM_E_NOT_FOUND;
+            }
+            auto boardIt = srvIt->second.find(boardId);
+            if (boardIt == srvIt->second.end()) {
+                HCCL_VM_ERROR(
+                    "leaf order references unknown board {:d} in superpod{:d}/server{:d}", boardId, podId, serverId);
+                return HCCL_SIM_E_NOT_FOUND;
+            }
+            const uint32_t devNum = static_cast<uint32_t>(boardIt->second.size());
+            for (uint32_t deviceIdx = 0; deviceIdx < devNum; ++deviceIdx) {
+                // 选卡策略(设计文档 §6): LocalOrder(pytorch)按叶子内 local_rank;
+                // SequentialModulo(hccl_test/默认)按全局 rank 取模
+                const uint32_t logicDevId = ComputeLogicDevId(strategy, seqRankId, deviceIdx, devNum);
+                descs.push_back(RankGenDesc{seqRankId, podId, serverId, boardId, logicDevId});
+                ++seqRankId;
+            }
+        }
+    }
+
+    // 逐描述符生成 rank 条目(所有模式统一出口, 保证 rank_id↔device 配对与描述符一致)
+    uint32_t emittedRanks = 0;
+    for (const auto& desc : descs) {
+        auto podIt = topoMeta.find(desc.podId);
+        auto srvIt = podIt == topoMeta.end() ? decltype(podIt->second)::iterator() : podIt->second.find(desc.serverId);
+        auto boardIt = (podIt == topoMeta.end() || srvIt == podIt->second.end()) ? decltype(srvIt->second)::iterator() :
+                                                                                   srvIt->second.find(desc.boardId);
+        if (podIt == topoMeta.end() || srvIt == podIt->second.end() || boardIt == srvIt->second.end()) {
+            HCCL_VM_ERROR(
+                "rank plan references unknown leaf: superpod{:d}/server{:d}/board{:d}", desc.podId, desc.serverId,
+                desc.boardId);
+            return HCCL_SIM_E_NOT_FOUND;
+        }
+        const NodeMeta& nodeMeta = boardIt->second;
+        if (desc.logicDevId >= nodeMeta.size()) {
+            HCCL_VM_ERROR(
+                "rank {:d} logicDevId {:d} exceeds leaf device count {:d} (superpod{:d}/server{:d}/board{:d})",
+                desc.rankId, desc.logicDevId, nodeMeta.size(), desc.podId, desc.serverId, desc.boardId);
+            return HCCL_SIM_E_INTERNAL;
+        }
+
+        const SuperPod* superPod = network_.GetSuperPod(static_cast<int>(desc.podId));
         if (superPod == nullptr) {
-            HCCL_VM_ERROR("superpod id {:d} out of range", podId);
+            HCCL_VM_ERROR(
+                "superpod id {:d} out of range, superpod count={:d}", desc.podId, network_.GetSuperPodCount());
+            return HCCL_SIM_E_NOT_FOUND;
+        }
+        const Server* server = superPod->GetServer(static_cast<int>(desc.serverId));
+        if (server == nullptr) {
+            HCCL_VM_ERROR(
+                "server id {:d} out of range in superpod {:d}, server count={:d}", desc.serverId, desc.podId,
+                superPod->GetServerCount());
+            return HCCL_SIM_E_NOT_FOUND;
+        }
+        const Board* board = server->GetBoard(static_cast<int>(desc.boardId));
+        if (board == nullptr) {
+            HCCL_VM_ERROR(
+                "board id {:d} not found in superpod{:d}/server{:d} (in POD form, ranks must be declared per "
+                "board in topo_meta)",
+                desc.boardId, desc.podId, desc.serverId);
             return HCCL_SIM_E_NOT_FOUND;
         }
 
-        for (const auto& [serverId, serverMeta] : superPodMeta) {
-            const Server* server = superPod->GetServer(static_cast<int>(serverId));
-            if (server == nullptr) {
-                HCCL_VM_ERROR("server id {:d} out of range in superpod {:d}", serverId, podId);
-                return HCCL_SIM_E_NOT_FOUND;
-            }
-
-            for (const auto& [boardId, nodeMeta] : serverMeta) {
-                const Board* board = server->GetBoard(static_cast<int>(boardId));
-                if (board == nullptr) {
-                    HCCL_VM_ERROR(
-                        "board id {:d} not found in superpod{:d}/server{:d} (in POD form, ranks must be declared per "
-                        "board in topo_meta)",
-                        boardId, podId, serverId);
-                    return HCCL_SIM_E_NOT_FOUND;
-                }
-
-                // 按文档规则: 当net_layer总层数 > 3时, ranktable.json中超出部分不输出
-                // (如配置文件中包含net_layer 0,1,2,3时, 只输出net_layer 0,1,2的内容);
-                // 层数按**叶子节点(board)**作用域统计; 跨超节点通信域不裁剪: layer3正常输出
-                RanktablePrunePolicy prunePolicy;
-                prunePolicy.skipLayerAbove2 = skipLayerAbove2;
-                prunePolicy.allowedNetLayers = crossSuperPod ? std::set<int>{} : CollectAllowedNetLayers(*board);
-                if (!prunePolicy.allowedNetLayers.empty()) {
-                    HCCL_VM_DEBUG(
-                        "net_layer total count > 3 in superpod{:d}/server{:d}/board{:d}, "
-                        "net_layers beyond the first 3 are skipped in ranktable.json",
-                        podId, serverId, boardId);
-                }
-
-                // 通信域内本board的卡(local_id集合): PEER2PEER只存在于board内, 故对端过滤按board范围
-                std::set<int> commDomainLocalIds(nodeMeta.begin(), nodeMeta.end());
-
-                for (uint32_t deviceIdx = 0; deviceIdx < nodeMeta.size(); ++deviceIdx) {
-                    // PyTorch按本叶子节点的local_rank选卡；hccl_test沿用全局rank取模选卡。
-                    uint32_t logicDevId = pytorchMode ? deviceIdx : rankId % static_cast<uint32_t>(nodeMeta.size());
-                    PhyDeviceId phyDevId = nodeMeta[logicDevId];
-                    const RankDevPos pos{podId, serverId, boardId, static_cast<int>(phyDevId)};
-                    rankTable["rank_list"].push_back(
-                        BuildRankEntry(*board, pos, commDomainLocalIds, prunePolicy, rankId));
-                    rankId++;
-                }
-            }
+        // 按文档规则: net_layer 0~3 全部保留; net_layer > 3的层在ranktable.json中
+        // 忽略不输出(如配置文件中包含net_layer 0,1,2,3,4时, 只输出net_layer 0,1,2,3的内容)
+        // 层数按**叶子节点(board)**作用域统计; 跨超节点通信域不裁剪: layer3正常输出
+        RanktablePrunePolicy prunePolicy;
+        prunePolicy.skipLayerAbove2 = skipLayerAbove2;
+        prunePolicy.allowedNetLayers = crossSuperPod ? std::set<int>{} : CollectAllowedNetLayers(*board);
+        if (!prunePolicy.allowedNetLayers.empty()) {
+            HCCL_VM_WARN(
+                "net_layer beyond layer0~3 exist in superpod{:d}/server{:d}/board{:d}, "
+                "net_layers above 3 are ignored in ranktable.json",
+                desc.podId, desc.serverId, desc.boardId);
         }
+
+        // 通信域内本board的卡(local_id集合): PEER2PEER只存在于board内, 故对端过滤按board范围
+        std::set<int> commDomainLocalIds(nodeMeta.begin(), nodeMeta.end());
+
+        PhyDeviceId phyDevId = nodeMeta[desc.logicDevId];
+        const RankDevPos pos{desc.podId, desc.serverId, desc.boardId, static_cast<int>(phyDevId)};
+        rankTable["rank_list"].push_back(BuildRankEntry(*board, pos, commDomainLocalIds, prunePolicy, desc.rankId));
+        ++emittedRanks;
     }
 
     fs::path dataDir = fs::path(InstallPath::ResolveToInstallRoot("data"));
@@ -1214,7 +1313,7 @@ HcclVmResult AscendClusterTopoParser::CreateRankTableFile(const TopoMeta& topoMe
         return HcclVmResult::HCCL_SIM_E_INTERNAL;
     }
 
-    HCCL_VM_DEBUG("ranktable.json generated with {:d} ranks", rankId);
+    HCCL_VM_DEBUG("ranktable.json generated with {:d} ranks", emittedRanks);
     return HcclVmResult::HCCL_SIM_SUCCESS;
 }
 
@@ -1704,6 +1803,30 @@ HcclVmResult AscendClusterTopoParser::InitClusterStaticTopoData()
                     }
                 }
             }
+
+            // POD级Host行(level=1): POD形态每POD一行, 供mock-comm hostfile "ip:64"行匹配
+            // (设计文档§4.2)。server_id=0哨兵——现有Eq(server_id,serverKey)查询(如InsertRunner)
+            // 的serverKey自增从1起, 永不命中pod级行(R3规避); (pod_id,srv_id)供GetHostByIp反查全部board。
+            // server形态或旧集群模型(podHostEid为空)不插入, 行为零变化。
+            if (server.IsPodForm() && !server.podHostEid.empty()) {
+                sim::runtime::Host podHost{};
+                podHost.server_id = 0; // 哨兵: 非叶子节点, 不参与任何按serverKey的Host查询
+                strncpy(podHost.ip_addr, eidToIP(server.podHostEid).c_str(), sizeof(podHost.ip_addr) - 1);
+                podHost.ip_addr[sizeof(podHost.ip_addr) - 1] = '\0';
+                podHost.level = 1;
+                podHost.pod_id = static_cast<uint64_t>(superPod.superPodId);
+                podHost.srv_id = static_cast<uint32_t>(server.serverId);
+                podHost.id = 0;
+                if (!HcclSim::Storage::Insert(podHost, writeTxn).ok()) {
+                    HCCL_VM_ERROR(
+                        "insert pod-level host failed for superpod{:d}/server{:d}", superPod.superPodId,
+                        server.serverId);
+                    return HcclVmResult::HCCL_SIM_E_INTERNAL;
+                }
+                HCCL_VM_DEBUG(
+                    "pod-level host inserted: ip={}, superpod={:d}, srv={:d}", podHost.ip_addr, superPod.superPodId,
+                    server.serverId);
+            }
         }
     }
     if (flushDeviceWindow() != HcclVmResult::HCCL_SIM_SUCCESS) {
@@ -1866,6 +1989,10 @@ HcclVmResult AscendClusterTopoParser::ParseRanktable(const std::string& ranktabl
 
     // (superPodId, serverId, boardId) → 该叶子节点内的设备物理id列表
     std::map<uint32_t, std::map<uint32_t, std::map<uint32_t, NodeMeta>>> spSrvBoardDevices;
+    // V7校验(设计文档§4.3): 收集显式rank_id, 循环后校验其为[0,N)排列(乱序合法, 重复/越界/缺失非法)
+    std::vector<uint32_t> explicitRankIds;
+    uint32_t rankEntryCount = 0;
+    bool allHaveRankId = true;
 
     for (const auto& rank : rankTable["rank_list"]) {
         uint32_t localId = rank.value("local_id", 0);
@@ -1874,6 +2001,13 @@ HcclVmResult AscendClusterTopoParser::ParseRanktable(const std::string& ranktabl
         // 兼容无device_id字段的旧ranktable(当时local_id与device_id同值)
         uint32_t devPhyId = rank.contains("device_id") ? rank.value("device_id", 0U) : localId;
         const auto& levelList = rank.value("level_list", json::array());
+        // V7: 收集显式rank_id(缺失则该文件不做排列校验, 保持向后兼容)
+        ++rankEntryCount;
+        if (rank.contains("rank_id") && rank["rank_id"].is_number_unsigned()) {
+            explicitRankIds.push_back(rank["rank_id"].get<uint32_t>());
+        } else {
+            allHaveRankId = false;
+        }
 
         uint32_t spIdx = 0;
         uint32_t srvIdx = 0;
@@ -1961,6 +2095,28 @@ HcclVmResult AscendClusterTopoParser::ParseRanktable(const std::string& ranktabl
     if (network_.superPods.empty()) {
         HCCL_VM_WARN("cluster IR is empty when parsing ranktable, EID-based rank location is unavailable "
                      "(only net_instance_id based location works)");
+    }
+
+    // V7校验(设计文档§4.3): 全部条目携带显式rank_id时, 其集合必须是[0, rank_count)的排列。
+    // 乱序合法(hostfile/hlt场景), 重复/越界/缺失非法——否则运行侧ranks[]定位与hcomm
+    // GetPeer(myRank)将错位。旧格式(存在无rank_id的条目)跳过校验, 保持向后兼容。
+    if (allHaveRankId && rankEntryCount > 0) {
+        if (explicitRankIds.size() != rankEntryCount) {
+            HCCL_VM_ERROR(
+                "ranktable rank_id count {} mismatches rank_list size {}", explicitRankIds.size(), rankEntryCount);
+            return HcclVmResult::HCCL_SIM_E_INTERNAL;
+        }
+        std::vector<uint32_t> sortedIds = explicitRankIds;
+        std::sort(sortedIds.begin(), sortedIds.end());
+        for (uint32_t i = 0; i < sortedIds.size(); ++i) {
+            if (sortedIds[i] != i) {
+                HCCL_VM_ERROR(
+                    "ranktable rank_id is not a permutation of [0,{:d}): sorted[{:d}]={:d} "
+                    "(duplicate/out-of-range/missing rank_id)",
+                    sortedIds.size(), i, sortedIds[i]);
+                return HcclVmResult::HCCL_SIM_E_INTERNAL;
+            }
+        }
     }
 
     HCCL_VM_DEBUG(

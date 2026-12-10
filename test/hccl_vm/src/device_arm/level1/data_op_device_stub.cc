@@ -217,14 +217,13 @@ enum TransferType : int32_t {
 int32_t GetThreadResource(ThreadHandle handle, sim::runtime::HcclThread& thread)
 {
     if (handle == 0) {
-        HCCL_VM_ERROR("{} failed: handle=0, ret={:d}", __func__, static_cast<int32_t>(HCCL_E_PTR));
+        HCCL_VM_ERROR("failed: handle=0, ret={:d}", static_cast<int32_t>(HCCL_E_PTR));
         return static_cast<int32_t>(HCCL_E_PTR);
     }
 
     auto threadRecord = sim::runtime::Db::GetById<sim::runtime::HcclThread>(handle);
     if (!threadRecord.ok()) {
-        HCCL_VM_ERROR(
-            "{} failed: handle={:d} not found, ret={:d}", __func__, handle, static_cast<int32_t>(HCCL_E_NOT_FOUND));
+        HCCL_VM_ERROR("failed: handle={:d} not found, ret={:d}", handle, static_cast<int32_t>(HCCL_E_NOT_FOUND));
         return static_cast<int32_t>(HCCL_E_NOT_FOUND);
     }
     thread = *threadRecord;
@@ -236,18 +235,16 @@ int32_t GetThreadResource(ThreadHandle handle, sim::runtime::HcclThread& thread)
 int32_t GetChannelResource(ChannelHandle handle, sim::runtime::HcclChannel& channel)
 {
     if (handle == 0) {
-        HCCL_VM_ERROR("{} failed: channel=0, ret={:d}", __func__, static_cast<int32_t>(HCCL_E_PTR));
+        HCCL_VM_ERROR("failed: channel=0, ret={:d}", static_cast<int32_t>(HCCL_E_PTR));
         return static_cast<int32_t>(HCCL_E_PTR);
     }
     auto record = sim::runtime::Db::GetById<sim::runtime::HcclChannel>(handle);
     if (!record.ok()) {
-        HCCL_VM_ERROR(
-            "{} failed: channel={:d} not found, ret={:d}", __func__, handle, static_cast<int32_t>(HCCL_E_NOT_FOUND));
+        HCCL_VM_ERROR("failed: channel={:d} not found, ret={:d}", handle, static_cast<int32_t>(HCCL_E_NOT_FOUND));
         return static_cast<int32_t>(HCCL_E_NOT_FOUND);
     }
     if (!record->status) {
-        HCCL_VM_ERROR(
-            "{} failed: channel={:d} unavailable, ret={:d}", __func__, handle, static_cast<int32_t>(HCCL_E_UNAVAIL));
+        HCCL_VM_ERROR("failed: channel={:d} unavailable, ret={:d}", handle, static_cast<int32_t>(HCCL_E_UNAVAIL));
         return static_cast<int32_t>(HCCL_E_UNAVAIL);
     }
     channel = *record;
@@ -262,15 +259,15 @@ int32_t GetChannelNotifyId(
 {
     if (notifyIdx >= channel.notifyNum || notifyIdx >= MAX_NOTIFY_PER_CHANNEL) {
         HCCL_VM_ERROR(
-            "{} failed: channel={:d}, notifyIdx={:d}, notifyNum={:d}, ret={:d}", __func__, handle, notifyIdx,
-            channel.notifyNum, static_cast<int32_t>(HCCL_E_PARA));
+            "failed: channel={:d}, notifyIdx={:d}, notifyNum={:d}, ret={:d}", handle, notifyIdx, channel.notifyNum,
+            static_cast<int32_t>(HCCL_E_PARA));
         return static_cast<int32_t>(HCCL_E_PARA);
     }
     notifyId = channel.notifyId[notifyIdx];
     if (notifyId == 0 || !sim::runtime::Db::GetById<sim::runtime::Notify>(notifyId).ok()) {
         HCCL_VM_ERROR(
-            "{} failed: channel={:d}, notifyIdx={:d}, notifyId={:d} not found, ret={:d}", __func__, handle, notifyIdx,
-            notifyId, static_cast<int32_t>(HCCL_E_NOT_FOUND));
+            "failed: channel={:d}, notifyIdx={:d}, notifyId={:d} not found, ret={:d}", handle, notifyIdx, notifyId,
+            static_cast<int32_t>(HCCL_E_NOT_FOUND));
         return static_cast<int32_t>(HCCL_E_NOT_FOUND);
     }
     return static_cast<int32_t>(HCCL_SUCCESS);
@@ -290,8 +287,7 @@ static bool ResolveCurCommRankByDevice(uint32_t& rankId)
         HcclSim::Storage::Eq(&sim::runtime::Communicator::device_id, deviceKey));
     if (!members.ok() || members->size() != 1) {
         HCCL_VM_ERROR(
-            "{} failed: deviceKey={:d}, communicator members={}", __func__, deviceKey,
-            members.ok() ? members->size() : 0U);
+            "failed: deviceKey={:d}, communicator members={}", deviceKey, members.ok() ? members->size() : 0U);
         return false;
     }
     rankId = members->front().rank_id;
@@ -314,7 +310,7 @@ int32_t GetThreadTaskPosition(
 {
     if (thread.commId > std::numeric_limits<uint16_t>::max()) {
         HCCL_VM_ERROR(
-            "{} failed: thread={:d}, commId={:d} exceeds uint16_t, ret={:d}", __func__, handle, thread.commId,
+            "failed: thread={:d}, commId={:d} exceeds uint16_t, ret={:d}", handle, thread.commId,
             static_cast<int32_t>(HCCL_E_PARA));
         return static_cast<int32_t>(HCCL_E_PARA);
     }
@@ -322,7 +318,7 @@ int32_t GetThreadTaskPosition(
     auto communicator = sim::runtime::Db::GetById<sim::runtime::Communicator>(thread.commId);
     if (!communicator.ok()) {
         HCCL_VM_ERROR(
-            "{} failed: thread={:d}, commId={:d} not found, ret={:d}", __func__, handle, thread.commId,
+            "failed: thread={:d}, commId={:d} not found, ret={:d}", handle, thread.commId,
             static_cast<int32_t>(HCCL_E_NOT_FOUND));
         return static_cast<int32_t>(HCCL_E_NOT_FOUND);
     }
@@ -330,8 +326,8 @@ int32_t GetThreadTaskPosition(
     const uint32_t deviceKey = GetCurDeviceKey();
     if (communicator->device_id != static_cast<uint64_t>(deviceKey)) {
         HCCL_VM_ERROR(
-            "{} failed: thread={:d}, commId={:d}, deviceKey={:d}, commDevice={:d}, commRank={:d}, ret={:d}", __func__,
-            handle, thread.commId, deviceKey, communicator->device_id, communicator->rank_id,
+            "failed: thread={:d}, commId={:d}, deviceKey={:d}, commDevice={:d}, commRank={:d}, ret={:d}", handle,
+            thread.commId, deviceKey, communicator->device_id, communicator->rank_id,
             static_cast<int32_t>(HCCL_E_INTERNAL));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
@@ -357,36 +353,33 @@ int32_t GetChannelTaskContext(
     int32_t ret = GetThreadResource(threadHandle, thread);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
         HCCL_VM_ERROR(
-            "{} failed: GetThreadResource returned {:d}, thread={:d}, channel={:d}", __func__, ret, threadHandle,
-            channelHandle);
+            "failed: GetThreadResource returned {:d}, thread={:d}, channel={:d}", ret, threadHandle, channelHandle);
         return ret;
     }
     ret = GetChannelResource(channelHandle, channel);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
         HCCL_VM_ERROR(
-            "{} failed: GetChannelResource returned {:d}, thread={:d}, channel={:d}", __func__, ret, threadHandle,
-            channelHandle);
+            "failed: GetChannelResource returned {:d}, thread={:d}, channel={:d}", ret, threadHandle, channelHandle);
         return ret;
     }
     sim::runtime::Communicator communicator{};
     ret = GetThreadTaskPosition(thread, threadHandle, rankId, &communicator);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
         HCCL_VM_ERROR(
-            "{} failed: GetThreadTaskPosition returned {:d}, thread={:d}, channel={:d}", __func__, ret, threadHandle,
-            channelHandle);
+            "failed: GetThreadTaskPosition returned {:d}, thread={:d}, channel={:d}", ret, threadHandle, channelHandle);
         return ret;
     }
     if (channel.remoteRankId > std::numeric_limits<uint32_t>::max() || channel.remoteRankId >= communicator.rank_size) {
         HCCL_VM_ERROR(
-            "{} failed: thread={:d}, channel={:d}, remoteRank={:d}, rankSize={:d}, ret={:d}", __func__, threadHandle,
-            channelHandle, channel.remoteRankId, communicator.rank_size, static_cast<int32_t>(HCCL_E_PARA));
+            "failed: thread={:d}, channel={:d}, remoteRank={:d}, rankSize={:d}, ret={:d}", threadHandle, channelHandle,
+            channel.remoteRankId, communicator.rank_size, static_cast<int32_t>(HCCL_E_PARA));
         return static_cast<int32_t>(HCCL_E_PARA);
     }
     remoteRankId = static_cast<uint32_t>(channel.remoteRankId);
     if (thread.commId != channel.commId) {
         HCCL_VM_WARN(
-            "{}: thread commId={:d} differs from channel commId={:d}, thread={:d}, channel={:d}", __func__,
-            thread.commId, channel.commId, threadHandle, channelHandle);
+            "thread commId={:d} differs from channel commId={:d}, thread={:d}, channel={:d}", thread.commId,
+            channel.commId, threadHandle, channelHandle);
     }
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
@@ -402,9 +395,9 @@ int32_t GetChannelTaskContext(
 
 // 构造通用 Notify 任务（src/dst 可跨 rank）。
 // 通过 srcRankId/dstRankId 的方向区分 record（本端→远端）与 wait（远端→本端）。
-HcclTaskMetaData MakeNotifyTask(
+int32_t MakeNotifyTask(
     HccLTaskMetaType taskType, const sim::runtime::HcclThread& thread, uint32_t rankId, uint32_t srcRankId,
-    uint32_t dstRankId, uint64_t notifyId)
+    uint32_t dstRankId, uint64_t notifyId, HcclTaskMetaData& out)
 {
     HcclTaskMetaData taskMeta;
     std::memset(static_cast<void*>(&taskMeta), 0, sizeof(taskMeta));
@@ -419,16 +412,16 @@ HcclTaskMetaData MakeNotifyTask(
         || sim::runtime::GetDeviceIdByCommRank(thread.commId, dstRankId, taskMeta.taskData.notify.dstDeviceId)
                != ACL_SUCCESS) {
         HCCL_VM_ERROR(
-            "MakeNotifyTask: cannot map deviceId, commId={:d}, srcRankId={:d}, dstRankId={:d}", thread.commId,
-            srcRankId, dstRankId);
-        return taskMeta;
+            "cannot map deviceId, commId={:d}, srcRankId={:d}, dstRankId={:d}", thread.commId, srcRankId, dstRankId);
+        return static_cast<int32_t>(HCCL_E_INTERNAL); // 失败信号
     }
     if (taskType == HccLTaskMetaType::NOTIFY_RECORD) {
         taskMeta.taskData.notify.notifyId = HcclSim::MakeNotifyTaskId(taskMeta.taskData.notify.srcDeviceId, notifyId);
     } else if (taskType == HccLTaskMetaType::NOTIFY_WAIT) {
         taskMeta.taskData.notify.notifyId = HcclSim::MakeNotifyTaskId(taskMeta.taskData.notify.srcDeviceId, notifyId);
     }
-    return taskMeta;
+    out = taskMeta;
+    return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
 // 共享 helper：DPU 线程行的 (threadRow, notifyIdx) → 三段编码 notifyId，
@@ -463,7 +456,7 @@ uint64_t TransRemoteAddrToVirtualByCommRank(uint64_t commId, uint64_t devAddr, u
 {
     sim::runtime::Device device{};
     if (sim::runtime::GetDeviceByCommRank(commId, rankId, device) != ACL_SUCCESS || device.id > UINT32_MAX) {
-        HCCL_VM_ERROR("{} failed: commId={:d}, rankId={:d}", __func__, commId, rankId);
+        HCCL_VM_ERROR("failed: commId={:d}, rankId={:d}", commId, rankId);
         return 0;
     }
     return TransRemoteAddrToVirtualByDeviceId(devAddr, static_cast<uint32_t>(device.id));
@@ -534,15 +527,26 @@ int32_t InsertCollectedTask(const HcclTaskMetaData& task)
     HcclTaskMetaData normalizedTask = task;
     const auto communicator = sim::runtime::Db::GetById<sim::runtime::Communicator>(normalizedTask.commId);
     if (!communicator.ok()) {
-        HCCL_VM_ERROR("{} failed: commId={:d} not found", __func__, normalizedTask.commId);
+        HCCL_VM_ERROR("failed: commId={:d} not found", normalizedTask.commId);
         return static_cast<int32_t>(HCCL_E_NOT_FOUND);
+    }
+
+    if (normalizedTask.taskType == HccLTaskMetaType::NOTIFY_RECORD
+        || normalizedTask.taskType == HccLTaskMetaType::NOTIFY_WAIT) {
+        if (normalizedTask.taskData.notify.srcDeviceId == 0 || normalizedTask.taskData.notify.dstDeviceId == 0
+            || normalizedTask.taskData.notify.notifyId == 0) {
+            HCCL_VM_ERROR(
+                "{} rejected: zero notify field, commId={:d}, src={:d}, dst={:d}, notifyId={:d}", __func__,
+                normalizedTask.commId, normalizedTask.taskData.notify.srcDeviceId,
+                normalizedTask.taskData.notify.dstDeviceId, normalizedTask.taskData.notify.notifyId);
+            return static_cast<int32_t>(HCCL_E_INTERNAL);
+        }
     }
 
     auto getDeviceId = [&normalizedTask](uint32_t rankId, uint32_t& deviceId) {
         sim::runtime::Device device{};
         if (sim::runtime::GetDeviceByCommRank(normalizedTask.commId, rankId, device) != ACL_SUCCESS) {
-            HCCL_VM_ERROR(
-                "{} failed: cannot map commId={:d}, rankId={:d} to deviceId", __func__, normalizedTask.commId, rankId);
+            HCCL_VM_ERROR("failed: cannot map commId={:d}, rankId={:d} to deviceId", normalizedTask.commId, rankId);
             return false;
         }
         deviceId = static_cast<uint32_t>(device.id);
@@ -587,8 +591,8 @@ int32_t InsertCollectedTask(const HcclTaskMetaData& task)
     const int32_t insertRet = DpuRingInsertDevTask(&normalizedTask);
     if (insertRet != 0) {
         HCCL_VM_ERROR(
-            "{} failed: taskType={:d}, insertRet={:d}, ret={:d}", __func__, static_cast<int32_t>(task.taskType),
-            insertRet, static_cast<int32_t>(HCCL_E_INTERNAL));
+            "failed: taskType={:d}, insertRet={:d}, ret={:d}", static_cast<int32_t>(task.taskType), insertRet,
+            static_cast<int32_t>(HCCL_E_INTERNAL));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
     return static_cast<int32_t>(HCCL_SUCCESS);
@@ -638,19 +642,16 @@ int32_t ValidateA5Reduce(HcommDataType dataType, HcommReduceOp reduceOp, uint64_
         }
         default:
             HCCL_VM_ERROR(
-                "{} failed: dataType={:d} unsupported on A5, ret={:d}", __func__, dataType,
-                static_cast<int32_t>(HCCL_E_PARA));
+                "failed: dataType={:d} unsupported on A5, ret={:d}", dataType, static_cast<int32_t>(HCCL_E_PARA));
             return static_cast<int32_t>(HCCL_E_PARA);
     }
     if (reduceOp < 0 || reduceOp > 3) {
-        HCCL_VM_ERROR(
-            "{} failed: reduceOp={:d} unsupported on A5, ret={:d}", __func__, reduceOp,
-            static_cast<int32_t>(HCCL_E_PARA));
+        HCCL_VM_ERROR("failed: reduceOp={:d} unsupported on A5, ret={:d}", reduceOp, static_cast<int32_t>(HCCL_E_PARA));
         return static_cast<int32_t>(HCCL_E_PARA);
     }
     if (count != 0 && count > std::numeric_limits<uint64_t>::max() / typeSize) {
         HCCL_VM_ERROR(
-            "{} failed: count={:d}, dataType={:d} byte length overflow, ret={:d}", __func__, count, dataType,
+            "failed: count={:d}, dataType={:d} byte length overflow, ret={:d}", count, dataType,
             static_cast<int32_t>(HCCL_E_PARA));
         return static_cast<int32_t>(HCCL_E_PARA);
     }
@@ -663,7 +664,7 @@ int32_t NormalizeTimeout(float timeOut, uint32_t& normalized)
 {
     if (std::isnan(timeOut) || timeOut < 0.0F
         || static_cast<double>(timeOut) > static_cast<double>(std::numeric_limits<uint32_t>::max())) {
-        HCCL_VM_ERROR("{} failed: timeOut={} invalid, ret={:d}", __func__, timeOut, static_cast<int32_t>(HCCL_E_PARA));
+        HCCL_VM_ERROR("failed: timeOut={} invalid, ret={:d}", timeOut, static_cast<int32_t>(HCCL_E_PARA));
         return static_cast<int32_t>(HCCL_E_PARA);
     }
     normalized = static_cast<uint32_t>(timeOut);
@@ -722,12 +723,12 @@ static void LogChannelRows(const char* label, const std::vector<sim::runtime::Hc
     for (size_t i = 0; i < limit; ++i) {
         const auto& ch = rows[i];
         HCCL_VM_ERROR(
-            "{} diagnostic: {} id={:d}, commId={:d}, remoteRankId={:d}, engine={:d}, status={:d}, notifyNum={:d}",
-            __func__, label, ch.id, ch.commId, ch.remoteRankId, static_cast<int32_t>(ch.engine), ch.status ? 1 : 0,
+            "diagnostic: {} id={:d}, commId={:d}, remoteRankId={:d}, engine={:d}, status={:d}, notifyNum={:d}", label,
+            ch.id, ch.commId, ch.remoteRankId, static_cast<int32_t>(ch.engine), ch.status ? 1 : 0,
             static_cast<int32_t>(ch.notifyNum));
     }
     if (rows.size() > limit) {
-        HCCL_VM_ERROR("{} diagnostic: {} ... {} more row(s) omitted", __func__, label, rows.size() - limit);
+        HCCL_VM_ERROR("diagnostic: {} ... {} more row(s) omitted", label, rows.size() - limit);
     }
 }
 
@@ -745,10 +746,10 @@ static void LogPeerCommunicatorRows(const sim::runtime::Communicator& localComm,
         return;
     }
     HCCL_VM_ERROR(
-        "{} diagnostic: peer rank={:d} has {:d} matching communicator row(s)", __func__, remoteRank,
+        "diagnostic: peer rank={:d} has {:d} matching communicator row(s)", remoteRank,
         static_cast<int32_t>(peerComms.value->size()));
     for (const auto& comm : *peerComms.value) {
-        HCCL_VM_ERROR("{} diagnostic:   peerCommId={:d}", __func__, comm.id);
+        HCCL_VM_ERROR("diagnostic:   peerCommId={:d}", comm.id);
     }
 }
 
@@ -765,15 +766,15 @@ static void LogReverseChannelDiagnostics(
     uint8_t forwardEngine, uint32_t forwardOrdinal)
 {
     HCCL_VM_ERROR(
-        "{} diagnostic: localCommId={:d}, localRank={:d}, remoteRank={:d}, forwardEngine={:d}, "
+        "diagnostic: localCommId={:d}, localRank={:d}, remoteRank={:d}, forwardEngine={:d}, "
         "forwardOrdinal={:d}, remoteCommId={:d}, localCommHash={:d}, localRankSize={:d}",
-        __func__, localComm.id, localRank, remoteRank, static_cast<int32_t>(forwardEngine), forwardOrdinal,
-        remoteCommId, localComm.comm_hash, localComm.rank_size);
+        localComm.id, localRank, remoteRank, static_cast<int32_t>(forwardEngine), forwardOrdinal, remoteCommId,
+        localComm.comm_hash, localComm.rank_size);
 
     LogPeerCommunicatorRows(localComm, remoteRank);
 
     if (remoteCommId == 0) {
-        HCCL_VM_ERROR("{} diagnostic: remote communicator not found", __func__);
+        HCCL_VM_ERROR("diagnostic: remote communicator not found");
         return;
     }
 
@@ -784,8 +785,7 @@ static void LogReverseChannelDiagnostics(
         LogChannelRows("same-comm candidate", *sameComm.value, REVERSE_CHANNEL_DIAG_MAX_ROWS);
     } else {
         HCCL_VM_ERROR(
-            "{} diagnostic: no channel under remoteCommId={:d} points to localRank={:d}", __func__, remoteCommId,
-            localRank);
+            "diagnostic: no channel under remoteCommId={:d} points to localRank={:d}", remoteCommId, localRank);
     }
 
     // 兜底扫描：全库中指向本端的 Channel，覆盖“对端建在了另一个 commId 下”的情况。
@@ -844,9 +844,9 @@ int32_t WaitForReverseChannelResource(
         }
         if (std::chrono::steady_clock::now() >= deadline) {
             HCCL_VM_ERROR(
-                "{} failed: reverse channel not ready after {:d}ms "
+                "failed: reverse channel not ready after {:d}ms "
                 "(remoteCommId={:d}, localRank={:d}, remoteRank={:d}), ret={:d}",
-                __func__, waitMaxMs, remoteCommId, localRank, remoteRank, static_cast<int32_t>(HCCL_E_NOT_FOUND));
+                waitMaxMs, remoteCommId, localRank, remoteRank, static_cast<int32_t>(HCCL_E_NOT_FOUND));
             LogReverseChannelDiagnostics(localComm, remoteCommId, localRank, remoteRank, engine, forwardOrdinal);
             return static_cast<int32_t>(HCCL_E_NOT_FOUND);
         }
@@ -865,7 +865,7 @@ int32_t GetReverseChannelNotifyId(
 {
     const auto localComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(localCommId);
     if (!localComm.ok()) {
-        HCCL_VM_ERROR("{} failed: local communicator={} not found", __func__, localCommId);
+        HCCL_VM_ERROR("failed: local communicator={} not found", localCommId);
         return static_cast<int32_t>(HCCL_E_NOT_FOUND);
     }
     uint64_t remoteCommId = 0;
@@ -874,8 +874,8 @@ int32_t GetReverseChannelNotifyId(
         *localComm, localRank, remoteRank, engine, forwardOrdinal, remoteCommId, reverseCh);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
         HCCL_VM_ERROR(
-            "{} failed: reverse channel not found (remoteCommId={:d}, localRank={:d}, remoteRank={:d}), ret={:d}",
-            __func__, remoteCommId, localRank, remoteRank, ret);
+            "failed: reverse channel not found (remoteCommId={:d}, localRank={:d}, remoteRank={:d}), ret={:d}",
+            remoteCommId, localRank, remoteRank, ret);
         return ret;
     }
     return GetChannelNotifyId(reverseCh, reverseCh.id, notifyIdx, notifyId);
@@ -948,7 +948,7 @@ int32_t ExpandBatchDescriptor(
                 desc.transferInfo.reduce.reduceOp));
             return static_cast<int32_t>(HCCL_SUCCESS);
         }
-        case TRANSFER_TYPE_WRITE_WITH_NOTIFY:
+        case TRANSFER_TYPE_WRITE_WITH_NOTIFY: {
             // 本端 src → 远端 dst 写入后，向远端发 notify（两段任务：MEM_CPY + NOTIFY_RECORD）
             if (desc.transferInfo.writeWithNotify.dst == nullptr || desc.transferInfo.writeWithNotify.src == nullptr) {
                 ret = static_cast<int32_t>(HCCL_E_PTR);
@@ -960,13 +960,19 @@ int32_t ExpandBatchDescriptor(
                 desc.transferInfo.writeWithNotify.notifyIdx, notifyId);
             if (ret != static_cast<int32_t>(HCCL_SUCCESS))
                 break;
+            HcclTaskMetaData notifyTask{};
+            ret = MakeNotifyTask(
+                HccLTaskMetaType::NOTIFY_RECORD, thread, localRank, localRank, remoteRank, notifyId, notifyTask);
+            if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
+                break;
+            }
             tasks.push_back(MakeCopyTask(
                 thread, localRank, localRank, desc.transferInfo.writeWithNotify.src, remoteRank,
                 desc.transferInfo.writeWithNotify.dst, desc.transferInfo.writeWithNotify.len));
-            tasks.push_back(
-                MakeNotifyTask(HccLTaskMetaType::NOTIFY_RECORD, thread, localRank, localRank, remoteRank, notifyId));
+            tasks.push_back(notifyTask);
             return static_cast<int32_t>(HCCL_SUCCESS);
-        case TRANSFER_TYPE_WRITE_REDUCE_WITH_NOTIFY:
+        }
+        case TRANSFER_TYPE_WRITE_REDUCE_WITH_NOTIFY: {
             // 本端 src → 远端 dst 归约写入后，向远端发 notify（两段任务：REDUCE + NOTIFY_RECORD）
             if (desc.transferInfo.writeReduceWithNotify.dst == nullptr
                 || desc.transferInfo.writeReduceWithNotify.src == nullptr) {
@@ -986,14 +992,20 @@ int32_t ExpandBatchDescriptor(
             if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
                 break;
             }
+            HcclTaskMetaData notifyTask{};
+            ret = MakeNotifyTask(
+                HccLTaskMetaType::NOTIFY_RECORD, thread, localRank, localRank, remoteRank, notifyId, notifyTask);
+            if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
+                break;
+            }
             tasks.push_back(MakeReduceTask(
                 thread, localRank, localRank, desc.transferInfo.writeReduceWithNotify.src, remoteRank,
                 desc.transferInfo.writeReduceWithNotify.dst, desc.transferInfo.writeReduceWithNotify.count * typeSize,
                 desc.transferInfo.writeReduceWithNotify.dataType, desc.transferInfo.writeReduceWithNotify.reduceOp));
-            tasks.push_back(
-                MakeNotifyTask(HccLTaskMetaType::NOTIFY_RECORD, thread, localRank, localRank, remoteRank, notifyId));
+            tasks.push_back(notifyTask);
             return static_cast<int32_t>(HCCL_SUCCESS);
-        case TRANSFER_TYPE_NOTIFY_RECORD:
+        }
+        case TRANSFER_TYPE_NOTIFY_RECORD: {
             // 仅记录一条本端→远端的 notify record
             ret = GetReverseChannelNotifyId(
                 thread.commId, localRank, remoteRank, channel.engine,
@@ -1002,9 +1014,15 @@ int32_t ExpandBatchDescriptor(
             if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
                 break;
             }
-            tasks.push_back(
-                MakeNotifyTask(HccLTaskMetaType::NOTIFY_RECORD, thread, localRank, localRank, remoteRank, notifyId));
+            HcclTaskMetaData notifyTask{};
+            ret = MakeNotifyTask(
+                HccLTaskMetaType::NOTIFY_RECORD, thread, localRank, localRank, remoteRank, notifyId, notifyTask);
+            if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
+                break;
+            }
+            tasks.push_back(notifyTask);
             return static_cast<int32_t>(HCCL_SUCCESS);
+        }
         case TRANSFER_TYPE_NOTIFY_WAIT:
         case TRANSFER_TYPE_NOTIFY_WAIT_DEFAULT:
             // 设备侧批量传输不支持纯 wait 类型
@@ -1014,7 +1032,7 @@ int32_t ExpandBatchDescriptor(
             ret = static_cast<int32_t>(HCCL_E_PARA);
             break;
     }
-    HCCL_VM_ERROR("{} failed: descIndex={:d}, transferType={:d}, ret={:d}", __func__, index, desc.transType, ret);
+    HCCL_VM_ERROR("failed: descIndex={:d}, transferType={:d}, ret={:d}", index, desc.transType, ret);
     return ret;
 }
 
@@ -1025,11 +1043,11 @@ int32_t
 CollectBatchTransfers(ThreadHandle thread, ChannelHandle channel, const HcommBatchTransferDesc* descs, uint32_t descNum)
 {
     if (descs == nullptr) {
-        HCCL_VM_ERROR("{} failed: transferDescs is nullptr, ret={:d}", __func__, static_cast<int32_t>(HCCL_E_PTR));
+        HCCL_VM_ERROR("failed: transferDescs is nullptr, ret={:d}", static_cast<int32_t>(HCCL_E_PTR));
         return static_cast<int32_t>(HCCL_E_PTR);
     }
     if (descNum == 0) {
-        HCCL_VM_ERROR("{} failed: transferDescNum=0, ret={:d}", __func__, static_cast<int32_t>(HCCL_E_PARA));
+        HCCL_VM_ERROR("failed: transferDescNum=0, ret={:d}", static_cast<int32_t>(HCCL_E_PARA));
         return static_cast<int32_t>(HCCL_E_PARA);
     }
     sim::runtime::HcclThread threadRes;
@@ -1038,9 +1056,7 @@ CollectBatchTransfers(ThreadHandle thread, ChannelHandle channel, const HcommBat
     uint32_t remoteRankId = 0;
     int32_t ret = GetChannelTaskContext(thread, channel, threadRes, channelRes, rankId, remoteRankId);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR(
-            "{} failed: GetChannelTaskContext returned {:d}, thread={:d}, channel={:d}", __func__, ret, thread,
-            channel);
+        HCCL_VM_ERROR("failed: GetChannelTaskContext returned {:d}, thread={:d}, channel={:d}", ret, thread, channel);
         return ret;
     }
 
@@ -1051,28 +1067,27 @@ CollectBatchTransfers(ThreadHandle thread, ChannelHandle channel, const HcommBat
             ret = ExpandBatchDescriptor(descs[i], i, threadRes, channelRes, rankId, remoteRankId, tasks);
             if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
                 HCCL_VM_ERROR(
-                    "{} failed: ExpandBatchDescriptor returned {:d}, descIndex={:d}, thread={:d}, channel={:d}",
-                    __func__, ret, i, thread, channel);
+                    "failed: ExpandBatchDescriptor returned {:d}, descIndex={:d}, thread={:d}, channel={:d}", ret, i,
+                    thread, channel);
                 return ret;
             }
         }
     } catch (const std::bad_alloc&) {
         HCCL_VM_ERROR(
-            "{} failed: transferDescNum={:d}, allocation failed, ret={:d}", __func__, descNum,
-            static_cast<int32_t>(HCCL_E_MEMORY));
+            "failed: transferDescNum={:d}, allocation failed, ret={:d}", descNum, static_cast<int32_t>(HCCL_E_MEMORY));
         return static_cast<int32_t>(HCCL_E_MEMORY);
     }
     for (const auto& task : tasks) {
         ret = InsertCollectedTask(task);
         if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
             HCCL_VM_ERROR(
-                "{} failed: InsertCollectedTask returned {:d}, taskType={:d}, thread={:d}, channel={:d}", __func__, ret,
+                "failed: InsertCollectedTask returned {:d}, taskType={:d}, thread={:d}, channel={:d}", ret,
                 static_cast<int32_t>(task.taskType), thread, channel);
             return ret;
         }
     }
     HCCL_VM_INFO(
-        "{} success, thread={:d}, channel={:d}, transferDescNum={:d}, taskNum={:d}", __func__, thread, channel, descNum,
+        "success, thread={:d}, channel={:d}, transferDescNum={:d}, taskNum={:d}", thread, channel, descNum,
         tasks.size());
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
@@ -1095,10 +1110,10 @@ extern "C" {
  */
 int32_t HcommAcquireComm(const char* commId)
 {
-    HCCL_VM_INFO("{}: commId={}", __func__, commId == nullptr ? "(null)" : commId);
+    HCCL_VM_INFO("commId={}", commId == nullptr ? "(null)" : commId);
 
     if (commId == nullptr) {
-        HCCL_VM_ERROR("{} failed: commId is nullptr, ret={:d}", __func__, static_cast<int32_t>(HCCL_E_PTR));
+        HCCL_VM_ERROR("failed: commId is nullptr, ret={:d}", static_cast<int32_t>(HCCL_E_PTR));
         return static_cast<int32_t>(HCCL_E_PTR);
     }
 
@@ -1106,12 +1121,11 @@ int32_t HcommAcquireComm(const char* commId)
     auto communicators = sim::runtime::Db::GetByPred<sim::runtime::Communicator>(
         HcclSim::Storage::Eq(&sim::runtime::Communicator::comm_id, std::string(commId)));
     if (!communicators.ok() || !communicators.value.has_value() || communicators.value->empty()) {
-        HCCL_VM_ERROR(
-            "{} failed: commId={} not found, ret={:d}", __func__, commId, static_cast<int32_t>(HCCL_E_NOT_FOUND));
+        HCCL_VM_ERROR("failed: commId={} not found, ret={:d}", commId, static_cast<int32_t>(HCCL_E_NOT_FOUND));
         return static_cast<int32_t>(HCCL_E_NOT_FOUND);
     }
 
-    HCCL_VM_INFO("{} success, commId={}, communicatorId={:d}", __func__, commId, communicators.value->front().id);
+    HCCL_VM_INFO("success, commId={}, communicatorId={:d}", commId, communicators.value->front().id);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -1127,22 +1141,21 @@ int32_t HcommAcquireComm(const char* commId)
  */
 int32_t HcommReleaseComm(const char* commId)
 {
-    HCCL_VM_INFO("{}: commId={}", __func__, commId == nullptr ? "(null)" : commId);
+    HCCL_VM_INFO("commId={}", commId == nullptr ? "(null)" : commId);
 
     if (commId == nullptr) {
-        HCCL_VM_ERROR("{} failed: commId is nullptr, ret={:d}", __func__, static_cast<int32_t>(HCCL_E_PTR));
+        HCCL_VM_ERROR("failed: commId is nullptr, ret={:d}", static_cast<int32_t>(HCCL_E_PTR));
         return static_cast<int32_t>(HCCL_E_PTR);
     }
 
     auto communicators = sim::runtime::Db::GetByPred<sim::runtime::Communicator>(
         HcclSim::Storage::Eq(&sim::runtime::Communicator::comm_id, std::string(commId)));
     if (!communicators.ok() || !communicators.value.has_value() || communicators.value->empty()) {
-        HCCL_VM_ERROR(
-            "{} failed: commId={} not found, ret={:d}", __func__, commId, static_cast<int32_t>(HCCL_E_NOT_FOUND));
+        HCCL_VM_ERROR("failed: commId={} not found, ret={:d}", commId, static_cast<int32_t>(HCCL_E_NOT_FOUND));
         return static_cast<int32_t>(HCCL_E_NOT_FOUND);
     }
 
-    HCCL_VM_INFO("{} success, commId={}, communicatorId={:d}", __func__, commId, communicators.value->front().id);
+    HCCL_VM_INFO("success, commId={}, communicatorId={:d}", commId, communicators.value->front().id);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -1161,7 +1174,7 @@ int32_t HcommReleaseComm(const char* commId)
 int32_t HcommBatchModeStart(const char* batchTag)
 {
     const char* effectiveTag = (batchTag == nullptr) ? "" : batchTag;
-    HCCL_VM_INFO("{} success, batchTag={}", __func__, effectiveTag);
+    HCCL_VM_INFO("success, batchTag={}", effectiveTag);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -1180,7 +1193,7 @@ int32_t HcommBatchModeStart(const char* batchTag)
 int32_t HcommBatchModeEnd(const char* batchTag)
 {
     const char* effectiveTag = (batchTag == nullptr) ? "" : batchTag;
-    HCCL_VM_INFO("{} success, batchTag={}", __func__, effectiveTag);
+    HCCL_VM_INFO("success, batchTag={}", effectiveTag);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -1202,15 +1215,14 @@ int32_t HcommBatchModeEnd(const char* batchTag)
  */
 int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThread, uint32_t dstNotifyIdx)
 {
-    HCCL_VM_INFO("{}: thread={:d}, dstThread={:d}, dstNotifyIdx={:d}", __func__, thread, dstThread, dstNotifyIdx);
+    HCCL_VM_INFO("thread={:d}, dstThread={:d}, dstNotifyIdx={:d}", thread, dstThread, dstNotifyIdx);
 
     // 【核心步骤 1】校验源线程资源（任务记录在源线程 stream 上）
     sim::runtime::HcclThread srcThread{};
     int32_t ret = GetThreadResource(thread, srcThread);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
         HCCL_VM_ERROR(
-            "{} failed: GetThreadResource(src) returned {:d}, thread={:d}, dstThread={:d}", __func__, ret, thread,
-            dstThread);
+            "failed: GetThreadResource(src) returned {:d}, thread={:d}, dstThread={:d}", ret, thread, dstThread);
         return ret;
     }
 
@@ -1221,8 +1233,7 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
     ret = GetThreadResource(dstThread, dstThreadRes);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
         HCCL_VM_ERROR(
-            "{} failed: GetThreadResource(dst) returned {:d}, thread={:d}, dstThread={:d}", __func__, ret, thread,
-            dstThread);
+            "failed: GetThreadResource(dst) returned {:d}, thread={:d}, dstThread={:d}", ret, thread, dstThread);
         return ret;
     }
 
@@ -1239,8 +1250,8 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
         }
     } else if (dstNotifyIdx >= dstThreadRes.notifyNum || dstNotifyIdx >= MAX_NOTIFY_PER_THREAD) {
         HCCL_VM_ERROR(
-            "{} failed: dstNotifyIdx={:d} out of range (notifyNum={:d}), thread={:d}, dstThread={:d}, ret={:d}",
-            __func__, dstNotifyIdx, dstThreadRes.notifyNum, thread, dstThread, static_cast<int32_t>(HCCL_E_PTR));
+            "failed: dstNotifyIdx={:d} out of range (notifyNum={:d}), thread={:d}, dstThread={:d}, ret={:d}",
+            dstNotifyIdx, dstThreadRes.notifyNum, thread, dstThread, static_cast<int32_t>(HCCL_E_PTR));
         return static_cast<int32_t>(HCCL_E_PTR);
     } else {
         notifyIdVal = static_cast<uint64_t>(dstThreadRes.notifyId[dstNotifyIdx]);
@@ -1256,16 +1267,16 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
     uint32_t curRank = 0;
     ret = GetThreadTaskPosition(srcThread, thread, curRank);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR("{} failed: GetThreadTaskPosition returned {:d}, thread={:d}", __func__, ret, thread);
+        HCCL_VM_ERROR("failed: GetThreadTaskPosition returned {:d}, thread={:d}", ret, thread);
         return ret;
     }
 
     // 跨通信域用法未被真实实现显式禁止，仅告警
     if (srcThread.commId != dstThreadRes.commId) {
         HCCL_VM_WARN(
-            "{}: src commId={:d} differs from dst commId={:d}, "
+            "src commId={:d} differs from dst commId={:d}, "
             "thread={:d}, dstThread={:d}",
-            __func__, srcThread.commId, dstThreadRes.commId, thread, dstThread);
+            srcThread.commId, dstThreadRes.commId, thread, dstThread);
     }
 
     // 【核心步骤 4】构建 NOTIFY_RECORD 任务元数据
@@ -1277,7 +1288,7 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
 
     if (sim::runtime::GetDeviceIdByCommRank(srcThread.commId, curRank, taskMetaData.taskData.notify.srcDeviceId)
         != ACL_SUCCESS) {
-        HCCL_VM_ERROR("{}: cannot map commId={:d}, rankId={:d} to deviceId", __func__, srcThread.commId, curRank);
+        HCCL_VM_ERROR("cannot map commId={:d}, rankId={:d} to deviceId", srcThread.commId, curRank);
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
@@ -1290,9 +1301,9 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
     const int32_t insertRet = InsertCollectedTask(taskMetaData);
     if (insertRet != 0) {
         HCCL_VM_ERROR(
-            "{} failed: InsertTaskToCollectionDev failed, "
+            "failed: InsertTaskToCollectionDev failed, "
             "insertRet={:d}, ret={:d}",
-            __func__, insertRet, static_cast<int32_t>(HCCL_E_INTERNAL));
+            insertRet, static_cast<int32_t>(HCCL_E_INTERNAL));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
@@ -1322,15 +1333,13 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
  */
 int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, uint32_t timeOut)
 {
-    HCCL_VM_INFO("{}: thread={:d}, notifyIdx={:d}, timeout={:d}", __func__, thread, notifyIdx, timeOut);
+    HCCL_VM_INFO("thread={:d}, notifyIdx={:d}, timeout={:d}", thread, notifyIdx, timeOut);
 
     // 【核心步骤 1】校验等待方线程资源
     sim::runtime::HcclThread threadRes{};
     int32_t ret = GetThreadResource(thread, threadRes);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR(
-            "{} failed: GetThreadResource returned {:d}, thread={:d}, notifyIdx={:d}", __func__, ret, thread,
-            notifyIdx);
+        HCCL_VM_ERROR("failed: GetThreadResource returned {:d}, thread={:d}, notifyIdx={:d}", ret, thread, notifyIdx);
         return ret;
     }
 
@@ -1349,7 +1358,7 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
         }
     } else if (notifyIdx >= threadRes.notifyNum || notifyIdx >= MAX_NOTIFY_PER_THREAD) {
         HCCL_VM_ERROR(
-            "{} failed: notifyIdx={:d} out of range (notifyNum={:d}), thread={:d}, ret={:d}", __func__, notifyIdx,
+            "failed: notifyIdx={:d} out of range (notifyNum={:d}), thread={:d}, ret={:d}", notifyIdx,
             threadRes.notifyNum, thread, static_cast<int32_t>(HCCL_E_PTR));
         return static_cast<int32_t>(HCCL_E_PTR);
     } else {
@@ -1366,7 +1375,7 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
     uint32_t curRank = 0;
     ret = GetThreadTaskPosition(threadRes, thread, curRank);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR("{} failed: GetThreadTaskPosition returned {:d}, thread={:d}", __func__, ret, thread);
+        HCCL_VM_ERROR("failed: GetThreadTaskPosition returned {:d}, thread={:d}", ret, thread);
         return ret;
     }
 
@@ -1379,7 +1388,7 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
 
     if (sim::runtime::GetDeviceIdByCommRank(threadRes.commId, curRank, taskMetaData.taskData.notify.srcDeviceId)
         != ACL_SUCCESS) {
-        HCCL_VM_ERROR("{}: cannot map commId={:d}, rankId={:d} to deviceId", __func__, threadRes.commId, curRank);
+        HCCL_VM_ERROR("cannot map commId={:d}, rankId={:d} to deviceId", threadRes.commId, curRank);
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
     taskMetaData.taskData.notify.notifyId
@@ -1391,9 +1400,9 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
     const int32_t insertRet = InsertCollectedTask(taskMetaData);
     if (insertRet != 0) {
         HCCL_VM_ERROR(
-            "{} failed: InsertTaskToCollectionDev failed, "
+            "failed: InsertTaskToCollectionDev failed, "
             "insertRet={:d}, ret={:d}",
-            __func__, insertRet, static_cast<int32_t>(HCCL_E_INTERNAL));
+            insertRet, static_cast<int32_t>(HCCL_E_INTERNAL));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
@@ -1438,14 +1447,13 @@ int32_t HcommThreadNotifyWaitOnThreadWithDefaultTimeout(ThreadHandle thread, uin
  */
 int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle channel, uint32_t remoteNotifyIdx)
 {
-    HCCL_VM_INFO("{}: thread={:d}, channel={:d}, remoteNotifyIdx={:d}", __func__, thread, channel, remoteNotifyIdx);
+    HCCL_VM_INFO("thread={:d}, channel={:d}, remoteNotifyIdx={:d}", thread, channel, remoteNotifyIdx);
 
     // 【核心步骤 1】校验线程资源并获取所属通信域与 stream
     sim::runtime::HcclThread threadRes{};
     int32_t ret = GetThreadResource(thread, threadRes);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR(
-            "{} failed: GetThreadResource returned {:d}, thread={:d}, channel={:d}", __func__, ret, thread, channel);
+        HCCL_VM_ERROR("failed: GetThreadResource returned {:d}, thread={:d}, channel={:d}", ret, thread, channel);
         return ret;
     }
 
@@ -1453,7 +1461,7 @@ int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle chan
     uint32_t curRank = 0;
     ret = GetThreadTaskPosition(threadRes, thread, curRank);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR("{} failed: GetThreadTaskPosition returned {:d}, thread={:d}", __func__, ret, thread);
+        HCCL_VM_ERROR("failed: GetThreadTaskPosition returned {:d}, thread={:d}", ret, thread);
         return ret;
     }
 
@@ -1461,15 +1469,14 @@ int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle chan
     sim::runtime::HcclChannel channelResource{};
     ret = GetChannelResource(channel, channelResource);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR(
-            "{} failed: GetChannelResource returned {:d}, thread={:d}, channel={:d}", __func__, ret, thread, channel);
+        HCCL_VM_ERROR("failed: GetChannelResource returned {:d}, thread={:d}, channel={:d}", ret, thread, channel);
         return ret;
     }
     // 校验 remoteRankId 在通信域 rankSize 范围内
     auto communicator = sim::runtime::Db::GetById<sim::runtime::Communicator>(threadRes.commId);
     if (!communicator.ok()) {
         HCCL_VM_ERROR(
-            "{} failed: communicator={:d} not found, thread={:d}, ret={:d}", __func__, threadRes.commId, thread,
+            "failed: communicator={:d} not found, thread={:d}, ret={:d}", threadRes.commId, thread,
             static_cast<int32_t>(HCCL_E_NOT_FOUND));
         return static_cast<int32_t>(HCCL_E_NOT_FOUND);
     }
@@ -1477,7 +1484,7 @@ int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle chan
     if (channelResource.remoteRankId > std::numeric_limits<uint32_t>::max()
         || channelResource.remoteRankId >= communicator->rank_size) {
         HCCL_VM_ERROR(
-            "{} failed: remoteRankId={:d} >= rankSize={:d}, thread={:d}, channel={:d}, ret={:d}", __func__,
+            "failed: remoteRankId={:d} >= rankSize={:d}, thread={:d}, channel={:d}, ret={:d}",
             channelResource.remoteRankId, communicator->rank_size, thread, channel, static_cast<int32_t>(HCCL_E_PARA));
         return static_cast<int32_t>(HCCL_E_PARA);
     }
@@ -1502,26 +1509,24 @@ int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle chan
         *communicator, curRank, remoteRankId, channelResource.engine, forwardOrdinal, remoteCommId, reverseCh);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
         HCCL_VM_ERROR(
-            "{} failed: reverse channel not found "
+            "failed: reverse channel not found "
             "(remoteCommId={:d}, curRank={:d}, remoteRankId={:d}), thread={:d}, channel={:d}, ret={:d}",
-            __func__, remoteCommId, curRank, remoteRankId, thread, channel, ret);
+            remoteCommId, curRank, remoteRankId, thread, channel, ret);
         return ret;
     }
     if (remoteNotifyIdx >= reverseCh.notifyNum || remoteNotifyIdx >= MAX_NOTIFY_PER_CHANNEL) {
         HCCL_VM_ERROR(
-            "{} failed: remoteNotifyIdx={:d} out of range "
+            "failed: remoteNotifyIdx={:d} out of range "
             "(reverseChannel.notifyNum={:d}, reverseChannel={:d}), thread={:d}, channel={:d}, ret={:d}",
-            __func__, remoteNotifyIdx, reverseCh.notifyNum, reverseCh.id, thread, channel,
-            static_cast<int32_t>(HCCL_E_PARA));
+            remoteNotifyIdx, reverseCh.notifyNum, reverseCh.id, thread, channel, static_cast<int32_t>(HCCL_E_PARA));
         return static_cast<int32_t>(HCCL_E_PARA);
     }
     uint64_t notifyIdVal = reverseCh.notifyId[remoteNotifyIdx];
     if (notifyIdVal == 0 || !sim::runtime::Db::GetById<sim::runtime::Notify>(notifyIdVal).ok()) {
         HCCL_VM_ERROR(
-            "{} failed: notifyId={:d} not found in DB "
+            "failed: notifyId={:d} not found in DB "
             "(reverseChannel={:d}, remoteNotifyIdx={:d}), thread={:d}, channel={:d}, ret={:d}",
-            __func__, notifyIdVal, reverseCh.id, remoteNotifyIdx, thread, channel,
-            static_cast<int32_t>(HCCL_E_NOT_FOUND));
+            notifyIdVal, reverseCh.id, remoteNotifyIdx, thread, channel, static_cast<int32_t>(HCCL_E_NOT_FOUND));
         return static_cast<int32_t>(HCCL_E_NOT_FOUND);
     }
 
@@ -1537,8 +1542,7 @@ int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle chan
         || sim::runtime::GetDeviceIdByCommRank(threadRes.commId, remoteRankId, taskMetaData.taskData.notify.dstDeviceId)
                != ACL_SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: cannot map deviceId, commId={:d}, curRank={:d}, remoteRank={:d}", __func__, threadRes.commId, curRank,
-            remoteRankId);
+            "cannot map deviceId, commId={:d}, curRank={:d}, remoteRank={:d}", threadRes.commId, curRank, remoteRankId);
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
     // notifyId 以“发起 record 的卡(curRank)”作 rank 分量，与南向 identity.rankId 口径一致。
@@ -1550,17 +1554,16 @@ int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle chan
     const int32_t insertRet = InsertCollectedTask(taskMetaData);
     if (insertRet != 0) {
         HCCL_VM_ERROR(
-            "{} failed: InsertTaskToCollectionDev failed, "
+            "failed: InsertTaskToCollectionDev failed, "
             "insertRet={:d}, ret={:d}",
-            __func__, insertRet, static_cast<int32_t>(HCCL_E_INTERNAL));
+            insertRet, static_cast<int32_t>(HCCL_E_INTERNAL));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, channel={:d}, "
+        "success, thread={:d}, channel={:d}, "
         "remoteRank={:d}, remoteNotifyIdx={:d}, commId={:d}, rankId={:d}, streamId={:d}, notifyId={:d}",
-        __func__, thread, channel, remoteRankId, remoteNotifyIdx, threadRes.commId, curRank, threadRes.streamId,
-        notifyIdVal);
+        thread, channel, remoteRankId, remoteNotifyIdx, threadRes.commId, curRank, threadRes.streamId, notifyIdVal);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -1583,16 +1586,15 @@ HcommChannelNotifyWaitOnThreadWithDefaultTimeout(ThreadHandle thread, ChannelHan
 {
     const uint32_t timeOut = DEFAULT_NOTIFY_WAIT_TIMEOUT;
     HCCL_VM_INFO(
-        "{}: thread={:d}, channel={:d}, "
+        "thread={:d}, channel={:d}, "
         "localNotifyIdx={:d}, timeOut={:d}",
-        __func__, thread, channel, localNotifyIdx, timeOut);
+        thread, channel, localNotifyIdx, timeOut);
 
     // 【核心步骤 1】校验线程资源并获取所属通信域与 stream
     sim::runtime::HcclThread threadRes{};
     int32_t ret = GetThreadResource(thread, threadRes);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR(
-            "{} failed: GetThreadResource returned {:d}, thread={:d}, channel={:d}", __func__, ret, thread, channel);
+        HCCL_VM_ERROR("failed: GetThreadResource returned {:d}, thread={:d}, channel={:d}", ret, thread, channel);
         return ret;
     }
 
@@ -1600,7 +1602,7 @@ HcommChannelNotifyWaitOnThreadWithDefaultTimeout(ThreadHandle thread, ChannelHan
     uint32_t curRank = 0;
     ret = GetThreadTaskPosition(threadRes, thread, curRank);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR("{} failed: GetThreadTaskPosition returned {:d}, thread={:d}", __func__, ret, thread);
+        HCCL_VM_ERROR("failed: GetThreadTaskPosition returned {:d}, thread={:d}", ret, thread);
         return ret;
     }
 
@@ -1608,22 +1610,21 @@ HcommChannelNotifyWaitOnThreadWithDefaultTimeout(ThreadHandle thread, ChannelHan
     sim::runtime::HcclChannel channelResource{};
     ret = GetChannelResource(channel, channelResource);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR(
-            "{} failed: GetChannelResource returned {:d}, thread={:d}, channel={:d}", __func__, ret, thread, channel);
+        HCCL_VM_ERROR("failed: GetChannelResource returned {:d}, thread={:d}, channel={:d}", ret, thread, channel);
         return ret;
     }
     // 校验 remoteRankId 在通信域 rankSize 范围内
     auto communicator = sim::runtime::Db::GetById<sim::runtime::Communicator>(threadRes.commId);
     if (!communicator.ok()) {
         HCCL_VM_ERROR(
-            "{} failed: communicator={:d} not found, thread={:d}, ret={:d}", __func__, threadRes.commId, thread,
+            "failed: communicator={:d} not found, thread={:d}, ret={:d}", threadRes.commId, thread,
             static_cast<int32_t>(HCCL_E_NOT_FOUND));
         return static_cast<int32_t>(HCCL_E_NOT_FOUND);
     }
     if (channelResource.remoteRankId > std::numeric_limits<uint32_t>::max()
         || channelResource.remoteRankId >= communicator->rank_size) {
         HCCL_VM_ERROR(
-            "{} failed: remoteRankId={:d} >= rankSize={:d}, thread={:d}, channel={:d}, ret={:d}", __func__,
+            "failed: remoteRankId={:d} >= rankSize={:d}, thread={:d}, channel={:d}, ret={:d}",
             channelResource.remoteRankId, communicator->rank_size, thread, channel, static_cast<int32_t>(HCCL_E_PARA));
         return static_cast<int32_t>(HCCL_E_PARA);
     }
@@ -1632,15 +1633,15 @@ HcommChannelNotifyWaitOnThreadWithDefaultTimeout(ThreadHandle thread, ChannelHan
     // 【核心步骤 4】解析本地通知 ID 并校验在 DB 中存在
     if (localNotifyIdx >= channelResource.notifyNum || localNotifyIdx >= MAX_NOTIFY_PER_CHANNEL) {
         HCCL_VM_ERROR(
-            "{} failed: localNotifyIdx={:d} out of range (notifyNum={:d}), thread={:d}, channel={:d}, ret={:d}",
-            __func__, localNotifyIdx, channelResource.notifyNum, thread, channel, static_cast<int32_t>(HCCL_E_PARA));
+            "failed: localNotifyIdx={:d} out of range (notifyNum={:d}), thread={:d}, channel={:d}, ret={:d}",
+            localNotifyIdx, channelResource.notifyNum, thread, channel, static_cast<int32_t>(HCCL_E_PARA));
         return static_cast<int32_t>(HCCL_E_PARA);
     }
     uint64_t notifyIdVal = channelResource.notifyId[localNotifyIdx];
     if (notifyIdVal == 0 || !sim::runtime::Db::GetById<sim::runtime::Notify>(notifyIdVal).ok()) {
         HCCL_VM_ERROR(
-            "{} failed: notifyId={:d} not found in DB, thread={:d}, channel={:d}, localNotifyIdx={:d}, ret={:d}",
-            __func__, notifyIdVal, thread, channel, localNotifyIdx, static_cast<int32_t>(HCCL_E_NOT_FOUND));
+            "failed: notifyId={:d} not found in DB, thread={:d}, channel={:d}, localNotifyIdx={:d}, ret={:d}",
+            notifyIdVal, thread, channel, localNotifyIdx, static_cast<int32_t>(HCCL_E_NOT_FOUND));
         return static_cast<int32_t>(HCCL_E_NOT_FOUND);
     }
 
@@ -1656,8 +1657,7 @@ HcommChannelNotifyWaitOnThreadWithDefaultTimeout(ThreadHandle thread, ChannelHan
         || sim::runtime::GetDeviceIdByCommRank(threadRes.commId, curRank, taskMetaData.taskData.notify.dstDeviceId)
                != ACL_SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: cannot map deviceId, commId={:d}, curRank={:d}, remoteRank={:d}", __func__, threadRes.commId, curRank,
-            remoteRankId);
+            "cannot map deviceId, commId={:d}, curRank={:d}, remoteRank={:d}", threadRes.commId, curRank, remoteRankId);
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
     // notifyId 以“发起 record 的卡(remoteRankId)”作 rank 分量，与 record 侧配对。
@@ -1669,17 +1669,16 @@ HcommChannelNotifyWaitOnThreadWithDefaultTimeout(ThreadHandle thread, ChannelHan
     const int32_t insertRet = InsertCollectedTask(taskMetaData);
     if (insertRet != 0) {
         HCCL_VM_ERROR(
-            "{} failed: InsertTaskToCollectionDev failed, "
+            "failed: InsertTaskToCollectionDev failed, "
             "insertRet={:d}, ret={:d}",
-            __func__, insertRet, static_cast<int32_t>(HCCL_E_INTERNAL));
+            insertRet, static_cast<int32_t>(HCCL_E_INTERNAL));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, channel={:d}, "
+        "success, thread={:d}, channel={:d}, "
         "remoteRank={:d}, localNotifyIdx={:d}, commId={:d}, rankId={:d}, streamId={:d}, notifyId={:d}",
-        __func__, thread, channel, remoteRankId, localNotifyIdx, threadRes.commId, curRank, threadRes.streamId,
-        notifyIdVal);
+        thread, channel, remoteRankId, localNotifyIdx, threadRes.commId, curRank, threadRes.streamId, notifyIdVal);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -1700,8 +1699,7 @@ int32_t
 HcommChannelNotifyWaitOnThread(ThreadHandle thread, ChannelHandle channel, uint32_t localNotifyIdx, uint32_t timeOut)
 {
     HCCL_VM_INFO(
-        "{}: thread={:d}, channel={:d}, localNotifyIdx={:d}, timeOut={:d}", __func__, thread, channel, localNotifyIdx,
-        timeOut);
+        "thread={:d}, channel={:d}, localNotifyIdx={:d}, timeOut={:d}", thread, channel, localNotifyIdx, timeOut);
     return HcommChannelNotifyWaitOnThreadWithDefaultTimeout(thread, channel, localNotifyIdx);
 }
 
@@ -1723,7 +1721,7 @@ HcommChannelNotifyWaitOnThread(ThreadHandle thread, ChannelHandle channel, uint3
 int32_t HcommBatchTransferOnThread(
     ThreadHandle thread, ChannelHandle channel, const HcommBatchTransferDesc* transferDescs, uint32_t transferDescNum)
 {
-    HCCL_VM_INFO("{}: thread={:d}, channel={:d}, transferDescNum={:d}", __func__, thread, channel, transferDescNum);
+    HCCL_VM_INFO("thread={:d}, channel={:d}, transferDescNum={:d}", thread, channel, transferDescNum);
     // 内部路径先全量校验并展开描述符，再按顺序写入任务表。
     return CollectBatchTransfers(thread, channel, transferDescs, transferDescNum);
 }
@@ -1747,7 +1745,7 @@ int32_t HcclHcommBatchTransferOnThread(
     ThreadHandle thread, ChannelHandle channel, const HcclHcommBatchTransferDesc* transferDescs,
     uint32_t transferDescNum)
 {
-    HCCL_VM_INFO("{}: thread={:d}, channel={:d}, transferDescNum={:d}", __func__, thread, channel, transferDescNum);
+    HCCL_VM_INFO("thread={:d}, channel={:d}, transferDescNum={:d}", thread, channel, transferDescNum);
     // HCCL私有描述符已由静态断言证明与HComm ABI一致，调用内部采集路径。
     return CollectBatchTransfers(
         thread, channel, reinterpret_cast<const HcommBatchTransferDesc*>(transferDescs), transferDescNum);
@@ -1772,12 +1770,11 @@ int32_t HcclHcommBatchTransferOnThread(
 int32_t HcommWriteOnThread(ThreadHandle thread, ChannelHandle channel, void* dst, const void* src, uint64_t len)
 {
     if (dst == nullptr || src == nullptr || len == 0u) {
-        HCCL_VM_ERROR("{}: invalid parameter, dst={:p}, src={:p}, len={:d}", __func__, dst, src, len);
+        HCCL_VM_ERROR("invalid parameter, dst={:p}, src={:p}, len={:d}", dst, src, len);
         return static_cast<int32_t>(HCCL_E_PARA);
     }
 
-    HCCL_VM_INFO(
-        "{}: thread={:d}, channel={:d}, dst={:p}, src={:p}, len={:d}", __func__, thread, channel, dst, src, len);
+    HCCL_VM_INFO("thread={:d}, channel={:d}, dst={:p}, src={:p}, len={:d}", thread, channel, dst, src, len);
 
     // 【核心步骤 1】解析线程/通道资源，获取当前 rank 与远端 rank
     sim::runtime::HcclThread threadRes{};
@@ -1786,9 +1783,7 @@ int32_t HcommWriteOnThread(ThreadHandle thread, ChannelHandle channel, void* dst
     uint32_t remoteRankId = 0;
     int32_t ret = GetChannelTaskContext(thread, channel, threadRes, channelRes, curRank, remoteRankId);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR(
-            "{} failed: GetChannelTaskContext returned {:d}, thread={:d}, channel={:d}", __func__, ret, thread,
-            channel);
+        HCCL_VM_ERROR("failed: GetChannelTaskContext returned {:d}, thread={:d}, channel={:d}", ret, thread, channel);
         return ret;
     }
 
@@ -1798,15 +1793,14 @@ int32_t HcommWriteOnThread(ThreadHandle thread, ChannelHandle channel, void* dst
     // 【核心步骤 3】插入任务到集合
     ret = InsertCollectedTask(task);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR(
-            "{} failed: InsertCollectedTask returned {:d}, thread={:d}, channel={:d}", __func__, ret, thread, channel);
+        HCCL_VM_ERROR("failed: InsertCollectedTask returned {:d}, thread={:d}, channel={:d}", ret, thread, channel);
         return ret;
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, channel={:d}, commId={:d}, rankId={:d}, "
+        "success, thread={:d}, channel={:d}, commId={:d}, rankId={:d}, "
         "streamId={:d}, remoteRank={:d}, src={:p}, dst={:p}, len={:d}",
-        __func__, thread, channel, threadRes.commId, curRank, threadRes.streamId, remoteRankId, src, dst, len);
+        thread, channel, threadRes.commId, curRank, threadRes.streamId, remoteRankId, src, dst, len);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -1829,12 +1823,11 @@ int32_t HcommWriteOnThread(ThreadHandle thread, ChannelHandle channel, void* dst
 int32_t HcommReadOnThread(ThreadHandle thread, ChannelHandle channel, void* dst, const void* src, uint64_t len)
 {
     if (dst == nullptr || src == nullptr || len == 0u) {
-        HCCL_VM_ERROR("{}: invalid parameter, dst={:p}, src={:p}, len={:d}", __func__, dst, src, len);
+        HCCL_VM_ERROR("invalid parameter, dst={:p}, src={:p}, len={:d}", dst, src, len);
         return static_cast<int32_t>(HCCL_E_PARA);
     }
 
-    HCCL_VM_INFO(
-        "{}: thread={:d}, channel={:d}, dst={:p}, src={:p}, len={:d}", __func__, thread, channel, dst, src, len);
+    HCCL_VM_INFO("thread={:d}, channel={:d}, dst={:p}, src={:p}, len={:d}", thread, channel, dst, src, len);
 
     // 【核心步骤 1】解析线程/通道资源，获取当前 rank 与远端 rank
     sim::runtime::HcclThread threadRes{};
@@ -1843,9 +1836,7 @@ int32_t HcommReadOnThread(ThreadHandle thread, ChannelHandle channel, void* dst,
     uint32_t remoteRankId = 0;
     int32_t ret = GetChannelTaskContext(thread, channel, threadRes, channelRes, curRank, remoteRankId);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR(
-            "{} failed: GetChannelTaskContext returned {:d}, thread={:d}, channel={:d}", __func__, ret, thread,
-            channel);
+        HCCL_VM_ERROR("failed: GetChannelTaskContext returned {:d}, thread={:d}, channel={:d}", ret, thread, channel);
         return ret;
     }
 
@@ -1855,15 +1846,14 @@ int32_t HcommReadOnThread(ThreadHandle thread, ChannelHandle channel, void* dst,
     // 【核心步骤 3】插入任务到集合
     ret = InsertCollectedTask(task);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR(
-            "{} failed: InsertCollectedTask returned {:d}, thread={:d}, channel={:d}", __func__, ret, thread, channel);
+        HCCL_VM_ERROR("failed: InsertCollectedTask returned {:d}, thread={:d}, channel={:d}", ret, thread, channel);
         return ret;
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, channel={:d}, commId={:d}, rankId={:d}, "
+        "success, thread={:d}, channel={:d}, commId={:d}, rankId={:d}, "
         "streamId={:d}, remoteRank={:d}, src={:p}, dst={:p}, len={:d}",
-        __func__, thread, channel, threadRes.commId, curRank, threadRes.streamId, remoteRankId, src, dst, len);
+        thread, channel, threadRes.commId, curRank, threadRes.streamId, remoteRankId, src, dst, len);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -1890,22 +1880,22 @@ int32_t HcommWriteReduceOnThread(
     HcommReduceOp reduceOp)
 {
     if (dst == nullptr || src == nullptr || count == 0u) {
-        HCCL_VM_ERROR("{}: invalid parameter, dst={:p}, src={:p}, count={:d}", __func__, dst, src, count);
+        HCCL_VM_ERROR("invalid parameter, dst={:p}, src={:p}, count={:d}", dst, src, count);
         return static_cast<int32_t>(HCCL_E_PARA);
     }
 
     HCCL_VM_INFO(
-        "{}: thread={:d}, channel={:d}, dst={:p}, src={:p}, "
+        "thread={:d}, channel={:d}, dst={:p}, src={:p}, "
         "count={:d}, dataType={:d}, reduceOp={:d}",
-        __func__, thread, channel, dst, src, count, dataType, reduceOp);
+        thread, channel, dst, src, count, dataType, reduceOp);
 
     // 【核心步骤 1】按A5支持矩阵校验数据类型、归约操作，并取得元素字节数
     uint32_t typeSize = 0;
     int32_t ret = ValidateA5Reduce(dataType, reduceOp, count, typeSize);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
         HCCL_VM_ERROR(
-            "{} failed: ValidateA5Reduce returned {:d}, thread={:d}, dataType={:d}, reduceOp={:d}", __func__, ret,
-            thread, dataType, reduceOp);
+            "failed: ValidateA5Reduce returned {:d}, thread={:d}, dataType={:d}, reduceOp={:d}", ret, thread, dataType,
+            reduceOp);
         return ret;
     }
 
@@ -1916,9 +1906,7 @@ int32_t HcommWriteReduceOnThread(
     uint32_t remoteRankId = 0;
     ret = GetChannelTaskContext(thread, channel, threadRes, channelRes, curRank, remoteRankId);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR(
-            "{} failed: GetChannelTaskContext returned {:d}, thread={:d}, channel={:d}", __func__, ret, thread,
-            channel);
+        HCCL_VM_ERROR("failed: GetChannelTaskContext returned {:d}, thread={:d}, channel={:d}", ret, thread, channel);
         return ret;
     }
 
@@ -1929,15 +1917,14 @@ int32_t HcommWriteReduceOnThread(
     // 【核心步骤 4】插入任务到集合
     ret = InsertCollectedTask(task);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR(
-            "{} failed: InsertCollectedTask returned {:d}, thread={:d}, channel={:d}", __func__, ret, thread, channel);
+        HCCL_VM_ERROR("failed: InsertCollectedTask returned {:d}, thread={:d}, channel={:d}", ret, thread, channel);
         return ret;
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, channel={:d}, commId={:d}, rankId={:d}, "
+        "success, thread={:d}, channel={:d}, commId={:d}, rankId={:d}, "
         "streamId={:d}, remoteRank={:d}, src={:p}, dst={:p}, count={:d}",
-        __func__, thread, channel, threadRes.commId, curRank, threadRes.streamId, remoteRankId, src, dst, count);
+        thread, channel, threadRes.commId, curRank, threadRes.streamId, remoteRankId, src, dst, count);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -1964,22 +1951,22 @@ int32_t HcommReadReduceOnThread(
     HcommReduceOp reduceOp)
 {
     if (dst == nullptr || src == nullptr || count == 0u) {
-        HCCL_VM_ERROR("{}: invalid parameter, dst={:p}, src={:p}, count={:d}", __func__, dst, src, count);
+        HCCL_VM_ERROR("invalid parameter, dst={:p}, src={:p}, count={:d}", dst, src, count);
         return static_cast<int32_t>(HCCL_E_PARA);
     }
 
     HCCL_VM_INFO(
-        "{}: thread={:d}, channel={:d}, dst={:p}, src={:p}, "
+        "thread={:d}, channel={:d}, dst={:p}, src={:p}, "
         "count={:d}, dataType={:d}, reduceOp={:d}",
-        __func__, thread, channel, dst, src, count, dataType, reduceOp);
+        thread, channel, dst, src, count, dataType, reduceOp);
 
     // 【核心步骤 1】按A5支持矩阵校验数据类型、归约操作，并取得元素字节数
     uint32_t typeSize = 0;
     int32_t ret = ValidateA5Reduce(dataType, reduceOp, count, typeSize);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
         HCCL_VM_ERROR(
-            "{} failed: ValidateA5Reduce returned {:d}, thread={:d}, dataType={:d}, reduceOp={:d}", __func__, ret,
-            thread, dataType, reduceOp);
+            "failed: ValidateA5Reduce returned {:d}, thread={:d}, dataType={:d}, reduceOp={:d}", ret, thread, dataType,
+            reduceOp);
         return ret;
     }
 
@@ -1990,9 +1977,7 @@ int32_t HcommReadReduceOnThread(
     uint32_t remoteRankId = 0;
     ret = GetChannelTaskContext(thread, channel, threadRes, channelRes, curRank, remoteRankId);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR(
-            "{} failed: GetChannelTaskContext returned {:d}, thread={:d}, channel={:d}", __func__, ret, thread,
-            channel);
+        HCCL_VM_ERROR("failed: GetChannelTaskContext returned {:d}, thread={:d}, channel={:d}", ret, thread, channel);
         return ret;
     }
 
@@ -2003,15 +1988,14 @@ int32_t HcommReadReduceOnThread(
     // 【核心步骤 4】插入任务到集合
     ret = InsertCollectedTask(task);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR(
-            "{} failed: InsertCollectedTask returned {:d}, thread={:d}, channel={:d}", __func__, ret, thread, channel);
+        HCCL_VM_ERROR("failed: InsertCollectedTask returned {:d}, thread={:d}, channel={:d}", ret, thread, channel);
         return ret;
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, channel={:d}, commId={:d}, rankId={:d}, "
+        "success, thread={:d}, channel={:d}, commId={:d}, rankId={:d}, "
         "streamId={:d}, remoteRank={:d}, src={:p}, dst={:p}, count={:d}",
-        __func__, thread, channel, threadRes.commId, curRank, threadRes.streamId, remoteRankId, src, dst, count);
+        thread, channel, threadRes.commId, curRank, threadRes.streamId, remoteRankId, src, dst, count);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -2032,17 +2016,17 @@ int32_t HcommReadReduceOnThread(
 int32_t HcommLocalCopyOnThread(ThreadHandle thread, void* dst, const void* src, uint64_t len)
 {
     if (dst == nullptr || src == nullptr || len == 0u) {
-        HCCL_VM_ERROR("{}: invalid parameter, dst={:p}, src={:p}, len={:d}", __func__, dst, src, len);
+        HCCL_VM_ERROR("invalid parameter, dst={:p}, src={:p}, len={:d}", dst, src, len);
         return static_cast<int32_t>(HCCL_E_PARA);
     }
 
-    HCCL_VM_INFO("{}: thread={:d}, dst={:p}, src={:p}, len={:d}", __func__, thread, dst, src, len);
+    HCCL_VM_INFO("thread={:d}, dst={:p}, src={:p}, len={:d}", thread, dst, src, len);
 
     // 【核心步骤 1】获取当前 rank ID
     // g_rankId 在 CCU/AIV 退化懒拉起路径下实为 Device 表主键，统一按 deviceKey 反查通信域 rank
     uint32_t curRank = 0;
     if (!ResolveCurCommRankByDevice(curRank)) {
-        HCCL_VM_ERROR("{} failed: resolve comm rank failed, ret={:d}", __func__, static_cast<int32_t>(HCCL_E_INTERNAL));
+        HCCL_VM_ERROR("failed: resolve comm rank failed, ret={:d}", static_cast<int32_t>(HCCL_E_INTERNAL));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
@@ -2056,7 +2040,7 @@ int32_t HcommLocalCopyOnThread(ThreadHandle thread, void* dst, const void* src, 
         commId = optThread->commId;
         streamId = optThread->streamId;
     } else {
-        HCCL_VM_WARN("{}: thread {:d} not found, continue with commId=0", __func__, thread);
+        HCCL_VM_WARN("thread {:d} not found, continue with commId=0", thread);
     }
 
     // 【核心步骤 3】构造 MEM_CPY 任务元数据
@@ -2077,16 +2061,16 @@ int32_t HcommLocalCopyOnThread(ThreadHandle thread, void* dst, const void* src, 
     const int32_t insertRet = InsertCollectedTask(taskMetaData);
     if (insertRet != 0) {
         HCCL_VM_ERROR(
-            "{} failed: InsertTaskToCollectionDev failed, "
+            "failed: InsertTaskToCollectionDev failed, "
             "insertRet={:d}, ret={:d}",
-            __func__, insertRet, static_cast<int32_t>(HCCL_E_INTERNAL));
+            insertRet, static_cast<int32_t>(HCCL_E_INTERNAL));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, commId={:d}, rankId={:d}, "
+        "success, thread={:d}, commId={:d}, rankId={:d}, "
         "streamId={:d}, src={:p}, dst={:p}, len={:d}",
-        __func__, thread, commId, curRank, streamId, src, dst, len);
+        thread, commId, curRank, streamId, src, dst, len);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -2110,21 +2094,21 @@ int32_t HcommLocalReduceOnThread(
     ThreadHandle thread, void* dst, const void* src, uint64_t count, HcommDataType dataType, HcommReduceOp reduceOp)
 {
     if (dst == nullptr || src == nullptr || count == 0u) {
-        HCCL_VM_ERROR("{}: invalid parameter, dst={:p}, src={:p}, count={:d}", __func__, dst, src, count);
+        HCCL_VM_ERROR("invalid parameter, dst={:p}, src={:p}, count={:d}", dst, src, count);
         return static_cast<int32_t>(HCCL_E_PARA);
     }
 
     HCCL_VM_INFO(
-        "{}: thread={:d}, dst={:p}, src={:p}, count={:d}, dataType={:d}, reduceOp={:d}", __func__, thread, dst, src,
-        count, dataType, reduceOp);
+        "thread={:d}, dst={:p}, src={:p}, count={:d}, dataType={:d}, reduceOp={:d}", thread, dst, src, count, dataType,
+        reduceOp);
 
     // 【核心步骤 1】按A5支持矩阵校验数据类型、归约操作，并取得元素字节数
     uint32_t typeSize = 0;
     int32_t ret = ValidateA5Reduce(dataType, reduceOp, count, typeSize);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
         HCCL_VM_ERROR(
-            "{} failed: ValidateA5Reduce returned {:d}, thread={:d}, dataType={:d}, reduceOp={:d}", __func__, ret,
-            thread, dataType, reduceOp);
+            "failed: ValidateA5Reduce returned {:d}, thread={:d}, dataType={:d}, reduceOp={:d}", ret, thread, dataType,
+            reduceOp);
         return ret;
     }
 
@@ -2132,7 +2116,7 @@ int32_t HcommLocalReduceOnThread(
     // g_rankId 在 CCU/AIV 退化懒拉起路径下实为 Device 表主键，统一按 deviceKey 反查通信域 rank
     uint32_t curRank = 0;
     if (!ResolveCurCommRankByDevice(curRank)) {
-        HCCL_VM_ERROR("{} failed: resolve comm rank failed, ret={:d}", __func__, static_cast<int32_t>(HCCL_E_INTERNAL));
+        HCCL_VM_ERROR("failed: resolve comm rank failed, ret={:d}", static_cast<int32_t>(HCCL_E_INTERNAL));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
@@ -2145,7 +2129,7 @@ int32_t HcommLocalReduceOnThread(
         commId = optThread->commId;
         streamId = optThread->streamId;
     } else {
-        HCCL_VM_WARN("{}: thread {:d} not found", __func__, thread);
+        HCCL_VM_WARN("thread {:d} not found", thread);
     }
 
     // 【核心步骤 4】构造 REDUCE 任务元数据
@@ -2169,16 +2153,16 @@ int32_t HcommLocalReduceOnThread(
     const int32_t insertRet = InsertCollectedTask(taskMetaData);
     if (insertRet != 0) {
         HCCL_VM_ERROR(
-            "{} failed: InsertTaskToCollectionDev failed, "
+            "failed: InsertTaskToCollectionDev failed, "
             "insertRet={:d}, ret={:d}",
-            __func__, insertRet, static_cast<int32_t>(HCCL_E_INTERNAL));
+            insertRet, static_cast<int32_t>(HCCL_E_INTERNAL));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, commId={:d}, rankId={:d}, "
+        "success, thread={:d}, commId={:d}, rankId={:d}, "
         "streamId={:d}, count={:d}, dataType={:d}, reduceOp={:d}",
-        __func__, thread, commId, curRank, streamId, count, dataType, reduceOp);
+        thread, commId, curRank, streamId, count, dataType, reduceOp);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -2196,37 +2180,36 @@ int32_t HcommLocalReduceOnThread(
  */
 int32_t HcommAclrtNotifyRecordOnThread(ThreadHandle thread, uint64_t dstNotifyId)
 {
-    HCCL_VM_INFO("{}: thread={:d}, dstNotifyId={:d}", __func__, thread, dstNotifyId);
+    HCCL_VM_INFO("thread={:d}, dstNotifyId={:d}", thread, dstNotifyId);
 
     // 【核心步骤 1】解析执行record任务的线程和任务位置。
     sim::runtime::HcclThread threadResource{};
     int32_t ret = GetThreadResource(thread, threadResource);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR("{} failed: GetThreadResource returned {:d}, thread={:d}", __func__, ret, thread);
+        HCCL_VM_ERROR("failed: GetThreadResource returned {:d}, thread={:d}", ret, thread);
         return ret;
     }
     uint32_t rankId = 0;
     ret = GetThreadTaskPosition(threadResource, thread, rankId);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR("{} failed: GetThreadTaskPosition returned {:d}, thread={:d}", __func__, ret, thread);
+        HCCL_VM_ERROR("failed: GetThreadTaskPosition returned {:d}, thread={:d}", ret, thread);
         return ret;
     }
 
     // 【核心步骤 2】校验ACL Notify ID对应数据库中的稳定Notify资源。
     if (dstNotifyId == 0) {
-        HCCL_VM_ERROR(
-            "{} failed: thread={:d}, notifyId=0, ret={:d}", __func__, thread, static_cast<int32_t>(HCCL_E_PTR));
+        HCCL_VM_ERROR("failed: thread={:d}, notifyId=0, ret={:d}", thread, static_cast<int32_t>(HCCL_E_PTR));
         return static_cast<int32_t>(HCCL_E_PTR);
     }
     if (dstNotifyId > std::numeric_limits<uint32_t>::max()) {
         HCCL_VM_ERROR(
-            "{} failed: thread={:d}, notifyId={:d} exceeds uint32_t, ret={:d}", __func__, thread, dstNotifyId,
+            "failed: thread={:d}, notifyId={:d} exceeds uint32_t, ret={:d}", thread, dstNotifyId,
             static_cast<int32_t>(HCCL_E_PARA));
         return static_cast<int32_t>(HCCL_E_PARA);
     }
     if (!sim::runtime::Db::GetById<sim::runtime::Notify>(dstNotifyId).ok()) {
         HCCL_VM_ERROR(
-            "{} failed: thread={:d}, notifyId={:d} not found, ret={:d}", __func__, thread, dstNotifyId,
+            "failed: thread={:d}, notifyId={:d} not found, ret={:d}", thread, dstNotifyId,
             static_cast<int32_t>(HCCL_E_NOT_FOUND));
         return static_cast<int32_t>(HCCL_E_NOT_FOUND);
     }
@@ -2240,18 +2223,20 @@ int32_t HcommAclrtNotifyRecordOnThread(ThreadHandle thread, uint64_t dstNotifyId
         dstRankId = remoteRankId;
     } else {
         HCCL_VM_ERROR(
-            "{} failed: notifyId={:d} not bound to any cross-node channel, "
+            "failed: notifyId={:d} not bound to any cross-node channel, "
             "ret={:d}",
-            __func__, dstNotifyId, static_cast<int32_t>(HCCL_E_NOT_FOUND));
+            dstNotifyId, static_cast<int32_t>(HCCL_E_NOT_FOUND));
         return static_cast<int32_t>(HCCL_E_NOT_FOUND);
     }
-    HcclTaskMetaData task
-        = MakeNotifyTask(HccLTaskMetaType::NOTIFY_RECORD, threadResource, rankId, rankId, dstRankId, dstNotifyId);
+    HcclTaskMetaData task{};
+    ret = MakeNotifyTask(HccLTaskMetaType::NOTIFY_RECORD, threadResource, rankId, rankId, dstRankId, dstNotifyId, task);
+    if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
+        return ret;
+    }
     ret = InsertCollectedTask(task);
     if (ret == static_cast<int32_t>(HCCL_SUCCESS)) {
         HCCL_VM_INFO(
-            "{} success, taskType=NOTIFY_RECORD, thread={:d}, notifyId={:d}, rankId={:d}", __func__, thread,
-            dstNotifyId, rankId);
+            "success, taskType=NOTIFY_RECORD, thread={:d}, notifyId={:d}, rankId={:d}", thread, dstNotifyId, rankId);
     }
     return ret;
 }
@@ -2271,37 +2256,36 @@ int32_t HcommAclrtNotifyRecordOnThread(ThreadHandle thread, uint64_t dstNotifyId
  */
 int32_t HcommAclrtNotifyWaitOnThread(ThreadHandle thread, uint64_t notifyId, uint32_t timeOut)
 {
-    HCCL_VM_INFO("{}: thread={:d}, notifyId={:d}, timeOut={:d}", __func__, thread, notifyId, timeOut);
+    HCCL_VM_INFO("thread={:d}, notifyId={:d}, timeOut={:d}", thread, notifyId, timeOut);
 
     // 【核心步骤 1】解析执行wait任务的线程和任务位置。
     sim::runtime::HcclThread threadResource{};
     int32_t ret = GetThreadResource(thread, threadResource);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR("{} failed: GetThreadResource returned {:d}, thread={:d}", __func__, ret, thread);
+        HCCL_VM_ERROR("failed: GetThreadResource returned {:d}, thread={:d}", ret, thread);
         return ret;
     }
     uint32_t rankId = 0;
     ret = GetThreadTaskPosition(threadResource, thread, rankId);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR("{} failed: GetThreadTaskPosition returned {:d}, thread={:d}", __func__, ret, thread);
+        HCCL_VM_ERROR("failed: GetThreadTaskPosition returned {:d}, thread={:d}", ret, thread);
         return ret;
     }
 
     // 【核心步骤 2】校验ACL Notify ID，不修改Notify执行状态。
     if (notifyId == 0) {
-        HCCL_VM_ERROR("{}: thread={:d}, notifyId=0, ret={:d}", __func__, thread, static_cast<int32_t>(HCCL_E_PTR));
+        HCCL_VM_ERROR("thread={:d}, notifyId=0, ret={:d}", thread, static_cast<int32_t>(HCCL_E_PTR));
         return static_cast<int32_t>(HCCL_E_PTR);
     }
     if (notifyId > std::numeric_limits<uint32_t>::max()) {
         HCCL_VM_ERROR(
-            "{}: thread={:d}, notifyId={:d} exceeds uint32_t, ret={:d}", __func__, thread, notifyId,
+            "thread={:d}, notifyId={:d} exceeds uint32_t, ret={:d}", thread, notifyId,
             static_cast<int32_t>(HCCL_E_PARA));
         return static_cast<int32_t>(HCCL_E_PARA);
     }
     if (!sim::runtime::Db::GetById<sim::runtime::Notify>(notifyId).ok()) {
         HCCL_VM_ERROR(
-            "{}: thread={:d}, notifyId={:d} not found, ret={:d}", __func__, thread, notifyId,
-            static_cast<int32_t>(HCCL_E_NOT_FOUND));
+            "thread={:d}, notifyId={:d} not found, ret={:d}", thread, notifyId, static_cast<int32_t>(HCCL_E_NOT_FOUND));
         return static_cast<int32_t>(HCCL_E_NOT_FOUND);
     }
 
@@ -2314,17 +2298,20 @@ int32_t HcommAclrtNotifyWaitOnThread(ThreadHandle thread, uint64_t notifyId, uin
         srcRankId = remoteRankId;
     } else {
         HCCL_VM_ERROR(
-            "{} failed: notifyId={:d} not bound to any cross-node channel, ret={:d}", __func__, notifyId,
+            "failed: notifyId={:d} not bound to any cross-node channel, ret={:d}", notifyId,
             static_cast<int32_t>(HCCL_E_NOT_FOUND));
         return static_cast<int32_t>(HCCL_E_NOT_FOUND);
     }
-    HcclTaskMetaData task
-        = MakeNotifyTask(HccLTaskMetaType::NOTIFY_WAIT, threadResource, rankId, srcRankId, rankId, notifyId);
+    HcclTaskMetaData task{};
+    ret = MakeNotifyTask(HccLTaskMetaType::NOTIFY_WAIT, threadResource, rankId, srcRankId, rankId, notifyId, task);
+    if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
+        return ret;
+    }
     ret = InsertCollectedTask(task);
     if (ret == static_cast<int32_t>(HCCL_SUCCESS)) {
         HCCL_VM_INFO(
-            "{} success, taskType=NOTIFY_WAIT, thread={:d}, notifyId={:d}, timeOutSeconds={:d}, rankId={:d}", __func__,
-            thread, notifyId, timeOut, rankId);
+            "success, taskType=NOTIFY_WAIT, thread={:d}, notifyId={:d}, timeOutSeconds={:d}, rankId={:d}", thread,
+            notifyId, timeOut, rankId);
     }
     return ret;
 }
@@ -2342,17 +2329,17 @@ int32_t HcommAclrtNotifyWaitOnThread(ThreadHandle thread, uint64_t notifyId, uin
  */
 int32_t HcommThreadResAcquireTimeOut(float timeOut)
 {
-    HCCL_VM_INFO("{}: timeOut={}", __func__, timeOut);
+    HCCL_VM_INFO("timeOut={}", timeOut);
 
     // 【核心步骤 1】校验float范围并按真实实现向零截断。
     uint32_t normalized = 0;
     int32_t ret = NormalizeTimeout(timeOut, normalized);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR("{} failed: NormalizeTimeout returned {:d}, timeOut={}", __func__, ret, timeOut);
+        HCCL_VM_ERROR("failed: NormalizeTimeout returned {:d}, timeOut={}", ret, timeOut);
         return ret;
     }
 
-    HCCL_VM_INFO("{} success, timeOutSeconds={:d}", __func__, normalized);
+    HCCL_VM_INFO("success, timeOutSeconds={:d}", normalized);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -2369,17 +2356,17 @@ int32_t HcommThreadResAcquireTimeOut(float timeOut)
  */
 int32_t HcommSetNotifyWaitTimeOut(float timeOut)
 {
-    HCCL_VM_INFO("{}: timeOut={}", __func__, timeOut);
+    HCCL_VM_INFO("timeOut={}", timeOut);
 
     // 【核心步骤 1】校验float范围并按真实实现向零截断。
     uint32_t normalized = 0;
     int32_t ret = NormalizeTimeout(timeOut, normalized);
     if (ret != static_cast<int32_t>(HCCL_SUCCESS)) {
-        HCCL_VM_ERROR("{} failed: NormalizeTimeout returned {:d}, timeOut={}", __func__, ret, timeOut);
+        HCCL_VM_ERROR("failed: NormalizeTimeout returned {:d}, timeOut={}", ret, timeOut);
         return ret;
     }
 
-    HCCL_VM_INFO("{} success, timeOutSeconds={:d}", __func__, normalized);
+    HCCL_VM_INFO("success, timeOutSeconds={:d}", normalized);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -2546,7 +2533,7 @@ int32_t HcommWriteReduceWithNotifyOnThread(
  */
 int32_t HcommFenceOnThread(ThreadHandle thread)
 {
-    HCCL_VM_INFO("{}: thread={:d}, no-op", __func__, thread);
+    HCCL_VM_INFO("thread={:d}, no-op", thread);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -2564,7 +2551,7 @@ int32_t HcommFenceOnThread(ThreadHandle thread)
  */
 int32_t HcommChannelDrainOnThread(ThreadHandle thread, ChannelHandle channel)
 {
-    HCCL_VM_INFO("{}: thread={:d}, channel={:d}, no-op", __func__, thread, channel);
+    HCCL_VM_INFO("thread={:d}, channel={:d}, no-op", thread, channel);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -2581,7 +2568,7 @@ int32_t HcommChannelDrainOnThread(ThreadHandle thread, ChannelHandle channel)
  */
 int32_t HcommChannelFenceOnThread(ThreadHandle thread, ChannelHandle channel)
 {
-    HCCL_VM_INFO("{}: thread={:d}, channel={:d}, no-op", __func__, thread, channel);
+    HCCL_VM_INFO("thread={:d}, channel={:d}, no-op", thread, channel);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -2596,7 +2583,7 @@ int32_t HcommChannelFenceOnThread(ThreadHandle thread, ChannelHandle channel)
  */
 int32_t HcommChannelFence(ChannelHandle channel)
 {
-    HCCL_VM_INFO("{}: channel={:d}, no-op", __func__, channel);
+    HCCL_VM_INFO("channel={:d}, no-op", channel);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -2610,7 +2597,7 @@ int32_t HcommChannelFence(ChannelHandle channel)
  */
 int32_t HcommFlush()
 {
-    HCCL_VM_INFO("{}: no-op", __func__);
+    HCCL_VM_INFO("no-op");
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 

@@ -373,7 +373,7 @@ extern "C" {
 HcommResult HcommEndpointCreate(const EndpointDesc* endpoint, EndpointHandle* endpointHandle)
 {
     if (endpoint == nullptr || endpointHandle == nullptr) {
-        HCCL_VM_ERROR("{}: endpoint or endpointHandle is nullptr", __func__);
+        HCCL_VM_ERROR("endpoint or endpointHandle is nullptr");
         return static_cast<HcommResult>(HCCL_E_PTR);
     }
     *endpointHandle = nullptr;
@@ -381,9 +381,8 @@ HcommResult HcommEndpointCreate(const EndpointDesc* endpoint, EndpointHandle* en
     if ((endpoint->loc.locType != ENDPOINT_LOC_TYPE_DEVICE && endpoint->loc.locType != ENDPOINT_LOC_TYPE_HOST)
         || !IsValidProtocol(endpoint->protocol) || !IsValidAddressType(endpoint->commAddr.type)) {
         HCCL_VM_ERROR(
-            "{}: invalid parameter, locType={:d}, protocol={:d}, addrType={:d}", __func__,
-            static_cast<int>(endpoint->loc.locType), static_cast<int>(endpoint->protocol),
-            static_cast<int>(endpoint->commAddr.type));
+            "invalid parameter, locType={:d}, protocol={:d}, addrType={:d}", static_cast<int>(endpoint->loc.locType),
+            static_cast<int>(endpoint->protocol), static_cast<int>(endpoint->commAddr.type));
         return static_cast<HcommResult>(HCCL_E_PARA);
     }
 
@@ -391,7 +390,7 @@ HcommResult HcommEndpointCreate(const EndpointDesc* endpoint, EndpointHandle* en
     sim::runtime::Runner runner{};
     HcommResult runnerResult = GetCurrentRunner(runner);
     if (runnerResult != HCCL_SUCCESS) {
-        HCCL_VM_ERROR("{}: current runner is unavailable, serverKey={:d}", __func__, g_cur_server_key);
+        HCCL_VM_ERROR("current runner is unavailable, serverKey={:d}", g_cur_server_key);
         return runnerResult;
     }
 
@@ -410,25 +409,25 @@ HcommResult HcommEndpointCreate(const EndpointDesc* endpoint, EndpointHandle* en
     if (resolveResult == SouthEndpointResolveResult::DEVICE_NOT_FOUND
         || resolveResult == SouthEndpointResolveResult::ENDPOINT_NOT_FOUND) {
         HCCL_VM_ERROR(
-            "{}: south resource not found, devPhyId={:d}, "
+            "south resource not found, devPhyId={:d}, "
             "protocol={:d}, addrType={:d}, resolveResult={:d}",
-            __func__, endpoint->loc.device.devPhyId, static_cast<int>(endpoint->protocol),
+            endpoint->loc.device.devPhyId, static_cast<int>(endpoint->protocol),
             static_cast<int>(endpoint->commAddr.type), static_cast<int>(resolveResult));
         return static_cast<HcommResult>(HCCL_E_NOT_FOUND);
     }
     if (resolveResult == SouthEndpointResolveResult::ADDRESS_NOT_SUPPORTED) {
         HCCL_VM_ERROR(
-            "{}: addrType={:d} cannot resolve protocol={:d}, "
+            "addrType={:d} cannot resolve protocol={:d}, "
             "devPhyId={:d}, resolveResult={:d}",
-            __func__, static_cast<int>(endpoint->commAddr.type), static_cast<int>(endpoint->protocol),
+            static_cast<int>(endpoint->commAddr.type), static_cast<int>(endpoint->protocol),
             endpoint->loc.device.devPhyId, static_cast<int>(resolveResult));
         return static_cast<HcommResult>(HCCL_E_NOT_SUPPORT);
     }
     if (resolveResult == SouthEndpointResolveResult::ENDPOINT_AMBIGUOUS) {
         HCCL_VM_ERROR(
-            "{}: multiple south endpoints matched, devPhyId={:d}, "
+            "multiple south endpoints matched, devPhyId={:d}, "
             "protocol={:d}, addrType={:d}, resolveResult={:d}",
-            __func__, endpoint->loc.device.devPhyId, static_cast<int>(endpoint->protocol),
+            endpoint->loc.device.devPhyId, static_cast<int>(endpoint->protocol),
             static_cast<int>(endpoint->commAddr.type), static_cast<int>(resolveResult));
         return static_cast<HcommResult>(HCCL_E_INTERNAL);
     }
@@ -437,18 +436,18 @@ HcommResult HcommEndpointCreate(const EndpointDesc* endpoint, EndpointHandle* en
     auto addResult = sim::runtime::Db::Add<sim::runtime::HcommEndpoint>(record);
     if (!addResult.ok()) {
         HCCL_VM_ERROR(
-            "{}: failed to add HcommEndpoint record, runnerId={:d}, "
+            "failed to add HcommEndpoint record, runnerId={:d}, "
             "protocol={:d}, locType={:d}, bindState={:d}",
-            __func__, record.runner_id, record.protocol, record.loc_type, static_cast<uint32_t>(record.bind_state));
+            record.runner_id, record.protocol, record.loc_type, static_cast<uint32_t>(record.bind_state));
         return static_cast<HcommResult>(HCCL_E_INTERNAL);
     }
     uint64_t endpointId = record.id;
 
     *endpointHandle = reinterpret_cast<EndpointHandle>(static_cast<uintptr_t>(endpointId));
     HCCL_VM_INFO(
-        "{} success, endpointId={:d}, southEndpointId={:d}, "
+        "success, endpointId={:d}, southEndpointId={:d}, "
         "protocol={:d}, addrType={:d}, locType={:d}, bindState={:d}",
-        __func__, endpointId, record.south_endpoint_id, record.protocol, record.addr_type, record.loc_type,
+        endpointId, record.south_endpoint_id, record.protocol, record.addr_type, record.loc_type,
         static_cast<uint32_t>(record.bind_state));
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
@@ -472,9 +471,9 @@ HcommResult HcommEndpointDestroy(EndpointHandle endpointHandle)
     HcommResult result = GetOwnedEndpoint(endpointHandle, runner, endpointId, endpoint);
     if (result != HCCL_SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: endpoint not found or not owned, endpointId={:d}, "
+            "endpoint not found or not owned, endpointId={:d}, "
             "result={:d}",
-            __func__, endpointId, static_cast<int>(result));
+            endpointId, static_cast<int>(result));
         return result;
     }
 
@@ -491,8 +490,7 @@ HcommResult HcommEndpointDestroy(EndpointHandle endpointHandle)
             auto delResult = sim::runtime::Db::Delete<sim::runtime::HcclChannel>(
                 HcclSim::Storage::Eq(&sim::runtime::HcclChannel::id, ch.id));
             if (!delResult.ok()) {
-                HCCL_VM_ERROR(
-                    "{}: failed to delete channel, endpointId={:d}, channelId={:d}", __func__, endpointId, ch.id);
+                HCCL_VM_ERROR("failed to delete channel, endpointId={:d}, channelId={:d}", endpointId, ch.id);
                 return static_cast<HcommResult>(HCCL_E_INTERNAL);
             }
         }
@@ -507,8 +505,8 @@ HcommResult HcommEndpointDestroy(EndpointHandle endpointHandle)
                 HcclSim::Storage::Eq(&sim::runtime::HcommMemReg::id, memory.id));
             if (!delResult.ok()) {
                 HCCL_VM_ERROR(
-                    "{}: failed to delete memory, endpointId={:d}, memId={:d}, recordKind={:d}", __func__, endpointId,
-                    memory.id, static_cast<uint32_t>(memory.record_kind));
+                    "failed to delete memory, endpointId={:d}, memId={:d}, recordKind={:d}", endpointId, memory.id,
+                    static_cast<uint32_t>(memory.record_kind));
                 return static_cast<HcommResult>(HCCL_E_INTERNAL);
             }
             if (memory.record_kind == sim::runtime::HCOMM_MEM_LOCAL_REGISTERED) {
@@ -522,13 +520,13 @@ HcommResult HcommEndpointDestroy(EndpointHandle endpointHandle)
     auto delResult = sim::runtime::Db::Delete<sim::runtime::HcommEndpoint>(
         HcclSim::Storage::Eq(&sim::runtime::HcommEndpoint::id, endpointId));
     if (!delResult.ok()) {
-        HCCL_VM_ERROR("{}: failed to delete endpoint, endpointId={:d}", __func__, endpointId);
+        HCCL_VM_ERROR("failed to delete endpoint, endpointId={:d}", endpointId);
         return static_cast<HcommResult>(HCCL_E_INTERNAL);
     }
 
     HCCL_VM_INFO(
-        "{} success, endpointId={:d}, runnerId={:d}, deletedMemoryNum={:d}, southEndpointId={:d}", __func__, endpointId,
-        runner.id, static_cast<uint32_t>(deletedMemoryNum), endpoint.south_endpoint_id);
+        "success, endpointId={:d}, runnerId={:d}, deletedMemoryNum={:d}, southEndpointId={:d}", endpointId, runner.id,
+        static_cast<uint32_t>(deletedMemoryNum), endpoint.south_endpoint_id);
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
 
@@ -542,21 +540,20 @@ HcommResult
 HcommMemReg(EndpointHandle endpointHandle, const char* memTag, const CommMem* mem, HcommMemHandle* memHandle)
 {
     if (memHandle == nullptr || mem == nullptr || memTag == nullptr || mem->addr == nullptr) {
-        HCCL_VM_ERROR("{}: memHandle, mem, memTag or mem.addr is nullptr", __func__);
+        HCCL_VM_ERROR("memHandle, mem, memTag or mem.addr is nullptr");
         return static_cast<HcommResult>(HCCL_E_PTR);
     }
     *memHandle = nullptr;
     if (mem->size == 0u || !IsValidMemType(mem->type)) {
         HCCL_VM_ERROR(
-            "{}: invalid memory, addr={:p}, size={:d}, type={:d}", __func__, mem->addr, mem->size,
-            static_cast<int>(mem->type));
+            "invalid memory, addr={:p}, size={:d}, type={:d}", mem->addr, mem->size, static_cast<int>(mem->type));
         return static_cast<HcommResult>(HCCL_E_PARA);
     }
 
     sim::runtime::HcommMemReg memory{};
     size_t memTagLength = strnlen(memTag, sizeof(memory.mem_tag));
     if (memTagLength == sizeof(memory.mem_tag)) {
-        HCCL_VM_ERROR("{}: memTag is too long, maxLength={:d}", __func__, sizeof(memory.mem_tag) - 1u);
+        HCCL_VM_ERROR("memTag is too long, length={:d}, maxLength={:d}", memTagLength, sizeof(memory.mem_tag) - 1u);
         return static_cast<HcommResult>(HCCL_E_PARA);
     }
 
@@ -567,9 +564,9 @@ HcommMemReg(EndpointHandle endpointHandle, const char* memTag, const CommMem* me
     HcommResult result = GetOwnedEndpoint(endpointHandle, runner, endpointId, endpoint);
     if (result != HCCL_SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: endpoint not found or not owned, endpointId={:d}, "
+            "endpoint not found or not owned, endpointId={:d}, "
             "result={:d}",
-            __func__, endpointId, static_cast<int>(result));
+            endpointId, static_cast<int>(result));
         return result;
     }
 
@@ -585,7 +582,7 @@ HcommMemReg(EndpointHandle endpointHandle, const char* memTag, const CommMem* me
     // 4. 先插入取得内存主键，再生成包含主键的稳定描述符校验键。
     auto addResult = sim::runtime::Db::Add<sim::runtime::HcommMemReg>(memory);
     if (!addResult.ok()) {
-        HCCL_VM_ERROR("{}: failed to add memory, endpointId={:d}", __func__, endpointId);
+        HCCL_VM_ERROR("failed to add memory, endpointId={:d}", endpointId);
         return static_cast<HcommResult>(HCCL_E_INTERNAL);
     }
     uint64_t memId = memory.id;
@@ -597,16 +594,15 @@ HcommMemReg(EndpointHandle endpointHandle, const char* memTag, const CommMem* me
     if (!updateResult.ok()) {
         (void)sim::runtime::Db::Delete<sim::runtime::HcommMemReg>(
             HcclSim::Storage::Eq(&sim::runtime::HcommMemReg::id, memId));
-        HCCL_VM_ERROR("{}: failed to update descriptor key, endpointId={:d}, memId={:d}", __func__, endpointId, memId);
+        HCCL_VM_ERROR("failed to update descriptor key, endpointId={:d}, memId={:d}", endpointId, memId);
         return static_cast<HcommResult>(HCCL_E_INTERNAL);
     }
 
     *memHandle = reinterpret_cast<HcommMemHandle>(static_cast<uintptr_t>(memId));
     HCCL_VM_INFO(
-        "{} success, endpointId={:d}, memId={:d}, addr={:p}, "
+        "success, endpointId={:d}, memId={:d}, addr={:p}, "
         "size={:d}, type={:d}, tagLength={:d}",
-        __func__, endpointId, memId, mem->addr, mem->size, static_cast<int>(mem->type),
-        static_cast<uint32_t>(memTagLength));
+        endpointId, memId, mem->addr, mem->size, static_cast<int>(mem->type), static_cast<uint32_t>(memTagLength));
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
 
@@ -617,7 +613,7 @@ HcommResult HcommMemUnreg(EndpointHandle endpointHandle, HcommMemHandle memHandl
 {
     // 1. 真实入口优先检查内存句柄空指针。
     if (memHandle == nullptr) {
-        HCCL_VM_ERROR("{}: memHandle is nullptr", __func__);
+        HCCL_VM_ERROR("memHandle is nullptr");
         return static_cast<HcommResult>(HCCL_E_PTR);
     }
 
@@ -628,18 +624,16 @@ HcommResult HcommMemUnreg(EndpointHandle endpointHandle, HcommMemHandle memHandl
     HcommResult result = GetOwnedEndpoint(endpointHandle, runner, endpointId, endpoint);
     if (result != HCCL_SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: endpoint not found or not owned, endpointId={:d}, "
+            "endpoint not found or not owned, endpointId={:d}, "
             "result={:d}",
-            __func__, endpointId, static_cast<int>(result));
+            endpointId, static_cast<int>(result));
         return result;
     }
 
     sim::runtime::HcommMemReg memory{};
     result = GetLocalMemory(memHandle, endpointId, runner.id, memory);
     if (result != HCCL_SUCCESS) {
-        HCCL_VM_ERROR(
-            "{}: local memory not found, endpointId={:d}, memId={:d}", __func__, endpointId,
-            DecodeOpaqueHandle(memHandle));
+        HCCL_VM_ERROR("local memory not found, endpointId={:d}, memId={:d}", endpointId, DecodeOpaqueHandle(memHandle));
         return result;
     }
 
@@ -647,7 +641,7 @@ HcommResult HcommMemUnreg(EndpointHandle endpointHandle, HcommMemHandle memHandl
     auto delResult = sim::runtime::Db::Delete<sim::runtime::HcommMemReg>(
         HcclSim::Storage::Eq(&sim::runtime::HcommMemReg::id, memory.id));
     if (!delResult.ok()) {
-        HCCL_VM_ERROR("{}: failed to delete memory, endpointId={:d}, memId={:d}", __func__, endpointId, memory.id);
+        HCCL_VM_ERROR("failed to delete memory, endpointId={:d}, memId={:d}", endpointId, memory.id);
         return static_cast<HcommResult>(HCCL_E_INTERNAL);
     }
     {
@@ -656,7 +650,7 @@ HcommResult HcommMemUnreg(EndpointHandle endpointHandle, HcommMemHandle memHandl
     }
 
     HCCL_VM_INFO(
-        "{} success, endpointId={:d}, memId={:d}, addr=0x{:x}, size={:d}", __func__, endpointId, memory.id, memory.addr,
+        "success, endpointId={:d}, memId={:d}, addr=0x{:x}, size={:d}", endpointId, memory.id, memory.addr,
         memory.size);
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
@@ -671,7 +665,7 @@ HcommResult
 HcommMemExport(EndpointHandle endpointHandle, HcommMemHandle memHandle, void** memDesc, uint32_t* memDescLen)
 {
     if (memHandle == nullptr || memDesc == nullptr || memDescLen == nullptr) {
-        HCCL_VM_ERROR("{}: memHandle, memDesc or memDescLen is nullptr", __func__);
+        HCCL_VM_ERROR("memHandle, memDesc or memDescLen is nullptr");
         return static_cast<HcommResult>(HCCL_E_PTR);
     }
     *memDesc = nullptr;
@@ -684,18 +678,16 @@ HcommMemExport(EndpointHandle endpointHandle, HcommMemHandle memHandle, void** m
     HcommResult result = GetOwnedEndpoint(endpointHandle, runner, endpointId, endpoint);
     if (result != HCCL_SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: endpoint not found or not owned, endpointId={:d}, "
+            "endpoint not found or not owned, endpointId={:d}, "
             "result={:d}",
-            __func__, endpointId, static_cast<int>(result));
+            endpointId, static_cast<int>(result));
         return result;
     }
 
     sim::runtime::HcommMemReg memory{};
     result = GetLocalMemory(memHandle, endpointId, runner.id, memory);
     if (result != HCCL_SUCCESS) {
-        HCCL_VM_ERROR(
-            "{}: local memory not found, endpointId={:d}, memId={:d}", __func__, endpointId,
-            DecodeOpaqueHandle(memHandle));
+        HCCL_VM_ERROR("local memory not found, endpointId={:d}, memId={:d}", endpointId, DecodeOpaqueHandle(memHandle));
         return result;
     }
 
@@ -709,7 +701,7 @@ HcommMemExport(EndpointHandle endpointHandle, HcommMemHandle memHandle, void** m
     }
 
     HCCL_VM_INFO(
-        "{} success, endpointId={:d}, memId={:d}, descriptorKey={:d}, descLen={:d}", __func__, endpointId, memory.id,
+        "success, endpointId={:d}, memId={:d}, descriptorKey={:d}, descLen={:d}", endpointId, memory.id,
         memory.descriptor_key, *memDescLen);
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
@@ -722,7 +714,7 @@ HcommMemExport(EndpointHandle endpointHandle, HcommMemHandle memHandle, void** m
 HcommResult HcommMemImport(EndpointHandle endpointHandle, const void* memDesc, uint32_t descLen, CommMem* outMem)
 {
     if (memDesc == nullptr || outMem == nullptr) {
-        HCCL_VM_ERROR("{}: memDesc or outMem is nullptr", __func__);
+        HCCL_VM_ERROR("memDesc or outMem is nullptr");
         return static_cast<HcommResult>(HCCL_E_PTR);
     }
     *outMem = CommMem{};
@@ -734,9 +726,9 @@ HcommResult HcommMemImport(EndpointHandle endpointHandle, const void* memDesc, u
     HcommResult result = GetOwnedEndpoint(endpointHandle, runner, endpointId, endpoint);
     if (result != HCCL_SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: endpoint not found or not owned, endpointId={:d}, "
+            "endpoint not found or not owned, endpointId={:d}, "
             "result={:d}",
-            __func__, endpointId, static_cast<int>(result));
+            endpointId, static_cast<int>(result));
         return result;
     }
 
@@ -744,13 +736,13 @@ HcommResult HcommMemImport(EndpointHandle endpointHandle, const void* memDesc, u
     HcommMemDescParseResult parseResult = ParseMemDescriptor(memDesc, descLen, descriptor);
     if (parseResult != HcommMemDescParseResult::SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: invalid descriptor, endpointId={:d}, descLen={:d}, "
+            "invalid descriptor, endpointId={:d}, descLen={:d}, "
             "parseResult={:d}",
-            __func__, endpointId, descLen, static_cast<int>(parseResult));
+            endpointId, descLen, static_cast<int>(parseResult));
         return static_cast<HcommResult>(HCCL_E_PARA);
     }
     if (!IsValidMemType(static_cast<CommMemType>(descriptor.mem_type))) {
-        HCCL_VM_ERROR("{}: invalid memory type, endpointId={:d}, type={:d}", __func__, endpointId, descriptor.mem_type);
+        HCCL_VM_ERROR("invalid memory type, endpointId={:d}, type={:d}", endpointId, descriptor.mem_type);
         return static_cast<HcommResult>(HCCL_E_PARA);
     }
 
@@ -758,9 +750,9 @@ HcommResult HcommMemImport(EndpointHandle endpointHandle, const void* memDesc, u
     result = ValidateDescriptorSource(descriptor);
     if (result != HCCL_SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: source validation failed, endpointId={:d}, "
+            "source validation failed, endpointId={:d}, "
             "sourceEndpointId={:d}, sourceMemId={:d}, result={:d}",
-            __func__, endpointId, descriptor.source_endpoint_id, descriptor.source_mem_id, static_cast<int>(result));
+            endpointId, descriptor.source_endpoint_id, descriptor.source_mem_id, static_cast<int>(result));
         return result;
     }
 
@@ -774,16 +766,15 @@ HcommResult HcommMemImport(EndpointHandle endpointHandle, const void* memDesc, u
     if (imported.ok() && !imported->empty()) {
         if (endpoint.protocol != COMM_PROTOCOL_HCCS && endpoint.protocol != COMM_PROTOCOL_HCCS_ONLY) {
             HCCL_VM_ERROR(
-                "{}: descriptor already imported, endpointId={:d}, "
+                "descriptor already imported, endpointId={:d}, "
                 "sourceMemId={:d}",
-                __func__, endpointId, descriptor.source_mem_id);
+                endpointId, descriptor.source_mem_id);
             return static_cast<HcommResult>(HCCL_E_AGAIN);
         }
         outMem->addr = reinterpret_cast<void*>(static_cast<uintptr_t>((*imported)[0].addr));
         outMem->size = (*imported)[0].size;
         outMem->type = static_cast<CommMemType>((*imported)[0].mem_type);
-        HCCL_VM_INFO(
-            "{} idempotent success, endpointId={:d}, importedMemId={:d}", __func__, endpointId, (*imported)[0].id);
+        HCCL_VM_INFO("idempotent success, endpointId={:d}, importedMemId={:d}", endpointId, (*imported)[0].id);
         return static_cast<HcommResult>(HCCL_SUCCESS);
     }
 
@@ -802,9 +793,9 @@ HcommResult HcommMemImport(EndpointHandle endpointHandle, const void* memDesc, u
     auto addResult = sim::runtime::Db::Add<sim::runtime::HcommMemReg>(memory);
     if (!addResult.ok()) {
         HCCL_VM_ERROR(
-            "{}: failed to add imported memory, endpointId={:d}, "
+            "failed to add imported memory, endpointId={:d}, "
             "sourceMemId={:d}",
-            __func__, endpointId, descriptor.source_mem_id);
+            endpointId, descriptor.source_mem_id);
         return static_cast<HcommResult>(HCCL_E_INTERNAL);
     }
     uint64_t importedMemId = memory.id;
@@ -813,10 +804,9 @@ HcommResult HcommMemImport(EndpointHandle endpointHandle, const void* memDesc, u
     outMem->size = descriptor.size;
     outMem->type = static_cast<CommMemType>(descriptor.mem_type);
     HCCL_VM_INFO(
-        "{} success, endpointId={:d}, importedMemId={:d}, "
+        "success, endpointId={:d}, importedMemId={:d}, "
         "sourceEndpointId={:d}, sourceMemId={:d}, addr={:p}, size={:d}",
-        __func__, endpointId, importedMemId, descriptor.source_endpoint_id, descriptor.source_mem_id, outMem->addr,
-        outMem->size);
+        endpointId, importedMemId, descriptor.source_endpoint_id, descriptor.source_mem_id, outMem->addr, outMem->size);
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
 
@@ -827,7 +817,7 @@ HcommResult HcommMemUnimport(EndpointHandle endpointHandle, const void* memDesc,
 {
     // 1. 真实入口首先检查描述符指针。
     if (memDesc == nullptr) {
-        HCCL_VM_ERROR("{}: memDesc is nullptr", __func__);
+        HCCL_VM_ERROR("memDesc is nullptr");
         return static_cast<HcommResult>(HCCL_E_PTR);
     }
 
@@ -838,9 +828,9 @@ HcommResult HcommMemUnimport(EndpointHandle endpointHandle, const void* memDesc,
     HcommResult result = GetOwnedEndpoint(endpointHandle, runner, endpointId, endpoint);
     if (result != HCCL_SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: endpoint not found or not owned, endpointId={:d}, "
+            "endpoint not found or not owned, endpointId={:d}, "
             "result={:d}",
-            __func__, endpointId, static_cast<int>(result));
+            endpointId, static_cast<int>(result));
         return result;
     }
 
@@ -848,9 +838,9 @@ HcommResult HcommMemUnimport(EndpointHandle endpointHandle, const void* memDesc,
     HcommMemDescParseResult parseResult = ParseMemDescriptor(memDesc, descLen, descriptor);
     if (parseResult != HcommMemDescParseResult::SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: invalid descriptor, endpointId={:d}, descLen={:d}, "
+            "invalid descriptor, endpointId={:d}, descLen={:d}, "
             "parseResult={:d}",
-            __func__, endpointId, descLen, static_cast<int>(parseResult));
+            endpointId, descLen, static_cast<int>(parseResult));
         return static_cast<HcommResult>(HCCL_E_PARA);
     }
 
@@ -863,32 +853,32 @@ HcommResult HcommMemUnimport(EndpointHandle endpointHandle, const void* memDesc,
         HcclSim::Storage::Eq(&sim::runtime::HcommMemReg::descriptor_key, descriptor.descriptor_key)));
     if (!imported.ok() || imported->empty()) {
         HCCL_VM_ERROR(
-            "{}: imported memory not found, endpointId={:d}, "
+            "imported memory not found, endpointId={:d}, "
             "sourceMemId={:d}",
-            __func__, endpointId, descriptor.source_mem_id);
+            endpointId, descriptor.source_mem_id);
         return static_cast<HcommResult>(HCCL_E_NOT_FOUND);
     }
     if (imported->size() > 1u) {
         HCCL_VM_ERROR(
-            "{}: duplicate imported records, endpointId={:d}, "
+            "duplicate imported records, endpointId={:d}, "
             "sourceMemId={:d}, count={:d}",
-            __func__, endpointId, descriptor.source_mem_id, static_cast<uint32_t>(imported->size()));
+            endpointId, descriptor.source_mem_id, static_cast<uint32_t>(imported->size()));
         return static_cast<HcommResult>(HCCL_E_INTERNAL);
     }
     auto delResult = sim::runtime::Db::Delete<sim::runtime::HcommMemReg>(
         HcclSim::Storage::Eq(&sim::runtime::HcommMemReg::id, (*imported)[0].id));
     if (!delResult.ok()) {
         HCCL_VM_ERROR(
-            "{}: failed to delete imported memory, endpointId={:d}, "
+            "failed to delete imported memory, endpointId={:d}, "
             "importedMemId={:d}",
-            __func__, endpointId, (*imported)[0].id);
+            endpointId, (*imported)[0].id);
         return static_cast<HcommResult>(HCCL_E_INTERNAL);
     }
 
     HCCL_VM_INFO(
-        "{} success, endpointId={:d}, importedMemId={:d}, "
+        "success, endpointId={:d}, importedMemId={:d}, "
         "sourceMemId={:d}",
-        __func__, endpointId, (*imported)[0].id, descriptor.source_mem_id);
+        endpointId, (*imported)[0].id, descriptor.source_mem_id);
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
 
@@ -919,11 +909,11 @@ HcommResult HcommThreadAlloc(CommEngine engine, uint32_t threadNum, uint32_t not
 {
     // 1. 参数校验
     if (threads == nullptr) {
-        HCCL_VM_ERROR("{}: threads is nullptr", __func__);
+        HCCL_VM_ERROR("threads is nullptr");
         return static_cast<HcommResult>(HCCL_E_PTR);
     }
     if (threadNum == 0 || threadNum > HCOMM_BASIC_MAX_THREAD_NUM) {
-        HCCL_VM_ERROR("{}: threadNum={:d} out of range (0, {:d}]", __func__, threadNum, HCOMM_BASIC_MAX_THREAD_NUM);
+        HCCL_VM_ERROR("threadNum={:d} out of range (0, {:d}]", threadNum, HCOMM_BASIC_MAX_THREAD_NUM);
         return static_cast<HcommResult>(HCCL_E_PARA);
     }
 
@@ -935,9 +925,9 @@ HcommResult HcommThreadAlloc(CommEngine engine, uint32_t threadNum, uint32_t not
     uint64_t existingCount = existing->size();
     if (existingCount + static_cast<uint64_t>(threadNum) > HCOMM_BASIC_MAX_THREAD_NUM) {
         HCCL_VM_ERROR(
-            "{}: total threads exceed limit {:d}, "
+            "total threads exceed limit {:d}, "
             "already have {:d}, requested {:d}",
-            __func__, HCOMM_BASIC_MAX_THREAD_NUM, existingCount, threadNum);
+            HCOMM_BASIC_MAX_THREAD_NUM, existingCount, threadNum);
         return static_cast<HcommResult>(HCCL_E_INTERNAL);
     }
 
@@ -949,9 +939,9 @@ HcommResult HcommThreadAlloc(CommEngine engine, uint32_t threadNum, uint32_t not
     uint64_t requestNotifyTotal = static_cast<uint64_t>(threadNum) * static_cast<uint64_t>(notifyNumPerThread);
     if (existingNotifyTotal + requestNotifyTotal > HCOMM_BASIC_MAX_NOTIFY_TOTAL) {
         HCCL_VM_ERROR(
-            "{}: notify count exceed limit {:d}, "
+            "notify count exceed limit {:d}, "
             "existing {:d} + request {:d}",
-            __func__, HCOMM_BASIC_MAX_NOTIFY_TOTAL, existingNotifyTotal, requestNotifyTotal);
+            HCOMM_BASIC_MAX_NOTIFY_TOTAL, existingNotifyTotal, requestNotifyTotal);
         return static_cast<HcommResult>(HCCL_E_INTERNAL);
     }
 
@@ -963,7 +953,7 @@ HcommResult HcommThreadAlloc(CommEngine engine, uint32_t threadNum, uint32_t not
         rec.notifyNum = static_cast<uint64_t>(notifyNumPerThread);
         aclrtStream stream = nullptr;
         if (aclrtCreateStream(&stream) != ACL_SUCCESS) {
-            HCCL_VM_ERROR("{}: aclrtCreateStream failed (i={:d})", __func__, i);
+            HCCL_VM_ERROR("aclrtCreateStream failed (i={:d})", i);
             for (uint32_t j = 0; j < i; ++j) {
                 sim::runtime::Db::Delete<sim::runtime::HcclThread>(
                     HcclSim::Storage::Eq(&sim::runtime::HcclThread::id, threads[j]));
@@ -975,7 +965,7 @@ HcommResult HcommThreadAlloc(CommEngine engine, uint32_t threadNum, uint32_t not
 
         auto addResult = sim::runtime::Db::Add<sim::runtime::HcclThread>(rec);
         if (!addResult.ok()) {
-            HCCL_VM_ERROR("{}: failed to add HcclThread record (i={:d})", __func__, i);
+            HCCL_VM_ERROR("failed to add HcclThread record (i={:d})", i);
 
             // 回滚已写入的记录
             for (uint32_t j = 0; j < i; ++j) {
@@ -990,9 +980,9 @@ HcommResult HcommThreadAlloc(CommEngine engine, uint32_t threadNum, uint32_t not
     }
 
     HCCL_VM_INFO(
-        "{} success, engine={:d}, threadNum={:d}, "
+        "success, engine={:d}, threadNum={:d}, "
         "notifyNumPerThread={:d}",
-        __func__, static_cast<int>(engine), threadNum, notifyNumPerThread);
+        static_cast<int>(engine), threadNum, notifyNumPerThread);
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
 
@@ -1012,7 +1002,7 @@ HcommResult HcommThreadAlloc(CommEngine engine, uint32_t threadNum, uint32_t not
 HcommResult HcommThreadFree(const ThreadHandle* threads, uint32_t threadNum)
 {
     if (threads == nullptr) {
-        HCCL_VM_ERROR("{}: threads is nullptr", __func__);
+        HCCL_VM_ERROR("threads is nullptr");
         return static_cast<HcommResult>(HCCL_E_PTR);
     }
 
@@ -1032,7 +1022,7 @@ HcommResult HcommThreadFree(const ThreadHandle* threads, uint32_t threadNum)
         // 查询记录是否存在（放宽检查：只要是合法记录都可释放，避免跨接口误用引发断言）
         auto opt = sim::runtime::Db::GetById<sim::runtime::HcclThread>(handle);
         if (!opt.ok()) {
-            HCCL_VM_WARN("{}: handle {:d} not found (already freed?)", __func__, handle);
+            HCCL_VM_WARN("handle {:d} not found (already freed?)", handle);
             ++skippedCount;
             continue;
         }
@@ -1048,7 +1038,7 @@ HcommResult HcommThreadFree(const ThreadHandle* threads, uint32_t threadNum)
         ++freedCount;
     }
 
-    HCCL_VM_INFO("{} done, requested={:d}, freed={:d}, skipped={:d}", __func__, threadNum, freedCount, skippedCount);
+    HCCL_VM_INFO("done, requested={:d}, freed={:d}, skipped={:d}", threadNum, freedCount, skippedCount);
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
 
@@ -1067,10 +1057,8 @@ HcommResult HcommChannelDescInit(HcommChannelDesc* channelDesc, uint32_t descNum
 {
     (void)channelDesc;
     (void)descNum;
-    HCCL_VM_ERROR(
-        "{} is a static inline function (hcomm header), "
-        "cannot be hijacked; use hcomm's inline version instead.",
-        __func__);
+    HCCL_VM_ERROR("static inline function (hcomm header), cannot be hijacked; "
+                  "use hcomm's inline version instead.");
     return static_cast<HcommResult>(HCCL_E_NOT_SUPPORT);
 }
 
@@ -1103,11 +1091,11 @@ HcommResult HcommChannelCreate(
     ChannelHandle* channels)
 {
     if (endpointHandle == nullptr || channelDescs == nullptr) {
-        HCCL_VM_ERROR("{}: endpointHandle or channelDescs is nullptr", __func__);
+        HCCL_VM_ERROR("endpointHandle or channelDescs is nullptr");
         return static_cast<HcommResult>(HCCL_E_PTR);
     }
     if (channelNum == 0 || channelNum > HCOMM_BASIC_MAX_CHANNEL_NUM) {
-        HCCL_VM_ERROR("{}: channelNum={:d} out of range (0, {:d}]", __func__, channelNum, HCOMM_BASIC_MAX_CHANNEL_NUM);
+        HCCL_VM_ERROR("channelNum={:d} out of range (0, {:d}]", channelNum, HCOMM_BASIC_MAX_CHANNEL_NUM);
         return static_cast<HcommResult>(HCCL_E_PARA);
     }
 
@@ -1118,9 +1106,9 @@ HcommResult HcommChannelCreate(
     HcommResult ownerResult = GetOwnedEndpoint(endpointHandle, runner, endpointId, endpoint);
     if (ownerResult != HCCL_SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: endpoint not found or not owned, "
+            "endpoint not found or not owned, "
             "result={:d}",
-            __func__, static_cast<int>(ownerResult));
+            static_cast<int>(ownerResult));
         return ownerResult;
     }
 
@@ -1135,9 +1123,9 @@ HcommResult HcommChannelCreate(
             // CCU 引擎仅支持交换 1 份 memHandle（用于 HcclBuffer），超过则报错
             if (desc.memHandleNum > 1u) {
                 HCCL_VM_ERROR(
-                    "{}: CCU engine supports at most 1 memHandle, "
+                    "CCU engine supports at most 1 memHandle, "
                     "index={:d}, memHandleNum={:d}",
-                    __func__, i, desc.memHandleNum);
+                    i, desc.memHandleNum);
 
                 // 回滚已创建的通道
                 for (uint32_t j = 0; j < i; ++j) {
@@ -1161,7 +1149,7 @@ HcommResult HcommChannelCreate(
         // 【核心步骤 3】插入通道记录，获取 DB 主键作为 ChannelHandle
         auto addResult = sim::runtime::Db::Add<sim::runtime::HcclChannel>(rec);
         if (!addResult.ok()) {
-            HCCL_VM_ERROR("{}: failed to add HcclChannel record (i={:d})", __func__, i);
+            HCCL_VM_ERROR("failed to add HcclChannel record (i={:d})", i);
 
             // 回滚已创建的通道
             for (uint32_t j = 0; j < i; ++j) {
@@ -1177,7 +1165,7 @@ HcommResult HcommChannelCreate(
         channels[i] = static_cast<ChannelHandle>(recId);
     }
 
-    HCCL_VM_INFO("{} success, engine={:d}, channelNum={:d}", __func__, static_cast<int>(engine), channelNum);
+    HCCL_VM_INFO("success, engine={:d}, channelNum={:d}", static_cast<int>(engine), channelNum);
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
 
@@ -1199,7 +1187,7 @@ HcommResult HcommChannelCreate(
 HcommResult HcommChannelGetStatus(const ChannelHandle* channelList, uint32_t listNum, int32_t* statusList)
 {
     if (channelList == nullptr) {
-        HCCL_VM_ERROR("{}: channelList is nullptr", __func__);
+        HCCL_VM_ERROR("channelList is nullptr");
         return static_cast<HcommResult>(HCCL_E_PTR);
     }
 
@@ -1224,7 +1212,7 @@ HcommResult HcommChannelGetStatus(const ChannelHandle* channelList, uint32_t lis
         statusList[i] = opt->status ? HCOMM_CHANNEL_STATUS_READY : HCOMM_CHANNEL_STATUS_CONNECTING;
     }
 
-    HCCL_VM_INFO("{} done, listNum={:d}", __func__, listNum);
+    HCCL_VM_INFO("done, listNum={:d}", listNum);
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
 
@@ -1244,20 +1232,20 @@ HcommResult HcommChannelGetNotifyNum(ChannelHandle channelHandle, uint32_t* noti
 {
     // 【核心步骤 1】句柄 0 视为无效
     if (channelHandle == 0u) {
-        HCCL_VM_ERROR("{}: channelHandle is 0", __func__);
+        HCCL_VM_ERROR("channelHandle is 0");
         return static_cast<HcommResult>(HCCL_E_NOT_FOUND);
     }
 
     // 【核心步骤 2】查询通道记录
     auto opt = sim::runtime::Db::GetById<sim::runtime::HcclChannel>(channelHandle);
     if (!opt.ok()) {
-        HCCL_VM_ERROR("{}: channel {:d} not found", __func__, channelHandle);
+        HCCL_VM_ERROR("channel {:d} not found", channelHandle);
         return static_cast<HcommResult>(HCCL_E_NOT_FOUND);
     }
 
     // 【核心步骤 3】读取 notifyNum 字段（在 HcommChannelCreate 时写入）
     *notifyNum = static_cast<uint32_t>(opt->notifyNum);
-    HCCL_VM_INFO("{} success, channel={:d}, notifyNum={:d}", __func__, channelHandle, *notifyNum);
+    HCCL_VM_INFO("success, channel={:d}, notifyNum={:d}", channelHandle, *notifyNum);
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
 
@@ -1281,11 +1269,11 @@ HcommResult HcommChannelGetNotifyNum(ChannelHandle channelHandle, uint32_t* noti
 HcommResult HcommChannelDestroy(const ChannelHandle* channels, uint32_t channelNum)
 {
     if (channels == nullptr) {
-        HCCL_VM_ERROR("{}: channels is nullptr", __func__);
+        HCCL_VM_ERROR("channels is nullptr");
         return static_cast<HcommResult>(HCCL_E_PTR);
     }
     if (channelNum == 0u) {
-        HCCL_VM_INFO("{}: channelNum is 0, nothing to do", __func__);
+        HCCL_VM_INFO("channelNum is 0, nothing to do");
         return static_cast<HcommResult>(HCCL_SUCCESS);
     }
 
@@ -1293,7 +1281,7 @@ HcommResult HcommChannelDestroy(const ChannelHandle* channels, uint32_t channelN
     // 只要有一个句柄无效就返回错误，不会发生"部分销毁"
     for (uint32_t i = 0; i < channelNum; ++i) {
         if (!sim::runtime::Db::GetById<sim::runtime::HcclChannel>(channels[i]).ok()) {
-            HCCL_VM_ERROR("{}: channel {:d} not found (index={:d})", __func__, channels[i], i);
+            HCCL_VM_ERROR("channel {:d} not found (index={:d})", channels[i], i);
             return static_cast<HcommResult>(HCCL_E_NOT_FOUND);
         }
     }
@@ -1304,7 +1292,7 @@ HcommResult HcommChannelDestroy(const ChannelHandle* channels, uint32_t channelN
             HcclSim::Storage::Eq(&sim::runtime::HcclChannel::id, channels[i]));
     }
 
-    HCCL_VM_INFO("{} success, channelNum={:d}", __func__, channelNum);
+    HCCL_VM_INFO("success, channelNum={:d}", channelNum);
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
 
@@ -1321,7 +1309,7 @@ HcommResult HcommChannelDestroy(const ChannelHandle* channels, uint32_t channelN
 HcommResult HcommEndpointGetListenPort(EndpointHandle endpointHandle, uint32_t* port)
 {
     if (port == nullptr) {
-        HCCL_VM_ERROR("{}: port is nullptr", __func__);
+        HCCL_VM_ERROR("port is nullptr");
         return static_cast<HcommResult>(HCCL_E_PTR);
     }
     *port = 0u;
@@ -1332,14 +1320,14 @@ HcommResult HcommEndpointGetListenPort(EndpointHandle endpointHandle, uint32_t* 
     HcommResult result = GetOwnedEndpoint(endpointHandle, runner, endpointId, endpoint);
     if (result != HCCL_SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: endpoint not found or not owned, "
+            "endpoint not found or not owned, "
             "endpointId={:d}, result={:d}",
-            __func__, endpointId, static_cast<int>(result));
+            endpointId, static_cast<int>(result));
         return result;
     }
 
     *port = HCOMM_BASIC_BASE_PORT + static_cast<uint32_t>(endpointId % 10000u);
-    HCCL_VM_INFO("{} success, endpointId={:d}, port={:d}", __func__, endpointId, *port);
+    HCCL_VM_INFO("success, endpointId={:d}, port={:d}", endpointId, *port);
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
 
@@ -1359,7 +1347,7 @@ HcommResult
 HcommEndpointCheckFeature(HcommEndpointFeatureType featureType, const EndpointDesc* endpointDesc, bool* value)
 {
     if (endpointDesc == nullptr || value == nullptr) {
-        HCCL_VM_ERROR("{}: endpointDesc or value is nullptr", __func__);
+        HCCL_VM_ERROR("endpointDesc or value is nullptr");
         return static_cast<HcommResult>(HCCL_E_PTR);
     }
     *value = false;
@@ -1371,9 +1359,9 @@ HcommEndpointCheckFeature(HcommEndpointFeatureType featureType, const EndpointDe
     }
 
     HCCL_VM_INFO(
-        "{}: featureType={:d}, protocol={:d}, "
+        "featureType={:d}, protocol={:d}, "
         "locType={:d}, supported={}",
-        __func__, static_cast<int>(featureType), static_cast<int>(endpointDesc->protocol),
+        static_cast<int>(featureType), static_cast<int>(endpointDesc->protocol),
         static_cast<int>(endpointDesc->loc.locType), *value);
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }

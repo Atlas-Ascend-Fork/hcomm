@@ -195,27 +195,25 @@ std::size_t CompiledBackendCount();
         get_property(_entry_symbol GLOBAL PROPERTY "HCCLVM_STORAGE_BACKEND_${_name}_ENTRY_SYMBOL")
         string(APPEND _source_content "#include \"${_entry_header}\"\n")
     endforeach()
+    list(LENGTH _names _backend_count)
     string(APPEND _source_content
-"\nnamespace {
-const sim::backends::BackendModule* const kCompiledBackendModules[] = {
+"\nnamespace sim::backends {
+const BackendModule* const* CompiledBackendModules()
+{
+    static const BackendModule* const kCompiledBackendModules[] = {
 ")
     foreach(_name IN LISTS _names)
         get_property(_entry_symbol GLOBAL PROPERTY "HCCLVM_STORAGE_BACKEND_${_name}_ENTRY_SYMBOL")
-        string(APPEND _source_content "    &${_entry_symbol}(),\n")
+        string(APPEND _source_content "        &${_entry_symbol}(),\n")
     endforeach()
     string(APPEND _source_content
-"};
-} // namespace
-
-namespace sim::backends {
-const BackendModule* const* CompiledBackendModules()
-{
+"    };
     return kCompiledBackendModules;
 }
 
 std::size_t CompiledBackendCount()
 {
-    return sizeof(kCompiledBackendModules) / sizeof(kCompiledBackendModules[0]);
+    return ${_backend_count};
 }
 } // namespace sim::backends
 ")

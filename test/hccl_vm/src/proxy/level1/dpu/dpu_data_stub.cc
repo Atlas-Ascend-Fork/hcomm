@@ -150,7 +150,7 @@ int32_t HcommReadNbi(ChannelHandle channel, void* dst, const void* src, uint64_t
  */
 int32_t HcommChannelDrainOnThread(ThreadHandle thread, ChannelHandle channel)
 {
-    HCCL_VM_INFO("{}: thread={:d}, channel={:d}, no-op", __func__, thread, channel);
+    HCCL_VM_INFO("thread={:d}, channel={:d}, no-op", thread, channel);
     return 0;
 }
 
@@ -162,7 +162,7 @@ int32_t HcommChannelDrainOnThread(ThreadHandle thread, ChannelHandle channel)
  */
 int32_t HcommChannelFenceOnThread(ThreadHandle thread, ChannelHandle channel)
 {
-    HCCL_VM_INFO("{}: thread={:d}, channel={:d}, no-op", __func__, thread, channel);
+    HCCL_VM_INFO("thread={:d}, channel={:d}, no-op", thread, channel);
     return 0;
 }
 
@@ -173,7 +173,7 @@ int32_t HcommChannelFenceOnThread(ThreadHandle thread, ChannelHandle channel)
  */
 int32_t HcommChannelFence(ChannelHandle channel)
 {
-    HCCL_VM_INFO("{}: channel={:d}, no-op", __func__, channel);
+    HCCL_VM_INFO("channel={:d}, no-op", channel);
     return 0;
 }
 
@@ -184,7 +184,7 @@ int32_t HcommChannelFence(ChannelHandle channel)
  */
 int32_t HcommFenceOnThread(ThreadHandle thread)
 {
-    HCCL_VM_INFO("{}: thread={:d}, no-op", __func__, thread);
+    HCCL_VM_INFO("thread={:d}, no-op", thread);
     return 0;
 }
 
@@ -194,7 +194,7 @@ int32_t HcommFenceOnThread(ThreadHandle thread)
  */
 int32_t HcommFlush()
 {
-    HCCL_VM_INFO("{}: no-op", __func__);
+    HCCL_VM_INFO("no-op");
     return 0;
 }
 

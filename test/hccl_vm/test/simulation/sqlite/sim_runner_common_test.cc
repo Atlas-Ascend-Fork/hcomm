@@ -461,6 +461,11 @@ class SimRunnerCommonRankEndpointTest : public testing::Test {
 protected:
     void SetUp() override
     {
+        // GetCommRankByDeviceId 未命中时按 DB 退避重试等待(默认 60s, 生产并发建域用)。
+        // UT 为单进程无并发写入方, 等待无意义; 且静态超时在首次调用时缓存,
+        // 须在本夹具首个用例(WhenExists)调用前置小值, 使 WhenNotExists 免等满默认时长。
+        // (合并 upstream 60s 退避机制后, 负向用例与 run_ut.sh 的 60s 二进制超时冲突)
+        setenv("HCCL_VM_DB_WAIT_TIMEOUT_MS", "200", 1);
         SetupTestData();
 
         const sim::runtime::Device device = FindDeviceForTest(0U, 0U);

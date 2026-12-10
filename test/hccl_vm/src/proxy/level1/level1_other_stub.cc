@@ -83,7 +83,7 @@ HcclResult AcquireAndExportAicpuThreads(
     }
     const auto threadRec = sim::runtime::Db::GetById<sim::runtime::HcclThread>(*exportedCpuTsThread);
     if (!threadRec.ok()) {
-        HCCL_VM_ERROR("{}: exported thread {:d} not found", __func__, *exportedCpuTsThread);
+        HCCL_VM_ERROR("exported thread {:d} not found", *exportedCpuTsThread);
         return HCCL_E_INTERNAL;
     }
     *notifyNum = threadRec->notifyNum;
@@ -112,14 +112,14 @@ HcclResult InsertH2dNotifySyncTasks(
 {
     const int32_t recordRet = HcommThreadNotifyRecordOnThread(cpuTsThread, exportedCpuTsThread, notifyNum - 1);
     if (recordRet != 0) {
-        HCCL_VM_ERROR("{}: HcommThreadNotifyRecordOnThread failed, ret={:d}", __func__, recordRet);
+        HCCL_VM_ERROR("HcommThreadNotifyRecordOnThread failed, ret={:d}", recordRet);
         return HCCL_E_INTERNAL;
     }
 
     // 建模 LaunchNotifyWaitToThread：真实现为 unfold 流上的 wait kernel，仿真以同名 WAIT 任务代替
     const int32_t waitRet = HcommThreadNotifyWaitOnThread(aicpuThreadHandle, notifyNum - 1, 0);
     if (waitRet != 0) {
-        HCCL_VM_ERROR("{}: HcommThreadNotifyWaitOnThread failed, ret={:d}", __func__, waitRet);
+        HCCL_VM_ERROR("HcommThreadNotifyWaitOnThread failed, ret={:d}", waitRet);
         return HCCL_E_INTERNAL;
     }
     return HCCL_SUCCESS;
@@ -149,14 +149,14 @@ InsertD2hNotifySyncTasks(ThreadHandle aicpuThreadHandle, ThreadHandle exportedAi
 {
     const int32_t recordRet = HcommThreadNotifyRecordOnThread(aicpuThreadHandle, exportedAicpuTsThread, 0);
     if (recordRet != 0) {
-        HCCL_VM_ERROR("{}: HcommThreadNotifyRecordOnThread failed, ret={:d}", __func__, recordRet);
+        HCCL_VM_ERROR("HcommThreadNotifyRecordOnThread failed, ret={:d}", recordRet);
         return HCCL_E_INTERNAL;
     }
 
     // 建模真实现末尾的 host 阻塞等待（HcommThreadNotifyWaitOnThreadWithDefaultTimeout）
     const int32_t waitRet = HcommThreadNotifyWaitOnThread(cpuTsThread, 0, 0);
     if (waitRet != 0) {
-        HCCL_VM_ERROR("{}: HcommThreadNotifyWaitOnThread failed, ret={:d}", __func__, waitRet);
+        HCCL_VM_ERROR("HcommThreadNotifyWaitOnThread failed, ret={:d}", waitRet);
         return HCCL_E_INTERNAL;
     }
     return HCCL_SUCCESS;
@@ -181,15 +181,15 @@ HcclResult ValidateAicpuLaunchInput(
 {
     if (comm == nullptr || opInfo == nullptr || funcInfo == nullptr || userStream == nullptr
         || kernelLaunchCfg == nullptr) {
-        HCCL_VM_ERROR("{}: comm, opInfo, funcInfo, userStream or kernelLaunchCfg is nullptr", __func__);
+        HCCL_VM_ERROR("comm, opInfo, funcInfo, userStream or kernelLaunchCfg is nullptr");
         return HCCL_E_PTR;
     }
     if (funcInfo->argSize > 0 && funcInfo->args == nullptr) {
-        HCCL_VM_ERROR("{}: funcInfo->args is nullptr but argSize={:d}", __func__, funcInfo->argSize);
+        HCCL_VM_ERROR("funcInfo->args is nullptr but argSize={:d}", funcInfo->argSize);
         return HCCL_E_PTR;
     }
     if (funcInfo->argSize > P2P_MAX_ARG_SIZE) {
-        HCCL_VM_ERROR("{}: argSize={:d} over P2P_MAX_ARG_SIZE", __func__, funcInfo->argSize);
+        HCCL_VM_ERROR("argSize={:d} over P2P_MAX_ARG_SIZE", funcInfo->argSize);
         return HCCL_E_PARA;
     }
     return HCCL_SUCCESS;
@@ -209,13 +209,13 @@ HcclResult LoadAicpuKernelBinHandle(aclrtBinHandle* binHandle)
 {
     const char* oppPath = std::getenv("ASCEND_OPP_PATH");
     if (oppPath == nullptr || std::string(oppPath).empty()) {
-        HCCL_VM_ERROR("{}: ASCEND_OPP_PATH is not set", __func__);
+        HCCL_VM_ERROR("ASCEND_OPP_PATH is not set");
         return HCCL_E_RUNTIME;
     }
     const std::string jsonPath = std::string(oppPath) + "/built-in/op_impl/aicpu/config/libhccl_aicpu_kernel.json";
     const aclError ret = aclrtBinaryLoadFromFile(jsonPath.c_str(), nullptr, binHandle);
     if (ret != ACL_SUCCESS) {
-        HCCL_VM_ERROR("{}: aclrtBinaryLoadFromFile failed, ret={:d}, path='{}'", __func__, ret, jsonPath);
+        HCCL_VM_ERROR("aclrtBinaryLoadFromFile failed, ret={:d}, path='{}'", ret, jsonPath);
         return HCCL_E_RUNTIME;
     }
     return HCCL_SUCCESS;
@@ -240,7 +240,7 @@ HcclResult PrepareP2pKernelArgs(
 {
     aclError aclRet = aclrtKernelArgsInit(funcHandle, argsHandle);
     if (aclRet != ACL_SUCCESS) {
-        HCCL_VM_ERROR("{}: aclrtKernelArgsInit failed, ret={:d}", __func__, aclRet);
+        HCCL_VM_ERROR("aclrtKernelArgsInit failed, ret={:d}", aclRet);
         return HCCL_E_RUNTIME;
     }
 
@@ -252,13 +252,13 @@ HcclResult PrepareP2pKernelArgs(
     aclrtParamHandle paraHandle = nullptr;
     aclRet = aclrtKernelArgsAppend(*argsHandle, &params, sizeof(HcclP2pKernelParam), &paraHandle);
     if (aclRet != ACL_SUCCESS) {
-        HCCL_VM_ERROR("{}: aclrtKernelArgsAppend failed, ret={:d}", __func__, aclRet);
+        HCCL_VM_ERROR("aclrtKernelArgsAppend failed, ret={:d}", aclRet);
         return HCCL_E_RUNTIME;
     }
 
     aclRet = aclrtKernelArgsFinalize(*argsHandle);
     if (aclRet != ACL_SUCCESS) {
-        HCCL_VM_ERROR("{}: aclrtKernelArgsFinalize failed, ret={:d}", __func__, aclRet);
+        HCCL_VM_ERROR("aclrtKernelArgsFinalize failed, ret={:d}", aclRet);
         return HCCL_E_RUNTIME;
     }
     return HCCL_SUCCESS;
@@ -292,7 +292,7 @@ HcclResult LaunchP2pAicpuKernelDevice(
     aclrtFuncHandle funcHandle = nullptr;
     aclError aclRet = aclrtBinaryGetFunction(binHandle, funcInfo->kernelFuncName, &funcHandle);
     if (aclRet != ACL_SUCCESS) {
-        HCCL_VM_ERROR("{}: aclrtBinaryGetFunction failed, ret={:d}", __func__, aclRet);
+        HCCL_VM_ERROR("aclrtBinaryGetFunction failed, ret={:d}", aclRet);
         return HCCL_E_RUNTIME;
     }
 
@@ -311,7 +311,7 @@ HcclResult LaunchP2pAicpuKernelDevice(
     constexpr uint32_t kNumBlocks = 1;
     aclRet = aclrtLaunchKernelWithConfig(funcHandle, kNumBlocks, opInfo->p2p.unfoldStream, &cfg, argsHandle, nullptr);
     if (aclRet != ACL_SUCCESS) {
-        HCCL_VM_ERROR("{}: aclrtLaunchKernelWithConfig failed, ret={:d}", __func__, aclRet);
+        HCCL_VM_ERROR("aclrtLaunchKernelWithConfig failed, ret={:d}", aclRet);
         return HCCL_E_RUNTIME;
     }
     return HCCL_SUCCESS;
@@ -334,7 +334,7 @@ extern "C" {
  */
 bool HcommIsSupportHcclChannelDestroy()
 {
-    HCCL_VM_INFO("{}: stub returns true", __func__);
+    HCCL_VM_INFO("stub returns true");
     return true;
 }
 
@@ -360,11 +360,11 @@ HcclResult HcclThreadExportToCommEngine(
     ThreadHandle* exportedThreads)
 {
     if (comm == nullptr || threads == nullptr || exportedThreads == nullptr) {
-        HCCL_VM_ERROR("{}: comm, threads or exportedThreads is nullptr", __func__);
+        HCCL_VM_ERROR("comm, threads or exportedThreads is nullptr");
         return HCCL_E_PTR;
     }
     if (threadNum == 0) {
-        HCCL_VM_ERROR("{}: threadNum is 0", __func__);
+        HCCL_VM_ERROR("threadNum is 0");
         return HCCL_E_PARA;
     }
     for (uint32_t i = 0; i < threadNum; ++i) {
@@ -373,8 +373,7 @@ HcclResult HcclThreadExportToCommEngine(
 
     uint64_t commId = reinterpret_cast<uint64_t>(comm);
     HCCL_VM_INFO(
-        "{} success, commId={:d}, threadNum={:d}, dstCommEngine={:d}", __func__, commId, threadNum,
-        static_cast<int>(dstCommEngine));
+        "success, commId={:d}, threadNum={:d}, dstCommEngine={:d}", commId, threadNum, static_cast<int>(dstCommEngine));
     return HCCL_SUCCESS;
 }
 
@@ -394,12 +393,12 @@ HcclResult HcclThreadExportToCommEngine(
 int32_t HcommAicpuTsTaskCacheLookup(const char* tag, bool* isHit)
 {
     if (tag == nullptr || isHit == nullptr) {
-        HCCL_VM_ERROR("{}: tag or isHit is nullptr", __func__);
+        HCCL_VM_ERROR("tag or isHit is nullptr");
         return HCCL_E_PTR;
     }
 
     *isHit = false;
-    HCCL_VM_INFO("{} success, tag='{}', isHit=false", __func__, tag);
+    HCCL_VM_INFO("success, tag='{}', isHit=false", tag);
     return HCCL_SUCCESS;
 }
 
@@ -420,11 +419,11 @@ int32_t HcommAicpuTsTaskCacheLookup(const char* tag, bool* isHit)
 HcommResult HcommAicpuTsTaskCacheStart(const char* tag, void** addrs, uint64_t* sizes, uint64_t count)
 {
     if (tag == nullptr || addrs == nullptr || sizes == nullptr) {
-        HCCL_VM_ERROR("{}: tag, addrs or sizes is nullptr", __func__);
+        HCCL_VM_ERROR("tag, addrs or sizes is nullptr");
         return HCCL_E_PTR;
     }
 
-    HCCL_VM_INFO("{} success, tag='{}', count={:d}", __func__, tag, count);
+    HCCL_VM_INFO("success, tag='{}', count={:d}", tag, count);
     return HCCL_SUCCESS;
 }
 
@@ -442,11 +441,11 @@ HcommResult HcommAicpuTsTaskCacheStart(const char* tag, void** addrs, uint64_t* 
 HcommResult HcommAicpuTsTaskCacheEnd(const char* tag)
 {
     if (tag == nullptr) {
-        HCCL_VM_ERROR("{}: tag is nullptr", __func__);
+        HCCL_VM_ERROR("tag is nullptr");
         return HCCL_E_PTR;
     }
 
-    HCCL_VM_INFO("{} success, tag='{}'", __func__, tag);
+    HCCL_VM_INFO("success, tag='{}'", tag);
     return HCCL_SUCCESS;
 }
 
@@ -468,11 +467,11 @@ HcommResult HcommAicpuTsTaskCacheEnd(const char* tag)
 HcommResult HcommAicpuTsTaskCacheExecute(const char* tag, void** addrs, uint64_t* sizes, uint64_t count)
 {
     if (tag == nullptr || addrs == nullptr || sizes == nullptr) {
-        HCCL_VM_ERROR("{}: tag, addrs or sizes is nullptr", __func__);
+        HCCL_VM_ERROR("tag, addrs or sizes is nullptr");
         return HCCL_E_PTR;
     }
 
-    HCCL_VM_INFO("{} success, tag='{}', count={:d}", __func__, tag, count);
+    HCCL_VM_INFO("success, tag='{}', count={:d}", tag, count);
     return HCCL_SUCCESS;
 }
 
@@ -490,11 +489,11 @@ HcommResult HcommAicpuTsTaskCacheExecute(const char* tag, void** addrs, uint64_t
 HcommResult HcommAicpuTsTaskCacheClear(const char* tag)
 {
     if (tag == nullptr) {
-        HCCL_VM_ERROR("{}: tag is nullptr", __func__);
+        HCCL_VM_ERROR("tag is nullptr");
         return HCCL_E_PTR;
     }
 
-    HCCL_VM_INFO("{} success, tag='{}'", __func__, tag);
+    HCCL_VM_INFO("success, tag='{}'", tag);
     return HCCL_SUCCESS;
 }
 
@@ -540,9 +539,9 @@ HcclResult HcclAicpuKernelLaunch(
     const std::string kernelFunc(
         funcInfo->kernelFuncName, strnlen(funcInfo->kernelFuncName, HCCL_KERNEL_FUNC_NAME_MAX_LEN));
     HCCL_VM_INFO(
-        "{} enter, commId={:d}, opDescType={:d}, kernelSo='{}', kernelFunc='{}', argSize={:d}, "
+        "enter, commId={:d}, opDescType={:d}, kernelSo='{}', kernelFunc='{}', argSize={:d}, "
         "aicpuThread={:d}",
-        __func__, commId, opInfo->opDescType, kernelSo, kernelFunc, funcInfo->argSize, aicpuThreadHandle);
+        commId, opInfo->opDescType, kernelSo, kernelFunc, funcInfo->argSize, aicpuThreadHandle);
 
     ThreadHandle exportedAicpuTsThread = 0;
     ThreadHandle exportedCpuTsThread = 0;
@@ -554,7 +553,7 @@ HcclResult HcclAicpuKernelLaunch(
         return ret;
     }
     if (notifyNum == 0) {
-        HCCL_VM_ERROR("{}: exported thread {:d} has no notify", __func__, exportedCpuTsThread);
+        HCCL_VM_ERROR("exported thread {:d} has no notify", exportedCpuTsThread);
         return HCCL_E_INTERNAL;
     }
 
@@ -567,7 +566,7 @@ HcclResult HcclAicpuKernelLaunch(
     // device 数据 kernel 真下发：对齐 LaunchP2pExec（仿真 launch 桩同步执行，返回即 kernel 完成）
     const HcclResult launchRet = LaunchP2pAicpuKernelDevice(opInfo, funcInfo, aicpuThreadHandle, kernelLaunchCfg);
     if (launchRet != HCCL_SUCCESS) {
-        HCCL_VM_ERROR("{}: LaunchP2pAicpuKernelDevice failed, ret={:d}", __func__, static_cast<int>(launchRet));
+        HCCL_VM_ERROR("LaunchP2pAicpuKernelDevice failed, ret={:d}", static_cast<int>(launchRet));
         return launchRet;
     }
 
@@ -578,8 +577,8 @@ HcclResult HcclAicpuKernelLaunch(
     }
 
     HCCL_VM_INFO(
-        "{} success, commId={:d}, exportedAicpuTsThread={:d}, exportedCpuTsThread={:d}, notifyNum={:d}", __func__,
-        commId, exportedAicpuTsThread, exportedCpuTsThread, notifyNum);
+        "success, commId={:d}, exportedAicpuTsThread={:d}, exportedCpuTsThread={:d}, notifyNum={:d}", commId,
+        exportedAicpuTsThread, exportedCpuTsThread, notifyNum);
     return HCCL_SUCCESS;
 }
 

@@ -14,9 +14,12 @@
 
 #define HCCL_VM_MODULE "CDM_STUB"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <cstdlib>
+#include <string>
 
 #include "acl/acl_rt.h"
 #include "hccl_proxy_common.h"
@@ -29,11 +32,19 @@
 /* hcclAlgo 配置串的最大长度，对应 CANN 头文件 hccl_types.h 中的 HCCL_COMM_ALGO_MAX_LENGTH。 */
 static constexpr uint32_t kHcclAlgoMaxLength = 1600;
 
+/* HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE 的 ABI 约定数值。
+ * 该枚举项为 CANN 9.3 后续 PR 新增，部分配套 CANN 包的 hccl_comm.h 尚未收录该枚举名，
+ * 故按 hccl 侧 hccl_host_comm_dl.h 的同款做法按数值引用（与 hccl 侧调用时的
+ * static_cast<HcclConfigType>(6) 一致），保证新旧 CANN 包下均可编译。
+ * TODO: 待配套 CANN 包的 hccl/hccl_comm.h 收录该枚举后，改用枚举名并删除本常量。 */
+static constexpr HcclConfigType kCfgTypeAicpuTaskCacheEnable = static_cast<HcclConfigType>(6);
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-typedef HcclResult (*HcclCommStateCallback)(HcclComm comm, HcclCommStatePhase state, void* args);
+/* HcclCommStateCallback / HcclCommStatePhase 直接使用 CANN 头定义
+ * （hccl/hccl_comm.h / hccl/hccl_types.h，经 level1_proxy_common.h 引入）。 */
 
 /**
  * @brief 初始化HcclCommConfig结构体。
@@ -48,10 +59,8 @@ typedef HcclResult (*HcclCommStateCallback)(HcclComm comm, HcclCommStatePhase st
 HcclResult HcclCommConfigInit(HcclCommConfig* config)
 {
     (void)config;
-    HCCL_VM_ERROR(
-        "{} is a static inline function, cannot be hijacked by proxy. "
-        "Please use HcclCommInitClusterInfo/HcclCommInitRootInfo instead.",
-        __func__);
+    HCCL_VM_ERROR("static inline function, cannot be hijacked by proxy. "
+                  "Please use HcclCommInitClusterInfo/HcclCommInitRootInfo instead.");
     return HCCL_E_NOT_SUPPORT;
 }
 
@@ -71,19 +80,19 @@ HcclResult HcclCommConfigInit(HcclCommConfig* config)
 HcclResult HcclGetRankSize(HcclComm comm, uint32_t* rankSize)
 {
     if (comm == nullptr) {
-        HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+        HCCL_VM_ERROR("comm is nullptr");
         return HCCL_E_PTR;
     }
 
     uint64_t commId = reinterpret_cast<uint64_t>(comm);
     auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
     if (!optComm.ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
 
     *rankSize = optComm->rank_size;
-    HCCL_VM_INFO("{} success, commId={:d}, rankSize={:d}", __func__, commId, *rankSize);
+    HCCL_VM_INFO("success, commId={:d}, rankSize={:d}", commId, *rankSize);
     return HCCL_SUCCESS;
 }
 
@@ -104,19 +113,19 @@ HcclResult HcclGetRankSize(HcclComm comm, uint32_t* rankSize)
 HcclResult HcclGetRankId(HcclComm comm, uint32_t* rank)
 {
     if (comm == nullptr) {
-        HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+        HCCL_VM_ERROR("comm is nullptr");
         return HCCL_E_PTR;
     }
 
     uint64_t commId = reinterpret_cast<uint64_t>(comm);
     auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
     if (!optComm.ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
 
     *rank = static_cast<uint32_t>(optComm->rank_id);
-    HCCL_VM_INFO("{} success, commId={:d}, rank={:d}", __func__, commId, *rank);
+    HCCL_VM_INFO("success, commId={:d}, rank={:d}", commId, *rank);
     return HCCL_SUCCESS;
 }
 
@@ -133,7 +142,7 @@ HcclResult HcclGetRankId(HcclComm comm, uint32_t* rank)
 HcclResult HcclBarrier(HcclComm comm, aclrtStream stream)
 {
     if (comm == nullptr) {
-        HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+        HCCL_VM_ERROR("comm is nullptr");
         return HCCL_E_PTR;
     }
     (void)stream;
@@ -154,7 +163,7 @@ HcclResult HcclSetConfig(HcclConfig config, HcclConfigValue configValue)
 {
     (void)config;
     (void)configValue;
-    HCCL_VM_ERROR("{} is not supported on this platform (A5)", __func__);
+    HCCL_VM_ERROR("is not supported on this platform (A5)");
     return HCCL_E_NOT_SUPPORT;
 }
 
@@ -172,7 +181,7 @@ HcclResult HcclGetConfig(HcclConfig config, HcclConfigValue* configValue)
 {
     (void)config;
     (void)configValue;
-    HCCL_VM_ERROR("{} is not supported on this platform (A5)", __func__);
+    HCCL_VM_ERROR("is not supported on this platform (A5)");
     return HCCL_E_NOT_SUPPORT;
 }
 
@@ -193,21 +202,21 @@ HcclResult HcclGetConfig(HcclConfig config, HcclConfigValue* configValue)
 HcclResult HcclGetCommName(HcclComm comm, char* commName)
 {
     if (comm == nullptr) {
-        HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+        HCCL_VM_ERROR("comm is nullptr");
         return HCCL_E_PTR;
     }
 
     uint64_t commId = reinterpret_cast<uint64_t>(comm);
     auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
     if (!optComm.ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
 
     std::strncpy(commName, optComm->comm_id, COMM_NAME_MAX_LENGTH - 1);
     commName[COMM_NAME_MAX_LENGTH - 1] = '\0';
 
-    HCCL_VM_INFO("{} success, commId={:d}, commName={}", __func__, commId, commName);
+    HCCL_VM_INFO("success, commId={:d}, commName={}", commId, commName);
     return HCCL_SUCCESS;
 }
 
@@ -224,19 +233,19 @@ HcclResult HcclGetCommName(HcclComm comm, char* commName)
 HcclResult HcclCommGetHandleWithName(const char* commName, HcclComm* comm)
 {
     if (commName == nullptr) {
-        HCCL_VM_ERROR("{}: commName is nullptr", __func__);
+        HCCL_VM_ERROR("commName is nullptr");
         return HCCL_E_PTR;
     }
 
     auto comms = sim::runtime::Db::GetByPred<sim::runtime::Communicator>(
         HcclSim::Storage::Eq(&sim::runtime::Communicator::comm_id, std::string(commName)));
     if (!comms.ok() || comms->empty()) {
-        HCCL_VM_ERROR("{}: communicator with name '{}' not found", __func__, commName);
+        HCCL_VM_ERROR("communicator with name '{}' not found", commName);
         return HCCL_E_NOT_FOUND;
     }
 
     *comm = reinterpret_cast<HcclComm>((*comms)[0].id);
-    HCCL_VM_INFO("{} success, commId={:d}, name={}", __func__, (*comms)[0].id, commName);
+    HCCL_VM_INFO("success, commId={:d}, name={}", (*comms)[0].id, commName);
     return HCCL_SUCCESS;
 }
 
@@ -246,7 +255,7 @@ HcclResult HcclCommGetHandleWithName(const char* commName, HcclComm* comm)
  */
 uint32_t HcclGetCommConfigCapability()
 {
-    HCCL_VM_INFO("{} returns 12", __func__);
+    HCCL_VM_INFO("returns 12");
     return 12;
 }
 
@@ -257,11 +266,11 @@ uint32_t HcclGetCommConfigCapability()
 HcclResult HcclCommSuspend(HcclComm comm)
 {
     if (comm == nullptr) {
-        HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+        HCCL_VM_ERROR("comm is nullptr");
         return HCCL_E_PTR;
     }
     (void)comm;
-    HCCL_VM_ERROR("{} is not supported", __func__);
+    HCCL_VM_ERROR("is not supported");
     return HCCL_E_NOT_SUPPORT;
 }
 
@@ -271,7 +280,7 @@ HcclResult HcclCommSuspend(HcclComm comm)
 HcclResult HcclCommResume(HcclComm comm)
 {
     (void)comm;
-    HCCL_VM_INFO("{} stub, commId={:d}", __func__, comm ? reinterpret_cast<uint64_t>(comm) : 0);
+    HCCL_VM_INFO("stub, commId={:d}", comm ? reinterpret_cast<uint64_t>(comm) : 0);
     return HCCL_SUCCESS;
 }
 
@@ -285,7 +294,7 @@ HcclResult HcclCommGetStatus(const char* commId, HcclCommStatus* status)
 {
     (void)commId;
     *status = HCCL_COMM_STATUS_READY;
-    HCCL_VM_INFO("{} returns HCCL_COMM_STATUS_READY", __func__);
+    HCCL_VM_INFO("returns HCCL_COMM_STATUS_READY");
     return HCCL_SUCCESS;
 }
 
@@ -299,7 +308,7 @@ HcclResult HcclCommWorkingDevNicSet(HcclComm comm, uint32_t* ranks, bool* useBac
     (void)ranks;
     (void)useBackup;
     (void)nRanks;
-    HCCL_VM_ERROR("{} is not supported on this platform (A5)", __func__);
+    HCCL_VM_ERROR("is not supported on this platform (A5)");
     return HCCL_E_NOT_SUPPORT;
 }
 
@@ -311,7 +320,7 @@ HcclResult HcclGetCommAsyncError(HcclComm comm, HcclResult* asyncError)
 {
     (void)comm;
     (void)asyncError;
-    HCCL_VM_ERROR("{} is not supported on this platform (A5)", __func__);
+    HCCL_VM_ERROR("is not supported on this platform (A5)");
     return HCCL_E_NOT_SUPPORT;
 }
 
@@ -322,7 +331,7 @@ HcclResult HcclGetCommAsyncError(HcclComm comm, HcclResult* asyncError)
 const char* HcclGetErrorString(HcclResult code)
 {
     (void)code;
-    HCCL_VM_ERROR("{} is not supported on this platform (A5)", __func__);
+    HCCL_VM_ERROR("is not supported on this platform (A5)");
     return nullptr;
 }
 
@@ -337,7 +346,7 @@ HcclResult HcclCommSetMemoryRange(HcclComm comm, void* baseVirPtr, size_t size, 
     (void)size;
     (void)alignment;
     (void)flags;
-    HCCL_VM_ERROR("{} is not supported on this platform (A5)", __func__);
+    HCCL_VM_ERROR("is not supported on this platform (A5)");
     return HCCL_E_NOT_SUPPORT;
 }
 
@@ -349,7 +358,7 @@ HcclResult HcclCommUnsetMemoryRange(HcclComm comm, void* baseVirPtr)
 {
     (void)comm;
     (void)baseVirPtr;
-    HCCL_VM_ERROR("{} is not supported on A5", __func__);
+    HCCL_VM_ERROR("is not supported on A5");
     return HCCL_E_NOT_SUPPORT;
 }
 
@@ -366,7 +375,7 @@ HcclResult HcclCommActivateCommMemory(
     (void)offset;
     (void)handle;
     (void)flags;
-    HCCL_VM_ERROR("{} is not supported on A5", __func__);
+    HCCL_VM_ERROR("is not supported on A5");
     return HCCL_E_NOT_SUPPORT;
 }
 
@@ -378,7 +387,7 @@ HcclResult HcclCommDeactivateCommMemory(HcclComm comm, void* virPtr)
 {
     (void)comm;
     (void)virPtr;
-    HCCL_VM_ERROR("{} is not supported on A5", __func__);
+    HCCL_VM_ERROR("is not supported on A5");
     return HCCL_E_NOT_SUPPORT;
 }
 
@@ -399,11 +408,11 @@ HcclResult HcclCommDeactivateCommMemory(HcclComm comm, void* virPtr)
 HcclResult HcclCommSymWinRegister(HcclComm comm, void* addr, uint64_t size, HcclCommSymWindow* winHandle, uint32_t flag)
 {
     if (comm == nullptr || addr == nullptr || winHandle == nullptr) {
-        HCCL_VM_ERROR("{}: comm, addr or winHandle is nullptr", __func__);
+        HCCL_VM_ERROR("comm, addr or winHandle is nullptr");
         return HCCL_E_PTR;
     }
     if (size == 0u) {
-        HCCL_VM_ERROR("{}: size is 0", __func__);
+        HCCL_VM_ERROR("size is 0");
         return HCCL_E_PARA;
     }
     (void)flag;
@@ -411,12 +420,12 @@ HcclResult HcclCommSymWinRegister(HcclComm comm, void* addr, uint64_t size, Hccl
     uint64_t commId = reinterpret_cast<uint64_t>(comm);
     auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
     if (!optComm.ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
 
     if (optComm->sym_win_registered) {
-        HCCL_VM_ERROR("{}: symmetric memory window already registered for comm {:d}", __func__, commId);
+        HCCL_VM_ERROR("symmetric memory window already registered for comm {:d}", commId);
         return HCCL_E_INTERNAL;
     }
 
@@ -427,7 +436,7 @@ HcclResult HcclCommSymWinRegister(HcclComm comm, void* addr, uint64_t size, Hccl
         HcclSim::Storage::Set(&sim::runtime::Communicator::sym_win_registered, static_cast<uint8_t>(1)));
 
     *winHandle = reinterpret_cast<HcclCommSymWindow>(commId);
-    HCCL_VM_INFO("{} success, commId={:d}, symWinAddr={:p}, symWinSize={:d}", __func__, commId, addr, size);
+    HCCL_VM_INFO("success, commId={:d}, symWinAddr={:p}, symWinSize={:d}", commId, addr, size);
     return HCCL_SUCCESS;
 }
 
@@ -442,14 +451,14 @@ HcclResult HcclCommSymWinRegister(HcclComm comm, void* addr, uint64_t size, Hccl
 HcclResult HcclCommSymWinDeregister(HcclCommSymWindow winHandle)
 {
     if (winHandle == nullptr) {
-        HCCL_VM_ERROR("{}: winHandle is nullptr", __func__);
+        HCCL_VM_ERROR("winHandle is nullptr");
         return HCCL_E_PTR;
     }
 
     uint64_t commId = reinterpret_cast<uint64_t>(winHandle);
     auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
     if (!optComm.ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
 
@@ -459,7 +468,7 @@ HcclResult HcclCommSymWinDeregister(HcclCommSymWindow winHandle)
         HcclSim::Storage::Set(&sim::runtime::Communicator::sym_win_size, 0u),
         HcclSim::Storage::Set(&sim::runtime::Communicator::sym_win_registered, static_cast<uint8_t>(0)));
 
-    HCCL_VM_INFO("{} success, commId={:d}", __func__, commId);
+    HCCL_VM_INFO("success, commId={:d}", commId);
     return HCCL_SUCCESS;
 }
 
@@ -479,7 +488,7 @@ HcclResult HcclCommSymWinDeregister(HcclCommSymWindow winHandle)
 HcclResult HcclCommSymWinGet(HcclComm comm, void* ptr, size_t size, HcclCommSymWindow* winHandle, size_t* offset)
 {
     if (comm == nullptr || ptr == nullptr || winHandle == nullptr || offset == nullptr) {
-        HCCL_VM_ERROR("{}: comm, ptr, winHandle or offset is nullptr", __func__);
+        HCCL_VM_ERROR("comm, ptr, winHandle or offset is nullptr");
         return HCCL_E_PTR;
     }
     (void)size;
@@ -487,17 +496,17 @@ HcclResult HcclCommSymWinGet(HcclComm comm, void* ptr, size_t size, HcclCommSymW
     uint64_t commId = reinterpret_cast<uint64_t>(comm);
     auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
     if (!optComm.ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
 
     if (!optComm->sym_win_registered) {
-        HCCL_VM_INFO("{}: symmetric memory window not registered for comm {:d}", __func__, commId);
+        HCCL_VM_INFO("symmetric memory window not registered for comm {:d}", commId);
         return HCCL_E_INTERNAL;
     }
 
     if (optComm->sym_win_addr == 0u || optComm->sym_win_size == 0u) {
-        HCCL_VM_ERROR("{}: symmetric memory window registered but addr/size invalid for comm {:d}", __func__, commId);
+        HCCL_VM_ERROR("symmetric memory window registered but addr/size invalid for comm {:d}", commId);
         return HCCL_E_INTERNAL;
     }
 
@@ -506,14 +515,14 @@ HcclResult HcclCommSymWinGet(HcclComm comm, void* ptr, size_t size, HcclCommSymW
     uint64_t winSize = optComm->sym_win_size;
     if (ptrAddr < baseAddr || ptrAddr >= baseAddr + winSize) {
         HCCL_VM_ERROR(
-            "{}: ptr {:p} is out of symmetric memory window [addr={:p}, size={:d}) for comm {:d}", __func__, ptr,
+            "ptr {:p} is out of symmetric memory window [addr={:p}, size={:d}) for comm {:d}", ptr,
             reinterpret_cast<void*>(baseAddr), winSize, commId);
         return HCCL_E_PARA;
     }
 
     *winHandle = reinterpret_cast<HcclCommSymWindow>(commId);
     *offset = static_cast<size_t>(ptrAddr - baseAddr);
-    HCCL_VM_INFO("{} success, commId={:d}, ptr={:p}, offset={:d}", __func__, commId, ptr, *offset);
+    HCCL_VM_INFO("success, commId={:d}, ptr={:p}, offset={:d}", commId, ptr, *offset);
     return HCCL_SUCCESS;
 }
 
@@ -532,7 +541,7 @@ HcclResult HcclCommSymWinGet(HcclComm comm, void* ptr, size_t size, HcclCommSymW
 HcclResult HcclSymWinGetPeerPointer(HcclCommSymWindow winHandle, size_t offset, uint32_t peerRank, void** ptr)
 {
     if (winHandle == nullptr || ptr == nullptr) {
-        HCCL_VM_ERROR("{}: winHandle or ptr is nullptr", __func__);
+        HCCL_VM_ERROR("winHandle or ptr is nullptr");
         return HCCL_E_PTR;
     }
     (void)peerRank;
@@ -540,32 +549,30 @@ HcclResult HcclSymWinGetPeerPointer(HcclCommSymWindow winHandle, size_t offset, 
     uint64_t commId = reinterpret_cast<uint64_t>(winHandle);
     auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
     if (!optComm.ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
 
     if (!optComm->sym_win_registered) {
-        HCCL_VM_INFO("{}: symmetric memory window not registered for comm {:d}", __func__, commId);
+        HCCL_VM_INFO("symmetric memory window not registered for comm {:d}", commId);
         return HCCL_E_INTERNAL;
     }
 
     if (optComm->sym_win_addr == 0u || optComm->sym_win_size == 0u) {
-        HCCL_VM_ERROR("{}: symmetric memory window registered but addr/size invalid for comm {:d}", __func__, commId);
+        HCCL_VM_ERROR("symmetric memory window registered but addr/size invalid for comm {:d}", commId);
         return HCCL_E_INTERNAL;
     }
 
     uint64_t baseAddr = optComm->sym_win_addr;
     uint64_t winSize = optComm->sym_win_size;
     if (offset >= winSize) {
-        HCCL_VM_ERROR(
-            "{}: offset {:d} out of range (symWinSize={:d}) for comm {:d}", __func__, offset, winSize, commId);
+        HCCL_VM_ERROR("offset {:d} out of range (symWinSize={:d}) for comm {:d}", offset, winSize, commId);
         return HCCL_E_PARA;
     }
 
     // 对称内存模型中，所有 rank 的虚拟地址布局相同
     *ptr = reinterpret_cast<void*>(baseAddr + offset);
-    HCCL_VM_INFO(
-        "{} success, commId={:d}, peerRank={:d}, offset={:d}, ptr={:p}", __func__, commId, peerRank, offset, *ptr);
+    HCCL_VM_INFO("success, commId={:d}, peerRank={:d}, offset={:d}, ptr={:p}", commId, peerRank, offset, *ptr);
     return HCCL_SUCCESS;
 }
 
@@ -575,7 +582,7 @@ HcclResult HcclSymWinGetPeerPointer(HcclCommSymWindow winHandle, size_t offset, 
  */
 HcclResult HcclGroupStart()
 {
-    HCCL_VM_ERROR("{} is not supported on A5", __func__);
+    HCCL_VM_ERROR("is not supported on A5");
     return HCCL_E_NOT_SUPPORT;
 }
 
@@ -585,7 +592,7 @@ HcclResult HcclGroupStart()
  */
 HcclResult HcclGroupEnd()
 {
-    HCCL_VM_ERROR("{} is not supported on A5", __func__);
+    HCCL_VM_ERROR("is not supported on A5");
     return HCCL_E_NOT_SUPPORT;
 }
 
@@ -669,15 +676,13 @@ static uint32_t ResolveDeterministicLevelFromEnv()
 static HcclResult GetDeterministicConfig(uint32_t infoLen, void* info)
 {
     if (infoLen < sizeof(uint32_t)) {
-        HCCL_VM_ERROR(
-            "{}: infoLen too small: {:d}, need at least {:d}", __func__, infoLen,
-            static_cast<uint32_t>(sizeof(uint32_t)));
+        HCCL_VM_ERROR("infoLen too small: {:d}, need at least {:d}", infoLen, static_cast<uint32_t>(sizeof(uint32_t)));
         return HCCL_E_PARA;
     }
 
     const uint32_t deterministicLevel = ResolveDeterministicLevelFromEnv();
     *(static_cast<uint32_t*>(info)) = deterministicLevel;
-    HCCL_VM_INFO("{} success, deterministicLevel={:d}", __func__, deterministicLevel);
+    HCCL_VM_INFO("success, deterministicLevel={:d}", deterministicLevel);
     return HCCL_SUCCESS;
 }
 
@@ -694,7 +699,7 @@ static HcclResult GetDeterministicConfig(uint32_t infoLen, void* info)
 static HcclResult GetUdiConfig(uint32_t infoLen, void* info)
 {
     if (infoLen <= 1U) {
-        HCCL_VM_ERROR("{}: infoLen too small: {:d}, need at least 2", __func__, infoLen);
+        HCCL_VM_ERROR("infoLen too small: {:d}, need at least 2", infoLen);
         return HCCL_E_PARA;
     }
 
@@ -714,7 +719,7 @@ static HcclResult GetOpExpansionModeConfig(uint32_t infoLen, void* info)
 {
     if (infoLen < sizeof(HcclConfigTypeOpExpansionMode)) {
         HCCL_VM_ERROR(
-            "{}: infoLen too small: {:d}, need at least {:d}", __func__, infoLen,
+            "infoLen too small: {:d}, need at least {:d}", infoLen,
             static_cast<uint32_t>(sizeof(HcclConfigTypeOpExpansionMode)));
         return HCCL_E_PARA;
     }
@@ -722,13 +727,12 @@ static HcclResult GetOpExpansionModeConfig(uint32_t infoLen, void* info)
     const char* envValue = std::getenv("HCCL_OP_EXPANSION_MODE");
     const HcclOpExpansionMode mode = OpExpansionModeFromString(envValue);
     if (mode == HCCL_OP_EXPANSION_MODE_INVALID) {
-        HCCL_VM_ERROR(
-            "{}: HCCL_OP_EXPANSION_MODE not set or invalid value: {}", __func__, envValue ? envValue : "(null)");
+        HCCL_VM_ERROR("HCCL_OP_EXPANSION_MODE not set or invalid value: {}", envValue ? envValue : "(null)");
         return HCCL_E_PARA;
     }
 
     *(static_cast<int32_t*>(info)) = static_cast<int32_t>(mode);
-    HCCL_VM_INFO("{} success, opExpansionMode={:d}", __func__, static_cast<int>(mode));
+    HCCL_VM_INFO("success, opExpansionMode={:d}", static_cast<int>(mode));
     return HCCL_SUCCESS;
 }
 
@@ -742,7 +746,7 @@ static HcclResult GetOpExpansionModeConfig(uint32_t infoLen, void* info)
 static HcclResult GetHcclAlgoConfig(uint32_t infoLen, void* info)
 {
     if (infoLen < kHcclAlgoMaxLength) {
-        HCCL_VM_ERROR("{}: infoLen too small: {:d}, need at least {:d}", __func__, infoLen, kHcclAlgoMaxLength);
+        HCCL_VM_ERROR("infoLen too small: {:d}, need at least {:d}", infoLen, kHcclAlgoMaxLength);
         return HCCL_E_PARA;
     }
 
@@ -765,18 +769,17 @@ static HcclResult GetHcclAlgoConfig(uint32_t infoLen, void* info)
 static HcclResult GetUbMultiChannelNumConfig(uint32_t infoLen, void* info)
 {
     if (infoLen != sizeof(uint32_t)) {
-        HCCL_VM_ERROR(
-            "{}: infoLen not expected: {:d}, need {:d}", __func__, infoLen, static_cast<uint32_t>(sizeof(uint32_t)));
+        HCCL_VM_ERROR("infoLen not expected: {:d}, need {:d}", infoLen, static_cast<uint32_t>(sizeof(uint32_t)));
         return HCCL_E_PARA;
     }
 
     uint32_t channelNum = HcclSim::HCCL_VM_UB_MULTI_CHANNEL_NUM_DEFAULT;
     if (!HcclSim::ParseUbMultiChannelNum(channelNum)) {
-        HCCL_VM_WARN("{}: HCCL_UB_MULTI_CHANNEL_NUM not set or invalid, use default value: {:d}", __func__, channelNum);
+        HCCL_VM_WARN("HCCL_UB_MULTI_CHANNEL_NUM not set or invalid, use default value: {:d}", channelNum);
     }
 
     *(static_cast<uint32_t*>(info)) = channelNum;
-    HCCL_VM_INFO("{} success, ubMultiChannelNum={:d}", __func__, channelNum);
+    HCCL_VM_INFO("success, ubMultiChannelNum={:d}", channelNum);
     return HCCL_SUCCESS;
 }
 
@@ -796,8 +799,7 @@ static HcclResult GetUbMultiChannelNumConfig(uint32_t infoLen, void* info)
 static HcclResult GetAicpuOrderLaunchEnableConfig(uint32_t infoLen, void* info)
 {
     if (infoLen != sizeof(uint32_t)) {
-        HCCL_VM_ERROR(
-            "{}: infoLen not expected: {:d}, need {:d}", __func__, infoLen, static_cast<uint32_t>(sizeof(uint32_t)));
+        HCCL_VM_ERROR("infoLen not expected: {:d}, need {:d}", infoLen, static_cast<uint32_t>(sizeof(uint32_t)));
         return HCCL_E_PARA;
     }
 
@@ -808,13 +810,78 @@ static HcclResult GetAicpuOrderLaunchEnableConfig(uint32_t infoLen, void* info)
         if (std::strcmp(envValue, "0") == 0) {
             enable = 0;
         } else if (std::strcmp(envValue, "1") != 0) {
-            HCCL_VM_WARN(
-                "{}: HCCL_AICPU_ORDER_LAUNCH_ENABLE invalid value: {}, use default enable", __func__, envValue);
+            HCCL_VM_WARN("HCCL_AICPU_ORDER_LAUNCH_ENABLE invalid value: {}, use default enable", envValue);
         }
     }
 
     *(static_cast<uint32_t*>(info)) = enable;
-    HCCL_VM_INFO("{} success, aicpuOrderLaunchEnable={:d}", __func__, enable);
+    HCCL_VM_INFO("success, aicpuOrderLaunchEnable={:d}", enable);
+    return HCCL_SUCCESS;
+}
+
+/**
+ * @brief 解析 HCCL_AICPU_TASK_CACHE_ENABLE 为三态开关（与 hcomm EnvAicpuTaskCacheConfig 同口径）。
+ *
+ * 口径对齐 hcomm src/coll_communicator_mgr/config_mgr/env_aicpu_task_cache_config.cc：
+ * 去首尾空白后转小写，"true"/"1" 为开启(1)，"false"/"0" 为关闭(0)；
+ * 未设置或为空串视为未配置(-1)；其它取值非法，打 WARNING 后同样按未配置(-1)返回——
+ * 未配置语义下 hccl 侧（op_common.cc GetAicpuTaskCacheEnable）不覆盖自身
+ * HCCL_OP_EXPANSION_MODE 推出的缓存开关，行为与真实 hcomm 回退一致。
+ *
+ * @return 三态开关值：1=开启、0=关闭、-1=未配置（含非法值回落）。
+ */
+static int32_t ResolveAicpuTaskCacheEnableFromEnv()
+{
+    constexpr int32_t kAicpuTaskCacheUnset = -1;
+    const char* envValue = std::getenv("HCCL_AICPU_TASK_CACHE_ENABLE");
+    if (envValue == nullptr) {
+        return kAicpuTaskCacheUnset;
+    }
+
+    std::string value(envValue);
+    const size_t first = value.find_first_not_of(" \t\n\r\f\v");
+    if (first == std::string::npos) {
+        return kAicpuTaskCacheUnset;
+    }
+    const size_t last = value.find_last_not_of(" \t\n\r\f\v");
+    value = value.substr(first, last - first + 1);
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+
+    if (value == "true" || value == "1") {
+        return 1;
+    }
+    if (value == "false" || value == "0") {
+        return 0;
+    }
+    HCCL_VM_WARN("HCCL_AICPU_TASK_CACHE_ENABLE invalid value: {}, treat as not configured", envValue);
+    return kAicpuTaskCacheUnset;
+}
+
+/**
+ * @brief 读取 HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE：输出 AI CPU 任务缓存三态开关（int32_t）。
+ *
+ * 该查询项为 CANN 9.3.0 新增（hccl 侧 op_common.cc GetAicpuTaskCacheEnable 在设备为
+ * 950 及以上且 hcomm 版本不低于 9.3.0 时会查）。桩此前未实现该分支，走 default 打
+ * ERROR "unsupported cfgType 6" 并返回 HCCL_E_PARA；上层虽能 fail-open 回退自身配置，
+ * 但每次算子下发都会刷一条错误日志。此处按 hcomm EnvAicpuTaskCacheConfig 口径直接给出
+ * 三态值，未配置返回 -1 以保持"沿用 HCCL_OP_EXPANSION_MODE 结果"的语义。
+ *
+ * @param infoLen 输入：info 缓冲区长度（字节），必须等于 sizeof(int32_t)。
+ * @param info 输出：存放 int32_t 三态开关值（1=开启/0=关闭/-1=未配置）的缓冲区。
+ * @return HcclResult 成功返回 HCCL_SUCCESS；长度不符返回 HCCL_E_PARA。
+ */
+static HcclResult GetAicpuTaskCacheEnableConfig(uint32_t infoLen, void* info)
+{
+    if (infoLen != sizeof(int32_t)) {
+        HCCL_VM_ERROR("infoLen not expected: {:d}, need {:d}", infoLen, static_cast<uint32_t>(sizeof(int32_t)));
+        return HCCL_E_PARA;
+    }
+
+    const int32_t enable = ResolveAicpuTaskCacheEnableFromEnv();
+    *(static_cast<int32_t*>(info)) = enable;
+    HCCL_VM_INFO("success, aicpuTaskCacheEnable={:d}", enable);
     return HCCL_SUCCESS;
 }
 
@@ -834,6 +901,10 @@ static HcclResult GetAicpuOrderLaunchEnableConfig(uint32_t infoLen, void* info)
  *  - HCCL_CONFIG_TYPE_UDI：输出通信域自定义标识，本模拟器无该配置，返回空串（'\0'）。
  *  - HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE：输出 AI CPU 保序任务下发开关（1=开启/0=关闭），
  *    取自环境变量 HCCL_AICPU_ORDER_LAUNCH_ENABLE（仅接受 1/0，未设置或非法则为默认值 1，即开启）。
+ *  - HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE：输出 AI CPU 任务缓存三态开关
+ *    （1=开启/0=关闭/-1=未配置），取自环境变量 HCCL_AICPU_TASK_CACHE_ENABLE
+ *    （接受 true/false/1/0，大小写与首尾空白不敏感；未设置或非法则为 -1，
+ *    即由 hccl 沿用 HCCL_OP_EXPANSION_MODE 推出的缓存开关）。
  *
  * @param comm 输入：通信域句柄（当前实现未使用）。
  * @param cfgType 输入：配置类型，详见HcclConfigType。
@@ -850,7 +921,7 @@ HcclResult HcclConfigGetInfo(HcclComm comm, HcclConfigType cfgType, uint32_t inf
     (void)comm;
 
     if (info == nullptr) {
-        HCCL_VM_ERROR("{}: info is nullptr", __func__);
+        HCCL_VM_ERROR("info is nullptr");
         return HCCL_E_PTR;
     }
 
@@ -867,8 +938,11 @@ HcclResult HcclConfigGetInfo(HcclComm comm, HcclConfigType cfgType, uint32_t inf
             return GetUdiConfig(infoLen, info);
         case HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE:
             return GetAicpuOrderLaunchEnableConfig(infoLen, info);
+        // 枚举名随 CANN 包演进可能尚未收录，按 ABI 数值引用（详见文件头常量定义）
+        case kCfgTypeAicpuTaskCacheEnable:
+            return GetAicpuTaskCacheEnableConfig(infoLen, info);
         default:
-            HCCL_VM_ERROR("{}: unsupported cfgType {:d}", __func__, static_cast<int>(cfgType));
+            HCCL_VM_ERROR("unsupported cfgType {:d}", static_cast<int>(cfgType));
             return HCCL_E_PARA;
     }
 }
@@ -884,7 +958,7 @@ HcclResult HcclConfigGetInfo(HcclComm comm, HcclConfigType cfgType, uint32_t inf
 HcclResult HcclCommAddExchangeInfo(HcclComm comm, const void* data, uint32_t length)
 {
     if (comm == nullptr || data == nullptr) {
-        HCCL_VM_ERROR("{}: comm or data is nullptr", __func__);
+        HCCL_VM_ERROR("comm or data is nullptr");
         return HCCL_E_PTR;
     }
     return HCCL_SUCCESS;
@@ -904,7 +978,7 @@ HcclResult
 HcclCommGetExchangeInfo(HcclComm comm, uint32_t remoteRank, uint32_t length, void* data, uint32_t* actualLength)
 {
     if (comm == nullptr || data == nullptr) {
-        HCCL_VM_ERROR("{}: comm or data is nullptr", __func__);
+        HCCL_VM_ERROR("comm or data is nullptr");
         return HCCL_E_PTR;
     }
     return HCCL_SUCCESS;

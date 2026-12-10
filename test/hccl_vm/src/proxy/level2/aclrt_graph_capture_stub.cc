@@ -64,7 +64,7 @@ extern "C" {
 aclError aclmdlRICaptureBegin(aclrtStream stream, aclmdlRICaptureMode mode)
 {
     if (stream == nullptr) {
-        HCCL_VM_ERROR("aclmdlRICaptureBegin with null stream");
+        HCCL_VM_ERROR("with null stream");
         return kAclInvalidParam;
     }
     const uint64_t streamId = (uint64_t)(uintptr_t)stream;
@@ -76,15 +76,11 @@ aclError aclmdlRICaptureBegin(aclrtStream stream, aclmdlRICaptureMode mode)
     const rtError_t ret = rtModelBindStream((rtModel_t)(uintptr_t)modelId, stream, 0U);
     if (ret != RT_ERROR_NONE) {
         // 流已被其他会话绑定（重复 capture 同一流），回滚会话
-        HCCL_VM_ERROR(
-            "aclmdlRICaptureBegin bind stream[{}] failed, ret={}, rollback model={}", streamId, static_cast<int>(ret),
-            modelId);
+        HCCL_VM_ERROR("bind stream[{}] failed, ret={}, rollback model={}", streamId, static_cast<int>(ret), modelId);
         (void)rtModelDestroy((rtModel_t)(uintptr_t)modelId);
         return kAclInvalidParam;
     }
-    HCCL_VM_INFO(
-        "aclmdlRICaptureBegin stream[{}] mode[{}] model[{}], capture session started", streamId, static_cast<int>(mode),
-        modelId);
+    HCCL_VM_INFO("stream[{}] mode[{}] model[{}], capture session started", streamId, static_cast<int>(mode), modelId);
     return ACL_SUCCESS;
 }
 
@@ -114,14 +110,14 @@ aclError aclmdlRICaptureGetInfo(aclrtStream stream, aclmdlRICaptureStatus* statu
 aclError aclmdlRICaptureEnd(aclrtStream stream, aclmdlRI* modelRI)
 {
     if (stream == nullptr || modelRI == nullptr) {
-        HCCL_VM_ERROR("aclmdlRICaptureEnd with null input");
+        HCCL_VM_ERROR("with null input");
         return kAclInvalidParam;
     }
     const uint64_t streamId = (uint64_t)(uintptr_t)stream;
     void* ri = nullptr;
     if (!QueryCapturingModel(streamId, &ri)) {
         // 对齐真实语义 RT_ERROR_STREAM_NOT_CAPTURED（107029）
-        HCCL_VM_WARN("aclmdlRICaptureEnd on stream[{}] without active capture", streamId);
+        HCCL_VM_WARN("on stream[{}] without active capture", streamId);
         *modelRI = nullptr;
         return kAclInvalidParam;
     }
@@ -129,11 +125,11 @@ aclError aclmdlRICaptureEnd(aclrtStream stream, aclmdlRI* modelRI)
     *modelRI = nullptr;
     if (rtEndGraph((rtModel_t)(uintptr_t)modelId, stream) != RT_ERROR_NONE
         || rtModelLoadComplete((rtModel_t)(uintptr_t)modelId) != RT_ERROR_NONE) {
-        HCCL_VM_ERROR("aclmdlRICaptureEnd failed, stream={}, model={}", streamId, modelId);
+        HCCL_VM_ERROR("failed, stream={}, model={}", streamId, modelId);
         return kAclInternalError;
     }
     *modelRI = static_cast<aclmdlRI>(ri);
-    HCCL_VM_INFO("aclmdlRICaptureEnd stream[{}] model[{}], session sealed", streamId, modelId);
+    HCCL_VM_INFO("stream[{}] model[{}], session sealed", streamId, modelId);
     return ACL_SUCCESS;
 }
 
@@ -142,17 +138,17 @@ aclError aclmdlRICaptureEnd(aclrtStream stream, aclmdlRI* modelRI)
 aclError aclmdlRIExecuteAsync(aclmdlRI modelRI, aclrtStream stream)
 {
     if (modelRI == nullptr) {
-        HCCL_VM_ERROR("aclmdlRIExecuteAsync with null modelRI");
+        HCCL_VM_ERROR("with null modelRI");
         return kAclInvalidParam;
     }
     const uint64_t modelId = (uint64_t)(uintptr_t)modelRI;
     if (!IsModelOfType(modelId, RtModelType::RT_MODEL_CAPTURE_MODEL)) {
-        HCCL_VM_ERROR("aclmdlRIExecuteAsync on non-capture model[{}]", modelId);
+        HCCL_VM_ERROR("on non-capture model[{}]", modelId);
         return kAclInvalidParam;
     }
     const rtError_t ret = rtModelExecute((rtModel_t)(uintptr_t)modelId, stream, 0U);
     if (ret != RT_ERROR_NONE) {
-        HCCL_VM_ERROR("aclmdlRIExecuteAsync model[{}] replay failed, rtRet={}", modelId, static_cast<int>(ret));
+        HCCL_VM_ERROR("model[{}] replay failed, rtRet={}", modelId, static_cast<int>(ret));
         return kAclInternalError;
     }
     return ACL_SUCCESS;
@@ -163,20 +159,20 @@ aclError aclmdlRIExecuteAsync(aclmdlRI modelRI, aclrtStream stream)
 aclError aclmdlRIDestroy(aclmdlRI modelRI)
 {
     if (modelRI == nullptr) {
-        HCCL_VM_ERROR("aclmdlRIDestroy with null modelRI");
+        HCCL_VM_ERROR("with null modelRI");
         return kAclInvalidParam;
     }
     const uint64_t modelId = (uint64_t)(uintptr_t)modelRI;
     if (!IsModelOfType(modelId, RtModelType::RT_MODEL_CAPTURE_MODEL)) {
-        HCCL_VM_ERROR("aclmdlRIDestroy on non-capture model[{}]", modelId);
+        HCCL_VM_ERROR("on non-capture model[{}]", modelId);
         return kAclInvalidParam;
     }
     const rtError_t ret = rtModelDestroy((rtModel_t)(uintptr_t)modelId);
     if (ret != RT_ERROR_NONE) {
-        HCCL_VM_ERROR("aclmdlRIDestroy model[{}] failed, rtRet={}", modelId, static_cast<int>(ret));
+        HCCL_VM_ERROR("model[{}] failed, rtRet={}", modelId, static_cast<int>(ret));
         return kAclInternalError;
     }
-    HCCL_VM_INFO("aclmdlRIDestroy model[{}]", modelId);
+    HCCL_VM_INFO("model[{}]", modelId);
     return ACL_SUCCESS;
 }
 
@@ -184,11 +180,11 @@ aclError aclmdlRIDestroy(aclmdlRI modelRI)
 aclError aclmdlRIGetId(aclmdlRI modelRI, uint32_t* modelRIId)
 {
     if (modelRI == nullptr || modelRIId == nullptr) {
-        HCCL_VM_ERROR("aclmdlRIGetId with null input");
+        HCCL_VM_ERROR("with null input");
         return kAclInvalidParam;
     }
     *modelRIId = (uint32_t)(uintptr_t)modelRI;
-    HCCL_VM_DEBUG("aclmdlRIGetId model[{}] -> id[{}]", (uint64_t)(uintptr_t)modelRI, *modelRIId);
+    HCCL_VM_DEBUG("model[{}] -> id[{}]", (uint64_t)(uintptr_t)modelRI, *modelRIId);
     return ACL_SUCCESS;
 }
 

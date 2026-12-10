@@ -388,6 +388,11 @@ def generate_server_topo(yaml_path, output_dir):
             detail = tail_lines[-1] if tail_lines else '(无输出)'
         log_error(f"  [错误] 生成server拓扑失败: {detail}")
         return False
+    # 成功时透传子脚本的warning日志(如net_layer超出layer0~3保留范围被忽略的提示),
+    # 避免capture_output导致用户在集群生成主流程中看不到告警
+    for line in result.stdout.splitlines():
+        if '[警告]' in line:
+            log_warn(line.strip())
     return True
 
 def list_leaf_dirs(node_dir):
@@ -744,6 +749,8 @@ def resolve_server_topo_attrs(topo_name):
     return port_type, form_type
 
 server_ip_list = []
+# pod级host IP列表(仅POD形态集群非空): 每POD一条, 供hostfile "ip:64"行匹配(设计文档§4.2)
+pod_host_list = []
 
 def resolve_soc_version(srv_dir, leaf_dirs, srv_soc_version):
     """解析叶子节点的soc_version: 优先取集群配置中声明的值;
@@ -789,6 +796,23 @@ for sp_id in sorted(sp_servers.keys()):
 
         aa, bb = compute_host_aa_bb(sp_idx, srv_idx, IP_MODE, W_BB)
 
+        # pod级host IP(设计文档§4.2, rank_mapping_extension_design.md): POD形态每POD一条,
+        # 供mock-comm hostfile校验真机习惯的"每POD一行 ip:64"写法。CC=255为pod级保留段
+        # (board级占用AA.BB.{board_id}.0, device占用AA.BB.{board}.{dd>=1}, 互不冲突)。
+        # 仅进工具专属servers_info.json, 不进rootinfo/topo.json等hccl业务原生格式文件。
+        if form_type == 'pod':
+            if len(leaf_dirs) > 254:
+                log_error(f"[错误] superpod{sp_idx}/server{srv_idx} board数 {len(leaf_dirs)} 超过254, "
+                          f"与pod级host IP保留段(CC=255)冲突, 请调整拓扑")
+                sys.exit(1)
+            pod_host_ip = f"{aa}.{bb}.255.0"
+            pod_host_list.append({
+                "super_pod_id": sp_idx,
+                "server_id": srv_idx,
+                "addr": build_eid_string(pod_host_ip, sp_idx, 0, 0),
+                "form_type": "pod"
+            })
+
         for leaf_idx, leaf_dir in enumerate(leaf_dirs):
             # board_id: POD形态为board序号(从目录名解析); server形态恒为0
             board_id = 0
@@ -825,6 +849,10 @@ servers_info = {
     "server_count": len(server_ip_list),
     "server_ip_list": server_ip_list
 }
+# pod_host_list: 仅POD形态集群输出(server形态集群不含该键, 保持既有产物零差异);
+# 消费方: C++集群解析器(topo_cluster_parser)入Host表level=1行, mock-comm hostfile校验用
+if pod_host_list:
+    servers_info["pod_host_list"] = pod_host_list
 
 output_path = os.path.join(OUTPUT_DIR, 'servers_info.json')
 with open(output_path, 'w') as f:

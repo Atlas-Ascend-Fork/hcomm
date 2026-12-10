@@ -155,7 +155,7 @@ int HandlePipeCmdGetDevPtr(uint8_t* payload, uint32_t payloadLen)
     } else {
         donePayload.ptr = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(shmptr));
     }
-    HCCL_VM_INFO("[device] acquire {} shm ptr:{:p}", req->memName, shmptr);
+    HCCL_VM_DEBUG("[device] acquire {} shm ptr:{:p}", req->memName, shmptr);
     DeviceSendMsg(PIPE_RSP_GET_DEV_PTR, &donePayload, sizeof(donePayload));
     return 0;
 }
@@ -165,7 +165,7 @@ static int ExecuteAicpuKernel(uint32_t rankId, ExecKernelPayload* kernelReq, voi
     std::string kernelSo = kernelReq->soName;
     std::string kernelName = kernelReq->kernelName;
 
-    HCCL_VM_INFO("rankId[{}] kernel[{}] start run...", rankId, kernelName);
+    HCCL_VM_DEBUG("rankId[{}] kernel[{}] started", rankId, kernelName);
     std::string libDir = InstallPath::ResolveToInstallRoot("lib/" + GetArchStr()) + "/" + kernelSo;
     KernelFn fn = sim::KernelLibManager::GetInstance().GetOrLoadFunc(libDir, kernelName);
     if (!fn) {
@@ -219,7 +219,7 @@ static int ExecuteAicpuKernel(uint32_t rankId, ExecKernelPayload* kernelReq, voi
         HCCL_VM_ERROR("rankId[{}] kernel[{}] returned error: {}", rankId, kernelName, kernelRet);
         return static_cast<int>(kernelRet);
     }
-    HCCL_VM_INFO("rankId[{}] kernel[{}] finish run...", rankId, kernelName);
+    HCCL_VM_DEBUG("rankId[{}] kernel[{}] finished", rankId, kernelName);
     return 0;
 }
 
@@ -239,7 +239,7 @@ int HandlePipeCmdExecKernel(uint8_t* payload, uint32_t payloadLen)
     std::string kernelName(kernelReq->kernelName);
     uint32_t argsLen = payloadLen - sizeof(ExecKernelPayload);
     void* argsPtr = payload + sizeof(ExecKernelPayload);
-    HCCL_VM_INFO("[device] rankId[{}] executing kernel:{}, argsLen:{}", rankId, kernelName, argsLen);
+    HCCL_VM_DEBUG("[device] rankId[{}] executing kernel:{}, argsLen:{}", rankId, kernelName, argsLen);
 
     // namecard kernel 携带 SQ 游标地址（device 视角），捕获供算子 kernel 后排空使用。
     if (kernelName == "RunDpuQueueNamecardRestore") {
@@ -299,7 +299,7 @@ int HandlePipeCmdFreeDevPtr(uint8_t* payload, uint32_t payloadLen)
     } else {
         sim::MemoryManager::GetInstance().ReleaseMemByName(req->memName);
     }
-    HCCL_VM_INFO("[device] release memName:{} shm", req->memName);
+    HCCL_VM_DEBUG("[device] release memName:{} shm", req->memName);
     RspFreeDevPtrPayload donePayload{};
     donePayload.status = 0;
     DeviceSendMsg(PIPE_RSP_FREE_DEV_PTR, &donePayload, sizeof(donePayload));

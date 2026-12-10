@@ -238,7 +238,7 @@ const std::map<TransMemReduceDataTypeV2, std::function<void(const void*, void*, 
 
 bool ReduceAddProcess(const void* srcBuf, void* dstBuf, uint64_t length, uint16_t dataType, RunnerCcuVersion version)
 {
-    HCCL_VM_INFO("ReduceAddProcess dataType {} length {} srcBuf {} dstBuf {}", dataType, length, srcBuf, dstBuf);
+    HCCL_VM_INFO("dataType {} length {} srcBuf {} dstBuf {}", dataType, length, srcBuf, dstBuf);
 
     if (version == RunnerCcuVersion::CCU_V1) {
         TransMemReduceDataTypeV1 type = static_cast<TransMemReduceDataTypeV1>(dataType);
@@ -255,13 +255,13 @@ bool ReduceAddProcess(const void* srcBuf, void* dstBuf, uint64_t length, uint16_
             return true;
         }
     }
-    HCCL_VM_ERROR("ReduceAddProcess dataType {} not support", dataType);
+    HCCL_VM_ERROR("dataType {} not support", dataType);
     return false;
 }
 
 bool ReduceMaxProcess(const void* srcBuf, void* dstBuf, uint64_t length, uint16_t dataType, RunnerCcuVersion version)
 {
-    HCCL_VM_INFO("ReduceMaxProcess dataType {} length {} srcBuf {} dstBuf {}", dataType, length, srcBuf, dstBuf);
+    HCCL_VM_INFO("dataType {} length {} srcBuf {} dstBuf {}", dataType, length, srcBuf, dstBuf);
 
     if (version == RunnerCcuVersion::CCU_V1) {
         TransMemReduceDataTypeV1 type = static_cast<TransMemReduceDataTypeV1>(dataType);
@@ -278,13 +278,13 @@ bool ReduceMaxProcess(const void* srcBuf, void* dstBuf, uint64_t length, uint16_
             return true;
         }
     }
-    HCCL_VM_ERROR("ReduceMaxProcess dataType {} not support", dataType);
+    HCCL_VM_ERROR("dataType {} not support", dataType);
     return false;
 }
 
 bool ReduceMinProcess(const void* srcBuf, void* dstBuf, uint64_t length, uint16_t dataType, RunnerCcuVersion version)
 {
-    HCCL_VM_INFO("ReduceMinProcess dataType {} length {} srcBuf {} dstBuf {}", dataType, length, srcBuf, dstBuf);
+    HCCL_VM_INFO("dataType {} length {} srcBuf {} dstBuf {}", dataType, length, srcBuf, dstBuf);
 
     if (version == RunnerCcuVersion::CCU_V1) {
         TransMemReduceDataTypeV1 type = static_cast<TransMemReduceDataTypeV1>(dataType);
@@ -301,7 +301,7 @@ bool ReduceMinProcess(const void* srcBuf, void* dstBuf, uint64_t length, uint16_
             return true;
         }
     }
-    HCCL_VM_ERROR("ReduceMinProcess dataType {} not support", dataType);
+    HCCL_VM_ERROR("dataType {} not support", dataType);
     return false;
 }
 

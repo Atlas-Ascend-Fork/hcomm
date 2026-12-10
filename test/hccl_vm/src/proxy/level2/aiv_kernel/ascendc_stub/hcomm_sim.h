@@ -708,7 +708,9 @@ private:
             return HcommSim::HCOMM_SIM_FAILED;
         }
         if (notifyVal > static_cast<uint64_t>(std::numeric_limits<AivSim::flag_t>::max())) {
-            HCCL_VM_ERROR("[Hcomm] notify value exceeds flag width, value={}", notifyVal);
+            HCCL_VM_ERROR(
+                "[Hcomm] notify value exceeds flag width, value={}, max={}", notifyVal,
+                static_cast<uint64_t>(std::numeric_limits<AivSim::flag_t>::max()));
             HcommSim::Executor().ReportRecordError("Hcomm notify value exceeds flag width");
             return HcommSim::HCOMM_SIM_FAILED;
         }

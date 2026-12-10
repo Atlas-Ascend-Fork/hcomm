@@ -67,10 +67,11 @@
         Field(version, Text), Field(hardware_type, Text), Field(port_type, Text), Field(form_type, Text), \
         PrimaryKey(id), \
             Index(pod_id, server_id, board_id))) \
-    Table(sim::runtime::Host, (Version(2), Scope::Static, \
+    Table(sim::runtime::Host, (Version(3), Scope::Static, \
         Field(id, AutoIncrement), Field(server_id), Field(ip_addr, Text), Field(arch), \
+        Field(level), Field(pod_id), Field(srv_id), \
         PrimaryKey(id), \
-            Index(server_id))) \
+            Index(server_id), Index(ip_addr))) \
     Table(sim::runtime::Runner, (Version(2), Scope::Static, \
         Field(id, AutoIncrement), Field(host_id), Field(pid), Field(thread_id), Field(timeout_config_ms), \
         Field(current_ctx_id), \
@@ -560,8 +561,21 @@ uint64_t GetLastTaskIdTls();
 uint32_t GetRankSize();
 
 /// host 总数（迁移前一行业务函数；内部一次数据库端 COUNT 聚合，
-/// 不加载行集；失败按 0 返回）。
+/// 不加载行集；失败按 0 返回）。仅统计叶子级(level=0)，不含 pod 级聚合行。
 uint32_t GetHostSize();
+
+/// 按 host IP 查询 Host 表结果（设计文档 §4.2，mock-comm hostfile 校验消费）。
+/// level=0: 叶子级(server形态=server / POD形态=board)，serverKey 有效；
+/// level=1: pod级(POD形态每POD一行)，podId/srvId 有效，需再按二者查 Server 表展开全部 board。
+struct HostLookupResult {
+    bool found{false};
+    uint8_t level{0};      // 0=叶子级, 1=pod级
+    uint64_t serverKey{0}; // level=0 时有效: 该叶子 Server 主键
+    uint64_t podId{0};     // level=1 时有效: 超节点 id
+    uint32_t srvId{0};     // level=1 时有效: POD 序号(Server.server_id 口径)
+};
+/// 按 ip_addr 精确查 Host 表；未命中返回 found=false。
+HostLookupResult GetHostByIp(const std::string& ip);
 
 // ==== Runtime State / Lifecycle 分区 ====
 

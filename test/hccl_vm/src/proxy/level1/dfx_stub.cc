@@ -45,10 +45,10 @@ extern "C" {
 HcclResult HcclDfxRegOpInfoByCommId(char* commId, void* hcclDfxOpInfo)
 {
     if (commId == nullptr) {
-        HCCL_VM_ERROR("{}: commId is nullptr", __func__);
+        HCCL_VM_ERROR("commId is nullptr");
         return HCCL_E_PTR;
     }
-    HCCL_VM_INFO("{}: commId={}, hcclDfxOpInfo={:p}", __func__, commId, static_cast<void*>(hcclDfxOpInfo));
+    HCCL_VM_INFO("commId={}, hcclDfxOpInfo={:p}", commId, static_cast<void*>(hcclDfxOpInfo));
     return HCCL_SUCCESS;
 }
 
@@ -69,7 +69,7 @@ HcclResult HcclDfxRegOpInfoByCommId(char* commId, void* hcclDfxOpInfo)
 HcclResult HcclProfilingReportOp(HcclComm comm, uint64_t beginTime)
 {
     uint64_t commId = reinterpret_cast<uint64_t>(comm);
-    HCCL_VM_INFO("{}: commId={:d}, beginTime={:d}", __func__, commId, beginTime);
+    HCCL_VM_INFO("commId={:d}, beginTime={:d}", commId, beginTime);
     return HCCL_SUCCESS;
 }
 
@@ -91,9 +91,7 @@ HcclResult HcclProfilingReportOp(HcclComm comm, uint64_t beginTime)
 HcclResult HcclReportAicpuKernel(HcclComm comm, uint64_t beginTime, char* kernelName)
 {
     uint64_t commId = reinterpret_cast<uint64_t>(comm);
-    HCCL_VM_INFO(
-        "{}: commId={:d}, beginTime={:d}, kernelName={}", __func__, commId, beginTime,
-        kernelName ? kernelName : "(null)");
+    HCCL_VM_INFO("commId={:d}, beginTime={:d}, kernelName={}", commId, beginTime, kernelName ? kernelName : "(null)");
     return HCCL_SUCCESS;
 }
 
@@ -114,7 +112,7 @@ HcclResult HcclReportAicpuKernel(HcclComm comm, uint64_t beginTime, char* kernel
 HcclResult HcclReportAivKernel(HcclComm comm, uint64_t beginTime)
 {
     uint64_t commId = reinterpret_cast<uint64_t>(comm);
-    HCCL_VM_INFO("{}: commId={:d}, beginTime={:d}", __func__, commId, beginTime);
+    HCCL_VM_INFO("commId={:d}, beginTime={:d}", commId, beginTime);
     return HCCL_SUCCESS;
 }
 
@@ -130,7 +128,7 @@ HcclResult HcclReportAivKernel(HcclComm comm, uint64_t beginTime)
  */
 uint64_t HcommGetProfilingSysCycleTime()
 {
-    HCCL_VM_INFO("{}: stub returns 0", __func__);
+    HCCL_VM_INFO("stub returns 0");
     return 0;
 }
 

@@ -51,14 +51,6 @@ struct SendRecvPairParam {
     bool recvSeen = false;
 };
 
-struct BatchSendRecvRankParam {
-    uint32_t itemNum = 0;
-    uint64_t peerCount = 0;
-    HcclDataType dataType = static_cast<HcclDataType>(0);
-    uint32_t sendPeer = 0;
-    uint32_t recvPeer = 0;
-};
-
 struct CheckerParam {
     HcclCMDType cmdType = static_cast<HcclCMDType>(0);
     uint32_t rankSize = 0;
@@ -73,7 +65,7 @@ struct CheckerParam {
     uint32_t dstRank = 0;
     uint32_t root = 0;
     std::vector<SendRecvPairParam> sendRecvPairs;
-    std::vector<BatchSendRecvRankParam> batchSendRecvRankParams;
+    std::map<RankId, std::vector<sim::operation::BatchSendRecvItemRecord>> batchSendRecvItems;
 
     VDataDesTagInner vDataDes;
     std::vector<VRankParam> vRankParams;
@@ -243,6 +235,7 @@ public:
     std::string GetCurrentCommName() const;
     uint64_t GetCurrentCommHash() const;
     uint32_t GetCurrentOpIter() const;
+    const std::map<uint64_t, MemBlock>& GetCurrentOpInputBuffers(DeviceId deviceId) const;
     /** 由 commId 取通信域名（加载阶段缓存、检查阶段只读；未命中返回空串引用）。 */
     const std::string& GetCommNameById(CommId commId) const;
     HcclResult FinalizeOpGroup();

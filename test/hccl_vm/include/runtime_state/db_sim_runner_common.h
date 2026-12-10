@@ -56,10 +56,27 @@ struct CommConfigServer {
     std::vector<PhyDeviceId> phyIds; // 叶子节点内按rank顺序的物理device id(POD形态即board内物理id)
 };
 
+// 单个rank的显式映射条目(设计文档 docs/rank_mapping_extension_design.md §5.2 RankEntry)。
+// 构建来源:
+//   - 运行侧(proxy/checker进程): data/ranktable.json 的显式 rank_id + net_instance_id/device_id,
+//     此时 mpiRank 默认等于 rankId(default/hostfile模式恒等; hlt模式的 mpiRank→rankId
+//     映射由运行侧按 hltRankInfo 文件解析, 不经本表);
+//   - 生成侧(mock-comm进程缓存): 按叶子遍历序 + 当前策略公式填充。
+// ranks[] 以 rankId 为下标(rankId 为 [0,N) 排列); 构建失败/非法排列时为空,
+// 消费方(GetServerKeyByRankId)回退到 servers[] 的 rankOffset 连续块推导。
+struct RankEntry {
+    uint32_t rankId{0};     // hcclRankid(ranktable显式值; default/hostfile模式下==mpiRank)
+    uint32_t mpiRank{0};    // MPI rank(从ranktable构建时与rankId相等)
+    uint64_t serverKey{0};  // 所属叶子节点(Server表主键)
+    uint32_t logicDevId{0}; // == Device.logic_id == 叶子内物理id列表下标
+    uint32_t phyDevId{0};   // board内物理device id
+};
+
 // 进程级通信域配置缓存(TopoMetaConfig指向的配置解析结果)
 struct CommConfigData {
     std::string fileName;                  // topo_meta yaml文件名; "ranktable"表示ranktable.json模式
-    std::vector<CommConfigServer> servers; // 按(podId, serverId, boardId)升序, 与rankId分配顺序一致
+    std::vector<CommConfigServer> servers; // 叶子序(ranktable首现序/map升序), 与rankId分配顺序一致
+    std::vector<RankEntry> ranks;          // 按rankId下标的显式per-rank映射(见RankEntry注释)
 };
 
 bool GetOrInsertCommunicator(
@@ -180,6 +197,32 @@ bool ResetAllDeviceLogicId();
 bool GetRankIdByMPI(uint32_t& rankId, uint64_t& serverId);
 uint64_t GetCurServerId();
 
+// ==================== rank 映射模式判定与 hltRankInfo 解析(设计文档 §5.1/§5.3) ====================
+// mock-comm(生成侧)与 proxy 桩(运行侧)共用同一判定/解析, 保证两侧对同一环境得出同一模式。
+enum class RankMapMode : uint8_t {
+    Default = 0, // 取余方式(现状): rankId==mpiRank, logicDevId=rankId%D
+    Pytorch = 1, // HCCL_VM_ENABLE_PYTORCH=1: local-order 选卡 + SERVER_INDEX 定位
+    Hlt = 2,     // HLT_RANK_INFO 环境变量指定的 hltRankInfo: rankId/logicDevId 逐行遵从文件
+    Conflict = 3 // pytorch env 与 HLT_RANK_INFO 同时存在(§5.7 互斥), 调用方必须 fail-fast
+};
+
+// hltRankInfo 单行(与 hlt gethltRankInfo 的 RankInfo_t 对应字段一致)
+struct HltRankLine {
+    uint32_t devId{0};  // 叶子内 logicId
+    uint32_t rankId{0}; // hcclRankid
+};
+
+// 模式判定: pytorch env → $HLT_RANK_INFO(文件存在则命中) → default。
+// 不探测业务 cwd 的 ./hltRankInfo(接口用例不使用该文件, cwd 残留曾致误判);
+// hlt 模式必须显式 export HLT_RANK_INFO 指定文件路径。
+// 返回 Hlt 时 hltFilePath 输出命中的文件路径(供解析与日志); 每次调用显式打印判定结果(R4)。
+RankMapMode DetectRankMapMode(std::string& hltFilePath);
+
+// 解析全局 hltRankInfo: 首行 rankSize, 后续每行 "devId,rankId"。
+// 与 hlt gethltRankInfo(hlt_procs_test_main.cpp) 逐语义对齐: 空行跳过、无逗号行跳过(WARN,
+// 由 W1 行数校验兜底)、stoi 异常报错、负数报错。行序==MPI rank 序契约由调用方校验(W系列)。
+bool ParseHltRankInfo(const std::string& path, uint32_t& rankSize, std::vector<HltRankLine>& lines, std::string& err);
+
 // 公共解析函数: 解析topo_meta yaml(或ranktable模式下的data/ranktable.json)生成通信域server有序表.
 // topoMeta非空时直接使用调用方已解析的结果, 避免重复读文件
 bool ParseCommConfigData(const std::string& fileName, const TopoMeta* topoMeta, CommConfigData& data);
@@ -191,6 +234,8 @@ void ResetCommConfigData();
 uint32_t GetCommConfigTotalRankNum();
 // rankId → 所属server的serverKey
 bool GetServerKeyByRankId(uint32_t rankId, uint64_t& serverKey);
+// rankId → 完整映射条目(serverKey/logicDevId/phyDevId); ranks[]未构建或越界时返回false
+bool GetRankEntry(uint32_t rankId, RankEntry& entry);
 // serverKey + 物理device id → 通信域内device序号(与Device.logic_id一致)
 aclError GetDevIndexByPhyId(uint64_t serverKey, uint32_t phyId, uint32_t& devIndex);
 

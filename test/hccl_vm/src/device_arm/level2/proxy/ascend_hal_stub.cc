@@ -105,7 +105,7 @@ drvError_t halEschedRegisterAckFunc(
 drvError_t drvGetDevNum(uint32_t* num_dev)
 {
     *num_dev = 1;
-    HCCL_VM_INFO("drvGetDevNum:{}", *num_dev);
+    HCCL_VM_INFO("num_dev:{}", *num_dev);
     return DRV_ERROR_NONE;
 }
 
@@ -114,12 +114,11 @@ drvError_t halGetChipInfo(unsigned int devId, halChipInfo* chipInfo)
     uint32_t devKey = GetCurDeviceKey();
     auto locDevice = sim::runtime::Db::GetById<sim::runtime::Device>(devKey);
     if (!locDevice.ok()) {
-        HCCL_VM_ERROR("halGetChipInfo get device by key {} failed.", devKey);
+        HCCL_VM_ERROR("get device by key {} failed.", devKey);
         return DRV_ERROR_INNER_ERR;
     }
     if (locDevice->physical_id != devId) {
-        HCCL_VM_WARN(
-            "halGetChipInfo devId {} mismatch physicalId {} of device key {}.", devId, locDevice->physical_id, devKey);
+        HCCL_VM_WARN("devId {} mismatch physicalId {} of device key {}.", devId, locDevice->physical_id, devKey);
     }
     strncpy((char*)chipInfo->name, locDevice->soc_version, MAX_CHIP_NAME - 1);
     HCCL_VM_INFO("return socVersion[{}] for devId[{}].", locDevice->soc_version, devId);
@@ -275,7 +274,7 @@ int halGrpQuery(GroupQueryCmdType cmd, void* inBuff, unsigned int inLen, void* o
 pid_t drvDeviceGetBareTgid(void)
 {
     pid_t pid = getpid();
-    HCCL_VM_INFO("drvDeviceGetBareTgid] pid:{}", pid);
+    HCCL_VM_INFO("pid:{}", pid);
     return pid;
 }
 
@@ -380,7 +379,7 @@ drvError_t halResourceIdRestore(struct drvResIdKey* info)
 drvError_t drvGetLocalDevIDByHostDevID(uint32_t host_dev_id, uint32_t* local_dev_id)
 {
     *local_dev_id = host_dev_id;
-    HCCL_VM_INFO("host_dev_id:{}, local_dev_id:{}", host_dev_id, *local_dev_id);
+    HCCL_VM_DEBUG("host_dev_id:{}, local_dev_id:{}", host_dev_id, *local_dev_id);
     return DRV_ERROR_NONE;
 }
 

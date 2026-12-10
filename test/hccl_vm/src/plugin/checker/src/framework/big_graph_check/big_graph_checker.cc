@@ -108,7 +108,9 @@ namespace BigGraphCheckV3 {
             return ret;
         }
         if (executions.size() > static_cast<size_t>(TaskGraphGeneratorV3::INVALID_OPERATOR_ID)) {
-            HCCL_VM_ERROR("Too many operators in big graph, operatorCount={}", executions.size());
+            HCCL_VM_ERROR(
+                "Too many operators in big graph, operatorCount={} exceeds max {}", executions.size(),
+                static_cast<size_t>(TaskGraphGeneratorV3::INVALID_OPERATOR_ID));
             data_.Clear();
             return HCCL_E_PARA;
         }
@@ -165,13 +167,13 @@ namespace BigGraphCheckV3 {
         translatedTaskQueues_.clear();
         graph_.reset();
 
-        // 仅含模型执行的设备需要跨算子恢复同流提交顺序。
-        std::set<uint32_t> graphDevices;
+        // 模型执行和重新配对的收发可能改变分组顺序，需恢复每条流原始的提交顺序。
+        std::set<uint32_t> reorderDevices;
         for (const auto& op : data_.operators) {
             for (const auto& rank : op.ranks) {
                 for (const auto& meta : rank.taskMetas) {
                     if (meta.taskType == HccLTaskMetaType::MODEL_EXEC) {
-                        graphDevices.insert(rank.deviceId);
+                        reorderDevices.insert(rank.deviceId);
                     }
                 }
             }
@@ -204,6 +206,9 @@ namespace BigGraphCheckV3 {
                 ret = DecodeOpDetails(rankData.op.detail, details);
                 if (ret != HCCL_SUCCESS) {
                     return ret;
+                }
+                if (details.opType == HCCL_CMD_SEND || details.opType == HCCL_CMD_RECEIVE) {
+                    reorderDevices.insert(rankData.deviceId);
                 }
                 sim::operation::OpDetailTab detailTab = rankData.op.detail;
                 ret = storage_.Trans2CheckerParam(detailTab, details);
@@ -257,7 +262,7 @@ namespace BigGraphCheckV3 {
         }
 
         for (auto& rank : translatedTaskQueues_) {
-            if (graphDevices.count(rank.first) == 0) {
+            if (reorderDevices.count(rank.first) == 0) {
                 continue;
             }
             for (auto& stream : rank.second) {

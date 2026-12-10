@@ -49,17 +49,17 @@ namespace TaskGraphGeneratorV3 {
             uint32_t srcPipe{std::numeric_limits<uint32_t>::max()};
             uint32_t dstPipe{std::numeric_limits<uint32_t>::max()};
             int32_t eventId{0};
-            uint64_t commInfoOffset{0};
+            AivFlagCellKey flagCell;
             int32_t flagValue{0};
 
             bool operator<(const SyncResourceKey& rhs) const
             {
                 return std::tie(
                            kind, notifyId, deviceId, dieId, ckeId, ckeBit, launchIdx, blockId, srcPipe, dstPipe,
-                           eventId, commInfoOffset, flagValue)
+                           eventId, flagCell, flagValue)
                        < std::tie(
                            rhs.kind, rhs.notifyId, rhs.deviceId, rhs.dieId, rhs.ckeId, rhs.ckeBit, rhs.launchIdx,
-                           rhs.blockId, rhs.srcPipe, rhs.dstPipe, rhs.eventId, rhs.commInfoOffset, rhs.flagValue);
+                           rhs.blockId, rhs.srcPipe, rhs.dstPipe, rhs.eventId, rhs.flagCell, rhs.flagValue);
             }
 
             bool operator==(const SyncResourceKey& rhs) const { return !(*this < rhs) && !(rhs < *this); }
@@ -102,18 +102,6 @@ namespace TaskGraphGeneratorV3 {
             std::set<const TaskNode*> originalPosts;
             std::set<const TaskNode*> originalWaits;
             std::set<CopyNode*> postCopies;
-        };
-
-        struct AivFlagCellKey {
-            DeviceId deviceId{INVALID_DEVICE_ID};
-            uint64_t launchIdx{0};
-            uint64_t commInfoOffset{0};
-
-            bool operator<(const AivFlagCellKey& rhs) const
-            {
-                return std::tie(deviceId, launchIdx, commInfoOffset)
-                       < std::tie(rhs.deviceId, rhs.launchIdx, rhs.commInfoOffset);
-            }
         };
 
         struct AivFlagGroup {
@@ -173,6 +161,19 @@ namespace TaskGraphGeneratorV3 {
             }
         }
 
+        std::string DescribeAivFlagCell(const AivFlagCellKey& cell)
+        {
+            std::ostringstream os;
+            os << "flagOwnerDevice=" << cell.flagOwnerDevice;
+            if (cell.isSendRecv) {
+                os << ", commHash=" << cell.commHash << ", opIter=" << cell.scopeIndex;
+            } else {
+                os << ", launchIdx=" << cell.scopeIndex;
+            }
+            os << ", commInfoOffset=0x" << std::hex << cell.commInfoOffset;
+            return os.str();
+        }
+
         // 生成同步资源的单行描述，只输出与该资源 kind 相关的字段。
         // 所有冲突/错误日志都通过它输出资源标识，保证可读性一致。
         std::string DescribeResource(const SyncResourceKey& resource)
@@ -189,9 +190,7 @@ namespace TaskGraphGeneratorV3 {
                    << ", blockId=" << resource.blockId << ", srcPipe=" << resource.srcPipe
                    << ", dstPipe=" << resource.dstPipe << ", eventId=" << resource.eventId;
             } else {
-                os << ", flagOwnerDevice=" << resource.deviceId << ", launchIdx=" << resource.launchIdx
-                   << ", commInfoOffset=0x" << std::hex << resource.commInfoOffset << std::dec
-                   << ", value=" << resource.flagValue;
+                os << ", " << DescribeAivFlagCell(resource.flagCell) << ", value=" << resource.flagValue;
             }
             return os.str();
         }
@@ -323,9 +322,7 @@ namespace TaskGraphGeneratorV3 {
                 const AivFlagSync& flag = sendFlag->GetFlag();
                 SyncResourceKey resource;
                 resource.kind = SyncResourceKind::AIV_FLAG;
-                resource.deviceId = flag.flagOwnerDevice;
-                resource.launchIdx = node->GetPosition().launchIdx;
-                resource.commInfoOffset = flag.commInfoOffset;
+                resource.flagCell = MakeAivFlagCellKey(node->GetPosition(), flag.flagOwnerDevice, flag.commInfoOffset);
                 resource.flagValue = flag.value;
                 resources.push_back(resource);
                 return resources;
@@ -338,9 +335,7 @@ namespace TaskGraphGeneratorV3 {
                 }
                 SyncResourceKey resource;
                 resource.kind = SyncResourceKind::AIV_FLAG;
-                resource.deviceId = dst.deviceId;
-                resource.launchIdx = node->GetPosition().launchIdx;
-                resource.commInfoOffset = dst.offset;
+                resource.flagCell = MakeAivFlagCellKey(node->GetPosition(), dst.deviceId, dst.offset);
                 resource.flagValue = static_cast<int32_t>(transValue->GetValue());
                 resources.push_back(resource);
                 return resources;
@@ -349,9 +344,7 @@ namespace TaskGraphGeneratorV3 {
                 const AivFlagSync& flag = recvFlag->GetFlag();
                 SyncResourceKey resource;
                 resource.kind = SyncResourceKind::AIV_FLAG;
-                resource.deviceId = flag.flagOwnerDevice;
-                resource.launchIdx = node->GetPosition().launchIdx;
-                resource.commInfoOffset = flag.commInfoOffset;
+                resource.flagCell = MakeAivFlagCellKey(node->GetPosition(), flag.flagOwnerDevice, flag.commInfoOffset);
                 resource.flagValue = flag.value;
                 resources.push_back(resource);
                 return resources;
@@ -727,22 +720,6 @@ namespace TaskGraphGeneratorV3 {
         // 检查器校验，而非通用 bucket 检查器。
         bool IsAivFlagResource(SyncResourceKind kind) { return kind == SyncResourceKind::AIV_FLAG; }
 
-        // 构造 flag cell 标识（rank + launchIdx + commInfoOffset），所有仅在 flagValue 上不同的
-        // bucket 共享此标识。cell 把同一逻辑 flag 位置的不同取值聚合起来，用于跨取值的顺序校验。
-        AivFlagCellKey MakeAivFlagCellKey(const SyncResourceKey& resource)
-        {
-            return AivFlagCellKey{resource.deviceId, resource.launchIdx, resource.commInfoOffset};
-        }
-
-        // flag cell 的单行描述，供 AIV 专用错误日志使用。
-        std::string DescribeAivFlagCell(const AivFlagCellKey& cell)
-        {
-            std::ostringstream os;
-            os << "flagOwnerDevice=" << cell.deviceId << ", launchIdx=" << cell.launchIdx << ", commInfoOffset=0x"
-               << std::hex << cell.commInfoOffset << std::dec;
-            return os.str();
-        }
-
         HcclResult CheckAivFlagProducerOrdering(
             const AivFlagCellKey& cell, const AivFlagGroup& previousGroup, const AivFlagGroup& nextGroup,
             ReachabilityChecker& reachable, SyncConflictCheckStats& stats)
@@ -798,10 +775,9 @@ namespace TaskGraphGeneratorV3 {
         }
 
         // AIV SendFlag/RecvFlag 资源的专用校验器。该类型允许一对多扇出（一个 SendFlag 可满足
-        // 多个 RecvFlag），因此不能用通用 1:1 的 CheckBuckets 规则。flag cell = (flagOwnerDevice,
-        // launchIdx, commInfoOffset) 把所有仅在 flagValue 上不同的 bucket 聚合在一起。不同 value
-        // 之间只检查上一轮消费者到下一轮生产者的覆盖顺序；一对多的消费者启动顺序只在同 value
-        // 的跨组之间检查。
+        // 多个 RecvFlag），因此不能用通用 1:1 的 CheckBuckets 规则。同一 flag cell 的不同取值
+        // 聚合在一起。不同 value 之间检查上一轮消费者到下一轮生产者的覆盖顺序，
+        // 同一 value 的跨组之间还检查一对多的消费者启动顺序。
         //
         // 每个 cell 的检查分两阶段：
         //   1. 配对校验：在每个有等待方的 bucket 内，每个 RecvFlag 必须恰好匹配一个 SendFlag
@@ -819,7 +795,7 @@ namespace TaskGraphGeneratorV3 {
             std::map<AivFlagCellKey, std::vector<const SyncBucket*>> cellBuckets;
             for (const auto& entry : buckets) {
                 if (IsAivFlagResource(entry.first.kind)) {
-                    cellBuckets[MakeAivFlagCellKey(entry.first)].push_back(&entry.second);
+                    cellBuckets[entry.first.flagCell].push_back(&entry.second);
                 }
             }
 

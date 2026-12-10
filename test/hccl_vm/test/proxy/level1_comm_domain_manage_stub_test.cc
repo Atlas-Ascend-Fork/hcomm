@@ -11,10 +11,14 @@
 /**
  * Description: level1 通信域管理桩 HcclConfigGetInfo 单测。
  *
- * 重点覆盖 hccl 保序下发（order_launch.cc IsAicpuOrderLaunchEnabled）新增的
- * HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE 查询项：口径与 hcomm
- * EnvAicpuOrderLaunchConfig 一致（env HCCL_AICPU_ORDER_LAUNCH_ENABLE，
- * 仅接受 1/0，未设置默认开启；infoLen 必须等于 sizeof(uint32_t)）。
+ * 重点覆盖 hccl 保序下发（order_launch.cc IsAicpuOrderLaunchEnabled）与 AI CPU 任务缓存
+ * （op_common.cc GetAicpuTaskCacheEnable）新增的两个查询项：
+ *  - HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE：口径与 hcomm EnvAicpuOrderLaunchConfig
+ *    一致（env HCCL_AICPU_ORDER_LAUNCH_ENABLE，仅接受 1/0，未设置默认开启；
+ *    infoLen 必须等于 sizeof(uint32_t)）；
+ *  - HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE：口径与 hcomm EnvAicpuTaskCacheConfig
+ *    一致（env HCCL_AICPU_TASK_CACHE_ENABLE，三态 1/0/-1，接受 true/false/1/0、
+ *    大小写与首尾空白不敏感，未设置或非法为 -1；infoLen 必须等于 sizeof(int32_t)）。
  */
 
 #include <cstdint>
@@ -25,6 +29,10 @@
 
 namespace {
 constexpr const char* kAicpuOrderLaunchEnv = "HCCL_AICPU_ORDER_LAUNCH_ENABLE";
+constexpr const char* kAicpuTaskCacheEnv = "HCCL_AICPU_TASK_CACHE_ENABLE";
+
+// 哑通信域句柄：桩实现不使用 comm，仅需非空以通过入参校验
+constexpr uintptr_t kDummyCommHandle = 0x8;
 
 // 旧版 CANN/hcomm 的 hccl/hccl_comm.h 中 HcclConfigType 仅到 HCCL_CONFIG_TYPE_UDI(=4)，
 // 尚无 HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE。该查询项数值为 ABI 约定 5
@@ -34,8 +42,11 @@ constexpr const char* kAicpuOrderLaunchEnv = "HCCL_AICPU_ORDER_LAUNCH_ENABLE";
 // 直接 include 真实头文件，fallback 被抑制，需自行兼容）。
 constexpr HcclConfigType kCfgTypeAicpuOrderLaunchEnable = static_cast<HcclConfigType>(5);
 
+// 同上：HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE 为 CANN 9.3.0 新增，ABI 约定数值 6。
+constexpr HcclConfigType kCfgTypeAicpuTaskCacheEnable = static_cast<HcclConfigType>(6);
+
 /**
- * @brief 查询开关的便捷封装：以 hccl 侧真实调用口径（uint32_t 缓冲区）发起查询。
+ * @brief 查询保序下发开关的便捷封装：以 hccl 侧真实调用口径（uint32_t 缓冲区）发起查询。
  *
  * @param infoLen 输入：传给桩的缓冲区长度（字节），用于构造长度非法场景。
  * @param out 输出：查询结果写入的 uint32_t 变量。
@@ -44,17 +55,38 @@ constexpr HcclConfigType kCfgTypeAicpuOrderLaunchEnable = static_cast<HcclConfig
 HcclResult QueryAicpuOrderLaunchEnable(uint32_t infoLen, uint32_t& out)
 {
     // 桩实现不校验 comm 句柄，给非空哑值即可
-    HcclComm comm = reinterpret_cast<HcclComm>(static_cast<uintptr_t>(0x8));
+    HcclComm comm = reinterpret_cast<HcclComm>(kDummyCommHandle);
     return HcclConfigGetInfo(comm, kCfgTypeAicpuOrderLaunchEnable, infoLen, &out);
+}
+
+/**
+ * @brief 查询 AI CPU 任务缓存开关的便捷封装：以 hccl 侧真实调用口径（int32_t 缓冲区）发起查询。
+ *
+ * @param infoLen 输入：传给桩的缓冲区长度（字节），用于构造长度非法场景。
+ * @param out 输出：查询结果写入的 int32_t 变量。
+ * @return HcclResult 桩的返回值。
+ */
+HcclResult QueryAicpuTaskCacheEnable(uint32_t infoLen, int32_t& out)
+{
+    HcclComm comm = reinterpret_cast<HcclComm>(kDummyCommHandle);
+    return HcclConfigGetInfo(comm, kCfgTypeAicpuTaskCacheEnable, infoLen, &out);
 }
 } // namespace
 
 class CommDomainManageStubTest : public testing::Test {
 protected:
-    /** @brief 用例前清掉开关环境变量，保证各用例互不污染。 */
-    void SetUp() override { unsetenv(kAicpuOrderLaunchEnv); }
+    /** @brief 用例前清掉两个开关环境变量，保证各用例互不污染。 */
+    void SetUp() override
+    {
+        unsetenv(kAicpuOrderLaunchEnv);
+        unsetenv(kAicpuTaskCacheEnv);
+    }
     /** @brief 用例后恢复环境，避免影响同进程后续用例。 */
-    void TearDown() override { unsetenv(kAicpuOrderLaunchEnv); }
+    void TearDown() override
+    {
+        unsetenv(kAicpuOrderLaunchEnv);
+        unsetenv(kAicpuTaskCacheEnv);
+    }
 };
 
 /** @brief 未设置环境变量：按 hcomm 默认值返回开启（1）。 */
@@ -106,6 +138,68 @@ TEST_F(CommDomainManageStubTest, AicpuOrderLaunchEnable_InfoLenMismatch_ReturnsP
 /** @brief info 为空指针：返回 HCCL_E_PTR。 */
 TEST_F(CommDomainManageStubTest, AicpuOrderLaunchEnable_NullInfo_ReturnsPtr)
 {
-    HcclComm comm = reinterpret_cast<HcclComm>(static_cast<uintptr_t>(0x8));
+    HcclComm comm = reinterpret_cast<HcclComm>(kDummyCommHandle);
     EXPECT_EQ(HcclConfigGetInfo(comm, kCfgTypeAicpuOrderLaunchEnable, sizeof(uint32_t), nullptr), HCCL_E_PTR);
+}
+
+/**
+ * @brief AI CPU 任务缓存三态开关未配置（env 未设置）：返回 -1，
+ *        即由 hccl 侧沿用 HCCL_OP_EXPANSION_MODE 推出的缓存开关。
+ */
+TEST_F(CommDomainManageStubTest, AicpuTaskCacheEnable_EnvNotSet_ReturnsUnset)
+{
+    int32_t enable = 0;
+    EXPECT_EQ(QueryAicpuTaskCacheEnable(sizeof(int32_t), enable), HCCL_SUCCESS);
+    EXPECT_EQ(enable, -1);
+}
+
+/** @brief 取值为 1/true（含大小写与首尾空白）：返回开启（1），同 hcomm ParseAicpuTaskCacheEnable。 */
+TEST_F(CommDomainManageStubTest, AicpuTaskCacheEnable_EnvEnabledVariants_ReturnsOne)
+{
+    for (const char* value : {"1", "true", "TRUE", "True", " 1 ", "\ttrue\n"}) {
+        ASSERT_EQ(setenv(kAicpuTaskCacheEnv, value, 1), 0);
+        int32_t enable = -1;
+        EXPECT_EQ(QueryAicpuTaskCacheEnable(sizeof(int32_t), enable), HCCL_SUCCESS) << "value=[" << value << "]";
+        EXPECT_EQ(enable, 1) << "value=[" << value << "]";
+    }
+}
+
+/** @brief 取值为 0/false（含大小写与首尾空白）：返回关闭（0）。 */
+TEST_F(CommDomainManageStubTest, AicpuTaskCacheEnable_EnvDisabledVariants_ReturnsZero)
+{
+    for (const char* value : {"0", "false", "FALSE", "False", " 0 "}) {
+        ASSERT_EQ(setenv(kAicpuTaskCacheEnv, value, 1), 0);
+        int32_t enable = 1;
+        EXPECT_EQ(QueryAicpuTaskCacheEnable(sizeof(int32_t), enable), HCCL_SUCCESS) << "value=[" << value << "]";
+        EXPECT_EQ(enable, 0) << "value=[" << value << "]";
+    }
+}
+
+/**
+ * @brief 非法取值或纯空白：打 WARNING 并按未配置（-1）处理，
+ *        与 hcomm 的 RangeValidator 拒绝非法值后保持未配置状态一致。
+ */
+TEST_F(CommDomainManageStubTest, AicpuTaskCacheEnable_EnvInvalid_ReturnsUnset)
+{
+    for (const char* value : {"2", "-1", "yes", "", "   "}) {
+        ASSERT_EQ(setenv(kAicpuTaskCacheEnv, value, 1), 0);
+        int32_t enable = 1;
+        EXPECT_EQ(QueryAicpuTaskCacheEnable(sizeof(int32_t), enable), HCCL_SUCCESS) << "value=[" << value << "]";
+        EXPECT_EQ(enable, -1) << "value=[" << value << "]";
+    }
+}
+
+/** @brief infoLen 与 sizeof(int32_t) 不符：返回 HCCL_E_PARA（同 hcomm 真实实现的严格等长校验）。 */
+TEST_F(CommDomainManageStubTest, AicpuTaskCacheEnable_InfoLenMismatch_ReturnsPara)
+{
+    int32_t enable = 0;
+    EXPECT_EQ(QueryAicpuTaskCacheEnable(sizeof(int32_t) - 1, enable), HCCL_E_PARA);
+    EXPECT_EQ(QueryAicpuTaskCacheEnable(sizeof(int32_t) + 1, enable), HCCL_E_PARA);
+}
+
+/** @brief info 为空指针：返回 HCCL_E_PTR。 */
+TEST_F(CommDomainManageStubTest, AicpuTaskCacheEnable_NullInfo_ReturnsPtr)
+{
+    HcclComm comm = reinterpret_cast<HcclComm>(kDummyCommHandle);
+    EXPECT_EQ(HcclConfigGetInfo(comm, kCfgTypeAicpuTaskCacheEnable, sizeof(int32_t), nullptr), HCCL_E_PTR);
 }

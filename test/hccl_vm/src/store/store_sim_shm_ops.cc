@@ -201,7 +201,7 @@ void ShmClose(void* shm)
     munmap(head, totalSize);
     if (refCount == 1) {
         // 最后一个引用，删除共享内存
-        HCCL_VM_INFO("close name: {}, ptr: {:p}", tmp, (char*)head);
+        HCCL_VM_DEBUG("close name: {}, ptr: {:p}", tmp, (char*)head);
         unlink(tmp);
     } else {
         HCCL_VM_DEBUG("close name: {}, ptr: {:p}, refCount: {} {}", tmp, (char*)head, refCount, ref);
@@ -211,7 +211,7 @@ void ShmClose(void* shm)
 int ShmLock(void* shm)
 {
     if (!shm) {
-        HCCL_VM_ERROR("ShmLock: shm is nullptr");
+        HCCL_VM_ERROR("shm is nullptr");
         return -1;
     }
 
@@ -231,7 +231,7 @@ int ShmLock(void* shm)
 int ShmUnlock(void* shm)
 {
     if (!shm) {
-        HCCL_VM_ERROR("ShmUnlock: shm is nullptr");
+        HCCL_VM_ERROR("shm is nullptr");
         return -1;
     }
 

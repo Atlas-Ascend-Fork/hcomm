@@ -48,7 +48,7 @@ rtError_t rtModelCreate(rtModel_t* mdl, uint32_t flag)
         return kRtErrorInvalidValue;
     }
     *mdl = (rtModel_t)(uintptr_t)modelId;
-    HCCL_VM_INFO("rtModelCreate, model={}", modelId);
+    HCCL_VM_INFO("model={}", modelId);
     return RT_ERROR_NONE;
 }
 
@@ -86,7 +86,7 @@ rtError_t rtModelBindStream(rtModel_t mdl, rtStream_t stm, uint32_t flag)
         rec.headStreamId = streamId;
     }
     rec.phase = ModelPhase::CAPTURING;
-    HCCL_VM_INFO("rtModelBindStream, model={}, stream={}, flag={}", modelId, streamId, flag);
+    HCCL_VM_INFO("model={}, stream={}, flag={}", modelId, streamId, flag);
     return RT_ERROR_NONE;
 }
 
@@ -117,7 +117,7 @@ rtError_t rtStreamAddToModel(rtStream_t stm, rtModel_t captureMdl)
     }
     it->second.boundStreams.insert(streamId);
     g_modelByStream[streamId] = modelId;
-    HCCL_VM_INFO("rtStreamAddToModel, stream={}, model={}", streamId, modelId);
+    HCCL_VM_INFO("stream={}, model={}", streamId, modelId);
     return RT_ERROR_NONE;
 }
 
@@ -142,7 +142,7 @@ rtError_t rtEndGraph(rtModel_t mdl, rtStream_t stm)
         }
     }
     it->second.phase = ModelPhase::SEALED;
-    HCCL_VM_INFO("rtEndGraph, model={}", modelId);
+    HCCL_VM_INFO("model={}", modelId);
     return RT_ERROR_NONE;
 }
 
@@ -165,7 +165,7 @@ rtError_t rtModelLoadComplete(rtModel_t mdl)
         return kRtErrorInvalidValue;
     }
     it->second.phase = ModelPhase::LOADED;
-    HCCL_VM_INFO("rtModelLoadComplete, model={}", modelId);
+    HCCL_VM_INFO("model={}", modelId);
     return RT_ERROR_NONE;
 }
 
@@ -175,7 +175,7 @@ rtError_t rtModelExecute(rtModel_t mdl, rtStream_t stm, uint32_t flag)
     uint64_t modelId = (uint64_t)(uintptr_t)mdl;
     uint64_t mainStreamId = (uint64_t)(uintptr_t)stm; // 需求2：入参流 = 重放触发流(真实主流)
     if (modelId == 0) {
-        HCCL_VM_ERROR("rtModelExecute, invalid model handle");
+        HCCL_VM_ERROR("invalid model handle");
         return kRtErrorInvalidValue;
     }
 
@@ -185,7 +185,7 @@ rtError_t rtModelExecute(rtModel_t mdl, rtStream_t stm, uint32_t flag)
         std::lock_guard<std::mutex> lock(g_modelMutex);
         auto it = g_models.find(modelId);
         if (it == g_models.end()) {
-            HCCL_VM_ERROR("rtModelExecute, model={} not found", modelId);
+            HCCL_VM_ERROR("model={} not found", modelId);
             return kRtErrorInvalidValue;
         }
         if (it->second.modelType == RtModelType::RT_MODEL_CAPTURE_MODEL
@@ -202,7 +202,7 @@ rtError_t rtModelExecute(rtModel_t mdl, rtStream_t stm, uint32_t flag)
 
     ModelReplayContext replay;
     if (!PrepareModelReplay(modelId, replay)) {
-        HCCL_VM_ERROR("rtModelExecute, model={} prepare replay opDetail failed", modelId);
+        HCCL_VM_ERROR("model={} prepare replay opDetail failed", modelId);
         return kRtErrorInvalidValue;
     }
 
@@ -213,14 +213,14 @@ rtError_t rtModelExecute(rtModel_t mdl, rtStream_t stm, uint32_t flag)
     if (replay.boundaryOpDetailId != 0
         && sim::operation::UpdateOpDetailMainStream(replay.boundaryOpDetailId, mainStreamId) != 0) {
         HCCL_VM_ERROR(
-            "rtModelExecute, model={} update replay opDetail main stream failed, opDetailId={}, mainStreamId={}",
-            modelId, replay.boundaryOpDetailId, mainStreamId);
+            "model={} update replay opDetail main stream failed, opDetailId={}, mainStreamId={}", modelId,
+            replay.boundaryOpDetailId, mainStreamId);
     }
 
     // 空 action（数据量为 0 的空算子等）无动作可重放：不插入 MODEL_EXEC 边界任务，直接成功返回，
     // 避免 checker 对孤立边界任务做模型执行配对校验时报错。
     if (replay.actions.empty()) {
-        HCCL_VM_INFO("rtModelExecute, model={} has no actions, skip MODEL_EXEC boundary tasks", modelId);
+        HCCL_VM_INFO("model={} has no actions, skip MODEL_EXEC boundary tasks", modelId);
         return RT_ERROR_NONE;
     }
 
@@ -237,8 +237,7 @@ rtError_t rtModelExecute(rtModel_t mdl, rtStream_t stm, uint32_t flag)
     InsertModelExecTask(execSeq, MODEL_EXEC_END, modelId, mainStreamId, subStreamId);
 
     HCCL_VM_INFO(
-        "rtModelExecute, model={}, execSeq={}, mainStream={}, subStream={}, ret={}", modelId, execSeq, mainStreamId,
-        subStreamId, ret);
+        "model={}, execSeq={}, mainStream={}, subStream={}, ret={}", modelId, execSeq, mainStreamId, subStreamId, ret);
     return ret == 0 ? RT_ERROR_NONE : kRtErrorInvalidValue;
 }
 
@@ -262,7 +261,7 @@ rtError_t rtModelUnbindStream(rtModel_t mdl, rtStream_t stm)
     if (binding != g_modelByStream.end() && binding->second == modelId) {
         g_modelByStream.erase(binding);
     }
-    HCCL_VM_INFO("rtModelUnbindStream, model={}, stream={}", modelId, streamId);
+    HCCL_VM_INFO("model={}, stream={}", modelId, streamId);
     return RT_ERROR_NONE;
 }
 
@@ -277,7 +276,7 @@ rtError_t rtModelDestroy(rtModel_t mdl)
     ReleaseCaptureBindings(it->second);
     it->second.phase = ModelPhase::DESTROYED;
     g_models.erase(it);
-    HCCL_VM_INFO("rtModelDestroy, model={}", modelId);
+    HCCL_VM_INFO("model={}", modelId);
     return RT_ERROR_NONE;
 }
 

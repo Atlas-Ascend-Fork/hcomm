@@ -113,6 +113,78 @@ std::string GetReduceOpStr(HcclReduceOp op)
     return g_ReduceOp2Str[op];
 }
 
+namespace {
+// 去除首尾空白与\r(容忍CRLF); 不依赖yaml guard, 供ParseHostfile使用
+std::string TrimHostfileToken(const std::string& str)
+{
+    size_t first = str.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) {
+        return "";
+    }
+    size_t last = str.find_last_not_of(" \t\r\n");
+    return str.substr(first, last - first + 1);
+}
+} // namespace
+
+bool ParseHostfile(const std::string& path, std::vector<HostfileEntry>& entries, std::string& errMsg)
+{
+    std::ifstream ifs(path);
+    if (!ifs.is_open()) {
+        errMsg = "cannot open hostfile: " + path;
+        return false;
+    }
+    entries.clear();
+    std::string line;
+    uint32_t lineNo = 0;
+    while (std::getline(ifs, line)) {
+        ++lineNo;
+        // 去注释(# 之后全部丢弃) + 去首尾空白; 空行跳过
+        auto hashPos = line.find('#');
+        if (hashPos != std::string::npos) {
+            line = line.substr(0, hashPos);
+        }
+        line = TrimHostfileToken(line);
+        if (line.empty()) {
+            continue;
+        }
+        // 以最后一个冒号分隔 ip:num(IPv4 host ip 不含冒号; 用rfind对IPv6更稳)
+        auto colonPos = line.rfind(':');
+        if (colonPos == std::string::npos || colonPos == 0 || colonPos + 1 >= line.size()) {
+            errMsg = "hostfile line " + std::to_string(lineNo) + ": invalid format (expect ip:num), got '" + line + "'";
+            return false;
+        }
+        std::string ip = TrimHostfileToken(line.substr(0, colonPos));
+        std::string numStr = TrimHostfileToken(line.substr(colonPos + 1));
+        if (ip.empty()) {
+            errMsg = "hostfile line " + std::to_string(lineNo) + ": empty ip";
+            return false;
+        }
+        // num 必须为正整数(全数字且 >=1); 拒绝负号/空/非数字
+        if (numStr.empty() || numStr.find_first_not_of("0123456789") != std::string::npos) {
+            errMsg = "hostfile line " + std::to_string(lineNo) + ": rankNum '" + numStr + "' is not a positive integer";
+            return false;
+        }
+        uint32_t rankNum = 0;
+        try {
+            unsigned long parsed = std::stoul(numStr);
+            if (parsed == 0 || parsed > UINT32_MAX) {
+                errMsg = "hostfile line " + std::to_string(lineNo) + ": rankNum out of range: " + numStr;
+                return false;
+            }
+            rankNum = static_cast<uint32_t>(parsed);
+        } catch (const std::exception& e) {
+            errMsg = "hostfile line " + std::to_string(lineNo) + ": invalid rankNum '" + numStr + "': " + e.what();
+            return false;
+        }
+        entries.push_back(HostfileEntry{ip, rankNum, lineNo});
+    }
+    if (entries.empty()) {
+        errMsg = "hostfile has no valid entry: " + path;
+        return false;
+    }
+    return true;
+}
+
 #if !defined(NO_YAML_CONFIG) && defined(HAVE_YAML_CPP)
 static std::string TrimBlank(const std::string& str)
 {
@@ -164,7 +236,7 @@ static bool ParseRangeValue(const YAML::Node& node, uint32_t& begin, uint32_t& e
     }
     uint64_t width = static_cast<uint64_t>(endVal) - beginVal + 1;
     if (width > 1024) {
-        HCCL_VM_ERROR("YAML : range '[{}, {}]' too large, width must be less than 1024.", beginVal, endVal);
+        HCCL_VM_ERROR("YAML : range '[{}, {}]' too large, width {} exceeds max 1024.", beginVal, endVal, width);
         return false;
     }
     begin = beginVal;

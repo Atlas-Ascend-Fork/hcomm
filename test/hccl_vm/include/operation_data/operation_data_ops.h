@@ -259,6 +259,8 @@ int QueryOpExecutionIndexEntries(std::vector<OpExecutionIndexEntry>& out);
 int QueryOpDetailIdentity(uint32_t opDetailId, uint64_t& commId, uint32_t& rankId, uint32_t& deviceId);
 // 按主键取完整算子明细行（含 opDetail/opExtInfo BLOB；图模式录制复制用）。
 int QueryOpDetailById(uint32_t opDetailId, OpDetailTab& out);
+// 按明细 ID 读取同一次调用的算子参数、内存布局和任务。
+int QueryCompositeOpDetailById(uint32_t opDetailId, CompositeOpDetail& out);
 // 设备维度最新算子明细（graph 模式主流发现；空表 WARN 不 ERROR）。
 int QueryLatestOpDetailByDeviceId(uint32_t deviceId, OpDetailTab& out);
 // 设备维度最新算子的主流摘要：只取 id/streamId 两列（不读 opDetail/opExtInfo

@@ -76,7 +76,7 @@ aclError aclrtGetDeviceResLimit(int32_t deviceId, aclrtDevResLimitType type, uin
 aclError aclrtSetDeviceResLimit(int32_t deviceId, aclrtDevResLimitType type, uint32_t value)
 {
     if (type != ACL_RT_DEV_RES_VECTOR_CORE) {
-        HCCL_VM_WARN("aclrtSetDeviceResLimit: only VECTOR supported now, type[{}] ignored", static_cast<int32_t>(type));
+        HCCL_VM_WARN("only VECTOR supported now, type[{}] ignored", static_cast<int32_t>(type));
         return ACL_SUCCESS;
     }
     if (!HCCL_VM_CHECK_AIV_RES_LIMIT(value)) {
@@ -84,11 +84,11 @@ aclError aclrtSetDeviceResLimit(int32_t deviceId, aclrtDevResLimitType type, uin
     }
     // 硬件上限 AIV_CORE_NUM：超过则 clamp (替换为默认值)
     if (value > AIV_CORE_NUM) {
-        HCCL_VM_WARN("aclrtSetDeviceResLimit: value {} exceeds AIV_CORE_NUM {}, clamp", value, AIV_CORE_NUM);
+        HCCL_VM_WARN("value {} exceeds AIV_CORE_NUM {}, clamp", value, AIV_CORE_NUM);
         value = AIV_CORE_NUM;
     }
     g_aivCoreNum = value; // 进程级：只记在本进程
-    HCCL_VM_INFO("aclrtSetDeviceResLimit: deviceId[{}] VECTOR_CORE={} (process-level)", deviceId, value);
+    HCCL_VM_INFO("deviceId[{}] VECTOR_CORE={} (process-level)", deviceId, value);
     return ACL_SUCCESS;
 }
 
@@ -96,7 +96,7 @@ aclError aclrtResetDeviceResLimit(int32_t deviceId)
 {
     (void)deviceId;
     g_aivCoreNum = AIV_CORE_NUM;
-    HCCL_VM_INFO("aclrtResetDeviceResLimit: AIV core num reset to {}", AIV_CORE_NUM);
+    HCCL_VM_INFO("AIV core num reset to {}", AIV_CORE_NUM);
     return ACL_SUCCESS;
 }
 

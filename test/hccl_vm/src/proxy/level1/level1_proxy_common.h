@@ -22,14 +22,34 @@
 #include <vector>
 
 /*
- * hccl_rank_graph.h会间接包含hcomm_res_defs.h，其中HcommChannelDescInit是
- * static inline函数；北向代理同时保留了同名导出桩。这里只为取得拓扑查询
- * 使用的HComm数据类型，临时重命名头文件内联函数，避免公共头的所有使用者
- * 与导出桩发生重复定义。宏在包含完成后立即取消，不影响其他代码。
+ * CANN 公共类型头（9.3 起全部以 CANN 包为准，不再维护本地兜底副本）。
+ *
+ * hcomm_res_defs.h / hcomm_channel.h / hccl_comm.h 内含 static inline 函数
+ * HcommChannelDescInit / HcclCommConfigInit / ThreadConfigInit 等；北向代理保留了
+ * 前两者的同名导出桩（劫持契约）。这里在包含期间临时重命名头文件内联函数，
+ * 避免公共头的所有使用者与导出桩发生重复定义。宏在包含完成后立即取消，
+ * 导出桩所在翻译单元仍以真实函数名定义外部符号。
+ *
+ * 另：CANN 头把北向 API 声明为 HCOMM_WEAK_SYMBOL（弱符号，服务于真实链接场景）。
+ * 弱声明若先于桩定义出现，GCC 会把桩定义本身也标成 weak，静态链接时可被测试 TU 的
+ * 同名 fake 顶掉（LD_PRELOAD 场景则不受影响，但回归测试依赖强符号语义）。北向劫持
+ * 契约要求桩导出强符号，故包含期间统一中和该属性，包含完成后恢复宏原状。
+ * 注意：本头被包含的 TU 中，凡需要以 HCOMM_WEAK_SYMBOL 属性声明外部符号的（如
+ * level2 拦截层以弱符号转调真身），必须在本头包含之后自行重新定义该宏。
  */
 #define HcommChannelDescInit HcommChannelDescInitHeaderInline
+#define HcclCommConfigInit HcclCommConfigInitHeaderInline
+#define HCOMM_WEAK_SYMBOL
+#include "hccl/hccl_types.h"
+#include "hccl/hcomm_res_defs.h"
+#include "hccl/hcomm_channel.h"
+#include "hccl/hccl_res.h"
+#include "hccl/hccl_comm.h"
 #include "hccl/hccl_rank_graph.h"
+#include "hccl/hcomm_primitives.h"
+#undef HCOMM_WEAK_SYMBOL
 #undef HcommChannelDescInit
+#undef HcclCommConfigInit
 
 #include "runtime_state/sim_models.h"
 
@@ -435,249 +455,6 @@ private:
 };
 
 } // namespace sim
-
-/* CANN 类型兜底声明：仅当对应 CANN 头文件未被包含时提供定义。
- * 各 guard 与 CANN 头文件自身的 include guard 对齐，避免与 CANN 同时存在时重定义冲突。
- *   hccl/hccl_types.h     -> HCCL_TYPES_H_
- *   hccl/hcomm_res_defs.h -> HCOMM_RES_DEFS_H
- *   hccl/hcomm_channel.h  -> HCOMM_CHANNEL_H
- *   hccl/hccl_comm.h      -> HCCL_COMM_H_
- *   hccl/hccl_res.h       -> HCCL_RES_H */
-
-/* 来自 hccl/hccl_types.h */
-#ifndef HCCL_TYPES_H_
-typedef void* HcclCommSymWindow;
-typedef enum {
-    HCCL_COMM_STATUS_READY = 0,
-    HCCL_COMM_STATUS_SUSPENDED = 1,
-    HCCL_COMM_STATUS_ERROR = 2,
-    HCCL_COMM_STATUS_RESERVED
-} HcclCommStatus;
-#endif /* HCCL_TYPES_H_ */
-
-/* 来自 hccl/hcomm_res_defs.h */
-#ifndef HCOMM_RES_DEFS_H
-typedef int32_t HcommResult;
-
-typedef enum {
-    COMM_PROTOCOL_RESERVED = -1,
-    COMM_PROTOCOL_HCCS = 0,
-    COMM_PROTOCOL_ROCE = 1,
-} CommProtocol;
-
-typedef uint64_t ChannelHandle;
-
-typedef enum {
-    COMM_MEM_TYPE_INVALID = -1,
-    COMM_MEM_TYPE_DEVICE = 0,
-    COMM_MEM_TYPE_HOST = 1,
-} CommMemType;
-typedef struct {
-    CommMemType type;
-    void* addr;
-    uint64_t size;
-} CommMem;
-
-typedef uint64_t ThreadHandle;
-
-typedef enum {
-    COMM_ENGINE_RESERVED = -1,
-    COMM_ENGINE_CPU = 0,
-    COMM_ENGINE_CPU_TS = 1,
-    COMM_ENGINE_AICPU = 2,
-    COMM_ENGINE_AICPU_TS = 3,
-    COMM_ENGINE_AIV = 4,
-    COMM_ENGINE_CCU = 5,
-} CommEngine;
-
-typedef void* EndpointHandle;
-typedef void* HcommMemHandle;
-typedef void* HcommSocket;
-
-static const uint32_t COMM_ADDR_EID_LEN = 16u;
-typedef enum {
-    COMM_ADDR_TYPE_RESERVED = -1,
-    COMM_ADDR_TYPE_IPV4 = 0,
-    COMM_ADDR_TYPE_IPV6 = 1,
-    COMM_ADDR_TYPE_EID = 2,
-} CommAddrType;
-typedef struct {
-    CommAddrType type;
-    union {
-        uint8_t raws[36];
-        uint32_t id;
-        uint8_t eid[COMM_ADDR_EID_LEN];
-    };
-} CommAddr;
-
-typedef enum {
-    ENDPOINT_LOC_TYPE_RESERVED = -1,
-    ENDPOINT_LOC_TYPE_DEVICE = 0,
-    ENDPOINT_LOC_TYPE_HOST = 1,
-} EndpointLocType;
-typedef struct {
-    EndpointLocType locType;
-    union {
-        uint8_t raws[60];
-        struct {
-            uint32_t devPhyId;
-            uint32_t superDevId;
-            uint32_t serverIdx;
-            uint32_t superPodIdx;
-        } device;
-        struct {
-            uint32_t id;
-        } host;
-    };
-} EndpointLoc;
-
-typedef struct {
-    CommProtocol protocol;
-    CommAddr commAddr;
-    EndpointLoc loc;
-    union {
-        uint8_t raws[52];
-    };
-} EndpointDesc;
-
-typedef struct {
-    uint32_t version;
-    uint32_t magicWord;
-    uint32_t size;
-    uint32_t reserved;
-} CommAbiHeader;
-
-typedef enum {
-    HCOMM_SOCKET_ROLE_RESERVED = -1,
-    HCOMM_SOCKET_ROLE_CLIENT = 0,
-    HCOMM_SOCKET_ROLE_SERVER = 1,
-} HcommSocketRole;
-
-static const uint32_t HCOMM_CHANNEL_MAGIC_WORD = 0x0fcf0f0fu;
-static const uint32_t HCOMM_CHANNEL_VERSION_ONE = 1u;
-static const uint32_t HCOMM_CHANNEL_VERSION = 3u;
-
-typedef struct {
-    CommAbiHeader header;
-    EndpointDesc remoteEndpoint;
-    uint32_t notifyNum;
-    bool exchangeAllMems;
-    HcommMemHandle* memHandles;
-    uint32_t memHandleNum;
-    HcommSocket socket;
-    HcommSocketRole role;
-    uint16_t port;
-    union {
-        uint8_t raws[128];
-        struct {
-            uint32_t queueNum;
-            uint32_t retryCnt;
-            uint32_t retryInterval;
-            uint8_t tc;
-            uint8_t sl;
-            uint32_t qpThreshold;
-        } roceAttr;
-        struct {
-            uint32_t qos;
-        } hccsAttr;
-        struct {
-            uint32_t sqDepth;
-        } ubAttr;
-    };
-    uint32_t qos;
-    const char* channelName;
-} HcommChannelDesc;
-
-typedef enum {
-    HCOMM_ENDPOINT_FEATURE_INVALID = -1,
-    HCOMM_ENDPOINT_FEATURE_NDA = 0,
-} HcommEndpointFeatureType;
-#endif /* HCOMM_RES_DEFS_H */
-
-/* 来自 hccl/hcomm_channel.h（HcommChannelGetStatus 出参状态码） */
-#ifndef HCOMM_CHANNEL_H
-typedef enum {
-    HCOMM_CHANNEL_STATUS_READY = 0,           /* 建链完成，通道就绪 */
-    HCOMM_CHANNEL_STATUS_CONNECTING = 1,      /* 建链进行中，需继续轮询 */
-    HCOMM_CHANNEL_STATUS_FAILED_INTERNAL = 2, /* 建链失败 */
-} HcommChannelStatus;
-#endif /* HCOMM_CHANNEL_H */
-
-/* 来自 hccl/hccl_comm.h */
-#ifndef HCCL_COMM_H_
-typedef enum {
-    HCCL_OP_EXPANSION_MODE_INVALID = -1,
-    HCCL_OP_EXPANSION_MODE_AI_CPU = 0,
-    HCCL_OP_EXPANSION_MODE_AIV = 1,
-    HCCL_OP_EXPANSION_MODE_HOST = 2,
-    HCCL_OP_EXPANSION_MODE_HOST_TS = 3,
-    HCCL_OP_EXPANSION_MODE_CCU_MS = 4,
-    HCCL_OP_EXPANSION_MODE_CCU_SCHED = 5,
-    HCCL_OP_EXPANSION_AIV_ONLY = 6,
-    HCCL_OP_EXPANSION_MODE_CCU_MS_ONLY = 7,
-    HCCL_OP_EXPANSION_MODE_CCU_SCHED_ONLY = 8,
-    // AIV 直驱 URMA：与 hccl 侧 HCCL_OP_EXPANSION_EXT_AIV_URMA (9) 同值，
-    // 选中后 opExecuteConfig=AIV_URMA，建链走 URMA 协议族，kernel 走 aiv_urma_*。
-    HCCL_OP_EXPANSION_MODE_AIV_URMA = 9
-} HcclOpExpansionMode;
-typedef HcclOpExpansionMode HcclConfigTypeOpExpansionMode;
-typedef enum {
-    HCCL_CONFIG_TYPE_INVALID = -1,
-    HCCL_CONFIG_TYPE_OP_EXPANSION_MODE = 0,
-    HCCL_CONFIG_TYPE_HCCL_ALGO = 1,
-    HCCL_CONFIG_TYPE_UB_MULTI_CHANNEL_NUM = 2,
-    /* 新增项：与 CANN 9.3 的 hccl_comm.h 保持一致（新 libhccl 的 GetDeterministicLevel
-     * 在 hcomm 版本高于 9.2.0.1 时会查 DETERMINISTIC；UDI 为通信域自定义标识；
-     * AICPU_ORDER_LAUNCH_ENABLE 为 AI CPU 保序任务下发开关，新 libhccl 的 order_launch 会查）。 */
-    HCCL_CONFIG_TYPE_DETERMINISTIC = 3,
-    HCCL_CONFIG_TYPE_UDI = 4,
-    HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE = 5
-} HcclConfigType;
-#endif /* HCCL_COMM_H_ */
-
-/* 来自 hccl/hccl_res.h
- * ThreadResTypeStream 在 CANN 中为 typedef aclrtStream，而 aclrtStream 本身即 void*，
- * 此处直接用 void* 使本头文件无需依赖 acl/acl_rt.h。 */
-#ifndef HCCL_RES_H
-typedef enum {
-    THREAD_RES_TYPE_INVALID = -1,
-    THREAD_RES_TYPE_STREAM = 0,
-} ThreadResType;
-typedef void* ThreadResTypeStream;
-typedef void* HcclMemHandle;
-#endif /* HCCL_RES_H */
-
-/* 来自 hcomm/hcomm_primitives.h */
-#ifndef HCOMM_PRIMITIVES_H
-typedef enum {
-    HCOMM_REDUCE_SUM = 0,
-    HCOMM_REDUCE_PROD = 1,
-    HCOMM_REDUCE_MAX = 2,
-    HCOMM_REDUCE_MIN = 3,
-    HCOMM_REDUCE_RESERVED = 255
-} HcommReduceOp;
-
-typedef enum {
-    HCOMM_DATA_TYPE_INT8 = 0,
-    HCOMM_DATA_TYPE_INT16 = 1,
-    HCOMM_DATA_TYPE_INT32 = 2,
-    HCOMM_DATA_TYPE_FP16 = 3,
-    HCOMM_DATA_TYPE_FP32 = 4,
-    HCOMM_DATA_TYPE_INT64 = 5,
-    HCOMM_DATA_TYPE_UINT64 = 6,
-    HCOMM_DATA_TYPE_UINT8 = 7,
-    HCOMM_DATA_TYPE_UINT16 = 8,
-    HCOMM_DATA_TYPE_UINT32 = 9,
-    HCOMM_DATA_TYPE_FP64 = 10,
-    HCOMM_DATA_TYPE_BFP16 = 11,
-    HCOMM_DATA_TYPE_INT128 = 12,
-    HCOMM_DATA_TYPE_HIF8 = 14,
-    HCOMM_DATA_TYPE_FP8E4M3 = 15,
-    HCOMM_DATA_TYPE_FP8E5M2 = 16,
-    HCOMM_DATA_TYPE_FP8E8M0 = 17,
-    HCOMM_DATA_TYPE_RESERVED = 255
-} HcommDataType;
-#endif /* HCOMM_PRIMITIVES_H */
 
 /**
  * @brief 将 ctxTag 字符串哈希为 uint64_t，nullptr 返回 0。

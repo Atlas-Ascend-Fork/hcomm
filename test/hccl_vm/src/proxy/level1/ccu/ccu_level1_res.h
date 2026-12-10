@@ -18,10 +18,19 @@
 #include <string>
 #include <vector>
 
+#include "ccu_res_defs.h"
 #include "ccu_types.h"
 
 namespace HcclSim {
 namespace CcuSim {
+
+    /**
+     * @brief CCU 资源类型数（HcommCcuResType 枚举上限，0-7）。
+     *        由 CANN 头 ccu_res_defs.h 的最大枚举值推导，hcomm 扩枚举时
+     *        static_assert 编译期即暴露，不再手写魔数。
+     */
+    constexpr uint32_t CCU_RES_TYPE_MAX = static_cast<uint32_t>(HCOMM_CCU_RES_TYPE_CASC_CNT) + 1U;
+    static_assert(CCU_RES_TYPE_MAX == 8U, "HcommCcuResType range drift vs ccu_level1_res pools");
 
     /*==================== 1. CCU 实例描述 ====================*/
 
@@ -52,7 +61,6 @@ namespace CcuSim {
      * 生命周期：CreateResDesc 创建（全零）→ SetNum 逐项设置请求量 →
      * InsQueryResDesc 回填实批量 → DestroyResDesc 销毁。
      */
-    constexpr uint32_t CCU_RES_TYPE_MAX = 8; /**< HcommCcuResType 枚举上限（0-7）。 */
     struct SimCcuInsResDesc {
         uint64_t descHandle{0};                  /**< 描述符句柄。 */
         uint64_t insHandle{0};                   /**< 所属实例句柄。 */

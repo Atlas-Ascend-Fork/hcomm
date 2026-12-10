@@ -144,7 +144,7 @@ void* DeviceMemoryManager::AllocVirMem(uint64_t devPhyId, size_t size)
         // (devPhyId - 1) 在 devPhyId==0 时按 uint64 回绕，与改造前完全一致
         const uint64_t va = kFallbackBase + (devPhyId - 1) * kFallbackStride + used;
         cursor[0] = used + alignedSize;
-        HCCL_VM_INFO("dev:{:d} alloc vir mem:{:#x} size:{} (degraded linear)", devPhyId, va, alignedSize);
+        HCCL_VM_DEBUG("dev:{:d} alloc vir mem:{:#x} size:{} (degraded linear)", devPhyId, va, alignedSize);
         return reinterpret_cast<void*>(va);
     }
 
@@ -191,7 +191,7 @@ void* DeviceMemoryManager::AllocVirMem(uint64_t devPhyId, size_t size)
         }
 
         cursors[i] = cur + alignedSize;
-        HCCL_VM_INFO(
+        HCCL_VM_DEBUG(
             "dev:{:d} rankIdx:{} seg:{} alloc vir mem:{:#x} size:{} (seg used {:#x}/{:#x})", devPhyId, rankIdx, i, va,
             alignedSize, cursors[i], segSize);
         return reinterpret_cast<void*>(va);
@@ -216,7 +216,7 @@ void* DeviceMemoryManager::AllocVirMem(uint64_t devPhyId, size_t size)
 // 释放虚拟内存：**有意不回收 VA 水位**，详见头文件注释与设计文档 §4.5.7.5 / D17 / O13。
 void DeviceMemoryManager::FreeVirMem(uint64_t devPhyId, void* virAddr)
 {
-    HCCL_VM_INFO("dev:{:d} free vir mem:{:p} (VA is not reclaimed, see D17)", devPhyId, virAddr);
+    HCCL_VM_DEBUG("dev:{:d} free vir mem:{:p} (VA is not reclaimed, see D17)", devPhyId, virAddr);
 }
 
 std::vector<uint64_t> DeviceMemoryManager::GetUsedPerSegment(uint64_t devPhyId)
@@ -266,7 +266,7 @@ void* DeviceMemoryManager::AllocPhyMem(const char* name, uint64_t deviceId, size
     if (name == nullptr) {
         return nullptr;
     }
-    HCCL_VM_INFO("dev:{:d} alloc phy mem:{}, size:{}", deviceId, name, size);
+    HCCL_VM_DEBUG("dev:{:d} alloc phy mem:{}, size:{}", deviceId, name, size);
     bool checkOnlyMode = IsCheckOnlyMode();
     // 超过复用区上界直接报错，不回退真实分配（避免巨块吃满 /dev/shm）。
     if (CommPoolPolicy::ExceedsCeiling(size, checkOnlyMode)) {
@@ -287,7 +287,7 @@ void DeviceMemoryManager::FreePhyMem(const char* name, uint64_t deviceId)
     if (name == nullptr) {
         return;
     }
-    HCCL_VM_INFO("dev:{:d} free phy mem:{}", deviceId, name);
+    HCCL_VM_DEBUG("dev:{:d} free phy mem:{}", deviceId, name);
     MemoryManager::GetInstance().FreeMemByName(name);
 }
 
@@ -297,7 +297,7 @@ void* DeviceMemoryManager::AcquirePhyMem(const char* name, uint64_t deviceId, si
     if (name == nullptr) {
         return nullptr;
     }
-    HCCL_VM_INFO("dev:{:d} acquire phy mem:{}, size:{}", deviceId, name, size);
+    HCCL_VM_DEBUG("dev:{:d} acquire phy mem:{}, size:{}", deviceId, name, size);
     bool checkOnlyMode = IsCheckOnlyMode();
     // 超过复用区上界直接报错，不回退真实分配。
     if (CommPoolPolicy::ExceedsCeiling(size, checkOnlyMode)) {
@@ -318,7 +318,7 @@ int DeviceMemoryManager::ReleasePhyMem(const char* name, uint64_t deviceId)
     if (name == nullptr) {
         return 0;
     }
-    HCCL_VM_INFO("dev:{:d} release phy mem:{}", deviceId, name);
+    HCCL_VM_DEBUG("dev:{:d} release phy mem:{}", deviceId, name);
     MemoryManager::GetInstance().ReleaseMemByName(name);
     return 0;
 }

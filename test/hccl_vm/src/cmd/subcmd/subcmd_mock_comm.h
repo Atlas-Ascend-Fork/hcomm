@@ -26,6 +26,7 @@ private:
     void Execute();
 
     std::string configFileName;
+    std::string hostfileName; // 可选: hostfile路径(ip:num), 决定rankid块顺序(设计文档§4.1); 空=按yaml map序
     TopoMeta topoMeta;
 };
 } // namespace HcclSim

@@ -58,13 +58,13 @@ bool TryGetRankSizeFromRankTable(uint32_t& rankSize)
 
     std::ifstream ifs(path);
     if (!ifs.is_open()) {
-        HCCL_VM_ERROR("{}: failed to open rank table file: {}", __func__, path);
+        HCCL_VM_ERROR("failed to open rank table file: {}", path);
         return false;
     }
 
     const auto j = nlohmann::json::parse(ifs, nullptr, false);
     if (!j.is_object()) {
-        HCCL_VM_ERROR("{}: rank table root is not a JSON object: {}", __func__, path);
+        HCCL_VM_ERROR("rank table root is not a JSON object: {}", path);
         return false;
     }
 
@@ -78,7 +78,7 @@ bool TryGetRankSizeFromRankTable(uint32_t& rankSize)
         return rankSize > 0;
     }
 
-    HCCL_VM_ERROR("{}: rank table missing both 'rank_count' and 'rank_list': {}", __func__, path);
+    HCCL_VM_ERROR("rank table missing both 'rank_count' and 'rank_list': {}", path);
     return false;
 }
 
@@ -99,7 +99,7 @@ bool TryGetRankSizeFromRankTable(uint32_t& rankSize)
 int MPI_Comm_size(void* comm, int* size)
 {
     if (size == nullptr) {
-        HCCL_VM_ERROR("{}: size is nullptr", __func__);
+        HCCL_VM_ERROR("size is nullptr");
         return 1; // 非 MPI_SUCCESS, 等价 MPI_ERR_ARG
     }
 
@@ -108,10 +108,10 @@ int MPI_Comm_size(void* comm, int* size)
         uint32_t rankSize = 0;
         if (TryGetRankSizeFromRankTable(rankSize)) {
             *size = static_cast<int>(rankSize);
-            HCCL_VM_INFO("{} hijacked: rankSize={:d}", __func__, rankSize);
+            HCCL_VM_INFO("hijacked: rankSize={:d}", rankSize);
             return MPI_SUCCESS_RET;
         }
-        HCCL_VM_ERROR("{}: estimate mode requires RANK_TABLE_FILE with 'rank_count'/'rank_list'", __func__);
+        HCCL_VM_ERROR("estimate mode requires RANK_TABLE_FILE with 'rank_count'/'rank_list'");
         return 1; // 非 MPI_SUCCESS, 等价 MPI_ERR_OTHER
     }
 
@@ -134,7 +134,7 @@ int MPI_Comm_size(void* comm, int* size)
         // 必须用 handle 限定在 libmpi.so 内查找; RTLD_DEFAULT 会先命中本桩自身, 造成无限递归
         mpiCommSizeFunc = reinterpret_cast<RealFunc>(dlsym(handle, "MPI_Comm_size"));
         if (mpiCommSizeFunc == nullptr) {
-            HCCL_VM_WARN("dlsym MPI_Comm_size failed: {}", dlerror());
+            HCCL_VM_WARN("dlsym failed: {}", dlerror());
             return 1;
         }
     }

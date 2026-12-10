@@ -82,11 +82,12 @@ uint32_t CommunicationMemoryManager::AllocSlot()
         do {
             nextFree = __atomic_load_n(&h0->next_free, __ATOMIC_RELAXED);
             if (nextFree > UINT32_MAX - kAllocBatchSize) {
-                HCCL_VM_ERROR("AllocSlot: next_free overflow, next_free={}", nextFree);
+                HCCL_VM_ERROR(
+                    "AllocSlot: next_free overflow, next_free={} (alloc batch={})", nextFree, kAllocBatchSize);
                 return UINT32_MAX;
             }
             if (nextFree >= totalSlots) {
-                HCCL_VM_ERROR("AllocSlot: slot pool exhausted, next_free={}", nextFree);
+                HCCL_VM_ERROR("AllocSlot: slot pool exhausted, next_free={} exceeds capacity {}", nextFree, totalSlots);
                 return UINT32_MAX;
             }
             batchStart = nextFree;

@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <limits.h>
 #include <map>
 #include <mutex>
 #include <set>
@@ -134,15 +135,32 @@ namespace {
 
     using json = nlohmann::json;
 
-    // 缓存、锁与加载标记均保持私有，避免多个动态库加载时同名缓存被重复初始化。
-    CommConfigData g_comm_config_data;
+    // 配置缓存惰性化(函数局部 static): 加载期探测可能早于本 DSO 全局构造, 命名空间级对象未构造即访问会崩溃。
+    CommConfigData& GetCommConfigData()
+    {
+        static CommConfigData* const data = new CommConfigData();
+        return *data;
+    }
     std::mutex g_comm_config_mutex;
     bool g_comm_config_loaded = false;
 
+    // ranktable条目的显式rank信息(按文件内rank_list顺序): 供BuildCommConfigFromTopoMeta
+    // 构建per-rank显式映射(RankEntry)。hasRankId=false表示旧格式无rank_id字段。
+    struct RankTableRankInfo {
+        uint32_t rankId{0};
+        bool hasRankId{false};
+        uint32_t spIdx{0};
+        uint32_t srvIdx{0};
+        uint32_t boardIdx{0};
+        uint32_t phyDevId{0};
+    };
+
     // ranktable模式下(proxy进程)解析data/ranktable.json重建topoMeta:
     // 仅支持net_instance_id中携带sp/srv(/board)信息的ranktable(与宿主侧ParseRanktable主路径一致),
-    // 旧格式依赖宿主侧network_索引回退的场景不支持, 无法定位的rank直接跳过
-    bool ParseTopoMetaFromRankTableFile(TopoMeta& topoMeta)
+    // 旧格式依赖宿主侧network_索引回退的场景不支持, 无法定位的rank直接跳过。
+    // rankInfos非空时同步收集每条目的显式rank_id(设计文档§4.4: ranktable为运行侧唯一事实源,
+    // 修复旧实现丢弃rank_id导致hostfile乱序/hlt映射被map序重建覆盖的缺陷)
+    bool ParseTopoMetaFromRankTableFile(TopoMeta& topoMeta, std::vector<RankTableRankInfo>* rankInfos = nullptr)
     {
         std::string ranktablePath = InstallPath::ResolveToInstallRoot("data/ranktable.json");
         std::ifstream ifs(ranktablePath);
@@ -205,13 +223,28 @@ namespace {
                 continue;
             }
             topoMeta[spIdx][srvIdx][boardIdx].push_back(devPhyId);
+            if (rankInfos != nullptr) {
+                RankTableRankInfo info;
+                info.spIdx = spIdx;
+                info.srvIdx = srvIdx;
+                info.boardIdx = boardIdx;
+                info.phyDevId = devPhyId;
+                if (rank.contains("rank_id") && rank["rank_id"].is_number_unsigned()) {
+                    info.rankId = rank["rank_id"].get<uint32_t>();
+                    info.hasRankId = true;
+                }
+                rankInfos->push_back(info);
+            }
         }
         return !topoMeta.empty();
     }
 
     // topoMeta → 通信域叶子节点有序表: map迭代序(podId、serverId、boardId升序)即rankId分配顺序;
-    // 一次批量读取Server表建立(pod_id, server_id, board_id)→serverKey索引, 避免逐节点查询
-    bool BuildCommConfigFromTopoMeta(const TopoMeta& topoMeta, CommConfigData& data)
+    // 一次批量读取Server表建立(pod_id, server_id, board_id)→serverKey索引, 避免逐节点查询。
+    // rankInfos非空(ranktable来源)时按其显式rank_id构建data.ranks[]; 为空(topoMeta直建,
+    // mock-comm生成侧进程缓存)时按当前策略公式填充(default: logicDevId=rankId%D; pytorch: deviceIdx)。
+    bool BuildCommConfigFromTopoMeta(
+        const TopoMeta& topoMeta, CommConfigData& data, const std::vector<RankTableRankInfo>* rankInfos = nullptr)
     {
         auto allServersResult = Db::GetByPred<Server>(HcclSim::Storage::All<Server>());
         if (!allServersResult.ok() || !allServersResult.value.has_value()) {
@@ -224,6 +257,11 @@ namespace {
         }
 
         data.servers.clear();
+        data.ranks.clear();
+        const bool pytorchMode = [] {
+            const char* enable = std::getenv("HCCL_VM_ENABLE_PYTORCH");
+            return enable != nullptr && std::strcmp(enable, "1") == 0;
+        }();
         uint32_t rankOffset = 0;
         for (const auto& [podId, superPod] : topoMeta) {
             for (const auto& [serverId, serverMeta] : superPod) {
@@ -235,22 +273,102 @@ namespace {
                             serverId, boardId);
                         return false;
                     }
+                    const uint64_t serverKey = it->second;
+                    const uint32_t devNum = static_cast<uint32_t>(nodeMeta.size());
                     CommConfigServer entry;
-                    entry.serverKey = it->second;
+                    entry.serverKey = serverKey;
                     entry.podId = podId;
                     entry.serverId = serverId;
                     entry.boardId = boardId;
-                    entry.devNum = static_cast<uint32_t>(nodeMeta.size());
+                    entry.devNum = devNum;
                     entry.rankOffset = rankOffset;
                     entry.phyIds = nodeMeta;
-                    rankOffset += entry.devNum;
                     data.servers.push_back(std::move(entry));
+                    // 生成侧直建路径: 按当前策略公式填充ranks[](与CreateRankTableFile的
+                    // logicDevId公式一致, 保证host进程缓存与即将生成的ranktable同源);
+                    // ranktable来源路径在下方按显式rank_id统一构建。
+                    if (rankInfos == nullptr) {
+                        for (uint32_t deviceIdx = 0; deviceIdx < devNum; ++deviceIdx) {
+                            RankEntry re;
+                            re.rankId = rankOffset + deviceIdx;
+                            re.mpiRank = re.rankId;
+                            re.serverKey = serverKey;
+                            re.logicDevId = pytorchMode ? deviceIdx : re.rankId % devNum;
+                            re.phyDevId = nodeMeta[re.logicDevId];
+                            data.ranks.push_back(re);
+                        }
+                    }
+                    rankOffset += devNum;
                 }
             }
         }
         if (data.servers.empty()) {
             HCCL_VM_ERROR("no valid leaf node in comm config");
             return false;
+        }
+
+        if (rankInfos != nullptr) {
+            // ranktable来源: rankId取文件显式值; logicDevId以Device表为权威口径
+            // (mock-comm侧UpdateDeviceLogicId按yaml ranks序写入, 不能用rank_list出现序推导——
+            // 非等卡拓扑下取余选卡会使rank_list的device_id出现序 != yaml序)
+            std::map<std::pair<uint64_t, uint32_t>, uint32_t> logicIdByServerPhy;
+            auto allDevices = Db::GetByPred<Device>(HcclSim::Storage::All<Device>());
+            if (allDevices.ok() && allDevices.value.has_value()) {
+                for (const auto& dev : *allDevices.value) {
+                    logicIdByServerPhy[{static_cast<uint64_t>(dev.server_id), dev.physical_id}] = dev.logic_id;
+                }
+            }
+            const bool allExplicit
+                = !rankInfos->empty()
+                  && std::all_of(rankInfos->begin(), rankInfos->end(), [](const RankTableRankInfo& info) {
+                         return info.hasRankId;
+                     });
+            if (!rankInfos->empty() && !allExplicit) {
+                HCCL_VM_WARN("ranktable has entries without explicit rank_id, fallback to file-order rank ids "
+                             "(please regenerate cluster topo / ranktable)");
+            }
+            uint32_t seqRankId = 0;
+            for (const auto& info : *rankInfos) {
+                auto it = serverKeyIndex.find(std::make_tuple(info.spIdx, info.srvIdx, info.boardIdx));
+                if (it == serverKeyIndex.end()) {
+                    HCCL_VM_WARN(
+                        "rank entry leaf not in static topo: sp={:d} srv={:d} board={:d}, skip", info.spIdx,
+                        info.srvIdx, info.boardIdx);
+                    ++seqRankId;
+                    continue;
+                }
+                RankEntry re;
+                re.rankId = allExplicit ? info.rankId : seqRankId;
+                re.mpiRank = re.rankId;
+                re.serverKey = it->second;
+                re.phyDevId = info.phyDevId;
+                auto logicIt = logicIdByServerPhy.find({re.serverKey, info.phyDevId});
+                if (logicIt != logicIdByServerPhy.end()) {
+                    re.logicDevId = logicIt->second;
+                } else {
+                    HCCL_VM_WARN(
+                        "device logic_id not found: serverKey={:d}, phyId={:d}, fallback to phyId", re.serverKey,
+                        info.phyDevId);
+                    re.logicDevId = info.phyDevId;
+                }
+                data.ranks.push_back(re);
+                ++seqRankId;
+            }
+            // 按rankId排序并校验[0,N)排列; 非法排列(重复/越界/缺失)时清空ranks[],
+            // 消费方回退rankOffset连续块推导(保持旧行为, 不阻断运行)
+            std::sort(data.ranks.begin(), data.ranks.end(), [](const RankEntry& a, const RankEntry& b) {
+                return a.rankId < b.rankId;
+            });
+            for (size_t i = 0; i < data.ranks.size(); ++i) {
+                if (data.ranks[i].rankId != static_cast<uint32_t>(i)) {
+                    HCCL_VM_ERROR(
+                        "ranktable rank_id is not a permutation of [0,{:d}): got rank_id={:d} at index {:d} "
+                        "(duplicate/out-of-range/missing), fallback to rankOffset-based lookup",
+                        data.ranks.size(), data.ranks[i].rankId, i);
+                    data.ranks.clear();
+                    break;
+                }
+            }
         }
         return true;
     }
@@ -259,6 +377,7 @@ namespace {
     bool LoadCommConfigData()
     {
         std::lock_guard<std::mutex> lock(g_comm_config_mutex);
+        CommConfigData& g_comm_config_data = GetCommConfigData();
         if (g_comm_config_loaded) {
             return true;
         }
@@ -734,11 +853,10 @@ aclError GetDeviceByPhysicalId(uint32_t deviceId, sim::runtime::Device& device)
         HcclSim::Storage::Eq(&Device::server_id, g_cur_server_key),
         HcclSim::Storage::Eq(&Device::physical_id, deviceId)));
     if (!ret.ok()) {
-        HCCL_VM_ERROR(
-            "[{}] cannot find device by physical id {:d}, server_key {:d}", __func__, deviceId, g_cur_server_key);
+        HCCL_VM_ERROR("cannot find device by physical id {:d}, server_key {:d}", deviceId, g_cur_server_key);
         return ACL_ERROR_INVALID_PARAM;
     }
-    HCCL_VM_INFO("device.physical_id = {:d}, serverkey = {:d}", ret->physical_id, g_cur_server_key);
+    HCCL_VM_DEBUG("device.physical_id = {:d}, serverkey = {:d}", ret->physical_id, g_cur_server_key);
 
     device = *ret;
     return ACL_SUCCESS;
@@ -1072,7 +1190,7 @@ bool GetCcuResourceBaseAddr(uint64_t deviceKey, uint32_t dieId, uint64_t& baseAd
     const devspec::DeviceSpec* spec = FindSpecBySocVersion(socVer);
     if (spec == nullptr) {
         HCCL_VM_ERROR(
-            "GetCcuResourceBaseAddr: device {:d} soc_version \"{}\" matched no device spec, "
+            "device {:d} soc_version \"{}\" matched no device spec, "
             "and Ccu.resource_addr is empty in DB -- refusing to fall back to hard-coded constants "
             "(design doc section 2.2)",
             deviceKey, socVer);
@@ -1080,20 +1198,17 @@ bool GetCcuResourceBaseAddr(uint64_t deviceKey, uint32_t dieId, uint64_t& baseAd
     }
     uint32_t rankIdx = 0;
     if (!devspec::RankAddressSpace::RankIdxOfDeviceKey(deviceKey, rankIdx)) {
-        HCCL_VM_ERROR("GetCcuResourceBaseAddr: invalid deviceKey {:d} (see O14 id space inconsistency)", deviceKey);
+        HCCL_VM_ERROR("invalid deviceKey {:d} (see O14 id space inconsistency)", deviceKey);
         return false;
     }
     const devspec::RankAddressSpace ras(spec->addr);
     baseAddr = ras.CcuDieBase(rankIdx, dieId);
     if (baseAddr == 0) {
-        HCCL_VM_ERROR(
-            "GetCcuResourceBaseAddr: dieId {} out of range (spec {} die_num={})", dieId, spec->name, spec->dieNum);
+        HCCL_VM_ERROR("dieId {} out of range (spec {} die_num={})", dieId, spec->name, spec->dieNum);
         return false;
     }
     CacheCcuBase(deviceKey, dieId, baseAddr);
-    HCCL_VM_INFO(
-        "GetCcuResourceBaseAddr: dev={:d} die={} -> {:#x} (yaml fallback path, spec={})", deviceKey, dieId, baseAddr,
-        spec->name);
+    HCCL_VM_INFO("dev={:d} die={} -> {:#x} (yaml fallback path, spec={})", deviceKey, dieId, baseAddr, spec->name);
     return true;
 }
 
@@ -1106,7 +1221,7 @@ const devspec::DeviceSpec* GetDeviceSpec(uint64_t deviceKey)
     const devspec::DeviceSpec* spec = FindSpecBySocVersion(socVer);
     if (spec == nullptr) {
         HCCL_VM_ERROR(
-            "GetDeviceSpec: device {:d} soc_version \"{}\" matched no device spec ({}) -- "
+            "device {:d} soc_version \"{}\" matched no device spec ({}) -- "
             "refusing to fall back to hard-coded constants (design doc section 2.2)",
             deviceKey, socVer, devspec::DeviceSpecRegistry::GetInstance().LastError());
         return nullptr;
@@ -1414,8 +1529,166 @@ std::set<uint64_t> GetUsedServerNum()
     }
 }
 
+namespace {
+    // hltRankInfo 进程级缓存: 业务进程生命周期内文件不变, 仅首次调用解析;
+    // 路径变化(理论上不应发生)时重新解析并告警。
+    std::mutex g_hltRankInfoMutex;
+    bool g_hltRankInfoLoaded = false;
+    std::string g_hltRankInfoPath;
+    std::vector<HltRankLine> g_hltRankInfoLines;
+
+    bool LoadHltRankInfoCached(const std::string& path, std::vector<HltRankLine>& lines)
+    {
+        std::lock_guard<std::mutex> lock(g_hltRankInfoMutex);
+        if (g_hltRankInfoLoaded && g_hltRankInfoPath != path) {
+            HCCL_VM_WARN("hltRankInfo path changed ({} -> {}), reload", g_hltRankInfoPath, path);
+            g_hltRankInfoLoaded = false;
+        }
+        if (!g_hltRankInfoLoaded) {
+            uint32_t rankSize = 0;
+            std::vector<HltRankLine> parsed;
+            std::string err;
+            if (!ParseHltRankInfo(path, rankSize, parsed, err)) {
+                HCCL_VM_ERROR("parse hltRankInfo failed: {}", err);
+                return false;
+            }
+            if (parsed.size() != rankSize) {
+                HCCL_VM_ERROR(
+                    "hltRankInfo entry count {} != header rankSize {} (file: {})", parsed.size(), rankSize, path);
+                return false;
+            }
+            g_hltRankInfoLines = std::move(parsed);
+            g_hltRankInfoPath = path;
+            g_hltRankInfoLoaded = true;
+            // R4: 业务进程首次解析时显式打印模式与绝对路径(与 mock-comm 侧打印对照, 防cwd错边)
+            char absPath[PATH_MAX] = {0};
+            const char* resolved = ::realpath(path.c_str(), absPath);
+            HCCL_VM_INFO(
+                "rank mapping mode = hlt (hltRankInfo: {}), {} entries", resolved != nullptr ? resolved : path.c_str(),
+                g_hltRankInfoLines.size());
+        }
+        lines = g_hltRankInfoLines;
+        return true;
+    }
+} // namespace
+
+RankMapMode DetectRankMapMode(std::string& hltFilePath)
+{
+    hltFilePath.clear();
+    const char* enablePytorch = std::getenv("HCCL_VM_ENABLE_PYTORCH");
+    const bool pytorch = (enablePytorch != nullptr && std::strcmp(enablePytorch, "1") == 0);
+
+    // hltRankInfo 发现: 仅消费 HLT_RANK_INFO 环境变量(推荐绝对路径)。
+    // 不探测业务 cwd 的 ./hltRankInfo: 接口用例(platform_test 等)自身不使用该文件,
+    // cwd 残留文件曾按"存在即 hlt 模式"误判导致接口用例报错; 需 hlt 模式时必须显式 export。
+    std::string candidate;
+    const char* envPath = std::getenv("HLT_RANK_INFO");
+    if (envPath != nullptr && envPath[0] != '\0') {
+        std::ifstream probe(envPath);
+        if (probe.is_open()) {
+            candidate = envPath;
+        } else {
+            HCCL_VM_WARN("HLT_RANK_INFO='{}' specified but file not found, fallback to default modulo mode", envPath);
+        }
+    }
+
+    RankMapMode mode = RankMapMode::Default;
+    if (pytorch && !candidate.empty()) {
+        // §5.7 互斥: pytorch 无 MPI rank 概念, 与 hltRankInfo(行序=MPI rank)语义冲突
+        mode = RankMapMode::Conflict;
+        HCCL_VM_ERROR(
+            "rank mapping mode conflict: HCCL_VM_ENABLE_PYTORCH=1 and hltRankInfo file '{}' both present "
+            "(pytorch and hlt modes are mutually exclusive); remove the file/env and retry",
+            candidate);
+    } else if (pytorch) {
+        mode = RankMapMode::Pytorch;
+    } else if (!candidate.empty()) {
+        mode = RankMapMode::Hlt;
+        hltFilePath = candidate;
+    }
+    HCCL_VM_DEBUG("rank mapping mode detected: {}", static_cast<int>(mode));
+    return mode;
+}
+
+bool ParseHltRankInfo(const std::string& path, uint32_t& rankSize, std::vector<HltRankLine>& lines, std::string& err)
+{
+    rankSize = 0;
+    lines.clear();
+    std::ifstream ifs(path);
+    if (!ifs.is_open()) {
+        err = "cannot open hltRankInfo file: " + path;
+        return false;
+    }
+    // 与 hlt gethltRankInfo(hlt_procs_test_main.cpp:412-462)逐语义对齐:
+    // 首行 rankSize; 其后每行 "devId,rankId"; 空行跳过; 无逗号行跳过(hlt静默跳过,
+    // 此处WARN并由W1行数校验兜底); stoi 异常报错。行序==MPI rank序由调用方契约保证。
+    std::string str;
+    bool isFirstLine = true;
+    uint32_t lineNo = 0;
+    int parsedRankSize = 0;
+    while (std::getline(ifs, str)) {
+        ++lineNo;
+        if (!str.empty() && str.back() == '\r') {
+            str.pop_back(); // 容忍 CRLF
+        }
+        if (str.empty()) {
+            continue;
+        }
+        if (isFirstLine) {
+            try {
+                parsedRankSize = std::stoi(str);
+            } catch (const std::exception& e) {
+                err = "hltRankInfo line " + std::to_string(lineNo) + ": invalid rankSize '" + str + "': " + e.what();
+                return false;
+            }
+            if (parsedRankSize <= 0) {
+                err = "hltRankInfo line 1: rankSize must be positive, got " + std::to_string(parsedRankSize);
+                return false;
+            }
+            isFirstLine = false;
+            continue;
+        }
+        const size_t pos = str.find(',');
+        if (pos == std::string::npos) {
+            HCCL_VM_WARN("hltRankInfo line {}: no comma, skipped (aligned with hlt gethltRankInfo)", lineNo);
+            continue;
+        }
+        HltRankLine line;
+        int devId = 0;
+        int rankId = 0;
+        try {
+            devId = std::stoi(str.substr(0, pos));
+            rankId = std::stoi(str.substr(pos + 1));
+        } catch (const std::exception& e) {
+            err = "hltRankInfo line " + std::to_string(lineNo) + ": invalid number in '" + str + "': " + e.what();
+            return false;
+        }
+        if (devId < 0 || rankId < 0) {
+            err = "hltRankInfo line " + std::to_string(lineNo) + ": negative devId/rankId in '" + str + "'";
+            return false;
+        }
+        line.devId = static_cast<uint32_t>(devId);
+        line.rankId = static_cast<uint32_t>(rankId);
+        lines.push_back(line);
+    }
+    if (isFirstLine) {
+        err = "hltRankInfo is empty (no rankSize header): " + path;
+        return false;
+    }
+    rankSize = static_cast<uint32_t>(parsedRankSize);
+    return true;
+}
+
 bool GetRankIdByMPI(uint32_t& rankId, uint64_t& serverId)
 {
+    // 模式判定前置(设计文档§5.1): pytorch env 与 hltRankInfo 同时存在时立即报互斥错误,
+    // 避免 pytorch 分支提前 return 而漏检。Default/Pytorch 模式下判定结果不改变既有行为。
+    std::string hltFilePath;
+    const RankMapMode rankMapMode = DetectRankMapMode(hltFilePath);
+    if (rankMapMode == RankMapMode::Conflict) {
+        return false; // DetectRankMapMode 已报错
+    }
+
     // 仅显式启用 PyTorch 时使用 server 索引定位；其余场景沿用下方 MPI/单 server 逻辑。
     // 注意: HCCL_VM_SERVER_INDEX 与 g_comm_config_data.servers 的下标语义均为**叶子节点(host节点)序号**
     // —— server形态(3层拓扑)下叶子节点即server; POD形态(4层拓扑)下叶子节点为board,
@@ -1434,6 +1707,7 @@ bool GetRankIdByMPI(uint32_t& rankId, uint64_t& serverId)
         }
 
         std::lock_guard<std::mutex> lock(g_comm_config_mutex);
+        CommConfigData& g_comm_config_data = GetCommConfigData();
         if (static_cast<size_t>(serverIndex) >= g_comm_config_data.servers.size()) {
             HCCL_VM_ERROR(
                 "HCCL_VM_SERVER_INDEX {} exceeds server count {}", serverIndex, g_comm_config_data.servers.size());
@@ -1450,9 +1724,84 @@ bool GetRankIdByMPI(uint32_t& rankId, uint64_t& serverId)
                     "local device {} exceeds device count {} for server index {}", rankId, server.devNum, serverIndex);
                 return false;
             }
-            // 输入为 server 内逻辑设备号，加上前序 server 的设备总数得到全局 rank。
-            rankId += server.rankOffset;
+            // 解析链归一(设计文档§6/S7): 优先在 ranks[] 显式查 (serverKey, logicDevId)→rankId。
+            // 连续等卡场景与旧的 rankOffset 加法逐位等价; hostfile乱序/非等卡场景更通用。
+            // 注意: 本分支已持有 g_comm_config_mutex, 必须直接遍历缓存而不能调 GetRankEntry(会重复加锁)。
+            uint32_t resolvedRankId = UINT32_MAX;
+            for (const auto& entry : g_comm_config_data.ranks) {
+                if (entry.serverKey == server.serverKey && entry.logicDevId == rankId) {
+                    resolvedRankId = entry.rankId;
+                    break;
+                }
+            }
+            if (resolvedRankId != UINT32_MAX) {
+                rankId = resolvedRankId;
+            } else {
+                // ranks[] 未构建(旧 ranktable 回退路径): 沿用旧逻辑——
+                // 输入为 server 内逻辑设备号，加上前序 server 的设备总数得到全局 rank。
+                rankId += server.rankOffset;
+            }
         }
+        return true;
+    }
+
+    // ===== hlt 模式(设计文档 §5.5): mpiRank → 全局 hltRankInfo → 真 rankId =====
+    // 打破"mpiRankid==hcclRankid"隐含假设(A2): rankId/logicId 均遵从文件, 文件行序==MPI rank序
+    // (仿真单机同hostname → hlt local_rank==proc_rank, 见§5.3)。
+    if (rankMapMode == RankMapMode::Hlt) {
+        // 1. 取 mpiRank
+        const char* hltOmpiRankStr = std::getenv("OMPI_COMM_WORLD_RANK");
+        const char* hltMpichRankStr = std::getenv("PMI_RANK");
+        uint32_t mpiRank = 0;
+        if (hltOmpiRankStr != nullptr) {
+            mpiRank = static_cast<uint32_t>(atoi(hltOmpiRankStr));
+        } else if (hltMpichRankStr != nullptr) {
+            mpiRank = static_cast<uint32_t>(atoi(hltMpichRankStr));
+        } else if (sim::IsEstimateMode()) {
+            // §5.6 直跑边界: estimate 仅构造 rank0 执行路径, 无 MPI env 时按文件第 0 行解析
+            HCCL_VM_WARN("hlt mode without MPI env (OMPI_COMM_WORLD_RANK/PMI_RANK) in estimate mode, "
+                         "fallback to mpiRank=0 (first line of hltRankInfo)");
+        } else {
+            HCCL_VM_ERROR("hlt mode requires MPI env (OMPI_COMM_WORLD_RANK/PMI_RANK) to locate the hltRankInfo line; "
+                          "please launch the case via mpirun");
+            return false;
+        }
+        // 2. 加载全局 hltRankInfo(进程级缓存)
+        std::vector<HltRankLine> hltLines;
+        if (!LoadHltRankInfoCached(hltFilePath, hltLines)) {
+            return false;
+        }
+        if (mpiRank >= hltLines.size()) {
+            HCCL_VM_ERROR("mpiRank {:d} exceeds hltRankInfo entry count {:d}", mpiRank, hltLines.size());
+            return false;
+        }
+        const HltRankLine& hltLine = hltLines[mpiRank];
+        // 3. 入参 rankId 非哨兵时承载 devId(logicId) 语义(aclrtSetDevice 路径):
+        //    与文件 dev_ids[mpiRank] 交叉校验, 不一致 fail-fast(Q7 决策)
+        if (rankId != 0xFFFF && rankId != hltLine.devId) {
+            HCCL_VM_ERROR(
+                "aclrtSetDevice devId {:d} mismatches hltRankInfo devId {:d} for mpiRank {:d}; "
+                "check for a stale HLT_RANK_INFO (env var)",
+                rankId, hltLine.devId, mpiRank);
+            return false;
+        }
+        // 4. 与 ranktable 派生映射交叉验证(§5.1 兜底: 防 mock-comm 后文件被改/两侧读到不同文件)
+        RankEntry planEntry;
+        if (GetRankEntry(hltLine.rankId, planEntry)) {
+            if (planEntry.logicDevId != hltLine.devId) {
+                HCCL_VM_ERROR(
+                    "hltRankInfo (mpiRank {:d} → rankId {:d}, devId {:d}) mismatches ranktable-derived mapping "
+                    "(devId {:d}); the file may have changed after mock-comm, please re-run mock-comm",
+                    mpiRank, hltLine.rankId, hltLine.devId, planEntry.logicDevId);
+                return false;
+            }
+        } else {
+            HCCL_VM_WARN(
+                "rankId {:d} from hltRankInfo not found in ranktable-derived mapping, cross-check skipped",
+                hltLine.rankId);
+        }
+        // 5. 输出真 rankId; serverId 保持 0, 由 GetCurServerId→GetServerKeyByRankId(ranks[]) 定位
+        rankId = hltLine.rankId;
         return true;
     }
 
@@ -1483,9 +1832,13 @@ bool ParseCommConfigData(const std::string& fileName, const TopoMeta* topoMeta, 
 {
     TopoMeta parsedMeta;
     const TopoMeta* meta = topoMeta;
+    // ranktable来源时收集显式rank_id用于构建per-rank映射(设计文档§4.4/§5.2);
+    // yaml/直传topoMeta来源为生成侧路径, ranks[]按策略公式填充(rankInfos=nullptr)
+    std::vector<RankTableRankInfo> rankInfos;
+    const bool fromRankTable = (meta == nullptr && fileName == "ranktable");
     if (meta == nullptr) {
         if (fileName == "ranktable") {
-            if (!ParseTopoMetaFromRankTableFile(parsedMeta)) {
+            if (!ParseTopoMetaFromRankTableFile(parsedMeta, &rankInfos)) {
                 HCCL_VM_ERROR("parse ranktable failed");
                 return false;
             }
@@ -1496,7 +1849,7 @@ bool ParseCommConfigData(const std::string& fileName, const TopoMeta* topoMeta, 
         meta = &parsedMeta;
     }
     data.fileName = fileName;
-    return BuildCommConfigFromTopoMeta(*meta, data);
+    return BuildCommConfigFromTopoMeta(*meta, data, fromRankTable ? &rankInfos : nullptr);
 }
 
 bool RefreshTopoMetaConfig(const std::string& fileName, const TopoMeta* topoMeta)
@@ -1505,22 +1858,32 @@ bool RefreshTopoMetaConfig(const std::string& fileName, const TopoMeta* topoMeta
         HCCL_VM_ERROR("invalid topo meta file name: {}", fileName);
         return false;
     }
-    // 每次mock-comm执行覆盖表项: TopoMetaConfig仅记录当前通信域配置
+    // 每次mock-comm执行覆盖表项: TopoMetaConfig仅记录当前通信域配置。
+    // 映射来源切换(设计文档§4.4.1): 无论yaml还是ranktable模式, 表项统一记"ranktable"——
+    // 两种模式最终都以data/ranktable.json为运行侧唯一事实源(yaml模式在InitCommunicationDomain
+    // 内必然生成该文件), 运行侧进程(proxy/checker)恒经ParseTopoMetaFromRankTableFile按
+    // 显式rank_id重建servers[]/ranks[], 避免"按yaml map序重解析"丢失hostfile顺序与hlt映射。
+    // 注意: 本函数在yaml模式下先于ranktable生成被调用, 若后续生成失败, 表项指向旧文件——
+    // mock-comm失败后必须重跑(重跑入口ClearDbTables会清理本表), 与既有失败语义一致。
+    constexpr const char* kRecordedSourceName = "ranktable";
     TopoMetaConfig cfg{};
-    std::strncpy(cfg.file_name, fileName.c_str(), sizeof(cfg.file_name) - 1);
+    std::strncpy(cfg.file_name, kRecordedSourceName, sizeof(cfg.file_name) - 1);
     (void)Db::DeleteAll<TopoMetaConfig>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);
     auto inserted = Db::Add<TopoMetaConfig>(cfg);
     if (!inserted.ok() || cfg.id == 0) {
         HCCL_VM_ERROR("insert topo meta config failed: {}", fileName);
         return false;
     }
-    // 同步刷新本进程缓存(其余进程为新进程, 首次使用时按表项自行加载)
+    // 同步刷新本进程缓存(其余进程为新进程, 首次使用时按表项自行加载)。
+    // 生成侧缓存直接由调用方传入的topoMeta构建(ranks[]按当前策略公式填充, 与即将
+    // 生成的ranktable同源); 原始配置名仅日志追溯。
     CommConfigData data;
     if (!ParseCommConfigData(fileName, topoMeta, data)) {
         HCCL_VM_ERROR("parse topo meta yaml failed: {}", fileName);
         return false;
     }
     std::lock_guard<std::mutex> lock(g_comm_config_mutex);
+    CommConfigData& g_comm_config_data = GetCommConfigData();
     g_comm_config_data = std::move(data);
     g_comm_config_loaded = true;
     // servers为叶子节点表(board粒度), 直接打印其size易与物理server数混淆;
@@ -1539,6 +1902,7 @@ bool RefreshTopoMetaConfig(const std::string& fileName, const TopoMeta* topoMeta
 void ResetCommConfigData()
 {
     std::lock_guard<std::mutex> lock(g_comm_config_mutex);
+    CommConfigData& g_comm_config_data = GetCommConfigData();
     g_comm_config_data = CommConfigData{};
     g_comm_config_loaded = false;
 }
@@ -1549,6 +1913,7 @@ uint32_t GetCommConfigTotalRankNum()
         return 0;
     }
     std::lock_guard<std::mutex> lock(g_comm_config_mutex);
+    CommConfigData& g_comm_config_data = GetCommConfigData();
     uint32_t total = 0;
     for (const auto& server : g_comm_config_data.servers) {
         total += server.devNum;
@@ -1562,6 +1927,13 @@ bool GetServerKeyByRankId(uint32_t rankId, uint64_t& serverKey)
         return false;
     }
     std::lock_guard<std::mutex> lock(g_comm_config_mutex);
+    CommConfigData& g_comm_config_data = GetCommConfigData();
+    // 优先显式per-rank映射(ranktable显式rank_id构建, 支持hostfile乱序块/hlt非连续rankId);
+    // ranks[]为空(旧ranktable回退/非法排列)时沿用rankOffset连续块推导
+    if (rankId < g_comm_config_data.ranks.size() && g_comm_config_data.ranks[rankId].rankId == rankId) {
+        serverKey = g_comm_config_data.ranks[rankId].serverKey;
+        return true;
+    }
     for (const auto& srv : g_comm_config_data.servers) {
         if (rankId >= srv.rankOffset && rankId < srv.rankOffset + srv.devNum) {
             serverKey = srv.serverKey;
@@ -1572,12 +1944,28 @@ bool GetServerKeyByRankId(uint32_t rankId, uint64_t& serverKey)
     return false;
 }
 
+bool GetRankEntry(uint32_t rankId, RankEntry& entry)
+{
+    if (!LoadCommConfigData()) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(g_comm_config_mutex);
+    CommConfigData& g_comm_config_data = GetCommConfigData();
+    if (rankId >= g_comm_config_data.ranks.size() || g_comm_config_data.ranks[rankId].rankId != rankId) {
+        HCCL_VM_ERROR("rank entry not found by rankId:{:d}", rankId);
+        return false;
+    }
+    entry = g_comm_config_data.ranks[rankId];
+    return true;
+}
+
 aclError GetDevIndexByPhyId(uint64_t serverKey, uint32_t phyId, uint32_t& devIndex)
 {
     if (!LoadCommConfigData()) {
         return ACL_ERROR_INVALID_PARAM;
     }
     std::lock_guard<std::mutex> lock(g_comm_config_mutex);
+    CommConfigData& g_comm_config_data = GetCommConfigData();
     for (const auto& srv : g_comm_config_data.servers) {
         if (srv.serverKey != serverKey) {
             continue;

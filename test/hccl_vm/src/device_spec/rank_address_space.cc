@@ -67,7 +67,9 @@ namespace devspec {
         const uint64_t dieOff = m_addr.ccuDieOffsets[dieId];
         if (m_addr.ccuWindowOffset > std::numeric_limits<uint64_t>::max() - rb
             || dieOff > std::numeric_limits<uint64_t>::max() - rb - m_addr.ccuWindowOffset) {
-            HCCL_VM_ERROR("CcuDieBase overflow: rankIdx={} dieId={}", rankIdx, dieId);
+            HCCL_VM_ERROR(
+                "CcuDieBase overflow: rankIdx={} dieId={} windowOffset={:#x} rb={:#x} dieOff={:#x}", rankIdx, dieId,
+                m_addr.ccuWindowOffset, rb, dieOff);
             return 0;
         }
         return rb + m_addr.ccuWindowOffset + dieOff;

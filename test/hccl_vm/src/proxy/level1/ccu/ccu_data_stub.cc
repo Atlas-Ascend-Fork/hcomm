@@ -37,28 +37,26 @@ extern "C" {
  *  @return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuVariableAlloc(CcuVariableHandle* varHandle)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (varHandle == nullptr) {
         return CcuResult::CCU_E_PTR;
     }
     *varHandle = HcclSim::CcuSim::AllocHandle(SimCcuHandleTag::VAR);
     HCCL_VM_INFO(
-        "{}: exit, varHandle=0x{:x}, caller=0x{:x}", __func__, *varHandle,
-        reinterpret_cast<uint64_t>(__builtin_return_address(0)));
+        "exit, varHandle=0x{:x}, caller=0x{:x}", *varHandle, reinterpret_cast<uint64_t>(__builtin_return_address(0)));
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 分配地址对象：签发 ADDR tag 句柄。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuAddressAlloc(CcuAddressHandle* addrHandle)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (addrHandle == nullptr) {
         return CcuResult::CCU_E_PTR;
     }
     *addrHandle = HcclSim::CcuSim::AllocHandle(SimCcuHandleTag::ADDR);
     HCCL_VM_INFO(
-        "{}: exit, addrHandle=0x{:x}, caller=0x{:x}", __func__, *addrHandle,
-        reinterpret_cast<uint64_t>(__builtin_return_address(0)));
+        "exit, addrHandle=0x{:x}, caller=0x{:x}", *addrHandle, reinterpret_cast<uint64_t>(__builtin_return_address(0)));
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -66,24 +64,24 @@ CcuResult CcuAddressAlloc(CcuAddressHandle* addrHandle)
  *  @return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuEventAlloc(CcuEventHandle* eventHandle)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (eventHandle == nullptr) {
         return CcuResult::CCU_E_PTR;
     }
     *eventHandle = HcclSim::CcuSim::AllocEventHandle();
-    HCCL_VM_INFO("{}: exit, eventHandle=0x{:x}", __func__, *eventHandle);
+    HCCL_VM_INFO("exit, eventHandle=0x{:x}", *eventHandle);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 分配 MS 缓冲对象：签发 BUF tag 句柄（伪地址惰性分配）。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuBufferAlloc(CcuBufferHandle* bufHandle)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (bufHandle == nullptr) {
         return CcuResult::CCU_E_PTR;
     }
     *bufHandle = HcclSim::CcuSim::AllocHandle(SimCcuHandleTag::BUF);
-    HCCL_VM_INFO("{}: exit, bufHandle=0x{:x}", __func__, *bufHandle);
+    HCCL_VM_INFO("exit, bufHandle=0x{:x}", *bufHandle);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -96,7 +94,7 @@ CcuResult CcuBufferAlloc(CcuBufferHandle* bufHandle)
 CcuResult
 CcuLocalAddrAlloc(CcuLocalAddrHandle* localAddrHandle, CcuAddressHandle* addrHandle, CcuVariableHandle* tokenHandle)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (localAddrHandle == nullptr || addrHandle == nullptr) {
         return CcuResult::CCU_E_PTR;
     }
@@ -107,8 +105,8 @@ CcuLocalAddrAlloc(CcuLocalAddrHandle* localAddrHandle, CcuAddressHandle* addrHan
     }
     HcclSim::CcuSim::PrimLocalAddrAlloc(*localAddrHandle, *addrHandle, (tokenHandle != nullptr) ? *tokenHandle : 0U);
     HCCL_VM_INFO(
-        "{}: exit, localAddrHandle=0x{:x}, addrHandle=0x{:x}, tokenHandle=0x{:x}", __func__, *localAddrHandle,
-        *addrHandle, (tokenHandle != nullptr) ? *tokenHandle : 0U);
+        "exit, localAddrHandle=0x{:x}, addrHandle=0x{:x}, tokenHandle=0x{:x}", *localAddrHandle, *addrHandle,
+        (tokenHandle != nullptr) ? *tokenHandle : 0U);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -119,7 +117,7 @@ CcuLocalAddrAlloc(CcuLocalAddrHandle* localAddrHandle, CcuAddressHandle* addrHan
 CcuResult
 CcuRemoteAddrAlloc(CcuRemoteAddrHandle* remoteAddrHandle, CcuAddressHandle* addrHandle, CcuVariableHandle* tokenHandle)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (remoteAddrHandle == nullptr || addrHandle == nullptr) {
         return CcuResult::CCU_E_PTR;
     }
@@ -130,8 +128,8 @@ CcuRemoteAddrAlloc(CcuRemoteAddrHandle* remoteAddrHandle, CcuAddressHandle* addr
     }
     HcclSim::CcuSim::PrimRemoteAddrAlloc(*remoteAddrHandle, *addrHandle, (tokenHandle != nullptr) ? *tokenHandle : 0U);
     HCCL_VM_INFO(
-        "{}: exit, remoteAddrHandle=0x{:x}, addrHandle=0x{:x}, tokenHandle=0x{:x}", __func__, *remoteAddrHandle,
-        *addrHandle, (tokenHandle != nullptr) ? *tokenHandle : 0U);
+        "exit, remoteAddrHandle=0x{:x}, addrHandle=0x{:x}, tokenHandle=0x{:x}", *remoteAddrHandle, *addrHandle,
+        (tokenHandle != nullptr) ? *tokenHandle : 0U);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -140,7 +138,7 @@ CcuRemoteAddrAlloc(CcuRemoteAddrHandle* remoteAddrHandle, CcuAddressHandle* addr
 /** @brief 连续块分配变量（句柄低 32 位连续，XN 连续块语义）。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuBlockVariableAlloc(CcuVariableHandle* varHandles, uint32_t count)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (varHandles == nullptr) {
         return CcuResult::CCU_E_PTR;
     }
@@ -148,7 +146,7 @@ CcuResult CcuBlockVariableAlloc(CcuVariableHandle* varHandles, uint32_t count)
         varHandles[i] = HcclSim::CcuSim::AllocHandle(SimCcuHandleTag::VAR);
     }
     HCCL_VM_INFO(
-        "{}: exit, count={}, first=0x{:x}, last=0x{:x}", __func__, count, (count > 0U) ? varHandles[0] : 0U,
+        "exit, count={}, first=0x{:x}, last=0x{:x}", count, (count > 0U) ? varHandles[0] : 0U,
         (count > 0U) ? varHandles[count - 1U] : 0U);
     return CcuResult::CCU_SUCCESS;
 }
@@ -156,7 +154,7 @@ CcuResult CcuBlockVariableAlloc(CcuVariableHandle* varHandles, uint32_t count)
 /** @brief 连续块分配事件（CKE）。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuBlockEventAlloc(CcuEventHandle* eventHandles, uint32_t count)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (eventHandles == nullptr) {
         return CcuResult::CCU_E_PTR;
     }
@@ -164,7 +162,7 @@ CcuResult CcuBlockEventAlloc(CcuEventHandle* eventHandles, uint32_t count)
         eventHandles[i] = HcclSim::CcuSim::AllocEventHandle();
     }
     HCCL_VM_INFO(
-        "{}: exit, count={}, first=0x{:x}, last=0x{:x}", __func__, count, (count > 0U) ? eventHandles[0] : 0U,
+        "exit, count={}, first=0x{:x}, last=0x{:x}", count, (count > 0U) ? eventHandles[0] : 0U,
         (count > 0U) ? eventHandles[count - 1U] : 0U);
     return CcuResult::CCU_SUCCESS;
 }
@@ -172,7 +170,7 @@ CcuResult CcuBlockEventAlloc(CcuEventHandle* eventHandles, uint32_t count)
 /** @brief 连续块分配缓冲。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuBlockBufferAlloc(CcuBufferHandle* bufHandles, uint32_t count)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (bufHandles == nullptr) {
         return CcuResult::CCU_E_PTR;
     }
@@ -180,7 +178,7 @@ CcuResult CcuBlockBufferAlloc(CcuBufferHandle* bufHandles, uint32_t count)
         bufHandles[i] = HcclSim::CcuSim::AllocHandle(SimCcuHandleTag::BUF);
     }
     HCCL_VM_INFO(
-        "{}: exit, count={}, first=0x{:x}, last=0x{:x}", __func__, count, (count > 0U) ? bufHandles[0] : 0U,
+        "exit, count={}, first=0x{:x}, last=0x{:x}", count, (count > 0U) ? bufHandles[0] : 0U,
         (count > 0U) ? bufHandles[count - 1U] : 0U);
     return CcuResult::CCU_SUCCESS;
 }
@@ -191,7 +189,7 @@ CcuResult CcuBlockBufferAlloc(CcuBufferHandle* bufHandles, uint32_t count)
  *  @return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuVariableCreateByChannel(ChannelHandle channel, uint32_t varIndex, CcuVariableHandle* varHandle)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (varHandle == nullptr) {
         return CcuResult::CCU_E_PTR;
     }
@@ -199,8 +197,8 @@ CcuResult CcuVariableCreateByChannel(ChannelHandle channel, uint32_t varIndex, C
     // 登记通道派生变量来源：回放期读方据此识别交换变量并懒解析（部分交换）。
     HcclSim::CcuSim::NoteChannelVarSource(*varHandle, channel, varIndex);
     HCCL_VM_INFO(
-        "{}: exit, varHandle=0x{:x}, channel={}, varIndex={} (channel-derived xn, exchange-resolved)", __func__,
-        *varHandle, channel, varIndex);
+        "exit, varHandle=0x{:x}, channel={}, varIndex={} (channel-derived xn, exchange-resolved)", *varHandle, channel,
+        varIndex);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -208,24 +206,24 @@ CcuResult CcuVariableCreateByChannel(ChannelHandle channel, uint32_t varIndex, C
  *  @return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuVariableGetByIndex(CcuVariableHandle acqHandle, uint32_t index, CcuVariableHandle* varHandle)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (varHandle == nullptr) {
         return CcuResult::CCU_E_PTR;
     }
     *varHandle = HcclSim::CcuSim::AllocHandle(SimCcuHandleTag::VAR);
-    HCCL_VM_INFO("{}: exit, varHandle=0x{:x}, acqHandle=0x{:x}, index={}", __func__, *varHandle, acqHandle, index);
+    HCCL_VM_INFO("exit, varHandle=0x{:x}, acqHandle=0x{:x}, index={}", *varHandle, acqHandle, index);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 取实例级预约组内第 index 个事件。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuEventGetByIndex(CcuEventHandle acqHandle, uint32_t index, CcuEventHandle* eventHandle)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (eventHandle == nullptr) {
         return CcuResult::CCU_E_PTR;
     }
     *eventHandle = HcclSim::CcuSim::AllocEventHandle();
-    HCCL_VM_INFO("{}: exit, eventHandle=0x{:x}, acqHandle=0x{:x}, index={}", __func__, *eventHandle, acqHandle, index);
+    HCCL_VM_INFO("exit, eventHandle=0x{:x}, acqHandle=0x{:x}, index={}", *eventHandle, acqHandle, index);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -234,182 +232,182 @@ CcuResult CcuEventGetByIndex(CcuEventHandle acqHandle, uint32_t index, CcuEventH
 /** @brief 变量赋立即数（uint64 全宽）。@return 成功返回 CCU_SUCCESS；句柄类型不符返回 CCU_E_PARA。 */
 CcuResult CcuVariableAssignImm(CcuVariableHandle resVar, uint64_t immediate)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(resVar)) {
-        HCCL_VM_ERROR("{}: resVar=0x{:x} is not a variable handle", __func__, resVar);
+        HCCL_VM_ERROR("resVar=0x{:x} is not a variable handle", resVar);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimVarAssignImm(resVar, immediate);
-    HCCL_VM_INFO("{}: exit, resVar=0x{:x}, immediate={} (0x{:x})", __func__, resVar, immediate, immediate);
+    HCCL_VM_INFO("exit, resVar=0x{:x}, immediate={} (0x{:x})", resVar, immediate, immediate);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 变量赋值。@return 成功返回 CCU_SUCCESS；句柄类型不符返回 CCU_E_PARA。 */
 CcuResult CcuVariableAssignVar(CcuVariableHandle dstVarHandle, CcuVariableHandle srcVarHandle)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(dstVarHandle) || !CheckVarHandle(srcVarHandle)) {
-        HCCL_VM_ERROR("{}: bad variable handle, dst=0x{:x}, src=0x{:x}", __func__, dstVarHandle, srcVarHandle);
+        HCCL_VM_ERROR("bad variable handle, dst=0x{:x}, src=0x{:x}", dstVarHandle, srcVarHandle);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimVarAssignVar(dstVarHandle, srcVarHandle);
-    HCCL_VM_INFO("{}: exit, dst=0x{:x}, src=0x{:x}", __func__, dstVarHandle, srcVarHandle);
+    HCCL_VM_INFO("exit, dst=0x{:x}, src=0x{:x}", dstVarHandle, srcVarHandle);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 变量相加。@return 成功返回 CCU_SUCCESS；句柄类型不符返回 CCU_E_PARA。 */
 CcuResult CcuVariableAddVarToVar(CcuVariableHandle resVar, CcuVariableHandle varA, CcuVariableHandle varB)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(resVar) || !CheckVarHandle(varA) || !CheckVarHandle(varB)) {
-        HCCL_VM_ERROR("{}: bad variable handle, res=0x{:x}, a=0x{:x}, b=0x{:x}", __func__, resVar, varA, varB);
+        HCCL_VM_ERROR("bad variable handle, res=0x{:x}, a=0x{:x}, b=0x{:x}", resVar, varA, varB);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimVarOpVar(resVar, varA, varB, HcclSim::CcuSim::SimCcuVarOp::ADD);
-    HCCL_VM_INFO("{}: exit, res=0x{:x}, a=0x{:x}, b=0x{:x}, op=ADD", __func__, resVar, varA, varB);
+    HCCL_VM_INFO("exit, res=0x{:x}, a=0x{:x}, b=0x{:x}, op=ADD", resVar, varA, varB);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 变量相减。@return 成功返回 CCU_SUCCESS；句柄类型不符返回 CCU_E_PARA。 */
 CcuResult CcuVariableSubVarToVar(CcuVariableHandle resVar, CcuVariableHandle varA, CcuVariableHandle varB)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(resVar) || !CheckVarHandle(varA) || !CheckVarHandle(varB)) {
-        HCCL_VM_ERROR("{}: bad variable handle, res=0x{:x}, a=0x{:x}, b=0x{:x}", __func__, resVar, varA, varB);
+        HCCL_VM_ERROR("bad variable handle, res=0x{:x}, a=0x{:x}, b=0x{:x}", resVar, varA, varB);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimVarOpVar(resVar, varA, varB, HcclSim::CcuSim::SimCcuVarOp::SUB);
-    HCCL_VM_INFO("{}: exit, res=0x{:x}, a=0x{:x}, b=0x{:x}, op=SUB", __func__, resVar, varA, varB);
+    HCCL_VM_INFO("exit, res=0x{:x}, a=0x{:x}, b=0x{:x}, op=SUB", resVar, varA, varB);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 变量相乘。@return 成功返回 CCU_SUCCESS；句柄类型不符返回 CCU_E_PARA。 */
 CcuResult CcuVariableMulVarToVar(CcuVariableHandle resVar, CcuVariableHandle varA, CcuVariableHandle varB)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(resVar) || !CheckVarHandle(varA) || !CheckVarHandle(varB)) {
-        HCCL_VM_ERROR("{}: bad variable handle, res=0x{:x}, a=0x{:x}, b=0x{:x}", __func__, resVar, varA, varB);
+        HCCL_VM_ERROR("bad variable handle, res=0x{:x}, a=0x{:x}, b=0x{:x}", resVar, varA, varB);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimVarOpVar(resVar, varA, varB, HcclSim::CcuSim::SimCcuVarOp::MUL);
-    HCCL_VM_INFO("{}: exit, res=0x{:x}, a=0x{:x}, b=0x{:x}, op=MUL", __func__, resVar, varA, varB);
+    HCCL_VM_INFO("exit, res=0x{:x}, a=0x{:x}, b=0x{:x}, op=MUL", resVar, varA, varB);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 变量加立即数（uint16 窄立即数，pkg_inc 契约）。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuVariableAddImmToVar(CcuVariableHandle resVar, CcuVariableHandle varA, uint16_t immediate)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(resVar) || !CheckVarHandle(varA)) {
-        HCCL_VM_ERROR("{}: bad variable handle, res=0x{:x}, a=0x{:x}", __func__, resVar, varA);
+        HCCL_VM_ERROR("bad variable handle, res=0x{:x}, a=0x{:x}", resVar, varA);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimVarOpImm(resVar, varA, immediate, HcclSim::CcuSim::SimCcuVarOp::ADD);
-    HCCL_VM_INFO("{}: exit, res=0x{:x}, a=0x{:x}, imm={}, op=ADD", __func__, resVar, varA, immediate);
+    HCCL_VM_INFO("exit, res=0x{:x}, a=0x{:x}, imm={}, op=ADD", resVar, varA, immediate);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 变量减立即数（uint16 窄立即数）。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuVariableSubImmToVar(CcuVariableHandle resVar, CcuVariableHandle varA, uint16_t immediate)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(resVar) || !CheckVarHandle(varA)) {
-        HCCL_VM_ERROR("{}: bad variable handle, res=0x{:x}, a=0x{:x}", __func__, resVar, varA);
+        HCCL_VM_ERROR("bad variable handle, res=0x{:x}, a=0x{:x}", resVar, varA);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimVarOpImm(resVar, varA, immediate, HcclSim::CcuSim::SimCcuVarOp::SUB);
-    HCCL_VM_INFO("{}: exit, res=0x{:x}, a=0x{:x}, imm={}, op=SUB", __func__, resVar, varA, immediate);
+    HCCL_VM_INFO("exit, res=0x{:x}, a=0x{:x}, imm={}, op=SUB", resVar, varA, immediate);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 变量乘立即数（uint16 窄立即数）。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuVariableMulImmToVar(CcuVariableHandle resVar, CcuVariableHandle varA, uint16_t immediate)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(resVar) || !CheckVarHandle(varA)) {
-        HCCL_VM_ERROR("{}: bad variable handle, res=0x{:x}, a=0x{:x}", __func__, resVar, varA);
+        HCCL_VM_ERROR("bad variable handle, res=0x{:x}, a=0x{:x}", resVar, varA);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimVarOpImm(resVar, varA, immediate, HcclSim::CcuSim::SimCcuVarOp::MUL);
-    HCCL_VM_INFO("{}: exit, res=0x{:x}, a=0x{:x}, imm={}, op=MUL", __func__, resVar, varA, immediate);
+    HCCL_VM_INFO("exit, res=0x{:x}, a=0x{:x}, imm={}, op=MUL", resVar, varA, immediate);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 变量按位与。@return 成功返回 CCU_SUCCESS；句柄类型不符返回 CCU_E_PARA。 */
 CcuResult CcuVariableAndVarToVar(CcuVariableHandle resVar, CcuVariableHandle varA, CcuVariableHandle varB)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(resVar) || !CheckVarHandle(varA) || !CheckVarHandle(varB)) {
-        HCCL_VM_ERROR("{}: bad variable handle, res=0x{:x}, a=0x{:x}, b=0x{:x}", __func__, resVar, varA, varB);
+        HCCL_VM_ERROR("bad variable handle, res=0x{:x}, a=0x{:x}, b=0x{:x}", resVar, varA, varB);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimVarOpVar(resVar, varA, varB, HcclSim::CcuSim::SimCcuVarOp::AND);
-    HCCL_VM_INFO("{}: exit, res=0x{:x}, a=0x{:x}, b=0x{:x}, op=AND", __func__, resVar, varA, varB);
+    HCCL_VM_INFO("exit, res=0x{:x}, a=0x{:x}, b=0x{:x}, op=AND", resVar, varA, varB);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 变量按位或。@return 成功返回 CCU_SUCCESS；句柄类型不符返回 CCU_E_PARA。 */
 CcuResult CcuVariableOrVarToVar(CcuVariableHandle resVar, CcuVariableHandle varA, CcuVariableHandle varB)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(resVar) || !CheckVarHandle(varA) || !CheckVarHandle(varB)) {
-        HCCL_VM_ERROR("{}: bad variable handle, res=0x{:x}, a=0x{:x}, b=0x{:x}", __func__, resVar, varA, varB);
+        HCCL_VM_ERROR("bad variable handle, res=0x{:x}, a=0x{:x}, b=0x{:x}", resVar, varA, varB);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimVarOpVar(resVar, varA, varB, HcclSim::CcuSim::SimCcuVarOp::OR);
-    HCCL_VM_INFO("{}: exit, res=0x{:x}, a=0x{:x}, b=0x{:x}, op=OR", __func__, resVar, varA, varB);
+    HCCL_VM_INFO("exit, res=0x{:x}, a=0x{:x}, b=0x{:x}, op=OR", resVar, varA, varB);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 变量按位异或。@return 成功返回 CCU_SUCCESS；句柄类型不符返回 CCU_E_PARA。 */
 CcuResult CcuVariableXorVarToVar(CcuVariableHandle resVar, CcuVariableHandle varA, CcuVariableHandle varB)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(resVar) || !CheckVarHandle(varA) || !CheckVarHandle(varB)) {
-        HCCL_VM_ERROR("{}: bad variable handle, res=0x{:x}, a=0x{:x}, b=0x{:x}", __func__, resVar, varA, varB);
+        HCCL_VM_ERROR("bad variable handle, res=0x{:x}, a=0x{:x}, b=0x{:x}", resVar, varA, varB);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimVarOpVar(resVar, varA, varB, HcclSim::CcuSim::SimCcuVarOp::XOR);
-    HCCL_VM_INFO("{}: exit, res=0x{:x}, a=0x{:x}, b=0x{:x}, op=XOR", __func__, resVar, varA, varB);
+    HCCL_VM_INFO("exit, res=0x{:x}, a=0x{:x}, b=0x{:x}, op=XOR", resVar, varA, varB);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 变量按位取反。@return 成功返回 CCU_SUCCESS；句柄类型不符返回 CCU_E_PARA。 */
 CcuResult CcuVariableNotVar(CcuVariableHandle resVar, CcuVariableHandle varA)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(resVar) || !CheckVarHandle(varA)) {
-        HCCL_VM_ERROR("{}: bad variable handle, res=0x{:x}, a=0x{:x}", __func__, resVar, varA);
+        HCCL_VM_ERROR("bad variable handle, res=0x{:x}, a=0x{:x}", resVar, varA);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimVarNot(resVar, varA);
-    HCCL_VM_INFO("{}: exit, resVar=0x{:x}, varA=0x{:x}", __func__, resVar, varA);
+    HCCL_VM_INFO("exit, resVar=0x{:x}, varA=0x{:x}", resVar, varA);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 变量左移（移位量在变量中，≥64 回绕为 0）。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuVariableShlVarToVar(CcuVariableHandle resVar, CcuVariableHandle varA, CcuVariableHandle varB)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(resVar) || !CheckVarHandle(varA) || !CheckVarHandle(varB)) {
-        HCCL_VM_ERROR("{}: bad variable handle, res=0x{:x}, a=0x{:x}, b=0x{:x}", __func__, resVar, varA, varB);
+        HCCL_VM_ERROR("bad variable handle, res=0x{:x}, a=0x{:x}, b=0x{:x}", resVar, varA, varB);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimVarOpVar(resVar, varA, varB, HcclSim::CcuSim::SimCcuVarOp::SHL);
-    HCCL_VM_INFO("{}: exit, res=0x{:x}, a=0x{:x}, b=0x{:x}, op=SHL", __func__, resVar, varA, varB);
+    HCCL_VM_INFO("exit, res=0x{:x}, a=0x{:x}, b=0x{:x}, op=SHL", resVar, varA, varB);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 变量右移（移位量在变量中，≥64 回绕为 0）。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuVariableShrVarToVar(CcuVariableHandle resVar, CcuVariableHandle varA, CcuVariableHandle varB)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(resVar) || !CheckVarHandle(varA) || !CheckVarHandle(varB)) {
-        HCCL_VM_ERROR("{}: bad variable handle, res=0x{:x}, a=0x{:x}, b=0x{:x}", __func__, resVar, varA, varB);
+        HCCL_VM_ERROR("bad variable handle, res=0x{:x}, a=0x{:x}, b=0x{:x}", resVar, varA, varB);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimVarOpVar(resVar, varA, varB, HcclSim::CcuSim::SimCcuVarOp::SHR);
-    HCCL_VM_INFO("{}: exit, res=0x{:x}, a=0x{:x}, b=0x{:x}, op=SHR", __func__, resVar, varA, varB);
+    HCCL_VM_INFO("exit, res=0x{:x}, a=0x{:x}, b=0x{:x}, op=SHR", resVar, varA, varB);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -418,91 +416,91 @@ CcuResult CcuVariableShrVarToVar(CcuVariableHandle resVar, CcuVariableHandle var
 /** @brief 地址赋立即数。@return 成功返回 CCU_SUCCESS；句柄类型不符返回 CCU_E_PARA。 */
 CcuResult CcuAddressAssignImm(CcuAddressHandle addr, uint64_t immediate)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckAddrHandle(addr)) {
-        HCCL_VM_ERROR("{}: addr=0x{:x} is not an address handle", __func__, addr);
+        HCCL_VM_ERROR("addr=0x{:x} is not an address handle", addr);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimAddrAssignImm(addr, immediate);
-    HCCL_VM_INFO("{}: exit, addr=0x{:x}, immediate={} (0x{:x})", __func__, addr, immediate, immediate);
+    HCCL_VM_INFO("exit, addr=0x{:x}, immediate={} (0x{:x})", addr, immediate, immediate);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 地址赋值。@return 成功返回 CCU_SUCCESS；句柄类型不符返回 CCU_E_PARA。 */
 CcuResult CcuAddressAssignAddr(CcuAddressHandle dstAddrHandle, CcuAddressHandle srcAddrHandle)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckAddrHandle(dstAddrHandle) || !CheckAddrHandle(srcAddrHandle)) {
-        HCCL_VM_ERROR("{}: bad address handle, dst=0x{:x}, src=0x{:x}", __func__, dstAddrHandle, srcAddrHandle);
+        HCCL_VM_ERROR("bad address handle, dst=0x{:x}, src=0x{:x}", dstAddrHandle, srcAddrHandle);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimAddrAssignAddr(dstAddrHandle, srcAddrHandle);
-    HCCL_VM_INFO("{}: exit, dst=0x{:x}, src=0x{:x}", __func__, dstAddrHandle, srcAddrHandle);
+    HCCL_VM_INFO("exit, dst=0x{:x}, src=0x{:x}", dstAddrHandle, srcAddrHandle);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 地址基值取自变量。@return 成功返回 CCU_SUCCESS；句柄类型不符返回 CCU_E_PARA。 */
 CcuResult CcuAddressAssignVar(CcuAddressHandle addr, CcuVariableHandle var)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckAddrHandle(addr) || !CheckVarHandle(var)) {
-        HCCL_VM_ERROR("{}: bad handle tag, addr=0x{:x}, var=0x{:x}", __func__, addr, var);
+        HCCL_VM_ERROR("bad handle tag, addr=0x{:x}, var=0x{:x}", addr, var);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimAddrAssignVar(addr, var);
-    HCCL_VM_INFO("{}: exit, addr=0x{:x}, var=0x{:x}", __func__, addr, var);
+    HCCL_VM_INFO("exit, addr=0x{:x}, var=0x{:x}", addr, var);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 地址加变量。@return 成功返回 CCU_SUCCESS；句柄类型不符返回 CCU_E_PARA。 */
 CcuResult CcuAddressAddVarToAddr(CcuAddressHandle resAddr, CcuAddressHandle lhsAddr, CcuVariableHandle rhsVar)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckAddrHandle(resAddr) || !CheckAddrHandle(lhsAddr) || !CheckVarHandle(rhsVar)) {
-        HCCL_VM_ERROR("{}: bad handle tag, res=0x{:x}, lhs=0x{:x}, var=0x{:x}", __func__, resAddr, lhsAddr, rhsVar);
+        HCCL_VM_ERROR("bad handle tag, res=0x{:x}, lhs=0x{:x}, var=0x{:x}", resAddr, lhsAddr, rhsVar);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimAddrOpVar(resAddr, lhsAddr, rhsVar, HcclSim::CcuSim::SimCcuVarOp::ADD);
-    HCCL_VM_INFO("{}: exit, res=0x{:x}, lhs=0x{:x}, rhsVar=0x{:x}, op=ADD", __func__, resAddr, lhsAddr, rhsVar);
+    HCCL_VM_INFO("exit, res=0x{:x}, lhs=0x{:x}, rhsVar=0x{:x}, op=ADD", resAddr, lhsAddr, rhsVar);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 地址加地址。@return 成功返回 CCU_SUCCESS；句柄类型不符返回 CCU_E_PARA。 */
 CcuResult CcuAddressAddAddrToAddr(CcuAddressHandle resAddr, CcuAddressHandle addrA, CcuAddressHandle addrB)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckAddrHandle(resAddr) || !CheckAddrHandle(addrA) || !CheckAddrHandle(addrB)) {
-        HCCL_VM_ERROR("{}: bad address handle, res=0x{:x}, a=0x{:x}, b=0x{:x}", __func__, resAddr, addrA, addrB);
+        HCCL_VM_ERROR("bad address handle, res=0x{:x}, a=0x{:x}, b=0x{:x}", resAddr, addrA, addrB);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimAddrOpAddr(resAddr, addrA, addrB, HcclSim::CcuSim::SimCcuVarOp::ADD);
-    HCCL_VM_INFO("{}: exit, res=0x{:x}, a=0x{:x}, b=0x{:x}, op=ADD", __func__, resAddr, addrA, addrB);
+    HCCL_VM_INFO("exit, res=0x{:x}, a=0x{:x}, b=0x{:x}, op=ADD", resAddr, addrA, addrB);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 地址自增变量（循环体步进标准写法）。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuAddressAddAssignVar(CcuAddressHandle addr, CcuVariableHandle var)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckAddrHandle(addr) || !CheckVarHandle(var)) {
-        HCCL_VM_ERROR("{}: bad handle tag, addr=0x{:x}, var=0x{:x}", __func__, addr, var);
+        HCCL_VM_ERROR("bad handle tag, addr=0x{:x}, var=0x{:x}", addr, var);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimAddrAddAssignVar(addr, var);
-    HCCL_VM_INFO("{}: exit, addr=0x{:x}, var=0x{:x} (addr += var)", __func__, addr, var);
+    HCCL_VM_INFO("exit, addr=0x{:x}, var=0x{:x} (addr += var)", addr, var);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 地址加立即数。@return 成功返回 CCU_SUCCESS；句柄类型不符返回 CCU_E_PARA。 */
 CcuResult CcuAddressAddImmToAddr(CcuAddressHandle resAddr, CcuAddressHandle addrA, uint16_t imm)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckAddrHandle(resAddr) || !CheckAddrHandle(addrA)) {
-        HCCL_VM_ERROR("{}: bad address handle, res=0x{:x}, a=0x{:x}", __func__, resAddr, addrA);
+        HCCL_VM_ERROR("bad address handle, res=0x{:x}, a=0x{:x}", resAddr, addrA);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimAddrOpImm(resAddr, addrA, imm, HcclSim::CcuSim::SimCcuVarOp::ADD);
-    HCCL_VM_INFO("{}: exit, res=0x{:x}, a=0x{:x}, imm={}, op=ADD", __func__, resAddr, addrA, imm);
+    HCCL_VM_INFO("exit, res=0x{:x}, a=0x{:x}, imm={}, op=ADD", resAddr, addrA, imm);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -511,65 +509,65 @@ CcuResult CcuAddressAddImmToAddr(CcuAddressHandle resAddr, CcuAddressHandle addr
 /** @brief 从 SQE 参数装载变量：回放期由 taskArgs[argId] 绑定。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuLoadArg(CcuVariableHandle varHandle, uint32_t argId)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(varHandle)) {
-        HCCL_VM_ERROR("{}: varHandle=0x{:x} is not a variable handle", __func__, varHandle);
+        HCCL_VM_ERROR("varHandle=0x{:x} is not a variable handle", varHandle);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimLoadArg(varHandle, argId);
-    HCCL_VM_INFO("{}: exit, varHandle=0x{:x}, argId={}", __func__, varHandle, argId);
+    HCCL_VM_INFO("exit, varHandle=0x{:x}, argId={}", varHandle, argId);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 从设备内存装载变量：best-effort，回放期变量保持当前值。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuLoadVar(uint64_t addr, CcuVariableHandle varHandle, uint32_t num)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(varHandle)) {
-        HCCL_VM_ERROR("{}: varHandle=0x{:x} is not a variable handle", __func__, varHandle);
+        HCCL_VM_ERROR("varHandle=0x{:x} is not a variable handle", varHandle);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimLoadMem(varHandle, addr, num, false);
-    HCCL_VM_INFO("{}: exit, varHandle=0x{:x}, addr=0x{:x}, num={}", __func__, varHandle, addr, num);
+    HCCL_VM_INFO("exit, varHandle=0x{:x}, addr=0x{:x}, num={}", varHandle, addr, num);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 从变量地址装载变量：同 CcuLoadVar，best-effort。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuLoadVarFromVarAddr(CcuVariableHandle addrHandle, CcuVariableHandle varHandle, uint32_t num)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(addrHandle) || !CheckVarHandle(varHandle)) {
-        HCCL_VM_ERROR("{}: bad variable handle, addrVar=0x{:x}, var=0x{:x}", __func__, addrHandle, varHandle);
+        HCCL_VM_ERROR("bad variable handle, addrVar=0x{:x}, var=0x{:x}", addrHandle, varHandle);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimLoadMem(varHandle, addrHandle, num, true);
-    HCCL_VM_INFO("{}: exit, varHandle=0x{:x}, addrVar=0x{:x}, num={}", __func__, varHandle, addrHandle, num);
+    HCCL_VM_INFO("exit, varHandle=0x{:x}, addrVar=0x{:x}, num={}", varHandle, addrHandle, num);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 变量存储到设备内存：CPU 模拟无副作用。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuStoreVar(uint64_t addr, CcuVariableHandle varHandle, uint32_t num)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(varHandle)) {
-        HCCL_VM_ERROR("{}: varHandle=0x{:x} is not a variable handle", __func__, varHandle);
+        HCCL_VM_ERROR("varHandle=0x{:x} is not a variable handle", varHandle);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimStoreMem(addr, varHandle, num, false);
-    HCCL_VM_INFO("{}: exit, addr=0x{:x}, varHandle=0x{:x}, num={}", __func__, addr, varHandle, num);
+    HCCL_VM_INFO("exit, addr=0x{:x}, varHandle=0x{:x}, num={}", addr, varHandle, num);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 变量存储到变量地址：CPU 模拟无副作用。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuStoreVarToVarAddr(CcuVariableHandle addrHandle, CcuVariableHandle varHandle, uint32_t num)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(addrHandle) || !CheckVarHandle(varHandle)) {
-        HCCL_VM_ERROR("{}: bad variable handle, addrVar=0x{:x}, var=0x{:x}", __func__, addrHandle, varHandle);
+        HCCL_VM_ERROR("bad variable handle, addrVar=0x{:x}, var=0x{:x}", addrHandle, varHandle);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimStoreMem(addrHandle, varHandle, num, true);
-    HCCL_VM_INFO("{}: exit, addrVar=0x{:x}, varHandle=0x{:x}, num={}", __func__, addrHandle, varHandle, num);
+    HCCL_VM_INFO("exit, addrVar=0x{:x}, varHandle=0x{:x}, num={}", addrHandle, varHandle, num);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -578,26 +576,26 @@ CcuResult CcuStoreVarToVarAddr(CcuVariableHandle addrHandle, CcuVariableHandle v
 /** @brief 本地事件记录（CKE post）：回放期产 NOTIFY_RECORD。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuEventRecord(CcuEventHandle eventHandle, uint16_t mask)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckEventHandle(eventHandle)) {
-        HCCL_VM_ERROR("{}: eventHandle=0x{:x} is not an event handle", __func__, eventHandle);
+        HCCL_VM_ERROR("eventHandle=0x{:x} is not an event handle", eventHandle);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimEventRecord(eventHandle, mask);
-    HCCL_VM_INFO("{}: exit, eventHandle=0x{:x}, mask=0x{:x}", __func__, eventHandle, mask);
+    HCCL_VM_INFO("exit, eventHandle=0x{:x}, mask=0x{:x}", eventHandle, mask);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 本地事件等待（CKE wait）：回放期产 NOTIFY_WAIT。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuEventWait(CcuEventHandle eventHandle, uint16_t mask)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckEventHandle(eventHandle)) {
-        HCCL_VM_ERROR("{}: eventHandle=0x{:x} is not an event handle", __func__, eventHandle);
+        HCCL_VM_ERROR("eventHandle=0x{:x} is not an event handle", eventHandle);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimEventWait(eventHandle, mask);
-    HCCL_VM_INFO("{}: exit, eventHandle=0x{:x}, mask=0x{:x}", __func__, eventHandle, mask);
+    HCCL_VM_INFO("exit, eventHandle=0x{:x}, mask=0x{:x}", eventHandle, mask);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -605,18 +603,18 @@ CcuResult CcuEventWait(CcuEventHandle eventHandle, uint16_t mask)
  *  @return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuNotifyRecord(ChannelHandle channel, uint32_t remoteNotifyIdx, uint16_t mask)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     HcclSim::CcuSim::PrimNotifyRecord(channel, remoteNotifyIdx, mask);
-    HCCL_VM_INFO("{}: exit, channel={}, remoteNotifyIdx={}, mask=0x{:x}", __func__, channel, remoteNotifyIdx, mask);
+    HCCL_VM_INFO("exit, channel={}, remoteNotifyIdx={}, mask=0x{:x}", channel, remoteNotifyIdx, mask);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 远端通知等待。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuNotifyWait(ChannelHandle channel, uint32_t localNotifyIdx, uint16_t mask)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     HcclSim::CcuSim::PrimNotifyWait(channel, localNotifyIdx, mask);
-    HCCL_VM_INFO("{}: exit, channel={}, localNotifyIdx={}, mask=0x{:x}", __func__, channel, localNotifyIdx, mask);
+    HCCL_VM_INFO("exit, channel={}, localNotifyIdx={}, mask=0x{:x}", channel, localNotifyIdx, mask);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -624,34 +622,34 @@ CcuResult CcuNotifyWait(ChannelHandle channel, uint32_t localNotifyIdx, uint16_t
 CcuResult CcuWriteVariableWithNotify(
     ChannelHandle channel, CcuVariableHandle varHandle, uint32_t remoteVarIdx, uint32_t remoteNotifyIdx, uint16_t mask)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckVarHandle(varHandle)) {
-        HCCL_VM_ERROR("{}: varHandle=0x{:x} is not a variable handle", __func__, varHandle);
+        HCCL_VM_ERROR("varHandle=0x{:x} is not a variable handle", varHandle);
         return CcuResult::CCU_E_PARA;
     }
     // remoteVarIdx = 对端 XN 槽号（交换区 0..3）：录制保留，回放期写方据此发布交换值。
     HcclSim::CcuSim::PrimWriteVarNotify(channel, varHandle, remoteVarIdx, remoteNotifyIdx, mask);
     HCCL_VM_INFO(
-        "{}: exit, channel={}, varHandle=0x{:x}, remoteVarIdx={}, remoteNotifyIdx={}, mask=0x{:x}", __func__, channel,
-        varHandle, remoteVarIdx, remoteNotifyIdx, mask);
+        "exit, channel={}, varHandle=0x{:x}, remoteVarIdx={}, remoteNotifyIdx={}, mask=0x{:x}", channel, varHandle,
+        remoteVarIdx, remoteNotifyIdx, mask);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 本地（同 device 跨 core）通知记录：notifyTag 入池。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuLocalNotifyRecord(const char* notifyTag, uint16_t mask)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     HcclSim::CcuSim::PrimLocalNotifyRecord(notifyTag, mask);
-    HCCL_VM_INFO("{}: exit, notifyTag={}, mask=0x{:x}", __func__, (notifyTag != nullptr) ? notifyTag : "", mask);
+    HCCL_VM_INFO("exit, notifyTag={}, mask=0x{:x}", (notifyTag != nullptr) ? notifyTag : "", mask);
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief 本地（同 device 跨 core）通知等待。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuLocalNotifyWait(const char* notifyTag, uint16_t mask)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     HcclSim::CcuSim::PrimLocalNotifyWait(notifyTag, mask);
-    HCCL_VM_INFO("{}: exit, notifyTag={}, mask=0x{:x}", __func__, (notifyTag != nullptr) ? notifyTag : "", mask);
+    HCCL_VM_INFO("exit, notifyTag={}, mask=0x{:x}", (notifyTag != nullptr) ? notifyTag : "", mask);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -661,16 +659,13 @@ CcuResult CcuLocalNotifyWait(const char* notifyTag, uint16_t mask)
 CcuResult CcuLocalCopyMemToMem(
     CcuLocalAddrHandle dst, CcuLocalAddrHandle src, CcuVariableHandle len, CcuEventHandle event, uint16_t mask)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckLocalAddrHandle(dst) || !CheckLocalAddrHandle(src) || !CheckVarHandle(len) || !CheckEventHandle(event)) {
-        HCCL_VM_ERROR(
-            "{}: bad handle tag, dst=0x{:x}, src=0x{:x}, len=0x{:x}, event=0x{:x}", __func__, dst, src, len, event);
+        HCCL_VM_ERROR("bad handle tag, dst=0x{:x}, src=0x{:x}, len=0x{:x}, event=0x{:x}", dst, src, len, event);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimLocalCopyMm(dst, src, len, event, mask);
-    HCCL_VM_INFO(
-        "{}: exit, dst=0x{:x}, src=0x{:x}, lenVar=0x{:x}, event=0x{:x}, mask=0x{:x}", __func__, dst, src, len, event,
-        mask);
+    HCCL_VM_INFO("exit, dst=0x{:x}, src=0x{:x}, lenVar=0x{:x}, event=0x{:x}, mask=0x{:x}", dst, src, len, event, mask);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -678,16 +673,14 @@ CcuResult CcuLocalCopyMemToMem(
 CcuResult CcuLocalCopyMemToBuffer(
     CcuBufferHandle dst, CcuLocalAddrHandle src, CcuVariableHandle len, CcuEventHandle event, uint16_t mask)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckBufHandle(dst) || !CheckLocalAddrHandle(src) || !CheckVarHandle(len) || !CheckEventHandle(event)) {
-        HCCL_VM_ERROR(
-            "{}: bad handle tag, dst=0x{:x}, src=0x{:x}, len=0x{:x}, event=0x{:x}", __func__, dst, src, len, event);
+        HCCL_VM_ERROR("bad handle tag, dst=0x{:x}, src=0x{:x}, len=0x{:x}, event=0x{:x}", dst, src, len, event);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimLocalCopyMb(dst, src, len, event, mask);
     HCCL_VM_INFO(
-        "{}: exit, dstBuf=0x{:x}, src=0x{:x}, lenVar=0x{:x}, event=0x{:x}, mask=0x{:x}", __func__, dst, src, len, event,
-        mask);
+        "exit, dstBuf=0x{:x}, src=0x{:x}, lenVar=0x{:x}, event=0x{:x}, mask=0x{:x}", dst, src, len, event, mask);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -695,16 +688,14 @@ CcuResult CcuLocalCopyMemToBuffer(
 CcuResult CcuLocalCopyBufferToMem(
     CcuLocalAddrHandle dst, CcuBufferHandle src, CcuVariableHandle len, CcuEventHandle event, uint16_t mask)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckLocalAddrHandle(dst) || !CheckBufHandle(src) || !CheckVarHandle(len) || !CheckEventHandle(event)) {
-        HCCL_VM_ERROR(
-            "{}: bad handle tag, dst=0x{:x}, src=0x{:x}, len=0x{:x}, event=0x{:x}", __func__, dst, src, len, event);
+        HCCL_VM_ERROR("bad handle tag, dst=0x{:x}, src=0x{:x}, len=0x{:x}, event=0x{:x}", dst, src, len, event);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimLocalCopyBm(dst, src, len, event, mask);
     HCCL_VM_INFO(
-        "{}: exit, dst=0x{:x}, srcBuf=0x{:x}, lenVar=0x{:x}, event=0x{:x}, mask=0x{:x}", __func__, dst, src, len, event,
-        mask);
+        "exit, dst=0x{:x}, srcBuf=0x{:x}, lenVar=0x{:x}, event=0x{:x}, mask=0x{:x}", dst, src, len, event, mask);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -715,16 +706,15 @@ CcuResult CcuLocalMemReduce(
     CcuLocalAddrHandle dst, CcuLocalAddrHandle src, CcuVariableHandle len, HcclDataType dataType, HcclReduceOp opType,
     CcuEventHandle event, uint16_t mask)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckLocalAddrHandle(dst) || !CheckLocalAddrHandle(src) || !CheckVarHandle(len) || !CheckEventHandle(event)) {
-        HCCL_VM_ERROR(
-            "{}: bad handle tag, dst=0x{:x}, src=0x{:x}, len=0x{:x}, event=0x{:x}", __func__, dst, src, len, event);
+        HCCL_VM_ERROR("bad handle tag, dst=0x{:x}, src=0x{:x}, len=0x{:x}, event=0x{:x}", dst, src, len, event);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimLocalReduceMm(
         dst, src, len, event, mask, static_cast<uint8_t>(dataType), static_cast<uint8_t>(opType));
     HCCL_VM_INFO(
-        "{}: exit, dst=0x{:x}, src=0x{:x}, lenVar=0x{:x}, dataType={}, op={}", __func__, dst, src, len,
+        "exit, dst=0x{:x}, src=0x{:x}, lenVar=0x{:x}, dataType={}, op={}", dst, src, len,
         static_cast<uint32_t>(dataType), static_cast<uint32_t>(opType));
     return CcuResult::CCU_SUCCESS;
 }
@@ -734,16 +724,16 @@ CcuResult CcuLocalBufferReduce(
     CcuBufferHandle* buffers, uint32_t count, HcclDataType dataType, HcclDataType outputDataType, HcclReduceOp opType,
     CcuVariableHandle len, CcuEventHandle event, uint16_t mask)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     (void)outputDataType; // 与既有口径一致：任务模型仅记录入参 dataType
     if (!CheckVarHandle(len) || !CheckEventHandle(event)) {
-        HCCL_VM_ERROR("{}: bad handle tag, len=0x{:x}, event=0x{:x}", __func__, len, event);
+        HCCL_VM_ERROR("bad handle tag, len=0x{:x}, event=0x{:x}", len, event);
         return CcuResult::CCU_E_PARA;
     }
     if (buffers != nullptr) {
         for (uint32_t i = 0; i < count; i++) {
             if (!CheckBufHandle(buffers[i])) {
-                HCCL_VM_ERROR("{}: buffers[{}]=0x{:x} is not a buffer handle", __func__, i, buffers[i]);
+                HCCL_VM_ERROR("buffers[{}]=0x{:x} is not a buffer handle", i, buffers[i]);
                 return CcuResult::CCU_E_PARA;
             }
         }
@@ -751,8 +741,8 @@ CcuResult CcuLocalBufferReduce(
     HcclSim::CcuSim::PrimLocalReduceBufs(
         buffers, count, len, event, mask, static_cast<uint8_t>(dataType), static_cast<uint8_t>(opType));
     HCCL_VM_INFO(
-        "{}: exit, bufCount={}, lenVar=0x{:x}, dataType={}, op={}", __func__, count, len,
-        static_cast<uint32_t>(dataType), static_cast<uint32_t>(opType));
+        "exit, bufCount={}, lenVar=0x{:x}, dataType={}, op={}", count, len, static_cast<uint32_t>(dataType),
+        static_cast<uint32_t>(opType));
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -763,18 +753,18 @@ CcuResult CcuReadMemToMem(
     ChannelHandle channel, CcuLocalAddrHandle localHandle, CcuRemoteAddrHandle remoteHandle, CcuVariableHandle len,
     CcuEventHandle event, uint16_t mask)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckLocalAddrHandle(localHandle) || !CheckRemoteAddrHandle(remoteHandle) || !CheckVarHandle(len)
         || !CheckEventHandle(event)) {
         HCCL_VM_ERROR(
-            "{}: bad handle tag, local=0x{:x}, remote=0x{:x}, len=0x{:x}, event=0x{:x}", __func__, localHandle,
-            remoteHandle, len, event);
+            "bad handle tag, local=0x{:x}, remote=0x{:x}, len=0x{:x}, event=0x{:x}", localHandle, remoteHandle, len,
+            event);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimRemoteReadMm(channel, localHandle, remoteHandle, len, event, mask);
     HCCL_VM_INFO(
-        "{}: exit, channel={}, local=0x{:x}, remote=0x{:x}, lenVar=0x{:x}, event=0x{:x}, mask=0x{:x}", __func__,
-        channel, localHandle, remoteHandle, len, event, mask);
+        "exit, channel={}, local=0x{:x}, remote=0x{:x}, lenVar=0x{:x}, event=0x{:x}, mask=0x{:x}", channel, localHandle,
+        remoteHandle, len, event, mask);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -783,18 +773,18 @@ CcuResult CcuReadMemToBuffer(
     ChannelHandle channel, CcuBufferHandle localHandle, CcuRemoteAddrHandle remoteHandle, CcuVariableHandle len,
     CcuEventHandle event, uint16_t mask)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckBufHandle(localHandle) || !CheckRemoteAddrHandle(remoteHandle) || !CheckVarHandle(len)
         || !CheckEventHandle(event)) {
         HCCL_VM_ERROR(
-            "{}: bad handle tag, buf=0x{:x}, remote=0x{:x}, len=0x{:x}, event=0x{:x}", __func__, localHandle,
-            remoteHandle, len, event);
+            "bad handle tag, buf=0x{:x}, remote=0x{:x}, len=0x{:x}, event=0x{:x}", localHandle, remoteHandle, len,
+            event);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimRemoteReadMb(channel, localHandle, remoteHandle, len, event, mask);
     HCCL_VM_INFO(
-        "{}: exit, channel={}, buf=0x{:x}, remote=0x{:x}, lenVar=0x{:x}, event=0x{:x}, mask=0x{:x}", __func__, channel,
-        localHandle, remoteHandle, len, event, mask);
+        "exit, channel={}, buf=0x{:x}, remote=0x{:x}, lenVar=0x{:x}, event=0x{:x}, mask=0x{:x}", channel, localHandle,
+        remoteHandle, len, event, mask);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -803,20 +793,20 @@ CcuResult CcuReadMemToMemReduce(
     ChannelHandle channel, CcuLocalAddrHandle localHandle, CcuRemoteAddrHandle remoteHandle, CcuVariableHandle len,
     HcclDataType dataType, HcclReduceOp opType, CcuEventHandle event, uint16_t mask)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckLocalAddrHandle(localHandle) || !CheckRemoteAddrHandle(remoteHandle) || !CheckVarHandle(len)
         || !CheckEventHandle(event)) {
         HCCL_VM_ERROR(
-            "{}: bad handle tag, local=0x{:x}, remote=0x{:x}, len=0x{:x}, event=0x{:x}", __func__, localHandle,
-            remoteHandle, len, event);
+            "bad handle tag, local=0x{:x}, remote=0x{:x}, len=0x{:x}, event=0x{:x}", localHandle, remoteHandle, len,
+            event);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimRemoteReadMr(
         channel, localHandle, remoteHandle, len, event, mask, static_cast<uint8_t>(dataType),
         static_cast<uint8_t>(opType));
     HCCL_VM_INFO(
-        "{}: exit, channel={}, local=0x{:x}, remote=0x{:x}, lenVar=0x{:x}, dataType={}, op={}", __func__, channel,
-        localHandle, remoteHandle, len, static_cast<uint32_t>(dataType), static_cast<uint32_t>(opType));
+        "exit, channel={}, local=0x{:x}, remote=0x{:x}, lenVar=0x{:x}, dataType={}, op={}", channel, localHandle,
+        remoteHandle, len, static_cast<uint32_t>(dataType), static_cast<uint32_t>(opType));
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -825,18 +815,18 @@ CcuResult CcuWriteMemToMem(
     ChannelHandle channel, CcuRemoteAddrHandle remoteHandle, CcuLocalAddrHandle localHandle, CcuVariableHandle len,
     CcuEventHandle event, uint16_t mask)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckRemoteAddrHandle(remoteHandle) || !CheckLocalAddrHandle(localHandle) || !CheckVarHandle(len)
         || !CheckEventHandle(event)) {
         HCCL_VM_ERROR(
-            "{}: bad handle tag, remote=0x{:x}, local=0x{:x}, len=0x{:x}, event=0x{:x}", __func__, remoteHandle,
-            localHandle, len, event);
+            "bad handle tag, remote=0x{:x}, local=0x{:x}, len=0x{:x}, event=0x{:x}", remoteHandle, localHandle, len,
+            event);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimRemoteWriteMm(channel, remoteHandle, localHandle, len, event, mask);
     HCCL_VM_INFO(
-        "{}: exit, channel={}, remote=0x{:x}, local=0x{:x}, lenVar=0x{:x}, event=0x{:x}, mask=0x{:x}", __func__,
-        channel, remoteHandle, localHandle, len, event, mask);
+        "exit, channel={}, remote=0x{:x}, local=0x{:x}, lenVar=0x{:x}, event=0x{:x}, mask=0x{:x}", channel,
+        remoteHandle, localHandle, len, event, mask);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -845,18 +835,18 @@ CcuResult CcuWriteBufferToMem(
     ChannelHandle channel, CcuRemoteAddrHandle remoteHandle, CcuBufferHandle localHandle, CcuVariableHandle len,
     CcuEventHandle event, uint16_t mask)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckRemoteAddrHandle(remoteHandle) || !CheckBufHandle(localHandle) || !CheckVarHandle(len)
         || !CheckEventHandle(event)) {
         HCCL_VM_ERROR(
-            "{}: bad handle tag, remote=0x{:x}, buf=0x{:x}, len=0x{:x}, event=0x{:x}", __func__, remoteHandle,
-            localHandle, len, event);
+            "bad handle tag, remote=0x{:x}, buf=0x{:x}, len=0x{:x}, event=0x{:x}", remoteHandle, localHandle, len,
+            event);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimRemoteWriteBm(channel, remoteHandle, localHandle, len, event, mask);
     HCCL_VM_INFO(
-        "{}: exit, channel={}, remote=0x{:x}, buf=0x{:x}, lenVar=0x{:x}, event=0x{:x}, mask=0x{:x}", __func__, channel,
-        remoteHandle, localHandle, len, event, mask);
+        "exit, channel={}, remote=0x{:x}, buf=0x{:x}, lenVar=0x{:x}, event=0x{:x}, mask=0x{:x}", channel, remoteHandle,
+        localHandle, len, event, mask);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -865,20 +855,20 @@ CcuResult CcuWriteMemToMemReduce(
     ChannelHandle channel, CcuRemoteAddrHandle remoteHandle, CcuLocalAddrHandle localHandle, CcuVariableHandle len,
     HcclDataType dataType, HcclReduceOp opType, CcuEventHandle event, uint16_t mask)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (!CheckRemoteAddrHandle(remoteHandle) || !CheckLocalAddrHandle(localHandle) || !CheckVarHandle(len)
         || !CheckEventHandle(event)) {
         HCCL_VM_ERROR(
-            "{}: bad handle tag, remote=0x{:x}, local=0x{:x}, len=0x{:x}, event=0x{:x}", __func__, remoteHandle,
-            localHandle, len, event);
+            "bad handle tag, remote=0x{:x}, local=0x{:x}, len=0x{:x}, event=0x{:x}", remoteHandle, localHandle, len,
+            event);
         return CcuResult::CCU_E_PARA;
     }
     HcclSim::CcuSim::PrimRemoteWriteMr(
         channel, remoteHandle, localHandle, len, event, mask, static_cast<uint8_t>(dataType),
         static_cast<uint8_t>(opType));
     HCCL_VM_INFO(
-        "{}: exit, channel={}, remote=0x{:x}, local=0x{:x}, lenVar=0x{:x}, dataType={}, op={}", __func__, channel,
-        remoteHandle, localHandle, len, static_cast<uint32_t>(dataType), static_cast<uint32_t>(opType));
+        "exit, channel={}, remote=0x{:x}, local=0x{:x}, lenVar=0x{:x}, dataType={}, op={}", channel, remoteHandle,
+        localHandle, len, static_cast<uint32_t>(dataType), static_cast<uint32_t>(opType));
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -893,10 +883,10 @@ CcuResult CcuWriteMemToMemReduce(
 /** @brief if 块起始（变量 vs 立即数）：录制条件结构。@return 恒返回 CCU_SUCCESS。 */
 CcuResult CcuIfBegin(CcuVariableHandle var, uint64_t immediate, CcuConditionType condType, const char* label)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     HcclSim::CcuSim::PrimIfBegin(var, immediate, false, condType, label);
     HCCL_VM_INFO(
-        "{}: exit, var=0x{:x}, imm={} (0x{:x}), cond={}, label={}", __func__, var, immediate, immediate,
+        "exit, var=0x{:x}, imm={} (0x{:x}), cond={}, label={}", var, immediate, immediate,
         static_cast<int32_t>(condType), (label != nullptr) ? label : "");
     return CcuResult::CCU_SUCCESS;
 }
@@ -904,18 +894,18 @@ CcuResult CcuIfBegin(CcuVariableHandle var, uint64_t immediate, CcuConditionType
 /** @brief if 块 else 分支：录制结构翻转点。@return 恒返回 CCU_SUCCESS。 */
 CcuResult CcuIfElse(const char* label)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     HcclSim::CcuSim::PrimIfElse(label);
-    HCCL_VM_INFO("{}: exit, label={}", __func__, (label != nullptr) ? label : "");
+    HCCL_VM_INFO("exit, label={}", (label != nullptr) ? label : "");
     return CcuResult::CCU_SUCCESS;
 }
 
 /** @brief if 块结束：录制结构收尾。@return 恒返回 CCU_SUCCESS。 */
 CcuResult CcuIfEnd(const char* label)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     HcclSim::CcuSim::PrimIfEnd(label);
-    HCCL_VM_INFO("{}: exit, label={}", __func__, (label != nullptr) ? label : "");
+    HCCL_VM_INFO("exit, label={}", (label != nullptr) ? label : "");
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -929,7 +919,7 @@ CcuResult CcuIfEnd(const char* label)
  */
 CcuResult CcuFlushPendingIfs()
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     HcclSim::CcuSim::FlushPendingIfs();
     return CcuResult::CCU_SUCCESS;
 }
@@ -944,17 +934,16 @@ CcuResult CcuFlushPendingIfs()
  */
 CcuResult CcuWhileBegin(CcuVariableHandle var, uint64_t immediate, CcuConditionType condType, const char* label)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     const CcuResult ret = HcclSim::CcuSim::WhileBeginCheck(label);
     if (ret != CcuResult::CCU_SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: WhileBeginCheck failed, ret={}, label={}", __func__, static_cast<int32_t>(ret),
-            (label != nullptr) ? label : "");
+            "WhileBeginCheck failed, ret={}, label={}", static_cast<int32_t>(ret), (label != nullptr) ? label : "");
         return ret;
     }
     HcclSim::CcuSim::PrimWhileBegin(var, immediate, false, condType, label);
     HCCL_VM_INFO(
-        "{}: exit, var=0x{:x}, imm={} (0x{:x}), cond={}, label={}", __func__, var, immediate, immediate,
+        "exit, var=0x{:x}, imm={} (0x{:x}), cond={}, label={}", var, immediate, immediate,
         static_cast<int32_t>(condType), (label != nullptr) ? label : "");
     return CcuResult::CCU_SUCCESS;
 }
@@ -965,16 +954,15 @@ CcuResult CcuWhileBegin(CcuVariableHandle var, uint64_t immediate, CcuConditionT
  */
 CcuResult CcuWhileEnd(const char* label)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     const CcuResult ret = HcclSim::CcuSim::WhileEndCheck(label);
     if (ret != CcuResult::CCU_SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: WhileEndCheck failed, ret={}, label={}", __func__, static_cast<int32_t>(ret),
-            (label != nullptr) ? label : "");
+            "WhileEndCheck failed, ret={}, label={}", static_cast<int32_t>(ret), (label != nullptr) ? label : "");
         return ret;
     }
     HcclSim::CcuSim::PrimWhileEnd(label);
-    HCCL_VM_INFO("{}: exit, label={}", __func__, (label != nullptr) ? label : "");
+    HCCL_VM_INFO("exit, label={}", (label != nullptr) ? label : "");
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -984,16 +972,15 @@ CcuResult CcuWhileEnd(const char* label)
  */
 CcuResult CcuDoWhileBegin(const char* label)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     const CcuResult ret = HcclSim::CcuSim::DoWhileBeginCheck(label);
     if (ret != CcuResult::CCU_SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: DoWhileBeginCheck failed, ret={}, label={}", __func__, static_cast<int32_t>(ret),
-            (label != nullptr) ? label : "");
+            "DoWhileBeginCheck failed, ret={}, label={}", static_cast<int32_t>(ret), (label != nullptr) ? label : "");
         return ret;
     }
     HcclSim::CcuSim::PrimDoBegin(label);
-    HCCL_VM_INFO("{}: exit, label={}", __func__, (label != nullptr) ? label : "");
+    HCCL_VM_INFO("exit, label={}", (label != nullptr) ? label : "");
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -1006,17 +993,16 @@ CcuResult CcuDoWhileBegin(const char* label)
  */
 CcuResult CcuDoWhileEnd(CcuVariableHandle var, uint64_t immediate, CcuConditionType condType, const char* label)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     const CcuResult ret = HcclSim::CcuSim::DoWhileEndCheck(label);
     if (ret != CcuResult::CCU_SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: DoWhileEndCheck failed, ret={}, label={}", __func__, static_cast<int32_t>(ret),
-            (label != nullptr) ? label : "");
+            "DoWhileEndCheck failed, ret={}, label={}", static_cast<int32_t>(ret), (label != nullptr) ? label : "");
         return ret;
     }
     HcclSim::CcuSim::PrimDoEnd(var, immediate, false, condType, label);
     HCCL_VM_INFO(
-        "{}: exit, var=0x{:x}, imm={} (0x{:x}), cond={}, label={}", __func__, var, immediate, immediate,
+        "exit, var=0x{:x}, imm={} (0x{:x}), cond={}, label={}", var, immediate, immediate,
         static_cast<int32_t>(condType), (label != nullptr) ? label : "");
     return CcuResult::CCU_SUCCESS;
 }
@@ -1024,10 +1010,10 @@ CcuResult CcuDoWhileEnd(CcuVariableHandle var, uint64_t immediate, CcuConditionT
 /** @brief if 块起始（变量 vs 变量）。@return 恒返回 CCU_SUCCESS。 */
 CcuResult CcuIfBeginVar(CcuVariableHandle lhs, CcuVariableHandle rhs, CcuConditionType condType, const char* label)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     HcclSim::CcuSim::PrimIfBegin(lhs, rhs, true, condType, label);
     HCCL_VM_INFO(
-        "{}: exit, lhs=0x{:x}, rhsVar=0x{:x}, cond={}, label={}", __func__, lhs, rhs, static_cast<int32_t>(condType),
+        "exit, lhs=0x{:x}, rhsVar=0x{:x}, cond={}, label={}", lhs, rhs, static_cast<int32_t>(condType),
         (label != nullptr) ? label : "");
     return CcuResult::CCU_SUCCESS;
 }
@@ -1035,17 +1021,16 @@ CcuResult CcuIfBeginVar(CcuVariableHandle lhs, CcuVariableHandle rhs, CcuConditi
 /** @brief while 块起始（变量 vs 变量）。@return 恒返回 CCU_SUCCESS。 */
 CcuResult CcuWhileBeginVar(CcuVariableHandle lhs, CcuVariableHandle rhs, CcuConditionType condType, const char* label)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     const CcuResult ret = HcclSim::CcuSim::WhileBeginCheck(label);
     if (ret != CcuResult::CCU_SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: WhileBeginCheck failed, ret={}, label={}", __func__, static_cast<int32_t>(ret),
-            (label != nullptr) ? label : "");
+            "WhileBeginCheck failed, ret={}, label={}", static_cast<int32_t>(ret), (label != nullptr) ? label : "");
         return ret;
     }
     HcclSim::CcuSim::PrimWhileBegin(lhs, rhs, true, condType, label);
     HCCL_VM_INFO(
-        "{}: exit, lhs=0x{:x}, rhsVar=0x{:x}, cond={}, label={}", __func__, lhs, rhs, static_cast<int32_t>(condType),
+        "exit, lhs=0x{:x}, rhsVar=0x{:x}, cond={}, label={}", lhs, rhs, static_cast<int32_t>(condType),
         (label != nullptr) ? label : "");
     return CcuResult::CCU_SUCCESS;
 }
@@ -1053,17 +1038,16 @@ CcuResult CcuWhileBeginVar(CcuVariableHandle lhs, CcuVariableHandle rhs, CcuCond
 /** @brief do-while 块收尾（变量 vs 变量）：事务校验同 DoWhileEnd。@return 语义同 DoWhileEnd。 */
 CcuResult CcuDoWhileEndVar(CcuVariableHandle lhs, CcuVariableHandle rhs, CcuConditionType condType, const char* label)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     const CcuResult ret = HcclSim::CcuSim::DoWhileEndCheck(label);
     if (ret != CcuResult::CCU_SUCCESS) {
         HCCL_VM_ERROR(
-            "{}: DoWhileEndCheck failed, ret={}, label={}", __func__, static_cast<int32_t>(ret),
-            (label != nullptr) ? label : "");
+            "DoWhileEndCheck failed, ret={}, label={}", static_cast<int32_t>(ret), (label != nullptr) ? label : "");
         return ret;
     }
     HcclSim::CcuSim::PrimDoEnd(lhs, rhs, true, condType, label);
     HCCL_VM_INFO(
-        "{}: exit, lhs=0x{:x}, rhsVar=0x{:x}, cond={}, label={}", __func__, lhs, rhs, static_cast<int32_t>(condType),
+        "exit, lhs=0x{:x}, rhsVar=0x{:x}, cond={}, label={}", lhs, rhs, static_cast<int32_t>(condType),
         (label != nullptr) ? label : "");
     return CcuResult::CCU_SUCCESS;
 }
@@ -1073,7 +1057,7 @@ CcuResult CcuDoWhileEndVar(CcuVariableHandle lhs, CcuVariableHandle rhs, CcuCond
 /** @brief 查找函数块：CPU 模拟按线性轨迹处理（无独立函数块结构）。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuFuncBlockLookup(const void* funcPtr, uint64_t* outHandle)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     (void)funcPtr;
     if (outHandle != nullptr) {
         *outHandle = 0;
@@ -1084,7 +1068,7 @@ CcuResult CcuFuncBlockLookup(const void* funcPtr, uint64_t* outHandle)
 /** @brief 函数块起始：体内原语线性进入轨迹。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuFuncBlockBegin(const void* funcPtr, uint64_t* outHandle)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     (void)funcPtr;
     if (outHandle != nullptr) {
         *outHandle = 0;
@@ -1095,7 +1079,7 @@ CcuResult CcuFuncBlockBegin(const void* funcPtr, uint64_t* outHandle)
 /** @brief 函数块结束。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuFuncBlockEnd(uint64_t handle)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     (void)handle;
     return CcuResult::CCU_SUCCESS;
 }
@@ -1103,7 +1087,7 @@ CcuResult CcuFuncBlockEnd(uint64_t handle)
 /** @brief 函数块形参绑定。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuFuncDefineInArg(uint64_t handle, CcuVariableHandle formal)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     (void)handle;
     (void)formal;
     return CcuResult::CCU_SUCCESS;
@@ -1112,7 +1096,7 @@ CcuResult CcuFuncDefineInArg(uint64_t handle, CcuVariableHandle formal)
 /** @brief 函数调用。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuFuncCall(uint64_t handle, const CcuVariableHandle* inArgs, uint32_t numIn)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     (void)handle;
     (void)inArgs;
     (void)numIn;
@@ -1125,21 +1109,21 @@ CcuResult CcuFuncCall(uint64_t handle, const CcuVariableHandle* inArgs, uint32_t
  */
 void _CcuIfStackPush(const char* label)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     HcclSim::CcuSim::IfStackPush(label);
 }
 
 /** @brief C-ABI 包装：IfStackMarkBodyDone（供 CCU_IF 宏增量调用）。 */
 void _CcuIfStackMarkBodyDone()
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     HcclSim::CcuSim::IfStackMarkBodyDone();
 }
 
 /** @brief C-ABI 包装：IfStackPopForElse（供 CCU_ELSE 宏调用）。 */
 const char* _CcuIfStackPopForElse()
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     // 返回最近未闭合 if 的标签，使 CCU_ELSE 宏进入 else 分支录制 else 体。
     return HcclSim::CcuSim::IfStackPopForElse();
 }
@@ -1147,14 +1131,14 @@ const char* _CcuIfStackPopForElse()
 /** @brief C-ABI 包装：DoWhileStackPush（供 CCU_DO 宏增量调用）。 */
 void _CcuDoWhileStackPush(const char* label)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     HcclSim::CcuSim::DoWhileStackPush(label);
 }
 
 /** @brief C-ABI 包装：DoWhileStackPopForWhile（供 CCU_WHILE 宏增量调用）。 */
 const char* _CcuDoWhileStackPopForWhile()
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     // 返回 do-while 标签使 CCU_WHILE 宏走 DoWhileEnd 分支；普通 while 返回 nullptr。
     return HcclSim::CcuSim::DoWhileStackPopForWhile();
 }
@@ -1173,10 +1157,10 @@ const char* _CcuDoWhileStackPopForWhile()
 /** @brief 创建硬件 Loop（分配 loopId 供体边界标记）。@return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuLoopCreate(CcuLoop* loop)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     if (loop != nullptr) {
         *loop = HcclSim::CcuSim::AllocHandle(SimCcuHandleTag::LOOP);
-        HCCL_VM_INFO("{}: exit, loop=0x{:x}", __func__, *loop);
+        HCCL_VM_INFO("exit, loop=0x{:x}", *loop);
     }
     return CcuResult::CCU_SUCCESS;
 }
@@ -1184,7 +1168,7 @@ CcuResult CcuLoopCreate(CcuLoop* loop)
 /** @brief 进入 Loop 体（控制流宏内部使用）：录 LOOP_BODY_ENTER 边界。@return 成功返回 CCU_SUCCESS。 */
 CcuResult _CcuLoopBodyEnter(CcuLoop loop)
 {
-    HCCL_VM_INFO("{}: enter, loop=0x{:x}", __func__, loop);
+    HCCL_VM_INFO("enter, loop=0x{:x}", loop);
     HcclSim::CcuSim::PrimLoopBodyEnter(static_cast<uint32_t>(loop & 0xFFFFFFFFULL));
     return CcuResult::CCU_SUCCESS;
 }
@@ -1192,7 +1176,7 @@ CcuResult _CcuLoopBodyEnter(CcuLoop loop)
 /** @brief 退出 Loop 体（控制流宏内部使用）：录 LOOP_BODY_EXIT 边界。@return 成功返回 CCU_SUCCESS。 */
 CcuResult _CcuLoopBodyExit(CcuLoop loop)
 {
-    HCCL_VM_INFO("{}: enter, loop=0x{:x}", __func__, loop);
+    HCCL_VM_INFO("enter, loop=0x{:x}", loop);
     HcclSim::CcuSim::PrimLoopBodyExit(static_cast<uint32_t>(loop & 0xFFFFFFFFULL));
     return CcuResult::CCU_SUCCESS;
 }
@@ -1201,7 +1185,7 @@ CcuResult _CcuLoopBodyExit(CcuLoop loop)
  *  @return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuLoopGroupCreate(CcuLoopGroup* group, uint32_t maxLoopNum, const CcuLoopGroupConfig* config)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     uint32_t groupIdx = UINT32_MAX;
     if (config != nullptr) {
         HcclSim::CcuSim::PrimLoopGroupBegin(
@@ -1213,7 +1197,7 @@ CcuResult CcuLoopGroupCreate(CcuLoopGroup* group, uint32_t maxLoopNum, const Ccu
     }
     if (group != nullptr) {
         *group = (groupIdx != UINT32_MAX) ? groupIdx + 1U : 0; // CcuLoopGroup 句柄 = groupIdx+1（非零）
-        HCCL_VM_INFO("{}: exit, group=0x{:x} (groupIdx={})", __func__, *group, groupIdx);
+        HCCL_VM_INFO("exit, group=0x{:x} (groupIdx={})", *group, groupIdx);
     }
     return CcuResult::CCU_SUCCESS;
 }
@@ -1223,13 +1207,13 @@ CcuResult CcuLoopGroupCreate(CcuLoopGroup* group, uint32_t maxLoopNum, const Ccu
 CcuResult CcuLoopGroupCreateFromVar(
     CcuLoopGroup* group, uint32_t maxLoopNum, CcuVariableHandle parallelVar, CcuVariableHandle offsetVar)
 {
-    HCCL_VM_INFO("{}: enter, parallelVar=0x{:x}, offsetVar=0x{:x}", __func__, parallelVar, offsetVar);
+    HCCL_VM_INFO("enter, parallelVar=0x{:x}, offsetVar=0x{:x}", parallelVar, offsetVar);
     uint32_t groupIdx = UINT32_MAX;
     HcclSim::CcuSim::PrimLoopGroupBegin(
         HcclSim::CcuSim::SimCcuLoopParamSrc::VAR_V1, 0, 0, 0, 0, 0, 0, parallelVar, offsetVar, 0, groupIdx);
     if (group != nullptr) {
         *group = (groupIdx != UINT32_MAX) ? groupIdx + 1U : 0;
-        HCCL_VM_INFO("{}: exit, group=0x{:x} (groupIdx={})", __func__, *group, groupIdx);
+        HCCL_VM_INFO("exit, group=0x{:x} (groupIdx={})", *group, groupIdx);
     }
     return CcuResult::CCU_SUCCESS;
 }
@@ -1241,15 +1225,15 @@ CcuResult CcuLoopGroupCreateFromVarV2(
     CcuVariableHandle varOffsetVar)
 {
     HCCL_VM_INFO(
-        "{}: enter, parallelVarV2=0x{:x}, offsetVarV2=0x{:x}, varOffsetVar=0x{:x}", __func__, parallelVarV2,
-        offsetVarV2, varOffsetVar);
+        "enter, parallelVarV2=0x{:x}, offsetVarV2=0x{:x}, varOffsetVar=0x{:x}", parallelVarV2, offsetVarV2,
+        varOffsetVar);
     uint32_t groupIdx = UINT32_MAX;
     HcclSim::CcuSim::PrimLoopGroupBegin(
         HcclSim::CcuSim::SimCcuLoopParamSrc::VAR_V2, 0, 0, 0, 0, 0, 0, parallelVarV2, offsetVarV2, varOffsetVar,
         groupIdx);
     if (group != nullptr) {
         *group = (groupIdx != UINT32_MAX) ? groupIdx + 1U : 0;
-        HCCL_VM_INFO("{}: exit, group=0x{:x} (groupIdx={})", __func__, *group, groupIdx);
+        HCCL_VM_INFO("exit, group=0x{:x} (groupIdx={})", *group, groupIdx);
     }
     return CcuResult::CCU_SUCCESS;
 }
@@ -1258,7 +1242,7 @@ CcuResult CcuLoopGroupCreateFromVarV2(
  *  @return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuLoopGroupAddLoop(CcuLoopGroup group, CcuLoop loop, const CcuLoopConfig* config)
 {
-    HCCL_VM_INFO("{}: enter, group=0x{:x}, loop=0x{:x}", __func__, group, loop);
+    HCCL_VM_INFO("enter, group=0x{:x}, loop=0x{:x}", group, loop);
     const uint32_t groupIdx = static_cast<uint32_t>((group > 0U) ? group - 1U : 0);
     HcclSim::CcuSim::PrimLoopGroupAddLoop(
         groupIdx, static_cast<uint32_t>(loop & 0xFFFFFFFFULL), HcclSim::CcuSim::SimCcuLoopParamSrc::CONFIG,
@@ -1270,7 +1254,7 @@ CcuResult CcuLoopGroupAddLoop(CcuLoopGroup group, CcuLoop loop, const CcuLoopCon
  *  @return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuLoopGroupCreateCfg(CcuLoopGroup* group, uint32_t maxLoopNum, const CcuLoopGroupCfg* cfg)
 {
-    HCCL_VM_INFO("{}: enter", __func__);
+    HCCL_VM_INFO("enter");
     uint32_t groupIdx = UINT32_MAX;
     if (cfg != nullptr) {
         HcclSim::CcuSim::PrimLoopGroupBegin(
@@ -1282,7 +1266,7 @@ CcuResult CcuLoopGroupCreateCfg(CcuLoopGroup* group, uint32_t maxLoopNum, const 
     }
     if (group != nullptr) {
         *group = (groupIdx != UINT32_MAX) ? groupIdx + 1U : 0;
-        HCCL_VM_INFO("{}: exit, group=0x{:x} (groupIdx={})", __func__, *group, groupIdx);
+        HCCL_VM_INFO("exit, group=0x{:x} (groupIdx={})", *group, groupIdx);
     }
     return CcuResult::CCU_SUCCESS;
 }
@@ -1291,7 +1275,7 @@ CcuResult CcuLoopGroupCreateCfg(CcuLoopGroup* group, uint32_t maxLoopNum, const 
  *  @return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuLoopGroupAddLoopCfg(CcuLoopGroup group, CcuLoop loop, const CcuLoopCfg* cfg)
 {
-    HCCL_VM_INFO("{}: enter, group=0x{:x}, loop=0x{:x}", __func__, group, loop);
+    HCCL_VM_INFO("enter, group=0x{:x}, loop=0x{:x}", group, loop);
     const uint32_t groupIdx = static_cast<uint32_t>((group > 0U) ? group - 1U : 0);
     HcclSim::CcuSim::PrimLoopGroupAddLoop(
         groupIdx, static_cast<uint32_t>(loop & 0xFFFFFFFFULL), HcclSim::CcuSim::SimCcuLoopParamSrc::CONFIG,
@@ -1303,7 +1287,7 @@ CcuResult CcuLoopGroupAddLoopCfg(CcuLoopGroup group, CcuLoop loop, const CcuLoop
  *  @return 成功返回 CCU_SUCCESS。 */
 CcuResult CcuLoopGroupAddLoopFromVar(CcuLoopGroup group, CcuLoop loop, CcuVariableHandle loopParamVar)
 {
-    HCCL_VM_INFO("{}: enter, group=0x{:x}, loop=0x{:x}, loopParamVar=0x{:x}", __func__, group, loop, loopParamVar);
+    HCCL_VM_INFO("enter, group=0x{:x}, loop=0x{:x}, loopParamVar=0x{:x}", group, loop, loopParamVar);
     const uint32_t groupIdx = static_cast<uint32_t>((group > 0U) ? group - 1U : 0);
     HcclSim::CcuSim::PrimLoopGroupAddLoop(
         groupIdx, static_cast<uint32_t>(loop & 0xFFFFFFFFULL), HcclSim::CcuSim::SimCcuLoopParamSrc::VAR_V1, 0, 0,
@@ -1318,8 +1302,8 @@ CcuResult CcuLoopGroupAddLoopFromVarV2(
     CcuVariableHandle ctxIdVar)
 {
     HCCL_VM_INFO(
-        "{}: enter, group=0x{:x}, loop=0x{:x}, iterNumVar=0x{:x}, addrOffsetVar=0x{:x}", __func__, group, loop,
-        iterNumVar, addrOffsetVar);
+        "enter, group=0x{:x}, loop=0x{:x}, iterNumVar=0x{:x}, addrOffsetVar=0x{:x}", group, loop, iterNumVar,
+        addrOffsetVar);
     const uint32_t groupIdx = static_cast<uint32_t>((group > 0U) ? group - 1U : 0);
     HcclSim::CcuSim::PrimLoopGroupAddLoop(
         groupIdx, static_cast<uint32_t>(loop & 0xFFFFFFFFULL), HcclSim::CcuSim::SimCcuLoopParamSrc::VAR_V2, 0, 0, 0,

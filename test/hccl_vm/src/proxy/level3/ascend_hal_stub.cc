@@ -44,6 +44,7 @@
 #include "runtime_state/db_sim_runner_common.h"
 #include "sim_aicpu_pipe_msg.h"
 #include "sim_sub_process_manager.h"
+#include "operation_data/operation_data_ops.h"
 
 extern uint64_t g_cur_server_key;
 #include "runtime_state/db_sim_runner_ops.h"
@@ -148,6 +149,12 @@ drvError_t drvGetPlatformInfo(uint32_t* info)
 
 drvError_t drvGetDevNum(uint32_t* num_dev)
 {
+    // 加载期探测可能早于 aclInit, 先确保 storage 会话就绪
+    if (sim::operation::EnsureProcessStorageSession() != 0) {
+        HCCL_VM_ERROR("driver failed to install the process storage session.");
+        return DRV_ERROR_CONNECT;
+    }
+
     auto serverId = sim::runtime::GetCurServerId();
     if (serverId == 0) {
         return DRV_ERROR_NOT_SUPPORT;
@@ -624,8 +631,8 @@ DVresult drvMemcpy(DVdeviceptr dst, size_t dest_max, DVdeviceptr src, size_t byt
     const auto srcClass = sim::IsDeviceAddress((void*)src);
     if (!srcClass.ok()) {
         HCCL_VM_ERROR(
-            "drvMemcpy src address classification failed: code={} diagnostic={} src={:p}",
-            static_cast<int>(srcClass.code), srcClass.diagnostic, (void*)src);
+            "src address classification failed: code={} diagnostic={} src={:p}", static_cast<int>(srcClass.code),
+            srcClass.diagnostic, (void*)src);
         return DRV_ERROR_INNER_ERR;
     }
     if (srcClass.value.value()) {
@@ -635,8 +642,8 @@ DVresult drvMemcpy(DVdeviceptr dst, size_t dest_max, DVdeviceptr src, size_t byt
     const auto dstClass = sim::IsDeviceAddress((void*)dst);
     if (!dstClass.ok()) {
         HCCL_VM_ERROR(
-            "drvMemcpy dst address classification failed: code={} diagnostic={} dst={:p}",
-            static_cast<int>(dstClass.code), dstClass.diagnostic, (void*)dst);
+            "dst address classification failed: code={} diagnostic={} dst={:p}", static_cast<int>(dstClass.code),
+            dstClass.diagnostic, (void*)dst);
         return DRV_ERROR_INNER_ERR;
     }
     if (dstClass.value.value()) {
@@ -651,15 +658,15 @@ DVresult drvMemcpy(DVdeviceptr dst, size_t dest_max, DVdeviceptr src, size_t byt
     } else if (isSrcHost && isDstHost) {
         kind = aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_HOST;
     } else {
-        HCCL_VM_ERROR("drvMemcpy stub not support ACL_MEMCPY_DEVICE_TO_DEVICE");
+        HCCL_VM_ERROR("stub not support ACL_MEMCPY_DEVICE_TO_DEVICE");
         return DRV_ERROR_NONE;
     }
 
     const aclError copied = aclrtMemcpy((void*)dst, dest_max, (void*)src, byte_count, kind);
     if (copied != ACL_SUCCESS) {
         HCCL_VM_ERROR(
-            "drvMemcpy aclrtMemcpy failed: aclError={} kind={} count={} destMax={} dst={:p} src={:p}",
-            static_cast<int>(copied), static_cast<int>(kind), byte_count, dest_max, (void*)dst, (void*)src);
+            "aclrtMemcpy failed: aclError={} kind={} count={} destMax={} dst={:p} src={:p}", static_cast<int>(copied),
+            static_cast<int>(kind), byte_count, dest_max, (void*)dst, (void*)src);
         return DRV_ERROR_INNER_ERR;
     }
     return DRV_ERROR_NONE;
@@ -1083,7 +1090,7 @@ bool TryResolveHostShmIdx(uint64_t addr, uint32_t& outShmIdx)
 drvError_t halHostRegister(void* src_ptr, UINT64 size, UINT32 flag, UINT32 devid, void** dst_ptr)
 {
     if (src_ptr == nullptr || dst_ptr == nullptr) {
-        HCCL_VM_ERROR("halHostRegister: invalid params, src_ptr={:p}, dst_ptr={:p}", (void*)src_ptr, (void*)dst_ptr);
+        HCCL_VM_ERROR("invalid params, src_ptr={:p}, dst_ptr={:p}", (void*)src_ptr, (void*)dst_ptr);
         return DRV_ERROR_INVALID_VALUE;
     }
 
@@ -1119,14 +1126,12 @@ drvError_t halHostRegister(void* src_ptr, UINT64 size, UINT32 flag, UINT32 devid
     char* hostPtr
         = (char*)sim::DeviceMemoryManager::GetInstance().AcquirePhyMem(phyMem.name, phyMem.device_id, phyMem.size);
     if (hostPtr == nullptr) {
-        HCCL_VM_ERROR("halHostRegister: AcquirePhyMem failed for name={}, size={:d}", phyMem.name, size);
+        HCCL_VM_ERROR("AcquirePhyMem failed for name={}, size={:d}", phyMem.name, size);
         return DRV_ERROR_INNER_ERR;
     }
 
     *dst_ptr = hostPtr + offset;
-    HCCL_VM_INFO(
-        "halHostRegister stub: src_ptr={:p} -> hostPtr={:p}, name={}, size={:d}", (void*)src_ptr, *dst_ptr, phyMem.name,
-        size);
+    HCCL_VM_INFO("stub: src_ptr={:p} -> hostPtr={:p}, name={}, size={:d}", (void*)src_ptr, *dst_ptr, phyMem.name, size);
 
     // 仅 DEV_SVM_MAP_HOST（DPU 共享内存 device→host 映射）需要记录到 g_halHostRegTable，
     if (flag == DEV_SVM_MAP_HOST) {
@@ -1137,14 +1142,13 @@ drvError_t halHostRegister(void* src_ptr, UINT64 size, UINT32 flag, UINT32 devid
         {
             std::lock_guard<std::mutex> lock(g_halRegMtx);
             if (!RegisterHalHostEntryLocked(entry, deviceKey, /*allowNoDevice=*/false)) {
-                HCCL_VM_ERROR("halHostRegister: register failed (idx exhausted or pipe), srcPtr={:#x}", devPtr);
+                HCCL_VM_ERROR("register failed (idx exhausted or pipe), srcPtr={:#x}", devPtr);
                 sim::DeviceMemoryManager::GetInstance().ReleasePhyMem(phyMem.name, phyMem.device_id);
                 return DRV_ERROR_INNER_ERR;
             }
         }
         HCCL_VM_INFO(
-            "halHostRegister: registered index={:d}, srcPtr={:#x}, hostPtr={:#x}, size={:d}", entry.index, devPtr,
-            hostPtrVal, size);
+            "registered index={:d}, srcPtr={:#x}, hostPtr={:#x}, size={:d}", entry.index, devPtr, hostPtrVal, size);
     }
 
     // 记录host侧映射过的hostPtr到VirtualMemBlock表
@@ -1216,7 +1220,7 @@ static bool UnregisterUbHostMem(void* src_ptr)
 drvError_t halHostUnregister(void* src_ptr, UINT32 devid)
 {
     if (src_ptr == nullptr) {
-        HCCL_VM_WARN("halHostUnregister: src_ptr is null");
+        HCCL_VM_WARN("src_ptr is null");
         return DRV_ERROR_INVALID_VALUE;
     }
 
@@ -1234,7 +1238,7 @@ drvError_t halHostUnregister(void* src_ptr, UINT32 devid)
             });
         if (it != g_halHostRegTable.end()) {
             g_halHostRegTable.erase(it, g_halHostRegTable.end());
-            HCCL_VM_INFO("halHostUnregister: removed registration for srcPtr={:#x}", devPtr);
+            HCCL_VM_INFO("removed registration for srcPtr={:#x}", devPtr);
 
             // 与注册对称: 通知 device 侧清除对应表项(错误处理 log-only, 不影响释放流程)
             UnregisterHalHostPayload payload{devPtr};
@@ -1246,14 +1250,13 @@ drvError_t halHostUnregister(void* src_ptr, UINT32 devid)
                     PIPE_CMD_UNREGISTER_HAL_HOST, &payload, sizeof(payload), rspCmd, &rspPayload, sizeof(rspPayload),
                     rspLen)
                 != 0) {
-                HCCL_VM_ERROR("halHostUnregister: Request PIPE_CMD_UNREGISTER_HAL_HOST failed, srcPtr={:#x}", devPtr);
+                HCCL_VM_ERROR("Request PIPE_CMD_UNREGISTER_HAL_HOST failed, srcPtr={:#x}", devPtr);
             } else if (rspCmd != PIPE_RSP_UNREGISTER_HAL_HOST) {
-                HCCL_VM_WARN("halHostUnregister: unexpected response cmd: 0x{:02x}, srcPtr={:#x}", rspCmd, devPtr);
+                HCCL_VM_WARN("unexpected response cmd: 0x{:02x}, srcPtr={:#x}", rspCmd, devPtr);
             } else if (rspPayload.status != 0) {
-                HCCL_VM_ERROR(
-                    "halHostUnregister: device returned error status: {}, srcPtr={:#x}", rspPayload.status, devPtr);
+                HCCL_VM_ERROR("device returned error status: {}, srcPtr={:#x}", rspPayload.status, devPtr);
             } else {
-                HCCL_VM_INFO("halHostUnregister: device acknowledged unregistration, srcPtr={:#x}", devPtr);
+                HCCL_VM_INFO("device acknowledged unregistration, srcPtr={:#x}", devPtr);
             }
         }
     }
@@ -1261,7 +1264,7 @@ drvError_t halHostUnregister(void* src_ptr, UINT32 devid)
     sim::runtime::PhyMemBlock phyMem{};
     uint64_t offset = 0;
     if (!GetPhyMemBlockByVirPtr(src_ptr, offset, phyMem)) {
-        HCCL_VM_INFO("halHostUnregister: src_ptr={:p} not a dev mem, skip", (void*)src_ptr);
+        HCCL_VM_INFO("src_ptr={:p} not a dev mem, skip", (void*)src_ptr);
         return DRV_ERROR_NONE;
     }
 
@@ -1282,7 +1285,7 @@ drvError_t halHostUnregister(void* src_ptr, UINT32 devid)
             HcclSim::Storage::Set(&sim::runtime::VirtualMemBlock::host_ptr, uint64_t{0}));
     }
 
-    HCCL_VM_INFO("halHostUnregister: src_ptr={:p}, name={}", (void*)src_ptr, phyMem.name);
+    HCCL_VM_INFO("src_ptr={:p}, name={}", (void*)src_ptr, phyMem.name);
     return DRV_ERROR_NONE;
 }
 
@@ -2012,8 +2015,7 @@ namespace {
         if (sim::runtime::g_cur_comm_key != 0) {
             commId = sim::runtime::g_cur_comm_key;
             if (!sim::runtime::GetCommRankByDeviceId(commId, deviceKey, rankId)) {
-                HCCL_VM_WARN(
-                    "{}: rankId not resolved, commId={:d}, deviceKey={:d}, fallback 0", __func__, commId, deviceKey);
+                HCCL_VM_WARN("rankId not resolved, commId={:d}, deviceKey={:d}, fallback 0", commId, deviceKey);
             }
         } else {
             const auto members = sim::runtime::Db::GetByPred<sim::runtime::Communicator>(
@@ -2022,7 +2024,7 @@ namespace {
                 commId = members.value->front().id;
                 rankId = members.value->front().rank_id;
             } else {
-                HCCL_VM_WARN("{}: no communicator for deviceKey={:d}, commId/rankId fallback 0", __func__, deviceKey);
+                HCCL_VM_WARN("no communicator for deviceKey={:d}, commId/rankId fallback 0", deviceKey);
             }
         }
 
@@ -2052,16 +2054,14 @@ namespace {
         const auto insertRet = InsertTaskToCollection(&taskMetaData, &taskIndex);
         if (insertRet != HcclSim::HcclVmResult::HCCL_SIM_SUCCESS) {
             HCCL_VM_ERROR(
-                "{}: InsertTaskToCollection failed, ret={:d}, notifySlot={:d}", __func__, static_cast<int>(insertRet),
-                notifySlot);
+                "InsertTaskToCollection failed, ret={:d}, notifySlot={:d}", static_cast<int>(insertRet), notifySlot);
             return DRV_ERROR_INNER_ERR;
         }
 
         HCCL_VM_INFO(
-            "{}: notify record task inserted, devId={:d}, deviceKey={:d}, notifySlot={:d}, notifyTaskId={:#x}, "
+            "notify record task inserted, devId={:d}, deviceKey={:d}, notifySlot={:d}, notifyTaskId={:#x}, "
             "commId={:d}, rankId={:d}, streamId={:d}, taskIndex={:d}",
-            __func__, devId, deviceKey, notifySlot, taskMetaData.taskData.notify.notifyId, commId, rankId, streamId,
-            taskIndex);
+            devId, deviceKey, notifySlot, taskMetaData.taskData.notify.notifyId, commId, rankId, streamId, taskIndex);
         return DRV_ERROR_NONE;
     }
 } // namespace
@@ -2811,7 +2811,9 @@ halEschedSubscribeEvent(unsigned int devId, unsigned int grpId, unsigned int thr
 drvError_t
 halEschedWaitEvent(unsigned int devId, unsigned int grpId, unsigned int threadId, int timeout, struct event_info* event)
 {
-    HCCL_VM_DEBUG("is empty.");
+    if (grpId == 1) {
+        return DRV_ERROR_NO_EVENT;
+    }
     return DRV_ERROR_NONE;
 }
 
@@ -2824,31 +2826,31 @@ halEschedWaitEvent(unsigned int devId, unsigned int grpId, unsigned int threadId
 // (pkg_inc 头文件未公开此符号, 签名以 hcomm 消费侧函数指针转型为准)
 int halGetPhyDevIdByUdevId(unsigned int udevId, unsigned int* phyDevId)
 {
-    HCCL_VM_WARN("halGetPhyDevIdByUdevId not supported in sim (udevId={})", udevId);
+    HCCL_VM_WARN("not supported in sim (udevId={})", udevId);
     return DRV_ERROR_NOT_SUPPORT;
 }
 
 drvError_t halMemRegUbSegment(uint32_t devid, uint64_t va, uint64_t size)
 {
-    HCCL_VM_WARN("halMemRegUbSegment not supported in sim (devid={}, va={:#x}, size={})", devid, va, size);
+    HCCL_VM_WARN("not supported in sim (devid={}, va={:#x}, size={})", devid, va, size);
     return DRV_ERROR_NOT_SUPPORT;
 }
 
 drvError_t halMemUnRegUbSegment(uint32_t devid, uint64_t va, uint64_t size)
 {
-    HCCL_VM_WARN("halMemUnRegUbSegment not supported in sim (devid={}, va={:#x})", devid, va);
+    HCCL_VM_WARN("not supported in sim (devid={}, va={:#x})", devid, va);
     return DRV_ERROR_NOT_SUPPORT;
 }
 
 drvError_t halResAddrMapV2(unsigned int devId, struct res_map_info_in* resInfoIn, struct res_map_info_out* resInfoOut)
 {
-    HCCL_VM_WARN("halResAddrMapV2 not supported in sim (devId={})", devId);
+    HCCL_VM_WARN("not supported in sim (devId={})", devId);
     return DRV_ERROR_NOT_SUPPORT;
 }
 
 drvError_t halResAddrUnmapV2(unsigned int devId, struct res_map_info_in* resInfoIn)
 {
-    HCCL_VM_WARN("halResAddrUnmapV2 not supported in sim (devId={})", devId);
+    HCCL_VM_WARN("not supported in sim (devId={})", devId);
     return DRV_ERROR_NOT_SUPPORT;
 }
 

@@ -37,8 +37,7 @@ extern "C" {
  */
 int32_t HcommBatchModeStart(const char* batchTag)
 {
-    HCCL_VM_INFO(
-        "{}: batchTag={}, batch cache not supported, return success", __func__, batchTag ? batchTag : "(null)");
+    HCCL_VM_INFO("batchTag={}, batch cache not supported, returning success", batchTag ? batchTag : "(null)");
     return 0;
 }
 
@@ -53,8 +52,7 @@ int32_t HcommBatchModeStart(const char* batchTag)
  */
 int32_t HcommBatchModeEnd(const char* batchTag)
 {
-    HCCL_VM_INFO(
-        "{}: batchTag={}, batch cache not supported, return success", __func__, batchTag ? batchTag : "(null)");
+    HCCL_VM_INFO("batchTag={}, batch cache not supported, returning success", batchTag ? batchTag : "(null)");
     return 0;
 }
 
@@ -71,7 +69,7 @@ int32_t HcommBatchModeEnd(const char* batchTag)
 int32_t HcommReleaseComm(const char* commId)
 {
     (void)commId;
-    HCCL_VM_ERROR("{}: not supported on A5 platform", __func__);
+    HCCL_VM_ERROR("not supported on A5 platform");
     return static_cast<int32_t>(HCCL_E_NOT_SUPPORT);
 }
 
@@ -88,7 +86,7 @@ int32_t HcommReleaseComm(const char* commId)
 int32_t HcommAcquireComm(const char* commId)
 {
     (void)commId;
-    HCCL_VM_ERROR("{}: not supported on A5 platform", __func__);
+    HCCL_VM_ERROR("not supported on A5 platform");
     return static_cast<int32_t>(HCCL_E_NOT_SUPPORT);
 }
 

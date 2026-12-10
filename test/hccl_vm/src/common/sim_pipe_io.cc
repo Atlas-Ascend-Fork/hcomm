@@ -120,7 +120,7 @@ int PipeBlockWriteV(int fd, struct iovec* iov, int iovcnt)
 {
     SigPipeBlockGuard sigPipeGuard;
     if (iov == nullptr || iovcnt <= 0) {
-        HCCL_VM_ERROR("PipeBlockWriteV: invalid iov segments: {}", iovcnt);
+        HCCL_VM_ERROR("invalid iov segments: {}", iovcnt);
         return -1;
     }
 
@@ -176,14 +176,14 @@ int PipeSendMsgV(int fd, uint8_t cmd, const struct iovec* iov, uint32_t iovcnt)
         totalLen += iov[i].iov_len;
     }
     if (totalLen > IPC_MSG_LEN_MAX) {
-        HCCL_VM_ERROR("PipeSendMsgV payload too large: {} > {}", totalLen, IPC_MSG_LEN_MAX);
+        HCCL_VM_ERROR("payload too large: {} > {}", totalLen, IPC_MSG_LEN_MAX);
         return -1;
     }
 
     constexpr uint32_t hdrSize = offsetof(PipeMessage, payload);
     constexpr int kMaxIov = 8;
     if (static_cast<int>(iovcnt) + 1 > kMaxIov) {
-        HCCL_VM_ERROR("PipeSendMsgV too many segments: {}", iovcnt);
+        HCCL_VM_ERROR("too many segments: {} exceeds max {}", iovcnt, kMaxIov - 1);
         return -1;
     }
 

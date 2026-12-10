@@ -1080,6 +1080,42 @@ ParseStatus ClusterTopoParser::ParseServersInfoJson(const std::string& serversIn
                 }
             }
         }
+
+        // pod级host EID(设计文档§4.2): 可选顶层数组, 仅POD形态集群生成(pod_host_list)。
+        // 按(super_pod_id, server_id)匹配IR Server写入podHostEid; 缺失该键(旧集群模型/
+        // server形态)时跳过——mock-comm hostfile的POD行匹配时按podHostEid为空报
+        // "集群模型缺少pod级host IP, 请重新生成集群拓扑"(向后兼容, 不报错)
+        if (j.contains("pod_host_list") && j["pod_host_list"].is_array()) {
+            for (const auto& podEntry : j["pod_host_list"]) {
+                if (!podEntry.contains("super_pod_id") || !podEntry["super_pod_id"].is_number()
+                    || !podEntry.contains("server_id") || !podEntry["server_id"].is_number()
+                    || !podEntry.contains("addr") || !podEntry["addr"].is_string()) {
+                    HCCL_VM_WARN("invalid pod_host_list entry in servers_info.json, skip");
+                    continue;
+                }
+                const int spId = podEntry["super_pod_id"].get<int>();
+                const int srvId = podEntry["server_id"].get<int>();
+                bool matched = false;
+                for (auto& superpod : network_.superPods) {
+                    if (superpod.superPodId != spId) {
+                        continue;
+                    }
+                    for (auto& server : superpod.servers) {
+                        if (server.serverId != srvId) {
+                            continue;
+                        }
+                        server.podHostEid = NormalizeEidString(podEntry["addr"].get<std::string>());
+                        matched = true;
+                        break;
+                    }
+                    break;
+                }
+                if (!matched) {
+                    HCCL_VM_WARN(
+                        "pod_host_list entry superpod{:d}/server{:d} not matched in cluster IR, skip", spId, srvId);
+                }
+            }
+        }
     } catch (const json::exception& e) {
         HCCL_VM_ERROR("JSON parse error in {}: {}", serversInfoPath.c_str(), e.what());
         return ParseStatus::PARSE_ERROR;

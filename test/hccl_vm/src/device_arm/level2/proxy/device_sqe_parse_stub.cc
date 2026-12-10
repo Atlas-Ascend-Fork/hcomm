@@ -103,7 +103,7 @@ void SetRemoteNotifyEndpointsEstimate(
     task.taskData.notify.srcDeviceId = identity.rankId;
     task.taskData.notify.dstDeviceId = remoteRankId;
     HCCL_VM_INFO(
-        "record Notify endpoints, localDeviceId={}, remoteDeviceId={}, srcDeviceId={}, dstDeviceId={}, notifyId={}",
+        "recorded Notify endpoints, localDeviceId={}, remoteDeviceId={}, srcDeviceId={}, dstDeviceId={}, notifyId={}",
         localDeviceId, remoteDeviceId, identity.rankId, remoteRankId, task.taskData.notify.notifyId);
 }
 
@@ -120,8 +120,33 @@ void SetRemoteNotifyEndpoints(HcclTaskMetaData& task, uint32_t remoteDeviceId)
     task.taskData.notify.srcDeviceId = localDeviceId;
     task.taskData.notify.dstDeviceId = remoteDeviceId;
     HCCL_VM_INFO(
-        "record Notify endpoints, localDeviceId={}, remoteDeviceId={}, notifyId={}", localDeviceId, remoteDeviceId,
+        "recorded Notify endpoints, localDeviceId={}, remoteDeviceId={}, notifyId={}", localDeviceId, remoteDeviceId,
         task.taskData.notify.notifyId);
+}
+
+// Drain(UbTransportLiteImpl::Drain) 的 UDMA READ 以本端 notify ID 为目的地址
+bool ParseDavidDrainReadSqeWithIdentity(
+    uint64_t locAddr, uint32_t streamId, uint32_t jettyId, const TaskIdentity& identity, HcclTaskMetaData& taskMeta)
+{
+    const uint64_t notifyTaskId = HcclSim::MakeNotifyTaskId(identity.deviceId, locAddr);
+    if (!HcclSim::IsValidNotifyTaskId(notifyTaskId)) {
+        HCCL_VM_ERROR(
+            "skip drain READ notify record: invalid notify id, locAddr=0x{:x}, deviceId={}, streamId={}, jettyId={}",
+            locAddr, identity.deviceId, streamId, jettyId);
+        return false;
+    }
+
+    taskMeta.taskType = HccLTaskMetaType::NOTIFY_RECORD;
+    taskMeta.profInfo = HcclTaskProfInfo(
+        ProfTaskParamType::TASK_NOTIFY_RECORD, ProfLinkType::LINK_UB, ProfTransportType::TRANSPORT_UB);
+    taskMeta.taskData.notify.notifyId = notifyTaskId;
+    SetNotifySourceDevice(taskMeta);
+    HCCL_VM_INFO(
+        "drain READ into local notify: locAddr={:#x}, deviceId={}, notifyId={:#x}, streamId={}, jettyId={}", locAddr,
+        identity.deviceId, notifyTaskId, streamId, jettyId);
+    PrintTaskMetaData(taskMeta);
+    InsertTaskToCollectionDev(&taskMeta);
+    return true;
 }
 
 } // namespace
@@ -750,22 +775,29 @@ void ParseDavidUBReadWriteSqeWithIdentity(
     // loc 为当前设备映射、rmt 为远端设备（EID 解析出的 rmtDeviceId）映射：
     // 两端各按 (映射设备, 映射地址) 一次定位，虚拟地址与物理属主同取；
     // READ 时 src=远端/dst=本地，WRITE 时 src=本地/dst=远端，任务字段语义不变。
-    auto locResolution
-        = ResolveTaskAddress(GetFull64BitAddr(ubWqe->u.sge.dataAddrLow, ubWqe->u.sge.dataAddrHigh), GetCurDeviceKey());
+    const uint64_t locAddr = GetFull64BitAddr(ubWqe->u.sge.dataAddrLow, ubWqe->u.sge.dataAddrHigh);
+    const uint64_t localDeviceId = GetCurDeviceKey();
+    auto locResolution = ResolveTaskAddress(locAddr, localDeviceId);
     if (!locResolution.ok()) {
+        // READ 目的地址可能是本端 notify ID(Drain), 命中则转 NOTIFY_RECORD; 其余保持原报错
+        if (isRead && ParseDavidDrainReadSqeWithIdentity(locAddr, streamId, jettyId, identity, taskMeta)) {
+            return;
+        }
         HCCL_VM_ERROR(
-            "skip UDMA SQE because local address resolution failed, code={}, diagnostic={}, "
-            "streamId={}, jettyId={}",
-            static_cast<uint32_t>(locResolution.code), locResolution.diagnostic, streamId, jettyId);
+            "skip UDMA SQE because local address resolution failed, locAddr=0x{:x}, localDeviceId={}, "
+            "isRead={}, len={}, code={}, diagnostic={}, streamId={}, jettyId={}",
+            locAddr, localDeviceId, isRead, length, static_cast<uint32_t>(locResolution.code), locResolution.diagnostic,
+            streamId, jettyId);
         return;
     }
-    auto rmtResolution
-        = ResolveTaskAddress(GetFull64BitAddr(ubWqe->comm.rmtAddrLow, ubWqe->comm.rmtAddrHigh), rmtDeviceId);
+    const uint64_t rmtAddr = GetFull64BitAddr(ubWqe->comm.rmtAddrLow, ubWqe->comm.rmtAddrHigh);
+    auto rmtResolution = ResolveTaskAddress(rmtAddr, rmtDeviceId);
     if (!rmtResolution.ok()) {
         HCCL_VM_ERROR(
-            "skip UDMA SQE because remote address resolution failed, code={}, diagnostic={}, "
-            "streamId={}, jettyId={}",
-            static_cast<uint32_t>(rmtResolution.code), rmtResolution.diagnostic, streamId, jettyId);
+            "skip UDMA SQE because remote address resolution failed, rmtAddr=0x{:x}, rmtDeviceId={}, "
+            "isRead={}, len={}, code={}, diagnostic={}, streamId={}, jettyId={}",
+            rmtAddr, rmtDeviceId, isRead, length, static_cast<uint32_t>(rmtResolution.code), rmtResolution.diagnostic,
+            streamId, jettyId);
         return;
     }
     const auto& srcResolution = isRead ? rmtResolution : locResolution;

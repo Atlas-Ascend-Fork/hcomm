@@ -857,8 +857,7 @@ namespace {
             readyNodeIds.pop();
             const auto nodeIter = nodeById.find(nodeId);
             if (nodeIter == nodeById.end() || nodeIter->second == nullptr) {
-                HCCL_VM_WARN(
-                    "[TaskGraphGeneratorV3][GraphvizDot][v3] Topo node is missing in BFS map, nodeId={}", nodeId);
+                HCCL_VM_WARN("[GraphvizDot][v3] Topo node is missing in BFS map, nodeId={}", nodeId);
                 continue;
             }
             topoNodes.push_back(nodeIter->second);
@@ -880,7 +879,7 @@ namespace {
         }
         if (topoNodes.size() != layoutNodes.size()) {
             HCCL_VM_WARN(
-                "[TaskGraphGeneratorV3][GraphvizDot][v3] Failed to build full topo order, use BFS order, "
+                "[GraphvizDot][v3] Failed to build full topo order, use BFS order, "
                 "topoCount={}, nodeCount={}",
                 topoNodes.size(), layoutNodes.size());
             topoNodes = layoutNodes;
@@ -1388,7 +1387,7 @@ namespace {
 HcclResult DumpDagGraphvizDot(const TaskGraphGeneratorV3::TaskNode* start, std::string* dumpPath)
 {
     if (start == nullptr) {
-        HCCL_VM_WARN("[TaskGraphGeneratorV3][GraphvizDot][v3] Skip DAG dot dump, start is null.");
+        HCCL_VM_WARN("[GraphvizDot][v3] Skip DAG dot dump, start is null.");
         return HCCL_E_PTR;
     }
 
@@ -1396,31 +1395,28 @@ HcclResult DumpDagGraphvizDot(const TaskGraphGeneratorV3::TaskNode* start, std::
     const std::string outputDir = ResolveDagGraphvizDumpDir();
     HcclResult ret = EnsureDirectory(outputDir);
     if (ret != HCCL_SUCCESS) {
-        HCCL_VM_WARN(
-            "[TaskGraphGeneratorV3][GraphvizDot][v3] Failed to create dump dir: {}, ret={}", outputDir,
-            static_cast<uint32_t>(ret));
+        HCCL_VM_WARN("[GraphvizDot][v3] Failed to create dump dir: {}, ret={}", outputDir, static_cast<uint32_t>(ret));
         return ret;
     }
 
     const std::string path = MakeDagGraphvizDumpPath();
     std::ofstream out(path.c_str(), std::ios::out | std::ios::trunc);
     if (!out.is_open()) {
-        HCCL_VM_WARN("[TaskGraphGeneratorV3][GraphvizDot][v3] Failed to open graph file: {}", path);
+        HCCL_VM_WARN("[GraphvizDot][v3] Failed to open graph file: {}", path);
         return HCCL_E_INTERNAL;
     }
 
     out << BuildV3GraphvizDot(v3BfsNodes);
     out.close();
     if (!out) {
-        HCCL_VM_WARN("[TaskGraphGeneratorV3][GraphvizDot][v3] Failed to write graph file: {}", path);
+        HCCL_VM_WARN("[GraphvizDot][v3] Failed to write graph file: {}", path);
         return HCCL_E_INTERNAL;
     }
 
     if (dumpPath != nullptr) {
         *dumpPath = path;
     }
-    HCCL_VM_INFO(
-        "[TaskGraphGeneratorV3][GraphvizDot][v3] Graphviz DAG dumped, path={}, nodeCount={}", path, v3BfsNodes.size());
+    HCCL_VM_INFO("[GraphvizDot][v3] Graphviz DAG dumped, path={}, nodeCount={}", path, v3BfsNodes.size());
     return HCCL_SUCCESS;
 }
 

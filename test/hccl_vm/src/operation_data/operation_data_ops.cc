@@ -657,19 +657,14 @@ int QueryNewestOpDeatailIdByPid(uint64_t pid, uint32_t& OpDetailId)
 
 int QueryOpExecutionIndexEntries(std::vector<OpExecutionIndexEntry>& out)
 {
-    // 迁移前语义：SELECT id, deviceId, rankId, commId, opIter, rankSize
-    // FROM opDetails ORDER BY id，逐行映射为执行索引条目。
-    // 字段投影：只回传上述小字段（含 endSeq 完成序），不拖 opDetail/opExtInfo 大 BLOB——
-    // 256p 全表 extInfo（每行含 N×N 矩阵 4+8×rankSize² 字节）约 268MB，
-    // 并发写冲突时原子快照会撞 128MiB 固定上限；投影后整表 ~50KB。
-    // 调用方（LoadOpExecutionKeys）只消费这些小字段，BLOB 由逐算子
-    // 查询（QueryCompositeOpDetailByOpIter，单行）自行读取。
+    // 收发配对需要定长 opDetail 头和两端 rank。变长 opExtInfo 仍按算子读取。
     auto rows = HcclSim::Storage::Select<OpDetailTab>(
         HcclSim::Storage::All<OpDetailTab>(),
         HcclSim::Storage::OrderBy(&OpDetailTab::id, HcclSim::Storage::SortDirection::ASC),
         HcclSim::Storage::Fields(
             &OpDetailTab::id, &OpDetailTab::deviceId, &OpDetailTab::rankId, &OpDetailTab::commId, &OpDetailTab::opIter,
-            &OpDetailTab::rankSize, &OpDetailTab::endSeq));
+            &OpDetailTab::rankSize, &OpDetailTab::endSeq, &OpDetailTab::srcRank, &OpDetailTab::dstRank,
+            &OpDetailTab::opDetail));
     if (!rows.ok()) {
         HCCL_VM_ERROR("Failed to query operator execution index");
         return -1;
@@ -686,6 +681,15 @@ int QueryOpExecutionIndexEntries(std::vector<OpExecutionIndexEntry>& out)
         entry.opIter = rec.opIter;
         entry.rankSize = rec.rankSize;
         entry.endSeq = rec.endSeq;
+        entry.srcRank = rec.srcRank;
+        entry.dstRank = rec.dstRank;
+        if (rec.opDetail.size() >= sizeof(OpDetails)) {
+            OpDetails params{};
+            std::memcpy(&params, rec.opDetail.data(), sizeof(params));
+            entry.opType = params.opType;
+            entry.dataType = params.dataType;
+            entry.dataCount = params.opV1.count;
+        }
         out.push_back(entry);
     }
     return 0;
@@ -800,6 +804,43 @@ int QueryOpDetailBlobById(uint32_t opDetailId, std::vector<uint8_t>& opDetail)
     return 1;
 }
 
+namespace {
+    int LoadCompositeOpDetail(OpDetailTab detail, CompositeOpDetail& out)
+    {
+        const uint32_t opDetailId = detail.id;
+        if (QueryOpMemInfoByOpDetailId(opDetailId, out.memInfo) != 0) {
+            return -1;
+        }
+        auto taskTable = HcclSim::Storage::AcquireTable<OpTaskTab>(TableScope::Process(detail.pid));
+        if (!taskTable.ok()) {
+            HCCL_VM_ERROR("Query opDetails tasks failed, pid={}, opDetailId={}", detail.pid, opDetailId);
+            return -1;
+        }
+        auto tasks = taskTable->Select(HcclSim::Storage::Eq(&OpTaskTab::opDetailId, opDetailId));
+        const bool allowNoTask = detail.rankSize == 1
+                                 || (detail.rankSize > 1 && out.memInfo.inputSize == 0 && out.memInfo.outputSize == 0);
+        if (!tasks.ok() || (tasks.value->empty() && !allowNoTask)) {
+            HCCL_VM_ERROR("Query opDetails tasks failed, pid={}, opDetailId={}", detail.pid, opDetailId);
+            return -1;
+        }
+        out.deviceId = detail.deviceId;
+        out.rankId = detail.rankId;
+        out.commId = detail.commId;
+        out.detail = std::move(detail);
+        out.tasks = std::move(*tasks);
+        return 0;
+    }
+} // namespace
+
+int QueryCompositeOpDetailById(uint32_t opDetailId, CompositeOpDetail& out)
+{
+    OpDetailTab detail{};
+    if (QueryOpDetailById(opDetailId, detail) != 0) {
+        return -1;
+    }
+    return LoadCompositeOpDetail(std::move(detail), out);
+}
+
 int QueryCompositeOpDetailByOpIter(
     const std::string& commName, uint64_t commHash, uint32_t opIter, std::vector<CompositeOpDetail>& details)
 {
@@ -827,40 +868,10 @@ int QueryCompositeOpDetailByOpIter(
             return -1;
         }
 
-        CompositeOpDetail comp = {};
-        comp.deviceId = opDetail->deviceId;
-        comp.rankId = opDetail->rankId;
-        comp.commId = opDetail->commId;
-        comp.detail = *opDetail;
-
-        const uint32_t opDetailId = opDetail->id;
-
-        // 查询 MemInfo（迁移前取查询结果首行；无匹配视为失败）。
-        auto mem
-            = HcclSim::Storage::SelectOne<OpMemInfoTab>(HcclSim::Storage::Eq(&OpMemInfoTab::opDetailId, opDetailId));
-        if (!mem.ok() || !mem.value.has_value()) {
-            HCCL_VM_ERROR("Query opDetails mem failed, opDetailId={}", opDetailId);
+        CompositeOpDetail comp{};
+        if (LoadCompositeOpDetail(std::move(*opDetail), comp) != 0) {
             return -1;
         }
-        comp.memInfo = *mem;
-
-        // 单卡或输入/输出数据量均为 0 的 rank 允许无任务；实际查询失败仍报错。
-        const uint32_t pid = opDetail->pid;
-        auto taskTable = HcclSim::Storage::AcquireTable<OpTaskTab>(TableScope::Process(pid));
-        if (!taskTable.ok()) {
-            HCCL_VM_ERROR("Query opDetails tasks failed, pid={}, opDetailId={}", pid, opDetailId);
-            return -1;
-        }
-        auto tasks = taskTable->Select(HcclSim::Storage::Eq(&OpTaskTab::opDetailId, opDetailId));
-        const bool allowNoTask
-            = comp.detail.rankSize == 1
-              || (comp.detail.rankSize > 1 && comp.memInfo.inputSize == 0 && comp.memInfo.outputSize == 0);
-        if (!tasks.ok() || (tasks.value->empty() && !allowNoTask)) {
-            HCCL_VM_ERROR("Query opDetails tasks failed, pid={}, opDetailId={}", pid, opDetailId);
-            return -1;
-        }
-        comp.tasks = std::move(*tasks);
-
         details.push_back(std::move(comp));
     }
 
@@ -1382,7 +1393,7 @@ int QueryAllOpTasks(std::vector<OpTaskTab>& tasks, bool filterDone)
     std::vector<std::string> taskTabNames;
     auto ret = QueryOpTaskTabNames(taskTabNames);
     if (ret != 0) {
-        HCCL_VM_ERROR("QueryAllOpTasks failed!");
+        HCCL_VM_ERROR("failed!");
         return ret;
     }
     tasks.clear();
@@ -1396,7 +1407,7 @@ int QueryAllOpTasks(std::vector<OpTaskTab>& tasks, bool filterDone)
         char* end = nullptr;
         const unsigned long long parsedPid = std::strtoull(pidStr.c_str(), &end, 10);
         if (end == pidStr.c_str() || *end != '\0') {
-            HCCL_VM_ERROR("QueryAllOpTasks failed, invalid task table name={}", tableName);
+            HCCL_VM_ERROR("failed, invalid task table name={}", tableName);
             return -1;
         }
         scopes.emplace_back(HcclSim::Storage::TableScope::Process(static_cast<uint64_t>(parsedPid)));

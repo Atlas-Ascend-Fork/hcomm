@@ -101,7 +101,7 @@ HcclResult AllocAndRegisterDpuShmem(
     void* dev = nullptr;
     if (aclrtMalloc(&dev, HcclSim::DpuSim::DPU_SHMEM_ALLOC_SIZE, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS
         || dev == nullptr) {
-        HCCL_VM_ERROR("{}: aclrtMalloc failed, commId={:d}", __func__, commId);
+        HCCL_VM_ERROR("aclrtMalloc failed, commId={:d}", commId);
         return HCCL_E_MEMORY;
     }
 
@@ -110,7 +110,7 @@ HcclResult AllocAndRegisterDpuShmem(
     void* host = nullptr;
     if (halHostRegister(dev, HcclSim::DpuSim::DPU_SHMEM_ALLOC_SIZE, DEV_SVM_MAP_HOST, deviceId, &host) != DRV_ERROR_NONE
         || host == nullptr) {
-        HCCL_VM_ERROR("{}: halHostRegister failed, commId={:d}, devAddr={:p}", __func__, commId, dev);
+        HCCL_VM_ERROR("halHostRegister failed, commId={:d}, devAddr={:p}", commId, dev);
         (void)aclrtFree(dev);
         return HCCL_E_INTERNAL;
     }
@@ -126,7 +126,7 @@ HcclResult AllocAndRegisterDpuShmem(
     std::strncpy(mem.mem_tag_str, memTag, sizeof(mem.mem_tag_str) - 1);
     mem.mem_tag_str[sizeof(mem.mem_tag_str) - 1] = '\0';
     if (!sim::runtime::Db::Add<sim::runtime::HcclMem>(mem).ok()) {
-        HCCL_VM_ERROR("{}: add HcclMem failed, commId={:d}", __func__, commId);
+        HCCL_VM_ERROR("add HcclMem failed, commId={:d}", commId);
         RollbackDpuShmem(dev, deviceId);
         return HCCL_E_INTERNAL;
     }
@@ -155,7 +155,7 @@ HcclResult AllocAndRegisterDpuShmem(
             + (HcclSim::DpuSim::DPU_DEV_TASK_RING_OFF - HcclSim::DpuSim::DPU_REQ_RING_MARK_OFF));
 
     if (!HcclSim::DpuSim::DpuMemRegistry::Instance().Add(region)) {
-        HCCL_VM_ERROR("{}: add DpuMemRegistry failed, commId={:d}", __func__, commId);
+        HCCL_VM_ERROR("add DpuMemRegistry failed, commId={:d}", commId);
         RollbackDpuShmem(dev, deviceId);
         return HCCL_E_INTERNAL;
     }
@@ -208,18 +208,18 @@ extern "C" {
 HcclResult HcclDevMemAcquire(HcclComm comm, const char* memTag, uint64_t* size, void** addr, bool* newCreated)
 {
     if (comm == nullptr || memTag == nullptr || size == nullptr || addr == nullptr) {
-        HCCL_VM_ERROR("{}: comm/memTag/size/addr is nullptr", __func__);
+        HCCL_VM_ERROR("comm/memTag/size/addr is nullptr");
         return HCCL_E_PTR;
     }
     if (*size == 0 || std::strlen(memTag) > HCCL_RES_TAG_MAX_LEN) {
-        HCCL_VM_ERROR("{}: invalid args, size={:d}, memTagLen={:d}", __func__, *size, std::strlen(memTag));
+        HCCL_VM_ERROR("invalid args, size={:d}, memTagLen={:d}", *size, std::strlen(memTag));
         return HCCL_E_PARA;
     }
 
     const uint64_t commId = reinterpret_cast<uint64_t>(comm);
     const auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
     if (!optComm.ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
 
@@ -232,7 +232,7 @@ HcclResult HcclDevMemAcquire(HcclComm comm, const char* memTag, uint64_t* size, 
         if (newCreated != nullptr) {
             *newCreated = false;
         }
-        HCCL_VM_INFO("{}: reuse registered mem, commId={:d}, memTag={}", __func__, commId, memTag);
+        HCCL_VM_INFO("reuse registered mem, commId={:d}, memTag={}", commId, memTag);
         return HCCL_SUCCESS;
     }
 
@@ -247,7 +247,7 @@ HcclResult HcclDevMemAcquire(HcclComm comm, const char* memTag, uint64_t* size, 
 
     // 【核心步骤 3】DPUTAG 首分配：拉起 DPU 执行器（每进程一次，幂等）
     if (std::strcmp(memTag, DPU_SHMEM_TAG) == 0 && !HcclSim::DpuSim::EnsureDpuExecutorStarted(deviceId)) {
-        HCCL_VM_ERROR("{}: start dpu executor failed, commId={:d}", __func__, commId);
+        HCCL_VM_ERROR("start dpu executor failed, commId={:d}", commId);
         return HCCL_E_INTERNAL;
     }
 
@@ -260,7 +260,7 @@ HcclResult HcclDevMemAcquire(HcclComm comm, const char* memTag, uint64_t* size, 
     if (newCreated != nullptr) {
         *newCreated = true;
     }
-    HCCL_VM_INFO("{} success, commId={:d}, memTag={}, addr={:p}, size={:d}", __func__, commId, memTag, *addr, *size);
+    HCCL_VM_INFO("success, commId={:d}, memTag={}, addr={:p}, size={:d}", commId, memTag, *addr, *size);
     return HCCL_SUCCESS;
 }
 
@@ -278,13 +278,13 @@ HcclResult HcclDevMemAcquire(HcclComm comm, const char* memTag, uint64_t* size, 
 HcclResult HcclTaskRegister(HcclComm comm, const char* msgTag, HcclSim::DpuSim::DpuCallback cb)
 {
     if (comm == nullptr || msgTag == nullptr || cb == nullptr) {
-        HCCL_VM_ERROR("{}: comm/msgTag/cb is nullptr", __func__);
+        HCCL_VM_ERROR("comm/msgTag/cb is nullptr");
         return HCCL_E_PTR;
     }
     const uint64_t commId = reinterpret_cast<uint64_t>(comm);
     const auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
     if (!optComm.ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
     if (!HcclSim::DpuSim::DpuCallbackRegistry::Instance().Register(commId, msgTag, cb)) {
@@ -292,7 +292,7 @@ HcclResult HcclTaskRegister(HcclComm comm, const char* msgTag, HcclSim::DpuSim::
     }
     // 兜底拉起执行器（首次分配已拉起的场景为幂等 no-op）
     (void)HcclSim::DpuSim::EnsureDpuExecutorStarted(static_cast<uint32_t>(optComm->device_id));
-    HCCL_VM_INFO("{} success, commId={:d}, msgTag={}", __func__, commId, msgTag);
+    HCCL_VM_INFO("success, commId={:d}, msgTag={}", commId, msgTag);
     return HCCL_SUCCESS;
 }
 
@@ -305,7 +305,7 @@ HcclResult HcclTaskRegister(HcclComm comm, const char* msgTag, HcclSim::DpuSim::
 HcclResult HcclTaskUnRegister(HcclComm comm, const char* msgTag)
 {
     if (comm == nullptr || msgTag == nullptr) {
-        HCCL_VM_ERROR("{}: comm or msgTag is nullptr", __func__);
+        HCCL_VM_ERROR("comm or msgTag is nullptr");
         return HCCL_E_PTR;
     }
     const uint64_t commId = reinterpret_cast<uint64_t>(comm);
@@ -325,19 +325,19 @@ HcclResult HcclTaskUnRegister(HcclComm comm, const char* msgTag)
 HcclResult HcclGetDpuSteamIdV2(HcclComm comm, uint32_t& dpuStreamId)
 {
     if (comm == nullptr) {
-        HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+        HCCL_VM_ERROR("comm is nullptr");
         return HCCL_E_PTR;
     }
     const uint64_t commId = reinterpret_cast<uint64_t>(comm);
     const auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
     if (!optComm.ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
     const auto dpuInfo = sim::runtime::Db::GetOneByPred<sim::runtime::DpuDeviceInfo>(
         HcclSim::Storage::Eq(&sim::runtime::DpuDeviceInfo::device_id, static_cast<uint32_t>(optComm->device_id)));
     if (!dpuInfo.ok()) {
-        HCCL_VM_WARN("{}: DpuDeviceInfo not found, deviceId={:d}", __func__, optComm->device_id);
+        HCCL_VM_WARN("DpuDeviceInfo not found, deviceId={:d}", optComm->device_id);
         return HCCL_E_NOT_FOUND;
     }
     dpuStreamId = static_cast<uint32_t>(dpuInfo->stream_id);
@@ -354,7 +354,7 @@ HcclResult HcclGetDpuSteamIdV2(HcclComm comm, uint32_t& dpuStreamId)
  */
 int32_t HcommThreadSynchronize(ThreadHandle thread)
 {
-    HCCL_VM_INFO("{}: thread={:d}, no-op", __func__, thread);
+    HCCL_VM_INFO("thread={:d}, no-op", thread);
     return 0;
 }
 
@@ -367,7 +367,7 @@ int32_t HcommThreadSynchronize(ThreadHandle thread)
 int32_t HcommThreadJoin(ThreadHandle thread, uint32_t timeout)
 {
     (void)timeout;
-    HCCL_VM_INFO("{}: thread={:d}, no-op", __func__, thread);
+    HCCL_VM_INFO("thread={:d}, no-op", thread);
     return 0;
 }
 
@@ -385,10 +385,10 @@ int32_t HcommSetNotifyWaitTimeOut(float timeOut)
     uint32_t normalized = 0;
     const int32_t ret = NormalizeDpuTimeout(timeOut, normalized);
     if (ret != 0) {
-        HCCL_VM_ERROR("{} failed: timeOut={}", __func__, timeOut);
+        HCCL_VM_ERROR("failed: timeOut={}", timeOut);
         return ret;
     }
-    HCCL_VM_INFO("{} success, timeOutSeconds={:d}", __func__, normalized);
+    HCCL_VM_INFO("success, timeOutSeconds={:d}", normalized);
     return 0;
 }
 
@@ -402,10 +402,10 @@ int32_t HcommThreadResAcquireTimeOut(float timeOut)
     uint32_t normalized = 0;
     const int32_t ret = NormalizeDpuTimeout(timeOut, normalized);
     if (ret != 0) {
-        HCCL_VM_ERROR("{} failed: timeOut={}", __func__, timeOut);
+        HCCL_VM_ERROR("failed: timeOut={}", timeOut);
         return ret;
     }
-    HCCL_VM_INFO("{} success, timeOutSeconds={:d}", __func__, normalized);
+    HCCL_VM_INFO("success, timeOutSeconds={:d}", normalized);
     return 0;
 }
 
@@ -419,18 +419,18 @@ int32_t HcommThreadResAcquireTimeOut(float timeOut)
 HcclResult HcclChannelDestroy(HcclComm comm, const ChannelHandle* channels, uint32_t channelNum)
 {
     if (comm == nullptr || channels == nullptr) {
-        HCCL_VM_ERROR("{}: comm or channels is nullptr", __func__);
+        HCCL_VM_ERROR("comm or channels is nullptr");
         return HCCL_E_PTR;
     }
     const uint64_t commId = reinterpret_cast<uint64_t>(comm);
     if (!sim::runtime::Db::GetById<sim::runtime::Communicator>(commId).ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
     for (uint32_t i = 0; i < channelNum; ++i) {
         const auto channel = sim::runtime::Db::GetById<sim::runtime::HcclChannel>(channels[i]);
         if (!channel.ok()) {
-            HCCL_VM_WARN("{}: channel {:d} not found, skip", __func__, channels[i]);
+            HCCL_VM_WARN("channel {:d} not found, skip", channels[i]);
             continue;
         }
         // 级联释放通道挂载的 Notify 记录（与 ReleaseChannelNotifies 同逻辑）
@@ -443,7 +443,7 @@ HcclResult HcclChannelDestroy(HcclComm comm, const ChannelHandle* channels, uint
         (void)sim::runtime::Db::Delete<sim::runtime::HcclChannel>(
             HcclSim::Storage::Eq(&sim::runtime::HcclChannel::id, channels[i]));
     }
-    HCCL_VM_INFO("{} success, commId={:d}, channelNum={:d}", __func__, commId, channelNum);
+    HCCL_VM_INFO("success, commId={:d}, channelNum={:d}", commId, channelNum);
     return HCCL_SUCCESS;
 }
 

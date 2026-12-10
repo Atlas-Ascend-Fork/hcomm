@@ -90,8 +90,8 @@ source /path/to/torch_test/bin/activate
 
 | 配置项 | 说明 |
 | --- | --- |
-| `HCCL_VM_ENABLE_PYTORCH=1` | 启用 PyTorch 适配；设置为 `1`时 `HCCL_VM_SERVER_INDEX` 才生效 |
-| `HCCL_VM_SERVER_INDEX` | 当前通信域配置中从 0 开始的 server 序号；每个 server 的子进程分别设置 |
+| `HCCL_VM_ENABLE_PYTORCH=1` | 启用 PyTorch 适配；设置为 `1`时 `HCCL_VM_SERVER_INDEX` 才生效。与 hltRankInfo 文件互斥（同时存在时 mock-comm 报错，见 [rank_mapping_extension_design.md](./rank_mapping_extension_design.md) §5.1） |
+| `HCCL_VM_SERVER_INDEX` | 当前通信域配置中从 0 开始的 server 序号；每个 server 的子进程分别设置。**序号语义为叶子节点序号**：mock-comm 提供 hostfile 时按 hostfile 行序（POD 行展开后），否则按 (podId, serverId, boardId) 升序 |
 | `--server_index` | 测试脚本的 server 序号，须与该进程的 `HCCL_VM_SERVER_INDEX` 一致 |
 | `--dev_num` / `--server_num` | 每个 server 的设备数和 server 总数，须与 `mock-comm` 配置一致 |
 | `--master_ip` / `--master_port` | 所有 server 使用相同的 rendezvous 地址；本例进程在同一宿主机上，使用 `127.0.0.1:50001`，可自行设置 |

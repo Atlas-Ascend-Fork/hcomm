@@ -38,7 +38,7 @@ public:
 
     HcclResult GetSyncRecordsByStatus(uint8_t status, std::vector<sim::operation::SyncRecordTab>& syncRecords);
 
-    HcclResult LoadOpExecutionKeys(std::vector<sim::operation::OpExecutionKey>& keys);
+    HcclResult LoadOpExecutionKeys(std::vector<sim::operation::OpExecutionKey>& keys, bool pairSendRecv = false);
     HcclResult
     LoadOpExecutionByKey(const sim::operation::OpExecutionKey& key, sim::operation::OpExecution& opExecution);
     HcclResult LoadAllOpExecutions(std::vector<sim::operation::OpExecution>& opExecutions);
@@ -71,6 +71,7 @@ private:
     OpPipeline opTaskCache_;
     using OpExecutionIdentity = std::tuple<std::string, uint64_t, uint32_t>;
     std::map<OpExecutionIdentity, std::vector<sim::operation::OpExecutionIndexEntry>> opExecutionEntriesByKey_;
+    bool pairSendRecv_{false};
 };
 } // namespace loader
 

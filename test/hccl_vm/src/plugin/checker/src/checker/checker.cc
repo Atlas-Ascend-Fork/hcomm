@@ -356,8 +356,7 @@ namespace {
         for (const auto& iter : translatedTaskQueues) {
             rankIdx = iter.first;
             ++rankNum;
-            HCCL_VM_INFO("=======================================================");
-            HCCL_VM_INFO("rankId is : {:d}", rankIdx);
+            HCCL_VM_DEBUG("rankId is : {:d}", rankIdx);
             const TaskGraphGeneratorV3::RankNodeQueues& taskQueue = iter.second;
             for (size_t i = 0; i < taskQueue.size(); ++i) {
                 if (taskQueue[i].empty()) {
@@ -365,10 +364,9 @@ namespace {
                 }
 
                 uint32_t taskIdx = 0;
-                HCCL_VM_INFO(
+                HCCL_VM_DEBUG(
                     "streamIdx : {:d}, taskNum : {:d}", static_cast<uint32_t>(i),
                     static_cast<uint32_t>(taskQueue[i].size()));
-                HCCL_VM_INFO("-------------------------------------------------------");
                 for (const auto& nodeId : taskQueue[i]) {
                     if (nodeId < 0 || static_cast<size_t>(nodeId) >= translatedNodes.size()
                         || translatedNodes[static_cast<size_t>(nodeId)] == nullptr) {
@@ -380,7 +378,7 @@ namespace {
                     const std::unique_ptr<TaskGraphGeneratorV3::TaskNode>& task
                         = translatedNodes[static_cast<size_t>(nodeId)];
                     const std::string tempStr = task->Describe();
-                    HCCL_VM_INFO("rankIdx:{:d}, taskIdx:{:d}, {:s}", rankIdx, taskIdx, tempStr);
+                    HCCL_VM_DEBUG("rankIdx:{:d}, taskIdx:{:d}, {:s}", rankIdx, taskIdx, tempStr);
                     ++taskIdx;
                 }
             }

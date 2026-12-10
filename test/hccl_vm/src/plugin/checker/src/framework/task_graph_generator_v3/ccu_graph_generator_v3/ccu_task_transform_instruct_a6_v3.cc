@@ -3109,7 +3109,7 @@ namespace TaskGraphGeneratorV3 {
             const uint32_t savedPos = pos;
             for (uint32_t curLoopCnt = 0; curLoopCnt < loopIterCnt; curLoopCnt++) {
                 loopGroupParam->curLoopCnt = curLoopCnt;
-                HCCL_VM_INFO(
+                HCCL_VM_DEBUG(
                     "Running loop iteration, loopCount={}, currentIteration={}", static_cast<uint64_t>(loopIterCnt),
                     curLoopCnt);
                 for (uint16_t insId = startInstrId; insId <= endInstrId; insId++) {

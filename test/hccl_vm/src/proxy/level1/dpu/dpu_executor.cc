@@ -85,7 +85,7 @@ namespace DpuSim {
             std::memcpy(tagBuf, const_cast<const uint8_t*>(req + DPU_REQ_MSGTAG_OFF), DPU_MSG_TAG_MAX_LEN);
             const void* nulPos = std::memchr(tagBuf, '\0', DPU_MSG_TAG_MAX_LEN);
             if (nulPos == nullptr) {
-                HCCL_VM_ERROR("{}: msgTag has no NUL within {:d} bytes", __func__, DPU_MSG_TAG_MAX_LEN);
+                HCCL_VM_ERROR("msgTag has no NUL within {:d} bytes", DPU_MSG_TAG_MAX_LEN);
                 return false;
             }
             msgTag.assign(tagBuf, static_cast<const char*>(nulPos) - tagBuf);
@@ -94,7 +94,7 @@ namespace DpuSim {
             std::memcpy(&msgId, const_cast<const uint8_t*>(req + DPU_REQ_MSGID_OFF), sizeof(msgId));
             std::memcpy(&dataSize, const_cast<const uint8_t*>(req + DPU_REQ_DATASIZE_OFF), sizeof(dataSize));
             if (dataSize > DPU_TASK_PAYLOAD_MAX) {
-                HCCL_VM_ERROR("{}: dataSize={:d} exceeds max {:d}", __func__, dataSize, DPU_TASK_PAYLOAD_MAX);
+                HCCL_VM_ERROR("dataSize={:d} exceeds max {:d}", dataSize, DPU_TASK_PAYLOAD_MAX);
                 return false;
             }
             if (dataSize > 0) {
@@ -133,7 +133,7 @@ namespace DpuSim {
             // rankId/deviceId：取自本进程通信域成员行（commId 即 Communicator 表主键）
             const auto comm = sim::runtime::Db::GetById<sim::runtime::Communicator>(region.commId);
             if (!comm.ok()) {
-                HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, region.commId);
+                HCCL_VM_ERROR("communicator {:d} not found", region.commId);
                 return false;
             }
             ctx.rankId = comm->rank_id;
@@ -145,7 +145,7 @@ namespace DpuSim {
             if (dpuInfo.ok()) {
                 ctx.dpuStreamId = dpuInfo->stream_id;
             } else {
-                HCCL_VM_WARN("{}: DpuDeviceInfo not found, deviceId={:d}, streamId fallback 0", __func__, ctx.deviceId);
+                HCCL_VM_WARN("DpuDeviceInfo not found, deviceId={:d}, streamId fallback 0", ctx.deviceId);
                 ctx.dpuStreamId = 0;
             }
             return true;
@@ -167,7 +167,7 @@ namespace DpuSim {
 
             // 【核心步骤 1】读出完整请求并立即清请求 flag（释放写方缓冲，对齐真实 ProcessTaskOk 顺序）
             if (!ReadOneRequest(req, msgTag, msgId, dataSize, payload)) {
-                HCCL_VM_ERROR("{}: bad request, commId={:d}", __func__, region.commId);
+                HCCL_VM_ERROR("bad request, commId={:d}", region.commId);
                 retCode = static_cast<int32_t>(HCCL_E_INTERNAL);
                 WriteResponse(region.dpu2npu, msgId, retCode);
                 *(req + DPU_REQ_FLAG_OFF) = DPU_FLAG_UNSET;
@@ -177,7 +177,7 @@ namespace DpuSim {
             // 【核心步骤 2】按 (commId, msgTag) 查回调
             DpuCallback cb = nullptr;
             if (!DpuCallbackRegistry::Instance().Lookup(region.commId, msgTag, cb)) {
-                HCCL_VM_ERROR("{}: callback not found, commId={:d}, msgTag={}", __func__, region.commId, msgTag);
+                HCCL_VM_ERROR("callback not found, commId={:d}, msgTag={}", region.commId, msgTag);
                 WriteResponse(region.dpu2npu, msgId, static_cast<int32_t>(HCCL_E_NOT_FOUND));
                 *(req + DPU_REQ_FLAG_OFF) = DPU_FLAG_UNSET;
                 return;
@@ -189,7 +189,7 @@ namespace DpuSim {
                 try {
                     retCode = cb(reinterpret_cast<uint64_t>(payload), static_cast<int32_t>(dataSize));
                 } catch (...) {
-                    HCCL_VM_ERROR("{}: callback exception, commId={:d}, msgTag={}", __func__, region.commId, msgTag);
+                    HCCL_VM_ERROR("callback exception, commId={:d}, msgTag={}", region.commId, msgTag);
                     retCode = static_cast<int32_t>(HCCL_E_INTERNAL);
                 }
             } else {
@@ -205,8 +205,7 @@ namespace DpuSim {
             // 【核心步骤 4】回写响应（msgId + retCode），置响应 flag，清请求 flag
             WriteResponse(region.dpu2npu, msgId, retCode);
             *(req + DPU_REQ_FLAG_OFF) = DPU_FLAG_UNSET;
-            HCCL_VM_INFO(
-                "{}: commId={:d}, msgTag={}, msgId={:d}, ret={:d}", __func__, region.commId, msgTag, msgId, retCode);
+            HCCL_VM_INFO("commId={:d}, msgTag={}, msgId={:d}, ret={:d}", region.commId, msgTag, msgId, retCode);
         }
 
         /**
@@ -220,16 +219,16 @@ namespace DpuSim {
         {
             sim::runtime::Runner runner{};
             if (!sim::runtime::GetCurrRunnerTls(g_cur_server_key, runner)) {
-                HCCL_VM_ERROR("{}: GetCurrRunnerTls failed", __func__);
+                HCCL_VM_ERROR("GetCurrRunnerTls failed");
                 return false;
             }
             sim::runtime::Context ctx{};
             if (sim::runtime::GetContextByDevId(deviceId, ctx) != ACL_SUCCESS) {
-                HCCL_VM_ERROR("{}: GetContextByDevId failed, deviceId={:d}", __func__, deviceId);
+                HCCL_VM_ERROR("GetContextByDevId failed, deviceId={:d}", deviceId);
                 return false;
             }
             if (!sim::runtime::SetCurrCtxTls(ctx.id)) {
-                HCCL_VM_ERROR("{}: SetCurrCtxTls failed, ctxId={:d}", __func__, ctx.id);
+                HCCL_VM_ERROR("SetCurrCtxTls failed, ctxId={:d}", ctx.id);
                 return false;
             }
             sim::runtime::g_cur_device_key = deviceId;
@@ -244,16 +243,16 @@ namespace DpuSim {
         void DpuExecutorMain(uint32_t deviceId)
         {
             if (!BindExecutorCtxTls(deviceId)) {
-                HCCL_VM_ERROR("{}: bind ctx failed, executor exit", __func__);
+                HCCL_VM_ERROR("bind ctx failed, executor exit");
                 return;
             }
             // payload 复用缓冲（串行消费，每请求覆盖写）
             uint8_t* payload = new (std::nothrow) uint8_t[DPU_TASK_PAYLOAD_MAX];
             if (payload == nullptr) {
-                HCCL_VM_ERROR("{}: alloc payload buffer failed", __func__);
+                HCCL_VM_ERROR("alloc payload buffer failed");
                 return;
             }
-            HCCL_VM_INFO("{}: dpu executor started, deviceId={:d}", __func__, deviceId);
+            HCCL_VM_INFO("dpu executor started, deviceId={:d}", deviceId);
 
             while (g_execRunning.load(std::memory_order_relaxed)) {
                 const auto snapshot = DpuMemRegistry::Instance().Snapshot();
@@ -288,7 +287,7 @@ namespace DpuSim {
             }
 
             delete[] payload;
-            HCCL_VM_INFO("{}: dpu executor exit", __func__);
+            HCCL_VM_INFO("dpu executor exit");
         }
 
     } // namespace
@@ -310,7 +309,7 @@ namespace DpuSim {
         }
         g_execRunning.store(true, std::memory_order_release);
         std::thread(DpuExecutorMain, deviceId).detach();
-        HCCL_VM_INFO("{}: dpu executor thread launched, deviceId={:d}", __func__, deviceId);
+        HCCL_VM_INFO("dpu executor thread launched, deviceId={:d}", deviceId);
         return true;
     }
 
@@ -350,10 +349,10 @@ namespace DpuSim {
             // region.devAddr 为 aclrtMalloc 返回的设备地址，按真实销毁顺序释放
             (void)halHostUnregister(region.devAddr, deviceId);
             (void)aclrtFree(region.devAddr);
-            HCCL_VM_INFO("{}: freed dpu shmem, commId={:d}, devAddr={:p}", __func__, commId, region.devAddr);
+            HCCL_VM_INFO("freed dpu shmem, commId={:d}, devAddr={:p}", commId, region.devAddr);
         }
         const auto removed = DpuCallbackRegistry::Instance().RemoveByCommId(commId);
-        HCCL_VM_INFO("{}: commId={:d}, removedCallbacks={:d}", __func__, commId, removed);
+        HCCL_VM_INFO("commId={:d}, removedCallbacks={:d}", commId, removed);
     }
 
 } // namespace DpuSim

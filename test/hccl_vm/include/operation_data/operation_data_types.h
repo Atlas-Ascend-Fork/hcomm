@@ -203,6 +203,9 @@ struct OpExecutionKey {
         if (commName != other.commName) {
             return commName < other.commName;
         }
+        if (commHash != other.commHash) {
+            return commHash < other.commHash;
+        }
         return opIter < other.opIter;
     }
 };
@@ -215,6 +218,11 @@ struct OpExecutionIndexEntry {
     uint32_t opIter{0};
     uint32_t rankSize{0};
     uint32_t endSeq{0}; // 算子完成(出栈)序号; 0=未打标, checker 聚簇排序用
+    uint32_t srcRank{0};
+    uint32_t dstRank{0};
+    uint16_t opType{UINT16_MAX};
+    uint16_t dataType{0};
+    uint64_t dataCount{0};
 };
 
 struct DeviceOpExecutionRecord {
@@ -224,6 +232,18 @@ struct DeviceOpExecutionRecord {
     OpMemInfoTab memInfo;
     std::vector<OpTaskTab> tasks;
 };
+
+// BatchSendRecv 的 opExtInfo 按 API 入参顺序存储定长任务记录。
+struct BatchSendRecvItemRecord {
+    uint64_t address;
+    uint64_t count;
+    uint64_t bytes;
+    uint32_t remoteRank;
+    uint16_t dataType;
+    uint8_t direction;
+    uint8_t reserved;
+};
+static_assert(sizeof(BatchSendRecvItemRecord) == 32);
 
 struct OpExecution {
     OpExecutionKey key;

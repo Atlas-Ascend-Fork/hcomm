@@ -330,7 +330,7 @@ aclError aclrtBinaryGetFunction(const aclrtBinHandle binHandle, const char* kern
     std::lock_guard lock(prog->funcMtx);
     auto funcIter = prog->funcs.find(funcName);
     if (funcIter == prog->funcs.end()) {
-        HCCL_VM_DEBUG("kernelName:{} not register insert it", kernelName);
+        HCCL_VM_DEBUG("kernelName:{} not registered, inserting it", kernelName);
 
         sim::FuncHandle* func = new sim::FuncHandle;
         func->funcName = funcName;
@@ -559,7 +559,7 @@ static int LaunchAICPUKernelWithRawArgs(
 {
     uint32_t deviceId = (uint32_t)sim::runtime::GetCurrDeviceId();
     uint32_t devKey = (uint32_t)sim::runtime::GetCurrDeviceKey();
-    HCCL_VM_INFO("deviceId:{}, devKey:{}, kernelName:{}.", deviceId, devKey, kernelName);
+    HCCL_VM_DEBUG("deviceId:{}, devKey:{}, kernelName:{}.", deviceId, devKey, kernelName);
 
     TryLaunchAicpuDevProcForRank(deviceId, devKey);
 
@@ -671,7 +671,7 @@ aclError aclrtLaunchKernelWithConfig(
         return ACL_ERROR_INVALID_PARAM;
     }
 
-    HCCL_VM_INFO(
+    HCCL_VM_DEBUG(
         "funcName:{}, kernelName:{}, func:{:p} stream:{:p} args:{:p}", func->funcName, func->kernelName,
         (void*)funcHandle, (void*)stream, (void*)argsHandle);
 
@@ -703,7 +703,7 @@ aclError aclrtLaunchKernelWithConfig(
     if (LaunchAICPUKernelFunc(func->kernelName, func->soName, argsHandle) != 0) {
         return ACL_ERROR_INTERNAL_ERROR;
     }
-    HCCL_VM_INFO("kernel:{}[{}] execute finished.", func->kernelName, func->soName);
+    HCCL_VM_DEBUG("kernel:{}[{}] execution finished.", func->kernelName, func->soName);
 
     return ACL_SUCCESS;
 }
@@ -752,11 +752,8 @@ extern "C" bool GetPhyMemBlockByVirPtr(void* virPtr, uint64_t& offset, sim::runt
 
 namespace {
 // AIV launchIndex 的编号语义必须与多进程部署（每 rank 独立进程、各进程从 0 自增）保持一致：
-// 单进程多 rank 线程（如 allreduce 例程 8 线程）时若用进程级全局计数，各 rank 分到的
-// launchIndex 全局唯一（0..7 各不相同），而 checker 的跨 rank flag cell 匹配键
-// {flagOwnerDevice, launchIdx, commInfoOffset}（见 aiv_task_transform_v3.cc）含本 rank
-// 节点的 launchIdx，发送/接收两侧编号错开后 SendFlag/RecvFlag 永远无法匹配
-// （ErrorCode 102 matching is stuck）。故按线程私有计数，每 rank 线程独立从 0 自增。
+// 单进程多 rank 时也按线程独立编号，以保持快照和任务使用相同的本地 launchIndex。
+// AIV 集合算子用该序号匹配跨卡 flag，普通 Send/Recv 则使用 Checker 的算子组编号。
 thread_local std::atomic<uint32_t> g_aivLaunchIndex{0};
 } // namespace
 
@@ -2143,7 +2140,9 @@ namespace {
             }
             const uint64_t countOffset = recvDispls[peerRank];
             if (countOffset > std::numeric_limits<uint64_t>::max() / dataTypeSize) {
-                HCCL_VM_ERROR("URMA output offset overflow, rank={}, peer={}", rankId, peerRank);
+                HCCL_VM_ERROR(
+                    "URMA output offset overflow, rank={}, peer={}, countOffset={}, dataTypeSize={}", rankId, peerRank,
+                    countOffset, dataTypeSize);
                 return false;
             }
             peerOffsets[peerRank] = countOffset * dataTypeSize;
@@ -2475,7 +2474,7 @@ HcclResult ExecuteKernelLaunch(const AivOpArgs& opArgs)
     }
 
     if (sim::runtime::g_cur_comm_key == 0) {
-        HCCL_VM_ERROR("ExecuteKernelLaunch has no current communicator ID");
+        HCCL_VM_ERROR("has no current communicator ID");
         return HcclResult::HCCL_E_PARA;
     }
 
@@ -2595,7 +2594,7 @@ extern "C" aclError aclrtLaunchKernelWithHostArgs(
         if (LaunchAICPUKernelWithRawArgs(funcView->kernelName, funcView->soName, hostArgs, argsSize) != 0) {
             return ACL_ERROR_INTERNAL_ERROR;
         }
-        HCCL_VM_INFO("kernel:{}[{}] execute finished.", funcView->kernelName, funcView->soName);
+        HCCL_VM_INFO("kernel:{}[{}] execution finished.", funcView->kernelName, funcView->soName);
         return ACL_SUCCESS;
     }
 
@@ -2611,7 +2610,7 @@ extern "C" aclError aclrtLaunchKernelWithHostArgs(
         // 数值正确性在一期豁免范围（x86 仿真不承载算子计算结果）。
         HCCL_VM_WARN(
             "unknown kernel (funcHandle={:p}) cannot resolve kernelName, "
-            "treat as no-op virtual kernel, return success (flow-through).",
+            "treated as no-op virtual kernel, returning success (flow-through).",
             static_cast<const void*>(funcHandle));
         return ACL_SUCCESS;
     }

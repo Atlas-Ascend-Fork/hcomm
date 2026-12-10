@@ -331,7 +331,7 @@ int RaSocketDeinit(void* socketHandle)
     if (mode < 0) {
         // 重复 Deinit 或调用方传入未登记句柄时按幂等 no-op 处理，避免重复释放；
         // 正常晚期清理所需的 mode 登记由 process-lifetime SocketModeMap 保证。
-        HCCL_VM_WARN("deinit unregistered socketHandle:{:p}, tolerate as no-op", socketHandle);
+        HCCL_VM_WARN("deinit unregistered socketHandle:{:p}, tolerated as no-op", socketHandle);
         return 0;
     }
     if (mode == NETWORK_PEER_ONLINE) {
@@ -564,7 +564,7 @@ static void FillFdPeerInfo(FdInfo* fd, const struct SocketInfoT& conn)
         fd->peerDeviceId = remoteEp.device_id;
         std::memcpy(fd->peerEid, remoteEp.eid, sizeof(fd->peerEid));
     } else {
-        HCCL_VM_ERROR("FillFdPeerInfo: remote addr unresolved, tag:{} addr={}", conn.tag, remoteDesc.c_str());
+        HCCL_VM_ERROR("remote addr unresolved, tag:{} addr={}", conn.tag, remoteDesc.c_str());
     }
 
     if (sockInfo != nullptr) {
@@ -640,8 +640,8 @@ int RaGetSockets(unsigned int role, struct SocketInfoT conn[], unsigned int num,
                     if (!pairRes.ok()) {
                         if (pairRes.code != HcclSim::Storage::DbCode::NOT_FOUND) {
                             HCCL_VM_ERROR(
-                                "RaGetSockets backend failure: tag:{}, tagHash:0x{:x}, code:{}, diagnostic:{}",
-                                conn[i].tag, tagHash, static_cast<int>(pairRes.code), pairRes.diagnostic);
+                                "backend failure: tag:{}, tagHash:0x{:x}, code:{}, diagnostic:{}", conn[i].tag, tagHash,
+                                static_cast<int>(pairRes.code), pairRes.diagnostic);
                         }
                         std::this_thread::sleep_for(std::chrono::milliseconds(500));
                         continue;
@@ -683,7 +683,7 @@ int RaGetSockets(unsigned int role, struct SocketInfoT conn[], unsigned int num,
             }
         }
     }
-    HCCL_VM_INFO("RaGetSockets role:{} num:{} connectedNum:{}", role, num, *connectedNum);
+    HCCL_VM_INFO("role:{} num:{} connectedNum:{}", role, num, *connectedNum);
     return 0;
 }
 
@@ -761,7 +761,7 @@ int RaSocketBatchClose(struct SocketCloseInfoT conn[], unsigned int num)
             delete fd;
         }
     }
-    HCCL_VM_INFO("RaSocketBatchClose num:{}", num);
+    HCCL_VM_INFO("num:{}", num);
     return 0;
 }
 
@@ -1096,9 +1096,7 @@ int RaExChangeDataAsync(struct SocketExchInfo sockExchInfoArray[], unsigned int 
 int RaGetAsyncReqResult(void* reqHandle, struct AsyncReqResult* reqResult)
 {
     if (reqHandle == nullptr || reqResult == nullptr) {
-        HCCL_VM_ERROR(
-            "RaGetAsyncReqResult invalid param: reqHandle={:p}, reqResult={:p}", reqHandle,
-            static_cast<void*>(reqResult));
+        HCCL_VM_ERROR("invalid param: reqHandle={:p}, reqResult={:p}", reqHandle, static_cast<void*>(reqResult));
         return -1;
     }
     return hccp_async_req::Consume(reqHandle, &reqResult->reqResult, &reqResult->interfaceOpcode);

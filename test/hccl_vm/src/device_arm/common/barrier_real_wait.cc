@@ -235,7 +235,7 @@ bool BarrierRealWait(uint64_t streamId, bool wholeTable, const char* callerTag)
     }
     if (!RunnerInstalled()) {
         static const bool logged = [] {
-            HCCL_VM_INFO("[BarrierRealWait] runner plugin NOT installed (Plugin table has no tag='runner'), real-wait "
+            HCCL_VM_INFO("runner plugin NOT installed (Plugin table has no tag='runner'), real-wait "
                          "skipped — baseline timing (install via `hccl-vm plugin install @runner` to enable)");
             return true;
         }();
@@ -261,7 +261,7 @@ bool BarrierRealWait(uint64_t streamId, bool wholeTable, const char* callerTag)
         }
         if (pending == 0) {
             if (waited) {
-                HCCL_VM_INFO("[BarrierRealWait] {} drained: all {} recorded task(s) done, pass", callerTag, total);
+                HCCL_VM_INFO("{} drained: all {} recorded task(s) done, pass", callerTag, total);
             }
             return true;
         }

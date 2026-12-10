@@ -478,7 +478,7 @@ RankTableQueryStatus RankTable::GetCommEndpointInfo(
 bool RankTable::Load(const char* clusterInfo)
 {
     if (clusterInfo == nullptr) {
-        HCCL_VM_ERROR("{}: clusterInfo is nullptr", __func__);
+        HCCL_VM_ERROR("clusterInfo is nullptr");
         return false;
     }
 
@@ -496,7 +496,7 @@ bool RankTable::Load(const char* clusterInfo)
     } else {
         std::ifstream ifs(rawStr);
         if (!ifs.is_open()) {
-            HCCL_VM_ERROR("{}: failed to open rank table file: {}", __func__, clusterInfo);
+            HCCL_VM_ERROR("failed to open rank table file: {}", clusterInfo);
             return false;
         }
         std::stringstream ss;
@@ -524,7 +524,7 @@ bool RankTable::EnsureLoaded()
 
     const char* rankTablePath = std::getenv("RANK_TABLE_FILE");
     if (rankTablePath == nullptr || rankTablePath[0] == '\0') {
-        HCCL_VM_ERROR("{}: RANK_TABLE_FILE is not set or is empty", __func__);
+        HCCL_VM_ERROR("RANK_TABLE_FILE is not set or is empty");
         return false;
     }
     return Load(rankTablePath);
@@ -543,7 +543,7 @@ RankTableQueryStatus RankTable::GetNetLayers(uint32_t rankId, std::vector<uint32
         return rankInfo.rankId == rankId;
     });
     if (rankIt == m_rankList.end()) {
-        HCCL_VM_ERROR("{}: rank {:d} was not found in rank table", __func__, rankId);
+        HCCL_VM_ERROR("rank {:d} was not found in rank table", rankId);
         return RankTableQueryStatus::RANK_NOT_FOUND;
     }
 
@@ -553,7 +553,7 @@ RankTableQueryStatus RankTable::GetNetLayers(uint32_t rankId, std::vector<uint32
         uniqueLayers.insert(levelInfo.netLayer);
     }
     if (uniqueLayers.empty()) {
-        HCCL_VM_ERROR("{}: no network layer found for rank {:d}", __func__, rankId);
+        HCCL_VM_ERROR("no network layer found for rank {:d}", rankId);
         return RankTableQueryStatus::INVALID_DATA;
     }
 
@@ -573,7 +573,7 @@ RankTableQueryStatus RankTable::GetRanksByLayer(uint32_t rankId, uint32_t netLay
         return rankInfo.rankId == rankId;
     });
     if (currentRankIt == m_rankList.end()) {
-        HCCL_VM_ERROR("{}: rank {:d} was not found in rank table", __func__, rankId);
+        HCCL_VM_ERROR("rank {:d} was not found in rank table", rankId);
         return RankTableQueryStatus::RANK_NOT_FOUND;
     }
 
@@ -582,11 +582,11 @@ RankTableQueryStatus RankTable::GetRanksByLayer(uint32_t rankId, uint32_t netLay
             return levelInfo.netLayer == netLayer;
         });
     if (currentLevelIt == currentRankIt->levelList.end()) {
-        HCCL_VM_ERROR("{}: rank {:d} does not contain network layer {:d}", __func__, rankId, netLayer);
+        HCCL_VM_ERROR("rank {:d} does not contain network layer {:d}", rankId, netLayer);
         return RankTableQueryStatus::LAYER_NOT_FOUND;
     }
     if (currentLevelIt->netInstanceId.empty()) {
-        HCCL_VM_ERROR("{}: net_instance_id of rank {:d} on network layer {:d} is empty", __func__, rankId, netLayer);
+        HCCL_VM_ERROR("net_instance_id of rank {:d} on network layer {:d} is empty", rankId, netLayer);
         return RankTableQueryStatus::INVALID_DATA;
     }
 
@@ -605,8 +605,7 @@ RankTableQueryStatus RankTable::GetRanksByLayer(uint32_t rankId, uint32_t netLay
     std::sort(ranks.begin(), ranks.end());
     ranks.erase(std::unique(ranks.begin(), ranks.end()), ranks.end());
     if (ranks.empty()) {
-        HCCL_VM_ERROR(
-            "{}: network instance {} on layer {:d} does not contain any rank", __func__, netInstanceId, netLayer);
+        HCCL_VM_ERROR("network instance {} on layer {:d} does not contain any rank", netInstanceId, netLayer);
         return RankTableQueryStatus::INVALID_DATA;
     }
     return RankTableQueryStatus::SUCCESS;
@@ -636,7 +635,7 @@ RankTable::GetInstSizeListByLayer(uint32_t rankId, uint32_t netLayer, std::vecto
         return rankInfo.rankId == rankId;
     });
     if (currentRankIt == m_rankList.end()) {
-        HCCL_VM_ERROR("{}: rank {:d} was not found in rank table", __func__, rankId);
+        HCCL_VM_ERROR("rank {:d} was not found in rank table", rankId);
         return RankTableQueryStatus::RANK_NOT_FOUND;
     }
 
@@ -645,7 +644,7 @@ RankTable::GetInstSizeListByLayer(uint32_t rankId, uint32_t netLayer, std::vecto
             return levelInfo.netLayer == netLayer;
         });
     if (currentLevelIt == currentRankIt->levelList.end()) {
-        HCCL_VM_ERROR("{}: rank {:d} does not contain network layer {:d}", __func__, rankId, netLayer);
+        HCCL_VM_ERROR("rank {:d} does not contain network layer {:d}", rankId, netLayer);
         return RankTableQueryStatus::LAYER_NOT_FOUND;
     }
 
@@ -656,9 +655,7 @@ RankTable::GetInstSizeListByLayer(uint32_t rankId, uint32_t netLayer, std::vecto
                 continue;
             }
             if (levelInfo.netInstanceId.empty()) {
-                HCCL_VM_ERROR(
-                    "{}: net_instance_id of rank {:d} on network layer {:d} is empty", __func__, rankInfo.rankId,
-                    netLayer);
+                HCCL_VM_ERROR("net_instance_id of rank {:d} on network layer {:d} is empty", rankInfo.rankId, netLayer);
                 return RankTableQueryStatus::INVALID_DATA;
             }
             ranksByInstance[levelInfo.netInstanceId].insert(rankInfo.rankId);
@@ -666,7 +663,7 @@ RankTable::GetInstSizeListByLayer(uint32_t rankId, uint32_t netLayer, std::vecto
     }
 
     if (ranksByInstance.empty()) {
-        HCCL_VM_ERROR("{}: no network instance found on network layer {:d}", __func__, netLayer);
+        HCCL_VM_ERROR("no network instance found on network layer {:d}", netLayer);
         return RankTableQueryStatus::INVALID_DATA;
     }
 
@@ -687,7 +684,7 @@ RankTableQueryStatus RankTable::GetTopoTypeByLayer(uint32_t rankId, uint32_t net
         return rankInfo.rankId == rankId;
     });
     if (rankIt == m_rankList.end()) {
-        HCCL_VM_ERROR("{}: rank {:d} was not found in rank table", __func__, rankId);
+        HCCL_VM_ERROR("rank {:d} was not found in rank table", rankId);
         return RankTableQueryStatus::RANK_NOT_FOUND;
     }
 
@@ -696,14 +693,13 @@ RankTableQueryStatus RankTable::GetTopoTypeByLayer(uint32_t rankId, uint32_t net
               return levelInfo.netLayer == netLayer;
           });
     if (levelIt == rankIt->levelList.end()) {
-        HCCL_VM_ERROR("{}: rank {:d} does not contain network layer {:d}", __func__, rankId, netLayer);
+        HCCL_VM_ERROR("rank {:d} does not contain network layer {:d}", rankId, netLayer);
         return RankTableQueryStatus::LAYER_NOT_FOUND;
     }
 
     const std::string& netType = levelIt->netType;
     if (!ParseTopoType(netType, topoType)) {
-        HCCL_VM_ERROR(
-            "{}: unsupported net_type '{}' for rank {:d} on network layer {:d}", __func__, netType, rankId, netLayer);
+        HCCL_VM_ERROR("unsupported net_type '{}' for rank {:d} on network layer {:d}", netType, rankId, netLayer);
         return RankTableQueryStatus::INVALID_DATA;
     }
 
@@ -722,7 +718,7 @@ RankTable::GetTopoInstsByLayer(uint32_t rankId, uint32_t netLayer, std::vector<u
         return rankInfo.rankId == rankId;
     });
     if (rankIt == m_rankList.end()) {
-        HCCL_VM_ERROR("{}: rank {:d} was not found in rank table", __func__, rankId);
+        HCCL_VM_ERROR("rank {:d} was not found in rank table", rankId);
         return RankTableQueryStatus::RANK_NOT_FOUND;
     }
 
@@ -731,7 +727,7 @@ RankTable::GetTopoInstsByLayer(uint32_t rankId, uint32_t netLayer, std::vector<u
               return levelInfo.netLayer == netLayer;
           });
     if (layerIt == rankIt->levelList.end()) {
-        HCCL_VM_ERROR("{}: rank {:d} does not contain network layer {:d}", __func__, rankId, netLayer);
+        HCCL_VM_ERROR("rank {:d} does not contain network layer {:d}", rankId, netLayer);
         return RankTableQueryStatus::LAYER_NOT_FOUND;
     }
 
@@ -756,7 +752,7 @@ RankTable::GetTopoType(uint32_t rankId, uint32_t netLayer, uint32_t topoInstance
         return rankInfo.rankId == rankId;
     });
     if (rankIt == m_rankList.end()) {
-        HCCL_VM_ERROR("{}: rank {:d} was not found in rank table", __func__, rankId);
+        HCCL_VM_ERROR("rank {:d} was not found in rank table", rankId);
         return RankTableQueryStatus::RANK_NOT_FOUND;
     }
 
@@ -765,7 +761,7 @@ RankTable::GetTopoType(uint32_t rankId, uint32_t netLayer, uint32_t topoInstance
               return levelInfo.netLayer == netLayer;
           });
     if (layerIt == rankIt->levelList.end()) {
-        HCCL_VM_ERROR("{}: rank {:d} does not contain network layer {:d}", __func__, rankId, netLayer);
+        HCCL_VM_ERROR("rank {:d} does not contain network layer {:d}", rankId, netLayer);
         return RankTableQueryStatus::LAYER_NOT_FOUND;
     }
 
@@ -777,8 +773,7 @@ RankTable::GetTopoType(uint32_t rankId, uint32_t netLayer, uint32_t topoInstance
     // 与是否有物理边无关，故单 rank 实例同样能返回类型。
     const auto typeIt = m_topoInstanceTypes.find(std::make_pair(netLayer, topoInstanceId));
     if (typeIt == m_topoInstanceTypes.end()) {
-        HCCL_VM_ERROR(
-            "{}: topology instance {:d} was not found on network layer {:d}", __func__, topoInstanceId, netLayer);
+        HCCL_VM_ERROR("topology instance {:d} was not found on network layer {:d}", topoInstanceId, netLayer);
         return RankTableQueryStatus::TOPO_INSTANCE_NOT_FOUND;
     }
 
@@ -798,7 +793,7 @@ RankTableQueryStatus RankTable::GetEndpointList(
         return rankInfo.rankId == rankId;
     });
     if (rankIt == m_rankList.end()) {
-        HCCL_VM_ERROR("{}: rank {:d} was not found in rank table", __func__, rankId);
+        HCCL_VM_ERROR("rank {:d} was not found in rank table", rankId);
         return RankTableQueryStatus::RANK_NOT_FOUND;
     }
 
@@ -807,7 +802,7 @@ RankTableQueryStatus RankTable::GetEndpointList(
               return levelInfo.netLayer == netLayer;
           });
     if (levelIt == rankIt->levelList.end()) {
-        HCCL_VM_ERROR("{}: rank {:d} does not contain network layer {:d}", __func__, rankId, netLayer);
+        HCCL_VM_ERROR("rank {:d} does not contain network layer {:d}", rankId, netLayer);
         return RankTableQueryStatus::LAYER_NOT_FOUND;
     }
 
@@ -959,8 +954,8 @@ RankTable::GetEndpointNum(uint32_t rankId, uint32_t netLayer, uint32_t topoInsta
     }
     if (endpoints.size() > std::numeric_limits<uint32_t>::max()) {
         HCCL_VM_ERROR(
-            "{}: endpoint count exceeds uint32 range for rank {:d}, layer {:d}, topology instance {:d}", __func__,
-            rankId, netLayer, topoInstanceId);
+            "endpoint count exceeds uint32 range for rank {:d}, layer {:d}, topology instance {:d}", rankId, netLayer,
+            topoInstanceId);
         return RankTableQueryStatus::INVALID_DATA;
     }
     endpointNum = static_cast<uint32_t>(endpoints.size());
@@ -983,7 +978,7 @@ RankTableQueryStatus RankTable::FindEndpoint(
         return rankInfo.rankId == rankId;
     });
     if (rankIt == m_rankList.end()) {
-        HCCL_VM_ERROR("{}: rank {:d} was not found in rank table", __func__, rankId);
+        HCCL_VM_ERROR("rank {:d} was not found in rank table", rankId);
         return RankTableQueryStatus::RANK_NOT_FOUND;
     }
 
@@ -1014,8 +1009,8 @@ RankTableQueryStatus RankTable::FindEndpoint(
     }
 
     HCCL_VM_ERROR(
-        "{}: endpoint was not found for rank {:d}, address type {}, address {}, protocol {}", __func__, rankId,
-        addressType, address, protocol);
+        "endpoint was not found for rank {:d}, address type {}, address {}, protocol {}", rankId, addressType, address,
+        protocol);
     return RankTableQueryStatus::ENDPOINT_NOT_FOUND;
 }
 
@@ -1279,7 +1274,7 @@ RankTable::GetRanksByTopoInst(uint32_t rankId, uint32_t netLayer, uint32_t topoI
         return rankInfo.rankId == rankId;
     });
     if (rankIt == m_rankList.end()) {
-        HCCL_VM_ERROR("{}: rank {:d} was not found in rank table", __func__, rankId);
+        HCCL_VM_ERROR("rank {:d} was not found in rank table", rankId);
         return RankTableQueryStatus::RANK_NOT_FOUND;
     }
 
@@ -1288,7 +1283,7 @@ RankTable::GetRanksByTopoInst(uint32_t rankId, uint32_t netLayer, uint32_t topoI
               return levelInfo.netLayer == netLayer;
           });
     if (levelIt == rankIt->levelList.end()) {
-        HCCL_VM_ERROR("{}: rank {:d} does not contain network layer {:d}", __func__, rankId, netLayer);
+        HCCL_VM_ERROR("rank {:d} does not contain network layer {:d}", rankId, netLayer);
         return RankTableQueryStatus::LAYER_NOT_FOUND;
     }
 
@@ -1326,8 +1321,7 @@ RankTable::GetRanksByTopoInst(uint32_t rankId, uint32_t netLayer, uint32_t topoI
     ranks.erase(std::unique(ranks.begin(), ranks.end()), ranks.end());
     if (ranks.empty()) {
         HCCL_VM_ERROR(
-            "{}: topology instance {:d} has no rank in network layer {:d} for rank {:d}", __func__, topoInstanceId,
-            netLayer, rankId);
+            "topology instance {:d} has no rank in network layer {:d} for rank {:d}", topoInstanceId, netLayer, rankId);
         return RankTableQueryStatus::TOPO_INSTANCE_NOT_FOUND;
     }
     return RankTableQueryStatus::SUCCESS;
@@ -1358,7 +1352,7 @@ bool RankTable::LoadTopologyIntoRankList()
                 candidatePaths.push_back(std::move(topoPath));
             }
         } catch (const json::exception& e) {
-            HCCL_VM_WARN("{}: failed to parse /etc/hccl_rootinfo.json: {}", __func__, e.what());
+            HCCL_VM_WARN("failed to parse /etc/hccl_rootinfo.json: {}", e.what());
         }
     }
 
@@ -1371,7 +1365,7 @@ bool RankTable::LoadTopologyIntoRankList()
         try {
             json topoJson = json::parse(topoFile);
             if (!topoJson.contains("edge_list") || !topoJson["edge_list"].is_array()) {
-                HCCL_VM_ERROR("{}: topology file {} does not contain an edge_list array", __func__, topoPath);
+                HCCL_VM_ERROR("topology file {} does not contain an edge_list array", topoPath);
                 continue;
             }
 
@@ -1391,7 +1385,7 @@ bool RankTable::LoadTopologyIntoRankList()
             bool valid = true;
             for (const auto& edge : topoJson["edge_list"]) {
                 if (!edge.is_object() || !edge.contains("net_layer")) {
-                    HCCL_VM_ERROR("{}: invalid edge found in topology file {}", __func__, topoPath);
+                    HCCL_VM_ERROR("invalid edge found in topology file {}", topoPath);
                     valid = false;
                     break;
                 }
@@ -1401,8 +1395,7 @@ bool RankTable::LoadTopologyIntoRankList()
                 topoEdge.topoInstanceId = edge.value("topo_instance_id", 0U);
                 std::string topoTypeName = edge.value("topo_type", "CLOS");
                 if (!ParseTopoType(topoTypeName, topoEdge.topoType) || topoEdge.topoType == RankTableTopoType::CUSTOM) {
-                    HCCL_VM_ERROR(
-                        "{}: unsupported topo_type '{}' in topology file {}", __func__, topoTypeName, topoPath);
+                    HCCL_VM_ERROR("unsupported topo_type '{}' in topology file {}", topoTypeName, topoPath);
                     valid = false;
                     break;
                 }
@@ -1413,8 +1406,7 @@ bool RankTable::LoadTopologyIntoRankList()
                 } else if (linkTypeName == "PEER2NET") {
                     topoEdge.linkType = TopoLinkType::PEER_TO_NETWORK;
                 } else {
-                    HCCL_VM_ERROR(
-                        "{}: unsupported link_type '{}' in topology file {}", __func__, linkTypeName, topoPath);
+                    HCCL_VM_ERROR("unsupported link_type '{}' in topology file {}", linkTypeName, topoPath);
                     valid = false;
                     break;
                 }
@@ -1422,9 +1414,7 @@ bool RankTable::LoadTopologyIntoRankList()
                 if (!edge.contains("local_a") || !edge["local_a"].is_number_unsigned()
                     || !ParseUniqueStringList(edge, "local_a_ports", topoEdge.localAPorts)
                     || !ParseUniqueStringList(edge, "protocols", topoEdge.protocols)) {
-                    HCCL_VM_ERROR(
-                        "{}: edge has invalid local_a, local_a_ports or protocols in topology file {}", __func__,
-                        topoPath);
+                    HCCL_VM_ERROR("edge has invalid local_a, local_a_ports or protocols in topology file {}", topoPath);
                     valid = false;
                     break;
                 }
@@ -1432,7 +1422,7 @@ bool RankTable::LoadTopologyIntoRankList()
                 if (std::any_of(topoEdge.protocols.begin(), topoEdge.protocols.end(), [](const std::string& protocol) {
                         return !IsSupportedProtocol(protocol);
                     })) {
-                    HCCL_VM_ERROR("{}: edge has unsupported protocol in topology file {}", __func__, topoPath);
+                    HCCL_VM_ERROR("edge has unsupported protocol in topology file {}", topoPath);
                     valid = false;
                     break;
                 }
@@ -1441,16 +1431,14 @@ bool RankTable::LoadTopologyIntoRankList()
                     if (!edge.contains("local_b") || !edge["local_b"].is_number_unsigned()
                         || !ParseUniqueStringList(edge, "local_b_ports", topoEdge.localBPorts)) {
                         HCCL_VM_ERROR(
-                            "{}: peer-to-peer edge has invalid local_b or local_b_ports in topology file {}", __func__,
-                            topoPath);
+                            "peer-to-peer edge has invalid local_b or local_b_ports in topology file {}", topoPath);
                         valid = false;
                         break;
                     }
                     topoEdge.localB = edge["local_b"].get<uint32_t>();
                     if (topoEdge.localA == topoEdge.localB) {
                         HCCL_VM_ERROR(
-                            "{}: peer-to-peer edge uses the same local ID at both ends in topology file {}", __func__,
-                            topoPath);
+                            "peer-to-peer edge uses the same local ID at both ends in topology file {}", topoPath);
                         valid = false;
                         break;
                     }
@@ -1462,8 +1450,7 @@ bool RankTable::LoadTopologyIntoRankList()
                 } else if (positionName == "HOST") {
                     topoEdge.position = TopoAddressPosition::HOST;
                 } else {
-                    HCCL_VM_ERROR(
-                        "{}: unsupported position '{}' in topology file {}", __func__, positionName, topoPath);
+                    HCCL_VM_ERROR("unsupported position '{}' in topology file {}", positionName, topoPath);
                     valid = false;
                     break;
                 }
@@ -1475,8 +1462,8 @@ bool RankTable::LoadTopologyIntoRankList()
                 if (topoEdge.linkType == TopoLinkType::PEER_TO_PEER) {
                     if (instanceGroup.hasPeerToPeer && instanceGroup.peerToPeerType != topoEdge.topoType) {
                         HCCL_VM_ERROR(
-                            "{}: topology instance {:d} on layer {:d} has conflicting peer-to-peer types in {}",
-                            __func__, topoEdge.topoInstanceId, topoEdge.netLayer, topoPath);
+                            "topology instance {:d} on layer {:d} has conflicting peer-to-peer types in {}",
+                            topoEdge.topoInstanceId, topoEdge.netLayer, topoPath);
                         valid = false;
                         break;
                     }
@@ -1488,8 +1475,8 @@ bool RankTable::LoadTopologyIntoRankList()
                 } else {
                     if (instanceGroup.hasPeerToNetwork && instanceGroup.peerToNetworkType != topoEdge.topoType) {
                         HCCL_VM_ERROR(
-                            "{}: topology instance {:d} on layer {:d} has conflicting peer-to-network types in {}",
-                            __func__, topoEdge.topoInstanceId, topoEdge.netLayer, topoPath);
+                            "topology instance {:d} on layer {:d} has conflicting peer-to-network types in {}",
+                            topoEdge.topoInstanceId, topoEdge.netLayer, topoPath);
                         valid = false;
                         break;
                     }
@@ -1572,17 +1559,17 @@ bool RankTable::LoadTopologyIntoRankList()
             }
 
             HCCL_VM_INFO(
-                "{}: topology file loaded into rank list, path={}, "
+                "topology file loaded into rank list, path={}, "
                 "topology instances={:d}, edges={:d}, assignments={:d}",
-                __func__, topoPath, topoInstanceTypes.size(), topoEdgeList.size(), edgeAssignmentCount);
+                topoPath, topoInstanceTypes.size(), topoEdgeList.size(), edgeAssignmentCount);
             m_topoInstanceTypes = std::move(topoInstanceTypes);
             return true;
         } catch (const json::exception& e) {
-            HCCL_VM_ERROR("{}: failed to parse topology file {}: {}", __func__, topoPath, e.what());
+            HCCL_VM_ERROR("failed to parse topology file {}: {}", topoPath, e.what());
         }
     }
 
-    HCCL_VM_ERROR("{}: failed to load topology file for topology instance query", __func__);
+    HCCL_VM_ERROR("failed to load topology file for topology instance query");
     return false;
 }
 
@@ -1631,7 +1618,7 @@ bool RankTable::ParseFromJsonString(const std::string& jsonStr)
     try {
         rankTable = json::parse(jsonStr);
         if (!rankTable.is_object()) {
-            HCCL_VM_ERROR("{}: rank table root is not a JSON object", __func__);
+            HCCL_VM_ERROR("rank table root is not a JSON object");
             return false;
         }
 
@@ -1641,7 +1628,7 @@ bool RankTable::ParseFromJsonString(const std::string& jsonStr)
         } else if (rankTable.contains("rank_list")) {
             rankSize = static_cast<uint32_t>(rankTable["rank_list"].size());
         } else {
-            HCCL_VM_ERROR("{}: rank table missing both 'rank_count' and 'rank_list'", __func__);
+            HCCL_VM_ERROR("rank table missing both 'rank_count' and 'rank_list'");
             return false;
         }
 
@@ -1657,13 +1644,13 @@ bool RankTable::ParseFromJsonString(const std::string& jsonStr)
 
                 if (entry.contains("level_list")) {
                     if (!entry["level_list"].is_array()) {
-                        HCCL_VM_ERROR("{}: level_list of rank {:d} is not an array", __func__, info.rankId);
+                        HCCL_VM_ERROR("level_list of rank {:d} is not an array", info.rankId);
                         return false;
                     }
 
                     for (const auto& levelEntry : entry["level_list"]) {
                         if (!levelEntry.is_object() || !levelEntry.contains("net_layer")) {
-                            HCCL_VM_ERROR("{}: invalid level_list entry found for rank {:d}", __func__, info.rankId);
+                            HCCL_VM_ERROR("invalid level_list entry found for rank {:d}", info.rankId);
                             return false;
                         }
 
@@ -1676,8 +1663,8 @@ bool RankTable::ParseFromJsonString(const std::string& jsonStr)
                         if (levelEntry.contains("rank_addr_list")) {
                             if (!levelEntry["rank_addr_list"].is_array()) {
                                 HCCL_VM_ERROR(
-                                    "{}: rank_addr_list of rank {:d} on layer {:d} is not an array", __func__,
-                                    info.rankId, levelInfo.netLayer);
+                                    "rank_addr_list of rank {:d} on layer {:d} is not an array", info.rankId,
+                                    levelInfo.netLayer);
                                 return false;
                             }
                             for (const auto& addressEntry : levelEntry["rank_addr_list"]) {
@@ -1685,8 +1672,8 @@ bool RankTable::ParseFromJsonString(const std::string& jsonStr)
                                     || !addressEntry["addr"].is_string() || !addressEntry.contains("addr_type")
                                     || !addressEntry["addr_type"].is_string()) {
                                     HCCL_VM_ERROR(
-                                        "{}: invalid rank address found for rank {:d} on layer {:d}", __func__,
-                                        info.rankId, levelInfo.netLayer);
+                                        "invalid rank address found for rank {:d} on layer {:d}", info.rankId,
+                                        levelInfo.netLayer);
                                     return false;
                                 }
 
@@ -1697,8 +1684,8 @@ bool RankTable::ParseFromJsonString(const std::string& jsonStr)
                                 if (addressInfo.address.empty()
                                     || !ParseUniqueStringList(addressEntry, "ports", addressInfo.ports)) {
                                     HCCL_VM_ERROR(
-                                        "{}: rank address has empty addr or invalid ports for rank {:d} on layer {:d}",
-                                        __func__, info.rankId, levelInfo.netLayer);
+                                        "rank address has empty addr or invalid ports for rank {:d} on layer {:d}",
+                                        info.rankId, levelInfo.netLayer);
                                     return false;
                                 }
                                 levelInfo.rankAddressList.push_back(std::move(addressInfo));
@@ -1715,12 +1702,11 @@ bool RankTable::ParseFromJsonString(const std::string& jsonStr)
         m_rankSize = rankSize;
         m_rankList = std::move(rankList);
     } catch (const json::exception& e) {
-        HCCL_VM_ERROR("{}: failed to parse rank table json: {}", __func__, e.what());
+        HCCL_VM_ERROR("failed to parse rank table json: {}", e.what());
         return false;
     }
 
-    HCCL_VM_INFO(
-        "{}: rank table loaded, rankSize={:d}, rankList entries={:d}", __func__, m_rankSize, m_rankList.size());
+    HCCL_VM_INFO("rank table loaded, rankSize={:d}, rankList entries={:d}", m_rankSize, m_rankList.size());
     return true;
 }
 
@@ -1773,17 +1759,17 @@ HcclResult EngineCtxRegistry::Create(uint64_t commId, const char* ctxTag, CommEn
     if (engine == COMM_ENGINE_CPU || engine == COMM_ENGINE_CPU_TS || engine == COMM_ENGINE_CCU) {
         devAddr = calloc(1, static_cast<size_t>(size));
         if (devAddr == nullptr) {
-            HCCL_VM_ERROR("{}: malloc failed, size={:d}", __func__, size);
+            HCCL_VM_ERROR("malloc failed, size={:d}", size);
             return HCCL_E_MEMORY;
         }
     } else if (engine == COMM_ENGINE_AICPU || engine == COMM_ENGINE_AICPU_TS || engine == COMM_ENGINE_AIV) {
         aclError aclRet = aclrtMalloc(&devAddr, static_cast<size_t>(size), ACL_MEM_MALLOC_HUGE_FIRST);
         if (aclRet != ACL_SUCCESS || devAddr == nullptr) {
-            HCCL_VM_ERROR("{}: aclrtMalloc failed, ret={:d}, size={:d}", __func__, static_cast<int>(aclRet), size);
+            HCCL_VM_ERROR("aclrtMalloc failed, ret={:d}, size={:d}", static_cast<int>(aclRet), size);
             return HCCL_E_MEMORY;
         }
     } else {
-        HCCL_VM_ERROR("{}: unsupported engine={:d}", __func__, static_cast<int>(engine));
+        HCCL_VM_ERROR("unsupported engine={:d}", static_cast<int>(engine));
         return HCCL_E_PARA;
     }
 
@@ -1791,7 +1777,7 @@ HcclResult EngineCtxRegistry::Create(uint64_t commId, const char* ctxTag, CommEn
     auto existing = m_map.find(key);
     if (existing != m_map.end()) {
         HCCL_VM_WARN(
-            "{}: duplicate ctx, replace old addr={:p}, commId={:d}, engine={:d}", __func__,
+            "duplicate ctx, replace old addr={:p}, commId={:d}, engine={:d}",
             reinterpret_cast<void*>(existing->second.addr), commId, static_cast<int>(engine));
         ReleaseCtxAddr(existing->second.addr, existing->second.engine);
     }
@@ -1858,7 +1844,7 @@ HcclResult EngineCtxRegistry::Copy(
         aclError aclRet = aclrtMemcpy(
             dstPtr, static_cast<size_t>(size), srcCtx, static_cast<size_t>(size), ACL_MEMCPY_HOST_TO_DEVICE);
         if (aclRet != ACL_SUCCESS) {
-            HCCL_VM_ERROR("{}: aclrtMemcpy H2D failed, ret={:d}", __func__, static_cast<int>(aclRet));
+            HCCL_VM_ERROR("aclrtMemcpy H2D failed, ret={:d}", static_cast<int>(aclRet));
             return HCCL_E_INTERNAL;
         }
     } else {
@@ -1877,7 +1863,7 @@ HcclResult EngineCtxRegistry::Copy(
 uint32_t EngineCtxRegistry::Destroy(uint64_t commId, uint64_t ctxTag, uint64_t engineVal)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
-    HCCL_VM_INFO("{}: ctxTag={:d}", __func__, ctxTag);
+    HCCL_VM_INFO("ctxTag={:d}", ctxTag);
     auto it = m_map.find(EngineCtxKey{commId, ctxTag, engineVal});
     if (it == m_map.end()) {
         return 0;
@@ -1889,7 +1875,7 @@ uint32_t EngineCtxRegistry::Destroy(uint64_t commId, uint64_t ctxTag, uint64_t e
 
 void EngineCtxRegistry::DestroyByCommId(uint64_t commId)
 {
-    HCCL_VM_INFO("{}: commId={:d}", __func__, commId);
+    HCCL_VM_INFO("commId={:d}", commId);
     std::lock_guard<std::mutex> lock(m_mutex);
     for (auto it = m_map.begin(); it != m_map.end();) {
         if (it->second.commId == commId) {
@@ -1903,7 +1889,6 @@ void EngineCtxRegistry::DestroyByCommId(uint64_t commId)
 
 void EngineCtxRegistry::ResetAll()
 {
-    HCCL_VM_INFO("{}", __func__);
     std::lock_guard<std::mutex> lock(m_mutex);
     for (auto& kv : m_map) {
         ReleaseCtxAddr(kv.second.addr, kv.second.engine);

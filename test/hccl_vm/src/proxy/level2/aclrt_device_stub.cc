@@ -80,7 +80,7 @@ static void InitRuntimePlatformInfoFromDevice(const sim::runtime::Device& device
     // 仅在显式启用 PyTorch 时补调平台信息初始化。
     const char* enablePytorch = std::getenv("HCCL_VM_ENABLE_PYTORCH");
     if (enablePytorch == nullptr || std::strcmp(enablePytorch, "1") != 0) {
-        HCCL_VM_INFO("HCCL_VM_ENABLE_PYTORCH not set, skip platform info init");
+        HCCL_VM_INFO("HCCL_VM_ENABLE_PYTORCH not set, skipping platform info init");
         return;
     }
     if (device.soc_version[0] == '\0') {
@@ -162,7 +162,7 @@ aclError aclrtSetDevice(int32_t deviceId)
                 HCCL_VM_ERROR("Request PIPE_CMD_SET_DEV_ID failed.");
                 return ACL_ERROR_INVALID_PARAM;
             }
-            HCCL_VM_INFO("device rank id: {:d}, deviceKey: {:d}, set to sub process", rankId, deviceKey);
+            HCCL_VM_INFO("device rank id: {:d}, deviceKey: {:d}, set to subprocess", rankId, deviceKey);
         }
 
         sim::runtime::Runner runner{};
@@ -851,7 +851,7 @@ aclError aclrtDevicePeerAccessStatus(int32_t deviceId, int32_t peerDeviceId, int
 
 aclError aclInit(const char* configPath)
 {
-    HCCL_VM_INFO("-----[acl start]----------");
+    HCCL_VM_INFO("start");
     // rank 进程在初始化边界各自把 RLIMIT_NOFILE/NPROC 软限抬到硬限：大规模建链
     // fd 需求远超默认软限 1024，触顶会让尾部 rank 建链失败（hcclRet 19）。不依赖
     // host/mpirun 的继承（双保险）；进程级、无需特权、退出即消失、不落系统。
@@ -863,7 +863,7 @@ aclError aclInit(const char* configPath)
     // 入口（ProcessStorageContext::AcquireReady + 已注册 simulator bootstrap）惰性
     // 建立本进程会话——等价迁移前 RunnerDB 惰性 singleton 的首次建连时机。
     if (sim::operation::EnsureProcessStorageSession() != 0) {
-        HCCL_VM_ERROR("aclInit failed to install the process storage session.");
+        HCCL_VM_ERROR("failed to install the process storage session.");
         return ACL_ERROR_INTERNAL_ERROR;
     }
 
@@ -878,7 +878,7 @@ aclError aclFinalize()
     // ctx not found）。进程 session 为 no-destroy process-lifetime，由本进程退出时
     // OS 统一回收；显式关闭只属于主控/device-arm/测试/换库等真实 owner。
     DumpResStatToCsv();
-    HCCL_VM_INFO("-----[acl finalize]----------");
+    HCCL_VM_INFO("finalize");
     // 进程级收尾：单进程多线程场景下需收掉全部 deviceKey 的 device 子进程。
     sim::DestroyAllAicpuProcMgrs();
     sim::DpuKernelLibManager::GetInstance().Cleanup();
@@ -1019,27 +1019,27 @@ aclError aclrtRegDeviceStateCallbackImpl(const char* regName, aclrtDeviceStateCa
 // rtXpuDevType 枚举值见 rts_device.h: RT_DEV_TYPE_DPU = 0, RT_DEV_TYPE_REV = 1
 rtError_t rtSetXpuDevice(uint32_t devType, const uint32_t devId)
 {
-    HCCL_VM_INFO("rtSetXpuDevice devType={}, devId={}", devType, devId);
+    HCCL_VM_INFO("devType={}, devId={}", devType, devId);
     if (devType != 0) {
-        HCCL_VM_WARN("rtSetXpuDevice: unsupported devType={}, currently only DPU(0) is supported", devType);
+        HCCL_VM_WARN("unsupported devType={}, currently only DPU(0) is supported", devType);
     }
     if (devId != 0) {
-        HCCL_VM_WARN("rtSetXpuDevice: currently devId=0 is supported, got devId={}", devId);
+        HCCL_VM_WARN("currently devId=0 is supported, got devId={}", devId);
     }
     return RT_ERROR_NONE;
 }
 
 rtError_t rtResetXpuDevice(uint32_t devType, const uint32_t devId)
 {
-    HCCL_VM_INFO("rtResetXpuDevice devType={}, devId={}", devType, devId);
+    HCCL_VM_INFO("devType={}, devId={}", devType, devId);
     return RT_ERROR_NONE;
 }
 
 rtError_t rtGetXpuDevCount(uint32_t devType, uint32_t* devCount)
 {
-    HCCL_VM_INFO("rtGetXpuDevCount devType={}", devType);
+    HCCL_VM_INFO("devType={}", devType);
     if (devCount == nullptr) {
-        HCCL_VM_ERROR("rtGetXpuDevCount: devCount is null");
+        HCCL_VM_ERROR("devCount is null");
         return ACL_ERROR_INVALID_PARAM;
     }
     *devCount = 1;

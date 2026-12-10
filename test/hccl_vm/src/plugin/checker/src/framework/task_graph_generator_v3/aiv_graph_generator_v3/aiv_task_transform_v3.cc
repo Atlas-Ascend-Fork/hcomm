@@ -108,23 +108,6 @@ namespace TaskGraphGeneratorV3 {
             }
         };
 
-        struct FlagCellKey {
-            DeviceId flagOwnerDevice{INVALID_DEVICE_ID};
-            uint64_t launchIdx{0};
-            uint64_t commInfoOffset{0};
-
-            bool operator<(const FlagCellKey& rhs) const
-            {
-                if (flagOwnerDevice != rhs.flagOwnerDevice) {
-                    return flagOwnerDevice < rhs.flagOwnerDevice;
-                }
-                if (launchIdx != rhs.launchIdx) {
-                    return launchIdx < rhs.launchIdx;
-                }
-                return commInfoOffset < rhs.commInfoOffset;
-            }
-        };
-
         struct FlagCellState {
             int32_t currentValue{0};
             std::vector<NodeId> producerNodes;
@@ -162,6 +145,7 @@ namespace TaskGraphGeneratorV3 {
             position.operatorId = operatorId;
             position.commHash = sourcePosition.commHash;
             position.opIter = sourcePosition.opIter;
+            position.isAivSendRecv = sourcePosition.isAivSendRecv;
             const CheckerParam param = storage == nullptr ? CheckerParam{} : storage->GetCheckerParam(operatorId);
             position.commId = param.commId;
             position.deviceId = deviceId;
@@ -230,9 +214,9 @@ namespace TaskGraphGeneratorV3 {
                               event.srcPipe,     event.dstPipe,      event.eventId};
         }
 
-        FlagCellKey MakeFlagCellKey(const TaskNode& node, const AivFlagSync& flag)
+        AivFlagCellKey MakeFlagCellKey(const TaskNode& node, const AivFlagSync& flag)
         {
-            return FlagCellKey{flag.flagOwnerDevice, node.GetPosition().launchIdx, flag.commInfoOffset};
+            return MakeAivFlagCellKey(node.GetPosition(), flag.flagOwnerDevice, flag.commInfoOffset);
         }
 
         std::unique_ptr<TaskNode> TranslateAivRuntimeTask(const AivRuntimeTaskV3& task)
@@ -2439,7 +2423,7 @@ namespace TaskGraphGeneratorV3 {
                 return HCCL_E_PTR;
             }
 
-            std::map<FlagCellKey, FlagCellState> flagStates;
+            std::map<AivFlagCellKey, FlagCellState> flagStates;
             std::deque<NodeId> readyQueue;
             std::set<NodeId> queued;
             std::set<NodeId> executed;

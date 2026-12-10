@@ -28,6 +28,7 @@
 #include "binary_data_operator.h"
 #include "runtime_state/db_sim_communicator.h"
 #include "ccu_base_resolver.h"
+#include "checker_def.h"
 #include "error_codes.h"
 #include "sim_log.h"
 
@@ -94,13 +95,48 @@ namespace {
         return true;
     }
 
-    bool ReadBatchSendRecvExtInfo(const std::vector<uint8_t>& data, BatchSendRecvRankParam& param)
+    bool ReadBatchSendRecvItems(
+        const std::vector<uint8_t>& data, uint32_t rankSize,
+        std::vector<sim::operation::BatchSendRecvItemRecord>& items)
     {
-        if (data.size() != sizeof(uint32_t)) {
+        if (data.size() % sizeof(sim::operation::BatchSendRecvItemRecord) != 0) {
             return false;
         }
-        std::memcpy(&param.itemNum, data.data(), sizeof(param.itemNum));
+        items.reserve(data.size() / sizeof(sim::operation::BatchSendRecvItemRecord));
+        size_t offset = 0;
+        while (offset < data.size()) {
+            sim::operation::BatchSendRecvItemRecord item{};
+            if (!ReadExtValue(data, offset, item) || item.remoteRank >= rankSize
+                || (item.direction != HCCL_SEND && item.direction != HCCL_RECV)
+                || item.dataType >= HCCL_DATA_TYPE_RESERVED) {
+                return false;
+            }
+            const uint64_t width = CHECK_SIZE_TABLE[item.dataType];
+            if (width == 0 || item.count > UINT64_MAX / width || item.bytes != item.count * width
+                || (item.bytes != 0 && (item.address == 0 || item.bytes > UINT64_MAX - item.address))) {
+                return false;
+            }
+            items.push_back(item);
+        }
         return true;
+    }
+
+    void RegisterBatchBuffer(std::map<uint64_t, MemBlock>& buffers, uint64_t begin, uint64_t size, BufferType type)
+    {
+        uint64_t end = begin + size;
+        auto next = buffers.lower_bound(begin);
+        if (next != buffers.begin()) {
+            const auto previous = std::prev(next);
+            if (previous->first + previous->second.size >= begin) {
+                next = previous;
+                begin = previous->first;
+            }
+        }
+        while (next != buffers.end() && next->first <= end) {
+            end = std::max(end, next->first + next->second.size);
+            next = buffers.erase(next);
+        }
+        buffers.emplace_hint(next, begin, MemBlock{begin, end - begin, type, 0});
     }
 
     HcclResult FinalizeVDataDes(CheckerParam& checkerParam, bool isAllGatherV)
@@ -147,7 +183,9 @@ namespace {
         for (uint64_t count : finalCounts) {
             displs.push_back(offset);
             if (count > std::numeric_limits<uint64_t>::max() - offset) {
-                HCCL_VM_ERROR("{} V count prefix sum overflows uint64", isAllGatherV ? "AllGather" : "ReduceScatter");
+                HCCL_VM_ERROR(
+                    "{} V count prefix sum overflows uint64: offset={} + count={}",
+                    isAllGatherV ? "AllGather" : "ReduceScatter", offset, count);
                 return HcclResult::HCCL_E_PARA;
             }
             offset += count;
@@ -158,40 +196,6 @@ namespace {
         checkerParam.vDataDes.count = rankSize;
         checkerParam.vDataDes.counts = std::move(finalCounts);
         checkerParam.vDataDes.displs = std::move(displs);
-        return HcclResult::HCCL_SUCCESS;
-    }
-
-    HcclResult FinalizeBatchSendRecvRing(CheckerParam& checkerParam)
-    {
-        const uint32_t rankSize = checkerParam.rankSize;
-        if (rankSize < 2 || checkerParam.batchSendRecvRankParams.size() != rankSize) {
-            HCCL_VM_ERROR(
-                "Invalid BatchSendRecv ring report set, rankSize={}, reportedRanks={}", rankSize,
-                checkerParam.batchSendRecvRankParams.size());
-            return HcclResult::HCCL_E_PARA;
-        }
-
-        const uint64_t peerCount = checkerParam.batchSendRecvRankParams[0].peerCount;
-        const HcclDataType dataType = checkerParam.batchSendRecvRankParams[0].dataType;
-        for (uint32_t rankId = 0; rankId < rankSize; ++rankId) {
-            const BatchSendRecvRankParam& current = checkerParam.batchSendRecvRankParams[rankId];
-            const uint32_t expectedSendPeer = (rankId + 1U) % rankSize;
-            const uint32_t expectedRecvPeer = (rankId + rankSize - 1U) % rankSize;
-            if (current.itemNum != 2 || current.peerCount != peerCount || current.dataType != dataType
-                || current.sendPeer != expectedSendPeer || current.recvPeer != expectedRecvPeer) {
-                HCCL_VM_ERROR(
-                    "Invalid BatchSendRecv ring parameters at rank {}: itemNum={}, peerCount={}, "
-                    "dataType={}, sendPeer={}, recvPeer={}; expected itemNum=2, peerCount={}, dataType={}, "
-                    "sendPeer={}, recvPeer={}",
-                    rankId, current.itemNum, current.peerCount, static_cast<uint32_t>(current.dataType),
-                    current.sendPeer, current.recvPeer, peerCount, static_cast<uint32_t>(dataType), expectedSendPeer,
-                    expectedRecvPeer);
-                return HcclResult::HCCL_E_PARA;
-            }
-        }
-
-        checkerParam.dataCount = peerCount;
-        checkerParam.dataType = dataType;
         return HcclResult::HCCL_SUCCESS;
     }
 
@@ -279,7 +283,6 @@ void StorageManager::Reset(bool clearMemLayout)
     m_current_op_iter = 0;
     m_synData = HcclVmSynData{};
     m_instrData = HcclVmInstrData{};
-    HCCL_VM_INFO("ZHF==Reset instrData");
     m_taskMeataData = HcclVmTaskMetaData{};
     devType_ = DevType::DEV_TYPE_COUNT;
     g_allRankChannelInfo.clear();
@@ -326,6 +329,20 @@ uint32_t StorageManager::GetCurrentOpIter() const
     return m_current_op_iter;
 }
 
+const std::map<uint64_t, MemBlock>& StorageManager::GetCurrentOpInputBuffers(DeviceId deviceId) const
+{
+    static const std::map<uint64_t, MemBlock> empty;
+    if (m_currentOpLayout == nullptr) {
+        return empty;
+    }
+    const auto device = m_currentOpLayout->find(deviceId);
+    if (device == m_currentOpLayout->end()) {
+        return empty;
+    }
+    const auto input = device->second.find(BufferType::INPUT);
+    return input == device->second.end() ? empty : input->second;
+}
+
 HcclResult StorageManager::Trans2CheckerParam(sim::operation::OpDetailTab& detailTab, ::OpDetails& detail)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -347,12 +364,12 @@ HcclResult StorageManager::Trans2CheckerParam(sim::operation::OpDetailTab& detai
     devType_ = static_cast<DevType>(detailTab.devType);
     auto vRankParams = std::move(m_checker_param.vRankParams);
     auto sendRecvPairs = std::move(m_checker_param.sendRecvPairs);
-    auto batchSendRecvRankParams = std::move(m_checker_param.batchSendRecvRankParams);
+    auto batchSendRecvItems = std::move(m_checker_param.batchSendRecvItems);
     const CheckerParam previousParam = m_checker_param;
     m_checker_param = CheckerParam{};
     m_checker_param.vRankParams = std::move(vRankParams);
     m_checker_param.sendRecvPairs = std::move(sendRecvPairs);
-    m_checker_param.batchSendRecvRankParams = std::move(batchSendRecvRankParams);
+    m_checker_param.batchSendRecvItems = std::move(batchSendRecvItems);
     m_checker_param.cmdType = static_cast<HcclCMDType>(detail.opType);
     m_checker_param.rankSize = detailTab.rankSize;
     m_checker_param.deviceId = detailTab.deviceId;
@@ -396,7 +413,7 @@ HcclResult StorageManager::Trans2CheckerParam(sim::operation::OpDetailTab& detai
             return HcclResult::HCCL_E_PARA;
         }
         seen = true;
-        // A group contains both entry types; use SEND as the canonical group type.
+        // 同一算子组包含发送和接收两类记录，组类型统一为 SEND。
         m_checker_param.cmdType = HcclCMDType::HCCL_CMD_SEND;
     }
     if (curCmdType == HcclCMDType::HCCL_CMD_BATCH_SEND_RECV) {
@@ -404,36 +421,21 @@ HcclResult StorageManager::Trans2CheckerParam(sim::operation::OpDetailTab& detai
             HCCL_VM_ERROR("Invalid BatchSendRecv rank id {}, rankSize={}", detailTab.rankId, detailTab.rankSize);
             return HcclResult::HCCL_E_PARA;
         }
-        if (m_checker_param.batchSendRecvRankParams.size() < detailTab.rankSize) {
-            m_checker_param.batchSendRecvRankParams.resize(detailTab.rankSize);
+        std::vector<sim::operation::BatchSendRecvItemRecord> items;
+        if (m_checker_param.batchSendRecvItems.count(detailTab.rankId) != 0
+            || !ReadBatchSendRecvItems(detailTab.opExtInfo, detailTab.rankSize, items)) {
+            HCCL_VM_ERROR("Invalid BatchSendRecv item list, rankId={}, opDetailId={}", detailTab.rankId, detailTab.id);
+            return HCCL_E_PARA;
         }
-        if (m_checker_param.batchSendRecvRankParams[detailTab.rankId].itemNum != 0) {
-            HCCL_VM_ERROR("Duplicate BatchSendRecv parameter report from rank {}", detailTab.rankId);
-            return HcclResult::HCCL_E_PARA;
+        auto& layout = m_op_mem_layout[{m_current_comm_name, m_current_comm_hash}][m_current_op_iter];
+        for (const auto& item : items) {
+            if (item.bytes != 0) {
+                const BufferType type = item.direction == HCCL_SEND ? BufferType::INPUT : BufferType::OUTPUT;
+                RegisterBatchBuffer(layout[detailTab.deviceId][type], item.address, item.bytes, type);
+            }
         }
-
-        BatchSendRecvRankParam rankParam;
-        if (!ReadBatchSendRecvExtInfo(detailTab.opExtInfo, rankParam)) {
-            HCCL_VM_ERROR(
-                "Invalid BatchSendRecv opExtInfo, rankId={}, payloadSize={}", detailTab.rankId,
-                detailTab.opExtInfo.size());
-            return HcclResult::HCCL_E_PARA;
-        }
-        const uint32_t expectedSendPeer = (detailTab.rankId + 1U) % detailTab.rankSize;
-        const uint32_t expectedRecvPeer = (detailTab.rankId + detailTab.rankSize - 1U) % detailTab.rankSize;
-        if (detailTab.rankSize < 2 || rankParam.itemNum != 2 || detailTab.dstRank != expectedSendPeer
-            || detailTab.srcRank != expectedRecvPeer) {
-            HCCL_VM_ERROR(
-                "BatchSendRecv is not a valid ring at rank {}: itemNum={}, rankSize={}, "
-                "sendPeer={}, recvPeer={}",
-                detailTab.rankId, rankParam.itemNum, detailTab.rankSize, detailTab.dstRank, detailTab.srcRank);
-            return HcclResult::HCCL_E_PARA;
-        }
-        rankParam.peerCount = detail.opV1.count;
-        rankParam.dataType = static_cast<HcclDataType>(detail.dataType);
-        rankParam.sendPeer = detailTab.dstRank;
-        rankParam.recvPeer = detailTab.srcRank;
-        m_checker_param.batchSendRecvRankParams[detailTab.rankId] = rankParam;
+        m_checker_param.batchSendRecvItems.emplace(detailTab.rankId, std::move(items));
+        return HCCL_SUCCESS;
     }
 
     const bool isVOp
@@ -491,7 +493,7 @@ HcclResult StorageManager::Trans2CheckerParam(sim::operation::OpDetailTab& detai
         m_checker_param.all2AllDataDes.sendCountMatrix = currentMatrix;
     }
 
-    HCCL_VM_INFO("opIter={}, rankId={}", detailTab.opIter, detailTab.rankId);
+    HCCL_VM_INFO("Converted op detail to checker param, opIter={}, rankId={}", detailTab.opIter, detailTab.rankId);
     return HcclResult::HCCL_SUCCESS;
 }
 
@@ -505,7 +507,13 @@ HcclResult StorageManager::FinalizeOpGroup()
         case HcclCMDType::HCCL_CMD_REDUCE_SCATTER_V:
             return FinalizeVDataDes(m_checker_param, false);
         case HcclCMDType::HCCL_CMD_BATCH_SEND_RECV:
-            return FinalizeBatchSendRecvRing(m_checker_param);
+            if (m_checker_param.batchSendRecvItems.size() != m_checker_param.rankSize) {
+                HCCL_VM_ERROR(
+                    "Incomplete BatchSendRecv rank reports, rankSize={}, reportedRanks={}", m_checker_param.rankSize,
+                    m_checker_param.batchSendRecvItems.size());
+                return HCCL_E_PARA;
+            }
+            return HCCL_SUCCESS;
         case HcclCMDType::HCCL_CMD_SEND:
         case HcclCMDType::HCCL_CMD_RECEIVE:
             for (const auto& pair : m_checker_param.sendRecvPairs) {
@@ -644,7 +652,7 @@ void StorageManager::LoadRankMemLayout(
         memBlock.size = memInfo.inputSize;
         memBlock.globalOffset = 0; // 同一 rank 同类型 buffer 只有一个时 globalOffset 为 0。
         opLayout[deviceId][BufferType::INPUT][memInfo.inputAddr] = memBlock;
-        HCCL_VM_INFO(
+        HCCL_VM_DEBUG(
             "[Init MemLayout] deviceId={}, rankId={}, bufType={}, startAddr={}, size={}", deviceId, rankId,
             static_cast<int>(BufferType::INPUT), memInfo.inputAddr, memInfo.inputSize);
     }
@@ -656,7 +664,7 @@ void StorageManager::LoadRankMemLayout(
         memBlock.size = memInfo.outputSize;
         memBlock.globalOffset = 0; // 同一 rank 同类型 buffer 只有一个时 globalOffset 为 0。
         opLayout[deviceId][BufferType::OUTPUT][memInfo.outputAddr] = memBlock;
-        HCCL_VM_INFO(
+        HCCL_VM_DEBUG(
             "[Init MemLayout] deviceId={}, rankId={}, bufType={}, startAddr={}, size={}", deviceId, rankId,
             static_cast<int>(BufferType::OUTPUT), memInfo.outputAddr, memInfo.outputSize);
     }
@@ -668,7 +676,7 @@ void StorageManager::LoadRankMemLayout(
         memBlock.size = memInfo.cclSize;
         memBlock.globalOffset = 0; // CCL buffer 由通信域持有，并在该通信域的多个算子之间共享。
         cclLayout[deviceId][BufferType::CCL][memInfo.cclAddr] = memBlock;
-        HCCL_VM_INFO(
+        HCCL_VM_DEBUG(
             "[Init MemLayout] deviceId={}, rankId={}, bufType={}, startAddr={}, size={}", deviceId, rankId,
             static_cast<int>(BufferType::CCL), memInfo.cclAddr, memInfo.cclSize);
     }
@@ -693,7 +701,7 @@ void StorageManager::LoadRankMemLayout(
             m_dfx_counter_ranges.push_back(
                 DfxCounterRange{deviceId, memInfo.counterAddr, memInfo.counterDevAddr, memInfo.counterSize});
         }
-        HCCL_VM_INFO(
+        HCCL_VM_DEBUG(
             "[Init MemLayout] deviceId={}, rankId={}, bufType={}, startAddr={}, devMappedAddr={}, size={}", deviceId,
             rankId, static_cast<int>(BufferType::SCRATCH), memInfo.counterAddr, memInfo.counterDevAddr,
             memInfo.counterSize);
@@ -850,7 +858,8 @@ HcclResult StorageManager::LoadHcclVmTaskMetaData(std::vector<std::vector<sim::o
                 DecodeAndExpandTaskMeta(task.optaskMeta, taskMeataData.task_meta);
             } else {
                 HCCL_VM_WARN(
-                    "optaskMeta too small, src:{:d}, dst:{:d}", task.optaskMeta.size(), sizeof(HcclTaskMetaData));
+                    "optaskMeta too small, actual:{:d}, expected:{:d}", task.optaskMeta.size(),
+                    sizeof(HcclTaskMetaData));
             }
         }
     }

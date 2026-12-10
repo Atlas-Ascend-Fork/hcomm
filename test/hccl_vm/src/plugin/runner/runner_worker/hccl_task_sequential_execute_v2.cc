@@ -85,7 +85,9 @@ HcclVmResult SequentialExecutorV2::EnsureCcuResource()
         return HcclVmResult::HCCL_SIM_SUCCESS;
     }
     if (maxDeviceId > static_cast<uint32_t>(std::numeric_limits<int>::max())) {
-        HCCL_VM_ERROR("CCU device id {} exceeds resource manager index range", maxDeviceId);
+        HCCL_VM_ERROR(
+            "CCU device id {} exceeds resource manager index range (max {})", maxDeviceId,
+            std::numeric_limits<int>::max());
         return HcclVmResult::HCCL_SIM_E_INTERNAL;
     }
 

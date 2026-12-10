@@ -30,48 +30,72 @@ aclError aclrtSetDevice(int32_t deviceId);
 aclError aclrtResetDevice(int32_t deviceId);
 }
 
+/* 以下 fake 用于顶掉 level0 桩对真实建域/设备接口的依赖（-Wl,--unresolved-symbols
+ * 场景下这些符号由测试自身提供，桩只验证路由分支，不校验建域结果）。 */
+
+/** @brief 建域 fake：恒返回成功，用于隔离 level1 路由分支对真实 hcomm 的依赖。 */
 HcclResult HcclCommInitClusterInfo(const char* clusterInfo, uint32_t rank, HcclComm* comm) { return HCCL_SUCCESS; }
 
+/** @brief 带配置建域 fake：恒返回成功。 */
 HcclResult HcclCommInitClusterInfoConfig(const char* clusterInfo, uint32_t rank, HcclCommConfig* config, HcclComm* comm)
 {
     return HCCL_SUCCESS;
 }
 
+/** @brief 销毁通信域 fake：恒返回成功，避免用例残留 DB 句柄。 */
 HcclResult HcclCommDestroy(HcclComm comm) { return HCCL_SUCCESS; }
 
+/** @brief 设备选择 fake：恒返回 ACL_SUCCESS，桩不依赖真实设备。 */
 aclError aclrtSetDevice(int32_t deviceId) { return ACL_SUCCESS; }
 
+/** @brief 设备复位 fake：恒返回 ACL_SUCCESS。 */
 aclError aclrtResetDevice(int32_t deviceId) { return ACL_SUCCESS; }
 
 class HcclCommStubTest : public testing::Test {
 protected:
-    void SetUp() override {}
-    void TearDown() override { unsetenv("RANK_TABLE_FILE"); }
+    /**
+     * @brief 置 HCCL_VM_LEVEL=1，使 HcclGetRootInfo 走 level1 合成分支。
+     *
+     * 本测试 target 未链接 RunnerDB 存储后端，进程内无设备上下文
+     * （GetCurrDeviceId()==0），level1 分支据此确定性地返回 HCCL_E_INTERNAL。
+     * 放行真身 libhccl 的分支依赖完整 CANN 库链，无法在本 target 中构造。
+     */
+    void SetUp() override { setenv("HCCL_VM_LEVEL", "1", 1); }
+    /** @brief 清理 HCCL_VM_LEVEL 与 RANK_TABLE_FILE，避免泄漏到其它测试类。 */
+    void TearDown() override
+    {
+        unsetenv("HCCL_VM_LEVEL");
+        unsetenv("RANK_TABLE_FILE");
+    }
 };
 
-TEST_F(HcclCommStubTest, HcclGetRootInfo_BasicCall)
+/** @brief level1 无设备上下文时 HcclGetRootInfo 应返回 HCCL_E_INTERNAL（合成前置校验）。 */
+TEST_F(HcclCommStubTest, HcclGetRootInfo_Level1NoDevice_ReturnsInternal)
 {
     HcclRootInfo rootInfo = {0};
     HcclResult result = HcclGetRootInfo(&rootInfo);
-    EXPECT_EQ(result, HCCL_SUCCESS);
+    EXPECT_EQ(result, HCCL_E_INTERNAL);
 }
 
-TEST_F(HcclCommStubTest, HcclGetRootInfo_MultipleCalls)
+/** @brief level1 无设备时重复调用 HcclGetRootInfo：错误码稳定、无状态残留。 */
+TEST_F(HcclCommStubTest, HcclGetRootInfo_Level1NoDevice_MultipleCalls)
 {
     HcclRootInfo rootInfo1 = {0};
     HcclRootInfo rootInfo2 = {0};
 
-    EXPECT_EQ(HcclGetRootInfo(&rootInfo1), HCCL_SUCCESS);
-    EXPECT_EQ(HcclGetRootInfo(&rootInfo2), HCCL_SUCCESS);
+    EXPECT_EQ(HcclGetRootInfo(&rootInfo1), HCCL_E_INTERNAL);
+    EXPECT_EQ(HcclGetRootInfo(&rootInfo2), HCCL_E_INTERNAL);
 }
 
+/** @brief HcclGetRootInfo 传空指针不应崩溃。 */
 TEST_F(HcclCommStubTest, HcclGetRootInfo_NullPointer)
 {
-    // This should not crash, but behavior is undefined
-    // We just test that it doesn't throw
+    // level1 分支先校验设备上下文再解引用 rootInfo：无设备时提前返回错误码，
+    // 空指针不会被触碰。仅验证不崩溃（返回值本身由上面两个用例断言）。
     EXPECT_NO_THROW(HcclGetRootInfo(nullptr));
 }
 
+/** @brief 未设 RANK_TABLE_FILE 时调用 HcclCommInitRootInfo：仅验证不抛异常。 */
 TEST_F(HcclCommStubTest, HcclCommInitRootInfo_NoEnvVar)
 {
     unsetenv("RANK_TABLE_FILE");
@@ -82,6 +106,7 @@ TEST_F(HcclCommStubTest, HcclCommInitRootInfo_NoEnvVar)
     EXPECT_NO_THROW(HcclCommInitRootInfo(2, &rootInfo, 0, &comm));
 }
 
+/** @brief 设 RANK_TABLE_FILE（文件不存在）时调用 HcclCommInitRootInfo：仅验证不抛异常。 */
 TEST_F(HcclCommStubTest, HcclCommInitRootInfo_WithEnvVar)
 {
     setenv("RANK_TABLE_FILE", "/tmp/test_rank_table.json", 1);
@@ -90,6 +115,7 @@ TEST_F(HcclCommStubTest, HcclCommInitRootInfo_WithEnvVar)
     EXPECT_NO_THROW(HcclCommInitRootInfo(2, &rootInfo, 0, &comm));
 }
 
+/** @brief nRanks 1-8 遍历调用 HcclCommInitRootInfo：均不应抛异常。 */
 TEST_F(HcclCommStubTest, HcclCommInitRootInfo_DifferentNRanks)
 {
     HcclRootInfo rootInfo = {0};
@@ -100,6 +126,7 @@ TEST_F(HcclCommStubTest, HcclCommInitRootInfo_DifferentNRanks)
     }
 }
 
+/** @brief rank 0-7 遍历调用 HcclCommInitRootInfo：均不应抛异常。 */
 TEST_F(HcclCommStubTest, HcclCommInitRootInfo_DifferentRanks)
 {
     HcclRootInfo rootInfo = {0};
@@ -110,6 +137,7 @@ TEST_F(HcclCommStubTest, HcclCommInitRootInfo_DifferentRanks)
     }
 }
 
+/** @brief 未设 RANK_TABLE_FILE 时调用 HcclCommInitRootInfoConfig：仅验证不抛异常。 */
 TEST_F(HcclCommStubTest, HcclCommInitRootInfoConfig_NoEnvVar)
 {
     unsetenv("RANK_TABLE_FILE");
@@ -119,6 +147,7 @@ TEST_F(HcclCommStubTest, HcclCommInitRootInfoConfig_NoEnvVar)
     EXPECT_NO_THROW(HcclCommInitRootInfoConfig(2, &rootInfo, 0, &config, &comm));
 }
 
+/** @brief 设 RANK_TABLE_FILE（文件不存在）时调用 HcclCommInitRootInfoConfig：仅验证不抛异常。 */
 TEST_F(HcclCommStubTest, HcclCommInitRootInfoConfig_WithEnvVar)
 {
     setenv("RANK_TABLE_FILE", "/tmp/test_rank_table.json", 1);
@@ -128,6 +157,7 @@ TEST_F(HcclCommStubTest, HcclCommInitRootInfoConfig_WithEnvVar)
     EXPECT_NO_THROW(HcclCommInitRootInfoConfig(2, &rootInfo, 0, &config, &comm));
 }
 
+/** @brief nRanks 1-8 遍历调用 HcclCommInitRootInfoConfig：均不应抛异常。 */
 TEST_F(HcclCommStubTest, HcclCommInitRootInfoConfig_DifferentNRanks)
 {
     HcclRootInfo rootInfo = {0};
@@ -139,6 +169,7 @@ TEST_F(HcclCommStubTest, HcclCommInitRootInfoConfig_DifferentNRanks)
     }
 }
 
+/** @brief rank 0-7 遍历调用 HcclCommInitRootInfoConfig：均不应抛异常。 */
 TEST_F(HcclCommStubTest, HcclCommInitRootInfoConfig_DifferentRanks)
 {
     HcclRootInfo rootInfo = {0};
@@ -150,6 +181,7 @@ TEST_F(HcclCommStubTest, HcclCommInitRootInfoConfig_DifferentRanks)
     }
 }
 
+/** @brief nRanks 边界值（1 与 1024）调用 HcclCommInitRootInfo：不应抛异常。 */
 TEST_F(HcclCommStubTest, HcclCommInitRootInfo_BoundaryValues)
 {
     HcclRootInfo rootInfo = {0};

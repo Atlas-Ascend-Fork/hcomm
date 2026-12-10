@@ -964,7 +964,78 @@ topology:
 
 > **层级裁剪规则**：某层要在 ranktable 中出现，要求该层在 rootinfo 中分配了EID；
 > 通信域只涉及 **1个叶子节点**（server形态=1个server，POD形态=1个board）且不跨超节点时，`net_layer>=3` 不输出；
-> 单叶子节点的 net_layer 总层数 > 3 时，只保留编号最小的3层；跨超节点通信域不执行上述裁剪。
+> 非跨超节点通信域的 net_layer 超出 layer0~3 保留范围（即 `>3`）的层不输出，并打印 warning 日志提示；跨超节点通信域不执行上述裁剪。
+
+#### 4.3.5 hostfile 与 hltRankInfo（rankid 分配扩展）
+
+设计背景与完整规格见 [docs/rank_mapping_extension_design.md](docs/rank_mapping_extension_design.md)。
+两份可选配置分别控制 rankid 的**块顺序**与**逐 rank 映射**：
+
+**（1）hostfile —— 自定义 rankid 块顺序（对齐真机 mpirun hostfile 习惯）**
+
+```bash
+(hvm)$> hccl-vm mock-comm 128 --hostfile /path/to/hostfile
+```
+
+- 文件格式与 MPICH 一致：每行 `ip:rankNum`，支持 `#` 注释与空行；
+  **行序即全局 rankid 块顺序**（rankid 从 0 起按行连续分块），可实现
+  "同一超节点 rankid 不连续、跨超节点连续"等真机排布。
+- ip 为 host 身份：server 形态填 server 的 host IP；**POD 形态填 pod 级 host IP**
+  （`ip:64` 一行代表整个 POD，工具按 board 升序自动展开；POD 级 IP 由集群生成脚本
+  自动分配，网段 `AA.BB.255.0`）。POD 形态下填 board 级 IP 会报错。
+- 校验（fail-fast）：ip 必须属于已 `start` 的集群且在本通信域 yaml 中声明；ip 不重复；
+  **rankNum 必须严格等于 yaml 中该 host 的卡数**；hostfile 与 yaml 的叶子集合必须完全一致。
+- **与真机 mpirun 的差异**：本工具以通信域 yaml 为成员边界（hostfile 只决定顺序）。
+  真机允许 `mpirun -n` 小于 slots 总和（部分参与）；在本工具中如需部分 server/部分卡参与，
+  请先裁剪 yaml 的叶子声明或 ranks 列表，再使 hostfile 与之一致。
+- 不提供 `--hostfile` 时行为与历史版本完全一致（按 podId/serverId/boardId 升序分配）。
+
+**（2）hltRankInfo —— hlt 用例的 rankid↔device 显式映射**
+
+hlt 用例（`new_hlt_test_main` 等）通过 hltRankInfo 文件显式指定每个进程的
+`devId,rankId`，不走取余方式。仿真为单终端运行整个集群，需使用**一份全局文件**
+（真机为每 host 一份）：
+
+```
+8            ← 首行: 全局 rankSize
+0,0           ← 第 i 行(0起): devId,rankId; 行序 == MPI rank 序
+1,1
+0,3           ← rankId 允许乱序(如本行 MPI rank2 → hccl rankId 3)
+1,2
+...
+```
+
+- 文件发现规则：**仅消费 `HLT_RANK_INFO` 环境变量**（推荐 export 绝对路径）；变量配置且
+  文件可打开时进入 hlt 模式，变量未配置或文件不存在则为默认取余模式。
+  **不探测业务 cwd 下的 `./hltRankInfo`**——接口用例（`platform_test` 等）自身不使用
+  该文件，按"文件存在即 hlt 模式"判定会在文件残留时误判导致报错。
+  mock-comm 与业务进程都会打印判定出的模式与文件路径，两侧不一致时请检查环境变量。
+  注意 hlt 业务代码（`new_hlt_test_main` 等）仍硬编码读取 cwd 的 `./hltRankInfo`，
+  跑 hlt 用例时需同时放置该文件并 `export HLT_RANK_INFO` 指向它，保证两侧一致。
+- `devId` 为**仿真叶子口径**：server 形态 = server 内 logicId（0..卡数-1）；
+  POD 形态 = **board 内** logicId（0..7）。真机 POD host 文件（devId 0..63 全局口径）
+  须先用换算工具转换：
+  ```bash
+  python3 asset/convert_hlt_rank_info.py -o hltRankInfo --pod host0.txt host1.txt  # POD形态
+  python3 asset/convert_hlt_rank_info.py -o hltRankInfo host0.txt host1.txt        # server形态直接拼接
+  ```
+- mock-comm 校验（fail-fast）：行数==rankSize==通信域总卡数；rankId 为 [0,N) 排列；
+  devId 在所属叶子卡数范围内且同叶子内不重复。运行期业务传入的 devId 与文件不一致会直接报错。
+- **注意**：模式判定仅由 `HLT_RANK_INFO` 环境变量触发——运行 hccl_test 等非 hlt 用例前，
+  请确认未误设 `HLT_RANK_INFO`，否则按 hlt 模式解析。cwd 残留的 `./hltRankInfo` 不再
+  影响工具侧判定（但会被 hlt 业务代码读取，非 hlt 用例前仍建议清理）。
+  误设环境变量时 hccl_test 与 hlt 模式身份错配，**可能初始化失败甚至深层崩溃（coredump）
+  且无显性报错**——这是配置责任，请为 hccl_test 与 hlt 用例分别准备干净环境
+  （清除环境变量后重跑 `mock-comm`）。
+- hltRankInfo 与 `HCCL_VM_ENABLE_PYTORCH` 互斥，同时存在时 mock-comm 报错。
+
+**（3）相关说明**
+
+- `HCCL_VM_SERVER_INDEX`（pytorch 模式）的下标语义为**叶子序号**：提供 hostfile 时
+  即 hostfile 行序（POD 行展开后）的顺序，不提供时为 (podId, serverId, boardId) 升序。
+- 升级提示：Host 表结构已升级（新增 level/pod_id/srv_id 字段，Version 2→3），
+  旧安装库不兼容，升级后需重新执行 `hccl-vm start` 重建静态拓扑；
+  POD 级 host IP 需重新运行集群生成脚本（`generate_cluster_topo.sh`）产出。
 
 ### 4.4 hccl\_config.sh文件说明
 

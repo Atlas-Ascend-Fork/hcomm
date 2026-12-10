@@ -275,7 +275,7 @@ int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle chan
     using RealFunc = int32_t (*)(ThreadHandle, ChannelHandle, uint32_t);
     const auto realFn = reinterpret_cast<RealFunc>(sim::DlsymRealWithFallback(__func__, "libhcomm.so"));
     if (realFn == nullptr) {
-        HCCL_VM_ERROR("HcommChannelNotifyRecordOnThread dlsym failed");
+        HCCL_VM_ERROR("dlsym failed");
         return 1; // HCCL_E_PARA
     }
     if (!sim::IsEstimateMode()) {
@@ -294,7 +294,7 @@ int32_t HcommWriteWithNotifyOnThread(
     using RealFunc = int32_t (*)(ThreadHandle, ChannelHandle, void*, const void*, uint64_t, uint32_t);
     const auto realFn = reinterpret_cast<RealFunc>(sim::DlsymRealWithFallback(__func__, "libhcomm.so"));
     if (realFn == nullptr) {
-        HCCL_VM_ERROR("HcommWriteWithNotifyOnThread dlsym failed");
+        HCCL_VM_ERROR("dlsym failed");
         return 1;
     }
     if (!sim::IsEstimateMode()) {
@@ -312,7 +312,7 @@ int32_t HcommWriteWithNotifyNbiOnThread(
     using RealFunc = int32_t (*)(ThreadHandle, ChannelHandle, void*, const void*, uint64_t, uint32_t);
     const auto realFn = reinterpret_cast<RealFunc>(sim::DlsymRealWithFallback(__func__, "libhcomm.so"));
     if (realFn == nullptr) {
-        HCCL_VM_ERROR("HcommWriteWithNotifyNbiOnThread dlsym failed");
+        HCCL_VM_ERROR("dlsym failed");
         return 1;
     }
     if (!sim::IsEstimateMode()) {
@@ -330,7 +330,7 @@ HcommChannelNotifyWaitOnThread(ThreadHandle thread, ChannelHandle channel, uint3
     using RealFunc = int32_t (*)(ThreadHandle, ChannelHandle, uint32_t, uint32_t);
     const auto realFn = reinterpret_cast<RealFunc>(sim::DlsymRealWithFallback(__func__, "libhcomm.so"));
     if (realFn == nullptr) {
-        HCCL_VM_ERROR("HcommChannelNotifyWaitOnThread dlsym failed");
+        HCCL_VM_ERROR("dlsym failed");
         return 1;
     }
     if (!sim::IsEstimateMode()) {
@@ -349,7 +349,7 @@ HcommChannelNotifyWaitOnThreadWithDefaultTimeout(ThreadHandle thread, ChannelHan
     using RealFunc = int32_t (*)(ThreadHandle, ChannelHandle, uint32_t);
     const auto realFn = reinterpret_cast<RealFunc>(sim::DlsymRealWithFallback(__func__, "libhcomm.so"));
     if (realFn == nullptr) {
-        HCCL_VM_ERROR("HcommChannelNotifyWaitOnThreadWithDefaultTimeout dlsym failed");
+        HCCL_VM_ERROR("dlsym failed");
         return 1;
     }
     if (!sim::IsEstimateMode()) {
@@ -370,7 +370,7 @@ HcclResult HcclChannelAcquire(
     // torch_npu may load libhcomm.so with RTLD_LOCAL; resolve it explicitly if RTLD_NEXT fails.
     const auto realFn = reinterpret_cast<RealFunc>(sim::DlsymRealWithFallback(__func__, "libhcomm.so"));
     if (realFn == nullptr) {
-        HCCL_VM_ERROR("HcclChannelAcquire dlsym failed");
+        HCCL_VM_ERROR("dlsym failed");
         return HCCL_E_INTERNAL;
     }
     HcclResult ret = realFn(comm, engine, channelDescs, channelNum, channels);

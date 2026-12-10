@@ -148,45 +148,18 @@ protected:
         return payload;
     }
 
-    static std::vector<uint8_t> BuildBatchSendRecvPayload(uint32_t itemNum)
-    {
-        std::vector<uint8_t> payload;
-        payload.reserve(sizeof(itemNum));
-        AppendVParamField(payload, itemNum);
-        return payload;
-    }
-
-    HcclResult ReportBatchSendRecvRankWithParams(
-        uint32_t rankId, uint32_t rankSize, uint64_t peerCount, uint32_t itemNum, uint32_t sendPeer, uint32_t recvPeer,
-        HcclDataType dataType = HCCL_DATA_TYPE_INT32)
+    HcclResult ReportBatchSendRecvRank(uint32_t rankId, uint32_t rankSize, std::vector<uint8_t> payload)
     {
         sim::operation::OpDetailTab detailTab{};
         detailTab.rankId = rankId;
         detailTab.rankSize = rankSize;
-        detailTab.dstRank = sendPeer;
-        detailTab.srcRank = recvPeer;
-        detailTab.opExtInfo = BuildBatchSendRecvPayload(itemNum);
+        detailTab.deviceId = rankId;
+        detailTab.opExtInfo = std::move(payload);
 
         ::OpDetails detail{};
-        detail.opType = static_cast<uint16_t>(HcclCMDType::HCCL_CMD_BATCH_SEND_RECV);
-        detail.dataType = static_cast<uint16_t>(dataType);
-        detail.opV1.count = peerCount;
-        detail.opV1.dataType = static_cast<uint16_t>(dataType);
+        detail.opType = HCCL_CMD_BATCH_SEND_RECV;
+        detail.dataType = HCCL_DATA_TYPE_INT8;
         return StorageManager::GetInstance().Trans2CheckerParam(detailTab, detail);
-    }
-
-    HcclResult ReportBatchSendRecvRank(
-        uint32_t rankId, uint32_t rankSize, uint64_t peerCount, uint32_t itemNum,
-        HcclDataType dataType = HCCL_DATA_TYPE_INT32)
-    {
-        const uint32_t sendPeer = rankSize == 0 ? 0 : (rankId + 1U) % rankSize;
-        const uint32_t recvPeer = rankSize == 0 ? 0 : (rankId + rankSize - 1U) % rankSize;
-        return ReportBatchSendRecvRankWithParams(rankId, rankSize, peerCount, itemNum, sendPeer, recvPeer, dataType);
-    }
-
-    HcclResult ReportBatchSendRecvRank(uint32_t rankId, uint32_t rankSize, uint64_t peerCount)
-    {
-        return ReportBatchSendRecvRank(rankId, rankSize, peerCount, 2);
     }
 
     HcclResult ReportVRank(
@@ -482,102 +455,61 @@ TEST_F(StorageManagerCheckerTest, Trans2CheckerParam_StoresOperatorMainStream)
     EXPECT_FALSE(storage.GetMainStreamId(detailTab.deviceId, mainStreamId));
 }
 
-TEST_F(StorageManagerCheckerTest, FinalizeOpGroup_BatchSendRecvRingBuildsCanonicalParameters)
+TEST_F(StorageManagerCheckerTest, FinalizeOpGroup_BatchSendRecvReadsRecordsInApiOrder)
 {
-    constexpr uint32_t kRankSize = 4;
-    constexpr uint64_t kPeerCount = 128;
     StorageManager& storage = StorageManager::GetInstance();
-
     storage.BeginOpGroup("", 0, 0);
-    for (uint32_t rankId = 0; rankId < kRankSize; ++rankId) {
-        ASSERT_EQ(ReportBatchSendRecvRank(rankId, kRankSize, kPeerCount), HcclResult::HCCL_SUCCESS);
-    }
+    const sim::operation::BatchSendRecvItemRecord send{0x100, 16, 16, 1, HCCL_DATA_TYPE_INT8, HCCL_SEND, 0};
+    const sim::operation::BatchSendRecvItemRecord recv{0x200, 4, 16, 1, HCCL_DATA_TYPE_FP32, HCCL_RECV, 0};
+    std::vector<uint8_t> payload;
+    AppendVParamField(payload, send);
+    AppendVParamField(payload, recv);
+    ASSERT_EQ(ReportBatchSendRecvRank(0, 2, std::move(payload)), HCCL_SUCCESS);
+    ASSERT_EQ(ReportBatchSendRecvRank(1, 2, {}), HCCL_SUCCESS);
+    ASSERT_EQ(storage.FinalizeOpGroup(), HCCL_SUCCESS);
 
-    ASSERT_EQ(storage.FinalizeOpGroup(), HcclResult::HCCL_SUCCESS);
     const CheckerParam param = storage.GetCheckerParam();
-    EXPECT_EQ(param.cmdType, HcclCMDType::HCCL_CMD_BATCH_SEND_RECV);
-    EXPECT_EQ(param.rankSize, kRankSize);
-    EXPECT_EQ(param.dataCount, kPeerCount);
-    EXPECT_EQ(param.dataType, HCCL_DATA_TYPE_INT32);
-    ASSERT_EQ(param.batchSendRecvRankParams.size(), kRankSize);
-    for (uint32_t rankId = 0; rankId < kRankSize; ++rankId) {
-        const auto& rankParam = param.batchSendRecvRankParams[rankId];
-        EXPECT_EQ(rankParam.itemNum, 2U);
-        EXPECT_EQ(rankParam.peerCount, kPeerCount);
-        EXPECT_EQ(rankParam.dataType, HCCL_DATA_TYPE_INT32);
-        EXPECT_EQ(rankParam.sendPeer, (rankId + 1U) % kRankSize);
-        EXPECT_EQ(rankParam.recvPeer, (rankId + kRankSize - 1U) % kRankSize);
-    }
+    const auto& items = param.batchSendRecvItems.at(0);
+    ASSERT_EQ(items.size(), 2U);
+    EXPECT_EQ(items[0].address, send.address);
+    EXPECT_EQ(items[0].direction, HCCL_SEND);
+    EXPECT_EQ(items[1].address, recv.address);
+    EXPECT_EQ(items[1].direction, HCCL_RECV);
+    EXPECT_EQ(items[1].dataType, HCCL_DATA_TYPE_FP32);
+    EXPECT_TRUE(param.batchSendRecvItems.at(1).empty());
+    EXPECT_EQ(storage.GetCurrentOpInputBuffers(0).at(send.address).size, send.bytes);
 }
 
-TEST_F(StorageManagerCheckerTest, Trans2CheckerParam_RejectsMalformedBatchSendRecvExtInfo)
-{
-    StorageManager& storage = StorageManager::GetInstance();
-    storage.BeginOpGroup("", 0, 0);
-
-    sim::operation::OpDetailTab detailTab{};
-    detailTab.rankId = 0;
-    detailTab.rankSize = 2;
-    detailTab.opExtInfo = BuildBatchSendRecvPayload(2);
-    detailTab.opExtInfo.pop_back();
-    ::OpDetails detail{};
-    detail.opType = static_cast<uint16_t>(HcclCMDType::HCCL_CMD_BATCH_SEND_RECV);
-    detail.dataType = static_cast<uint16_t>(HCCL_DATA_TYPE_INT32);
-    detail.opV1.count = 128;
-    detail.opV1.dataType = static_cast<uint16_t>(HCCL_DATA_TYPE_INT32);
-
-    EXPECT_EQ(storage.Trans2CheckerParam(detailTab, detail), HcclResult::HCCL_E_PARA);
-}
-
-TEST_F(StorageManagerCheckerTest, Trans2CheckerParam_RejectsInvalidBatchSendRecvItemNum)
+TEST_F(StorageManagerCheckerTest, Trans2CheckerParam_RejectsTruncatedBatchSendRecvRecord)
 {
     StorageManager::GetInstance().BeginOpGroup("", 0, 0);
-    EXPECT_EQ(ReportBatchSendRecvRank(0, 2, 128, 3), HcclResult::HCCL_E_PARA);
+    EXPECT_EQ(
+        ReportBatchSendRecvRank(0, 2, std::vector<uint8_t>(sizeof(sim::operation::BatchSendRecvItemRecord) - 1)),
+        HCCL_E_PARA);
 }
 
-TEST_F(StorageManagerCheckerTest, Trans2CheckerParam_RejectsInvalidBatchSendRecvRingPeer)
+TEST_F(StorageManagerCheckerTest, Trans2CheckerParam_RejectsInvalidBatchSendRecvPeer)
 {
     StorageManager::GetInstance().BeginOpGroup("", 0, 0);
-    EXPECT_EQ(ReportBatchSendRecvRankWithParams(0, 4, 128, 2, 2, 3), HcclResult::HCCL_E_PARA);
-}
-
-TEST_F(StorageManagerCheckerTest, Trans2CheckerParam_RejectsSingleRankBatchSendRecvRing)
-{
-    StorageManager::GetInstance().BeginOpGroup("", 0, 0);
-    EXPECT_EQ(ReportBatchSendRecvRank(0, 1, 128), HcclResult::HCCL_E_PARA);
+    const sim::operation::BatchSendRecvItemRecord item{0x100, 16, 16, 2, HCCL_DATA_TYPE_INT8, HCCL_SEND, 0};
+    std::vector<uint8_t> payload;
+    AppendVParamField(payload, item);
+    EXPECT_EQ(ReportBatchSendRecvRank(0, 2, std::move(payload)), HCCL_E_PARA);
 }
 
 TEST_F(StorageManagerCheckerTest, Trans2CheckerParam_RejectsDuplicateBatchSendRecvRank)
 {
     StorageManager::GetInstance().BeginOpGroup("", 0, 0);
-    ASSERT_EQ(ReportBatchSendRecvRank(0, 2, 128), HcclResult::HCCL_SUCCESS);
-    EXPECT_EQ(ReportBatchSendRecvRank(0, 2, 128), HcclResult::HCCL_E_PARA);
+    ASSERT_EQ(ReportBatchSendRecvRank(0, 2, {}), HCCL_SUCCESS);
+    EXPECT_EQ(ReportBatchSendRecvRank(0, 2, {}), HCCL_E_PARA);
 }
 
 TEST_F(StorageManagerCheckerTest, FinalizeOpGroup_RejectsMissingBatchSendRecvRank)
 {
     StorageManager& storage = StorageManager::GetInstance();
     storage.BeginOpGroup("", 0, 0);
-    ASSERT_EQ(ReportBatchSendRecvRank(0, 2, 128), HcclResult::HCCL_SUCCESS);
-    EXPECT_EQ(storage.FinalizeOpGroup(), HcclResult::HCCL_E_PARA);
-}
-
-TEST_F(StorageManagerCheckerTest, FinalizeOpGroup_RejectsInconsistentBatchSendRecvRanks)
-{
-    StorageManager& storage = StorageManager::GetInstance();
-    storage.BeginOpGroup("", 0, 0);
-    ASSERT_EQ(ReportBatchSendRecvRank(0, 2, 128), HcclResult::HCCL_SUCCESS);
-    ASSERT_EQ(ReportBatchSendRecvRank(1, 2, 64), HcclResult::HCCL_SUCCESS);
-    EXPECT_EQ(storage.FinalizeOpGroup(), HcclResult::HCCL_E_PARA);
-}
-
-TEST_F(StorageManagerCheckerTest, FinalizeOpGroup_RejectsInconsistentBatchSendRecvDataTypes)
-{
-    StorageManager& storage = StorageManager::GetInstance();
-    storage.BeginOpGroup("", 0, 0);
-    ASSERT_EQ(ReportBatchSendRecvRank(0, 2, 128, 2, HCCL_DATA_TYPE_INT32), HcclResult::HCCL_SUCCESS);
-    ASSERT_EQ(ReportBatchSendRecvRank(1, 2, 128, 2, HCCL_DATA_TYPE_FP32), HcclResult::HCCL_SUCCESS);
-    EXPECT_EQ(storage.FinalizeOpGroup(), HcclResult::HCCL_E_PARA);
+    ASSERT_EQ(ReportBatchSendRecvRank(0, 2, {}), HCCL_SUCCESS);
+    EXPECT_EQ(storage.FinalizeOpGroup(), HCCL_E_PARA);
 }
 
 TEST_F(StorageManagerCheckerTest, FinalizeOpGroup_AllGatherVBuildsCanonicalDataDescriptor)

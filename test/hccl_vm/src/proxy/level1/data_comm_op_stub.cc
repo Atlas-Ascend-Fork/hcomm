@@ -233,7 +233,7 @@ int32_t GetReverseChannelNotifyIdForDpu(
 {
     const auto localComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(localCommId);
     if (!localComm.ok()) {
-        HCCL_VM_ERROR("{}: local communicator={} not found", __func__, localCommId);
+        HCCL_VM_ERROR("local communicator={} not found", localCommId);
         return static_cast<int32_t>(HCCL_E_NOT_FOUND);
     }
     const uint32_t waitMaxMs = GetRemoteRecordWaitTimeoutMs(__func__);
@@ -258,15 +258,14 @@ int32_t GetReverseChannelNotifyIdForDpu(
                     notifyId = reverseCh.notifyId[notifyIdx];
                     return 0;
                 }
-                HCCL_VM_ERROR(
-                    "{}: notifyIdx {:d} out of range (notifyNum={:d})", __func__, notifyIdx, reverseCh.notifyNum);
+                HCCL_VM_ERROR("notifyIdx {:d} out of range (notifyNum={:d})", notifyIdx, reverseCh.notifyNum);
                 return static_cast<int32_t>(HCCL_E_NOT_FOUND);
             }
         }
         if (std::chrono::steady_clock::now() >= deadline) {
             HCCL_VM_ERROR(
-                "{}: reverse channel not ready after {:d}ms (localRank={:d}, remoteRank={:d})", __func__, waitMaxMs,
-                localRank, remoteRank);
+                "reverse channel not ready after {:d}ms (localRank={:d}, remoteRank={:d})", waitMaxMs, localRank,
+                remoteRank);
             return static_cast<int32_t>(HCCL_E_NOT_FOUND);
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(REVERSE_CHANNEL_WAIT_POLL_INTERVAL_MS));
@@ -302,7 +301,7 @@ uint64_t ResolveRecordNotifyId(
         if (ret == 0) {
             return reverseNotifyId;
         }
-        HCCL_VM_WARN("{}: {} resolve reverse channel notifyId failed, ret={:d}, fallback local", caller, __func__, ret);
+        HCCL_VM_WARN("{}: resolve reverse channel notifyId failed, ret={:d}, fallback local", caller, ret);
     }
     // 常规路径：本端通道槽位
     if (channel != nullptr) {
@@ -357,16 +356,15 @@ extern "C" {
 int32_t HcommWriteOnThread(ThreadHandle thread, ChannelHandle channel, void* dst, const void* src, uint64_t len)
 {
     if (dst == nullptr || src == nullptr) {
-        HCCL_VM_ERROR("{}: dst or src is nullptr", __func__);
+        HCCL_VM_ERROR("dst or src is nullptr");
         return static_cast<int32_t>(HCCL_E_PTR);
     }
     if (len == 0u) {
-        HCCL_VM_ERROR("{}: len is 0", __func__);
+        HCCL_VM_ERROR("len is 0");
         return static_cast<int32_t>(HCCL_E_PARA);
     }
 
-    HCCL_VM_INFO(
-        "{}: thread={:d}, channel={:d}, dst={:p}, src={:p}, len={:d}", __func__, thread, channel, dst, src, len);
+    HCCL_VM_INFO("thread={:d}, channel={:d}, dst={:p}, src={:p}, len={:d}", thread, channel, dst, src, len);
 
     // 【核心步骤 1】获取当前 rank ID，用于标记操作发起方
     uint32_t curRank = static_cast<uint32_t>(sim::GetCurrRankId());
@@ -381,7 +379,7 @@ int32_t HcommWriteOnThread(ThreadHandle thread, ChannelHandle channel, void* dst
         commId = optThread->commId;
         streamId = optThread->streamId;
     } else if (!ResolveDpuFallbackCtx(commId, streamId)) { // DPU 回调期（thread=0）经 TLS 回退归属
-        HCCL_VM_WARN("{}: thread {:d} not found", __func__, thread);
+        HCCL_VM_WARN("thread {:d} not found", thread);
     }
 
     // 【核心步骤 3】查询通道信息，获取远端 rank ID
@@ -392,7 +390,7 @@ int32_t HcommWriteOnThread(ThreadHandle thread, ChannelHandle channel, void* dst
     if (optChannel.ok()) {
         remoteRankId = static_cast<uint32_t>(optChannel->remoteRankId);
     } else {
-        HCCL_VM_WARN("{}: channel {:d} not found", __func__, channel);
+        HCCL_VM_WARN("channel {:d} not found", channel);
     }
 
     // 【核心步骤 4】构建 MEM_CPY 任务元数据
@@ -418,14 +416,14 @@ int32_t HcommWriteOnThread(ThreadHandle thread, ChannelHandle channel, void* dst
     uint32_t taskIndex = 0u;
     auto insertRet = InsertLevel1Task(&taskMetaData, &taskIndex);
     if (insertRet != HcclSim::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("{}: InsertTaskToCollection failed, ret={:d}", __func__, static_cast<int>(insertRet));
+        HCCL_VM_ERROR("InsertTaskToCollection failed, ret={:d}", static_cast<int>(insertRet));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, channel={:d}, "
+        "success, thread={:d}, channel={:d}, "
         "remoteRank={:d}, taskIndex={:d}",
-        __func__, thread, channel, remoteRankId, taskIndex);
+        thread, channel, remoteRankId, taskIndex);
     return 0;
 }
 
@@ -450,17 +448,17 @@ int32_t HcommWriteReduceOnThread(
     HcommReduceOp reduceOp)
 {
     if (dst == nullptr || src == nullptr) {
-        HCCL_VM_ERROR("{}: dst or src is nullptr", __func__);
+        HCCL_VM_ERROR("dst or src is nullptr");
         return static_cast<int32_t>(HCCL_E_PTR);
     }
     if (count == 0u) {
-        HCCL_VM_ERROR("{}: count is 0", __func__);
+        HCCL_VM_ERROR("count is 0");
         return static_cast<int32_t>(HCCL_E_PARA);
     }
 
     HCCL_VM_INFO(
-        "{}: thread={:d}, channel={:d}, dst={:p}, src={:p}, count={:d}, dataType={:d}, reduceOp={:d}", __func__, thread,
-        channel, dst, src, count, static_cast<int>(dataType), static_cast<int>(reduceOp));
+        "thread={:d}, channel={:d}, dst={:p}, src={:p}, count={:d}, dataType={:d}, reduceOp={:d}", thread, channel, dst,
+        src, count, static_cast<int>(dataType), static_cast<int>(reduceOp));
 
     // 【核心步骤 1】获取当前 rank ID
     uint32_t curRank = static_cast<uint32_t>(sim::GetCurrRankId());
@@ -473,7 +471,7 @@ int32_t HcommWriteReduceOnThread(
         commId = optThread->commId;
         streamId = optThread->streamId;
     } else if (!ResolveDpuFallbackCtx(commId, streamId)) { // DPU 回调期（thread=0）经 TLS 回退归属
-        HCCL_VM_WARN("{}: thread {:d} not found", __func__, thread);
+        HCCL_VM_WARN("thread {:d} not found", thread);
     }
 
     // 【核心步骤 3】查询通道的远端 rank ID
@@ -482,7 +480,7 @@ int32_t HcommWriteReduceOnThread(
     if (optChannel.ok()) {
         remoteRankId = static_cast<uint32_t>(optChannel->remoteRankId);
     } else {
-        HCCL_VM_WARN("{}: channel {:d} not found", __func__, channel);
+        HCCL_VM_WARN("channel {:d} not found", channel);
     }
 
     // 【核心步骤 4】构建 REDUCE 任务元数据
@@ -511,14 +509,14 @@ int32_t HcommWriteReduceOnThread(
     uint32_t taskIndex = 0u;
     auto insertRet = InsertLevel1Task(&taskMetaData, &taskIndex);
     if (insertRet != HcclSim::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("{}: InsertTaskToCollection failed, ret={:d}", __func__, static_cast<int>(insertRet));
+        HCCL_VM_ERROR("InsertTaskToCollection failed, ret={:d}", static_cast<int>(insertRet));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, channel={:d}, "
+        "success, thread={:d}, channel={:d}, "
         "remoteRank={:d}, taskIndex={:d}",
-        __func__, thread, channel, remoteRankId, taskIndex);
+        thread, channel, remoteRankId, taskIndex);
     return 0;
 }
 
@@ -543,18 +541,18 @@ int32_t HcommReadReduceOnThread(
     HcommReduceOp reduceOp)
 {
     if (dst == nullptr || src == nullptr) {
-        HCCL_VM_ERROR("{}: dst or src is nullptr", __func__);
+        HCCL_VM_ERROR("dst or src is nullptr");
         return static_cast<int32_t>(HCCL_E_PTR);
     }
     if (count == 0u) {
-        HCCL_VM_ERROR("{}: count is 0", __func__);
+        HCCL_VM_ERROR("count is 0");
         return static_cast<int32_t>(HCCL_E_PARA);
     }
 
     HCCL_VM_INFO(
-        "{}: thread={:d}, channel={:d}, dst={:p}, src={:p}, "
+        "thread={:d}, channel={:d}, dst={:p}, src={:p}, "
         "count={:d}, dataType={:d}, reduceOp={:d}",
-        __func__, thread, channel, dst, src, count, static_cast<int>(dataType), static_cast<int>(reduceOp));
+        thread, channel, dst, src, count, static_cast<int>(dataType), static_cast<int>(reduceOp));
 
     // 【核心步骤 1】获取当前 rank ID
     uint32_t curRank = static_cast<uint32_t>(sim::GetCurrRankId());
@@ -567,7 +565,7 @@ int32_t HcommReadReduceOnThread(
         commId = optThread->commId;
         streamId = optThread->streamId;
     } else if (!ResolveDpuFallbackCtx(commId, streamId)) { // DPU 回调期（thread=0）经 TLS 回退归属
-        HCCL_VM_WARN("{}: thread {:d} not found", __func__, thread);
+        HCCL_VM_WARN("thread {:d} not found", thread);
     }
 
     // 【核心步骤 3】查询通道的远端 rank ID
@@ -576,7 +574,7 @@ int32_t HcommReadReduceOnThread(
     if (optChannel.ok()) {
         remoteRankId = static_cast<uint32_t>(optChannel->remoteRankId);
     } else {
-        HCCL_VM_WARN("{}: channel {:d} not found", __func__, channel);
+        HCCL_VM_WARN("channel {:d} not found", channel);
     }
 
     // 【核心步骤 4】构建 REDUCE 任务元数据
@@ -605,14 +603,14 @@ int32_t HcommReadReduceOnThread(
     uint32_t taskIndex = 0u;
     auto insertRet = InsertLevel1Task(&taskMetaData, &taskIndex);
     if (insertRet != HcclSim::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("{}: InsertTaskToCollection failed, ret={:d}", __func__, static_cast<int>(insertRet));
+        HCCL_VM_ERROR("InsertTaskToCollection failed, ret={:d}", static_cast<int>(insertRet));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, channel={:d}, "
+        "success, thread={:d}, channel={:d}, "
         "remoteRank={:d}, taskIndex={:d}",
-        __func__, thread, channel, remoteRankId, taskIndex);
+        thread, channel, remoteRankId, taskIndex);
     return 0;
 }
 
@@ -630,7 +628,7 @@ int32_t HcommReadReduceOnThread(
  */
 int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle channel, uint32_t remoteNotifyIdx)
 {
-    HCCL_VM_INFO("{}: thread={:d}, channel={:d}, remoteNotifyIdx={:d}", __func__, thread, channel, remoteNotifyIdx);
+    HCCL_VM_INFO("thread={:d}, channel={:d}, remoteNotifyIdx={:d}", thread, channel, remoteNotifyIdx);
 
     // 【核心步骤 1】获取当前 rank ID（通知发送方）
     uint32_t curRank = static_cast<uint32_t>(sim::GetCurrRankId());
@@ -643,7 +641,7 @@ int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle chan
         commId = optThread->commId;
         streamId = optThread->streamId;
     } else if (!ResolveDpuFallbackCtx(commId, streamId)) { // DPU 回调期（thread=0）经 TLS 回退归属
-        HCCL_VM_WARN("{}: thread {:d} not found", __func__, thread);
+        HCCL_VM_WARN("thread {:d} not found", thread);
     }
 
     // 【核心步骤 3】查询通道的远端 rank ID（通知接收方）
@@ -652,7 +650,7 @@ int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle chan
     if (optChannel.ok()) {
         remoteRankId = static_cast<uint32_t>(optChannel->remoteRankId);
     } else {
-        HCCL_VM_WARN("{}: channel {:d} not found", __func__, channel);
+        HCCL_VM_WARN("channel {:d} not found", channel);
     }
 
     // 【核心步骤 4】构建 NOTIFY_RECORD 任务元数据
@@ -683,14 +681,14 @@ int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle chan
     uint32_t taskIndex = 0u;
     auto insertRet = InsertLevel1Task(&taskMetaData, &taskIndex);
     if (insertRet != HcclSim::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("{}: InsertTaskToCollection failed, ret={:d}", __func__, static_cast<int>(insertRet));
+        HCCL_VM_ERROR("InsertTaskToCollection failed, ret={:d}", static_cast<int>(insertRet));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, channel={:d}, "
+        "success, thread={:d}, channel={:d}, "
         "remoteRank={:d}, remoteNotifyIdx={:d}, taskIndex={:d}",
-        __func__, thread, channel, remoteRankId, remoteNotifyIdx, taskIndex);
+        thread, channel, remoteRankId, remoteNotifyIdx, taskIndex);
     return 0;
 }
 
@@ -713,18 +711,18 @@ int32_t HcommWriteWithNotifyOnThread(
     ThreadHandle thread, ChannelHandle channel, void* dst, const void* src, uint64_t len, uint32_t remoteNotifyIdx)
 {
     if (dst == nullptr || src == nullptr) {
-        HCCL_VM_ERROR("{}: dst or src is nullptr", __func__);
+        HCCL_VM_ERROR("dst or src is nullptr");
         return static_cast<int32_t>(HCCL_E_PTR);
     }
     if (len == 0u) {
-        HCCL_VM_ERROR("{}: len is 0", __func__);
+        HCCL_VM_ERROR("len is 0");
         return static_cast<int32_t>(HCCL_E_PARA);
     }
 
     HCCL_VM_INFO(
-        "{}: thread={:d}, channel={:d}, dst={:p}, src={:p}, "
+        "thread={:d}, channel={:d}, dst={:p}, src={:p}, "
         "len={:d}, remoteNotifyIdx={:d}",
-        __func__, thread, channel, dst, src, len, remoteNotifyIdx);
+        thread, channel, dst, src, len, remoteNotifyIdx);
 
     // 【核心步骤 1】获取当前 rank ID 和线程上下文
     uint32_t curRank = static_cast<uint32_t>(sim::GetCurrRankId());
@@ -736,7 +734,7 @@ int32_t HcommWriteWithNotifyOnThread(
         commId = optThread->commId;
         streamId = optThread->streamId;
     } else if (!ResolveDpuFallbackCtx(commId, streamId)) { // DPU 回调期（thread=0）经 TLS 回退归属
-        HCCL_VM_WARN("{}: thread {:d} not found", __func__, thread);
+        HCCL_VM_WARN("thread {:d} not found", thread);
     }
 
     // 【核心步骤 2】查询通道的远端 rank ID
@@ -745,7 +743,7 @@ int32_t HcommWriteWithNotifyOnThread(
     if (optChannel.ok()) {
         remoteRankId = static_cast<uint32_t>(optChannel->remoteRankId);
     } else {
-        HCCL_VM_WARN("{}: channel {:d} not found", __func__, channel);
+        HCCL_VM_WARN("channel {:d} not found", channel);
     }
 
     // 【核心步骤 3】构建并记录 MEM_CPY 任务（第一阶段）
@@ -766,7 +764,7 @@ int32_t HcommWriteWithNotifyOnThread(
     uint32_t memTaskIndex = 0u;
     auto insertRet = InsertLevel1Task(&memTask, &memTaskIndex);
     if (insertRet != HcclSim::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("{}: InsertTaskToCollection (MEM_CPY) failed, ret={:d}", __func__, static_cast<int>(insertRet));
+        HCCL_VM_ERROR("InsertTaskToCollection (MEM_CPY) failed, ret={:d}", static_cast<int>(insertRet));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
@@ -794,14 +792,13 @@ int32_t HcommWriteWithNotifyOnThread(
     uint32_t notifyTaskIndex = 0u;
     insertRet = InsertLevel1Task(&notifyTask, &notifyTaskIndex);
     if (insertRet != HcclSim::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR(
-            "{}: InsertTaskToCollection (NOTIFY_RECORD) failed, ret={:d}", __func__, static_cast<int>(insertRet));
+        HCCL_VM_ERROR("InsertTaskToCollection (NOTIFY_RECORD) failed, ret={:d}", static_cast<int>(insertRet));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, channel={:d}, remoteRank={:d}, memTaskIndex={:d}, notifyTaskIndex={:d}", __func__,
-        thread, channel, remoteRankId, memTaskIndex, notifyTaskIndex);
+        "success, thread={:d}, channel={:d}, remoteRank={:d}, memTaskIndex={:d}, notifyTaskIndex={:d}", thread, channel,
+        remoteRankId, memTaskIndex, notifyTaskIndex);
     return 0;
 }
 
@@ -828,19 +825,18 @@ int32_t HcommWriteReduceWithNotifyOnThread(
     HcommReduceOp reduceOp, uint32_t remoteNotifyIdx)
 {
     if (dst == nullptr || src == nullptr) {
-        HCCL_VM_ERROR("{}: dst or src is nullptr", __func__);
+        HCCL_VM_ERROR("dst or src is nullptr");
         return static_cast<int32_t>(HCCL_E_PTR);
     }
     if (count == 0u) {
-        HCCL_VM_ERROR("{}: count is 0", __func__);
+        HCCL_VM_ERROR("count is 0");
         return static_cast<int32_t>(HCCL_E_PARA);
     }
 
     HCCL_VM_INFO(
-        "{}: thread={:d}, channel={:d}, dst={:p}, src={:p}, "
+        "thread={:d}, channel={:d}, dst={:p}, src={:p}, "
         "count={:d}, dataType={:d}, reduceOp={:d}, remoteNotifyIdx={:d}",
-        __func__, thread, channel, dst, src, count, static_cast<int>(dataType), static_cast<int>(reduceOp),
-        remoteNotifyIdx);
+        thread, channel, dst, src, count, static_cast<int>(dataType), static_cast<int>(reduceOp), remoteNotifyIdx);
 
     // 【核心步骤 1】获取当前 rank ID 和线程上下文
     uint32_t curRank = static_cast<uint32_t>(sim::GetCurrRankId());
@@ -852,7 +848,7 @@ int32_t HcommWriteReduceWithNotifyOnThread(
         commId = optThread->commId;
         streamId = optThread->streamId;
     } else if (!ResolveDpuFallbackCtx(commId, streamId)) { // DPU 回调期（thread=0）经 TLS 回退归属
-        HCCL_VM_WARN("{}: thread {:d} not found", __func__, thread);
+        HCCL_VM_WARN("thread {:d} not found", thread);
     }
 
     // 【核心步骤 2】查询通道的远端 rank ID
@@ -861,7 +857,7 @@ int32_t HcommWriteReduceWithNotifyOnThread(
     if (optChannel.ok()) {
         remoteRankId = static_cast<uint32_t>(optChannel->remoteRankId);
     } else {
-        HCCL_VM_WARN("{}: channel {:d} not found", __func__, channel);
+        HCCL_VM_WARN("channel {:d} not found", channel);
     }
 
     // 第一步：记录 REDUCE 任务
@@ -885,7 +881,7 @@ int32_t HcommWriteReduceWithNotifyOnThread(
     uint32_t reduceTaskIndex = 0u;
     auto insertRet = InsertLevel1Task(&reduceTask, &reduceTaskIndex);
     if (insertRet != HcclSim::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("{}: InsertTaskToCollection (REDUCE) failed, ret={:d}", __func__, static_cast<int>(insertRet));
+        HCCL_VM_ERROR("InsertTaskToCollection (REDUCE) failed, ret={:d}", static_cast<int>(insertRet));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
@@ -898,9 +894,7 @@ int32_t HcommWriteReduceWithNotifyOnThread(
         if (remoteNotifyIdx < optChannel->notifyNum) {
             notifyIdVal = optChannel->notifyId[remoteNotifyIdx];
         } else {
-            HCCL_VM_WARN(
-                "{}: remoteNotifyIdx {:d} out of range (notifyNum={:d})", __func__, remoteNotifyIdx,
-                optChannel->notifyNum);
+            HCCL_VM_WARN("remoteNotifyIdx {:d} out of range (notifyNum={:d})", remoteNotifyIdx, optChannel->notifyNum);
         }
     }
 
@@ -920,12 +914,11 @@ int32_t HcommWriteReduceWithNotifyOnThread(
     uint32_t notifyTaskIndex = 0u;
     insertRet = InsertLevel1Task(&notifyTask, &notifyTaskIndex);
     if (insertRet != HcclSim::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR(
-            "{}: InsertTaskToCollection (NOTIFY_RECORD) failed, ret={:d}", __func__, static_cast<int>(insertRet));
+        HCCL_VM_ERROR("InsertTaskToCollection (NOTIFY_RECORD) failed, ret={:d}", static_cast<int>(insertRet));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
-    HCCL_VM_INFO("{} success, reduceTaskId={:d}, notifyTaskId={:d}", __func__, reduceTaskIndex, notifyTaskIndex);
+    HCCL_VM_INFO("success, reduceTaskId={:d}, notifyTaskId={:d}", reduceTaskIndex, notifyTaskIndex);
     return 0;
 }
 
@@ -948,16 +941,15 @@ int32_t HcommWriteReduceWithNotifyOnThread(
 int32_t HcommReadOnThread(ThreadHandle thread, ChannelHandle channel, void* dst, const void* src, uint64_t len)
 {
     if (dst == nullptr || src == nullptr) {
-        HCCL_VM_ERROR("{}: dst or src is nullptr", __func__);
+        HCCL_VM_ERROR("dst or src is nullptr");
         return static_cast<int32_t>(HCCL_E_PTR);
     }
     if (len == 0u) {
-        HCCL_VM_ERROR("{}: len is 0", __func__);
+        HCCL_VM_ERROR("len is 0");
         return static_cast<int32_t>(HCCL_E_PARA);
     }
 
-    HCCL_VM_INFO(
-        "{}: thread={:d}, channel={:d}, dst={:p}, src={:p}, len={:d}", __func__, thread, channel, dst, src, len);
+    HCCL_VM_INFO("thread={:d}, channel={:d}, dst={:p}, src={:p}, len={:d}", thread, channel, dst, src, len);
 
     // 【核心步骤 1】获取当前 rank ID
     uint32_t curRank = static_cast<uint32_t>(sim::GetCurrRankId());
@@ -970,7 +962,7 @@ int32_t HcommReadOnThread(ThreadHandle thread, ChannelHandle channel, void* dst,
         commId = optThread->commId;
         streamId = optThread->streamId;
     } else if (!ResolveDpuFallbackCtx(commId, streamId)) { // DPU 回调期（thread=0）经 TLS 回退归属
-        HCCL_VM_WARN("{}: thread {:d} not found", __func__, thread);
+        HCCL_VM_WARN("thread {:d} not found", thread);
     }
 
     // 【核心步骤 3】查询通道的远端 rank ID
@@ -979,7 +971,7 @@ int32_t HcommReadOnThread(ThreadHandle thread, ChannelHandle channel, void* dst,
     if (optChannel.ok()) {
         remoteRankId = static_cast<uint32_t>(optChannel->remoteRankId);
     } else {
-        HCCL_VM_WARN("{}: channel {:d} not found", __func__, channel);
+        HCCL_VM_WARN("channel {:d} not found", channel);
     }
 
     // 【核心步骤 4】构建 MEM_CPY 任务元数据
@@ -1004,14 +996,14 @@ int32_t HcommReadOnThread(ThreadHandle thread, ChannelHandle channel, void* dst,
     uint32_t taskIndex = 0u;
     auto insertRet = InsertLevel1Task(&taskMetaData, &taskIndex);
     if (insertRet != HcclSim::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("{}: InsertTaskToCollection failed, ret={:d}", __func__, static_cast<int>(insertRet));
+        HCCL_VM_ERROR("InsertTaskToCollection failed, ret={:d}", static_cast<int>(insertRet));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, channel={:d}, "
+        "success, thread={:d}, channel={:d}, "
         "remoteRank={:d}, taskIndex={:d}",
-        __func__, thread, channel, remoteRankId, taskIndex);
+        thread, channel, remoteRankId, taskIndex);
     return 0;
 }
 
@@ -1032,9 +1024,9 @@ int32_t
 HcommChannelNotifyWaitOnThread(ThreadHandle thread, ChannelHandle channel, uint32_t localNotifyIdx, uint32_t timeout)
 {
     HCCL_VM_INFO(
-        "{}: thread={:d}, channel={:d}, "
+        "thread={:d}, channel={:d}, "
         "localNotifyIdx={:d}, timeout={:d}",
-        __func__, thread, channel, localNotifyIdx, timeout);
+        thread, channel, localNotifyIdx, timeout);
 
     // 【核心步骤 1】获取当前 rank ID（等待方/接收方）
     uint32_t curRank = static_cast<uint32_t>(sim::GetCurrRankId());
@@ -1047,7 +1039,7 @@ HcommChannelNotifyWaitOnThread(ThreadHandle thread, ChannelHandle channel, uint3
         commId = optThread->commId;
         streamId = optThread->streamId;
     } else if (!ResolveDpuFallbackCtx(commId, streamId)) { // DPU 回调期（thread=0）经 TLS 回退归属
-        HCCL_VM_WARN("{}: thread {:d} not found", __func__, thread);
+        HCCL_VM_WARN("thread {:d} not found", thread);
     }
 
     // 【核心步骤 3】查询通道的远端 rank ID（信号发送方）
@@ -1058,7 +1050,7 @@ HcommChannelNotifyWaitOnThread(ThreadHandle thread, ChannelHandle channel, uint3
     if (optChannel.ok()) {
         remoteRankId = static_cast<uint32_t>(optChannel->remoteRankId);
     } else {
-        HCCL_VM_WARN("{}: channel {:d} not found", __func__, channel);
+        HCCL_VM_WARN("channel {:d} not found", channel);
     }
 
     // 【核心步骤 4】构建 NOTIFY_WAIT 任务元数据
@@ -1072,9 +1064,7 @@ HcommChannelNotifyWaitOnThread(ThreadHandle thread, ChannelHandle channel, uint3
         if (localNotifyIdx < optChannel->notifyNum) {
             notifyIdVal = optChannel->notifyId[localNotifyIdx];
         } else {
-            HCCL_VM_WARN(
-                "{}: localNotifyIdx {:d} out of range (notifyNum={:d})", __func__, localNotifyIdx,
-                optChannel->notifyNum);
+            HCCL_VM_WARN("localNotifyIdx {:d} out of range (notifyNum={:d})", localNotifyIdx, optChannel->notifyNum);
         }
     }
 
@@ -1096,14 +1086,14 @@ HcommChannelNotifyWaitOnThread(ThreadHandle thread, ChannelHandle channel, uint3
     uint32_t taskIndex = 0u;
     auto insertRet = InsertLevel1Task(&taskMetaData, &taskIndex);
     if (insertRet != HcclSim::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("{}: InsertTaskToCollection failed, ret={:d}", __func__, static_cast<int>(insertRet));
+        HCCL_VM_ERROR("InsertTaskToCollection failed, ret={:d}", static_cast<int>(insertRet));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, channel={:d}, "
+        "success, thread={:d}, channel={:d}, "
         "remoteRank={:d}, localNotifyIdx={:d}, taskIndex={:d}",
-        __func__, thread, channel, remoteRankId, localNotifyIdx, taskIndex);
+        thread, channel, remoteRankId, localNotifyIdx, taskIndex);
     return 0;
 }
 

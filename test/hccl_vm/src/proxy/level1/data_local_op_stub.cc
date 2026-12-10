@@ -201,15 +201,15 @@ extern "C" {
 int32_t HcommLocalCopyOnThread(ThreadHandle thread, void* dst, const void* src, uint64_t len)
 {
     if (dst == nullptr || src == nullptr) {
-        HCCL_VM_ERROR("{}: dst or src is nullptr", __func__);
+        HCCL_VM_ERROR("dst or src is nullptr");
         return static_cast<int32_t>(HCCL_E_PTR);
     }
     if (len == 0u) {
-        HCCL_VM_ERROR("{}: len is 0", __func__);
+        HCCL_VM_ERROR("len is 0");
         return static_cast<int32_t>(HCCL_E_PARA);
     }
 
-    HCCL_VM_INFO("{}: thread={:d}, dst={:p}, src={:p}, len={:d}", __func__, thread, dst, src, len);
+    HCCL_VM_INFO("thread={:d}, dst={:p}, src={:p}, len={:d}", thread, dst, src, len);
 
     // 【核心步骤 1】获取当前 rank ID
     uint32_t curRank = static_cast<uint32_t>(sim::GetCurrRankId());
@@ -224,7 +224,7 @@ int32_t HcommLocalCopyOnThread(ThreadHandle thread, void* dst, const void* src, 
         commId = optThread->commId;
         streamId = optThread->streamId;
     } else if (!ResolveDpuFallbackCtx(commId, streamId)) { // DPU 回调期（thread=0）经 TLS 回退归属
-        HCCL_VM_WARN("{}: thread {:d} not found, continue with commId=0", __func__, thread);
+        HCCL_VM_WARN("thread {:d} not found, continue with commId=0", thread);
     }
 
     // 【核心步骤 3】构造 MEM_CPY 任务元数据
@@ -248,14 +248,14 @@ int32_t HcommLocalCopyOnThread(ThreadHandle thread, void* dst, const void* src, 
     uint32_t taskIndex = 0u;
     auto insertRet = InsertLevel1Task(&taskMetaData, &taskIndex);
     if (insertRet != HcclSim::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("{}: InsertTaskToCollection failed, ret={:d}", __func__, static_cast<int>(insertRet));
+        HCCL_VM_ERROR("InsertTaskToCollection failed, ret={:d}", static_cast<int>(insertRet));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, commId={:d}, rankId={:d}, "
+        "success, thread={:d}, commId={:d}, rankId={:d}, "
         "taskIndex={:d}",
-        __func__, thread, commId, curRank, taskIndex);
+        thread, commId, curRank, taskIndex);
     return 0;
 }
 
@@ -280,18 +280,18 @@ int32_t HcommLocalReduceOnThread(
     ThreadHandle thread, void* dst, const void* src, uint64_t count, HcommDataType dataType, HcommReduceOp reduceOp)
 {
     if (dst == nullptr || src == nullptr) {
-        HCCL_VM_ERROR("{}: dst or src is nullptr", __func__);
+        HCCL_VM_ERROR("dst or src is nullptr");
         return static_cast<int32_t>(HCCL_E_PTR);
     }
     if (count == 0u) {
-        HCCL_VM_ERROR("{}: count is 0", __func__);
+        HCCL_VM_ERROR("count is 0");
         return static_cast<int32_t>(HCCL_E_PARA);
     }
 
     HCCL_VM_INFO(
-        "{}: thread={:d}, dst={:p}, src={:p}, count={:d}, "
+        "thread={:d}, dst={:p}, src={:p}, count={:d}, "
         "dataType={:d}, reduceOp={:d}",
-        __func__, thread, dst, src, count, static_cast<int>(dataType), static_cast<int>(reduceOp));
+        thread, dst, src, count, static_cast<int>(dataType), static_cast<int>(reduceOp));
 
     // 【核心步骤 1】获取当前 rank ID
     uint32_t curRank = static_cast<uint32_t>(sim::GetCurrRankId());
@@ -304,7 +304,7 @@ int32_t HcommLocalReduceOnThread(
         commId = optThread->commId;
         streamId = optThread->streamId;
     } else if (!ResolveDpuFallbackCtx(commId, streamId)) { // DPU 回调期（thread=0）经 TLS 回退归属
-        HCCL_VM_WARN("{}: thread {:d} not found", __func__, thread);
+        HCCL_VM_WARN("thread {:d} not found", thread);
     }
 
     // 【核心步骤 3】构造 REDUCE 任务元数据
@@ -332,11 +332,11 @@ int32_t HcommLocalReduceOnThread(
     uint32_t taskIndex = 0u;
     auto insertRet = InsertLevel1Task(&taskMetaData, &taskIndex);
     if (insertRet != HcclSim::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("{}: InsertTaskToCollection failed, ret={:d}", __func__, static_cast<int>(insertRet));
+        HCCL_VM_ERROR("InsertTaskToCollection failed, ret={:d}", static_cast<int>(insertRet));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
-    HCCL_VM_INFO("{} success, thread={:d}, taskIndex={:d}", __func__, thread, taskIndex);
+    HCCL_VM_INFO("success, thread={:d}, taskIndex={:d}", thread, taskIndex);
     return 0;
 }
 
@@ -353,7 +353,7 @@ int32_t HcommLocalReduceOnThread(
  */
 int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThread, uint32_t dstNotifyIdx)
 {
-    HCCL_VM_INFO("{}: thread={:d}, dstThread={:d}, dstNotifyIdx={:d}", __func__, thread, dstThread, dstNotifyIdx);
+    HCCL_VM_INFO("thread={:d}, dstThread={:d}, dstNotifyIdx={:d}", thread, dstThread, dstNotifyIdx);
 
     // 【核心步骤 1】获取当前 rank ID（发送方线程所在节点）
     uint32_t curRank = static_cast<uint32_t>(sim::GetCurrRankId());
@@ -366,7 +366,7 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
         commId = optThread->commId;
         streamId = optThread->streamId;
     } else if (!ResolveDpuFallbackCtx(commId, streamId)) { // DPU 回调期（thread=0）经 TLS 回退归属
-        HCCL_VM_WARN("{}: src thread {:d} not found", __func__, thread);
+        HCCL_VM_WARN("src thread {:d} not found", thread);
     }
 
     // 【核心步骤 3】构建 NOTIFY_RECORD 任务元数据
@@ -380,7 +380,7 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
     if (optDstThread.ok() && dstNotifyIdx < optDstThread->notifyNum) {
         notifyIdVal = static_cast<uint64_t>(optDstThread->notifyId[dstNotifyIdx]);
     } else {
-        HCCL_VM_WARN("{}: dstThread {:d} not found or idx {:d} out of range", __func__, dstThread, dstNotifyIdx);
+        HCCL_VM_WARN("dstThread {:d} not found or idx {:d} out of range", dstThread, dstNotifyIdx);
     }
 
     HcclTaskMetaData taskMetaData{};
@@ -390,7 +390,7 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
     taskMetaData.streamId = streamId;
 
     if (!GetTaskDeviceId(commId, curRank, taskMetaData.taskData.notify.srcDeviceId)) { // 发送方：本节点
-        HCCL_VM_ERROR("{}: cannot map commId={:d}, rankId={:d} to deviceId", __func__, commId, curRank);
+        HCCL_VM_ERROR("cannot map commId={:d}, rankId={:d} to deviceId", commId, curRank);
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
     // notifyId = 目标线程真实 Notify id；notifyCount = 目标线程上的 notify 槽位索引
@@ -403,14 +403,14 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
     uint32_t taskIndex = 0u;
     auto insertRet = InsertLevel1Task(&taskMetaData, &taskIndex);
     if (insertRet != HcclSim::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("{}: InsertTaskToCollection failed, ret={:d}", __func__, static_cast<int>(insertRet));
+        HCCL_VM_ERROR("InsertTaskToCollection failed, ret={:d}", static_cast<int>(insertRet));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, dstThread={:d}, "
+        "success, thread={:d}, dstThread={:d}, "
         "dstNotifyIdx={:d}, taskIndex={:d}",
-        __func__, thread, dstThread, dstNotifyIdx, taskIndex);
+        thread, dstThread, dstNotifyIdx, taskIndex);
     return 0;
 }
 
@@ -424,7 +424,7 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
  */
 int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, uint32_t timeout)
 {
-    HCCL_VM_INFO("{}: thread={:d}, notifyIdx={:d}, timeout={:d}", __func__, thread, notifyIdx, timeout);
+    HCCL_VM_INFO("thread={:d}, notifyIdx={:d}, timeout={:d}", thread, notifyIdx, timeout);
 
     // 【核心步骤 1】获取当前 rank ID（等待方线程所在节点）
     // 注意：timeout 参数在当前桩实现中不做实际处理（仅记录日志）
@@ -438,7 +438,7 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
         commId = optThread->commId;
         streamId = optThread->streamId;
     } else if (!ResolveDpuFallbackCtx(commId, streamId)) { // DPU 回调期（thread=0）经 TLS 回退归属
-        HCCL_VM_WARN("{}: thread {:d} not found", __func__, thread);
+        HCCL_VM_WARN("thread {:d} not found", thread);
     }
 
     // 【核心步骤 3】构建 NOTIFY_WAIT 任务元数据
@@ -452,7 +452,7 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
         if (notifyIdx < optThread->notifyNum) {
             notifyIdVal = static_cast<uint64_t>(optThread->notifyId[notifyIdx]);
         } else {
-            HCCL_VM_WARN("{}: idx {:d} out of range (notifyNum={:d})", __func__, notifyIdx, optThread->notifyNum);
+            HCCL_VM_WARN("idx {:d} out of range (notifyNum={:d})", notifyIdx, optThread->notifyNum);
         }
     }
 
@@ -463,7 +463,7 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
     taskMetaData.streamId = streamId;
 
     if (!GetTaskDeviceId(commId, curRank, taskMetaData.taskData.notify.srcDeviceId)) {
-        HCCL_VM_ERROR("{}: cannot map commId={:d}, rankId={:d} to deviceId", __func__, commId, curRank);
+        HCCL_VM_ERROR("cannot map commId={:d}, rankId={:d} to deviceId", commId, curRank);
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
     // notifyId = 本线程真实 Notify id；notifyCount = 本线程上的 notify 槽位索引
@@ -476,14 +476,14 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
     uint32_t taskIndex = 0u;
     auto insertRet = InsertLevel1Task(&taskMetaData, &taskIndex);
     if (insertRet != HcclSim::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("{}: InsertTaskToCollection failed, ret={:d}", __func__, static_cast<int>(insertRet));
+        HCCL_VM_ERROR("InsertTaskToCollection failed, ret={:d}", static_cast<int>(insertRet));
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
     HCCL_VM_INFO(
-        "{} success, thread={:d}, notifyIdx={:d}, "
+        "success, thread={:d}, notifyIdx={:d}, "
         "taskIndex={:d}",
-        __func__, thread, notifyIdx, taskIndex);
+        thread, notifyIdx, taskIndex);
     return 0;
 }
 
@@ -496,7 +496,7 @@ int32_t HcommAclrtNotifyRecordOnThread(ThreadHandle thread, uint64_t dstNotifyId
 {
     (void)thread;
     (void)dstNotifyId;
-    HCCL_VM_ERROR("{}: not supported on A5 platform", __func__);
+    HCCL_VM_ERROR("not supported on A5 platform");
     return static_cast<int32_t>(HCCL_E_NOT_SUPPORT);
 }
 
@@ -510,7 +510,7 @@ int32_t HcommAclrtNotifyWaitOnThread(ThreadHandle thread, uint64_t notifyId, uin
     (void)thread;
     (void)notifyId;
     (void)timeOut;
-    HCCL_VM_ERROR("{}: not supported on A5 platform", __func__);
+    HCCL_VM_ERROR("not supported on A5 platform");
     return static_cast<int32_t>(HCCL_E_NOT_SUPPORT);
 }
 

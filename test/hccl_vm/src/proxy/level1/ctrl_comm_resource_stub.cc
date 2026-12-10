@@ -181,14 +181,14 @@ static HcclResult AcquireThreadPool(
 {
     sim::runtime::Runner runner;
     if (!sim::runtime::GetCurrRunnerTls(g_cur_server_key, runner)) {
-        HCCL_VM_ERROR("{}: GetCurrRunnerTls failed", __func__);
+        HCCL_VM_ERROR("GetCurrRunnerTls failed");
         return HCCL_E_INTERNAL;
     }
     auto pool = sim::runtime::Db::GetByPred<sim::runtime::HcclThread>(HcclSim::Storage::And(
         HcclSim::Storage::Eq(&sim::runtime::HcclThread::commId, commId),
         HcclSim::Storage::Eq(&sim::runtime::HcclThread::engine, static_cast<uint8_t>(engine))));
     if (!pool.ok()) {
-        HCCL_VM_ERROR("{}: query thread pool failed, commId={:d}", __func__, commId);
+        HCCL_VM_ERROR("query thread pool failed, commId={:d}", commId);
         return HCCL_E_INTERNAL;
     }
     for (uint32_t i = 0; i < threadNum; ++i) {
@@ -412,7 +412,7 @@ extern "C" {
 HcclResult HcclGetHcclBuffer(HcclComm comm, void** buffer, uint64_t* size)
 {
     if (comm == nullptr) {
-        HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+        HCCL_VM_ERROR("comm is nullptr");
         return HCCL_E_PTR;
     }
 
@@ -420,7 +420,7 @@ HcclResult HcclGetHcclBuffer(HcclComm comm, void** buffer, uint64_t* size)
 
     auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
     if (!optComm.ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
 
@@ -430,8 +430,7 @@ HcclResult HcclGetHcclBuffer(HcclComm comm, void** buffer, uint64_t* size)
         HcclSim::Storage::Eq(&sim::runtime::HcclBuffer::commId, commId));
     if (!buffers.ok() || buffers->size() != 1) {
         // size != 1 表示数据不一致（可能是并发问题或数据库损坏）
-        HCCL_VM_ERROR(
-            "{}: no HcclBuffer found for commId={:d},size={:d}", __func__, commId, buffers.ok() ? buffers->size() : 0U);
+        HCCL_VM_ERROR("no HcclBuffer found for commId={:d},size={:d}", commId, buffers.ok() ? buffers->size() : 0U);
         return HCCL_E_INTERNAL;
     }
 
@@ -440,7 +439,7 @@ HcclResult HcclGetHcclBuffer(HcclComm comm, void** buffer, uint64_t* size)
     *size = hcclBuf.size;
     sim::operation::UpdateOpMemCclBuffer(sim::GetVirPtrByDevPtr(reinterpret_cast<uint64_t>(*buffer)), *size);
 
-    HCCL_VM_INFO("{} success, commId={}, buffer={}, size={}", __func__, commId, hcclBuf.addr, *size);
+    HCCL_VM_INFO("success, commId={}, buffer={}, size={}", commId, hcclBuf.addr, *size);
     return HCCL_SUCCESS;
 }
 
@@ -471,19 +470,18 @@ HcclResult HcclStuckDetectGetCounterAddr(
     HcclComm comm, uint64_t* headOpCounterAddr, uint64_t* tailOpCounterAddr, uint64_t* addOneMemAddr)
 {
     if (headOpCounterAddr == nullptr || tailOpCounterAddr == nullptr || addOneMemAddr == nullptr) {
-        HCCL_VM_ERROR("{}: output pointer is nullptr", __func__);
+        HCCL_VM_ERROR("output pointer is nullptr");
         return HCCL_E_PTR;
     }
     *headOpCounterAddr = 0;
     *tailOpCounterAddr = 0;
     *addOneMemAddr = 0;
     if (comm == nullptr) {
-        HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+        HCCL_VM_ERROR("comm is nullptr");
         return HCCL_E_PTR;
     }
     HCCL_VM_INFO(
-        "{}: commId={}, stuck detect counter not simulated, return zero addresses", __func__,
-        reinterpret_cast<uint64_t>(comm));
+        "commId={}, stuck detect counter not simulated, return zero addresses", reinterpret_cast<uint64_t>(comm));
     return HCCL_SUCCESS;
 }
 
@@ -512,23 +510,21 @@ HcclResult HcclThreadAcquire(
     HcclComm comm, CommEngine engine, uint32_t threadNum, uint32_t notifyNumPerThread, ThreadHandle* threads)
 {
     if (comm == nullptr || threads == nullptr) {
-        HCCL_VM_ERROR("{}: comm or threads is nullptr", __func__);
+        HCCL_VM_ERROR("comm or threads is nullptr");
         return HCCL_E_PTR;
     }
     if (threadNum == 0) {
-        HCCL_VM_ERROR("{}: threadNum is 0", __func__);
+        HCCL_VM_ERROR("threadNum is 0");
         return HCCL_E_PARA;
     }
     if (notifyNumPerThread > MAX_NOTIFY_PER_THREAD) {
-        HCCL_VM_ERROR(
-            "{}: notifyNumPerThread={:d} exceeds per-thread cap {:d}", __func__, notifyNumPerThread,
-            MAX_NOTIFY_PER_THREAD);
+        HCCL_VM_ERROR("notifyNumPerThread={:d} exceeds per-thread cap {:d}", notifyNumPerThread, MAX_NOTIFY_PER_THREAD);
         return HCCL_E_PARA;
     }
 
     uint64_t commId = reinterpret_cast<uint64_t>(comm);
     if (!sim::runtime::Db::GetById<sim::runtime::Communicator>(commId).ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
 
@@ -538,9 +534,9 @@ HcclResult HcclThreadAcquire(
         return ret;
     }
     HCCL_VM_INFO(
-        "{} success, commId={:d}, engine={:d}, threadNum={:d}, "
+        "success, commId={:d}, engine={:d}, threadNum={:d}, "
         "notifyNumPerThread={:d}",
-        __func__, commId, static_cast<int>(engine), threadNum, notifyNumPerThread);
+        commId, static_cast<int>(engine), threadNum, notifyNumPerThread);
     return HCCL_SUCCESS;
 }
 
@@ -555,16 +551,16 @@ static HcclResult ValidateThreadConfigs(const ThreadConfig* config, uint32_t thr
     for (uint32_t i = 0; i < threadNum; ++i) {
         if (config[i].header.magicWord != HCOMM_THREAD_CONFIG_MAGIC_WORD) {
             HCCL_VM_ERROR(
-                "{}: config[{:d}] magicWord=0x{:08x} mismatch, "
+                "config[{:d}] magicWord=0x{:08x} mismatch, "
                 "expected=0x{:08x}, call ThreadConfigInit first",
-                __func__, i, config[i].header.magicWord, HCOMM_THREAD_CONFIG_MAGIC_WORD);
+                i, config[i].header.magicWord, HCOMM_THREAD_CONFIG_MAGIC_WORD);
             return HCCL_E_PARA;
         }
         if (config[i].notifyNumPerThread > MAX_NOTIFY_PER_THREAD) {
             HCCL_VM_ERROR(
-                "{}: config[{:d}] notifyNumPerThread={:d} "
+                "config[{:d}] notifyNumPerThread={:d} "
                 "exceeds per-thread cap {:d}",
-                __func__, i, config[i].notifyNumPerThread, MAX_NOTIFY_PER_THREAD);
+                i, config[i].notifyNumPerThread, MAX_NOTIFY_PER_THREAD);
             return HCCL_E_PARA;
         }
     }
@@ -597,19 +593,19 @@ HcclResult HcclThreadAcquireWithConfig(
     ThreadHandle* threads)
 {
     if (comm == nullptr || threads == nullptr) {
-        HCCL_VM_ERROR("{}: comm or threads is nullptr", __func__);
+        HCCL_VM_ERROR("comm or threads is nullptr");
         return HCCL_E_PTR;
     }
     if (config == nullptr) {
-        HCCL_VM_ERROR("{}: config is nullptr", __func__);
+        HCCL_VM_ERROR("config is nullptr");
         return HCCL_E_PTR;
     }
     if (threadNum == 0) {
-        HCCL_VM_ERROR("{}: threadNum is 0", __func__);
+        HCCL_VM_ERROR("threadNum is 0");
         return HCCL_E_PARA;
     }
     if (type == THREAD_TYPE_INVALID) {
-        HCCL_VM_ERROR("{}: thread type {:d} is invalid", __func__, static_cast<int>(type));
+        HCCL_VM_ERROR("thread type {:d} is invalid", static_cast<int>(type));
         return HCCL_E_PARA;
     }
     HcclResult ret = ValidateThreadConfigs(config, threadNum);
@@ -619,7 +615,7 @@ HcclResult HcclThreadAcquireWithConfig(
 
     uint64_t commId = reinterpret_cast<uint64_t>(comm);
     if (!sim::runtime::Db::GetById<sim::runtime::Communicator>(commId).ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
 
@@ -646,8 +642,8 @@ HcclResult HcclThreadAcquireWithConfig(
         return ret;
     }
     HCCL_VM_INFO(
-        "{} success, commId={:d}, engine={:d}, threadNum={:d}, type={:d}", __func__, commId, static_cast<int>(engine),
-        threadNum, static_cast<int>(type));
+        "success, commId={:d}, engine={:d}, threadNum={:d}, type={:d}", commId, static_cast<int>(engine), threadNum,
+        static_cast<int>(type));
     return HCCL_SUCCESS;
 }
 
@@ -695,7 +691,7 @@ static HcclResult CreateStreamThreadRecord(
     hcclThread.notifyNum = static_cast<uint16_t>(notifyNum);
     aclrtStream actualStream = stream;
     if (actualStream == nullptr && aclrtCreateStream(&actualStream) != ACL_SUCCESS) {
-        HCCL_VM_ERROR("{}: aclrtCreateStream failed", __func__);
+        HCCL_VM_ERROR("aclrtCreateStream failed");
         return HCCL_E_INTERNAL;
     }
     hcclThread.streamId = reinterpret_cast<uint64_t>(actualStream);
@@ -706,7 +702,7 @@ static HcclResult CreateStreamThreadRecord(
         notify.create_ctx_id = createCtxId;
         auto nidResult = sim::runtime::Db::Add<sim::runtime::Notify>(notify);
         if (!nidResult.ok()) {
-            HCCL_VM_ERROR("{}: failed to add Notify record (n={:d})", __func__, n);
+            HCCL_VM_ERROR("failed to add Notify record (n={:d})", n);
             ReleaseThreadNotifies(hcclThread);
             return HCCL_E_INTERNAL;
         }
@@ -714,7 +710,7 @@ static HcclResult CreateStreamThreadRecord(
     }
 
     if (!sim::runtime::Db::Add<sim::runtime::HcclThread>(hcclThread).ok()) {
-        HCCL_VM_ERROR("{}: failed to add HcclThread record", __func__);
+        HCCL_VM_ERROR("failed to add HcclThread record");
         ReleaseThreadNotifies(hcclThread);
         return HCCL_E_INTERNAL;
     }
@@ -744,16 +740,16 @@ HcclResult HcclThreadAcquireWithStream(
     HcclComm comm, CommEngine engine, aclrtStream stream, uint32_t notifyNum, ThreadHandle* thread)
 {
     if (comm == nullptr || thread == nullptr) {
-        HCCL_VM_ERROR("{}: comm or thread is nullptr", __func__);
+        HCCL_VM_ERROR("comm or thread is nullptr");
         return HCCL_E_PTR;
     }
     const uint64_t commId = reinterpret_cast<uint64_t>(comm);
     if (!sim::runtime::Db::GetById<sim::runtime::Communicator>(commId).ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
     if (notifyNum > MAX_NOTIFY_PER_THREAD) {
-        HCCL_VM_ERROR("{}: notifyNum={:d} exceeds per-thread cap {:d}", __func__, notifyNum, MAX_NOTIFY_PER_THREAD);
+        HCCL_VM_ERROR("notifyNum={:d} exceeds per-thread cap {:d}", notifyNum, MAX_NOTIFY_PER_THREAD);
         return HCCL_E_PARA;
     }
 
@@ -761,7 +757,7 @@ HcclResult HcclThreadAcquireWithStream(
     // 并增量补充 Notify（与真实 ThreadMgr::mainThread_ 复用 + SupplementNotify 语义一致）
     sim::runtime::Runner runner{};
     if (!sim::runtime::GetCurrRunnerTls(g_cur_server_key, runner)) {
-        HCCL_VM_ERROR("{}: GetCurrRunnerTls failed", __func__);
+        HCCL_VM_ERROR("GetCurrRunnerTls failed");
         return HCCL_E_INTERNAL;
     }
     const auto key = std::make_tuple(commId, static_cast<int>(engine), stream);
@@ -787,8 +783,8 @@ HcclResult HcclThreadAcquireWithStream(
         g_streamThreadMap[key] = *thread;
     }
     HCCL_VM_INFO(
-        "{} success, commId={:d}, engine={:d}, stream={:p}, notifyNum={:d}, thread={:d}", __func__, commId,
-        static_cast<int>(engine), stream, notifyNum, *thread);
+        "success, commId={:d}, engine={:d}, stream={:p}, notifyNum={:d}, thread={:d}", commId, static_cast<int>(engine),
+        stream, notifyNum, *thread);
     return HCCL_SUCCESS;
 }
 
@@ -813,12 +809,12 @@ static std::map<std::pair<uint64_t, int>, ThreadHandle> g_dedicatedThreadMap;
 static HcclResult SupplementDedicatedThreadNotify(ThreadHandle handle, uint32_t target, uint64_t createCtxId)
 {
     if (target > MAX_NOTIFY_PER_THREAD) {
-        HCCL_VM_ERROR("{}: target notifyNum={:d} exceeds per-thread cap {:d}", __func__, target, MAX_NOTIFY_PER_THREAD);
+        HCCL_VM_ERROR("target notifyNum={:d} exceeds per-thread cap {:d}", target, MAX_NOTIFY_PER_THREAD);
         return HCCL_E_PARA;
     }
     auto optThread = sim::runtime::Db::GetById<sim::runtime::HcclThread>(static_cast<uint64_t>(handle));
     if (!optThread.ok()) {
-        HCCL_VM_ERROR("{}: dedicated thread {:d} not found in DB", __func__, handle);
+        HCCL_VM_ERROR("dedicated thread {:d} not found in DB", handle);
         return HCCL_E_INTERNAL;
     }
     uint32_t current = optThread->notifyNum;
@@ -834,7 +830,7 @@ static HcclResult SupplementDedicatedThreadNotify(ThreadHandle handle, uint32_t 
         notify.create_ctx_id = createCtxId;
         auto nidResult = sim::runtime::Db::Add<sim::runtime::Notify>(notify);
         if (!nidResult.ok()) {
-            HCCL_VM_ERROR("{}: failed to add Notify record (n={:d})", __func__, n);
+            HCCL_VM_ERROR("failed to add Notify record (n={:d})", n);
             for (uint32_t id : newNotifyIds) {
                 sim::runtime::Db::Delete<sim::runtime::Notify>(HcclSim::Storage::Eq(&sim::runtime::Notify::id, id));
             }
@@ -861,7 +857,7 @@ static HcclResult SupplementDedicatedThreadNotify(ThreadHandle handle, uint32_t 
             false, HcclSim::Storage::DbScalar{notifyIdBlob}},
         HcclSim::Storage::Set(&sim::runtime::HcclThread::notifyNum, newNum));
     if (!updateResult.ok()) {
-        HCCL_VM_ERROR("{}: Update HcclThread {:d} failed", __func__, handle);
+        HCCL_VM_ERROR("Update HcclThread {:d} failed", handle);
         for (uint32_t id : newNotifyIds) {
             sim::runtime::Db::Delete<sim::runtime::Notify>(HcclSim::Storage::Eq(&sim::runtime::Notify::id, id));
         }
@@ -880,7 +876,7 @@ static HcclResult SupplementDedicatedThreadNotify(ThreadHandle handle, uint32_t 
  */
 bool HcommIsSupportHcclDedicatedThreadAcquire()
 {
-    HCCL_VM_INFO("{}: stub returns false", __func__);
+    HCCL_VM_INFO("stub returns false");
     return false;
 }
 
@@ -896,21 +892,19 @@ static HcclResult ValidateDedicatedAcquireParams(
     HcclComm comm, HcclDedicatedThreadType useType, uint32_t notifyNumPerThread, ThreadHandle* thread)
 {
     if (comm == nullptr) {
-        HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+        HCCL_VM_ERROR("comm is nullptr");
         return HCCL_E_PTR;
     }
     if (thread == nullptr) {
-        HCCL_VM_ERROR("{}: thread is nullptr", __func__);
+        HCCL_VM_ERROR("thread is nullptr");
         return HCCL_E_PTR;
     }
     if (useType == HCCL_DED_THREAD_TYPE_INVALID) {
-        HCCL_VM_ERROR("{}: useType {:d} is invalid", __func__, static_cast<int>(useType));
+        HCCL_VM_ERROR("useType {:d} is invalid", static_cast<int>(useType));
         return HCCL_E_PARA;
     }
     if (notifyNumPerThread > MAX_NOTIFY_PER_THREAD) {
-        HCCL_VM_ERROR(
-            "{}: notifyNumPerThread={:d} exceeds per-thread cap {:d}", __func__, notifyNumPerThread,
-            MAX_NOTIFY_PER_THREAD);
+        HCCL_VM_ERROR("notifyNumPerThread={:d} exceeds per-thread cap {:d}", notifyNumPerThread, MAX_NOTIFY_PER_THREAD);
         return HCCL_E_PARA;
     }
     return HCCL_SUCCESS;
@@ -947,7 +941,7 @@ static HcclResult TryReuseDedicatedThread(
     *thread = it->second;
     HcclResult ret = SupplementDedicatedThreadNotify(*thread, notifyTarget, createCtxId);
     if (ret != HCCL_SUCCESS) {
-        HCCL_VM_ERROR("{}: supplement notify failed, thread={:d}, target={:d}", __func__, it->second, notifyTarget);
+        HCCL_VM_ERROR("supplement notify failed, thread={:d}, target={:d}", it->second, notifyTarget);
         return ret;
     }
     *reused = true;
@@ -975,9 +969,9 @@ static HcclResult CreateDedicatedThreadRecord(
 {
     if (useType == HCCL_DED_THREAD_TYPE_AICPU_LAUNCH_GE) {
         HCCL_VM_INFO(
-            "{} dedicated thread not found for AICPU_LAUNCH_GE, "
+            "dedicated thread not found for AICPU_LAUNCH_GE, "
             "return thread=0, commId={:d}",
-            __func__, commId);
+            commId);
         return HCCL_SUCCESS;
     }
     HcclResult ret = CreateStreamThreadRecord(commId, COMM_ENGINE_CPU, nullptr, notifyNum, createCtxId, thread);
@@ -1019,14 +1013,14 @@ HcclResult HcclDedicatedThreadAcquire(
     *thread = 0;
     uint64_t commId = reinterpret_cast<uint64_t>(comm);
     if (!sim::runtime::Db::GetById<sim::runtime::Communicator>(commId).ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
 
     // 获取当前 runner，用于为 Notify 记录填写 create_ctx_id
     sim::runtime::Runner runner;
     if (!sim::runtime::GetCurrRunnerTls(g_cur_server_key, runner)) {
-        HCCL_VM_ERROR("{}: GetCurrRunnerTls failed", __func__);
+        HCCL_VM_ERROR("GetCurrRunnerTls failed");
         return HCCL_E_INTERNAL;
     }
 
@@ -1039,9 +1033,9 @@ HcclResult HcclDedicatedThreadAcquire(
     }
     if (reused) {
         HCCL_VM_INFO(
-            "{} reuse dedicated thread, commId={:d}, useType={:d}, "
+            "reuse dedicated thread, commId={:d}, useType={:d}, "
             "thread={:d}, notifyNumPerThread={:d}",
-            __func__, commId, static_cast<int>(useType), *thread, notifyNumPerThread);
+            commId, static_cast<int>(useType), *thread, notifyNumPerThread);
         return HCCL_SUCCESS;
     }
 
@@ -1050,9 +1044,9 @@ HcclResult HcclDedicatedThreadAcquire(
         return ret;
     }
     HCCL_VM_INFO(
-        "{} success, commId={:d}, useType={:d}, thread={:d}, "
+        "success, commId={:d}, useType={:d}, thread={:d}, "
         "notifyNumPerThread={:d}",
-        __func__, commId, static_cast<int>(useType), *thread, notifyNumPerThread);
+        commId, static_cast<int>(useType), *thread, notifyNumPerThread);
     return HCCL_SUCCESS;
 }
 
@@ -1078,24 +1072,24 @@ HcclResult
 HcclThreadResGetInfo(HcclComm comm, ThreadHandle thread, ThreadResType resType, uint32_t infoLen, void** info)
 {
     if (comm == nullptr) {
-        HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+        HCCL_VM_ERROR("comm is nullptr");
         return HCCL_E_PTR;
     }
 
     if (resType != THREAD_RES_TYPE_STREAM) {
-        HCCL_VM_ERROR("{}: unsupported resType {:d}", __func__, static_cast<int>(resType));
+        HCCL_VM_ERROR("unsupported resType {:d}", static_cast<int>(resType));
         return HCCL_E_PARA;
     }
     if (infoLen != sizeof(ThreadResTypeStream)) {
         HCCL_VM_ERROR(
-            "{}: infoLen {:d} does not match ThreadResTypeStream size {:d}", __func__, infoLen,
+            "infoLen {:d} does not match ThreadResTypeStream size {:d}", infoLen,
             static_cast<uint32_t>(sizeof(ThreadResTypeStream)));
         return HCCL_E_PARA;
     }
 
     auto optThread = sim::runtime::Db::GetById<sim::runtime::HcclThread>(thread);
     if (!optThread.ok()) {
-        HCCL_VM_ERROR("{}: HcclThread {:d} not found", __func__, thread);
+        HCCL_VM_ERROR("HcclThread {:d} not found", thread);
         return HCCL_E_INTERNAL;
     }
 
@@ -1131,7 +1125,7 @@ HcclThreadResGetInfo(HcclComm comm, ThreadHandle thread, ThreadResType resType, 
     ThreadResTypeStream stream = reinterpret_cast<aclrtStream>(optThread->streamId);
     *reinterpret_cast<ThreadResTypeStream*>(info) = stream;
 
-    HCCL_VM_INFO("{} success, thread={:d}, stream={:p}", __func__, thread, stream);
+    HCCL_VM_INFO("success, thread={:d}, stream={:p}", thread, stream);
     return HCCL_SUCCESS;
 }
 
@@ -1159,12 +1153,12 @@ HcclResult HcclChannelAcquire(
     HcclComm comm, CommEngine engine, const HcclChannelDesc* channelDescs, uint32_t channelNum, ChannelHandle* channels)
 {
     if (comm == nullptr || channelDescs == nullptr) {
-        HCCL_VM_ERROR("{}: comm or channelDescs is nullptr", __func__);
+        HCCL_VM_ERROR("comm or channelDescs is nullptr");
         return HCCL_E_PTR;
     }
 
     if (channelNum == 0 || channelNum > MAX_CHANNEL_NUM) {
-        HCCL_VM_ERROR("{}: channelNum {:d} out of range (0, {:d}]", __func__, channelNum, MAX_CHANNEL_NUM);
+        HCCL_VM_ERROR("channelNum {:d} out of range (0, {:d}]", channelNum, MAX_CHANNEL_NUM);
         return HCCL_E_PARA;
     }
 
@@ -1172,14 +1166,14 @@ HcclResult HcclChannelAcquire(
 
     auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
     if (!optComm.ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
 
     // 获取当前 runner，用于为 Notify 记录填写 create_ctx_id
     sim::runtime::Runner runner;
     if (!sim::runtime::GetCurrRunnerTls(g_cur_server_key, runner)) {
-        HCCL_VM_ERROR("{}: GetCurrRunnerTls failed", __func__);
+        HCCL_VM_ERROR("GetCurrRunnerTls failed");
         return HCCL_E_INTERNAL;
     }
     uint64_t createCtxId = runner.current_ctx_id;
@@ -1200,15 +1194,13 @@ HcclResult HcclChannelAcquire(
         // CCU 引擎不支持外部 memHandle 交换（仅使用通信域内置缓冲区）
         bool isCcuWithExtraMem = (engine == COMM_ENGINE_CCU) && (desc.memHandleNum > 0);
         if (isCcuWithExtraMem) {
-            HCCL_VM_ERROR("{}: CCU engine does not support external memHandle exchange", __func__);
+            HCCL_VM_ERROR("CCU engine does not support external memHandle exchange");
             return HCCL_E_PARA;
         }
 
         // 单通道 Notify 数量不得超过 HcclChannel.notifyId 数组容量
         if (notifyNum > MAX_NOTIFY_PER_CHANNEL) {
-            HCCL_VM_ERROR(
-                "{}: notifyNum={:d} exceeds per-channel cap {:d} (i={:d})", __func__, notifyNum, MAX_NOTIFY_PER_CHANNEL,
-                i);
+            HCCL_VM_ERROR("notifyNum={:d} exceeds per-channel cap {:d} (i={:d})", notifyNum, MAX_NOTIFY_PER_CHANNEL, i);
             return HCCL_E_PARA;
         }
 
@@ -1240,7 +1232,7 @@ HcclResult HcclChannelAcquire(
             notify.create_ctx_id = createCtxId;
             auto nidResult = sim::runtime::Db::Add<sim::runtime::Notify>(notify);
             if (!nidResult.ok()) {
-                HCCL_VM_ERROR("{}: failed to add Notify record (i={:d}, n={:d})", __func__, i, n);
+                HCCL_VM_ERROR("failed to add Notify record (i={:d}, n={:d})", i, n);
                 for (uint32_t k = 0; k < n; ++k) {
                     sim::runtime::Db::Delete<sim::runtime::Notify>(
                         HcclSim::Storage::Eq(&sim::runtime::Notify::id, hcclChannel.notifyId[k]));
@@ -1256,16 +1248,14 @@ HcclResult HcclChannelAcquire(
 
         auto channelIdResult = sim::runtime::Db::Add<sim::runtime::HcclChannel>(hcclChannel);
         if (!channelIdResult.ok()) {
-            HCCL_VM_ERROR("{}: failed to add HcclChannel index {:d}", __func__, i);
+            HCCL_VM_ERROR("failed to add HcclChannel index {:d}", i);
             ReleaseChannelNotifies(hcclChannel);
             return HCCL_E_INTERNAL;
         }
         channels[i] = static_cast<ChannelHandle>(hcclChannel.id);
     }
 
-    HCCL_VM_INFO(
-        "{} success, commId={:d}, engine={:d}, channelNum={:d}", __func__, commId, static_cast<int>(engine),
-        channelNum);
+    HCCL_VM_INFO("success, commId={:d}, engine={:d}, channelNum={:d}", commId, static_cast<int>(engine), channelNum);
     return HCCL_SUCCESS;
 }
 
@@ -1296,12 +1286,12 @@ HcclResult HcclChannelQuery(
     HcclComm comm, CommEngine engine, const HcclChannelDesc* channelDescs, uint32_t channelNum, ChannelHandle* channels)
 {
     if (comm == nullptr || channelDescs == nullptr || channels == nullptr) {
-        HCCL_VM_ERROR("{}: comm, channelDescs or channels is nullptr", __func__);
+        HCCL_VM_ERROR("comm, channelDescs or channels is nullptr");
         return HCCL_E_PTR;
     }
 
     if (channelNum == 0 || channelNum > MAX_CHANNEL_NUM) {
-        HCCL_VM_ERROR("{}: channelNum {:d} out of range (0, {:d}]", __func__, channelNum, MAX_CHANNEL_NUM);
+        HCCL_VM_ERROR("channelNum {:d} out of range (0, {:d}]", channelNum, MAX_CHANNEL_NUM);
         return HCCL_E_PARA;
     }
 
@@ -1309,7 +1299,7 @@ HcclResult HcclChannelQuery(
 
     auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
     if (!optComm.ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
 
@@ -1335,8 +1325,8 @@ HcclResult HcclChannelQuery(
     }
 
     HCCL_VM_INFO(
-        "{} success, commId={:d}, engine={:d}, channelNum={:d}, existedNum={:d}", __func__, commId,
-        static_cast<int>(engine), channelNum, existedNum);
+        "success, commId={:d}, engine={:d}, channelNum={:d}, existedNum={:d}", commId, static_cast<int>(engine),
+        channelNum, existedNum);
     return HCCL_SUCCESS;
 }
 
@@ -1369,8 +1359,7 @@ static bool WaitForRemoteHcclBufferRecords(uint64_t remoteCommId, std::vector<si
             return true;
         }
         if (std::chrono::steady_clock::now() >= deadline) {
-            HCCL_VM_ERROR(
-                "{}: no HcclBuffer records for remoteCommId={:d} after {:d}ms", __func__, remoteCommId, waitMaxMs);
+            HCCL_VM_ERROR("no HcclBuffer records for remoteCommId={:d} after {:d}ms", remoteCommId, waitMaxMs);
             outRecords.clear();
             return false;
         }
@@ -1413,9 +1402,9 @@ static bool WaitForRemoteCommunicator(
         }
         if (std::chrono::steady_clock::now() >= deadline) {
             HCCL_VM_ERROR(
-                "{}: no remote communicator found after {:d}ms, "
+                "no remote communicator found after {:d}ms, "
                 "remoteRankId={:d}, rankSize={:d}",
-                __func__, waitMaxMs, remoteRankId, localComm.rank_size);
+                waitMaxMs, remoteRankId, localComm.rank_size);
             outComms.clear();
             return false;
         }
@@ -1445,22 +1434,22 @@ static bool WaitForRemoteCommunicator(
 HcclResult HcclChannelGetHcclBuffer(HcclComm comm, ChannelHandle channel, void** buffer, uint64_t* size)
 {
     if (comm == nullptr || buffer == nullptr || size == nullptr) {
-        HCCL_VM_ERROR("{}: comm, buffer or size is nullptr", __func__);
+        HCCL_VM_ERROR("comm, buffer or size is nullptr");
         return HCCL_E_PTR;
     }
 
     auto optChannel = sim::runtime::Db::GetById<sim::runtime::HcclChannel>(channel);
     if (!optChannel.ok()) {
-        HCCL_VM_ERROR("{}: channel {:d} not found", __func__, channel);
+        HCCL_VM_ERROR("channel {:d} not found", channel);
         return HCCL_E_INTERNAL;
     }
 
     const uint64_t localCommId = reinterpret_cast<uint64_t>(comm);
     if (optChannel->commId != localCommId) {
         HCCL_VM_ERROR(
-            "{}: channel {:d} does not belong to comm {:d}, "
+            "channel {:d} does not belong to comm {:d}, "
             "channel.commId={:d}",
-            __func__, channel, localCommId, optChannel->commId);
+            channel, localCommId, optChannel->commId);
         return HCCL_E_INTERNAL;
     }
 
@@ -1468,7 +1457,7 @@ HcclResult HcclChannelGetHcclBuffer(HcclComm comm, ChannelHandle channel, void**
 
     auto optLocalComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(localCommId);
     if (!optLocalComm.ok()) {
-        HCCL_VM_ERROR("{}: local communicator {:d} not found", __func__, localCommId);
+        HCCL_VM_ERROR("local communicator {:d} not found", localCommId);
         return HCCL_E_INTERNAL;
     }
     const uint32_t localRankSize = optLocalComm->rank_size;
@@ -1476,16 +1465,16 @@ HcclResult HcclChannelGetHcclBuffer(HcclComm comm, ChannelHandle channel, void**
     std::vector<sim::runtime::Communicator> remoteComms;
     if (!WaitForRemoteCommunicator(remoteRankId, *optLocalComm, remoteComms)) {
         HCCL_VM_ERROR(
-            "{}: timed out waiting for remote communicator, "
+            "timed out waiting for remote communicator, "
             "channel={:d}, localCommId={:d}, remoteRankId={:d}, rankSize={:d}",
-            __func__, channel, localCommId, remoteRankId, localRankSize);
+            channel, localCommId, remoteRankId, localRankSize);
         return HCCL_E_INTERNAL;
     }
     if (remoteComms.size() != 1) {
         HCCL_VM_ERROR(
-            "{}: ambiguous remote communicator, matched={:d}, "
+            "ambiguous remote communicator, matched={:d}, "
             "remoteRankId={:d}, rankSize={:d}",
-            __func__, remoteComms.size(), remoteRankId, localRankSize);
+            remoteComms.size(), remoteRankId, localRankSize);
         return HCCL_E_INTERNAL;
     }
 
@@ -1493,9 +1482,9 @@ HcclResult HcclChannelGetHcclBuffer(HcclComm comm, ChannelHandle channel, void**
     std::vector<sim::runtime::HcclBuffer> buffers;
     if (!WaitForRemoteHcclBufferRecords(remoteCommId, buffers)) {
         HCCL_VM_ERROR(
-            "{}: timed out waiting for HcclBuffer, "
+            "timed out waiting for HcclBuffer, "
             "channel={:d}, localCommId={:d}, remoteRankId={:d}, remoteCommId={:d}",
-            __func__, channel, localCommId, remoteRankId, remoteCommId);
+            channel, localCommId, remoteRankId, remoteCommId);
         return HCCL_E_INTERNAL;
     }
 
@@ -1504,9 +1493,9 @@ HcclResult HcclChannelGetHcclBuffer(HcclComm comm, ChannelHandle channel, void**
     *size = hcclBuf.size;
 
     HCCL_VM_INFO(
-        "{} success, channel={:d}, localCommId={:d}, "
+        "success, channel={:d}, localCommId={:d}, "
         "remoteRankId={:d}, remoteCommId={:d}, buffer={:p}, size={:d}",
-        __func__, channel, localCommId, remoteRankId, remoteCommId, *buffer, *size);
+        channel, localCommId, remoteRankId, remoteCommId, *buffer, *size);
     return HCCL_SUCCESS;
 }
 
@@ -1539,8 +1528,7 @@ static bool WaitForRemoteMemRecords(uint64_t remoteCommId, std::vector<sim::runt
             return true;
         }
         if (std::chrono::steady_clock::now() >= deadline) {
-            HCCL_VM_ERROR(
-                "{}: no HcclMem records for remoteCommId={:d} after {:d}ms", __func__, remoteCommId, waitMaxMs);
+            HCCL_VM_ERROR("no HcclMem records for remoteCommId={:d} after {:d}ms", remoteCommId, waitMaxMs);
             outRecords.clear();
             return false;
         }
@@ -1567,7 +1555,7 @@ HcclResult
 HcclChannelGetRemoteMems(HcclComm comm, ChannelHandle channel, uint32_t* memNum, CommMem** remoteMems, char*** memTags)
 {
     if (comm == nullptr || memNum == nullptr || remoteMems == nullptr || memTags == nullptr) {
-        HCCL_VM_ERROR("{}: comm, memNum, remoteMems or memTags is nullptr", __func__);
+        HCCL_VM_ERROR("comm, memNum, remoteMems or memTags is nullptr");
         return HCCL_E_PTR;
     }
     *memNum = 0;
@@ -1576,16 +1564,16 @@ HcclChannelGetRemoteMems(HcclComm comm, ChannelHandle channel, uint32_t* memNum,
 
     auto optChannel = sim::runtime::Db::GetById<sim::runtime::HcclChannel>(channel);
     if (!optChannel.ok()) {
-        HCCL_VM_ERROR("{}: channel {:d} not found", __func__, channel);
+        HCCL_VM_ERROR("channel {:d} not found", channel);
         return HCCL_E_INTERNAL;
     }
 
     const uint64_t localCommId = reinterpret_cast<uint64_t>(comm);
     if (optChannel->commId != localCommId) {
         HCCL_VM_ERROR(
-            "{}: channel {:d} does not belong to comm {:d}, "
+            "channel {:d} does not belong to comm {:d}, "
             "channel.commId={:d}",
-            __func__, channel, localCommId, optChannel->commId);
+            channel, localCommId, optChannel->commId);
         return HCCL_E_INTERNAL;
     }
 
@@ -1593,23 +1581,23 @@ HcclChannelGetRemoteMems(HcclComm comm, ChannelHandle channel, uint32_t* memNum,
     const uint64_t remoteRankId = optChannel->remoteRankId;
     auto optLocalComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(localCommId);
     if (!optLocalComm.ok()) {
-        HCCL_VM_ERROR("{}: local communicator {:d} not found", __func__, localCommId);
+        HCCL_VM_ERROR("local communicator {:d} not found", localCommId);
         return HCCL_E_INTERNAL;
     }
     const uint32_t localRankSize = optLocalComm->rank_size;
     std::vector<sim::runtime::Communicator> remoteComms;
     if (!WaitForRemoteCommunicator(remoteRankId, *optLocalComm, remoteComms)) {
         HCCL_VM_ERROR(
-            "{}: timed out waiting for remote communicator, "
+            "timed out waiting for remote communicator, "
             "channel={:d}, localCommId={:d}, remoteRankId={:d}, rankSize={:d}",
-            __func__, channel, localCommId, remoteRankId, localRankSize);
+            channel, localCommId, remoteRankId, localRankSize);
         return HCCL_E_INTERNAL;
     }
     if (remoteComms.size() != 1) {
         HCCL_VM_ERROR(
-            "{}: ambiguous remote communicator, matched={:d}, "
+            "ambiguous remote communicator, matched={:d}, "
             "remoteRankId={:d}, rankSize={:d}",
-            __func__, remoteComms.size(), remoteRankId, localRankSize);
+            remoteComms.size(), remoteRankId, localRankSize);
         return HCCL_E_INTERNAL;
     }
 
@@ -1617,9 +1605,9 @@ HcclChannelGetRemoteMems(HcclComm comm, ChannelHandle channel, uint32_t* memNum,
     std::vector<sim::runtime::HcclMem> memRecords;
     if (!WaitForRemoteMemRecords(remoteCommId, memRecords)) {
         HCCL_VM_ERROR(
-            "{}: timed out waiting for remoteCommId={:d}, "
+            "timed out waiting for remoteCommId={:d}, "
             "channel={:d}, localCommId={:d}, remoteRankId={:d}",
-            __func__, remoteCommId, channel, localCommId, remoteRankId);
+            remoteCommId, channel, localCommId, remoteRankId);
         return HCCL_E_INTERNAL;
     }
 
@@ -1649,10 +1637,10 @@ HcclChannelGetRemoteMems(HcclComm comm, ChannelHandle channel, uint32_t* memNum,
     *memTags = tagPtrBuf.data();
 
     HCCL_VM_INFO(
-        "{} success, channel={:d}, localCommId={:d}, "
+        "success, channel={:d}, localCommId={:d}, "
         "remoteRankId={:d}, remoteCommId={:d}, memNum={:d}, "
         "lastMemAddr={:p}, lastMemSize={:d}, lastMemTag='{}'",
-        __func__, channel, localCommId, remoteRankId, remoteCommId, *memNum,
+        channel, localCommId, remoteRankId, remoteCommId, *memNum,
         static_cast<const void*>((*remoteMems)[*memNum - 1].addr), (*remoteMems)[*memNum - 1].size,
         (*memTags)[*memNum - 1]);
     return HCCL_SUCCESS;
@@ -1680,22 +1668,22 @@ HcclChannelGetRemoteMems(HcclComm comm, ChannelHandle channel, uint32_t* memNum,
 HcclResult HcclEngineCtxCreate(HcclComm comm, const char* ctxTag, CommEngine engine, uint64_t size, void** ctx)
 {
     if (comm == nullptr) {
-        HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+        HCCL_VM_ERROR("comm is nullptr");
         return HCCL_E_PTR;
     }
     if (ctxTag != nullptr && std::strlen(ctxTag) > HCCL_RES_TAG_MAX_LEN) {
-        HCCL_VM_ERROR("{}: ctxTag length {:d} exceeds max {:d}", __func__, std::strlen(ctxTag), HCCL_RES_TAG_MAX_LEN);
+        HCCL_VM_ERROR("ctxTag length {:d} exceeds max {:d}", std::strlen(ctxTag), HCCL_RES_TAG_MAX_LEN);
         return HCCL_E_PARA;
     }
     if (size == 0) {
-        HCCL_VM_ERROR("{}: size is 0", __func__);
+        HCCL_VM_ERROR("size is 0");
         return HCCL_E_PARA;
     }
 
     uint64_t commId = reinterpret_cast<uint64_t>(comm);
     auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
     if (!optComm.ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
 
@@ -1707,15 +1695,14 @@ HcclResult HcclEngineCtxCreate(HcclComm comm, const char* ctxTag, CommEngine eng
 
     HcclResult ret = EngineCtxRegistry::Instance().Create(commId, ctxTag, engine, size, ctx);
     if (ret != HCCL_SUCCESS) {
-        HCCL_VM_ERROR(
-            "{}: EngineCtxRegistry::Create failed, ret={:d}, size={:d}", __func__, static_cast<int>(ret), size);
+        HCCL_VM_ERROR("EngineCtxRegistry::Create failed, ret={:d}, size={:d}", static_cast<int>(ret), size);
         return ret;
     }
 
     HCCL_VM_INFO(
-        "{} success, commId={:d}, ctxTag={}, engine={:d}, "
+        "success, commId={:d}, ctxTag={}, engine={:d}, "
         "size={:d}, ctx={:p}",
-        __func__, commId, ctxTag ? ctxTag : "", static_cast<int>(engine), size, *ctx);
+        commId, ctxTag ? ctxTag : "", static_cast<int>(engine), size, *ctx);
     return HCCL_SUCCESS;
 }
 
@@ -1740,11 +1727,11 @@ HcclResult HcclEngineCtxCreate(HcclComm comm, const char* ctxTag, CommEngine eng
 HcclResult HcclEngineCtxGet(HcclComm comm, const char* ctxTag, CommEngine engine, void** ctx, uint64_t* size)
 {
     if (comm == nullptr || ctx == nullptr || size == nullptr) {
-        HCCL_VM_ERROR("{}: comm, ctx or size is nullptr", __func__);
+        HCCL_VM_ERROR("comm, ctx or size is nullptr");
         return HCCL_E_PTR;
     }
     if (ctxTag != nullptr && std::strlen(ctxTag) > HCCL_RES_TAG_MAX_LEN) {
-        HCCL_VM_ERROR("{}: ctxTag length {:d} exceeds max {:d}", __func__, std::strlen(ctxTag), HCCL_RES_TAG_MAX_LEN);
+        HCCL_VM_ERROR("ctxTag length {:d} exceeds max {:d}", std::strlen(ctxTag), HCCL_RES_TAG_MAX_LEN);
         return HCCL_E_PARA;
     }
 
@@ -1757,9 +1744,9 @@ HcclResult HcclEngineCtxGet(HcclComm comm, const char* ctxTag, CommEngine engine
     }
 
     HCCL_VM_INFO(
-        "{} success, commId={:d}, ctxTag={}, engine={:d}, "
+        "success, commId={:d}, ctxTag={}, engine={:d}, "
         "ctx={:p}, size={:d}",
-        __func__, commId, ctxTag ? ctxTag : "", static_cast<int>(engine), *ctx, *size);
+        commId, ctxTag ? ctxTag : "", static_cast<int>(engine), *ctx, *size);
     return HCCL_SUCCESS;
 }
 
@@ -1787,15 +1774,15 @@ HcclResult HcclEngineCtxCopy(
     HcclComm comm, CommEngine engine, const char* ctxTag, const void* srcCtx, uint64_t size, uint64_t dstCtxOffset)
 {
     if (comm == nullptr || srcCtx == nullptr) {
-        HCCL_VM_ERROR("{}: comm or srcCtx is nullptr", __func__);
+        HCCL_VM_ERROR("comm or srcCtx is nullptr");
         return HCCL_E_PTR;
     }
     if (ctxTag != nullptr && std::strlen(ctxTag) > HCCL_RES_TAG_MAX_LEN) {
-        HCCL_VM_ERROR("{}: ctxTag length {:d} exceeds max {:d}", __func__, std::strlen(ctxTag), HCCL_RES_TAG_MAX_LEN);
+        HCCL_VM_ERROR("ctxTag length {:d} exceeds max {:d}", std::strlen(ctxTag), HCCL_RES_TAG_MAX_LEN);
         return HCCL_E_PARA;
     }
     if (size == 0) {
-        HCCL_VM_ERROR("{}: size is 0", __func__);
+        HCCL_VM_ERROR("size is 0");
         return HCCL_E_PARA;
     }
 
@@ -1805,22 +1792,22 @@ HcclResult HcclEngineCtxCopy(
 
     HcclResult ret = EngineCtxRegistry::Instance().Copy(commId, tagHash, engineVal, srcCtx, size, dstCtxOffset);
     if (ret == HCCL_E_NOT_FOUND) {
-        HCCL_VM_ERROR("{}: dst ctx not found, commId={:d}, ctxTag={}", __func__, commId, ctxTag ? ctxTag : "");
+        HCCL_VM_ERROR("dst ctx not found, commId={:d}, ctxTag={}", commId, ctxTag ? ctxTag : "");
         return HCCL_E_NOT_FOUND;
     }
     if (ret == HCCL_E_PARA) {
-        HCCL_VM_ERROR("{}: dstCtx overflow, offset={:d} + size={:d}", __func__, dstCtxOffset, size);
+        HCCL_VM_ERROR("dstCtx overflow, offset={:d} + size={:d}", dstCtxOffset, size);
         return HCCL_E_PARA;
     }
     if (ret != HCCL_SUCCESS) {
-        HCCL_VM_ERROR("{}: aclrtMemcpy failed, ret={:d}", __func__, static_cast<int>(ret));
+        HCCL_VM_ERROR("aclrtMemcpy failed, ret={:d}", static_cast<int>(ret));
         return ret;
     }
 
     HCCL_VM_INFO(
-        "{} success, commId={:d}, engine={:d}, ctxTag={}, "
+        "success, commId={:d}, engine={:d}, ctxTag={}, "
         "srcCtx={:p}, size={:d}, dstCtxOffset={:d}",
-        __func__, commId, static_cast<int>(engine), ctxTag ? ctxTag : "", srcCtx, size, dstCtxOffset);
+        commId, static_cast<int>(engine), ctxTag ? ctxTag : "", srcCtx, size, dstCtxOffset);
     return HCCL_SUCCESS;
 }
 
@@ -1842,11 +1829,11 @@ HcclResult HcclEngineCtxCopy(
 HcclResult HcclEngineCtxDestroy(HcclComm comm, const char* ctxTag, CommEngine engine)
 {
     if (comm == nullptr) {
-        HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+        HCCL_VM_ERROR("comm is nullptr");
         return HCCL_E_PTR;
     }
     if (ctxTag != nullptr && std::strlen(ctxTag) > HCCL_RES_TAG_MAX_LEN) {
-        HCCL_VM_ERROR("{}: ctxTag length {:d} exceeds max {:d}", __func__, std::strlen(ctxTag), HCCL_RES_TAG_MAX_LEN);
+        HCCL_VM_ERROR("ctxTag length {:d} exceeds max {:d}", std::strlen(ctxTag), HCCL_RES_TAG_MAX_LEN);
         return HCCL_E_PARA;
     }
 
@@ -1857,7 +1844,7 @@ HcclResult HcclEngineCtxDestroy(HcclComm comm, const char* ctxTag, CommEngine en
     uint32_t removed = EngineCtxRegistry::Instance().Destroy(commId, tagHash, engineVal);
 
     HCCL_VM_INFO(
-        "{} done, commId={:d}, ctxTag={}, engine={:d}, removed={:d}", __func__, commId, ctxTag ? ctxTag : "",
+        "done, commId={:d}, ctxTag={}, engine={:d}, removed={:d}", commId, ctxTag ? ctxTag : "",
         static_cast<int>(engine), removed);
     return HCCL_SUCCESS;
 }
@@ -1883,30 +1870,30 @@ HcclResult HcclEngineCtxDestroy(HcclComm comm, const char* ctxTag, CommEngine en
 HcclResult HcclCommMemReg(HcclComm comm, const char* memTag, const CommMem* mem, HcclMemHandle* memHandle)
 {
     if (comm == nullptr) {
-        HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+        HCCL_VM_ERROR("comm is nullptr");
         return HCCL_E_PTR;
     }
     if (mem == nullptr) {
-        HCCL_VM_ERROR("{}: mem is nullptr", __func__);
+        HCCL_VM_ERROR("mem is nullptr");
         return HCCL_E_PTR;
     }
     if (memHandle == nullptr) {
-        HCCL_VM_ERROR("{}: memHandle is nullptr", __func__);
+        HCCL_VM_ERROR("memHandle is nullptr");
         return HCCL_E_PTR;
     }
     if (memTag == nullptr) {
-        HCCL_VM_ERROR("{}: memTag is nullptr", __func__);
+        HCCL_VM_ERROR("memTag is nullptr");
         return HCCL_E_PTR;
     }
     if (std::strlen(memTag) > HCCL_RES_TAG_MAX_LEN) {
-        HCCL_VM_ERROR("{}: memTag length {:d} exceeds max {:d}", __func__, std::strlen(memTag), HCCL_RES_TAG_MAX_LEN);
+        HCCL_VM_ERROR("memTag length {:d} exceeds max {:d}", std::strlen(memTag), HCCL_RES_TAG_MAX_LEN);
         return HCCL_E_PARA;
     }
 
     uint64_t commId = reinterpret_cast<uint64_t>(comm);
     auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
     if (!optComm.ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
 
@@ -1918,7 +1905,7 @@ HcclResult HcclCommMemReg(HcclComm comm, const char* memTag, const CommMem* mem,
         HcclSim::Storage::Eq(&sim::runtime::HcclMem::commId, commId),
         HcclSim::Storage::Eq(&sim::runtime::HcclMem::memTag, tagHash)));
     if (existing.ok() && !existing->empty()) {
-        HCCL_VM_ERROR("{}: memTag '{}' already registered in comm {:d}", __func__, memTag, commId);
+        HCCL_VM_ERROR("memTag '{}' already registered in comm {:d}", memTag, commId);
         return HCCL_E_INTERNAL;
     }
 
@@ -1936,7 +1923,7 @@ HcclResult HcclCommMemReg(HcclComm comm, const char* memTag, const CommMem* mem,
     hcclMem.mem_tag_str[sizeof(hcclMem.mem_tag_str) - 1] = '\0';
     auto memIdResult = sim::runtime::Db::Add<sim::runtime::HcclMem>(hcclMem);
     if (!memIdResult.ok()) {
-        HCCL_VM_ERROR("{}: failed to add HcclMem record", __func__);
+        HCCL_VM_ERROR("failed to add HcclMem record");
         return HCCL_E_INTERNAL;
     }
 
@@ -1944,9 +1931,9 @@ HcclResult HcclCommMemReg(HcclComm comm, const char* memTag, const CommMem* mem,
     // 后续可通过此句柄查询或注销内存注册
     *memHandle = reinterpret_cast<HcclMemHandle>(hcclMem.id);
     HCCL_VM_INFO(
-        "{} success, commId={:d}, memTag={}, memType={:d}, "
+        "success, commId={:d}, memTag={}, memType={:d}, "
         "memAddr={:p}, memSize={:d}, handleId={:d}",
-        __func__, commId, memTag, static_cast<int>(mem->type), mem->addr, mem->size, hcclMem.id);
+        commId, memTag, static_cast<int>(mem->type), mem->addr, mem->size, hcclMem.id);
     return HCCL_SUCCESS;
 }
 

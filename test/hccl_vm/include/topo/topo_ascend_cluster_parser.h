@@ -46,7 +46,7 @@ struct RankDevPos {
 
 // ranktable输出的net_layer裁剪策略(由CreateRankTableFile按通信域规模与层数算出):
 //   skipLayerAbove2  : 单叶子节点通信域时不输出net_layer>=3的条目
-//   allowedNetLayers : net_layer总层数>3时只保留的前3层(空集表示不裁剪)
+//   allowedNetLayers : net_layer>3(超出layer0~3保留范围)时保留的0~3层集合(空集表示不裁剪)
 struct RanktablePrunePolicy {
     bool skipLayerAbove2{false};
     std::set<int> allowedNetLayers;
@@ -72,8 +72,12 @@ public:
     HcclVmResult InitClusterTopo(const std::string& clusterDir);
     // 解析ranktable文件，并初始化通信域表项
     HcclVmResult ParseRanktableAndInitCommDomain(const std::string& ranktablePath);
-    // 初始化通信域表项
-    HcclVmResult InitCommunicationDomain(const TopoMeta& topoMeta, bool withRanktable = false);
+    // 初始化通信域表项。leafOrder 为空时 rank_id 按 topoMeta map 升序分配(现状行为);
+    // hostfile 模式下注入按行序排列的叶子列表(设计文档 §4.4, S4 起由 mock-comm 传入)。
+    // rankPlan 非空(hlt模式)时逐 rank 显式指定 rankId/logicDevId, 优先级高于 leafOrder+策略(设计文档 §5.4)。
+    HcclVmResult InitCommunicationDomain(
+        const TopoMeta& topoMeta, bool withRanktable = false, const LeafOrder* leafOrder = nullptr,
+        const RankPlan* rankPlan = nullptr);
     // 获取集群状态
     HvmClusterStatus GetClusterStatus() const { return status_; }
     // 设置集群状态
@@ -102,7 +106,11 @@ private:
     HcclVmResult AddLinkInfo(
         const LinkPortRef* srcPort, const LinkPortRef* dstPort, uint32_t netLayer,
         const std::vector<Protocol>& protocols);
-    HcclVmResult CreateRankTableFile(const TopoMeta& topoMeta);
+    // 生成 data/ranktable.json。leafOrder 为空时按 topoMeta map 升序遍历叶子(现状行为);
+    // hostfile 模式下注入按行序排列的叶子列表, rank_id 依其顺序连续分块(设计文档 §4.4)。
+    // rankPlan 非空(hlt模式)时逐 rank 显式指定 rankId/logicDevId, 覆盖 leafOrder+策略路径(设计文档 §5.4)。
+    HcclVmResult CreateRankTableFile(
+        const TopoMeta& topoMeta, const LeafOrder* leafOrder = nullptr, const RankPlan* rankPlan = nullptr);
     HcclVmResult ParseRanktable(const std::string& ranktablePath, TopoMeta& topoMeta);
 
 private:

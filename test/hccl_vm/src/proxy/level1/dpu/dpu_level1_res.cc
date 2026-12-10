@@ -78,7 +78,7 @@ namespace DpuSim {
         {
             const uint64_t virAddr = sim::TransRemoteAddrToVirtualByDeviceId(offset, deviceId);
             if (virAddr == 0) {
-                HCCL_VM_ERROR("{}: translate failed, {} addr=0x{:x}, deviceId={:d}", __func__, tag, offset, deviceId);
+                HCCL_VM_ERROR("translate failed, {} addr=0x{:x}, deviceId={:d}", tag, offset, deviceId);
             }
             return virAddr;
         }
@@ -117,18 +117,18 @@ namespace DpuSim {
     {
         if (cb == nullptr || msgTag.empty()) {
             HCCL_VM_ERROR(
-                "{}: invalid args, commId={:d}, msgTag empty={}, cb={:p}", __func__, commId, msgTag.empty(),
+                "invalid args, commId={:d}, msgTag empty={}, cb={:p}", commId, msgTag.empty(),
                 reinterpret_cast<void*>(cb));
             return false;
         }
         std::lock_guard<std::mutex> lock(mutex_);
         const auto key = std::make_pair(commId, msgTag);
         if (callbacks_.find(key) != callbacks_.end()) {
-            HCCL_VM_INFO("{}: callback already registered, commId={:d}, msgTag={}", __func__, commId, msgTag);
+            HCCL_VM_INFO("callback already registered, commId={:d}, msgTag={}", commId, msgTag);
             return true;
         }
         callbacks_.emplace(key, cb);
-        HCCL_VM_INFO("{} success, commId={:d}, msgTag={}, total={:d}", __func__, commId, msgTag, callbacks_.size());
+        HCCL_VM_INFO("success, commId={:d}, msgTag={}, total={:d}", commId, msgTag, callbacks_.size());
         return true;
     }
 
@@ -137,7 +137,7 @@ namespace DpuSim {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         const auto erased = callbacks_.erase(std::make_pair(commId, msgTag));
-        HCCL_VM_INFO("{}, commId={:d}, msgTag={}, erased={:d}", __func__, commId, msgTag, erased);
+        HCCL_VM_INFO("commId={:d}, msgTag={}, erased={:d}", commId, msgTag, erased);
         return erased > 0;
     }
 
@@ -166,7 +166,7 @@ namespace DpuSim {
                 ++it;
             }
         }
-        HCCL_VM_INFO("{}: commId={:d}, removed={:d}", __func__, commId, removed);
+        HCCL_VM_INFO("commId={:d}, removed={:d}", commId, removed);
         return removed;
     }
 
@@ -183,19 +183,19 @@ namespace DpuSim {
     {
         if (region.npu2dpu == nullptr || region.dpu2npu == nullptr || region.halfSize == 0) {
             HCCL_VM_ERROR(
-                "{}: invalid region, commId={:d}, npu2dpu={:p}, dpu2npu={:p}, halfSize={:d}", __func__, region.commId,
+                "invalid region, commId={:d}, npu2dpu={:p}, dpu2npu={:p}, halfSize={:d}", region.commId,
                 static_cast<void*>(region.npu2dpu), static_cast<void*>(region.dpu2npu), region.halfSize);
             return false;
         }
         std::lock_guard<std::mutex> lock(mutex_);
         if (regions_.find(region.commId) != regions_.end()) {
-            HCCL_VM_WARN("{}: region already exists, commId={:d}", __func__, region.commId);
+            HCCL_VM_WARN("region already exists, commId={:d}", region.commId);
             return false;
         }
         regions_.emplace(region.commId, region);
         HCCL_VM_INFO(
-            "{} success, commId={:d}, npu2dpu={:p}, halfSize={:d}", __func__, region.commId,
-            static_cast<void*>(region.npu2dpu), region.halfSize);
+            "success, commId={:d}, npu2dpu={:p}, halfSize={:d}", region.commId, static_cast<void*>(region.npu2dpu),
+            region.halfSize);
         return true;
     }
 
@@ -209,7 +209,7 @@ namespace DpuSim {
         }
         out = it->second;
         regions_.erase(it);
-        HCCL_VM_INFO("{}: commId={:d} removed", __func__, commId);
+        HCCL_VM_INFO("commId={:d} removed", commId);
         return true;
     }
 

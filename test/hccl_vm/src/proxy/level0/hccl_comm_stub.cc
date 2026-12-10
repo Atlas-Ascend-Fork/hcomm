@@ -37,6 +37,7 @@
 #include "storage/table_access.h"
 #include "store_sim_run_mode.h"
 #include "hccl_proxy_common.h"
+#include "real_impl_registry.h"
 #include "level1_proxy_common.h"
 
 using sim::runtime::g_cur_comm_key;
@@ -109,9 +110,20 @@ InsertOperatorMember(const std::string& name, uint32_t rankSize, uint32_t rankId
     return inserted.ok() && inserted.value.has_value() ? inserted.value->value : 0;
 }
 
-// RTLD_NEXT 无法穿透 torch_npu 等场景中以 RTLD_LOCAL 方式加载的真实 HCCL 库链,
-// 失败时按 SONAME 显式加载 libhccl.so (其依赖 libhcomm.so 导出全部北向符号) 后重试.
-void* DlsymRealHccl(const char* funcName) { return sim::DlsymRealWithFallback(funcName, "libhccl.so"); }
+// 北向接口转发解析: 优先查 "桩符号 -> 真实实现本体" 运行时映射(由 __HcclDlsymSub 代
+// libhccl 同名转发壳解析 libhcomm 时登记), 命中即直取本体, 不再绕经壳。未命中时按传统
+// 路径解析: RTLD_NEXT 无法穿透 torch_npu 等场景中以 RTLD_LOCAL 方式加载的真实 HCCL 库链,
+// 失败时按 SONAME 显式加载 libhccl.so 后重试. 注意此路径若命中 PR4135 壳, 壳内部经被
+// 劫持的 HcclDlsym 取本体(__HcclDlsymSub 不会再交回桩自身, 无回环), 同时把本体登记进
+// 映射, 后续调用直接命中第一优先级。
+void* DlsymRealHccl(const char* funcName)
+{
+    void* real = sim::FindRealImpl(funcName);
+    if (real != nullptr) {
+        return real;
+    }
+    return sim::DlsymRealWithFallback(funcName, "libhccl.so");
+}
 
 bool QueryCommunicator(HcclComm comm, std::string& commName, uint32_t& rankSize, uint32_t& rankId)
 {
@@ -268,11 +280,11 @@ CreateLevel1Communicator(const char* clusterInfo, uint32_t rank, const HcclCommC
     }
     const char* rankTablePath = clusterInfo != nullptr ? clusterInfo : std::getenv("RANK_TABLE_FILE");
     if (rankTablePath == nullptr) {
-        HCCL_VM_ERROR("{}: clusterInfo is nullptr and RANK_TABLE_FILE env not set", __func__);
+        HCCL_VM_ERROR("clusterInfo is nullptr and RANK_TABLE_FILE env not set");
         return HCCL_E_INTERNAL;
     }
     if (!sim::RankTable::Instance().Load(rankTablePath)) {
-        HCCL_VM_ERROR("{}: failed to load rank table from: {}", __func__, rankTablePath);
+        HCCL_VM_ERROR("failed to load rank table from: {}", rankTablePath);
         return HCCL_E_OPEN_FILE_FAILURE;
     }
     const uint32_t rankSize = sim::RankTable::Instance().GetRankSize();
@@ -301,7 +313,7 @@ CreateLevel1Communicator(const char* clusterInfo, uint32_t rank, const HcclCommC
     for (uint32_t memberRank = 0; memberRank < rankSize; ++memberRank) {
         const int memberDeviceId = sim::RankTable::Instance().GetDeviceId(memberRank);
         if (memberDeviceId < 0) {
-            HCCL_VM_ERROR("{}: cannot resolve device for rank {:d} in rank table", __func__, memberRank);
+            HCCL_VM_ERROR("cannot resolve device for rank {:d} in rank table", memberRank);
             return HCCL_E_INTERNAL;
         }
         memberDeviceIds.push_back(static_cast<uint64_t>(memberDeviceId));
@@ -387,15 +399,15 @@ CreateLevel1Communicator(const char* clusterInfo, uint32_t rank, const HcclCommC
 HcclResult CreateLevel1CommAll(uint32_t ndev, int32_t* devices, HcclComm* comms)
 {
     if (ndev == 0) {
-        HCCL_VM_ERROR("{}: ndev is 0", __func__);
+        HCCL_VM_ERROR("ndev is 0");
         return HCCL_E_PARA;
     }
     if (devices == nullptr) {
-        HCCL_VM_ERROR("{}: devices is nullptr", __func__);
+        HCCL_VM_ERROR("devices is nullptr");
         return HCCL_E_PTR;
     }
     if (comms == nullptr) {
-        HCCL_VM_ERROR("{}: comms is nullptr", __func__);
+        HCCL_VM_ERROR("comms is nullptr");
         return HCCL_E_PTR;
     }
 
@@ -406,7 +418,7 @@ HcclResult CreateLevel1CommAll(uint32_t ndev, int32_t* devices, HcclComm* comms)
     for (uint32_t index = 0; index < ndev; ++index) {
         uint64_t memberDeviceId = 0;
         if (!ResolveLevel1DeviceArgument(devices[index], memberDeviceId)) {
-            HCCL_VM_ERROR("{}: cannot resolve deviceId for device {:d}", __func__, devices[index]);
+            HCCL_VM_ERROR("cannot resolve deviceId for device {:d}", devices[index]);
             return HCCL_E_INTERNAL;
         }
         memberDeviceIds.push_back(memberDeviceId);
@@ -448,7 +460,7 @@ HcclResult CreateLevel1CommAll(uint32_t ndev, int32_t* devices, HcclComm* comms)
             auto inserted = sim::runtime::Db::Add<sim::runtime::Communicator>(communicator);
             communicatorId = inserted.ok() && inserted.value.has_value() ? inserted.value->value : 0;
             if (communicatorId == 0) {
-                HCCL_VM_ERROR("{}: failed to add communicator to DB for device {:d}", __func__, devices[index]);
+                HCCL_VM_ERROR("failed to add communicator to DB for device {:d}", devices[index]);
                 return HCCL_E_INTERNAL;
             }
         }
@@ -457,8 +469,7 @@ HcclResult CreateLevel1CommAll(uint32_t ndev, int32_t* devices, HcclComm* comms)
             void* buffer = nullptr;
             if (aclrtMalloc(&buffer, bufferSizeBytes, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS || buffer == nullptr) {
                 HCCL_VM_ERROR(
-                    "{}: aclrtMalloc failed for hcclBuffer, device={:d}, size={:d}", __func__, devices[index],
-                    bufferSizeBytes);
+                    "aclrtMalloc failed for hcclBuffer, device={:d}, size={:d}", devices[index], bufferSizeBytes);
                 return HCCL_E_MEMORY;
             }
             sim::runtime::HcclBuffer hcclBuffer{};
@@ -470,30 +481,28 @@ HcclResult CreateLevel1CommAll(uint32_t ndev, int32_t* devices, HcclComm* comms)
         }
 
         comms[index] = reinterpret_cast<HcclComm>(communicatorId);
-        HCCL_VM_INFO(
-            "{} device {:d}: commId={:d}, rank={:d}, devId={:d}", __func__, index, communicatorId, index,
-            devices[index]);
+        HCCL_VM_INFO("device {:d}: commId={:d}, rank={:d}, devId={:d}", index, communicatorId, index, devices[index]);
     }
-    HCCL_VM_INFO("{} success, ndev={:d}", __func__, ndev);
+    HCCL_VM_INFO("success, ndev={:d}", ndev);
     return HCCL_SUCCESS;
 }
 
 HcclResult DestroyLevel1Communicator(HcclComm comm)
 {
     if (comm == nullptr) {
-        HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+        HCCL_VM_ERROR("comm is nullptr");
         return HCCL_E_PTR;
     }
 
     const uint64_t commId = reinterpret_cast<uint64_t>(comm);
     const auto communicator = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
     if (!communicator.ok()) {
-        HCCL_VM_WARN("{}: communicator {:d} not found, may already be destroyed", __func__, commId);
+        HCCL_VM_WARN("communicator {:d} not found, may already be destroyed", commId);
         return HCCL_SUCCESS;
     }
 
     if (!sim::runtime::WaitCommunicatorDestroyReady(commId)) {
-        HCCL_VM_ERROR("{}: destroy barrier failed, commId={:d}", __func__, commId);
+        HCCL_VM_ERROR("destroy barrier failed, commId={:d}", commId);
         return HCCL_E_INTERNAL;
     }
 
@@ -552,7 +561,7 @@ HcclResult DestroyLevel1Communicator(HcclComm comm)
     // Communicator 记录同时被 opDetails.commId 引用，必须保留到 checker 完成读取后，
     // 由 HcclVmResetCommDomain 统一清理，不能在单个 HcclComm 销毁时删除。
     HCCL_VM_INFO(
-        "{} success, commId={:d}, rank={:d}, rankSize={:d}", __func__, commId, communicator.value->rank_id,
+        "success, commId={:d}, rank={:d}, rankSize={:d}", commId, communicator.value->rank_id,
         communicator.value->rank_size);
     return HCCL_SUCCESS;
 }
@@ -561,7 +570,7 @@ HcclResult GetLevel1RootInfo(HcclRootInfo* rootInfo)
 {
     const uint64_t deviceId = sim::runtime::GetCurrDeviceId();
     if (deviceId == 0 || deviceId > UINT32_MAX) {
-        HCCL_VM_ERROR("{}: failed to get current deviceId={}", __func__, deviceId);
+        HCCL_VM_ERROR("failed to get current deviceId={}", deviceId);
         return HCCL_E_INTERNAL;
     }
 
@@ -597,7 +606,7 @@ HcclResult GetLevel1RootInfo(HcclRootInfo* rootInfo)
     std::memset(rootInfo->internal, 0, HCCL_ROOT_INFO_BYTES);
     std::memcpy(rootInfo->internal, &internal, sizeof(internal));
     HCCL_VM_INFO(
-        "{} success, rankId={:d}, deviceId={:d}, ip={}, port={:d}, identifier={}", __func__, deviceId, deviceId, hostIp,
+        "success, rankId={:d}, deviceId={:d}, ip={}, port={:d}, identifier={}", deviceId, deviceId, hostIp,
         kDefaultRootPort, identifier);
     return HCCL_SUCCESS;
 }
@@ -805,7 +814,7 @@ HcclResult HcclCommInitClusterInfoConfig(const char* clusterInfo, uint32_t rank,
 {
     if (IsLevel1Mode()) {
         if (config == nullptr) {
-            HCCL_VM_ERROR("{}: config is nullptr", __func__);
+            HCCL_VM_ERROR("config is nullptr");
             return HCCL_E_PTR;
         }
         return CreateLevel1Communicator(clusterInfo, rank, config, comm);
@@ -943,12 +952,12 @@ HcclResult HcclCommInitRootInfo(uint32_t nRanks, const HcclRootInfo* rootInfo, u
         (void)nRanks;
         (void)rootInfo;
         if (comm == nullptr) {
-            HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+            HCCL_VM_ERROR("comm is nullptr");
             return HCCL_E_PTR;
         }
         const char* clusterInfo = std::getenv("RANK_TABLE_FILE");
         if (clusterInfo == nullptr) {
-            HCCL_VM_ERROR("{}: RANK_TABLE_FILE env not set in estimate/level1 mode", __func__);
+            HCCL_VM_ERROR("RANK_TABLE_FILE env not set in estimate/level1 mode");
             return HCCL_E_INTERNAL;
         }
         return HcclCommInitClusterInfo(clusterInfo, rank, comm);
@@ -957,7 +966,7 @@ HcclResult HcclCommInitRootInfo(uint32_t nRanks, const HcclRootInfo* rootInfo, u
     // 依赖方案A下发的ranktable host层真实IPv4(否则rootInfo内合成IP导致bind/connect失败).
     // 成功后照旧簿记rank->comm映射, 与ClusterInfo桩同构.
     if (rootInfo == nullptr || comm == nullptr) {
-        HCCL_VM_ERROR("{}: rootInfo or comm is nullptr", __func__);
+        HCCL_VM_ERROR("rootInfo or comm is nullptr");
         return HCCL_E_PTR;
     }
     using InitRootInfoFunc = HcclResult (*)(uint32_t, const HcclRootInfo*, uint32_t, HcclComm*);
@@ -1018,19 +1027,19 @@ HcclResult HcclCommInitRootInfoConfig(
         (void)nRanks;
         (void)rootInfo;
         if (comm == nullptr) {
-            HCCL_VM_ERROR("{}: comm is nullptr", __func__);
+            HCCL_VM_ERROR("comm is nullptr");
             return HCCL_E_PTR;
         }
         const char* clusterInfo = std::getenv("RANK_TABLE_FILE");
         if (clusterInfo == nullptr) {
-            HCCL_VM_ERROR("{}: RANK_TABLE_FILE env not set in estimate/level1 mode", __func__);
+            HCCL_VM_ERROR("RANK_TABLE_FILE env not set in estimate/level1 mode");
             return HCCL_E_INTERNAL;
         }
         return HcclCommInitClusterInfoConfig(clusterInfo, rank, const_cast<HcclCommConfig*>(config), comm);
     }
     // level2: 放行真实RootInfo流程, 携带config透传真实init, topo探测真跑, 成功后照旧簿记
     if (rootInfo == nullptr || comm == nullptr) {
-        HCCL_VM_ERROR("{}: rootInfo or comm is nullptr", __func__);
+        HCCL_VM_ERROR("rootInfo or comm is nullptr");
         return HCCL_E_PTR;
     }
     using InitRootInfoConfigFunc

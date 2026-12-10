@@ -381,6 +381,29 @@ def extract_indices(filepath):
         return (int(match.group(1)), int(match.group(2)), -1)
     return (-1, -1, -1)
 
+def sim_host_ip(sp_idx, srv_idx):
+    """共置仿真下HOST层(rank_addr_list addr_type=IPV4)的源IP: 每server一个回环IPv4。
+
+    公式 127.(1+superpod_id%256).(server_id/256%256).(server_id%256), 与C++侧
+    SimServerHostIp (src/topo/topo_ascend_cluster_parser.cc) **逐字节一致**——两侧必须
+    完全同式: rootinfo的HOST addr 会被C++建模成 EndPoint.ip_addr(FillHostEndPointByIp),
+    同时 ranktable的HOST层addr 由C++写入, hcomm按family=2用后者反查前者(ResolveEndPointByRdevAddr);
+    一旦公式有差异(例如把board_id也编进低段), 同server的ranktable地址就在EndPoint表里查不到。
+    同server(POD形态同server各board亦同值)的所有rank取同一值, 还原真机"1 server = 1 宿主IP"形态。
+
+    为什么不能用真实宿主IP(即生成阶段 sim_host_ip_placeholder 若保留取真实网卡地址的旧行为):
+    共置仿真把N台机器伪装在同一
+    主机上, hcomm RsConnectBindClient 对每条client腿 bind(源IP, port=0), 内核临时口池按源IP
+    独立且容量仅 ip_local_port_range(约28000)。真机单IP只扛本server 8卡x channel条腿不会打穿;
+    仿真512卡时全部腿挤同一宿主IP, 第2万余条起 bind 返回 EADDRINUSE(98) 建链失败。
+    按server分源IP后每池负载与真机同构, 从根上消除该问题。
+
+    POD形态不按board区分: 与C++侧口径对齐优先; 且共置仿真注入
+    HCCL_HOST_SOCKET_PORT_RANGE=auto, 监听走 bind(port=0) 抢占空闲口(PreemptPortManager.
+    ListenPreempt), 同IP多进程由内核分配不同口, 不存在同IP同口互撞。
+    """
+    return f"127.{1 + (sp_idx % 256)}.{(srv_idx // 256) % 256}.{srv_idx % 256}"
+
 def leaf_desc(sp_idx, srv_idx, board_idx):
     """叶子节点位置描述(报错/日志统一定位口径)。
     位置只能取自rootinfo路径解析结果, **不能用IP段AA.BB反推**: 动态模式下
@@ -623,7 +646,9 @@ for filepath in rootinfo_files:
     cnt = 0
     for rank in data.get('rank_list', []):
         for level in rank.get('level_list', []):
-            cnt += len(level.get('rank_addr_list', []))
+            # HOST层非UBOE IPV4条目不占DEVICE编号, 容量校验同口径排除
+            cnt += sum(1 for e in level.get('rank_addr_list', [])
+                       if not (e.get('addr_type') == 'IPV4' and e.get('plane_id') != 'plane_uboe'))
     if cnt > E_MAX:
         E_MAX, E_MAX_NODE = cnt, (sp_idx, srv_idx, board_idx)
 # POD形态: DD段仅8bit, 单board endPoint上限255(server形态CC.DD共16bit, 上限65535)
@@ -818,6 +843,10 @@ for filepath in rootinfo_files:
                         sys.exit(1)
                     pod_layer0_instances[key] = board_idx
             for addr_entry in level.get('rank_addr_list', []):
+                # HOST层非UBOE IPV4条目(d2h/hostdpu ROCE口): 重写为仿真回环IPv4, 不占DEVICE编号
+                if addr_entry.get('addr_type') == 'IPV4' and addr_entry.get('plane_id') != 'plane_uboe':
+                    addr_entry['addr'] = sim_host_ip(sp_idx, srv_idx)
+                    continue
                 # IP分配: POD形态 CC=board_id、DD=board内计数; server形态 CC.DD共16bit计数
                 if board_idx >= 0:
                     ip_addr = allocate_ip_board(sp_idx, srv_idx, aa, bb, board_idx, port_counter)
@@ -847,9 +876,7 @@ for filepath in rootinfo_files:
                               f"请检查IP分段规则(POD形态需CC段承载board_id)")
                     sys.exit(1)
                 allocated_eids[eid_str] = cur_leaf_desc
-                # HOST层等addr_type非EID的条目(如hostdpu的layer2 ROCE口):
-                # generate_server_topo.sh已写入本机真实IPv4供HostListenPortDetect真监听,
-                # 此处仅消耗IP序号保持DEVICE层EID编号与既有产物一致, 不回写EID地址
+                # DEVICE层EID/UBOE条目照旧占用IP序号并回写
                 if addr_entry.get('addr_type') == 'EID':
                     # rootinfo 与真机格式对齐: addr 不带 0x 前缀
                     addr_entry['addr'] = eid_str[2:] if eid_str.startswith('0x') else eid_str

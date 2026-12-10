@@ -627,7 +627,7 @@ namespace TaskGraphGeneratorV3 {
         std::vector<std::unique_ptr<TaskNode>> translatedNodes, AllRankNodeQueues translatedTaskQueues)
     {
         Reset();
-        HCCL_VM_INFO(
+        HCCL_VM_DEBUG(
             "Start building the CheckerV3 graph from translated nodes, rankCount={}, nodeCount={}",
             translatedTaskQueues.size(), translatedNodes.size());
         if (translatedNodes.empty() || translatedTaskQueues.empty()) {
@@ -677,7 +677,7 @@ namespace TaskGraphGeneratorV3 {
 
     HcclResult TaskGraphGeneratorV3::BuildDagEdges()
     {
-        HCCL_VM_INFO(
+        HCCL_VM_DEBUG(
             "Start building graph edges, rankCount={}, nodeCount={}, mainStartNodeId={}", taskQueues_.size(),
             nodes_.size(), mainStartNodeId_);
 

@@ -105,8 +105,8 @@ namespace DpuSim {
             if (!WaitEntryReady(&entry->state)) {
                 if (g_notReadyWarned.insert(region.commId).second) {
                     HCCL_VM_ERROR(
-                        "{}: ring entry not ready, commId={:d}, head={:d}, published={:d}, retry next round", __func__,
-                        region.commId, head, published);
+                        "ring entry not ready, commId={:d}, head={:d}, published={:d}, retry next round", region.commId,
+                        head, published);
                 }
                 return; // 保持 head 不动，下一轮重试
             }
@@ -129,7 +129,7 @@ namespace DpuSim {
                 = HcclSim::Storage::Insert<sim::operation::OpTaskTab>(HcclSim::Storage::TableScope::Process(pid), rec);
             if (!inserted.ok()) {
                 HCCL_VM_ERROR(
-                    "{}: drain insert failed, commId={:d}, ticket={:d}, diagnostic={}", __func__, region.commId, head,
+                    "drain insert failed, commId={:d}, ticket={:d}, diagnostic={}", region.commId, head,
                     inserted.diagnostic);
             }
         }

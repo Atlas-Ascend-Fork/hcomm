@@ -40,11 +40,11 @@ extern "C" {
 HcclResult HcclCommGetStatus(const char* commId, HcclCommStatus* status)
 {
     if (commId == nullptr || status == nullptr) {
-        HCCL_VM_ERROR("{}: commId or status is nullptr", __func__);
+        HCCL_VM_ERROR("commId or status is nullptr");
         return HCCL_E_PTR;
     }
     *status = HCCL_COMM_STATUS_READY;
-    HCCL_VM_INFO("{}: commId={}, returns READY", __func__, commId);
+    HCCL_VM_INFO("commId={}, returns READY", commId);
     return HCCL_SUCCESS;
 }
 

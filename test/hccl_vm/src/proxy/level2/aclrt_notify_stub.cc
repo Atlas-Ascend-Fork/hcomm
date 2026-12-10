@@ -190,7 +190,7 @@ aclError aclrtCreateNotify(aclrtNotify* notify, uint64_t flag)
     uint32_t deviceNotifyId = 0;
     if (!g_deviceNotifyIds.Allocate(deviceNotifyId)) {
         // 真机 Notify 硬件 ID 资源耗尽时 runtime 返回 ACL_ERROR_RT_NO_NOTIFY_RESOURCE(207009)
-        HCCL_VM_ERROR("device notify id capacity exhausted");
+        HCCL_VM_ERROR("device notify id exhausted, capacity {}", HCCL_VM_DEVICE_NOTIFY_ID_CAPACITY);
         return ACL_ERROR_RT_NO_NOTIFY_RESOURCE;
     }
 

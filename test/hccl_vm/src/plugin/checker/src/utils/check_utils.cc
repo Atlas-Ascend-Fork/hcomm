@@ -145,7 +145,7 @@ void CalcInputOutputSize(
         }
         inputSize = vDataDes.counts[myRank] * CHECK_SIZE_TABLE[vDataDes.dataType];
     } else {
-        HCCL_VM_WARN("CalcInputOutputSize not support");
+        HCCL_VM_WARN("not support");
     }
 }
 

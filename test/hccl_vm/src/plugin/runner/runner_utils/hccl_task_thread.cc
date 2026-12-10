@@ -188,14 +188,14 @@ HcclSim::HcclVmResult TaskCcuGraph(const HcclTaskMetaData& task)
         return HcclVmResult::HCCL_SIM_E_INTERNAL;
     }
     HCCL_VM_INFO(
-        "TaskCcuGraph simulator start, deviceId={}, rankId={}, dieId={}, instrStartId={}, endInstrId={}, instCnt={}, "
+        "simulator start, deviceId={}, rankId={}, dieId={}, instrStartId={}, endInstrId={}, instCnt={}, "
         "simulator_ptr: {:p}",
         deviceId, rankId, dieId, instrStartId, endInstrId, instCnt, (void*)(simulator.get()));
 
     // === Trace: 注册 CCU 静态信息（仅首次，使用 collector 内部跟踪，随 StartRun 自动重置） ===
     auto& traceCollector = CcuTrace::CcuTraceCollector::GetInstance();
     if (traceCollector.IsEnabled()) {
-        HCCL_VM_INFO("TaskCcuGraph: deviceId={}, rankId={}, dieId={}, traceEnabled=true", deviceId, rankId, dieId);
+        HCCL_VM_INFO("deviceId={}, rankId={}, dieId={}, traceEnabled=true", deviceId, rankId, dieId);
 
         if (traceCollector.TryRegisterCcuStatic(deviceId, dieId)) {
             HCCL_VM_INFO("First time seeing CCU [{}:{}], registering static info...", deviceId, dieId);
@@ -272,7 +272,7 @@ HcclSim::HcclVmResult TaskCcuGraph(const HcclTaskMetaData& task)
             "Registered SQE task: sqeTaskId={}, deviceId={}, dieId={}, startId={}, cnt={}", sqeTaskId, deviceId, dieId,
             instrStartId, instCnt);
     } else {
-        HCCL_VM_INFO("TaskCcuGraph: traceEnabled=false, skipping registration");
+        HCCL_VM_INFO("traceEnabled=false, skipping registration");
     }
 
     if (simulator->GetState() == CcuExecState::EXEC_FAIL) {
@@ -286,7 +286,7 @@ HcclSim::HcclVmResult TaskCcuGraph(const HcclTaskMetaData& task)
                 instrStartId, instCnt);
             return HcclVmResult::HCCL_SIM_E_INTERNAL;
         }
-        HCCL_VM_WARN("TaskCcuGraph Execute Hold");
+        HCCL_VM_WARN("Execute Hold");
         return HcclVmResult::HCCL_SIM_VRT_HOLD_CMD;
     }
     return HcclVmResult::HCCL_SIM_SUCCESS;

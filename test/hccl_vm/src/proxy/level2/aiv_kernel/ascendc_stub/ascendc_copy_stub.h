@@ -92,14 +92,14 @@ __aicore__ void DataCopy(const GlobalTensor<T>& dst, const LocalTensor<T>& src, 
         src.GetPhyAddr(), len, nullptr, static_cast<AivSim::BlockId>(curBlockIdx));
     if (srcSlice.GetDeviceId() == UINT32_MAX) {
         HCCL_VM_ERROR(
-            "DataCopy resolved UB source failed, blockIdx={}, addr=0x{:x}, len={}", curBlockIdx, src.GetPhyAddr(), len);
+            "resolved UB source failed, blockIdx={}, addr=0x{:x}, len={}", curBlockIdx, src.GetPhyAddr(), len);
         return;
     }
     // dst DataSlice
     const auto dstAddr = reinterpret_cast<uint64_t>(dst.GetPhyAddr());
     const AivSim::AivDataSlice dstSlice = AivSim::AivKernelExecutor::GetInstance().ResolveGlobalDataSlice(dstAddr, len);
     if (dstSlice.GetDeviceId() == UINT32_MAX) {
-        HCCL_VM_ERROR("DataCopy resolved data slice failed, addr=0x{:x} len={:d}", dstAddr, len);
+        HCCL_VM_ERROR("resolved data slice failed, addr=0x{:x} len={:d}", dstAddr, len);
         return;
     }
 
@@ -130,15 +130,14 @@ __aicore__ void DataCopy(const LocalTensor<T>& dst, const GlobalTensor<T>& src, 
         dst.GetPhyAddr(), len, nullptr, static_cast<AivSim::BlockId>(curBlockIdx));
     if (dstSlice.GetDeviceId() == UINT32_MAX) {
         HCCL_VM_ERROR(
-            "DataCopy resolved UB destination failed, blockIdx={}, addr=0x{:x}, len={}", curBlockIdx, dst.GetPhyAddr(),
-            len);
+            "resolved UB destination failed, blockIdx={}, addr=0x{:x}, len={}", curBlockIdx, dst.GetPhyAddr(), len);
         return;
     }
     // src DataSlice
     const auto srcAddr = reinterpret_cast<uint64_t>(src.GetPhyAddr());
     const AivSim::AivDataSlice srcSlice = AivSim::AivKernelExecutor::GetInstance().ResolveGlobalDataSlice(srcAddr, len);
     if (srcSlice.GetDeviceId() == UINT32_MAX) {
-        HCCL_VM_ERROR("DataCopy resolved data slice failed, addr=0x{:x} len={:d}", srcAddr, len);
+        HCCL_VM_ERROR("resolved data slice failed, addr=0x{:x} len={:d}", srcAddr, len);
         return;
     }
 
@@ -178,15 +177,14 @@ __aicore__ void DataCopyPad(const GlobalTensor<T>& dst, const LocalTensor<T>& sr
         static_cast<uint64_t>(src.GetPhyAddr()), len, nullptr, static_cast<AivSim::BlockId>(curBlockIdx));
     if (srcSlice.GetDeviceId() == UINT32_MAX) {
         HCCL_VM_ERROR(
-            "DataCopyPad resolved UB source failed, blockIdx={}, addr=0x{:x}, len={}", curBlockIdx, src.GetPhyAddr(),
-            len);
+            "resolved UB source failed, blockIdx={}, addr=0x{:x}, len={}", curBlockIdx, src.GetPhyAddr(), len);
         return;
     }
     // dst 在 GM 侧
     const auto dstAddr = reinterpret_cast<uint64_t>(dst.GetPhyAddr());
     const AivSim::AivDataSlice dstSlice = executor.ResolveGlobalDataSlice(dstAddr, len);
     if (dstSlice.GetDeviceId() == UINT32_MAX) {
-        HCCL_VM_ERROR("DataCopyPad resolved data slice failed, addr=0x{:x} len={:d}", dstAddr, len);
+        HCCL_VM_ERROR("resolved data slice failed, addr=0x{:x} len={:d}", dstAddr, len);
         return;
     }
 
@@ -228,15 +226,14 @@ __aicore__ void DataCopyPad(
         static_cast<uint64_t>(dst.GetPhyAddr()), len, nullptr, static_cast<AivSim::BlockId>(curBlockIdx));
     if (dstSlice.GetDeviceId() == UINT32_MAX) {
         HCCL_VM_ERROR(
-            "DataCopyPad resolved UB destination failed, blockIdx={}, addr=0x{:x}, len={}", curBlockIdx,
-            dst.GetPhyAddr(), len);
+            "resolved UB destination failed, blockIdx={}, addr=0x{:x}, len={}", curBlockIdx, dst.GetPhyAddr(), len);
         return;
     }
     // src 在 GM 侧
     const auto srcAddr = reinterpret_cast<uint64_t>(src.GetPhyAddr());
     const AivSim::AivDataSlice srcSlice = executor.ResolveGlobalDataSlice(srcAddr, len);
     if (srcSlice.GetDeviceId() == UINT32_MAX) {
-        HCCL_VM_ERROR("DataCopyPad resolved data slice failed, addr=0x{:x} len={:d}", srcAddr, len);
+        HCCL_VM_ERROR("resolved data slice failed, addr=0x{:x} len={:d}", srcAddr, len);
         return;
     }
 

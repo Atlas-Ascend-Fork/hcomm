@@ -683,7 +683,7 @@ bool CcuResourceManager::GetXnAndTypeIdByAddr(
         return false;
     }
     if (id > UINT16_MAX) {
-        HCCL_VM_ERROR("res id out of range, addr=[0x{:x}] id=[{}]", xnAddr, id);
+        HCCL_VM_ERROR("res id out of range, addr=[0x{:x}] id=[{}], max=[{}]", xnAddr, id, UINT16_MAX);
         return false;
     }
     type = ToComponentType(resType);
@@ -808,18 +808,14 @@ void CcuResourceManager::DumpCcuInstructions(int rankId) const
     }
 #ifndef DEVICE_STUB
     for (uint32_t dieId = 0; dieId < HcclSim::DIE_NUM; dieId++) {
-        HCCL_VM_DEBUG(
-            "==========================print ccu instructions start: rank[{}], dieId[{}]==========================",
-            rankId, dieId);
+        HCCL_VM_DEBUG("print ccu instructions start: rank[{}], dieId[{}]", rankId, dieId);
         auto instrInfoCnt = GetInstrCnt(rankId, dieId);
-        HCCL_VM_DEBUG("*******************rankId=[{}], dieId=[{}], instrCnt=[{}]", rankId, dieId, instrInfoCnt);
+        HCCL_VM_DEBUG("rankId=[{}], dieId=[{}], instrCnt=[{}]", rankId, dieId, instrInfoCnt);
 
         for (uint32_t i = 0; i < instrInfoCnt; i++) {
             HCCL_VM_TRACE("ccu instruction info: {}: {}", i, GetInstrDescribe(rankId, dieId, i));
         }
-        HCCL_VM_DEBUG(
-            "==========================print ccu instructions end: rank[{}], dieId[{}]==========================",
-            rankId, dieId);
+        HCCL_VM_DEBUG("print ccu instructions end: rank[{}], dieId[{}]", rankId, dieId);
     }
 #endif
 }
@@ -827,10 +823,8 @@ void CcuResourceManager::DumpCcuInstructions(int rankId) const
 void CcuResourceManager::DumpCcuXnResouceInfo(int rankId) const
 {
     for (uint32_t dieId = 0; dieId < HcclSim::DIE_NUM; dieId++) {
-        HCCL_VM_DEBUG(
-            "==========================All CCU XN Resouce Info Start: rank[{}], dieId[{}]===========================",
-            rankId, dieId);
-        HCCL_VM_DEBUG("-------------------------DieId[{}] XN Resouce Info Start-------------------------", dieId);
+        HCCL_VM_DEBUG("All CCU XN Resouce Info Start: rank[{}], dieId[{}]", rankId, dieId);
+        HCCL_VM_DEBUG("DieId[{}] XN Resouce Info Start", dieId);
         size_t xnCount = 0;
         if (ccuResData_.version == RunnerCcuVersion::CCU_V1) {
             xnCount = ccuResData_.v1Res[rankId]->xn_[dieId].size();
@@ -843,20 +837,16 @@ void CcuResourceManager::DumpCcuXnResouceInfo(int rankId) const
                 HCCL_VM_TRACE("[XN: Id = {}, Value = {:x}]", xnId, xnValue);
             }
         }
-        HCCL_VM_DEBUG("-------------------------DieId[{}] XN Resouce Info End-------------------------", dieId);
-        HCCL_VM_DEBUG(
-            "==========================All CCU XN Resouce Info End: rank[{}], dieId[{}]===========================",
-            rankId, dieId);
+        HCCL_VM_DEBUG("DieId[{}] XN Resouce Info End", dieId);
+        HCCL_VM_DEBUG("All CCU XN Resouce Info End: rank[{}], dieId[{}]", rankId, dieId);
     }
 }
 
 void CcuResourceManager::DumpCcuGsaResouceInfo(int rankId) const
 {
     for (uint32_t dieId = 0; dieId < HcclSim::DIE_NUM; dieId++) {
-        HCCL_VM_DEBUG(
-            "==========================All CCU GSA Resouce Info Start: rank[{}], dieId[{}]===========================",
-            rankId, dieId);
-        HCCL_VM_DEBUG("-------------------------DieId[{}] GSA Resouce Info Start-------------------------", dieId);
+        HCCL_VM_DEBUG("All CCU GSA Resouce Info Start: rank[{}], dieId[{}]", rankId, dieId);
+        HCCL_VM_DEBUG("DieId[{}] GSA Resouce Info Start", dieId);
         size_t gsaCount = 0;
         if (ccuResData_.version == RunnerCcuVersion::CCU_V1) {
             gsaCount = ccuResData_.v1Res[rankId]->gsa_[dieId].size();
@@ -869,20 +859,16 @@ void CcuResourceManager::DumpCcuGsaResouceInfo(int rankId) const
                 HCCL_VM_TRACE("[GSA: Id = {}, Value = {:x}]", gsaId, gsaValue);
             }
         }
-        HCCL_VM_DEBUG("-------------------------DieId[{}] GSA Resouce Info End-------------------------", dieId);
-        HCCL_VM_DEBUG(
-            "==========================All CCU GSA Resouce Info End: rank[{}], dieId[{}]===========================",
-            rankId, dieId);
+        HCCL_VM_DEBUG("DieId[{}] GSA Resouce Info End", dieId);
+        HCCL_VM_DEBUG("All CCU GSA Resouce Info End: rank[{}], dieId[{}]", rankId, dieId);
     }
 }
 
 void CcuResourceManager::DumpCcuCkeResouceInfo(int rankId) const
 {
     for (uint32_t dieId = 0; dieId < HcclSim::DIE_NUM; dieId++) {
-        HCCL_VM_DEBUG(
-            "==========================All CCU CKE Resouce Info Start: rank[{}], dieId[{}]===========================",
-            rankId, dieId);
-        HCCL_VM_DEBUG("-------------------------DieId[{}] CKE Resouce Info Start-------------------------", dieId);
+        HCCL_VM_DEBUG("All CCU CKE Resouce Info Start: rank[{}], dieId[{}]", rankId, dieId);
+        HCCL_VM_DEBUG("DieId[{}] CKE Resouce Info Start", dieId);
         size_t ckeCount = 0;
         if (ccuResData_.version == RunnerCcuVersion::CCU_V1) {
             ckeCount = ccuResData_.v1Res[rankId]->cke_[dieId].size();
@@ -895,10 +881,8 @@ void CcuResourceManager::DumpCcuCkeResouceInfo(int rankId) const
                 HCCL_VM_TRACE("[CKE: Id = {}, Value = {:x}]", ckeId, ckeValue);
             }
         }
-        HCCL_VM_DEBUG("-------------------------DieId[{}] CKE Resouce Info End-------------------------", dieId);
-        HCCL_VM_DEBUG(
-            "==========================All CCU CKE Resouce Info End: rank[{}], dieId[{}]===========================",
-            rankId, dieId);
+        HCCL_VM_DEBUG("DieId[{}] CKE Resouce Info End", dieId);
+        HCCL_VM_DEBUG("All CCU CKE Resouce Info End: rank[{}], dieId[{}]", rankId, dieId);
     }
 }
 
@@ -906,10 +890,10 @@ void CcuResourceManager::DumpCcuChannelResouceInfo(int rankId) const
 {
     for (int dieId = 0; dieId < HcclSim::DIE_NUM; dieId++) {
         HCCL_VM_DEBUG(
-            "==========================All CCU CHANNEL Resouce Info Start: rank[{}], "
-            "dieId[{}]===========================",
+            "All CCU CHANNEL Resouce Info Start: rank[{}], "
+            "dieId[{}]",
             rankId, dieId);
-        HCCL_VM_DEBUG("-------------------------DieId[{}] CHANNEL Resouce Info Start-------------------------", dieId);
+        HCCL_VM_DEBUG("DieId[{}] CHANNEL Resouce Info Start", dieId);
         for (uint32_t chId = 0; chId < SimCcuV1::MAX_CCU_CHANNEL_NUM; chId++) {
             auto rmtCcu = GetRmtCcu(rankId, dieId, chId);
             if (rmtCcu.first != S32_INVALID && rmtCcu.second != S32_INVALID) {
@@ -918,10 +902,10 @@ void CcuResourceManager::DumpCcuChannelResouceInfo(int rankId) const
                     rmtCcu.second);
             }
         }
-        HCCL_VM_DEBUG("-------------------------DieId[{}] CHANNEL Resouce Info End-------------------------", dieId);
+        HCCL_VM_DEBUG("DieId[{}] CHANNEL Resouce Info End", dieId);
         HCCL_VM_DEBUG(
-            "==========================All CCU CHANNEL Resouce Info End: rank[{}], "
-            "dieId[{}]===========================",
+            "All CCU CHANNEL Resouce Info End: rank[{}], "
+            "dieId[{}]",
             rankId, dieId);
     }
 }

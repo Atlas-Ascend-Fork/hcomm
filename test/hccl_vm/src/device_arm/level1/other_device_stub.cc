@@ -56,63 +56,63 @@ extern "C" {
 
 bool HcommIsSupportHcclCommGetStatus()
 {
-    HCCL_VM_INFO("{}: stub returns true", __func__);
+    HCCL_VM_INFO("stub returns true");
     return true;
 }
 
 /** @brief 能力探针：HcommThreadResAcquireTimeOut 存在，返回 true。 */
 bool HcommIsSupportHcommThreadResAcquireTimeOut()
 {
-    HCCL_VM_INFO("{}: stub returns true", __func__);
+    HCCL_VM_INFO("stub returns true");
     return true;
 }
 
 /** @brief 能力探针：HcommSetNotifyWaitTimeOut 存在，返回 true。 */
 bool HcommIsSupportHcommSetNotifyWaitTimeOut()
 {
-    HCCL_VM_INFO("{}: stub returns true", __func__);
+    HCCL_VM_INFO("stub returns true");
     return true;
 }
 
 /** @brief 能力探针：HcommThreadNotifyWaitOnThreadWithDefaultTimeout 存在，返回 true。 */
 bool HcommIsSupportHcommThreadNotifyWaitOnThreadWithDefaultTimeout()
 {
-    HCCL_VM_INFO("{}: stub returns true", __func__);
+    HCCL_VM_INFO("stub returns true");
     return true;
 }
 
 /** @brief 能力探针：HcommAicpuTsTaskCacheLookup 存在，返回 true。 */
 bool HcommIsSupportHcommAicpuTsTaskCacheLookup()
 {
-    HCCL_VM_INFO("{}: stub returns true", __func__);
+    HCCL_VM_INFO("stub returns true");
     return true;
 }
 
 /** @brief 能力探针：HcommAicpuTsTaskCacheStart 存在，返回 true。 */
 bool HcommIsSupportHcommAicpuTsTaskCacheStart()
 {
-    HCCL_VM_INFO("{}: stub returns true", __func__);
+    HCCL_VM_INFO("stub returns true");
     return true;
 }
 
 /** @brief 能力探针：HcommAicpuTsTaskCacheEnd 存在，返回 true。 */
 bool HcommIsSupportHcommAicpuTsTaskCacheEnd()
 {
-    HCCL_VM_INFO("{}: stub returns true", __func__);
+    HCCL_VM_INFO("stub returns true");
     return true;
 }
 
 /** @brief 能力探针：HcommAicpuTsTaskCacheExecute 存在，返回 true。 */
 bool HcommIsSupportHcommAicpuTsTaskCacheExecute()
 {
-    HCCL_VM_INFO("{}: stub returns true", __func__);
+    HCCL_VM_INFO("stub returns true");
     return true;
 }
 
 /** @brief 能力探针：HcommAicpuTsTaskCacheClear 存在，返回 true。 */
 bool HcommIsSupportHcommAicpuTsTaskCacheClear()
 {
-    HCCL_VM_INFO("{}: stub returns true", __func__);
+    HCCL_VM_INFO("stub returns true");
     return true;
 }
 
@@ -170,7 +170,7 @@ HcclResult HcclThreadNotifyWaitOnThreadDefault(ThreadHandle thread, uint32_t not
 {
     (void)fallbackTimeout;
     int32_t HcommThreadNotifyWaitOnThreadWithDefaultTimeout(ThreadHandle, uint32_t);
-    HCCL_VM_INFO("{}: thread={:d}, notifyIdx={:d}", __func__, thread, notifyIdx);
+    HCCL_VM_INFO("thread={:d}, notifyIdx={:d}", thread, notifyIdx);
     return static_cast<HcclResult>(HcommThreadNotifyWaitOnThreadWithDefaultTimeout(thread, notifyIdx));
 }
 
@@ -193,12 +193,12 @@ HcclResult HcclThreadNotifyWaitOnThreadDefault(ThreadHandle thread, uint32_t not
 int32_t HcommAicpuTsTaskCacheLookup(const char* tag, bool* isHit)
 {
     if (tag == nullptr || isHit == nullptr) {
-        HCCL_VM_ERROR("{}: tag or isHit is nullptr", __func__);
+        HCCL_VM_ERROR("tag or isHit is nullptr");
         return static_cast<int32_t>(HCCL_E_PTR);
     }
 
     *isHit = false;
-    HCCL_VM_INFO("{} success, tag='{}', isHit=false", __func__, tag);
+    HCCL_VM_INFO("success, tag='{}', isHit=false", tag);
     return static_cast<int32_t>(HCCL_SUCCESS);
 }
 
@@ -215,11 +215,11 @@ int32_t HcommAicpuTsTaskCacheLookup(const char* tag, bool* isHit)
 HcommResult HcommAicpuTsTaskCacheStart(const char* tag, void** addrs, uint64_t* sizes, uint64_t count)
 {
     if (tag == nullptr || addrs == nullptr || sizes == nullptr) {
-        HCCL_VM_ERROR("{}: tag, addrs or sizes is nullptr", __func__);
+        HCCL_VM_ERROR("tag, addrs or sizes is nullptr");
         return static_cast<HcommResult>(HCCL_E_PTR);
     }
 
-    HCCL_VM_INFO("{} success, tag='{}', count={:d}", __func__, tag, count);
+    HCCL_VM_INFO("success, tag='{}', count={:d}", tag, count);
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
 
@@ -233,11 +233,11 @@ HcommResult HcommAicpuTsTaskCacheStart(const char* tag, void** addrs, uint64_t* 
 HcommResult HcommAicpuTsTaskCacheEnd(const char* tag)
 {
     if (tag == nullptr) {
-        HCCL_VM_ERROR("{}: tag is nullptr", __func__);
+        HCCL_VM_ERROR("tag is nullptr");
         return static_cast<HcommResult>(HCCL_E_PTR);
     }
 
-    HCCL_VM_INFO("{} success, tag='{}'", __func__, tag);
+    HCCL_VM_INFO("success, tag='{}'", tag);
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
 
@@ -254,11 +254,11 @@ HcommResult HcommAicpuTsTaskCacheEnd(const char* tag)
 HcommResult HcommAicpuTsTaskCacheExecute(const char* tag, void** addrs, uint64_t* sizes, uint64_t count)
 {
     if (tag == nullptr || addrs == nullptr || sizes == nullptr) {
-        HCCL_VM_ERROR("{}: tag, addrs or sizes is nullptr", __func__);
+        HCCL_VM_ERROR("tag, addrs or sizes is nullptr");
         return static_cast<HcommResult>(HCCL_E_PTR);
     }
 
-    HCCL_VM_INFO("{} success, tag='{}', count={:d}", __func__, tag, count);
+    HCCL_VM_INFO("success, tag='{}', count={:d}", tag, count);
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
 
@@ -272,11 +272,11 @@ HcommResult HcommAicpuTsTaskCacheExecute(const char* tag, void** addrs, uint64_t
 HcommResult HcommAicpuTsTaskCacheClear(const char* tag)
 {
     if (tag == nullptr) {
-        HCCL_VM_ERROR("{}: tag is nullptr", __func__);
+        HCCL_VM_ERROR("tag is nullptr");
         return static_cast<HcommResult>(HCCL_E_PTR);
     }
 
-    HCCL_VM_INFO("{} success, tag='{}'", __func__, tag);
+    HCCL_VM_INFO("success, tag='{}'", tag);
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
 
@@ -321,28 +321,27 @@ HcommResult HcommAicpuTsTaskCacheClear(const char* tag)
 static HcclResult ResolveSymWinAddrByCommId(HcclCommSymWindow winHandle, size_t offset, void** ptr)
 {
     if (winHandle == nullptr || ptr == nullptr) {
-        HCCL_VM_ERROR("{}: winHandle or ptr is nullptr", __func__);
+        HCCL_VM_ERROR("winHandle or ptr is nullptr");
         return HCCL_E_PTR;
     }
 
     const uint64_t commId = reinterpret_cast<uint64_t>(winHandle);
     auto optComm = sim::runtime::Db::GetById<sim::runtime::Communicator>(commId);
     if (!optComm.ok()) {
-        HCCL_VM_ERROR("{}: communicator {:d} not found", __func__, commId);
+        HCCL_VM_ERROR("communicator {:d} not found", commId);
         return HCCL_E_INTERNAL;
     }
     if (optComm->sym_win_registered == 0 || optComm->sym_win_addr == 0 || optComm->sym_win_size == 0) {
-        HCCL_VM_ERROR("{}: symmetric window not registered for comm {:d}", __func__, commId);
+        HCCL_VM_ERROR("symmetric window not registered for comm {:d}", commId);
         return HCCL_E_INTERNAL;
     }
     if (offset >= optComm->sym_win_size) {
-        HCCL_VM_ERROR(
-            "{}: offset {:d} out of window size {:d}, comm {:d}", __func__, offset, optComm->sym_win_size, commId);
+        HCCL_VM_ERROR("offset {:d} out of window size {:d}, comm {:d}", offset, optComm->sym_win_size, commId);
         return HCCL_E_PARA;
     }
 
     *ptr = reinterpret_cast<void*>(optComm->sym_win_addr + offset);
-    HCCL_VM_INFO("{}: commId={:d}, offset={:d}, addr={:p}", __func__, commId, offset, *ptr);
+    HCCL_VM_INFO("commId={:d}, offset={:d}, addr={:p}", commId, offset, *ptr);
     return HCCL_SUCCESS;
 }
 
@@ -363,17 +362,16 @@ static HcclResult ResolveSymWinAddrByCommId(HcclCommSymWindow winHandle, size_t 
 HcclResult HcclCommSymWinGet(HcclComm comm, void* ptr, size_t size, HcclCommSymWindow* winHandle, size_t* offset)
 {
     if (comm == nullptr || ptr == nullptr || winHandle == nullptr || offset == nullptr) {
-        HCCL_VM_ERROR("{}: comm, ptr, winHandle or offset is nullptr", __func__);
+        HCCL_VM_ERROR("comm, ptr, winHandle or offset is nullptr");
         return HCCL_E_PTR;
     }
     if (size == 0) {
-        HCCL_VM_ERROR("{}: size is 0", __func__);
+        HCCL_VM_ERROR("size is 0");
         return HCCL_E_PARA;
     }
 
     HCCL_VM_ERROR(
-        "{}: symmetric memory window lookup not supported on device side, comm={:p}, ptr={:p}, size={:d}", __func__,
-        comm, ptr, size);
+        "symmetric memory window lookup not supported on device side, comm={:p}, ptr={:p}, size={:d}", comm, ptr, size);
     return HCCL_E_INTERNAL;
 }
 
@@ -429,7 +427,7 @@ HcclResult HcclSymWinGetRemoteAddr(HcclCommSymWindow winHandle, size_t offset, u
  */
 HcclResult HcclCommSymWinRegister(HcclComm comm, void* addr, uint64_t size, HcclCommSymWindow* winHandle, uint32_t flag)
 {
-    HCCL_VM_WARN("{}: not supported on device side", __func__);
+    HCCL_VM_WARN("not supported on device side");
     return HCCL_E_NOT_SUPPORT;
 }
 
@@ -441,7 +439,7 @@ HcclResult HcclCommSymWinRegister(HcclComm comm, void* addr, uint64_t size, Hccl
  */
 HcclResult HcclCommSymWinDeregister(HcclCommSymWindow winHandle)
 {
-    HCCL_VM_WARN("{}: not supported on device side", __func__);
+    HCCL_VM_WARN("not supported on device side");
     return HCCL_E_NOT_SUPPORT;
 }
 

@@ -1091,7 +1091,7 @@ InsertChannelRow(uint32_t channelId, uint32_t srcRankId, uint32_t srcDieId, uint
 
 static std::string GetCcuChannelJettyConfigPath()
 {
-    return InstallPath::ResolveToInstallRoot("data/ccu_channel_jetty_config.xml");
+    return InstallPath::ResolveToInstallRoot("data/CAModel/ccu_channel_jetty_config.xml");
 }
 
 static bool ReadTextFile(const std::string& path, std::string& content)

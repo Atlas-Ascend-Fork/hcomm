@@ -369,7 +369,7 @@ int SubProcessManager::CreateProcess(const SubProcessConfig& config)
     const int kMaxSpawnAttempts = 2;
     for (int attempt = 1; attempt <= kMaxSpawnAttempts; ++attempt) {
         if (attempt > 1) {
-            HCCL_VM_WARN("{}: retry subprocess spawn (attempt {}/{})", __func__, attempt, kMaxSpawnAttempts);
+            HCCL_VM_WARN("retry subprocess spawn (attempt {}/{})", attempt, kMaxSpawnAttempts);
         }
         int rc = SpawnOnce(config);
         if (rc == 0) {

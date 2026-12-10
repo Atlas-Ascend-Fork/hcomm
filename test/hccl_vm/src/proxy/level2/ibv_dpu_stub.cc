@@ -89,10 +89,12 @@ static uint64_t GetDpuStreamIdByDeviceId(uint32_t deviceId)
 
 static std::atomic<uint32_t> s_notifySeq{1};
 
-static inline uint32_t MakeUniqueNotifyId(uint32_t deviceId)
+static inline uint64_t MakeDPURoceNotifyId(uint32_t deviceId)
 {
-    return (1u << 31) | (((deviceId + 1) & 0xFFFFu) << 16)
-           | (s_notifySeq.fetch_add(1, std::memory_order_relaxed) & 0xFFFFu);
+    const uint64_t notifyId
+        = s_notifySeq.fetch_add(1, std::memory_order_relaxed) & HcclSim::HCCL_VM_DEVICE_NOTIFY_ID_MASK;
+    // DPU-DPU 之间的 Notify 进行编码时，需要将最高位置 1
+    return HcclSim::HCCL_VM_ROCE_NOTIFY_ID_TAG | HcclSim::MakeNotifyTaskId(deviceId, notifyId);
 }
 
 // 评估模式原语拦截上下文: post/wait 类原语记录(channel句柄, idx)
@@ -265,7 +267,7 @@ struct ibv_qp* CreateFakeQp(struct ibv_cq* sendCq, struct ibv_cq* recvCq, uint32
 }
 
 // 评估模式: 记录槽位上下文(channel idx -> imm/notifyId)
-static void RecordDpuSlotContextEstimate(const DpuQpInfo& qpInfo, const char* tag, uint32_t notifyId, uint32_t immData)
+static void RecordDpuSlotContextEstimate(const DpuQpInfo& qpInfo, const char* tag, uint64_t notifyId, uint32_t immData)
 {
     if (t_dpuNotifyCtx.mode == DpuPrimMode::RECORD && t_dpuNotifyCtx.channel != 0) {
         // 推断imm与实际不符时告警(推断假设失效), 以实际为准
@@ -289,7 +291,7 @@ static void RecordDpuSlotContextEstimate(const DpuQpInfo& qpInfo, const char* ta
 
 static void EmitNotifyRecordTask(struct ibv_send_wr* wr, const DpuQpInfo& qpInfo)
 {
-    uint32_t checkerNotifyId = MakeUniqueNotifyId(qpInfo.localDeviceId);
+    uint64_t checkerNotifyId = MakeDPURoceNotifyId(qpInfo.localDeviceId);
 
     HcclTaskMetaData task{};
     task.taskType = HccLTaskMetaType::NOTIFY_RECORD;
@@ -329,7 +331,7 @@ static void EmitNotifyRecordTask(struct ibv_send_wr* wr, const DpuQpInfo& qpInfo
 // 评估模式：deviceId字段承载通信域rankId
 static void EmitNotifyRecordTaskEstimate(struct ibv_send_wr* wr, const DpuQpInfo& qpInfo)
 {
-    uint32_t checkerNotifyId = MakeUniqueNotifyId(qpInfo.localDeviceId);
+    uint64_t checkerNotifyId = MakeDPURoceNotifyId(qpInfo.localDeviceId);
 
     HcclTaskMetaData task{};
     task.taskType = HccLTaskMetaType::NOTIFY_RECORD;
@@ -368,7 +370,7 @@ static void EmitWriteWithNotifyTask(struct ibv_send_wr* wr, const DpuQpInfo& qpI
     uint32_t idx = 0;
     InsertTaskToCollection(&memTask, &idx);
 
-    uint32_t checkerNotifyId = MakeUniqueNotifyId(qpInfo.localDeviceId);
+    uint64_t checkerNotifyId = MakeDPURoceNotifyId(qpInfo.localDeviceId);
 
     HcclTaskMetaData nrTask{};
     nrTask.taskType = HccLTaskMetaType::NOTIFY_RECORD;
@@ -407,7 +409,7 @@ static void EmitWriteWithNotifyTask(struct ibv_send_wr* wr, const DpuQpInfo& qpI
 // 评估模式：Dpu_Write_With_Notify复合任务不拆分，deviceId字段承载通信域rankId
 static void EmitWriteWithNotifyTaskEstimate(struct ibv_send_wr* wr, const DpuQpInfo& qpInfo)
 {
-    uint32_t checkerNotifyId = MakeUniqueNotifyId(qpInfo.localDeviceId);
+    uint64_t checkerNotifyId = MakeDPURoceNotifyId(qpInfo.localDeviceId);
 
     HcclTaskMetaData task{};
     task.taskType = HccLTaskMetaType::WRITE_WITH_NOTIFY;
@@ -501,7 +503,7 @@ static void EmitMemCpyTaskEstimate(struct ibv_send_wr* wr, const DpuQpInfo& qpIn
 static void EmitHybridNotifyRecordTask(struct ibv_send_wr* wr, const DpuQpInfo& qpInfo)
 {
     HCCL_VM_INFO("EmitHybridNotifyRecordTask STUB");
-    uint32_t checkerNotifyId = MakeUniqueNotifyId(qpInfo.localDeviceId);
+    uint64_t checkerNotifyId = MakeDPURoceNotifyId(qpInfo.localDeviceId);
 
     HcclTaskMetaData task{};
     task.taskType = HccLTaskMetaType::NOTIFY_RECORD;
@@ -541,7 +543,7 @@ static void EmitHybridNotifyRecordTask(struct ibv_send_wr* wr, const DpuQpInfo& 
 // 评估模式：deviceId字段承载通信域rankId
 static void EmitHybridNotifyRecordTaskEstimate(struct ibv_send_wr* wr, const DpuQpInfo& qpInfo)
 {
-    uint32_t checkerNotifyId = MakeUniqueNotifyId(qpInfo.localDeviceId);
+    uint64_t checkerNotifyId = MakeDPURoceNotifyId(qpInfo.localDeviceId);
 
     HcclTaskMetaData task{};
     task.taskType = HccLTaskMetaType::NOTIFY_RECORD;

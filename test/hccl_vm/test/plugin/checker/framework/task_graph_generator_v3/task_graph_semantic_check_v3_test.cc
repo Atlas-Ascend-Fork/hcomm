@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <utility>
@@ -148,6 +149,15 @@ namespace {
                 detail.dataType = static_cast<uint16_t>(dataType);
                 detail.reduceType = static_cast<uint16_t>(op_);
                 detail.opV1.count = count;
+                if (command == HCCL_CMD_BATCH_SEND_RECV) {
+                    const uint32_t peer = (rank + 1) % ranks;
+                    const sim::operation::BatchSendRecvItemRecord items[]
+                        = {{InputBase(rank), bytes_, bytes_, peer, HCCL_DATA_TYPE_INT8, HCCL_SEND, 0},
+                           {OutputBase(rank), bytes_, bytes_, (rank + ranks - 1) % ranks, HCCL_DATA_TYPE_INT8,
+                            HCCL_RECV, 0}};
+                    row.opExtInfo.resize(sizeof(items));
+                    std::memcpy(row.opExtInfo.data(), items, sizeof(items));
+                }
                 ASSERT_EQ(storage_.Trans2CheckerParam(row, detail), HCCL_SUCCESS);
                 sim::operation::OpMemInfoTab memory{};
                 memory.inputAddr = InputBase(rank);
@@ -545,6 +555,20 @@ namespace {
             EXPECT_EQ(stats.reduceOrder.status, v3::ReduceOrderStatus::PASS);
             EXPECT_EQ(stats.reduceOrder.outputSpans, rankSize_);
         }
+    }
+
+    TEST_F(TaskGraphSemanticCheckV3Test, BatchSendRecvAllowsSendBufferWriteAfterTransfer)
+    {
+        Init(HCCL_CMD_BATCH_SEND_RECV, 2);
+        // 经 CCL 中转搬运到声明的接收区间。
+        for (uint32_t dst = 0; dst < 2; ++dst) {
+            const auto scratch = Slice(dst, v3::MemType::CCL, 0, bytes_);
+            Copy(Input(1 - dst, dst, 0, bytes_), scratch, dst);
+            Copy(scratch, Slice(dst, v3::MemType::OUTPUT, 0, bytes_), dst);
+        }
+        // 接收完成后写入发送缓冲区，接收结果仍然正确。
+        Copy(Slice(0, v3::MemType::CCL, 0, bytes_), Slice(0, v3::MemType::INPUT, 0, bytes_), 0);
+        EXPECT_EQ(v3::CheckSemantics(start_, nullptr), HCCL_SUCCESS);
     }
 
     TEST_F(TaskGraphSemanticCheckV3Test, UniformAlternativeTreePassesConsistencyCheck)

@@ -79,9 +79,16 @@ typedef struct {
 
 typedef struct {
     uint64_t id; // PK
+    // server_id: level=0时为叶子节点Server表主键(FK); level=1(pod级行)时为0哨兵——
+    // Server主键自增从1起, 现有Eq(server_id, serverKey)查询(如InsertRunner)永不命中pod级行
     uint64_t server_id;
     char ip_addr[40]; // ip地址
     uint8_t arch;
+    // host层级(设计文档§4.2): 0=叶子级(server形态的server / POD形态的board),
+    // 1=pod级(POD形态每POD一行, 供hostfile "ip:64" 行匹配)
+    uint8_t level;
+    uint64_t pod_id; // 仅level=1有效: 超节点id
+    uint32_t srv_id; // 仅level=1有效: POD序号(Server表server_id口径), 与pod_id联合反查全部board
 } Host;
 
 typedef struct {

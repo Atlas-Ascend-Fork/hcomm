@@ -50,7 +50,7 @@ char g_crash_file_name[64] = "crash_default.log";
 
 HcclVmResult SetCurRankId(uint32_t rankId)
 {
-    HCCL_VM_INFO("old rankId: {}, new rankId: {}", g_rankId, rankId);
+    HCCL_VM_DEBUG("old rankId: {}, new rankId: {}", g_rankId, rankId);
     g_rankId = rankId;
     return HcclVmResult::HCCL_SIM_SUCCESS;
 }
@@ -63,7 +63,7 @@ HcclVmResult GetCurRankId(uint32_t* rankId)
 
 void SetCurDeviceKey(uint32_t deviceKey)
 {
-    HCCL_VM_INFO("old deviceKey: {}, new deviceKey: {}", g_deviceKey, deviceKey);
+    HCCL_VM_DEBUG("old deviceKey: {}, new deviceKey: {}", g_deviceKey, deviceKey);
     g_deviceKey = deviceKey;
 }
 
@@ -275,7 +275,7 @@ uint64_t GetDevMapperAddrByDevAddrImpl(uint64_t devAddr, const char* file, int l
     // 已经映射过的这里直接取值
     const auto& virtualRecord = *virMemRes;
     if (virtualRecord.is_dev_access == 1) {
-        HCCL_VM_INFO("device cann access this devAddr[0x{:x}], called from {}:{}", devAddr, file, line);
+        HCCL_VM_INFO("devAddr[0x{:x}] is accessible by CANN on this device, called from {}:{}", devAddr, file, line);
         return devAddr;
     }
 

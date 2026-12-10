@@ -38,7 +38,7 @@ void* KernelLibManager::LoadKernelSo(const std::string& libName)
     }
 
     m_soHandles[libName] = handle;
-    HCCL_VM_INFO("loaded so:{} finished", libName);
+    HCCL_VM_INFO("so loaded: {}", libName);
     return handle;
 }
 
@@ -64,7 +64,7 @@ KernelFn KernelLibManager::GetOrLoadFunc(const std::string& libName, const std::
 
     KernelFn func = reinterpret_cast<KernelFn>(fn);
     m_symbolCache[key] = func;
-    HCCL_VM_INFO("dlsym({}) in {}", symbolName, libName);
+    HCCL_VM_DEBUG("dlsym({}) in {}", symbolName, libName);
     return func;
 }
 

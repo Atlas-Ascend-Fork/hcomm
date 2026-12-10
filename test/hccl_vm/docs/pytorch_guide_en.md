@@ -90,8 +90,8 @@ source /path/to/torch_test/bin/activate
 
 | Configuration Item | Description |
 | --- | --- |
-| `HCCL_VM_ENABLE_PYTORCH=1` | Enables the PyTorch adaptation. `HCCL_VM_SERVER_INDEX` takes effect only when this variable is set to `1`. |
-| `HCCL_VM_SERVER_INDEX` | Zero-based server index in the current communicator configuration. Set this variable separately for the subprocesses of each server. |
+| `HCCL_VM_ENABLE_PYTORCH=1` | Enables the PyTorch adaptation. `HCCL_VM_SERVER_INDEX` takes effect only when this variable is set to `1`. This variable is mutually exclusive with the hltRankInfo file (if both exist, mock-comm reports an error; see [rank_mapping_extension_design.md](./rank_mapping_extension_design.md) §5.1). |
+| `HCCL_VM_SERVER_INDEX` | Zero-based server index in the current communicator configuration. Set this variable separately for the subprocesses of each server. **The index indicates the sequence number of a leaf node**: when mock-comm provides a hostfile, the sequence follows the hostfile line order (after POD lines are expanded); otherwise, it is in ascending order of (podId, serverId, boardId). |
 | `--server_index` | Server index of the test script, which must be the same as `HCCL_VM_SERVER_INDEX` of the process. |
 | `--dev_num` / `--server_num` | Number of devices on each server and total number of servers, which must be consistent with the `mock-comm` configuration. |
 | `--master_ip` / `--master_port` | Rendezvous address shared by all servers. In this example, the processes run on the same host machine and use `127.0.0.1:50001`. You can set your own address. |

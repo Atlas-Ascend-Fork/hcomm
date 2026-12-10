@@ -27,6 +27,10 @@
 #include "storage/table_access.h"
 
 namespace loader {
+namespace {
+    bool IsSendRecv(uint16_t opType) { return opType == HCCL_CMD_SEND || opType == HCCL_CMD_RECEIVE; }
+} // namespace
+
 Loader::Loader() {}
 
 Loader::~Loader() {}
@@ -56,18 +60,24 @@ HcclResult Loader::LoadOpTaskFile(const std::string dbPath)
     return HcclResult::HCCL_SUCCESS;
 }
 
-HcclResult Loader::LoadOpExecutionKeys(std::vector<sim::operation::OpExecutionKey>& keys)
+HcclResult Loader::LoadOpExecutionKeys(std::vector<sim::operation::OpExecutionKey>& keys, bool pairSendRecv)
 {
-    std::vector<sim::operation::OpExecutionIndexEntry> entries;
+    using sim::operation::OpExecutionIndexEntry;
+    using CommIdentity = std::pair<std::string, uint64_t>;
+    keys.clear();
+    opExecutionEntriesByKey_.clear();
+    std::vector<OpExecutionIndexEntry> entries;
     if (sim::operation::QueryOpExecutionIndexEntries(entries) != 0) {
         HCCL_VM_ERROR("QueryOpExecutionIndexEntries failed");
         return HcclResult::HCCL_E_PARA;
     }
 
-    keys.clear();
-    opExecutionEntriesByKey_.clear();
-    std::map<uint64_t, std::pair<std::string, uint64_t>> commIdentities;
-    for (const sim::operation::OpExecutionIndexEntry& entry : entries) {
+    decltype(opExecutionEntriesByKey_) entriesByKey;
+    std::vector<sim::operation::OpExecutionKey> loadedKeys;
+    std::map<uint64_t, CommIdentity> commIdentities;
+    std::map<CommIdentity, std::vector<const OpExecutionIndexEntry*>> sendRecvDomains;
+    uint32_t lastOpIter = 0;
+    for (const auto& entry : entries) {
         auto commIdentityIt = commIdentities.find(entry.commId);
         if (commIdentityIt == commIdentities.end()) {
             std::string commName;
@@ -78,14 +88,98 @@ HcclResult Loader::LoadOpExecutionKeys(std::vector<sim::operation::OpExecutionKe
             }
             commIdentityIt = commIdentities.emplace(entry.commId, std::make_pair(std::move(commName), commHash)).first;
         }
+        if (pairSendRecv && IsSendRecv(entry.opType)) {
+            sendRecvDomains.try_emplace(commIdentityIt->second);
+        }
+        lastOpIter = std::max(lastOpIter, entry.opIter);
+    }
 
-        sim::operation::OpExecutionKey key{commIdentityIt->second.first, commIdentityIt->second.second, entry.opIter};
+    const auto addEntry = [&](const CommIdentity& comm, uint32_t groupIter, const OpExecutionIndexEntry& entry) {
+        sim::operation::OpExecutionKey key{comm.first, comm.second, groupIter};
         const OpExecutionIdentity identity{key.commName, key.commHash, key.opIter};
-        auto [groupIt, inserted] = opExecutionEntriesByKey_.try_emplace(identity);
+        auto [groupIt, inserted] = entriesByKey.try_emplace(identity);
         if (inserted) {
-            keys.push_back(key);
+            loadedKeys.push_back(std::move(key));
         }
         groupIt->second.push_back(entry);
+    };
+    for (const auto& entry : entries) {
+        const auto& comm = commIdentities.at(entry.commId);
+        auto domain = sendRecvDomains.find(comm);
+        if (domain == sendRecvDomains.end()) {
+            addEntry(comm, entry.opIter, entry);
+        } else {
+            domain->second.push_back(&entry);
+        }
+    }
+
+    for (auto& [comm, calls] : sendRecvDomains) {
+        std::sort(calls.begin(), calls.end(), [](const auto* lhs, const auto* rhs) {
+            return std::tie(lhs->opIter, lhs->rankId, lhs->opDetailId)
+                   < std::tie(rhs->opIter, rhs->rankId, rhs->opDetailId);
+        });
+        struct Direction {
+            std::vector<const OpExecutionIndexEntry*> sends;
+            std::vector<const OpExecutionIndexEntry*> recvs;
+        };
+        std::map<std::pair<uint32_t, uint32_t>, Direction> directions;
+        std::map<uint32_t, uint32_t> nextCollectiveByRank;
+        std::map<uint32_t, uint16_t> collectiveTypes;
+        std::set<std::pair<uint32_t, uint32_t>> seenRankIters;
+        for (const auto* call : calls) {
+            if (call->rankId >= call->rankSize || call->opType == UINT16_MAX
+                || !seenRankIters.emplace(call->rankId, call->opIter).second) {
+                HCCL_VM_ERROR("Invalid operator record in Send/Recv communicator, opDetailId={}", call->opDetailId);
+                return HCCL_E_PARA;
+            }
+            if (!IsSendRecv(call->opType)) {
+                // 普通收发可仅在部分 rank 出现，集合调用的序号因此单独计算。
+                const uint32_t ordinal = nextCollectiveByRank[call->rankId]++;
+                const auto [type, inserted] = collectiveTypes.emplace(ordinal, call->opType);
+                if (!inserted && type->second != call->opType) {
+                    HCCL_VM_ERROR("Collective type mismatch, commName={}, ordinal={}", comm.first, ordinal);
+                    return HCCL_E_PARA;
+                }
+                addEntry(comm, ordinal, *call);
+                continue;
+            }
+            const bool isSend = call->opType == HCCL_CMD_SEND;
+            if (call->srcRank == call->dstRank || call->srcRank >= call->rankSize || call->dstRank >= call->rankSize
+                || call->rankId != (isSend ? call->srcRank : call->dstRank)) {
+                HCCL_VM_ERROR("Invalid Send/Recv endpoints, opDetailId={}", call->opDetailId);
+                return HCCL_E_PARA;
+            }
+            auto& direction = directions[{call->srcRank, call->dstRank}];
+            (isSend ? direction.sends : direction.recvs).push_back(call);
+        }
+        for (const auto& [ranks, direction] : directions) {
+            if (direction.sends.size() != direction.recvs.size()) {
+                HCCL_VM_ERROR(
+                    "Unpaired Send/Recv calls, commName={}, srcRank={}, dstRank={}, sends={}, recvs={}", comm.first,
+                    ranks.first, ranks.second, direction.sends.size(), direction.recvs.size());
+                return HCCL_E_PARA;
+            }
+            for (size_t i = 0; i < direction.sends.size(); ++i) {
+                const auto& send = *direction.sends[i];
+                const auto& recv = *direction.recvs[i];
+                if (send.rankSize != recv.rankSize || send.dataCount != recv.dataCount
+                    || send.dataType != recv.dataType) {
+                    HCCL_VM_ERROR(
+                        "Send/Recv parameters differ at pair {}, sendOpDetailId={}, recvOpDetailId={}, "
+                        "sendRankSize={}, recvRankSize={}, sendCount={}, recvCount={}, sendType={}, recvType={}",
+                        i, send.opDetailId, recv.opDetailId, send.rankSize, recv.rankSize, send.dataCount,
+                        recv.dataCount, send.dataType, recv.dataType);
+                    return HCCL_E_PARA;
+                }
+                if (lastOpIter == UINT32_MAX) {
+                    HCCL_VM_ERROR("No operator group ID available for Send/Recv, commName={}", comm.first);
+                    return HCCL_E_PARA;
+                }
+                // 分组 ID 仅供 Checker 使用，两个调用分别按原始明细 ID 读取。
+                addEntry(comm, ++lastOpIter, send);
+                addEntry(comm, lastOpIter, recv);
+            }
+        }
     }
 
     // 按算子完成(出栈)序重排 keys：opIter 是入栈/开始序，嵌套调用场景（算子执行期
@@ -95,7 +189,7 @@ HcclResult Loader::LoadOpExecutionKeys(std::vector<sim::operation::OpExecutionKe
     // stable_sort 保证 endSeq 全部未打标(0 → UINT32_MAX)时退回原 id 升序(= opIter 升序)，
     // 与历史行为一致（顺序调用场景两种序本来就相同，重排是 no-op）。
     std::map<sim::operation::OpExecutionKey, uint32_t> minEndSeqByKey;
-    for (const auto& group : opExecutionEntriesByKey_) {
+    for (const auto& group : entriesByKey) {
         uint32_t minEndSeq = UINT32_MAX;
         for (const sim::operation::OpExecutionIndexEntry& entry : group.second) {
             if (entry.endSeq != 0) {
@@ -108,11 +202,14 @@ HcclResult Loader::LoadOpExecutionKeys(std::vector<sim::operation::OpExecutionKe
             minEndSeq);
     }
     std::stable_sort(
-        keys.begin(), keys.end(),
+        loadedKeys.begin(), loadedKeys.end(),
         [&minEndSeqByKey](const sim::operation::OpExecutionKey& lhs, const sim::operation::OpExecutionKey& rhs) {
             return minEndSeqByKey.at(lhs) < minEndSeqByKey.at(rhs);
         });
 
+    keys = std::move(loadedKeys);
+    opExecutionEntriesByKey_ = std::move(entriesByKey);
+    pairSendRecv_ = pairSendRecv;
     HCCL_VM_INFO("Loaded operator execution keys, recordCount={}, opCount={}", entries.size(), keys.size());
     return HcclResult::HCCL_SUCCESS;
 }
@@ -167,47 +264,30 @@ Loader::LoadOpExecutionByKey(const sim::operation::OpExecutionKey& key, sim::ope
         }
     }
 
-    if (rankSize == 0 || entriesByRank.size() != rankSize) {
+    const bool isSendRecv = pairSendRecv_ && !indexIt->second.empty() && IsSendRecv(indexIt->second.front().opType);
+    const size_t expectedRankCount = isSendRecv ? 2 : rankSize;
+    if (rankSize == 0 || entriesByRank.size() != expectedRankCount) {
         HCCL_VM_ERROR(
             "Incomplete operator execution, commName={}, opIter={}, expectedRankCount={}, actualRankCount={}",
-            key.commName, key.opIter, rankSize, indexIt->second.size());
+            key.commName, key.opIter, expectedRankCount, indexIt->second.size());
         return HcclResult::HCCL_E_PARA;
     }
-    std::vector<sim::operation::CompositeOpDetail> details;
-    if (sim::operation::QueryCompositeOpDetailByOpIter(key.commName, key.commHash, key.opIter, details) != 0) {
-        HCCL_VM_ERROR(
-            "QueryCompositeOpDetailByOpIter failed, commName={}, commHash={}, opIter={}", key.commName, key.commHash,
-            key.opIter);
-        return HcclResult::HCCL_E_PARA;
-    }
-    if (details.size() != entriesByRank.size()) {
-        HCCL_VM_ERROR(
-            "Operator execution records are incomplete, commName={}, opIter={}, expected={}, actual={}", key.commName,
-            key.opIter, indexIt->second.size(), details.size());
-        return HcclResult::HCCL_E_PARA;
-    }
-
-    std::set<uint32_t> ranks;
-    for (const sim::operation::CompositeOpDetail& detail : details) {
+    std::vector<sim::operation::DeviceOpExecutionRecord> records;
+    records.reserve(entriesByRank.size());
+    for (const auto& [rankId, expected] : entriesByRank) {
+        sim::operation::CompositeOpDetail detail{};
+        if (sim::operation::QueryCompositeOpDetailById(expected->opDetailId, detail) != 0) {
+            return HcclResult::HCCL_E_PARA;
+        }
         sim::operation::DeviceOpExecutionRecord record;
         record.deviceId = detail.deviceId;
         record.rankId = detail.rankId;
-        record.detail = detail.detail;
+        record.detail = std::move(detail.detail);
         record.memInfo = detail.memInfo;
-        // details 是本函数内的一次性数据，move 出 tasks 避免整份深拷贝。
         record.tasks = std::move(detail.tasks);
-        const uint32_t rankId = record.rankId;
-        const auto expectedIt = entriesByRank.find(rankId);
-        if (expectedIt == entriesByRank.end() || record.detail.opIter != key.opIter
-            || record.detail.rankSize != rankSize || !ranks.insert(rankId).second) {
-            HCCL_VM_ERROR(
-                "Invalid rank mapping in operator execution, commName={}, opIter={}, rankId={}", key.commName,
-                key.opIter, rankId);
-            return HcclResult::HCCL_E_PARA;
-        }
-        const sim::operation::OpExecutionIndexEntry& expected = *expectedIt->second;
-        if (record.detail.id != expected.opDetailId || record.deviceId != expected.deviceId
-            || record.detail.commId != expected.commId) {
+        if (record.detail.id != expected->opDetailId || record.deviceId != expected->deviceId
+            || record.detail.commId != expected->commId || record.rankId != rankId
+            || record.detail.opIter != expected->opIter || record.detail.rankSize != rankSize) {
             HCCL_VM_ERROR(
                 "Loaded operator record does not match its index, commName={}, opIter={}, rankId={}", key.commName,
                 key.opIter, rankId);
@@ -227,20 +307,16 @@ Loader::LoadOpExecutionByKey(const sim::operation::OpExecutionKey& key, sim::ope
                 return HcclResult::HCCL_E_PARA;
             }
         }
-        opExecution.deviceRecords.push_back(std::move(record));
+        records.push_back(std::move(record));
     }
-    std::sort(
-        opExecution.deviceRecords.begin(), opExecution.deviceRecords.end(),
-        [](const sim::operation::DeviceOpExecutionRecord& lhs, const sim::operation::DeviceOpExecutionRecord& rhs) {
-            return lhs.rankId < rhs.rankId;
-        });
+    opExecution.deviceRecords = std::move(records);
     return HcclResult::HCCL_SUCCESS;
 }
 
 HcclResult Loader::LoadAllOpExecutions(std::vector<sim::operation::OpExecution>& opExecutions)
 {
     std::vector<sim::operation::OpExecutionKey> keys;
-    HcclResult ret = LoadOpExecutionKeys(keys);
+    HcclResult ret = LoadOpExecutionKeys(keys, true);
     if (ret != HcclResult::HCCL_SUCCESS) {
         opExecutions.clear();
         return ret;
@@ -258,7 +334,7 @@ HcclResult Loader::LoadAllOpExecutions(std::vector<sim::operation::OpExecution>&
         opExecutions.push_back(std::move(opExecution));
     }
 
-    // tasks 已由 LoadOpExecutionByKey -> QueryCompositeOpDetailByOpIter 按 opDetailId 读入
+    // tasks 已由 LoadOpExecutionByKey 按 opDetailId 读入
     // record.tasks；此处不再对 opTask 表做第二次整表读取与覆盖（省一次全表读 + 一份全量任务拷贝，
     // 见 docs/checker_load_translate_optimization.md §2.1「任务表被完整读取两遍」）。
     size_t taskCount = 0;

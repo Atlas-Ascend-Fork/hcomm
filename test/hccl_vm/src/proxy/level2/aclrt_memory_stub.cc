@@ -269,7 +269,7 @@ aclError aclrtMallocHost(void** hostPtr, size_t size)
     bool checkOnlyMode = sim::IsCheckOnlyMode();
     // 超过复用区上界直接报错，不回退真实分配。
     if (sim::CommPoolPolicy::ExceedsCeiling(size, checkOnlyMode)) {
-        HCCL_VM_ERROR("malloc host size:{:d} exceeds pool ceiling, reject", size);
+        HCCL_VM_ERROR("malloc host size:{:d} exceeds pool ceiling {:d}, reject", size, sim::CommPoolPolicy::kPoolSize);
         return ACL_ERROR_INTERNAL_ERROR;
     }
     // 仅校验模式下大块引流到共享复用区 HcclCommPool
@@ -284,10 +284,10 @@ aclError aclrtMallocHost(void** hostPtr, size_t size)
             CacheCommPoolBase(base);
         }
         *hostPtr = base;
-        HCCL_VM_INFO("malloc host (SHM) addr:{:p}, size:{:d}", *hostPtr, size);
+        HCCL_VM_DEBUG("malloc host (SHM) addr:{:p}, size:{:d}", *hostPtr, size);
     } else {
         *hostPtr = malloc(size);
-        HCCL_VM_INFO("malloc host addr:{:p}, size:{:d}", *hostPtr, size);
+        HCCL_VM_DEBUG("malloc host addr:{:p}, size:{:d}", *hostPtr, size);
         std::lock_guard lock(g_hostAllocMutx);
         g_hostAllocRecord[(uintptr_t)(*hostPtr)] = size;
     }
@@ -303,10 +303,10 @@ aclError aclrtMallocHostWithCfg(void** ptr, uint64_t size, aclrtMallocConfig* cf
 
 aclError aclrtFreeHost(void* hostPtr)
 {
-    HCCL_VM_INFO("free host addr:{:p}", hostPtr);
+    HCCL_VM_DEBUG("free host addr:{:p}", hostPtr);
     // 池内地址：空操作（复用区生命周期由主进程管理，不在此 free）
     if (IsInCommPool(hostPtr)) {
-        HCCL_VM_INFO("free host (SHM noop) addr:{:p}", hostPtr);
+        HCCL_VM_DEBUG("free host (SHM noop) addr:{:p}", hostPtr);
         return ACL_SUCCESS;
     }
 
@@ -385,7 +385,7 @@ bool GetDevMappedMemPtr(
         // m_devPtrHostPtrMap 为 (deviceKey, devPtr) 复合键），且该址在 device 进程内
         // 可直接解引用（kernel args / 共享结构体原样携带），不得加偏移变换。
         *devPtr = reinterpret_cast<void*>(rspPayload.ptr);
-        HCCL_VM_INFO(
+        HCCL_VM_DEBUG(
             "PIPE_CMD_GET_DEV_PTR vir mem by device {:p} (devPhyId={:d})", reinterpret_cast<void*>(rspPayload.ptr),
             devPhyId);
     } else {
@@ -499,7 +499,7 @@ aclError aclrtMalloc(void** devPtr, size_t size, aclrtMemMallocPolicy policy)
     // 缓存设备地址到host地址（按归属设备 deviceKey 复合键，多 rank 同址数值下唯一）
     sim::DeviceMemoryManager::GetInstance().MapDevPtrHostPtr(deviceId, *devPtr, hostPtr);
     HCCL_VM_STAT_MEM_ALLOC_DEV(deviceId, size);
-    HCCL_VM_INFO("malloc dev addr:{:p}, devMapAddr:{:p} memName:{}, size:{:d}", virPtr, devMappedPtr, memName, size);
+    HCCL_VM_DEBUG("malloc dev addr:{:p}, devMapAddr:{:p}, memName:{}, size:{:d}", virPtr, devMappedPtr, memName, size);
     return ACL_SUCCESS;
 }
 
@@ -634,7 +634,7 @@ aclError aclrtFree(void* devPtr)
             freed.diagnostic);
     }
     HCCL_VM_STAT_MEM_FREE_DEV(virMem.device_id, virMem.size);
-    HCCL_VM_INFO("free dev addr:{:p}, memName:{}, size:{:d}", devPtr, phyMem.name, virMem.size);
+    HCCL_VM_DEBUG("free dev addr:{:p}, memName:{}, size:{:d}", devPtr, phyMem.name, virMem.size);
     return freed.ok() ? ACL_SUCCESS : ACL_ERROR_INTERNAL_ERROR;
 }
 
@@ -649,7 +649,7 @@ aclError aclrtMemset(void* devPtr, size_t maxCount, int32_t value, size_t count)
     uint64_t offset = 0;
     if (!GetPhyMemBlockByVirPtr(devPtr, offset, phyMem)) {
         memset(devPtr, value, count);
-        HCCL_VM_INFO(
+        HCCL_VM_DEBUG(
             "sys mem memset ptr:{:p}, maxCount: {:d}, value: {:d}, count: {:d}", devPtr, maxCount, value, count);
         return ACL_SUCCESS;
     }
@@ -669,7 +669,7 @@ aclError aclrtMemset(void* devPtr, size_t maxCount, int32_t value, size_t count)
     // 目的设备块按 size 判是否在复用区，与申请一致，命中则跳过实际写入并按池释放。
     bool pooled = sim::CommPoolPolicy::ShouldRedirect(phyMem.size, sim::IsCheckOnlyMode());
     if (pooled) {
-        HCCL_VM_INFO("memset skip (pool) ptr:{:p}, size:{:d}, count:{:d}", devPtr, phyMem.size, count);
+        HCCL_VM_DEBUG("memset skip (pool) ptr:{:p}, size:{:d}, count:{:d}", devPtr, phyMem.size, count);
     } else {
         memset(hostPtr + offset, value, count);
     }
@@ -678,7 +678,7 @@ aclError aclrtMemset(void* devPtr, size_t maxCount, int32_t value, size_t count)
     } else {
         sim::DeviceMemoryManager::GetInstance().ReleasePhyMem(phyMem.name, phyMem.device_id);
     }
-    HCCL_VM_INFO("dev mem memset ptr:{:p}, memName:{}, count: {:d}", devPtr, phyMem.name, count);
+    HCCL_VM_DEBUG("dev mem memset ptr:{:p}, memName:{}, count: {:d}", devPtr, phyMem.name, count);
     return ACL_SUCCESS;
 }
 
@@ -720,7 +720,7 @@ aclError aclrtMemcpy(void* dst, size_t destMax, const void* src, size_t count, a
         }
         // 目的设备块按 size 判是否在复用区，与申请一致，命中则跳过实际拷贝。
         if (IsInCommPool(dstAddr)) {
-            HCCL_VM_INFO("memcpy D2D skip (dst big->pool) count:{:d}", count);
+            HCCL_VM_DEBUG("memcpy D2D skip (dst big->pool) count:{:d}", count);
         } else {
             memcpy(dstAddr, srcAddr, count);
         }
@@ -733,8 +733,7 @@ aclError aclrtMemcpy(void* dst, size_t destMax, const void* src, size_t count, a
     sim::runtime::PhyMemBlock phyMem{};
     uint64_t offset = 0;
     if (!GetPhyMemBlockByVirPtr(devPtr, offset, phyMem)) {
-        HCCL_VM_ERROR(
-            "aclrtMemcpy: devPtr:{:p} is not a VM device address, count:{:d}, kind:{:d}", devPtr, count, (int)kind);
+        HCCL_VM_ERROR("devPtr:{:p} is not a VM device address, count:{:d}, kind:{:d}", devPtr, count, (int)kind);
         return ACL_ERROR_INTERNAL_ERROR;
     }
 
@@ -743,7 +742,7 @@ aclError aclrtMemcpy(void* dst, size_t destMax, const void* src, size_t count, a
         return ACL_ERROR_INVALID_PARAM;
     }
 
-    HCCL_VM_INFO("host:{:p} dev:{:p} memName:{} size:{:d} type:{:d}", hostPtr, devPtr, phyMem.name, count, (int)kind);
+    HCCL_VM_DEBUG("host:{:p} dev:{:p} memName:{} size:{:d} type:{:d}", hostPtr, devPtr, phyMem.name, count, (int)kind);
     char* hostDevPtr
         = (char*)sim::DeviceMemoryManager::GetInstance().AcquirePhyMem(phyMem.name, phyMem.device_id, phyMem.size);
     if (hostDevPtr == nullptr) {
@@ -756,13 +755,13 @@ aclError aclrtMemcpy(void* dst, size_t destMax, const void* src, size_t count, a
     bool devPooled = sim::CommPoolPolicy::ShouldRedirect(phyMem.size, sim::IsCheckOnlyMode());
     if (kind == ACL_MEMCPY_HOST_TO_DEVICE) {
         if (devPooled) {
-            HCCL_VM_INFO("memcpy H2D skip (dst big->pool) count:{:d}", count);
+            HCCL_VM_DEBUG("memcpy H2D skip (dst big->pool) count:{:d}", count);
         } else {
             memcpy(hostDevPtr + offset, hostPtr, count);
         }
     } else if (kind == ACL_MEMCPY_DEVICE_TO_HOST) {
         if (IsInCommPool(hostPtr)) {
-            HCCL_VM_INFO("memcpy D2H skip (dst host pool) count:{:d}", count);
+            HCCL_VM_DEBUG("memcpy D2H skip (dst host pool) count:{:d}", count);
         } else {
             memcpy(hostPtr, hostDevPtr + offset, count);
         }
@@ -875,8 +874,7 @@ aclrtMemcpyAsync(void* dst, size_t destMax, const void* src, size_t count, aclrt
     uint64_t offset = 0;
     if (!GetPhyMemBlockByVirPtr(devPtr, offset, phyMem)) {
         HCCL_VM_ERROR(
-            "aclrtMemcpyAsync: devPtr:{:p} is not a VM device address (host memory?), count:{:d}, kind:{:d}", devPtr,
-            count, (int)kind);
+            "devPtr:{:p} is not a VM device address (host memory?), count:{:d}, kind:{:d}", devPtr, count, (int)kind);
         return ACL_ERROR_INTERNAL_ERROR;
     }
 
@@ -885,7 +883,7 @@ aclrtMemcpyAsync(void* dst, size_t destMax, const void* src, size_t count, aclrt
         return ACL_ERROR_INVALID_PARAM;
     }
 
-    HCCL_VM_INFO("host:{:p} dev:{:p} memName:{} size:{:d} type:{:d}", hostPtr, devPtr, phyMem.name, count, (int)kind);
+    HCCL_VM_DEBUG("host:{:p} dev:{:p} memName:{} size:{:d} type:{:d}", hostPtr, devPtr, phyMem.name, count, (int)kind);
 
     char* hostDevPtr
         = (char*)sim::DeviceMemoryManager::GetInstance().AcquirePhyMem(phyMem.name, phyMem.device_id, phyMem.size);
@@ -899,13 +897,13 @@ aclrtMemcpyAsync(void* dst, size_t destMax, const void* src, size_t count, aclrt
     bool devPooled = sim::CommPoolPolicy::ShouldRedirect(phyMem.size, sim::IsCheckOnlyMode());
     if (kind == ACL_MEMCPY_HOST_TO_DEVICE) {
         if (devPooled) {
-            HCCL_VM_INFO("memcpy H2D skip (dst big->pool) count:{:d}", count);
+            HCCL_VM_DEBUG("memcpy H2D skip (dst big->pool) count:{:d}", count);
         } else {
             memcpy(hostDevPtr + offset, hostPtr, count);
         }
     } else if (kind == ACL_MEMCPY_DEVICE_TO_HOST) {
         if (IsInCommPool(hostPtr)) {
-            HCCL_VM_INFO("memcpy D2H skip (dst host pool) count:{:d}", count);
+            HCCL_VM_DEBUG("memcpy D2H skip (dst host pool) count:{:d}", count);
         } else {
             memcpy(hostPtr, hostDevPtr + offset, count);
         }
@@ -1914,14 +1912,14 @@ rtError_t rtMalloc(void** devPtr, uint64_t size, rtMemType_t type, const uint16_
     (void)type;
     (void)moduleId;
     int ret = aclrtMalloc(devPtr, size, aclrtMemMallocPolicy::ACL_MEM_MALLOC_HUGE_FIRST);
-    HCCL_VM_INFO("enter into stub rtMalloc.... addr:{:p}", *devPtr);
+    HCCL_VM_INFO("enter stub, not supported. addr:{:p}", *devPtr);
     return ret;
 }
 
 aclError rtFree(void* devPtr)
 {
     (void)devPtr;
-    HCCL_VM_ERROR("enter into rtFree not support");
+    HCCL_VM_ERROR("enter stub, not support");
     return ACL_ERROR_INTERNAL_ERROR;
 }
 

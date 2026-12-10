@@ -40,6 +40,7 @@ static const std::string HCCLVM_FLAG_DATA_FILE = "/hcclvm_flag_data.bin";
 static const std::string HCCLVM_TASK_DATA_FILE = "/%s_hcclvm_task_data.bin";
 static const std::string HCCLVM_SYN_DATA_FILE = "/%s_hcclvm_syn_data.bin";
 static const std::string HCCLVM_INSTR_DATA_FILE = "/%s_hcclvm_instr_data.bin";
+static const std::string CA_MODEL_REL_DIR = "data/CAModel";
 
 namespace HcclSim {
 namespace fs = std::filesystem;
@@ -864,8 +865,9 @@ HcclVmResult DumpHcclVmTask(
 
 HcclVmResult GenCaModelCcuInstr(hcomm::CcuRep::CcuInstr* instrData, uint32_t instrCnt, uint32_t rankId, uint32_t dieId)
 {
+    fs::create_directories(fs::path(InstallPath::ResolveToInstallRoot(CA_MODEL_REL_DIR)));
     char instrFileName[256] = {0};
-    sprintf(instrFileName, "data/CaModel_instruction_0_%u_%u_sq.toml", rankId, dieId + 2);
+    sprintf(instrFileName, "%s/CaModel_instruction_0_%u_%u_sq.toml", CA_MODEL_REL_DIR.c_str(), rankId, dieId + 2);
     HCCL_VM_INFO("instrFileName = {}", instrFileName);
     auto fullPath = InstallPath::ResolveToInstallRoot(instrFileName);
 
@@ -891,8 +893,11 @@ HcclVmResult GenCaModelCcuInstr(hcomm::CcuRep::CcuInstr* instrData, uint32_t ins
 
 HcclVmResult GenCaModelCcuToml(rtCcuTaskInfo_t* taskInfo, uint32_t rankId, uint32_t streamId)
 {
+    fs::create_directories(fs::path(InstallPath::ResolveToInstallRoot(CA_MODEL_REL_DIR)));
     char tomlFileName[256] = {0};
-    sprintf(tomlFileName, "data/CaModel_ccu_%u_%u_%u_sq.toml", rankId, taskInfo->dieId + 2, streamId);
+    sprintf(
+        tomlFileName, "%s/CaModel_ccu_%u_%u_%u_sq.toml", CA_MODEL_REL_DIR.c_str(), rankId, taskInfo->dieId + 2,
+        streamId);
     HCCL_VM_INFO("tomlFileName = {}", tomlFileName);
 
     auto fullPath = InstallPath::ResolveToInstallRoot(tomlFileName);
@@ -925,7 +930,7 @@ HcclVmResult GenCaModelCcuToml(rtCcuTaskInfo_t* taskInfo, uint32_t rankId, uint3
     return HcclVmResult::HCCL_SIM_SUCCESS;
 }
 
-// 生成 CCU channel -> jetty 映射表: data/ccu_channel_jetty_config.xml
+// 生成 CCU channel -> jetty 映射表: data/CAModel/ccu_channel_jetty_config.xml
 // 数据来源: DB ccuChannels 表 (由各 proxy 的 ConfigChannelInfo 写入, 汇聚全部 rank 通道)。
 // 生成规则:
 //   1. jetty_group: 按 CCU_JETTY_GROUP_TEMPLATE 原样输出;
@@ -1014,9 +1019,9 @@ HcclVmResult GenCcuChannelJettyConfig(const std::map<uint32_t, uint32_t>& device
     oss << "\n";
     oss << "</root>\n";
 
-    // 5. 落盘到安装目录 data 下
-    fs::create_directories(fs::path(InstallPath::ResolveToInstallRoot("data")));
-    std::string fullPath = InstallPath::ResolveToInstallRoot("data/ccu_channel_jetty_config.xml");
+    // 5. 落盘到安装目录 data/CAModel 下
+    fs::create_directories(fs::path(InstallPath::ResolveToInstallRoot(CA_MODEL_REL_DIR)));
+    std::string fullPath = InstallPath::ResolveToInstallRoot(CA_MODEL_REL_DIR + "/ccu_channel_jetty_config.xml");
     FILE* fp = fopen(fullPath.c_str(), "w");
     if (fp == nullptr) {
         HCCL_VM_ERROR("open file fail: {}, err: {}", fullPath, strerror(errno));

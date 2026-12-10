@@ -117,9 +117,26 @@ void RunCommand::Execute(CLI::App& app)
     }
     setenv("LD_PRELOAD", preload.c_str(), 1);
     setenv("HCCL_VM_LEVEL", std::to_string(g_hcclVmLevel).c_str(), 1);
+    // 共置仿真: one_shot 的业务进程经 system() 继承本进程 environ, 需在调用前注入、结束后复原。
+    // host 腿 auto 规避 host 数据面端口耗尽; device 腿 auto 避免共置同 IP 全员回退默认端口 16666 互撞。
+    // 判定与打屏复用 ShouldInject* 同一套语义(用户已显式配置则不覆盖)。
+    const bool injectHostPortRange = ShouldInjectHostSocketPortRange(configClusterName);
+    const bool injectNpuPortRange = ShouldInjectNpuSocketPortRange(configClusterName);
+    if (injectHostPortRange) {
+        setenv("HCCL_HOST_SOCKET_PORT_RANGE", "auto", 1);
+    }
+    if (injectNpuPortRange) {
+        setenv("HCCL_NPU_SOCKET_PORT_RANGE", "auto", 1);
+    }
     int sysRet = std::system(syscmd.cmd().c_str()); // system() 会阻塞当前进程直到子命令结束
     if (sysRet != 0) {
         HCCL_VM_ERROR("Example execution failed: {}", sysRet);
+    }
+    if (injectHostPortRange) {
+        unsetenv("HCCL_HOST_SOCKET_PORT_RANGE");
+    }
+    if (injectNpuPortRange) {
+        unsetenv("HCCL_NPU_SOCKET_PORT_RANGE");
     }
     unsetenv("HCCL_VM_LEVEL");
     RemoveFromLDPreload(proxyPathL0);

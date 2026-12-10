@@ -44,24 +44,23 @@ extern "C" {
  */
 CcuResult HcommCcuVariableAlloc(CcuInsHandle insHandle, uint8_t dieId, uint32_t num, CcuVariableHandle* varHandle)
 {
-    HCCL_VM_INFO("{}: enter, insHandle=0x{:x}, dieId={}, num={}", __func__, insHandle, dieId, num);
+    HCCL_VM_INFO("enter, insHandle=0x{:x}, dieId={}, num={}", insHandle, dieId, num);
     if (varHandle == nullptr) {
-        HCCL_VM_ERROR("{}: varHandle is nullptr", __func__);
+        HCCL_VM_ERROR("varHandle is nullptr");
         return CcuResult::CCU_E_PTR;
     }
     *varHandle = 0;
     if (num == 0) {
-        HCCL_VM_ERROR("{}: num is 0", __func__);
+        HCCL_VM_ERROR("num is 0");
         return CcuResult::CCU_E_PARA;
     }
     const uint64_t acqHandle = CcuResMgr::Instance().VariableAlloc(insHandle, dieId, num);
     if (acqHandle == 0) {
-        HCCL_VM_ERROR("{}: variable alloc failed, insHandle=0x{:x}, dieId={}, num={}", __func__, insHandle, dieId, num);
+        HCCL_VM_ERROR("variable alloc failed, insHandle=0x{:x}, dieId={}, num={}", insHandle, dieId, num);
         return CcuResult::CCU_E_UNAVAIL;
     }
     *varHandle = acqHandle;
-    HCCL_VM_INFO(
-        "{}: exit, varHandle=0x{:x}, insHandle=0x{:x}, dieId={}, num={}", __func__, *varHandle, insHandle, dieId, num);
+    HCCL_VM_INFO("exit, varHandle=0x{:x}, insHandle=0x{:x}, dieId={}, num={}", *varHandle, insHandle, dieId, num);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -84,25 +83,23 @@ CcuResult HcommCcuVariableAlloc(CcuInsHandle insHandle, uint8_t dieId, uint32_t 
  */
 CcuResult HcommCcuEventAlloc(CcuInsHandle insHandle, uint8_t dieId, uint32_t num, CcuEventHandle* eventHandle)
 {
-    HCCL_VM_INFO("{}: enter, insHandle=0x{:x}, dieId={}, num={}", __func__, insHandle, dieId, num);
+    HCCL_VM_INFO("enter, insHandle=0x{:x}, dieId={}, num={}", insHandle, dieId, num);
     if (eventHandle == nullptr) {
-        HCCL_VM_ERROR("{}: eventHandle is nullptr", __func__);
+        HCCL_VM_ERROR("eventHandle is nullptr");
         return CcuResult::CCU_E_PTR;
     }
     *eventHandle = 0;
     if (num == 0) {
-        HCCL_VM_ERROR("{}: num is 0", __func__);
+        HCCL_VM_ERROR("num is 0");
         return CcuResult::CCU_E_PARA;
     }
     const uint64_t acqHandle = CcuResMgr::Instance().EventAlloc(insHandle, dieId, num);
     if (acqHandle == 0) {
-        HCCL_VM_ERROR("{}: event alloc failed, insHandle=0x{:x}, dieId={}, num={}", __func__, insHandle, dieId, num);
+        HCCL_VM_ERROR("event alloc failed, insHandle=0x{:x}, dieId={}, num={}", insHandle, dieId, num);
         return CcuResult::CCU_E_UNAVAIL;
     }
     *eventHandle = acqHandle;
-    HCCL_VM_INFO(
-        "{}: exit, eventHandle=0x{:x}, insHandle=0x{:x}, dieId={}, num={}", __func__, *eventHandle, insHandle, dieId,
-        num);
+    HCCL_VM_INFO("exit, eventHandle=0x{:x}, insHandle=0x{:x}, dieId={}, num={}", *eventHandle, insHandle, dieId, num);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -123,17 +120,17 @@ CcuResult HcommCcuEventAlloc(CcuInsHandle insHandle, uint8_t dieId, uint32_t num
  */
 CcuResult HcommCcuVariableGetAddr(CcuVariableHandle varHandle, uint32_t index, uint64_t* va)
 {
-    HCCL_VM_INFO("{}: enter, varHandle=0x{:x}, index={}", __func__, varHandle, index);
+    HCCL_VM_INFO("enter, varHandle=0x{:x}, index={}", varHandle, index);
     if (va == nullptr) {
-        HCCL_VM_ERROR("{}: va is nullptr, varHandle=0x{:x}", __func__, varHandle);
+        HCCL_VM_ERROR("va is nullptr, varHandle=0x{:x}", varHandle);
         return CcuResult::CCU_E_PTR;
     }
     *va = 0;
     if (!CcuResMgr::Instance().VariableGetAddr(varHandle, index, *va)) {
-        HCCL_VM_ERROR("{}: variable get addr failed, varHandle=0x{:x}, index={}", __func__, varHandle, index);
+        HCCL_VM_ERROR("variable get addr failed, varHandle=0x{:x}, index={}", varHandle, index);
         return CcuResult::CCU_E_NOT_FOUND;
     }
-    HCCL_VM_INFO("{}: exit, varHandle=0x{:x}, index={}, va=0x{:x}", __func__, varHandle, index, *va);
+    HCCL_VM_INFO("exit, varHandle=0x{:x}, index={}, va=0x{:x}", varHandle, index, *va);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -153,17 +150,17 @@ CcuResult HcommCcuVariableGetAddr(CcuVariableHandle varHandle, uint32_t index, u
  */
 CcuResult HcommCcuEventGetAddr(CcuEventHandle eventHandle, uint32_t index, uint64_t* va)
 {
-    HCCL_VM_INFO("{}: enter, eventHandle=0x{:x}, index={}", __func__, eventHandle, index);
+    HCCL_VM_INFO("enter, eventHandle=0x{:x}, index={}", eventHandle, index);
     if (va == nullptr) {
-        HCCL_VM_ERROR("{}: va is nullptr, eventHandle=0x{:x}", __func__, eventHandle);
+        HCCL_VM_ERROR("va is nullptr, eventHandle=0x{:x}", eventHandle);
         return CcuResult::CCU_E_PTR;
     }
     *va = 0;
     if (!CcuResMgr::Instance().EventGetAddr(eventHandle, index, *va)) {
-        HCCL_VM_ERROR("{}: event get addr failed, eventHandle=0x{:x}, index={}", __func__, eventHandle, index);
+        HCCL_VM_ERROR("event get addr failed, eventHandle=0x{:x}, index={}", eventHandle, index);
         return CcuResult::CCU_E_NOT_FOUND;
     }
-    HCCL_VM_INFO("{}: exit, eventHandle=0x{:x}, index={}, va=0x{:x}", __func__, eventHandle, index, *va);
+    HCCL_VM_INFO("exit, eventHandle=0x{:x}, index={}, va=0x{:x}", eventHandle, index, *va);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -183,23 +180,23 @@ CcuResult HcommCcuEventGetAddr(CcuEventHandle eventHandle, uint32_t index, uint6
  */
 CcuResult HcommCcuInsResDescCreate(uint32_t dieId, HcommCcuResDescHandle* resDesc)
 {
-    HCCL_VM_INFO("{}: enter, dieId={}", __func__, dieId);
+    HCCL_VM_INFO("enter, dieId={}", dieId);
     if (resDesc == nullptr) {
-        HCCL_VM_ERROR("{}: resDesc is nullptr", __func__);
+        HCCL_VM_ERROR("resDesc is nullptr");
         return CcuResult::CCU_E_PTR;
     }
     *resDesc = 0;
     if (dieId >= 2) { /* CCU_MAX_IODIE_NUM */
-        HCCL_VM_ERROR("{}: dieId={} out of range", __func__, dieId);
+        HCCL_VM_ERROR("dieId={} out of range [0, 2)", dieId);
         return CcuResult::CCU_E_PARA;
     }
     const uint64_t handle = CcuResMgr::Instance().CreateResDesc(dieId);
     if (handle == 0) {
-        HCCL_VM_ERROR("{}: create res desc failed, dieId={}", __func__, dieId);
+        HCCL_VM_ERROR("create res desc failed, dieId={}", dieId);
         return CcuResult::CCU_E_INTERNAL;
     }
     *resDesc = handle;
-    HCCL_VM_INFO("{}: exit, resDesc=0x{:x}, dieId={}", __func__, *resDesc, dieId);
+    HCCL_VM_INFO("exit, resDesc=0x{:x}, dieId={}", *resDesc, dieId);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -214,12 +211,12 @@ CcuResult HcommCcuInsResDescCreate(uint32_t dieId, HcommCcuResDescHandle* resDes
  */
 CcuResult HcommCcuInsResDescDestroy(HcommCcuResDescHandle resDesc)
 {
-    HCCL_VM_INFO("{}: enter, resDesc=0x{:x}", __func__, resDesc);
+    HCCL_VM_INFO("enter, resDesc=0x{:x}", resDesc);
     if (!CcuResMgr::Instance().DestroyResDesc(resDesc)) {
-        HCCL_VM_ERROR("{}: destroy failed, resDesc=0x{:x} not found", __func__, resDesc);
+        HCCL_VM_ERROR("destroy failed, resDesc=0x{:x} not found", resDesc);
         return CcuResult::CCU_E_NOT_FOUND;
     }
-    HCCL_VM_INFO("{}: exit, resDesc=0x{:x}", __func__, resDesc);
+    HCCL_VM_INFO("exit, resDesc=0x{:x}", resDesc);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -236,17 +233,17 @@ CcuResult HcommCcuInsResDescDestroy(HcommCcuResDescHandle resDesc)
  */
 CcuResult HcommCcuInsResDescQueryDieId(HcommCcuResDescHandle resDesc, uint32_t* dieId)
 {
-    HCCL_VM_INFO("{}: enter, resDesc=0x{:x}", __func__, resDesc);
+    HCCL_VM_INFO("enter, resDesc=0x{:x}", resDesc);
     if (dieId == nullptr) {
-        HCCL_VM_ERROR("{}: dieId is nullptr, resDesc=0x{:x}", __func__, resDesc);
+        HCCL_VM_ERROR("dieId is nullptr, resDesc=0x{:x}", resDesc);
         return CcuResult::CCU_E_PTR;
     }
     *dieId = 0;
     if (!CcuResMgr::Instance().QueryResDescDieId(resDesc, *dieId)) {
-        HCCL_VM_ERROR("{}: query die id failed, resDesc=0x{:x} not found", __func__, resDesc);
+        HCCL_VM_ERROR("query die id failed, resDesc=0x{:x} not found", resDesc);
         return CcuResult::CCU_E_NOT_FOUND;
     }
-    HCCL_VM_INFO("{}: exit, resDesc=0x{:x}, dieId={}", __func__, resDesc, *dieId);
+    HCCL_VM_INFO("exit, resDesc=0x{:x}, dieId={}", resDesc, *dieId);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -265,14 +262,12 @@ CcuResult HcommCcuInsResDescQueryDieId(HcommCcuResDescHandle resDesc, uint32_t* 
  */
 CcuResult HcommCcuInsResDescSetNum(HcommCcuResDescHandle resDesc, HcommCcuResType resType, uint32_t resNum)
 {
-    HCCL_VM_INFO(
-        "{}: enter, resDesc=0x{:x}, resType={}, resNum={}", __func__, resDesc, static_cast<uint32_t>(resType), resNum);
+    HCCL_VM_INFO("enter, resDesc=0x{:x}, resType={}, resNum={}", resDesc, static_cast<uint32_t>(resType), resNum);
     if (!CcuResMgr::Instance().SetResDescNum(resDesc, static_cast<uint32_t>(resType), resNum)) {
-        HCCL_VM_ERROR("{}: set num failed, resDesc=0x{:x} not found or destroyed", __func__, resDesc);
+        HCCL_VM_ERROR("set num failed, resDesc=0x{:x} not found or destroyed", resDesc);
         return CcuResult::CCU_E_PARA;
     }
-    HCCL_VM_INFO(
-        "{}: exit, resDesc=0x{:x}, resType={}, resNum={}", __func__, resDesc, static_cast<uint32_t>(resType), resNum);
+    HCCL_VM_INFO("exit, resDesc=0x{:x}, resType={}, resNum={}", resDesc, static_cast<uint32_t>(resType), resNum);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -290,18 +285,17 @@ CcuResult HcommCcuInsResDescSetNum(HcommCcuResDescHandle resDesc, HcommCcuResTyp
  */
 CcuResult HcommCcuInsResDescQueryNum(HcommCcuResDescHandle resDesc, HcommCcuResType resType, uint32_t* resNum)
 {
-    HCCL_VM_INFO("{}: enter, resDesc=0x{:x}, resType={}", __func__, resDesc, static_cast<uint32_t>(resType));
+    HCCL_VM_INFO("enter, resDesc=0x{:x}, resType={}", resDesc, static_cast<uint32_t>(resType));
     if (resNum == nullptr) {
-        HCCL_VM_ERROR("{}: resNum is nullptr, resDesc=0x{:x}", __func__, resDesc);
+        HCCL_VM_ERROR("resNum is nullptr, resDesc=0x{:x}", resDesc);
         return CcuResult::CCU_E_PTR;
     }
     *resNum = 0;
     if (!CcuResMgr::Instance().QueryResDescNum(resDesc, static_cast<uint32_t>(resType), *resNum)) {
-        HCCL_VM_ERROR("{}: query num failed, resDesc=0x{:x} not found or type mismatch", __func__, resDesc);
+        HCCL_VM_ERROR("query num failed, resDesc=0x{:x} not found or type mismatch", resDesc);
         return CcuResult::CCU_E_NOT_FOUND;
     }
-    HCCL_VM_INFO(
-        "{}: exit, resDesc=0x{:x}, resType={}, resNum={}", __func__, resDesc, static_cast<uint32_t>(resType), *resNum);
+    HCCL_VM_INFO("exit, resDesc=0x{:x}, resType={}, resNum={}", resDesc, static_cast<uint32_t>(resType), *resNum);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -324,14 +318,14 @@ CcuResult HcommCcuInsResDescQueryNum(HcommCcuResDescHandle resDesc, HcommCcuResT
  */
 CcuResult HcommCcuInsCreate(const HcommCcuResDescHandle* resDescs, uint32_t resDescNum, CcuInsHandle* ccuInsHandle)
 {
-    HCCL_VM_INFO("{}: enter, resDescNum={}", __func__, resDescNum);
+    HCCL_VM_INFO("enter, resDescNum={}", resDescNum);
     if (resDescs == nullptr || ccuInsHandle == nullptr) {
-        HCCL_VM_ERROR("{}: resDescs or ccuInsHandle is nullptr", __func__);
+        HCCL_VM_ERROR("resDescs or ccuInsHandle is nullptr");
         return CcuResult::CCU_E_PTR;
     }
     *ccuInsHandle = 0;
     if (resDescNum == 0 || resDescNum > 2) { /* CCU_MAX_IODIE_NUM */
-        HCCL_VM_ERROR("{}: resDescNum={} out of range", __func__, resDescNum);
+        HCCL_VM_ERROR("resDescNum={} out of range (0, 2]", resDescNum);
         return CcuResult::CCU_E_PARA;
     }
     /* 从 descs[] 取 dieMask */
@@ -339,18 +333,18 @@ CcuResult HcommCcuInsCreate(const HcommCcuResDescHandle* resDescs, uint32_t resD
     for (uint32_t i = 0; i < resDescNum; i++) {
         uint32_t dieId = 0;
         if (!CcuResMgr::Instance().QueryResDescDieId(resDescs[i], dieId)) {
-            HCCL_VM_ERROR("{}: resDesc[{}]=0x{:x} not found", __func__, i, resDescs[i]);
+            HCCL_VM_ERROR("resDesc[{}]=0x{:x} not found", i, resDescs[i]);
             return CcuResult::CCU_E_PARA;
         }
         if (dieMask & (1U << dieId)) {
-            HCCL_VM_ERROR("{}: dieId={} duplicated", __func__, dieId);
+            HCCL_VM_ERROR("dieId={} duplicated", dieId);
             return CcuResult::CCU_E_PARA;
         }
         dieMask |= (1U << dieId);
     }
     const uint64_t insHandle = CcuResMgr::Instance().CreateIns(dieMask);
     if (insHandle == 0) {
-        HCCL_VM_ERROR("{}: create ins failed, dieMask=0x{:x}", __func__, dieMask);
+        HCCL_VM_ERROR("create ins failed, dieMask=0x{:x}", dieMask);
         return CcuResult::CCU_E_INTERNAL;
     }
     /* 回填 desc 的实例归属与实批量 */
@@ -358,8 +352,7 @@ CcuResult HcommCcuInsCreate(const HcommCcuResDescHandle* resDescs, uint32_t resD
         (void)CcuResMgr::Instance().QueryResDescIns(insHandle, resDescs[i]);
     }
     *ccuInsHandle = insHandle;
-    HCCL_VM_INFO(
-        "{}: exit, insHandle=0x{:x}, dieMask=0x{:x}, resDescNum={}", __func__, *ccuInsHandle, dieMask, resDescNum);
+    HCCL_VM_INFO("exit, insHandle=0x{:x}, dieMask=0x{:x}, resDescNum={}", *ccuInsHandle, dieMask, resDescNum);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -379,9 +372,9 @@ CcuResult HcommCcuInsCreate(const HcommCcuResDescHandle* resDescs, uint32_t resD
  */
 CcuResult HcommCcuInsCreateDefault(const uint32_t* dieIds, uint32_t dieNum, CcuInsHandle* ccuInsHandle)
 {
-    HCCL_VM_INFO("{}: enter, dieNum={}", __func__, dieNum);
+    HCCL_VM_INFO("enter, dieNum={}", dieNum);
     if (ccuInsHandle == nullptr) {
-        HCCL_VM_ERROR("{}: ccuInsHandle is nullptr", __func__);
+        HCCL_VM_ERROR("ccuInsHandle is nullptr");
         return CcuResult::CCU_E_PTR;
     }
     *ccuInsHandle = 0;
@@ -389,11 +382,11 @@ CcuResult HcommCcuInsCreateDefault(const uint32_t* dieIds, uint32_t dieNum, CcuI
     constexpr uint32_t DEFAULT_DIE_MASK = 0x3;
     const uint64_t insHandle = CcuResMgr::Instance().CreateIns(DEFAULT_DIE_MASK);
     if (insHandle == 0) {
-        HCCL_VM_ERROR("{}: create ins failed, dieMask=0x{:x}", __func__, DEFAULT_DIE_MASK);
+        HCCL_VM_ERROR("create ins failed, dieMask=0x{:x}", DEFAULT_DIE_MASK);
         return CcuResult::CCU_E_INTERNAL;
     }
     *ccuInsHandle = insHandle;
-    HCCL_VM_INFO("{}: exit, insHandle=0x{:x}, dieMask=0x{:x}", __func__, *ccuInsHandle, DEFAULT_DIE_MASK);
+    HCCL_VM_INFO("exit, insHandle=0x{:x}, dieMask=0x{:x}", *ccuInsHandle, DEFAULT_DIE_MASK);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -410,12 +403,12 @@ CcuResult HcommCcuInsCreateDefault(const uint32_t* dieIds, uint32_t dieNum, CcuI
  */
 CcuResult HcommCcuInsDestroy(CcuInsHandle ccuInsHandle)
 {
-    HCCL_VM_INFO("{}: enter, insHandle=0x{:x}", __func__, ccuInsHandle);
+    HCCL_VM_INFO("enter, insHandle=0x{:x}", ccuInsHandle);
     if (!CcuResMgr::Instance().DestroyIns(ccuInsHandle)) {
-        HCCL_VM_ERROR("{}: destroy failed, insHandle=0x{:x} not found", __func__, ccuInsHandle);
+        HCCL_VM_ERROR("destroy failed, insHandle=0x{:x} not found", ccuInsHandle);
         return CcuResult::CCU_E_NOT_FOUND;
     }
-    HCCL_VM_INFO("{}: exit, insHandle=0x{:x}", __func__, ccuInsHandle);
+    HCCL_VM_INFO("exit, insHandle=0x{:x}", ccuInsHandle);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -434,16 +427,16 @@ CcuResult HcommCcuInsDestroy(CcuInsHandle ccuInsHandle)
  */
 CcuResult HcommCcuInsQueryResDesc(CcuInsHandle ccuInsHandle, HcommCcuResDescHandle resDesc)
 {
-    HCCL_VM_INFO("{}: enter, insHandle=0x{:x}, resDesc=0x{:x}", __func__, ccuInsHandle, resDesc);
+    HCCL_VM_INFO("enter, insHandle=0x{:x}, resDesc=0x{:x}", ccuInsHandle, resDesc);
     if (!CcuResMgr::Instance().IsValidIns(ccuInsHandle)) {
-        HCCL_VM_ERROR("{}: insHandle=0x{:x} invalid", __func__, ccuInsHandle);
+        HCCL_VM_ERROR("insHandle=0x{:x} invalid", ccuInsHandle);
         return CcuResult::CCU_E_NOT_FOUND;
     }
     if (!CcuResMgr::Instance().QueryResDescIns(ccuInsHandle, resDesc)) {
-        HCCL_VM_ERROR("{}: resDesc=0x{:x} not found", __func__, resDesc);
+        HCCL_VM_ERROR("resDesc=0x{:x} not found", resDesc);
         return CcuResult::CCU_E_NOT_FOUND;
     }
-    HCCL_VM_INFO("{}: exit, insHandle=0x{:x}, resDesc=0x{:x}", __func__, ccuInsHandle, resDesc);
+    HCCL_VM_INFO("exit, insHandle=0x{:x}, resDesc=0x{:x}", ccuInsHandle, resDesc);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -465,12 +458,12 @@ CcuResult HcommCcuInsQueryResDesc(CcuInsHandle ccuInsHandle, HcommCcuResDescHand
  */
 CcuResult HcommCcuQueryRemainResDesc(HcommCcuResDescHandle resDesc)
 {
-    HCCL_VM_INFO("{}: enter, resDesc=0x{:x}", __func__, resDesc);
+    HCCL_VM_INFO("enter, resDesc=0x{:x}", resDesc);
     if (!CcuResMgr::Instance().QueryRemainResDesc(resDesc)) {
-        HCCL_VM_ERROR("{}: query remain failed, resDesc=0x{:x} not found", __func__, resDesc);
+        HCCL_VM_ERROR("query remain failed, resDesc=0x{:x} not found", resDesc);
         return CcuResult::CCU_E_NOT_FOUND;
     }
-    HCCL_VM_INFO("{}: exit, resDesc=0x{:x}", __func__, resDesc);
+    HCCL_VM_INFO("exit, resDesc=0x{:x}", resDesc);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -499,29 +492,29 @@ CcuResult HcommCcuQueryRemainResDesc(HcommCcuResDescHandle resDesc)
 CcuResult HcommCcuKernelQueryResReq(
     const void* kernelFunc, const void** kernelArgs, uint32_t argNum, HcommCcuResDescHandle resDesc)
 {
-    HCCL_VM_INFO("{}: enter, kernelFunc={}, argNum={}, resDesc=0x{:x}", __func__, kernelFunc, argNum, resDesc);
+    HCCL_VM_INFO("enter, kernelFunc={}, argNum={}, resDesc=0x{:x}", kernelFunc, argNum, resDesc);
     if (kernelFunc == nullptr) {
-        HCCL_VM_ERROR("{}: kernelFunc is nullptr", __func__);
+        HCCL_VM_ERROR("kernelFunc is nullptr");
         return CcuResult::CCU_E_PTR;
     }
     if (resDesc == 0 || argNum > 1) {
-        HCCL_VM_ERROR("{}: resDesc=0x{:x} or argNum={} invalid", __func__, resDesc, argNum);
+        HCCL_VM_ERROR("resDesc=0x{:x} or argNum={} invalid", resDesc, argNum);
         return CcuResult::CCU_E_PARA;
     }
     if (argNum == 1 && (kernelArgs == nullptr || kernelArgs[0] == nullptr)) {
-        HCCL_VM_ERROR("{}: kernelArgs invalid while argNum={}", __func__, argNum);
+        HCCL_VM_ERROR("kernelArgs invalid while argNum={}", argNum);
         return CcuResult::CCU_E_PTR;
     }
     uint32_t dieId = 0;
     if (!CcuResMgr::Instance().QueryResDescDieId(resDesc, dieId)) {
-        HCCL_VM_ERROR("{}: resDesc=0x{:x} not found", __func__, resDesc);
+        HCCL_VM_ERROR("resDesc=0x{:x} not found", resDesc);
         return CcuResult::CCU_E_PARA;
     }
     if (!CcuResMgr::Instance().QueryResourceReq(resDesc, kernelFunc, kernelArgs, argNum, dieId)) {
-        HCCL_VM_ERROR("{}: query resource req failed, resDesc=0x{:x}", __func__, resDesc);
+        HCCL_VM_ERROR("query resource req failed, resDesc=0x{:x}", resDesc);
         return CcuResult::CCU_E_INTERNAL;
     }
-    HCCL_VM_INFO("{}: exit, resDesc=0x{:x}, dieId={}", __func__, resDesc, dieId);
+    HCCL_VM_INFO("exit, resDesc=0x{:x}, dieId={}", resDesc, dieId);
     return CcuResult::CCU_SUCCESS;
 }
 
@@ -549,21 +542,21 @@ CcuResult HcommCcuKernelQueryResReq(
  */
 CcuResult HcommCcuGetMemToken(uint64_t srcVa, uint64_t size, uint64_t* tokenInfo)
 {
-    HCCL_VM_INFO("{}: enter, srcVa=0x{:x}, size={}", __func__, srcVa, size);
+    HCCL_VM_INFO("enter, srcVa=0x{:x}, size={}", srcVa, size);
     if (tokenInfo == nullptr) {
-        HCCL_VM_ERROR("{}: tokenInfo is nullptr", __func__);
+        HCCL_VM_ERROR("tokenInfo is nullptr");
         return CcuResult::CCU_E_PTR;
     }
     *tokenInfo = 0;
     if (srcVa == 0 || size == 0) {
-        HCCL_VM_ERROR("{}: srcVa or size is 0, srcVa=0x{:x}, size={}", __func__, srcVa, size);
+        HCCL_VM_ERROR("srcVa or size is 0, srcVa=0x{:x}, size={}", srcVa, size);
         return CcuResult::CCU_E_PARA;
     }
     /* 确定性可逆编码：token = srcVa
      * 与 level2 rtUbDevQueryInfo no-op 桩的确定性语义一致；
      * token 是不透明元数据，checker 侧按 VA 编址反查，只需可逆。 */
     *tokenInfo = srcVa;
-    HCCL_VM_INFO("{}: exit, token=0x{:x}", __func__, *tokenInfo);
+    HCCL_VM_INFO("exit, token=0x{:x}", *tokenInfo);
     return CcuResult::CCU_SUCCESS;
 }
 

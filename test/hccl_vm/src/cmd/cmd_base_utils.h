@@ -79,11 +79,24 @@ std::string FileInModelDir(const std::string& fileName);
 std::string CheckClusterConfigFile(const std::string& topoFileName);
 std::string GenerateClusterTopo(const std::string& topoFileName);
 void RemoveFromLDPreload(const std::string& targetValue);
+// 判定是否需注入 HCCL_HOST_SOCKET_PORT_RANGE=auto, 规避共置 rank(如 hostdpu)的 host
+// 数据面端口耗尽; 对所有集群生效, 只判定打屏不改本进程 environ,
+// 返回是否需要注入(用户已显式配置为 false)。
+bool ShouldInjectHostSocketPortRange(const std::string& clusterName);
+// 判定是否需为子 bash 注入 HCCL_NPU_SOCKET_PORT_RANGE=auto, 规避共置 rank 的 device 面
+// 默认端口 16666 互撞(EI0020); 对所有集群生效, 只判定打屏不改本进程 environ,
+// 返回是否需要注入(用户已显式配置为 false)。与 cmd 内 static 的
+// ShouldInjectHostSocketPortRange 对称, 非 static 以便 UT 直测。
+bool ShouldInjectNpuSocketPortRange(const std::string& clusterName);
 void ShowModel();
 
 // init hvm env
 HcclVmResult InitHvmEnv(const std::string& configClusterDir, uint32_t level, bool checkOnlyMode);
-HcclVmResult InitHvmCommEnv(const TopoMeta& topoMeta, const std::string& configFileName, uint32_t level);
+// leafOrder 非空时(hostfile模式)rank_id 按其叶子序分块; rankPlan 非空时(hlt模式)逐rank显式指定
+// rankId/logicDevId(优先级高于leafOrder); 均为空时按 topoMeta map 升序+取余策略(现状)
+HcclVmResult InitHvmCommEnv(
+    const TopoMeta& topoMeta, const std::string& configFileName, uint32_t level, const LeafOrder* leafOrder = nullptr,
+    const RankPlan* rankPlan = nullptr);
 HcclVmResult HcclVmExit();
 // 在data/目录下建立集群配置的软链接(运行时数据统一收敛到data/管理, 取代旧的物理拷贝):
 //   data/topo.json      -> 首个server的topo.json (按 superpod*/server* 数字id升序扫描

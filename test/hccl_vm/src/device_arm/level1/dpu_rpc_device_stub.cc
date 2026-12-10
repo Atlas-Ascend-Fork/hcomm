@@ -133,9 +133,7 @@ void RegisterDevTaskRing(uint64_t reqHalfLocalBase)
     uint8_t* ring = reinterpret_cast<uint8_t*>(reqHalfLocalBase) + DPU_DEV_TASK_RING_OFF;
     if (g_devTaskRing != ring) {
         g_devTaskRing = ring;
-        HCCL_VM_INFO(
-            "{}: dev task ring registered, reqBase={:#x}, ring={:p}", __func__, reqHalfLocalBase,
-            static_cast<void*>(ring));
+        HCCL_VM_INFO("dev task ring registered, reqBase={:#x}, ring={:p}", reqHalfLocalBase, static_cast<void*>(ring));
     }
 }
 
@@ -158,8 +156,7 @@ bool PushDevTaskToRing(uint8_t* ring, const HcclTaskMetaData* task)
         const auto now = std::chrono::steady_clock::now();
         if (now - lastWarn >= DPU_RING_FULL_WARN_INTERVAL) {
             lastWarn = now;
-            HCCL_VM_ERROR(
-                "{}: dev task ring full, waiting consumer, ticket={:d} (executor stalled?)", __func__, ticket);
+            HCCL_VM_ERROR("dev task ring full, waiting consumer, ticket={:d} (executor stalled?)", ticket);
         }
         std::this_thread::yield();
     }
@@ -221,7 +218,7 @@ void RecordDpuStreamIdOnce(uint32_t streamId)
     }
     SetDpuStreamId(GetCurDeviceKey(), static_cast<uint64_t>(streamId));
     s_lastRecorded = streamId;
-    HCCL_VM_INFO("{}: deviceId={:d}, streamId={:d}", __func__, GetCurDeviceKey(), streamId);
+    HCCL_VM_INFO("deviceId={:d}, streamId={:d}", GetCurDeviceKey(), streamId);
 }
 
 } // namespace
@@ -247,23 +244,23 @@ int32_t HcommSendRequest(uint64_t handle, const char* msgTag, const void* src, s
 {
     if (handle == 0 || msgTag == nullptr || src == nullptr || msgId == nullptr) {
         HCCL_VM_ERROR(
-            "{}: handle/msgTag/src/msgId invalid, handle={:#x}, msgTag={:p}, src={:p}, msgId={:p}", __func__, handle,
+            "handle/msgTag/src/msgId invalid, handle={:#x}, msgTag={:p}, src={:p}, msgId={:p}", handle,
             static_cast<const void*>(msgTag), src, static_cast<void*>(msgId));
         return static_cast<int32_t>(HCCL_E_PTR);
     }
     if (std::strlen(msgTag) >= DPU_MSG_TAG_MAX_LEN) {
-        HCCL_VM_ERROR("{}: msgTag length {:d} exceeds max {:d}", __func__, std::strlen(msgTag), DPU_MSG_TAG_MAX_LEN);
+        HCCL_VM_ERROR("msgTag length {:d} exceeds max {:d}", std::strlen(msgTag), DPU_MSG_TAG_MAX_LEN);
         return static_cast<int32_t>(HCCL_E_PARA);
     }
     if (sizeByte == 0 || sizeByte > DPU_TASK_PAYLOAD_MAX) {
-        HCCL_VM_ERROR("{}: sizeByte {:d} out of range (0, {:d}]", __func__, sizeByte, DPU_TASK_PAYLOAD_MAX);
+        HCCL_VM_ERROR("sizeByte {:d} out of range (0, {:d}]", sizeByte, DPU_TASK_PAYLOAD_MAX);
         return static_cast<int32_t>(HCCL_E_PARA);
     }
 
     // 【核心步骤 1】device 映射地址还原为本进程（QEMU）可解引用地址
     const uint64_t localBase = GetDevMapperAddrByDevAddr(handle);
     if (localBase == 0) {
-        HCCL_VM_ERROR("{}: resolve dev mapped addr failed, handle={:#x}", __func__, handle);
+        HCCL_VM_ERROR("resolve dev mapped addr failed, handle={:#x}", handle);
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
 
@@ -285,7 +282,7 @@ int32_t HcommSendRequest(uint64_t handle, const char* msgTag, const void* src, s
     const uint32_t curMsgId = g_dpuMsgId.fetch_add(1, std::memory_order_relaxed);
     WriteRequestMessage(reinterpret_cast<uint8_t*>(localBase), msgTag, src, sizeByte, curMsgId);
     *msgId = curMsgId;
-    HCCL_VM_INFO("{} success, msgTag={}, msgId={:d}, sizeByte={:d}", __func__, msgTag, curMsgId, sizeByte);
+    HCCL_VM_INFO("success, msgTag={}, msgId={:d}, sizeByte={:d}", msgTag, curMsgId, sizeByte);
     return 0;
 }
 
@@ -301,20 +298,19 @@ int32_t HcommSendRequest(uint64_t handle, const char* msgTag, const void* src, s
 int32_t HcommWaitResponse(uint64_t handle, void* dst, size_t sizeByte, uint32_t* msgId)
 {
     if (handle == 0 || msgId == nullptr) {
-        HCCL_VM_ERROR(
-            "{}: handle or msgId invalid, handle={:#x}, msgId={:p}", __func__, handle, static_cast<void*>(msgId));
+        HCCL_VM_ERROR("handle or msgId invalid, handle={:#x}, msgId={:p}", handle, static_cast<void*>(msgId));
         return static_cast<int32_t>(HCCL_E_PTR);
     }
     if (sizeByte > 0) {
         // 当前响应协议仅携带 msgId/retCode；hccl 调用点 sizeByte 恒为 0
-        HCCL_VM_ERROR("{}: response data not supported, sizeByte={:d}", __func__, sizeByte);
+        HCCL_VM_ERROR("response data not supported, sizeByte={:d}", sizeByte);
         return static_cast<int32_t>(HCCL_E_NOT_SUPPORT);
     }
     (void)dst;
 
     const uint64_t localRsp = GetDevMapperAddrByDevAddr(handle);
     if (localRsp == 0) {
-        HCCL_VM_ERROR("{}: resolve dev mapped addr failed, handle={:#x}", __func__, handle);
+        HCCL_VM_ERROR("resolve dev mapped addr failed, handle={:#x}", handle);
         return static_cast<int32_t>(HCCL_E_INTERNAL);
     }
     volatile uint8_t* rsp = reinterpret_cast<volatile uint8_t*>(localRsp);
@@ -323,7 +319,7 @@ int32_t HcommWaitResponse(uint64_t handle, void* dst, size_t sizeByte, uint32_t*
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(DPU_RPC_WAIT_TIMEOUT_S);
     while (*(rsp + DPU_REQ_FLAG_OFF) != DPU_FLAG_SET) {
         if (std::chrono::steady_clock::now() > deadline) {
-            HCCL_VM_ERROR("{}: wait response timeout({:d}s), handle={:#x}", __func__, DPU_RPC_WAIT_TIMEOUT_S, handle);
+            HCCL_VM_ERROR("wait response timeout({:d}s), handle={:#x}", DPU_RPC_WAIT_TIMEOUT_S, handle);
             return static_cast<int32_t>(HCCL_E_TIMEOUT);
         }
         std::this_thread::yield();
@@ -344,10 +340,10 @@ int32_t HcommWaitResponse(uint64_t handle, void* dst, size_t sizeByte, uint32_t*
 
     *msgId = rspMsgId;
     if (retCode != 0) {
-        HCCL_VM_ERROR("{}: dpu executor returned error, msgId={:d}, retCode={:d}", __func__, rspMsgId, retCode);
+        HCCL_VM_ERROR("dpu executor returned error, msgId={:d}, retCode={:d}", rspMsgId, retCode);
         return retCode;
     }
-    HCCL_VM_INFO("{} success, msgId={:d}", __func__, rspMsgId);
+    HCCL_VM_INFO("success, msgId={:d}", rspMsgId);
     return 0;
 }
 
@@ -369,9 +365,9 @@ int32_t HcommThreadSynchronize(ThreadHandle thread)
     if (threadRec.ok()) {
         RecordDpuStreamIdOnce(static_cast<uint32_t>(threadRec->streamId));
     } else {
-        HCCL_VM_WARN("{}: thread {:d} not found, skip stream record", __func__, thread);
+        HCCL_VM_WARN("thread {:d} not found, skip stream record", thread);
     }
-    HCCL_VM_INFO("{}: thread={:d}, no-op", __func__, thread);
+    HCCL_VM_INFO("thread={:d}, no-op", thread);
     return 0;
 }
 
@@ -394,7 +390,7 @@ int32_t HcommThreadJoin(ThreadHandle thread, uint32_t timeout)
 {
     (void)timeout;
     const bool waited = sim::BarrierRealWait(0, /*wholeTable=*/true, "L1-Join");
-    HCCL_VM_INFO("{}: thread={:d}, {}", __func__, thread, waited ? "real-wait pass" : "no-op");
+    HCCL_VM_INFO("thread={:d}, {}", thread, waited ? "real-wait pass" : "no-op");
     return 0;
 }
 

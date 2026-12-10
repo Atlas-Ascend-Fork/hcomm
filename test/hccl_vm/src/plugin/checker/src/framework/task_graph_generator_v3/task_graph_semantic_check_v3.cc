@@ -321,6 +321,17 @@ namespace TaskGraphGeneratorV3 {
                     DumpReduceOpToString(state.param.reduceType));
                 return HCCL_E_PARA;
             }
+            if (state.param.cmdType == HCCL_CMD_BATCH_SEND_RECV) {
+                for (const auto& [deviceId, rankId] : deviceToRank) {
+                    auto& memory = state.physicalSemantics[deviceId];
+                    for (const auto& [address, buffer] : storage.GetCurrentOpInputBuffers(deviceId)) {
+                        BufferSemantic input(address, buffer.size);
+                        input.srcBufs.emplace(deviceId, BufferType::INPUT, address);
+                        memory.emplace(address, std::move(input));
+                    }
+                }
+                return HCCL_SUCCESS;
+            }
             // 门禁判定是否进入batch一致性检查
             std::string gateDetail;
             state.orderEnabled = ShouldEnableReduceOrderCheck(
@@ -1214,9 +1225,8 @@ namespace TaskGraphGeneratorV3 {
                         state.physicalSemantics, state.bufferLayouts, state.dataSize, rankToDevice[state.param.root],
                         rankToDevice);
                 case HCCL_CMD_BATCH_SEND_RECV:
-                    return TaskCheckBatchSendRecvRingSemantics(
-                        state.physicalSemantics, state.bufferLayouts, rankToDevice.size(), state.dataSize,
-                        rankToDevice);
+                    return TaskCheckBatchSendRecvSemantics(
+                        state.physicalSemantics, state.param.batchSendRecvItems, rankToDevice);
                 default:
                     HCCL_VM_WARN(
                         "{} Final output validation does not support this collective type yet, "

@@ -82,7 +82,32 @@ uint32_t GetRankSize()
 uint32_t GetHostSize()
 {
     // 数据库端 COUNT 聚合，不加载行集；失败按 0 返回（与迁移前空表语义一致）。
-    return static_cast<uint32_t>(Db::Count<Host>(HcclSim::Storage::All<Host>()).value_or(0U));
+    // 仅统计叶子级 host(level=0): pod级 Host 行(level=1, server_id=0哨兵)是POD形态
+    // 为hostfile匹配新增的聚合行, 不代表独立host节点, 不计入host数(R3)。
+    return static_cast<uint32_t>(Db::Count<Host>(HcclSim::Storage::Eq(&Host::level, 0)).value_or(0U));
+}
+
+HostLookupResult GetHostByIp(const std::string& ip)
+{
+    HostLookupResult result{};
+    if (ip.empty()) {
+        return result;
+    }
+    // ip_addr 已建索引(Host表 Index(ip_addr)); 命中后按 level 分派身份字段
+    auto ret = Db::GetOneByPred<Host>(HcclSim::Storage::Eq(&Host::ip_addr, ip));
+    if (!ret.ok() || !ret.value.has_value()) {
+        return result;
+    }
+    const auto& host = *ret;
+    result.found = true;
+    result.level = host.level;
+    if (host.level == 0) {
+        result.serverKey = host.server_id;
+    } else {
+        result.podId = host.pod_id;
+        result.srvId = host.srv_id;
+    }
+    return result;
 }
 
 // ==== Runtime State / Lifecycle 分区 ====

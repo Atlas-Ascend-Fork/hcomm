@@ -455,8 +455,8 @@ int RaNormalQpCreate(void* rdevHandle, struct ibv_qp_init_attr* qpInitAttr, void
 {
     if (rdevHandle == nullptr || qpInitAttr == nullptr || qpHandle == nullptr || qp == nullptr) {
         HCCL_VM_ERROR(
-            "RaNormalQpCreate invalid params: rdevHandle={}, qpInitAttr={}, qpHandle={}, qp={}", (void*)rdevHandle,
-            (void*)qpInitAttr, (void*)qpHandle, (void*)qp);
+            "invalid params: rdevHandle={}, qpInitAttr={}, qpHandle={}, qp={}", (void*)rdevHandle, (void*)qpInitAttr,
+            (void*)qpHandle, (void*)qp);
         return -1;
     }
 
@@ -474,14 +474,13 @@ int RaNormalQpCreate(void* rdevHandle, struct ibv_qp_init_attr* qpInitAttr, void
     struct ibv_cq* sendCq = qpInitAttr->send_cq;
     struct ibv_cq* recvCq = qpInitAttr->recv_cq;
     if (sendCq == nullptr || recvCq == nullptr) {
-        HCCL_VM_ERROR(
-            "RaNormalQpCreate: qpInitAttr CQs are null sendCq={:p} recvCq={:p}", (void*)sendCq, (void*)recvCq);
+        HCCL_VM_ERROR("qpInitAttr CQs are null sendCq={:p} recvCq={:p}", (void*)sendCq, (void*)recvCq);
         return -1;
     }
 
     auto* fakeQp = CreateFakeQp(sendCq, recvCq, qpNum);
     if (fakeQp == nullptr) {
-        HCCL_VM_ERROR("RaNormalQpCreate failed to create fake QP");
+        HCCL_VM_ERROR("failed to create fake QP");
         return -1;
     }
 
@@ -513,7 +512,7 @@ int RaNormalQpCreate(void* rdevHandle, struct ibv_qp_init_attr* qpInitAttr, void
     RegisterDpuQp(fakeQp, id, qpNum, static_cast<uint32_t>(raDevOpt.value->device_id), sendCq, recvCq);
 
     HCCL_VM_INFO(
-        "RaNormalQpCreate raDev={:d}, id={:d}, qp_num={:d}, type={:d}, "
+        "raDev={:d}, id={:d}, qp_num={:d}, type={:d}, "
         "qpHandle={:p}, qp={:p}, sendCq={:p}, recvCq={:p}",
         raDevId, id, qpInfo.qp_num, qpInfo.type, qpId, *qp, (void*)sendCq, (void*)recvCq);
     return 0;
@@ -585,7 +584,7 @@ static void CleanupFakeQpResources(uint64_t qpId)
         CleanupOneFakeQp(paired);
         (void)sim::runtime::Db::Delete<sim::runtime::RaQP>(
             HcclSim::Storage::Eq(&sim::runtime::RaQP::id, entry.pairedQpId));
-        HCCL_VM_INFO("CleanupFakeQpResources: cleaned paired QP id={:d} for QP id={:d}", entry.pairedQpId, qpId);
+        HCCL_VM_INFO("cleaned paired QP id={:d} for QP id={:d}", entry.pairedQpId, qpId);
     }
 }
 
@@ -601,7 +600,7 @@ int RaNormalQpDestroy(void* qpHandle)
 
     (void)sim::runtime::Db::Delete<sim::runtime::RaQP>(HcclSim::Storage::Eq(&sim::runtime::RaQP::id, qpId));
 
-    HCCL_VM_INFO("RaNormalQpDestroy deleted QP id={:d}", qpId);
+    HCCL_VM_INFO("deleted QP id={:d}", qpId);
     return 0;
 }
 
@@ -820,14 +819,14 @@ int RaDestroyCompChannel(const void* rdmaHandle, void* compChannel)
 int RaLoopbackQpCreate(void* rdevHandle, struct LoopbackQpPair* qpPair, void** qpHandle)
 {
     if (rdevHandle == nullptr || qpPair == nullptr || qpHandle == nullptr) {
-        HCCL_VM_ERROR("RaLoopbackQpCreate invalid params");
+        HCCL_VM_ERROR("invalid params");
         return -1;
     }
 
     uint64_t raDevId = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(rdevHandle));
     auto raDevOpt = sim::runtime::Db::GetById<sim::runtime::RaDevice>(raDevId);
     if (!raDevOpt.ok()) {
-        HCCL_VM_ERROR("RaLoopbackQpCreate: RaDevice {:d} not found", raDevId);
+        HCCL_VM_ERROR("RaDevice {:d} not found", raDevId);
         return -1;
     }
 
@@ -888,7 +887,7 @@ int RaLoopbackQpCreate(void* rdevHandle, struct LoopbackQpPair* qpPair, void** q
     RegisterDpuQp(qp1, id0, qpNum1, localDeviceId, sendCq1, recvCq1);
 
     HCCL_VM_INFO(
-        "RaLoopbackQpCreate raDev={:d}, id0={:d}, id1={:d}, qpNum0={:d}, qpNum1={:d}, "
+        "raDev={:d}, id0={:d}, id1={:d}, qpNum0={:d}, qpNum1={:d}, "
         "qp0={:p}, qp1={:p}",
         raDevId, id0, id1, qpNum0, qpNum1, (void*)qp0, (void*)qp1);
     return 0;
@@ -1263,7 +1262,7 @@ int RaInit(struct RaInitConfig* config)
         return ret;
     } else {
         HCCL_VM_INFO(
-            "RaInit stubbed phyId:{} nicPosition:{} (non-PEER_ONLINE, skip real RaHdcInit)", config->phyId,
+            "stubbed phyId:{} nicPosition:{} (non-PEER_ONLINE, skip real RaHdcInit)", config->phyId,
             config->nicPosition);
         return 0;
     }
@@ -1282,7 +1281,7 @@ int RaDeinit(struct RaInitConfig* config)
         HCCL_VM_INFO("PEER_ONLINE real RaDeinit phyId:{} nicPosition:{}", config->phyId, config->nicPosition);
         return ret;
     } else {
-        HCCL_VM_INFO("RaDeinit stubbed phyId:{} nicPosition:{} (non-PEER_ONLINE)", config->phyId, config->nicPosition);
+        HCCL_VM_INFO("stubbed phyId:{} nicPosition:{} (non-PEER_ONLINE)", config->phyId, config->nicPosition);
         return 0;
     }
 }
@@ -1479,7 +1478,7 @@ int RaCqCreate(void* rdevHandle, struct CqAttr* attr)
     auto* sendCq = CreateFakeCq(sendDepth);
     auto* recvCq = CreateFakeCq(recvDepth);
     if (sendCq == nullptr || recvCq == nullptr) {
-        HCCL_VM_ERROR("RaCqCreate failed to create fake CQ, sendCq={}, recvCq={}", (void*)sendCq, (void*)recvCq);
+        HCCL_VM_ERROR("failed to create fake CQ, sendCq={}, recvCq={}", (void*)sendCq, (void*)recvCq);
         delete sendCq;
         delete recvCq;
         return -1;
@@ -1677,7 +1676,7 @@ int RaCtxInit(struct CtxInitCfg* cfg, struct CtxInitAttr* attr, void** ctxHandle
 int RaCtxDeinit(void* ctxHandle)
 {
     uint64_t id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ctxHandle));
-    HCCL_VM_INFO("soft delete ctx id {:d}, for checker use after", id);
+    HCCL_VM_INFO("soft delete ctx id {:d}, kept for checker use", id);
     return 0;
 }
 
@@ -1810,7 +1809,9 @@ int RaCtxQpCreate(void* ctxHandle, struct QpCreateAttr* attr, struct QpCreateInf
         // 合并发放（ResourceLimitManager 内先 quota +1 判定、再消耗编号，编号耗尽自动回滚 quota）：
         // 任一层耗尽对齐真机资源耗尽返回 RMA_ENOSPC(228103)，不消耗编号、不污染存活值。
         if (!HCCL_VM_ACQUIRE_UB_JETTY(deviceKey, aicpuJettyHwId)) {
-            HCCL_VM_ERROR("Ctx:{:d} ub jetty resource exhausted, over device pool capacity or hw id exhausted", ctxId);
+            HCCL_VM_ERROR(
+                "Ctx:{:d} ub jetty resource exhausted, over device pool quota or aicpu hw id pool capacity {}", ctxId,
+                HCCL_VM_AICPU_JETTY_CAPACITY_PER_RANK);
             return RMA_ENOSPC;
         }
         sqBuffer = attr->ub.extMode.sq.buffVa;
@@ -2457,8 +2458,7 @@ int GetCcuMemInfo(struct TlvMsg* sendMsg, struct TlvMsg* recvMsg)
     constexpr uint32_t kMaxListEntries = sizeof(rsp.list) / sizeof(rsp.list[0]);
     for (const auto& r : regions) {
         if (rsp.num >= kMaxListEntries) {
-            HCCL_VM_WARN(
-                "GetCcuMemInfo: region list truncated at {} entries (spec has {})", kMaxListEntries, regions.size());
+            HCCL_VM_WARN("region list truncated at {} entries (spec has {})", kMaxListEntries, regions.size());
             break;
         }
         ccu_mem_info info = {0, 0, {0}};
@@ -2579,7 +2579,7 @@ int RaCtxLmemUnregister(void* ctxHandle, void* lmemHandle)
     } else if (removed.affectedRows == 0U) {
         HCCL_VM_ERROR("delete lmem id {:d} matched no row (leak suspect)", id);
     } else {
-        HCCL_VM_INFO("delete lmem id {:d}, for checker use after", id);
+        HCCL_VM_DEBUG("delete lmem id {:d}, kept for checker use", id);
     }
 
     return 0;
@@ -2598,7 +2598,7 @@ int RaCtxRmemUnimport(void* ctxHandle, void* rmemHandle)
     } else if (removed.affectedRows == 0U) {
         HCCL_VM_ERROR("delete rmem id {:d} matched no row (leak suspect)", id);
     } else {
-        HCCL_VM_INFO("delete rmem id {:d}, for checker use after", id);
+        HCCL_VM_DEBUG("delete rmem id {:d}, kept for checker use", id);
     }
     return 0;
 }
@@ -2776,7 +2776,7 @@ int RaCtxChanCreate(void* ctxHandle, struct ChanInfoT* chanInfo, void** chanHand
 int RaCtxChanDestroy(void* ctxHandle, void* chanHandle)
 {
     uint64_t id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ctxHandle));
-    HCCL_VM_INFO("soft delete chan id {:d}, for checker use after", id);
+    HCCL_VM_INFO("soft delete chan id {:d}, kept for checker use", id);
     return 0;
 }
 
@@ -2806,7 +2806,7 @@ int RaCtxQpDestroy(void* qpHandle)
         HCCL_VM_RELEASE_UB_JETTY(jty.value->device_id);
     }
     HCCL_VM_STAT_JETTY_FREE(jty.value->device_id);
-    HCCL_VM_INFO("soft delete jetty id {:d}, for checker use after", id);
+    HCCL_VM_DEBUG("soft delete jetty id {:d}, kept for checker use", id);
     return 0;
 }
 
@@ -2817,7 +2817,7 @@ int RaCtxTokenIdFree(void* ctxHandle, void* tokenIdHandle)
         return -1;
     }
     uint64_t id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(tokenIdHandle));
-    HCCL_VM_INFO("soft delete token id {:d}, for checker use after", id);
+    HCCL_VM_DEBUG("soft delete token id {:d}, kept for checker use", id);
     return 0;
 }
 
@@ -3174,7 +3174,7 @@ int RaGetIpByEid(void* ctxHandle, union HccpEid eid[], struct IpInfo ip[], unsig
 
 int RaGetIpByEidAsync(void* ctxHandle, union HccpEid eid[], struct IpInfo ip[], unsigned int* num, void** reqHandle)
 {
-    HCCL_VM_WARN("Enter RaGetIpByEidAsync");
+    HCCL_VM_WARN("enter");
     if (reqHandle == nullptr) {
         HCCL_VM_ERROR("invalid params, reqHandle: {:p}", (void*)reqHandle);
         return -1;
@@ -3188,7 +3188,7 @@ int RaGetLbMax(void* rdevHandle, int* lbMax)
     if (lbMax != nullptr) {
         *lbMax = 0;
     }
-    HCCL_VM_INFO("RaGetLbMax stub: return lbMax=0");
+    HCCL_VM_INFO("stub: return lbMax=0");
     return 0;
 }
 
@@ -3196,7 +3196,7 @@ int RaRdevGetAttr(void* rdevHandle, struct RdevAttr* attr)
 {
     (void)rdevHandle;
     if (attr == nullptr) {
-        HCCL_VM_ERROR("RaRdevGetAttr stub: attr is null");
+        HCCL_VM_ERROR("stub: attr is null");
         return -1;
     }
     attr->status = PORT_STATUS_ACTIVE;
@@ -3205,7 +3205,7 @@ int RaRdevGetAttr(void* rdevHandle, struct RdevAttr* attr)
     attr->maxQpWr = 32768U;
     attr->maxCqe = 65535U;
     SetRdevAttrInlineReduceCap(*attr);
-    HCCL_VM_INFO("RaRdevGetAttr stub: return maxMsgSize={}", attr->maxMsgSize);
+    HCCL_VM_INFO("stub: return maxMsgSize={}", attr->maxMsgSize);
     return 0;
 }
 

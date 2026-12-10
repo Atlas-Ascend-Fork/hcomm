@@ -187,8 +187,8 @@ rtError_t rtGetDevResAddress(rtDevResInfo* const resInfo, rtDevResAddrInfo* cons
 HcclResult HcclSymWinGetPeerDevicePointer(HcclCommSymWindow winHandle, size_t offset, uint32_t peerMemberId, void** ptr)
 {
     HCCL_VM_INFO(
-        "HcclSymWinGetPeerDevicePointer: winHandle={:p}, offset={:d}, peerMemberId={:d}, ptr={:p}", winHandle, offset,
-        peerMemberId, static_cast<void*>(ptr));
+        "winHandle={:p}, offset={:d}, peerMemberId={:d}, ptr={:p}", winHandle, offset, peerMemberId,
+        static_cast<void*>(ptr));
     (void)winHandle;
     (void)offset;
     (void)peerMemberId;

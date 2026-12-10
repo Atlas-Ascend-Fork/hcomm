@@ -306,7 +306,7 @@ namespace TaskGraphGeneratorV3 {
 
         const HcclVmTaskMetaData& taskMetaData = storage.GetHvmTaskMetaData();
         const auto& taskMetaVec = taskMetaData.task_meta;
-        HCCL_VM_INFO("Start converting task metadata into graph nodes, taskMetaCount={}", taskMetaVec.size());
+        HCCL_VM_DEBUG("Start converting task metadata into graph nodes, taskMetaCount={}", taskMetaVec.size());
         for (uint32_t i = 0; i < taskMetaVec.size(); ++i) {
             NodeId nodeId = INVALID_NODE_ID;
             const HcclResult ret = TranslateOneTaskMeta(
@@ -569,6 +569,8 @@ namespace TaskGraphGeneratorV3 {
                 return HCCL_SUCCESS;
             }
             case HccLTaskMetaType::AIV_GRAPH: {
+                const HcclCMDType cmdType = storage.GetCheckerParam(operatorId).cmdType;
+                position.isAivSendRecv = cmdType == HCCL_CMD_SEND || cmdType == HCCL_CMD_RECEIVE;
                 position.launchIdx = taskMeta.taskData.aiv.launchIdx;
                 auto node = std::make_unique<TaskAivGraph>(
                     position.deviceId, taskMeta.taskData.aiv.launchIdx, taskMeta.streamId);

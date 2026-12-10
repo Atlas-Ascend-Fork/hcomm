@@ -443,9 +443,10 @@ void RemoveFromLDPreload(const std::string& targetValue)
 // HostListenPortDetect 失败、root 等不齐连接而超时。此处注入 auto(hcomm 原生支持,
 // 由 OS 动态分配端口, 真实端口随 rootInfo/rankTable 上报, 不影响后续 QP 信息交换)。
 // 对所有集群统一注入(非共置场景 auto 亦无副作用), 不覆盖用户显式配置。
-// 只判定并打屏, 不修改本进程 environ: start 路径据此把值写进子 bash 的独立环境块。
-// 返回是否需要注入(用户已显式配置时为 false)。
-static bool ShouldInjectHostSocketPortRange(const std::string& clusterName)
+// 只判定并打屏, 不修改本进程 environ: start 路径据此把值写进子 bash 的独立环境块,
+// run(one_shot) 路径据此决定是否临时 setenv 供 system() 继承。
+// 返回是否需要注入(用户已显式配置时为 false)。非 static 以便 UT 与 subcmd 复用。
+bool ShouldInjectHostSocketPortRange(const std::string& clusterName)
 {
     if (std::getenv("HCCL_HOST_SOCKET_PORT_RANGE") != nullptr) {
         HCCL_VM_INFO("HCCL_HOST_SOCKET_PORT_RANGE already set by user, keep it.");
@@ -453,6 +454,28 @@ static bool ShouldInjectHostSocketPortRange(const std::string& clusterName)
     }
     HCCL_VM_INFO(
         "cluster [{}]: set HCCL_HOST_SOCKET_PORT_RANGE=auto to avoid host data-plane port exhaustion.", clusterName);
+    return true;
+}
+
+// 共置仿真: device 腿(rank table 未配 device_port)时 hcomm 的端口选取链
+// (SocketManager::ServerInitAll 抢占 / GetDeviceListenPort 与 MyRank 的 fallback)
+// 在 HCCL_NPU_SOCKET_PORT_RANGE 未设置时全员回退硬编码 16666; 该值随 rootInfo 广播后
+// 若流入 PEER_ONLINE 真实 TCP 监听(host/device 共置同 IP 场景), 同机各进程 bind 16666
+// 互撞, 仅首个 rank 存活, 其余 EI0020 EADDRINUSE。注入 auto(hcomm 原生支持, 每进程
+// listen(0) 由 OS 发临时端口并回写真实值)使端口池生效, 撞车消除; OFFLINE/ONLINE 桩分支
+// 不做真实 bind, 不受影响。不覆盖用户显式配置。
+// 只判定并打屏, 不修改本进程 environ: start 路径据此把值写进子 bash 的独立环境块。
+// 返回是否需要注入(用户已显式配置时为 false)。与 ShouldInjectHostSocketPortRange 对称;
+// 非 static 以便 UT 直测判定语义。
+bool ShouldInjectNpuSocketPortRange(const std::string& clusterName)
+{
+    if (std::getenv("HCCL_NPU_SOCKET_PORT_RANGE") != nullptr) {
+        HCCL_VM_INFO("HCCL_NPU_SOCKET_PORT_RANGE already set by user, keep it.");
+        return false;
+    }
+    HCCL_VM_INFO(
+        "cluster [{}]: set HCCL_NPU_SOCKET_PORT_RANGE=auto to avoid device-plane default port 16666 collision.",
+        clusterName);
     return true;
 }
 
@@ -555,12 +578,12 @@ void ShowModel()
 
 HcclVmResult InitHvmEnv(const std::string& configClusterDir, uint32_t level, bool checkOnlyMode)
 {
-    HCCL_VM_INFO("Enter InitHvmEnv: {}", configClusterDir);
+    HCCL_VM_INFO("enter: {}", configClusterDir);
     // 启动仿真环境
     // 创建用于Host-Device通信的共享内存
     // 仅校验模式才创建大块复用区 HcclCommPool，须在其它共享内存创建前，仅一次。
     if (checkOnlyMode) {
-        HCCL_VM_INFO("[HCCL-VM-POOL] InitHvmEnv: check-only, poolSize={} bytes", sim::CommPoolPolicy::kPoolSize);
+        HCCL_VM_INFO("[HCCL-VM-POOL] check-only, poolSize={} bytes", sim::CommPoolPolicy::kPoolSize);
         // 检查大小
         if (!CheckKPoolSizeWithinShmLimit(sim::CommPoolPolicy::kPoolSize)) {
             return HcclVmResult::HCCL_SIM_HOST_ERROR_CMD;
@@ -593,15 +616,14 @@ HcclVmResult InitHvmEnv(const std::string& configClusterDir, uint32_t level, boo
         HCCL_VM_ERROR("default plugin install fail, please check your plugin path");
     }
 
-    HCCL_VM_INFO("====================================");
     ShowUserPlugin();
-
-    HCCL_VM_INFO("======================================");
 
     return HcclVmResult::HCCL_SIM_HOST_SUCCESS_CMD;
 }
 
-HcclVmResult InitHvmCommEnv(const TopoMeta& topoMeta, const std::string& configFileName, uint32_t level)
+HcclVmResult InitHvmCommEnv(
+    const TopoMeta& topoMeta, const std::string& configFileName, uint32_t level, const LeafOrder* leafOrder,
+    const RankPlan* rankPlan)
 {
     // 通信域已初始化，则无需重复初始化
     if (AscendClusterTopoParser::GetInstance().GetClusterStatus() == HvmClusterStatus::COMM_DOMAIN_INIT_DONE) {
@@ -611,8 +633,8 @@ HcclVmResult InitHvmCommEnv(const TopoMeta& topoMeta, const std::string& configF
     HcclVmResult ret;
     if (configFileName != "ranktable") {
         HCCL_VM_INFO("mock-comm cmd config topo yaml file, config by {}.yaml", configFileName);
-        // 初始化本次算子通信域相关的表项
-        ret = AscendClusterTopoParser::GetInstance().InitCommunicationDomain(topoMeta, false);
+        // 初始化本次算子通信域相关的表项(leafOrder: hostfile行序; rankPlan: hlt显式映射)
+        ret = AscendClusterTopoParser::GetInstance().InitCommunicationDomain(topoMeta, false, leafOrder, rankPlan);
     } else {
         HCCL_VM_INFO("mock-comm cmd config rank table file, config by ranktable.json");
         std::string clusterInfo = InstallPath::ResolveToInstallRoot("data/ranktable.json");
@@ -625,7 +647,7 @@ HcclVmResult InitHvmCommEnv(const TopoMeta& topoMeta, const std::string& configF
         ret = AscendClusterTopoParser::GetInstance().ParseRanktableAndInitCommDomain(clusterInfo);
     }
     if (ret != HcclVmResult::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("InitHvmCommEnv failed");
+        HCCL_VM_ERROR("failed");
         return ret;
     }
     setenv("RANK_TABLE_FILE", InstallPath::ResolveToInstallRoot("data/ranktable.json").c_str(), 1);
@@ -960,7 +982,7 @@ HcclVmResult DestroyCommPoolShm()
 
 HcclVmResult CreateCommPoolShm(uint64_t poolSize)
 {
-    HCCL_VM_INFO("[HCCL-VM-POOL] CreateCommPoolShm begin, size={} bytes", poolSize);
+    HCCL_VM_INFO("[HCCL-VM-POOL] begin, size={} bytes", poolSize);
     // 建池前检查大小
     if (!CheckKPoolSizeWithinShmLimit(poolSize)) {
         return HcclVmResult::HCCL_SIM_HOST_ERROR_CMD;
@@ -1347,6 +1369,10 @@ HcclVmResult StartHvmCmd()
     // 判定与打屏在父进程完成(fork 前), 父进程 environ 不修改。
     if (ShouldInjectHostSocketPortRange(clusterName)) {
         childEnvOverrides.emplace_back("HCCL_HOST_SOCKET_PORT_RANGE", "auto");
+    }
+    // 同理注入 device 面端口 auto, 避免 rank 进程共置同 IP 时全员回退默认端口 16666 互撞
+    if (ShouldInjectNpuSocketPortRange(clusterName)) {
+        childEnvOverrides.emplace_back("HCCL_NPU_SOCKET_PORT_RANGE", "auto");
     }
     const std::vector<std::string> childEnvBlock = BuildChildBashEnv(childEnvOverrides);
     std::vector<char*> childEnvp;

@@ -183,11 +183,14 @@ namespace DpuSim {
     /*==================== 3. 回调类型 ====================*/
 
     /**
-     * @brief DPU 任务回调函数指针类型（与 hcomm Callback 同型）。
+     * @brief DPU 任务回调函数指针类型。
      *
-     * hccl 经 HcclTaskRegister(comm, msgTag, HcclLaunchDPUKernel) 注册，
-     * 签名为 int32_t(uint64_t argsAddr, int32_t argsSize) 的函数指针，
-     * 纯 C ABI，无 std::function/std::string 跨边界问题。
+     * hccl 经 HcclTaskRegister(comm, msgTag, HcclLaunchDPUKernel) 注册；与 CANN
+     * `pkg_inc/hccl/hccl_res_expt.h` 中官方入参类型
+     * `typedef int32_t(Callback)(uint64_t, int32_t)` 逐字同构，纯 C ABI，
+     * 无 std::function/std::string 跨边界问题。不直接包含该头：其属 experimental
+     * API，且会牵入 acl_rt.h 包含链（部分测试 target 的 include 路径不含
+     * pkg_inc/hccl），此处保留等价别名并注释锚定来源。
      */
     using DpuCallback = int32_t (*)(uint64_t, int32_t);
 

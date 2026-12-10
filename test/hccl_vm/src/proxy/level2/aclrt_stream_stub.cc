@@ -175,11 +175,11 @@ static uint64_t GetEnvSeconds(const char* name, uint64_t defaultSeconds)
  *
  * @param streamId 输入：待等待完成的 stream id。
  * @return aclError 全部完成返回 ACL_SUCCESS；完成度查询失败返回 ACL_ERROR_INTERNAL_ERROR；
- *         连续 HCCL_EXEC_TIMEOUT（未设置时按 120s）内无任务完成（无进展）返回 ACL_ERROR_RT_STREAM_SYNC_TIMEOUT。
+ *         连续 HCCL_EXEC_TIMEOUT（未设置时按 3600s）内无任务完成（无进展）返回 ACL_ERROR_RT_STREAM_SYNC_TIMEOUT。
  */
 static aclError WaitStreamTasksDone(uint64_t streamId)
 {
-    constexpr uint64_t defaultStallTimeoutSec = 120;
+    constexpr uint64_t defaultStallTimeoutSec = 3600;
     constexpr auto logInterval = std::chrono::seconds(5);
     const auto stallTimeout = std::chrono::seconds(GetEnvSeconds("HCCL_EXEC_TIMEOUT", defaultStallTimeoutSec));
     auto stallDeadline = std::chrono::steady_clock::now() + stallTimeout;

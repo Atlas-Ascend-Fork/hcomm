@@ -17,6 +17,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "sim_profiling_defs.h"
@@ -187,6 +188,25 @@ using BoardMeta = std::map<uint32_t, NodeMeta>;
 using ServerMeta = BoardMeta;
 using SuperPodMeta = std::map<uint32_t, ServerMeta>;
 using TopoMeta = std::map<uint32_t, SuperPodMeta>;
+
+// 有序叶子节点列表: (podId, serverId, boardId) 三元组, 按 rankId 分配顺序排列。
+// 缺省语义 = TopoMeta 的 map 迭代序(podId, serverId, boardId 升序, 与现状一致);
+// hostfile 模式下由 ParseHostfile 产出、按 hostfile 行序排列(POD 行按 board 升序展开),
+// 消费方(CreateRankTableFile / BuildCommConfigFromTopoMeta)按此顺序分配连续 rank 块。
+// 见 docs/rank_mapping_extension_design.md §4.4。
+using LeafOrder = std::vector<std::tuple<uint32_t, uint32_t, uint32_t>>;
+
+// hlt 模式的显式 rank 生成计划条目(设计文档 §5.4): 每个 MPI rank 一条。
+// rankId/logicDevId 来自全局 hltRankInfo 文件(ran_ids[i]/dev_ids[i]), 叶子(L(i))来自
+// 块划分(hostfile 行序或 map 序)。CreateRankTableFile 据此逐条生成 rank 条目并按 rankId 升序输出。
+struct RankPlanEntry {
+    uint32_t rankId{0};     // hcclRankid(文件 ran_ids[i])
+    uint32_t podId{0};      // 叶子所属 superpod
+    uint32_t serverId{0};   // 叶子所属 server(POD形态为POD序号)
+    uint32_t boardId{0};    // 叶子所属 board(server形态恒0)
+    uint32_t logicDevId{0}; // 文件 dev_ids[i], 即叶子内 logicId(nodeMeta 下标)
+};
+using RankPlan = std::vector<RankPlanEntry>; // 按 MPI rank 下标(行序)
 
 static inline uint32_t ShmGetPhyDeviceTotalCount(const TopoMeta& topo_meta)
 {

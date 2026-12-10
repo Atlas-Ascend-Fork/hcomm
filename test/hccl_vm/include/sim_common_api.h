@@ -35,6 +35,19 @@ std::string GetDataTypeStr(HcclDataType type);
 
 std::string GetReduceOpStr(HcclReduceOp op);
 
+// hostfile 单行解析结果(设计文档§4.1): ip = host身份(server形态=server host ip,
+// POD形态=pod host ip), rankNum = 该host贡献的rank数, lineNo = 文件行号(报错定位用)
+struct HostfileEntry {
+    std::string ip;
+    uint32_t rankNum{0};
+    uint32_t lineNo{0};
+};
+
+// 解析 MPICH 风格 hostfile(每行 ip:num, 支持#注释与空行, 容忍CRLF/首尾空白)。
+// 格式非法(无冒号/num非正整数/ip为空)时报错并在errMsg中带行号。纯文件解析, 不查库;
+// ip↔拓扑匹配与 V1~V6 校验由 mock-comm 侧 BuildLeafOrderFromHostfile 完成。
+bool ParseHostfile(const std::string& path, std::vector<HostfileEntry>& entries, std::string& errMsg);
+
 #if !defined(NO_YAML_CONFIG) && defined(HAVE_YAML_CPP)
 // strict=true 时(mock-comm入口)对配置做校验, 任一不满足即失败:
 //   1. meta.podNum/serNum/rankNum(及声明的boardNum)必须与topology实际统计一致

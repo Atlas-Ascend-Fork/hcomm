@@ -421,7 +421,7 @@ static HcclResult CheckOneOp(
         return HcclResult::HCCL_SUCCESS;
     }
 
-    HCCL_VM_INFO(
+    HCCL_VM_DEBUG(
         "Start checking one op, commName={}, opIter={}, rankCount={}", opExecution.key.commName, opExecution.key.opIter,
         opExecution.deviceRecords.size());
     // CCU 资源统计：RAII guard 保证任意退出路径（含下方多处失败提前 return）都正确封桶，
@@ -507,7 +507,7 @@ static HcclResult CheckOneOp(
         HCCL_VM_INFO("{}", summary.str());
     }
 
-    HCCL_VM_INFO("----------[Start CheckerV3]----------");
+    HCCL_VM_INFO("[Start CheckerV3]");
     // CCU 资源统计（dfx）：为当前算子桶附带展示信息（开关关闭/无上下文时内部短路）
     HcclSim::CcuResourceStats::Collector::GetInstance().SetCurrentOpInfo(
         BuildCcuStatsOpInfo(storage.GetCheckerParam(), opExecution));
@@ -516,7 +516,7 @@ static HcclResult CheckOneOp(
     HcclSim::StageProfiler genAndCheckStage("OpGroup.genAndCheckGraphV3");
     HcclResult newCheckerRet = HcclSim::GenAndCheckGraphV3();
     genAndCheckStage.End();
-    PushResultLine("----------[CheckerV3 Finished]----------");
+    PushResultLine("[CheckerV3 Finished]");
     PushResultLine(fmt::format(
         "CheckerV3 finished for this op, commName={}, opIter={}, opIndex={}", opExecution.key.commName,
         opExecution.key.opIter, opIdx));
@@ -538,7 +538,7 @@ static void LogBigGraphStageTime(const char* stage, HcclResult ret, std::chrono:
 
 static HcclResult ProcessBigGraph(loader::Loader& loader, HcclSim::BigGraphCheckV3::BigGraphCheckerV3& bigGraphChecker)
 {
-    HCCL_VM_INFO("----------[Start BigGraphCheckerV3]----------");
+    HCCL_VM_INFO("[Start BigGraphCheckerV3]");
     const auto iterStart = std::chrono::steady_clock::now();
 
     // Each sync window owns an independent CCU register state. Keep this reset at
@@ -615,7 +615,7 @@ static HcclResult ProcessBigGraph(loader::Loader& loader, HcclSim::BigGraphCheck
         "nodeCount={}, rankCount={}",
         bigGraphChecker.GetOpParams().size(), nodeCount, rankCount);
     LogBigGraphStageTime("Total", HcclResult::HCCL_SUCCESS, iterStart);
-    HCCL_VM_INFO("----------[BigGraphCheckerV3 Finished]----------");
+    HCCL_VM_INFO("[BigGraphCheckerV3 Finished]");
     return HcclResult::HCCL_SUCCESS;
 }
 
@@ -747,6 +747,7 @@ static void RunCheckerImpl(const std::string& data_id, RunFinishedMarker& runFin
     const bool enableSingleOpChecker = checkerSettings.enableNewChecker;
     std::vector<CheckerStatus> multiOpCheckerResults;
     std::vector<SingleOpCheckerResult> opCheckerResults;
+    bool singleOpLoadFailed = false;
     HcclSim::BigGraphCheckV3::BigGraphCheckerV3 bigGraphChecker;
 
     if (enableBigGraphChecker) {
@@ -760,13 +761,12 @@ static void RunCheckerImpl(const std::string& data_id, RunFinishedMarker& runFin
 
     if (enableSingleOpChecker) {
         std::vector<sim::operation::OpExecutionKey> opExecutionKeys;
-        ret = g_loader.LoadOpExecutionKeys(opExecutionKeys);
+        ret = g_loader.LoadOpExecutionKeys(opExecutionKeys, true);
         if (ret != HcclResult::HCCL_SUCCESS) {
             HCCL_VM_ERROR(
                 "{} Failed to load operator execution keys",
                 HcclSim::MakeErrorCodeText(HcclSim::ErrorCode::CHECKER_RUNTIME_ERROR));
-            EmitResultLines();
-            return;
+            singleOpLoadFailed = true;
         }
 
         uint32_t opIdx = 0;
@@ -775,8 +775,8 @@ static void RunCheckerImpl(const std::string& data_id, RunFinishedMarker& runFin
             ret = g_loader.LoadOpExecutionByKey(key, opExecution);
             if (ret != HcclResult::HCCL_SUCCESS) {
                 HCCL_VM_ERROR("Failed to load one op, commName={}, opIter={}", key.commName, key.opIter);
-                EmitResultLines();
-                return;
+                singleOpLoadFailed = true;
+                break;
             }
             const uint32_t currentOpIdx = opIdx++;
             CheckerStatus opCheckerStatus = CheckerStatus::DISABLE;
@@ -853,7 +853,7 @@ static void RunCheckerImpl(const std::string& data_id, RunFinishedMarker& runFin
             PushResultLine(row.str());
         }
     }
-    bool hasCheckerFailure = false;
+    bool hasCheckerFailure = singleOpLoadFailed;
     bool hasCheckerExecution = false;
     bool hasCheckerNotExecuted = false;
     for (const SingleOpCheckerResult& result : opCheckerResults) {
@@ -942,7 +942,7 @@ void ProcessCommand(const std::string& line)
             // 运行前刷新设置，确保最新的配置生效
             const HcclResult settingRefreshRet = HcclSim::SettingManager::GetInstance().Refresh();
             if (settingRefreshRet != HcclResult::HCCL_SUCCESS) {
-                HCCL_VM_WARN("Failed to refresh manifest settings, use the previous settings");
+                HCCL_VM_WARN("Failed to refresh manifest settings, the previous checker settings will be kept");
             }
 
             std::string data_id = payload.value("data_id", "");

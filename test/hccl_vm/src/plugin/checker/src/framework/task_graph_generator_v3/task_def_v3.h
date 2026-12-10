@@ -17,6 +17,7 @@
 #include <limits>
 #include <map>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -142,6 +143,7 @@ namespace TaskGraphGeneratorV3 {
         uint32_t blockId{std::numeric_limits<uint32_t>::max()};
         uint32_t pipe{std::numeric_limits<uint32_t>::max()};
         uint32_t taskId{std::numeric_limits<uint32_t>::max()};
+        bool isAivSendRecv{false};
         uint64_t commHash{std::numeric_limits<uint64_t>::max()};
     };
 
@@ -207,6 +209,30 @@ namespace TaskGraphGeneratorV3 {
         // 等待成功后是否把该通知槽写回 0（消费通知）。仅同步语义，不产生数据搬运节点。
         bool clearAfter{false};
     };
+
+    struct AivFlagCellKey {
+        bool isSendRecv{false};
+        uint64_t commHash{0};
+        uint64_t scopeIndex{0};
+        DeviceId flagOwnerDevice{INVALID_DEVICE_ID};
+        uint64_t commInfoOffset{0};
+
+        bool operator<(const AivFlagCellKey& rhs) const
+        {
+            return std::tie(isSendRecv, commHash, scopeIndex, flagOwnerDevice, commInfoOffset)
+                   < std::tie(rhs.isSendRecv, rhs.commHash, rhs.scopeIndex, rhs.flagOwnerDevice, rhs.commInfoOffset);
+        }
+    };
+
+    inline AivFlagCellKey
+    MakeAivFlagCellKey(const TaskPosition& position, DeviceId flagOwnerDevice, uint64_t commInfoOffset)
+    {
+        if (position.isAivSendRecv) {
+            // 配对后的 opIter 由两端共享，各 rank 的本地 launchIdx 可以不同。
+            return {true, position.commHash, position.opIter, flagOwnerDevice, commInfoOffset};
+        }
+        return {false, 0, position.launchIdx, flagOwnerDevice, commInfoOffset};
+    }
 
     struct AivBarrierInfo {
         uint32_t pipeType{std::numeric_limits<uint32_t>::max()};

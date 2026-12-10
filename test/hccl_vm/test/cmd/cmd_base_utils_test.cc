@@ -1408,3 +1408,106 @@ TEST_F(InitHvmEnvTest, FailsWhenCommPoolNameAlreadyExists)
     ASSERT_NE(sim::MemoryManager::GetInstance().AllocMemByName(sim::CommPoolPolicy::kPoolName, 4096), nullptr);
     EXPECT_EQ(InitHvmEnv("/nonexistent/path/for/ut", 2, true), HCCL_SIM_HOST_ERROR_CMD);
 }
+// ==================== ShouldInject*SocketPortRange Tests ====================
+// 判定函数只回答"是否需要注入 auto", 不修改本进程 environ(注入值由调用方写入
+// 子 bash 环境块或临时 setenv)。用例统一校验: 返回值 + 判定前后 environ 不变。
+
+// 现场保存/恢复: 析构时还原被测变量到用例开始前的状态。
+class SocketPortRangeEnvGuard {
+public:
+    explicit SocketPortRangeEnvGuard(const std::string& key) : key_(key)
+    {
+        const char* v = std::getenv(key_.c_str());
+        if (v != nullptr) {
+            saved_ = v;
+            hadValue_ = true;
+        }
+    }
+    ~SocketPortRangeEnvGuard()
+    {
+        if (hadValue_) {
+            setenv(key_.c_str(), saved_.c_str(), 1);
+        } else {
+            unsetenv(key_.c_str());
+        }
+    }
+    void Unset() { unsetenv(key_.c_str()); }
+
+private:
+    std::string key_;
+    std::string saved_;
+    bool hadValue_ = false;
+};
+
+class ShouldInjectHostSocketPortRangeTest : public testing::Test {
+protected:
+    SocketPortRangeEnvGuard guard_{"HCCL_HOST_SOCKET_PORT_RANGE"};
+    void SetUp() override { guard_.Unset(); }
+};
+
+TEST_F(ShouldInjectHostSocketPortRangeTest, UnsetRequestsInjectAndKeepsEnviron)
+{
+    // 未显式配置: 需要注入, 且判定不落入本进程 environ(由调用方写子环境块)
+    EXPECT_TRUE(ShouldInjectHostSocketPortRange("ascend950_cluster_32_server_normal_hostdpu"));
+    EXPECT_EQ(std::getenv("HCCL_HOST_SOCKET_PORT_RANGE"), nullptr);
+}
+
+TEST_F(ShouldInjectHostSocketPortRangeTest, NonHostdpuClusterAlsoRequestsInject)
+{
+    EXPECT_TRUE(ShouldInjectHostSocketPortRange("ascend950_cluster_32_server_normal"));
+    EXPECT_EQ(std::getenv("HCCL_HOST_SOCKET_PORT_RANGE"), nullptr);
+}
+
+TEST_F(ShouldInjectHostSocketPortRangeTest, UserExplicitConfigNoInject)
+{
+    setenv("HCCL_HOST_SOCKET_PORT_RANGE", "60000-60255", 1);
+    EXPECT_FALSE(ShouldInjectHostSocketPortRange("ascend950_cluster_32_server_normal_hostdpu"));
+    const char* val = std::getenv("HCCL_HOST_SOCKET_PORT_RANGE");
+    ASSERT_NE(val, nullptr);
+    EXPECT_EQ(std::string(val), "60000-60255");
+}
+
+TEST_F(ShouldInjectHostSocketPortRangeTest, UserExplicitAutoNoInject)
+{
+    setenv("HCCL_HOST_SOCKET_PORT_RANGE", "auto", 1);
+    EXPECT_FALSE(ShouldInjectHostSocketPortRange("ascend950_cluster_32_server_normal_hostdpu"));
+    const char* val = std::getenv("HCCL_HOST_SOCKET_PORT_RANGE");
+    ASSERT_NE(val, nullptr);
+    EXPECT_EQ(std::string(val), "auto");
+}
+
+class ShouldInjectNpuSocketPortRangeTest : public testing::Test {
+protected:
+    SocketPortRangeEnvGuard guard_{"HCCL_NPU_SOCKET_PORT_RANGE"};
+    void SetUp() override { guard_.Unset(); }
+};
+
+TEST_F(ShouldInjectNpuSocketPortRangeTest, UnsetRequestsInjectAndKeepsEnviron)
+{
+    EXPECT_TRUE(ShouldInjectNpuSocketPortRange("ascend950_cluster_32_server_normal_hostdpu"));
+    EXPECT_EQ(std::getenv("HCCL_NPU_SOCKET_PORT_RANGE"), nullptr);
+}
+
+TEST_F(ShouldInjectNpuSocketPortRangeTest, NonHostdpuClusterAlsoRequestsInject)
+{
+    EXPECT_TRUE(ShouldInjectNpuSocketPortRange("ascend950_cluster_32_server_normal"));
+    EXPECT_EQ(std::getenv("HCCL_NPU_SOCKET_PORT_RANGE"), nullptr);
+}
+
+TEST_F(ShouldInjectNpuSocketPortRangeTest, UserExplicitConfigNoInject)
+{
+    setenv("HCCL_NPU_SOCKET_PORT_RANGE", "20000-20999", 1);
+    EXPECT_FALSE(ShouldInjectNpuSocketPortRange("ascend950_cluster_32_server_normal_hostdpu"));
+    const char* val = std::getenv("HCCL_NPU_SOCKET_PORT_RANGE");
+    ASSERT_NE(val, nullptr);
+    EXPECT_EQ(std::string(val), "20000-20999");
+}
+
+TEST_F(ShouldInjectNpuSocketPortRangeTest, UserExplicitAutoNoInject)
+{
+    setenv("HCCL_NPU_SOCKET_PORT_RANGE", "auto", 1);
+    EXPECT_FALSE(ShouldInjectNpuSocketPortRange("ascend950_cluster_32_server_normal_hostdpu"));
+    const char* val = std::getenv("HCCL_NPU_SOCKET_PORT_RANGE");
+    ASSERT_NE(val, nullptr);
+    EXPECT_EQ(std::string(val), "auto");
+}

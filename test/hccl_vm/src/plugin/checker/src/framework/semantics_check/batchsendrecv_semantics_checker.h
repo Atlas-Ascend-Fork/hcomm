@@ -13,14 +13,13 @@
 
 #include "check_utils.h"
 #include "hccl_types.h"
+#include "operation_data/operation_data_types.h"
 
 namespace HcclSim {
 HcclResult TaskCheckBatchSendRecvSemantics(
-    const PhysicalMemorySemantics& memorySemantics, const DeviceBufferAddressLayouts& bufferLayouts,
-    uint32_t expectedRankSize, uint64_t dataSize, const std::vector<DeviceId>& rankToDevice);
-HcclResult TaskCheckBatchSendRecvRingSemantics(
-    const PhysicalMemorySemantics& memorySemantics, const DeviceBufferAddressLayouts& bufferLayouts,
-    uint32_t expectedRankSize, uint64_t dataSize, const std::vector<DeviceId>& rankToDevice);
+    const PhysicalMemorySemantics& memorySemantics,
+    const std::map<RankId, std::vector<sim::operation::BatchSendRecvItemRecord>>& itemsByRank,
+    const std::vector<DeviceId>& rankToDevice);
 } // namespace HcclSim
 
 #endif

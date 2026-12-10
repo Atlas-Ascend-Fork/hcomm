@@ -8,8 +8,9 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#include <cstring>
+#include <cstdio>
 
+#include "runtime_state/db_sim_runner_common.h"
 #include "sqlite/simulation_storage_test_helper.h"
 
 // Keep runtime-state headers separate from checker headers: they expose different
@@ -25,12 +26,18 @@ void CleanDatabase(const std::string& runner, const std::string& opdata)
     runnerdb_test::CleanUpDatabases(runner, opdata);
 }
 
-uint64_t SeedCommunicator(uint32_t deviceId)
+uint64_t SeedCommunicator(uint32_t deviceId, uint32_t rankId, uint32_t rankSize, const char* name)
 {
     sim::runtime::Communicator comm{};
-    std::strcpy(comm.comm_id, "sync_stream_regression");
+    const int written = std::snprintf(comm.comm_id, sizeof(comm.comm_id), "%s", name);
+    if (written < 0 || static_cast<size_t>(written) >= sizeof(comm.comm_id)) {
+        return 0;
+    }
     comm.device_id = deviceId;
-    comm.rank_size = 1;
+    comm.rank_id = rankId;
+    comm.rank_size = rankSize;
     return runnerdb_test::InsertRecord(comm);
 }
+
+void SetCurrentDevice(uint32_t deviceId) { sim::runtime::g_cur_device_key = deviceId; }
 } // namespace sync_stream_test

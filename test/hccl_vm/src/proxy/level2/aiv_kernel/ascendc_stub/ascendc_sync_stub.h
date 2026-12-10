@@ -171,7 +171,7 @@ __aicore__ void SetFlag(TEventID eventID)
             aiv->AppendMTE3(task);
             break;
         default:
-            HCCL_VM_ERROR("SetFlag pipe type[{:d}] not support", static_cast<uint32_t>(srcPipe));
+            HCCL_VM_ERROR("pipe type[{:d}] not support", static_cast<uint32_t>(srcPipe));
     }
 }
 
@@ -200,7 +200,7 @@ __aicore__ void WaitFlag(TEventID eventID)
             aiv->AppendMTE3(task);
             break;
         default:
-            HCCL_VM_ERROR("WaitFlag pipe type[{:d}] not support", static_cast<uint32_t>(dstPipe));
+            HCCL_VM_ERROR("pipe type[{:d}] not support", static_cast<uint32_t>(dstPipe));
     }
 }
 

@@ -32,7 +32,7 @@ int32_t HcommSendRequest(uint64_t handle, const char* msgTag, const void* src, s
     const auto realFn = reinterpret_cast<RealFunc>(dlsym(RTLD_NEXT, __func__));
     if (realFn == nullptr) {
         const char* err = dlerror();
-        HCCL_VM_ERROR("HcommSendRequest dlsym failed, err={}", err ? err : "unknown");
+        HCCL_VM_ERROR("dlsym failed, err={}", err ? err : "unknown");
         return -1;
     }
 

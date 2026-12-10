@@ -173,8 +173,11 @@ struct Board {
 struct Server {
     int serverId;
     std::vector<Board> boards;
+    // POD级host EID(设计文档§4.2): 仅POD形态非空, 来自servers_info.json的pod_host_list;
+    // 供mock-comm hostfile校验"每POD一行 ip:64"的真机写法。server形态/旧集群模型为空。
+    std::string podHostEid;
 
-    Server() : serverId(-1), boards() {}
+    Server() : serverId(-1), boards(), podHostEid("") {}
 
     const Board* GetBoard(int boardId) const;
     Board* GetMutableBoard(int boardId);

@@ -75,7 +75,7 @@ extern "C" {
  */
 bool HcommIsSupportHcommRegOpInfo()
 {
-    HCCL_VM_INFO("{}: stub returns true", __func__);
+    HCCL_VM_INFO("stub returns true");
     return true;
 }
 
@@ -95,10 +95,10 @@ bool HcommIsSupportHcommRegOpInfo()
 HcclResult HcommRegOpInfo(const char* commId, void* opInfo, size_t size)
 {
     if (commId == nullptr) {
-        HCCL_VM_ERROR("{}: commId is nullptr", __func__);
+        HCCL_VM_ERROR("commId is nullptr");
         return HCCL_E_PTR;
     }
-    HCCL_VM_INFO("{}: commId={}, opInfo={:p}, size={}", __func__, commId, opInfo, size);
+    HCCL_VM_INFO("commId={}, opInfo={:p}, size={}", commId, opInfo, size);
     return HCCL_SUCCESS;
 }
 
@@ -113,7 +113,7 @@ HcclResult HcommRegOpInfo(const char* commId, void* opInfo, size_t size)
  */
 bool HcommIsSupportHcommRegOpTaskException()
 {
-    HCCL_VM_INFO("{}: stub returns true", __func__);
+    HCCL_VM_INFO("stub returns true");
     return true;
 }
 
@@ -132,10 +132,10 @@ bool HcommIsSupportHcommRegOpTaskException()
 HcclResult HcommRegOpTaskException(const char* commId, HcommGetOpInfoCallback callback)
 {
     if (commId == nullptr) {
-        HCCL_VM_ERROR("{}: commId is nullptr", __func__);
+        HCCL_VM_ERROR("commId is nullptr");
         return HCCL_E_PTR;
     }
-    HCCL_VM_INFO("{}: commId={}, callback={:p}", __func__, commId, reinterpret_cast<void*>(callback));
+    HCCL_VM_INFO("commId={}, callback={:p}", commId, reinterpret_cast<void*>(callback));
     return HCCL_SUCCESS;
 }
 
@@ -154,10 +154,10 @@ HcclResult HcommRegOpTaskException(const char* commId, HcommGetOpInfoCallback ca
 HcclResult HcclDfxRegOpInfoByCommId(char* commId, void* hcclDfxOpInfo)
 {
     if (commId == nullptr) {
-        HCCL_VM_ERROR("{}: commId is nullptr", __func__);
+        HCCL_VM_ERROR("commId is nullptr");
         return HCCL_E_PTR;
     }
-    HCCL_VM_INFO("{}: commId={}, hcclDfxOpInfo={:p}", __func__, commId, hcclDfxOpInfo);
+    HCCL_VM_INFO("commId={}, hcclDfxOpInfo={:p}", commId, hcclDfxOpInfo);
     return HCCL_SUCCESS;
 }
 
@@ -173,7 +173,7 @@ HcclResult HcclDfxRegOpInfoByCommId(char* commId, void* hcclDfxOpInfo)
  */
 HcclResult HcommProfilingReportDeviceOp(const char* groupname)
 {
-    HCCL_VM_INFO("{}: groupname={}", __func__, groupname ? groupname : "(null)");
+    HCCL_VM_INFO("groupname={}", groupname ? groupname : "(null)");
     return HCCL_SUCCESS;
 }
 
@@ -190,7 +190,7 @@ HcclResult HcommProfilingReportDeviceOp(const char* groupname)
  */
 HcclResult HcommProfilingReportKernelStartTask(uint64_t thread, const char* groupname)
 {
-    HCCL_VM_INFO("{}: thread={:d}, groupname={}", __func__, thread, groupname ? groupname : "(null)");
+    HCCL_VM_INFO("thread={:d}, groupname={}", thread, groupname ? groupname : "(null)");
     return HCCL_SUCCESS;
 }
 
@@ -207,7 +207,7 @@ HcclResult HcommProfilingReportKernelStartTask(uint64_t thread, const char* grou
  */
 HcclResult HcommProfilingReportKernelEndTask(uint64_t thread, const char* groupname)
 {
-    HCCL_VM_INFO("{}: thread={:d}, groupname={}", __func__, thread, groupname ? groupname : "(null)");
+    HCCL_VM_INFO("thread={:d}, groupname={}", thread, groupname ? groupname : "(null)");
     return HCCL_SUCCESS;
 }
 
@@ -225,8 +225,7 @@ HcclResult HcommProfilingReportKernelEndTask(uint64_t thread, const char* groupn
  */
 HcclResult HcommProfilingInit(ThreadHandle* threads, uint32_t threadNum)
 {
-    HCCL_VM_INFO(
-        "{}: threads={:p}, threadNum={:d}", __func__, threads ? static_cast<void*>(threads) : nullptr, threadNum);
+    HCCL_VM_INFO("threads={:p}, threadNum={:d}", threads ? static_cast<void*>(threads) : nullptr, threadNum);
     return HCCL_SUCCESS;
 }
 
@@ -244,8 +243,7 @@ HcclResult HcommProfilingInit(ThreadHandle* threads, uint32_t threadNum)
  */
 HcclResult HcommProfilingEnd(ThreadHandle* threads, uint32_t threadNum)
 {
-    HCCL_VM_INFO(
-        "{}: threads={:p}, threadNum={:d}", __func__, threads ? static_cast<void*>(threads) : nullptr, threadNum);
+    HCCL_VM_INFO("threads={:p}, threadNum={:d}", threads ? static_cast<void*>(threads) : nullptr, threadNum);
     return HCCL_SUCCESS;
 }
 
@@ -261,7 +259,7 @@ HcclResult HcommProfilingEnd(ThreadHandle* threads, uint32_t threadNum)
  */
 HcclResult HcommProfilingReportMainStreamAndFirstTask(ThreadHandle thread)
 {
-    HCCL_VM_INFO("{}: thread={:d}", __func__, thread);
+    HCCL_VM_INFO("thread={:d}", thread);
     return HCCL_SUCCESS;
 }
 
@@ -277,7 +275,7 @@ HcclResult HcommProfilingReportMainStreamAndFirstTask(ThreadHandle thread)
  */
 HcclResult HcommProfilingReportMainStreamAndLastTask(ThreadHandle thread)
 {
-    HCCL_VM_INFO("{}: thread={:d}", __func__, thread);
+    HCCL_VM_INFO("thread={:d}", thread);
     return HCCL_SUCCESS;
 }
 
@@ -294,7 +292,7 @@ HcclResult HcommProfilingReportMainStreamAndLastTask(ThreadHandle thread)
 HcclResult HcommProfilingReportDeviceHcclOpInfo(HcomProInfoTmp profInfo)
 {
     (void)profInfo;
-    HCCL_VM_INFO("{}: stub returns SUCCESS", __func__);
+    HCCL_VM_INFO("stub returns SUCCESS");
     return HCCL_SUCCESS;
 }
 

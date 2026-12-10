@@ -60,6 +60,8 @@ extern std::vector<std::pair<std::string, uint64_t>> GetV4CompatEidAliases(uint6
 
 using namespace HcclSim;
 
+static const std::string CCU_DUMP_REL_DIR = "data/ccu_data";
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -333,7 +335,7 @@ int LoadMicrocodeInstructionStub(uint32_t devId, uint8_t dieId, const channel_in
         return -1;
     }
 
-    fs::create_directories(fs::path(InstallPath::ResolveToInstallRoot("data")));
+    fs::create_directories(fs::path(InstallPath::ResolveToInstallRoot(CCU_DUMP_REL_DIR)));
     std::ostringstream fileName;
     fileName << "mc_instr_info_device_" << deviceId << "_die_" << static_cast<uint32_t>(dieId) << ".txt";
     std::ostringstream mcData;
@@ -353,7 +355,8 @@ int LoadMicrocodeInstructionStub(uint32_t devId, uint8_t dieId, const channel_in
         }
     }
 
-    auto status = write_or_overwrite_in_cwd(InstallPath::ResolveToInstallRoot("data/" + fileName.str()), mcData.str());
+    auto status = write_or_overwrite_in_cwd(
+        InstallPath::ResolveToInstallRoot(CCU_DUMP_REL_DIR + "/" + fileName.str()), mcData.str());
 
     // rankId 仅用于 GenCaModelCcuInstr 的 dump 文件名；解析失败时保持 0xFFFF 无效值并跳过 dump，
     // 不影响后续 InsertCcuInstr(distribute 微码到 runner)。
@@ -793,7 +796,7 @@ int RaGetDevEidInfoNum(struct RaInfo info, unsigned int* num)
     if (GetAllUsedEndPoint(info.phyId, endPoints) != 0) {
         return -1;
     }
-    HCCL_VM_INFO("return success {:d}", endPoints.size());
+    HCCL_VM_INFO("returned {:d} eid infos", endPoints.size());
     *num = endPoints.size();
     return 0;
 }
@@ -843,7 +846,7 @@ int RaGetDevEidInfoList(struct RaInfo info, struct HccpDevEidInfo infoList[], un
         IpAddress addr(eid);
         auto eidStr = addr.EidToHexString();
         // 无 MPI 或仅定位 server 时可能保留 0xFFFF，日志将其显示为 unknown。
-        HCCL_VM_INFO(
+        HCCL_VM_DEBUG(
             "rankId:{}, eid: {}, phyId: {}, serverKey=: {}", rankId == 0xFFFF ? "unknown" : std::to_string(rankId),
             eidStr.c_str(), info.phyId, g_cur_server_key);
     }
@@ -885,7 +888,7 @@ extern "C" void LaunchCcuKernelRaw(const HcclTaskMetaData& taskMeta)
     }
 
     // 生成txt文件
-    fs::create_directories(fs::path(InstallPath::ResolveToInstallRoot("data")));
+    fs::create_directories(fs::path(InstallPath::ResolveToInstallRoot(CCU_DUMP_REL_DIR)));
     const uint32_t argCount = checkerTask.argSize > RT_CCU_SQE_ARGS_LEN ? RT_CCU_SQE_ARGS_LEN : checkerTask.argSize;
     std::ostringstream fileName;
     fileName << "sqe_info_device_" << deviceId << "_die_" << static_cast<uint32_t>(dieId) << "_mission_"
@@ -897,7 +900,8 @@ extern "C" void LaunchCcuKernelRaw(const HcclTaskMetaData& taskMeta)
     for (uint32_t idx = 0; idx < argCount; idx++) {
         sqeData << "[SQE Arg][" << idx << "]: " << checkerTask.args[idx] << "\n";
     }
-    auto status = write_or_overwrite_in_cwd(InstallPath::ResolveToInstallRoot("data/" + fileName.str()), sqeData.str());
+    auto status = write_or_overwrite_in_cwd(
+        InstallPath::ResolveToInstallRoot(CCU_DUMP_REL_DIR + "/" + fileName.str()), sqeData.str());
     HCCL_VM_INFO("write file {} success", fileName.str());
 
     HcclTaskMetaData taskMetaData = taskMeta;
@@ -988,7 +992,7 @@ int rtCCULaunch(rtCcuTaskInfo_t* taskInfo, rtStream_t const stream)
     }
 
     // 生成txt文件
-    fs::create_directories(fs::path(InstallPath::ResolveToInstallRoot("data")));
+    fs::create_directories(fs::path(InstallPath::ResolveToInstallRoot(CCU_DUMP_REL_DIR)));
     std::ostringstream fileName;
     fileName << "sqe_info_device_" << deviceId << "_die_" << dieId << "_mission_"
              << static_cast<uint32_t>(taskInfo->missionId) << "_startId_" << taskInfo->instStartId << ".txt";
@@ -998,7 +1002,8 @@ int rtCCULaunch(rtCcuTaskInfo_t* taskInfo, rtStream_t const stream)
     for (uint32_t idx = 0; idx < argCount; idx++) {
         sqeData << "[SQE Arg][" << idx << "]: " << checkerTask.args[idx] << "\n";
     }
-    auto status = write_or_overwrite_in_cwd(InstallPath::ResolveToInstallRoot("data/" + fileName.str()), sqeData.str());
+    auto status = write_or_overwrite_in_cwd(
+        InstallPath::ResolveToInstallRoot(CCU_DUMP_REL_DIR + "/" + fileName.str()), sqeData.str());
     HCCL_VM_INFO("write file {} success", fileName.str());
 
     auto ret = InsertTaskToCollection(&taskMetaData, &index);
