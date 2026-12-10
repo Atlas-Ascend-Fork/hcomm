@@ -1640,7 +1640,7 @@ const std::string TARGET_INST_ID = "sp_0_idx_0";
 
 // 4rank超节点表：L0=server实例(每实例2个rank)、L1=sp_0_idx_0(4个rank)、L2=cluster(4个rank)；
 // logicIds非空的rank写入logicSuperPodId字段
-RankTableInfo MakeSuperpodTable(const std::map<RankId, std::string>& logicIds = {})
+RankTableInfo MakeSuperpodTable(const std::map<RankId, std::string>& logicIds = {}, u32 interLayer = INTER_LAYER)
 {
     std::vector<hccl::NewRankInfo> ranks;
     for (u32 rankId = 0; rankId < 4; ++rankId) {
@@ -1649,7 +1649,7 @@ RankTableInfo MakeSuperpodTable(const std::map<RankId, std::string>& logicIds = 
             test::MakeRankLevel(
                 0, rankId < 2 ? "srv_0" : "srv_1", NetType::TOPO_FILE_DESC, {test::MakeAddress(ip, {"0/0"})}),
             test::MakeRankLevel(TARGET_LAYER, TARGET_INST_ID, NetType::CLOS, {test::MakeAddress(ip, {"1/0"})}),
-            test::MakeRankLevel(INTER_LAYER, "cluster", NetType::CLOS, {test::MakeAddress(ip, {"2/0"})}),
+            test::MakeRankLevel(interLayer, "cluster", NetType::CLOS, {test::MakeAddress(ip, {"2/0"})}),
         };
         hccl::NewRankInfo rank = test::MakeRankInfo(rankId, rankId, rankId, levels);
         auto it = logicIds.find(rankId);
@@ -1661,24 +1661,40 @@ RankTableInfo MakeSuperpodTable(const std::map<RankId, std::string>& logicIds = 
     return test::MakeRankTable(ranks);
 }
 
-// 配套topo：L0框内直连(UB)、L1超节点层(UB)、L2跨超层(RoCE)
-hccl::TopoInfo MakeSuperpodTopo(bool withInterRoce = true)
+// 配套topo：L0框内fullmesh(UB)、L1超节点层(UB)、L2跨超层(RoCE)
+hccl::TopoInfo MakeSuperpodTopo(bool withInterRoce = true, u32 interLayer = INTER_LAYER)
 {
     std::vector<EdgeInfo> edges = {
-        test::MakeEdge(0, LinkType::PEER2PEER, 0, {"0/0"}, 1, {"0/0"}, LinkProtocol::UB_CTP),
-        test::MakeEdge(0, LinkType::PEER2PEER, 2, {"0/0"}, 3, {"0/0"}, LinkProtocol::UB_CTP),
+        test::MakeEdge(
+            0, LinkType::PEER2PEER, 0, {"0/0"}, 1, {"0/0"}, LinkProtocol::UB_CTP, AddrPosition::DEVICE, 0,
+            Hccl::TopoType::MESH_1D),
+        test::MakeEdge(
+            0, LinkType::PEER2PEER, 2, {"0/0"}, 3, {"0/0"}, LinkProtocol::UB_CTP, AddrPosition::DEVICE, 0,
+            Hccl::TopoType::MESH_1D),
     };
     for (u32 localId = 0; localId < 4; ++localId) {
         edges.push_back(
             test::MakeEdge(TARGET_LAYER, LinkType::PEER2NET, localId, {"1/0"}, 0, {}, LinkProtocol::UB_CTP));
         edges.push_back(test::MakeEdge(
-            INTER_LAYER, LinkType::PEER2NET, localId, {"2/0"}, 0, {},
+            interLayer, LinkType::PEER2NET, localId, {"2/0"}, 0, {},
             withInterRoce ? LinkProtocol::ROCE : LinkProtocol::UB_CTP));
     }
     return test::MakeTopoInfo({0, 1, 2, 3}, edges);
 }
 
-// 把TopoInfo写成真实topo.json文件
+// 350L 的拓扑文件将 mesh 直连和 CLOS 上行口都描述在 L0。
+hccl::TopoInfo Make350LSuperpodTopo(LinkProtocol closProtocol, u32 interLayer)
+{
+    auto topo = MakeSuperpodTopo(true, interLayer);
+    for (auto edge : topo.edges.at(TARGET_LAYER)) {
+        edge.netLayer = 0;
+        edge.protocols = {closProtocol};
+        topo.edges.at(0).push_back(edge);
+    }
+    topo.edges.erase(TARGET_LAYER);
+    return topo;
+}
+
 const char* ProtocolToStr(LinkProtocol proto)
 {
     switch (proto) {
@@ -1697,6 +1713,25 @@ const char* ProtocolToStr(LinkProtocol proto)
     }
 }
 
+const char* TopoTypeToStr(Hccl::TopoType topoType)
+{
+    switch (topoType) {
+        case Hccl::TopoType::CLOS:
+            return "CLOS";
+        case Hccl::TopoType::MESH_1D:
+            return "1DMESH";
+        case Hccl::TopoType::MESH_2D:
+            return "2DMESH";
+        case Hccl::TopoType::A3_SERVER:
+            return "A3_SERVER";
+        case Hccl::TopoType::A2_AX_SERVER:
+            return "A2_AX_SERVER";
+        default:
+            return nullptr;
+    }
+}
+
+// 把TopoInfo写成真实topo.json文件
 void WriteTopoFile(const std::string& path, const hccl::TopoInfo& topo)
 {
     nlohmann::json json;
@@ -1713,6 +1748,10 @@ void WriteTopoFile(const std::string& path, const hccl::TopoInfo& topo)
             nlohmann::json edgeJson;
             edgeJson["net_layer"] = edge.netLayer;
             edgeJson["link_type"] = edge.linkType == LinkType::PEER2PEER ? "PEER2PEER" : "PEER2NET";
+            const char* topoTypeName = TopoTypeToStr(edge.topoType);
+            ASSERT_NE(nullptr, topoTypeName) << "Unsupported topology type: " << static_cast<int>(edge.topoType);
+            edgeJson["topo_type"] = topoTypeName;
+            edgeJson["topo_instance_id"] = edge.topoInstId;
             edgeJson["local_a"] = edge.localA;
             edgeJson["local_a_ports"] = std::vector<std::string>(edge.localAPorts.begin(), edge.localAPorts.end());
             if (edge.linkType == LinkType::PEER2PEER) {
@@ -1776,20 +1815,24 @@ protected:
     virtual void SetUp()
     {
         PhyTopo::GetInstance()->Clear();
+        savedUbxClosSplit_ = std::exchange(hccl::PhyTopoBuilder::ubxClosSplit_, false);
         char path[] = "/tmp/hcomm_logic_superpod_XXXXXX";
-        const int fd = mkstemp(path);
-        ASSERT_GE(fd, 0);
-        close(fd);
-        topoPath_ = path;
+        ASSERT_NE(mkdtemp(path), nullptr);
+        topoDir_ = path;
+        topoPath_ = topoDir_ + "/topo.json";
     }
     virtual void TearDown()
     {
         if (!topoPath_.empty()) {
             std::remove(topoPath_.c_str());
+            EXPECT_EQ(rmdir(topoDir_.c_str()), 0);
         }
         PhyTopo::GetInstance()->Clear();
+        hccl::PhyTopoBuilder::ubxClosSplit_ = savedUbxClosSplit_;
         GlobalMockObject::verify();
     }
+    bool savedUbxClosSplit_ = false;
+    std::string topoDir_;
     std::string topoPath_;
 };
 
@@ -1814,9 +1857,315 @@ TEST_F(SetLogicSuperPodIdTest, Ut_WriteTopoFile_When_UbTpProtocol_Expect_Protoco
     }
 }
 
+TEST_F(SetLogicSuperPodIdTest, Ut_WriteTopoFile_When_SupportedTopoType_Expect_TypePreserved)
+{
+    auto topo = MakeSuperpodTopo();
+    for (const Hccl::TopoType topoType :
+         {Hccl::TopoType::CLOS, Hccl::TopoType::MESH_1D, Hccl::TopoType::MESH_2D, Hccl::TopoType::A3_SERVER,
+          Hccl::TopoType::A2_AX_SERVER}) {
+        topo.edges.at(0).front().topoType = topoType;
+        ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, topo));
+
+        hccl::TopoInfo restored;
+        ASSERT_EQ(hccl::ParseTopoInfoFile(topoPath_, restored), HCCL_SUCCESS);
+        EXPECT_EQ(restored.edges.at(0).at(0).topoType, topoType);
+    }
+}
+
 TEST_F(SetLogicSuperPodIdTest, Ut_ProtocolToStr_When_UnsupportedProtocol_Expect_Nullptr)
 {
     EXPECT_EQ(nullptr, ProtocolToStr(LinkProtocol::INVALID));
+}
+
+TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_L0FullmeshRankIdsHaveGap_Expect_OriginalGraph)
+{
+    auto table = MakeSuperpodTable({{RANK_0, "A"}, {RANK_2, "A"}});
+    table.SetSource(RankTableSource::ROOTINFO);
+    auto topo = MakeSuperpodTopo();
+    auto& edges = topo.edges.at(0);
+    std::swap(edges.front().localB, edges.back().localA);
+    std::swap(
+        table.ranks[RANK_1].rankLevelInfos.front().netInstId, table.ranks[RANK_2].rankLevelInfos.front().netInstId);
+    ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, topo));
+    ASSERT_EQ(hccl::PhyTopoBuilder::GetInstance().Build(topoPath_), HCCL_SUCCESS);
+
+    const auto* bridge = GetRankGraphBuilderBridge();
+    ASSERT_NE(bridge, nullptr);
+    RankGraphBuildResult built;
+    ASSERT_EQ(bridge->buildFromRankTable(table, topoPath_, RANK_0, "", built), HCCL_SUCCESS);
+    ASSERT_NE(built.rankGraph, nullptr);
+    EXPECT_EQ(built.rankTableInfo.logicSuperPodSplitLayer, MAX_NET_LAYER);
+    EXPECT_TRUE(built.rankTableInfo.logicSuperPodGroupIds.empty());
+    const auto* instance = built.rankGraph->GetNetInstanceByNetInstId(TARGET_LAYER, TARGET_INST_ID);
+    ASSERT_NE(instance, nullptr);
+    EXPECT_EQ(instance->GetRankSize(), 4u);
+    EXPECT_FALSE(built.rankGraph->GetPaths(TARGET_LAYER, RANK_0, RANK_1).empty());
+
+    RankGraphBuildResult withoutLayer0;
+    ASSERT_EQ(bridge->buildFromRankTable(table, topoPath_, RANK_0, "1,2", withoutLayer0), HCCL_SUCCESS);
+    EXPECT_EQ(withoutLayer0.rankTableInfo.logicSuperPodSplitLayer, TARGET_LAYER);
+}
+
+TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_GapSpansL0NetInstances_Expect_Success)
+{
+    auto table = MakeSuperpodTable({{RANK_0, "A"}, {RANK_2, "A"}});
+    table.SetSource(RankTableSource::ROOTINFO);
+    ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, MakeSuperpodTopo()));
+
+    const auto* bridge = GetRankGraphBuilderBridge();
+    ASSERT_NE(bridge, nullptr);
+    RankGraphBuildResult built;
+    ASSERT_EQ(bridge->buildFromRankTable(table, topoPath_, RANK_0, "", built), HCCL_SUCCESS);
+    ASSERT_NE(built.rankGraph, nullptr);
+    EXPECT_NE(built.rankGraph->GetNetInstanceByNetInstId(TARGET_LAYER, TARGET_INST_ID + "_A"), nullptr);
+}
+
+TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_GapSpansL0TopoInstances_Expect_Success)
+{
+    auto table = MakeSuperpodTable({{RANK_0, "A"}, {RANK_2, "A"}});
+    for (auto& rank : table.ranks) {
+        rank.rankLevelInfos.front().netInstId = "srv_0";
+    }
+    auto topo = MakeSuperpodTopo();
+    topo.edges.at(0).back().topoInstId = 1;
+    ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, topo));
+
+    EXPECT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0, ""), HCCL_SUCCESS);
+    EXPECT_EQ(table.logicSuperPodSplitLayer, TARGET_LAYER);
+}
+
+TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_L0ChainHasMeshLabelAndGap_Expect_SkipRewrite)
+{
+    auto table = MakeSuperpodTable({{RANK_0, "A"}, {RANK_2, "A"}});
+    for (auto& rank : table.ranks) {
+        rank.rankLevelInfos.front().netInstId = "srv_0";
+    }
+    auto topo = MakeSuperpodTopo();
+    topo.edges.at(0).push_back(test::MakeEdge(
+        0, LinkType::PEER2PEER, 1, {"0/0"}, 2, {"0/0"}, LinkProtocol::UB_CTP, AddrPosition::DEVICE, 0,
+        Hccl::TopoType::MESH_1D));
+    ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, topo));
+
+    ASSERT_EQ(hccl::PhyTopoBuilder::GetInstance().Build(topoPath_), HCCL_SUCCESS);
+    ASSERT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0, ""), HCCL_SUCCESS);
+    EXPECT_EQ(table.logicSuperPodSplitLayer, MAX_NET_LAYER);
+    EXPECT_TRUE(table.logicSuperPodGroupIds.empty());
+}
+
+TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_L1FullmeshHasGap_Expect_SkipOnlyWhenLowestSelected)
+{
+    constexpr u32 interLayer = 3;
+    auto table = MakeSuperpodTable({{RANK_0, "A"}, {RANK_2, "A"}}, interLayer);
+    table.SetSource(RankTableSource::ROOTINFO);
+    auto topo = MakeSuperpodTopo(true, interLayer);
+    for (auto& edge : topo.edges.at(TARGET_LAYER)) {
+        edge.topoType = Hccl::TopoType::MESH_1D;
+    }
+    ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, topo));
+    const auto* bridge = GetRankGraphBuilderBridge();
+    ASSERT_NE(bridge, nullptr);
+    for (const char* selection : {"", "1,3", "not(0)"}) {
+        SCOPED_TRACE(selection);
+        RankGraphBuildResult built;
+        ASSERT_EQ(bridge->buildFromRankTable(table, topoPath_, RANK_0, selection, built), HCCL_SUCCESS);
+        ASSERT_NE(built.rankGraph, nullptr);
+        const bool hasLayer0 = selection[0] == '\0';
+        EXPECT_EQ(built.rankTableInfo.logicSuperPodSplitLayer, hasLayer0 ? TARGET_LAYER : MAX_NET_LAYER);
+        const auto* instance = built.rankGraph->GetNetInstanceByNetInstId(
+            TARGET_LAYER, hasLayer0 ? TARGET_INST_ID + "_A" : TARGET_INST_ID);
+        ASSERT_NE(instance, nullptr);
+        EXPECT_EQ(instance->GetRankSize(), hasLayer0 ? 2u : 4u);
+    }
+}
+
+TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_350LMergesSymmetricGroups_Expect_UseRestoredLayers)
+{
+    constexpr u32 interLayer = 3;
+    auto topo = Make350LSuperpodTopo(LinkProtocol::UB_CTP, interLayer);
+    for (auto& edge : topo.edges.at(interLayer)) {
+        edge.topoType = Hccl::TopoType::MESH_1D;
+    }
+    topoPath_ = topoDir_ + "/atlas_850_3.json";
+    ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, topo));
+
+    auto table = MakeSuperpodTable({{RANK_0, "A"}, {RANK_1, "A"}, {RANK_2, "B"}, {RANK_3, "B"}}, interLayer);
+    ASSERT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0, ""), HCCL_SUCCESS);
+    ASSERT_TRUE(hccl::PhyTopoBuilder::IsUbxClosSplit());
+    EXPECT_EQ(table.logicSuperPodSplitLayer, 0U);
+    for (const auto& rank : table.ranks) {
+        SCOPED_TRACE(rank.rankId);
+        ASSERT_EQ(rank.rankLevelInfos.size(), 2U);
+        EXPECT_EQ(rank.rankLevelInfos[0].netLayer, 0U);
+        EXPECT_EQ(rank.rankLevelInfos[0].netInstId, TARGET_INST_ID + (rank.rankId < RANK_2 ? "_A" : "_B"));
+        EXPECT_EQ(rank.rankLevelInfos[1].netLayer, interLayer);
+    }
+
+    auto gap = MakeSuperpodTable({{RANK_0, "A"}, {RANK_2, "A"}}, interLayer);
+    ASSERT_EQ(SetLogicSuperPodId(gap, topoPath_, RANK_0, "not(0)"), HCCL_SUCCESS);
+    EXPECT_EQ(gap.logicSuperPodSplitLayer, MAX_NET_LAYER);
+    EXPECT_TRUE(gap.logicSuperPodGroupIds.empty());
+    EXPECT_EQ(gap.ranks[RANK_0].logicSuperPodId, "A");
+}
+
+TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_350LMeshGroupsHaveDifferentSizes_Expect_SplitLayer1)
+{
+    constexpr u32 interLayer = 3;
+    constexpr u32 lastRank = 4;
+    auto topo = Make350LSuperpodTopo(LinkProtocol::UB_CTP, interLayer);
+    // L0 的两个 mesh 实例分别包含 {0, 1} 和 {2, 3, 4}。
+    topo.peers.push_back(test::MakePeer(lastRank));
+    for (u32 peer : {2U, 3U}) {
+        topo.edges.at(0).push_back(test::MakeEdge(
+            0, LinkType::PEER2PEER, peer, {"0/1"}, lastRank, {peer == 2 ? "0/0" : "0/1"}, LinkProtocol::UB_CTP,
+            AddrPosition::DEVICE, 0, Hccl::TopoType::MESH_1D));
+    }
+    topo.edges.at(0).push_back(test::MakeEdge(0, LinkType::PEER2NET, lastRank, {"1/0"}));
+    topo.edges.at(interLayer)
+        .push_back(test::MakeEdge(interLayer, LinkType::PEER2NET, lastRank, {"2/0"}, 0, {}, LinkProtocol::ROCE));
+    topoPath_ = topoDir_ + "/atlas_850_3.json";
+    ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, topo));
+
+    std::vector<hccl::NewRankInfo> ranks;
+    for (u32 rankId = 0; rankId <= lastRank; ++rankId) {
+        const bool firstMesh = rankId < RANK_2;
+        const auto ip = "192.0.2." + std::to_string(10 + rankId);
+        const auto meshAddr = firstMesh ? test::MakeAddress(ip, {"0/0"}) : test::MakeAddress(ip, {"0/0", "0/1"});
+        auto rank = test::MakeRankInfo(
+            rankId, rankId, rankId,
+            {
+                test::MakeRankLevel(0, firstMesh ? "srv_0" : "srv_1", NetType::TOPO_FILE_DESC, {meshAddr}),
+                test::MakeRankLevel(TARGET_LAYER, TARGET_INST_ID, NetType::CLOS, {test::MakeAddress(ip, {"1/0"})}),
+                test::MakeRankLevel(interLayer, "cluster", NetType::CLOS, {test::MakeAddress(ip, {"2/0"})}),
+            });
+        rank.logicSuperPodId = firstMesh ? "A" : "B";
+        ranks.push_back(std::move(rank));
+    }
+    auto table = test::MakeRankTable(ranks);
+    ASSERT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0, ""), HCCL_SUCCESS);
+    ASSERT_TRUE(hccl::PhyTopoBuilder::IsUbxClosSplit());
+    EXPECT_EQ(table.logicSuperPodSplitLayer, TARGET_LAYER);
+    const std::map<RankId, std::string> expectedGroups
+        = {{RANK_0, "A"}, {RANK_1, "A"}, {RANK_2, "B"}, {RANK_3, "B"}, {lastRank, "B"}};
+    EXPECT_EQ(table.logicSuperPodGroupIds, expectedGroups);
+    ASSERT_EQ(table.ranks.size(), ranks.size());
+    for (const auto& rank : table.ranks) {
+        SCOPED_TRACE(rank.rankId);
+        EXPECT_TRUE(rank.logicSuperPodId.empty());
+        const bool firstMesh = rank.rankId < RANK_2;
+        ASSERT_EQ(rank.rankLevelInfos.size(), 3U);
+        EXPECT_EQ(rank.rankLevelInfos[0].netLayer, 0U);
+        EXPECT_EQ(rank.rankLevelInfos[0].netInstId, firstMesh ? "srv_0" : "srv_1");
+        EXPECT_EQ(rank.rankLevelInfos[1].netLayer, TARGET_LAYER);
+        EXPECT_EQ(rank.rankLevelInfos[1].netInstId, TARGET_INST_ID + (firstMesh ? "_A" : "_B"));
+        EXPECT_EQ(rank.rankLevelInfos[2].netLayer, interLayer);
+        EXPECT_EQ(rank.rankLevelInfos[2].netInstId, "cluster");
+    }
+}
+
+TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_350LMergesUbTpUplink_Expect_SplitLayer0)
+{
+    constexpr u32 interLayer = 3;
+    topoPath_ = topoDir_ + "/atlas_850_3.json";
+    ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, Make350LSuperpodTopo(LinkProtocol::UB_TP, interLayer)));
+    auto table = MakeSuperpodTable({}, interLayer);
+    table.SetSource(RankTableSource::ROOTINFO);
+    const auto* bridge = GetRankGraphBuilderBridge();
+    ASSERT_NE(bridge, nullptr);
+    RankGraphBuildResult baseline;
+    ASSERT_EQ(bridge->buildFromRankTable(table, topoPath_, RANK_2, "", baseline), HCCL_SUCCESS);
+    ASSERT_TRUE(hccl::PhyTopoBuilder::IsUbxClosSplit());
+    ASSERT_NE(baseline.rankGraph, nullptr);
+    ASSERT_FALSE(baseline.rankGraph->GetPaths(0, RANK_2, RANK_3).empty());
+
+    for (auto& rank : table.ranks) {
+        rank.logicSuperPodId = rank.rankId == RANK_3 ? "B" : "A";
+    }
+    RankGraphBuildResult built;
+    ASSERT_EQ(bridge->buildFromRankTable(table, topoPath_, RANK_2, "", built), HCCL_SUCCESS);
+    ASSERT_NE(built.rankGraph, nullptr);
+    EXPECT_EQ(built.rankTableInfo.logicSuperPodSplitLayer, 0U);
+    EXPECT_TRUE(built.rankGraph->GetPaths(0, RANK_2, RANK_3).empty());
+    EXPECT_FALSE(built.rankGraph->GetPaths(0, RANK_0, RANK_1).empty());
+    const auto* groupA = built.rankGraph->GetNetInstanceByNetInstId(0, TARGET_INST_ID + "_A");
+    ASSERT_NE(groupA, nullptr);
+    EXPECT_EQ(groupA->GetRankSize(), 3U);
+    EXPECT_EQ(built.rankTableInfo.ranks[RANK_3].rankLevelInfos.front().netInstId, TARGET_INST_ID + "_B");
+}
+
+TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_RankTableStartsAtL1FullmeshWithGap_Expect_SkipRewrite)
+{
+    auto table = MakeSuperpodTable({{RANK_0, "A"}, {RANK_2, "A"}});
+    for (auto& rank : table.ranks) {
+        rank.rankLevelInfos.erase(rank.rankLevelInfos.begin());
+    }
+    auto topo = MakeSuperpodTopo();
+    for (auto& edge : topo.edges.at(TARGET_LAYER)) {
+        edge.topoType = Hccl::TopoType::MESH_1D;
+    }
+    ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, topo));
+    ASSERT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0, ""), HCCL_SUCCESS);
+    EXPECT_EQ(table.logicSuperPodSplitLayer, MAX_NET_LAYER);
+    EXPECT_TRUE(table.logicSuperPodGroupIds.empty());
+    EXPECT_EQ(table.ranks[RANK_0].rankLevelInfos.front().netInstId, TARGET_INST_ID);
+}
+
+TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_NoLowestLayer_Expect_OriginalTable)
+{
+    auto table = MakeSuperpodTable({{RANK_0, "A"}, {RANK_2, "B"}});
+    ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, MakeSuperpodTopo()));
+    const auto expectSkip = [&](RankId myRank, const char* selection) {
+        SCOPED_TRACE(testing::Message() << "myRank=" << myRank << ", selection=" << selection);
+        EXPECT_EQ(SetLogicSuperPodId(table, topoPath_, myRank, selection), HCCL_SUCCESS);
+        EXPECT_EQ(table.ranks[RANK_0].logicSuperPodId, "A");
+        EXPECT_EQ(table.ranks[RANK_2].logicSuperPodId, "B");
+        EXPECT_TRUE(table.logicSuperPodGroupIds.empty());
+        EXPECT_EQ(table.logicSuperPodSplitLayer, MAX_NET_LAYER);
+    };
+
+    expectSkip(static_cast<RankId>(table.rankCount), "1");
+    table.ranks[RANK_0].rankLevelInfos.clear();
+    expectSkip(RANK_0, "1");
+    ASSERT_GT(table.ranks[RANK_2].rankLevelInfos.size(), TARGET_LAYER);
+    EXPECT_EQ(table.ranks[RANK_2].rankLevelInfos[TARGET_LAYER].netInstId, TARGET_INST_ID);
+    for (auto& rank : table.ranks) {
+        rank.rankLevelInfos.clear();
+    }
+    expectSkip(RANK_0, "");
+}
+
+TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_L0ClosThroughFabricHasGap_Expect_Success)
+{
+    auto table = MakeSuperpodTable({{RANK_0, "A"}, {RANK_2, "A"}});
+    auto topo = MakeSuperpodTopo();
+    auto& layer0Edges = topo.edges.at(0);
+    layer0Edges.clear();
+    for (auto& rank : table.ranks) {
+        rank.rankLevelInfos.front().netInstId = "srv_0";
+        layer0Edges.push_back(test::MakeEdge(0, LinkType::PEER2NET, rank.localId, {"0/0"}));
+    }
+    ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, topo));
+
+    EXPECT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0, ""), HCCL_SUCCESS);
+    EXPECT_EQ(table.logicSuperPodSplitLayer, TARGET_LAYER);
+}
+
+TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_LowestLayerPortsDoNotMatch_Expect_Rewrite)
+{
+    auto table = MakeSuperpodTable({{RANK_0, "A"}, {RANK_2, "A"}});
+    table.SetSource(RankTableSource::ROOTINFO);
+    auto topo = MakeSuperpodTopo();
+    for (auto& edge : topo.edges.at(TARGET_LAYER)) {
+        edge.topoType = Hccl::TopoType::MESH_1D;
+    }
+    table.ranks[RANK_2].rankLevelInfos[TARGET_LAYER]
+        = test::MakeRankLevel(TARGET_LAYER, TARGET_INST_ID, NetType::CLOS, {test::MakeAddress("192.0.2.12", {"1/9"})});
+    ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, topo));
+    const auto* bridge = GetRankGraphBuilderBridge();
+    ASSERT_NE(bridge, nullptr);
+    RankGraphBuildResult built;
+    ASSERT_EQ(bridge->buildFromRankTable(table, topoPath_, RANK_0, "1,2", built), HCCL_SUCCESS);
+    EXPECT_EQ(built.rankTableInfo.logicSuperPodSplitLayer, TARGET_LAYER);
+    EXPECT_EQ(built.rankTableInfo.ranks[RANK_2].rankLevelInfos[TARGET_LAYER].netInstId, TARGET_INST_ID + "_A");
 }
 
 TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_NonRootInfo_Expect_NoRewrite)
@@ -2330,8 +2679,7 @@ TEST_F(SetLogicSuperPodIdTest, Ut_Apply_When_TopoFileMissing_Expect_ErrorPropaga
     RankTableInfo table = MakeSuperpodTable({{RANK_0, "A"}, {RANK_1, "A"}});
     const RankTableInfo before = table;
 
-    ASSERT_EQ(std::remove(topoPath_.c_str()), 0);
-    EXPECT_EQ(SetLogicSuperPodId(table, topoPath_), HCCL_E_PARA);
+    EXPECT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0, ""), HCCL_E_PARA);
     EXPECT_EQ(table.ranks[0].rankLevelInfos[1].netInstId, before.ranks[0].rankLevelInfos[1].netInstId);
     EXPECT_FALSE(table.ranks[0].logicSuperPodId.empty()); // 未消费
     EXPECT_EQ(table.logicSuperPodSplitLayer, before.logicSuperPodSplitLayer);

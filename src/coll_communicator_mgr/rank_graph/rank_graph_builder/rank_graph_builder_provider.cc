@@ -12,8 +12,10 @@
 
 #include <algorithm>
 #include <exception>
+#include <map>
 #include <new>
 #include <set>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -51,7 +53,6 @@ namespace {
             }
             auto& sourcePorts = portsByLocalId[edge.localA];
             sourcePorts.insert(edge.localAPorts.begin(), edge.localAPorts.end());
-            // PEER2PEER的B端也是设备；PEER2NET只收集A端设备的端口。
             if (edge.linkType == LinkType::PEER2PEER) {
                 auto& targetPorts = portsByLocalId[edge.localB];
                 targetPorts.insert(edge.localBPorts.begin(), edge.localBPorts.end());
@@ -83,6 +84,140 @@ namespace {
             }
         }
         return false;
+    }
+
+    // localId → topoInstId → 最低层 1DMESH 实例的设备端口。
+    using FullmeshPortsByLocalId
+        = std::unordered_map<LocalId, std::unordered_map<u32, std::unordered_set<std::string>>>;
+
+    FullmeshPortsByLocalId CollectFullmeshPorts(const hccl::TopoInfo& topoInfo, u32 lowestLayer)
+    {
+        const auto layerEdges = topoInfo.edges.find(lowestLayer);
+        if (layerEdges == topoInfo.edges.end()) {
+            return {};
+        }
+
+        FullmeshPortsByLocalId fullmeshPorts;
+        for (const auto& edge : layerEdges->second) {
+            if (edge.topoType != TopoType::MESH_1D) {
+                continue;
+            }
+            auto& portsA = fullmeshPorts[edge.localA][edge.topoInstId];
+            portsA.insert(edge.localAPorts.begin(), edge.localAPorts.end());
+            if (edge.linkType == LinkType::PEER2PEER) {
+                auto& portsB = fullmeshPorts[edge.localB][edge.topoInstId];
+                portsB.insert(edge.localBPorts.begin(), edge.localBPorts.end());
+            }
+        }
+        return fullmeshPorts;
+    }
+
+    // 检查当前 rank 在这一层是否有端口属于该 1DMESH 实例。
+    bool RankHasPortInFullmeshInstance(
+        const Hccl::RankLevelInfo& rankLayer, const std::unordered_set<std::string>& fullmeshInstPorts)
+    {
+        for (const auto& portAddr : rankLayer.portAddrMap) {
+            if (fullmeshInstPorts.count(portAddr.first) != 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    HcclResult ResolveLowestLayer(
+        const std::vector<Hccl::RankLevelInfo>& levels, const RankGraphBuilder::LayerSelector& selector,
+        u32& lowestLayer)
+    {
+        u32 availableLayers = 0;
+        for (const auto& level : levels) {
+            if (level.netLayer < MAX_NET_LAYER) {
+                availableLayers |= 1U << level.netLayer;
+            }
+        }
+        if (availableLayers == 0) {
+            return HCCL_SUCCESS;
+        }
+        u32 selectedLayers = 0;
+        CHK_RET(selector(availableLayers, selectedLayers));
+        for (lowestLayer = 0; lowestLayer < MAX_NET_LAYER; ++lowestLayer) {
+            if ((selectedLayers & (1U << lowestLayer)) != 0) {
+                break;
+            }
+        }
+        return HCCL_SUCCESS;
+    }
+
+    HcclResult GetLowestSelectedLayer(
+        const RankTableInfo& table, RankId myRank, const RankGraphBuilder::LayerSelector& selector, u32& lowestLayer)
+    {
+        lowestLayer = MAX_NET_LAYER;
+        if (!selector) {
+            // RootInfo 解析时 ReadLevelList 已校验层号严格递增，每个 rank 的首层就是其最低层。
+            for (const auto& rank : table.ranks) {
+                if (rank.rankLevelInfos.empty()) {
+                    continue;
+                }
+                lowestLayer = std::min(lowestLayer, rank.rankLevelInfos.front().netLayer);
+                if (lowestLayer == 0) {
+                    break;
+                }
+            }
+            return HCCL_SUCCESS;
+        }
+
+        if (myRank < 0 || static_cast<size_t>(myRank) >= table.ranks.size()) {
+            return HCCL_SUCCESS;
+        }
+        return ResolveLowestLayer(table.ranks[myRank].rankLevelInfos, selector, lowestLayer);
+    }
+
+    bool IsLogicSuperPodRankSequenceConsecutive(
+        const RankTableInfo& rankTable, const hccl::TopoInfo& topoInfo, u32 lowestLayer)
+    {
+        const auto fullmeshPorts = CollectFullmeshPorts(topoInfo, lowestLayer);
+        if (fullmeshPorts.empty()) {
+            return true;
+        }
+        // (netInstId, topoInstId, logicSuperPodId) → 该组的 rank ID 列表。
+        std::map<std::tuple<std::string, u32, std::string>, std::vector<u32>> rankIdsByFullmeshAndLogicSuperPod;
+        for (const auto& rank : rankTable.ranks) {
+            const auto devicePorts = fullmeshPorts.find(rank.localId);
+            if (rank.logicSuperPodId.empty() || devicePorts == fullmeshPorts.end()) {
+                continue;
+            }
+            const auto& levels = rank.rankLevelInfos;
+            const auto level
+                = std::find_if(levels.begin(), levels.end(), [lowestLayer](const Hccl::RankLevelInfo& info) {
+                      return info.netLayer == lowestLayer;
+                  });
+            if (level == levels.end()) {
+                continue;
+            }
+            for (const auto& [topoInstId, fullmeshInstPorts] : devicePorts->second) {
+                if (RankHasPortInFullmeshInstance(*level, fullmeshInstPorts)) {
+                    rankIdsByFullmeshAndLogicSuperPod[{level->netInstId, topoInstId, rank.logicSuperPodId}].push_back(
+                        rank.rankId);
+                }
+            }
+        }
+
+        for (auto& [group, rankIds] : rankIdsByFullmeshAndLogicSuperPod) {
+            std::sort(rankIds.begin(), rankIds.end());
+            for (size_t i = 1; i < rankIds.size(); ++i) {
+                const u32 previousRankId = rankIds[i - 1];
+                const u32 currentRankId = rankIds[i];
+                if (currentRankId - previousRankId != 1) {
+                    const auto& [netInstId, topoInstId, logicId] = group;
+                    HCCL_RUN_WARNING(
+                        "[%s] non-consecutive rank IDs [%u, %u] in netLayer[%u] netInstId[%s] fullmesh topoInstId[%u] "
+                        "logicSuperPodId[%s]",
+                        __func__, previousRankId, currentRankId, lowestLayer, netInstId.c_str(), topoInstId,
+                        logicId.c_str());
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     // 收集目标层追加逻辑ID后的新实例ID并检查长度。
@@ -198,8 +333,8 @@ HcclResult RewriteSuperPodNetInstId(RankTableInfo& rankTable, u32 physicalSuperP
     return HCCL_SUCCESS;
 }
 
-// 找到物理超节点层，并在该层实例ID后追加逻辑ID。
-HcclResult SetLogicSuperPodId(RankTableInfo& rankTable, const std::string& topoPath)
+HcclResult
+SetLogicSuperPodId(RankTableInfo& rankTable, const std::string& topoPath, RankId myRank, const char* netLayerExpression)
 {
     bool hasLogicId = false;
     for (const auto& rankInfo : rankTable.ranks) {
@@ -212,11 +347,40 @@ HcclResult SetLogicSuperPodId(RankTableInfo& rankTable, const std::string& topoP
         return HCCL_SUCCESS;
     }
 
+    RankGraphBuilder::LayerSelector selector;
+    if (netLayerExpression[0] != '\0') {
+        hccl::NetLayerSelection selection;
+        CHK_RET(hccl::ReadNetLayerSelection(netLayerExpression, selection));
+        selector = [selection](u32 available, u32& effective) {
+            return selection.Resolve(available, effective);
+        };
+    }
     CHK_RET(hccl::PhyTopoBuilder::GetInstance().Build(topoPath));
     std::shared_ptr<hccl::TopoInfo> topoInfo = hccl::PhyTopoBuilder::GetInstance().GetTopoInfo();
     if (topoInfo == nullptr) {
         HCCL_ERROR("[%s] GetTopoInfo returns nullptr, topoPath[%s]", __func__, topoPath.c_str());
         return HCCL_E_PTR;
+    }
+    u32 lowestLayer = MAX_NET_LAYER;
+    CHK_RET(GetLowestSelectedLayer(rankTable, myRank, selector, lowestLayer));
+    std::unique_ptr<RankTableInfo> restoredTable;
+    if (lowestLayer != MAX_NET_LAYER && hccl::PhyTopoBuilder::IsUbxClosSplit()) {
+        // 350L 各 L0 mesh 组的 rank 数相同时，L1 会合入 L0，因此按建图后选用的最低层检查 rank ID 是否连续。
+        RankGraphBuilder physicalBuilder(selector);
+        auto physicalGraph = physicalBuilder.Build(rankTable, topoPath, myRank);
+        CHK_PTR_NULL(physicalGraph);
+        restoredTable = physicalBuilder.GetRankTableInfo();
+        CHK_PTR_NULL(restoredTable);
+        CHK_RET(GetLowestSelectedLayer(*restoredTable, myRank, selector, lowestLayer));
+    }
+
+    auto& table = restoredTable ? *restoredTable : rankTable;
+    if (lowestLayer == MAX_NET_LAYER || !IsLogicSuperPodRankSequenceConsecutive(table, *topoInfo, lowestLayer)) {
+        const char* reason = lowestLayer == MAX_NET_LAYER ? "no lowest network layer" : "non-consecutive rank IDs";
+        HCCL_RUN_WARNING(
+            "[%s] ignore HCCL_LOGIC_SUPERPOD_ID for this communicator: %s, rank[%d], keep original rank table",
+            __func__, reason, myRank);
+        return HCCL_SUCCESS;
     }
 
     u32 physicalSuperPodLayer = MAX_NET_LAYER;
@@ -231,8 +395,16 @@ HcclResult SetLogicSuperPodId(RankTableInfo& rankTable, const std::string& topoP
         HCCL_WARNING("[%s] no net layer registered in table, keep original table and skip rewrite", __func__);
         return HCCL_SUCCESS;
     }
-    ret = RewriteSuperPodNetInstId(rankTable, physicalSuperPodLayer);
+    // 如果要拆分的 L1 已经合入 L0，就在 L0 改写实例 ID。
+    if (restoredTable && physicalSuperPodLayer == 1
+        && table.ranks.front().rankLevelInfos.size() < rankTable.ranks.front().rankLevelInfos.size()) {
+        physicalSuperPodLayer = 0;
+    }
+    ret = RewriteSuperPodNetInstId(table, physicalSuperPodLayer);
     CHK_PRT_RET(ret != HCCL_SUCCESS, HCCL_ERROR("[%s] RewriteSuperPodNetInstId failed, ret[%d]", __func__, ret), ret);
+    if (restoredTable) {
+        rankTable = std::move(*restoredTable);
+    }
     return HCCL_SUCCESS;
 }
 
@@ -334,10 +506,10 @@ namespace {
 
     std::unique_ptr<RankGraph> BuildRankGraphWithLogicSuperPodId(
         RankGraphBuilder& rankGraphBuilder, const RankTableInfo& rankTable, const std::string& topoPath, RankId myRank,
-        HcclResult& logicRet)
+        const char* netLayerExpression, HcclResult& logicRet)
     {
         RankTableInfo inputTable = rankTable;
-        logicRet = SetLogicSuperPodId(inputTable, topoPath);
+        logicRet = SetLogicSuperPodId(inputTable, topoPath, myRank, netLayerExpression);
         if (logicRet != HCCL_SUCCESS) {
             HCCL_ERROR("[%s] SetLogicSuperPodId failed, myRank[%d], ret[%d]", __func__, myRank, logicRet);
             return nullptr;
@@ -361,9 +533,11 @@ namespace {
         HcclResult logicRet = HCCL_SUCCESS;
         HcclResult ret = RunBuild(
             __func__,
-            [&rankTable, &topoPath, myRank, needsLogicSuperPodRewrite, &logicRet](RankGraphBuilder& rankGraphBuilder) {
+            [&rankTable, &topoPath, myRank, needsLogicSuperPodRewrite, &logicRet,
+             netLayerExpression](RankGraphBuilder& rankGraphBuilder) {
                 if (needsLogicSuperPodRewrite) {
-                    return BuildRankGraphWithLogicSuperPodId(rankGraphBuilder, rankTable, topoPath, myRank, logicRet);
+                    return BuildRankGraphWithLogicSuperPodId(
+                        rankGraphBuilder, rankTable, topoPath, myRank, netLayerExpression, logicRet);
                 }
                 return rankGraphBuilder.Build(rankTable, topoPath, myRank);
             },

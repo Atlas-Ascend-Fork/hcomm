@@ -215,7 +215,8 @@ FindSuperPodLayer(const RankTableInfo& rankTable, const hccl::TopoInfo& topoInfo
 HcclResult RewriteSuperPodNetInstId(RankTableInfo& rankTable, u32 physicalSuperPodLayer);
 
 // 建图前查找物理超节点层，并按逻辑ID改写该层实例ID。
-HcclResult SetLogicSuperPodId(RankTableInfo& rankTable, const std::string& topoPath);
+HcclResult SetLogicSuperPodId(
+    RankTableInfo& rankTable, const std::string& topoPath, RankId myRank, const char* netLayerExpression);
 
 std::shared_ptr<NetInstance> GetOrCreateNetInstance(
     u32 netLayer, const string& netInstId, NetType type, Level2Id2NetInst& netInsts, RankGraph* rankGraph);
