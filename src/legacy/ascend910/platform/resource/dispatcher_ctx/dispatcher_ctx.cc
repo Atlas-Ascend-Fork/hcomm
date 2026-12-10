@@ -36,14 +36,14 @@ HcclResult DispatcherCtx::Init()
         if ((deviceType_ == DevType::DEV_TYPE_910B) && GetExternalInputHcclEnableFfts()) {
             CHK_PRT_CONT(
                 GetWorkflowMode() == HcclWorkflowMode::HCCL_WORKFLOW_MODE_OP_BASE && !GetExternalInputHcclAicpuUnfold(),
-                HCCL_RUN_INFO("[DispatcherCtx][Init] Will use FFTS mode."));
+                HCCL_INFO("[DispatcherCtx][Init] Will use FFTS mode."));
             type = CtxDispatcherType::DISPATCHER_FFTS;
         } else {
-            HCCL_RUN_INFO("[DispatcherCtx][Init] Will use NORMAL mode.");
+            HCCL_INFO("[DispatcherCtx][Init] Will use NORMAL mode.");
             type = CtxDispatcherType::DISPATCHER_NORMAL;
         }
     } else { // 如果是device侧 那么默认aicpu
-        HCCL_RUN_INFO("[DispatcherCtx][Init] Will use AICPU mode.");
+        HCCL_INFO("[DispatcherCtx][Init] Will use AICPU mode.");
         type = CtxDispatcherType::DISPATCHER_AICPU;
     }
     CHK_RET(DispatcherInit(type, devicePhyId_, &dispatcher_));
