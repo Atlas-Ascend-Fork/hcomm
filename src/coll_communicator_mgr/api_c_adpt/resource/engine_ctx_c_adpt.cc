@@ -40,8 +40,6 @@ HcclResult HcclEngineCtxCreate(HcclComm comm, const char* ctxTag, CommEngine eng
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
     HCCLV2_FUNC_RUN([&]() -> HcclResult {
         auto* hcclComm = static_cast<hccl::hcclComm*>(comm);
-        std::string commId = hcclComm->GetIdentifier();
-        HCCL_RUN_INFO("Entry-HcclEngineCtxCreate:comm[%s]", commId.c_str());
         hccl::CollComm* collComm = hcclComm->GetCollComm();
         CHK_PTR_NULL(collComm);
         auto myRank = collComm->GetMyRank();
@@ -155,8 +153,6 @@ HcclResult HcclEngineCtxCopy(
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
     HCCLV2_FUNC_RUN([&]() -> HcclResult {
         auto* hcclComm = static_cast<hccl::hcclComm*>(comm);
-        std::string commId = hcclComm->GetIdentifier();
-        HCCL_RUN_INFO("Entry-%s:comm[%s]", __func__, commId.c_str());
         hccl::CollComm* collComm = hcclComm->GetCollComm();
         CHK_PTR_NULL(collComm);
         auto myRank = collComm->GetMyRank();
@@ -217,8 +213,6 @@ HcclResult HcclEngineCtxDestroy(HcclComm comm, const char* ctxTag, CommEngine en
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
     HCCLV2_FUNC_RUN([&]() -> HcclResult {
         auto* hcclComm = static_cast<hccl::hcclComm*>(comm);
-        std::string commId = hcclComm->GetIdentifier();
-        HCCL_RUN_INFO("Entry-%s:comm[%s]", __func__, commId.c_str());
         hccl::CollComm* collComm = hcclComm->GetCollComm();
         CHK_PTR_NULL(collComm);
         auto myRank = collComm->GetMyRank();
