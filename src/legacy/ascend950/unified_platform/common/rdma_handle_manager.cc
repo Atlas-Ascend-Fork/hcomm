@@ -317,10 +317,11 @@ HcclResult RdmaHandleManager::GetEndpointFeatureCapability(RdmaHandle rdmaHandle
     }
 
     EndpointFeatureCapability cap{};
-    cap.ndaSupported = ((rdevAttr.extCap & HCCP_EXT_CAP_DEV_NDA) != 0);
-    cap.ndrSupported = ((rdevAttr.extCap & HCCP_EXT_CAP_DEV_NDR) != 0);
-    cap.ndaInlineReduceSupported = ((rdevAttr.extCap & HCCP_EXT_CAP_DEV_NDA_INLINE_REDUCE) != 0);
-    cap.ndrInlineReduceSupported = ((rdevAttr.extCap & HCCP_EXT_CAP_DEV_NDR_INLINE_REDUCE) != 0);
+    const uint32_t extCap = rdevAttr.extCap;
+    cap.ndaSupported = ((extCap & static_cast<uint32_t>(HCCP_EXT_CAP_DEV_NDA)) != 0);
+    cap.ndrSupported = ((extCap & static_cast<uint32_t>(HCCP_EXT_CAP_DEV_NDR)) != 0);
+    cap.ndaInlineReduceSupported = ((extCap & static_cast<uint32_t>(HCCP_EXT_CAP_DEV_NDA_INLINE_REDUCE)) != 0);
+    cap.ndrInlineReduceSupported = ((extCap & static_cast<uint32_t>(HCCP_EXT_CAP_DEV_NDR_INLINE_REDUCE)) != 0);
 
     // 仅在底层查询成功时才缓存，后续同 handle 查询直接复用
     endpointFeatureCapabilityMap[rdmaHandle] = cap;
