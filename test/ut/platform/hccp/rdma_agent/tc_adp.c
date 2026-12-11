@@ -28,6 +28,7 @@
 #include "ra_hdc_tlv.h"
 #include "ra_hdc_ctx.h"
 #include "ra_hdc_async_ctx.h"
+#include "ra_rs_err.h"
 #include "errno.h"
 #undef TOKEN_RATE
 #define TOKEN_RATE
@@ -914,6 +915,127 @@ void TcRaRsSendWrListExt()
     RaRsSendWrListExt(inBuf, outBuf, &outLen, &opResult, rcvBufLen);
 
     TcRaRsSendWrListExtV2();
+}
+
+static int gTcWrlistCallocCnt = 0;
+static void* gTcWrlistFakeWrRsp = NULL;
+
+extern void mocker_u64_invoke(stub_u64_fn_t sh, stub_u64_fn_t th, int most);
+
+/* 第一次 calloc（wrRsp）返回预分配的真实堆指针，第二次 calloc（wrList）返回 NULL。
+ * 使用 mocker_u64_invoke 避免 64 位返回值被截断；stub 内不再调用 calloc，避免被 mock 递归拦截。 */
+static long unsigned int TcWrlistCallocFailSecond(unsigned long num, unsigned long size)
+{
+    (void)num;
+    (void)size;
+    gTcWrlistCallocCnt++;
+    if (gTcWrlistCallocCnt == 1) {
+        return (long unsigned int)gTcWrlistFakeWrRsp;
+    }
+    return 0;
+}
+
+typedef int (*TcWrlistHandler)(char*, char*, int*, int*, int);
+
+/* handler 约定：传输层成功一律 return 0，业务错误码必须写入 *opResult */
+static void TcRaRsWrlistCheckErrPath(TcWrlistHandler handler, char* inBuf, char* outBuf, int rcvBufLen)
+{
+    int outLen = 0;
+    int opResult = 0;
+    int ret;
+
+    /* A 类：wrList calloc 失败 */
+    mocker_clean();
+    gTcWrlistCallocCnt = 0;
+    gTcWrlistFakeWrRsp = malloc(sizeof(struct SendWrRsp));
+    mocker_u64_invoke((stub_u64_fn_t)calloc, (stub_u64_fn_t)TcWrlistCallocFailSecond, 2);
+    ret = handler(inBuf, outBuf, &outLen, &opResult, rcvBufLen);
+    mocker_clean();
+    gTcWrlistFakeWrRsp = NULL; /* handler 内部已 free */
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(opResult, -ENOMEM);
+
+    /* B 类：回包 memcpy_s 失败 */
+    opResult = 0;
+    mocker_clean();
+    mocker((stub_fn_t)RsSendWrlist, 1, 0);
+    mocker((stub_fn_t)memcpy_s, 1, -1);
+    ret = handler(inBuf, outBuf, &outLen, &opResult, rcvBufLen);
+    mocker_clean();
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(opResult, -ESAFEFUNC);
+}
+
+void TcRaRsSendWrListErrPath()
+{
+    int rcvBufLen = (int)(sizeof(struct MsgHead) + sizeof(union OpSendWrlistData));
+    char* inBuf = calloc(1, rcvBufLen);
+    char* outBuf = calloc(1, rcvBufLen);
+    struct MsgHead* head = (struct MsgHead*)inBuf;
+    union OpSendWrlistData* data = (union OpSendWrlistData*)(inBuf + sizeof(struct MsgHead));
+
+    head->opcode = RA_RS_SEND_WRLIST;
+    head->msgDataLen = (unsigned int)sizeof(union OpSendWrlistData);
+    data->txData.sendNum = 1;
+
+    TcRaRsWrlistCheckErrPath(RaRsSendWrList, inBuf, outBuf, rcvBufLen);
+
+    free(outBuf);
+    free(inBuf);
+}
+
+void TcRaRsSendWrListV2ErrPath()
+{
+    int rcvBufLen = (int)(sizeof(struct MsgHead) + sizeof(union OpSendWrlistDataV2));
+    char* inBuf = calloc(1, rcvBufLen);
+    char* outBuf = calloc(1, rcvBufLen);
+    struct MsgHead* head = (struct MsgHead*)inBuf;
+    union OpSendWrlistDataV2* data = (union OpSendWrlistDataV2*)(inBuf + sizeof(struct MsgHead));
+
+    head->opcode = RA_RS_SEND_WRLIST_V2;
+    head->msgDataLen = (unsigned int)sizeof(union OpSendWrlistDataV2);
+    data->txData.sendNum = 1;
+
+    TcRaRsWrlistCheckErrPath(RaRsSendWrListV2, inBuf, outBuf, rcvBufLen);
+
+    free(outBuf);
+    free(inBuf);
+}
+
+void TcRaRsSendWrListExtErrPath()
+{
+    int rcvBufLen = (int)(sizeof(struct MsgHead) + sizeof(union OpSendWrlistDataExt));
+    char* inBuf = calloc(1, rcvBufLen);
+    char* outBuf = calloc(1, rcvBufLen);
+    struct MsgHead* head = (struct MsgHead*)inBuf;
+    union OpSendWrlistDataExt* data = (union OpSendWrlistDataExt*)(inBuf + sizeof(struct MsgHead));
+
+    head->opcode = RA_RS_SEND_WRLIST_EXT;
+    head->msgDataLen = (unsigned int)sizeof(union OpSendWrlistDataExt);
+    data->txData.sendNum = 1;
+
+    TcRaRsWrlistCheckErrPath(RaRsSendWrListExt, inBuf, outBuf, rcvBufLen);
+
+    free(outBuf);
+    free(inBuf);
+}
+
+void TcRaRsSendWrListExtV2ErrPath()
+{
+    int rcvBufLen = (int)(sizeof(struct MsgHead) + sizeof(union OpSendWrlistDataExtV2));
+    char* inBuf = calloc(1, rcvBufLen);
+    char* outBuf = calloc(1, rcvBufLen);
+    struct MsgHead* head = (struct MsgHead*)inBuf;
+    union OpSendWrlistDataExtV2* data = (union OpSendWrlistDataExtV2*)(inBuf + sizeof(struct MsgHead));
+
+    head->opcode = RA_RS_SEND_WRLIST_EXT_V2;
+    head->msgDataLen = (unsigned int)sizeof(union OpSendWrlistDataExtV2);
+    data->txData.sendNum = 1;
+
+    TcRaRsWrlistCheckErrPath(RaRsSendWrListExtV2, inBuf, outBuf, rcvBufLen);
+
+    free(outBuf);
+    free(inBuf);
 }
 
 void TcRaRsSendNormalWrlist()
