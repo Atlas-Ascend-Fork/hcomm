@@ -318,6 +318,10 @@ void CcuConnection::ResetRequestCtxs()
 
     remoteJettyHandlePtrs.clear();
     remoteJettyHandlePtrs.resize(jettyNum);
+
+    for (auto& ctx : importJettyCtxs) {
+        ctx.reqCompleted = false;
+    }
 }
 
 HcclResult CcuConnection::StartImportJettyRequest(uint32_t jettyIndex, RequestHandle& reqHandle)
@@ -343,9 +347,12 @@ HcclResult CcuConnection::CheckRequestResults(bool& result)
         return HcclResult::HCCL_SUCCESS;
     }
 
-    // 检查所有下发异步请求是否完成
-    vector<size_t> completedReqs;
+    // 检查所有下发异步请求是否完成，已完成的立即回填 outParam 以便析构时正确释放
     for (size_t i = 0; i < reqHandles.size(); i++) {
+        // reqCompleted 表示该 import 已完成并回填，跳过避免重复查询
+        if (importJettyCtxs[i].reqCompleted) {
+            continue;
+        }
         ReqHandleResult reqResult = HrtRaGetAsyncReqResult(reqHandles[i]);
         if (reqResult == ReqHandleResult::NOT_COMPLETED) {
             continue;
@@ -356,17 +363,19 @@ HcclResult CcuConnection::CheckRequestResults(bool& result)
             return HcclResult::HCCL_E_INTERNAL;
         }
 
-        // 记录已完成的reqHandles
-        completedReqs.push_back(i);
+        // 立即回填已完成 import 的 outParam，避免部分完成时析构泄漏远端 jetty handle
+        auto& outParam = importJettyCtxs[i].outParam;
+        struct QpImportInfoT* infoPtr = reinterpret_cast<QpImportInfoT*>(reqDataBuffers[i].data());
+        outParam.handle = reinterpret_cast<TargetJettyHandle>(remoteJettyHandlePtrs[i]);
+        outParam.targetJettyVa = infoPtr->out.ub.tjettyHandle; // 该信息当前未使用
+        outParam.tpn = infoPtr->out.ub.tpn;
+        importJettyCtxs[i].reqCompleted = true;
     }
 
-    // 删除已完成的reqHandles，避免重复查询
-    for (int i = completedReqs.size() - 1; i >= 0; --i) {
-        reqHandles.erase(reqHandles.begin() + completedReqs[i]);
-    }
-
-    // 检查是否有剩余reqHandles
-    result = reqHandles.size() == 0;
+    // 所有 reqCompleted 为 true 即表示全部完成，不依赖远端句柄值
+    result = std::all_of(importJettyCtxs.begin(), importJettyCtxs.end(), [](const ImportJettyCtx& ctx) {
+        return ctx.reqCompleted;
+    });
     return HcclResult::HCCL_SUCCESS;
 }
 
@@ -382,13 +391,6 @@ void CcuConnection::UpdateExchangeStatus()
         return;
     }
 
-    for (size_t i = 0; i < jettyNum; i++) {
-        auto& outParam = importJettyCtxs[i].outParam;
-        struct QpImportInfoT* infoPtr = reinterpret_cast<QpImportInfoT*>(reqDataBuffers[i].data());
-        outParam.handle = reinterpret_cast<TargetJettyHandle>(remoteJettyHandlePtrs[i]);
-        outParam.targetJettyVa = infoPtr->out.ub.tjettyHandle; // 该信息当前未使用
-        outParam.tpn = infoPtr->out.ub.tpn;
-    }
     isJettyImported = true;
 
     ConfigChannel();

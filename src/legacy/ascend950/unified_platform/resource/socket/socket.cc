@@ -147,7 +147,7 @@ HcclResult Socket::IRecv(void* recvBuf, u64 size, u64& recvSize) const
 void Socket::Destroy()
 {
     isDestroyed = true;
-    EXCEPTION_CATCH(StopListen(), return);
+    EXCEPTION_CATCH(StopListen(), HCCL_ERROR("StopListen Failed"));
     EXCEPTION_CATCH(Close(), return);
 }
 

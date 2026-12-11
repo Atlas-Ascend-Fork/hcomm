@@ -20,6 +20,7 @@
 #include "server_socket/server_socket_mgr.h"
 #include "socket_mgr.h"
 #include "hccp_hdc_manager.h"
+#include "network_api_exception.h"
 #include "rdma_handle_manager.h"
 #include "socket_handle_manager.h"
 #undef protected
@@ -73,7 +74,22 @@ TEST_F(DeviceResetCallbackTest, Ut_When_HccpHdcManagerDeInit_NotInited_Expect_No
 TEST_F(DeviceResetCallbackTest, Ut_When_HccpHdcManagerInitThenDeInit_Expect_InstanceRemoved)
 {
     Hccl::HccpHdcManager::GetInstance().Init(0);
+    EXPECT_EQ(Hccl::HccpHdcManager::GetInstance().GetSet().count(0), 1U);
     Hccl::HccpHdcManager::GetInstance().DeInit(0);
+    EXPECT_EQ(Hccl::HccpHdcManager::GetInstance().GetSet().count(0), 0U);
+}
+
+TEST_F(DeviceResetCallbackTest, Ut_When_HccpHdcManagerDeInitFailed_Expect_InstanceRetained)
+{
+    Hccl::HccpHdcManager::GetInstance().Init(0);
+    EXPECT_EQ(Hccl::HccpHdcManager::GetInstance().GetSet().count(0), 1U);
+
+    MOCKER(Hccl::HrtRaDeInit).stubs().will(throws(std::runtime_error("mock deinit failed")));
+    EXPECT_THROW(Hccl::HccpHdcManager::GetInstance().DeInit(0), Hccl::InternalException);
+
+    // DeInit 失败时 entry 应保留，供 DestroyAll 重试
+    EXPECT_EQ(Hccl::HccpHdcManager::GetInstance().GetSet().count(0), 1U);
+    Hccl::HccpHdcManager::GetInstance().instances.erase(0);
 }
 
 TEST_F(DeviceResetCallbackTest, Ut_When_SocketMgrDeInit_Expect_NoCrash) { hcomm::SocketMgr::DeInit(0); }

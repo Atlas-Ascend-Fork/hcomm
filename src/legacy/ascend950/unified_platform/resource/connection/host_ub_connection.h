@@ -141,6 +141,7 @@ private:
     void ImportJetty();
     void SetImportInfo();
     void ReleaseResource();
+    void UnimportRemoteJettyIfNeeded(TargetJettyHandle& handle, const char* handleName, bool ctxValid);
 
     void ProcessSlices(
         const MemoryBuffer& loc, const MemoryBuffer& rmt,

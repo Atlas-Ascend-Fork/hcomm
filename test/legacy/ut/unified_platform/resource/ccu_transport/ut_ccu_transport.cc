@@ -35,6 +35,18 @@
 
 using namespace Hccl;
 
+static RequestHandle RaUbTpImportJettyAsync_stub(
+    const RdmaHandle rdmaHandle, const HrtRaUbJettyImportedInParam& in, vector<char_t>& out, void*& remQpHandle)
+{
+    struct QpImportInfoT info = {};
+    info.out.ub.tjettyHandle = 0x12345678ULL;
+    info.out.ub.tpn = 1U;
+    out.resize(sizeof(info));
+    memcpy(out.data(), &info, sizeof(info));
+    remQpHandle = reinterpret_cast<void*>(0x1);
+    return static_cast<RequestHandle>(0x1);
+}
+
 class CcuTransportTest : public testing::Test {
 protected:
     static void SetUpTestCase() { std::cout << "CcuTransportTest tests set up." << std::endl; }
@@ -111,6 +123,8 @@ TransportTuple MockMakeCcuTransport(bool allocCkeUnavailFlag, bool allocXnUnavai
         .stubs()
         .will(returnValue(HcclResult::HCCL_E_AGAIN))
         .then(returnValue(HcclResult::HCCL_SUCCESS));
+
+    MOCKER(RaUbTpImportJettyAsync).stubs().will(invoke(RaUbTpImportJettyAsync_stub));
 
     constexpr uint64_t fakeMemAddr = 0x12345678;
 

@@ -1662,6 +1662,10 @@ HrtRaUbLocalMemRegOutParam HrtRaUbLocalMemReg(RdmaHandle handle, const HrtRaUbLo
     HrtRaUbLocalMemRegOutParam out;
     s32 sRet = memcpy_s(out.key, sizeof(out.key), info.out.key.value, info.out.key.size);
     if (sRet != EOK) {
+        ret = RaCtxLmemUnregister(handle, lmemHandle);
+        if (ret != EOK) {
+            HCCL_ERROR("[HrtRaUbLocalMemReg]RaCtxLmemUnregister failed, ret[%d]", ret);
+        }
         MACRO_THROW(InternalException, StringFormat("[HrtRaUbLocalMemReg]memcpy_s failed. sRet[%d]", sRet));
     }
 
@@ -1928,6 +1932,10 @@ HrtRaUbJettyCreatedOutParam HrtRaUbCreateJetty(RdmaHandle handle, const HrtRaUbC
 
     s32 sRet = memcpy_s(out.key, sizeof(out.key), info.key.value, info.key.size);
     if (sRet != EOK) {
+        ret = RaCtxQpDestroy(qpHandle);
+        if (ret != EOK) {
+            HCCL_ERROR("[%s] call RaCtxQpDestroy failed, ret[%d]", __func__, ret);
+        }
         MACRO_THROW(
             InternalException,
             StringFormat("HrtRaUbCreateJetty memcpy_s failed. sRet[%d], params: handle=%p", sRet, handle));
@@ -2787,7 +2795,11 @@ HcclResult HrtRaCreateQpWithCq(
     if (isHdcMode) {
         TRY_CATCH_RETURN(info.qpHandle = HrtRaQpCreate(rdmaHandle, info.flag, info.qpMode));
     } else {
-        CHK_RET(HrtRaNormalQpCreate(rdmaHandle, info));
+        auto ret = HrtRaNormalQpCreate(rdmaHandle, info);
+        if (ret != HCCL_SUCCESS) {
+            (void)HrtRaDestroyCq(rdmaHandle, cq);
+            return ret;
+        }
     }
 
     return HCCL_SUCCESS;

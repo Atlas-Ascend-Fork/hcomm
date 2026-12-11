@@ -63,6 +63,7 @@ private:
         u8 remoteQpKey[HRT_UB_QP_KEY_MAX_LEN]{0};
         HrtRaUbJettyImportedInParam inParam{};
         HrtRaUbJettyImportedOutParam outParam{};
+        bool reqCompleted{false}; // 异步 import 请求是否已完成回填，与 outParam.handle 解耦
     };
 
     CcuConnStatus status{CcuConnStatus::CONN_INVALID};
