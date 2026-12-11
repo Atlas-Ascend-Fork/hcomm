@@ -108,7 +108,7 @@ HcclResult RankGraph::SetInnerRanks(const std::set<RankId>& ranks)
 
 void RankGraph::InitFinish() { initFlag_ = true; }
 
-bool RankGraph::IsBoundaryInFullmeshGroup(const std::map<u32, std::set<RankId>>& groups, RankId prev, RankId cur)
+bool RankGraph::IsBoundaryInFullmeshGroup(const std::map<u32, std::set<LocalId>>& groups, LocalId prev, LocalId cur)
 {
     for (const auto& group : groups) {
         if (group.second.count(prev) > 0 && group.second.count(cur) > 0) {
@@ -118,7 +118,7 @@ bool RankGraph::IsBoundaryInFullmeshGroup(const std::map<u32, std::set<RankId>>&
     return false;
 }
 
-HcclResult RankGraph::BuildLayer1DMeshGroups(u32 netLayer, std::map<u32, std::set<RankId>>& groups) const
+HcclResult RankGraph::BuildLayer1DMeshGroups(u32 netLayer, std::map<u32, std::set<LocalId>>& groups) const
 {
     groups.clear();
     auto phyGraph = hccl::PhyTopo::GetInstance()->GetTopoGraph(netLayer);
@@ -126,36 +126,27 @@ HcclResult RankGraph::BuildLayer1DMeshGroups(u32 netLayer, std::map<u32, std::se
         HCCL_WARNING("[RankGraph][%s] phyTopo graph not found on layer[%u], skip fullmesh groups", __func__, netLayer);
         return HCCL_SUCCESS;
     }
-    std::unordered_map<LocalId, RankId> localId2RankId;
-    for (const auto& entry : peers_) {
-        localId2RankId.emplace(entry.second->GetLocalId(), entry.first);
-    }
-    phyGraph->TraverseNode([&phyGraph, &localId2RankId,
-                            &groups](Hccl::NodeId srcNodeId, const std::shared_ptr<hccl::PhyTopo::Node>& node) {
-        if (node == nullptr || node->GetType() != hccl::PhyTopo::Node::NodeType::PEER) {
-            return;
-        }
-        const auto* outEdges = phyGraph->GetOutEdges(srcNodeId);
-        if (outEdges == nullptr) {
-            return;
-        }
-        for (const auto& dstEdges : *outEdges) {
-            for (const auto& link : dstEdges.second) {
-                if (link == nullptr || link->GetType() != LinkType::PEER2PEER
-                    || link->GetTopoType() != TopoType::MESH_1D) {
-                    continue;
-                }
-                auto srcIt = localId2RankId.find(static_cast<LocalId>(srcNodeId));
-                auto dstIt = localId2RankId.find(static_cast<LocalId>(dstEdges.first));
-                if (srcIt == localId2RankId.end() || dstIt == localId2RankId.end()) {
-                    continue;
-                }
-                auto& members = groups[link->GetTopoInstId()];
-                members.insert(srcIt->second);
-                members.insert(dstIt->second);
+    phyGraph->TraverseNode(
+        [&phyGraph, &groups](Hccl::NodeId srcNodeId, const std::shared_ptr<hccl::PhyTopo::Node>& node) {
+            if (node == nullptr || node->GetType() != hccl::PhyTopo::Node::NodeType::PEER) {
+                return;
             }
-        }
-    });
+            const auto* outEdges = phyGraph->GetOutEdges(srcNodeId);
+            if (outEdges == nullptr) {
+                return;
+            }
+            for (const auto& dstEdges : *outEdges) {
+                for (const auto& link : dstEdges.second) {
+                    if (link == nullptr || link->GetType() != LinkType::PEER2PEER
+                        || link->GetTopoType() != TopoType::MESH_1D) {
+                        continue;
+                    }
+                    auto& members = groups[link->GetTopoInstId()];
+                    members.insert(static_cast<LocalId>(srcNodeId));
+                    members.insert(static_cast<LocalId>(dstEdges.first));
+                }
+            }
+        });
     return HCCL_SUCCESS;
 }
 
@@ -163,8 +154,8 @@ HcclResult
 RankGraph::BuildLayerVirtualGroups(u32 netLayer, bool isNetLayer0, LayerVirtualGroups& view, bool& hasSplit) const
 {
     hasSplit = false;
-    // netLayer0从 PhyTopo 全局物理拓扑构建 MESH_1D 分组映射
-    std::map<u32, std::set<RankId>> fullmeshGroups;
+    // netLayer0 从 PhyTopo 全局物理拓扑构建 MESH_1D 分组映射
+    std::map<u32, std::set<LocalId>> fullmeshGroups;
     if (isNetLayer0) {
         CHK_RET(BuildLayer1DMeshGroups(netLayer, fullmeshGroups));
     }
@@ -177,7 +168,16 @@ RankGraph::BuildLayerVirtualGroups(u32 netLayer, bool isNetLayer0, LayerVirtualG
         std::vector<u32> segment;
         for (RankId rank : ranks) {
             if (!segment.empty() && static_cast<u64>(rank) != static_cast<u64>(segment.back()) + 1) {
-                if (IsBoundaryInFullmeshGroup(fullmeshGroups, segment.back(), rank)) {
+                CHK_PRT_RET(
+                    !HasRank(segment.back()) || !HasRank(rank),
+                    HCCL_ERROR(
+                        "[BuildVirtualGroups] netInst member rank[%u] or rank[%u] absent from peers, myRank[%d], "
+                        "layer[%u]",
+                        segment.back(), static_cast<u32>(rank), myRank_, netLayer),
+                    HCCL_E_PARA);
+                const LocalId prevLocalId = peers_.at(segment.back())->GetLocalId();
+                const LocalId curLocalId = peers_.at(rank)->GetLocalId();
+                if (IsBoundaryInFullmeshGroup(fullmeshGroups, prevLocalId, curLocalId)) {
                     // 边界两侧同属一个 MESH_1D 分组：同一 fullmesh 拓扑内的不连续，放行不切段
                     HCCL_RUN_INFO(
                         "[BuildVirtualGroups] myRank[%d], layer[%u], boundary[%u->%u] in fullmesh group, skip "

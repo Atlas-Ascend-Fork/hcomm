@@ -168,9 +168,9 @@ private:
     };
     std::unordered_map<u32, LayerVirtualGroups> virtualGroups_;
     HcclResult BuildLayerVirtualGroups(u32 netLayer, bool isNetLayer0, LayerVirtualGroups& view, bool& hasSplit) const;
-    static bool IsBoundaryInFullmeshGroup(const std::map<u32, std::set<RankId>>& groups, RankId prev, RankId cur);
+    static bool IsBoundaryInFullmeshGroup(const std::map<u32, std::set<LocalId>>& groups, LocalId prev, LocalId cur);
     HcclResult FindLocalVirtualGroup(u32 netLayer, const std::vector<u32>*& ranks) const;
-    HcclResult BuildLayer1DMeshGroups(u32 netLayer, std::map<u32, std::set<RankId>>& groups) const;
+    HcclResult BuildLayer1DMeshGroups(u32 netLayer, std::map<u32, std::set<LocalId>>& groups) const;
 
     friend class RankGraphBuilder;
     RankId2PeerMap peers_;      // <rankId, Peer>
