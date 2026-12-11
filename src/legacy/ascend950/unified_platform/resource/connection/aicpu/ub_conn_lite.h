@@ -236,8 +236,9 @@ public:
 private:
     inline u16 GetPi() const { return static_cast<u16>(*piSlot_); }
     inline u16 GetCi() const { return static_cast<u16>(*ciSlot_); }
-    inline void SetPi(u16 v) { *piSlot_ = v; }
-    inline void SetCi(u16 v) { *ciSlot_ = v; }
+    // 写设备可见的 pi/ci 共享账本槽：修改的是指针目标，成员本身不变，故可 const
+    inline void SetPi(u16 v) const { *piSlot_ = v; }
+    inline void SetCi(u16 v) const { *ciSlot_ = v; }
 
     uint32_t* piSlot_{&GetDefaultPiSlot()};
     uint32_t* ciSlot_{&GetDefaultCiSlot()};

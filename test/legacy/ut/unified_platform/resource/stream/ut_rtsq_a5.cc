@@ -83,10 +83,10 @@ TEST_F(RtsqA5Test, CCoreWithoutDfxStillSubmitsSqe)
     rtsq.SetSqTailShared(&mockTailSlot);
     rtsq.taskId_ = 0x80000400U;
     rtsq.taskIdEnd_ = 0x80000800U;
-    const auto taskId = rtsq.GetTaskId();
+    const auto taskId = rtsq.CurrentTaskId();
     rtsq.CCoreNotifyWait(0x1000, 0x2000, false);
     rtsq.CCoreNotifyRecord(0x3000, 0x2000);
-    EXPECT_EQ(rtsq.GetTaskId(), taskId + 2);
+    EXPECT_EQ(rtsq.CurrentTaskId(), taskId + 2);
 }
 
 class IsRtsqQueueSpaceSufficientTest : public RtsqA5Test {
@@ -173,10 +173,10 @@ TEST_F(RtsqA5Test, launch_task_no_loop_back)
     rtsq.sqDepth_ = AC_SQE_MAX_CNT;
 
     rtsq.RefreshInfo();
-    u32 newTail = (rtsq.GetTail() + rtsq.pendingSqeCnt_) % rtsq.sqDepth_;
+    u32 newTail = (rtsq.GetSharedTail() + rtsq.pendingSqeCnt_) % rtsq.sqDepth_;
     rtsq.LaunchTask();
 
-    EXPECT_EQ(rtsq.GetTail(), newTail);
+    EXPECT_EQ(rtsq.GetSharedTail(), newTail);
 }
 
 TEST_F(RtsqA5Test, launch_task_with_loop_back)
@@ -193,10 +193,10 @@ TEST_F(RtsqA5Test, launch_task_with_loop_back)
     MOCKER_CPP(&RtsqBase::QuerySqHead).stubs().with(mockcpp::any()).will(returnValue(oldHead));
     rtsq.RefreshInfo();
     rtsq.RefreshInfo();
-    u32 newTail = (rtsq.GetTail() + rtsq.pendingSqeCnt_) % rtsq.sqDepth_;
+    u32 newTail = (rtsq.GetSharedTail() + rtsq.pendingSqeCnt_) % rtsq.sqDepth_;
     rtsq.LaunchTask();
 
-    EXPECT_EQ(rtsq.GetTail(), newTail);
+    EXPECT_EQ(rtsq.GetSharedTail(), newTail);
 }
 
 TEST_F(RtsqA5Test, launch_task_should_dump_generated_sqes_when_task_debug_enabled)
@@ -605,11 +605,11 @@ TEST_F(RtsqA5Test, Ut_LaunchNewTask_Success_UpdatesTailAndResetsPendingSqeCnt)
 
     std::vector<uint8_t> sqeArray(AC_SQE_SIZE * 3, 0);
     u32 sqeCount = 3;
-    u32 expectedTail = (rtsq.GetTail() + sqeCount) % rtsq.sqDepth_;
+    u32 expectedTail = (rtsq.GetSharedTail() + sqeCount) % rtsq.sqDepth_;
 
     EXPECT_EQ(rtsq.LaunchNewTask(sqeArray.data(), sqeCount), HcclResult::HCCL_SUCCESS);
 
-    EXPECT_EQ(rtsq.GetTail(), expectedTail);
+    EXPECT_EQ(rtsq.GetSharedTail(), expectedTail);
     EXPECT_EQ(rtsq.pendingSqeCnt_, 0U);
 }
 
@@ -649,11 +649,11 @@ TEST_F(RtsqA5Test, Ut_LaunchNewTask_WithLoopback_Success)
 
     std::vector<uint8_t> sqeArray(AC_SQE_SIZE * 3, 0);
     u32 sqeCount = 3;
-    u32 expectedTail = (rtsq.GetTail() + sqeCount) % rtsq.sqDepth_;
+    u32 expectedTail = (rtsq.GetSharedTail() + sqeCount) % rtsq.sqDepth_;
 
     EXPECT_EQ(rtsq.LaunchNewTask(sqeArray.data(), sqeCount), HcclResult::HCCL_SUCCESS);
 
-    EXPECT_EQ(rtsq.GetTail(), expectedTail);
+    EXPECT_EQ(rtsq.GetSharedTail(), expectedTail);
     EXPECT_EQ(rtsq.pendingSqeCnt_, 0U);
 }
 
@@ -674,7 +674,7 @@ TEST_F(RtsqA5Test, Ut_LaunchNewTask_SingleSqe_Success)
 
     EXPECT_EQ(rtsq.LaunchNewTask(sqeArray.data(), 1), HcclResult::HCCL_SUCCESS);
 
-    EXPECT_EQ(rtsq.GetTail(), 1U);
+    EXPECT_EQ(rtsq.GetSharedTail(), 1U);
     EXPECT_EQ(rtsq.pendingSqeCnt_, 0U);
 
     auto* sqHeader = reinterpret_cast<Rt91095StarsSqeHeader*>(mockSq);
@@ -1844,7 +1844,7 @@ TEST_F(RtsqA5Test, Reset_ClearsBackpressureState)
     EXPECT_EQ(rtsq.sqDepth_, rtsq.sqTailTotal_);
     // 共享槽同步归零: 消除 Reset 后首 launch 按旧槽值算环位的双源不同步
     EXPECT_EQ(0u, mockTailSlot);
-    EXPECT_EQ(0u, rtsq.GetTail());
+    EXPECT_EQ(0u, rtsq.GetSharedTail());
     // Reset按当前sqDepth_重算8倍深度; 用相对断言, 不依赖QuerySqDepth桩与SetUp桩的抢占顺序
     EXPECT_EQ(rtsq.sqDepth_ << 3, rtsq.dbSendDepth_);
     // 同步重算追踪空间上限: u32内sqDepth_最大整数倍再减一个sqDepth_余量

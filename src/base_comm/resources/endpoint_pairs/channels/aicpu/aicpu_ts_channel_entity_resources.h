@@ -17,6 +17,7 @@
 #include "mem_device_pub.h"
 #include "hccl/hccl_types.h"
 #include "hcomm_res_entity_defs.h"
+#include "common/cast_utils_pub.h"
 
 namespace hcomm {
 
@@ -28,10 +29,7 @@ using DeviceMem = hccl::DeviceMem;
 class AicpuChannelEntityResources {
 public:
     HcclResult PreAllocSqContexts();
-    uint64_t GetSqContextsDevAddr() const
-    {
-        return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(sqContexts_.ptr()));
-    }
+    uint64_t GetSqContextsDevAddr() const { return ReinterpretAs<uint64_t>(sqContexts_.ptr()); }
 
     HcclResult BuildPcie(
         const std::vector<char>& packedChannelData, CommEngine engine, CommProtocol protocol,

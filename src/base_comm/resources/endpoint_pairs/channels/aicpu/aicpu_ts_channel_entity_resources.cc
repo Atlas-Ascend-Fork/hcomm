@@ -306,7 +306,7 @@ HcclResult StagePcieEntity(
     CHK_RET(hrtMemSyncCopy(
         entityMem.ptr(), sizeof(ChannelEntity), &entity, sizeof(ChannelEntity),
         HcclRtMemcpyKind::HCCL_RT_MEMCPY_KIND_HOST_TO_DEVICE));
-    entityHandle = reinterpret_cast<ChannelHandle>(entityMem.ptr());
+    entityHandle = ReinterpretAs<ChannelHandle>(entityMem.ptr());
     return HCCL_SUCCESS;
 }
 
