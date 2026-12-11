@@ -13,6 +13,7 @@
 #include "hccl_common_v2.h"
 #include "log.h"
 #include "config_plf_log_v2.h"
+#include "acl/acl.h"
 #include "acl/acl_rt.h"
 #include "driver/ascend_hal.h"
 #include "adapter_error_manager_pub.h"
@@ -160,6 +161,29 @@ HcclResult HrtGetSocVer(std::string& socName)
     }
     socName = socNamePtr;
     return HCCL_SUCCESS;
+}
+
+HcclResult HrtGetRtsVersion(int32_t& version)
+{
+    // rts 版本进程内恒定，线程粒度缓存；仅缓存成功结果，失败可重试
+    static thread_local int32_t cachedVersion = 0;
+    static thread_local bool versionCached = false;
+    if (LIKELY(versionCached)) {
+        version = cachedVersion;
+        return HcclResult::HCCL_SUCCESS;
+    }
+    char rtsPkgName[] = "runtime";
+    aclError ret = aclsysGetVersionNum(rtsPkgName, &version);
+    if (ret != ACL_SUCCESS) {
+        HCCL_ERROR(
+            "[Get][RtsVersion]errNo[0x%016llx] aclsysGetVersionNum failed, aclRet[%d].",
+            HCCL_ERROR_CODE(HcclResult::HCCL_E_RUNTIME), ret);
+        return HCCL_E_RUNTIME;
+    }
+    HCCL_RUN_INFO("[Get][RtsVersion] rts version is %d.", version);
+    cachedVersion = version;
+    versionCached = true;
+    return HcclResult::HCCL_SUCCESS;
 }
 
 HcclResult HrtGetDevice(s32& userDevId)

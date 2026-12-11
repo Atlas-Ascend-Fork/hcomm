@@ -234,6 +234,7 @@ HcclResult HrtGetUserDevIdByPhyDevId(s32 devicePhyId, s32& userDevId);
 HcclResult HrtGetDeviceType(DevType& devType);
 HcclResult HrtDeviceGetBareTgid(s32& pid);
 HcclResult HrtGetSocVer(std::string& socName);
+HcclResult HrtGetRtsVersion(int32_t& version);
 HcclResult HrtGetDevice(s32& userDevId);
 HcclResult HrtGetLogicDevIdByUserDevId(s32 userDevId, s32& logicDevId);
 // 非主线程使用rts添加task情况下，需要先使用该函数通知RTS，将线程和 device logic id绑定

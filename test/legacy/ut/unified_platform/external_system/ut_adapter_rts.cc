@@ -11,6 +11,7 @@
 #include "gtest/gtest.h"
 #include <mockcpp/mokc.h>
 #include <mockcpp/mockcpp.hpp>
+#include <thread>
 #define private public
 #define protected public
 #include "kernel_param_lite.h"
@@ -22,6 +23,7 @@
 #undef protected
 #undef private
 #include "dtype_common.h"
+#include "acl/acl.h"
 using namespace Hccl;
 
 static constexpr int32_t RT_NOT_SUPPORT = 207000;
@@ -44,6 +46,45 @@ TEST_F(AdapterRtsTest, HrtGetSocVer_return_nok)
 
     std::string socName;
     EXPECT_EQ(HrtGetSocVer(socName), HcclResult::HCCL_E_RUNTIME);
+}
+
+TEST_F(AdapterRtsTest, HrtGetRtsVersion_return_ok)
+{
+    // Given
+    int32_t fakeVersion = 90200000;
+    MOCKER(aclsysGetVersionNum)
+        .stubs()
+        .with(mockcpp::any(), outBoundP(&fakeVersion, sizeof(fakeVersion)))
+        .will(returnValue(ACL_SUCCESS));
+
+    // when: 接口按线程缓存版本，放独立线程隔离主线程可能已缓存的状态
+    int32_t version = 0;
+    HcclResult ret = HcclResult::HCCL_E_INTERNAL;
+    std::thread queryThread([&]() {
+        ret = HrtGetRtsVersion(version);
+    });
+    queryThread.join();
+
+    // then
+    EXPECT_EQ(ret, HcclResult::HCCL_SUCCESS);
+    EXPECT_EQ(fakeVersion, version);
+}
+
+TEST_F(AdapterRtsTest, HrtGetRtsVersion_return_nok)
+{
+    // Given
+    MOCKER(aclsysGetVersionNum).stubs().will(returnValue(1));
+
+    // when: 接口按线程缓存版本，放独立线程隔离主线程可能已缓存的状态
+    int32_t version = 0;
+    HcclResult ret = HcclResult::HCCL_SUCCESS;
+    std::thread queryThread([&]() {
+        ret = HrtGetRtsVersion(version);
+    });
+    queryThread.join();
+
+    // then
+    EXPECT_EQ(ret, HcclResult::HCCL_E_RUNTIME);
 }
 
 TEST_F(AdapterRtsTest, HrtGetDeviceType_return_nok)

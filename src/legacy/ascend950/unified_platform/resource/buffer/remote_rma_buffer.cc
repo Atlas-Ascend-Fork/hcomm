@@ -93,14 +93,10 @@ RemoteIpcRmaBuffer::RemoteIpcRmaBuffer(const Serializable& rmtDto, const string 
 
 bool RemoteIpcRmaBuffer::OpenIpcMemory()
 {
-    char rtsPkgName[] = "runtime";
     int32_t rtsVersion = 0;
-    aclError ret = aclsysGetVersionNum(rtsPkgName, &rtsVersion);
-    if (ret != ACL_SUCCESS) {
-        HCCL_ERROR("[GetRuntimeVersion] aclsysGetVersionNum failed, aclRet[%d].", ret);
+    if (HrtGetRtsVersion(rtsVersion) != HCCL_SUCCESS) {
         return false;
     }
-    HCCL_RUN_INFO("[GetRuntimeVersion] rts version is %d pathMode is %u.", rtsVersion, pathMode_);
 
     const int32_t rtsVersionThreshold = ONEPATH_FEATURE_SUPPORT_VERSION - ALPHA;
     // rts 版本不支持 onepath, 或pathMode 为配置哨兵值(非 UB_MEM 协议透传 0XFF)时，走 legacy 流程
@@ -115,7 +111,7 @@ bool RemoteIpcRmaBuffer::OpenIpcMemory()
         attrValue += 1; // MC2只会传值0 1 2, hcomm将1转换成2(onepath), 将2转换成3(multipath)
     }
     HCCL_INFO("[OpenIpcMemory] pathmode:%llu", attrValue);
-    ret = aclrtIpcMemSetAttr(ipcName, ACL_RT_IPC_MEM_ATTR_ACCESS_LINK, attrValue);
+    aclError ret = aclrtIpcMemSetAttr(ipcName, ACL_RT_IPC_MEM_ATTR_ACCESS_LINK, attrValue);
     if (ret == ACL_ERROR_RT_FEATURE_NOT_SUPPORT) { // 兼容性问题 drv版本不支持aclrtIpcMemSetAttr
         HCCL_WARNING("[aclrtIpcMemSetAttr] not support ret:%d", ret);
         return OpenIpcMemoryLegacy();
@@ -126,7 +122,7 @@ bool RemoteIpcRmaBuffer::OpenIpcMemory()
         ret = aclrtIpcMemSetAttr(ipcName, ACL_RT_IPC_MEM_ATTR_ACCESS_LINK, attrValue);
     }
     if (ret != ACL_SUCCESS && ret != ACL_ERROR_RT_LINK_TYPE_NOT_SUPPORTED) {
-        HCCL_ERROR("RemoteIpcRmaBuffer: aclrtIpcMemSetAttr failed attrValue = %u, ret = %d", attrValue, ret);
+        HCCL_ERROR("RemoteIpcRmaBuffer: aclrtIpcMemSetAttr failed attrValue = %llu, ret = %d", attrValue, ret);
         ipcPtr = nullptr;
         addr = 0;
         isOpened = false;
