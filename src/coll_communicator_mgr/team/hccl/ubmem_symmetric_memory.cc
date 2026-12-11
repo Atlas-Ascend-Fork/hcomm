@@ -20,7 +20,6 @@
 
 #include "adapter_rts_common.h"
 #include "coll_comm.h"
-#include "hccl_common.h"
 #include "hcomm_team.h"
 #include "log.h"
 
@@ -329,8 +328,7 @@ HcclResult UbMemSymmetricMemory::ReserveSymmetricVa()
         stride_ > std::numeric_limits<size_t>::max() / lsaTeamSize_,
         HCCL_ERROR("[%s] total symmetric VA size overflows", __func__), HCCL_E_PARA);
     size_t totalHeapSize = stride_ * lsaTeamSize_;
-    void* hint = reinterpret_cast<void*>(SYMMETRIC_MEMORY_VA_HINT);
-    aclError ret = aclrtReserveMemAddressNoUCMemory(&heapBase_, totalHeapSize, 0, hint, 0);
+    aclError ret = aclrtReserveMemAddress(&heapBase_, totalHeapSize, 0, nullptr, 0);
     if (ret != ACL_SUCCESS) {
         HCCL_ERROR("[%s] reserve UB Memory symmetric VA failed, size[%zu], ret[%d]", __func__, totalHeapSize, ret);
         heapBase_ = nullptr;

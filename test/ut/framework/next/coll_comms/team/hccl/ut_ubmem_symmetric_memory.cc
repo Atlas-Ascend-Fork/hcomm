@@ -72,11 +72,13 @@ namespace {
                 mockcpp::any(), ACL_RT_MEM_ALLOC_GRANULARITY_RECOMMENDED,
                 outBoundP(&data.granularity, sizeof(data.granularity)))
             .will(returnValue(ACL_SUCCESS));
-        MOCKER_CPP(aclrtReserveMemAddressNoUCMemory)
+        // 多通信域修复要求以 nullptr 作为 expectPtr，由 Runtime 自动选择地址；
+        // 固定 expectPtr 会失去该回归保护。
+        MOCKER_CPP(aclrtReserveMemAddress)
             .expects(once())
             .with(
-                outBoundP(&data.heapBase, sizeof(data.heapBase)), mockcpp::any(), mockcpp::any(), mockcpp::any(),
-                mockcpp::any())
+                outBoundP(&data.heapBase, sizeof(data.heapBase)), mockcpp::any(), eq(static_cast<size_t>(0)),
+                eq(static_cast<void*>(nullptr)), eq(static_cast<uint64_t>(0)))
             .will(returnValue(ACL_SUCCESS));
     }
 
@@ -179,6 +181,27 @@ namespace {
 
         EXPECT_EQ(memory.InitSymmetricVa(), HCCL_E_PARA);
         EXPECT_EQ(memory.heapBase_, nullptr);
+    }
+
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_InitSymmetricVa_TwoInstances_ExpectBothReserveWithNullHint)
+    {
+        // 同一进程两个通信域先后初始化对称VA，锁定 expectPtr=nullptr 的多通信域行为。
+        CollComm firstComm(nullptr, 0U, "ut_va_first", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+        CollComm secondComm(nullptr, 0U, "ut_va_second", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+        const std::vector<uint32_t> ranks{0U, 2U};
+        UbMemSymmetricMemory first(&firstComm, reinterpret_cast<HcommTeamHandle>(TEST_WINDOW_BASE), 0U, ranks);
+        UbMemSymmetricMemory second(&secondComm, reinterpret_cast<HcommTeamHandle>(TEST_WINDOW_BASE), 0U, ranks);
+
+        SymmetricVaInitMockData firstData;
+        MockSymmetricVaInit(firstData);
+        ASSERT_EQ(first.InitSymmetricVa(), HCCL_SUCCESS);
+        GlobalMockObject::verify();
+
+        SymmetricVaInitMockData secondData;
+        secondData.heapBase = reinterpret_cast<void*>(TEST_WINDOW_BASE + 4U * TEST_STRIDE);
+        MockSymmetricVaInit(secondData);
+        ASSERT_EQ(second.InitSymmetricVa(), HCCL_SUCCESS);
+        GlobalMockObject::verify();
     }
 
     TEST(TestUbMemSymmetricMemory, Ut_ValidateMappingRange_When_RangeVaries_Expect_CorrectResult)
