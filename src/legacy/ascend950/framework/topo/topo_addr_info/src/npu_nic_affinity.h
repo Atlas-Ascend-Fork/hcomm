@@ -26,11 +26,12 @@ typedef struct {
 } NpuNicIp;
 
 /**
- * 从 virtualTopology.xml 获取指定 NPU 的 RoCE IP 及其类型。
+ * 获取指定 NPU 的 RoCE IP 及地址类型。
  *
- * 解析 XML → 构建 NPU-NIC 亲和矩阵 → 轮询匹配 → HCA名 → GID 表
- * 无可用 GID 时回退 device/net + getifaddrs → IP
- * 无 XML 时，通过 hal_get_topo_info_by_device_id_and_nic_name 驱动接口构建亲和矩阵。
+ * 优先解析 virtualTopology.xml 得到 NPU-NIC 亲和关系；XML 不可用时改用驱动接口
+ * hal_get_topo_info_by_device_id_and_nic_name 构建亲和矩阵。随后在亲和且地址可解析的
+ * 网卡中按分组规则为该 NPU 分配 IP；网卡地址优先读取 HCA 的 GID 表，无可用 GID 时
+ * 回退 device/net + getifaddrs。
  *
  * @param npuId NPU 物理 ID
  * @param out   输出 IP 地址（含字符串和类型）

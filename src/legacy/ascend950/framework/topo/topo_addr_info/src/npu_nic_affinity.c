@@ -537,85 +537,301 @@ static TopoAddrResult BuildAffinityFromDriver(AffinityInfo* info)
 /* ─── 打印 NPU → 网卡名 → IP 分配结果 ─── */
 static void LogAssignResult(
     const AffinityInfo* info, const bool nicValid[MAX_HCA_COUNT], const NpuNicIp nicIps[MAX_HCA_COUNT],
-    const NpuNicIp assignment[MAX_NPU_COUNT])
+    const NpuNicIp npuIps[MAX_NPU_COUNT])
 {
     for (int ni = 0; ni < (int)MAX_NPU_COUNT; ni++) {
-        if (assignment[ni].addr[0] == '\0') {
+        if (npuIps[ni].addr[0] == '\0') {
             continue;
         }
         /* 反向查找该 IP 对应的 NIC 名 */
         const char* nicName = NULL;
         for (unsigned int j = 0; j < info->nicCount; j++) {
-            if (nicValid[j] && strcmp(assignment[ni].addr, nicIps[j].addr) == 0) {
+            if (nicValid[j] && strcmp(npuIps[ni].addr, nicIps[j].addr) == 0) {
                 nicName = info->nicNames[j];
                 break;
             }
         }
-        TOPO_INFO("NPU %d → %s (%s)", ni, assignment[ni].addr, nicName ? nicName : "?");
+        TOPO_INFO("NPU %d → %s (%s)", ni, npuIps[ni].addr, nicName ? nicName : "?");
     }
 }
 
-/* ─── 轮询分发全量 NPU 的 RoCE IP ─── */
+/* ─── 按亲和分组分发全量 NPU 的 RoCE IP ─── */
 
-static TopoAddrResult DispatchIpsRoundRobin(
-    int phyId, const AffinityInfo* info, const bool nicValid[MAX_HCA_COUNT], const NpuNicIp nicIps[MAX_HCA_COUNT],
-    NpuNicIp* out)
+/**
+ * @brief 算出某个 NPU 从可用网卡列表的第几张开始找卡
+ *
+ * 把 phyId 当作以可用网卡数为进制的数，各位数字相加后再对可用网卡数取余。
+ * 这样编号相差较大的 NPU 不会总是从同一张网卡开始。
+ *
+ * @param npuPhyId NPU 物理 ID
+ * @param nicCount 该 NPU 的可用网卡数
+ * @return 起始下标，取值 [0, nicCount)；nicCount 不超过 1 时返回 0
+ */
+static unsigned int GetStartNicIndex(int npuPhyId, unsigned int nicCount)
 {
-    if (phyId < 0 || phyId >= (int)MAX_NPU_COUNT) {
-        TOPO_ERR("DispatchIpsRoundRobin: invalid phyId=%d", phyId);
+    if (nicCount <= 1) {
+        return 0;
+    }
+    unsigned int sum = 0;
+    unsigned int value = (unsigned int)npuPhyId;
+    while (value != 0) {
+        sum += value % nicCount;
+        value /= nicCount;
+    }
+    return sum % nicCount;
+}
+
+/**
+ * @brief 列出该 NPU 在本进程内可以使用的网卡编号（从小到大）
+ *
+ * 可用的条件是：网卡在本进程可见、IP 能解析出来，并且与该 NPU 有亲和关系。
+ *
+ * @param npuPhyId NPU 物理 ID
+ * @param info 亲和信息
+ * @param nicValid 各网卡的 IP 是否解析成功，下标为网卡编号
+ * @param nics 输出可用网卡编号
+ * @param nicCount 输出可用网卡数量
+ * @return 正常返回 TOPO_SUCCESS，参数非法返回 TOPO_ERR_PARA
+ */
+static TopoAddrResult GetUsableNics(
+    int npuPhyId, const AffinityInfo* info, const bool nicValid[MAX_HCA_COUNT], unsigned int nics[MAX_HCA_COUNT],
+    unsigned int* nicCount)
+{
+    TOPO_RET_PTR_NULL(info);
+    TOPO_RET_PTR_NULL(nicValid);
+    TOPO_RET_PTR_NULL(nics);
+    TOPO_RET_PTR_NULL(nicCount);
+    TOPO_RET_IF(
+        npuPhyId < 0 || npuPhyId >= (int)MAX_NPU_COUNT, TOPO_ERR_PARA, "GetUsableNics: invalid npuPhyId=%d", npuPhyId);
+
+    unsigned int totalNicCount = info->nicCount;
+    if (totalNicCount > MAX_HCA_COUNT) {
+        TOPO_ERR("GetUsableNics: nicCount=%u exceeds MAX_HCA_COUNT", totalNicCount);
         return TOPO_ERR_PARA;
     }
-    int npuCount = hal_get_visible_device_count();
-    if (npuCount <= 0 || npuCount > (int)MAX_NPU_COUNT) {
-        TOPO_ERR("DispatchIpsRoundRobin: invalid npuCount=%d", npuCount);
-        return TOPO_ERR_INTERNAL;
-    }
-    unsigned int nicCount = info->nicCount;
-    if (nicCount == 0 || nicCount > MAX_HCA_COUNT) {
-        TOPO_ERR("DispatchIpsRoundRobin: invalid nicCount=%u", nicCount);
-        return TOPO_ERR_INTERNAL;
-    }
 
-    NpuNicIp assignment[MAX_NPU_COUNT];
-    (void)memset_s(assignment, sizeof(assignment), 0, sizeof(assignment));
+    unsigned int count = 0;
+    for (unsigned int nicIdx = 0; nicIdx < totalNicCount; nicIdx++) {
+        if (nicValid[nicIdx] && info->affined[npuPhyId][nicIdx]) {
+            nics[count] = nicIdx;
+            count++;
+        }
+    }
+    *nicCount = count;
+    return TOPO_SUCCESS;
+}
 
-    unsigned int cur = 0;
+/**
+ * @brief 在这些可用网卡中选一张当前分到 NPU 最少的
+ *
+ * 从 startIndex 开始按顺序逐个比较可用网卡（到末尾后回到开头），只保留数量更小的那张，
+ * 所以数量相同时选最先遇到的那张。
+ *
+ * @param nics 可用网卡编号列表
+ * @param nicCount 可用网卡数量
+ * @param startIndex 回环比较的起始下标
+ * @param npuCountPerNic 各网卡当前分到的 NPU 数量
+ * @param nicIdx 输出选中的网卡编号
+ * @return 选中返回 TOPO_SUCCESS，没有可用网卡返回 TOPO_ERR_NOT_FOUND
+ */
+static TopoAddrResult SelectLeastLoadedNic(
+    const unsigned int nics[MAX_HCA_COUNT], unsigned int nicCount, unsigned int startIndex,
+    const unsigned int npuCountPerNic[MAX_HCA_COUNT], unsigned int* nicIdx)
+{
+    TOPO_RET_PTR_NULL(nics);
+    TOPO_RET_PTR_NULL(npuCountPerNic);
+    TOPO_RET_PTR_NULL(nicIdx);
+    TOPO_RET_IF(
+        nicCount > MAX_HCA_COUNT, TOPO_ERR_PARA, "SelectLeastLoadedNic: nicCount=%u exceeds MAX_HCA_COUNT", nicCount);
+    TOPO_RET_IF(nicCount == 0, TOPO_ERR_NOT_FOUND, "SelectLeastLoadedNic: no usable nic");
+    TOPO_RET_IF(
+        startIndex >= nicCount, TOPO_ERR_PARA, "SelectLeastLoadedNic: startIndex=%u out of range, nicCount=%u",
+        startIndex, nicCount);
+
+    bool found = false;
+    unsigned int bestNic = 0;
+    for (unsigned int offset = 0; offset < nicCount; offset++) {
+        unsigned int index = (startIndex + offset) % nicCount;
+        unsigned int nic = nics[index];
+        if (nic >= MAX_HCA_COUNT) {
+            TOPO_WARN("SelectLeastLoadedNic: skip nic index %u, out of range", nic);
+            continue;
+        }
+        if (!found || npuCountPerNic[nic] < npuCountPerNic[bestNic]) {
+            found = true;
+            bestNic = nic;
+        }
+    }
+    if (!found) {
+        TOPO_ERR("SelectLeastLoadedNic: no valid nic in %u candidates", nicCount);
+        return TOPO_ERR_NOT_FOUND;
+    }
+    *nicIdx = bestNic;
+    return TOPO_SUCCESS;
+}
+
+/**
+ * @brief 记录本进程能看到哪些 NPU
+ *
+ * @param npuCount 本进程可见设备数
+ * @param npuVisible 输出各 phyId 是否可见，下标为 NPU 物理 ID
+ */
+static void MarkVisibleNpus(int npuCount, bool npuVisible[MAX_NPU_COUNT])
+{
     for (int userDevId = 0; userDevId < npuCount; userDevId++) {
         int npuPhyId = -1;
         int convRet = hal_get_phyid_from_userdevid(userDevId, &npuPhyId);
         if (convRet != 0 || npuPhyId < 0 || npuPhyId >= (int)MAX_NPU_COUNT) {
-            TOPO_INFO("DispatchIpsRoundRobin: skip userId=%d, ret=%d, phyId=%d", userDevId, convRet, npuPhyId);
+            TOPO_INFO("MarkVisibleNpus: skip userId=%d, ret=%d, phyId=%d", userDevId, convRet, npuPhyId);
             continue;
         }
-        for (unsigned int j = cur; j < cur + nicCount; j++) {
-            unsigned int nicIdx = j % nicCount;
-            if (!nicValid[nicIdx] || !info->affined[npuPhyId][nicIdx]) {
-                continue;
-            }
-            int ret = strcpy_s(assignment[npuPhyId].addr, sizeof(assignment[0].addr), nicIps[nicIdx].addr);
-            if (ret != 0) {
-                TOPO_ERR(
-                    "DispatchIpsRoundRobin: strcpy_s failed, phyId=%d nicIdx=%u ret=%d nicIps=%s", npuPhyId, nicIdx,
-                    ret, nicIps[nicIdx].addr);
-                continue;
-            }
-            assignment[npuPhyId].type = nicIps[nicIdx].type;
-            cur = (j + 1) % nicCount;
-            break;
+        npuVisible[npuPhyId] = true;
+    }
+}
+
+/**
+ * @brief 为本进程可见的所有 NPU 生成 IP 分配表
+ *
+ * 每个可见 NPU 只取一次可用网卡列表，后续分配直接使用；先给能用网卡少的 NPU 分卡，
+ * 避免能用网卡多的 NPU 先把别人的卡占走，能用网卡数量相同的 NPU 按 phyId 从小到大处理。
+ *
+ * @param npuCount 本进程可见的 NPU 数量
+ * @param info 亲和信息
+ * @param nicValid 各网卡的 IP 是否解析成功，下标为网卡编号
+ * @param nicIps 各网卡的 IP，下标为网卡编号
+ * @param npuIps 输出分配表，下标为 NPU 的 phyId
+ * @return 参数为空返回错误码，否则返回 TOPO_SUCCESS
+ */
+static TopoAddrResult BuildAssignmentTable(
+    int npuCount, const AffinityInfo* info, const bool nicValid[MAX_HCA_COUNT], const NpuNicIp nicIps[MAX_HCA_COUNT],
+    NpuNicIp npuIps[MAX_NPU_COUNT])
+{
+    TOPO_RET_PTR_NULL(info);
+    TOPO_RET_PTR_NULL(nicValid);
+    TOPO_RET_PTR_NULL(nicIps);
+    TOPO_RET_PTR_NULL(npuIps);
+
+    bool npuVisible[MAX_NPU_COUNT] = {false};
+    MarkVisibleNpus(npuCount, npuVisible);
+
+    unsigned int nicsOfNpu[MAX_NPU_COUNT][MAX_HCA_COUNT];
+    unsigned int nicCounts[MAX_NPU_COUNT] = {0};
+    unsigned int maxNicCount = 0;
+    for (int npuPhyId = 0; npuPhyId < (int)MAX_NPU_COUNT; npuPhyId++) {
+        if (!npuVisible[npuPhyId]) {
+            continue;
+        }
+        unsigned int nicCount = 0;
+        TopoAddrResult ret = GetUsableNics(npuPhyId, info, nicValid, nicsOfNpu[npuPhyId], &nicCount);
+        if (ret != TOPO_SUCCESS) {
+            TOPO_WARN("BuildAssignmentTable: skip phyId=%d, ret=%d", npuPhyId, ret);
+            continue;
+        }
+        nicCounts[npuPhyId] = nicCount;
+        if (nicCount > maxNicCount) {
+            maxNicCount = nicCount;
         }
     }
 
-    LogAssignResult(info, nicValid, nicIps, assignment);
+    unsigned int npuCountPerNic[MAX_HCA_COUNT] = {0};
+    for (unsigned int nicCount = 1; nicCount <= maxNicCount; nicCount++) {
+        for (int npuPhyId = 0; npuPhyId < (int)MAX_NPU_COUNT; npuPhyId++) {
+            if (!npuVisible[npuPhyId] || nicCounts[npuPhyId] != nicCount) {
+                continue;
+            }
+            unsigned int startIndex = GetStartNicIndex(npuPhyId, nicCount);
+            unsigned int nicIdx = 0;
+            TopoAddrResult ret
+                = SelectLeastLoadedNic(nicsOfNpu[npuPhyId], nicCount, startIndex, npuCountPerNic, &nicIdx);
+            if (ret != TOPO_SUCCESS) {
+                TOPO_WARN("BuildAssignmentTable: skip phyId=%d, ret=%d", npuPhyId, ret);
+                continue;
+            }
 
-    if (assignment[phyId].addr[0] != '\0') {
-        int ret = strcpy_s(out->addr, sizeof(out->addr), assignment[phyId].addr);
-        if (ret != 0) {
+            int copyRet = strcpy_s(npuIps[npuPhyId].addr, sizeof(npuIps[0].addr), nicIps[nicIdx].addr);
+            if (copyRet != 0) {
+                TOPO_ERR(
+                    "BuildAssignmentTable: strcpy_s failed, phyId=%d nicIdx=%u ret=%d ip=%s, skip", npuPhyId, nicIdx,
+                    copyRet, nicIps[nicIdx].addr);
+                continue;
+            }
+            npuIps[npuPhyId].type = nicIps[nicIdx].type;
+            npuCountPerNic[nicIdx]++;
+        }
+    }
+    return TOPO_SUCCESS;
+}
+
+/**
+ * @brief 按亲和分组为全部 NPU 分配 RoCE IP，并返回指定 phyId 的那一条
+ *
+ * 每个 NPU 只在亲和网卡里选，且需要本进程可见、IP 能解析。
+ * 亲和分组算法：
+ * 1. 先给可用网卡少的 NPU 分，数量相同时按 phyId 从小到大分。
+ *    避免这些NPU的可用网卡先被占用；
+ * 2. 起始位置由 phyId 按公式算出。记该 NPU 的可用网卡数为 g，把 phyId 写成 g 进制的各位数字：
+ *      phyId = d0 + d1*g + d2*g*g + ...
+ *      start = (d0 + d1 + d2 + ...) % g
+ *    目的是让 phyId 尽量均匀地落在 0..g-1 这几个起始位置上，同时避开直接用 phyId % g 的问题：
+ *    phyId 相差 g 的整数倍时（如 g=4 时的 0 和 4），phyId % g 会算出同一个起点，这几个 NPU
+ *    会同时挤向同一张网卡；改成各位数字相加后再取余，这种重合就被分开了。
+ * 3. 从起始位置回环遍历全部可用网卡，选当前分到 NPU 最少的网卡，
+ *    多个候选时选第一个遍历到的网卡。
+ *
+ * 例如 4 个 NPU、4 张网卡、每个 NPU 都能用全部 4 张：
+ * NPU0 从第 0 张开始找，NPU1 从第 1 张开始找，以此类推，最终每个 NPU 各分到一张不同的网卡。
+ *
+ * @param phyId 要返回 IP 的 NPU 物理 ID
+ * @param info 亲和信息
+ * @param nicValid 各网卡的 IP 是否解析成功，下标为网卡编号
+ * @param nicIps 各网卡的 IP，下标为网卡编号
+ * @param out 输出该 NPU 的 RoCE IP
+ * @return 分配成功返回 TOPO_SUCCESS，该 NPU 无可用网卡返回 TOPO_ERR_NOT_FOUND，其余为错误码
+ */
+static TopoAddrResult DispatchIpsByAffinityGroup(
+    int phyId, const AffinityInfo* info, const bool nicValid[MAX_HCA_COUNT], const NpuNicIp nicIps[MAX_HCA_COUNT],
+    NpuNicIp* out)
+{
+    TOPO_RET_PTR_NULL(info);
+    TOPO_RET_PTR_NULL(nicValid);
+    TOPO_RET_PTR_NULL(nicIps);
+    TOPO_RET_PTR_NULL(out);
+    if (phyId < 0 || phyId >= (int)MAX_NPU_COUNT) {
+        TOPO_ERR("DispatchIpsByAffinityGroup: invalid phyId=%d", phyId);
+        return TOPO_ERR_PARA;
+    }
+    int npuCount = hal_get_visible_device_count();
+    if (npuCount <= 0 || npuCount > (int)MAX_NPU_COUNT) {
+        TOPO_ERR("DispatchIpsByAffinityGroup: invalid npuCount=%d", npuCount);
+        return TOPO_ERR_INTERNAL;
+    }
+    unsigned int nicCount = info->nicCount;
+    if (nicCount == 0 || nicCount > MAX_HCA_COUNT) {
+        TOPO_ERR("DispatchIpsByAffinityGroup: invalid nicCount=%u", nicCount);
+        return TOPO_ERR_INTERNAL;
+    }
+
+    NpuNicIp npuIps[MAX_NPU_COUNT];
+    (void)memset_s(npuIps, sizeof(npuIps), 0, sizeof(npuIps));
+    TopoAddrResult ret = BuildAssignmentTable(npuCount, info, nicValid, nicIps, npuIps);
+    if (ret != TOPO_SUCCESS) {
+        TOPO_ERR(
+            "DispatchIpsByAffinityGroup: build assignment table failed, phyId=%d npuCount=%d nicCount=%u ret=%d", phyId,
+            npuCount, nicCount, ret);
+        return ret;
+    }
+
+    LogAssignResult(info, nicValid, nicIps, npuIps);
+
+    if (npuIps[phyId].addr[0] != '\0') {
+        int copyRet = strcpy_s(out->addr, sizeof(out->addr), npuIps[phyId].addr);
+        if (copyRet != 0) {
             TOPO_ERR(
-                "DispatchIpsRoundRobin: strcpy_s failed for outIp, phyId=%d ret=%d buf=%zu ip=%s", phyId, ret,
-                sizeof(out->addr), assignment[phyId].addr);
+                "DispatchIpsByAffinityGroup: strcpy_s failed for outIp, phyId=%d ret=%d buf=%zu ip=%s", phyId, copyRet,
+                sizeof(out->addr), npuIps[phyId].addr);
             return TOPO_ERR_INTERNAL;
         }
-        out->type = assignment[phyId].type;
+        out->type = npuIps[phyId].type;
         return TOPO_SUCCESS;
     }
     TOPO_ERR("no IP assigned for phyId=%d", phyId);
@@ -1369,7 +1585,7 @@ static void LogAffinityInfo(const AffinityInfo* info, const NpuNicIp nicIps[MAX_
     }
 }
 
-/* ─── 预解析全部 NIC 的 IP → 调用轮询分发 → 直接出 IP ─── */
+/* 解析各 NIC 的 IP 并标记是否可用，再按亲和关系为指定 NPU 分配 IP */
 
 static TopoAddrResult SelectNpuRoceIp(int npuId, const AffinityInfo* info, NpuNicIp* out)
 {
@@ -1387,7 +1603,7 @@ static TopoAddrResult SelectNpuRoceIp(int npuId, const AffinityInfo* info, NpuNi
         }
     }
     LogAffinityInfo(info, nicIps);
-    return DispatchIpsRoundRobin(npuId, info, nicValid, nicIps, out);
+    return DispatchIpsByAffinityGroup(npuId, info, nicValid, nicIps, out);
 }
 
 /* ─── 对外接口 ─── */
@@ -1442,7 +1658,7 @@ TopoAddrResult GetRoceIpFromXml(int npuId, NpuNicIp* out)
         return ret;
     }
 
-    /* 从所有 NIC 中轮询选出当前 NPU 的 RoCE IP 及其类型 */
+    /* 在亲和且地址可解析的 NIC 中为当前 NPU 选出 RoCE IP 及地址类型 */
     (void)memset_s(out, sizeof(*out), 0, sizeof(*out));
     return SelectNpuRoceIp(npuId, &info, out);
 }
