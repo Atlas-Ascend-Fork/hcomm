@@ -39,9 +39,7 @@ global:
     CcuFuncBlockEnd;
     CcuFuncBlockLookup;
     CcuFuncCall;
-    CcuFuncCallByAddr;
     CcuFuncDefineInArg;
-    CcuFuncNamedBlockBegin;
     CcuIfBegin;
     CcuIfBeginVar;
     CcuIfElse;
@@ -339,7 +337,6 @@ global:
     HcommCcuCascCntGetMem;
     HcommCcuEventAlloc;
     HcommCcuEventGetAddr;
-    HcommCcuFunctionGet;
     HcommCcuGetMemToken;
     HcommCcuGetRmtMemToken;
     HcommCcuGetTaskArgsNum;

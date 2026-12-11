@@ -850,8 +850,8 @@ namespace CcuRep {
             EXPECT_FALSE(res.variable[0].empty());
         }
 
-        // A6 敏感常量(token)脱敏链路集成用例: PrepareConstValue 登记并挑出 token 标记 ->
-        // IsSecConstValue 查询 -> GenAddressableFuncPrelude 装载打 secFlag -> ParseInstrV2 dump 脱敏
+        // A6 敏感常量(token)脱敏链路：PrepareConstValue 登记并挑出 token 标记 ->
+        // IsSecConstValue 查询 -> 按 mission 装载的 secFlag 规则打标 -> ParseInstrV2 dump 脱敏
         class SecConstValueDumpTest : public ::testing::Test {
         protected:
             void SetUp() override
@@ -877,18 +877,22 @@ namespace CcuRep {
             EXPECT_TRUE(kernel.IsSecConstValue(tokenValue));
             EXPECT_FALSE(kernel.IsSecConstValue(addr));
 
-            // 装载打标路径: 3 条前缀(AssignI/AssignI/SetCKE)后逐条装载常量表
+            // 装载打标与 dump。规则与 CcuRepTranslator::CommonProcess 的 V2 常量装载一致。
             CcuInstr instrs[8]{};
             CcuInstr* instr = instrs;
             uint16_t curInstrId = 0;
-            insGen.GenAddressableFuncPrelude(&kernel, instr, curInstrId, dep);
-            EXPECT_EQ(curInstrId, 6u);
+            for (const auto& elem : kernel.GetConstValue2VarMap()) {
+                const uint16_t secFlag = kernel.IsSecConstValue(elem.first) ? CCU_LOAD_TO_XN_SEC_INFO : 0;
+                CcuV2::LoadImdToXn(instr++, elem.second.Id(), elem.first, secFlag);
+                curInstrId++;
+            }
+            EXPECT_EQ(curInstrId, 3u);
 
             uint32_t secFlagCnt = 0;
             uint32_t plainCnt = 0;
             std::string secDump;
             std::string addrDump;
-            for (uint32_t i = 3; i < curInstrId; i++) {
+            for (uint16_t i = 0; i < curInstrId; i++) {
                 EXPECT_EQ(instrs[i].header.type, 0x0); // LOAD_TYPE
                 EXPECT_EQ(instrs[i].header.code, 0x2); // LOADIMDTOX_CODE
                 if (instrs[i].v2.loadImdToX.immediate == tokenValue) {

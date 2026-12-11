@@ -46,9 +46,6 @@
 #include "ccu_rep_funccall_v1.h"
 #include "ccu_rep_funcblock_v1.h"
 
-#include "ccu_rep_addr_funcblock_v1.h"
-#include "ccu_rep_addr_funccall_v1.h"
-
 #include "ccu_funccall_v1.h"
 
 #include "ccu_interface_assist_v1.h"

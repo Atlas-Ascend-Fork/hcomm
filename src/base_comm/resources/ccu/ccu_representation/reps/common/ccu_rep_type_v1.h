@@ -49,11 +49,6 @@ namespace CcuRep {
         FUNC_CALL,
         FUNC_BLOCK,
 
-        // 新 callfunc 链路（命名 func 定义 + Addr 共享传参 / 按 pc 调用）专用，与上面的 FUNC_CALL/FUNC_BLOCK
-        // 完全独立，互不引用。
-        ADDRESSABLE_FUNC_BLOCK,
-        ADDR_FUNC_CALL,
-
         LOOP,
         LOOPGROUP,
         LOOP_BLOCK,
@@ -122,8 +117,6 @@ namespace CcuRep {
             {CcuRepType::JUMP_LABEL, "JUMP_LABEL"},
             {CcuRepType::FUNC_CALL, "FUNC_CALL"},
             {CcuRepType::FUNC_BLOCK, "FUNC_BLOCK"},
-            {CcuRepType::ADDRESSABLE_FUNC_BLOCK, "ADDRESSABLE_FUNC_BLOCK"},
-            {CcuRepType::ADDR_FUNC_CALL, "ADDR_FUNC_CALL"},
             {CcuRepType::LOOP, "LOOP"},
             {CcuRepType::LOOPGROUP, "LOOPGROUP"},
             {CcuRepType::LOOP_BLOCK, "LOOP_BLOCK"},
