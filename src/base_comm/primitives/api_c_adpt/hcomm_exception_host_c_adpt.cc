@@ -15,10 +15,12 @@
 HcommResult HcommExceptionRegisterCallback(HcommExceptionCallback cb, void* userData)
 {
     HcclResult ret = hcomm::EschedEventListener::GetInstance().Register(cb, userData);
-    if (ret != HCCL_SUCCESS) {
-        HCCL_ERROR("[%s] register host exception callback fail, ret[%d]", __func__, ret);
+    if (ret == HCCL_SUCCESS) {
+        HCCL_INFO("[%s] register success, cb[%p], userData[%p]", __func__, cb, userData);
+    } else if (ret == HCCL_E_NOT_SUPPORT) {
+        HCCL_WARNING("[%s] esched not supported, caller should fall back to device side, ret[%d]", __func__, ret);
     } else {
-        HCCL_INFO("[%s] register success, cb[%p], userData[%p]", __func__, reinterpret_cast<void*>(cb), userData);
+        HCCL_ERROR("[%s] register host exception callback fail, ret[%d]", __func__, ret);
     }
     return static_cast<HcommResult>(ret);
 }
@@ -29,7 +31,7 @@ HcommResult HcommExceptionUnregisterCallback(HcommExceptionCallback cb)
     if (ret != HCCL_SUCCESS) {
         HCCL_ERROR("[%s] unregister host exception callback fail, ret[%d]", __func__, ret);
     } else {
-        HCCL_INFO("[%s] unregister success, cb[%p]", __func__, reinterpret_cast<void*>(cb));
+        HCCL_INFO("[%s] unregister success, cb[%p]", __func__, cb);
     }
     return static_cast<HcommResult>(ret);
 }

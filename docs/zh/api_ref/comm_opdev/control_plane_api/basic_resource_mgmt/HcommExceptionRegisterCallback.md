@@ -17,7 +17,7 @@
 
 注册Host侧task exception回调。AI CPU线程执行通信任务出现异常时，HCOMM通过回调将异常信息（失败任务定位所需的线程句柄、任务ID、错误码、设备ID）异步通知给调用方，用于将异步通信调用方从等待状态迁移为失败状态。
 
-Host侧注册接口依赖驱动底层的跨设备事件上报机制，仅支持Ascend 950PR&950DT系列产品及后续代际产品。esched通道故障（启动失败或通道级错误）后，本接口返回HCOMM_E_NOT_SUPPORT，调用方可据此降级走Device侧注册（同名接口，异常信息在Device侧回调中分发）。注意：首次调用本接口时监听尚未拉起，恒返回成功；降级信号在后续调用中才可感知，详见约束说明。
+Host侧注册接口依赖驱动底层的跨设备事件上报机制，仅支持Ascend 950PR&950DT系列产品及后续代际产品。本接口首次调用即探测esched（Event Scheduler，驱动事件调度器）扩展符号可用性：符号缺失时返回HCOMM_E_NOT_SUPPORT，调用方可据此降级走Device侧注册（同名接口，异常信息在Device侧回调中分发）；esched通道故障（启动失败或通道级错误）后，后续调用同样返回HCOMM_E_NOT_SUPPORT。
 
 ## 函数原型
 
@@ -38,7 +38,7 @@ HcommResult HcommExceptionRegisterCallback(HcommExceptionCallback cb, void* user
 
 - 接口成功返回HCOMM_SUCCESS。
 - cb为空指针时返回HCOMM_E_PTR。
-- esched通道已判定不可用（此前的监听启动失败或通道级错误）时返回HCOMM_E_NOT_SUPPORT，调用方可据此降级走Device侧注册。
+- esched扩展符号缺失（首次调用即可检测）或esched通道已判定不可用（此前的监听启动失败或通道级错误）时返回HCOMM_E_NOT_SUPPORT，调用方可据此降级走Device侧注册。
 
 ## 约束说明
 
@@ -47,7 +47,7 @@ HcommResult HcommExceptionRegisterCallback(HcommExceptionCallback cb, void* user
 - 回调函数内允许调用[HcommExceptionRegisterCallback](HcommExceptionRegisterCallback.md)/[HcommExceptionUnregisterCallback](HcommExceptionUnregisterCallback.md)（HCOMM内部已通过快照机制保证不发生死锁）。
 - 回调收到的[HcommExceptionInfo](../../datatype_definition/HcommExceptionInfo.md)结构体中，Host场景仅header/thread/taskId/retCode/deviceId为有效信息，channel/rsvd/expandInfo等字段均为无效值（expandInfo.type为HCOMM_EXCEPTION_INVALID）。
 - 监听生命周期由HCOMM内部管理：首次分配AI CPU线程时拉起监听，所有设备线程全部销毁且收到teardown通知后自动停止，调用方无需关心启停时序。
-- **NOT_SUPPORT返回的时序语义**：首次调用本接口时监听尚未拉起（HCOMM在首次HcommThreadAlloc时才尝试启动监听），此调用恒返回成功；若监听启动失败，后续调用本接口才返回HCOMM_E_NOT_SUPPORT。需要在初始化阶段尽早感知环境是否可用的调用方，建议在首次HcommThreadAlloc成功后再次调用本接口探测（幂等，仅刷新userData），或根据产品代际自行判断。
+- **NOT_SUPPORT返回的时序语义**：esched扩展符号缺失在首次调用本接口时即可检测（弱符号在动态链接期已解析）；attach/subscribe等启动失败在首次`HcommThreadAlloc`后才发生，需通过后续调用本接口（幂等，仅刷新userData）感知。
 
 ## 调用示例
 

@@ -51,7 +51,7 @@ static_assert(sizeof(HcommEschedExceptionMsg) == 128, "esched event msg must be 
  * param[in] msg         事件载荷
  * return HCCL_SUCCESS 成功；HAL 扩展符号缺失或投递失败时返回错误码
  */
-HcclResult HcommEschedNotifyHost(uint32_t devId, uint32_t subEventId, const HcommEschedExceptionMsg* msg);
+HcclResult HcommEschedNotifyHost(uint32_t devId, uint32_t subEventId, HcommEschedExceptionMsg* msg);
 
 #ifdef __cplusplus
 }

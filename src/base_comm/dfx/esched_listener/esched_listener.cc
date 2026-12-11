@@ -46,6 +46,12 @@ EschedEventListener::~EschedEventListener() { (void)Deinit(); }
 HcclResult EschedEventListener::Register(HcommExceptionCallback cb, void* userData)
 {
     CHK_PTR_NULL(cb);
+    /* 检测几个依赖的弱符号是否加载成功，若未成功则不继续注册，向上返回不支持 */
+    if (halEschedSubscribeEvent == nullptr || halEschedWaitEvent == nullptr || halGetHostID == nullptr) {
+        eschedFatal_ = true;
+        HCCL_RUN_WARNING("[EschedEventListener][%s] esched symbols unavailable, register not supported", __func__);
+        return HCCL_E_NOT_SUPPORT;
+    }
     // eschedFatal_ 置位后注册失败返回 NOT_SUPPORT
     CHK_PRT_RET(
         eschedFatal_,
@@ -119,7 +125,7 @@ void EschedEventListener::OnHostThreadAlloc(int32_t userDevId, uint32_t threadNu
         registry->GetCount());
 }
 
-void EschedEventListener::OnHostThreadFree(int32_t userDevId, const ThreadHandle* threads, uint32_t threadNum)
+void EschedEventListener::OnHostThreadFree(int32_t userDevId, const ThreadHandle* threads, uint32_t threadNum) const
 {
     if (threads == nullptr || threadNum == 0) {
         return;
@@ -169,7 +175,7 @@ HcclResult EschedEventListener::StartListenerLocked()
 
     running_ = true;
     try {
-        listenerThread_ = std::thread(&EschedEventListener::ListenerLoop, this);
+        listenerThread_ = std::thread(&EschedEventListener::ListenerLoopWrapper);
     } catch (const std::exception& e) {
         running_ = false;
         (void)hrtHalEschedDettachDevice(hostId_);
@@ -214,7 +220,7 @@ void EschedEventListener::HandleTearDownEvent(int32_t userDevId)
     HCCL_INFO("[EschedEventListener][%s] all devices idle, stop listener", __func__);
 }
 
-bool EschedEventListener::AllDevicesIdleLocked()
+bool EschedEventListener::AllDevicesIdleLocked() const
 {
     for (int32_t dev = 0; dev < DeviceThreadRegistry::MAX_DEVICE_NUM; ++dev) {
         DeviceThreadRegistry* registry = DeviceThreadRegistry::Get(dev);
@@ -260,9 +266,12 @@ void EschedEventListener::HandleExceptionEvent(const HcommEschedExceptionMsg& ms
     }
 }
 
+void EschedEventListener::ListenerLoopWrapper() { GetInstance().ListenerLoop(); }
+
 void EschedEventListener::ListenerLoop()
 {
-    (void)prctl(PR_SET_NAME, reinterpret_cast<unsigned long>("Hccl_Esched_Listener"), 0, 0, 0);
+    const char threadName[] = "Hccl_Esched_Listener";
+    (void)prctl(PR_SET_NAME, threadName, 0, 0, 0);
     HCCL_RUN_INFO("[EschedEventListener][%s] listener loop start, hostId[%u]", __func__, hostId_);
 
     if (halEschedWaitEvent == nullptr) {

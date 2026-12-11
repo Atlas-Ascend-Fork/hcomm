@@ -4,7 +4,7 @@
 
 ## Function Description
 
-This module lives in `base_comm/dfx/esched_listener/` (L3 layer) and provides host-side esched event listening: it receives exception/teardown events delivered cross-device from the device side and dispatches them to registered callback consumers (hixl, etc.).
+This module lives in `base_comm/dfx/esched_listener/` (L3 layer) and provides host-side esched (Event Scheduler, the driver-level event dispatcher) event listening: it receives exception/teardown events delivered cross-device from the device side and dispatches them to registered callback consumers (hixl, etc.).
 
 Core capabilities:
 1. **Event reception** (`ListenerLoop`): a resident single thread performs bounded waits on waitEvent, receives all events delivered by devices to the hostId, and routes them by subevent.
@@ -89,7 +89,7 @@ sequenceDiagram
 
 | Interface | Signature | Description |
 |---|---|---|
-| `HcommExceptionRegisterCallback` | `HcommResult(cb, userData)` | Register a callback (idempotent; same cb only refreshes userData); returns `HCOMM_E_NOT_SUPPORT` when the esched channel is known unavailable (`eschedFatal_` latched, caller falls back to device side); the first call (before listener startup) always succeeds — the degradation signal is only visible on subsequent calls |
+| `HcommExceptionRegisterCallback` | `HcommResult(cb, userData)` | Register a callback (idempotent; same cb only refreshes userData); pre-checks weak symbols (subscribe/wait/getHostID) at entry — first call detects esched availability; returns `HCOMM_E_NOT_SUPPORT` when symbols are missing or the channel is FATAL (caller falls back to device side) |
 | `HcommExceptionUnregisterCallback` | `HcommResult(cb)` | Unregister a callback |
 | `EschedEventListener::OnHostThreadAlloc` | `void(userDevId, threadNum, threads)` | Host-side thread allocation hook (registers handles and increments the count after HcommThreadAlloc succeeds) |
 | `EschedEventListener::OnHostThreadFree` | `void(userDevId, threads, threadNum)` | Host-side thread release hook (before HcommThreadFree launches the destroy kernel, decrements the count by handle-table lookup) |
@@ -99,8 +99,8 @@ sequenceDiagram
 
 ## Limitations and Degradation
 
-1. **esched symbols missing**: in legacy environments without esched extension symbols, weak references resolve to null, `StartListenerLocked` returns `HCOMM_E_NOT_SUPPORT` and sets `eschedFatal_` (never restarted within this process; subsequent `Register` calls return `HCOMM_E_NOT_SUPPORT`). The first `Register` (before listener startup) always succeeds; callers needing early detection should probe again after the first `HcommThreadAlloc`. `CreateGrp` returning 66 (group already exists) is tolerated idempotently.
-2. **No platform gating**: this module (Register/listener start-stop) performs no product-generation checks; the `HcommThreadAlloc` hook only distinguishes engine type. Non-esched environments (e.g. Atlas A2 series and earlier products) degrade naturally: at the first `HcommThreadAlloc`, weak-symbol null checks cause listener startup to fail and set `eschedFatal_`; subsequent `Register` calls return `HCOMM_E_NOT_SUPPORT` (caller can fall back to device-side registration; the first `Register` before listener startup always succeeds). Attach/subscribe failures set `eschedFatal_`: the listener is never started again within this process, and subsequent `Register` calls return `HCOMM_E_NOT_SUPPORT`. The platform difference of the event source is on the device side: the CQE-detection background thread is only enabled on `DEV_TYPE_950`/`960` (see the threads/device module); earlier-generation products deliver no events and the host listener idles until teardown.
+1. **esched symbols missing**: in legacy environments without esched extension symbols, `Register` pre-checks weak symbols and returns `HCOMM_E_NOT_SUPPORT` on the first call (detectable immediately, weak symbols are resolved at dynamic link time). Attach/subscribe failures in `StartListenerLocked` set `eschedFatal_`; subsequent `Register` calls return `HCOMM_E_NOT_SUPPORT`. `CreateGrp` returning 66 (group already exists) is tolerated idempotently.
+2. **No platform gating**: this module (Register/listener start-stop) performs no product-generation checks; the `HcommThreadAlloc` hook only distinguishes engine type. Non-esched environments (e.g. Atlas A2 series and earlier products) degrade naturally: `Register` returns `HCOMM_E_NOT_SUPPORT` on the first call (caller can fall back to device-side registration). Attach/subscribe failures set `eschedFatal_`: the listener is never started again within this process, and subsequent `Register` calls return `HCOMM_E_NOT_SUPPORT`. The platform difference of the event source is on the device side: the CQE-detection background thread is only enabled on `DEV_TYPE_950`/`960` (see the threads/device module); earlier-generation products deliver no events and the host listener idles until teardown.
 3. **createGrp residue**: the stop path only detaches without destroying the group; restart relies on the `DRV_ERROR_GROUP_EXIST` (66) tolerance.
 4. **waitEvent exits on first error**: on any error code other than timeout/no-event, the thread exits immediately (detach + loop exit) and sets `eschedFatal_`; it is never restarted within this process.
 5. **Per-event anomaly tolerance**: events with msg_len mismatch or copy failure are dropped and listening continues (only the first failure logs an ERROR, avoiding excessive logging or false channel failure detection on malformed events); channel-level waitEvent errors remain fatal.

@@ -56,7 +56,7 @@ public:
      * @param[in] threadNum     本次销毁的 AICPU 线程数
      * @param[in] threads       本次销毁的句柄数组
      */
-    void OnHostThreadFree(int32_t userDevId, const ThreadHandle* threads, uint32_t threadNum);
+    void OnHostThreadFree(int32_t userDevId, const ThreadHandle* threads, uint32_t threadNum) const;
 
     /**
      * @brief 进程退出路径：停监听线程。注意不可在监听线程自身调用
@@ -74,12 +74,13 @@ private:
         void* userData{nullptr};
     };
 
+    static void ListenerLoopWrapper(); /* 线程入口 */
     void ListenerLoop();
     void HandleExceptionEvent(const HcommEschedExceptionMsg& msg); /* subevent=1：触发异常回调 */
     void HandleTearDownEvent(int32_t userDevId);                   /* subevent=0：device停止背景线程 */
     HcclResult StartListenerLocked();                              /* attach(hostId)+CreateGrp+Subscribe+起线程 */
-    void StopAndReclaimLocked(); /* join 已退出的监听线程并复位状态，允许重启 */
-    bool AllDevicesIdleLocked(); /* 所有已登记设备的线程句柄数均为 0 */
+    void StopAndReclaimLocked();       /* join 已退出的监听线程并复位状态，允许重启 */
+    bool AllDevicesIdleLocked() const; /* 所有已登记设备的线程句柄数均为 0 */
 
     std::mutex mutex_;
     std::vector<CallbackEntry> callbacks_;     /* 回调列表 */

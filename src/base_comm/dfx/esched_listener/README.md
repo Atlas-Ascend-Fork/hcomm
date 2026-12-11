@@ -4,7 +4,7 @@
 
 ## 功能描述
 
-本模块位于`base_comm/dfx/esched_listener/`（L3层），提供host侧esched事件监听能力：接收device侧跨设备投递的异常/teardown事件，分发给已注册的回调消费方（hixl等）。
+本模块位于`base_comm/dfx/esched_listener/`（L3层），提供host侧esched（Event Scheduler，驱动事件调度器）事件监听能力：接收device侧跨设备投递的异常/teardown事件，分发给已注册的回调消费方（hixl等）。
 
 核心能力：
 1. **事件接收**（`ListenerLoop`）：常驻单线程waitEvent有界等待，接收所有device投递到hostId上的事件，按subevent路由。
@@ -89,7 +89,7 @@ sequenceDiagram
 
 | 接口 | 签名 | 说明 |
 |---|---|---|
-| `HcommExceptionRegisterCallback` | `HcommResult(cb, userData)` | 注册回调（幂等，同cb仅刷新userData）；esched通道已判定不可用（`eschedFatal_`置位）时返回`HCOMM_E_NOT_SUPPORT`（调用方据此走device侧fallback）；首次调用（监听未拉起）恒成功，降级信号在后续调用才可感知 |
+| `HcommExceptionRegisterCallback` | `HcommResult(cb, userData)` | 注册回调（幂等，同cb仅刷新userData）；入口前置探测弱符号（subscribe/wait/getHostID），首次调用即可感知esched环境——符号缺失或通道FATAL时返回`HCOMM_E_NOT_SUPPORT`（调用方据此走device侧fallback） |
 | `HcommExceptionUnregisterCallback` | `HcommResult(cb)` | 注销回调 |
 | `EschedEventListener::OnHostThreadAlloc` | `void(userDevId, threadNum, threads)` | host侧线程分配钩子（HcommThreadAlloc成功后登记句柄并累加计数） |
 | `EschedEventListener::OnHostThreadFree` | `void(userDevId, threads, threadNum)` | host侧线程释放钩子（HcommThreadFree下发销毁kernel前，按句柄查表扣减计数） |
@@ -99,8 +99,8 @@ sequenceDiagram
 
 ## 限制与降级
 
-1. **esched符号缺失**：老环境无esched扩展符号时，弱引用判空使`StartListenerLocked`返回`HCOMM_E_NOT_SUPPORT`并置`eschedFatal_`（本进程不再拉起，后续`Register`调用返回`HCOMM_E_NOT_SUPPORT`）；首次`Register`在监听拉起前恒成功，需尽早感知的调用方应在首次`HcommThreadAlloc`后二次调用探测；`CreateGrp`返回66（组已存在）幂等容忍。
-2. **无平台门控**：本模块（Register/监听启停）不做产品代际判定，`HcommThreadAlloc`挂钩仅区分engine类型。非esched环境（如Atlas A2系列及更早产品）自然降级：首次`HcommThreadAlloc`时弱符号判空使监听启动失败并置`eschedFatal_`，后续`Register`返回`HCOMM_E_NOT_SUPPORT`（调用方可据此fallback device侧注册；首次`Register`在监听拉起前恒成功）。attach/subscribe失败则置`eschedFatal_`：本进程内不再拉起监听，后续`Register`返回`HCOMM_E_NOT_SUPPORT`。事件源的平台差异在device侧：CQE检测后台线程仅`DEV_TYPE_950`/`960`启用（见threads/device模块），较早代际产品无事件投递，host监听空转至teardown。
+1. **esched符号缺失**：老环境无esched扩展符号时，`Register`入口前置弱符号判空即返回`HCOMM_E_NOT_SUPPORT`（首次调用即可感知，弱符号在动态链接期已解析）；`StartListenerLocked`中attach/subscribe失败则置`eschedFatal_`，后续`Register`返回`HCOMM_E_NOT_SUPPORT`；`CreateGrp`返回66（组已存在）幂等容忍。
+2. **无平台门控**：本模块（Register/监听启停）不做产品代际判定，`HcommThreadAlloc`挂钩仅区分engine类型。非esched环境（如Atlas A2系列及更早产品）自然降级：`Register`首次调用即返回`HCOMM_E_NOT_SUPPORT`（调用方可据此fallback device侧注册）。attach/subscribe失败则置`eschedFatal_`：本进程内不再拉起监听，后续`Register`返回`HCOMM_E_NOT_SUPPORT`。事件源的平台差异在device侧：CQE检测后台线程仅`DEV_TYPE_950`/`960`启用（见threads/device模块），较早代际产品无事件投递，host监听空转至teardown。
 3. **createGrp组残留**：停止路径只detach不销毁组；重启时靠`DRV_ERROR_GROUP_EXIST`（66）容忍。
 4. **waitEvent首错即退**：任何非超时/无事件错误码，线程立即退出（detach + loop exit）并置`eschedFatal_`，本进程内不再重启。
 5. **单事件级异常容错**：msg_len错配/拷贝失败的报文丢弃并继续监听（仅首次打ERROR，避免畸形报文导致日志过多/误判通道异常）；waitEvent通道级错误仍维持熔断。

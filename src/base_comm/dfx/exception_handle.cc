@@ -35,7 +35,7 @@ using Hccl::HcclException;
 using std::exception;
 using std::string;
 
-HcclResult HcommEschedNotifyHost(uint32_t devId, uint32_t subEventId, const HcommEschedExceptionMsg* msg)
+HcclResult HcommEschedNotifyHost(uint32_t devId, uint32_t subEventId, HcommEschedExceptionMsg* msg)
 {
     CHK_PTR_NULL(msg);
     if (halEschedSubmitEventEx == nullptr) {
@@ -71,7 +71,7 @@ HcclResult HcommEschedNotifyHost(uint32_t devId, uint32_t subEventId, const Hcom
     event.event_id = static_cast<EVENT_ID>(HCOMM_ESCHED_EVENT_ID);
     event.subevent_id = subEventId;
     event.msg_len = sizeof(HcommEschedExceptionMsg);
-    event.msg = const_cast<char_t*>(reinterpret_cast<const char_t*>(msg));
+    event.msg = ReinterpretAs<char_t*>(msg);
 
     drvError_t ret = halEschedSubmitEventEx(devId, hostId, &event);
     CHK_PRT_RET(
