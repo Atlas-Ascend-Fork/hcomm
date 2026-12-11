@@ -416,9 +416,74 @@ HcclResult RankGraphBuilder::CheckNetLayerFromPhyTopo(const u32 netLayer) const
 
 bool RankGraphBuilder::IsLayerSelected(u32 netLayer) const
 {
-    // 判断该层是否需要建图；默认构建所有真实层号，不假设层号连续。
-    return !selectedLayers_.has_value()
-           || (netLayer < MAX_NET_LAYER && (selectedLayers_.value() & (1U << netLayer)) != 0);
+    if (netLayer >= MAX_NET_LAYER || (commonLayers_ & (1U << netLayer)) == 0) {
+        return false;
+    }
+    // 用户选过层就只构建选中的层，没选过就构建全部公共层；层号不要求连续。
+    return !selectedLayers_.has_value() || (selectedLayers_.value() & (1U << netLayer)) != 0;
+}
+
+HcclResult RankGraphBuilder::ResolveCommonLayers()
+{
+    // 只有所有 rank 都上报的层才能进图，保证各 rank 构图一致。
+    // 须在 RestoreSymmetricLevel0View 之后调用：还原会删除被合并的 level1 条目，
+    // 先求交集会把它们误算进公共层。
+    if (rankTable_ == nullptr || rankTable_->ranks.empty()) {
+        HCCL_ERROR("[RankGraphBuilder][%s] rankTable is empty", __func__);
+        return HCCL_E_PARA;
+    }
+    u32 commonLayers = (1U << MAX_NET_LAYER) - 1; // 从全部层起步，与第一个 rank 相交后正好是它自己的层
+    u32 allLayers = 0;
+    u32 rankTotal = 0;
+    u32 myRankLayers = 0; // 本 rank 的层集合，报错和告警时用来定位
+    for (const auto& rankInfo : rankTable_->ranks) {
+        u32 rankLayers = 0;
+        for (const auto& levelInfo : rankInfo.rankLevelInfos) {
+            if (levelInfo.netLayer < MAX_NET_LAYER) {
+                rankLayers |= 1U << levelInfo.netLayer;
+            }
+        }
+        commonLayers &= rankLayers;
+        allLayers |= rankLayers;
+        ++rankTotal;
+        if (rankInfo.rankId == static_cast<u32>(myRank_)) {
+            myRankLayers = rankLayers;
+        }
+    }
+    // 各 rank 的层集合互不相交，rank table 本身有问题。
+    // 放在层 0 检查前面，避免空交集被误报成缺层 0。
+    if (commonLayers == 0) {
+        HCCL_ERROR(
+            "[RankGraphBuilder][%s] common layers are empty across ranks, rank[%d], myLayers[%s], allLayers[%s], "
+            "rankTotal[%u]",
+            __func__, myRank_, hccl::NetLayerSelection::FormatLayers(myRankLayers).c_str(),
+            hccl::NetLayerSelection::FormatLayers(allLayers).c_str(), rankTotal);
+        return HCCL_E_PARA;
+    }
+    // 层 0 是 rank 身份和内层分组的基础，必须每个 rank 都有，缺失直接报错而不静默裁剪。
+    if ((commonLayers & 1U) == 0) {
+        HCCL_ERROR(
+            "[RankGraphBuilder][%s] layer 0 is missing on some ranks, rank[%d], myLayers[%s], commonLayers[%s], "
+            "allLayers[%s], rankTotal[%u]",
+            __func__, myRank_, hccl::NetLayerSelection::FormatLayers(myRankLayers).c_str(),
+            hccl::NetLayerSelection::FormatLayers(commonLayers).c_str(),
+            hccl::NetLayerSelection::FormatLayers(allLayers).c_str(), rankTotal);
+        return HCCL_E_PARA;
+    }
+    commonLayers_ = commonLayers;
+    if (commonLayers != allLayers) {
+        // 组网不对称：每个 rank 只打印自己被裁的层和公共层，汇总各 rank 日志可见全貌。
+        const u32 myDroppedLayers = myRankLayers & ~commonLayers_;
+        HCCL_RUN_WARNING(
+            "[RankGraphBuilder][%s] asymmetric netLayers, rank[%d], commonLayers[%s], droppedLayers[%s]", __func__,
+            myRank_, hccl::NetLayerSelection::FormatLayers(commonLayers_).c_str(),
+            hccl::NetLayerSelection::FormatLayers(myDroppedLayers).c_str());
+    } else {
+        HCCL_INFO(
+            "[RankGraphBuilder][%s] symmetric netLayers, commonLayers[%s]", __func__,
+            hccl::NetLayerSelection::FormatLayers(commonLayers_).c_str());
+    }
+    return HCCL_SUCCESS;
 }
 
 HcclResult RankGraphBuilder::CheckSelectedLayers()
@@ -426,25 +491,20 @@ HcclResult RankGraphBuilder::CheckSelectedLayers()
     if (!layerSelector_) {
         return HCCL_SUCCESS;
     }
-    // 沿用构图流程 ranks[rankId] 的索引约定，直接读取本 rank，避免扫描整个通信域。
-    u32 available = 0;
-    for (const auto& level : rankTable_->ranks.at(myRank_).rankLevelInfos) {
-        if (level.netLayer < MAX_NET_LAYER) {
-            available |= 1U << level.netLayer;
-        }
-    }
+    // 可选的层限定在公共层内，避免某 rank 选中只有自己才有的层，导致构图不一致。
+    u32 available = commonLayers_;
     u32 mask = 0;
     const auto ret = layerSelector_(available, mask);
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
         HCCL_ERROR(
-            "[RankGraphBuilder][%s] resolve selected layers failed, rank[%d], availableLayers[%s], ret[%d]", __func__,
+            "[RankGraphBuilder][%s] resolve selected layers failed, rank[%d], commonLayers[%s], ret[%d]", __func__,
             myRank_, hccl::NetLayerSelection::FormatLayers(available).c_str(), ret),
         HCCL_E_PARA);
     CHK_PRT_RET(
         mask == 0 || (mask & ~available) != 0,
         HCCL_ERROR(
-            "[RankGraphBuilder][%s] invalid selection, rank[%d], selectedLayers[%s], availableLayers[%s]", __func__,
+            "[RankGraphBuilder][%s] invalid selection, rank[%d], selectedLayers[%s], commonLayers[%s]", __func__,
             myRank_, hccl::NetLayerSelection::FormatLayers(mask).c_str(),
             hccl::NetLayerSelection::FormatLayers(available).c_str()),
         HCCL_E_PARA);
@@ -1008,6 +1068,7 @@ HcclResult RankGraphBuilder::BuildRankGraph(bool enableVirtualGroups)
     CHK_RET(CheckMyRankInRankTable());
     // 先完成主线拓扑还原，再解析选层，避免选中的 layer 1 随后被合入 layer 0。
     RestoreSymmetricLevel0View();
+    CHK_RET(ResolveCommonLayers());
     CHK_RET(CheckSelectedLayers());
     // 创建VirtualTopo
     rankGraph_ = make_unique<RankGraph>(myRank_, enableVirtualGroups);
@@ -1083,9 +1144,10 @@ HcclResult RankGraphBuilder::BuildRankGraph(bool enableVirtualGroups)
             layers += std::to_string(layer);
         }
         HCCL_RUN_INFO(
-            "[RankGraphBuilder][%s] build success, rank[%d], rankSize[%u], builtNetLayers[%s], "
+            "[RankGraphBuilder][%s] build success, rank[%d], rankSize[%u], builtNetLayers[%s], commonLayers[%s], "
             "selectedLayers[%s], availableLayers[%s]",
             __func__, myRank_, rankGraph_->GetRankSize(), layers.c_str(),
+            hccl::NetLayerSelection::FormatLayers(commonLayers_).c_str(),
             hccl::NetLayerSelection::FormatLayers(selectedLayers_.value()).c_str(),
             hccl::NetLayerSelection::FormatLayers(availableLayers_).c_str());
     }

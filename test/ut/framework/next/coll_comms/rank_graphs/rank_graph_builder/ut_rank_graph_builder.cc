@@ -281,20 +281,154 @@ TEST_F(RankGraphBuilderTest, Ut_RecoverBuild_When_LayersShareEid_Expect_Endpoint
     }
 }
 
-TEST_F(RankGraphBuilderTest, Ut_CheckSelectedLayers_When_NonzeroRank_Expect_ReadLocalLayers)
+TEST_F(RankGraphBuilderTest, Ut_CheckSelectedLayers_When_NonzeroRank_Expect_UseCommonLayers)
 {
     RankGraphBuilder builder(MakeLayerSelector("not(0)"));
     builder.rankTable_ = std::make_unique<RankTableInfo>(test::MakeRankTable4pForBuilder());
     builder.myRank_ = 3;
-    auto& levels = builder.rankTable_->ranks.at(3).rankLevelInfos;
-    ASSERT_GE(levels.size(), 2U);
-    levels.resize(2);
-    levels[0].netLayer = 0;
-    levels[1].netLayer = 3;
+    // 把每个 rank 的层都统一成 0 和 3 两层。
+    for (auto& rank : builder.rankTable_->ranks) {
+        auto& levels = rank.rankLevelInfos;
+        ASSERT_GE(levels.size(), 2U);
+        levels.resize(2);
+        levels[0].netLayer = 0;
+        levels[1].netLayer = 3;
+    }
+    ASSERT_EQ(HCCL_SUCCESS, builder.ResolveCommonLayers());
+    EXPECT_EQ(0x09U, builder.commonLayers_);
     ASSERT_EQ(HCCL_SUCCESS, builder.CheckSelectedLayers());
     EXPECT_EQ(0x09U, builder.availableLayers_);
     ASSERT_TRUE(builder.selectedLayers_.has_value());
     EXPECT_EQ(0x08U, builder.selectedLayers_.value());
+}
+
+TEST_F(RankGraphBuilderTest, Ut_ResolveCommonLayers_When_AsymmetricTable_Expect_IntersectionAndErrors)
+{
+    RankGraphBuilder builder;
+    builder.rankTable_ = std::make_unique<RankTableInfo>(test::MakeRankTable4pForBuilder());
+    ASSERT_EQ(HCCL_SUCCESS, builder.ResolveCommonLayers());
+    EXPECT_EQ(0x07U, builder.commonLayers_);
+
+    // 前两个 rank 多声明一层 3，公共层仍是 0、1、2 三层。
+    auto asymmetric = test::MakeRankTable4pForBuilder();
+    for (u32 rankId = 0; rankId < 2; ++rankId) {
+        asymmetric.ranks[rankId].rankLevelInfos.emplace_back(test::MakeRankLevel(
+            3, "az0-layer3", NetType::CLOS,
+            {test::MakeAddress("192.168.103." + std::to_string(rankId + 1U), {"2/7"})}));
+    }
+    builder.rankTable_ = std::make_unique<RankTableInfo>(asymmetric);
+    ASSERT_EQ(HCCL_SUCCESS, builder.ResolveCommonLayers());
+    EXPECT_EQ(0x07U, builder.commonLayers_);
+
+    // 删掉 rank 2 的层 0 条目：交集还剩 1、2，命中层 0 缺失分支。
+    auto missingLayer0 = test::MakeRankTable4pForBuilder();
+    missingLayer0.ranks[2].rankLevelInfos.erase(missingLayer0.ranks[2].rankLevelInfos.begin());
+    builder.rankTable_ = std::make_unique<RankTableInfo>(missingLayer0);
+    EXPECT_EQ(HCCL_E_PARA, builder.ResolveCommonLayers());
+
+    // 两个 rank 的层集合没有交集，与上面走不同的报错分支。
+    auto disjoint = test::MakeRankTable2p();
+    disjoint.ranks[1].rankLevelInfos[0].netLayer = 1;
+    builder.rankTable_ = std::make_unique<RankTableInfo>(disjoint);
+    EXPECT_EQ(HCCL_E_PARA, builder.ResolveCommonLayers());
+
+    builder.rankTable_ = std::make_unique<RankTableInfo>();
+    EXPECT_EQ(HCCL_E_PARA, builder.ResolveCommonLayers());
+}
+
+TEST_F(RankGraphBuilderTest, Ut_CommonLayersBuild_When_AsymmetricTable_Expect_SymmetricGraphOnBothRanks)
+{
+    // 前两个 rank 多声明层 3，构图只保留公共的 0、1、2 三层。
+    auto asymmetric = test::MakeRankTable4pForBuilder();
+    for (u32 rankId = 0; rankId < 2; ++rankId) {
+        asymmetric.ranks[rankId].rankLevelInfos.emplace_back(test::MakeRankLevel(
+            3, "az0-layer3", NetType::CLOS,
+            {test::MakeAddress("192.168.103." + std::to_string(rankId + 1U), {"2/7"})}));
+    }
+    const auto topo = test::MakeFourPeerBuilderTopo();
+    auto baseline = BuildGraph("", test::MakeRankTable4pForBuilder(), topo);
+    ASSERT_NE(nullptr, baseline);
+    for (const RankId myRank : {0, 2}) {
+        SCOPED_TRACE(testing::Message() << "myRank " << myRank);
+        RankGraphBuilder builder;
+        auto graph = builder.RecoverBuild(asymmetric, topo, myRank);
+        ASSERT_NE(nullptr, graph);
+        EXPECT_EQ(4U, graph->GetRankSize());
+        EXPECT_EQ(baseline->GetInnerRanks(), graph->GetInnerRanks());
+        EXPECT_FALSE(graph->GetBuildLayerSelection().has_value());
+        EXPECT_EQ(baseline->GetLevels(0), graph->GetLevels(myRank));
+        for (u32 layer = 0; layer < MAX_NET_LAYER; ++layer) {
+            SCOPED_TRACE(layer);
+            EXPECT_EQ(baseline->GetPaths(layer, 0, 1).size(), graph->GetPaths(layer, 0, 1).size());
+        }
+        EXPECT_TRUE(graph->GetPaths(3, 0, 1).empty());
+        hccl::RankGraphV2 query(graph.get());
+        ASSERT_EQ(HCCL_SUCCESS, query.InitNetLayerSelection());
+        uint32_t* layers = nullptr;
+        uint32_t count = 0;
+        ASSERT_EQ(HCCL_SUCCESS, query.GetNetLayers(&layers, &count));
+        EXPECT_EQ((std::set<u32>{0U, 1U, 2U}), std::set<u32>(layers, layers + count));
+        CommLink sentinel{};
+        CommLink* links = &sentinel;
+        EXPECT_EQ(HCCL_E_PARA, query.GetLinks(3, 0, 1, &links, &count));
+        uint32_t rankNum = 0;
+        EXPECT_EQ(HCCL_E_PARA, query.GetInstSizeByNetLayer(3, &rankNum));
+    }
+}
+
+TEST_F(RankGraphBuilderTest, Ut_CommonLayersBuild_When_IncludeDroppedLayer_Expect_RejectBeforeBuild)
+{
+    auto asymmetric = test::MakeRankTable4pForBuilder();
+    for (u32 rankId = 0; rankId < 2; ++rankId) {
+        asymmetric.ranks[rankId].rankLevelInfos.emplace_back(test::MakeRankLevel(
+            3, "az0-layer3", NetType::CLOS,
+            {test::MakeAddress("192.168.103." + std::to_string(rankId + 1U), {"2/7"})}));
+    }
+    const auto topo = test::MakeFourPeerBuilderTopo();
+    // 层 3 只有前两个 rank 有，INCLUDE 选它须在建域入口拒绝。
+    RankGraphBuilder builder(MakeLayerSelector("3"));
+    EXPECT_THROW(builder.RecoverBuild(asymmetric, topo, 0), InvalidParamsException);
+    EXPECT_EQ(nullptr, builder.rankGraph_);
+    RankGraphBuilder okBuilder(MakeLayerSelector("1"));
+    auto graph = okBuilder.RecoverBuild(asymmetric, topo, 0);
+    ASSERT_NE(nullptr, graph);
+    EXPECT_EQ((std::set<u32>{1U}), graph->GetLevels(0));
+    ASSERT_TRUE(graph->GetBuildLayerSelection().has_value());
+    EXPECT_EQ(0x07U, graph->GetBuildLayerSelection()->availableLayers);
+    EXPECT_EQ(0x02U, graph->GetBuildLayerSelection()->selectedLayers);
+}
+
+TEST_F(RankGraphBuilderTest, Ut_CommonLayersBuild_When_RankMissingLayerZero_Expect_RejectBeforeBuild)
+{
+    auto rankTable = test::MakeRankTable4pForBuilder();
+    rankTable.ranks[2].rankLevelInfos.erase(rankTable.ranks[2].rankLevelInfos.begin());
+    const auto topo = test::MakeFourPeerBuilderTopo();
+    RankGraphBuilder builder;
+    EXPECT_THROW(builder.RecoverBuild(rankTable, topo, 0), InvalidParamsException);
+    EXPECT_EQ(nullptr, builder.rankGraph_);
+}
+
+TEST_F(RankGraphBuilderTest, Ut_CommonLayersChild_When_AsymmetricParent_Expect_InheritParentBound)
+{
+    auto asymmetric = test::MakeRankTable4pForBuilder();
+    for (u32 rankId = 0; rankId < 2; ++rankId) {
+        asymmetric.ranks[rankId].rankLevelInfos.emplace_back(test::MakeRankLevel(
+            3, "az0-layer3", NetType::CLOS,
+            {test::MakeAddress("192.168.103." + std::to_string(rankId + 1U), {"2/7"})}));
+    }
+    auto parent = BuildGraph("", asymmetric, test::MakeFourPeerBuilderTopo());
+    ASSERT_NE(nullptr, parent);
+    EXPECT_EQ((std::set<u32>{0U, 1U, 2U}), parent->GetLevels(0));
+    std::unique_ptr<RankGraph> child;
+    ASSERT_EQ(HCCL_SUCCESS, parent->CreateSubRankGraph({3, 0, 1}, child, 4U));
+    ASSERT_NE(nullptr, child);
+    EXPECT_EQ((std::set<u32>{2U}), child->GetLevels(1));
+    // 子域选层引用父图已裁掉的层 3，同样在入口拒绝。
+    auto* before = child.get();
+    std::unique_ptr<RankGraph> rejected;
+    EXPECT_EQ(HCCL_E_PARA, parent->CreateSubRankGraph({3, 0, 1}, rejected, 8U));
+    EXPECT_EQ(nullptr, rejected);
+    EXPECT_EQ(before, child.get());
 }
 
 TEST_F(RankGraphBuilderTest, Ut_SelectedBuild_When_UbxRestore_Expect_SelectFinalLayers)
@@ -1281,9 +1415,8 @@ TEST_F(RankGraphBuilderTest, Ut_BuildRankGraph_When_Normal_Expect_Success)
     MOCKER_CPP(&RankGraphBuilder::SetEndpointDesc).stubs().will(returnValue(HCCL_SUCCESS));
     // then
     RankGraphBuilder rankGraphBuilder;
-    Hccl::RankTableInfo tmpRankTable;
-    tmpRankTable.rankCount = 3;
-    rankGraphBuilder.rankTable_ = make_unique<Hccl::RankTableInfo>(tmpRankTable);
+    // 空表过不了 ResolveCommonLayers 检查，构造带层条目的合法表。
+    rankGraphBuilder.rankTable_ = make_unique<Hccl::RankTableInfo>(test::MakeRankTable4pForBuilder());
     rankGraphBuilder.myRank_ = 0;
     EXPECT_EQ(rankGraphBuilder.BuildRankGraph(false), HcclResult::HCCL_SUCCESS);
 }

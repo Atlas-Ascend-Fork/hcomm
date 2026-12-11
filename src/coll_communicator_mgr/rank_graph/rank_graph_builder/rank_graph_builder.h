@@ -62,14 +62,19 @@ private:
     std::optional<u32> selectedLayers_{std::nullopt};
     u32 availableLayers_{0};
     LayerSelector layerSelector_;
+    // 通信域的公共层，即所有 rank 层集合的交集，建图和用户选层都不能超出这个范围。
+    // 初值为全部层可用：未调用 ResolveCommonLayers 的构建路径等同于没有任何限制。
+    u32 commonLayers_{(1U << MAX_NET_LAYER) - 1};
 
     // vnic查询缓存<(localDeviceId, targetDeviceId), ip>：构建期单线程无需加锁；
     // 仅缓存查询成功结果，失败沿原异常路径传播保持可重试语义
     std::map<std::uint64_t, IpAddress> vnicIpCache_{};
 
-    // 判断该真实层号是否需要建图；未配置选层时沿用默认构图。
+    // 判断某个网络层是否参与建图：必须在公共层内，用户选过层时还要被选中。
     bool IsLayerSelected(u32 netLayer) const;
-    // 根据拓扑还原后本 rank 的候选层解析策略并保存掩码；不检查算子可达性。
+    // 求所有 rank 层集合的交集存入 commonLayers_，交集为空或缺层 0 时报错。
+    HcclResult ResolveCommonLayers();
+    // 调用选层策略，把用户选中的层解析成掩码保存；不检查算子可达性。
     HcclResult CheckSelectedLayers();
     // 从保留的本地归属初始化 innerRanks，不补回被禁用的 layer 0 通信边。
     HcclResult InitInnerRanksFromLocalGroups();
