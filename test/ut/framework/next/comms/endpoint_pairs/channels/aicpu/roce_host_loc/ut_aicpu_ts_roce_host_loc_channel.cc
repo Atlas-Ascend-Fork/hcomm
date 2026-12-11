@@ -219,7 +219,11 @@ TEST_F(AicpuTsRoceHostLocChannelTest, Ut_When_SocketThrowsNetworkApiException_Ex
 
     // 清理 SetUp 阶段的 socket 正常桩后注入超时异常；GetStatus 应收敛为 FAILED，异常不外泄
     GlobalMockObject::verify();
-    MOCKER_CPP(&Hccl::Socket::GetStatus).stubs().will(throws(Hccl::NetworkApiException("mock socket timeout")));
+    MOCKER_CPP(&Hccl::Socket::GetStatus)
+        .stubs()
+        .will(throws(Hccl::NetworkApiException("mock socket timeout")))
+        .then(returnValue(Hccl::SocketStatus(Hccl::SocketStatus::OK)));
+    EXPECT_EQ(channel->GetStatus(), ChannelStatus::FAILED);
     EXPECT_EQ(channel->GetStatus(), ChannelStatus::FAILED);
     EXPECT_EQ(channel->rdmaStatus_, AicpuTsRoceHostLocChannel::RdmaStatus::INIT);
 }
