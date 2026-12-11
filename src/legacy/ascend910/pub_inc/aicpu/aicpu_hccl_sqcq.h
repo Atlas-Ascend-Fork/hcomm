@@ -617,6 +617,14 @@ struct rtStarsCcoreWriteValueSqe_t {
     rtStarsCondOpStore_t sw;
     rtStarsCondOpNop_t nop[6];
 };
+constexpr uint32_t UBDMA_CQE_JETTY_INFO_NUM = 2U;
+
+struct TaskJettyStatus {
+    uint16_t jettyId;
+    uint8_t status;
+    uint8_t subStatus;
+};
+
 struct rtLogicCqReport_t {
     volatile uint16_t streamId;
     volatile uint16_t taskId;
@@ -629,10 +637,13 @@ struct rtLogicCqReport_t {
     volatile uint16_t dropFlag : 1;
     volatile uint16_t errorBit : 1;
     volatile uint16_t accError : 1;
-    volatile uint16_t reserved0 : 12;
+    volatile uint16_t nextTaskVld : 1;
+    volatile uint16_t notifyAttached : 1;
+    volatile uint16_t reserved0 : 10;
     union {
         volatile uint64_t timeStamp;
         volatile uint16_t sqeIndex;
+        TaskJettyStatus info[UBDMA_CQE_JETTY_INFO_NUM];
     } u1;
     /* Union description:
      * Internal: enque_timestamp temporarily used as dfx

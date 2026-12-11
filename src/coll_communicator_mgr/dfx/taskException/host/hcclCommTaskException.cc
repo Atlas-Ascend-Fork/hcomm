@@ -30,6 +30,7 @@ namespace hcomm {
 using namespace std;
 
 constexpr u32 MAX_MODULE_DEVICE_NUM_V2 = 65;
+constexpr uint16_t UB_CQE_STATUS_INVALID = 0xFF; // 获取ubCqeStatus调用hrtGetDeviceType失败时或其他场景的无效标志
 constexpr uint32_t TASK_CONTEXT_SIZE = 50;
 constexpr uint32_t TASK_CONTEXT_INFO_SIZE = LOG_TMPBUF_SIZE - 50; // task 执行失败时打印前序task信息的长度限制
 constexpr uint32_t TASK_EXCEPTION_LOCK_TIMEOUT_SECONDS = 5;
@@ -396,6 +397,13 @@ void TaskExceptionHost::NotifyControlPlaneOnUbError(
     u32 devPhyId, RdmaHandle rdmaHandle, const Hccl::ErrorMessageReport& errorMessage) const
 {
     if (errorMessage.ubCqeStatus == 0) {
+        return;
+    }
+    if (errorMessage.ubCqeStatus == UB_CQE_STATUS_INVALID) {
+        HCCL_ERROR(
+            "[NotifyControlPlaneOnUbError] ubCqeStatus(0xFF) is invalid, skip notify control plane. "
+            "devPhyId[%u], streamId[%u], taskId[%u].",
+            devPhyId, errorMessage.streamId, errorMessage.taskId);
         return;
     }
     struct RaInfo raInfo = {};
@@ -855,6 +863,13 @@ void TaskExceptionHost::HandleAicpuErrorReport(
     // 打印UB DFX寄存器信息
     PrintUbDfxInfo(exceptionInfo, errorMessage);
     ReportErrorMsg(exceptionTaskInfo, groupRankContent, errorMessage, exceptionInfo, stageErrInfo);
+    if (errorMessage.ubCqeStatus == UB_CQE_STATUS_INVALID) {
+        HCCL_ERROR(
+            "[HandleAicpuErrorReport] ubCqeStatus is invalid sentinel(0xFF), skip cluster monitor report. "
+            "streamId[%u], taskId[%u].",
+            errorMessage.streamId, errorMessage.taskId);
+        return;
+    }
     if (errorMessage.ubCqeStatus != 0) {
         GetAicpuCqeErrInfo(exceptionInfo, errorMessage, taskInfo);
     }

@@ -9,6 +9,7 @@
  */
 
 #include "common/cast_utils_pub.h"
+#include "common/dev_type_utils_pub.h"
 #include "exception_handle.h"
 #include "log.h"
 #include "thread.h"
@@ -230,12 +231,27 @@ HcclResult ExceptionHandle::FillExceptionInfo(
     exceptionInfo.thread = ReinterpretAs<uint64_t>(thread);
     exceptionInfo.channel = 0;
     exceptionInfo.taskId = taskId;
-    exceptionInfo.retCode = SwitchCqeErrCodeToHcclErrCode(cqeException.errorCode & 0xFF);
-
+    constexpr uint32_t UB_CQE_STATUS_INVALID = 0xFF; // 获取ubCqeStatus调用hrtGetDeviceType失败时或其他场景的无效标志
+    uint32_t ubCqeErrCode = 0;
+    const auto devType = hcomm::devtype_detail::FetchDevType(__func__);
+    if (!devType.has_value()) {
+        ubCqeErrCode = UB_CQE_STATUS_INVALID;
+    } else if (*devType == DevType::DEV_TYPE_950) {
+        constexpr uint32_t UB_CQE_STATUS_MASK = 0xFF; // ubCqeStatus取低8位
+        ubCqeErrCode = static_cast<uint32_t>(cqeException.errorCode & UB_CQE_STATUS_MASK);
+    } else if (*devType == DevType::DEV_TYPE_960) {
+        ubCqeErrCode = static_cast<uint32_t>(cqeException.u1.info[0].status);
+    } else {
+        ubCqeErrCode = UB_CQE_STATUS_INVALID;
+        HCCL_ERROR(
+            "[ExceptionHandle][FillExceptionInfo] this chip type[%u] is not supported yet",
+            static_cast<uint32_t>(*devType));
+    }
+    exceptionInfo.retCode = SwitchCqeErrCodeToHcclErrCode(ubCqeErrCode);
     exceptionInfo.expandInfo.type = HCOMM_EXCEPTION_STARS;
     exceptionInfo.expandInfo.detail.starsInfo.starsErrcode = cqeException.errorType;
     exceptionInfo.expandInfo.detail.starsInfo.sqeType = cqeException.sqeType;
-    exceptionInfo.expandInfo.detail.starsInfo.statusMerged = cqeException.errorCode & 0xFF;
+    exceptionInfo.expandInfo.detail.starsInfo.statusMerged = ubCqeErrCode;
 
     return HCCL_SUCCESS;
 }

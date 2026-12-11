@@ -24,7 +24,9 @@
 #include "task_struct_v2.h"
 #include "dlhal_function_v2.h"
 #include <shared_mutex>
+#include <string>
 #include "common/device/aicpu_indop_env_pub.h"
+#include "common/dev_type_utils_pub.h"
 #include "kernel_entrance.h"
 #include "ub_transport_lite_impl.h"
 #include "res_TE.h"
@@ -46,6 +48,7 @@ constexpr u32 MAX_NAME_LEN = 64;
 constexpr u32 TASK_ID_SHIFT_BITS = 16;
 constexpr u32 ADDR_WORD_SHIFT_BITS = 32;      // 将32位高位地址与低地址拼接为64位地址的移位数
 constexpr uint32_t UB_CQE_STATUS_MASK = 0xFF; // ubCqeStatus取低8位
+constexpr uint16_t UB_CQE_STATUS_INVALID = 0xFF; // 获取ubCqeStatus调用hrtGetDeviceType失败时或其他场景的无效标志
 
 HcclCommTaskExceptionLite& HcclCommTaskExceptionLite::GetInstance()
 {
@@ -298,6 +301,71 @@ u32 HcclCommTaskExceptionLite::GetSqeId(uint16_t taskId, uint16_t streamId)
     return (static_cast<u32>(taskId) << TASK_ID_SHIFT_BITS) | static_cast<u32>(streamId);
 }
 
+static std::string GetUbCqeStatusDesc(uint8_t status)
+{
+    switch (status) {
+        case static_cast<uint8_t>(RT_UB_LOCAL_OPERATIOINERR):
+            return "(local operation error!)";
+        case static_cast<uint8_t>(RT_UB_REMOTE_OPERATIOINERR):
+            return "(remote operation error!)";
+        case static_cast<uint8_t>(RT_UB_LINK_FAILEDERR):
+            return "(transaction ack timeout!)";
+        default:
+            return "(reserved)";
+    }
+}
+
+static std::string GetUbCqeSubStatusDesc(uint8_t status, uint8_t subStatus)
+{
+    if (status == static_cast<uint8_t>(RT_UB_LOCAL_OPERATIOINERR)) {
+        switch (subStatus) {
+            case 1U:
+                return "(local length error!)";
+            case 2U:
+                return "(local access error!)";
+            case 3U:
+                return "(remote response length error!)";
+            case 4U:
+                return "(local data poison!)";
+            default:
+                return "(reserved)";
+        }
+    }
+    if (status == static_cast<uint8_t>(RT_UB_REMOTE_OPERATIOINERR)) {
+        switch (subStatus) {
+            case 1U:
+                return "(remote unsupported request!)";
+            case 2U:
+                return "(remote access abort!)";
+            case 4U:
+                return "(remote data poison!)";
+            default:
+                return "(reserved)";
+        }
+    }
+    return "(reserved)";
+}
+
+static void ResolveUbCqeStatus(const rtLogicCqReport_t& exceptionInfo, const char* caller, uint16_t& ubCqeStatus)
+{
+    if (exceptionInfo.sqeType != ubSqeType) {
+        return;
+    }
+    const auto devType = hcomm::devtype_detail::FetchDevType(caller);
+    if (!devType.has_value()) {
+        ubCqeStatus = UB_CQE_STATUS_INVALID; // hrtGetDeviceType 失败（取不到设备型号）时的无效标志
+    } else if (*devType == DevType::DEV_TYPE_950) {
+        ubCqeStatus = static_cast<uint16_t>(exceptionInfo.errorCode & UB_CQE_STATUS_MASK);
+    } else if (*devType == DevType::DEV_TYPE_960) {
+        ubCqeStatus = static_cast<uint16_t>(exceptionInfo.u1.info[0].status);
+    } else {
+        ubCqeStatus = UB_CQE_STATUS_INVALID;
+        HCCL_ERROR(
+            "[TaskException][AICPU][%s] this chip type[%u] is not supported yet", caller,
+            static_cast<uint32_t>(*devType));
+    }
+}
+
 // 组装异常回调载荷
 void HcclCommTaskExceptionLite::FillExceptionInfo(HcommExceptionInfo& info, const rtLogicCqReport_t& exceptionInfo)
 {
@@ -306,7 +374,9 @@ void HcclCommTaskExceptionLite::FillExceptionInfo(HcommExceptionInfo& info, cons
     info.expandInfo.type = HCOMM_EXCEPTION_STARS;
     info.expandInfo.detail.starsInfo.starsErrcode = exceptionInfo.errorType;
     info.expandInfo.detail.starsInfo.sqeType = exceptionInfo.sqeType;
-    info.expandInfo.detail.starsInfo.statusMerged = exceptionInfo.errorCode & UB_CQE_STATUS_MASK;
+    uint16_t statusMerged = exceptionInfo.errorCode & UB_CQE_STATUS_MASK;
+    ResolveUbCqeStatus(exceptionInfo, __func__, statusMerged);
+    info.expandInfo.detail.starsInfo.statusMerged = statusMerged;
 }
 
 HcclResult HcclCommTaskExceptionLite::ReportErrMsg(CollCommAicpu* aicpuComm, const rtLogicCqReport_t& exceptionInfo)
@@ -484,6 +554,45 @@ void HcclCommTaskExceptionLite::FillNotifyErrMsg(
     errMsgInfo.linkType = Hccl::DfxLinkType(static_cast<Hccl::DfxLinkType::Value>(taskInfo.linkType));
 }
 
+static void PrintUbLinkErrInfo(
+    const Hccl::ErrorMessageReport& errMsgInfo, const rtLogicCqReport_t& exceptionInfo, const char* caller)
+{
+    if (exceptionInfo.sqeType != ubSqeType) {
+        HCCL_ERROR(
+            "[TaskException][AICPU]Error UB link info: ubCqeStatus[%u], localEid[%s], remoteEid[%s]. ",
+            errMsgInfo.ubCqeStatus, errMsgInfo.locEid.Describe().c_str(), errMsgInfo.rmtEid.Describe().c_str());
+        return;
+    }
+    const auto devType = hcomm::devtype_detail::FetchDevType(caller);
+    if (!devType.has_value()) {
+        HCCL_ERROR(
+            "[TaskException][AICPU][%s] hrtGetDeviceType failed, ubCqeStatus[%u] may be invalid, "
+            "localEid[%s], remoteEid[%s].",
+            caller, errMsgInfo.ubCqeStatus, errMsgInfo.locEid.Describe().c_str(), errMsgInfo.rmtEid.Describe().c_str());
+        return;
+    }
+    if (*devType == DevType::DEV_TYPE_950) {
+        HCCL_ERROR(
+            "[TaskException][AICPU]Error UB link info: ubCqeStatus[%u], localEid[%s], remoteEid[%s]. ",
+            errMsgInfo.ubCqeStatus, errMsgInfo.locEid.Describe().c_str(), errMsgInfo.rmtEid.Describe().c_str());
+    } else if (*devType == DevType::DEV_TYPE_960) {
+        const TaskJettyStatus& jetty0 = exceptionInfo.u1.info[0];
+        HCCL_ERROR(
+            "[TaskException][AICPU]Error UB link info: localEid[%s], remoteEid[%s], "
+            "jetty0[jettyId=%u, ubCqeStatus=0x%02x%s, ubCqeSubStatus=0x%02x%s].",
+            errMsgInfo.locEid.Describe().c_str(), errMsgInfo.rmtEid.Describe().c_str(),
+            static_cast<unsigned int>(jetty0.jettyId), static_cast<unsigned int>(jetty0.status),
+            GetUbCqeStatusDesc(jetty0.status).c_str(), static_cast<unsigned int>(jetty0.subStatus),
+            GetUbCqeSubStatusDesc(jetty0.status, jetty0.subStatus).c_str());
+    } else {
+        HCCL_ERROR(
+            "[TaskException][AICPU]Error UB link info: ubCqeStatus[%u], localEid[%s], remoteEid[%s]. "
+            "this device type[%u] is not adapted yet, ubCqeStatus is invalid, please confirm against Runtime.",
+            errMsgInfo.ubCqeStatus, errMsgInfo.locEid.Describe().c_str(), errMsgInfo.rmtEid.Describe().c_str(),
+            static_cast<unsigned int>(*devType));
+    }
+}
+
 void HcclCommTaskExceptionLite::FillReduceErrMsg(
     const Hccl::DfxTaskInfo& taskInfo, Hccl::ErrorMessageReport& errMsgInfo, const rtLogicCqReport_t& exceptionInfo)
 {
@@ -492,13 +601,12 @@ void HcclCommTaskExceptionLite::FillReduceErrMsg(
     errMsgInfo.notifyValue = INVALID_U32;
     GetEidFromChannelHandle(taskInfo, errMsgInfo.locEid, errMsgInfo.rmtEid);
     errMsgInfo.ubCqeStatus = exceptionInfo.errorCode & UB_CQE_STATUS_MASK;
+    ResolveUbCqeStatus(exceptionInfo, __func__, errMsgInfo.ubCqeStatus);
     errMsgInfo.linkType = Hccl::DfxLinkType(static_cast<Hccl::DfxLinkType::Value>(taskInfo.linkType));
     errMsgInfo.size = taskInfo.taskPara.Reduce.size;
     errMsgInfo.taskSrcAddr = taskInfo.taskPara.Reduce.srcAddr;
     errMsgInfo.taskDstAddr = taskInfo.taskPara.Reduce.dstAddr;
-    HCCL_ERROR(
-        "[TaskException][AICPU]Error UB link info: ubCqeStatus[%u], localEid[%s], remoteEid[%s]. ",
-        errMsgInfo.ubCqeStatus, errMsgInfo.locEid.Describe().c_str(), errMsgInfo.rmtEid.Describe().c_str());
+    PrintUbLinkErrInfo(errMsgInfo, exceptionInfo, __func__);
 }
 
 void HcclCommTaskExceptionLite::FillDmaErrMsg(
@@ -532,13 +640,12 @@ void HcclCommTaskExceptionLite::FillUbErrMsg(
 {
     GetEidFromChannelHandle(taskInfo, errMsgInfo.locEid, errMsgInfo.rmtEid);
     errMsgInfo.ubCqeStatus = exceptionInfo.errorCode & UB_CQE_STATUS_MASK;
+    ResolveUbCqeStatus(exceptionInfo, __func__, errMsgInfo.ubCqeStatus);
     errMsgInfo.linkType = Hccl::DfxLinkType(static_cast<Hccl::DfxLinkType::Value>(taskInfo.linkType));
     errMsgInfo.size = taskInfo.taskPara.ubDma.size;
     errMsgInfo.taskSrcAddr = taskInfo.taskPara.ubDma.srcAddr;
     errMsgInfo.taskDstAddr = taskInfo.taskPara.ubDma.dstAddr;
-    HCCL_ERROR(
-        "[TaskException][AICPU]Error UB link info: ubCqeStatus[%u], localEid[%s], remoteEid[%s]. ",
-        errMsgInfo.ubCqeStatus, errMsgInfo.locEid.Describe().c_str(), errMsgInfo.rmtEid.Describe().c_str());
+    PrintUbLinkErrInfo(errMsgInfo, exceptionInfo, __func__);
 }
 
 void HcclCommTaskExceptionLite::FillReduceInlineErrMsg(
@@ -568,7 +675,9 @@ HcclResult HcclCommTaskExceptionLite::SendTaskExceptionByMBox(
     aicpuSqe.u.aicpu_record.fault_task_id = 0xffffffff;
 
     if (exceptionInfo.sqeType == ubSqeType) {
-        aicpuSqe.u.aicpu_record.ret_code = SwitchUBCqeErrCodeToTsErrCode(exceptionInfo.errorCode & UB_CQE_STATUS_MASK);
+        uint16_t ubCqeErrCode = exceptionInfo.errorCode & UB_CQE_STATUS_MASK;
+        ResolveUbCqeStatus(exceptionInfo, __func__, ubCqeErrCode);
+        aicpuSqe.u.aicpu_record.ret_code = SwitchUBCqeErrCodeToTsErrCode(ubCqeErrCode);
     } else if (exceptionInfo.sqeType == sdmaSqeType) {
         aicpuSqe.u.aicpu_record.ret_code = SwitchSdmaCqeErrCodeToTsErrCode(exceptionInfo.errorCode);
     } else {

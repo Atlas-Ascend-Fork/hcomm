@@ -49,6 +49,8 @@ ccu_dfx/ (located at base_comm/resources/ccu/ccu_dfx/)
 └── ccu_dfx_schema.cc                    # V1/V2 schema dispatch implementation (selects decode/print implementation by device type 950->V1 / 960->V2)
 ```
 
+> **Layer Affiliation**: L2 (coll_communicator_mgr/dfx, based on architecture-brief.md); **Build Affiliation**: `hcomm_coll_comm_obj` on Host and `ccl_kernel` on Device; **Dependency Headers**: L3 public headers under `base_comm/inc/dfx/` and module-local host/aicpu headers; **Upstream Callers**: coll_comm/communicator and AicpuDaemonService.
+
 ### File Relationships
 
 | File | Function | Dependencies |
@@ -346,7 +348,7 @@ sequenceDiagram
                     TaskExceptionHost->>error_manager component: ReportErrorMsg→RPT_INPUT_ERR
                     Note right of error_manager component: TASK_NOTIFY_WAIT→EI0002, UB/Write→EI0018
                     TaskExceptionHost->>TaskExceptionHost: GetAicpuCqeErrInfo
-                    Note right of TaskExceptionHost: Report to cluster monitoring, triggered when ubCqeStatus is non-zero
+                    Note right of TaskExceptionHost: Report to cluster monitoring, triggered when ubCqeStatus is non-zero and not 0xFF (invalid sentinel)
                 else AICPU has no error reported
                     TaskExceptionHost->>TaskExceptionHost: HandleHostErrorReport
                     Note right of TaskExceptionHost: Host side prints error info independently, prints preceding tasks for TASK_NOTIFY_WAIT
@@ -665,7 +667,7 @@ classDiagram
 | `Register(u64)` | Public | [in] commHandle | `HcclResult` | Writes commHandle to CommRegisterMap_. The first comm registration calls `aclrtExceptionInfoCallbackRegister(ProcessCallback)` to register the exception callback with RTS. |
 | `UnRegister(u64)` | Public | [in] commHandle | `HcclResult` | Removes commHandle from CommRegisterMap_. When the last comm is unregistered, calls `aclrtExceptionInfoCallbackUnregister(ProcessCallback)` to unregister the callback with RTS. |
 | `ProcessCallback(rtExceptionInfo_t*)` | Public static | [in] exceptionInfo | void | Runtime exception callback entry point. Obtains the handler through GetInstance and forwards to Process. |
-| `HandleAicpuErrorReport(rtExceptionInfo_t*, const ErrorMessageReport&, const TaskInfo&)` | Private | [in] exceptionInfo, [in] errorMessage, [in] taskInfo | void | Handles errors already reported by the AICPU side: prints BaseInfo/ParaInfo/GroupInfo/OpDataInfo, calls PrintUbDfxInfo, ReportErrorMsg. When ubCqeStatus is non-zero, calls GetAicpuCqeErrInfo. |
+| `HandleAicpuErrorReport(rtExceptionInfo_t*, const ErrorMessageReport&, const TaskInfo&)` | Private | [in] exceptionInfo, [in] errorMessage, [in] taskInfo | void | Handles errors already reported by the AICPU side: prints BaseInfo/ParaInfo/GroupInfo/OpDataInfo, calls PrintUbDfxInfo, ReportErrorMsg. Calls GetAicpuCqeErrInfo only when ubCqeStatus is non-zero and not 0xFF (invalid sentinel); logs ERROR and skips when the sentinel is hit. |
 | `HandleHostErrorReport(rtExceptionInfo_t*, const TaskInfo&)` | Private | [in] exceptionInfo, [in] taskInfo | void | Host-side independent exception handling: prints preceding task context for TASK_NOTIFY_WAIT and reports EI0002, prints cluster monitoring error info. |
 | `ReportErrorMsg(const TaskInfo&, const string&, const ErrorMessageReport&, rtExceptionInfo_t*)` | Private | [in] exceptionTaskInfo, [in] groupRankContent, [in] errorMessage, [in] exceptionInfo | void | Reports different error codes based on task type: TASK_NOTIFY_WAIT→EI0002, UB/Write type→EI0018. |
 | `ProcessException(rtExceptionInfo_t*, const TaskInfo&)` | Private | [in] exceptionInfo, [in] taskInfo | void | General exception handling entry point: checks hasAicpuReport_, obtains ErrorMessageReport through CollComm::GetAicpuTaskException if not reported, dispatches to HandleAicpuErrorReport or HandleHostErrorReport. |
@@ -724,10 +726,10 @@ classDiagram
 | `HandleExceptionCqe()` | Private | None | `HcclResult` | Traverses all threads in all communication domains, detects and handles CQE exceptions. On detecting an error CQE, calls `HcommThreadSetStatus(thread, THREAD_EXCEPTION)` to mark the thread exception state, enabling `HcommThreadSynchronize` to break out of the sqHead != sqTail polling loop. |
 | `GetThreadCqe(Thread*, rtLogicCqReport_t&, CqeStatus&)` | Private | [in] thread, [out] cqeException, [out] cqeStatus | `HcclResult` | Gets CQE exception information for the specified thread through CqReportRecv. |
 | `ProcessCqe(CollCommAicpu*, const rtLogicCqReport_t&, const CqeStatus&, const vector<pair<string,CollCommAicpuMgr*>>&)` | Private | [in] aicpuComm, [in] exceptionInfo, [in] cqeStatus, [in] aicpuCommInfo | `HcclResult` | Processes CQE exceptions: first forwards error event to registered callbacks (payload taskId is 32-bit composed full value, retCode carries raw CQE errorCode), then prints TaskException, reports to Host, prints all communication domain information on NotifyWait timeout. |
-| `FillExceptionInfo(HcommExceptionInfo&, const rtLogicCqReport_t&)` | Private | [in,out] info, [in] exceptionInfo | void | Builds the exception callback payload: taskId is 32-bit composed full value, retCode carries raw CQE errorCode. |
+| `FillExceptionInfo(HcommExceptionInfo&, const rtLogicCqReport_t&)` | Private | [in,out] info, [in] exceptionInfo | void | Builds the exception callback payload: taskId is 32-bit composed full value, retCode carries raw CQE errorCode; statusMerged is resolved by ResolveUbCqeStatus per generation (960 reads jetty0.status, see "UB CQE Status Parsing Constraint" for the basis; 950 reads errorCode low byte, query-failure or unadapted sets the 0xFF sentinel; non-UB also reads errorCode low byte). |
 | `ReportErrMsg(CollCommAicpu*, const rtLogicCqReport_t&)` | Private | [in] aicpuComm, [in] exceptionInfo | `HcclResult` | Checks IsErrorReported. If not reported, generates ErrorMessageReport, reports to Host through HDC, notifies TSFW through Mailbox, and sets ErrorReported(true). |
 | `GenerateErrorMessageReport(CollCommAicpu*, const TaskInfo&, const rtLogicCqReport_t&, ErrorMessageReport&)` | Private | [in] aicpuComm, [in] taskInfo, [in] exceptionInfo, [out] errMsgInfo | `HcclResult` | Fills common fields of ErrorMessageReport based on task information, then calls GenerateTaskErrMsg to fill task-type-specific fields. |
-| `GenerateTaskErrMsg(const TaskInfo&, ErrorMessageReport&, const rtLogicCqReport_t&)` | Private | [in] taskInfo, [out] errMsgInfo, [in] exceptionInfo | void | Dispatches to FillNotifyErrMsg/FillReduceErrMsg/FillDmaErrMsg/FillUbErrMsg/FillSdmaErrMsg/FillReduceInlineErrMsg based on taskType. |
+| `GenerateTaskErrMsg(const TaskInfo&, ErrorMessageReport&, const rtLogicCqReport_t&)` | Private | [in] taskInfo, [out] errMsgInfo, [in] exceptionInfo | void | Dispatches to FillNotifyErrMsg/FillReduceErrMsg/FillDmaErrMsg/FillUbErrMsg/FillSdmaErrMsg/FillReduceInlineErrMsg based on taskType; 960 UB tasks print the jetty0 full-field detail line (with status/subStatus text) via PrintUbLinkErrInfo, non-UB tasks keep the default print. |
 | `FillNotifyErrMsg(const TaskInfo&, ErrorMessageReport&)` | Private | [in] taskInfo, [out] errMsgInfo | void | Fills notifyId and notifyValue for NOTIFY_WAIT/NOTIFY_RECORD types. |
 | `FillReduceErrMsg(const TaskInfo&, ErrorMessageReport&, const rtLogicCqReport_t&)` | Private | [in] taskInfo, [out] errMsgInfo, [in] exceptionInfo | void | Fills reduceOp, notifyId, locEid, rmtEid, ubCqeStatus, and so on for UB_REDUCE_INLINE/WRITE_REDUCE_WITH_NOTIFY types. |
 | `FillDmaErrMsg(const TaskInfo&, ErrorMessageReport&, const rtLogicCqReport_t&)` | Private | [in] taskInfo, [out] errMsgInfo, [in] exceptionInfo | void | Fills for UB_INLINE_WRITE/WRITE_WITH_NOTIFY types. Internally calls FillUbErrMsg. |
@@ -782,3 +784,13 @@ classDiagram
 11. **CCU Loop expansion**: Instructions within a Loop are recursively expanded through `GenErrorInfoLoop`. LoopGroup expands all Loops through `GenErrorInfoLoopGroup`.
 12. **Error code conversion**: AICPU-side UB and SDMA error codes must be converted to TS error codes before reporting through Mailbox. Unrecognized error codes are uniformly converted to `TS_ERROR_HCCL_OTHER_ERROR`.
 13. **Thread safety**: `g_communicatorCallbackMapV2` and `g_channelIdToHandle` are both protected by mutexes for concurrent access.
+
+### UB CQE Status Parsing Constraint (jetty0 Contract Basis)
+
+In the UB-type CQE of the 960 chip (`sqeType == ubSqeType`), `rtLogicCqReport_t.u1` carries the status of two jetty slots: `u1.info[0]` is the jetty0 slot and `u1.info[1]` is the jetty1 slot, corresponding to the two doorbell slots of the UB doorbell SQE. `ResolveUbCqeStatus` and `PrintUbLinkErrInfo` parse the jetty0 slot only, based on the following:
+
+1. **Parsing rule**: `ubCqeStatus` takes the `status` of the jetty0 slot. `subStatus` is only used to generate log text and is not merged into the status code. The jetty1 slot is not parsed.
+2. **Producer-side basis**: When building a UB doorbell SQE, HCOMM always sets `doorbellNum = 1` and fills only the first doorbell slot (`jettyId1/funcId1/piValue1/dieId1`); see `BuildA5SqeUbDbSend` (`src/legacy/ascend950/unified_platform/resource/stream/aicpu/sqe_build_a5.h`). Therefore, in the CQE of an SQE issued by HCOMM, only the jetty0 slot can carry a valid status.
+3. **Transfer-side basis**: The driver writes the two jetty slots of the hardware CQE into the soft logic CQE index by index (`trs_stars_v2_cqe_to_logic_cqe` in the driver-dev repository), which is then copied to HCOMM as is through `halCqReportRecv`. This path performs no slot merging or reordering, and an abnormal slot is never moved to jetty0.
+4. **Conclusion**: For UB tasks issued by HCOMM, the jetty0 slot is the representative status. Even if the jetty1 slot contains an abnormal value, `ubCqeStatus` still follows the jetty0 slot. The UT `Ut_GenerateTaskErrMsg_When_A6UbJetty1Abnormal_Expect_UbCqeStatusFromNormalJetty0` fixes this behavior.
+5. **Evolution constraint**: If HCOMM later issues two doorbells in one UB doorbell SQE (`doorbellNum = 2`), or the driver changes how the slots are filled, the parsing must be changed to scan both slots, and the UT above must be updated accordingly.

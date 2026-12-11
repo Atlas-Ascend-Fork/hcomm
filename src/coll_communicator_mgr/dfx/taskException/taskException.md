@@ -49,6 +49,8 @@ ccu_dfx/（位于 base_comm/resources/ccu/ccu_dfx/）
 └── ccu_dfx_schema.cc                    # V1/V2 schema 分派实现（按设备类型 950→V1 / 960→V2 选取解码与打印实现）
 ```
 
+> **层级归属**：L2（coll_communicator_mgr/dfx，依据 architecture-brief.md）；**编译归属**：Host 侧 `hcomm_coll_comm_obj`、Device 侧 `ccl_kernel`；**依赖头**：L3 的 `base_comm/inc/dfx/` 发布头及模块内 host/aicpu 头文件；**被谁调用**：coll_comm/communicator 与 AicpuDaemonService。
+
 ### 文件间关系
 
 | 文件 | 功能 | 依赖关系 |
@@ -346,7 +348,7 @@ sequenceDiagram
                     TaskExceptionHost->>error_manager组件: ReportErrorMsg→RPT_INPUT_ERR
                     Note right of error_manager组件: TASK_NOTIFY_WAIT→EI0002<br/>UB/Write→EI0018
                     TaskExceptionHost->>TaskExceptionHost: GetAicpuCqeErrInfo
-                    Note right of TaskExceptionHost: 上报集群监控<br/>ubCqeStatus非0时触发
+                    Note right of TaskExceptionHost: 上报集群监控<br/>ubCqeStatus非0且非0xFF（无效哨兵）时触发
                 else AICPU无错误上报
                     TaskExceptionHost->>TaskExceptionHost: HandleHostErrorReport
                     Note right of TaskExceptionHost: Host侧自行打印错误信息<br/>TASK_NOTIFY_WAIT时打印前序task
@@ -665,7 +667,7 @@ classDiagram
 | `Register(u64)` | 公有 | [in] commHandle | `HcclResult` | 将 commHandle 写入 CommRegisterMap_；首个 comm 注册时调用 `aclrtExceptionInfoCallbackRegister(ProcessCallback)` 向 RTS 注册异常回调 |
 | `UnRegister(u64)` | 公有 | [in] commHandle | `HcclResult` | 从 CommRegisterMap_ 移除 commHandle；最后一个 comm 注销时调用 `aclrtExceptionInfoCallbackUnregister(ProcessCallback)` 向 RTS 注销回调 |
 | `ProcessCallback(rtExceptionInfo_t*)` | 公有静态 | [in] exceptionInfo | void | Runtime 异常回调入口，通过 GetInstance 获取处理器后转发到 Process |
-| `HandleAicpuErrorReport(rtExceptionInfo_t*, const ErrorMessageReport&, const TaskInfo&)` | 私有 | [in] exceptionInfo, [in] errorMessage, [in] taskInfo | void | 处理 AICPU 侧已上报的错误：打印 BaseInfo/ParaInfo/GroupInfo/OpDataInfo，调用 PrintUbDfxInfo、ReportErrorMsg，ubCqeStatus 非零时调用 GetAicpuCqeErrInfo |
+| `HandleAicpuErrorReport(rtExceptionInfo_t*, const ErrorMessageReport&, const TaskInfo&)` | 私有 | [in] exceptionInfo, [in] errorMessage, [in] taskInfo | void | 处理 AICPU 侧已上报的错误：打印 BaseInfo/ParaInfo/GroupInfo/OpDataInfo，调用 PrintUbDfxInfo、ReportErrorMsg，ubCqeStatus 非零且非 0xFF（无效哨兵）时调用 GetAicpuCqeErrInfo；命中哨兵时打 ERROR 日志并跳过 |
 | `HandleHostErrorReport(rtExceptionInfo_t*, const TaskInfo&)` | 私有 | [in] exceptionInfo, [in] taskInfo | void | Host 侧自行处理异常：TASK_NOTIFY_WAIT 时打印前序 task 上下文并上报 EI0002，打印集群监控错误信息 |
 | `ReportErrorMsg(const TaskInfo&, const string&, const ErrorMessageReport&, rtExceptionInfo_t*)` | 私有 | [in] exceptionTaskInfo, [in] groupRankContent, [in] errorMessage, [in] exceptionInfo | void | 根据任务类型上报不同错误码：TASK_NOTIFY_WAIT→EI0002，UB/Write 类型→EI0018 |
 | `ProcessException(rtExceptionInfo_t*, const TaskInfo&)` | 私有 | [in] exceptionInfo, [in] taskInfo | void | 通用异常处理入口：检查 hasAicpuReport_，未上报时通过 CollComm::GetAicpuTaskException 获取 ErrorMessageReport，分派到 HandleAicpuErrorReport 或 HandleHostErrorReport |
@@ -724,10 +726,10 @@ classDiagram
 | `HandleExceptionCqe()` | 私有 | 无 | `HcclResult` | 遍历所有通信域的所有线程，检测 CQE 异常并处理；检测到 error CQE 时调用 `HcommThreadSetStatus(thread, THREAD_EXCEPTION)` 标记线程异常状态，使 `HcommThreadSynchronize` 能退出 sqHead != sqTail 死循环 |
 | `GetThreadCqe(Thread*, rtLogicCqReport_t&, CqeStatus&)` | 私有 | [in] thread, [out] cqeException, [out] cqeStatus | `HcclResult` | 通过 CqReportRecv 获取指定线程的 CQE 异常信息 |
 | `ProcessCqe(CollCommAicpu*, const rtLogicCqReport_t&, const CqeStatus&, const vector<pair<string,CollCommAicpuMgr*>>&)` | 私有 | [in] aicpuComm, [in] exceptionInfo, [in] cqeStatus, [in] aicpuCommInfo | `HcclResult` | 处理 CQE 异常：先向已注册回调转发错误事件（载荷 taskId 为 32 位拼合全量、retCode 装原始 CQE errorCode），再打印 TaskException + 上报 Host + NotifyWait 超时时打印全通信域信息 |
-| `FillExceptionInfo(HcommExceptionInfo&, const rtLogicCqReport_t&)` | 私有 | [in,out] info, [in] exceptionInfo | void | 组装异常回调载荷：taskId 为 32 位拼合全量，retCode 装原始 CQE errorCode |
+| `FillExceptionInfo(HcommExceptionInfo&, const rtLogicCqReport_t&)` | 私有 | [in,out] info, [in] exceptionInfo | void | 组装异常回调载荷：taskId 为 32 位拼合全量，retCode 装原始 CQE errorCode；statusMerged 由 ResolveUbCqeStatus 按代际解析（960 取 jetty0.status，依据见「UB CQE 状态解析约束」；950 取 errorCode 低 8 位，查询失败或未适配置 0xFF 哨兵；非 UB 场景也取 errorCode 低 8 位） |
 | `ReportErrMsg(CollCommAicpu*, const rtLogicCqReport_t&)` | 私有 | [in] aicpuComm, [in] exceptionInfo | `HcclResult` | 检查 IsErrorReported，未上报时生成 ErrorMessageReport 通过 HDC 上报 Host，并通过 Mailbox 通知 TSFW，然后 SetErrorReported(true) |
 | `GenerateErrorMessageReport(CollCommAicpu*, const TaskInfo&, const rtLogicCqReport_t&, ErrorMessageReport&)` | 私有 | [in] aicpuComm, [in] taskInfo, [in] exceptionInfo, [out] errMsgInfo | `HcclResult` | 根据任务信息填充 ErrorMessageReport 的公共字段，然后调用 GenerateTaskErrMsg 填充任务类型特定字段 |
-| `GenerateTaskErrMsg(const TaskInfo&, ErrorMessageReport&, const rtLogicCqReport_t&)` | 私有 | [in] taskInfo, [out] errMsgInfo, [in] exceptionInfo | void | 根据 taskType 分派到 FillNotifyErrMsg/FillReduceErrMsg/FillDmaErrMsg/FillUbErrMsg/FillSdmaErrMsg/FillReduceInlineErrMsg |
+| `GenerateTaskErrMsg(const TaskInfo&, ErrorMessageReport&, const rtLogicCqReport_t&)` | 私有 | [in] taskInfo, [out] errMsgInfo, [in] exceptionInfo | void | 根据 taskType 分派到 FillNotifyErrMsg/FillReduceErrMsg/FillDmaErrMsg/FillUbErrMsg/FillSdmaErrMsg/FillReduceInlineErrMsg；960 UB 任务经 PrintUbLinkErrInfo 打印 jetty0 全字段明细行（含 status/subStatus 文本），非 UB 保持默认打印 |
 | `FillNotifyErrMsg(const TaskInfo&, ErrorMessageReport&)` | 私有 | [in] taskInfo, [out] errMsgInfo | void | 填充 NOTIFY_WAIT/NOTIFY_RECORD 类型的 notifyId 和 notifyValue |
 | `FillReduceErrMsg(const TaskInfo&, ErrorMessageReport&, const rtLogicCqReport_t&)` | 私有 | [in] taskInfo, [out] errMsgInfo, [in] exceptionInfo | void | 填充 UB_REDUCE_INLINE/WRITE_REDUCE_WITH_NOTIFY 类型的 reduceOp、notifyId、locEid、rmtEid、ubCqeStatus 等 |
 | `FillDmaErrMsg(const TaskInfo&, ErrorMessageReport&, const rtLogicCqReport_t&)` | 私有 | [in] taskInfo, [out] errMsgInfo, [in] exceptionInfo | void | 填充 UB_INLINE_WRITE/WRITE_WITH_NOTIFY 类型，内部调用 FillUbErrMsg |
@@ -782,3 +784,13 @@ classDiagram
 10. **CCU Loop 展开**：Loop 内的指令通过 `GenErrorInfoLoop` 递归展开，LoopGroup 通过 `GenErrorInfoLoopGroup` 展开所有 Loop
 11. **错误码转换**：AICPU 侧 UB/SDMA 错误码需转换为 TS 错误码后才能通过 Mailbox 上报，未识别的错误码统一转为 `TS_ERROR_HCCL_OTHER_ERROR`
 12. **线程安全**：`g_communicatorCallbackMapV2` 和 `g_channelIdToHandle` 均通过 mutex 保护并发访问
+
+### UB CQE 状态解析约束（jetty0 契约依据）
+
+960 芯片的 UB 类型 CQE（`sqeType == ubSqeType`）中，`rtLogicCqReport_t.u1` 携带两个 jetty 槽位的状态：`u1.info[0]` 为 jetty0 槽位，`u1.info[1]` 为 jetty1 槽位，分别对应 UB doorbell SQE 的两个 doorbell 槽位。`ResolveUbCqeStatus` 与 `PrintUbLinkErrInfo` 只解析 jetty0 槽位，依据如下：
+
+1. **解析规则**：`ubCqeStatus` 取 jetty0 槽位的 `status`；`subStatus` 仅用于生成日志文本，不并入状态码；jetty1 槽位不参与解析
+2. **生产者侧依据**：HCOMM 构造 UB doorbell SQE 时固定 `doorbellNum = 1`，只填写第 1 个 doorbell 槽位（`jettyId1/funcId1/piValue1/dieId1`），见 `BuildA5SqeUbDbSend`（`src/legacy/ascend950/unified_platform/resource/stream/aicpu/sqe_build_a5.h`）。因此 HCOMM 下发的 SQE 对应的 CQE 中，只有 jetty0 槽位可能携带有效状态
+3. **传递侧依据**：驱动将硬件 CQE 的两个 jetty 槽位按下标一一对应写入软逻辑 CQE（driver-dev 仓 `trs_stars_v2_cqe_to_logic_cqe`），再经 `halCqReportRecv` 原样拷贝给 HCOMM。该链路不做槽位合并或重排，异常槽位不会被前置到 jetty0
+4. **结论**：对 HCOMM 下发的 UB 任务，jetty0 槽位即代表状态。即使 jetty1 槽位出现异常值，`ubCqeStatus` 仍以 jetty0 槽位为准，UT `Ut_GenerateTaskErrMsg_When_A6UbJetty1Abnormal_Expect_UbCqeStatusFromNormalJetty0` 固化该行为
+5. **演进约束**：若后续 HCOMM 在一个 UB doorbell SQE 中下发两个 doorbell（`doorbellNum = 2`），或驱动调整槽位填写规则，需将解析改为扫描两个槽位，并同步更新上述 UT

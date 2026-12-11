@@ -253,10 +253,22 @@ TEST_F(AicpuDaemonServiceTest, RegisterSameFuncTwiceIsIdempotent)
 
 /* ========================= ExceptionHandle UT ============================ */
 
+static DevType g_exceptionHandleDevType = DevType::DEV_TYPE_950;
+static HcclResult g_exceptionHandleDevTypeRet = HCCL_SUCCESS;
+
+static HcclResult StubExceptionHandleGetDeviceType(DevType& devType)
+{
+    devType = g_exceptionHandleDevType;
+    return g_exceptionHandleDevTypeRet;
+}
+
 class ExceptionHandleTest : public testing::Test {
 protected:
     void SetUp() override
     {
+        g_exceptionHandleDevType = DevType::DEV_TYPE_950;
+        g_exceptionHandleDevTypeRet = HCCL_SUCCESS;
+        MOCKER(hrtGetDeviceType).stubs().will(invoke(StubExceptionHandleGetDeviceType));
         auto& eh = ExceptionHandle::GetInstance();
         eh.threadsPrinted_.clear();
         eh.sqCqeErrorSet_.clear();
@@ -266,6 +278,10 @@ protected:
         auto& eh = ExceptionHandle::GetInstance();
         eh.threadsPrinted_.clear();
         eh.sqCqeErrorSet_.clear();
+        g_exceptionHandleDevType = DevType::DEV_TYPE_950;
+        g_exceptionHandleDevTypeRet = HCCL_SUCCESS;
+        GlobalMockObject::verify();
+        GlobalMockObject::reset();
     }
 };
 
@@ -408,6 +424,73 @@ TEST_F(ExceptionHandleTest, FillExceptionInfoUrmaErrorCode)
     EXPECT_EQ(info.retCode, static_cast<uint32_t>(HCCL_E_INTERNAL));
 }
 
+TEST_F(ExceptionHandleTest, FillExceptionInfoA6UsesJetty0Status)
+{
+    struct StatusCase {
+        uint8_t status;
+        HcclResult expectedRetCode;
+    };
+    const std::vector<StatusCase> cases = {
+        {0x5, HCCL_E_INTERNAL},
+        {0x3, HCCL_E_ROCE_TRANSFER},
+    };
+    g_exceptionHandleDevType = DevType::DEV_TYPE_960;
+    auto& eh = ExceptionHandle::GetInstance();
+    uint64_t fakeThreadAddr = 0x1000;
+    hccl::Thread* fakeThread = reinterpret_cast<hccl::Thread*>(fakeThreadAddr);
+
+    for (const auto& testCase : cases) {
+        SCOPED_TRACE(static_cast<uint32_t>(testCase.status));
+        HcommExceptionInfo info{};
+        rtLogicCqReport_t cqe{};
+        cqe.errorCode = 0xFF;
+        cqe.errorType = 0x3F;
+        cqe.sqeType = 9;
+        cqe.u1.info[0].status = testCase.status;
+        cqe.u1.info[0].subStatus = 4;
+
+        EXPECT_EQ(eh.FillExceptionInfo(info, fakeThread, 42, cqe), HCCL_SUCCESS);
+        EXPECT_EQ(info.expandInfo.detail.starsInfo.statusMerged, testCase.status);
+        EXPECT_EQ(info.retCode, static_cast<uint32_t>(testCase.expectedRetCode));
+    }
+}
+
+TEST_F(ExceptionHandleTest, FillExceptionInfoUnknownDeviceContinuesWithInvalid)
+{
+    g_exceptionHandleDevType = DevType::DEV_TYPE_COUNT;
+    auto& eh = ExceptionHandle::GetInstance();
+    uint64_t fakeThreadAddr = 0x1000;
+    hccl::Thread* fakeThread = reinterpret_cast<hccl::Thread*>(fakeThreadAddr);
+    HcommExceptionInfo info{};
+    rtLogicCqReport_t cqe{};
+    cqe.errorCode = 0x1234;
+    cqe.errorType = 0x3F;
+    cqe.sqeType = 9;
+    cqe.u1.info[0].status = 0x5;
+
+    EXPECT_EQ(eh.FillExceptionInfo(info, fakeThread, 42, cqe), HCCL_SUCCESS);
+    EXPECT_EQ(info.expandInfo.detail.starsInfo.statusMerged, 0xFFu);
+    EXPECT_EQ(info.retCode, static_cast<uint32_t>(HCCL_E_ROCE_TRANSFER));
+}
+
+TEST_F(ExceptionHandleTest, FillExceptionInfoDeviceTypeQueryFailedContinuesWithInvalid)
+{
+    g_exceptionHandleDevTypeRet = HCCL_E_INTERNAL;
+    auto& eh = ExceptionHandle::GetInstance();
+    uint64_t fakeThreadAddr = 0x1000;
+    hccl::Thread* fakeThread = reinterpret_cast<hccl::Thread*>(fakeThreadAddr);
+    HcommExceptionInfo info{};
+    rtLogicCqReport_t cqe{};
+    cqe.errorCode = 0x1234;
+    cqe.errorType = 0x3F;
+    cqe.sqeType = 9;
+    cqe.u1.info[0].status = 0x5;
+
+    EXPECT_EQ(eh.FillExceptionInfo(info, fakeThread, 42, cqe), HCCL_SUCCESS);
+    EXPECT_EQ(info.expandInfo.detail.starsInfo.statusMerged, 0xFFu);
+    EXPECT_EQ(info.retCode, static_cast<uint32_t>(HCCL_E_ROCE_TRANSFER));
+}
+
 TEST_F(ExceptionHandleTest, CallWithNoThreadsDoesNotCrash)
 {
     auto& eh = ExceptionHandle::GetInstance();
@@ -513,6 +596,9 @@ protected:
 
     void SetUp() override
     {
+        g_exceptionHandleDevType = DevType::DEV_TYPE_950;
+        g_exceptionHandleDevTypeRet = HCCL_SUCCESS;
+        MOCKER(hrtGetDeviceType).stubs().will(invoke(StubExceptionHandleGetDeviceType));
         auto& eh = ExceptionHandle::GetInstance();
         eh.threadsPrinted_.clear();
         eh.sqCqeErrorSet_.clear();
@@ -529,6 +615,7 @@ protected:
         ExceptionCallbackMgr::GetInstance().Unregister(cqeCb_);
         /* 清理本 fixture 内 MOCKER(HcommEschedNotifyHost) 残留桩，避免泄漏到后续直调用例 */
         GlobalMockObject::verify();
+        GlobalMockObject::reset();
     }
 
     static void cqeCb(const HcommExceptionInfo* info, void* userData)

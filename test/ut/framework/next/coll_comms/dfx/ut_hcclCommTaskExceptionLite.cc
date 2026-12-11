@@ -83,10 +83,18 @@ static rtLogicCqReport_t MakeMc2ExcCqe(u32 sqId, u32 taskId, u32 streamId)
     return exceptionInfo;
 }
 
+static DevType g_liteTestDevType = DevType::DEV_TYPE_950;
+static HcclResult StubLiteTestGetDeviceType(DevType& devType)
+{
+    devType = g_liteTestDevType;
+    return HCCL_SUCCESS;
+}
+
 class hcclCommTaskExceptionLiteTest : public testing::Test {
 protected:
     virtual void SetUp() override
     {
+        MOCKER(hrtGetDeviceType).stubs().will(invoke(StubLiteTestGetDeviceType));
         MOCKER(HcommThreadGetStreamLite).stubs().will(invoke(StubHcommThreadGetStreamLite));
         MOCKER(::getpid).stubs().will(returnValue(12345));
         MOCKER(HrtHalDrvQueryProcessHostPid).stubs().will(returnValue(HCCL_SUCCESS));
@@ -113,6 +121,7 @@ protected:
         (void)HcommExceptionUnregisterCallback(UtMc2ExcCb);
         CollCommAicpuMgr::GetInstance().GetTaskExpDevMemRegistry().Clear();
         GlobalMockObject::verify();
+        GlobalMockObject::reset();
     }
 
 private:
@@ -840,6 +849,7 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_NotifyControlPlaneOnUbError_AllBranches
         {1, true, nullptr, false, 0, "RdmaHandleNull"},
         {1, true, reinterpret_cast<RdmaHandle>(0x200), true, 0, "NotifySuccess"},
         {1, true, reinterpret_cast<RdmaHandle>(0x300), true, -1, "NotifyFailNoCrash"},
+        {0xFF, true, reinterpret_cast<RdmaHandle>(0x400), false, 0, "InvalidSentinelSkipNotify"},
     };
 
     const s32 testDeviceId = 0;
@@ -872,6 +882,92 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_NotifyControlPlaneOnUbError_AllBranches
 
 // ==================== 方案 A P0：主打印函数 CaptureStdout 用例 ====================
 #include "llt_hccl_stub_pub.h"
+
+namespace hcomm {
+extern GetAicpuCqeErrInfoCallBackHcomm g_getAicpuCqeErrInfoCallBack;
+}
+
+static int g_utCqeErrInfoCallCnt = 0;
+static uint16_t g_utCqeErrInfoLastStatus = 0;
+
+static void UtCqeErrInfoCb(
+    u32 remoteLocalId, u32 locDeviceId, uint16_t status, std::string localEid, std::string remoteEid,
+    std::string remoteInsId)
+{
+    (void)remoteLocalId;
+    (void)locDeviceId;
+    (void)localEid;
+    (void)remoteEid;
+    (void)remoteInsId;
+    g_utCqeErrInfoCallCnt++;
+    g_utCqeErrInfoLastStatus = status;
+}
+
+static Hccl::ErrorMessageReport MakeAicpuUbErrorReport(uint16_t ubCqeStatus)
+{
+    Hccl::ErrorMessageReport errorMessage{};
+    errorMessage.ubCqeStatus = ubCqeStatus;
+    errorMessage.taskType = Hccl::TaskParamType::TASK_SDMA;
+    errorMessage.remoteUserRank = Hccl::DFX_INVALID_RANKID;
+    errorMessage.streamId = 0;
+    errorMessage.taskId = 1;
+    strncpy(errorMessage.tag, "ut_aicpu_err", sizeof(errorMessage.tag) - 1);
+    return errorMessage;
+}
+
+TEST_F(hcclCommTaskExceptionLiteTest, Ut_HandleAicpuErrorReport_When_UbCqeStatusInvalid_Expect_SkipClusterMonitor)
+{
+    TaskExceptionHost* handler = TaskExceptionHost::GetInstance(0);
+    ASSERT_NE(handler, nullptr);
+    const GetAicpuCqeErrInfoCallBackHcomm savedCqeErrInfoCb = g_getAicpuCqeErrInfoCallBack;
+    RegisterGetAicpuCqeErrInfoCallBackHcomm(UtCqeErrInfoCb);
+    g_utCqeErrInfoCallCnt = 0;
+
+    std::shared_ptr<Hccl::DfxOpInfo> dfxOpInfo = std::make_shared<Hccl::DfxOpInfo>();
+    Hccl::TaskParam taskParam{};
+    Hccl::TaskInfo taskInfo(0, 1, 1, taskParam, dfxOpInfo);
+    rtExceptionInfo_t exceptionInfo{};
+    exceptionInfo.deviceid = 0;
+    Hccl::ErrorMessageReport errorMessage = MakeAicpuUbErrorReport(0xFF);
+
+    log_level_set_stub(DLOG_INFO);
+    testing::internal::CaptureStdout();
+    handler->HandleAicpuErrorReport(&exceptionInfo, errorMessage, taskInfo);
+    std::string output = testing::internal::GetCapturedStdout();
+    log_level_set_stub(DLOG_ERROR);
+
+    EXPECT_EQ(g_utCqeErrInfoCallCnt, 0);
+    EXPECT_NE(output.find("ubCqeStatus is invalid sentinel(0xFF), skip cluster monitor report"), std::string::npos);
+    RegisterGetAicpuCqeErrInfoCallBackHcomm(savedCqeErrInfoCb);
+}
+
+TEST_F(hcclCommTaskExceptionLiteTest, Ut_HandleAicpuErrorReport_When_UbCqeStatusNormal_Expect_ReportClusterMonitor)
+{
+    TaskExceptionHost* handler = TaskExceptionHost::GetInstance(0);
+    ASSERT_NE(handler, nullptr);
+    const GetAicpuCqeErrInfoCallBackHcomm savedCqeErrInfoCb = g_getAicpuCqeErrInfoCallBack;
+    RegisterGetAicpuCqeErrInfoCallBackHcomm(UtCqeErrInfoCb);
+    g_utCqeErrInfoCallCnt = 0;
+    g_utCqeErrInfoLastStatus = 0;
+
+    std::shared_ptr<Hccl::DfxOpInfo> dfxOpInfo = std::make_shared<Hccl::DfxOpInfo>();
+    Hccl::TaskParam taskParam{};
+    Hccl::TaskInfo taskInfo(0, 1, 1, taskParam, dfxOpInfo);
+    rtExceptionInfo_t exceptionInfo{};
+    exceptionInfo.deviceid = 0;
+    Hccl::ErrorMessageReport errorMessage = MakeAicpuUbErrorReport(1);
+
+    log_level_set_stub(DLOG_INFO);
+    testing::internal::CaptureStdout();
+    handler->HandleAicpuErrorReport(&exceptionInfo, errorMessage, taskInfo);
+    std::string output = testing::internal::GetCapturedStdout();
+    log_level_set_stub(DLOG_ERROR);
+
+    EXPECT_EQ(g_utCqeErrInfoCallCnt, 1);
+    EXPECT_EQ(g_utCqeErrInfoLastStatus, 1u);
+    EXPECT_EQ(output.find("skip cluster monitor report"), std::string::npos);
+    RegisterGetAicpuCqeErrInfoCallBackHcomm(savedCqeErrInfoCb);
+}
 
 struct PreparedCommWithTask {
     CollCommAicpu* aicpuComm;
@@ -1195,6 +1291,7 @@ TEST_F(hcclCommTaskExceptionLiteTest, UtC_FillReduceErrMsg_When_Normal_Expect_Al
 
     rtLogicCqReport_t exceptionInfo{};
     exceptionInfo.errorCode = 0x102;
+    exceptionInfo.sqeType = 9;
 
     Hccl::ErrorMessageReport errMsg{};
     errMsg.taskType = Hccl::TaskParamType(static_cast<Hccl::TaskParamType::Value>(taskInfo.taskType));
@@ -1293,6 +1390,7 @@ TEST_F(hcclCommTaskExceptionLiteTest, UtC_GenerateErrorMessageReport_When_TaskUb
     rtLogicCqReport_t exceptionInfo{};
     exceptionInfo.errorType = 3;
     exceptionInfo.errorCode = 0x205;
+    exceptionInfo.sqeType = 9;
 
     Hccl::ErrorMessageReport errMsg{};
     HcclResult ret = HcclCommTaskExceptionLite::GetInstance().GenerateErrorMessageReport(
@@ -1348,6 +1446,7 @@ TEST_F(hcclCommTaskExceptionLiteTest, UtC_GenerateErrorMessageReport_When_TaskUb
     rtLogicCqReport_t exceptionInfo{};
     exceptionInfo.errorType = 3;
     exceptionInfo.errorCode = 0x205;
+    exceptionInfo.sqeType = 9;
 
     Hccl::ErrorMessageReport errMsg{};
     HcclResult ret = HcclCommTaskExceptionLite::GetInstance().GenerateErrorMessageReport(
