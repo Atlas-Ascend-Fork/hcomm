@@ -89,7 +89,7 @@ HcclResult CpuDeviceThread::GetNotifyDevShmAddr(uint32_t notifyIdx, uint64_t& sh
         HCCL_ERROR("[CpuDeviceThread][%s] notify shmem is not set", __func__);
         return HCCL_E_INTERNAL;
     }
-    shmAddr = reinterpret_cast<uint64_t>(devAddr + notifyIdx);
+    shmAddr = ReinterpretAs<uint64_t>(devAddr + notifyIdx);
     return HCCL_SUCCESS;
 }
 
@@ -105,7 +105,7 @@ HcclResult CpuDeviceThread::GetNotifyHostShmAddr(uint32_t notifyIdx, uint64_t& s
         HCCL_ERROR("[CpuDeviceThread][%s] notify shmem is not set", __func__);
         return HCCL_E_INTERNAL;
     }
-    shmAddr = reinterpret_cast<uint64_t>(hostAddr + notifyIdx);
+    shmAddr = ReinterpretAs<uint64_t>(hostAddr + notifyIdx);
     return HCCL_SUCCESS;
 }
 
@@ -170,8 +170,8 @@ HcclResult CpuDeviceThread::LocalChannelWriteNbi(ChannelHandle channel, void* ds
     DpuSqe sqe = {};
     sqe.opKind = DPU_OP_CHANNEL_WRITE_NBI;
     sqe.u.channelWrite.channelHandle = channel;
-    sqe.u.channelWrite.dstAddr = reinterpret_cast<uint64_t>(dst);
-    sqe.u.channelWrite.srcAddr = reinterpret_cast<uint64_t>(src);
+    sqe.u.channelWrite.dstAddr = ReinterpretAs<uint64_t>(dst);
+    sqe.u.channelWrite.srcAddr = ReinterpretAs<uint64_t>(src);
     sqe.u.channelWrite.len = len;
     uint32_t taskId = 0;
     CHK_RET(GetSqSubmitter().Submit(sqe, taskId));
@@ -184,8 +184,8 @@ HcclResult CpuDeviceThread::LocalChannelWriteWithNotifyNbi(
     DpuSqe sqe = {};
     sqe.opKind = DPU_OP_CHANNEL_WRITE_WITH_NOTIFY_NBI;
     sqe.u.channelWriteWithNotify.channelHandle = channel;
-    sqe.u.channelWriteWithNotify.dstAddr = reinterpret_cast<uint64_t>(dst);
-    sqe.u.channelWriteWithNotify.srcAddr = reinterpret_cast<uint64_t>(src);
+    sqe.u.channelWriteWithNotify.dstAddr = ReinterpretAs<uint64_t>(dst);
+    sqe.u.channelWriteWithNotify.srcAddr = ReinterpretAs<uint64_t>(src);
     sqe.u.channelWriteWithNotify.len = len;
     sqe.u.channelWriteWithNotify.notifyIdx = notifyIdx;
     uint32_t taskId = 0;
@@ -246,8 +246,8 @@ HcclResult CpuDeviceThread::LocalCopy(void* dst, const void* src, uint64_t sizeB
 {
     DpuSqe sqe = {};
     sqe.opKind = DPU_OP_LOCAL_COPY;
-    sqe.u.localCopy.dst = reinterpret_cast<uint64_t>(dst);
-    sqe.u.localCopy.src = reinterpret_cast<uint64_t>(src);
+    sqe.u.localCopy.dst = ReinterpretAs<uint64_t>(dst);
+    sqe.u.localCopy.src = ReinterpretAs<uint64_t>(src);
     sqe.u.localCopy.len = sizeByte;
     uint32_t taskId = 0;
     CHK_RET(GetSqSubmitter().Submit(sqe, taskId));
@@ -295,8 +295,8 @@ void CpuDeviceThread::SetQueueNamecard(
         HCCL_ERROR("[CpuDeviceThread][%s] comm[%s] init sq submitter failed, ret[%d]", __func__, commId_.c_str(), ret);
         return;
     }
-    notifyHostAddr_.store(reinterpret_cast<uint8_t*>(notifyHostAddr), std::memory_order_relaxed);
-    notifyDevAddr_.store(reinterpret_cast<uint8_t*>(notifyDevAddr), std::memory_order_relaxed);
+    notifyHostAddr_.store(ReinterpretAs<uint8_t*>(notifyHostAddr), std::memory_order_relaxed);
+    notifyDevAddr_.store(ReinterpretAs<uint8_t*>(notifyDevAddr), std::memory_order_relaxed);
     SetNotifyIds(notifyNum, notifyIds);
     notifyNum_.store(notifyNum, std::memory_order_release);
     cqDesc_ = cqDesc;
@@ -310,8 +310,8 @@ void CpuDeviceThread::SetQueueNamecard(
 void CpuDeviceThread::UpdateNotifyInfo(
     uint32_t notifyNum, uint64_t notifyHostAddr, uint64_t notifyDevAddr, const uint32_t* notifyIds)
 {
-    notifyHostAddr_.store(reinterpret_cast<uint8_t*>(notifyHostAddr), std::memory_order_relaxed);
-    notifyDevAddr_.store(reinterpret_cast<uint8_t*>(notifyDevAddr), std::memory_order_relaxed);
+    notifyHostAddr_.store(ReinterpretAs<uint8_t*>(notifyHostAddr), std::memory_order_relaxed);
+    notifyDevAddr_.store(ReinterpretAs<uint8_t*>(notifyDevAddr), std::memory_order_relaxed);
     SetNotifyIds(notifyNum, notifyIds);
     // 地址先写、数量最后写；读侧看到新数量才取地址
     notifyNum_.store(notifyNum, std::memory_order_release);
@@ -340,12 +340,12 @@ HcclResult MakeCpuDeviceThread(
     }
     CHK_RET(entity->Init());
     entity->SetThreadType(threadType);
-    RegisterCpuDeviceThread(reinterpret_cast<ThreadHandle>(entity.get()), entity);
+    RegisterCpuDeviceThread(ReinterpretAs<ThreadHandle>(entity.get()), entity);
     isCpuDeviceThread = true;
     outThread = std::move(entity);
     HCCL_INFO(
         "[MakeCpuDeviceThread] cpu device thread created, comm[%s], handle[0x%llx], deviceLogicId[%d]",
-        commIdStr.c_str(), static_cast<unsigned long long>(reinterpret_cast<ThreadHandle>(outThread.get())),
+        commIdStr.c_str(), static_cast<unsigned long long>(ReinterpretAs<ThreadHandle>(outThread.get())),
         deviceLogicId);
     return HCCL_SUCCESS;
 }
