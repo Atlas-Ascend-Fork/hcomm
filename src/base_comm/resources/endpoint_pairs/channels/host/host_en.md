@@ -198,7 +198,7 @@ sequenceDiagram
 
 ### QP-First Two-Level Sliced Read/Write (`Write`/`Read`/`WriteWithNotify`)
 
-The data-plane entry points all go through `PostRdmaOpAllQps`: the first level partitions data by QP, and the second level posts each hardware single-WR chunk individually within each QP (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:810-839`, `832-914`).
+The data-plane entry points all go through `PostRdmaOpAllQps`: it first looks up the whole `[localAddr, len)`/`[remoteAddr, len)` range with `FindLocalBuffer`/`FindRemoteBuffer`, then the first level partitions data by QP, and the second level posts each hardware single-WR chunk individually within each QP (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:829-879`, `881-957`).
 
 ```mermaid
 sequenceDiagram
@@ -216,10 +216,10 @@ sequenceDiagram
     else Non-zero length
         HR->>AQ: PostRdmaOpAllQps(caller, opcode, localAddr, remoteAddr, len, immData)
         AQ->>AQ: qpInfos = GetQpInfos()
+        AQ->>AQ: FindLocalBuffer / FindRemoteBuffer (whole range once, yielding lkey/rmtIdx)
         AQ->>AQ: chunkSizePerQp = max(qpThreshold, ceil(len/qpNum))
         loop Each QP
-            AQ->>OP: PostRdmaMemOp(qpRef, [offset, chunkLen) of this QP)
-            OP->>OP: FindLocalBuffer / FindRemoteBuffer
+            AQ->>OP: PostRdmaMemOp(qpRef, [offset, chunkLen) of this QP, lkey, rmtIdx)
             OP->>OP: sliceSize = maxMsgSize_
             loop Each WR slice
                 OP->>PS: PostAndCheckSend(signaled = isTail)
@@ -235,16 +235,16 @@ sequenceDiagram
 
 **Slicing and flag rules**
 
-- First level: `chunkSizePerQp = max(qpThreshold, ceil(len/qpNum))`; a QP that receives no data still posts an empty WR so that every QP has a CQE (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:818-824`).
-- Second level: `wrNum = (len == 0) ? 1 : DivCeil(len, maxMsgSize_)`; the tail slice uses the `opcode` passed to the entry point, while intermediate slices uniformly use ordinary `IBV_WR_RDMA_WRITE`/`IBV_WR_RDMA_READ` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:871-912`).
-- Flags: the tail slice always uses `IBV_SEND_SIGNALED | IBV_SEND_FENCE`; when `fenceFlag_` is true, the first slice additionally sets `IBV_SEND_FENCE`; intermediate slices have no flags (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:883-888`).
-- CQE contract: only the tail slice generates a CQE, and `PostAndCheckSend` increments `wqeNums_` only when `signaled == true` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:769-807`).
-- `len == 0`: when the channel is initialized (`maxMsgSize_` non-zero), `Write`/`Read` return success directly without generating WRs/CQEs or clearing `fenceFlag_`; a zero limit returns `HCCL_E_INTERNAL` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:921-952`); for `WriteWithNotify`, `len == 0` still posts an empty WR per QP.
-- `imm_data` encoding (native-mode notify WRs only): in native mode, the notify WRs carried by `WriteWithNotify`/`NotifyRecord` use the raw `dpuNotifyId` as `imm_data`; only the tail slice of `WriteReduceWithNotify` sets bit 24 on the raw value to mark the record semantics (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:1865`). Native-mode `NotifyWait` compares only the low 24 bits (ignoring bit 24 and driver high bits). In Hybrid mode, `NotifyRecord`/`WriteWithNotify` use memory semantics (a plain `IBV_WR_RDMA_WRITE` to the peer notify memory) and carry no immediate.
+- First level: `chunkSizePerQp = max(qpThreshold, ceil(len/qpNum))`; a QP that receives no data still posts an empty WR so that every QP has a CQE (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:850-852`). `FindLocalBuffer`/`FindRemoteBuffer` are performed once for the whole `[localAddr, len)`/`[remoteAddr, len)` range before slicing (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:841-846`).
+- Second level: `wrNum = (len == 0) ? 1 : DivCeil(len, maxMsgSize_)`; the tail slice uses the `opcode` passed to the entry point, while intermediate slices uniformly use ordinary `IBV_WR_RDMA_WRITE`/`IBV_WR_RDMA_READ` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:905-951`).
+- Flags: the tail slice always uses `IBV_SEND_SIGNALED` (generating a CQE). `FENCE` rule: for multiple WRs (`len > maxMsgSize_`), the tail slice sets `IBV_SEND_FENCE`; when strict ordering is required (`fenceFlag_ == true`, the first operation after `ChannelFence`), the only slice of a single WR or the first slice of multiple WRs additionally sets `IBV_SEND_FENCE`; intermediate slices have no flags (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:916-925`).
+- CQE contract: only the tail slice generates a CQE, and `PostAndCheckSend` increments `wqeNums_` only when `signaled == true` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:790-827`).
+- `len == 0`: when the channel is initialized (`maxMsgSize_` non-zero), `Write`/`Read` return success directly without generating WRs/CQEs or clearing `fenceFlag_`; a zero limit returns `HCCL_E_INTERNAL` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:965`, `981`); for `WriteWithNotify`, `len == 0` still posts an empty WR per QP.
+- `imm_data` encoding (native-mode notify WRs only): in native mode, the notify WRs carried by `WriteWithNotify`/`NotifyRecord` use the raw `dpuNotifyId` as `imm_data`; only the tail slice of `WriteReduceWithNotify` sets bit 24 on the raw value to mark the record semantics (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:1903`). Native-mode `NotifyWait` compares only the low 24 bits (ignoring bit 24 and driver high bits). In Hybrid mode, `NotifyRecord`/`WriteWithNotify` use memory semantics (a plain `IBV_WR_RDMA_WRITE` to the peer notify memory) and carry no immediate.
 
 ### Inline-Reduce Write (`WriteReduceWithNotify`)
 
-`WriteReduceWithNotify` extends the QP-first two-level slicing with element alignment and posts inline-reduce WRs through the hns driver extension `ibv_ext_post_send` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:1937-2061`).
+`WriteReduceWithNotify` extends the QP-first two-level slicing with element alignment and posts inline-reduce WRs through the hns driver extension `ibv_ext_post_send` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:1957-2083`).
 
 ```mermaid
 sequenceDiagram
@@ -275,10 +275,10 @@ sequenceDiagram
 
 **Inline-reduce rules**
 
-- Slicing: at the first level each QP carries `max(qpThreshold, ceil(len/qpNum))` bytes rounded up to an `elemSize` boundary so that the sum of QP capacities covers the whole `len` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:2047-2049`); at the second level the QP chunk is split by `maxReduceChunk = (maxMsgSize_ / elemSize) * elemSize` (source: `...:1878-1891`).
-- Opcode: intermediate slices use `IBV_WR_RDMA_WRITE` and the tail slice uses `IBV_WR_RDMA_WRITE_WITH_IMM`; both set the inline-reduce semantic bit at bit 8, and `reduce_op`/`reduce_type` are passed to the driver through `ibv_post_send_ext_attr` (source: `...:1856-1881`, `...:2058-2114`).
-- Completion flags: only the tail slice (`withNotify == true`) sets `IBV_SEND_SIGNALED | IBV_SEND_FENCE` and is counted in `wqeNums_`; intermediate slices carry no completion flag and are not counted, keeping `wqeNums_` consistent with the number of CQEs (source: `...:1860`, `...:2127-2135`).
-- No replay: once any WR has been posted successfully, a later `HCCL_E_AGAIN` is converted to `HCCL_E_NETWORK` to prevent the upper layer from replaying and reducing the same range twice or incrementing the notify twice (source: `...:2061-2066`).
+- Slicing: at the first level each QP carries `max(qpThreshold, ceil(len/qpNum))` bytes rounded up to an `elemSize` boundary so that the sum of QP capacities covers the whole `len` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:2085-2087`); at the second level the QP chunk is split by `maxReduceChunk = (maxMsgSize_ / elemSize) * elemSize` (source: `...:1916`).
+- Opcode: intermediate slices use `IBV_WR_RDMA_WRITE` and the tail slice uses `IBV_WR_RDMA_WRITE_WITH_IMM`; both set the inline-reduce semantic bit at bit 8, and `reduce_op`/`reduce_type` are passed to the driver through `ibv_post_send_ext_attr` (source: `...:1881-1907`, `...:2113-2175`).
+- Completion flags: only the tail slice (`withNotify == true`) sets `IBV_SEND_SIGNALED | IBV_SEND_FENCE` and is counted in `wqeNums_`; intermediate slices carry no completion flag and are not counted, keeping `wqeNums_` consistent with the number of CQEs (source: `...:1898`, `...:2169-2173`).
+- No replay: once any WR has been posted successfully, a later `HCCL_E_AGAIN` is converted to `HCCL_E_NETWORK` to prevent the upper layer from replaying and reducing the same range twice or incrementing the notify twice (source: `...:2099-2104`).
 - Driver dependency: `ibv_ext_post_send` is lazily loaded from `libhrn5.so` (`RTLD_NOW | RTLD_GLOBAL`); when the library is missing the API returns `HCCL_E_NOT_SUPPORT` (source: `...:84-105`).
 
 ### Notification Record and Wait (`NotifyRecord`/`NotifyWait`)
@@ -359,7 +359,7 @@ sequenceDiagram
 ```
 
 - `ChannelDrain` only waits for and returns the result of `WaitForWqeCompletion` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:971-983`).
-- The timeout of `WaitForWqeCompletion` is `ExecTimeOut` minus 5 seconds; `WaitForSingleQpWqeCompletion` returns `HCCL_E_SUSPENDING` early when the abort flag (`IsCpuAbortFlagSet`) is set (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:2198-2199`).
+- The timeout of `WaitForWqeCompletion` is `ExecTimeOut` minus 5 seconds; `WaitForSingleQpWqeCompletion` returns `HCCL_E_SUSPENDING` early when the abort flag (`IsCpuAbortFlagSet`) is set (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:2236-2237`, `2253-2258`).
 
 ### Hybrid Mode Link Establishment and Data Plane
 
@@ -486,7 +486,7 @@ classDiagram
         +ChannelFence() HcclResult
         +ChannelDrain() HcclResult
         -PostRdmaOpAllQps() HcclResult
-        -PostRdmaMemOp() HcclResult
+        -PostRdmaMemOp(PostRdmaOpCtx) HcclResult
         -PrepareReduceWrResource() HcclResult
         -PostReduceOp(ReduceOpCtx) HcclResult
         -PostAndCheckSend() HcclResult
@@ -619,8 +619,8 @@ classDiagram
 | `GetHcclBuffer` | public (external) | [out] `addr`, [out] `size` | `HcclResult` | Returns the address and size of the 0th remote buffer |
 | `GetStatus`/`ProcessStatus`/`Describe` | public (external) | See above / none | `HcclResult`/`std::string` | Status conversion, status decision, and debug description |
 | `SetDfxCallback` | public (external) | [in] `callback` | `HcclResult` | Stores the DFX callback for later `ReportDfxTaskEnd` calls |
-| `PostRdmaOpAllQps` | private | [in] `caller`, `opcode`, `localAddr`, `remoteAddr`, `len`, `immData` | `HcclResult` | First level: partitions data by QP and calls `PostRdmaMemOp` for each QP |
-| `PostRdmaMemOp` | private | [in] `caller`, `opcode`, `qpRef`, `localAddr`, `remoteAddr`, `len`, `immData` | `HcclResult` | Second level: slices by `maxMsgSize_` and posts WRs one by one; `qpRef` reuses the QP handle obtained by `PostRdmaOpAllQps` to avoid repeated `GetQpInfos()` per QP |
+| `PostRdmaOpAllQps` | private | [in] `caller`, `opcode`, `localAddr`, `remoteAddr`, `len`, `immData` | `HcclResult` | Looks up the whole range with `FindLocalBuffer`/`FindRemoteBuffer`, then partitions data by QP and calls `PostRdmaMemOp` for each QP |
+| `PostRdmaMemOp` | private | [in] `ctx` (`PostRdmaOpCtx`: caller/opcode/qpRef/addresses/len/immData/lkey/rmtIdx) | `HcclResult` | Second level: slices by `maxMsgSize_` and posts WRs one by one; `qpRef` reuses the QP handle obtained by `PostRdmaOpAllQps`, and `lkey`/`rmtIdx` come from the whole-range lookup |
 | `PostAndCheckSend` | private | [in] `qp`, `qpIdx`, `caller`, `wr`, `signaled` | `HcclResult` | Wraps `ibv_post_send`; increments `wqeNums_` only when `signaled` is true |
 | `PrepareReduceWrResource` | private | [in] `dst`, `src`, `len`, `withNotify`, `dpuNotifyId`, `lkey`, `rmtIdx`, [out] `reduceWr` | `HcclResult` | Builds an inline-reduce WR: the tail slice (`withNotify`) uses `WRITE_WITH_IMM` with the encoded notify imm and sets `SIGNALED\|FENCE`; intermediate slices use plain `WRITE` with no completion flag |
 | `PostReduceOp` | private | [in] `ctx` (`ReduceOpCtx`: caller/qpRef/addrs/len/elemSize/reduce mapping/notifyId/lkey/rmtIdx/anyPosted) | `HcclResult` | Slices the QP chunk by `maxReduceChunk` with element alignment and posts each WR through `PostAndCheckSendExt`; `elemSize==0` is validated up front |
@@ -691,13 +691,13 @@ When `exchangeAllMems = false`, Host RoCE channels use these optional lists in `
 
 1. **Single-WR limit**: Read/Write/WRITE_WITH_IMM share `maxMsgSize_`, which comes from `CpuRoceEndpoint::GetCapabilities` (ultimately queried through `RaRdevGetAttr`). If it is 0, `ParseInputParam` returns `HCCL_E_PARA` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:252-259`).
 2. **QP count**: when `lbMax_ > 0` and `queueNum == 1`, connections are created according to `lbMax_`; otherwise according to `queueNum`. `wqeNums_` is initialized to `connNum_` zeros (source: `HostCpuRoceChannel::BuildConnection()`).
-3. **First-level slicing**: `chunkSizePerQp = max(qpThreshold, ceil(len/qpNum))`; a QP assigned zero length still posts an empty WR (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:818-824`).
-4. **Second-level slicing**: `wrNum = DivCeil(len, maxMsgSize_)`; when `len == 0`, `wrNum = 1` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:873`).
-5. **Tail-slice flags**: the tail slice always uses `IBV_SEND_SIGNALED | IBV_SEND_FENCE`; when strict ordering is required (`fenceFlag_ == true`), the first slice additionally sets `IBV_SEND_FENCE`; intermediate slices have no flags (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:883-888`).
-6. **CQE accounting**: `wqeNums_` counts only tail-slice WRs that generate CQEs; `ChannelFence`/`ChannelDrain` poll `sendCq` according to this count (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:804`, `2182-2205`, `955-983`).
-7. **Zero-length semantics**: when the channel is initialized (`maxMsgSize_` non-zero), `Write`/`Read` with `len == 0` are no-ops (no post, no CQE, `fenceFlag_` unchanged); a zero limit returns `HCCL_E_INTERNAL`; `WriteWithNotify` with `len == 0` still posts an empty WR per QP, while `WriteReduceWithNotify` with `len == 0` returns `HCCL_E_PARA` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:930`, `946`, `873-881`, `1985-1990`).
-8. **Inline-reduce slicing**: `elemSize` comes from the `dataType` mapping and `len % elemSize != 0` returns `HCCL_E_PARA`; the first level rounds each QP byte quota up to an `elemSize` boundary and the second level aligns by `maxReduceChunk = (maxMsgSize_ / elemSize) * elemSize`, so the sum of QP capacities covers the whole `len` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:1933-1934`, `2047-2049`, `1878-1891`).
-9. **Inline-reduce completion accounting**: only the tail slice sets `IBV_SEND_SIGNALED | IBV_SEND_FENCE` and is counted in `wqeNums_`; intermediate slices carry no completion flag and are not counted; inline-reduce is not replayable, so `E_AGAIN` after any WR has been posted becomes `HCCL_E_NETWORK` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:1860`, `2127-2135`, `2061-2066`).
+3. **First-level slicing**: `chunkSizePerQp = max(qpThreshold, ceil(len/qpNum))`; a QP assigned zero length still posts an empty WR (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:850-852`). `FindLocalBuffer`/`FindRemoteBuffer` are performed once for the whole range before slicing (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:841-846`), so `Write`/`Read`/`WriteWithNotify` require the whole range to fall within a single registered local/remote buffer and return `HCCL_E_NOT_FOUND` when it spans multiple registration records.
+4. **Second-level slicing**: `wrNum = DivCeil(len, maxMsgSize_)`; when `len == 0`, `wrNum = 1` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:905`).
+5. **Tail-slice flags**: the tail slice always uses `IBV_SEND_SIGNALED` (generating a CQE). `FENCE` rule: for multiple WRs (`len > maxMsgSize_`), the tail slice sets `IBV_SEND_FENCE`; when strict ordering is required (`fenceFlag_ == true`, the first operation after `ChannelFence`), the only slice of a single WR or the first slice of multiple WRs additionally sets `IBV_SEND_FENCE`; intermediate slices have no flags (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:916-925`).
+6. **CQE accounting**: `wqeNums_` counts only tail-slice WRs that generate CQEs; `ChannelFence`/`ChannelDrain` poll `sendCq` according to this count (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:790-827`, `2220-2277`, `991-1020`).
+7. **Zero-length semantics**: when the channel is initialized (`maxMsgSize_` non-zero), `Write`/`Read` with `len == 0` are no-ops (no post, no CQE, `fenceFlag_` unchanged); a zero limit returns `HCCL_E_INTERNAL`; `WriteWithNotify` with `len == 0` still posts an empty WR per QP, while `WriteReduceWithNotify` with `len == 0` returns `HCCL_E_PARA` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:965`, `981`, `905`, `2024`).
+8. **Inline-reduce slicing**: `elemSize` comes from the `dataType` mapping and `len % elemSize != 0` returns `HCCL_E_PARA`; the first level rounds each QP byte quota up to an `elemSize` boundary and the second level aligns by `maxReduceChunk = (maxMsgSize_ / elemSize) * elemSize`, so the sum of QP capacities covers the whole `len` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:2024`, `2085-2087`, `1916`).
+9. **Inline-reduce completion accounting**: only the tail slice sets `IBV_SEND_SIGNALED | IBV_SEND_FENCE` and is counted in `wqeNums_`; intermediate slices carry no completion flag and are not counted; inline-reduce is not replayable, so `E_AGAIN` after any WR has been posted becomes `HCCL_E_NETWORK` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_roce_channel.cc:1898`, `2169-2173`, `2099-2104`).
 10. **Exchange data limits**: `MAX_EXCHANGE_DATA_SIZE = 64MB`; the maximum number of peer buffers is `MAX_BUFFER_NUM`; the peer `connNum_` and `queueNum` must match the local values (source: `src/base_comm/resources/endpoint_pairs/channels/channel.h:231、src/base_comm/resources/endpoint_pairs/channels/step_transfer.cc:98-101`, `1198-1199`, `1230-1242`).
 11. **URMA slicing**: the single-WR limit is `devBaseAttr_.maxWriteSize`/`maxReadSize`; `len == 0` or a zero limit returns `HCCL_E_PARA`; by default `place_order = RELAX_ORDER` and `fence = 0`, while `fenceFlag_ == true` makes all slices use `place_order = STRONG_ORDER` and `fence = 1`; the last slice always sets `complete_enable = 1` and `place_order = STRONG_ORDER` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_urma_channel.cc:193-268`).
 12. **URMA single connection**: the data plane always uses the jetty and CQ of `connections_[0]` (source: `src/base_comm/resources/endpoint_pairs/channels/host/host_cpu_urma_channel.cc:203-244`, `312-358`).
