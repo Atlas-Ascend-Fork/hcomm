@@ -287,6 +287,7 @@ TEST_F(Mc2CompontTest, should_return_success_when_calling_getCcuTaskInfo)
         .will(returnValue(HcclResult::HCCL_SUCCESS));
     // then
     std::unique_ptr<CommunicatorImpl> comm = std::make_unique<CommunicatorImpl>();
+    comm->devLogicId = 0;
     Mc2Compont mc2Compont(comm.get());
     mc2Compont.curExecId = 0;
     uint64_t templateSignature = 0xf000f06;

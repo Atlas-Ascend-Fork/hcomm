@@ -1288,6 +1288,12 @@ HcclResult HcclCommDestroyWrapper([[maybe_unused]] struct hcclAsyncJob* job_)
     CHK_PRT_RET(comm == nullptr, HCCL_WARNING("[Destroy][HcclComm]An empty comm given, skip destroy."), HCCL_SUCCESS);
     HCCLV2_FUNC_RUN([&]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
+        auto* collComm = hcclComm->GetCollComm();
+        CHK_PTR_NULL(collComm);
+        const s32 ownerDeviceId = collComm->GetDeviceLogicId();
+        CHK_PRT_RET(
+            ownerDeviceId < 0 || static_cast<u32>(ownerDeviceId) >= MAX_MODULE_DEVICE_NUM,
+            HCCL_ERROR("[HcclCommDestroy] invalid ownerDeviceId[%d]", ownerDeviceId), HCCL_E_PARA);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
         CHK_PTR_NULL(commV2);
         CHK_RET(HcclCommStateNotify(comm, HcclCommStatePhase::HCCL_COMM_STATE_PHASE_DESTROY_PRE));
@@ -1301,7 +1307,7 @@ HcclResult HcclCommDestroyWrapper([[maybe_unused]] struct hcclAsyncJob* job_)
             (void)hcclComm->GetCollComm()->ShutdownRankInfoDetect();
         }
         string group = hcclComm->GetIdentifier();
-        HcclOpInfoCtx& opBaseHcom = CollCommMgr::GetInstance().LegacyGetHcclOpInfoCtx();
+        HcclOpInfoCtx& opBaseHcom = CollCommMgr::GetInstance().LegacyGetHcclExistDeviceOpInfoCtx(ownerDeviceId);
         // 与同步路径一致，释放管理表锁后再通知回调，避免重入通信域管理接口时死锁。
         {
             std::unique_lock<std::mutex> lock(opBaseHcom.opGroupMapMutex);
@@ -1310,8 +1316,8 @@ HcclResult HcclCommDestroyWrapper([[maybe_unused]] struct hcclAsyncJob* job_)
                 EXCEPTION_CATCH(opBaseHcom.opGroup2CommMap.erase(group), return HCCL_E_MEMORY);
             } else {
                 HCCL_ERROR(
-                    "[HcclCommDestroy] comm is not exist, comm=%p, group=%s, deviceLogicId=%d", comm, group.c_str(),
-                    deviceLogicId);
+                    "[HcclCommDestroy] comm is not exist, comm=%p, group=%s, ownerDeviceId=%d", comm, group.c_str(),
+                    ownerDeviceId);
                 return HCCL_E_PARA;
             }
         }
@@ -1405,6 +1411,12 @@ HcclResult HcclCommDestroy([[maybe_unused]] HcclComm comm)
 
     HCCLV2_FUNC_RUN([&]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
+        auto* collComm = hcclComm->GetCollComm();
+        CHK_PTR_NULL(collComm);
+        const s32 ownerDeviceId = collComm->GetDeviceLogicId();
+        CHK_PRT_RET(
+            ownerDeviceId < 0 || static_cast<u32>(ownerDeviceId) >= MAX_MODULE_DEVICE_NUM,
+            HCCL_ERROR("[HcclCommDestroy] invalid ownerDeviceId[%d]", ownerDeviceId), HCCL_E_PARA);
         CHK_RET(HcclCommStateNotify(comm, HcclCommStatePhase::HCCL_COMM_STATE_PHASE_DESTROY_PRE));
         // 先拷贝orion通信域地址，避免coll comm销毁后无法获取
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
@@ -1418,7 +1430,7 @@ HcclResult HcclCommDestroy([[maybe_unused]] HcclComm comm)
             CHK_RET(hcclComm->GetCollComm()->ShutdownRankInfoDetect());
         }
         string group = hcclComm->GetIdentifier();
-        HcclOpInfoCtx& opBaseHcom = CollCommMgr::GetInstance().LegacyGetHcclOpInfoCtx();
+        HcclOpInfoCtx& opBaseHcom = CollCommMgr::GetInstance().LegacyGetHcclExistDeviceOpInfoCtx(ownerDeviceId);
         // opGroupMapMutex 仅覆盖对 opGroup2CommMap 的 find/erase 避免回调里销毁子通信域时同线程递归加锁死锁
         {
             std::unique_lock<std::mutex> lock(opBaseHcom.opGroupMapMutex);
@@ -1427,16 +1439,16 @@ HcclResult HcclCommDestroy([[maybe_unused]] HcclComm comm)
                 EXCEPTION_CATCH(opBaseHcom.opGroup2CommMap.erase(group), return HCCL_E_MEMORY);
             } else {
                 HCCL_ERROR(
-                    "[HcclCommDestroy] comm is not exist, comm=%p, group=%s, deviceLogicId=%d", comm, group.c_str(),
-                    deviceLogicId);
+                    "[HcclCommDestroy] comm is not exist, comm=%p, group=%s, ownerDeviceId=%d", comm, group.c_str(),
+                    ownerDeviceId);
                 return HCCL_E_PARA;
             }
         }
         HcomUnSetGroupTopoInfo(group.c_str());
         CHK_RET(HcclCommStateNotify(comm, HcclCommStatePhase::HCCL_COMM_STATE_PHASE_DESTROY_POST));
         HCCL_RUN_INFO(
-            "Entry-HcclCommDestroy V2 group[%s] destroy success, deviceLogicId[%d], comm[%p]", group.c_str(),
-            deviceLogicId, comm);
+            "Entry-HcclCommDestroy V2 group[%s] destroy success, ownerDeviceId[%d], currentDeviceId[%d], comm[%p]",
+            group.c_str(), ownerDeviceId, deviceLogicId, comm);
         return HCCL_SUCCESS;
     }());
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);

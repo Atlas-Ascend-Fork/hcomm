@@ -388,7 +388,7 @@ private:
     u8 commDepth{0};
     DevType devType;
     DevId devPhyId;
-    DevId devLogicId;
+    DevId devLogicId{UINT32_MAX};
     HcclCommConfig config{};
     std::string udi_;
     std::string cclBufferName_;

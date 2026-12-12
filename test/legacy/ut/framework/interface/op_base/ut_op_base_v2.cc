@@ -619,7 +619,13 @@ static void MockSubCommConfigV2Dependencies(HcclGroupParamsV2& groupParamsV2Tem)
                    HcclCommConfig& subConfig)>(&CommunicatorImpl::CreateSubComm))
         .stubs()
         .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any())
-        .will(returnValue(HCCL_SUCCESS));
+        .will(invoke(
+            +[](CommunicatorImpl*, const CommParams&, const std::vector<u32>&, CommunicatorImpl* subCommImpl,
+                HcclCommConfig&) -> HcclResult {
+                // 模拟真实建域成功后的设备归属，避免后续 SetAccelerator 使用未初始化设备号。
+                subCommImpl->devLogicId = 0;
+                return HCCL_SUCCESS;
+            }));
 }
 
 static void PrepareSubCommConfigV2WorldManagerState(bool setIdleStatus = false)
@@ -2093,21 +2099,23 @@ TEST_F(OpbaseTestV2, HcclCommInitClusterInfoMemConfigV2)
     EXPECT_EQ(ret, HCCL_SUCCESS);
 }
 
-TEST_F(OpbaseTestV2, HcclCommDestroyV2) // 放最后
+TEST_F(OpbaseTestV2, HcclCommDestroyV2) // 验证设备号尚未初始化时的回滚路径
 {
     Hccl::CommParams commParams;
-    std::unique_ptr<Hccl::HcclCommunicator> communicator = std::make_unique<Hccl::HcclCommunicator>(commParams);
+    auto communicator = std::make_shared<Hccl::HcclCommunicator>(commParams);
+    ASSERT_EQ(communicator->GetDeviceLogicId(), UINT32_MAX);
+    s32 deviceId = 0;
+    MOCKER(aclrtGetDevice).stubs().with(outBoundP(&deviceId, sizeof(deviceId))).will(returnValue(ACL_SUCCESS));
     HcclComm hcom = static_cast<HcclComm>(communicator.get());
 
     HcclGroupParamsV2 hcclGroupParamsV2;
-    std::shared_ptr<Hccl::HcclCommunicator> hcclComm = std::make_shared<Hccl::HcclCommunicator>(commParams);
-    hcclGroupParamsV2.pComm = hcclComm;
+    hcclGroupParamsV2.pComm = communicator;
     std::map<std::string, HcclGroupParamsV2> hcclGroupMap = {{"hccl_world_group", hcclGroupParamsV2}};
     CommManager::GetInstance(0).GetCommInfoV2().hcclGroupMap = hcclGroupMap;
 
     CommManager::GetInstance(0).GetCommInfoV2().commParams = commParams;
     CommManager::GetInstance(0).GetCommInfoV2().isUsed = true;
-    CommManager::GetInstance(0).GetCommInfoV2().pComm = hcclComm;
+    CommManager::GetInstance(0).GetCommInfoV2().pComm = communicator;
     // 打桩GetCommInfoV2。
     CommManager::GetInstance(0).GetCommInfoV2().commParams.commId = "hccl_world_group";
 
@@ -2116,6 +2124,8 @@ TEST_F(OpbaseTestV2, HcclCommDestroyV2) // 放最后
     MOCKER_CPP(&HcclCommunicator::IsCommReady).stubs().with().will(returnValue(true));
     HcclResult ret = HcclCommDestroyV2(hcom);
     EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(CommManager::GetInstance(0).GetCommInfoV2().hcclGroupMap.count("hccl_world_group"), 0U);
+    EXPECT_EQ(CommManager::GetInstance(0).GetCommInfoV2().pComm, nullptr);
 }
 
 TEST_F(OpbaseTestV2, HcclCommDestroyV2_2)
@@ -2131,6 +2141,66 @@ TEST_F(OpbaseTestV2, HcclCommDestroyV2_2)
     HcclResult ret = HcclCommDestroyV2(hcom);
     EXPECT_EQ(ret, HCCL_E_PARA);
 }
+
+TEST_F(OpbaseTestV2, Ut_DestroyV2_WhenOwnerDeviceInvalid_ExpectParameterError)
+{
+    auto communicator = std::make_shared<Hccl::HcclCommunicator>(Hccl::CommParams{});
+    communicator->pimpl->devLogicId = ::MAX_MODULE_DEVICE_NUM;
+    EXPECT_EQ(HcclCommDestroyV2(communicator.get()), HCCL_E_PARA);
+}
+
+static void VerifyDestroyV2OwnerSlot(bool useBackup)
+{
+    constexpr s32 ownerDeviceId = 1;
+    const std::string group = "ut_destroy_v2_owner_slot";
+    auto& currentCtx = CommManager::GetInstance(0).GetCommInfoV2();
+    auto& ownerCtx = CommManager::GetInstance(ownerDeviceId).GetCommInfoV2();
+    auto& backupCtx = CommManager::GetInstance(::MAX_MODULE_DEVICE_NUM).GetCommInfoV2();
+    ASSERT_EQ(currentCtx.hcclGroupMap.count(group), 0U);
+    ASSERT_EQ(ownerCtx.hcclGroupMap.count(group), 0U);
+    ASSERT_EQ(backupCtx.hcclGroupMap.count(group), 0U);
+    const bool currentWasUsed = currentCtx.isUsed;
+    const bool ownerWasUsed = ownerCtx.isUsed;
+    const bool backupWasUsed = backupCtx.isUsed;
+    currentCtx.isUsed = true;
+    ownerCtx.isUsed = !useBackup;
+    backupCtx.isUsed = true;
+    auto& targetCtx = useBackup ? backupCtx : ownerCtx;
+
+    Hccl::CommParams commParams;
+    auto target = std::make_shared<Hccl::HcclCommunicator>(commParams);
+    target->pimpl->id = group;
+    target->pimpl->devLogicId = ownerDeviceId;
+    HcclGroupParamsV2 params{};
+    params.pComm = target;
+    targetCtx.hcclGroupMap.emplace(group, params);
+    auto current = std::make_shared<Hccl::HcclCommunicator>(commParams);
+    current->pimpl->id = group;
+    current->pimpl->devLogicId = 0;
+    params.pComm = current;
+    currentCtx.hcclGroupMap.emplace(group, params);
+    s32 deviceId = 0;
+    MOCKER(aclrtGetDevice).stubs().with(outBoundP(&deviceId, sizeof(deviceId))).will(returnValue(ACL_SUCCESS));
+    MOCKER(HrtGetDevicePhyIdByUserDevId)
+        .stubs()
+        .with(eq(ownerDeviceId), outBound(static_cast<DevId>(ownerDeviceId)))
+        .will(returnValue(HCCL_SUCCESS));
+
+    EXPECT_EQ(HcclCommDestroyV2(target.get()), HCCL_SUCCESS);
+    EXPECT_EQ(targetCtx.hcclGroupMap.count(group), 0U);
+    auto currentIter = currentCtx.hcclGroupMap.find(group);
+    EXPECT_TRUE(currentIter != currentCtx.hcclGroupMap.end() && currentIter->second.pComm == current);
+
+    currentCtx.hcclGroupMap.erase(group);
+    targetCtx.hcclGroupMap.erase(group);
+    currentCtx.isUsed = currentWasUsed;
+    ownerCtx.isUsed = ownerWasUsed;
+    backupCtx.isUsed = backupWasUsed;
+}
+
+TEST_F(OpbaseTestV2, Ut_DestroyV2_WhenOwnerUsesBackup_ExpectOnlyOwnerRemoved) { VerifyDestroyV2OwnerSlot(true); }
+
+TEST_F(OpbaseTestV2, Ut_DestroyV2_WhenOwnerUsesDeviceSlot_ExpectOnlyOwnerRemoved) { VerifyDestroyV2OwnerSlot(false); }
 
 TEST_F(OpbaseTestV2, HcclGetCommAsyncErrorV2)
 {

@@ -44,7 +44,9 @@ HcclCommunicator::~HcclCommunicator()
         UnRegistTaskAbortHandler();
         u32 devLogicId = GetDeviceLogicId();
         pimpl = nullptr;
-        CommManager::GetInstance(static_cast<s32>(devLogicId)).DeinitCcuDriver();
+        if (devLogicId < ::MAX_MODULE_DEVICE_NUM) {
+            CommManager::GetInstance(static_cast<s32>(devLogicId)).DeinitCcuDriver();
+        }
     });
 }
 

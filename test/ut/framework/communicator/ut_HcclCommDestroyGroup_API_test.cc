@@ -76,6 +76,8 @@ HcclResult RecordDestroyV2(HcclComm comm)
 
 class HcclCommDestroyGroupTest : public testing::Test {
 protected:
+    static constexpr s32 OWNER_DEVICE_ID = 1;
+
     void SetUp() override
     {
         ASSERT_EQ(hcclGroupDepth, 0);
@@ -85,19 +87,22 @@ protected:
         MOCKER(hrtGetHcclV2Support).stubs().will(invoke(EnableV2Support));
         MOCKER(HcclGetDeviceId).stubs().will(returnValue(HCCL_SUCCESS));
         MOCKER(HcclGetThreadDeviceId).stubs().will(returnValue(0));
-        MOCKER_CPP(&hccl::hcclComm::GetCommunicatorV2).stubs().will(returnValue(static_cast<HcclComm>(&commV2Token_)));
         MOCKER(HcclCommDestroyV2).stubs().will(invoke(RecordDestroyV2));
 
         state_.group = "ut_group_destroy_state_notify";
         owner_ = std::make_shared<hccl::hcclComm>(0, 0, state_.group);
+        // 当前设备为 0，通信域归属设备为 1，覆盖异步销毁按归属设备选表。
+        owner_->collComm_ = std::make_unique<hccl::CollComm>(
+            &commV2Token_, 0, state_.group, hccl::ManagerCallbacks{}, hccl::CollCommInitMode::simpleMode);
+        owner_->collComm_->deviceLogicId_ = OWNER_DEVICE_ID;
         state_.comm = owner_.get();
         state_.commV2 = &commV2Token_;
         auto& manager = hccl::CollCommMgr::GetInstance();
-        state_.opInfo = &manager.opHcomInfos_[0];
+        state_.opInfo = &manager.opHcomInfos_[OWNER_DEVICE_ID];
         // 本用例只使用管理表，跳过设备资源初始化，并在 TearDown 恢复原状态。
-        wasBaseCommInited_ = manager.baseCommInited_[0];
+        wasBaseCommInited_ = manager.baseCommInited_[OWNER_DEVICE_ID];
         wasUsed_ = state_.opInfo->isUsed;
-        manager.baseCommInited_[0] = true;
+        manager.baseCommInited_[OWNER_DEVICE_ID] = true;
         state_.opInfo->isUsed = true;
         {
             std::lock_guard<std::mutex> lock(state_.opInfo->opGroupMapMutex);
@@ -120,7 +125,7 @@ protected:
             std::lock_guard<std::mutex> lock(state_.opInfo->opGroupMapMutex);
             state_.opInfo->opGroup2CommMap.erase(state_.group);
             state_.opInfo->isUsed = wasUsed_;
-            hccl::CollCommMgr::GetInstance().baseCommInited_[0] = wasBaseCommInited_;
+            hccl::CollCommMgr::GetInstance().baseCommInited_[OWNER_DEVICE_ID] = wasBaseCommInited_;
         }
         owner_.reset();
         g_destroyState = nullptr;
@@ -168,5 +173,23 @@ TEST_F(HcclCommDestroyGroupTest, Ut_GroupDestroy_WhenPreFails_ExpectNoDestroyOrP
     EXPECT_EQ(HcclGroupEnd(), HCCL_E_INTERNAL);
     const std::vector<DestroyEvent> expected{DestroyEvent::PRE};
     EXPECT_EQ(state_.events, expected);
+    EXPECT_EQ(state_.opInfo->opGroup2CommMap.count(state_.group), 1U);
+}
+
+TEST_F(HcclCommDestroyGroupTest, Ut_GroupDestroy_WhenOwnerDeviceInvalid_ExpectNoDestroy)
+{
+    owner_->collComm_->deviceLogicId_ = -1;
+    EnqueueDestroy();
+    EXPECT_EQ(HcclGroupEnd(), HCCL_E_PARA);
+    EXPECT_TRUE(state_.events.empty());
+    EXPECT_EQ(state_.opInfo->opGroup2CommMap.count(state_.group), 1U);
+}
+
+TEST_F(HcclCommDestroyGroupTest, Ut_GroupDestroy_WhenCollCommMissing_ExpectNoDestroy)
+{
+    owner_->collComm_.reset();
+    EnqueueDestroy();
+    EXPECT_EQ(HcclGroupEnd(), HCCL_E_PTR);
+    EXPECT_TRUE(state_.events.empty());
     EXPECT_EQ(state_.opInfo->opGroup2CommMap.count(state_.group), 1U);
 }

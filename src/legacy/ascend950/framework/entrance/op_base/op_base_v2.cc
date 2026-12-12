@@ -795,7 +795,21 @@ HcclResult HcclCommDestroyV2(HcclComm comm)
     Hccl::HcclCommunicator* communicator = static_cast<Hccl::HcclCommunicator*>(comm);
     CHK_PTR_NULL(communicator);
     string commId = communicator->GetId();
-    HcclCommInfoV2& opbasedCommInfoV2 = GetCommInfoV2();
+    const u32 ownerDeviceId = communicator->GetDeviceLogicId();
+    CHK_PRT_RET(
+        ownerDeviceId != UINT32_MAX && ownerDeviceId >= ::MAX_MODULE_DEVICE_NUM,
+        HCCL_ERROR("[HcclCommDestroyV2] invalid ownerDeviceId[%u]", ownerDeviceId), HCCL_E_PARA);
+    const bool useOwnerDevice = ownerDeviceId != UINT32_MAX;
+    HcclCommInfoV2& opbasedCommInfoV2 = [&]() -> HcclCommInfoV2& {
+        if (!useOwnerDevice) {
+            return GetCommInfoV2(); // 设备号尚未初始化，保留原回滚路径。
+        }
+        std::lock_guard<std::mutex> lock(g_commInfoV2CtxMutex);
+        auto& ownerCtx = CommManager::GetInstance(static_cast<s32>(ownerDeviceId)).GetCommInfoV2();
+        auto& backupCtx = CommManager::GetInstance(::MAX_MODULE_DEVICE_NUM).GetCommInfoV2();
+        // 与建域选槽规则一致，但不重新读取当前线程的设备号。
+        return !ownerCtx.isUsed && backupCtx.isUsed ? backupCtx : ownerCtx;
+    }();
     HCCL_RUN_INFO("Entry-HcclCommDestroy V950 comm[%s]", commId.c_str());
 
     if (communicator->GetCommStatus() == CommStatus::COMM_INUSE) {
@@ -824,14 +838,14 @@ HcclResult HcclCommDestroyV2(HcclComm comm)
         // 通信域销毁，更新ccu使用情况
         opbasedCommInfoV2.ccuStatus.RemoveCommId(commId);
     } else {
-        s32 userDevId = HcclGetThreadDeviceId();
+        s32 userDevId = useOwnerDevice ? static_cast<s32>(ownerDeviceId) : HcclGetThreadDeviceId();
         HCCL_ERROR(
             "[HcclCommDestroyV2] comm is not exist, comm=%p, group=%s, userDevId=%d", comm, commId.c_str(), userDevId);
         return HCCL_E_PARA;
     }
     lock.unlock();
 
-    s32 userDevId = HcclGetThreadDeviceId();
+    s32 userDevId = useOwnerDevice ? static_cast<s32>(ownerDeviceId) : HcclGetThreadDeviceId();
     DevId devPhyIdTmp = 0;
     CHK_RET(HrtGetDevicePhyIdByUserDevId(userDevId, devPhyIdTmp));
     s32 devPhyId = static_cast<s32>(devPhyIdTmp);

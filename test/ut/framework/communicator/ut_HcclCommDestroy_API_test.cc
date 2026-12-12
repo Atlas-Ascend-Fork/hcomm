@@ -9,6 +9,9 @@
  */
 
 #include "hccl_api_base_test.h"
+#include "coll_comm_mgr.h"
+#include "hccl_group.h"
+#include "hcom_common.h"
 
 class HcclCommDestroyTest : public BaseInit {
 public:
@@ -46,4 +49,56 @@ TEST_F(HcclCommDestroyTest, Ut_HcclCommDestroy_When_InitSuccess_Expect_ReturnIsH
 
     HcclResult ret = HcclCommDestroy(comm);
     EXPECT_EQ(ret, HCCL_SUCCESS);
+}
+
+TEST_F(HcclCommDestroyTest, Ut_HcclCommDestroyV2_WhenCurrentDeviceDiffers_ExpectOnlyOwnerRemoved)
+{
+    ASSERT_EQ(hcclGroupDepth, 0);
+    constexpr s32 ownerDeviceId = 1;
+    const std::string group = "ut_sync_destroy_owner";
+    auto& manager = hccl::CollCommMgr::GetInstance();
+    auto& currentCtx = manager.opHcomInfos_[0];
+    auto& ownerCtx = manager.opHcomInfos_[ownerDeviceId];
+    ASSERT_EQ(currentCtx.opGroup2CommMap.count(group), 0U);
+    ASSERT_EQ(ownerCtx.opGroup2CommMap.count(group), 0U);
+
+    const bool currentWasUsed = currentCtx.isUsed;
+    const bool ownerWasUsed = ownerCtx.isUsed;
+    const bool currentWasInited = manager.baseCommInited_[0];
+    const bool ownerWasInited = manager.baseCommInited_[ownerDeviceId];
+    currentCtx.isUsed = ownerCtx.isUsed = true;
+    manager.baseCommInited_[0] = manager.baseCommInited_[ownerDeviceId] = true;
+
+    char commV2Token = 0;
+    auto target = std::make_shared<hccl::hcclComm>(0, 0, group);
+    target->collComm_ = std::make_unique<hccl::CollComm>(
+        &commV2Token, 0, group, hccl::ManagerCallbacks{}, hccl::CollCommInitMode::simpleMode);
+    target->collComm_->deviceLogicId_ = ownerDeviceId;
+    ownerCtx.opGroup2CommMap.emplace(group, target);
+    auto current = std::make_shared<hccl::hcclComm>(0, 0, group);
+    currentCtx.opGroup2CommMap.emplace(group, current);
+
+    MOCKER(HcclDeviceRefresh).stubs().with(outBound(0)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetHcclV2Support).stubs().will(invoke(+[](bool* support) -> HcclResult {
+        *support = true;
+        return HCCL_SUCCESS;
+    }));
+    MOCKER(HcclGetDeviceId).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(HcclGetThreadDeviceId).stubs().will(returnValue(0));
+    MOCKER(HcclCommDestroyV2)
+        .expects(once())
+        .with(eq(static_cast<HcclComm>(&commV2Token)))
+        .will(returnValue(HCCL_SUCCESS));
+
+    EXPECT_EQ(HcclCommDestroy(target.get()), HCCL_SUCCESS);
+    EXPECT_EQ(ownerCtx.opGroup2CommMap.count(group), 0U);
+    auto iter = currentCtx.opGroup2CommMap.find(group);
+    EXPECT_TRUE(iter != currentCtx.opGroup2CommMap.end() && iter->second == current);
+
+    currentCtx.opGroup2CommMap.erase(group);
+    ownerCtx.opGroup2CommMap.erase(group);
+    currentCtx.isUsed = currentWasUsed;
+    ownerCtx.isUsed = ownerWasUsed;
+    manager.baseCommInited_[0] = currentWasInited;
+    manager.baseCommInited_[ownerDeviceId] = ownerWasInited;
 }
