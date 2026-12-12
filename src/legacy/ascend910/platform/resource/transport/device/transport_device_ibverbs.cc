@@ -506,7 +506,7 @@ HcclResult TransportDeviceIbverbs::TxPayLoad(
     }
 
     dstMemPtr = reinterpret_cast<void*>(reinterpret_cast<char*>(dstMemPtr) + dstOffset);
-    CHK_RET(ConstructPayLoadWqe(dstMemPtr, dstKey, src, srcKey, len, wqeType, aux, wrInfoVec, txSendDataTimes, false));
+    CHK_RET(ConstructPayLoadWqe(dstMemPtr, dstKey, src, srcKey, len, wqeType, aux, wrInfoVec, txSendDataTimes));
 
     return HCCL_SUCCESS;
 }
@@ -1007,8 +1007,7 @@ HcclResult TransportDeviceIbverbs::TxSendWqe(
     wr.dstAddr = static_cast<u64>(reinterpret_cast<uintptr_t>(dstMemPtr));
     wr.rkey = dstKey;
     wr.op = 0; /* RDMA_WRITE: 0 */
-    bool isNeedSignaled = (wqeType == WqeType::WQE_TYPE_DATA_NOTIFY || wqeType == WqeType::WQE_TYPE_DATA_ACK_NOTIFY);
-    wr.sendFlag = fence_ ? (RA_SEND_SIGNALED | RA_SEND_FENCE) : (isNeedSignaled ? RA_SEND_SIGNALED : 0);
+    wr.sendFlag = fence_ ? (RA_SEND_SIGNALED | RA_SEND_FENCE) : RA_SEND_SIGNALED;
     fence_ = false;
 
     // 获取notify偏移地址，对于发送数据时，偏移地址为0
