@@ -20,6 +20,7 @@
 #include "dpu_sync_layout.h"
 #include "dfx/task_dfx_reporter_pub.h"
 #include "common/cast_utils_pub.h"
+#include "log.h"
 
 namespace hccl {
 
@@ -91,11 +92,18 @@ public:
     void ClearDpuException();
 
     // 出口由上层注入，未注入即不上报；注入与执行侧读取须串行
-    void ReportAllDfx()
+    void ReportAllDfx() const
     {
         auto reportAll = GetDfxReportAll();
         if (reportAll) {
             reportAll();
+            return;
+        }
+        if (!reportMissingLogged_) {
+            HCCL_INFO(
+                "[CpuTaskPipe][%s] dfx reporter is not registered, skip report, threadHandle[0x%llx]", __func__,
+                static_cast<unsigned long long>(threadHandle_));
+            reportMissingLogged_ = true;
         }
     }
 
@@ -176,6 +184,7 @@ private:
     std::atomic<uint32_t> dfxCurrOpIndex_{TASK_DFX_OP_INDEX_INVALID};
     std::atomic<uint32_t> dfxCurrAicpuTaskId_{TASK_DFX_AICPU_TASK_ID_INVALID};
     mutable std::mutex dfxReporterMtx_; // 注入侧与执行侧并发访问 dfxReporter_ 的串行化
+    mutable bool reportMissingLogged_{false};
     TaskDfxReporter dfxReporter_{};
     bool inited_{false};
     uint32_t againRetryCnt_{0}; // 当前 SQE 连续 E_AGAIN 重放次数（成功后清零），用于给重放加上界

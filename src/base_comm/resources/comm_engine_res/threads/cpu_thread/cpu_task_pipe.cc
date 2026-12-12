@@ -105,6 +105,7 @@ HcclResult CpuTaskPipe::RunLoop()
     HCCL_RUN_INFO("[CpuTaskPipe][%s] start polling SQ", __func__);
     for (;;) {
         if (destroyFlag_.load(std::memory_order_acquire)) {
+            ReportAllDfx();
             destroyFlag_.store(false, std::memory_order_release);
             HCCL_RUN_INFO("[CpuTaskPipe][%s] recv destroy request, exit", __func__);
             return HCCL_SUCCESS;
@@ -112,6 +113,7 @@ HcclResult CpuTaskPipe::RunLoop()
 
         if (abortFlag_.load(std::memory_order_acquire)) {
             CHK_RET(ResetSq());
+            ReportAllDfx();
             abortFlag_.store(false, std::memory_order_release);
             HCCL_RUN_INFO("[CpuTaskPipe][%s] recv abort request, SQ cleared", __func__);
             continue;
@@ -423,6 +425,8 @@ HcclResult CpuTaskPipe::ExecuteThreadNotifyRecordToNpu(const DpuThreadNotifyReco
     }
     ReportDfxNotifyTask(
         Hccl::TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD, info.notifyId, dfxBeginTime, NowForDfx(), false);
+    // 临时方案：上报时机挂在完成 record 上（与 legacy 对齐），后续按算子边界统一演进
+    ReportAllDfx();
     return HCCL_SUCCESS;
 }
 

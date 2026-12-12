@@ -60,7 +60,7 @@ This module does not know the DFX implementation; it only exposes outlets:
 |---|---|---|
 | `CpuTaskPipe::SetDfxReporter(TaskDfxReporter)` | `ThreadMgr` (at thread acquire) | Time source and reporting for thread-level tasks |
 | `TaskDfxReporter::report` | the provider from `CollComm::InitThreadTaskDfxReporter` | Enqueue a single task |
-| `TaskDfxReporter::reportAll` | same as above | Reserved, currently has no call site; enqueued tasks are exported from `~HcclCommDfx` when the communicator is destroyed |
+| `TaskDfxReporter::reportAll` | same as above | Batch export of enqueued tasks: flushed once after a successful completion record, after abort clears the SQ, and before kernel exit (incremental, no duplicates) |
 
 - `dfxReporter_` is guarded by `dfxReporterMtx_`: the execution side copies it to a local under the lock and calls it outside, so a repeated injection into a pooled thread cannot race.
 - The reporter is always injected; the DFX switch is evaluated inside the outlet on every call, so enabling profiling at run time also works.
