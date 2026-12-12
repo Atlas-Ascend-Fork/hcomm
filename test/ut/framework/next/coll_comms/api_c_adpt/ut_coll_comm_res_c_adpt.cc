@@ -41,6 +41,8 @@
 #include "hccl/hccl_channel.h"
 #include "host_multi_qp_config.h"
 #include "shared_jetty_channel_pool.h"
+#include "hccl/hccl_diag.h"
+#include "adapter_rts_common.h"
 
 #define private public
 
@@ -1381,4 +1383,47 @@ TEST_F(HcclChannelDescTest, Ut_HcclChannelAcquire_When_AivUboe_ConvertsHostHandl
 TEST_F(HcclChannelDescTest, Ut_HcclChannelAcquireWithConfig_When_SharedJetty_Uboe_Expect_Success)
 {
     DoSharedJettyAcquireTest(COMM_PROTOCOL_UBOE, "ut_sj_uboe");
+}
+
+// 捕获 AddTaskInfoCallback 的入参，用于验证上报路径与标识映射
+static u32 g_aicpuKernelStreamId = 0;
+static u32 g_aicpuKernelTaskId = 0;
+static u64 g_aicpuKernelHandle = 0;
+
+HcclResult StubGetTaskIdAndStreamForAicpuKernel(u32& taskId, u32& streamId)
+{
+    taskId = 11u;
+    streamId = 22u;
+    return HCCL_SUCCESS;
+}
+
+HcclResult StubCaptureAddTaskInfoCallback(
+    HcclCommDfx*, u32 streamId, u32 taskId, const Hccl::TaskParam&, u64 handle, std::shared_ptr<Hccl::DfxOpInfo>)
+{
+    g_aicpuKernelStreamId = streamId;
+    g_aicpuKernelTaskId = taskId;
+    g_aicpuKernelHandle = handle;
+    return HCCL_SUCCESS;
+}
+
+// AICPU kernel 上报成功路径：算子信息非空、任务标识可获取时，日志与任务入队都会执行
+TEST_F(HcclChannelDescTest, Ut_HcclReportAicpuKernel_When_CurrOpInfoValid_Expect_Success)
+{
+    // 夹具里 IsCommunicatorV2 走全局设备类型，这里显式置真，避免受其它用例残留状态影响
+    MOCKER_CPP(&hccl::hcclComm::IsCommunicatorV2).stubs().will(returnValue(true));
+    // 用本地镜像任务管理器提供非空算子信息，不依赖真实 DFX 初始化时序
+    Hccl::MirrorTaskManager mirrorMgr(0, nullptr, false);
+    mirrorMgr.SetCurrDfxOpInfo(std::make_shared<Hccl::DfxOpInfo>());
+    MOCKER_CPP(&HcclCommDfx::GetMirrorTaskManager).stubs().will(returnValue(&mirrorMgr));
+    MOCKER(hrtGetTaskIdAndStreamID).stubs().will(invoke(StubGetTaskIdAndStreamForAicpuKernel));
+    MOCKER_CPP(&HcclCommDfx::GetOpModeFlags).stubs().will(returnValue(HCCL_SUCCESS));
+    // 用 expects 证明任务入队被执行；提前返回时 TearDown 的 verify 会失败
+    MOCKER_CPP(&HcclCommDfx::AddTaskInfoCallback).expects(once()).will(invoke(StubCaptureAddTaskInfoCallback));
+
+    char kernelName[128] = "UtAicpuKernel";
+    EXPECT_EQ(HcclReportAicpuKernel(comm, 12345, kernelName), HCCL_SUCCESS);
+    // 入队参数来自 hrtGetTaskIdAndStreamID，校验 streamId/taskId 没有接反
+    EXPECT_EQ(22u, g_aicpuKernelStreamId);
+    EXPECT_EQ(11u, g_aicpuKernelTaskId);
+    EXPECT_EQ(DFX_INVALID_U64, g_aicpuKernelHandle);
 }
