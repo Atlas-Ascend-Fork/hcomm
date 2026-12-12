@@ -788,7 +788,7 @@ STATIC int RaRsSendWrList(char *inBuf, char *outBuf, int *outLen, int *opResult,
     wrList = calloc(sendWrlist->txData.sendNum, sizeof(struct WrInfo));
     if (wrList == NULL) {
         hccp_err("wr_list calloc failed.");
-        ret = -ENOMEM;
+        *opResult = -ENOMEM;
         goto alloc_wr_list_fail;
     }
 
@@ -820,7 +820,7 @@ STATIC int RaRsSendWrList(char *inBuf, char *outBuf, int *outLen, int *opResult,
         completeNum * sizeof(struct SendWrRsp));
     if (ret) {
         hccp_err("ra_rs_send_wr_list memcpy_s failed, ret[%d]. ", ret);
-        ret = -ESAFEFUNC;
+        *opResult = -ESAFEFUNC;
         goto copy_wr_rsp_fail;
     }
 
@@ -867,7 +867,7 @@ STATIC int RaRsSendWrListV2(char *inBuf, char *outBuf, int *outLen, int *opResul
     wrList = calloc(sendWrlist->txData.sendNum, sizeof(struct WrInfo));
     if (wrList == NULL) {
         hccp_err("wr_list calloc failed.");
-        ret = -ENOMEM;
+        *opResult = -ENOMEM;
         goto alloc_wr_list_fail;
     }
 
@@ -892,7 +892,7 @@ STATIC int RaRsSendWrListV2(char *inBuf, char *outBuf, int *outLen, int *opResul
         completeNum * sizeof(struct SendWrRsp));
     if (ret) {
         hccp_err("ra_rs_send_wr_list memcpy_s failed, ret[%d]. ", ret);
-        ret = -ESAFEFUNC;
+        *opResult = -ESAFEFUNC;
         goto copy_wr_rsp_fail;
     }
 
@@ -943,7 +943,7 @@ STATIC int RaRsSendWrListExt(char *inBuf, char *outBuf, int *outLen, int *opResu
     wrList = calloc(sendWrlist->txData.sendNum, sizeof(struct WrInfo));
     if (wrList == NULL) {
         hccp_err("wr_list calloc failed.");
-        ret = -ENOMEM;
+        *opResult = -ENOMEM;
         goto alloc_wr_list_fail;
     }
 
@@ -967,7 +967,7 @@ STATIC int RaRsSendWrListExt(char *inBuf, char *outBuf, int *outLen, int *opResu
         completeNum * sizeof(struct SendWrRsp));
     if (ret) {
         hccp_err("ra_rs_send_wr_list_ext memcpy_s failed, ret[%d]. ", ret);
-        ret = -ESAFEFUNC;
+        *opResult = -ESAFEFUNC;
         goto copy_wr_rsp_fail;
     }
 
@@ -1018,7 +1018,7 @@ STATIC int RaRsSendWrListExtV2(char *inBuf, char *outBuf, int *outLen, int *opRe
     wrList = calloc(sendWrlist->txData.sendNum, sizeof(struct WrInfo));
     if (wrList == NULL) {
         hccp_err("wr_list calloc failed.");
-        ret = -ENOMEM;
+        *opResult = -ENOMEM;
         goto alloc_wr_list_fail;
     }
 
@@ -1042,7 +1042,7 @@ STATIC int RaRsSendWrListExtV2(char *inBuf, char *outBuf, int *outLen, int *opRe
         completeNum * sizeof(struct SendWrRsp));
     if (ret) {
         hccp_err("ra_rs_send_wr_list_ext_v2 memcpy_s failed, ret[%d]. ", ret);
-        ret = -ESAFEFUNC;
+        *opResult = -ESAFEFUNC;
         goto copy_wr_rsp_fail;
     }
 
