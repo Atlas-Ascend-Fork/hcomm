@@ -60,7 +60,7 @@ cpu_thread/
 |---|---|---|
 | `CpuTaskPipe::SetDfxReporter(TaskDfxReporter)` | `ThreadMgr`（申请线程时） | 线程级任务的取时与上报 |
 | `TaskDfxReporter::report` | `CollComm::InitThreadTaskDfxReporter` 的 provider | 单条任务入队 |
-| `TaskDfxReporter::reportAll` | 同上 | 预留，当前无调用点；已入队任务的导出在通信域析构时由 `~HcclCommDfx` 触发 |
+| `TaskDfxReporter::reportAll` | 同上 | 已入队任务的批量导出：完成 record 成功后、abort 清空 SQ 后、kernel 退出前各冲刷一次（增量，不重复导出） |
 
 - reporter 整体受 `dfxReporterMtx_` 保护：执行侧持锁拷贝到局部、锁外调用，避免与复用池线程的重复注入并发。
 - 上报实现恒注入，DFX 开关由出口内每次判定，支持运行期开关 profiling。

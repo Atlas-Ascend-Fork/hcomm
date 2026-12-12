@@ -23,11 +23,6 @@ HcclCommDfx::HcclCommDfx() {}
 
 HcclCommDfx::~HcclCommDfx()
 {
-    // dpu thread析构前把已添加任务导出
-    // Init 中途失败时 profilingReporter_ 未创建，只有走完初始化的域才导出
-    if (initializedFlag_ && profiling_ != nullptr && DpuCommDfx::IsTaskReportEnabled()) {
-        (void)profiling_->ReportAllTasks(false);
-    }
     setAddTaskCallback_ = nullptr;
     dpuDfx_ = nullptr;
 }

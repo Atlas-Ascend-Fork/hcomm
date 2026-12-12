@@ -685,10 +685,11 @@ TEST_F(HcclCommDfxTest, Ut_InitPendingWriteInfo_When_SecondCall_Expect_NoDuplica
 // ==================== GetDpuChannelStreamId 测试 ====================
 
 // 决策点#8: handle 已预初始化
-TEST_F(HcclCommDfxTest, Ut_Destructor_When_InitializedAndReportEnabled_Expect_ReportAllOnce)
+TEST_F(HcclCommDfxTest, Ut_Destructor_When_ReportEnabled_Expect_NoReportAll)
 {
+    // 任务导出已前移到 DPU 完成 record，析构不再兜底上报
     MOCKER_CPP(&hccl::DpuCommDfx::IsTaskReportEnabled).stubs().will(returnValue(true));
-    MOCKER_CPP(&HcclCommProfiling::ReportAllTasks).expects(once()).will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&HcclCommProfiling::ReportAllTasks).expects(never()).will(returnValue(HCCL_SUCCESS));
 
     dfx_.reset();
 }

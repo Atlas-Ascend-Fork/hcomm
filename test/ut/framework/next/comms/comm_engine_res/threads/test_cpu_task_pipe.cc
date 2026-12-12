@@ -1126,6 +1126,184 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuSqe_Expect_R
     EXPECT_TRUE(exited.load());
 }
 
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuSqe_Expect_ReportAllOnce)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+    pipe.SetDevId(5);
+
+    std::atomic<uint32_t> reportAllCnt{0};
+    pipe.SetDfxReporter(TaskDfxReporter{
+        []() -> uint64_t {
+            return 0;
+        },
+        [](Hccl::TaskParam&, bool, const TaskDfxCtx&) {},
+        [&reportAllCnt]() {
+            reportAllCnt.fetch_add(1);
+        }});
+
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_THREAD_NOTIFY_RECORD_TO_NPU;
+    sqe.taskId = 7;
+    sqe.u.threadNotifyRecordToNpu.notifyId = 9;
+    mem.PokeSqElem(0, sqe);
+    mem.PokeSqPi(1);
+
+    std::atomic<bool> exited{false};
+    std::thread runner([&pipe, &exited]() {
+        (void)pipe.Run();
+        exited = true;
+    });
+    ThreadJoiner joiner(runner, [&pipe]() {
+        pipe.RequestDestroy();
+    });
+
+    ASSERT_TRUE(WaitUntil([&pipe]() {
+        return LoadCursor(&pipe.SqMeta()->ci) == 1u;
+    }));
+    EXPECT_EQ(1u, reportAllCnt.load());
+
+    pipe.RequestDestroy();
+    runner.join();
+    EXPECT_TRUE(exited.load());
+}
+
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuSqeWithoutReporter_Expect_NoCrash)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+    pipe.SetDevId(5);
+
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_THREAD_NOTIFY_RECORD_TO_NPU;
+    sqe.taskId = 7;
+    sqe.u.threadNotifyRecordToNpu.notifyId = 9;
+    mem.PokeSqElem(0, sqe);
+    mem.PokeSqPi(1);
+
+    std::atomic<bool> exited{false};
+    std::thread runner([&pipe, &exited]() {
+        (void)pipe.Run();
+        exited = true;
+    });
+    ThreadJoiner joiner(runner, [&pipe]() {
+        pipe.RequestDestroy();
+    });
+
+    // reporter 未注入时上报静默跳过，执行链不受影响
+    ASSERT_TRUE(WaitUntil([&pipe]() {
+        return LoadCursor(&pipe.SqMeta()->ci) == 1u;
+    }));
+
+    pipe.RequestDestroy();
+    runner.join();
+    EXPECT_TRUE(exited.load());
+}
+
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_RecordToDpuSqe_Then_Destroy_Expect_ReportAllOnExit)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+
+    uint8_t scratch[8] = {0};
+    pipe.SetNotifyInfo(sizeof(scratch), scratch);
+    std::atomic<uint32_t> reportAllCnt{0};
+    std::atomic<bool> destroyFlagSeen{false}; // 冲刷时 destroyFlag 是否仍未清
+    pipe.SetDfxReporter(TaskDfxReporter{
+        []() -> uint64_t {
+            return 0;
+        },
+        [](Hccl::TaskParam&, bool, const TaskDfxCtx&) {},
+        [&reportAllCnt, &pipe, &destroyFlagSeen]() {
+            reportAllCnt.fetch_add(1);
+            if (pipe.IsDestroyFlagSet()) {
+                destroyFlagSeen.store(true);
+            }
+        }});
+
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_THREAD_NOTIFY_RECORD_TO_DPU;
+    sqe.taskId = 7;
+    sqe.u.threadNotifyRecordToDpu.addr = reinterpret_cast<uint64_t>(scratch);
+    mem.PokeSqElem(0, sqe);
+    mem.PokeSqPi(1);
+
+    std::atomic<bool> exited{false};
+    std::thread runner([&pipe, &exited]() {
+        (void)pipe.Run();
+        exited = true;
+    });
+    ThreadJoiner joiner(runner, [&pipe]() {
+        pipe.RequestDestroy();
+    });
+
+    ASSERT_TRUE(WaitUntil([&pipe]() {
+        return LoadCursor(&pipe.SqMeta()->ci) == 1u;
+    }));
+    EXPECT_EQ(0u, reportAllCnt.load()); // 普通任务执行不触发上报
+
+    pipe.RequestDestroy();
+    runner.join();
+    EXPECT_TRUE(exited.load());
+    EXPECT_EQ(1u, reportAllCnt.load());  // 退出前兜底导出
+    EXPECT_TRUE(destroyFlagSeen.load()); // 导出先于清标志：否则宿主可能在导出完成前释放 pipe
+}
+
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_Abort_Expect_ReportAllOnAbort)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+
+    uint8_t scratch[8] = {0};
+    pipe.SetNotifyInfo(sizeof(scratch), scratch);
+    std::atomic<uint32_t> reportAllCnt{0};
+    std::atomic<bool> abortFlagSeen{false}; // 冲刷时 abortFlag 是否仍未清
+    pipe.SetDfxReporter(TaskDfxReporter{
+        []() -> uint64_t {
+            return 0;
+        },
+        [](Hccl::TaskParam&, bool, const TaskDfxCtx&) {},
+        [&reportAllCnt, &pipe, &abortFlagSeen]() {
+            reportAllCnt.fetch_add(1);
+            if (pipe.IsAbortFlagSet()) {
+                abortFlagSeen.store(true);
+            }
+        }});
+
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_THREAD_NOTIFY_RECORD_TO_DPU;
+    sqe.taskId = 7;
+    sqe.u.threadNotifyRecordToDpu.addr = reinterpret_cast<uint64_t>(scratch);
+    mem.PokeSqElem(0, sqe);
+    mem.PokeSqPi(1);
+
+    std::atomic<bool> exited{false};
+    std::thread runner([&pipe, &exited]() {
+        (void)pipe.Run();
+        exited = true;
+    });
+    ThreadJoiner joiner(runner, [&pipe]() {
+        pipe.RequestDestroy();
+    });
+
+    ASSERT_TRUE(WaitUntil([&pipe]() {
+        return LoadCursor(&pipe.SqMeta()->ci) == 1u;
+    }));
+    pipe.RequestAbort();
+    EXPECT_TRUE(WaitUntil([&reportAllCnt]() {
+        return reportAllCnt.load() >= 1u;
+    }));
+    EXPECT_TRUE(abortFlagSeen.load()); // 导出先于清标志：否则宿主可能在导出完成前释放 pipe
+    EXPECT_FALSE(exited.load());       // abort 只清空、不退出轮询
+
+    pipe.RequestDestroy();
+    runner.join();
+}
+
 TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuFailed_Expect_InternalCqe)
 {
     FakeDputag mem;
@@ -1133,6 +1311,15 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuFailed_Expec
     ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
     pipe.SetDevId(5);
 
+    std::atomic<uint32_t> reportAllCnt{0};
+    pipe.SetDfxReporter(TaskDfxReporter{
+        []() -> uint64_t {
+            return 0;
+        },
+        [](Hccl::TaskParam&, bool, const TaskDfxCtx&) {},
+        [&reportAllCnt]() {
+            reportAllCnt.fetch_add(1);
+        }});
     MOCKER(halResourceConfig).stubs().will(returnValue(DRV_ERROR_INNER_ERR));
 
     DpuSqe sqe{};
@@ -1157,6 +1344,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuFailed_Expec
     runner.join();
 
     EXPECT_EQ(static_cast<int32_t>(HCCL_E_INTERNAL), runRet.load()); // HAL 失败必须转成回执而非静默
+    EXPECT_EQ(0u, reportAllCnt.load()); // 失败退出不冲刷，整体导出只挂在 abort/destroy
     EXPECT_EQ(0u, pipe.SqMeta()->ci);
     EXPECT_EQ(1u, pipe.CqMeta()->pi);
     const DpuCqe cqe = mem.PeekCqElem(0);
