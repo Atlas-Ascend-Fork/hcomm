@@ -81,7 +81,7 @@ HcclResult HcclThreadAcquireWithConfig(HcclComm comm, CommEngine engine, uint32_
 6. 同一通信域内后续申请携带的notifyNumPerThread大于线程当前Notify数量时触发扩容，Notify容量只增不减。
 
 <!-- npu="950" id9 -->
-7. Host CPU线程（`type = THREAD_TYPE_CPU`）仅支持在Ascend 950PR&950DT系列产品上申请，且须使用`COMM_ENGINE_AICPU`引擎。
+7. Host CPU线程（`type = THREAD_TYPE_CPU`）仅支持在Ascend 950PR&950DT系列产品上申请，且须使用`COMM_ENGINE_AICPU`引擎；以`COMM_ENGINE_CPU`搭配该类型申请将返回`HCCL_E_PARA`。
 8. Host CPU线程上的数据面任务由Host侧按提交顺序执行，须由单一编排kernel顺序提交；任务执行失败后该线程停止执行后续已提交任务，错误经任务异常机制上报。
 9. Host CPU线程扩容后其Notify状态整体清零，应在该线程无在途任务时扩容。
 <!-- end id9 -->

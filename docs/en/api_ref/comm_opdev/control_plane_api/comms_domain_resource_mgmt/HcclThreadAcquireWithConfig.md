@@ -76,6 +76,10 @@ HcclResult HcclThreadAcquireWithConfig(HcclComm comm, CommEngine engine, uint32_
 
   > To create a TS-type thread, pass the **COMM_ENGINE_CPU** or **COMM_ENGINE_AICPU** communication engine and set `type` to **THREAD_TYPE_TS**.
 
+<!-- npu="950" id9 -->
+4. Host CPU threads (`type = THREAD_TYPE_CPU`) can only be acquired on Ascend 950PR&950DT products and must use the **COMM_ENGINE_AICPU** engine; passing **COMM_ENGINE_CPU** with this type returns **HCCL_E_PARA**.
+<!-- end id9 -->
+
 ## Example
 
 The following shows an example of creating thread resources:

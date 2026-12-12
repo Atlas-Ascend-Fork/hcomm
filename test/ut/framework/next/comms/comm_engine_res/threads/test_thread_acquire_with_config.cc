@@ -141,6 +141,23 @@ TEST_F(TestHcclThreadAcquireWithConfig, Ut_When_UnsupportedEngine_Expect_HCCL_E_
     }
 }
 
+TEST_F(TestHcclThreadAcquireWithConfig, Ut_When_CpuEngineWithCpuThreadType_Expect_HCCL_E_PARA)
+{
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+    bool isDeviceSide{false};
+    MOCKER(GetRunSideIsDevice).stubs().with(outBound(isDeviceSide)).will(returnValue(HCCL_SUCCESS));
+
+    char commName[Hccl::ROOTINFO_IDENTIFIER_MAX_LENGTH] = {};
+    auto hcclCommPtr = make_shared<hccl::hcclComm>(1, 1, commName);
+    ThreadConfig config;
+    InitValidConfig(&config, 1);
+    ThreadHandle thread;
+    void* comm = static_cast<HcclComm>(hcclCommPtr.get());
+
+    HcclResult ret = HcclThreadAcquireWithConfig(comm, COMM_ENGINE_CPU, 1, THREAD_TYPE_CPU, &config, &thread);
+    EXPECT_EQ(ret, HCCL_E_PARA);
+}
+
 TEST_F(TestHcclThreadAcquireWithConfig, Ut_When_V2_CollCommNullptr_Expect_HCCL_E_PTR)
 {
     MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));

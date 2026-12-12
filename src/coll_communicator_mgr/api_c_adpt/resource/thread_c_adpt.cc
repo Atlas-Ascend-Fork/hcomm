@@ -154,6 +154,12 @@ ValidateThreadAcquireParams(CommEngine engine, ThreadType type, const ThreadConf
             "[%s] commEngine[%s] AIV/CCU not supported, supported engines: CPU/AICPU", __func__,
             GetEnumToString(GetCommEngineStatusStrMap(), engine).c_str()),
         HCCL_E_PARA);
+    CHK_PRT_RET(
+        engine == CommEngine::COMM_ENGINE_CPU && type == THREAD_TYPE_CPU,
+        HCCL_ERROR(
+            "[%s] commEngine[%s] with threadType[%s] is not supported, use COMM_ENGINE_AICPU for Host CPU threads",
+            __func__, GetEnumToString(GetCommEngineStatusStrMap(), engine).c_str(), GetThreadTypeStr(type)),
+        HCCL_E_PARA);
     return HCCL_SUCCESS;
 }
 
