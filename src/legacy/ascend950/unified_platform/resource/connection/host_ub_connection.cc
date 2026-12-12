@@ -432,7 +432,8 @@ void HostUbConnection::ReleaseTp()
     }
 }
 
-void HostUbConnection::UnimportRemoteJettyIfNeeded(TargetJettyHandle& handle, const char* handleName, bool ctxValid)
+void HostUbConnection::UnimportRemoteJettyIfNeeded(
+    TargetJettyHandle& handle, const char* handleName, bool ctxValid) const
 {
     if (!rdmaHandle || handle == 0) {
         return;

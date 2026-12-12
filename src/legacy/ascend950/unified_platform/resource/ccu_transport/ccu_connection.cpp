@@ -365,8 +365,8 @@ HcclResult CcuConnection::CheckRequestResults(bool& result)
 
         // 立即回填已完成 import 的 outParam，避免部分完成时析构泄漏远端 jetty handle
         auto& outParam = importJettyCtxs[i].outParam;
-        struct QpImportInfoT* infoPtr = reinterpret_cast<QpImportInfoT*>(reqDataBuffers[i].data());
-        outParam.handle = reinterpret_cast<TargetJettyHandle>(remoteJettyHandlePtrs[i]);
+        struct QpImportInfoT* infoPtr = ReinterpretAs<QpImportInfoT*>(reqDataBuffers[i].data());
+        outParam.handle = ReinterpretAs<TargetJettyHandle>(remoteJettyHandlePtrs[i]);
         outParam.targetJettyVa = infoPtr->out.ub.tjettyHandle; // 该信息当前未使用
         outParam.tpn = infoPtr->out.ub.tpn;
         importJettyCtxs[i].reqCompleted = true;
