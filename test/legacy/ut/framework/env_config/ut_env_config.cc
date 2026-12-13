@@ -192,6 +192,7 @@ TEST_F(EnvConfigTest, Ut_CastDfsConfig_When_OtherFieldsSet_ExpectInconsistentChe
     EXPECT_FALSE(config.clusterHeartBeatEnable);
     EXPECT_EQ(config.connectionFaultDetectionTime, 30);
     EXPECT_TRUE(config.stuckDetectionEnable);
+    EXPECT_TRUE(config.dpuNegotiationEnable);
     EXPECT_EQ(config.taskMonitorInterval, 0U);
 }
 

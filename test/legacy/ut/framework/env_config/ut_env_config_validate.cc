@@ -164,6 +164,37 @@ TEST_F(EnvConfigValidateTest, Ut_EnvConfig_When_HCCL_DFS_CONFIG_Set_TaskExceptio
     EXPECT_EQ(logCfg.dfsConfig.Get().taskExceptionEnable, false);
 }
 
+TEST_F(EnvConfigValidateTest, Ut_EnvConfig_When_HCCL_DFS_CONFIG_Set_DpuNegotiationOff_Expect_GetDfsConfig_ReturnIsFalse)
+{
+    EnvLogConfig logCfg{};
+    MOCKER(SalGetEnv).stubs().will(returnValue(string("dpu_negotiation:off")));
+    logCfg.dfsConfig.Parse();
+    EXPECT_EQ(logCfg.dfsConfig.Get().dpuNegotiationEnable, false);
+}
+
+TEST_F(EnvConfigValidateTest, Ut_EnvConfig_When_HCCL_DFS_CONFIG_Set_DpuNegotiationOn_Expect_GetDfsConfig_ReturnIsTrue)
+{
+    EnvLogConfig logCfg{};
+    MOCKER(SalGetEnv).stubs().will(returnValue(string("dpu_negotiation:on")));
+    logCfg.dfsConfig.Parse();
+    EXPECT_EQ(logCfg.dfsConfig.Get().dpuNegotiationEnable, true);
+}
+
+TEST_F(EnvConfigValidateTest, Ut_EnvConfig_When_HCCL_DFS_CONFIG_Set_DpuNegotiationInvalid_Expect_ParseThrow)
+{
+    EnvLogConfig logCfg{};
+    MOCKER(SalGetEnv).stubs().will(returnValue(string("dpu_negotiation:xxx")));
+    EXPECT_THROW(logCfg.dfsConfig.Parse(), InvalidParamsException);
+}
+
+TEST_F(EnvConfigValidateTest, Ut_CastDfsConfig_When_DpuNegotiationOnOffCaseSensitive_ExpectMapped)
+{
+    EXPECT_TRUE(CastDfsConfig("dpu_negotiation:on").dpuNegotiationEnable);
+    EXPECT_FALSE(CastDfsConfig("dpu_negotiation:off").dpuNegotiationEnable);
+    EXPECT_THROW(CastDfsConfig("dpu_negotiation:ON"), InvalidParamsException);
+    EXPECT_THROW(CastDfsConfig("dpu_negotiation:oFf"), InvalidParamsException);
+}
+
 TEST_F(EnvConfigValidateTest, test_parse_HCCL_BUFFSIZE_shoudl_default)
 {
     EnvAlgoConfig algoCfg{};
@@ -644,6 +675,7 @@ TEST_F(EnvConfigValidateTest, test_parse_HCCL_DFS_CONFIG_shoud_default)
     MOCKER(SalGetEnv).stubs().will(returnValue(string("")));
     logCfg.dfsConfig.Parse();
     EXPECT_EQ(logCfg.dfsConfig.Get().taskExceptionEnable, true);
+    EXPECT_EQ(logCfg.dfsConfig.Get().dpuNegotiationEnable, true);
 }
 
 TEST_F(EnvConfigValidateTest, test_parse_HCCL_DFS_CONFIG_task_exception_shoud_false)

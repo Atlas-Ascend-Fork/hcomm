@@ -969,21 +969,38 @@ void CastDfsConfigParseStuckDetectionEnable(bool& stuckDetectionEnable, const st
     }
 }
 
+void CastDfsConfigParseDpuNegotiationEnable(bool& dpuNegotiationEnable, const std::string& configValue)
+{
+    if (configValue == "off") {
+        dpuNegotiationEnable = false;
+        HCCL_WARNING("env[HCCL_DFS_CONFIG] dpu_negotiation was configured to [%s]", configValue.c_str());
+    } else if (configValue == "on") {
+        dpuNegotiationEnable = true;
+    } else {
+        THROW<InvalidParamsException>(StringFormat(
+            "env[HCCL_DFS_CONFIG] dpu_negotiation value[%s] is invalid, please set it to 'on' or 'off'.",
+            configValue.c_str()));
+    }
+}
+
 DfsConfig CastDfsConfig(const std::string& dfsConfigEnv)
 {
-    constexpr std::size_t DFS_CONFIG_ITEM_NUM = 6;
-    const std::array<std::string, DFS_CONFIG_ITEM_NUM> dfsItemName = {"task_exception",
-                                                                      "cluster_heartbeat",
-                                                                      "inconsistent_check",
-                                                                      "task_monitor_interval",
-                                                                      "connection_fault_detection_time",
-                                                                      "stuck_detection"};
+    constexpr std::size_t DFS_CONFIG_ITEM_NUM = 7;
+    const std::array<std::string, DFS_CONFIG_ITEM_NUM> dfsItemName
+        = {"task_exception",
+           "cluster_heartbeat",
+           "inconsistent_check",
+           "task_monitor_interval",
+           "connection_fault_detection_time",
+           "stuck_detection",
+           "dpu_negotiation"};
     bool taskExceptionEnable = true;
     bool clusterHeartBeatEnable = true;
     int32_t rankConsistentState = RANK_CONSISTENT_STATE_FIRST;
     uint32_t taskMonitorInterval = 0;
     int32_t connectionFaultDetectionTime = HCCL_MIN_CONNECT_FAULT_DETECTION_TIME;
     bool stuckDetectionEnable = true;
+    bool dpuNegotiationEnable = true;
     std::string dfsConfigEnvCopy = dfsConfigEnv;
     dfsConfigEnvCopy.erase(std::remove(dfsConfigEnvCopy.begin(), dfsConfigEnvCopy.end(), ' '), dfsConfigEnvCopy.end());
     auto items = SplitDfsConfig(dfsConfigEnvCopy, ',');
@@ -1009,10 +1026,12 @@ DfsConfig CastDfsConfig(const std::string& dfsConfigEnv)
             CastDfsConfigParseConnFaultTime(connectionFaultDetectionTime, itemPair[1]);
         } else if (itemPair[0] == dfsItemName[5]) {
             CastDfsConfigParseStuckDetectionEnable(stuckDetectionEnable, itemPair[1]);
+        } else if (itemPair[0] == dfsItemName[6]) {
+            CastDfsConfigParseDpuNegotiationEnable(dpuNegotiationEnable, itemPair[1]);
         }
     }
-    return DfsConfig{taskExceptionEnable, clusterHeartBeatEnable,       rankConsistentState,
-                     taskMonitorInterval, connectionFaultDetectionTime, stuckDetectionEnable};
+    return DfsConfig{taskExceptionEnable,          clusterHeartBeatEnable, rankConsistentState, taskMonitorInterval,
+                     connectionFaultDetectionTime, stuckDetectionEnable,   dpuNegotiationEnable};
 }
 
 /*----------------------------- validate functions -------------------------*/
