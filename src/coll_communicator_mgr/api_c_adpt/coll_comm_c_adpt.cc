@@ -234,7 +234,7 @@ HcclResult HcclReportAicpuKernel(HcclComm comm, uint64_t beginTime, char* kernel
     uint32_t taskId = INVALID_UINT;
     uint32_t streamId = INVALID_UINT;
     CHK_RET(hrtGetTaskIdAndStreamID(taskId, streamId));
-    HCCL_RUN_INFO("[%s] kernel[%s] taskId[%u] streamId[%u]", __func__, kernelNameStr.c_str(), taskId, streamId);
+    HCCL_INFO("[%s] kernel[%s] taskId[%u] streamId[%u]", __func__, kernelNameStr.c_str(), taskId, streamId);
     CHK_RET(hcclCommDfx->AddTaskInfoCallback(streamId, taskId, taskParam, DFX_INVALID_U64));
     HCCL_INFO("[HcclReportAicpuKernel] HcclReportAicpuKernel success");
     return HCCL_SUCCESS;
