@@ -34,6 +34,7 @@ namespace Hccl {
 using namespace std;
 constexpr u32 RTSQ_A5_PART_ID = 0;
 constexpr u32 PRINT_INTERVAL = 30;
+constexpr u32 JETTY_OVERFLOW_PRINT_INTERVAL = 70;
 constexpr u32 POLL_SNAPSHOT_RESERVE = 256;
 constexpr u32 DB_SEND_DEPTH_MULTIPLE = 8;
 constexpr u32 ANCHOR_LAG_PRINT_LIMIT = 5;
@@ -622,7 +623,7 @@ HcclResult RtsqA5::RecordDbSendSlot(UbTransportLiteImpl* transport, u32 dbSqeIdx
         sqFullTimeout_ = PlfGetSqFullTimeOut();
 #endif
         auto startTime = std::chrono::steady_clock::now();
-        const std::chrono::seconds printInterval(PRINT_INTERVAL); // 打印间隔30s
+        const std::chrono::seconds printInterval(JETTY_OVERFLOW_PRINT_INTERVAL); // 打印间隔70s
         auto lastPrintTime = startTime - printInterval;
         do {
             auto curTime = std::chrono::steady_clock::now();
