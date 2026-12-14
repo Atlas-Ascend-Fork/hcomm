@@ -21,6 +21,7 @@
 #include "base_config_legacy.h"
 #include "ub_mem_transport.h"
 #include "internal_exception.h"
+#include "null_ptr_exception.h"
 
 #undef protected
 #undef private
@@ -107,4 +108,35 @@ TEST_F(CollServiceBaseTest, Ut_WaitOffloadTransportReady_When_Timeout_Expect_Exc
     MOCKER_CPP(&MemTransportManager::IsAllOffloadTransportReady).stubs().with(mockcpp::any()).will(returnValue(false));
 
     EXPECT_THROW(collService.WaitOffloadTransportReady(opTag), InternalException);
+}
+
+// 覆盖 RegisterCclLocRmaBuffer中comm 为空的空指针分支
+TEST_F(CollServiceBaseTest, Ut_RegisterCclLocRmaBuffer_When_CommNull_Expect_NullPtrException)
+{
+    CollServiceAiCpuImpl collService(nullptr);
+
+    EXPECT_THROW(collService.RegisterCclLocRmaBuffer(), NullPtrException);
+}
+
+// 覆盖 RegisterCclLocRmaBuffer中comm->GetRankGraph() 为空的空指针分支
+TEST_F(CollServiceBaseTest, Ut_RegisterCclLocRmaBuffer_When_RankGraphNull_Expect_NullPtrException)
+{
+    comm.rankGraph = nullptr;
+    comm.rankSize = 2; // 避免 rankSize==1 提前返回，确保走到 GetRankGraph 判空分支
+    CollServiceAiCpuImpl collService(&comm);
+
+    EXPECT_THROW(collService.RegisterCclLocRmaBuffer(), NullPtrException);
+}
+
+// 覆盖 RegisterCclLocRmaBuffer中comm->GetRankGraph()->GetPeer(myRank) 返回空的空指针分支
+TEST_F(CollServiceBaseTest, Ut_RegisterCclLocRmaBuffer_When_MyselfNull_Expect_NullPtrException)
+{
+    // 构造 rankGraph 但不登记myRank对应的 peer，使 GetPeer 返回 nullptr
+    comm.myRank = 0;
+    comm.rankGraph = std::make_shared<RankGraph>(comm.GetMyRank());
+    comm.rankSize = 2; // 避免 rankSize==1 提前返回
+
+    CollServiceAiCpuImpl collService(&comm);
+
+    EXPECT_THROW(collService.RegisterCclLocRmaBuffer(), NullPtrException);
 }
