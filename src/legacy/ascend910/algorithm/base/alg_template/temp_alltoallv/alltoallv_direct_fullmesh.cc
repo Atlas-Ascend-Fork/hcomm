@@ -1174,7 +1174,7 @@ void AlltoAllVDirectFullMesh::GenRdmaSendInfo(u32 dstRank, std::vector<SendDataB
     const SendRecvInfo& localSendRecvInfo = *localSendRecvInfoPtr_;
     u64 sendOffset = localSendRecvInfo.sendOffset[dstRank];
     u64 sendLength = localSendRecvInfo.sendLength[dstRank];
-    while (sendLength > 0) {
+    do {
         u64 curSendLength = std::min(sendLength, rdmaDataBlockSize_);
         SendDataBlock sendData;
         sendData.userInOffset = sendOffset;
@@ -1188,7 +1188,7 @@ void AlltoAllVDirectFullMesh::GenRdmaSendInfo(u32 dstRank, std::vector<SendDataB
             "[GenRdmaSendInfo] userRank[%u], dstRank[%u], sendData.userInOffset[%llu],"
             "sendData.sendLen[%llu], sendData.scratchOffset[%llu]",
             userRank_, dstRank, sendData.userInOffset, sendData.sendLen, sendData.scratchOffset);
-    }
+    } while (sendLength > 0);
     return;
 }
 
@@ -1197,7 +1197,7 @@ void AlltoAllVDirectFullMesh::GenRdmaRecvInfo(u32 srcRank, std::vector<RecvDataB
     const SendRecvInfo& localSendRecvInfo = *localSendRecvInfoPtr_;
     u64 recvOffset = localSendRecvInfo.recvOffset[srcRank];
     u64 recvLength = localSendRecvInfo.recvLength[srcRank];
-    while (recvLength > 0) {
+    do {
         u64 curRecvLength = std::min(recvLength, rdmaDataBlockSize_);
         RecvDataBlock recvData;
         recvData.recvOffset = recvOffset;
@@ -1211,7 +1211,7 @@ void AlltoAllVDirectFullMesh::GenRdmaRecvInfo(u32 srcRank, std::vector<RecvDataB
             "[GenRdmaRecvInfo] userRank[%llu], srcRank[%u], recvData.recvOffset[%llu],"
             "recvData.recvLen[%llu], recvData.scratchOffset[%llu]",
             userRank_, srcRank, recvData.recvOffset, recvData.recvLen, recvData.scratchOffset);
-    }
+    } while (recvLength > 0);
     return;
 }
 
