@@ -21,7 +21,10 @@ typedef struct {
     union {
         uint8_t raws[128];            /* General-purpose buffer. */
         struct {
-            uint32_t queueNum;        /* Number of QPs. Value range: [1, 32]. Recommended range: [1, 8]. Defaults to 1 when not configured (0xFFFFFFFF). */
+            uint32_t queueNum;        /* Number of QPs. Value range: [1, 32]. Recommended range: [1, 8].
+                                         When not configured (0xFFFFFFFF), the default value is determined by priority (from left to right, highest first):
+                                         configuration file /etc/hcomm.cfg > environment variable HCCL_RDMA_QP_PORT_CONFIG_PATH > environment variable HCCL_RDMA_QPS_PER_CONNECTION (default 1).
+                                         For host-side RoCE NICs, when queueNum is 1, the number of QPs is determined by the number of bus paths supported by the RoCE NIC. */
             uint32_t retryCnt;        /* Maximum number of retransmissions, ranging from 0 to 7, defaulting to 7. */
             uint32_t retryInterval;   /* Retransmission interval, ranging from 5 to 24, defaulting to 20 (corresponding to 4.096*2^20 us). */
             uint8_t tc;               /* Traffic class (QoS), ranging from 0 to 255, defaulting to 132. Supported only on Atlas A2 products and Atlas A3 products. */

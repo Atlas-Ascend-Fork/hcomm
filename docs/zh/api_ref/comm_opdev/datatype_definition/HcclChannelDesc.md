@@ -19,7 +19,10 @@ typedef struct {
     union {
         uint8_t raws[128];            /* 通用缓存 */
         struct {
-            uint32_t queueNum;        /* QP数量，取值范围：[1,32]，建议配置范围：[1,8]；未配置(0xFFFFFFFF)时默认为1 */
+            uint32_t queueNum;        /* QP数量，取值范围：[1,32]，建议配置范围：[1,8]。
+                                         未配置（0xFFFFFFFF）时按规则（左边优先级最高）取默认值：
+                                         配置文件/etc/hcomm.cfg > 环境变量HCCL_RDMA_QP_PORT_CONFIG_PATH > 环境变量HCCL_RDMA_QPS_PER_CONNECTION（默认值为1）。
+                                         host侧RoCE网卡在queueNum为1时，QP数量以RoCE网卡支持的总线数量为准 */
             uint32_t retryCnt;        /* 最大重传次数，范围为0~7，默认为7 */
             uint32_t retryInterval;   /* 重传间隔，范围为5~24，默认为20(对应时间4.096*2^20us) */
             uint8_t tc;               /* 流量类别(QoS)，范围为0~255，默认为132, 仅Atlas A2系列产品、Atlas A3系列产品支持 */
