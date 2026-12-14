@@ -25,7 +25,7 @@
 #endif
 
 constexpr u32 MAX_LOG_TIMEOUT_MS = 500;
-constexpr u32 SQ_FULL_PRINT_INTERVAL = 30; // 溢出等待时日志打印间隔30s
+constexpr u32 SQ_FULL_PRINT_INTERVAL = 70; // 溢出等待时日志打印间隔70s
 
 namespace Hccl {
 constexpr u32 ADDR_BIT_OFFSET = 32;
