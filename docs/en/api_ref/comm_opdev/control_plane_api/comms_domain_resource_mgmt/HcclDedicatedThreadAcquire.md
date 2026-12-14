@@ -65,7 +65,10 @@ HcclResult HcclDedicatedThreadAcquire(HcclComm comm, HcclDedicatedThreadType use
    - **HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_GE**: Obtains the thread from the attached stream that has been set. If no attached stream is set, the returned thread handle is 0.
    - **HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_DEVICE**: Caches the AICPU_TS thread by communicator identifier.
 
-4. For the order-preservation types, when the GE type does not have an attached stream set, the returned thread handle is 0 (the API still returns **HCCL_SUCCESS**), indicating that no dedicated order-preservation thread needs to be created.
+4. For the order-preservation types, the returned thread handle is 0 in the following scenarios (the API still returns **HCCL_SUCCESS**), indicating that no dedicated order-preservation thread needs to be created:
+
+   - When the number of communicators registered under the current context does not exceed the number of device AI CPU blocks, the OPBASE/ACLGRAPH types do not create a dedicated thread.
+   - The GE type does not have an attached stream set.
 
 5. In graph mode (when **useType** is **HCCL_DED_THREAD_TYPE_AICPU_LAUNCH_GE**), if no attached stream is set, the API does not actually create a thread, and the returned thread handle is 0.
 
@@ -113,6 +116,7 @@ HcclResult ret = HcclDedicatedThreadAcquire(comm, HCCL_DED_THREAD_TYPE_AICPU_ORD
 if (ret != HCCL_SUCCESS) {
     // Error handling.
 }
+// If orderThread is 0, no dedicated order-preservation thread is required, and the default dispatch path can be used directly.
 ```
 
 The following is an example of allocating a dedicated thread for order-preservation task dispatch in graph mode:
