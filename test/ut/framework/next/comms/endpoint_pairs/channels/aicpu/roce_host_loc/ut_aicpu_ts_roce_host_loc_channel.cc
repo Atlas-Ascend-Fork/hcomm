@@ -146,9 +146,9 @@ protected:
     HcommChannelDesc channelDesc{};
     Hccl::Socket* fakeSocket;
 
-    HcclResult BuildPortConnections(AicpuTsRoceHostLocChannel& channel, int lbMax)
+    HcclResult BuildPortConnections(AicpuTsRoceHostLocChannel& channel, int lbMax, u32 devicePhyId = 3)
     {
-        channel.local_.devicePhyId = 3;
+        channel.local_.devicePhyId = devicePhyId;
         CHK_RET(channel.ParseInputParam());
         MOCKER(RaGetLbMax).stubs().with(mockcpp::any(), outBoundP(&lbMax)).will(returnValue(0));
         return channel.BuildConnection();
@@ -691,17 +691,29 @@ TEST_F(AicpuTsRoceHostLocChannelTest, Ut_BuildConnection_Expect_PerQpPorts)
         std::vector<uint16_t> busPorts;
         HcclResult result;
         std::vector<int> expectedBus;
+        CommEngine engine = COMM_ENGINE_AICPU;
+        u32 devicePhyId = 3;
     } cases[] = {
         {4, 5, {2, 0, 3}, HCCL_SUCCESS, {2, 0, 3, 2}},
         {4, 4, {2, 4, 3}, HCCL_E_PARA, {}},
-        {3, 2, {}, HCCL_SUCCESS, {-1, -1, -1}},
+        {3, 2, {}, HCCL_SUCCESS, {0, 1, 0}},
         {1, 0, {1}, HCCL_SUCCESS, {-1}},
         {0, 4, {3, 4}, HCCL_SUCCESS, {3}},
         {0, 4, {4, 3}, HCCL_E_PARA, {}},
+        {1, 2, {}, HCCL_SUCCESS, {1}, COMM_ENGINE_AICPU, 9},
+        {1, 2, {}, HCCL_SUCCESS, {0}, COMM_ENGINE_AICPU_TS, 8},
+        {1, 2, {}, HCCL_SUCCESS, {1}, COMM_ENGINE_AICPU_TS, 9},
+        {1, 2, {1}, HCCL_SUCCESS, {1}, COMM_ENGINE_AICPU_TS, 8},
+        {1, 2, {1, 2}, HCCL_SUCCESS, {1}, COMM_ENGINE_AICPU_TS, 8},
+        {1, 1, {}, HCCL_SUCCESS, {-1}, COMM_ENGINE_AICPU_TS},
+        {3, 2, {}, HCCL_SUCCESS, {0, 1, 0}, COMM_ENGINE_AICPU_TS},
+        {2, 2, {1, 0}, HCCL_SUCCESS, {1, 0}, COMM_ENGINE_AICPU_TS},
     };
     for (const auto& tc : cases) {
         SCOPED_TRACE(
-            testing::Message() << "queueNum=" << tc.queueNum << " busPorts=" << testing::PrintToString(tc.busPorts));
+            testing::Message() << "engine=" << tc.engine << " devicePhyId=" << tc.devicePhyId
+                               << " queueNum=" << tc.queueNum << " lbMax=" << tc.lbMax
+                               << " busPorts=" << testing::PrintToString(tc.busPorts));
         MOCKER(RaGetLbMax).reset();
         MOCKER_CPP(&RocePortBindingConfig::Get).reset();
         const std::vector<uint16_t> netPorts{0, 32};
@@ -710,8 +722,8 @@ TEST_F(AicpuTsRoceHostLocChannelTest, Ut_BuildConnection_Expect_PerQpPorts)
             .with(mockcpp::any(), outBound(netPorts), outBound(tc.busPorts))
             .will(returnValue(HCCL_SUCCESS));
         channelDesc.roceAttr.queueNum = tc.queueNum;
-        AicpuTsRoceHostLocChannel channel(endpointHandle, channelDesc, COMM_ENGINE_AICPU);
-        ASSERT_EQ(BuildPortConnections(channel, tc.lbMax), tc.result);
+        AicpuTsRoceHostLocChannel channel(endpointHandle, channelDesc, tc.engine);
+        ASSERT_EQ(BuildPortConnections(channel, tc.lbMax, tc.devicePhyId), tc.result);
         ASSERT_EQ(channel.connections_.size(), tc.expectedBus.size());
         for (size_t i = 0; i < tc.expectedBus.size(); ++i) {
             const auto& conn = channel.connections_[i];
@@ -719,6 +731,41 @@ TEST_F(AicpuTsRoceHostLocChannelTest, Ut_BuildConnection_Expect_PerQpPorts)
             EXPECT_EQ(conn->GetQpInfo().lbValue, tc.expectedBus[i]);
             EXPECT_EQ(conn->GetQpInfo().udpSport, tc.queueNum == 0 ? 0 : srcPorts[i]);
         }
+    }
+}
+
+TEST_F(AicpuTsRoceHostLocChannelTest, Ut_BuildConnection_TsAutoBusPort_Expect_SamePolicyAcrossEndpointLocations)
+{
+    const struct {
+        bool exchangeAllMems;
+        EndpointLocType localType;
+        EndpointLocType remoteType;
+        u32 queueNum;
+        int expectedLb;
+    } cases[] = {
+        {false, ENDPOINT_LOC_TYPE_HOST, ENDPOINT_LOC_TYPE_HOST, 1, 1},
+        {true, ENDPOINT_LOC_TYPE_HOST, ENDPOINT_LOC_TYPE_HOST, 1, -1},
+        {false, ENDPOINT_LOC_TYPE_DEVICE, ENDPOINT_LOC_TYPE_HOST, 1, 1},
+        {false, ENDPOINT_LOC_TYPE_HOST, ENDPOINT_LOC_TYPE_DEVICE, 1, 1},
+        {false, ENDPOINT_LOC_TYPE_HOST, ENDPOINT_LOC_TYPE_HOST, 0, -1},
+        {false, ENDPOINT_LOC_TYPE_HOST, ENDPOINT_LOC_TYPE_HOST, 0xFFFFFFFF, -1},
+    };
+    int lbMax = 2;
+    MOCKER(RaGetLbMax).stubs().with(mockcpp::any(), outBoundP(&lbMax)).will(returnValue(0));
+    for (const auto& tc : cases) {
+        SCOPED_TRACE(
+            testing::Message() << "exchangeAllMems=" << tc.exchangeAllMems << " localType=" << tc.localType
+                               << " remoteType=" << tc.remoteType << " queueNum=" << tc.queueNum);
+        channelDesc.exchangeAllMems = tc.exchangeAllMems;
+        channelDesc.remoteEndpoint.loc.locType = tc.remoteType;
+        channelDesc.roceAttr.queueNum = tc.queueNum;
+        AicpuTsRoceHostLocChannel channel(endpointHandle, channelDesc, COMM_ENGINE_AICPU_TS);
+        channel.local_.devicePhyId = 9;
+        ASSERT_EQ(channel.ParseInputParam(), HCCL_SUCCESS);
+        channel.local_.ep.loc.locType = tc.localType;
+        ASSERT_EQ(channel.BuildConnection(), HCCL_SUCCESS);
+        ASSERT_EQ(channel.connections_.size(), 1U);
+        EXPECT_EQ(channel.connections_[0]->GetQpInfo().lbValue, tc.expectedLb);
     }
 }
 

@@ -125,8 +125,13 @@ void AicpuTsRoceHostLocChannel::ConfigureQp(RoceHostLocConnection& conn, u32 qpI
     qpInfo.retryCnt = attr.retryCnt == 0xFFFFFFFF ? RETRY_CNT_TEMP : attr.retryCnt;
     qpInfo.retryInterval = attr.retryInterval == 0xFFFFFFFF ? RETRY_TIME_TEMP : attr.retryInterval;
 
+    // 正常入口已将缺省 QP 数解析为 1。直接传入的 0 或 0xFFFFFFFF 仅兜底建链，不自动选端口。
     if (lbMax > 0 && !busPorts_.empty()) {
         conn.SetLbValue(busPorts_[qpIndex % busPorts_.size()]);
+    } else if (lbMax > 1 && !channelDesc_.exchangeAllMems && queueNum > 0 && queueNum != 0xFFFFFFFF) {
+        // 单 QP 的 qpIndex 恒为 0，按物理卡分散总线端口。多 QP 按连接序号轮转。
+        const u32 index = queueNum == 1 ? local_.devicePhyId : qpIndex;
+        conn.SetLbValue(static_cast<s32>(index % lbMax));
     }
     const bool useSrcPortList
         = !channelDesc_.exchangeAllMems && attr.srcPortList != nullptr && queueNum > 0 && queueNum != 0xFFFFFFFF;
