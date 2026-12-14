@@ -749,24 +749,57 @@ bool Thread::IsReportTask() const
 std::string Thread::FormatThreadInfo() const
 {
     s32 streamId = GetStreamId();
-    size_t notifySize = GetNotifySize();
     std::ostringstream oss;
     oss << "threadHandle[0x" << std::hex << ReinterpretAs<uintptr_t>(this) << std::dec << "], ";
     oss << "streamId[" << streamId << "], ";
-    oss << "notifyIds[";
-    for (size_t idx = 0; idx < notifySize; ++idx) {
-        if (idx != 0) {
-            oss << ",";
-        }
-        LocalNotify* notify = GetNotify(static_cast<uint32_t>(idx));
-        if (notify != nullptr) {
-            oss << notify->notifyId_;
-        } else {
-            oss << "null";
-        }
-    }
-    oss << "]";
+    oss << "notifyNum[" << GetNotifySize() << "]";
     return oss.str();
+}
+
+// notifyId 全量日志行集合
+static std::vector<std::string> FormatNotifyIdsLines(const Thread& thread)
+{
+    std::vector<std::string> lines;
+    const size_t notifySize = thread.GetNotifySize();
+    if (notifySize == 0) {
+        return lines; // 概要行已含 notifyNum[0]，无明细可打
+    }
+    std::ostringstream handle;
+    handle << "threadHandle[0x" << std::hex << ReinterpretAs<uintptr_t>(&thread) << std::dec << "] ";
+    // 单行notifyId打印限制长度
+    constexpr size_t notifyIdsPerLine = 64;
+    for (size_t begin = 0; begin < notifySize; begin += notifyIdsPerLine) {
+        const size_t end = std::min(begin + notifyIdsPerLine, notifySize);
+        std::ostringstream oss;
+        oss << handle.str() << "notifyIds[" << begin << "-" << (end - 1) << "]: ";
+        for (size_t idx = begin; idx < end; ++idx) {
+            if (idx != begin) {
+                oss << ",";
+            }
+            LocalNotify* notify = thread.GetNotify(static_cast<uint32_t>(idx));
+            if (notify != nullptr) {
+                oss << notify->notifyId_;
+            } else {
+                oss << "null";
+            }
+        }
+        lines.push_back(oss.str());
+    }
+    return lines;
+}
+
+void LogThreadNotifyInfo(const Thread* thread, const std::string& className, const std::string& func)
+{
+    if (LIKELY(HcclCheckLogLevel(HCCL_LOG_INFO) == 0)) {
+        return;
+    }
+    if (thread == nullptr) {
+        HCCL_ERROR("[%s::%s] thread is nullptr, skip notify info print", className.c_str(), func.c_str());
+        return;
+    }
+    for (const auto& line : FormatNotifyIdsLines(*thread)) {
+        HCCL_INFO("[%s::%s] %s", className.c_str(), func.c_str(), line.c_str());
+    }
 }
 
 HcclResult Thread::GetIsGreaterThan950()

@@ -117,6 +117,7 @@ HcclResult AicpuTsThread::Init()
         CHK_RET(DeviceInit());
     }
     HCCL_INFO("[AicpuTsThread::%s] %s, isDeviceSide[%d].", __func__, FormatThreadInfo().c_str(), isDeviceSide_);
+    LogThreadNotifyInfo(this, "AicpuTsThread", __func__);
     return HCCL_SUCCESS;
 }
 
@@ -125,6 +126,7 @@ HcclResult AicpuTsThread::DeInit() { return DeInitImpl(); }
 HcclResult AicpuTsThread::DeInitImpl()
 {
     HCCL_INFO("[AicpuTsThread::%s] %s.", __func__, FormatThreadInfo().c_str());
+    LogThreadNotifyInfo(this, "AicpuTsThread", __func__);
     streamType_ = StreamType::STREAM_TYPE_RESERVED;
     notifyNum_ = 0;
     if (stream_) {

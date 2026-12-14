@@ -202,6 +202,14 @@ protected:
     std::unordered_map<CommEngine, ThreadHandleEntry> threadHandleMap_;
 };
 
+/**
+ * @brief 逐行打印 Thread 中的 notifyId 信息
+ * @param[in] thread 线程对象指针，空指针打印错误日志后跳过
+ * @param[in] className 调用方类名
+ * @param[in] func 调用方函数名
+ */
+void LogThreadNotifyInfo(const Thread* thread, const std::string& className, const std::string& func);
+
 inline Stream* GetStream(uint64_t thread)
 {
     Thread* threadPtr = reinterpret_cast<Thread*>(thread);
