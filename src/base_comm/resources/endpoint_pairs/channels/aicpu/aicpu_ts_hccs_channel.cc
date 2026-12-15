@@ -262,7 +262,8 @@ HcclResult AicpuTsHccsChannel::EnableMemAccess()
         CHK_RET(socket_->Send(&localGrantSync, sizeof(u32)));
         CHK_RET(socket_->Recv(&remoteGrantSync, sizeof(u32)));
     }
-    CHK_RET(mgr->MemoryOpenRemoteIpc());
+    CHK_RET(mgr->MemoryOpenRemoteIpc(remoteIpcOpenedKeys_));
+    memAccessEnabled_ = true;
     HCCL_INFO("[%s::%s] finish EnableMemAccess", channelClassName_, __func__);
     return HCCL_SUCCESS;
 }
@@ -407,15 +408,19 @@ void AicpuTsHccsChannel::TransportDeInit()
     HCCL_INFO("[%s::%s] finish TransportDeInit", channelClassName_, __func__);
 }
 
-void AicpuTsHccsChannel::DisableMemAccess() const
+void AicpuTsHccsChannel::DisableMemAccess()
 {
+    if (!memAccessEnabled_) {
+        return;
+    }
     AicpuTsHccsEndpoint* hccsEp = HccsLocalEp();
     if (hccsEp != nullptr) {
         auto* mgr = hccsEp->GetHccsRegedMemMgr();
         if (mgr != nullptr) {
-            (void)mgr->MemoryCloseRemoteIpc();
+            (void)mgr->MemoryCloseRemoteIpc(remoteIpcOpenedKeys_);
         }
     }
+    memAccessEnabled_ = false;
     HCCL_INFO("[%s::%s] finish DisableMemAccess", channelClassName_, __func__);
 }
 

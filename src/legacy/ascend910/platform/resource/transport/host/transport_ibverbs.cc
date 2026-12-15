@@ -659,6 +659,10 @@ HcclResult TransportIbverbs::CreateOneQp(
     if (useAicpu || qpMode_ == QPMode::NORMAL) {
         bool isWorkFlowLib = (workFlowMode_ == HcclWorkflowMode::HCCL_WORKFLOW_MODE_OPS_KERNEL_INFO_LIB);
         CHK_RET(ConstructQpAttrs(qpMode, attrs, machinePara_.queueDepthAttr, isWorkFlowLib));
+        if (machinePara_.aivCqCstm) {
+            // AIV 直驱：CQ 由调用方轮询，要求 hccp 回填 CQ 数据面信息
+            attrs.dataPlaneFlag.bs.cqCstm = 1;
+        }
         bool isA3Aicpu = machinePara_.isAicpuModeEn && (machinePara_.deviceType == DevType::DEV_TYPE_910_93);
         if (isA3Aicpu && workFlowMode_ == HcclWorkflowMode::HCCL_WORKFLOW_MODE_OP_BASE
             && qpMode == OPBASE_QP_MODE_EXT) {

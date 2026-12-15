@@ -118,6 +118,8 @@ set(src_to_test_list
     comms/endpoint_pairs/channels/aiv/ut_aiv_urma_channel.cc
     comms/endpoint_pairs/channels/aiv/ut_aiv_uboe_channel.cc
     comms/endpoint_pairs/channels/aiv/ut_aiv_roce_host_loc_channel.cc
+    comms/endpoint_pairs/channels/aiv/ut_aiv_host_entity_channel.cc
+    comms/endpoint_pairs/channels/aiv/ut_aiv_roce_dev_loc_channel.cc
     comms/endpoint_pairs/ut_endpoint_pair_mgr.cc
     comms/ccu/ccu_device/ccu_comp/ut_ccu_comp_pub.cc
     coll_comms/communicator/ns_recovery/aicpu/ut_ns_recovery_func_lite.cc

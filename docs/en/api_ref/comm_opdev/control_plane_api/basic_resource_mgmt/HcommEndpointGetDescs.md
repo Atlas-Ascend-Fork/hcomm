@@ -8,10 +8,10 @@
 - Ascend 950PR&950DT products: Supported
 <!-- end id1 -->
 <!-- npu="A3" id2 -->
-- Atlas A3 products: Not supported
+- Atlas A3 products: Supported
 <!-- end id2 -->
 <!-- npu="910b" id3 -->
-- Atlas A2 products: Not supported
+- Atlas A2 products: Supported
 <!-- end id3 -->
 <!-- npu="910" id4 -->
 - Atlas training products: Not supported
@@ -52,6 +52,8 @@ On success, the key fields returned by the API are as follows.
 | `COMM_PROTOCOL_UBC_CTP` | `COMM_ADDR_TYPE_EID` | `commAddr.eid` |
 | `COMM_PROTOCOL_UBG` | `COMM_ADDR_TYPE_EID` | `commAddr.eid` |
 | `COMM_PROTOCOL_UBOE` | `COMM_ADDR_TYPE_IP_V4` | `commAddr.addr` |
+| `COMM_PROTOCOL_ROCE` | `COMM_ADDR_TYPE_IP_V4` | `commAddr.addr` |
+| `COMM_PROTOCOL_ROCE` | `COMM_ADDR_TYPE_IP_V6` | `commAddr.addr6` |
 
 For all returned items, `loc.locType` is `ENDPOINT_LOC_TYPE_DEVICE`, and `loc.device.devPhyId` indicates the physical ID of the NPU device where the `Endpoint` resides.
 
@@ -61,13 +63,15 @@ For all returned items, `loc.locType` is `ENDPOINT_LOC_TYPE_DEVICE`, and `loc.de
 
 ## Constraints
 
-- Currently, only the Ascend 950PR&950DT products are supported.
-- The query scope includes only network-semantic `Endpoint` objects. The returned communication protocols include `COMM_PROTOCOL_UBC_CTP`, `COMM_PROTOCOL_UBG`, and `COMM_PROTOCOL_UBOE`, and do not return memory-semantic `Endpoint` objects such as `COMM_PROTOCOL_UB_MEM` and `COMM_PROTOCOL_HCCS`.
+- Currently, Ascend 950PR&950DT products, Atlas A3 products, and Atlas A2 products are supported.
+- The query scope includes only network-semantic `Endpoint` objects. Ascend 950PR&950DT products return `COMM_PROTOCOL_UBC_CTP`, `COMM_PROTOCOL_UBG`, and `COMM_PROTOCOL_UBOE`; Atlas A3/A2 products return `COMM_PROTOCOL_ROCE` (`COMM_ADDR_TYPE_IP_V4` or `COMM_ADDR_TYPE_IP_V6`). Memory-semantic `Endpoint` objects such as `COMM_PROTOCOL_UB_MEM` and `COMM_PROTOCOL_HCCS` are not returned.
 - `userDevId` must be the user device ID of a valid and in-place NPU device.
 - `endpointDescs` must be allocated by the caller in advance. It is recommended to call [`HcommEndpointGetDescNum`](HcommEndpointGetDescNum.md) first to query the array capacity.
 - The input value of `descNum` should be the actual available capacity of the `endpointDescs` array.
 - When the capacity of the `endpointDescs` array is smaller than the actual number of `Endpoint` objects, the API returns a parameter error and `descNum` remains unchanged from its input value. The caller must call [`HcommEndpointGetDescNum`](HcommEndpointGetDescNum.md) again, reallocate the array, and retry.
-- When the NPU device is not configured with an EID, the API returns a not-found error.
+- When an Ascend 950PR&950DT device is not configured with an EID, or an Atlas A3/A2 device is not configured with a NIC IP, the API returns a not-found error. The NIC IP query capability for Atlas A3/A2 devices is provided by the driver package, and the API returns a not-supported error if the driver package does not support it.
+- For Atlas A3/A2 products, call this API before creating a ROCE `Endpoint`: the HDC session used by the query is released when the query completes, so a ROCE `Endpoint` created beforehand becomes invalid.
+- Link-local IPv6 addresses (fe80::/10) are not returned for Atlas A3/A2 products: `CommAddr` does not carry `scopeId`, so such addresses cannot be uniquely identified or used to establish links.
 
 ## Example
 

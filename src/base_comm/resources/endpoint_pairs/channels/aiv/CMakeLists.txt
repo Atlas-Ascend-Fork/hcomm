@@ -14,6 +14,7 @@ set(src_list
     aiv_urma_channel.cc
     aiv_urma_transport.cc
     aiv_roce_host_loc_channel.cc
+    aiv_roce_dev_loc_channel.cc
     aiv_channel_entity.cc
 )
 

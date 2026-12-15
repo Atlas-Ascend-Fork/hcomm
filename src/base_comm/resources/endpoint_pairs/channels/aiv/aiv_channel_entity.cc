@@ -294,7 +294,7 @@ HcclResult AivChannelEntity::BuildChannelEntityToDevice(void** devChannelPtr)
     return HCCL_SUCCESS;
 }
 
-HcclResult AivChannelEntity::PreAllocChannelEntityToDevice(void** devChannelPtr)
+HcclResult AivChannelEntity::PreAllocChannelEntityToDevice(void** devChannelPtr, uint32_t maxRemoteBufferNum)
 {
     if (devChannelPtr == nullptr) {
         HCCL_ERROR("[AivChannelEntity::%s] devChannelPtr is nullptr", __func__);
@@ -317,7 +317,7 @@ HcclResult AivChannelEntity::PreAllocChannelEntityToDevice(void** devChannelPtr)
 
     ChannelEntity tmp{};
     tmp.localBufferNum = bufNum;
-    tmp.remoteBufferNum = bufNum;
+    tmp.remoteBufferNum = std::max(bufNum, maxRemoteBufferNum);
     tmp.sqNum = connNum;
     tmp.cqNum = connNum;
 
@@ -431,6 +431,13 @@ HcclResult AivChannelEntity::PreAllocChannels(
         (channelNum == 0),
         HCCL_ERROR("[AivChannelEntity::%s] Invalid channelNum, channelNum[%u]", __func__, channelNum), HCCL_E_PARA);
 
+    // AIV Fill 阶段远端 buffer 数随已完成 peer 数增长（BuildHostEntity 返回所有已完成 peer 的远端内存），
+    // 预分配需按全部 channel 交换 mem 数之和预留上界，避免多进程场景 Fill 时 slab 容量不足。
+    uint32_t remoteBufferBound = 0;
+    for (uint32_t i = 0; i < channelNum; i++) {
+        remoteBufferBound += channelDescs[i].memHandleNum;
+    }
+
     bool needD2HMap = false;
     for (uint32_t i = 0; i < channelNum; i++) {
         CommProtocol protocol = channelDescs[i].remoteEndpoint.protocol;
@@ -444,7 +451,7 @@ HcclResult AivChannelEntity::PreAllocChannels(
             CHK_PTR_NULL(entity);
 
             void* devChannelEntity = nullptr;
-            HcclResult ret = entity->PreAllocChannelEntityToDevice(&devChannelEntity);
+            HcclResult ret = entity->PreAllocChannelEntityToDevice(&devChannelEntity, remoteBufferBound);
             CHK_PRT_RET(
                 ret != HCCL_SUCCESS,
                 HCCL_ERROR(
@@ -591,7 +598,7 @@ HcclResult AivRoceHostLocChannelEntity::BuildChannelEntityToDevice(void** devCha
     return HCCL_SUCCESS;
 }
 
-HcclResult AivRoceHostLocChannelEntity::PreAllocChannelEntityToDevice(void** devChannelPtr)
+HcclResult AivRoceHostLocChannelEntity::PreAllocChannelEntityToDevice(void** devChannelPtr, uint32_t maxRemoteBufferNum)
 {
     CHK_PTR_NULL(devChannelPtr);
 
@@ -605,7 +612,7 @@ HcclResult AivRoceHostLocChannelEntity::PreAllocChannelEntityToDevice(void** dev
     tmp.localNotifyNum = 0;
     tmp.remoteNotifyNum = 0;
     tmp.localBufferNum = owner_.bufferNum_;
-    tmp.remoteBufferNum = owner_.bufferNum_;
+    tmp.remoteBufferNum = std::max(owner_.bufferNum_, maxRemoteBufferNum);
     tmp.sqNum = owner_.connNum_;
     tmp.cqNum = owner_.connNum_;
 
@@ -659,6 +666,125 @@ HcclResult AivRoceHostLocChannelEntity::FillChannelEntityToDevice()
 
     devChannelEntity_ = entityDevPtr;
     HCCL_INFO("[AivRoceHostLocChannelEntity::%s] fill success, devPtr=%p", __func__, entityDevPtr);
+    return HCCL_SUCCESS;
+}
+
+HcclResult AivHostEntityChannelEntity::BuildChannelEntityToDevice(void** devChannelPtr)
+{
+    CHK_PTR_NULL(devChannelPtr);
+    // 已填充就绪时复用预分配的 device 实体，避免重新分配导致 D2H 映射失效。
+    if (IsDeviceEntityReady()) {
+        CHK_PTR_NULL(devChannelEntity_);
+        *devChannelPtr = devChannelEntity_;
+        return HCCL_SUCCESS;
+    }
+
+    ChannelEntity hostEntity{};
+    std::vector<RegedBufferEntity> locBufList;
+    std::vector<RegedBufferEntity> rmtBufList;
+    std::vector<SqContext> sqList;
+    std::vector<CqContext> cqList;
+    CHK_RET(owner_.BuildHostEntity(hostEntity, locBufList, rmtBufList, sqList, cqList));
+
+    DeviceChannelEntityLayout layout;
+    CHK_RET(BuildDeviceChannelEntityLayout(hostEntity, layout, false));
+    void* slabPtr = nullptr;
+    CHK_RET(AllocDeviceEntitySlab(layout.slabSize, slabPtr));
+    AclDeviceSlabGuard slabGuard;
+    slabGuard.Reset(slabPtr, layout.slabSize);
+
+    ChannelEntity devEntity;
+    CHK_RET(CopyChannelEntityArraysToSlab(slabPtr, hostEntity, layout, devEntity));
+    void* entityDevPtr = nullptr;
+    CHK_RET(CopyChannelEntityHeaderToSlab(slabPtr, layout, devEntity, entityDevPtr));
+
+    ReleaseDeviceEntitySlab();
+    devChannelEntitySlab_ = slabGuard.Release();
+    devChannelEntitySlabSize_ = layout.slabSize;
+    devChannelEntity_ = entityDevPtr;
+
+    *devChannelPtr = entityDevPtr;
+    HCCL_INFO(
+        "[AivHostEntityChannelEntity::%s] success, devPtr=%p, slabPtr=%p, slabSize=%zu", __func__, *devChannelPtr,
+        devChannelEntitySlab_, devChannelEntitySlabSize_);
+    SetDeviceEntityReady();
+    return HCCL_SUCCESS;
+}
+
+HcclResult AivHostEntityChannelEntity::PreAllocChannelEntityToDevice(void** devChannelPtr, uint32_t maxRemoteBufferNum)
+{
+    CHK_PTR_NULL(devChannelPtr);
+
+    if (devChannelEntitySlab_ != nullptr) {
+        *devChannelPtr = devChannelEntity_;
+        HCCL_INFO(
+            "[AivHostEntityChannelEntity::%s] already pre-allocated, return cached devPtr=%p", __func__,
+            *devChannelPtr);
+        return HCCL_SUCCESS;
+    }
+
+    uint32_t localBufferNum = 0;
+    uint32_t remoteBufferNum = 0;
+    uint32_t sqNum = 0;
+    uint32_t cqNum = 0;
+    CHK_RET(owner_.GetHostEntityCapacity(localBufferNum, remoteBufferNum, sqNum, cqNum));
+
+    ChannelEntity tmp{};
+    tmp.localNotifyNum = 0;
+    tmp.remoteNotifyNum = 0;
+    tmp.localBufferNum = localBufferNum;
+    tmp.remoteBufferNum = std::max(remoteBufferNum, maxRemoteBufferNum);
+    tmp.sqNum = sqNum;
+    tmp.cqNum = cqNum;
+
+    DeviceChannelEntityLayout layout;
+    CHK_RET(BuildDeviceChannelEntityLayout(tmp, layout, false));
+
+    void* slabPtr = nullptr;
+    CHK_RET(AllocDeviceEntitySlab(layout.slabSize, slabPtr));
+    AclDeviceSlabGuard slabGuard;
+    slabGuard.Reset(slabPtr, layout.slabSize);
+
+    devChannelEntitySlab_ = slabGuard.Release();
+    devChannelEntitySlabSize_ = layout.slabSize;
+    devChannelEntity_ = GetSlabPtr(devChannelEntitySlab_, layout.entitySection);
+    *devChannelPtr = devChannelEntity_;
+
+    HCCL_INFO(
+        "[AivHostEntityChannelEntity::%s] pre-alloc success, devPtr=%p, slabPtr=%p, slabSize=%zu", __func__,
+        *devChannelPtr, devChannelEntitySlab_, devChannelEntitySlabSize_);
+    return HCCL_SUCCESS;
+}
+
+HcclResult AivHostEntityChannelEntity::FillChannelEntityToDevice()
+{
+    if (devChannelEntitySlab_ == nullptr) {
+        HCCL_ERROR("[AivHostEntityChannelEntity::%s] devChannelEntitySlab_ is nullptr, not pre-allocated.", __func__);
+        return HCCL_E_INTERNAL;
+    }
+    if (!owner_.IsChannelReady()) {
+        HCCL_ERROR("[AivHostEntityChannelEntity::%s] channel is not ready, please check.", __func__);
+        return HCCL_E_INTERNAL;
+    }
+
+    ChannelEntity hostEntity{};
+    std::vector<RegedBufferEntity> locBufList;
+    std::vector<RegedBufferEntity> rmtBufList;
+    std::vector<SqContext> sqList;
+    std::vector<CqContext> cqList;
+    CHK_RET(owner_.BuildHostEntity(hostEntity, locBufList, rmtBufList, sqList, cqList));
+
+    DeviceChannelEntityLayout layout;
+    CHK_RET(BuildDeviceChannelEntityLayout(hostEntity, layout, false));
+    CHK_RET(CheckSlabCapacity(layout));
+
+    ChannelEntity devEntity;
+    CHK_RET(CopyChannelEntityArraysToSlab(devChannelEntitySlab_, hostEntity, layout, devEntity));
+    void* entityDevPtr = nullptr;
+    CHK_RET(CopyChannelEntityHeaderToSlab(devChannelEntitySlab_, layout, devEntity, entityDevPtr));
+
+    devChannelEntity_ = entityDevPtr;
+    HCCL_INFO("[AivHostEntityChannelEntity::%s] fill success, devPtr=%p", __func__, entityDevPtr);
     return HCCL_SUCCESS;
 }
 

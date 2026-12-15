@@ -467,4 +467,17 @@ HcclResult AicpuTsRoceRegedMemMgr::GetAllMemDetails(
     return HCCL_SUCCESS;
 }
 
+HcclResult AicpuTsRoceRegedMemMgr::GetAivMemDetails(
+    std::vector<RoceMemDetails>& localOut, std::vector<RoceMemDetails>& remoteOut) const
+{
+    localOut.clear();
+    remoteOut.clear();
+    CHK_RET(GatherLocalMemDetails(localOut));
+    GatherRemoteMemDetails(remoteOut);
+    HCCL_INFO(
+        "[AicpuTsRoceRegedMemMgr][GetAivMemDetails] summary localCnt[%zu] remoteCnt[%zu]", localOut.size(),
+        remoteOut.size());
+    return HCCL_SUCCESS;
+}
+
 } // namespace hcomm

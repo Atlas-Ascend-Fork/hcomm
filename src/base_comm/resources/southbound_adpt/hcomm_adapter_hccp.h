@@ -195,6 +195,16 @@ constexpr u32 UBOE_DEV_FLAG_RIGHT_SHIFT = 19;
 
 HcclResult HccpGetUboeFlagEnable(const u32 devPhyId);
 
+struct DeviceNicIfAddr {
+    int family{0};
+    int scopeId{0};
+    HccpIpAddr ip{};
+    std::string ifName{};
+};
+
+// 驱动包不支持返回HCCL_E_NOT_SUPPORT，设备未配置IP返回HCCL_E_NOT_FOUND
+HcclResult GetDeviceNicIfAddrs(u32 devicePhyId, std::vector<DeviceNicIfAddr>& nicAddrs);
+
 /**
  * @brief 使用已初始化的HCCP Context将Device上的UBoE EID查询为IPv4地址
  */

@@ -39,6 +39,7 @@
 #include "./aicpu/aicpu_ts_hccs_channel.h"
 #include "./aicpu/roce_host_loc/aicpu_ts_roce_host_loc_channel.h"
 #include "./aiv/aiv_roce_host_loc_channel.h"
+#include "./aiv/aiv_roce_dev_loc_channel.h"
 #include "common/dev_type_utils_pub.h"
 #include "../sockets/socket_mgr.h"
 #include "../../../../../src/legacy/ascend950/unified_platform/resource/notify/ub_local_notify.h"
@@ -526,9 +527,13 @@ HcclResult Channel::CreateChannel(
             }
             break;
         case COMM_ENGINE_AIV:
-            if (channelDesc.remoteEndpoint.protocol == COMM_PROTOCOL_ROCE
-                && hcomm::EqualToOrGreaterThan950().value_or(false)) {
-                uniqueChannelPtr = std::make_unique<AivRoceHostLocChannel>(endpointHandle, channelDesc, engine);
+            if (channelDesc.remoteEndpoint.protocol == COMM_PROTOCOL_ROCE) {
+                if (hcomm::EqualToOrGreaterThan950().value_or(false)) {
+                    uniqueChannelPtr = std::make_unique<AivRoceHostLocChannel>(endpointHandle, channelDesc, engine);
+                } else {
+                    uniqueChannelPtr.reset(new (std::nothrow)
+                                               AivRoceDevLocChannel(endpointHandle, channelDesc, engine));
+                }
             } else if (
                 channelDesc.remoteEndpoint.protocol == COMM_PROTOCOL_UB_CTP
                 || channelDesc.remoteEndpoint.protocol == COMM_PROTOCOL_UBC_TP

@@ -726,6 +726,288 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescs_When_Uboe_Expect_Ipv4Desc)
     EXPECT_EQ(endpointDesc.loc.device.devPhyId, devicePhyId);
 }
 
+namespace {
+int GetDescRaGetIfNumStub(struct RaGetIfattr* attr, unsigned int* num)
+{
+    EXPECT_NE(attr, nullptr);
+    EXPECT_NE(num, nullptr);
+    EXPECT_EQ(attr->phyId, 7U);
+    EXPECT_EQ(attr->nicPosition, static_cast<unsigned int>(NETWORK_OFFLINE));
+    EXPECT_FALSE(attr->isAll);
+    *num = 2U;
+    return 0;
+}
+
+int GetDescRaGetIfAddrsStub(struct RaGetIfattr* attr, struct InterfaceInfo infoList[], unsigned int* num)
+{
+    EXPECT_NE(attr, nullptr);
+    EXPECT_NE(infoList, nullptr);
+    EXPECT_NE(num, nullptr);
+    if (*num < 2U) {
+        return -1;
+    }
+    infoList[0].family = AF_INET;
+    infoList[0].scopeId = 0;
+    infoList[0].ifaddr.ip.addr.s_addr = htonl(0x0A0A0A01U);
+    memcpy(infoList[0].ifname, "eth0", 4);
+    infoList[1].family = AF_INET6;
+    infoList[1].scopeId = 3;
+    infoList[1].ifaddr.ip.addr6.s6_addr[15] = 1U;
+    memcpy(infoList[1].ifname, "eth1", 4);
+    *num = 2U;
+    return 0;
+}
+
+int GetDescRaGetIfNumZeroStub(struct RaGetIfattr* attr, unsigned int* num)
+{
+    (void)attr;
+    *num = 0U;
+    return 0;
+}
+
+int GetDescRaGetIfNumFailStub(struct RaGetIfattr* attr, unsigned int* num)
+{
+    (void)attr;
+    (void)num;
+    return -1;
+}
+
+int GetDescRaGetIfAddrsFailStub(struct RaGetIfattr* attr, struct InterfaceInfo infoList[], unsigned int* num)
+{
+    (void)attr;
+    (void)infoList;
+    (void)num;
+    return -1;
+}
+
+int GetDescRaGetIfNumOneStub(struct RaGetIfattr* attr, unsigned int* num)
+{
+    EXPECT_NE(attr, nullptr);
+    EXPECT_NE(num, nullptr);
+    *num = 1U;
+    return 0;
+}
+
+int GetDescRaGetIfAddrsWithLinkLocalStub(struct RaGetIfattr* attr, struct InterfaceInfo infoList[], unsigned int* num)
+{
+    EXPECT_NE(attr, nullptr);
+    EXPECT_NE(infoList, nullptr);
+    EXPECT_NE(num, nullptr);
+    if (*num < 2U) {
+        return -1;
+    }
+    infoList[0].family = AF_INET;
+    infoList[0].scopeId = 0;
+    infoList[0].ifaddr.ip.addr.s_addr = htonl(0x0A0A0A01U);
+    memcpy(infoList[0].ifname, "eth0", 4);
+    infoList[1].family = AF_INET6;
+    infoList[1].scopeId = 2;
+    infoList[1].ifaddr.ip.addr6.s6_addr[0] = 0xfeU;
+    infoList[1].ifaddr.ip.addr6.s6_addr[1] = 0x80U;
+    infoList[1].ifaddr.ip.addr6.s6_addr[15] = 1U;
+    memcpy(infoList[1].ifname, "eth1", 4);
+    *num = 2U;
+    return 0;
+}
+
+int GetDescRaGetIfAddrsOnlyLinkLocalStub(struct RaGetIfattr* attr, struct InterfaceInfo infoList[], unsigned int* num)
+{
+    EXPECT_NE(attr, nullptr);
+    EXPECT_NE(infoList, nullptr);
+    EXPECT_NE(num, nullptr);
+    if (*num < 1U) {
+        return -1;
+    }
+    infoList[0].family = AF_INET6;
+    infoList[0].scopeId = 2;
+    infoList[0].ifaddr.ip.addr6.s6_addr[0] = 0xfeU;
+    infoList[0].ifaddr.ip.addr6.s6_addr[1] = 0x80U;
+    infoList[0].ifaddr.ip.addr6.s6_addr[15] = 1U;
+    memcpy(infoList[0].ifname, "eth1", 4);
+    *num = 1U;
+    return 0;
+}
+} // namespace
+
+TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescs_When_A2A3_Expect_RoceIpv4AndIpv6Descs)
+{
+    constexpr uint32_t devicePhyId = 7U;
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910B)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDevicePhyIdByIndex)
+        .stubs()
+        .with(mockcpp::any(), outBound(devicePhyId))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).expects(exactly(2)).with(eq(0U));
+    MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumStub));
+    MOCKER(RaGetIfaddrs).stubs().will(invoke(GetDescRaGetIfAddrsStub));
+
+    uint32_t descNum = 0;
+    ASSERT_EQ(HcommEndpointGetDescNum(0, &descNum), HCCL_SUCCESS);
+    ASSERT_EQ(descNum, 2U);
+
+    EndpointDesc descs[2]{};
+    ASSERT_EQ(HcommEndpointGetDescs(0, &descNum, descs), HCCL_SUCCESS);
+    EXPECT_EQ(descNum, 2U);
+    EXPECT_EQ(descs[0].protocol, COMM_PROTOCOL_ROCE);
+    EXPECT_EQ(descs[0].commAddr.type, COMM_ADDR_TYPE_IP_V4);
+    EXPECT_EQ(descs[0].commAddr.addr.s_addr, htonl(0x0A0A0A01U));
+    EXPECT_EQ(descs[0].loc.locType, ENDPOINT_LOC_TYPE_DEVICE);
+    EXPECT_EQ(descs[0].loc.device.devPhyId, devicePhyId);
+    EXPECT_EQ(descs[1].protocol, COMM_PROTOCOL_ROCE);
+    EXPECT_EQ(descs[1].commAddr.type, COMM_ADDR_TYPE_IP_V6);
+    EXPECT_EQ(descs[1].commAddr.addr6.s6_addr[15], 1U);
+    EXPECT_EQ(descs[1].loc.locType, ENDPOINT_LOC_TYPE_DEVICE);
+    EXPECT_EQ(descs[1].loc.device.devPhyId, devicePhyId);
+}
+
+TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescs_When_A2A3HasLinkLocalIpv6_Expect_Filtered)
+{
+    constexpr uint32_t devicePhyId = 7U;
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910B)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDevicePhyIdByIndex)
+        .stubs()
+        .with(mockcpp::any(), outBound(devicePhyId))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).stubs().will(ignoreReturnValue());
+    MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumStub));
+    MOCKER(RaGetIfaddrs).stubs().will(invoke(GetDescRaGetIfAddrsWithLinkLocalStub));
+
+    uint32_t descNum = 0;
+    ASSERT_EQ(HcommEndpointGetDescNum(0, &descNum), HCCL_SUCCESS);
+    ASSERT_EQ(descNum, 1U);
+
+    EndpointDesc descs[1]{};
+    ASSERT_EQ(HcommEndpointGetDescs(0, &descNum, descs), HCCL_SUCCESS);
+    EXPECT_EQ(descNum, 1U);
+    EXPECT_EQ(descs[0].commAddr.type, COMM_ADDR_TYPE_IP_V4);
+    EXPECT_EQ(descs[0].commAddr.addr.s_addr, htonl(0x0A0A0A01U));
+    EXPECT_EQ(descs[0].loc.device.devPhyId, devicePhyId);
+}
+
+TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescNum_When_A2A3OnlyLinkLocalIpv6_Expect_E_NOT_FOUND)
+{
+    constexpr uint32_t devicePhyId = 7U;
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910B)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDevicePhyIdByIndex)
+        .stubs()
+        .with(mockcpp::any(), outBound(devicePhyId))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).stubs().will(ignoreReturnValue());
+    MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumOneStub));
+    MOCKER(RaGetIfaddrs).stubs().will(invoke(GetDescRaGetIfAddrsOnlyLinkLocalStub));
+
+    uint32_t descNum = 0;
+    EXPECT_EQ(HcommEndpointGetDescNum(0, &descNum), HCCL_E_NOT_FOUND);
+}
+
+TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescs_When_A3CapacityNotEnough_Expect_E_PARA)
+{
+    constexpr uint32_t devicePhyId = 7U;
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910_93)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDevicePhyIdByIndex)
+        .stubs()
+        .with(mockcpp::any(), outBound(devicePhyId))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).stubs().will(ignoreReturnValue());
+    MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumStub));
+    MOCKER(RaGetIfaddrs).stubs().will(invoke(GetDescRaGetIfAddrsStub));
+
+    uint32_t descNum = 1U;
+    EndpointDesc desc{};
+    EXPECT_EQ(HcommEndpointGetDescs(0, &descNum, &desc), HCCL_E_PARA);
+    EXPECT_EQ(descNum, 1U);
+}
+
+TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescNum_When_A2A3NoNicIp_Expect_E_NOT_FOUND)
+{
+    constexpr uint32_t devicePhyId = 7U;
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910B)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDevicePhyIdByIndex)
+        .stubs()
+        .with(mockcpp::any(), outBound(devicePhyId))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).stubs().will(ignoreReturnValue());
+    MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumZeroStub));
+
+    uint32_t descNum = 0;
+    EXPECT_EQ(HcommEndpointGetDescNum(0, &descNum), HCCL_E_NOT_FOUND);
+    EXPECT_EQ(descNum, 0U);
+}
+
+TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescNum_When_A2A3DriverNotSupport_Expect_E_NOT_SUPPORT)
+{
+    constexpr uint32_t devicePhyId = 7U;
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910B)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDevicePhyIdByIndex)
+        .stubs()
+        .with(mockcpp::any(), outBound(devicePhyId))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).stubs().will(ignoreReturnValue());
+    MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumFailStub));
+
+    uint32_t descNum = 0;
+    EXPECT_EQ(HcommEndpointGetDescNum(0, &descNum), HCCL_E_NOT_SUPPORT);
+    EXPECT_EQ(descNum, 0U);
+}
+
+TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescs_When_A2A3QueryIfAddrsFails_Expect_E_NETWORK)
+{
+    constexpr uint32_t devicePhyId = 7U;
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910B)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDevicePhyIdByIndex)
+        .stubs()
+        .with(mockcpp::any(), outBound(devicePhyId))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).stubs().will(ignoreReturnValue());
+    MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumStub));
+    MOCKER(RaGetIfaddrs).stubs().will(invoke(GetDescRaGetIfAddrsFailStub));
+
+    uint32_t descNum = 2U;
+    EndpointDesc descs[2]{};
+    EXPECT_EQ(HcommEndpointGetDescs(0, &descNum, descs), HCCL_E_NETWORK);
+}
+
+TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescNum_When_A2A3_Expect_HdcReleasedAfterQuery)
+{
+    constexpr uint32_t devicePhyId = 7U;
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910B)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDevicePhyIdByIndex)
+        .stubs()
+        .with(mockcpp::any(), outBound(devicePhyId))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).expects(exactly(1)).with(eq(0U));
+    MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumStub));
+    MOCKER(RaGetIfaddrs).stubs().will(invoke(GetDescRaGetIfAddrsStub));
+
+    uint32_t descNum = 0;
+    EXPECT_EQ(HcommEndpointGetDescNum(0, &descNum), HCCL_SUCCESS);
+    EXPECT_EQ(descNum, 2U);
+}
+
+TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescNum_When_A2A3DriverNotSupport_Expect_HdcReleased)
+{
+    constexpr uint32_t devicePhyId = 7U;
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910B)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDevicePhyIdByIndex)
+        .stubs()
+        .with(mockcpp::any(), outBound(devicePhyId))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).expects(exactly(1)).with(eq(0U));
+    MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumFailStub));
+
+    uint32_t descNum = 0;
+    EXPECT_EQ(HcommEndpointGetDescNum(0, &descNum), HCCL_E_NOT_SUPPORT);
+}
+
 TEST_F(HcommCAdptTest, ut_HcommChannelCreate_When_NotAiCpu_Expect_Success)
 {
     ScopedChannelAdptStubEndpoint stubEndpoint;

@@ -677,6 +677,41 @@ HcclResult HccpRaGetDevBaseAttr(void* ctxHandle, struct DevBaseAttr* attr)
     return HCCL_SUCCESS;
 }
 
+HcclResult GetDeviceNicIfAddrs(u32 devicePhyId, std::vector<DeviceNicIfAddr>& nicAddrs)
+{
+    nicAddrs.clear();
+    struct RaGetIfattr config = {};
+    config.phyId = devicePhyId;
+    config.nicPosition = static_cast<unsigned int>(NETWORK_OFFLINE);
+    config.isAll = false;
+
+    unsigned int ifNum = 0;
+    int32_t ret = RaGetIfnum(&config, &ifNum);
+    CHK_PRT_RET(
+        ret != 0, HCCL_ERROR("[%s] RaGetIfnum failed, devPhyId[%u], ret[%d].", __func__, devicePhyId, ret),
+        HCCL_E_NOT_SUPPORT);
+    CHK_PRT_RET(
+        ifNum == 0, HCCL_WARNING("[%s] device has no nic ip, devPhyId[%u].", __func__, devicePhyId), HCCL_E_NOT_FOUND);
+
+    std::vector<InterfaceInfo> ifAddrs(ifNum);
+    ret = RaGetIfaddrs(&config, ifAddrs.data(), &ifNum);
+    CHK_PRT_RET(
+        ret != 0, HCCL_ERROR("[%s] RaGetIfaddrs failed, devPhyId[%u], ret[%d].", __func__, devicePhyId, ret),
+        HCCL_E_NETWORK);
+    CHK_PRT_RET(
+        ifNum == 0, HCCL_WARNING("[%s] device has no nic ip, devPhyId[%u].", __func__, devicePhyId), HCCL_E_NOT_FOUND);
+
+    nicAddrs.resize(ifNum);
+    for (unsigned int i = 0; i < ifNum; ++i) {
+        nicAddrs[i].family = ifAddrs[i].family;
+        nicAddrs[i].scopeId = ifAddrs[i].scopeId;
+        nicAddrs[i].ip = ifAddrs[i].ifaddr.ip;
+        nicAddrs[i].ifName = ifAddrs[i].ifname;
+        HCCL_INFO("[%s] idx[%u] ifName[%s] family[%d].", __func__, i, nicAddrs[i].ifName.c_str(), nicAddrs[i].family);
+    }
+    return HCCL_SUCCESS;
+}
+
 HcclResult HccpGetCtpEnable(void* ctxHandle, bool& ctpEnable)
 {
     ctpEnable = false;

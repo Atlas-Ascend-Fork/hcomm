@@ -197,3 +197,107 @@ TEST_F(TransportIbverbs_UT, test_TransportIbverb_Drain_will_return_SUCCESS)
     EXPECT_EQ(ret, HCCL_E_INTERNAL);
     GlobalMockObject::verify();
 }
+
+TEST_F(TransportIbverbs_UT, TxSendWqe_SendFlagWithFence)
+{
+    MOCKER_CPP(&TransportDeviceIbverbs::UseMultiQp).stubs().will(returnValue(false));
+
+    TransportDeviceIbverbsData transDevIbverbsData;
+    transDevIbverbsData.qpInfo.resize(1);
+    transDevIbverbsData.qpsPerConnection = 1;
+    transDevIbverbsData.multiQpThreshold = HCCL_MULTI_QP_THRESHOLD_DEFAULT;
+
+    std::shared_ptr<TransportDeviceIbverbs> ibverbs
+        = std::make_shared<TransportDeviceIbverbs>(dispatcher, notifyPool, machinePara, timeout, transDevIbverbsData);
+
+    MOCKER_CPP_VIRTUAL(
+        *ibverbs, &TransportDeviceIbverbs::RdmaSendAsync,
+        HcclResult(TransportDeviceIbverbs::*)(struct SendWr&, Stream&, WqeType, u64, u32))
+        .stubs()
+        .will(returnValue(HCCL_SUCCESS));
+
+    Stream stream;
+    ibverbs->fence_ = true;
+    HcclResult ret = ibverbs->TransportDeviceIbverbs::TxSendWqe(
+        reinterpret_cast<void*>(0x1000), 1, reinterpret_cast<void*>(0x2000), 2, 1024, stream, WqeType::WQE_TYPE_DATA);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+
+    ibverbs->fence_ = false;
+    ret = ibverbs->TransportDeviceIbverbs::TxSendWqe(
+        reinterpret_cast<void*>(0x1000), 1, reinterpret_cast<void*>(0x2000), 2, 1024, stream, WqeType::WQE_TYPE_DATA);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    GlobalMockObject::verify();
+}
+
+TEST_F(TransportIbverbs_UT, TxPayLoad_ConstructPayLoadWqeSuccess)
+{
+    MOCKER_CPP(&TransportDeviceIbverbs::UseMultiQp).stubs().will(returnValue(false));
+
+    TransportDeviceIbverbsData transDevIbverbsData;
+    transDevIbverbsData.qpInfo.resize(1);
+    transDevIbverbsData.qpsPerConnection = 1;
+    transDevIbverbsData.multiQpThreshold = HCCL_MULTI_QP_THRESHOLD_DEFAULT;
+
+    std::shared_ptr<TransportDeviceIbverbs> ibverbs
+        = std::make_shared<TransportDeviceIbverbs>(dispatcher, notifyPool, machinePara, timeout, transDevIbverbsData);
+
+    std::vector<u8> srcBuf(1024);
+    ibverbs->localInputMem_.addr = reinterpret_cast<u64>(srcBuf.data());
+    ibverbs->localInputMem_.size = srcBuf.size();
+    ibverbs->localInputMem_.key = 1;
+    ibverbs->localOutputMem_.addr = reinterpret_cast<u64>(srcBuf.data());
+    ibverbs->localOutputMem_.size = srcBuf.size();
+    ibverbs->localOutputMem_.key = 2;
+
+    MOCKER_CPP(
+        &TransportDeviceIbverbs::GetMemInfo,
+        HcclResult(TransportDeviceIbverbs::*)(UserMemType, void**, unsigned int*, u64&))
+        .stubs()
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&TransportDeviceIbverbs::ConstructPayLoadWqe).stubs().will(returnValue(HCCL_SUCCESS));
+
+    struct WrAuxInfo aux = {};
+    std::vector<WrInformation> wrInfoVec;
+    Stream stream;
+    HcclResult ret = ibverbs->TransportDeviceIbverbs::TxPayLoad(
+        UserMemType::INPUT_MEM, 0, srcBuf.data(), 1024, WqeType::WQE_TYPE_DATA, aux, wrInfoVec);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    GlobalMockObject::verify();
+}
+
+HcclResult StubHrtRaAiQpCreate(
+    u32 phyId, RdmaHandle rdmaHandle, struct QpExtAttrs* attrs, struct AiQpInfo* info, QpHandle& qpHandle)
+{
+    static u64 stubQpHandle = 0;
+    qpHandle = reinterpret_cast<void*>(&stubQpHandle);
+    return HCCL_SUCCESS;
+}
+
+HcclResult StubHrtRaGetQpAttr(QpHandle qpHandle, struct QpAttr* attr)
+{
+    static u32 qpn = 1;
+    attr->qpn = qpn++;
+    return HCCL_SUCCESS;
+}
+
+// 覆盖 AIV 直驱场景：machinePara.aivCqCstm=true 时 CreateOneQp 走 NORMAL QP 分支并回填 cqCstm
+TEST_F(TransportIbverbs_UT, CreateOneQp_WhenAivCqCstm_ExpectSuccess)
+{
+    machinePara.qpMode = QPMode::NORMAL;
+    machinePara.aivCqCstm = true;
+
+    MOCKER(hrtRaAiQpCreate).stubs().will(invoke(StubHrtRaAiQpCreate));
+    MOCKER(hrtRaGetQpAttr).stubs().will(invoke(StubHrtRaGetQpAttr));
+    MOCKER(hrtRaSetQpAttrQos).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtRaSetQpAttrTimeOut).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtRaSetQpAttrRetryCnt).stubs().will(returnValue(HCCL_SUCCESS));
+
+    std::shared_ptr<TransportIbverbs> ibverbs
+        = std::make_shared<TransportIbverbs>(dispatcher, notifyPool, machinePara, timeout);
+
+    QpHandle qpHandle = nullptr;
+    AiQpInfo aiQpInfo;
+    HcclResult ret = ibverbs->CreateOneQp(NORMAL_QP_MODE, 1, qpHandle, aiQpInfo, false, 0);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_NE(qpHandle, nullptr);
+}

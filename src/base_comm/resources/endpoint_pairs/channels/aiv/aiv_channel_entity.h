@@ -78,7 +78,7 @@ public:
     void InvalidateDeviceEntity() { deviceEntityReady_ = false; }
 
     HcclResult BuildChannelEntityToDevice(void** devChannelPtr) override;
-    HcclResult PreAllocChannelEntityToDevice(void** devChannelPtr) override;
+    HcclResult PreAllocChannelEntityToDevice(void** devChannelPtr, uint32_t maxRemoteBufferNum) override;
     HcclResult FillChannelEntityToDevice() override;
 
     static HcclResult HandleStatus(
@@ -113,11 +113,46 @@ public:
     explicit AivRoceHostLocChannelEntity(AivRoceHostLocChannel& owner);
 
     HcclResult BuildChannelEntityToDevice(void** devChannelPtr) override;
-    HcclResult PreAllocChannelEntityToDevice(void** devChannelPtr) override;
+    HcclResult PreAllocChannelEntityToDevice(void** devChannelPtr, uint32_t maxRemoteBufferNum) override;
     HcclResult FillChannelEntityToDevice() override;
 
 private:
     AivRoceHostLocChannel& owner_;
+};
+
+/**
+ * @note 职责：AIV 设备实体数据源接口。自建控制链路（建联/初始化/状态推进/销毁）的 AIV 通道
+ *       （如 A2/A3 RoCE）实现本接口，由 host 在 transport 就绪后填充实体：SQ 取自 transport 队列信息，
+ *       buffer 取自各协议 manager 的强类型接口，AIV 模式不使用 notify。
+ */
+class IAivHostEntitySource {
+public:
+    virtual ~IAivHostEntitySource() = default;
+
+    virtual bool IsChannelReady() = 0;
+    virtual HcclResult
+    GetHostEntityCapacity(uint32_t& localBufferNum, uint32_t& remoteBufferNum, uint32_t& sqNum, uint32_t& cqNum)
+        = 0;
+    virtual HcclResult BuildHostEntity(
+        ChannelEntity& hostEntity, std::vector<RegedBufferEntity>& locBufList,
+        std::vector<RegedBufferEntity>& rmtBufList, std::vector<SqContext>& sqList, std::vector<CqContext>& cqList)
+        = 0;
+};
+
+/**
+ * @note 职责：AIV 自建控制链路通道（如 AivRoceDevLocChannel）的设备实体（三段式 Build/PreAlloc/Fill），
+ *       实体内容由 owner 在 transport 就绪后通过 IAivHostEntitySource 提供。
+ */
+class AivHostEntityChannelEntity : public AivEntitySlabBase {
+public:
+    explicit AivHostEntityChannelEntity(IAivHostEntitySource& owner) : owner_(owner) {}
+
+    HcclResult BuildChannelEntityToDevice(void** devChannelPtr) override;
+    HcclResult PreAllocChannelEntityToDevice(void** devChannelPtr, uint32_t maxRemoteBufferNum) override;
+    HcclResult FillChannelEntityToDevice() override;
+
+private:
+    IAivHostEntitySource& owner_;
 };
 
 } // namespace hcomm

@@ -11,7 +11,9 @@
 #ifndef HCCS_REGED_MEM_MGR_H
 #define HCCS_REGED_MEM_MGR_H
 
+#include <map>
 #include <memory>
+#include <mutex>
 #include <vector>
 #include <string>
 #include "reged_mem_mgr.h"
@@ -49,8 +51,8 @@ public:
     HcclResult MemoryGrant(const HcommMemGrantInfo* remoteGrantInfo);
     HcclResult MemoryEnableP2P(const EndpointDesc& localEndpointDesc, const EndpointDesc& remoteEndpointDesc) const;
     HcclResult MemoryDisableP2P(const EndpointDesc& localEndpointDesc, const EndpointDesc& remoteEndpointDesc) const;
-    HcclResult MemoryOpenRemoteIpc();
-    HcclResult MemoryCloseRemoteIpc();
+    HcclResult MemoryOpenRemoteIpc(std::vector<hccl::BufferKey<uintptr_t, u64>>& openedKeys);
+    HcclResult MemoryCloseRemoteIpc(const std::vector<hccl::BufferKey<uintptr_t, u64>>& openedKeys);
     HcclResult GetRemoteIpcRmaBuffer(std::vector<CommMem>& remoteIpcRmaBufferVec);
     HcclResult GetRemoteIpcRmaBufferEx(std::vector<HcclMemEx>& remoteIpcRmaBufferVecEx);
     HcclResult GetLocalIpcRmaBufferEx(std::vector<HcclMemEx>& localIpcRmaBufferVecEx) const;
@@ -68,8 +70,23 @@ private:
     HcclResult
     AddMem(hccl::BufferKey<uintptr_t, u64>& memKey, std::shared_ptr<hccl::RemoteIpcRmaBuffer>& remoteIpcRmaBuffer);
     HcclResult DeleteMem(hccl::BufferKey<uintptr_t, u64>& memKey);
+    void RollbackRemoteIpcOpened(std::vector<hccl::BufferKey<uintptr_t, u64>>& openedKeys);
+    HcclResult FindRemoteIpcBuffer(
+        const hccl::BufferKey<uintptr_t, u64>& memKey, std::shared_ptr<hccl::RemoteIpcRmaBuffer>& remoteIpcRmaBuffer);
+    bool IsRemoteIpcBufferMatched(
+        const hccl::BufferKey<uintptr_t, u64>& memKey,
+        const std::shared_ptr<hccl::RemoteIpcRmaBuffer>& remoteIpcRmaBuffer) const;
+    void ReleaseRemoteIpcReference(const hccl::BufferKey<uintptr_t, u64>& memKey, bool logClosed);
+
+    struct RemoteIpcOpenRecord {
+        uint32_t openRef{0};
+        std::shared_ptr<hccl::RemoteIpcRmaBuffer> buffer;
+    };
 
     HcclNetDevCtx netDevCtx_{};
+    std::mutex remoteIpcOpsMutex_;
+    std::map<hccl::BufferKey<uintptr_t, u64>, RemoteIpcOpenRecord> remoteIpcOpenRefs_;
+    std::mutex remoteIpcOpenRefsMutex_;
     std::vector<RegedBufferEntry<hccl::LocalIpcRmaBuffer>> allRegisteredBuffers_;
     std::vector<std::shared_ptr<hccl::LocalIpcRmaBuffer>> handlesRecords_;
     // for read/write with origin addr and len

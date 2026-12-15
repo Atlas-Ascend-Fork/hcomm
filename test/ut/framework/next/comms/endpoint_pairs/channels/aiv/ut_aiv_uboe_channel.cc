@@ -124,7 +124,7 @@ TEST_F(AivUrmaUboeTest, UboeEntityFillPreservesInitialHandleAndRebuildsAfterClea
     MOCKER(aclrtFree).stubs().will(invoke(StubAclrtFree));
     MOCKER(HrtMemcpy).stubs().will(invoke(StubHrtMemcpyReal));
     void* first = nullptr;
-    ASSERT_EQ(ch.aivChannelEntity_.PreAllocChannelEntityToDevice(&first), HCCL_SUCCESS);
+    ASSERT_EQ(ch.aivChannelEntity_.PreAllocChannelEntityToDevice(&first, 0U), HCCL_SUCCESS);
     DevUbCtpConnection conn(reinterpret_cast<RdmaHandle>(0x1), IpAddress(), IpAddress(), OpMode::OPBASE);
     BuildReadyTransport(ch, conn);
     void* hostChannel = static_cast<hcomm::Channel*>(&ch);
