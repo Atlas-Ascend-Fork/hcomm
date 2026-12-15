@@ -186,17 +186,17 @@ private:
         const HcclDataType dataType) const;
     // 单个 QP 的下发：无数据时下发空 WRITE_WITH_IMM 传递 notify，否则按 maxReduceChunk 切片 reduce
     HcclResult PostWriteReducePerQp(
-        const char* caller, const QpRef& qpRef, const void* localAddr, void* remoteAddr, const uint64_t chunkLen,
+        const char* caller, const QpRef& qpRef, const void* localAddr, const void* remoteAddr, const uint64_t chunkLen,
         const uint32_t elemSize, const uint8_t mappedReduceOp, const uint8_t mappedReduceType,
         const uint32_t dpuNotifyId, const uint32_t lkey, const size_t rmtIdx, bool& anyPosted);
     // 第一级切片：按 QP 分配数据量并逐 QP 下发；任一 QP 失败即终止（inline-reduce 不可重放）
     HcclResult PostWriteReduceChunks(
-        const char* caller, const std::vector<Hccl::QpInfo>& qpInfo, const void* localAddr, void* remoteAddr,
+        const char* caller, const std::vector<Hccl::QpInfo>& qpInfo, const void* localAddr, const void* remoteAddr,
         const uint64_t len, const uint32_t elemSize, const uint8_t mappedReduceOp, const uint8_t mappedReduceType,
         const uint32_t dpuNotifyId, const uint32_t lkey, const size_t rmtIdx);
     void BuildRdmaWr(
         const char* caller, ibv_wr_opcode opcode, const void* localAddr, const void* remoteAddr, uint64_t len,
-        uint32_t localKey, size_t rmtIdx, int sendFlags, uint32_t immData, struct ibv_send_wr& wr,
+        uint32_t localKey, size_t rmtIdx, uint32_t sendFlags, uint32_t immData, struct ibv_send_wr& wr,
         struct ibv_sge& sg) const;
     // signaled 为 true 时该次 post 会产生 CQE，才计入 wqeNums_（逐 WR 下发时仅尾片计数）。
     HcclResult PostAndCheckSend(

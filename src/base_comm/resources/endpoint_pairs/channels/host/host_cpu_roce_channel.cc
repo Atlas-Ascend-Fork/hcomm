@@ -776,7 +776,7 @@ HostCpuRoceChannel::WriteWithNotify(void* dst, const void* src, const uint64_t l
 
 void HostCpuRoceChannel::BuildRdmaWr(
     [[maybe_unused]] const char* caller, ibv_wr_opcode opcode, const void* localAddr, const void* remoteAddr,
-    uint64_t len, uint32_t localKey, size_t rmtIdx, int sendFlags, uint32_t immData, struct ibv_send_wr& wr,
+    uint64_t len, uint32_t localKey, size_t rmtIdx, uint32_t sendFlags, uint32_t immData, struct ibv_send_wr& wr,
     struct ibv_sge& sg) const
 {
     wr.sg_list = &sg;
@@ -925,12 +925,12 @@ HcclResult HostCpuRoceChannel::PostRdmaMemOp(const PostRdmaOpCtx& ctx)
         // 通知设置：仅尾片置 SIGNALED，产生 CQE（单 WQE 时即唯一一片）
         // 保序设置：多 WQE 时尾片置 FENCE；强制保序（fenceFlag_，ChannelFence 后首个操作）时，
         // 单 WQE 的唯一片、多 WQE 的首片额外置 FENCE
-        int sendFlags = 0;
+        uint32_t sendFlags = 0;
         if (isTail) {
-            sendFlags |= static_cast<int>(IBV_SEND_SIGNALED);
+            sendFlags |= static_cast<uint32_t>(IBV_SEND_SIGNALED);
         }
         if ((wrNum > 1 && isTail) || (fenceFlag_ && i == 0)) {
-            sendFlags |= static_cast<int>(IBV_SEND_FENCE);
+            sendFlags |= static_cast<uint32_t>(IBV_SEND_FENCE);
         }
 
         // 中间片统一为普通 WRITE/READ；WRITE_WITH_IMM 仅尾片携带 imm
@@ -1932,7 +1932,8 @@ HcclResult HostCpuRoceChannel::PrepareReduceWrResource(
         withNotify ? ROCE_WR_INLINE_REDUCE_OVER_WRITE_WITH_IMM : ROCE_WR_INLINE_REDUCE_OVER_WRITE);
     // 同一 QP 内 WR 天然保序，中间片无需完成通知；只有携带 notify 的尾片置 SIGNALED|FENCE，
     // 逐片置标志会让 CQE 数随分片数线性增长，放大 WaitForWqeCompletion 的轮询开销
-    reduceWr.send_flags = withNotify ? (static_cast<int>(IBV_SEND_SIGNALED) | static_cast<int>(IBV_SEND_FENCE)) : 0;
+    reduceWr.send_flags
+        = withNotify ? (static_cast<uint32_t>(IBV_SEND_SIGNALED) | static_cast<uint32_t>(IBV_SEND_FENCE)) : 0U;
     reduceWr.next = nullptr;
     reduceWr.num_sge = 1;
     reduceWr.wr_id = 0;
@@ -2091,7 +2092,7 @@ Hccl::TaskParam HostCpuRoceChannel::BuildWriteReduceTaskParam(
 }
 
 HcclResult HostCpuRoceChannel::PostWriteReducePerQp(
-    const char* caller, const QpRef& qpRef, const void* localAddr, void* remoteAddr, const uint64_t chunkLen,
+    const char* caller, const QpRef& qpRef, const void* localAddr, const void* remoteAddr, const uint64_t chunkLen,
     const uint32_t elemSize, const uint8_t mappedReduceOp, const uint8_t mappedReduceType, const uint32_t dpuNotifyId,
     const uint32_t lkey, const size_t rmtIdx, bool& anyPosted)
 {
@@ -2111,7 +2112,7 @@ HcclResult HostCpuRoceChannel::PostWriteReducePerQp(
 }
 
 HcclResult HostCpuRoceChannel::PostWriteReduceChunks(
-    const char* caller, const std::vector<Hccl::QpInfo>& qpInfo, const void* localAddr, void* remoteAddr,
+    const char* caller, const std::vector<Hccl::QpInfo>& qpInfo, const void* localAddr, const void* remoteAddr,
     const uint64_t len, const uint32_t elemSize, const uint8_t mappedReduceOp, const uint8_t mappedReduceType,
     const uint32_t dpuNotifyId, const uint32_t lkey, const size_t rmtIdx)
 {
@@ -2130,7 +2131,7 @@ HcclResult HostCpuRoceChannel::PostWriteReduceChunks(
         const uint64_t chunkLen = std::min(chunkElemsPerQp * elemSize, len - offset);
         const QpRef qpRef{i, qpInfo[i].qp};
         const HcclResult sendRet = PostWriteReducePerQp(
-            caller, qpRef, static_cast<const char*>(localAddr) + offset, static_cast<char*>(remoteAddr) + offset,
+            caller, qpRef, static_cast<const char*>(localAddr) + offset, static_cast<const char*>(remoteAddr) + offset,
             chunkLen, elemSize, mappedReduceOp, mappedReduceType, dpuNotifyId, lkey, rmtIdx, anyPosted);
         if (sendRet != HCCL_SUCCESS) {
             if (sendRet == HCCL_E_AGAIN && anyPosted) {
