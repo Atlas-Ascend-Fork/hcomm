@@ -683,12 +683,12 @@ TEST_F(TestCpuTsThread, Ut_CpuTsThread_GetNotifySize_When_Inited_Expect_EqualsNo
     EXPECT_EQ(static_cast<size_t>(cpuThread.GetNotifyNum()), notifySize);
 }
 
-TEST_F(TestCpuTsThread, Ut_CpuTsThread_FormatThreadInfo_When_NotInited_Expect_NoCrashAndEmptyNotifyIds)
+TEST_F(TestCpuTsThread, Ut_CpuTsThread_FormatThreadInfo_When_NotInited_Expect_NoCrashAndNotifyNumZero)
 {
     CpuTsThread cpuThread(StreamType::STREAM_TYPE_ONLINE, 2, NotifyLoadType::HOST_NOTIFY);
     std::string info;
     EXPECT_NO_THROW(info = cpuThread.FormatThreadInfo());
-    EXPECT_NE(info.find("notifyIds[]"), std::string::npos);
+    EXPECT_NE(info.find("notifyNum[0]"), std::string::npos);
 }
 
 TEST_F(TestCpuTsThread, Ut_CpuTsThread_FormatThreadInfo_When_Inited_Expect_ContainsStreamId)
@@ -703,7 +703,56 @@ TEST_F(TestCpuTsThread, Ut_CpuTsThread_FormatThreadInfo_When_Inited_Expect_Conta
     std::string info = cpuThread.FormatThreadInfo();
     EXPECT_NE(info.find("streamId["), std::string::npos);
     EXPECT_NE(info.find("threadHandle[0x"), std::string::npos);
-    EXPECT_NE(info.find("notifyIds["), std::string::npos);
+    EXPECT_NE(info.find("notifyNum[2]"), std::string::npos);
+}
+
+TEST_F(TestCpuTsThread, Ut_LogThreadNotifyInfo_When_NoNotify_Expect_NoCrash)
+{
+    CpuTsThread cpuThread(StreamType::STREAM_TYPE_ONLINE, 2, NotifyLoadType::HOST_NOTIFY);
+    EXPECT_NO_THROW(LogThreadNotifyInfo(&cpuThread, "CpuTsThread", "Init"));
+}
+
+TEST_F(TestCpuTsThread, Ut_LogThreadNotifyInfo_When_ExactlyOneLine_Expect_NoCrash)
+{
+    bool isDeviceSide{false};
+    MOCKER(GetRunSideIsDevice).stubs().with(outBound(isDeviceSide)).will(returnValue(HCCL_SUCCESS));
+
+    // 64 = 每行上限，恰好单行满批（end = min(64, 64)，无第二行）
+    CpuTsThread cpuThread(StreamType::STREAM_TYPE_ONLINE, 64, NotifyLoadType::HOST_NOTIFY);
+    HcclResult ret = cpuThread.Init();
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+
+    EXPECT_NO_THROW(LogThreadNotifyInfo(&cpuThread, "CpuTsThread", "Init"));
+}
+
+TEST_F(TestCpuTsThread, Ut_LogThreadNotifyInfo_When_Injected_Expect_NoCrash)
+{
+    LocalNotify notify0;
+    notify0.notifyId_ = 100;
+    LocalNotify notify1;
+    notify1.notifyId_ = 200;
+    LocalNotify* injectedNotifys[2] = {&notify0, &notify1};
+
+    CpuTsThread cpuThread(nullptr, injectedNotifys, 2);
+    EXPECT_NO_THROW(LogThreadNotifyInfo(&cpuThread, "CpuTsThread", "Init"));
+}
+
+TEST_F(TestCpuTsThread, Ut_LogThreadNotifyInfo_When_MoreThanOneLine_Expect_NoCrash)
+{
+    bool isDeviceSide{false};
+    MOCKER(GetRunSideIsDevice).stubs().with(outBound(isDeviceSide)).will(returnValue(HCCL_SUCCESS));
+
+    // 65 = 每行上限 64 + 1，覆盖分批边界（两行：0-63、64-64）
+    CpuTsThread cpuThread(StreamType::STREAM_TYPE_ONLINE, 65, NotifyLoadType::HOST_NOTIFY);
+    HcclResult ret = cpuThread.Init();
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+
+    EXPECT_NO_THROW(LogThreadNotifyInfo(&cpuThread, "CpuTsThread", "Init"));
+}
+
+TEST_F(TestCpuTsThread, Ut_LogThreadNotifyInfo_When_NullThread_Expect_NoCrash)
+{
+    EXPECT_NO_THROW(LogThreadNotifyInfo(nullptr, "CpuTsThread", "Init"));
 }
 
 TEST_F(TestCpuTsThread, Ut_CpuTsThread_GetNotify_When_Injected_Expect_ReturnInjectedNotify)

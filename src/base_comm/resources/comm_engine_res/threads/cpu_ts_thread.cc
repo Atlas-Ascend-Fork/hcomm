@@ -82,6 +82,7 @@ HcclResult CpuTsThread::Init()
             // 本线程不销毁不delete）；GetNotify/序列化经借用数组读取。管理器注销/失效销毁
             // 对象后不得再经本线程使用
             HCCL_INFO("[CpuTsThread::%s] %s, isDeviceSide[%d].", __func__, FormatThreadInfo().c_str(), isDeviceSide_);
+            LogThreadNotifyInfo(this, "CpuTsThread", __func__);
             return HCCL_SUCCESS;
         }
         notifys_.reserve(notifyNum_);
@@ -95,6 +96,7 @@ HcclResult CpuTsThread::Init()
             }
         }
         HCCL_INFO("[CpuTsThread::%s] %s, isDeviceSide[%d].", __func__, FormatThreadInfo().c_str(), isDeviceSide_);
+        LogThreadNotifyInfo(this, "CpuTsThread", __func__);
         return HCCL_SUCCESS;
     } else {
         HCCL_ERROR("[CpuTsThread::%s] device side not supported.", __func__);
@@ -130,6 +132,7 @@ HcclResult CpuTsThread::DeInit() { return DeInitImpl(); }
 HcclResult CpuTsThread::DeInitImpl()
 {
     HCCL_INFO("[CpuTsThread::%s] %s.", __func__, FormatThreadInfo().c_str());
+    LogThreadNotifyInfo(this, "CpuTsThread", __func__);
     streamType_ = StreamType::STREAM_TYPE_RESERVED;
     notifyNum_ = 0;
     stream_ = nullptr;
