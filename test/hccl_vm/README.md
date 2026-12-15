@@ -1403,7 +1403,7 @@ HCCL-VM 通过 `LD_PRELOAD` 多层劫持模拟 HCCL 通信算子：Level 0 劫�
 | yaml-cpp      | 0.8.0         | [yaml-cpp-0.8.0.tar.gz](https://raw.gitcode.com/src-openeuler/yaml-cpp/blobs/d1ead4fff417073b9cdbf98b8b55eb0efc00b0ba/yaml-cpp-0.8.0.tar.gz) |
 | googletest    | 1.14.0        | [googletest-1.14.0.tar.gz](https://gitcode.com/cann-src-third-party/googletest/releases/download/v1.14.0/googletest-1.14.0.tar.gz) |
 | cann-cmake    | master-044    | [cmake-master-044.tar.gz](https://raw.gitcode.com/cann/cmake/archive/refs/heads/master-044.tar.gz) |
-| SQLite        | 3.51.3        | [sqlite-amalgamation-3510300.zip](https://www.sqlite.org/2026/sqlite-amalgamation-3510300.zip) |
+| SQLite        | 3.44.4        | [sqlite3.c](https://raw.gitcode.com/openharmony/third_party_sqlite/blobs/533e64c92a75a380dd745df072d197a89537e19a/src/sqlite3.c) / [sqlite3.h](https://raw.gitcode.com/openharmony/third_party_sqlite/blobs/e1cd74fdb64d6fba30fb2a3be2eae434ab6866c4/include/sqlite3.h) |
 | MariaDB Connector/C | 3.3.8  | [mariadb-connector-c-3.3.8-src.tar.gz](https://raw.gitcode.com/src-openeuler/mariadb-connector-c/blobs/9389ee06248685f68fe17b9d18a90c990e039020/mariadb-connector-c-3.3.8-src.tar.gz) |
 
 ### 术语表

@@ -124,17 +124,19 @@ class _BandwidthManager:
             min_time = float("inf")
             finished = None
 
-            # 找出当前活跃任务中最小的剩余数据量, 作为利用率查询基准
-            # 同一组并发的任务用相同基准查利用率
-            min_remaining = float("inf")
+            # 找出当前活跃任务的剩余数据量总和, 作为利用率查询基准
+            # 同一组并发的任务用相同基准查利用率 (标定口径: channel 总数据量)
+            sum_remaining = 0.0
+            sum_original = 0.0
             for t in active.values():
                 remaining = t.data_size - t.transferred
                 if remaining <= 1.0:
                     if finished is None:
                         finished = []
                     finished.append(t)
-                elif remaining < min_remaining:
-                    min_remaining = remaining
+                else:
+                    sum_remaining += remaining
+                    sum_original += t.data_size
 
             if finished:
                 for t in finished:
@@ -143,11 +145,11 @@ class _BandwidthManager:
                         t.done.succeed(env.now)
                 continue
 
-            # 剩余数据量 < 8MB 时用原始数据量查利用率, 不再按 min_remaining 拆分
-            if min_remaining >= 8388608:
-                lookup_size = min_remaining
+            # 总剩余 < 8MB 时用原始数据量求和查利用率, 避免尾部档位塌缩
+            if sum_remaining >= 8388608:
+                lookup_size = sum_remaining
             else:
-                lookup_size = min(t.data_size for t in active.values())
+                lookup_size = sum_original
             util = bps.get_utilization(n, lookup_size)
 
             if self.proportional:

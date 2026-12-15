@@ -10,6 +10,8 @@
 
 include_guard(GLOBAL)
 
+include(${CMAKE_CURRENT_LIST_DIR}/archive_utils.cmake)
+
 unset(gtest_FOUND CACHE)
 
 set(GTEST_FILE "googletest-1.14.0.tar.gz")
@@ -37,13 +39,16 @@ else()
 endif()
 
 if(NOT gtest_FOUND)
-    if(EXISTS ${GTEST_PKG_PATH})
-        message(STATUS "[ThirdParty] Found local gtest package: ${GTEST_PKG_PATH}")
-        set(GTEST_PROJECT_URL ${GTEST_PKG_PATH})
-    else()
-        message(STATUS "[ThirdParty] Downloading GTest from ${GTEST_URL}")
-        set(GTEST_PROJECT_URL ${GTEST_URL})
-    endif()
+    # 预下载并校验归档（TLS_VERIFY OFF + SHA256 复核 + 重试），再以本地文件喂给
+    # ExternalProject，规避低版本 CMake 下 ExternalProject_Add 无法配置 TLS_VERIFY
+    # 的问题（仓库需兼容 CMake 3.22，该关键字 3.25 才引入）。
+    hcclvm_download_verified(
+        URL ${GTEST_URL}
+        DEST ${GTEST_PKG_PATH}
+        SHA256 8ad598c73ad796e0d8280b082cebd82a630d73e73cd3c70057938a6501bba5d7
+        LABEL gtest
+    )
+    set(GTEST_PROJECT_URL ${GTEST_PKG_PATH})
 
     set(GTEST_CXXFLAGS "-D_GLIBCXX_USE_CXX11_ABI=0 -O2 -D_FORTIFY_SOURCE=2 -fPIC -fstack-protector-all -Wl,-z,relro,-z,now,-z,noexecstack")
     set(GTEST_CFLAGS   "-D_GLIBCXX_USE_CXX11_ABI=0 -O2 -D_FORTIFY_SOURCE=2 -fPIC -fstack-protector-all -Wl,-z,relro,-z,now,-z,noexecstack")

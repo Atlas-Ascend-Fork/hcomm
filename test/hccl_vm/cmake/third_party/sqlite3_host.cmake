@@ -11,75 +11,57 @@
 # See the License in the specific file packaged with this Software for details.
 
 # SQLite 后端模块的客户库依赖配方（Host 架构）。
-# 源码缓存归属仓库根 third_party/（复用顶层 THRID_PARTY_DIR；归档与解包产物
+# 源码缓存归属仓库根 third_party/（复用顶层 THRID_PARTY_DIR；下载产物
 # 为全仓共享缓存，根 .gitignore 忽略）；
-# device 子构建经 HCCLVM_SQLITE3_SOURCE_DIR 交接变量复用同一份已解压源码
+# device 子构建经 HCCLVM_SQLITE3_SOURCE_DIR 交接变量复用同一份源码缓存
 #（二进制输出各自独立，见同目录 sqlite3_device.cmake）。
+#
+# 下载源：SQLite 官方站点为国外源，企业网/仅有 GitCode 权限的
+# 环境不可达。这里改用 GitCode 托管的 OpenHarmony 官方三方仓
+# openharmony/third_party_sqlite 中的 amalgamation 明文文件（sqlite3.c /
+# sqlite3.h），按 blob SHA 固定内容，与仓库内其他三方依赖
+# （CLI11/spdlog/yaml-cpp 等）使用同一 raw.gitcode.com 下载通道。
 include_guard(GLOBAL)
 
 include(${CMAKE_CURRENT_LIST_DIR}/archive_utils.cmake)
 
-set(SQLITE3_VERSION_NUM "3510300")
-set(SQLITE3_FILE "sqlite-amalgamation-${SQLITE3_VERSION_NUM}.zip")
-set(SQLITE3_URL "https://www.sqlite.org/2026/${SQLITE3_FILE}")
+set(SQLITE3_VERSION "3.44.4")
+set(SQLITE3_GITCODE_REPO "openharmony/third_party_sqlite")
+# blob SHA 取自 GitCode contents API 的文件对象 SHA，固定内容、不受分支推进影响
+set(SQLITE3_C_BLOB_SHA "533e64c92a75a380dd745df072d197a89537e19a")
+set(SQLITE3_H_BLOB_SHA "e1cd74fdb64d6fba30fb2a3be2eae434ab6866c4")
+set(SQLITE3_C_URL "https://raw.gitcode.com/${SQLITE3_GITCODE_REPO}/blobs/${SQLITE3_C_BLOB_SHA}/src/sqlite3.c")
+set(SQLITE3_H_URL "https://raw.gitcode.com/${SQLITE3_GITCODE_REPO}/blobs/${SQLITE3_H_BLOB_SHA}/include/sqlite3.h")
+set(SQLITE3_C_SHA256 "3bb8ed960c089d4c975ae4a5981d69d9f82f0c12a82d15f5e2ab17920aa75677")
+set(SQLITE3_H_SHA256 "aacb7191dc67cf8356b07d64088c4ceb421543c5c275160b96cb20f459959e15")
 set(SQLITE3_MODULE_THIRD_PARTY_DIR "${THRID_PARTY_DIR}")
-set(SQLITE3_PKG_PATH ${SQLITE3_MODULE_THIRD_PARTY_DIR}/${SQLITE3_FILE})
 set(SQLITE3_TARGET_DIR ${SQLITE3_MODULE_THIRD_PARTY_DIR}/sqlite)
 # 交接变量：device 子构建（ExternalProject 参数）由此取得同一份源码缓存
 set(HCCLVM_SQLITE3_SOURCE_DIR "${SQLITE3_TARGET_DIR}")
 
-message(STATUS "[StorageBackends:sqlite] SQLITE3_VERSION_NUM=${SQLITE3_VERSION_NUM}")
-message(STATUS "[StorageBackends:sqlite] SQLITE3_URL=${SQLITE3_URL}")
+message(STATUS "[StorageBackends:sqlite] SQLITE3_VERSION=${SQLITE3_VERSION}")
+message(STATUS "[StorageBackends:sqlite] SQLITE3_URL=${SQLITE3_C_URL}")
 message(STATUS "[StorageBackends:sqlite] SQLITE3_TARGET_DIR=${SQLITE3_TARGET_DIR}")
 
-# 缓存命中：源码目录已存在，跳过下载/解压；否则下载并解压
-if(NOT (EXISTS "${SQLITE3_TARGET_DIR}/sqlite3.c" AND EXISTS "${SQLITE3_TARGET_DIR}/sqlite3.h"))
-    # 获取 zip：优先用本地缓存，否则在线下载
-    if(NOT EXISTS "${SQLITE3_PKG_PATH}")
-        message(STATUS "[StorageBackends:sqlite] Downloading SQLite3 from ${SQLITE3_URL}")
-        file(DOWNLOAD
-            ${SQLITE3_URL}
-            ${SQLITE3_PKG_PATH}
-            TLS_VERIFY OFF
-            STATUS _dl_status
-            TIMEOUT 600
-        )
-        list(GET _dl_status 0 _dl_code)
-        if(NOT _dl_code EQUAL 0)
-            message(FATAL_ERROR
-                "[StorageBackends:sqlite] Failed to download SQLite3 archive (${_dl_status}).\n"
-                "URL: ${SQLITE3_URL}\n"
-                "You can manually download and place the zip at: ${SQLITE3_PKG_PATH}")
-        endif()
-        message(STATUS "[StorageBackends:sqlite] SQLite3 archive saved to ${SQLITE3_PKG_PATH}")
-    else()
-        message(STATUS "[StorageBackends:sqlite] Found local SQLite3 package: ${SQLITE3_PKG_PATH}")
-    endif()
-
-    # 解压
-    set(_sqlite3_extract_dir "${CMAKE_BINARY_DIR}/_sqlite3_tmp")
-    file(MAKE_DIRECTORY ${_sqlite3_extract_dir})
-    hcclvm_archive_extract(ARCHIVE ${SQLITE3_PKG_PATH} DESTINATION ${_sqlite3_extract_dir})
-    file(GLOB _sqlite3_extracted_entries "${_sqlite3_extract_dir}/*")
-    list(GET _sqlite3_extracted_entries 0 _extracted_dir)
-
-    # 规范化目录名：sqlite-amalgamation-3510300 -> sqlite
-    if(EXISTS "${SQLITE3_TARGET_DIR}")
-        file(REMOVE_RECURSE ${SQLITE3_TARGET_DIR})
-    endif()
-    file(RENAME ${_extracted_dir} ${SQLITE3_TARGET_DIR})
-    file(REMOVE_RECURSE ${_sqlite3_extract_dir})
-
-    # 验证产物
-    if(NOT EXISTS "${SQLITE3_TARGET_DIR}/sqlite3.c" OR NOT EXISTS "${SQLITE3_TARGET_DIR}/sqlite3.h")
-        message(FATAL_ERROR
-            "[StorageBackends:sqlite] SQLite3 source extraction failed. "
-            "Missing sqlite3.c or sqlite3.h in ${SQLITE3_TARGET_DIR}")
-    endif()
-    message(STATUS "[StorageBackends:sqlite] SQLite3 source extracted to ${SQLITE3_TARGET_DIR}")
-else()
-    message(STATUS "[StorageBackends:sqlite] SQLite3 source already available in ${SQLITE3_TARGET_DIR}")
-endif()
+# 统一走 hcclvm_download_verified（TLS_VERIFY OFF、.part 原子落盘、失败重试）：
+# 其缓存命中路径强制 SHA256 复核，旧版本升级后遗留的过期源码会被自动重下，
+# 因此无需再做存在性判断；下载失败时函数内部 FATAL，产物校验一并省去。
+file(MAKE_DIRECTORY ${SQLITE3_TARGET_DIR})
+hcclvm_download_verified(
+    URL "${SQLITE3_C_URL}"
+    DEST "${SQLITE3_TARGET_DIR}/sqlite3.c"
+    SHA256 "${SQLITE3_C_SHA256}"
+    TIMEOUT 600
+    LABEL "sqlite3.c"
+)
+hcclvm_download_verified(
+    URL "${SQLITE3_H_URL}"
+    DEST "${SQLITE3_TARGET_DIR}/sqlite3.h"
+    SHA256 "${SQLITE3_H_SHA256}"
+    TIMEOUT 600
+    LABEL "sqlite3.h"
+)
+message(STATUS "[StorageBackends:sqlite] SQLite3 source ready in ${SQLITE3_TARGET_DIR}")
 
 # 源码就绪后再创建 target，避免引用尚未下载的源文件
 # device 顶层配置只需源码缓存与交接变量，不建 host 架构 target（避免冗余编译）

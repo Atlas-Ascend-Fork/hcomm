@@ -26,25 +26,12 @@ message(STATUS "[ThirdParty] NLOHMANN_JSON_TARGET_DIR=${NLOHMANN_JSON_TARGET_DIR
 if(EXISTS "${NLOHMANN_JSON_HEADER}" AND EXISTS "${NLOHMANN_JSON_TARGET_DIR}/nlohmann/json.hpp")
     message(STATUS "[ThirdParty] nlohmann_json already available in ${NLOHMANN_JSON_TARGET_DIR}")
 else()
-    if(NOT EXISTS "${NLOHMANN_JSON_PKG_PATH}")
-        message(STATUS "[ThirdParty] Downloading nlohmann_json from ${NLOHMANN_JSON_URL}")
-        file(DOWNLOAD
-            ${NLOHMANN_JSON_URL}
-            ${NLOHMANN_JSON_PKG_PATH}
-            STATUS _dl_status
-            TIMEOUT 600
-        )
-        list(GET _dl_status 0 _dl_code)
-        if(NOT _dl_code EQUAL 0)
-            message(FATAL_ERROR
-                "[ThirdParty] Failed to download nlohmann_json archive (${_dl_status}).\n"
-                "URL: ${NLOHMANN_JSON_URL}\n"
-                "You can manually download and place the zip at: ${NLOHMANN_JSON_PKG_PATH}")
-        endif()
-        message(STATUS "[ThirdParty] nlohmann_json archive saved to ${NLOHMANN_JSON_PKG_PATH}")
-    else()
-        message(STATUS "[ThirdParty] Found local nlohmann_json package: ${NLOHMANN_JSON_PKG_PATH}")
-    endif()
+    hcclvm_download_verified(
+        URL ${NLOHMANN_JSON_URL}
+        DEST ${NLOHMANN_JSON_PKG_PATH}
+        SHA256 a22461d13119ac5c78f205d3df1db13403e58ce1bb1794edc9313677313f4a9d
+        LABEL nlohmann_json
+    )
 
     set(_nlohmann_extract_dir "${CMAKE_BINARY_DIR}/_nlohmann_json_tmp")
     file(MAKE_DIRECTORY ${_nlohmann_extract_dir})

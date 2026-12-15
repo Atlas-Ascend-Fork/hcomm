@@ -1626,6 +1626,11 @@ void RunnerListen()
 
         HCCL_VM_INFO("{:d} rank ready, dump runner data...", readyStatusCount);
         const auto ret = DumpDataToFile("runner");
+        if (ret == HcclVmResult::HCCL_SIM_E_AGAIN) {
+            // 算子嵌套调用时目标算子未全员完成：保留就绪信号重试
+            std::this_thread::sleep_for(kRunnerListenIdlePoll);
+            continue;
+        }
         if (ret != HcclVmResult::HCCL_SIM_SUCCESS) {
             HCCL_VM_WARN("dump data to file failed. ret: {:d}", static_cast<int>(ret));
         }

@@ -25,25 +25,12 @@ message(STATUS "[ThirdParty] CLI11_TARGET_DIR=${CLI11_TARGET_DIR}")
 if(EXISTS "${CLI11_HEADER}" AND EXISTS "${CLI11_INTERNAL_HEADER}")
     message(STATUS "[ThirdParty] CLI11 already available in ${CLI11_TARGET_DIR}")
 else()
-    if(NOT EXISTS "${CLI11_PKG_PATH}")
-        message(STATUS "[ThirdParty] Downloading CLI11 from ${CLI11_URL}")
-        file(DOWNLOAD
-            ${CLI11_URL}
-            ${CLI11_PKG_PATH}
-            STATUS _dl_status
-            TIMEOUT 600
-        )
-        list(GET _dl_status 0 _dl_code)
-        if(NOT _dl_code EQUAL 0)
-            message(FATAL_ERROR
-                "[ThirdParty] Failed to download CLI11 archive (${_dl_status}).\n"
-                "URL: ${CLI11_URL}\n"
-                "You can manually download and place the tarball at: ${CLI11_PKG_PATH}")
-        endif()
-        message(STATUS "[ThirdParty] CLI11 archive saved to ${CLI11_PKG_PATH}")
-    else()
-        message(STATUS "[ThirdParty] Found local CLI11 package: ${CLI11_PKG_PATH}")
-    endif()
+    hcclvm_download_verified(
+        URL ${CLI11_URL}
+        DEST ${CLI11_PKG_PATH}
+        SHA256 d60440dc4d43255f872d174e416705f56ba40589f6eb07727f76376fb8378fd6
+        LABEL CLI11
+    )
 
     set(_cli11_extract_dir "${CMAKE_BINARY_DIR}/_cli11_tmp")
     file(MAKE_DIRECTORY ${_cli11_extract_dir})

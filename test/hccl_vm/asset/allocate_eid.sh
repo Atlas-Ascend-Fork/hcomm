@@ -37,9 +37,10 @@
 #   动态模式 (S>255或N>255):   W_bb = ceil(log2(N+1)), W_aa = 16 - W_bb,
 #     V = ((sp+1)<<W_bb) + (srv+1), AA = V>>8, BB = V&0xFF
 #   server形态(3层): CC:DD = device port计数器(共16bit, 容量65535), 从0.1开始
-#     Host IP: AA.BB.0.0 (每个server固定一个host IP，仅供host使用)
 #   POD形态(4层, board → pod → 超节点 → cluster): CC = board_id, DD = board内port计数器(容量255)
-#     Host IP: AA.BB.{board_id}.0 (每个board一个独立host节点, POD自身不分配host IP)
+#   Host IP: 共置仿真下"每server一个回环IPv4" 127.(1+sp%256).(srv/256%256).(srv%256)
+#     (sim_host_ip, server/POD形态同server各board取同一值), 与servers_info.json的addr及
+#     HOST层链路addr同一来源; 不属于上述AA.BB.CC.DD设备编号空间
 #   Device port IPs: 从 AA.BB.CC.1 起依次递增(d2h端口也从此段分配)
 #   打印位宽分配表(POD形态含board段); 动态模式下另落盘 ip_addr_allocation.txt
 #
@@ -156,7 +157,8 @@ show_usage() {
       动态模式 (S>255或N>255):   W_bb = ceil(log2(N+1)), W_aa = 16 - W_bb,
         V = ((sp+1)<<W_bb) + (srv+1), AA = V>>8, BB = V&0xFF
       CC:DD = device port计数器  (设备段，从0.1开始)
-      Host IP: AA.BB.0.0         (每个server固定一个host IP，仅供host使用)
+      Host IP: 127.(1+sp%256).(srv/256%256).(srv%256) (每server一个回环IPv4, sim_host_ip,
+               与servers_info.json的addr及HOST层链路addr同一来源)
       Device port IPs: AA.BB.0.1, AA.BB.0.2, ... (依次递增，d2h端口也从此段分配)
 
     IP→EID转换 (按EID地址分配规则):
@@ -715,17 +717,19 @@ def build_alloc_table():
         lines.append("AA = V >> 8, BB = V & 0xFF" + (", CC = board_id" if IS_POD_FORM else ""))
     aa0, bb0 = compute_host_aa_bb(0, 0, IP_MODE, W_BB)
     aaL, bbL = compute_host_aa_bb(S_NUM - 1, N_NUM - 1, IP_MODE, W_BB)
+    # host示例统一取sim_host_ip(回环IPv4, 与servers_info.json的addr及HOST层链路addr同一来源),
+    # 不再展示设备编号空间的AA.BB.CC.0
+    host0 = sim_host_ip(0, 0)
+    hostL = sim_host_ip(S_NUM - 1, N_NUM - 1)
     if IS_POD_FORM:
-        lines.append(f"示例: sp=0/srv=0/board=0 → {aa0}.{bb0}.0.0 (host), "
-                     f"{aa0}.{bb0}.0.1 ~ {aa0}.{bb0}.0.{E_MAX} (device)")
-        lines.append(f"示例: sp=0/srv=0/board={B_NUM - 1} → {aa0}.{bb0}.{B_NUM - 1}.0 (host)")
-        lines.append(f"示例: sp={S_NUM - 1}/srv={N_NUM - 1}/board={B_NUM - 1} → "
-                     f"{aaL}.{bbL}.{B_NUM - 1}.0 (host)")
+        lines.append(f"示例: sp=0/srv=0 → {host0} (host, 各board同值), "
+                     f"{aa0}.{bb0}.0.1 ~ {aa0}.{bb0}.0.{E_MAX} (board=0 device)")
+        lines.append(f"示例: sp={S_NUM - 1}/srv={N_NUM - 1} → {hostL} (host, 各board同值)")
         lines.append(f"叶子节点(host节点)总数: {S_NUM} × {N_NUM} × {B_NUM} = {S_NUM * N_NUM * B_NUM}")
     elif IP_MODE == 'default':
-        lines.append(f"示例: sp=0/srv=0 → {aa0}.{bb0}.0.0 (host), "
+        lines.append(f"示例: sp=0/srv=0 → {host0} (host), "
                      f"{aa0}.{bb0}.0.1 ~ {aa0}.{bb0}.255.255 (device)")
-        lines.append(f"示例: sp={S_NUM - 1}/srv={N_NUM - 1} → {aaL}.{bbL}.0.0 (host)")
+        lines.append(f"示例: sp={S_NUM - 1}/srv={N_NUM - 1} → {hostL} (host)")
     else:
         v0 = ((0 + 1) << W_BB) + 1
         vL = ((S_NUM - 1 + 1) << W_BB) + N_NUM
@@ -770,7 +774,10 @@ for filepath in rootinfo_files:
     # 本叶子节点的位置描述: 报错与日志统一定位口径(见leaf_desc, 不可由AA.BB反推)
     cur_leaf_desc = leaf_desc(sp_idx, srv_idx, board_idx)
 
-    host_ip = f"{aa}.{bb}.{cc}.0"
+    # host IP: 共置仿真下"每server一个回环IPv4"(sim_host_ip), 与servers_info.json的addr及
+    # HOST层链路addr同一来源(见sim_host_ip注释); server/POD形态同server各board取同一值,
+    # 不再使用设备编号空间的AA.BB.CC.0(该空间仅供device EID使用)。
+    host_ip = sim_host_ip(sp_idx, srv_idx)
     # host EID: die id=0, 端口号=0 (host非端口, 高位字段填0)
     host_eid = build_eid_string(host_ip, sp_idx, 0, 0)
 

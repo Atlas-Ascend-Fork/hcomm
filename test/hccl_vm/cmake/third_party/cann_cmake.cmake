@@ -26,26 +26,12 @@ message(STATUS "[ThirdParty] CANN_CMAKE_TARGET_DIR=${CANN_CMAKE_TARGET_DIR}")
 if(EXISTS "${CANN_CMAKE_SCRIPT}")
     message(STATUS "[ThirdParty] cann-cmake already available in ${CANN_CMAKE_TARGET_DIR}")
 else()
-    if(NOT EXISTS "${CANN_CMAKE_PKG_PATH}")
-        message(STATUS "[ThirdParty] Downloading cann-cmake from ${CANN_CMAKE_URL}")
-        file(DOWNLOAD
-            ${CANN_CMAKE_URL}
-            ${CANN_CMAKE_PKG_PATH}
-            STATUS _dl_status
-            TIMEOUT 600
-        )
-        list(GET _dl_status 0 _dl_code)
-        if(NOT _dl_code EQUAL 0)
-            file(REMOVE "${CANN_CMAKE_PKG_PATH}")
-            message(FATAL_ERROR
-                "[ThirdParty] Failed to download cann-cmake archive (${_dl_status}).\n"
-                "URL: ${CANN_CMAKE_URL}\n"
-                "You can manually download and place at: ${CANN_CMAKE_PKG_PATH}")
-        endif()
-        message(STATUS "[ThirdParty] cann-cmake archive saved to ${CANN_CMAKE_PKG_PATH}")
-    else()
-        message(STATUS "[ThirdParty] Found local cann-cmake package: ${CANN_CMAKE_PKG_PATH}")
-    endif()
+    hcclvm_download_verified(
+        URL ${CANN_CMAKE_URL}
+        DEST ${CANN_CMAKE_PKG_PATH}
+        SHA256 2d8827b33327978c7b49d09e3b1cfbd891b41b7b5123c290d41534d29a625056
+        LABEL cann-cmake
+    )
 
     set(_cann_cmake_extract_dir "${CMAKE_BINARY_DIR}/_cann_cmake_tmp")
     file(MAKE_DIRECTORY ${_cann_cmake_extract_dir})

@@ -58,7 +58,7 @@ def main():
             r"StorageOpenMode::BACKUP_ONLY",
         ],
         "cmake/third_party/sqlite3_host.cmake": [
-            r"sqlite-amalgamation-3510300",
+            r"openharmony/third_party_sqlite",
             r"SQLITE_THREADSAFE=1",
         ],
     }

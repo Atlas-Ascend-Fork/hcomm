@@ -29,6 +29,7 @@
 
 #include <dlfcn.h>
 #include <string>
+#include <cstring>
 
 #include "real_impl_registry.h"
 #include "sim_log.h"
@@ -63,19 +64,20 @@ void* __HcclDlopenSub(const char* libName, int mode)
 }
 
 /*
- * 拦截 HcclDlsym: 全局链命中即优先返回并登记原始关系, 未命中返回句柄真实现。
+ * 拦截 HcclDlsym: 白名单(劫持库桩)命中返回桩地址保留 VM 覆盖语义, 名单外一律返回句柄真实现。
  *
  * 流程:
- *   ① 全局链(RTLD_DEFAULT)命中任意地址(桩链/壳/其它)即优先返回——
- *      VM 语义替换 hcomm, 终端无回环; 命中 level0 转发器时靠下一步
- *      登记的映射查表终结;
- *   ② 能解析到真实现时登记 "桩符号 -> 真实实现" 映射——回环断路器,
- *      level0 转发器经 FindRealImpl 命中真实现即终结, 防止死锁;
- *   ③ 全局链未命中: 返回句柄真实现, 不做任何处理。
+ *   ① 全局链(RTLD_DEFAULT)命中且归属劫持库(libhccl_proxy_level{0,1,2}.so)——
+ *      白名单内, VM 语义替换 hcomm: 返回桩地址; 同时登记 "桩符号 -> 真实实现"
+ *      映射(回环断路器), level0 转发器经 FindRealImpl 命中真实现即终结;
+ *   ② 全局链命中其它归属(libhccl 的 PR4135 转发壳/libhcomm 本体/主程序)或
+ *      未命中——白名单外, 一律返回句柄真实现: 回壳自身会造成"壳缓存自身 ->
+ *      尾调自身"的死循环, 必须避开; 真实现缺失时返回 nullptr 让壳按失败值兜底;
+ *   ③ 全局链未命中且句柄有真实现: 返回真实现, 不做任何处理。
  *
  * @param handle 输入：调用方显式持有的 libhcomm.so 句柄。
  * @param funcName 输入：待解析符号名。
- * @return void* 可调用地址；全局链与句柄均未命中时返回 nullptr。
+ * @return void* 可调用地址；白名单内为桩地址，名单外为 hcomm 本体，均无则 nullptr。
  */
 void* __HcclDlsymSub(void* handle, const char* funcName)
 {
@@ -104,13 +106,22 @@ void* __HcclDlsymSub(void* handle, const char* funcName)
         }
     }
 
-    // ① 全局链命中即优先返回(VM 语义替换 hcomm);
-    // ② 登记原始关系(回环断路器): 命中 level0 转发器时查表终结, 防止死锁
     if (chainAddr != nullptr) {
-        if (real != nullptr) {
-            sim::RecordRealImpl(funcName, real);
+        // ① 白名单内(归属劫持库): VM 覆盖语义优先, 返回桩地址并登记回环断路器
+        if (sim::IsProxyStubAddr(chainAddr)) {
+            if (real != nullptr) {
+                sim::RecordRealImpl(funcName, real);
+            }
+            return chainAddr;
         }
-        return chainAddr;
+        // ② 白名单外(壳/本体/主程序): 一律返回句柄真实现, 壳绝不可回给自身
+        if (real != nullptr) {
+            HCCL_VM_INFO("non-stub symbol {} resolved outside proxy libs, redirect to hcomm impl", funcName);
+            return real;
+        }
+        HCCL_VM_WARN(
+            "symbol {} hit global chain outside proxy libs but no hcomm impl: handle({})", funcName, handleErr);
+        return nullptr;
     }
 
     // ③ 全局链未命中: 返回句柄真实现, 不做任何处理

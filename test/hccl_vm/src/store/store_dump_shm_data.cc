@@ -224,14 +224,32 @@ HcclVmResult DumpDataToFile(const std::string& dataId)
         "Dumping op dataId={}, commName={}, commHash={}, opIter={}", dataId, key.commName, key.commHash, key.opIter);
 
     // 按当前通信域建立 deviceId -> rankId 映射, 供后续 dump 统一换算.
+    // 算子级门禁：目标算子（min opIter）须已全员出栈（endSeq != 0），否则返回
+    // E_AGAIN 等待重试，避免嵌套 warmup 的同步提前触发就绪时 dump 到截断数据。
     std::map<uint32_t, uint32_t> deviceToRank;
+    bool targetOpFinished = true;
     auto membersResult = sim::runtime::Db::GetByPred<sim::runtime::Communicator>(HcclSim::Storage::And(
         HcclSim::Storage::Eq(&sim::runtime::Communicator::comm_id, key.commName),
         HcclSim::Storage::Eq(&sim::runtime::Communicator::comm_hash, key.commHash)));
     if (membersResult.ok() && membersResult.value.has_value()) {
         for (const auto& member : *membersResult.value) {
             deviceToRank[static_cast<uint32_t>(member.device_id)] = member.rank_id;
+            auto opDetail = HcclSim::Storage::SelectOne<sim::operation::OpDetailTab>(
+                HcclSim::Storage::And(
+                    HcclSim::Storage::Eq(&sim::operation::OpDetailTab::commId, member.id),
+                    HcclSim::Storage::Eq(&sim::operation::OpDetailTab::opIter, key.opIter)),
+                HcclSim::Storage::Fields(&sim::operation::OpDetailTab::id, &sim::operation::OpDetailTab::endSeq));
+            if (!opDetail.ok() || !opDetail.value.has_value() || opDetail.value->endSeq == 0) {
+                targetOpFinished = false;
+            }
         }
+    }
+    if (!targetOpFinished) {
+        HCCL_VM_INFO(
+            "target op not finished on all ranks (opIter={}, commName={}), skip dump this round; "
+            "keep ready signals and retry",
+            key.opIter, key.commName);
+        return HcclVmResult::HCCL_SIM_E_AGAIN;
     }
     HCCL_VM_INFO("deviceToRank map size={}, commName={}", deviceToRank.size(), key.commName);
 

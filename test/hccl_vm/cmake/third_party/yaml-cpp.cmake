@@ -10,6 +10,8 @@
 
 include_guard(GLOBAL)
 
+include(${CMAKE_CURRENT_LIST_DIR}/archive_utils.cmake)
+
 unset(yaml_cpp_FOUND CACHE)
 
 set(YAMLCPP_FILE "yaml-cpp-0.8.0.tar.gz")
@@ -37,13 +39,17 @@ else()
 endif()
 
 if(NOT yaml_cpp_FOUND)
-    if(EXISTS ${YAMLCPP_PKG_PATH})
-        message(STATUS "[ThirdParty] Found local yaml-cpp package: ${YAMLCPP_PKG_PATH}")
-        set(YAMLCPP_PROJECT_URL ${YAMLCPP_PKG_PATH})
-    else()
-        message(STATUS "[ThirdParty] Downloading yaml-cpp from ${YAMLCPP_URL}")
-        set(YAMLCPP_PROJECT_URL ${YAMLCPP_URL})
-    endif()
+    # 预下载并校验归档（TLS_VERIFY OFF + SHA256 复核 + 重试），再以本地文件喂给
+    # ExternalProject：绕开 ExternalProject_Add 不支持低版本 CMake 配置 TLS_VERIFY
+    # 的问题（仓库需兼容 CMake 3.22，该关键字 3.25 才引入），同时杜绝外部项目
+    # 自行下载时不校验证书/不重试的隐患。
+    hcclvm_download_verified(
+        URL ${YAMLCPP_URL}
+        DEST ${YAMLCPP_PKG_PATH}
+        SHA256 fbe74bbdcee21d656715688706da3c8becfd946d92cd44705cc6098bb23b3a16
+        LABEL yaml-cpp
+    )
+    set(YAMLCPP_PROJECT_URL ${YAMLCPP_PKG_PATH})
 
     set(YAMLCPP_CXXFLAGS "-D_GLIBCXX_USE_CXX11_ABI=0 -O2 -D_FORTIFY_SOURCE=2 -fPIC -fstack-protector-all -Wl,-z,relro,-z,now,-z,noexecstack")
     set(YAMLCPP_CFLAGS   "-D_GLIBCXX_USE_CXX11_ABI=0 -O2 -D_FORTIFY_SOURCE=2 -fPIC -fstack-protector-all -Wl,-z,relro,-z,now,-z,noexecstack")

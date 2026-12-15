@@ -684,6 +684,18 @@ def compute_host_aa_bb(sp_idx, srv_idx, mode, w_bb):
     v = ((sp_idx + 1) << w_bb) + (srv_idx + 1)
     return (v >> 8) & 0xFF, v & 0xFF
 
+def sim_host_ip(sp_idx, srv_idx):
+    """共置仿真下"每server一个回环IPv4"的HOST地址: 127.(1+sp%256).(srv/256%256).(srv%256)。
+
+    与allocate_eid.sh的sim_host_ip及C++侧SimServerHostIp (src/topo/topo_cluster_ir.cc)
+    逐字节一致——三处同一公式: servers_info.json的addr、rootinfo/ranktable的HOST层addr
+    均由此派生, C++侧ParseServersInfoJson→Host.ip_addr与一致性校验
+    (ValidateClusterConsistency)按同式核对。同server(POD形态同server各board亦同值)的
+    所有rank取同一值, 还原真机"1 server = 1 宿主IP"形态; 详细动机(共置仿真共享宿主IP
+    打穿内核临时口池EADDRINUSE)见allocate_eid.sh的sim_host_ip注释。
+    """
+    return f"127.{1 + (sp_idx % 256)}.{(srv_idx // 256) % 256}.{srv_idx % 256}"
+
 # 集群规模: S = 超节点数(max sp_id + 1), N = 单超节点server数(取各超节点最大值)
 S_NUM = (max(sp_servers.keys()) + 1) if sp_servers else 0
 N_NUM = (max((srv['id'] for srvs in sp_servers.values() for srv in srvs), default=-1)) + 1
@@ -794,12 +806,18 @@ for sp_id in sorted(sp_servers.keys()):
         soc_version = resolve_soc_version(srv_dir, leaf_dirs, srv['soc_version'])
         port_type, form_type = resolve_server_topo_attrs(srv['server_topo'])
 
-        aa, bb = compute_host_aa_bb(sp_idx, srv_idx, IP_MODE, W_BB)
+        # host IP: 共置仿真下"每server一个回环IPv4"(sim_host_ip), 与HOST层链路addr同一来源,
+        # 公式 127.(1+sp%256).(srv/256%256).(srv%256) 与allocate_eid.sh的sim_host_ip及C++侧
+        # SimServerHostIp (src/topo/topo_cluster_ir.cc) 逐字节一致; server/POD形态同server
+        # 各board取同一值(还原真机"1 server = 1 宿主IP"形态)。不再使用设备编号空间的
+        # AA.BB.{board_id}.0——该空间仅供device EID使用(见allocate_eid.sh的host段说明)。
+        host_ip = sim_host_ip(sp_idx, srv_idx)
 
         # pod级host IP(设计文档§4.2, rank_mapping_extension_design.md): POD形态每POD一条,
         # 供mock-comm hostfile校验真机习惯的"每POD一行 ip:64"写法。CC=255为pod级保留段
-        # (board级占用AA.BB.{board_id}.0, device占用AA.BB.{board}.{dd>=1}, 互不冲突)。
+        # (board级host占用回环IP空间, device占用AA.BB.{board}.{dd>=1}, 与255保留段互不冲突)。
         # 仅进工具专属servers_info.json, 不进rootinfo/topo.json等hccl业务原生格式文件。
+        aa, bb = compute_host_aa_bb(sp_idx, srv_idx, IP_MODE, W_BB)
         if form_type == 'pod':
             if len(leaf_dirs) > 254:
                 log_error(f"[错误] superpod{sp_idx}/server{srv_idx} board数 {len(leaf_dirs)} 超过254, "
@@ -820,10 +838,6 @@ for sp_id in sorted(sp_servers.keys()):
             m = re.match(r'^board(\d+)$', leaf_name)
             if m:
                 board_id = int(m.group(1))
-            # host IP: server形态 AA.BB.0.0 (每server一个, 与既有规则逐字节一致);
-            #          POD形态   AA.BB.{board_id}.0 (每board一个独立host节点)
-            cc = board_id
-            host_ip = f"{aa}.{bb}.{cc}.0"
             # host EID按EID地址分配规则: die id=0, 端口号=0 (host非端口, 高位字段填0)
             host_eid = build_eid_string(host_ip, sp_idx, 0, 0)
 

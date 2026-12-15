@@ -2029,15 +2029,18 @@ SQE 邻居与 queue 串行情况生成）——首相位 8 单元并发（7 个�
 
 - **单管理进程模型**：新传输加入时 `interrupt` 管理进程，管理进程按当前并发数 N
   均分带宽：`bw_per = 总带宽 / N`。
-- **利用率查询基准为 `min_remaining`**：同一组并发任务以"最小剩余数据量"查
-  利用率表（并发 <7 用 profile_low，≥7 用 profile_high），组内同基准。
+- **利用率查询基准为 `sum_remaining`**：同一组并发任务以"剩余数据量求和"查
+  利用率表（并发 <7 用 profile_low，≥7 用 profile_high），组内同基准；总剩余
+  <8MB 时回退活跃任务原始数据量求和（guard，避免尾部档位塌缩）。口径对齐
+  "channel/端口总数据量"标定（2026-12-11 方案 C，规格见
+  `docs/superpowers/specs/2026-12-10-utilization-sum-lookup-design.md`）。
 - **profile_low 表已按 jetty 数折算**：查表前 pipeline 已用
   `SimConfig.for_jetty_num(n)` 生成 config 副本，`n` 按"db 实际建链值
   （`RaJetty`/`ccuChannels`）优先、`opDetails.ubMultiChannelNum`（env
   `HCCL_UB_MULTI_CHANNEL_NUM`）兜底"逐算子解析，多 jetty（`n>1`）时表值整体
   抬升，管理器本身不感知 jetty（7.2 节"多 jetty 折算"）。
-- 有效带宽 = `(总带宽 / N) × 利用率(min_remaining, N)`；计算最早完成时间，
-  timeout 结算进度；有加入/完成时重算。
+- 有效带宽 = `(总带宽 / N) × 利用率(sum_remaining 或 sum_original, N)`；计算
+  最早完成时间，timeout 结算进度；有加入/完成时重算。
 - **片上内存动态共享**：`Reduce_Inline` 与 `Memcpy` 共用一个片上内存管理器
   （利用率恒 1.0）——多个片上内存任务并发时均分片上内存带宽（与旧版每任务独立
   `size / hbm_bandwidth` 不同，见 10.3 节）。
@@ -2310,8 +2313,12 @@ eid 空串，其余字符串 `""`）：
 6. **片上内存动态共享语义变化**：旧版每任务独立 `size / hbm_bandwidth`，新版
    Reduce_Inline+Memcpy 并发时均分片上内存带宽（利用率恒 1.0 的管理器）；结果口径
    有差异。
-7. **利用率查询基准 `min_remaining`**：同组并发任务以最小剩余数据量查利用率档位，
-   与旧版"各任务按自身 data_size 查询"不同——组内小任务会拖低大任务的利用率档。
+7. **利用率查询基准 `sum_remaining`（2026-12-11 方案 C）**：同组并发任务以剩余
+   数据量求和查利用率档位（总剩余 <8MB 回退原始量求和），对齐"channel 总数据量"
+   标定口径；旧 min_remaining 版"组内小任务拖低大任务利用率档"的副作用消除。
+   已知权衡：不等量组收缩后幸存者按剩余和查表，比严格批口径（原始量和，方案 A）
+   低一档，标定方选择保守动态结构并接受该代价。单任务行为改前后一致（单 slice
+   完成、util 按原始量查一次）。
 8. **旧输入源移除**：task.txt 解析、AllToAll 生成器、内置 demo 已随 HCCLSIM 版
    从 input_builder 移除；如需日志回放调试需另行恢复。
 9. **TopoResolver 无 net_type 过滤**：同一 eid 多网络类型条目时无优先级规则。

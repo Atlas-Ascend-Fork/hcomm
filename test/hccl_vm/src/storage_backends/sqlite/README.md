@@ -10,9 +10,9 @@
 
 | 开源软件 | 版本 | 许可证 (SPDX) | 下载地址 |
 | --- | --- | --- | --- |
-| sqlite | 3.51.3 | Public domain | [sqlite-amalgamation-3510300.zip](https://www.sqlite.org/2026/sqlite-amalgamation-3510300.zip) |
+| sqlite | 3.44.4 | Public domain | [sqlite3.c](https://raw.gitcode.com/openharmony/third_party_sqlite/blobs/533e64c92a75a380dd745df072d197a89537e19a/src/sqlite3.c) / [sqlite3.h](https://raw.gitcode.com/openharmony/third_party_sqlite/blobs/e1cd74fdb64d6fba30fb2a3be2eae434ab6866c4/include/sqlite3.h) |
 
-源码缓存位于仓库根 `third_party/`（归档与解包产物，git 忽略）。首次构建在线下载；离线场景可将原始归档按原名 `sqlite-amalgamation-3510300.zip` 复制到仓库根 `third_party/`，构建直接解包使用，无需网络。
+源码缓存位于仓库根 `third_party/sqlite/`（下载产物，git 忽略）。首次构建从 GitCode 国内源（OpenHarmony 官方三方仓 `openharmony/third_party_sqlite`）在线下载 `sqlite3.c` 与 `sqlite3.h`，并按 SHA256 校验；离线场景可将这两个文件放入仓库根 `third_party/sqlite/`，构建校验通过后直接使用，无需网络。
 
 ## 3. 回到公共流程
 

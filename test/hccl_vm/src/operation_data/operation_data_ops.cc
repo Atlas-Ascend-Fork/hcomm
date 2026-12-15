@@ -805,6 +805,14 @@ int QueryOpDetailBlobById(uint32_t opDetailId, std::vector<uint8_t>& opDetail)
 }
 
 namespace {
+    // 工具自设计任务类型（SYNC_STREAM=流同步桩、MODEL_EXEC=图重放边界桩）仅由工具的运行时接口桩插入，
+    // 不反映算子数据面工作；判断"算子是否产生任务"时须排除，防止算子失败但框架收尾同步导致误判已执行。
+    bool IsToolDesignedTaskType(uint32_t taskType)
+    {
+        return taskType == static_cast<uint32_t>(HccLTaskMetaType::SYNC_STREAM)
+               || taskType == static_cast<uint32_t>(HccLTaskMetaType::MODEL_EXEC);
+    }
+
     int LoadCompositeOpDetail(OpDetailTab detail, CompositeOpDetail& out)
     {
         const uint32_t opDetailId = detail.id;
@@ -819,7 +827,17 @@ namespace {
         auto tasks = taskTable->Select(HcclSim::Storage::Eq(&OpTaskTab::opDetailId, opDetailId));
         const bool allowNoTask = detail.rankSize == 1
                                  || (detail.rankSize > 1 && out.memInfo.inputSize == 0 && out.memInfo.outputSize == 0);
-        if (!tasks.ok() || (tasks.value->empty() && !allowNoTask)) {
+        const bool hasRealTask
+            = tasks.ok() && std::any_of(tasks.value->begin(), tasks.value->end(), [](const OpTaskTab& task) {
+                  return !IsToolDesignedTaskType(task.taskType);
+              });
+        if (tasks.ok() && !hasRealTask && !tasks.value->empty()) {
+            HCCL_VM_WARN(
+                "Only tool-designed tasks (SYNC_STREAM/MODEL_EXEC) exist, treated as no task, pid={}, opDetailId={}, "
+                "taskCount={}",
+                detail.pid, opDetailId, tasks.value->size());
+        }
+        if (!tasks.ok() || (!hasRealTask && !allowNoTask)) {
             HCCL_VM_ERROR("Query opDetails tasks failed, pid={}, opDetailId={}", detail.pid, opDetailId);
             return -1;
         }

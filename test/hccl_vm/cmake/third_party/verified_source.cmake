@@ -79,26 +79,14 @@ function(hcclvm_prepare_verified_source
     endif()
 
     if(NOT EXISTS "${archive_path}")
-        set(_download_path "${archive_path}.download")
-        file(REMOVE_RECURSE "${_download_path}")
         message(STATUS "[ThirdParty] ${dependency_name} provenance: ${provenance_url}")
-        message(STATUS "[ThirdParty] Downloading ${dependency_name} from ${download_url}")
-        file(DOWNLOAD
-            "${download_url}"
-            "${_download_path}"
-            STATUS _download_status
-            TLS_VERIFY OFF
+        hcclvm_download_verified(
+            URL "${download_url}"
+            DEST "${archive_path}"
+            SHA256 "${expected_sha256}"
             TIMEOUT 120
+            LABEL "${dependency_name}"
         )
-        list(GET _download_status 0 _download_code)
-        if(NOT _download_code EQUAL 0)
-            file(REMOVE_RECURSE "${_download_path}")
-            message(FATAL_ERROR
-                "[ThirdParty] Failed to download verified ${dependency_name} archive: ${_download_status}\n"
-                "Provenance: ${provenance_url}\nTransport: ${download_url}\n"
-                "Expected SHA-256: ${expected_sha256}")
-        endif()
-        file(RENAME "${_download_path}" "${archive_path}")
         set(_archive_repaired TRUE)
     endif()
 

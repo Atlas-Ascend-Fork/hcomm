@@ -10,9 +10,9 @@ If HCCL_VM_STORAGE_CONFIG still points to another configuration file, clear the 
 
 | Open Source Software | Version | License (SPDX) | Download URL |
 | --- | --- | --- | --- |
-| sqlite | 3.51.3 | Public domain | [sqlite-amalgamation-3510300.zip](https://www.sqlite.org/2026/sqlite-amalgamation-3510300.zip) |
+| sqlite | 3.44.4 | Public domain | [sqlite3.c](https://raw.gitcode.com/openharmony/third_party_sqlite/blobs/533e64c92a75a380dd745df072d197a89537e19a/src/sqlite3.c) / [sqlite3.h](https://raw.gitcode.com/openharmony/third_party_sqlite/blobs/e1cd74fdb64d6fba30fb2a3be2eae434ab6866c4/include/sqlite3.h) |
 
-The source code cache is stored in third_party/ at the repository root (archives and unpacked artifacts, which are ignored by git). The first build downloads the source code online. In offline scenarios, copy the original archive named sqlite-amalgamation-3510300.zip to third_party/ at the repository root. During the build, the archive is directly unpacked for use, without requiring network access.
+The source code cache is stored in third_party/sqlite/ at the repository root (downloaded artifacts, which are ignored by git). The first build downloads sqlite3.c and sqlite3.h online from the GitCode source in China (the OpenHarmony official third-party repository openharmony/third_party_sqlite) and verifies the files by SHA256. In offline scenarios, place these two files in third_party/sqlite/ at the repository root. After the files pass the build verification, they are directly used, without requiring network access.
 
 ## 3. Returning to the Common Procedure
 

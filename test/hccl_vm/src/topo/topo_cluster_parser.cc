@@ -1140,107 +1140,98 @@ int EidIpv4Octet(const std::string& eid, int octetIdx)
         return -1;
     }
 }
+
+// 校验单个port的net_instance_id携带的 sp_x / srv_y / board_z 与目录id一致。
+// 格式(按作用域scope): sp_{i}_srv_{j}_board_{b}_idx_{k} / sp_{i}_srv_{j}_idx_{k}
+// / sp_{i}_idx_{k} / cluster; 自定义字符串模板的渲染结果(如"cluster5")不携带位置段,
+// 不匹配任何sp_*格式, 天然跳过本项校验(layer0禁用自定义模板, 位置反解不受影响)。
+// 不一致返回INVALID_FORMAT, 一致或不适用返回OK
+ParseStatus ValidateNetInstanceIdLocation(const SuperPod& superpod, const Server& server, const Board& board)
+{
+    for (const auto& dev : board.devices) {
+        for (const auto& port : dev.ports) {
+            if (port.netInstanceId.empty() || port.netInstanceId == "cluster") {
+                continue;
+            }
+            unsigned int spId = 0;
+            unsigned int srvId = 0;
+            unsigned int boardId = 0;
+            unsigned int idxK = 0;
+            const char* niid = port.netInstanceId.c_str();
+            if (sscanf(niid, "sp_%u_srv_%u_board_%u_idx_%u", &spId, &srvId, &boardId, &idxK) == 4
+                && (static_cast<int>(spId) != superpod.superPodId || static_cast<int>(srvId) != server.serverId
+                    || static_cast<int>(boardId) != board.boardId)) {
+                HCCL_VM_ERROR(
+                    "net_instance_id[{}] mismatches dir location superpod{:d}/server{:d}/board{:d}", niid,
+                    superpod.superPodId, server.serverId, board.boardId);
+                return ParseStatus::INVALID_FORMAT;
+            }
+            if (sscanf(niid, "sp_%u_srv_%u_idx_%u", &spId, &srvId, &idxK) == 3
+                && (static_cast<int>(spId) != superpod.superPodId || static_cast<int>(srvId) != server.serverId)) {
+                HCCL_VM_ERROR(
+                    "net_instance_id[{}] mismatches dir location superpod{:d}/server{:d}", niid, superpod.superPodId,
+                    server.serverId);
+                return ParseStatus::INVALID_FORMAT;
+            }
+            if (sscanf(niid, "sp_%u_idx_%u", &spId, &idxK) == 2 && static_cast<int>(spId) != superpod.superPodId) {
+                HCCL_VM_ERROR("net_instance_id[{}] mismatches dir location superpod{:d}", niid, superpod.superPodId);
+                return ParseStatus::INVALID_FORMAT;
+            }
+        }
+    }
+    return ParseStatus::OK;
+}
+
+// 校验board的host EID内嵌IPV4等于"每模拟server一个回环假IP"(SimServerHostIp):
+// servers_info.json的addr与HOST层链路addr同一来源(见topo_cluster_ir.h的SimServerHostIp注释),
+// server/POD形态同server各board取同一值, 不再校验与device EID的网段关系(两者分属
+// socket源IP空间与设备编号空间)。hostEid为空视为不适用返回OK; 不一致返回INVALID_FORMAT
+ParseStatus ValidateHostEidLoopback(const SuperPod& superpod, const Server& server, const Board& board)
+{
+    if (board.hostEid.empty()) {
+        return ParseStatus::OK;
+    }
+    int octet0 = EidIpv4Octet(board.hostEid, 0);
+    int octet1 = EidIpv4Octet(board.hostEid, 1);
+    int octet2 = EidIpv4Octet(board.hostEid, 2);
+    int octet3 = EidIpv4Octet(board.hostEid, 3);
+    if (octet0 < 0 || octet1 < 0 || octet2 < 0 || octet3 < 0) {
+        HCCL_VM_ERROR(
+            "superpod{:d}/server{:d}/board{:d}: host EID {} has no embedded IPV4", superpod.superPodId, server.serverId,
+            board.boardId, board.hostEid);
+        return ParseStatus::INVALID_FORMAT;
+    }
+    std::string hostIp = std::to_string(octet0) + "." + std::to_string(octet1) + "." + std::to_string(octet2) + "."
+                         + std::to_string(octet3);
+    std::string expected = SimServerHostIp(superpod.superPodId, server.serverId);
+    if (hostIp != expected) {
+        HCCL_VM_ERROR(
+            "superpod{:d}/server{:d}/board{:d}: host EID embedded IPV4 {} mismatches "
+            "expected per-server loopback {} (servers_info.json addr not regenerated?)",
+            superpod.superPodId, server.serverId, board.boardId, hostIp, expected);
+        return ParseStatus::INVALID_FORMAT;
+    }
+    return ParseStatus::OK;
+}
 } // namespace
 
+/**
+ * 集群一致性校验: 目录id ↔ rootinfo内net_instance_id ↔ servers_info的host EID。
+ * 这三者分别由"目录结构"、"generate_server_topo.sh+allocate_eid.sh重写"、
+ * "generate_cluster_topo.sh Step E"产出, 任一侧口径不一致(如目录id按字典序下标解析)
+ * 都会静默产出"host IP与HOST层回环假IP不一致"、"ranktable声称的srv与实际EID不符"的错误集群。
+ * @return 全部一致返回OK, 任一不一致返回INVALID_FORMAT
+ */
 ParseStatus ClusterTopoParser::ValidateClusterConsistency()
 {
-    // 一致性校验: 目录id ↔ rootinfo内net_instance_id ↔ servers_info的host EID网段。
-    // 这三者分别由"目录结构"、"generate_server_topo.sh+allocate_eid.sh重写"、
-    // "generate_cluster_topo.sh Step E"产出, 任一侧口径不一致(如目录id按字典序下标解析)
-    // 都会静默产出"host IP与自身device IP不同段"、"ranktable声称的srv与实际EID不符"的错误集群
     for (const auto& superpod : network_.superPods) {
         for (const auto& server : superpod.servers) {
             for (const auto& board : server.boards) {
-                // (1) rootinfo的net_instance_id中携带的 sp_x / srv_y / board_z 必须与目录id一致。
-                //     格式(按作用域scope): sp_{i}_srv_{j}_board_{b}_idx_{k} / sp_{i}_srv_{j}_idx_{k}
-                //     / sp_{i}_idx_{k} / cluster
-                //     自定义字符串模板的渲染结果(如"cluster5")不携带位置段, 不匹配任何sp_*格式,
-                //     天然跳过本项校验(layer0禁用自定义模板, 位置反解不受影响)
-                for (const auto& dev : board.devices) {
-                    for (const auto& port : dev.ports) {
-                        if (port.netInstanceId.empty() || port.netInstanceId == "cluster") {
-                            continue;
-                        }
-                        unsigned int spId = 0;
-                        unsigned int srvId = 0;
-                        unsigned int boardId = 0;
-                        unsigned int idxK = 0;
-                        const char* niid = port.netInstanceId.c_str();
-                        if (sscanf(niid, "sp_%u_srv_%u_board_%u_idx_%u", &spId, &srvId, &boardId, &idxK) == 4) {
-                            if (static_cast<int>(spId) != superpod.superPodId
-                                || static_cast<int>(srvId) != server.serverId
-                                || static_cast<int>(boardId) != board.boardId) {
-                                HCCL_VM_ERROR(
-                                    "net_instance_id[{}] mismatches dir location superpod{:d}/server{:d}/board{:d}",
-                                    niid, superpod.superPodId, server.serverId, board.boardId);
-                                return ParseStatus::INVALID_FORMAT;
-                            }
-                            continue;
-                        }
-                        if (sscanf(niid, "sp_%u_srv_%u_idx_%u", &spId, &srvId, &idxK) == 3) {
-                            if (static_cast<int>(spId) != superpod.superPodId
-                                || static_cast<int>(srvId) != server.serverId) {
-                                HCCL_VM_ERROR(
-                                    "net_instance_id[{}] mismatches dir location superpod{:d}/server{:d}", niid,
-                                    superpod.superPodId, server.serverId);
-                                return ParseStatus::INVALID_FORMAT;
-                            }
-                            continue;
-                        }
-                        if (sscanf(niid, "sp_%u_idx_%u", &spId, &idxK) == 2) {
-                            if (static_cast<int>(spId) != superpod.superPodId) {
-                                HCCL_VM_ERROR(
-                                    "net_instance_id[{}] mismatches dir location superpod{:d}", niid,
-                                    superpod.superPodId);
-                                return ParseStatus::INVALID_FORMAT;
-                            }
-                        }
-                    }
-                }
-
-                // (2) host EID的网段必须与本board的device EID网段一致:
-                //     server形态 AA.BB一致(CC为endPoint计数高位, 不比较);
-                //     POD形态   AA.BB.CC一致(CC=board_id)
-                if (board.hostEid.empty() || board.devices.empty()) {
-                    continue;
-                }
-                std::string devEid;
-                for (const auto& dev : board.devices) {
-                    for (const auto& port : dev.ports) {
-                        if (!port.eid.empty()) {
-                            devEid = port.eid;
-                            break;
-                        }
-                    }
-                    if (!devEid.empty()) {
-                        break;
-                    }
-                }
-                if (devEid.empty()) {
-                    continue;
-                }
-                bool isPodForm = server.boards.size() > 1 || board.boardId != 0;
-                int hostAa = EidIpv4Octet(board.hostEid, 0);
-                int hostBb = EidIpv4Octet(board.hostEid, 1);
-                int devAa = EidIpv4Octet(devEid, 0);
-                int devBb = EidIpv4Octet(devEid, 1);
-                if (hostAa != devAa || hostBb != devBb) {
-                    HCCL_VM_ERROR(
-                        "superpod{:d}/server{:d}/board{:d}: host EID segment {}.{:d} mismatches "
-                        "device EID segment {}.{:d} (servers_info.json entry order/id wrong?)",
-                        superpod.superPodId, server.serverId, board.boardId, hostAa, hostBb, devAa, devBb);
+                if (ValidateNetInstanceIdLocation(superpod, server, board) != ParseStatus::OK) {
                     return ParseStatus::INVALID_FORMAT;
                 }
-                if (isPodForm) {
-                    int hostCc = EidIpv4Octet(board.hostEid, 2);
-                    int devCc = EidIpv4Octet(devEid, 2);
-                    if (hostCc != devCc || hostCc != board.boardId) {
-                        HCCL_VM_ERROR(
-                            "superpod{:d}/server{:d}/board{:d}: board segment(CC) mismatch, "
-                            "host CC={:d}, device CC={:d}, expect board_id={:d}",
-                            superpod.superPodId, server.serverId, board.boardId, hostCc, devCc, board.boardId);
-                        return ParseStatus::INVALID_FORMAT;
-                    }
+                if (ValidateHostEidLoopback(superpod, server, board) != ParseStatus::OK) {
+                    return ParseStatus::INVALID_FORMAT;
                 }
             }
         }

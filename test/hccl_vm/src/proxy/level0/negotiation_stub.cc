@@ -45,4 +45,25 @@ HcclResult NegotiateCommC(
     return HcclResult::HCCL_SUCCESS;
 }
 
+// 覆盖hccl/src/ops/op_common/hostdpu_feature_negotiation.cc中两个 __attribute__((weak)) C 接口，
+// 仿真中不真走进协商终态缓存回读，直接注入特性位图(NDA), 满足建链侧NDA选路条件。
+HcclResult GetNegotiatedHostDpuFeatureC(HcclComm comm, uint32_t* features, bool allowLocalOnlySnapshot)
+{
+    HCCL_VM_DEBUG("this func is empty");
+    if (features == nullptr) {
+        return HcclResult::HCCL_E_PARA;
+    }
+    *features = 0x1; // HOSTDPU_FEATURE_BIT_NDA
+    return HcclResult::HCCL_SUCCESS;
+}
+
+// 覆盖hccl中的IsHostDpuFeatureSupportedC弱符号C接口
+// 仿真中不真走进图判断，传入能力位为NDA时恒为支持，其余位不支持
+bool IsHostDpuFeatureSupportedC(const void* topoInfo, uint32_t featureBit)
+{
+    HCCL_VM_DEBUG("this func is empty");
+    (void)topoInfo;
+    return featureBit == 0x1U; // HOSTDPU_FEATURE_BIT_NDA
+}
+
 } // extern "C"

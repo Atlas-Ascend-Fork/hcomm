@@ -26,25 +26,12 @@ if(EXISTS "${SPDLOG_HEADER}" AND EXISTS "${SPDLOG_TARGET_DIR}/sinks/stdout_color
     return()
 endif()
 
-if(NOT EXISTS "${SPDLOG_PKG_PATH}")
-    message(STATUS "[ThirdParty] Downloading spdlog from ${SPDLOG_URL}")
-    file(DOWNLOAD
-        ${SPDLOG_URL}
-        ${SPDLOG_PKG_PATH}
-        STATUS _dl_status
-        TIMEOUT 600
-    )
-    list(GET _dl_status 0 _dl_code)
-    if(NOT _dl_code EQUAL 0)
-        message(FATAL_ERROR
-            "[ThirdParty] Failed to download spdlog archive (${_dl_status}).\n"
-            "URL: ${SPDLOG_URL}\n"
-            "You can manually download and place the tarball at: ${SPDLOG_PKG_PATH}")
-    endif()
-    message(STATUS "[ThirdParty] spdlog archive saved to ${SPDLOG_PKG_PATH}")
-else()
-    message(STATUS "[ThirdParty] Found local spdlog package: ${SPDLOG_PKG_PATH}")
-endif()
+hcclvm_download_verified(
+    URL ${SPDLOG_URL}
+    DEST ${SPDLOG_PKG_PATH}
+    SHA256 ca5cae8d6cac15dae0ec63b21d6ad3530070650f68076f3a4a862ca293a858bb
+    LABEL spdlog
+)
 
 set(_spdlog_extract_dir "${CMAKE_BINARY_DIR}/_spdlog_tmp")
 file(MAKE_DIRECTORY ${_spdlog_extract_dir})

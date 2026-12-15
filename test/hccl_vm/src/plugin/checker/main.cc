@@ -17,8 +17,6 @@
 #include <set>
 #include <string>
 #include <thread>
-#include <atomic>
-#include <mutex>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -50,16 +48,9 @@
 #include "utils/error_codes.h"
 
 using json = nlohmann::json;
-loader::Loader g_loader;
 
 // 全局 channel 表（定义于 storage_manager.cc），供 CCU 资源统计的差分参考口径快照使用
 extern std::map<DeviceId, std::map<uint32_t, HcclSim::ChannelsPerDie>> g_allRankChannelInfo;
-
-// 使用原子变量控制程序生命周期
-std::atomic<bool> g_keep_running{true};
-std::mutex g_run_checker_mutex;
-std::mutex g_worker_mutex;
-std::thread g_worker_thread;
 
 // 交互式 shell 是否已回到前台、停在提示符处等输入：前台进程组就是该 shell 自己时成立；
 // 前台还在跑命令时，前台进程组是那条命令的进程组。与 cmd_base_utils.cc 的 ShellAtPrompt()
@@ -95,9 +86,8 @@ static void RestoreShellPromptIfIdle()
     std::cout << '\r' << sim::GetRunModePrompt() << std::flush;
 }
 
-// checker 完成标记：checker 跑在 worker 线程，宿主侧 plugin run @checker 早已返回，
-// 上层测试框架只靠这一行感知本轮 checker 已结束，因此任何退出路径（正常完成、提前失败返回、
-// 异常）都必须打印。标记只表示本轮结束，不承载校验结果，结果以落盘日志为准。
+// 自动化脚本可能在看到标记后立即执行 exit，因此由主线程在回收 worker 后统一打印。
+// 正常完成、提前返回和异常路径均需打印，校验结果以落盘日志为准。
 static void EmitRunFinishedMarker()
 {
     FlushLog(); // 先落盘日志，保证看到标记即可读结果
@@ -105,28 +95,6 @@ static void EmitRunFinishedMarker()
     // 标记之后补回提示符：所有退出路径共用同一收尾，失败提前返回也不会把用户晾在没有提示符的终端上
     RestoreShellPromptIfIdle();
 }
-
-// RAII 兜底：作用域内未显式 Emit（提前 return / 异常展开）时由析构补打，且每轮只打一次
-class RunFinishedMarker {
-public:
-    RunFinishedMarker() = default;
-    ~RunFinishedMarker() { Emit(); }
-
-    RunFinishedMarker(const RunFinishedMarker&) = delete;
-    RunFinishedMarker& operator=(const RunFinishedMarker&) = delete;
-
-    void Emit()
-    {
-        if (emitted_) {
-            return;
-        }
-        emitted_ = true;
-        EmitRunFinishedMarker();
-    }
-
-private:
-    bool emitted_{false};
-};
 
 enum class CheckerStatus : uint8_t { SUCCESS, FAILED, DISABLE, NOT_EXECUTED };
 static constexpr const char* CHECKER_STATUS_TEXT[] = {"success", "failed", "disable", "not_executed"};
@@ -185,6 +153,28 @@ static bool IsNoTaskCheckAllowed(uint32_t rankSize, const sim::operation::OpMemI
     return rankSize == 1 || (rankSize > 1 && memInfo.inputSize == 0 && memInfo.outputSize == 0);
 }
 
+// 工具自设计任务类型（SYNC_STREAM=流同步桩、MODEL_EXEC=图重放边界桩）仅由工具的运行时接口桩插入，
+// 不反映算子数据面工作；判断"算子是否产生任务"时须排除，防止算子失败但框架收尾同步导致误判已执行。
+static bool IsToolDesignedTaskType(uint32_t taskType)
+{
+    return taskType == static_cast<uint32_t>(HccLTaskMetaType::SYNC_STREAM)
+           || taskType == static_cast<uint32_t>(HccLTaskMetaType::MODEL_EXEC);
+}
+
+static bool HasRealOpTask(const std::vector<sim::operation::OpTaskTab>& tasks)
+{
+    return std::any_of(tasks.begin(), tasks.end(), [](const sim::operation::OpTaskTab& task) {
+        return !IsToolDesignedTaskType(task.taskType);
+    });
+}
+
+static bool HasRealTaskMeta(const std::vector<HcclTaskMetaData>& taskMetas)
+{
+    return std::any_of(taskMetas.begin(), taskMetas.end(), [](const HcclTaskMetaData& meta) {
+        return !IsToolDesignedTaskType(static_cast<uint32_t>(meta.taskType));
+    });
+}
+
 static bool CanSkipNoTaskCheck(const sim::operation::OpExecution& opExecution)
 {
     if (opExecution.deviceRecords.empty()) {
@@ -192,7 +182,7 @@ static bool CanSkipNoTaskCheck(const sim::operation::OpExecution& opExecution)
     }
 
     for (const auto& op : opExecution.deviceRecords) {
-        if (!op.tasks.empty() || !IsNoTaskCheckAllowed(op.detail.rankSize, op.memInfo)) {
+        if (HasRealOpTask(op.tasks) || !IsNoTaskCheckAllowed(op.detail.rankSize, op.memInfo)) {
             return false;
         }
     }
@@ -210,7 +200,7 @@ static bool CanSkipNoTaskCheck(const HcclSim::BigGraphCheckV3::BigGraphData& dat
             return false;
         }
         for (const auto& rankData : opParam.ranks) {
-            if (!rankData.op.tasks.empty() || !rankData.taskMetas.empty()
+            if (HasRealOpTask(rankData.op.tasks) || HasRealTaskMeta(rankData.taskMetas)
                 || !IsNoTaskCheckAllowed(rankData.op.detail.rankSize, rankData.op.memInfo)) {
                 return false;
             }
@@ -667,12 +657,9 @@ json BuildOpParamSummaryJson(const HcclSim::CheckerParam& param)
     return opParamJson;
 }
 
-// --- 业务函数修正 ---
-// 单轮 checker 执行主体：正常完成时显式打完成标记，其余退出路径由 RunChecker 的 RAII 兜底
-static void RunCheckerImpl(const std::string& data_id, RunFinishedMarker& runFinishedMarker)
+static void RunCheckerImpl(const std::string& data_id)
 {
     HcclSim::StorageManager& storage = HcclSim::StorageManager::GetInstance();
-    storage.Reset();
     storage.SetDataId(data_id);
     const HcclResult settingRefreshRet = HcclSim::SettingManager::GetInstance().Refresh();
     if (settingRefreshRet != HcclResult::HCCL_SUCCESS) {
@@ -728,7 +715,8 @@ static void RunCheckerImpl(const std::string& data_id, RunFinishedMarker& runFin
         HcclSim::TaskGraphGeneratorV3::AllRankParamRecorder::Global()->devType_,
         HcclSim::TaskGraphGeneratorV3::AllRankParamRecorder::Global()->ccu_resource_base_addr_);
 
-    HcclResult loadRet = g_loader.LoadOpTaskFile();
+    loader::Loader loader;
+    HcclResult loadRet = loader.LoadOpTaskFile();
     if (loadRet != HcclResult::HCCL_SUCCESS) {
         HCCL_VM_ERROR("Failed to load the op task file");
         return;
@@ -737,7 +725,7 @@ static void RunCheckerImpl(const std::string& data_id, RunFinishedMarker& runFin
     std::vector<sim::operation::CcuChannelTab> channels;
     std::vector<sim::operation::HalfRTTTab> halfRTT;
     std::vector<sim::operation::CcuInstrResTab> instrRes;
-    HcclResult ret = LoadCheckerGlobalResources(g_loader, storage, channels, halfRTT, instrRes);
+    HcclResult ret = LoadCheckerGlobalResources(loader, storage, channels, halfRTT, instrRes);
     if (ret != HcclResult::HCCL_SUCCESS) {
         return;
     }
@@ -751,7 +739,7 @@ static void RunCheckerImpl(const std::string& data_id, RunFinishedMarker& runFin
     HcclSim::BigGraphCheckV3::BigGraphCheckerV3 bigGraphChecker;
 
     if (enableBigGraphChecker) {
-        const HcclResult bigGraphRet = ProcessBigGraph(g_loader, bigGraphChecker);
+        const HcclResult bigGraphRet = ProcessBigGraph(loader, bigGraphChecker);
         multiOpCheckerResults.push_back(
             bigGraphRet == HcclResult::HCCL_SUCCESS ? CheckerStatus::SUCCESS : CheckerStatus::FAILED);
         if (bigGraphRet != HcclResult::HCCL_SUCCESS) {
@@ -761,7 +749,7 @@ static void RunCheckerImpl(const std::string& data_id, RunFinishedMarker& runFin
 
     if (enableSingleOpChecker) {
         std::vector<sim::operation::OpExecutionKey> opExecutionKeys;
-        ret = g_loader.LoadOpExecutionKeys(opExecutionKeys, true);
+        ret = loader.LoadOpExecutionKeys(opExecutionKeys, true);
         if (ret != HcclResult::HCCL_SUCCESS) {
             HCCL_VM_ERROR(
                 "{} Failed to load operator execution keys",
@@ -772,7 +760,7 @@ static void RunCheckerImpl(const std::string& data_id, RunFinishedMarker& runFin
         uint32_t opIdx = 0;
         for (const sim::operation::OpExecutionKey& key : opExecutionKeys) {
             sim::operation::OpExecution opExecution;
-            ret = g_loader.LoadOpExecutionByKey(key, opExecution);
+            ret = loader.LoadOpExecutionByKey(key, opExecution);
             if (ret != HcclResult::HCCL_SUCCESS) {
                 HCCL_VM_ERROR("Failed to load one op, commName={}, opIter={}", key.commName, key.opIter);
                 singleOpLoadFailed = true;
@@ -879,54 +867,47 @@ static void RunCheckerImpl(const std::string& data_id, RunFinishedMarker& runFin
     }
     EmitResultLines();
     GenerateCcuResourceStatsReportIfNeeded();
-    // 本轮正常结束：打完成标记；提示符由标记的收尾逻辑按"shell 是否已在前台等输入"补回
-    runFinishedMarker.Emit();
 }
 
-// 单轮 checker 的唯一入口：标记对象先于业务逻辑构造，
-// 正常完成、提前失败返回、异常展开都会在退出前打一行 [HCCL_VM_PLUGIN_RUN_FINISHED]，
-// 让上层测试框架总能感知本轮结束，不会因缺少标记而超时。
-void RunChecker(const std::string& data_id)
+static void RunChecker(const std::string& data_id)
 {
-    std::lock_guard<std::mutex> runLock(g_run_checker_mutex);
-    RunFinishedMarker runFinishedMarker;
     try {
-        RunCheckerImpl(data_id, runFinishedMarker);
+        RunCheckerImpl(data_id);
     } catch (const std::exception& e) {
         HCCL_VM_ERROR("Checker run aborted by exception: {}", e.what());
     } catch (...) {
         HCCL_VM_ERROR("Checker run aborted by unknown exception");
     }
-}
-
-void StartCheckerWorker(const std::string& dataId)
-{
-    std::lock_guard<std::mutex> workerLock(g_worker_mutex);
-    if (g_worker_thread.joinable()) {
-        g_worker_thread.join();
-    }
+    // 局部图和 Loader 已析构，释放单例保留的本轮数据后再结束 worker。
     try {
-        g_worker_thread = std::thread([dataId]() {
-            RunChecker(dataId);
-        });
+        std::vector<ResultLine>{}.swap(g_checkerResultLines);
+        HcclSim::StorageManager::GetInstance().Reset();
+        HcclSim::TaskGraphGeneratorV3::AllRankParamRecorder::Global()->Reset();
+        HcclSim::CcuResourceStats::Collector::GetInstance().Reset();
+        HcclSim::ValidationIssueRecorder::GetInstance().Reset();
+        HcclSim::DumpRunManifest::GetInstance().Reset("");
     } catch (const std::exception& e) {
-        // 线程未起来 = 本轮 checker 无法执行：同样打完成标记，避免上层一直等待
-        HCCL_VM_ERROR("Failed to start the checker worker thread: {}", e.what());
-        EmitRunFinishedMarker();
+        HCCL_VM_ERROR("Failed to release checker run data: {}", e.what());
+    } catch (...) {
+        HCCL_VM_ERROR("Failed to release checker run data due to an unknown exception");
     }
 }
 
-void JoinCheckerWorker()
+static void RunCheckerAndWait(const std::string& dataId)
 {
-    std::lock_guard<std::mutex> workerLock(g_worker_mutex);
-    if (g_worker_thread.joinable()) {
-        g_worker_thread.join();
+    std::thread worker;
+    try {
+        worker = std::thread(RunChecker, dataId);
+    } catch (const std::exception& e) {
+        HCCL_VM_ERROR("Failed to start the checker worker thread: {}", e.what());
     }
+    if (worker.joinable()) {
+        worker.join();
+    }
+    EmitRunFinishedMarker();
 }
 
-// --- 分发函数修正 ---
-// 不再使用 exit(0)，而是通过标记位通知主线程
-void ProcessCommand(const std::string& line)
+static bool ProcessCommand(const std::string& line)
 {
     try {
         auto j = json::parse(line);
@@ -937,24 +918,17 @@ void ProcessCommand(const std::string& line)
             std::string status = payload.value("status", "");
             HCCL_VM_INFO("Received checker status signal, status={}", status);
             if (status != "finish") {
-                return;
+                return true;
             }
-            // 运行前刷新设置，确保最新的配置生效
-            const HcclResult settingRefreshRet = HcclSim::SettingManager::GetInstance().Refresh();
-            if (settingRefreshRet != HcclResult::HCCL_SUCCESS) {
-                HCCL_VM_WARN("Failed to refresh manifest settings, the previous checker settings will be kept");
-            }
-
-            std::string data_id = payload.value("data_id", "");
-            StartCheckerWorker(data_id);
+            RunCheckerAndWait(payload.value("data_id", ""));
         } else if (action == "stop") {
             HCCL_VM_INFO("Received checker stop signal, shutdown...");
-            g_keep_running.store(false); // 仅仅修改标志位
+            return false;
         }
-        // 其他 action...
     } catch (const std::exception& e) {
         HCCL_VM_ERROR("Command processing failed: {}", e.what());
     }
+    return true;
 }
 
 int main()
@@ -964,19 +938,13 @@ int main()
 
     HCCL_VM_INFO("Plugin process active. Listening for commands...");
 
-    // 主循环检查标志位
     std::string line;
-    // 注意：std::getline 是阻塞的。如果 stop 指令后没有后续输入，
-    // 循环会卡在 getline。但在插件管理场景下，发送完 stop 后通常会关闭管道，
-    // 导致 getline 返回 false。
-    while (g_keep_running.load() && std::getline(std::cin, line)) {
-        if (line.empty()) {
-            continue;
+    while (std::getline(std::cin, line)) {
+        if (!line.empty() && !ProcessCommand(line)) {
+            break;
         }
-        ProcessCommand(line);
     }
 
-    JoinCheckerWorker();
     HCCL_VM_INFO("shutdown.");
     return 0; // 整个进程唯一的正常出口
 }

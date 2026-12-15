@@ -11,6 +11,7 @@
 #ifndef TOPO_CLUSTER_IR_H
 #define TOPO_CLUSTER_IR_H
 
+#include <cstdint>
 #include <map>
 #include <string>
 #include <tuple>
@@ -42,6 +43,20 @@ std::string PositionToString(Position pos);
 
 SimDevType ParseDevType(const std::string& str);
 std::string DevTypeToString(SimDevType type);
+
+/**
+ * 共置仿真下"每模拟server一个回环IPv4"的HOST源地址派生公式:
+ * 127.(1+superPodId%256).(serverId/256%256).(serverId%256), 同一server的所有rank取同一值。
+ * 与HOST层链路addr(rootinfo/ranktable中position=HOST条目)同式, 被topo_ascend_cluster_parser.cc
+ * (ranktable生成)与topo_cluster_parser.cc(servers_info host EID一致性校验)共用; 生成侧脚本
+ * (asset/allocate_eid.sh的sim_host_ip、asset/generate_cluster_topo.sh)按同式产出, 两侧必须
+ * 逐字节一致。POD形态不按board区分, 同server各board取同一值(还原真机"1 server = 1 宿主IP"形态)。
+ *
+ * @param superPodId 超节点id(0~255, 超256取模)
+ * @param serverId   超节点内server序号(0~65535, 段3-4编码)
+ * @return 点分IPv4回环地址字符串
+ */
+std::string SimServerHostIp(uint32_t superPodId, uint32_t serverId);
 
 struct Port {
     std::string portId;

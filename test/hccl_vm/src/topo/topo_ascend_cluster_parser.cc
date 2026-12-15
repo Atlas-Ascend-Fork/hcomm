@@ -211,32 +211,6 @@ std::string eidToIP(const std::string& eid)
     return std::to_string(o1) + "." + std::to_string(o2) + "." + std::to_string(o3) + "." + std::to_string(o4);
 }
 
-// ranktable HOST层(net_layer>=2 position=HOST)链路的源地址: 按"每模拟server一个回环IPv4"派生,
-// 规则 127.(1+superPodId).(serverId/256).(serverId%256), 同一server的所有rank取同一值.
-//
-// 为什么不能用真实宿主IP(旧实现 GetLocalHostIp): hcomm RsConnectBindClient(rs_socket.c:1332)
-// 对每条client腿做 bind(本端addr, port=0), 内核临时口池按源IP独立且容量约 ip_local_port_range
-// (本机32768-60999≈28232). 真机一server只8卡, 单IP最多承担8xchannel条腿(实测256x8=2048,
-// 余量13.8倍)故永不打穿; 而共置仿真把一个进程伪装成N台机器却共用一个宿主IP, 512卡时
-// 512x256=131072条腿挤同一池, 第28219条起 bind 返回 EADDRINUSE(98)——rs_epoll.c:662 bind
-// 失败即置 RS_CONN_STATE_ERR 不重试, 建链直接失败.
-// 改为按server分源IP后, 每池负载与真机同构, 从根上消除该问题(实测12500个假IP x2048条
-// 并发bind零失败, 支持10w卡). 段2编码superPodId(0-255), 段3-4编码superpod内server序号(0-65535),
-// 二维取值域255 x 65536 ≈ 1670万个server身份: 现有配置上限 super_node_num=80 且
-// server_id 为 superpod 内序号(见 server_list 的 super_pod_id/id_range), 取值远小于该值域,
-// 不同 superpod 的同序号 server 靠段2天然区分, 无需引入全局 server 计数器.
-//
-// 无需 ip addr add: 127.0.0.0/8 整体已在内核 local 路由表, 任意该段地址皆可bind;
-// 段2从1起避开 lo 默认地址 127.0.0.1; 地址数值>=0x7F000000 不进 hcomm vnic 表
-// (RsSocketNodeid2vnic 仅改写 nodeId<128), 不会误命中 vnic 改写路径;
-// HOST数据面腿只 bind+connect 不 listen(Socket::Connect 对SERVER角色直接return),
-// 故同server多rank共用一个假IP不存在监听口互撞.
-std::string SimServerHostIp(uint32_t superPodId, uint32_t serverId)
-{
-    return "127." + std::to_string(1 + (superPodId % 256)) + "." + std::to_string((serverId / 256) % 256) + "."
-           + std::to_string(serverId % 256);
-}
-
 // 点分IPv4字符串转v4-mapped EID字节(eidToIP的逆运算): 高96位全0, 低32位(eid[12..15])
 // 按网络字节序存IPv4, 与EndPoint.eid及device侧SQE对端EID的v4-mapped形态逐字节一致。
 // UBOE层链路地址在ranktable中为addr_type=="IPV4"的点分IPv4, 需按此转换后入RankEidMap,

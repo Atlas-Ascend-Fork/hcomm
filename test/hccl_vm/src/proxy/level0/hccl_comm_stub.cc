@@ -110,19 +110,48 @@ InsertOperatorMember(const std::string& name, uint32_t rankSize, uint32_t rankId
     return inserted.ok() && inserted.value.has_value() ? inserted.value->value : 0;
 }
 
-// 北向接口转发解析: 优先查 "桩符号 -> 真实实现本体" 运行时映射(由 __HcclDlsymSub 代
-// libhccl 同名转发壳解析 libhcomm 时登记), 命中即直取本体, 不再绕经壳。未命中时按传统
-// 路径解析: RTLD_NEXT 无法穿透 torch_npu 等场景中以 RTLD_LOCAL 方式加载的真实 HCCL 库链,
-// 失败时按 SONAME 显式加载 libhccl.so 后重试. 注意此路径若命中 PR4135 壳, 壳内部经被
-// 劫持的 HcclDlsym 取本体(__HcclDlsymSub 不会再交回桩自身, 无回环), 同时把本体登记进
-// 映射, 后续调用直接命中第一优先级。
+/*
+ * 解析 libhcomm.so 中的北向接口真实实现: 用于绕过 libhccl 的 PR4135 转发壳。
+ *
+ * 只借用既有句柄, 不主动加载: libhcomm 由 libhccl 经 DT_NEEDED 依赖随进程启动
+ * 加载, 句柄必然已存在; RTLD_NOLOAD 保证本函数永不成为 libhcomm 的首个加载者,
+ * 不改变其加载时机与符号可见性。dlopen 同 SONAME 按文件去重, 命中既有映射,
+ * 不产生第二份拷贝。句柄缓存为成功才写、失败重试, 避免 NOLOAD 早失败被粘滞。
+ *
+ * @param funcName 输入：待解析符号名。
+ * @return void* hcomm 本体地址；libhcomm 未加载或无此符号时返回 nullptr。
+ */
+void* DlsymHcommImpl(const char* funcName)
+{
+    static void* hcommHandle = nullptr;
+    if (hcommHandle == nullptr) {
+        hcommHandle = dlopen("libhcomm.so", RTLD_NOW | RTLD_LOCAL | RTLD_NOLOAD);
+        if (hcommHandle == nullptr) {
+            return nullptr;
+        }
+    }
+    dlerror();
+    return dlsym(hcommHandle, funcName);
+}
+
+// 北向接口转发解析(白名单符号): 优先查 "桩符号 -> 真实实现本体" 运行时映射, 未命中
+// 直取 libhcomm 本体并登记。北向接口本体均在 libhcomm, 这里刻意不经 RTLD_NEXT/
+// libhccl 解析——PR4135 后该路径命中转发壳, 壳经 HcclDlsym 回链会二次进入本桩,
+// 造成建域簿记等桩体副作用重复执行; 直取 libhcomm 与 PR 前语义完全一致(旧库时
+// libhccl 本无定义, RTLD_NEXT 同样落 libhcomm), 且彻底规避壳回链。
 void* DlsymRealHccl(const char* funcName)
 {
     void* real = sim::FindRealImpl(funcName);
     if (real != nullptr) {
         return real;
     }
-    return sim::DlsymRealWithFallback(funcName, "libhccl.so");
+    real = DlsymHcommImpl(funcName);
+    if (real != nullptr) {
+        sim::RecordRealImpl(funcName, real);
+        return real;
+    }
+    HCCL_VM_ERROR("dlsym {} failed: no impl in libhcomm.so", funcName);
+    return nullptr;
 }
 
 bool QueryCommunicator(HcclComm comm, std::string& commName, uint32_t& rankSize, uint32_t& rankId)
