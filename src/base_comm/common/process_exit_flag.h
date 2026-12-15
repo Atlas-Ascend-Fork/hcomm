@@ -12,7 +12,6 @@
 #define HCOMM_PROCESS_EXIT_FLAG_H
 
 #include <atomic>
-#include <cstdint>
 #include <functional>
 #include "hccl_types.h"
 
