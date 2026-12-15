@@ -79,6 +79,7 @@ public:
     }
     void SetDevId(uint32_t devId) { devId_ = devId; }
     uint32_t GetDevId() const { return devId_; }
+    void SetLogicDevId(uint32_t logicDevId) { logicDevId_ = logicDevId; }
     void SetThreadHandle(ThreadHandle threadHandle) { threadHandle_ = threadHandle; }
     void SetDfxStreamId(uint32_t streamId) { dfxStreamId_ = streamId; }
 
@@ -178,6 +179,7 @@ private:
     uint8_t* notifyAddr_{nullptr};
     const uint32_t* notifyIds_{nullptr};
     uint32_t devId_{0};
+    uint32_t logicDevId_{UINT32_MAX};
     ThreadHandle threadHandle_{0};
     uint32_t dfxStreamId_{DPU_DFX_STREAM_ID_INVALID};
     std::atomic<uint32_t> dfxCurrTaskId_{static_cast<uint32_t>(DPU_DFX_TASK_ID_INVALID)};

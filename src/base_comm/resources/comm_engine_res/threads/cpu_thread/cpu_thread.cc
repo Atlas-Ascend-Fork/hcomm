@@ -239,6 +239,7 @@ HcclResult CpuThread::CreateCpuTaskPipe()
     CHK_RET(dpuTaskPipe_->Init(queueLayout_));
     dpuTaskPipe_->SetNotifyInfo(notifyNum_, notifyAddr_, notifyIds_.data());
     dpuTaskPipe_->SetDevId(args_.devId);
+    dpuTaskPipe_->SetLogicDevId(static_cast<uint32_t>(deviceLogicId_));
     dpuTaskPipe_->SetThreadHandle(ReinterpretAs<ThreadHandle>(this));
     return HCCL_SUCCESS;
 }

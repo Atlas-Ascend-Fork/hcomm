@@ -1084,6 +1084,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuSqe_Expect_R
     CpuTaskPipe pipe;
     ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
     pipe.SetDevId(5);
+    pipe.SetLogicDevId(3);
 
     DpuSqe sqe{};
     sqe.opKind = DPU_OP_THREAD_NOTIFY_RECORD_TO_NPU;
@@ -1114,7 +1115,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuSqe_Expect_R
     ASSERT_TRUE(WaitUntil([&pipe]() {
         return LoadCursor(&pipe.SqMeta()->ci) == 2u;
     }));
-    EXPECT_EQ(5u, g_halResourceConfigArgs.devId);
+    EXPECT_EQ(3u, g_halResourceConfigArgs.devId);
     EXPECT_EQ(DRV_NOTIFY_ID, g_halResourceConfigArgs.type);
     EXPECT_EQ(0u, g_halResourceConfigArgs.tsId);
     EXPECT_EQ(9u, g_halResourceConfigArgs.resourceId);
@@ -1131,7 +1132,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuSqe_Expect_R
     FakeDputag mem;
     CpuTaskPipe pipe;
     ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
-    pipe.SetDevId(5);
+    pipe.SetLogicDevId(5);
 
     std::atomic<uint32_t> reportAllCnt{0};
     pipe.SetDfxReporter(TaskDfxReporter{
@@ -1174,7 +1175,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuSqeWithoutRe
     FakeDputag mem;
     CpuTaskPipe pipe;
     ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
-    pipe.SetDevId(5);
+    pipe.SetLogicDevId(5);
 
     DpuSqe sqe{};
     sqe.opKind = DPU_OP_THREAD_NOTIFY_RECORD_TO_NPU;
@@ -1309,7 +1310,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuFailed_Expec
     FakeDputag mem;
     CpuTaskPipe pipe;
     ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
-    pipe.SetDevId(5);
+    pipe.SetLogicDevId(5);
 
     std::atomic<uint32_t> reportAllCnt{0};
     pipe.SetDfxReporter(TaskDfxReporter{

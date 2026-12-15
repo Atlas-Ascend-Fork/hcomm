@@ -414,11 +414,11 @@ HcclResult CpuTaskPipe::ExecuteThreadNotifyRecordToNpu(const DpuThreadNotifyReco
     struct halResourceConfigInfo para {};
     para.prop = DRV_ID_RECORD;
     para.value[0] = 1;
-    drvError_t ret = halResourceConfig(devId_, &in, &para);
+    drvError_t ret = halResourceConfig(logicDevId_, &in, &para);
     if (ret != DRV_ERROR_NONE) {
         HCCL_ERROR(
-            "[CpuTaskPipe][%s] notify record to npu failed, devId[%u], notifyId[%u], ret[%d]", __func__, devId_,
-            info.notifyId, ret);
+            "[CpuTaskPipe][%s] notify record to npu failed, logicDevId[%u], notifyId[%u], ret[%d]", __func__,
+            logicDevId_, info.notifyId, ret);
         ReportDfxNotifyTask(
             Hccl::TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD, info.notifyId, dfxBeginTime, NowForDfx(), true);
         return HCCL_E_INTERNAL;
