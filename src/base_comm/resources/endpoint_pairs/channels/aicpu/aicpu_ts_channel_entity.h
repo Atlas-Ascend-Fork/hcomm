@@ -21,6 +21,7 @@
 #include "../i_channel_entity.h"
 #include "mem_device_pub.h"
 #include "endpoint_pair/channel/device/aicpu_channel_pub.h"
+#include "acl/acl_rt.h"
 
 /**
  * @brief AICPU 专用辅助类，持有 ctx 内存等 AICPU 专属资源，提供 AICPU 批量建链状态机接口。

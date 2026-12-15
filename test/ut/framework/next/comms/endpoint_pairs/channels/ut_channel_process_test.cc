@@ -1308,7 +1308,20 @@ public:
         EXPECT_EQ(descs[0].notifyNum, 7U);
         EXPECT_EQ(binHandle, test.binHandle_);
         // 模拟 kernel 写入 ctx；输出数组保持为零，映射必须通过真实 ctx 回读完成。
+        test.ctx_.abiHeader.size = sizeof(test.ctx_);
         test.ctx_.deviceChannel = &test.transport_;
+        return HCCL_SUCCESS;
+    }
+
+    static HcclResult InitUnreadyChannelBadCtxSize(
+        ChannelHandle* deviceHandles, ChannelHandle* hostHandles, HcommChannelDesc* descs, uint32_t num,
+        aclrtBinHandle binHandle)
+    {
+        HcclResult ret = InitUnreadyChannel(deviceHandles, hostHandles, descs, num, binHandle);
+        if (ret != HCCL_SUCCESS) {
+            return ret;
+        }
+        activeTest_->ctx_.abiHeader.size = sizeof(activeTest_->ctx_) - 1;
         return HCCL_SUCCESS;
     }
 
@@ -1391,6 +1404,38 @@ TEST_F(TestChannelEnsureDeviceReady, Ut_EnsureDeviceReady_When_LoadBinFailed_Exp
     ChannelHandle deviceHandle = 0;
     ASSERT_EQ(hcomm::ChannelProcess::ResolveHostHandleToDevice(hostHandle, deviceHandle), HCCL_SUCCESS);
     EXPECT_EQ(deviceHandle, ctxHandle);
+}
+
+// --- EnsureDeviceReady: ctx size 不足时在回读校验处失败，不标记 device 就绪 ---
+TEST_F(TestChannelEnsureDeviceReady, Ut_EnsureDeviceReady_When_CtxSizeInvalid_Expect_Error)
+{
+    auto unready = std::make_shared<FakeChannel>(COMM_ENGINE_AICPU_TS);
+    unready->SetCtxPtrForTest(&ctx_);
+    HcommChannelDesc desc{};
+    desc.notifyNum = 7;
+    unready->SetDesc(desc);
+    const ChannelHandle hostHandles[] = {RegisterFakeChannel(unready)};
+    unreadyHost_ = hostHandles[0];
+
+    const ChannelHandle originalDeviceHandles[] = {reinterpret_cast<ChannelHandle>(&ctx_)};
+    ASSERT_EQ(hcomm::ChannelProcess::FillChannelD2HMap(originalDeviceHandles, hostHandles, 1), HCCL_SUCCESS);
+    MOCKER_CPP(&hcomm::AicpuCommEngineBinProc::EnsureKernelBinLoaded).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hcomm::AicpuCommEngineBinProc::GetBinHandle).stubs().will(returnValue(binHandle_));
+    MOCKER(hcomm::ChannelProcess::LaunchChannelKernel)
+        .expects(exactly(1))
+        .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), eq(uint32_t{1}), eq(binHandle_))
+        .will(invoke(InitUnreadyChannelBadCtxSize));
+    MOCKER(hrtMemSyncCopy)
+        .expects(exactly(1))
+        .with(
+            mockcpp::any(), eq(uint64_t{sizeof(ctx_)}), eq(static_cast<const void*>(&ctx_)), eq(uint64_t{sizeof(ctx_)}),
+            eq(HcclRtMemcpyKind::HCCL_RT_MEMCPY_KIND_DEVICE_TO_HOST))
+        .will(invoke(+[](void* dst, uint64_t destMax, const void* src, uint64_t count, HcclRtMemcpyKind) -> HcclResult {
+            return memcpy_s(dst, destMax, src, count) == EOK ? HCCL_SUCCESS : HCCL_E_INTERNAL;
+        }));
+
+    EXPECT_EQ(hcomm::AicpuTsChannelEntity::EnsureDeviceReady(hostHandles, 1), HCCL_E_INTERNAL);
+    EXPECT_FALSE(unready->IsDeviceEntityReady());
 }
 
 // --- FillAivDevEntities: 全 ready 跳过 ---

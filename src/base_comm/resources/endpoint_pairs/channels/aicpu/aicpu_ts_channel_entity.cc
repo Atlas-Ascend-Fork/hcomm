@@ -198,6 +198,12 @@ HcclResult AicpuTsChannelEntity::LaunchKernel(
                         __func__, ctx.abiHeader.version, ctx.abiHeader.magicWord),
                     HCCL_E_INTERNAL);
                 CHK_PRT_RET(
+                    ctx.abiHeader.size < sizeof(ctx),
+                    HCCL_ERROR(
+                        "[AicpuTsChannelEntity::%s] invalid AICPU channel ctx size[%u], expect at least[%zu].",
+                        __func__, ctx.abiHeader.size, sizeof(ctx)),
+                    HCCL_E_INTERNAL);
+                CHK_PRT_RET(
                     ctx.deviceChannel == nullptr,
                     HCCL_ERROR("[AicpuTsChannelEntity::%s] AICPU channel ctx deviceChannel is nullptr.", __func__),
                     HCCL_E_INTERNAL);

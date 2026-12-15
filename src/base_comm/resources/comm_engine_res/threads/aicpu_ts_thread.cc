@@ -20,6 +20,7 @@
 #include "ub_transport_lite_impl.h"
 #include "rtsq_a5.h"
 #include "aicpu_ts_channel_entity.h"
+#include "endpoint_pair/channel/device/aicpu_channel_pub.h"
 #include "launch_context.h"
 #include <atomic>
 #include <string>

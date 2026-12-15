@@ -253,6 +253,7 @@ TEST_F(ProfilingReporterTest, Ut_ReportAllTasks_When_QueueEmptyThenRefilled_Expe
         mirrorTaskManager.AddTaskInfo(std::move(taskInfo));
     }
     EXPECT_NO_THROW(profilingReporter.ReportAllTasks(true));
+    ASSERT_EQ(lastPoses.count(streamId), 1U);
     EXPECT_TRUE(*lastPoses[streamId] == *emptyQueue.Tail());
     EXPECT_EQ(profilingReporter.taskInfoBatch_.size(), 2U);
 }
@@ -285,7 +286,7 @@ TEST_F(ProfilingReporterTest, Ut_ReportAllTasks_When_CircularQueueWraps_Expect_N
         auto taskInfo = std::make_unique<TaskInfo>(streamId, i, 0, taskParam, dfxOpInfo);
         EXPECT_NO_THROW(mirrorTaskManager.AddTaskInfo(std::move(taskInfo)));
         EXPECT_NO_THROW(profilingReporter.ReportAllTasks(true));
-        EXPECT_EQ(lastPoses.count(streamId), 1U);
+        ASSERT_EQ(lastPoses.count(streamId), 1U);
         // 每轮上报后游标必须与真实队尾对齐
         EXPECT_TRUE(*lastPoses[streamId] == *queue.Tail());
         // 满队列时 AddTaskInfo 的内部回调发生在写入新任务之前，不应产生重复上报；

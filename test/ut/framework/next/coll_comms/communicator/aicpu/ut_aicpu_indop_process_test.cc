@@ -187,6 +187,33 @@ TEST_F(TestCollCommAicpuMgr, Ut_CollCommAicpu_Clean_When_CtxAbiSizeInvalid_Skip_
     EXPECT_EQ(coll.Clean(), HCCL_SUCCESS);
 }
 
+// RunAicpuCommRecordChannels — ctx 解包失败（size 不足）走 skip 分支，不进入在册校验与 DFX 注册
+TEST_F(TestCollCommAicpuMgr, Ut_RunAicpuCommRecordChannels_When_UnwrapFailed_Expect_Skip)
+{
+    MOCKER_CPP(&CollCommAicpu::InitAicpuIndOp).stubs().will(returnValue(HCCL_SUCCESS));
+    CommAicpuParam param{};
+    strncpy(param.hcomId, "record_skip_group", HCOMID_MAX_SIZE - 1);
+    ASSERT_EQ(CollCommAicpuMgr::GetInstance().InitComm(&param), HCCL_SUCCESS);
+
+    HcommAicpuChannelCtx ctx{};
+    ctx.abiHeader.size = sizeof(HcommAicpuChannelCtx) - 1;
+    // deviceChannel 非空：若未校验 size，Unwrap 会成功并继续调用 IsValidLiteTransportHandle
+    ctx.deviceChannel = reinterpret_cast<void*>(static_cast<uintptr_t>(0x1ULL));
+    uint64_t handles[1] = {reinterpret_cast<uint64_t>(&ctx)};
+    uint32_t ranks[1] = {0};
+    HcclAicpuCommRecordChannelsRes res{};
+    res.deviceHandleList = handles;
+    res.num = 1;
+    strncpy(res.commTag, "record_skip_group", sizeof(res.commTag) - 1);
+    res.remoteRankList = ranks;
+    uint64_t devAddr = reinterpret_cast<uint64_t>(&res);
+
+    MOCKER(hcomm::IsValidLiteTransportHandle).expects(never());
+    EXPECT_EQ(static_cast<HcclResult>(RunAicpuCommRecordChannels(&devAddr)), HCCL_SUCCESS);
+
+    CollCommAicpuMgr::GetInstance().DestroyComm("record_skip_group");
+}
+
 // ==================== RunAicpuChannelMemUpdate：地址条目批量录入 ====================
 
 namespace {
