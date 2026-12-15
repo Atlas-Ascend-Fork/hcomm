@@ -11,8 +11,10 @@
 #include "gtest/gtest.h"
 #include <mockcpp/mockcpp.hpp>
 #include <securec.h>
+#include <algorithm>
 #include <string>
 #include <vector>
+#include <memory>
 
 #include "hccl_network.h"
 #include "local_rdma_rma_buffer.h"
@@ -31,6 +33,18 @@ protected:
         GlobalMockObject::reset();
     }
 };
+
+// Helper: 遍历树查找指定key的引用计数，未找到返回0
+template <typename Mgr, typename Key>
+static uint64_t GetRef(Mgr& mgr, const Key& key)
+{
+    for (auto it = mgr.Begin(); it != mgr.End(); ++it) {
+        if (it->first == key) {
+            return it->second.ref;
+        }
+    }
+    return 0;
+}
 
 TEST_F(AicpuTsRoceRegedMemMgrTest, Ut_RegisterMemory_When_NetDevNull_Returns_E_PTR)
 {
@@ -285,6 +299,7 @@ TEST_F(AicpuTsRoceRegedMemMgrTest, Ut_UnregisterParentFirst_Expect_ParentSoftDel
           });
     ASSERT_NE(itParent, mgr.allRegisteredBuffers_.end());
     EXPECT_TRUE(itParent->second);
+    std::weak_ptr<hccl::LocalRdmaRmaBuffer> parentWeak = itParent->first;
 
     auto itChild
         = std::find_if(mgr.allRegisteredBuffers_.begin(), mgr.allRegisteredBuffers_.end(), [childBuf](const auto& e) {
@@ -302,6 +317,102 @@ TEST_F(AicpuTsRoceRegedMemMgrTest, Ut_UnregisterParentFirst_Expect_ParentSoftDel
               return e.first.get() == childBuf;
           });
     EXPECT_EQ(itChild, mgr.allRegisteredBuffers_.end());
+
+    // 最后一个引用注销时父条目一并回收，父对象析构
+    EXPECT_TRUE(mgr.allRegisteredBuffers_.empty());
+    EXPECT_TRUE(parentWeak.expired());
+    // 重复注销已回收的父/子：活跃条目守卫按指针比对直接 NOT_FOUND，不解引用悬垂句柄
+    EXPECT_EQ(mgr.UnregisterMemory(parentHandle), HCCL_E_NOT_FOUND);
+    EXPECT_EQ(mgr.UnregisterMemory(childHandle), HCCL_E_NOT_FOUND);
+}
+
+// 父与别名分属同 phyId 的两个实例：父先注销、别名在另一实例最后注销，父条目仍应被跨实例回收
+TEST_F(AicpuTsRoceRegedMemMgrTest, Ut_UnregisterParentFirstAcrossInstances_Expect_ParentReclaimed)
+{
+    MOCKER_CPP(&hccl::LocalRdmaRmaBuffer::Init).stubs().will(returnValue(HCCL_SUCCESS));
+
+    hccl::HcclIpAddress localIp;
+    ASSERT_EQ(localIp.SetReadableAddress("127.0.0.1"), HCCL_SUCCESS);
+    hccl::NetDevContext netCtx;
+    ASSERT_EQ(netCtx.Init(NicType::DEVICE_NIC_TYPE, 0, 0, localIp), HCCL_SUCCESS);
+
+    AicpuTsRoceRegedMemMgr mgrA(reinterpret_cast<HcclNetDev>(&netCtx), nullptr);
+    AicpuTsRoceRegedMemMgr mgrB(reinterpret_cast<HcclNetDev>(&netCtx), nullptr);
+
+    HcommMem mem0;
+    mem0.addr = reinterpret_cast<void*>(0xE000ULL);
+    mem0.size = 4096U;
+    mem0.type = COMM_MEM_TYPE_DEVICE;
+    void* parentHandle = nullptr;
+    ASSERT_EQ(mgrA.RegisterMemory(&mem0, "parent", &parentHandle), HCCL_SUCCESS);
+    auto* parentBuf = static_cast<hccl::LocalRdmaRmaBuffer*>(parentHandle);
+    hccl::BufferKey<uintptr_t, u64> parentKey(
+        reinterpret_cast<uintptr_t>(parentBuf->GetAddr()), static_cast<u64>(parentBuf->GetSize()));
+    ASSERT_EQ(mgrA.allRegisteredBuffers_.size(), 1u);
+    std::weak_ptr<hccl::LocalRdmaRmaBuffer> parentWeak = mgrA.allRegisteredBuffers_.front().first;
+
+    // B 实例注册 P 内子区 → 命中同 phyId 共享树形成 alias
+    HcommMem mem1;
+    mem1.addr = reinterpret_cast<void*>(0xE000ULL);
+    mem1.size = 512U;
+    mem1.type = COMM_MEM_TYPE_DEVICE;
+    void* childHandle = nullptr;
+    ASSERT_EQ(mgrB.RegisterMemory(&mem1, "child", &childHandle), HCCL_SUCCESS);
+    ASSERT_EQ(mgrB.allRegisteredBuffers_.size(), 1u);
+    ASSERT_EQ(GetRef(*mgrA.localRdmaRmaBufferMgr_, parentKey), 2u);
+
+    // A 先注销父：A 的记录软删除，对象保活
+    ASSERT_EQ(mgrA.UnregisterMemory(parentHandle), HCCL_SUCCESS);
+    EXPECT_EQ(GetRef(*mgrA.localRdmaRmaBufferMgr_, parentKey), 1u);
+    ASSERT_EQ(mgrA.allRegisteredBuffers_.size(), 1u);
+    EXPECT_TRUE(mgrA.allRegisteredBuffers_.front().second);
+    EXPECT_FALSE(parentWeak.expired());
+
+    // B 注销最后一个别名：应跨实例回收 A 中的软删除父记录
+    ASSERT_EQ(mgrB.UnregisterMemory(childHandle), HCCL_SUCCESS);
+    EXPECT_FALSE(mgrA.localRdmaRmaBufferMgr_->Find(parentKey).first);
+    EXPECT_TRUE(mgrB.allRegisteredBuffers_.empty());
+    EXPECT_TRUE(mgrA.allRegisteredBuffers_.empty());
+    EXPECT_TRUE(parentWeak.expired());
+}
+
+// mgr 析构后应持锁从同 phyId 共享实例列表摘除：后续实例的跨实例回收不再遍历已析构实例
+TEST_F(AicpuTsRoceRegedMemMgrTest, Ut_Destroy_Expect_MgrDetachedFromSharedRegistry)
+{
+    MOCKER_CPP(&hccl::LocalRdmaRmaBuffer::Init).stubs().will(returnValue(HCCL_SUCCESS));
+
+    hccl::HcclIpAddress localIp;
+    ASSERT_EQ(localIp.SetReadableAddress("127.0.0.1"), HCCL_SUCCESS);
+    hccl::NetDevContext netCtx;
+    ASSERT_EQ(netCtx.Init(NicType::DEVICE_NIC_TYPE, 0, 0, localIp), HCCL_SUCCESS);
+
+    auto* first = new AicpuTsRoceRegedMemMgr(reinterpret_cast<HcclNetDev>(&netCtx), nullptr);
+    std::shared_ptr<AicpuTsRoceSharedTreeCtx> ctx = first->ctx_;
+    ASSERT_NE(ctx.get(), nullptr);
+    EXPECT_NE(std::find(ctx->mgrs.begin(), ctx->mgrs.end(), first), ctx->mgrs.end());
+
+    delete first;
+    EXPECT_EQ(std::find(ctx->mgrs.begin(), ctx->mgrs.end(), first), ctx->mgrs.end());
+
+    // 存活实例的跨实例回收只遍历存活实例列表，不触碰已析构实例
+    AicpuTsRoceRegedMemMgr alive(reinterpret_cast<HcclNetDev>(&netCtx), nullptr);
+    HcommMem memParent{};
+    memParent.addr = reinterpret_cast<void*>(0xF000ULL);
+    memParent.size = 4096U;
+    memParent.type = COMM_MEM_TYPE_DEVICE;
+    void* parentHandle = nullptr;
+    ASSERT_EQ(alive.RegisterMemory(&memParent, "parent", &parentHandle), HCCL_SUCCESS);
+
+    HcommMem memAlias{};
+    memAlias.addr = reinterpret_cast<void*>(0xF000ULL);
+    memAlias.size = 512U;
+    memAlias.type = COMM_MEM_TYPE_DEVICE;
+    void* aliasHandle = nullptr;
+    ASSERT_EQ(alive.RegisterMemory(&memAlias, "alias", &aliasHandle), HCCL_SUCCESS);
+
+    ASSERT_EQ(alive.UnregisterMemory(parentHandle), HCCL_SUCCESS);
+    ASSERT_EQ(alive.UnregisterMemory(aliasHandle), HCCL_SUCCESS);
+    EXPECT_TRUE(alive.allRegisteredBuffers_.empty());
 }
 
 // GetAllMemHandles: 注册后 → 解注册后 → 验证hcclBufRecords_与句柄数一致

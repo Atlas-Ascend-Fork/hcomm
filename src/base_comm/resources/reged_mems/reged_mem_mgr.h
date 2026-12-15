@@ -74,13 +74,59 @@ protected:
         return HCCL_SUCCESS;
     }
 
-    // MemoryExport: 从allBuffers中校验memHandle并获取buffer指针
+    // 查找未注销的注册记录：只比较指针，不解引用 memHandle。
+    // 注销/导出等入口先经由它确认句柄仍有效，可拦截重复注销（含软删除条目）与从未注册的
+    // 句柄，避免句柄所属对象已析构时的 UAF，以及重复 Del 造成的引用计数二次递减。
+    template <typename BufferVec>
+    static auto FindActiveBufferEntry(void* memHandle, BufferVec& allBuffers)
+    {
+        return std::find_if(allBuffers.begin(), allBuffers.end(), [memHandle](const auto& entry) {
+            return entry.first != nullptr && !entry.second && entry.first.get() == memHandle;
+        });
+    }
+
+    // 清理本次 handle 自己的记录：别名无独立注册，直接擦除；owner 按树中剩余引用软删除或擦除。
+    // 调用方须持有 mgr 的锁，且 it 指向该 buffer 的有效记录。
+    template <typename RmaBuffer>
+    static void CleanupSelfBufferEntry(
+        std::vector<RegedBufferEntry<RmaBuffer>>& allBuffers,
+        typename std::vector<RegedBufferEntry<RmaBuffer>>::iterator it, bool isAlias, bool registrationStillInTree)
+    {
+        if (isAlias || !registrationStillInTree) {
+            allBuffers.erase(it);
+        } else {
+            it->second = true;
+        }
+    }
+
+    // 父 key 在引用树中归零：回收此前软删除的父记录，触发父对象析构并释放硬件注册。
+    // 返回该对象的 shared_ptr：调用方可能仍持有 refBuffer 裸指针，延长生命周期可避免悬垂。
+    // 调用方须持有 mgr 的锁。
+    template <typename RmaBuffer>
+    static std::shared_ptr<RmaBuffer>
+    ReclaimSoftDeletedParentEntry(std::vector<RegedBufferEntry<RmaBuffer>>& allBuffers, const RmaBuffer* refBuffer)
+    {
+        auto it
+            = std::find_if(allBuffers.begin(), allBuffers.end(), [refBuffer](const RegedBufferEntry<RmaBuffer>& entry) {
+                  return entry.second && entry.first.get() == refBuffer;
+              });
+        if (it == allBuffers.end()) {
+            return nullptr;
+        }
+        std::shared_ptr<RmaBuffer> keepAlive = it->first;
+        allBuffers.erase(it);
+        return keepAlive;
+    }
+
+    // MemoryExport: 从allBuffers中校验memHandle并获取buffer指针。
+    // 只接受活跃条目：软删除（已注销、仅被别名保活）的父区不得再被导出，
+    // 与注销入口“句柄注销即失效”的语义保持一致。
     template <typename RmaBuffer>
     static HcclResult ValidateMemExportHandle(
         void* memHandle, const std::vector<RegedBufferEntry<RmaBuffer>>& allBuffers, RmaBuffer*& outBuffer)
     {
         auto it = std::find_if(allBuffers.begin(), allBuffers.end(), [memHandle](const auto& entry) {
-            return entry.first != nullptr && entry.first.get() == memHandle;
+            return entry.first != nullptr && !entry.second && entry.first.get() == memHandle;
         });
         if (it == allBuffers.end()) {
             HCCL_ERROR("[RegedMemMgr][MemoryExport] memHandle[%p] is not registered.", memHandle);
@@ -227,11 +273,14 @@ protected:
         hccl::BufferKey<uintptr_t, u64> tempKey(refBufferInfo.first, refBufferInfo.second);
         // Del returns false when ref remains nonzero; local unregister still succeeds after erasing this handle.
         EXCEPTION_CATCH((void)mgr->Del(tempKey), return HCCL_E_NOT_FOUND);
+        // 当前 handle 的记录已在入口确认有效；按 owner/别名清理，并在父 key 归零时回收父记录
+        const bool isAlias = buffer->IsAlias();
         auto bufferPtr = it->first;
-        if (!mgr->IsInTree(ownKey)) {
-            allBuffers.erase(it);
-        } else {
-            it->second = true;
+        CleanupSelfBufferEntry(allBuffers, it, isAlias, mgr->IsInTree(ownKey));
+        if (isAlias && !mgr->IsInTree(tempKey)) {
+            // 接住 shared_ptr：保证回收动作期间 refBuffer 指针始终有效
+            auto parentKeepAlive = ReclaimSoftDeletedParentEntry(allBuffers, refBuffer);
+            (void)parentKeepAlive;
         }
         if (outRecords != nullptr) {
             outRecords->erase(std::remove(outRecords->begin(), outRecords->end(), bufferPtr), outRecords->end());

@@ -10,20 +10,62 @@
 
 #include "gtest/gtest.h"
 #include <mockcpp/mockcpp.hpp>
+#include <algorithm>
 #include <string>
+#include <memory>
+#include <vector>
 
 #include "hccl_network.h"
 #include "local_ipc_rma_buffer.h"
 
 #define private public
+#define protected public
 #include "hccs_reged_mem_mgr.h"
+#undef protected
 #undef private
 
 using namespace hcomm;
 
+namespace {
+// 模拟并发注册方：在被测对象的 Init() 执行期间把同区间父区写入共享树，
+// 用于覆盖 RegisterMemory 中“构造/Init 期间同区间已被注册”的复核分支。
+HccsRegedMemMgr::LocalIpcRmaBufferMgr* g_seedTree = nullptr;
+HcclNetDevCtx g_seedNetDevCtx = nullptr;
+void* g_seedAddr = nullptr;
+u64 g_seedSize = 0;
+std::shared_ptr<hccl::LocalIpcRmaBuffer> g_seededParent;
+
+HcclResult SeedConcurrentRegistration([[maybe_unused]] hccl::LocalIpcRmaBuffer* self)
+{
+    if (g_seedTree == nullptr) {
+        return HCCL_SUCCESS;
+    }
+    auto parent
+        = std::make_shared<hccl::LocalIpcRmaBuffer>(g_seedNetDevCtx, g_seedAddr, g_seedSize, hccl::RmaMemType::DEVICE);
+    hccl::BufferKey<uintptr_t, u64> key(reinterpret_cast<uintptr_t>(g_seedAddr), g_seedSize);
+    g_seedTree->AddWithoutCheck(key, parent);
+    g_seededParent = parent;
+    g_seedTree = nullptr;
+    return HCCL_SUCCESS;
+}
+
+void ResetSeedState()
+{
+    g_seedTree = nullptr;
+    g_seedNetDevCtx = nullptr;
+    g_seedAddr = nullptr;
+    g_seedSize = 0;
+    g_seededParent.reset();
+}
+} // namespace
+
 class HccsRegedMemMgrTest : public testing::Test {
 protected:
-    void TearDown() override { GlobalMockObject::verify(); }
+    void TearDown() override
+    {
+        GlobalMockObject::verify();
+        ResetSeedState();
+    }
 };
 
 template <typename Mgr, typename Key>
@@ -204,6 +246,60 @@ TEST_F(HccsRegedMemMgrTest, Ut_MemoryExport_When_MemHandleUnregistered_Expect_No
     EXPECT_EQ(memDescLen, 0U);
 }
 
+// 父注销后（软删除、对象被别名保活）：MemoryExport 拒绝父句柄，别名句柄仍通过活跃条目校验
+TEST_F(HccsRegedMemMgrTest, ut_HccsRegedMemMgr_When_ExportSoftDeletedParent_Expect_NotFound)
+{
+    MOCKER_CPP(&hccl::LocalIpcRmaBuffer::Init).stubs().will(returnValue(HCCL_SUCCESS));
+
+    hccl::HcclIpAddress localIp;
+    ASSERT_EQ(localIp.SetReadableAddress("127.0.0.1"), HCCL_SUCCESS);
+    hccl::NetDevContext netCtx;
+    ASSERT_EQ(netCtx.Init(NicType::DEVICE_NIC_TYPE, 0, 0, localIp), HCCL_SUCCESS);
+
+    HccsRegedMemMgr mgr(reinterpret_cast<HcclNetDevCtx>(&netCtx));
+
+    HcommMem mem0;
+    mem0.type = CommMemType::COMM_MEM_TYPE_DEVICE;
+    mem0.addr = (void*)0x1A000;
+    mem0.size = 4096;
+    void* parentHandle = nullptr;
+    ASSERT_EQ(mgr.RegisterMemory(&mem0, "parent", &parentHandle), HCCL_SUCCESS);
+    auto* parentBuf = static_cast<hccl::LocalIpcRmaBuffer*>(parentHandle);
+
+    HcommMem mem1;
+    mem1.type = CommMemType::COMM_MEM_TYPE_DEVICE;
+    mem1.addr = (void*)0x1A000;
+    mem1.size = 512;
+    void* childHandle = nullptr;
+    ASSERT_EQ(mgr.RegisterMemory(&mem1, "child", &childHandle), HCCL_SUCCESS);
+
+    // 父先注销：记录软删除，父对象由别名保活
+    ASSERT_EQ(mgr.UnregisterMemory(parentHandle), HCCL_SUCCESS);
+    auto itParent
+        = std::find_if(mgr.allRegisteredBuffers_.begin(), mgr.allRegisteredBuffers_.end(), [parentBuf](const auto& e) {
+              return e.first.get() == parentBuf;
+          });
+    ASSERT_NE(itParent, mgr.allRegisteredBuffers_.end());
+    EXPECT_TRUE(itParent->second);
+
+    // 软删除的父句柄不得再导出
+    EndpointDesc endpointDesc{};
+    void* memDesc = nullptr;
+    uint32_t memDescLen = 0;
+    EXPECT_EQ(mgr.MemoryExport(endpointDesc, parentHandle, &memDesc, &memDescLen), HCCL_E_NOT_FOUND);
+    EXPECT_EQ(memDesc, nullptr);
+    EXPECT_EQ(memDescLen, 0U);
+
+    // 别名条目仍活跃，可通过导出入口的活跃条目校验（UT 的 DTO 桩返回空，导出本身以其它错误码结束）
+    hccl::LocalIpcRmaBuffer* outBuffer = nullptr;
+    EXPECT_EQ(mgr.ValidateMemExportHandle(childHandle, mgr.allRegisteredBuffers_, outBuffer), HCCL_SUCCESS);
+    EXPECT_EQ(outBuffer, static_cast<hccl::LocalIpcRmaBuffer*>(childHandle));
+
+    // 收尾：别名注销后父 key 归零，父条目一并回收
+    EXPECT_EQ(mgr.UnregisterMemory(childHandle), HCCL_SUCCESS);
+    EXPECT_TRUE(mgr.allRegisteredBuffers_.empty());
+}
+
 // 父+子集注册 → 先解注册父(soft-delete) → 验证handlesRecords_和allRegisteredBuffers_状态 → 再解注册子
 TEST_F(HccsRegedMemMgrTest, ut_HccsRegedMemMgr_When_UnregisterParentFirst_Expect_ParentSoftDeleted)
 {
@@ -256,6 +352,7 @@ TEST_F(HccsRegedMemMgrTest, ut_HccsRegedMemMgr_When_UnregisterParentFirst_Expect
           });
     ASSERT_NE(itParent, mgr.allRegisteredBuffers_.end());
     EXPECT_TRUE(itParent->second);
+    std::weak_ptr<hccl::LocalIpcRmaBuffer> parentWeak = itParent->first;
 
     auto itChild = std::find_if(
         mgr.allRegisteredBuffers_.begin(), mgr.allRegisteredBuffers_.end(), [childHandle](const auto& e) {
@@ -276,6 +373,64 @@ TEST_F(HccsRegedMemMgrTest, ut_HccsRegedMemMgr_When_UnregisterParentFirst_Expect
             return e.first.get() == childHandle;
         });
     EXPECT_EQ(itChild, mgr.allRegisteredBuffers_.end());
+
+    // 最后一个引用注销时父条目一并回收，父对象析构
+    EXPECT_TRUE(mgr.allRegisteredBuffers_.empty());
+    EXPECT_TRUE(parentWeak.expired());
+    // 重复注销已回收的父/子：活跃条目守卫按指针比对直接 NOT_FOUND，不解引用悬垂句柄
+    EXPECT_EQ(mgr.UnregisterMemory(parentHandle), HCCL_E_NOT_FOUND);
+    EXPECT_EQ(mgr.UnregisterMemory(childHandle), HCCL_E_NOT_FOUND);
+}
+
+// 父与别名分属同 NetDevContext 的两个实例：父先注销、别名在另一实例最后注销，父条目仍应被回收
+TEST_F(HccsRegedMemMgrTest, ut_HccsRegedMemMgr_When_ParentFirstAcrossInstances_Expect_ParentReclaimed)
+{
+    MOCKER_CPP(&hccl::LocalIpcRmaBuffer::Init).stubs().will(returnValue(HCCL_SUCCESS));
+
+    hccl::HcclIpAddress localIp;
+    ASSERT_EQ(localIp.SetReadableAddress("127.0.0.1"), HCCL_SUCCESS);
+    hccl::NetDevContext netCtx;
+    ASSERT_EQ(netCtx.Init(NicType::DEVICE_NIC_TYPE, 0, 0, localIp), HCCL_SUCCESS);
+
+    HccsRegedMemMgr mgrA(reinterpret_cast<HcclNetDevCtx>(&netCtx));
+    HccsRegedMemMgr mgrB(reinterpret_cast<HcclNetDevCtx>(&netCtx));
+    auto localIpcRmaBufferMgr = netCtx.GetlocalIpcRmaBufferMgr();
+
+    HcommMem mem0;
+    mem0.type = CommMemType::COMM_MEM_TYPE_DEVICE;
+    mem0.addr = (void*)0x9000;
+    mem0.size = 4096;
+    void* parentHandle = nullptr;
+    ASSERT_EQ(mgrA.RegisterMemory(&mem0, "parent", &parentHandle), HCCL_SUCCESS);
+    auto* parentBuf = static_cast<hccl::LocalIpcRmaBuffer*>(parentHandle);
+    hccl::BufferKey<uintptr_t, u64> parentKey(
+        reinterpret_cast<uintptr_t>(parentBuf->GetAddr()), static_cast<u64>(parentBuf->GetSize()));
+    ASSERT_EQ(mgrA.allRegisteredBuffers_.size(), 1u);
+    std::weak_ptr<hccl::LocalIpcRmaBuffer> parentWeak = mgrA.allRegisteredBuffers_.front().first;
+
+    // 另一实例注册 P 内子区 → 命中共享树形成 alias
+    HcommMem mem1;
+    mem1.type = CommMemType::COMM_MEM_TYPE_DEVICE;
+    mem1.addr = (void*)0x9000;
+    mem1.size = 512;
+    void* childHandle = nullptr;
+    ASSERT_EQ(mgrB.RegisterMemory(&mem1, "child", &childHandle), HCCL_SUCCESS);
+    EXPECT_EQ(GetRef(*localIpcRmaBufferMgr, parentKey), 2u);
+    ASSERT_EQ(mgrB.allRegisteredBuffers_.size(), 1u);
+
+    // A 先注销父：A 的记录软删除，对象保活
+    ASSERT_EQ(mgrA.UnregisterMemory(parentHandle), HCCL_SUCCESS);
+    EXPECT_EQ(GetRef(*localIpcRmaBufferMgr, parentKey), 1u);
+    ASSERT_EQ(mgrA.allRegisteredBuffers_.size(), 1u);
+    EXPECT_TRUE(mgrA.allRegisteredBuffers_.front().second);
+    EXPECT_FALSE(parentWeak.expired());
+
+    // B 注销最后一个别名：应跨实例回收 A 中的软删除父记录
+    ASSERT_EQ(mgrB.UnregisterMemory(childHandle), HCCL_SUCCESS);
+    EXPECT_FALSE(localIpcRmaBufferMgr->Find(parentKey).first);
+    EXPECT_TRUE(mgrB.allRegisteredBuffers_.empty());
+    EXPECT_TRUE(mgrA.allRegisteredBuffers_.empty());
+    EXPECT_TRUE(parentWeak.expired());
 }
 
 // GetAllMemHandles: 空记录 → 注册 → 解注册 → null入参 → 验证句柄数
@@ -324,4 +479,145 @@ TEST_F(HccsRegedMemMgrTest, ut_HccsRegedMemMgr_When_GetAllMemHandles_Expect_Corr
     // null 入参
     EXPECT_EQ(mgr.GetAllMemHandles(nullptr, &count), HCCL_E_PTR);
     EXPECT_EQ(mgr.GetAllMemHandles(&handles, nullptr), HCCL_E_PTR);
+}
+
+// Init() 期间同区间被其他 endpoint 注册：RegisterMemory 复核后丢弃自建对象，改按别名注册
+TEST_F(HccsRegedMemMgrTest, ut_HccsRegedMemMgr_When_RangeRegisteredDuringInit_Expect_AliasFallback)
+{
+    hccl::HcclIpAddress localIp;
+    ASSERT_EQ(localIp.SetReadableAddress("127.0.0.1"), HCCL_SUCCESS);
+    hccl::NetDevContext netCtx;
+    ASSERT_EQ(netCtx.Init(NicType::DEVICE_NIC_TYPE, 0, 0, localIp), HCCL_SUCCESS);
+
+    HccsRegedMemMgr mgr(reinterpret_cast<HcclNetDevCtx>(&netCtx));
+    auto localIpcRmaBufferMgr = netCtx.GetlocalIpcRmaBufferMgr();
+
+    g_seedNetDevCtx = reinterpret_cast<HcclNetDevCtx>(&netCtx);
+    g_seedAddr = reinterpret_cast<void*>(0x2B000ULL);
+    g_seedSize = 4096U;
+    g_seedTree = localIpcRmaBufferMgr.get();
+    MOCKER_CPP(&hccl::LocalIpcRmaBuffer::Init).stubs().will(invoke(SeedConcurrentRegistration));
+
+    HcommMem mem{};
+    mem.type = CommMemType::COMM_MEM_TYPE_DEVICE;
+    mem.addr = g_seedAddr;
+    mem.size = 4096U;
+    void* handle = nullptr;
+    ASSERT_EQ(mgr.RegisterMemory(&mem, "race", &handle), HCCL_SUCCESS);
+    ASSERT_NE(handle, nullptr);
+    ASSERT_NE(g_seededParent.get(), nullptr);
+
+    // 走别名分支：句柄为新建 alias，共享树中父区 key 保留并发注册方的引用 + 本实例别名各一份
+    auto* aliasBuffer = static_cast<hccl::LocalIpcRmaBuffer*>(handle);
+    EXPECT_TRUE(aliasBuffer->IsAlias());
+    EXPECT_NE(static_cast<void*>(aliasBuffer), static_cast<void*>(g_seededParent.get()));
+    hccl::BufferKey<uintptr_t, u64> key(reinterpret_cast<uintptr_t>(g_seedAddr), 4096U);
+    EXPECT_TRUE(localIpcRmaBufferMgr->Find(key).first);
+    EXPECT_EQ(GetRef(*localIpcRmaBufferMgr, key), 2U);
+    EXPECT_EQ(mgr.allRegisteredBuffers_.size(), 1U);
+
+    // 别名注销只减自己的引用，本实例记录清空
+    EXPECT_EQ(mgr.UnregisterMemory(handle), HCCL_SUCCESS);
+    EXPECT_TRUE(localIpcRmaBufferMgr->Find(key).first);
+    EXPECT_EQ(GetRef(*localIpcRmaBufferMgr, key), 1U);
+    EXPECT_TRUE(mgr.allRegisteredBuffers_.empty());
+
+    // 收尾：释放并发注册方的引用
+    (void)localIpcRmaBufferMgr->Del(key);
+    EXPECT_FALSE(localIpcRmaBufferMgr->Find(key).first);
+}
+
+// 共享上下文缓存失效时按实际树改绑；上下文缺失时跨实例回收直接返回，无记录时导出枚举为空
+TEST_F(HccsRegedMemMgrTest, ut_HccsRegedMemMgr_When_SharedCtxStale_Expect_RebindOnDemand)
+{
+    hccl::HcclIpAddress localIp;
+    ASSERT_EQ(localIp.SetReadableAddress("127.0.0.1"), HCCL_SUCCESS);
+    hccl::NetDevContext netCtx;
+    ASSERT_EQ(netCtx.Init(NicType::DEVICE_NIC_TYPE, 0, 0, localIp), HCCL_SUCCESS);
+
+    HccsRegedMemMgr mgr(reinterpret_cast<HcclNetDevCtx>(&netCtx));
+    ASSERT_NE(mgr.sharedCtx_.get(), nullptr);
+
+    // 模拟缓存指向已被并发首建替换掉的旧树：置空后任意入口都应改绑到当前树并重新登记
+    mgr.sharedCtx_ = nullptr;
+    HcommMemGrantInfo grantInfo{};
+    grantInfo.sdid = 0U;
+    grantInfo.pid = 0;
+    EXPECT_EQ(mgr.MemoryGrant(&grantInfo), HCCL_SUCCESS);
+    EXPECT_NE(mgr.sharedCtx_.get(), nullptr);
+
+    // 上下文缺失时跨实例回收不遍历实例列表，直接返回空保活引用
+    mgr.sharedCtx_ = nullptr;
+    auto keepAlive = mgr.ReclaimSoftDeletedParentEntriesOfPeers(nullptr, nullptr);
+    EXPECT_EQ(keepAlive.get(), nullptr);
+
+    // 无注册记录时导出枚举为空
+    std::vector<HcclMemEx> localVec;
+    EXPECT_EQ(mgr.GetLocalIpcRmaBufferEx(localVec), HCCL_SUCCESS);
+    EXPECT_TRUE(localVec.empty());
+    EXPECT_NE(mgr.sharedCtx_.get(), nullptr);
+}
+
+// 共享上下文改绑：缓存指向另一棵树的旧 ctx 时，应先从旧 ctx 实例列表摘除本实例再登记到当前树
+TEST_F(HccsRegedMemMgrTest, ut_HccsRegedMemMgr_When_SharedCtxSwitched_Expect_UnregisterFromOldCtx)
+{
+    MOCKER_CPP(&hccl::LocalIpcRmaBuffer::Init).stubs().will(returnValue(HCCL_SUCCESS));
+
+    hccl::HcclIpAddress localIp;
+    ASSERT_EQ(localIp.SetReadableAddress("127.0.0.1"), HCCL_SUCCESS);
+    hccl::NetDevContext netCtxA;
+    hccl::NetDevContext netCtxB;
+    ASSERT_EQ(netCtxA.Init(NicType::DEVICE_NIC_TYPE, 0, 0, localIp), HCCL_SUCCESS);
+    ASSERT_EQ(netCtxB.Init(NicType::DEVICE_NIC_TYPE, 0, 0, localIp), HCCL_SUCCESS);
+
+    HccsRegedMemMgr mgrA(reinterpret_cast<HcclNetDevCtx>(&netCtxA));
+    HccsRegedMemMgr mgrB(reinterpret_cast<HcclNetDevCtx>(&netCtxB));
+    auto ctxA = mgrA.sharedCtx_;
+    auto ctxB = mgrB.sharedCtx_;
+    ASSERT_NE(ctxA.get(), nullptr);
+    ASSERT_NE(ctxB.get(), nullptr);
+    ASSERT_NE(ctxA.get(), ctxB.get());
+
+    auto ContainsMgr = [](const std::shared_ptr<HccsSharedTreeCtx>& ctx, HccsRegedMemMgr* mgr) {
+        return std::find(ctx->mgrs.begin(), ctx->mgrs.end(), mgr) != ctx->mgrs.end();
+    };
+
+    // 模拟改绑前状态：本实例仍登记在旧上下文实例列表中
+    ctxB->mgrs.push_back(&mgrA);
+    EXPECT_TRUE(ContainsMgr(ctxB, &mgrA));
+
+    // 伪造“本实例缓存指向另一棵树的旧上下文”
+    mgrA.sharedCtx_ = ctxB;
+    HcommMem mem{};
+    mem.type = CommMemType::COMM_MEM_TYPE_DEVICE;
+    mem.addr = reinterpret_cast<void*>(0x2C000ULL);
+    mem.size = 4096U;
+    void* handle = nullptr;
+    ASSERT_EQ(mgrA.RegisterMemory(&mem, "rebind", &handle), HCCL_SUCCESS);
+
+    // 改绑后：旧 ctx 实例列表不再包含本实例，新 ctx 恰好一条（登记前去重）
+    EXPECT_FALSE(ContainsMgr(ctxB, &mgrA));
+    EXPECT_TRUE(ContainsMgr(ctxA, &mgrA));
+    EXPECT_EQ(std::count(ctxA->mgrs.begin(), ctxA->mgrs.end(), &mgrA), 1);
+
+    // 仍绑定旧 ctx 的实例执行一次跨实例回收，不应遍历/解引用已改绑的 mgrA
+    HcommMem memParent{};
+    memParent.type = CommMemType::COMM_MEM_TYPE_DEVICE;
+    memParent.addr = reinterpret_cast<void*>(0x2D000ULL);
+    memParent.size = 4096U;
+    void* parentB = nullptr;
+    ASSERT_EQ(mgrB.RegisterMemory(&memParent, "parentB", &parentB), HCCL_SUCCESS);
+
+    HcommMem memAlias{};
+    memAlias.type = CommMemType::COMM_MEM_TYPE_DEVICE;
+    memAlias.addr = reinterpret_cast<void*>(0x2D000ULL);
+    memAlias.size = 512U;
+    void* aliasB = nullptr;
+    ASSERT_EQ(mgrB.RegisterMemory(&memAlias, "aliasB", &aliasB), HCCL_SUCCESS);
+
+    ASSERT_EQ(mgrB.UnregisterMemory(parentB), HCCL_SUCCESS);
+    ASSERT_EQ(mgrB.UnregisterMemory(aliasB), HCCL_SUCCESS);
+    EXPECT_TRUE(mgrB.allRegisteredBuffers_.empty());
+
+    EXPECT_EQ(mgrA.UnregisterMemory(handle), HCCL_SUCCESS);
 }

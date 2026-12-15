@@ -181,6 +181,15 @@ Exceptions (require review and registration in this README):
   - `AicpuTsRoceServerSocketContext::ListenSocketMapMutex/GetServerSocketMap`
     (resources/endpoints/server_socket_context/aicpu_ts_roce_server_socket_context.cc)
     — host-side listen-socket table;
+- Registered-memory shared-tree context registries (`HccsCtxMapMutex/HccsCtxMap` in
+  `resources/reged_mems/hccs_reged_mem_mgr.cc`, `PhyLocalRdmaBundleMapMu/PhyIdToLocalBufferMgrCtxMap`
+  in `resources/reged_mems/aicpu_ts_roce_reged_mem_mgr.cc`) — process-wide context keyed by
+  "shared-tree instance address / phyId" (serialization lock plus the list of live instances).
+  Current state: never-destroyed heap singletons behind narrow accessors, idempotent by tree
+  address, stale entries pruned on the next context creation; static-destruction-order UB and
+  R10 tree-touching chains are both gone. Phase 2 will promote the context to a value member of
+  the resource-tree node that owns the shared tree and delete both registries (involves first-use
+  lazy creation R2 and member declaration order R3; requires a separate review).
 - Tree-teardown flag (function-local static atomic in base_comm_mgr.cc, queried via
   `hcomm::IsResourceTreeTeardownFinished()`) — trivially destructible and safe to read
   after the tree dies; lets anchored singletons (which outlive the tree) skip

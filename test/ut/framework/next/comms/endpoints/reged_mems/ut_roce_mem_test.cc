@@ -19,6 +19,7 @@
 #include "acl/acl_rt.h"
 #include "hccp.h"
 #include <cstdint>
+#include <memory>
 #include <mockcpp/mockcpp.hpp>
 
 #define private public
@@ -160,6 +161,47 @@ TEST_F(RoceRegedMemMgrTest, ut_RoceRegedMemMgr_When_MultipleSameRange_Expect_All
     EXPECT_EQ(GetRef(*roceRegedMemMgr.localRdmaRmaBufferMgr_, parentKey), 1u);
     EXPECT_EQ(roceRegedMemMgr.UnregisterMemory(h1), HCCL_SUCCESS);
     EXPECT_EQ(GetRef(*roceRegedMemMgr.localRdmaRmaBufferMgr_, parentKey), 0u);
+    // 最后一个引用注销后，alias 记录与父条目都应被回收
+    EXPECT_TRUE(roceRegedMemMgr.allRegisteredBuffers_.empty());
+    EXPECT_TRUE(roceRegedMemMgr.handlesRecords_.empty());
+}
+
+// legacy 路径（useAllocMemBase=false）：父先注销 → 软删除；最后一个 alias 注销 → 父条目回收、父对象析构
+TEST_F(RoceRegedMemMgrTest, ut_RoceRegedMemMgr_When_LegacyUnregisterParentFirst_Expect_ParentReclaimed)
+{
+    RoceRegedMemMgr roceRegedMemMgr{reinterpret_cast<RdmaHandle>(0x1), false};
+    HcommMem mem0;
+    mem0.type = CommMemType::COMM_MEM_TYPE_DEVICE;
+    mem0.addr = reinterpret_cast<void*>(0x7000);
+    mem0.size = 4096;
+    void* parentHandle = nullptr;
+    ASSERT_EQ(roceRegedMemMgr.RegisterMemory(&mem0, "parent", &parentHandle), HCCL_SUCCESS);
+    auto* parentBuf = static_cast<Hccl::LocalRdmaRmaBuffer*>(parentHandle);
+    hccl::BufferKey<uintptr_t, u64> parentKey(
+        reinterpret_cast<uintptr_t>(parentBuf->GetAddr()), static_cast<uint64_t>(parentBuf->GetSize()));
+
+    HcommMem mem1;
+    mem1.type = CommMemType::COMM_MEM_TYPE_DEVICE;
+    mem1.addr = reinterpret_cast<void*>(0x7000);
+    mem1.size = 512;
+    void* childHandle = nullptr;
+    ASSERT_EQ(roceRegedMemMgr.RegisterMemory(&mem1, "child", &childHandle), HCCL_SUCCESS);
+    ASSERT_NE(childHandle, parentHandle);
+    std::weak_ptr<Hccl::LocalRdmaRmaBuffer> parentWeak = roceRegedMemMgr.allRegisteredBuffers_.front().first;
+
+    // 父先注销：条目软删除，父对象由 alias 保活
+    ASSERT_EQ(roceRegedMemMgr.UnregisterMemory(parentHandle), HCCL_SUCCESS);
+    EXPECT_EQ(GetRef(*roceRegedMemMgr.localRdmaRmaBufferMgr_, parentKey), 1u);
+    ASSERT_EQ(roceRegedMemMgr.allRegisteredBuffers_.size(), 2u);
+    EXPECT_TRUE(roceRegedMemMgr.allRegisteredBuffers_.front().second);
+    EXPECT_FALSE(parentWeak.expired());
+
+    // 最后一个 alias 注销：ref 归零，父条目回收、父对象析构（触发 MR 注销）
+    ASSERT_EQ(roceRegedMemMgr.UnregisterMemory(childHandle), HCCL_SUCCESS);
+    EXPECT_FALSE(roceRegedMemMgr.localRdmaRmaBufferMgr_->Find(parentKey).first);
+    EXPECT_TRUE(roceRegedMemMgr.allRegisteredBuffers_.empty());
+    EXPECT_TRUE(roceRegedMemMgr.handlesRecords_.empty());
+    EXPECT_TRUE(parentWeak.expired());
 }
 
 TEST_F(RoceRegedMemMgrTest, Ut_MemoryExport_When_MemHandleUnregistered_Expect_NotFound)

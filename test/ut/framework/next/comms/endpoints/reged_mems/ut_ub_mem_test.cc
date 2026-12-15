@@ -207,6 +207,7 @@ TEST_F(UbMemRegedMemMgrTest, ut_UbMemRegedMemMgr_When_UnregisterParentFirst_Expe
         });
     ASSERT_NE(itParent, ubMemRegedMemMgr.allRegisteredBuffers_.end());
     EXPECT_TRUE(itParent->second);
+    std::weak_ptr<Hccl::LocalIpcRmaBuffer> parentWeak = itParent->first;
 
     auto itChild = std::find_if(
         ubMemRegedMemMgr.allRegisteredBuffers_.begin(), ubMemRegedMemMgr.allRegisteredBuffers_.end(),
@@ -228,6 +229,11 @@ TEST_F(UbMemRegedMemMgrTest, ut_UbMemRegedMemMgr_When_UnregisterParentFirst_Expe
             return e.first.get() == childHandle;
         });
     EXPECT_EQ(itChild, ubMemRegedMemMgr.allRegisteredBuffers_.end());
+
+    // 最后一个引用注销时父条目一并回收，父对象析构（非 alias 走 HrtIpcDestroyMemoryName）
+    EXPECT_TRUE(ubMemRegedMemMgr.allRegisteredBuffers_.empty());
+    EXPECT_TRUE(ubMemRegedMemMgr.handlesRecords_.empty());
+    EXPECT_TRUE(parentWeak.expired());
 }
 
 // RegisterMemory: 非法入参（null addr / zero size / invalid type）→ 返回错误

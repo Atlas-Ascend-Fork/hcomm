@@ -149,6 +149,12 @@ base_comm 内不得再新增 Meyers 单例 / 函数级 static 对象 / 文件级
   - `AicpuTsRoceServerSocketContext::ListenSocketMapMutex/GetServerSocketMap`
     （resources/endpoints/server_socket_context/aicpu_ts_roce_server_socket_context.cc）——
     host 侧 listen socket 表；
+- 注册内存共享树上下文注册表（`resources/reged_mems/hccs_reged_mem_mgr.cc` 的
+  `HccsCtxMapMutex/HccsCtxMap`、`aicpu_ts_roce_reged_mem_mgr.cc` 的
+  `PhyLocalRdmaBundleMapMu/PhyIdToLocalBufferMgrCtxMap`）——按「共享树实例地址 / phyId」
+  进程级唯一的上下文（串行锁 + 活实例列表）。现状：不析构堆单例 + 窄访问器，按树地址幂等、
+  过期条目随下次新建清理，析构顺序 UB 与「析构期回调资源树」（R10）均已消除。二期上提为持有
+  共享树的资源树节点值成员并删除两处注册表（涉及首访懒建 R2、成员声明顺序 R3，须单独评审）。
 - 树亡标志（base_comm_mgr.cc 函数级 static 原子，经 `hcomm::IsResourceTreeTeardownFinished()`
   查询）——平凡可析构、树死后读取安全，供锚定单例（晚于树死）析构链判活跳过触树归还（R10）。
 - 进程退出标志（`common/process_exit_flag.h`，base_comm 内部使用）——atexit 回调置位，回调注册于

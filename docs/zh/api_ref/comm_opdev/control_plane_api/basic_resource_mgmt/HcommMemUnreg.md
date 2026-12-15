@@ -43,6 +43,8 @@ HcommResult：接口成功返回0，其他失败。
 
 - NIC插件类型的Endpoint默认不支持本接口：调用时日志中打印not supported告警。
 
+- 注销成功后`memHandle`立即失效，不得再用于任何接口；对同一句柄重复调用本接口，仓内标准实现返回非0（`HCOMM_E_NOT_FOUND`），不再具备幂等语义；NIC插件实现以插件返回码为准。
+
 - Endpoint对本接口的支持情况与其位置、protocol及芯片型号有关，具体如下。
 
    <!-- npu="950" id6 -->

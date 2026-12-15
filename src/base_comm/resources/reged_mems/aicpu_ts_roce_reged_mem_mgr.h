@@ -14,6 +14,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -25,12 +26,23 @@
 #include "remote_rdma_rma_buffer.h"
 
 namespace hcomm {
+class AicpuTsRoceRegedMemMgr;
+
+// 按 phyId 进程级共享的上下文：引用树 + 串行锁 + 同 phyId 活实例列表。
+// 树跨实例共享，而注册记录（allRegisteredBuffers_）由各实例私有，父记录回收必须跨实例；
+// 列表存裸指针，其存活由「析构时持 ctx->mu 摘除」保证（见 ~AicpuTsRoceRegedMemMgr）。
+struct AicpuTsRoceSharedTreeCtx {
+    std::shared_ptr<std::mutex> mu; // phyId 级串行锁，注册/注销/回收共用
+    std::shared_ptr<hccl::NetDevContext::LocalRdmaRmaBufferMgr> mgr;
+    std::vector<AicpuTsRoceRegedMemMgr*>
+        mgrs; // 活实例列表：容器由注册表互斥量保护，遍历期间实例存活由调用方持 ctx->mu 保证
+};
 // 本端+远端一体的组合型 mgr：只继承 LocalRegedMemMgr（避免多继承），远端接口经
 // RemoteRegedMemMgrForwarder 包装后对外暴露（见 Endpoint 的 GetRemoteRegMemMgr）。
 class AicpuTsRoceRegedMemMgr : public LocalRegedMemMgr {
 public:
     AicpuTsRoceRegedMemMgr(HcclNetDev netDev, RdmaHandle rdmaHandle);
-    ~AicpuTsRoceRegedMemMgr() override = default;
+    ~AicpuTsRoceRegedMemMgr() override;
 
     HcclResult RegisterMemory(const HcommMem* mem, const char* memTag, void** memHandle) override;
     HcclResult UnregisterMemory(void* memHandle) override;
@@ -57,10 +69,9 @@ private:
     HcclResult GetParamsFromMemDesc(
         const void* memDesc, uint32_t descLen, EndpointDesc& endpointDesc, std::string& rdmaBlob) const;
     void TrackRegisteredBuffer(const std::shared_ptr<hccl::LocalRdmaRmaBuffer>& localBuffer);
-    // 注销流程的记录清理：exportDescByBuffer_ 擦除、allRegisteredBuffers_ 按 IsInTree 判定擦除或标记、
-    // hcclBufRecords_ 移除该 handle 的条目。入参为本条注销涉及的 key 与 buffer 指针
-    void CleanupBufferRecords(
-        const void* memHandle, hccl::LocalRdmaRmaBuffer* buffer, const hccl::BufferKey<uintptr_t, u64>& ownKey);
+    // 从同 phyId 其他实例回收此前软删除的父记录（父子可能分属不同实例）
+    std::shared_ptr<hccl::LocalRdmaRmaBuffer>
+    ReclaimSoftDeletedParentEntriesOfPeers(hccl::LocalRdmaRmaBuffer* refBuffer);
 
     HcclResult GatherLocalMemDetails(std::vector<RoceMemDetails>& localOut) const;
     HcclResult AppendLocalNotifyMemDetails(std::vector<RoceMemDetails>& localOut) const;
@@ -68,6 +79,8 @@ private:
 
     HcclNetDev netDev_{nullptr};
     RdmaHandle rdmaHandle_{nullptr};
+    // 共享树上下文（按 phyId 进程级复用）：引用树 + 串行锁 + 同 phyId 活实例列表
+    std::shared_ptr<AicpuTsRoceSharedTreeCtx> ctx_{};
     std::shared_ptr<hccl::NetDevContext::LocalRdmaRmaBufferMgr> localRdmaRmaBufferMgr_{nullptr};
     std::vector<RegedBufferEntry<hccl::LocalRdmaRmaBuffer>> allRegisteredBuffers_;
     std::vector<HcclBuf> hcclBufRecords_;

@@ -46,6 +46,14 @@ extern HcommResult HcommEndpointGetDescs(int32_t userDevId, uint32_t* descNum, E
 extern HcommResult
 HcommMemReg(EndpointHandle endpointHandle, const char* memTag, const CommMem* mem, HcommMemHandle* memHandle);
 
+/**
+ * @brief 从Endpoint解除内存注册
+ * @param[in] endpointHandle Endpoint句柄
+ * @param[in] memHandle 注册内存句柄；注销成功后立即失效，不得再用于任何接口
+ * @return HcommResult 执行结果状态码；仓内标准实现下句柄未注册或重复注销返回 HCOMM_E_NOT_FOUND，
+ *         NIC插件实现以插件返回码为准
+ * @note 注销成功后不得再使用该 memHandle 调用 HcommMemExport 等接口。
+ */
 extern HcommResult HcommMemUnreg(EndpointHandle endpointHandle, HcommMemHandle memHandle);
 
 extern HcommResult

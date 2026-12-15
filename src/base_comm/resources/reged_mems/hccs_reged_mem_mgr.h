@@ -12,6 +12,7 @@
 #define HCCS_REGED_MEM_MGR_H
 
 #include <memory>
+#include <mutex>
 #include <vector>
 #include <string>
 #include "reged_mem_mgr.h"
@@ -22,6 +23,15 @@
 #include "inner/local_ipc_rma_buffer.h"
 
 namespace hcomm {
+class HccsRegedMemMgr;
+
+// 同一共享引用树可能被多个实例持有：锁与实例列表必须与树同生命周期。
+// 列表存裸指针，其存活由「析构或改绑时持 ctx->mu 摘除」保证，见 EnsureSharedCtx/~HccsRegedMemMgr。
+struct HccsSharedTreeCtx {
+    std::mutex mu; // 保护共享树与各实例的注册/注销/回收
+    std::vector<HccsRegedMemMgr*>
+        mgrs; // 同树活实例列表：容器由注册表互斥量保护，遍历期间实例存活由调用方持 ctx->mu 保证
+};
 /**
  * @note 职责：用于通信设备EndPoint的注册内存信息管理，支持基于RmaBufferMgr类的重叠内存的检测报错等。
  *       本端+远端一体的组合型 mgr：只继承 LocalRegedMemMgr（避免多继承），远端接口经
@@ -68,8 +78,17 @@ private:
     HcclResult
     AddMem(hccl::BufferKey<uintptr_t, u64>& memKey, std::shared_ptr<hccl::RemoteIpcRmaBuffer>& remoteIpcRmaBuffer);
     HcclResult DeleteMem(hccl::BufferKey<uintptr_t, u64>& memKey);
+    // 从同 NetDevContext 其他实例回收此前软删除的父记录（父子可能分属不同实例）；
+    // 传入调用方已加锁的上下文，避免重读成员拿到不同的锁
+    std::shared_ptr<hccl::LocalIpcRmaBuffer> ReclaimSoftDeletedParentEntriesOfPeers(
+        const std::shared_ptr<HccsSharedTreeCtx>& ctx, hccl::LocalIpcRmaBuffer* refBuffer);
+    // 按实际共享树地址取上下文：并发首建可能替换树，此处同步改绑并登记本实例，避免持死树的锁
+    std::shared_ptr<HccsSharedTreeCtx> EnsureSharedCtx(const std::shared_ptr<LocalIpcRmaBufferMgr>& tree) const;
 
     HcclNetDevCtx netDevCtx_{};
+    // 共享树上下文（按共享树实例进程级复用）：串行锁 + 同树活实例列表
+    mutable std::mutex sharedCtxMu_; // 保护 sharedCtx_ 的改绑（const 方法也可能触发改绑）
+    mutable std::shared_ptr<HccsSharedTreeCtx> sharedCtx_{};
     std::vector<RegedBufferEntry<hccl::LocalIpcRmaBuffer>> allRegisteredBuffers_;
     std::vector<std::shared_ptr<hccl::LocalIpcRmaBuffer>> handlesRecords_;
     // for read/write with origin addr and len

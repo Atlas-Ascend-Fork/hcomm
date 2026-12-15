@@ -45,6 +45,8 @@ HcommResult HcommMemUnreg(EndpointHandle endpointHandle, HcommMemHandle memHand
 
 - Endpoints of the NIC plugin type do not support this API by default: a "not supported" alarm is printed in the log when the API is called.
 
+- After a successful deregistration, `memHandle` becomes invalid immediately and must not be used with any API. Calling this API again with the same handle returns a non-zero value (`HCOMM_E_NOT_FOUND`) for the in-repo standard implementation and is no longer idempotent; NIC plugin implementations return whatever code the plugin reports.
+
 - Whether an endpoint supports this API depends on its location, protocol, and chip model, as described below.
 
    <!-- npu="950" id6 -->
