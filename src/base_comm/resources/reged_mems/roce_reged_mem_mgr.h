@@ -74,7 +74,7 @@ private:
 
     HcclResult
     RegisterByMemAllocAddrRange(const HcommMem& mem, const char* memTag, void** memHandle, const MemKey& allocKey);
-    HcclResult UnregisterByMemAllocAddrRange(Hccl::LocalRdmaRmaBuffer* buffer, const MemKey& allocKey);
+    HcclResult UnregisterByMemAllocAddrRange(Hccl::LocalRdmaRmaBuffer* buffer, MemKey allocKey);
 
     HcclResult AcquireAllocMr(const MemKey& allocKey, HcclMemType memType, const char* memTag, bool& createdMr);
     HcclResult ReleaseAllocMrRef(const MemKey& allocKey, uint64_t& allocRefAfter);

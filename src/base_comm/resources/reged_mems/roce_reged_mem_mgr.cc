@@ -282,7 +282,7 @@ HcclResult RoceRegedMemMgr::RegisterByMemAllocAddrRange(
     return HCCL_SUCCESS;
 }
 
-HcclResult RoceRegedMemMgr::UnregisterByMemAllocAddrRange(Hccl::LocalRdmaRmaBuffer* buffer, const MemKey& allocKey)
+HcclResult RoceRegedMemMgr::UnregisterByMemAllocAddrRange(Hccl::LocalRdmaRmaBuffer* buffer, MemKey allocKey)
 {
     CHK_PTR_NULL(buffer);
     const MemKey userKey(buffer->GetBufferInfo().first, buffer->GetBufferInfo().second);
