@@ -134,6 +134,25 @@ TEST_F(AicpuTsRoceRegedMemMgrTest, Ut_GetAllMemDetails_When_NetDevNull_Returns_E
     EXPECT_EQ(mgr.GetAllMemDetails(local, remote), HCCL_E_PTR);
 }
 
+// AIV 模式导出 buffer MR 时不追加 notify MR（GetAllMemDetails 会追加，依赖 rdmaHandle）
+TEST_F(AicpuTsRoceRegedMemMgrTest, Ut_GetAivMemDetails_When_NoBuffers_Returns_EmptyWithoutNotify)
+{
+    hccl::HcclIpAddress localIp;
+    ASSERT_EQ(localIp.SetReadableAddress("127.0.0.1"), HCCL_SUCCESS);
+    hccl::NetDevContext netCtx;
+    ASSERT_EQ(netCtx.Init(NicType::DEVICE_NIC_TYPE, 0, 0, localIp), HCCL_SUCCESS);
+
+    AicpuTsRoceRegedMemMgr mgr(reinterpret_cast<HcclNetDev>(&netCtx), nullptr);
+    std::vector<RoceMemDetails> local;
+    std::vector<RoceMemDetails> remote;
+    EXPECT_EQ(mgr.GetAivMemDetails(local, remote), HCCL_SUCCESS);
+    EXPECT_EQ(local.size(), 0U);
+    EXPECT_EQ(remote.size(), 0U);
+
+    // 对比：GetAllMemDetails 追加 notify MR 时依赖 rdmaHandle
+    EXPECT_EQ(mgr.GetAllMemDetails(local, remote), HCCL_E_PTR);
+}
+
 TEST_F(AicpuTsRoceRegedMemMgrTest, Ut_GetAllMemHandles_When_NoRecords_Returns_SUCCESS)
 {
     AicpuTsRoceRegedMemMgr mgr(nullptr, nullptr);

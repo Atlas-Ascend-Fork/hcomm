@@ -10,7 +10,7 @@
 
 #include "aicpu_ts_roce_server_socket_context.h"
 #include "log.h"
-
+#include "config/env_config.h"
 namespace hcomm {
 
 // ---- AicpuTsRoceServerSocketContext（HcclSocket 自管理路径）----
@@ -43,10 +43,44 @@ HcclResult AicpuTsRoceServerSocketContext::ServerSocketListen(const uint32_t por
     if (ReuseListenSocketIfExist(key, "reuse serverSocket")) {
         return HCCL_SUCCESS;
     }
+    return CreateListenSocketLocked(key);
+}
 
+HcclResult AicpuTsRoceServerSocketContext::ServerSocketGetListenPort(uint32_t* port)
+{
+    CHK_PTR_NULL(port);
+    std::lock_guard<std::mutex> lk(ListenSocketMapMutex());
+    if (!listenRefKeys_.empty()) {
+        *port = listenRefKeys_.front().port;
+        return HCCL_SUCCESS;
+    }
+    CHK_RET(InitEnvConfig());
+    auto ranges = GetExternalInputNpuSocketPortRange();
+    if (ranges.empty()) {
+        ranges.push_back({0U, 0U}); // Let the device allocate an ephemeral port.
+    }
+    for (const auto& range : ranges) {
+        for (uint32_t candidate = range.min; candidate <= range.max; ++candidate) {
+            const SocketMapKey key{netDevRefPhyId_, candidate};
+            if (GetServerSocketMap().count(key) != 0U) {
+                continue;
+            }
+            const HcclResult ret = CreateListenSocketLocked(key);
+            if (ret == HCCL_E_UNAVAIL) {
+                continue;
+            }
+            CHK_RET(ret);
+            *port = listenRefKeys_.back().port;
+            return HCCL_SUCCESS;
+        }
+    }
+    return HCCL_E_UNAVAIL;
+}
+HcclResult AicpuTsRoceServerSocketContext::CreateListenSocketLocked(SocketMapKey key)
+{
     std::shared_ptr<hccl::HcclSocket> newServerSocket = nullptr;
     EXCEPTION_CATCH(
-        newServerSocket = std::make_shared<hccl::HcclSocket>(static_cast<HcclNetDevCtx>(netDev_), listenPort),
+        newServerSocket = std::make_shared<hccl::HcclSocket>(static_cast<HcclNetDevCtx>(netDev_), key.port),
         return HCCL_E_PTR);
     CHK_SMART_PTR_NULL(newServerSocket);
 
@@ -62,6 +96,10 @@ HcclResult AicpuTsRoceServerSocketContext::ServerSocketListen(const uint32_t por
         return ret;
     }
 
+    key.port = newServerSocket->GetLocalPort();
+    if (key.port == 0U || key.port >= HCCL_INVALID_PORT) {
+        return HCCL_E_NETWORK;
+    }
     auto& serverSocketMap = GetServerSocketMap();
     serverSocketMap[key] = AicpuTsListenSocketSlot{newServerSocket, 1U};
     listenRefKeys_.push_back(key);

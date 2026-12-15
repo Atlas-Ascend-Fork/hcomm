@@ -58,8 +58,7 @@ public:
     ~AicpuTsRoceServerSocketContext() override; // 析构释放本实例持有的监听引用（ReleaseListenSocketRefs）
     HcclResult
     ServerSocketListen(const uint32_t port) override; // 默认端口 kDefaultAicpuTsRocePort；ReuseListenSocketIfExist 复用
-    // ServerSocketStopListen/ServerSocketGetListenPort 迁移前（Endpoint 时期）未覆写，
-    // 继承基类默认 HCCL_E_NOT_SUPPORT，保持迁移前对外行为
+    HcclResult ServerSocketGetListenPort(uint32_t* port) override;
 
     // ---- 数据面方法（调用方改经本 context 访问）----
     HcclResult GetSocket(uint32_t port, const std::string& tag, std::shared_ptr<hccl::HcclSocket>& outConnected) const;
@@ -80,6 +79,7 @@ public:
     uint32_t GetNetDevRefPhyId() const { return netDevRefPhyId_; }
 
 private:
+    HcclResult CreateListenSocketLocked(SocketMapKey key);
     bool ReuseListenSocketIfExist(const SocketMapKey& key, const char* logPrefix);
 
     HcclNetDev netDev_;

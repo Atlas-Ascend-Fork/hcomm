@@ -77,12 +77,14 @@ private:
     void SetTransportParam(hccl::TransportPara& para) const;
     HcclResult BuildHcclChannelHccsRes(HcclChannelHccsRes& channelHccsRes);
     void TransportDeInit();
-    void DisableMemAccess() const;
+    void DisableMemAccess();
     void DestroyConnection();
     void DisableP2P();
 
     // --------------------- 转换参数 ---------------------
     bool serverInited_{false};
+    bool memAccessEnabled_{false};
+    std::vector<hccl::BufferKey<uintptr_t, u64>> remoteIpcOpenedKeys_;
 
     // --------------------- 具体成员 ---------------------
     AicpuTsChannelEntity aicpuTsEntity_;

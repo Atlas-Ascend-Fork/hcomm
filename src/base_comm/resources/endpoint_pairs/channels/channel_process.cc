@@ -1595,7 +1595,28 @@ HcclResult ChannelProcess::ChannelUpdateKernelLaunch(
 HcclResult ChannelProcess::ChannelBuildDeviceEntity(ChannelHandle channelHandle, uint64_t* devChannelEntity)
 {
     CHK_PTR_NULL(devChannelEntity);
+    // AIV 通道在 Create 阶段已完成 device 实体预分配：入参可能是 host 句柄（D2H 映射得到 device 实体），
+    // 也可能已是 device 实体句柄。此处需在加锁前查询，避免与 WithChannelByHandleLocked 内的全局表锁重入。
+    ChannelHandle preAllocDeviceHandle = 0;
+    ChannelHandle resolvedHostHandle = 0;
+    if (ResolveUserHandleToHost(channelHandle, resolvedHostHandle) == HcclResult::HCCL_SUCCESS
+        && resolvedHostHandle != channelHandle) {
+        preAllocDeviceHandle = channelHandle;
+    } else {
+        (void)ResolveHostHandleToDevice(channelHandle, preAllocDeviceHandle);
+    }
     return WithChannelByHandleLocked(channelHandle, [&](Channel& channel) -> HcclResult {
+        if (dynamic_cast<IAivHostEntitySource*>(&channel) != nullptr) {
+            // 入参为 device 实体句柄时 preAllocDeviceHandle 即其自身，属合法场景；仅无预分配地址时报错
+            if (preAllocDeviceHandle == 0) {
+                HCCL_ERROR(
+                    "[ChannelProcess::%s] AIV channel pre-allocated device entity not found, userHandle[0x%llx].",
+                    __func__, static_cast<unsigned long long>(channelHandle));
+                return HcclResult::HCCL_E_INTERNAL;
+            }
+            *devChannelEntity = static_cast<uint64_t>(preAllocDeviceHandle);
+            return HcclResult::HCCL_SUCCESS;
+        }
         if (auto* roceV2 = dynamic_cast<AivRoceHostLocChannel*>(&channel); roceV2 != nullptr) {
             return roceV2->BuildAndGetDevChannelEntity(devChannelEntity);
         }

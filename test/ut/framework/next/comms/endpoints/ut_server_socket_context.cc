@@ -31,6 +31,7 @@
 #include "ip_address.h"
 #include "port.h"
 #include "hcomm_res_defs.h"
+#include "config/env_config.h"
 
 using namespace hcomm;
 
@@ -306,15 +307,15 @@ TEST_F(ServerSocketContextTest, Ut_HostSocketOps_When_CommAddrConvertFailed_Expe
 }
 
 // TC-AicpuTsRoceServerSocketContext_StopListen/GetListenPort-001:
-// AicpuTsRoce 迁移前（Endpoint 时期）仅覆写 Listen，StopListen/GetListenPort 走基类默认 NOT_SUPPORT，
-// 迁移恢复后子类不再 override，经基类默认保持迁移前对外行为
-TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceStopListenGetListenPort_When_InheritBaseDefault_Expect_NotSupport)
+// StopListen 未覆写，仍走基类默认 NOT_SUPPORT；GetListenPort 已由子类实现（自动分配端口并建立监听 socket），
+// 本用例构造时 netDev 为空，无法创建 HcclSocket，返回 E_PTR。
+TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceStopListenGetListenPort_WhenNetDevNull_Expect_NotSupportAndPtr)
 {
     AicpuTsRoceServerSocketContext ctx(nullptr, 0U);
     EXPECT_EQ(ctx.ServerSocketStopListen(16666U), HCCL_E_NOT_SUPPORT);
 
     uint32_t port = 0;
-    EXPECT_EQ(ctx.ServerSocketGetListenPort(&port), HCCL_E_NOT_SUPPORT);
+    EXPECT_EQ(ctx.ServerSocketGetListenPort(&port), HCCL_E_PTR);
 }
 
 // TC-AicpuTsHccsServerSocketContext_GetListenPort-001:
@@ -326,4 +327,228 @@ TEST_F(ServerSocketContextTest, Ut_AicpuTsHccsGetListenPort_When_InheritBaseDefa
 
     uint32_t port = 0;
     EXPECT_EQ(ctx.ServerSocketGetListenPort(&port), HCCL_E_NOT_SUPPORT);
+}
+
+// ==================== AicpuTsRoceServerSocketContext（HcclSocket 自管理路径）覆盖率补充 ====================
+// HcclSocket(netDevCtx, port) 构造仅存指针不 deref，netDev 传假非空指针即可走 CreateListenSocketLocked 全路径
+// （Init 内 CHK_PTR_NULL(netDevCtx_) 是 nullptr 返回 E_PTR 的来源）；Init/Listen/GetLocalPort/Accept/AddWhiteList
+// 均为非虚成员函数，MOCKER_CPP 有先例（HcclSocket::GetStatus）。
+// 静态 serverSocketMap 跨用例共享：统一用独立 phyId=UT_AICTS_PHY_ID 并在每用例开头清理，避免相互干扰。
+
+namespace {
+constexpr uint32_t UT_AICTS_PHY_ID = 7U; // 独立 phyId，Host/Device 走 ServerSocketMgr 路径不触碰本静态 map
+constexpr uint32_t UT_AICTS_LISTEN_PORT = 26001U; // Listen 请求端口
+constexpr uint32_t UT_AICTS_LOCAL_PORT
+    = 26002U; // GetLocalPort 桩返回值（覆盖 CreateListenSocketLocked 内 key.port 回填）
+
+const std::vector<HcclSocketPortRange>& StubNpuSocketPortRangesEmpty()
+{
+    static const std::vector<HcclSocketPortRange> rangesEmpty{};
+    return rangesEmpty;
+}
+
+// HcclSocket 数据面方法统一 mock：Init/Listen/GetLocalPort（Listen() 与 Listen(u32) 重载，须 static_cast 消歧）；
+// localPort 参数化供"回填端口无效"分支用例注入 0，避免对 GetLocalPort 重复打桩（先注册桩优先生效）
+void SetupAicpuTsRoceSocketMocks(
+    HcclResult initRet = HCCL_SUCCESS, HcclResult listenRet = HCCL_SUCCESS, uint32_t localPort = UT_AICTS_LOCAL_PORT)
+{
+    MOCKER_CPP(&hccl::HcclSocket::Init).stubs().will(returnValue(initRet));
+    MOCKER_CPP(static_cast<HcclResult (hccl::HcclSocket::*)()>(&hccl::HcclSocket::Listen))
+        .stubs()
+        .will(returnValue(listenRet));
+    MOCKER_CPP(&hccl::HcclSocket::GetLocalPort).stubs().will(returnValue(localPort));
+}
+
+void ClearAicpuTsRoceServerSocketMap() { AicpuTsRoceServerSocketContext::GetServerSocketMap().clear(); }
+} // namespace
+
+// TC-AicpuTsRoceServerSocketContext_Listen-001: 全新 key 时创建监听 socket 成功
+TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceListen_When_FreshKey_Expect_CreateSuccess)
+{
+    ClearAicpuTsRoceServerSocketMap();
+    SetupAicpuTsRoceSocketMocks();
+    AicpuTsRoceServerSocketContext ctx(reinterpret_cast<HcclNetDev>(0x1U), UT_AICTS_PHY_ID);
+
+    EXPECT_EQ(ctx.ServerSocketListen(UT_AICTS_LISTEN_PORT), HCCL_SUCCESS);
+    // CreateListenSocketLocked 以 GetLocalPort 回填 key.port 后写入静态 map
+    EXPECT_EQ(ctx.GetServerSocketMap().count({UT_AICTS_PHY_ID, UT_AICTS_LOCAL_PORT}), 1U);
+    EXPECT_EQ(ctx.listenRefKeys_.size(), 1U);
+    EXPECT_EQ(ctx.listenRefKeys_.front().port, UT_AICTS_LOCAL_PORT);
+    EXPECT_TRUE(ctx.HasListenSocketRef());
+}
+
+// TC-AicpuTsRoceServerSocketContext_Listen-002: port=0 走默认端口 kDefaultAicpuTsRocePort
+TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceListen_When_PortZero_Expect_UseDefaultPort)
+{
+    ClearAicpuTsRoceServerSocketMap();
+    SetupAicpuTsRoceSocketMocks();
+    AicpuTsRoceServerSocketContext ctx(reinterpret_cast<HcclNetDev>(0x1U), UT_AICTS_PHY_ID);
+
+    EXPECT_EQ(ctx.ServerSocketListen(0U), HCCL_SUCCESS);
+    EXPECT_EQ(ctx.GetServerSocketMap().count({UT_AICTS_PHY_ID, UT_AICTS_LOCAL_PORT}), 1U);
+}
+
+// TC-AicpuTsRoceServerSocketContext_Listen-003: key 已存在时复用监听 socket（refCount 递增，不新建）
+TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceListen_When_KeyExists_Expect_ReuseAndRefCountInc)
+{
+    ClearAicpuTsRoceServerSocketMap();
+    SetupAicpuTsRoceSocketMocks();
+    AicpuTsRoceServerSocketContext ctx(reinterpret_cast<HcclNetDev>(0x1U), UT_AICTS_PHY_ID);
+
+    // 首次 Listen 后 map 键被 GetLocalPort 回填为 {phy, 26002}，复用请求须与回填键一致才会命中
+    EXPECT_EQ(ctx.ServerSocketListen(UT_AICTS_LISTEN_PORT), HCCL_SUCCESS);
+    EXPECT_EQ(ctx.ServerSocketListen(UT_AICTS_LOCAL_PORT), HCCL_SUCCESS);
+    const auto& sockMap = ctx.GetServerSocketMap();
+    const auto it = sockMap.find({UT_AICTS_PHY_ID, UT_AICTS_LOCAL_PORT});
+    ASSERT_NE(it, sockMap.end());
+    EXPECT_EQ(it->second.refCount, 2U);       // 首建 1 + 复用递增 1
+    EXPECT_EQ(ctx.listenRefKeys_.size(), 2U); // 首建 + 复用各登记一条引用
+}
+
+// TC-AicpuTsRoceServerSocketContext_Listen-004: HcclSocket::Init 失败时转发错误码
+TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceListen_When_SocketInitFails_Expect_ReturnError)
+{
+    ClearAicpuTsRoceServerSocketMap();
+    SetupAicpuTsRoceSocketMocks(HCCL_E_INTERNAL, HCCL_SUCCESS);
+    AicpuTsRoceServerSocketContext ctx(reinterpret_cast<HcclNetDev>(0x1U), UT_AICTS_PHY_ID);
+
+    EXPECT_EQ(ctx.ServerSocketListen(UT_AICTS_LISTEN_PORT), HCCL_E_INTERNAL);
+    EXPECT_EQ(ctx.GetServerSocketMap().size(), 0U); // 失败路径不写入静态 map
+}
+
+// TC-AicpuTsRoceServerSocketContext_Listen-005: HcclSocket::Listen 失败时转发错误码
+TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceListen_When_SocketListenFails_Expect_ReturnError)
+{
+    ClearAicpuTsRoceServerSocketMap();
+    SetupAicpuTsRoceSocketMocks(HCCL_SUCCESS, HCCL_E_INTERNAL);
+    AicpuTsRoceServerSocketContext ctx(reinterpret_cast<HcclNetDev>(0x1U), UT_AICTS_PHY_ID);
+
+    EXPECT_EQ(ctx.ServerSocketListen(UT_AICTS_LISTEN_PORT), HCCL_E_INTERNAL);
+    EXPECT_EQ(ctx.GetServerSocketMap().size(), 0U);
+}
+
+// TC-AicpuTsRoceServerSocketContext_Listen-006: GetLocalPort 回填端口无效（0）返回 E_NETWORK
+TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceListen_When_LocalPortInvalid_Expect_ReturnNetwork)
+{
+    ClearAicpuTsRoceServerSocketMap();
+    // localPort 参数化注入 0：同一函数不可重复打桩（先注册的桩优先生效，二次打桩被忽略）
+    SetupAicpuTsRoceSocketMocks(HCCL_SUCCESS, HCCL_SUCCESS, 0U);
+    AicpuTsRoceServerSocketContext ctx(reinterpret_cast<HcclNetDev>(0x1U), UT_AICTS_PHY_ID);
+
+    EXPECT_EQ(ctx.ServerSocketListen(UT_AICTS_LISTEN_PORT), HCCL_E_NETWORK);
+    EXPECT_EQ(ctx.GetServerSocketMap().size(), 0U);
+}
+
+// TC-AicpuTsRoceServerSocketContext_GetListenPort-002: 已持有监听引用时直接返回缓存端口
+TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceGetListenPort_When_AlreadyListened_Expect_ReturnCachedPort)
+{
+    ClearAicpuTsRoceServerSocketMap();
+    SetupAicpuTsRoceSocketMocks();
+    AicpuTsRoceServerSocketContext ctx(reinterpret_cast<HcclNetDev>(0x1U), UT_AICTS_PHY_ID);
+    ASSERT_EQ(ctx.ServerSocketListen(UT_AICTS_LISTEN_PORT), HCCL_SUCCESS);
+
+    uint32_t port = 0;
+    EXPECT_EQ(ctx.ServerSocketGetListenPort(&port), HCCL_SUCCESS);
+    EXPECT_EQ(port, UT_AICTS_LOCAL_PORT);
+}
+
+// TC-AicpuTsRoceServerSocketContext_GetListenPort-003: port 出参为空返回 E_PTR
+TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceGetListenPort_When_PortNull_Expect_ReturnPtrError)
+{
+    AicpuTsRoceServerSocketContext ctx(nullptr, UT_AICTS_PHY_ID);
+    EXPECT_EQ(ctx.ServerSocketGetListenPort(nullptr), HCCL_E_PTR);
+}
+
+// TC-AicpuTsRoceServerSocketContext_GetListenPort-004: 端口范围候选全部被占用返回 E_UNAVAIL
+TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceGetListenPort_When_AllCandidatesOccupied_Expect_ReturnUnavail)
+{
+    ClearAicpuTsRoceServerSocketMap();
+    // 端口范围置空触发 {0,0} 临时端口候选；预占 {phy,0} 使唯一候选 continue，走到 E_UNAVIL
+    MOCKER(GetExternalInputNpuSocketPortRange).stubs().will(invoke(StubNpuSocketPortRangesEmpty));
+    AicpuTsRoceServerSocketContext ctx(nullptr, UT_AICTS_PHY_ID);
+    ctx.GetServerSocketMap()[{UT_AICTS_PHY_ID, 0U}] = AicpuTsListenSocketSlot{nullptr, 0U};
+
+    uint32_t port = 0;
+    EXPECT_EQ(ctx.ServerSocketGetListenPort(&port), HCCL_E_UNAVAIL);
+}
+
+// TC-AicpuTsRoceServerSocketContext_Dtor-001: 释放监听引用（含 key 不存在与 refCount 归零 erase 两个分支）
+TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceReleaseRefs_When_MixedKeys_Expect_EraseAndSkipNotFound)
+{
+    ClearAicpuTsRoceServerSocketMap();
+    SetupAicpuTsRoceSocketMocks();
+    AicpuTsRoceServerSocketContext ctx(reinterpret_cast<HcclNetDev>(0x1U), UT_AICTS_PHY_ID);
+    ASSERT_EQ(ctx.ServerSocketListen(UT_AICTS_LISTEN_PORT), HCCL_SUCCESS);
+    // 手动登记一条 map 中不存在的 key，覆盖 ReleaseListenSocketRefs 的 not found continue 分支
+    ctx.listenRefKeys_.push_back({UT_AICTS_PHY_ID, 65535U});
+
+    ctx.ReleaseListenSocketRefs();
+    // refCount 1->0 触发 erase；not found key 跳过。
+    // 实现不在释放时复位 hasListenSocketRef_（标记语义为"曾持有引用"），故不断言其值
+    EXPECT_EQ(ctx.GetServerSocketMap().count({UT_AICTS_PHY_ID, UT_AICTS_LOCAL_PORT}), 0U);
+    EXPECT_TRUE(ctx.listenRefKeys_.empty());
+}
+
+// TC-AicpuTsRoceServerSocketContext_AddWhiteList-001: 白名单为空返回 E_PARA
+TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceAddWhiteList_When_EmptyInfos_Expect_ReturnPara)
+{
+    AicpuTsRoceServerSocketContext ctx(nullptr, UT_AICTS_PHY_ID);
+    EXPECT_EQ(ctx.AddListenSocketWhiteList(UT_AICTS_LOCAL_PORT, {}), HCCL_E_PARA);
+}
+
+// TC-AicpuTsRoceServerSocketContext_AddWhiteList-002: 无对应监听 socket 返回 E_NOT_FOUND
+TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceAddWhiteList_When_NoListenSocket_Expect_ReturnNotFound)
+{
+    ClearAicpuTsRoceServerSocketMap();
+    AicpuTsRoceServerSocketContext ctx(nullptr, UT_AICTS_PHY_ID);
+    const std::vector<SocketWlistInfo> infos{SocketWlistInfo{}};
+
+    EXPECT_EQ(ctx.AddListenSocketWhiteList(UT_AICTS_LOCAL_PORT, infos), HCCL_E_NOT_FOUND);
+}
+
+// TC-AicpuTsRoceServerSocketContext_AddWhiteList-003: 正常下发白名单到监听 socket
+TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceAddWhiteList_When_Ok_Expect_CallSocketAddWhiteList)
+{
+    ClearAicpuTsRoceServerSocketMap();
+    SetupAicpuTsRoceSocketMocks();
+    AicpuTsRoceServerSocketContext ctx(reinterpret_cast<HcclNetDev>(0x1U), UT_AICTS_PHY_ID);
+    ASSERT_EQ(ctx.ServerSocketListen(UT_AICTS_LISTEN_PORT), HCCL_SUCCESS);
+    MOCKER_CPP(&hccl::HcclSocket::AddWhiteList).stubs().will(returnValue(HCCL_SUCCESS));
+
+    const std::vector<SocketWlistInfo> infos{SocketWlistInfo{}};
+    EXPECT_EQ(ctx.AddListenSocketWhiteList(UT_AICTS_LOCAL_PORT, infos), HCCL_SUCCESS);
+}
+
+// TC-AicpuTsRoceServerSocketContext_GetSocket-001: 构造数据 socket 并 Init 成功
+TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceGetSocket_When_InitOk_Expect_ReturnSuccess)
+{
+    SetupAicpuTsRoceSocketMocks();
+    AicpuTsRoceServerSocketContext ctx(reinterpret_cast<HcclNetDev>(0x1U), UT_AICTS_PHY_ID);
+
+    std::shared_ptr<hccl::HcclSocket> out;
+    EXPECT_EQ(ctx.GetSocket(0U, "ut-tag", out), HCCL_SUCCESS);
+    EXPECT_NE(out, nullptr);
+}
+
+// TC-AicpuTsRoceServerSocketContext_AcceptDataSocket-001: 无对应监听 socket 返回 E_NOT_FOUND
+TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceAcceptDataSocket_When_NoListenSocket_Expect_ReturnNotFound)
+{
+    ClearAicpuTsRoceServerSocketMap();
+    AicpuTsRoceServerSocketContext ctx(nullptr, UT_AICTS_PHY_ID);
+    std::shared_ptr<hccl::HcclSocket> out;
+
+    EXPECT_EQ(ctx.AcceptDataSocket(UT_AICTS_LOCAL_PORT, "ut-tag", out, 100U), HCCL_E_NOT_FOUND);
+}
+
+// TC-AicpuTsRoceServerSocketContext_AcceptDataSocket-002: 正常经监听 socket Accept
+TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceAcceptDataSocket_When_Ok_Expect_CallSocketAccept)
+{
+    ClearAicpuTsRoceServerSocketMap();
+    SetupAicpuTsRoceSocketMocks();
+    AicpuTsRoceServerSocketContext ctx(reinterpret_cast<HcclNetDev>(0x1U), UT_AICTS_PHY_ID);
+    ASSERT_EQ(ctx.ServerSocketListen(UT_AICTS_LISTEN_PORT), HCCL_SUCCESS);
+    MOCKER_CPP(&hccl::HcclSocket::Accept).stubs().will(returnValue(HCCL_SUCCESS));
+
+    std::shared_ptr<hccl::HcclSocket> out;
+    EXPECT_EQ(ctx.AcceptDataSocket(UT_AICTS_LOCAL_PORT, "ut-tag", out, 100U), HCCL_SUCCESS);
 }

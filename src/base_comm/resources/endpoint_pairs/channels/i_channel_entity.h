@@ -33,9 +33,10 @@ public:
         (void)devChannelPtr;
         return HCCL_E_NOT_SUPPORT;
     }
-    virtual HcclResult PreAllocChannelEntityToDevice(void** devChannelPtr)
+    virtual HcclResult PreAllocChannelEntityToDevice(void** devChannelPtr, uint32_t maxRemoteBufferNum = 0)
     {
         (void)devChannelPtr;
+        (void)maxRemoteBufferNum;
         return HCCL_E_NOT_SUPPORT;
     }
     virtual HcclResult FillChannelEntityToDevice() { return HCCL_E_NOT_SUPPORT; }

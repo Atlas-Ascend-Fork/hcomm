@@ -10,6 +10,7 @@
 
 #include "gtest/gtest.h"
 #include "mockcpp/mokc.h"
+#include <cstring>
 #include <mockcpp/mockcpp.hpp>
 #include "hcomm_adapter_hccp.h"
 #include "adapter_error_manager_pub.h"
@@ -800,4 +801,123 @@ TEST_F(HcommAdapterHccpTest, Ut_HccpNotifyDfxSnapshot_When_Reset_Expect_StateCle
     HccpResetDfxSnapshot(0);
     HccpResetDfxSnapshot(1);
     HccpResetDfxSnapshot(2);
+}
+
+namespace {
+int NicIfNumStub(struct RaGetIfattr* attr, unsigned int* num)
+{
+    EXPECT_NE(attr, nullptr);
+    EXPECT_NE(num, nullptr);
+    EXPECT_EQ(attr->phyId, 3U);
+    EXPECT_EQ(attr->nicPosition, static_cast<unsigned int>(NETWORK_OFFLINE));
+    EXPECT_FALSE(attr->isAll);
+    *num = 2U;
+    return 0;
+}
+
+int NicIfAddrsStub(struct RaGetIfattr* attr, struct InterfaceInfo infoList[], unsigned int* num)
+{
+    EXPECT_NE(attr, nullptr);
+    EXPECT_NE(infoList, nullptr);
+    EXPECT_NE(num, nullptr);
+    if (*num < 2U) {
+        return -1;
+    }
+    infoList[0].family = AF_INET;
+    infoList[0].scopeId = 5;
+    infoList[0].ifaddr.ip.addr.s_addr = htonl(0xC0A80301U);
+    memcpy(infoList[0].ifname, "eth0", 4);
+    infoList[1].family = AF_INET6;
+    infoList[1].scopeId = 6;
+    infoList[1].ifaddr.ip.addr6.s6_addr[15] = 2U;
+    memcpy(infoList[1].ifname, "eth1", 4);
+    *num = 2U;
+    return 0;
+}
+
+int NicIfNumZeroStub(struct RaGetIfattr* attr, unsigned int* num)
+{
+    (void)attr;
+    *num = 0U;
+    return 0;
+}
+
+int NicIfNumFailStub(struct RaGetIfattr* attr, unsigned int* num)
+{
+    (void)attr;
+    (void)num;
+    return -1;
+}
+
+int NicIfAddrsFailStub(struct RaGetIfattr* attr, struct InterfaceInfo infoList[], unsigned int* num)
+{
+    (void)attr;
+    (void)infoList;
+    (void)num;
+    return -1;
+}
+
+int NicIfAddrsEmptyStub(struct RaGetIfattr* attr, struct InterfaceInfo infoList[], unsigned int* num)
+{
+    (void)attr;
+    (void)infoList;
+    *num = 0U;
+    return 0;
+}
+} // namespace
+
+TEST_F(HcommAdapterHccpTest, Ut_GetDeviceNicIfAddrs_When_Ipv4AndIpv6_Expect_Success)
+{
+    MOCKER(RaGetIfnum).stubs().will(invoke(NicIfNumStub));
+    MOCKER(RaGetIfaddrs).stubs().will(invoke(NicIfAddrsStub));
+
+    std::vector<DeviceNicIfAddr> nicAddrs;
+    EXPECT_EQ(GetDeviceNicIfAddrs(3U, nicAddrs), HCCL_SUCCESS);
+    ASSERT_EQ(nicAddrs.size(), 2U);
+    EXPECT_EQ(nicAddrs[0].family, AF_INET);
+    EXPECT_EQ(nicAddrs[0].scopeId, 5);
+    EXPECT_EQ(nicAddrs[0].ip.addr.s_addr, htonl(0xC0A80301U));
+    EXPECT_EQ(nicAddrs[0].ifName, "eth0");
+    EXPECT_EQ(nicAddrs[1].family, AF_INET6);
+    EXPECT_EQ(nicAddrs[1].scopeId, 6);
+    EXPECT_EQ(nicAddrs[1].ip.addr6.s6_addr[15], 2U);
+    EXPECT_EQ(nicAddrs[1].ifName, "eth1");
+}
+
+TEST_F(HcommAdapterHccpTest, Ut_GetDeviceNicIfAddrs_When_NoNicIp_Expect_E_NOT_FOUND)
+{
+    MOCKER(RaGetIfnum).stubs().will(invoke(NicIfNumZeroStub));
+
+    std::vector<DeviceNicIfAddr> nicAddrs;
+    EXPECT_EQ(GetDeviceNicIfAddrs(3U, nicAddrs), HCCL_E_NOT_FOUND);
+    EXPECT_TRUE(nicAddrs.empty());
+}
+
+TEST_F(HcommAdapterHccpTest, Ut_GetDeviceNicIfAddrs_When_RaGetIfnumFails_Expect_E_NOT_SUPPORT)
+{
+    MOCKER(RaGetIfnum).stubs().will(invoke(NicIfNumFailStub));
+
+    std::vector<DeviceNicIfAddr> nicAddrs;
+    EXPECT_EQ(GetDeviceNicIfAddrs(3U, nicAddrs), HCCL_E_NOT_SUPPORT);
+    EXPECT_TRUE(nicAddrs.empty());
+}
+
+TEST_F(HcommAdapterHccpTest, Ut_GetDeviceNicIfAddrs_When_RaGetIfaddrsFails_Expect_E_NETWORK)
+{
+    MOCKER(RaGetIfnum).stubs().will(invoke(NicIfNumStub));
+    MOCKER(RaGetIfaddrs).stubs().will(invoke(NicIfAddrsFailStub));
+
+    std::vector<DeviceNicIfAddr> nicAddrs;
+    EXPECT_EQ(GetDeviceNicIfAddrs(3U, nicAddrs), HCCL_E_NETWORK);
+    EXPECT_TRUE(nicAddrs.empty());
+}
+
+TEST_F(HcommAdapterHccpTest, Ut_GetDeviceNicIfAddrs_When_QueryReturnsZero_Expect_E_NOT_FOUND)
+{
+    MOCKER(RaGetIfnum).stubs().will(invoke(NicIfNumStub));
+    MOCKER(RaGetIfaddrs).stubs().will(invoke(NicIfAddrsEmptyStub));
+
+    std::vector<DeviceNicIfAddr> nicAddrs;
+    EXPECT_EQ(GetDeviceNicIfAddrs(3U, nicAddrs), HCCL_E_NOT_FOUND);
+    EXPECT_TRUE(nicAddrs.empty());
 }

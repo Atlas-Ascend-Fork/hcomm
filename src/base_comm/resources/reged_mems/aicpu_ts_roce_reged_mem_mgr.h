@@ -54,6 +54,8 @@ public:
     HcclResult GetAllMemHandles(void** memHandles, uint32_t* memHandleNum) override;
 
     HcclResult GetAllMemDetails(std::vector<RoceMemDetails>& localOut, std::vector<RoceMemDetails>& remoteOut) const;
+    // AIV 模式：仅导出注册 buffer 的 MR 信息，不含 notify MR。
+    HcclResult GetAivMemDetails(std::vector<RoceMemDetails>& localOut, std::vector<RoceMemDetails>& remoteOut) const;
 
 private:
     using RemoteRdmaRmaBufferMgr

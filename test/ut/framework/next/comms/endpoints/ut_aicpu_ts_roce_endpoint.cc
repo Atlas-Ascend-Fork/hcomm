@@ -380,6 +380,31 @@ TEST_F(AicpuTsRoceEndpointTest, Ut_Init_DeviceRoce_WhenDepsMocked_Returns_SUCCES
     ASSERT_EQ(ep.Init(), HCCL_SUCCESS);
 }
 
+TEST_F(AicpuTsRoceEndpointTest, Ut_Init_When_EndpointDescPhyIdMismatch_Expect_OverwriteWithDevicePhyId)
+{
+    MOCKER(hrtGetDevice).stubs().with(mockcpp::any()).will(invoke(StubHrtGetDeviceWriteZeroEp));
+    constexpr u32 devicePhyId = 7U;
+    MOCKER(hrtGetDevicePhyIdByIndex)
+        .stubs()
+        .with(mockcpp::any(), outBound(devicePhyId))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER(HcclNetDevOpen).stubs().will(invoke(StubHcclNetDevOpenForEp));
+    MOCKER(HcclNetDevClose).stubs().will(invoke(StubHcclNetDevCloseForEp));
+    MOCKER_CPP(&hccl::NetworkManager::CreateRdmaHandle).stubs().will(invoke(StubCreateRdmaHandleEp));
+    MOCKER_CPP(&hccl::NetworkManager::GetRdmaHandleByIpAddr).stubs().will(invoke(StubGetRdmaHandleByIpAddrEp));
+
+    EndpointDesc desc{};
+    desc.protocol = COMM_PROTOCOL_ROCE;
+    desc.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    desc.loc.device.devPhyId = 0xFFU;
+    desc.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    ASSERT_EQ(inet_pton(AF_INET, "10.10.10.50", &desc.commAddr.addr), 1);
+
+    AicpuTsRoceEndpoint ep(desc);
+    ASSERT_EQ(ep.Init(), HCCL_SUCCESS);
+    EXPECT_EQ(ep.GetEndpointDesc().loc.device.devPhyId, devicePhyId);
+}
+
 TEST_F(AicpuTsRoceEndpointTest, Ut_ServerSocketListen_WhenReuse_Returns_SUCCESS)
 {
     EndpointDesc desc{};

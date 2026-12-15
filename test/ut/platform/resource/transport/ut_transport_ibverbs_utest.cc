@@ -264,3 +264,40 @@ TEST_F(TransportIbverbs_UT, TxPayLoad_ConstructPayLoadWqeSuccess)
     EXPECT_EQ(ret, HCCL_SUCCESS);
     GlobalMockObject::verify();
 }
+
+HcclResult StubHrtRaAiQpCreate(
+    u32 phyId, RdmaHandle rdmaHandle, struct QpExtAttrs* attrs, struct AiQpInfo* info, QpHandle& qpHandle)
+{
+    static u64 stubQpHandle = 0;
+    qpHandle = reinterpret_cast<void*>(&stubQpHandle);
+    return HCCL_SUCCESS;
+}
+
+HcclResult StubHrtRaGetQpAttr(QpHandle qpHandle, struct QpAttr* attr)
+{
+    static u32 qpn = 1;
+    attr->qpn = qpn++;
+    return HCCL_SUCCESS;
+}
+
+// 覆盖 AIV 直驱场景：machinePara.aivCqCstm=true 时 CreateOneQp 走 NORMAL QP 分支并回填 cqCstm
+TEST_F(TransportIbverbs_UT, CreateOneQp_WhenAivCqCstm_ExpectSuccess)
+{
+    machinePara.qpMode = QPMode::NORMAL;
+    machinePara.aivCqCstm = true;
+
+    MOCKER(hrtRaAiQpCreate).stubs().will(invoke(StubHrtRaAiQpCreate));
+    MOCKER(hrtRaGetQpAttr).stubs().will(invoke(StubHrtRaGetQpAttr));
+    MOCKER(hrtRaSetQpAttrQos).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtRaSetQpAttrTimeOut).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtRaSetQpAttrRetryCnt).stubs().will(returnValue(HCCL_SUCCESS));
+
+    std::shared_ptr<TransportIbverbs> ibverbs
+        = std::make_shared<TransportIbverbs>(dispatcher, notifyPool, machinePara, timeout);
+
+    QpHandle qpHandle = nullptr;
+    AiQpInfo aiQpInfo;
+    HcclResult ret = ibverbs->CreateOneQp(NORMAL_QP_MODE, 1, qpHandle, aiQpInfo, false, 0);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_NE(qpHandle, nullptr);
+}

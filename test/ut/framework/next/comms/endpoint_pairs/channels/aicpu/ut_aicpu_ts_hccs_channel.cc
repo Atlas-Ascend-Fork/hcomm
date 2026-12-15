@@ -158,3 +158,80 @@ TEST_F(AicpuTsHccsChannelTest, Ut_BuildSocket_WhenModeNone_Expect_NoOpSuccess)
     EXPECT_EQ(ch.socket_, nullptr);             // 未注入不受影响
     EXPECT_EQ(ch.local_.serverSocket, nullptr); // 不建监听 socket
 }
+
+// ===================== DisableMemAccess 守卫用例 =====================
+// 未成功 Enable 的 Channel 析构时不得 Close 共享 IPC；成功 Enable 的恰好 Close 一次
+
+TEST_F(AicpuTsHccsChannelTest, Ut_DisableMemAccess_WhenNotEnabled_Expect_NoClose)
+{
+    EndpointDesc epDesc{};
+    epDesc.protocol = COMM_PROTOCOL_HCCS;
+    epDesc.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    epDesc.loc.device.devPhyId = 3;
+    StubAicpuTsHccsEndpoint stubEp(epDesc);
+    stubEp.regedMemMgr_ = std::make_shared<HccsRegedMemMgr>(nullptr);
+    HcommChannelDesc desc{};
+    AicpuTsHccsChannel ch(reinterpret_cast<EndpointHandle>(&stubEp), desc, COMM_ENGINE_RESERVED);
+    ch.local_.epPtr = &stubEp;
+    ch.memAccessEnabled_ = false;
+
+    MOCKER_CPP(&HccsRegedMemMgr::MemoryCloseRemoteIpc).expects(never());
+    MOCKER_CPP(&HccsRegedMemMgr::MemoryDisableP2P).stubs().will(returnValue(HCCL_SUCCESS));
+    ch.DisableMemAccess();
+}
+
+TEST_F(AicpuTsHccsChannelTest, Ut_DisableMemAccess_WhenEnabled_Expect_CloseOnce)
+{
+    EndpointDesc epDesc{};
+    epDesc.protocol = COMM_PROTOCOL_HCCS;
+    epDesc.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    epDesc.loc.device.devPhyId = 3;
+    StubAicpuTsHccsEndpoint stubEp(epDesc);
+    stubEp.regedMemMgr_ = std::make_shared<HccsRegedMemMgr>(nullptr);
+    HcommChannelDesc desc{};
+    AicpuTsHccsChannel ch(reinterpret_cast<EndpointHandle>(&stubEp), desc, COMM_ENGINE_RESERVED);
+    ch.local_.epPtr = &stubEp;
+    ch.memAccessEnabled_ = true;
+
+    MOCKER_CPP(&HccsRegedMemMgr::MemoryCloseRemoteIpc)
+        .expects(exactly(1))
+        .with(mockcpp::any())
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&HccsRegedMemMgr::MemoryDisableP2P).stubs().will(returnValue(HCCL_SUCCESS));
+    ch.DisableMemAccess();
+    EXPECT_FALSE(ch.memAccessEnabled_);
+}
+
+// ===================== EnableMemAccess 正常路径用例 =====================
+// 客户端路径：Send(grant)/Recv(grant) -> MemoryGrant -> Send(sync)/Recv(sync) -> MemoryOpenRemoteIpc
+// 覆盖新增行：MemoryOpenRemoteIpc(remoteIpcOpenedKeys_) 与 memAccessEnabled_ = true
+
+TEST_F(AicpuTsHccsChannelTest, Ut_EnableMemAccess_WhenClientSide_Expect_SuccessAndEnabled)
+{
+    EndpointDesc epDesc{};
+    epDesc.protocol = COMM_PROTOCOL_HCCS;
+    epDesc.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    epDesc.loc.device.devPhyId = 3;
+    StubAicpuTsHccsEndpoint stubEp(epDesc);
+    stubEp.regedMemMgr_ = std::make_shared<HccsRegedMemMgr>(nullptr);
+    HcommChannelDesc desc{};
+    AicpuTsHccsChannel ch(reinterpret_cast<EndpointHandle>(&stubEp), desc, COMM_ENGINE_RESERVED);
+    ch.local_.epPtr = &stubEp;
+    ch.local_.isSocketServer = false;
+    ch.socket_ = std::make_shared<hccl::HcclSocket>(nullptr);
+
+    MOCKER(SalGetBareTgid).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hccl::HcclSocket::Send, HcclResult(hccl::HcclSocket::*)(const void*, u64))
+        .stubs()
+        .with(mockcpp::any())
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hccl::HcclSocket::Recv, HcclResult(hccl::HcclSocket::*)(void*, u32, u32))
+        .stubs()
+        .with(mockcpp::any())
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&HccsRegedMemMgr::MemoryGrant).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&HccsRegedMemMgr::MemoryOpenRemoteIpc).stubs().will(returnValue(HCCL_SUCCESS));
+
+    EXPECT_EQ(ch.EnableMemAccess(), HCCL_SUCCESS);
+    EXPECT_TRUE(ch.memAccessEnabled_);
+}

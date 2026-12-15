@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <netinet/in.h>
 #include <vector>
 
 #include "hcomm_c_adpt.h"
@@ -93,6 +94,52 @@ HcclResult FillEndpointDesc(uint32_t devicePhyId, const DevEidInfo& eidInfo, End
     bool ctpEnable = false;
     CHK_RET(HccpGetCtpEnable(rdmaHandle, ctpEnable));
     endpointDesc.protocol = ctpEnable ? COMM_PROTOCOL_UBC_CTP : COMM_PROTOCOL_UBG;
+    return HCCL_SUCCESS;
+}
+
+bool IsA2A3Device(DevType deviceType)
+{
+    return deviceType == DevType::DEV_TYPE_910B || deviceType == DevType::DEV_TYPE_910_93;
+}
+
+HcclResult FillRoceEndpointDesc(uint32_t devicePhyId, const DeviceNicIfAddr& nicAddr, EndpointDesc& endpointDesc)
+{
+    endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    endpointDesc.loc.device.devPhyId = devicePhyId;
+    endpointDesc.protocol = COMM_PROTOCOL_ROCE;
+    if (nicAddr.family == AF_INET) {
+        endpointDesc.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+        endpointDesc.commAddr.addr = nicAddr.ip.addr;
+        return HCCL_SUCCESS;
+    }
+    if (nicAddr.family == AF_INET6) {
+        endpointDesc.commAddr.type = COMM_ADDR_TYPE_IP_V6;
+        endpointDesc.commAddr.addr6 = nicAddr.ip.addr6;
+        return HCCL_SUCCESS;
+    }
+    HCCL_ERROR("[%s] unsupported address family[%d].", __func__, nicAddr.family);
+    return HCCL_E_NOT_SUPPORT;
+}
+
+HcclResult GetDeviceNicAddrs(int32_t userDevId, uint32_t devicePhyId, std::vector<DeviceNicIfAddr>& nicAddrs)
+{
+    Hccl::HccpHdcManager::GetInstance().Init(static_cast<uint32_t>(userDevId));
+    HcclResult ret = GetDeviceNicIfAddrs(devicePhyId, nicAddrs);
+    // 查询结束即释放HDC会话，避免占用后导致ROCE Endpoint创建时RaInit冲突
+    Hccl::HccpHdcManager::GetInstance().DeInit(static_cast<uint32_t>(userDevId));
+    CHK_RET(ret);
+    // CommAddr 不携带 scopeId，链路本地 IPv6 无法唯一标识，不能用于建链
+    nicAddrs.erase(
+        std::remove_if(
+            nicAddrs.begin(), nicAddrs.end(),
+            [](const DeviceNicIfAddr& nicAddr) {
+                return nicAddr.family == AF_INET6 && IN6_IS_ADDR_LINKLOCAL(&nicAddr.ip.addr6);
+            }),
+        nicAddrs.end());
+    CHK_PRT_RET(
+        nicAddrs.empty(),
+        HCCL_WARNING("[%s] no usable nic ip after filtering link-local IPv6, devicePhyId[%u].", __func__, devicePhyId),
+        HCCL_E_NOT_FOUND);
     return HCCL_SUCCESS;
 }
 
@@ -252,18 +299,25 @@ HcommResult HcommEndpointGetDescNum(int32_t userDevId, uint32_t* descNum)
     CHK_PRT_RET(userDevId < 0, HCCL_ERROR("[%s] userDevId[%d] is invalid.", __func__, userDevId), HCCL_E_PARA);
     DevType deviceType = DevType::DEV_TYPE_COUNT;
     CHK_RET(hrtGetDeviceType(deviceType));
+    const bool isA2A3 = IsA2A3Device(deviceType);
     CHK_PRT_RET(
-        !hcomm::EqualToOrGreaterThan950().value_or(false),
+        !isA2A3 && !hcomm::EqualToOrGreaterThan950().value_or(false),
         HCCL_ERROR(
-            "[%s] endpoint query only supports DEV_TYPE_950 and later, current deviceType[%d].", __func__,
+            "[%s] endpoint query only supports DEV_TYPE_910B/910_93/950 and later, current deviceType[%d].", __func__,
             static_cast<int32_t>(deviceType)),
         HCCL_E_NOT_SUPPORT);
     uint32_t devicePhyId = 0;
     CHK_RET(hrtGetDevicePhyIdByIndex(static_cast<uint32_t>(userDevId), devicePhyId));
-    std::vector<DevEidInfo> eidInfos;
-    CHK_RET(GetDeviceEidInfos(userDevId, devicePhyId, eidInfos));
+    if (isA2A3) {
+        std::vector<DeviceNicIfAddr> nicAddrs;
+        CHK_RET(GetDeviceNicAddrs(userDevId, devicePhyId, nicAddrs));
+        *descNum = static_cast<uint32_t>(nicAddrs.size());
+    } else {
+        std::vector<DevEidInfo> eidInfos;
+        CHK_RET(GetDeviceEidInfos(userDevId, devicePhyId, eidInfos));
+        *descNum = static_cast<uint32_t>(eidInfos.size());
+    }
 
-    *descNum = static_cast<uint32_t>(eidInfos.size());
     HCCL_INFO("[%s] success, userDevId[%d], devicePhyId[%u], descNum[%u].", __func__, userDevId, devicePhyId, *descNum);
     EXCEPTION_HANDLE_END
     return HCCL_SUCCESS;
@@ -278,32 +332,53 @@ HcommResult HcommEndpointGetDescs(int32_t userDevId, uint32_t* descNum, Endpoint
     BaseCommMgr::RegisterDeviceRefreshCallback();
 
     uint32_t devicePhyId = 0;
-    std::vector<DevEidInfo> eidInfos;
     CHK_PRT_RET(userDevId < 0, HCCL_ERROR("[%s] userDevId[%d] is invalid.", __func__, userDevId), HCCL_E_PARA);
     const uint32_t capacity = *descNum;
     DevType deviceType = DevType::DEV_TYPE_COUNT;
     CHK_RET(hrtGetDeviceType(deviceType));
+    const bool isA2A3 = IsA2A3Device(deviceType);
     CHK_PRT_RET(
-        !hcomm::EqualToOrGreaterThan950().value_or(false),
+        !isA2A3 && !hcomm::EqualToOrGreaterThan950().value_or(false),
         HCCL_ERROR(
-            "[%s] endpoint query only supports DEV_TYPE_950 and later, current deviceType[%d].", __func__,
+            "[%s] endpoint query only supports DEV_TYPE_910B/910_93/950 and later, current deviceType[%d].", __func__,
             static_cast<int32_t>(deviceType)),
         HCCL_E_NOT_SUPPORT);
     CHK_RET(hrtGetDevicePhyIdByIndex(static_cast<uint32_t>(userDevId), devicePhyId));
-    CHK_RET(GetDeviceEidInfos(userDevId, devicePhyId, eidInfos));
-    CHK_PRT_RET(
-        eidInfos.size() > capacity,
-        HCCL_ERROR(
-            "[%s] endpointDescs capacity[%u] is smaller than required count[%zu].", __func__, capacity,
-            eidInfos.size()),
-        HCCL_E_PARA);
 
-    const uint32_t actualNum = static_cast<uint32_t>(eidInfos.size());
-    const HcommResult initRet = EndpointDescInit(endpointDescs, actualNum);
-    CHK_PRT_RET(
-        initRet != HCOMM_SUCCESS, HCCL_ERROR("[%s] EndpointDescInit failed, ret[%d].", __func__, initRet), initRet);
-    for (uint32_t i = 0; i < actualNum; ++i) {
-        CHK_RET(FillEndpointDesc(devicePhyId, eidInfos[i], endpointDescs[i]));
+    uint32_t actualNum = 0;
+    HcommResult initRet = HCOMM_SUCCESS;
+    if (isA2A3) {
+        std::vector<DeviceNicIfAddr> nicAddrs;
+        CHK_RET(GetDeviceNicAddrs(userDevId, devicePhyId, nicAddrs));
+        CHK_PRT_RET(
+            nicAddrs.size() > capacity,
+            HCCL_ERROR(
+                "[%s] endpointDescs capacity[%u] is smaller than required count[%zu].", __func__, capacity,
+                nicAddrs.size()),
+            HCCL_E_PARA);
+        actualNum = static_cast<uint32_t>(nicAddrs.size());
+        initRet = EndpointDescInit(endpointDescs, actualNum);
+        CHK_PRT_RET(
+            initRet != HCOMM_SUCCESS, HCCL_ERROR("[%s] EndpointDescInit failed, ret[%d].", __func__, initRet), initRet);
+        for (uint32_t i = 0; i < actualNum; ++i) {
+            CHK_RET(FillRoceEndpointDesc(devicePhyId, nicAddrs[i], endpointDescs[i]));
+        }
+    } else {
+        std::vector<DevEidInfo> eidInfos;
+        CHK_RET(GetDeviceEidInfos(userDevId, devicePhyId, eidInfos));
+        CHK_PRT_RET(
+            eidInfos.size() > capacity,
+            HCCL_ERROR(
+                "[%s] endpointDescs capacity[%u] is smaller than required count[%zu].", __func__, capacity,
+                eidInfos.size()),
+            HCCL_E_PARA);
+        actualNum = static_cast<uint32_t>(eidInfos.size());
+        initRet = EndpointDescInit(endpointDescs, actualNum);
+        CHK_PRT_RET(
+            initRet != HCOMM_SUCCESS, HCCL_ERROR("[%s] EndpointDescInit failed, ret[%d].", __func__, initRet), initRet);
+        for (uint32_t i = 0; i < actualNum; ++i) {
+            CHK_RET(FillEndpointDesc(devicePhyId, eidInfos[i], endpointDescs[i]));
+        }
     }
 
     *descNum = actualNum;

@@ -524,6 +524,7 @@ HcclResult HccsRegedMemMgr::MemoryImport(const void* memDesc, uint32_t descLen, 
     CHK_PTR_NULL(memDesc);
     CHK_PTR_NULL(outMem);
     HCCL_INFO("[%s] memDesc[%p] descLen[%u] start", __FUNCTION__, memDesc, descLen);
+    std::lock_guard<std::mutex> opsLock(remoteIpcOpsMutex_);
 
     EndpointDesc endpointDesc;
     std::shared_ptr<hccl::RemoteIpcRmaBuffer> remoteIpcRmaBuffer = nullptr;
@@ -532,9 +533,23 @@ HcclResult HccsRegedMemMgr::MemoryImport(const void* memDesc, uint32_t descLen, 
         ReinterpretAs<uintptr_t>(remoteIpcRmaBuffer->GetAddr()), remoteIpcRmaBuffer->GetSize());
 
     auto resultPair = remoteIpcRmaBufferMgr_.Find(memKey);
-    if (!resultPair.first) {
+    if (resultPair.first) {
+        CHK_PRT_RET(
+            resultPair.second == nullptr, HCCL_ERROR("[HccsRegedMemMgr][%s] imported buffer is null.", __FUNCTION__),
+            HCCL_E_PTR);
+        hccl::BufferKey<uintptr_t, u64> importedKey(
+            ReinterpretAs<uintptr_t>(resultPair.second->GetAddr()), resultPair.second->GetSize());
+        auto refPair = remoteIpcRmaBufferMgr_.FindAndRef(importedKey);
+        CHK_PRT_RET(
+            !refPair.first || refPair.second == nullptr,
+            HCCL_ERROR(
+                "[HccsRegedMemMgr][%s] addr[%p], size[%lu] reference failed!", __FUNCTION__, memKey.Addr(),
+                memKey.Size()),
+            HCCL_E_NOT_FOUND);
         HCCL_INFO(
-            "[HccsRegedMemMgr][%s] addr[%p], size[%lu] has Not Found!", __FUNCTION__, memKey.Addr(), memKey.Size());
+            "[HccsRegedMemMgr][%s] addr[%p], size[%lu] reference count increased", __FUNCTION__, memKey.Addr(),
+            memKey.Size());
+    } else {
         CHK_RET(AddMem(memKey, remoteIpcRmaBuffer));
     }
 
@@ -553,6 +568,7 @@ HcclResult HccsRegedMemMgr::MemoryUnimport(const void* memDesc, uint32_t descLen
 {
     CHK_PTR_NULL(memDesc);
     HCCL_INFO("[%s] memDesc[%p] descLen[%u] start", __FUNCTION__, memDesc, descLen);
+    std::lock_guard<std::mutex> opsLock(remoteIpcOpsMutex_);
 
     EndpointDesc endpointDesc;
     std::shared_ptr<hccl::RemoteIpcRmaBuffer> remoteIpcRmaBufferTmp = nullptr;
@@ -561,23 +577,10 @@ HcclResult HccsRegedMemMgr::MemoryUnimport(const void* memDesc, uint32_t descLen
         ReinterpretAs<uintptr_t>(remoteIpcRmaBufferTmp->GetAddr()), remoteIpcRmaBufferTmp->GetSize());
 
     std::shared_ptr<hccl::RemoteIpcRmaBuffer> remoteIpcRmaBuffer = nullptr;
-    auto resultPair = remoteIpcRmaBufferMgr_.Find(memKey);
-    if (!resultPair.first) {
-        HCCL_ERROR(
-            "[HccsRegedMemMgr][%s] addr[%p], size[%lu] has Not Found!", __FUNCTION__, memKey.Addr(), memKey.Size());
-        return HCCL_E_NOT_FOUND;
-    }
-    remoteIpcRmaBuffer = resultPair.second;
-    CHK_PTR_NULL(remoteIpcRmaBuffer);
-
-    if (remoteIpcRmaBuffer->IsOpened()) {
-        HCCL_INFO(
-            "[HccsRegedMemMgr][DeleteMemDesc] memDesc[%p] descLen[%u] addr[%p] size[%lu] need to close first", memDesc,
-            descLen, ReinterpretAs<void*>(memKey.Addr()), memKey.Size());
-        return HCCL_SUCCESS;
-    }
-
-    CHK_RET(DeleteMem(memKey));
+    CHK_RET(FindRemoteIpcBuffer(memKey, remoteIpcRmaBuffer));
+    hccl::BufferKey<uintptr_t, u64> importedKey(
+        ReinterpretAs<uintptr_t>(remoteIpcRmaBuffer->GetAddr()), remoteIpcRmaBuffer->GetSize());
+    CHK_RET(DeleteMem(importedKey));
 
     HCCL_INFO(
         "[%s] memDesc[%p] descLen[%u] addr[%p] size[%lu] done", __FUNCTION__, memDesc, descLen,
@@ -664,34 +667,132 @@ HccsRegedMemMgr::MemoryDisableP2P(const EndpointDesc& localEndpointDesc, const E
     return HCCL_SUCCESS;
 }
 
-HcclResult HccsRegedMemMgr::MemoryOpenRemoteIpc()
+HcclResult HccsRegedMemMgr::FindRemoteIpcBuffer(
+    const hccl::BufferKey<uintptr_t, u64>& memKey, std::shared_ptr<hccl::RemoteIpcRmaBuffer>& remoteIpcRmaBuffer)
 {
-    HCCL_INFO("[%s] Begin", __FUNCTION__);
-    for (auto it = remoteIpcRmaBufferMgr_.Begin(); it != remoteIpcRmaBufferMgr_.End();) {
-        const std::shared_ptr<hccl::RemoteIpcRmaBuffer>& remoteIpcRmaBuffer = it->second.buffer;
-        HcclResult openRet = remoteIpcRmaBuffer->Open();
-        if (openRet != HCCL_SUCCESS) {
-            HCCL_ERROR("[HccsRegedMemMgr][MemoryOpenRemoteIpc]RemoteIpcRmaBuffer Open failed.");
-            for (auto it2 = remoteIpcRmaBufferMgr_.Begin(); it2 != it;) {
-                const std::shared_ptr<hccl::RemoteIpcRmaBuffer>& remoteIpcRmaBuffer2 = it2->second.buffer;
-                (void)remoteIpcRmaBuffer2->Close();
-                it2 = remoteIpcRmaBufferMgr_.Next(it2);
-            }
-            return openRet;
-        }
-        it = remoteIpcRmaBufferMgr_.Next(it);
+    auto resultPair = remoteIpcRmaBufferMgr_.Find(memKey);
+    if (!resultPair.first || resultPair.second == nullptr) {
+        HCCL_ERROR(
+            "[HccsRegedMemMgr][%s] addr[%p], size[%lu] has Not Found!", __FUNCTION__, memKey.Addr(), memKey.Size());
+        return HCCL_E_NOT_FOUND;
     }
-
+    remoteIpcRmaBuffer = resultPair.second;
     return HCCL_SUCCESS;
 }
 
-HcclResult HccsRegedMemMgr::MemoryCloseRemoteIpc()
+bool HccsRegedMemMgr::IsRemoteIpcBufferMatched(
+    const hccl::BufferKey<uintptr_t, u64>& memKey,
+    const std::shared_ptr<hccl::RemoteIpcRmaBuffer>& remoteIpcRmaBuffer) const
+{
+    auto resultPair = remoteIpcRmaBufferMgr_.Find(memKey);
+    return resultPair.first && resultPair.second != nullptr && resultPair.second == remoteIpcRmaBuffer;
+}
+
+void HccsRegedMemMgr::ReleaseRemoteIpcReference(const hccl::BufferKey<uintptr_t, u64>& memKey, bool logClosed)
+{
+    std::shared_ptr<hccl::RemoteIpcRmaBuffer> remoteIpcRmaBuffer = nullptr;
+    bool last = false;
+    {
+        std::lock_guard<std::mutex> lock(remoteIpcOpenRefsMutex_);
+        auto it = remoteIpcOpenRefs_.find(memKey);
+        if (it == remoteIpcOpenRefs_.end()) {
+            return;
+        }
+        remoteIpcRmaBuffer = it->second.buffer;
+        last = (--it->second.openRef == 0U);
+        if (last) {
+            remoteIpcOpenRefs_.erase(it);
+        }
+    }
+    if (IsRemoteIpcBufferMatched(memKey, remoteIpcRmaBuffer)) {
+        bool delOk = true;
+        EXCEPTION_CATCH((void)remoteIpcRmaBufferMgr_.Del(memKey), delOk = false);
+        if (!delOk) {
+            HCCL_WARNING(
+                "[HccsRegedMemMgr][%s] addr[%p], size[%lu] delete reference failed.", __FUNCTION__, memKey.Addr(),
+                memKey.Size());
+        }
+    } else {
+        HCCL_WARNING(
+            "[HccsRegedMemMgr][%s] addr[%p], size[%lu] has been rebound, skip delete reference.", __FUNCTION__,
+            memKey.Addr(), memKey.Size());
+    }
+    if (last && remoteIpcRmaBuffer != nullptr && remoteIpcRmaBuffer->IsOpened()) {
+        (void)remoteIpcRmaBuffer->Close();
+        if (logClosed) {
+            HCCL_INFO("[HccsRegedMemMgr][%s] addr[%p], size[%lu] closed.", __FUNCTION__, memKey.Addr(), memKey.Size());
+        }
+    }
+}
+
+void HccsRegedMemMgr::RollbackRemoteIpcOpened(std::vector<hccl::BufferKey<uintptr_t, u64>>& openedKeys)
+{
+    for (const auto& memKey : openedKeys) {
+        ReleaseRemoteIpcReference(memKey, false);
+    }
+}
+
+HcclResult HccsRegedMemMgr::MemoryOpenRemoteIpc(std::vector<hccl::BufferKey<uintptr_t, u64>>& openedKeysOut)
 {
     HCCL_INFO("[%s] Begin", __FUNCTION__);
-    for (auto it = remoteIpcRmaBufferMgr_.Begin(); it != remoteIpcRmaBufferMgr_.End();) {
-        const std::shared_ptr<hccl::RemoteIpcRmaBuffer>& remoteIpcRmaBuffer = it->second.buffer;
-        (void)remoteIpcRmaBuffer->Close();
-        it = remoteIpcRmaBufferMgr_.Next(it);
+    openedKeysOut.clear();
+    std::lock_guard<std::mutex> opsLock(remoteIpcOpsMutex_);
+    std::vector<hccl::BufferKey<uintptr_t, u64>> memKeys;
+    for (auto it = remoteIpcRmaBufferMgr_.Begin(); it != remoteIpcRmaBufferMgr_.End();
+         it = remoteIpcRmaBufferMgr_.Next(it)) {
+        memKeys.push_back(it->first);
+    }
+
+    std::vector<hccl::BufferKey<uintptr_t, u64>> openedKeys;
+    for (const auto& memKey : memKeys) {
+        auto refPair = remoteIpcRmaBufferMgr_.FindAndRef(memKey);
+        if (!refPair.first || refPair.second == nullptr) {
+            HCCL_ERROR(
+                "[HccsRegedMemMgr][%s] addr[%p], size[%lu] reference failed!", __FUNCTION__, memKey.Addr(),
+                memKey.Size());
+            RollbackRemoteIpcOpened(openedKeys);
+            return HCCL_E_NOT_FOUND;
+        }
+
+        HcclResult openRet = HCCL_SUCCESS;
+        {
+            std::lock_guard<std::mutex> lock(remoteIpcOpenRefsMutex_);
+            RemoteIpcOpenRecord& record = remoteIpcOpenRefs_[memKey];
+            record.buffer = refPair.second;
+            ++record.openRef;
+            if (!refPair.second->IsOpened()) {
+                openRet = refPair.second->Open();
+                if (openRet != HCCL_SUCCESS && --record.openRef == 0U) {
+                    remoteIpcOpenRefs_.erase(memKey);
+                }
+            }
+        }
+        if (openRet != HCCL_SUCCESS) {
+            HCCL_ERROR(
+                "[HccsRegedMemMgr][%s] addr[%p], size[%lu] open failed, ret[%d].", __FUNCTION__, memKey.Addr(),
+                memKey.Size(), openRet);
+            bool delOk = true;
+            EXCEPTION_CATCH((void)remoteIpcRmaBufferMgr_.Del(memKey), delOk = false);
+            if (!delOk) {
+                HCCL_ERROR("[HccsRegedMemMgr][%s] rollback reference failed.", __FUNCTION__);
+            }
+            RollbackRemoteIpcOpened(openedKeys);
+            return openRet;
+        }
+        openedKeys.push_back(memKey);
+    }
+
+    openedKeysOut = openedKeys;
+    return HCCL_SUCCESS;
+}
+
+HcclResult HccsRegedMemMgr::MemoryCloseRemoteIpc(const std::vector<hccl::BufferKey<uintptr_t, u64>>& openedKeys)
+{
+    HCCL_INFO("[%s] Begin", __FUNCTION__);
+    std::lock_guard<std::mutex> opsLock(remoteIpcOpsMutex_);
+
+    for (const auto& memKey : openedKeys) {
+        ReleaseRemoteIpcReference(memKey, true);
     }
 
     return HCCL_SUCCESS;
@@ -710,6 +811,7 @@ HcclResult HccsRegedMemMgr::GetAllMemHandles(void** memHandles, uint32_t* memHan
 
 HcclResult HccsRegedMemMgr::GetRemoteIpcRmaBuffer(std::vector<CommMem>& remoteIpcRmaBufferVec)
 {
+    std::lock_guard<std::mutex> opsLock(remoteIpcOpsMutex_);
     CommMem mem;
     for (auto it = remoteIpcRmaBufferMgr_.Begin(); it != remoteIpcRmaBufferMgr_.End();) {
         const std::shared_ptr<hccl::RemoteIpcRmaBuffer>& remoteIpcRmaBuffer = it->second.buffer;
@@ -728,6 +830,7 @@ HcclResult HccsRegedMemMgr::GetRemoteIpcRmaBuffer(std::vector<CommMem>& remoteIp
 
 HcclResult HccsRegedMemMgr::GetRemoteIpcRmaBufferEx(std::vector<HcclMemEx>& remoteIpcRmaBufferVecEx)
 {
+    std::lock_guard<std::mutex> opsLock(remoteIpcOpsMutex_);
     HcclMemEx mem;
     for (auto it = remoteIpcRmaBufferMgr_.Begin(); it != remoteIpcRmaBufferMgr_.End();) {
         const std::shared_ptr<hccl::RemoteIpcRmaBuffer>& remoteIpcRmaBuffer = it->second.buffer;

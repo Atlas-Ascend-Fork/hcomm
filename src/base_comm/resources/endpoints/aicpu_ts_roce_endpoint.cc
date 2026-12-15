@@ -197,6 +197,13 @@ HcclResult AicpuTsRoceEndpoint::Init()
     u32 devPhyId = 0;
     CHK_RET(hrtGetDevicePhyIdByIndex(devId, devPhyId));
 
+    if (endpointDesc_.loc.device.devPhyId != devPhyId) {
+        HCCL_WARNING(
+            "[AicpuTsRoceEndpoint][%s] endpointDesc.loc.device.devPhyId[%u] incorrect, expected[%u]", __func__,
+            endpointDesc_.loc.device.devPhyId, devPhyId);
+        endpointDesc_.loc.device.devPhyId = devPhyId;
+    }
+
     HcclResult ret = AcquireRdmaContext(devPhyId, endpointDesc_);
     if (ret != HCCL_SUCCESS) {
         return ret;

@@ -261,6 +261,9 @@ public:
     u32 notifyNum{0};
     // 该链路是否需要 transport 层 notify 同步资源，纯 AIV 链路置为 false
     bool needNotify{true};
+    // AIV 直驱链路：要求底层创建 QP 时把 CQ 交给调用方（AI Core）轮询，
+    // 底层据此回填 AiQpInfo 中的 CQ 信息（hccp dataPlaneFlag.bs.cqCstm）
+    bool aivCqCstm{false};
     QPMode qpMode{QPMode::INVALID}; // 是否为普通QP模式
     u32 tc{HCCL_COMM_TRAFFIC_CLASS_CONFIG_NOT_SET};
     u32 sl{HCCL_COMM_SERVICE_LEVEL_CONFIG_NOT_SET};
@@ -315,6 +318,7 @@ public:
         srcPorts = that.srcPorts;
         notifyNum = that.notifyNum;
         needNotify = that.needNotify;
+        aivCqCstm = that.aivCqCstm;
         qpMode = that.qpMode;
         tc = that.tc;
         sl = that.sl;

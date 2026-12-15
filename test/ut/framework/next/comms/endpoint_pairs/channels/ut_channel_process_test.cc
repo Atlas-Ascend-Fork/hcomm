@@ -1149,6 +1149,79 @@ TEST_F(TestChannelProcess, Ut_HcommChannelBuildDeviceEntity_When_AivUboe_Expect_
     EXPECT_EQ(devEntity, 1U);
 }
 
+// FakeChannel 同时实现 IAivHostEntitySource：命中 ChannelBuildDeviceEntity 的 AIV 预分配实体分支
+class FakeAivHostChannel : public FakeChannel, public hcomm::IAivHostEntitySource {
+public:
+    FakeAivHostChannel() : FakeChannel(COMM_ENGINE_AIV, hcomm::ChannelStatus::READY) {}
+
+    bool IsChannelReady() override { return true; }
+    HcclResult GetHostEntityCapacity(
+        uint32_t& localBufferNum, uint32_t& remoteBufferNum, uint32_t& sqNum, uint32_t& cqNum) override
+    {
+        localBufferNum = 0;
+        remoteBufferNum = 0;
+        sqNum = 0;
+        cqNum = 0;
+        return HCCL_SUCCESS;
+    }
+    HcclResult BuildHostEntity(
+        ChannelEntity&, std::vector<RegedBufferEntity>&, std::vector<RegedBufferEntity>&, std::vector<SqContext>&,
+        std::vector<CqContext>&) override
+    {
+        return HCCL_SUCCESS;
+    }
+};
+
+// 辅助：注册 AIV 预分配实体通道；registerH2D=false 模拟预分配地址缺失
+static ChannelHandle
+RegisterFakeAivHostChannel(std::shared_ptr<FakeAivHostChannel>& ch, ChannelHandle deviceEntity, bool registerH2D)
+{
+    ChannelHandle handle = reinterpret_cast<ChannelHandle>(ch.get());
+    hcomm::DeviceChannelKey key{0, handle};
+    ChannelRegistry().ChannelMap().emplace(handle, ch);
+    ChannelRegistry().ChannelD2HMap().emplace(key, handle);
+    if (registerH2D) {
+        ChannelRegistry().ChannelH2DMap().emplace(key, deviceEntity);
+    }
+    return handle;
+}
+
+TEST_F(TestChannelProcess, Ut_HcommChannelBuildDeviceEntity_When_AivHostEntity_Expect_ReturnPreAllocAddress)
+{
+    MOCKER(hrtGetDevice).stubs().will(returnValue(HCCL_SUCCESS));
+    auto ch = std::make_shared<FakeAivHostChannel>();
+    const ChannelHandle deviceEntityAddr = static_cast<ChannelHandle>(0x7fff0000ULL);
+    ChannelHandle handle = RegisterFakeAivHostChannel(ch, deviceEntityAddr, true);
+
+    uint64_t devEntity = 0;
+    EXPECT_EQ(HcommChannelBuildDeviceEntity(handle, &devEntity), static_cast<HcommResult>(HCCL_SUCCESS));
+    EXPECT_EQ(devEntity, deviceEntityAddr);
+}
+
+TEST_F(TestChannelProcess, Ut_HcommChannelBuildDeviceEntity_When_InputIsDeviceHandle_Expect_SameAddress)
+{
+    MOCKER(hrtGetDevice).stubs().will(returnValue(HCCL_SUCCESS));
+    auto ch = std::make_shared<FakeAivHostChannel>();
+    const ChannelHandle deviceEntityAddr = static_cast<ChannelHandle>(0x7fff1000ULL);
+    ChannelHandle handle = RegisterFakeAivHostChannel(ch, deviceEntityAddr, true);
+    // 设备实体地址反查 host 通道
+    ChannelRegistry().ChannelD2HMap().emplace(hcomm::DeviceChannelKey{0, deviceEntityAddr}, handle);
+
+    uint64_t devEntity = 0;
+    EXPECT_EQ(HcommChannelBuildDeviceEntity(deviceEntityAddr, &devEntity), static_cast<HcommResult>(HCCL_SUCCESS));
+    EXPECT_EQ(devEntity, deviceEntityAddr);
+}
+
+TEST_F(TestChannelProcess, Ut_HcommChannelBuildDeviceEntity_When_AivHostEntityNoPreAlloc_Expect_E_INTERNAL)
+{
+    MOCKER(hrtGetDevice).stubs().will(returnValue(HCCL_SUCCESS));
+    auto ch = std::make_shared<FakeAivHostChannel>();
+    ChannelHandle handle = RegisterFakeAivHostChannel(ch, 0, false);
+
+    uint64_t devEntity = 0;
+    EXPECT_EQ(HcommChannelBuildDeviceEntity(handle, &devEntity), static_cast<HcommResult>(HCCL_E_INTERNAL));
+}
+
 // --- GetChannelsInfo 参数校验 ---
 TEST_F(TestChannelProcess, Ut_GetChannelsInfo_When_Nullptr_Return_E_PTR)
 {

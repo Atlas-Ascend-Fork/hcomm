@@ -17,6 +17,8 @@
 #include "aicpu/aicpu_ts_urma_channel.h"
 #include "aiv/aiv_urma_channel.h"
 #include "aiv/aiv_ub_mem_channel.h"
+#include "aiv/aiv_roce_dev_loc_channel.h"
+#include "aiv/aiv_roce_host_loc_channel.h"
 #include "ccu_urma_channel.h"
 #include "channel.h"
 #include "host/host_cpu_roce_channel.h"
@@ -24,6 +26,9 @@
 #include "orion_adpt_utils.h"
 #include "hcomm_res_defs.h"
 #include "hcomm_channel.h"
+#include "buffer/local_rdma_rma_buffer_v2.h"
+#include "mem_device_pub.h"
+#include "aicpu_ts_roce_reged_mem_mgr.h"
 #include "endpoint.h"
 #include "urma_endpoint.h"
 #include "ccu_urma_channel.h"
@@ -38,18 +43,21 @@ using AivUbMemChannelInitFp = HcclResult (AivUbMemChannel::*)();
 
 class StubEndpointForChannelFactory : public Endpoint {
 public:
-    explicit StubEndpointForChannelFactory(const EndpointDesc& desc, void* rdma = reinterpret_cast<void*>(0x10U))
+    explicit StubEndpointForChannelFactory(
+        const EndpointDesc& desc, void* rdma = reinterpret_cast<void*>(0x10U), AicpuTsRoceRegedMemMgr* mgr = nullptr)
         : Endpoint(desc),
-          ctxHandle_(rdma)
+          ctxHandle_(rdma),
+          mgr_(mgr)
     {}
     HcclResult Init() override { return HCCL_SUCCESS; }
-    // 内存方法在 mgr 上，Endpoint 不再承载；stub 不实现
-    LocalRegedMemMgr* GetLocalRegMemMgr() override { return nullptr; }
+    // 内存方法在 mgr 上，Endpoint 不再承载；AIV RoCE DevLoc 通道要求 mgr 非空，由用例按需注入
+    LocalRegedMemMgr* GetLocalRegMemMgr() override { return mgr_; }
     void* GetRdmaHandle() override { return ctxHandle_; }
     bool IsCtxHandleValid() const override { return ctxHandle_ != nullptr; }
 
 private:
     void* ctxHandle_{nullptr};
+    AicpuTsRoceRegedMemMgr* mgr_{nullptr};
 };
 
 HcclResult StubHrtGetDeviceSuccess(int32_t* devLogicId)
@@ -234,6 +242,79 @@ TEST_F(UtChannelRoceFactory, CreateChannel_AivUbRtp_On950_ReturnsAivUrmaChannel)
         HCCL_SUCCESS);
     ASSERT_NE(channel, nullptr);
     EXPECT_NE(std::dynamic_pointer_cast<AivUrmaChannel>(channel), nullptr);
+}
+
+// AIV + ROCE：>=950 走 AivRoceHostLocChannel，<950 走 AivRoceDevLocChannel（覆盖新增 else 分支）
+TEST_F(UtChannelRoceFactory, CreateChannel_AivRoce_On950_ReturnsAivRoceHostLocChannel)
+{
+    EndpointDesc ep{};
+    ep.protocol = COMM_PROTOCOL_ROCE;
+    ep.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    ep.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    ASSERT_EQ(inet_pton(AF_INET, "10.20.30.45", &ep.commAddr.addr), 1);
+    StubEndpointForChannelFactory stub(ep);
+
+    HcommChannelDesc desc{};
+    desc.remoteEndpoint = ep;
+    Hccl::Socket socket(
+        nullptr, Hccl::IpAddress(), 0, Hccl::IpAddress(), "ut", Hccl::SocketRole::CLIENT,
+        Hccl::NicType::DEVICE_NIC_TYPE);
+    desc.socket = &socket;
+
+    DevType deviceType = DevType::DEV_TYPE_950;
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(deviceType)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDevice).stubs().will(invoke(StubHrtGetDeviceSuccess));
+    MOCKER(hrtGetDevicePhyIdByIndex).stubs().will(returnValue(HCCL_SUCCESS));
+
+    // AivRoceHostLocChannel::BuildConnection/BuildBuffer 为虚方法，mockcpp 单参数 MOCKER_CPP 无法拦截，
+    // 提供有效 memHandles 走真实 BuildBuffer（exchangeAllMems=false 分支）完成 Init。
+    auto localBufferPtr = std::make_shared<Hccl::Buffer>(666);
+    auto localRdmaRmaBuffer
+        = std::make_shared<Hccl::LocalRdmaRmaBuffer>(localBufferPtr, reinterpret_cast<void*>(0x1000000U));
+    HcommMemHandle memHandle = static_cast<HcommMemHandle>(localRdmaRmaBuffer.get());
+    desc.memHandles = &memHandle;
+    desc.memHandleNum = 1;
+
+    std::shared_ptr<Channel> channel;
+    EXPECT_EQ(
+        Channel::CreateChannel(reinterpret_cast<EndpointHandle>(&stub), COMM_ENGINE_AIV, desc, nullptr, channel),
+        HCCL_SUCCESS);
+    ASSERT_NE(channel, nullptr);
+    EXPECT_NE(std::dynamic_pointer_cast<AivRoceHostLocChannel>(channel), nullptr);
+    EXPECT_EQ(std::dynamic_pointer_cast<AivRoceDevLocChannel>(channel), nullptr);
+}
+
+TEST_F(UtChannelRoceFactory, CreateChannel_AivRoce_Below950_ReturnsAivRoceDevLocChannel)
+{
+    EndpointDesc ep{};
+    ep.protocol = COMM_PROTOCOL_ROCE;
+    ep.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    ep.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    ASSERT_EQ(inet_pton(AF_INET, "10.20.30.46", &ep.commAddr.addr), 1);
+    // AivRoceDevLocChannel::ParseInputParam 要求 Endpoint 提供 AicpuTsRoceRegedMemMgr（无注册内存即可）
+    AicpuTsRoceRegedMemMgr mgr(nullptr, nullptr);
+    StubEndpointForChannelFactory stub(ep, reinterpret_cast<void*>(0x10U), &mgr);
+
+    HcommChannelDesc desc{};
+    desc.remoteEndpoint = ep;
+    Hccl::Socket socket(
+        nullptr, Hccl::IpAddress(), 0, Hccl::IpAddress(), "ut", Hccl::SocketRole::CLIENT,
+        Hccl::NicType::DEVICE_NIC_TYPE);
+    desc.socket = &socket;
+
+    DevType deviceType = DevType::DEV_TYPE_910_93;
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(deviceType)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDevice).stubs().will(invoke(StubHrtGetDeviceSuccess));
+    MOCKER(hrtGetDevicePhyIdByIndex).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&AivRoceDevLocChannel::BuildDataSocket).stubs().will(returnValue(HCCL_SUCCESS));
+
+    std::shared_ptr<Channel> channel;
+    EXPECT_EQ(
+        Channel::CreateChannel(reinterpret_cast<EndpointHandle>(&stub), COMM_ENGINE_AIV, desc, nullptr, channel),
+        HCCL_SUCCESS);
+    ASSERT_NE(channel, nullptr);
+    EXPECT_NE(std::dynamic_pointer_cast<AivRoceDevLocChannel>(channel), nullptr);
+    EXPECT_EQ(std::dynamic_pointer_cast<AivRoceHostLocChannel>(channel), nullptr);
 }
 
 TEST_F(UtChannelRoceFactory, CreateChannel_CcuUrma_MockInit_Returns_SUCCESS)

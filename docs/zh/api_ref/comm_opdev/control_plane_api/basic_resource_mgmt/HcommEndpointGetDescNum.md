@@ -6,10 +6,10 @@
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
 <!-- npu="A3" id2 -->
-- Atlas A3系列产品：不支持
+- Atlas A3系列产品：支持
 <!-- end id2 -->
 <!-- npu="910b" id3 -->
-- Atlas A2系列产品：不支持
+- Atlas A2系列产品：支持
 <!-- end id3 -->
 <!-- npu="910" id4 -->
 - Atlas训练系列产品：不支持
@@ -41,10 +41,10 @@ HcommResult HcommEndpointGetDescNum(int32_t userDevId, uint32_t *descNum)
 
 ## 约束说明
 
-- 当前仅支持Ascend 950PR&950DT系列产品。
-- 查询范围仅包含网络语义`Endpoint`，支持的通信协议包括`COMM_PROTOCOL_UBC_CTP`、`COMM_PROTOCOL_UBG`和`COMM_PROTOCOL_UBOE`，不返回`COMM_PROTOCOL_UB_MEM`、`COMM_PROTOCOL_HCCS`等内存语义`Endpoint`。
+- 当前支持Ascend 950PR&950DT系列产品、Atlas A3系列产品和Atlas A2系列产品。
+- 查询范围仅包含网络语义`Endpoint`。Ascend 950PR&950DT系列产品返回的通信协议包括`COMM_PROTOCOL_UBC_CTP`、`COMM_PROTOCOL_UBG`和`COMM_PROTOCOL_UBOE`；Atlas A3/A2系列产品返回`COMM_PROTOCOL_ROCE`。不返回`COMM_PROTOCOL_UB_MEM`、`COMM_PROTOCOL_HCCS`等内存语义`Endpoint`。
 - `userDevId`必须是有效且在位的NPU用户设备ID。
-- NPU设备未配置EID时，接口返回未找到错误，此时`descNum`为`0`。
+- Ascend 950PR&950DT系列产品未配置EID，或Atlas A3/A2系列产品未配置网卡IP时，接口返回未找到错误，此时`descNum`为`0`；Atlas A3/A2系列产品网卡IP查询能力由驱动包提供，驱动包不支持时接口返回不支持错误。
 
 ## 调用示例
 

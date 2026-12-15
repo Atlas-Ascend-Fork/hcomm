@@ -11,6 +11,7 @@
 #ifndef HCCS_REGED_MEM_MGR_H
 #define HCCS_REGED_MEM_MGR_H
 
+#include <map>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -59,8 +60,8 @@ public:
     HcclResult MemoryGrant(const HcommMemGrantInfo* remoteGrantInfo);
     HcclResult MemoryEnableP2P(const EndpointDesc& localEndpointDesc, const EndpointDesc& remoteEndpointDesc) const;
     HcclResult MemoryDisableP2P(const EndpointDesc& localEndpointDesc, const EndpointDesc& remoteEndpointDesc) const;
-    HcclResult MemoryOpenRemoteIpc();
-    HcclResult MemoryCloseRemoteIpc();
+    HcclResult MemoryOpenRemoteIpc(std::vector<hccl::BufferKey<uintptr_t, u64>>& openedKeys);
+    HcclResult MemoryCloseRemoteIpc(const std::vector<hccl::BufferKey<uintptr_t, u64>>& openedKeys);
     HcclResult GetRemoteIpcRmaBuffer(std::vector<CommMem>& remoteIpcRmaBufferVec);
     HcclResult GetRemoteIpcRmaBufferEx(std::vector<HcclMemEx>& remoteIpcRmaBufferVecEx);
     HcclResult GetLocalIpcRmaBufferEx(std::vector<HcclMemEx>& localIpcRmaBufferVecEx) const;
@@ -85,10 +86,26 @@ private:
     // 按实际共享树地址取上下文：并发首建可能替换树，此处同步改绑并登记本实例，避免持死树的锁
     std::shared_ptr<HccsSharedTreeCtx> EnsureSharedCtx(const std::shared_ptr<LocalIpcRmaBufferMgr>& tree) const;
 
+    void RollbackRemoteIpcOpened(std::vector<hccl::BufferKey<uintptr_t, u64>>& openedKeys);
+    HcclResult FindRemoteIpcBuffer(
+        const hccl::BufferKey<uintptr_t, u64>& memKey, std::shared_ptr<hccl::RemoteIpcRmaBuffer>& remoteIpcRmaBuffer);
+    bool IsRemoteIpcBufferMatched(
+        const hccl::BufferKey<uintptr_t, u64>& memKey,
+        const std::shared_ptr<hccl::RemoteIpcRmaBuffer>& remoteIpcRmaBuffer) const;
+    void ReleaseRemoteIpcReference(const hccl::BufferKey<uintptr_t, u64>& memKey, bool logClosed);
+
+    struct RemoteIpcOpenRecord {
+        uint32_t openRef{0};
+        std::shared_ptr<hccl::RemoteIpcRmaBuffer> buffer;
+    };
+
     HcclNetDevCtx netDevCtx_{};
     // 共享树上下文（按共享树实例进程级复用）：串行锁 + 同树活实例列表
     mutable std::mutex sharedCtxMu_; // 保护 sharedCtx_ 的改绑（const 方法也可能触发改绑）
     mutable std::shared_ptr<HccsSharedTreeCtx> sharedCtx_{};
+    std::mutex remoteIpcOpsMutex_;
+    std::map<hccl::BufferKey<uintptr_t, u64>, RemoteIpcOpenRecord> remoteIpcOpenRefs_;
+    std::mutex remoteIpcOpenRefsMutex_;
     std::vector<RegedBufferEntry<hccl::LocalIpcRmaBuffer>> allRegisteredBuffers_;
     std::vector<std::shared_ptr<hccl::LocalIpcRmaBuffer>> handlesRecords_;
     // for read/write with origin addr and len
