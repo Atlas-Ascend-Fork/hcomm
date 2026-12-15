@@ -632,7 +632,7 @@ int hal_get_driver_install_path(char* value_buf, size_t buf_size)
     // 打开文件
     fp = fopen("/etc/ascend_install.info", "r");
     if (fp == NULL) {
-        TOPO_INFO("hal_get_driver_install_path: failed to open /etc/ascend_install.info, use default install path");
+        TOPO_INFO("hal_get_driver_install_path: cannot open /etc/ascend_install.info, use default install path");
         if (strcpy_s(value_buf, buf_size, DRIVER_DRFAULT_INSTALL_PATH) != 0) {
             TOPO_ERR("hal_get_driver_install_path: strcpy_s failed for default install path, buf_size = %zu", buf_size);
             return -1;

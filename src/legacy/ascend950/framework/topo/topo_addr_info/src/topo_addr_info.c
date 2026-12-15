@@ -149,7 +149,7 @@ static int PassThrough(char* rankInfo, size_t* bufSize)
 {
     FILE* fp = fopen(DEFAULT_RANKINFO_FILE_PATH, "r");
     if (fp == NULL) {
-        TOPO_INFO("PassThrough: failed to open %s", DEFAULT_RANKINFO_FILE_PATH);
+        TOPO_INFO("PassThrough: cannot open %s", DEFAULT_RANKINFO_FILE_PATH);
         return -1;
     }
     struct stat stat;

@@ -35,7 +35,7 @@ int GetTopoFilePathFromFile(const char* filePath, char* topoFilePath, size_t buf
     // 1. 打开JSON文件
     FILE* fp = fopen(filePath, "rb");
     if (fp == NULL) {
-        TOPO_INFO("GetTopoFilePathFromFile: failed to open %s", filePath);
+        TOPO_INFO("GetTopoFilePathFromFile: cannot open %s", filePath);
         return -1;
     }
 

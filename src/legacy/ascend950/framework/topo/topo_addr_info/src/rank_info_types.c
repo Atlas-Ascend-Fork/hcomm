@@ -343,7 +343,7 @@ TopoAddrResult ProcessLayerRoce(int npu_id, NetLayer* layer)
     NpuNicIp ip = {0};
     TopoAddrResult ret = GetRoceIpFromXml(npu_id, &ip);
     if (ret != TOPO_SUCCESS || ip.addr[0] == '\0') {
-        TOPO_INFO("ProcessLayerRoce: GetRoceIpFromXml failed for npu_id=%d, ret=%d", npu_id, ret);
+        TOPO_INFO("ProcessLayerRoce: GetRoceIpFromXml unavailable for npu_id=%d, ret=%d", npu_id, ret);
         TOPO_PERF_END(ProcessLayerRoce);
         return (ret != TOPO_SUCCESS) ? ret : TOPO_ERR_NOT_FOUND;
     }

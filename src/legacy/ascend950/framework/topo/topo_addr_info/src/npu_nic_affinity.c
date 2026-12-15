@@ -109,7 +109,7 @@ static void BuildNpuBdfTable(char bdfs[MAX_NPU_COUNT][MAX_NAME_LEN])
                 continue;
             }
         } else {
-            TOPO_INFO("BuildNpuBdfTable: hal_get_device_pcie_info failed, phyId=%d", phyId);
+            TOPO_INFO("BuildNpuBdfTable: hal_get_device_pcie_info unavailable, phyId=%d", phyId);
             bdfs[phyId][0] = '\0';
         }
     }
@@ -222,7 +222,7 @@ static void HandleNpuTag(const TagEntry* e, GroupCtx* ctx)
     /* 跳过当前进程不可见的设备 */
     int userDevId = -1;
     if (hal_get_userdevid_by_phyid(phyId, &userDevId) != 0) {
-        TOPO_INFO("HandleNpuTag: hal_get_userdevid_by_phyid failed, phyId=%d", phyId);
+        TOPO_INFO("HandleNpuTag: hal_get_userdevid_by_phyid unavailable, phyId=%d", phyId);
         return;
     }
 
@@ -466,7 +466,7 @@ static TopoAddrResult BuildAffinityFromDriver(AffinityInfo* info)
     (void)memset_s(info, sizeof(*info), 0, sizeof(*info));
     TopoAddrResult ret = EnumerateNicNames(info);
     if (ret != TOPO_SUCCESS) {
-        TOPO_INFO("BuildAffinityFromDriver: failed to enumerate HCAs, ret=%d", ret);
+        TOPO_INFO("BuildAffinityFromDriver: cannot enumerate HCAs, ret=%d", ret);
         TOPO_PERF_END(BuildAffinityFromDriver);
         return ret;
     }
@@ -485,7 +485,7 @@ static TopoAddrResult BuildAffinityFromDriver(AffinityInfo* info)
     }
 
     unsigned int totalQuery = 0;
-    unsigned int failedQuery = 0;
+    unsigned int skippedQuery = 0;
     for (int userDevId = 0; userDevId < npuCount; userDevId++) {
         int phyId = -1;
         int convRet = hal_get_phyid_from_userdevid(userDevId, &phyId);
@@ -507,7 +507,7 @@ static TopoAddrResult BuildAffinityFromDriver(AffinityInfo* info)
             totalQuery++;
             if (drvRet != 0) {
                 /* 驱动不识别该HCA（如与本产品无关的IB 设备）：跳过并继续，单个查询失败不拖垮整条回退路径 */
-                failedQuery++;
+                skippedQuery++;
                 TOPO_INFO(
                     "BuildAffinityFromDriver: skip HCA unknown to driver, drvRet=%d, phyId=%d, hca=%s", drvRet, phyId,
                     info->nicNames[nicIdx]);
@@ -523,10 +523,10 @@ static TopoAddrResult BuildAffinityFromDriver(AffinityInfo* info)
         }
     }
     /* 全部查询均失败（含零查询）说明驱动拓扑接口不可用，才整体报错 */
-    if (failedQuery == totalQuery) {
+    if (skippedQuery == totalQuery) {
         TOPO_INFO(
-            "BuildAffinityFromDriver: no HCA topo query succeeded, totalQuery=%u, failedQuery=%u", totalQuery,
-            failedQuery);
+            "BuildAffinityFromDriver: no HCA topo query succeeded, totalQuery=%u, skippedQuery=%u", totalQuery,
+            skippedQuery);
         TOPO_PERF_END(BuildAffinityFromDriver);
         return TOPO_ERR_INTERNAL;
     }
@@ -923,7 +923,7 @@ static TopoAddrResult ReadFirstDirEntry(const char* dirPath, char* out, size_t o
 
     DIR* dir = opendir(dirPath);
     if (dir == NULL) {
-        TOPO_INFO("ReadFirstDirEntry: opendir(%s) failed, errno=%d(%s)", dirPath, errno, strerror(errno));
+        TOPO_INFO("ReadFirstDirEntry: cannot open %s, errno=%d(%s)", dirPath, errno, strerror(errno));
         return TOPO_ERR_NOT_FOUND;
     }
 
@@ -1003,7 +1003,7 @@ static TopoAddrResult ReadSysfsLine(const char* path, char* buf, size_t bufSize)
 
     FILE* fp = fopen(path, "r");
     if (fp == NULL) {
-        TOPO_INFO("ReadSysfsLine: fopen(%s) failed, errno=%d(%s)", path, errno, strerror(errno));
+        TOPO_INFO("ReadSysfsLine: cannot open %s, errno=%d(%s)", path, errno, strerror(errno));
         return TOPO_ERR_NOT_FOUND;
     }
     bool ok = (fgets(buf, (int)bufSize, fp) != NULL);
@@ -1042,7 +1042,7 @@ static TopoAddrResult FindBondMemberHca(const char* bond, char* hca, size_t hcaS
             TOPO_INFO("FindBondMemberHca: bond=%s resolved by member=%s, hca=%s", bond, member, hca);
             return ret;
         }
-        TOPO_INFO("FindBondMemberHca: bond=%s member=%s get HCA failed, ret=%d", bond, member, ret);
+        TOPO_INFO("FindBondMemberHca: bond=%s member=%s HCA not resolved, ret=%d", bond, member, ret);
     }
     return TOPO_ERR_NOT_FOUND;
 }
@@ -1203,7 +1203,7 @@ static TopoAddrResult ReadGidFromFile(const char* gidPath, struct in6_addr* gid)
 {
     FILE* fp = fopen(gidPath, "r");
     if (fp == NULL) {
-        TOPO_INFO("ReadGidFromFile: fopen(%s) failed, errno=%d(%s)", gidPath, errno, strerror(errno));
+        TOPO_INFO("ReadGidFromFile: cannot open %s, errno=%d(%s)", gidPath, errno, strerror(errno));
         return TOPO_ERR_OPEN_FILE;
     }
     char text[MAX_GID_TEXT_LEN] = {0};
@@ -1245,7 +1245,7 @@ static bool IsPortActive(const char* portPath)
 
     FILE* fp = fopen(statePath, "r");
     if (fp == NULL) {
-        TOPO_INFO("IsPortActive: fopen(%s) failed, errno=%d(%s)", statePath, errno, strerror(errno));
+        TOPO_INFO("IsPortActive: cannot open %s, errno=%d(%s)", statePath, errno, strerror(errno));
         return false;
     }
 
@@ -1276,7 +1276,7 @@ static TopoAddrResult HcaToIpByNetDev(const char* hca, NpuNicIp* out)
     }
     ret = EthToIp(eth, out);
     if (ret != TOPO_SUCCESS) {
-        TOPO_INFO("HcaToIpByNetDev: eth=%s resolve failed, hca=%s, ret=%d", eth, hca, ret);
+        TOPO_INFO("HcaToIpByNetDev: eth=%s not resolved, hca=%s, ret=%d", eth, hca, ret);
     }
     return ret;
 }
@@ -1292,7 +1292,7 @@ static TopoAddrResult IsRoceV2Gid(const char* gidsPath, const char* idx)
     }
     FILE* fp = fopen(typePath, "r");
     if (fp == NULL) {
-        TOPO_INFO("IsRoceV2Gid: fopen(%s) failed, errno=%d(%s)", typePath, errno, strerror(errno));
+        TOPO_INFO("IsRoceV2Gid: cannot open %s, errno=%d(%s)", typePath, errno, strerror(errno));
         return TOPO_ERR_OPEN_FILE;
     }
     char text[MAX_TYPE_TEXT_LEN] = {0};
@@ -1344,7 +1344,7 @@ static TopoAddrResult ScanPortGids(const char* gidsPath, NpuNicIp* out)
     TOPO_RET_PTR_NULL(out);
     DIR* gidsDir = opendir(gidsPath);
     if (gidsDir == NULL) {
-        TOPO_INFO("ScanPortGids: opendir(%s) failed, errno=%d(%s)", gidsPath, errno, strerror(errno));
+        TOPO_INFO("ScanPortGids: cannot open %s, errno=%d(%s)", gidsPath, errno, strerror(errno));
         return TOPO_ERR_NOT_FOUND;
     }
 
@@ -1406,7 +1406,7 @@ static TopoAddrResult HcaToIpByDevGid(const char* hca, NpuNicIp* out)
 
     DIR* portsDir = opendir(portsPath);
     if (portsDir == NULL) {
-        TOPO_INFO("HcaToIpByDevGid: opendir(%s) failed, errno=%d(%s)", portsPath, errno, strerror(errno));
+        TOPO_INFO("HcaToIpByDevGid: cannot open %s, errno=%d(%s)", portsPath, errno, strerror(errno));
         return TOPO_ERR_NOT_FOUND;
     }
 
@@ -1440,7 +1440,8 @@ static TopoAddrResult HcaToIpByDevGid(const char* hca, NpuNicIp* out)
         NpuNicIp portIp = {0};
         TopoAddrResult scanRet = ScanPortGids(gidsPath, &portIp);
         if (scanRet != TOPO_SUCCESS) {
-            TOPO_INFO("HcaToIpByDevGid: ScanPortGids failed, hca=%s port=%s ret=%d", hca, portEntry->d_name, scanRet);
+            TOPO_INFO(
+                "HcaToIpByDevGid: ScanPortGids unavailable, hca=%s port=%s ret=%d", hca, portEntry->d_name, scanRet);
             continue;
         }
         if (portIp.type == NPU_NIC_ADDR_TYPE_IPV4) {
@@ -1515,7 +1516,7 @@ static TopoAddrResult HcaToIp(const char* hca, NpuNicIp* out)
     if (ret == TOPO_SUCCESS) {
         return ret;
     }
-    TOPO_INFO("HcaToIp: GID path failed (ret=%d), fallback to net device path, hca=%s", ret, hca);
+    TOPO_INFO("HcaToIp: GID path unavailable (ret=%d), fallback to net device path, hca=%s", ret, hca);
     return HcaToIpByNetDev(hca, out);
 }
 
