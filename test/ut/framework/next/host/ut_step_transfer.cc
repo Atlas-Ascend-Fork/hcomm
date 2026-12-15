@@ -348,9 +348,8 @@ TEST_F(StepTransferTest, Ut_StepExchange_When_RemoteSizeExceedLimit_Expect_EPara
     EXPECT_EQ(unpackCnt, 0);
 }
 
-// 部分进度（不退避、进度推进）→ E_AGAIN 零进度（恰一次 1ms 退避、进度不丢）→
-// 整块完成（归零、无新增退避）
-TEST_F(StepTransferTest, Ut_StepTransfer_When_MixedProgress_Expect_BackoffOnlyOnEAgain)
+// 部分进度和零进度均不退避，保留进度直到整块完成后归零。
+TEST_F(StepTransferTest, Ut_StepTransfer_When_MixedProgress_Expect_NoBackoff)
 {
     u8 buf[8] = {0};
 
@@ -360,29 +359,29 @@ TEST_F(StepTransferTest, Ut_StepTransfer_When_MixedProgress_Expect_BackoffOnlyOn
     EXPECT_EQ(transfer.sentBytes_, 4U);
     EXPECT_EQ(g_sleepCnt, 0);
 
-    EXPECT_EQ(transfer.StepSend(socket, buf, sizeof(buf)), HCCL_E_AGAIN); // 零进度：恰一次 1ms 退避
+    EXPECT_EQ(transfer.StepSend(socket, buf, sizeof(buf)), HCCL_E_AGAIN); // 零进度：保留进度，不退避
     EXPECT_EQ(transfer.sentBytes_, 4U);
-    EXPECT_EQ(g_sleepCnt, 1);
-    EXPECT_EQ(g_lastSleepUs, 1000U);
+    EXPECT_EQ(g_sleepCnt, 0);
+    EXPECT_EQ(g_lastSleepUs, 0U);
 
     EXPECT_EQ(transfer.StepSend(socket, buf, sizeof(buf)), HCCL_SUCCESS); // 整块完成：归零、无新增退避
     EXPECT_EQ(transfer.sentBytes_, 0U);
-    EXPECT_EQ(g_sleepCnt, 1);
+    EXPECT_EQ(g_sleepCnt, 0);
 
     // StepRecv 对称序列：部分 4/8 → E_AGAIN 零进度 → 剩余 4/8 完成
     g_recvPlan = {4, 0, 4};
     EXPECT_EQ(transfer.StepRecv(socket, buf, sizeof(buf)), HCCL_E_AGAIN);
     EXPECT_EQ(transfer.recvBytes_, 4U);
-    EXPECT_EQ(g_sleepCnt, 1); // 发送序列的退避计数延续
+    EXPECT_EQ(g_sleepCnt, 0);
 
     EXPECT_EQ(transfer.StepRecv(socket, buf, sizeof(buf)), HCCL_E_AGAIN);
     EXPECT_EQ(transfer.recvBytes_, 4U);
-    EXPECT_EQ(g_sleepCnt, 2); // 接收侧 E_AGAIN 恰新增一次
-    EXPECT_EQ(g_lastSleepUs, 1000U);
+    EXPECT_EQ(g_sleepCnt, 0);
+    EXPECT_EQ(g_lastSleepUs, 0U);
 
     EXPECT_EQ(transfer.StepRecv(socket, buf, sizeof(buf)), HCCL_SUCCESS);
     EXPECT_EQ(transfer.recvBytes_, 0U);
-    EXPECT_EQ(g_sleepCnt, 2);
+    EXPECT_EQ(g_sleepCnt, 0);
 }
 
 // socket 硬错误（双向对称）：快速失败原样上抛且不退避（对端断链等场景不拖 1ms）
@@ -401,8 +400,8 @@ TEST_F(StepTransferTest, Ut_StepTransfer_When_SocketError_Expect_FastFailNoSleep
     EXPECT_EQ(g_sleepCnt, 0); // 硬错误路径全程无退避
 }
 
-// 四阶段交换停滞（SEND_SIZE 首步零进度）：单次调用恰一次 1ms 退避，相位不推进——外层轮询循环节流锚点
-TEST_F(StepTransferTest, Ut_StepExchange_When_Idle_Expect_SingleBackoffPerCall)
+// 四阶段交换停滞（SEND_SIZE 首步零进度）：不退避，相位不推进
+TEST_F(StepTransferTest, Ut_StepExchange_When_Idle_Expect_NoBackoff)
 {
     int packCnt = 0;
     int unpackCnt = 0;
@@ -418,6 +417,6 @@ TEST_F(StepTransferTest, Ut_StepExchange_When_Idle_Expect_SingleBackoffPerCall)
     EXPECT_EQ(ret, HCCL_E_AGAIN);
     EXPECT_EQ(transfer.phase_, StepTransfer::ExchangePhase::SEND_SIZE); // 零进度不推进
     EXPECT_EQ(unpackCnt, 0);
-    EXPECT_EQ(g_sleepCnt, 1);
-    EXPECT_EQ(g_lastSleepUs, 1000U);
+    EXPECT_EQ(g_sleepCnt, 0);
+    EXPECT_EQ(g_lastSleepUs, 0U);
 }

@@ -16,8 +16,6 @@ using Hccl::BinaryStream;
 
 namespace hcomm {
 
-constexpr u32 ONE_MILLISECOND_OF_USLEEP = 1000; // HCCL_E_AGAIN时防止CPU空转的静默时间
-
 HcclResult StepTransfer::StepSend(const Hccl::Socket* socket, const void* data, u64 size)
 {
     if (size == 0) {
@@ -35,7 +33,6 @@ HcclResult StepTransfer::StepSend(const Hccl::Socket* socket, const void* data, 
     if (ret != HCCL_SUCCESS && ret != HCCL_E_AGAIN) {
         return ret;
     } else if (ret == HCCL_E_AGAIN) {
-        SaluSleep(ONE_MILLISECOND_OF_USLEEP);
         return ret;
     }
 
@@ -68,7 +65,6 @@ HcclResult StepTransfer::StepRecv(const Hccl::Socket* socket, void* data, u64 si
     if (ret != HCCL_SUCCESS && ret != HCCL_E_AGAIN) {
         return ret;
     } else if (ret == HCCL_E_AGAIN) {
-        SaluSleep(ONE_MILLISECOND_OF_USLEEP);
         return ret;
     }
 
