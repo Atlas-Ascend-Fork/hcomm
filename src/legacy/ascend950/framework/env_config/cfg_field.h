@@ -49,6 +49,7 @@ public:
             value = defaultBackup;
             return;
         }
+        rawValue = str;
         isSetByEnvironment_ = true;
         // 类型转换
         if (cast) {
@@ -99,6 +100,7 @@ public:
     }
 
     const std::string& GetEnvName() const { return name; }
+    const std::string& GetRawValue() const { return rawValue; }
 
     const T& Get() const
     {
@@ -115,6 +117,7 @@ public:
 
 private:
     std::string name;
+    std::string rawValue;
     T value;
     T defaultBackup; // 将默认值备份一份，便于后续恢复
     std::function<T(const std::string&)> cast;

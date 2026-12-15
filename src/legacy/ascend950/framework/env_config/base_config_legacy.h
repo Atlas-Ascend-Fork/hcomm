@@ -11,10 +11,12 @@
 #ifndef HCCLV2_BASE_CONFIG_LEGACY_H
 #define HCCLV2_BASE_CONFIG_LEGACY_H
 
+#include <cmath>
 #include <string>
 #include <vector>
 #include <functional>
 #include <climits>
+#include <cstdint>
 #include <regex>
 #include "ip_address.h"
 #include "dma_mode.h"
@@ -110,7 +112,18 @@ private:
                 THROW<InvalidParamsException>(
                     StringFormat("Invalid config value, execTimeOutStr[%s], up to two decimal places", s.c_str()));
             }
-            return String2T<u32>(s);
+            double d = String2T<double>(s);
+            if (std::isinf(d)) {
+                THROW<InvalidParamsException>(
+                    StringFormat("Invalid execTimeOutStr[%s], range [0, 2147483647], max 2 decimal places", s.c_str()));
+            }
+            // IEEE 745 规定：+0.0和-0.0在所有比较运算中与0相等，因此 +0.0<0.0的结果为false
+            if (d < 0.0 || d > INT32_MAX) {
+                THROW<InvalidParamsException>(
+                    StringFormat("Invalid execTimeOutStr[%s], range [0, 2147483647], max 2 decimal places", s.c_str()));
+            }
+            // 除了aiv模式，其他的超时时间要向上取整
+            return static_cast<u32>(std::ceil(d));
         },
         CheckExecTimeOut, ProcExecTimeOut};
 

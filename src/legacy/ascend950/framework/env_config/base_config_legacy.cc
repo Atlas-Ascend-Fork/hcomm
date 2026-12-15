@@ -125,7 +125,11 @@ void EnvRtsConfig::Parse()
 {
     execTimeOut.Parse();
     aivExecTimeOut.Parse();
-    HCCL_RUN_INFO("[HCCL_ENV] HCCL_EXEC_TIMEOUT set by %s to [%u]s", execTimeOut.GetSource(), GetExecTimeOut());
+
+    // 原始配置保留两位小数；AICPU 使用向上取整后的整数秒，AIV 保留两位小数。
+    HCCL_RUN_INFO(
+        "[HCCL_ENV] HCCL_EXEC_TIMEOUT set by %s: original[%s]s, execTimeout[%u]s, aivTimeout[%.2f]s.",
+        execTimeOut.GetSource(), execTimeOut.GetRawValue().c_str(), GetExecTimeOut(), GetAivExecTimeOut());
 }
 
 u32 EnvRtsConfig::GetExecTimeOut() const { return execTimeOut.Get(); }

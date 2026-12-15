@@ -131,7 +131,7 @@ TEST_F(EnvConfigValidateTest, test_parse_HCCL_EXEC_TIMEOUT_should_success_when_v
 TEST_F(EnvConfigValidateTest, test_parse_HCCL_EXEC_TIMEOUT_should_success_when_value_2147483647_v950)
 {
     EnvRtsConfig rtsCfg{};
-    MOCKER(SalGetEnv).stubs().will(returnValue(string("2147483587")));
+    MOCKER(SalGetEnv).stubs().will(returnValue(string("2147483647")));
     MOCKER(HrtGetDeviceType)
         .stubs()
         .with(outBound(Hccl::DevType((Hccl::DevType)Hccl::DevType::DEV_TYPE_950)))
@@ -139,7 +139,29 @@ TEST_F(EnvConfigValidateTest, test_parse_HCCL_EXEC_TIMEOUT_should_success_when_v
     // 生产点位真值源已切换为全局 hrtGetDeviceType，需同步补桩
     MOCKER(hrtGetDeviceType).stubs().with(outBound(::DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
     rtsCfg.execTimeOut.Parse();
-    EXPECT_EQ(rtsCfg.execTimeOut.Get(), 2147483587);
+    EXPECT_EQ(rtsCfg.execTimeOut.Get(), 2147483647);
+}
+
+TEST_F(EnvConfigValidateTest, test_parse_HCCL_EXEC_TIMEOUT_fail_when_ceil_exceeds_int32_max_v950)
+{
+    EnvRtsConfig rtsCfg{};
+    MOCKER(SalGetEnv).stubs().will(returnValue(string("2147483647.01")));
+    // 上界 + 任意非 0 小数，向上取整后越过 INT32_MAX，应判为越界
+    EXPECT_THROW(rtsCfg.execTimeOut.Parse(), InvalidParamsException);
+}
+
+TEST_F(EnvConfigValidateTest, test_parse_HCCL_EXEC_TIMEOUT_should_success_when_value_2147483647_00_v950)
+{
+    EnvRtsConfig rtsCfg{};
+    MOCKER(SalGetEnv).stubs().will(returnValue(string("2147483647.00")));
+    MOCKER(HrtGetDeviceType)
+        .stubs()
+        .with(outBound(Hccl::DevType((Hccl::DevType)Hccl::DevType::DEV_TYPE_950)))
+        .will(returnValue(HcclResult::HCCL_SUCCESS));
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(::DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+    rtsCfg.execTimeOut.Parse();
+    // 上界值本身应精确通过；小数部分为 0 不产生进位
+    EXPECT_EQ(rtsCfg.execTimeOut.Get(), 2147483647);
 }
 
 TEST_F(EnvConfigValidateTest, test_parse_HCCL_EXEC_TIMEOUT_shoudl_success_v950)
@@ -154,6 +176,82 @@ TEST_F(EnvConfigValidateTest, test_parse_HCCL_EXEC_TIMEOUT_shoudl_success_v950)
     MOCKER(hrtGetDeviceType).stubs().with(outBound(::DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
     rtsCfg.execTimeOut.Parse();
     EXPECT_EQ(rtsCfg.execTimeOut.Get(), 300);
+}
+
+TEST_F(EnvConfigValidateTest, test_parse_HCCL_EXEC_TIMEOUT_aicpu_ceil_aiv_two_decimals_v950)
+{
+    EnvRtsConfig rtsCfg{};
+    MOCKER(SalGetEnv).stubs().will(returnValue(string("300.55")));
+    MOCKER(HrtGetDeviceType)
+        .stubs()
+        .with(outBound(Hccl::DevType((Hccl::DevType)Hccl::DevType::DEV_TYPE_950)))
+        .will(returnValue(HcclResult::HCCL_SUCCESS));
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(::DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+    rtsCfg.Parse();
+    // AICPU 向上取整为整数秒，AIV 保留两位小数。
+    EXPECT_EQ(rtsCfg.GetExecTimeOut(), 301);
+    EXPECT_DOUBLE_EQ(rtsCfg.GetAivExecTimeOut(), 300.55);
+}
+
+TEST_F(EnvConfigValidateTest, test_parse_HCCL_EXEC_TIMEOUT_less_than_one_second_ceil_to_one_v950)
+{
+    EnvRtsConfig rtsCfg{};
+    MOCKER(SalGetEnv).stubs().will(returnValue(string("0.5")));
+    MOCKER(HrtGetDeviceType)
+        .stubs()
+        .with(outBound(Hccl::DevType((Hccl::DevType)Hccl::DevType::DEV_TYPE_950)))
+        .will(returnValue(HcclResult::HCCL_SUCCESS));
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(::DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+    rtsCfg.Parse();
+    // 0 < x < 1 不再是“截断为 0 = 永不超时”，AICPU 向上取整为 1s；AIV 保留原始小数。
+    EXPECT_EQ(rtsCfg.GetExecTimeOut(), 1);
+    EXPECT_DOUBLE_EQ(rtsCfg.GetAivExecTimeOut(), 0.5);
+}
+
+TEST_F(EnvConfigValidateTest, test_parse_HCCL_EXEC_TIMEOUT_zero_keeps_never_timeout_v950)
+{
+    EnvRtsConfig rtsCfg{};
+    MOCKER(SalGetEnv).stubs().will(returnValue(string("0")));
+    MOCKER(HrtGetDeviceType)
+        .stubs()
+        .with(outBound(Hccl::DevType((Hccl::DevType)Hccl::DevType::DEV_TYPE_950)))
+        .will(returnValue(HcclResult::HCCL_SUCCESS));
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(::DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+    rtsCfg.Parse();
+    // 0 仍表示永不超时（AICPU 语义）；AIV getter 保留原始值 0，
+    // 实际下发时 GetAivTimeout() 会把 0 回退为默认 1091s。
+    EXPECT_EQ(rtsCfg.GetExecTimeOut(), 0);
+    EXPECT_DOUBLE_EQ(rtsCfg.GetAivExecTimeOut(), 0.0);
+}
+
+TEST_F(EnvConfigValidateTest, test_parse_HCCL_EXEC_TIMEOUT_integer_decimal_keeps_value_v950)
+{
+    EnvRtsConfig rtsCfg{};
+    MOCKER(SalGetEnv).stubs().will(returnValue(string("1.0")));
+    MOCKER(HrtGetDeviceType)
+        .stubs()
+        .with(outBound(Hccl::DevType((Hccl::DevType)Hccl::DevType::DEV_TYPE_950)))
+        .will(returnValue(HcclResult::HCCL_SUCCESS));
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(::DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+    rtsCfg.Parse();
+    // 整数小数配置不产生进位。
+    EXPECT_EQ(rtsCfg.GetExecTimeOut(), 1);
+    EXPECT_DOUBLE_EQ(rtsCfg.GetAivExecTimeOut(), 1.0);
+}
+
+TEST_F(EnvConfigValidateTest, test_parse_HCCL_EXEC_TIMEOUT_round_up_any_fraction_v950)
+{
+    EnvRtsConfig rtsCfg{};
+    MOCKER(SalGetEnv).stubs().will(returnValue(string("1.01")));
+    MOCKER(HrtGetDeviceType)
+        .stubs()
+        .with(outBound(Hccl::DevType((Hccl::DevType)Hccl::DevType::DEV_TYPE_950)))
+        .will(returnValue(HcclResult::HCCL_SUCCESS));
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(::DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+    rtsCfg.Parse();
+    // 小数部分非 0 即进位，避免超时被截断变小。
+    EXPECT_EQ(rtsCfg.GetExecTimeOut(), 2);
+    EXPECT_DOUBLE_EQ(rtsCfg.GetAivExecTimeOut(), 1.01);
 }
 
 TEST_F(EnvConfigValidateTest, Ut_EnvConfig_When_HCCL_DFS_CONFIG_Set_TaskExceptionOff_Expect_GetDfsConfig_ReturnIsFalse)
