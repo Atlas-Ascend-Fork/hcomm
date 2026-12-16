@@ -73,7 +73,7 @@ std::string HostRdmaConnection::Describe() const
 
 HcclResult HostRdmaConnection::CreateQp()
 {
-    if (socket_->GetStatus() != Hccl::SocketStatus::OK) {
+    if (socket_->GetAsyncStatus() != Hccl::SocketStatus::OK) {
         HCCL_WARNING("[HostRdmaConnection::%s] socket status is not ok, please check socket connection.", __func__);
         return HCCL_E_AGAIN;
     }

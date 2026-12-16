@@ -1070,8 +1070,8 @@ HcclResult HostCpuRoceChannel::CheckSocketStatus()
 {
     CHK_PTR_NULL(local_.socket);
     EXCEPTION_HANDLE_BEGIN
-    HCCL_DEBUG("[%s::%s] socket GetStatus start", channelClassName_, __func__);
-    Hccl::SocketStatus socketStatus = local_.socket->GetStatus(); // socket状态机
+    HCCL_DEBUG("[%s::%s] socket GetAsyncStatus start", channelClassName_, __func__);
+    Hccl::SocketStatus socketStatus = local_.socket->GetAsyncStatus(); // 非阻塞查询，避免串行遍历链路时逐条阻塞
     HCCL_DEBUG("[%s::%s] socket status = %s", channelClassName_, __func__, socketStatus.Describe().c_str());
     if (socketStatus == Hccl::SocketStatus::OK) {
         rdmaStatus_ = RdmaStatus::SOCKET_OK;

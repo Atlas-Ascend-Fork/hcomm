@@ -61,7 +61,7 @@ protected:
         fakeSocket = new Hccl::Socket(
             nullptr, localIp, 60001, remoteIp, "_0_1_", Hccl::SocketRole::SERVER, Hccl::NicType::HOST_NIC_TYPE);
 
-        MOCKER_CPP(&Hccl::Socket::GetStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
+        MOCKER_CPP(&Hccl::Socket::GetAsyncStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
         MOCKER(Hccl::HrtRaNdaQpCreate)
             .stubs()
             .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any())
@@ -534,8 +534,8 @@ TEST_F(AivRoceHostLocChannelTest, Ut_FillChannelEntityToDevice_When_PreAllocated
     channel->FreeDeviceMemories();
 }
 
-// 阻塞 socket 超时抛异常时应收敛为 FAILED，异常不外泄
-TEST_F(AivRoceHostLocChannelTest, Ut_When_SocketThrowsNetworkApiException_Expect_FAILED)
+// socket 超时应收敛为 FAILED
+TEST_F(AivRoceHostLocChannelTest, Ut_When_SocketTimeout_Expect_FAILED)
 {
     void* memHandle = static_cast<void*>(localRdmaRmaBuffer.get());
     channelDesc.memHandles = &memHandle;
@@ -543,11 +543,11 @@ TEST_F(AivRoceHostLocChannelTest, Ut_When_SocketThrowsNetworkApiException_Expect
     auto channel = std::make_unique<AivRoceHostLocChannel>(endpointHandle, channelDesc, CommEngine::COMM_ENGINE_AIV);
     EXPECT_EQ(channel->Init(), HCCL_SUCCESS);
 
-    // 清理 SetUp 阶段的 socket 正常桩后注入超时异常；GetStatus 应收敛为 FAILED，异常不外泄
+    // 清理 SetUp 阶段的 socket 正常桩后注入超时；GetStatus 应收敛为 FAILED
     GlobalMockObject::verify();
-    MOCKER_CPP(&Hccl::Socket::GetStatus)
+    MOCKER_CPP(&Hccl::Socket::GetAsyncStatus)
         .stubs()
-        .will(throws(Hccl::NetworkApiException("mock socket timeout")))
+        .will(returnValue(Hccl::SocketStatus(Hccl::SocketStatus::TIMEOUT)))
         .then(returnValue(Hccl::SocketStatus(Hccl::SocketStatus::OK)));
     EXPECT_EQ(channel->GetStatus(), ChannelStatus::FAILED);
     EXPECT_EQ(channel->GetStatus(), ChannelStatus::FAILED);
