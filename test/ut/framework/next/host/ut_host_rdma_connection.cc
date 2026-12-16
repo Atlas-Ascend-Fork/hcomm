@@ -69,7 +69,7 @@ TEST_F(HostRdmaConnectionTest, Ut_When_Normal_Call_Expect_Status_Consisitent)
         .will(returnValue(HCCL_SUCCESS));
     std::cout << "start" << std::endl;
     // socket 打桩
-    MOCKER_CPP(&Hccl::Socket::GetStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
+    MOCKER_CPP(&Hccl::Socket::GetAsyncStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
     char targetChipVer[Hccl::CHIP_VERSION_MAX_LEN] = "Ascend910_9591";
     MOCKER(Hccl::HrtGetSocVer)
         .stubs()
@@ -162,7 +162,9 @@ TEST_F(HostRdmaConnectionTest, Ut_When_Socket_TIMEOUT_Expect_ERROR)
     MOCKER(hrtGetDeviceType).stubs().with(outBound(devType)).will(returnValue(HCCL_SUCCESS));
     std::cout << "start" << std::endl;
     // socket 打桩
-    MOCKER_CPP(&Hccl::Socket::GetStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::TIMEOUT));
+    MOCKER_CPP(&Hccl::Socket::GetAsyncStatus)
+        .stubs()
+        .will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::TIMEOUT));
     char targetChipVer[Hccl::CHIP_VERSION_MAX_LEN] = "Ascend910_9591";
     MOCKER(Hccl::HrtGetSocVer)
         .stubs()
@@ -198,7 +200,7 @@ TEST_F(HostRdmaConnectionTest, Ut_When_Call_GetStatus_Expect_Return_Ready)
     MOCKER(hrtGetDeviceType).stubs().with(outBound(devType)).will(returnValue(HCCL_SUCCESS));
     std::cout << "start" << std::endl;
     // socket 打桩
-    MOCKER_CPP(&Hccl::Socket::GetStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
+    MOCKER_CPP(&Hccl::Socket::GetAsyncStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
     char targetChipVer[Hccl::CHIP_VERSION_MAX_LEN] = "Ascend910_9591";
     MOCKER(Hccl::HrtGetSocVer)
         .stubs()
@@ -244,7 +246,7 @@ TEST_F(HostRdmaConnectionTest, Ut_RaSetQpAttr_Qos_TimeOut_RetryCnt_Success)
             mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(),
             mockcpp::any(), mockcpp::any())
         .will(returnValue(HCCL_SUCCESS));
-    MOCKER_CPP(&Hccl::Socket::GetStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
+    MOCKER_CPP(&Hccl::Socket::GetAsyncStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
     RdmaHandle rdmaHandle = (void*)0x1000000;
     hcomm::HostRdmaConnection conn(fakeSocket, rdmaHandle);
     conn.Init();
@@ -267,7 +269,7 @@ TEST_F(HostRdmaConnectionTest, Ut_RaSetQpAttrQos_Fail)
             mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(),
             mockcpp::any(), mockcpp::any())
         .will(returnValue(HCCL_SUCCESS));
-    MOCKER_CPP(&Hccl::Socket::GetStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
+    MOCKER_CPP(&Hccl::Socket::GetAsyncStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
     RdmaHandle rdmaHandle = (void*)0x1000000;
     hcomm::HostRdmaConnection conn(fakeSocket, rdmaHandle);
     conn.Init();
@@ -290,7 +292,7 @@ TEST_F(HostRdmaConnectionTest, Ut_RaSetQpAttrTimeout_Fail)
             mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(),
             mockcpp::any(), mockcpp::any())
         .will(returnValue(HCCL_SUCCESS));
-    MOCKER_CPP(&Hccl::Socket::GetStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
+    MOCKER_CPP(&Hccl::Socket::GetAsyncStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
     RdmaHandle rdmaHandle = (void*)0x1000000;
     hcomm::HostRdmaConnection conn(fakeSocket, rdmaHandle);
     conn.Init();
@@ -313,7 +315,7 @@ TEST_F(HostRdmaConnectionTest, Ut_RaSetQpAttrRetryCnt_Fail)
             mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(),
             mockcpp::any(), mockcpp::any())
         .will(returnValue(HCCL_SUCCESS));
-    MOCKER_CPP(&Hccl::Socket::GetStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
+    MOCKER_CPP(&Hccl::Socket::GetAsyncStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
     RdmaHandle rdmaHandle = (void*)0x1000000;
     hcomm::HostRdmaConnection conn(fakeSocket, rdmaHandle);
     conn.Init();

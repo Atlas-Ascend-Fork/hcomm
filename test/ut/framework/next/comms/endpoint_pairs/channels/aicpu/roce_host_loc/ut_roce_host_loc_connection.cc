@@ -47,7 +47,7 @@ protected:
         fakeSocket = new Hccl::Socket(
             nullptr, localIp, 60001, remoteIp, "_0_1_", Hccl::SocketRole::SERVER, Hccl::NicType::HOST_NIC_TYPE);
 
-        MOCKER_CPP(&Hccl::Socket::GetStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
+        MOCKER_CPP(&Hccl::Socket::GetAsyncStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
         MOCKER(Hccl::HrtRaNdaQpCreate)
             .stubs()
             .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any())
@@ -140,7 +140,7 @@ TEST_F(RoceHostLocConnectionTest, Ut_CreateQp_When_QpCreateFails_Expect_CqDestro
 {
     // 清除SetUp中的默认桩，本用例需要覆盖QpCreate失败场景
     GlobalMockObject::verify();
-    MOCKER_CPP(&Hccl::Socket::GetStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
+    MOCKER_CPP(&Hccl::Socket::GetAsyncStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
     MOCKER(Hccl::HrtRaNdaCqCreate)
         .stubs()
         .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any())
@@ -184,7 +184,7 @@ TEST_F(RoceHostLocConnectionTest, Ut_CreateQp_When_ReenterAfterRsAttrFailure_Exp
 
     // 第二轮：重入前必须先销毁上一轮 QP/CQ，再重新创建
     GlobalMockObject::verify();
-    MOCKER_CPP(&Hccl::Socket::GetStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
+    MOCKER_CPP(&Hccl::Socket::GetAsyncStatus).stubs().will(returnValue((Hccl::SocketStatus)Hccl::SocketStatus::OK));
     MOCKER(Hccl::HrtRaNdaCqCreate)
         .stubs()
         .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any())

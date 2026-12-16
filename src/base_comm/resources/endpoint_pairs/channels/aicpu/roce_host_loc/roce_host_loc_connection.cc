@@ -173,7 +173,7 @@ HcclResult RoceHostLocConnection::GetDmaMode()
 
 HcclResult RoceHostLocConnection::CreateQp()
 {
-    if (socket_->GetStatus() != Hccl::SocketStatus::OK) {
+    if (socket_->GetAsyncStatus() != Hccl::SocketStatus::OK) {
         HCCL_WARNING("[RoceHostLocConnection::%s] socket status is not ok, please check socket connection.", __func__);
         return HCCL_E_AGAIN;
     }
