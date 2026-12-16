@@ -437,28 +437,13 @@ TEST_F(RcFlow_UT, ut_RcAttrRecvAndFill_SkipOnPayloadLenHit)
     EXPECT_TRUE(skipImportBind);
 }
 
-// Branch3: socName is null -> CHK_PTR_NULL early return, no map residue (collaborator pre-check)
-TEST_F(RcFlow_UT, ut_RcAttrRecvAndFill_SocNameNullNoResidue)
+// GetAddrType 依赖 hrtGetHcclV2Support；查询失败时直接返回错误码
+TEST_F(RcFlow_UT, ut_GetAddrType_HrtGetHcclV2SupportFail)
 {
-    PingMesh rping;
-    HcclIpAddress ip = MakeInputIp();
-    PrepareSocketMap(rping, ip);
-    RpingInput input;
-    input.dip = ip;
-    input.len = 100;
-    PingTargetInfo targetInter;
-    (void)memset_s(&targetInter, sizeof(targetInter), 0, sizeof(targetInter));
-    PingInitInfo recvInfo;
-    bool skipImportBind = false;
+    MOCKER(hrtGetHcclV2Support).stubs().will(returnValue(HCCL_E_PTR));
 
-    MOCKER(aclrtGetSocName).stubs().with(mockcpp::any()).will(returnValue((const char*)nullptr));
-    HcclResult ret
-        = rping.RcAttrRecvAndFill(&input, 1000, HCCN_RPING_ADDR_TYPE_IP, &targetInter, &recvInfo, &skipImportBind);
-    EXPECT_EQ(ret, HCCL_E_PTR);
-    EXPECT_FALSE(skipImportBind);
-    EXPECT_FALSE(rping.rdmaInfoMaps_.Find(std::string(ip.GetReadableIP())).second);
-    EXPECT_FALSE(rping.payloadLenMap_.Find(std::string(ip.GetReadableIP())).second);
-    GlobalMockObject::verify();
+    u32 addressType = 0;
+    EXPECT_EQ(GetAddrType(&addressType), HCCL_E_PTR);
 }
 
 // HccnRcTargetAttrProcess: RecvAndFill fails -> pass through (non-short-circuit path)

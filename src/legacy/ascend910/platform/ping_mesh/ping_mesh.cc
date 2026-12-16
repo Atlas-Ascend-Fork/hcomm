@@ -139,28 +139,12 @@ GetUbToken(u32 devicePhyId, u32* client_qp_token, u32* client_seg_token, u32* se
     return HCCL_SUCCESS;
 }
 
-bool IsSupportHCCLV2(const char* socNamePtr)
-{
-    std::string targetChipVerStr = socNamePtr;
-    HCCL_DEBUG("[%s]SocVersion = %s.", __func__, targetChipVerStr.c_str());
-    if (targetChipVerStr.find("Ascend950") != std::string::npos) {
-        return true;
-    }
-
-    if (targetChipVerStr.find("Ascend960") != std::string::npos
-        || targetChipVerStr.find("ascend960") != std::string::npos) {
-        return true;
-    }
-
-    return false;
-}
-
 HcclResult GetAddrType(u32* addrType)
 {
     CHK_PTR_NULL(addrType);
-    const char* socNamePtr = aclrtGetSocName();
-    CHK_PTR_NULL(socNamePtr);
-    if (IsSupportHCCLV2(socNamePtr)) {
+    bool isSupportV2 = false;
+    CHK_RET(hrtGetHcclV2Support(&isSupportV2));
+    if (isSupportV2) {
         *addrType = HCCN_RPING_ADDR_TYPE_EID;
     } else {
         *addrType = HCCN_RPING_ADDR_TYPE_IP;
@@ -613,9 +597,7 @@ HcclResult PingMesh::RpingResultInfoInit(
             resultInfo[i].remoteInfo.qpInfo.rdma.qpn = rdmainfo->rdma.qpn;
             resultInfo[i].remoteInfo.qpInfo.rdma.qkey = rdmainfo->rdma.qkey;
         }
-        const char* socNamePtr = aclrtGetSocName();
-        CHK_PTR_NULL(socNamePtr);
-        if (addressType == HCCN_RPING_ADDR_TYPE_EID && IsSupportHCCLV2(socNamePtr)) {
+        if (addressType == HCCN_RPING_ADDR_TYPE_EID) {
             u32 ret = 0;
             ret = memcpy_s(
                 resultInfo[i].remoteInfo.eid.raw, sizeof(resultInfo[i].remoteInfo.eid.raw), input[i].dip.GetEid().raw,
@@ -1236,8 +1218,16 @@ HcclResult PingMesh::HccnRpingInit(
     RpingInitState status = RpingInitState::HCCL_INIT_SUCCESS;
     HcclResult ret = HCCL_SUCCESS;
     void* pingHandle = nullptr;
-    const char* socNamePtr = aclrtGetSocName();
     do {
+        bool isSupportV2 = false;
+        if (netMode == LinkType::LINK_UB) {
+            ret = hrtGetHcclV2Support(&isSupportV2);
+            if (ret != HCCL_SUCCESS) {
+                status = RpingInitState::HCCL_TSD_NEED_CLOSE;
+                HCCL_ERROR("[HCCN][HccnRpingInit]hrtGetHcclV2Support failed, deviceId[%u], ret[%d].", deviceId, ret);
+                break;
+            }
+        }
         // hccp侧初始化ping mesh资源
         ret = HccnRaInit(deviceId);
         if (ret != HCCL_SUCCESS) {
@@ -1249,7 +1239,7 @@ HcclResult PingMesh::HccnRpingInit(
         if (netMode == LinkType::LINK_ROCE) {
             RpingRoceAttrInit(devicePhyId_, ipAddr, port, nodeNum, bufferSize, sl, tc, initAttr);
         }
-        if (netMode == LinkType::LINK_UB && IsSupportHCCLV2(socNamePtr)) {
+        if (netMode == LinkType::LINK_UB && isSupportV2) {
             HRaInfo info(HrtNetworkMode::HDC, devicePhyId_);
             std::map<Eid, uint32_t> eidmap;
             ret = RaGetEidMap(eidmap, info);
@@ -1437,9 +1427,6 @@ HcclResult PingMesh::RcAttrRecvAndFill(
         *skipImportBind = true;
         return HCCL_SUCCESS;
     }
-    // socName 检查前置于缓存写入: 避免"已插入缓存、提前返回"的中间残留状态
-    const char* socNamePtr = aclrtGetSocName();
-    CHK_PTR_NULL(socNamePtr);
     rdmaInfoMaps_.Emplace(
         std::pair<std::string, PingQpInfo>(std::string(input->dip.GetReadableIP()), recvInfo->client));
     if (payloadLenMap_.Find(std::string(input->dip.GetReadableIP())).second) {
@@ -1451,7 +1438,7 @@ HcclResult PingMesh::RcAttrRecvAndFill(
     if (addressType == HCCN_RPING_ADDR_TYPE_IP) {
         ret = RpingTargetAttrInit(targetInter[0], *input, rdmaInfo, true);
     }
-    if (addressType == HCCN_RPING_ADDR_TYPE_EID && IsSupportHCCLV2(socNamePtr)) {
+    if (addressType == HCCN_RPING_ADDR_TYPE_EID) {
         ret = RpingTargetAttrInitWithUb(targetInter[0], *input, rdmaInfo, true);
     }
     if (ret != HCCL_SUCCESS) {
@@ -1575,9 +1562,7 @@ HcclResult PingMesh::HccnTargetAttrInter(
         if (addressType == HCCN_RPING_ADDR_TYPE_IP) {
             ret = RpingTargetAttrInit(targetInter[0], inputInter[i], rdmaInfo, true);
         }
-        const char* socNamePtr = aclrtGetSocName();
-        CHK_PTR_NULL(socNamePtr);
-        if (addressType == HCCN_RPING_ADDR_TYPE_EID && IsSupportHCCLV2(socNamePtr)) {
+        if (addressType == HCCN_RPING_ADDR_TYPE_EID) {
             ret = RpingTargetAttrInitWithUb(targetInter[0], inputInter[i], rdmaInfo, true);
         }
         if (ret != HCCL_SUCCESS) {
@@ -1756,9 +1741,7 @@ HcclResult PingMesh::HccnTarRemoveAttrInter(
         if (addressType == HCCN_RPING_ADDR_TYPE_IP) {
             retInter = RpingTargetAttrInit(targetInfo, inputInter[i], rdmainfo, false);
         }
-        const char* socNamePtr = aclrtGetSocName();
-        CHK_PTR_NULL(socNamePtr);
-        if (addressType == HCCN_RPING_ADDR_TYPE_EID && IsSupportHCCLV2(socNamePtr)) {
+        if (addressType == HCCN_RPING_ADDR_TYPE_EID) {
             retInter = RpingTargetAttrInitWithUb(targetInfo, inputInter[i], rdmainfo, false);
         }
 
@@ -2117,14 +2100,18 @@ HcclResult PingMesh::HccnRpingGetPayload(u32 deviceId, void** payload, u32* payl
                 ret != HCCL_SUCCESS, HCCL_ERROR("[HCCN][HccnRpingGetPayload]HccnRpingRefillPayloadHead failed."),
                 errorFlag = true);
         }
-        const char* socNamePtr = aclrtGetSocName();
-        CHK_PRT_BREAK(
-            socNamePtr == nullptr, HCCL_ERROR("[HCCN][HccnRpingGetPayload]aclrtGetSocName failed."), errorFlag = true);
-        if (mode == HCCN_RPING_MODE_UB && IsSupportHCCLV2(socNamePtr)) {
-            ret = HccnRpingRefillUbPayloadHead(payloadTmp, payloadNum);
+        if (mode == HCCN_RPING_MODE_UB) {
+            bool isSupportV2 = false;
+            ret = hrtGetHcclV2Support(&isSupportV2);
             CHK_PRT_BREAK(
-                ret != HCCL_SUCCESS, HCCL_ERROR("[HCCN][HccnRpingGetPayload]HccnRpingRefillUbPayloadHead failed."),
+                ret != HCCL_SUCCESS, HCCL_ERROR("[HCCN][HccnRpingGetPayload]hrtGetHcclV2Support failed, ret[%d].", ret),
                 errorFlag = true);
+            if (isSupportV2) {
+                ret = HccnRpingRefillUbPayloadHead(payloadTmp, payloadNum);
+                CHK_PRT_BREAK(
+                    ret != HCCL_SUCCESS, HCCL_ERROR("[HCCN][HccnRpingGetPayload]HccnRpingRefillUbPayloadHead failed."),
+                    errorFlag = true);
+            }
         }
         *payload = payload_;
         *payloadLen = bufferInfo->bufferSize;

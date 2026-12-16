@@ -13,6 +13,7 @@
 #include <thread>
 #include <chrono>
 #include "securec.h"
+#include <cstring>
 #include <stdio.h>
 
 #include "ping_mesh.h"
@@ -47,6 +48,56 @@ inline HcclResult hrtGetDeviceRefreshStub(s32* deviceLogicId)
 {
     *deviceLogicId = 1;
     return HCCL_SUCCESS;
+}
+
+static const char* UB_EID_STRING = "000000000000002000100000df001007";
+
+HcclResult stub_hrtGetHcclV2SupportTrue(bool* isSupport)
+{
+    *isSupport = true;
+    return HCCL_SUCCESS;
+}
+
+HcclResult stub_hrtGetHcclV2SupportFalse(bool* isSupport)
+{
+    *isSupport = false;
+    return HCCL_SUCCESS;
+}
+
+static int g_hrtGetHcclV2SupportCallCount = 0;
+
+HcclResult stub_hrtGetHcclV2SupportTrueThenFail(bool* isSupport)
+{
+    if (g_hrtGetHcclV2SupportCallCount++ == 0) {
+        *isSupport = true;
+        return HCCL_SUCCESS;
+    }
+    *isSupport = false;
+    return HCCL_E_PTR;
+}
+
+HccnRpingInitAttr* CreateValidUbInitAttr(const char* eid = UB_EID_STRING)
+{
+    HccnRpingInitAttr* initAttr = new HccnRpingInitAttr();
+    initAttr->mode = HCCN_RPING_MODE_UB;
+    initAttr->port = 13886;
+    initAttr->npuNum = 128;
+    initAttr->bufferSize = 4096 * 10;
+    initAttr->sl = 0;
+    initAttr->tc = 0;
+    size_t eidLen = strlen(eid) + 1;
+    initAttr->eid = new char[eidLen];
+    strcpy_s(initAttr->eid, eidLen, eid);
+    return initAttr;
+}
+
+HccnRpingInitCfg* CreateValidUbInitCfg()
+{
+    HccnRpingInitCfg* initCfg = new HccnRpingInitCfg();
+    initCfg->validCfgLen = sizeof(HccnRpingInitCfg);
+    initCfg->ub.taMode = HCCN_RPING_UB_UM;
+    initCfg->ub.tpMode = HCCN_RPING_UB_UTP;
+    return initCfg;
 }
 
 class HccnRping_UT : public testing::Test {
@@ -1262,6 +1313,191 @@ TEST_F(HccnRping_UT, ut_HccnRpingInitWithCfg_RoCeDevIdMismatch)
     EXPECT_EQ(ret, HCCN_E_FAIL);
     EXPECT_TRUE(pingmesh == nullptr);
     delete[] initAttr->ipAddr;
+    delete initAttr;
+    delete initCfg;
+}
+
+TEST_F(HccnRping_UT, ut_HccnRpingInit_UbSupported)
+{
+    MOCKER_CPP(&PingMesh::GetDeviceLogicId).stubs().with(mockcpp::any()).will(returnValue(1));
+    MOCKER(hrtGetHcclV2Support).stubs().will(invoke(stub_hrtGetHcclV2SupportTrue));
+
+    HccnRpingInitAttr* initAttr = CreateValidUbInitAttr();
+    void* pingmesh = nullptr;
+    auto ret = HccnRpingInit(1, initAttr, &pingmesh);
+    EXPECT_EQ(ret, HCCN_SUCCESS);
+    EXPECT_TRUE(pingmesh != nullptr);
+
+    ret = HccnRpingDeinit(pingmesh);
+    EXPECT_EQ(ret, HCCN_SUCCESS);
+    delete[] initAttr->eid;
+    delete initAttr;
+}
+
+TEST_F(HccnRping_UT, ut_HccnRpingInit_UbInvalidEid)
+{
+    MOCKER(hrtGetHcclV2Support).stubs().will(invoke(stub_hrtGetHcclV2SupportTrue));
+
+    HccnRpingInitAttr* initAttr = CreateValidUbInitAttr("invalid-eid");
+    void* pingmesh = nullptr;
+    auto ret = HccnRpingInit(1, initAttr, &pingmesh);
+    EXPECT_EQ(ret, HCCN_E_FAIL);
+    EXPECT_TRUE(pingmesh == nullptr);
+
+    delete[] initAttr->eid;
+    delete initAttr;
+}
+
+TEST_F(HccnRping_UT, ut_HccnRpingInitWithCfg_UbSupported)
+{
+    MOCKER_CPP(&PingMesh::GetDeviceLogicId).stubs().with(mockcpp::any()).will(returnValue(1));
+    MOCKER(hrtGetHcclV2Support).stubs().will(invoke(stub_hrtGetHcclV2SupportTrue));
+    MOCKER_CPP(
+        (HcclResult(PingMesh::*)(
+            u32, u32, HcclIpAddress, u32, u32, u32, u32, u32, HccnUbTransactionMode, HccnUbTransportMode))
+        & PingMesh::HccnRpingInit)
+        .stubs()
+        .with(mockcpp::any())
+        .will(returnValue(HCCL_SUCCESS));
+
+    HccnRpingInitAttr* initAttr = CreateValidUbInitAttr();
+    HccnRpingInitCfg* initCfg = CreateValidUbInitCfg();
+    void* pingmesh = nullptr;
+    auto ret = HccnRpingInitWithCfg(1, initAttr, initCfg, &pingmesh);
+    EXPECT_EQ(ret, HCCN_SUCCESS);
+    EXPECT_TRUE(pingmesh != nullptr);
+
+    ret = HccnRpingDeinit(pingmesh);
+    EXPECT_EQ(ret, HCCN_SUCCESS);
+    delete[] initAttr->eid;
+    delete initAttr;
+    delete initCfg;
+}
+
+TEST_F(HccnRping_UT, ut_HccnRpingInitWithCfg_UbUnsupported)
+{
+    MOCKER(hrtGetHcclV2Support).stubs().will(invoke(stub_hrtGetHcclV2SupportFalse));
+
+    HccnRpingInitAttr* initAttr = CreateValidUbInitAttr();
+    HccnRpingInitCfg* initCfg = CreateValidUbInitCfg();
+    void* pingmesh = nullptr;
+    auto ret = HccnRpingInitWithCfg(1, initAttr, initCfg, &pingmesh);
+    EXPECT_EQ(ret, HCCN_E_FAIL);
+    EXPECT_TRUE(pingmesh == nullptr);
+
+    delete[] initAttr->eid;
+    delete initAttr;
+    delete initCfg;
+}
+
+TEST_F(HccnRping_UT, ut_HccnRpingInitWithCfg_UbInvalidEid)
+{
+    MOCKER(hrtGetHcclV2Support).stubs().will(invoke(stub_hrtGetHcclV2SupportTrue));
+
+    HccnRpingInitAttr* initAttr = CreateValidUbInitAttr("invalid-eid");
+    HccnRpingInitCfg* initCfg = CreateValidUbInitCfg();
+    void* pingmesh = nullptr;
+    auto ret = HccnRpingInitWithCfg(1, initAttr, initCfg, &pingmesh);
+    EXPECT_EQ(ret, HCCN_E_FAIL);
+    EXPECT_TRUE(pingmesh == nullptr);
+
+    delete[] initAttr->eid;
+    delete initAttr;
+    delete initCfg;
+}
+
+TEST_F(HccnRping_UT, ut_HccnRpingAddTarget_UbEid)
+{
+    MOCKER_CPP(&PingMesh::GetDeviceLogicId).stubs().with(mockcpp::any()).will(returnValue(1));
+    MOCKER(hrtGetHcclV2Support).stubs().will(invoke(stub_hrtGetHcclV2SupportTrue));
+
+    HccnRpingInitAttr* initAttr = CreateValidUbInitAttr();
+    void* pingmesh = nullptr;
+    EXPECT_EQ(HccnRpingInit(1, initAttr, &pingmesh), HCCN_SUCCESS);
+
+    HccnRpingTargetInfo* target = new HccnRpingTargetInfo[1];
+    target[0].srcPort = 0;
+    target[0].addrType = HCCN_RPING_ADDR_TYPE_EID;
+    target[0].sl = 0;
+    target[0].tc = 0;
+    target[0].port = 13886;
+    target[0].payloadLen = 0;
+    size_t eidLen = strlen(UB_EID_STRING) + 1;
+    target[0].srcEid = new char[eidLen];
+    strcpy_s(target[0].srcEid, eidLen, UB_EID_STRING);
+    target[0].dstEid = new char[eidLen];
+    strcpy_s(target[0].dstEid, eidLen, UB_EID_STRING);
+
+    auto ret = HccnRpingAddTarget(pingmesh, 1, target);
+    EXPECT_EQ(ret, HCCN_SUCCESS);
+
+    delete[] target[0].srcEid;
+    delete[] target[0].dstEid;
+    delete[] target;
+    delete[] initAttr->eid;
+    delete initAttr;
+    ret = HccnRpingDeinit(pingmesh);
+    EXPECT_EQ(ret, HCCN_SUCCESS);
+}
+
+TEST_F(HccnRping_UT, ut_HccnRpingInit_HrtFailAtLog)
+{
+    MOCKER(hrtGetHcclV2Support).stubs().will(returnValue(HCCL_E_PTR));
+
+    HccnRpingInitAttr* initAttr = CreateValidUbInitAttr();
+    void* pingmesh = nullptr;
+    auto ret = HccnRpingInit(1, initAttr, &pingmesh);
+    EXPECT_EQ(ret, HCCN_E_FAIL);
+    EXPECT_TRUE(pingmesh == nullptr);
+
+    delete[] initAttr->eid;
+    delete initAttr;
+}
+
+TEST_F(HccnRping_UT, ut_HccnRpingInit_HrtFailInInter)
+{
+    g_hrtGetHcclV2SupportCallCount = 0;
+    MOCKER(hrtGetHcclV2Support).stubs().will(invoke(stub_hrtGetHcclV2SupportTrueThenFail));
+
+    HccnRpingInitAttr* initAttr = CreateValidUbInitAttr();
+    void* pingmesh = nullptr;
+    auto ret = HccnRpingInit(1, initAttr, &pingmesh);
+    EXPECT_EQ(ret, HCCN_E_FAIL);
+    EXPECT_TRUE(pingmesh == nullptr);
+
+    delete[] initAttr->eid;
+    delete initAttr;
+}
+
+TEST_F(HccnRping_UT, ut_HccnRpingInitWithCfg_HrtFailAtLog)
+{
+    MOCKER(hrtGetHcclV2Support).stubs().will(returnValue(HCCL_E_PTR));
+
+    HccnRpingInitAttr* initAttr = CreateValidUbInitAttr();
+    HccnRpingInitCfg* initCfg = CreateValidUbInitCfg();
+    void* pingmesh = nullptr;
+    auto ret = HccnRpingInitWithCfg(1, initAttr, initCfg, &pingmesh);
+    EXPECT_EQ(ret, HCCN_E_FAIL);
+    EXPECT_TRUE(pingmesh == nullptr);
+
+    delete[] initAttr->eid;
+    delete initAttr;
+    delete initCfg;
+}
+
+TEST_F(HccnRping_UT, ut_HccnRpingInitWithCfg_HrtFailInInter)
+{
+    g_hrtGetHcclV2SupportCallCount = 0;
+    MOCKER(hrtGetHcclV2Support).stubs().will(invoke(stub_hrtGetHcclV2SupportTrueThenFail));
+
+    HccnRpingInitAttr* initAttr = CreateValidUbInitAttr();
+    HccnRpingInitCfg* initCfg = CreateValidUbInitCfg();
+    void* pingmesh = nullptr;
+    auto ret = HccnRpingInitWithCfg(1, initAttr, initCfg, &pingmesh);
+    EXPECT_EQ(ret, HCCN_E_FAIL);
+    EXPECT_TRUE(pingmesh == nullptr);
+
+    delete[] initAttr->eid;
     delete initAttr;
     delete initCfg;
 }

@@ -33,7 +33,6 @@ constexpr u32 RPING_SERVICE_LEVEL_DEFAULT = 4;
 constexpr u32 RPING_TRAFFIC_CLASS_DEFAULT = 132;
 
 // 判断类型相关函数
-bool IsSupportHCCLV2(const char* socNamePtr);
 HcclResult GetAddrType(u32* addrtype);
 // HCCN接口需要的结构体
 struct RpingInput {

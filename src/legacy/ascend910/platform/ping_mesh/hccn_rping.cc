@@ -116,24 +116,28 @@ inline HccnResult HccnRpingInitInter(
         }
         ipAddrDesInter = ipAddr.GetReadableIP();
     }
-    const char* socNamePtr = aclrtGetSocName();
-    CHK_PRT_RET(socNamePtr == nullptr, HCCL_ERROR("[HccnRpingInitInter]socNamePtr is null."), HCCN_E_PARA);
-    ;
-    if (initAttrInter->mode == HCCN_RPING_MODE_UB && IsSupportHCCLV2(socNamePtr)) {
-        if (!HcclIpAddress::IsEID(std::string(initAttrInter->eid))) {
-            HCCL_ERROR("[HccnRpingInitInter] invalid eid: %s, bufferSize:%u", initAttrInter->eid, bufferSizeInter);
-            return HCCN_E_PARA;
+    if (initAttrInter->mode == HCCN_RPING_MODE_UB) {
+        bool isSupportV2 = false;
+        ret = hrtGetHcclV2Support(&isSupportV2);
+        CHK_PRT_RET(
+            ret != HCCL_SUCCESS, HCCL_ERROR("[HccnRpingInitInter]hrtGetHcclV2Support failed, ret[%d].", ret),
+            HCCN_E_FAIL);
+        if (isSupportV2) {
+            if (!HcclIpAddress::IsEID(std::string(initAttrInter->eid))) {
+                HCCL_ERROR("[HccnRpingInitInter] invalid eid: %s, bufferSize:%u", initAttrInter->eid, bufferSizeInter);
+                return HCCN_E_PARA;
+            }
+            Eid eid = HcclIpAddress::StrToEID(std::string(initAttrInter->eid));
+            ipAddr = HcclIpAddress(eid);
+            ret = rpingInter->HccnRpingInit(
+                devLogicIdInter, LINK_TYPE_MODE_UB, ipAddr, initAttrInter->port, npuNumInter, bufferSizeInter,
+                initAttrInter->sl, initAttrInter->tc);
+            if (ret != HCCL_SUCCESS) {
+                HCCL_ERROR("[HccnRpingInitInter] init fail, bufferSize:%u, ret:%d", bufferSizeInter, ret);
+                return HCCN_E_FAIL;
+            }
+            ipAddrDesInter = ipAddr.Describe();
         }
-        Eid eid = HcclIpAddress::StrToEID(std::string(initAttrInter->eid));
-        ipAddr = HcclIpAddress(eid);
-        ret = rpingInter->HccnRpingInit(
-            devLogicIdInter, LINK_TYPE_MODE_UB, ipAddr, initAttrInter->port, npuNumInter, bufferSizeInter,
-            initAttrInter->sl, initAttrInter->tc);
-        if (ret != HCCL_SUCCESS) {
-            HCCL_ERROR("[HccnRpingInitInter] init fail, bufferSize:%u, ret:%d", bufferSizeInter, ret);
-            return HCCN_E_FAIL;
-        }
-        ipAddrDesInter = ipAddr.Describe();
     }
     HCCL_RUN_INFO("[HccnRpingInitInter]bufferSize:%u, ret:%d", bufferSizeInter, ret);
     return HCCN_SUCCESS;
@@ -177,15 +181,19 @@ inline HccnResult HccnRpingInitInterWithCfg(
         }
         ipAddrDesInter = ipAddr.GetReadableIP();
     }
-    const char* socNamePtr = aclrtGetSocName();
-    CHK_PRT_RET(socNamePtr == nullptr, HCCL_ERROR("[HccnRpingInitInterWithCfg]socNamePtr is null."), HCCN_E_PARA);
-    // UB 模式在非 V2 形态上不支持: 显式报错, 避免静默跳过初始化导致"假成功"
-    if (initAttrInter->mode == HCCN_RPING_MODE_UB && !IsSupportHCCLV2(socNamePtr)) {
-        HCCL_ERROR("[HccnRpingInitInterWithCfg]UB mode not supported on soc[%s].", socNamePtr);
-        return HCCN_E_FAIL;
-    }
-
-    if (initAttrInter->mode == HCCN_RPING_MODE_UB && IsSupportHCCLV2(socNamePtr)) {
+    if (initAttrInter->mode == HCCN_RPING_MODE_UB) {
+        const char* socNamePtr = aclrtGetSocName();
+        CHK_PRT_RET(socNamePtr == nullptr, HCCL_ERROR("[HccnRpingInitInterWithCfg]socNamePtr is null."), HCCN_E_PARA);
+        bool isSupportV2 = false;
+        ret = hrtGetHcclV2Support(&isSupportV2);
+        CHK_PRT_RET(
+            ret != HCCL_SUCCESS, HCCL_ERROR("[HccnRpingInitInterWithCfg]hrtGetHcclV2Support failed, ret[%d].", ret),
+            HCCN_E_FAIL);
+        // UB 模式在非 V2 形态上不支持: 显式报错, 避免静默跳过初始化导致"假成功"
+        if (!isSupportV2) {
+            HCCL_ERROR("[HccnRpingInitInterWithCfg]UB mode not supported on soc[%s].", socNamePtr);
+            return HCCN_E_FAIL;
+        }
         if (!HcclIpAddress::IsEID(std::string(initAttrInter->eid))) {
             HCCL_ERROR(
                 "[HccnRpingInitInterWithCfg] invalid eid: %s, bufferSize:%u", initAttrInter->eid, bufferSizeInter);
@@ -221,10 +229,15 @@ HccnResult HccnRpingInit(uint32_t devLogicId, HccnRpingInitAttr* initAttr, HccnR
     if (initAttr->mode == HCCN_RPING_MODE_ROCE) {
         initAttrDes = std::string(initAttr->ipAddr).c_str();
     }
-    const char* socNamePtr = aclrtGetSocName();
-    CHK_PRT_RET_PARA(socNamePtr == nullptr, "[HccnRpingInit]socNamePtr is null.");
-    if (initAttr->mode == HCCN_RPING_MODE_UB && IsSupportHCCLV2(socNamePtr)) {
-        initAttrDes = std::string(initAttr->eid).c_str();
+    if (initAttr->mode == HCCN_RPING_MODE_UB) {
+        bool isSupportV2 = false;
+        HcclResult hrtRet = hrtGetHcclV2Support(&isSupportV2);
+        CHK_PRT_RET(
+            hrtRet != HCCL_SUCCESS, HCCL_ERROR("[HccnRpingInit]hrtGetHcclV2Support failed, ret[%d].", hrtRet),
+            HCCN_E_FAIL);
+        if (isSupportV2) {
+            initAttrDes = std::string(initAttr->eid).c_str();
+        }
     }
     HCCL_RUN_INFO(
         "[HccnRpingInit]devLogicId:%u, mode:%d port:%u npuNum:%u bufferSize:%u sl:%u tc:%u ip:%s", devLogicId,
@@ -284,10 +297,15 @@ HccnResult HccnRpingInitWithCfg(
     if (initAttr->mode == HCCN_RPING_MODE_ROCE) {
         initAttrDes = std::string(initAttr->ipAddr).c_str();
     }
-    const char* socNamePtr = aclrtGetSocName();
-    CHK_PRT_RET_PARA(socNamePtr == nullptr, "[HccnRpingInitWithCfg]socNamePtr is null.");
-    if (initAttr->mode == HCCN_RPING_MODE_UB && IsSupportHCCLV2(socNamePtr)) {
-        initAttrDes = std::string(initAttr->eid).c_str();
+    if (initAttr->mode == HCCN_RPING_MODE_UB) {
+        bool isSupportV2 = false;
+        HcclResult hrtRet = hrtGetHcclV2Support(&isSupportV2);
+        CHK_PRT_RET(
+            hrtRet != HCCL_SUCCESS, HCCL_ERROR("[HccnRpingInitWithCfg]hrtGetHcclV2Support failed, ret[%d].", hrtRet),
+            HCCN_E_FAIL);
+        if (isSupportV2) {
+            initAttrDes = std::string(initAttr->eid).c_str();
+        }
     }
     HCCL_RUN_INFO(
         "[HccnRpingInitWithCfg]devLogicId:%u, mode:%d taMode:%d tpMode:%d port:%u npuNum:%u "
@@ -393,9 +411,7 @@ inline HccnResult HccnRpingInitInputTargetAttr(HccnRpingTargetInfo* targetInter,
         }
         inputInter[n].dip = HcclIpAddress(std::string(targetInter[n].dstIp));
     }
-    const char* socNamePtr = aclrtGetSocName();
-    CHK_PRT_RET(socNamePtr == nullptr, HCCL_ERROR("[HccnRpingInitInputTargetAttr]socNamePtr is null."), HCCN_E_PARA);
-    if (addressType == HCCN_RPING_ADDR_TYPE_EID && IsSupportHCCLV2(socNamePtr)) {
+    if (addressType == HCCN_RPING_ADDR_TYPE_EID) {
         if (!HcclIpAddress::IsEID(std::string(targetInter[n].srcEid))
             && !HcclIpAddress::IsEID(std::string(targetInter[n].dstEid))) {
             HCCL_ERROR("[HccnRpingInitInputTargetAttr] invalid eid");

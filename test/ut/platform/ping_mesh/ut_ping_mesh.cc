@@ -217,10 +217,16 @@ HcclResult stub_hrtRaGetDevEidInfoList(RaInfo info, struct HccpDevEidInfo* eid_i
     return HCCL_SUCCESS;
 }
 
+HcclResult stub_hrtGetHcclV2Support(bool* isSupport)
+{
+    *isSupport = true;
+    return HCCL_SUCCESS;
+}
+
 TEST_F(PingMesh_UT, ut_PingMeshInit_950)
 {
-    const char* fakeA5SocName = "Ascend950PR_958b";
-    MOCKER(aclrtGetSocName).stubs().will(returnValue(fakeA5SocName));
+    // 模拟 Ascend950 支持 HCCL V2，避免依赖 hrtGetHcclV2Support 的线程缓存
+    MOCKER(hrtGetHcclV2Support).stubs().will(invoke(stub_hrtGetHcclV2Support));
     u32 num = 1;
     MOCKER(hrtRaGetDevEidInfoNum)
         .stubs()
@@ -241,13 +247,51 @@ TEST_F(PingMesh_UT, ut_PingMeshInit_950)
     u32 sl = 0;
     u32 tc = 0;
 
-    // 初始化成功
+    // 首次初始化因 EID 查询失败返回网络错误，二次初始化成功
     std::shared_ptr<PingMesh> pingMesh;
     pingMesh.reset(new (std::nothrow) PingMesh());
     auto ret = pingMesh->HccnRpingInit(deviceId, mode, ipAddr, port, nodeNum, bufferSize, sl, tc);
     EXPECT_EQ(ret, HCCL_E_NETWORK);
 
     ret = pingMesh->HccnRpingInit(deviceId, mode, ipAddr, port, nodeNum, bufferSize, sl, tc);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+}
+
+TEST_F(PingMesh_UT, ut_PingMeshInit_HrtGetHcclV2SupportFail)
+{
+    MOCKER(hrtGetHcclV2Support).stubs().will(returnValue(HCCL_E_PTR));
+
+    u32 deviceId = 1;
+    u32 mode = static_cast<u32>(LinkType::LINK_UB);
+    HcclIpAddress ipAddr = HcclIpAddress(0x7F000001);
+    u32 port = 13866;
+    u32 nodeNum = 10;
+    u32 bufferSize = 100U;
+    u32 sl = 0;
+    u32 tc = 0;
+
+    std::shared_ptr<PingMesh> pingMesh;
+    pingMesh.reset(new (std::nothrow) PingMesh());
+    auto ret = pingMesh->HccnRpingInit(deviceId, mode, ipAddr, port, nodeNum, bufferSize, sl, tc);
+    EXPECT_EQ(ret, HCCL_E_PTR);
+}
+
+TEST_F(PingMesh_UT, ut_PingMeshInit_RoceIgnoresHrtV2Failure)
+{
+    MOCKER(hrtGetHcclV2Support).stubs().will(returnValue(HCCL_E_PTR));
+
+    u32 deviceId = 1;
+    u32 mode = static_cast<u32>(LinkType::LINK_ROCE);
+    HcclIpAddress ipAddr = HcclIpAddress(0x7F000001);
+    u32 port = 13866;
+    u32 nodeNum = 10;
+    u32 bufferSize = 100U;
+    u32 sl = 0;
+    u32 tc = 0;
+
+    std::shared_ptr<PingMesh> pingMesh;
+    pingMesh.reset(new (std::nothrow) PingMesh());
+    auto ret = pingMesh->HccnRpingInit(deviceId, mode, ipAddr, port, nodeNum, bufferSize, sl, tc);
     EXPECT_EQ(ret, HCCL_SUCCESS);
 }
 
@@ -821,6 +865,14 @@ TEST_F(PingMesh_UT, ut_PingMeshGetPayload)
     HccnRpingMode Hrtmode = pingMesh->mode;
     ret = pingMesh->HccnRpingGetPayload(deviceId, &payloadout, &pyaloadlenout, Hrtmode);
 
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+
+    // UB 模式：命中 UB payload 重填分支
+    MOCKER(hrtGetHcclV2Support).stubs().will(invoke(stub_hrtGetHcclV2Support));
+    MOCKER_CPP(&PingMesh::HccnRpingRefillUbPayloadHead).stubs().will(returnValue(HCCL_SUCCESS));
+    pingMesh->mode = HCCN_RPING_MODE_UB;
+    Hrtmode = pingMesh->mode;
+    ret = pingMesh->HccnRpingGetPayload(deviceId, &payloadout, &pyaloadlenout, Hrtmode);
     EXPECT_EQ(ret, HCCL_SUCCESS);
 
     pingMesh->isUsePayload_ = false;

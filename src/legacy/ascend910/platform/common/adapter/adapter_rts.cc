@@ -124,7 +124,8 @@ HcclResult hrtGetHcclV2Support([[maybe_unused]] bool* isSupport)
 
     const char* socNamePtr = aclrtGetSocName();
     CHK_PTR_NULL(socNamePtr);
-    if (strstr(socNamePtr, "Ascend950") != nullptr || strstr(socNamePtr, "Ascend350_355e") != nullptr) {
+    if (strstr(socNamePtr, "Ascend950") != nullptr || strstr(socNamePtr, "Ascend350_355e") != nullptr
+        || strstr(socNamePtr, "Ascend350_354f") != nullptr) {
         g_socV2SupportStatus = HcclV2SupportStatus::SUPPORTED;
         *isSupport = true;
         return HcclResult::HCCL_SUCCESS;
