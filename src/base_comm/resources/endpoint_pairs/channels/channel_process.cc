@@ -37,6 +37,7 @@
 #include "comm_configer.h"
 #include "common/dev_type_utils_pub.h"
 #include "base_comm_node_accessors.h"
+#include "sal_pub.h"
 
 namespace hcomm {
 
@@ -438,6 +439,7 @@ HcclResult ChannelProcess::ChannelGetStatus(const ChannelHandle* channelList, ui
         statusList[i] = status;
     }
     result = ClassifyBatchStatus(statusList, listNum, readyCount, failCount);
+    SaluSleep(ONE_MILLISECOND_OF_USLEEP);
     EXCEPTION_HANDLE_END
     return result;
 }
@@ -495,6 +497,7 @@ HcclResult ChannelProcess::GetChannelsInfo(
         }
     }
     PrintChannelStatusDistribution(channelList, listNum, statusList);
+    SaluSleep(ONE_MILLISECOND_OF_USLEEP);
     HCCL_DEBUG("[ChannelProcess::%s] SUCCESS.", __func__);
     EXCEPTION_HANDLE_END
     return HCCL_SUCCESS;
