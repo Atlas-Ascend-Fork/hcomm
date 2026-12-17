@@ -186,6 +186,7 @@ int TopoGetFilePath(unsigned mainboard_id, unsigned int spod_type, char* buf_siz
             ret = sprintf_s(buf_size, buf_len, "%s/%s", driver_install_path, "driver/topo/950/atlas_850_3.json");
             break;
         case MAIN_BOARD_ID_SERVER_550EL_100:
+        case MAIN_BOARD_ID_SERVER_550EL_100_2:
             ret = sprintf_s(buf_size, buf_len, "%s/%s", driver_install_path, "driver/topo/950/atlas_550EL_100.json");
             break;
         case MAIN_BOARD_ID_SERVER_550EL_200:

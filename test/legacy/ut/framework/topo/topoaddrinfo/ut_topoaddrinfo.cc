@@ -1307,6 +1307,76 @@ TEST_F(TopoAddrInfoTest, ut_rootinfo_for_serv_550EL_100)
     free(buf);
 }
 
+TEST_F(TopoAddrInfoTest, ut_rootinfo_for_serv_550el_100_2)
+{
+    /*
+    打桩550EL_100_2
+    */
+    unsigned int mainboard_id = MAIN_BOARD_ID_SERVER_550EL_100_2;
+    char drv_path[256] = "/usr/local/Ascend2";
+    UEList ueList;
+    mock_uelist_for_pod_server_550_100(&ueList);
+
+    struct dcmi_spod_info spinfo;
+    spinfo.sdid = 0x00000000;
+    spinfo.super_pod_size = 128;
+    spinfo.super_pod_id = 1;
+    spinfo.server_index = 1;
+    spinfo.chassis_id = 0x00000000;
+    spinfo.super_pod_type = 0;
+
+    MOCKER(hal_get_mainboard_id).stubs().with(mockcpp::any(), outBoundP(&mainboard_id)).will(returnValue(0));
+    MOCKER(hal_get_driver_install_path)
+        .stubs()
+        .with(outBoundP(drv_path, strlen(drv_path)), mockcpp::any())
+        .will(returnValue(0));
+    MOCKER(HalGetUBEntityList).stubs().with(mockcpp::any(), outBoundP(&ueList)).will(returnValue(0));
+    MOCKER(hal_get_spod_info).stubs().with(mockcpp::any(), outBoundP(&spinfo)).will(returnValue(0));
+
+    size_t memSize = 0;
+    EXPECT_EQ(TopoAddrInfoGetSize(0, &memSize), 0);
+    size_t bufSize = 4096;
+    char* buf = (char*)malloc(bufSize);
+    memset_s(buf, bufSize, 0x00, bufSize);
+    int ret = TopoAddrInfoGet(0, buf, &bufSize);
+    EXPECT_TRUE(bufSize <= memSize);
+    EXPECT_EQ(ret, 0);
+    printf("[%s]\n", buf);
+    /* 与550EL_100共用NetInfo条目与拓扑文件：topo_file_path必须指向atlas_550EL_100.json */
+    EXPECT_TRUE(strstr(buf, "atlas_550EL_100.json") != NULL);
+    EXPECT_TRUE(strstr(buf, "000000000f7f020000100000df07bbf9") != NULL);
+    free(buf);
+}
+
+TEST_F(TopoAddrInfoTest, ut_topo_file_path_for_serv_550el_100_2)
+{
+    /*
+    打桩550EL_100_2, 直接调用TopoAddrInfoGetTopoFilePath, 断言返回的topo文件路径
+    */
+    unsigned int mainboard_id = MAIN_BOARD_ID_SERVER_550EL_100_2;
+    char drv_path[256] = "/usr/local/Ascend2";
+
+    struct dcmi_spod_info spinfo;
+    spinfo.sdid = 0x00000000;
+    spinfo.super_pod_size = 128;
+    spinfo.super_pod_id = 1;
+    spinfo.server_index = 1;
+    spinfo.chassis_id = 0x00000000;
+    spinfo.super_pod_type = 0;
+
+    MOCKER(hal_get_mainboard_id).stubs().with(mockcpp::any(), outBoundP(&mainboard_id)).will(returnValue(0));
+    MOCKER(hal_get_driver_install_path)
+        .stubs()
+        .with(outBoundP(drv_path, strlen(drv_path)), mockcpp::any())
+        .will(returnValue(0));
+    MOCKER(hal_get_spod_info).stubs().with(mockcpp::any(), outBoundP(&spinfo)).will(returnValue(0));
+
+    char topoFilePath[256] = {0};
+    int ret = TopoAddrInfoGetTopoFilePath(0, topoFilePath, sizeof(topoFilePath));
+    EXPECT_EQ(ret, 0);
+    EXPECT_STREQ(topoFilePath, "/usr/local/Ascend2/driver/topo/950/atlas_550EL_100.json");
+}
+
 void mock_uelist_for_pod_server_550_200(UEList* ueList)
 {
     memset_s(ueList, sizeof(UEList), 0x00, sizeof(UEList));

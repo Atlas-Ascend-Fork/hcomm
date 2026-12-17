@@ -314,7 +314,7 @@ static const NetInfo g_netInfoList[] = {
         }
     },
     {
-        .mainBoardId = {MAIN_BOARD_ID_SERVER_550EL_100, MAIN_BOARD_INVALID},
+        .mainBoardId = {MAIN_BOARD_ID_SERVER_550EL_100, MAIN_BOARD_ID_SERVER_550EL_100_2, MAIN_BOARD_INVALID},
         .spodType = TOPO_TYPE_IGNORE,
         .levelNum = 3,
         {
