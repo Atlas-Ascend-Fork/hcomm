@@ -146,11 +146,11 @@ HcclResult EndpointPair::ServerInit(
     return HCCL_SUCCESS;
 }
 
-void EndpointPair::ResolveServerListenPort(const Hccl::PortData& localPort, uint32_t& listenPort) const
+void EndpointPair::ResolveServerListenPort(const Hccl::PortData& portData, uint32_t& listenPort) const
 {
-    const Hccl::IpAddress keyIp = localPort.GetAddr();
+    const Hccl::IpAddress keyIp = portData.GetAddr();
     // 先查端口表
-    auto rankIter = rankIpPortMap_->find(localPort.GetRankId());
+    auto rankIter = rankIpPortMap_->find(portData.GetRankId());
     if (rankIter != rankIpPortMap_->end()) {
         auto ipIter = rankIter->second.find(keyIp);
         if (ipIter != rankIter->second.end()) {
@@ -162,7 +162,7 @@ void EndpointPair::ResolveServerListenPort(const Hccl::PortData& localPort, uint
     const auto portRanges = Hccl::EnvConfig::GetInstance().GetHostNicConfig().GetDeviceSocketPortRange();
     listenPort = portRanges.empty() ? DEFAULT_SOCKET_LISTEN_PORT : portRanges[0].min;
     HCCL_INFO(
-        "[EndpointPair][%s] listen port fallback, rankId[%u], ip[%s], port[%u]", __func__, localPort.GetRankId(),
+        "[EndpointPair][%s] listen port fallback, rankId[%u], ip[%s], port[%u]", __func__, portData.GetRankId(),
         keyIp.GetIpStr().c_str(), listenPort);
 }
 
@@ -178,13 +178,13 @@ HcclResult EndpointPair::GetSocket(
         return HCCL_SUCCESS;
     }
     Hccl::SocketConfig socketConfig = BuildSocketConfig(linkData, socketTag);
-    socketConfig.listeningPort = listenPort;
+    Hccl::PortData listenPortData = linkData.GetRemotePort();
     if (socketConfig.GetRole() == Hccl::SocketRole::SERVER) {
-        Hccl::PortData localPort = linkData.GetLocalPort();
-        uint32_t resolvedListenPort = 0;
-        ResolveServerListenPort(localPort, resolvedListenPort);
-        socketConfig.listeningPort = resolvedListenPort;
+        listenPortData = linkData.GetLocalPort();
     }
+    uint32_t resolvedListenPort = 0;
+    ResolveServerListenPort(listenPortData, resolvedListenPort);
+    socketConfig.listeningPort = resolvedListenPort;
     HcclResult ret = socketMgr_->GetConnectedSocket(socketConfig, socket);
     if (ret == HCCL_E_NOT_FOUND) {
         ret = socketMgr_->GetSocket(socketConfig, socket);

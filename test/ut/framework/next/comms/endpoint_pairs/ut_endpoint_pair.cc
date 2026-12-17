@@ -116,6 +116,23 @@ Hccl::PortData BuildDeviceLocalPort(const char* localIp)
     return link.GetLocalPort();
 }
 
+uint32_t g_capturedSocketConfigPort = 0;
+
+HcclResult
+StubGetConnectedSocketMiss(SocketMgr* /*self*/, const Hccl::SocketConfig& /*socketConfig*/, Hccl::Socket*& socket)
+{
+    socket = nullptr;
+    return HCCL_E_NOT_FOUND;
+}
+
+HcclResult
+StubGetSocketCaptureConfig(SocketMgr* /*self*/, const Hccl::SocketConfig& socketConfig, Hccl::Socket*& socket)
+{
+    g_capturedSocketConfigPort = socketConfig.listeningPort;
+    socket = reinterpret_cast<Hccl::Socket*>(0x1);
+    return HCCL_SUCCESS;
+}
+
 } // namespace
 
 TEST_F(TestEndpointPair, Ut_ServerInit_When_ServerRole_Expect_ListenCreated)
@@ -173,6 +190,66 @@ TEST_F(TestEndpointPair, Ut_ServerInit_PortMapMiss_Expect_FallbackListen)
     EXPECT_EQ(endpointPair.ServerInit(0, 1, "UT_PORT_MISS", 0, 0, 1), HCCL_SUCCESS);
 }
 
+TEST_F(TestEndpointPair, Ut_ServerInit_When_DeviceAddrOrderDiffersFromRank_Expect_LowerRankListen)
+{
+    auto portMap = std::make_shared<Hccl::RankIpPortMap>();
+    (*portMap)[0U][Hccl::IpAddress("223.0.0.28")] = 16666U;
+
+    EndpointPair endpointPair(
+        BuildDeviceSocketEndpoint("223.0.0.28"), BuildDeviceSocketEndpoint("223.0.0.10"), portMap);
+    ASSERT_EQ(endpointPair.Init(), HCCL_SUCCESS);
+    MOCKER_CPP(&ServerSocketMgr::ServerSocketStartListen).expects(once()).will(invoke(StubStartListenOk));
+
+    EXPECT_EQ(endpointPair.ServerInit(0, 1, "UT_DEVICE_PAIR", 0, 0, 1), HCCL_SUCCESS);
+}
+
+TEST_F(TestEndpointPair, Ut_ServerInit_When_DeviceAddrOrderDiffersFromRank_Expect_HigherRankNotListen)
+{
+    EndpointPair endpointPair(
+        BuildDeviceSocketEndpoint("223.0.0.10"), BuildDeviceSocketEndpoint("223.0.0.28"), rankIpPortMap);
+    ASSERT_EQ(endpointPair.Init(), HCCL_SUCCESS);
+    MOCKER_CPP(&ServerSocketMgr::ServerSocketStartListen).expects(never());
+
+    EXPECT_EQ(endpointPair.ServerInit(1, 0, "UT_DEVICE_PAIR", 0, 0, 1), HCCL_SUCCESS);
+}
+
+TEST_F(TestEndpointPair, Ut_ServerInit_When_ReuseIdxNonZero_Expect_ListenCreated)
+{
+    EndpointPair endpointPair(
+        BuildDeviceSocketEndpoint("223.0.0.10"), BuildDeviceSocketEndpoint("223.0.0.28"), rankIpPortMap);
+    ASSERT_EQ(endpointPair.Init(), HCCL_SUCCESS);
+    MOCKER_CPP(&ServerSocketMgr::ServerSocketStartListen).expects(once()).will(invoke(StubStartListenOk));
+
+    EXPECT_EQ(endpointPair.ServerInit(0, 1, "UT_REUSE_IDX", 2, 0, 1), HCCL_SUCCESS);
+}
+
+// IP 序与 rank 序相反时，QueryListenPort 会按 IP 把 rank 较大的一方判成 SERVER 并传来本端端口；
+// client 必须忽略该值，按对端 rank + IP 查端口表拿到 server 实际监听的端口
+TEST_F(TestEndpointPair, Ut_GetSocket_When_DeviceAddrOrderDiffersFromRank_Expect_ClientUsePeerPort)
+{
+    auto portMap = std::make_shared<Hccl::RankIpPortMap>();
+    (*portMap)[0U][Hccl::IpAddress("223.0.0.28")] = 26666U;
+    (*portMap)[1U][Hccl::IpAddress("223.0.0.10")] = 16666U;
+
+    EndpointPair endpointPair(
+        BuildDeviceSocketEndpoint("223.0.0.10"), BuildDeviceSocketEndpoint("223.0.0.28"), portMap);
+    ASSERT_EQ(endpointPair.Init(), HCCL_SUCCESS);
+    MOCKER_CPP(&SocketMgr::GetConnectedSocket)
+        .stubs()
+        .with(mockcpp::any(), mockcpp::any())
+        .will(invoke(StubGetConnectedSocketMiss));
+    MOCKER_CPP(&SocketMgr::GetSocket)
+        .stubs()
+        .with(mockcpp::any(), mockcpp::any())
+        .will(invoke(StubGetSocketCaptureConfig));
+
+    // 本端 rank 1（rank 较大 -> CLIENT）、IP 223.0.0.10（IP 较小）；入参 16666 是本端端口，
+    // 修复前会被直接当作连接目标，修复后必须换成对端端口 26666
+    Hccl::Socket* socket = nullptr;
+    EXPECT_EQ(endpointPair.GetSocket(1, 0, "UT_CLIENT_PORT", 0, 16666, socket, 0, 0), HCCL_SUCCESS);
+    EXPECT_EQ(g_capturedSocketConfigPort, 26666U);
+}
+
 TEST_F(TestEndpointPair, Ut_GetSocket_ServerSocketCreatedWithoutBlockingAccept)
 {
     EndpointPair endpointPair(
@@ -186,8 +263,9 @@ TEST_F(TestEndpointPair, Ut_GetSocket_ServerSocketCreatedWithoutBlockingAccept)
     MOCKER_CPP(&SocketMgr::AcceptSocket).expects(never());
 
     Hccl::Socket* socket = nullptr;
-    EXPECT_EQ(endpointPair.GetSocket(0, 1, "UT_BUSINESS", 0, 16666, socket, 0, 1), HCCL_SUCCESS);
+    EXPECT_EQ(endpointPair.GetSocket(0, 1, "UT_BUSINESS", 0, 60001, socket, 0, 1), HCCL_SUCCESS);
     EXPECT_NE(socket, nullptr);
+    EXPECT_EQ(socket->GetListenPort(), 16666U);
 }
 
 // 测试销毁不存在的channel，返回HCCL_SUCCESS
