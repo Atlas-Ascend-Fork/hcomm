@@ -31,6 +31,7 @@
 
 #include "ut_hcomm_team_stub.h"
 #include "hccl_sym_win.h"
+#include "orion_adapter_rts.h"
 
 using namespace hcomm;
 using namespace hcomm_ut;
@@ -609,6 +610,7 @@ TEST_F(TestHcommTeamMgr, Ut_WindowGetPeerPointer_When_BoundUbWindow_Expect_PeerV
     HcclCommSymWindow window = SetupBoundUbWindow(memberNum, stride, userSize, baseAddress);
     ASSERT_NE(window, nullptr);
 
+    MOCKER(Hccl::HrtGetDriverVersion).expects(never());
     void* ptr = reinterpret_cast<void*>(0x1U); // 脏值：成功路径必须被真实地址覆盖
     EXPECT_EQ(HcclSymWinGetPeerDevicePointer(window, offset, 0U, &ptr), HCCL_SUCCESS);
     EXPECT_EQ(reinterpret_cast<uintptr_t>(ptr), baseAddress + offset);
@@ -644,6 +646,7 @@ TEST_F(TestHcommTeamMgr, Ut_WindowGetPeerPointer_When_UbWindowNotBound_Expect_No
     HcclCommSymWindow window = nullptr;
     ASSERT_EQ(HcommTeamWindowRegister(reinterpret_cast<void*>(0x400000U), &window), HCOMM_SUCCESS);
 
+    MOCKER(Hccl::HrtGetDriverVersion).expects(never());
     void* ptr = reinterpret_cast<void*>(0x1U);
     EXPECT_EQ(HcclSymWinGetPeerDevicePointer(window, 0U, 0U, &ptr), HCCL_E_NOT_SUPPORT);
     EXPECT_EQ(ptr, nullptr);

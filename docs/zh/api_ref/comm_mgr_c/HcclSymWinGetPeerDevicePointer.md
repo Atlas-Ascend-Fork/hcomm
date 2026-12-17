@@ -53,7 +53,7 @@ HcclResult HcclSymWinGetPeerDevicePointer(HcclCommSymWindow winHandle, size_t of
 | --- | --- |
 | HCCL_SUCCESS | 获取对端地址成功。 |
 | HCCL_E_PTR | winHandle或ptr为空指针。 |
-| HCCL_E_NOT_SUPPORT | 窗口不是UB Memory对称内存窗口（如URMA场景），调用方需自行回退。 |
+| HCCL_E_NOT_SUPPORT | 当前驱动版本不支持UB Memory对称内存，或当前窗口为URMA对称内存窗口，调用方需自行回退。 |
 | HCCL_E_NOT_FOUND | winHandle未注册或已解注册。 |
 | HCCL_E_PARA | peerMemberId越界，或offset超出窗口范围。 |
 

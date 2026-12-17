@@ -13,6 +13,7 @@
 
 #include <string>
 #include <unordered_map>
+#include <vector>
 #include "acl/acl_rt.h"
 #include "types.h"
 #include "const_val.h"
@@ -235,6 +236,8 @@ HcclResult HrtGetDeviceType(DevType& devType);
 HcclResult HrtDeviceGetBareTgid(s32& pid);
 HcclResult HrtGetSocVer(std::string& socName);
 HcclResult HrtGetRtsVersion(int32_t& version);
+// 获取驱动版本的主、次版本号，忽略后续字段。
+HcclResult HrtGetDriverVersion(std::vector<int>& versionParts);
 HcclResult HrtGetDevice(s32& userDevId);
 HcclResult HrtGetLogicDevIdByUserDevId(s32 userDevId, s32& logicDevId);
 // 非主线程使用rts添加task情况下，需要先使用该函数通知RTS，将线程和 device logic id绑定

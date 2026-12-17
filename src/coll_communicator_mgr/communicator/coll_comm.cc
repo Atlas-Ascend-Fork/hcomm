@@ -44,6 +44,7 @@
 #include <cstdint>
 #include <exception>
 #include <set>
+#include <utility>
 #include <unordered_set>
 #include <vector>
 #include "launch_aicpu.h"
@@ -142,6 +143,22 @@ namespace {
             return a.loc.locType < b.loc.locType ? -1 : 1;
         }
         return std::memcmp(a.loc.raws, b.loc.raws, sizeof(a.loc.raws));
+    }
+
+    // 主版本号小于 20 的驱动均支持 UB_MEM 对称内存，其余驱动要求版本为 26.3 及以上。
+    bool IsUbMemSymMemSupported()
+    {
+        constexpr int MAJOR_VERSION_BOUNDARY = 20;
+        constexpr std::pair<int, int> MIN_DRIVER_VERSION{26, 3};
+        std::vector<int> versionParts;
+        if (Hccl::HrtGetDriverVersion(versionParts) != HCCL_SUCCESS) {
+            return false;
+        }
+        const int major = versionParts[0];
+        const int minor = versionParts[1];
+        const bool supported = major < MAJOR_VERSION_BOUNDARY || std::make_pair(major, minor) >= MIN_DRIVER_VERSION;
+        HCCL_INFO("[%s] driver version[%d.%d], UB_MEM supported[%d]", __func__, major, minor, supported);
+        return supported;
     }
 } // namespace
 
@@ -602,7 +619,8 @@ HcclResult CollComm::InitWorldTeams()
     for (uint32_t layerIndex = 0; layerIndex < netLayerNum; ++layerIndex) {
         CHK_RET(InitWorldTeamLayer(netLayers[layerIndex], GetMyRankId(), ubCandidate));
     }
-    if (ubCandidate.ranks.empty()) {
+    // URMA WorldTeam 已按层创建。旧驱动版本不预制LSA Team，后续对称内存仅走URMA。
+    if (ubCandidate.ranks.empty() || !IsUbMemSymMemSupported()) {
         return HCCL_SUCCESS;
     }
     HcommTeamHandle worldTeam

@@ -20,7 +20,9 @@
 #include "dlrts_function_v2.h"
 #include "dtype_common.h"
 #include "string_util.h"
+#include <climits>
 #include <map>
+#include <utility>
 
 using namespace std;
 namespace Hccl {
@@ -184,6 +186,47 @@ HcclResult HrtGetRtsVersion(int32_t& version)
     cachedVersion = version;
     versionCached = true;
     return HcclResult::HCCL_SUCCESS;
+}
+
+HcclResult HrtGetDriverVersion(std::vector<int>& versionParts)
+{
+    char packageName[] = "driver";
+    char buffer[ACL_PKG_VERSION_MAX_SIZE] = {};
+    aclError ret = aclsysGetVersionStr(packageName, buffer);
+    if (ret != ACL_SUCCESS) {
+        HCCL_WARNING("[%s] failed to get driver version, ret[%d]", __func__, ret);
+        return HCCL_E_RUNTIME;
+    }
+    if (buffer[sizeof(buffer) - 1] != '\0') {
+        HCCL_WARNING("[%s] driver version is not null-terminated", __func__);
+        return HCCL_E_RUNTIME;
+    }
+    const char* cursor = buffer;
+    int parts[2] = {};
+    for (int& part : parts) {
+        if (*cursor < '0' || *cursor > '9') {
+            HCCL_WARNING("[%s] missing numeric field in driver version[%s]", __func__, buffer);
+            return HCCL_E_RUNTIME;
+        }
+        do {
+            const int digit = *cursor - '0';
+            if (part > (INT_MAX - digit) / 10) {
+                HCCL_WARNING("[%s] driver version field exceeds INT_MAX[%s]", __func__, buffer);
+                return HCCL_E_RUNTIME;
+            }
+            part = part * 10 + digit;
+            ++cursor;
+        } while (*cursor >= '0' && *cursor <= '9');
+
+        if (*cursor == '.') {
+            ++cursor;
+        } else if (*cursor != '\0') {
+            HCCL_WARNING("[%s] invalid driver version[%s]", __func__, buffer);
+            return HCCL_E_RUNTIME;
+        }
+    }
+    versionParts = {parts[0], parts[1]};
+    return HCCL_SUCCESS;
 }
 
 HcclResult HrtGetDevice(s32& userDevId)

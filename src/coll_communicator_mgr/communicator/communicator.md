@@ -179,7 +179,7 @@ sequenceDiagram
     CollComm->>CollComm: hrtGetDevice → deviceLogicId_
 
     CollComm->>base_comm: InitWorldTeams
-    Note right of base_comm: 遍历netLayer→收集可达rank<br/>按协议预制URMA worldTeam<br/>(UB_CTP/UBC_TP/UBOE/UB_RTP)<br/>左右邻居均有UB_MEM链路时<br/>预制LSA worldTeam候选
+    Note right of base_comm: 遍历 netLayer，按协议预制 URMA worldTeam<br/>选取左右邻居均有 UB_MEM 链路的最高层<br/>有候选层且驱动支持时预制 LSA worldTeam
 
     CollComm->>base_comm: InitSymmetricMemory
     Note right of base_comm: 创建URMA SymmetricMemory<br/>存在LSA Team时创建<br/>UbMemSymmetricMemory并Init
@@ -794,7 +794,7 @@ classDiagram
 |------|----------|
 | `InitFullMode(...)` | fullMode 完整初始化：DlHalFunctionInit→RankGraphV2→GetRankSize→GetRankIpPortMap→GetLocalRankInfo（搬运 CommunicatorImpl 的 localId/hostPort/netLayer/EID/rootinfoDetail）→CommEngineResMgr→ContextMgr→MyRank→hrtGetDevice→hrtGetDevicePhyIdByIndex→PrintCommKeyInfo→InitWorldTeams→InitSymmetricMemory→InitHDCommunicate→HcclCommDfx→InitTaskExceptionHandler→InitThreadTaskDfxReporter→InitKfcAndRegisterCollComm→InitFlushHandle（InitLocalRankInfo 为 CommunicatorImpl::InitRankGraph 内部步骤，在 RankGraphV2 前已完成） |
 | `InitSimpleMode(...)` | simpleMode 简化初始化：仅 DlHalFunctionInit→RankGraph 裸指针→MyRank，不创建下列 fullMode 资源 |
-| `InitWorldTeams()` | 通信域初始化时按 protocol + netLayer 创建 A5 URMA/UB Memory 预制 worldTeam：遍历 netLayer→GetPhysicalInstRanksByNetLayer（物理口径层成员名单，不经分段视图）→CollectReachableRanksPerProtocol（批量直连，WorldTeam 预制链路恒为 RankGraphV2）→CreateUrmaWorldTeams（UB_CTP/UBC_TP/UBOE/UB_RTP）→UB_MEM LSA 候选（左右邻居均有 UB_MEM 链路的最大 netLayer） |
+| `InitWorldTeams()` | 遍历 netLayer，通过 GetPhysicalInstRanksByNetLayer 取得物理成员名单，由 RankGraphV2 批量收集各协议可达成员并调用 CreateUrmaWorldTeams。仅当存在 UB_MEM 候选层时查询驱动版本，驱动支持时在最高候选层预制 LSA worldTeam。 |
 | `CreatePrebuiltWorldTeam(protocol, netLayer, ranks, rankNum, selfMemberId)` | 创建并注册预制 worldTeam（不通信、不创建 syncMem，barrierCount：UB_MEM=0，其他=1），失败时销毁 team |
 | `CollectReachableRanksPerProtocol(netLayer, reachableRanksByProtocol)` | 按协议批量收集本 Rank 在指定 netLayer 内的可达 Rank（图邻接单次遍历，出参自洽预置聚焦协议空桶）；WorldTeam 预制链路恒为 RankGraphV2，非 SUCCESS 由调用方按硬失败处理 |
 | `InitSymmetricMemory()` | 创建 URMA SymmetricMemory；存在 LSA Team 时创建 UbMemSymmetricMemory 并 Init；未预制 LSA Team 表示仅使用 URMA（正常场景） |
@@ -969,7 +969,7 @@ classDiagram
 9. **线程/桩线程分流**：`ThreadAicpuMgr` 按 `IsFakeDeviceRes` 将线程分为真线程（threads_，持有 StreamLite/Rtsq）与桩线程（cpuExportThread_，GE 保序导出）；设备句柄必须按原始输入序写回（真/桩都写），混合批次按紧缩序写入会导致句柄整体错位；桩线程不注册 DFX/缓存回调，Resume/异常 CQE/DFX 遍历仅依赖真线程
 10. **通道类型限制**：AICPU task cache 仅支持 UB.URMA 协议；`ResumeChannels` 仅支持 UB 类型 transport 恢复，非 UB 报 `HCCL_E_INTERNAL`；不支持的 transType 报 `HCCL_E_PARA`
 11. **对称内存窗口**：memTag 格式为 `HCCL_SYMMETRIC_MEMORY_TAG_PREFIX + commId + "_addr_" + 地址 + "_size_" + 大小`；`HcclCommSymWinRegister` 只记录窗口，真正 CommRegMem 延迟到 ChannelAcquire 阶段执行；UB Memory 与 URMA 共用同一个 HcommWindow（URMA 维护 netWin/legacySymWindow，UB Memory 补充 lsaWin）；DeregisterWindow 各步失败记录 firstError 并继续清理，保证索引不残留悬空
-12. **worldTeam 预制约束**：URMA 协议集合为 UB_CTP/UBC_TP/UBOE/UB_RTP（barrierCount=1）；UB_MEM worldTeam 仅在本 rank 左右邻居均有 UB_MEM 链路时按最大 netLayer 预制（barrierCount=0，不通信不建 syncMem）；未预制 LSA Team 表示该通信域仅使用 URMA，属正常场景
+12. **worldTeam 预制约束**：URMA 按 UB_CTP/UBC_TP/UBOE/UB_RTP 协议预制（barrierCount=1）。UB_MEM 要求本 rank 的左右邻居均有 UB_MEM 链路，且当前驱动版本支持 UB_MEM。满足条件时在最高候选层预制 LSA Team（barrierCount=0，不通信、不建 syncMem）。驱动版本不支持、查询失败或无法解析时，通信域仅使用 URMA。
 13. **错误上报防重**：AICPU 侧通过 `isErrorReported_` 标志位防止同一通信域重复上报（快恢 Resume 时重置为 false）；ErrorMessageReport 附加在 KFC D2H 通道尾部（偏移 sizeof(KfcStatus)+sizeof(KfcErrType)）
 14. **DFX opIndex 偏移**：`WriteOpIndexToTaskExpMem` 将 opIndex 写入 DPU taskexception 共享内存的固定偏移 5（`OPINDEX_OFFSET = 5`）处
 15. **单例析构顺序保证**：`CollCommMgr::GetInstance` 首次调用先执行 `HcommResMgrInit`（base_comm 单例先构造、后析构）并预热 `SharedJettyChannelPool`，避免 ~CollCommMgr→~CollComm→~MyRank 链路命中已析构的静态对象；获取设备 ID 失败时 devPhyId 回退 0（首要目的为保证构造顺序，后续由 LegacyGetOpHcomInfo 用正确 devLogicId 覆盖初始化）

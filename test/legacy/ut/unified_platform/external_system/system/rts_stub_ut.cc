@@ -166,6 +166,8 @@ aclError aclrtIpcMemSetImportPid(const char* key, int32_t* pid, size_t num) { re
 
 aclError aclrtIpcMemSetAttr(const char* key, aclrtIpcMemAttrType type, uint64_t attr) { return ACL_SUCCESS; }
 
+extern "C" aclError aclsysGetVersionStr(char*, char*) { return ACL_ERROR_INVALID_FILE; }
+
 extern "C" aclError aclsysGetVersionNum(char* pkgName, int32_t* versionNum)
 {
     *versionNum = 80500;
