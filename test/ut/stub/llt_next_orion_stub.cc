@@ -304,6 +304,8 @@ HcclResult HrtGetDevicePhyIdByUserDevId(s32 deviceLogicId, DevId& devicePhyIdOut
     return HCCL_SUCCESS;
 }
 
+HcclResult HrtGetDriverVersion(std::vector<int>&) { return HCCL_E_RUNTIME; }
+
 HcclResult HrtGetDeviceType(DevType& devType)
 {
     devType = DevType::DEV_TYPE_950;

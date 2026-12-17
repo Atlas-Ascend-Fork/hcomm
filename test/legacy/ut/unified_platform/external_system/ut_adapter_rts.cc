@@ -11,6 +11,7 @@
 #include "gtest/gtest.h"
 #include <mockcpp/mokc.h>
 #include <mockcpp/mockcpp.hpp>
+#include <string>
 #include <thread>
 #define private public
 #define protected public
@@ -85,6 +86,65 @@ TEST_F(AdapterRtsTest, HrtGetRtsVersion_return_nok)
 
     // then
     EXPECT_EQ(ret, HcclResult::HCCL_E_RUNTIME);
+}
+
+TEST_F(AdapterRtsTest, HrtGetDriverVersion_returns_major_and_minor)
+{
+    struct DriverCase {
+        std::string rawVersion;
+        std::vector<int> expected;
+    };
+    DriverCase cases[] = {
+        {"9.2.0.3", {9, 2}},   {"26.3", {26, 3}},    {"26.3.0.b070", {26, 3}},
+        {"26.3.RC1", {26, 3}}, {"26.3..1", {26, 3}}, {"26.3.", {26, 3}},
+    };
+    char packageName[] = "driver";
+    for (auto& testCase : cases) {
+        SCOPED_TRACE(testCase.rawVersion);
+        MOCKER(aclsysGetVersionStr)
+            .expects(once())
+            .with(mockcpp::smirror(packageName), outBoundP(testCase.rawVersion.data(), testCase.rawVersion.size() + 1))
+            .will(returnValue(ACL_SUCCESS));
+        std::vector<int> versionParts{42};
+        EXPECT_EQ(HrtGetDriverVersion(versionParts), HCCL_SUCCESS);
+        EXPECT_EQ(versionParts, testCase.expected);
+        GlobalMockObject::verify();
+    }
+}
+
+TEST_F(AdapterRtsTest, HrtGetDriverVersion_rejects_invalid_major_or_minor)
+{
+    for (std::string rawVersion :
+         {"", ".26", "26", "26.", "26..3", "26.3x", "-0.3", "26.-1", "2147483648.3", "26.2147483648"}) {
+        SCOPED_TRACE(rawVersion);
+        MOCKER(aclsysGetVersionStr)
+            .expects(once())
+            .with(mockcpp::any(), outBoundP(rawVersion.data(), rawVersion.size() + 1))
+            .will(returnValue(ACL_SUCCESS));
+        std::vector<int> versionParts{42};
+        EXPECT_EQ(HrtGetDriverVersion(versionParts), HCCL_E_RUNTIME);
+        EXPECT_EQ(versionParts, std::vector<int>{42});
+        GlobalMockObject::verify();
+    }
+}
+
+TEST_F(AdapterRtsTest, HrtGetDriverVersion_query_fails)
+{
+    MOCKER(aclsysGetVersionStr).expects(once()).will(returnValue(ACL_ERROR_INVALID_PARAM));
+    std::vector<int> versionParts;
+    EXPECT_EQ(HrtGetDriverVersion(versionParts), HCCL_E_RUNTIME);
+}
+
+TEST_F(AdapterRtsTest, HrtGetDriverVersion_unterminated_version)
+{
+    std::string rawVersion(ACL_PKG_VERSION_MAX_SIZE, '9');
+    MOCKER(aclsysGetVersionStr)
+        .expects(once())
+        .with(mockcpp::any(), outBoundP(rawVersion.data(), rawVersion.size()))
+        .will(returnValue(ACL_SUCCESS));
+
+    std::vector<int> versionParts;
+    EXPECT_EQ(HrtGetDriverVersion(versionParts), HCCL_E_RUNTIME);
 }
 
 TEST_F(AdapterRtsTest, HrtGetDeviceType_return_nok)

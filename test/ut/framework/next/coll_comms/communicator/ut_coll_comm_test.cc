@@ -31,6 +31,7 @@
 #include "dlhal_function.h"
 #include "rank_gph.h"
 #include "hcom_common.h"
+#include "orion_adapter_rts.h"
 
 #include "hccl_team_mgr.h"
 #include "hccl_team_c_adpt.h"
@@ -1258,9 +1259,58 @@ TEST_F(TestCollComm, Ut_CreatePrebuiltWorldTeam_When_Created_Expect_QuerySuccess
 
 // ===================== 2. InitWorldTeams =====================
 
+// 同一拓扑同时具备 URMA 和 UB_MEM 链路，驱动能力仅影响 LSA Team。
+TEST_F(TestCollComm, Ut_InitWorldTeams_When_DriverVersionVaries_Expect_UrmaAlwaysAndUbMemWhenSupported)
+{
+    struct DriverCase {
+        std::vector<int> versionParts;
+        bool expectUbMem;
+        HcclResult queryRet = HCCL_SUCCESS;
+    };
+    const DriverCase cases[] = {
+        {{9, 2}, true},   {{19, 0}, true}, {{20, 0}, false}, {{25, 5}, false},
+        {{26, 2}, false}, {{26, 3}, true}, {{27, 0}, true},  {{}, false, HCCL_E_RUNTIME},
+    };
+    for (const auto& testCase : cases) {
+        SCOPED_TRACE(
+            testing::Message() << "version=" << testing::PrintToString(testCase.versionParts)
+                               << ", ret=" << testCase.queryRet);
+        const bool expectUbMem = testCase.expectUbMem;
+        MOCKER(Hccl::HrtGetDriverVersion)
+            .expects(once())
+            .with(outBound(testCase.versionParts))
+            .will(returnValue(testCase.queryRet));
+        MOCKER(HcommTeamCreate).stubs().will(invoke(UtStubHcommTeamCreateOk));
+        uint32_t netLayer = 0;
+        MOCKER(HcommTeamGetNetLayer)
+            .stubs()
+            .with(mockcpp::any(), outBoundP(&netLayer))
+            .will(returnValue(static_cast<HcommResult>(0)));
+        UtRankGraphStub graph;
+        graph.layerRanks[netLayer] = {0, 1};
+        graph.layerLinks[netLayer] = {MakeLink(COMM_PROTOCOL_UB_CTP), MakeLink(COMM_PROTOCOL_UB_MEM)};
+        hccl::CollComm coll(nullptr, 0, "ut_iwt_driver", hccl::ManagerCallbacks{});
+        coll.rankgraph_ = &graph;
+
+        EXPECT_EQ(coll.InitWorldTeams(), HCCL_SUCCESS);
+        auto& teamMgr = hccl::HcclTeamMgr::GetInstance();
+        EXPECT_NE(teamMgr.FindWorldTeamByProtoLayer(&coll, COMM_PROTOCOL_UB_CTP, netLayer), nullptr);
+        HcommTeamHandle lsaTeam = nullptr;
+        EXPECT_EQ(teamMgr.GetLsaTeam(&coll, lsaTeam), expectUbMem ? HCCL_SUCCESS : HCCL_E_NOT_FOUND);
+        EXPECT_EQ(lsaTeam != nullptr, expectUbMem);
+        EXPECT_EQ(coll.InitSymmetricMemory(), HCCL_SUCCESS);
+        EXPECT_NE(coll.symmetricMemory_, nullptr);
+        EXPECT_EQ(coll.ubMemSymmetricMemory_ != nullptr, expectUbMem);
+        teamMgr.ClearByCollComm(&coll);
+        coll.rankgraph_ = nullptr;
+        GlobalMockObject::verify();
+    }
+}
+
 // ut_ain_047 URMA 多协议多层预制：netLayers={0,1}，layer0=UB_CTP、layer1=UBC_TP+UB_CTP，共 3 个 worldTeam。
 TEST_F(TestCollComm, Ut_InitWorldTeams_When_MultiLayerMultiProto_Expect_ThreeWorldTeams)
 {
+    MOCKER(Hccl::HrtGetDriverVersion).expects(never());
     MOCKER(HcommTeamCreate).stubs().will(invoke(UtStubHcommTeamCreateOk));
     hccl::CollComm coll(nullptr, 0, "ut_iwt_multi", hccl::ManagerCallbacks{});
 
@@ -1292,6 +1342,10 @@ TEST_F(TestCollComm, Ut_InitWorldTeams_When_MultiLayerMultiProto_Expect_ThreeWor
 // ut_ain_048 UB_MEM 仅最高层预制：3 层均有 UB_MEM（layer1 另有 UB_CTP），最终仅 (UB_MEM,2) 1 个。
 TEST_F(TestCollComm, Ut_InitWorldTeams_When_UbMemMultiLayer_Expect_OnlyHighestLayer)
 {
+    MOCKER(Hccl::HrtGetDriverVersion)
+        .expects(once())
+        .with(outBound(std::vector<int>{26, 3}))
+        .will(returnValue(HCCL_SUCCESS));
     MOCKER(HcommTeamCreate).stubs().will(invoke(UtStubHcommTeamCreateOk));
     hccl::CollComm coll(nullptr, 0, "ut_iwt_ubmem", hccl::ManagerCallbacks{});
 
@@ -1325,6 +1379,10 @@ TEST_F(TestCollComm, Ut_InitWorldTeams_When_UbMemMultiLayer_Expect_OnlyHighestLa
 // UB Memory不限定固定NetLayer，多层均可达时选择最高层作为LSA WorldTeam。
 TEST_F(TestCollComm, Ut_InitWorldTeams_When_UbMemHasHigherLayer_Expect_SelectHighestCandidate)
 {
+    MOCKER(Hccl::HrtGetDriverVersion)
+        .expects(once())
+        .with(outBound(std::vector<int>{26, 3}))
+        .will(returnValue(HCCL_SUCCESS));
     MOCKER(HcommTeamCreate).stubs().will(invoke(UtStubHcommTeamCreateOk));
     hccl::CollComm coll(nullptr, 0, "ut_iwt_ubmem_higher_layer", hccl::ManagerCallbacks{});
 
@@ -1349,6 +1407,10 @@ TEST_F(TestCollComm, Ut_InitWorldTeams_When_UbMemHasHigherLayer_Expect_SelectHig
 // 不触碰分段口径成员查询 GetInstRanksByNetLayer（物理/分段两条成员查询链各归其位）。
 TEST_F(TestCollComm, Ut_InitWorldTeams_When_BuildRoster_Expect_UsePhysicalCaliberQuery)
 {
+    MOCKER(Hccl::HrtGetDriverVersion)
+        .expects(once())
+        .with(outBound(std::vector<int>{26, 3}))
+        .will(returnValue(HCCL_SUCCESS));
     MOCKER(HcommTeamCreate).stubs().will(invoke(UtStubHcommTeamCreateOk));
     hccl::CollComm coll(nullptr, 0, "ut_iwt_physical", hccl::ManagerCallbacks{});
 
@@ -5091,6 +5153,10 @@ TEST_F(TestCollComm, Ut_CollectReachableRanksPerProtocol_When_StubBatchOrNotSupp
 // 批量模式下 InitWorldTeams 的 worldTeam 输出齐全（批量为唯一收集路径）。
 TEST_F(TestCollComm, Ut_InitWorldTeams_When_StubBatch_Return_WorldTeamOutput)
 {
+    MOCKER(Hccl::HrtGetDriverVersion)
+        .expects(once())
+        .with(outBound(std::vector<int>{26, 3}))
+        .will(returnValue(HCCL_SUCCESS));
     MOCKER(HcommTeamCreate).stubs().will(invoke(UtStubHcommTeamCreateOk));
     hccl::CollComm coll(nullptr, 0, "ut_iwt_dualmode", hccl::ManagerCallbacks{});
     const std::vector<std::pair<CommProtocol, uint32_t>> queryKeys

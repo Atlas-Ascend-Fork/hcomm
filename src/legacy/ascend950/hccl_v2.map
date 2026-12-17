@@ -334,6 +334,7 @@ global:
         "Hccl::HrtHalGetDeviceInfo(unsigned int, int, int, long&)";
         "Hccl::HrtHalHostRegister(void*, unsigned long, unsigned int, int, void**)";
         "Hccl::HrtHalHostUnregister(void*, int)";
+        "Hccl::HrtGetDriverVersion(std::vector<int, std::allocator<int> >&)";
         "Hccl::HrtMalloc(unsigned long long, int, void*&)";
         "Hccl::HrtMemcpy(void*, unsigned long, void const*, unsigned long, Hccl::tagRtMemcpyKind)";
         "Hccl::HrtMemset(void*, unsigned long, unsigned long)";
