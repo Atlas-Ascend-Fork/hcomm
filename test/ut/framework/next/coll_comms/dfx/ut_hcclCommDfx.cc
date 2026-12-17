@@ -413,6 +413,104 @@ TEST_F(HcclCommDfxTest, Ut_AddDpuTaskInfoCallback_When_WNotifyFailedAndHandleExi
     HcclCommDfx::channelRemoteRankId_.clear();
 }
 
+// queue 模式缓存后失败：聚合记录取失败前最后一条成功 SQE 的 taskId，与失败记录的 (streamId, taskId) 不同
+TEST_F(HcclCommDfxTest, Ut_AddDpuTaskInfoCallback_When_FailedWithCached_Expect_DistinctIdentity)
+{
+    DpuCommDfx dpuDfx;
+    std::vector<std::pair<u32, u32>> enqueued;
+    std::vector<bool> failedFlags;
+    dpuDfx.Init(
+        0, "test_comm",
+        [&enqueued, &failedFlags](
+            u32 streamId, u32 taskId, const Hccl::TaskParam& taskParam, u64,
+            std::shared_ptr<Hccl::DfxOpInfo>) -> HcclResult {
+            enqueued.emplace_back(streamId, taskId);
+            failedFlags.push_back(taskParam.isFailed);
+            return HCCL_SUCCESS;
+        },
+        []() -> std::shared_ptr<Hccl::DfxOpInfo> {
+            return nullptr;
+        });
+
+    const u64 handle = 0x5900;
+    dpuDfx.InitPendingWriteInfo(handle);
+    const u32 mapped = dpuDfx.GetChannelDfxId(handle);
+
+    TaskDfxCtx ctx{};
+    ctx.valid = true;
+    ctx.streamId = 100;
+
+    Hccl::TaskParam chunk{};
+    chunk.taskType = Hccl::TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY;
+    chunk.beginTime = 1000;
+    chunk.endTime = 1500;
+    chunk.taskPara.DMA.size = 256;
+    ctx.taskId = 5;
+    EXPECT_EQ(dpuDfx.AddDpuTaskInfoCallback(chunk, handle, ctx), HCCL_SUCCESS);
+    ctx.taskId = 6;
+    EXPECT_EQ(dpuDfx.AddDpuTaskInfoCallback(chunk, handle, ctx), HCCL_SUCCESS);
+    EXPECT_TRUE(enqueued.empty());
+
+    Hccl::TaskParam failed{};
+    failed.taskType = Hccl::TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY;
+    failed.isFailed = true;
+    failed.beginTime = 1600;
+    failed.endTime = 0;
+    failed.taskPara.DMA.size = 256;
+    ctx.taskId = 7;
+    EXPECT_EQ(dpuDfx.AddDpuTaskInfoCallback(failed, handle, ctx), HCCL_SUCCESS);
+
+    ASSERT_EQ(enqueued.size(), 2u);
+    EXPECT_EQ(enqueued[0], (std::pair<u32, u32>{mapped, 6u}));
+    EXPECT_FALSE(failedFlags[0]);
+    EXPECT_EQ(enqueued[1], (std::pair<u32, u32>{mapped, 7u}));
+    EXPECT_TRUE(failedFlags[1]);
+}
+
+// queue 模式 fence 聚合记录：取 channel 映射流号 + fence SQE 的 taskId
+TEST_F(HcclCommDfxTest, Ut_AddDpuTaskInfoCallback_When_FenceWithCachedInQueueMode_Expect_MappedIdentity)
+{
+    DpuCommDfx dpuDfx;
+    std::vector<std::pair<u32, u32>> enqueued;
+    dpuDfx.Init(
+        0, "test_comm",
+        [&enqueued](
+            u32 streamId, u32 taskId, const Hccl::TaskParam&, u64, std::shared_ptr<Hccl::DfxOpInfo>) -> HcclResult {
+            enqueued.emplace_back(streamId, taskId);
+            return HCCL_SUCCESS;
+        },
+        []() -> std::shared_ptr<Hccl::DfxOpInfo> {
+            return nullptr;
+        });
+
+    const u64 handle = 0x5A00;
+    dpuDfx.InitPendingWriteInfo(handle);
+    const u32 mapped = dpuDfx.GetChannelDfxId(handle);
+
+    TaskDfxCtx ctx{};
+    ctx.valid = true;
+    ctx.streamId = 100;
+    ctx.taskId = 5;
+
+    Hccl::TaskParam chunk{};
+    chunk.taskType = Hccl::TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY;
+    chunk.beginTime = 1000;
+    chunk.endTime = 1500;
+    chunk.taskPara.DMA.size = 256;
+    EXPECT_EQ(dpuDfx.AddDpuTaskInfoCallback(chunk, handle, ctx), HCCL_SUCCESS);
+    EXPECT_TRUE(enqueued.empty());
+
+    Hccl::TaskParam fence{};
+    fence.taskType = Hccl::TaskParamType::TASK_DPU_CHANNEL_FENCE;
+    fence.beginTime = 1600;
+    fence.endTime = 2000;
+    ctx.taskId = 9;
+    EXPECT_EQ(dpuDfx.AddDpuTaskInfoCallback(fence, handle, ctx), HCCL_SUCCESS);
+
+    ASSERT_EQ(enqueued.size(), 1u);
+    EXPECT_EQ(enqueued[0], (std::pair<u32, u32>{mapped, 9u}));
+}
+
 // 决策点#1+#2+#4: W+Notify 首次缓存（endTime!=0, count==0）
 TEST_F(HcclCommDfxTest, Ut_AddDpuTaskInfoCallback_When_WNotifyFirstCache_Expect_Cached)
 {
@@ -651,7 +749,7 @@ TEST_F(HcclCommDfxTest, Ut_AddDpuTaskInfoCallback_When_NotifyWait_Expect_DpuTask
 
     HcclResult ret = dfx_->AddDpuTaskInfoCallback(taskParam, handle);
     EXPECT_EQ(ret, HCCL_SUCCESS);
-    u32 expectedStreamId = dfx_->GetDpuCommDfx()->channelStreamIdMap_[handle];
+    u32 expectedStreamId = dfx_->GetDpuCommDfx()->channelDfxIdMap_[handle];
     EXPECT_EQ(dfx_->GetDpuCommDfx()->dpuTaskInfo_.streamId, expectedStreamId);
 
     HcclCommDfx::channelRemoteRankId_.clear();
@@ -667,7 +765,7 @@ TEST_F(HcclCommDfxTest, Ut_InitPendingWriteInfo_When_FirstCall_Expect_EntryCreat
     EXPECT_EQ(dfx_->GetDpuCommDfx()->pendingWriteInfos_.count(handle), 1u);
     EXPECT_EQ(dfx_->GetDpuCommDfx()->pendingWriteInfos_[handle].valid, false);
     EXPECT_EQ(dfx_->GetDpuCommDfx()->pendingWriteInfos_[handle].count, 0u);
-    EXPECT_EQ(dfx_->GetDpuCommDfx()->channelStreamIdMap_.count(handle), 1u);
+    EXPECT_EQ(dfx_->GetDpuCommDfx()->channelDfxIdMap_.count(handle), 1u);
 }
 
 // 决策点#9 else: 二次调用 InitPendingWriteInfo 不重复分配 streamId
@@ -675,14 +773,63 @@ TEST_F(HcclCommDfxTest, Ut_InitPendingWriteInfo_When_SecondCall_Expect_NoDuplica
 {
     u64 handle = 0xA002;
     dfx_->GetDpuCommDfx()->InitPendingWriteInfo(handle);
-    u32 firstStreamId = dfx_->GetDpuCommDfx()->channelStreamIdMap_[handle];
+    u32 firstStreamId = dfx_->GetDpuCommDfx()->channelDfxIdMap_[handle];
 
     dfx_->GetDpuCommDfx()->InitPendingWriteInfo(handle);
-    u32 secondStreamId = dfx_->GetDpuCommDfx()->channelStreamIdMap_[handle];
+    u32 secondStreamId = dfx_->GetDpuCommDfx()->channelDfxIdMap_[handle];
     EXPECT_EQ(firstStreamId, secondStreamId);
 }
 
-// ==================== GetDpuChannelStreamId 测试 ====================
+// DPU 线程 runtime stream id 已登记时，DFX 映射 stream id 分配必须跳过它
+TEST_F(HcclCommDfxTest, Ut_InitPendingWriteInfo_When_ReservedStreamIdMatches_Expect_Skip)
+{
+    u64 handle = 0xA003;
+    dfx_->GetDpuCommDfx()->SetDpuStreamId(0);
+    dfx_->GetDpuCommDfx()->InitPendingWriteInfo(handle);
+
+    const u32 base = dfx_->GetDpuCommDfx()->channelDfxIdBase_;
+    EXPECT_EQ(dfx_->GetDpuCommDfx()->channelDfxIdMap_[handle] - base, 1u);
+}
+
+// 先分配映射号、后登记线程流号且与已分配值相撞时，冲突通道需重新分配
+TEST_F(HcclCommDfxTest, Ut_SetDpuStreamId_When_CollidesWithMappedChannelDfxId_Expect_Rearrange)
+{
+    u64 collideHandle = 0xA004;
+    u64 otherHandle = 0xA005;
+    auto* dpuDfx = dfx_->GetDpuCommDfx();
+    dpuDfx->InitPendingWriteInfo(collideHandle);
+    dpuDfx->InitPendingWriteInfo(otherHandle);
+
+    const u32 base = dpuDfx->channelDfxIdBase_;
+    EXPECT_EQ(dpuDfx->channelDfxIdMap_[collideHandle] - base, 1u);
+    const u32 otherDfxId = dpuDfx->channelDfxIdMap_[otherHandle];
+    EXPECT_EQ(otherDfxId - base, 2u);
+
+    dpuDfx->SetDpuStreamId(1);
+
+    EXPECT_EQ(dpuDfx->dpuStreamId_, 1u);
+    const u32 rearranged = dpuDfx->channelDfxIdMap_[collideHandle];
+    EXPECT_NE(rearranged, base + 1u);
+    EXPECT_GE(rearranged, base);
+    EXPECT_LT(rearranged, base + DpuCommDfx::CHANNEL_DFX_ID_RANGE);
+    EXPECT_NE(rearranged - base, dpuDfx->dpuStreamId_);
+    EXPECT_EQ(dpuDfx->GetChannelDfxId(collideHandle), rearranged);
+    EXPECT_EQ(dpuDfx->channelDfxIdMap_[otherHandle], otherDfxId);
+}
+
+// DPU 线程 runtime stream id 先登记为非零值时，DFX 映射 stream id 分配跳过它
+TEST_F(HcclCommDfxTest, Ut_InitPendingWriteInfo_When_ReservedStreamIdNonZeroMatches_Expect_Skip)
+{
+    u64 handle = 0xA006;
+    auto* dpuDfx = dfx_->GetDpuCommDfx();
+    dpuDfx->SetDpuStreamId(1);
+    dpuDfx->InitPendingWriteInfo(handle);
+
+    const u32 base = dpuDfx->channelDfxIdBase_;
+    EXPECT_EQ(dpuDfx->channelDfxIdMap_[handle] - base, 0u);
+}
+
+// ==================== GetChannelDfxId 测试 ====================
 
 // 决策点#8: handle 已预初始化
 TEST_F(HcclCommDfxTest, Ut_Destructor_When_ReportEnabled_Expect_NoReportAll)
@@ -709,12 +856,12 @@ TEST_F(HcclCommDfxTest, Ut_Destructor_When_NotInitialized_Expect_NoReportAll)
     HcclCommDfx notInited;
 }
 
-TEST_F(HcclCommDfxTest, Ut_GetDpuChannelStreamId_When_HandleExists_Expect_ReturnMappedId)
+TEST_F(HcclCommDfxTest, Ut_GetChannelDfxId_When_HandleExists_Expect_ReturnMappedId)
 {
     u64 handle = 0xB001;
     dfx_->GetDpuCommDfx()->InitPendingWriteInfo(handle);
-    u32 expectedId = dfx_->GetDpuCommDfx()->channelStreamIdMap_[handle];
-    u32 actualId = dfx_->GetDpuCommDfx()->GetDpuChannelStreamId(handle);
+    u32 expectedId = dfx_->GetDpuCommDfx()->channelDfxIdMap_[handle];
+    u32 actualId = dfx_->GetDpuCommDfx()->GetChannelDfxId(handle);
     EXPECT_EQ(actualId, expectedId);
 }
 
@@ -723,7 +870,7 @@ TEST_F(HcclCommDfxTest, Ut_GetExecutingTaskInfo_When_ExecCtx_Expect_AicpuTaskIdF
 {
     auto thread = std::make_shared<CpuThread>();
     thread->dpuTaskPipe_ = std::make_unique<CpuTaskPipe>();
-    thread->dpuTaskPipe_->SetDfxStreamId(11);
+    thread->dpuTaskPipe_->SetDpuStreamId(11);
     DpuSqe sqe{};
     sqe.taskId = 9;
     sqe.userDfxData = (static_cast<uint64_t>(27) << 32) | 5U;
@@ -743,13 +890,13 @@ TEST_F(HcclCommDfxTest, Ut_GetExecutingTaskInfo_When_ExecCtx_Expect_AicpuTaskIdF
     EXPECT_EQ(27U, ctx.aicpuTaskId);
 }
 
-TEST_F(HcclCommDfxTest, Ut_GetDpuChannelStreamId_When_HandleNotExists_Expect_ReturnDpuStreamId)
+TEST_F(HcclCommDfxTest, Ut_GetChannelDfxId_When_HandleNotExists_Expect_InvalidSentinel)
 {
     u64 handle = 0xB002;
     dfx_->GetDpuCommDfx()->SetDpuStreamId(555);
-    u32 actualId = dfx_->GetDpuCommDfx()->GetDpuChannelStreamId(handle);
-    EXPECT_EQ(actualId, 555u);
-    EXPECT_EQ(dfx_->GetDpuCommDfx()->channelStreamIdMap_.count(handle), 0u);
+    u32 actualId = dfx_->GetDpuCommDfx()->GetChannelDfxId(handle);
+    EXPECT_EQ(actualId, TASK_DFX_INVALID_STREAM_ID);
+    EXPECT_EQ(dfx_->GetDpuCommDfx()->channelDfxIdMap_.count(handle), 0u);
 }
 
 // ==================== GetDpuTaskInfo 测试 ====================

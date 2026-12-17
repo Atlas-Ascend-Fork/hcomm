@@ -455,3 +455,31 @@ TEST_F(TestCpuThreadService, Ut_StopCpuKernel_When_Launched_Expect_Success_And_I
 
     g_injectedCpuThread.reset();
 }
+
+// 队列线程申请后的 DFX 出口挂载：回调收到线程 stream id；多线程覆盖告警分支
+TEST_F(TestCpuThreadService, Ut_AttachThreadTaskDfxReporter_When_MultiThread_Expect_ProviderCalled)
+{
+    MockThreadMgrDeps();
+    g_injectedCpuThread = std::make_shared<CpuThread>();
+    g_injectedCpuThread->dpuTaskPipe_ = std::make_unique<CpuTaskPipe>();
+    g_injectedCpuThread->stream_ = std::make_unique<Stream>();
+
+    ThreadMgr mgr(4, 8, "testComm", kFakeBinHandle, MakeCallbacks());
+    std::vector<u32> seenStreamIds;
+    mgr.SetDpuDfxReporterCallback([&seenStreamIds](u32 threadStreamId) -> TaskDfxReporter {
+        seenStreamIds.push_back(threadStreamId);
+        return TaskDfxReporter{};
+    });
+
+    ThreadHandle handles[2] = {0x1001, 0x1002};
+    mgr.AttachThreadTaskDfxReporter(COMM_ENGINE_AICPU, THREAD_TYPE_CPU, handles, 2);
+    ASSERT_EQ(2u, seenStreamIds.size());
+    EXPECT_EQ(0u, seenStreamIds[0]);
+
+    g_injectedCpuThread->stream_.reset();
+    mgr.AttachThreadTaskDfxReporter(COMM_ENGINE_AICPU, THREAD_TYPE_CPU, handles, 1);
+    ASSERT_EQ(3u, seenStreamIds.size());
+    EXPECT_EQ(TASK_DFX_INVALID_STREAM_ID, seenStreamIds[2]);
+
+    g_injectedCpuThread.reset();
+}

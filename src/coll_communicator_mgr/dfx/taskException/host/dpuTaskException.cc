@@ -162,7 +162,7 @@ HcclResult DpuTaskException::ReportDpuException(
             HCCL_ERROR(
                 "[DpuTaskException][%s] FindTaskInfo fail, deviceId[%u], streamId[%u], taskId[%u], opIndex[%u], "
                 "ret[%d], dpuErrCode[%u], commId[%s].",
-                __func__, exceptionInfo->deviceid, StoredToReportStreamId(commId, infoStreamId), infoTaskId,
+                __func__, exceptionInfo->deviceid, ConvertToReportDfxId(commId, infoStreamId), infoTaskId,
                 record.opIndex, findRet, dpuErrCode, commId.c_str());
             return HCCL_SUCCESS;
         }
@@ -213,7 +213,7 @@ void DpuTaskException::HandleDpuErrorReport(
         "%sTask from HCCL run failed, errorCode[%u], commId[%s].", stageErrInfo.c_str(), hcclRet, commId.c_str());
     HCCL_ERROR(
         "%sTask run failed, base information is deviceID:[%u], streamID(sqId):[%u], taskID(sqeId):[%u], taskType:[%s].",
-        stageErrInfo.c_str(), exceptionInfo->deviceid, taskInfo.taskParam_.reportStreamId, taskInfo.taskId_,
+        stageErrInfo.c_str(), exceptionInfo->deviceid, taskInfo.taskParam_.reportDfxId, taskInfo.taskId_,
         taskInfo.taskParam_.taskType.Describe().c_str());
     HCCL_ERROR("%sTask run failed, para information is %s.", stageErrInfo.c_str(), taskInfo.GetParaInfo().c_str());
     HCCL_ERROR(
@@ -222,8 +222,8 @@ void DpuTaskException::HandleDpuErrorReport(
     std::string clusterMonitorErrMsg = AicpuGetAndPrintClusterMonitorErr(exceptionInfo);
     if (host.ShouldReportError()) {
         std::string baseInfo = Hccl::StringFormat(
-            "streamID(sqId):[%u], taskID(sqeId):[%u], taskType:[%s]", taskInfo.taskParam_.reportStreamId,
-            taskInfo.taskId_, taskInfo.taskParam_.taskType.Describe().c_str());
+            "streamID(sqId):[%u], taskID(sqeId):[%u], taskType:[%s]", taskInfo.taskParam_.reportDfxId, taskInfo.taskId_,
+            taskInfo.taskParam_.taskType.Describe().c_str());
         RPT_INPUT_ERR(
             true, "EI0002",
             std::vector<std::string>({"remote_rankid", "base_information", "task_information", "group_rank_content"}),
@@ -243,15 +243,13 @@ void DpuTaskException::PrintDpuTaskContextInfo(
         queue = Hccl::GlobalMirrorTasks::Instance().GetQueue(deviceId, taskInfo.streamId_);
     } catch (Hccl::HcclException& e) {
         HCCL_ERROR(
-            "Exception task queue not found. deviceId[%u], streamId[%u].", deviceId,
-            taskInfo.taskParam_.reportStreamId);
+            "Exception task queue not found. deviceId[%u], streamId[%u].", deviceId, taskInfo.taskParam_.reportDfxId);
         return;
     }
 
     if (queue == nullptr) {
         HCCL_ERROR(
-            "Exception task queue not found. deviceId[%u], streamId[%u].", deviceId,
-            taskInfo.taskParam_.reportStreamId);
+            "Exception task queue not found. deviceId[%u], streamId[%u].", deviceId, taskInfo.taskParam_.reportDfxId);
         return;
     }
 
@@ -263,7 +261,7 @@ void DpuTaskException::PrintDpuTaskContextInfo(
     if (taskIterPtr == nullptr || *taskIterPtr == *queue->End()) {
         HCCL_ERROR(
             "Exception task queue not found. deviceId[%u], streamId[%u], taskId[%u].", deviceId,
-            taskInfo.taskParam_.reportStreamId, taskId);
+            taskInfo.taskParam_.reportDfxId, taskId);
         return;
     }
 
@@ -344,15 +342,15 @@ u32 DpuTaskException::GetOpIndex(const Hccl::TaskInfo* taskInfo)
     return taskInfo->dfxOpInfo_->opIndex_;
 }
 
-u32 DpuTaskException::StoredToReportStreamId(const std::string& commId, u32 stored)
+u32 DpuTaskException::ConvertToReportDfxId(const std::string& commId, u32 dfxId)
 {
     u32 base = 0;
-    if (hccl::CollCommMgr::GetInstance().GetChannelStreamIdBase(commId, base) != HCCL_SUCCESS) {
-        return stored;
+    if (hccl::CollCommMgr::GetInstance().GetChannelDfxIdBase(commId, base) != HCCL_SUCCESS) {
+        return dfxId;
     }
-    if (stored < base) {
-        return stored;
+    if (dfxId < base) {
+        return dfxId;
     }
-    return stored - base;
+    return dfxId - base;
 }
 } // namespace hcomm

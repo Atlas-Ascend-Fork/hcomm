@@ -21,6 +21,7 @@
 #include "hcclCommTaskException.h"
 #include "cpu_thread.h"
 #include "cpu_task_pipe.h"
+#include "task_info.h"
 #undef private
 #undef protected
 #include "hccl_types.h"
@@ -340,6 +341,73 @@ TEST_F(DpuTaskExceptionTest, Ut_GetQueueExceptionInfo_When_DeviceIdMismatch_Expe
     DpuExceptionRecord record{};
     std::shared_ptr<hccl::CpuThread> gotThread;
     EXPECT_EQ(HCCL_E_NOT_FOUND, DpuTaskException::GetQueueExceptionInfo(&exceptionInfo, "comm", record, gotThread));
+}
+
+namespace {
+Hccl::TaskInfo MakeTaskInfoForDfxReport(u32 streamId, u32 taskId, u32 reportDfxId)
+{
+    Hccl::TaskParam param{};
+    param.taskType = Hccl::TaskParamType::TASK_DPU_WRITE;
+    param.reportDfxId = reportDfxId;
+    return Hccl::TaskInfo(streamId, taskId, 0u, param);
+}
+} // namespace
+
+// 通信域缺失时不能转换，原样返回输入
+TEST_F(DpuTaskExceptionTest, Ut_ConvertToReportDfxId_When_CommNotFound_Expect_ReturnInput)
+{
+    EXPECT_EQ(0x1234u, DpuTaskException::ConvertToReportDfxId("ut_missing_comm", 0x1234u));
+}
+
+// 命中通信域 DFX 基址时去掉基址；未落在基址段内的值原样返回
+TEST_F(DpuTaskExceptionTest, Ut_ConvertToReportDfxId_When_CommMatched_Expect_StripBase)
+{
+    u32 base = 0x80000000u;
+    MOCKER_CPP(&CollCommMgr::GetChannelDfxIdBase)
+        .stubs()
+        .with(mockcpp::any(), outBound(base))
+        .will(returnValue(HCCL_SUCCESS));
+
+    EXPECT_EQ(5u, DpuTaskException::ConvertToReportDfxId("ut_comm", base + 5u));
+    EXPECT_EQ(3u, DpuTaskException::ConvertToReportDfxId("ut_comm", 3u));
+}
+
+// 异常任务不在镜像队列中时记录转换后的 DFX id 并返回成功
+TEST_F(DpuTaskExceptionTest, Ut_ReportDpuException_When_TaskNotFound_Expect_ReturnSuccess)
+{
+    rtExceptionInfo_t exceptionInfo{};
+    exceptionInfo.deviceid = 0;
+    TaskExceptionHost* host = TaskExceptionHost::GetInstance(0);
+    ASSERT_NE(nullptr, host);
+
+    DpuExceptionRecord record{};
+    record.errCode = 1;
+    record.taskId = 2;
+    record.streamId = 3;
+    EXPECT_EQ(HCCL_SUCCESS, DpuTaskException::ReportDpuException(&exceptionInfo, record, "ut_missing_comm", *host));
+}
+
+// 任务命中时输出任务参数与 DFX id；队列为空走找不到任务分支
+TEST_F(DpuTaskExceptionTest, Ut_HandleDpuErrorReport_When_TaskInfoFound_Expect_Report)
+{
+    Hccl::TaskInfo taskInfo = MakeTaskInfoForDfxReport(11u, 22u, 0x55u);
+    rtExceptionInfo_t exceptionInfo{};
+    exceptionInfo.deviceid = 0;
+    TaskExceptionHost* host = TaskExceptionHost::GetInstance(0);
+    ASSERT_NE(nullptr, host);
+    host->ei0002Reported_ = false;
+
+    DpuTaskException::HandleDpuErrorReport(&exceptionInfo, taskInfo, 1, "ut_comm", *host);
+}
+
+// 镜像队列返回空指针时直接返回
+TEST_F(DpuTaskExceptionTest, Ut_PrintDpuTaskContextInfo_When_QueueIsNull_Expect_Return)
+{
+    Hccl::TaskInfo taskInfo = MakeTaskInfoForDfxReport(11u, 22u, 0x55u);
+    MOCKER_CPP(&Hccl::GlobalMirrorTasks::GetQueue)
+        .stubs()
+        .will(returnValue(static_cast<Hccl::TaskInfoQueue*>(nullptr)));
+    DpuTaskException::PrintDpuTaskContextInfo(0u, taskInfo, "[TaskExec]");
 }
 
 TEST_F(DpuTaskExceptionTest, Ut_ClearDpuException_When_ReadAgain_Expect_NotFound)

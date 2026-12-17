@@ -206,11 +206,15 @@ void ThreadMgr::AttachThreadTaskDfxReporter(
     CommEngine engine, ThreadType type, const ThreadHandle* threads, uint32_t threadNum)
 {
     // 仅队列通道有线程级上报；TaskService 通道的状态由上层自持
-    if (engine != COMM_ENGINE_AICPU || type != THREAD_TYPE_CPU || !threadTaskDfxReporterProvider_) {
+    if (engine != COMM_ENGINE_AICPU || type != THREAD_TYPE_CPU || !dpuDfxReporterCallback_) {
         return;
     }
+    if (threadNum > 1) {
+        HCCL_WARNING(
+            "[%s] threadNum[%u] > 1: dpu stream id attribution only keeps the last thread, comm[%s]", __func__,
+            threadNum, commId_.c_str());
+    }
 
-    TaskDfxReporter reporter = threadTaskDfxReporterProvider_();
     for (u32 i = 0; i < threadNum; ++i) {
         std::shared_ptr<Thread> thread;
         if (GetThread(threads[i], thread) != HCCL_SUCCESS) {
@@ -220,6 +224,10 @@ void ThreadMgr::AttachThreadTaskDfxReporter(
         if (cpuThread == nullptr || cpuThread->GetTaskPipe() == nullptr) {
             continue;
         }
+        // 当前仅支持每通信域一个dpu thread，多thread需统一适配
+        const s32 streamId = cpuThread->GetStreamId();
+        TaskDfxReporter reporter
+            = dpuDfxReporterCallback_(streamId >= 0 ? static_cast<u32>(streamId) : TASK_DFX_INVALID_STREAM_ID);
         cpuThread->GetTaskPipe()->SetDfxReporter(reporter);
     }
 }

@@ -20,6 +20,7 @@ namespace hccl {
 // 算子序未知：上报点不带执行段痕迹，任务不归属任何算子
 constexpr uint32_t TASK_DFX_OP_INDEX_INVALID = 0xFFFFFFFFU;
 constexpr uint32_t TASK_DFX_AICPU_TASK_ID_INVALID = 0xFFFFFFFFU;
+constexpr uint32_t TASK_DFX_INVALID_STREAM_ID = 0xFFFFFFFFU;
 
 // 执行段当前任务标识；valid 为 false 时由上报侧自分配
 struct TaskDfxCtx {
@@ -40,6 +41,10 @@ struct TaskDfxReporter {
     std::function<uint64_t()> now;
     std::function<void(Hccl::TaskParam& taskParam, bool isFailed, const TaskDfxCtx& ctx)> report;
     std::function<void()> reportAll;
+    // 按 channel 句柄取 DFX 映射的 stream id，用于任务上报与记录（非 TaskParam::reportDfxId）
+    std::function<uint32_t(uint64_t channelHandle)> getChannelDfxId;
+    // 将 DFX 映射的 stream id 转为上报域 stream id，仅日志展示用；其余 stream id 原样返回
+    std::function<uint32_t(uint32_t dfxId)> convertToReportDfxId;
 };
 
 } // namespace hccl

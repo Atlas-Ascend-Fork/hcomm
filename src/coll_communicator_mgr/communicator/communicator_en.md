@@ -800,7 +800,7 @@ classDiagram
 | `InitSymmetricMemory()` | Creates the URMA SymmetricMemory; when an LSA Team exists, creates UbMemSymmetricMemory and Init; an absent prebuilt LSA Team means only URMA is used (a normal scenario) |
 | `InitHDCommunicate()` | Creates the KFC control channel H2D (sizeof(KfcCommand)) and status channel D2H (sizeof(KfcExecStatus)) shared memory and calls InitHost |
 | `InitTaskExceptionHandler()` | Registers this communication domain with TaskExceptionHost::GetInstance(deviceLogicId_) (commHandle=this pointer) |
-| `InitThreadTaskDfxReporter()` | Injects a provider into ThreadMgr that builds the thread-level DFX reporter; the reporter is created when a DPU thread is acquired and handed to CpuTaskPipe, and the outlet checks the current DFX switch before reporting |
+| `InitThreadTaskDfxReporter()` | Injects a callback via SetDpuDfxReporterCallback into ThreadMgr that builds the thread-level DFX reporter; the reporter is created when a DPU thread is acquired and handed to CpuTaskPipe, and the outlet checks the current DFX switch before reporting |
 | `InitKfcAndRegisterCollComm()` | Attaches the KFC channels through myRank_->SetKfcControlTransfer and sets commStatus_ to READY |
 | `DestroyAicpuComm()` | When the AICPU communication domain exists (getAicpuCommState), sends DESTROY_AICPU_COMM through the KFC channel, polls for DESTROY_AICPU_COMM_DONE with a maximum wait of 10 seconds |
 | `PrepareSharedSymmetricWindow(...)` | URMA registration→HcommTeamWindowRegister→RegisterHcommWindowMapping→SetSelfInfo; rolls back registered resources on any failure |

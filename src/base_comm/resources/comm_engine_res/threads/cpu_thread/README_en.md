@@ -59,8 +59,10 @@ This module does not know the DFX implementation; it only exposes outlets:
 | Outlet | Injected by | Purpose |
 |---|---|---|
 | `CpuTaskPipe::SetDfxReporter(TaskDfxReporter)` | `ThreadMgr` (at thread acquire) | Time source and reporting for thread-level tasks |
-| `TaskDfxReporter::report` | the provider from `CollComm::InitThreadTaskDfxReporter` | Enqueue a single task |
+| `TaskDfxReporter::report` | the callback injected by `CollComm::InitThreadTaskDfxReporter` | Enqueue a single task |
 | `TaskDfxReporter::reportAll` | same as above | Batch export of enqueued tasks: flushed once after a successful completion record, after abort clears the SQ, and before kernel exit (incremental, no duplicates) |
+| `TaskDfxReporter::getChannelDfxId` | same as above | Returns the DFX-mapped stream id for a channel handle (not `TaskParam::reportDfxId`); `TASK_DFX_INVALID_STREAM_ID` when unmapped |
+| `TaskDfxReporter::convertToReportDfxId` | same as above | Converts a DFX-mapped stream id to the report-domain stream id for logging; other stream ids are returned unchanged |
 
 - `dfxReporter_` is guarded by `dfxReporterMtx_`: the execution side copies it to a local under the lock and calls it outside, so a repeated injection into a pooled thread cannot race.
 - The reporter is always injected; the DFX switch is evaluated inside the outlet on every call, so enabling profiling at run time also works.
@@ -79,6 +81,6 @@ Each `CpuThread` holds a notify-index → DFX-id table (`notifyIds_`), allocated
 
 ## Usage Limitations
 
-- A communication domain has exactly one DPU thread (`THREAD_TYPE_CPU` is always acquired with a count of 1), which is why looking up the executing segment through the first thread in the pool is valid. If multiple threads are introduced, this must switch to exact mapping by channel handle.
+- Queue mode targets one DPU thread per communication domain (`THREAD_TYPE_CPU` is acquired with a count of 1); `AttachThreadTaskDfxReporter` logs a WARNING when `threadNum > 1`, in which case only the last thread's dpu stream id is kept, while channel task identity still uses the channel-handle mapped stream id. Supporting multiple threads requires a thread-level rework of stream id attribution and deduplication.
 - The terminate handshake has no timeout: returning on timeout would let the caller free resources while the kernel is still touching shared memory (UAF), so it deliberately waits forever. A kernel killed by the runtime before writing back the flag is a known gap.
 - The `CpuTaskPipe` instance is constructed by the host; the kernel only holds a raw pointer. Both sides must be in the same process and address space.

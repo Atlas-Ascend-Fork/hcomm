@@ -59,8 +59,10 @@ cpu_thread/
 | 出口 | 注入方 | 用途 |
 |---|---|---|
 | `CpuTaskPipe::SetDfxReporter(TaskDfxReporter)` | `ThreadMgr`（申请线程时） | 线程级任务的取时与上报 |
-| `TaskDfxReporter::report` | `CollComm::InitThreadTaskDfxReporter` 的 provider | 单条任务入队 |
+| `TaskDfxReporter::report` | `CollComm::InitThreadTaskDfxReporter` 注入的回调 | 单条任务入队 |
 | `TaskDfxReporter::reportAll` | 同上 | 已入队任务的批量导出：完成 record 成功后、abort 清空 SQ 后、kernel 退出前各冲刷一次（增量，不重复导出） |
+| `TaskDfxReporter::getChannelDfxId` | 同上 | 按 channel 句柄取 DFX 映射的 stream id（不是 `TaskParam::reportDfxId`）；未映射返回 `TASK_DFX_INVALID_STREAM_ID` |
+| `TaskDfxReporter::convertToReportDfxId` | 同上 | 将 DFX 映射的 stream id 转为上报域 stream id，仅用于日志展示；其余 stream id 原样返回 |
 
 - reporter 整体受 `dfxReporterMtx_` 保护：执行侧持锁拷贝到局部、锁外调用，避免与复用池线程的重复注入并发。
 - 上报实现恒注入，DFX 开关由出口内每次判定，支持运行期开关 profiling。
@@ -79,6 +81,6 @@ cpu_thread/
 
 ## 使用限制
 
-- 一个通信域只有一条 DPU 线程（`THREAD_TYPE_CPU` 申请数量恒为 1），按线程池首条反查当前执行段的假设成立；若将来出现多线程，需要改为按 channel handle 精确映射。
+- 队列模式按每通信域一条 DPU 线程（`THREAD_TYPE_CPU` 申请数量为 1）适配；`AttachThreadTaskDfxReporter` 在 `threadNum > 1` 时打 WARNING，此时 dpu stream id 归属仅保留最后一条线程，channel 任务身份仍按 channel handle 映射的 DFX stream id。若将来支持多线程，需要把 stream id 归属与去重按线程粒度统一改造。
 - 终止握手不设超时：超时返回会让调用方在 kernel 仍在访问共享内存时释放资源（UAF），因此刻意无限等待；kernel 被 runtime 强杀的情况属已知缺口。
 - `CpuTaskPipe` 实例由 host 构造、kernel 只取裸指针，两侧必须同进程同地址空间。
