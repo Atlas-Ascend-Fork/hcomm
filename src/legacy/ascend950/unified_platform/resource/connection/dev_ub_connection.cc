@@ -25,6 +25,7 @@ namespace Hccl {
 
 constexpr u32 OPBASED_UB_SQ_DEPTH_MAX = 8192;
 constexpr u32 UB_SQ_OFFLOAD_DEPTH = 128;
+constexpr u32 UB_SQ_MIN_DEPTH = 16;
 constexpr u32 UB_SQ_WQEBB_SIZE = 64;
 constexpr u32 WQE_NUM_PER_SQE = 4;                   // URMA约束每个SQE包含4个WQEBB
 constexpr u32 UB_MAX_TRANS_SIZE = 256 * 1024 * 1024; // UB单次最大传输量256*1024*1024 Byte
@@ -100,6 +101,11 @@ DevUbConnection::DevUbConnection(
         sqDepth = OPBASED_UB_SQ_DEPTH_MAX;
         if (opMode == OpMode::OFFLOAD && !devUsed) {
             sqDepth = UB_SQ_OFFLOAD_DEPTH;
+        }
+    } else {
+        if (jfcMode == HrtUbJfcMode::USER_CTL) {
+            // UB驱动目前一个WQE对应四个WQEBB，HCOMM数据面接口下的WQE只占用一个WQEBB，需要HCOMM暂时屏蔽WQEBB细节
+            sqDepth = std::max(UB_SQ_MIN_DEPTH, sqDepth / WQE_NUM_PER_SQE);
         }
     }
     HCCL_INFO(

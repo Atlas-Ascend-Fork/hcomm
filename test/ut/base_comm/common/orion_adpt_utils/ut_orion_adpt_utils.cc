@@ -279,27 +279,27 @@ TEST(CheckUbScqDepthTest, InvalidJfcMode_ReturnsError)
 }
 
 /**
- * 场景：非STARS_POLL模式下，SQ在途WQEBB数(sqDepth*4)超出CQ容量
+ * 场景：非STARS_POLL模式下，sqDepth（WQEBB语义）大于scqDepth（CQE数）
  * 预期：返回 HCCL_E_PARA（CQ overflow拦截）
  */
-TEST(CheckUbScqDepthTest, SqDepthTimesFour_ExceedScq_ReturnsError)
+TEST(CheckUbScqDepthTest, SqDepth_ExceedScq_ReturnsError)
 {
     hcomm::UbConnBuildContext ctx{};
-    ctx.sqDepth = 512;
-    ctx.scqDepth = 1024; // 512 * 4 = 2048 > 1024
+    ctx.sqDepth = 2048;
+    ctx.scqDepth = 1024;
 
     EXPECT_EQ(hcomm::CheckUbScqDepth(ctx, HrtUbJfcMode::USER_CTL), HCCL_E_PARA);
 }
 
 /**
- * 场景：非STARS_POLL模式下，SQ在途WQEBB数(sqDepth*4)恰好等于CQ容量
+ * 场景：非STARS_POLL模式下，sqDepth与scqDepth相等（WQEBB与CQE一一对应）
  * 预期：返回 HCCL_SUCCESS（边界合法）
  */
-TEST(CheckUbScqDepthTest, SqDepthTimesFour_EqualScq_ReturnsSuccess)
+TEST(CheckUbScqDepthTest, SqDepth_EqualScq_ReturnsSuccess)
 {
     hcomm::UbConnBuildContext ctx{};
-    ctx.sqDepth = 256;
-    ctx.scqDepth = 1024; // 256 * 4 = 1024 = 1024
+    ctx.sqDepth = 1024;
+    ctx.scqDepth = 1024;
 
     EXPECT_EQ(hcomm::CheckUbScqDepth(ctx, HrtUbJfcMode::USER_CTL), HCCL_SUCCESS);
 }

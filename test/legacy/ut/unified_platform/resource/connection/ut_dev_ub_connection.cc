@@ -459,6 +459,7 @@ TEST_F(DevUbConnectionTest, Ut_CreateJetty_When_CorrectParams_ReturnIsOk)
     devUbCtpConn.CreateJetty(false);
     devUbCtpConn.SetJettyInfo();
     EXPECT_EQ(devUbCtpConn.sqBuffVa, expectSqBuffVa);
+    // STARS_POLL 模式不折算，sqDepth 原样透传（仅 USER_CTL 模式按 WQEBB 语义 /4 折算）
     EXPECT_EQ(capturedJettySqDepth, expectJettySqDepth);
     EXPECT_EQ(capturedJettySqBufSize, expectJettySqDepth * 64U * 4U);
 }
@@ -600,7 +601,83 @@ TEST_F(DevUbConnectionTest, Ut_UbRtpConnection_Constructor_SetsTpProtocolAndQos)
     EXPECT_EQ(ubRtpConn.tpProtocol, TpProtocol::UB_RTP);
     EXPECT_EQ(ubRtpConn.jettyTimeOut, 16);
     EXPECT_EQ(ubRtpConn.qos_, qos);
+    // STARS_POLL 模式不折算，sqDepth 原样透传（仅 USER_CTL 模式按 WQEBB 语义 /4 折算）
     EXPECT_EQ(ubRtpConn.sqDepth, expectedSqDepth);
+}
+
+/**
+ * 场景：USER_CTL 模式（AIV 软件直发）下，显式配置的 sqDepth 按 WQEBB 语义 /4 折算为 WQE 数
+ * 预期：512 折算为 512/4 = 128
+ */
+TEST_F(DevUbConnectionTest, Ut_UserCtlMode_SqDepth_DividedByFour)
+{
+    constexpr u32 inSqDepth = 512U;
+    RdmaHandle rdmaHandle = (void*)0x1000000;
+    BasePortType portType(PortDeploymentType::DEV_NET, ConnectProtoType::UB);
+    LinkData linkData(portType, 0, 1, 0, 1);
+
+    DevUbRtpConnection ubRtpConn(
+        rdmaHandle, linkData.GetLocalAddr(), linkData.GetRemoteAddr(), OpMode::OPBASE, true, HrtUbJfcMode::USER_CTL,
+        linkData.GetLocalAddr(), linkData.GetRemoteAddr(), static_cast<u8>(UB_QOS_DEFAULT),
+        TpManager::TA_TIMEOUT_NOT_SET, COMM_ENGINE_RESERVED, inSqDepth);
+
+    EXPECT_EQ(ubRtpConn.sqDepth, inSqDepth / 4U);
+}
+
+/**
+ * 场景：USER_CTL 模式下，小值配置折算后低于 UB_SQ_MIN_DEPTH 时被托底
+ * 预期：32 折算为 32/4 = 8，被 max(16, 8) 托底为 16（实际容量 64 WQEBB）
+ */
+TEST_F(DevUbConnectionTest, Ut_UserCtlMode_SmallSqDepth_ClampedToMin)
+{
+    constexpr u32 inSqDepth = 32U;
+    RdmaHandle rdmaHandle = (void*)0x1000000;
+    BasePortType portType(PortDeploymentType::DEV_NET, ConnectProtoType::UB);
+    LinkData linkData(portType, 0, 1, 0, 1);
+
+    DevUbRtpConnection ubRtpConn(
+        rdmaHandle, linkData.GetLocalAddr(), linkData.GetRemoteAddr(), OpMode::OPBASE, true, HrtUbJfcMode::USER_CTL,
+        linkData.GetLocalAddr(), linkData.GetRemoteAddr(), static_cast<u8>(UB_QOS_DEFAULT),
+        TpManager::TA_TIMEOUT_NOT_SET, COMM_ENGINE_RESERVED, inSqDepth);
+
+    EXPECT_EQ(ubRtpConn.sqDepth, 16U);
+}
+
+/**
+ * 场景：USER_CTL 模式下，配置值折算后恰好等于 UB_SQ_MIN_DEPTH（不触发托底）
+ * 预期：64 折算为 64/4 = 16，配置值即实际 WQEBB 容量（数据面拿到 64）
+ */
+TEST_F(DevUbConnectionTest, Ut_UserCtlMode_SqDepthSixtyFour_NoClamp)
+{
+    constexpr u32 inSqDepth = 64U;
+    RdmaHandle rdmaHandle = (void*)0x1000000;
+    BasePortType portType(PortDeploymentType::DEV_NET, ConnectProtoType::UB);
+    LinkData linkData(portType, 0, 1, 0, 1);
+
+    DevUbRtpConnection ubRtpConn(
+        rdmaHandle, linkData.GetLocalAddr(), linkData.GetRemoteAddr(), OpMode::OPBASE, true, HrtUbJfcMode::USER_CTL,
+        linkData.GetLocalAddr(), linkData.GetRemoteAddr(), static_cast<u8>(UB_QOS_DEFAULT),
+        TpManager::TA_TIMEOUT_NOT_SET, COMM_ENGINE_RESERVED, inSqDepth);
+
+    EXPECT_EQ(ubRtpConn.sqDepth, inSqDepth / 4U);
+}
+
+/**
+ * 场景：USER_CTL 模式下，sqDepth 未配置（UB_SQ_DEPTH_NOT_SET）时使用默认值
+ * 预期：sqDepth 为 OPBASED_UB_SQ_DEPTH_MAX（8192）
+ */
+TEST_F(DevUbConnectionTest, Ut_UserCtlMode_SqDepthNotSet_UsesDefault)
+{
+    RdmaHandle rdmaHandle = (void*)0x1000000;
+    BasePortType portType(PortDeploymentType::DEV_NET, ConnectProtoType::UB);
+    LinkData linkData(portType, 0, 1, 0, 1);
+
+    DevUbRtpConnection ubRtpConn(
+        rdmaHandle, linkData.GetLocalAddr(), linkData.GetRemoteAddr(), OpMode::OPBASE, true, HrtUbJfcMode::USER_CTL,
+        linkData.GetLocalAddr(), linkData.GetRemoteAddr(), static_cast<u8>(UB_QOS_DEFAULT),
+        TpManager::TA_TIMEOUT_NOT_SET, COMM_ENGINE_RESERVED, UB_SQ_DEPTH_NOT_SET);
+
+    EXPECT_EQ(ubRtpConn.sqDepth, 8192U);
 }
 
 static HcclResult StubGetTpInfoWithMappedQos(TpManager*, const RaUbGetTpInfoParam&, TpInfo& tpInfo, bool)
