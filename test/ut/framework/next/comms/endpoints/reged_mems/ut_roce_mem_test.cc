@@ -525,3 +525,18 @@ TEST_F(RoceRegedMemMgrTest, ut_RoceRegedMemMgr_When_AddressRangeFail_Expect_Retu
     EXPECT_EQ(handle, nullptr);
     EXPECT_TRUE(roceRegedMemMgr.allocToMrMap_.empty());
 }
+
+// 注销：同一 handle 注册后重复注销，第二次返回 HCCL_E_NOT_FOUND
+TEST_F(RoceRegedMemMgrTest, ut_RoceRegedMemMgr_When_UnregisterTwice_Expect_NotFound)
+{
+    RoceRegedMemMgr roceRegedMemMgr{reinterpret_cast<RdmaHandle>(0x1), false};
+    HcommMem mem{};
+    mem.type = CommMemType::COMM_MEM_TYPE_DEVICE;
+    mem.addr = reinterpret_cast<void*>(0xA000);
+    mem.size = 4096;
+    void* memHandle = nullptr;
+    ASSERT_EQ(roceRegedMemMgr.RegisterMemory(&mem, "twice", &memHandle), HCCL_SUCCESS);
+
+    EXPECT_EQ(roceRegedMemMgr.UnregisterMemory(memHandle), HCCL_SUCCESS);
+    EXPECT_EQ(roceRegedMemMgr.UnregisterMemory(memHandle), HCCL_E_NOT_FOUND);
+}

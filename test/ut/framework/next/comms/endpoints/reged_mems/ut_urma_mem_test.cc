@@ -315,3 +315,51 @@ TEST_F(UrmaRegedMemMgrTest, ut_UbRegedMemMgr_URMA_When_UnregisterNullHandle_Expe
     UbRegedMemMgr ubRegedMemMgr{nullptr};
     EXPECT_EQ(ubRegedMemMgr.UnregisterMemory(nullptr), HCCL_E_PTR);
 }
+
+// 注销：同一 handle 注册后重复注销，第二次返回 HCCL_E_NOT_FOUND
+TEST_F(UrmaRegedMemMgrTest, ut_UbRegedMemMgr_URMA_When_UnregisterTwice_Expect_NotFound)
+{
+    UbRegedMemMgr ubRegedMemMgr{nullptr};
+    HcommMem mem{};
+    mem.type = CommMemType::COMM_MEM_TYPE_DEVICE;
+    mem.addr = (void*)0x9000;
+    mem.size = 4096;
+    void* memHandle = nullptr;
+    ASSERT_EQ(ubRegedMemMgr.RegisterMemory(&mem, "twice", &memHandle), HCCL_SUCCESS);
+
+    EXPECT_EQ(ubRegedMemMgr.UnregisterMemory(memHandle), HCCL_SUCCESS);
+    EXPECT_EQ(ubRegedMemMgr.UnregisterMemory(memHandle), HCCL_E_NOT_FOUND);
+}
+
+// 注销：handle 从未注册，返回 HCCL_E_NOT_FOUND
+TEST_F(UrmaRegedMemMgrTest, ut_UbRegedMemMgr_URMA_When_UnregisterUnregisteredHandle_Expect_NotFound)
+{
+    UbRegedMemMgr ubRegedMemMgr{nullptr};
+    EXPECT_EQ(ubRegedMemMgr.UnregisterMemory(reinterpret_cast<void*>(0x1)), HCCL_E_NOT_FOUND);
+}
+
+// 注销：父 handle 已软删（子别名仍占用注册资源）时再次注销，返回 HCCL_E_NOT_FOUND
+TEST_F(UrmaRegedMemMgrTest, ut_UbRegedMemMgr_URMA_When_UnregisterSoftDeletedHandleAgain_Expect_NotFound)
+{
+    UbRegedMemMgr ubRegedMemMgr{nullptr};
+    HcommMem mem0;
+    mem0.type = CommMemType::COMM_MEM_TYPE_DEVICE;
+    mem0.addr = (void*)0xB000;
+    mem0.size = 4096;
+    void* parentHandle = nullptr;
+    ASSERT_EQ(ubRegedMemMgr.RegisterMemory(&mem0, "parent", &parentHandle), HCCL_SUCCESS);
+
+    // 子集注册（alias），与父共享同一份注册资源
+    HcommMem mem1;
+    mem1.type = CommMemType::COMM_MEM_TYPE_DEVICE;
+    mem1.addr = (void*)0xB000;
+    mem1.size = 512;
+    void* childHandle = nullptr;
+    ASSERT_EQ(ubRegedMemMgr.RegisterMemory(&mem1, "child", &childHandle), HCCL_SUCCESS);
+
+    // 首次注销父：注册资源仍被子占用，父仅标记为已注销
+    EXPECT_EQ(ubRegedMemMgr.UnregisterMemory(parentHandle), HCCL_SUCCESS);
+    // 再次注销父：命中已注销标记，拒绝且不影响子别名
+    EXPECT_EQ(ubRegedMemMgr.UnregisterMemory(parentHandle), HCCL_E_NOT_FOUND);
+    EXPECT_EQ(ubRegedMemMgr.UnregisterMemory(childHandle), HCCL_SUCCESS);
+}

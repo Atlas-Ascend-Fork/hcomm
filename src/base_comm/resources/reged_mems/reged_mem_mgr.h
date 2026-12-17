@@ -197,8 +197,18 @@ protected:
         std::vector<std::shared_ptr<RmaBuffer>>* outRecords, HwHandleFn&& hwHandleGetter, EqualFn&& tokenEqual)
     {
         CHK_PTR_NULL(memHandle);
+        // memHandle查不到或者已注销，直接返回找不到
+        auto it
+            = std::find_if(allBuffers.begin(), allBuffers.end(), [memHandle](const RegedBufferEntry<RmaBuffer>& entry) {
+                  return entry.first != nullptr && entry.first.get() == memHandle;
+              });
+        CHK_PRT_RET(
+            it == allBuffers.end(),
+            HCCL_ERROR("[LocalRegedMemMgr][%s] memHandle[%p] not registered", __func__, memHandle), HCCL_E_NOT_FOUND);
+        CHK_PRT_RET(
+            it->second, HCCL_ERROR("[LocalRegedMemMgr][%s] memHandle[%p] already unregistered", __func__, memHandle),
+            HCCL_E_NOT_FOUND);
         RmaBuffer* buffer = static_cast<RmaBuffer*>(memHandle);
-        CHK_PTR_NULL(buffer);
         auto bufferInfo = buffer->GetBufferInfo();
 
         hccl::BufferKey<uintptr_t, u64> ownKey(bufferInfo.first, bufferInfo.second);
@@ -208,7 +218,7 @@ protected:
                 mgr, ownKey, buffer, allBuffers, std::forward<HwHandleFn>(hwHandleGetter),
                 std::forward<EqualFn>(tokenEqual));
             if (refBuffer == nullptr) {
-                HCCL_ERROR("[UnregisterMemory] alias parent not found");
+                HCCL_ERROR("[LocalRegedMemMgr][%s] alias parent not found", __func__);
                 return HCCL_E_NOT_FOUND;
             }
         }
@@ -217,21 +227,14 @@ protected:
         hccl::BufferKey<uintptr_t, u64> tempKey(refBufferInfo.first, refBufferInfo.second);
         // Del returns false when ref remains nonzero; local unregister still succeeds after erasing this handle.
         EXCEPTION_CATCH((void)mgr->Del(tempKey), return HCCL_E_NOT_FOUND);
-        // IsInTree判断tree中是否还有该key的引用
-        auto it
-            = std::find_if(allBuffers.begin(), allBuffers.end(), [buffer](const RegedBufferEntry<RmaBuffer>& entry) {
-                  return entry.first.get() == buffer;
-              });
-        if (it != allBuffers.end()) {
-            auto bufferPtr = it->first;
-            if (!mgr->IsInTree(ownKey)) {
-                allBuffers.erase(it);
-            } else {
-                it->second = true;
-            }
-            if (outRecords != nullptr) {
-                outRecords->erase(std::remove(outRecords->begin(), outRecords->end(), bufferPtr), outRecords->end());
-            }
+        auto bufferPtr = it->first;
+        if (!mgr->IsInTree(ownKey)) {
+            allBuffers.erase(it);
+        } else {
+            it->second = true;
+        }
+        if (outRecords != nullptr) {
+            outRecords->erase(std::remove(outRecords->begin(), outRecords->end(), bufferPtr), outRecords->end());
         }
         return HCCL_SUCCESS;
     }

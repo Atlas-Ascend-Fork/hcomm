@@ -231,8 +231,8 @@ TEST_F(AivUbMemEndpointTest, Ut_When_Create_UbMem_Endpoint_Expect_HccpHdcManager
     EXPECT_NE(endpointHandle, nullptr);
 }
 
-// 重复内存注册重复销毁
-TEST_F(AivUbMemEndpointTest, Ut_When_Double_Register_Unregister_Memory_Expect_Return_SUCCESS)
+// 重复内存注册；同一 handle 重复注销，第二次返回 HCCL_E_NOT_FOUND
+TEST_F(AivUbMemEndpointTest, Ut_When_Double_Register_Unregister_Same_Handle_Expect_Return_NOT_FOUND)
 {
     void* endpointHandle{nullptr};
     HcommResult ret = CreateUbMemEndpoint("1.0.0.0", &endpointHandle);
@@ -248,5 +248,5 @@ TEST_F(AivUbMemEndpointTest, Ut_When_Double_Register_Unregister_Memory_Expect_Re
     ret = HcommMemUnreg(endpointHandle, memHandle);
     EXPECT_EQ(ret, HCCL_SUCCESS);
     ret = HcommMemUnreg(endpointHandle, memHandle);
-    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(ret, HCCL_E_NOT_FOUND);
 }

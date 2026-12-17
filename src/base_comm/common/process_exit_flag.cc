@@ -22,7 +22,6 @@ namespace hcomm {
 std::atomic<bool>* InitExitFlag()
 {
     auto* f = new std::atomic<bool>(false);
-    // 给atexit注册钩子，在进程退出时把flag改为true
     if (std::atexit(&ProcessExitFlag::SetExiting) != 0) {
         HCCL_ERROR("[ProcessExitFlag] register atexit callback failed, exit-flag fallback disabled");
     }
@@ -31,13 +30,10 @@ std::atomic<bool>* InitExitFlag()
 
 std::atomic<bool>& ProcessExitFlag::Ref()
 {
-    // 首次调用时初始化标志并注册退出回调，此后直接返回已有标志
     static std::atomic<bool>* flag = InitExitFlag();
     return *flag;
 }
 
-// 注册晚于CollCommMgr单例静态对象构造，退出期逆序执行。
-// 这样可保证flag赋值为true先于 ~CollCommMgr 读取，释放thread资源时可跳过kernel下发
 void ProcessExitFlag::RegisterExitHook() { (void)Ref(); }
 
 void ProcessExitFlag::SetExiting() { Ref().store(true); }

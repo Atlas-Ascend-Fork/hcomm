@@ -146,3 +146,32 @@ TEST_F(CpuUrmaEndpointTest, Ut_When_ServerSocketGetListenPort_Normal_Expect_HCCL
         .will(returnValue(HCCL_SUCCESS));
     EXPECT_EQ(endpoint->GetServerSocketContext()->ServerSocketGetListenPort(&port), HCCL_SUCCESS);
 }
+
+// 注销：同一 handle 注册后重复注销，第二次返回 HCCL_E_NOT_FOUND
+TEST_F(CpuUrmaEndpointTest, Ut_When_UnregisterMemory_Twice_Expect_HCCL_E_NOT_FOUND)
+{
+    auto endpoint = std::make_unique<CpuUrmaEndpoint>(endpointDesc);
+    ASSERT_EQ(endpoint->Init(), HCCL_SUCCESS);
+
+    // 换用真实 UbRegedMemMgr，验证注销入口守卫
+    endpoint->localMemMgr_ = std::make_shared<UbRegedMemMgr>(nullptr);
+    HcommMem mem{};
+    mem.type = COMM_MEM_TYPE_DEVICE;
+    mem.addr = reinterpret_cast<void*>(0x1000U);
+    mem.size = 4096;
+    void* memHandle = nullptr;
+    ASSERT_EQ(endpoint->GetLocalRegMemMgr()->RegisterMemory(&mem, "test", &memHandle), HCCL_SUCCESS);
+
+    EXPECT_EQ(endpoint->GetLocalRegMemMgr()->UnregisterMemory(memHandle), HCCL_SUCCESS);
+    EXPECT_EQ(endpoint->GetLocalRegMemMgr()->UnregisterMemory(memHandle), HCCL_E_NOT_FOUND);
+}
+
+// 注销：handle 从未注册，返回 HCCL_E_NOT_FOUND
+TEST_F(CpuUrmaEndpointTest, Ut_When_UnregisterMemory_NotRegistered_Expect_HCCL_E_NOT_FOUND)
+{
+    auto endpoint = std::make_unique<CpuUrmaEndpoint>(endpointDesc);
+    ASSERT_EQ(endpoint->Init(), HCCL_SUCCESS);
+
+    endpoint->localMemMgr_ = std::make_shared<UbRegedMemMgr>(nullptr);
+    EXPECT_EQ(endpoint->GetLocalRegMemMgr()->UnregisterMemory(reinterpret_cast<void*>(0x1)), HCCL_E_NOT_FOUND);
+}

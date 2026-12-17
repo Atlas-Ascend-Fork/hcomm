@@ -291,6 +291,33 @@ TEST_F(AicpuUbRtpEndpointTest, Ut_When_Register_Memory_NORMAL_Expect_Return_SUCC
     EXPECT_EQ(ret, HCCL_SUCCESS);
 }
 
+// 重复注销：同一 memHandle 二次注销，返回 HCCL_E_NOT_FOUND
+TEST_F(AicpuUbRtpEndpointTest, Ut_When_Unregister_Memory_Twice_Expect_Return_NOT_FOUND)
+{
+    MOCKER(hrtGetDeviceType).stubs().will(invoke(stub_hrtGetDeviceType_950));
+
+    EndpointHandle endpointHandle;
+    ASSERT_EQ(CreateEndpoint(endpointHandle), HCCL_SUCCESS);
+
+    CommMem mem = CreateCommMem((void*)0x01, 10, COMM_MEM_TYPE_DEVICE);
+    void* memHandle = nullptr;
+    ASSERT_EQ(HcommMemReg(endpointHandle, "memTag", &mem, &memHandle), HCCL_SUCCESS);
+
+    EXPECT_EQ(HcommMemUnreg(endpointHandle, memHandle), HCCL_SUCCESS);
+    EXPECT_EQ(HcommMemUnreg(endpointHandle, memHandle), HCCL_E_NOT_FOUND);
+}
+
+// 注销未注册的 memHandle，返回 HCCL_E_NOT_FOUND
+TEST_F(AicpuUbRtpEndpointTest, Ut_When_Unregister_Memory_NotRegistered_Expect_Return_NOT_FOUND)
+{
+    MOCKER(hrtGetDeviceType).stubs().will(invoke(stub_hrtGetDeviceType_950));
+
+    EndpointHandle endpointHandle;
+    ASSERT_EQ(CreateEndpoint(endpointHandle), HCCL_SUCCESS);
+
+    EXPECT_EQ(HcommMemUnreg(endpointHandle, reinterpret_cast<HcommMemHandle>(0x01)), HCCL_E_NOT_FOUND);
+}
+
 // ============ UB_RTP endpoint 接入 DeviceServerSocketContext 后的监听行为 ============
 
 static HcclResult stub_hrtGetDeviceRefresh_success(s32* deviceLogicId)

@@ -22,7 +22,6 @@ public:
     static void RegisterExitHook(); // 仅注册回调
     static void SetExiting();
     static bool IsExiting();
-    // 仅 UT 使用：同进程多用例间复位退出标志；业务代码禁止调用
     static void ResetForTest();
 
 private:
