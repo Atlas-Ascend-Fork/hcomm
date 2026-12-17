@@ -31,7 +31,7 @@ const std::string hcomm_g_msg = R"(
       "errClass": "HCCL Errors",
       "errTitle": "Communication_Error_Timeout",
       "ErrCode": "EI0002",
-      "ErrMessage": "A timeout occurs when waiting for the peer rank to complete the communication task. Waiting peer rank: %s; task information: %s; communication operator information: %s; communicator: %s.",
+      "ErrMessage": "A timeout occurred when the communication operator was waiting for the peer rank. Waiting peer rank: %s; task information: %s; communication operator information: %s; communicator: %s.",
       "Arglist": "remote_rankid, base_information, task_information, group_rank_content",
       "suggestion": {
         "Possible Cause": "1. An exception occurs during the execution on some NPUs in the cluster. As a result, collective communication operation failed.\r\n2. The execution speed on some NPU in the cluster is too slow to complete a communication operation within the timeout interval. (The default timeout interval is 1800s. You can set the interval by using HCCL_EXEC_TIMEOUT.)\r\n3. The number of training samples of each NPU is inconsistent.\r\n4. Packet loss or other connectivity problems occur on the communication link.",
@@ -174,7 +174,7 @@ const std::string hcomm_g_msg = R"(
       "errClass": "HCCL Errors",
       "errTitle": "Communication_Error_Ranktable_Detect",
       "ErrCode": "EI0015",
-      "ErrMessage": "Failed to collect cluster information of the communicator. Reason: %s.",
+      "ErrMessage": "Failed to collect cluster information of the communicator based on rootInfo detection. Reason: %s.",
       "Arglist": "error_reason",
       "suggestion": {
         "Possible Cause": "1. Not all ranks in the communicator have delivered the communicator creation interface.\r\n2. The host network between nodes is unreachable.\r\n3. The HCCL_SOCKET_IFNAME environment variable is incorrectly configured.\r\n4. The connection timeout is too short.",
