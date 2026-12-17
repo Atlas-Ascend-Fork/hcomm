@@ -63,10 +63,7 @@ HcclResult HcclDedicatedThreadAcquire(HcclComm comm, HcclDedicatedThreadType use
    - HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_GE：从已设置的附属流获取线程；附属流未设置时，返回的thread句柄为0。
    - HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_DEVICE：按通信域标识缓存AICPU_TS线程。
 
-4. 保序类型在以下场景返回的thread句柄为0（接口仍返回HCCL_SUCCESS），表示无需创建专用保序线程：
-
-   - 当前context下已注册的通信域数量不超过设备AI CPU block数量时，OPBASE/ACLGRAPH类型不创建专用线程。
-   - GE类型未设置附属流时。
+4. 保序类型在GE类型未设置附属流时返回的thread句柄为0（接口仍返回HCCL_SUCCESS），表示无需创建专用保序线程。
 
 5. 图模式下（useType为HCCL_DED_THREAD_TYPE_AICPU_LAUNCH_GE）若未设置附属流，接口不会实际创建线程，返回的thread句柄为0。
 
@@ -115,7 +112,6 @@ HcclResult ret = HcclDedicatedThreadAcquire(comm, HCCL_DED_THREAD_TYPE_AICPU_ORD
 if (ret != HCCL_SUCCESS) {
     // 错误处理
 }
-// 若orderThread为0，表示当前无需专用保序线程，可直接使用默认下发路径
 ```
 
 图模式下申请保序任务下发的专用线程示例如下：
