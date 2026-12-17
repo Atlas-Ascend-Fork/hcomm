@@ -500,11 +500,12 @@ TEST_F(MyRankTest, Ut_When_BatchCreateChannels_Expect_SUCCESS)
     std::vector<ChannelHandle> deviceChannelHandles(3);
     ChannelHandle* deviceChannelHandleList = deviceChannelHandles.data();
     std::vector<std::vector<MemHandle>> allHandles1(1);
+    EXPECT_EQ(myRank->BatchPrepareMemHandles(channelDesc, 1, hcommDesc, allHandles1), HCCL_SUCCESS);
     const s32 originalLogLevel = log_level_get_stub();
     log_level_set_stub(DLOG_INFO);
     testing::internal::CaptureStdout();
     const HcclResult createRet = myRank->BatchCreateChannels(
-        COMM_ENGINE_AICPU_TS, channelDesc, 1, hcommDesc, hostChannelHandleList, deviceChannelHandleList, allHandles1);
+        COMM_ENGINE_AICPU_TS, channelDesc, 1, hcommDesc, hostChannelHandleList, deviceChannelHandleList);
     const std::string createLog = testing::internal::GetCapturedStdout();
     log_level_set_stub(originalLogLevel);
     EXPECT_EQ(createRet, HCCL_SUCCESS);
@@ -514,20 +515,20 @@ TEST_F(MyRankTest, Ut_When_BatchCreateChannels_Expect_SUCCESS)
 
     EXPECT_EQ(myRank->BatchCreateSockets(channelDesc, 2, "test", hcommDesc, COMM_ENGINE_AICPU_TS), HCCL_SUCCESS);
     std::vector<std::vector<MemHandle>> allHandles2(2);
+    EXPECT_EQ(myRank->BatchPrepareMemHandles(channelDesc, 2, hcommDesc, allHandles2), HCCL_SUCCESS);
     EXPECT_EQ(
         myRank->BatchCreateChannels(
-            COMM_ENGINE_AICPU_TS, channelDesc, 2, hcommDesc, hostChannelHandleList, deviceChannelHandleList,
-            allHandles2),
+            COMM_ENGINE_AICPU_TS, channelDesc, 2, hcommDesc, hostChannelHandleList, deviceChannelHandleList),
         HCCL_SUCCESS);
     EXPECT_EQ(myRank->newChannels_.size(), 1);
     EXPECT_EQ(myRank->newChannels_[0], std::make_pair(channelIdx1, RmtEp1reuseIdx1));
 
     EXPECT_EQ(myRank->BatchCreateSockets(channelDesc, 3, "test", hcommDesc, COMM_ENGINE_AICPU_TS), HCCL_SUCCESS);
     std::vector<std::vector<MemHandle>> allHandles3(3);
+    EXPECT_EQ(myRank->BatchPrepareMemHandles(channelDesc, 3, hcommDesc, allHandles3), HCCL_SUCCESS);
     EXPECT_EQ(
         myRank->BatchCreateChannels(
-            COMM_ENGINE_AICPU_TS, channelDesc, 3, hcommDesc, hostChannelHandleList, deviceChannelHandleList,
-            allHandles3),
+            COMM_ENGINE_AICPU_TS, channelDesc, 3, hcommDesc, hostChannelHandleList, deviceChannelHandleList),
         HCCL_SUCCESS);
     EXPECT_EQ(myRank->newChannels_.size(), 1);
     EXPECT_EQ(myRank->newChannels_[0], std::make_pair(channelIdx2, RmtEp2reuseIdx0));
@@ -928,10 +929,10 @@ TEST_F(MyRankTest, St_BatchCreateChannels_When_Resource_fallback_Expect_Return_H
     ChannelHandle* hostChannelHandleList = hostChannelHandles.data();
     std::vector<ChannelHandle> deviceChannelHandles(5);
     std::vector<std::vector<MemHandle>> allHandles_fb1(5);
+    EXPECT_EQ(myRank->BatchPrepareMemHandles(channelDesc, 5, hcommDesc, allHandles_fb1), HCCL_SUCCESS);
     EXPECT_EQ(
         myRank->BatchCreateChannels(
-            COMM_ENGINE_CCU, channelDesc, 5, hcommDesc, hostChannelHandleList, deviceChannelHandles.data(),
-            allHandles_fb1),
+            COMM_ENGINE_CCU, channelDesc, 5, hcommDesc, hostChannelHandleList, deviceChannelHandles.data()),
         HCCL_E_UNAVAIL);
     EXPECT_EQ(myRank->newChannels_.size(), 0);
 
@@ -1024,10 +1025,10 @@ TEST_F(MyRankTest, St_BatchCreateChannels_Multi_Times_When_fallback_Expect_Retur
     ChannelHandle* deviceChannelHandleList = deviceChannelHandles.data();
     // 第一次调用BatchCreateChannels成功，创建3个channel
     std::vector<std::vector<MemHandle>> allHandles_multi1(3);
+    EXPECT_EQ(myRank->BatchPrepareMemHandles(channelDesc, 3, hcommDesc, allHandles_multi1), HCCL_SUCCESS);
     EXPECT_EQ(
         myRank->BatchCreateChannels(
-            COMM_ENGINE_CCU, channelDesc, 3, hcommDesc, hostChannelHandleList, deviceChannelHandleList,
-            allHandles_multi1),
+            COMM_ENGINE_CCU, channelDesc, 3, hcommDesc, hostChannelHandleList, deviceChannelHandleList),
         HCCL_SUCCESS);
     EXPECT_EQ(myRank->newChannels_.size(), 3);
     u32 channelIdx0 = 0u;
@@ -1068,10 +1069,10 @@ TEST_F(MyRankTest, St_BatchCreateChannels_Multi_Times_When_fallback_Expect_Retur
 
     // 第二次调用BatchCreateChannels，创建第5个channel失败
     std::vector<std::vector<MemHandle>> allHandles_multi2(5);
+    EXPECT_EQ(myRank->BatchPrepareMemHandles(channelDesc, 5, hcommDesc, allHandles_multi2), HCCL_SUCCESS);
     EXPECT_EQ(
         myRank->BatchCreateChannels(
-            COMM_ENGINE_CCU, channelDesc, 5, hcommDesc, hostChannelHandleList, deviceChannelHandleList,
-            allHandles_multi2),
+            COMM_ENGINE_CCU, channelDesc, 5, hcommDesc, hostChannelHandleList, deviceChannelHandleList),
         HCCL_E_UNAVAIL);
     EXPECT_EQ(myRank->newChannels_.size(), 0);
 
@@ -1124,10 +1125,10 @@ TEST_F(MyRankTest, Ut_BatchCreateChannels_When_CreateChannelTimeout_Expect_Timeo
     std::vector<ChannelHandle> hostChannelHandles(1);
     std::vector<ChannelHandle> deviceChannelHandles(1);
     std::vector<std::vector<MemHandle>> allHandles(1);
+    EXPECT_EQ(myRank->BatchPrepareMemHandles(&channelDesc, 1, hcommDesc, allHandles), HCCL_SUCCESS);
     EXPECT_EQ(
         myRank->BatchCreateChannels(
-            COMM_ENGINE_CCU, &channelDesc, 1, hcommDesc, hostChannelHandles.data(), deviceChannelHandles.data(),
-            allHandles),
+            COMM_ENGINE_CCU, &channelDesc, 1, hcommDesc, hostChannelHandles.data(), deviceChannelHandles.data()),
         HCCL_E_TIMEOUT);
 }
 
@@ -1624,14 +1625,24 @@ HcommResult SpyChannelGetMemUpdatePack(ChannelHandle channel, void* hostPack, ui
     return HCCL_SUCCESS;
 }
 
-// 假建链输出：句柄按通道号编址，allHandles[i] 的元素数由用例指定
+// 假建链输出：句柄按通道号编址
 HcclResult StubBatchCreateChannels(
     hccl::MyRank*, CommEngine, const HcclChannelDesc*, uint32_t channelNum, std::vector<HcommChannelDesc>&,
-    ChannelHandle* hostHandles, ChannelHandle* deviceHandles, std::vector<std::vector<MemHandle>>& allHandles)
+    ChannelHandle* hostHandles, ChannelHandle* deviceHandles)
 {
     for (u32 i = 0; i < channelNum; ++i) {
         hostHandles[i] = static_cast<ChannelHandle>(0x1000U + i);
         deviceHandles[i] = static_cast<ChannelHandle>(0x2000U + i);
+    }
+    return HCCL_SUCCESS;
+}
+
+// 假注册输出：allHandles[i] 的元素数由用例指定
+static HcclResult StubBatchPrepareMemHandles(
+    hccl::MyRank*, const HcclChannelDesc*, uint32_t channelNum, std::vector<HcommChannelDesc>&,
+    std::vector<std::vector<MemHandle>>& allHandles)
+{
+    for (u32 i = 0; i < channelNum; ++i) {
         const uint32_t handleNum = (i < g_memHandleNumByChannel.size()) ? g_memHandleNumByChannel[i] : 0U;
         allHandles[i].assign(handleNum, reinterpret_cast<MemHandle>(static_cast<uintptr_t>(0x3000U + i)));
     }
@@ -1691,6 +1702,8 @@ void InstallCreateChannelsLaunchMocks(MyRank* myRank, uint32_t launchNum)
     // 桩 BatchCreateChannels 后句柄 0x1000 不在注册表，真实 PreAllocSqContexts 的 ChannelGet 必然 E_NOT_FOUND
     MOCKER(hcomm::ChannelProcess::PreAllocSqContexts).stubs().will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&hccl::MyRank::BatchCreateSockets).stubs().will(returnValue(HCCL_SUCCESS));
+    // BatchPrepareMemHandles 同样桩掉：allHandles 由该桩按用例指定的句柄数填充
+    MOCKER_CPP(&hccl::MyRank::BatchPrepareMemHandles).stubs().will(invoke(StubBatchPrepareMemHandles));
     MOCKER_CPP(&hccl::MyRank::BatchCreateChannels).stubs().will(invoke(StubBatchCreateChannels));
     MOCKER_CPP(&hccl::MyRank::WaitForChannelsReady).stubs().will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&hccl::MyRank::BatchExchangeAndCheckConsistency).stubs().will(returnValue(HCCL_SUCCESS));
@@ -2013,29 +2026,12 @@ TEST_F(MyRankTest, Ut_ConfigSqDepthByExpansionMode_When_NonCcuEngine_Expect_Succ
     EXPECT_EQ(ret, HCCL_SUCCESS);
 }
 
-// 测试重构前后 hcommDescs 输出等价：老代码(GetTagMemoryHandles+RegisterMemory)
-// 和新代码(GetAllMemory+PrepareChannelMemHandles) 输出一致
-TEST_F(MyRankTest, Ut_BatchCreateChannels_HcommDescsEquivalence)
+// 测试 hcommDescs 输出等价：不走 MockerFuncs()，GetAllMemory 与 RegisterMemory 执行真实代码，
+// 输出仅取决于各 channel 的用户内存子集
+TEST_F(MyRankTest, Ut_BatchPrepareMemHandles_HcommDescsEquivalence)
 {
     setenv("HCCL_DFS_CONFIG", "task_exception:on", 1);
-    uint32_t devPort = 60001;
-    MOCKER_CPP(&Hccl::IRankGraph::GetDevicePort)
-        .stubs()
-        .with(mockcpp::any(), outBoundP(&devPort))
-        .will(returnValue(HCCL_SUCCESS));
-    MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId)
-        .stubs()
-        .with(mockcpp::any())
-        .will(returnValue(static_cast<int>(HCCL_SUCCESS)));
-    // 独立mock: 不走MockerFuncs(), 让GetAllMemory+RegisterMemory跑真实代码
     // COMM_PROTOCOL_UB_MEM → UbMemEndpoint → UbMemRegedMemMgr, 纯内存操作无需硬件资源
-    MOCKER_CPP(&Hccl::SocketManager::GetConnectedSocket)
-        .stubs()
-        .with(mockcpp::any())
-        .will(returnValue((Hccl::Socket*)0xab));
-    MOCKER(hcomm::ChannelProcess::CreateChannelsLoop).stubs().will(returnValue(HCCL_SUCCESS));
-    MOCKER(hcomm::ChannelProcess::PrepareUserChannels).stubs().will(returnValue(HCCL_SUCCESS));
-    MOCKER(hcomm::ChannelProcess::ResolveUserHandleToHost).stubs().will(returnValue(HCCL_SUCCESS));
 
     HcclMem cclBuffer;
     CreateCclBuffer(cclBuffer);
@@ -2099,17 +2095,8 @@ TEST_F(MyRankTest, Ut_BatchCreateChannels_HcommDescsEquivalence)
     for (u32 i = 0; i < 4; ++i) {
         hcommDesc[i] = MyRankUtils::ChannelDescHccl2Hcomm(channelDesc[i], myRank->config_);
     }
-    EXPECT_EQ(myRank->BatchCreateSockets(channelDesc, 4, "test", hcommDesc, COMM_ENGINE_AICPU_TS), HCCL_SUCCESS);
-
-    std::vector<ChannelHandle> hostChannelHandles(4);
-    ChannelHandle* hostChannelHandleList = hostChannelHandles.data();
-    std::vector<ChannelHandle> deviceChannelHandles(4);
-    std::vector<std::vector<MemHandle>> allHandles_eq(4);
-    EXPECT_EQ(
-        myRank->BatchCreateChannels(
-            COMM_ENGINE_AICPU_TS, channelDesc, 4, hcommDesc, hostChannelHandleList, deviceChannelHandles.data(),
-            allHandles_eq),
-        HCCL_SUCCESS);
+    std::vector<std::vector<MemHandle>> allHandles(4);
+    EXPECT_EQ(myRank->BatchPrepareMemHandles(channelDesc, 4, hcommDesc, allHandles), HCCL_SUCCESS);
 
     // 验证 hcommDescs：输出仅取决于 channelDesc 的 memHandle 子集，与内部注册方式无关
     ASSERT_EQ(hcommDesc[0].memHandleNum, 2u); // cclBuffer + tagA
@@ -2162,30 +2149,14 @@ TEST_F(MyRankTest, Ut_PrepareChannelMemHandles_NullMemHandles)
     ASSERT_EQ(handlesBad.size(), 1u); // cclBuffer 不因用户内存异常而丢失
 }
 
-// 验证 RegisterMemory 调用粒度：重构前 per-channel，重构后 per-endpoint
+// 验证 RegisterMemory 调用粒度为 per-endpoint 而非 per-channel：
 // 4 channel 共享 2 个 endpoint → RegisterMemory 只应调用 2 次
-TEST_F(MyRankTest, Ut_BatchCreateChannels_RegisterMemoryPerEndpoint)
+TEST_F(MyRankTest, Ut_BatchPrepareMemHandles_RegisterMemoryPerEndpoint)
 {
     setenv("HCCL_DFS_CONFIG", "task_exception:on", 1);
-    uint32_t devPort = 60001;
-    MOCKER_CPP(&Hccl::IRankGraph::GetDevicePort)
-        .stubs()
-        .with(mockcpp::any(), outBoundP(&devPort))
-        .will(returnValue(HCCL_SUCCESS));
-    MOCKER_CPP(&Hccl::IRankGraph::GetDeviceId)
-        .stubs()
-        .with(mockcpp::any())
-        .will(returnValue(static_cast<int>(HCCL_SUCCESS)));
-    MOCKER_CPP(&Hccl::SocketManager::GetConnectedSocket)
-        .stubs()
-        .with(mockcpp::any())
-        .will(returnValue((Hccl::Socket*)0xab));
     MOCKER_CPP(&hccl::CommMems::GetAllMemory).stubs().will(invoke(GetAllMemoryStub));
     MOCKER_CPP(&hccl::EndpointMgr::RegisterMemory).stubs().will(invoke(RegisterMemorySpyStub));
     MOCKER_CPP(&hccl::EndpointMgr::GetMemHandlesByTags).stubs().will(invoke(GetMemHandlesByTagsStub));
-    MOCKER(hcomm::ChannelProcess::CreateChannelsLoop).stubs().will(returnValue(HCCL_SUCCESS));
-    MOCKER(hcomm::ChannelProcess::PrepareUserChannels).stubs().will(returnValue(HCCL_SUCCESS));
-    MOCKER(hcomm::ChannelProcess::ResolveUserHandleToHost).stubs().will(returnValue(HCCL_SUCCESS));
 
     HcclMem cclBuffer;
     CreateCclBuffer(cclBuffer);
@@ -2218,17 +2189,8 @@ TEST_F(MyRankTest, Ut_BatchCreateChannels_RegisterMemoryPerEndpoint)
     for (u32 i = 0; i < 4; ++i) {
         hcommDesc[i] = MyRankUtils::ChannelDescHccl2Hcomm(channelDesc[i], myRank->config_);
     }
-    EXPECT_EQ(myRank->BatchCreateSockets(channelDesc, 4, "test", hcommDesc, COMM_ENGINE_AICPU_TS), HCCL_SUCCESS);
-
-    std::vector<ChannelHandle> hostChannelHandles(4);
-    std::vector<ChannelHandle> deviceChannelHandles(4);
     std::vector<std::vector<MemHandle>> allHandles(4);
-    ChannelHandle* hostChannelHandleList = hostChannelHandles.data();
-    EXPECT_EQ(
-        myRank->BatchCreateChannels(
-            COMM_ENGINE_AICPU_TS, channelDesc, 4, hcommDesc, hostChannelHandleList, deviceChannelHandles.data(),
-            allHandles),
-        HCCL_SUCCESS);
+    EXPECT_EQ(myRank->BatchPrepareMemHandles(channelDesc, 4, hcommDesc, allHandles), HCCL_SUCCESS);
 
     // 验证：2个endpoint → 2次RegisterMemory调用（非4次per-channel）
     ASSERT_EQ(s_registerMemoryCalls.size(), 2u);
@@ -2239,6 +2201,19 @@ TEST_F(MyRankTest, Ut_BatchCreateChannels_RegisterMemoryPerEndpoint)
     EXPECT_EQ(s_registerMemoryCalls[1].tags[0], "HcclBuffer");
 
     unsetenv("HCCL_DFS_CONFIG");
+}
+
+// hcommDescs 或 allHandles 的元素个数小于 channelNum 时返回参数错误，不进行越界访问
+TEST_F(MyRankTest, Ut_BatchPrepareMemHandles_When_OutVectorTooSmall_Expect_E_Para)
+{
+    HcclChannelDesc channelDesc[2]{};
+    std::vector<HcommChannelDesc> hcommDesc(2);
+    std::vector<std::vector<MemHandle>> allHandles(1);
+    EXPECT_EQ(myRank->BatchPrepareMemHandles(channelDesc, 2, hcommDesc, allHandles), HCCL_E_PARA);
+
+    std::vector<HcommChannelDesc> hcommDescSmall(1);
+    std::vector<std::vector<MemHandle>> allHandlesEnough(2);
+    EXPECT_EQ(myRank->BatchPrepareMemHandles(channelDesc, 2, hcommDescSmall, allHandlesEnough), HCCL_E_PARA);
 }
 
 // 端到端生命周期：CommRegMem → CreateChannels → CommUnregMem → CreateChannels
@@ -2337,10 +2312,10 @@ TEST_F(MyRankTest, Ut_MemRegAndAcquireLifecycle)
     std::vector<ChannelHandle> hostChannelHandles1(2);
     std::vector<ChannelHandle> deviceChannelHandles1(2);
     std::vector<std::vector<MemHandle>> allHandles1(2);
+    EXPECT_EQ(myRank->BatchPrepareMemHandles(channelDesc, 2, hcommDesc, allHandles1), HCCL_SUCCESS);
     EXPECT_EQ(
         myRank->BatchCreateChannels(
-            COMM_ENGINE_AIV, channelDesc, 2, hcommDesc, hostChannelHandles1.data(), deviceChannelHandles1.data(),
-            allHandles1),
+            COMM_ENGINE_AIV, channelDesc, 2, hcommDesc, hostChannelHandles1.data(), deviceChannelHandles1.data()),
         HCCL_SUCCESS);
 
     // cclBuffer + A + B + C = 4 tags, 2 endpoints → 8 HcommMemReg calls
@@ -2356,10 +2331,10 @@ TEST_F(MyRankTest, Ut_MemRegAndAcquireLifecycle)
     std::vector<ChannelHandle> hostChannelHandles1b(2);
     std::vector<ChannelHandle> deviceChannelHandles1b(2);
     std::vector<std::vector<MemHandle>> allHandles1b(2);
+    EXPECT_EQ(myRank->BatchPrepareMemHandles(channelDesc, 2, hcommDesc1b, allHandles1b), HCCL_SUCCESS);
     EXPECT_EQ(
         myRank->BatchCreateChannels(
-            COMM_ENGINE_AIV, channelDesc, 2, hcommDesc1b, hostChannelHandles1b.data(), deviceChannelHandles1b.data(),
-            allHandles1b),
+            COMM_ENGINE_AIV, channelDesc, 2, hcommDesc1b, hostChannelHandles1b.data(), deviceChannelHandles1b.data()),
         HCCL_SUCCESS);
 
     // 版本不变，RegisterMemory 跳过，无新增 HcommMemReg
@@ -2378,10 +2353,10 @@ TEST_F(MyRankTest, Ut_MemRegAndAcquireLifecycle)
     std::vector<ChannelHandle> hostChannelHandles2(2);
     std::vector<ChannelHandle> deviceChannelHandles2(2);
     std::vector<std::vector<MemHandle>> allHandles2(2);
+    EXPECT_EQ(myRank->BatchPrepareMemHandles(channelDesc, 2, hcommDesc2, allHandles2), HCCL_SUCCESS);
     EXPECT_EQ(
         myRank->BatchCreateChannels(
-            COMM_ENGINE_AIV, channelDesc, 2, hcommDesc2, hostChannelHandles2.data(), deviceChannelHandles2.data(),
-            allHandles2),
+            COMM_ENGINE_AIV, channelDesc, 2, hcommDesc2, hostChannelHandles2.data(), deviceChannelHandles2.data()),
         HCCL_SUCCESS);
 
     // 版本变更，"B"已不在 CommMems 中，"B"不会被注册
@@ -2448,9 +2423,10 @@ TEST_F(MyRankTest, Ut_BatchCreateChannels_When_DefaultPort_EnvConfigured_Expect_
     std::vector<ChannelHandle> deviceChannelHandles(1);
     std::vector<std::vector<MemHandle>> allHandles(1);
     ChannelHandle* hostChannelHandleList = hostChannelHandles.data();
+    EXPECT_EQ(myRank->BatchPrepareMemHandles(channelDesc, 1, hcommDesc, allHandles), HCCL_SUCCESS);
     EXPECT_EQ(
         myRank->BatchCreateChannels(
-            COMM_ENGINE_CCU, channelDesc, 1, hcommDesc, hostChannelHandleList, deviceChannelHandles.data(), allHandles),
+            COMM_ENGINE_CCU, channelDesc, 1, hcommDesc, hostChannelHandleList, deviceChannelHandles.data()),
         HCCL_SUCCESS);
 
     GlobalMockObject::verify();
@@ -2509,9 +2485,10 @@ TEST_F(MyRankTest, Ut_BatchCreateChannels_When_DefaultPort_EnvNotConfigured_Expe
     std::vector<ChannelHandle> deviceChannelHandles(1);
     std::vector<std::vector<MemHandle>> allHandles(1);
     ChannelHandle* hostChannelHandleList = hostChannelHandles.data();
+    EXPECT_EQ(myRank->BatchPrepareMemHandles(channelDesc, 1, hcommDesc, allHandles), HCCL_SUCCESS);
     EXPECT_EQ(
         myRank->BatchCreateChannels(
-            COMM_ENGINE_CCU, channelDesc, 1, hcommDesc, hostChannelHandleList, deviceChannelHandles.data(), allHandles),
+            COMM_ENGINE_CCU, channelDesc, 1, hcommDesc, hostChannelHandleList, deviceChannelHandles.data()),
         HCCL_SUCCESS);
 
     GlobalMockObject::verify();
@@ -3033,7 +3010,7 @@ TEST_F(MyRankTest, Ut_When_RollbackFullChain_ResourceUnavailable_Expect_StateRes
     // CCU 引擎需要 CCU 展开模式
     myRank->opExpansionMode_ = CCU_SCHED_MODE;
 
-    HcclChannelDesc desc[2];
+    HcclChannelDesc desc[2]{};
     for (int i = 0; i < 2; ++i) {
         desc[i].channelProtocol = COMM_PROTOCOL_UBC_CTP;
         desc[i].remoteRank = (i == 0) ? 1 : 2;

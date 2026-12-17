@@ -192,11 +192,13 @@ private:
     HcclResult BatchGetSocketsForChannels(
         const HcclChannelDesc* channelDescs, uint32_t channelNum, const std::string& socketTag,
         std::vector<HcommChannelDesc>& hcommDescs, ReuseSocketIdxMap& reuseSocketIdxMap, CommEngine engine);
+    HcclResult BatchPrepareMemHandles(
+        const HcclChannelDesc* channelDescs, uint32_t channelNum, std::vector<HcommChannelDesc>& hcommDescs,
+        std::vector<std::vector<MemHandle>>& allHandles);
     // channelHandles 出参为 host Channel*；deviceChannelHandles 出参为该引擎用户可见句柄，二者一一对应
     HcclResult BatchCreateChannels(
         CommEngine engine, const HcclChannelDesc* channelDescs, uint32_t channelNum,
-        std::vector<HcommChannelDesc>& hcommDescs, ChannelHandle* channelHandles, ChannelHandle* deviceChannelHandles,
-        std::vector<std::vector<MemHandle>>& allHandles);
+        std::vector<HcommChannelDesc>& hcommDescs, ChannelHandle* channelHandles, ChannelHandle* deviceChannelHandles);
     HcclResult WaitForChannelsReady(
         const HcclChannelDesc* channelDescs, ChannelHandle* channelHandles, uint32_t channelNum, CommEngine engine);
     void LogChannelCreationInfo(

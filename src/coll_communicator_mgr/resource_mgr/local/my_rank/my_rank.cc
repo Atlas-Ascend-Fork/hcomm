@@ -879,11 +879,52 @@ HcclResult MyRank::CheckChannelParam(CommEngine engine, const HcclChannelDesc* c
     return HCCL_SUCCESS;
 }
 
+HcclResult MyRank::BatchPrepareMemHandles(
+    const HcclChannelDesc* channelDescs, uint32_t channelNum, std::vector<HcommChannelDesc>& hcommDescs,
+    std::vector<std::vector<MemHandle>>& allHandles)
+{
+    CHK_PTR_NULL(channelDescs);
+    CHK_PRT_RET(channelNum == 0, HCCL_ERROR("[%s] invalid param: channelNum is zero", __func__), HCCL_E_PARA);
+    CHK_PRT_RET(
+        allHandles.size() < channelNum || hcommDescs.size() < channelNum,
+        HCCL_ERROR(
+            "[%s] invalid param: allHandles size[%zu] or hcommDescs size[%zu] is smaller than channelNum[%u]", __func__,
+            allHandles.size(), hcommDescs.size(), channelNum),
+        HCCL_E_PARA);
+    CHK_SMART_PTR_NULL(commMems_);
+    CHK_PTR_NULL(endpointMgr_);
+
+    for (uint32_t i = 0; i < channelNum; ++i) {
+        const EndpointDesc& localEndpointDesc = channelDescs[i].localEndpoint;
+        uint32_t remoteRank = channelDescs[i].remoteRank;
+
+        EndpointHandle epHandle = nullptr;
+        auto ret = endpointMgr_->Get(localEndpointDesc, epHandle);
+        CHK_PRT_RET(
+            ret != HCCL_SUCCESS,
+            HCCL_ERROR(
+                "[%s] failed to get endpoint, channelIndex[%u], remoteRank[%u], protocol[%d]", __func__, i, remoteRank,
+                localEndpointDesc.protocol),
+            ret);
+        CHK_PTR_NULL(epHandle);
+
+        // 注册内存
+        CHK_RET(PrepareMemHandles(epHandle, channelDescs[i].memHandles, channelDescs[i].memHandleNum, allHandles[i]));
+        HCCL_INFO(
+            "[%s][%u/%u] remoteRank[%u] got %zu user memory handles", __func__, i + 1, channelNum, remoteRank,
+            allHandles[i].size());
+
+        hcommDescs[i].exchangeAllMems = false;
+        hcommDescs[i].memHandles = allHandles[i].data();
+        hcommDescs[i].memHandleNum = allHandles[i].size();
+    }
+    return HCCL_SUCCESS;
+}
+
 // 批量创建channels，如果CCU资源不足（如Xn, Cke, channel ctx, jetty ctx, wqebb）会失败，返回HCCL_E_UNAVAIL
 HcclResult MyRank::BatchCreateChannels(
     CommEngine engine, const HcclChannelDesc* channelDescs, uint32_t channelNum,
-    std::vector<HcommChannelDesc>& hcommDescs, ChannelHandle* channelHandles, ChannelHandle* deviceChannelHandles,
-    std::vector<std::vector<MemHandle>>& allHandles)
+    std::vector<HcommChannelDesc>& hcommDescs, ChannelHandle* channelHandles, ChannelHandle* deviceChannelHandles)
 {
     CHK_PTR_NULL(channelDescs);
     CHK_PTR_NULL(channelHandles);
@@ -934,16 +975,6 @@ HcclResult MyRank::BatchCreateChannels(
         HCCL_INFO(
             "[%s][%u/%u] remoteRank[%u] epHandle[%p] protocol[%d]", __func__, i + 1, channelNum, remoteRank, epHandle,
             localEndpointDesc.protocol);
-
-        // 注册内存
-        CHK_RET(PrepareMemHandles(epHandle, channelDescs[i].memHandles, channelDescs[i].memHandleNum, allHandles[i]));
-        HCCL_INFO(
-            "[%s][%u/%u] remoteRank[%u] got %zu user memory handles", __func__, i + 1, channelNum, remoteRank,
-            allHandles[i].size());
-
-        hcommDescs[i].exchangeAllMems = false;
-        hcommDescs[i].memHandles = allHandles[i].data();
-        hcommDescs[i].memHandleNum = allHandles[i].size();
 
         hcomm::EndpointPair* endpointPair = nullptr;
         RankIdPair rankIdPair = std::make_pair(localRank, remoteRank);
@@ -1910,11 +1941,13 @@ HcclResult MyRank::CreateChannels(
         CHK_RET(roceDescConfigurator.FillRoceSrcPortList(channelDescs[i], i, hcommDescs[i]));
     }
 
+    CHK_RET(BatchPrepareMemHandles(channelDescs, channelNum, hcommDescs, allHandles));
+
     auto start = std::chrono::steady_clock::now();
     std::string socketTag = commTag + "_engine_" + std::to_string(engine);
     CHK_RET(BatchCreateSockets(channelDescs, channelNum, socketTag, hcommDescs, engine));
     CHK_RET_UNAVAIL(BatchCreateChannels(
-        engine, channelDescs, channelNum, hcommDescs, hostChannelHandleList, deviceChannelHandleList, allHandles));
+        engine, channelDescs, channelNum, hcommDescs, hostChannelHandleList, deviceChannelHandleList));
 
     // 锁内快照本次新建列表：connect 阶段不再持 channelIndexMtx_，避免长耗时 IO 阻塞
     // Query/Destroy；回滚时基于快照重新取锁清理，保证 newChannels_ 读写均在锁内
