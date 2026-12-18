@@ -247,7 +247,7 @@ CollCommMgr::GetAicpuTaskException(const std::string& commId, s32 deviceLogicId,
     return HCCL_SUCCESS;
 }
 
-HcclResult CollCommMgr::GetChannelStreamIdBase(const std::string& commId, u32& base)
+HcclResult CollCommMgr::GetChannelDfxIdBase(const std::string& commId, u32& base)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     CollComm* collComm = FindCollCommLocked(commId);
@@ -259,7 +259,7 @@ HcclResult CollCommMgr::GetChannelStreamIdBase(const std::string& commId, u32& b
     CHK_PTR_NULL(hcclCommDfx);
     DpuCommDfx* dpuDfx = hcclCommDfx->GetDpuCommDfx();
     CHK_PTR_NULL(dpuDfx);
-    base = dpuDfx->GetChannelStreamIdBase();
+    base = dpuDfx->GetChannelDfxIdBase();
     return HCCL_SUCCESS;
 }
 

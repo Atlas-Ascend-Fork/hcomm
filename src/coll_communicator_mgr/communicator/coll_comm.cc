@@ -1750,13 +1750,19 @@ HcclResult CollComm::InitThreadTaskDfxReporter()
 {
     ThreadMgr* threadMgr = GetThreadMgr();
     CHK_PTR_NULL(threadMgr);
-    threadMgr->SetThreadTaskDfxReporterProvider([this]() -> TaskDfxReporter {
+    // ThreadMgr 属资源层，此处是通信域 DFX 出口向资源层反向注入的唯一入口，仅用于为 DPU thread构造
+    // TaskDfxReporter；后续不得通过扩展该回调或 TaskDfxReporter 追加其他能力
+    threadMgr->SetDpuDfxReporterCallback([this](u32 threadStreamId) -> TaskDfxReporter {
         TaskDfxReporter reporter;
         // pipe 生命周期比 DpuCommDfx/HcclCommDfx 长，只持弱引用，调用前判活
         const std::weak_ptr<DpuCommDfx> weakDpuDfx = hcclCommDfx_->GetDpuCommDfxShared();
         const std::weak_ptr<HcclCommDfx> weakHcclDfx = hcclCommDfx_;
-        if (weakDpuDfx.lock() == nullptr || weakHcclDfx.lock() == nullptr) {
+        const std::shared_ptr<DpuCommDfx> dpuDfx = weakDpuDfx.lock();
+        if (dpuDfx == nullptr || weakHcclDfx.lock() == nullptr) {
             return reporter;
+        }
+        if (threadStreamId != TASK_DFX_INVALID_STREAM_ID) {
+            dpuDfx->SetDpuStreamId(threadStreamId);
         }
         reporter.now = []() -> uint64_t {
             return hcomm::GetProfCycleTime();
@@ -1775,6 +1781,20 @@ HcclResult CollComm::InitThreadTaskDfxReporter()
                 return;
             }
             (void)hcclCommDfx->ReportAllTasks(false);
+        };
+        reporter.getChannelDfxId = [weakDpuDfx](uint64_t channelHandle) -> uint32_t {
+            const std::shared_ptr<DpuCommDfx> dpuDfxLocal = weakDpuDfx.lock();
+            if (dpuDfxLocal == nullptr) {
+                return TASK_DFX_INVALID_STREAM_ID;
+            }
+            return dpuDfxLocal->GetChannelDfxId(channelHandle);
+        };
+        reporter.convertToReportDfxId = [weakDpuDfx](uint32_t dfxId) -> uint32_t {
+            const std::shared_ptr<DpuCommDfx> dpuDfxLocal = weakDpuDfx.lock();
+            if (dpuDfxLocal == nullptr) {
+                return dfxId;
+            }
+            return dpuDfxLocal->GetReportDfxId(dfxId);
         };
         return reporter;
     });

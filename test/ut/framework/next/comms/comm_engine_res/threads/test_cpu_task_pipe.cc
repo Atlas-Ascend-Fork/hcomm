@@ -261,7 +261,7 @@ constexpr uint32_t PEER_NOTIFY_ID = 9u;
 // 断言以注入码退出、ci 停在出错格、CQE 按 hcclErrCode/taskId/streamId 回执
 void RunSqeExpectErrorCqe(FakeDputag& mem, CpuTaskPipe& pipe, const DpuSqe& sqe, HcclResult expected)
 {
-    pipe.SetDfxStreamId(6);
+    pipe.SetDpuStreamId(6);
     mem.PokeSqElem(0, sqe);
     mem.PokeSqPi(1);
 
@@ -282,7 +282,7 @@ void RunSqeExpectErrorCqe(FakeDputag& mem, CpuTaskPipe& pipe, const DpuSqe& sqe,
     const DpuCqe cqe = mem.PeekCqElem(0);
     EXPECT_EQ(static_cast<int32_t>(expected), cqe.hcclErrCode);
     EXPECT_EQ(sqe.taskId, cqe.taskId);
-    EXPECT_EQ(6u, cqe.streamId); // dfxStreamId_ 随回执带出，镜像队列按它认领
+    EXPECT_EQ(6u, cqe.streamId); // dpuStreamId_ 随回执带出，镜像队列按它认领
 }
 
 // TO_NPU 退化臂的对端 NPU 线程：notify 地址口径不适用（GetNotifyHostShmAddr 走基类默认
@@ -539,7 +539,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_UnsupportedSqe_Expect_StopWithNotSu
     FakeDputag mem;
     CpuTaskPipe pipe;
     ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
-    pipe.SetDfxStreamId(6);
+    pipe.SetDpuStreamId(6);
 
     DpuSqe sqe{};
     sqe.opKind = 0x18;
@@ -682,7 +682,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_ThreadNotifyWait_When_IdDegraded_Expect_Inva
     uint32_t notifyIds[NOTIFY_TEST_NUM] = {0};
     notifyIds[2] = UINT32_MAX;
     pipe.SetNotifyInfo(NOTIFY_TEST_NUM, notifyShmem, notifyIds);
-    pipe.SetDfxStreamId(11);
+    pipe.SetDpuStreamId(11);
     notifyShmem[2] = 1;
 
     uint32_t reportCount = 0;
@@ -728,7 +728,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_ThreadNotifyWait_When_ReporterInjected_Expec
 
     uint8_t notifyShmem[NOTIFY_TEST_NUM] = {0};
     pipe.SetNotifyInfo(NOTIFY_TEST_NUM, notifyShmem);
-    pipe.SetDfxStreamId(11);
+    pipe.SetDpuStreamId(11);
     notifyShmem[2] = 1; // 对端已 record：wait 首轮即命中
 
     uint32_t reportCount = 0;
@@ -768,7 +768,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_ThreadNotifyWait_When_ReporterInjected_Expec
     pipe.RequestDestroy();
     runner.join(); // join 之后 runner 的写对这里可见
 
-    // 上报的标识由执行段给出：流号取本线程的 rtStream，任务号取当前 SQE，不必回查通信域
+    // 上报的标识由执行段给出：stream id 取本线程的 rtStream，任务号取当前 SQE，不必回查通信域
     EXPECT_EQ(1u, reportCount);
     EXPECT_EQ(Hccl::TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT, reportedType);
     EXPECT_FALSE(reportedFailed);
@@ -968,7 +968,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyWaitTimeout_Expect_Time
 
     uint8_t notifyShmem[NOTIFY_TEST_NUM] = {0}; // 恒为 0：等不到对端 record
     pipe.SetNotifyInfo(NOTIFY_TEST_NUM, notifyShmem);
-    pipe.SetDfxStreamId(6);
+    pipe.SetDpuStreamId(6);
 
     DpuSqe sqe{};
     sqe.opKind = DPU_OP_THREAD_NOTIFY_WAIT;
@@ -1002,7 +1002,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyWaitTimeout_Expect_Time
     const DpuCqe cqe = mem.PeekCqElem(0);
     EXPECT_EQ(static_cast<int32_t>(HCCL_E_TIMEOUT), cqe.hcclErrCode);
     EXPECT_EQ(7u, cqe.taskId);
-    EXPECT_EQ(6u, cqe.streamId); // dfxStreamId_ 随回执带出，镜像队列按它认领
+    EXPECT_EQ(6u, cqe.streamId); // dpuStreamId_ 随回执带出，镜像队列按它认领
 }
 
 TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyWaitNoShmem_Expect_ParaCqe)
@@ -1502,7 +1502,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_WriteReduceAgainPersist_Expect_Boun
         .expects(exactly(static_cast<int>(DPU_AGAIN_MAX_DRAIN_RETRY + 1U)))
         .will(returnValue(static_cast<int32_t>(HCCL_E_AGAIN)));
 
-    pipe.SetDfxStreamId(6);
+    pipe.SetDpuStreamId(6);
     DpuSqe sqe{};
     sqe.opKind = DPU_OP_CHANNEL_WRITE_REDUCE_WITH_NOTIFY;
     sqe.taskId = 22;
@@ -1546,6 +1546,88 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelNotifyWaitFailed_Expect_Inte
     sqe.u.channelNotifyWait.notifyIdx = 5;
     sqe.u.channelNotifyWait.timeOut = 9;
     RunSqeExpectErrorCqe(mem, pipe, sqe, HCCL_E_INTERNAL);
+}
+
+// channel 任务失败回执：注入了 DFX 映射出口时 CQE 带映射的 stream id，验证不回退管道 stream id
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelDfxIdMapped_Expect_CqeUsesMappedId)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+    pipe.SetDfxReporter(TaskDfxReporter{
+        []() -> uint64_t {
+            return 0;
+        },
+        [](Hccl::TaskParam&, bool, const TaskDfxCtx&) {}, []() {},
+        [](uint64_t) -> uint32_t {
+            return 99u;
+        },
+        [](uint32_t dfxId) -> uint32_t {
+            return dfxId == 99u ? 1u : dfxId;
+        }});
+    MOCKER(HcommChannelNotifyWaitOnThread).stubs().will(returnValue(static_cast<int32_t>(HCCL_E_INTERNAL)));
+
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_CHANNEL_NOTIFY_WAIT;
+    sqe.taskId = 11;
+    sqe.u.channelNotifyWait.channelHandle = 0x3000ULL;
+    sqe.u.channelNotifyWait.notifyIdx = 5;
+    sqe.u.channelNotifyWait.timeOut = 9;
+    pipe.SetDpuStreamId(6);
+    mem.PokeSqElem(0, sqe);
+    mem.PokeSqPi(1);
+
+    std::atomic<bool> exited{false};
+    std::thread runner([&pipe, &exited]() {
+        (void)pipe.Run();
+        exited = true;
+    });
+    ASSERT_TRUE(WaitUntil([&exited]() {
+        return exited.load();
+    }));
+    runner.join();
+
+    EXPECT_EQ(99u, mem.PeekCqElem(0).streamId);
+    EXPECT_EQ(1u, pipe.ConvertToReportDfxId(99u));
+}
+
+// 映射出口返回无效值时回退管道流号
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelDfxIdUnmapped_Expect_CqeUsesPipeStreamId)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+    pipe.SetDfxReporter(TaskDfxReporter{
+        []() -> uint64_t {
+            return 0;
+        },
+        [](Hccl::TaskParam&, bool, const TaskDfxCtx&) {}, []() {},
+        [](uint64_t) -> uint32_t {
+            return TASK_DFX_INVALID_STREAM_ID;
+        }});
+    MOCKER(HcommChannelNotifyWaitOnThread).stubs().will(returnValue(static_cast<int32_t>(HCCL_E_INTERNAL)));
+
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_CHANNEL_NOTIFY_WAIT;
+    sqe.taskId = 11;
+    sqe.u.channelNotifyWait.channelHandle = 0x3000ULL;
+    sqe.u.channelNotifyWait.notifyIdx = 5;
+    sqe.u.channelNotifyWait.timeOut = 9;
+    pipe.SetDpuStreamId(6);
+    mem.PokeSqElem(0, sqe);
+    mem.PokeSqPi(1);
+
+    std::atomic<bool> exited{false};
+    std::thread runner([&pipe, &exited]() {
+        (void)pipe.Run();
+        exited = true;
+    });
+    ASSERT_TRUE(WaitUntil([&exited]() {
+        return exited.load();
+    }));
+    runner.join();
+
+    EXPECT_EQ(6u, mem.PeekCqElem(0).streamId);
 }
 
 TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelNotifyRecordFailed_Expect_InternalCqe)

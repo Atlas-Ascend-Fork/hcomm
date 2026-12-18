@@ -43,6 +43,8 @@
 #include "common/process_exit_flag.h"
 #include "coll_comm.h"
 #include "coll_comm_mgr.h"
+#include "hcclCommDfx.h"
+#include "dpu_comm_dfx.h"
 #include "hcomm_res.h"
 #include "endpoint_pair/channel/channel_process_pub.h"
 #include "endpoint_pair/channel/channel_c_adpt_pub.h"
@@ -5208,4 +5210,57 @@ TEST_F(TestCollComm, Ut_InitWorldTeams_When_StubBatch_Return_WorldTeamOutput)
     hccl::HcclTeamMgr::GetInstance().ClearByCollComm(&coll);
     coll.rankgraph_ = nullptr;
     GlobalMockObject::verify();
+}
+
+// 按通信域反查 DFX 映射 stream id 基址
+TEST_F(TestCollComm, Ut_GetChannelDfxIdBase_When_CommRegistered_Expect_ReturnBase)
+{
+    auto coll = std::make_unique<CollComm>(nullptr, 0u, std::string("ut_dpu_dfx_base"), hccl::ManagerCallbacks{});
+    coll->hcclCommDfx_ = std::make_shared<HcclCommDfx>();
+    coll->hcclCommDfx_->dpuDfx_ = std::make_shared<DpuCommDfx>();
+    CollCommMgr::GetInstance().RegisterCollComm(coll.get());
+
+    u32 base = 0;
+    ASSERT_EQ(HCCL_SUCCESS, CollCommMgr::GetInstance().GetChannelDfxIdBase("ut_dpu_dfx_base", base));
+    EXPECT_EQ(coll->hcclCommDfx_->dpuDfx_->GetChannelDfxIdBase(), base);
+
+    CollCommMgr::GetInstance().UnregisterCollComm(coll.get());
+}
+
+// 队列线程 DFX 出口注入：回调按线程 stream id 设置 dpuStreamId，并返回带 DFX 映射 stream id 解析的 reporter
+TEST_F(TestCollComm, Ut_InitThreadTaskDfxReporter_When_ProviderInvoked_Expect_ReporterResolved)
+{
+    auto coll = std::make_unique<CollComm>(nullptr, 0u, std::string("ut_dpu_dfx"), hccl::ManagerCallbacks{});
+    coll->commEngineResMgr_ = std::make_unique<CommEngineResMgr>();
+    ASSERT_EQ(HCCL_SUCCESS, coll->commEngineResMgr_->Init(4, 8, "ut_dpu_dfx", nullptr, hccl::ManagerCallbacks{}));
+    coll->hcclCommDfx_ = std::make_shared<HcclCommDfx>();
+    ASSERT_EQ(HCCL_SUCCESS, coll->InitThreadTaskDfxReporter());
+
+    ThreadMgr* threadMgr = coll->GetThreadMgr();
+    ASSERT_NE(nullptr, threadMgr);
+    auto provider = threadMgr->dpuDfxReporterCallback_;
+    ASSERT_TRUE(static_cast<bool>(provider));
+
+    // dpuDfx 未就绪时返回空 reporter
+    TaskDfxReporter empty = provider(7u);
+    EXPECT_FALSE(static_cast<bool>(empty.report));
+
+    coll->hcclCommDfx_->dpuDfx_ = std::make_shared<DpuCommDfx>();
+    TaskDfxReporter reporter = provider(123u);
+    EXPECT_EQ(123u, coll->hcclCommDfx_->dpuDfx_->dpuStreamId_);
+    ASSERT_TRUE(static_cast<bool>(reporter.getChannelDfxId));
+
+    const u64 handle = 0x2200;
+    coll->hcclCommDfx_->dpuDfx_->InitPendingWriteInfo(handle);
+    const u32 mapped = coll->hcclCommDfx_->dpuDfx_->GetChannelDfxId(handle);
+    const u32 base = coll->hcclCommDfx_->dpuDfx_->GetChannelDfxIdBase();
+    EXPECT_EQ(mapped, reporter.getChannelDfxId(handle));
+    EXPECT_EQ(TASK_DFX_INVALID_STREAM_ID, reporter.getChannelDfxId(0x2999));
+    ASSERT_TRUE(static_cast<bool>(reporter.convertToReportDfxId));
+    EXPECT_EQ(mapped - base, reporter.convertToReportDfxId(mapped));
+    EXPECT_EQ(321u, reporter.convertToReportDfxId(321u));
+
+    coll->hcclCommDfx_.reset();
+    EXPECT_EQ(TASK_DFX_INVALID_STREAM_ID, reporter.getChannelDfxId(handle));
+    EXPECT_EQ(mapped, reporter.convertToReportDfxId(mapped));
 }

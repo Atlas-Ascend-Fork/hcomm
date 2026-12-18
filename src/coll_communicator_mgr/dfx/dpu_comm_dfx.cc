@@ -19,7 +19,7 @@
 
 namespace hccl {
 
-std::atomic<u32> DpuCommDfx::g_nextChannelStreamIdBase{DpuCommDfx::CHANNEL_STREAM_ID_BASE};
+std::atomic<u32> DpuCommDfx::g_nextChannelDfxIdBase{DpuCommDfx::CHANNEL_DFX_ID_BASE};
 
 DpuCommDfx::DpuCommDfx() {}
 
@@ -32,8 +32,8 @@ void DpuCommDfx::Init(
     commTag_ = commTag;
     enqueueTaskFunc_ = std::move(enqueueFunc);
     getCurrDfxOpInfoFunc_ = std::move(getCurrOpInfoFunc);
-    channelStreamIdBase_ = g_nextChannelStreamIdBase.fetch_add(CHANNEL_STREAM_ID_RANGE, std::memory_order_relaxed);
-    nextChannelStreamId_ = channelStreamIdBase_;
+    channelDfxIdBase_ = g_nextChannelDfxIdBase.fetch_add(CHANNEL_DFX_ID_RANGE, std::memory_order_relaxed);
+    nextChannelDfxId_ = channelDfxIdBase_;
     dpuCallback_ = [this](const Hccl::TaskParam& taskParam, u64 handle) {
         return this->AddDpuTaskInfoCallback(taskParam, handle);
     };
@@ -81,16 +81,22 @@ HcclResult DpuCommDfx::AddDpuTaskInfoCallback(const Hccl::TaskParam& taskParam, 
         return HandleFenceOrDrain(taskParam, handle, dpuOpInfo, ctx);
     }
 
-    // 队列模式带标识上报；legacy 上报点没有，按通道句柄或本域流自分配
-    const TaskIdentity id
-        = ctx.valid ? TaskIdentity{ctx.streamId, ctx.taskId} : AllocLegacyIdentity(taskParam.taskType, handle);
+    // queue 模式 channel 任务取映射 stream id、taskId 取 SQE；legacy 按原逻辑分配
+    TaskIdentity id{};
+    if (handle != DFX_INVALID_U64) {
+        id = ResolveChannelIdentity(taskParam.taskType, handle, ctx);
+    } else if (ctx.valid) {
+        id = TaskIdentity{ctx.streamId, ctx.taskId};
+    } else {
+        id = AllocLegacyIdentity(taskParam.taskType, handle);
+    }
     Hccl::TaskParam localTaskParam = taskParam;
     localTaskParam.aicpuTaskId = ResolveAicpuTaskId(ctx);
     localTaskParam.npuDevId = deviceId_;
     if (taskParam.taskType != Hccl::TaskParamType::TASK_DPU_KERNEL) {
         dpuTaskInfo_ = {id.taskId, id.streamId};
     }
-    localTaskParam.reportStreamId = GetReportStreamId(id.streamId);
+    localTaskParam.reportDfxId = GetReportDfxId(id.streamId);
     HCCL_INFO(
         "[%s] taskType[%s], streamId[%u], taskId[%u], ctxHit[%d], aicpuTaskId[%llu], npuDevId[%u].", __func__,
         localTaskParam.taskType.Describe().c_str(), id.streamId, id.taskId, ctx.valid ? 1 : 0,
@@ -101,28 +107,16 @@ HcclResult DpuCommDfx::AddDpuTaskInfoCallback(const Hccl::TaskParam& taskParam, 
 bool DpuCommDfx::HandleWriteCache(
     const Hccl::TaskParam& taskParam, u64 handle, std::shared_ptr<Hccl::DfxOpInfo> dpuOpInfo, const TaskDfxCtx& ctx)
 {
-    std::shared_ptr<Hccl::TaskParam> failedTaskParam;
-    bool needEnqueueFailed = false;
-    bool cached = false;
-    bool needFlushCached = false;
-    std::shared_ptr<Hccl::TaskParam> cachedTaskParam;
-    u64 cachedTotalSize = 0;
-    u32 cachedCount = 0;
-    u64 cachedTotalSizeLog = 0;
-    u64 failTime = 0;
-    CacheWrite(
-        taskParam, handle, failedTaskParam, needEnqueueFailed, cached, needFlushCached, cachedTaskParam,
-        cachedTotalSize, cachedCount, cachedTotalSizeLog, failTime, ctx);
-    if (cached) {
+    CacheWriteResult result;
+    CacheWrite(taskParam, handle, result, ctx);
+    if (result.cached) {
         HCCL_INFO(
-            "[%s] cached W+Notify, handle[0x%llx], count[%u], totalSize[%llu].", __func__, handle, cachedCount,
-            cachedTotalSizeLog);
+            "[%s] cached W+Notify, handle[0x%llx], count[%u], totalSize[%llu].", __func__, handle, result.cachedCount,
+            result.cachedTotalSizeLog);
         return true;
     }
-    if (needEnqueueFailed) {
-        HcclResult enqueueRet = EnqueueWriteFailed(
-            handle, dpuOpInfo, needFlushCached, needEnqueueFailed, failTime, cachedTaskParam, cachedTotalSize,
-            failedTaskParam, ctx);
+    if (result.needEnqueueFailed) {
+        HcclResult enqueueRet = EnqueueWriteFailed(handle, dpuOpInfo, result, ctx);
         if (enqueueRet != HCCL_SUCCESS) {
             HCCL_WARNING("[%s] EnqueueWriteFailed failed, ret[%d].", __func__, enqueueRet);
         }
@@ -133,9 +127,7 @@ bool DpuCommDfx::HandleWriteCache(
 }
 
 void DpuCommDfx::CacheWrite(
-    const Hccl::TaskParam& taskParam, u64 handle, std::shared_ptr<Hccl::TaskParam>& failedTaskParam,
-    bool& needEnqueueFailed, bool& cached, bool& needFlushCached, std::shared_ptr<Hccl::TaskParam>& cachedTaskParam,
-    u64& cachedTotalSize, u32& cachedCount, u64& cachedTotalSizeLog, u64& failTime, const TaskDfxCtx& ctx)
+    const Hccl::TaskParam& taskParam, u64 handle, CacheWriteResult& result, const TaskDfxCtx& ctx)
 {
     std::lock_guard<std::mutex> lock(pendingWriteMutex_);
     auto it = pendingWriteInfos_.find(handle);
@@ -144,66 +136,75 @@ void DpuCommDfx::CacheWrite(
     }
     auto& info = it->second;
     if (taskParam.isFailed) {
-        failTime = hcomm::GetProfCycleTime();
-        failedTaskParam = std::make_shared<Hccl::TaskParam>(taskParam);
-        failedTaskParam->endTime = failTime;
-        failedTaskParam->aicpuTaskId = ResolveAicpuTaskId(ctx);
-        failedTaskParam->npuDevId = deviceId_;
+        result.failTime = hcomm::GetProfCycleTime();
+        result.failedTaskParam = std::make_shared<Hccl::TaskParam>(taskParam);
+        result.failedTaskParam->endTime = result.failTime;
+        result.failedTaskParam->aicpuTaskId = ResolveAicpuTaskId(ctx);
+        result.failedTaskParam->npuDevId = deviceId_;
         if (info.valid) {
-            cachedTaskParam = info.taskParam;
-            cachedTotalSize = info.totalSize;
-            needFlushCached = true;
+            result.cachedTaskParam = info.taskParam;
+            result.cachedTotalSize = info.totalSize;
+            result.cachedLastTaskId = info.lastTaskId;
+            result.cachedLastTaskIdValid = info.lastTaskIdValid;
+            result.needFlushCached = true;
         }
         info.valid = false;
         info.count = 0;
         info.totalSize = 0;
-        needEnqueueFailed = true;
+        info.lastTaskIdValid = false;
+        result.needEnqueueFailed = true;
     } else if (info.count == 0) {
         info.taskParam = std::make_shared<Hccl::TaskParam>(taskParam);
         info.totalSize = taskParam.taskPara.DMA.size;
         info.count = 1;
         info.valid = true;
-        cached = true;
-        cachedCount = info.count;
-        cachedTotalSizeLog = info.totalSize;
+        info.lastTaskId = ctx.taskId;
+        info.lastTaskIdValid = ctx.valid;
+        result.cached = true;
+        result.cachedCount = info.count;
+        result.cachedTotalSizeLog = info.totalSize;
     } else {
         if (taskParam.beginTime < info.taskParam->beginTime) {
             info.taskParam->beginTime = taskParam.beginTime;
         }
         info.totalSize += taskParam.taskPara.DMA.size;
         info.count++;
-        cached = true;
-        cachedCount = info.count;
-        cachedTotalSizeLog = info.totalSize;
+        info.lastTaskId = ctx.taskId;
+        info.lastTaskIdValid = ctx.valid;
+        result.cached = true;
+        result.cachedCount = info.count;
+        result.cachedTotalSizeLog = info.totalSize;
     }
 }
 
 HcclResult DpuCommDfx::EnqueueWriteFailed(
-    u64 handle, std::shared_ptr<Hccl::DfxOpInfo> dpuOpInfo, bool needFlushCached, bool needEnqueueFailed, u64 failTime,
-    std::shared_ptr<Hccl::TaskParam> cachedTaskParam, u64 cachedTotalSize,
-    std::shared_ptr<Hccl::TaskParam> failedTaskParam, const TaskDfxCtx& ctx)
+    u64 handle, std::shared_ptr<Hccl::DfxOpInfo> dpuOpInfo, const CacheWriteResult& result, const TaskDfxCtx& ctx)
 {
-    u32 failedStreamId = 0;
-    if (needFlushCached || needEnqueueFailed) {
-        failedStreamId = GetDpuChannelStreamId(handle);
-    }
-    if (needFlushCached) {
-        cachedTaskParam->taskPara.DMA.size = cachedTotalSize;
-        cachedTaskParam->endTime = failTime;
+    if (result.needFlushCached) {
+        auto cachedTaskParam = result.cachedTaskParam;
+        cachedTaskParam->taskPara.DMA.size = result.cachedTotalSize;
+        cachedTaskParam->endTime = result.failTime;
         cachedTaskParam->aicpuTaskId = ResolveAicpuTaskId(ctx);
         cachedTaskParam->npuDevId = deviceId_;
-        const TaskIdentity id = AllocLegacyIdentity(cachedTaskParam->taskType, handle);
-        // 覆盖之后才算 reportStreamId，记录里的流号与入队用的流号才一致
-        cachedTaskParam->reportStreamId = GetReportStreamId(id.streamId);
+        TaskIdentity id{};
+        if (ctx.valid && result.cachedLastTaskIdValid) {
+            TaskDfxCtx flushCtx = ctx;
+            flushCtx.taskId = result.cachedLastTaskId;
+            id = ResolveChannelIdentity(cachedTaskParam->taskType, handle, flushCtx);
+        } else {
+            id = AllocLegacyIdentity(cachedTaskParam->taskType, handle);
+        }
+        cachedTaskParam->reportDfxId = GetReportDfxId(id.streamId);
         dpuTaskInfo_ = {id.taskId, id.streamId};
         HCCL_INFO(
             "[%s] flush cached W+Notify before re-enqueue, handle[0x%llx], taskId[%u].", __func__, handle, id.taskId);
         (void)enqueueTaskFunc_(id.streamId, id.taskId, *cachedTaskParam, handle, dpuOpInfo);
     }
-    if (needEnqueueFailed) {
-        const TaskIdentity id = ResolveIdentity(failedStreamId, ctx);
+    if (result.needEnqueueFailed) {
+        auto failedTaskParam = result.failedTaskParam;
+        const TaskIdentity id = ResolveChannelIdentity(failedTaskParam->taskType, handle, ctx);
         dpuTaskInfo_ = {id.taskId, id.streamId};
-        failedTaskParam->reportStreamId = GetReportStreamId(id.streamId);
+        failedTaskParam->reportDfxId = GetReportDfxId(id.streamId);
         HCCL_INFO("[%s] W+Notify abnormal, direct enqueue, handle[0x%llx], taskId[%u].", __func__, handle, id.taskId);
         return enqueueTaskFunc_(id.streamId, id.taskId, *failedTaskParam, handle, dpuOpInfo);
     }
@@ -236,8 +237,8 @@ HcclResult DpuCommDfx::HandleFenceOrDrain(
         writeTaskParam->endTime = taskParam.endTime;
         writeTaskParam->aicpuTaskId = ResolveAicpuTaskId(ctx);
         writeTaskParam->npuDevId = deviceId_;
-        const TaskIdentity id = AllocLegacyIdentity(writeTaskParam->taskType, handle);
-        writeTaskParam->reportStreamId = GetReportStreamId(id.streamId);
+        const TaskIdentity id = ResolveChannelIdentity(writeTaskParam->taskType, handle, ctx);
+        writeTaskParam->reportDfxId = GetReportDfxId(id.streamId);
         dpuTaskInfo_ = {id.taskId, id.streamId};
         HCCL_INFO(
             "[%s] fence->write enqueued, handle[0x%llx], taskId[%u], count[%u], beginTime[%llu], endTime[%llu], "
@@ -257,27 +258,33 @@ void DpuCommDfx::InitPendingWriteInfo(u64 handle)
         pendingWriteInfos_[handle] = PendingWriteInfo{};
     }
     {
-        std::lock_guard<std::mutex> lock(channelStreamIdMutex_);
-        if (channelStreamIdMap_.find(handle) == channelStreamIdMap_.end()) {
-            channelStreamIdMap_[handle] = nextChannelStreamId_++;
+        std::lock_guard<std::mutex> lock(channelDfxIdMutex_);
+        if (channelDfxIdMap_.find(handle) == channelDfxIdMap_.end()) {
+            channelDfxIdMap_[handle] = AllocChannelDfxIdLocked();
         }
     }
 }
 
-u32 DpuCommDfx::GetDpuChannelStreamId(u64 handle)
+u32 DpuCommDfx::AllocChannelDfxIdLocked()
 {
-    std::lock_guard<std::mutex> lock(channelStreamIdMutex_);
-    auto it = channelStreamIdMap_.find(handle);
-    if (it != channelStreamIdMap_.end()) {
-        HCCL_INFO(
-            "[%s] commTag[%s] channel stream id for handle[0x%llx]: stored[%u], report[%u]", __func__, commTag_.c_str(),
-            handle, it->second, it->second - channelStreamIdBase_);
-        return it->second;
+    for (;;) {
+        const u32 dfxId = nextChannelDfxId_++;
+        const u32 reportId = dfxId - channelDfxIdBase_;
+        if (reportId == dpuStreamId_) {
+            continue;
+        }
+        return dfxId;
     }
-    HCCL_ERROR(
-        "[%s] commTag[%s] handle[0x%llx] not found, fallback to dpuStreamId_[%u].", __func__, commTag_.c_str(), handle,
-        dpuStreamId_);
-    return dpuStreamId_;
+}
+
+u32 DpuCommDfx::GetChannelDfxId(u64 handle)
+{
+    std::lock_guard<std::mutex> lock(channelDfxIdMutex_);
+    auto it = channelDfxIdMap_.find(handle);
+    if (it == channelDfxIdMap_.end()) {
+        return TASK_DFX_INVALID_STREAM_ID;
+    }
+    return it->second;
 }
 
 void DpuCommDfx::SetDpuTaskOpInfo(std::shared_ptr<Hccl::DfxOpInfo> dfxOpInfo)
@@ -327,7 +334,19 @@ std::shared_ptr<Hccl::DfxOpInfo> DpuCommDfx::GetDpuTaskOpInfo(u32 opIndex)
     return opInfo;
 }
 
-void DpuCommDfx::SetDpuStreamId(u32 dpuStreamId) { dpuStreamId_ = dpuStreamId; }
+void DpuCommDfx::SetDpuStreamId(u32 dpuStreamId)
+{
+    std::lock_guard<std::mutex> lock(channelDfxIdMutex_);
+    if (dpuStreamId_ == dpuStreamId) {
+        return;
+    }
+    dpuStreamId_ = dpuStreamId;
+    for (auto& entry : channelDfxIdMap_) {
+        if (entry.second - channelDfxIdBase_ == dpuStreamId) {
+            entry.second = AllocChannelDfxIdLocked();
+        }
+    }
+}
 
 u32 DpuCommDfx::ResolveAicpuTaskId(const TaskDfxCtx& ctx) const
 {
@@ -340,27 +359,34 @@ u32 DpuCommDfx::ResolveAicpuTaskId(const TaskDfxCtx& ctx) const
     return ctx.aicpuTaskId;
 }
 
-DpuCommDfx::TaskIdentity DpuCommDfx::ResolveIdentity(u32 legacyStreamId, const TaskDfxCtx& ctx)
+DpuCommDfx::TaskIdentity
+DpuCommDfx::ResolveChannelIdentity(Hccl::TaskParamType taskType, u64 handle, const TaskDfxCtx& ctx)
 {
     if (ctx.valid) {
-        return {ctx.streamId, ctx.taskId};
+        const u32 mapped = GetChannelDfxId(handle);
+        return {mapped == TASK_DFX_INVALID_STREAM_ID ? ctx.streamId : mapped, ctx.taskId};
     }
-    return {legacyStreamId, GetTaskId(dpuStreamId_)};
+    return AllocLegacyIdentity(taskType, handle);
 }
 
 DpuCommDfx::TaskIdentity DpuCommDfx::AllocLegacyIdentity(Hccl::TaskParamType taskType, u64 handle)
 {
-    u32 streamId = dpuStreamId_;
-    if (taskType != Hccl::TaskParamType::TASK_DPU_KERNEL && handle != DFX_INVALID_U64) {
-        /* channelStreamIdMap_ 的读取与 InitPendingWriteInfo 的插入互斥;
-           ResolveIdentity(GetTaskId/ctx) 放锁外, 两把锁不嵌套 */
-        std::lock_guard<std::mutex> lock(channelStreamIdMutex_);
-        auto it = channelStreamIdMap_.find(handle);
-        if (it != channelStreamIdMap_.end()) {
-            streamId = it->second;
+    u32 streamId = 0;
+    u32 dpuStreamId = 0;
+    {
+        /* dpuStreamId_ 与 channelDfxIdMap_ 共用 channelDfxIdMutex_;
+           GetTaskId 放锁外, 两把锁不嵌套 */
+        std::lock_guard<std::mutex> lock(channelDfxIdMutex_);
+        dpuStreamId = dpuStreamId_;
+        streamId = dpuStreamId;
+        if (taskType != Hccl::TaskParamType::TASK_DPU_KERNEL && handle != DFX_INVALID_U64) {
+            auto it = channelDfxIdMap_.find(handle);
+            if (it != channelDfxIdMap_.end()) {
+                streamId = it->second;
+            }
         }
     }
-    return ResolveIdentity(streamId, TaskDfxCtx{});
+    return {streamId, GetTaskId(dpuStreamId)};
 }
 
 bool DpuCommDfx::IsTaskReportEnabled()

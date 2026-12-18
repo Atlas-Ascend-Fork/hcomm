@@ -800,7 +800,7 @@ classDiagram
 | `InitSymmetricMemory()` | 创建 URMA SymmetricMemory；存在 LSA Team 时创建 UbMemSymmetricMemory 并 Init；未预制 LSA Team 表示仅使用 URMA（正常场景） |
 | `InitHDCommunicate()` | 创建 KFC 控制通道 H2D（sizeof(KfcCommand)）与状态通道 D2H（sizeof(KfcExecStatus)）共享内存并 InitHost |
 | `InitTaskExceptionHandler()` | 向 TaskExceptionHost::GetInstance(deviceLogicId_) 注册本通信域（commHandle=this 指针） |
-| `InitThreadTaskDfxReporter()` | 向 ThreadMgr 注入「取线程级 DFX reporter」的 provider：reporter 在申请 DPU 线程时构造并注入 CpuTaskPipe，出口内按当前 DFX 开关判定是否上报 |
+| `InitThreadTaskDfxReporter()` | 经 SetDpuDfxReporterCallback 向 ThreadMgr 注入「构造线程级 DFX reporter」的回调：reporter 在申请 DPU 线程时构造并注入 CpuTaskPipe，出口内按当前 DFX 开关判定是否上报 |
 | `InitKfcAndRegisterCollComm()` | myRank_->SetKfcControlTransfer 挂接 KFC 通道，commStatus_ 置 READY |
 | `DestroyAicpuComm()` | AICPU 通信域存在（getAicpuCommState）时经 KFC 通道发送 DESTROY_AICPU_COMM，轮询等待 DESTROY_AICPU_COMM_DONE，最大 10 秒 |
 | `PrepareSharedSymmetricWindow(...)` | URMA 注册→HcommTeamWindowRegister→RegisterHcommWindowMapping→SetSelfInfo，任一步失败回滚已注册资源 |

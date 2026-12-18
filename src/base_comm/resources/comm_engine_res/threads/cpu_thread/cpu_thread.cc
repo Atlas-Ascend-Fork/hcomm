@@ -138,7 +138,7 @@ HcclResult CpuThread::PrepareAndLaunchQueueKernel()
 
     stream_.reset(new (std::nothrow) Stream(rtStream_));
     CHK_SMART_PTR_NULL(stream_);
-    dpuTaskPipe_->SetDfxStreamId(static_cast<uint32_t>(stream_->id()));
+    dpuTaskPipe_->SetDpuStreamId(static_cast<uint32_t>(stream_->id()));
 
     CHK_RET(LaunchDpuQueueKernel());
 

@@ -142,7 +142,8 @@ struct TaskParam {
     bool isMaster{false};
     bool isFailed{false};
     u32 tid{0};
-    u32 reportStreamId{0}; // DPU profiling 上报用的相对 streamId（stored - channelStreamIdBase_，0/1/2...）
+    u32 reportDfxId{
+        0}; // DPU DFX 上报域 stream id，不是 runtime stream id；channel 任务取 DFX 映射 stream id 去基址后的值
     union {
         ParaDMA DMA;       // taskType = SDMA/RDMA使用, 包括rtRDMASend写notify
         ParaReduce Reduce; // taskType = inline/CCE Reduce使用

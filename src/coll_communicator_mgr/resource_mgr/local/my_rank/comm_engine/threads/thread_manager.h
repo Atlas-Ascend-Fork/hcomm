@@ -109,10 +109,15 @@ public:
      */
     CpuThreadService* GetCpuThreadService() { return cpuThreadService_.get(); }
 
-    // 队列线程的执行段要到上层注入上报出口后才会发 DFX，注入点收在 acquire 内，两个申请入口才对称
-    void SetThreadTaskDfxReporterProvider(std::function<TaskDfxReporter()> provider)
+    /**
+     * @brief 注入 DPU thread的 DFX reporter 工厂
+     * @note ThreadMgr 属资源层，不反向依赖 CollComm/DpuCommDfx；该回调只在 acquire 时构造一次
+     *       TaskDfxReporter 并注入 CpuTaskPipe，是资源层与通信域 DFX 之间唯一的桥接点。
+     *       后续不得在此回调或 TaskDfxReporter 上继续追加其他职责/出口，新需求须走独立接口。
+     */
+    void SetDpuDfxReporterCallback(std::function<TaskDfxReporter(u32 threadStreamId)> callback)
     {
-        threadTaskDfxReporterProvider_ = std::move(provider);
+        dpuDfxReporterCallback_ = std::move(callback);
     }
 
 private:
@@ -158,7 +163,7 @@ private:
     std::map<std::pair<CommEngine, ThreadType>, std::vector<ThreadMeta>> engineToThreadsMap_;
 
     ManagerCallbacks callbacks_;
-    std::function<TaskDfxReporter()> threadTaskDfxReporterProvider_;
+    std::function<TaskDfxReporter(u32 threadStreamId)> dpuDfxReporterCallback_;
 
     std::mutex dedicatedThreadMutex_;
     std::unordered_map<HcclDedicatedThreadType, ThreadHandle> dedicatedThreadMap_;

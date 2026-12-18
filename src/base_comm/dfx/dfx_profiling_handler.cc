@@ -475,7 +475,7 @@ void DfxProfilingHandler::FillDpuProfInfo(const TaskInfo& taskInfo, MsprofAdditi
         dpuProfInfo->linkType = 0;
     }
     dpuProfInfo->taskId = taskInfo.taskId_;
-    dpuProfInfo->streamId = taskInfo.streamId_;
+    dpuProfInfo->streamId = static_cast<uint16_t>(taskInfo.taskParam_.reportDfxId);
     dpuProfInfo->timeStamp = taskInfo.taskParam_.beginTime;
     HCCL_INFO(
         "[FillDpuProfInfo]taskId[%u], streamId[%u], npuDevId[%u], dpuDevId[%u], "

@@ -55,7 +55,18 @@ public:
         u32 streamId{0};
     };
     const DpuTaskInfoEntry& GetDpuTaskInfo() const { return dpuTaskInfo_; }
-    u32 GetChannelStreamIdBase() const { return channelStreamIdBase_; }
+    u32 GetChannelDfxIdBase() const { return channelDfxIdBase_; }
+    // channel handle 映射的 DFX stream id，分配时与 DPU 线程 runtime stream id 不重复；未注册返回
+    // TASK_DFX_INVALID_STREAM_ID
+    u32 GetChannelDfxId(u64 handle);
+    // 转为上报 stream id，不在本域 DFX 基址范围内的原样返回
+    u32 GetReportDfxId(u32 streamId) const
+    {
+        if (streamId < channelDfxIdBase_ || streamId >= channelDfxIdBase_ + CHANNEL_DFX_ID_RANGE) {
+            return streamId;
+        }
+        return streamId - channelDfxIdBase_;
+    }
 
 private:
     struct TaskIdentity {
@@ -63,28 +74,31 @@ private:
         u32 taskId{0};
     };
     bool GetExecutingTaskInfo(TaskDfxCtx& ctx) const;
-    TaskIdentity ResolveIdentity(u32 legacyStreamId, const TaskDfxCtx& ctx);
-    // legacy 分配：通道任务按句柄分合成流号，其余落本域流号
+    // legacy 分配：channel 任务取 DFX 映射的 stream id，其余落 DPU 的 runtime stream id
     TaskIdentity AllocLegacyIdentity(Hccl::TaskParamType taskType, u64 handle);
-    u32 GetDpuChannelStreamId(u64 handle);
-    u32 GetReportStreamId(u32 stored) const
-    {
-        if (stored < channelStreamIdBase_ || stored >= channelStreamIdBase_ + CHANNEL_STREAM_ID_RANGE) {
-            return stored;
-        }
-        return stored - channelStreamIdBase_;
-    }
+    // queue 模式channel任务stream id为映射id，task id由SQ分配
+    TaskIdentity ResolveChannelIdentity(Hccl::TaskParamType taskType, u64 handle, const TaskDfxCtx& ctx);
+    // 调用方须持有 channelDfxIdMutex_
+    u32 AllocChannelDfxIdLocked();
+    struct CacheWriteResult {
+        std::shared_ptr<Hccl::TaskParam> failedTaskParam;
+        std::shared_ptr<Hccl::TaskParam> cachedTaskParam;
+        u64 cachedTotalSize{0};
+        u64 cachedTotalSizeLog{0};
+        u64 failTime{0};
+        u32 cachedLastTaskId{0};
+        u32 cachedCount{0};
+        bool cached{false};
+        bool needFlushCached{false};
+        bool needEnqueueFailed{false};
+        bool cachedLastTaskIdValid{false};
+    };
     bool HandleWriteCache(
         const Hccl::TaskParam& taskParam, u64 handle, std::shared_ptr<Hccl::DfxOpInfo> dpuOpInfo,
         const TaskDfxCtx& ctx);
-    void CacheWrite(
-        const Hccl::TaskParam& taskParam, u64 handle, std::shared_ptr<Hccl::TaskParam>& failedTaskParam,
-        bool& needEnqueueFailed, bool& cached, bool& needFlushCached, std::shared_ptr<Hccl::TaskParam>& cachedTaskParam,
-        u64& cachedTotalSize, u32& cachedCount, u64& cachedTotalSizeLog, u64& failTime, const TaskDfxCtx& ctx);
+    void CacheWrite(const Hccl::TaskParam& taskParam, u64 handle, CacheWriteResult& result, const TaskDfxCtx& ctx);
     HcclResult EnqueueWriteFailed(
-        u64 handle, std::shared_ptr<Hccl::DfxOpInfo> dpuOpInfo, bool needFlushCached, bool needEnqueueFailed,
-        u64 failTime, std::shared_ptr<Hccl::TaskParam> cachedTaskParam, u64 cachedTotalSize,
-        std::shared_ptr<Hccl::TaskParam> failedTaskParam, const TaskDfxCtx& ctx);
+        u64 handle, std::shared_ptr<Hccl::DfxOpInfo> dpuOpInfo, const CacheWriteResult& result, const TaskDfxCtx& ctx);
     HcclResult HandleFenceOrDrain(
         const Hccl::TaskParam& taskParam, u64 handle, std::shared_ptr<Hccl::DfxOpInfo> dpuOpInfo,
         const TaskDfxCtx& ctx);
@@ -101,18 +115,20 @@ private:
         std::shared_ptr<Hccl::TaskParam> taskParam;
         u64 totalSize{0};
         u32 count{0};
+        u32 lastTaskId{0};
         bool valid{false};
+        bool lastTaskIdValid{false};
     };
     std::unordered_map<u64, PendingWriteInfo> pendingWriteInfos_;
-    std::unordered_map<u64, u32> channelStreamIdMap_;
+    std::unordered_map<u64, u32> channelDfxIdMap_;
     mutable std::mutex pendingWriteMutex_;
-    mutable std::mutex channelStreamIdMutex_;
-    static constexpr u32 CHANNEL_STREAM_ID_BASE = 0x80000000;
-    static constexpr u32 CHANNEL_STREAM_ID_RANGE = 0x1000;
-    u32 channelStreamIdBase_{CHANNEL_STREAM_ID_BASE};
-    u32 nextChannelStreamId_{channelStreamIdBase_};
+    mutable std::mutex channelDfxIdMutex_;
+    static constexpr u32 CHANNEL_DFX_ID_BASE = 0x80000000;
+    static constexpr u32 CHANNEL_DFX_ID_RANGE = 0x1000;
+    u32 channelDfxIdBase_{CHANNEL_DFX_ID_BASE};
+    u32 nextChannelDfxId_{channelDfxIdBase_};
     DpuTaskInfoEntry dpuTaskInfo_{};
-    u32 dpuStreamId_{0};
+    u32 dpuStreamId_{0}; // DPU 的 runtime stream id
     std::function<HcclResult(const Hccl::TaskParam&, u64)> dpuCallback_{};
     static constexpr u32 DPU_OP_INFO_RING_CAPACITY = 2048;
     std::array<std::shared_ptr<Hccl::DfxOpInfo>, DPU_OP_INFO_RING_CAPACITY> opInfoRing_{};
@@ -120,8 +136,8 @@ private:
     std::atomic<bool> dpuOpInfoEnabled_{false};
     std::mutex taskIdMutex_;
     std::unordered_map<u32, u32> streamIdToTaskId_;
-    // 合成流号的基址按通信域切片分配，各域的 reportStreamId 才不会重叠
-    static std::atomic<u32> g_nextChannelStreamIdBase;
+    // DFX 按通信域映射 stream id 的基址，各通信域的上报 stream id 不重复
+    static std::atomic<u32> g_nextChannelDfxIdBase;
 };
 
 } // namespace hccl

@@ -25,7 +25,6 @@
 namespace hccl {
 
 constexpr uint64_t DPU_DFX_TASK_ID_INVALID = 0xFFFFFFFFFFFFFFFFULL;
-constexpr uint32_t DPU_DFX_STREAM_ID_INVALID = 0xFFFFFFFFU;
 
 // E_AGAIN 重放上界：宿主 SQ 打满时返回 E_AGAIN，本次零 WR 下发、可安全重放，但需先 drain 回收 WQE 才有进展；
 // 有界重试以避免长期自旋（drain 自带超时，失败即回执）
@@ -81,7 +80,7 @@ public:
     uint32_t GetDevId() const { return devId_; }
     void SetLogicDevId(uint32_t logicDevId) { logicDevId_ = logicDevId; }
     void SetThreadHandle(ThreadHandle threadHandle) { threadHandle_ = threadHandle; }
-    void SetDfxStreamId(uint32_t streamId) { dfxStreamId_ = streamId; }
+    void SetDpuStreamId(uint32_t streamId) { dpuStreamId_ = streamId; }
 
     bool GetDfxCurrTask(uint32_t& streamId, uint32_t& taskId) const;
     bool GetDfxCurrOpIndex(uint32_t& opIndex) const;
@@ -127,6 +126,10 @@ private:
     void SetDfxCurrTask(const DpuSqe& sqe);
     void ClearDfxCurrTask();
     void ReportDfxTask(Hccl::TaskParam& taskParam) const;
+    // task exception所需的stream id：channel 任务取映射值，其余取dpu stream id
+    uint32_t ResolveCqeStreamId(const DpuSqe& sqe) const;
+    // 将 DFX 映射的 stream id 转为上报 stream id，仅日志展示用
+    uint32_t ConvertToReportDfxId(uint32_t dfxId) const;
     void ReportDfxNotifyTask(
         Hccl::TaskParamType taskType, uint64_t notifyId, uint64_t beginTime, uint64_t endTime, bool isFailed) const;
     uint64_t NotifyDfxIdByIndex(uint32_t notifyIdx) const;
@@ -150,6 +153,11 @@ private:
     {
         std::lock_guard<std::mutex> lock(dfxReporterMtx_);
         return dfxReporter_.reportAll;
+    }
+    std::function<uint32_t(uint64_t)> GetChannelDfxId() const
+    {
+        std::lock_guard<std::mutex> lock(dfxReporterMtx_);
+        return dfxReporter_.getChannelDfxId;
     }
     HcclResult ExecuteThreadNotifyWait(const DpuThreadNotifyWaitInfo& info) const;
     HcclResult ExecuteThreadNotifyRecordToDpu(const DpuThreadNotifyRecordToDpuInfo& info) const;
@@ -181,7 +189,7 @@ private:
     uint32_t devId_{0};
     uint32_t logicDevId_{UINT32_MAX};
     ThreadHandle threadHandle_{0};
-    uint32_t dfxStreamId_{DPU_DFX_STREAM_ID_INVALID};
+    uint32_t dpuStreamId_{TASK_DFX_INVALID_STREAM_ID};
     std::atomic<uint32_t> dfxCurrTaskId_{static_cast<uint32_t>(DPU_DFX_TASK_ID_INVALID)};
     std::atomic<uint32_t> dfxCurrOpIndex_{TASK_DFX_OP_INDEX_INVALID};
     std::atomic<uint32_t> dfxCurrAicpuTaskId_{TASK_DFX_AICPU_TASK_ID_INVALID};

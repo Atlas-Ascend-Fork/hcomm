@@ -154,13 +154,15 @@ HcclResult CpuTaskPipe::RunLoop()
                 }
             }
             // 任何失败都要回执：CQ 是队列唯一的失败通知通道，漏掉这一格上层只能看到后续操作超时
+            const uint32_t cqeStreamId = ResolveCqeStreamId(sqe);
             HCCL_ERROR(
                 "[CpuTaskPipe][%s] dpu task failed, opKind[%u], taskId[%u], streamId[%u], ret[%d]", __func__,
-                static_cast<uint32_t>(sqe.opKind), sqe.taskId, dfxStreamId_, static_cast<int32_t>(ret));
+                static_cast<uint32_t>(sqe.opKind), sqe.taskId, ConvertToReportDfxId(cqeStreamId),
+                static_cast<int32_t>(ret));
             DpuCqe cqe{};
             cqe.hcclErrCode = static_cast<int32_t>(ret);
             cqe.taskId = sqe.taskId;
-            cqe.streamId = dfxStreamId_;
+            cqe.streamId = cqeStreamId;
             RecordDpuException(cqe, ToDfxOpIndex(sqe));
             (void)PushCqe(cqe);
             return ret;
@@ -257,10 +259,10 @@ bool CpuTaskPipe::GetDfxCurrTask(uint32_t& streamId, uint32_t& taskId) const
 {
     const uint32_t invalidId = static_cast<uint32_t>(DPU_DFX_TASK_ID_INVALID);
     const uint32_t id = dfxCurrTaskId_.load(std::memory_order_acquire);
-    if (id == invalidId || dfxStreamId_ == invalidId) {
+    if (id == invalidId || dpuStreamId_ == invalidId) {
         return false;
     }
-    streamId = dfxStreamId_;
+    streamId = dpuStreamId_;
     taskId = id;
     return true;
 }
@@ -279,6 +281,53 @@ void CpuTaskPipe::ClearDfxCurrTask()
     dfxCurrTaskId_.store(static_cast<uint32_t>(DPU_DFX_TASK_ID_INVALID), std::memory_order_release);
     dfxCurrOpIndex_.store(TASK_DFX_OP_INDEX_INVALID, std::memory_order_release);
     dfxCurrAicpuTaskId_.store(TASK_DFX_AICPU_TASK_ID_INVALID, std::memory_order_release);
+}
+
+uint32_t CpuTaskPipe::ResolveCqeStreamId(const DpuSqe& sqe) const
+{
+    uint64_t channelHandle = DPU_CHANNEL_NONE;
+    switch (sqe.opKind) {
+        case DPU_OP_CHANNEL_NOTIFY_WAIT:
+            channelHandle = sqe.u.channelNotifyWait.channelHandle;
+            break;
+        case DPU_OP_CHANNEL_NOTIFY_RECORD:
+            channelHandle = sqe.u.channelNotifyRecord.channelHandle;
+            break;
+        case DPU_OP_CHANNEL_WRITE_NBI:
+            channelHandle = sqe.u.channelWrite.channelHandle;
+            break;
+        case DPU_OP_CHANNEL_WRITE_WITH_NOTIFY_NBI:
+            channelHandle = sqe.u.channelWriteWithNotify.channelHandle;
+            break;
+        case DPU_OP_CHANNEL_WRITE_REDUCE_WITH_NOTIFY:
+            channelHandle = sqe.u.channelWriteReduceWithNotify.channelHandle;
+            break;
+        case DPU_OP_CHANNEL_DRAIN:
+        case DPU_OP_CHANNEL_FENCE:
+            channelHandle = sqe.u.channelDrainOrFence.channelHandle;
+            break;
+        default:
+            return dpuStreamId_;
+    }
+    if (channelHandle == DPU_CHANNEL_NONE) {
+        return dpuStreamId_;
+    }
+    auto resolve = GetChannelDfxId();
+    if (!resolve) {
+        return dpuStreamId_;
+    }
+    const uint32_t mapped = resolve(channelHandle);
+    return (mapped == TASK_DFX_INVALID_STREAM_ID) ? dpuStreamId_ : mapped;
+}
+
+uint32_t CpuTaskPipe::ConvertToReportDfxId(uint32_t dfxId) const
+{
+    std::function<uint32_t(uint32_t)> convert;
+    {
+        std::lock_guard<std::mutex> lock(dfxReporterMtx_);
+        convert = dfxReporter_.convertToReportDfxId;
+    }
+    return convert ? convert(dfxId) : dfxId;
 }
 
 HcclResult CpuTaskPipe::ExecuteByOpKind(const DpuSqe& sqe)
@@ -439,7 +488,7 @@ void CpuTaskPipe::ReportDfxTask(Hccl::TaskParam& taskParam) const
     TaskDfxCtx ctx{};
     ctx.valid = GetDfxCurrTask(ctx.streamId, ctx.taskId);
     if (!ctx.valid) {
-        ctx.streamId = dfxStreamId_;
+        ctx.streamId = dpuStreamId_;
     } else {
         (void)GetDfxCurrOpIndex(ctx.opIndex);
         ctx.aicpuTaskId = dfxCurrAicpuTaskId_.load(std::memory_order_acquire);
