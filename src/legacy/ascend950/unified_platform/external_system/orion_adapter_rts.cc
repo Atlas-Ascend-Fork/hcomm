@@ -190,6 +190,7 @@ HcclResult HrtGetRtsVersion(int32_t& version)
 
 HcclResult HrtGetDriverVersion(std::vector<int>& versionParts)
 {
+    constexpr int DECIMAL_BASE = 10;
     char packageName[] = "driver";
     char buffer[ACL_PKG_VERSION_MAX_SIZE] = {};
     aclError ret = aclsysGetVersionStr(packageName, buffer);
@@ -209,12 +210,12 @@ HcclResult HrtGetDriverVersion(std::vector<int>& versionParts)
             return HCCL_E_RUNTIME;
         }
         do {
-            const int digit = *cursor - '0';
-            if (part > (INT_MAX - digit) / 10) {
+            const int digit = static_cast<int>(*cursor) - static_cast<int>('0');
+            if (part > (INT_MAX - digit) / DECIMAL_BASE) {
                 HCCL_WARNING("[%s] driver version field exceeds INT_MAX[%s]", __func__, buffer);
                 return HCCL_E_RUNTIME;
             }
-            part = part * 10 + digit;
+            part = part * DECIMAL_BASE + digit;
             ++cursor;
         } while (*cursor >= '0' && *cursor <= '9');
 
