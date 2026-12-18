@@ -1032,3 +1032,55 @@ TEST_F(CollServiceDeviceModeTest, ut_alloc_cnt_notify_for_single_queue_with_loca
     insQueue.Append(std::move(insLocalWaitFrom));
     service.AllocQNotifyForSingleQ(insQueue);
 }
+
+// HrtMemcpy 失败：释放已申请的 sendAlgParam 设备内存并返回错误码（HIGH 11 回归）。
+TEST_F(CollServiceDeviceModeTest, Ut_GetAlgExecParam_When_HrtMemcpyFail_Expect_FreeDevMemAndReturnError)
+{
+    auto service = dynamic_cast<CollServiceDeviceMode*>(fakeComm.collService);
+    ASSERT_NE(service, nullptr);
+    fakeComm.rankSize = 1;
+    fakeComm.currentCollOperator->dataType = DataType::FP16;
+    fakeComm.currentCollOperator->dataCount = 1;
+
+    MOCKER_CPP(&AivInsPreprocessor::Preprocess).stubs().with(mockcpp::any()).will(ignoreReturnValue());
+    MOCKER_CPP(&SocketManager::BatchCreateSockets, void(SocketManager::*)(const std::vector<LinkData>&)).stubs();
+    MOCKER(HrtMalloc)
+        .stubs()
+        .with(mockcpp::any(), mockcpp::any(), outBound((void*)0x100000))
+        .will(returnValue(HcclResult::HCCL_SUCCESS));
+    MOCKER(HrtMemcpy).stubs().will(returnValue(HcclResult::HCCL_E_INTERNAL));
+    MOCKER(HrtFree).expects(once()).with(mockcpp::eq((void*)0x100000)).will(returnValue(HcclResult::HCCL_SUCCESS));
+
+    void* commContext = nullptr;
+    u64 len = 0;
+    HcclResult ret = service->GetAlgExecParam(false, 1, commContext, len);
+    EXPECT_EQ(ret, HcclResult::HCCL_E_INTERNAL);
+    EXPECT_EQ(commContext, nullptr);
+    EXPECT_EQ(len, 0U);
+}
+
+// HrtMemcpy 成功：不释放设备内存，并将设备内存与长度作为出参返回。
+TEST_F(CollServiceDeviceModeTest, Ut_GetAlgExecParam_When_HrtMemcpySuccess_Expect_ReturnDevMem)
+{
+    auto service = dynamic_cast<CollServiceDeviceMode*>(fakeComm.collService);
+    ASSERT_NE(service, nullptr);
+    fakeComm.rankSize = 1;
+    fakeComm.currentCollOperator->dataType = DataType::FP16;
+    fakeComm.currentCollOperator->dataCount = 1;
+
+    MOCKER_CPP(&AivInsPreprocessor::Preprocess).stubs().with(mockcpp::any()).will(ignoreReturnValue());
+    MOCKER_CPP(&SocketManager::BatchCreateSockets, void(SocketManager::*)(const std::vector<LinkData>&)).stubs();
+    MOCKER(HrtMalloc)
+        .stubs()
+        .with(mockcpp::any(), mockcpp::any(), outBound((void*)0x100000))
+        .will(returnValue(HcclResult::HCCL_SUCCESS));
+    MOCKER(HrtMemcpy).stubs().will(returnValue(HcclResult::HCCL_SUCCESS));
+    MOCKER(HrtFree).expects(never());
+
+    void* commContext = nullptr;
+    u64 len = 0;
+    HcclResult ret = service->GetAlgExecParam(false, 1, commContext, len);
+    EXPECT_EQ(ret, HcclResult::HCCL_SUCCESS);
+    EXPECT_EQ(commContext, reinterpret_cast<void*>(0x100000));
+    EXPECT_EQ(len, sizeof(AivSuperKernelArgs));
+}

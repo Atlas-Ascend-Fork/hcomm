@@ -328,9 +328,14 @@ static HcclResult AcquireChannels(
         // 创建并配置ChannelConfig
         HcclChannelConfig config = nullptr;
         CHK_RET(HcclChannelConfigCreate(&config));
-        CHK_RET(HcclChannelConfigSetInt(config, HCCL_CHANNEL_CONFIG_TYPE_IS_SHARED_QUEUE, desc->isSharedQueue));
-        if (desc->isSharedQueue != 0 && desc->sharedQueueTag[0] != '\0') {
-            CHK_RET(HcclChannelConfigSetStr(config, HCCL_CHANNEL_CONFIG_TYPE_SHARED_QUEUE_TAG, desc->sharedQueueTag));
+        ret = HcclChannelConfigSetInt(config, HCCL_CHANNEL_CONFIG_TYPE_IS_SHARED_QUEUE, desc->isSharedQueue);
+        if (ret == HCCL_SUCCESS && desc->isSharedQueue != 0 && desc->sharedQueueTag[0] != '\0') {
+            ret = HcclChannelConfigSetStr(config, HCCL_CHANNEL_CONFIG_TYPE_SHARED_QUEUE_TAG, desc->sharedQueueTag);
+        }
+        if (ret != HCCL_SUCCESS) {
+            (void)HcclChannelConfigDestroy(config);
+            HCCL_ERROR("[%s] config channel failed, peerMember[%u] peerRank[%u] ret[%d]", __func__, m, peerRank, ret);
+            return ret;
         }
 
         ret = HcclChannelAcquireWithConfig(

@@ -606,9 +606,14 @@ HcclResult CollServiceDeviceMode::GetAlgExecParam(bool clearEnable, u32 numBlock
     HCCL_INFO("SPK sendalgparam %p.", sendAlgParamMemPtr);
 
     // 拷贝到Device
-    CHK_RET(HrtMemcpy(
+    HcclResult ret = HrtMemcpy(
         sendAlgParamMemPtr, sizeof(AivSuperKernelArgs), &aivSuperKernelArgs, sizeof(AivSuperKernelArgs),
-        RT_MEMCPY_HOST_TO_DEVICE));
+        RT_MEMCPY_HOST_TO_DEVICE);
+    if (ret != HCCL_SUCCESS) {
+        HCCL_ERROR("[CollServiceDeviceMode][%s] HrtMemcpy failed, ret[%d]", __func__, ret);
+        (void)HrtFree(sendAlgParamMemPtr);
+        return ret;
+    }
     commContext = sendAlgParamMemPtr;
     len = sizeof(AivSuperKernelArgs);
     return HCCL_SUCCESS;

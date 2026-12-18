@@ -59,6 +59,14 @@ HcommTeamHandle g_fakeSubTeam = reinterpret_cast<HcommTeamHandle>(0x20000);
 void* g_fakeWsPtr = reinterpret_cast<void*>(0x40000);
 HcclMemHandle g_fakeUserMemHandle = reinterpret_cast<HcclMemHandle>(0x60000);
 ChannelHandle g_fakeChannel = static_cast<ChannelHandle>(0x70000);
+HcclChannelConfig g_fakeChannelConfig = reinterpret_cast<HcclChannelConfig>(0x80000);
+
+// HcclChannelConfigCreate 成功桩：返回伪配置句柄，避免真实分配。
+HcclResult StubChannelConfigCreateOk(HcclChannelConfig* config)
+{
+    *config = g_fakeChannelConfig;
+    return HCCL_SUCCESS;
+}
 
 // ===================== mockcpp invoke 桩 =====================
 // HcommTeamCreate 成功桩：返回 g_fakeSubTeam + syncMemSize=4096。
@@ -855,6 +863,49 @@ TEST_F(TestCollCommTeamCAdpt, Ut_HcclTeamCreate_When_ChannelAcquireFail_Expect_R
     SetupSuccessMocks();
     EXPECT_EQ(HcclTeamCreate(comm, &desc, &team), HCCL_E_PARA);
     HcclTeamMgr::GetInstance().UnregisterTeam(team);
+}
+
+// HcclChannelConfigSetInt 失败：释放已创建的 config 并透传错误码（HIGH 4 回归）。
+TEST_F(TestCollCommTeamCAdpt, Ut_HcclTeamCreate_When_ConfigSetIntFail_Expect_DestroyConfigAndReturnRet)
+{
+    RegisterDefaultWorldTeam();
+    uint32_t rankIds[2] = {0, 1};
+    HcclTeamCreateDesc desc;
+    BuildTeamCreateDesc(desc, rankIds, 2, 1, 1);
+    HcommTeamHandle team = nullptr;
+
+    MOCKER(HcclChannelConfigCreate).stubs().will(invoke(StubChannelConfigCreateOk));
+    MOCKER(HcclChannelConfigSetInt).stubs().will(returnValue(HCCL_E_PARA));
+    MOCKER(HcclChannelConfigDestroy)
+        .expects(once())
+        .with(mockcpp::eq(g_fakeChannelConfig))
+        .will(returnValue(HCCL_SUCCESS));
+    SetupSuccessMocks();
+    EXPECT_EQ(HcclTeamCreate(comm, &desc, &team), HCCL_E_PARA);
+    EXPECT_EQ(team, nullptr);
+}
+
+// HcclChannelConfigSetStr 失败：释放已创建的 config 并透传错误码（HIGH 4 回归）。
+TEST_F(TestCollCommTeamCAdpt, Ut_HcclTeamCreate_When_ConfigSetStrFail_Expect_DestroyConfigAndReturnRet)
+{
+    RegisterDefaultWorldTeam();
+    uint32_t rankIds[2] = {0, 1};
+    HcclTeamCreateDesc desc;
+    BuildTeamCreateDesc(desc, rankIds, 2, 1, 1);
+    desc.isSharedQueue = 1;
+    ASSERT_EQ(strcpy_s(desc.sharedQueueTag, sizeof(desc.sharedQueueTag), "ut_shared_queue_tag"), EOK);
+    HcommTeamHandle team = nullptr;
+
+    MOCKER(HcclChannelConfigCreate).stubs().will(invoke(StubChannelConfigCreateOk));
+    MOCKER(HcclChannelConfigSetInt).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(HcclChannelConfigSetStr).stubs().will(returnValue(HCCL_E_PARA));
+    MOCKER(HcclChannelConfigDestroy)
+        .expects(once())
+        .with(mockcpp::eq(g_fakeChannelConfig))
+        .will(returnValue(HCCL_SUCCESS));
+    SetupSuccessMocks();
+    EXPECT_EQ(HcclTeamCreate(comm, &desc, &team), HCCL_E_PARA);
+    EXPECT_EQ(team, nullptr);
 }
 
 // =====================================================================
