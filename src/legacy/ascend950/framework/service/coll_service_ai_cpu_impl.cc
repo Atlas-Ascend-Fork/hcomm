@@ -489,20 +489,24 @@ void CollServiceAiCpuImpl::AllocBcastPostCntNotify(std::vector<std::pair<QId, u3
 {
     QueueBcastPostCntNotifyManager& bcastPostCntNotifyMgr = comm->GetBcastPostCntNotifyManager();
 
-    std::for_each(bcastPostCntNotifyReq.begin(), bcastPostCntNotifyReq.end(), [&bcastPostCntNotifyMgr](auto item) {
-        bcastPostCntNotifyMgr.ApplyFor(item.first, item.second);
-        HCCL_INFO("[CollServiceAiCpuImpl][%s] qid[%u] topicId[%u]", __func__, item.first, item.second);
-    });
+    std::for_each(
+        bcastPostCntNotifyReq.begin(), bcastPostCntNotifyReq.end(),
+        [&bcastPostCntNotifyMgr, func = __func__](auto item) {
+            bcastPostCntNotifyMgr.ApplyFor(item.first, item.second);
+            HCCL_INFO("[CollServiceAiCpuImpl][%s] qid[%u] topicId[%u]", func, item.first, item.second);
+        });
 }
 
 void CollServiceAiCpuImpl::AllocWaitGroupCntNotify(std::vector<std::pair<QId, u32>>& waitGroupCntNotifyReq) const
 {
     QueueWaitGroupCntNotifyManager& waitGroupCntNotifyMgr = comm->GetQueueWaitGroupCntNotifyManager();
 
-    std::for_each(waitGroupCntNotifyReq.begin(), waitGroupCntNotifyReq.end(), [&waitGroupCntNotifyMgr](auto item) {
-        waitGroupCntNotifyMgr.ApplyFor(item.first, item.second);
-        HCCL_INFO("[CollServiceAiCpuImpl][%s] qid[%u] topicId[%u]", __func__, item.first, item.second);
-    });
+    std::for_each(
+        waitGroupCntNotifyReq.begin(), waitGroupCntNotifyReq.end(),
+        [&waitGroupCntNotifyMgr, func = __func__](auto item) {
+            waitGroupCntNotifyMgr.ApplyFor(item.first, item.second);
+            HCCL_INFO("[CollServiceAiCpuImpl][%s] qid[%u] topicId[%u]", func, item.first, item.second);
+        });
 }
 
 void CollServiceAiCpuImpl::AddPostToUserStream(const Stream& stream)

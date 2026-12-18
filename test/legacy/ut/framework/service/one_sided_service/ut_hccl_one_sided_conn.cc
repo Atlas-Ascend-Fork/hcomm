@@ -21,6 +21,8 @@
 #include "hccl_one_sided_service_v2.h"
 #include "rdma_handle_manager.h"
 #include "hccl_mem_v2.h"
+#include "local_ub_rma_buffer_manager.h"
+#include "net_device.h"
 
 #undef protected
 #undef private
@@ -170,4 +172,36 @@ TEST_F(HcclOneSidedConnTest, ReceiveRemoteMemDesc_When_ArrayIsNullptr_Expect_Ret
 
     delete mockSocket;
     conn.socket_ = nullptr;
+}
+
+TEST_F(HcclOneSidedConnTest, HcclMemRegV2_When_MemoryOverlap_Expect_HandleUnset)
+{
+    NetDevInfo netDevInfo{};
+    HcclNetDevice netDev(netDevInfo);
+    RdmaHandle fakeRdmaHandle = reinterpret_cast<RdmaHandle>(0x100);
+    std::pair<TokenIdHandle, uint32_t> fakeTokenPair{0ULL, 1U};
+    HrtRaUbLocalMemRegOutParam fakeRegOut{};
+
+    MOCKER_CPP(&HcclNetDevice::IsUB).stubs().will(returnValue(true));
+    MOCKER_CPP(&HcclNetDevice::GetRdmaHandle).stubs().will(returnValue(fakeRdmaHandle));
+    MOCKER_CPP(&HcclNetDevice::GetTokenIdInfo).stubs().with(mockcpp::any()).will(returnValue(fakeTokenPair));
+    MOCKER_CPP(&HcclNetDevice::PutTokenIdInfo).stubs().with(mockcpp::any(), mockcpp::any());
+    MOCKER(HrtRaUbLocalMemReg).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(fakeRegOut));
+    MOCKER(HrtRaUbLocalMemUnreg).stubs().with(mockcpp::any(), mockcpp::any());
+
+    constexpr uintptr_t baseAddr = 0x100000U;
+    constexpr u64 memSize = 0x200U;
+    std::shared_ptr<Buffer> existingBuf = make_shared<Buffer>(baseAddr, memSize, HcclMemType::HCCL_MEM_TYPE_DEVICE);
+    std::shared_ptr<LocalUbRmaBuffer> existingUbBuf = make_shared<LocalUbRmaBuffer>(existingBuf);
+    BufferKey<uintptr_t, u64> existingKey(baseAddr, memSize);
+    LocalUbRmaBufferMgr* mgr = LocalUbRmaBufferManager::GetInstance();
+    auto addRes = mgr->Add(existingKey, existingUbBuf);
+    ASSERT_NE(addRes.first, mgr->End());
+
+    HcclMem overlapMem{HcclMemType::HCCL_MEM_TYPE_DEVICE, reinterpret_cast<void*>(baseAddr + 0x80U), memSize};
+    HcclBuf outBuf{};
+    EXPECT_EQ(HcclMemRegV2(&netDev, &overlapMem, &outBuf), HcclResult::HCCL_SUCCESS);
+    EXPECT_EQ(outBuf.handle, nullptr);
+
+    mgr->Del(existingKey);
 }

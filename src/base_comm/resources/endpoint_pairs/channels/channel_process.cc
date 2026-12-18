@@ -1265,19 +1265,20 @@ HcclResult ChannelProcess::CcuChannelGetEntity(ChannelHandle channelHandle, Hcom
 
     // remoteBuffers 写入线程本地存储，地址独立于 Channel 生命周期。
     thread_local std::vector<RegedBufferEntity> remoteBuffers{};
-    HcclResult ret = WithChannelByHandleLocked(channelHandle, [channelEntity](Channel& channel) -> HcclResult {
-        auto* ccuChannel = dynamic_cast<CcuUrmaChannel*>(&channel);
-        CHK_PRT_RET(
-            ccuChannel == nullptr,
-            HCCL_WARNING(
-                "[%s] channel is not a CcuUrmaChannel, channelKind[%s].", __func__,
-                HcommChannelKindToString(channel.GetChannelKind())),
-            HCCL_E_NOT_SUPPORT);
+    HcclResult ret
+        = WithChannelByHandleLocked(channelHandle, [channelEntity, func = __func__](Channel& channel) -> HcclResult {
+              auto* ccuChannel = dynamic_cast<CcuUrmaChannel*>(&channel);
+              CHK_PRT_RET(
+                  ccuChannel == nullptr,
+                  HCCL_WARNING(
+                      "[%s] channel is not a CcuUrmaChannel, channelKind[%s].", func,
+                      HcommChannelKindToString(channel.GetChannelKind())),
+                  HCCL_E_NOT_SUPPORT);
 
-        remoteBuffers.clear();
-        CHK_RET(ccuChannel->BuildHcommCcuChannelEntity(*channelEntity, remoteBuffers));
-        return HCCL_SUCCESS;
-    });
+              remoteBuffers.clear();
+              CHK_RET(ccuChannel->BuildHcommCcuChannelEntity(*channelEntity, remoteBuffers));
+              return HCCL_SUCCESS;
+          });
     if (ret != HCCL_SUCCESS) {
         *channelEntity = HcommCcuChannelEntity{};
     }

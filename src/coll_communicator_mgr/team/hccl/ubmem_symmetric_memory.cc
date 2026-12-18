@@ -218,23 +218,23 @@ HcclResult UbMemSymmetricMemory::EnsureInit()
 {
     CHK_PTR_NULL(collComm_);
     CHK_SMART_PTR_NULL(agent_);
-    std::call_once(runtimeInitFlag_, [this]() {
+    std::call_once(runtimeInitFlag_, [this, func = __func__]() {
         // 与A3一致：先准备对称VA，再建立用于成员信息交换的LSA Ring。
         runtimeInitResult_ = InitSymmetricVa();
         if (runtimeInitResult_ != HCCL_SUCCESS) {
-            HCCL_ERROR("[%s] initialize UB Memory symmetric VA failed, ret[%d]", __func__, runtimeInitResult_);
+            HCCL_ERROR("[%s] initialize UB Memory symmetric VA failed, ret[%d]", func, runtimeInitResult_);
             FinalizeSymmetricVa();
             return;
         }
         runtimeInitResult_ = agent_->Init();
         if (runtimeInitResult_ != HCCL_SUCCESS) {
-            HCCL_ERROR("[%s] initialize UB Memory LSA ring failed, ret[%d]", __func__, runtimeInitResult_);
+            HCCL_ERROR("[%s] initialize UB Memory LSA ring failed, ret[%d]", func, runtimeInitResult_);
             FinalizeSymmetricVa();
             return;
         }
         runtimeInitResult_ = GetAllMemberPids();
         if (runtimeInitResult_ != HCCL_SUCCESS) {
-            HCCL_ERROR("[%s] exchange UB Memory LSA member pids failed, ret[%d]", __func__, runtimeInitResult_);
+            HCCL_ERROR("[%s] exchange UB Memory LSA member pids failed, ret[%d]", func, runtimeInitResult_);
             agent_->Finalize();
             FinalizeSymmetricVa();
         }

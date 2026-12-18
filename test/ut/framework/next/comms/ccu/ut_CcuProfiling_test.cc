@@ -11,12 +11,15 @@
 // CcuProfiling 的 kernel 名登记与 profiling 信息回填用例。
 // 原本覆盖这两个接口的 ut_HcommCcuProfiling_test.cc 不参与构建, 故在本目标内补齐。
 #include <gtest/gtest.h>
+#include <mockcpp/mockcpp.hpp>
 
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "ccu_profiling.h"
+#include "dfx/prof_utils_pub.h"
+#include "log.h"
 
 namespace hcomm {
 namespace {
@@ -183,6 +186,23 @@ namespace {
         EXPECT_EQ(
             profiling_.GetCcuProfilingInfo(nullptr, 0, ccuStaticInfo, ccuDetailInfo, TEST_INSTR_ID),
             HcclResult::HCCL_E_PTR);
+    }
+
+    TEST_F(CcuProfilingTest, Ut_ConstructProfilingInfo_When_InfoLogEnabled_Expect_Success)
+    {
+        MOCKER(HcclCheckLogLevel).stubs().will(returnValue(true));
+        MOCKER(hcomm::ProfStr2Id).stubs().will(returnValue(static_cast<uint64_t>(1U)));
+        repCtx_.SetMissionId(TEST_MISSION_ID);
+        ASSERT_EQ(profiling_.SetupProfilingInfo("Ut_InfoLogKernel"), HcclResult::HCCL_SUCCESS);
+        ASSERT_FALSE(repCtx_.GetProfilingInfo().empty());
+        repCtx_.GetProfilingInfo()[0].channelId[0] = 0U;
+
+        CcuProfiling::CcuDfxResult dfxResult{};
+        EXPECT_EQ(
+            profiling_.ConstructProfilingInfo(nullptr, 0, dfxResult, true, TEST_INSTR_ID), HcclResult::HCCL_SUCCESS);
+        ASSERT_NE(dfxResult.ccuStaticInfo, nullptr);
+        EXPECT_FALSE(dfxResult.ccuStaticInfo->empty());
+        GlobalMockObject::verify();
     }
 } // namespace
 } // namespace hcomm

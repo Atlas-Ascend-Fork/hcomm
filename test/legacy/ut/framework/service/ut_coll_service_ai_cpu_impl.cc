@@ -373,21 +373,23 @@ TEST_F(CollServiceAiCpuImplTest, Ut_IsAllTransportRecoveredReady_When_Normal_Exp
 
 TEST_F(CollServiceAiCpuImplTest, Ut_AllocBcastPostCntNotify_When_Normal_Expect_Success)
 {
+    MOCKER_CPP(&QueueBcastPostCntNotifyManager::ApplyFor).stubs().with(mockcpp::any(), mockcpp::any());
     comm.myRank = 0;
     comm.queueBcastPostCntNotifyManager = std::make_unique<QueueBcastPostCntNotifyManager>();
 
     CollServiceAiCpuImpl service(&comm);
-    std::vector<std::pair<QId, u32>> bcastPostCntNotifyReq;
+    std::vector<std::pair<QId, u32>> bcastPostCntNotifyReq{{0, 1}};
     EXPECT_NO_THROW(service.AllocBcastPostCntNotify(bcastPostCntNotifyReq));
 }
 
 TEST_F(CollServiceAiCpuImplTest, Ut_AllocWaitGroupCntNotify_When_Normal_Expect_Success)
 {
+    MOCKER_CPP(&QueueWaitGroupCntNotifyManager::ApplyFor).stubs().with(mockcpp::any(), mockcpp::any());
     comm.myRank = 0;
     comm.queueWaitGroupCntNotifyManager = std::make_unique<QueueWaitGroupCntNotifyManager>();
 
     CollServiceAiCpuImpl service(&comm);
-    std::vector<std::pair<QId, u32>> waitGroupCntNotifyReq;
+    std::vector<std::pair<QId, u32>> waitGroupCntNotifyReq{{0, 2}};
     EXPECT_NO_THROW(service.AllocWaitGroupCntNotify(waitGroupCntNotifyReq));
 }
 

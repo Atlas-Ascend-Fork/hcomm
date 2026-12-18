@@ -89,7 +89,7 @@ namespace {
         if (!HcclCheckLogLevel(HCCL_LOG_INFO)) {
             return;
         }
-        auto logFn = [](const std::shared_ptr<std::vector<CcuProfilingInfo>>& info) {
+        auto logFn = [func = __func__](const std::shared_ptr<std::vector<CcuProfilingInfo>>& info) {
             if (info == nullptr) {
                 return;
             }
@@ -99,7 +99,7 @@ namespace {
                         break;
                     }
                     HCCL_INFO(
-                        "[%s]idx[%d]: channelId[%u], channelHandle[0x%llx]", __func__, idx, profInfo.channelId[idx],
+                        "[%s]idx[%d]: channelId[%u], channelHandle[0x%llx]", func, idx, profInfo.channelId[idx],
                         static_cast<unsigned long long>(profInfo.channelHandle[idx]));
                 }
             }

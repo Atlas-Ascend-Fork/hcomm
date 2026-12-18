@@ -442,6 +442,7 @@ HcclResult CpuThread::SupplementNotify(uint32_t notifyNum)
     notifyAddr_ = nullptr;
     // id 表不随内存重分配释放：老 id 被回收后可能被其他线程复用
     shmemMgr_.Free(DPU_NOTIFY_TAG, deviceLogicId);
+    const char* func = __func__;
     const HcclResult reallocRet = [&]() -> HcclResult {
         try {
             CHK_RET(shmemMgr_.Alloc(DPU_NOTIFY_TAG, newNum, deviceLogicId));
@@ -449,16 +450,16 @@ HcclResult CpuThread::SupplementNotify(uint32_t notifyNum)
             CHK_PTR_NULL(notifyAddr_);
             errno_t memRet = memset_s(notifyAddr_, newNum, 0, newNum);
             if (memRet != EOK) {
-                HCCL_ERROR("[CpuThread][%s] memset_s failed, ret[%d]", __func__, memRet);
+                HCCL_ERROR("[CpuThread][%s] memset_s failed, ret[%d]", func, memRet);
                 return HCCL_E_MEMORY;
             }
             SupplementNotifyIds(notifyNum_, newNum);
             return HCCL_SUCCESS;
         } catch (const std::exception& e) {
-            HCCL_ERROR("[CpuThread][%s] exception caught: %s", __func__, e.what());
+            HCCL_ERROR("[CpuThread][%s] exception caught: %s", func, e.what());
             return HCCL_E_INTERNAL;
         } catch (...) {
-            HCCL_ERROR("[CpuThread][%s] unknown exception caught", __func__);
+            HCCL_ERROR("[CpuThread][%s] unknown exception caught", func);
             return HCCL_E_INTERNAL;
         }
     }();

@@ -32,7 +32,7 @@ HcclResult HcclMemRegV2(HcclNetDev netDev, const HcclMem* mem, HcclBuf* buf)
     }
 
     // 构造LocalUbRmaBuffer
-    auto getBuffFunc = [&]() -> HcclResult {
+    auto getBuffFunc = [&, func = __func__]() -> HcclResult {
         std::shared_ptr<Buffer> localBufferPtr
             = make_shared<Buffer>(reinterpret_cast<uintptr_t>(mem->addr), mem->size, mem->type);
         std::shared_ptr<LocalUbRmaBuffer> localUbRmaBuffer
@@ -44,7 +44,7 @@ HcclResult HcclMemRegV2(HcclNetDev netDev, const HcclMem* mem, HcclBuf* buf)
         auto resultPair = localRmaBufferMgr->Add(tempKey, localUbRmaBuffer);
         if (resultPair.first == localRmaBufferMgr->End()) {
             // 若已注册内存有交叉，返回HCCL_E_INTERNAL
-            HCCL_ERROR("[%s]The memory overlaps with the memory that has been registered.", __func__);
+            HCCL_ERROR("[%s]The memory overlaps with the memory that has been registered.", func);
             return HCCL_E_INTERNAL;
         }
         buf->addr = mem->addr;

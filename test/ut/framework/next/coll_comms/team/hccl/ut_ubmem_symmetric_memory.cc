@@ -1018,5 +1018,48 @@ namespace {
         memory->Finalize();
     }
 
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_EnsureInit_When_InitSymmetricVaFails_Expect_ReturnError)
+    {
+        CollComm collComm(nullptr, 0U, "ut_ensure_init_va_fail", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+        const std::vector<uint32_t> ranks{0U, 2U};
+        UbMemSymmetricMemory memory(&collComm, reinterpret_cast<HcommTeamHandle>(TEST_WINDOW_BASE), 0U, ranks);
+        memory.agent_ = std::make_unique<UbMemSymmetricMemoryAgent>(nullptr, 0, 0U, ranks, 0U, "ut_ensure_init_va");
+
+        MOCKER_CPP(&UbMemSymmetricMemory::InitSymmetricVa).stubs().will(returnValue(HCCL_E_INTERNAL));
+        MOCKER_CPP(&UbMemSymmetricMemory::FinalizeSymmetricVa).stubs();
+
+        EXPECT_EQ(memory.EnsureInit(), HCCL_E_INTERNAL);
+    }
+
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_EnsureInit_When_AgentInitFails_Expect_ReturnError)
+    {
+        CollComm collComm(nullptr, 0U, "ut_ensure_init_agent_fail", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+        const std::vector<uint32_t> ranks{0U, 2U};
+        UbMemSymmetricMemory memory(&collComm, reinterpret_cast<HcommTeamHandle>(TEST_WINDOW_BASE), 0U, ranks);
+        memory.agent_ = std::make_unique<UbMemSymmetricMemoryAgent>(nullptr, 0, 0U, ranks, 0U, "ut_ensure_init_agent");
+
+        MOCKER_CPP(&UbMemSymmetricMemory::InitSymmetricVa).stubs().will(returnValue(HCCL_SUCCESS));
+        MOCKER_CPP(&UbMemSymmetricMemoryAgent::Init).stubs().will(returnValue(HCCL_E_INTERNAL));
+        MOCKER_CPP(&UbMemSymmetricMemory::FinalizeSymmetricVa).stubs();
+
+        EXPECT_EQ(memory.EnsureInit(), HCCL_E_INTERNAL);
+    }
+
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_EnsureInit_When_GetAllMemberPidsFails_Expect_ReturnError)
+    {
+        CollComm collComm(nullptr, 0U, "ut_ensure_init_pids_fail", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+        const std::vector<uint32_t> ranks{0U, 2U};
+        UbMemSymmetricMemory memory(&collComm, reinterpret_cast<HcommTeamHandle>(TEST_WINDOW_BASE), 0U, ranks);
+        memory.agent_ = std::make_unique<UbMemSymmetricMemoryAgent>(nullptr, 0, 0U, ranks, 0U, "ut_ensure_init_pids");
+
+        MOCKER_CPP(&UbMemSymmetricMemory::InitSymmetricVa).stubs().will(returnValue(HCCL_SUCCESS));
+        MOCKER_CPP(&UbMemSymmetricMemoryAgent::Init).stubs().will(returnValue(HCCL_SUCCESS));
+        MOCKER_CPP(&UbMemSymmetricMemory::GetAllMemberPids).stubs().will(returnValue(HCCL_E_INTERNAL));
+        MOCKER_CPP(&UbMemSymmetricMemoryAgent::Finalize).stubs();
+        MOCKER_CPP(&UbMemSymmetricMemory::FinalizeSymmetricVa).stubs();
+
+        EXPECT_EQ(memory.EnsureInit(), HCCL_E_INTERNAL);
+    }
+
 } // namespace
 } // namespace hccl

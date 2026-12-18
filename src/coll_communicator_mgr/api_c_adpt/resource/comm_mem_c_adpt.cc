@@ -58,10 +58,10 @@ HcclResult HcclCommMemReg(HcclComm comm, const char* memTag, const CommMem* mem,
         HCCL_E_PARA);
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         auto* hcclComm = static_cast<hccl::hcclComm*>(comm);
         std::string commId = hcclComm->GetIdentifier();
-        HCCL_RUN_INFO("Entry-%s:comm[%s]", __func__, commId.c_str());
+        HCCL_RUN_INFO("Entry-%s:comm[%s]", func, commId.c_str());
         hccl::CollComm* collComm = hcclComm->GetCollComm();
         CHK_PTR_NULL(collComm);
         auto myRank = collComm->GetMyRank();
@@ -73,7 +73,7 @@ HcclResult HcclCommMemReg(HcclComm comm, const char* memTag, const CommMem* mem,
             ret != HCCL_SUCCESS, HCCL_ERROR("[HcclCommMemReg]Bind failed. memTag[%s], ret[%d]", memTag, ret), ret);
         HCCL_INFO("[HcclCommMemReg] success: raw handle[%p]", *memHandle);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     auto* hcclComm = static_cast<hccl::hcclComm*>(comm);
     CHK_PTR_NULL(hcclComm);

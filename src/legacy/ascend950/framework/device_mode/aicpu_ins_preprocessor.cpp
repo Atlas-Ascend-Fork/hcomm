@@ -134,10 +134,12 @@ void AicpuInsPreprocessor::AllocBcastPostCntNotify(std::vector<std::pair<QId, u3
 
     QueueBcastPostCntNotifyManager& bcastPostCntNotifyMgr = comm->GetBcastPostCntNotifyManager();
 
-    std::for_each(bcastPostCntNotifyReq.begin(), bcastPostCntNotifyReq.end(), [&bcastPostCntNotifyMgr](auto item) {
-        bcastPostCntNotifyMgr.ApplyFor(item.first, item.second);
-        HCCL_INFO("[AicpuInsPreprocessor::%s] qid[%u] topicId[%u]", __func__, item.first, item.second);
-    });
+    std::for_each(
+        bcastPostCntNotifyReq.begin(), bcastPostCntNotifyReq.end(),
+        [&bcastPostCntNotifyMgr, func = __func__](auto item) {
+            bcastPostCntNotifyMgr.ApplyFor(item.first, item.second);
+            HCCL_INFO("[AicpuInsPreprocessor::%s] qid[%u] topicId[%u]", func, item.first, item.second);
+        });
 
     HCCL_INFO("[AicpuInsPreprocessor::%s] end.", __func__);
 }
@@ -148,10 +150,12 @@ void AicpuInsPreprocessor::AllocWaitGroupCntNotify(std::vector<std::pair<QId, u3
 
     QueueWaitGroupCntNotifyManager& waitGroupCntNotifyMgr = comm->GetQueueWaitGroupCntNotifyManager();
 
-    std::for_each(waitGroupCntNotifyReq.begin(), waitGroupCntNotifyReq.end(), [&waitGroupCntNotifyMgr](auto item) {
-        waitGroupCntNotifyMgr.ApplyFor(item.first, item.second);
-        HCCL_INFO("[AicpuInsPreprocessor::%s] qid[%u] topicId[%u]", __func__, item.first, item.second);
-    });
+    std::for_each(
+        waitGroupCntNotifyReq.begin(), waitGroupCntNotifyReq.end(),
+        [&waitGroupCntNotifyMgr, func = __func__](auto item) {
+            waitGroupCntNotifyMgr.ApplyFor(item.first, item.second);
+            HCCL_INFO("[AicpuInsPreprocessor::%s] qid[%u] topicId[%u]", func, item.first, item.second);
+        });
 
     HCCL_INFO("[AicpuInsPreprocessor::%s] end.", __func__);
 }

@@ -15,6 +15,8 @@
 #define private public
 #define protected public
 #include "coll_service_device_mode.h"
+#include "queue_bcast_post_cnt_notify_manager.h"
+#include "queue_wait_group_cnt_notify_manager.h"
 #include "ccu_instruction_all_gather_mesh1d.h"
 #include "aicpu_res_package_helper.h"
 #include "alg_topo_package_helper.h"
@@ -214,4 +216,21 @@ TEST_F(AicpuInsPreprocessorTest, should_no_throw_when_calling_setAicpuResExisted
 
     aicpuInsPreprocessor.aicpuResExistedMap["test"] = true;
     EXPECT_NO_THROW(aicpuInsPreprocessor.SetAicpuResExisted("test"));
+}
+
+TEST_F(AicpuInsPreprocessorTest, should_no_throw_when_calling_allocBcastAndWaitGroupCntNotify)
+{
+    MOCKER_CPP(&QueueBcastPostCntNotifyManager::ApplyFor).expects(once()).with(mockcpp::any(), mockcpp::any());
+    MOCKER_CPP(&QueueWaitGroupCntNotifyManager::ApplyFor).expects(once()).with(mockcpp::any(), mockcpp::any());
+
+    CommunicatorImpl comm;
+    comm.queueBcastPostCntNotifyManager = std::make_unique<QueueBcastPostCntNotifyManager>();
+    comm.queueWaitGroupCntNotifyManager = std::make_unique<QueueWaitGroupCntNotifyManager>();
+    AicpuInsPreprocessor aicpuInsPreprocessor(&comm);
+
+    std::vector<std::pair<QId, u32>> bcastReq{{0, 1}};
+    std::vector<std::pair<QId, u32>> waitGroupReq{{0, 2}};
+    EXPECT_NO_THROW(aicpuInsPreprocessor.AllocBcastPostCntNotify(bcastReq));
+    EXPECT_NO_THROW(aicpuInsPreprocessor.AllocWaitGroupCntNotify(waitGroupReq));
+    GlobalMockObject::verify();
 }

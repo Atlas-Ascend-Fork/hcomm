@@ -85,7 +85,7 @@ void HcclCommDfx::AddTaskInfoCallbackLog(
     if (LIKELY(HcclCheckLogLevel(HCCL_LOG_INFO) == 0)) {
         return;
     }
-    auto logFn = [&handleMap](const std::shared_ptr<std::vector<Hccl::CcuProfilingInfo>>& info) {
+    auto logFn = [&handleMap, func = __func__](const std::shared_ptr<std::vector<Hccl::CcuProfilingInfo>>& info) {
         if (info == nullptr) {
             return;
         }
@@ -101,7 +101,7 @@ void HcclCommDfx::AddTaskInfoCallbackLog(
                     continue;
                 }
                 HCCL_INFO(
-                    "[%s]idx[%d]: channelId[%u], remoteRankId[%u], channelHandle[0x%lx]", __func__, idx,
+                    "[%s]idx[%d]: channelId[%u], remoteRankId[%u], channelHandle[0x%lx]", func, idx,
                     profInfo.channelId[idx], handleIt->second, profInfo.channelHandle[idx]);
             }
         }

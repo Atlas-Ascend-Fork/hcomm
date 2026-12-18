@@ -38,7 +38,7 @@ HcclResult HcclEngineCtxCreate(HcclComm comm, const char* ctxTag, CommEngine eng
         HCCL_E_PARA);
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         auto* hcclComm = static_cast<hccl::hcclComm*>(comm);
         hccl::CollComm* collComm = hcclComm->GetCollComm();
         CHK_PTR_NULL(collComm);
@@ -51,7 +51,7 @@ HcclResult HcclEngineCtxCreate(HcclComm comm, const char* ctxTag, CommEngine eng
         CHK_PRT_RET(
             ret != HCCL_SUCCESS,
             HCCL_ERROR(
-                "[%s] Failed to create CommEngineCtx with ctxTag[%s], engine[%s], ctx size[%llu], ret[%d]", __func__,
+                "[%s] Failed to create CommEngineCtx with ctxTag[%s], engine[%s], ctx size[%llu], ret[%d]", func,
                 ctxTagTmp, GetEnumToString(GetCommEngineStatusStrMap(), engine).c_str(),
                 static_cast<unsigned long long>(size), ret),
             ret);
@@ -60,7 +60,7 @@ HcclResult HcclEngineCtxCreate(HcclComm comm, const char* ctxTag, CommEngine eng
             GetEnumToString(GetCommEngineStatusStrMap(), engine).c_str(), static_cast<unsigned long long>(size), *ctx,
             hcclComm->GetIdentifier().c_str());
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
 
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
@@ -96,7 +96,7 @@ HcclResult HcclEngineCtxGet(HcclComm comm, const char* ctxTag, CommEngine engine
         HCCL_E_PARA);
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         auto* hcclComm = static_cast<hccl::hcclComm*>(comm);
         const std::string& commId = hcclComm->GetIdentifier();
         hccl::CollComm* collComm = hcclComm->GetCollComm();
@@ -110,11 +110,11 @@ HcclResult HcclEngineCtxGet(HcclComm comm, const char* ctxTag, CommEngine engine
         CHK_PRT_RET(
             ret != HCCL_SUCCESS,
             HCCL_WARNING(
-                "[%s] Unsuccessful in getting CommEngineCtx with ctxTag[%s], engine[%s], ret[%d]", __func__, ctxTagTmp,
+                "[%s] Unsuccessful in getting CommEngineCtx with ctxTag[%s], engine[%s], ret[%d]", func, ctxTagTmp,
                 GetEnumToString(GetCommEngineStatusStrMap(), engine).c_str(), ret),
             ret);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
 
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
@@ -151,7 +151,7 @@ HcclResult HcclEngineCtxCopy(
         HCCL_E_PARA);
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         auto* hcclComm = static_cast<hccl::hcclComm*>(comm);
         hccl::CollComm* collComm = hcclComm->GetCollComm();
         CHK_PTR_NULL(collComm);
@@ -167,16 +167,16 @@ HcclResult HcclEngineCtxCopy(
                 "[%s] Unsuccessful in copying CommEngineCtx with ctxTag[%s], engine[%s], size[%llu], "
                 "dstCtxOffset[%llu],"
                 " ret[%d]",
-                __func__, ctxTagTmp, GetEnumToString(GetCommEngineStatusStrMap(), engine).c_str(),
+                func, ctxTagTmp, GetEnumToString(GetCommEngineStatusStrMap(), engine).c_str(),
                 static_cast<unsigned long long>(size), static_cast<unsigned long long>(dstCtxOffset), ret),
             ret);
         HCCL_RUN_INFO(
-            "[%s] success, ctxTag[%s], engine[%s], srcCtx[%p], size[%llu], dstCtxOffset[%llu], group[%s]", __func__,
+            "[%s] success, ctxTag[%s], engine[%s], srcCtx[%p], size[%llu], dstCtxOffset[%llu], group[%s]", func,
             ctxTagTmp, GetEnumToString(GetCommEngineStatusStrMap(), engine).c_str(), srcCtx,
             static_cast<unsigned long long>(size), static_cast<unsigned long long>(dstCtxOffset),
             hcclComm->GetIdentifier().c_str());
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
 
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
@@ -211,7 +211,7 @@ HcclResult HcclEngineCtxDestroy(HcclComm comm, const char* ctxTag, CommEngine en
         HCCL_E_PARA);
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         auto* hcclComm = static_cast<hccl::hcclComm*>(comm);
         hccl::CollComm* collComm = hcclComm->GetCollComm();
         CHK_PTR_NULL(collComm);
@@ -223,14 +223,14 @@ HcclResult HcclEngineCtxDestroy(HcclComm comm, const char* ctxTag, CommEngine en
         CHK_PRT_RET(
             ret != HCCL_SUCCESS,
             HCCL_ERROR(
-                "[%s] Failed to destroy CommEngineCtx, ctxTag[%s], engine[%s], ret[%d]", __func__, ctxTagTmp,
+                "[%s] Failed to destroy CommEngineCtx, ctxTag[%s], engine[%s], ret[%d]", func, ctxTagTmp,
                 GetEnumToString(GetCommEngineStatusStrMap(), engine).c_str(), ret),
             ret);
         HCCL_RUN_INFO(
-            "[%s] success, ctxTag[%s], engine[%s], group[%s]", __func__, ctxTagTmp,
+            "[%s] success, ctxTag[%s], engine[%s], group[%s]", func, ctxTagTmp,
             GetEnumToString(GetCommEngineStatusStrMap(), engine).c_str(), hcclComm->GetIdentifier().c_str());
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
 
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);

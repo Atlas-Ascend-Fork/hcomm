@@ -67,9 +67,9 @@ HcclResult HcclRankGraphGetLinks(
     CHK_PTR_NULL(links);
     CHK_PTR_NULL(linkNum);
     HcclResult ret = HCCL_SUCCESS;
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         if (srcRank == dstRank) {
-            HCCL_ERROR("[%s] srcRank[%u] and dstRank[%u] is same", __func__, srcRank, dstRank);
+            HCCL_ERROR("[%s] srcRank[%u] and dstRank[%u] is same", func, srcRank, dstRank);
             return HCCL_E_PARA;
         }
         RankGraph* rankGraph = nullptr;
@@ -79,7 +79,7 @@ HcclResult HcclRankGraphGetLinks(
             "HcclRankGraphGetLinks success with netLayer[%u], srcRank[%u], dstRank[%u], output linkNum[%u]", netLayer,
             srcRank, dstRank, *linkNum);
         return HCCL_SUCCESS;
-    }());
+    }()));
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     HCCL_RUN_INFO(
         "Entry-%s: comm[%s], netLayer[%u], srcRank[%u], dstRank[%u]", __func__, hcclComm->GetIdentifier().c_str(),

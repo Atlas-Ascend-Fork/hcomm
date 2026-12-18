@@ -696,3 +696,100 @@ TEST_F(TestCpuThread, Ut_CpuThread_MiscAccessors_When_Normal_Expect_DefaultValue
     EXPECT_NO_THROW(thread.LaunchTask());
     EXPECT_NO_THROW(thread.TryLaunchTask());
 }
+
+static void SetupSupplementNotifyMocks(void* notifyBuf)
+{
+    MOCKER_CPP(&CpuThreadBase::ResolveDeviceLogicId).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&DpuShmemMgr::Free).stubs();
+    MOCKER_CPP(&DpuShmemMgr::Alloc).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&DpuShmemMgr::HostPtr).stubs().will(returnValue(notifyBuf));
+}
+
+TEST_F(TestCpuThread, Ut_CpuThread_SupplementNotify_When_MemsetFails_Expect_ReturnMemoryError)
+{
+    uint8_t dummyNotifyBuf[16]{};
+    CpuThread thread;
+    thread.dpuTaskPipe_ = std::make_unique<CpuTaskPipe>();
+
+    SetupSupplementNotifyMocks(dummyNotifyBuf);
+    // 桩日志自身依赖 DlogRecord→sal_memset→memset_s，mock memset_s 时须同步桩住 sal_memset 避免递归爆栈
+    MOCKER(sal_memset).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(memset_s).stubs().with(mockcpp::any()).will(returnValue(1));
+
+    EXPECT_EQ(HCCL_E_MEMORY, thread.SupplementNotify(4));
+    GlobalMockObject::verify();
+    thread.dpuTaskPipe_.reset();
+}
+
+static uint32_t g_stdThrowInvoked = 0U;
+
+static errno_t StubMemsetThrowStd(void* dest, size_t destMax, int c, size_t count)
+{
+    (void)dest;
+    (void)destMax;
+    (void)c;
+    (void)count;
+    ++g_stdThrowInvoked;
+    throw std::runtime_error("ut memset std exception");
+}
+
+TEST_F(TestCpuThread, Ut_CpuThread_SupplementNotify_When_StdExceptionThrown_Expect_ReturnInternalError)
+{
+    uint8_t dummyNotifyBuf[16]{};
+    CpuThread thread;
+    thread.dpuTaskPipe_ = std::make_unique<CpuTaskPipe>();
+    g_stdThrowInvoked = 0U;
+
+    SetupSupplementNotifyMocks(dummyNotifyBuf);
+    MOCKER(sal_memset).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(memset_s).stubs().will(invoke(StubMemsetThrowStd));
+
+    EXPECT_EQ(HCCL_E_INTERNAL, thread.SupplementNotify(4));
+    EXPECT_EQ(1U, g_stdThrowInvoked);
+    GlobalMockObject::verify();
+    thread.dpuTaskPipe_.reset();
+}
+
+static uint32_t g_unknownThrowInvoked = 0U;
+
+static errno_t StubMemsetThrowUnknown(void* dest, size_t destMax, int c, size_t count)
+{
+    (void)dest;
+    (void)destMax;
+    (void)c;
+    (void)count;
+    ++g_unknownThrowInvoked;
+    throw 1;
+}
+
+TEST_F(TestCpuThread, Ut_CpuThread_SupplementNotify_When_UnknownExceptionThrown_Expect_ReturnInternalError)
+{
+    uint8_t dummyNotifyBuf[16]{};
+    CpuThread thread;
+    thread.dpuTaskPipe_ = std::make_unique<CpuTaskPipe>();
+    g_unknownThrowInvoked = 0U;
+
+    SetupSupplementNotifyMocks(dummyNotifyBuf);
+    MOCKER(sal_memset).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(memset_s).stubs().will(invoke(StubMemsetThrowUnknown));
+
+    EXPECT_EQ(HCCL_E_INTERNAL, thread.SupplementNotify(4));
+    EXPECT_EQ(1U, g_unknownThrowInvoked);
+    GlobalMockObject::verify();
+    thread.dpuTaskPipe_.reset();
+}
+
+TEST_F(TestCpuThread, Ut_CpuThread_SupplementNotify_When_Normal_Expect_ReturnSuccess)
+{
+    uint8_t dummyNotifyBuf[16]{};
+    CpuThread thread;
+    thread.dpuTaskPipe_ = std::make_unique<CpuTaskPipe>();
+
+    SetupSupplementNotifyMocks(dummyNotifyBuf);
+    MOCKER_CPP(&CpuThread::SupplementNotifyIds).stubs();
+
+    EXPECT_EQ(HCCL_SUCCESS, thread.SupplementNotify(4));
+    EXPECT_EQ(4U, thread.notifyNum_);
+    GlobalMockObject::verify();
+    thread.dpuTaskPipe_.reset();
+}
