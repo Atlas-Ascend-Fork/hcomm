@@ -11,6 +11,9 @@
 # ccl_dpu 导出符号白名单
 {
 global:
+    # HcommChannelNotifyRecordOnThread、HcommChannelNotifyWaitOnThread、HcommCpuThreadNotifyWaitHook 供模拟器劫持，不得删除
+    HcommChannelNotifyRecordOnThread;
+    HcommChannelNotifyWaitOnThread;
     HcommCpuThreadNotifyWaitHook;
     RunDpuRpcSrvLaunch;
     RunDpuRpcSrvLaunchNew;
