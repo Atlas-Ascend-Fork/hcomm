@@ -102,6 +102,9 @@ HcclResult DpuTaskExceptionLite::HandleDpuTaskexception(CollCommAicpu* aicpuComm
 HcclResult DpuTaskExceptionLite::HandleDpuCq(CollCommAicpu* aicpuComm, const hccl::QueueDescriptor& cqDesc)
 {
     CHK_PTR_NULL(aicpuComm);
+    if (hcomm::GetTaskExceptionEnable() == false) {
+        return HCCL_SUCCESS;
+    }
     if (cqDesc.depth == 0) {
         return HCCL_SUCCESS; // 名片不可用，空转
     }
