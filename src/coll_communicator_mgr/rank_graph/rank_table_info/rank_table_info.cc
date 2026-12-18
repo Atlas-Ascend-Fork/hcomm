@@ -24,6 +24,23 @@
 
 namespace Hccl {
 
+bool RankTableInfo::HasLogicSuperPodId(u32* rankId, std::string* logicId) const
+{
+    for (const auto& rank : ranks) {
+        if (rank.logicSuperPodId.empty()) {
+            continue;
+        }
+        if (rankId != nullptr) {
+            *rankId = rank.rankId;
+        }
+        if (logicId != nullptr) {
+            *logicId = rank.logicSuperPodId;
+        }
+        return true;
+    }
+    return false;
+}
+
 HcclResult RankTableInfo::Check()
 {
     if (version != "2.0") {

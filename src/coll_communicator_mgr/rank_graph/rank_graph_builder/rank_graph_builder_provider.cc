@@ -124,51 +124,19 @@ namespace {
         return false;
     }
 
-    HcclResult ResolveLowestLayer(
-        const std::vector<hccl::RankLevelInfo>& levels, const RankGraphBuilder::LayerSelector& selector,
-        u32& lowestLayer)
+    u32 GetLowestLayer(const RankTableInfo& table)
     {
-        u32 availableLayers = 0;
-        for (const auto& level : levels) {
-            if (level.netLayer < MAX_NET_LAYER) {
-                availableLayers |= 1U << level.netLayer;
-            }
-        }
-        if (availableLayers == 0) {
-            return HCCL_SUCCESS;
-        }
-        u32 selectedLayers = 0;
-        CHK_RET(selector(availableLayers, selectedLayers));
-        for (lowestLayer = 0; lowestLayer < MAX_NET_LAYER; ++lowestLayer) {
-            if ((selectedLayers & (1U << lowestLayer)) != 0) {
-                break;
-            }
-        }
-        return HCCL_SUCCESS;
-    }
-
-    HcclResult GetLowestSelectedLayer(
-        const RankTableInfo& table, RankId myRank, const RankGraphBuilder::LayerSelector& selector, u32& lowestLayer)
-    {
-        lowestLayer = MAX_NET_LAYER;
-        if (!selector) {
-            // RootInfo 解析时 ReadLevelList 已校验层号严格递增，每个 rank 的首层就是其最低层。
-            for (const auto& rank : table.ranks) {
-                if (rank.rankLevelInfos.empty()) {
-                    continue;
-                }
+        u32 lowestLayer = MAX_NET_LAYER;
+        // RootInfo解析时ReadLevelList已校验层号严格递增，每个rank的首层就是其最低层。
+        for (const auto& rank : table.ranks) {
+            if (!rank.rankLevelInfos.empty()) {
                 lowestLayer = std::min(lowestLayer, rank.rankLevelInfos.front().netLayer);
                 if (lowestLayer == 0) {
                     break;
                 }
             }
-            return HCCL_SUCCESS;
         }
-
-        if (myRank < 0 || static_cast<size_t>(myRank) >= table.ranks.size()) {
-            return HCCL_SUCCESS;
-        }
-        return ResolveLowestLayer(table.ranks[myRank].rankLevelInfos, selector, lowestLayer);
+        return lowestLayer;
     }
 
     bool IsLogicSuperPodRankSequenceConsecutive(
@@ -297,14 +265,7 @@ HcclResult FindSuperPodLayer(const RankTableInfo& rankTable, const hccl::TopoInf
 
 HcclResult RewriteSuperPodNetInstId(RankTableInfo& rankTable, u32 physicalSuperPodLayer)
 {
-    bool hasLogicId = false;
-    for (const auto& rankInfo : rankTable.ranks) {
-        if (!rankInfo.logicSuperPodId.empty()) {
-            hasLogicId = true;
-            break;
-        }
-    }
-    if (!hasLogicId) {
+    if (!rankTable.HasLogicSuperPodId()) {
         return HCCL_SUCCESS;
     }
 
@@ -333,53 +294,35 @@ HcclResult RewriteSuperPodNetInstId(RankTableInfo& rankTable, u32 physicalSuperP
     return HCCL_SUCCESS;
 }
 
-HcclResult
-SetLogicSuperPodId(RankTableInfo& rankTable, const std::string& topoPath, RankId myRank, const char* netLayerExpression)
+HcclResult SetLogicSuperPodId(RankTableInfo& rankTable, const std::string& topoPath, RankId myRank)
 {
-    bool hasLogicId = false;
-    for (const auto& rankInfo : rankTable.ranks) {
-        if (!rankInfo.logicSuperPodId.empty()) {
-            hasLogicId = true;
-            break;
-        }
-    }
-    if (!hasLogicId) {
+    if (!rankTable.HasLogicSuperPodId()) {
         return HCCL_SUCCESS;
     }
 
-    RankGraphBuilder::LayerSelector selector;
-    if (netLayerExpression[0] != '\0') {
-        hccl::NetLayerSelection selection;
-        CHK_RET(hccl::ReadNetLayerSelection(netLayerExpression, selection));
-        selector = [selection](u32 available, u32& effective) {
-            return selection.Resolve(available, effective);
-        };
-    }
     CHK_RET(hccl::PhyTopoBuilder::GetInstance().Build(topoPath));
     std::shared_ptr<hccl::TopoInfo> topoInfo = hccl::PhyTopoBuilder::GetInstance().GetTopoInfo();
     if (topoInfo == nullptr) {
         HCCL_ERROR("[%s] GetTopoInfo returns nullptr, topoPath[%s]", __func__, topoPath.c_str());
         return HCCL_E_PTR;
     }
-    u32 lowestLayer = MAX_NET_LAYER;
-    CHK_RET(GetLowestSelectedLayer(rankTable, myRank, selector, lowestLayer));
+    u32 lowestLayer = GetLowestLayer(rankTable);
     std::unique_ptr<RankTableInfo> restoredTable;
     if (lowestLayer != MAX_NET_LAYER && hccl::PhyTopoBuilder::IsUbxClosSplit()) {
         // 350L 各 L0 mesh 组的 rank 数相同时，L1 会合入 L0，因此按建图后选用的最低层检查 rank ID 是否连续。
-        RankGraphBuilder physicalBuilder(selector);
+        RankGraphBuilder physicalBuilder;
         auto physicalGraph = physicalBuilder.Build(rankTable, topoPath, myRank);
         CHK_PTR_NULL(physicalGraph);
         restoredTable = physicalBuilder.GetRankTableInfo();
         CHK_PTR_NULL(restoredTable);
-        CHK_RET(GetLowestSelectedLayer(*restoredTable, myRank, selector, lowestLayer));
+        lowestLayer = GetLowestLayer(*restoredTable);
     }
 
     auto& table = restoredTable ? *restoredTable : rankTable;
     if (lowestLayer == MAX_NET_LAYER || !IsLogicSuperPodRankSequenceConsecutive(table, *topoInfo, lowestLayer)) {
         const char* reason = lowestLayer == MAX_NET_LAYER ? "no lowest network layer" : "non-consecutive rank IDs";
         HCCL_RUN_WARNING(
-            "[%s] ignore HCCL_LOGIC_SUPERPOD_ID for this communicator: %s, rank[%d], keep original rank table",
-            __func__, reason, myRank);
+            "[%s] skip logical superpod splitting: %s, rank[%d], keep original rank table", __func__, reason, myRank);
         return HCCL_SUCCESS;
     }
 
@@ -387,12 +330,16 @@ SetLogicSuperPodId(RankTableInfo& rankTable, const std::string& topoPath, RankId
     HcclResult ret = FindSuperPodLayer(rankTable, *topoInfo, physicalSuperPodLayer);
     if (ret == HCCL_E_NOT_SUPPORT) {
         // 最底层就是跨超网络，无法确定物理超节点层，保留原表。
-        HCCL_WARNING("[%s] inter layer is the lowest layer, keep original table and skip rewrite", __func__);
+        HCCL_WARNING(
+            "[%s] skip logical superpod splitting: lowest layer connects superpods, rank[%d], keep original rank table",
+            __func__, myRank);
         return HCCL_SUCCESS;
     }
     if (ret == HCCL_E_NOT_FOUND) {
         // 所有rank都没有网络层配置，保留原表。
-        HCCL_WARNING("[%s] no net layer registered in table, keep original table and skip rewrite", __func__);
+        HCCL_WARNING(
+            "[%s] skip logical superpod splitting: no network layer registered, rank[%d], keep original rank table",
+            __func__, myRank);
         return HCCL_SUCCESS;
     }
     // 如果要拆分的 L1 已经合入 L0，就在 L0 改写实例 ID。
@@ -457,8 +404,9 @@ namespace {
 
     // 默认和显式选层共用一次构造、构图和结果发布，仅策略不同。
     template <typename BuildFunc>
-    HcclResult
-    RunBuild(const char* funcName, BuildFunc&& buildFunc, RankGraphBuildResult& result, const char* netLayerExpression)
+    HcclResult RunBuild(
+        const char* funcName, BuildFunc&& buildFunc, RankGraphBuildResult& result, const char* netLayerExpression,
+        bool ignoreNetLayerSelection = false)
     {
         try {
             CHK_PTR_NULL(netLayerExpression);
@@ -468,7 +416,7 @@ namespace {
                 CHK_RET(hccl::ReadNetLayerSelection(netLayerExpression, selection));
             }
             RankGraphBuilder::LayerSelector selector;
-            if (selection.GetMode() != hccl::NetLayerSelectionMode::DEFAULT) {
+            if (!ignoreNetLayerSelection && selection.GetMode() != hccl::NetLayerSelectionMode::DEFAULT) {
                 // 按值保存策略，在读取真实候选层后解析，不重新读取环境。
                 selector = [selection](u32 available, u32& effective) {
                     return selection.Resolve(available, effective);
@@ -506,10 +454,10 @@ namespace {
 
     std::unique_ptr<RankGraph> BuildRankGraphWithLogicSuperPodId(
         RankGraphBuilder& rankGraphBuilder, const RankTableInfo& rankTable, const std::string& topoPath, RankId myRank,
-        const char* netLayerExpression, HcclResult& logicRet)
+        HcclResult& logicRet)
     {
         RankTableInfo inputTable = rankTable;
-        logicRet = SetLogicSuperPodId(inputTable, topoPath, myRank, netLayerExpression);
+        logicRet = SetLogicSuperPodId(inputTable, topoPath, myRank);
         if (logicRet != HCCL_SUCCESS) {
             HCCL_ERROR("[%s] SetLogicSuperPodId failed, myRank[%d], ret[%d]", __func__, myRank, logicRet);
             return nullptr;
@@ -521,27 +469,19 @@ namespace {
         const RankTableInfo& rankTable, const std::string& topoPath, RankId myRank, const char* netLayerExpression,
         RankGraphBuildResult& result)
     {
-        bool needsLogicSuperPodRewrite = false;
-        if (rankTable.GetSource() == RankTableSource::ROOTINFO) {
-            for (const auto& rankInfo : rankTable.ranks) {
-                if (!rankInfo.logicSuperPodId.empty()) {
-                    needsLogicSuperPodRewrite = true;
-                    break;
-                }
-            }
-        }
+        // 域内有逻辑超节点ID就忽略选层。
+        const bool hasLogicSuperPodId
+            = rankTable.GetSource() == RankTableSource::ROOTINFO && rankTable.HasLogicSuperPodId();
         HcclResult logicRet = HCCL_SUCCESS;
         HcclResult ret = RunBuild(
             __func__,
-            [&rankTable, &topoPath, myRank, needsLogicSuperPodRewrite, &logicRet,
-             netLayerExpression](RankGraphBuilder& rankGraphBuilder) {
-                if (needsLogicSuperPodRewrite) {
-                    return BuildRankGraphWithLogicSuperPodId(
-                        rankGraphBuilder, rankTable, topoPath, myRank, netLayerExpression, logicRet);
+            [&rankTable, &topoPath, myRank, hasLogicSuperPodId, &logicRet](RankGraphBuilder& rankGraphBuilder) {
+                if (hasLogicSuperPodId && rankTable.rankCount > 1) {
+                    return BuildRankGraphWithLogicSuperPodId(rankGraphBuilder, rankTable, topoPath, myRank, logicRet);
                 }
                 return rankGraphBuilder.Build(rankTable, topoPath, myRank);
             },
-            result, netLayerExpression);
+            result, netLayerExpression, hasLogicSuperPodId);
         return (logicRet != HCCL_SUCCESS) ? logicRet : ret;
     }
 
@@ -564,6 +504,15 @@ namespace {
         try {
             CHK_PTR_NULL(netLayerExpression);
             if (netLayerExpression[0] == '\0') {
+                return parent.CreateSubRankGraph(rankIds, result);
+            }
+            if (parent.HasLogicSuperPodSplit()) {
+                hccl::NetLayerSelection selection;
+                CHK_RET(hccl::ReadNetLayerSelection(netLayerExpression, selection));
+                HCCL_RUN_WARNING(
+                    "[%s] parent communicator was split by logical superpod ID; "
+                    "ignoring hcclUseNetLayer for this subcommunicator.",
+                    __func__);
                 return parent.CreateSubRankGraph(rankIds, result);
             }
             u32 available = 0;

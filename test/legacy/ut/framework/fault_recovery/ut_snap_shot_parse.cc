@@ -200,27 +200,32 @@ TEST_F(SnapShotParserTest, Ut_ConfigSnapshot_When_GraphInitialized_Expect_Replay
         const char* expression;
         std::set<u32> expected;
         const char* savedExpression;
-    } cases[]
-        = {{"", {0, 1, 2}, ""}, {"0", {0}, "0"}, {"2", {2}, "2"}, {"not(0)", {1, 2}, "1,2"}, {"0,2", {0, 2}, "0,2"}};
+        bool selectionIgnored = false;
+    } cases[] = {
+        {"", {0, 1, 2}, ""},       {"0", {0}, "0"},        {"2", {2}, "2"},
+        {"not(0)", {1, 2}, "1,2"}, {"0,2", {0, 2}, "0,2"}, {"not(0)", {0, 1, 2}, "", true},
+    };
     for (bool subComm : {false, true}) {
         for (const auto& item : cases) {
             SCOPED_TRACE(subComm);
             SCOPED_TRACE(item.expression);
+            SCOPED_TRACE(item.selectionIgnored);
             CommunicatorImpl comm{};
             comm.myRank = 0;
             HcclCommConfigInit(&comm.config);
             ASSERT_EQ(EOK, strcpy_s(comm.config.hcclUseNetLayer, sizeof(comm.config.hcclUseNetLayer), item.expression));
             RankGraphBuildResult built{};
-            HcclCommConfig parentConfig{};
-            HcclCommConfigInit(&parentConfig);
+            HcclCommConfig defaultConfig{};
+            HcclCommConfigInit(&defaultConfig);
+            const auto& buildConfig = item.selectionIgnored ? defaultConfig : comm.config;
             ASSERT_EQ(
                 HCCL_SUCCESS, bridge->recoverBuild(
                                   RankTableInfo(ranks), topo, 0, false,
-                                  subComm ? parentConfig.hcclUseNetLayer : comm.config.hcclUseNetLayer, built));
+                                  subComm ? defaultConfig.hcclUseNetLayer : buildConfig.hcclUseNetLayer, built));
             const auto parent = built.rankGraph;
             if (subComm) {
                 std::unique_ptr<RankGraph> child;
-                ASSERT_EQ(HCCL_SUCCESS, bridge->createSubGraph(*parent, {0, 1}, comm.config.hcclUseNetLayer, child));
+                ASSERT_EQ(HCCL_SUCCESS, bridge->createSubGraph(*parent, {0, 1}, buildConfig.hcclUseNetLayer, child));
                 comm.rankSize = child->GetRankSize();
                 ASSERT_EQ(HCCL_SUCCESS, comm.InitRankGraph(child));
             } else {
@@ -228,6 +233,9 @@ TEST_F(SnapShotParserTest, Ut_ConfigSnapshot_When_GraphInitialized_Expect_Replay
                     HCCL_SUCCESS,
                     comm.InitRankGraph(
                         std::move(built.rankGraph), std::move(built.rankTableInfo), std::move(built.topoInfo)));
+            }
+            if (item.selectionIgnored) {
+                EXPECT_FALSE(comm.rankGraph->GetBuildLayerSelection().has_value());
             }
             EXPECT_STREQ(item.savedExpression, comm.config.hcclUseNetLayer);
             BinaryStream stream;

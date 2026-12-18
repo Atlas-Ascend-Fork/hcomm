@@ -828,15 +828,30 @@ NetLayerCheckInfo RankInfoDetectService::GetNetLayerCheckResult() const
 {
     NetLayerCheckInfo summary;
     summary.version = NetLayerCheckInfo::VERSION;
+    bool hasLogicSuperPodId = false;
+    u32 logicIdRank = 0;
+    std::string logicSuperPodId;
     for (const auto& entry : netLayerCheckInfos_) {
-        summary.explicitSelection |= entry.second.explicitSelection;
-        if (entry.second.result != HCCL_SUCCESS) {
+        if (summary.explicitSelection == 0 && entry.second.explicitSelection != 0) {
+            summary.explicitSelection = 1;
+            hasLogicSuperPodId = rankTable_.HasLogicSuperPodId(&logicIdRank, &logicSuperPodId);
+        }
+        if (entry.second.result != HCCL_SUCCESS
+            && !(hasLogicSuperPodId && entry.second.explicitSelection != 0 && entry.second.result == HCCL_E_PARA)) {
             summary.result = entry.second.result == HCCL_E_NOT_SUPPORT ? HCCL_E_NOT_SUPPORT : HCCL_E_PARA;
             HCCL_ERROR(
                 "[NetLayerConsistency] invalid selection report, rank[%u], result[%u]", entry.first,
                 entry.second.result);
             return summary;
         }
+    }
+    if (hasLogicSuperPodId) {
+        HCCL_RUN_WARNING(
+            "[NetLayerConsistency] HCCL_LOGIC_SUPERPOD_ID is configured, rank[%u], logicSuperPodId[%s]; "
+            "ignoring HCCL_USE_NET_LAYER/hcclUseNetLayer for this communicator.",
+            logicIdRank, logicSuperPodId.c_str());
+        summary.explicitSelection = 0;
+        return summary;
     }
     // 全部未配置时保持原行为，不额外限制异构 rank 的候选层集合。
     if (summary.explicitSelection == 0) {

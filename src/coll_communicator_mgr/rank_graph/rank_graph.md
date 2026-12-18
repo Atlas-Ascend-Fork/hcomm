@@ -257,4 +257,6 @@ hccl::RankGraph::GetReachableRanksPerProtocol（默认实现，rank_graph_base.h
 4. graph.h 已迁至 hccl:: 命名空间，legacy 侧改名为 graph_legacy950.h（guard GRAPH_LEGACY950_H），全仓唯一 graph.h 为本模块版本，不再存在同名同 guard 镜像。
 5. Link::GetLinkProtocols 返回 const 引用：符号仅本仓包内消费（host+aicpu 全量重编同包发布）；mangled name 不变，调用约定由 sret 变为寄存器返回。
 6. net_instance.cc / rank_graph.cc 存量均超 500 行：新增代码为所在类方法实现，与老路径同文件对照检视，拆分计划另立独立重构任务。
-7. 通过 RootInfo 建域并配置 `HCCL_LOGIC_SUPERPOD_ID` 时，HCOMM 只检查通信域选用的最低网络层上由 `topo_type=1DMESH` 的边构成的实例。同一实例中分到同一逻辑超节点的 rank ID 必须连续。如果找不到最低层，或这些 rank ID 不连续，HCOMM 会打印告警，跳过拆分，按原拓扑继续建域。
+7. 对于多 rank 通信域，HCOMM 在拆分逻辑超节点前检查 rank ID 的连续性。检查范围为 rank 表最低网络层上由 `topo_type=1DMESH` 的边构成的实例，显式选层不影响检查范围。同一实例中分到同一逻辑超节点的 rank ID 必须连续。如果找不到最低层或这些 rank ID 不连续，HCOMM 会打印告警，跳过拆分，按原拓扑继续建域。
+8. 通过单 root 方式创建通信域时，只要任一 rank 配置了有效的 `HCCL_LOGIC_SUPERPOD_ID`，全域就会忽略通过语法校验的 `hcclUseNetLayer` 或 `HCCL_USE_NET_LAYER` 选层请求，并打印告警。即使只有一个 rank 或因拓扑限制跳过拆分，选层也不会重新生效。
+9. 若父域已按逻辑超节点 ID 拆分，子域继承父域分组。此时，HCOMM 会忽略子域中通过语法校验的 `hcclUseNetLayer` 请求，并打印告警。

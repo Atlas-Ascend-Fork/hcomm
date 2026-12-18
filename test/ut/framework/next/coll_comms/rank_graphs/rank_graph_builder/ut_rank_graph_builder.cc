@@ -2036,7 +2036,9 @@ TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_L0FullmeshRankIdsHaveGap_Ex
 
     RankGraphBuildResult withoutLayer0;
     ASSERT_EQ(bridge->buildFromRankTable(table, topoPath_, RANK_0, "1,2", withoutLayer0), HCCL_SUCCESS);
-    EXPECT_EQ(withoutLayer0.rankTableInfo.logicSuperPodSplitLayer, TARGET_LAYER);
+    EXPECT_EQ(withoutLayer0.rankTableInfo.logicSuperPodSplitLayer, MAX_NET_LAYER);
+    ASSERT_NE(withoutLayer0.rankGraph, nullptr);
+    EXPECT_EQ(withoutLayer0.rankGraph->GetLevels(RANK_0), built.rankGraph->GetLevels(RANK_0));
 }
 
 TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_GapSpansL0NetInstances_Expect_Success)
@@ -2063,7 +2065,7 @@ TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_GapSpansL0TopoInstances_Exp
     topo.edges.at(0).back().topoInstId = 1;
     ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, topo));
 
-    EXPECT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0, ""), HCCL_SUCCESS);
+    EXPECT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0), HCCL_SUCCESS);
     EXPECT_EQ(table.logicSuperPodSplitLayer, TARGET_LAYER);
 }
 
@@ -2080,12 +2082,12 @@ TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_L0ChainHasMeshLabelAndGap_E
     ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, topo));
 
     ASSERT_EQ(hccl::PhyTopoBuilder::GetInstance().Build(topoPath_), HCCL_SUCCESS);
-    ASSERT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0, ""), HCCL_SUCCESS);
+    ASSERT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0), HCCL_SUCCESS);
     EXPECT_EQ(table.logicSuperPodSplitLayer, MAX_NET_LAYER);
     EXPECT_TRUE(table.logicSuperPodGroupIds.empty());
 }
 
-TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_L1FullmeshHasGap_Expect_SkipOnlyWhenLowestSelected)
+TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_L1FullmeshHasGap_Expect_DefaultLayersForRewrite)
 {
     constexpr u32 interLayer = 3;
     auto table = MakeSuperpodTable({{RANK_0, "A"}, {RANK_2, "A"}}, interLayer);
@@ -2097,17 +2099,16 @@ TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_L1FullmeshHasGap_Expect_Ski
     ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, topo));
     const auto* bridge = GetRankGraphBuilderBridge();
     ASSERT_NE(bridge, nullptr);
-    for (const char* selection : {"", "1,3", "not(0)"}) {
+    for (const char* selection : {"", "1,3", "not(0)", "2"}) {
         SCOPED_TRACE(selection);
         RankGraphBuildResult built;
         ASSERT_EQ(bridge->buildFromRankTable(table, topoPath_, RANK_0, selection, built), HCCL_SUCCESS);
         ASSERT_NE(built.rankGraph, nullptr);
-        const bool hasLayer0 = selection[0] == '\0';
-        EXPECT_EQ(built.rankTableInfo.logicSuperPodSplitLayer, hasLayer0 ? TARGET_LAYER : MAX_NET_LAYER);
-        const auto* instance = built.rankGraph->GetNetInstanceByNetInstId(
-            TARGET_LAYER, hasLayer0 ? TARGET_INST_ID + "_A" : TARGET_INST_ID);
+        EXPECT_EQ(built.rankTableInfo.logicSuperPodSplitLayer, TARGET_LAYER);
+        EXPECT_FALSE(built.rankGraph->GetBuildLayerSelection().has_value());
+        const auto* instance = built.rankGraph->GetNetInstanceByNetInstId(TARGET_LAYER, TARGET_INST_ID + "_A");
         ASSERT_NE(instance, nullptr);
-        EXPECT_EQ(instance->GetRankSize(), hasLayer0 ? 2u : 4u);
+        EXPECT_EQ(instance->GetRankSize(), 2u);
     }
 }
 
@@ -2122,7 +2123,7 @@ TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_350LMergesSymmetricGroups_E
     ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, topo));
 
     auto table = MakeSuperpodTable({{RANK_0, "A"}, {RANK_1, "A"}, {RANK_2, "B"}, {RANK_3, "B"}}, interLayer);
-    ASSERT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0, ""), HCCL_SUCCESS);
+    ASSERT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0), HCCL_SUCCESS);
     ASSERT_TRUE(hccl::PhyTopoBuilder::IsUbxClosSplit());
     EXPECT_EQ(table.logicSuperPodSplitLayer, 0U);
     for (const auto& rank : table.ranks) {
@@ -2134,7 +2135,7 @@ TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_350LMergesSymmetricGroups_E
     }
 
     auto gap = MakeSuperpodTable({{RANK_0, "A"}, {RANK_2, "A"}}, interLayer);
-    ASSERT_EQ(SetLogicSuperPodId(gap, topoPath_, RANK_0, "not(0)"), HCCL_SUCCESS);
+    ASSERT_EQ(SetLogicSuperPodId(gap, topoPath_, RANK_0), HCCL_SUCCESS);
     EXPECT_EQ(gap.logicSuperPodSplitLayer, MAX_NET_LAYER);
     EXPECT_TRUE(gap.logicSuperPodGroupIds.empty());
     EXPECT_EQ(gap.ranks[RANK_0].logicSuperPodId, "A");
@@ -2174,7 +2175,7 @@ TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_350LMeshGroupsHaveDifferent
         ranks.push_back(std::move(rank));
     }
     auto table = test::MakeRankTable(ranks);
-    ASSERT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0, ""), HCCL_SUCCESS);
+    ASSERT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0), HCCL_SUCCESS);
     ASSERT_TRUE(hccl::PhyTopoBuilder::IsUbxClosSplit());
     EXPECT_EQ(table.logicSuperPodSplitLayer, TARGET_LAYER);
     const std::map<RankId, std::string> expectedGroups
@@ -2236,7 +2237,7 @@ TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_RankTableStartsAtL1Fullmesh
         edge.topoType = Hccl::TopoType::MESH_1D;
     }
     ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, topo));
-    ASSERT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0, ""), HCCL_SUCCESS);
+    ASSERT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0), HCCL_SUCCESS);
     EXPECT_EQ(table.logicSuperPodSplitLayer, MAX_NET_LAYER);
     EXPECT_TRUE(table.logicSuperPodGroupIds.empty());
     EXPECT_EQ(table.ranks[RANK_0].rankLevelInfos.front().netInstId, TARGET_INST_ID);
@@ -2246,24 +2247,14 @@ TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_NoLowestLayer_Expect_Origin
 {
     auto table = MakeSuperpodTable({{RANK_0, "A"}, {RANK_2, "B"}});
     ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, MakeSuperpodTopo()));
-    const auto expectSkip = [&](RankId myRank, const char* selection) {
-        SCOPED_TRACE(testing::Message() << "myRank=" << myRank << ", selection=" << selection);
-        EXPECT_EQ(SetLogicSuperPodId(table, topoPath_, myRank, selection), HCCL_SUCCESS);
-        EXPECT_EQ(table.ranks[RANK_0].logicSuperPodId, "A");
-        EXPECT_EQ(table.ranks[RANK_2].logicSuperPodId, "B");
-        EXPECT_TRUE(table.logicSuperPodGroupIds.empty());
-        EXPECT_EQ(table.logicSuperPodSplitLayer, MAX_NET_LAYER);
-    };
-
-    expectSkip(static_cast<RankId>(table.rankCount), "1");
-    table.ranks[RANK_0].rankLevelInfos.clear();
-    expectSkip(RANK_0, "1");
-    ASSERT_GT(table.ranks[RANK_2].rankLevelInfos.size(), TARGET_LAYER);
-    EXPECT_EQ(table.ranks[RANK_2].rankLevelInfos[TARGET_LAYER].netInstId, TARGET_INST_ID);
     for (auto& rank : table.ranks) {
         rank.rankLevelInfos.clear();
     }
-    expectSkip(RANK_0, "");
+    EXPECT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0), HCCL_SUCCESS);
+    EXPECT_EQ(table.ranks[RANK_0].logicSuperPodId, "A");
+    EXPECT_EQ(table.ranks[RANK_2].logicSuperPodId, "B");
+    EXPECT_TRUE(table.logicSuperPodGroupIds.empty());
+    EXPECT_EQ(table.logicSuperPodSplitLayer, MAX_NET_LAYER);
 }
 
 TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_L0ClosThroughFabricHasGap_Expect_Success)
@@ -2278,7 +2269,7 @@ TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_L0ClosThroughFabricHasGap_E
     }
     ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, topo));
 
-    EXPECT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0, ""), HCCL_SUCCESS);
+    EXPECT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0), HCCL_SUCCESS);
     EXPECT_EQ(table.logicSuperPodSplitLayer, TARGET_LAYER);
 }
 
@@ -2346,6 +2337,68 @@ TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_RootInfoWithoutLogicId_Expe
         EXPECT_EQ(built.rankTableInfo.ranks[i].rankLevelInfos[1].netInstId, TARGET_INST_ID);
         EXPECT_TRUE(built.rankTableInfo.ranks[i].logicSuperPodId.empty());
     }
+}
+
+TEST_F(SetLogicSuperPodIdTest, SingleRankWithLogicIdSkipsSplitAndIgnoresSelection)
+{
+    auto table = MakeSuperpodTable();
+    table.SetSource(RankTableSource::ROOTINFO);
+    table.rankCount = 1;
+    table.ranks.resize(1);
+    ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, MakeSuperpodTopo()));
+    const auto* bridge = GetRankGraphBuilderBridge();
+    ASSERT_NE(bridge, nullptr);
+
+    RankGraphBuildResult baseline;
+    ASSERT_EQ(bridge->buildFromRankTable(table, topoPath_, RANK_0, "", baseline), HCCL_SUCCESS);
+    ASSERT_NE(baseline.rankGraph, nullptr);
+
+    table.ranks.front().logicSuperPodId = "group_A";
+    RankGraphBuildResult built;
+    ASSERT_EQ(bridge->buildFromRankTable(table, topoPath_, RANK_0, "7", built), HCCL_SUCCESS);
+    ASSERT_NE(built.rankGraph, nullptr);
+    EXPECT_FALSE(built.rankGraph->GetBuildLayerSelection().has_value());
+    EXPECT_EQ(built.rankGraph->GetLevels(RANK_0), baseline.rankGraph->GetLevels(RANK_0));
+    EXPECT_EQ(built.rankTableInfo.logicSuperPodSplitLayer, MAX_NET_LAYER);
+}
+
+TEST_F(SetLogicSuperPodIdTest, RootInfoIgnoresSelectionForRankOutsideLogicalGroupAndItsSubdomains)
+{
+    auto table = MakeSuperpodTable({{RANK_0, "A"}, {RANK_1, "A"}});
+    table.SetSource(RankTableSource::ROOTINFO);
+    ASSERT_NO_FATAL_FAILURE(WriteTopoFile(topoPath_, MakeSuperpodTopo()));
+    const auto* bridge = GetRankGraphBuilderBridge();
+    ASSERT_NE(bridge, nullptr);
+
+    RankGraphBuildResult baseline;
+    RankGraphBuildResult built;
+    ASSERT_EQ(bridge->buildFromRankTable(table, topoPath_, RANK_2, "", baseline), HCCL_SUCCESS);
+    EXPECT_EQ(bridge->buildFromRankTable(table, topoPath_, RANK_2, nullptr, built), HCCL_E_PTR);
+    EXPECT_EQ(bridge->buildFromRankTable(table, topoPath_, RANK_2, "x", built), HCCL_E_PARA);
+    ASSERT_EQ(bridge->buildFromRankTable(table, topoPath_, RANK_2, "2", built), HCCL_SUCCESS);
+    ASSERT_NE(baseline.rankGraph, nullptr);
+    ASSERT_NE(built.rankGraph, nullptr);
+    EXPECT_EQ(built.rankGraph->GetLevels(RANK_2), baseline.rankGraph->GetLevels(RANK_2));
+    EXPECT_EQ(built.rankTableInfo.logicSuperPodGroupIds, baseline.rankTableInfo.logicSuperPodGroupIds);
+    EXPECT_TRUE(built.rankGraph->GetPaths(TARGET_LAYER, RANK_2, RANK_0).empty());
+    EXPECT_FALSE(built.rankGraph->GetPaths(INTER_LAYER, RANK_2, RANK_0).empty());
+
+    std::unique_ptr<RankGraph> child;
+    std::unique_ptr<RankGraph> baselineChild;
+    ASSERT_EQ(bridge->createSubGraph(*baseline.rankGraph, {RANK_2, RANK_3}, "", baselineChild), HCCL_SUCCESS);
+    ASSERT_NE(baselineChild, nullptr);
+    EXPECT_EQ(bridge->createSubGraph(*built.rankGraph, {RANK_2, RANK_3}, "x", child), HCCL_E_PARA);
+    for (const char* selection : {"2", "3"}) {
+        SCOPED_TRACE(selection);
+        ASSERT_EQ(bridge->createSubGraph(*built.rankGraph, {RANK_2, RANK_3}, selection, child), HCCL_SUCCESS);
+        ASSERT_NE(child, nullptr);
+        EXPECT_EQ(child->GetLevels(0), baselineChild->GetLevels(0));
+        EXPECT_FALSE(child->GetPaths(TARGET_LAYER, 0, 1).empty());
+    }
+    std::unique_ptr<RankGraph> grandchild;
+    ASSERT_EQ(bridge->createSubGraph(*child, {0, 1}, "2", grandchild), HCCL_SUCCESS);
+    ASSERT_NE(grandchild, nullptr);
+    EXPECT_EQ(grandchild->GetLevels(0), child->GetLevels(0));
 }
 
 TEST_F(SetLogicSuperPodIdTest, Ut_LogicSuperPod_When_RecoveredFromSnapshot_Expect_SharedLowerLayerStillBlocked)
@@ -2812,7 +2865,7 @@ TEST_F(SetLogicSuperPodIdTest, Ut_Apply_When_TopoFileMissing_Expect_ErrorPropaga
     RankTableInfo table = MakeSuperpodTable({{RANK_0, "A"}, {RANK_1, "A"}});
     const RankTableInfo before = table;
 
-    EXPECT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0, ""), HCCL_E_PARA);
+    EXPECT_EQ(SetLogicSuperPodId(table, topoPath_, RANK_0), HCCL_E_PARA);
     EXPECT_EQ(table.ranks[0].rankLevelInfos[1].netInstId, before.ranks[0].rankLevelInfos[1].netInstId);
     EXPECT_FALSE(table.ranks[0].logicSuperPodId.empty()); // 未消费
     EXPECT_EQ(table.logicSuperPodSplitLayer, before.logicSuperPodSplitLayer);

@@ -40,6 +40,7 @@ public:
     bool detour = false;
     std::string Describe() const;
     void Dump() const;
+    bool HasLogicSuperPodId(u32* rankId = nullptr, std::string* logicId = nullptr) const;
     RankTableSource GetSource() const { return source_; }
     void SetSource(RankTableSource source) { source_ = source; }
     std::vector<char> GetUniqueId(bool isContainLocId) const; // 获取rankTable的字节流，供一致性校验crc时带localId使用

@@ -434,10 +434,13 @@ HcclResult RankInfoDetectClient::ConstructRankTable(RankTableInfo& localRankTabl
     CHK_RET(logicSuperPodConfig.Parse());
     const std::string& logicSuperPodId = logicSuperPodConfig.GetLogicSuperPodId();
 
-    // 单卡默认配置沿用快速路径；显式选层须读取实际层，不能用 layer 0 占位信息校验。
-    CHK_PRT_RET(
-        rankSize_ == 1 && netLayerSelection_.GetMode() == hccl::NetLayerSelectionMode::DEFAULT,
-        ConstructSingleRank(localRankTable), HCCL_SUCCESS);
+    // 单rank建域时，RankTable也要携带本rank的逻辑超节点ID，供root汇总。
+    if (rankSize_ == 1
+        && (!logicSuperPodId.empty() || netLayerSelection_.GetMode() == hccl::NetLayerSelectionMode::DEFAULT)) {
+        ConstructSingleRank(localRankTable);
+        localRankTable.ranks.front().logicSuperPodId = logicSuperPodId;
+        return HCCL_SUCCESS;
+    }
 
     // 1. 解析文件topoInfo.json
     std::string filePath = "/etc/hccl_rootinfo.json";
@@ -519,7 +522,7 @@ HcclResult RankInfoDetectClient::ConstructRankTable(RankTableInfo& localRankTabl
             "[%s][%s] errNo[0x%016llx] local rank table has no rank", LOG_KEYWORDS_INIT_GROUP.c_str(),
             LOG_KEYWORDS_RANKTABLE_CHECK.c_str(), HCOM_ERROR_CODE(HcclResult::HCCL_E_PARA)),
         HCCL_E_PARA);
-    // 逻辑超节点ID非空时随本地表上报，供建图入口在Build前做表侧改写；单rank不走本分支。
+    // 逻辑超节点ID非空时随本地表上报，供建图入口在Build前做表侧改写。
     if (!logicSuperPodId.empty()) {
         localRankTable.ranks[0].logicSuperPodId = logicSuperPodId;
     }
@@ -691,7 +694,7 @@ void RankInfoDetectClient::PrepareNetLayerCheck(const hccl::NewRankInfo& rankInf
     localNetLayerCheck_ = {};
     localNetLayerCheck_.version = NetLayerCheckInfo::VERSION;
     localNetLayerCheck_.explicitSelection = netLayerSelection_.GetMode() != hccl::NetLayerSelectionMode::DEFAULT;
-    u32 availableLayers = 0;
+    localAvailableLayers_ = 0;
     for (const auto& level : rankInfo.rankLevelInfos) {
         if (level.netLayer > hccl::MAX_VALUE_NETLAYER) {
             HCCL_ERROR(
@@ -700,19 +703,25 @@ void RankInfoDetectClient::PrepareNetLayerCheck(const hccl::NewRankInfo& rankInf
             localNetLayerCheck_.result = HCCL_E_PARA;
             return;
         }
-        availableLayers |= 1U << level.netLayer;
+        localAvailableLayers_ |= 1U << level.netLayer;
     }
-    localNetLayerCheck_.result = netLayerSelection_.Resolve(availableLayers, localNetLayerCheck_.layers);
-    if (localNetLayerCheck_.result != HCCL_SUCCESS) {
-        HCCL_ERROR(
-            "[NetLayerConsistency] cannot resolve selection, rank[%u], expression[%s], availableLayers[%s], result[%u]",
-            rankId_, netLayerSelection_.GetNormalizedExpression().c_str(),
-            hccl::NetLayerSelection::FormatLayers(availableLayers).c_str(), localNetLayerCheck_.result);
-    }
+    localNetLayerCheck_.result = netLayerSelection_.TryResolve(localAvailableLayers_, localNetLayerCheck_.layers);
 }
 
 HcclResult RankInfoDetectClient::VerifyNetLayerConsistency() const
 {
+    // root因逻辑超节点ID忽略选层后，本rank直接通过选层一致性校验，继续建域。
+    if (localNetLayerCheck_.explicitSelection != 0 && remoteNetLayerCheck_.result == HCCL_SUCCESS
+        && remoteNetLayerCheck_.explicitSelection == 0 && rankTable_.HasLogicSuperPodId()) {
+        // root已打印全域告警，其他请求选层的rank在本地记录被忽略的表达式。
+        if (rankId_ != rootRankId_) {
+            HCCL_RUN_WARNING(
+                "[NetLayerConsistency] HCCL_LOGIC_SUPERPOD_ID is configured; "
+                "ignoring net layer selection[%s], rank[%u].",
+                netLayerSelection_.GetNormalizedExpression().c_str(), rankId_);
+        }
+        return HCCL_SUCCESS;
+    }
     if (remoteNetLayerCheck_.version == 0) {
         CHK_PRT_RET(
             localNetLayerCheck_.explicitSelection != 0,
@@ -731,13 +740,17 @@ HcclResult RankInfoDetectClient::VerifyNetLayerConsistency() const
             static_cast<HcclResult>(localNetLayerCheck_.result));
         return HCCL_SUCCESS;
     }
+    // 只有本rank选层失败且root拒绝建域时，才打印具体的选层失败原因。
+    if (localNetLayerCheck_.result == HCCL_E_PARA && remoteNetLayerCheck_.result == HCCL_E_PARA) {
+        netLayerSelection_.LogResolveFailure(localAvailableLayers_);
+    }
     CHK_PRT_RET(
         remoteNetLayerCheck_.result != HCCL_SUCCESS,
         HCCL_ERROR(
             "[NetLayerConsistency] initialization rejected, rank[%u], rankSize[%u], result[%u], "
-            "rootVersion[%u], localExplicit[%u], localLayers[%s], rootLayers[%s]",
+            "rootVersion[%u], localExplicit[%u], expression[%s], localLayers[%s], rootLayers[%s]",
             rankId_, rankSize_, remoteNetLayerCheck_.result, remoteNetLayerCheck_.version,
-            localNetLayerCheck_.explicitSelection,
+            localNetLayerCheck_.explicitSelection, netLayerSelection_.GetNormalizedExpression().c_str(),
             hccl::NetLayerSelection::FormatLayers(localNetLayerCheck_.layers).c_str(),
             hccl::NetLayerSelection::FormatLayers(remoteNetLayerCheck_.layers).c_str()),
         static_cast<HcclResult>(remoteNetLayerCheck_.result));

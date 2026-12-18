@@ -153,6 +153,8 @@ public:
     std::vector<char> GetPackedData(const std::vector<std::pair<u32, RankId>>& netLayerRankPairs) const;
     void Dump() const;
 
+    bool HasLogicSuperPodSplit() const { return logicSuperPodSplitEnabled_; }
+
     // 逻辑超节点拆分标记：建图入口在改写成功后调用，记录拆分层号与各rank的逻辑ID分组映射。
     void SetLogicSuperPodSplit(u32 logicSuperPodSplitLayer, const std::map<RankId, std::string>& logicSuperPodGroupIds)
     {
@@ -214,8 +216,7 @@ FindSuperPodLayer(const RankTableInfo& rankTable, const hccl::TopoInfo& topoInfo
 HcclResult RewriteSuperPodNetInstId(RankTableInfo& rankTable, u32 physicalSuperPodLayer);
 
 // 建图前查找物理超节点层，并按逻辑ID改写该层实例ID。
-HcclResult SetLogicSuperPodId(
-    RankTableInfo& rankTable, const std::string& topoPath, RankId myRank, const char* netLayerExpression);
+HcclResult SetLogicSuperPodId(RankTableInfo& rankTable, const std::string& topoPath, RankId myRank);
 
 std::shared_ptr<NetInstance> GetOrCreateNetInstance(
     u32 netLayer, const string& netInstId, NetType type, Level2Id2NetInst& netInsts, RankGraph* rankGraph);

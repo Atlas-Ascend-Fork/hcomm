@@ -70,6 +70,7 @@ public:
 
 private:
     hccl::NetLayerSelection netLayerSelection_{};
+    u32 localAvailableLayers_{0}; // 本rank选层前的可用网络层
     NetLayerCheckInfo localNetLayerCheck_{};
     NetLayerCheckInfo remoteNetLayerCheck_{};
     u32 devPhyId_{0};

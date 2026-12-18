@@ -1496,6 +1496,8 @@ static HcclResult SaveBuiltNetLayerConfig(const RankGraph& graph, HcclCommConfig
 {
     const auto& selection = graph.GetBuildLayerSelection();
     if (!selection.has_value()) {
+        // 清空建图时忽略的选层配置，避免故障恢复时重新选层。
+        config.hcclUseNetLayer[0] = '\0';
         return HCCL_SUCCESS;
     }
     if (selection->selectedLayers == 0 || (selection->selectedLayers >> MAX_NET_LAYER) != 0) {

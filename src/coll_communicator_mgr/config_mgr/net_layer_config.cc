@@ -185,37 +185,50 @@ void NetLayerSelection::Normalize()
     }
 }
 
-HcclResult NetLayerSelection::Resolve(uint32_t availableLayers, uint32_t& effectiveLayers) const
+HcclResult NetLayerSelection::TryResolve(uint32_t availableLayers, uint32_t& effectiveLayers) const
 {
-    if ((availableLayers >> MAX_NET_LAYER_COUNT) != 0) {
-        HCCL_ERROR(
-            "[NetLayerSelection][%s] invalid availableLayers[%s], supported layer count[%u]", __func__,
-            FormatLayers(availableLayers).c_str(), MAX_NET_LAYER_COUNT);
+    if ((availableLayers >> MAX_NET_LAYER_COUNT) != 0 || (requestedLayers_ & ~availableLayers) != 0) {
         return HCCL_E_PARA;
     }
     uint32_t resolved = availableLayers;
     if (mode_ != NetLayerSelectionMode::DEFAULT) {
-        // 正选、排除都要求所提层存在，不能用取交集静默忽略配置错误。
-        if ((requestedLayers_ & ~availableLayers) != 0) {
-            HCCL_ERROR(
-                "[NetLayerSelection][%s] requested layers are unavailable: expression[%s], requestedLayers[%s], "
-                "availableLayers[%s], missingLayers[%s]",
-                __func__, normalizedExpression_.c_str(), FormatLayers(requestedLayers_).c_str(),
-                FormatLayers(availableLayers).c_str(), FormatLayers(requestedLayers_ & ~availableLayers).c_str());
-            return HCCL_E_PARA;
-        }
         resolved = mode_ == NetLayerSelectionMode::INCLUDE ? requestedLayers_ : availableLayers & ~requestedLayers_;
         if (resolved == 0) {
-            HCCL_ERROR(
-                "[NetLayerSelection][%s] selection leaves no usable layer: expression[%s], requestedLayers[%s], "
-                "availableLayers[%s]",
-                __func__, normalizedExpression_.c_str(), FormatLayers(requestedLayers_).c_str(),
-                FormatLayers(availableLayers).c_str());
             return HCCL_E_PARA;
         }
     }
     effectiveLayers = resolved;
     return HCCL_SUCCESS;
+}
+
+HcclResult NetLayerSelection::Resolve(uint32_t availableLayers, uint32_t& effectiveLayers) const
+{
+    const HcclResult ret = TryResolve(availableLayers, effectiveLayers);
+    if (ret != HCCL_SUCCESS) {
+        LogResolveFailure(availableLayers);
+    }
+    return ret;
+}
+
+void NetLayerSelection::LogResolveFailure(uint32_t availableLayers) const
+{
+    if ((availableLayers >> MAX_NET_LAYER_COUNT) != 0) {
+        HCCL_ERROR(
+            "[NetLayerSelection][Resolve] invalid availableLayers[%s], supported layer count[%u]",
+            FormatLayers(availableLayers).c_str(), MAX_NET_LAYER_COUNT);
+    } else if ((requestedLayers_ & ~availableLayers) != 0) {
+        HCCL_ERROR(
+            "[NetLayerSelection][Resolve] requested layers are unavailable: expression[%s], requestedLayers[%s], "
+            "availableLayers[%s], missingLayers[%s]",
+            normalizedExpression_.c_str(), FormatLayers(requestedLayers_).c_str(),
+            FormatLayers(availableLayers).c_str(), FormatLayers(requestedLayers_ & ~availableLayers).c_str());
+    } else if (mode_ == NetLayerSelectionMode::EXCLUDE && requestedLayers_ == availableLayers) {
+        HCCL_ERROR(
+            "[NetLayerSelection][Resolve] selection leaves no usable layer: expression[%s], requestedLayers[%s], "
+            "availableLayers[%s]",
+            normalizedExpression_.c_str(), FormatLayers(requestedLayers_).c_str(),
+            FormatLayers(availableLayers).c_str());
+    }
 }
 
 // 已冻结配置与子域复用公共解析，不重新读取环境。

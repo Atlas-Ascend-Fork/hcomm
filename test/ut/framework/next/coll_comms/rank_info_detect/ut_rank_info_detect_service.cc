@@ -42,6 +42,9 @@
 
 using namespace Hccl;
 
+extern s32 log_level_get_stub();
+extern void log_level_set_stub(s32 logLevel);
+
 namespace {
 std::string g_serviceCapturedErrorCode;
 // RecvRemoteAgentIdStub 的序号计数器：按用例重置，避免用例顺序影响 agentId 取值
@@ -560,6 +563,60 @@ TEST_F(RankInfoDetectServiceTest, NetLayerCheckComparesAllRanksBeforeBroadcast)
     checks[0] = selected;
     checks.erase(1);
     EXPECT_EQ(rankInfoDetectService_->GetNetLayerCheckResult().result, HCCL_E_PARA);
+}
+
+TEST_F(RankInfoDetectServiceTest, LogicIdOnAnotherRankOverridesSelectionEvenIfLayerIsUnavailable)
+{
+    RankTableInfo local;
+    local.version = "1.0";
+    local.rankCount = 2;
+    hccl::NewRankInfo rank{};
+    rank.rankLevelInfos.emplace_back();
+    local.ranks.push_back(rank);
+    NetLayerCheckInfo defaultReport;
+    defaultReport.version = NetLayerCheckInfo::VERSION;
+    defaultReport.layers = 3;
+    auto selectedReport = defaultReport;
+    auto buildReport = [&](const NetLayerCheckInfo& report) {
+        BinaryStream stream;
+        EXPECT_EQ(local.GetBinStream(true, stream), HCCL_SUCCESS);
+        stream << rankInfoDetectService_->currentStep_;
+        report.Serialize(stream);
+        std::vector<char> bytes;
+        stream.Dump(bytes);
+        return bytes;
+    };
+    selectedReport.explicitSelection = 1;
+    for (const auto error : {HCCL_SUCCESS, HCCL_E_PARA}) {
+        SCOPED_TRACE(error);
+        for (const bool hasLogicId : {false, true}) {
+            SCOPED_TRACE(hasLogicId);
+            rankInfoDetectService_->rankTable_ = {};
+            rankInfoDetectService_->netLayerCheckInfos_.clear();
+            local.ranks[0].rankId = 0;
+            local.ranks[0].logicSuperPodId.clear();
+            selectedReport.result = error;
+            selectedReport.layers = error == HCCL_SUCCESS ? 2U : 0U;
+            auto selected = buildReport(selectedReport);
+            ASSERT_EQ(rankInfoDetectService_->ParseRankTable(selected, false), HCCL_SUCCESS);
+            local.ranks[0].rankId = 1;
+            local.ranks[0].logicSuperPodId = hasLogicId ? "A" : "";
+            auto logic = buildReport(defaultReport);
+            ASSERT_EQ(rankInfoDetectService_->ParseRankTable(logic, false), HCCL_SUCCESS);
+            const auto savedLevel = log_level_get_stub();
+            log_level_set_stub(DLOG_WARN);
+            testing::internal::CaptureStdout();
+            const auto summary = rankInfoDetectService_->GetNetLayerCheckResult();
+            const auto log = testing::internal::GetCapturedStdout();
+            log_level_set_stub(savedLevel);
+            EXPECT_EQ(log.find("[ERROR]") != std::string::npos, !hasLogicId) << log;
+            EXPECT_EQ(log.find("[WARNING]") != std::string::npos, hasLogicId) << log;
+            EXPECT_EQ(log.find("HCCL_LOGIC_SUPERPOD_ID is configured") != std::string::npos, hasLogicId) << log;
+            EXPECT_EQ(log.find("rank[1], logicSuperPodId[A]") != std::string::npos, hasLogicId) << log;
+            EXPECT_EQ(summary.result, hasLogicId ? HCCL_SUCCESS : HCCL_E_PARA);
+            EXPECT_EQ(summary.explicitSelection, hasLogicId ? 0U : 1U);
+        }
+    }
 }
 
 TEST_F(RankInfoDetectServiceTest, NetLayerCheckCollectsLocalFailureForBroadcast)

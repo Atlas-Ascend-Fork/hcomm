@@ -31,6 +31,8 @@ public:
     bool detour = false;
     std::string Describe() const;
     void Dump() const;
+    // 仅同步接口声明。legacy版RankTableInfo与新版内存布局不同，禁止用legacy版对象调用此接口。
+    bool HasLogicSuperPodId(u32* rankId = nullptr, std::string* logicId = nullptr) const;
     void Deserialize(const nlohmann::json& rankTableInfoJson, bool isCheck = true);
     vector<char> GetUniqueId(bool isContainLocId) const; // 获取rankTable的字节流，供一致性校验crc时带localId使用
     HcclResult GetBinStream(bool isContainLocId, BinaryStream& binaryStream) const;

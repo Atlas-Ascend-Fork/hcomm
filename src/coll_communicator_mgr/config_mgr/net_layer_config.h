@@ -35,8 +35,14 @@ public:
     static HcclResult Parse(const std::string& expression, NetLayerSelection& selection);
 
     // 掩码的第n位表示真实layer n；候选层由调用方验证，不在此判断连通性。
-    // 显式指定不存在层或结果为空时失败，effectiveLayers保持不变。
+    // 显式指定不存在层或结果为空时失败，打印错误原因，effectiveLayers保持不变。
     HcclResult Resolve(uint32_t availableLayers, uint32_t& effectiveLayers) const;
+
+    // 只计算有效层，不打印错误。RootInfo先上报结果，再由root决定是否使用选层。
+    HcclResult TryResolve(uint32_t availableLayers, uint32_t& effectiveLayers) const;
+
+    // 按可用层打印选层失败原因。
+    void LogResolveFailure(uint32_t availableLayers) const;
 
     // 子域只继承或收窄，不重新读取环境；value为固定32字节字段，nullptr表示继承。
     // parentLayers为父域已固化有效层，availableLayers来自父图；同域成员候选层一致。

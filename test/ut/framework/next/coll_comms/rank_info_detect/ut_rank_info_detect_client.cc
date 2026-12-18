@@ -57,6 +57,8 @@
 #include "orion_adapter_hccp.h"
 #include "json/json_api.h"
 
+extern s32 log_level_get_stub();
+extern void log_level_set_stub(s32 logLevel);
 extern "C" int TopoAddrInfoGetSize(int phyId, size_t* size);
 extern "C" int TopoAddrInfoGet(int phyId, char* rankInfo, size_t* bufSize);
 extern "C" int TopoAddrInfoGetTopoFilePath(int phyId, char* filePath, size_t bufSize);
@@ -664,6 +666,36 @@ TEST_F(RankInfoDetectClientTest, Ut_ConstructRankTable_When_SingleRankDiscoveryF
     EXPECT_EQ(defaultTable.ranks[0].rankLevelInfos[0].netLayer, 0U);
 }
 
+TEST_F(RankInfoDetectClientTest, SingleRankReportsLogicIdAndAcceptsIgnoredSelection)
+{
+    ::testing::FLAGS_gtest_death_test_style = "threadsafe";
+    EXPECT_EXIT(
+        {
+            ASSERT_EQ(setenv("HCCL_LOGIC_SUPERPOD_ID", "group_A", 1), 0);
+            auto& client = *rankInfoDetectClient_;
+            client.rankSize_ = 1;
+            hccl::NetLayerSelection selection;
+            ASSERT_EQ(hccl::NetLayerSelection::Parse("7", selection), HCCL_SUCCESS);
+            client.SetNetLayerSelection(selection);
+
+            RankTableInfo local;
+            ASSERT_EQ(client.ConstructRankTable(local), HCCL_SUCCESS);
+            ASSERT_EQ(local.ranks.size(), 1U);
+            const auto& rank = local.ranks.front();
+            EXPECT_EQ(rank.logicSuperPodId, "group_A");
+            ASSERT_EQ(rank.rankLevelInfos.size(), 1U);
+            EXPECT_EQ(rank.rankLevelInfos.front().netLayer, 0U);
+
+            client.PrepareNetLayerCheck(rank);
+            EXPECT_EQ(client.localNetLayerCheck_.result, HCCL_E_PARA);
+            client.rankTable_ = std::move(local);
+            client.remoteNetLayerCheck_ = {};
+            EXPECT_EQ(client.VerifyNetLayerConsistency(), HCCL_SUCCESS);
+            std::exit(::testing::Test::HasFailure() ? 1 : 0);
+        },
+        ::testing::ExitedWithCode(0), "");
+}
+
 TEST_F(RankInfoDetectClientTest, Ut_LogicSuperPod_When_MultiRankConfiguredOrUnset_Expect_IdCopiedToLocalTable)
 {
     ::testing::FLAGS_gtest_death_test_style = "threadsafe";
@@ -1090,6 +1122,85 @@ TEST_F(RankInfoDetectClientTest, NetLayerCheckRejectsMismatchAndLegacyRoot)
     remote = {};
     EXPECT_EQ(rankInfoDetectClient_->VerifyNetLayerConsistency(), HCCL_SUCCESS);
     local.result = HCCL_E_PARA;
+    EXPECT_EQ(rankInfoDetectClient_->VerifyNetLayerConsistency(), HCCL_E_PARA);
+}
+
+TEST_F(RankInfoDetectClientTest, NetLayerCheckLogsResolveFailureAfterRootRejection)
+{
+    hccl::NewRankInfo local{};
+    hccl::NetLayerSelection selection;
+    ASSERT_EQ(hccl::NetLayerSelection::Parse("not(0,1)", selection), HCCL_SUCCESS);
+    rankInfoDetectClient_->SetNetLayerSelection(selection);
+    for (u32 layer : {0U, 1U}) {
+        local.rankLevelInfos.emplace_back().netLayer = layer;
+        rankInfoDetectClient_->PrepareNetLayerCheck(local);
+        ASSERT_EQ(rankInfoDetectClient_->localNetLayerCheck_.result, HCCL_E_PARA);
+        rankInfoDetectClient_->remoteNetLayerCheck_ = rankInfoDetectClient_->localNetLayerCheck_;
+        testing::internal::CaptureStdout();
+        EXPECT_EQ(rankInfoDetectClient_->VerifyNetLayerConsistency(), HCCL_E_PARA);
+        const auto log = testing::internal::GetCapturedStdout();
+        constexpr char prefix[] = "[NetLayerSelection][Resolve]";
+        const auto first = log.find(prefix);
+        ASSERT_NE(first, std::string::npos) << log;
+        EXPECT_EQ(log.find(prefix, first + 1), std::string::npos) << log;
+        const auto reason = layer == 0 ? "missingLayers[1]" : "selection leaves no usable layer";
+        EXPECT_NE(log.find(reason), std::string::npos) << log;
+        EXPECT_NE(log.find(layer == 0 ? "availableLayers[0]" : "availableLayers[0,1]"), std::string::npos) << log;
+    }
+}
+
+TEST_F(RankInfoDetectClientTest, BroadcastLogicIdOverridesUnavailableLayer)
+{
+    hccl::NewRankInfo local{};
+    local.rankLevelInfos.emplace_back();
+    for (const char* expression : {"2", "not(0)"}) {
+        SCOPED_TRACE(expression);
+        hccl::NetLayerSelection selection;
+        ASSERT_EQ(hccl::NetLayerSelection::Parse(expression, selection), HCCL_SUCCESS);
+        rankInfoDetectClient_->SetNetLayerSelection(selection);
+        testing::internal::CaptureStdout();
+        rankInfoDetectClient_->PrepareNetLayerCheck(local);
+        const auto log = testing::internal::GetCapturedStdout();
+        EXPECT_EQ(log.find("[ERROR]"), std::string::npos) << log;
+        EXPECT_EQ(rankInfoDetectClient_->localNetLayerCheck_.explicitSelection, 1U);
+        EXPECT_EQ(rankInfoDetectClient_->localNetLayerCheck_.result, HCCL_E_PARA);
+    }
+
+    RankTableInfo table;
+    table.version = "1.0";
+    table.rankCount = 2;
+    table.ranks.push_back(local);
+    local.rankId = 1;
+    local.logicSuperPodId = "A";
+    table.ranks.push_back(local);
+    rankInfoDetectClient_->rankSize_ = table.rankCount;
+    // 本地rank为0，分别验证本地作为root和非root时的告警。
+    for (u32 rootRankId : {0U, 1U}) {
+        SCOPED_TRACE(rootRankId);
+        BinaryStream stream;
+        ASSERT_EQ(table.GetBinStream(true, stream), HCCL_SUCCESS);
+        stream << rankInfoDetectClient_->currentStep_ << rootRankId << std::string{};
+        std::vector<char> bytes;
+        stream.Dump(bytes);
+        ASSERT_EQ(rankInfoDetectClient_->ParseRankTable(bytes), HCCL_SUCCESS);
+        const auto savedLevel = log_level_get_stub();
+        log_level_set_stub(DLOG_WARN);
+        testing::internal::CaptureStdout();
+        EXPECT_EQ(rankInfoDetectClient_->VerifyNetLayerConsistency(), HCCL_SUCCESS);
+        const auto log = testing::internal::GetCapturedStdout();
+        log_level_set_stub(savedLevel);
+        EXPECT_EQ(log.find("[ERROR]"), std::string::npos) << log;
+        if (rootRankId == 0) {
+            EXPECT_EQ(log.find("[WARNING]"), std::string::npos) << log;
+        } else {
+            EXPECT_NE(log.find("[WARNING]"), std::string::npos) << log;
+            EXPECT_NE(log.find("HCCL_LOGIC_SUPERPOD_ID is configured"), std::string::npos) << log;
+            EXPECT_NE(log.find("ignoring net layer selection[not(0)], rank[0]"), std::string::npos) << log;
+        }
+    }
+
+    rankInfoDetectClient_->remoteNetLayerCheck_.version = NetLayerCheckInfo::VERSION;
+    rankInfoDetectClient_->remoteNetLayerCheck_.result = HCCL_E_PARA;
     EXPECT_EQ(rankInfoDetectClient_->VerifyNetLayerConsistency(), HCCL_E_PARA);
 }
 
