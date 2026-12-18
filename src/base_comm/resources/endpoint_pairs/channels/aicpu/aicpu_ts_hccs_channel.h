@@ -20,7 +20,6 @@
 #include "aicpu_ts_channel_entity.h"
 #include "channel_param.h"
 #include "buffer.h"
-#include "hccl_dispatcher_ctx.h"
 #include "rma_buffer.h"
 #include "hcomm_c_adpt.h"
 #include "../../../endpoints/aicputs_hccs_endpoint.h"
@@ -92,7 +91,6 @@ private:
     std::string socketTag_{};
     // for create TransportMem
     HcclDispatcher dispatcher_{nullptr}; // dispatcher放到最后析构
-    DispatcherCtxPtr dispatcherCtx_{nullptr};
     std::unique_ptr<hccl::NotifyPool> notifyPool_;
     std::shared_ptr<hccl::Transport> transport_{nullptr};
 

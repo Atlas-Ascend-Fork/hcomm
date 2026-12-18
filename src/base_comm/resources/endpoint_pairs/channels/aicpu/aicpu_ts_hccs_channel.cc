@@ -279,11 +279,6 @@ HcclResult AicpuTsHccsChannel::TransportInit()
     CHK_RET(HcclDispatcherInit(DispatcherType::DISPATCHER_NORMAL, local_.ep.loc.device.devPhyId, &dispatcher_));
     CHK_SMART_PTR_NULL(dispatcher_);
 
-    if (!FindDispatcherByCommId(&dispatcherCtx_, DEFAULT_DISPATCH_NAME)) {
-        CHK_RET(CreateDispatcherCtx(&dispatcherCtx_, local_.ep.loc.device.devPhyId, DEFAULT_DISPATCH_NAME));
-    }
-    CHK_PTR_NULL(dispatcherCtx_);
-
     notifyPool_.reset(new (std::nothrow) hccl::NotifyPool());
     CHK_SMART_PTR_NULL(notifyPool_);
     CHK_RET(notifyPool_->Init(local_.ep.loc.device.devPhyId));
@@ -396,10 +391,6 @@ void AicpuTsHccsChannel::TransportDeInit()
     }
     if (notifyPool_ != nullptr) {
         notifyPool_ = nullptr;
-    }
-    if (dispatcherCtx_ != nullptr) {
-        (void)DestroyDispatcherCtx(dispatcherCtx_, DEFAULT_DISPATCH_NAME);
-        dispatcherCtx_ = nullptr;
     }
     if (dispatcher_ != nullptr) {
         (void)HcclDispatcherDestroy(dispatcher_);
