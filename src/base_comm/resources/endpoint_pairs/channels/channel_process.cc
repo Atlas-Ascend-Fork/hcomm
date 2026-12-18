@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <utility>
 #include <vector>
 #include "exception_handler.h"
 #include "channel_param.h"
@@ -704,19 +705,22 @@ HcclResult ChannelProcess::RegisterChannelHandleAlias(ChannelHandle publicHandle
 
 static HcclResult FillChannelParam(
     HcclChannelUrmaRes& channelParam, const std::string& commTag, hccl::DeviceMem& deviceChannelList,
-    hccl::DeviceMem& devicePackBuf, uint32_t listNum, uint32_t totalListNum, hccl::DeviceMem& channelSizeAddr)
+    hccl::DeviceMem& devicePackBuf, uint32_t listNum, uint32_t totalPackSize, hccl::DeviceMem& channelSizeAddr)
 {
-    // channelParam资源参数填充
     s32 sRet = strncpy_s(channelParam.hcomId, HCOMID_MAX_LENGTH, commTag.c_str(), HCOMID_MAX_LENGTH - 1);
     CHK_PRT_RET(
         sRet != EOK, HCCL_ERROR("[ChannelProcess::%s] str copy fail. return[%d]", __func__, sRet), HCCL_E_INTERNAL);
 
-    channelParam.channelList = static_cast<void*>(deviceChannelList.ptr());
+    // 填充host channel序列化信息
     channelParam.listNum = listNum;
     channelParam.uniqueIdAddr = static_cast<void*>(devicePackBuf.ptr());
-    channelParam.uniqueIdSize = totalListNum;
+    channelParam.uniqueIdSize = totalPackSize;
     channelParam.channelSizeAddr = static_cast<void*>(channelSizeAddr.ptr());
 
+    // 填充device channel handles
+    channelParam.channelList = static_cast<void*>(deviceChannelList.ptr());
+
+    // 填充deviceType
     CHK_RET(hrtGetDevice(&channelParam.deviceLogicId));
     DevType devType;
     CHK_RET(hrtGetDeviceType(devType));
@@ -881,7 +885,7 @@ HcclResult ChannelProcess::CopyUpdateKernelPackResToDevice(
     return HCCL_SUCCESS;
 }
 
-static HcclResult CopyUpdateKernelChannelListToDevice(
+static HcclResult CopyDeviceChannelHandlesToDeviceMem(
     ChannelHandle* deviceChannelHandles, uint32_t listNum, hccl::DeviceMem& deviceChannelList)
 {
     deviceChannelList = hccl::DeviceMem::alloc(listNum * sizeof(ChannelHandle));
@@ -890,6 +894,34 @@ static HcclResult CopyUpdateKernelChannelListToDevice(
         deviceChannelList.ptr(), listNum * sizeof(ChannelHandle), deviceChannelHandles, listNum * sizeof(ChannelHandle),
         HcclRtMemcpyKind::HCCL_RT_MEMCPY_KIND_HOST_TO_DEVICE));
     return HCCL_SUCCESS;
+}
+
+HcclResult ChannelProcess::PackHostChannelResToDeviceMem(
+    ChannelHandle* hostChannelHandles, uint32_t listNum, hccl::DeviceMem& channelSizeMem, hccl::DeviceMem& packDataMem,
+    uint32_t& totalPackSize)
+{
+    CHK_PTR_NULL(hostChannelHandles);
+
+    // 获取host侧序列化的地址
+    std::vector<std::vector<char>> hostPackBuffers(listNum);
+    totalPackSize = 0;
+    std::vector<u32> channelSizeVec{};
+    for (uint32_t index = 0; index < listNum; index++) {
+        Channel* channel = ReinterpretAs<Channel*>(hostChannelHandles[index]);
+        CHK_PTR_NULL(channel);
+        if (channel->GetChannelKind() != HcommChannelKind::AICPU_TS_URMA) {
+            CHK_RET(PackAicpuTsChannelH2DRes(hostChannelHandles[index], hostPackBuffers[index]));
+        } else {
+            auto aicpuTsUrmaChannel = ReinterpretAs<AicpuTsUrmaChannel*>(hostChannelHandles[index]);
+            CHK_RET(aicpuTsUrmaChannel->H2DResPack(hostPackBuffers[index]));
+        }
+        uint32_t packSize = static_cast<uint32_t>(hostPackBuffers[index].size());
+        totalPackSize += packSize;
+        channelSizeVec.push_back(packSize);
+    }
+    HCCL_INFO("[ChannelProcess::%s] totalPackSize[%u]", __func__, totalPackSize);
+
+    return CopyUpdateKernelPackResToDevice(hostPackBuffers, channelSizeVec, totalPackSize, channelSizeMem, packDataMem);
 }
 
 HcclResult ChannelProcess::LaunchChannelKernelCommon(
@@ -935,7 +967,7 @@ HcclResult ChannelProcess::LaunchChannelKernelCommon(
         totalListNum += hostPackBuffers[index].size();
         channelSizeVec.push_back(hostPackBuffers[index].size());
     }
-    HCCL_INFO("[ChannelProcess::%s] totalListNum[%llu]", __func__, totalListNum);
+    HCCL_INFO("[ChannelProcess::%s] totalListNum[%u]", __func__, totalListNum);
 
     // 分配连续的host内存，将序列化的地址放入其中
     hccl::HostMem hostPackBuf = hccl::HostMem::alloc(totalListNum);
@@ -959,7 +991,6 @@ HcclResult ChannelProcess::LaunchChannelKernelCommon(
     hccl::DeviceMem deviceChannelList = hccl::DeviceMem::alloc(listNum * sizeof(ChannelHandle));
     CHK_PTR_NULL(deviceChannelList.ptr());
 
-    // 填充channelParam参数
     CHK_RET(FillChannelParam(
         channelParam, commTag, deviceChannelList, devicePackBuf, listNum, totalListNum, channelSizeAddr));
 
@@ -1534,59 +1565,109 @@ HcclResult ChannelProcess::ChannelResume(const ChannelHandle* channelList, uint3
     return HcclResult::HCCL_SUCCESS;
 }
 
+AicpuChannelPackDeviceMem& AicpuChannelPackDeviceMem::operator=(AicpuChannelPackDeviceMem&& that)
+{
+    if (this == &that) {
+        return *this;
+    }
+
+    // 移动赋值前先释放目标对象持有的设备内存
+    channelParamMem.free();
+    channelListMem.free();
+    channelSizeMem.free();
+    packDataMem.free();
+    piCiAddrListDev.free();
+
+    channelParamMem = std::move(that.channelParamMem);
+    channelListMem = std::move(that.channelListMem);
+    channelSizeMem = std::move(that.channelSizeMem);
+    packDataMem = std::move(that.packDataMem);
+    piCiAddrListDev = std::move(that.piCiAddrListDev);
+
+    return *this;
+}
+
+HcclResult ChannelProcess::PrepareAicpuChannelUpdateParam(
+    ChannelHandle* deviceChannelHandles, ChannelHandle* hostChannelHandles, uint32_t listNum,
+    const std::string& commTag, AicpuChannelPackDeviceMem& packMem, HcclChannelUrmaRes& channelParam)
+{
+    CHK_SAFETY_FUNC_RET(memset_s(&channelParam, sizeof(channelParam), 0, sizeof(channelParam)));
+
+    uint32_t totalPackSize = 0;
+    CHK_RET(PackHostChannelResToDeviceMem(
+        hostChannelHandles, listNum, packMem.channelSizeMem, packMem.packDataMem, totalPackSize));
+
+    std::vector<void*> piCiAddrList;
+    CHK_RET(CollectPiCiAddrList(hostChannelHandles, listNum, piCiAddrList));
+    CHK_RET(StageEntityPiCiAddrList(piCiAddrList, packMem.piCiAddrListDev, channelParam.entityPiCiAddrList));
+
+    CHK_RET(CopyDeviceChannelHandlesToDeviceMem(deviceChannelHandles, listNum, packMem.channelListMem));
+
+    CHK_RET(FillChannelParam(
+        channelParam, commTag, packMem.channelListMem, packMem.packDataMem, listNum, totalPackSize,
+        packMem.channelSizeMem));
+    return HCCL_SUCCESS;
+}
+
+HcclResult ChannelProcess::PackAicpuChannelsToDeviceMem(
+    ChannelHandle* deviceChannelHandles, ChannelHandle* hostChannelHandles, uint32_t listNum,
+    const std::string& commTag, AicpuChannelPackDeviceMem& packMem)
+{
+    // A5算子重执行resume transport状态内调用，外部已校验展开引擎为AICPU
+    HCCL_RUN_INFO("[%s] listNum[%u], commTag[%s]", __func__, listNum, commTag.c_str());
+
+    // 校验入参出参
+    // 注意: packMem中的五个DeviceMem成员均为出参，函数内按需分配；重执行调用时已reset为空;
+    //     重执行会持有到确认AICPU不再访问这些数据后才释放 (收到RetryEnd或者下一次重新resume transport).
+    auto& channelParamMem = packMem.channelParamMem;
+    auto& channelListMem = packMem.channelListMem;
+    auto& channelSizeMem = packMem.channelSizeMem;
+    auto& packDataMem = packMem.packDataMem;
+    auto& piCiAddrListDev = packMem.piCiAddrListDev;
+    const std::pair<const hccl::DeviceMem*, const char*> packMemItems[] = {
+        {&channelParamMem, "channelParamMem"}, {&channelListMem, "channelListMem"},
+        {&channelSizeMem, "channelSizeMem"},   {&packDataMem, "packDataMem"},
+        {&piCiAddrListDev, "piCiAddrListDev"},
+    };
+    for (const auto& item : packMemItems) {
+        CHK_PRT_RET(
+            item.first->ptr() != nullptr, HCCL_ERROR("[ChannelProcess::%s] %s must be empty", __func__, item.second),
+            HCCL_E_PARA);
+    }
+    CHK_PTR_NULL(deviceChannelHandles);
+    CHK_PRT_RET(
+        (listNum == 0), HCCL_ERROR("[ChannelProcess::%s] Invalid listNum, listNum[%u]", __func__, listNum),
+        HCCL_E_PARA);
+
+    HcclChannelUrmaRes channelParam{};
+    CHK_RET(PrepareAicpuChannelUpdateParam(
+        deviceChannelHandles, hostChannelHandles, listNum, commTag, packMem, channelParam));
+
+    // 拷贝HcclChannelUrmaRes到device memory
+    channelParamMem = hccl::DeviceMem::alloc(sizeof(HcclChannelUrmaRes));
+    CHK_PTR_NULL(channelParamMem.ptr());
+    CHK_RET(hrtMemSyncCopy(
+        channelParamMem.ptr(), sizeof(HcclChannelUrmaRes), &channelParam, sizeof(HcclChannelUrmaRes),
+        HcclRtMemcpyKind::HCCL_RT_MEMCPY_KIND_HOST_TO_DEVICE));
+
+    HCCL_INFO(
+        "[ChannelProcess::%s] pack aicpu channels success, commTag[%s], deviceLogicId[%d], totalPackSize[%u]", __func__,
+        commTag.c_str(), channelParam.deviceLogicId, channelParam.uniqueIdSize);
+    return HCCL_SUCCESS;
+}
+
 HcclResult ChannelProcess::ChannelUpdateKernelLaunch(
     ChannelHandle* deviceChannelHandles, ChannelHandle* hostChannelHandles, uint32_t listNum,
     const std::string& commTag, aclrtBinHandle binHandle)
 {
+    // ns快恢调用，外部已校验展开引擎为AICPU
     HCCL_RUN_INFO("[%s] listNum[%u], commTag[%s]", __func__, listNum, commTag.c_str());
-    std::vector<std::vector<char>> hostPackBuffers(listNum);
+
+    // 函数退出后, AicpuChannelPackDeviceMem析构会级联析构内部DeviceMem, 销毁对应资源
+    AicpuChannelPackDeviceMem packMem;
     HcclChannelUrmaRes channelParam{};
-    CHK_SAFETY_FUNC_RET(memset_s(&channelParam, sizeof(channelParam), 0, sizeof(channelParam)));
-
-    // 获取host侧序列化的地址
-    uint32_t totalListNum = 0;
-    std::vector<u32> channelSizeVec{};
-    for (uint32_t index = 0; index < listNum; index++) {
-        Channel* channel = ReinterpretAs<Channel*>(hostChannelHandles[index]);
-        if (channel->GetChannelKind() != HcommChannelKind::AICPU_TS_URMA) {
-            CHK_RET(PackAicpuTsChannelH2DRes(hostChannelHandles[index], hostPackBuffers[index]));
-            totalListNum += hostPackBuffers[index].size();
-            channelSizeVec.push_back(hostPackBuffers[index].size());
-            continue;
-        }
-        auto aicpuTsUrmaChannel = ReinterpretAs<AicpuTsUrmaChannel*>(hostChannelHandles[index]);
-        CHK_RET(aicpuTsUrmaChannel->H2DResPack(hostPackBuffers[index]));
-        totalListNum += hostPackBuffers[index].size();
-        channelSizeVec.push_back(hostPackBuffers[index].size());
-    }
-    HCCL_INFO("[ChannelProcess::%s] totalListNum[%llu]", __func__, totalListNum);
-
-    hccl::DeviceMem channelSizeAddr;
-    hccl::DeviceMem devicePackBuf;
-    CHK_RET(
-        CopyUpdateKernelPackResToDevice(hostPackBuffers, channelSizeVec, totalListNum, channelSizeAddr, devicePackBuf));
-
-    s32 sRet = strncpy_s(channelParam.hcomId, HCOMID_MAX_LENGTH, commTag.c_str(), HCOMID_MAX_LENGTH - 1);
-    CHK_PRT_RET(
-        sRet != EOK, HCCL_ERROR("[ChannelProcess::%s] str copy fail. return[%d]", __func__, sRet), HCCL_E_INTERNAL);
-    CHK_RET(hrtGetDevice(&channelParam.deviceLogicId));
-    DevType devType;
-    CHK_RET(hrtGetDeviceType(devType));
-    channelParam.deviceType = static_cast<u32>(devType);
-    channelParam.listNum = listNum;
-    channelParam.uniqueIdAddr = static_cast<void*>(devicePackBuf.ptr());
-    channelParam.uniqueIdSize = totalListNum;
-    channelParam.channelSizeAddr = static_cast<void*>(channelSizeAddr.ptr());
-
-    std::vector<void*> piCiAddrList;
-    CHK_RET(CollectPiCiAddrList(hostChannelHandles, listNum, piCiAddrList));
-    hccl::DeviceMem piCiAddrListDev;
-    CHK_RET(StageEntityPiCiAddrList(piCiAddrList, piCiAddrListDev, channelParam.entityPiCiAddrList));
-
-    // 将 host 侧的 channel handles 拷贝到 device 内存，供内核使用
-    hccl::DeviceMem deviceChannelList;
-    CHK_RET(CopyUpdateKernelChannelListToDevice(deviceChannelHandles, listNum, deviceChannelList));
-    channelParam.channelList = static_cast<void*>(deviceChannelList.ptr());
+    CHK_RET(PrepareAicpuChannelUpdateParam(
+        deviceChannelHandles, hostChannelHandles, listNum, commTag, packMem, channelParam));
 
     // 快恢走 RunAicpuIndOpChannelUpdateV2：ResumeChannels 在 device 侧按句柄直调全局
     // lite transport 的 Resume（IsValidLiteTransportHandle 在册校验），并统一恢复通信域状态。

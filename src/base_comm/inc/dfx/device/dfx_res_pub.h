@@ -17,6 +17,7 @@
 #include <string>
 #include <cstdint>
 #include "dfx/res_pub.h"
+#include "hccl/hccl_diag.h"
 
 namespace Hccl {
 
@@ -52,18 +53,26 @@ struct DfxDfxOpInfo {
 
     // 固定长度尾部字段（288B，offset 71-358）
     char algTag[288]{0}; // 算子标签字符串，来源于 dfxOpInfo_->algTag_，288 = TAG_MAX_LENGTH(256) + 32 余量
-    // 总计 360B：8B字段56B + 4B字段12B + 1B字段3B + algTag 288B + 尾部padding 1B（对齐到8B）
+
+    // 算子级重执行约束结果（offset 359-391）
+    uint8_t opRetryEnable{0}; // 0: 不使能, 1: 使能
+    char opRetryDisableCause[OP_RETRY_DISABLE_CAUSE_LEN]{0};
+    // 总计 392B：8B字段56B + 4B字段12B + 1B字段3B + algTag 288B + 重执行字段33B（1B使能位 + 32B原因串）
 
     std::string Describe() const
     {
-        return StringFormat(
+        std::string description = StringFormat(
             "commHandle[%p], count[%llu], srcAddr[0x%llx], dstAddr[0x%llx], srcSize[%llu], dstSize[%llu], "
             "hcclCommDfxLite[%p], opIndex[%u], cpuWaitAicpuNotifyId[%u], aicpuWaitCpuNotifyId[%u], "
-            "opType[%u], algType[%u], dataType[%u], algTag[%s]",
+            "opType[%u], algType[%u], dataType[%u], algTag[%s], opRetryEnable[%d]",
             commHandle, static_cast<unsigned long long>(count), static_cast<unsigned long long>(srcAddr),
             static_cast<unsigned long long>(dstAddr), static_cast<unsigned long long>(srcSize),
             static_cast<unsigned long long>(dstSize), hcclCommDfxLite, opIndex, cpuWaitAicpuNotifyId,
-            aicpuWaitCpuNotifyId, opType, algType, dataType, algTag);
+            aicpuWaitCpuNotifyId, opType, algType, dataType, algTag, opRetryEnable);
+        if (opRetryEnable == 0) {
+            description += StringFormat(", opRetryDisableCause[%s]", opRetryDisableCause);
+        }
+        return description;
     }
 };
 

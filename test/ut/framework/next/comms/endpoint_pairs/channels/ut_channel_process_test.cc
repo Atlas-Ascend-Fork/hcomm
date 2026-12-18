@@ -11,6 +11,7 @@
 #include "../../../ut_hcomm_base.h"
 #include "endpoint_pair/endpoint_pair_pub.h"
 #include "endpoint_pair/channel/channel_process_pub.h"
+#include "endpoint_pair/channel/channel_param_pub.h"
 #include "endpoint_pair/channel/channel_c_adpt_pub.h"
 #include "channel_map_registry.h"
 #include "common/process_exit_flag.h"
@@ -34,6 +35,7 @@
 #include <cstring>
 #include <mutex>
 #include <stdexcept>
+#include <utility>
 
 using hcomm::HCOMM_AICPU_CHANNEL_CTX_MAGIC_WORD;
 using hcomm::HCOMM_AICPU_CHANNEL_CTX_VERSION;
@@ -950,6 +952,23 @@ TEST_F(TestChannelProcess, Ut_LaunchChannelKernel_When_ChannelKindIsPcie_CallsCh
     LaunchChannelKernelForKindExpectsV2(hcomm::HcommChannelKind::AICPU_TS_PCIE);
 }
 
+// ns快恢入口与重执行Pack入口的校验范围不同，以下覆盖打包阶段实际存在的host入参检查
+TEST_F(TestChannelProcess, Ut_ChannelUpdateKernelLaunch_When_HostChannelNull_Expect_Ptr)
+{
+    ChannelHandle hostHandles[1] = {0};
+
+    HcclResult ret = hcomm::ChannelProcess::ChannelUpdateKernelLaunch(nullptr, hostHandles, 1, "test_tag", nullptr);
+    EXPECT_EQ(ret, HCCL_E_PTR);
+}
+
+TEST_F(TestChannelProcess, Ut_ChannelUpdateKernelLaunch_When_ListNumZeroWithNullHostHandles_Expect_Ptr)
+{
+    ChannelHandle deviceHandles[1] = {static_cast<ChannelHandle>(0x1234)};
+
+    HcclResult ret = hcomm::ChannelProcess::ChannelUpdateKernelLaunch(deviceHandles, nullptr, 0, "test_tag", nullptr);
+    EXPECT_EQ(ret, HCCL_E_PTR);
+}
+
 TEST_F(TestChannelProcess, Ut_ChannelUpdateKernelLaunch_When_ChannelKindUnsupported_Expect_NotSupport)
 {
     FakeChannelForProcess unsupportedChannel(hcomm::HcommChannelKind::INVALID);
@@ -988,6 +1007,260 @@ TEST_F(TestChannelProcess, Ut_ChannelUpdateKernelLaunch_When_ChannelSupported_Ex
 
     ASSERT_EQ(launchedKernelNames.size(), 1U);
     EXPECT_EQ(launchedKernelNames[0], "RunAicpuIndOpChannelUpdateV2");
+}
+
+struct PackChannelParamCopy {
+    void* dst{nullptr};
+    HcclChannelUrmaRes param{};
+    bool captured{false};
+};
+
+static PackChannelParamCopy g_packChannelParamCopy;
+
+static HcclResult
+StubMemSyncCopyCaptureChannelParam(void* dst, uint64_t destMax, const void* src, uint64_t count, HcclRtMemcpyKind kind)
+{
+    (void)destMax;
+    if (kind == HcclRtMemcpyKind::HCCL_RT_MEMCPY_KIND_HOST_TO_DEVICE && count == sizeof(HcclChannelUrmaRes)
+        && src != nullptr) {
+        g_packChannelParamCopy.dst = dst;
+        g_packChannelParamCopy.param = *static_cast<const HcclChannelUrmaRes*>(src);
+        g_packChannelParamCopy.captured = true;
+    }
+    return HCCL_SUCCESS;
+}
+
+// 统计 hrtFree 调用次数, 用于校验 AicpuChannelPackDeviceMem 移动赋值是否释放目标对象原有内存
+static uint32_t g_packHrtFreeCount = 0;
+
+class TestPackAicpuChannels : public TestChannelProcess {
+public:
+    void SetUp() override
+    {
+        TestChannelProcess::SetUp();
+        g_packChannelParamCopy = PackChannelParamCopy{};
+        g_packHrtFreeCount = 0;
+        MOCKER(hrtGetDevice).stubs().will(invoke(+[](int32_t* deviceId) -> HcclResult {
+            *deviceId = 0;
+            return HCCL_SUCCESS;
+        }));
+        MOCKER(hrtMalloc).stubs().will(invoke(+[](void** ptr, u64 size, bool) -> HcclResult {
+            *ptr = std::malloc(static_cast<size_t>(size));
+            return *ptr != nullptr ? HCCL_SUCCESS : HCCL_E_MEMORY;
+        }));
+        MOCKER(hrtFree).stubs().will(invoke(+[](void* ptr) -> HcclResult {
+            ++g_packHrtFreeCount;
+            std::free(ptr);
+            return HCCL_SUCCESS;
+        }));
+        MOCKER(hrtMemSyncCopy).stubs().will(invoke(StubMemSyncCopyCaptureChannelParam));
+    }
+};
+
+class FakeAicpuUrmaChannelForPack : public hcomm::AicpuTsUrmaChannel {
+public:
+    explicit FakeAicpuUrmaChannelForPack(uint64_t sqContextDevAddr = 0)
+        : hcomm::AicpuTsUrmaChannel(nullptr, HcommChannelDesc{}, COMM_ENGINE_RESERVED),
+          sqContextDevAddr_(sqContextDevAddr)
+    {}
+
+    HcclResult EnsureSqContextDevAddr() override { return HCCL_SUCCESS; }
+    uint64_t GetSqContextDevAddr() const override { return sqContextDevAddr_; }
+
+private:
+    uint64_t sqContextDevAddr_{0};
+};
+
+constexpr size_t PACK_TEST_DATA_SIZE = 32U;
+
+static HcclResult StubPackH2DResWithPayload(hcomm::AicpuTsUrmaChannel*, std::vector<char>& buffer)
+{
+    buffer.assign(PACK_TEST_DATA_SIZE, 'x');
+    return HCCL_SUCCESS;
+}
+
+static void ExpectPackedChannelParam(const hcomm::AicpuChannelPackDeviceMem& packMem, bool hasSqContext)
+{
+    ASSERT_TRUE(g_packChannelParamCopy.captured);
+    EXPECT_EQ(g_packChannelParamCopy.dst, packMem.channelParamMem.ptr());
+
+    const HcclChannelUrmaRes& param = g_packChannelParamCopy.param;
+    EXPECT_STREQ(param.hcomId, "test_tag");
+    EXPECT_EQ(param.listNum, 1U);
+    EXPECT_EQ(param.uniqueIdSize, PACK_TEST_DATA_SIZE);
+    ASSERT_NE(param.channelList, nullptr);
+    EXPECT_EQ(param.channelList, packMem.channelListMem.ptr());
+    ASSERT_NE(param.uniqueIdAddr, nullptr);
+    EXPECT_EQ(param.uniqueIdAddr, packMem.packDataMem.ptr());
+    ASSERT_NE(param.channelSizeAddr, nullptr);
+    EXPECT_EQ(param.channelSizeAddr, packMem.channelSizeMem.ptr());
+    if (hasSqContext) {
+        EXPECT_NE(param.entityPiCiAddrList, nullptr);
+        EXPECT_EQ(param.entityPiCiAddrList, packMem.piCiAddrListDev.ptr());
+    } else {
+        EXPECT_EQ(param.entityPiCiAddrList, nullptr);
+        EXPECT_EQ(packMem.piCiAddrListDev.ptr(), nullptr);
+    }
+}
+
+TEST_F(TestPackAicpuChannels, Ut_PackAicpuChannels_When_PackMemNotEmpty_Expect_Para)
+{
+    hcomm::AicpuChannelPackDeviceMem packMem;
+    packMem.channelParamMem = hccl::DeviceMem(reinterpret_cast<void*>(0x1), 1);
+    ChannelHandle deviceHandles[1] = {static_cast<ChannelHandle>(0x1234)};
+
+    EXPECT_EQ(
+        hcomm::ChannelProcess::PackAicpuChannelsToDeviceMem(deviceHandles, nullptr, 1, "test_tag", packMem),
+        HCCL_E_PARA);
+}
+
+TEST_F(TestPackAicpuChannels, Ut_PackAicpuChannels_When_DeviceHandlesNull_Expect_Ptr)
+{
+    hcomm::AicpuChannelPackDeviceMem packMem;
+    EXPECT_EQ(
+        hcomm::ChannelProcess::PackAicpuChannelsToDeviceMem(nullptr, nullptr, 1, "test_tag", packMem), HCCL_E_PTR);
+}
+
+TEST_F(TestPackAicpuChannels, Ut_PackAicpuChannels_When_ListNumZero_Expect_Para)
+{
+    hcomm::AicpuChannelPackDeviceMem packMem;
+    ChannelHandle deviceHandles[1] = {static_cast<ChannelHandle>(0x1234)};
+
+    EXPECT_EQ(
+        hcomm::ChannelProcess::PackAicpuChannelsToDeviceMem(deviceHandles, nullptr, 0, "test_tag", packMem),
+        HCCL_E_PARA);
+}
+
+TEST_F(TestPackAicpuChannels, Ut_PackAicpuChannels_When_HostHandlesNull_Expect_Ptr)
+{
+    hcomm::AicpuChannelPackDeviceMem packMem;
+    ChannelHandle deviceHandles[1] = {static_cast<ChannelHandle>(0x1234)};
+
+    EXPECT_EQ(
+        hcomm::ChannelProcess::PackAicpuChannelsToDeviceMem(deviceHandles, nullptr, 1, "test_tag", packMem),
+        HCCL_E_PTR);
+}
+
+TEST_F(TestPackAicpuChannels, Ut_PackAicpuChannels_When_HostChannelNull_Expect_Ptr)
+{
+    hcomm::AicpuChannelPackDeviceMem packMem;
+    ChannelHandle deviceHandles[1] = {static_cast<ChannelHandle>(0x1234)};
+    ChannelHandle hostHandles[1] = {0};
+
+    EXPECT_EQ(
+        hcomm::ChannelProcess::PackAicpuChannelsToDeviceMem(deviceHandles, hostHandles, 1, "test_tag", packMem),
+        HCCL_E_PTR);
+}
+
+TEST_F(TestPackAicpuChannels, Ut_PackAicpuChannels_When_UrmaChannelValid_Expect_AllDeviceMemReady)
+{
+    FakeAicpuUrmaChannelForPack channel(0x2000);
+    ChannelHandle deviceHandles[1] = {static_cast<ChannelHandle>(0x1234)};
+    ChannelHandle hostHandles[1] = {reinterpret_cast<ChannelHandle>(&channel)};
+    hcomm::AicpuChannelPackDeviceMem packMem;
+
+    MOCKER_CPP(&hcomm::AicpuTsUrmaChannel::H2DResPack, HcclResult(hcomm::AicpuTsUrmaChannel::*)(std::vector<char>&))
+        .stubs()
+        .will(invoke(StubPackH2DResWithPayload));
+
+    HcclResult ret
+        = hcomm::ChannelProcess::PackAicpuChannelsToDeviceMem(deviceHandles, hostHandles, 1, "test_tag", packMem);
+    ASSERT_EQ(ret, HCCL_SUCCESS);
+
+    EXPECT_NE(packMem.channelParamMem.ptr(), nullptr);
+    EXPECT_NE(packMem.channelListMem.ptr(), nullptr);
+    EXPECT_NE(packMem.channelSizeMem.ptr(), nullptr);
+    EXPECT_NE(packMem.packDataMem.ptr(), nullptr);
+    EXPECT_NE(packMem.piCiAddrListDev.ptr(), nullptr);
+    EXPECT_EQ(packMem.channelListMem.size(), sizeof(ChannelHandle));
+    EXPECT_EQ(packMem.channelSizeMem.size(), sizeof(u32));
+    EXPECT_EQ(packMem.packDataMem.size(), PACK_TEST_DATA_SIZE);
+    EXPECT_EQ(packMem.piCiAddrListDev.size(), sizeof(void*));
+    ExpectPackedChannelParam(packMem, true);
+}
+
+TEST_F(TestPackAicpuChannels, Ut_PackAicpuChannels_When_NoSqContext_Expect_EntityPiCiAddrListNull)
+{
+    FakeAicpuUrmaChannelForPack channel(0);
+    ChannelHandle deviceHandles[1] = {static_cast<ChannelHandle>(0x1234)};
+    ChannelHandle hostHandles[1] = {reinterpret_cast<ChannelHandle>(&channel)};
+    hcomm::AicpuChannelPackDeviceMem packMem;
+
+    MOCKER_CPP(&hcomm::AicpuTsUrmaChannel::H2DResPack, HcclResult(hcomm::AicpuTsUrmaChannel::*)(std::vector<char>&))
+        .stubs()
+        .will(invoke(StubPackH2DResWithPayload));
+
+    HcclResult ret
+        = hcomm::ChannelProcess::PackAicpuChannelsToDeviceMem(deviceHandles, hostHandles, 1, "test_tag", packMem);
+    ASSERT_EQ(ret, HCCL_SUCCESS);
+
+    ExpectPackedChannelParam(packMem, false);
+}
+
+TEST_F(TestPackAicpuChannels, Ut_AicpuChannelPackDeviceMem_When_MoveAssign_Expect_OldMemFreed)
+{
+    hcomm::AicpuChannelPackDeviceMem src;
+    src.channelParamMem = hccl::DeviceMem::alloc(sizeof(HcclChannelUrmaRes));
+    src.channelListMem = hccl::DeviceMem::alloc(sizeof(ChannelHandle));
+    src.channelSizeMem = hccl::DeviceMem::alloc(sizeof(u32));
+    src.packDataMem = hccl::DeviceMem::alloc(PACK_TEST_DATA_SIZE);
+    src.piCiAddrListDev = hccl::DeviceMem::alloc(sizeof(void*));
+
+    hcomm::AicpuChannelPackDeviceMem dst;
+    dst.channelParamMem = hccl::DeviceMem::alloc(sizeof(HcclChannelUrmaRes));
+    dst.channelListMem = hccl::DeviceMem::alloc(sizeof(ChannelHandle));
+    dst.channelSizeMem = hccl::DeviceMem::alloc(sizeof(u32));
+    dst.packDataMem = hccl::DeviceMem::alloc(PACK_TEST_DATA_SIZE);
+    dst.piCiAddrListDev = hccl::DeviceMem::alloc(sizeof(void*));
+
+    void* srcParamPtr = src.channelParamMem.ptr();
+    void* srcListPtr = src.channelListMem.ptr();
+    void* srcSizePtr = src.channelSizeMem.ptr();
+    void* srcPackPtr = src.packDataMem.ptr();
+    void* srcPiCiPtr = src.piCiAddrListDev.ptr();
+    ASSERT_NE(srcParamPtr, nullptr);
+    ASSERT_NE(srcListPtr, nullptr);
+    ASSERT_NE(srcSizePtr, nullptr);
+    ASSERT_NE(srcPackPtr, nullptr);
+    ASSERT_NE(srcPiCiPtr, nullptr);
+
+    dst = std::move(src);
+
+    // 目标对象接管源对象内存, 源对象被置空
+    EXPECT_EQ(dst.channelParamMem.ptr(), srcParamPtr);
+    EXPECT_EQ(dst.channelListMem.ptr(), srcListPtr);
+    EXPECT_EQ(dst.channelSizeMem.ptr(), srcSizePtr);
+    EXPECT_EQ(dst.packDataMem.ptr(), srcPackPtr);
+    EXPECT_EQ(dst.piCiAddrListDev.ptr(), srcPiCiPtr);
+    EXPECT_EQ(src.channelParamMem.ptr(), nullptr);
+    EXPECT_EQ(src.channelListMem.ptr(), nullptr);
+    EXPECT_EQ(src.channelSizeMem.ptr(), nullptr);
+    EXPECT_EQ(src.packDataMem.ptr(), nullptr);
+    EXPECT_EQ(src.piCiAddrListDev.ptr(), nullptr);
+
+    // 移动赋值前先释放目标对象原有的 5 块设备内存
+    EXPECT_EQ(g_packHrtFreeCount, 5U);
+}
+
+TEST_F(TestPackAicpuChannels, Ut_AicpuChannelPackDeviceMem_When_SelfMoveAssign_Expect_Unchanged)
+{
+    hcomm::AicpuChannelPackDeviceMem packMem;
+    packMem.channelParamMem = hccl::DeviceMem::alloc(sizeof(HcclChannelUrmaRes));
+    packMem.packDataMem = hccl::DeviceMem::alloc(PACK_TEST_DATA_SIZE);
+
+    void* paramPtr = packMem.channelParamMem.ptr();
+    void* packPtr = packMem.packDataMem.ptr();
+    ASSERT_NE(paramPtr, nullptr);
+    ASSERT_NE(packPtr, nullptr);
+
+    // 通过别名触发自赋值, 避免 -Wself-move 告警
+    hcomm::AicpuChannelPackDeviceMem& alias = packMem;
+    packMem = std::move(alias);
+
+    EXPECT_EQ(packMem.channelParamMem.ptr(), paramPtr);
+    EXPECT_EQ(packMem.packDataMem.ptr(), packPtr);
+    // 自赋值不释放内存
+    EXPECT_EQ(g_packHrtFreeCount, 0U);
 }
 
 TEST_F(TestChannelProcess, Ut_CopyUpdateKernelPackResToDevice_When_TotalSizeTooSmall_Expect_Para)

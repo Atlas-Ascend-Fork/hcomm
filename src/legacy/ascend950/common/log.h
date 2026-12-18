@@ -265,6 +265,33 @@ const u64 HCCL_MODULE_ID = 5;
         }                                                                                                    \
     } while (0)
 
+/* 检查函数返回值, 并返回空 */
+#define CHK_RET_NULL(call)                                                \
+    do {                                                                  \
+        HcclResult ret = call;                                            \
+        if (UNLIKELY(ret != HCCL_SUCCESS)) {                              \
+            if (ret == HCCL_E_AGAIN) {                                    \
+                HCCL_WARNING("[%s]call trace: ret -> %d", __func__, ret); \
+            } else {                                                      \
+                HCCL_ERROR("[%s]call trace: ret -> %d", __func__, ret);   \
+            }                                                             \
+            return;                                                       \
+        }                                                                 \
+    } while (0)
+
+/* 检查函数返回值, 打印错误码, 函数不返回 */
+#define CHK_PRT(call)                                                     \
+    do {                                                                  \
+        HcclResult ret = call;                                            \
+        if (UNLIKELY(ret != HCCL_SUCCESS)) {                              \
+            if (ret == HCCL_E_AGAIN) {                                    \
+                HCCL_WARNING("[%s]call trace: ret -> %d", __func__, ret); \
+            } else {                                                      \
+                HCCL_ERROR("[%s]call trace: ret -> %d", __func__, ret);   \
+            }                                                             \
+        }                                                                 \
+    } while (0)
+
 /* 检查函数返回值, 并返回HCCL_E_INTERNAL错误码 */
 #define CHK_SAFETY_FUNC_RET(call)                                                   \
     do {                                                                            \

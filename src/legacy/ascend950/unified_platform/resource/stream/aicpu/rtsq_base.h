@@ -203,6 +203,7 @@ public:
 
     u32 QuerySqHead() const;
     u32 QuerySqTail() const;
+    u32 QueryCqeStatus() const;
 
     virtual bool IsRtsqQueueSpaceSufficient() { return true; }
 
@@ -276,7 +277,6 @@ protected:
 
 private:
     u64 QuerySqBaseAddr() const;
-    u32 QueryCqeStatus() const;
 
     u32 QuerySqStatusByType(drvSqCqPropType_t givenType) const;
     void ConfigSqStatusByType(drvSqCqPropType_t givenType, u32 value) const;

@@ -217,6 +217,7 @@ global:
         "Hccl::RtsqA5::RecordDbSendSlot(Hccl::UbTransportLiteImpl*, unsigned int, unsigned short, unsigned short)";
         "Hccl::RtsqA5::RefreshSqeHeaderTaskField(Hccl::Rt91095StarsSqeHeader*)";
         "Hccl::RtsqBase::GetSqeHeaderFieldsBySqIdx(unsigned int, unsigned short&, unsigned short&, unsigned char&, unsigned int&) const";
+        "Hccl::RtsqBase::QueryCqeStatus() const";
         "Hccl::RtsqBase::QuerySqHead() const";
         "Hccl::RtsqBase::QuerySqTail() const";
         "Hccl::SetSqeProfilingEnabled(bool)";

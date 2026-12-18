@@ -12,7 +12,9 @@
 #define HCOMM_CHANNEL_PROCESS_PUB_H
 
 #include "hcomm/ccu/hcomm_res_ccu_entity_defs.h"
+#include "endpoint_pair/channel/channel_param_pub.h"
 #include "endpoint_pair/channel/channel_pub.h"
+#include "mem_device_pub.h"
 #include "mem_host_pub.h"
 #include <cstdint>
 #include <functional>
@@ -20,6 +22,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace hccl {
@@ -44,6 +47,25 @@ enum HcommChannelLinkStatus : int32_t {
 };
 
 // DeviceChannelKey/DeviceChannelKeyHash 见 handle_registry_procs.h
+
+// 一次AICPU Channel Pack产生的设备内存集合，调用方须整体持有至AICPU停止访问后再释放 (目前只用于重执行和ns快恢)
+struct AicpuChannelPackDeviceMem {
+    AicpuChannelPackDeviceMem() = default; // 用于默认构造与引用传参
+
+    // 删除拷贝构造与赋值, 避免副本持有悬空指针
+    AicpuChannelPackDeviceMem(const AicpuChannelPackDeviceMem&) = delete;
+    AicpuChannelPackDeviceMem& operator=(const AicpuChannelPackDeviceMem&) = delete;
+
+    // 保留移动构造, 移动赋值前先释放目标对象持有的设备内存
+    AicpuChannelPackDeviceMem(AicpuChannelPackDeviceMem&&) = default;
+    AicpuChannelPackDeviceMem& operator=(AicpuChannelPackDeviceMem&& that);
+
+    hccl::DeviceMem channelParamMem; // HcclChannelUrmaRes，通过其指针引用下述DeviceMem
+    hccl::DeviceMem channelListMem;  // Device ChannelHandle列表
+    hccl::DeviceMem channelSizeMem;  // 各Host Channel序列化数据长度
+    hccl::DeviceMem packDataMem;     // Host channel序列化数据
+    hccl::DeviceMem piCiAddrListDev; // 各Channel实体的PI/CI地址列表
+};
 
 class ChannelProcess {
 public:
@@ -90,6 +112,9 @@ public:
     static HcclResult ChannelUpdateKernelLaunch(
         ChannelHandle* deviceChannelHandles, ChannelHandle* hostChannelHandles, uint32_t listNum,
         const std::string& commTag, aclrtBinHandle binHandle);
+    static HcclResult PackAicpuChannelsToDeviceMem(
+        ChannelHandle* deviceChannelHandles, ChannelHandle* hostChannelHandles, uint32_t listNum,
+        const std::string& commTag, AicpuChannelPackDeviceMem& packMem); // 调用方须保证与ChannelDestroy串行
     static HcclResult
     RegisterChannelD2HMap(ChannelHandle* deviceChannelHandles, ChannelHandle* hostChannelHandles, uint32_t listNum);
     // 登记 host 句柄对应的原始 device 句柄。
@@ -108,7 +133,14 @@ public:
 private:
     template <typename Func>
     static HcclResult WithChannelByHandleLocked(ChannelHandle inHandle, Func&& func);
-
+    // 准备AICPU通道恢复/重执行所需的DeviceMem (序列化内容) 与 channelParam (指向DeviceMem)
+    static HcclResult PrepareAicpuChannelUpdateParam(
+        ChannelHandle* deviceChannelHandles, ChannelHandle* hostChannelHandles, uint32_t listNum,
+        const std::string& commTag, AicpuChannelPackDeviceMem& packMem, HcclChannelUrmaRes& channelParam);
+    // 序列化aicpu host channels并拷贝到指定DeviceMem中
+    static HcclResult PackHostChannelResToDeviceMem(
+        ChannelHandle* hostChannelHandles, uint32_t listNum, hccl::DeviceMem& channelSizeMem,
+        hccl::DeviceMem& packDataMem, uint32_t& totalPackSize);
     static HcclResult
     CombineHostMemory(const std::vector<std::vector<char>>& hostPackBuffers, hccl::HostMem& hostPackBuf);
     static HcclResult CopyUpdateKernelPackResToDevice(
