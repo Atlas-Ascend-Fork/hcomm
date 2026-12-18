@@ -27,9 +27,10 @@ else()
     set(HCOMM_UTILS_ARCH "${CMAKE_SYSTEM_PROCESSOR}")
 endif()
 
-set(HCOMM_UTILS_VERSION "9.2.0")
+set(HCOMM_UTILS_TAG "20261216_newest")
+set(HCOMM_UTILS_VERSION "9.3.0")
 set(HCOMM_UTILS_FILE "cann-hcomm-utils_${HCOMM_UTILS_VERSION}_linux-${HCOMM_UTILS_ARCH}.tar.gz")
-set(HCOMM_UTILS_URL "https://ascend-cann.obs.cn-north-4.myhuaweicloud.com/CANN/20260729_newest/${HCOMM_UTILS_FILE}")
+set(HCOMM_UTILS_URL "https://ascend-cann.obs.cn-north-4.myhuaweicloud.com/CANN/${HCOMM_UTILS_TAG}/${HCOMM_UTILS_FILE}")
 
 find_library(TLS_ADP_LIBRARY
     NAMES libtls_adp.so
@@ -37,6 +38,22 @@ find_library(TLS_ADP_LIBRARY
     PATHS ${HCOMM_UTILS_INSTALL_PATH}/${PRODUCT_SIDE}
     NO_DEFAULT_PATH
 )
+
+# HCOMM_UTILS_INSTALL_PATH 是跨版本持久目录（不含版本号），旧版本缓存的 libtls_adp.so
+# 会被 find_library 命中并跳过下载。9.3.0 起新增 ssl_adp_is_server/get_state/state_string_long
+# 接口，复用旧缓存会导致增量编译链接 undefined reference，故校验新接口声明，缺失时强制回落下载。
+if(TLS_ADP_LIBRARY AND NOT FORCE_REBUILD_CANN_3RD)
+    set(HCOMM_UTILS_SSL_ADP_HEADER ${HCOMM_UTILS_INSTALL_PATH}/${PRODUCT_SIDE}/include/tls_adp/ssl_adp.h)
+    if(EXISTS ${HCOMM_UTILS_SSL_ADP_HEADER})
+        file(READ ${HCOMM_UTILS_SSL_ADP_HEADER} HCOMM_UTILS_SSL_ADP_HEADER_CONTENT)
+        if(NOT HCOMM_UTILS_SSL_ADP_HEADER_CONTENT MATCHES "ssl_adp_state_string_long")
+            message(STATUS "[ThirdParty] cached hcomm_utils is old version (missing ssl_adp_state_string_long), "
+                "force re-download ${HCOMM_UTILS_VERSION}")
+            unset(TLS_ADP_LIBRARY CACHE)
+            set(TLS_ADP_LIBRARY "TLS_ADP_LIBRARY-NOTFOUND")
+        endif()
+    endif()
+endif()
 
 include(FindPackageHandleStandardArgs)
 find_package_handle_standard_args(hcomm_utils
@@ -50,11 +67,11 @@ if(hcomm_utils_FOUND AND NOT FORCE_REBUILD_CANN_3RD)
     message(STATUS "[ThirdParty] hcomm_utils found in ${TLS_ADP_LIBRARY}, and not force rebuild cann third_party")
 else()
     file(GLOB HCOMM_UTILS_GLOB_PKG
-        ${CANN_3RD_LIB_PATH}/cann-hcomm-utils_*_linux-${HCOMM_UTILS_ARCH}.tar.gz
+        ${CANN_3RD_LIB_PATH}/cann-hcomm-utils_${HCOMM_UTILS_VERSION}_linux-${HCOMM_UTILS_ARCH}.tar.gz
     )
     if(EXISTS ${HCOMM_UTILS_GLOB_PKG})
-        # 离线编译场景，优先使用已下载的包（忽略版本号）
-        message(STATUS "[ThirdParty] Found local hcomm_utils package (ignore version): ${HCOMM_UTILS_GLOB_PKG}")
+        # 离线编译场景，优先使用已下载的同版本包
+        message(STATUS "[ThirdParty] Found local hcomm_utils package (version ${HCOMM_UTILS_VERSION}): ${HCOMM_UTILS_GLOB_PKG}")
         set(HCOMM_UTILS_PROJECT_URL ${HCOMM_UTILS_GLOB_PKG})
         set(HCOMM_UTILS_FULLPATH ${HCOMM_UTILS_GLOB_PKG})
     elseif(EXISTS ${HCOMM_UTILS_PKG_PATH}/${HCOMM_UTILS_FILE})
@@ -72,9 +89,9 @@ else()
     if(EXISTS ${HCOMM_UTILS_GLOB_PKG})
         set(HCOMM_UTILS_URL_HASH "")    # 忽略版本号，不校验哈希值
     elseif(HCOMM_UTILS_ARCH MATCHES "aarch64|ARM64|arm64")
-        set(HCOMM_UTILS_URL_HASH "SHA256=f33f9bc5b6f6e2c74c8ac461a1f0e368219500ab9361cf63b73d1ac99567b3f3")
+        set(HCOMM_UTILS_URL_HASH "SHA256=bc7c6e06d99c6e0dab74ec1e7e4a5655564952c5223ad57e18b6aa7d93c5ec0e")
     else()
-        set(HCOMM_UTILS_URL_HASH "SHA256=f2c6f5e8f4ba3561e39625f0773abb98b94923e31a7c20010959566aaacc29df")
+        set(HCOMM_UTILS_URL_HASH "SHA256=30f0b46a707fe7268160517b22bbd36f7500a8b22ef6b87c0b3dfd4953909369")
     endif()
 
     include(ExternalProject)

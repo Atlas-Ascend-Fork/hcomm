@@ -63,6 +63,13 @@ struct RsSocketaddrInfo {
     union RsSocketaddr addr;
 };
 
+struct RsSocketDfxConnInfo {
+    const char *clientIp;
+    const char *serverIp;
+    uint16_t serverPort;
+    const char *tag;
+};
+
 int RsInetNtop(int family, union HccpIpAddr *ip, char readAddr[], unsigned int len);
 int RsConvertIpAddr(int family, union HccpIpAddr *ipAddr, struct RsIpAddrInfo *ip);
 bool RsCompareIpAddr(struct RsIpAddrInfo *a, struct RsIpAddrInfo *b);
@@ -96,4 +103,5 @@ void RsConnCostTime(struct RsConnInfo *conn);
 int RsFd2conn(int fd, struct RsConnInfo **conn);
 int RsSslWriteInnerCheck(struct RsConnInfo *conn, int sslRet, uint64_t size);
 int RsSslReadInnerCheck(SSL *ssl, int fd, int sslRet, uint64_t size);
+void RsSocketDumpDfx(SSL *ssl, int fd, const struct RsSocketDfxConnInfo *connInfo);
 #endif // RS_DRV_SOCKET_H

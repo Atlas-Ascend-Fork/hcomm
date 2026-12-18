@@ -44,22 +44,24 @@ while [[ $# -gt 0 ]]; do
 done
 
 OBS_URL="https://cann-3rd.obs.cn-north-4.myhuaweicloud.com"
-# hcomm_utils 预编译包与构建机架构一一对应，仅下载当前架构的包；哈希与 cmake/hcomm_utils.cmake 一致
+# hcomm_utils 预编译包与构建机架构一一对应，仅下载当前架构的包；版本/tag/哈希与 cmake/hcomm_utils.cmake 一致
+HCOMM_UTILS_TAG="20261216_newest"
+HCOMM_UTILS_VERSION="9.3.0"
 case "$(uname -m)" in
     x86_64)
         HCOMM_UTILS_ARCH="x86_64"
-        HCOMM_UTILS_SHA256="f2c6f5e8f4ba3561e39625f0773abb98b94923e31a7c20010959566aaacc29df"
+        HCOMM_UTILS_SHA256="30f0b46a707fe7268160517b22bbd36f7500a8b22ef6b87c0b3dfd4953909369"
         ;;
     aarch64)
         HCOMM_UTILS_ARCH="aarch64"
-        HCOMM_UTILS_SHA256="f33f9bc5b6f6e2c74c8ac461a1f0e368219500ab9361cf63b73d1ac99567b3f3"
+        HCOMM_UTILS_SHA256="bc7c6e06d99c6e0dab74ec1e7e4a5655564952c5223ad57e18b6aa7d93c5ec0e"
         ;;
     *)
         echo "Error: unsupported architecture $(uname -m), cann-hcomm-utils only provides x86_64/aarch64 packages." >&2
         exit 1
         ;;
 esac
-HCOMM_UTILS_FILE="cann-hcomm-utils_9.2.0_linux-${HCOMM_UTILS_ARCH}.tar.gz"
+HCOMM_UTILS_FILE="cann-hcomm-utils_${HCOMM_UTILS_VERSION}_linux-${HCOMM_UTILS_ARCH}.tar.gz"
 # Source: https://gitcode.com/cann/cmake/tree/master-066/third_party
 # Tag commit: 554820eb5034fecde3a1b3bcc68023e8f6872cf4
 # Format: "URL SHA256 Path relative to third_party"
@@ -67,7 +69,7 @@ DOWNLOAD_LIST=(
     "${OBS_URL}/abseil-cpp/abseil-cpp-20230802.1.tar.gz 987ce98f02eefbaf930d6e38ab16aa05737234d7afbab2d5c4ea7adbe50c28ed abseil-cpp-20230802.1.tar.gz"
     "https://gitcode.com/cann-src-third-party/abseil-cpp/releases/download/20230802.1-h0/backport-CVE-2025-0838.patch a4e4ef6fc4f4c1ed871a3472c5e650068aaadaad2adfef2c8ccb00918bb36d8c patch/backport-CVE-2025-0838.patch"
     "${OBS_URL}/boost/boost_1_87_0.tar.gz f55c340aa49763b1925ccf02b2e83f35fdcf634c9d5164a2acb87540173c741d boost_1_87_0.tar.gz"
-    "https://ascend-cann.obs.cn-north-4.myhuaweicloud.com/CANN/20260729_newest/${HCOMM_UTILS_FILE} ${HCOMM_UTILS_SHA256} ${HCOMM_UTILS_FILE}"
+    "https://ascend-cann.obs.cn-north-4.myhuaweicloud.com/CANN/${HCOMM_UTILS_TAG}/${HCOMM_UTILS_FILE} ${HCOMM_UTILS_SHA256} ${HCOMM_UTILS_FILE}"
     # Version and SHA256 match cmake/fetch_cann_cmake.cmake.
     "${OBS_URL}/cmake/cmake-master-066.tar.gz dc3b4b2af23dfac66cf39760efc475181fc2d57844312d846c1dab5818c9e509 cmake-master-066.tar.gz"
     "${OBS_URL}/googletest/googletest-1.14.0.tar.gz 8ad598c73ad796e0d8280b082cebd82a630d73e73cd3c70057938a6501bba5d7 googletest-1.14.0.tar.gz"

@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <sys/types.h>
 #include <sys/epoll.h>
@@ -464,6 +465,45 @@ int RsSslReadInnerCheck(SSL *ssl, int fd, int sslRet, uint64_t size)
     // degrade log level to prevent false alarms and log flooding in heartbeat monitor scenario
     hccp_warn_socket("ssl_adp_read fd:%d ret:%d, size:%llu err:%d errno:%d", fd, sslRet, size, err, errNo);
     return sslRet;
+}
+
+void RsSocketDumpDfx(SSL *ssl, int fd, const struct RsSocketDfxConnInfo *connInfo)
+{
+    socklen_t infoLen = (socklen_t)sizeof(struct tcp_info);
+    struct tcp_info tcpInfo = {0};
+    int errNo = 0;
+
+    if (!HCCP_SOCKET_DEBUG_CONFIG_ENABLED()) {
+        return;
+    }
+
+    if (connInfo == NULL) {
+        return;
+    }
+
+    if (ssl != NULL) {
+        hccp_run_warn("[%s]ssl state fd:%d clientIp:%s serverIp:%s serverPort:%u tag:%s, handshakeState:%d stateStr:%s",
+            (ssl_adp_is_server(ssl) ? "server" : "client"), fd,
+            ((connInfo->clientIp == NULL) ? "-" : connInfo->clientIp),
+            ((connInfo->serverIp == NULL) ? "-" : connInfo->serverIp), connInfo->serverPort,
+            ((connInfo->tag == NULL) ? "" : connInfo->tag), (int)ssl_adp_get_state(ssl),
+            ssl_adp_state_string_long(ssl));
+    }
+
+    if (getsockopt(fd, IPPROTO_TCP, TCP_INFO, &tcpInfo, &infoLen) != 0) {
+        errNo = errno;
+        hccp_run_warn("getsockopt TCP_INFO unsuccessful, fd:%d, errno:%d", fd, errNo);
+        return;
+    }
+    hccp_run_warn("tcp info fd:%d clientIp:%s serverIp:%s serverPort:%u tag:%s, "
+                  "tcpState:%u rtt:%u rttvar:%u sndCwnd:%u sndSsthresh:%u rcvSsthresh:%u rcvRtt:%u "
+                  "unacked:%u sacked:%u lost:%u retrans:%u totalRetrans:%u",
+        fd, ((connInfo->clientIp == NULL) ? "-" : connInfo->clientIp),
+        ((connInfo->serverIp == NULL) ? "-" : connInfo->serverIp), connInfo->serverPort,
+        ((connInfo->tag == NULL) ? "" : connInfo->tag), (unsigned int)tcpInfo.tcpi_state, tcpInfo.tcpi_rtt,
+        tcpInfo.tcpi_rttvar, tcpInfo.tcpi_snd_cwnd, tcpInfo.tcpi_snd_ssthresh, tcpInfo.tcpi_rcv_ssthresh,
+        tcpInfo.tcpi_rcv_rtt, tcpInfo.tcpi_unacked, tcpInfo.tcpi_sacked, tcpInfo.tcpi_lost, tcpInfo.tcpi_retrans,
+        tcpInfo.tcpi_total_retrans);
 }
 
 int RsDrvSocketRecv(int fd, void *data, uint64_t size, int flags)

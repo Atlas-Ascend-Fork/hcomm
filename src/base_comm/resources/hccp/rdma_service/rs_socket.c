@@ -1232,18 +1232,31 @@ STATIC void RsSocketTagSync(struct RsConnInfo *conn)
 /* ssl will connect again and again, HCCL get socket timeout after period time */
 STATIC int RsSocketSslConnect(struct RsConnInfo *conn, struct rs_cb *rscb)
 {
+    struct RsSocketDfxConnInfo connInfo = {conn->clientIp.readAddr, conn->serverIp.readAddr, conn->port, conn->tag};
     int ret, err;
 
     ret = ssl_adp_do_handshake(conn->ssl);
     if (ret != 1) {
         err = ssl_adp_get_error(conn->ssl, ret);
-        if (err == SSL_ERROR_WANT_WRITE) {
-            hccp_dbg("ssl fd %d return want write", conn->connfd);
-        } else if (err == SSL_ERROR_WANT_READ) {
-            hccp_dbg("ssl fd %d return want read", conn->connfd);
+        if (err == SSL_ERROR_WANT_WRITE || err == SSL_ERROR_WANT_READ) {
+            if (HCCP_SOCKET_DEBUG_CONFIG_ENABLED()) {
+                hccp_run_info("[client]ssl handshake %s, fd:%d, clientIp:%s serverIp:%s serverPort:%u tag:%s",
+                    (err == SSL_ERROR_WANT_WRITE) ? "want write" : "want read", conn->connfd, conn->clientIp.readAddr,
+                    conn->serverIp.readAddr, conn->port, conn->tag);
+            } else {
+                hccp_dbg("[client]ssl handshake %s, fd:%d, clientIp:%s serverIp:%s serverPort:%u tag:%s",
+                    (err == SSL_ERROR_WANT_WRITE) ? "want write" : "want read", conn->connfd, conn->clientIp.readAddr,
+                    conn->serverIp.readAddr, conn->port, conn->tag);
+            }
         } else {
             rs_ssl_err_string(conn->connfd, err);
+            if (HCCP_SOCKET_DEBUG_CONFIG_ENABLED()) {
+                hccp_run_warn(
+                    "[client]ssl handshake unsuccessful, fd:%d, err:%d, clientIp:%s serverIp:%s serverPort:%u tag:%s",
+                    conn->connfd, err, conn->clientIp.readAddr, conn->serverIp.readAddr, conn->port, conn->tag);
+            }
         }
+        RsSocketDumpDfx(conn->ssl, conn->connfd, &connInfo);
 
         return -EAGAIN;
     }

@@ -116,6 +116,14 @@ SSL* SSL_new(SSL_CTX* ctx)
 
 int SSL_get_error(const SSL* s, int ret_code) { return 0; }
 
+int gSslIsServerRet = 0;
+
+int ssl_adp_is_server(const SSL* s) { return gSslIsServerRet; }
+
+OSSL_HANDSHAKE_STATE ssl_adp_get_state(const SSL* s) { return TLS_ST_OK; }
+
+const char* ssl_adp_state_string_long(const SSL* s) { return "TLS_ST_OK"; }
+
 int SSL_set_fd(SSL* s, int fd)
 {
     s->fd = fd;
@@ -290,7 +298,9 @@ void ssl_adp_ctx_free(SSL_CTX* a) { return; }
 
 int ssl_adp_shutdown(SSL* s) { return 0; }
 
-int ssl_adp_get_error(const SSL* s, int i) { return 0; }
+int gSslAdpGetErrorRet = 0;
+
+int ssl_adp_get_error(const SSL* s, int i) { return gSslAdpGetErrorRet; }
 
 int ssl_adp_do_handshake(SSL* s) { return 0; }
 

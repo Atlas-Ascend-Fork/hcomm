@@ -29,6 +29,12 @@ int ssl_adp_shutdown(SSL* s) { return 0; }
 
 int ssl_adp_get_error(const SSL* s, int i) { return 0; }
 
+int ssl_adp_is_server(const SSL* s) { return 0; }
+
+OSSL_HANDSHAKE_STATE ssl_adp_get_state(const SSL* s) { return TLS_ST_OK; }
+
+const char* ssl_adp_state_string_long(const SSL* s) { return "TLS_ST_OK"; }
+
 int ssl_adp_do_handshake(SSL* s) { return 0; }
 
 void ssl_adp_set_accept_state(SSL* s) { return; }

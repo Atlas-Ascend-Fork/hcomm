@@ -229,6 +229,8 @@ out:
 
 STATIC void RsDoSslHandshake(struct RsAcceptInfo *acceptInfo, struct rs_cb *rscb)
 {
+    struct RsSocketDfxConnInfo connInfo = {
+        acceptInfo->clientIpAddr.readAddr, acceptInfo->serverIpAddr.readAddr, acceptInfo->sockPort, NULL};
     int ret;
     int err;
 
@@ -243,18 +245,21 @@ STATIC void RsDoSslHandshake(struct RsAcceptInfo *acceptInfo, struct rs_cb *rscb
         acceptInfo->state = RS_CONN_STATE_SSL_CONNECTED;
     } else {
         err = ssl_adp_get_error(acceptInfo->ssl, ret);
-        if (err == SSL_ERROR_WANT_WRITE) {
-            hccp_info_socket("ssl handshake want write, server:%s port:%u fd:%d", acceptInfo->serverIpAddr.readAddr,
-                acceptInfo->sockPort, acceptInfo->connFd);
-            return;
-        } else if (err == SSL_ERROR_WANT_READ) {
-            hccp_info_socket("ssl handshake want read, server:%s port:%u fd:%d", acceptInfo->serverIpAddr.readAddr,
-                acceptInfo->sockPort, acceptInfo->connFd);
-            return;
+        if (err == SSL_ERROR_WANT_WRITE || err == SSL_ERROR_WANT_READ) {
+            hccp_info_socket("[server]ssl handshake %s, fd:%d, clientIp:%s serverIp:%s serverPort:%u",
+                (err == SSL_ERROR_WANT_WRITE) ? "want write" : "want read", acceptInfo->connFd,
+                acceptInfo->clientIpAddr.readAddr, acceptInfo->serverIpAddr.readAddr, acceptInfo->sockPort);
         } else {
             rs_ssl_err_string(acceptInfo->connFd, err);
-            return;
+            if (HCCP_SOCKET_DEBUG_CONFIG_ENABLED()) {
+                hccp_run_warn(
+                    "[server]ssl handshake unsuccessful, fd:%d, err:%d, clientIp:%s serverIp:%s serverPort:%u",
+                    acceptInfo->connFd, err, acceptInfo->clientIpAddr.readAddr, acceptInfo->serverIpAddr.readAddr,
+                    acceptInfo->sockPort);
+            }
         }
+        RsSocketDumpDfx(acceptInfo->ssl, acceptInfo->connFd, &connInfo);
+        return;
     }
 
     return;

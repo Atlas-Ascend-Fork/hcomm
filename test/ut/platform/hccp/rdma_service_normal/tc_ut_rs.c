@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
@@ -49,6 +50,8 @@
 #include "stub/verbs_exp.h"
 #include "encrypt.h"
 #include "rs_epoll.h"
+#include "rs_drv_socket.h"
+#include "config_log.h"
 #include "tc_ut_rs.h"
 
 /* extCap 对外枚举与 ibv_extend 能力位必须逐位一致，防止任一侧新增或调整取值后静默错位 */
@@ -70,6 +73,10 @@ extern int memset_s(void* dest, size_t destMax, int c, size_t count);
 extern int RsPthreadMutexInit(struct rs_cb* rscb, struct RsInitConfig* cfg);
 extern int RsSslRecvTagInHandle(struct RsAcceptInfo* acceptInfo, struct RsConnInfo* connTmp);
 extern void RsEpollEventSslRecvTagInHandle(struct rs_cb* rsCb, struct RsAcceptInfo* acceptInfo);
+extern int gSslAdpGetErrorRet;
+extern int gSslIsServerRet;
+extern void RsDoSslHandshake(struct RsAcceptInfo* acceptInfo, struct rs_cb* rscb);
+extern int RsSocketSslConnect(struct RsConnInfo* conn, struct rs_cb* rscb);
 extern int RsRdev2rdevCb(unsigned int chipId, unsigned int rdevIndex, struct RsRdevCb** rdevCb);
 extern int RsCompareIpGid(struct rdev rdevInfo, union ibv_gid* gid);
 extern int
@@ -7349,4 +7356,171 @@ void TcRsRdevGetAttr()
     EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDR);
     EXPECT_INT_EQ(gRdevGetAttrHalCallCnt, 0);
     mocker_clean();
+}
+
+static uint32_t gDumpDfxGetsockoptCnt = 0;
+static int gDumpDfxGetsockoptRet = 0;
+
+int StubGetsockoptDumpDfx(int sockfd, int level, int optname, void* optval, socklen_t* optlen)
+{
+    (void)sockfd;
+    (void)level;
+    (void)optname;
+    (void)optval;
+    (void)optlen;
+    gDumpDfxGetsockoptCnt++;
+    if (gDumpDfxGetsockoptRet != 0) {
+        errno = EBADF;
+        return -1;
+    }
+    return 0;
+}
+
+void TcRsSocketDumpDfx()
+{
+    struct RsSocketDfxConnInfo fullConn = {"1.1.1.1", "2.2.2.2", 1024, "tag"};
+    struct RsSocketDfxConnInfo nullConn = {NULL, NULL, 0, NULL};
+    uint64_t savedConfig = HccpGetDebugConfig();
+    SSL sslObj = {0};
+    SSL* ssl = &sslObj;
+    int fd = -1;
+
+    mocker_invoke_p5(
+        "getsockopt", "StubGetsockoptDumpDfx", (stub_fn_t)getsockopt, (stub_fn_t)StubGetsockoptDumpDfx, 100);
+
+    /* 调试开关关闭：直接返回，不触发 getsockopt 系统调用 */
+    HccpSetDebugConfig(0);
+    gDumpDfxGetsockoptCnt = 0;
+    RsSocketDumpDfx(ssl, fd, &fullConn);
+    EXPECT_INT_EQ(gDumpDfxGetsockoptCnt, 0);
+
+    /* 调试开关打开 + connInfo 为空：防御性返回，同样不触发 getsockopt */
+    HccpSetDebugConfig(1ULL << SOCKET_OP);
+    gDumpDfxGetsockoptCnt = 0;
+    RsSocketDumpDfx(ssl, fd, NULL);
+    EXPECT_INT_EQ(gDumpDfxGetsockoptCnt, 0);
+
+    /* 调试开关打开 + ssl 为空：跳过 ssl 状态打印，getsockopt 成功一次 */
+    gDumpDfxGetsockoptCnt = 0;
+    RsSocketDumpDfx(NULL, fd, &nullConn);
+    EXPECT_INT_EQ(gDumpDfxGetsockoptCnt, 1);
+
+    /* 调试开关打开 + ssl 非空：client/server 角色分支各触发一次 getsockopt */
+    fd = socket(AF_INET, SOCK_STREAM, 0);
+    EXPECT_INT_GE(fd, 0);
+    if (fd >= 0) {
+        gSslIsServerRet = 0;
+        gDumpDfxGetsockoptCnt = 0;
+        RsSocketDumpDfx(ssl, fd, &fullConn);
+        EXPECT_INT_EQ(gDumpDfxGetsockoptCnt, 1);
+
+        /* 覆盖 SSL_is_server 为真的 server 角色分支 */
+        gSslIsServerRet = 1;
+        gDumpDfxGetsockoptCnt = 0;
+        RsSocketDumpDfx(ssl, fd, &fullConn);
+        EXPECT_INT_EQ(gDumpDfxGetsockoptCnt, 1);
+
+        /* 覆盖 tcp info 打印中 ip/tag 为 NULL 的 "-" 分支 */
+        gDumpDfxGetsockoptCnt = 0;
+        RsSocketDumpDfx(ssl, fd, &nullConn);
+        EXPECT_INT_EQ(gDumpDfxGetsockoptCnt, 1);
+
+        /* 覆盖 getsockopt 失败分支：返回 -1 + errno，错误路径不崩溃 */
+        gDumpDfxGetsockoptRet = -1;
+        gDumpDfxGetsockoptCnt = 0;
+        RsSocketDumpDfx(ssl, fd, &fullConn);
+        EXPECT_INT_EQ(gDumpDfxGetsockoptCnt, 1);
+        gDumpDfxGetsockoptRet = 0;
+        close(fd);
+    }
+    gSslIsServerRet = 0;
+    gDumpDfxGetsockoptRet = 0;
+
+    mocker_clean();
+    HccpSetDebugConfig(savedConfig);
+}
+
+void TcRsDoSslHandshake()
+{
+    struct RsAcceptInfo acceptInfo = {0};
+    struct rs_cb* rscb = NULL;
+    uint64_t savedConfig = HccpGetDebugConfig();
+    SSL sslObj = {0};
+
+    acceptInfo.ssl = &sslObj;
+    acceptInfo.connFd = -1;
+    acceptInfo.sockPort = 1024;
+    acceptInfo.state = RS_CONN_STATE_SSL_BIND_FD;
+    (void)snprintf(acceptInfo.serverIpAddr.readAddr, sizeof(acceptInfo.serverIpAddr.readAddr), "2.2.2.2");
+    (void)snprintf(acceptInfo.clientIpAddr.readAddr, sizeof(acceptInfo.clientIpAddr.readAddr), "1.1.1.1");
+
+    /* 开关关闭：WANT 分支走 hccp_info_socket；握手未完成，state 保持 SSL_BIND_FD */
+    HccpSetDebugConfig(0);
+    gSslAdpGetErrorRet = SSL_ERROR_WANT_WRITE;
+    RsDoSslHandshake(&acceptInfo, rscb);
+    EXPECT_INT_EQ(acceptInfo.state, RS_CONN_STATE_SSL_BIND_FD);
+
+    /* 开关打开：WANT/真实失败分支均不改变 state */
+    HccpSetDebugConfig(1ULL << SOCKET_OP);
+    gSslAdpGetErrorRet = SSL_ERROR_WANT_WRITE;
+    RsDoSslHandshake(&acceptInfo, rscb);
+    EXPECT_INT_EQ(acceptInfo.state, RS_CONN_STATE_SSL_BIND_FD);
+
+    gSslAdpGetErrorRet = SSL_ERROR_WANT_READ;
+    RsDoSslHandshake(&acceptInfo, rscb);
+    EXPECT_INT_EQ(acceptInfo.state, RS_CONN_STATE_SSL_BIND_FD);
+
+    gSslAdpGetErrorRet = SSL_ERROR_SYSCALL;
+    RsDoSslHandshake(&acceptInfo, rscb);
+    EXPECT_INT_EQ(acceptInfo.state, RS_CONN_STATE_SSL_BIND_FD);
+
+    gSslAdpGetErrorRet = 0;
+    HccpSetDebugConfig(savedConfig);
+}
+
+void TcRsSocketSslConnect()
+{
+    struct RsConnInfo conn = {0};
+    struct rs_cb* rscb = NULL;
+    uint64_t savedConfig = HccpGetDebugConfig();
+    SSL sslObj = {0};
+    int ret;
+
+    conn.connfd = -1;
+    conn.ssl = &sslObj;
+    conn.port = 1024;
+    (void)snprintf(conn.serverIp.readAddr, sizeof(conn.serverIp.readAddr), "2.2.2.2");
+    (void)snprintf(conn.clientIp.readAddr, sizeof(conn.clientIp.readAddr), "1.1.1.1");
+    (void)snprintf(conn.tag, sizeof(conn.tag), "tag");
+
+    /* 开关关闭：WANT 分支走 hccp_dbg（DEBUG），握手未完成返回 -EAGAIN */
+    HccpSetDebugConfig(0);
+    gSslAdpGetErrorRet = SSL_ERROR_WANT_WRITE;
+    ret = RsSocketSslConnect(&conn, rscb);
+    EXPECT_INT_EQ(ret, -EAGAIN);
+
+    gSslAdpGetErrorRet = SSL_ERROR_WANT_READ;
+    ret = RsSocketSslConnect(&conn, rscb);
+    EXPECT_INT_EQ(ret, -EAGAIN);
+
+    gSslAdpGetErrorRet = SSL_ERROR_SYSCALL;
+    ret = RsSocketSslConnect(&conn, rscb);
+    EXPECT_INT_EQ(ret, -EAGAIN);
+
+    /* 开关打开：WANT/真实失败分支走 run 等级 + RsSocketDumpDfx，同样返回 -EAGAIN */
+    HccpSetDebugConfig(1ULL << SOCKET_OP);
+    gSslAdpGetErrorRet = SSL_ERROR_WANT_WRITE;
+    ret = RsSocketSslConnect(&conn, rscb);
+    EXPECT_INT_EQ(ret, -EAGAIN);
+
+    gSslAdpGetErrorRet = SSL_ERROR_WANT_READ;
+    ret = RsSocketSslConnect(&conn, rscb);
+    EXPECT_INT_EQ(ret, -EAGAIN);
+
+    gSslAdpGetErrorRet = SSL_ERROR_SYSCALL;
+    ret = RsSocketSslConnect(&conn, rscb);
+    EXPECT_INT_EQ(ret, -EAGAIN);
+
+    gSslAdpGetErrorRet = 0;
+    HccpSetDebugConfig(savedConfig);
 }

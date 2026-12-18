@@ -19,9 +19,17 @@
 uint64_t HccpGetDebugConfig(void);
 void HccpSetDebugConfig(uint64_t value);
 
+#ifndef HCCP_UNLIKELY
+#define HCCP_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#endif
+
+#define HCCP_DEBUG_CONFIG_ENABLED(moduleType) HCCP_UNLIKELY(((HccpGetDebugConfig() & (1ULL << (moduleType))) != 0))
+
+#define HCCP_SOCKET_DEBUG_CONFIG_ENABLED() HCCP_DEBUG_CONFIG_ENABLED(SOCKET_OP)
+
 #define hccp_info_log(moduleType, fmt, args...)                                                                        \
     do {                                                                                                               \
-        if ((HccpGetDebugConfig() & (1ULL << moduleType)) != 0) {                                                      \
+        if (HCCP_DEBUG_CONFIG_ENABLED(moduleType)) {                                                                   \
             hccp_run_info(fmt, ##args);                                                                                \
         } else {                                                                                                       \
             hccp_info(fmt, ##args);                                                                                    \
@@ -39,7 +47,7 @@ void HccpSetDebugConfig(uint64_t value);
 
 #define hccp_warn_log(moduleType, fmt, args...)                                                                        \
     do {                                                                                                               \
-        if ((HccpGetDebugConfig() & (1ULL << moduleType)) != 0) {                                                      \
+        if (HCCP_DEBUG_CONFIG_ENABLED(moduleType)) {                                                                   \
             hccp_run_warn(fmt, ##args);                                                                                \
         } else {                                                                                                       \
             hccp_warn(fmt, ##args);                                                                                    \

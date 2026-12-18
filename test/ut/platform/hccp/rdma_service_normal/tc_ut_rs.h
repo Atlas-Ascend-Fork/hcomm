@@ -188,4 +188,7 @@ void TcRsSetQpLbValue();
 void TcRsGetQpLbValue();
 void TcRsGetLbMax();
 void TcRsRdevGetAttr();
+void TcRsSocketDumpDfx();
+void TcRsDoSslHandshake();
+void TcRsSocketSslConnect();
 #endif
