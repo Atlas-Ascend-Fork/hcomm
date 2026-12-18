@@ -29,6 +29,7 @@
 #include "cpu_device_thread.h"
 #include "cpu_device_thread_registry.h"
 #include "dpu_task_exception_lite.h"
+#include "common/device/aicpu_indop_env_pub.h"
 #include "coll_comm_aicpu.h"
 #include "hcclCommDfxLite.h"
 #include "hcclCommTaskExceptionLite.h"
@@ -2058,6 +2059,41 @@ TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_CqeReadFail_Expect_MemoryError)
     EXPECT_EQ(HCCL_E_MEMORY, hcomm::DpuTaskExceptionLite::HandleDpuCq(&aicpuComm, cqDesc));
     EXPECT_EQ(0u, mem.pipeCqMeta()->ci); // 回执没读出来不算消费，ci 不动
     EXPECT_FALSE(aicpuComm.IsErrorReported());
+}
+
+TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_TaskExceptionDisabled_Expect_EarlyReturn)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+
+    CollCommAicpu aicpuComm;
+    aicpuComm.identifier_ = "dpuCqPollDisabled";
+    QueueDescriptor cqDesc = mem.CqDesc();
+
+    DpuCqe cqe{};
+    cqe.hcclErrCode = static_cast<int32_t>(HCCL_E_INTERNAL);
+    mem.PokeCqElem(0, cqe);
+    mem.PokeCq(1u, 0u);
+
+    Hccl::DfxDfxOpInfo fakeOpInfo{};
+    fakeOpInfo.cpuWaitAicpuNotifyId = 7u;
+    MOCKER_CPP(&hccl::HcclCommDfxLite::GetLatestDfxOpInfo)
+        .stubs()
+        .will(returnValue(static_cast<const void*>(&fakeOpInfo)));
+    MOCKER_CPP(&hcomm::HcclCommTaskExceptionLite::SendTaskExceptionByMBox).stubs().will(returnValue(HCCL_SUCCESS));
+
+    const bool savedEnable = hcomm::GetTaskExceptionEnable();
+    hcomm::SetTaskExceptionEnable(false);
+    EXPECT_EQ(HCCL_SUCCESS, hcomm::DpuTaskExceptionLite::HandleDpuCq(&aicpuComm, cqDesc));
+    EXPECT_EQ(0u, mem.pipeCqMeta()->ci);
+    EXPECT_FALSE(aicpuComm.IsErrorReported());
+
+    hcomm::SetTaskExceptionEnable(true);
+    EXPECT_EQ(HCCL_SUCCESS, hcomm::DpuTaskExceptionLite::HandleDpuCq(&aicpuComm, cqDesc));
+    EXPECT_EQ(1u, mem.pipeCqMeta()->ci);
+    EXPECT_TRUE(aicpuComm.IsErrorReported());
+    hcomm::SetTaskExceptionEnable(savedEnable);
 }
 
 TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_AlreadyReported_Expect_EarlyReturn)
