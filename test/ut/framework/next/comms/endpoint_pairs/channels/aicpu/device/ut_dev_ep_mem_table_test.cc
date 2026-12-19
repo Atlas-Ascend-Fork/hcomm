@@ -9,6 +9,7 @@
  */
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -289,4 +290,135 @@ TEST(DevEpMemTableTest, Ut_Remove_When_SnapshotCopyThrows_Expect_OldGenerationAn
     EXPECT_EQ(table.Remove(0x1000, 0x100), HCCL_SUCCESS);
     EXPECT_EQ(table.abi.entryNum, 0U);
     EXPECT_EQ(table.Find(0x1000, 0x100, hit), HCCL_E_INTERNAL);
+}
+
+// ===================== 线程本地缓存语义 UT =====================
+// 线程本地缓存在线程内所有表实例之间共用一份，靠与当前表的提示指针比较来决定是否重载。
+// 以下用例固定跨表切换、同线程发布后即时可见、其他线程发布后重新加载三处语义。
+
+// 两张表登记相同的地址范围但 tokenId 不同：读到另一张表的快照会直接得到错误的 tokenId
+TEST(DevEpMemTableTest, Ut_Find_When_TwoTablesAccessedAlternately_Expect_EachTableReturnsOwnEntry)
+{
+    Hccl::DevEpMemTable tableA;
+    Hccl::DevEpMemTable tableB;
+    const LocUbBufLite entryOfA = MakeEntry(0x1000, 0x100, 1, 0x11);
+    const LocUbBufLite entryOfB = MakeEntry(0x1000, 0x100, 2, 0x22);
+    ASSERT_EQ(tableA.Update(entryOfA), HCCL_SUCCESS);
+    ASSERT_EQ(tableB.Update(entryOfB), HCCL_SUCCESS);
+
+    LocUbBufLite hit{};
+    // 循环保证两个方向的表切换都发生
+    for (size_t i = 0; i < 3; ++i) {
+        ASSERT_EQ(tableA.Find(entryOfA.addr, entryOfA.size, hit), HCCL_SUCCESS);
+        EXPECT_EQ(hit.tokenId, entryOfA.tokenId);
+        EXPECT_EQ(hit.tokenValue, entryOfA.tokenValue);
+        ASSERT_EQ(tableB.Find(entryOfB.addr, entryOfB.size, hit), HCCL_SUCCESS);
+        EXPECT_EQ(hit.tokenId, entryOfB.tokenId);
+        EXPECT_EQ(hit.tokenValue, entryOfB.tokenValue);
+    }
+}
+
+// 发布新快照后，上一次 Find 留在线程本地缓存里的旧快照不能被再次返回
+TEST(DevEpMemTableTest, Ut_Find_When_TablePublishedOnSameThread_Expect_NewSnapshotVisibleImmediately)
+{
+    Hccl::DevEpMemTable table;
+    const LocUbBufLite first = MakeEntry(0x1000, 0x100, 1, 0x11);
+    const LocUbBufLite second = MakeEntry(0x3000, 0x100, 2, 0x22);
+    LocUbBufLite hit{};
+
+    // 空表先查一次，使线程本地缓存持有空快照
+    EXPECT_EQ(table.Find(first.addr, first.size, hit), HCCL_E_INTERNAL);
+    ASSERT_EQ(table.Update(first), HCCL_SUCCESS);
+    ASSERT_EQ(table.Find(first.addr, first.size, hit), HCCL_SUCCESS);
+    EXPECT_EQ(hit.tokenId, first.tokenId);
+
+    // 线程本地缓存此时持有只含 first 的快照：second 命中说明读到的是本次 Update 之后的快照
+    ASSERT_EQ(table.Update(second), HCCL_SUCCESS);
+    ASSERT_EQ(table.Find(second.addr, second.size, hit), HCCL_SUCCESS);
+    EXPECT_EQ(hit.tokenId, second.tokenId);
+
+    // 线程本地缓存此时持有含 second 的快照：second 落空说明读到的是本次 Remove 之后的快照
+    EXPECT_EQ(table.Remove(second.addr, second.size), HCCL_SUCCESS);
+    ASSERT_EQ(table.Find(second.addr, second.size, hit), HCCL_SUCCESS);
+    EXPECT_EQ(hit.tokenId, first.tokenId);
+
+    // 全部注销后表为空
+    EXPECT_EQ(table.Remove(first.addr, first.size), HCCL_SUCCESS);
+    EXPECT_EQ(table.Find(first.addr, first.size, hit), HCCL_E_INTERNAL);
+}
+
+// 读者线程的线程本地缓存靠其他线程发布新快照来失效。既有并发用例的断言对停留在旧代的快照同样成立，
+// 这里用握手固定先后顺序：读者线程先读入当前快照，主线程发布之后，读者线程必须查到新快照的结果
+TEST(DevEpMemTableTest, Ut_Find_When_OtherThreadPublishes_Expect_ReaderThreadSeesNewSnapshot)
+{
+    Hccl::DevEpMemTable table;
+    const LocUbBufLite first = MakeEntry(0x1000, 0x100, 1, 0x11);
+    const LocUbBufLite second = MakeEntry(0x3000, 0x100, 2, 0x22);
+
+    // readerStage 记录读者线程完成到了第几步，mainStage 记录主线程发布了几次
+    std::atomic<uint32_t> readerStage{0};
+    std::atomic<uint32_t> mainStage{0};
+    std::atomic<bool> failed{false};
+    // 对方线程没有按预期推进时，等待必须在超时后结束，避免用例一直挂住
+    auto waitFor = [](const std::atomic<uint32_t>& stage, uint32_t target) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (stage.load(std::memory_order_acquire) < target) {
+            if (std::chrono::steady_clock::now() >= deadline) {
+                return false;
+            }
+            std::this_thread::yield();
+        }
+        return true;
+    };
+    // 只记录失败而不中断，保证读者线程一定能运行到结束
+    auto check = [&table, &failed](const LocUbBufLite& entry, HcclResult ret, uint32_t tokenId) {
+        LocUbBufLite hit{};
+        if (table.Find(entry.addr, entry.size, hit) != ret || hit.tokenId != tokenId) {
+            failed = true;
+        }
+    };
+    std::thread reader([&first, &second, &readerStage, &mainStage, &failed, &waitFor, &check] {
+        // 空表的快照是各表共用的静态空快照，它被缓存后同样要能被其他线程的发布失效
+        check(first, HCCL_E_INTERNAL, 0);
+        readerStage.store(1, std::memory_order_release);
+        if (!waitFor(mainStage, 1)) {
+            failed = true;
+        }
+        // 主线程 Update first 之后 first 命中
+        check(first, HCCL_SUCCESS, first.tokenId);
+        readerStage.store(2, std::memory_order_release);
+        if (!waitFor(mainStage, 2)) {
+            failed = true;
+        }
+        // 主线程 Update second 之后 second 命中
+        check(second, HCCL_SUCCESS, second.tokenId);
+        readerStage.store(3, std::memory_order_release);
+        if (!waitFor(mainStage, 3)) {
+            failed = true;
+        }
+        // 主线程 Remove second 之后 second 查不到，回退到 first
+        check(second, HCCL_SUCCESS, first.tokenId);
+    });
+    // 主线程在读者线程读过当前快照之后才发布，先后顺序由握手保证
+    bool mainTimedOut = false;
+    if (!waitFor(readerStage, 1)) {
+        mainTimedOut = true;
+    }
+    EXPECT_EQ(table.Update(first), HCCL_SUCCESS);
+    mainStage.store(1, std::memory_order_release);
+    if (!waitFor(readerStage, 2)) {
+        mainTimedOut = true;
+    }
+    EXPECT_EQ(table.Update(second), HCCL_SUCCESS);
+    mainStage.store(2, std::memory_order_release);
+    if (!waitFor(readerStage, 3)) {
+        mainTimedOut = true;
+    }
+    EXPECT_EQ(table.Remove(second.addr, second.size), HCCL_SUCCESS);
+    mainStage.store(3, std::memory_order_release);
+    reader.join();
+
+    EXPECT_FALSE(mainTimedOut);
+    EXPECT_FALSE(failed);
+    EXPECT_EQ(table.abi.entryNum, 1U);
 }
