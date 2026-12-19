@@ -24,7 +24,7 @@ namespace hcomm {
 using DeviceMem = hccl::DeviceMem;
 
 /**
- * @brief AICPU URMA/PCIE Channel 的设备侧实体资源。
+ * @brief AICPU URMA/PCIE/UBOE/UB_RTP Channel 的设备侧实体资源。
  */
 class AicpuChannelEntityResources {
 public:
