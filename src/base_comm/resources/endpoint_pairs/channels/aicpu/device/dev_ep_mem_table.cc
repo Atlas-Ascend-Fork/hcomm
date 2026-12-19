@@ -29,7 +29,7 @@ DevEpMemTable::DevEpMemTable()
     abi.version = DEV_EP_MEM_TABLE_VERSION;
     // 进程内首表构造存在一次性静态空快照分配（此后所有表零分配、读者永见非空）；首建分配失败经
     // kernel 入口 EXCEPTION_CATCH 转 HCCL_E_MEMORY（nothrow-new 判空 + 异常转错误码双兜底）
-    published_ = EmptySnapshot();
+    Publish(EmptySnapshot());
 }
 
 // 全部表共用的静态空快照：magic static 保证多线程一次性安全初始化
@@ -50,6 +50,24 @@ DevEpMemTable::~DevEpMemTable()
 bool DevEpMemTable::CheckAbi() const
 {
     return (abi.magic == DEV_EP_MEM_TABLE_MAGIC_WORD) && (abi.version == DEV_EP_MEM_TABLE_VERSION);
+}
+
+void DevEpMemTable::Publish(std::shared_ptr<Snapshot> next)
+{
+    // 先使旧缓存失效，再发布所有权。期间若读到旧快照，下一次比较仍会触发刷新。
+    snapshotHint_.store(next.get(), std::memory_order_release);
+    std::atomic_store(&published_, std::move(next));
+}
+
+const std::shared_ptr<DevEpMemTable::Snapshot>& DevEpMemTable::ReadSnapshot() const
+{
+    // cached 必须持有强引用，保证地址不会被别的快照占用，从而使得切换 endpoint 时快照地址不同而重新加载缓存
+    // 各表共用的静态空快照地址相同，但它是同一个对象，无需重新加载
+    thread_local std::shared_ptr<Snapshot> cached;
+    if (cached.get() != snapshotHint_.load(std::memory_order_acquire)) {
+        cached = std::atomic_load(&published_);
+    }
+    return cached;
 }
 
 HcclResult DevEpMemTable::Update(const LocUbBufLite& entry)
@@ -74,7 +92,7 @@ HcclResult DevEpMemTable::Update(const LocUbBufLite& entry)
             next->emplace(key, EpMemEntry{entry, 1});
         }
         abi.entryNum = static_cast<uint32_t>(next->size());
-        std::atomic_store(&published_, std::shared_ptr<Snapshot>(std::move(next)));
+        Publish(std::move(next));
     } catch (const std::exception& e) {
         HCCL_ERROR("[DevEpMemTable][%s] snapshot copy exception caught:%s", __func__, e.what());
         return HCCL_E_MEMORY;
@@ -99,7 +117,7 @@ HcclResult DevEpMemTable::Remove(uint64_t addr, uint64_t size)
             next->erase(it); // 严格同步：本实例已无此注册
         }
         abi.entryNum = static_cast<uint32_t>(next->size());
-        std::atomic_store(&published_, std::shared_ptr<Snapshot>(std::move(next)));
+        Publish(std::move(next));
     } catch (const std::exception& e) {
         HCCL_ERROR("[DevEpMemTable][%s] snapshot copy exception caught:%s", __func__, e.what());
         return HCCL_E_MEMORY;
@@ -109,7 +127,7 @@ HcclResult DevEpMemTable::Remove(uint64_t addr, uint64_t size)
 
 HcclResult DevEpMemTable::Find(uintptr_t addr, size_t size, LocUbBufLite& out) const
 {
-    std::shared_ptr<Snapshot> snap = std::atomic_load(&published_);
+    const auto& snap = ReadSnapshot();
     if (snap->empty()) {
         HCCL_ERROR("[DevEpMemTable][%s] ep mem table is empty.", __func__);
         return HCCL_E_INTERNAL;
@@ -123,10 +141,10 @@ HcclResult DevEpMemTable::Find(uintptr_t addr, size_t size, LocUbBufLite& out) c
             return HCCL_SUCCESS;
         }
     }
+    out = snap->begin()->second.info;
     HCCL_WARNING(
         "[DevEpMemTable][%s] addr[0x%llx], size[0x%llx] not in any range of ep mem table, use the first", __func__,
         static_cast<uint64_t>(addr), static_cast<uint64_t>(size));
-    out = snap->begin()->second.info;
     return HCCL_SUCCESS;
 }
 } // namespace Hccl

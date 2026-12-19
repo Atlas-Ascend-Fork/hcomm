@@ -11,6 +11,7 @@
 #ifndef DEV_EP_MEM_TABLE_H
 #define DEV_EP_MEM_TABLE_H
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -55,9 +56,14 @@ private:
     using Table = std::map<EpMemKey, EpMemEntry>;
     using Snapshot = const Table;
     static std::shared_ptr<Snapshot> EmptySnapshot();
+    void Publish(std::shared_ptr<Snapshot> next);
+    // 返回的引用指向线程本地缓存，同一线程上所有 endpoint 的 device 表实例共用，每次调用都可能改写它
+    // 只可在本线程下次调用任一表实例的 Find 或 ReadSnapshot 之前使用，此后可能已指向其他快照
+    const std::shared_ptr<Snapshot>& ReadSnapshot() const;
 
     std::mutex wMtx_;
     std::shared_ptr<Snapshot> published_{};
+    std::atomic<Snapshot*> snapshotHint_{nullptr};
 };
 } // namespace Hccl
 #endif // DEV_EP_MEM_TABLE_H
