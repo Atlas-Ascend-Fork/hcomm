@@ -796,6 +796,13 @@ static HcclResult DestroyBuiltinChannels(std::vector<ChannelHandle>& builtinChan
 
 HcommResult HcommChannelDestroy(const ChannelHandle* channels, uint32_t channelNum)
 {
+    // 退出期单例已析构时，endpointMgr 等树成员已失效，跳过后续流程避免访问悬垂对象
+    if (hcomm::IsResourceTreeTeardownFinished()) {
+        HCCL_INFO(
+            "[%s] resource tree teardown finished, skip destroy, channels[%p] channelNum[%u].", __func__, channels,
+            channelNum);
+        return HCCL_SUCCESS;
+    }
     CHK_PTR_NULL(channels);
     CHK_PRT_RET(
         (channelNum == 0), HCCL_ERROR("[%s] Invalid channelNum, channelNum[%u]", __func__, channelNum), HCCL_E_PARA);

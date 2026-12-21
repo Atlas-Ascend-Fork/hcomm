@@ -274,6 +274,17 @@ TEST_F(TestHcommChannel, Ut_TestHcommChannelDestroy_When_NumZero_Return_HCCL_E_P
     EXPECT_EQ(ret, HCCL_E_PARA);
 }
 
+// 退出期单例已析构时，守卫命中直接返回 SUCCESS，不走 HcommResMgrInit 及后续 builtin/plugin 销毁流程
+TEST_F(TestHcommChannel, Ut_TestHcommChannelDestroy_When_TeardownFinished_Expect_SkipAndReturnSuccess)
+{
+    MOCKER(hcomm::IsResourceTreeTeardownFinished).stubs().will(returnValue(true));
+    MOCKER(HcommResMgrInit).expects(never());
+
+    ChannelHandle channels[1] = {0};
+    HcommResult ret = HcommChannelDestroy(channels, 1);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+}
+
 TEST_F(TestHcommChannel, Ut_TestHcommChannelGetRemoteMems_When_MemNullptr_Return_HCCL_E_PTR)
 {
     uint32_t memNum = 0;

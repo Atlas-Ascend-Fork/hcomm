@@ -14,6 +14,7 @@
 #include "ub_reged_mem_mgr.h"
 #include "hccp.h"
 #include "hcomm_c_adpt.h"
+#include "base_comm_node_accessors.h"
 #include "hcomm_res.h"
 #include "nic_plugin_manager.h"
 
@@ -205,6 +206,17 @@ TEST_F(TestHcommEndpoint, Ut_TestHcommEndpointDestroy_When_HandleNullptr_Return_
 {
     HcommResult ret = HcommEndpointDestroy(nullptr);
     EXPECT_EQ(ret, HCCL_E_NOT_FOUND);
+}
+
+// 退出期单例已析构时，守卫命中直接返回 SUCCESS，不走后续 endpoint 销毁流程
+TEST_F(TestHcommEndpoint, Ut_TestHcommEndpointDestroy_When_TeardownFinished_Expect_SkipAndReturnSuccess)
+{
+    MOCKER(hcomm::IsResourceTreeTeardownFinished).stubs().will(returnValue(true));
+    MOCKER(HcommResMgrInit).expects(never());
+
+    EndpointHandle fakeHandle = reinterpret_cast<EndpointHandle>(0xDEAD);
+    HcommResult ret = HcommEndpointDestroy(fakeHandle);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
 }
 
 TEST_F(TestHcommEndpoint, Ut_TestHcommEndpointGet_When_EndpointNullptr_Return_HCCL_E_PTR)

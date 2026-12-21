@@ -423,6 +423,11 @@ HcommResult HcommEndpointCreate(const EndpointDesc* endpoint, EndpointHandle* en
 
 HcommResult HcommEndpointDestroy(EndpointHandle endpointHandle)
 {
+    // 退出期单例已析构时，endpointMgr 等树成员已失效，跳过后续流程避免访问悬垂对象
+    if (hcomm::IsResourceTreeTeardownFinished()) {
+        HCCL_INFO("[%s] resource tree teardown finished, skip destroy, endpointHandle[%p].", __func__, endpointHandle);
+        return HCCL_SUCCESS;
+    }
     HCCL_INFO("[%s] START. endpointHandle[0x%llx].", __func__, endpointHandle);
     auto& epMgr = GetEndpointHandleMgr();
     auto* endpoint = epMgr.Get(endpointHandle);

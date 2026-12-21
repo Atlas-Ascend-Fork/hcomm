@@ -203,6 +203,13 @@ HcommResult HcommThreadAbort(ThreadHandle thread, uint32_t timeOut)
 HcommResult HcommThreadFree(const ThreadHandle* threads, uint32_t threadNum)
 {
     EXCEPTION_HANDLE_BEGIN
+    // 退出期单例已析构时，endpointMgr 等树成员已失效，跳过后续流程避免访问悬垂对象
+    if (hcomm::IsResourceTreeTeardownFinished()) {
+        HCCL_INFO(
+            "[%s] resource tree teardown finished, skip free, threads[%p] threadNum[%u].", __func__, threads,
+            threadNum);
+        return HCCL_SUCCESS;
+    }
     CHK_PTR_NULL(threads);
     HcommResult hcommRet = HcommResMgrInit();
     CHK_PRT_RET(
