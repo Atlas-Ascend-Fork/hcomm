@@ -202,14 +202,15 @@ uint64_t GetCurServerId();
 enum class RankMapMode : uint8_t {
     Default = 0, // 取余方式(现状): rankId==mpiRank, logicDevId=rankId%D
     Pytorch = 1, // HCCL_VM_ENABLE_PYTORCH=1: local-order 选卡 + SERVER_INDEX 定位
-    Hlt = 2,     // HLT_RANK_INFO 环境变量指定的 hltRankInfo: rankId/logicDevId 逐行遵从文件
+    Hlt = 2, // HLT_RANK_INFO 环境变量指定的 hltRankInfo: rankId/phyDevId 逐行遵从文件(首列为叶子内物理id)
     Conflict = 3 // pytorch env 与 HLT_RANK_INFO 同时存在(§5.7 互斥), 调用方必须 fail-fast
 };
 
 // hltRankInfo 单行(与 hlt gethltRankInfo 的 RankInfo_t 对应字段一致)
 struct HltRankLine {
-    uint32_t devId{0};  // 叶子内 logicId
-    uint32_t rankId{0}; // hcclRankid
+    uint32_t phyDevId{0}; // 文件首列: 叶子内物理id(device physic id); hlt 用例经 drvDeviceGetIndexByPhyId
+                          // 换算为逻辑id后调 aclrtSetDevice(逻辑id), 故工具侧需先反查 nodeMeta 下标得 logicDevId
+    uint32_t rankId{0}; // 文件第二列: hcclRankid
 };
 
 // 模式判定: pytorch env → $HLT_RANK_INFO(文件存在则命中) → default。
@@ -218,7 +219,7 @@ struct HltRankLine {
 // 返回 Hlt 时 hltFilePath 输出命中的文件路径(供解析与日志); 每次调用显式打印判定结果(R4)。
 RankMapMode DetectRankMapMode(std::string& hltFilePath);
 
-// 解析全局 hltRankInfo: 首行 rankSize, 后续每行 "devId,rankId"。
+// 解析全局 hltRankInfo: 首行 rankSize, 后续每行 "devId,rankId"(devId 为叶子内物理id)。
 // 与 hlt gethltRankInfo(hlt_procs_test_main.cpp) 逐语义对齐: 空行跳过、无逗号行跳过(WARN,
 // 由 W1 行数校验兜底)、stoi 异常报错、负数报错。行序==MPI rank 序契约由调用方校验(W系列)。
 bool ParseHltRankInfo(const std::string& path, uint32_t& rankSize, std::vector<HltRankLine>& lines, std::string& err);

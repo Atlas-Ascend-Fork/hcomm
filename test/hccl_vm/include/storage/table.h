@@ -45,10 +45,12 @@
 #define HCCL_VM_STORAGE_TABLE_H
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -63,6 +65,24 @@
 #include "storage/transaction.h"
 
 namespace HcclSim::Storage {
+namespace detail {
+    /// 底层 schema 变更（SQLITE_SCHEMA：其他进程并发建表使已编译语句失效）时的
+    /// 有界重试。每次重试都由引擎重新 prepare/step；仅用于即时（自动提交）路径，
+    /// 显式事务持有写锁期间不会有并发 DDL。
+    constexpr int kSchemaRetryLimit = 20;
+
+    template <typename Fn>
+    auto WithSchemaRetry(Fn&& operation) -> decltype(operation())
+    {
+        decltype(operation()) result = operation();
+        for (int attempt = 1; attempt < kSchemaRetryLimit && result.code == DbCode::SCHEMA_CHANGED; ++attempt) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            result = operation();
+        }
+        return result;
+    }
+} // namespace detail
+
 /**
  * @brief 强类型业务表操作句柄。
  * @tparam T 对应逻辑表 Schema 的 C++ 结构体类型
@@ -101,7 +121,9 @@ public:
      */
     DbResult<PrimaryKey<T>> Insert(T& record)
     {
-        const auto inserted = engine_->Insert(*meta_, scope_, &record, nullptr);
+        const auto inserted = detail::WithSchemaRetry([&]() {
+            return engine_->Insert(*meta_, scope_, &record, nullptr);
+        });
         if (!inserted.ok()) {
             return {inserted.code, std::nullopt, inserted.affectedRows, inserted.diagnostic};
         }
@@ -210,8 +232,11 @@ public:
             return {sorted.code, std::nullopt, sorted.affectedRows, sorted.diagnostic};
         }
         std::vector<T> records;
-        auto sink = ResultSink::For(records);
-        const auto result = engine_->Select(*meta_, scope_, where.data, options, sink);
+        const auto result = detail::WithSchemaRetry([&]() {
+            records.clear();
+            auto sink = ResultSink::For(records);
+            return engine_->Select(*meta_, scope_, where.data, options, sink);
+        });
         if (!result.ok()) {
             return {result.code, std::nullopt, result.affectedRows, result.diagnostic};
         }
@@ -256,7 +281,12 @@ public:
         for (std::vector<T>& result : results) {
             sinks.push_back(ResultSink::For(result));
         }
-        const auto selected = engine_->SelectMany(*meta_, scopes, where.data, options, sinks);
+        const auto selected = detail::WithSchemaRetry([&]() {
+            for (std::vector<T>& result : results) {
+                result.clear();
+            }
+            return engine_->SelectMany(*meta_, scopes, where.data, options, sinks);
+        });
         if (!selected.ok()) {
             return {selected.code, std::nullopt, selected.affectedRows, selected.diagnostic};
         }
@@ -298,9 +328,12 @@ public:
         // optional"的显式记录中转；具名结果返回不写 std::move，保留 NRVO 机会。
         // 未命中/失败由引擎返回 NOT_FOUND/错误码，走下方失败分支清空 value）。
         DbResult<T> result{DbCode::OK, std::nullopt, 0, {}};
-        result.value.emplace();
-        auto sink = ResultSink::For(*result.value);
-        const auto selected = engine_->Select(*meta_, scope_, where.data, options, sink);
+        const auto selected = detail::WithSchemaRetry([&]() {
+            result.value.reset();
+            result.value.emplace();
+            auto sink = ResultSink::For(*result.value);
+            return engine_->Select(*meta_, scope_, where.data, options, sink);
+        });
         if (!selected.ok()) {
             result.code = selected.code;
             result.affectedRows = selected.affectedRows;
@@ -318,7 +351,12 @@ public:
      * @param where 类型化过滤条件（All<T>() 表示全表计数）
      * @return 成功返回行数
      */
-    DbResult<uint64_t> Count(const Condition<T>& where) const { return engine_->Count(*meta_, scope_, where.data); }
+    DbResult<uint64_t> Count(const Condition<T>& where) const
+    {
+        return detail::WithSchemaRetry([&]() {
+            return engine_->Count(*meta_, scope_, where.data);
+        });
+    }
 
     /**
      * @brief 条件计数聚合（数据库端单语句同时返回 where 集合总数与其中匹配
@@ -337,7 +375,9 @@ public:
      */
     DbResult<CountMatchResult> CountMatches(const Condition<T>& where, const Condition<T>& match) const
     {
-        return engine_->CountMatches(*meta_, scope_, where.data, match.data);
+        return detail::WithSchemaRetry([&]() {
+            return engine_->CountMatches(*meta_, scope_, where.data, match.data);
+        });
     }
 
     /**
@@ -388,7 +428,9 @@ public:
             return {DbCode::OK, updated.affectedRows, {}};
         } else {
             // 即时路径：条件与更新全程 const 引用直达引擎。
-            return engine_->Update(*meta_, scope_, where.data, update, nullptr);
+            return detail::WithSchemaRetry([&]() {
+                return engine_->Update(*meta_, scope_, where.data, update, nullptr);
+            });
         }
     }
 
@@ -406,7 +448,9 @@ public:
         if (std::holds_alternative<std::monostate>(where.data)) {
             return {DbCode::INVALID_ARGUMENT, std::nullopt, 0, "delete requires a condition"};
         }
-        return engine_->Delete(*meta_, scope_, where.data, nullptr);
+        return detail::WithSchemaRetry([&]() {
+            return engine_->Delete(*meta_, scope_, where.data, nullptr);
+        });
     }
 
     /// 在指定事务中条件删除（直达引擎立即执行，条件以 const 引用传递）
@@ -431,7 +475,12 @@ public:
      * @param mode 清理模式（KEEP_SEQUENCE 保留序列号 / RESET_SEQUENCE 重置序列号 /
      *             DROP_DYNAMIC_SCOPE 销毁 PID 动态表）
      */
-    DbResult<void> Clear(ClearMode mode) { return engine_->Clear(*meta_, scope_, mode); }
+    DbResult<void> Clear(ClearMode mode)
+    {
+        return detail::WithSchemaRetry([&]() {
+            return engine_->Clear(*meta_, scope_, mode);
+        });
+    }
 
     /// ---- 内部构造（路由/引擎/在途计数已在构造前完成；产品业务代码不直接使用） ----
     /// 解析结果（engine + 静态 meta + scope）由会话一次性提供，本句柄的操作直达

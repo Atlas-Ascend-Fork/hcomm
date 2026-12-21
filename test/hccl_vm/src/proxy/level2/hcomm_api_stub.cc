@@ -273,7 +273,7 @@ HcclResult HcclDfxRegOpInfoByCommId(char* commId, void* hcclDfxOpInfo)
 int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle channel, uint32_t remoteNotifyIdx)
 {
     using RealFunc = int32_t (*)(ThreadHandle, ChannelHandle, uint32_t);
-    const auto realFn = reinterpret_cast<RealFunc>(sim::DlsymRealWithFallback(__func__, "libhcomm.so"));
+    const auto realFn = reinterpret_cast<RealFunc>(sim::DlsymRealWithFallback(__func__, "libccl_dpu.so"));
     if (realFn == nullptr) {
         HCCL_VM_ERROR("dlsym failed");
         return 1; // HCCL_E_PARA
@@ -328,7 +328,7 @@ int32_t
 HcommChannelNotifyWaitOnThread(ThreadHandle thread, ChannelHandle channel, uint32_t localNotifyIdx, uint32_t timeOut)
 {
     using RealFunc = int32_t (*)(ThreadHandle, ChannelHandle, uint32_t, uint32_t);
-    const auto realFn = reinterpret_cast<RealFunc>(sim::DlsymRealWithFallback(__func__, "libhcomm.so"));
+    const auto realFn = reinterpret_cast<RealFunc>(sim::DlsymRealWithFallback(__func__, "libccl_dpu.so"));
     if (realFn == nullptr) {
         HCCL_VM_ERROR("dlsym failed");
         return 1;
@@ -373,11 +373,21 @@ HcclResult HcclChannelAcquire(
         HCCL_VM_ERROR("dlsym failed");
         return HCCL_E_INTERNAL;
     }
+    // 解决的问题: realFn真实建链期间, QP在socket收包路径被绑定(BindDpuPendingQps), 但那时只能拿到deviceId/eid,
+    // 拿不到rank. 因此realFn调用前按desc顺序把对端rank 入队本FIFO,
+    // QP绑定路径按"先进先出"出队消费——建链顺序=入队顺序=出队顺序,于是每个被绑定的QP都能对应上正确的对端rank.
+    if (sim::IsEstimateMode() && engine == COMM_ENGINE_CPU && channelDescs != nullptr) {
+        DpuResetAcquirePeerRanks();
+        for (uint32_t i = 0; i < channelNum; i++) {
+            DpuQueueAcquirePeerRank(channelDescs[i].remoteRank);
+        }
+    }
     HcclResult ret = realFn(comm, engine, channelDescs, channelNum, channels);
     if (sim::IsEstimateMode() && ret == HCCL_SUCCESS && channels != nullptr && engine == COMM_ENGINE_CPU) {
         for (uint32_t i = 0; i < channelNum; i++) {
             uint32_t notifyNum = (channelDescs != nullptr) ? channelDescs[i].notifyNum : 0;
-            DpuOnChannelCreatedEstimate(channels[i], notifyNum);
+            uint32_t remoteRank = (channelDescs != nullptr) ? channelDescs[i].remoteRank : 0;
+            DpuOnChannelCreatedEstimate(channels[i], notifyNum, remoteRank);
         }
     }
     return ret;

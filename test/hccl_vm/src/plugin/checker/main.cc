@@ -37,9 +37,10 @@
 #include "checker.h"
 #include "file_utils.h"
 #include "framework/composite_op_grouping.h"
+#include "framework/no_task_check.h"
 #include "framework/big_graph_check/big_graph_checker.h"
 #include "sim_log.h"
-#include "stage_profiler.h"
+#include "stage_timer.h"
 #include "framework/task_graph_generator_v3/ccu_graph_generator_v3/ccu_all_rank_param_recorder_v3.h"
 #include "sim_loader.h"
 #include "sim_common_defs.h"
@@ -146,67 +147,6 @@ static bool HasAivGraphTask(const std::vector<std::vector<sim::operation::OpTask
         }
     }
     return false;
-}
-
-static bool IsNoTaskCheckAllowed(uint32_t rankSize, const sim::operation::OpMemInfoTab& memInfo)
-{
-    return rankSize == 1 || (rankSize > 1 && memInfo.inputSize == 0 && memInfo.outputSize == 0);
-}
-
-// 工具自设计任务类型（SYNC_STREAM=流同步桩、MODEL_EXEC=图重放边界桩）仅由工具的运行时接口桩插入，
-// 不反映算子数据面工作；判断"算子是否产生任务"时须排除，防止算子失败但框架收尾同步导致误判已执行。
-static bool IsToolDesignedTaskType(uint32_t taskType)
-{
-    return taskType == static_cast<uint32_t>(HccLTaskMetaType::SYNC_STREAM)
-           || taskType == static_cast<uint32_t>(HccLTaskMetaType::MODEL_EXEC);
-}
-
-static bool HasRealOpTask(const std::vector<sim::operation::OpTaskTab>& tasks)
-{
-    return std::any_of(tasks.begin(), tasks.end(), [](const sim::operation::OpTaskTab& task) {
-        return !IsToolDesignedTaskType(task.taskType);
-    });
-}
-
-static bool HasRealTaskMeta(const std::vector<HcclTaskMetaData>& taskMetas)
-{
-    return std::any_of(taskMetas.begin(), taskMetas.end(), [](const HcclTaskMetaData& meta) {
-        return !IsToolDesignedTaskType(static_cast<uint32_t>(meta.taskType));
-    });
-}
-
-static bool CanSkipNoTaskCheck(const sim::operation::OpExecution& opExecution)
-{
-    if (opExecution.deviceRecords.empty()) {
-        return false;
-    }
-
-    for (const auto& op : opExecution.deviceRecords) {
-        if (HasRealOpTask(op.tasks) || !IsNoTaskCheckAllowed(op.detail.rankSize, op.memInfo)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-static bool CanSkipNoTaskCheck(const HcclSim::BigGraphCheckV3::BigGraphData& data)
-{
-    if (data.operators.empty()) {
-        return false;
-    }
-
-    for (const HcclSim::BigGraphCheckV3::OpParam& opParam : data.operators) {
-        if (opParam.ranks.empty()) {
-            return false;
-        }
-        for (const auto& rankData : opParam.ranks) {
-            if (HasRealOpTask(rankData.op.tasks) || HasRealTaskMeta(rankData.taskMetas)
-                || !IsNoTaskCheckAllowed(rankData.op.detail.rankSize, rankData.op.memInfo)) {
-                return false;
-            }
-        }
-    }
-    return true;
 }
 
 static const char* HcclReduceOpToString(HcclReduceOp t)
@@ -402,7 +342,7 @@ static HcclResult CheckOneOp(
     bool usesAivExpansionMode = false;
     checkerStatus = enableNewChecker ? CheckerStatus::NOT_EXECUTED : CheckerStatus::DISABLE;
 
-    if (CanSkipNoTaskCheck(opExecution)) {
+    if (HcclSim::CanSkipNoTaskCheck(opExecution)) {
         checkerStatus = enableNewChecker ? CheckerStatus::SUCCESS : CheckerStatus::DISABLE;
         HCCL_VM_WARN(
             "Single-op check is skipped and treated as success because all ranks have no tasks "
@@ -421,7 +361,7 @@ static HcclResult CheckOneOp(
     storage.BeginOpGroup(opExecution.key.commName, opExecution.key.commHash, opExecution.key.opIter);
     std::vector<std::vector<sim::operation::OpTaskTab>> allTasks;
     // 导入 task 耗时：逐 rank 加载算子数据（内存信息/指令资源/算子参数）。
-    HcclSim::StageProfiler loadOpDataStage("OpGroup.loadOpData");
+    HcclSim::StageTimer loadOpDataStage("OpGroup.loadOpData");
     for (const sim::operation::DeviceOpExecutionRecord& record : opExecution.deviceRecords) {
         HCCL_VM_INFO("Load one rank from this op, deviceId={}, rankId={}", record.deviceId, record.rankId);
         usesAivExpansionMode = usesAivExpansionMode || IsAivOpExpansionMode(record.detail.opExpansionMode);
@@ -433,6 +373,7 @@ static HcclResult CheckOneOp(
                 "{} Failed to load one rank from this op, opIndex={}, deviceId={}, rankId={}",
                 HcclSim::MakeErrorCodeText(HcclSim::ErrorCode::CHECKER_RUNTIME_ERROR), opIdx, record.deviceId,
                 record.rankId);
+            loadOpDataStage.SetStatus("failed");
             return ret;
         }
     }
@@ -467,12 +408,13 @@ static HcclResult CheckOneOp(
     }
 
     // 任务元数据加载耗时：allTasks 解码为 V3 task meta。
-    HcclSim::StageProfiler loadTaskMetaStage("OpGroup.loadTaskMetaData");
+    HcclSim::StageTimer loadTaskMetaStage("OpGroup.loadTaskMetaData");
     allTasks.reserve(opExecution.deviceRecords.size());
     for (const sim::operation::DeviceOpExecutionRecord& record : opExecution.deviceRecords) {
         allTasks.push_back(record.tasks);
     }
     ret = storage.LoadHcclVmTaskMetaData(allTasks);
+    loadTaskMetaStage.SetStatus(ret == HcclResult::HCCL_SUCCESS ? "success" : "failed");
     loadTaskMetaStage.End();
     if (ret != HcclResult::HCCL_SUCCESS) {
         HCCL_VM_ERROR(
@@ -503,8 +445,9 @@ static HcclResult CheckOneOp(
         BuildCcuStatsOpInfo(storage.GetCheckerParam(), opExecution));
     // V3 检查总耗时：内部各阶段（翻译成图/单任务/同步/内存冲突/语义）见
     // checker.cc 的 "CheckerV3 stage finished" 日志。
-    HcclSim::StageProfiler genAndCheckStage("OpGroup.genAndCheckGraphV3");
+    HcclSim::StageTimer genAndCheckStage("OpGroup.genAndCheckGraphV3");
     HcclResult newCheckerRet = HcclSim::GenAndCheckGraphV3();
+    genAndCheckStage.SetStatus(newCheckerRet == HcclResult::HCCL_SUCCESS ? "success" : "failed");
     genAndCheckStage.End();
     PushResultLine("[CheckerV3 Finished]");
     PushResultLine(fmt::format(
@@ -544,7 +487,7 @@ static HcclResult ProcessBigGraph(loader::Loader& loader, HcclSim::BigGraphCheck
         return ret;
     }
 
-    if (CanSkipNoTaskCheck(bigGraphChecker.GetData())) {
+    if (HcclSim::CanSkipNoTaskCheck(bigGraphChecker.GetData())) {
         HCCL_VM_WARN("Big-graph check is skipped and treated as success because all operators "
                      "have no tasks and all ranks are single-rank or have zero input/output data");
         return HcclResult::HCCL_SUCCESS;

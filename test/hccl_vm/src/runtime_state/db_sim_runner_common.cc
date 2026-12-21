@@ -1532,19 +1532,29 @@ std::set<uint64_t> GetUsedServerNum()
 namespace {
     // hltRankInfo 进程级缓存: 业务进程生命周期内文件不变, 仅首次调用解析;
     // 路径变化(理论上不应发生)时重新解析并告警。
-    std::mutex g_hltRankInfoMutex;
-    bool g_hltRankInfoLoaded = false;
-    std::string g_hltRankInfoPath;
-    std::vector<HltRankLine> g_hltRankInfoLines;
+    // 缓存惰性化(函数局部 static): cann 后端构造期 dlopen 真 dlog 会经假 HAL drvGetDevNum
+    // 提前回调本函数, 早于本 DSO 全局构造; 命名空间级 std::string/vector 未构造即访问会段错误。
+    struct HltRankInfoCache {
+        std::mutex mutex;
+        bool loaded = false;
+        std::string path;
+        std::vector<HltRankLine> lines;
+    };
+    HltRankInfoCache& GetHltRankInfoCache()
+    {
+        static HltRankInfoCache* const cache = new HltRankInfoCache();
+        return *cache;
+    }
 
     bool LoadHltRankInfoCached(const std::string& path, std::vector<HltRankLine>& lines)
     {
-        std::lock_guard<std::mutex> lock(g_hltRankInfoMutex);
-        if (g_hltRankInfoLoaded && g_hltRankInfoPath != path) {
-            HCCL_VM_WARN("hltRankInfo path changed ({} -> {}), reload", g_hltRankInfoPath, path);
-            g_hltRankInfoLoaded = false;
+        HltRankInfoCache& cache = GetHltRankInfoCache();
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        if (cache.loaded && cache.path != path) {
+            HCCL_VM_WARN("hltRankInfo path changed ({} -> {}), reload", cache.path, path);
+            cache.loaded = false;
         }
-        if (!g_hltRankInfoLoaded) {
+        if (!cache.loaded) {
             uint32_t rankSize = 0;
             std::vector<HltRankLine> parsed;
             std::string err;
@@ -1557,17 +1567,17 @@ namespace {
                     "hltRankInfo entry count {} != header rankSize {} (file: {})", parsed.size(), rankSize, path);
                 return false;
             }
-            g_hltRankInfoLines = std::move(parsed);
-            g_hltRankInfoPath = path;
-            g_hltRankInfoLoaded = true;
+            cache.lines = std::move(parsed);
+            cache.path = path;
+            cache.loaded = true;
             // R4: 业务进程首次解析时显式打印模式与绝对路径(与 mock-comm 侧打印对照, 防cwd错边)
             char absPath[PATH_MAX] = {0};
             const char* resolved = ::realpath(path.c_str(), absPath);
             HCCL_VM_INFO(
                 "rank mapping mode = hlt (hltRankInfo: {}), {} entries", resolved != nullptr ? resolved : path.c_str(),
-                g_hltRankInfoLines.size());
+                cache.lines.size());
         }
-        lines = g_hltRankInfoLines;
+        lines = cache.lines;
         return true;
     }
 } // namespace
@@ -1620,7 +1630,8 @@ bool ParseHltRankInfo(const std::string& path, uint32_t& rankSize, std::vector<H
         return false;
     }
     // 与 hlt gethltRankInfo(hlt_procs_test_main.cpp:412-462)逐语义对齐:
-    // 首行 rankSize; 其后每行 "devId,rankId"; 空行跳过; 无逗号行跳过(hlt静默跳过,
+    // 首行 rankSize; 其后每行 "devId,rankId"(devId 为叶子内**物理id**, hlt 用例经
+    // phy→logic 换算后调 aclrtSetDevice); 空行跳过; 无逗号行跳过(hlt静默跳过,
     // 此处WARN并由W1行数校验兜底); stoi 异常报错。行序==MPI rank序由调用方契约保证。
     std::string str;
     bool isFirstLine = true;
@@ -1667,7 +1678,7 @@ bool ParseHltRankInfo(const std::string& path, uint32_t& rankSize, std::vector<H
             err = "hltRankInfo line " + std::to_string(lineNo) + ": negative devId/rankId in '" + str + "'";
             return false;
         }
-        line.devId = static_cast<uint32_t>(devId);
+        line.phyDevId = static_cast<uint32_t>(devId);
         line.rankId = static_cast<uint32_t>(rankId);
         lines.push_back(line);
     }
@@ -1746,8 +1757,10 @@ bool GetRankIdByMPI(uint32_t& rankId, uint64_t& serverId)
     }
 
     // ===== hlt 模式(设计文档 §5.5): mpiRank → 全局 hltRankInfo → 真 rankId =====
-    // 打破"mpiRankid==hcclRankid"隐含假设(A2): rankId/logicId 均遵从文件, 文件行序==MPI rank序
-    // (仿真单机同hostname → hlt local_rank==proc_rank, 见§5.3)。
+    // 打破"mpiRankid==hcclRankid"隐含假设(A2): rankId 与文件首列 phyDevId 均遵从文件,
+    // 文件行序==MPI rank序(仿真单机同hostname → hlt local_rank==proc_rank, 见§5.3)。
+    // 注意: 文件首列为叶子内**物理id**, 业务(hlt 用例)经 drvDeviceGetIndexByPhyId 把它换算为
+    // 逻辑id后才调 aclrtSetDevice, 故本分支的 devId 校验均为"换算后逻辑id"口径。
     if (rankMapMode == RankMapMode::Hlt) {
         // 1. 取 mpiRank
         const char* hltOmpiRankStr = std::getenv("OMPI_COMM_WORLD_RANK");
@@ -1776,26 +1789,43 @@ bool GetRankIdByMPI(uint32_t& rankId, uint64_t& serverId)
             return false;
         }
         const HltRankLine& hltLine = hltLines[mpiRank];
-        // 3. 入参 rankId 非哨兵时承载 devId(logicId) 语义(aclrtSetDevice 路径):
-        //    与文件 dev_ids[mpiRank] 交叉校验, 不一致 fail-fast(Q7 决策)
-        if (rankId != 0xFFFF && rankId != hltLine.devId) {
+        // 3. 与 ranktable 派生映射交叉验证(§5.1 兜底: 防 mock-comm 后文件被改/两侧读到不同文件):
+        //    文件首列为物理id, 与 ranktable 的 device_id(物理id口径)直接比对。
+        RankEntry planEntry;
+        const bool hasPlanEntry = GetRankEntry(hltLine.rankId, planEntry);
+        if (hasPlanEntry && planEntry.phyDevId != hltLine.phyDevId) {
             HCCL_VM_ERROR(
-                "aclrtSetDevice devId {:d} mismatches hltRankInfo devId {:d} for mpiRank {:d}; "
-                "check for a stale HLT_RANK_INFO (env var)",
-                rankId, hltLine.devId, mpiRank);
+                "hltRankInfo (mpiRank {:d} → rankId {:d}, phyDevId {:d}) mismatches ranktable-derived mapping "
+                "(phyDevId {:d}); the file may have changed after mock-comm, please re-run mock-comm",
+                mpiRank, hltLine.rankId, hltLine.phyDevId, planEntry.phyDevId);
             return false;
         }
-        // 4. 与 ranktable 派生映射交叉验证(§5.1 兜底: 防 mock-comm 后文件被改/两侧读到不同文件)
-        RankEntry planEntry;
-        if (GetRankEntry(hltLine.rankId, planEntry)) {
-            if (planEntry.logicDevId != hltLine.devId) {
+        // 4. aclrtSetDevice 入参(逻辑id)交叉校验, 不一致 fail-fast(Q7 决策):
+        //    期望值为 ranktable 派生 logicDevId; ranks[] 未构建时按通信域缓存 phyIds 反查兜底,
+        //    均不可得时跳过并 WARN(不与文件首列物理id直比)。
+        if (rankId != 0xFFFF) {
+            uint32_t expectLogicId = UINT32_MAX;
+            if (hasPlanEntry) {
+                expectLogicId = planEntry.logicDevId;
+            } else if (
+                g_cur_server_key != 0
+                && GetDevIndexByPhyId(g_cur_server_key, hltLine.phyDevId, expectLogicId) != ACL_SUCCESS) {
+                expectLogicId = UINT32_MAX;
+            }
+            if (expectLogicId == UINT32_MAX) {
+                HCCL_VM_WARN(
+                    "cannot derive logicDevId from hltRankInfo phyDevId {:d} (mpiRank {:d}), "
+                    "aclrtSetDevice cross-check skipped",
+                    hltLine.phyDevId, mpiRank);
+            } else if (rankId != expectLogicId) {
                 HCCL_VM_ERROR(
-                    "hltRankInfo (mpiRank {:d} → rankId {:d}, devId {:d}) mismatches ranktable-derived mapping "
-                    "(devId {:d}); the file may have changed after mock-comm, please re-run mock-comm",
-                    mpiRank, hltLine.rankId, hltLine.devId, planEntry.logicDevId);
+                    "aclrtSetDevice logicDevId {:d} mismatches expected {:d} (converted from hltRankInfo phyDevId "
+                    "{:d} for mpiRank {:d}); check for a stale HLT_RANK_INFO (env var)",
+                    rankId, expectLogicId, hltLine.phyDevId, mpiRank);
                 return false;
             }
-        } else {
+        }
+        if (!hasPlanEntry) {
             HCCL_VM_WARN(
                 "rankId {:d} from hltRankInfo not found in ranktable-derived mapping, cross-check skipped",
                 hltLine.rankId);
@@ -1855,7 +1885,9 @@ bool ParseCommConfigData(const std::string& fileName, const TopoMeta* topoMeta, 
 bool RefreshTopoMetaConfig(const std::string& fileName, const TopoMeta* topoMeta)
 {
     if (fileName.empty() || fileName.size() >= sizeof(TopoMetaConfig::file_name)) {
-        HCCL_VM_ERROR("invalid topo meta file name: {}", fileName);
+        HCCL_VM_ERROR(
+            "invalid topo meta file name (len={:d}, max={:d}): {}", fileName.size(),
+            sizeof(TopoMetaConfig::file_name) - 1, fileName);
         return false;
     }
     // 每次mock-comm执行覆盖表项: TopoMetaConfig仅记录当前通信域配置。

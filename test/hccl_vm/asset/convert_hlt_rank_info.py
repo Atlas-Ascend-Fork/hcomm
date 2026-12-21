@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# -*- coding: UTF-8 -*-
+# -*- coding: utf-8 -*-
 # -----------------------------------------------------------------------------------------------------------
 # Copyright (c) 2026 Huawei Technologies Co., Ltd.
 # This program is free software, you can redistribute it and/or modify it under the terms and conditions of
@@ -15,13 +15,14 @@ convert_hlt_rank_info.py — 真机 hltRankInfo → 仿真全局 hltRankInfo 换
 背景(设计文档 docs/rank_mapping_extension_design.md §5.3):
   真机: 每 host 一份 hltRankInfo(首行=全局rankSize, 其后每行 "devId,rankId");
   仿真: 单终端运行整个集群, 需要一份**全局**文件, 行序 == MPI rank 序,
-        且 devId 为**仿真叶子口径**(server形态=server内logicId; POD形态=board内logicId 0..7)。
+        且 devId 为**仿真叶子口径物理id**(server形态=server内物理id; POD形态=board内物理id 0..7)。
+        hlt 用例读取物理id后经 drvDeviceGetIndexByPhyId 换算逻辑id, 再调 aclrtSetDevice(逻辑id)。
 
 用法:
   # server 形态(每 host 一个 8 卡 server): 按叶子顺序直接拼接
   python3 convert_hlt_rank_info.py -o hltRankInfo host0.txt host1.txt ...
 
-  # POD 形态(每 host 一个 64 卡 POD, devId 为 POD 全局口径 0..63):
+  # POD 形态(每 host 一个 64 卡 POD, devId 为 POD 全局物理id 0..63):
   # 按 board(默认8卡)切块换算 devId%=cards_per_board, 并校验 devId//cards_per_board==块序
   python3 convert_hlt_rank_info.py -o hltRankInfo --pod host0.txt host1.txt ...
 
@@ -73,7 +74,7 @@ def parse_host_file(path):
 
 
 def convert_pod_entries(path, entries, cards_per_board):
-    """POD 形态口径换算: host 全局 devId(0..63) → board 内 logicId(devId % cbp)。
+    """POD 形态口径换算: host 全局物理id(0..63) → board 内物理id(devId % cbp)。
     行序保持不变(host 内 MPI rank 序); 每 cbp 行一个 board 块, 校验 devId//cbp == 块序。"""
     if len(entries) % cards_per_board != 0:
         sys.exit(

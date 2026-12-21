@@ -876,6 +876,45 @@ TEST(MariadbEngineSemantics, UpdateDeleteAndIncrement)
     EXPECT_EQ(*counted.value, 2U);
 }
 
+// 业务合同：引擎连接带 CLIENT_FOUND_ROWS，UPDATE affected 计数归一为命中行——
+// 同值重写命中行也返回 affected = 1，与 SQLite sqlite3_changes 语义一致
+// （方言差异 #7 在引擎层闭环；SQLite 侧镜像用例见 sqlite_engine_test.cc）。
+// 因此 affected==0 在两后端下都等价于 WHERE 未命中（行不存在），上层
+// （aclrtActiveStream/aclrtNotifyBatchReset）可据此直接返回无效句柄错误。
+TEST(MariadbEngineSemantics, SameValueUpdateCountsMatchedRowAlignedWithSqlite)
+{
+    if (!EndpointConfigured()) {
+        GTEST_SKIP() << "HCCL_VM_MARIADB_CONFORMANCE_ENDPOINT 未设置";
+    }
+    EngineFixture fixture{"m1sem_samevalue"};
+    ASSERT_TRUE(fixture.ready) << fixture.diagnostic;
+    const auto& meta = MetaOf("AllTypesRow");
+    constexpr uint16_t kSigned = 1;
+    const uint64_t id = InsertTyped(*fixture.engine, meta, 10, "a");
+    ASSERT_NE(id, 0U);
+
+    const auto setSigned = [&](int64_t value) {
+        return fixture.engine->Update(
+            meta, TableScope::Static(), ConditionData{Clause(0, Compare::EQUAL, ConditionValue{DbScalar{id}})},
+            UpdateData{LogicalChange{kSigned, ChangeKind::SET, DbScalar{value}}}, nullptr);
+    };
+
+    // 同值重写：命中 1 行 → affected = 1（命中行计数），且操作成功
+    const auto same = setSigned(10);
+    ASSERT_TRUE(same.ok()) << same.diagnostic;
+    EXPECT_EQ(*same.value, 1U);
+
+    // 异值写入：affected = 1
+    const auto changed = setSigned(11);
+    ASSERT_TRUE(changed.ok()) << changed.diagnostic;
+    EXPECT_EQ(*changed.value, 1U);
+
+    // 同值更新后按主键复核：行仍然存在
+    EXPECT_EQ(
+        SelectIds(*fixture.engine, meta, ConditionData{Clause(0, Compare::EQUAL, ConditionValue{DbScalar{id}})}).size(),
+        1U);
+}
+
 // INCREMENT INT64_MIN 增量（无符号 64 列全域边界）：幅值 2^63 经
 // 0 - uint64(INT64_MIN) 无符号回绕取得（不对 INT64_MIN 取负）；基值 2^63
 // 减幅值 2^63 = 0 合法，基值 0 下溢为明确错误且数据保持。BIGINT UNSIGNED

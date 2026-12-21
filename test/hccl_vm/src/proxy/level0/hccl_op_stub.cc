@@ -480,7 +480,9 @@ int RecordOpDbInfo(
             return -1;
         }
         if (cclBuffer == nullptr && cclSize == 0) {
-            if (rankSize == 1 || (cmdType == HCCL_CMD_BATCH_SEND_RECV && inputSize == 0 && outputSize == 0)) {
+            // Barrier 仅同步，无需为多卡场景强制分配 CCL 缓冲区。
+            if (rankSize == 1 || cmdType == HCCL_CMD_BARRIER
+                || (cmdType == HCCL_CMD_BATCH_SEND_RECV && inputSize == 0 && outputSize == 0)) {
                 return 0;
             }
             HCCL_VM_ERROR("invalid empty HCCL CCL buffer for rankSize={}", rankSize);
@@ -558,6 +560,18 @@ HcclResult RecordBatchSendRecv(
                HCCL_SUCCESS :
                HCCL_E_PARA;
 }
+
+// 新版 OPBASE 在 Group 内只入队，实际执行由 BatchSendRecv 记录。
+// 仅缓存函数地址，每次查询当前线程的 Group 状态，嵌套深度由 HCOMM 维护。
+bool IsGroupEnabled()
+{
+    using GroupStatus = HcclResult (*)(bool*);
+    static const auto getStatus
+        = reinterpret_cast<GroupStatus>(sim::DlsymRealWithFallback("HcclGroupStatusGet", "libhcomm.so"));
+    // 接口缺失或查询失败时保留普通收发的记录流程，避免漏记实际下发的任务。
+    bool enabled = false;
+    return getStatus != nullptr && getStatus(&enabled) == HCCL_SUCCESS && enabled;
+}
 } // namespace
 
 using namespace HcclSim;
@@ -591,6 +605,19 @@ uint8_t GetOpExpansionMode()
 HcclResult
 HcclSend(void* sendBuf, uint64_t count, HcclDataType dataType, uint32_t destRank, HcclComm comm, aclrtStream stream)
 {
+    using Func = HcclResult (*)(void*, uint64_t, HcclDataType, uint32_t, HcclComm, aclrtStream);
+    const auto func = reinterpret_cast<Func>(sim::DlsymRealWithFallback(__func__, "libhccl.so"));
+
+    if (func == nullptr) {
+        return HcclResult::HCCL_E_NOT_SUPPORT;
+    }
+    // Group 内透传 Send 供 HCOMM 入队，不单独落库或分配 opIter。
+    // 最外层 GroupEnd 触发 BatchSendRecv 时统一记录实际任务。
+    if (IsGroupEnabled()) {
+        HCCL_VM_INFO("Grouped HcclSend, skip recording, comm={:p}, peer={}, count={}", comm, destRank, count);
+        return func(sendBuf, count, dataType, destRank, comm, stream);
+    }
+
     uint32_t curRank = 0;
     uint32_t rankSize = 0;
     const HcclResult setupRet = SetupCommunicator(comm, g_cur_device_key, curRank, rankSize);
@@ -616,19 +643,25 @@ HcclSend(void* sendBuf, uint64_t count, HcclDataType dataType, uint32_t destRank
         != 0) {
         return HcclResult::HCCL_E_PARA;
     }
+    return func(sendBuf, count, dataType, destRank, comm, stream);
+}
+
+HcclResult
+HcclRecv(void* recvBuf, uint64_t count, HcclDataType dataType, uint32_t srcRank, HcclComm comm, aclrtStream stream)
+{
     using Func = HcclResult (*)(void*, uint64_t, HcclDataType, uint32_t, HcclComm, aclrtStream);
     const auto func = reinterpret_cast<Func>(sim::DlsymRealWithFallback(__func__, "libhccl.so"));
 
     if (func == nullptr) {
         return HcclResult::HCCL_E_NOT_SUPPORT;
     }
-    const HcclResult ret = func(sendBuf, count, dataType, destRank, comm, stream);
-    return ret;
-}
+    // Group 内透传 Recv 供 HCOMM 入队，不单独落库或分配 opIter。
+    // 最外层 GroupEnd 触发 BatchSendRecv 时统一记录实际任务。
+    if (IsGroupEnabled()) {
+        HCCL_VM_INFO("Grouped HcclRecv, skip recording, comm={:p}, peer={}, count={}", comm, srcRank, count);
+        return func(recvBuf, count, dataType, srcRank, comm, stream);
+    }
 
-HcclResult
-HcclRecv(void* recvBuf, uint64_t count, HcclDataType dataType, uint32_t srcRank, HcclComm comm, aclrtStream stream)
-{
     uint32_t curRank = 0;
     uint32_t rankSize = 0;
     const HcclResult setupRet = SetupCommunicator(comm, g_cur_device_key, curRank, rankSize);
@@ -654,14 +687,36 @@ HcclRecv(void* recvBuf, uint64_t count, HcclDataType dataType, uint32_t srcRank,
         != 0) {
         return HcclResult::HCCL_E_PARA;
     }
-    using Func = HcclResult (*)(void*, uint64_t, HcclDataType, uint32_t, HcclComm, aclrtStream);
-    const auto func = reinterpret_cast<Func>(sim::DlsymRealWithFallback(__func__, "libhccl.so"));
+    return func(recvBuf, count, dataType, srcRank, comm, stream);
+}
 
-    if (func == nullptr) {
-        return HcclResult::HCCL_E_NOT_SUPPORT;
+HcclResult HcclBarrier(HcclComm comm, aclrtStream stream)
+{
+    if (comm == nullptr || stream == nullptr) {
+        return HCCL_E_PTR;
     }
-    const HcclResult ret = func(recvBuf, count, dataType, srcRank, comm, stream);
-    return ret;
+    using Func = HcclResult (*)(HcclComm, aclrtStream);
+    const auto func = reinterpret_cast<Func>(sim::DlsymRealWithFallback(__func__, "libhccl.so"));
+    if (func == nullptr) {
+        return HCCL_E_NOT_SUPPORT;
+    }
+
+    uint32_t curRank = 0;
+    uint32_t rankSize = 0;
+    const HcclResult setupRet = SetupCommunicator(comm, g_cur_device_key, curRank, rankSize);
+    if (setupRet != HCCL_SUCCESS) {
+        return setupRet;
+    }
+    ScopedOperatorCommunicator scopedCommunicator;
+    // 与 BarrierOutPlace 保持一致，FP32 仅占位。下发前建立算子上下文，供同步任务关联。
+    const auto details = BuildOpDetailsV1(0, HCCL_DATA_TYPE_FP32, 0, 0, HCCL_CMD_BARRIER);
+    if (RecordOpDbInfo(
+            HCCL_CMD_BARRIER, curRank, reinterpret_cast<uint64_t>(stream), nullptr, 0, nullptr, 0, details, 0, rankSize,
+            curRank, curRank, {}, comm)
+        != 0) {
+        return HCCL_E_PARA;
+    }
+    return func(comm, stream);
 }
 
 HcclResult HcclBatchSendRecv(HcclSendRecvItem* sendRecvInfo, uint32_t itemNum, HcclComm comm, aclrtStream stream)

@@ -70,6 +70,8 @@ typedef struct {
     uint64_t size;
     // GET: 为该 memName 独立映射复用池；FREE 按 memName 找到对应映射。
     uint8_t useCommPool;
+    // GET: 非 0 时按该地址在 device 进程内固定映射（数据区落在 fixedVa），供对称窗口使用；0=内核选址。
+    uint64_t fixedVa;
 } DevMemOpPayload;
 
 typedef struct {

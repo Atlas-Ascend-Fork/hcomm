@@ -187,10 +187,12 @@ configure_checker_test(test_composite_op_grouping)
 
 add_executable(test_task_graph_semantic_check_v3
     task_graph_generator_v3/task_graph_semantic_check_v3_test.cc
+    no_task_check_test.cc
     main.cc
 )
 target_sources(test_task_graph_semantic_check_v3 PRIVATE
     ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/framework/task_graph_generator_v3/task_graph_semantic_check_v3.cc
+    ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/framework/task_graph_generator_v3/task_graph_barrier_check_v3.cc
     ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/framework/task_graph_generator_v3/reduce_order_check_v3.cc
     ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/framework/task_graph_generator_v3/task_def_v3.cc
     ${CMAKE_SOURCE_DIR}/src/plugin/checker/src/utils/storage_manager.cc

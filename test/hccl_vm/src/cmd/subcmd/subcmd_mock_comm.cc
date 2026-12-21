@@ -181,6 +181,9 @@ namespace {
 
     // hlt 模式(设计文档 §5.4): W1~W4 校验 + 按 MPI rank 序构建 RankPlan。
     // 契约: 全局 hltRankInfo 行序 == MPI rank 序, 行段与叶子块划分(leaves)对齐(拼接契约 §5.3)。
+    // 文件首列为叶子内**物理id**(device physic id): W3/W4 按物理id口径校验,
+    // logicDevId 由物理id在叶子 nodeMeta 中反查下标得到(hlt 用例运行期同样经
+    // drvDeviceGetIndexByPhyId 完成该换算后调 aclrtSetDevice)。
     bool BuildRankPlanFromHlt(
         uint32_t hltRankSize, const std::vector<sim::runtime::HltRankLine>& lines, const LeafOrder& leaves,
         const TopoMeta& topoMeta, RankPlan& plan, std::string& err)
@@ -209,16 +212,25 @@ namespace {
             const auto boardId = std::get<2>(leaves[leafIdx]);
             const NodeMeta& nodeMeta = topoMeta.at(podId).at(srvId).at(boardId);
             const uint32_t devNum = static_cast<uint32_t>(nodeMeta.size());
-            std::set<uint32_t> usedDevIds; // W4: 叶子块内 devId 互不重复
+            std::set<uint32_t> usedPhyIds; // W4: 叶子块内物理id互不重复
             for (uint32_t k = 0; k < devNum; ++k, ++mpiRank) {
                 const auto& line = lines[mpiRank];
-                // W3: devId ∈ [0, devNum) —— 行段与叶子块对齐(拼接契约)
-                if (line.devId >= devNum) {
-                    err = "W3: hltRankInfo line " + std::to_string(mpiRank + 2) + " devId=" + std::to_string(line.devId)
-                          + " >= leaf card count " + std::to_string(devNum) + " (superpod" + std::to_string(podId)
-                          + "/server" + std::to_string(srvId) + "/board" + std::to_string(boardId) + "). "
-                          + "Row segment misaligned with leaf block; POD form note: real-host file uses POD-global "
-                          + "devId 0..63 and must be converted per board (devId%8) first, see design doc §5.3";
+                // W3: phyDevId 必须存在于该叶子的物理id集合(nodeMeta) —— 行段与叶子块对齐(拼接契约)
+                uint32_t logicIdx = devNum;
+                for (uint32_t j = 0; j < devNum; ++j) {
+                    if (nodeMeta[j] == line.phyDevId) {
+                        logicIdx = j;
+                        break;
+                    }
+                }
+                if (logicIdx == devNum) {
+                    err = "W3: hltRankInfo line " + std::to_string(mpiRank + 2)
+                          + " phyDevId=" + std::to_string(line.phyDevId) + " not in leaf physical id set of superpod"
+                          + std::to_string(podId) + "/server" + std::to_string(srvId) + "/board"
+                          + std::to_string(boardId) + " (first column must be the device physical id within the "
+                          + "leaf). Row segment misaligned with leaf block; POD form note: real-host file uses "
+                          + "POD-global devId 0..63 and must be converted per board (devId%8) first, "
+                          + "see design doc §5.3";
                     return false;
                 }
                 // W2: rankId ∈ [0,N) 且全局不重复
@@ -233,9 +245,9 @@ namespace {
                     return false;
                 }
                 rankIdSeen[line.rankId] = true;
-                // W4: 同叶子块内 devId 不重复(否则两个 rank 绑定同一张卡)
-                if (!usedDevIds.insert(line.devId).second) {
-                    err = "W4: hltRankInfo duplicate devId=" + std::to_string(line.devId)
+                // W4: 同叶子块内物理id不重复(否则两个 rank 绑定同一张卡)
+                if (!usedPhyIds.insert(line.phyDevId).second) {
+                    err = "W4: hltRankInfo duplicate phyDevId=" + std::to_string(line.phyDevId)
                           + " within leaf block superpod" + std::to_string(podId) + "/server" + std::to_string(srvId)
                           + "/board" + std::to_string(boardId);
                     return false;
@@ -245,7 +257,8 @@ namespace {
                 entry.podId = podId;
                 entry.serverId = srvId;
                 entry.boardId = boardId;
-                entry.logicDevId = line.devId;
+                entry.phyDevId = line.phyDevId;
+                entry.logicDevId = logicIdx;
                 plan.push_back(entry);
             }
         }
@@ -265,7 +278,7 @@ namespace {
     bool SelfCheckRankMapping(const LeafOrder* leafOrder, const RankPlan* rankPlan, const TopoMeta& topoMeta)
     {
         if (rankPlan != nullptr) {
-            // hlt 模式: 逐 plan 条目按 rankId 校验 serverKey/logicDevId
+            // hlt 模式: 逐 plan 条目按 rankId 校验 serverKey/logicDevId/phyDevId(物理id↔逻辑id换算闭环)
             for (const auto& e : *rankPlan) {
                 sim::runtime::RankEntry entry;
                 if (!sim::runtime::GetRankEntry(e.rankId, entry)) {
@@ -273,10 +286,12 @@ namespace {
                     return false;
                 }
                 const uint64_t expectKey = sim::runtime::GetServerKeyById(e.podId, e.serverId, e.boardId);
-                if (entry.serverKey != expectKey || entry.logicDevId != e.logicDevId) {
+                if (entry.serverKey != expectKey || entry.logicDevId != e.logicDevId || entry.phyDevId != e.phyDevId) {
                     HCCL_VM_ERROR(
-                        "self-check: rankId {} mapping mismatch (serverKey {:d} vs {:d}, logicDevId {:d} vs {:d})",
-                        e.rankId, entry.serverKey, expectKey, entry.logicDevId, e.logicDevId);
+                        "self-check: rankId {} mapping mismatch (serverKey {:d} vs {:d}, logicDevId {:d} vs {:d}, "
+                        "phyDevId {:d} vs {:d})",
+                        e.rankId, entry.serverKey, expectKey, entry.logicDevId, e.logicDevId, entry.phyDevId,
+                        e.phyDevId);
                     return false;
                 }
             }
@@ -396,7 +411,8 @@ void MockCommCommand::Execute()
                 entries.size(), leafOrder.size());
         }
         // hlt 模式判定(与运行侧共用 DetectRankMapMode): HLT_RANK_INFO 环境变量指定
-        // 全局 hltRankInfo 时 rankId/logicDevId 逐行遵从文件(W1~W4 校验后合成 RankPlan 交给 CreateRankTableFile)
+        // 全局 hltRankInfo 时 rankId/phyDevId 逐行遵从文件(首列为叶子内物理id, 合成时换算
+        // logicDevId; W1~W4 校验后合成 RankPlan 交给 CreateRankTableFile)
         std::string hltFilePath;
         const auto rankMapMode = sim::runtime::DetectRankMapMode(hltFilePath);
         if (rankMapMode == sim::runtime::RankMapMode::Conflict) {

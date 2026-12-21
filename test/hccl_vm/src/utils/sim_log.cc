@@ -199,7 +199,7 @@ std::shared_ptr<spdlog::sinks::rotating_file_sink_mt> InitFileSink(const LogConf
             static std::atomic<uint32_t> g_log_file_index{0};
             if (filePath.size() < config.fileSuffix.size()
                 || filePath.substr(filePath.size() - config.fileSuffix.size()) != config.fileSuffix) {
-                fprintf(stderr, "[HCCL-VM][ERROR] Log file name error: %s\n", filePath.c_str());
+                fprintf(stderr, "[HCCL_VM][ERROR] Log file name error: %s\n", filePath.c_str());
                 return;
             }
             std::ostringstream oss;
@@ -208,7 +208,7 @@ std::shared_ptr<spdlog::sinks::rotating_file_sink_mt> InitFileSink(const LogConf
             const std::string newPath = oss.str();
             if (spdlog::details::os::rename(filePath, newPath) != 0) {
                 fprintf(
-                    stderr, "[HCCL-VM][ERROR] Fail to rename rotating log file: %s -> %s pid %d errno %d: %s\n",
+                    stderr, "[HCCL_VM][ERROR] Fail to rename rotating log file: %s -> %s pid %d errno %d: %s\n",
                     filePath.c_str(), newPath.c_str(), getpid(), errno, strerror(errno));
                 return;
             }
@@ -249,7 +249,7 @@ static int ClampLogLevel(int level)
 static int SafeStoi(const std::string& s, int default_val, const char* field_name)
 {
     if (s.empty()) {
-        std::fprintf(stderr, "[HCCL-VM][WARN] Empty value for '%s', using default %d\n", field_name, default_val);
+        std::fprintf(stderr, "[HCCL_VM][WARN] Empty value for '%s', using default %d\n", field_name, default_val);
         return default_val;
     }
     try {
@@ -257,26 +257,26 @@ static int SafeStoi(const std::string& s, int default_val, const char* field_nam
         long val = std::stol(s, &pos);
         if (pos != s.size()) {
             std::fprintf(
-                stderr, "[HCCL-VM][WARN] Invalid value for '%s': '%s', using default %d\n", field_name, s.c_str(),
+                stderr, "[HCCL_VM][WARN] Invalid value for '%s': '%s', using default %d\n", field_name, s.c_str(),
                 default_val);
             return default_val;
         }
         if (val < static_cast<long>(std::numeric_limits<int>::min())
             || val > static_cast<long>(std::numeric_limits<int>::max())) {
             std::fprintf(
-                stderr, "[HCCL-VM][WARN] Out of range value for '%s': '%s', using default %d\n", field_name, s.c_str(),
+                stderr, "[HCCL_VM][WARN] Out of range value for '%s': '%s', using default %d\n", field_name, s.c_str(),
                 default_val);
             return default_val;
         }
         return static_cast<int>(val);
     } catch (const std::invalid_argument&) {
         std::fprintf(
-            stderr, "[HCCL-VM][WARN] Non-numeric value for '%s': '%s', using default %d\n", field_name, s.c_str(),
+            stderr, "[HCCL_VM][WARN] Non-numeric value for '%s': '%s', using default %d\n", field_name, s.c_str(),
             default_val);
         return default_val;
     } catch (const std::out_of_range&) {
         std::fprintf(
-            stderr, "[HCCL-VM][WARN] Out of range value for '%s': '%s', using default %d\n", field_name, s.c_str(),
+            stderr, "[HCCL_VM][WARN] Out of range value for '%s': '%s', using default %d\n", field_name, s.c_str(),
             default_val);
         return default_val;
     }
@@ -285,7 +285,7 @@ static int SafeStoi(const std::string& s, int default_val, const char* field_nam
 static size_t SafeStoull(const std::string& s, size_t default_val, const char* field_name)
 {
     if (s.empty()) {
-        std::fprintf(stderr, "[HCCL-VM][WARN] Empty value for '%s', using default %zu\n", field_name, default_val);
+        std::fprintf(stderr, "[HCCL_VM][WARN] Empty value for '%s', using default %zu\n", field_name, default_val);
         return default_val;
     }
     try {
@@ -293,19 +293,19 @@ static size_t SafeStoull(const std::string& s, size_t default_val, const char* f
         unsigned long long val = std::stoull(s, &pos);
         if (pos != s.size()) {
             std::fprintf(
-                stderr, "[HCCL-VM][WARN] Invalid value for '%s': '%s', using default %zu\n", field_name, s.c_str(),
+                stderr, "[HCCL_VM][WARN] Invalid value for '%s': '%s', using default %zu\n", field_name, s.c_str(),
                 default_val);
             return default_val;
         }
         return static_cast<size_t>(val);
     } catch (const std::invalid_argument&) {
         std::fprintf(
-            stderr, "[HCCL-VM][WARN] Non-numeric value for '%s': '%s', using default %zu\n", field_name, s.c_str(),
+            stderr, "[HCCL_VM][WARN] Non-numeric value for '%s': '%s', using default %zu\n", field_name, s.c_str(),
             default_val);
         return default_val;
     } catch (const std::out_of_range&) {
         std::fprintf(
-            stderr, "[HCCL-VM][WARN] Out of range value for '%s': '%s', using default %zu\n", field_name, s.c_str(),
+            stderr, "[HCCL_VM][WARN] Out of range value for '%s': '%s', using default %zu\n", field_name, s.c_str(),
             default_val);
         return default_val;
     }
@@ -383,7 +383,7 @@ LogConfig LoadLogConfig(const std::string& process_name)
             cfg.consoleLevel = parsed;
             cfg.fileLevel = parsed;
         } else {
-            std::fprintf(stderr, "[HCCL-VM][WARN] invalid HCCL_VM_LOG_LEVEL=[%s]; use yaml\n", envLevel);
+            std::fprintf(stderr, "[HCCL_VM][WARN] invalid HCCL_VM_LOG_LEVEL=[%s]; use yaml\n", envLevel);
         }
     }
     return cfg;
@@ -432,7 +432,7 @@ void InitLogger(const LogConfig& config, uint32_t deviceKey)
         (void)registered;
     } catch (const std::exception& error) {
         DeInitLogger();
-        std::fprintf(stderr, "[HCCL-VM][ERROR] Logger init failed: %s\n", error.what());
+        std::fprintf(stderr, "[HCCL_VM][ERROR] Logger init failed: %s\n", error.what());
     }
 }
 

@@ -15,6 +15,7 @@
 
 #include "hccl_types.h"
 #include "task_def_v3.h"
+#include "task_graph_generator_v3.h"
 #include "reduce_order_check_v3.h"
 
 namespace HcclSim {
@@ -31,6 +32,9 @@ namespace TaskGraphGeneratorV3 {
         size_t msBucketCount{0};
         ReduceOrderReport reduceOrder;
     };
+
+    HcclResult CheckBarrierSemantics(
+        const std::vector<std::unique_ptr<TaskNode>>& nodes, const AllRankNodeQueues& queues, uint32_t rankSize);
 
     HcclResult CheckSemantics(const TaskNode* start, SemanticCheckStats* stats = nullptr);
 } // namespace TaskGraphGeneratorV3

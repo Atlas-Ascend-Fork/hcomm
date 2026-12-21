@@ -28,8 +28,9 @@ namespace TaskGraphGeneratorV3 {
         size_t memoryBucketCount{0};
         size_t overlapCandidatePairCount{0};
         size_t overlapCandidateTaskNodeCount{0};
-        size_t sameStreamPrunedPairCount{0}; /**< 同队列有序剪枝掉的候选对数(免可达判定) */
-        size_t duplicatePairPrunedCount{0};  /**< 按无序节点对去重删掉的重复候选对数 */
+        size_t sameStreamPrunedPairCount{0}; /**< 原始队列任务同队列有序剪枝掉的候选对数(免可达判定) */
+        size_t aivFifoPrunedPairCount{0}; /**< AIV 展开 FIFO 链同队列剪枝掉的候选对数(免可达判定) */
+        size_t duplicatePairPrunedCount{0}; /**< 按无序节点对去重删掉的重复候选对数 */
         size_t orderedCandidatePairCount{0};
         size_t parallelCandidatePairCount{0};
     };
@@ -39,7 +40,9 @@ namespace TaskGraphGeneratorV3 {
      * @param start             输入：主图起始节点。
      * @param queueEntryFlags   输入：队列任务身份表,按下标 nodeId 取非 0 表示该节点是任务队列中的
      *                          原始任务(构图时相邻队列任务连了顺序边);nullptr 表示不可用,跳过
-     *                          同队列剪枝。CCU/AIV 展开产生的内部节点不在队列中,不会被剪枝。
+     *                          原始队列同队列剪枝。CCU/AIV 展开产生的内部节点不在表中,原始队列
+     *                          剪枝不适用;其中 AIV 展开的 FIFO 链节点另有专用剪枝(见
+     *                          IsAivExpandedFifoNode),不依赖该表。
      * @param stats             输出：校验统计信息(可为 nullptr)。
      * @return 成功返回 HCCL_SUCCESS,发现并发冲突返回 HCCL_E_MEMORY。
      */

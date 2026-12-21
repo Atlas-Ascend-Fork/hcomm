@@ -1079,5 +1079,140 @@ namespace {
         EXPECT_EQ(stats.reduceOrder.outputSpans, 0U);
     }
 
+    class BarrierSemanticsTest : public testing::Test {
+    protected:
+        using Node = v3::TaskNode;
+        std::vector<std::unique_ptr<Node>> nodes;
+        v3::AllRankNodeQueues queues;
+
+        Node* Add(uint32_t rank, std::unique_ptr<Node> task, uint32_t stream = 1)
+        {
+            v3::TaskPosition pos;
+            pos.deviceId = rank + 11;
+            pos.rankId = rank;
+            pos.mainStreamId = 1;
+            pos.streamId = stream;
+            task->SetPosition(pos);
+            task->SetNodeId(static_cast<v3::NodeId>(nodes.size()));
+            auto& streams = queues[pos.deviceId];
+            streams.resize(2);
+            streams[stream].push_back(task->GetNodeId());
+            nodes.push_back(std::move(task));
+            return nodes.back().get();
+        }
+
+        Node* Record(uint32_t rank, uint32_t stream = 1)
+        {
+            return Add(rank, std::make_unique<v3::TaskRecordAICPU>(v3::AicpuNotify{}), stream);
+        }
+
+        static void Link(Node* from, Node* to)
+        {
+            ASSERT_TRUE(from->AddChild(to));
+            ASSERT_TRUE(to->AddParent(from));
+        }
+
+        // 所有主流经一条从流汇聚再分发，故意让从流节点编号小于其父节点。
+        void FanInOut(uint32_t ranks, uint32_t missing = v3::INVALID_RANK_ID)
+        {
+            auto* hub = Record(0, 0);
+            Node* gather = nullptr;
+            Node* scatter = nullptr;
+            for (uint32_t rank = 0; rank < ranks; ++rank) {
+                // 分组汇聚，避免万卡建图时单个节点的父子边去重退化成平方复杂度。
+                if (rank % 64 == 0) {
+                    gather = Record(rank, 0);
+                    scatter = Record(rank, 0);
+                    Link(gather, hub);
+                    Link(hub, scatter);
+                }
+                auto* first = Record(rank);
+                auto* last = Add(rank, std::make_unique<v3::TaskWaitAICPU>(v3::AicpuNotify{}));
+                Link(first, last);
+                if (rank != missing) {
+                    Link(first, gather);
+                }
+                Link(scatter, last);
+            }
+        }
+    };
+
+    TEST_F(BarrierSemanticsTest, FullBatchTailAndTenThousandRanks)
+    {
+        for (uint32_t ranks : {2u, 64u, 65u, 128u, 10000u}) {
+            nodes.clear();
+            queues.clear();
+            FanInOut(ranks);
+            EXPECT_EQ(v3::CheckBarrierSemantics(nodes, queues, ranks), HCCL_SUCCESS) << ranks;
+        }
+    }
+
+    TEST_F(BarrierSemanticsTest, MissingSourceAtBatchBoundary)
+    {
+        for (uint32_t missing : {63u, 64u, 128u}) {
+            nodes.clear();
+            queues.clear();
+            FanInOut(129, missing);
+            EXPECT_NE(v3::CheckBarrierSemantics(nodes, queues, 129), HCCL_SUCCESS) << missing;
+        }
+    }
+
+    TEST_F(BarrierSemanticsTest, DisconnectedGroupsFailDespiteLocalSynchronization)
+    {
+        auto* a = Record(0, 0);
+        auto* b = Record(2, 0);
+        for (uint32_t rank = 0; rank < 4; ++rank) {
+            auto* hub = rank < 2 ? a : b;
+            Link(Record(rank), hub);
+            Link(hub, Record(rank));
+        }
+        EXPECT_NE(v3::CheckBarrierSemantics(nodes, queues, 4), HCCL_SUCCESS);
+    }
+
+    TEST_F(BarrierSemanticsTest, TrailingStreamSyncCannotRepairEarlyExit)
+    {
+        auto* a = Record(0);
+        auto* b = Record(1);
+        auto* end = Record(1);
+        auto* sync = Add(0, std::make_unique<v3::TaskSyncStream>(0));
+        Link(a, end);
+        Link(b, end);
+        Link(a, sync);
+        Link(b, sync);
+        EXPECT_NE(v3::CheckBarrierSemantics(nodes, queues, 2), HCCL_SUCCESS);
+    }
+
+    TEST_F(BarrierSemanticsTest, MissingRankAndEmptyMainStream)
+    {
+        EXPECT_EQ(v3::CheckBarrierSemantics(nodes, queues, 1), HCCL_SUCCESS);
+        EXPECT_NE(v3::CheckBarrierSemantics(nodes, queues, 2), HCCL_SUCCESS);
+        Record(0);
+        EXPECT_NE(v3::CheckBarrierSemantics(nodes, queues, 2), HCCL_SUCCESS);
+        Record(1, 0);
+        Add(1, std::make_unique<v3::TaskSyncStream>(0));
+        EXPECT_NE(v3::CheckBarrierSemantics(nodes, queues, 2), HCCL_SUCCESS);
+    }
+
+    TEST_F(BarrierSemanticsTest, DataMovementCanCarryBarrierDependencies)
+    {
+        auto* first = Record(0);
+        auto* peer = Record(1);
+        auto* copy = Add(1, std::make_unique<v3::TaskTransMem>(v3::MemSlice{}, v3::MemSlice{}), 0);
+        Link(first, copy);
+        Link(peer, copy);
+        Link(copy, Record(0));
+        Link(copy, Record(1));
+        EXPECT_EQ(v3::CheckBarrierSemantics(nodes, queues, 2), HCCL_SUCCESS);
+    }
+
+    TEST_F(BarrierSemanticsTest, RejectsCycle)
+    {
+        auto* a = Record(0);
+        auto* b = Record(1);
+        Link(a, b);
+        Link(b, a);
+        EXPECT_NE(v3::CheckBarrierSemantics(nodes, queues, 2), HCCL_SUCCESS);
+    }
+
 } // namespace
 } // namespace HcclSim

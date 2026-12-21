@@ -704,6 +704,13 @@ int QueryOpDetailIdentity(uint32_t opDetailId, uint64_t& commId, uint32_t& rankI
         HcclSim::Storage::Eq(&OpDetailTab::id, opDetailId),
         HcclSim::Storage::Fields(&OpDetailTab::id, &OpDetailTab::commId, &OpDetailTab::rankId, &OpDetailTab::deviceId));
     if (!found.ok() || !found.value.has_value()) {
+        if (!found.ok()) {
+            HCCL_VM_ERROR(
+                "QueryOpDetailIdentity storage error, opDetailId={}, code={}, diagnostic={}", opDetailId,
+                static_cast<int>(found.code), found.diagnostic);
+        } else {
+            HCCL_VM_ERROR("QueryOpDetailIdentity not found, opDetailId={}", opDetailId);
+        }
         return -1;
     }
     commId = found.value->commId;

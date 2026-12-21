@@ -36,8 +36,6 @@ set(SQLITE3_C_SHA256 "3bb8ed960c089d4c975ae4a5981d69d9f82f0c12a82d15f5e2ab17920a
 set(SQLITE3_H_SHA256 "aacb7191dc67cf8356b07d64088c4ceb421543c5c275160b96cb20f459959e15")
 set(SQLITE3_MODULE_THIRD_PARTY_DIR "${THRID_PARTY_DIR}")
 set(SQLITE3_TARGET_DIR ${SQLITE3_MODULE_THIRD_PARTY_DIR}/sqlite)
-# 交接变量：device 子构建（ExternalProject 参数）由此取得同一份源码缓存
-set(HCCLVM_SQLITE3_SOURCE_DIR "${SQLITE3_TARGET_DIR}")
 
 message(STATUS "[StorageBackends:sqlite] SQLITE3_VERSION=${SQLITE3_VERSION}")
 message(STATUS "[StorageBackends:sqlite] SQLITE3_URL=${SQLITE3_C_URL}")
@@ -63,11 +61,20 @@ hcclvm_download_verified(
 )
 message(STATUS "[StorageBackends:sqlite] SQLite3 source ready in ${SQLITE3_TARGET_DIR}")
 
+# 构建期应用 WAL-reset 竞态修复（详见同目录 sqlite3_walreset_fix.cmake）：
+# GitCode 锁定源 3.44.4 不含官方 check-in 2af8439a0c。下载缓存保持原样
+# （SHA256 复核会重下冲掉原地改动），补丁副本生成于构建目录供 host/device 共用。
+include(${CMAKE_CURRENT_LIST_DIR}/sqlite3_walreset_fix.cmake)
+set(SQLITE3_COMPILE_DIR "${CMAKE_BINARY_DIR}/third_party/sqlite3-walreset")
+hcclvm_apply_sqlite_walreset_fix("${SQLITE3_TARGET_DIR}" "${SQLITE3_COMPILE_DIR}")
+# 交接变量：device 子构建（ExternalProject 参数）由此取得同一份补丁后源码
+set(HCCLVM_SQLITE3_SOURCE_DIR "${SQLITE3_COMPILE_DIR}")
+
 # 源码就绪后再创建 target，避免引用尚未下载的源文件
 # device 顶层配置只需源码缓存与交接变量，不建 host 架构 target（避免冗余编译）
 if(NOT BUILD_DEVICE_ARM AND NOT TARGET sqlite3)
-    add_library(sqlite3 STATIC ${SQLITE3_TARGET_DIR}/sqlite3.c)
-    target_include_directories(sqlite3 PUBLIC ${SQLITE3_TARGET_DIR})
+    add_library(sqlite3 STATIC ${SQLITE3_COMPILE_DIR}/sqlite3.c)
+    target_include_directories(sqlite3 PUBLIC ${SQLITE3_COMPILE_DIR})
     set_target_properties(sqlite3 PROPERTIES
         POSITION_INDEPENDENT_CODE ON
         CXX_STANDARD 17
@@ -77,7 +84,9 @@ if(NOT BUILD_DEVICE_ARM AND NOT TARGET sqlite3)
         -DSQLITE_THREADSAFE=1
         -DSQLITE_OMIT_LOAD_EXTENSION
         -DSQLITE_DEFAULT_MEMSTATUS=0
-        -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=0
+        # WAL 缺省 synchronous=NORMAL：与引擎连接 PRAGMA（sqlite_engine.cc Open）一致，
+        # 未显式设 PRAGMA 的连接不再静默继承 OFF（OFF 时掉电/回写错误可静默损坏库）
+        -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=1
         -DSQLITE_LIKE_DOESNT_MATCH_BLOBS
         -DSQLITE_OMIT_DEPRECATED
     )

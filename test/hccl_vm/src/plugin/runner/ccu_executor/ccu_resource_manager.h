@@ -102,6 +102,13 @@ public:
     void UpdateCkeValue(int rankId, int dieId, uint16_t ckeId, uint16_t value);
     void
     TransMemToMem(void* srcBuf, void* dstBuf, uint64_t length, bool reduceEn, uint16_t reduceOp, uint16_t dataType);
+    // 带 (rankId, dieId) 执行上下文的通用搬移：任一端地址落在该 CCU 资源空间内时，
+    // 将地址解码为 (区域类型, 资源id) 直接读写模拟资源向量（XN/GSA 寄存器堆），
+    // 不再走 GM 注册表解析——修复 Store/Load 类指令编译出的寄存器堆映射地址 DMA 无法解析的问题。
+    // 返回 false 表示搬运失败（跨度非法/GM 端未注册），调用方应置 EXEC_FAIL。
+    bool TransMemToMem(
+        int rankId, int dieId, void* srcBuf, void* dstBuf, uint64_t length, bool reduceEn, uint16_t reduceOp,
+        uint16_t dataType);
     void
     TransMSToMS(int srcRank, int srcDie, int dstRank, int dstDie, uint16_t srcMsId, uint16_t dstMsId, uint16_t length);
     bool TransMemToXn(int rankId, int dieId, uint16_t xnId, uint64_t buf, uint16_t length);
@@ -150,6 +157,19 @@ private:
     bool IsDfxCounterRange(uint64_t addr, uint64_t len) const;
     bool TranslateDevMappedAddr(uint64_t addr, uint64_t& virAddr) const;
     void* ResolveGmBuf(void* buf, sim::runtime::PhyMemBlock& phyMem);
+    // 地址是否落在 (rankId, dieId) 的 CCU 资源空间内（静默探测，不产日志）
+    bool IsAddrInCcuResSpace(int rankId, uint32_t dieId, uint64_t addr);
+    // CCU 资源区地址段 → (类型, 起始id, 条目数)：含条目对齐/整段跨度校验，仅支持 XN/GSA（8B 条目）
+    bool DecodeCcuResSpan(
+        int rankId, uint32_t dieId, uint64_t addr, uint64_t length, sim::devspec::CcuResType& type, uint64_t& startId,
+        uint64_t& entryCount);
+    // 按 (类型, id) 读单个资源条目（XN/GSA）
+    uint64_t ReadCcuResEntry(int rankId, int dieId, sim::devspec::CcuResType type, uint64_t id) const;
+    // 按 (类型, id) 写单个资源条目（XN/GSA）
+    bool WriteCcuResEntry(int rankId, int dieId, sim::devspec::CcuResType type, uint64_t id, uint64_t value);
+    // GM↔GM 常规搬移（注册表解析 + reduce/memcpy），失败返回 false；被两个 TransMemToMem 共用
+    bool
+    TransGmMemToMem(void* srcBuf, void* dstBuf, uint64_t length, bool reduceEn, uint16_t reduceOp, uint16_t dataType);
 
 private:
     bool enableDump_{false};

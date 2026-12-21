@@ -105,6 +105,10 @@ static thread_local struct {
     uint32_t notifyIdx = 0;
 } t_dpuNotifyCtx;
 
+// estimate: HcclChannelAcquire调用前按desc序入队的对端rank(realFn建链期间QP绑定FIFO出队),把每个 QP 和它对应的对端 rank
+// 配对
+static thread_local std::deque<uint32_t> t_acquirePeerRanks;
+
 void DpuSetNotifyRecordContext(uint64_t channel, uint32_t remoteNotifyIdx)
 {
     t_dpuNotifyCtx.mode = DpuPrimMode::RECORD;
@@ -125,6 +129,18 @@ void DpuClearNotifyContext(void)
     t_dpuNotifyCtx.channel = 0;
     t_dpuNotifyCtx.notifyIdx = 0;
 }
+
+void DpuResetAcquirePeerRanks(void)
+{
+    if (!t_acquirePeerRanks.empty()) {
+        HCCL_VM_WARN(
+            "acquire peerRank queue residual {} — last batch not fully consumed by QP binds",
+            t_acquirePeerRanks.size());
+        t_acquirePeerRanks.clear();
+    }
+}
+
+void DpuQueueAcquirePeerRank(uint32_t remoteRank) { t_acquirePeerRanks.push_back(remoteRank); }
 
 // DPU 任务公共元数据: taskSrc + profInfo + rank + eids
 static void FillDpuTaskMeta(HcclTaskMetaData& task, const DpuQpInfo& qpInfo, ProfTaskParamType profTaskType)
@@ -149,6 +165,35 @@ void RegisterDpuQp(
 
 // 时序绑定: RaGetQpAttr记录QP, 同线程下一次socket send绑定真实对端
 static thread_local std::vector<struct ibv_qp*> t_pendingBindQps;
+
+// 共置UBOE面端点无EID, 按rank反查RankEidMap(ranktable落库)取真实EID:
+// 一rank一行/net_layer且GetByPred固定id ASC, 取末位非v4-mapped行(≈CLOS数据网络层, 8端口计费最真实)
+static bool ResolveEidByRankEstimate(uint32_t rankId, uint8_t* eidOut)
+{
+    if (eidOut == nullptr) {
+        return false;
+    }
+    auto rows = sim::runtime::Db::GetByPred<sim::runtime::RankEidMap>(
+        HcclSim::Storage::Eq(&sim::runtime::RankEidMap::rank_id, rankId));
+    if (!rows.ok() || !rows.value.has_value() || rows->empty()) {
+        return false;
+    }
+    for (auto rit = rows->rbegin(); rit != rows->rend(); ++rit) {
+        bool isV4Mapped = true;
+        for (uint32_t i = 0; i < URMA_EID_LEN - 4; i++) {
+            if (rit->eid[i] != 0) {
+                isV4Mapped = false;
+                break;
+            }
+        }
+        if (isV4Mapped) {
+            continue;
+        }
+        std::memcpy(eidOut, rit->eid, URMA_EID_LEN);
+        return true;
+    }
+    return false;
+}
 
 void DpuRecordPendingBindQp(struct ibv_qp* fakeQp)
 {
@@ -188,17 +233,54 @@ void BindDpuPendingQps(uint32_t peerDeviceId, const uint8_t* peerEid, const uint
             BinaryAddr ba{};
             std::memcpy(&ba, peerEid, sizeof(ba));
             IpAddress peerAddr(ba, AF_INET6);
+            // 对端rank: acquire入参队列FIFO出队(权威,业务序同向) > EID反查 > 回环降级WARN
             uint32_t peerRank = UINT32_MAX;
-            if (!sim::runtime::GetRankIdByEid(peerAddr, peerRank)) {
-                HCCL_VM_ERROR(
-                    "bind: peerRank unresolved dev={} eid={}", peerDeviceId, peerAddr.EidToHexString().c_str());
-                peerRank = UINT32_MAX;
+            if (!t_acquirePeerRanks.empty()) {
+                peerRank = t_acquirePeerRanks.front();
+                t_acquirePeerRanks.pop_front();
+            }
+            const char* rankSrc = (peerRank != UINT32_MAX) ? "acquire" : "loopback";
+            if (peerRank == UINT32_MAX && sim::runtime::GetRankIdByEid(peerAddr, peerRank)) {
+                rankSrc = "eid";
+            }
+            if (peerRank == UINT32_MAX) {
+                HCCL_VM_WARN(
+                    "bind: peerRank unresolved dev={} eid={} — dst falls back to loopback", peerDeviceId,
+                    peerAddr.EidToHexString().c_str());
             }
 
             it->second.peerRankId = peerRank;
+            // 共置UBOE面端点无EID(上文localEid/peerEid为全零), 按rank反查ranktable真实EID:
+            // 覆盖lcEid + 补写从不写的rmEid, 供任务元数据与性能仿真插件按EID解析端口
+            if (peerRank != UINT32_MAX) {
+                uint32_t localRank = UINT32_MAX;
+                auto members = sim::runtime::Db::GetByPred<sim::runtime::Communicator>(
+                    HcclSim::Storage::Eq(&sim::runtime::Communicator::device_id, it->second.localDeviceId));
+                if (members.ok() && members.value.has_value() && !members->empty()) {
+                    localRank = members->front().rank_id;
+                }
+                uint8_t localEidReal[URMA_EID_LEN] = {};
+                uint8_t peerEidReal[URMA_EID_LEN] = {};
+                if (localRank != UINT32_MAX && ResolveEidByRankEstimate(localRank, localEidReal)
+                    && ResolveEidByRankEstimate(peerRank, peerEidReal)) {
+                    std::memcpy(it->second.lcEid, localEidReal, sizeof(it->second.lcEid));
+                    std::memcpy(it->second.rmEid, peerEidReal, sizeof(it->second.rmEid));
+                    BinaryAddr lcBa{};
+                    BinaryAddr rmBa{};
+                    std::memcpy(&lcBa, localEidReal, sizeof(lcBa));
+                    std::memcpy(&rmBa, peerEidReal, sizeof(rmBa));
+                    IpAddress lcAddr(lcBa, AF_INET6);
+                    IpAddress rmAddr(rmBa, AF_INET6);
+                    HCCL_VM_INFO(
+                        "bind: eid backfill localRank={} lcEid={} peerRank={} rmEid={}", localRank,
+                        lcAddr.EidToHexString().c_str(), peerRank, rmAddr.EidToHexString().c_str());
+                } else {
+                    HCCL_VM_WARN("bind: eid backfill unresolved, localRank={} peerRank={}", localRank, peerRank);
+                }
+            }
             HCCL_VM_INFO(
-                "bind: qp={:p} peerDev={} peerRank={}", static_cast<void*>(qp), peerDeviceId, peerRank,
-                peerAddr.EidToHexString().c_str());
+                "bind: qp={:p} peerDev={} peerRank={} src={} eid={}", static_cast<void*>(qp), peerDeviceId, peerRank,
+                rankSrc, peerAddr.EidToHexString().c_str());
         }
     }
     t_pendingBindQps.clear();
@@ -206,7 +288,7 @@ void BindDpuPendingQps(uint32_t peerDeviceId, const uint8_t* peerEid, const uint
 
 #ifdef __cplusplus
 // 评估模式通道创建预填: 按创建序号推断槽位imm
-void DpuOnChannelCreatedEstimate(uint64_t channel, uint32_t notifyNum)
+void DpuOnChannelCreatedEstimate(uint64_t channel, uint32_t notifyNum, uint32_t remoteRank)
 {
     if (!sim::IsEstimateMode() || channel == 0) {
         return;
@@ -225,7 +307,9 @@ void DpuOnChannelCreatedEstimate(uint64_t channel, uint32_t notifyNum)
     for (uint32_t idx = 0; idx < notifyNum; idx++) {
         slots[idx] = {base + idx, 0}; // notifyId占位0, post校准时覆盖
     }
-    HCCL_VM_INFO("prefill: ch={:x} seq={} num={} imm[{}..{}]", channel, seq, notifyNum, base, base + notifyNum - 1);
+    HCCL_VM_INFO(
+        "prefill: ch={:x} seq={} num={} imm[{}..{}] peerRank={}", channel, seq, notifyNum, base, base + notifyNum - 1,
+        remoteRank);
 }
 
 extern "C" {
@@ -283,9 +367,10 @@ static void RecordDpuSlotContextEstimate(const DpuQpInfo& qpInfo, const char* ta
             "slotCtx: {} ch={:x} idx={} imm={} nid={}", tag, t_dpuNotifyCtx.channel, t_dpuNotifyCtx.notifyIdx, immData,
             notifyId);
     } else {
-        HCCL_VM_ERROR(
-            "post not intercepted: {} primMode={} ch={:x} — add interception in hcomm_api_stub.cc", tag,
-            static_cast<int>(t_dpuNotifyCtx.mode), t_dpuNotifyCtx.channel);
+        HCCL_VM_WARN(
+            "post without prim context: {} primMode={} ch={:x} — channel-initial post (queue-mode bypasses "
+            "primitives, task layer via SQE/hook)",
+            tag, static_cast<int>(t_dpuNotifyCtx.mode), t_dpuNotifyCtx.channel);
     }
 }
 
@@ -634,13 +719,14 @@ static uint32_t ConsumeDpuPendingNotifyAndEmit(const DpuQpInfo& qpInfo)
         }
     }
 
-    // 评估模式不消费pending表(无写入者), exact未命中即未拦截入口
-    // 每(qpn, idx)组合只报一次, 避免busy-loop刷爆日志
+    // 评估模式不消费pending表(无写入者); 队列模式下业务wait经notify原语桩设置上下文,
+    // 无上下文到达此处的CQ轮询仅对应通道建立初始post——属架构预期, 降级WARN,每(qpn, idx)组合去重一次防刷屏
     if (sim::IsEstimateMode()) {
         uint64_t missKey = (static_cast<uint64_t>(qpInfo.qpNum) << 32) | t_dpuNotifyCtx.notifyIdx;
         if (g_dpuCtx.reportedMiss.insert(missKey).second) {
-            HCCL_VM_ERROR(
-                "wait not intercepted: qpn={} primMode={} ch={:x} idx={} — add interception in hcomm_api_stub.cc",
+            HCCL_VM_WARN(
+                "wait without prim context: qpn={} primMode={} ch={:x} idx={} — channel-initial post completion "
+                "(queue-mode: wait via notify prim stub)",
                 qpInfo.qpNum, static_cast<int>(t_dpuNotifyCtx.mode), t_dpuNotifyCtx.channel, t_dpuNotifyCtx.notifyIdx);
         }
         return UINT32_MAX;

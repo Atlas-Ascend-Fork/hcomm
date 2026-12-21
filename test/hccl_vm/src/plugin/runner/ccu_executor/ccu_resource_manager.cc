@@ -423,6 +423,35 @@ void* CcuResourceManager::ResolveGmBuf(void* buf, sim::runtime::PhyMemBlock& phy
     return ptr;
 }
 
+bool CcuResourceManager::TransGmMemToMem(
+    void* srcBuf, void* dstBuf, uint64_t length, bool reduceEn, uint16_t reduceOp, uint16_t dataType)
+{
+    sim::runtime::PhyMemBlock srcPhyMem{};
+    auto srcPtr = ResolveGmBuf(srcBuf, srcPhyMem);
+    if (srcPtr == nullptr) {
+        HCCL_VM_ERROR("Failed to get device address of srcBuf (addr={:x})!", reinterpret_cast<uint64_t>(srcBuf));
+        return false;
+    }
+
+    sim::runtime::PhyMemBlock dstPhyMem{};
+    auto dstPtr = ResolveGmBuf(dstBuf, dstPhyMem);
+    if (dstPtr == nullptr) {
+        HCCL_VM_ERROR("Failed to get device address of dstBuf (addr={:x})!", reinterpret_cast<uint64_t>(dstBuf));
+        sim::ReleaseInNoHostProcess(srcPhyMem);
+        return false;
+    }
+
+    if (reduceEn) {
+        ReduceProcess(srcPtr, dstPtr, length, dataType, reduceOp, ccuResData_.version);
+    } else {
+        memcpy(dstPtr, srcPtr, length);
+    }
+
+    sim::ReleaseInNoHostProcess(srcPhyMem);
+    sim::ReleaseInNoHostProcess(dstPhyMem);
+    return true;
+}
+
 void CcuResourceManager::TransMemToMem(
     void* srcBuf, void* dstBuf, uint64_t length, bool reduceEn, uint16_t reduceOp, uint16_t dataType)
 {
@@ -444,29 +473,204 @@ void CcuResourceManager::TransMemToMem(
         return;
     }
 
+    // 保持既有静默语义：失败只留 ERROR 日志，不影响指令执行状态
+    (void)TransGmMemToMem(srcBuf, dstBuf, length, reduceEn, reduceOp, dataType);
+}
+
+bool CcuResourceManager::IsAddrInCcuResSpace(int rankId, uint32_t dieId, uint64_t addr)
+{
+    const uint64_t base = BaseAddr(rankId, dieId);
+    const auto* space = AddrSpace(rankId);
+    if (base == 0 || space == nullptr) {
+        return false;
+    }
+    return space->IsInResourceSpace(base, addr);
+}
+
+bool CcuResourceManager::DecodeCcuResSpan(
+    int rankId, uint32_t dieId, uint64_t addr, uint64_t length, sim::devspec::CcuResType& type, uint64_t& startId,
+    uint64_t& entryCount)
+{
+    type = sim::devspec::CcuResType::UNKNOWN;
+    startId = 0;
+    entryCount = 0;
+    if (rankId < 0 || dieId >= HcclSim::DIE_NUM || !HasResource(rankId) || length == 0) {
+        return false;
+    }
+    const uint64_t base = BaseAddr(rankId, dieId);
+    const auto* space = AddrSpace(rankId);
+    if (base == 0 || space == nullptr) {
+        return false;
+    }
+    sim::devspec::CcuResType resType = sim::devspec::CcuResType::UNKNOWN;
+    uint64_t id = 0;
+    // AddrToResId 内置条目对齐与 id < count 校验，失败已有明细日志
+    if (!space->AddrToResId(base, addr, resType, id)) {
+        return false;
+    }
+    // 仅支持 8B 条目的寄存器堆（XN/GSA）：MS 走专用 executor，其余区域不可作为 DMA 端点
+    if (resType != sim::devspec::CcuResType::XN && resType != sim::devspec::CcuResType::GSA) {
+        HCCL_VM_ERROR(
+            "ccu res type [{}] is not a transferable register file, locCcu[{}:{}] addr=[0x{:x}]",
+            sim::devspec::CcuResTypeToString(resType), rankId, dieId, addr);
+        return false;
+    }
+    const auto* region = space->Spec().FindRegion(resType);
+    if (region == nullptr || region->entrySize != sizeof(uint64_t)) {
+        HCCL_VM_ERROR(
+            "ccu res type [{}] entry size mismatch, locCcu[{}:{}] addr=[0x{:x}]",
+            sim::devspec::CcuResTypeToString(resType), rankId, dieId, addr);
+        return false;
+    }
+    if (length % region->entrySize != 0) {
+        HCCL_VM_ERROR(
+            "span length [{}] not aligned to entry size [{}], locCcu[{}:{}] addr=[0x{:x}]", length, region->entrySize,
+            rankId, dieId, addr);
+        return false;
+    }
+    const uint64_t cnt = length / region->entrySize;
+    // AddrToResId 只校验了起始 id，此处补整段跨度上界（对应 Store(varArr, num) 的连续多条目）
+    if (id + cnt > region->count) {
+        HCCL_VM_ERROR(
+            "span exceed region capacity, locCcu[{}:{}] addr=[0x{:x}] id=[{}] cnt=[{}] count=[{}]", rankId, dieId, addr,
+            id, cnt, region->count);
+        return false;
+    }
+    type = resType;
+    startId = id;
+    entryCount = cnt;
+    return true;
+}
+
+uint64_t CcuResourceManager::ReadCcuResEntry(int rankId, int dieId, sim::devspec::CcuResType type, uint64_t id) const
+{
+    if (type == sim::devspec::CcuResType::GSA) {
+        return GetGsaValue(rankId, dieId, static_cast<uint16_t>(id));
+    }
+    return GetXnValue(rankId, dieId, static_cast<uint16_t>(id));
+}
+
+bool CcuResourceManager::WriteCcuResEntry(
+    int rankId, int dieId, sim::devspec::CcuResType type, uint64_t id, uint64_t value)
+{
+    if (type == sim::devspec::CcuResType::GSA) {
+        UpdateGsaValue(rankId, dieId, static_cast<uint16_t>(id), value);
+        return true;
+    }
+    if (type == sim::devspec::CcuResType::XN) {
+        UpdateXnValue(rankId, dieId, static_cast<uint16_t>(id), value);
+        return true;
+    }
+    HCCL_VM_ERROR("unsupported ccu res type [{}] to write", sim::devspec::CcuResTypeToString(type));
+    return false;
+}
+
+bool CcuResourceManager::TransMemToMem(
+    int rankId, int dieId, void* srcBuf, void* dstBuf, uint64_t length, bool reduceEn, uint16_t reduceOp,
+    uint16_t dataType)
+{
+    if (srcBuf == nullptr || dstBuf == nullptr) {
+        HCCL_VM_ERROR("TransMemToMem invalid param, srcBuf={}, dstBuf={}", srcBuf, dstBuf);
+        return false;
+    }
+    const uint64_t srcAddr = reinterpret_cast<uint64_t>(srcBuf);
+    const uint64_t dstAddr = reinterpret_cast<uint64_t>(dstBuf);
+    if (IsDfxCounterRange(srcAddr, length) || IsDfxCounterRange(dstAddr, length)) {
+        HCCL_VM_INFO("Skip DFX counter transfer, srcBuf=0x{:x}, dstBuf=0x{:x}, length={}", srcAddr, dstAddr, length);
+        return true;
+    }
+
+    const bool srcIsCcu = IsAddrInCcuResSpace(rankId, dieId, srcAddr);
+    const bool dstIsCcu = IsAddrInCcuResSpace(rankId, dieId, dstAddr);
+    if (!srcIsCcu && !dstIsCcu) {
+        return TransGmMemToMem(srcBuf, dstBuf, length, reduceEn, reduceOp, dataType);
+    }
+    if (reduceEn) {
+        HCCL_VM_ERROR(
+            "reduce with ccu res space endpoint is not supported, srcAddr=[0x{:x}] dstAddr=[0x{:x}]", srcAddr, dstAddr);
+        return false;
+    }
+    if (length == 0) {
+        return true;
+    }
+
+    // 源端取数：CCU 资源段 → 暂存区（按条目读寄存器堆）；GM 端 → 注册表解析
+    std::vector<uint64_t> staging{};
     sim::runtime::PhyMemBlock srcPhyMem{};
-    auto srcPtr = ResolveGmBuf(srcBuf, srcPhyMem);
-    if (srcPtr == nullptr) {
-        HCCL_VM_ERROR("Failed to get device address of srcBuf (addr={:x})!", srcAddr);
-        return;
+    void* srcPtr = nullptr;
+    sim::devspec::CcuResType srcType = sim::devspec::CcuResType::UNKNOWN;
+    uint64_t srcId = 0;
+    uint64_t srcCnt = 0;
+    if (srcIsCcu) {
+        if (!DecodeCcuResSpan(rankId, dieId, srcAddr, length, srcType, srcId, srcCnt)) {
+            HCCL_VM_ERROR(
+                "src span decode failed, locCcu[{}:{}] addr=[0x{:x}] length=[{}]", rankId, dieId, srcAddr, length);
+            return false;
+        }
+        staging.resize(srcCnt);
+        for (uint64_t i = 0; i < srcCnt; i++) {
+            staging[i] = ReadCcuResEntry(rankId, dieId, srcType, srcId + i);
+        }
+        srcPtr = staging.data();
+    } else {
+        srcPtr = ResolveGmBuf(srcBuf, srcPhyMem);
+        if (srcPtr == nullptr) {
+            HCCL_VM_ERROR("Failed to get device address of srcBuf (addr={:x})!", srcAddr);
+            return false;
+        }
+    }
+
+    if (dstIsCcu) {
+        sim::devspec::CcuResType dstType = sim::devspec::CcuResType::UNKNOWN;
+        uint64_t dstId = 0;
+        uint64_t dstCnt = 0;
+        if (!DecodeCcuResSpan(rankId, dieId, dstAddr, length, dstType, dstId, dstCnt)) {
+            HCCL_VM_ERROR(
+                "dst span decode failed, locCcu[{}:{}] addr=[0x{:x}] length=[{}]", rankId, dieId, dstAddr, length);
+            if (!srcIsCcu) {
+                sim::ReleaseInNoHostProcess(srcPhyMem);
+            }
+            return false;
+        }
+        // 两端同为 8B 条目区域时条目数必然一致；GM 源端按 length/8 折算后校验
+        const uint64_t expectCnt = srcIsCcu ? staging.size() : length / sizeof(uint64_t);
+        if (dstCnt != expectCnt) {
+            HCCL_VM_ERROR(
+                "entry count mismatch, srcCnt=[{}] dstCnt=[{}], locCcu[{}:{}] srcAddr=[0x{:x}] dstAddr=[0x{:x}]",
+                expectCnt, dstCnt, rankId, dieId, srcAddr, dstAddr);
+            if (!srcIsCcu) {
+                sim::ReleaseInNoHostProcess(srcPhyMem);
+            }
+            return false;
+        }
+        if (!srcIsCcu) {
+            staging.resize(expectCnt);
+            memcpy(staging.data(), srcPtr, length);
+            sim::ReleaseInNoHostProcess(srcPhyMem);
+        }
+        for (uint64_t i = 0; i < dstCnt; i++) {
+            if (!WriteCcuResEntry(rankId, dieId, dstType, dstId + i, staging[i])) {
+                return false;
+            }
+        }
+        return true;
     }
 
     sim::runtime::PhyMemBlock dstPhyMem{};
     auto dstPtr = ResolveGmBuf(dstBuf, dstPhyMem);
     if (dstPtr == nullptr) {
         HCCL_VM_ERROR("Failed to get device address of dstBuf (addr={:x})!", dstAddr);
-        sim::ReleaseInNoHostProcess(srcPhyMem);
-        return;
+        if (!srcIsCcu) {
+            sim::ReleaseInNoHostProcess(srcPhyMem);
+        }
+        return false;
     }
-
-    if (reduceEn) {
-        ReduceProcess(srcPtr, dstPtr, length, dataType, reduceOp, ccuResData_.version);
-    } else {
-        memcpy(dstPtr, srcPtr, length);
-    }
-
-    sim::ReleaseInNoHostProcess(srcPhyMem);
+    memcpy(dstPtr, srcPtr, length);
     sim::ReleaseInNoHostProcess(dstPhyMem);
+    if (!srcIsCcu) {
+        sim::ReleaseInNoHostProcess(srcPhyMem);
+    }
+    return true;
 }
 
 void CcuResourceManager::TransMSToMS(
@@ -503,7 +707,12 @@ bool CcuResourceManager::TransMemToXn(int rankId, int dieId, uint16_t xnId, uint
         HCCL_VM_ERROR("Failed to get device address of buf (addr={:x})!", buf);
         return false;
     }
-    memcpy(GetXnAddr(rankId, dieId, xnId), srcAddr, length);
+    auto dstAddr = GetXnAddr(rankId, dieId, xnId);
+    if (dstAddr == nullptr) {
+        sim::ReleaseInNoHostProcess(srcPhyMem);
+        return false;
+    }
+    memcpy(dstAddr, srcAddr, length);
 
     sim::ReleaseInNoHostProcess(srcPhyMem);
     return true;
@@ -517,7 +726,12 @@ bool CcuResourceManager::TransXnToMem(int rankId, int dieId, uint16_t xnId, uint
         HCCL_VM_ERROR("Failed to get device address of buf (addr={:x})!", buf);
         return false;
     }
-    memcpy(dstAddr, GetXnAddr(rankId, dieId, xnId), length);
+    auto srcAddr = GetXnAddr(rankId, dieId, xnId);
+    if (srcAddr == nullptr) {
+        sim::ReleaseInNoHostProcess(dstPhyMem);
+        return false;
+    }
+    memcpy(dstAddr, srcAddr, length);
 
     sim::ReleaseInNoHostProcess(dstPhyMem);
     return true;
@@ -558,12 +772,27 @@ char* CcuResourceManager::GetMsAddr(int rankId, int dieId, uint16_t msId) const
 
 uint64_t* CcuResourceManager::GetXnAddr(int rankId, int dieId, uint16_t xnId) const
 {
+    // 三层下标自防：rankId 界内且资源非空（HasResource），dieId 界内，xnId 界内；
+    // xn_ 为 vector<uint64_t>（entry_size=8），指针算术已按 8 字节缩放，直接以 xnId 为元素下标
+    if (rankId < 0 || dieId < 0 || dieId >= HcclSim::DIE_NUM || !HasResource(rankId)) {
+        HCCL_VM_ERROR("GetXnAddr invalid rankId[{}] or dieId[{}]", rankId, dieId);
+        return nullptr;
+    }
     auto version = ccuResData_.version;
-    uint32_t offset = static_cast<uint32_t>(xnId) * 64; // 一个MS容量为4KB
     if (version == RunnerCcuVersion::CCU_V1) {
-        return (ccuResData_.v1Res[rankId]->xn_[dieId].data() + offset);
+        auto& xn = ccuResData_.v1Res[rankId]->xn_[dieId];
+        if (xnId >= xn.size()) {
+            HCCL_VM_ERROR("GetXnAddr xnId {} out of range (max {})", xnId, xn.size());
+            return nullptr;
+        }
+        return xn.data() + xnId;
     } else if (ccuResData_.version == RunnerCcuVersion::CCU_V2) {
-        return (ccuResData_.v2Res[rankId]->xn_[dieId].data() + offset);
+        auto& xn = ccuResData_.v2Res[rankId]->xn_[dieId];
+        if (xnId >= xn.size()) {
+            HCCL_VM_ERROR("GetXnAddr xnId {} out of range (max {})", xnId, xn.size());
+            return nullptr;
+        }
+        return xn.data() + xnId;
     } else {
         HCCL_VM_ERROR("ccu version {} not supported", static_cast<int>(version));
         return nullptr;

@@ -108,6 +108,10 @@ add_sqlite_storage_test(test_sqlite_opdb_transaction sqlite_opdb_transaction_tes
 # OpDB 维护语义（备份/动态表清理/关闭边界）。
 add_sqlite_storage_test(test_sqlite_opdb_maintenance sqlite_opdb_maintenance_test.cc)
 
+# SQLITE_CORRUPT 现场取证诊断：损坏页 step 失败携带扩展错误码/库路径/
+# quick_check 输出；非 CORRUPT 错误零附加（后缀严格由错误码门控）。
+add_sqlite_storage_test(test_sqlite_corrupt_diagnostics sqlite_corrupt_diagnostics_test.cc)
+
 # SQLite 后端模块专项静态门禁（部署知识/依赖配方/自描述完整性）
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(

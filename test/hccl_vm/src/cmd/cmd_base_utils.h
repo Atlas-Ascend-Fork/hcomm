@@ -93,7 +93,8 @@ void ShowModel();
 // init hvm env
 HcclVmResult InitHvmEnv(const std::string& configClusterDir, uint32_t level, bool checkOnlyMode);
 // leafOrder 非空时(hostfile模式)rank_id 按其叶子序分块; rankPlan 非空时(hlt模式)逐rank显式指定
-// rankId/logicDevId(优先级高于leafOrder); 均为空时按 topoMeta map 升序+取余策略(现状)
+// rankId/phyDevId(文件首列为叶子内物理id, 换算得 logicDevId, 优先级高于leafOrder);
+// 均为空时按 topoMeta map 升序+取余策略(现状)
 HcclVmResult InitHvmCommEnv(
     const TopoMeta& topoMeta, const std::string& configFileName, uint32_t level, const LeafOrder* leafOrder = nullptr,
     const RankPlan* rankPlan = nullptr);

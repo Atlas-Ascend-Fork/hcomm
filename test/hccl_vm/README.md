@@ -406,7 +406,7 @@ export HCOMM_CODE_HOME=/home/workspace/hcomm
 | `HCCL_VM_RES_STAT_DUMP` | 使能劫持层资源统计落盘：设置后，业务进程 finalize 时将各设备资源计数（内存/Jetty/QP/Notify/AIV core 等）导出为 CSV，输出到安装目录 `data/stat/<podId>_<serverId>_<boardId>_<设备ID>_res_<时间戳>.csv`（`boardId` 为 POD 形态 4 层拓扑下的 board 序号，server 形态恒为 `0`）；未设置（默认）不导出。 | `export HCCL_VM_RES_STAT_DUMP=1` |
 | `HCCL_VM_QEMU_PATH` | x86_64宿主生效（AICPU 运行时）：外部QEMU程序的非空绝对路径（目标为可执行普通文件，允许指向普通文件的符号链接）。未设置/无效时自动回退 PATH 查找 `qemu-aarch64-static` 并打 WARN（含实际程序与版本）；全机找不到时 AICPU 运行环境启动失败。部署步骤见[2.3 AICPU 运行环境安装](#23-aicpu-运行环境安装) | `export HCCL_VM_QEMU_PATH=/opt/qemu-10.2.4/bin/qemu-aarch64-static` |
 | `HCCL_VM_QEMU_TB_SIZE` | x86_64宿主生效（AICPU 运行时）：QEMU翻译代码缓存（MiB）。未设置默认`16`；`0`表示显式传`-tb-size 0`、由QEMU自身默认策略决定（不是禁用缓存）；仅接受可解析到uint32_t的十进制数字串，非法值告警并回退默认16。指向不支持`-tb-size`的旧版QEMU时不传该选项并告警内存可能过大。 | `export HCCL_VM_QEMU_TB_SIZE=16` |
-| `HCCL_UB_MULTI_CHANNEL_NUM` | HCCL 侧环境变量，由 proxy 桩读取（`HcclConfigGetInfo` 的 `HCCL_CONFIG_TYPE_UB_MULTI_CHANNEL_NUM` 查询项同口径）：一个 channel 上并行的 jetty 数。随算子落库到 `opDetails.ubMultiChannelNum`，`@estimate` 轻量性能仿真插件据此折算端口带宽利用率（`multi_port_utilization_low` 各档 `+= (n-1)×jetty_utilization_step`，上限 1.0；见 `docs/light_performance/simulator_design.md` 7.2 节）。未设置/非法/`0` 回落 `1`（不使能多 jetty，直接用原利用率表）。**注意**：该值仅为业务配置意图，折算 jetty 数以 proxy 运行后 db 中的**实际建链值优先**（`hccl_sim.db` 的 `RaJetty` 表按 eid 对聚合的 mode=3 jetty 数；CCU 模式为 `CcuChannelTab.jettyNum`），本环境变量落库值仅在实际值不可得（旧库等）时兜底；配置了多 jetty 但实际仍单 jetty 建链时按实际值 1 折算并打 `[JETTY][WARN]`。 | `export HCCL_UB_MULTI_CHANNEL_NUM=8` |
+| `HCCL_UB_MULTI_CHANNEL_NUM` | HCCL 侧环境变量，由 proxy 桩读取（`HcclConfigGetInfo` 的 `HCCL_CONFIG_TYPE_UB_MULTI_CHANNEL_NUM` 查询项同口径）：一个 channel 上并行的 jetty 数。随算子落库到 `opDetails.ubMultiChannelNum`，`@estimate` 轻量性能仿真插件据此折算端口带宽利用率（`multi_port_utilization_low` 各档 `+= (n-1)×jetty_utilization_step`，上限 1.0；见 `docs/light_performance/simulator_design.md` 7.2 节）。未设置/非法/`0` 回落 `1`（不使能多 jetty，直接用原利用率表）。**注意**：该值仅为业务配置意图，折算 jetty 数以 proxy 运行后 db 中的**实际值优先**：主数据源为走网任务 meta 按 eid 对聚合的 distinct jettyId 命中数（实际流程第一手证据，芯片无关），`hccl_sim.db` 的 `RaJetty` 表按 eid 对聚合的 mode=3 jetty 数（不按 `peer_jetty_handle` 过滤）与 CCU 模式 `CcuChannelTab.jettyNum` 为兜底；本环境变量落库值仅在旧库（无 `hccl_sim.db`/表/列）或算子无走网任务时兜底。配置了多 jetty 但实际仍单 jetty 时按实际值 1 折算并打 `[JETTY][WARN]`；现代 db 查不到任何多 jetty 证据时同样按单 jetty 折算并告警，不再静默回退 env。 | `export HCCL_UB_MULTI_CHANNEL_NUM=8` |
 | `HCCL_VM_LOG_MODE` | 设置模拟器日志类型：(1)stub(默认) : 使用模拟器spdlog控制日志等级和落盘;(2)cann : 复用cann日志模块，日志等级和落盘完全交由cann日志能力控制。| `export HCCL_VM_LOG_MODE=cann`
 | `HCCL_VM_LOG_LEVEL` | 设置模拟器自身日志级别（覆盖 yaml 配置 `config/log_config.yaml` 的 console_level/file_level）。仅支持数字 `0`~`6`，依次对应 trace/debug/info/warn/error/critical/off；未设置时使用 log_config.yaml 的默认配置(当前默认值为2，info级别)；非法值（含字符串等级）打印 WARN 并回退 yaml。| `export HCCL_VM_LOG_LEVEL=2`
 
@@ -993,8 +993,9 @@ topology:
 **（2）hltRankInfo —— hlt 用例的 rankid↔device 显式映射**
 
 hlt 用例（`new_hlt_test_main` 等）通过 hltRankInfo 文件显式指定每个进程的
-`devId,rankId`，不走取余方式。仿真为单终端运行整个集群，需使用**一份全局文件**
-（真机为每 host 一份）：
+`devId,rankId`（**devId 为叶子内物理id**，即 device physic id），不走取余方式。
+hlt 用例读取物理id后经 `drvDeviceGetIndexByPhyId` 换算为逻辑id，再调 `aclrtSetDevice(逻辑id)`。
+仿真为单终端运行整个集群，需使用**一份全局文件**（真机为每 host 一份）：
 
 ```
 8            ← 首行: 全局 rankSize
@@ -1012,15 +1013,17 @@ hlt 用例（`new_hlt_test_main` 等）通过 hltRankInfo 文件显式指定每�
   mock-comm 与业务进程都会打印判定出的模式与文件路径，两侧不一致时请检查环境变量。
   注意 hlt 业务代码（`new_hlt_test_main` 等）仍硬编码读取 cwd 的 `./hltRankInfo`，
   跑 hlt 用例时需同时放置该文件并 `export HLT_RANK_INFO` 指向它，保证两侧一致。
-- `devId` 为**仿真叶子口径**：server 形态 = server 内 logicId（0..卡数-1）；
-  POD 形态 = **board 内** logicId（0..7）。真机 POD host 文件（devId 0..63 全局口径）
+- `devId` 为**仿真叶子口径的物理id**（device physic id）：server 形态 = server 内物理id
+  （0..卡数-1）；POD 形态 = **board 内**物理id（0..7）。真机 POD host 文件（devId 0..63 全局口径）
   须先用换算工具转换：
   ```bash
   python3 asset/convert_hlt_rank_info.py -o hltRankInfo --pod host0.txt host1.txt  # POD形态
   python3 asset/convert_hlt_rank_info.py -o hltRankInfo host0.txt host1.txt        # server形态直接拼接
   ```
 - mock-comm 校验（fail-fast）：行数==rankSize==通信域总卡数；rankId 为 [0,N) 排列；
-  devId 在所属叶子卡数范围内且同叶子内不重复。运行期业务传入的 devId 与文件不一致会直接报错。
+  devId 必须在所属叶子的物理id集合内且同叶子内不重复。运行期业务传入的
+  `aclrtSetDevice` 逻辑id（由文件物理id经 `drvDeviceGetIndexByPhyId` 换算所得）
+  与按文件物理id换算出的逻辑id不一致会直接报错。
 - **注意**：模式判定仅由 `HLT_RANK_INFO` 环境变量触发——运行 hccl_test 等非 hlt 用例前，
   请确认未误设 `HLT_RANK_INFO`，否则按 hlt 模式解析。cwd 残留的 `./hltRankInfo` 不再
   影响工具侧判定（但会被 hlt 业务代码读取，非 hlt 用例前仍建议清理）。

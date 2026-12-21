@@ -38,6 +38,7 @@ def main():
         "src/storage_backends/sqlite/composition/sqlite_backend_module.cc",
         "cmake/third_party/sqlite3_host.cmake",
         "cmake/third_party/sqlite3_device.cmake",
+        "cmake/third_party/sqlite3_walreset_fix.cmake",
     ]
     for relative in required_files:
         if not (ROOT / relative).is_file():
@@ -55,11 +56,21 @@ def main():
             r"data/hccl_vm_data\.db",
             r"SqliteConnectionProfile\{60000, true, 1000\}",
             r"SqliteConnectionProfile\{10000, false, 200\}",
+            r"SqliteConnectionProfile\{60000, true, 0\}",
+            r"SqliteConnectionProfile\{10000, false, 0\}",
             r"StorageOpenMode::BACKUP_ONLY",
+        ],
+        "src/storage_backends/sqlite/engine/sqlite_engine.cc": [
+            r"corrupt-diagnostics",
+            r"PRAGMA quick_check\(5\)",
         ],
         "cmake/third_party/sqlite3_host.cmake": [
             r"openharmony/third_party_sqlite",
             r"SQLITE_THREADSAFE=1",
+            r"hcclvm_apply_sqlite_walreset_fix",
+        ],
+        "cmake/third_party/sqlite3_walreset_fix.cmake": [
+            r"2af8439a0c",
         ],
     }
     for relative, patterns in contracts.items():

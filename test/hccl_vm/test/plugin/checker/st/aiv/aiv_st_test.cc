@@ -955,7 +955,9 @@ TEST_F(AivStTest, AIV_ST_2P_011_UbOrderedOverlapNoConflict)
         true);
     ASSERT_EQ(result.genRet, HCCL_SUCCESS);
     EXPECT_EQ(result.memRet, HCCL_SUCCESS);
-    EXPECT_GT(result.memStats.orderedCandidatePairCount, 0U);
+    // 有序重叠对或被可达闭包判定为有序(orderedCandidatePairCount),或被 AIV FIFO
+    // 同队列剪枝直接放过(aivFifoPrunedPairCount),两者都证明"有序不报冲突"。
+    EXPECT_GT(result.memStats.orderedCandidatePairCount + result.memStats.aivFifoPrunedPairCount, 0U);
 }
 
 TEST_F(AivStTest, AIV_ST_4P_001_PipeBarrierMergePositive)
@@ -1049,7 +1051,9 @@ TEST_F(AivStTest, AIV_ST_4P_006_UbOrderedOverlapNoConflict)
         true);
     ASSERT_EQ(result.genRet, HCCL_SUCCESS);
     EXPECT_EQ(result.memRet, HCCL_SUCCESS);
-    EXPECT_GT(result.memStats.orderedCandidatePairCount, 0U);
+    // 有序重叠对或被可达闭包判定为有序(orderedCandidatePairCount),或被 AIV FIFO
+    // 同队列剪枝直接放过(aivFifoPrunedPairCount),两者都证明"有序不报冲突"。
+    EXPECT_GT(result.memStats.orderedCandidatePairCount + result.memStats.aivFifoPrunedPairCount, 0U);
 }
 
 TEST_F(AivStTest, AIV_ST_4P_007_CombinationPositive)
@@ -1288,4 +1292,43 @@ TEST_F(AivStTest, AIV_ST_URMA_002_MissingDrainEndRejected)
                                        return UrmaSnapshot(rank, 1, launch, false);
                                    }});
     EXPECT_EQ(result.genRet, HCCL_E_PARA);
+}
+
+// curPipe 与所在 pipe 数组不一致的快照必须被拒绝:queueId 从实际 FIFO 链派生,
+// 两者错位会破坏内存冲突同队列剪枝的“同 queueId 必然同链”前提。
+TEST_F(AivStTest, AIV_ST_2P_022_CurPipeArrayMismatchRejected)
+{
+    RunResult result = RunAivCase(
+        {"AIV_ST_2P_022", 2, {0}, [](uint32_t rank, uint64_t launch) {
+             return Snapshot(
+                 rank, 2, launch,
+                 {Block(
+                     0, {NormalTask(100, rank, 0, 1)}, {NormalTask(101, rank, 0, 1)}, {NormalTask(102, rank, 0, 2)})});
+         }});
+    EXPECT_EQ(result.genRet, HCCL_E_PARA);
+}
+
+// 快照缺失 curPipe 的任务按所在 FIFO 链回填 pipe:queueId 与链归属一致。
+TEST_F(AivStTest, AIV_ST_2P_023_MissingCurPipeAdoptsArrayPipe)
+{
+    RunResult result = RunAivCase(
+        {"AIV_ST_2P_023", 2, {0}, [](uint32_t rank, uint64_t launch) {
+             Json task = NormalTask(100, rank, 0, PIPE_MTE2);
+             task.erase("curPipe");
+             return Snapshot(
+                 rank, 2, launch, {Block(0, {NormalTask(101, rank, 0, 0)}, {task}, {NormalTask(102, rank, 0, 2)})});
+         }});
+    ASSERT_EQ(result.genRet, HCCL_SUCCESS);
+    const auto memCopyNodes = CollectNodesByType(*result.graph, V3::TaskType::TRANS_MEM);
+    ASSERT_EQ(memCopyNodes.size(), 6U); // 2 个 rank,每个 rank 3 条 pipe 各 1 个 MemCopy
+    size_t adoptedCount = 0U;
+    for (const V3::TaskNode* node : memCopyNodes) {
+        if (node->GetPosition().taskId == 100U) {
+            // 缺失 curPipe 的 mte2 数组任务:pipe 回填为 1,queueId=block0*3+1=1。
+            EXPECT_EQ(node->GetPosition().pipe, PIPE_MTE2);
+            EXPECT_EQ(node->GetPosition().queueId, static_cast<V3::QueueId>(PIPE_MTE2));
+            ++adoptedCount;
+        }
+    }
+    EXPECT_EQ(adoptedCount, 2U); // 两个 rank 各一个缺失 curPipe 的任务
 }

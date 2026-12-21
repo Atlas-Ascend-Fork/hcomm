@@ -167,6 +167,9 @@ add_executable(device
     # 方案二"屏障真等"共享逻辑：编入 device 并经 --export-dynamic 供两个代理库解析
     # （level1 join 桩 / level2 hal SQ_HEAD 桩共用同一份门控缓存与节流状态）。
     ${CMAKE_CURRENT_SOURCE_DIR}/common/barrier_real_wait.cc
+    # AICPU 背景守护线程登记/优雅停止：编入 device 并经 --export-dynamic 供 level2
+    # StartMC2MaintenanceThread/AicpuCreateCtrlThread 桩解析；SHUTDOWN 收尾置停并限时 join。
+    ${CMAKE_CURRENT_SOURCE_DIR}/common/aicpu_background_threads.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/common/sim_aicpu_pipe_handler.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/common/sim_kernel_lib_mgr.cc
     ${HCCL_VM_SRC}/store/store_sim_memory_manager.cc

@@ -54,12 +54,27 @@ namespace {
     ///   wal_autocheckpoint=1000 并注册梯度 BusyHandler（1,2,5,10,20,50,100,200,500ms）。
     /// - OP_DATA（hccl_vm_data.db，任务/算子库）：基线 db_hccl_db_sqlite.cc 连接设
     ///   wal_autocheckpoint=200、busy_timeout=10000。
+    /// 自动 checkpoint 的并发安全由构建期回移的官方 WAL-reset 竞态修复保证
+    /// （check-in 2af8439a0c，见 cmake/third_party/sqlite3_walreset_fix.cmake）。
+    /// Device 交叉架构构建（HCCLVM_SQLITE_DEVICE_ROLE，x86 宿主上 bin/device 经
+    /// QEMU 用户态模拟执行）：wal_autocheckpoint=0，即 device 连接永不主动把 WAL
+    /// 帧搬回主库文件——checkpoint 这个"多页写主库"的最危险动作只由宿主原生进程
+    /// 连接执行，收窄 QEMU 系统调用翻译（write/fsync/锁）参与共享库文件写入的
+    /// 暴露面。device 连接仍是常规 WAL 读写参与者（追加 WAL、-shm 协调不变），
+    /// 且 device 由宿主拉起、生命周期为其子集，宿主连接必然在场承担 checkpoint。
     SqliteConnectionProfile SqliteProfileOf(const std::string& databaseId)
     {
+#ifdef HCCLVM_SQLITE_DEVICE_ROLE
+        if (databaseId == kRunnerDatabaseId) {
+            return SqliteConnectionProfile{60000, true, 0};
+        }
+        return SqliteConnectionProfile{10000, false, 0};
+#else
         if (databaseId == kRunnerDatabaseId) {
             return SqliteConnectionProfile{60000, true, 1000};
         }
         return SqliteConnectionProfile{10000, false, 200};
+#endif
     }
 
     /// 安装根下的默认物理文件（与迁移前基线路径一致）。

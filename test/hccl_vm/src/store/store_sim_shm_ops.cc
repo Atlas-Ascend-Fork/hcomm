@@ -132,7 +132,7 @@ void* ShmCreate(const char* name, size_t size)
     return (char*)addr + SHM_HEAD_SIZE;
 }
 
-void* ShmOpen(const char* name, size_t* size)
+void* ShmOpen(const char* name, size_t* size, void* fixedVa)
 {
     if (!name) {
         HCCL_VM_ERROR("open: name is nullptr");
@@ -153,9 +153,11 @@ void* ShmOpen(const char* name, size_t* size)
         return nullptr;
     }
 
-    // device 进程与 host 进程一致，由内核默认选址；跨进程同址数值由 host 侧
-    // (deviceKey, 地址) 复合键/查询消歧，不在映射选址上做文章。
-    void* addr = mmap(nullptr, statBuf.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, shmFd, 0);
+    // 默认内核选址（device/host 进程一致，同址数值靠 host 侧 (deviceKey, 地址) 消歧）；
+    // fixedVa 非空（对称窗口）时按 fixedVa 固定映射，ShmHead 落在其前 SHM_HEAD_SIZE。
+    void* want = fixedVa != nullptr ? static_cast<char*>(fixedVa) - SHM_HEAD_SIZE : nullptr;
+    void* addr
+        = mmap(want, statBuf.st_size, PROT_READ | PROT_WRITE, MAP_SHARED | (want != nullptr ? MAP_FIXED : 0), shmFd, 0);
     int err = errno;
     close(shmFd);
 

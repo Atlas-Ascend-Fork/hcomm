@@ -37,6 +37,8 @@ constexpr uint32_t MOVE_16_BITS = 16;
 constexpr int DIE_NUM = 2;
 constexpr uint32_t BYTE_NUM_4K = 4096;
 
+constexpr uint32_t SIM_FILE_NAME_MAX_LEN = 256;
+
 constexpr uint32_t CCU_INSTRUCTION_NUM = 32 * 1024;
 constexpr uint32_t CCU_INSTRUCTION_SIZE = 32;
 constexpr uint32_t AI_CORE_NUM = 16;  // 模拟昇腾 AI CORE 数量
@@ -197,14 +199,16 @@ using TopoMeta = std::map<uint32_t, SuperPodMeta>;
 using LeafOrder = std::vector<std::tuple<uint32_t, uint32_t, uint32_t>>;
 
 // hlt 模式的显式 rank 生成计划条目(设计文档 §5.4): 每个 MPI rank 一条。
-// rankId/logicDevId 来自全局 hltRankInfo 文件(ran_ids[i]/dev_ids[i]), 叶子(L(i))来自
-// 块划分(hostfile 行序或 map 序)。CreateRankTableFile 据此逐条生成 rank 条目并按 rankId 升序输出。
+// rankId/phyDevId 来自全局 hltRankInfo 文件(ran_ids[i]/dev_ids[i]), 叶子(L(i))来自
+// 块划分(hostfile 行序或 map 序)。logicDevId 由 phyDevId 在叶子 nodeMeta 中反查下标得到
+// (文件首列为叶子内物理id而非逻辑id)。CreateRankTableFile 据此逐条生成 rank 条目并按 rankId 升序输出。
 struct RankPlanEntry {
     uint32_t rankId{0};     // hcclRankid(文件 ran_ids[i])
     uint32_t podId{0};      // 叶子所属 superpod
     uint32_t serverId{0};   // 叶子所属 server(POD形态为POD序号)
     uint32_t boardId{0};    // 叶子所属 board(server形态恒0)
-    uint32_t logicDevId{0}; // 文件 dev_ids[i], 即叶子内 logicId(nodeMeta 下标)
+    uint32_t logicDevId{0}; // 叶子内 logicId(nodeMeta 下标, 由 phyDevId 反查得到)
+    uint32_t phyDevId{0};   // 文件 dev_ids[i], 即叶子内物理id(device physic id)
 };
 using RankPlan = std::vector<RankPlanEntry>; // 按 MPI rank 下标(行序)
 

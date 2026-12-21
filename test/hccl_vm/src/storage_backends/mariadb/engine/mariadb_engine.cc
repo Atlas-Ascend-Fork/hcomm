@@ -44,7 +44,8 @@
 //      超时 + charset（秒配置直接生效，合法范围 [1,3600]，YAML 解析期与
 //      引擎建连期双层校验）；
 //   6) 生成主键：sqlite3_last_insert_rowid（L1491）→ mysql_stmt_insert_id；
-//   7) 影响行数：sqlite3_changes（L1738）→ mysql_stmt_affected_rows；
+//   7) 影响行数：sqlite3_changes（L1738）→ mysql_stmt_affected_rows，连接
+//      统一带 CLIENT_FOUND_ROWS 归一为命中行计数（同值重写也计入，两后端一致）；
 //   8) 备份：sqlite3_backup_*（L2048）→ 经引擎自身连接的一致性快照自产
 //      .sql 文本（mariadb < dump.sql 可回放）；
 //   9) LIKE 转义：LIKE ? ESCAPE '\\'（L1821/L1831）语法相同（绑定值不走
@@ -147,7 +148,7 @@ namespace {
     }
 
     // ---- 存储失败/恢复诊断日志（现场首错出现即可定位，不必等 Checker 收尾）----
-    // 通道：stderr 单行 "[HCCL-VM-STORE] mariadb ..."（与 redis 引擎取证插桩同通道，
+    // 通道：stderr 单行 "[HCCL_VM_STORE] mariadb ..."（与 redis 引擎取证插桩同通道，
     // 由 proxy/device 进程日志统一收编）。只记录失败/恢复，成功路径零输出；分类
     // 计数上限 2048 行，超限打一条抑制提示后静默（断线风暴下防刷爆日志）。字段
     // 仅含：阶段、逻辑库、原始 errno、SQLSTATE、映射码、耗时、恢复结果、客户端
@@ -163,7 +164,7 @@ namespace {
             const uint32_t seen = reported.fetch_add(1U) + 1U;
             if (seen > kLineLimit) {
                 if (!suppressed.exchange(true)) {
-                    std::fprintf(stderr, "[HCCL-VM-STORE] mariadb diagnostics suppressed after %u lines\n", kLineLimit);
+                    std::fprintf(stderr, "[HCCL_VM_STORE] mariadb diagnostics suppressed after %u lines\n", kLineLimit);
                 }
                 return false;
             }
@@ -1948,7 +1949,7 @@ struct MariaDbEngine::Impl {
         const std::string& detail)
     {
         storage_diag::Report(
-            "[HCCL-VM-STORE] mariadb fail: wall=" + storage_diag::WallClockText() + " stage=" + stage + " db="
+            "[HCCL_VM_STORE] mariadb fail: wall=" + storage_diag::WallClockText() + " stage=" + stage + " db="
             + database + " errno=" + std::to_string(raw) + " sqlstate=" + storage_diag::SqlstateOrDash(sqlstate)
             + " code=" + std::to_string(static_cast<uint32_t>(code))
             + " elapsedMs=" + (elapsedMs >= 0 ? std::to_string(elapsedMs) : std::string{"-"})
@@ -2045,7 +2046,7 @@ struct MariaDbEngine::Impl {
         // 库已在 Open 期创建/校验，直接连目标 database
         if (mysql_real_connect(
                 fresh, endpoint.value->host.c_str(), endpoint.value->user.c_str(), endpoint.value->password.c_str(),
-                database.c_str(), endpoint.value->port, nullptr, 0)
+                database.c_str(), endpoint.value->port, nullptr, CLIENT_FOUND_ROWS)
             == nullptr) {
             const unsigned int raw = mysql_errno(fresh);
             const std::string message = mysql_error(fresh);
@@ -2083,7 +2084,7 @@ struct MariaDbEngine::Impl {
     void ReportReviveLocked(const std::string& stage, bool ok, long long elapsedMs, const std::string& failDetail)
     {
         storage_diag::Report(
-            "[HCCL-VM-STORE] mariadb revive: wall=" + storage_diag::WallClockText()
+            "[HCCL_VM_STORE] mariadb revive: wall=" + storage_diag::WallClockText()
             + " stage=" + (stage.empty() ? std::string{"-"} : stage) + " db=" + database
             + " result=" + (ok ? "ok" : "fail") + " elapsedMs=" + std::to_string(elapsedMs)
             + " timeoutsS=" + std::to_string(profile.connectionEstablishmentTimeoutS) + "/"
@@ -2426,7 +2427,7 @@ DbResult<void> MariaDbEngine::Open(const EngineOpenRequest& request)
     const auto connectStartedAt = std::chrono::steady_clock::now();
     if (mysql_real_connect(
             mysql, endpoint.value->host.c_str(), endpoint.value->user.c_str(), endpoint.value->password.c_str(),
-            database, endpoint.value->port, nullptr, 0)
+            database, endpoint.value->port, nullptr, CLIENT_FOUND_ROWS)
         == nullptr) {
         const unsigned int raw = mysql_errno(mysql);
         const std::string message = mysql_error(mysql);
@@ -2434,7 +2435,7 @@ DbResult<void> MariaDbEngine::Open(const EngineOpenRequest& request)
         const long long elapsedMs = storage_diag::ElapsedMsSince(connectStartedAt);
         (void)mysql_close(mysql);
         storage_diag::Report(
-            "[HCCL-VM-STORE] mariadb connect: wall=" + storage_diag::WallClockText() + " endpoint="
+            "[HCCL_VM_STORE] mariadb connect: wall=" + storage_diag::WallClockText() + " endpoint="
             + SanitizedEndpoint(*endpoint.value) + " db=" + impl_->database + " errno=" + std::to_string(raw)
             + " sqlstate=" + storage_diag::SqlstateOrDash(sqlstate) + " elapsedMs=" + std::to_string(elapsedMs)
             + " timeoutsS=" + std::to_string(impl_->profile.connectionEstablishmentTimeoutS) + "/"
@@ -3593,7 +3594,9 @@ DbResult<uint64_t> MariaDbEngine::UpdateLocked(
     if (!executed.ok()) {
         return FailValue<uint64_t>(executed.code, executed.diagnostic);
     }
-    // 方言差异 #7：影响行数 mysql_stmt_affected_rows
+    // 方言差异 #7（已归一）：影响行数 mysql_stmt_affected_rows——连接带
+    // CLIENT_FOUND_ROWS，UPDATE 报命中行数（同值重写也计 1），与 SQLite
+    // sqlite3_changes 语义一致；affected==0 即 WHERE 未命中（行不存在）
     const uint64_t affectedRows = (*executed.value).first;
     return {DbCode::OK, affectedRows, affectedRows, {}};
 }
@@ -3947,7 +3950,7 @@ DbResult<void> MariaDbEngine::Wipe(std::string_view dataNamespace)
     // server 级连接（不选库）：DROP DATABASE 必须在目标库之外发起
     if (mysql_real_connect(
             mysql, endpoint.value->host.c_str(), endpoint.value->user.c_str(), endpoint.value->password.c_str(),
-            nullptr, endpoint.value->port, nullptr, 0)
+            nullptr, endpoint.value->port, nullptr, CLIENT_FOUND_ROWS)
         == nullptr) {
         const unsigned int raw = mysql_errno(mysql);
         const std::string message = mysql_error(mysql);

@@ -362,7 +362,7 @@ protected:
     }
 };
 
-constexpr uint64_t kBit63SymBase = 1ULL << 63;
+constexpr uint64_t kGlobalSymVaExpectedBase = 40ULL << 40;
 
 // reserve 只发对称 VA、不落任何 DEV 行；release 为 no-op（含未 map 的失败清理路径）。
 TEST_F(AclrtReserveOwnershipTest, ReserveOnlyIssuesSymVaWithoutWritingRow)
@@ -371,7 +371,7 @@ TEST_F(AclrtReserveOwnershipTest, ReserveOnlyIssuesSymVaWithoutWritingRow)
     ASSERT_EQ(aclrtReserveMemAddress(&virPtr, 0x10000, 0, nullptr, 1), ACL_SUCCESS);
     ASSERT_NE(virPtr, nullptr);
     const uint64_t symVa = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(virPtr));
-    EXPECT_GE(symVa, kBit63SymBase) << "必须发 bit63 GLOBAL 对称 VA";
+    EXPECT_GE(symVa, kGlobalSymVaExpectedBase) << "必须发 GLOBAL 段（40TiB 可 mmap 基址）对称 VA";
     EXPECT_FALSE(FindWindowBySymVa(symVa).has_value()) << "reserve 阶段不得写映射行";
 
     // 未 map 直接 release（对应 hcomm malloc/map 失败的清理路径）：no-op 成功，仍无行。
@@ -448,7 +448,7 @@ TEST_F(AclrtReserveOwnershipTest, RemapSameSymVaWithoutUnmapIsRejected)
     ASSERT_EQ(aclrtUnmapMem(virPtr), ACL_SUCCESS);
 }
 
-// map 入参校验：非法 VA（非 bit62/bit63 段）、窗口长度超过物理块长度，均拒绝。
+// map 入参校验：非法 VA（非本进程 reserve 发放的对称 VA）、窗口长度超过物理块长度，均拒绝。
 TEST_F(AclrtReserveOwnershipTest, MapRejectsInvalidVaAndOversizeWindow)
 {
     const uint64_t phyMemId = InsertLocalPhy("map_validate_phy", 0x10000);

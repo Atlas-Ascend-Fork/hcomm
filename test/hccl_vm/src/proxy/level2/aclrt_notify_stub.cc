@@ -347,9 +347,10 @@ aclError aclrtWaitAndResetNotify(aclrtNotify notify, aclrtStream stream, uint32_
     }
 
     // reset notify（主线语义：等待后复位 value；复位按存储主键，任务 id 与存储主键分离）。
-    // 失败判定只看操作本身（对齐主线 RunnerDB::Update 返回语义）：MariaDB 的 UPDATE
-    // affected 计数只含值真正变化的行——Notify.value 本就为 0 时 SET value=0 命中行
-    // 但 0 变化，不能据此判"notify not found"（SQLite 的计数按匹配行，两者天然不同）。
+    // 失败判定只看操作本身（对齐主线 RunnerDB::Update 返回语义）：UPDATE 的 affected
+    // 计数两后端已归一为命中行语义（MariaDB 连接带 CLIENT_FOUND_ROWS，与 SQLite
+    // sqlite3_changes 一致）——Notify.value 本就为 0 时 SET value=0 同值重写命中行
+    // 仍计 1，affected==0 在两后端下都等价于行不存在（notify not found）。
     auto res = sim::runtime::Db::Update<sim::runtime::Notify>(
         HcclSim::Storage::Eq(&sim::runtime::Notify::id, storageId),
         HcclSim::Storage::Set(&sim::runtime::Notify::value, 0));

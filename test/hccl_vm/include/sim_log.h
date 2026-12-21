@@ -47,9 +47,9 @@ struct LogConfig {
 };
 
 #ifdef HCCL_VM_MODULE
-#define HCCL_VM_TAG "[HCCL-VM-" HCCL_VM_MODULE "]"
+#define HCCL_VM_TAG "[HCCL_VM_" HCCL_VM_MODULE "]"
 #else
-#define HCCL_VM_TAG "[HCCL-VM]"
+#define HCCL_VM_TAG "[HCCL_VM]"
 #endif
 
 #ifdef HCCL_VM_MODULE

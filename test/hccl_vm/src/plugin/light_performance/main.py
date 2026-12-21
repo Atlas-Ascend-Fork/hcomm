@@ -129,6 +129,7 @@ def main():
                          else None,
                 dump_dir=out_dir if setting.get("dump_graph", False) else None,
                 max_trace_events=int(setting.get("max_trace_events", 0) or 0),
+                exclude_collection_ops=bool(setting.get("exclude_collection_ops", True)),
             )
         except Exception:
             # 异常须在 Tee 还原前落盘, 否则 traceback 只进控制台,

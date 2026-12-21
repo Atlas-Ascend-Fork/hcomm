@@ -31,8 +31,8 @@ typedef struct __attribute__((packed)) {
 /*根据名称创建共享内存，ShmHead引用计数初始化为1*/
 void* ShmCreate(const char* name, size_t size);
 
-/*根据名称打开共享内存,ShmHead引用计数加1*/
-void* ShmOpen(const char* name, size_t* size);
+/*根据名称打开共享内存,ShmHead引用计数加1；fixedVa 非空时按该地址固定映射（数据区落在 fixedVa）*/
+void* ShmOpen(const char* name, size_t* size, void* fixedVa = nullptr);
 
 /*共享内存, ShmHead引用计数减1,引用计数归0则删除共享内存区域*/
 void ShmClose(void* shm);

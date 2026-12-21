@@ -26,10 +26,13 @@ function usage() {
   echo "    --pkg          Package the installation after build and AICPU deployment"
   echo "    --full         Build host and device, then deploy AICPU kernel packages from CANN"
   echo "    --aicpu        Build device side only"
+  echo "    --aiv          Also build the aiv kernel"
   echo "    --package-path <PATH>"
   echo "                   Set ascend package install path, default /usr/local/Ascend/cann"
   echo "    --hcomm-path <PATH>"
   echo "                   Set hcomm code path, default /home/teamserver/xx/hcomm"
+  echo "    --hccl-path <PATH>"
+  echo "                   Set hccl code path, default from HCCL_CODE_HOME"
   echo "    --level1       Build northbound subset (proxy level0/1/2 + support libs"
   echo "                   + hccl-vm + aiv_kernel) AND the device side (aarch64),"
   echo "                   consistent with --full; hcomm repo is optional: when"
@@ -37,11 +40,11 @@ function usage() {
   echo "                   plugins (checker/runner) are also built. Mutually"
   echo "                   exclusive with --full/--aicpu"
   echo "                   Deploys AICPU kernel packages from CANN after building"
-    echo "    --version <VERSION>"
-    echo "                   Set build version to <VERSION>"
-    echo "    --cmake-arg <ARG>"
-    echo "                   Pass a single CMake argument through to the configure"
-    echo "                   step (repeatable, e.g. --cmake-arg -DBUILD_TESTS=ON)"
+  echo "    --version <VERSION>"
+  echo "                   Set build version to <VERSION>"
+  echo "    --cmake-arg <ARG>"
+  echo "                   Pass a single CMake argument through to the configure"
+  echo "                   step (repeatable, e.g. --cmake-arg -DBUILD_TESTS=ON)"
   echo ""
 echo "Environment:"
 echo "    (存储后端模块随 src/storage_backends/ 目录编入，无环境变量开关；"
@@ -54,6 +57,23 @@ aiv_build_enable="OFF"
 level1_only_enable="OFF"
 package_enable=false
 cmake_extra_args=()
+
+function need_value() {
+  if [[ $# -lt 2 || -z "$2" ]]; then
+    echo "Error: option $1 requires a non-empty value."
+    usage
+    exit 1
+  fi
+}
+
+function need_value_no_dash() {
+  need_value "$@"
+  if [[ "$2" == -* ]]; then
+    echo "Error: option $1 requires a value, got option-like token '$2'."
+    usage
+    exit 1
+  fi
+}
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -78,6 +98,14 @@ while [[ $# -gt 0 ]]; do
         shift 1
         ;;
     --cmake-arg)
+        need_value "$1" "$2"
+        case "$2" in
+          -h|--help|--pkg|--aicpu|--aiv|--full|--level1|--cmake-arg|--package-path|--hcomm-path|--hccl-path|--version)
+            echo "Error: option --cmake-arg expects a CMake argument, got build.sh option '$2'."
+            usage
+            exit 1
+            ;;
+        esac
         cmake_extra_args+=("$2")
         shift 2
         ;;
@@ -102,18 +130,22 @@ while [[ $# -gt 0 ]]; do
         shift 1
         ;;
     --package-path)
+        need_value_no_dash "$1" "$2"
         ascend_package_path="$2"
         shift 2
         ;;
     --hcomm-path)
+        need_value_no_dash "$1" "$2"
         hcomm_code_path="$2"
         shift 2
         ;;
     --hccl-path)
+        need_value_no_dash "$1" "$2"
         hccl_code_path="$2"
         shift 2
         ;;
     --version)
+        need_value_no_dash "$1" "$2"
         VERSION_INFO="$2"
         shift 2
         ;;
@@ -136,7 +168,7 @@ if [[ "${BUILD_MODE}" != "LEVEL1" ]]; then
     else
         echo "Error: Please set the hcomm code path through parameter --hcomm-path or HCOMM_CODE_HOME environment variable."
         echo "Set by environment variable: export HCOMM_CODE_HOME=/path/to/hcomm"
-        echo "Set by parameter: bash build.sh --hcomm-path=/path/to/hcomm"
+        echo "Set by parameter: bash build.sh --hcomm-path /path/to/hcomm"
         exit 1
     fi
 
@@ -159,7 +191,7 @@ if [[ "$BUILD_MODE" == "FULL" || "$BUILD_MODE" == "DEVICE" || "$aiv_build_enable
     else
         echo "Error: BUILD_MODE is $BUILD_MODE. Please set the hccl code path through parameter --hccl-path or HCCL_CODE_HOME environment variable."
         echo "Set by environment variable: export HCCL_CODE_HOME=/path/to/hccl"
-        echo "Set by parameter: bash build.sh --hccl-path=/path/to/hccl"
+        echo "Set by parameter: bash build.sh --hccl-path /path/to/hccl"
         exit 1
     fi
 

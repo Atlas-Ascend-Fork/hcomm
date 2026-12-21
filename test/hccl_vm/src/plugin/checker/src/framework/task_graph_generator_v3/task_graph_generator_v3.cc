@@ -632,7 +632,7 @@ namespace TaskGraphGeneratorV3 {
             translatedTaskQueues.size(), translatedNodes.size());
         if (translatedNodes.empty() || translatedTaskQueues.empty()) {
             HCCL_VM_ERROR(
-                "{} Checker get empty task queue, please check if the HCCL-VM end normally, rankCount={}, nodeCount={}",
+                "{} Checker get empty task queue, please check if the HCCL_VM end normally, rankCount={}, nodeCount={}",
                 MakeErrorCodeText(ErrorCode::CHECKER_RUNTIME_ERROR), translatedTaskQueues.size(),
                 translatedNodes.size());
             return HCCL_E_PARA;
@@ -794,13 +794,30 @@ namespace TaskGraphGeneratorV3 {
             "  merge: cpGmLoopMergeCount={}, cpGmMergedIterationCount={}, cpGmMergedOriginalNodeCount={}\n"
             "  nodes: cpGmGeneratedNodeCount={}, cpGmInactiveNodeCount={}\n"
             "  buf: ubBufferSize={}, aivCommInfoSize={}\n"
-            "  time: expandTotalMs={}",
+            "  time: expandTotalMs={}, flagMatchMs={}",
             stats.graphCount, stats.internalNodeCount, stats.setWaitEdgeCount, stats.pipeBarrierMergeCount,
             stats.syncAllMergeCount, stats.sendRecvEdgeCount, stats.taskJsonTotalTaskCount,
             stats.dagNodeCountBeforeCpGmMerge, stats.dagNodeCountAfterCpGmMerge, stats.cpGmLoopMergeCount,
             stats.cpGmMergedIterationCount, stats.cpGmMergedOriginalNodeCount, stats.cpGmGeneratedNodeCount,
             stats.cpGmInactiveNodeCount, g_checkerAivUbBufferSize, g_checkerAivCommInfoSize,
-            stats.totalExpandNs / 1000000ULL);
+            stats.totalExpandNs / 1000000ULL, result.flagMatchNs / 1000000ULL);
+
+        // 分阶段汇总：跨图累计耗时 + 各阶段峰值内存（VmHWM 最大值），用于定位耗时/内存热点阶段。
+        // 逐图逐阶段的明细（含任务类型计数）在 DEBUG 级 "AIV expand stage finished" 日志里。
+        if (!result.stageSummaries.empty()) {
+            std::ostringstream stageText;
+            bool firstStage = true;
+            for (const auto& stageEntry : result.stageSummaries) {
+                if (!firstStage) {
+                    stageText << "\n";
+                }
+                firstStage = false;
+                stageText << "  " << stageEntry.first << ": costMs=" << (stageEntry.second.totalNs / 1000000ULL)
+                          << ", peakHwmKb=" << stageEntry.second.peakHwmKb;
+            }
+            HCCL_VM_INFO(
+                "AIV expand stage summary (aggregated over {} graphs):\n{}", stats.graphCount, stageText.str());
+        }
         return HCCL_SUCCESS;
     }
 

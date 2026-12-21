@@ -58,8 +58,15 @@ extern "C" {
 HcclResult hrtGetDeviceIndexByPhyId(uint32_t devicePhyId, uint32_t& deviceLogicId)
 {
     try {
+        // 与 aclrtSetDevice 对齐: server key 尚未解析时先经 GetRankIdByMPI/GetServerKeyByRankId 定位,
+        // 避免业务(如 hlt 用例)把本接口作为首个 ACL 调用时 g_cur_server_key 为 0 导致查表失败。
+        const uint64_t serverKey = sim::runtime::GetCurServerId();
+        if (serverKey == 0) {
+            HCCL_VM_ERROR("get current server key failed");
+            return HcclResult::HCCL_E_NOT_FOUND;
+        }
         auto ret = sim::runtime::Db::GetOneByPred<sim::runtime::Device>(HcclSim::Storage::And(
-            HcclSim::Storage::Eq(&sim::runtime::Device::server_id, g_cur_server_key),
+            HcclSim::Storage::Eq(&sim::runtime::Device::server_id, serverKey),
             HcclSim::Storage::Eq(&sim::runtime::Device::physical_id, (uint32_t)devicePhyId)));
         if (!ret.ok()) {
             HCCL_VM_ERROR("device not found by phyId:{:d}", devicePhyId);

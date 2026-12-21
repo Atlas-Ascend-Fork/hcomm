@@ -9,6 +9,7 @@
         "db": "../../data/hccl_vm_data.db",
         "device": null,
         "iter": null,
+        "exclude_collection_ops": true,
         "sim_config": "",
         "bw_profile": "",
         "device_spec_dir": "",

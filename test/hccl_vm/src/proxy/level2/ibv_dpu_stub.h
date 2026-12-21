@@ -69,7 +69,13 @@ void DpuSetNotifyWaitContext(uint64_t channel, uint32_t localNotifyIdx);
 void DpuClearNotifyContext(void);
 
 // 评估模式channel创建预填: 按创建序号×notifyNum推断该通道全部idx的期望imm
-// (DpuNotifyManager位图连续分配 + RoCE通道独占, post时以实际imm校准覆盖)
-void DpuOnChannelCreatedEstimate(uint64_t channel, uint32_t notifyNum);
+// (DpuNotifyManager位图连续分配 + RoCE通道独占, post时以实际imm校准覆盖);
+// remoteRank取自HcclChannelDesc, 预填日志观测用
+void DpuOnChannelCreatedEstimate(uint64_t channel, uint32_t notifyNum, uint32_t remoteRank);
+
+// estimate: HcclChannelAcquire调用前按desc序入队对端rank(入参先于建链存在, realFn建链期间QP绑定FIFO出队),
+// 共置HOST面共用IP/EID全0时EID反查失效，这个值优先
+void DpuResetAcquirePeerRanks(void);
+void DpuQueueAcquirePeerRank(uint32_t remoteRank);
 
 #endif

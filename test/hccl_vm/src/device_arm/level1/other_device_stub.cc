@@ -17,7 +17,7 @@
  *              - HcommAicpuTsTaskCacheLookup / HcommAicpuTsTaskCacheStart /
  *                HcommAicpuTsTaskCacheEnd   / HcommAicpuTsTaskCacheExecute /
  *                HcommAicpuTsTaskCacheClear
- *                AICPU 任务缓存接口。HCCL-VM 模拟设备侧不维护 aicpu task cache，
+ *                AICPU 任务缓存接口。HCCL_VM 模拟设备侧不维护 aicpu task cache，
  *                Lookup 始终返回 cache miss（*isHit=false），其余接口为空操作。
  * Create: 2026-08-13
  */
@@ -48,7 +48,7 @@ extern "C" {
 //
 // 在真实 HCOMM 库中，这些函数由 DEFINE_WEAK_FUNC 宏在 *_dl.cc 中自动生成，
 // 通过 dlsym 判断底层 Hcomm* 函数是否存在后设置 g_*Supported 标志。
-// HCCL-VM 设备侧没有真实 HCOMM 库，weak 默认值始终返回 false，
+// HCCL_VM 设备侧没有真实 HCOMM 库，weak 默认值始终返回 false，
 // 导致 kernel_launch.cc 中所有依赖 IsSupport 门控的功能分支被跳过。
 // 桩实现统一返回 true，使上层逻辑正常进入对应功能路径，
 // 由底层 Hcomm* 设备侧桩接管实际行为。
@@ -121,7 +121,7 @@ bool HcommIsSupportHcommAicpuTsTaskCacheClear()
 //
 // 这些函数在 hcomm_primitives_dl.cc 中有原始定义，将 uint32_t timeout 转换
 // 为对应 Hcomm* 函数的参数类型（float/uint32_t），或直接分派到底层 Hcomm* 函数。
-// HCCL-VM 设备侧提供桩以覆盖 weak 默认实现（默认实现返回 HCCL_E_NOT_SUPPORT），
+// HCCL_VM 设备侧提供桩以覆盖 weak 默认实现（默认实现返回 HCCL_E_NOT_SUPPORT），
 // 确保 kernel_launch.cc → OpOrchestrate 的执行流程不被阻断。
 // ============================================================================
 
@@ -159,7 +159,7 @@ HcclResult HcclSetNotifyWaitTimeOut(uint32_t timeout)
  * 当底层 HCOMM 支持 HcommSetNotifyWaitTimeOut 和
  * HcommThreadNotifyWaitOnThreadWithDefaultTimeout 时，
  * 使用默认超时版本；否则回退到带 fallbackTimeout 的版本。
- * HCCL-VM 桩始终走默认超时路径。
+ * HCCL_VM 桩始终走默认超时路径。
  *
  * @param thread 输入：线程句柄。
  * @param notifyIdx 输入：通知索引。
@@ -177,7 +177,7 @@ HcclResult HcclThreadNotifyWaitOnThreadDefault(ThreadHandle thread, uint32_t not
 // ============================================================================
 // HcommAicpuTsTaskCache* 系列
 //
-// HCCL-VM 模拟设备侧不维护 aicpu task cache。
+// HCCL_VM 模拟设备侧不维护 aicpu task cache。
 // Lookup 始终返回 cache miss（*isHit=false），强制走完整算子展开路径。
 // Start/End/Execute/Clear 为空操作，仅做参数校验并返回成功。
 // ============================================================================

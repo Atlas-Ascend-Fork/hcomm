@@ -236,12 +236,10 @@ TEST_F(DeviceSqeTaskResolutionTest, SdmaMemcpyTaskFieldsMatchInputSemantics)
     SplitAddr(kLocalMapped + 0x100, sqe.u.strideMode0.srcAddrLow, sqe.u.strideMode0.srcAddrHigh);
     SplitAddr(kCrossMapped + 0x200, sqe.u.strideMode0.dstAddrLow, sqe.u.strideMode0.dstAddrHigh);
 
-    // 旧实现口径（翻译+全局反查）：新任务字段必须与其一致（回归1 的 SQE 级对照）
+    // 旧翻译口径：srcOffset/dstOffset 必须与 TransLocalAddrToVirtual 一致（回归1 的 SQE 级对照）
     SetCurDeviceKey(static_cast<uint32_t>(localDevId));
     const uint64_t legacySrc = TransLocalAddrToVirtual(kLocalMapped + 0x100);
-    const uint32_t legacySrcDev = GetDeviceIdByDevAddr(legacySrc);
     const uint64_t legacyDst = TransLocalAddrToVirtual(kCrossMapped + 0x200);
-    const uint32_t legacyDstDev = GetDeviceIdByDevAddr(legacyDst);
 
     ParseDavidSDMASqe(5, &sqe);
 
@@ -257,11 +255,9 @@ TEST_F(DeviceSqeTaskResolutionTest, SdmaMemcpyTaskFieldsMatchInputSemantics)
     EXPECT_EQ(task.taskData.transMem.srcDeviceId, static_cast<uint32_t>(localDevId));
     EXPECT_EQ(task.taskData.transMem.dstDeviceId, static_cast<uint32_t>(rmtDevId));
     EXPECT_EQ(task.taskData.transMem.len, 1024U);
-    // 与旧实现输出一致
+    // 与旧翻译输出一致
     EXPECT_EQ(task.taskData.transMem.srcOffset, legacySrc);
-    EXPECT_EQ(task.taskData.transMem.srcDeviceId, legacySrcDev);
     EXPECT_EQ(task.taskData.transMem.dstOffset, legacyDst);
-    EXPECT_EQ(task.taskData.transMem.dstDeviceId, legacyDstDev);
 }
 
 TEST_F(DeviceSqeTaskResolutionTest, SdmaReduceTaskFieldsMatchInputSemantics)

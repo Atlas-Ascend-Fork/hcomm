@@ -42,7 +42,7 @@ namespace {
             // 只使用 set_env.sh 的标准动态库搜索环境；句柄保留至进程结束。
             void* handle = dlopen("libunified_dlog.so", RTLD_NOW | RTLD_LOCAL);
             if (!handle) {
-                fprintf(stderr, "[HCCL-VM][ERROR] CANN log library load failed: %s\n", dlerror());
+                fprintf(stderr, "[HCCL_VM][ERROR] CANN log library load failed: %s\n", dlerror());
                 return resolved;
             }
             resolved.record = reinterpret_cast<decltype(resolved.record)>(dlsym(handle, "DlogRecord"));
@@ -52,7 +52,7 @@ namespace {
             if (!resolved.record || !resolved.recordVaList || !resolved.checkLevel) {
                 fprintf(
                     stderr,
-                    "[HCCL-VM][ERROR] CANN log library load failed: missing DlogRecord/DlogVaList/CheckLogLevel.\n");
+                    "[HCCL_VM][ERROR] CANN log library load failed: missing DlogRecord/DlogVaList/CheckLogLevel.\n");
                 return CannLogFunctions{};
             }
             return resolved;
@@ -86,7 +86,7 @@ LogBackend GetLogBackend()
             return LogBackend::Stub;
         if (strcmp(value, "cann") == 0)
             return LogBackend::Cann;
-        fprintf(stderr, "[HCCL-VM][WARN] invalid HCCL_VM_LOG_MODE=[%s]; using stub.\n", value);
+        fprintf(stderr, "[HCCL_VM][WARN] invalid HCCL_VM_LOG_MODE=[%s]; using stub.\n", value);
         return LogBackend::Stub;
     }();
     return backend;

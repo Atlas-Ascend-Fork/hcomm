@@ -25,6 +25,37 @@ namespace HcclSim {
 namespace TaskGraphGeneratorV3 {
 
     /**
+     * @brief 分片闭包矩阵的线程级复用缓冲区。
+     *
+     * 大图按卡分片校验时，BuildClosureForNodes 每卡调用一次。历史实现每次
+     * 调用都新建 内存节点数×wordCount 的逐行零散矩阵并全量清零，判完即
+     * 析构，内存节点数百万级时 malloc/memset/free 与可达传播同量级。
+     * 本缓冲区把矩阵改为单块连续分配，并在一个线程内跨卡复用：
+     *
+     *   - 矩阵 matrixData 单块分配，行 i 起始于 i*strideWords（stride 单调
+     *     增长，扩容时整块重建清零）；
+     *   - 传播只写"热行"（能到达本卡任一目标节点的行），调用结束仅按
+     *     hotRows 精确复位热行，不做全量清零；
+     *   - targetCols 查找表同样按 touchedTargetCols 精确复位。
+     *
+     * 【核心不变量】任意两次 BuildClosureForNodes 调用之间，matrixData 全零、
+     * rowHotFlags 全 0、targetCols 全 INVALID、hotRows/touchedTargetCols 为空。
+     * 调用内只写热行与受管条目，结束后按清单精确复位，不变量闭合。
+     *
+     * 线程安全：每个工作线程必须持有自己的 scratch，禁止跨线程共享；
+     * builder 本体仍保持 Init 后只读，scratch 由调用侧注入。
+     */
+    struct ShardMatrixScratch {
+        std::vector<uint64_t> matrixData;        /**< 连续矩阵：行 i 位于 i*strideWords */
+        std::vector<uint8_t> rowHotFlags;        /**< 行热标记：本次调用内该行是否写过非零位 */
+        std::vector<uint32_t> hotRows;           /**< 本次调用写热的行号清单（复位依据） */
+        std::vector<uint32_t> targetCols;        /**< 压缩行号 -> 分片列号查找表（调用间复位） */
+        std::vector<uint32_t> touchedTargetCols; /**< 本次调用写过的 targetCols 条目清单 */
+        size_t strideWords{0};                   /**< 行步长（word 数），单调增长 */
+        size_t rowCount{0};                      /**< 压缩内存节点数（行数），与 builder 上下文一致 */
+    };
+
+    /**
      * @brief 可达闭包按卡分块构建的节点数阈值。
      *
      * 主图可达节点总数超过该阈值时，内存冲突检查不再走全图一次性闭包，
@@ -107,8 +138,34 @@ namespace TaskGraphGeneratorV3 {
          * @return 成功返回 HCCL_SUCCESS，未初始化或目标节点非法返回相应错误码。
          * @note 目标节点按 nodeId 升序去重后顺序编号，保证分片闭包的列顺序确定；
          *       Init 后可多线程并发调用本方法（内部状态只读）。
+         *       本重载每次调用使用一份临时矩阵缓冲（建完即弃），行为与历史一致；
+         *       按卡逐次调用的大图路径请使用带 ShardMatrixScratch 的重载以复用矩阵。
          */
         HcclResult BuildClosureForNodes(const std::vector<NodeId>& targetNodeIds, ReachabilityClosure& closure) const;
+
+        /**
+         * @brief 为目标节点子集构建分片可达闭包（复用外部注入的矩阵缓冲区）。
+         * @param targetNodeIds 输入：目标节点 ID 列表，允许重复，必须均为数据搬运任务节点。
+         * @param closure       输出：目标节点之间的可达闭包，单个分片用完即弃以释放内存。
+         * @param scratch       输入/输出：线程级复用的矩阵缓冲区（见 ShardMatrixScratch 不变量），
+         *                      同一线程内跨卡复用可省掉逐次 malloc/全量清零/free。
+         * @return 成功返回 HCCL_SUCCESS，未初始化或目标节点非法返回相应错误码。
+         * @note 与无 scratch 重载的结果逐位一致；scratch 必须为本线程独占，禁止跨线程共享。
+         */
+        HcclResult BuildClosureForNodes(
+            const std::vector<NodeId>& targetNodeIds, ReachabilityClosure& closure, ShardMatrixScratch& scratch) const;
+
+        /**
+         * @brief 按最大目标节点数预分配 scratch 矩阵，避免逐次按需扩容。
+         * @param scratch        输出：线程级复用的矩阵缓冲区。
+         * @param maxTargetCount 输入：本线程将处理的各分片中最大的目标节点数。
+         * @return 成功返回 HCCL_SUCCESS；builder 未初始化返回相应错误码。
+         * @note 预分配后各分片（targetCount ≤ maxTargetCount）全程零重建，buffer 尺寸
+         *       恒为 内存节点数 × maxWordCount；行数取 builder 固定的压缩内存节点数，
+         *       列 stride = ceil(maxTargetCount/64)，列数更小的分片按 stride 复用，
+         *       只读写前 wordCount 个 word，语义与按需扩容完全一致。
+         */
+        HcclResult PrepareScratch(ShardMatrixScratch& scratch, size_t maxTargetCount) const;
 
     private:
         struct Impl;

@@ -17,6 +17,7 @@
 #include "ccu_task_transform_v3.h"
 
 #include <algorithm>
+#include <chrono>
 #include <deque>
 #include <limits>
 #include <map>
@@ -29,6 +30,7 @@
 #include "ccu_convert_config_generator_v3.h"
 #include "dfx/ccu_resource_stats_dfx.h"
 #include "sim_log.h"
+#include "stage_timer.h"
 #include "storage_manager.h"
 #include "utils/error_codes.h"
 
@@ -1442,19 +1444,50 @@ namespace TaskGraphGeneratorV3 {
             return HCCL_SUCCESS;
         }
 
+        // expandNs 此前从未赋值，日志里的 expandTotalMs 恒为 0；这里补上总耗时，
+        // 并用共享计时器给两个阶段打耗时/内存（每算子一轮，INFO 级别不会刷屏）。
+        const auto expandStart = std::chrono::steady_clock::now();
+        StageTimerOptions stageOptions;
+        stageOptions.logPrefix = "CCU expand stage finished";
+        stageOptions.defaultStatus = "failed";
+
         StorageManager& storage = *input.storage;
         InitCcuGeneratorContextV3(storage);
 
         std::vector<std::unique_ptr<CcuGraphRuntimeV3>> runtimes;
         // 第一阶段先把所有 CCU raw 图都生成出来，
         // 这样在 queue 并行化改拓扑之前，跨 rank 依赖已经完整可见。
-        CHK_RET(GenerateRawCcuGraphsV3(input, runtimes, output));
+        {
+            StageTimer stageTimer("GenerateRawCcuGraphs", stageOptions);
+            const HcclResult ret = GenerateRawCcuGraphsV3(input, runtimes, output);
+            if (ret != HCCL_SUCCESS) {
+                return ret;
+            }
+            stageTimer.SetStatus("success");
+        }
         // 如需排查并行化改造前的全 rank 状态，可放开这一行打印。
         PrintGeneratedCcuGraphsV3(runtimes);
         // 第二阶段负责重连 queue，并把每个展开后的子图重新挂回主图。
-        CHK_RET(FinalizeGeneratedCcuGraphsV3(*input.graph, runtimes, output));
-        CHK_RET(AllRankParamRecorder::Global()->CheckAllPostMatch());
-        CHK_RET(DumpConvertConfig());
+        {
+            StageTimer stageTimer("FinalizeGeneratedCcuGraphs", stageOptions);
+            HcclResult ret = FinalizeGeneratedCcuGraphsV3(*input.graph, runtimes, output);
+            if (ret == HCCL_SUCCESS) {
+                ret = AllRankParamRecorder::Global()->CheckAllPostMatch();
+            }
+            if (ret == HCCL_SUCCESS) {
+                ret = DumpConvertConfig();
+            }
+            if (ret != HCCL_SUCCESS) {
+                return ret;
+            }
+            stageTimer.SetExtra(
+                "internalNodeCount=" + std::to_string(output.internalNodeCount)
+                + ", recordWaitEdgeCount=" + std::to_string(output.recordWaitEdgeCount));
+            stageTimer.SetStatus("success");
+        }
+        output.expandNs = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - expandStart)
+                .count());
         return HCCL_SUCCESS;
     }
 

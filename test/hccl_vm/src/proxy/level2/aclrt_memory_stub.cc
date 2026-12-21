@@ -203,7 +203,7 @@ static bool FindActiveVirMemByUserVa(uint64_t userVa, UserVaRange& out)
 }
 
 // ============================================================================
-// 对称内存（bit63 GLOBAL / bit62 UB Memory NoUC reserve）统一仿真模型
+// 对称内存（40TiB GLOBAL / bit62 UB Memory NoUC reserve）统一仿真模型
 //   1) reserve（aclrtReserveMemAddress / NoUCMemory）只发跨 rank 同址对称 VA，
 //      仅整数编址、不占物理内存、不写 DB；同时把发放区间登记进进程内表（g_reservedSymVaRanges）；
 //   2) aclrtMapMem 是唯一写表点：先校验入参 VA 完整落在某个已 reserve 区间内，再经物理长度/
@@ -223,9 +223,8 @@ static constexpr uint64_t kSymHeapReserveThreshold = 8ULL * 1024ULL * 1024ULL * 
 // 对齐到该步距取整决定，与 DeviceMemoryManager::AllocSymHeapVirMem 的跨度算法保持一致。
 static constexpr uint64_t kSymHeapStride = 16ULL * 1024ULL * 1024ULL * 1024ULL;
 
-// reserve 发放区间登记表（仅本进程内存，仅用于 aclrtMapMem 的入参归属校验）。
-// reserve 只发号、不写 DB，故这里单独记录每次 reserve 实际占有的 VA 跨度；VA 单调发放、release 为
-// no-op 且地址永不复用，因此登记项只增不删。begin 互不重叠（bit63 按 2MiB 槽、bit62 按整堆跨度）。
+// reserve 发放区间登记表（仅本进程内存，供 aclrtMapMem 归属校验）：reserve 只发号不写 DB，
+// 故记录每次 reserve 占有的 VA 跨度；VA 单调发放、release no-op、地址永不复用，登记项只增不删。
 struct ReservedSymVaRange {
     uint64_t begin = 0;
     uint64_t end = 0; // 不含
@@ -1096,7 +1095,7 @@ aclError aclrtFreePhysical(aclrtDrvMemHandle handle)
     return ACL_SUCCESS;
 }
 
-// 统一模型：reserve 只发一个跨 rank 同址的对称 VA（bit63 GLOBAL 段），仅整数编址，
+// 统一模型：reserve 只发一个跨 rank 同址的对称 VA（GLOBAL 段，可 mmap 基址），仅整数编址，
 // 不占物理内存、不写 DB。物理绑定与 VirtualMemBlock 写表全部延迟到 aclrtMapMem 统一处理。
 aclError aclrtReserveMemAddress(void** virPtr, size_t size, size_t alignment, void* expectPtr, uint64_t flags)
 {
@@ -1119,7 +1118,7 @@ aclError aclrtReserveMemAddress(void** virPtr, size_t size, size_t alignment, vo
     return ACL_SUCCESS;
 }
 
-// NoUC 版：UB 对称内存。大块（>=阈值）发跨 rank 同址的 bit62 堆基址；小块退化为普通 bit63 reserve。
+// NoUC 版：UB 对称内存。大块（>=阈值）发跨 rank 同址的 bit62 堆基址，小块退化为普通 GLOBAL reserve。
 // 同样只发号、不写表；堆内每个窗口的映射与写表在 aclrtMapMem 统一完成。
 aclError aclrtReserveMemAddressNoUCMemory(void** virPtr, size_t size, size_t alignment, void* expectPtr, uint64_t flags)
 {
@@ -1155,12 +1154,10 @@ aclError aclrtReleaseMemAddress(void* virPtr)
     return ACL_SUCCESS;
 }
 
-// 判断入参 VA 是否为 reserve 发放的对称 VA 段（bit63 GLOBAL 或 bit62 UB 堆窗口），
-// 并校验 [va, va+size) 不越界环绕。普通 malloc 的按卡编址/主机指针一律不得走对称 map。
+// 校验 [va, va+size) 不越界环绕；入参 VA 是否为本进程 reserve 发放的对称 VA 由 IsWithinReservedSymVa 权威判定。
 static bool IsValidSymmetricWindowVa(uint64_t va, uint64_t size)
 {
-    constexpr uint64_t kBit62Base = 1ULL << 62;
-    if (va < kBit62Base || size == 0) {
+    if (size == 0) {
         return false;
     }
     return va <= UINT64_MAX - (size - 1); // [va, va+size) 不上溢
@@ -1252,6 +1249,24 @@ aclError aclrtMapMem(void* virPtr, size_t size, size_t offset, aclrtDrvMemHandle
     win.src_type = (uint8_t)sim::runtime::VIR_MEM_TYPE_DEV;
     win.policy = 0;
     win.id = 0;
+    // 补齐真机 CANN 的设备侧映射：GLOBAL 段（40TiB，device 进程可 mmap）把 shm 按对称 VA 固定映射进
+    // device 进程，供 AicpuReduce 解引用；bit62 堆段不可 mmap 保持仅写 DB。失败须报错且先映射再写 DB 行。
+    if (symVa < (1ULL << 62) && sim::GetAicpuProcMgr().IsAlive()) {
+        DevMemOpPayload payload{};
+        strncpy(payload.memName, phyMemRes.value->name, sizeof(payload.memName) - 1);
+        payload.size = size;
+        payload.fixedVa = symVa;
+        uint8_t rspCmd = 0;
+        uint32_t rspLen = 0;
+        RspGetDevPtrPayload rspPayload{};
+        if (sim::GetAicpuProcMgr().Request(
+                PIPE_CMD_GET_DEV_PTR, &payload, sizeof(payload), rspCmd, &rspPayload, sizeof(rspPayload), rspLen)
+                != 0
+            || rspCmd != PIPE_RSP_GET_DEV_PTR || rspLen != sizeof(rspPayload) || rspPayload.ptr != symVa) {
+            HCCL_VM_ERROR("map symmetric window into device process failed, symVa:0x{:x}, size:{:d}", symVa, size);
+            return ACL_ERROR_INTERNAL_ERROR;
+        }
+    }
     if (!sim::runtime::Db::Add<sim::runtime::VirtualMemBlock>(win).ok()) {
         HCCL_VM_ERROR("add symmetric window VMB failed, symVa:0x{:x}", symVa);
         return ACL_ERROR_INTERNAL_ERROR;
@@ -1268,12 +1283,13 @@ aclError aclrtUnmapMem(void* virPtr)
     uint64_t symVa = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(virPtr));
     uint64_t deviceId = sim::runtime::GetCurrDeviceKey();
 
-    // 统一模型：映射行按 (本 device, dev_mapped==入参对称 VA) 唯一定位，物理删除（不使用 is_freed）。
+    // 统一模型：映射行按 (本 device, dev_mapped==入参对称 VA) 唯一定位活跃行；软删除仅标记
     // start_ptr 仅为随 map 单调取号、不回收（与原 AllocVirMem 一致），故 unmap 无需处理它；
-    // 窗口是否存活完全以本行是否存在为准。重复 unmap 幂等成功。
+    // 窗口是否存活以活跃行是否存在为准。重复 unmap 幂等成功。
     auto winRes = sim::runtime::Db::GetOneByPred<sim::runtime::VirtualMemBlock>(HcclSim::Storage::And(
         HcclSim::Storage::Eq(&sim::runtime::VirtualMemBlock::dev_mapped_ptr, symVa),
         HcclSim::Storage::Eq(&sim::runtime::VirtualMemBlock::src_type, (uint8_t)sim::runtime::VIR_MEM_TYPE_DEV),
+        HcclSim::Storage::Eq(&sim::runtime::VirtualMemBlock::is_freed, uint64_t{0}),
         HcclSim::Storage::Eq(&sim::runtime::VirtualMemBlock::device_id, deviceId)));
     if (!winRes.ok()) {
         HCCL_VM_INFO("symmetric window already unmapped or missing, symVa:0x{:x}, deviceId:{:d}", symVa, deviceId);
@@ -1281,8 +1297,9 @@ aclError aclrtUnmapMem(void* virPtr)
     }
     uint64_t removedPhyId = winRes.value->phy_mem_id;
     uint64_t localStart = winRes.value->start_ptr;
-    if (!sim::runtime::Db::Delete<sim::runtime::VirtualMemBlock>(
-             HcclSim::Storage::Eq(&sim::runtime::VirtualMemBlock::id, winRes.value->id))
+    if (!sim::runtime::Db::Update<sim::runtime::VirtualMemBlock>(
+             HcclSim::Storage::Eq(&sim::runtime::VirtualMemBlock::id, winRes.value->id),
+             HcclSim::Storage::Set(&sim::runtime::VirtualMemBlock::is_freed, uint64_t{1}))
              .ok()) {
         return ACL_ERROR_INTERNAL_ERROR;
     }

@@ -50,3 +50,33 @@ target_link_libraries(test_hccp_rmem_mariadb PRIVATE
     log
 )
 add_dependencies(test_hccp_rmem_mariadb mariadb_connector)
+
+
+# MariaDB 后端下 aclrtActiveStream / aclrtNotifyBatchReset 的同值 UPDATE 语义回归
+# （链接真实桩实现；endpoint 由 HCCL_VM_MARIADB_CONFORMANCE_ENDPOINT 提供，
+# 未设置 GTEST_SKIP，设置但不可用必须失败）
+add_executable(test_aclrt_stream_notify_mariadb aclrt_stream_notify_mariadb_test.cc)
+target_sources(test_aclrt_stream_notify_mariadb PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_stream_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_notify_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/resource_limit_manager.cc
+)
+target_include_directories(test_aclrt_stream_notify_mariadb PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2
+    ${CMAKE_SOURCE_DIR}/src/proxy/common
+    ${CMAKE_SOURCE_DIR}/src/store
+)
+set_target_properties(test_aclrt_stream_notify_mariadb PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/bin"
+)
+target_link_libraries(test_aclrt_stream_notify_mariadb PRIVATE
+    gtest_main
+    common
+    runtime_state
+    operation_data
+    simulator_storage
+    storage
+    mariadb_client
+    log
+)
+add_dependencies(test_aclrt_stream_notify_mariadb mariadb_connector)

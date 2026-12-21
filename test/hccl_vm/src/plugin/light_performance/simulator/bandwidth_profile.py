@@ -33,8 +33,9 @@ key 为数据量 (bytes, str), value 为利用率 (0~1)。
 
 多 jetty 折算 (jetty_utilization_step):
   常规配置是一个 channel 一个 jetty, multi_port_utilization_low 即按该前提标定;
-  HCCL_UB_MULTI_CHANNEL_NUM=n 时一个 channel 挂 n 个 jetty, 并发搬运能力近似
-  线性提升。轻量仿真不建 jetty 级模型, 由 for_jetty_num() 折算为 profile_low
+  多 channel 特性 (HCCL_UB_MULTI_CHANNEL_NUM=n) 下一个 channel 挂 n 个 jetty,
+  并发搬运能力近似线性提升。轻量仿真不建 jetty 级模型, 由 for_jetty_num() 按
+  实际并行 jetty 数 n (调用方从任务/db 解析, 非直接取 env) 折算为 profile_low
   表的整体抬升: util' = min(1.0, util + (n - 1) × step), n<=1 时原样用表值。
   step 取值范围 [0.0109, 0.044], 缺省取中值 0.02745, 越界告警后夹取。
 """
@@ -153,7 +154,7 @@ class BandwidthProfileSet:
     多端口场景: 按 concurrency 阈值选择 profile_low / profile_high 查表。
     单端口场景: single_port_utilization 为固定常量, 通过 for_single_port() 创建
         常量模式实例 (constant_utilization 非 None 时 get_utilization 直接返回它)。
-    多 jetty 场景: for_jetty_num() 按 HCCL_UB_MULTI_CHANNEL_NUM 抬升 profile_low
+    多 jetty 场景: for_jetty_num() 按实际并行 jetty 数抬升 profile_low
         (每多一个 jetty 加一个 jetty_utilization_step, 详见模块 docstring)。
     """
 
@@ -188,13 +189,15 @@ class BandwidthProfileSet:
             return self.profile_high.get_utilization(data_size)
 
     def for_jetty_num(self, jetty_num: int) -> "BandwidthProfileSet":
-        """按 jetty 数 (HCCL_UB_MULTI_CHANNEL_NUM) 折算出本次仿真用的配置集。
+        """按实际并行 jetty 数折算出本次仿真用的配置集。
 
+        jetty_num 由调用方解析 (db 入口: 任务 jettyId 命中 > RaJetty >
+        CcuChannelTab, env HCCL_UB_MULTI_CHANNEL_NUM 落库值仅旧库兜底)。
         util' = min(1.0, util + (jetty_num - 1) × jetty_utilization_step),
         仅作用于 multi_port_utilization_low 表 (profile_high 为高并发档, 端口已被
         多路传输占满, 多 jetty 不再额外增益; 单端口/d2h 走常量模式, 无表可抬升)。
 
-        jetty_num <= 1 (env 未配置/非法回落 1) 或常量模式时原样返回 self。
+        jetty_num <= 1 (实际单 jetty/未配置回落 1) 或常量模式时原样返回 self。
         """
         if self.constant_utilization is not None:
             return self

@@ -1145,8 +1145,9 @@ HcclVmResult AscendClusterTopoParser::CreateRankTableFile(
 
     const RankDevStrategy strategy = ResolveRankDevStrategy();
 
-    // 统一 rank 生成描述符: (rankId, 叶子三元组, logicDevId)。三种来源(优先级从高到低):
-    //   1. rankPlan(hlt模式): 每 MPI rank 显式指定 rankId/logicDevId(来自全局 hltRankInfo), 输出按 rankId 升序;
+    // 统一 rank 生成描述符: (rankId, 叶子三元组, logicDevId, phyDevId)。三种来源(优先级从高到低):
+    //   1. rankPlan(hlt模式): 每 MPI rank 显式指定 rankId/phyDevId(文件首列物理id)与换算后的
+    //      logicDevId(来自全局 hltRankInfo), 输出按 rankId 升序;
     //   2. leafOrder(hostfile模式): 叶子按行序, 叶子内按策略选卡, rankId 从 0 连续递增;
     //   3. 缺省: topoMeta map 升序 + 策略选卡(现状行为)。
     struct RankGenDesc {
@@ -1155,13 +1156,15 @@ HcclVmResult AscendClusterTopoParser::CreateRankTableFile(
         uint32_t serverId;
         uint32_t boardId;
         uint32_t logicDevId;
+        uint32_t phyDevId; // hlt 模式为文件首列物理id; 其余模式为 UINT32_MAX(不参与断言)
     };
     std::vector<RankGenDesc> descs;
     if (rankPlan != nullptr && !rankPlan->empty()) {
         descs.reserve(rankPlan->size());
         for (const auto& planEntry : *rankPlan) {
             descs.push_back(RankGenDesc{
-                planEntry.rankId, planEntry.podId, planEntry.serverId, planEntry.boardId, planEntry.logicDevId});
+                planEntry.rankId, planEntry.podId, planEntry.serverId, planEntry.boardId, planEntry.logicDevId,
+                planEntry.phyDevId});
         }
         // hlt 的 rankId 可为任意排列: rank_list 按 rankId 升序输出(与真机 ranktable 习惯一致;
         // default/hostfile 模式下 rankId 本已升序, stable_sort 为恒等变换, 产物逐位不变)
@@ -1195,7 +1198,7 @@ HcclVmResult AscendClusterTopoParser::CreateRankTableFile(
                 // 选卡策略(设计文档 §6): LocalOrder(pytorch)按叶子内 local_rank;
                 // SequentialModulo(hccl_test/默认)按全局 rank 取模
                 const uint32_t logicDevId = ComputeLogicDevId(strategy, seqRankId, deviceIdx, devNum);
-                descs.push_back(RankGenDesc{seqRankId, podId, serverId, boardId, logicDevId});
+                descs.push_back(RankGenDesc{seqRankId, podId, serverId, boardId, logicDevId, UINT32_MAX});
                 ++seqRankId;
             }
         }
@@ -1261,6 +1264,15 @@ HcclVmResult AscendClusterTopoParser::CreateRankTableFile(
         std::set<int> commDomainLocalIds(nodeMeta.begin(), nodeMeta.end());
 
         PhyDeviceId phyDevId = nodeMeta[desc.logicDevId];
+        // hlt 模式断言: plan 的 phyDevId(文件首列物理id)必须与 nodeMeta[logicDevId] 一致,
+        // 物理id↔逻辑id换算在生成期闭环(错配说明 BuildRankPlanFromHlt 的反查有误)
+        if (desc.phyDevId != UINT32_MAX && desc.phyDevId != phyDevId) {
+            HCCL_VM_ERROR(
+                "rank {:d} phyDevId {:d} mismatches nodeMeta[logicDevId {:d}] = {:d} "
+                "(superpod{:d}/server{:d}/board{:d})",
+                desc.rankId, desc.phyDevId, desc.logicDevId, phyDevId, desc.podId, desc.serverId, desc.boardId);
+            return HcclVmResult::HCCL_SIM_E_INTERNAL;
+        }
         const RankDevPos pos{desc.podId, desc.serverId, desc.boardId, static_cast<int>(phyDevId)};
         rankTable["rank_list"].push_back(BuildRankEntry(*board, pos, commDomainLocalIds, prunePolicy, desc.rankId));
         ++emittedRanks;

@@ -477,6 +477,63 @@ TEST(StorageContractTest, DbResultCarriesCodeValueRowsAndDiagnostic)
     EXPECT_EQ(voidResult.diagnostic, "missing");
 }
 
+// ==== WithSchemaRetry 有界重试合同（SQLITE_SCHEMA：并发 DDL 使已编译语句失效） ====
+
+// 首次成功不触发重试：操作恰好执行一次，结果原样返回。
+TEST(StorageContractTest, WithSchemaRetryReturnsFirstSuccessWithoutRetry)
+{
+    int calls = 0;
+    const auto result = HcclSim::Storage::detail::WithSchemaRetry([&]() {
+        ++calls;
+        return DbResult<uint64_t>{DbCode::OK, 7U, 1U, {}};
+    });
+    EXPECT_EQ(calls, 1);
+    ASSERT_TRUE(result.ok());
+    EXPECT_EQ(*result, 7U);
+}
+
+// 瞬时 SCHEMA_CHANGED 经有界重试后成功：以成功轮次的结果为准。
+TEST(StorageContractTest, WithSchemaRetryRecoversFromTransientSchemaChanged)
+{
+    int calls = 0;
+    const auto result = HcclSim::Storage::detail::WithSchemaRetry([&]() {
+        ++calls;
+        if (calls < 3) {
+            return DbResult<uint64_t>{DbCode::SCHEMA_CHANGED, std::nullopt, 0U, "database schema has changed"};
+        }
+        return DbResult<uint64_t>{DbCode::OK, 9U, 1U, {}};
+    });
+    EXPECT_EQ(calls, 3);
+    ASSERT_TRUE(result.ok());
+    EXPECT_EQ(*result, 9U);
+}
+
+// 持续 SCHEMA_CHANGED 达到上限后放弃：总尝试次数恰为 kSchemaRetryLimit，
+// 末轮错误码原样上抛（不得伪装成功，也不得无限重试）。
+TEST(StorageContractTest, WithSchemaRetryGivesUpAfterBoundedAttempts)
+{
+    int calls = 0;
+    const auto result = HcclSim::Storage::detail::WithSchemaRetry([&]() {
+        ++calls;
+        return DbResult<uint64_t>{DbCode::SCHEMA_CHANGED, std::nullopt, 0U, "database schema has changed"};
+    });
+    EXPECT_EQ(calls, HcclSim::Storage::detail::kSchemaRetryLimit);
+    EXPECT_FALSE(result.ok());
+    EXPECT_EQ(result.code, DbCode::SCHEMA_CHANGED);
+}
+
+// 非 SCHEMA_CHANGED 错误码直接透传：IO/锁等错误重试无意义，不引入额外延迟。
+TEST(StorageContractTest, WithSchemaRetryPassesThroughOtherErrors)
+{
+    int calls = 0;
+    const auto result = HcclSim::Storage::detail::WithSchemaRetry([&]() {
+        ++calls;
+        return DbResult<uint64_t>{DbCode::IO_ERROR, std::nullopt, 0U, "io"};
+    });
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(result.code, DbCode::IO_ERROR);
+}
+
 // 唯一 IStorageEngine vtable 的所有能力都能被统一调用。
 TEST(StorageContractTest, CommonInterfaceDispatchesEveryCapability)
 {

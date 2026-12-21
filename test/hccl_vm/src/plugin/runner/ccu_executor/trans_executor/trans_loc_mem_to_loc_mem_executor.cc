@@ -77,8 +77,15 @@ void TransLocMemToLocMemExecutor::Process(CcuResourceManager& ccuResMgr)
         "locCcu[{}:{}] Trans data from srcLocGSAId_[{}] srcLocAddr[{:x}] to dstLocGSAId_[{}] "
         "dstLocAddr[{:x}], with lengthXnId[{}] transLength[{}].",
         rankId_, dieId_, srcGSAId_, srcLocAddr, dstGSAId_, dstLocAddr, lengthXnId_, transLength_);
-    ccuResMgr.TransMemToMem(
-        reinterpret_cast<void*>(srcLocAddr), reinterpret_cast<void*>(dstLocAddr), transLength_, false, 0, 0);
+    if (!ccuResMgr.TransMemToMem(
+            rankId_, dieId_, reinterpret_cast<void*>(srcLocAddr), reinterpret_cast<void*>(dstLocAddr), transLength_,
+            false, 0, 0)) {
+        HCCL_VM_ERROR(
+            "locCcu[{}:{}] LocMemToLocMem transfer failed, srcAddr=[0x{:x}] dstAddr=[0x{:x}] length=[{}]", rankId_,
+            dieId_, srcLocAddr, dstLocAddr, transLength_);
+        ccuSimulator_->SetExecState(CcuExecState::EXEC_FAIL);
+        return;
+    }
     SetCkeSignal(ccuResMgr, setCKEId_, setCKEMask_);
 }
 
@@ -111,8 +118,15 @@ void TransLocMemToLocMemExecutor::RunV2()
     HCCL_VM_DEBUG(
         "Trans data from srcMemAddr[0x{:x}] to dstMemAddr[0x{:x}], length[{}].", srcLocMemAddr, dstLocMemAddr, len);
 
-    ccuResMgr.TransMemToMem(
-        reinterpret_cast<void*>(srcLocMemAddr), reinterpret_cast<void*>(dstLocMemAddr), len, false, 0, 0);
+    if (!ccuResMgr.TransMemToMem(
+            rankId_, dieId_, reinterpret_cast<void*>(srcLocMemAddr), reinterpret_cast<void*>(dstLocMemAddr), len, false,
+            0, 0)) {
+        HCCL_VM_ERROR(
+            "locCcu[{}:{}] LocMemToLocMem transfer failed, srcAddr=[0x{:x}] dstAddr=[0x{:x}] length=[{}]", rankId_,
+            dieId_, srcLocMemAddr, dstLocMemAddr, len);
+        ccuSimulator_->SetExecState(CcuExecState::EXEC_FAIL);
+        return;
+    }
 
     uint16_t ckeId = UpdateCkeId(setCKEId_);
     SetCkeSignal(ccuResMgr, ckeId, setCKEMask_);

@@ -62,37 +62,37 @@ void ModeCommand::SetMode(sim::RunModeValue mode)
     const uint64_t effectivePoolSize
         = requestedSize < HcclSim::DEFAULT_KPOOL_SIZE ? HcclSim::DEFAULT_KPOOL_SIZE : requestedSize;
     HCCL_VM_INFO(
-        "[HCCL-VM-CMD] mode switch: cur={}, target={}, kPoolSize_={}", sim::ModeName(cur), sim::ModeName(mode),
+        "[HCCL_VM_CMD] mode switch: cur={}, target={}, kPoolSize_={}", sim::ModeName(cur), sim::ModeName(mode),
         effectivePoolSize);
     // 同模式 + check-only + 目标大小与当前不同 → 允许"重配池"
     const bool reconfigPool = (sameMode && mode == sim::RUN_MODE_CHECK_ONLY && effectivePoolSize != currentSize);
 
     if (sameMode && !reconfigPool) {
-        HCCL_VM_INFO("[HCCL-VM-CMD]Already in {} mode", sim::ModeName(mode));
+        HCCL_VM_INFO("[HCCL_VM_CMD]Already in {} mode", sim::ModeName(mode));
         EmitModeFinishFlag(mode); // 目标模式已生效，同样算"切换完成"
         return;
     }
     if (sameMode) {
         HCCL_VM_INFO(
-            "[HCCL-VM-CMD]Reconfiguring HcclCommPool size {} -> {} in check-only mode", currentSize, effectivePoolSize);
+            "[HCCL_VM_CMD]Reconfiguring HcclCommPool size {} -> {} in check-only mode", currentSize, effectivePoolSize);
     } else {
-        HCCL_VM_INFO("[HCCL-VM-CMD]Switching from {} to {} mode...", sim::ModeName(cur), sim::ModeName(mode));
+        HCCL_VM_INFO("[HCCL_VM_CMD]Switching from {} to {} mode...", sim::ModeName(cur), sim::ModeName(mode));
     }
 
     // 切换到非 normal 模式前，若 runner 已加载需先卸载（与 run 命令一致），
     // 否则已驻留的 runner 仍按旧模式行为运行。
     if (mode != sim::RUN_MODE_NORMAL && IsRunnerAlive()) {
-        HCCL_VM_WARN("[HCCL-VM-CMD]Runner is loaded. Unloading before switching to {} mode...", sim::ModeName(mode));
+        HCCL_VM_WARN("[HCCL_VM_CMD]Runner is loaded. Unloading before switching to {} mode...", sim::ModeName(mode));
         auto exitRet = ExitRunnerPlugin();
         if (exitRet != HcclVmResult::HCCL_SIM_SUCCESS) {
             // 卸载失败时必须中止切换：已驻留的 runner 仍按旧模式行为运行，
             // 继续切换只会让模式与实际执行体不一致（且不能谎报卸载成功）。
             HCCL_VM_ERROR(
-                "[HCCL-VM-CMD]Failed to unload runner (result={}), mode switch to {} aborted.",
+                "[HCCL_VM_CMD]Failed to unload runner (result={}), mode switch to {} aborted.",
                 static_cast<int32_t>(exitRet), sim::ModeName(mode));
             return;
         }
-        HCCL_VM_INFO("[HCCL-VM-CMD]Runner unloaded successfully");
+        HCCL_VM_INFO("[HCCL_VM_CMD]Runner unloaded successfully");
     }
     // 复用区 HcclCommPool 只服务于 check-only 模式：切进则建，切出则拆。
     // 放在模式落库之前——建/拆失败即中止切换，避免模式已改而复用区状态不符。
@@ -100,14 +100,14 @@ void ModeCommand::SetMode(sim::RunModeValue mode)
         auto poolRet = CreateCommPoolShm(effectivePoolSize);
         if (poolRet != HcclVmResult::HCCL_SIM_SUCCESS) {
             HCCL_VM_ERROR(
-                "[HCCL-VM-CMD]Failed to create HcclCommPool, mode switch to {} aborted.", sim::ModeName(mode));
+                "[HCCL_VM_CMD]Failed to create HcclCommPool, mode switch to {} aborted.", sim::ModeName(mode));
             return;
         }
     } else if (cur == static_cast<uint8_t>(sim::RUN_MODE_CHECK_ONLY)) {
         auto poolRet = DestroyCommPoolShm();
         if (poolRet != HcclVmResult::HCCL_SIM_SUCCESS) {
             HCCL_VM_ERROR(
-                "[HCCL-VM-CMD]Failed to destroy HcclCommPool, mode switch to {} aborted.", sim::ModeName(mode));
+                "[HCCL_VM_CMD]Failed to destroy HcclCommPool, mode switch to {} aborted.", sim::ModeName(mode));
             return;
         }
     }
@@ -116,7 +116,7 @@ void ModeCommand::SetMode(sim::RunModeValue mode)
     // 运行模式单行表：清空后写入新模式（内部 Clear+Insert，非原子顺序与迁移前一致）
     // 单行表 Clear+Insert：必须带 pool_size，否则等于把配置清零。
     if (!sim::runtime::SetRunMode(static_cast<uint8_t>(mode), effectivePoolSize)) {
-        HCCL_VM_ERROR("[HCCL-VM-CMD]Failed to persist mode/pool_size, switch aborted.");
+        HCCL_VM_ERROR("[HCCL_VM_CMD]Failed to persist mode/pool_size, switch aborted.");
         // 本次刚建了池则回滚拆掉（此时 g_hcclVmRunMode 尚未修改，保持"模式/池"一致）。
         if (mode == sim::RUN_MODE_CHECK_ONLY) {
             (void)DestroyCommPoolShm();
@@ -126,7 +126,7 @@ void ModeCommand::SetMode(sim::RunModeValue mode)
 
     sim::CommPoolPolicy::SetKPoolSize(static_cast<size_t>(effectivePoolSize));
     sim::ResetRunModeCache();
-    HCCL_VM_INFO("[HCCL-VM-CMD]Mode switched to {}", sim::ModeName(mode));
+    HCCL_VM_INFO("[HCCL_VM_CMD]Mode switched to {}", sim::ModeName(mode));
     EmitModeFinishFlag(mode);
 }
 

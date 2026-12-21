@@ -114,6 +114,21 @@ namespace {
             return AddNode(std::make_unique<TaskRecordAICPU>(notify, ProtocolType::SDMA));
         }
 
+        // 构造 AIV 子图展开 FIFO 链节点身份：streamId 无效、launchIdx/queueId 有效、
+        // queueId=blockId*AIV_PIPE_NUM+pipe(与 aiv_task_transform_v3.cc MakeAivPosition 同口径)。
+        void SetAivFifoPosition(TaskNode* node, DeviceId deviceId, uint64_t launchIdx, uint32_t blockId, uint32_t pipe)
+        {
+            constexpr uint32_t AIV_PIPE_NUM = 3U;
+            TaskPosition position = node->GetPosition();
+            position.deviceId = deviceId;
+            position.streamId = INVALID_STREAM_ID;
+            position.launchIdx = launchIdx;
+            position.blockId = blockId;
+            position.pipe = pipe;
+            position.queueId = static_cast<QueueId>(static_cast<uint64_t>(blockId) * AIV_PIPE_NUM + pipe);
+            node->SetPosition(position);
+        }
+
         // mainStart -> filler* -> tail，返回链尾节点。
         TaskNode* AddFillerChain(TaskNode* from, size_t fillerCount)
         {
@@ -300,6 +315,133 @@ namespace {
         MemConflictCheckStats stats;
         EXPECT_EQ(CheckDataMoveTaskMemConflict(start_, nullptr, &stats), HCCL_SUCCESS);
         EXPECT_EQ(stats.orderedCandidatePairCount, rankCount);
+        EXPECT_EQ(stats.parallelCandidatePairCount, 0U);
+    }
+
+    // AIV FIFO 剪枝：同 (deviceId, launchIdx, queueId) 且图上有 FIFO 链顺序边时直接剪枝，
+    // 不建可达闭包(ordered/parallel 计数均为 0),与闭包判定"有序"结论一致。
+    TEST_F(MemConflictTest, AivFifoSameQueueChainPruned)
+    {
+        TaskTransMem* taskA = AddTransMem(0U, 0x0U, 0x100U);
+        TaskTransMem* taskB = AddTransMem(0U, 0x80U, 0x100U);
+        SetAivFifoPosition(taskA, 0U, 7U, 0U, 1U);
+        SetAivFifoPosition(taskB, 0U, 7U, 0U, 1U);
+        start_->AddChild(taskA);
+        taskA->AddChild(taskB);
+
+        MemConflictCheckStats stats;
+        EXPECT_EQ(CheckDataMoveTaskMemConflict(start_, nullptr, &stats), HCCL_SUCCESS);
+        EXPECT_EQ(stats.overlapCandidatePairCount, 1U);
+        EXPECT_EQ(stats.aivFifoPrunedPairCount, 1U);
+        EXPECT_EQ(stats.orderedCandidatePairCount, 0U);
+        EXPECT_EQ(stats.parallelCandidatePairCount, 0U);
+    }
+
+    // AIV FIFO 剪枝只依赖队列身份(FIFO 链构图保证),不验证图上顺序边——与原始队列剪枝语义一致。
+    TEST_F(MemConflictTest, AivFifoSameQueuePrunedWithoutEdge)
+    {
+        TaskTransMem* taskA = AddTransMem(0U, 0x0U, 0x100U);
+        TaskTransMem* taskB = AddTransMem(0U, 0x80U, 0x100U);
+        SetAivFifoPosition(taskA, 0U, 7U, 0U, 1U);
+        SetAivFifoPosition(taskB, 0U, 7U, 0U, 1U);
+        start_->AddChild(taskA);
+        start_->AddChild(taskB);
+
+        MemConflictCheckStats stats;
+        EXPECT_EQ(CheckDataMoveTaskMemConflict(start_, nullptr, &stats), HCCL_SUCCESS);
+        EXPECT_EQ(stats.aivFifoPrunedPairCount, 1U);
+        EXPECT_EQ(stats.parallelCandidatePairCount, 0U);
+    }
+
+    // 不同 pipe(queueId 不同)不属于同队列：链上有序时走可达闭包判定为有序,不被误剪。
+    TEST_F(MemConflictTest, AivFifoDifferentPipeOrderedViaClosure)
+    {
+        TaskTransMem* taskA = AddTransMem(0U, 0x0U, 0x100U);
+        TaskTransMem* taskB = AddTransMem(0U, 0x80U, 0x100U);
+        SetAivFifoPosition(taskA, 0U, 7U, 0U, 1U);
+        SetAivFifoPosition(taskB, 0U, 7U, 0U, 2U);
+        start_->AddChild(taskA);
+        taskA->AddChild(taskB);
+
+        MemConflictCheckStats stats;
+        EXPECT_EQ(CheckDataMoveTaskMemConflict(start_, nullptr, &stats), HCCL_SUCCESS);
+        EXPECT_EQ(stats.aivFifoPrunedPairCount, 0U);
+        EXPECT_EQ(stats.orderedCandidatePairCount, 1U);
+        EXPECT_EQ(stats.parallelCandidatePairCount, 0U);
+    }
+
+    // 不同 pipe 且图上无顺序边：两条 pipe 可真实并发,重叠写必须报冲突,不得被剪枝掩盖。
+    TEST_F(MemConflictTest, AivFifoDifferentPipeParallelConflict)
+    {
+        TaskTransMem* taskA = AddTransMem(0U, 0x0U, 0x100U);
+        TaskTransMem* taskB = AddTransMem(0U, 0x80U, 0x100U);
+        SetAivFifoPosition(taskA, 0U, 7U, 0U, 1U);
+        SetAivFifoPosition(taskB, 0U, 7U, 0U, 2U);
+        start_->AddChild(taskA);
+        start_->AddChild(taskB);
+
+        MemConflictCheckStats stats;
+        EXPECT_EQ(CheckDataMoveTaskMemConflict(start_, nullptr, &stats), HCCL_E_MEMORY);
+        EXPECT_EQ(stats.aivFifoPrunedPairCount, 0U);
+        EXPECT_EQ(stats.parallelCandidatePairCount, 1U);
+    }
+
+    // 同 block/pipe 但 launchIdx 不同(queueId 不编码 launch,launch 不同即不同队列)：不剪枝,
+    // 链上有序走可达闭包判定为有序。
+    TEST_F(MemConflictTest, AivFifoDifferentLaunchNotPruned)
+    {
+        TaskTransMem* taskA = AddTransMem(0U, 0x0U, 0x100U);
+        TaskTransMem* taskB = AddTransMem(0U, 0x80U, 0x100U);
+        SetAivFifoPosition(taskA, 0U, 7U, 0U, 1U);
+        SetAivFifoPosition(taskB, 0U, 8U, 0U, 1U);
+        start_->AddChild(taskA);
+        taskA->AddChild(taskB);
+
+        MemConflictCheckStats stats;
+        EXPECT_EQ(CheckDataMoveTaskMemConflict(start_, nullptr, &stats), HCCL_SUCCESS);
+        EXPECT_EQ(stats.aivFifoPrunedPairCount, 0U);
+        EXPECT_EQ(stats.orderedCandidatePairCount, 1U);
+        EXPECT_EQ(stats.parallelCandidatePairCount, 0U);
+    }
+
+    // 按桶并行扫描(桶数 >= 阈值时启用)：多设备各一个桶,桶内有序写全部按序放过,
+    // 归并后的统计与串行一致(并行/串行路径结果必须相同)。
+    TEST_F(MemConflictTest, ParallelBucketScanMergesOrderedStats)
+    {
+        constexpr size_t deviceCount = 20U; // 超过按桶并行阈值(16),多空闲核环境下走并行路径
+        for (size_t deviceId = 0; deviceId < deviceCount; ++deviceId) {
+            TaskTransMem* taskA = AddTransMem(static_cast<RankId>(deviceId), 0x0U, 0x100U);
+            TaskTransMem* taskB = AddTransMem(static_cast<RankId>(deviceId), 0x80U, 0x100U);
+            start_->AddChild(taskA);
+            taskA->AddChild(taskB);
+        }
+
+        MemConflictCheckStats stats;
+        EXPECT_EQ(CheckDataMoveTaskMemConflict(start_, nullptr, &stats), HCCL_SUCCESS);
+        EXPECT_EQ(stats.memoryBucketCount, deviceCount);
+        EXPECT_EQ(stats.overlapCandidatePairCount, deviceCount);
+        EXPECT_EQ(stats.orderedCandidatePairCount, deviceCount);
+        EXPECT_EQ(stats.parallelCandidatePairCount, 0U);
+    }
+
+    // 按桶并行扫描 + AIV FIFO 剪枝:每桶内的同队列候选被剪枝,归并后剪枝计数与串行一致。
+    TEST_F(MemConflictTest, ParallelBucketScanMergesAivFifoPrunedStats)
+    {
+        constexpr size_t deviceCount = 20U;
+        for (size_t deviceId = 0; deviceId < deviceCount; ++deviceId) {
+            TaskTransMem* taskA = AddTransMem(static_cast<RankId>(deviceId), 0x0U, 0x100U);
+            TaskTransMem* taskB = AddTransMem(static_cast<RankId>(deviceId), 0x80U, 0x100U);
+            SetAivFifoPosition(taskA, static_cast<DeviceId>(deviceId), 7U, 0U, 1U);
+            SetAivFifoPosition(taskB, static_cast<DeviceId>(deviceId), 7U, 0U, 1U);
+            start_->AddChild(taskA);
+            taskA->AddChild(taskB);
+        }
+
+        MemConflictCheckStats stats;
+        EXPECT_EQ(CheckDataMoveTaskMemConflict(start_, nullptr, &stats), HCCL_SUCCESS);
+        EXPECT_EQ(stats.memoryBucketCount, deviceCount);
+        EXPECT_EQ(stats.aivFifoPrunedPairCount, deviceCount);
+        EXPECT_EQ(stats.orderedCandidatePairCount, 0U);
         EXPECT_EQ(stats.parallelCandidatePairCount, 0U);
     }
 

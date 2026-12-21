@@ -29,9 +29,9 @@ import argparse
 import os
 import time
 
-from .db_reader import (build_rank_index, load_op_executions,
-                        load_pair_jetty_counts, load_port_roles,
-                        load_port_type, load_soc_version,
+from .db_reader import (build_rank_index, drop_collection_ops,
+                        load_op_executions, load_pair_jetty_counts,
+                        load_port_roles, load_port_type, load_soc_version,
                         resolve_group_jetty_num)
 from .device_spec import load_bandwidth_spec_for_soc
 from .graph_builder import GraphBuilder
@@ -65,10 +65,18 @@ def main():
                         help="目标 deviceId (默认取 opDetails 首个设备)")
     parser.add_argument("--iter", type=int, default=None,
                         help="仅仿真指定 opIter (默认全部)")
+    parser.add_argument("--keep-collection-ops", action="store_true",
+                        help="保留嵌套的 warmup/收集算子 (默认剔除: 判据对齐 "
+                             "store PR1279, opIter 开始序/endSeq 完成序判定嵌套, "
+                             "warmup 后开始先完成, alltoall 系剔除 warmup 仅保留 "
+                             "主算子; 与 @estimate 插件 exclude_collection_ops "
+                             "口径一致)")
     parser.add_argument("--jetty-num", type=int, default=None,
                         help="覆盖 db 解析的 UB 多 channel(jetty)数; 缺省按 "
-                             "\"db 实际建链值 (RaJetty/CcuChannelTab) 优先, "
-                             "env 落库值 (HCCL_UB_MULTI_CHANNEL_NUM) 兜底\" "
+                             "\"db 实际值 (任务 jettyId 命中 > RaJetty > "
+                             "CcuChannelTab) 优先, env 落库值 "
+                             "(HCCL_UB_MULTI_CHANNEL_NUM) 仅旧库兜底; 现代 db "
+                             "无多 jetty 证据时按单 jetty 折算并告警\" "
                              "折算带宽利用率")
     parser.add_argument("--port-type", choices=["x2", "x4"], default=None,
                         help="覆盖 db 落库的端口类型 (Server.port_type); "
@@ -113,6 +121,14 @@ def main():
             print("ERROR: specified opIter not found")
             return
 
+    # 剔除嵌套 warmup/收集算子 (仅 estimate 仿真), 与 pipeline 入口口径一致
+    if not args.keep_collection_ops:
+        groups, dropped = drop_collection_ops(groups)
+        for g in dropped:
+            print(f"[DROP-COLLECT] comm{g.comm_id}/iter{g.op_iter}: "
+                  "nested warmup/collection op (larger opIter than its main "
+                  "op), excluded from estimate simulation")
+
     config = load_config(args.config) if args.config else SimConfig()
     if args.bw_profile:
         config.bw_profile_set = BandwidthProfileSet.from_json(args.bw_profile)
@@ -151,9 +167,10 @@ def main():
     # eid→rank 索引 (4.7 节): RankEidMap 表优先, ranktable.json 回退
     rank_map = build_rank_index(args.db, ranktable)
 
-    # 实际 jetty 数 (runnerdb RaJetty, mode=3, 每 eid 对聚合): env 落库值
+    # 实际 jetty 数兜底通路 (runnerdb RaJetty, mode=3, 每 eid 对聚合): env 落库值
     # (opDetails.ubMultiChannelNum) 只是业务配置意图, 实际可能仍单 jetty 建链,
-    # 按 env 折算会偏乐观; CLI 未显式指定时查出实际值供逐算子优先采用
+    # 按 env 折算会偏乐观; 主数据源为走网任务 jettyId 命中
+    # (resolve_task_jetty_num), 本查询供任务 meta 无 jetty/eid 时兜底
     # (旧库无 RaJetty 表时为 None, 回退 env 值), 与 pipeline 入口口径一致
     pair_counts = None
     if not args.jetty_num:
@@ -183,8 +200,9 @@ def main():
         print(f"[OK] comm{group.comm_id}/iter{group.op_iter}: "
               f"{builder.stats.summary()}")
 
-        # 多 jetty 折算: db 实际建链值 (RaJetty/CcuChannelTab) 优先, env 落库值
-        # (proxy 读 HCCL_UB_MULTI_CHANNEL_NUM) 在实际值不可得时兜底;
+        # 多 jetty 折算: db 实际值 (任务 jettyId 命中 > RaJetty > CcuChannelTab)
+        # 优先, env 落库值 (proxy 读 HCCL_UB_MULTI_CHANNEL_NUM) 仅旧库兜底;
+        # 现代 db 无多 jetty 证据时按单 jetty 折算并告警;
         # --jetty-num 非空时整体覆盖 (调试/旧库无该列), 与 pipeline 入口口径一致
         group_jetty_num, jetty_src, jetty_warn = resolve_group_jetty_num(
             group, pair_counts, args.jetty_num)

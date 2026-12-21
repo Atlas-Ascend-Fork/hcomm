@@ -257,9 +257,10 @@ int RaSocketInit(int mode, struct rdev rdevInfo, void** socketHandle)
         sim::CommunicationMemoryManager::GetInstance().InitPool();
     });
 
-    // host分支分流: PEER_ONLINE 直通真实 init (裸 POSIX socket, topo探测腿B真跑),
-    // OFFLINE/ONLINE 走现有桩逻辑 (DB会合+SHM数据面), 两条路径都登记注册表供下游分派.
-    if (mode == NETWORK_PEER_ONLINE) {
+    // estimate单卡例外: 对端进程并不存在,
+    // 真实accept永远等不到,走进入就会卡死，因此不走真实socket初始化，直接按OFFLINE处理，统一走数据库会合。
+    const bool estimatePhantom = (mode == NETWORK_PEER_ONLINE) && sim::IsEstimateMode();
+    if (mode == NETWORK_PEER_ONLINE && !estimatePhantom) {
         using InitFunc = int (*)(int, struct rdev, void**);
         const auto realInit = reinterpret_cast<InitFunc>(sim::DlsymRealWithFallback("RaSocketInit", "libra.so"));
         if (realInit == nullptr) {
@@ -292,7 +293,12 @@ int RaSocketInit(int mode, struct rdev rdevInfo, void** socketHandle)
 
         auto* info = new SocketInfo{deviceIdx, endpointId, 0, rdevInfo.family};
         *socketHandle = static_cast<void*>(info);
-        RegisterSocketMode(*socketHandle, mode);
+        RegisterSocketMode(*socketHandle, estimatePhantom ? NETWORK_OFFLINE : mode);
+        if (estimatePhantom) {
+            HCCL_VM_INFO(
+                "estimate unify: PEER_ONLINE -> OFFLINE phantom, socketHandle:{:p} addr:{}", *socketHandle,
+                addrDesc.c_str());
+        }
         HCCL_VM_INFO(
             " add socketHandle:{:p} device:{:d} addr:{} endpointId:{:d}", static_cast<void*>(info), deviceIdx,
             addrDesc.c_str(), endpointId);

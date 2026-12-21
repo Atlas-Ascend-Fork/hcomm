@@ -129,7 +129,11 @@ int HandlePipeCmdGetDevPtr(uint8_t* payload, uint32_t payloadLen)
     DevMemOpPayload* req = reinterpret_cast<DevMemOpPayload*>(payload);
     RspGetDevPtrPayload donePayload{};
     void* shmptr = nullptr;
-    if (req->useCommPool) {
+    if (req->fixedVa != 0) {
+        // 对称窗口：按 host 传入的对称 VA 固定映射，使 device 侧可直接解引用该地址。
+        size_t mappedSize = 0;
+        shmptr = ShmOpen(req->memName, &mappedSize, reinterpret_cast<void*>(req->fixedVa));
+    } else if (req->useCommPool) {
         const auto it = g_commPoolMappings.find(req->memName);
         if (it != g_commPoolMappings.end()) {
             shmptr = it->second.first;

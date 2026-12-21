@@ -301,113 +301,6 @@ TEST_F(HcclDevicePubTest, UpdateSqTail_Overwrite)
     EXPECT_EQ(tail, 20);
 }
 
-// ==================== GetDeviceIdByDevAddr Tests ====================
-
-TEST_F(HcclDevicePubTest, GetDeviceIdByDevAddr_NotFound)
-{
-    uint64_t devAddr = 0x1000;
-    uint32_t deviceId = GetDeviceIdByDevAddr(devAddr);
-
-    EXPECT_EQ(deviceId, 0);
-}
-
-TEST_F(HcclDevicePubTest, GetDeviceIdByDevAddr_Found)
-{
-    auto devRet = runnerdb_test::SelectFirstRecord<sim::runtime::Device>(
-        HcclSim::Storage::Eq(&sim::runtime::Device::physical_id, uint64_t{0}));
-    ASSERT_TRUE(devRet.second);
-    uint64_t deviceId = devRet.first.id;
-
-    sim::runtime::PhyMemBlock phyMem{};
-    phyMem.device_id = deviceId;
-    snprintf(phyMem.name, sizeof(phyMem.name), "test_phy_mem");
-    phyMem.size = 4096;
-    phyMem.type = 0;
-    phyMem.ref_count = 1;
-    uint64_t phyMemId = runnerdb_test::InsertRecord<sim::runtime::PhyMemBlock>(phyMem);
-
-    sim::runtime::VirtualMemBlock virMem{};
-    virMem.start_ptr = 0x10000000;
-    virMem.size = 4096;
-    virMem.ctx_id = 1;
-    virMem.phy_mem_id = phyMemId;
-    virMem.owner_pid = 0;
-    virMem.src_type = (uint8_t)sim::runtime::VIR_MEM_TYPE_DEV;
-    virMem.policy = 0;
-    runnerdb_test::InsertRecord<sim::runtime::VirtualMemBlock>(virMem);
-
-    sim::runtime::Communicator comm{};
-    std::strncpy(comm.comm_id, "test_comm", sizeof(comm.comm_id) - 1);
-    comm.rank_size = 8;
-    comm.rank_id = 5;
-    comm.device_id = deviceId;
-    sim::runtime::g_cur_comm_key = runnerdb_test::InsertRecord<sim::runtime::Communicator>(comm);
-
-    uint64_t devAddr = virMem.start_ptr + 0x100;
-    uint32_t resultDeviceId = GetDeviceIdByDevAddr(devAddr);
-
-    EXPECT_EQ(resultDeviceId, deviceId);
-}
-
-TEST_F(HcclDevicePubTest, GetDeviceIdByDevAddr_VirMemFound_ButPhyMemNotFound)
-{
-    auto devRet = runnerdb_test::SelectFirstRecord<sim::runtime::Device>(
-        HcclSim::Storage::Eq(&sim::runtime::Device::physical_id, uint64_t{0}));
-    ASSERT_TRUE(devRet.second);
-    uint64_t deviceId = devRet.first.id;
-
-    sim::runtime::VirtualMemBlock virMem{};
-    virMem.start_ptr = 0x20000000;
-    virMem.size = 4096;
-    virMem.ctx_id = 1;
-    virMem.phy_mem_id = 99999;
-    virMem.owner_pid = 0;
-    virMem.src_type = (uint8_t)sim::runtime::VIR_MEM_TYPE_DEV;
-    virMem.policy = 0;
-    runnerdb_test::InsertRecord<sim::runtime::VirtualMemBlock>(virMem);
-
-    uint64_t devAddr = virMem.start_ptr + 0x100;
-    uint32_t resultDeviceId = GetDeviceIdByDevAddr(devAddr);
-
-    EXPECT_EQ(resultDeviceId, 0);
-}
-
-TEST_F(HcclDevicePubTest, GetDeviceIdByDevAddr_DeviceNotFound)
-{
-    auto devRet = runnerdb_test::SelectFirstRecord<sim::runtime::Device>(
-        HcclSim::Storage::Eq(&sim::runtime::Device::physical_id, uint64_t{0}));
-    ASSERT_TRUE(devRet.second);
-    uint64_t deviceId = devRet.first.id;
-
-    sim::runtime::PhyMemBlock phyMem{};
-    phyMem.device_id = deviceId;
-    snprintf(phyMem.name, sizeof(phyMem.name), "test_phy_mem2");
-    phyMem.size = 4096;
-    phyMem.type = 0;
-    phyMem.ref_count = 1;
-    uint64_t phyMemId = runnerdb_test::InsertRecord<sim::runtime::PhyMemBlock>(phyMem);
-
-    sim::runtime::VirtualMemBlock virMem{};
-    virMem.start_ptr = 0x30000000;
-    virMem.size = 4096;
-    virMem.ctx_id = 1;
-    virMem.phy_mem_id = phyMemId;
-    virMem.owner_pid = 0;
-    virMem.src_type = (uint8_t)sim::runtime::VIR_MEM_TYPE_DEV;
-    virMem.policy = 0;
-    runnerdb_test::InsertRecord<sim::runtime::VirtualMemBlock>(virMem);
-
-    uint64_t devAddr = virMem.start_ptr + 0x100;
-    uint32_t resultDeviceId = GetDeviceIdByDevAddr(devAddr);
-
-    // 基线红修复：GetDeviceIdByDevAddr 的合同是"按虚拟地址定位 VMB，返回其
-    // phy_mem_id 所指 PhyMemBlock 行的 device_id"，不校验 Device 表存在性。
-    // 旧用例名 DeviceNotFound 期望 0，但本用例的 phy/vir 行均有效，函数按
-    // 合同返回物理属主（=deviceId），期望 0 在基线即失败。修正为合同语义；
-    // "物理行缺失返回 0"的合同由上方 VirMemFound_ButPhyMemNotFound 用例覆盖。
-    EXPECT_EQ(resultDeviceId, deviceId);
-}
-
 // ==================== GetDeviceIdByIpAddr Tests ====================
 
 TEST_F(HcclDevicePubTest, GetDeviceIdByIpAddr_NotFound)
@@ -548,7 +441,7 @@ TEST_F(HcclDevicePubTest, GetDevMapperAddrByDevAddr_PhyMemNotFound)
 
 TEST_F(HcclDevicePubTest, ResolveTaskAddress_MatchesLegacyTranslationOutput)
 {
-    // 回归1：同设备普通映射，新旧实现输出相同 virtualAddress、physicalDeviceId
+    // 回归1：同设备普通映射，virtualAddress 与旧翻译一致，physicalDeviceId 为物理属主
     const uint64_t deviceId = FirstDeviceId();
     ASSERT_NE(deviceId, 0U);
     SetCurDeviceKey(static_cast<uint32_t>(deviceId));
@@ -560,16 +453,14 @@ TEST_F(HcclDevicePubTest, ResolveTaskAddress_MatchesLegacyTranslationOutput)
     ASSERT_NE(InsertDevVmb(deviceId, kStart, kMapped, 0x10000, phyMemId), 0U);
 
     constexpr uint64_t kAddr = kMapped + 0x400;
-    // 旧路径：翻译 + 全局反查
+    // 旧翻译口径：virtualAddress 仍须与 TransLocalAddrToVirtual 一致
     const uint64_t legacyVir = TransLocalAddrToVirtual(kAddr);
-    const uint32_t legacyOwner = GetDeviceIdByDevAddr(legacyVir);
 
     auto resolved = ResolveTaskAddress(kAddr, deviceId);
     ASSERT_TRUE(resolved.ok()) << resolved.diagnostic;
     EXPECT_EQ(resolved->virtualAddress, kStart + 0x400);
     EXPECT_EQ(resolved->virtualAddress, legacyVir);
     EXPECT_EQ(resolved->physicalDeviceId, static_cast<uint32_t>(deviceId));
-    EXPECT_EQ(resolved->physicalDeviceId, legacyOwner);
     SetCurDeviceKey(0);
 }
 

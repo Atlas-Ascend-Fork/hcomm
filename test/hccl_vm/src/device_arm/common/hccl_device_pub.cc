@@ -307,32 +307,6 @@ uint64_t GetDevMapperAddrByDevAddrImpl(uint64_t devAddr, const char* file, int l
     return result;
 }
 
-uint32_t GetDeviceIdByDevAddr(uint64_t devAddr)
-{
-    auto virMemRes = sim::runtime::Db::GetOneByPred<sim::runtime::VirtualMemBlock>(HcclSim::Storage::And(
-        HcclSim::Storage::Le(&sim::runtime::VirtualMemBlock::start_ptr, devAddr),
-        HcclSim::Storage::Gt(&sim::runtime::VirtualMemBlock::start_end_ptr, devAddr),
-        HcclSim::Storage::Eq(&sim::runtime::VirtualMemBlock::src_type, (uint8_t)sim::runtime::VIR_MEM_TYPE_DEV)));
-    if (!virMemRes.ok()) {
-        // start_ptr 区间谓词（无 device_id 过滤）：地址/错误码/诊断齐全
-        HCCL_VM_ERROR(
-            "cannot find virMemRes by devAddr[0x{:x}], stage=VMB(startRange), code:{:d}, diagnostic:{}", devAddr,
-            static_cast<uint32_t>(virMemRes.code), virMemRes.diagnostic);
-        return 0;
-    }
-
-    auto phyMemId = virMemRes->phy_mem_id;
-    auto phyMemRes = sim::runtime::Db::GetById<sim::runtime::PhyMemBlock>(phyMemId);
-    if (!phyMemRes.ok()) {
-        HCCL_VM_ERROR(
-            "cannot find phyMemRes by phyMemId[{}], stage=PhyMem, code:{:d}, diagnostic:{}", phyMemId,
-            static_cast<uint32_t>(phyMemRes.code), phyMemRes.diagnostic);
-        return 0;
-    };
-
-    return phyMemRes->device_id;
-}
-
 HcclSim::Storage::DbResult<TaskAddressResolution> ResolveTaskAddress(uint64_t mappedAddress, uint64_t mappingDeviceId)
 {
     using HcclSim::Storage::DbCode;

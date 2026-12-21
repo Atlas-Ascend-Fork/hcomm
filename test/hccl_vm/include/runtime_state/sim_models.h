@@ -31,8 +31,8 @@ constexpr uint32_t SIM_HCCL_THREAD_MAX_NOTIFY = 65536;
 constexpr uint32_t SIM_HCCL_CHANNEL_MAX_NOTIFY = 64;
 
 typedef struct {
-    uint64_t id;         // PK
-    char file_name[128]; // topo_meta yaml文件名(不含.yaml后缀); "ranktable"表示ranktable.json模式
+    uint64_t id;                               // PK
+    char file_name[SIM_FILE_NAME_MAX_LEN + 1]; // topo_meta yaml文件名(不含.yaml后缀); "ranktable"表示ranktable.json模式
 } TopoMetaConfig;
 
 // ranktable.json的rank_id与EID映射: 一个rank在每个net_layer/net_instance各有一个EID, 故一rank多行;
@@ -207,17 +207,17 @@ typedef struct CcuTag {
 
 /// 一份 device 规格的头信息（对应一个 config/device/<name>.yaml）。
 typedef struct DeviceSpecTag {
-    uint64_t id;                // PK
-    char name[64];              // spec 标识 = yaml 文件名主干（"ascend950"），UNIQUE
-    uint8_t ccu_version;        // devspec::CcuVersion：1=CCU_V1 2=CCU_V2 3=CCU_V3
-    uint8_t die_num;            // 每 device 的 die 数（本期仅 1/2，见 O4）
-    uint32_t spec_version;      // yaml schema 版本
-    uint64_t rank_base;         // rank0 窗口起点（0x8000000000）
-    uint64_t rank_stride;       // 每 rank 窗口步长（1 TiB）
-    uint64_t rank_window_size;  // 单 rank 窗口大小（1 TiB）
-    uint64_t ccu_window_offset; // CCU 窗口在 rank 窗口内的起点（0xE00000000 = 56 GiB）
-    uint64_t ccu_window_size;   // CCU 窗口大小（die_num × die_size = 2 GiB）
-    uint64_t ccu_die_size;      // 单 die 的 CCU 地址空间（1 GiB）
+    uint64_t id;                          // PK
+    char name[SIM_FILE_NAME_MAX_LEN + 1]; // spec 标识 = yaml 文件名主干（"ascend950"），UNIQUE
+    uint8_t ccu_version;                  // devspec::CcuVersion：1=CCU_V1 2=CCU_V2 3=CCU_V3
+    uint8_t die_num;                      // 每 device 的 die 数（本期仅 1/2，见 O4）
+    uint32_t spec_version;                // yaml schema 版本
+    uint64_t rank_base;                   // rank0 窗口起点（0x8000000000）
+    uint64_t rank_stride;                 // 每 rank 窗口步长（1 TiB）
+    uint64_t rank_window_size;            // 单 rank 窗口大小（1 TiB）
+    uint64_t ccu_window_offset;           // CCU 窗口在 rank 窗口内的起点（0xE00000000 = 56 GiB）
+    uint64_t ccu_window_size;             // CCU 窗口大小（die_num × die_size = 2 GiB）
+    uint64_t ccu_die_size;                // 单 die 的 CCU 地址空间（1 GiB）
     // = backingSize，取 hcomm 权威值 CCU_V1_V2_RESOURCE_SIZE（72 MiB）。
     // ★ 不是 max(region ∪ ms 末端)：A5 的后者只有 9.25 MiB，会导致 hcomm 访问越界（D10-补）。
     uint64_t resource_space_size;

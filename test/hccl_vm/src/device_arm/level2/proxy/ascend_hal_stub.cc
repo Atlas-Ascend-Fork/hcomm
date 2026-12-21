@@ -203,6 +203,15 @@ drvError_t halEschedSubmitEvent(unsigned int devId, struct event_summary* event)
     return DRV_ERROR_NONE;
 }
 
+drvError_t halEschedSubmitEventEx(unsigned int devId, unsigned int hostId, struct event_summary* event)
+{
+    (void)devId;
+    (void)hostId;
+    (void)event;
+    HCCL_VM_DEBUG("SubmitEventEx is empty.");
+    return DRV_ERROR_NONE;
+}
+
 drvError_t halBindCgroup(BIND_CGROUP_TYPE bindType)
 {
     (void)bindType;

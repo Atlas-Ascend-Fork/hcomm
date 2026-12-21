@@ -282,17 +282,17 @@ TEST(SQLiteEnginePrimaryKeySemanticsTest, PlainPrimaryKeyBindsExplicitZeroWithou
     EXPECT_EQ(rows[0].value, 7U);
 }
 
-// 可重建数据的速度默认值在引擎实际连接上生效：连接级 PRAGMA（synchronous/
-// secure_delete）只有同一连接上的读数才证明生效（另开 CLI 连接检查无效）。
+// 可写连接的耐久/防御默认值在引擎实际连接上生效：连接级 PRAGMA（synchronous/
+// secure_delete/mmap_size）只有同一连接上的读数才证明生效（另开 CLI 连接检查无效）。
 // 可写连接（CREATE 与 READ_EXISTING——后者在当前源码同样是可写连接）固定
-// synchronous=0、secure_delete=0；WAL/外键/busy/事务合同保持不变；关闭后
-// 新引擎重开仍生效（生产 VerifyConnectionPragmas 的严格核验不删除）。
+// synchronous=1（NORMAL）、secure_delete=0、mmap_size=0；WAL/外键/busy/事务合同
+// 保持不变；关闭后新引擎重开仍生效（生产 VerifyConnectionPragmas 的严格核验不删除）。
 namespace {
     void ExpectWritableSpeedPragmas(const SQLiteEngine& engine)
     {
         const std::pair<const char*, std::string> expected[] = {
-            {"journal_mode", "wal"}, {"synchronous", "0"}, {"secure_delete", "0"},
-            {"foreign_keys", "1"},   {"temp_store", "2"},  {"mmap_size", "268435456"},
+            {"journal_mode", "wal"}, {"synchronous", "1"}, {"secure_delete", "0"},
+            {"foreign_keys", "1"},   {"temp_store", "2"},  {"mmap_size", "0"},
         };
         for (const auto& item : expected) {
             const auto actual = SQLiteEngineTestPeer::ReadPragma(engine, item.first);
@@ -1183,6 +1183,52 @@ TEST(SQLiteUnsignedIntegerTest, IncrementDomainGuardsOnUnsignedColumn)
     ASSERT_TRUE(updateSigned(ChangeKind::SET, DbScalar{INT64_MIN}).ok());
     EXPECT_FALSE(updateSigned(ChangeKind::INCREMENT, DbScalar{int64_t{-1}}).ok());
     EXPECT_EQ(readRow().signedValue, INT64_MIN);
+}
+
+// 业务合同（MariaDB SameValueUpdateCountsMatchedRowAlignedWithSqlite 的 SQLite
+// 侧镜像）：SQLite 的 UPDATE affected 计数按匹配行——同值重写命中行仍返回
+// affected = 1（sqlite3_changes 不比较新旧值）。MariaDB 引擎连接带
+// CLIENT_FOUND_ROWS 后两后端计数语义一致，affected==0 在两者下都等价于
+// WHERE 未命中（行不存在）。
+TEST(SQLiteUnsignedIntegerTest, SameValueUpdateCountsMatchedRow)
+{
+    using Row = unsigned_mapping_test::UnsignedRow;
+    const std::string path = TempDatabasePath("same-value-update");
+    SQLiteEngine engine(path, &Ddl::kUnsignedMappingDatabase, kTestProfile);
+    EngineOpenRequest open;
+    open.mode = StorageOpenMode::READ_WRITE_CREATE;
+    ASSERT_TRUE(engine.Open(open).ok());
+    ASSERT_TRUE(engine.Prepare().ok());
+
+    Row row;
+    row.id = 1;
+    row.wideValue = 2;
+    row.signedValue = 0;
+    ASSERT_TRUE(engine.Insert(RecordSchema<Row>::Meta(), TableScope::Static(), &row, nullptr).ok());
+
+    const auto setWide = [&](uint64_t id, uint64_t value) {
+        return engine.Update(
+            RecordSchema<Row>::Meta(), TableScope::Static(), Eq(&Row::id, id).data,
+            UpdateData{LogicalChange{
+                RecordSchema<Row>::template FieldIdOf(&Row::wideValue), ChangeKind::SET, DbScalar{value}}},
+            nullptr);
+    };
+
+    // 同值重写：按匹配行计数 → affected = 1（MariaDB 归一后同为 1）
+    const auto same = setWide(1U, 2U);
+    ASSERT_TRUE(same.ok()) << same.diagnostic;
+    EXPECT_EQ(*same.value, 1U);
+
+    // 异值写入：affected = 1（两后端一致）
+    const auto changed = setWide(1U, 3U);
+    ASSERT_TRUE(changed.ok()) << changed.diagnostic;
+    EXPECT_EQ(*changed.value, 1U);
+
+    // 不存在的主键：affected = 0 且操作成功（两后端一致）——"行缺失"与
+    // MariaDB 的"同值命中"都会落在 affected==0，必须主键复核才能区分
+    const auto missing = setWide(404U, 9U);
+    ASSERT_TRUE(missing.ok()) << missing.diagnostic;
+    EXPECT_EQ(*missing.value, 0U);
 }
 
 TEST_F(SQLiteEngineTest, TwoPidScopesIsolateRowsAndDropClearsBoth)

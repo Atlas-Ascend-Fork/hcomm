@@ -117,6 +117,10 @@ uint64_t GetVirPtrByDevPtr(uint64_t devAddr);
 // zero for non-address arguments so callers can translate only mapped values.
 uint64_t TryGetVirPtrByDevPtr(uint64_t devAddr);
 
+// 显式 deviceKey 的静默变体：调用线程无 TLS 设备身份（如 hcomm 内部线程的微码收集）时
+// 使用；未命中（标量/非映射地址）静默返回 0，不产生错误日志。
+uint64_t TryGetVirPtrByDevPtrWithDeviceKey(uint64_t devAddr, uint64_t deviceKey);
+
 uint64_t TransRemoteAddrToVirtualByRank(uint64_t devAddr, uint32_t rankId);
 
 uint64_t TransRemoteAddrToVirtualByDeviceId(uint64_t devAddr, uint32_t deviceId);

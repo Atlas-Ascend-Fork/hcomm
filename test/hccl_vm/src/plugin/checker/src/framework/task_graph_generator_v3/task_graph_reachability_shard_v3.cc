@@ -10,6 +10,7 @@
 
 #include "task_graph_reachability_shard_v3.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -25,8 +26,6 @@ namespace TaskGraphGeneratorV3 {
     namespace {
         constexpr size_t BITS_PER_WORD = 64U;
         constexpr uint32_t INVALID_MEM_INDEX = std::numeric_limits<uint32_t>::max();
-
-        void SetBit(BitRow& row, size_t idx) { row[idx / BITS_PER_WORD] |= (1ULL << (idx % BITS_PER_WORD)); }
 
         // 口径统一到 task_def_v3.h 的 IsDataMoveTaskNode，避免与内存冲突分析漂移。
         bool IsDataMoveTask(const TaskNode* node) { return IsDataMoveTaskNode(node); }
@@ -385,22 +384,68 @@ namespace TaskGraphGeneratorV3 {
         }
 
         /**
+         * @brief 保证 scratch 容量并维持"调用边界全零"不变量。
+         *
+         * 行数一致且步长足够时直接复用旧 buffer（不变量保证此刻全零）；
+         * 行数变化或步长不足时整块重建并清零（扩容是唯一做全量清零的时机，
+         * 一个线程生命周期内最多发生 log 次），hotFlags/targetCols 同步重建。
+         */
+        void EnsureScratchCapacity(ShardMatrixScratch& scratch, size_t memNodeCount, size_t wordCount)
+        {
+            if (scratch.rowCount == memNodeCount && scratch.strideWords >= wordCount) {
+                return; // 复用：调用边界不变量保证 matrixData 全零、flags/清单已复位
+            }
+            scratch.strideWords = std::max(scratch.strideWords, wordCount);
+            scratch.matrixData.assign(memNodeCount * scratch.strideWords, 0ULL);
+            scratch.rowHotFlags.assign(memNodeCount, 0U);
+            scratch.targetCols.assign(memNodeCount, INVALID_MEM_INDEX);
+            scratch.hotRows.clear();
+            scratch.touchedTargetCols.clear();
+            scratch.rowCount = memNodeCount;
+        }
+
+        /**
+         * @brief 复位 scratch 的本次调用痕迹：只清理写热的行与写过的 targetCols 条目。
+         *
+         * 传播只写过热行的前 wordCount 个 word（SetBit 列号 < targetCount ≤ wordCount*64，
+         * OR 循环只写前 wordCount 个 word），因此复位同样只需覆盖前 wordCount 个 word；
+         * 步长内超出 wordCount 的 word 自分配起从未被写过，恒为零。
+         */
+        void ResetScratchState(ShardMatrixScratch& scratch, size_t wordCount)
+        {
+            for (const uint32_t hotRow : scratch.hotRows) {
+                uint64_t* row = scratch.matrixData.data() + static_cast<size_t>(hotRow) * scratch.strideWords;
+                std::fill(row, row + wordCount, 0ULL);
+                scratch.rowHotFlags[hotRow] = 0U;
+            }
+            scratch.hotRows.clear();
+            for (const uint32_t touched : scratch.touchedTargetCols) {
+                scratch.targetCols[touched] = INVALID_MEM_INDEX;
+            }
+            scratch.touchedTargetCols.clear();
+        }
+
+        /**
          * @brief 按目标节点子集构建分片可达闭包（内存节点压缩图上传播）。
          *
-         * 逆拓扑序做按位 OR 传播：先生成 全部内存节点×targetCount 的临时矩阵，
+         * 逆拓扑序做按位 OR 传播：使用 scratch 中 全部内存节点×stride 的连续矩阵，
          * 沿压缩图 CSR 边传播后只保留目标节点的行，得到目标节点之间的可达闭包。
          * 非内存节点（notify/wait、set_flag/wait_flag 等同步节点）不分配行，其
          * 传播作用已在压缩图构建时折叠进压缩边，跨卡先后关系不漏判。
-         * 临时矩阵行数由全图节点数降为内存节点数，这是降内存的关键。
+         *
+         * 热行机制：只有"后继是目标节点"或"后继行非零"的行才会被写成非零，
+         * 全零后继行的 OR 是无操作直接跳过；调用结束仅按 hotRows 精确复位，
+         * 结果与"全量清零 + 全量传播"逐位一致（冷行读出来即全零）。
          *
          * @param context           输入：全图 BFS/拓扑上下文（含压缩图）。
          * @param targetIndexByNode 输入：目标节点到分片列编号的映射。
          * @param closure           输出：目标节点之间的可达闭包。
+         * @param scratch           输入/输出：线程级复用矩阵缓冲区（不变量见头文件）。
          * @return 成功返回 HCCL_SUCCESS，图结构非法返回相应错误码。
          */
         HcclResult BuildTargetedReachabilityClosure(
             const ShardBuildContext& context, const std::map<const TaskNode*, size_t>& targetIndexByNode,
-            ReachabilityClosure& closure)
+            ReachabilityClosure& closure, ShardMatrixScratch& scratch)
         {
             ClearShardClosure(closure);
             const size_t targetCount = targetIndexByNode.size();
@@ -411,15 +456,18 @@ namespace TaskGraphGeneratorV3 {
             const size_t memNodeCount = memGraph.memTopoNodes.size();
             const size_t wordCount = (targetCount + BITS_PER_WORD - 1U) / BITS_PER_WORD;
 
-            // 【核心步骤 1】目标列查找表：压缩行号 -> 分片列号。
+            EnsureScratchCapacity(scratch, memNodeCount, wordCount);
+
+            // 【核心步骤 1】目标列查找表：压缩行号 -> 分片列号（复用 scratch 中的表，
+            // 调用边界不变量保证条目全 INVALID，写过的条目登记到 touchedTargetCols）。
             // 目标节点必为内存节点（BuildClosureForNodes 已校验），此处逐个建立映射并防御性复查，
             // 传播内层即可 O(1) 查列，避免逐压缩边查 map。
-            std::vector<uint32_t> targetColByMemIndex(memNodeCount, INVALID_MEM_INDEX);
             for (const auto& targetItem : targetIndexByNode) {
                 const TaskNode* node = targetItem.first;
                 const auto nodeIter = context.reachable.indexByNode.find(node);
                 if (nodeIter == context.reachable.indexByNode.end()
                     || nodeIter->second >= memGraph.memIndexByNode.size()) {
+                    ResetScratchState(scratch, wordCount);
                     HCCL_VM_ERROR(
                         "{} This target node is missing its reachability index, node={}",
                         MakeErrorCodeText(ErrorCode::MEMCONFLICT_DAG_INVALID), node->Describe());
@@ -427,18 +475,22 @@ namespace TaskGraphGeneratorV3 {
                 }
                 const uint32_t memIndex = memGraph.memIndexByNode[nodeIter->second];
                 if (memIndex == INVALID_MEM_INDEX || memIndex >= memNodeCount) {
+                    ResetScratchState(scratch, wordCount);
                     HCCL_VM_ERROR(
                         "{} This target node is not a mem node in the compressed graph, node={}",
                         MakeErrorCodeText(ErrorCode::MEMCONFLICT_DAG_INVALID), node->Describe());
                     return HCCL_E_INTERNAL;
                 }
-                targetColByMemIndex[memIndex] = static_cast<uint32_t>(targetItem.second);
+                scratch.targetCols[memIndex] = static_cast<uint32_t>(targetItem.second);
+                scratch.touchedTargetCols.push_back(memIndex);
             }
 
-            // 【核心步骤 2】分配临时矩阵：全部内存节点×目标节点数 的位图。
-            // 矩阵生成日志：每次调用即生成一次分块矩阵，行数=内存节点数，列数=本片目标节点数，
-            // 与调用侧的 shardIndex/shard plan 日志配合，可直接核对生成次数与每次规模。
-            std::vector<BitRow> reachableTargetByMemNode(memNodeCount, BitRow(wordCount, 0));
+            // 【核心步骤 2】传播矩阵：scratch 内连续 buffer，行 i 起始于 i*strideWords，
+            // 前 wordCount 个 word 为本片有效位域。矩阵生成日志与调用侧的 shardIndex/
+            // shard plan 日志配合，可直接核对生成次数与每次规模；stride 扩容才重建清零，
+            // 同一 stride 下逐卡复用。
+            uint64_t* const matrixBase = scratch.matrixData.data();
+            const size_t stride = scratch.strideWords;
             HCCL_VM_INFO(
                 "Shard reachability matrix generated, matrixRowCount={}, matrixColCount={}, "
                 "wordCount={}",
@@ -447,19 +499,32 @@ namespace TaskGraphGeneratorV3 {
             // 【核心步骤 3】逆压缩拓扑序（压缩行号即拓扑序号）单趟迭代传播：
             // m 的行 = 所有压缩后继行的按位 OR ∪ 后继自身（若后继是目标节点）。
             // 后继必为严格后代，压缩行号必更大，倒序遍历保证其行已算好，无递归。
+            // 热行机制：全零后继行跳过 OR（无操作等价）；行首次被写非零时登记到 hotRows。
             for (size_t revPos = memNodeCount; revPos > 0U; --revPos) {
                 const size_t memIndex = revPos - 1U;
-                BitRow& row = reachableTargetByMemNode[memIndex];
+                uint64_t* row = matrixBase + memIndex * stride;
                 const size_t edgeEnd = memGraph.memSuccOffsets[memIndex + 1U];
                 for (size_t edgePos = memGraph.memSuccOffsets[memIndex]; edgePos < edgeEnd; ++edgePos) {
                     const uint32_t succMemIndex = memGraph.memSuccTargets[edgePos];
                     // 压缩后继本身是目标节点：直达，置位 m 行中该目标节点的列。
-                    const uint32_t succCol = targetColByMemIndex[succMemIndex];
+                    const uint32_t succCol = scratch.targetCols[succMemIndex];
                     if (succCol != INVALID_MEM_INDEX) {
-                        SetBit(row, succCol);
+                        if (scratch.rowHotFlags[memIndex] == 0U) {
+                            scratch.rowHotFlags[memIndex] = 1U;
+                            scratch.hotRows.push_back(memIndex);
+                        }
+                        row[succCol / BITS_PER_WORD] |= (1ULL << (succCol % BITS_PER_WORD));
+                    }
+                    // 全零后继行的 OR 是无操作：跳过既不改行内容也不产生热行。
+                    if (scratch.rowHotFlags[succMemIndex] == 0U) {
+                        continue;
+                    }
+                    if (scratch.rowHotFlags[memIndex] == 0U) {
+                        scratch.rowHotFlags[memIndex] = 1U;
+                        scratch.hotRows.push_back(memIndex);
                     }
                     // 后继可达的目标节点 m 也全部可达：按位 OR 合并后继行（64bit/word 位并行）。
-                    const BitRow& succRow = reachableTargetByMemNode[succMemIndex];
+                    const uint64_t* succRow = matrixBase + static_cast<size_t>(succMemIndex) * stride;
                     for (size_t wordIndex = 0; wordIndex < wordCount; ++wordIndex) {
                         row[wordIndex] |= succRow[wordIndex];
                     }
@@ -467,6 +532,7 @@ namespace TaskGraphGeneratorV3 {
             }
 
             // 【核心步骤 4】只保留目标节点的行，得到 目标节点×目标节点 的闭包并建立 nodeId 映射。
+            // 冷行按不变量恒为全零，直接按 wordCount 拷贝即与原"清零后传播"的结果一致。
             closure.dataNodeIdByIndex.assign(targetCount, INVALID_NODE_ID);
             closure.matrix.assign(targetCount, BitRow(wordCount, 0));
             for (const auto& targetItem : targetIndexByNode) {
@@ -475,6 +541,7 @@ namespace TaskGraphGeneratorV3 {
                 const auto nodeIter = context.reachable.indexByNode.find(node);
                 if (nodeIter == context.reachable.indexByNode.end() || targetIndex >= closure.matrix.size()
                     || nodeIter->second >= memGraph.memIndexByNode.size()) {
+                    ResetScratchState(scratch, wordCount);
                     HCCL_VM_ERROR(
                         "{} This target node is missing its reachability index, node={}",
                         MakeErrorCodeText(ErrorCode::MEMCONFLICT_DAG_INVALID), node->Describe());
@@ -482,6 +549,7 @@ namespace TaskGraphGeneratorV3 {
                 }
                 const uint32_t memIndex = memGraph.memIndexByNode[nodeIter->second];
                 if (memIndex == INVALID_MEM_INDEX || memIndex >= memNodeCount) {
+                    ResetScratchState(scratch, wordCount);
                     HCCL_VM_ERROR(
                         "{} This target node is not a mem node in the compressed graph, node={}",
                         MakeErrorCodeText(ErrorCode::MEMCONFLICT_DAG_INVALID), node->Describe());
@@ -490,9 +558,12 @@ namespace TaskGraphGeneratorV3 {
                 const NodeId nodeId = node->GetNodeId();
                 closure.dataIndexByNodeId[nodeId] = targetIndex;
                 closure.dataNodeIdByIndex[targetIndex] = nodeId;
-                closure.matrix[targetIndex] = reachableTargetByMemNode[memIndex];
+                const uint64_t* row = matrixBase + static_cast<size_t>(memIndex) * stride;
+                closure.matrix[targetIndex].assign(row, row + wordCount);
             }
 
+            // 精确复位本次写热行与 targetCols 条目，维持"调用边界全零"不变量供下次复用。
+            ResetScratchState(scratch, wordCount);
             return HCCL_SUCCESS;
         }
     } // namespace
@@ -526,6 +597,15 @@ namespace TaskGraphGeneratorV3 {
 
     HcclResult ReachabilityShardBuilder::BuildClosureForNodes(
         const std::vector<NodeId>& targetNodeIds, ReachabilityClosure& closure) const
+    {
+        // 无 scratch 重载：每次调用自建一份临时缓冲（建完即弃），行为与历史一致。
+        // 按卡逐次调用的大图路径应使用带 scratch 的重载复用矩阵，省掉逐次分配/清零/析构。
+        ShardMatrixScratch scratch;
+        return BuildClosureForNodes(targetNodeIds, closure, scratch);
+    }
+
+    HcclResult ReachabilityShardBuilder::BuildClosureForNodes(
+        const std::vector<NodeId>& targetNodeIds, ReachabilityClosure& closure, ShardMatrixScratch& scratch) const
     {
         ClearShardClosure(closure);
         if (!impl_->initialized) {
@@ -562,8 +642,27 @@ namespace TaskGraphGeneratorV3 {
             targetIndexByNode[node] = dataIdx;
         }
 
-        // 【核心步骤 3】复用已构建的全图上下文，生成该目标子集的分片可达闭包。
-        return BuildTargetedReachabilityClosure(impl_->context, targetIndexByNode, closure);
+        // 【核心步骤 3】复用已构建的全图上下文，生成该目标子集的分片可达闭包
+        // （矩阵落在调用方注入的 scratch 上，线程内跨卡复用，结果与临时矩阵逐位一致）。
+        return BuildTargetedReachabilityClosure(impl_->context, targetIndexByNode, closure, scratch);
+    }
+
+    HcclResult ReachabilityShardBuilder::PrepareScratch(ShardMatrixScratch& scratch, size_t maxTargetCount) const
+    {
+        if (!impl_->initialized) {
+            HCCL_VM_ERROR(
+                "{} Sharded reachability closure builder has not been initialized yet",
+                MakeErrorCodeText(ErrorCode::MEMCONFLICT_DAG_INVALID));
+            return HCCL_E_PARA;
+        }
+        if (maxTargetCount == 0U) {
+            return HCCL_SUCCESS; // 无目标列无需矩阵，保持空 scratch（边界不变量天然成立）
+        }
+        const size_t memNodeCount = impl_->context.memGraph.memTopoNodes.size();
+        const size_t maxWordCount = (maxTargetCount + BITS_PER_WORD - 1U) / BITS_PER_WORD;
+        // 一次性扩到最大 stride：之后各分片（wordCount ≤ maxWordCount）全程复用零重建。
+        EnsureScratchCapacity(scratch, memNodeCount, maxWordCount);
+        return HCCL_SUCCESS;
     }
 } // namespace TaskGraphGeneratorV3
 } // namespace HcclSim

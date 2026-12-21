@@ -32,6 +32,7 @@
 #include "framework/task_graph_generator_v3/task_meta_translator_v3.h"
 #include "sim_log.h"
 #include "log.h"
+#include "stage_timer.h"
 #include "storage_manager.h"
 
 using namespace std;
@@ -39,45 +40,20 @@ using namespace std;
 namespace HcclSim {
 namespace {
     using V3TaskNode = TaskGraphGeneratorV3::TaskNode;
-    using V3StageClock = std::chrono::steady_clock;
     constexpr uint64_t V3_NS_PER_MS = 1000000ULL;
-
-    uint64_t ElapsedV3Ns(V3StageClock::time_point start, V3StageClock::time_point end)
-    {
-        return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
-    }
 
     constexpr bool ENABLE_V3_MEM_CONFLICT_CHECK = true;
     constexpr bool ENABLE_V3_SEMANTIC_CHECK = true;
 
-    class V3StageTimer {
-    public:
-        explicit V3StageTimer(const char* stage) : stage_(stage), start_(V3StageClock::now()) {}
-
-        ~V3StageTimer()
-        {
-            const uint64_t elapsedNs = ElapsedV3Ns(start_, V3StageClock::now());
-            if (extraInfo_.empty()) {
-                HCCL_VM_INFO(
-                    "CheckerV3 stage finished, stage={}, status={}, costMs={}", stage_, status_,
-                    elapsedNs / V3_NS_PER_MS);
-                return;
-            }
-            HCCL_VM_INFO(
-                "CheckerV3 stage finished, stage={}, status={}, costMs={}, {}", stage_, status_,
-                elapsedNs / V3_NS_PER_MS, extraInfo_);
-        }
-
-        void SetStatus(const char* status) { status_ = status; }
-
-        void SetExtraInfo(const std::string& extraInfo) { extraInfo_ = extraInfo; }
-
-    private:
-        const char* stage_{nullptr};
-        const V3StageClock::time_point start_;
-        const char* status_{"failed"};
-        std::string extraInfo_;
-    };
+    // CheckerV3 外层阶段统一走共享计时器：保留 "CheckerV3 stage finished" 前缀与
+    // 默认 failed 状态语义，同时补上空缺的内存字段（rssKb/hwmKb/rssDeltaKb）。
+    StageTimer MakeV3StageTimer(const char* stage)
+    {
+        StageTimerOptions options;
+        options.logPrefix = "CheckerV3 stage finished";
+        options.defaultStatus = "failed";
+        return StageTimer(stage, options);
+    }
 
     bool IsV3Boundary(const V3TaskNode* node, TaskGraphGeneratorV3::BoundaryType boundaryType)
     {
@@ -145,7 +121,7 @@ namespace {
 
     std::unique_ptr<TaskGraphGeneratorV3::TaskGraphGeneratorV3> GenGraphV3FromTaskMeta()
     {
-        V3StageTimer timer("GenGraph");
+        auto timer = MakeV3StageTimer("GenGraph");
         StorageManager& storage = StorageManager::GetInstance();
         TaskGraphGeneratorV3::TaskMetaTranslatorV3 taskMetaTranslatorV3;
         // V3 主流程入口：
@@ -153,7 +129,7 @@ namespace {
         // 2. 做一次从流合法性检查；
         // 3. 再生成 V3 图并在日志里记录成图/CCU 展开耗时。
         {
-            V3StageTimer translateTimer("TranslateTask");
+            auto translateTimer = MakeV3StageTimer("TranslateTask");
             HcclResult ret = taskMetaTranslatorV3.Translate(storage, TaskGraphGeneratorV3::INVALID_OPERATOR_ID);
             if (ret != HCCL_SUCCESS) {
                 HCCL_VM_WARN(
@@ -182,7 +158,7 @@ namespace {
         }
 
         {
-            V3StageTimer buildGraphTimer("BuildGraph");
+            auto buildGraphTimer = MakeV3StageTimer("BuildGraph");
             ret = graphGeneratorV3->GenGraph(std::move(translatedNodes), std::move(translatedTaskQueues));
             if (ret != HCCL_SUCCESS) {
                 HCCL_VM_WARN(
@@ -202,7 +178,7 @@ namespace {
                        << ", aivGraphCount=" << aivExpandStats.graphCount
                        << ", ccuExpandTotalMs=" << (ccuExpandStats.totalExpandNs / V3_NS_PER_MS)
                        << ", ccuGraphCount=" << ccuExpandStats.graphCount;
-        timer.SetExtraInfo(timerExtraInfo.str());
+        timer.SetExtra(timerExtraInfo.str());
         timer.SetStatus("success");
         return graphGeneratorV3;
     }
@@ -419,7 +395,7 @@ namespace {
 
     HcclResult CheckGraphV3TaskMem(const V3TaskNode* start)
     {
-        V3StageTimer timer("SingleTaskCheck");
+        auto timer = MakeV3StageTimer("SingleTaskCheck");
         if (start == nullptr) {
             HCCL_VM_WARN("Skip single-task memory check because the graph start node is null");
             timer.SetStatus("skipped");
@@ -436,14 +412,14 @@ namespace {
             extraInfo << ", aivUbBufferSize=" << TaskGraphGeneratorV3::g_checkerAivUbBufferSize
                       << ", aivCommInfoSize=" << TaskGraphGeneratorV3::g_checkerAivCommInfoSize;
         }
-        timer.SetExtraInfo(extraInfo.str());
+        timer.SetExtra(extraInfo.str());
         timer.SetStatus(ret == HCCL_SUCCESS ? "success" : "failed");
         return ret;
     }
 
     HcclResult CheckGraphV3MemConflict(const V3TaskNode* start, const std::vector<uint8_t>* queueEntryFlags)
     {
-        V3StageTimer timer("MemConflict");
+        auto timer = MakeV3StageTimer("MemConflict");
         if (start == nullptr) {
             HCCL_VM_WARN("Skip memory-conflict check because the graph start node is null");
             timer.SetStatus("skipped");
@@ -460,17 +436,18 @@ namespace {
                   << ", memoryBucketCount=" << stats.memoryBucketCount
                   << ", overlapCandidatePairCount=" << stats.overlapCandidatePairCount
                   << ", sameStreamPrunedPairCount=" << stats.sameStreamPrunedPairCount
+                  << ", aivFifoPrunedPairCount=" << stats.aivFifoPrunedPairCount
                   << ", duplicatePairPrunedCount=" << stats.duplicatePairPrunedCount
                   << ", orderedCandidatePairs=" << stats.orderedCandidatePairCount
                   << ", parallelCandidatePairs=" << stats.parallelCandidatePairCount;
-        timer.SetExtraInfo(extraInfo.str());
+        timer.SetExtra(extraInfo.str());
         timer.SetStatus(ret == HCCL_SUCCESS ? "success" : "failed");
         return ret;
     }
 
     HcclResult CheckGraphV3SyncConflict(const V3TaskNode* start)
     {
-        V3StageTimer timer("SyncConflict");
+        auto timer = MakeV3StageTimer("SyncConflict");
         if (start == nullptr) {
             HCCL_VM_WARN("Skip sync-conflict check because the graph start node is null");
             timer.SetStatus("skipped");
@@ -484,7 +461,7 @@ namespace {
                   << ", copiedEdgeCount=" << stats.copiedEdgeCount
                   << ", resourceBucketCount=" << stats.resourceBucketCount << ", pairCount=" << stats.pairCount
                   << ", checkedBucketCount=" << stats.checkedBucketCount << ", conflictCount=" << stats.conflictCount;
-        timer.SetExtraInfo(extraInfo.str());
+        timer.SetExtra(extraInfo.str());
         timer.SetStatus(ret == HCCL_SUCCESS ? "success" : "failed");
         return ret;
     }
@@ -526,16 +503,24 @@ namespace {
 
     HcclResult CheckGraphV3Semantic(const V3TaskNode* start, const TaskGraphGeneratorV3::TaskGraphGeneratorV3& graph)
     {
-        V3StageTimer timer("SemanticCheck");
+        auto timer = MakeV3StageTimer("SemanticCheck");
         if (start == nullptr) {
             HCCL_VM_WARN("Skip semantic check because the graph start node is null");
             timer.SetStatus("skipped");
             return HCCL_SUCCESS;
         }
 
+        const CheckerParam opParam = StorageManager::GetInstance().GetCheckerParam();
+        // Barrier 允许用归约或纯同步实现，只校验本算子 DAG 上的跨 Rank 依赖。
+        if (opParam.cmdType == HCCL_CMD_BARRIER) {
+            const auto ret = TaskGraphGeneratorV3::CheckBarrierSemantics(
+                graph.GetNodes(), graph.GetTaskQueues(), opParam.rankSize);
+            timer.SetStatus(ret == HCCL_SUCCESS ? "success" : "failed");
+            return ret;
+        }
+
         // 仅缺少归约任务制品的 AICPU 内联路径需要降级；AIV Reduce64 已展开为 REDUCE/BATCH_REDUCE，
         // 任务图包含完整归约节点，继续进行语义校验。
-        const CheckerParam opParam = StorageManager::GetInstance().GetCheckerParam();
         if (IsReduceSemanticBlindSpotOp(opParam) && !HasAivReduceTask(graph)) {
             HCCL_VM_WARN(
                 "[SemanticCheckSkip] current op is a reduce op and hits a 64bit data type or PROD reduction"
@@ -546,7 +531,7 @@ namespace {
                 static_cast<uint32_t>(opParam.cmdType), static_cast<uint32_t>(opParam.dataType),
                 static_cast<uint32_t>(opParam.reduceType));
             timer.SetStatus("skipped");
-            timer.SetExtraInfo("reason=missing-reduce-sqe-task(64bit-or-PROD)");
+            timer.SetExtra("reason=missing-reduce-sqe-task(64bit-or-PROD)");
             return HCCL_SUCCESS;
         }
 
@@ -570,7 +555,7 @@ namespace {
         extraInfo << ", reduceOrder=" << TaskGraphGeneratorV3::DescribeReduceOrderStatus(stats.reduceOrder.status)
                   << ", reduceOrderBlocks=" << stats.reduceOrder.outputSpans
                   << ", reduceOrderExprNodes=" << stats.reduceOrder.expressionNodes;
-        timer.SetExtraInfo(extraInfo.str());
+        timer.SetExtra(extraInfo.str());
         timer.SetStatus(ret == HCCL_SUCCESS ? "success" : "failed");
         return ret;
     }
@@ -587,7 +572,8 @@ HcclResult GenAndCheckGraphV3()
         HCCL_VM_WARN("Failed to dump the V3 DAG, ret={}", static_cast<uint32_t>(dumpRet));
     }
     const V3TaskNode* dummyStartV3 = graphGeneratorV3->GetMainStartNode();
-    // 队列任务身份表:供内存冲突检查的"同队列剪枝"区分原始队列任务与 CCU/AIV 展开内部节点。
+    // 队列任务身份表:供内存冲突检查的"原始队列任务同队列剪枝"区分原始队列任务与
+    // CCU/AIV 展开内部节点;AIV 展开 FIFO 链节点另有专用剪枝,不依赖该表。
     const std::vector<uint8_t> queueEntryFlags = BuildQueueEntryFlags(graphGeneratorV3->GetTaskQueues());
     // 打印sqe
     // 1024 卡场景逐 task 打印(Describe()+INFO)量达百万级，暂时注释；需要时放开。

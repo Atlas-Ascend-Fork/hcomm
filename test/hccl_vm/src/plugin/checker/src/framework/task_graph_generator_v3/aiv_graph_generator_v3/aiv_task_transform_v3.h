@@ -13,6 +13,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <string>
 #include <vector>
 
 #include "../task_graph_generator_v3.h"
@@ -25,6 +27,12 @@ namespace TaskGraphGeneratorV3 {
         TaskGraphGeneratorV3* graph{nullptr};
         std::vector<TaskAivGraph*> aivGraphs;
         StorageManager* storage{nullptr};
+    };
+
+    // 单个展开阶段的跨图累计统计：用于定位哪个阶段耗时最长、哪个阶段推高峰值内存。
+    struct AivStageSummaryV3 {
+        uint64_t totalNs{0}; // 跨图累计耗时
+        size_t peakHwmKb{0}; // 各图该阶段结束时 VmHWM 的最大值（KB）
     };
 
     struct AivGraphGenerateOutputV3 {
@@ -42,6 +50,11 @@ namespace TaskGraphGeneratorV3 {
         size_t cpGmGeneratedNodeCount{0};
         size_t cpGmInactiveNodeCount{0};
         uint64_t expandNs{0};
+        // SendFlag/RecvFlag 全局配对（MatchSendRecvFlagEdges）耗时：它跨图执行，
+        // 不属于任何单图阶段，单独计时避免与 expandNs 混排。
+        uint64_t flagMatchNs{0};
+        // 各展开阶段（快照加载/建骨架/URMA 连线/event 配对/合并/收尾）跨图累计统计。
+        std::map<std::string, AivStageSummaryV3> stageSummaries;
     };
 
     HcclResult ExpandAivGraphsV3(const AivGraphsGenerateInputV3& input, AivGraphGenerateOutputV3& output);

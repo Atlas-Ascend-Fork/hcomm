@@ -68,10 +68,10 @@ constexpr size_t LogModuleIndex(std::string_view tag)
     return 0;
 }
 
-// 取 tag 中 "HCCL-VM-" 之后的部分；"[HCCL-VM]" 这类无模块 tag 返回空。
+// 取 tag 中 "HCCL_VM_" 之后的部分；"[HCCL_VM]" 这类无模块 tag 返回空。
 constexpr std::string_view CannTag(std::string_view tag)
 {
-    constexpr std::string_view prefix{"HCCL-VM-"};
+    constexpr std::string_view prefix{"HCCL_VM_"};
     if (tag.size() <= prefix.size() || tag.compare(0, prefix.size(), prefix) != 0) {
         return std::string_view{};
     }

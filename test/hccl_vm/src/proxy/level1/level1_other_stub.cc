@@ -327,7 +327,7 @@ extern "C" {
  *
  * HCCL 用该能力探针门控 CCU 跨 rank 协商（CheckCcuResNegotiation /
  * CheckCcuParamAndFallback）：探针为 false 时各 rank 会独立回退，可能出现
- * 一侧回退到 AICPU、另一侧仍在 CCU 的 engine 不一致。HCCL-VM 的
+ * 一侧回退到 AICPU、另一侧仍在 CCU 的 engine 不一致。HCCL_VM 的
  * HcclChannelDestroy 已由北向桩实现（dpu_control_stub.cc），这里固定返回 true。
  *
  * @return bool 恒返回 true。
@@ -380,7 +380,7 @@ HcclResult HcclThreadExportToCommEngine(
 /**
  * @brief 查找aicpu task cache, 判断tag是否已经缓存
  *
- * HCCL-VM 模拟环境不维护 aicpu task cache，桩函数始终返回 cache miss
+ * HCCL_VM 模拟环境不维护 aicpu task cache，桩函数始终返回 cache miss
  * （*isHit=false），强制调用方走完整算子展开路径。
  *
  * @param tag 输入：缓存标识符。
@@ -405,7 +405,7 @@ int32_t HcommAicpuTsTaskCacheLookup(const char* tag, bool* isHit)
 /**
  * @brief cache miss下, 算子展开前, 通知aicpu task cache开始缓存task
  *
- * HCCL-VM 模拟环境不维护 aicpu task cache，桩函数为空操作，直接返回成功。
+ * HCCL_VM 模拟环境不维护 aicpu task cache，桩函数为空操作，直接返回成功。
  *
  * @param tag 输入：缓存标识符。
  * @param addrs 输入：内存基址信息数组。
@@ -430,7 +430,7 @@ HcommResult HcommAicpuTsTaskCacheStart(const char* tag, void** addrs, uint64_t* 
 /**
  * @brief cache miss下, 算子展开后, 通知aicpu task cache停止缓存task
  *
- * HCCL-VM 模拟环境不维护 aicpu task cache，桩函数为空操作，直接返回成功。
+ * HCCL_VM 模拟环境不维护 aicpu task cache，桩函数为空操作，直接返回成功。
  *
  * @param tag 输入：缓存标识符。
  *
@@ -452,7 +452,7 @@ HcommResult HcommAicpuTsTaskCacheEnd(const char* tag)
 /**
  * @brief cache hit下, 刷新task并下发
  *
- * HCCL-VM 模拟环境不维护 aicpu task cache（Lookup 恒返回 miss），本桩函数
+ * HCCL_VM 模拟环境不维护 aicpu task cache（Lookup 恒返回 miss），本桩函数
  * 理论上不会被调用，保留接口仅做参数校验并返回成功。
  *
  * @param tag 输入：缓存标识符。
@@ -478,7 +478,7 @@ HcommResult HcommAicpuTsTaskCacheExecute(const char* tag, void** addrs, uint64_t
 /**
  * @brief 清理aicpu task cache中指定tag对应的cache entry
  *
- * HCCL-VM 模拟环境不维护 aicpu task cache，桩函数为空操作，直接返回成功。
+ * HCCL_VM 模拟环境不维护 aicpu task cache，桩函数为空操作，直接返回成功。
  *
  * @param tag 输入：缓存标识符。
  *

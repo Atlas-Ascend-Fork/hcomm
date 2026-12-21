@@ -64,7 +64,7 @@ static int BusinessLogThreshold()
         if (end != value && *end == '\0' && parsed >= 0 && parsed <= 4) {
             return static_cast<int>(parsed);
         }
-        std::fprintf(stderr, "[HCCL-VM][WARN] invalid ASCEND_GLOBAL_LOG_LEVEL=[%s]; use default 3(ERROR)\n", value);
+        std::fprintf(stderr, "[HCCL_VM][WARN] invalid ASCEND_GLOBAL_LOG_LEVEL=[%s]; use default 3(ERROR)\n", value);
         return 3;
     }();
     return threshold;

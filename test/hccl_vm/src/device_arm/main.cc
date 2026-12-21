@@ -15,6 +15,7 @@
 #include <string>
 #include <unistd.h>
 
+#include "aicpu_background_threads.h"
 #include "hccl_device_pub.h"
 #include "operation_data/operation_data_ops.h"
 #include "sim_log.h"
@@ -108,6 +109,9 @@ int main(int argc, char* argv[])
     }
 
 done:
+    // 先优雅停止 AICPU 背景守护线程（其会调进 kernel SO 并读写 shm 映射），再清理
+    // SO/映射；替代旧 detach 线程被 _exit 硬杀。异常断管 break 路径同样经此收尾。
+    sim::StopAicpuBackgroundThreads();
     uint32_t curRankId = 0;
     GetCurRankId(&curRankId);
     sim::KernelLibManager::GetInstance().Cleanup();

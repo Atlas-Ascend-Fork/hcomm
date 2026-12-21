@@ -61,7 +61,7 @@ constexpr uint32_t ToErrorCodeValue(ErrorCode code) { return static_cast<uint32_
 
 inline std::string MakeErrorCodeText(ErrorCode code)
 {
-    return "[ErrorCode: " + std::to_string(ToErrorCodeValue(code)) + "]";
+    return "[ErrCode: " + std::to_string(ToErrorCodeValue(code)) + "]";
 }
 
 } // namespace HcclSim

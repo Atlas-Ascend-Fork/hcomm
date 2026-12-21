@@ -226,8 +226,9 @@ std::vector<uint64_t> DeviceMemoryManager::GetUsedPerSegment(uint64_t devPhyId)
     return (it == m_deviceMemCursors.end()) ? std::vector<uint64_t>() : it->second;
 }
 
-// GLOBAL 对称 VA 段基址（bit63），与 bit62 UB 堆段、device<<48 普通段隔离。
-static constexpr uint64_t kGlobalSymVaBase = 1ULL << 63;
+// GLOBAL 对称 VA 段基址，取真机 hcomm hint（40TiB，SYMMETRIC_MEMORY_VA_HINT）。
+// 须落在 device 进程可 mmap 区间（bit62/bit63 均不可 mmap），否则 device 侧解引用对称 VA 必 SIGSEGV。
+static constexpr uint64_t kGlobalSymVaBase = 40ULL << 40;
 // 对称 VA 分配粒度（真实 aclrtMemGetAllocationGranularity(RECOMMENDED)=2MiB）。
 static constexpr uint64_t kSymVaAllocGranularity = 2ULL * 1024ULL * 1024ULL;
 

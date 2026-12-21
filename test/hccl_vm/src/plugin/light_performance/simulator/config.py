@@ -540,9 +540,10 @@ class SimConfig:
     def for_jetty_num(self, jetty_num: int) -> "SimConfig":
         """返回按 jetty 数折算 bw_profile_set 后的 config 副本 (其余字段共享)。
 
-        jetty_num 即 HCCL_UB_MULTI_CHANNEL_NUM (proxy 侧读取并落库到
-        OpDetailTab.ubMultiChannelNum, 每 channel 的 jetty 数): >1 时
-        multi_port_utilization_low 各档利用率抬升
+        jetty_num 为折算用实际并行 jetty 数 (db 入口由 resolve_group_jetty_num
+        解析: 任务 jettyId 命中 > RaJetty > CcuChannelTab, env 落库值
+        OpDetailTab.ubMultiChannelNum 仅旧库兜底; 无 db 入口显式指定):
+        >1 时 multi_port_utilization_low 各档利用率抬升
         (jetty_num - 1) × jetty_utilization_step (见 bandwidth_profile)。
         未配置 bw_profile_set (利用率恒 1.0) 或 jetty_num <= 1 时原样返回 self。
         """

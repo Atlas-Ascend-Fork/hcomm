@@ -27,16 +27,22 @@ if(NOT (EXISTS "${HCCLVM_SQLITE3_SOURCE_DIR}/sqlite3.c" AND EXISTS "${HCCLVM_SQL
 endif()
 message(STATUS "[StorageBackends:sqlite] device source: ${HCCLVM_SQLITE3_SOURCE_DIR}")
 
+# WAL-reset 修复兜底（详见 sqlite3_walreset_fix.cmake）：交接变量通常已指向
+# 宿主补丁副本；device 单独 configure 回退到原始缓存时在此生成同一份补丁副本。
+include(${CMAKE_CURRENT_LIST_DIR}/sqlite3_walreset_fix.cmake)
+set(SQLITE3_DEVICE_COMPILE_DIR "${CMAKE_BINARY_DIR}/third_party/sqlite3-walreset")
+hcclvm_apply_sqlite_walreset_fix("${HCCLVM_SQLITE3_SOURCE_DIR}" "${SQLITE3_DEVICE_COMPILE_DIR}")
+
 if(NOT TARGET sqlite3)
     # sqlite3 的 SQLITE_THREADSAFE=1 引入 pthread 依赖，用 Threads::Threads 适配
     # glibc 2.34 前后的差异（新版 pthread 已并入 libc，无需显式 -lpthread）。
     find_package(Threads REQUIRED)
     add_library(sqlite3 STATIC "")
     target_sources(sqlite3 PRIVATE
-        ${HCCLVM_SQLITE3_SOURCE_DIR}/sqlite3.c
+        ${SQLITE3_DEVICE_COMPILE_DIR}/sqlite3.c
     )
     target_include_directories(sqlite3 PUBLIC
-        ${HCCLVM_SQLITE3_SOURCE_DIR}
+        ${SQLITE3_DEVICE_COMPILE_DIR}
     )
     set_target_properties(sqlite3 PROPERTIES
         POSITION_INDEPENDENT_CODE ON
@@ -46,7 +52,9 @@ if(NOT TARGET sqlite3)
         -DSQLITE_THREADSAFE=1
         -DSQLITE_OMIT_LOAD_EXTENSION
         -DSQLITE_DEFAULT_MEMSTATUS=0
-        -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=0
+        # WAL 缺省 synchronous=NORMAL：与宿主构建（sqlite3_host.cmake）及引擎连接
+        # PRAGMA 一致，QEMU 模拟的 device 连接不静默继承 OFF
+        -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=1
         -DSQLITE_LIKE_DOESNT_MATCH_BLOBS
         -DSQLITE_OMIT_DEPRECATED
     )

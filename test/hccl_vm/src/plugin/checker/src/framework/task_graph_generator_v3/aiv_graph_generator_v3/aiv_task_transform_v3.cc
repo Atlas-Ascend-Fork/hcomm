@@ -25,6 +25,7 @@
 
 #include "aiv_snapshot_json_loader_v3.h"
 #include "sim_log.h"
+#include "stage_timer.h"
 #include "utils/error_codes.h"
 
 namespace HcclSim {
@@ -77,6 +78,8 @@ namespace TaskGraphGeneratorV3 {
             size_t cpGmLoopSkipCount{0};
             // URMA 计数审计不一致次数：只进日志与汇总，不参与任何判定。
             size_t urmaCountMismatchCount{0};
+            // 各展开阶段耗时/内存记录，展开结束时汇总进 AivGraphGenerateOutputV3。
+            std::vector<StageRecord> stageStats;
         };
 
         struct SetWaitKey {
@@ -397,8 +400,8 @@ namespace TaskGraphGeneratorV3 {
             return HCCL_E_PARA;
         }
 
-        HcclResult
-        AppendRuntimeTask(AivLaunchContext& ctx, const AivRuntimeTaskV3& task, uint64_t order, NodeId& nodeId)
+        HcclResult AppendRuntimeTask(
+            AivLaunchContext& ctx, const AivRuntimeTaskV3& task, uint32_t pipe, uint64_t order, NodeId& nodeId)
         {
             std::unique_ptr<TaskNode> node = TranslateAivRuntimeTask(task);
             if (node == nullptr) {
@@ -412,8 +415,11 @@ namespace TaskGraphGeneratorV3 {
             }
 
             const DeviceId taskDeviceId = task.deviceId == INVALID_DEVICE_ID ? ctx.snapshot.deviceId : task.deviceId;
+            // pipe 一律以任务实际所在的 FIFO 链为准(listPipe):queueId 从该 pipe 派生,
+            // 保证“同 queueId 必然同链”,内存冲突校验的同队列剪枝才有依据。
+            // 快照缺失 curPipe 时采用 listPipe 回填(视为该链任务),语义与链归属一致。
             const TaskPosition position = MakeAivPosition(
-                taskDeviceId, task.rankId, ctx.placeholder->GetLaunchIdx(), task.blockId, task.curPipe, task.taskId,
+                taskDeviceId, task.rankId, ctx.placeholder->GetLaunchIdx(), task.blockId, pipe, task.taskId,
                 ctx.placeholder->GetOperatorId(), ctx.storage, ctx.placeholder->GetPosition());
             HcclResult ret = ctx.graph->AppendGeneratedNode(std::move(node), position, nodeId);
             if (ret != HCCL_SUCCESS) {
@@ -426,13 +432,24 @@ namespace TaskGraphGeneratorV3 {
         }
 
         HcclResult AppendPipeTasks(
-            AivLaunchContext& ctx, const std::vector<AivRuntimeTaskV3>& tasks, NodeId headNodeId, uint64_t& order,
-            std::vector<NodeId>& tailNodes)
+            AivLaunchContext& ctx, const std::vector<AivRuntimeTaskV3>& tasks, uint32_t listPipe, NodeId headNodeId,
+            uint64_t& order, std::vector<NodeId>& tailNodes)
         {
             NodeId prevNodeId = INVALID_NODE_ID;
             for (const auto& task : tasks) {
+                // 一致性校验:快照明确给出 curPipe 时必须与所在数组(链)一致,否则 queueId 与
+                // 实际 FIFO 链会错位,破坏“同 queueId 必然同链”的剪枝前提,直接拒绝该快照。
+                if (IsValidPipe(task.curPipe) && task.curPipe != listPipe) {
+                    HCCL_VM_ERROR(
+                        "{} AIV task curPipe does not match its pipe task array, rankId={}, launchId={}, "
+                        "taskId={}, curPipe={}, arrayPipe={}, snapshotFile={}",
+                        MakeErrorCodeText(ErrorCode::GRAPH_SNAPSHOT_MISMATCH), ctx.placeholder->GetDeviceId(),
+                        ctx.placeholder->GetLaunchIdx(), task.taskId, task.curPipe, listPipe, ctx.snapshot.filePath);
+                    return HCCL_E_PARA;
+                }
+                const uint32_t effectivePipe = IsValidPipe(task.curPipe) ? task.curPipe : listPipe;
                 NodeId currNodeId = INVALID_NODE_ID;
-                HcclResult ret = AppendRuntimeTask(ctx, task, order++, currNodeId);
+                HcclResult ret = AppendRuntimeTask(ctx, task, effectivePipe, order++, currNodeId);
                 if (ret != HCCL_SUCCESS) {
                     return ret;
                 }
@@ -660,15 +677,16 @@ namespace TaskGraphGeneratorV3 {
         {
             uint64_t order = 0;
             for (const auto& block : ctx.snapshot.blocks) {
-                HcclResult ret = AppendPipeTasks(ctx, block.scalarTasks, ctx.headNodeId, order, tailNodes);
+                // listPipe 显式传入:任务 queueId 一律从实际所在链派生,不依赖快照自带的 curPipe。
+                HcclResult ret = AppendPipeTasks(ctx, block.scalarTasks, PIPE_S, ctx.headNodeId, order, tailNodes);
                 if (ret != HCCL_SUCCESS) {
                     return ret;
                 }
-                ret = AppendPipeTasks(ctx, block.mte2Tasks, ctx.headNodeId, order, tailNodes);
+                ret = AppendPipeTasks(ctx, block.mte2Tasks, PIPE_MTE2, ctx.headNodeId, order, tailNodes);
                 if (ret != HCCL_SUCCESS) {
                     return ret;
                 }
-                ret = AppendPipeTasks(ctx, block.mte3Tasks, ctx.headNodeId, order, tailNodes);
+                ret = AppendPipeTasks(ctx, block.mte3Tasks, PIPE_MTE3, ctx.headNodeId, order, tailNodes);
                 if (ret != HCCL_SUCCESS) {
                     return ret;
                 }
@@ -850,6 +868,57 @@ namespace TaskGraphGeneratorV3 {
                 count += channel.tasks.size();
             }
             return count;
+        }
+
+        // URMA 边界任务（CommitStart/CommitEnd/DrainStart/DrainEnd）的合计计数标签。
+        // 展开分析时关心"哪种任务有多少、能否合并"，这里按运行时任务类型给出全量计数。
+        std::string DescribeSnapshotTaskTypeCounts(const AivRuntimeTaskSnapshotV3& snapshot)
+        {
+            std::map<AivRuntimeTaskTypeV3, size_t> typeCounts;
+            size_t scalarCount = 0;
+            size_t mte2Count = 0;
+            size_t mte3Count = 0;
+            auto collect = [&typeCounts](const std::vector<AivRuntimeTaskV3>& tasks) {
+                for (const auto& task : tasks) {
+                    ++typeCounts[task.taskType];
+                }
+            };
+            for (const auto& block : snapshot.blocks) {
+                scalarCount += block.scalarTasks.size();
+                mte2Count += block.mte2Tasks.size();
+                mte3Count += block.mte3Tasks.size();
+                collect(block.scalarTasks);
+                collect(block.mte2Tasks);
+                collect(block.mte3Tasks);
+            }
+            for (const auto& channel : snapshot.urmaChannels) {
+                collect(channel.tasks);
+            }
+
+            auto countOf = [&typeCounts](AivRuntimeTaskTypeV3 type) {
+                const auto iter = typeCounts.find(type);
+                return iter == typeCounts.end() ? 0U : iter->second;
+            };
+            const size_t urmaBoundaryCount
+                = countOf(AivRuntimeTaskTypeV3::COMMIT_START) + countOf(AivRuntimeTaskTypeV3::COMMIT_END)
+                  + countOf(AivRuntimeTaskTypeV3::DRAIN_START) + countOf(AivRuntimeTaskTypeV3::DRAIN_END);
+
+            std::ostringstream os;
+            os << "blockCount=" << snapshot.blocks.size() << ", pipeTasks=[scalar=" << scalarCount
+               << ",mte2=" << mte2Count << ",mte3=" << mte3Count << "]"
+               << ", urmaChannelCount=" << snapshot.urmaChannels.size()
+               << ", memCopy=" << countOf(AivRuntimeTaskTypeV3::MEM_COPY)
+               << ", reduce=" << countOf(AivRuntimeTaskTypeV3::REDUCE)
+               << ", compute=" << countOf(AivRuntimeTaskTypeV3::COMPUTE)
+               << ", setFlag=" << countOf(AivRuntimeTaskTypeV3::SET_FLAG)
+               << ", waitFlag=" << countOf(AivRuntimeTaskTypeV3::WAIT_FLAG)
+               << ", pipeBarrier=" << countOf(AivRuntimeTaskTypeV3::PIPE_BARRIER)
+               << ", syncAll=" << countOf(AivRuntimeTaskTypeV3::SYNC_ALL)
+               << ", sendFlag=" << countOf(AivRuntimeTaskTypeV3::SEND_FLAG)
+               << ", recvFlag=" << countOf(AivRuntimeTaskTypeV3::RECV_FLAG)
+               << ", transValue=" << countOf(AivRuntimeTaskTypeV3::TRANS_VALUE)
+               << ", urmaBoundary=" << urmaBoundaryCount;
+            return os.str();
         }
 
         uint32_t FindMaxTaskId(const AivRuntimeTaskSnapshotV3& snapshot)
@@ -2273,87 +2342,139 @@ namespace TaskGraphGeneratorV3 {
             // Task JSON filenames are keyed by physical device id. The JSON payload
             // still carries the logical communicator rank for task semantics.
             const DeviceId deviceId = aivGraph->GetDeviceId();
-            HcclResult ret
-                = loader.LoadByDeviceAndLaunch(deviceId, aivGraph->GetLaunchIdx(), ctx.snapshot, errorMessage);
-            if (ret != HCCL_SUCCESS) {
-                HCCL_VM_ERROR(
-                    "{} Failed to load the AIV runtime snapshot file, deviceId={}, launchId={}, "
-                    "ret={}, loaderMessage={}",
-                    MakeErrorCodeText(ErrorCode::GRAPH_RESOURCE_NOT_FOUND), deviceId, aivGraph->GetLaunchIdx(),
-                    static_cast<uint32_t>(ret), errorMessage);
-                return ret;
+            HcclResult ret = HCCL_SUCCESS;
+            // 逐图明细走 DEBUG（防止多 launch 刷屏）并写入 stageStats 供跨图汇总；
+            // 汇总结果由 ExpandAivSubGraphs 以 INFO 输出。
+            StageTimerOptions stageOptions;
+            stageOptions.infoLevel = false;
+            stageOptions.logPrefix = "AIV expand stage finished";
+            stageOptions.sink = &ctx.stageStats;
+            {
+                StageTimer stageTimer("LoadSnapshot", stageOptions);
+                ret = loader.LoadByDeviceAndLaunch(deviceId, aivGraph->GetLaunchIdx(), ctx.snapshot, errorMessage);
+                if (ret != HCCL_SUCCESS) {
+                    HCCL_VM_ERROR(
+                        "{} Failed to load the AIV runtime snapshot file, deviceId={}, launchId={}, "
+                        "ret={}, loaderMessage={}",
+                        MakeErrorCodeText(ErrorCode::GRAPH_RESOURCE_NOT_FOUND), deviceId, aivGraph->GetLaunchIdx(),
+                        static_cast<uint32_t>(ret), errorMessage);
+                    return ret;
+                }
+                ret = ValidateSnapshot(ctx);
+                if (ret != HCCL_SUCCESS) {
+                    return ret;
+                }
+                ret = UpdateAivBufferSize(ctx.snapshot.ubBufferSize, "ubBufferSize", ctx, g_checkerAivUbBufferSize);
+                if (ret != HCCL_SUCCESS) {
+                    return ret;
+                }
+                ret = UpdateAivBufferSize(
+                    ctx.snapshot.aivCommInfoSize, "aivCommInfoSize", ctx, g_checkerAivCommInfoSize);
+                if (ret != HCCL_SUCCESS) {
+                    return ret;
+                }
+                ctx.taskJsonTotalTaskCount = CountAivSnapshotTasks(ctx.snapshot);
+                stageTimer.SetExtra(DescribeSnapshotTaskTypeCounts(ctx.snapshot));
             }
-            ret = ValidateSnapshot(ctx);
-            if (ret != HCCL_SUCCESS) {
-                return ret;
-            }
-            ret = UpdateAivBufferSize(ctx.snapshot.ubBufferSize, "ubBufferSize", ctx, g_checkerAivUbBufferSize);
-            if (ret != HCCL_SUCCESS) {
-                return ret;
-            }
-            ret = UpdateAivBufferSize(ctx.snapshot.aivCommInfoSize, "aivCommInfoSize", ctx, g_checkerAivCommInfoSize);
-            if (ret != HCCL_SUCCESS) {
-                return ret;
-            }
-            ctx.taskJsonTotalTaskCount = CountAivSnapshotTasks(ctx.snapshot);
             const uint32_t maxTaskId = FindMaxTaskId(ctx.snapshot);
             ctx.nextSyntheticTaskId = maxTaskId == std::numeric_limits<uint32_t>::max() ?
                                           std::numeric_limits<uint32_t>::max() :
                                           maxTaskId + 1U;
 
             const TaskPosition basePosition = aivGraph->GetPosition();
-            ret = graph->AppendGeneratedNode(
-                std::make_unique<TaskStart>(BoundaryType::AIV_SUB_GRAPH), basePosition, ctx.headNodeId);
-            if (ret != HCCL_SUCCESS) {
-                return ret;
-            }
-            ctx.internalNodeIds.push_back(ctx.headNodeId);
-
             std::vector<NodeId> tailNodes;
-            ret = BuildPipeSkeleton(ctx, tailNodes);
-            if (ret != HCCL_SUCCESS) {
-                return ret;
+            {
+                StageTimer stageTimer("BuildPipeSkeleton", stageOptions);
+                ret = graph->AppendGeneratedNode(
+                    std::make_unique<TaskStart>(BoundaryType::AIV_SUB_GRAPH), basePosition, ctx.headNodeId);
+                if (ret != HCCL_SUCCESS) {
+                    return ret;
+                }
+                ctx.internalNodeIds.push_back(ctx.headNodeId);
+                ret = BuildPipeSkeleton(ctx, tailNodes);
+                if (ret != HCCL_SUCCESS) {
+                    return ret;
+                }
+                stageTimer.SetExtra(
+                    "skeletonNodes=" + std::to_string(ctx.internalNodeIds.size())
+                    + ", jsonTasks=" + std::to_string(ctx.taskJsonTotalTaskCount));
             }
-            // URMA channel 虚拟流：先建链，再补 commit/drain 边。
-            uint64_t urmaOrder = ctx.taskIdToNode.size();
-            ret = BuildUrmaChannelSkeleton(ctx, urmaOrder);
-            if (ret != HCCL_SUCCESS) {
-                return ret;
+            {
+                // URMA channel 虚拟流：先建链，再补 commit/drain 边。
+                StageTimer stageTimer("BuildUrmaChannel", stageOptions);
+                const size_t nodeCountBeforeUrma = ctx.internalNodeIds.size();
+                uint64_t urmaOrder = ctx.taskIdToNode.size();
+                ret = BuildUrmaChannelSkeleton(ctx, urmaOrder);
+                if (ret != HCCL_SUCCESS) {
+                    return ret;
+                }
+                ret = LinkUrmaBoundaries(ctx);
+                if (ret != HCCL_SUCCESS) {
+                    return ret;
+                }
+                stageTimer.SetExtra(
+                    "urmaChannelCount=" + std::to_string(ctx.snapshot.urmaChannels.size())
+                    + ", urmaNodes=" + std::to_string(ctx.internalNodeIds.size() - nodeCountBeforeUrma));
             }
-            ret = LinkUrmaBoundaries(ctx);
-            if (ret != HCCL_SUCCESS) {
-                return ret;
+            {
+                StageTimer stageTimer("AddSetWaitFlagEdges", stageOptions);
+                ret = AddSetWaitFlagEdges(ctx);
+                if (ret != HCCL_SUCCESS) {
+                    return ret;
+                }
+                stageTimer.SetExtra("setWaitEdgeCount=" + std::to_string(ctx.setWaitEdgeCount));
             }
-            ret = AddSetWaitFlagEdges(ctx);
-            if (ret != HCCL_SUCCESS) {
-                return ret;
+            {
+                StageTimer stageTimer("MergeCpGMLoops", stageOptions);
+                ret = MergeCpGM2GMLoops(ctx);
+                if (ret != HCCL_SUCCESS) {
+                    return ret;
+                }
+                stageTimer.SetExtra(
+                    "loopMergeCount=" + std::to_string(ctx.cpGmLoopMergeCount)
+                    + ", mergedIterationCount=" + std::to_string(ctx.cpGmMergedIterationCount)
+                    + ", mergedOriginalNodes=" + std::to_string(ctx.cpGmMergedOriginalNodeCount)
+                    + ", generatedNodes=" + std::to_string(ctx.cpGmGeneratedNodeCount)
+                    + ", inactiveNodes=" + std::to_string(ctx.cpGmInactiveNodeCount)
+                    + ", dagNodesBeforeMerge=" + std::to_string(ctx.dagNodeCountBeforeCpGmMerge)
+                    + ", dagNodesAfterMerge=" + std::to_string(ctx.dagNodeCountAfterCpGmMerge));
             }
-            ret = MergeCpGM2GMLoops(ctx);
-            if (ret != HCCL_SUCCESS) {
-                return ret;
+            {
+                StageTimer stageTimer("MergePipeBarrierGroups", stageOptions);
+                ret = MergePipeBarrierGroups(ctx);
+                if (ret != HCCL_SUCCESS) {
+                    return ret;
+                }
+                stageTimer.SetExtra("pipeBarrierMergeCount=" + std::to_string(ctx.pipeBarrierMergeCount));
             }
-            ret = MergePipeBarrierGroups(ctx);
-            if (ret != HCCL_SUCCESS) {
-                return ret;
-            }
-            ret = MergeSyncAllGroups(ctx);
-            if (ret != HCCL_SUCCESS) {
-                return ret;
+            {
+                StageTimer stageTimer("MergeSyncAllGroups", stageOptions);
+                ret = MergeSyncAllGroups(ctx);
+                if (ret != HCCL_SUCCESS) {
+                    return ret;
+                }
+                stageTimer.SetExtra("syncAllMergeCount=" + std::to_string(ctx.syncAllMergeCount));
             }
 
-            ret = graph->AppendGeneratedNode(
-                std::make_unique<TaskEnd>(BoundaryType::AIV_SUB_GRAPH), basePosition, ctx.endNodeId);
-            if (ret != HCCL_SUCCESS) {
-                return ret;
-            }
-            ctx.internalNodeIds.push_back(ctx.endNodeId);
-            ret = ConnectCurrentTailsToEnd(ctx);
-            if (ret != HCCL_SUCCESS) {
-                return ret;
-            }
-            ret = ReconnectPlaceholder(ctx);
-            if (ret != HCCL_SUCCESS) {
-                return ret;
+            {
+                StageTimer stageTimer("FinalizeSubGraph", stageOptions);
+                ret = graph->AppendGeneratedNode(
+                    std::make_unique<TaskEnd>(BoundaryType::AIV_SUB_GRAPH), basePosition, ctx.endNodeId);
+                if (ret != HCCL_SUCCESS) {
+                    return ret;
+                }
+                ctx.internalNodeIds.push_back(ctx.endNodeId);
+                ret = ConnectCurrentTailsToEnd(ctx);
+                if (ret != HCCL_SUCCESS) {
+                    return ret;
+                }
+                ret = ReconnectPlaceholder(ctx);
+                if (ret != HCCL_SUCCESS) {
+                    return ret;
+                }
+                stageTimer.SetExtra(
+                    "internalNodeCount=" + std::to_string(ctx.internalNodeIds.size())
+                    + ", inactiveNodeCount=" + std::to_string(ctx.inactiveNodeIds.size()));
             }
 
             output.internalNodeCount += ctx.internalNodeIds.size();
@@ -2368,6 +2489,12 @@ namespace TaskGraphGeneratorV3 {
             output.cpGmMergedOriginalNodeCount += ctx.cpGmMergedOriginalNodeCount;
             output.cpGmGeneratedNodeCount += ctx.cpGmGeneratedNodeCount;
             output.cpGmInactiveNodeCount += ctx.cpGmInactiveNodeCount;
+            // 分阶段耗时/内存汇总：跨图累计，供 ExpandAivSubGraphs 打汇总日志定位热点阶段。
+            for (const StageRecord& record : ctx.stageStats) {
+                AivStageSummaryV3& summary = output.stageSummaries[record.stage];
+                summary.totalNs += record.costNs;
+                summary.peakHwmKb = std::max(summary.peakHwmKb, record.hwmKb);
+            }
             return HCCL_SUCCESS;
         }
 
@@ -2587,7 +2714,9 @@ namespace TaskGraphGeneratorV3 {
 
         const std::string snapshotFileHint
             = input.aivGraphs.empty() ? "aiv_snapshot_unavailable" : "multiple_aiv_snapshots";
+        const auto flagMatchStart = AivExpandClock::now();
         HcclResult ret = MatchSendRecvFlagEdges(input.graph, snapshotFileHint, output.sendRecvEdgeCount);
+        output.flagMatchNs = ElapsedNs(flagMatchStart, AivExpandClock::now());
         output.expandNs = ElapsedNs(start, AivExpandClock::now());
         return ret;
     }

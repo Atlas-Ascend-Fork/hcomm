@@ -69,6 +69,12 @@ void CalcInputOutputSize(
     uint64_t& outputSize, RankId myRank, RankId srcRank, RankId dstRank, VDataDesTagInner vDataDes,
     All2AllDataDesTagInner all2AllDataDes)
 {
+    // Barrier 无用户输入输出；内部归约使用的临时数据不计入算子数据量。
+    if (opType == HCCL_CMD_BARRIER) {
+        inputSize = 0;
+        outputSize = 0;
+        return;
+    }
     uint32_t unitSize = 0;
     if (!IsAllToAllSeries(opType) && opType != HcclCMDType::HCCL_CMD_REDUCE_SCATTER_V
         && opType != HcclCMDType::HCCL_CMD_ALLGATHER_V) {

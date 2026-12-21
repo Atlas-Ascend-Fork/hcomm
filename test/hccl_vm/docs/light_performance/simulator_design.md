@@ -355,7 +355,7 @@ python3 dump_graph.py hccl_vm_install/data/hccl_vm_data.db [--html] [--no-sim]
 | `--config` | 时延标定配置（第 7.2 节格式，单位 us/GBps；缺省用内置默认值。带宽规格权威在 device yaml bandwidth 段，JSON 显式带宽字段仅作覆盖/legacy 兼容） |
 | `--bw-profile` | 带宽利用率配置（缺省利用率为 100%） |
 | `--device-spec-dir` | device yaml 目录覆盖（缺省自动定位 `<installRoot>/config/device`，源码树回退 `asset/cluster_model/config/device`，见 7.2 节"端口带宽派生"） |
-| `--jetty-num` | 覆盖 db 解析的 UB 多 channel（jetty）数，用于多 jetty 利用率折算（缺省按"db 实际建链值（`RaJetty`/`ccuChannels`）优先，`opDetails.ubMultiChannelNum` 兜底"逐算子解析，见 7.2 节） |
+| `--jetty-num` | 覆盖 db 解析的 UB 多 channel（jetty）数，用于多 jetty 利用率折算（缺省按"db 实际值（任务 jettyId 命中 > `RaJetty` > `ccuChannels`）优先，`opDetails.ubMultiChannelNum` 仅旧库兜底；现代 db 无多 jetty 证据时按单 jetty 折算并告警"逐算子解析，见 7.2 节） |
 | `--soc-version` / `--port-type` | 覆盖 db 落库的芯片版本 / 端口类型（soc_version 匹配 device yaml；port_type 为速率表宽度键，见 7.2 节） |
 | `--ranktable` | 拓扑文件，用于 eid → 物理端口解析（缺省取 db 同目录 `ranktable.json`；存在走网任务且无拓扑时**跳过仿真仅 dump**） |
 | `--device` | 单 rank 成图的目标设备（deviceId）；缺省取 opDetails 中首个设备，仅当 db 含多设备数据时需要 |
@@ -419,8 +419,9 @@ hccl_vm_install/plugin/light_performance/
   （`RankEidMap` 表，4.7 节）、`Server.port_type` / `Device.soc_version`
   （device yaml 匹配与端口带宽派生）、**per-device 端口角色**（`Link.type` +
   `EndPointPortMapping` + `Port` join，`load_port_roles`，直连/clos 判定供
-  速率表派生，7.2 节）、**实际 jetty 数**（`RaJetty`/`RaContext`/`EndPoint` 表，
-  多 jetty 折算的主数据源，见 7.2 节）。均为可选，缺失时各自回退。
+  速率表派生，7.2 节）、**实际 jetty 数兜底通路**（`RaJetty`/`RaContext`/`EndPoint`
+  表，任务 meta 无 jetty/eid 时兜底，主数据源为走网任务 jettyId 命中，见 7.2 节）。
+  均为可选，缺失时各自回退。
 
 ### 4.2 表清单与关联模型
 
@@ -429,7 +430,7 @@ light_performance 消费的表如下：
 
 | 表 | 主键/关联 | 内容 | 用途 |
 |----|----------|------|------|
-| `opDetails` | `id`；`pid`→opTask 表名 | 每算子每 rank 一行：pid/deviceId/rankId/commId/opIter/syncIter/streamId(主流)/root/rankSize/srcRank/dstRank + `opDetail` BLOB（算子参数）+ `algorithmName`（算法选择结果，DFX 劫持/日志双路径截取回填，见下方注）+ `ubMultiChannelNum`（UB 多 channel/jetty 数，proxy level0 桩取环境变量 `HCCL_UB_MULTI_CHANNEL_NUM` 落库，未配置/非法为 1；为**业务配置意图**，折算时以 db 实际建链值优先、本列兜底，见 7.2 节多 jetty 折算） | 算子分组、主流识别、算子参数、算法选择结果、带宽利用率折算 |
+| `opDetails` | `id`；`pid`→opTask 表名 | 每算子每 rank 一行：pid/deviceId/rankId/commId/opIter/syncIter/streamId(主流)/root/rankSize/srcRank/dstRank + `opDetail` BLOB（算子参数）+ `algorithmName`（算法选择结果，DFX 劫持/日志双路径截取回填，见下方注）+ `ubMultiChannelNum`（UB 多 channel/jetty 数，proxy level0 桩取环境变量 `HCCL_UB_MULTI_CHANNEL_NUM` 落库，未配置/非法为 1；为**业务配置意图**，折算时以 db 实际值（任务 jettyId 命中 > RaJetty > ccuChannels）优先、本列仅旧库兜底，见 7.2 节多 jetty 折算） | 算子分组、主流识别、算子参数、算法选择结果、带宽利用率折算 |
 | `opMemInfo` | `opDetailId` → opDetails.id | input/output/ccl 三段内存的地址与大小 | 方向判定（第 5.5 节）、数据量校验 |
 | `opTask_P_<pid>` | `opDetailId` → opDetails.id | SQE 任务队列：deviceId/streamId/taskType/isDone + `opTaskMeta` BLOB | **成图主输入** |
 | `ccuChannels` | `(deviceId, dieId, channelId)` | CCU 通道：src/dst 的 die/device/rank + leid/reid(16B EID) + protocol + jettyNum + jettyId 数组 | CCU 通道 → 对端/jetty 映射（第 6 章） |
@@ -644,7 +645,7 @@ class OpExecutionGroup:          # 一个算子实例（单 rank 视角：仅目
     channels: dict[tuple, ChannelInfo]   # (srcDev, srcDie, channelId) → 通道信息
     instr_space: dict[tuple, list[bytes]]# (deviceId, dieId) → 32B 指令列表
     algorithm_name: str          # 算法选择结果（opDetails.algorithmName，DFX/日志双路径截取回填；旧库空串）
-    ub_multi_channel_num: int    # UB 多 channel（jetty）数 env 落库值（opDetails.ubMultiChannelNum；旧库/零值按 1）；仅配置意图，折算以 db 实际建链值优先（7.2 节）
+    ub_multi_channel_num: int    # UB 多 channel（jetty）数 env 落库值（opDetails.ubMultiChannelNum；旧库/零值按 1）；仅配置意图，折算以 db 实际值（任务 jettyId 命中优先）为准、本值仅旧库兜底（7.2 节）
     send_count / recv_count: int # 收发两侧元素数（V2 布局算子；V1 与 count 一致）
     send_data_type / recv_data_type: int # 收发两侧数据类型（同上）
 
@@ -1762,23 +1763,43 @@ jetty 数折算成 `profile_low` 表的整体抬升：
 util'(size) = min(1.0, util(size) + (n - 1) × jetty_utilization_step)
 ```
 
-- `n` 逐算子解析，优先级 **CLI > db 实际建链值 > env 落库值**
+- `n` 逐算子解析，优先级 **CLI > db 实际值 > env 落库值**
   （`db_reader.resolve_group_jetty_num`）：
   - **db 实际值（主数据源）**：env 只是业务配置意图，hcomm 实际是否按多 jetty
     建链取决于展开模式/算法路径——配置了 `HCCL_UB_MULTI_CHANNEL_NUM` 但实际仍
-    "一 channel 一 jetty"时，按 env 折算会偏乐观。实际值两条通路（均为 proxy
-    实际落库结果，取算子涉及的 eid 对/通道中的**最小值**，保守不高估）：
-    - AICPU 模式：runnerdb（`hccl_sim.db`）`RaJetty` 表，按"本端 eid（ctx →
+    "一 channel 一 jetty"时，按 env 折算会偏乐观。实际值三条通路（均为 proxy
+    实际落库结果，按优先级取第一个有结果的，多 eid 对/通道取**最小值**，
+    保守不高估）：
+    - **任务通路（主数据源，AICPU/CCU 通用）**：`resolve_task_jetty_num`，
+      走网任务 meta 按 `(lc_eid, rm_eid)` 对聚合命中的 **distinct jetty_id**
+      数——多 channel 下同一 eid 对 N 条并行 channel 表现为 N 个不同
+      jetty_id。这是"实际流程是否用了多 jetty、用了几条"的第一手证据
+      （与 checker 按 `task.jettyId` 命中 dump `ChannelData.jettyId[]` 的口径
+      同源），芯片无关：不依赖 RaJetty 的 bind 状态（真实建链路径不调
+      `RaCtxQpBind`，`peer_jetty_handle` 恒 0），也不依赖 eid 注册语义
+      （A6 设备级聚合 eid 与任务逐对端 eid 不一致）；死 jetty 不会被任务
+      命中，天然排除通信域销毁重建的死行。仅 runnerdb 可得时启用（旧库
+      维持 env 兜底兼容行为）；
+    - **RaJetty 通路（兜底，任务 meta 无 jetty/eid 时）**：runnerdb
+      （`hccl_sim.db`）`RaJetty` 表，按"本端 eid（ctx →
       `RaContext.endpoint_id` → `EndPoint.eid`）→ 对端 eid（`peer_endpoint_id`）"
-      聚合 `mode=3`（USER_CTL_NORMAL）jetty 行数（`load_pair_jetty_counts`，
-      口径同 dump 侧 `CreateJettyInfo`）；排除未回填归属（`peer_endpoint_id=0`）
-      与未连接/已销毁（`peer_jetty_handle=0`）行。算子组的 eid 对从 SQE 任务
-      meta 的 `lcEid`/`rmEid` 与 ccuChannels 的 leid/reid 收集；
-    - CCU 模式：`ccuChannels.jettyNum`（hcomm AddChannel 命令实际下发的每
-      channel jetty 列表），按任务 `jettyId` 命中在用通道后取 `len(jettyId[])`；
-  - **env 兜底**：实际值不可得（旧库无 `RaJetty` 表/算子无走网任务且无通道
-    数据）时回退 `opDetails.ubMultiChannelNum`（proxy level0 桩读环境变量落库，
-    4.2 节）；两者都可得且不一致时以实际值为准并打 `[JETTY][WARN]`；
+      聚合 `mode=3`（USER_CTL_NORMAL）且归属已回填（`peer_endpoint_id≠0`）的
+      jetty 行数（`load_pair_jetty_counts`，口径同 dump 侧 `CreateJettyInfo`）。
+      **不按 `peer_jetty_handle` 过滤**：该字段仅 `QpBind` 写入/`QpUnbind`
+      清 0，真实建链路径两者均不调用（恒 0），`QpDestroy` 亦为纯软删不清该
+      字段——按其过滤会排除全部活行且防不住死行。注意 A6（UBOE/clos）eid
+      为设备级聚合，eid 对与 rank 对不一一对应，本通路在该类拓扑下可能
+      匹配不到算子组 eid 对，仅作兜底；
+    - **CCU 通道通路**：`ccuChannels.jettyNum`（hcomm AddChannel 命令实际下发的
+      每 channel jetty 列表），按任务 `jettyId` 命中在用通道后取 `len(jettyId[])`；
+  - **空证据语义**：现代 db（RaJetty 表可得或有 CCU 通道数据）且本组有走网
+    任务、但三条通路均无多 jetty 证据时，按 `n=1` 折算（不抬升）并打
+    `[JETTY][WARN]`——"看不到多 jetty"即按单 jetty 保守处理，不再静默回退
+    env 引入偏乐观；
+  - **env 兜底**：仅旧库（`hccl_sim.db`/表/列缺失）或本组无走网任务（折算
+    无消费方）时回退 `opDetails.ubMultiChannelNum`（proxy level0 桩读环境变量
+    落库，4.2 节）；实际值与 env 都可得且不一致时以实际值为准并打
+    `[JETTY][WARN]`；
   - `n ≤ 1`（未配置/非法回落 1，且实际即单 jetty）时直接用原表，不做抬升；
 - `jetty_utilization_step` 取值范围 `[0.0109, 0.044]`，缺省取中值 `0.02745`，
   由 device yaml `bandwidth.utilization` 配置（原 `bw_profile.json`；越界打
@@ -2035,9 +2056,10 @@ SQE 邻居与 queue 串行情况生成）——首相位 8 单元并发（7 个�
   "channel/端口总数据量"标定（2026-12-11 方案 C，规格见
   `docs/superpowers/specs/2026-12-10-utilization-sum-lookup-design.md`）。
 - **profile_low 表已按 jetty 数折算**：查表前 pipeline 已用
-  `SimConfig.for_jetty_num(n)` 生成 config 副本，`n` 按"db 实际建链值
-  （`RaJetty`/`ccuChannels`）优先、`opDetails.ubMultiChannelNum`（env
-  `HCCL_UB_MULTI_CHANNEL_NUM`）兜底"逐算子解析，多 jetty（`n>1`）时表值整体
+  `SimConfig.for_jetty_num(n)` 生成 config 副本，`n` 按"db 实际值（任务
+  jettyId 命中 > `RaJetty` > `ccuChannels`）优先、`opDetails.ubMultiChannelNum`
+  （env `HCCL_UB_MULTI_CHANNEL_NUM`）仅旧库兜底；现代 db 无多 jetty 证据时
+  按单 jetty 折算并告警"逐算子解析，多 jetty（`n>1`）时表值整体
   抬升，管理器本身不感知 jetty（7.2 节"多 jetty 折算"）。
 - 有效带宽 = `(总带宽 / N) × 利用率(sum_remaining 或 sum_original, N)`；计算
   最早完成时间，timeout 结算进度；有加入/完成时重算。

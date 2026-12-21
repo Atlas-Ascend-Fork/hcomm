@@ -283,7 +283,7 @@ TEST_F(DeviceSqeParseTest, ParseDavidSDMASqe_Memcpy)
     sqe.u.strideMode0.dstAddrLow = 0x2000;
     sqe.u.strideMode0.dstAddrHigh = 0;
 
-    // This will call GetDeviceIdByDevAddr which requires database setup
+    // This will call ResolveTaskAddressLocalOrImported which requires database setup
     // Just verify it doesn't crash
     EXPECT_NO_THROW(ParseDavidSDMASqe(0, &sqe));
 }

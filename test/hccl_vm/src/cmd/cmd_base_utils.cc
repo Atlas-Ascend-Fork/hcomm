@@ -125,7 +125,7 @@ static bool CheckKPoolSizeWithinShmLimit(uint64_t poolSize)
     const uint64_t blockSize = vfs.f_frsize != 0 ? vfs.f_frsize : vfs.f_bsize;
     const uint64_t total = static_cast<uint64_t>(vfs.f_blocks) * blockSize;
     HCCL_VM_INFO(
-        "[HCCL-VM-POOL] check kpoolsize={} bytes, /dev/shm totalsize={} bytes, withinLimit={}", poolSize, total,
+        "[HCCL_VM_POOL] check kpoolsize={} bytes, /dev/shm totalsize={} bytes, withinLimit={}", poolSize, total,
         (poolSize <= total));
     if (poolSize > total) {
         HCCL_VM_ERROR("kpoolsize {} exceeds /dev/shm totalsize {} bytes", poolSize, total);
@@ -583,7 +583,7 @@ HcclVmResult InitHvmEnv(const std::string& configClusterDir, uint32_t level, boo
     // 创建用于Host-Device通信的共享内存
     // 仅校验模式才创建大块复用区 HcclCommPool，须在其它共享内存创建前，仅一次。
     if (checkOnlyMode) {
-        HCCL_VM_INFO("[HCCL-VM-POOL] check-only, poolSize={} bytes", sim::CommPoolPolicy::kPoolSize);
+        HCCL_VM_INFO("[HCCL_VM_POOL] check-only, poolSize={} bytes", sim::CommPoolPolicy::kPoolSize);
         // 检查大小
         if (!CheckKPoolSizeWithinShmLimit(sim::CommPoolPolicy::kPoolSize)) {
             return HcclVmResult::HCCL_SIM_HOST_ERROR_CMD;
@@ -982,7 +982,7 @@ HcclVmResult DestroyCommPoolShm()
 
 HcclVmResult CreateCommPoolShm(uint64_t poolSize)
 {
-    HCCL_VM_INFO("[HCCL-VM-POOL] begin, size={} bytes", poolSize);
+    HCCL_VM_INFO("[HCCL_VM_POOL] begin, size={} bytes", poolSize);
     // 建池前检查大小
     if (!CheckKPoolSizeWithinShmLimit(poolSize)) {
         return HcclVmResult::HCCL_SIM_HOST_ERROR_CMD;
@@ -992,16 +992,16 @@ HcclVmResult CreateCommPoolShm(uint64_t poolSize)
     // 无法区分成因；清掉上次残留后，返回 NULL 就只可能是真失败。
     auto cleanRet = DestroyCommPoolShm();
     if (cleanRet != HcclVmResult::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("[HCCL-VM-POOL] DestroyCommPoolShm before create failed");
+        HCCL_VM_ERROR("[HCCL_VM_POOL] DestroyCommPoolShm before create failed");
         return cleanRet;
     }
 
     void* commPool = sim::MemoryManager::GetInstance().AllocMemByName(sim::CommPoolPolicy::kPoolName, poolSize);
     if (commPool == nullptr) {
-        HCCL_VM_ERROR("[HCCL-VM-POOL] create HcclCommPool failed, size={}", poolSize);
+        HCCL_VM_ERROR("[HCCL_VM_POOL] create HcclCommPool failed, size={}", poolSize);
         return HcclVmResult::HCCL_SIM_HOST_ERROR_CMD;
     }
-    HCCL_VM_INFO("[HCCL-VM-POOL] HcclCommPool created, size={} bytes", poolSize);
+    HCCL_VM_INFO("[HCCL_VM_POOL] HcclCommPool created, size={} bytes", poolSize);
     return HcclVmResult::HCCL_SIM_SUCCESS;
 }
 
@@ -1364,6 +1364,11 @@ HcclVmResult StartHvmCmd()
     };
     if (!clusterName.empty()) {
         childEnvOverrides.emplace_back("HCCL_VM_CLUSTER_NAME", clusterName);
+    }
+    // VM 尚未支持 AICPU 的保序下发，影响 Runner 执行，临时禁用。
+    if (std::getenv("HCCL_AICPU_ORDER_LAUNCH_ENABLE") == nullptr) {
+        HCCL_VM_WARN("env HCCL_AICPU_ORDER_LAUNCH_ENABLE not set, default to 0");
+        childEnvOverrides.emplace_back("HCCL_AICPU_ORDER_LAUNCH_ENABLE", "0");
     }
     // 共置大规格(如 hostdpu): 未显式配置时注入 host 数据面端口 auto, 仅写入子 bash 环境块;
     // 判定与打屏在父进程完成(fork 前), 父进程 environ 不修改。

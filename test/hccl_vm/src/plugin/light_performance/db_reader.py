@@ -57,7 +57,7 @@ CCU_INSTRUCTION_SIZE = 32
 # 后加列旧库可能尚未迁移, 缺失时按 None 处理
 _OP_DETAIL_BASE_COLS = ("id", "deviceId", "rankId", "commId", "opIter",
                         "streamId", "rankSize", "devType", "opDetail")
-_OP_DETAIL_LATE_COLS = ("algorithmName", "ubMultiChannelNum")
+_OP_DETAIL_LATE_COLS = ("algorithmName", "ubMultiChannelNum", "endSeq")
 
 
 class HccLTaskMetaType(IntEnum):
@@ -354,8 +354,8 @@ class OpExecutionGroup:
     algorithm_name: str = ""
     # UB 多 channel (jetty) 数 (OpDetailTab.ubMultiChannelNum, proxy 侧取
     # HCCL_UB_MULTI_CHANNEL_NUM): 1 = 不使能多 jetty; 旧库无该列时按 1 处理。
-    # 仅为业务配置意图: 折算 jetty 数以 db 实际建链值优先 (RaJetty/
-    # CcuChannelTab, 见 resolve_group_jetty_num), 本字段在实际值不可得时兜底
+    # 仅为业务配置意图: 折算 jetty 数以 db 实际值优先 (任务 jettyId 命中 >
+    # RaJetty > CcuChannelTab, 见 resolve_group_jetty_num), 本字段仅旧库兜底
     ub_multi_channel_num: int = 1
     # V2 布局算子 (AllToAll/AllToAllV/AllToAllVC) 的收发两侧元素数与
     # 数据类型; V1 算子与 data_size/data_type 一致
@@ -363,6 +363,11 @@ class OpExecutionGroup:
     recv_count: int = 0
     send_data_type: int = 0
     recv_data_type: int = 0
+    # 完成(出栈)序号 (OpDetailTab.endSeq, 算子桩退栈时按进程内单调序号打标;
+    # 0=未打标/旧库无该列)。opIter 为入栈/开始序, endSeq 为出栈/完成序:
+    # 嵌套 warmup 后开始(opIter 大)、先完成(endSeq 小), 据此识别嵌套关系
+    # (见 drop_collection_ops)
+    end_seq: int = 0
 
 
 def decode_op_task_meta(blob: bytes, row_ref: str = "") -> HcclTaskMetaData:
@@ -837,19 +842,27 @@ def load_pair_jetty_counts(db_path: str,
     """读取 runnerdb (db 同目录 hccl_sim.db) RaJetty 表: (leid_hex, reid_hex) → 实际 jetty 数。
 
     HCCL_UB_MULTI_CHANNEL_NUM 为业务配置意图, hcomm 实际是否按其建链取决于展开
-    模式/算法路径; 本函数给出"实际建链结果"。统计口径与 store_dump_shm_data.cc
-    CreateJettyInfo (AICPU 模式 dump ChannelData.jettyNum 的同源查询) 一致:
-    每 eid 对上 mode=3 (USER_CTL_NORMAL) 的本端 jetty 行数 —— 多 channel 特性下
-    同一对 rank (eid 对) 建 N 条并行 channel (各 1 jetty), 该计数即实际并行 jetty 数。
+    模式/算法路径; 本函数给出"实际建链结果"的兜底通路 (主通路为任务口径
+    resolve_task_jetty_num)。统计口径与 store_dump_shm_data.cc CreateJettyInfo
+    (AICPU 模式 dump ChannelData.jettyNum 的同源查询) 一致: 每 eid 对上 mode=3
+    (USER_CTL_NORMAL) 且归属已回填的本端 jetty 行数 —— 多 channel 特性下同一对
+    rank (eid 对) 建 N 条并行 channel (各 1 jetty), 该计数即实际并行 jetty 数。
 
-    行过滤: peer_endpoint_id 由对端 RaCtxQpImport 回填 (0=未回填, 归属未知);
-    peer_jetty_handle 由 RaCtxQpBind 置为对端行句柄、RaCtxQpDestroy 清 0
-    (0=未连接或已销毁) —— 仅统计在链 jetty。device_id 非空时按本端 endpoint
+    行过滤: peer_endpoint_id 由对端 RaCtxQpImport 回填 (0=未回填, 归属未知)。
+    不按 peer_jetty_handle 过滤: 该字段仅 RaCtxQpBind 写入/RaCtxQpUnbind 清 0,
+    而真实 hcomm AICPU 建链路径不调用 QpBind/QpUnbind (恒 0), RaCtxQpDestroy
+    亦为纯软删不清该字段 —— 按其过滤会排除全部活行且防不住死行; 死行防护由
+    任务口径 (死 jetty 不会被任务命中) 承担。device_id 非空时按本端 endpoint
     所属设备过滤 (RaJetty 全 rank 共库, 行带各 rank 进程的 pid)。
+
+    注意: A6 (UBOE/clos) 的 EndPoint.eid 为设备级聚合, eid 对与 rank 对不一一
+    对应且与任务 meta 的逐对端 eid 不一致, 本通路在该类拓扑下可能匹配不到算子
+    组 eid 对, 仅作兜底。
 
     Returns:
         {(leid_hex, reid_hex): jetty_count}; hccl_sim.db 文件/表/列缺失 (旧库)
-        或读取失败时返回 None (调用方回退 env 落库值)。
+        或读取失败时返回 None (调用方回退 env 落库值); 表存在但无合格行时返回
+        空 dict (现代 db 无建链证据, 调用方按单 jetty 处理)。
     """
     sim_db_path = os.path.join(
         os.path.dirname(os.path.abspath(db_path)), "hccl_sim.db")
@@ -867,8 +880,7 @@ def load_pair_jetty_counts(db_path: str,
                             "actual jetty num unavailable", sorted(missing))
                 return None
             jetty_cols = {r[1] for r in cur.execute("PRAGMA table_info(RaJetty)")}
-            required = {"ctx_handle", "mode", "peer_endpoint_id",
-                        "peer_jetty_handle"}
+            required = {"ctx_handle", "mode", "peer_endpoint_id"}
             if not required <= jetty_cols:
                 logger.info("RaJetty missing column(s) %s (old db), "
                             "actual jetty num unavailable",
@@ -878,8 +890,7 @@ def load_pair_jetty_counts(db_path: str,
                    "JOIN RaContext c ON j.ctx_handle = c.id "
                    "JOIN EndPoint le ON c.endpoint_id = le.id "
                    "JOIN EndPoint re ON j.peer_endpoint_id = re.id "
-                   "WHERE j.mode = ? AND j.peer_endpoint_id != 0 "
-                   "AND j.peer_jetty_handle != 0")
+                   "WHERE j.mode = ? AND j.peer_endpoint_id != 0")
             params: list = [JETTY_MODE_USER_CTL_NORMAL]
             if device_id is not None:
                 sql += " AND le.device_id = ?"
@@ -900,20 +911,59 @@ def load_pair_jetty_counts(db_path: str,
         return None
 
 
+def resolve_task_jetty_num(group) -> Optional[int]:
+    """从算子组走网任务 meta 解析实际并行 jetty 数 (折算主数据源)。
+
+    按 (lc_eid, rm_eid) 对聚合任务命中的 distinct jetty_id 数: 多 channel 特性
+    下同一对 rank 间 N 条并行 channel (各 1 jetty) 在任务 meta 中表现为同一
+    eid 对上 N 个不同 jetty_id。这是"实际流程是否用了多 jetty、用了几条"的
+    第一手证据 (与 checker 消费 dump ChannelData.jettyId 数组按 task.jettyId
+    命中的口径同源), 芯片无关: 不依赖 RaJetty 的 bind 状态 (真实建链路径不调
+    RaCtxQpBind, peer_jetty_handle 恒 0), 也不依赖 eid 注册语义 (A6 设备级
+    聚合 eid 与任务逐对端 eid 不一致)。死 jetty 不会被任务命中, 天然排除
+    通信域销毁重建留下的死行。
+
+    跳过 jetty_id 无效 (None/JETTY_INVALID) 或 eid 全零 (未解析) 的任务;
+    取各 eid 对计数的最小值 (保守口径, 折算整体抬升不高估)。无有效任务时
+    返回 None (调用方继续 RaJetty/CCU 通道兜底通路)。
+    """
+    pair_jetties: dict = {}
+    for task in group.tasks:
+        meta = task.meta
+        if meta.jetty_id in (None, JETTY_INVALID):
+            continue
+        lc_eid = bytes(meta.lc_eid or b"")
+        rm_eid = bytes(meta.rm_eid or b"")
+        if not (any(lc_eid) and any(rm_eid)):
+            continue
+        pair_jetties.setdefault((lc_eid.hex(), rm_eid.hex()), set()).add(
+            meta.jetty_id)
+    if not pair_jetties:
+        return None
+    return min(len(ids) for ids in pair_jetties.values())
+
+
 def resolve_actual_jetty_num(group, pair_counts: Optional[dict]) -> Optional[int]:
     """从算子组视角解析"实际使用的并行 jetty 数" (多 jetty 折算用)。
 
     取该组涉及的 eid 对/通道计数中的最小值 (保守口径: 折算把 profile_low 整体
-    抬升, 而实际 jetty 数可能逐对端不同, 取最小不高估)。两条数据通路均为 proxy
-    实际落库结果 (非 env):
-      - RaJetty 通路 (AICPU 模式): pair_counts 中匹配本组 eid 对的计数; eid 对
-        从 SQE 任务 meta 的 lc_eid/rm_eid 与 ccuChannels 的 leid/reid 收集
-        (全零 eid 视为未解析, 跳过);
+    抬升, 而实际 jetty 数可能逐对端不同, 取最小不高估)。三条数据通路均为 proxy
+    实际落库结果 (非 env), 按优先级取第一个有结果的:
+      - 任务通路 (主数据源, AICPU/CCU 通用): resolve_task_jetty_num, 走网任务
+        meta 按 eid 对聚合 distinct jetty_id; 仅 runnerdb 可得 (pair_counts
+        非 None) 时启用 —— 旧库维持 env 兜底的兼容行为;
+      - RaJetty 通路 (兜底, 任务 meta 无 jetty/eid 时): pair_counts 中匹配本组
+        eid 对的计数; eid 对从 SQE 任务 meta 的 lc_eid/rm_eid 与 ccuChannels
+        的 leid/reid 收集 (全零 eid 视为未解析, 跳过);
       - ccuChannels 通路 (CCU 模式): CcuChannelTab.jettyNum (hcomm AddChannel
         命令实际下发的每 channel jetty 列表), 按任务 jetty_id 命中本组在用的
         通道; 本组无走网任务时该通路不参与 (折算无消费方, 避免无关通道引入噪声)。
-    两条通路均无结果时返回 None (调用方回退 OpDetailTab.ubMultiChannelNum)。
+    三条通路均无结果时返回 None (调用方区分旧库回退 env / 现代 db 按单 jetty)。
     """
+    if pair_counts is not None:
+        task_num = resolve_task_jetty_num(group)
+        if task_num is not None:
+            return task_num
     candidates: list = []
     if pair_counts:
         pairs = set()
@@ -942,24 +992,76 @@ def resolve_group_jetty_num(group, pair_counts: Optional[dict],
                             cli_jetty_num: Optional[int] = None) -> tuple:
     """综合确定算子组折算用 jetty 数: 返回 (jetty_num, source, warning)。
 
-    优先级: CLI 显式指定 (调试) > db 实际值 (RaJetty/CcuChannelTab, hcomm 实际
-    建链结果) > env 落库值 (OpDetailTab.ubMultiChannelNum, proxy 读
-    HCCL_UB_MULTI_CHANNEL_NUM)。env 表达配置意图: 业务配置了多 jetty 但实际仍
-    单 jetty 建链时, 按 env 折算会偏乐观, 故实际值可得时以实际值为准; 两者不
-    一致时 warning 返回提示文本 (由入口打印)。source ∈ {"cli", "db", "env"}。
+    优先级: CLI 显式指定 (调试) > db 实际值 (任务 jettyId 命中 > RaJetty >
+    CcuChannelTab, 实际流程第一手证据) > env 落库值 (OpDetailTab.
+    ubMultiChannelNum, proxy 读 HCCL_UB_MULTI_CHANNEL_NUM, 仅旧库兜底)。
+    env 表达配置意图: 业务配置了多 jetty 但实际仍单 jetty 建链时, 按 env 折算
+    会偏乐观, 故实际值可得时以实际值为准; 两者不一致时 warning 返回提示文本
+    (由入口打印)。source ∈ {"cli", "db", "env"}。
+
+    空证据语义: 现代 db (RaJetty 表可得, pair_counts 非 None; 或有 CCU 通道
+    数据) 且本组有走网任务、但三条通路均无多 jetty 证据时, 按 actual=1 折算
+    (不抬升) 并返回 warning —— "看不到多 jetty"即按单 jetty 保守处理, 不再
+    静默回退 env 引入偏乐观。旧库 (hccl_sim.db/表/列缺失) 或本组无走网任务
+    (折算无消费方) 时维持 env 兜底, 兼容行为不变。
     """
     if cli_jetty_num:
         return int(cli_jetty_num), "cli", None
     env_num = int(group.ub_multi_channel_num or 1)
     actual = resolve_actual_jetty_num(group, pair_counts)
-    if actual is None:
-        return env_num, "env", None
-    warning = None
-    if actual != env_num:
-        warning = (f"HCCL_UB_MULTI_CHANNEL_NUM (opDetails.ubMultiChannelNum)="
-                   f"{env_num} but actual jetty num from db={actual}, "
-                   f"using actual value {actual}")
-    return actual, "db", warning
+    if actual is not None:
+        warning = None
+        if actual != env_num:
+            warning = (f"HCCL_UB_MULTI_CHANNEL_NUM (opDetails.ubMultiChannelNum)="
+                       f"{env_num} but actual jetty num from db={actual}, "
+                       f"using actual value {actual}")
+        return actual, "db", warning
+    has_net = any(
+        t.meta.jetty_id not in (None, JETTY_INVALID)
+        or any(t.meta.lc_eid or b"") or any(t.meta.rm_eid or b"")
+        for t in group.tasks)
+    db_available = pair_counts is not None or bool(group.channels)
+    if db_available and has_net:
+        warning = (f"no multi-jetty evidence in db (task jettyId/RaJetty/"
+                   f"CcuChannelTab), using single jetty 1 "
+                   f"(opDetails.ubMultiChannelNum={env_num})")
+        return 1, "db", warning
+    return env_num, "env", None
+
+
+def drop_collection_ops(groups: list) -> tuple:
+    """剔除嵌套 warmup/收集算子, 保留主算子轮次。返回 (保留列表, 剔除列表)。
+    仅 estimate 性能仿真调用, checker/runner 等插件不走此路径。
+
+    判据对齐 store 侧 PR1279 (store_dump_shm_data.cc 多轮取最小 opIter 为用户
+    真实算子) 并推广到多主算子: opIter 是入栈/开始序、endSeq 是出栈/完成序
+    (AssignOpIter/AssignOpEndSeq)。用户主算子先开始、后完成, 其执行期
+    LaunchWarmupVOperator 再入的同类 warmup/收集算子后开始(opIter 大)、先完成
+    (endSeq 小), 即 warmup 嵌套在主算子之内。故 alltoall 系 (V2) 按 (comm,
+    device) 分组后, 凡被另一算子嵌套 (y.opIter < x.opIter 且 x.endSeq <
+    y.endSeq) 的 x 判为 warmup 剔除, 最外层的主算子保留; 主算子调 N 次保留 N
+    个。不依赖数据量/类型; 无 warmup 时不误删主算子; 非 alltoall 系不受影响。
+    endSeq 未打标(0, 旧库)时无法判定嵌套, 保守保留。
+    """
+    by_comm_dev = {}
+    for g in groups:
+        if g.op_type in V2_OP_TYPES:
+            by_comm_dev.setdefault((g.comm_id, g.device_id), []).append(g)
+    dropped = []
+    for a2a in by_comm_dev.values():
+        for x in a2a:
+            if x.end_seq == 0:
+                continue
+            # warmup ⟺ 嵌套于另一算子 y: y 先开始(opIter 小)且后完成(endSeq 大)
+            if any(y is not x and y.end_seq != 0
+                   and y.op_iter < x.op_iter and x.end_seq < y.end_seq
+                   for y in a2a):
+                dropped.append(x)
+    if not dropped:
+        return groups, []
+    drop_ids = {id(g) for g in dropped}
+    kept = [g for g in groups if id(g) not in drop_ids]
+    return kept, dropped
 
 
 def build_rank_index(db_path: str, ranktable_path: str = None) -> dict:
@@ -1046,7 +1148,7 @@ def load_op_executions(db_path: str,
         groups = []
         for (op_detail_id, device_id, rank_id, comm_id, op_iter, stream_id,
              rank_size, dev_type, op_detail_blob, algorithm_name,
-             ub_multi_channel_num) in detail_rows:
+             ub_multi_channel_num, end_seq) in detail_rows:
             if device_id != chosen:
                 continue
             op_type = count = v1_data_type = reduce_op = 0
@@ -1069,7 +1171,9 @@ def load_op_executions(db_path: str,
                 # 旧库无该列 (None) 或历史零值一律按 1 (不使能多 jetty) 处理
                 ub_multi_channel_num=int(ub_multi_channel_num or 1),
                 send_count=send_count, recv_count=recv_count,
-                send_data_type=send_dt, recv_data_type=recv_dt)
+                send_data_type=send_dt, recv_data_type=recv_dt,
+                # 旧库无该列 (None) 按 0 (未打标) 处理
+                end_seq=int(end_seq or 0))
             group.tasks = _load_group_tasks(cur, task_tables, op_detail_id)
             groups.append(group)
         return groups

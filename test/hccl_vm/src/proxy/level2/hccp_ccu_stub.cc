@@ -282,6 +282,57 @@ bool write_or_overwrite_in_cwd(const std::string& filename, const std::string& d
     return true;
 }
 
+namespace {
+    // hcomm 微码指令码值定义在 ccu_microcode*.cpp 内部（constexpr 未随头导出），此处镜像同一
+    // 事实，仅用于识别携带 64 位立即数的 Load immediate 指令；与下方 soc 规格的 CCU_V1/V2 分派
+    // 及 checker 解析器同源，改动须三方同步。
+    constexpr uint16_t CCU_INSTR_TYPE_LOAD = 0x0;
+    constexpr uint16_t CCU_V1_INSTR_CODE_LOADIMD_TO_GSA = 0x2;
+    constexpr uint16_t CCU_V1_INSTR_CODE_LOADIMD_TO_XN = 0x3;
+    constexpr uint16_t CCU_V2_INSTR_CODE_LOADIMD_TO_X = 0x2;
+} // namespace
+
+// 微码收集期二次映射（device 映射址 → 内存布局虚拟地址）：
+// device 侧 CCU 汇编把 kernel args 原样内联进 Load immediate 指令，其中 GM 地址为 device
+// 进程映射址（dev_mapped_ptr 口径，跨 device 数值可能重复）。SQE args 路径已在 rtCCULaunch
+// 采集期做 devAddr→virAddr 转换，静态 Ldi 是唯一漏网载体——分发前按本 deviceId 反查
+// VirtualMemBlock 映射回 start_ptr 口径，保证分发到 checker/runner 的微码与 SQE 任务同口径。
+// 标量立即数与 CCU 资源空间地址不在任何 dev_mapped 区间，保持原值。
+static void TranslateCcuLoadImdImmediate(
+    hcomm::CcuRep::CcuInstr* instrs, uint32_t instrCnt, uint32_t deviceId, uint8_t dieId, uint32_t startId, bool isV2)
+{
+    for (uint32_t idx = 0; idx < instrCnt; idx++) {
+        hcomm::CcuRep::CcuInstr& instr = instrs[idx];
+        if (instr.header.type != CCU_INSTR_TYPE_LOAD) {
+            continue;
+        }
+        uint64_t* immediate = nullptr;
+        if (isV2) {
+            if (instr.header.code == CCU_V2_INSTR_CODE_LOADIMD_TO_X) {
+                immediate = &instr.v2.loadImdToX.immediate;
+            }
+        } else {
+            if (instr.header.code == CCU_V1_INSTR_CODE_LOADIMD_TO_GSA) {
+                immediate = &instr.v1.loadImdToGSA.immediate;
+            } else if (instr.header.code == CCU_V1_INSTR_CODE_LOADIMD_TO_XN) {
+                immediate = &instr.v1.loadImdToXn.immediate;
+            }
+        }
+        if (immediate == nullptr || *immediate == 0) {
+            continue;
+        }
+        const uint64_t virAddr = sim::TryGetVirPtrByDevPtrWithDeviceKey(*immediate, deviceId);
+        if (virAddr == 0 || virAddr == *immediate) {
+            continue;
+        }
+        HCCL_VM_INFO(
+            "CCU microcode Ldi translated (collect-stage): deviceId={}, dieId={}, instrId={}, devAddr=0x{:x}, "
+            "virAddr=0x{:x}",
+            deviceId, static_cast<uint32_t>(dieId), startId + idx, *immediate, virAddr);
+        *immediate = virAddr;
+    }
+}
+
 // input->op == Hccl::CcuOpcodeType::CCU_U_OP_SET_INSTRUCTION
 int LoadMicrocodeInstructionStub(uint32_t devId, uint8_t dieId, const channel_info_in* input)
 {
@@ -325,10 +376,21 @@ int LoadMicrocodeInstructionStub(uint32_t devId, uint8_t dieId, const channel_in
         HCCL_VM_ERROR("get ccu instruction data by resourceAddr failed  addr:0x{:x}", ccuDataTmp.insinfo.resourceAddr);
         return -1;
     }
+    // 收集期二次映射在 device 侧原位指令流之外做副本，避免回写 device 共享内存；
+    // 分发、dump 均使用翻译后的副本，保证 runner/checker/dump 三方同口径。
+    std::vector<hcomm::CcuRep::CcuInstr> instrBuffer(instructionData, instructionData + instrCnt);
+    hcomm::CcuRep::CcuInstr* const distributedInstr = instrBuffer.data();
+    const sim::devspec::DeviceSpec* spec = ResolveDeviceSpec(devId);
+    if (spec == nullptr) {
+        HCCL_VM_WARN("microcode Ldi devAddr translation skipped: cannot resolve device spec, devId={}", devId);
+    } else {
+        TranslateCcuLoadImdImmediate(
+            distributedInstr, instrCnt, deviceId, dieId, startId, spec->ccuVersion == sim::devspec::CcuVersion::CCU_V2);
+    }
     std::vector<uint8_t> mergedInstrSpace;
     uint32_t totalInstrCount = 0;
     if (sim::operation::UpdateAndInsertByCcuId(
-            ccuId, deviceId, dieId, startId, instrCnt, instrOffset, instrInfoSize, instructionData, &mergedInstrSpace,
+            ccuId, deviceId, dieId, startId, instrCnt, instrOffset, instrInfoSize, distributedInstr, &mergedInstrSpace,
             &totalInstrCount)
         != 0) {
         HCCL_VM_ERROR("update ccu failed");
@@ -351,7 +413,7 @@ int LoadMicrocodeInstructionStub(uint32_t devId, uint8_t dieId, const channel_in
     }
     if (parseInstr != nullptr) {
         for (uint32_t idx = 0; idx < instrCnt; idx++) {
-            mcData << "[InstrData][ " + std::to_string(startId + idx) + "]" + parseInstr(&instructionData[idx]) + "\n";
+            mcData << "[InstrData][ " + std::to_string(startId + idx) + "]" + parseInstr(&distributedInstr[idx]) + "\n";
         }
     }
 

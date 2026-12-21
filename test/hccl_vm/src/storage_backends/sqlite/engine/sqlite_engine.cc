@@ -63,6 +63,8 @@ namespace {
         switch (rc & 0xFF) {
             case SQLITE_CONSTRAINT:
                 return DbCode::CONFLICT;
+            case SQLITE_SCHEMA:
+                return DbCode::SCHEMA_CHANGED;
             case SQLITE_BUSY:
             case SQLITE_LOCKED:
             case SQLITE_FULL:
@@ -78,6 +80,36 @@ namespace {
             default:
                 return DbCode::IO_ERROR;
         }
+    }
+
+    // SQLITE_CORRUPT 时给诊断附加取证信息（扩展错误码/库路径/quick_check 前 5 行），
+    // 其余错误码返回空串，正常路径零开销。
+    std::string CorruptSuffix(sqlite3* db, int rc)
+    {
+        if (db == nullptr || (rc & 0xFF) != SQLITE_CORRUPT) {
+            return {};
+        }
+        std::string suffix = " [corrupt-diagnostics] extended_rc=" + std::to_string(rc);
+        const char* file = sqlite3_db_filename(db, "main");
+        suffix += " db=" + std::string(file == nullptr ? "?" : file);
+        sqlite3_stmt* raw = nullptr;
+        if (sqlite3_prepare_v2(db, "PRAGMA quick_check(5)", -1, &raw, nullptr) == SQLITE_OK) {
+            int row = 0;
+            while (row < 5 && sqlite3_step(raw) == SQLITE_ROW) {
+                const unsigned char* text = sqlite3_column_text(raw, 0);
+                suffix += " quick_check[" + std::to_string(row++) + "]="
+                          + (text == nullptr ? std::string{"?"} : std::string(reinterpret_cast<const char*>(text)));
+            }
+            if (row == 0) {
+                suffix += " quick_check=no-result";
+            }
+        } else {
+            suffix += " quick_check=prepare-failed";
+        }
+        if (raw != nullptr) {
+            sqlite3_finalize(raw);
+        }
+        return suffix;
     }
 
     /// 标识符只允许字母数字与下划线（与基线渲染语义一致）
@@ -597,7 +629,7 @@ namespace {
             }
             return {
                 MapSqliteCode(sqlite3_errcode(self->db)), std::nullopt, 0,
-                "sqlite step failed: " + std::string(sqlite3_errmsg(self->db))};
+                "sqlite step failed: " + std::string(sqlite3_errmsg(self->db)) + CorruptSuffix(self->db, self->lastRc)};
         }
 
         /// 按 FieldDesc::type + byteWidth 把当前行列值直接写最终 T 成员。
@@ -813,7 +845,8 @@ namespace {
             sqlite3_free(message);
         }
         if (rc != SQLITE_OK) {
-            return SqliteError(MapSqliteCode(rc), "sqlite " + action + " failed: " + diagnostic);
+            return SqliteError(
+                MapSqliteCode(rc), "sqlite " + action + " failed: " + diagnostic + CorruptSuffix(db, rc));
         }
         return {DbCode::OK, 0, {}};
     }
@@ -894,15 +927,16 @@ namespace {
             {"foreign_keys", "1"},
             {"cache_size", "-10000"},
             {"temp_store", "2"},
-            {"mmap_size", "268435456"},
+            {"mmap_size", "0"},
         };
         const std::string autocheckpoint = std::to_string(profile.walAutocheckpoint);
-        // 可写连接核验值与 Open 的可写 PRAGMA 集合一致：synchronous=0（OFF）与
-        // secure_delete=0（OFF）为可重建数据的固定速度默认值（数据可丢弃重跑，
-        // 不要求掉电可恢复性）；journal_mode/busy/外键/事务合同保持不变。
+        // 可写连接核验值与 Open 的可写 PRAGMA 集合一致：synchronous=1（NORMAL，
+        // checkpoint 时 fsync：掉电/整机异常不损库，回写错误可显式上抛）为固定
+        // 耐久默认值；secure_delete=0（OFF）为可重建数据的速度默认值；
+        // journal_mode/busy/外键/事务合同保持不变。
         const std::pair<const char*, std::string> writableExpected[] = {
             {"journal_mode", "wal"},
-            {"synchronous", "0"},
+            {"synchronous", "1"},
             {"secure_delete", "0"},
             {"journal_size_limit", "67108864"},
             {"wal_autocheckpoint", autocheckpoint},
@@ -1288,28 +1322,33 @@ DbResult<void> SQLiteEngine::Open(const EngineOpenRequest& request)
     // BACKUP_ONLY 是只读句柄：不尝试 journal_mode、synchronous、journal_size_limit
     // 或 wal_autocheckpoint 等会改变库级/写入 profile 的项；仍设置本连接安全的读取
     // profile，并仅核验这些本连接生效值，不要求或修改源库的 journal_mode。
-    // 可写连接（CREATE/READ_EXISTING）为可重建数据速度取向：synchronous=OFF
-    // 与 secure_delete=OFF 是固定默认值（模拟器数据可丢弃重跑，不要求掉电
-    // 可恢复性；WAL + NORMAL 本就不对大多数事务逐次同步，OFF 进一步省去
-    // checkpoint/WAL 复用等同步工作）。备份目标连接单独在 BackupRelational
-    // 中设置 synchronous=OFF（见该函数）。
+    // 可写连接（CREATE/READ_EXISTING）耐久与防御取向（现场曾出现无断电/无重启的
+    // 运行中索引损坏，见 OpTaskTab_P_* 案例）：
+    // - synchronous=NORMAL：WAL checkpoint 时 fsync。掉电/硬重启/虚拟机被强杀不损库
+    //   （最多丢最后一次 checkpoint 以来的事务）；磁盘满/IO 错误的回写失败由 fsync
+    //   显式上抛为 SQLITE_IOERR，不再静默丢页（OFF 时进程侧完全无感）。
+    // - mmap_size=0：不把库文件映射进进程地址空间，杜绝进程内越界写（含 QEMU 模拟
+    //   的 device 进程）经映射直接改写文件内容，并规避外部截断文件触发的 SIGBUS；
+    //   读走 pread + page cache，热点轮询由 cache_size=-10000 页缓存兜底。
+    // - secure_delete=OFF 保留（可重建数据的速度默认值）。
+    // 备份目标连接单独在 BackupRelational 中设置 synchronous=OFF（见该函数）。
     const std::string autocheckpoint = "PRAGMA wal_autocheckpoint=" + std::to_string(impl_->profile.walAutocheckpoint);
     const char* const writablePragmas[] = {
         "PRAGMA journal_mode=WAL",
-        "PRAGMA synchronous=OFF",
+        "PRAGMA synchronous=NORMAL",
         "PRAGMA secure_delete=OFF",
         "PRAGMA foreign_keys=ON",
         "PRAGMA cache_size=-10000",
         "PRAGMA temp_store=MEMORY",
         "PRAGMA journal_size_limit=67108864",
         autocheckpoint.c_str(),
-        "PRAGMA mmap_size=268435456",
+        "PRAGMA mmap_size=0",
     };
     const char* const backupPragmas[] = {
         "PRAGMA foreign_keys=ON",
         "PRAGMA cache_size=-10000",
         "PRAGMA temp_store=MEMORY",
-        "PRAGMA mmap_size=268435456",
+        "PRAGMA mmap_size=0",
     };
     const char* const* connectionPragmas = backupOnly ? backupPragmas : writablePragmas;
     const std::size_t pragmaCount = backupOnly ? sizeof(backupPragmas) / sizeof(*backupPragmas) :
@@ -1544,7 +1583,8 @@ SQLiteEngine::InsertLocked(const Ddl::CatalogTableMeta& meta, const TableScope& 
     if (stepRc != SQLITE_DONE) {
         return {
             MapSqliteCode(stepRc), std::nullopt, 0,
-            "sqlite step failed: " + std::string(sqlite3_errmsg(impl_->db)) + " [" + *sql.value + "]"};
+            "sqlite step failed: " + std::string(sqlite3_errmsg(impl_->db)) + " [" + *sql.value + "]"
+                + CorruptSuffix(impl_->db, stepRc)};
     }
     const uint64_t generatedId = static_cast<uint64_t>(sqlite3_last_insert_rowid(impl_->db));
     const uint64_t affectedRows = static_cast<uint64_t>(sqlite3_changes(impl_->db));
@@ -1617,7 +1657,7 @@ DbResult<void> SQLiteEngine::InsertMany(
             return {
                 MapSqliteCode(stepRc), 0,
                 "sqlite step failed: " + std::string(sqlite3_errmsg(impl_->db)) + " [" + *sql.value + "] at row "
-                    + std::to_string(index)};
+                    + std::to_string(index) + CorruptSuffix(impl_->db, stepRc)};
         }
         generatedIds[index] = static_cast<uint64_t>(sqlite3_last_insert_rowid(impl_->db));
         if (index + 1U >= count) {
@@ -1814,7 +1854,8 @@ SQLiteEngine::Count(const Ddl::CatalogTableMeta& meta, const TableScope& scope, 
     if (stepRc != SQLITE_ROW) {
         return {
             MapSqliteCode(stepRc == SQLITE_DONE ? sqlite3_errcode(impl_->db) : stepRc), std::nullopt, 0,
-            "sqlite step failed: " + std::string(sqlite3_errmsg(impl_->db)) + " [" + sql + "]"};
+            "sqlite step failed: " + std::string(sqlite3_errmsg(impl_->db)) + " [" + sql + "]"
+                + CorruptSuffix(impl_->db, stepRc == SQLITE_DONE ? sqlite3_errcode(impl_->db) : stepRc)};
     }
     const uint64_t counted = static_cast<uint64_t>(sqlite3_column_int64(raw, 0));
     return {DbCode::OK, counted, 1, {}};
@@ -1872,7 +1913,8 @@ DbResult<CountMatchResult> SQLiteEngine::CountMatches(
     if (stepRc != SQLITE_ROW) {
         return {
             MapSqliteCode(stepRc == SQLITE_DONE ? sqlite3_errcode(impl_->db) : stepRc), std::nullopt, 0,
-            "sqlite step failed: " + std::string(sqlite3_errmsg(impl_->db)) + " [" + sql + "]"};
+            "sqlite step failed: " + std::string(sqlite3_errmsg(impl_->db)) + " [" + sql + "]"
+                + CorruptSuffix(impl_->db, stepRc == SQLITE_DONE ? sqlite3_errcode(impl_->db) : stepRc)};
     }
     CountMatchResult counted;
     counted.total = static_cast<uint64_t>(sqlite3_column_int64(raw, 0));
@@ -2078,7 +2120,8 @@ DbResult<uint64_t> SQLiteEngine::UpdateLocked(
     if (stepRc != SQLITE_DONE) {
         return {
             MapSqliteCode(stepRc), std::nullopt, 0,
-            "sqlite step failed: " + std::string(sqlite3_errmsg(impl_->db)) + " [" + sql + "]"};
+            "sqlite step failed: " + std::string(sqlite3_errmsg(impl_->db)) + " [" + sql + "]"
+                + CorruptSuffix(impl_->db, stepRc)};
     }
     return {
         DbCode::OK,
@@ -2147,7 +2190,8 @@ SQLiteEngine::DeleteLocked(const Ddl::CatalogTableMeta& meta, const TableScope& 
     if (stepRc != SQLITE_DONE) {
         return {
             MapSqliteCode(stepRc), std::nullopt, 0,
-            "sqlite step failed: " + std::string(sqlite3_errmsg(impl_->db)) + " [" + sql + "]"};
+            "sqlite step failed: " + std::string(sqlite3_errmsg(impl_->db)) + " [" + sql + "]"
+                + CorruptSuffix(impl_->db, stepRc)};
     }
     return {
         DbCode::OK,
@@ -2257,7 +2301,9 @@ DbResult<std::vector<std::string>> SQLiteEngine::ListTables()
         if (rc == SQLITE_DONE) {
             break;
         }
-        return {MapSqliteCode(rc), std::nullopt, 0, "sqlite step failed: " + std::string(sqlite3_errmsg(impl_->db))};
+        return {
+            MapSqliteCode(rc), std::nullopt, 0,
+            "sqlite step failed: " + std::string(sqlite3_errmsg(impl_->db)) + CorruptSuffix(impl_->db, rc)};
     }
     return {DbCode::OK, std::optional<std::vector<std::string>>{std::move(tables)}, tables.size(), {}};
 }

@@ -632,7 +632,7 @@ HcclResult HcclThreadAcquireWithConfig(
             return ret;
         }
         HCCL_VM_INFO(
-            "success(dpu), commId={:d}, engine={:d}(real), threadNum={:d}, thread[0]={:d}", commId,
+            "Launching DPU kernel success, commId={:d}, engine={:d}(real), threadNum={:d}, thread[0]={:d}", commId,
             static_cast<int>(engine), threadNum, threads[0]);
         return HCCL_SUCCESS;
     }

@@ -77,6 +77,8 @@ inline std::string HcclCmdTypeToString(HcclCMDType cmdType)
             return "AllToAll";
         case HCCL_CMD_SCATTER:
             return "Scatter";
+        case HCCL_CMD_BARRIER:
+            return "Barrier";
         case HCCL_CMD_BATCH_SEND_RECV:
             return "BatchSendRecv";
         case HCCL_CMD_ALLGATHER_V:

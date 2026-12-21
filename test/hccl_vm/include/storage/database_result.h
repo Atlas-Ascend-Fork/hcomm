@@ -25,6 +25,7 @@
  *   RESOURCE_EXHAUSTED       SQLITE_BUSY / 锁超时 / 内存满      锁等待超时 / 死锁回滚
  *   BACKEND_UNAVAILABLE      连接断开 / socket 失败             连接断开族 (2002/2003/2006/2013...)
  *   IO_ERROR                 磁盘读取损坏 / 写入静止校验失败    其余服务端错误
+ *   SCHEMA_CHANGED           SQLITE_SCHEMA：并发 DDL 使已编译语句失效（可重试） 无对应
  */
 #ifndef HCCL_VM_STORAGE_DATABASE_RESULT_H
 #define HCCL_VM_STORAGE_DATABASE_RESULT_H
@@ -46,7 +47,8 @@ enum class DbCode : uint8_t {
     UNSUPPORTED_CAPABILITY, ///< 当前后端或配置不支持该能力
     RESOURCE_EXHAUSTED,     ///< 资源耗尽（如排空超时、锁等待超时、内存超限）
     BACKEND_UNAVAILABLE,    ///< 底层存储引擎未就绪或连接断开
-    IO_ERROR                ///< 底层文件/物理存储 I/O 错误
+    IO_ERROR,               ///< 底层文件/物理存储 I/O 错误
+    SCHEMA_CHANGED          ///< 数据库 schema 被并发修改（SQLITE_SCHEMA），语句需重新编译后重试
 };
 
 /**

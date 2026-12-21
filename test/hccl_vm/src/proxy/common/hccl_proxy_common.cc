@@ -114,9 +114,8 @@ uint64_t GetVirPtrByDevPtr(uint64_t devAddr)
     return virAddr;
 }
 
-uint64_t TryGetVirPtrByDevPtr(uint64_t devAddr)
+uint64_t TryGetVirPtrByDevPtrWithDeviceKey(uint64_t devAddr, uint64_t deviceKey)
 {
-    uint64_t deviceKey = sim::runtime::GetCurrDeviceKey();
     // 翻译族选择规则（合同见 hccl_device_pub.cc FindDevMappedVirMemByDeviceNormalAndCheckOnly）：
     // 任务发射期（RDMA/D2D/算子参数偏移）按同步合同引用存活缓冲，活动行优先，
     // 同址复用后新任务命中新分配；活动行未命中（NOT_FOUND）才回退原始无谓词查询，
@@ -142,6 +141,11 @@ uint64_t TryGetVirPtrByDevPtr(uint64_t devAddr)
 
     uint64_t diff = devAddr - virMemRes.value->dev_mapped_ptr;
     return virMemRes.value->start_ptr + diff;
+}
+
+uint64_t TryGetVirPtrByDevPtr(uint64_t devAddr)
+{
+    return TryGetVirPtrByDevPtrWithDeviceKey(devAddr, sim::runtime::GetCurrDeviceKey());
 }
 
 uint64_t TransRemoteAddrToVirtualByRank(uint64_t devAddr, uint32_t rankId)

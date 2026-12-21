@@ -534,10 +534,14 @@ static void CleanupOneFakeQp(const FakeQpCache& ctx)
             g_dpuCtx.recvCqToQp.erase(ctx.recvCq);
         }
     }
-    delete ctx.fakeQp;
-    if (ctx.ownsCq) {
-        delete ctx.sendCq;
-        delete ctx.recvCq;
+    // estimate: DPU kernel 线程停止握手晚于资源拆除，销毁窗口内仍会 poll 假 QP/CQ，
+    // 此处 delete 会造成悬垂间接调用（UAF），跳过由进程退出统一回收。
+    if (!sim::IsEstimateMode()) {
+        delete ctx.fakeQp;
+        if (ctx.ownsCq) {
+            delete ctx.sendCq;
+            delete ctx.recvCq;
+        }
     }
 }
 
@@ -1514,10 +1518,17 @@ int RaCqDestroy(void* rdevHandle, struct CqAttr* attr)
         }
     }
 
-    delete sendCq;
-    delete recvCq;
+    // estimate: 销毁窗口内 kernel 仍在 poll 假 CQ（同 CleanupOneFakeQp），跳过 delete 防 UAF。
+    if (!sim::IsEstimateMode()) {
+        delete sendCq;
+        delete recvCq;
+        HCCL_VM_INFO("RaDev {:d} delete RaCQ, sendCq:{:p}, recvCq:{:p}", raDevId, (void*)sendCq, (void*)recvCq);
+    } else {
+        HCCL_VM_INFO(
+            "RaDev {:d} delete RaCQ, sendCq:{:p}, recvCq:{:p} (estimate: skip free, dpu kernel still polling)", raDevId,
+            (void*)sendCq, (void*)recvCq);
+    }
 
-    HCCL_VM_INFO("RaDev {:d} delete RaCQ, sendCq:{:p}, recvCq:{:p}", raDevId, (void*)sendCq, (void*)recvCq);
     return 0;
 }
 

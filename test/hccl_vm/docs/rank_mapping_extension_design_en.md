@@ -31,20 +31,25 @@ All requirements boil down to two core problems:
 P2 is further decomposed into **two layers of mapping** (clarified in review; the decision sources of the two layers are independent of each other):
 
 ```
-rankid ─(Layer 1)→ logicId ─(Layer 2)→ phyDevId ─(Device table)→ deviceKey
+rankid ─(Layer 1)→ phyDevId ─(Layer 2, nodeMeta reverse lookup)→ logicId ─(Device table)→ deviceKey
 ```
+
+> **Convention correction (the first column of hltRankInfo = the device physic id)**: the first column of the hltRankInfo
+> file is the **physical id within a leaf** rather than the logicId. After reading the physical id, the hlt test case
+> converts it to the logicId through `drvDeviceGetIndexByPhyId` and then calls `aclrtSetDevice(logicId)`; on the tool
+> side (generation/runtime), the logicId is likewise obtained by reverse lookup of the nodeMeta index from the physical id.
 
 | Layer | Mapping | Decision Source |
 |----|------|---------|
-| Layer 1 | rankid ↔ logicId | **When an hltRankInfo file exists, the file takes precedence** (line-by-line explicit binding; see §5); **when no file exists, the current modulo method applies** `logicId = rankid % D` (D = the number of cards of the leaf node enrolled in the communicator); the pytorch mode uses local-order (see §6) |
-| Layer 2 | logicId ↔ phyDevId | **Always determined by the list order of ranks/ranks_range in the communicator yaml**: the yaml provides the list of device phy IDs selected within a server (nodeMeta), where logicId = the list index (0..D-1) and phyDevId = nodeMeta[logicId]. This is the existing `UpdateDeviceLogicId` behavior (logic_id = deviceIdx, topo_ascend_cluster_parser.cc:611) and **does not change with the mode** |
+| Layer 1 | rankid ↔ phyDevId | **When an hltRankInfo file exists, the file takes precedence** (the first column is the physical id within a leaf, bound explicitly line by line; see §5); **when no file exists, the current modulo method applies** `logicId = rankid % D` (D = the number of cards of the leaf node enrolled in the communicator, equivalent to phyDevId = nodeMeta[logicId]); the pytorch mode uses local-order (see §6) |
+| Layer 2 | phyDevId ↔ logicId | **Always determined by the list order of ranks/ranks_range in the communicator yaml**: the yaml provides the list of device phy IDs selected within a server (nodeMeta), where logicId = the list index (0..D-1) and phyDevId = nodeMeta[logicId]. This is the existing `UpdateDeviceLogicId` behavior (logic_id = deviceIdx, topo_ascend_cluster_parser.cc:611) and **does not change with the mode**; in the hlt file scenario, a reverse lookup applies: logicId = the index of the physical id in nodeMeta |
 
 ### 1.3 Requirement Feature List and Scope Decisions
 
 | Feature | Description | Scope Decision |
 |------|------|---------|
 | F1 hostfile order | hlt/pytorch real-machine test cases use a hostfile to specify the rankid block order of each server/POD, which enables "non-contiguous NPU rankids within the same superpod and contiguous NPU rankids across different superpods" | **Included in this phase** |
-| F2 hltRankInfo | hlt test cases do not use the modulo method. Instead, they explicitly specify the logicId↔rankId mapping through the hltRankInfo configuration file. The simulation environment uses one **global** file (on a real machine, each server/POD has its own file) | **Included in this phase** (including combinations with the estimate mode) |
+| F2 hltRankInfo | hlt test cases do not use the modulo method. Instead, they explicitly specify the physical id (phyDevId) ↔ rankId mapping through the hltRankInfo configuration file. The simulation environment uses one **global** file (on a real machine, each server/POD has its own file) | **Included in this phase** (including combinations with the estimate mode) |
 | F3 pytorch environment variable consolidation | The behavior of `HCCL_VM_ENABLE_PYTORCH` / `HCCL_VM_SERVER_INDEX` remains unchanged; the internals are consolidated into a unified parsing chain to eliminate the dual-track logic | **Included in this phase** (pure refactoring) |
 | F4 hccl_test environment variable method (`HCCL_TEST_USE_DEVS`) | `dev_id = sorted_devs[proc_rank % size]` | **Deferred to a later phase** (to be revisited after the three-input solution stabilizes; see the scope principles in §7); only a policy interface slot is reserved |
 | F5 Device view difference in the POD form (simulation 8 vs real machine 64) | In the POD form, the simulated service process `aclrtGetDeviceCount()` returns 8 (board view), while a real 64-card POD host returns 64 | **Not included in this phase** (it has been proven that this does not affect the correctness of P1/P2; see §4.6) |
@@ -220,10 +225,10 @@ The hostfile contains **only `ip:num`**. The finer-grained configuration corresp
 |------|------|
 | **hostfile** | Determines the **rankid ↔ server(/POD) mapping** (P1): line order = rankid block order; num = the number of ranks on the host; ip = the host identity (the server host ip in server form, and the pod host ip in POD form) |
 | **Communicator yaml** (a mock-comm input) | Determines which leaves participate in the communicator and the list of selected device phy ids within each server (ranks/ranks_range), that is, **layer 2: the logicId ↔ phyDevId mapping** (logicId = the list index). See the two-layer model in §1.2. |
-| **hltRankInfo** (when present, F2) | **The preferred source of layer 1**: the fine-grained rankid ↔ logicId mapping explicitly follows the file line by line (when absent, layer 1 falls back to the modulo method) |
+| **hltRankInfo** (when present, F2) | **The preferred source of layer 1**: the fine-grained rankid ↔ phyDevId (the physical id within a leaf) mapping explicitly follows the file line by line, and logicDevId is obtained by reverse lookup of the index of the physical id in the yaml ranks list (when absent, layer 1 falls back to the modulo method) |
 | **Static cluster topology** (loaded by start, Host/Server tables) | Determines the ip ↔ (pod_id, server_id[, board_id]) identity mapping and provides the basis for V1/V2 validation |
 
-Inference: num itself cannot tell "which cards are involved" — rankid↔logicId is determined by hltRankInfo (preferred) or the modulo method (default), and logicId↔phyDevId is always determined by the yaml ranks list. Therefore, V4 requires num to be **strictly equal** to the card count in the yaml (otherwise the ranks on that host cannot complete layer 1 allocation).
+Inference: num itself cannot tell "which cards are involved" — rankid↔phyDevId is determined by hltRankInfo (preferred) or the modulo method (default), and phyDevId↔logicId is always determined by the yaml ranks list (nodeMeta). Therefore, V4 requires num to be **strictly equal** to the card count in the yaml (otherwise the ranks on that host cannot complete layer 1 allocation).
 
 ### 4.2 POD-level host IP supplement (a change to the cluster generation logic, refined to the field level)
 
@@ -383,16 +388,17 @@ struct CommConfigData {
 
 - Rationale for row order = MPI rank: in single-machine simulation all hostnames are identical, so hlt
   `local_rank == proc_rank` (degenerated hash counting, hlt_hccl_base_comm.cc:1939-1969).
-- **File convention = simulation leaf convention (corrected in the completeness review)**: `devId` is the
-  **logicId within a leaf** (server form = 0..D-1 within a server; POD form = **0..7 within a board**),
-  and the row order is the concatenation in **leaf order** (hostfile rows expanded; yaml map order when no hostfile
-  exists). The two forms relate differently to real-machine artifacts:
+- **File convention = simulation leaf convention (corrected in the completeness review; the first column is the physical
+  id)**: `devId` is the **physical id within a leaf** (the device physic id; server form = 0..D-1 within a server;
+  POD form = **0..7 within a board**), and the hlt test case converts it to the logicId through
+  `drvDeviceGetIndexByPhyId` and then calls `aclrtSetDevice(logicId)`. The row order is the concatenation in
+  **leaf order** (hostfile rows expanded; yaml map order when no hostfile exists). The two forms relate differently
+  to real-machine artifacts:
   - **Server form**: a real-machine host is a leaf. The per-host files from qqtest `generate_hlt_rank_info`
     (devId 0..rank_num-1) can be **concatenated directly with `cat`** to obtain the global file.
   - **POD form**: a real-machine POD host file has 64 rows with devId 0..63 (**host-global convention**;
     qqtest defaults to `range(rank_num)`, mpi_gstool_utils.py:481-489) and **cannot be concatenated directly with
-    `cat`** (devId 8..63 falls outside the board-leaf logicId domain [0, 8), and the service `aclrtSetDevice(devId)`
-    likewise finds no Device on a board leaf). A **convention conversion** is required:
+    `cat`** (devId 8..63 falls outside the board-leaf physical id domain [0, 8)). A **convention conversion** is required:
     ```
     Split the 64 rows of the POD host into 8 board blocks in rank order
     (block b = the b-th board of the POD; the block partition matches the rank
@@ -409,9 +415,9 @@ struct CommConfigData {
 - **Concatenation contract (solution A, review-confirmed)**: The row segments of the global file align with the leaf
   rank blocks; rankId allows an arbitrary permutation (this is the essential difference between hlt and the modulo
   approach).
-- W3 error-message enhancement: when `devId ≥ devNum(leaf)` and the leaf is a POD board, append the hint
-  "A POD host-global convention (devId 0..63) appears not to have been converted. Check whether devId has been taken
-  modulo the board (§5.3 conversion rules)."
+- W3 error-message enhancement: when `phyDevId` is not in the physical id set of the leaf nodeMeta and the leaf is a
+  POD board, append the hint "A POD host-global convention (devId 0..63) appears not to have been converted. Check
+  whether devId has been taken modulo the board (§5.3 conversion rules)."
 - The tool parsing rules are **semantically aligned item by item** with hlt `gethltRankInfo`
   (hlt_procs_test_main.cpp:412-462) (first-row rankSize, comma-separated `devId,rankId`, blank rows skipped, and a
   stoi exception reported as an error), which prevents the tool and the service from interpreting the same file
@@ -422,20 +428,22 @@ struct CommConfigData {
 Synthesis process (hlt mode):
 
 1. Determine the ordered leaf list (hostfile first; otherwise yaml map order) → MPI rank block partitioning;
-2. Parse the global hltRankInfo → `[(devId_i, rankId_i)]` (i = mpiRank);
+2. Parse the global hltRankInfo → `[(phyDevId_i, rankId_i)]` (i = mpiRank; the first column is the physical id within
+   a leaf);
 3. Validation (W series, fail-fast):
 
 | # | Rule |
 |---|------|
 | W1 | Row count == first-row rankSize == Σ leaf card counts == yaml meta.rankNum |
 | W2 | `{rankId_i}` is a permutation of `[0, N)` (hcomm requires rank_id to be globally unique and within range) |
-| W3 | `devId_i ∈ [0, devNum(L(i)))` (row segments align with leaf blocks, that is, the concatenation contract) |
-| W4 | devId values do not repeat within the same leaf block (otherwise two ranks are bound to the same card) |
+| W3 | `phyDevId_i` ∈ the **physical id set** of the leaf nodeMeta (row segments align with leaf blocks, that is, the concatenation contract) |
+| W4 | phyDevId values do not repeat within the same leaf block (otherwise two ranks are bound to the same card) |
 
 4. Generate `data/ranktable.json`: the entry of MPI rank i → `rank_id = rankId_i` (layer 1, following the file) and
-   `phyDevId = nodeMeta[devId_i]` (layer 2; devId_i is the logicId, and phyDevId is obtained by indexing the yaml
-   ranks list); `Device.logic_id` remains the nodeMeta index (the Device table needs no change); rank_list is output
-   in ascending rank_id order;
+   `phyDevId = phyDevId_i` (the original value in the first column of the file); `logicDevId` = the index of the
+   physical id in nodeMeta (layer 2 reverse lookup; the assertion `nodeMeta[logicDevId] == phyDevId_i` inside
+   `CreateRankTableFile` closes the loop); `Device.logic_id` remains the nodeMeta index (the Device table needs no
+   change); rank_list is output in ascending rank_id order;
 5. `RecordRankEidMapFromRankTableFile` (:431) works as usual (rank_id is already the true value, so peer resolution
    in estimate is automatically correct).
 
@@ -443,9 +451,10 @@ Synthesis process (hlt mode):
 
 ```
 mpiRank (env OMPI_COMM_WORLD_RANK / PMI_RANK)
-  → hltRankInfo[mpiRank] → (devId, true rankId)
+  → hltRankInfo[mpiRank] → (phyDevId, true rankId)
   → true rankId → CommConfigData.ranks[true rankId] → serverKey / logicDevId / phyDevId
-  → Device(serverKey, logic_id==devId) → deviceKey
+  → the hlt test case converts the id through drvDeviceGetIndexByPhyId(phyDevId) → aclrtSetDevice(logicId)
+    → Device(serverKey, logic_id==the converted logicId) → deviceKey
 ```
 
 Modification points:
@@ -454,7 +463,7 @@ Modification points:
 |----------|--------|
 | `GetRankIdByMPI` (db_sim_runner_common.cc:1417) | Adds an hlt branch: reads the file to obtain the true rankId (fixes defect ④: AICPU payload / device-side identity) |
 | `GetServerKeyByRankId` (:1559) | Contiguous block → RankEntry lookup (fixes lookup under permutation) |
-| `aclrtSetDevice` (aclrt_device_stub.cc:98) | Cross-validates the input parameter devId against the file `dev_ids[mpiRank]`; **reports an error fail-fast on mismatch** (Q7 decision); payload.rankId = true rankId |
+| `aclrtSetDevice` (aclrt_device_stub.cc:98) | Cross-validates the input logicId against "the logicId converted from the file phyDevId" (the logicDevId derived from the ranktable; when ranks[] is not built yet, fall back to a reverse lookup through the phyIds cached for the communicator); **reports an error fail-fast on mismatch** (Q7 decision); payload.rankId = true rankId |
 | `HcclCommInit*` / `BuildWorldMember` (hccl_comm_stub.cc:138) | No change required (HcclGetRankId takes the true value, so it is naturally correct; for the mismatch protection boundary, see §5.7) |
 | ranktable rank_id | mock-comm already generates true values → hcomm `GetPeer(myRank)` hits the correct entry (fixes defect ③, and CheckRankGraphAddrs passes) |
 

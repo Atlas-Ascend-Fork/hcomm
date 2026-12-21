@@ -30,9 +30,9 @@ import json
 import os
 
 from .__main__ import _find_ranktable
-from .db_reader import (build_rank_index, load_op_executions,
-                        load_pair_jetty_counts, load_port_roles,
-                        load_port_type, load_soc_version,
+from .db_reader import (build_rank_index, drop_collection_ops,
+                        load_op_executions, load_pair_jetty_counts,
+                        load_port_roles, load_port_type, load_soc_version,
                         resolve_group_jetty_num)
 from .device_spec import load_bandwidth_spec_for_soc
 from .graph_builder import GraphBuilder, _DATA_TYPE_NAMES
@@ -136,6 +136,7 @@ def run_perf_pipeline(
     max_trace_events: int = 0,
     verbose: bool = False,
     summary_only: bool = False,
+    exclude_collection_ops: bool = True,
 ) -> int:
     """端到端仿真: 逐算子成图 + 仿真, 汇总输出 perf_profiling.json。
 
@@ -154,9 +155,10 @@ def run_perf_pipeline(
         device: 单 rank 成图的目标 deviceId (缺省取 opDetails 首个设备)
         iter_filter: 仅仿真指定 opIter 的算子 (缺省全部)
         jetty_num: 覆盖 db 解析的 UB 多 channel(jetty)数; 缺省 None 时按
-            "db 实际建链值 (RaJetty/CcuChannelTab) 优先, env 落库值
-            (opDetails.ubMultiChannelNum, proxy 读 HCCL_UB_MULTI_CHANNEL_NUM)
-            兜底"逐算子折算 (resolve_group_jetty_num)
+            "db 实际值 (任务 jettyId 命中 > RaJetty > CcuChannelTab) 优先,
+            env 落库值 (opDetails.ubMultiChannelNum, proxy 读
+            HCCL_UB_MULTI_CHANNEL_NUM) 仅旧库兜底; 现代 db 无多 jetty 证据
+            时按单 jetty 折算并告警"逐算子折算 (resolve_group_jetty_num)
         port_type: 覆盖 db 落库的端口类型 (Server.port_type, x2/x4);
             缺省 None 即读 db 值 (旧库无该列时默认 x4)。作为 device yaml
             速率表 port_gbps[linktype][port_type] 的宽度键; ascend950
@@ -169,6 +171,12 @@ def run_perf_pipeline(
         dump_dir: 额外输出任务图 dump (DOT/JSON, 每算子)
         max_trace_events: trace 事件上限 (0=全部)
         verbose / summary_only: 任务级明细 / 仅汇总
+        exclude_collection_ops: 剔除嵌套的 warmup/收集算子 (缺省 True)。判据
+            对齐 store PR1279 并推广到多主算子: opIter 为开始序、endSeq 为
+            完成序, 主算子先开始后完成, 嵌套 warmup 后开始先完成; alltoall
+            系按 opIter/endSeq 嵌套关系剔除 warmup, 仅保留主算子任务序列,
+            主算子调 N 次保留 N 个。仅作用于本性能仿真 pipeline, checker/
+            runner 等插件不受影响 (见 db_reader.drop_collection_ops)
 
     Returns:
         进程退出码 (0=成功)。
@@ -186,6 +194,16 @@ def run_perf_pipeline(
         if not groups:
             print(f"ERROR: opIter={iter_filter} not found")
             return 1
+
+    # 剔除嵌套 warmup/收集算子 (仅 estimate 仿真): opIter 开始序/endSeq 完成序
+    # 判定嵌套, warmup 后开始先完成; 主算子调 N 次保留 N 个
+    if exclude_collection_ops:
+        groups, dropped = drop_collection_ops(groups)
+        for g in dropped:
+            print(f"[DROP-COLLECT] comm{g.comm_id}/iter{g.op_iter} "
+                  f"({OP_NAMES.get(g.op_type, f'OP_{g.op_type}')}): "
+                  "nested warmup/collection op (larger opIter than its main "
+                  "op), excluded from estimate simulation")
 
     # ① 配置与拓扑
     config = load_config(config_path) if config_path else SimConfig()
@@ -223,10 +241,11 @@ def run_perf_pipeline(
     # eid→rank 索引 (4.7 节): RankEidMap 表优先, ranktable.json 回退
     rank_map = build_rank_index(db_path, ranktable)
 
-    # 实际 jetty 数 (runnerdb RaJetty, mode=3, 每 eid 对聚合): env 落库值
+    # 实际 jetty 数兜底通路 (runnerdb RaJetty, mode=3, 每 eid 对聚合): env 落库值
     # (opDetails.ubMultiChannelNum) 只是业务配置意图, hcomm 实际可能仍按单
-    # jetty 建链, 按 env 折算会偏乐观; CLI 未显式指定 jetty_num 时查出实际值
-    # 供逐算子优先采用 (旧库无 RaJetty 表时为 None, 回退 env 值)
+    # jetty 建链, 按 env 折算会偏乐观; 主数据源为走网任务 jettyId 命中
+    # (resolve_task_jetty_num), 本查询供任务 meta 无 jetty/eid 时兜底
+    # (旧库无 RaJetty 表时为 None, 回退 env 值)
     pair_counts = None
     if not jetty_num:
         pair_counts = load_pair_jetty_counts(db_path, groups[0].device_id)
@@ -263,8 +282,9 @@ def run_perf_pipeline(
         op_count += 1
         op_name = OP_NAMES.get(group.op_type, f"OP_{group.op_type}")
 
-        # 多 jetty 折算: db 实际建链值 (RaJetty/CcuChannelTab) 优先, env 落库值
-        # (proxy 读 HCCL_UB_MULTI_CHANNEL_NUM) 在实际值不可得时兜底;
+        # 多 jetty 折算: db 实际值 (任务 jettyId 命中 > RaJetty > CcuChannelTab)
+        # 优先, env 落库值 (proxy 读 HCCL_UB_MULTI_CHANNEL_NUM) 仅旧库兜底;
+        # 现代 db 无多 jetty 证据时按单 jetty 折算并告警;
         # jetty_num 入参非空时整体覆盖 (调试/旧库无该列)
         group_jetty_num, jetty_src, jetty_warn = resolve_group_jetty_num(
             group, pair_counts, jetty_num)

@@ -38,20 +38,24 @@ MPI rank 推导出当前进程的 server 归属与 deviceKey。该方案依赖�
 P2 进一步分解为**两层映射**（评审澄清，各层决定来源相互独立）：
 
 ```
-rankid ─(层1)→ logicId ─(层2)→ phyDevId ─(Device 表)→ deviceKey
+rankid ─(层1)→ phyDevId ─(层2, nodeMeta 反查)→ logicId ─(Device 表)→ deviceKey
 ```
+
+> **口径修正（hltRankInfo 首列 = device physic id）**：hltRankInfo 文件首列为**叶子内物理id**
+> 而非逻辑id。hlt 用例读取物理id后经 `drvDeviceGetIndexByPhyId` 换算逻辑id，再调
+> `aclrtSetDevice(逻辑id)`；工具侧（生成/运行）同样由物理id反查 nodeMeta 下标得 logicId。
 
 | 层 | 映射 | 决定来源 |
 |----|------|---------|
-| 层1 | rankid ↔ logicId | **存在 hltRankInfo 文件时优先遵从文件**（逐行显式绑定，见 §5）；**不存在时按当前取余方式** `logicId = rankid % D`（D = 该叶子编入通信域的卡数）；pytorch 模式为 local-order（见 §6） |
-| 层2 | logicId ↔ phyDevId | **始终由通信域 yaml 的 ranks/ranks_range 列表顺序决定**：yaml 给定一个 server 内选定的 device phy id 列表（nodeMeta），logicId = 列表下标（0..D-1），phyDevId = nodeMeta[logicId]。即现有 `UpdateDeviceLogicId`（logic_id = deviceIdx，topo_ascend_cluster_parser.cc:611）行为，**不随模式变化** |
+| 层1 | rankid ↔ phyDevId | **存在 hltRankInfo 文件时优先遵从文件**（首列为叶子内物理id，逐行显式绑定，见 §5）；**不存在时按当前取余方式** `logicId = rankid % D`（D = 该叶子编入通信域的卡数，等价于 phyDevId = nodeMeta[logicId]）；pytorch 模式为 local-order（见 §6） |
+| 层2 | phyDevId ↔ logicId | **始终由通信域 yaml 的 ranks/ranks_range 列表顺序决定**：yaml 给定一个 server 内选定的 device phy id 列表（nodeMeta），logicId = 列表下标（0..D-1），phyDevId = nodeMeta[logicId]。即现有 `UpdateDeviceLogicId`（logic_id = deviceIdx，topo_ascend_cluster_parser.cc:611）行为，**不随模式变化**；hlt 文件场景则反查：logicId = nodeMeta 中物理id的下标 |
 
 ### 1.3 需求特性清单与范围决策
 
 | 特性 | 描述 | 范围决策 |
 |------|------|---------|
 | F1 hostfile 顺序 | hlt/pytorch 真机用例通过 hostfile 指定每个 server/POD 的 rankid 块顺序，可实现"同一超节点的 NPU rankid 不连续、不同超节点的 NPU rankid 连续" | **纳入本期** |
-| F2 hltRankInfo | hlt 用例不走取余方式，通过 hltRankInfo 配置文件显式指定 logicId↔rankId 对应关系；仿真环境使用一份**全局**文件（真机为每 server/POD 一份） | **纳入本期**（含 estimate 模式组合） |
+| F2 hltRankInfo | hlt 用例不走取余方式，通过 hltRankInfo 配置文件显式指定 物理id(phyDevId)↔rankId 对应关系；仿真环境使用一份**全局**文件（真机为每 server/POD 一份） | **纳入本期**（含 estimate 模式组合） |
 | F3 pytorch 环境变量收编 | `HCCL_VM_ENABLE_PYTORCH` / `HCCL_VM_SERVER_INDEX` 行为不变，内部收敛到统一解析链路，消除双轨逻辑 | **纳入本期**（纯重构） |
 | F4 hccl_test 环境变量方式（`HCCL_TEST_USE_DEVS`） | `dev_id = sorted_devs[proc_rank % size]` | **暂缓至后期**（三输入方案稳定后再议，见 §7 范围原则），仅预留策略接口位 |
 | F5 POD 形态设备视野差异（仿真 8 vs 真机 64） | POD 形态下仿真业务进程 `aclrtGetDeviceCount()` 返回 8（board 视角），真机 64 卡 POD host 返回 64 | **不纳入本期**（已论证不影响 P1/P2 正确性，见 §4.6） |
@@ -252,11 +256,11 @@ hostfile 不承载也无处承载；细粒度分配必须结合 mock-comm 的通
 |------|------|
 | **hostfile** | 决定 **rankid ↔ server(/POD) 对应关系**（P1）：行序 = rankid 块顺序；num = 该 host 的 rank 数；ip = host 身份（server 形态为 server host ip，POD 形态为 pod host ip） |
 | **通信域 yaml**（mock-comm 入参） | 决定哪些叶子参与通信域，以及每个 server 内选定的 device phy id 列表（ranks/ranks_range），即**层2：logicId ↔ phyDevId 对应关系**（logicId = 列表下标），见 §1.2 两层模型 |
-| **hltRankInfo**（存在时，F2） | **层1 的优先来源**：rankid ↔ logicId 的细粒度对应关系逐行显式遵从文件（不存在时层1 回退取余方式） |
+| **hltRankInfo**（存在时，F2） | **层1 的优先来源**：rankid ↔ phyDevId（叶子内物理id）的细粒度对应关系逐行显式遵从文件，logicDevId 由物理id反查 yaml ranks 列表下标得到（不存在时层1 回退取余方式） |
 | **静态集群拓扑**（start 加载，Host/Server 表） | 决定 ip ↔ (pod_id, server_id[, board_id]) 身份映射，为 V1/V2 校验提供依据 |
 
-推论：num 本身读不出"对应哪些卡"——rankid↔logicId 由 hltRankInfo（优先）或取余方式（默认）
-决定，logicId↔phyDevId 始终由 yaml ranks 列表决定；因此 V4 要求 num 与 yaml 卡数
+推论：num 本身读不出"对应哪些卡"——rankid↔phyDevId 由 hltRankInfo（优先）或取余方式（默认）
+决定，phyDevId↔logicId 始终由 yaml ranks 列表（nodeMeta）决定；因此 V4 要求 num 与 yaml 卡数
 **严格相等**（否则该 host 的 rank 无法完成层1 分配）。
 
 ### 4.2 POD 级 host IP 补充（集群生成逻辑改动，已细化到字段级）
@@ -463,16 +467,16 @@ struct CommConfigData {
 
 - 行序 = MPI rank 的依据：仿真单机同 hostname → hlt `local_rank == proc_rank`
   （hlt_hccl_base_comm.cc:1939-1969 哈希计数退化）。
-- **文件口径 = 仿真叶子口径（完备性评审修正）**：`devId` 为**叶子内 logicId**
-  （server 形态 = server 内 0..D-1；POD 形态 = **board 内 0..7**），
+- **文件口径 = 仿真叶子口径（完备性评审修正；首列为物理id）**：`devId` 为**叶子内物理id**
+  （device physic id；server 形态 = server 内 0..D-1；POD 形态 = **board 内 0..7**），
+  hlt 用例经 `drvDeviceGetIndexByPhyId` 把它换算为逻辑id后调 `aclrtSetDevice(逻辑id)`；
   行序 = 按**叶子顺序**（hostfile 行序展开，无 hostfile 则 yaml map 序）拼接。
   两种形态与真机产物的关系不同：
   - **server 形态**：真机 host = 叶子，qqtest `generate_hlt_rank_info` 各 host 文件
     （devId 0..rank_num-1）**直接 `cat` 拼接即得**全局文件；
   - **POD 形态**：真机 POD host 文件为 64 行、devId 0..63（**host 全局口径**，
     qqtest 默认 `range(rank_num)`，mpi_gstool_utils.py:481-489），**不可直接 cat**
-    （devId 8..63 超出 board 叶子 logicId 域 [0,8)，且业务 `aclrtSetDevice(devId)`
-    在 board 叶子上同样查不到 Device）。须做**口径换算**：
+    （devId 8..63 超出 board 叶子物理id域 [0,8)）。须做**口径换算**：
     ```
     将 POD host 的 64 行按 rank 序切成 8 个 board 块（块 b = 该 POD 第 b 个 board，
     块划分与通信域配置的 rank 块一致）；块内每行:
@@ -486,7 +490,7 @@ struct CommConfigData {
     必须显式换算口径。
 - **拼接契约（方案A，评审确认）**：全局文件行段与叶子 rank 块对齐；rankId 允许任意排列
   （这正是 hlt 与取余方式的本质区别）。
-- W3 报错文案增强：`devId ≥ devNum(叶子)` 且叶子为 POD board 时，追加提示
+- W3 报错文案增强：`phyDevId` 不在叶子 nodeMeta 物理id集合且叶子为 POD board 时，追加提示
   "疑似 POD host 全局口径（devId 0..63）未换算，请检查 devId 是否已按 board 取模（§5.3 换算规则）"。
 - 工具解析规则与 hlt `gethltRankInfo`（hlt_procs_test_main.cpp:412-462）**逐语义对齐**
   （首行 rankSize、`devId,rankId` 逗号分隔、空行跳过、stoi 异常即报错），
@@ -497,18 +501,19 @@ struct CommConfigData {
 合成流程（hlt 模式）：
 
 1. 确定有序叶子列表（hostfile 优先，否则 yaml map 序）→ MPI rank 块划分；
-2. 解析全局 hltRankInfo → `[(devId_i, rankId_i)]`（i = mpiRank）；
+2. 解析全局 hltRankInfo → `[(phyDevId_i, rankId_i)]`（i = mpiRank，首列为叶子内物理id）；
 3. 校验（W 系列，fail-fast）：
 
 | # | 规则 |
 |---|------|
 | W1 | 行数 == 首行 rankSize == Σ叶子卡数 == yaml meta.rankNum |
 | W2 | `{rankId_i}` 是 `[0, N)` 的排列（hcomm 要求 rank_id 全局唯一且在范围内） |
-| W3 | `devId_i ∈ [0, devNum(L(i)))`（行段与叶子块对齐，即拼接契约） |
-| W4 | 同一叶子块内 devId 互不重复（否则两个 rank 绑定同一张卡） |
+| W3 | `phyDevId_i` ∈ 该叶子 nodeMeta **物理id集合**（行段与叶子块对齐，即拼接契约） |
+| W4 | 同一叶子块内 phyDevId 互不重复（否则两个 rank 绑定同一张卡） |
 
 4. 生成 `data/ranktable.json`：MPI rank i 的条目 → `rank_id = rankId_i`（层1，遵从文件）、
-   `phyDevId = nodeMeta[devId_i]`（层2，devId_i 即 logicId，phyDevId 由 yaml ranks 列表下标取得）；
+   `phyDevId = phyDevId_i`（文件首列原值）；`logicDevId = nodeMeta 中物理id的下标`
+   （层2 反查，`CreateRankTableFile` 内断言 `nodeMeta[logicDevId] == phyDevId_i` 闭环）；
    `Device.logic_id` 仍 = nodeMeta 下标（Device 表无需改动）；rank_list 按 rank_id 升序输出；
 5. `RecordRankEidMapFromRankTableFile`（:431）照常（rank_id 已为真值，estimate 对端解析自动正确）。
 
@@ -516,9 +521,10 @@ struct CommConfigData {
 
 ```
 mpiRank (env OMPI_COMM_WORLD_RANK / PMI_RANK)
-  → hltRankInfo[mpiRank] → (devId, 真rankId)
+  → hltRankInfo[mpiRank] → (phyDevId, 真rankId)
   → 真rankId → CommConfigData.ranks[真rankId] → serverKey / logicDevId / phyDevId
-  → Device(serverKey, logic_id==devId) → deviceKey
+  → hlt 用例经 drvDeviceGetIndexByPhyId(phyDevId) 换算 → aclrtSetDevice(逻辑id)
+    → Device(serverKey, logic_id==换算后逻辑id) → deviceKey
 ```
 
 改造点：
@@ -527,7 +533,7 @@ mpiRank (env OMPI_COMM_WORLD_RANK / PMI_RANK)
 |------|------|
 | `GetRankIdByMPI`（db_sim_runner_common.cc:1417） | 新增 hlt 分支：读文件得真 rankId（修复坏点④：AICPU payload / device 侧身份） |
 | `GetServerKeyByRankId`（:1559） | 连续块 → RankEntry 查询（修复乱序定位） |
-| `aclrtSetDevice`（aclrt_device_stub.cc:98） | 入参 devId 与文件 `dev_ids[mpiRank]` 交叉校验，**不一致报错 fail-fast**（Q7 决策）；payload.rankId = 真 rankId |
+| `aclrtSetDevice`（aclrt_device_stub.cc:98） | 入参逻辑id与"文件 phyDevId 换算出的逻辑id"交叉校验（ranktable 派生 logicDevId；ranks[] 未构建时按通信域缓存 phyIds 反查兜底），**不一致报错 fail-fast**（Q7 决策）；payload.rankId = 真 rankId |
 | `HcclCommInit*` / `BuildWorldMember`（hccl_comm_stub.cc:138） | 无需改动（HcclGetRankId 取真值，天然正确；错配防护边界见 §5.7） |
 | ranktable rank_id | mock-comm 已按真值生成 → hcomm `GetPeer(myRank)` 命中正确条目（修复坏点③，CheckRankGraphAddrs 通过） |
 

@@ -44,4 +44,8 @@ elseif(HCCLVM_STORAGE_BACKEND_PHASE STREQUAL "DEVICE")
         "${CMAKE_CURRENT_LIST_DIR}/engine/sqlite_engine.cc"
         "${CMAKE_CURRENT_LIST_DIR}/composition/sqlite_backend_module.cc")
     target_link_libraries(${HCCLVM_STORAGE_BACKEND_DEVICE_TARGET} PUBLIC sqlite3)
+    # Device 连接角色标记（x86 宿主上经 QEMU 用户态模拟执行）：composition 据此
+    # 关闭 wal_autocheckpoint，checkpoint 仅由宿主原生连接执行（见 SqliteProfileOf）。
+    target_compile_definitions(${HCCLVM_STORAGE_BACKEND_DEVICE_TARGET} PRIVATE
+        HCCLVM_SQLITE_DEVICE_ROLE=1)
 endif()

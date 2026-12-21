@@ -130,7 +130,7 @@ TEST_F(HcclVmLogTest, FormatsAndWrites)
     if (Enabled(spdlog::level::err)) {
         EXPECT_EQ(module_(), 3); // COMM_STUB -> HCCL，模拟器记录不附加 RUN_LOG_MASK。
         EXPECT_EQ(level_(), 3);
-        EXPECT_NE(text.find("[HCCL-VM-COMM_STUB]"), std::string::npos);
+        EXPECT_NE(text.find("[HCCL_VM_COMM_STUB]"), std::string::npos);
     }
 #endif
 }

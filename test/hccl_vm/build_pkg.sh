@@ -98,6 +98,7 @@ function usage() {
   echo "Usage:"
   echo "  sh build_pkg.sh [-h | --help]"
   echo "                  [--install <hccl|hcomm>]"
+  echo "              [--build-type <Release|Debug>]"
   echo "                  [--full]"
   echo "                  [--tool_path <PATH>]"
   echo ""
@@ -129,6 +130,11 @@ MODE=deploy_only
 BUILD_HCCL=false
 BUILD_HCOMM=false
 TOOL_PATH=""
+# hcomm/hccl 构建类型：默认 Release（与 3fc68ac4 之前的行为一致）。Debug 构建的
+# libccl_dpu.so 会带 -Wl,-Bsymbolic，导致模拟器 LD_PRELOAD 桩无法劫持
+# HcommCpuThreadNotifyWaitHook（hcomm MR !6577 契约：模拟器与部署构建均为 Release），
+# hostdpu 类用例必现死锁；Debug 仅限本机调试显式传参使用，严禁部署共享测试环境。
+BUILD_TYPE="Release"
 
 # 2.解析命令行参数
 while [[ $# -gt 0 ]]; do
@@ -166,6 +172,14 @@ while [[ $# -gt 0 ]]; do
                 echo "错误: --tool_path 参数需要指定路径值"
                 exit 1
             fi
+            ;;
+        --build-type=*)
+            BUILD_TYPE="${1#*=}"
+            if [[ "$BUILD_TYPE" != "Release" && "$BUILD_TYPE" != "Debug" ]]; then
+                echo "错误: --build-type 仅支持 Release 或 Debug，当前值: $BUILD_TYPE"
+                exit 1
+            fi
+            shift
             ;;
         *)
             echo "错误: 未知参数 $1"
@@ -230,6 +244,15 @@ echo "  - MODE: $MODE"
 echo "  - HCCL: $BUILD_HCCL"
 echo "  - HCOMM: $BUILD_HCOMM"
 echo "--------------------------"
+if [ "$BUILD_TYPE" = "Debug" ]; then
+    echo "=================================================================="
+    echo "警告: 即将以 Debug 构建 hcomm/hccl！"
+    echo "      Debug 版 libccl_dpu.so 带 -Wl,-Bsymbolic，模拟器桩将无法劫持"
+    echo "      HcommCpuThreadNotifyWaitHook（hcomm MR !6577 契约要求部署构建为 Release），"
+    echo "      hostdpu 类用例将必现死锁（DPU notify 等待 1836s 超时 + stream 3600s 超时）。"
+    echo "      Debug 仅限本机调试使用，严禁部署到共享自动化测试环境！"
+    echo "=================================================================="
+fi
 
 # ==========================================
 # 第二步：构建并安装 HCOMM
@@ -238,7 +261,7 @@ echo "--------------------------"
 if [ "$BUILD_HCOMM" = true ]; then
     echo "正在开始构建 HCOMM..."
     cd "$HCOMM_CODE_HOME" || exit 1
-    bash build.sh --full
+    bash build.sh --full --build-type=${BUILD_TYPE}
 
     if [ $? -eq 0 ]; then
         echo "HCOMM 构建成功，准备安装..."
@@ -267,7 +290,7 @@ fi
 if [ "$BUILD_HCCL" = true ]; then
     echo "正在开始构建 HCCL..."
     cd "$HCCL_CODE_HOME" || exit 1
-    bash build.sh --full
+    bash build.sh --full --build-type=${BUILD_TYPE}
 
     if [ $? -eq 0 ]; then
         echo "HCCL 构建成功，准备安装..."

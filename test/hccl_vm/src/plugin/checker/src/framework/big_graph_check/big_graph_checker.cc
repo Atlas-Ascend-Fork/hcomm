@@ -294,7 +294,7 @@ namespace BigGraphCheckV3 {
     {
         if (translatedNodes_.empty() || translatedTaskQueues_.empty()) {
             HCCL_VM_ERROR(
-                "{} Checker get empty task queue, please check if the HCCL-VM end normally, operatorCount={}, "
+                "{} Checker get empty task queue, please check if the HCCL_VM end normally, operatorCount={}, "
                 "nodeCount={}, rankCount={}",
                 MakeErrorCodeText(ErrorCode::CHECKER_RUNTIME_ERROR), data_.operators.size(), translatedNodes_.size(),
                 translatedTaskQueues_.size());

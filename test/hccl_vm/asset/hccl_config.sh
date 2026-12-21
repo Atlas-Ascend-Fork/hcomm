@@ -43,7 +43,7 @@ rm -f "all_rank_input_output.txt"
 # 设置CANN环境变量
 source /home/teamserver/workspace/Ascend/cann/set_env.sh
 
-# 设置 HCCL-VM 安装路径，基于脚本自身位置推断（兼容 bin/ 与 script/ 子目录）
+# 设置 HCCL_VM 安装路径，基于脚本自身位置推断（兼容 bin/ 与 script/ 子目录）
 _INSTALL_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 case "$(basename "${_INSTALL_SCRIPT_DIR}")" in
     bin|script)
@@ -73,7 +73,7 @@ export HCCL_OP_EXPANSION_MODE="CCU_SCHED"
 
 # =====================================================================================================
 # 可选环境变量配置说明（业务用例选卡/组网相关，按需取消注释启用；默认全注释，不影响现有流程）
-# 注: 下列 1~4 项 HCCL-VM 当前均不消费、暂不适配（仅背景说明，真机侧语义）；
+# 注: 下列 1~4 项 HCCL_VM 当前均不消费、暂不适配（仅背景说明，真机侧语义）；
 #     本期兼容方案专注 hostfile / hltRankInfo / 通信域yaml 三份配置输入，
 #     待其稳定后再评估环境变量适配（第 5 项 HLT_RANK_INFO 属 hltRankInfo 发现机制，规划中）。
 # 详细说明见 docs/rank_mapping_extension_design.md §7 与附录B
@@ -84,7 +84,7 @@ export HCCL_OP_EXPANSION_MODE="CCU_SCHED"
 #    作用: 指定本次测试可用的设备号列表；各 MPI 进程按 dev_ids[proc_rank % 列表长度] 选卡；
 #          未设置时 hccl_test 回退为 dev_id = proc_rank % 可见卡数(aclrtGetDeviceCount)。
 #          列表长度隐含每 host 进程数，须与 hostfile slots 一致，否则跨 server 错位。
-#    仿真现状: HCCL-VM 暂未复刻该选卡方式（ranktable 按取余方式生成，扩展方案见设计文档 F4）；
+#    仿真现状: HCCL_VM 暂未复刻该选卡方式（ranktable 按取余方式生成，扩展方案见设计文档 F4）；
 #          参与卡集合由通信域 yaml 的 ranks/ranks_range 声明。
 # export HCCL_TEST_USE_DEVS=0,1,2,3,4,5,6,7
 
@@ -99,7 +99,7 @@ export HCCL_OP_EXPANSION_MODE="CCU_SCHED"
 #    格式: 逗号分隔物理设备号列表
 #    作用: 控制当前进程可见哪些 NPU 并按列表重编号（userId 0..k-1），影响 aclrtGetDeviceCount
 #          返回值；真机上由 runtime/驱动消费，qqtest 在每 host 的 run.sh 中按 server 导出。
-#    仿真现状: HCCL-VM 不消费该变量；进程可见卡由通信域 yaml 与 rank→server 映射决定，
+#    仿真现状: HCCL_VM 不消费该变量；进程可见卡由通信域 yaml 与 rank→server 映射决定，
 #          Device.logic_id 即 yaml ranks 列表下标（效果等价于掩码后重编号语义）。
 # export ASCEND_RT_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
 
@@ -111,17 +111,18 @@ export HCCL_OP_EXPANSION_MODE="CCU_SCHED"
 #          Super Pod ID（npu-smi info -t spod-info）。配错会致选路超时(EI0006)/SDID重复(EI0014)。
 #    约束: 使用 ranktable 时该变量被忽略（以 ranktable 的 super_pod_list 配置优先）；
 #          不支持把不同物理超节点的 rank 合入同一逻辑超节点。
-#    仿真现状: HCCL-VM 走 ranktable 路径，超节点归属由集群模型/通信域 yaml 显式建库，
+#    仿真现状: HCCL_VM 走 ranktable 路径，超节点归属由集群模型/通信域 yaml 显式建库，
 #          该变量在仿真中不生效、无需配置。
 # export HCCL_LOGIC_SUPERPOD_ID=0
 
 # 5. HLT_RANK_INFO —— hltRankInfo 全局映射文件路径（hlt 用例消费；本工具 F2 特性同规则）
-#    作用: 指定全局 hltRankInfo 文件（首行 rankSize，后续每行 devId,rankId，行序=MPI rank 序）；
-#          配置该环境变量且文件存在时进入 hlt 模式，rankid↔logicId 优先遵从
+#    作用: 指定全局 hltRankInfo 文件（首行 rankSize，后续每行 devId,rankId，行序=MPI rank 序；
+#          devId 为叶子内物理id，hlt 用例经 drvDeviceGetIndexByPhyId 换算逻辑id后 aclrtSetDevice）；
+#          配置该环境变量且文件存在时进入 hlt 模式，rankid↔物理id 优先遵从
 #          文件而非取余方式；未配置则为默认取余模式（不探测 cwd 的 ./hltRankInfo，
 #          避免接口用例因 cwd 残留文件被误判为 hlt 模式）。
 #          详见 docs/rank_mapping_extension_design.md §5。
 # export HLT_RANK_INFO=${HCCL_VM_INSTALL_DIR}/data/hltRankInfo
 
-echo "HCCL-VM environment configured successfully!"
+echo "HCCL_VM environment configured successfully!"
 echo "HCCL_VM_INSTALL_DIR: ${HCCL_VM_INSTALL_DIR}"

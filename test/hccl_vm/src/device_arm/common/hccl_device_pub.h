@@ -43,8 +43,6 @@ uint64_t TransLocalAddrToVirtual(uint64_t devAddr);
 
 uint64_t TransRemoteAddrToVirtualByDeviceId(uint64_t devAddr, uint32_t deviceId);
 
-uint32_t GetDeviceIdByDevAddr(uint64_t devAddr);
-
 /// SQE 任务构造的地址一次解析结果：同一次按 (映射设备, 映射地址) 定位的
 /// VirtualMemBlock 区间查找同时给出虚拟地址与该映射关联的物理属主设备，
 /// 替代"先按设备翻译虚拟地址、再按虚拟地址全局反查 VMB→PhyMemBlock"的

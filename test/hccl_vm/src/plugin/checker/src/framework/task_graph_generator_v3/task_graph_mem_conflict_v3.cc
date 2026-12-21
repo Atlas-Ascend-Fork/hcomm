@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "sim_log.h"
+#include "stage_timer.h"
 #include "task_graph_reachability_v3.h"
 #include "task_graph_reachability_shard_v3.h"
 #include "thread_affinity.h"
@@ -71,8 +72,6 @@ namespace TaskGraphGeneratorV3 {
         using TaskMemoryAccesses = std::vector<MemoryAccess>;
         using MemoryAccessBuckets = std::map<MemoryKey, TaskMemoryAccesses>;
         using MemConflictClock = std::chrono::steady_clock;
-
-        constexpr uint64_t MEM_CONFLICT_NS_PER_MS = 1000000ULL;
 
         struct AccessStartLess {
             bool operator()(const MemoryAccess& lhs, const MemoryAccess& rhs) const
@@ -193,52 +192,11 @@ namespace TaskGraphGeneratorV3 {
             return "INVALID";
         }
 
-        uint64_t ElapsedMemConflictMs(MemConflictClock::time_point start, MemConflictClock::time_point end)
-        {
-            const auto elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
-            return static_cast<uint64_t>(elapsedNs) / MEM_CONFLICT_NS_PER_MS;
-        }
-
-        /** @brief 进程内存信息（单位 KB），读取失败时保持 0。 */
-        struct SelfStatusMemoryKb {
-            size_t rssKb{0}; /**< 当前驻留物理内存（VmRSS）。 */
-            size_t hwmKb{0}; /**< 历史峰值物理内存（VmHWM），单调递增。 */
-        };
-
-        /**
-         * @brief 从 /proc/self/status 读取进程当前与峰值物理内存（VmRSS/VmHWM）。
-         *
-         * 读取失败（非 Linux 环境等）返回 0，不影响正常流程；多线程并发调用安全（只读系统文件）。
-         *
-         * @return 当前与峰值物理内存（KB）。
-         */
-        SelfStatusMemoryKb ReadSelfStatusMemoryKb()
-        {
-            SelfStatusMemoryKb memory;
-            std::ifstream statusFile("/proc/self/status");
-            std::string line;
-            while (std::getline(statusFile, line)) {
-                const size_t valueBegin = line.find_first_of("0123456789");
-                if (valueBegin == std::string::npos) {
-                    continue;
-                }
-                if (line.compare(0, 6, "VmRSS:") == 0) {
-                    memory.rssKb = static_cast<size_t>(std::strtoull(line.c_str() + valueBegin, nullptr, 10));
-                } else if (line.compare(0, 6, "VmHWM:") == 0) {
-                    memory.hwmKb = static_cast<size_t>(std::strtoull(line.c_str() + valueBegin, nullptr, 10));
-                }
-            }
-            return memory;
-        }
-
+        // 阶段耗时/内存统一走 checker 共享计时器（手动起点变体）；
+        // 相邻阶段 hwmKb 的差值即该阶段新推高的峰值内存。
         void LogMemConflictStageTime(const char* stage, const char* status, MemConflictClock::time_point start)
         {
-            // rssKb 为阶段结束时的当前物理内存，hwmKb 为进程历史峰值；相邻阶段 hwmKb 的差值
-            // 即该阶段新推高的峰值内存，可用于定位哪个阶段的峰值贡献最大。
-            const SelfStatusMemoryKb memory = ReadSelfStatusMemoryKb();
-            HCCL_VM_INFO(
-                "Stage finished, stage={}, status={}, costMs={}, rssKb={}, hwmKb={}", stage, status,
-                ElapsedMemConflictMs(start, MemConflictClock::now()), memory.rssKb, memory.hwmKb);
+            HcclSim::StageTimer::Log(stage, status, start);
         }
 
         std::string DescribeCpuList(const std::vector<int>& cpuList)
@@ -569,6 +527,31 @@ namespace TaskGraphGeneratorV3 {
             return index < queueEntryFlags->size() && (*queueEntryFlags)[index] != 0U;
         }
 
+        /**
+         * @brief 判断节点是否是 AIV 子图展开产生、且落在 FIFO 执行链上的内部节点。
+         *
+         * AIV 展开节点的 position 由 MakeAivPosition/MakeUrmaPosition 构造：streamId 恒为
+         * INVALID_STREAM_ID，launchIdx/queueId 恒有效(queueId=blockId*AIV_PIPE_NUM+pipe,
+         * 或 URMA_QUEUE_ID_FLAG|channelId)。同一 (deviceId, launchIdx, queueId) 的节点由
+         * AppendPipeTasks 的 pipe FIFO 链 / URMA channel FIFO 链顺序连边(cpGm loop merge
+         * 原位重接不改变链内次序),程序序已保证不会并发,可与原始队列任务同样剪枝。
+         *
+         * 原始队列任务不满足该判定(streamId 有效或 launchIdx 无效),CCU 展开节点
+         * launchIdx 恒为无效值,两类节点均不会误命中。
+         *
+         * @param node 输入：待判定的任务节点。
+         * @return 是 AIV 展开 FIFO 链节点返回 true。
+         */
+        bool IsAivExpandedFifoNode(const TaskNode* node)
+        {
+            if (node == nullptr) {
+                return false;
+            }
+            const TaskPosition& position = node->GetPosition();
+            return position.streamId == INVALID_STREAM_ID && position.launchIdx != std::numeric_limits<uint64_t>::max()
+                   && position.queueId != INVALID_QUEUE_ID;
+        }
+
         void RefreshOverlapCandidateStats(const OverlapCandidateStatsCollector& collector, MemConflictCheckStats& stats)
         {
             stats.overlapCandidateTaskNodeCount = collector.nodeIds.size();
@@ -621,12 +604,22 @@ namespace TaskGraphGeneratorV3 {
                     .pairCountByTaskTypePair[MakeTaskTypePairKey(current.node->GetType(), history.node->GetType())]++;
             }
 
-            // 同队列剪枝:两个任务都是原始队列任务且同 (deviceId, streamId, launchIdx, queueId) 时,队列顺序边
-            // 已保证其有序,不可能并发冲突,直接丢弃,不产生候选也不建可达闭包。
-            if (IsQueueEntryTask(queueEntryFlags, current.nodeId) && IsQueueEntryTask(queueEntryFlags, history.nodeId)
-                && IsSameTaskQueue(current.node, history.node)) {
-                ++stats.sameStreamPrunedPairCount;
-                return HCCL_SUCCESS;
+            // 同队列剪枝:两个任务同 (deviceId, streamId, launchIdx, queueId) 且各自属于
+            // “构图时顺序边已保证链内有序”的执行链时,不可能并发冲突,直接丢弃,不产生候选
+            // 也不建可达闭包。两类互斥身份分别对应各自的顺序边保证:
+            //   1. 原始队列任务(在 queueEntryFlags 表中):相邻队列任务构图时连了顺序边;
+            //   2. AIV 展开 FIFO 链节点(不在表中,历史上漏剪):pipe/channel FIFO 链顺序边定序。
+            // 剪枝结论与可达闭包判定一致(闭包只会再判一次“有序”),只是免去建闭包的开销。
+            if (IsSameTaskQueue(current.node, history.node)) {
+                if (IsQueueEntryTask(queueEntryFlags, current.nodeId)
+                    && IsQueueEntryTask(queueEntryFlags, history.nodeId)) {
+                    ++stats.sameStreamPrunedPairCount;
+                    return HCCL_SUCCESS;
+                }
+                if (IsAivExpandedFifoNode(current.node) && IsAivExpandedFifoNode(history.node)) {
+                    ++stats.aivFifoPrunedPairCount;
+                    return HCCL_SUCCESS;
+                }
             }
 
             needReachabilityClosure = true;
@@ -705,19 +698,161 @@ namespace TaskGraphGeneratorV3 {
             return HCCL_SUCCESS;
         }
 
-        HcclResult ScanMemoryBuckets(
-            MemoryAccessBuckets& accessBuckets, const std::vector<uint8_t>* queueEntryFlags,
-            bool& needReachabilityClosure, ConflictCandidates& candidates, MemConflictCheckStats& stats,
-            OverlapCandidateStatsCollector& collector)
+        /**
+         * @brief 估算当前主机的空余线程数，用于动态决定扫描线/分片闭包并行的线程数。
+         *
+         * 硬件线程数减去系统 1 分钟平均负载（向上取整，保守估计已被占用的线程数），
+         * 剩余即空余线程数；硬件并发度未知或负载不可读时退化为硬件线程数。
+         * 结果恒不小于 1，保证极端情况下也能继续逐桶/逐卡推进。
+         *
+         * @return 空余线程数，恒不小于 1。
+         */
+        size_t GetIdleThreadCount()
         {
-            for (auto& bucketItem : accessBuckets) {
+            const unsigned int hardwareThreadCount = std::thread::hardware_concurrency();
+            if (hardwareThreadCount == 0U) {
+                return 1U;
+            }
+            std::ifstream loadavgFile("/proc/loadavg");
+            double loadAverage = 0.0;
+            loadavgFile >> loadAverage;
+            if (!loadavgFile || loadAverage <= 0.0) {
+                return static_cast<size_t>(hardwareThreadCount);
+            }
+            const double busyThreadCount = std::ceil(loadAverage);
+            if (busyThreadCount >= static_cast<double>(hardwareThreadCount)) {
+                return 1U;
+            }
+            return static_cast<size_t>(hardwareThreadCount) - static_cast<size_t>(busyThreadCount);
+        }
+
+        /** @brief 扫描线按桶并行的启用阈值与工作线程数上限(桶数太少时串行更划算)。 */
+        constexpr size_t MEM_CONFLICT_PARALLEL_SCAN_BUCKET_THRESHOLD = 16U;
+        constexpr size_t MEM_CONFLICT_PARALLEL_SCAN_MAX_WORKER_THREADS = 8U;
+
+        /** @brief 按桶并行扫描的单线程局部结果：各线程只写自己的槽位，汇合时按线程序归并。 */
+        struct ScanBucketLocalResult {
+            HcclResult ret{HCCL_SUCCESS};
+            bool needReachabilityClosure{false};
+            ConflictCandidates candidates;
+            MemConflictCheckStats stats;
+            OverlapCandidateStatsCollector collector;
+        };
+
+        /**
+         * @brief 处理一段连续内存桶:桶内排序 + 扫描线收集候选,结果写入线程局部槽位。
+         *
+         * 串行与多线程并行路径共用的处理单元;每桶相互独立(候选指针指向桶内元素,
+         * 桶间无共享写),可安全并发。
+         */
+        HcclResult ScanBucketRange(
+            const std::vector<TaskMemoryAccesses*>& bucketPtrs, size_t begin, size_t end,
+            const std::vector<uint8_t>* queueEntryFlags, ScanBucketLocalResult& local)
+        {
+            for (size_t index = begin; index < end; ++index) {
                 HcclResult ret = ScanMemoryBucket(
-                    bucketItem.second, queueEntryFlags, needReachabilityClosure, candidates, stats, collector);
+                    *bucketPtrs[index], queueEntryFlags, local.needReachabilityClosure, local.candidates, local.stats,
+                    local.collector);
                 if (ret != HCCL_SUCCESS) {
                     return ret;
                 }
             }
             return HCCL_SUCCESS;
+        }
+
+        /**
+         * @brief 归并按桶并行扫描的线程局部结果:candidates 按线程序拼接(保证与串行逐桶
+         *        扫描逐项一致),统计与计数器求和,needReachabilityClosure 取或。
+         */
+        void MergeScanBucketLocalResult(
+            const ScanBucketLocalResult& local, bool& needReachabilityClosure, ConflictCandidates& candidates,
+            MemConflictCheckStats& stats, OverlapCandidateStatsCollector& collector)
+        {
+            needReachabilityClosure = needReachabilityClosure || local.needReachabilityClosure;
+            candidates.insert(candidates.end(), local.candidates.begin(), local.candidates.end());
+            stats.overlapCandidatePairCount += local.stats.overlapCandidatePairCount;
+            stats.sameStreamPrunedPairCount += local.stats.sameStreamPrunedPairCount;
+            stats.aivFifoPrunedPairCount += local.stats.aivFifoPrunedPairCount;
+            collector.nodeIds.insert(local.collector.nodeIds.begin(), local.collector.nodeIds.end());
+            for (const auto& bucketCount : local.collector.pairCountByBucket) {
+                collector.pairCountByBucket[bucketCount.first] += bucketCount.second;
+            }
+            for (const auto& taskTypeCount : local.collector.pairCountByTaskTypePair) {
+                collector.pairCountByTaskTypePair[taskTypeCount.first] += taskTypeCount.second;
+            }
+        }
+
+        /**
+         * @brief 逐桶扫描内存访问区间收集重叠候选;桶数足够且有空余线程时按桶多线程并行。
+         *
+         * 并行正确性:桶间相互独立,各线程只追加自己分区的候选;按 map 顺序连续分区、
+         * candidates 按线程序拼接,候选列表与串行逐桶扫描逐项一致,去重保留的候选对
+         * 与报错内容不变,校验结论与串行一致。
+         */
+        HcclResult ScanMemoryBuckets(
+            MemoryAccessBuckets& accessBuckets, const std::vector<uint8_t>* queueEntryFlags,
+            bool& needReachabilityClosure, ConflictCandidates& candidates, MemConflictCheckStats& stats,
+            OverlapCandidateStatsCollector& collector)
+        {
+            // 按 map 顺序固化桶指针:并行分区与 candidates 归并都以该顺序为准,保证与串行一致。
+            std::vector<TaskMemoryAccesses*> bucketPtrs;
+            bucketPtrs.reserve(accessBuckets.size());
+            for (auto& bucketItem : accessBuckets) {
+                bucketPtrs.push_back(&bucketItem.second);
+            }
+            const size_t bucketCount = bucketPtrs.size();
+
+            // 决定执行模式:桶数超过阈值且有空余线程时按桶并行,线程数 =
+            // min(空余线程数, 桶数, 上限)(主线程参与干活);否则保持串行逐桶。
+            size_t workerThreadCount = 1U;
+            if (bucketCount >= MEM_CONFLICT_PARALLEL_SCAN_BUCKET_THRESHOLD) {
+                const size_t idleThreadCount = GetIdleThreadCount();
+                workerThreadCount
+                    = std::min(std::min(idleThreadCount, bucketCount), MEM_CONFLICT_PARALLEL_SCAN_MAX_WORKER_THREADS);
+                HCCL_VM_INFO(
+                    "Mem conflict overlap scan thread plan, bucketCount={}, workerThreadCount={}, "
+                    "createdThreadCount={}, hardwareThreadCount={}, idleThreadCount={}, bucketThreshold={}, "
+                    "maxWorkerThreadCount={}",
+                    bucketCount, workerThreadCount, workerThreadCount - 1U, std::thread::hardware_concurrency(),
+                    idleThreadCount, MEM_CONFLICT_PARALLEL_SCAN_BUCKET_THRESHOLD,
+                    MEM_CONFLICT_PARALLEL_SCAN_MAX_WORKER_THREADS);
+            }
+
+            // 按 map 顺序连续分区,均分余数依次多分一桶;每个线程只处理自己的连续段。
+            std::vector<ScanBucketLocalResult> locals(workerThreadCount);
+            const size_t baseCount = bucketCount / workerThreadCount;
+            const size_t remainder = bucketCount % workerThreadCount;
+            std::vector<std::thread> workers;
+            workers.reserve(workerThreadCount - 1U);
+            size_t begin = 0U;
+            for (size_t threadIndex = 0U; threadIndex < workerThreadCount; ++threadIndex) {
+                const size_t rangeCount = baseCount + (threadIndex < remainder ? 1U : 0U);
+                const size_t end = begin + rangeCount;
+                if (threadIndex + 1U == workerThreadCount) {
+                    // 主线程处理最后一段(前面已创建 workerThreadCount-1 个线程)。
+                    locals[threadIndex].ret
+                        = ScanBucketRange(bucketPtrs, begin, end, queueEntryFlags, locals[threadIndex]);
+                } else {
+                    workers.emplace_back([&bucketPtrs, begin, end, queueEntryFlags, &locals, threadIndex]() {
+                        locals[threadIndex].ret
+                            = ScanBucketRange(bucketPtrs, begin, end, queueEntryFlags, locals[threadIndex]);
+                    });
+                }
+                begin = end;
+            }
+            for (std::thread& worker : workers) {
+                worker.join();
+            }
+
+            // 按线程序归并:candidates 拼接顺序与串行逐桶扫描逐项一致,结论不变。
+            HcclResult firstFailedRet = HCCL_SUCCESS;
+            for (const ScanBucketLocalResult& local : locals) {
+                MergeScanBucketLocalResult(local, needReachabilityClosure, candidates, stats, collector);
+                if (local.ret != HCCL_SUCCESS && firstFailedRet == HCCL_SUCCESS) {
+                    firstFailedRet = local.ret;
+                }
+            }
+            return firstFailedRet;
         }
 
         /**
@@ -823,34 +958,6 @@ namespace TaskGraphGeneratorV3 {
             return ret;
         }
 
-        /**
-         * @brief 估算当前主机的空余线程数，用于动态决定按卡并行校验的线程数。
-         *
-         * 硬件线程数减去系统 1 分钟平均负载（向上取整，保守估计已被占用的线程数），
-         * 剩余即空余线程数；硬件并发度未知或负载不可读时退化为硬件线程数。
-         * 结果恒不小于 1，保证极端情况下也能继续逐卡推进。
-         *
-         * @return 空余线程数，恒不小于 1。
-         */
-        size_t GetIdleThreadCount()
-        {
-            const unsigned int hardwareThreadCount = std::thread::hardware_concurrency();
-            if (hardwareThreadCount == 0U) {
-                return 1U;
-            }
-            std::ifstream loadavgFile("/proc/loadavg");
-            double loadAverage = 0.0;
-            loadavgFile >> loadAverage;
-            if (!loadavgFile || loadAverage <= 0.0) {
-                return static_cast<size_t>(hardwareThreadCount);
-            }
-            const double busyThreadCount = std::ceil(loadAverage);
-            if (busyThreadCount >= static_cast<double>(hardwareThreadCount)) {
-                return 1U;
-            }
-            return static_cast<size_t>(hardwareThreadCount) - static_cast<size_t>(busyThreadCount);
-        }
-
         /** @brief 单卡分片校验的固化输入：卡号、目标节点列表与该卡候选对，串行/并行路径共用。 */
         struct ShardWorkItem {
             DeviceId deviceId{INVALID_DEVICE_ID};
@@ -879,7 +986,7 @@ namespace TaskGraphGeneratorV3 {
          */
         void ProcessShardRank(
             const ReachabilityShardBuilder& builder, size_t shardIndex, size_t shardCount, const ShardWorkItem& item,
-            ShardRankResult& result)
+            ShardRankResult& result, ShardMatrixScratch& scratch)
         {
             // 每次生成日志：shardIndex 即当前是第几次生成分块矩阵，targetNodeCount 为本片的列数，
             // 行数恒为内存节点数（见上面的 shard plan 日志），两者相乘即本片矩阵规模。
@@ -889,9 +996,11 @@ namespace TaskGraphGeneratorV3 {
                 shardIndex, shardCount, item.deviceId, item.targetNodeIds.size(), item.candidates->size());
 
             // 只为本卡候选节点构建分片闭包：临时矩阵宽度 = 本卡候选节点数。
+            // scratch 为线程级复用矩阵：同一线程内跨卡复用单块连续矩阵，热行精确复位，
+            // 省掉逐卡的 malloc/全量清零/free；闭包结果与逐卡新建矩阵逐位一致。
             const auto closureStart = MemConflictClock::now();
             ReachabilityClosure closure;
-            HcclResult ret = builder.BuildClosureForNodes(item.targetNodeIds, closure);
+            HcclResult ret = builder.BuildClosureForNodes(item.targetNodeIds, closure, scratch);
             LogMemConflictStageTime(
                 "GenReachabilityClosure(Sharded)", ret == HCCL_SUCCESS ? "success" : "failed", closureStart);
             result.processed = true;
@@ -906,7 +1015,8 @@ namespace TaskGraphGeneratorV3 {
             LogMemConflictStageTime(
                 "CheckCollectedConflictCandidates(Sharded)", ret == HCCL_SUCCESS ? "success" : "failed", checkStart);
             result.ret = ret;
-            // 本卡闭包随作用域自动析构，分片矩阵不跨卡累计，峰值内存恒为单卡宽度。
+            // 本卡闭包随作用域自动析构；矩阵 buffer 在 scratch 上跨卡复用（热行复位维持全零不变量），
+            // 峰值内存仍为 单卡宽度矩阵×线程数，不跨卡累计。
         }
 
         /**
@@ -914,8 +1024,10 @@ namespace TaskGraphGeneratorV3 {
          *
          * 分块策略见 task_graph_reachability_shard_v3：校验一张卡时其他卡不参与，
          * 每张卡只构建 全部内存节点×该卡候选节点 的分片可达矩阵（内存节点诱导
-         * 压缩图上传播，非内存同步节点不占行），判定完该卡候选后立即析构释放，
-         * 避免构建全量闭包。候选对判定与报错复用本文件已有的
+         * 压缩图上传播，非内存同步节点不占行）。矩阵落在线程级复用的
+         * ShardMatrixScratch 上：单块连续分配、同线程跨卡复用、热行精确复位，
+         * 消除逐卡 malloc/全量清零/free，闭包结果与逐卡新建矩阵逐位一致。
+         * 候选对判定与报错复用本文件已有的
          * CheckCollectedConflictCandidates，分块构建由 ReachabilityShardBuilder 提供。
          *
          * 执行模式：卡数不超过 SHARDED_REACHABILITY_PARALLEL_RANK_THRESHOLD 时串行逐卡；
@@ -939,7 +1051,7 @@ namespace TaskGraphGeneratorV3 {
             const auto builderStart = MemConflictClock::now();
             // 入口日志：确认大图分支确实进入分块流程（nodeCount > 阈值时才会走到这里）；
             // 内存信息作为基线，后续各阶段日志的 hwmKb 与其相减即该阶段的峰值内存增量。
-            const SelfStatusMemoryKb beginMemory = ReadSelfStatusMemoryKb();
+            const HcclSim::ProcessMemoryKb beginMemory = HcclSim::ReadProcessMemoryKb();
             HCCL_VM_INFO(
                 "Mem conflict sharded reachability path begin, candidatePairCount={}, "
                 "nodeThreshold={}, rssKb={}, hwmKb={}",
@@ -991,6 +1103,16 @@ namespace TaskGraphGeneratorV3 {
             }
             const size_t shardCount = workItems.size();
             std::vector<ShardRankResult> shardResults(shardCount);
+            // 并行路径的失败标志提前声明，供结果合并阶段做防御性校验（详见步骤 5）。
+            std::atomic<bool> hasFailure(false);
+
+            // 预分配尺寸：全部分片目标列数的最大值。每线程的 scratch 一次性扩到该 stride，
+            // 之后跨卡复用全程零重建；列数较小的分片只读写每行前 wordCount 个 word，
+            // stride 内多余 word 自分配起恒为零不参与运算，语义与按需扩容完全一致。
+            size_t maxTargetCount = 0U;
+            for (const ShardWorkItem& item : workItems) {
+                maxTargetCount = std::max(maxTargetCount, item.targetNodeIds.size());
+            }
 
             // 【核心步骤 4】决定执行模式：卡数超过并行阈值且有空余线程时按卡并行，
             // 线程数 = min(空余线程数, 卡数, 线程数上限)（主线程参与干活，只额外创建
@@ -1036,15 +1158,26 @@ namespace TaskGraphGeneratorV3 {
                                  "runs without core binding");
                 }
                 std::atomic<size_t> nextShardIndex(0);
-                std::atomic<bool> hasFailure(false);
-                auto workerFunc = [&builder, &workItems, &shardResults, &nextShardIndex, &hasFailure, shardCount]() {
+                auto workerFunc = [&builder, &workItems, &shardResults, &nextShardIndex, &hasFailure, shardCount,
+                                   maxTargetCount]() {
+                    // 线程级复用矩阵 buffer：在 lambda 体内声明，每个 worker 线程（含主线程）
+                    // 各自持有一份，本线程内跨卡复用；禁止跨线程共享，否则构成数据竞争。
+                    ShardMatrixScratch scratch;
+                    // 一次性预扩到最大分片列宽，之后跨卡复用零重建。
+                    // 失败仅可能在 builder 未初始化时（入口 Init 成功后不可达），防御性置失败标志。
+                    const HcclResult prepareRet = builder.PrepareScratch(scratch, maxTargetCount);
+                    if (prepareRet != HCCL_SUCCESS) {
+                        hasFailure.store(true, std::memory_order_relaxed);
+                        return;
+                    }
                     while (!hasFailure.load(std::memory_order_relaxed)) {
                         const size_t shardIndex = nextShardIndex.fetch_add(1U, std::memory_order_relaxed);
                         if (shardIndex >= shardCount) {
                             return;
                         }
                         ProcessShardRank(
-                            builder, shardIndex + 1U, shardCount, workItems[shardIndex], shardResults[shardIndex]);
+                            builder, shardIndex + 1U, shardCount, workItems[shardIndex], shardResults[shardIndex],
+                            scratch);
                         if (shardResults[shardIndex].ret != HCCL_SUCCESS) {
                             hasFailure.store(true, std::memory_order_relaxed);
                         }
@@ -1068,9 +1201,15 @@ namespace TaskGraphGeneratorV3 {
                 }
             } else {
                 // 串行模式：逐卡处理，失败即停（与历史行为一致）。
+                // 单线程同样持有一份 scratch 跨卡复用矩阵，一次性预扩到最大分片列宽后零重建。
+                ShardMatrixScratch scratch;
+                ret = builder.PrepareScratch(scratch, maxTargetCount);
+                if (ret != HCCL_SUCCESS) {
+                    return ret;
+                }
                 for (size_t shardIndex = 0; shardIndex < shardCount; ++shardIndex) {
                     ProcessShardRank(
-                        builder, shardIndex + 1U, shardCount, workItems[shardIndex], shardResults[shardIndex]);
+                        builder, shardIndex + 1U, shardCount, workItems[shardIndex], shardResults[shardIndex], scratch);
                     if (shardResults[shardIndex].ret != HCCL_SUCCESS) {
                         break;
                     }
@@ -1095,10 +1234,15 @@ namespace TaskGraphGeneratorV3 {
             if (firstFailedRet != HCCL_SUCCESS) {
                 return firstFailedRet;
             }
+            // 防御：worker 预分配失败（builder 未初始化，入口 Init 成功后不可达）时
+            // 无任何已处理槽位，若失败标志置位却无失败码，不得以"全部成功"收尾。
+            if (hasFailure.load(std::memory_order_relaxed)) {
+                return HCCL_E_INTERNAL;
+            }
             // 汇总日志：matrixGenerateCount 即分块矩阵实际生成的次数（真正执行过分片校验的卡数），
             // 与入口的 shard plan 日志、循环内的 shardIndex 相互印证，确认没有漏生成或多生成；
             // hwmKb 与入口日志的 hwmKb 相减即整个分块校验路径的峰值内存增量。
-            const SelfStatusMemoryKb finishedMemory = ReadSelfStatusMemoryKb();
+            const HcclSim::ProcessMemoryKb finishedMemory = HcclSim::ReadProcessMemoryKb();
             HCCL_VM_INFO(
                 "Mem conflict sharded reachability path finished, matrixGenerateCount={}, "
                 "candidatePairCount={}, rssKb={}, hwmKb={}",
@@ -1211,8 +1355,8 @@ namespace TaskGraphGeneratorV3 {
             }
             HCCL_VM_INFO(
                 "Mem conflict candidate pairs deduped, rawPairCount={}, uniquePairCount={}, "
-                "sameStreamPrunedPairCount={}, duplicatePairPrunedCount={}",
-                rawCandidatePairCount, candidates.size(), stats.sameStreamPrunedPairCount,
+                "sameStreamPrunedPairCount={}, aivFifoPrunedPairCount={}, duplicatePairPrunedCount={}",
+                rawCandidatePairCount, candidates.size(), stats.sameStreamPrunedPairCount, stats.aivFifoPrunedPairCount,
                 stats.duplicatePairPrunedCount);
             LogMemConflictStageTime("DedupConflictCandidatesByNodePair", "success", dedupStart);
         }
@@ -1221,7 +1365,8 @@ namespace TaskGraphGeneratorV3 {
     /**
      * @brief 校验数据搬运任务的内存并发冲突(流程见函数内注释)。
      * @param start           输入：主图起始节点。
-     * @param queueEntryFlags 输入：队列任务身份表(可为 nullptr,表示不可用,跳过同队列剪枝)。
+     * @param queueEntryFlags 输入：队列任务身份表(可为 nullptr,表示不可用,跳过原始队列
+     *                        任务同队列剪枝;AIV 展开 FIFO 链剪枝不依赖该表,不受影响)。
      * @param stats           输出：校验统计信息(可为 nullptr)。
      * @return 成功返回 HCCL_SUCCESS,发现并发冲突返回 HCCL_E_MEMORY。
      */
