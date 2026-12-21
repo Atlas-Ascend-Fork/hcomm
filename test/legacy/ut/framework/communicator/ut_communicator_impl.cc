@@ -4116,7 +4116,6 @@ TEST_F(CommunicatorImplTest, Ut_InitLocalRankInfo_When_RanktableInfoNull_Expect_
     comm.localId_ = 100;
     comm.hostPort_ = 20000;
     comm.netLayerInfo_ = "stale";
-    comm.localEidStr_ = "stale-eid";
     comm.localPlaneId_ = "stale-plane";
     comm.rootinfoDetailStr_ = {"stale"};
 
@@ -4125,7 +4124,6 @@ TEST_F(CommunicatorImplTest, Ut_InitLocalRankInfo_When_RanktableInfoNull_Expect_
     EXPECT_EQ(comm.localId_, 0xffffffffU);
     EXPECT_EQ(comm.hostPort_, 0xffffffffU);
     EXPECT_TRUE(comm.netLayerInfo_.empty());
-    EXPECT_TRUE(comm.localEidStr_.empty());
     EXPECT_TRUE(comm.localPlaneId_.empty());
     EXPECT_TRUE(comm.rootinfoDetailStr_.empty());
 }
@@ -4148,9 +4146,96 @@ TEST_F(CommunicatorImplTest, Ut_InitLocalRankInfo_When_MyRankNotFound_Expect_Fie
     EXPECT_EQ(comm.localId_, 0xffffffffU);
     EXPECT_EQ(comm.hostPort_, 0xffffffffU);
     EXPECT_TRUE(comm.netLayerInfo_.empty());
-    EXPECT_TRUE(comm.localEidStr_.empty());
     EXPECT_TRUE(comm.localPlaneId_.empty());
     EXPECT_TRUE(comm.rootinfoDetailStr_.empty());
+}
+
+// InitLocalRankInfo：EID 由各层 addr 行逐条输出
+TEST_F(CommunicatorImplTest, Ut_InitLocalRankInfo_When_MultiLayerEid_Expect_AddrAndControlPlaneEidDetail)
+{
+    CommunicatorImpl comm;
+    auto ranktable = std::make_unique<RankTableInfo>();
+    decltype(std::declval<RankTableInfo>().ranks)::value_type rank0;
+    rank0.rankId = 0;
+    rank0.localId = 4;
+    rank0.hostPort = 17000;
+
+    Eid eid0a{};
+    eid0a.raw[0] = 0xA1;
+    Eid eid0b{};
+    eid0b.raw[0] = 0xA2;
+    Eid eid0c{};
+    eid0c.raw[0] = 0xA3;
+    Eid eid1{};
+    eid1.raw[0] = 0xB1;
+    Eid ctrlEid{};
+    ctrlEid.raw[0] = 0xBB;
+    const u32 ip0 = 0x7F000001;
+    const u32 ipBackup = 0x7F000002;
+
+    Hccl::RankLevelInfo level0;
+    level0.netLayer = 0;
+    level0.netInstId = "inst0";
+    level0.netType = NetType::CLOS;
+    level0.netAttr = "attr0";
+    {
+        hccl::AddressInfo eidAddr0{};
+        eidAddr0.addr = IpAddress(eid0a);
+        eidAddr0.addrType = AddrType::EID;
+        level0.rankAddrs.push_back(eidAddr0);
+        hccl::AddressInfo eidAddr1{};
+        eidAddr1.addr = IpAddress(eid0b);
+        eidAddr1.addrType = AddrType::EID;
+        eidAddr1.backupAddrs.push_back(IpAddress(eid0c));
+        level0.rankAddrs.push_back(eidAddr1);
+    }
+    Hccl::RankLevelInfo level1;
+    level1.netLayer = 1;
+    level1.netInstId = "inst1";
+    level1.netType = NetType::MESH_1D;
+    level1.netAttr = "attr1";
+    {
+        hccl::AddressInfo ipAddr{};
+        ipAddr.addr = IpAddress(ip0);
+        ipAddr.addrType = AddrType::IPV4;
+        ipAddr.backupAddrs.push_back(IpAddress(ipBackup));
+        level1.rankAddrs.push_back(ipAddr);
+        hccl::AddressInfo eidAddr{};
+        eidAddr.addr = IpAddress(eid1);
+        eidAddr.addrType = AddrType::EID;
+        level1.rankAddrs.push_back(eidAddr);
+        hccl::AddressInfo zeroEidAddr{};
+        zeroEidAddr.addr = IpAddress(Eid{});
+        zeroEidAddr.addrType = AddrType::EID;
+        level1.rankAddrs.push_back(zeroEidAddr);
+    }
+    rank0.rankLevelInfos.push_back(level0);
+    rank0.rankLevelInfos.push_back(level1);
+    rank0.controlPlane.addrType = AddrType::EID;
+    rank0.controlPlane.addr = IpAddress(ctrlEid);
+    rank0.controlPlane.listenPort = 600;
+
+    ranktable->ranks.push_back(rank0);
+    comm.ranktableInfo = std::move(ranktable);
+    comm.myRank = 0;
+
+    comm.InitLocalRankInfo();
+
+    EXPECT_EQ(comm.netLayerInfo_, "0,1");
+    const std::string ip0Str = IpAddress(ip0).GetIpStr();
+    const std::string ipBackupStr = IpAddress(ipBackup).GetIpStr();
+    const std::vector<std::string> expected
+        = {"layer[0]{netLayer=0, netInstId=inst0, netType=NetType::CLOS, netAttr=attr0}",
+           "layer[0] addr[1/2]{addrType=AddrType::EID, addr=" + eid0a.Describe() + ", socketPort=0, planeId=0}",
+           "layer[0] addr[2/2]{addrType=AddrType::EID, addr=" + eid0b.Describe() + ", socketPort=0, planeId=0}",
+           "layer[0] addr[2/2] backup[1/1]{addrType=AddrType::EID, addr=" + eid0c.Describe()
+               + ", socketPort=0, planeId=0}",
+           "layer[1]{netLayer=1, netInstId=inst1, netType=NetType::MESH_1D, netAttr=attr1}",
+           "layer[1] addr[1/3]{addrType=AddrType::IPV4, addr=" + ip0Str + ", socketPort=0, planeId=0}",
+           "layer[1] addr[1/3] backup[1/1]{addrType=AddrType::IPV4, addr=" + ipBackupStr + ", socketPort=0, planeId=0}",
+           "layer[1] addr[2/3]{addrType=AddrType::EID, addr=" + eid1.Describe() + ", socketPort=0, planeId=0}",
+           "controlPlane eid[" + ctrlEid.Describe() + "]"};
+    EXPECT_EQ(comm.rootinfoDetailStr_, expected);
 }
 
 class LogicSuperPodRecoveryTest : public testing::Test {

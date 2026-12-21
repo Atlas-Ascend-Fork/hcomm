@@ -1775,7 +1775,6 @@ void CommunicatorImpl::InitLocalRankInfo()
     localId_ = 0xffffffffU;
     hostPort_ = 0xffffffffU;
     netLayerInfo_.clear();
-    localEidStr_.clear();
     localPlaneId_.clear();
     rootinfoDetailStr_.clear();
     if (ranktableInfo == nullptr) {
@@ -1792,21 +1791,9 @@ void CommunicatorImpl::InitLocalRankInfo()
                 netLayerInfo_ += ",";
             }
             netLayerInfo_ += std::to_string(level.netLayer);
-            if (localEidStr_.empty()) {
-                for (const auto& addr : level.rankAddrs) {
-                    if (addr.addrType == AddrType::EID && !(addr.addr.GetEid() == Eid())) {
-                        localEidStr_ = addr.addr.GetEid().Describe();
-                        break;
-                    }
-                }
-            }
             if (localPlaneId_.empty() && !level.rankAddrs.empty()) {
                 localPlaneId_ = level.rankAddrs.front().planeId;
             }
-        }
-        if (localEidStr_.empty() && rank.controlPlane.addrType == AddrType::EID
-            && !(rank.controlPlane.addr.GetEid() == Eid())) {
-            localEidStr_ = rank.controlPlane.addr.GetEid().Describe();
         }
         BuildRootinfoDetailStr(rank);
         break;
@@ -1831,12 +1818,29 @@ void CommunicatorImpl::BuildRootinfoDetailStr(const decltype(RankTableInfo::rank
             + level.netInstId + ", netType=" + level.netType.Describe() + ", netAttr=" + level.netAttr + "}");
         for (size_t j = 0; j < level.rankAddrs.size(); j++) {
             const auto& a = level.rankAddrs[j];
+            if (a.addrType == AddrType::EID && a.addr.GetEid() == Eid()) {
+                continue;
+            }
             rootinfoDetailStr_.push_back(
                 "layer[" + std::to_string(i) + "] addr[" + std::to_string(j + 1) + "/"
                 + std::to_string(level.rankAddrs.size()) + "]{addrType=" + a.addrType.Describe()
                 + ", addr=" + addrStr(a.addrType, a.addr) + ", socketPort=" + std::to_string(a.socketPort_)
                 + ", planeId=" + a.planeId + "}");
+            for (size_t k = 0; k < a.backupAddrs.size(); k++) {
+                if (a.addrType == AddrType::EID && a.backupAddrs[k].GetEid() == Eid()) {
+                    continue;
+                }
+                rootinfoDetailStr_.push_back(
+                    "layer[" + std::to_string(i) + "] addr[" + std::to_string(j + 1) + "/"
+                    + std::to_string(level.rankAddrs.size()) + "] backup[" + std::to_string(k + 1) + "/"
+                    + std::to_string(a.backupAddrs.size()) + "]{addrType=" + a.addrType.Describe()
+                    + ", addr=" + addrStr(a.addrType, a.backupAddrs[k])
+                    + ", socketPort=" + std::to_string(a.socketPort_) + ", planeId=" + a.planeId + "}");
+            }
         }
+    }
+    if (rank.controlPlane.addrType == AddrType::EID && !(rank.controlPlane.addr.GetEid() == Eid())) {
+        rootinfoDetailStr_.push_back("controlPlane eid[" + rank.controlPlane.addr.GetEid().Describe() + "]");
     }
 }
 

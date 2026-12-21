@@ -301,6 +301,17 @@ TEST_F(TestCollComm, Ut_PrintCommKeyInfo_When_SecondComm_Expect_LocalRankWithIde
     // 两个通信域都打印各自的 LocalRank 摘要行
     EXPECT_NE(firstLog.find("identifier[first_comm] deviceLogicId"), std::string::npos);
     EXPECT_NE(secondLog.find("identifier[second_comm] deviceLogicId"), std::string::npos);
+    // 摘要行不再打印 eid 字段，且顺序为 Communicator Key Info -> LocalRank 摘要 -> rootinfoDetail
+    EXPECT_EQ(firstLog.find("eid["), std::string::npos);
+    EXPECT_EQ(secondLog.find("eid["), std::string::npos);
+    const size_t firstCommPos = firstLog.find("[Communicator Key Info]identifier[first_comm]");
+    const size_t firstSummaryPos = firstLog.find("identifier[first_comm] deviceLogicId");
+    const size_t firstDetailPos = firstLog.find("identifier[first_comm] rootinfoDetail[");
+    ASSERT_NE(firstCommPos, std::string::npos);
+    ASSERT_NE(firstSummaryPos, std::string::npos);
+    ASSERT_NE(firstDetailPos, std::string::npos);
+    EXPECT_LT(firstCommPos, firstSummaryPos);
+    EXPECT_LT(firstSummaryPos, firstDetailPos);
 }
 
 // GetLocalRankInfo 真实调用被测函数：#define private public 使私有方法可达
@@ -311,7 +322,6 @@ TEST_F(TestCollComm, Ut_GetLocalRankInfo_When_StubConfigured_Expect_FieldsCopied
     stubInfo.localId = 7;
     stubInfo.hostPort = 30000;
     stubInfo.netLayerInfo = "0,1,2";
-    stubInfo.localEid = "eid-xyz";
     stubInfo.localPlaneId = "1";
     stubInfo.rootinfoDetail = {"layer[0]{netType=UB}"};
     Hccl::HcclSetStubLocalRankInfo(stubInfo);
@@ -320,7 +330,6 @@ TEST_F(TestCollComm, Ut_GetLocalRankInfo_When_StubConfigured_Expect_FieldsCopied
     EXPECT_EQ(collComm.localId_, 7u);
     EXPECT_EQ(collComm.hostPort_, 30000u);
     EXPECT_EQ(collComm.netLayerInfo_, "0,1,2");
-    EXPECT_EQ(collComm.localEidStr_, "eid-xyz");
     EXPECT_EQ(collComm.localPlaneId_, "1");
     ASSERT_EQ(collComm.rootinfoDetailStr_.size(), 1U);
 }
