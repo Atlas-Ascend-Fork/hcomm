@@ -278,7 +278,9 @@ HcclResult UbConnLite::FillOneSqeWrite(
 
 HcclResult UbConnLite::LaunchOneWqe(UdmaSqeWrite* sqe, UdmaSqOpcode opCode)
 {
-    HCCL_DEBUG("[UbConnLite::%s] start, opCode[%s]", __func__, opCode.Describe().c_str());
+    HCCL_DEBUG(
+        "[UbConnLite::%s] start, opCode[%s], sge[%u]", __func__, opCode.Describe().c_str(),
+        static_cast<uint32_t>(sqe->comm.sgeNum));
 
     // sqOffset是用于计算Ubjetty中下wqe位置的偏移，小于sqDepth
     u32 sqOffset = GetPi() % sqDepth_;

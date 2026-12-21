@@ -363,12 +363,23 @@ protected:
             wait);
         auto& wqes = entry.wqeTaskArrayInfos_[0];
         ASSERT_EQ(entry.RefreshWqeTasks_(wqes, bases, sizes, 2, current), HCCL_SUCCESS);
-        EXPECT_EQ(
-            static_cast<uint8_t>(wqes.wqeTaskArray[0].wqeWrite.comm.opcode),
-            recordAck ? wqes.originalOpcodes[0] : static_cast<uint8_t>(UdmaSqOpcode::UDMA_OPC_NOP));
-        EXPECT_EQ(
-            static_cast<uint8_t>(wqes.wqeTaskArray[1].wqeWrite.comm.opcode),
-            recordData ? wqes.originalOpcodes[1] : static_cast<uint8_t>(UdmaSqOpcode::UDMA_OPC_NOP));
+        auto expectNoop = [](const UdmaSqeCommon& comm) {
+            EXPECT_EQ(static_cast<uint8_t>(comm.opcode), static_cast<uint8_t>(UdmaSqOpcode::UDMA_OPC_WRITE));
+            EXPECT_EQ(static_cast<uint32_t>(comm.sgeNum), 0U);
+            EXPECT_EQ(static_cast<uint32_t>(comm.inlineEn), 0U);
+        };
+        const UdmaSqeCommon& ackComm = wqes.wqeTaskArray[0].wqeWrite.comm;
+        const UdmaSqeCommon& dataComm = wqes.wqeTaskArray[1].wqeWrite.comm;
+        if (recordAck) {
+            EXPECT_EQ(static_cast<uint8_t>(ackComm.opcode), wqes.originalOpcodes[0]);
+        } else {
+            expectNoop(ackComm);
+        }
+        if (recordData) {
+            EXPECT_EQ(static_cast<uint8_t>(dataComm.opcode), wqes.originalOpcodes[1]);
+        } else {
+            expectNoop(dataComm);
+        }
     }
 };
 
@@ -437,7 +448,7 @@ TEST_F(AicpuTaskCacheEntryTest, VNotifyFusedRecordRestoresAfterZero)
     EXPECT_EQ(ubConnLite_->GetPi(), 3U);
     for (size_t i = 0; i < 3; ++i) {
         const auto* nop = reinterpret_cast<const UdmaSqeWrite*>(sqStorage.data() + i * 64);
-        EXPECT_EQ(static_cast<uint32_t>(nop->comm.opcode), static_cast<uint32_t>(UdmaSqOpcode::UDMA_OPC_NOP));
+        EXPECT_EQ(static_cast<uint32_t>(nop->comm.opcode), static_cast<uint32_t>(UdmaSqOpcode::UDMA_OPC_WRITE));
         EXPECT_EQ(static_cast<uint32_t>(nop->comm.inlineEn), 0U);
         EXPECT_EQ(static_cast<uint32_t>(nop->comm.sgeNum), 0U);
     }
@@ -1335,10 +1346,14 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshWqeTasks_VZeroAndRestoreLengthsAndAddress
     expectRecordedTokens();
     EXPECT_EQ(
         static_cast<uint32_t>(arrayInfo.wqeTaskArray[0].wqeWrite.comm.opcode),
-        static_cast<uint32_t>(UdmaSqOpcode::UDMA_OPC_NOP));
+        static_cast<uint32_t>(UdmaSqOpcode::UDMA_OPC_WRITE));
+    EXPECT_EQ(static_cast<uint32_t>(arrayInfo.wqeTaskArray[0].wqeWrite.comm.sgeNum), 0U);
+    EXPECT_EQ(static_cast<uint32_t>(arrayInfo.wqeTaskArray[0].wqeWrite.comm.inlineEn), 0U);
     EXPECT_EQ(
         static_cast<uint32_t>(arrayInfo.wqeTaskArray[1].wqeWrite.comm.opcode),
-        static_cast<uint32_t>(UdmaSqOpcode::UDMA_OPC_NOP));
+        static_cast<uint32_t>(UdmaSqOpcode::UDMA_OPC_WRITE));
+    EXPECT_EQ(static_cast<uint32_t>(arrayInfo.wqeTaskArray[1].wqeWrite.comm.sgeNum), 0U);
+    EXPECT_EQ(static_cast<uint32_t>(arrayInfo.wqeTaskArray[1].wqeWrite.comm.inlineEn), 0U);
     EXPECT_EQ(
         static_cast<uint32_t>(arrayInfo.wqeTaskArray[2].wqeWriteWithNotify.comm.opcode), WRITE_WITH_NOTIFY_OPCODE);
     EXPECT_EQ(arrayInfo.wqeTaskArray[2].wqeWriteWithNotify.localU.sge.length, 0U);
@@ -2750,9 +2765,11 @@ TEST_F(AicpuTaskCacheEntryTest, ReportDbSqeProfiling_VAllNopNotifyDoesNotConsume
         }
         ASSERT_EQ(entry.RefreshWqeTasks_(entry.wqeTaskArrayInfos_[0], addrs, sizes, 2, current), HCCL_SUCCESS);
         for (const auto& task : entry.wqeTaskArrayInfos_[0].wqeTaskArray) {
-            EXPECT_EQ(
-                static_cast<uint8_t>(task.wqeWrite.comm.opcode),
-                static_cast<uint8_t>(active ? UdmaSqOpcode::UDMA_OPC_WRITE : UdmaSqOpcode::UDMA_OPC_NOP));
+            const UdmaSqeCommon& comm = task.wqeWrite.comm;
+            EXPECT_EQ(static_cast<uint8_t>(comm.opcode), static_cast<uint8_t>(UdmaSqOpcode::UDMA_OPC_WRITE));
+            EXPECT_EQ(static_cast<uint32_t>(comm.sgeNum), 0U);
+            // 非 active 时被屏蔽为 NOP（WRITE + sgeNum == 0 且 inlineEn == 0）；active 时保持 inline write。
+            EXPECT_EQ(static_cast<uint32_t>(comm.inlineEn), active ? 1U : 0U);
         }
         queue->MarkAllRead();
         ASSERT_EQ(
