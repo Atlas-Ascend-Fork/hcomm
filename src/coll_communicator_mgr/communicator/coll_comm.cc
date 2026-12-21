@@ -425,34 +425,37 @@ CollComm::InitFullMode(void* rankGraph, aclrtBinHandle binHandle, HcclMem cclBuf
 
 void CollComm::PrintCommKeyInfo(uint32_t rankNum) const
 {
-    HCCL_RUN_INFO(
-        "[%s]identifier[%s] userRank[%u] rankSize[%u] comm[%p]", LOG_KEYWORDS_COMMUNICATOR.c_str(), commId_.c_str(),
-        rankId_, rankNum, comm_);
-    for (size_t i = 0; i < rootinfoDetailStr_.size(); i++) {
-        HCCL_RUN_INFO(
-            "[%s]identifier[%s] rootinfoDetail[%zu/%zu]: %s", LOG_KEYWORDS_LOCALRANK.c_str(), commId_.c_str(), i + 1,
-            rootinfoDetailStr_.size(), rootinfoDetailStr_[i].c_str());
-    }
     std::string hostIp = "N/A";
+    bool isHostIpCached = false;
     if (devicePhyId_ != 0xffffffffU) {
         const Hccl::IpAddress* cachedIp = Hccl::FindBootstrapIp(devicePhyId_);
         if (cachedIp != nullptr) {
             hostIp = cachedIp->GetIpStr();
-        } else {
-            HCCL_INFO(
-                "[%s]bootstrapIp not cached, commId[%s], devicePhyId[%u], print N/A.", __func__, commId_.c_str(),
-                devicePhyId_);
+            isHostIpCached = true;
         }
     }
     auto na = [](u32 v) -> std::string {
         return v == 0xffffffffU ? "N/A" : std::to_string(v);
     };
     HCCL_RUN_INFO(
+        "[%s]identifier[%s] userRank[%u] rankSize[%u] comm[%p]", LOG_KEYWORDS_COMMUNICATOR.c_str(), commId_.c_str(),
+        rankId_, rankNum, comm_);
+    HCCL_RUN_INFO(
         "[%s]identifier[%s] deviceLogicId[%d] devicePhyId[%s] hostIp[%s] localRank[%s] hostPort[%s] planeId[%s] "
-        "netLayer[%s] eid[%s]",
+        "netLayer[%s]",
         LOG_KEYWORDS_LOCALRANK.c_str(), commId_.c_str(), deviceLogicId_, na(devicePhyId_).c_str(), hostIp.c_str(),
         na(localId_).c_str(), na(hostPort_).c_str(), localPlaneId_.empty() ? "N/A" : localPlaneId_.c_str(),
-        netLayerInfo_.empty() ? "N/A" : netLayerInfo_.c_str(), localEidStr_.empty() ? "N/A" : localEidStr_.c_str());
+        netLayerInfo_.empty() ? "N/A" : netLayerInfo_.c_str());
+    if (devicePhyId_ != 0xffffffffU && !isHostIpCached) {
+        HCCL_INFO(
+            "[%s]bootstrapIp not cached, commId[%s], devicePhyId[%u], print N/A.", __func__, commId_.c_str(),
+            devicePhyId_);
+    }
+    for (size_t i = 0; i < rootinfoDetailStr_.size(); i++) {
+        HCCL_RUN_INFO(
+            "[%s]identifier[%s] rootinfoDetail[%zu/%zu]: %s", LOG_KEYWORDS_LOCALRANK.c_str(), commId_.c_str(), i + 1,
+            rootinfoDetailStr_.size(), rootinfoDetailStr_[i].c_str());
+    }
 }
 
 HcclResult CollComm::InitSymmetricMemory()
@@ -1839,7 +1842,6 @@ HcclResult CollComm::GetLocalRankInfo()
     localId_ = info.localId;
     hostPort_ = info.hostPort;
     netLayerInfo_ = std::move(info.netLayerInfo);
-    localEidStr_ = std::move(info.localEid);
     localPlaneId_ = std::move(info.localPlaneId);
     rootinfoDetailStr_ = std::move(info.rootinfoDetail);
     return HCCL_SUCCESS;

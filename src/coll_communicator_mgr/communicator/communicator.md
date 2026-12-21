@@ -792,7 +792,7 @@ classDiagram
 
 | 接口 | 功能说明 |
 |------|----------|
-| `InitFullMode(...)` | fullMode 完整初始化：DlHalFunctionInit→RankGraphV2→GetRankSize→GetRankIpPortMap→GetLocalRankInfo（搬运 CommunicatorImpl 的 localId/hostPort/netLayer/EID/rootinfoDetail）→CommEngineResMgr→ContextMgr→MyRank→hrtGetDevice→hrtGetDevicePhyIdByIndex→PrintCommKeyInfo→InitWorldTeams→InitSymmetricMemory→InitHDCommunicate→HcclCommDfx→InitTaskExceptionHandler→InitThreadTaskDfxReporter→InitKfcAndRegisterCollComm→InitFlushHandle（InitLocalRankInfo 为 CommunicatorImpl::InitRankGraph 内部步骤，在 RankGraphV2 前已完成） |
+| `InitFullMode(...)` | fullMode 完整初始化：DlHalFunctionInit→RankGraphV2→GetRankSize→GetRankIpPortMap→GetLocalRankInfo（搬运 CommunicatorImpl 的 localId/hostPort/netLayer/localPlaneId/rootinfoDetail，EID 随 rootinfoDetail 文本输出）→CommEngineResMgr→ContextMgr→MyRank→hrtGetDevice→hrtGetDevicePhyIdByIndex→PrintCommKeyInfo→InitWorldTeams→InitSymmetricMemory→InitHDCommunicate→HcclCommDfx→InitTaskExceptionHandler→InitThreadTaskDfxReporter→InitKfcAndRegisterCollComm→InitFlushHandle（InitLocalRankInfo 为 CommunicatorImpl::InitRankGraph 内部步骤，在 RankGraphV2 前已完成） |
 | `InitSimpleMode(...)` | simpleMode 简化初始化：仅 DlHalFunctionInit→RankGraph 裸指针→MyRank，不创建下列 fullMode 资源 |
 | `InitWorldTeams()` | 遍历 netLayer，通过 GetPhysicalInstRanksByNetLayer 取得物理成员名单，由 RankGraphV2 批量收集各协议可达成员并调用 CreateUrmaWorldTeams。仅当存在 UB_MEM 候选层时查询驱动版本，驱动支持时在最高候选层预制 LSA worldTeam。 |
 | `CreatePrebuiltWorldTeam(protocol, netLayer, ranks, rankNum, selfMemberId)` | 创建并注册预制 worldTeam（不通信、不创建 syncMem，barrierCount：UB_MEM=0，其他=1），失败时销毁 team |

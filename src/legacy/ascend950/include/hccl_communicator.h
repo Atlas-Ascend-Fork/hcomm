@@ -154,7 +154,6 @@ public:
         u32 localId{0xffffffffU};
         u32 hostPort{0xffffffffU};
         std::string netLayerInfo;
-        std::string localEid;
         std::string localPlaneId;
         std::vector<std::string> rootinfoDetail;
     };
