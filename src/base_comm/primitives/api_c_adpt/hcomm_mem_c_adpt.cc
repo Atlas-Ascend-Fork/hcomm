@@ -70,6 +70,13 @@ HcommMemReg(EndpointHandle endpointHandle, const char* memTag, const CommMem* me
 
 HcommResult HcommMemUnreg(EndpointHandle endpointHandle, HcommMemHandle memHandle)
 {
+    // 退出期单例已析构时，endpointMgr 等树成员已失效，跳过后续流程避免访问悬垂对象
+    if (hcomm::IsResourceTreeTeardownFinished()) {
+        HCCL_INFO(
+            "[%s] resource tree teardown finished, skip unreg, endpointHandle[%p] memHandle[%p].", __func__,
+            endpointHandle, memHandle);
+        return HCCL_SUCCESS;
+    }
     auto endpoint = GetEndpointHandleMgrWithInit().Get(endpointHandle);
     CHK_PRT_RET(
         endpoint == nullptr, HCCL_ERROR("[%s] endpoint not found, endpointHandle[%p]", __func__, endpointHandle),
@@ -126,6 +133,13 @@ HcommResult HcommMemImport(EndpointHandle endpointHandle, const void* memDesc, u
 
 HcommResult HcommMemUnimport(EndpointHandle endpointHandle, const void* memDesc, uint32_t descLen)
 {
+    // 退出期单例已析构时，endpointMgr 等树成员已失效，跳过后续流程避免访问悬垂对象
+    if (hcomm::IsResourceTreeTeardownFinished()) {
+        HCCL_INFO(
+            "[%s] resource tree teardown finished, skip unimport, endpointHandle[%p] memDesc[%p] descLen[%u].",
+            __func__, endpointHandle, memDesc, descLen);
+        return HCCL_SUCCESS;
+    }
     auto endpoint = GetEndpointHandleMgrWithInit().Get(endpointHandle);
     CHK_PRT_RET(
         endpoint == nullptr, HCCL_ERROR("[%s] endpoint not found, endpointHandle[%p]", __func__, endpointHandle),

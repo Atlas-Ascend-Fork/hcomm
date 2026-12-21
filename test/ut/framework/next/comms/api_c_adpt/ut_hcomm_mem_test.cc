@@ -177,6 +177,17 @@ TEST_F(TestHcommMem, Ut_TestHcommMemUnreg_When_InvalidHandle_Return_HCCL_E_NOT_F
     EXPECT_EQ(ret, HCCL_E_NOT_FOUND);
 }
 
+// 退出期单例已析构时，守卫命中直接返回 SUCCESS，不访问 EndpointHandleMgr
+TEST_F(TestHcommMem, Ut_TestHcommMemUnreg_When_TeardownFinished_Expect_SkipAndReturnSuccess)
+{
+    MOCKER(hcomm::IsResourceTreeTeardownFinished).stubs().will(returnValue(true));
+    MOCKER(HcommResMgrInit).expects(never());
+
+    EndpointHandle invalidHandle = reinterpret_cast<EndpointHandle>(0xDEAD);
+    HcommResult ret = HcommMemUnreg(invalidHandle, nullptr);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+}
+
 TEST_F(TestHcommMem, Ut_TestHcommMemExport_When_InvalidMemHandle_Return_HCCL_E_PTR)
 {
     CreateValidEndpoint();
@@ -210,6 +221,17 @@ TEST_F(TestHcommMem, Ut_TestHcommMemUnimport_When_InvalidParams_Return_HCCL_E_PT
     CreateValidEndpoint();
     HcommResult ret = HcommMemUnimport(validEpHandle_, nullptr, 0);
     EXPECT_EQ(ret, HCCL_E_PTR);
+}
+
+// 退出期单例已析构时，守卫命中直接返回 SUCCESS，不走 HcommResMgrInit 及后续 unimport 流程
+TEST_F(TestHcommMem, Ut_TestHcommMemUnimport_When_TeardownFinished_Expect_SkipAndReturnSuccess)
+{
+    MOCKER(hcomm::IsResourceTreeTeardownFinished).stubs().will(returnValue(true));
+    MOCKER(HcommResMgrInit).expects(never());
+
+    EndpointHandle invalidHandle = reinterpret_cast<EndpointHandle>(0xDEAD);
+    HcommResult ret = HcommMemUnimport(invalidHandle, nullptr, 0);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
 }
 
 TEST_F(TestHcommMem, Ut_TestHcommMemImport_When_DescLenZero_Return_HCCL_E_INTERNAL)

@@ -11,6 +11,7 @@
 #include "../../../hccl_api_base_test.h"
 #include "hcomm/hcomm_res_expt.h"
 #include "hcomm_c_adpt.h"
+#include "base_comm_node_accessors.h"
 #include "comm_engine/thread/thread_pub.h"
 #include "hcomm_res_defs.h"
 #include "cpu_thread.h" // CpuThread：断言 CPU + THREAD_TYPE_CPU 分派命中该类型
@@ -393,6 +394,17 @@ TEST_F(TestHcclThread, Ut_HcommThreadFree_When_ThreadNullptr_expect_Return_HCCL_
     ThreadHandle* thread = nullptr;
     HcommResult ret = HcommThreadFree(thread, 0);
     EXPECT_EQ(ret, HCCL_E_PTR);
+}
+
+// 退出期单例已析构时，守卫命中直接返回 SUCCESS，不走 HcommResMgrInit 及后续线程释放流程
+TEST_F(TestHcclThread, Ut_HcommThreadFree_When_TeardownFinished_Expect_SkipAndReturnSuccess)
+{
+    MOCKER(hcomm::IsResourceTreeTeardownFinished).stubs().will(returnValue(true));
+    MOCKER(HcommResMgrInit).expects(never());
+
+    ThreadHandle thread[1] = {0};
+    HcommResult ret = HcommThreadFree(thread, 1);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
 }
 
 TEST_F(TestHcclThread, Ut_FreeThreads_When_DeviceThread_Expect_HostReleasedAfterDeviceDestroy)
