@@ -2934,14 +2934,12 @@ HcclResult HcclOneSidedCommDestroy(HcclComm comm, s32 deviceLogicId, HcclUs star
     auto iter = opBaseHcom.opGroup2CommMap.find(group);
     if (iter != opBaseHcom.opGroup2CommMap.end()) {
         EXCEPTION_CATCH(opBaseHcom.opGroup2CommMap.erase(group), return HCCL_E_MEMORY);
-        HcclCloseCommConnections(group);
     } else {
-        HCCL_ERROR(
+        HCCL_WARNING(
             "[HcclCommDestroy] comm is not exist, comm=%p, group=%s, deviceLogicId=%d", comm, group.c_str(),
             deviceLogicId);
-        return HCCL_E_PARA;
     }
-
+    HcclCloseCommConnections(group);
     opBaseHcom.isUsed = false;
     CHK_RET(DeInitOneSidedHcomInfo(deviceLogicId, group));
 
