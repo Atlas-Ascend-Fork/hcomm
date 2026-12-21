@@ -1963,23 +1963,13 @@ HcclResult MyRank::CreateChannels(
         }
     }
 
+    HcclResult connRet = HCCL_SUCCESS;
     if (!newChannelsSnapshot.empty()) {
-        HcclResult connRet = WaitForChannelsReady(channelDescs, hostChannelHandleList, channelNum, engine);
-        if (connRet == HCCL_E_UNAVAIL && engine == COMM_ENGINE_CCU) {
-            // CCU 场景额外回滚本次新建的 channel，避免资源残留
-            HCCL_RUN_WARNING(
-                "[%s] WaitForChannelsReady is unsuccessful[%d], engine[%s], new channels num[%u]", __func__, connRet,
-                GetEnumToString(GetCommEngineStatusStrMap(), engine).c_str(), newChannelsSnapshot.size());
-            std::lock_guard<std::mutex> lock(channelIndexMtx_);
-            HcclResult destroyRet = DestroyNewChannels(engine, channelDescs, newChannelsSnapshot);
-            if (destroyRet != HCCL_SUCCESS) {
-                HCCL_ERROR(
-                    "[%s] DestroyNewChannels failed[%d] during rollback, connRet[%d], "
-                    "residual newChannels[%zu] may leak.",
-                    __func__, destroyRet, connRet, newChannels_.size());
-            }
+        connRet = WaitForChannelsReady(channelDescs, hostChannelHandleList, channelNum, engine);
+        // CCU 资源不足时保留通道，先与建链成功的对端完成一致性信息交换，避免对端等待超时。
+        if (engine != COMM_ENGINE_CCU || connRet != HCCL_E_UNAVAIL) {
+            CHK_RET(connRet);
         }
-        CHK_RET_UNAVAIL(connRet);
         auto end = std::chrono::steady_clock::now();
         auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
         HCCL_RUN_INFO(
@@ -2000,7 +1990,22 @@ HcclResult MyRank::CreateChannels(
         }
         StartDcaDetectByFailedRanks(channelDescs, channelNum, failedRanks, engine);
     }
+    // 即使一致性校验失败也要回滚，优先返回校验错误。
+    if (connRet == HCCL_E_UNAVAIL) {
+        HCCL_RUN_WARNING(
+            "[%s] WaitForChannelsReady is unsuccessful[%d], engine[%s], new channels num[%u]", __func__, connRet,
+            GetEnumToString(GetCommEngineStatusStrMap(), engine).c_str(), newChannelsSnapshot.size());
+        std::lock_guard<std::mutex> lock(channelIndexMtx_);
+        HcclResult destroyRet = DestroyNewChannels(engine, channelDescs, newChannelsSnapshot);
+        if (destroyRet != HCCL_SUCCESS) {
+            HCCL_ERROR(
+                "[%s] DestroyNewChannels failed[%d] during rollback, connRet[%d], "
+                "residual newChannels[%zu] may leak.",
+                __func__, destroyRet, connRet, newChannels_.size());
+        }
+    }
     CHK_RET(ret);
+    CHK_RET_UNAVAIL(connRet);
 
     // 添加初始化时进行填表
     LogChannelCreationInfo(engine, commTag, channelDescs, channelNum, hostChannelHandleList);

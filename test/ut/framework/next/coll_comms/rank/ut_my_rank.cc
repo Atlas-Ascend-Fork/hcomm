@@ -3007,6 +3007,7 @@ TEST_F(MyRankTest, Ut_When_RollbackFullChain_ResourceUnavailable_Expect_StateRes
     MOCKER_CPP(&MyRank::BatchCreateSockets).stubs().will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&MyRank::BatchCreateChannels).stubs().will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&MyRank::WaitForChannelsReady).stubs().will(returnValue(HCCL_E_UNAVAIL));
+    MOCKER_CPP(&MyRank::BatchExchangeAndCheckConsistency).stubs().will(returnValue(HCCL_SUCCESS));
     // CCU 引擎需要 CCU 展开模式
     myRank->opExpansionMode_ = CCU_SCHED_MODE;
 
