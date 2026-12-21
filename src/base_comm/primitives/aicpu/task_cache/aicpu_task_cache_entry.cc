@@ -302,10 +302,12 @@ HcclResult AicpuTaskCacheEntry::AddWqeArray(
     wqeTaskArrayInfo.wqeTaskArray = wqeTasks;
     wqeTaskArrayInfo.originalOpcodes.reserve(wqeCount);
     wqeTaskArrayInfo.originalSgeNums.reserve(wqeCount);
+    wqeTaskArrayInfo.originalInlineEns.reserve(wqeCount);
     for (const WqeTask& task : wqeTasks) {
         const auto* common = static_cast<const UdmaSqeCommon*>(static_cast<const void*>(&task));
         wqeTaskArrayInfo.originalOpcodes.push_back(static_cast<uint8_t>(common->opcode));
         wqeTaskArrayInfo.originalSgeNums.push_back(static_cast<uint8_t>(common->sgeNum));
+        wqeTaskArrayInfo.originalInlineEns.push_back(static_cast<uint8_t>(common->inlineEn));
     }
     wqeTaskArrayInfo.ubConnLitePtr = ubConnLitePtr;
     wqeTaskArrayInfo.ubTransportLiteImplPtr = ubTransportLiteImplPtr;
@@ -915,6 +917,7 @@ HcclResult AicpuTaskCacheEntry::ValidateVOpWqeMetadata_(const VOpInfo& vOpInfo) 
         CHK_PRT_RET(
             arrayInfo.originalOpcodes.size() != arrayInfo.wqeTaskArray.size()
                 || arrayInfo.originalSgeNums.size() != arrayInfo.wqeTaskArray.size()
+                || arrayInfo.originalInlineEns.size() != arrayInfo.wqeTaskArray.size()
                 || arrayInfo.notifyRefreshInfos.size() != arrayInfo.wqeTaskArray.size()
                 || arrayInfo.locAddrRefreshInfoArray.size() != arrayInfo.wqeTaskArray.size()
                 || arrayInfo.rmtAddrRefreshInfoArray.size() != arrayInfo.wqeTaskArray.size(),
@@ -922,10 +925,9 @@ HcclResult AicpuTaskCacheEntry::ValidateVOpWqeMetadata_(const VOpInfo& vOpInfo) 
         for (size_t wqeIdx = 0; wqeIdx < arrayInfo.wqeTaskArray.size(); ++wqeIdx) {
             bool inactive = false;
             CHK_RET(IsVNotifyInactive_(arrayInfo.notifyRefreshInfos[wqeIdx], vOpInfo, inactive));
-            const auto* wqeCommonPtr
-                = static_cast<const UdmaSqeCommon*>(static_cast<const void*>(&arrayInfo.wqeTaskArray[wqeIdx]));
             const uint8_t wqeCode = arrayInfo.originalOpcodes[wqeIdx];
-            if (wqeCode == UdmaSqOpcode::UDMA_OPC_WRITE && wqeCommonPtr->inlineEn != 0) {
+            // inline WRITE 是通知等控制任务；此处读录制期快照，避免被 RefreshWqeTasks_ 就地改成 NOP 后 inlineEn 失真。
+            if (wqeCode == UdmaSqOpcode::UDMA_OPC_WRITE && arrayInfo.originalInlineEns[wqeIdx] != 0) {
                 continue;
             }
             const uint32_t rankId = arrayInfo.locAddrRefreshInfoArray[wqeIdx].rankId;
@@ -1621,16 +1623,15 @@ inline HcclResult AicpuTaskCacheEntry::RefreshWqeTasks_(
         if (isVOp_) {
             wqeCommonPtr->opcode = wqeTaskArrayInfo.originalOpcodes[wqeIdx];
             wqeCommonPtr->sgeNum = wqeTaskArrayInfo.originalSgeNums[wqeIdx];
+            wqeCommonPtr->inlineEn = wqeTaskArrayInfo.originalInlineEns[wqeIdx];
         }
         const uint8_t wqeCode
             = static_cast<uint8_t>(wqeCommonPtr->opcode); // opcode来自于UdmaSqOpcode, 一定在uint8范围内
-
         if (isVOp_ && !wqeTaskArrayInfo.notifyRefreshInfos.empty()) {
             bool inactive = false;
             CHK_RET(IsVNotifyInactive_(wqeTaskArrayInfo.notifyRefreshInfos[wqeIdx], vOpInfo, inactive));
             if (inactive) {
-                wqeCommonPtr->opcode = UdmaSqOpcode::UDMA_OPC_NOP;
-                wqeCommonPtr->sgeNum = 0;
+                MakeNopWqe(wqeCommonPtr);
                 if (wqeCode == WRITE_WITH_NOTIFY_OPCODE) {
                     wqeTask.wqeWriteWithNotify.localU.sge.length = 0;
                 }
@@ -1654,12 +1655,14 @@ inline HcclResult AicpuTaskCacheEntry::RefreshWqeTasks_(
                 wqeTask.wqeWriteWithNotify.localU.sge.length = static_cast<uint32_t>(newCounts[rankId]);
             } else {
                 wqeTask.wqeWrite.u.sge.length = static_cast<uint32_t>(newCounts[rankId]);
-                if (newCounts[rankId] == 0) {
-                    wqeCommonPtr->opcode = UdmaSqOpcode::UDMA_OPC_NOP;
-                }
             }
             if (newCounts[rankId] == 0) {
-                wqeCommonPtr->sgeNum = 0;
+                // 零数据量：非 notify 的 WQE 收敛为 NOP；带 notify 的仅清空数据 SGE、保留远端通知占位。
+                if (withNotify) {
+                    wqeCommonPtr->sgeNum = 0;
+                } else {
+                    MakeNopWqe(wqeCommonPtr);
+                }
                 continue;
             }
         }
@@ -1866,26 +1869,26 @@ inline HcclResult AicpuTaskCacheEntry::LaunchWqeTasks_(WqeTaskArrayInfo& wqeTask
                 CHK_RET(ubConnLitePtr->LaunchOneWqe(&wqeTask.wqeWrite, UdmaSqOpcode::UDMA_OPC_READ));
                 break;
             case UdmaSqOpcode::UDMA_OPC_WRITE: // UdmaSqeWrite
-                // inline write, normal write, or write reduce
-                CHK_RET(ubConnLitePtr->LaunchOneWqe(&wqeTask.wqeWrite, UdmaSqOpcode::UDMA_OPC_WRITE));
+                // NOP 语义以 WRITE + sgeNum = 0 表示（且非 inline write），占位一个 WQE 且不搬运数据，
+                // 避免 inline notify 的地址/配置泄漏，同时保留缓存内容供恢复。
+                if (IsNopWqe(wqeCommonPtr)) {
+                    Hccl::UdmaSqeWrite noop{};
+                    noop.comm = wqeTask.wqeWrite.comm;
+                    MakeNopWqe(&noop.comm);
+                    CHK_RET(ubConnLitePtr->LaunchOneWqe(&noop, UdmaSqOpcode::UDMA_OPC_WRITE));
+                    if (isVOp_ && wqeTaskArrayInfo.originalOpcodes[wqeIdx] == WRITE_WITH_NOTIFY_OPCODE) {
+                        // 融合通知占两个 WQEBB；保持录制时的队列占位与溢出检查一致。
+                        CHK_RET(ubConnLitePtr->LaunchOneWqe(&noop, UdmaSqOpcode::UDMA_OPC_WRITE));
+                    }
+                } else {
+                    // inline write, normal write, or write reduce
+                    CHK_RET(ubConnLitePtr->LaunchOneWqe(&wqeTask.wqeWrite, UdmaSqOpcode::UDMA_OPC_WRITE));
+                }
                 break;
             case WRITE_WITH_NOTIFY_OPCODE: // UdmaSqeWriteWithNotify
                 // write with notify (对于给定slice的最后一个UB chunk)
                 CHK_RET(ubConnLitePtr->LaunchOneWqeWithNotify(&wqeTask.wqeWriteWithNotify, WRITE_WITH_NOTIFY_OPCODE));
                 break;
-            case UdmaSqOpcode::UDMA_OPC_NOP: {
-                // 使用独立 NOP，避免 inline notify 的地址/配置泄漏到 NOP，保留缓存内容供恢复。
-                Hccl::UdmaSqeWrite nop{};
-                nop.comm = wqeTask.wqeWrite.comm;
-                nop.comm.inlineEn = 0;
-                nop.comm.sgeNum = 0;
-                CHK_RET(ubConnLitePtr->LaunchOneWqe(&nop, UdmaSqOpcode::UDMA_OPC_NOP));
-                if (isVOp_ && wqeTaskArrayInfo.originalOpcodes[wqeIdx] == WRITE_WITH_NOTIFY_OPCODE) {
-                    // 融合通知占两个 WQEBB；保持录制时的队列占位与溢出检查一致。
-                    CHK_RET(ubConnLitePtr->LaunchOneWqe(&nop, UdmaSqOpcode::UDMA_OPC_NOP));
-                }
-                break;
-            }
             default:
                 // ub_conn_lite.cc中未使用的WQE类型, 告警后报错
                 HCCL_ERROR("[AicpuTaskCacheEntry][LaunchWqeTasks_] unexpected wqeCode[%u]", wqeCode);
@@ -1970,7 +1973,10 @@ HcclResult AicpuTaskCacheEntry::ReportDbSqeProfiling_(
     if (isVOp_) {
         bool allNop = true;
         for (const auto& task : wqeTaskArrayInfos_[it->second.wqeArrayIdx].wqeTaskArray) {
-            if (task.wqeWrite.comm.opcode != UdmaSqOpcode::UDMA_OPC_NOP) {
+            // NOP 语义以 WRITE + sgeNum = 0 表示（且非 inline write）。
+            const UdmaSqeCommon& comm = task.wqeWrite.comm;
+            const bool isNoop = IsNopWqe(&comm);
+            if (!isNoop) {
                 allNop = false;
                 break;
             }
@@ -2027,7 +2033,8 @@ inline HcclResult AicpuTaskCacheEntry::RefreshVOpDbSqeProfInfo_(DbSqeProfAndRefr
         const WqeTask& task = arrayInfo.wqeTaskArray[wqeIdx];
         const uint8_t opcode = arrayInfo.originalOpcodes[wqeIdx];
         // inline WRITE 是通知等控制任务，不计入用户数据量。
-        if (opcode == UdmaSqOpcode::UDMA_OPC_WRITE && task.wqeWrite.comm.inlineEn != 0) {
+        // 读录制期快照 originalInlineEns，避免被 RefreshWqeTasks_ 就地改成 NOP 后 inlineEn 失真。
+        if (opcode == UdmaSqOpcode::UDMA_OPC_WRITE && arrayInfo.originalInlineEns[wqeIdx] != 0) {
             continue;
         }
         const bool withNotify = opcode == WRITE_WITH_NOTIFY_OPCODE;

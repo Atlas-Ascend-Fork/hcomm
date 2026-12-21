@@ -110,9 +110,10 @@ struct SqeArrayInfo {
 struct WqeTaskArrayInfo {
     uint32_t remoteRankId = UINT32_MAX;
     std::vector<Hccl::WqeTask> wqeTaskArray;
-    // 刷新会原地改写 opcode/SGE；保留录制值供下一次命中恢复。
+    // 刷新会原地改写 opcode/SGE/inlineEn；保留录制值供下一次命中恢复。
     std::vector<uint8_t> originalOpcodes;
     std::vector<uint8_t> originalSgeNums;
+    std::vector<uint8_t> originalInlineEns;
     std::vector<NotifyRefreshInfo> notifyRefreshInfos;
     Hccl::UbConnLite* ubConnLitePtr = nullptr;
     Hccl::UbTransportLiteImpl* ubTransportLiteImplPtr = nullptr;
@@ -125,7 +126,7 @@ struct WqeTaskArrayInfo {
         return wqeTaskArray.size() * sizeof(Hccl::WqeTask) + sizeof(Hccl::UbConnLite*)
                + sizeof(Hccl::UbTransportLiteImpl*) + sizeof(remoteRankId) + sizeof(DbSqeLocation)
                + sizeof(AddrRefreshInfo) * wqeTaskArray.size() + sizeof(AddrRefreshInfo) * wqeTaskArray.size()
-               + originalOpcodes.size() + originalSgeNums.size()
+               + originalOpcodes.size() + originalSgeNums.size() + originalInlineEns.size()
                + sizeof(NotifyRefreshInfo) * notifyRefreshInfos.size();
     }
 };
@@ -235,6 +236,20 @@ private:
         high = static_cast<uint32_t>(addr >> uintBitWidth);
         low = static_cast<uint32_t>(addr & 0xFFFFFFFFULL);
         return;
+    }
+
+    // NOP 语义以 WRITE + sgeNum = 0 表示（且非 inline write），占位一个 WQE 且不搬运数据。
+    inline static bool IsNopWqe(const Hccl::UdmaSqeCommon* wqeCommonPtr)
+    {
+        return wqeCommonPtr->opcode == Hccl::UdmaSqOpcode::UDMA_OPC_WRITE && wqeCommonPtr->sgeNum == 0
+               && wqeCommonPtr->inlineEn == 0;
+    }
+
+    inline static void MakeNopWqe(Hccl::UdmaSqeCommon* wqeCommonPtr)
+    {
+        wqeCommonPtr->opcode = Hccl::UdmaSqOpcode::UDMA_OPC_WRITE;
+        wqeCommonPtr->sgeNum = 0;
+        wqeCommonPtr->inlineEn = 0;
     }
 
     inline static bool InRange(const uint64_t baseAddr, const uint64_t memSize, const uint64_t addr);
