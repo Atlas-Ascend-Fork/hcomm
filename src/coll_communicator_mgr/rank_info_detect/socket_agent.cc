@@ -12,6 +12,7 @@
 #include <climits>
 #include "root_handle_v2.h"
 #include "null_ptr_exception.h"
+#include "sal.h"
 
 namespace Hccl {
 
@@ -54,6 +55,38 @@ bool SocketAgent::RecvMsg(void* msg, u64& revMsgLen, u64 maxLen) const
     EXCEPTION_CATCH(socket_->Recv(msg, revMsgLen), return false);
 
     HCCL_INFO("[SocketAgent::%s] end, revMsgLen[%llu].", __func__, revMsgLen);
+    return true;
+}
+
+bool SocketAgent::RecvWithDeadline(void* data, u64 dataLen, const std::chrono::steady_clock::time_point& deadline) const
+{
+    u8* recvBuf = static_cast<u8*>(data);
+    u64 recvLen = 0;
+    while (recvLen < dataLen) {
+        u64 recvSize = 0;
+        HcclResult ret = socket_->IRecv(recvBuf + recvLen, dataLen - recvLen, recvSize);
+        if (ret != HCCL_SUCCESS && ret != HCCL_E_AGAIN) {
+            HCCL_ERROR(
+                "[SocketAgent::%s] IRecv fail, ret[%d], dataLen[%llu], recvLen[%llu].", __func__, static_cast<int>(ret),
+                dataLen, recvLen);
+            return false;
+        }
+        if (ret == HCCL_SUCCESS) {
+            if (recvSize == 0) {
+                HCCL_ERROR(
+                    "[SocketAgent::%s] recv fail, peer closed, dataLen[%llu], recvLen[%llu].", __func__, dataLen,
+                    recvLen);
+                return false;
+            }
+            recvLen += recvSize;
+            continue;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            HCCL_ERROR("[SocketAgent::%s] recv timeout, dataLen[%llu], recvLen[%llu].", __func__, dataLen, recvLen);
+            return false;
+        }
+        SaluSleep(ONE_MILLISECOND_OF_USLEEP);
+    }
     return true;
 }
 

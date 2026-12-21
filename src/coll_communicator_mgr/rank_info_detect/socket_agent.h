@@ -11,6 +11,8 @@
 #ifndef HCCLV2_SOCKET_AGENT_H
 #define HCCLV2_SOCKET_AGENT_H
 
+#include <chrono>
+
 #include "hccl/base.h"
 #include "socket.h"
 #include "root_handle_v2.h"
@@ -23,6 +25,8 @@ public:
 
     HcclResult SendMsg(const void* data, u64 dataLen) const;
     bool RecvMsg(void* msg, u64& revMsgLen, u64 maxLen = MAX_BUFFER_LEN) const;
+    // 读满 dataLen 字节，deadline 为绝对截止时间点。
+    bool RecvWithDeadline(void* data, u64 dataLen, const std::chrono::steady_clock::time_point& deadline) const;
 
 private:
     Socket* socket_{nullptr};
