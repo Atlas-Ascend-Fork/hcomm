@@ -58,6 +58,7 @@ protected:
 };
 
 TEST_M(RS, TcRsInit2);
+TEST_M(RS, TcRsInitGetIfaddrRetry);
 TEST_M(RS, TcRsDeinit2);
 
 TEST_M(RS, TcRsSocketInit);

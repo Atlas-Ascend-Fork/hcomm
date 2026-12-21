@@ -46,6 +46,7 @@
 
 extern __thread struct rs_cb* gRsCb;
 int DlDrvGetLocalDevIdByHostDevId(unsigned int devId, unsigned int* chipId);
+int StubBindFail(int sockfd, const struct sockaddr* addr, socklen_t addrlen);
 
 int SSL_CTX_set_min_proto_version(SSL_CTX* ctx, int version);
 
@@ -273,6 +274,40 @@ void* RsEpollHandle();
 int memcpy_s(void* dest, size_t destMax, const void* src, size_t count);
 int memset_s(void* dest, size_t destMax, int c, size_t count);
 
+static unsigned int g_getifaddrsCalls = 0;
+static unsigned int g_getifaddrsFailCnt = 0;
+static unsigned int g_sleepCalls = 0;
+static unsigned int g_sleepInvalidCalls = 0;
+
+static int StubGetifaddrsFailThenSuccess(struct ifaddrs** ifap)
+{
+    if (ifap == NULL) {
+        return -1;
+    }
+
+    *ifap = NULL;
+    g_getifaddrsCalls++;
+    if (g_getifaddrsCalls <= g_getifaddrsFailCnt) {
+        return -1;
+    }
+
+    *ifap = malloc(sizeof(struct ifaddrs));
+    if (*ifap == NULL) {
+        return -1;
+    }
+    memset(*ifap, 0, sizeof(struct ifaddrs));
+    return 0;
+}
+
+static unsigned int StubSleep(unsigned int seconds)
+{
+    g_sleepCalls++;
+    if (seconds != RS_GETIFADDRS_RETRY_INTERVAL_SEC) {
+        g_sleepInvalidCalls++;
+    }
+    return 0;
+}
+
 void TcRsInit2()
 {
     int ret = 0;
@@ -324,7 +359,52 @@ void TcRsInit2()
     EXPECT_INT_EQ(ret, -12);
     mocker_clean();
 
+    /* getifaddrs retry exhausted */
+    cfg.chipId = 0;
+    cfg.hccpMode = NETWORK_OFFLINE;
+    g_getifaddrsCalls = 0;
+    g_getifaddrsFailCnt = RS_GETIFADDRS_RETRY_CNT;
+    g_sleepCalls = 0;
+    g_sleepInvalidCalls = 0;
+    mocker_invoke((stub_fn_t)getifaddrs, StubGetifaddrsFailThenSuccess, RS_GETIFADDRS_RETRY_CNT);
+    mocker_invoke((stub_fn_t)sleep, StubSleep, RS_GETIFADDRS_RETRY_CNT);
+    ret = RsInit(&cfg);
+    EXPECT_INT_EQ(ret, -ESYSFUNC);
+    EXPECT_INT_EQ(g_getifaddrsCalls, RS_GETIFADDRS_RETRY_CNT);
+    EXPECT_INT_EQ(g_sleepCalls, RS_GETIFADDRS_RETRY_CNT - 1);
+    EXPECT_INT_EQ(g_sleepInvalidCalls, 0);
+    mocker_clean();
+    gRsCb = NULL;
+    ret = RsDeinit(&cfg);
+    EXPECT_INT_NE(ret, 0);
+
     return;
+}
+
+void TcRsInitGetIfaddrRetry()
+{
+    int ret = 0;
+    struct RsInitConfig cfg = {0};
+
+    cfg.chipId = 0;
+    cfg.hccpMode = NETWORK_OFFLINE;
+    g_getifaddrsCalls = 0;
+    g_getifaddrsFailCnt = 2;
+    g_sleepCalls = 0;
+    g_sleepInvalidCalls = 0;
+    mocker_invoke((stub_fn_t)getifaddrs, StubGetifaddrsFailThenSuccess, RS_GETIFADDRS_RETRY_CNT);
+    mocker_invoke((stub_fn_t)sleep, StubSleep, RS_GETIFADDRS_RETRY_CNT);
+    ret = RsInit(&cfg);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(g_getifaddrsCalls, 3);
+    EXPECT_INT_EQ(g_sleepCalls, 2);
+    EXPECT_INT_EQ(g_sleepInvalidCalls, 0);
+    ASSERT_ADDR_NE(gRsCb, NULL);
+    ASSERT_ADDR_NE(gRsCb->ifaddrList, NULL);
+    mocker_clean();
+
+    ret = RsDeinit(&cfg);
+    EXPECT_INT_EQ(ret, 0);
 }
 
 void TcRsDeinit2()
@@ -507,7 +587,7 @@ void TcRsSocketListenStart2()
 
     listenNode[0].family = AF_INET;
     listenNode[0].localIp.addr.s_addr = inet_addr("127.0.0.3");
-    mocker((stub_fn_t)bind, 10, 1);
+    mocker_invoke((stub_fn_t)bind, StubBindFail, 10);
     listenNode[0].port = 16666;
     ret = RsSocketListenStart(listenNode, 1);
     EXPECT_INT_NE(ret, 1);
@@ -1293,6 +1373,12 @@ int StubRsEpollCtl(int epollfd, int op, int fd, int state)
     if (op == EPOLL_CTL_ADD)
         return 0;
     return 1;
+}
+
+int StubBindFail(int sockfd, const struct sockaddr* addr, socklen_t addrlen)
+{
+    errno = EINVAL;
+    return -1;
 }
 
 void TcRsQpConnectAsync2()

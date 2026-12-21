@@ -17,6 +17,7 @@
 #define RS_TEST_MEM_PAGE_SIZE 4096
 
 void TcRsInit2();
+void TcRsInitGetIfaddrRetry();
 void TcRsDeinit2();
 
 void TcRsSocketInit();
