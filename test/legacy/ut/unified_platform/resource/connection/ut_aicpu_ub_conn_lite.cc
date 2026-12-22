@@ -876,6 +876,44 @@ TEST_F(AicpuUbConnLiteTest, SetPiSetCi_BeforeBind_WriteDefaultSlot)
     EXPECT_EQ(4u, static_cast<u32>(ubConn.GetCi()));
 }
 
+TEST_F(AicpuUbConnLiteTest, SetSqPiCi_ExpectSlotsReboundToProvidedAddress)
+{
+    UbJettyLiteId id(1, 1, 1);
+    UbJettyLiteAttr attr(1, 1, 8, 1, false);
+    Eid rmtEid;
+    UbConnLite ubConn(id, attr, rmtEid);
+    uint32_t piSlot = 0xFFFFu;
+    uint32_t ciSlot = 0xFFFFu;
+    ubConn.SetSqPiCi(&piSlot, &ciSlot);
+    EXPECT_EQ(0u, piSlot);
+    EXPECT_EQ(0u, ciSlot);
+    ubConn.SetPi(7);
+    ubConn.SetCi(9);
+    EXPECT_EQ(7u, piSlot);
+    EXPECT_EQ(9u, ciSlot);
+    EXPECT_EQ(7u, static_cast<u32>(ubConn.GetPi()));
+    EXPECT_EQ(9u, static_cast<u32>(ubConn.GetCi()));
+}
+
+TEST_F(AicpuUbConnLiteTest, SetSqPiCi_When_TwoUnboundInstances_Expect_SlotsIndependent)
+{
+    UbJettyLiteId id(1, 1, 1);
+    UbJettyLiteAttr attr(1, 1, 8, 1, false);
+    Eid rmtEid;
+    UbConnLite first(id, attr, rmtEid);
+    UbConnLite second(id, attr, rmtEid);
+
+    first.SetPi(11);
+    first.SetCi(12);
+    second.SetPi(21);
+    second.SetCi(22);
+
+    EXPECT_EQ(11u, static_cast<u32>(first.GetPi()));
+    EXPECT_EQ(12u, static_cast<u32>(first.GetCi()));
+    EXPECT_EQ(21u, static_cast<u32>(second.GetPi()));
+    EXPECT_EQ(22u, static_cast<u32>(second.GetCi()));
+}
+
 /* ---------- GetInflight / UpdateCi / CheckOverflow (反压新增接口) ---------- */
 
 TEST_F(AicpuUbConnLiteTest, GetInflight_ExpectCorrect)

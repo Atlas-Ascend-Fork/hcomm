@@ -557,7 +557,7 @@ TEST_F(AicpuChannelProcessTest, Ut_PreAllocSqContexts_Then_BuildFill_Expect_Enti
 
     hcomm::AicpuChannelEntityResources resources;
     ASSERT_EQ(resources.PreAllocSqContexts(), HCCL_SUCCESS);
-    const uint64_t preallocAddr = resources.GetSqContextsDevAddr();
+    const uint64_t preallocAddr = resources.GetSqContextDevAddr();
     ASSERT_NE(preallocAddr, 0U);
 
     ChannelHandle entityHandle = 0;
@@ -569,7 +569,7 @@ TEST_F(AicpuChannelProcessTest, Ut_PreAllocSqContexts_Then_BuildFill_Expect_Enti
     ASSERT_NE(entityHandle, 0U);
     auto* entity = reinterpret_cast<ChannelEntity*>(entityHandle);
     EXPECT_EQ(reinterpret_cast<uint64_t>(entity->sqContextAddr), preallocAddr);
-    EXPECT_EQ(resources.GetSqContextsDevAddr(), preallocAddr);
+    EXPECT_EQ(resources.GetSqContextDevAddr(), preallocAddr);
 }
 
 // ===================== D/G 公共设置函数 fail-loud UT =====================
@@ -596,6 +596,88 @@ TEST_F(AicpuChannelProcessTest, Ut_SetSqPiCiByTransport_When_NonUbTransport_Expe
     auto* transport = reinterpret_cast<Hccl::BaseTransportLiteImpl*>(handle);
     SqContext sqCtx{};
     EXPECT_EQ(AicpuChannelProcess::SetSqPiCiByTransport(transport, &sqCtx, 0U), HCCL_E_INTERNAL);
+
+    HcclChannelUrmaRes destroyRes{};
+    destroyRes.channelList = static_cast<void*>(&handle);
+    destroyRes.listNum = 1U;
+    EXPECT_EQ(AicpuChannelProcess::AicpuChannelDestroy(&destroyRes), HCCL_SUCCESS);
+}
+
+TEST_F(AicpuChannelProcessTest, Ut_SetSqPiCiByTransport_When_BindFails_Expect_ErrorWithIndexAndRet)
+{
+    Hccl::BinaryStream inner;
+    inner << static_cast<u32>(Hccl::TransportType::UB);
+    inner << static_cast<u32>(0);
+    inner << static_cast<u32>(0);
+    inner << static_cast<u32>(0);
+    inner << static_cast<u32>(0);
+    inner << UB_UNIQUE_ID_EXT_MAGIC_WORD;
+    inner << UB_UNIQUE_ID_EXT_VERSION;
+    inner << static_cast<u64>(0);
+    inner << std::vector<char>();
+    inner << std::vector<char>();
+    inner << std::vector<char>();
+    inner << std::vector<char>();
+    inner << std::vector<char>();
+    inner << std::vector<char>();
+    std::vector<char> transpUniqueId;
+    inner.Dump(transpUniqueId);
+    std::vector<char> data = BuildOuterPackData(transpUniqueId);
+
+    ChannelHandle handle = 0ULL;
+    ASSERT_EQ(AicpuChannelProcess::ParsePackData(data, handle), HCCL_SUCCESS);
+    ASSERT_NE(handle, 0ULL);
+    auto* transport = reinterpret_cast<Hccl::BaseTransportLiteImpl*>(handle);
+    ASSERT_NE(dynamic_cast<Hccl::UbTransportLiteImpl*>(transport), nullptr);
+
+    SqContext sqCtx{};
+    EXPECT_EQ(AicpuChannelProcess::SetSqPiCiByTransport(transport, &sqCtx, 1U), HCCL_E_INTERNAL);
+
+    HcclChannelUrmaRes destroyRes{};
+    destroyRes.channelList = static_cast<void*>(&handle);
+    destroyRes.listNum = 1U;
+    EXPECT_EQ(AicpuChannelProcess::AicpuChannelDestroy(&destroyRes), HCCL_SUCCESS);
+}
+
+TEST_F(AicpuChannelProcessTest, Ut_InitUrmaChannel_When_PiCiAddrNull_Expect_SkipBindingAndSuccess)
+{
+    Hccl::BinaryStream inner;
+    inner << static_cast<u32>(Hccl::TransportType::UB);
+    inner << static_cast<u32>(0);
+    inner << static_cast<u32>(0);
+    inner << static_cast<u32>(0);
+    inner << static_cast<u32>(0);
+    inner << UB_UNIQUE_ID_EXT_MAGIC_WORD;
+    inner << UB_UNIQUE_ID_EXT_VERSION;
+    inner << static_cast<u64>(0);
+    inner << std::vector<char>();
+    inner << std::vector<char>();
+    inner << std::vector<char>();
+    inner << std::vector<char>();
+    inner << std::vector<char>();
+    inner << std::vector<char>();
+    std::vector<char> transpUniqueId;
+    inner.Dump(transpUniqueId);
+    std::vector<char> data = BuildOuterPackData(transpUniqueId);
+
+    std::vector<Hccl::ModuleData> modules(Hccl::AicpuResMgrType::STREAM + 1U);
+    modules[Hccl::AicpuResMgrType::STREAM].data = data;
+    MOCKER_CPP(&Hccl::AicpuResPackageHelper::ParsePackedData).stubs().with(mockcpp::any()).will(returnValue(modules));
+
+    u32 blobSize = static_cast<u32>(data.size());
+    void* piCiAddrList[1] = {nullptr};
+    ChannelHandle handle = 0ULL;
+    HcclChannelUrmaRes commParam{};
+    commParam.listNum = 1U;
+    commParam.uniqueIdAddr = static_cast<void*>(data.data());
+    commParam.channelSizeAddr = static_cast<void*>(&blobSize);
+    commParam.channelList = static_cast<void*>(&handle);
+    commParam.entityPiCiAddrList = static_cast<void*>(piCiAddrList);
+
+    ASSERT_EQ(AicpuChannelProcess::InitUrmaChannel(&commParam), HCCL_SUCCESS);
+    ASSERT_NE(handle, 0ULL);
+    EXPECT_EQ(piCiAddrList[0], nullptr);
+    EXPECT_EQ(AicpuChannelProcess::transportMap_.count(handle), static_cast<size_t>(1));
 
     HcclChannelUrmaRes destroyRes{};
     destroyRes.channelList = static_cast<void*>(&handle);

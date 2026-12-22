@@ -113,6 +113,9 @@ public:
     // 取 tail，即发送队列下一个待写入的位置。
     // 读的是 hcomm 与 asc-comm 共用的那块内存（SetSqTailShared 传入的指针），两边都会更新，读到的总是最新值。
     inline u32 GetSharedTail() const { return (sqTailShared_ != nullptr) ? *sqTailShared_ : RtsqBase::GetTail(); }
+    // 绑定共享槽后 SetTail 只写共享槽，不更新基类镜像 sqTail_。若以 RtsqA5 具体类型调用继承来的
+    // GetTail() 会读到不随共享槽推进的旧值，故在此禁用；经 RtsqBase* 调用的既有路径不受影响。
+    u32 GetTail() const = delete;
     inline void SetTail(u32 v)
     {
         if (sqTailShared_ != nullptr) {

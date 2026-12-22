@@ -322,7 +322,7 @@ HcclResult AicpuChannelEntityResources::PreAllocSqContexts()
     }
     sqContexts_ = DeviceMem::alloc(sizeof(SqContext) * sqContextNum);
     CHK_PRT_RET(!sqContexts_, HCCL_ERROR("[%s] alloc sqContexts failed.", __func__), HCCL_E_MEMORY);
-    HCCL_INFO("[%s] prealloc sqContexts, addr[0x%llx].", __func__, GetSqContextsDevAddr());
+    HCCL_INFO("[%s] prealloc sqContexts, addr[0x%llx].", __func__, GetSqContextDevAddr());
     return HCCL_SUCCESS;
 }
 

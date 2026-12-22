@@ -154,6 +154,9 @@ static HcclResult ResumeChannels(HcclChannelUrmaRes* commParam)
             auto** piCiAddrList = ReinterpretAs<void**>(commParam->entityPiCiAddrList);
             if (piCiAddrList[i] != nullptr) {
                 CHK_RET(AicpuChannelProcess::SetSqPiCiByTransport(impl, piCiAddrList[i], i));
+            } else {
+                // 该 index 未提供地址，不做绑定
+                HCCL_INFO("[CollCommAicpu][%s] index[%u] piCiAddr is null, skip binding.", __func__, i);
             }
         }
     }

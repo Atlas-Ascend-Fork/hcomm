@@ -35,6 +35,8 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <utility>
@@ -100,8 +102,23 @@ public:
     void* GetCtxPtr() const override { return ctxPtr_; }
     void SetCtxPtr(void* ctxPtr) { ctxPtr_ = ctxPtr; }
 
+    HcclResult EnsureSqContextDevAddr() override
+    {
+        ++ensureCallCount_;
+        if (onEnsure_ != nullptr) {
+            onEnsure_();
+        }
+        return ensureRet_;
+    }
+    void SetEnsureSqContextDevAddrResult(HcclResult ret) { ensureRet_ = ret; }
+    uint32_t GetEnsureCallCount() const { return ensureCallCount_; }
+    void SetOnEnsure(std::function<void()> onEnsure) { onEnsure_ = std::move(onEnsure); }
+
 private:
     void* ctxPtr_{nullptr};
+    HcclResult ensureRet_{HCCL_SUCCESS};
+    uint32_t ensureCallCount_{0};
+    std::function<void()> onEnsure_{};
 };
 
 class FakeAicpuChannelForDestroy : public FakeChannelForProcess {
@@ -2685,4 +2702,67 @@ TEST_F(TestChannelProcess, Ut_ChannelGetDesc_When_Normal_Return_ChannelDesc)
     EXPECT_EQ(ret, HCCL_SUCCESS);
     EXPECT_EQ(desc.role, HCOMM_SOCKET_ROLE_SERVER);
     EXPECT_EQ(desc.socket, reinterpret_cast<HcommSocket>(0xABCD));
+}
+
+TEST_F(TestChannelProcess, Ut_PreAllocSqContexts_When_ChannelKindNotInWhitelist_Expect_SkipAndSuccess)
+{
+    auto channel = std::make_shared<FakeChannelForProcess>(hcomm::HcommChannelKind::AICPU_TS_PCIE);
+    channel->SetEnsureSqContextDevAddrResult(HCCL_E_INTERNAL);
+    ChannelHandle handle = RegisterFakeChannel(channel);
+    MOCKER(hrtGetDevice).stubs().will(returnValue(HCCL_SUCCESS));
+
+    EXPECT_EQ(hcomm::ChannelProcess::PreAllocSqContexts(handle), HCCL_SUCCESS);
+    EXPECT_EQ(channel->GetEnsureCallCount(), 0U);
+}
+
+TEST_F(TestChannelProcess, Ut_PreAllocSqContexts_When_DeviceEntityReady_Expect_SkipAndSuccess)
+{
+    auto channel = std::make_shared<FakeChannelForProcess>(hcomm::HcommChannelKind::AICPU_TS_URMA);
+    channel->SetDeviceEntityReady();
+    ASSERT_TRUE(channel->IsDeviceEntityReady());
+    channel->SetEnsureSqContextDevAddrResult(HCCL_E_INTERNAL);
+    ChannelHandle handle = RegisterFakeChannel(channel);
+    MOCKER(hrtGetDevice).stubs().will(returnValue(HCCL_SUCCESS));
+
+    EXPECT_EQ(hcomm::ChannelProcess::PreAllocSqContexts(handle), HCCL_SUCCESS);
+    EXPECT_EQ(channel->GetEnsureCallCount(), 0U);
+}
+
+TEST_F(TestChannelProcess, Ut_PreAllocSqContexts_When_UrmaEntityNotReady_Expect_EnsureCalledAndRetPropagated)
+{
+    auto channel = std::make_shared<FakeChannelForProcess>(hcomm::HcommChannelKind::AICPU_TS_URMA);
+    ASSERT_FALSE(channel->IsDeviceEntityReady());
+    channel->SetEnsureSqContextDevAddrResult(HCCL_E_MEMORY);
+    ChannelHandle handle = RegisterFakeChannel(channel);
+    MOCKER(hrtGetDevice).stubs().will(returnValue(HCCL_SUCCESS));
+
+    EXPECT_EQ(hcomm::ChannelProcess::PreAllocSqContexts(handle), HCCL_E_MEMORY);
+    EXPECT_EQ(channel->GetEnsureCallCount(), 1U);
+}
+
+TEST_F(TestChannelProcess, Ut_PreAllocSqContexts_When_ChannelRemovedDuringCall_Expect_ObjectStillAlive)
+{
+    auto channel = std::make_shared<FakeChannelForProcess>(hcomm::HcommChannelKind::AICPU_TS_URMA);
+    ChannelHandle handle = RegisterFakeChannel(channel);
+    std::weak_ptr<hcomm::Channel> observed = channel;
+    bool aliveInsideEnsure = false;
+    channel->SetOnEnsure([&aliveInsideEnsure, &observed, handle]() {
+        {
+            std::lock_guard<std::mutex> lock(ChannelRegistry().ChannelMapMtx());
+            ChannelRegistry().ChannelMap().erase(handle);
+        }
+        aliveInsideEnsure = !observed.expired();
+    });
+    channel.reset();
+    MOCKER(hrtGetDevice).stubs().will(returnValue(HCCL_SUCCESS));
+
+    EXPECT_EQ(hcomm::ChannelProcess::PreAllocSqContexts(handle), HCCL_SUCCESS);
+    EXPECT_TRUE(aliveInsideEnsure);
+}
+
+TEST_F(TestChannelProcess, Ut_PreAllocSqContexts_When_HandleNotFound_Expect_NotFound)
+{
+    MOCKER(hrtGetDevice).stubs().will(returnValue(HCCL_SUCCESS));
+    ChannelHandle unknown = static_cast<ChannelHandle>(0x7A7A);
+    EXPECT_EQ(hcomm::ChannelProcess::PreAllocSqContexts(unknown), HCCL_E_NOT_FOUND);
 }

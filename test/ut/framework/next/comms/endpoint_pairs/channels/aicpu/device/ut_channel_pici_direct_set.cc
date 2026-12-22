@@ -80,6 +80,57 @@ TEST_F(ChannelPiCiDirectSetTest, Ut_SetSqPiCiByTransport_When_UbTransportAndAddr
     transport->connVec.clear();
 }
 
+TEST_F(ChannelPiCiDirectSetTest, Ut_SetSqPiCi_When_PiOrCiNull_Expect_PtrError)
+{
+    auto transportUniqueId = BuildEmptyUbTransportUniqueId();
+    auto transport = std::make_unique<Hccl::UbTransportLiteImpl>(transportUniqueId);
+    auto connUniqueId = BuildUbConnUniqueId();
+    auto conn = std::make_unique<Hccl::UbConnLite>(connUniqueId);
+    transport->connVec.push_back(conn.get());
+
+    uint32_t slot = 0U;
+    EXPECT_EQ(transport->SetSqPiCi(nullptr, &slot), HCCL_E_PTR);
+    EXPECT_EQ(transport->SetSqPiCi(&slot, nullptr), HCCL_E_PTR);
+    transport->connVec.clear();
+}
+
+TEST_F(ChannelPiCiDirectSetTest, Ut_SetSqPiCi_When_ConnVecEmpty_Expect_Internal)
+{
+    auto transportUniqueId = BuildEmptyUbTransportUniqueId();
+    auto transport = std::make_unique<Hccl::UbTransportLiteImpl>(transportUniqueId);
+    uint32_t piSlot = 0U;
+    uint32_t ciSlot = 0U;
+    EXPECT_EQ(transport->SetSqPiCi(&piSlot, &ciSlot), HCCL_E_INTERNAL);
+}
+
+TEST_F(ChannelPiCiDirectSetTest, Ut_SetSqPiCi_When_ConnNotUbConnLite_Expect_Internal)
+{
+    auto transportUniqueId = BuildEmptyUbTransportUniqueId();
+    auto transport = std::make_unique<Hccl::UbTransportLiteImpl>(transportUniqueId);
+    Hccl::RmaConnLite baseConn;
+    transport->connVec.push_back(&baseConn);
+    uint32_t piSlot = 0U;
+    uint32_t ciSlot = 0U;
+    EXPECT_EQ(transport->SetSqPiCi(&piSlot, &ciSlot), HCCL_E_INTERNAL);
+    transport->connVec.clear();
+}
+
+TEST_F(ChannelPiCiDirectSetTest, Ut_UbConnLiteSetSqPiCi_When_PiOrCiNull_Expect_PtrError)
+{
+    auto connUniqueId = BuildUbConnUniqueId();
+    auto conn = std::make_unique<Hccl::UbConnLite>(connUniqueId);
+    uint32_t piSlot = 0U;
+    uint32_t ciSlot = 0U;
+    ASSERT_EQ(conn->SetSqPiCi(&piSlot, &ciSlot), HCCL_SUCCESS);
+
+    EXPECT_EQ(conn->SetSqPiCi(nullptr, &ciSlot), HCCL_E_PTR);
+    EXPECT_EQ(conn->SetSqPiCi(&piSlot, nullptr), HCCL_E_PTR);
+    conn->SetPi(5U);
+    conn->SetCi(6U);
+    EXPECT_EQ(5U, piSlot);
+    EXPECT_EQ(6U, ciSlot);
+}
+
 // 模拟快恢 Resume：connVec 重装为新 conn 后，按同一块地址重绑到新 conn
 TEST_F(ChannelPiCiDirectSetTest, Ut_SetSqPiCiByTransport_WhenConnRebuilt_Expect_SlotsSetOnNewConn)
 {

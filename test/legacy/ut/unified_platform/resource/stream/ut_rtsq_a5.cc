@@ -12,6 +12,8 @@
 #include <vector>
 #include <memory>
 #include <algorithm>
+#include <type_traits>
+#include <utility>
 
 #include "gtest/gtest.h"
 #include <mockcpp/mockcpp.hpp>
@@ -40,6 +42,21 @@
 
 using namespace Hccl;
 using hcomm::ThreadPollCallbackManager;
+
+template <typename T, typename = void>
+struct HasGetTail : std::false_type {};
+template <typename T>
+struct HasGetTail<T, std::void_t<decltype(std::declval<const T&>().GetTail())>> : std::true_type {};
+
+template <typename T, typename = void>
+struct HasMutableGetTail : std::false_type {};
+template <typename T>
+struct HasMutableGetTail<T, std::void_t<decltype(std::declval<T&>().GetTail())>> : std::true_type {};
+
+static_assert(!HasGetTail<RtsqA5>::value, "RtsqA5::GetTail must stay unavailable (use GetSharedTail)");
+static_assert(!HasMutableGetTail<RtsqA5>::value, "RtsqA5 must not re-add a non-const GetTail either");
+static_assert(HasGetTail<RtsqBase>::value, "RtsqBase::GetTail must stay public for existing callers");
+
 class RtsqA5Test : public testing::Test {
 protected:
     static void SetUpTestCase() { std::cout << "RtsqA5 tests set up." << std::endl; }
@@ -402,6 +419,19 @@ TEST_F(RtsqA5Test, Ut_CopyLocBufToSq_E_INTERNAL)
     rtsq.sqDepth_ = 16;
     rtsq.pendingSqeCnt_ = 8;
     MOCKER(memcpy_sOptAsm).stubs().with(mockcpp::any()).will(returnValue(1));
+    EXPECT_EQ(rtsq.CopySqeBufToSq(rtsq.locBuf), HCCL_E_INTERNAL);
+}
+
+TEST_F(RtsqA5Test, Ut_CopyLocBufToSq_When_TailNotLessThanSqDepth_Expect_Internal)
+{
+    RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
+    rtsq.SetSqTailShared(&mockTailSlot);
+    rtsq.sqDepth_ = 16;
+    rtsq.sqHead_ = 0;
+    rtsq.pendingSqeCnt_ = 8;
+    rtsq.SetTail(rtsq.sqDepth_);
+    // 桩返回成功，使返回值只取决于越界守卫；改成失败会让本用例失去区分能力
+    MOCKER(memcpy_sOptAsm).stubs().with(mockcpp::any()).will(returnValue(0));
     EXPECT_EQ(rtsq.CopySqeBufToSq(rtsq.locBuf), HCCL_E_INTERNAL);
 }
 

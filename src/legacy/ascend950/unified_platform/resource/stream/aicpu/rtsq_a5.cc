@@ -223,14 +223,19 @@ HcclResult RtsqA5::CheckLaunchTaskStatus(
 
 HcclResult RtsqA5::CopySqeBufToSq(u8* sqeBuf) const
 {
-    u8* sqCurrAddr = ReinterpretAs<u8*>(sqBaseAddr_) + GetSharedTail() * RTSQ_SQE_SIZE;
-    if (GetSharedTail() >= sqHead_) {
-        u32 depthLeft = sqDepth_ - GetSharedTail();
+    // 共享 tail 由 hcomm 与 asc-comm 共同推进，逐次读取可能出现基址用旧值、深度用新值
+    const u32 tail = GetSharedTail();
+    CHK_PRT_RET(
+        tail >= sqDepth_, HCCL_ERROR("RtsqA5::%s invalid tail[%u], sqDepth[%u]", __func__, tail, sqDepth_),
+        HCCL_E_INTERNAL);
+    u8* sqCurrAddr = ReinterpretAs<u8*>(sqBaseAddr_) + tail * RTSQ_SQE_SIZE;
+    if (tail >= sqHead_) {
+        u32 depthLeft = sqDepth_ - tail;
         if (pendingSqeCnt_ <= depthLeft) { // 没有回绕
             HCCL_INFO(
                 "RtsqA5::%s copy sqe from sqe buffer, sqId_: %u, streamId_: %u, cur head: %u, cur tail: %u, size: %u, "
                 "depth remain: %u",
-                __func__, sqId_, streamId_, sqHead_, GetSharedTail(), pendingSqeCnt_, depthLeft);
+                __func__, sqId_, streamId_, sqHead_, tail, pendingSqeCnt_, depthLeft);
             int ret = memcpy_sp(sqCurrAddr, pendingSqeCnt_ * AC_SQE_SIZE, sqeBuf, pendingSqeCnt_ * RTSQ_SQE_SIZE);
             if (UNLIKELY(ret != 0)) {
                 HCCL_ERROR("RtsqA5::%s sqe memcpy_sp failed, ret = %d", __func__, ret);
@@ -240,7 +245,7 @@ HcclResult RtsqA5::CopySqeBufToSq(u8* sqeBuf) const
             HCCL_INFO(
                 "RtsqA5::%s copy sqe twice, sqId_: %u, streamId_: %u, cur head: %u, cur tail: %u, cnt: %u, depth "
                 "remain: %u",
-                __func__, sqId_, streamId_, sqHead_, GetSharedTail(), pendingSqeCnt_, depthLeft);
+                __func__, sqId_, streamId_, sqHead_, tail, pendingSqeCnt_, depthLeft);
             // 先拷贝rtsq里剩余空间大小
             int ret = memcpy_sp(sqCurrAddr, depthLeft * AC_SQE_SIZE, sqeBuf, depthLeft * RTSQ_SQE_SIZE);
             if (ret != 0) {
@@ -260,7 +265,7 @@ HcclResult RtsqA5::CopySqeBufToSq(u8* sqeBuf) const
         HCCL_INFO(
             "RtsqA5::%s copy sqe from sqe buffer, tail < head, sqId_: %u, streamId_: %u, cur head: %u, cur tail: %u, "
             "size: %u",
-            __func__, sqId_, streamId_, sqHead_, GetSharedTail(), pendingSqeCnt_);
+            __func__, sqId_, streamId_, sqHead_, tail, pendingSqeCnt_);
         int ret = memcpy_sp(sqCurrAddr, pendingSqeCnt_ * AC_SQE_SIZE, sqeBuf, pendingSqeCnt_ * RTSQ_SQE_SIZE);
         if (UNLIKELY(ret != 0)) {
             HCCL_ERROR("RtsqA5::%s sqe memcpy_sp failed, ret = %d", __func__, ret);

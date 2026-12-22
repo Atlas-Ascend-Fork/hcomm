@@ -19,6 +19,8 @@
 // Resume 用例构造 device 侧打包数据与反序列化结果用
 #include "aicpu_res_package_helper.h"
 #include "binary_stream.h"
+#include "aicpu/device/aicpu_channel_process.h"
+#include "endpoint_pair/channel/ub_unique_id_pub.h"
 #include "adapter_hal_pub.h"
 // Resume 用例 mock HcommThreadReset
 #include "comm_engine/thread/device/device_thread_pub.h"
@@ -359,4 +361,82 @@ TEST_F(CollCommAicpuMgrStatusTest, Ut_FindCommByGroupOutStatus_When_CommAbsent_E
 {
     HcclCommStatus status = HcclCommStatus::HCCL_COMM_STATUS_READY;
     EXPECT_FALSE(CollCommAicpuMgr::GetInstance().FindCommByGroupOutStatus("ut_absent_grp", status));
+}
+
+TEST_F(CollCommAicpuTest, Ut_Resume_When_PiCiAddrElementNull_Expect_SkipBindingAndSuccess)
+{
+    Hccl::BinaryStream inner;
+    inner << static_cast<u32>(Hccl::TransportType::UB);
+    inner << static_cast<u32>(0);
+    inner << static_cast<u32>(0);
+    inner << static_cast<u32>(0);
+    inner << static_cast<u32>(0);
+    inner << UB_UNIQUE_ID_EXT_MAGIC_WORD;
+    inner << UB_UNIQUE_ID_EXT_VERSION;
+    inner << static_cast<u64>(0);
+    inner << std::vector<char>();
+    inner << std::vector<char>();
+    inner << std::vector<char>();
+    inner << std::vector<char>();
+    inner << std::vector<char>();
+    inner << std::vector<char>();
+    std::vector<char> transpUniqueId;
+    inner.Dump(transpUniqueId);
+
+    Hccl::BinaryStream outer;
+    outer << transpUniqueId;
+    std::vector<char> blob;
+    outer.Dump(blob);
+
+    std::vector<Hccl::ModuleData> modules(Hccl::AicpuResMgrType::STREAM + 1U);
+    modules[Hccl::AicpuResMgrType::STREAM].data = blob;
+    MOCKER_CPP(&Hccl::AicpuResPackageHelper::ParsePackedData).stubs().with(mockcpp::any()).will(returnValue(modules));
+
+    u32 blobSize = static_cast<u32>(blob.size());
+    ChannelHandle handle = 0ULL;
+    HcclChannelUrmaRes initParam{};
+    initParam.listNum = 1U;
+    initParam.channelList = static_cast<void*>(&handle);
+    initParam.uniqueIdAddr = static_cast<void*>(blob.data());
+    initParam.channelSizeAddr = static_cast<void*>(&blobSize);
+    struct ChannelGuard {
+        ChannelHandle& h;
+        HcclResult ret{HCCL_SUCCESS};
+        ~ChannelGuard() { DestroyNow(); }
+        void DestroyNow()
+        {
+            if (h != 0ULL) {
+                HcclChannelUrmaRes destroyRes{};
+                destroyRes.channelList = static_cast<void*>(&h);
+                destroyRes.listNum = 1U;
+                ret = AicpuChannelProcess::AicpuChannelDestroy(&destroyRes);
+                h = 0ULL;
+            }
+        }
+    } guard{handle};
+
+    ASSERT_EQ(AicpuChannelProcess::InitUrmaChannel(&initParam), HCCL_SUCCESS);
+    ASSERT_NE(handle, 0ULL);
+
+    CollCommAicpu coll;
+    coll.nsRecoveryLitePtr_ = std::make_shared<NsRecoveryLite>();
+    coll.commEngineResMgr_ = std::make_unique<CommEngineResAicpuMgr>(coll.dfx_, [](bool) {
+        return HCCL_SUCCESS;
+    });
+    coll.SetCommmStatus(HcclCommStatus::HCCL_COMM_STATUS_SUSPENDING);
+
+    void* piCiAddrList[1] = {nullptr};
+    HcclChannelUrmaRes resumeParam{};
+    resumeParam.listNum = 1U;
+    resumeParam.channelList = static_cast<void*>(&handle);
+    resumeParam.uniqueIdAddr = static_cast<void*>(blob.data());
+    resumeParam.channelSizeAddr = static_cast<void*>(&blobSize);
+    resumeParam.entityPiCiAddrList = static_cast<void*>(piCiAddrList);
+
+    EXPECT_EQ(coll.Resume(&resumeParam), HCCL_SUCCESS);
+    EXPECT_EQ(piCiAddrList[0], nullptr);
+    EXPECT_EQ(coll.GetCommmStatus(), HcclCommStatus::HCCL_COMM_STATUS_READY);
+
+    guard.DestroyNow();
+    EXPECT_EQ(guard.ret, HCCL_SUCCESS);
 }

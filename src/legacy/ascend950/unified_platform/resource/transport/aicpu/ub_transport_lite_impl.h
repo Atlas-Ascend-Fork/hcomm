@@ -110,10 +110,23 @@ public:
     // 按地址 upsert 进 rmtBufferMap：host 侧下发的是当前全量表，重复录入幂等
     HcclResult UpdateMemInfoEntry(const RmaBufEntryLite& entry) override;
 
-    void SetSqPiCi(uint32_t* pi, uint32_t* ci)
+    // 失败时返回错误码，内层 SetSqPiCi 的结果原样上抛
+    HcclResult SetSqPiCi(uint32_t* pi, uint32_t* ci)
     {
+        if (UNLIKELY(pi == nullptr || ci == nullptr)) {
+            HCCL_ERROR("[UbTransportLiteImpl::%s] pi or ci is null", __func__);
+            return HCCL_E_PTR;
+        }
+        if (UNLIKELY(connVec.empty())) {
+            HCCL_ERROR("[UbTransportLiteImpl::%s] connVec is empty", __func__);
+            return HCCL_E_INTERNAL;
+        }
         auto* ubConn = dynamic_cast<UbConnLite*>(connVec[0]);
-        ubConn->SetSqPiCi(pi, ci);
+        if (UNLIKELY(ubConn == nullptr)) {
+            HCCL_ERROR("[UbTransportLiteImpl::%s] ubConn is null", __func__);
+            return HCCL_E_INTERNAL;
+        }
+        return ubConn->SetSqPiCi(pi, ci);
     }
 
     HcclResult ExecuteBatchTransfer(

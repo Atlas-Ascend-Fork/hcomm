@@ -24,18 +24,6 @@
 
 namespace Hccl {
 
-inline uint32_t& GetDefaultPiSlot()
-{
-    static uint32_t slot = 0;
-    return slot;
-}
-
-inline uint32_t& GetDefaultCiSlot()
-{
-    static uint32_t slot = 0;
-    return slot;
-}
-
 enum class SlicePosition { ONLY = 0, FIRST = 1, MIDDLE = 2, LAST = 3 };
 struct UbConnLiteParam {
     u32 dieId;
@@ -67,6 +55,12 @@ public:
     UbConnLite(const UbJettyLiteId& id, const UbJettyLiteAttr& attr, const Eid& rmtInfo);
 
     explicit UbConnLite(const UbConnLiteParam& liteParam);
+
+    // piSlot_/ciSlot_ 默认指向本对象成员，拷贝或移动会使指针指向源对象，故禁止
+    UbConnLite(const UbConnLite&) = delete;
+    UbConnLite& operator=(const UbConnLite&) = delete;
+    UbConnLite(UbConnLite&&) = delete;
+    UbConnLite& operator=(UbConnLite&&) = delete;
 
     std::string Describe() final;
 
@@ -153,8 +147,12 @@ public:
         return GetPi();
     }
 
-    inline void SetSqPiCi(uint32_t* pi, uint32_t* ci)
+    inline HcclResult SetSqPiCi(uint32_t* pi, uint32_t* ci)
     {
+        if (UNLIKELY(pi == nullptr || ci == nullptr)) {
+            HCCL_ERROR("[UbConnLite::%s] pi or ci is null, pi[%p], ci[%p]", __func__, pi, ci);
+            return HCCL_E_PTR;
+        }
         // 绑定即重锚：把实体槽位归零，与本次 jetty 的消费起点对齐。
         // 快恢/复用场景下实体 ubJfs.sqHead/sqTail 可能携带上一段生命周期的残留值
         // （WQE 环形落位与 doorbell 值都由 pi 推导，残留会导致硬件消费到垃圾 WQE，
@@ -163,6 +161,7 @@ public:
         ciSlot_ = ci;
         *piSlot_ = 0;
         *ciSlot_ = 0;
+        return HCCL_SUCCESS;
     }
 
     // 背景线程调用：批量存入完成的(seqIdx, piValue)，按seqIdx顺序推进ci
@@ -240,8 +239,11 @@ private:
     inline void SetPi(u16 v) const { *piSlot_ = v; }
     inline void SetCi(u16 v) const { *ciSlot_ = v; }
 
-    uint32_t* piSlot_{&GetDefaultPiSlot()};
-    uint32_t* ciSlot_{&GetDefaultCiSlot()};
+    // 未绑定时使用本实例自有槽位，避免多个实例共用同一默认槽而互相改写 pi/ci
+    uint32_t piSlotStorage_{0};
+    uint32_t ciSlotStorage_{0};
+    uint32_t* piSlot_{&piSlotStorage_};
+    uint32_t* ciSlot_{&ciSlotStorage_};
     u32 piDetourCount{0};
     u32 ciDetourCount{0};
     u32 maxReadSize{0};

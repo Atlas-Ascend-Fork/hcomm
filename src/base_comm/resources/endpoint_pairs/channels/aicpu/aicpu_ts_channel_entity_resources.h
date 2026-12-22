@@ -29,7 +29,8 @@ using DeviceMem = hccl::DeviceMem;
 class AicpuChannelEntityResources {
 public:
     HcclResult PreAllocSqContexts();
-    uint64_t GetSqContextsDevAddr() const { return ReinterpretAs<uint64_t>(sqContexts_.ptr()); }
+    // SqContext 固定按 1 个分配（见 PreAllocSqContexts），故取首地址即可
+    uint64_t GetSqContextDevAddr() const { return ReinterpretAs<uint64_t>(sqContexts_.ptr()); }
 
     HcclResult BuildPcie(
         const std::vector<char>& packedChannelData, CommEngine engine, CommProtocol protocol,

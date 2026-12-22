@@ -44,6 +44,8 @@ namespace hcomm {
 
 static ChannelHandleRegistryProc& ChannelRegistry() { return GetChannelHandleRegistryProc(); }
 
+// 按句柄取出 Channel 并调用 func。Locked 指注册表查找在锁内完成，func 在锁外执行，
+// 其间的对象存活由这里持有的 shared_ptr 保证。
 template <typename Func>
 HcclResult ChannelProcess::WithChannelByHandleLocked(ChannelHandle inHandle, Func&& func)
 {
@@ -407,9 +409,9 @@ HcclResult ChannelProcess::ChannelGetStatus(const ChannelHandle* channelList, ui
             failCount++;
             continue;
         }
-        // 单锁：D2H 映射 + 查 map + 锁内调用 GetStatus()
+        // 单锁：D2H 映射 + 查 map
         HcclResult ret = WithChannelByHandleLocked(inHandle, [&status](Channel& channel) -> HcclResult {
-            status = channel.GetStatus(); // 锁内调用，防止 destroy 并发释放
+            status = channel.GetStatus();
             return HcclResult::HCCL_SUCCESS;
         });
         if (ret != HcclResult::HCCL_SUCCESS) {
@@ -1196,7 +1198,6 @@ HcclResult ChannelProcess::PrepareUserChannels(
 HcclResult ChannelProcess::ChannelGetNotifyNum(ChannelHandle channelHandle, uint32_t* notifyNum)
 {
     return WithChannelByHandleLocked(channelHandle, [&notifyNum](Channel& channel) -> HcclResult {
-        // 锁内调用，避免 destroy 并发释放
         channel.GetNotifyNum(notifyNum);
         return HcclResult::HCCL_SUCCESS;
     });
@@ -1210,7 +1211,6 @@ HcclResult ChannelProcess::ChannelGetRemoteMems(
     CHK_PTR_NULL(memInfos);
 
     return WithChannelByHandleLocked(channelHandle, [&memNum, &remoteMem, &memInfos](Channel& channel) -> HcclResult {
-        // 锁内调用，避免 destroy 并发释放
         return channel.GetRemoteMems(memNum, remoteMem, memInfos);
     });
 }
@@ -1219,7 +1219,6 @@ HcclResult ChannelProcess::ChannelGetDesc(ChannelHandle channelHandle, HcommChan
 {
     CHK_PTR_NULL(channelDesc);
     return WithChannelByHandleLocked(channelHandle, [&channelDesc](Channel& channel) -> HcclResult {
-        // 锁内调用，避免 destroy 并发释放
         *channelDesc = channel.GetChannelDesc();
         return HcclResult::HCCL_SUCCESS;
     });
@@ -1227,28 +1226,35 @@ HcclResult ChannelProcess::ChannelGetDesc(ChannelHandle channelHandle, HcommChan
 
 HcclResult ChannelProcess::PreAllocSqContexts(ChannelHandle hostChannelHandle)
 {
-    void* ch = nullptr;
-    CHK_RET(ChannelGet(hostChannelHandle, &ch));
-    CHK_PTR_NULL(ch);
-    auto* channel = static_cast<Channel*>(ch);
-    if (channel->GetChannelKind() != HcommChannelKind::AICPU_TS_URMA
-        && channel->GetChannelKind() != HcommChannelKind::AICPU_TS_UBOE
-        && channel->GetChannelKind() != HcommChannelKind::AICPU_TS_UB_RTP) {
-        return HCCL_SUCCESS;
-    }
-    auto* entity = channel->GetChannelEntity();
-    CHK_PTR_NULL(entity);
-    if (entity->IsDeviceEntityReady()) {
-        return HCCL_SUCCESS;
-    }
-    return channel->EnsureSqContextDevAddr();
+    // 通过 shared_ptr 持有 Channel，使对象在判定与预分配期间不被 ChannelDestroy 析构。
+    // 锁仍只覆盖注册表查找，device 内存在锁外分配。
+    return WithChannelByHandleLocked(
+        hostChannelHandle, [hostChannelHandle, funcName = __func__](Channel& channel) -> HcclResult {
+            const HcommChannelKind kind = channel.GetChannelKind();
+            if (kind != HcommChannelKind::AICPU_TS_URMA && kind != HcommChannelKind::AICPU_TS_UBOE
+                && kind != HcommChannelKind::AICPU_TS_UB_RTP) {
+                HCCL_INFO(
+                    "[ChannelProcess::%s] skip prealloc sqContext, handle[0x%llx], kind[%s]", funcName,
+                    static_cast<unsigned long long>(hostChannelHandle), HcommChannelKindToString(kind));
+                return HCCL_SUCCESS;
+            }
+            auto* entity = channel.GetChannelEntity();
+            CHK_PTR_NULL(entity);
+            if (entity->IsDeviceEntityReady()) {
+                HCCL_INFO(
+                    "[ChannelProcess::%s] device entity ready, skip prealloc sqContext, handle[0x%llx]", funcName,
+                    static_cast<unsigned long long>(hostChannelHandle));
+                return HCCL_SUCCESS;
+            }
+            // URMA 预分配也走 Ensure 接口，不再按类型直达。
+            return channel.EnsureSqContextDevAddr();
+        });
 }
 
 HcclResult ChannelProcess::ChannelIsAicpuTsEntity(ChannelHandle channelHandle, bool& isAicpuTsEntity)
 {
     isAicpuTsEntity = false;
     return WithChannelByHandleLocked(channelHandle, [&isAicpuTsEntity](Channel& channel) -> HcclResult {
-        // 锁内查询，避免 destroy 并发释放
         isAicpuTsEntity = channel.GetChannelKind() == HcommChannelKind::AICPU_TS_URMA
                           || channel.GetChannelKind() == HcommChannelKind::AICPU_TS_UBOE
                           || channel.GetChannelKind() == HcommChannelKind::AICPU_TS_UB_RTP
@@ -1260,7 +1266,6 @@ HcclResult ChannelProcess::ChannelIsAicpuTsEntity(ChannelHandle channelHandle, b
 HcclResult ChannelProcess::CcuChannelGetRmtMemToken(ChannelHandle channelHandle, uint64_t srcVa, uint64_t& tokenInfo)
 {
     return WithChannelByHandleLocked(channelHandle, [&srcVa, &tokenInfo](Channel& channel) -> HcclResult {
-        // 锁内调用，避免 destroy 并发释放
         auto* ccuChannel = dynamic_cast<CcuUrmaChannel*>(&channel);
         CHK_PTR_NULL(ccuChannel);
         return ccuChannel->CcuGetRmtMemToken(srcVa, tokenInfo);
@@ -1464,7 +1469,7 @@ HcclResult ChannelProcess::ChannelClean(const ChannelHandle* channelList, uint32
 
     for (uint32_t i = 0; i < channelNum; ++i) {
         const ChannelHandle inHandle = channelList[i];
-        // 单锁：D2H 映射 + 查 map + 锁内调用 Clean()
+        // 单锁：D2H 映射 + 查 map
         HcclResult ret = WithChannelByHandleLocked(inHandle, [](Channel& channel) -> HcclResult {
             return channel.Clean();
         });

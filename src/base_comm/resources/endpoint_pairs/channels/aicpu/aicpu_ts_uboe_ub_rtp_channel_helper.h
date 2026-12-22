@@ -54,7 +54,7 @@ public:
     IChannelEntity* GetChannelEntity() override { return &aicpuTsEntity_; }
 
     HcclResult EnsureSqContextDevAddr() override { return entityResources_.PreAllocSqContexts(); }
-    uint64_t GetSqContextDevAddr() const override { return entityResources_.GetSqContextsDevAddr(); }
+    uint64_t GetSqContextDevAddr() const override { return entityResources_.GetSqContextDevAddr(); }
 
 protected:
     static constexpr u64 NORMAL_NOTIFY_VAL = 1;

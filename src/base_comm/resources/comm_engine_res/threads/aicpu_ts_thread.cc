@@ -70,7 +70,6 @@ HcclResult AicpuTsThread::FillThreadEntityRtsq(HcommThreadEntity& entity)
     const uint64_t sqBaseAddr = rtsq->GetSqBaseAddr();
     const uint32_t sqDepth = rtsq->GetSqDepth();
     const uint32_t sqHead = rtsq->GetHead();
-    const uint32_t sqTail = rtsq->GetTail();
     CHK_PRT_RET(
         sqBaseAddr == 0 || sqDepth == 0,
         HCCL_ERROR("[%s] invalid RTSQ resource, base[%llu], depth[%u]", __func__, sqBaseAddr, sqDepth), HCCL_E_PARA);
@@ -81,12 +80,12 @@ HcclResult AicpuTsThread::FillThreadEntityRtsq(HcommThreadEntity& entity)
     sq.contextInfo.rtsqContext.sqBaseAddr = sqBaseAddr;
     sq.contextInfo.rtsqContext.sqDepth = sqDepth;
     sq.contextInfo.rtsqContext.sqHead = sqHead;
-    sq.contextInfo.rtsqContext.sqTail = sqTail;
     // 平台门已保证 950 平台 rtsq 恒为 RtsqA5（全仓唯一子类），直接静态转换。
     auto* rtsqA5 = static_cast<Hccl::RtsqA5*>(rtsq);
     // 完成头回调按线程定向：entity 即共享 HcommThreadEntity 实体地址，等同 asc-comm 的 ThreadHandle
     // (非 compatThreadHandle)；在此绑定后 RtsqA5 通知时原样带回该句柄。
     rtsqA5->SetThreadHandle(ReinterpretAs<ThreadHandle>(&entity));
+    // 绑定后镜像 sqTail_ 不再推进，初值取寄存器。
     sq.contextInfo.rtsqContext.sqTail = rtsq->QuerySqTail();
     rtsqA5->SetSqTailShared(&sq.contextInfo.rtsqContext.sqTail);
     rtsqA5->SetSqTailTotalShared(&sq.contextInfo.rtsqContext.sqTotaltail);

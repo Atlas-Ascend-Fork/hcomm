@@ -128,7 +128,15 @@ HcclResult AicpuChannelProcess::SetSqPiCiByTransport(
         HCCL_ERROR("[AicpuChannelProcess::%s] index[%u] transport is not UB lite transport.", __func__, channelIndex),
         HCCL_E_INTERNAL);
     auto* sqCtxBase = static_cast<SqContext*>(sqContextAddr);
-    ubTransport->SetSqPiCi(&sqCtxBase->contextInfo.ubJfs.sqHead, &sqCtxBase->contextInfo.ubJfs.sqTail);
+    // 内层失败日志不含通道序号，本层补一次 index 与返回码
+    const HcclResult bindRet
+        = ubTransport->SetSqPiCi(&sqCtxBase->contextInfo.ubJfs.sqHead, &sqCtxBase->contextInfo.ubJfs.sqTail);
+    CHK_PRT_RET(
+        bindRet != HCCL_SUCCESS,
+        HCCL_ERROR(
+            "[AicpuChannelProcess::%s] index[%u] set sq pi/ci failed, sqContext[%p], ret[%d].", __func__, channelIndex,
+            sqContextAddr, bindRet),
+        bindRet);
     HCCL_INFO(
         "[AicpuChannelProcess::%s] index[%u] set sq pi/ci, sqContext[%p].", __func__, channelIndex, sqContextAddr);
     return HCCL_SUCCESS;
@@ -184,6 +192,11 @@ HcclResult AicpuChannelProcess::InitUrmaChannel(HcclChannelUrmaRes* commParam)
                         __func__, index, static_cast<unsigned long long>(channelHandle)),
                     HCCL_E_INTERNAL);
                 CHK_RET(SetSqPiCiByTransport(it->second.get(), piCiAddrList[index], index));
+            } else {
+                // 该 index 未提供地址，不做绑定
+                HCCL_INFO(
+                    "[HcclCommAicpu][AicpuChannelProcess::%s] index[%u] piCiAddr is null, skip binding.", __func__,
+                    index);
             }
         }
         HCCL_INFO(

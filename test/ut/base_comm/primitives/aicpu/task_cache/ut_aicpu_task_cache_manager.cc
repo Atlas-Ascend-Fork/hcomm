@@ -87,6 +87,8 @@ class AicpuTaskCacheManagerTest : public testing::Test {
 protected:
     std::unique_ptr<Hccl::RtsqA5> rtsq_;
     Hccl::RtsqA5* rtsqPtr_ = nullptr;
+    uint32_t mockPiSlot_{};
+    uint32_t mockCiSlot_{};
     std::shared_ptr<hccl::AicpuTsThread> aicpuTsThread_;
     std::unique_ptr<Hccl::UbConnLite> ubConnLite_;
     std::unique_ptr<Hccl::UbTransportLiteImpl> ubTransport_;
@@ -103,6 +105,7 @@ protected:
         aicpuTsThread_ = std::make_shared<hccl::AicpuTsThread>(std::string("ut_mgr_thread"));
         ubConnLite_ = std::make_unique<Hccl::UbConnLite>(
             Hccl::UbJettyLiteId(0, 0, 0), Hccl::UbJettyLiteAttr(0, 0, TEST_SQ_DEPTH, 0, true), Hccl::Eid{});
+        ASSERT_EQ(ubConnLite_->SetSqPiCi(&mockPiSlot_, &mockCiSlot_), HCCL_SUCCESS);
         emptyUniqueId_ = MakeEmptyUbV2UniqueId();
         ubTransport_ = std::make_unique<Hccl::UbTransportLiteImpl>(emptyUniqueId_);
         entry_ = std::make_unique<AicpuTaskCacheEntry>();

@@ -48,7 +48,7 @@ public:
     HcclResult RefreshDeviceEntity();
     HcclResult PreAllocSqContexts();
     HcclResult EnsureSqContextDevAddr() override { return PreAllocSqContexts(); }
-    uint64_t GetSqContextDevAddr() const override { return entityResources_.GetSqContextsDevAddr(); }
+    uint64_t GetSqContextDevAddr() const override { return entityResources_.GetSqContextDevAddr(); }
 
     IChannelEntity* GetChannelEntity() override { return &aicpuTsEntity_; }
 
