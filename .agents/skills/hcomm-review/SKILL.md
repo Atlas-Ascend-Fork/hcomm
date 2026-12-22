@@ -38,14 +38,14 @@ python3 .agents/skills/hcomm-review/scripts/pr_review.py --pr <N> --meta --repo-
 ```bash
 cd <本仓路径>
 git fetch <remote> <target_branch>                    # remote 用 origin 或 upstream（指向 cann/hcomm 的那个）
-git fetch <remote> refs/merge-requests/<N>/head:refs/remotes/<remote>/mr/<N>-head
+git fetch <remote> refs/merge-requests/<N>/head:refs/remotes/<remote>/mr/<N>-head --force
 # <临时目录> 用系统临时目录（Linux /tmp、Windows %TEMP%），不放仓内，避免 worktree 出现在 git status
 git worktree add --detach <临时目录>/review-<N> refs/remotes/<remote>/mr/<N>-head
 ```
 
-- **基线核验**（防基线漂移把意见发到非本 PR 的代码上）：本地 `git diff <base_sha>..<head_sha>` 的文件数应与元数据 `changed_files` 一致；不一致时以 `--pr <N> --files` 的 API 权威列表为准，禁止据本地 diff 检视。
+- **基线核验**（防基线漂移把意见发到非本 PR 的代码上）：本地 `git diff <base_sha>..<head_sha>` 的文件数应与元数据 `changed_files` 一致；不一致时以 `--pr <N> --files` 的 API 权威列表为准。脚本仅在本地文件数 > max(changed_files*2, changed_files+5) 时按漂移拦截，小差异会继续执行并提示核对，须自行用 `--files` 复核后再据本地 diff 检视。
 
-- `state == "merged"` 时跳过 Step 4，把检视意见整理成 Issue 跟踪（合入后无法按行提交）。
+- `state == "merged"` 时跳过 Step 4，把检视意见整理成 Issue 跟踪（合入后无法按行提交）：按仓内 `.gitcode/ISSUE_TEMPLATE/code-review.yml` 模板建 Issue（标题前缀 `[Code-Review|代码检视]: `，填写关联 PR、检视基线、检视意见清单与处置说明）。
 
 ### Step 2 读代码与行号实证
 
@@ -102,7 +102,7 @@ python3 .agents/skills/hcomm-review/scripts/pr_review.py --pr <N> --report \
 
 ### Step 4e 检视意见处置（修复检视意见后）
 
-修复检视意见（自己提的或他人的）后，**回复必须发到原检视意见的线程内，不要发独立的顶层评论**；自己提的意见修复后要同时 resolve 关闭。一律用脚本完成，不要手工调 API：
+修复检视意见后，**回复必须发到原检视意见的线程内，不要发独立的顶层评论**；自己提的意见修复后要同时 resolve 关闭。`--list-findings` / `--dispose` 仅覆盖当前 token 账号自己发出的行内意见（脚本按 `/user` 过滤 diff_comment，他人意见不列入，对他人意见会输出「未找到目标检视意见」）；自己提的意见一律用脚本完成，不要手工调 API：
 
 ```bash
 # 列出本账号在该 PR 的检视意见与状态（含 discussion_id）
@@ -111,9 +111,11 @@ python3 .agents/skills/hcomm-review/scripts/pr_review.py --pr <N> --list-finding
 # 线程回复 + resolve 关闭（自提意见修复后的标准闭环）
 python3 .agents/skills/hcomm-review/scripts/pr_review.py --pr <N> --dispose --line <行号>   --body "已修复（commit <sha>）：<修复说明>" --repo-root <本仓路径>
 
-# 只回复不关闭（他人意见、或暂不关闭时）
+# 只回复不关闭（暂不关闭时）
 python3 .agents/skills/hcomm-review/scripts/pr_review.py --pr <N> --dispose --line <行号>   --body "<回复内容>" --no-resolve --repo-root <本仓路径>
 ```
+
+- **他人检视意见**只回复不 resolve：按 [`hcomm-contribute/references/gitcode-api.md`](../hcomm-contribute/references/gitcode-api.md)「检视意见处置」的 v5 线程回复端点 `POST /api/v5/repos/cann/hcomm/pulls/{n}/discussions/{did}/comments`（`Authorization: Bearer` 头）在原线程回复，`did` 取 `contribute.py --list-review-comments` 输出的 discussion_id。
 
 ### Step 5 清理
 
@@ -160,7 +162,7 @@ python3 .agents/skills/hcomm-review/scripts/pr_review.py --pr <N> --cleanup \
 - 检视意见**按行单条提交**，每条必须含可操作的修复建议，统一用中文。
 - **严禁测试评论**：不以调试/验证为由发任何测试性评论；验证一律用 `--verify-only` / `--dry-run`。
 - 提交前脚本自动去重：新意见相互去重，且不与 PR 上已有评论重复。
-- **处置检视意见不发独立评论**：回复走原意见线程（`--dispose`），自提意见修复后同时 resolve 关闭。
+- **处置检视意见不发独立评论**：回复走原意见线程；`--dispose` 仅覆盖当前账号自提意见（修复后同时 resolve 关闭），他人意见只回复不 resolve（v5 线程回复，`Authorization: Bearer` 头，见 [`hcomm-contribute/references/gitcode-api.md`](../hcomm-contribute/references/gitcode-api.md)）。
 - **代码变更后同步描述**：PR 内容演进（新增文件/功能/测试）后，同步更新 PR 描述与关联 Issue，保持描述与实现一致（对照 `references/pr-completeness.md` 的吻合度要求）。
 
 ## 更多细节

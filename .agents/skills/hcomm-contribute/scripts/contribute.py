@@ -25,20 +25,20 @@
     python3 contribute.py --sync-repo
 
     # Issue 查重与创建（标题关键词匹配，已有则复用不重复建）
-    python3 contribute.py --issue-ensure --title "标题" --body-file body.md
+    python3 contribute.py --issue-ensure --repo hcomm --title "标题" --body-file body.md
 
     # 提交 PR（push fork + 创建/复用 PR + 自动评论 /compile 触发 CI）
     python3 contribute.py --submit-pr --title "[fix]xxx" --body-file pr_body.md --issue 123
 
     # 查询 CI 状态（saw_running 状态机防旧标签误判）
-    python3 contribute.py --ci-status --pr 123
-    python3 contribute.py --ci-status --pr 123 --wait --timeout 1800
+    python3 contribute.py --ci-status --repo hcomm --pr 123
+    python3 contribute.py --ci-status --repo hcomm --pr 123 --wait --timeout 1800
 
     # 下载 CI 失败日志（OBS 直链，无需登录）
-    python3 contribute.py --ci-logs --pr 123 --output-dir ./ci_logs
+    python3 contribute.py --ci-logs --repo hcomm --pr 123 --output-dir ./ci_logs
 
     # 列出 PR 未处理的检视意见
-    python3 contribute.py --list-review-comments --pr 123
+    python3 contribute.py --list-review-comments --repo hcomm --pr 123
 
 环境变量:
     GITCODE_TOKEN    GitCode 个人访问令牌（也可由 git credential fill 自动获取）

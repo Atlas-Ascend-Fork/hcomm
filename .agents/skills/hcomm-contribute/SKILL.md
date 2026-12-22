@@ -69,7 +69,7 @@ source <CANN安装路径>/cann/set_env.sh && echo $ASCEND_HOME_PATH
 
 ## Step 3 本地构建与测试（可独立运行，Linux 环境，无需 token）
 
-按仓内 [`AGENTS.md`](../../../AGENTS.md) 第 4 节与 [`docs/zh/build/build.md`](../../../docs/zh/build/build.md) 的构建命令执行，推送前优先本地验证 `--pkg` + UT + ST。（构建命令以仓内文档为权威来源，本 skill 不复制。）
+按仓内 [`AGENTS.md`](../../../AGENTS.md) 第 4 节与 [`docs/zh/build/build.md`](../../../docs/zh/build/build.md) 的构建命令执行，推送前优先本地验证 `--pkg` + `--ut --noexec` + `--st --noexec`（`--noexec` 只编译不执行；如需真正运行用例，需在已 source CANN 的 Linux+NPU 环境执行）。（构建命令以仓内文档为权威来源，本 skill 不复制。）
 
 跑 UT/ST 前的两个前置（缺了会出现成片测试失败，详见 [`references/ci-triage.md`](./references/ci-triage.md)「环境坑」节）：
 
@@ -139,7 +139,15 @@ python3 .agents/skills/hcomm-contribute/scripts/contribute.py --ci-logs --repo h
 python3 .agents/skills/hcomm-contribute/scripts/contribute.py --list-review-comments --repo hcomm --pr <N>
 ```
 
-对每条意见：先核查事实（`grep` 确认检视者说的是否属实）→ 属实则修改 → commit + push → `/compile` → 回复处置。**回复必须发到原意见线程，不要发独立顶层评论**；自己提的意见修复后同时 resolve。线程回复与 resolve 用 `--list-review-comments` 输出的 `discussion_id`（v5 端点，见 [`references/gitcode-api.md`](./references/gitcode-api.md)「检视意见处置」）。
+对每条意见：先核查事实（`grep` 确认检视者说的是否属实）→ 属实则修改 → commit + push → `/compile` → 回复处置。**回复必须发到原意见线程，不要发独立顶层评论**；自己提的意见修复后同时 resolve。
+
+本账号自提意见用检视 skill 的脚本闭环（仅覆盖当前 token 账号发出的意见，支持 `--line`/`--note-id`、`--body`、`--no-resolve`）：
+
+```bash
+python3 .agents/skills/hcomm-review/scripts/pr_review.py --pr <N> --dispose --line <行号> --body "已修复（commit <sha>）：<修复说明>" --repo-root <本仓路径>
+```
+
+他人意见只回复不 resolve（关闭权在提出者），用 `--list-review-comments` 输出的 `discussion_id` 调 v5 线程回复端点（见 [`references/gitcode-api.md`](./references/gitcode-api.md)「检视意见处置」）：`POST /api/v5/repos/cann/hcomm/pulls/{n}/discussions/{did}/comments`（`Authorization: Bearer` 头）。
 
 ## 清理
 

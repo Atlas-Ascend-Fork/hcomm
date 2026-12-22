@@ -33,7 +33,7 @@
     python3 pr_review.py --pr 123 --findings findings.json
 
     # 提交检视汇总报告评论
-    python3 pr_review.py --pr 123 --report findings.json
+    python3 pr_review.py --pr 123 --report --findings findings.json
 
 环境变量:
     GITCODE_TOKEN    GitCode 个人访问令牌（也可由 git credential fill 自动获取）
@@ -765,8 +765,13 @@ def cmd_review(args, token):
             LOG.info("[终止] 基线漂移，拒绝提交，避免把意见发到非本 PR 的代码上。")
             return 1
     else:
-        LOG.info("[OK] 本地 diff 文件数 {} 与 changed_files {} 一致性通过".format(
-            drift["local_files"], drift["expected"]))
+        if drift["local_files"] == drift["expected"]:
+            LOG.info("[OK] 本地 diff 文件数 {} 与 changed_files {} 一致性通过".format(
+                drift["local_files"], drift["expected"]))
+        else:
+            LOG.info("[提示] 本地 diff 文件数 {} 与 changed_files {} 不一致（未达漂移阈值），"
+                     "请用 --pr <N> --files 的 API 权威列表复核".format(
+                         drift["local_files"], drift["expected"]))
 
     # Step 1: 行号验证
     LOG.info("\n--- Step 1: 行号验证 ---")
