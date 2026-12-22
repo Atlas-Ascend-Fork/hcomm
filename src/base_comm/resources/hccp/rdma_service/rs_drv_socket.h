@@ -66,7 +66,9 @@ struct RsSocketaddrInfo {
 int RsInetNtop(int family, union HccpIpAddr *ip, char readAddr[], unsigned int len);
 int RsConvertIpAddr(int family, union HccpIpAddr *ipAddr, struct RsIpAddrInfo *ip);
 bool RsCompareIpAddr(struct RsIpAddrInfo *a, struct RsIpAddrInfo *b);
-int RsGetIpv6ScopeId(struct in6_addr localIp);
+/* Borrowed from rs_cb; caller must not free. */
+int RsGetIfaddrList(unsigned int phyId, struct ifaddrs **ifaddrList);
+int RsGetIpv6ScopeId(unsigned int phyId, struct in6_addr localIp);
 enum RsHardwareType RsGetDeviceType(unsigned int phyId);
 int RsCheckDstInterface(unsigned int phyId, const char *ifaName, enum RsHardwareType type, bool isAll);
 int RsPeerFillIfnum(unsigned int phyId, unsigned int *num, struct ifaddrs *ifaddrList);

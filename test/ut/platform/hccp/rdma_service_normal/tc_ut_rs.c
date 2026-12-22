@@ -136,7 +136,7 @@ extern int RsQueryEvent(int cqEventId, struct event_summary** event);
 extern int tls_get_user_config(
     unsigned int saveMode, unsigned int chipId, const char* name, unsigned char* buf, unsigned int* bufSize);
 extern void TlsGetEnableInfo(unsigned int saveMode, unsigned int chipId, unsigned char* buf, unsigned int bufSize);
-extern int RsGetIpv6ScopeId(struct in6_addr localIp);
+extern int RsGetIpv6ScopeId(unsigned int phyId, struct in6_addr localIp);
 extern int verify_callback(int prevOk, X509_STORE_CTX* ctx);
 extern int RsOpenBackupIbCtx(struct RsRdevCb* rdevCb);
 extern int RsGetSqDepthAndQpMaxNum(struct RsRdevCb* rdevCb, unsigned int rdevIndex);
@@ -3212,6 +3212,7 @@ extern enum RsHardwareType RsGetDeviceType(unsigned int phyId);
 extern int RsCheckDstInterface(unsigned int phyId, const char* ifaName, enum RsHardwareType type, bool isAll);
 extern int snprintf_s(char* strDest, size_t destMax, size_t count, const char* format, ...);
 extern int RsFillIfnum(unsigned int phyId, bool isAll, unsigned int* num, unsigned int isPeer);
+extern int RsGetIfaddrList(unsigned int phyId, struct ifaddrs** ifaddrList);
 
 void TcRsGetInterfaceVersion()
 {
@@ -3247,14 +3248,17 @@ int StubDlHalGetDeviceInfoPod16p(uint32_t devId, int32_t moduleType, int32_t inf
 
 void TcRsGetIfaddrs()
 {
-    DlHalInit();
-    gRsCb = malloc(sizeof(struct rs_cb));
-    gRsCb->hccpMode = 1;
     int ret = 0;
     int phyId = 0;
     unsigned int ifaddrNum = 4;
     struct IfaddrInfo ifaddrInfos[4] = {0};
+    struct RsInitConfig cfg = {0};
     bool isAll = false;
+
+    cfg.chipId = 0;
+    cfg.hccpMode = NETWORK_OFFLINE;
+    ret = RsInit(&cfg);
+    EXPECT_INT_EQ(ret, 0);
 
     ret = RsGetIfaddrs(ifaddrInfos, &ifaddrNum, phyId);
     EXPECT_INT_EQ(ret, 0);
@@ -3300,9 +3304,9 @@ void TcRsGetIfaddrs()
     ret = RsGetDeviceType(0);
     EXPECT_INT_EQ(ret, 1);
 
-    mocker((stub_fn_t)getifaddrs, 1, -1);
+    mocker((stub_fn_t)RsGetIfaddrList, 1, -ENODEV);
     ret = RsFillIfaddrInfos(ifaddrInfos, &ifaddrNum, phyId);
-    EXPECT_INT_EQ(ret, -ESYSFUNC);
+    EXPECT_INT_EQ(ret, -ENODEV);
     mocker_clean();
 
     mocker((stub_fn_t)RsCheckDstInterface, 1, -1);
@@ -3316,8 +3320,7 @@ void TcRsGetIfaddrs()
     ret = RsCheckDstInterface(phyId, "eth0", 1, isAll);
     EXPECT_INT_EQ(ret, 1);
 
-    mocker((stub_fn_t)strncmp, 2, 2);
-    ret = RsCheckDstInterface(phyId, "eth0", 1, isAll);
+    ret = RsCheckDstInterface(phyId, "bond0", 1, isAll);
     EXPECT_INT_EQ(ret, 0);
     mocker_clean();
 
@@ -3336,9 +3339,8 @@ void TcRsGetIfaddrs()
     EXPECT_INT_EQ(ret, -EAGAIN);
     mocker_clean();
 
-    free(gRsCb);
-    gRsCb = NULL;
-    DlHalDeinit();
+    ret = RsDeinit(&cfg);
+    EXPECT_INT_EQ(ret, 0);
     return;
 }
 
@@ -3398,16 +3400,44 @@ void StubFreeifaddrs(struct ifaddrs* ifa)
     free(ifa);
 }
 
+int StubGetifaddrsIpv6(struct ifaddrs** ifap)
+{
+    *ifap = malloc(sizeof(struct ifaddrs));
+    if (*ifap == NULL)
+        return -ENOMEM;
+    memset(*ifap, 0, sizeof(struct ifaddrs));
+
+    struct sockaddr_in6* saAddr = malloc(sizeof(struct sockaddr_in6));
+    if (saAddr == NULL) {
+        free(*ifap);
+        *ifap = NULL;
+        return -ENOMEM;
+    }
+    memset(saAddr, 0, sizeof(struct sockaddr_in6));
+    saAddr->sin6_family = AF_INET6;
+    saAddr->sin6_scope_id = 1;
+    inet_pton(AF_INET6, "::1", &(saAddr->sin6_addr));
+
+    (*ifap)->ifa_addr = (struct sockaddr*)saAddr;
+    (*ifap)->ifa_next = NULL;
+    (*ifap)->ifa_name = "lo";
+    (*ifap)->ifa_flags = IFF_UP | IFF_RUNNING;
+    return 0;
+}
+
 void TcRsGetIfaddrsV2()
 {
-    DlHalInit();
-    gRsCb = malloc(sizeof(struct rs_cb));
-    gRsCb->hccpMode = 1;
     int ret = 0;
     int phyId = 0;
     unsigned int ifaddrNum = 4;
     struct InterfaceInfo interfaceInfos[4] = {0};
+    struct RsInitConfig cfg = {0};
     bool isAll = false;
+
+    cfg.chipId = 0;
+    cfg.hccpMode = NETWORK_OFFLINE;
+    ret = RsInit(&cfg);
+    EXPECT_INT_EQ(ret, 0);
 
     ret = RsGetIfaddrsV2(interfaceInfos, &ifaddrNum, phyId, isAll);
     EXPECT_INT_EQ(ret, 0);
@@ -3424,21 +3454,23 @@ void TcRsGetIfaddrsV2()
     EXPECT_INT_EQ(ret, -EINVAL);
 
     ifaddrNum = 1;
+    struct ifaddrs* origIfaddrList = gRsCb->ifaddrList;
+    EXPECT_INT_EQ(StubGetifaddrs(&gRsCb->ifaddrList), 0);
     mocker((stub_fn_t)RsGetDeviceType, 1, 2);
-    mocker_invoke(getifaddrs, StubGetifaddrs, 10);
-    mocker_invoke(freeifaddrs, StubFreeifaddrs, 10);
     ret = RsFillIfaddrInfosV2(interfaceInfos, &ifaddrNum, phyId);
     EXPECT_INT_EQ(ret, 0);
     mocker_clean();
+    StubFreeifaddrs(gRsCb->ifaddrList);
+    gRsCb->ifaddrList = origIfaddrList;
 
     mocker_invoke((stub_fn_t)DlHalGetDeviceInfo, StubDlHalGetDeviceInfoPod, 10);
     ret = RsGetDeviceType(0);
     EXPECT_INT_EQ(ret, 0);
     mocker_clean();
 
-    mocker((stub_fn_t)getifaddrs, 1, -1);
+    mocker((stub_fn_t)RsGetIfaddrList, 1, -ENODEV);
     ret = RsFillIfaddrInfosV2(interfaceInfos, &ifaddrNum, phyId);
-    EXPECT_INT_EQ(ret, -ESYSFUNC);
+    EXPECT_INT_EQ(ret, -ENODEV);
     mocker_clean();
 
     mocker((stub_fn_t)RsCheckDstInterface, 1, -1);
@@ -3452,8 +3484,7 @@ void TcRsGetIfaddrsV2()
     ret = RsCheckDstInterface(phyId, "eth0", 1, isAll);
     EXPECT_INT_EQ(ret, 1);
 
-    mocker((stub_fn_t)strncmp, 2, 2);
-    ret = RsCheckDstInterface(phyId, "eth0", 1, isAll);
+    ret = RsCheckDstInterface(phyId, "bond0", 1, isAll);
     EXPECT_INT_EQ(ret, 0);
     mocker_clean();
 
@@ -3461,9 +3492,9 @@ void TcRsGetIfaddrsV2()
     ret = RsCheckDstInterface(phyId, "eth0", 0, isAll);
     EXPECT_INT_EQ(ret, -EAGAIN);
     mocker_clean();
-    free(gRsCb);
-    gRsCb = NULL;
-    DlHalDeinit();
+
+    ret = RsDeinit(&cfg);
+    EXPECT_INT_EQ(ret, 0);
     return;
 }
 
@@ -3492,13 +3523,28 @@ void TcRsPeerGetIfaddrs()
 
 void TcRsGetIfnum()
 {
-    DlHalInit();
-    gRsCb = malloc(sizeof(struct rs_cb));
-    gRsCb->hccpMode = 1;
     int ret = 0;
     int phyId = 0;
     unsigned int ifnum = 0;
+    struct RsInitConfig cfg = {0};
     bool isAll = false;
+
+    cfg.chipId = 0;
+    cfg.hccpMode = NETWORK_OFFLINE;
+    ret = RsInit(&cfg);
+    EXPECT_INT_EQ(ret, 0);
+
+    struct ifaddrs* ifaddr = NULL;
+    ret = RsGetIfaddrList(phyId, NULL);
+    EXPECT_INT_EQ(ret, -EINVAL);
+
+    ret = RsGetIfaddrList(RS_MAX_DEV_NUM, &ifaddr);
+    EXPECT_INT_EQ(ret, -EINVAL);
+    EXPECT_ADDR_EQ(ifaddr, NULL);
+
+    ret = RsGetIfaddrList(phyId, &ifaddr);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_ADDR_EQ(ifaddr, gRsCb->ifaddrList);
 
     ret = RsGetIfnum(phyId, isAll, &ifnum);
     EXPECT_INT_EQ(ret, 0);
@@ -3511,9 +3557,9 @@ void TcRsGetIfnum()
     ret = RsGetIfnum(phyId, isAll, NULL);
     EXPECT_INT_EQ(ret, -EINVAL);
 
-    mocker((stub_fn_t)getifaddrs, 1, -1);
+    mocker((stub_fn_t)RsGetIfaddrList, 1, -ENODEV);
     ret = RsFillIfnum(phyId, isAll, &ifnum, 1);
-    EXPECT_INT_EQ(ret, -ESYSFUNC);
+    EXPECT_INT_EQ(ret, -ENODEV);
     mocker_clean();
 
     mocker((stub_fn_t)RsCheckDstInterface, 1, -1);
@@ -3521,9 +3567,8 @@ void TcRsGetIfnum()
     EXPECT_INT_EQ(ret, -EAGAIN);
     mocker_clean();
 
-    free(gRsCb);
-    gRsCb = NULL;
-    DlHalDeinit();
+    ret = RsDeinit(&cfg);
+    EXPECT_INT_EQ(ret, 0);
     return;
 }
 
@@ -5898,13 +5943,35 @@ void TcRsGetIpv6ScopeId()
 {
     int ret = 0;
     struct in6_addr localIp = {0};
+    struct RsInitConfig cfg = {0};
+    unsigned int phyId = 0;
 
-    ret = RsGetIpv6ScopeId(localIp);
+    cfg.chipId = 0;
+    cfg.hccpMode = NETWORK_OFFLINE;
+    ret = RsInit(&cfg);
+    EXPECT_INT_EQ(ret, 0);
+
+    ret = RsGetIpv6ScopeId(phyId, localIp);
     EXPECT_INT_EQ(-EINVAL, ret);
 
-    mocker(getifaddrs, 1, -1);
-    ret = RsGetIpv6ScopeId(localIp);
-    EXPECT_INT_EQ(-ESYSFUNC, ret);
+    mocker((stub_fn_t)RsGetIfaddrList, 1, -ENODEV);
+    ret = RsGetIpv6ScopeId(phyId, localIp);
+    EXPECT_INT_EQ(-ENODEV, ret);
+    mocker_clean();
+
+    inet_pton(AF_INET6, "::1", &localIp);
+    struct ifaddrs* origIfaddrList = gRsCb->ifaddrList;
+    EXPECT_INT_EQ(StubGetifaddrsIpv6(&gRsCb->ifaddrList), 0);
+    ret = RsGetIpv6ScopeId(phyId, localIp);
+    EXPECT_INT_EQ(ret, 1);
+    StubFreeifaddrs(gRsCb->ifaddrList);
+    gRsCb->ifaddrList = origIfaddrList;
+
+    ret = RsGetIpv6ScopeId(RS_MAX_DEV_NUM, localIp);
+    EXPECT_INT_EQ(-EINVAL, ret);
+
+    ret = RsDeinit(&cfg);
+    EXPECT_INT_EQ(ret, 0);
 }
 
 void TcRsCreateEventHandle()

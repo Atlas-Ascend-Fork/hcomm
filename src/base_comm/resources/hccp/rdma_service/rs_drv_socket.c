@@ -62,7 +62,20 @@ bool RsCompareIpAddr(struct RsIpAddrInfo *a, struct RsIpAddrInfo *b)
     }
 }
 
-int RsGetIpv6ScopeId(struct in6_addr localIp)
+int RsGetIfaddrList(unsigned int phyId, struct ifaddrs **ifaddrList)
+{
+    struct rs_cb *rsCb = NULL;
+    int ret = 0;
+
+    CHK_PRT_RETURN(ifaddrList == NULL, hccp_err("param error, phyId[%u], ifaddrList is NULL", phyId), -EINVAL);
+    *ifaddrList = NULL;
+    ret = RsGetRsCb(phyId, &rsCb);
+    CHK_PRT_RETURN(ret != 0, hccp_err("get rs_cb failed, phyId[%u], ret[%d]", phyId, ret), ret);
+    *ifaddrList = rsCb->ifaddrList;
+    return 0;
+}
+
+int RsGetIpv6ScopeId(unsigned int phyId, struct in6_addr localIp)
 {
     struct in6_addr ipv6Addr = {0};
     struct ifaddrs *ifaddr = NULL;
@@ -70,9 +83,8 @@ int RsGetIpv6ScopeId(struct in6_addr localIp)
     int scopeId = 0;
     int ret, i;
 
-    ret = getifaddrs(&ifaddr);
-    CHK_PRT_RETURN(ret == -1, hccp_err("get ifaddrs failed, ret[%d] errno[%d]", ret, errno), -ESYSFUNC);
-    /* Walk through linked list, maintaining head pointer so we can free list later */
+    ret = RsGetIfaddrList(phyId, &ifaddr);
+    CHK_PRT_RETURN(ret != 0, hccp_err("get ifaddr list failed, phyId[%u], ret[%d]", phyId, ret), ret);
     for (ifa = ifaddr; ifa != NULL; ifa = ifa->ifa_next) {
         if (ifa->ifa_addr == NULL || ifa->ifa_addr->sa_family != AF_INET6) {
             continue;
@@ -85,15 +97,11 @@ int RsGetIpv6ScopeId(struct in6_addr localIp)
         }
         if (i == IPV6_S6_ADDR_SIZE) { /* all 16 u6_addr8 in ipv6 are equal */
             scopeId = (int)((struct sockaddr_in6 *)ifa->ifa_addr)->sin6_scope_id;
-            freeifaddrs(ifaddr);
-            ifaddr = NULL;
             return scopeId;
         }
     }
 
     hccp_err("get scope id failed");
-    freeifaddrs(ifaddr);
-    ifaddr = NULL;
     return -EINVAL;
 }
 
@@ -222,7 +230,6 @@ int RsPeerFillIfaddrInfos(struct InterfaceInfo interfaceInfos[], unsigned int *n
     int family, ret;
     *num = 0;
 
-    /* Walk through linked list, maintaining head pointer so we can free list later */
     for (ifa = ifaddr; ifa != NULL; ifa = ifa->ifa_next) {
         if (ifa->ifa_addr == NULL || ifa->ifa_netmask == NULL) {
             continue;
