@@ -223,6 +223,9 @@ private:
 
     HcclResult WaitForWqeCompletion();
     HcclResult WaitForSingleQpWqeCompletion(const Hccl::QpInfo& qpInfo, uint32_t qpIdx, uint64_t timeoutMs);
+    // wqe overflow 后回收该 QP 已下发 signaled WR 对应的 CQE（单次最多 poll 32 个），
+    // 将实际 poll 到的数量从 wqeNums_ 中扣除后返回，调用方随即重试当前 WR 下发。
+    HcclResult ReclaimWqeOnOverflow(const Hccl::QpInfo& qpInfo, uint32_t qpIdx, const char* caller);
     HcclResult CheckQpInfoForPolling(const Hccl::QpInfo& qpInfo, uint32_t qpIdx) const;
     HcclResult
     CheckPollCqResult(const Hccl::QpInfo& qpInfo, uint32_t qpIdx, int actualNum, const struct ibv_wc* wc) const;

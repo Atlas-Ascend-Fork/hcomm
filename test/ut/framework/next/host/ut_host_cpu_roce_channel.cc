@@ -234,6 +234,25 @@ HcclResult ExtPostSendFailStub(
     driverRet = g_extPostDriverRet;
     return HCCL_SUCCESS;
 }
+
+// NotifyRecord 的 ibv_post_send 驱动桩：前 failTimes 次返回 ENOMEM 并回填 badWr，之后返回成功
+struct NotifyRecordPostState {
+    int32_t failTimes{0};
+    int32_t postCalls{0};
+};
+NotifyRecordPostState g_notifyRecordPostState;
+
+int NotifyRecordPostSendStub(struct ibv_qp* qp, struct ibv_send_wr* wr, struct ibv_send_wr** badWr)
+{
+    (void)qp;
+    ++g_notifyRecordPostState.postCalls;
+    if (g_notifyRecordPostState.failTimes > 0) {
+        --g_notifyRecordPostState.failTimes;
+        *badWr = wr;
+        return ENOMEM;
+    }
+    return 0;
+}
 } // namespace
 
 // 拆拍 I* 成功桩：mockcpp returnValue 不写引用出参，须 invoke 显式回填进度
@@ -888,6 +907,66 @@ TEST_F(HostCpuRoceChannelTest, Ut_When_Rdma_Conn_Failed_Expect_ERROR)
     EXPECT_EQ(ret, HCCL_E_PARA);
     ret = impl_->NotifyWait(2, 1800);
     EXPECT_EQ(ret, HCCL_E_INTERNAL);
+}
+
+TEST_F(HostCpuRoceChannelTest, Ut_NotifyRecord_When_WqeOverflow_Expect_PollReclaimAndRetry)
+{
+    SetupSuccessfulConnectionMocks();
+    auto impl_ = CreateInitAndConnect();
+    impl_->remoteDpuNotifyIds_ = {0};
+    impl_->wqeNums_ = {40};
+    PrepareTestRdmaBuffers(impl_.get());
+
+    static ibv_cq cq{};
+    static ibv_context context{};
+    static ibv_qp qp{};
+    cq.context = &context;
+    qp.context = &context;
+    context.ops.post_send = NotifyRecordPostSendStub;
+    std::vector<Hccl::QpInfo> qpInfos(1);
+    qpInfos[0].qp = &qp;
+    qpInfos[0].sendCq = &cq;
+    MOCKER_CPP(&HostCpuRoceChannel::GetQpInfos).stubs().will(returnValue(qpInfos));
+    // wqe overflow 后一次 poll 回收 32 个 CQE
+    MOCKER_CPP(&HostCpuRoceChannel::IbvPollCq).stubs().will(returnValue(32));
+
+    g_notifyRecordPostState = NotifyRecordPostState{};
+    g_notifyRecordPostState.failTimes = 1;
+
+    EXPECT_EQ(impl_->NotifyRecord(0), HCCL_SUCCESS);
+    EXPECT_EQ(g_notifyRecordPostState.postCalls, 2);
+    // 初始 40，overflow 回收 32 个，重试下发成功后当前 QP 记账 +1
+    EXPECT_EQ(impl_->wqeNums_[0], 9);
+}
+
+TEST_F(HostCpuRoceChannelTest, Ut_NotifyRecord_When_WqeOverflowPollTimeout_Expect_Timeout)
+{
+    SetupSuccessfulConnectionMocks();
+    auto impl_ = CreateInitAndConnect();
+    impl_->remoteDpuNotifyIds_ = {0};
+    impl_->wqeNums_ = {100};
+    PrepareTestRdmaBuffers(impl_.get());
+
+    static ibv_cq cq{};
+    static ibv_context context{};
+    static ibv_qp qp{};
+    cq.context = &context;
+    qp.context = &context;
+    context.ops.post_send = NotifyRecordPostSendStub;
+    std::vector<Hccl::QpInfo> qpInfos(1);
+    qpInfos[0].qp = &qp;
+    qpInfos[0].sendCq = &cq;
+    MOCKER_CPP(&HostCpuRoceChannel::GetQpInfos).stubs().will(returnValue(qpInfos));
+    MOCKER_CPP(&HostCpuRoceChannel::IbvPollCq).stubs().will(returnValue(0));
+    MOCKER_CPP(&Hccl::EnvRtsConfig::GetExecTimeOut).stubs().will(returnValue(static_cast<uint32_t>(0)));
+
+    g_notifyRecordPostState = NotifyRecordPostState{};
+    g_notifyRecordPostState.failTimes = 1;
+
+    // overflow 后一直 poll 不到 CQE，依靠超时退出并返回 HCCL_E_TIMEOUT
+    EXPECT_EQ(impl_->NotifyRecord(0), HCCL_E_TIMEOUT);
+    EXPECT_EQ(g_notifyRecordPostState.postCalls, 1);
+    EXPECT_EQ(impl_->wqeNums_[0], 100);
 }
 
 TEST_F(HostCpuRoceChannelTest, Ut_When_HostCpuRoceChannel_Pack_And_Unpack_Expect_HCCL_SUCCESS)

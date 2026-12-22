@@ -52,6 +52,8 @@ namespace {
 
     // reduce 数据类型/操作映射非法值
     constexpr uint8_t REDUCE_MAPPING_INVALID = 0xFF;
+    // wqe overflow 后单次 poll 的 CQE 数
+    constexpr uint32_t WQE_OVERFLOW_POLL_CQE_NUM = 32;
 
 // 以下 inline-reduce 的 opcode 宏取自 RoCE 驱动 ULD 接口 ibv_ext_post_send。
 // 扩展属性结构体与函数指针类型统一由 ibv_ext_post_send_abi.h 定义，并含 sizeof 静态断言。
@@ -544,19 +546,25 @@ HcclResult HostCpuRoceChannel::NotifyRecord(const uint32_t remoteNotifyIdx)
         } else {
             CHK_RET(PrepareNotifyWrResource(i, MEM_BLOCK_SIZE, remoteNotifyIdx, notifyRecordWr, taskParam));
         }
-        int32_t ret = ibv_post_send(qpInfo[i].qp, &notifyRecordWr, &sendbadWr);
-        if (ret != 0 && sendbadWr == nullptr) {
-            HCCL_ERROR("[HostCpuRoceChannel::%s] ibv_post_send failed while badWr is nullptr", __func__);
-            (void)ReportDfxTaskEnd(taskParam, true);
-            return HCCL_E_INTERNAL;
-        }
-        if (ret == ENOMEM) {
+        int32_t ret = 0;
+        while (true) {
+            sendbadWr = nullptr;
+            ret = ibv_post_send(qpInfo[i].qp, &notifyRecordWr, &sendbadWr);
+            if (ret != 0 && sendbadWr == nullptr) {
+                HCCL_ERROR("[HostCpuRoceChannel::%s] ibv_post_send failed while badWr is nullptr", __func__);
+                (void)ReportDfxTaskEnd(taskParam, true);
+                return HCCL_E_INTERNAL;
+            }
+            if (ret != ENOMEM) {
+                break;
+            }
             HCCL_WARNING(
                 "[%s::%s] post send wqe overflow. ret:%d, wqeNums_[%u]=%d, badWr->wr_id[%llu], "
                 "badWr->sg_list->addr[%llu], badWr->wr.rdma.remote_addr[%llu], badWr->wr.ud.remote_qpn[%u]",
                 channelClassName_, __func__, ret, i, wqeNums_[i], sendbadWr->wr_id, sendbadWr->sg_list->addr,
                 sendbadWr->wr.rdma.remote_addr, sendbadWr->wr.ud.remote_qpn);
-            return HCCL_E_AGAIN;
+            // poll 已下发的 signaled WR 回收 CQE 并扣减 wqeNums_，随后重试当前 QP 的 notify 下发
+            CHK_RET(ReclaimWqeOnOverflow(qpInfo[i], i, __func__));
         }
         if (ret != 0) {
             HCCL_ERROR(
@@ -2253,6 +2261,40 @@ HcclResult HostCpuRoceChannel::FindRemoteBuffer(const uint64_t addr, const uint6
         "channel[0x%llx], remoteIp[%s].",
         __func__, addr, len, endAddr, ReinterpretAs<uint64_t>(this), remote_.ip.GetIpStr().c_str());
     return HCCL_E_NOT_FOUND;
+}
+
+HcclResult HostCpuRoceChannel::ReclaimWqeOnOverflow(const Hccl::QpInfo& qpInfo, uint32_t qpIdx, const char* caller)
+{
+    CHK_RET(CheckQpInfoForPolling(qpInfo, qpIdx));
+    std::vector<struct ibv_wc> wc(WQE_OVERFLOW_POLL_CQE_NUM);
+    // timeout 减 5 秒，防止上层误报超时导致 DPU 错误报不上来
+    const uint64_t execTimeout = Hccl::EnvConfig::GetInstance().GetRtsConfig().GetExecTimeOut();
+    const uint64_t actualTimeoutSec = (execTimeout > 5) ? (execTimeout - 5) : execTimeout;
+    const uint64_t timeoutMs = actualTimeoutSec * 1000ULL;
+    const auto timeout = std::chrono::milliseconds(timeoutMs);
+    auto startTime = std::chrono::steady_clock::now();
+    while (true) {
+        if (hccl::IsCpuAbortFlagSet()) {
+            HCCL_RUN_INFO(
+                "[%s::%s] recv abort request during wqe overflow reclaim, qp[%u] wqeNums[%d].", channelClassName_,
+                caller, qpIdx, wqeNums_[qpIdx]);
+            return HCCL_E_SUSPENDING;
+        }
+        // wqe overflow 后一次最多 poll 32 个 CQE，实际 poll 到即扣减 wqeNums_ 并返回继续重试下发
+        const int actualNum = IbvPollCq(qpInfo.sendCq, WQE_OVERFLOW_POLL_CQE_NUM, wc.data());
+        CHK_RET(CheckPollCqResult(qpInfo, qpIdx, actualNum, wc.data()));
+        if (actualNum > 0) {
+            wqeNums_[qpIdx] -= actualNum;
+            startTime = std::chrono::steady_clock::now();
+            return HCCL_SUCCESS;
+        }
+        CHK_PRT_RET(
+            (std::chrono::steady_clock::now() - startTime) >= timeout,
+            HCCL_ERROR(
+                "[%s::%s] qp[%u] call ibv_poll_cq timeout on wqe overflow, wqeNums[%d].", channelClassName_, caller,
+                qpIdx, wqeNums_[qpIdx]),
+            HCCL_E_TIMEOUT);
+    }
 }
 
 HcclResult HostCpuRoceChannel::WaitForWqeCompletion()
