@@ -11,7 +11,9 @@
 #include "gtest/gtest.h"
 #include <mockcpp/mokc.h>
 #include <mockcpp/mockcpp.hpp>
+#include <chrono>
 #include <cstdlib>
+#include <future>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -486,6 +488,61 @@ TEST_F(RankInfoDetectTest, Ut_StopPersistentServer_When_FlagFalseButResourcesPre
     EXPECT_EQ(rankInfoDetect.rankInfoDetectService_, nullptr);
     EXPECT_FALSE(rankInfoDetect.serviceThread_.joinable());
     EXPECT_FALSE(rankInfoDetect.persistentStarted_);
+}
+
+TEST_F(RankInfoDetectTest, Ut_StopPersistentServer_When_ForkedChild_Expect_SkipJoin)
+{
+    RankInfoDetect rankInfoDetect;
+    std::promise<void> release;
+    std::future<void> released = release.get_future();
+    // 模拟父进程里已拉起的 service 线程：一直等到 release 被通知才退出，join 会卡住
+    rankInfoDetect.serviceThread_ = std::thread([released = std::move(released)]() {
+        released.wait();
+    });
+
+    const bool oldFlag = RankInfoDetect::forkedChild_.load();
+    RankInfoDetect::forkedChild_.store(true);
+
+    // 子进程里线程不存在，join 永远等不到，正确行为是立刻返回
+    std::promise<HcclResult> result;
+    std::future<HcclResult> resultFuture = result.get_future();
+    std::thread caller([&]() {
+        result.set_value(rankInfoDetect.StopPersistentServer());
+    });
+    const bool returned = resultFuture.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+
+    release.set_value(); // 放行模拟线程，回归成 join 时也不会挂死
+    caller.join();
+    RankInfoDetect::forkedChild_.store(oldFlag);
+
+    EXPECT_TRUE(returned);
+    if (returned) {
+        EXPECT_EQ(resultFuture.get(), HCCL_SUCCESS);
+    }
+    EXPECT_FALSE(rankInfoDetect.serviceThread_.joinable());
+}
+
+TEST_F(RankInfoDetectTest, Ut_TriggerGrowCollect_When_ForkedChild_Expect_SkipJoin)
+{
+    RankInfoDetect rankInfoDetect;
+    auto serverSocket = std::make_shared<Socket>(
+        socketHandle, localIp, 0, remoteIp, tag, SocketRole::SERVER, Hccl::NicType::DEVICE_NIC_TYPE);
+    auto service = std::make_shared<RankInfoDetectService>(0, serverSocket, tag, std::vector<RaSocketWhitelist>{});
+    // lazy 模式：旧线程已退出；serverSocket 置空，让函数在 join 之后提前返回
+    service->serverSocket_ = nullptr;
+    service->MarkThreadExited();
+    rankInfoDetect.rankInfoDetectService_ = service;
+    rankInfoDetect.serviceThread_ = std::thread([] {});
+    MOCKER_CPP(&RankInfoDetectService::Shutdown).stubs().will(returnValue(HCCL_SUCCESS));
+
+    const bool oldFlag = RankInfoDetect::forkedChild_.load();
+    RankInfoDetect::forkedChild_.store(true);
+
+    RankTableInfo mergedRankTable;
+    EXPECT_EQ(rankInfoDetect.TriggerGrowCollect(2U, mergedRankTable), HCCL_E_PTR);
+    EXPECT_FALSE(rankInfoDetect.serviceThread_.joinable());
+
+    RankInfoDetect::forkedChild_.store(oldFlag);
 }
 
 TEST_F(RankInfoDetectTest, Ut_PruneRankState_When_RankRemoved_Expect_DetectAndServicePruned)

@@ -10,7 +10,11 @@
 
 #include "acl/acl_rt.h"
 #include "rank_info_detect.h"
+#include <pthread.h>
 #include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <new>
 #include <thread>
 #include "sal.h"
 #include "hccp_peer_manager.h"
@@ -48,7 +52,12 @@ HcclResult RankInfoDetect::TriggerGrowCollect(u32 newRankCount, RankTableInfo& m
             return HCCL_E_INTERNAL;
         }
         if (serviceThread_.joinable()) {
-            serviceThread_.join();
+            if (forkedChild_.load(std::memory_order_relaxed)) {
+                // 如果当前是 fork 出来的子进程，service 线程不在，join 会一直等下去，直接丢掉线程对象
+                (void)new (std::nothrow) std::thread(std::move(serviceThread_));
+            } else {
+                serviceThread_.join();
+            }
         }
         // 复用 Init 阶段保留的 serverSocket：Steal 后直接 Listen，无需 ServerInit / 白名单 / RA 重建
         shared_ptr<Socket> serverSocket = rankInfoDetectService_->StealServerSocket();
@@ -146,8 +155,14 @@ HcclResult RankInfoDetect::StopPersistentServer()
             HCCL_ERROR("[RankInfoDetect::%s] rankInfoDetectService Shutdown exception", __func__));
     }
     if (serviceThread_.joinable()) {
-        EXCEPTION_CATCH(
-            serviceThread_.join(), HCCL_ERROR("[RankInfoDetect::%s] serviceThread join exception", __func__));
+        if (forkedChild_.load(std::memory_order_relaxed)) {
+            // 如果当前是 fork 出来的子进程，service 线程不在，join 会一直等下去，直接丢掉线程对象
+            (void)new (std::nothrow) std::thread(std::move(serviceThread_));
+            HCCL_WARNING("[RankInfoDetect::%s] forked child, skip join", __func__);
+        } else {
+            EXCEPTION_CATCH(
+                serviceThread_.join(), HCCL_ERROR("[RankInfoDetect::%s] serviceThread join exception", __func__));
+        }
     }
     rankInfoDetectService_.reset();
     persistentStarted_ = false;
@@ -185,6 +200,12 @@ HcclResult RankInfoDetect::Shutdown()
 
 RankInfoDetect::RankInfoDetect()
 {
+    std::call_once(atForkOnceFlag_, []() {
+        int forkRet = pthread_atfork(nullptr, nullptr, AtForkChildHandler);
+        if (forkRet != 0) {
+            HCCL_ERROR("[RankInfoDetect] pthread_atfork failed, ret[%d], fork child protection disabled", forkRet);
+        }
+    });
     CHK_RET_THROW(InternalException, "[RankInfoDetect] HrtGetDevice failed", HrtGetDevice(userDevId_));
     aclError aclRet = aclrtGetLogicDevIdByUserDevId(userDevId_, &devLogicId_); // userDevId 转 logicDevId
     CHK_PRT_THROW(

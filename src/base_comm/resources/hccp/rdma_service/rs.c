@@ -12,6 +12,7 @@
 #include "rs.h"
 #include "ra_rs_err.h"
 #include <unistd.h>
+#include <signal.h>
 #include <string.h>
 #include <stdlib.h>
 #include <sys/types.h>
@@ -52,6 +53,15 @@
 __thread struct rs_cb *gRsCb = NULL;           // lint !e17
 struct rs_cb *gRsCbList[RS_MAX_DEV_NUM] = {0}; // lint !e17
 int gInitCounter[RS_MAX_DEV_NUM] = {0};
+
+// fork 之后子进程里没有父进程的 connect、epoll 线程，等它们退出的重试会白等；
+// 通过注册 pthread_atfork，在子进程里设置标志位，跳过等待 connect、epoll 线程退出的逻辑
+static volatile sig_atomic_t gRsForkedChild = 0;
+static int gRsAtForkRegistered = 0;
+STATIC void RsAtForkChildHandler(void)
+{
+    gRsForkedChild = 1;
+}
 
 /* set current phyId g_rs_cb */
 void RsSetCtx(unsigned int phyId)
@@ -372,6 +382,11 @@ STATIC void RsDeinitRscbCfg(struct rs_cb *rscb)
     }
 #endif
     rs_ssl_deinit(rscb);
+    // 如果当前是 fork 出来的子进程，connect、epoll 线程都不在，再等也等不到，直接返回
+    if (gRsForkedChild != 0) {
+        hccp_warn_others("skip epoll/connect thread wait in forked child, chipId:%u", rscb->chipId);
+        return;
+    }
     // deinit resources in rs_epoll_connect_handle_init
     // deinit epoll thread, send event to eventfd to waking up epoll handle thread
     ret = (int)write(rscb->connCb.eventfd, &event, sizeof(eventfd_t));
@@ -407,7 +422,14 @@ RS_ATTRI_VISI_DEF int RsInit(struct RsInitConfig *cfg)
 {
     struct rs_cb *rscb = NULL;
     int ret;
-
+    // 如果是 fork 的子进程，把 gRsForkedChild 置 1，后续通过判断 gRsForkedChild 跳过等待 connect、epoll 线程退出的逻辑
+    if (gRsAtForkRegistered == 0) {
+        ret = pthread_atfork(NULL, NULL, RsAtForkChildHandler);
+        if (ret != 0) {
+            hccp_err("[init][rs_init]pthread_atfork failed, ret:%d, fork child protection disabled", ret);
+        }
+        gRsAtForkRegistered = 1;
+    }
     RS_CHECK_POINTER_NULL_RETURN_INT(cfg);
     ret = DlHalInit();
     if (ret != 0) {
@@ -1884,6 +1906,11 @@ RS_ATTRI_VISI_DEF int RsDeinit(struct RsInitConfig *cfg)
         return 0;
     }
     if (rscb && (chipId == rscb->chipId)) {
+        // 如果当前是 fork 出来的子进程，connect、epoll 线程都不在，再等也等不到，直接返回
+        if (gRsForkedChild != 0) {
+            hccp_warn_others("skip epoll/connect thread wait in forked child, chipId:%u", chipId);
+            return 0;
+        }
         event = 1;
         /* send event to eventfd to waking up epoll handle thread */
         ret = (int)write(rscb->connCb.eventfd, &event, sizeof(eventfd_t));

@@ -121,6 +121,11 @@ private:
     HcclResult ReleaseServerResource(shared_ptr<Socket>& serverSocket);
 
     std::atomic<bool> shutdownDone_{false};
+
+    static inline std::atomic<bool> forkedChild_{false}; // true 表示当前进程是 fork 出来的子进程
+    static inline std::once_flag atForkOnceFlag_;        // 保证 atfork 只登记一次
+    // fork 之后，子进程的回调函数把 forkedChild_ 置 true
+    static void AtForkChildHandler() { forkedChild_.store(true, std::memory_order_relaxed); }
 };
 
 } // namespace Hccl
