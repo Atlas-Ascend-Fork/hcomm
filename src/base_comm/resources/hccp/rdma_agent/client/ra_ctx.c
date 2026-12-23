@@ -724,6 +724,7 @@ HCCP_ATTRI_VISI_DEF int RaCtxQpDestroy(void *qpHandle)
     if (ret == -ENODEV) {
         hccp_warn_rma("[deinit][ra_qp]destroy unsuccessful, ret(%d) phyId(%u) devIndex(0x%x) qp_id(%u)", ret,
             qpHandleTmp->phyId, qpHandleTmp->devIndex, qpHandleTmp->id);
+        ret = 0;
         goto out;
     }
     if (ret != 0) {

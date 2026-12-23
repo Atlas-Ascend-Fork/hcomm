@@ -364,6 +364,13 @@ void TcRsCtxQpDestroy()
     ret = RsCtxQpDestroy(&devInfo, 0);
     EXPECT_INT_EQ(ret, 0);
     mocker_clean();
+
+    mocker_invoke(RsGetRsCb, StubRsGetRsCb, 1);
+    mocker(RsUbGetDevCb, 1, 0);
+    mocker(RsUbCtxJettyDestroy, 1, -ENODEV);
+    ret = RsCtxQpDestroy(&devInfo, 0);
+    EXPECT_INT_EQ(ret, -ENODEV);
+    mocker_clean();
 }
 
 void TcRsCtxQpImport()
