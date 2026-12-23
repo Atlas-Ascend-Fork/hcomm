@@ -283,6 +283,8 @@ TEST_F(RoceHostLocConnLiteTest, Ut_When_Write_SmallSize_Expect_SingleSlice)
 {
     std::cout << "Start Ut_When_Write_SmallSize_Expect_SingleSlice" << std::endl;
 
+    constexpr uint64_t sgidIndex = 0x32;
+    sqCtx_.dbVendorSpecified |= sgidIndex << UB_DB_VENDOR_SGID_INDEX_SHIFT;
     std::vector<char> testId = BuildRoceHostLocConnLiteUniqueId(1, sqCtx_, cqCtx_);
     RoceHostLocConnLite connLite(testId);
 
@@ -296,7 +298,12 @@ TEST_F(RoceHostLocConnLiteTest, Ut_When_Write_SmallSize_Expect_SingleSlice)
     MOCKER_CPP(&RoceBaseOps::WaitSqFree).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&RoceBaseOps::CommitWqe).stubs().will(returnValue(HCCL_SUCCESS));
     SqeConfigLite cfg;
-    EXPECT_EQ(connLite.Write(loc, rmt, cfg, dbAddr, dbValue), HCCL_SUCCESS);
+    ASSERT_EQ(connLite.Write(loc, rmt, cfg, dbAddr, dbValue), HCCL_SUCCESS);
+    Roce3DbEntry dbEntry{};
+    dbEntry.dw0.db_value = dbValue;
+    EXPECT_EQ(dbEntry.dw0.bs.sgidIndex, sgidIndex);
+    EXPECT_EQ(dbEntry.dw0.bs.mtuShift, 3u);
+    EXPECT_EQ(dbEntry.dw0.bs.cos, 7u);
 
     std::cout << "End Ut_When_Write_SmallSize_Expect_SingleSlice" << std::endl;
 }

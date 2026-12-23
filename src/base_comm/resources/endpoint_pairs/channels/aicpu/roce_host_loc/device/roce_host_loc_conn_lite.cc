@@ -67,17 +67,19 @@ std::string RoceHostLocConnLite::Describe()
         = static_cast<uint8_t>((sqContext.dbVendorSpecified >> UB_DB_VENDOR_MTUSHIFT_SHIFT) & UB_DB_VENDOR_FIELD_MASK);
     uint8_t cos
         = static_cast<uint8_t>((sqContext.dbVendorSpecified >> UB_DB_VENDOR_COS_SHIFT) & UB_DB_VENDOR_FIELD_MASK);
+    uint8_t sgidIndex = static_cast<uint8_t>(
+        (sqContext.dbVendorSpecified >> UB_DB_VENDOR_SGID_INDEX_SHIFT) & UB_DB_VENDOR_SGID_INDEX_MASK);
 
     return StringFormat(
         "RoceHostLocConnLite[QPN=%u, SQ_VA=0x%llx, WQE_SIZE=%u, SQ_DEPTH=%u, SQ_HEAD_ADDR=0x%llx, SQ_TAIL_ADDR=0x%llx, "
-        "SL=%u, DB_HW_VA=0x%llx, DB_SW_VA=0x%llx, MTU_SHIFT=%u, COS=%u, "
+        "SL=%u, DB_HW_VA=0x%llx, DB_SW_VA=0x%llx, MTU_SHIFT=%u, COS=%u, SGID_INDEX=%u, "
         "DB_VENDOR_SPECIFIED=0x%llx, CQN=%u, CQ_VA=0x%llx, CQE_SIZE=%u, CQ_DEPTH=%u, "
         "CQ_HEAD_ADDR=0x%llx, CQ_TAIL_ADDR=0x%llx, DB_HW_VA=0x%llx, DB_SW_VA=0x%llx, "
         "CQ_DB_VENDOR_SPECIFIED=0x%llx]",
         sqContext.qpn, sqContext.sqVa, sqContext.wqeSize, sqContext.depth, sqContext.headAddr, sqContext.tailAddr,
-        sqContext.sl, sqContext.dbHwVa, sqContext.dbSwVa, mtuShift, cos, sqContext.dbVendorSpecified, cqContext.cqn,
-        cqContext.cqVa, cqContext.cqeSize, cqContext.cqDepth, cqContext.headAddr, cqContext.tailAddr, cqContext.dbHwVa,
-        cqContext.dbSwVa, cqContext.dbVendorSpecified);
+        sqContext.sl, sqContext.dbHwVa, sqContext.dbSwVa, mtuShift, cos, sgidIndex, sqContext.dbVendorSpecified,
+        cqContext.cqn, cqContext.cqVa, cqContext.cqeSize, cqContext.cqDepth, cqContext.headAddr, cqContext.tailAddr,
+        cqContext.dbHwVa, cqContext.dbSwVa, cqContext.dbVendorSpecified);
 }
 
 void RoceHostLocConnLite::GetVendorOps()

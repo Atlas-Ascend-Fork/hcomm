@@ -53,11 +53,14 @@ struct RdmaCqContextLite {
 };
 
 // DbVendorSpecified bitfield layout, matching Roce3DbEntry.dw0.bs:
-//   cos      at bits 24-26 (3 bits)
-//   mtuShift at bits 50-52 (3 bits)
+//   cos       at bits 24-26 (3 bits)
+//   mtuShift  at bits 50-52 (3 bits)
+//   sgidIndex at bits 53-59 (7 bits)
 static constexpr uint32_t UB_DB_VENDOR_COS_SHIFT = 24;
 static constexpr uint32_t UB_DB_VENDOR_MTUSHIFT_SHIFT = 50;
+static constexpr uint32_t UB_DB_VENDOR_SGID_INDEX_SHIFT = 53;
 static constexpr uint32_t UB_DB_VENDOR_FIELD_MASK = 0x7;
+static constexpr uint32_t UB_DB_VENDOR_SGID_INDEX_MASK = 0x7F;
 
 // Necessary helper funcs
 constexpr uint32_t BITS_1BYTE = 8;
