@@ -298,6 +298,7 @@ global:
         "Hccl::HcclCommunicator::HcclGetCclBuffer(unsigned long&, unsigned long&, HcclMemType&)";
         "Hccl::HcclCommunicator::Init(Hccl::RankTableInfo const&)";
         "Hccl::HcclCommunicator::Init(std::string const&)";
+        "Hccl::HcclCommunicator::GetCommConnections(hcomm::CollCommConnections&)";
         "Hccl::HcclCommunicator::SetAccelerator(int, bool)";
         "Hccl::HcclCommunicator::SetRankInfoDetect(std::shared_ptr<void>)";
         "Hccl::HcclCommunicator::~HcclCommunicator()";

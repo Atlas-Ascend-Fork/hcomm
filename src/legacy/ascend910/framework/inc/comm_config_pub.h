@@ -123,6 +123,12 @@ public:
     HcclResult SetConfigSqDepth(u32 sqDepth);
     HcclResult SetConfigScqDepth(u32 scqDepth);
     HcclResult SetConfigDeterministic(u8 deterministic);
+    HcclResult SetConfigIntraServerRetryEnable(bool retryEnable);
+    HcclResult SetConfigInterServerRetryEnable(bool retryEnable);
+    HcclResult SetConfigInterSuperPodRetryEnable(bool retryEnable);
+    HcclResult SetConfigRetryMaxCnt(u32 retryMaxCnt);
+    HcclResult SetConfigRetryHoldTime(u32 retryHoldTime);
+    HcclResult SetConfigRetryIntervalTime(u32 retryIntervalTime);
 
 private:
     void InitAlgoConfig();

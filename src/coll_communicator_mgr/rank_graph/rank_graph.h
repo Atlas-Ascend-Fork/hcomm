@@ -20,18 +20,17 @@
 #include "hccl_rankgraph.h"
 #include "rank_graph_base.h"
 namespace hccl {
+enum class HcclNetLayerLevel {
+    HCCL_NET_LAYER_L0 = 0,
+    HCCL_NET_LAYER_L1,
+    HCCL_NET_LAYER_L2,
+    HCCL_NET_LAYER_MAX,
+};
 
 class RankGraphV1 : public RankGraph {
     struct RankGraphInfo {
         RankInfo_t rankInfo;
         std::vector<EndpointDesc> endPoints;
-    };
-
-    enum class HcclNetLayerlevel {
-        HCCL_NetLayer_L0 = 0,
-        HCCL_NetLayer_L1,
-        HCCL_NetLayer_L2,
-        HCCL_NetLayer_MAX,
     };
 
 public:
@@ -49,14 +48,15 @@ public:
     HcclResult GetInstRanksByNetLayer(uint32_t netLayer, uint32_t** rankList, uint32_t* rankNum) override;
     HcclResult GetInstSizeListByNetLayer(uint32_t netLayer, uint32_t** instSizeList, uint32_t* listSize) override;
 
-    HcclResult GetTopoInstsByLayer(uint32_t netLayer, uint32_t** topoInsts, uint32_t* topoInstNum);
+    HcclResult GetTopoInstsByLayer(uint32_t netLayer, uint32_t** topoInsts, uint32_t* topoInstNum) override;
     HcclResult GetTopoType(uint32_t netLayer, CommTopo* topoType);
     HcclResult GetRanksByTopoInst(uint32_t netLayer, uint32_t topoInstId, uint32_t** ranks, uint32_t* rankNum);
     std::vector<const RankInfo_t*> GetRanksInTopoInst(uint32_t netLayer, uint32_t topoInstId);
     std::set<CommProtocol>
     GetProtocolsByConnections(uint32_t netLayer, const std::vector<const RankInfo_t*>& topoInstRanks);
-    HcclResult GetEndpointNum(uint32_t netLayer, uint32_t topoInstId, uint32_t* num);
-    HcclResult GetEndpointDesc(uint32_t netLayer, uint32_t topoInstId, uint32_t* descNum, EndpointDesc* endpointDesc);
+    HcclResult GetEndpointNum(uint32_t netLayer, uint32_t topoInstId, uint32_t* num) override;
+    HcclResult
+    GetEndpointDesc(uint32_t netLayer, uint32_t topoInstId, uint32_t* descNum, EndpointDesc* endpointDesc) override;
     HcclResult GetEndpointInfo(
         uint32_t rankId, const EndpointDesc* endPointDesc, EndpointAttr endpointAttr, uint32_t infoLen,
         void* info) override;

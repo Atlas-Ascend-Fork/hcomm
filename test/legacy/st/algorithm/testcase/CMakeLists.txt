@@ -28,6 +28,9 @@ set(include_list
 
     ${HCOMM_DIR}/src/legacy/ascend910/common
     ${HCOMM_DIR}/src/legacy/ascend910/common/error_manager
+    ${HCOMM_DIR}/src/coll_communicator_mgr/dfx/op_retry
+    ${HCOMM_DIR}/src/coll_communicator_mgr/dfx/op_retry/device
+    ${HCOMM_DIR}/src/coll_communicator_mgr/dfx/op_retry/host
 )
 
 file(GLOB_RECURSE ALG_CCU_CONTEXT_SRC "${HCOMM_LEGACY_SERVICE}/alg/coll_alg_factory/alg_ccu_context/*.cc")

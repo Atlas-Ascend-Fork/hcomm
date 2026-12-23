@@ -376,6 +376,9 @@ public:
     std::string GetLocalPlaneId() const { return localPlaneId_; }
     const std::vector<std::string>& GetRootinfoDetailStr() const { return rootinfoDetailStr_; }
 
+    // A5算子重执行相关
+    HcclResult GetCommConnections(hcomm::CollCommConnections& commConnections);
+
 private:
     std::string id;
     static std::atomic<u32> globalIndex; // 全局通信域唯一一个index, 对应锁保护
@@ -605,12 +608,16 @@ private:
     HcclResult OffloadResourcePre(std::string& opTag, const CollOpParams& opParams);
 
     RankIpPortMapPtr rankIpPortMap_;
+
     u32 localId_{0xffffffffU};
     u32 hostPort_{0xffffffffU};
     std::string netLayerInfo_; // 本端 rank 参与的网络分层列表（如 "0,1,2"），通信域关键信息日志用
     std::string localPlaneId_; // 本端 rank 首个地址的 planeId，摘要行打印用
     std::vector<std::string>
         rootinfoDetailStr_; // 本端 rank 各层 rootinfo dump（netType/netAttr/rankAddrs/EID），逐条打印
+
+    // A5重执行相关
+    hcomm::CollCommConnections commConnections_;
 };
 } // namespace Hccl
 

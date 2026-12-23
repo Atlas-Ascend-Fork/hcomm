@@ -130,6 +130,24 @@ HcclResult RankInfoDetectService::Setup()
     return HCCL_SUCCESS;
 }
 
+HcclResult RankInfoDetectService::GetServerConnections(std::map<u32, std::shared_ptr<Socket>>& connectSockets)
+{
+    connectSockets.clear();
+
+    auto sockets = SnapshotConnSockets();
+    for (const auto& it : sockets) {
+        HCCL_INFO("[RankInfoDetectService][GetConnections] agentId[%s]", it.first.c_str());
+        u32 agentId = 0;
+        HcclResult ret = SalStrToULong(it.first, HCCL_BASE_DECIMAL, agentId);
+        CHK_PRT_RET(
+            ret != HCCL_SUCCESS,
+            HCCL_ERROR("[RankInfoDetectService::%s] agentId[%s] strToULong fail.", __func__, it.first.c_str()), ret);
+        connectSockets.emplace(agentId, it.second);
+    }
+
+    return HCCL_SUCCESS;
+}
+
 HcclResult RankInfoDetectService::SetupGrowLoop()
 {
     threadExited_ = false;

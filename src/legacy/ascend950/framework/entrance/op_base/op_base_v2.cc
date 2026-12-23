@@ -238,7 +238,7 @@ HcclResult CreateCommConfig(uint32_t rank, HcclCommConfig* config, HcclComm* com
 
 HcclResult CreateCommConfigRootInfo(
     uint32_t rank, const HcclCommConfig* config, const std::string& identifier, const RankTableInfo& ranktable,
-    HcclComm* comm)
+    HcclComm* comm, bool isNonRetryableComm)
 {
     // check
     HcclCommInfoV2& opbasedCommInfoV2 = GetCommInfoV2();
@@ -271,6 +271,7 @@ HcclResult CreateCommConfigRootInfo(
         return HCCL_E_PARA;
     }
 
+    HcclResult ret = HCCL_SUCCESS;
     bool devUsed = false;
     bool isWorldGroup = true;
     Hccl::DevType devType = Hccl::DevType::INVALID;
@@ -278,6 +279,21 @@ HcclResult CreateCommConfigRootInfo(
     Hccl::CommParams commParams{
         identifier,  static_cast<Hccl::RankId>(rank), 0, static_cast<Hccl::RankId>(rank), devType, devUsed,
         isWorldGroup};
+
+    // 更新commParams.commConnections, 后续保存至commV2中, 用于CollComm初始化A5算子重执行
+    // 注意: 重执行约束校验在CollComm, 这里不做检查
+    // 注意: CreateCommConfigRootInfo调用之前, HcclCommInitRootInfoConfigV2中已经更新了
+    //     opbasedCommInfoV2.hcclCommRankInfoDetectRoot对应的identifier, 这里可统一使用传入的identifier
+    if (!isNonRetryableComm) { // 非多root scalable通信域
+        const RootInfoDetectBridge* bridge = GetRootInfoDetectBridge();
+        CHK_PRT_RET(
+            bridge == nullptr || bridge->getCommConnections == nullptr,
+            HCCL_ERROR("[%s] RootInfoDetect bridge getCommConnections is not registered.", __func__), HCCL_E_INTERNAL);
+        ret = bridge->getCommConnections(
+            opbasedCommInfoV2.hcclCommRankInfoDetectRoot, opbasedCommInfoV2.hcclCommRankInfoDetectAgent,
+            opbasedCommInfoV2.rankInfoDetectMutex, identifier, commParams.commConnections);
+        CHK_PRT_RET(ret != HCCL_SUCCESS, HCCL_ERROR("[CreateCommConfigRootInfo] getCommConnections failed."), ret);
+    }
 
     shared_ptr<HcclCommConfig> hcclConf;
     EXCEPTION_CATCH((hcclConf = make_shared<HcclCommConfig>()), return HCCL_E_PTR);
@@ -303,11 +319,18 @@ HcclResult CreateCommConfigRootInfo(
         hcclConf->hcclBufferName, sizeof(hcclConf->hcclBufferName), config->hcclBufferName,
         sizeof(config->hcclBufferName)));
 
+    // A5算子重执行开关与配置字符串
+    CHK_SAFETY_FUNC_RET(memcpy_s(
+        hcclConf->hcclRetryEnable, sizeof(hcclConf->hcclRetryEnable), config->hcclRetryEnable,
+        sizeof(config->hcclRetryEnable)));
+    CHK_SAFETY_FUNC_RET(memcpy_s(
+        hcclConf->hcclRetryParams, sizeof(hcclConf->hcclRetryParams), config->hcclRetryParams,
+        sizeof(config->hcclRetryParams)));
+
     opbasedCommInfoV2.pComm.reset(new (std::nothrow) Hccl::HcclCommunicator(commParams, hcclConf.get()));
     CHK_SMART_PTR_NULL(opbasedCommInfoV2.pComm);
     // detect 必须在 Init 前挂载：HcclCommHost::Init 中会把 detect 所有权移交给 CollComm。
     opbasedCommInfoV2.pComm->SetRankInfoDetect(std::move(rootInfoDetectContext));
-    HcclResult ret = HCCL_SUCCESS;
     bool errorFlag = false;
     do {
         ret = opbasedCommInfoV2.pComm->Init(ranktable);
@@ -650,8 +673,10 @@ HcclResult HcclGetRootInfoV2(HcclRootInfo* rootInfo)
 {
     const RootInfoDetectBridge* bridge = GetRootInfoDetectBridge();
     CHK_PRT_RET(
-        bridge == nullptr || bridge->getRootInfo == nullptr,
+        bridge == nullptr || bridge->getRootInfo == nullptr || bridge->insertDetectRoot == nullptr
+            || bridge->closeCommConnections == nullptr,
         HCCL_ERROR("[%s] RootInfoDetect bridge is not registered.", __func__), HCCL_E_INTERNAL);
+    CHK_RET(CallSingletons()); // 临时规避，在初始化通信域前声明单例保证时序
     RootInfoDetectBridge::DetectContext detectContext;
     HcclResult ret = bridge->getRootInfo(rootInfo, detectContext);
     if (ret != HCCL_SUCCESS) {
@@ -659,12 +684,25 @@ HcclResult HcclGetRootInfoV2(HcclRootInfo* rootInfo)
         return ret;
     }
 
-    // detect 暂存于 CommManager 单例的 pendingDetectMap，由 HcclCommInitRootInfo 通过 identifier 取走
+    // 获取rootHandle
     HcclRootHandleV2 rootHandle{};
     CHK_SAFETY_FUNC_RET(memcpy_s(&rootHandle, sizeof(rootHandle), rootInfo->internal, sizeof(rootHandle)));
-    std::string identifier(rootHandle.identifier);
-    CHK_RET(CallSingletons()); // 临时规避，在初始化通信域前声明单例保证时序
+
+    // 保存root rank的client + server sockets用于算子A5重执行
+    // 注意: 未指定commConfig时, commName默认为rootHandle.identifier
     HcclCommInfoV2& commInfo = GetCommInfoV2();
+    ret = bridge->insertDetectRoot(
+        commInfo.hcclCommRankInfoDetectRoot, commInfo.rankInfoDetectMutex, rootHandle.identifier, detectContext);
+    if (ret != HCCL_SUCCESS) {
+        HCCL_ERROR("[%s] insertDetectRoot failed, ret[%d], identifier[%s].", __func__, ret, rootHandle.identifier);
+        bridge->closeCommConnections(
+            commInfo.hcclCommRankInfoDetectRoot, commInfo.hcclCommRankInfoDetectAgent, commInfo.rankInfoDetectMutex,
+            rootHandle.identifier);
+        return ret;
+    }
+
+    // detect 暂存于 CommManager 单例的 pendingDetectMap，由 HcclCommInitRootInfo 通过 identifier 取走
+    std::string identifier(rootHandle.identifier);
     {
         std::lock_guard<std::mutex> lock(commInfo.pendingDetectMutex);
         commInfo.pendingDetectMap[identifier] = std::move(detectContext);
@@ -844,6 +882,18 @@ HcclResult HcclCommDestroyV2(HcclComm comm)
         return HCCL_E_PARA;
     }
     lock.unlock();
+
+    // 释放detectAgent/Root (必须按照DeInitOpRetry -> 释放detectAgent/Root -> ~CollComm的顺序);
+    // 注意: op_base_v2.cc内部调用HcclCommDestroyV2都是失败回退路径, CollComm尚未创建, 无需DeInitOpRetry;
+    //     而op_base_host.cc外部销毁通信域时调用HcclCommDestroyV2前, 已按需调用DeInitOpRetry.
+    const RootInfoDetectBridge* bridge = GetRootInfoDetectBridge();
+    if (bridge == nullptr || bridge->closeCommConnections == nullptr) {
+        HCCL_ERROR("[%s] RootInfoDetect bridge closeCommConnections is not registered.", __func__);
+    } else {
+        bridge->closeCommConnections(
+            opbasedCommInfoV2.hcclCommRankInfoDetectRoot, opbasedCommInfoV2.hcclCommRankInfoDetectAgent,
+            opbasedCommInfoV2.rankInfoDetectMutex, commId);
+    }
 
     s32 userDevId = useOwnerDevice ? static_cast<s32>(ownerDeviceId) : HcclGetThreadDeviceId();
     DevId devPhyIdTmp = 0;
@@ -1886,6 +1936,36 @@ HcclResult HcclCommResumeImplV2(HcclComm comm)
     });
 }
 
+static void HandleRootInfoDetectFailure(
+    const char* caller, HcclResult ret, const std::string& identifier, const HcclRootHandleV2& rootHandle,
+    RankTableInfo& rankTable, RootInfoDetectBridge::DetectContext& rootInfoDetectContext)
+{
+    HCCL_ERROR(
+        "[%s] errNo[0x%016llx] RootInfoDetect failed, identifier[%s].", caller, HCCL_ERROR_CODE(ret),
+        identifier.c_str());
+    rankTable.Dump();
+
+    HcclCommInfoV2& opbasedCommInfoV2 = GetCommInfoV2();
+    // 参考pendingDetectMap, 失败清理hcclCommRankInfoDetectRoot/Agent (此时应该只有Root)
+    const RootInfoDetectBridge* bridge = GetRootInfoDetectBridge();
+    if (bridge != nullptr && bridge->closeCommConnections != nullptr) {
+        HCCL_ERROR(
+            "[%s] close commConnections after RootInfoDetect failed, default identifier[%s].", caller,
+            rootHandle.identifier);
+        bridge->closeCommConnections(
+            opbasedCommInfoV2.hcclCommRankInfoDetectRoot, opbasedCommInfoV2.hcclCommRankInfoDetectAgent,
+            opbasedCommInfoV2.rankInfoDetectMutex, rootHandle.identifier);
+    }
+
+    // RootInfoDetect 失败时 detect 可能已持有服务线程/端口/host handle/RA 引用
+    // 显式 Shutdown 释放资源，避免 ~RankInfoDetect 只 detach 线程导致泄漏
+    if (rootInfoDetectContext != nullptr) {
+        auto detect = std::static_pointer_cast<RankInfoDetect>(rootInfoDetectContext);
+        EXCEPTION_CATCH(detect->Shutdown(), HCCL_ERROR("[%s] detect Shutdown failed.", caller));
+        rootInfoDetectContext.reset();
+    }
+}
+
 HcclResult RootInfoDetect(
     const u32 nRanks, u32 rank, const HcclRootHandleV2& rootHandle, RankTableInfo& rankTable,
     RootInfoDetectBridge::DetectContext& detectContext, const char* netLayerExpression)
@@ -1931,24 +2011,14 @@ CommInitRootInfo(u32 nRanks, u32 rank, const HcclRootHandleV2& rootHandle, const
     RankTableInfo rankTable{};
     HcclResult ret = RootInfoDetect(nRanks, rank, rootHandle, rankTable, rootInfoDetectContext, nullptr);
     if (ret != HCCL_SUCCESS) {
-        HCCL_ERROR(
-            "[%s] errNo[0x%016llx] RootInfoDetect failed, rootHandle[%s].", __func__, HCCL_ERROR_CODE(ret),
-            identifier.c_str());
-        rankTable.Dump();
-        // RootInfoDetect 失败时 detect 可能已持有服务线程/端口/host handle/RA 引用
-        // 显式 Shutdown 释放资源，避免 ~RankInfoDetect 只 detach 线程导致泄漏
-        if (rootInfoDetectContext != nullptr) {
-            auto detect = std::static_pointer_cast<RankInfoDetect>(rootInfoDetectContext);
-            EXCEPTION_CATCH(detect->Shutdown(), HCCL_ERROR("[%s] detect Shutdown failed.", __func__));
-            rootInfoDetectContext.reset();
-        }
+        HandleRootInfoDetectFailure(__func__, ret, identifier, rootHandle, rankTable, rootInfoDetectContext);
         return ret;
     }
 
     // 打印ranktable
     rankTable.Dump();
 
-    // 创建通信域
+    // 创建commParams
     bool devUsed = false;
     bool isWorldGroup = true;
     Hccl::DevType devType = Hccl::DevType::INVALID;
@@ -1956,17 +2026,65 @@ CommInitRootInfo(u32 nRanks, u32 rank, const HcclRootHandleV2& rootHandle, const
     Hccl::CommParams commParams{
         identifier,  static_cast<Hccl::RankId>(rank), nRanks, static_cast<Hccl::RankId>(rank), devType, devUsed,
         isWorldGroup};
+
+    const RootInfoDetectBridge* bridge = GetRootInfoDetectBridge();
+    CHK_PRT_RET(
+        bridge == nullptr || bridge->insertDetectAgent == nullptr || bridge->getCommConnections == nullptr
+            || bridge->closeCommConnections == nullptr,
+        HCCL_ERROR("[%s] RootInfoDetect bridge op-retry callbacks are not registered.", __func__), HCCL_E_INTERNAL);
+
+    const auto closeDetectConnections = [&]() {
+        bridge->closeCommConnections(
+            opbasedCommInfoV2.hcclCommRankInfoDetectRoot, opbasedCommInfoV2.hcclCommRankInfoDetectAgent,
+            opbasedCommInfoV2.rankInfoDetectMutex, rootHandle.identifier);
+    };
+
+    // 保存agent socket用于算子A5重执行
+    // 注意: 未指定commConfig时, commName默认为rootHandle.identifier
+    // 注意: root rank会复用rootInfoDetectContext保存client + server sockets, 而rootInfoDetectContext在
+    //     HcclGetRootInfoV2中已保存到rootMap, insertDetectAgent检查后会避免重复插入agentMap中
+    ret = bridge->insertDetectAgent(
+        opbasedCommInfoV2.hcclCommRankInfoDetectRoot, opbasedCommInfoV2.hcclCommRankInfoDetectAgent,
+        opbasedCommInfoV2.rankInfoDetectMutex, rootHandle.identifier, rootInfoDetectContext);
+    if (ret != HCCL_SUCCESS) {
+        HCCL_ERROR("[%s] insertDetectAgent failed, ret[%d], identifier[%s].", __func__, ret, rootHandle.identifier);
+        closeDetectConnections();
+        return ret;
+    }
+
+    // 更新commParams.commConnections, 后续保存至commV2, 用于CollComm初始化A5算子重执行
+    ret = bridge->getCommConnections(
+        opbasedCommInfoV2.hcclCommRankInfoDetectRoot, opbasedCommInfoV2.hcclCommRankInfoDetectAgent,
+        opbasedCommInfoV2.rankInfoDetectMutex, rootHandle.identifier, commParams.commConnections);
+    if (ret != HCCL_SUCCESS) {
+        HCCL_ERROR("[%s] getCommConnections failed, ret[%d], identifier[%s].", __func__, ret, rootHandle.identifier);
+        closeDetectConnections();
+        return ret;
+    }
+
+    // 注意: opbasedCommInfoV2.hcclCommRankInfoDetectRoot默认使用rootHandle.identifier, 这里无需更新
+
+    s32 userDevId = 0;
+    ret = HrtGetDevice(userDevId);
+    if (ret != HCCL_SUCCESS) {
+        closeDetectConnections();
+        return ret;
+    }
+
+    // 创建通信域
     opbasedCommInfoV2.pComm.reset(new (std::nothrow) Hccl::HcclCommunicator(commParams));
+    if (UNLIKELY(opbasedCommInfoV2.pComm == nullptr)) {
+        HCCL_ERROR("[%s] Failed to allocate communicator, identifier[%s].", __func__, rootHandle.identifier);
+        closeDetectConnections();
+        return HCCL_E_PTR;
+    }
     opbasedCommInfoV2.commParams = commParams;
     // detect 所有权移交给 HcclCommunicator 持有（借鉴 rankGraph 模式），避免全局变量交接。
     opbasedCommInfoV2.pComm->SetRankInfoDetect(std::move(rootInfoDetectContext));
 
     // 通信域初始化
-    CHK_PTR_NULL(opbasedCommInfoV2.pComm);
     /* --------------初始化------------------------- */
     bool errorFlag = false;
-    s32 userDevId = 0;
-    CHK_RET(HrtGetDevice(userDevId));
     do {
         ret = opbasedCommInfoV2.pComm->Init(rankTable);
         CHK_PRT_BREAK(
@@ -2002,6 +2120,7 @@ CommInitRootInfo(u32 nRanks, u32 rank, const HcclRootHandleV2& rootHandle, const
             "identifier[%s],"
             "return[0x%016llx]",
             __func__, nRanks, rank, userDevId, identifier.c_str(), HCCL_ERROR_CODE(ret));
+        closeDetectConnections();
         (void)HcclCommDestroyV2(opbasedCommInfoV2.pComm.get());
         *comm = nullptr;
         return ret;
@@ -2126,16 +2245,47 @@ HcclResult HcclCommInitRootInfoConfigV2(
     HcclResult ret
         = RootInfoDetect(nRanks, rank, rootHandle, rankTable, rootInfoDetectContext, config->hcclUseNetLayer);
     if (ret != HCCL_SUCCESS) {
-        HCCL_ERROR(
-            "[%s] errNo[0x%016llx] RootInfoDetect failed, identifier[%s].", __func__, HCCL_ERROR_CODE(ret),
-            identifier.c_str());
-        rankTable.Dump();
+        HandleRootInfoDetectFailure(__func__, ret, identifier, rootHandle, rankTable, rootInfoDetectContext);
+        return ret;
+    }
 
-        if (rootInfoDetectContext != nullptr) {
-            auto detect = std::static_pointer_cast<RankInfoDetect>(rootInfoDetectContext);
-            EXCEPTION_CATCH(detect->Shutdown(), HCCL_ERROR("[%s] detect Shutdown failed.", __func__));
-            rootInfoDetectContext.reset();
-        }
+    const RootInfoDetectBridge* bridge = GetRootInfoDetectBridge();
+    CHK_PRT_RET(
+        bridge == nullptr || bridge->replaceDetectRoot == nullptr || bridge->insertDetectAgent == nullptr
+            || bridge->getCommConnections == nullptr || bridge->closeCommConnections == nullptr,
+        HCCL_ERROR("[%s] RootInfoDetect bridge op-retry callbacks are not registered.", __func__), HCCL_E_INTERNAL);
+
+    // 注意: 必须在insertDetectAgent前调用, 先将Root表的键更新为最终通信域名,
+    // 让后续登记Agent时能按同一域名, 命中已有的Root记录，避免把Root上下文重复写入Agent表 (root
+    // rank复用RankInfoDetect)。
+    ret = bridge->replaceDetectRoot(
+        opbasedCommInfoV2.hcclCommRankInfoDetectRoot, opbasedCommInfoV2.rankInfoDetectMutex, detectIdentifier,
+        identifier);
+    if (ret != HCCL_SUCCESS) {
+        HCCL_ERROR(
+            "[%s] replaceDetectRoot failed, ret[%d], detectIdentifier[%s], identifier[%s].", __func__, ret,
+            detectIdentifier.c_str(), identifier.c_str());
+        // 注意: 换键可能在insert成功、erase失败处中断, 此时新旧两个键都可能残留
+        bridge->closeCommConnections(
+            opbasedCommInfoV2.hcclCommRankInfoDetectRoot, opbasedCommInfoV2.hcclCommRankInfoDetectAgent,
+            opbasedCommInfoV2.rankInfoDetectMutex, detectIdentifier);
+        bridge->closeCommConnections(
+            opbasedCommInfoV2.hcclCommRankInfoDetectRoot, opbasedCommInfoV2.hcclCommRankInfoDetectAgent,
+            opbasedCommInfoV2.rankInfoDetectMutex, identifier);
+        return ret;
+    }
+
+    // 保存agent socket用于算子A5重执行 (使用commConfig中配置的commId)
+    // 注意: root rank会复用rootInfoDetectContext保存client + server sockets, 而rootInfoDetectContext在
+    //     HcclGetRootInfoV2中已保存到rootMap, insertDetectAgent检查后会避免重复插入agentMap中
+    ret = bridge->insertDetectAgent(
+        opbasedCommInfoV2.hcclCommRankInfoDetectRoot, opbasedCommInfoV2.hcclCommRankInfoDetectAgent,
+        opbasedCommInfoV2.rankInfoDetectMutex, identifier, rootInfoDetectContext);
+    if (ret != HCCL_SUCCESS) {
+        HCCL_ERROR("[%s] insertDetectAgent failed, ret[%d], identifier[%s].", __func__, ret, identifier.c_str());
+        bridge->closeCommConnections(
+            opbasedCommInfoV2.hcclCommRankInfoDetectRoot, opbasedCommInfoV2.hcclCommRankInfoDetectAgent,
+            opbasedCommInfoV2.rankInfoDetectMutex, identifier);
         return ret;
     }
 
@@ -2149,13 +2299,20 @@ HcclResult HcclCommInitRootInfoConfigV2(
     }
 
     // 创建通信域
-    ret = CreateCommConfigRootInfo(rank, config, identifier, rankTable, comm);
-    CHK_PRT_RET(
-        ret != HCCL_SUCCESS,
+    ret = CreateCommConfigRootInfo(rank, config, identifier, rankTable, comm, /*isNonRetryableComm=*/false);
+    if (ret != HCCL_SUCCESS) {
         HCCL_ERROR(
             "[%s]errNo[0x%016llx] and create comm failed, identifier[%s].", __func__, HCCL_ERROR_CODE(ret),
-            identifier.c_str()),
-        static_cast<HcclResult>(ret));
+            identifier.c_str());
+        bridge->closeCommConnections(
+            opbasedCommInfoV2.hcclCommRankInfoDetectRoot, opbasedCommInfoV2.hcclCommRankInfoDetectAgent,
+            opbasedCommInfoV2.rankInfoDetectMutex, identifier);
+        {
+            std::lock_guard<std::mutex> lock(opbasedCommInfoV2.pendingDetectMutex);
+            opbasedCommInfoV2.pendingDetectMap.erase(identifier);
+        }
+        return ret;
+    }
     /* 关键状态记录 */
     HCCL_RUN_INFO(
         "HcclCommInitRootInfoConfigV2 success, take time [%lld]us, rankNum[%u], rank[%u], identifier[%s]",
@@ -2258,7 +2415,7 @@ HcclResult HcclCommInitRootInfoScalableV2(
     rankTable.Dump();
 
     // 创建通信域
-    ret = CreateCommConfigRootInfo(rank, config, identifier, rankTable, comm);
+    ret = CreateCommConfigRootInfo(rank, config, identifier, rankTable, comm, /*isNonRetryableComm=*/true);
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
         HCCL_ERROR(
@@ -2268,7 +2425,8 @@ HcclResult HcclCommInitRootInfoScalableV2(
 
     /* 关键状态记录 */
     HCCL_RUN_INFO(
-        "HcclCommInitRootInfoScalableV2 success, take time [%lld]us, rankNum[%u], nRoot[%u], rank[%u], identifier[%s]",
+        "HcclCommInitRootInfoScalableV2 success, take time [%lld]us, rankNum[%u], nRoot[%u], rank[%u], "
+        "identifier[%s]",
         DURATION_US(TIME_NOW() - startut), nRanks, nRoot, rank, identifier.c_str());
     return HCCL_SUCCESS;
 }
@@ -2309,7 +2467,8 @@ HcclResult HcclScatterV2(
 
         s32 ret = snprintf_s(
             stackLogBufferV2, LOG_TMPBUF_SIZE, LOG_TMPBUF_SIZE - 1U,
-            "tag[%s], sendBuf[%p], recvBuf[%p], recvCount[%llu], dataType[%s], root[%u], localRank[%u], streamId[%d], "
+            "tag[%s], sendBuf[%p], recvBuf[%p], recvCount[%llu], dataType[%s], root[%u], localRank[%u], "
+            "streamId[%d], "
             "deviceLogicId[%d]",
             tag.c_str(), sendBuf, recvBuf, recvCount, GetDataTypeEnumStrV2(dataType).c_str(), root, localRank, streamId,
             deviceLogicId);
@@ -2775,7 +2934,8 @@ HcclResult HcclReduceScatterVV2(
 
         s32 ret = snprintf_s(
             stackLogBufferV2, LOG_TMPBUF_SIZE, LOG_TMPBUF_SIZE - 1U,
-            "tag[%s], sendBuf[%p], recvBuf[%p], sendCounts[%p], sendDispls[%p], recvCount[%llu], dataType[%s], op[%s],"
+            "tag[%s], sendBuf[%p], recvBuf[%p], sendCounts[%p], sendDispls[%p], recvCount[%llu], dataType[%s], "
+            "op[%s],"
             "localRank[%u], streamId[%d], deviceLogicId[%d]",
             tag.c_str(), sendBuf, recvBuf, sendCounts, sendDispls, recvCount, GetDataTypeEnumStrV2(dataType).c_str(),
             GetReduceOpEnumStrV2(op).c_str(), localRank, streamId, deviceLogicId);
@@ -3386,7 +3546,8 @@ HcclResult HcclGetInstSizeByNetLayerV2(HcclComm comm, uint32_t netLayer, uint32_
     auto ret = communicator->GetInstSizeByNetLayer(netLayer, rankNum);
     if (ret != HCCL_SUCCESS) {
         HCCL_ERROR(
-            "HcclGetInstSizeByNetLayerV2 get InstSize from communicator failed at netLayer[%u], commId[%s], ret[%d]",
+            "HcclGetInstSizeByNetLayerV2 get InstSize from communicator failed at netLayer[%u], commId[%s], "
+            "ret[%d]",
             netLayer, communicator->GetId().c_str(), ret);
         return HCCL_E_NOT_FOUND; // 查询失败返回
     }

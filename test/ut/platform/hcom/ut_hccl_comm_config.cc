@@ -249,6 +249,80 @@ TEST_F(HcclCommConfigApplyTest, Ut_Apply_When_AlgoAndUdiFillEntireArrays_Expect_
     EXPECT_EQ(target_.GetConfigHcclAlgoStr(), std::string(HCCL_COMM_ALGO_MAX_LENGTH, 'A'));
 }
 
+TEST_F(HcclCommConfigApplyTest, Ut_Apply_When_RetryConfigValid_Expect_ParsedValues)
+{
+    ASSERT_EQ(strcpy_s(config_.hcclRetryEnable, sizeof(config_.hcclRetryEnable), "L0:1,L1:0,L2:1"), EOK);
+    ASSERT_EQ(
+        strcpy_s(config_.hcclRetryParams, sizeof(config_.hcclRetryParams), "MaxCnt:6,HoldTime:200,IntervalTime:300"),
+        EOK);
+
+    ASSERT_EQ(ApplyHcclCommConfig(&config_, target_, opMode_, 0), HCCL_SUCCESS);
+    EXPECT_TRUE(target_.GetConfigIntraServerRetryEnable());
+    EXPECT_FALSE(target_.GetConfigInterServerRetryEnable());
+    EXPECT_TRUE(target_.GetConfigInterSuperPodRetryEnable());
+    EXPECT_EQ(target_.GetConfigRetryMaxCnt(), 6U);
+    EXPECT_EQ(target_.GetConfigRetryHoldTime(), 200U);
+    EXPECT_EQ(target_.GetConfigRetryIntervalTime(), 300U);
+}
+
+TEST_F(HcclCommConfigApplyTest, Ut_Apply_When_RetryFieldsEmpty_Expect_PreviousValuesPreserved)
+{
+    ASSERT_EQ(target_.SetConfigIntraServerRetryEnable(true), HCCL_SUCCESS);
+    ASSERT_EQ(target_.SetConfigInterServerRetryEnable(false), HCCL_SUCCESS);
+    ASSERT_EQ(target_.SetConfigInterSuperPodRetryEnable(true), HCCL_SUCCESS);
+    ASSERT_EQ(target_.SetConfigRetryMaxCnt(7U), HCCL_SUCCESS);
+    ASSERT_EQ(target_.SetConfigRetryHoldTime(700U), HCCL_SUCCESS);
+    ASSERT_EQ(target_.SetConfigRetryIntervalTime(800U), HCCL_SUCCESS);
+
+    ASSERT_EQ(ApplyHcclCommConfig(&config_, target_, opMode_, 0), HCCL_SUCCESS);
+    EXPECT_TRUE(target_.GetConfigIntraServerRetryEnable());
+    EXPECT_FALSE(target_.GetConfigInterServerRetryEnable());
+    EXPECT_TRUE(target_.GetConfigInterSuperPodRetryEnable());
+    EXPECT_EQ(target_.GetConfigRetryMaxCnt(), 7U);
+    EXPECT_EQ(target_.GetConfigRetryHoldTime(), 700U);
+    EXPECT_EQ(target_.GetConfigRetryIntervalTime(), 800U);
+}
+
+TEST_F(HcclCommConfigApplyTest, Ut_Apply_When_RetryConfigInvalid_Expect_ParaWithoutPartialCommit)
+{
+    ASSERT_EQ(target_.SetConfigIntraServerRetryEnable(true), HCCL_SUCCESS);
+    ASSERT_EQ(target_.SetConfigInterServerRetryEnable(false), HCCL_SUCCESS);
+    ASSERT_EQ(target_.SetConfigInterSuperPodRetryEnable(true), HCCL_SUCCESS);
+    ASSERT_EQ(target_.SetConfigRetryMaxCnt(7U), HCCL_SUCCESS);
+    ASSERT_EQ(target_.SetConfigRetryHoldTime(700U), HCCL_SUCCESS);
+    ASSERT_EQ(target_.SetConfigRetryIntervalTime(800U), HCCL_SUCCESS);
+    const auto expectPreviousValues = [this]() {
+        EXPECT_TRUE(target_.GetConfigIntraServerRetryEnable());
+        EXPECT_FALSE(target_.GetConfigInterServerRetryEnable());
+        EXPECT_TRUE(target_.GetConfigInterSuperPodRetryEnable());
+        EXPECT_EQ(target_.GetConfigRetryMaxCnt(), 7U);
+        EXPECT_EQ(target_.GetConfigRetryHoldTime(), 700U);
+        EXPECT_EQ(target_.GetConfigRetryIntervalTime(), 800U);
+    };
+
+    ASSERT_EQ(strcpy_s(config_.hcclRetryEnable, sizeof(config_.hcclRetryEnable), "invalid"), EOK);
+    ASSERT_EQ(
+        strcpy_s(config_.hcclRetryParams, sizeof(config_.hcclRetryParams), "MaxCnt:6,HoldTime:200,IntervalTime:300"),
+        EOK);
+    EXPECT_EQ(ApplyHcclCommConfig(&config_, target_, opMode_, 0), HCCL_E_PARA);
+    expectPreviousValues();
+
+    ASSERT_EQ(strcpy_s(config_.hcclRetryEnable, sizeof(config_.hcclRetryEnable), "L0:0,L1:1,L2:0"), EOK);
+    ASSERT_EQ(strcpy_s(config_.hcclRetryParams, sizeof(config_.hcclRetryParams), "MaxCnt:invalid"), EOK);
+    EXPECT_EQ(ApplyHcclCommConfig(&config_, target_, opMode_, 0), HCCL_E_PARA);
+    expectPreviousValues();
+}
+
+TEST_F(HcclCommConfigApplyTest, Ut_Apply_When_RetryFieldsHaveNoTerminator_Expect_BoundedParseError)
+{
+    std::fill(std::begin(config_.hcclRetryEnable), std::end(config_.hcclRetryEnable), 'A');
+    EXPECT_EQ(ApplyHcclCommConfig(&config_, target_, opMode_, 0), HCCL_E_PARA);
+
+    std::fill(std::begin(config_.hcclRetryEnable), std::end(config_.hcclRetryEnable), '\0');
+    std::fill(std::begin(config_.hcclRetryParams), std::end(config_.hcclRetryParams), '2');
+    EXPECT_EQ(ApplyHcclCommConfig(&config_, target_, opMode_, 0), HCCL_E_PARA);
+}
+
 TEST_F(NetLayerSelectionLoadTest, Ut_Prepare_When_OldVersions_Expect_PreserveVersionAndFreezeSelection)
 {
     ASSERT_EQ(setenv(NET_LAYER_ENV_NAME, "not(0,0)", 1), 0);

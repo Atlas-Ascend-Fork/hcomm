@@ -119,6 +119,9 @@ target_include_directories(hccl_v2_utest PRIVATE
         ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/detect_connection_anomalies/
         ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/communicator/
         ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/config_mgr/
+        ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/op_retry
+        ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/op_retry/device
+        ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/op_retry/host
 
         ${HCCL_LLT_ROOT}/common/virtual_topo_stub/
         ${HCCL_LLT_ROOT}/ut/framework/topo/ranktable/

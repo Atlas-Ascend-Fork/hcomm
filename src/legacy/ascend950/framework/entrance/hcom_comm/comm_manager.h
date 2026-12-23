@@ -24,6 +24,7 @@
 #include "log.h"
 #include <hccl/hccl_types.h>
 #include "ccu_driver_handle.h"
+#include "root_info_detect_bridge.h"
 
 const u64 RANKTABLE_FILE_MAX_SIZE = 1024ULL * 1024 * 1024;
 #ifndef HCCL_HOST_DEVICE_ID_DEFINED
@@ -73,6 +74,13 @@ using HcclCommInfoV2 = struct HcclCommInfoCtxV2 {
     // HcclGetRootInfo 创建的 server detect 暂存于此
     std::map<std::string, std::shared_ptr<void>> pendingDetectMap;
     std::mutex pendingDetectMutex{};
+
+    // For A5 opretry
+    std::map<std::string, Hccl::RootInfoDetectBridge::DetectContext>
+        hcclCommRankInfoDetectRoot; // root/config.identifier -> rootDetectContext (rankInfoDetect client + server)
+    std::map<std::string, Hccl::RootInfoDetectBridge::DetectContext>
+        hcclCommRankInfoDetectAgent;  // root/config.identifier -> agentDetectContext (rankInfoDetect client)
+    std::mutex rankInfoDetectMutex{}; // 操作hcclCommRankInfoDetectRoot/Agent前加锁
 
     ~HcclCommInfoCtxV2()
     {

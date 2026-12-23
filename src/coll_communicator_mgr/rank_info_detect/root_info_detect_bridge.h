@@ -12,6 +12,9 @@
 #define HCOMM_ROOT_INFO_DETECT_BRIDGE_H
 
 #include <memory>
+#include <map>
+#include <mutex>
+#include <string>
 
 #include "hccl/hccl_types.h"
 #include "rank_table_info.h"
@@ -19,10 +22,14 @@
 
 #include <cstdint>
 
+namespace hcomm {
+struct CollCommConnections;
+} // namespace hcomm
+
 namespace Hccl {
 
 // 修改回调签名或表布局时同步升级。
-constexpr uint32_t ROOT_INFO_DETECT_BRIDGE_VERSION = 3;
+constexpr uint32_t ROOT_INFO_DETECT_BRIDGE_VERSION = 4;
 
 // 同一 HCOMM 包内的内部函数表，两端随包一起构建、更新；注册时校验版本和长度。
 // 链接方向为 hcomm -> hccl_v2：Register/Get 与槽位符号归属 hccl_v2；运行时回调方向为
@@ -45,12 +52,35 @@ struct RootInfoDetectBridge {
     using DetectRankTableScalableFunc = HcclResult (*)(
         u32 nRanks, u32 nRoot, const HcclRootInfo* rootInfoList, u32 rank, RankTableInfo& rankTable,
         DetectContext& detectContext);
+    // A5算子重执行的detect上下文仍由hccl_v2按设备持有，provider负责具体上下文管理和连接提取。
+    using DetectContextMap = std::map<std::string, DetectContext>;
+    using InsertDetectRootFunc = HcclResult (*)(
+        DetectContextMap& rootDetectContexts, std::mutex& detectContextMutex, const std::string& identifier,
+        DetectContext rootDetectContext);
+    using InsertDetectAgentFunc = HcclResult (*)(
+        DetectContextMap& rootDetectContexts, DetectContextMap& agentDetectContexts, std::mutex& detectContextMutex,
+        const std::string& identifier, DetectContext agentDetectContext);
+    using ReplaceDetectRootFunc = HcclResult (*)(
+        DetectContextMap& rootDetectContexts, std::mutex& detectContextMutex, const std::string& defaultIdentifier,
+        const std::string& identifier);
+    using GetCommConnectionsFunc = HcclResult (*)(
+        DetectContextMap& rootDetectContexts, DetectContextMap& agentDetectContexts, std::mutex& detectContextMutex,
+        const std::string& identifier, hcomm::CollCommConnections& commConnections);
+    using CloseCommConnectionsFunc = void (*)(
+        DetectContextMap& rootDetectContexts, DetectContextMap& agentDetectContexts, std::mutex& detectContextMutex,
+        const std::string& identifier);
 
     GetRootInfoFunc getRootInfo{nullptr};
     DetectRankTableFunc detectRankTable{nullptr};
     GetRootInfoWithDerivationFunc getRootInfoWithDerivation{nullptr};
     GetRootInfoScalableFunc getRootInfoScalable{nullptr};
     DetectRankTableScalableFunc detectRankTableScalable{nullptr};
+    // A5 AICPU算子重执行相关
+    InsertDetectRootFunc insertDetectRoot{nullptr};
+    InsertDetectAgentFunc insertDetectAgent{nullptr};
+    ReplaceDetectRootFunc replaceDetectRoot{nullptr};
+    GetCommConnectionsFunc getCommConnections{nullptr};
+    CloseCommConnectionsFunc closeCommConnections{nullptr};
 };
 
 // hcomm 加载时注册一次完整回调表；注册完成前查询返回 nullptr。
@@ -58,7 +88,6 @@ HcclResult RegisterRootInfoDetectBridge(const RootInfoDetectBridge& bridge, uint
 const RootInfoDetectBridge* GetRootInfoDetectBridge();
 // scalable 槽视角的查询：基础槽已注册且 scalable 两槽齐备才返回非空（旧 provider 返回 nullptr）。
 const RootInfoDetectBridge* GetRootInfoDetectBridgeScalable();
-
 } // namespace Hccl
 
 #endif // HCOMM_ROOT_INFO_DETECT_BRIDGE_H

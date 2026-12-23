@@ -161,6 +161,8 @@ public:
         = std::function<HcclResult(RankTableInfo&, std::string&, u32, std::chrono::steady_clock::time_point)>;
     HcclResult SetupScalable(u32 groupSize, const MeshMergeCallback& meshMergeCallback);
 
+    HcclResult GetServerConnections(std::map<u32, std::shared_ptr<Socket>>& connectSockets);
+
 private:
     std::map<u32, NetLayerCheckInfo> netLayerCheckInfos_{};
     u32 devPhyId_{0};

@@ -21,6 +21,11 @@
 #include "reduce_op.h"
 #include "dev_type.h"
 
+// include该文件使用hcomm::CollCommConnections用于A5 AICPU重执行
+// 注意: 由于当前A5通信域初始化依赖legacy部分的CommParams创建HcclCommunicator commV2,
+//     待通信域初始化legacy部分迁移后一并修改此处
+#include "op_retry_common_def.h"
+
 namespace Hccl {
 
 constexpr u8 MAX_SUB_COMM_DEPTH = 2;
@@ -38,6 +43,9 @@ public:
     bool devUsed{false};
     bool isWorldGroup{false};
     u8 commDepth{0}; // 0:world, 1:child, 2:grandchild
+
+    // 用于A5重执行
+    hcomm::CollCommConnections commConnections;
 
     CommParams(
         std::string commId, RankId myRank, u32 rankSize, RankId rankInParentComm, const DevType& devType,

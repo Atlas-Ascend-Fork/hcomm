@@ -15,6 +15,7 @@ set(src_list
     env_aicpu_task_cache_config.cc
     env_logic_superpod_config.cc
     env_net_layer_config.cc
+    env_op_retry_config.cc
     net_layer_config.cc
     env_ub_config.cc
     host_multi_qp_config.cc

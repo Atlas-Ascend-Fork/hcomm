@@ -554,4 +554,10 @@ void HcclCommunicator::GetLocalRankKeyInfo(LocalRankKeyInfo& out) const
     out.rootinfoDetail = pimpl->GetRootinfoDetailStr();
 }
 
+// A5算子重执行相关
+HcclResult HcclCommunicator::GetCommConnections(hcomm::CollCommConnections& commConnections)
+{
+    CHK_RET(pimpl->GetCommConnections(commConnections));
+    return HCCL_SUCCESS;
+}
 } // namespace Hccl

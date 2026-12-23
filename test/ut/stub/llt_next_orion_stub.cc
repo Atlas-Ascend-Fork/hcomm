@@ -1573,6 +1573,12 @@ const std::string& Hccl::HcclCommunicator::GetId() const
 
 u32 Hccl::HcclCommunicator::GetDeviceLogicId() const { return 0; }
 
+HcclResult Hccl::HcclCommunicator::GetCommConnections(hcomm::CollCommConnections& commConnections)
+{
+    commConnections = {};
+    return HCCL_SUCCESS;
+}
+
 HcclResult Hccl::HcclCommunicator::GetCclBufferSharedPtr(std::shared_ptr<Hccl::DevBuffer>& cclBuffer)
 {
     return HCCL_SUCCESS;

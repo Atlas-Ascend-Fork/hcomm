@@ -68,6 +68,8 @@ public:
     HcclResult WaitForNextBroadcast(RankTableInfo& rankTable, uint32_t expectedRankCount);
     u32 GetRootRankId() const { return rootRankId_; }
 
+    HcclResult GetClientConnection(std::shared_ptr<Socket>& socket);
+
 private:
     hccl::NetLayerSelection netLayerSelection_{};
     u32 localAvailableLayers_{0}; // 本rank选层前的可用网络层

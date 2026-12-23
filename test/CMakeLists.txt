@@ -330,6 +330,9 @@ set(UT_COMMON_INCLUDE_LIST
     ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/ns_recovery
     ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/profiling
     ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/profiling/aicpu
+    ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/op_retry
+    ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/op_retry/device
+    ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/op_retry/host
     ${HCCL_CODE_ROOT}/src/base_comm/dfx/aicpu
     ${HCCL_CODE_ROOT}/src/base_comm/dfx/aicpu/common
     ${HCCL_CODE_ROOT}/src/base_comm/dfx/esched_listener

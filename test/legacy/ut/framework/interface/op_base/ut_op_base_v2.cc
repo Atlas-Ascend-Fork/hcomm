@@ -63,6 +63,7 @@ bool g_detectHasSelection = false;
 
 HcclResult GetRootInfoForUt(HcclRootInfo* rootInfo, RootInfoDetectBridge::DetectContext& detectContext)
 {
+    (void)detectContext;
     if (g_getRootInfoResult != HCCL_SUCCESS) {
         return g_getRootInfoResult;
     }
@@ -105,6 +106,80 @@ HcclResult GetRootInfoWithDerivationForUt(
     return GetRootInfoForUt(rootInfo, detectContext);
 }
 
+HcclResult InsertDetectRootForUt(
+    RootInfoDetectBridge::DetectContextMap& rootDetectContexts, std::mutex& detectContextMutex,
+    const std::string& identifier, RootInfoDetectBridge::DetectContext rootDetectContext)
+{
+    std::lock_guard<std::mutex> lock(detectContextMutex);
+    auto it = rootDetectContexts.find(identifier);
+    if (it != rootDetectContexts.end()) {
+        rootDetectContexts.erase(it);
+    }
+    rootDetectContexts.insert({identifier, rootDetectContext});
+    return HCCL_SUCCESS;
+}
+
+HcclResult InsertDetectAgentForUt(
+    RootInfoDetectBridge::DetectContextMap& rootDetectContexts,
+    RootInfoDetectBridge::DetectContextMap& agentDetectContexts, std::mutex& detectContextMutex,
+    const std::string& identifier, RootInfoDetectBridge::DetectContext agentDetectContext)
+{
+    std::lock_guard<std::mutex> lock(detectContextMutex);
+    if (identifier == "ut_agent_insert_failure") {
+        return HCCL_E_NETWORK;
+    }
+    if (rootDetectContexts.find(identifier) != rootDetectContexts.end()) {
+        return HCCL_SUCCESS;
+    }
+    auto it = agentDetectContexts.find(identifier);
+    if (it != agentDetectContexts.end()) {
+        agentDetectContexts.erase(it);
+    }
+    agentDetectContexts.insert({identifier, agentDetectContext});
+    return HCCL_SUCCESS;
+}
+
+HcclResult ReplaceDetectRootForUt(
+    RootInfoDetectBridge::DetectContextMap& rootDetectContexts, std::mutex& detectContextMutex,
+    const std::string& defaultIdentifier, const std::string& identifier)
+{
+    std::lock_guard<std::mutex> lock(detectContextMutex);
+    auto it = rootDetectContexts.find(defaultIdentifier);
+    if (defaultIdentifier != identifier && it != rootDetectContexts.end()) {
+        rootDetectContexts.insert({identifier, it->second});
+        if (identifier == "ut_root_rename_failure") {
+            return HCCL_E_NETWORK;
+        }
+        rootDetectContexts.erase(it);
+    }
+    return HCCL_SUCCESS;
+}
+
+HcclResult GetCommConnectionsForUt(
+    RootInfoDetectBridge::DetectContextMap& rootDetectContexts,
+    RootInfoDetectBridge::DetectContextMap& agentDetectContexts, std::mutex& detectContextMutex,
+    const std::string& identifier, hcomm::CollCommConnections& commConnections)
+{
+    (void)agentDetectContexts;
+    std::lock_guard<std::mutex> lock(detectContextMutex);
+    // UT只需保持isRoot和上下文表语义。
+    commConnections.isRoot = rootDetectContexts.find(identifier) != rootDetectContexts.end();
+    if (identifier == "ut_detect_get_connections_failure" || identifier == "ut_detect_config_connection_failure") {
+        return HCCL_E_NETWORK;
+    }
+    return HCCL_SUCCESS;
+}
+
+void CloseCommConnectionsForUt(
+    RootInfoDetectBridge::DetectContextMap& rootDetectContexts,
+    RootInfoDetectBridge::DetectContextMap& agentDetectContexts, std::mutex& detectContextMutex,
+    const std::string& identifier)
+{
+    std::lock_guard<std::mutex> lock(detectContextMutex);
+    agentDetectContexts.erase(identifier);
+    rootDetectContexts.erase(identifier);
+}
+
 } // namespace
 
 class OpbaseTestV2 : public testing::Test {
@@ -116,6 +191,11 @@ protected:
         bridge.getRootInfo = GetRootInfoForUt;
         bridge.detectRankTable = DetectRankTableForUt;
         bridge.getRootInfoWithDerivation = GetRootInfoWithDerivationForUt;
+        bridge.insertDetectRoot = InsertDetectRootForUt;
+        bridge.insertDetectAgent = InsertDetectAgentForUt;
+        bridge.replaceDetectRoot = ReplaceDetectRootForUt;
+        bridge.getCommConnections = GetCommConnectionsForUt;
+        bridge.closeCommConnections = CloseCommConnectionsForUt;
         ASSERT_EQ(RegisterRootInfoDetectBridge(bridge, ROOT_INFO_DETECT_BRIDGE_VERSION, sizeof(bridge)), HCCL_SUCCESS);
     }
 
@@ -597,8 +677,24 @@ void PrepareCommConfig(
     uint32_t hcclDeterministic = 1, uint32_t hcclOpExpansionMode = 0)
 {
     config.hcclBufferSize = hcclBufferSize;
-    std::strncpy(config.hcclCommName, worldgroup.c_str(), worldgroup.size() + 1);
-    std::strncpy(config.reserved, worldgroup.c_str(), worldgroup.size() + 1);
+    const size_t worldgroupSize = worldgroup.size() + 1;
+    size_t commNameCopySize = worldgroupSize;
+    if (commNameCopySize > sizeof(config.hcclCommName)) {
+        commNameCopySize = sizeof(config.hcclCommName);
+    }
+    std::strncpy(config.hcclCommName, worldgroup.c_str(), commNameCopySize);
+    if (worldgroupSize > sizeof(config.hcclCommName)) {
+        config.hcclCommName[sizeof(config.hcclCommName) - 1] = '\0';
+    }
+
+    size_t reservedCopySize = worldgroupSize;
+    if (reservedCopySize > sizeof(config.reserved)) {
+        reservedCopySize = sizeof(config.reserved);
+    }
+    std::strncpy(config.reserved, worldgroup.c_str(), reservedCopySize);
+    if (worldgroupSize > sizeof(config.reserved)) {
+        config.reserved[sizeof(config.reserved) - 1] = '\0';
+    }
     config.hcclDeterministic = hcclDeterministic;
     config.hcclOpExpansionMode = hcclOpExpansionMode;
     std::strncpy(config.hcclUdi, worldgroup.c_str(), worldgroup.size() + 1);
@@ -2782,6 +2878,14 @@ TEST_F(OpbaseTestV2, Ut_HcclGetRootInfoV2_When_NoNeedInput_Expect_Return_HCCL_SU
     EXPECT_EQ(HcclGetRootInfoV2(&rootInfo), HCCL_SUCCESS);
 }
 
+TEST_F(OpbaseTestV2, Ut_HcclGetRootInfoV2_When_CallSingletonsFails_Expect_ProviderNotCalled)
+{
+    MOCKER(CallSingletons).stubs().will(returnValue(HCCL_E_RUNTIME));
+    MOCKER(GetRootInfoForUt).expects(never());
+    HcclRootInfo rootInfo{};
+    EXPECT_EQ(HcclGetRootInfoV2(&rootInfo), HCCL_E_RUNTIME);
+}
+
 TEST_F(OpbaseTestV2, Ut_HcclGetRootInfoV2_When_ProviderFails_Expect_Return_HCCL_E_INTERNAL)
 {
     g_getRootInfoResult = HCCL_E_INTERNAL;
@@ -2934,6 +3038,80 @@ TEST_F(OpbaseTestV2, Ut_HcclCommInitRootInfoConfigV2_When_CommNameDiffersFromRoo
     commInfo.pendingDetectMap.clear();
 }
 
+TEST_F(OpbaseTestV2, GetCommConnectionsReturnsIndependentSnapshotOfRootConnections)
+{
+    CommParams params{};
+    params.commConnections.isRoot = true;
+    params.commConnections.serverConnections.emplace(3, nullptr);
+    HcclCommunicator comm(params);
+    MOCKER(HrtGetDevice).stubs().with(outBound(0)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(HrtGetDevicePhyIdByUserDevId)
+        .stubs()
+        .with(mockcpp::any(), outBound(static_cast<Hccl::DevId>(0)))
+        .will(returnValue(HCCL_SUCCESS));
+    comm.pimpl->InitCommonData(params);
+    hcomm::CollCommConnections snapshot;
+    ASSERT_EQ(comm.GetCommConnections(snapshot), HCCL_SUCCESS);
+    EXPECT_TRUE(snapshot.isRoot);
+    ASSERT_EQ(snapshot.serverConnections.erase(3), 1U);
+    ASSERT_EQ(comm.GetCommConnections(snapshot), HCCL_SUCCESS);
+    EXPECT_EQ(snapshot.serverConnections.count(3), 1U);
+}
+
+TEST_F(OpbaseTestV2, Ut_RootInfoInitRollsBackPartialDetectRegistration)
+{
+    MOCKER(HrtGetDeviceType)
+        .stubs()
+        .with(outBound((Hccl::DevType)Hccl::DevType::DEV_TYPE_950))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER(HrtGetDeviceCount).stubs().with(outBound(1u)).will(returnValue(HCCL_SUCCESS));
+    g_keepDetectContextForUt = true;
+
+    struct FailureCase {
+        bool withConfig;
+        std::string rootId;
+        std::string commName;
+    };
+    const FailureCase cases[] = {
+        {false, "ut_detect_get_connections_failure", "ut_detect_get_connections_failure"},
+        {true, "ut_detect_root_before_rename", "ut_detect_config_connection_failure"},
+        {false, "ut_agent_insert_failure", "ut_agent_insert_failure"},
+        {true, "ut_detect_root_before_rename", "ut_agent_insert_failure"},
+        {true, "ut_detect_root_before_rename", "ut_root_rename_failure"},
+    };
+    for (const auto& [withConfig, rootId, commName] : cases) {
+        SCOPED_TRACE(rootId + " -> " + commName);
+        HcclRootHandleV2 handle{};
+        ASSERT_LT(rootId.size(), sizeof(handle.identifier));
+        std::memcpy(handle.identifier, rootId.c_str(), rootId.size() + 1);
+        handle.listenPort = 60001;
+        HcclRootInfo rootInfo{};
+        std::memcpy(rootInfo.internal, &handle, sizeof(handle));
+        HcclCommInfoV2& commInfo = ::GetCommInfoV2();
+        auto detect = std::make_shared<int>(1);
+        commInfo.pendingDetectMap[rootId] = detect;
+        commInfo.hcclCommRankInfoDetectRoot[rootId] = detect;
+
+        HcclComm comm = nullptr;
+        HcclResult ret;
+        if (withConfig) {
+            HcclCommConfig config{};
+            PrepareCommConfig(config, 200, commName, 1, 0);
+            ret = HcclCommInitRootInfoConfigV2(2, &rootInfo, 0, &config, &comm);
+        } else {
+            std::string identifier;
+            ret = HcclCommInitRootInfoV2(2, &rootInfo, 0, &comm, identifier);
+        }
+        EXPECT_EQ(ret, HCCL_E_NETWORK);
+        EXPECT_EQ(comm, nullptr);
+        EXPECT_EQ(commInfo.hcclCommRankInfoDetectRoot.erase(rootId), 0U);
+        EXPECT_EQ(commInfo.hcclCommRankInfoDetectRoot.erase(commName), 0U);
+        EXPECT_EQ(commInfo.hcclCommRankInfoDetectAgent.erase(commName), 0U);
+        EXPECT_EQ(commInfo.pendingDetectMap.erase(rootId), 0U);
+        EXPECT_EQ(commInfo.pendingDetectMap.erase(commName), 0U);
+    }
+}
+
 TEST_F(OpbaseTestV2, Ut_HcclCommInitRootInfoConfigV2_When_NotSetBufSize_Expect_Return_HCCL_SUCCESS)
 {
     // when
@@ -3043,7 +3221,7 @@ void stub_RptInputErr_capture(std::string error_code, std::vector<std::string> k
 // 公共接口无法触达, 此处声明用于直接测试
 HcclResult CreateCommConfigRootInfo(
     uint32_t rank, const HcclCommConfig* config, const std::string& identifier, const RankTableInfo& ranktable,
-    HcclComm* comm);
+    HcclComm* comm, bool isNonRetryableComm);
 HcclResult CreateCommConfig(uint32_t rank, HcclCommConfig* config, HcclComm* comm, std::string& ranktable);
 
 TEST_F(OpbaseTestV2, Ut_CreateCommConfig_When_OldFrozenSelection_Expect_PreservePolicyAndVersion)
@@ -3075,7 +3253,7 @@ TEST_F(OpbaseTestV2, Ut_CreateCommConfig_When_OldFrozenSelection_Expect_Preserve
         HcclComm comm = nullptr;
         std::string ranktable;
         ASSERT_EQ(
-            rootInfo ? CreateCommConfigRootInfo(0, &config, config.hcclCommName, RankTableInfo{}, &comm) :
+            rootInfo ? CreateCommConfigRootInfo(0, &config, config.hcclCommName, RankTableInfo{}, &comm, false) :
                        CreateCommConfig(0, &config, &comm, ranktable),
             HCCL_SUCCESS);
         ASSERT_NE(comm, nullptr);
@@ -3188,7 +3366,9 @@ TEST_F(OpbaseTestV2, Ut_CreateCommConfigRootInfo_When_DuplicateCreation_Expect_R
     HcclCommConfigInit(&config);
     HcclComm comm{};
     g_dupRptErrorCode.clear();
-    EXPECT_EQ(CreateCommConfigRootInfo(rank, &config, dupIdentifier, RankTableInfo{}, &comm), HCCL_E_PARA);
+    EXPECT_EQ(
+        CreateCommConfigRootInfo(rank, &config, dupIdentifier, RankTableInfo{}, &comm, /*isNonRetryableComm=*/false),
+        HCCL_E_PARA);
     EXPECT_EQ(g_dupRptErrorCode, "EI0003");
     ASSERT_EQ(g_dupRptValues.size(), 4); // ccl_op/value/parameter/expect
     EXPECT_EQ(g_dupRptValues[0], "HcclCommInitRootInfo");

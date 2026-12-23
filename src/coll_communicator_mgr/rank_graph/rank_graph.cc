@@ -446,20 +446,20 @@ HcclResult RankGraphV1::GetInstTopoTypeByNetLayer(uint32_t netLayer, CommTopo* t
     }
     DevType deviceType = topoAttr_.deviceType;
     if (deviceType == DevType::DEV_TYPE_910_93) {
-        if (netLayer == static_cast<uint32_t>(HcclNetLayerlevel::HCCL_NetLayer_L0)) {
+        if (netLayer == static_cast<uint32_t>(HcclNetLayerLevel::HCCL_NET_LAYER_L0)) {
             *topoType = CommTopo::COMM_TOPO_910_93;
-        } else if ((netLayer == static_cast<uint32_t>(HcclNetLayerlevel::HCCL_NetLayer_L1)
-                    || (netLayer == static_cast<uint32_t>(HcclNetLayerlevel::HCCL_NetLayer_L2)))) {
+        } else if ((netLayer == static_cast<uint32_t>(HcclNetLayerLevel::HCCL_NET_LAYER_L1)
+                    || (netLayer == static_cast<uint32_t>(HcclNetLayerLevel::HCCL_NET_LAYER_L2)))) {
             *topoType = CommTopo::COMM_TOPO_CLOS;
         }
     } else if (deviceType == DevType::DEV_TYPE_910B || deviceType == DevType::DEV_TYPE_910) {
-        if (netLayer == static_cast<uint32_t>(HcclNetLayerlevel::HCCL_NetLayer_L0)) {
+        if (netLayer == static_cast<uint32_t>(HcclNetLayerLevel::HCCL_NET_LAYER_L0)) {
             *topoType = CommTopo::COMM_TOPO_1DMESH;
-        } else if (netLayer == static_cast<uint32_t>(HcclNetLayerlevel::HCCL_NetLayer_L1)) {
+        } else if (netLayer == static_cast<uint32_t>(HcclNetLayerLevel::HCCL_NET_LAYER_L1)) {
             *topoType = CommTopo::COMM_TOPO_CLOS;
         }
     } else if (deviceType == DevType::DEV_TYPE_310P3) {
-        if (netLayer == static_cast<uint32_t>(HcclNetLayerlevel::HCCL_NetLayer_L0)) {
+        if (netLayer == static_cast<uint32_t>(HcclNetLayerLevel::HCCL_NET_LAYER_L0)) {
             *topoType = CommTopo::COMM_TOPO_310P;
         }
     }
@@ -580,7 +580,7 @@ std::vector<const RankInfo_t*> RankGraphV1::GetRanksInTopoInst(uint32_t netLayer
     if (netLayer >= netLayer_.size()) {
         return ranks;
     }
-    if (netLayer == static_cast<uint32_t>(HcclNetLayerlevel::HCCL_NetLayer_L0)) {
+    if (netLayer == static_cast<uint32_t>(HcclNetLayerLevel::HCCL_NET_LAYER_L0)) {
         auto it = serverToRank_.find(topoInstId);
         if (it == serverToRank_.end()) {
             return ranks;
@@ -1010,7 +1010,7 @@ HcclResult RankGraphV1::InitSuperPodRankInfo()
 HcclResult RankGraphV1::InitNetLayer()
 {
     netLayer_.clear();
-    netLayer_.push_back(static_cast<uint32_t>(HcclNetLayerlevel::HCCL_NetLayer_L0));
+    netLayer_.push_back(static_cast<uint32_t>(HcclNetLayerLevel::HCCL_NET_LAYER_L0));
 
     u32 serverIdx = rankData_.serverIdx;
     auto rankVec = serverToRank_.find(serverIdx);
@@ -1022,17 +1022,17 @@ HcclResult RankGraphV1::InitNetLayer()
     for (auto iter : serverToRank_[serverIdx]) {
         rankListTmp.push_back(iter.userRank);
     }
-    rankList_.insert({static_cast<uint32_t>(HcclNetLayerlevel::HCCL_NetLayer_L0), rankListTmp});
+    rankList_.insert({static_cast<uint32_t>(HcclNetLayerLevel::HCCL_NET_LAYER_L0), rankListTmp});
 
     std::vector<u32> rankSizeListTmp;
     for (auto iter : serverToRank_) {
         rankSizeListTmp.push_back(iter.second.size());
     }
-    rankSizeList_.insert({static_cast<uint32_t>(HcclNetLayerlevel::HCCL_NetLayer_L0), rankSizeListTmp});
+    rankSizeList_.insert({static_cast<uint32_t>(HcclNetLayerLevel::HCCL_NET_LAYER_L0), rankSizeListTmp});
 
     DevType deviceType = topoAttr_.deviceType;
     if (serverToRank_.size() > 1) {
-        netLayer_.push_back(static_cast<uint32_t>(HcclNetLayerlevel::HCCL_NetLayer_L1));
+        netLayer_.push_back(static_cast<uint32_t>(HcclNetLayerLevel::HCCL_NET_LAYER_L1));
         if (deviceType == DevType::DEV_TYPE_910B || deviceType == DevType::DEV_TYPE_910) {
             std::vector<u32> rankListTmp1;
             for (auto& pair : serverToRank_) {
@@ -1040,9 +1040,9 @@ HcclResult RankGraphV1::InitNetLayer()
                     rankListTmp1.push_back(iter.userRank);
                 }
             }
-            rankList_.insert({static_cast<uint32_t>(HcclNetLayerlevel::HCCL_NetLayer_L1), rankListTmp1});
+            rankList_.insert({static_cast<uint32_t>(HcclNetLayerLevel::HCCL_NET_LAYER_L1), rankListTmp1});
             rankSizeList_.insert(
-                {static_cast<uint32_t>(HcclNetLayerlevel::HCCL_NetLayer_L1), {topoAttr_.userRankSize}});
+                {static_cast<uint32_t>(HcclNetLayerLevel::HCCL_NET_LAYER_L1), {topoAttr_.userRankSize}});
         } else if (deviceType == DevType::DEV_TYPE_910_93) {
             auto it = superPodToRank_.find(rankData_.superPodIdx);
             if (it == superPodToRank_.end()) {
@@ -1058,21 +1058,21 @@ HcclResult RankGraphV1::InitNetLayer()
             for (auto iter : superPodToRank_) {
                 rankSizeListTmp1.push_back(iter.second.size());
             }
-            rankList_.insert({static_cast<uint32_t>(HcclNetLayerlevel::HCCL_NetLayer_L1), rankListTmp1});
-            rankSizeList_.insert({static_cast<uint32_t>(HcclNetLayerlevel::HCCL_NetLayer_L1), rankSizeListTmp1});
+            rankList_.insert({static_cast<uint32_t>(HcclNetLayerLevel::HCCL_NET_LAYER_L1), rankListTmp1});
+            rankSizeList_.insert({static_cast<uint32_t>(HcclNetLayerLevel::HCCL_NET_LAYER_L1), rankSizeListTmp1});
         }
     }
 
     if (deviceType == DevType::DEV_TYPE_910_93 && superPodToRank_.size() > 1) {
-        netLayer_.push_back(static_cast<uint32_t>(HcclNetLayerlevel::HCCL_NetLayer_L2));
+        netLayer_.push_back(static_cast<uint32_t>(HcclNetLayerLevel::HCCL_NET_LAYER_L2));
         std::vector<u32> rankListTmp2;
         for (const auto& pair : superPodToRank_) {
             for (auto iter : pair.second) {
                 rankListTmp2.push_back(iter.userRank);
             }
         }
-        rankList_.insert({static_cast<uint32_t>(HcclNetLayerlevel::HCCL_NetLayer_L2), rankListTmp2});
-        rankSizeList_.insert({static_cast<uint32_t>(HcclNetLayerlevel::HCCL_NetLayer_L2), {topoAttr_.userRankSize}});
+        rankList_.insert({static_cast<uint32_t>(HcclNetLayerLevel::HCCL_NET_LAYER_L2), rankListTmp2});
+        rankSizeList_.insert({static_cast<uint32_t>(HcclNetLayerLevel::HCCL_NET_LAYER_L2), {topoAttr_.userRankSize}});
     }
     return HCCL_SUCCESS;
 }

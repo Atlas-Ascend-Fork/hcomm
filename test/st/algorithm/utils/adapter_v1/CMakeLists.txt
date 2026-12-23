@@ -100,6 +100,9 @@ target_include_directories(hccl_alg_adaption PRIVATE
     ${ASCEND_CANN_INCLUDE_LIST}
     ${CMAKE_SOURCE_DIR}/test/legacy/depends/toolchain/
     ${HCOMM_DIR}/test/stub/depends/pkg_inc/base
+    ${HCOMM_DIR}/src/coll_communicator_mgr/dfx/op_retry
+    ${HCOMM_DIR}/src/coll_communicator_mgr/dfx/op_retry/device
+    ${HCOMM_DIR}/src/coll_communicator_mgr/dfx/op_retry/host
 )
 
 target_compile_definitions(hccl_alg_adaption PRIVATE

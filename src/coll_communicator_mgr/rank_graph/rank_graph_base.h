@@ -50,6 +50,7 @@ public:
     {
         return HCCL_E_NOT_SUPPORT;
     };
+    virtual HcclResult GetTopoInstsByLayer(uint32_t netLayer, uint32_t** topoInsts, uint32_t* topoInstNum) = 0;
     virtual HcclResult GetRankGraphInfo(GraphType type, void** graph, uint32_t* len) = 0;
     virtual HcclResult
     GetLinks(uint32_t netLayer, uint32_t srcRank, uint32_t dstRank, CommLink** linkList, uint32_t* listSize)
@@ -71,6 +72,10 @@ public:
     }
     virtual HcclResult GetInstSizeListByNetLayer(uint32_t netLayer, uint32_t** instSizeList, uint32_t* listSize) = 0;
     virtual HcclResult GetDeviceId(uint32_t rankId, uint32_t* deviceId) = 0;
+    virtual HcclResult GetEndpointNum(uint32_t netLayer, uint32_t topoInstId, uint32_t* num) = 0;
+    virtual HcclResult
+    GetEndpointDesc(uint32_t netLayer, uint32_t topoInstId, uint32_t* descNum, EndpointDesc* endpointDesc)
+        = 0;
     virtual HcclResult GetEndpointInfo(
         uint32_t rankId, const EndpointDesc* endPointDesc, EndpointAttr endpointAttr, uint32_t infoLen, void* info)
         = 0;
@@ -90,6 +95,9 @@ public:
     {
         return HCCL_E_NOT_SUPPORT;
     }
+
+    // 判断是否配置了逻辑跨超节点
+    virtual bool IsInterLogicSuperPod() const { return false; }
 };
 } // namespace hccl
 #endif

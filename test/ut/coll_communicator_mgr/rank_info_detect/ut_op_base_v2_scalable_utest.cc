@@ -143,7 +143,7 @@ TEST_F(ScalableV2EntryTest, Ut_HcclCommInitRootInfoScalableV2_When_ValidParamsBu
 // op_base_v2.cc 内部接口（未在头文件中声明）：声明用于成功路径打桩。
 HcclResult CreateCommConfigRootInfo(
     uint32_t rank, const HcclCommConfig* config, const std::string& identifier, const RankTableInfo& ranktable,
-    HcclComm* comm);
+    HcclComm* comm, bool isNonRetryableComm);
 
 // Ut_HcclGetRootInfoScalableV2_When_BridgeSlotReady_Return_Success：
 // scalable 槽已注册时 Get 入口成功委派 provider，并透传 provider 写入的 handle。

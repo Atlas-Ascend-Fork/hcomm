@@ -14,6 +14,7 @@
 #include <mutex>
 
 #include "acl/acl_rt.h"
+#include "dfx/op_retry/op_retry_common_def.h"
 #include "hccl_common_v2.h"
 #include "log.h"
 #include "orion_adapter_rts.h"
@@ -338,9 +339,144 @@ namespace {
         return GetRootInfoInternal(rootInfo, topParentId, generationIndex, detectContext);
     }
 
+    HcclResult InsertDetectRootImpl(
+        RootInfoDetectBridge::DetectContextMap& rootDetectContexts, std::mutex& detectContextMutex,
+        const std::string& identifier, RootInfoDetectBridge::DetectContext rootDetectContext)
+    {
+        // 保存root rank下client和server socket信息用于A5算子重执行；重执行约束校验在CollComm。
+        std::lock_guard<std::mutex> lock(detectContextMutex);
+
+        // 每次HcclCommDestoryV2均会清理遗留的detectRoot，理论上不会出现重复插入。
+        auto it = rootDetectContexts.find(identifier);
+        if (UNLIKELY(it != rootDetectContexts.end())) {
+            HCCL_RUN_WARNING(
+                "[%s] rankInfoDetectRoot already exists for identifier[%s] -> erase it.", __func__, identifier.c_str());
+            rootDetectContexts.erase(it);
+        }
+
+        EXCEPTION_CATCH(rootDetectContexts.insert({identifier, rootDetectContext}), return HCCL_E_MEMORY);
+        HCCL_RUN_INFO("[InsertDetectRootImpl] insert rankInfoDetectRoot, identifier[%s]", identifier.c_str());
+        return HCCL_SUCCESS;
+    }
+
+    HcclResult InsertDetectAgentImpl(
+        RootInfoDetectBridge::DetectContextMap& rootDetectContexts,
+        RootInfoDetectBridge::DetectContextMap& agentDetectContexts, std::mutex& detectContextMutex,
+        const std::string& identifier, RootInfoDetectBridge::DetectContext agentDetectContext)
+    {
+        // 保存agent rank下client socket用于A5算子重执行；重执行约束校验在CollComm。
+        std::lock_guard<std::mutex> lock(detectContextMutex);
+
+        // RankInfoDetect root包含client和server sockets，无需重复记录agent。
+        if (rootDetectContexts.find(identifier) != rootDetectContexts.end()) {
+            HCCL_RUN_INFO(
+                "[InsertDetectAgentImpl] root rank's rankInfoDetect already exists, identifier[%s]",
+                identifier.c_str());
+            return HCCL_SUCCESS;
+        }
+
+        auto it = agentDetectContexts.find(identifier);
+        if (UNLIKELY(it != agentDetectContexts.end())) {
+            HCCL_RUN_WARNING(
+                "[%s] rankInfoDetectAgent already exists for identifier[%s] -> erase it.", __func__,
+                identifier.c_str());
+            agentDetectContexts.erase(it);
+        }
+
+        EXCEPTION_CATCH(agentDetectContexts.insert({identifier, agentDetectContext}), return HCCL_E_MEMORY);
+        HCCL_RUN_INFO("[InsertDetectAgentImpl] insert rankInfoDetectAgent, identifier[%s]", identifier.c_str());
+        return HCCL_SUCCESS;
+    }
+
+    HcclResult ReplaceDetectRootImpl(
+        RootInfoDetectBridge::DetectContextMap& rootDetectContexts, std::mutex& detectContextMutex,
+        const std::string& defaultIdentifier, const std::string& identifier)
+    {
+        // 更新detectRoot对应的通信域名：defaultIdentifier -> identifier。
+        // 不同通信域使用独立的defaultIdentifier，不会出现替换后其他通信域误判rootExist的情况。
+        bool rootKeyReplaced = false;
+        {
+            std::lock_guard<std::mutex> lock(detectContextMutex);
+            bool rootExist = rootDetectContexts.find(defaultIdentifier) != rootDetectContexts.end();
+            if (defaultIdentifier.compare(identifier) != 0 && rootExist) {
+                EXCEPTION_CATCH(
+                    rootDetectContexts.insert({identifier, rootDetectContexts[defaultIdentifier]}),
+                    return HCCL_E_MEMORY);
+                EXCEPTION_CATCH(rootDetectContexts.erase(defaultIdentifier), return HCCL_E_MEMORY);
+                rootKeyReplaced = true;
+            }
+        }
+        if (rootKeyReplaced) {
+            HCCL_RUN_INFO(
+                "[ReplaceDetectRootImpl] replace key of rankDetectRoot from [%s] to [%s]", defaultIdentifier.c_str(),
+                identifier.c_str());
+        }
+        return HCCL_SUCCESS;
+    }
+
+    HcclResult GetCommConnectionsImpl(
+        RootInfoDetectBridge::DetectContextMap& rootDetectContexts,
+        RootInfoDetectBridge::DetectContextMap& agentDetectContexts, std::mutex& detectContextMutex,
+        const std::string& identifier, hcomm::CollCommConnections& commConnections)
+    {
+        RootInfoDetectBridge::DetectContext rootDetectContext;
+        RootInfoDetectBridge::DetectContext agentDetectContext;
+        bool rootExist = false;
+        bool agentExist = false;
+        {
+            std::lock_guard<std::mutex> lock(detectContextMutex);
+            auto iterRoot = rootDetectContexts.find(identifier);
+            rootExist = iterRoot != rootDetectContexts.end();
+            if (rootExist) {
+                rootDetectContext = iterRoot->second;
+            } else {
+                // root rank的client和server都在rootDetectContext中，无对应agentDetectContext。
+                auto iterAgent = agentDetectContexts.find(identifier);
+                agentExist = iterAgent != agentDetectContexts.end();
+                if (agentExist) {
+                    agentDetectContext = iterAgent->second;
+                }
+            }
+        }
+
+        // scalable模式未保存detectContext；CollComm后续会校验重执行约束并关闭重执行。
+        commConnections.isRoot = rootExist;
+        if (rootExist) {
+            auto rankInfoDetectRoot = std::static_pointer_cast<RankInfoDetect>(rootDetectContext);
+            CHK_RET(rankInfoDetectRoot->GetServerConnections(commConnections.serverConnections));
+            CHK_RET(rankInfoDetectRoot->GetAgentConnection(commConnections.agentConnection));
+        } else if (agentExist) {
+            auto rankInfoDetectAgent = std::static_pointer_cast<RankInfoDetect>(agentDetectContext);
+            CHK_RET(rankInfoDetectAgent->GetAgentConnection(commConnections.agentConnection));
+        }
+        HCCL_RUN_INFO(
+            "[GetCommConnectionsImpl] get comm connections successfully, identifier[%s] rootExist[%d] "
+            "agentExist[%d]",
+            identifier.c_str(), rootExist, agentExist);
+        return HCCL_SUCCESS;
+    }
+
+    void CloseCommConnectionsImpl(
+        RootInfoDetectBridge::DetectContextMap& rootDetectContexts,
+        RootInfoDetectBridge::DetectContextMap& agentDetectContexts, std::mutex& detectContextMutex,
+        const std::string& identifier)
+    {
+        // 只有通信域初始化失败路径或者通信域销毁时才会调用, 打印run info避免RankInfoDetect析构过程core缺少日志定位
+        HCCL_RUN_INFO("[CloseCommConnectionsImpl] start to close comm connections, identifier[%s]", identifier.c_str());
+        {
+            std::lock_guard<std::mutex> lock(detectContextMutex);
+            EXCEPTION_CATCH(agentDetectContexts.erase(identifier), return);
+            EXCEPTION_CATCH(rootDetectContexts.erase(identifier), return);
+        }
+        HCCL_RUN_INFO(
+            "[CloseCommConnectionsImpl] close comm connections successfully, identifier[%s]", identifier.c_str());
+    }
+
     const RootInfoDetectBridge ROOT_INFO_DETECT_BRIDGE
-        = {GetRootInfoImpl, DetectRankTableImpl, GetRootInfoWithDerivationImpl, GetRootInfoScalableImpl,
-           DetectRankTableScalableImpl};
+        = {GetRootInfoImpl,         DetectRankTableImpl,         GetRootInfoWithDerivationImpl,
+           GetRootInfoScalableImpl, DetectRankTableScalableImpl, InsertDetectRootImpl,
+           InsertDetectAgentImpl,   ReplaceDetectRootImpl,       GetCommConnectionsImpl,
+           CloseCommConnectionsImpl};
 
     // hcomm 链接 hccl_v2，并在自身装载阶段将 provider 回调注册到 hccl_v2 的槽位。
     // 这样兼容入口保持原符号不变，同时不再直接依赖 RankInfoDetect 实现类。

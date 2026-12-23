@@ -33,10 +33,13 @@ HcclResult RegisterRootInfoDetectBridge(const RootInfoDetectBridge& bridge, uint
             ROOT_INFO_DETECT_BRIDGE_VERSION, sizeof(RootInfoDetectBridge)),
         HCCL_E_NOT_SUPPORT);
     // 只发布完整回调表，避免兼容入口读取到部分可用的 bridge。
-    if (bridge.getRootInfo == nullptr || bridge.detectRankTable == nullptr) {
+    if (bridge.getRootInfo == nullptr || bridge.detectRankTable == nullptr || bridge.insertDetectRoot == nullptr
+        || bridge.insertDetectAgent == nullptr || bridge.replaceDetectRoot == nullptr
+        || bridge.getCommConnections == nullptr || bridge.closeCommConnections == nullptr) {
         HCCL_ERROR("[%s] RootInfoDetect bridge callbacks are incomplete.", __func__);
         return HCCL_E_PTR;
     }
+    // scalable 两槽为可选追加槽：仅要求"同时为空或同时非空"
     if ((bridge.getRootInfoScalable == nullptr) != (bridge.detectRankTableScalable == nullptr)) {
         HCCL_ERROR("[%s] scalable slots must be registered in pair.", __func__);
         return HCCL_E_PTR;
@@ -54,7 +57,9 @@ HcclResult RegisterRootInfoDetectBridge(const RootInfoDetectBridge& bridge, uint
 const RootInfoDetectBridge* GetRootInfoDetectBridge()
 {
     const auto& bridge = BridgeSlot();
-    if (bridge.getRootInfo == nullptr || bridge.detectRankTable == nullptr) {
+    if (bridge.getRootInfo == nullptr || bridge.detectRankTable == nullptr || bridge.insertDetectRoot == nullptr
+        || bridge.insertDetectAgent == nullptr || bridge.replaceDetectRoot == nullptr
+        || bridge.getCommConnections == nullptr || bridge.closeCommConnections == nullptr) {
         return nullptr;
     }
     return &bridge;

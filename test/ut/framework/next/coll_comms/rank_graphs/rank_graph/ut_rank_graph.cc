@@ -514,6 +514,20 @@ TEST_F(RankGraphTest, ut_IsSymmetric_When_Normal_Expect_SUCCESS)
     EXPECT_THROW(rankGraph->IsSymmetric(3), NullPtrException);
 }
 
+TEST_F(RankGraphTest, IsInterLogicSuperPodChecksLogicalGroupIds)
+{
+    hccl::RankGraphV2 empty(nullptr);
+    EXPECT_FALSE(empty.IsInterLogicSuperPod());
+
+    RankGraph rankGraph(myRank);
+    hccl::RankGraphV2 graph(&rankGraph);
+    EXPECT_FALSE(graph.IsInterLogicSuperPod());
+    rankGraph.SetLogicSuperPodSplit(1, {{0, "group0"}, {1, "group0"}});
+    EXPECT_FALSE(graph.IsInterLogicSuperPod());
+    rankGraph.SetLogicSuperPodSplit(1, {{0, "group0"}, {1, "group1"}});
+    EXPECT_TRUE(graph.IsInterLogicSuperPod());
+}
+
 TEST_F(RankGraphTest, ut_IsLevel0PcieFallback_When_Default_Expect_False)
 {
     RankGraph rankGraph(myRank);

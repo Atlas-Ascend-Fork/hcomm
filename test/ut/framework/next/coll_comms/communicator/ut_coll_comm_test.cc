@@ -13,8 +13,10 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -30,6 +32,7 @@
 #include "env_logic_superpod_config.h"
 #include "dlhal_function.h"
 #include "rank_gph.h"
+#include "root_info_detect_bridge.h"
 #include "hcom_common.h"
 #include "orion_adapter_rts.h"
 
@@ -48,6 +51,10 @@
 #include "hcomm_res.h"
 #include "endpoint_pair/channel/channel_process_pub.h"
 #include "endpoint_pair/channel/channel_c_adpt_pub.h"
+#include "op_retry_base.h"
+#include "op_retry_host_controller.h"
+#include "op_retry_manager.h"
+#include "thread.h"
 
 // stub setter：配置 GetLocalRankKeyInfo 返回值
 namespace Hccl {
@@ -90,6 +97,49 @@ std::unique_ptr<CollComm> PrepareSuspendingCollCommForResetNotify(HcclResult res
     coll->myRank_ = std::make_shared<MyRank>(binHandle, 0, coll->GetCommConfig(), ManagerCallbacks(), nullptr, nullptr);
     return coll;
 }
+class OpRetryFakeThread : public hccl::Thread {
+public:
+    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult DeInit() override { return HCCL_SUCCESS; }
+    std::string& GetUniqueId() override { return uniqueId_; }
+    uint32_t GetNotifyNum() const override { return 0; }
+    size_t GetNotifySize() const override { return 0; }
+    hccl::LocalNotify* GetNotify(uint32_t index) const override { return nullptr; }
+    HcclResult SupplementNotify(uint32_t notifyNum) override { return HCCL_SUCCESS; }
+    bool IsDeviceA5() const override { return true; }
+    hccl::Stream* GetStream() const override { return nullptr; }
+    void* GetStreamLitePtr() const override { return nullptr; }
+    s32 GetStreamId() const override { return -1; }
+    void LaunchTask() const override {}
+    void TryLaunchTask() const override {}
+    HcclResult LocalNotifyRecord(uint32_t notifyId) const override { return HCCL_SUCCESS; }
+    HcclResult LocalNotifyWait(uint32_t notifyId) const override { return HCCL_SUCCESS; }
+    HcclResult LocalNotifyRecord(ThreadHandle dstThread, uint32_t dstNotifyIdx) const override { return HCCL_SUCCESS; }
+    HcclResult LocalNotifyWait(uint32_t notifyIdx, uint32_t timeOut) const override { return HCCL_SUCCESS; }
+    HcclResult LocalCopy(void* dst, const void* src, uint64_t sizeByte) const override { return HCCL_SUCCESS; }
+    HcclResult LocalReduce(
+        void* dst, const void* src, uint64_t sizeByte, HcommDataType dataType, HcommReduceOp reduceOp) const override
+    {
+        return HCCL_SUCCESS;
+    }
+    bool GetMaster() const override { return false; }
+    void SetIsMaster(bool isMaster) override { isMaster_ = isMaster; }
+
+private:
+    std::string uniqueId_;
+    bool isMaster_ = false;
+};
+
+class EmptyThreadOpRetryBase : public hcomm::OpRetryBase {
+public:
+    HcclResult ProcessEvent(hcomm::RetryContext* retryCtx) override { return HCCL_SUCCESS; }
+    HcclResult ProcessError(hcomm::RetryContext* retryCtx) override { return HCCL_SUCCESS; }
+
+    using OpRetryBase::ClearThreadWithOpId;
+    using OpRetryBase::Recv;
+    using OpRetryBase::ResetNotify;
+    using OpRetryBase::Send;
+};
 } // namespace
 
 class TestCollComm : public TestHcommCAdptBase {
@@ -102,6 +152,247 @@ public:
     }
     void TearDown() override { TestHcommCAdptBase::TearDown(); }
 };
+
+class TestOpRetryRegistrationFailure : public TestCollComm, public testing::WithParamInterface<HcclResult> {
+protected:
+    void SetUp() override
+    {
+        TestCollComm::SetUp();
+        agentParam_.group = "ut_op_retry_register_failure";
+        agentParam_.agentInfo.hostIP = Hccl::IpAddress("127.0.0.1");
+        agentParam_.agentInfo.deviceIP = Hccl::IpAddress("127.0.0.2");
+        agentParam_.agentInfo.linkTimeout = 1;
+        agentParam_.h2dPtr = std::make_shared<hccl::HDCommunicate>();
+        agentParam_.d2hPtr = std::make_shared<hccl::HDCommunicate>();
+        agentParam_.opRetryThreadResPtr = std::make_shared<hcomm::OpRetryThreadRes>();
+        agentParam_.opRetryHostChannelResPtr = std::make_shared<hcomm::OpRetryChannelRes>();
+        agentParam_.opRetryDeviceChannelResPtr = std::make_shared<hcomm::OpRetryChannelRes>();
+        agentParam_.agentConnection = std::make_shared<Hccl::Socket>(
+            nullptr, agentParam_.agentInfo.hostIP, 0, agentParam_.agentInfo.deviceIP, agentParam_.group,
+            Hccl::SocketRole::CLIENT, Hccl::NicType::HOST_NIC_TYPE);
+    }
+
+    hcomm::OpRetryAgentParam agentParam_{};
+};
+
+TEST_P(TestOpRetryRegistrationFailure, AgentRegistrationFailureLeavesNoRetryMachines)
+{
+    hcomm::OpRetryManager manager;
+    std::map<u32, std::shared_ptr<Hccl::Socket>> serverConnections{{0, agentParam_.agentConnection}};
+    MOCKER(hrtCtxGetCurrent).stubs().will(returnValue(GetParam()));
+    MOCKER_CPP(&hcomm::OpRetryManager::RegisterServerRetryMachine).expects(never());
+
+    EXPECT_EQ(manager.RegisterOpRetryMachine(agentParam_, true, serverConnections), GetParam());
+    EXPECT_TRUE(manager.agentOpRetry_.empty());
+    EXPECT_TRUE(manager.serverOpRetry_.empty());
+    EXPECT_EQ(agentParam_.h2dPtr.use_count(), 1);
+    EXPECT_EQ(agentParam_.d2hPtr.use_count(), 1);
+    GlobalMockObject::verify();
+}
+
+TEST_P(TestOpRetryRegistrationFailure, ServerRegistrationFailureRollsBackAgent)
+{
+    hcomm::OpRetryManager manager;
+    std::map<u32, std::shared_ptr<Hccl::Socket>> serverConnections{{0, agentParam_.agentConnection}};
+    // 预置已注册的agent，隔离agent注册对Runtime context和线程创建的依赖。
+    auto& agentRetry = manager.agentOpRetry_[agentParam_.group];
+    agentRetry.retryCtx = std::make_shared<hcomm::RetryContext>(agentParam_, nullptr);
+    agentRetry.startExec.store(true);
+    MOCKER_CPP(&hcomm::OpRetryManager::RegisterServerRetryMachine).expects(once()).will(returnValue(GetParam()));
+
+    EXPECT_EQ(manager.RegisterOpRetryMachine(agentParam_, true, serverConnections), GetParam());
+    EXPECT_TRUE(manager.agentOpRetry_.empty());
+    EXPECT_TRUE(manager.serverOpRetry_.empty());
+    EXPECT_EQ(agentParam_.h2dPtr.use_count(), 1);
+    EXPECT_EQ(agentParam_.d2hPtr.use_count(), 1);
+    EXPECT_EQ(agentParam_.agentConnection.use_count(), 2);
+    GlobalMockObject::verify();
+}
+
+TEST_P(TestOpRetryRegistrationFailure, InitOpRetryRegistrationFailureDisablesRetryAndReturnsSuccess)
+{
+    hcomm::OpRetryHostController controller;
+    hcomm::OpRetryHostInitParam initParam;
+    initParam.comm = reinterpret_cast<void*>(0x1234);
+    initParam.commId = "ut_op_retry_register_failure";
+    initParam.opRetryConfig.commRetryEnable = true;
+    MOCKER_CPP(&Hccl::HcclCommunicator::GetCommConnections).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hcomm::OpRetryHostController::UpdateCommRetryEnable).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hcomm::OpRetryManager::RegisterOpRetryMachine).expects(once()).will(returnValue(GetParam()));
+
+    EXPECT_EQ(controller.InitOpRetry(initParam), HCCL_SUCCESS);
+    EXPECT_FALSE(controller.config_.commRetryEnable);
+    EXPECT_EQ(controller.opRetryManager_, nullptr);
+    EXPECT_EQ(controller.opRetryThreadResPtr_, nullptr);
+    EXPECT_EQ(controller.opRetryHostChannelResPtr_, nullptr);
+    EXPECT_EQ(controller.opRetryDeviceChannelResPtr_, nullptr);
+    GlobalMockObject::verify();
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    RegistrationErrors, TestOpRetryRegistrationFailure, testing::Values(HCCL_E_PTR, HCCL_E_RUNTIME));
+
+TEST_F(TestOpRetryRegistrationFailure, QuitFlagKeepsWaitResumeAndExitFromWaitingForRunning)
+{
+    const std::string& group = agentParam_.group;
+    hcomm::OpRetryManager manager;
+    manager.linkTimeout_ = agentParam_.agentInfo.linkTimeout;
+
+    auto& agentRetry = manager.agentOpRetry_[group];
+    agentRetry.retryCtx = std::make_shared<hcomm::RetryContext>(agentParam_, nullptr);
+    agentRetry.retryCtx->SetRetryState(hcomm::RETRY_STATE_RESP_RUNNING_ERR, nullptr);
+    agentRetry.retryCtx->SetOpRetryQuit(true);
+
+    std::map<u32, std::shared_ptr<Hccl::Socket>> serverConnections{{0, agentParam_.agentConnection}};
+    auto& serverRetry = manager.serverOpRetry_[group];
+    serverRetry.retryCtx = std::make_shared<hcomm::RetryContext>(serverConnections, nullptr, agentParam_.agentInfo);
+    serverRetry.retryCtx->SetRetryState(hcomm::RETRY_STATE_SERVER_RETRY_FAIL, nullptr);
+    serverRetry.retryCtx->SetOpRetryQuit(true);
+
+    ASSERT_EQ(manager.SetRetryStateToWaitResume(group, true), HCCL_SUCCESS);
+    EXPECT_TRUE(agentRetry.retryCtx->IsOpRetryQuit());
+    EXPECT_TRUE(serverRetry.retryCtx->IsOpRetryQuit());
+    EXPECT_EQ(agentRetry.retryCtx->GetRetryState(), hcomm::RETRY_STATE_RESP_RUNNING_ERR);
+    EXPECT_EQ(serverRetry.retryCtx->GetRetryState(), hcomm::RETRY_STATE_SERVER_RETRY_FAIL);
+
+    ASSERT_EQ(manager.ExitWaitResumeState(group, true), HCCL_SUCCESS);
+    EXPECT_TRUE(agentRetry.retryCtx->IsOpRetryQuit());
+    EXPECT_TRUE(serverRetry.retryCtx->IsOpRetryQuit());
+    EXPECT_FALSE(agentRetry.retryCtx->IsAgentStateWaitResume());
+    EXPECT_FALSE(serverRetry.retryCtx->IsServerStateWaitResume());
+}
+
+TEST_F(TestOpRetryRegistrationFailure, UpdateThreadResFiltersHostDpuCpuThreads)
+{
+    hcomm::OpRetryHostController controller;
+    controller.config_.commRetryEnable = true;
+    controller.opRetryThreadResPtr_ = std::make_shared<hcomm::OpRetryThreadRes>();
+
+    auto aicpuThread = std::make_shared<OpRetryFakeThread>();
+    auto cpuThread = std::make_shared<OpRetryFakeThread>();
+    cpuThread->SetThreadType(THREAD_TYPE_CPU);
+    std::vector<std::shared_ptr<hccl::Thread>> newThreads{nullptr, aicpuThread, cpuThread};
+    EXPECT_EQ(controller.UpdateThreadRes(newThreads), HCCL_SUCCESS);
+
+    std::vector<std::shared_ptr<hccl::Thread>> snapshot;
+    controller.opRetryThreadResPtr_->GetSnapshot(snapshot);
+    ASSERT_EQ(snapshot.size(), 1U);
+    EXPECT_EQ(snapshot[0], aicpuThread);
+
+    std::vector<std::shared_ptr<hccl::Thread>> cpuOnlyThreads{cpuThread};
+    EXPECT_EQ(controller.UpdateThreadRes(cpuOnlyThreads), HCCL_SUCCESS);
+    controller.opRetryThreadResPtr_->GetSnapshot(snapshot);
+    EXPECT_EQ(snapshot.size(), 1U);
+}
+
+TEST_F(TestOpRetryRegistrationFailure, ClearRejectsMissingStreamAndMismatchedSendRecvOperation)
+{
+    EmptyThreadOpRetryBase base;
+    hcomm::RetryContext context(agentParam_, nullptr);
+    size_t oldSize = 0;
+    size_t newSize = 0;
+    agentParam_.opRetryThreadResPtr->Insert({std::make_shared<OpRetryFakeThread>()}, oldSize, newSize);
+    hcomm::HcclOpIdentifier command{};
+    hcomm::HcclOpIdentifier current{};
+    const auto step = HcclRtStreamClearStep::HCCL_STREAM_CLEAR;
+    EXPECT_EQ(base.ClearThreadWithOpId(&context, step, command, current), HCCL_E_PTR);
+    current.isSendRecv = true;
+    current.streamId = 3;
+    current.index = 1;
+    EXPECT_EQ(base.ClearThreadWithOpId(&context, step, command, current), HCCL_E_PARA);
+    command.index = current.index;
+    EXPECT_EQ(base.ClearThreadWithOpId(&context, step, command, current), HCCL_E_PTR);
+    EXPECT_EQ(base.ResetNotify(&context), HCCL_SUCCESS);
+}
+
+TEST_F(TestOpRetryRegistrationFailure, EmptyAicpuThreadSnapshotSkipsStreamAndNotifyOperations)
+{
+    auto retryBase = std::make_shared<EmptyThreadOpRetryBase>();
+    hcomm::RetryContext retryCtx(agentParam_, retryBase);
+    hcomm::HcclOpIdentifier opId{};
+    hcomm::HcclOpIdentifier curOpId{};
+
+    EXPECT_EQ(
+        retryBase->ClearThreadWithOpId(&retryCtx, HcclRtStreamClearStep::HCCL_STREAM_STOP, opId, curOpId),
+        HCCL_SUCCESS);
+    EXPECT_EQ(
+        retryBase->ClearThreadWithOpId(&retryCtx, HcclRtStreamClearStep::HCCL_STREAM_CLEAR, opId, curOpId),
+        HCCL_SUCCESS);
+    EXPECT_EQ(retryBase->ResetNotify(&retryCtx), HCCL_SUCCESS);
+}
+
+TEST_F(TestOpRetryRegistrationFailure, RetryTransportContinuesFromPartialTransferOffset)
+{
+    hcomm::RetryContext context(agentParam_, nullptr);
+    EmptyThreadOpRetryBase retryBase;
+    char sendBuffer[] = {'a', 'b', 'c', 'd'};
+    char recvBuffer[sizeof(sendBuffer)]{};
+
+    MOCKER_CPP(&Hccl::Socket::ISend)
+        .expects(exactly(2))
+        .will(invoke(+[](Hccl::Socket*, const void* buffer, u64 size, u64& sentSize) {
+            EXPECT_TRUE(size == 4 || size == 2);
+            EXPECT_EQ(*static_cast<const char*>(buffer), size == 4 ? 'a' : 'c');
+            sentSize = 2;
+            return HCCL_SUCCESS;
+        }));
+    MOCKER_CPP(&Hccl::Socket::IRecv)
+        .expects(exactly(2))
+        .will(invoke(+[](Hccl::Socket*, void* buffer, u64 size, u64& recvSize) {
+            EXPECT_TRUE(size == 4 || size == 2);
+            const char* part = size == 4 ? "ab" : "cd";
+            recvSize = 2;
+            return memcpy_s(buffer, size, part, recvSize) == EOK ? HCCL_SUCCESS : HCCL_E_INTERNAL;
+        }));
+    ASSERT_EQ(
+        retryBase.Send(&context, agentParam_.agentConnection, sendBuffer, sizeof(sendBuffer), 1, "UT"), HCCL_SUCCESS);
+    ASSERT_EQ(
+        retryBase.Recv(&context, agentParam_.agentConnection, recvBuffer, sizeof(recvBuffer), 1, "UT"), HCCL_SUCCESS);
+    EXPECT_EQ(std::memcmp(sendBuffer, recvBuffer, sizeof(sendBuffer)), 0);
+}
+
+TEST_F(TestOpRetryRegistrationFailure, RetryTransportRejectsTransferLargerThanRequested)
+{
+    hcomm::RetryContext context(agentParam_, nullptr);
+    EmptyThreadOpRetryBase retryBase;
+    char buffer[4]{};
+    MOCKER_CPP(&Hccl::Socket::ISend)
+        .expects(once())
+        .will(invoke(+[](Hccl::Socket*, const void*, u64 size, u64& sentSize) {
+            sentSize = size + 1;
+            return HCCL_SUCCESS;
+        }));
+    MOCKER_CPP(&Hccl::Socket::IRecv).expects(once()).will(invoke(+[](Hccl::Socket*, void*, u64 size, u64& recvSize) {
+        recvSize = size + 1;
+        return HCCL_SUCCESS;
+    }));
+    EXPECT_EQ(
+        retryBase.Send(&context, agentParam_.agentConnection, buffer, sizeof(buffer), 1, "UT"), HCCL_E_TCP_TRANSFER);
+    EXPECT_EQ(
+        retryBase.Recv(&context, agentParam_.agentConnection, buffer, sizeof(buffer), 1, "UT"), HCCL_E_TCP_TRANSFER);
+}
+
+TEST_F(TestCollComm, DisabledRetrySkipsLocalIpLookupAndKeepsFinalParams)
+{
+    hcomm::OpRetryHostController controller;
+    hcomm::OpRetryHostInitParam initParam;
+    initParam.comm = reinterpret_cast<void*>(0x1234);
+    initParam.commId = "ut_op_retry_disabled";
+    initParam.opRetryConfig.perLevelRetryEnables[hcomm::OP_RETRY_ENABLE_LEVEL_1] = false;
+    initParam.opRetryConfig.perLevelRetryEnables[hcomm::OP_RETRY_ENABLE_LEVEL_2] = false;
+    initParam.opRetryConfig.retryMaxCnt = 4U;
+    initParam.opRetryConfig.retryHoldTime = 500U;
+    initParam.opRetryConfig.retryIntervalTime = 600U;
+    MOCKER_CPP(&Hccl::HcclCommunicator::GetCommConnections).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hcomm::OpRetryHostController::GetLocalHostAndDeviceIp).expects(never());
+
+    EXPECT_EQ(controller.InitOpRetry(initParam), HCCL_SUCCESS);
+    EXPECT_FALSE(controller.IsCommRetryEnabled());
+    EXPECT_EQ(controller.config_.retryMaxCnt, 4U);
+    EXPECT_EQ(controller.config_.retryHoldTime, 500U);
+    EXPECT_EQ(controller.config_.retryIntervalTime, 600U);
+    GlobalMockObject::verify();
+}
 
 TEST_F(TestCollComm, InitRankGraphPublishesActuallySelectedGraph)
 {
@@ -984,6 +1275,14 @@ public:
         *rankSize = static_cast<uint32_t>(allRanks.size());
         return HCCL_SUCCESS;
     }
+    HcclResult GetTopoInstsByLayer(uint32_t netLayer, uint32_t** topoInsts, uint32_t* topoInstNum) override
+    {
+        (void)netLayer;
+        static uint32_t topoInstId = 0;
+        *topoInsts = &topoInstId;
+        *topoInstNum = 1;
+        return HCCL_SUCCESS;
+    }
     HcclResult GetNetLayers(uint32_t** netLayers, uint32_t* netLayerNum) override
     {
         *netLayers = layerBuf.data();
@@ -1097,6 +1396,22 @@ public:
         *deviceId = rankId;
         return HCCL_SUCCESS;
     }
+    HcclResult GetEndpointNum(uint32_t netLayer, uint32_t topoInstId, uint32_t* num) override
+    {
+        (void)netLayer;
+        (void)topoInstId;
+        *num = 0;
+        return HCCL_SUCCESS;
+    }
+    HcclResult
+    GetEndpointDesc(uint32_t netLayer, uint32_t topoInstId, uint32_t* descNum, EndpointDesc* endpointDesc) override
+    {
+        (void)netLayer;
+        (void)topoInstId;
+        (void)endpointDesc;
+        *descNum = 0;
+        return HCCL_SUCCESS;
+    }
     HcclResult GetEndpointInfo(
         uint32_t rankId, const EndpointDesc* endPointDesc, EndpointAttr endpointAttr, uint32_t infoLen,
         void* info) override
@@ -1120,6 +1435,345 @@ public:
     uint32_t getInstRanksByNetLayerCalls{0};
     mutable uint32_t getPhysicalInstRanksCalls{0};
 };
+
+class OpRetrySingleServerGraph : public UtRankGraphStub {
+public:
+    HcclResult GetInstSizeListByNetLayer(uint32_t netLayer, uint32_t** instSizeList, uint32_t* listSize) override
+    {
+        EXPECT_EQ(netLayer, 0U);
+        *instSizeList = &rankCount_;
+        *listSize = 1;
+        return HCCL_SUCCESS;
+    }
+
+private:
+    uint32_t rankCount_{2};
+};
+
+class TestOpRetryEnable : public testing::Test {
+protected:
+    void SetUp() override
+    {
+        initParam_.comm = &comm_;
+        initParam_.commId = "ut_op_retry_enable";
+        initParam_.rankGraph = &graph_;
+        initParam_.opExpansionMode = static_cast<uint32_t>(Hccl::HcclAccelerator::AICPU_TS);
+        auto& levels = initParam_.opRetryConfig.perLevelRetryEnables;
+        levels[hcomm::OP_RETRY_ENABLE_LEVEL_0] = true;
+        levels[hcomm::OP_RETRY_ENABLE_LEVEL_1] = false;
+        levels[hcomm::OP_RETRY_ENABLE_LEVEL_2] = false;
+    }
+
+    void TearDown() override { GlobalMockObject::verify(); }
+
+    void ExpectRetryDisableCause(const char* expectedCause)
+    {
+        char cause[hcomm::COMM_RETRY_DISABLE_CAUSE_LEN]{};
+        ASSERT_EQ(controller_.GetCommRetryDisableCause(cause, static_cast<u32>(sizeof(cause))), HCCL_SUCCESS);
+        EXPECT_STREQ(cause, expectedCause);
+    }
+
+    void ExpectRetryDisabled(::DevType deviceType, const char* expectedCause)
+    {
+        MOCKER(hrtGetDeviceType).expects(once()).with(outBound(deviceType)).will(returnValue(HCCL_SUCCESS));
+        MOCKER_CPP(&hcomm::OpRetryManager::RegisterOpRetryMachine).expects(never());
+
+        ASSERT_EQ(controller_.InitOpRetry(initParam_), HCCL_SUCCESS);
+        EXPECT_FALSE(controller_.IsCommRetryEnabled());
+        ExpectRetryDisableCause(expectedCause);
+    }
+
+    Hccl::CommParams commParams_{};
+    HcclCommConfig commConfig_{};
+    Hccl::HcclCommunicator comm_{commParams_, &commConfig_};
+    OpRetrySingleServerGraph graph_;
+    hcomm::OpRetryHostInitParam initParam_{};
+    hcomm::OpRetryHostController controller_;
+};
+
+TEST_F(TestOpRetryEnable, SingleServerL0EnablesUbSdmaRetryWithoutL1)
+{
+    MOCKER(hrtGetDeviceType).expects(once()).with(outBound(::DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Hccl::HcclCommunicator::GetCommConnections)
+        .expects(once())
+        .will(invoke(+[](Hccl::HcclCommunicator*, hcomm::CollCommConnections& connections) {
+            connections.agentConnection = std::make_shared<Hccl::Socket>(
+                nullptr, Hccl::IpAddress("127.0.0.1"), 0, Hccl::IpAddress("127.0.0.2"), "ut_op_retry_enable",
+                Hccl::SocketRole::CLIENT, Hccl::NicType::HOST_NIC_TYPE);
+            return HCCL_SUCCESS;
+        }));
+    // 检查传给 Agent 的实际参数，不启动状态机线程。
+    MOCKER_CPP(&hcomm::OpRetryManager::RegisterOpRetryMachine)
+        .expects(once())
+        .will(invoke(+[](hcomm::OpRetryManager*, hcomm::OpRetryAgentParam& agentParam, bool,
+                         std::map<u32, std::shared_ptr<Hccl::Socket>>&) {
+            EXPECT_TRUE(agentParam.isEnableUbSdmaRetry);
+            return HCCL_SUCCESS;
+        }));
+
+    ASSERT_EQ(controller_.InitOpRetry(initParam_), HCCL_SUCCESS);
+    EXPECT_TRUE(controller_.IsCommRetryEnabled());
+    ExpectRetryDisableCause(hcomm::COMM_RETRY_DISABLE_CAUSE_NONE);
+}
+
+TEST_F(TestOpRetryEnable, DeviceIpv4EnablesRetryWhenHostIpIsInvalid)
+{
+    class DeviceEndpointGraph : public OpRetrySingleServerGraph {
+    public:
+        HcclResult GetEndpointNum(uint32_t layer, uint32_t, uint32_t* count) override
+        {
+            *count = layer == 1 ? 3 : 0;
+            return HCCL_SUCCESS;
+        }
+
+        HcclResult GetEndpointDesc(uint32_t, uint32_t, uint32_t* count, EndpointDesc* endpoints) override
+        {
+            if (*count != 3) {
+                return HCCL_E_PARA;
+            }
+            endpoints[0].loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+            endpoints[0].commAddr.type = COMM_ADDR_TYPE_IP_V6;
+            endpoints[1].loc.locType = ENDPOINT_LOC_TYPE_HOST;
+            endpoints[1].commAddr.type = COMM_ADDR_TYPE_IP_V4;
+            endpoints[1].commAddr.addr.s_addr = htonl(0xC0000201U);
+            endpoints[2].loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+            endpoints[2].commAddr.type = COMM_ADDR_TYPE_IP_V4;
+            endpoints[2].commAddr.addr.s_addr = htonl(0xC0000202U);
+            return HCCL_SUCCESS;
+        }
+    } graph;
+    graph.layerBuf = {0, 1};
+    initParam_.rankGraph = &graph;
+    MOCKER(hrtGetDeviceType).expects(once()).with(outBound(::DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Hccl::HcclCommunicator::GetCommConnections)
+        .expects(once())
+        .will(invoke(+[](Hccl::HcclCommunicator*, hcomm::CollCommConnections& connections) {
+            connections.agentConnection = std::make_shared<Hccl::Socket>(
+                nullptr, Hccl::IpAddress(), 0, Hccl::IpAddress("127.0.0.2"), "ut_retry_device_ip",
+                Hccl::SocketRole::CLIENT, Hccl::NicType::HOST_NIC_TYPE);
+            return HCCL_SUCCESS;
+        }));
+    MOCKER_CPP(&hcomm::OpRetryManager::RegisterOpRetryMachine)
+        .expects(once())
+        .will(invoke(+[](hcomm::OpRetryManager*, hcomm::OpRetryAgentParam& param, bool,
+                         std::map<u32, std::shared_ptr<Hccl::Socket>>&) {
+            EXPECT_TRUE(param.agentInfo.hostIP.IsInvalid());
+            EXPECT_EQ(param.agentInfo.deviceIP.GetIpStr(), "192.0.2.2");
+            return HCCL_SUCCESS;
+        }));
+    ASSERT_EQ(controller_.InitOpRetry(initParam_), HCCL_SUCCESS);
+    EXPECT_TRUE(controller_.IsCommRetryEnabled());
+}
+
+TEST_F(TestOpRetryEnable, WaitResumePropagatesManagerErrorsForRoot)
+{
+    controller_.config_.commRetryEnable = true;
+    controller_.opRetryManager_ = std::make_unique<hcomm::OpRetryManager>();
+    controller_.comm_ = &comm_;
+    controller_.commId_ = initParam_.commId;
+    MOCKER_CPP(&Hccl::HcclCommunicator::GetCommConnections)
+        .expects(exactly(2))
+        .will(invoke(+[](Hccl::HcclCommunicator*, hcomm::CollCommConnections& connections) {
+            connections.isRoot = true;
+            return HCCL_SUCCESS;
+        }));
+    MOCKER_CPP(&hcomm::OpRetryManager::SetRetryStateToWaitResume)
+        .expects(once())
+        .will(invoke(+[](hcomm::OpRetryManager*, const std::string& group, bool isRoot) {
+            EXPECT_EQ(group, "ut_op_retry_enable");
+            EXPECT_TRUE(isRoot);
+            return HCCL_E_TIMEOUT;
+        }));
+    MOCKER_CPP(&hcomm::OpRetryManager::ExitWaitResumeState)
+        .expects(once())
+        .will(invoke(+[](hcomm::OpRetryManager*, const std::string& group, bool isRoot) {
+            EXPECT_EQ(group, "ut_op_retry_enable");
+            EXPECT_TRUE(isRoot);
+            return HCCL_E_INTERNAL;
+        }));
+
+    EXPECT_EQ(controller_.CheckSetRetryStateToWaitResume(), HCCL_E_TIMEOUT);
+    EXPECT_EQ(controller_.CheckExitWaitResumeState(), HCCL_E_INTERNAL);
+}
+
+TEST_F(TestOpRetryEnable, NonA5DeviceDisablesRetry)
+{
+    ExpectRetryDisabled(::DevType::DEV_TYPE_910B, "device is not A5");
+}
+
+TEST_F(TestOpRetryEnable, MissingRankGraphDisablesRetry)
+{
+    initParam_.rankGraph = nullptr;
+    ExpectRetryDisabled(::DevType::DEV_TYPE_950, "rank graph is null");
+}
+
+TEST_F(TestOpRetryEnable, FailedNetLayerQueryDisablesRetry)
+{
+    graph_.getNetLayersRet = HCCL_E_INTERNAL;
+    ExpectRetryDisabled(::DevType::DEV_TYPE_950, "get net layers failed");
+}
+
+TEST_F(TestOpRetryEnable, MissingAgentConnectionDisablesRetry)
+{
+    ExpectRetryDisabled(::DevType::DEV_TYPE_950, "agent connection is null");
+}
+
+TEST_F(TestOpRetryEnable, AllRetryLevelsDisabledSkipsRegistration)
+{
+    initParam_.opRetryConfig.perLevelRetryEnables.fill(false);
+    ExpectRetryDisabled(::DevType::DEV_TYPE_950, "retry disabled by config");
+}
+
+TEST_F(TestOpRetryEnable, L2TopologyDisablesRetry)
+{
+    graph_.layerBuf = {0, 2};
+    ExpectRetryDisabled(::DevType::DEV_TYPE_950, "L2 topology unsupported");
+}
+
+TEST_F(TestOpRetryEnable, L1AloneDoesNotEnableRetryWithinOneServer)
+{
+    auto& levels = initParam_.opRetryConfig.perLevelRetryEnables;
+    levels[hcomm::OP_RETRY_ENABLE_LEVEL_0] = false;
+    levels[hcomm::OP_RETRY_ENABLE_LEVEL_1] = true;
+    ExpectRetryDisabled(::DevType::DEV_TYPE_950, "intra-server retry disabled");
+}
+
+TEST_F(TestOpRetryEnable, NonAicpuExpansionDisablesRetry)
+{
+    initParam_.opExpansionMode = std::numeric_limits<uint32_t>::max();
+    ExpectRetryDisabled(::DevType::DEV_TYPE_950, "op expansion mode unsupported");
+}
+
+TEST_F(TestOpRetryEnable, RootWithoutServerConnectionsDisablesRetry)
+{
+    MOCKER_CPP(&Hccl::HcclCommunicator::GetCommConnections)
+        .expects(once())
+        .will(invoke(+[](Hccl::HcclCommunicator*, hcomm::CollCommConnections& connections) {
+            connections.isRoot = true;
+            return HCCL_SUCCESS;
+        }));
+    ExpectRetryDisabled(::DevType::DEV_TYPE_950, "root connections empty");
+}
+
+TEST_F(TestOpRetryEnable, DeInitClearsRegisteredChannelsAndDisablesRetry)
+{
+    controller_.config_.commRetryEnable = true;
+    controller_.commId_ = initParam_.commId;
+    controller_.opRetryManager_ = std::make_unique<hcomm::OpRetryManager>();
+    controller_.opRetryThreadResPtr_ = std::make_shared<hcomm::OpRetryThreadRes>();
+    controller_.opRetryHostChannelResPtr_ = std::make_shared<hcomm::OpRetryChannelRes>();
+    controller_.opRetryDeviceChannelResPtr_ = std::make_shared<hcomm::OpRetryChannelRes>();
+    auto hostResources = controller_.opRetryHostChannelResPtr_;
+    auto deviceResources = controller_.opRetryDeviceChannelResPtr_;
+    ChannelHandle hostHandles[]{11, 12};
+    ChannelHandle deviceHandles[]{21, 22};
+    ASSERT_EQ(controller_.UpdateChannelRes(deviceHandles, hostHandles, 2), HCCL_SUCCESS);
+    std::vector<ChannelHandle> snapshot;
+    hostResources->GetSnapshot(snapshot);
+    EXPECT_EQ(snapshot, (std::vector<ChannelHandle>{11, 12}));
+    deviceResources->GetSnapshot(snapshot);
+    EXPECT_EQ(snapshot, (std::vector<ChannelHandle>{21, 22}));
+
+    controller_.DeInitOpRetry();
+    EXPECT_TRUE(controller_.IsDeInited());
+    EXPECT_FALSE(controller_.IsCommRetryEnabled());
+    EXPECT_EQ(controller_.opRetryThreadResPtr_, nullptr);
+    EXPECT_EQ(controller_.opRetryHostChannelResPtr_, nullptr);
+    EXPECT_EQ(controller_.opRetryDeviceChannelResPtr_, nullptr);
+    ExpectRetryDisableCause("controller deinitialized");
+    EXPECT_EQ(controller_.UpdateChannelRes(deviceHandles, hostHandles, 2), HCCL_SUCCESS);
+    hostResources->GetSnapshot(snapshot);
+    EXPECT_EQ(snapshot, (std::vector<ChannelHandle>{11, 12}));
+    controller_.DeInitOpRetry();
+}
+
+TEST_F(TestOpRetryEnable, DisableCauseOutputRequiresFullBufferAndClearsStaleBytes)
+{
+    constexpr auto causeLen = hcomm::COMM_RETRY_DISABLE_CAUSE_LEN;
+    char cause[causeLen];
+    ASSERT_EQ(memset_s(cause, sizeof(cause), 'X', sizeof(cause)), EOK);
+    EXPECT_EQ(controller_.GetCommRetryDisableCause(nullptr, causeLen), HCCL_E_PTR);
+    EXPECT_EQ(controller_.GetCommRetryDisableCause(cause, causeLen - 1), HCCL_E_PARA);
+    EXPECT_EQ(cause[0], 'X');
+
+    ASSERT_EQ(controller_.config_.UpdateCommRetryDisableCause("retry disabled"), HCCL_SUCCESS);
+    ASSERT_EQ(controller_.GetCommRetryDisableCause(cause, causeLen), HCCL_SUCCESS);
+    EXPECT_STREQ(cause, "retry disabled");
+    EXPECT_EQ(cause[causeLen - 1], '\0');
+}
+
+TEST_F(TestCollComm, RankDetectReleasesClientAndReturnsEmptyConnectionsAfterShutdown)
+{
+    Hccl::RankInfoDetect detect;
+    detect.rankInfoDetectClient_ = std::make_shared<Hccl::RankInfoDetectClient>(0, 2, 1, nullptr);
+    MOCKER_CPP(&Hccl::RankInfoDetectClient::WaitForNextBroadcast).expects(once()).will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Hccl::RankInfoDetectClient::TearDown).expects(once()).will(returnValue(HCCL_SUCCESS));
+    Hccl::RankTableInfo table{};
+    ASSERT_EQ(detect.WaitForNextBroadcast(table, 2), HCCL_SUCCESS);
+    ASSERT_EQ(detect.Shutdown(), HCCL_SUCCESS);
+    EXPECT_EQ(detect.WaitForNextBroadcast(table, 2), HCCL_E_INTERNAL);
+    std::map<u32, std::shared_ptr<Hccl::Socket>> servers;
+    std::shared_ptr<Hccl::Socket> agent;
+    EXPECT_EQ(detect.GetServerConnections(servers), HCCL_SUCCESS);
+    EXPECT_TRUE(servers.empty());
+    EXPECT_EQ(detect.GetAgentConnection(agent), HCCL_SUCCESS);
+    EXPECT_EQ(agent, nullptr);
+}
+
+TEST_F(TestCollComm, RootInfoProviderMovesAndRemovesConnectionRegistrations)
+{
+    const auto* bridge = Hccl::GetRootInfoDetectBridge();
+    ASSERT_NE(bridge, nullptr);
+    Hccl::RootInfoDetectBridge::DetectContextMap roots;
+    Hccl::RootInfoDetectBridge::DetectContextMap agents;
+    std::mutex detectMutex;
+    auto root = std::make_shared<Hccl::RankInfoDetect>();
+    auto agent = std::make_shared<Hccl::RankInfoDetect>();
+    // 仅接入构造好的 socket，不建链、不启动探测线程。
+    root->shutdownDone_ = true;
+    agent->shutdownDone_ = true;
+    auto socket = std::make_shared<Hccl::Socket>(
+        nullptr, Hccl::IpAddress("127.0.0.1"), 0, Hccl::IpAddress("127.0.0.2"), "ut_detect_provider",
+        Hccl::SocketRole::CLIENT, Hccl::NicType::HOST_NIC_TYPE);
+    root->rankInfoDetectService_ = std::make_shared<Hccl::RankInfoDetectService>(
+        0, socket, "ut_detect_provider", std::vector<Hccl::RaSocketWhitelist>{});
+    root->rankInfoDetectService_->tornDown_ = true;
+    root->rankInfoDetectService_->SetConnSockets({{"7", socket}});
+    agent->rankInfoDetectClient_ = std::make_shared<Hccl::RankInfoDetectClient>(0, 2, 1, socket);
+
+    ASSERT_EQ(bridge->insertDetectRoot(roots, detectMutex, "original", agent), HCCL_SUCCESS);
+    ASSERT_EQ(bridge->insertDetectRoot(roots, detectMutex, "original", root), HCCL_SUCCESS);
+    ASSERT_EQ(bridge->replaceDetectRoot(roots, detectMutex, "original", "renamed"), HCCL_SUCCESS);
+    EXPECT_EQ(roots.count("original"), 0U);
+    ASSERT_EQ(roots.at("renamed"), root);
+    ASSERT_EQ(bridge->insertDetectAgent(roots, agents, detectMutex, "renamed", agent), HCCL_SUCCESS);
+    EXPECT_TRUE(agents.empty());
+
+    hcomm::CollCommConnections rootConnections;
+    ASSERT_EQ(bridge->getCommConnections(roots, agents, detectMutex, "renamed", rootConnections), HCCL_SUCCESS);
+    EXPECT_TRUE(rootConnections.isRoot);
+    ASSERT_EQ(rootConnections.serverConnections.size(), 1U);
+    EXPECT_EQ(rootConnections.serverConnections.at(7), socket);
+    EXPECT_EQ(rootConnections.agentConnection, nullptr);
+
+    ASSERT_EQ(bridge->insertDetectAgent(roots, agents, detectMutex, "agent", root), HCCL_SUCCESS);
+    ASSERT_EQ(bridge->insertDetectAgent(roots, agents, detectMutex, "agent", agent), HCCL_SUCCESS);
+    hcomm::CollCommConnections agentConnections;
+    ASSERT_EQ(bridge->getCommConnections(roots, agents, detectMutex, "agent", agentConnections), HCCL_SUCCESS);
+    EXPECT_FALSE(agentConnections.isRoot);
+    EXPECT_TRUE(agentConnections.serverConnections.empty());
+    EXPECT_EQ(agentConnections.agentConnection, socket);
+
+    bridge->closeCommConnections(roots, agents, detectMutex, "renamed");
+    bridge->closeCommConnections(roots, agents, detectMutex, "agent");
+    EXPECT_TRUE(roots.empty());
+    EXPECT_TRUE(agents.empty());
+    hcomm::CollCommConnections removed;
+    EXPECT_EQ(bridge->getCommConnections(roots, agents, detectMutex, "renamed", removed), HCCL_SUCCESS);
+    EXPECT_FALSE(removed.isRoot);
+    EXPECT_TRUE(removed.serverConnections.empty());
+    EXPECT_EQ(removed.agentConnection, nullptr);
+}
 
 CommLink MakeLink(CommProtocol proto)
 {
@@ -1178,7 +1832,7 @@ HcommResult UtStubHcommTeamGetEngine(HcommTeamHandle team, CommEngine* engine)
 
 // HcommTeamUpdateWindowRemoteMemByRank 捕获桩：记录 sizes/slots 供偏移断言
 bool g_utUpdateWinCalled = false;
-uint32_t g_utUpdateWinSizes[3] = {0, 0, 0};
+std::vector<uint32_t> g_utUpdateWinSizes;
 std::vector<uint32_t> g_utUpdateWinSlots;
 HcclMemHandle g_utLastRemoteMem = nullptr;
 HcommResult UtStubUpdateWindowRemoteMemByRank(
@@ -1188,13 +1842,8 @@ HcommResult UtStubUpdateWindowRemoteMemByRank(
     (void)handle;
     (void)slotNum;
     g_utUpdateWinCalled = true;
-    // sizes 长度随层数变化，只读取 sizeNum 个元素，避免越界读取垃圾值
-    g_utUpdateWinSizes[0] = 0;
-    g_utUpdateWinSizes[1] = 0;
-    g_utUpdateWinSizes[2] = 0;
-    for (uint32_t i = 0; i < sizeNum && i < 3; i++) {
-        g_utUpdateWinSizes[i] = sizes[i];
-    }
+    // sizes 长度随层数变化，按 sizeNum 保存，避免越界访问
+    g_utUpdateWinSizes.assign(sizes, sizes + sizeNum);
     g_utUpdateWinSlots.assign(slots, slots + slotNum);
     g_utLastRemoteMem = remoteMem ? reinterpret_cast<HcclMemHandle>(remoteMem->addr) : nullptr;
     return 0;
@@ -1573,11 +2222,13 @@ TEST_F(TestCollComm, Ut_UpdateHcommWindowRemoteMem_When_MultiLayerPrebuilt_Expec
     // remoteRank=0：layer0 槽 0 + (sizes[0]=2) + layer1 槽 0 => slots 集合={0,2}
     // （layerRanksMap_ 为 unordered_map，槽位顺序不定，按升序集合断言）
     g_utUpdateWinCalled = false;
+    g_utUpdateWinSizes.clear();
+    g_utUpdateWinSlots.clear();
     EXPECT_EQ(coll.UpdateHcommWindowRemoteMem(0, &remoteMem, memTags), HCCL_SUCCESS);
     EXPECT_TRUE(g_utUpdateWinCalled);
+    ASSERT_EQ(g_utUpdateWinSizes.size(), 2U);
     EXPECT_EQ(g_utUpdateWinSizes[0], 2U);
     EXPECT_EQ(g_utUpdateWinSizes[1], 2U);
-    EXPECT_EQ(g_utUpdateWinSizes[2], 0U);
     ASSERT_EQ(g_utUpdateWinSlots.size(), 2U);
     std::sort(g_utUpdateWinSlots.begin(), g_utUpdateWinSlots.end());
     EXPECT_EQ(g_utUpdateWinSlots[0], 0U);
@@ -2667,6 +3318,10 @@ static void CaptureDerivedCommParams(const CollComm::DerivedCommParams& params)
 
 class MockRankGraphForGrow : public hccl::RankGraph {
 public:
+    HcclResult GetTopoInstsByLayer(uint32_t, uint32_t**, uint32_t*) override { return HCCL_SUCCESS; }
+    HcclResult GetEndpointNum(uint32_t, uint32_t, uint32_t*) override { return HCCL_SUCCESS; }
+    HcclResult GetEndpointDesc(uint32_t, uint32_t, uint32_t*, EndpointDesc*) override { return HCCL_SUCCESS; }
+
     uint32_t mockRankSize{0};
 
     HcclResult GetRankSize(uint32_t* rankSize) override
@@ -3320,6 +3975,10 @@ TEST_F(CollCommGrowDetectTest, Ut_DetectOwnershipChain_When_StoreAndTake_Expect_
 // -- MockRankGraph: override RankGraph virtuals, GetRankSize returns configurable value --
 class MockRankGraphSG : public hccl::RankGraph {
 public:
+    HcclResult GetTopoInstsByLayer(uint32_t, uint32_t**, uint32_t*) override { return HCCL_SUCCESS; }
+    HcclResult GetEndpointNum(uint32_t, uint32_t, uint32_t*) override { return HCCL_SUCCESS; }
+    HcclResult GetEndpointDesc(uint32_t, uint32_t, uint32_t*, EndpointDesc*) override { return HCCL_SUCCESS; }
+
     uint32_t mockRankSize{0};
 
     HcclResult GetRankSize(uint32_t* rankSize) override
@@ -4665,6 +5324,10 @@ MockCreateDerivedComm(CollComm*, std::unique_ptr<CollComm>& collComm, const Coll
 // ── MockRankGraph：重写 hccl::RankGraph 虚函数，使 GetRankSize 返回可配置值 ──
 class MockRankGraph : public hccl::RankGraph {
 public:
+    HcclResult GetTopoInstsByLayer(uint32_t, uint32_t**, uint32_t*) override { return HCCL_SUCCESS; }
+    HcclResult GetEndpointNum(uint32_t, uint32_t, uint32_t*) override { return HCCL_SUCCESS; }
+    HcclResult GetEndpointDesc(uint32_t, uint32_t, uint32_t*, EndpointDesc*) override { return HCCL_SUCCESS; }
+
     uint32_t mockRankSize{0};
 
     HcclResult GetRankSize(uint32_t* rankSize) override

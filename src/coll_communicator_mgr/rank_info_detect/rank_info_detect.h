@@ -31,6 +31,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <map>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -88,6 +89,10 @@ public:
     /// 返回对象构造时绑定的物理设备 ID，供调用方判断是否属于当前线程设备
     u32 GetDevPhyId() const { return devPhyId_; }
 
+    // 重执行相关
+    HcclResult GetServerConnections(std::map<u32, std::shared_ptr<Socket>>& connectSockets);
+    HcclResult GetAgentConnection(std::shared_ptr<Socket>& connectSocket);
+
 private:
     hccl::NetLayerSelection netLayerSelection_{};
     s32 devLogicId_{0};
@@ -102,11 +107,12 @@ private:
     vector<RaSocketWhitelist> wlistInfo_{};
     std::string identifier_{};
     std::string derivationIdentifierOverride_{}; // root 重选时覆盖 identifier_ 的派生标识
-    std::shared_ptr<RankInfoDetectClient> rankInfoDetectClient;
+    std::shared_ptr<RankInfoDetectClient> rankInfoDetectClient_{nullptr};
     std::shared_ptr<RankInfoDetectService> rankInfoDetectService_{
         nullptr}; ///< Root 侧拓扑探测服务，Setup 后保留以复用 socket
     std::thread serviceThread_;
     bool persistentStarted_{false};
+
     HcclResult SetupRankInfoDetectService(
         ErrContextPub errorContext, shared_ptr<Socket> serverSocket, s32 devLogicId, u32 devPhyId,
         std::string identifier, vector<RaSocketWhitelist> wlistInfo);

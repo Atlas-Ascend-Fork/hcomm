@@ -1294,6 +1294,7 @@ void CommunicatorImpl::InitCommonData(const CommParams& commParams)
         InternalException, "[InitCommonData] HrtGetDevicePhyIdByUserDevId failed",
         HrtGetDevicePhyIdByUserDevId(static_cast<s32>(devLogicId), devPhyIdOut));
     devPhyId = devPhyIdOut;
+    commConnections_ = commParams.commConnections;
 }
 
 void CommunicatorImpl::CheckRankGraph() const
@@ -4311,6 +4312,12 @@ HcclResult CommunicatorImpl::SetRankIpPortMap(const RankIpPortMapPtr& rankIpPort
 {
     CHK_PTR_NULL(rankIpPortMap);
     rankIpPortMap_ = rankIpPortMap;
+    return HCCL_SUCCESS;
+}
+
+HcclResult CommunicatorImpl::GetCommConnections(hcomm::CollCommConnections& commConnections)
+{
+    commConnections = commConnections_;
     return HCCL_SUCCESS;
 }
 

@@ -14,6 +14,7 @@
 #include <mutex>
 
 #include "env_aicpu_order_launch_config.h"
+#include "env_op_retry_config.h"
 #include "env_aicpu_task_cache_config.h"
 #include "env_ub_config.h"
 #include "host_multi_qp_config.h"
@@ -32,12 +33,14 @@ public:
     const EnvUbConfig& GetEnvUbConfig() const { return envUbConfig_; }
     const HostMultiQpConfig& GetHostMultiQpConfig() const { return hostMultiQpConfig_; }
     const EnvAicpuOrderLaunchConfig& GetEnvAicpuOrderLaunchConfig() const { return envAicpuOrderLaunchConfig_; }
+    const EnvOpRetryConfig& GetEnvOpRetryConfig() const { return envOpRetryConfig_; }
     const EnvAicpuTaskCacheConfig& GetEnvAicpuTaskCacheConfig() const { return envAicpuTaskCacheConfig_; }
 
 private:
     EnvUbConfig envUbConfig_;
     HostMultiQpConfig hostMultiQpConfig_;
     EnvAicpuOrderLaunchConfig envAicpuOrderLaunchConfig_;
+    EnvOpRetryConfig envOpRetryConfig_;
     EnvAicpuTaskCacheConfig envAicpuTaskCacheConfig_;
     std::mutex initMutex_;
     bool initialized_{false};

@@ -278,6 +278,12 @@ HcclResult RankInfoDetectClient::WaitForNextBroadcast(RankTableInfo& rankTable, 
     return HCCL_SUCCESS;
 }
 
+HcclResult RankInfoDetectClient::GetClientConnection(std::shared_ptr<Socket>& socket)
+{
+    socket = clientSocket_;
+    return HCCL_SUCCESS;
+}
+
 HcclResult RankInfoDetectClient::Connect()
 {
     TRY_CATCH_RETURN(clientSocket_->Connect(););

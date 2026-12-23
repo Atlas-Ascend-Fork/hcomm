@@ -24,6 +24,8 @@ RankGraphV2::RankGraphV2(void* rankGraphPtr) : rankGraph_(static_cast<Hccl::Rank
 
 bool RankGraphV2::IsLevel0PcieFallback() const { return rankGraph_ != nullptr && rankGraph_->IsLevel0PcieFallback(); }
 
+bool RankGraphV2::IsInterLogicSuperPod() const { return rankGraph_ != nullptr && rankGraph_->IsInterLogicSuperPod(); }
+
 HcclResult RankGraphV2::InitNetLayerSelection()
 {
     CHK_PTR_NULL(pImpl);

@@ -163,6 +163,20 @@ public:
         logicSuperPodSplitEnabled_ = true;
     }
 
+    bool IsInterLogicSuperPod() const
+    {
+        if (!logicSuperPodSplitEnabled_ || logicSuperPodGroupIds_.empty()) {
+            return false;
+        }
+        const auto& firstId = logicSuperPodGroupIds_.begin()->second;
+        for (const auto& group : logicSuperPodGroupIds_) {
+            if (group.second != firstId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
 private:
     struct LayerVirtualGroups {
         std::vector<std::vector<u32>> groups;

@@ -115,13 +115,13 @@ HcclResult RankInfoDetect::TriggerGrowCollect(u32 newRankCount, RankTableInfo& m
 
 HcclResult RankInfoDetect::WaitForNextBroadcast(RankTableInfo& rankTable, uint32_t expectedRankCount)
 {
-    if (rankInfoDetectClient == nullptr) {
-        HCCL_ERROR("[RankInfoDetect::%s] rankInfoDetectClient is null.", __func__);
+    if (rankInfoDetectClient_ == nullptr) {
+        HCCL_ERROR("[RankInfoDetect::%s] rankInfoDetectClient_ is null.", __func__);
         return HCCL_E_INTERNAL;
     }
-    CHK_RET(rankInfoDetectClient->WaitForNextBroadcast(rankTable, expectedRankCount));
+    CHK_RET(rankInfoDetectClient_->WaitForNextBroadcast(rankTable, expectedRankCount));
     rankTable_ = rankTable;
-    const u32 broadcastRootRankId = rankInfoDetectClient->GetRootRankId();
+    const u32 broadcastRootRankId = rankInfoDetectClient_->GetRootRankId();
     if (broadcastRootRankId != INVALID_RANK_ID) {
         rootHandle_.rootRankId = broadcastRootRankId;
     }
@@ -165,9 +165,9 @@ HcclResult RankInfoDetect::Shutdown()
     }
 
     CHK_RET(StopPersistentServer());
-    if (rankInfoDetectClient != nullptr) {
-        CHK_RET(rankInfoDetectClient->TearDown());
-        rankInfoDetectClient.reset();
+    if (rankInfoDetectClient_ != nullptr) {
+        CHK_RET(rankInfoDetectClient_->TearDown());
+        rankInfoDetectClient_.reset();
     } else {
         // SetupAgent 失败路径兜底：SetupAgent 已调 HccpPeerManager::Init，但 client 未创建成功，此处显式 DeInit 释放。
         if (!persistentStarted_) {
@@ -314,6 +314,33 @@ HcclResult RankInfoDetect::SetupServer(HcclRootHandleV2& rootHandle)
 
     HCCL_DEBUG("[RankInfoDetect::%s] setup server end.", __func__);
     return HcclResult::HCCL_SUCCESS;
+}
+
+HcclResult RankInfoDetect::GetServerConnections(std::map<u32, std::shared_ptr<Socket>>& connectSockets)
+{
+    if (rankInfoDetectService_) {
+        return rankInfoDetectService_->GetServerConnections(connectSockets);
+    } else {
+        // 注意: server connections只用于A5 AICPU重执行, 如果获取不到, 则直接返回成功;
+        //     coll_comm.cc中会校验agent/server connections是否存在, 如果不存在, 则回退禁用重执行.
+        // 注意: root rank复用同一RankInfoDetect先SetupServer, 再SetupClient;
+        //     如果rankInfoDetectService_为空, rankInfoDetectClient_一定为空, 导致agent/server connections都不存在,
+        //     一定会进入禁用重执行的约束分支.
+        HCCL_RUN_WARNING("[RankInfoDetect::%s] rankInfoDetectService_ is null, return success.", __func__);
+        return HCCL_SUCCESS;
+    }
+}
+
+HcclResult RankInfoDetect::GetAgentConnection(std::shared_ptr<Socket>& connectSocket)
+{
+    if (rankInfoDetectClient_) {
+        return rankInfoDetectClient_->GetClientConnection(connectSocket);
+    } else {
+        // 注意: agent connection只用于A5 AICPU重执行, 如果获取不到, 则直接返回成功;
+        //     coll_comm.cc中会校验agent connection是否存在, 如果不存在, 则回退禁用重执行.
+        HCCL_RUN_WARNING("[RankInfoDetect::%s] rankInfoDetectClient_ is null, return success.", __func__);
+        return HCCL_SUCCESS;
+    }
 }
 
 SocketHandle RankInfoDetect::GetHostSocketHandle()
@@ -464,14 +491,14 @@ HcclResult RankInfoDetect::SetupAgent(u32 rankSize, u32 rankId, const HcclRootHa
     TRY_CATCH_RETURN(clientSocket = ClientInit(rootHandle););
 
     // 1. 创建RankInfoDetectClient对象
-    TRY_CATCH_RETURN(rankInfoDetectClient
+    TRY_CATCH_RETURN(rankInfoDetectClient_
                      = std::make_shared<RankInfoDetectClient>(devPhyId_, rankSize, rankId, clientSocket););
-    rankInfoDetectClient->SetDevLogicId(devLogicId_);
+    rankInfoDetectClient_->SetDevLogicId(devLogicId_);
 
     // 2. 调用RankInfoDetectClient.Setup, 获取rankTable
-    rankInfoDetectClient->SetNetLayerSelection(netLayerSelection_);
-    CHK_RET(rankInfoDetectClient->Setup(rankTable_));
-    const u32 broadcastRootRankId = rankInfoDetectClient->GetRootRankId();
+    rankInfoDetectClient_->SetNetLayerSelection(netLayerSelection_);
+    CHK_RET(rankInfoDetectClient_->Setup(rankTable_));
+    const u32 broadcastRootRankId = rankInfoDetectClient_->GetRootRankId();
     if (broadcastRootRankId != INVALID_RANK_ID) {
         rootHandle_.rootRankId = broadcastRootRankId;
     }

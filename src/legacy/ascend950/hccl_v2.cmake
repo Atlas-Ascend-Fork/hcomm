@@ -259,6 +259,8 @@ target_include_directories(hccl_v2 PRIVATE
     ${HCOMM_DIR}/src/base_comm/dfx/aicpu
     ${HCOMM_DIR}/src/base_comm/dfx/aicpu/common
     ${HCOMM_DIR}/src/coll_communicator_mgr/dfx/profiling/host
+    ${HCOMM_DIR}/src/coll_communicator_mgr/dfx/op_retry
+    ${HCOMM_DIR}/src/coll_communicator_mgr/dfx/op_retry/host
     # 内部头文件
     ${HCOMM_DIR}/include
     ${HCOMM_DIR}/include/hccl/

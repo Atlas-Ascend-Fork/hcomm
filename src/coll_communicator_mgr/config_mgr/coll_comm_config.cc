@@ -11,6 +11,7 @@
 #include "coll_comm_config.h"
 #include "comm_config_pub.h"
 #include "net_layer_config.h"
+#include "op_retry_config_parser.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstring> // 包含strnlen函数
@@ -252,6 +253,46 @@ ApplyHcclDeterministic(const HcclCommConfig* hcclCommConfig, CommConfig& commCon
     return HCCL_SUCCESS;
 }
 
+static HcclResult ApplyHcclRetryConfig(const HcclCommConfig& hcclCommConfig, CommConfig& commConfig)
+{
+    const bool hasEnableConfig = hcclCommConfig.hcclRetryEnable[0] != '\0';
+    const bool hasParamsConfig = hcclCommConfig.hcclRetryParams[0] != '\0';
+    if (!hasEnableConfig && !hasParamsConfig) {
+        return HCCL_SUCCESS;
+    }
+
+    // 整体解析重执行配置
+    hcomm::OpRetryConfig parsedConfig{};
+    if (hasEnableConfig) { // 开关配置
+        const size_t enableLen = strnlen(hcclCommConfig.hcclRetryEnable, sizeof(hcclCommConfig.hcclRetryEnable));
+        const std::string enableConfig(hcclCommConfig.hcclRetryEnable, enableLen);
+        CHK_RET(hcomm::OpRetryConfigParser::ParseRetryEnableConfigStr(
+            enableConfig, parsedConfig, commConfig.GetConfigCommName()));
+    }
+    if (hasParamsConfig) { // 参数配置
+        const size_t paramsLen = strnlen(hcclCommConfig.hcclRetryParams, sizeof(hcclCommConfig.hcclRetryParams));
+        const std::string paramsConfig(hcclCommConfig.hcclRetryParams, paramsLen);
+        CHK_RET(hcomm::OpRetryConfigParser::ParseRetryParamsConfigStr(
+            paramsConfig, parsedConfig, commConfig.GetConfigCommName()));
+    }
+
+    // 整体设置CommConfig
+    if (hasEnableConfig) { // 开关配置
+        CHK_RET(commConfig.SetConfigIntraServerRetryEnable(
+            parsedConfig.perLevelRetryEnables[hcomm::OP_RETRY_ENABLE_LEVEL_0]));
+        CHK_RET(commConfig.SetConfigInterServerRetryEnable(
+            parsedConfig.perLevelRetryEnables[hcomm::OP_RETRY_ENABLE_LEVEL_1]));
+        CHK_RET(commConfig.SetConfigInterSuperPodRetryEnable(
+            parsedConfig.perLevelRetryEnables[hcomm::OP_RETRY_ENABLE_LEVEL_2]));
+    }
+    if (hasParamsConfig) { // 参数配置
+        CHK_RET(commConfig.SetConfigRetryMaxCnt(parsedConfig.retryMaxCnt));
+        CHK_RET(commConfig.SetConfigRetryHoldTime(parsedConfig.retryHoldTime));
+        CHK_RET(commConfig.SetConfigRetryIntervalTime(parsedConfig.retryIntervalTime));
+    }
+    return HCCL_SUCCESS;
+}
+
 HcclResult ApplyHcclCommConfig(
     const HcclCommConfig* hcclCommConfig, CommConfig& commConfig, uint32_t& opExpansionMode,
     int32_t processDeterministic)
@@ -281,6 +322,7 @@ HcclResult ApplyHcclCommConfig(
     }
     CHK_RET(ApplyHcclSqDepth(hcclCommConfig, commConfig));
     CHK_RET(ApplyHcclScqDepth(hcclCommConfig, commConfig));
+    CHK_RET(ApplyHcclRetryConfig(*hcclCommConfig, commConfig));
     return HCCL_SUCCESS;
 }
 

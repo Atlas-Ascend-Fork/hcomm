@@ -788,6 +788,42 @@ u32 CommConfig::GetConfigRetryHoldTime() const { return retryHoldTime_; }
 
 u32 CommConfig::GetConfigRetryIntervalTime() const { return retryIntervalTime_; }
 
+HcclResult CommConfig::SetConfigIntraServerRetryEnable(bool retryEnable)
+{
+    retryEnable_[HCCL_RETRY_ENABLE_LEVEL_0] = retryEnable;
+    return HCCL_SUCCESS;
+}
+
+HcclResult CommConfig::SetConfigInterServerRetryEnable(bool retryEnable)
+{
+    retryEnable_[HCCL_RETRY_ENABLE_LEVEL_1] = retryEnable;
+    return HCCL_SUCCESS;
+}
+
+HcclResult CommConfig::SetConfigInterSuperPodRetryEnable(bool retryEnable)
+{
+    retryEnable_[HCCL_RETRY_ENABLE_LEVEL_2] = retryEnable;
+    return HCCL_SUCCESS;
+}
+
+HcclResult CommConfig::SetConfigRetryMaxCnt(u32 retryMaxCnt)
+{
+    retryMaxCnt_ = retryMaxCnt;
+    return HCCL_SUCCESS;
+}
+
+HcclResult CommConfig::SetConfigRetryHoldTime(u32 retryHoldTime)
+{
+    retryHoldTime_ = retryHoldTime;
+    return HCCL_SUCCESS;
+}
+
+HcclResult CommConfig::SetConfigRetryIntervalTime(u32 retryIntervalTime)
+{
+    retryIntervalTime_ = retryIntervalTime;
+    return HCCL_SUCCESS;
+}
+
 const std::string& CommConfig::GetConfigBufferName() const { return bufferName_; }
 
 u32 CommConfig::GetConfigHcclQos() const

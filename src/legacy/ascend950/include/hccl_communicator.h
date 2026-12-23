@@ -159,6 +159,10 @@ public:
     };
     void GetLocalRankKeyInfo(LocalRankKeyInfo& out) const;
 
+    // A5算子重执行相关
+    // 注意: 相关信息由op_base_v2.cc在通信域初始化时保存, 待通信域初始化的legacy部分迁移后同步更新
+    HcclResult GetCommConnections(hcomm::CollCommConnections& commConnections);
+
 private:
     CommParams commParams;
     HcclCommConfig config{};

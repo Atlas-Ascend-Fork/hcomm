@@ -38,17 +38,19 @@ public:
     HcclResult GetDevicePort(const uint32_t rank, uint32_t* devPort) override;
     HcclResult GetListenPort(const uint32_t rank, uint32_t* listenPort, EndpointLocType locType) override;
     HcclResult GetNetInstId(const uint32_t rank, std::string& netInstId);
-    HcclResult GetTopoInstsByLayer(uint32_t netLayer, uint32_t** topoInsts, uint32_t* topoInstNum);
+    HcclResult GetTopoInstsByLayer(uint32_t netLayer, uint32_t** topoInsts, uint32_t* topoInstNum) override;
     HcclResult GetTopoType(const uint32_t netLayer, const uint32_t topoInstId, CommTopo* topoType);
     HcclResult
     GetRanksByTopoInst(const uint32_t netLayer, const uint32_t topoInstId, uint32_t** ranks, uint32_t* rankNum);
-    HcclResult GetEndpointNum(uint32_t netLayer, uint32_t topoInstId, uint32_t* num);
-    HcclResult GetEndpointDesc(uint32_t netLayer, uint32_t topoInstId, uint32_t* descNum, EndpointDesc* endpointDesc);
+    HcclResult GetEndpointNum(uint32_t netLayer, uint32_t topoInstId, uint32_t* num) override;
+    HcclResult
+    GetEndpointDesc(uint32_t netLayer, uint32_t topoInstId, uint32_t* descNum, EndpointDesc* endpointDesc) override;
     HcclResult GetEndpointInfo(
         uint32_t rankId, const EndpointDesc* endPointDesc, EndpointAttr endpointAttr, uint32_t infoLen,
         void* info) override;
     HcclResult GetDeviceId(uint32_t rankId, uint32_t* deviceId) override;
     bool IsLevel0PcieFallback() const override; // 无UB盖板兜底场景：本rank的level0为pcie fallback层
+    bool IsInterLogicSuperPod() const override; // 判断是否配置了逻辑跨超节点
     HcclResult GetIpIndex(uint32_t rankId, const Hccl::IpAddress& ipAddr, uint32_t& ipIndex) const override;
     HcclResult GetReachableRanksPerProtocol(
         uint32_t netLayer, uint32_t selfRank, const std::set<CommProtocol>& protocols,

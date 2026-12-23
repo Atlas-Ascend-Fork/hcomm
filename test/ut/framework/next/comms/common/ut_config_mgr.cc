@@ -21,6 +21,7 @@
 #include "env_logic_superpod_config.h"
 #include "base_comm_node_accessors.h"
 #include "env_aicpu_order_launch_config.h"
+#include "env_op_retry_config.h"
 #include "env_aicpu_task_cache_config.h"
 #include "env_ub_config.h"
 
@@ -313,6 +314,114 @@ TEST(ConfigMgrTest, Ut_UbMultiChannelNum_ParseOnceIdempotent_Expect_SameResult)
     EXPECT_NE(ubCfg.Parse(), HCCL_SUCCESS);
 }
 
+// ==================== HCCL_OP_RETRY_ENABLE / HCCL_OP_RETRY_PARAMS ====================
+
+TEST(ConfigMgrTest, Ut_OpRetryConfig_When_Unconfigured_Expect_EmptyString)
+{
+    EnvGuard enableGuard("HCCL_OP_RETRY_ENABLE");
+    EnvGuard paramsGuard("HCCL_OP_RETRY_PARAMS");
+    for (const char* value : {static_cast<const char*>(nullptr), "", "EmptyString"}) {
+        SCOPED_TRACE(value == nullptr ? "<unset>" : value);
+        if (value == nullptr) {
+            enableGuard.Unset();
+            paramsGuard.Unset();
+        } else {
+            enableGuard.Set(value);
+            paramsGuard.Set(value);
+        }
+        hccl::EnvOpRetryConfig config;
+        ASSERT_EQ(config.Parse(), HCCL_SUCCESS);
+        EXPECT_TRUE(config.GetRetryEnableConfigStr().empty());
+        EXPECT_TRUE(config.GetRetryParamsConfigStr().empty());
+        for (bool enabled : config.GetOpRetryConfig().perLevelRetryEnables) {
+            EXPECT_FALSE(enabled);
+        }
+        EXPECT_EQ(config.GetOpRetryConfig().retryMaxCnt, 1U);
+        EXPECT_EQ(config.GetOpRetryConfig().retryHoldTime, 5000U);
+        EXPECT_EQ(config.GetOpRetryConfig().retryIntervalTime, 1000U);
+    }
+}
+
+TEST(ConfigMgrTest, Ut_OpRetryConfig_When_EnvChanged_Expect_RawValueCached)
+{
+    EnvGuard enableGuard("HCCL_OP_RETRY_ENABLE");
+    EnvGuard paramsGuard("HCCL_OP_RETRY_PARAMS");
+    const std::string enable = " L1:1, L2:0 ";
+    const std::string params = " MaxCnt:3, HoldTime:5000, IntervalTime:1000 ";
+    enableGuard.Set(enable.c_str());
+    paramsGuard.Set(params.c_str());
+    hccl::EnvOpRetryConfig config;
+
+    ASSERT_EQ(config.Parse(), HCCL_SUCCESS);
+    EXPECT_EQ(config.GetRetryEnableConfigStr(), enable);
+    EXPECT_EQ(config.GetRetryParamsConfigStr(), params);
+    EXPECT_FALSE(config.GetOpRetryConfig().perLevelRetryEnables[hcomm::OP_RETRY_ENABLE_LEVEL_0]);
+    EXPECT_TRUE(config.GetOpRetryConfig().perLevelRetryEnables[hcomm::OP_RETRY_ENABLE_LEVEL_1]);
+    EXPECT_FALSE(config.GetOpRetryConfig().perLevelRetryEnables[hcomm::OP_RETRY_ENABLE_LEVEL_2]);
+    EXPECT_EQ(config.GetOpRetryConfig().retryMaxCnt, 3U);
+    EXPECT_EQ(config.GetOpRetryConfig().retryHoldTime, 5000U);
+    EXPECT_EQ(config.GetOpRetryConfig().retryIntervalTime, 1000U);
+
+    enableGuard.Set("L1:0,L2:0");
+    paramsGuard.Set("MaxCnt:1,HoldTime:100,IntervalTime:100");
+    ASSERT_EQ(config.Parse(), HCCL_SUCCESS);
+    EXPECT_EQ(config.GetRetryEnableConfigStr(), enable);
+    EXPECT_EQ(config.GetRetryParamsConfigStr(), params);
+    EXPECT_TRUE(config.GetOpRetryConfig().perLevelRetryEnables[hcomm::OP_RETRY_ENABLE_LEVEL_1]);
+    EXPECT_EQ(config.GetOpRetryConfig().retryMaxCnt, 3U);
+}
+
+TEST(ConfigMgrTest, Ut_OpRetryConfig_When_InvalidEnable_Expect_ParaWithoutCommittingConfig)
+{
+    EnvGuard enableGuard("HCCL_OP_RETRY_ENABLE");
+    EnvGuard paramsGuard("HCCL_OP_RETRY_PARAMS");
+    enableGuard.Set("invalid");
+    paramsGuard.Unset();
+    hccl::EnvOpRetryConfig config;
+
+    EXPECT_EQ(config.Parse(), HCCL_E_PARA);
+    EXPECT_EQ(config.GetRetryEnableConfigStr(), "invalid");
+    for (bool enabled : config.GetOpRetryConfig().perLevelRetryEnables) {
+        EXPECT_FALSE(enabled);
+    }
+}
+
+TEST(ConfigMgrTest, Ut_OpRetryConfig_When_InvalidParams_Expect_ParaWithoutPartialEnable)
+{
+    EnvGuard enableGuard("HCCL_OP_RETRY_ENABLE");
+    EnvGuard paramsGuard("HCCL_OP_RETRY_PARAMS");
+    enableGuard.Set("L1:1");
+    paramsGuard.Set("MaxCnt:invalid");
+    hccl::EnvOpRetryConfig config;
+
+    EXPECT_EQ(config.Parse(), HCCL_E_PARA);
+    for (bool enabled : config.GetOpRetryConfig().perLevelRetryEnables) {
+        EXPECT_FALSE(enabled);
+    }
+    EXPECT_EQ(config.GetOpRetryConfig().retryMaxCnt, 1U);
+    EXPECT_EQ(config.GetOpRetryConfig().retryHoldTime, 5000U);
+    EXPECT_EQ(config.GetOpRetryConfig().retryIntervalTime, 1000U);
+}
+
+TEST(ConfigMgrTest, Ut_OpRetryConfig_When_InvalidThenCorrected_Expect_ReparseAndSuccess)
+{
+    EnvGuard enableGuard("HCCL_OP_RETRY_ENABLE");
+    EnvGuard paramsGuard("HCCL_OP_RETRY_PARAMS");
+    enableGuard.Set("invalid");
+    paramsGuard.Set("invalid");
+    hccl::EnvOpRetryConfig config;
+    ASSERT_EQ(config.Parse(), HCCL_E_PARA);
+
+    enableGuard.Set("L2:1");
+    EXPECT_EQ(config.Parse(), HCCL_E_PARA);
+    paramsGuard.Set("MaxCnt:4,HoldTime:200,IntervalTime:300");
+    ASSERT_EQ(config.Parse(), HCCL_SUCCESS);
+    EXPECT_TRUE(config.GetOpRetryConfig().perLevelRetryEnables[hcomm::OP_RETRY_ENABLE_LEVEL_2]);
+    EXPECT_EQ(config.GetOpRetryConfig().retryMaxCnt, 4U);
+    EXPECT_EQ(config.GetOpRetryConfig().retryHoldTime, 200U);
+    EXPECT_EQ(config.GetOpRetryConfig().retryIntervalTime, 300U);
+}
+
 // ==================== HCCL_AICPU_ORDER_LAUNCH_ENABLE ====================
 
 TEST(ConfigMgrTest, Ut_AicpuOrderLaunchEnable_NotSet_Expect_DefaultTrue)
@@ -386,6 +495,7 @@ TEST_F(CollCommConfigMgrTest, Ut_Init_When_AllConfigsValid_Expect_ParseOnce)
     MOCKER_CPP(&hccl::EnvAicpuOrderLaunchConfig::Parse)
         .expects(mockcpp::once())
         .will(mockcpp::returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hccl::EnvOpRetryConfig::Parse).expects(mockcpp::once()).will(mockcpp::returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&hccl::EnvAicpuTaskCacheConfig::Parse).expects(mockcpp::once()).will(mockcpp::returnValue(HCCL_SUCCESS));
     hccl::CollCommConfigMgr configMgr;
 
@@ -399,6 +509,7 @@ TEST_F(CollCommConfigMgrTest, Ut_Init_When_UbConfigInvalid_Expect_SkipHostMultiQ
     MOCKER_CPP(&hccl::EnvUbConfig::Parse).expects(mockcpp::once()).will(mockcpp::returnValue(HCCL_E_PARA));
     MOCKER_CPP(&hccl::HostMultiQpConfig::Parse).expects(mockcpp::never());
     MOCKER_CPP(&hccl::EnvAicpuOrderLaunchConfig::Parse).expects(mockcpp::never());
+    MOCKER_CPP(&hccl::EnvOpRetryConfig::Parse).expects(mockcpp::never());
     MOCKER_CPP(&hccl::EnvAicpuTaskCacheConfig::Parse).expects(mockcpp::never());
     hccl::CollCommConfigMgr configMgr;
 
