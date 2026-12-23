@@ -337,10 +337,9 @@ protected:
 
     void RegisterComm(const std::string& group, HcclCommStatus status)
     {
-        CollCommAicpuMgr::CommEntry entry;
+        auto& entry = CollCommAicpuMgr::GetInstance().commMap_[group];
         entry.comm = std::make_unique<CollCommAicpu>();
         entry.comm->SetCommmStatus(status);
-        CollCommAicpuMgr::GetInstance().commMap_[group] = std::move(entry);
         registeredGroups_.push_back(group);
     }
 

@@ -14,6 +14,11 @@
 #include "coll_comm_aicpu_kernel_adpt.h"
 #include "coll_comm_aicpu_kernel.h"
 #include "aicpu/aicpu_ts_channel_entity.h"
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <shared_mutex>
+#include <thread>
 
 #ifndef private
 #define private public
@@ -675,4 +680,99 @@ TEST_F(TestCollCommAicpuMgr, Ut_DestroyComm_CreateThenDestroy_Success)
     // 再次销毁应返回错误
     ret = CollCommAicpuMgr::GetInstance().DestroyComm("destroy_test_group");
     EXPECT_NE(ret, HCCL_SUCCESS);
+}
+
+// 后台持 commMapMutex_ 共享锁期间，前台 AcquireCommForUse / ReleaseComm 不应被阻塞
+TEST_F(TestCollCommAicpuMgr, Ut_AcquireCommForUse_When_SharedLockHeld_Expect_NotBlocked)
+{
+    MOCKER_CPP(&CollCommAicpu::InitAicpuIndOp).stubs().will(returnValue(HCCL_SUCCESS));
+    CommAicpuParam param{};
+    strncpy(param.hcomId, "min_shared_lock_concurrent_group", HCOMID_MAX_SIZE - 1);
+    ASSERT_EQ(CollCommAicpuMgr::GetInstance().InitComm(&param), HCCL_SUCCESS);
+
+    struct AsyncAcquireState {
+        std::atomic<bool> done{false};
+        std::atomic<bool> ok{false};
+    };
+    auto state = std::make_shared<AsyncAcquireState>();
+    bool finishedInTime = false;
+    {
+        std::shared_lock<std::shared_mutex> readerLock(CollCommAicpuMgr::GetInstance().GetMutex());
+        std::thread worker([state]() {
+            CollCommAicpu* comm = CollCommAicpuMgr::GetInstance().AcquireCommForUse("min_shared_lock_concurrent_group");
+            if (comm == nullptr) {
+                state->done.store(true);
+                return;
+            }
+            CollCommAicpuMgr::GetInstance().ReleaseComm("min_shared_lock_concurrent_group");
+            state->ok.store(true);
+            state->done.store(true);
+        });
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!(finishedInTime = state->done.load()) && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        readerLock.unlock();
+        if (finishedInTime) {
+            worker.join();
+        } else {
+            worker.detach();
+        }
+    }
+
+    ASSERT_TRUE(finishedInTime) << "AcquireCommForUse blocked while shared_lock held";
+    EXPECT_TRUE(state->ok.load());
+    EXPECT_EQ(CollCommAicpuMgr::GetInstance().DestroyComm("min_shared_lock_concurrent_group"), HCCL_SUCCESS);
+}
+
+// 不同通信域的前台并发 Acquire / Release 应并行成功且在共享锁持有期间不阻塞
+TEST_F(TestCollCommAicpuMgr, Ut_AcquireCommForUse_When_DifferentGroupsConcurrent_Expect_BothAcquire)
+{
+    MOCKER_CPP(&CollCommAicpu::InitAicpuIndOp).stubs().will(returnValue(HCCL_SUCCESS));
+    CommAicpuParam paramA{};
+    CommAicpuParam paramB{};
+    strncpy(paramA.hcomId, "min_concurrent_group_a", HCOMID_MAX_SIZE - 1);
+    strncpy(paramB.hcomId, "min_concurrent_group_b", HCOMID_MAX_SIZE - 1);
+    ASSERT_EQ(CollCommAicpuMgr::GetInstance().InitComm(&paramA), HCCL_SUCCESS);
+    ASSERT_EQ(CollCommAicpuMgr::GetInstance().InitComm(&paramB), HCCL_SUCCESS);
+
+    CollCommAicpu* commA = CollCommAicpuMgr::GetInstance().AcquireCommForUse("min_concurrent_group_a");
+    ASSERT_NE(commA, nullptr);
+
+    struct AsyncAcquireState {
+        std::atomic<bool> done{false};
+        std::atomic<bool> ok{false};
+    };
+    auto state = std::make_shared<AsyncAcquireState>();
+    bool finishedInTime = false;
+    {
+        std::shared_lock<std::shared_mutex> readerLock(CollCommAicpuMgr::GetInstance().GetMutex());
+        std::thread worker([state]() {
+            CollCommAicpu* commB = CollCommAicpuMgr::GetInstance().AcquireCommForUse("min_concurrent_group_b");
+            if (commB == nullptr) {
+                state->done.store(true);
+                return;
+            }
+            CollCommAicpuMgr::GetInstance().ReleaseComm("min_concurrent_group_b");
+            state->ok.store(true);
+            state->done.store(true);
+        });
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!(finishedInTime = state->done.load()) && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        readerLock.unlock();
+        if (finishedInTime) {
+            worker.join();
+        } else {
+            worker.detach();
+        }
+    }
+
+    ASSERT_TRUE(finishedInTime) << "AcquireCommForUse on group B blocked while group A & shared_lock held";
+    EXPECT_TRUE(state->ok.load());
+    EXPECT_EQ(CollCommAicpuMgr::GetInstance().DestroyComm("min_concurrent_group_a"), HCCL_E_AGAIN);
+    CollCommAicpuMgr::GetInstance().ReleaseComm("min_concurrent_group_a");
+    EXPECT_EQ(CollCommAicpuMgr::GetInstance().DestroyComm("min_concurrent_group_a"), HCCL_SUCCESS);
+    EXPECT_EQ(CollCommAicpuMgr::GetInstance().DestroyComm("min_concurrent_group_b"), HCCL_SUCCESS);
 }
