@@ -11,7 +11,6 @@
 #include <cstring>
 #include <algorithm>
 #include "profiling_handler.h"
-#include "dfx/res_pub.h"
 #include "dlprof_function_v2.h"
 #include "exception_util.h"
 #include "internal_exception.h"
@@ -67,9 +66,6 @@ HcclResult ProfilingHandler::Init()
         return HCCL_E_RUNTIME;
     }
     cachedAlgTypeHashId_.store(GetProfHashId("AlgType::NA", strlen("AlgType::NA")));
-    for (const auto& name : GetAlgTypeNames()) {
-        algTypeNameHashCache_[name] = GetProfHashId(name.c_str(), name.length());
-    }
     initializedFlag_ = true;
     InitLog();
     return HCCL_SUCCESS;
@@ -944,11 +940,14 @@ void ProfilingHandler::ReportHcclOpInfo(uint64_t timeStamp, const DfxOpInfo& opI
     reporterData.data.hcclopInfo.relay = 0;
     reporterData.data.hcclopInfo.retry = 0;
     reporterData.data.hcclopInfo.dataType = opInfo.op_.dataType;
-    std::string algSrc = opInfo.algType_.empty() ? opInfo.algTag_ : opInfo.algType_;
-    std::string algTypeName = ParseAlgTypeNameFromTag(algSrc);
-    auto algTypeIt = algTypeNameHashCache_.find(algTypeName);
-    reporterData.data.hcclopInfo.algType
-        = (algTypeIt != algTypeNameHashCache_.end()) ? algTypeIt->second : cachedAlgTypeHashId_.load();
+    uint64_t algTypeHash = cachedAlgTypeHashId_.load();
+    if (!opInfo.algType_.empty()) {
+        uint64_t hashVal = GetProfHashId(opInfo.algType_.c_str(), opInfo.algType_.length());
+        if (hashVal != 0 && hashVal != INVALID_U64) {
+            algTypeHash = hashVal;
+        }
+    }
+    reporterData.data.hcclopInfo.algType = algTypeHash;
     uint64_t groupName = GetProfHashId(opInfo.op_.opTag.c_str(), opInfo.op_.opTag.length());
     reporterData.data.hcclopInfo.groupName = groupName;
     u32 ranksize{0};

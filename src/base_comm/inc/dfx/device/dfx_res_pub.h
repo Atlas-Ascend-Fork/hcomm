@@ -44,9 +44,9 @@ struct DfxDfxOpInfo {
     u32 aicpuWaitCpuNotifyId{0}; // Device 等 Host 的 notify ID，来源于 DfxOpInfo
 
     // 1B 对齐字段（3 × 1B = 3B，offset 68-70）
-    u8 opType{0};  // 算子类型枚举值，来源于 dfxOpInfo_->op_.opType（OpType 底层 uint8_t）
-    u8 algType{0}; // 通信算法枚举值，来源于 AlgType 底层 uint8_t（如 RING/MESH 等）
-    //   通过 ParseAlgTypeNameFromTag(algTag) 解析算法名，经 algTypeNameHashCache_ 查表转为 GetProfHashId 哈希值
+    u8 opType{0}; // 算子类型枚举值，来源于 dfxOpInfo_->op_.opType（OpType 底层 uint8_t）
+    u8 algType{0}; // 通信算法枚举值（保留字段，未参与 msprof 上报）：Lite 路径固定赋 ALG_TYPE_NOT_SPECIFIED
+                   //   实际算法哈希上报字段见 MsprofAicpuHCCLOPInfo::algType
     u8 dataType{0}; // 数据类型枚举值，来源于 dfxOpInfo_->op_.dataType（HcclDataType 底层 uint8_t）
     //   由 SetCurrDfxOpInfo 从 oldDataType 转换后获取；从 task 级提升为算子级，每个算子只有一个 dataType
 

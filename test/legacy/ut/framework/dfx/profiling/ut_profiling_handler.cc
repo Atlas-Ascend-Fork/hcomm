@@ -1034,15 +1034,19 @@ TEST_F(ProfilingHandlerTest, Ut_GetHCCLReportData_When_DpuTasks_Expect_FieldsFil
     delete comm;
 }
 
-TEST_F(ProfilingHandlerTest, Ut_ReportHcclOpInfo_When_AlgTypeInCache_Expect_CachedHashUsed)
+TEST_F(ProfilingHandlerTest, Ut_ReportHcclOpInfo_When_AlgTypeValid_Expect_HashUsed)
 {
     ProfilingHandler& handler = Hccl::ProfilingHandler::GetInstance();
-    handler.algTypeNameHashCache_.clear();
-    handler.algTypeNameHashCache_["AlgType::RING"] = 0xAABBCCDDULL;
     handler.cachedAlgTypeHashId_.store(0x11223344ULL);
     while (!handler.cacheHcclOpInfo_.empty()) {
         handler.cacheHcclOpInfo_.pop();
     }
+
+    auto& dlProf = DlProfFunction::GetInstance();
+    auto origStr2Id = dlProf.dlMsprofStr2Id;
+    dlProf.dlMsprofStr2Id = [](const char*, uint32_t) -> uint64_t {
+        return 0xAABBCCDDULL;
+    };
 
     std::shared_ptr<DfxOpInfo> dfxOpInfo = std::make_shared<DfxOpInfo>();
     CollOperator op;
@@ -1053,31 +1057,27 @@ TEST_F(ProfilingHandlerTest, Ut_ReportHcclOpInfo_When_AlgTypeInCache_Expect_Cach
     comm->rankSize = 2;
     dfxOpInfo->comm_ = comm;
     dfxOpInfo->op_ = op;
-    // algTag 里带 RING 关键字 -> ParseAlgTypeNameFromTag 得到 AlgType::RING -> 命中缓存
-    dfxOpInfo->algType_.clear();
-    dfxOpInfo->algTag_ = "AllReduceRing";
+    dfxOpInfo->algType_ = "InsAllReduceNHR";
     handler.enableHostApi_ = false;
     handler.ReportHcclOpInfo(0, *dfxOpInfo, 0, true);
     ASSERT_FALSE(handler.cacheHcclOpInfo_.empty());
     EXPECT_EQ(handler.cacheHcclOpInfo_.back().data.hcclopInfo.algType, 0xAABBCCDDULL);
     handler.cacheHcclOpInfo_.pop();
 
-    // 未命中缓存：回落到 cachedAlgTypeHashId_
-    dfxOpInfo->algType_ = "AlgType::UNKNOWN_XYZ";
+    // algType_ 为空：回落到 cachedAlgTypeHashId_
+    dfxOpInfo->algType_.clear();
     handler.ReportHcclOpInfo(0, *dfxOpInfo, 0, true);
     ASSERT_FALSE(handler.cacheHcclOpInfo_.empty());
     EXPECT_EQ(handler.cacheHcclOpInfo_.back().data.hcclopInfo.algType, 0x11223344ULL);
     handler.cacheHcclOpInfo_.pop();
+    dlProf.dlMsprofStr2Id = origStr2Id;
     delete comm;
 }
 
-TEST_F(ProfilingHandlerTest, Ut_Init_When_FlagReset_Expect_AlgTypeCacheFilled)
+TEST_F(ProfilingHandlerTest, Ut_Init_When_FlagReset_Expect_Initialized)
 {
     ProfilingHandler& handler = Hccl::ProfilingHandler::GetInstance();
     handler.initializedFlag_ = false;
-    handler.algTypeNameHashCache_.clear();
     EXPECT_EQ(handler.Init(), HCCL_SUCCESS);
     EXPECT_TRUE(handler.initializedFlag_);
-    // 初始化时缓存了 AlgType::NA 与全部 algType 名的 hash id
-    EXPECT_FALSE(handler.algTypeNameHashCache_.empty());
 }
