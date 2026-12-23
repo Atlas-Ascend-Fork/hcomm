@@ -35,7 +35,7 @@ public:
     HcclResult FillRoceSrcPortList(const HcclChannelDesc& hcclDesc, uint32_t channelIndex, HcommChannelDesc& hcommDesc);
 
 private:
-    static void FillPortsFromHostMultiQpConfig(std::vector<uint16_t>& ports);
+    static bool FillPortsFromHostMultiQpConfig(std::vector<uint16_t>& ports);
     static HcclResult FillPortsFromMultiQpSrcPortConfig(const HcclChannelDesc& hcclDesc, std::vector<uint16_t>& ports);
     static HcclResult ResolveRoceSrcPorts(const HcclChannelDesc& hcclDesc, std::vector<uint16_t>& ports);
 

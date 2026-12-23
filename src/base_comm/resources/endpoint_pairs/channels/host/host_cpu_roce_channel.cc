@@ -163,13 +163,7 @@ namespace {
 
 HostCpuRoceChannel::HostCpuRoceChannel(EndpointHandle endpointHandle, HcommChannelDesc channelDesc, CommEngine engine)
     : Channel(endpointHandle, channelDesc, engine, HcommChannelKind::CPU_ROCE, "HostCpuRoceChannel")
-{
-    if (channelDesc_.roceAttr.srcPortList != nullptr && channelDesc_.roceAttr.queueNum > 0) {
-        local_.srcPortBuf_.assign(
-            channelDesc_.roceAttr.srcPortList, channelDesc_.roceAttr.srcPortList + channelDesc_.roceAttr.queueNum);
-        channelDesc_.roceAttr.srcPortList = local_.srcPortBuf_.data();
-    }
-}
+{}
 
 HostCpuRoceChannel::~HostCpuRoceChannel()
 {
@@ -308,6 +302,10 @@ HcclResult HostCpuRoceChannel::BuildConnection()
         loopTimes = channelDesc_.roceAttr.queueNum;
     }
     CHK_RET(CheckRoceBusPorts(busPorts_, loopTimes, lbMax_));
+    if (channelDesc_.roceAttr.srcPortList != nullptr) {
+        local_.srcPortBuf_.assign(channelDesc_.roceAttr.srcPortList, channelDesc_.roceAttr.srcPortList + loopTimes);
+        channelDesc_.roceAttr.srcPortList = local_.srcPortBuf_.data();
+    }
     HostRdmaConnection::RoceAttr roceAttr = BuildRoceAttrFromDesc();
     for (u32 i = 0; i < loopTimes; i++) {
         std::unique_ptr<HostRdmaConnection> conn;
@@ -335,9 +333,8 @@ void HostCpuRoceChannel::ConfigureQp(HostRdmaConnection& conn, u32 qpIndex) cons
         conn.SetLbValue(lbValue);
     }
     const auto* srcPortList = channelDesc_.roceAttr.srcPortList;
-    const u32 udpSport = (!channelDesc_.exchangeAllMems && srcPortList != nullptr) ?
-                             static_cast<u32>(srcPortList[qpIndex % roceAttr.queueNum]) :
-                             0;
+    const u32 udpSport
+        = (!channelDesc_.exchangeAllMems && srcPortList != nullptr) ? static_cast<u32>(srcPortList[qpIndex]) : 0;
     conn.SetUdpSport(udpSport);
     const uint16_t lagPort = netPorts_.empty() ? 0 : netPorts_[qpIndex % netPorts_.size()] + 1;
     conn.SetLagPort(lagPort);

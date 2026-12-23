@@ -24,6 +24,7 @@
 namespace {
 
 constexpr char HOST_RDMA_UDP_PORTS_LIST_ENV[] = "HCCL_HOST_RDMA_UDP_PORTS_LIST";
+constexpr char RDMA_QPS_PER_CONNECTION_ENV[] = "HCCL_RDMA_QPS_PER_CONNECTION";
 
 bool g_configFileAvailable = false;
 bool g_configFileReadFailed = false;
@@ -89,6 +90,7 @@ class HostMultiQpConfigTest : public testing::Test {
 protected:
     void SetUp() override
     {
+        qpsEnvGuard_.Unset();
         g_configFileAvailable = false;
         g_configFileReadFailed = false;
         g_configFileContent.clear();
@@ -104,23 +106,33 @@ protected:
         g_configFileAvailable = true;
         g_configFileContent = content;
     }
+
+    EnvGuard qpsEnvGuard_{RDMA_QPS_PER_CONNECTION_ENV};
 };
 
 TEST_F(HostMultiQpConfigTest, Ut_Parse_When_EnvValidAndFileUnavailable_Expect_EnvConfigApplied)
 {
     EnvGuard envGuard(HOST_RDMA_UDP_PORTS_LIST_ENV);
-    envGuard.Set("0:10000,10015;1:10016,10031");
+    envGuard.Set("0:10000,10015;1:10016");
     hccl::HostMultiQpConfig config;
 
     EXPECT_EQ(config.Parse(), HCCL_SUCCESS);
-    EXPECT_EQ(config.GetQpCount(0), 0U);
+    EXPECT_EQ(config.GetQpCount(0), 2U);
     const auto* device0Ports = config.GetUdpPorts(0);
     ASSERT_NE(device0Ports, nullptr);
     EXPECT_EQ(*device0Ports, (std::vector<uint16_t>{10000, 10015}));
     const auto* device1Ports = config.GetUdpPorts(1);
     ASSERT_NE(device1Ports, nullptr);
-    EXPECT_EQ(*device1Ports, (std::vector<uint16_t>{10016, 10031}));
+    EXPECT_EQ(config.GetQpCount(1), 1U);
+    EXPECT_EQ(*device1Ports, (std::vector<uint16_t>{10016}));
     EXPECT_EQ(config.GetUdpPorts(2), nullptr);
+
+    qpsEnvGuard_.Set("1");
+    hccl::HostMultiQpConfig explicitQps;
+    ASSERT_EQ(explicitQps.Parse(), HCCL_SUCCESS);
+    EXPECT_EQ(explicitQps.GetQpCount(0), 0U);
+    ASSERT_NE(explicitQps.GetUdpPorts(0), nullptr);
+    EXPECT_EQ(*explicitQps.GetUdpPorts(0), *device0Ports);
 }
 
 TEST_F(HostMultiQpConfigTest, Ut_Parse_When_EnvUnsetAndFileUnavailable_Expect_EmptyConfig)
@@ -132,6 +144,12 @@ TEST_F(HostMultiQpConfigTest, Ut_Parse_When_EnvUnsetAndFileUnavailable_Expect_Em
     EXPECT_EQ(config.Parse(), HCCL_SUCCESS);
     EXPECT_EQ(config.GetQpCount(0), 0U);
     EXPECT_EQ(config.GetUdpPorts(0), nullptr);
+
+    qpsEnvGuard_.Set("4");
+    hccl::HostMultiQpConfig qpsOnly;
+    ASSERT_EQ(qpsOnly.Parse(), HCCL_SUCCESS);
+    EXPECT_EQ(qpsOnly.GetQpCount(0), 0U);
+    EXPECT_EQ(qpsOnly.GetUdpPorts(0), nullptr);
 }
 
 TEST_F(HostMultiQpConfigTest, Ut_Parse_When_EnvInvalidAndFileUnavailable_Expect_ParseFailed)
@@ -170,7 +188,7 @@ TEST_F(HostMultiQpConfigTest, Ut_Parse_When_FileConfigValid_Expect_FileOverrides
     const auto* device3Ports = config.GetUdpPorts(3);
     ASSERT_NE(device3Ports, nullptr);
     EXPECT_EQ(*device3Ports, (std::vector<uint16_t>{20001, 20002}));
-    EXPECT_EQ(config.GetQpCount(4), 0U);
+    EXPECT_EQ(config.GetQpCount(4), 1U);
     const auto* device4Ports = config.GetUdpPorts(4);
     ASSERT_NE(device4Ports, nullptr);
     EXPECT_EQ(*device4Ports, (std::vector<uint16_t>{16001}));
@@ -336,6 +354,7 @@ TEST_F(HostMultiQpConfigTest, Ut_Parse_When_CalledRepeatedly_Expect_FirstConfigK
 {
     EnvGuard envGuard(HOST_RDMA_UDP_PORTS_LIST_ENV);
     envGuard.Set("6:18001");
+    qpsEnvGuard_.Set("");
     SetConfigFile("udp_port_mode_7=multi_qp\n"
                   "multi_qp_count_7=3\n"
                   "multi_qp_udp_ports_7=21001\n");
@@ -343,11 +362,13 @@ TEST_F(HostMultiQpConfigTest, Ut_Parse_When_CalledRepeatedly_Expect_FirstConfigK
     ASSERT_EQ(config.Parse(), HCCL_SUCCESS);
 
     envGuard.Set("6:28001");
+    qpsEnvGuard_.Set("1");
     SetConfigFile("udp_port_mode_7=multi_qp\n"
                   "multi_qp_count_7=5\n"
                   "multi_qp_udp_ports_7=31001\n");
     EXPECT_EQ(config.Parse(), HCCL_SUCCESS);
     EXPECT_EQ(config.GetQpCount(7), 3U);
+    EXPECT_EQ(config.GetQpCount(6), 1U);
     const auto* device7Ports = config.GetUdpPorts(7);
     ASSERT_NE(device7Ports, nullptr);
     EXPECT_EQ(*device7Ports, (std::vector<uint16_t>{21001}));

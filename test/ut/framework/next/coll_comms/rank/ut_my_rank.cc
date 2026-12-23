@@ -3139,15 +3139,23 @@ TEST_F(MyRankTest, Ut_FillRoceSrcPortList_When_HostConfigAvailable_Expect_HostCo
 
     HcommChannelDesc hcommDesc = MyRankUtils::ChannelDescHccl2Hcomm(hcclDesc, config);
     hcommDesc.exchangeAllMems = false;
-    hcommDesc.roceAttr.queueNum = 5;
+    hcommDesc.roceAttr.queueNum = 1;
 
     ASSERT_EQ(roceDescConfigurator->FillRoceSrcPortList(hcclDesc, 0, hcommDesc), HCCL_SUCCESS);
+    EXPECT_EQ(hcommDesc.roceAttr.queueNum, 1U);
     ASSERT_NE(hcommDesc.roceAttr.srcPortList, nullptr);
+    ASSERT_EQ(roceDescConfigurator->srcPortBuffers_[0].size(), 32U);
     EXPECT_EQ(
         std::vector<uint16_t>(hcommDesc.roceAttr.srcPortList, hcommDesc.roceAttr.srcPortList + 5U),
         (std::vector<uint16_t>{20001, 20002, 20001, 20002, 20001}));
+    EXPECT_EQ(hcommDesc.roceAttr.srcPortList[31], 20002U);
+
+    g_hostMultiQpUdpPorts.clear();
+    ASSERT_EQ(roceDescConfigurator->FillRoceSrcPortList(hcclDesc, 0, hcommDesc), HCCL_SUCCESS);
+    EXPECT_EQ(hcommDesc.roceAttr.srcPortList, nullptr);
 
     g_hostMultiQpConfigPhyId = HOST_MULTI_QP_DEVICE_PHY_ID + 1U;
+    hcommDesc.roceAttr.queueNum = 5;
     ASSERT_EQ(roceDescConfigurator->FillRoceSrcPortList(hcclDesc, 0, hcommDesc), HCCL_SUCCESS);
     ASSERT_NE(hcommDesc.roceAttr.srcPortList, nullptr);
     EXPECT_EQ(
