@@ -16,6 +16,30 @@
 #include <atomic>
 #include <limits>
 #include <map>
+#include <string_view>
+
+namespace {
+std::string_view ExtractAlgNameFromTag(std::string_view algTag)
+{
+    std::string_view algName;
+    std::string_view prevToken;
+    size_t start = 0;
+    while (start <= algTag.size()) {
+        size_t end = algTag.find('_', start);
+        std::string_view token
+            = (end == std::string_view::npos) ? algTag.substr(start) : algTag.substr(start, end - start);
+        if (token == "host" || token == "device") {
+            algName = prevToken;
+        }
+        prevToken = token;
+        if (end == std::string_view::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+    return algName;
+}
+} // namespace
 
 namespace aicpu {
 enum DfxStatusT : uint8_t { AICPU_ERROR_NONE = 0, AICPU_ERROR_FAILED = 1 };
@@ -144,9 +168,6 @@ void DfxProfilingHandlerLite::InitHashCaches()
             = GetProfHashId(item.second.c_str(), item.second.length());
     }
     cachedAlgTypeHashId_ = GetProfHashId("AlgType::NA", strlen("AlgType::NA"));
-    for (const auto& name : GetAlgTypeNames()) {
-        algTypeNameHashCache_[name] = GetProfHashId(name.c_str(), name.length());
-    }
     for (const auto& item : OP_TYPE_NAME_MAP) {
         u8 opTypeValue = static_cast<u8>(item.first);
         if (opTypeHashCache_.find(opTypeValue) == opTypeHashCache_.end()) {
@@ -208,9 +229,15 @@ void DfxProfilingHandlerLite::ReportHcclOpInfo(const DfxDfxOpInfo& opInfo, const
     reporterData.timeStamp = ProfGetCurCpuTimestampLite();
     auto* hcclOpInfo = reinterpret_cast<MsprofAicpuHCCLOPInfo*>(reporterData.data);
 
-    std::string algTypeName = ParseAlgTypeNameFromTag(std::string(opInfo.algTag));
-    auto algTypeIt = algTypeNameHashCache_.find(algTypeName);
-    hcclOpInfo->algType = (algTypeIt != algTypeNameHashCache_.end()) ? algTypeIt->second : cachedAlgTypeHashId_;
+    uint64_t algTypeHash = cachedAlgTypeHashId_;
+    std::string_view algName = ExtractAlgNameFromTag(std::string_view(opInfo.algTag));
+    if (!algName.empty()) {
+        uint64_t hashVal = GetProfHashId(algName.data(), static_cast<uint32_t>(algName.size()));
+        if (hashVal != 0 && hashVal != DFX_INVALID_U64) {
+            algTypeHash = hashVal;
+        }
+    }
+    hcclOpInfo->algType = algTypeHash;
     hcclOpInfo->taskId = static_cast<uint32_t>(taskId);
     hcclOpInfo->streamId = streamId;
     hcclOpInfo->count = opInfo.count;

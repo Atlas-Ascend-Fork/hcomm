@@ -858,85 +858,52 @@ TEST_F(DfxProfilingHandlerLiteTest, Ut_FillCommonTailFields_When_WithDfxOpInfo_E
     EXPECT_NO_THROW(handler_.FillCommonTailFields(&taskInfo, taskDetailsInfos));
 }
 
-class ParseAlgTypeNameFromTagTest : public testing::Test {
-protected:
-    void SetUp() override {}
-    void TearDown() override {}
-};
-
-TEST_F(ParseAlgTypeNameFromTagTest, NHR_Matches_NHR)
+TEST_F(DfxProfilingHandlerLiteTest, Ut_AlgTagFormat_Expect_HostDeviceSegmentPresent)
 {
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("InsAllReduceNHR"), "AlgType::NHR");
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("CcuAllReduceNHR1D"), "AlgType::NHR");
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("InsBroadcastNHR"), "AlgType::NHR");
+    PrepareHandlerInit(handler_);
+    handler_.enableHcclL0_ = true;
+    handler_.cachedAlgTypeHashId_ = 0x11223344ULL;
+    const auto savedHash = handler_.getProfHashId_;
+    handler_.getProfHashId_ = [](const char*, size_t) -> uint64_t {
+        return 0xAABBCCDDULL;
+    };
+    const auto savedReport = handler_.reportAdditionalInfo_;
+    capturedReports.clear();
+    handler_.reportAdditionalInfo_ = CaptureTaskReports;
+    DfxCommContext ctx = MakeDefaultCtx();
+    DfxDfxOpInfo opInfo{};
+    opInfo.dataType = 1;
+    opInfo.count = 10;
+    strncpy(opInfo.algTag, "AllReduce_0_InsAllReduceNHR_device", sizeof(opInfo.algTag) - 1);
+    EXPECT_NO_THROW(handler_.ReportHcclOpInfo(opInfo, ctx));
+    ASSERT_EQ(capturedReports.size(), 1U);
+    const auto* reportedOp = reinterpret_cast<const MsprofAicpuHCCLOPInfo*>(capturedReports.back().data);
+    EXPECT_EQ(reportedOp->algType, 0xAABBCCDDULL);
+    handler_.reportAdditionalInfo_ = savedReport;
+    handler_.getProfHashId_ = savedHash;
 }
 
-TEST_F(ParseAlgTypeNameFromTagTest, Mesh_Matches_MESH)
+TEST_F(DfxProfilingHandlerLiteTest, Ut_ReportHcclOpInfo_When_HashInvalid_Expect_Fallback)
 {
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("CcuAllReduceMesh1D"), "AlgType::MESH");
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("CcuAllGatherMesh2D"), "AlgType::MESH");
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("InsAllGatherMesh"), "AlgType::MESH");
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("AivAllReduceMesh1DOneShot"), "AlgType::MESH");
-}
-
-TEST_F(ParseAlgTypeNameFromTagTest, Parallel_Takes_Priority_Over_Mesh_And_NHR)
-{
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("InsAllReduceParallelMesh1DNHR"), "AlgType::PARALLEL");
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("CcuAllGatherParallelMesh1DNHR"), "AlgType::PARALLEL");
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("InsAllReduceParallelNHRNHR"), "AlgType::PARALLEL");
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("InsAllReduceParallelMesh2DNHR"), "AlgType::PARALLEL");
-}
-
-TEST_F(ParseAlgTypeNameFromTagTest, NHR_Priority_Over_Mesh_And_Ring)
-{
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("InsAllReduceFourTemplateMesh1DNHR"), "AlgType::NHR");
-}
-
-TEST_F(ParseAlgTypeNameFromTagTest, Case_Insensitive_Matching)
-{
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("InsAllReduceNHR"), "AlgType::NHR");
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("InsAllReduceNhr"), "AlgType::NHR");
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("CcuAllReduceMesh1D"), "AlgType::MESH");
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("CcuAllReduceMESH1D"), "AlgType::MESH");
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("CcuAllReducemesh1d"), "AlgType::MESH");
-}
-
-TEST_F(ParseAlgTypeNameFromTagTest, Describe_Format_Matches)
-{
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("AlgType::MESH"), "AlgType::MESH");
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("AlgType::RING"), "AlgType::RING");
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("AlgType::NHR"), "AlgType::NHR");
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("AlgType::PAIR_WISE"), "AlgType::PAIR_WISE");
-}
-
-TEST_F(ParseAlgTypeNameFromTagTest, User_Tag_With_Ring_Does_Not_Misclassify)
-{
-    // algType_ 优先填充纯算法名（不含用户 tag），algTag_ 为空时才回退，
-    // 纯字符串测试反映子串匹配行为：ring 在 mesh 前先命中
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("AllReduce_my_ring_group_InsAllReduceNHR"), "AlgType::NHR");
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("AllReduce_ring_attention_InsAllReduceMesh1D"), "AlgType::RING");
-}
-
-TEST_F(ParseAlgTypeNameFromTagTest, EI0002_Real_AlgTag_RingBeforeMesh)
-{
-    EXPECT_EQ(
-        Hccl::ParseAlgTypeNameFromTag(
-            "AllReduce_80.48.9.154%enp48s3u1u1_60000_0_1779783710697217ringAllReduceMeshSmallCountExecutor_device"),
-        "AlgType::RING");
-}
-
-TEST_F(ParseAlgTypeNameFromTagTest, Pipeline_Matches_PIPELINE)
-{
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("ReduceScatterPipelineFor91093Executor"), "AlgType::PIPELINE");
-}
-
-TEST_F(ParseAlgTypeNameFromTagTest, Ring_Matches_RING)
-{
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("AllReduceRingFor91093Executor"), "AlgType::RING");
-}
-
-TEST_F(ParseAlgTypeNameFromTagTest, Unknown_Algorithm_Falls_Back_To_NA)
-{
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag("UnknownExecutor"), "AlgType::NA");
-    EXPECT_EQ(Hccl::ParseAlgTypeNameFromTag(""), "AlgType::NA");
+    PrepareHandlerInit(handler_);
+    handler_.enableHcclL0_ = true;
+    handler_.cachedAlgTypeHashId_ = 0x11223344ULL;
+    const auto savedHash = handler_.getProfHashId_;
+    handler_.getProfHashId_ = [](const char*, size_t) -> uint64_t {
+        return DFX_INVALID_U64;
+    };
+    const auto savedReport = handler_.reportAdditionalInfo_;
+    capturedReports.clear();
+    handler_.reportAdditionalInfo_ = CaptureTaskReports;
+    DfxCommContext ctx = MakeDefaultCtx();
+    DfxDfxOpInfo opInfo{};
+    opInfo.dataType = 1;
+    opInfo.count = 10;
+    strncpy(opInfo.algTag, "AllReduce_0_InsAllReduceMesh_device", sizeof(opInfo.algTag) - 1);
+    EXPECT_NO_THROW(handler_.ReportHcclOpInfo(opInfo, ctx));
+    ASSERT_EQ(capturedReports.size(), 1U);
+    const auto* reportedOp = reinterpret_cast<const MsprofAicpuHCCLOPInfo*>(capturedReports.back().data);
+    EXPECT_EQ(reportedOp->algType, 0x11223344ULL);
+    handler_.reportAdditionalInfo_ = savedReport;
+    handler_.getProfHashId_ = savedHash;
 }

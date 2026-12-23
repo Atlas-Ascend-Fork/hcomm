@@ -150,6 +150,32 @@ TEST_F(ProfilingHandlerLiteTest, ReportHcclOpInfo2_test)
     EXPECT_NO_THROW(handler.ReportHcclOpInfo(*dfxOpInfo));
 }
 
+// algType_ 非空且哈希可用时，上报实际算法哈希
+TEST_F(ProfilingHandlerLiteTest, ReportHcclOpInfo_When_AlgTypeValid_Expect_HashUsed)
+{
+    ProfilingHandlerLite& handler = Hccl::ProfilingHandlerLite::GetInstance();
+    handler.enableHcclL0_ = true;
+    handler.cachedAlgTypeHashId_ = 0x11223344ULL;
+    auto savedReport = handler.reportAdditionalInfo_;
+    auto savedHash = handler.getProfHashId_;
+    handler.reportAdditionalInfo_ = AdprofReportAdditionalInfo;
+    handler.getProfHashId_ = [](const char*, size_t) -> uint64_t {
+        return 0xAABBCCDDULL;
+    };
+
+    std::shared_ptr<DfxOpInfo> dfxOpInfo = std::make_shared<DfxOpInfo>();
+    CollOperator op;
+    op.opType = OpType::ALLREDUCE;
+    op.staticAddr = false;
+    dfxOpInfo->op_ = op;
+    dfxOpInfo->algType_ = "InsAllReduceNHR";
+    dfxOpInfo->comm_ = &comm;
+    ableNum = 0;
+    EXPECT_NO_THROW(handler.ReportHcclOpInfo(*dfxOpInfo));
+    handler.reportAdditionalInfo_ = savedReport;
+    handler.getProfHashId_ = savedHash;
+}
+
 // 测试ReportMainStreamTask接口
 TEST_F(ProfilingHandlerLiteTest, ReportMainStreamTask_test)
 {

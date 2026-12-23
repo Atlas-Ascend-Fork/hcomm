@@ -845,11 +845,9 @@ TEST_F(DfxProfilingHandlerTest, Ut_ReportCcuInfo_When_CcuStaticInfoGiven_Expect_
     EXPECT_EQ(handler_.ReportCcuInfo(detailTaskInfo), HCCL_SUCCESS);
 }
 
-// algType 命中 algTypeNameHashCache_ 时用表内哈希，未命中回落 cachedAlgTypeHashId_
-TEST_F(DfxProfilingHandlerTest, Ut_ReportHcclOpInfo_When_AlgTypeNameInCache_Expect_CacheHitAndMiss)
+// algTag_ 解析出算法名但 GetProfHashId 桩返回 0 时回落 cachedAlgTypeHashId_
+TEST_F(DfxProfilingHandlerTest, Ut_ReportHcclOpInfo_When_AlgTagNameNotInCache_Expect_Fallback)
 {
-    handler_.algTypeNameHashCache_.clear();
-    handler_.algTypeNameHashCache_["AlgType::RING"] = 0xAABBCCDDULL;
     handler_.cachedAlgTypeHashId_.store(0x11223344ULL);
     handler_.enableHostApi_.store(false);
 
@@ -858,19 +856,66 @@ TEST_F(DfxProfilingHandlerTest, Ut_ReportHcclOpInfo_When_AlgTypeNameInCache_Expe
     op.opType = OpType::ALLREDUCE;
     op.staticAddr = false;
     opInfo->op_ = op;
-    opInfo->algTag_ = "AllReduceRing";
+    opInfo->algTag_ = "AllReduce_0_InsAllReduceNHR_device";
+
+    handler_.ReportHcclOpInfo(0, *opInfo, 0, true);
+    ASSERT_FALSE(handler_.cacheHcclOpInfo_.empty());
+    EXPECT_EQ(handler_.cacheHcclOpInfo_.back().data.hcclopInfo.algType, 0x11223344ULL);
+    handler_.cacheHcclOpInfo_.pop();
+}
+
+// GetProfHashId 返回合法哈希时直接上报该哈希
+TEST_F(DfxProfilingHandlerTest, Ut_ReportHcclOpInfo_When_HashValid_Expect_HashUsed)
+{
+    auto& profFunc = DfxDlProfFunction::GetInstance();
+    auto origStr2Id = profFunc.dlMsprofStr2Id;
+    profFunc.dlMsprofStr2Id = [](const char*, uint32_t) -> uint64_t {
+        return 0xAABBCCDDULL;
+    };
+
+    handler_.cachedAlgTypeHashId_.store(0x11223344ULL);
+    handler_.enableHostApi_.store(false);
+
+    auto opInfo = std::make_shared<DfxOpInfo>();
+    CollOperator op;
+    op.opType = OpType::ALLREDUCE;
+    op.staticAddr = false;
+    opInfo->op_ = op;
+    opInfo->algTag_ = "AllReduce_0_InsAllReduceNHR_device";
 
     handler_.ReportHcclOpInfo(0, *opInfo, 0, true);
     ASSERT_FALSE(handler_.cacheHcclOpInfo_.empty());
     EXPECT_EQ(handler_.cacheHcclOpInfo_.back().data.hcclopInfo.algType, 0xAABBCCDDULL);
     handler_.cacheHcclOpInfo_.pop();
 
-    // algType_ 非空时优先于 algTag_，且名字不在缓存里 -> 回落
-    opInfo->algType_ = "AlgType::UNKNOWN_XYZ";
+    profFunc.dlMsprofStr2Id = origStr2Id;
+}
+
+// GetProfHashId 返回 INVALID_U64 时回落 cachedAlgTypeHashId_
+TEST_F(DfxProfilingHandlerTest, Ut_ReportHcclOpInfo_When_HashInvalid_Expect_Fallback)
+{
+    auto& profFunc = DfxDlProfFunction::GetInstance();
+    auto origStr2Id = profFunc.dlMsprofStr2Id;
+    profFunc.dlMsprofStr2Id = [](const char*, uint32_t) -> uint64_t {
+        return 0xFFFFFFFFFFFFFFFFULL;
+    };
+
+    handler_.cachedAlgTypeHashId_.store(0x11223344ULL);
+    handler_.enableHostApi_.store(false);
+
+    auto opInfo = std::make_shared<DfxOpInfo>();
+    CollOperator op;
+    op.opType = OpType::ALLREDUCE;
+    op.staticAddr = false;
+    opInfo->op_ = op;
+    opInfo->algTag_ = "AllReduce_0_InsAllReduceMesh_device";
+
     handler_.ReportHcclOpInfo(0, *opInfo, 0, true);
     ASSERT_FALSE(handler_.cacheHcclOpInfo_.empty());
     EXPECT_EQ(handler_.cacheHcclOpInfo_.back().data.hcclopInfo.algType, 0x11223344ULL);
     handler_.cacheHcclOpInfo_.pop();
+
+    profFunc.dlMsprofStr2Id = origStr2Id;
 }
 
 // Init 失败路径：msprof 库初始化失败 / 注册回调失败都只告警；注册成功后完成 algType 哈希缓存初始化

@@ -9,7 +9,6 @@
  */
 
 #include "profiling_handler_lite.h"
-#include "dfx/res_pub.h"
 #include "exception_util.h"
 #include "internal_exception.h"
 #include "sal.h"
@@ -92,9 +91,6 @@ HcclResult ProfilingHandlerLite::Init()
         taskTypeHashCache_[static_cast<uint32_t>(i)] = GetProfHashId(nameInfo.c_str(), nameInfo.length());
     }
     cachedAlgTypeHashId_ = GetProfHashId("AlgType::NA", strlen("AlgType::NA"));
-    for (const auto& name : GetAlgTypeNames()) {
-        algTypeNameHashCache_[name] = GetProfHashId(name.c_str(), name.length());
-    }
     SetCachedCclTag();
     initializedFlag_ = true;
     return HCCL_SUCCESS;
@@ -125,10 +121,14 @@ void ProfilingHandlerLite::ReportHcclOpInfo(const DfxOpInfo& opInfo) const
     reporterData.dataLen = sizeof(MsprofAicpuHCCLOPInfo);
     reporterData.timeStamp = ProfGetCurCpuTimestamp();
     auto* hcclOpInfo = reinterpret_cast<MsprofAicpuHCCLOPInfo*>(reporterData.data);
-    std::string algSrc = opInfo.algType_.empty() ? opInfo.algTag_ : opInfo.algType_;
-    std::string algTypeName = ParseAlgTypeNameFromTag(algSrc);
-    auto algTypeIt = algTypeNameHashCache_.find(algTypeName);
-    hcclOpInfo->algType = (algTypeIt != algTypeNameHashCache_.end()) ? algTypeIt->second : cachedAlgTypeHashId_;
+    uint64_t algTypeHash = cachedAlgTypeHashId_;
+    if (!opInfo.algType_.empty() && getProfHashId_ != nullptr) {
+        uint64_t hashVal = GetProfHashId(opInfo.algType_.c_str(), opInfo.algType_.length());
+        if (hashVal != 0 && hashVal != INVALID_U64) {
+            algTypeHash = hashVal;
+        }
+    }
+    hcclOpInfo->algType = algTypeHash;
 
     hcclOpInfo->taskId = static_cast<uint32_t>(taskId);
     hcclOpInfo->streamId = streamId;

@@ -10,6 +10,7 @@
 
 #include <cstring>
 #include <algorithm>
+#include <string_view>
 #include "dfx_profiling_handler.h"
 #include "dfx/res_pub.h"
 #include "dfx_dlprof_function.h"
@@ -22,6 +23,29 @@
 #include "common/cast_utils_pub.h"
 namespace Hccl {
 constexpr uint32_t DPU_DEV_ID_MASK = (1U << 12);
+
+namespace {
+    std::string_view ExtractAlgNameFromTag(std::string_view algTag)
+    {
+        std::string_view algName;
+        std::string_view prevToken;
+        size_t start = 0;
+        while (start <= algTag.size()) {
+            size_t end = algTag.find('_', start);
+            std::string_view token
+                = (end == std::string_view::npos) ? algTag.substr(start) : algTag.substr(start, end - start);
+            if (token == "host" || token == "device") {
+                algName = prevToken;
+            }
+            prevToken = token;
+            if (end == std::string_view::npos) {
+                break;
+            }
+            start = end + 1;
+        }
+        return algName;
+    }
+} // namespace
 
 // 防刷屏标志：与 device 侧 dfx_profiling_handler_lite.cc 中的实现独立，各自文件内 static
 static std::atomic<bool> g_msprofErrWarned{false};
@@ -77,9 +101,6 @@ HcclResult DfxProfilingHandler::Init()
         return HCCL_SUCCESS;
     }
     cachedAlgTypeHashId_.store(GetProfHashId("AlgType::NA", strlen("AlgType::NA")));
-    for (const auto& name : GetAlgTypeNames()) {
-        algTypeNameHashCache_[name] = GetProfHashId(name.c_str(), name.length());
-    }
     initializedFlag_.store(true, std::memory_order_relaxed);
     InitLog();
     return HCCL_SUCCESS;
@@ -918,11 +939,15 @@ DfxProfilingHandler::ReportHcclOpInfo(uint64_t timeStamp, const DfxOpInfo& opInf
     reporterData.data.hcclopInfo.relay = 0;
     reporterData.data.hcclopInfo.retry = 0;
     reporterData.data.hcclopInfo.dataType = opInfo.op_.dataType;
-    std::string algSrc = opInfo.algType_.empty() ? opInfo.algTag_ : opInfo.algType_;
-    std::string algTypeName = ParseAlgTypeNameFromTag(algSrc);
-    auto algTypeIt = algTypeNameHashCache_.find(algTypeName);
-    reporterData.data.hcclopInfo.algType
-        = (algTypeIt != algTypeNameHashCache_.end()) ? algTypeIt->second : cachedAlgTypeHashId_.load();
+    uint64_t algTypeHash = cachedAlgTypeHashId_.load();
+    std::string_view algName = ExtractAlgNameFromTag(opInfo.algTag_);
+    if (!algName.empty()) {
+        uint64_t hashVal = GetProfHashId(algName.data(), static_cast<uint32_t>(algName.size()));
+        if (hashVal != 0 && hashVal != INVALID_U64) {
+            algTypeHash = hashVal;
+        }
+    }
+    reporterData.data.hcclopInfo.algType = algTypeHash;
     reporterData.data.hcclopInfo.groupName = opInfo.groupNameHash_;
     reporterData.data.hcclopInfo.count = opInfo.op_.dataCount;
     if (cachedReq) {
