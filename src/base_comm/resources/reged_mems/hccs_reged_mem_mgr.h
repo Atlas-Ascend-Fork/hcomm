@@ -64,7 +64,7 @@ public:
     HcclResult MemoryCloseRemoteIpc(const std::vector<hccl::BufferKey<uintptr_t, u64>>& openedKeys);
     HcclResult GetRemoteIpcRmaBuffer(std::vector<CommMem>& remoteIpcRmaBufferVec);
     HcclResult GetRemoteIpcRmaBufferEx(std::vector<HcclMemEx>& remoteIpcRmaBufferVecEx);
-    HcclResult GetLocalIpcRmaBufferEx(std::vector<HcclMemEx>& localIpcRmaBufferVecEx) const;
+    HcclResult GetLocalIpcRmaBufferEx(std::vector<HcclMemEx>& localIpcRmaBufferVecEx);
 
 private:
     HcclResult SerializeToMemDesc(
@@ -82,9 +82,9 @@ private:
     // 从同 NetDevContext 其他实例回收此前软删除的父记录（父子可能分属不同实例）；
     // 传入调用方已加锁的上下文，避免重读成员拿到不同的锁
     std::shared_ptr<hccl::LocalIpcRmaBuffer> ReclaimSoftDeletedParentEntriesOfPeers(
-        const std::shared_ptr<HccsSharedTreeCtx>& ctx, hccl::LocalIpcRmaBuffer* refBuffer);
+        const std::shared_ptr<HccsSharedTreeCtx>& sharedCtx, const hccl::LocalIpcRmaBuffer* refBuffer) const;
     // 按实际共享树地址取上下文：并发首建可能替换树，此处同步改绑并登记本实例，避免持死树的锁
-    std::shared_ptr<HccsSharedTreeCtx> EnsureSharedCtx(const std::shared_ptr<LocalIpcRmaBufferMgr>& tree) const;
+    std::shared_ptr<HccsSharedTreeCtx> EnsureSharedCtx(const std::shared_ptr<LocalIpcRmaBufferMgr>& tree);
 
     void RollbackRemoteIpcOpened(std::vector<hccl::BufferKey<uintptr_t, u64>>& openedKeys);
     HcclResult FindRemoteIpcBuffer(
@@ -101,8 +101,8 @@ private:
 
     HcclNetDevCtx netDevCtx_{};
     // 共享树上下文（按共享树实例进程级复用）：串行锁 + 同树活实例列表
-    mutable std::mutex sharedCtxMu_; // 保护 sharedCtx_ 的改绑（const 方法也可能触发改绑）
-    mutable std::shared_ptr<HccsSharedTreeCtx> sharedCtx_{};
+    std::mutex sharedCtxMu_; // 保护 sharedCtx_ 的改绑
+    std::shared_ptr<HccsSharedTreeCtx> sharedCtx_{};
     std::mutex remoteIpcOpsMutex_;
     std::map<hccl::BufferKey<uintptr_t, u64>, RemoteIpcOpenRecord> remoteIpcOpenRefs_;
     std::mutex remoteIpcOpenRefsMutex_;

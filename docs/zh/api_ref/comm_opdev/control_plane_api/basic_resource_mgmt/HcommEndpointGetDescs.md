@@ -68,7 +68,7 @@ HcommResult HcommEndpointGetDescs(
 - `descNum`输入值应填写`endpointDescs`数组的实际可用容量。
 - `endpointDescs`数组容量小于实际`Endpoint`数量时，接口返回参数错误，且`descNum`保持输入值不变；调用方需重新调用[`HcommEndpointGetDescNum`](HcommEndpointGetDescNum.md)、重新申请数组并重试。
 - Ascend 950PR&950DT系列产品未配置EID，或Atlas A3/A2系列产品未配置网卡IP时，接口返回未找到错误；Atlas A3/A2系列产品网卡IP查询能力由驱动包提供，驱动包不支持时接口返回不支持错误。
-- Atlas A3/A2系列产品上，须在创建ROCE类型`Endpoint`之前调用本接口：查询结束时会释放查询使用的HDC会话，若此前已创建ROCE类型`Endpoint`，该`Endpoint`将失效。
+- Atlas A3/A2系列产品上，须在创建ROCE类型`Endpoint`之前调用本接口：查询使用的HDC会话常驻至设备reset/进程退出，网卡地址按`devicePhyId`缓存，设备reset/refresh后失效并重新查询。
 - Atlas A3/A2系列产品不会返回链路本地IPv6地址（`fe80::/10`）：`CommAddr`不携带`scopeId`，此类地址无法唯一标识，不能用于建链。
 
 ## 调用示例

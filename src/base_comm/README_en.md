@@ -181,6 +181,16 @@ Exceptions (require review and registration in this README):
   - `AicpuTsRoceServerSocketContext::ListenSocketMapMutex/GetServerSocketMap`
     (resources/endpoints/server_socket_context/aicpu_ts_roce_server_socket_context.cc)
     — host-side listen-socket table;
+- Host-side NIC address cache (`NicAddrCacheMutex/NicAddrCache/NicAddrCacheGeneration`
+  function-local static pointer accessors in resources/southbound_adpt/hcomm_adapter_hccp.cc)
+  — caches the successful GetDeviceNicAddrs results after filtering out link-local IPv6
+  addresses (populated in primitives/api_c_adpt/hcomm_endpoint_c_adpt.cc), keyed by devPhyId,
+  with a serialization lock and an invalidation generation; invalidated directly by device
+  reset/refresh callbacks.
+  Intentional leak, never destroyed (same convention as the R8 exceptions
+  TpManager/RdmaHandleManager): it outlives the static-destruction window so a callback
+  cannot lock an already-destroyed instance inside that window (UB); no resource needs
+  explicit release, and the residual is reclaimed with the process.
 - Registered-memory shared-tree context registries (`HccsCtxMapMutex/HccsCtxMap` in
   `resources/reged_mems/hccs_reged_mem_mgr.cc`, `PhyLocalRdmaBundleMapMu/PhyIdToLocalBufferMgrCtxMap`
   in `resources/reged_mems/aicpu_ts_roce_reged_mem_mgr.cc`) — process-wide context keyed by

@@ -103,7 +103,7 @@ static bool g_deviceResetCallbackRegistered = false;
 static void DeInitResourcesOnReset(int32_t deviceLogicId, uint32_t devPhyId, bool skipTreeResourceCleanup)
 {
     HccpResetDfxSnapshot(devPhyId);
-    // 资源树析构后禁止再经窄访问器清理树内 socket；树外 legacy 资源不受此限制，仍需继续清理
+    // 资源树已析构时跳过树内 socket 清理
     if (!skipTreeResourceCleanup) {
         SocketMgr::DeInit(devPhyId);
         GetServerSocketMgr().DeInit(devPhyId);
@@ -113,12 +113,17 @@ static void DeInitResourcesOnReset(int32_t deviceLogicId, uint32_t devPhyId, boo
             deviceLogicId);
     }
 
-    // serverSocketMap 是进程级的 legacy 监听表，不随资源树清理；无论资源树是否已析构，都必须在释放句柄前
-    // 停掉并摘除其中引用本设备句柄的监听 socket，否则监听 socket 后续 StopListen 会访问已释放的句柄
+    // serverSocketMap 不随资源树清理，释放句柄前须停掉引用本设备句柄的监听 socket
     Hccl::SocketManager::ServerDeInitByDevPhyId(devPhyId);
     Hccl::RdmaHandleManager::GetInstance().DeInit(devPhyId);
     Hccl::SocketHandleManager::GetInstance().DeInit(devPhyId);
-    Hccl::HccpHdcManager::GetInstance().DeInit(deviceLogicId);
+    // 会话拆除后再失效缓存，避免旧会话存活窗口内并发查询回填旧地址
+    try {
+        Hccl::HccpHdcManager::GetInstance().DeInit(deviceLogicId);
+    } catch (...) {
+        HCCL_WARNING("[%s] HccpHdcManager DeInit failed, deviceLogicId[%d]", __func__, deviceLogicId);
+    }
+    InvalidateNicAddrCache(devPhyId);
 }
 
 void OnDeviceResetPre(int32_t deviceId, aclrtDeviceState state, [[maybe_unused]] void* args)
@@ -130,7 +135,7 @@ void OnDeviceResetPre(int32_t deviceId, aclrtDeviceState state, [[maybe_unused]]
         HCCL_INFO("[%s] deviceId[%d] state[%d] ", __func__, deviceId, static_cast<int>(state));
 
         u32 devPhyId = 0;
-        HcclResult ret = hrtGetDevicePhyIdByIndex(static_cast<u32>(deviceId), devPhyId);
+        HcclResult ret = hrtGetDevicePhyIdByIndex(static_cast<u32>(deviceId), devPhyId, true);
         if (ret != HCCL_SUCCESS) {
             HCCL_WARNING("[%s] hrtGetDevicePhyIdByIndex failed, deviceId[%d] ret[%d]", __func__, deviceId, ret);
             return;
@@ -166,19 +171,15 @@ static void OnDeviceStateRefresh(int32_t deviceId, aclrtDeviceState state, [[may
             return;
         }
         HCCL_INFO("[%s] deviceId[%d] state[%d]", __func__, deviceId, static_cast<int>(state));
-        s32 deviceLogicId = 0;
-        HcclResult ret = hrtGetDeviceRefresh(&deviceLogicId);
-        if (ret != HCCL_SUCCESS) {
-            HCCL_WARNING("[%s] hrtGetDeviceRefresh failed, deviceId[%d] ret[%d]", __func__, deviceId, ret);
-            return;
-        }
-
         u32 devicePhyId = 0;
-        ret = hrtGetDevicePhyIdByIndex(static_cast<u32>(deviceLogicId), devicePhyId, true);
+        HcclResult ret = hrtGetDevicePhyIdByIndex(static_cast<u32>(deviceId), devicePhyId, true);
         if (ret != HCCL_SUCCESS) {
             HCCL_WARNING("[%s] hrtGetDevicePhyIdByIndex failed, deviceId[%d] ret[%d]", __func__, deviceId, ret);
             return;
         }
+
+        // 刷新后网卡地址可能变化，须在 hrtGetDeviceType 前失效
+        InvalidateNicAddrCache(devicePhyId);
 
         DevType deviceType = DevType::DEV_TYPE_COUNT;
         ret = hrtGetDeviceType(deviceType);
@@ -187,8 +188,8 @@ static void OnDeviceStateRefresh(int32_t deviceId, aclrtDeviceState state, [[may
             return;
         }
         HCCL_INFO(
-            "[%s] refresh success, deviceLogicId[%d] devicePhyId[%d], deviceType[%d]", __func__, deviceLogicId,
-            devicePhyId, static_cast<int>(deviceType));
+            "[%s] refresh success, deviceId[%d] devicePhyId[%d], deviceType[%d]", __func__, deviceId, devicePhyId,
+            static_cast<int>(deviceType));
     } catch (const std::exception& e) {
         HCCL_WARNING("[%s] exception caught:%s", __func__, e.what());
     } catch (...) {

@@ -26,6 +26,7 @@
 #undef protected
 #undef private
 #include "base_comm_node_accessors.h"
+#include "hcomm_adapter_hccp.h"
 
 class DeviceResetCallbackTest : public testing::Test {
 protected:
@@ -132,14 +133,21 @@ TEST_F(DeviceResetCallbackTest, Ut_When_ResetAfterResourceTreeTeardown_Expect_Tr
     auto& hdcMgr = Hccl::HccpHdcManager::GetInstance();
     hdcMgr.instances.insert(deviceId);
 
+    // 预置网卡地址缓存，reset 后应被失效，后续查询重新拉取
+    std::vector<hcomm::DeviceNicIfAddr> cached(1);
+    hcomm::SetNicAddrCache(devPhyId, cached, hcomm::GetNicAddrCacheGeneration(devPhyId));
+    std::vector<hcomm::DeviceNicIfAddr> cacheOut;
+    EXPECT_TRUE(hcomm::GetNicAddrCache(devPhyId, cacheOut));
+
     u32 callbackDevPhyId = 0;
     MOCKER(hrtGetDevicePhyIdByIndex)
         .stubs()
-        .with(mockcpp::any(), outBound(callbackDevPhyId), mockcpp::any())
+        .with(mockcpp::any(), outBound(callbackDevPhyId), mockcpp::eq(true))
         .will(returnValue(HCCL_SUCCESS));
     MOCKER(hcomm::IsResourceTreeTeardownFinished).stubs().will(returnValue(true));
     MOCKER_CPP(&Hccl::Socket::Destroy).expects(never());
     hcomm::OnDeviceResetPre(deviceId, ACL_RT_DEVICE_STATE_RESET_PRE, nullptr);
+    EXPECT_FALSE(hcomm::GetNicAddrCache(devPhyId, cacheOut));
 
     std::shared_ptr<Hccl::Socket> queried{nullptr};
     EXPECT_EQ(
@@ -164,6 +172,36 @@ TEST_F(DeviceResetCallbackTest, Ut_When_ResetAfterResourceTreeTeardown_Expect_Tr
     EXPECT_EQ(
         hcomm::GetServerSocketMgr().GetServerSocket(localPort, Hccl::NicType::DEVICE_NIC_TYPE, 43210U, afterTeardown),
         HCCL_E_NOT_FOUND);
+}
+
+TEST_F(DeviceResetCallbackTest, Ut_When_HccpHdcManagerDeInitThrowsDuringReset_Expect_CacheStillInvalidated)
+{
+    constexpr u32 devPhyId = 0;
+    constexpr s32 deviceId = 0;
+
+    auto& hdcMgr = Hccl::HccpHdcManager::GetInstance();
+    hdcMgr.instances.insert(deviceId);
+
+    // 预置网卡地址缓存：DeInit 抛异常时 try/catch 兜底，缓存仍须失效
+    std::vector<hcomm::DeviceNicIfAddr> cached(1);
+    hcomm::SetNicAddrCache(devPhyId, cached, hcomm::GetNicAddrCacheGeneration(devPhyId));
+    std::vector<hcomm::DeviceNicIfAddr> cacheOut;
+    EXPECT_TRUE(hcomm::GetNicAddrCache(devPhyId, cacheOut));
+
+    u32 callbackDevPhyId = 0;
+    MOCKER(hrtGetDevicePhyIdByIndex)
+        .stubs()
+        .with(mockcpp::any(), outBound(callbackDevPhyId), mockcpp::any())
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER(hcomm::IsResourceTreeTeardownFinished).stubs().will(returnValue(true));
+    MOCKER(Hccl::HrtRaDeInit).stubs().will(throws(std::runtime_error("mock deinit failed")));
+
+    hcomm::OnDeviceResetPre(deviceId, ACL_RT_DEVICE_STATE_RESET_PRE, nullptr);
+
+    EXPECT_FALSE(hcomm::GetNicAddrCache(devPhyId, cacheOut));
+    // DeInit 失败时 entry 保留（供 DestroyAll 重试），用例结束清理避免影响其他用例
+    EXPECT_EQ(hdcMgr.instances.count(deviceId), 1U);
+    hdcMgr.instances.erase(deviceId);
 }
 
 TEST_F(DeviceResetCallbackTest, Ut_When_AllDeInitCalled_WithNonZeroDevPhyId_Expect_NoCrash)

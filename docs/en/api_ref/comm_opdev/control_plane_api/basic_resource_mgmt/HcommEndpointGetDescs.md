@@ -70,7 +70,7 @@ For all returned items, `loc.locType` is `ENDPOINT_LOC_TYPE_DEVICE`, and `loc.de
 - The input value of `descNum` should be the actual available capacity of the `endpointDescs` array.
 - When the capacity of the `endpointDescs` array is smaller than the actual number of `Endpoint` objects, the API returns a parameter error and `descNum` remains unchanged from its input value. The caller must call [`HcommEndpointGetDescNum`](HcommEndpointGetDescNum.md) again, reallocate the array, and retry.
 - When an Ascend 950PR&950DT device is not configured with an EID, or an Atlas A3/A2 device is not configured with a NIC IP, the API returns a not-found error. The NIC IP query capability for Atlas A3/A2 devices is provided by the driver package, and the API returns a not-supported error if the driver package does not support it.
-- For Atlas A3/A2 products, call this API before creating a ROCE `Endpoint`: the HDC session used by the query is released when the query completes, so a ROCE `Endpoint` created beforehand becomes invalid.
+- For Atlas A3/A2 products, call this API before creating a ROCE `Endpoint`: the HDC session used by the query remains resident until the device is reset or the process exits. The NIC addresses are cached by `devicePhyId` and are invalidated on device reset/refresh, after which they are queried again.
 - Link-local IPv6 addresses (fe80::/10) are not returned for Atlas A3/A2 products: `CommAddr` does not carry `scopeId`, so such addresses cannot be uniquely identified or used to establish links.
 
 ## Example

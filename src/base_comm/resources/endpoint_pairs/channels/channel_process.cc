@@ -1688,8 +1688,8 @@ HcclResult ChannelProcess::ChannelUpdateKernelLaunch(
 HcclResult ChannelProcess::ChannelBuildDeviceEntity(ChannelHandle channelHandle, uint64_t* devChannelEntity)
 {
     CHK_PTR_NULL(devChannelEntity);
-    // AIV 通道在 Create 阶段已完成 device 实体预分配：入参可能是 host 句柄（D2H 映射得到 device 实体），
-    // 也可能已是 device 实体句柄。此处需在加锁前查询，避免与 WithChannelByHandleLocked 内的全局表锁重入。
+    // AIV 通道 Create 阶段已预分配 device 实体：入参可能是 host 句柄或 device 句柄，加锁前先解析，
+    // 避免与 WithChannelByHandleLocked 的全局表锁重入。
     ChannelHandle preAllocDeviceHandle = 0;
     ChannelHandle resolvedHostHandle = 0;
     if (ResolveUserHandleToHost(channelHandle, resolvedHostHandle) == HcclResult::HCCL_SUCCESS

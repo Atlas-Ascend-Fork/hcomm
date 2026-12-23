@@ -838,9 +838,11 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescs_When_A2A3_Expect_RoceIpv4AndIpv6
         .with(mockcpp::any(), outBound(devicePhyId))
         .will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
-    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).expects(exactly(2)).with(eq(0U));
+    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).expects(never());
     MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumStub));
     MOCKER(RaGetIfaddrs).stubs().will(invoke(GetDescRaGetIfAddrsStub));
+    // 网卡地址缓存为进程级全局，清空本设备缓存保证用例走真实查询路径
+    InvalidateNicAddrCache(devicePhyId);
 
     uint32_t descNum = 0;
     ASSERT_EQ(HcommEndpointGetDescNum(0, &descNum), HCCL_SUCCESS);
@@ -870,9 +872,10 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescs_When_A2A3HasLinkLocalIpv6_Expect
         .with(mockcpp::any(), outBound(devicePhyId))
         .will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
-    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).expects(never());
     MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumStub));
     MOCKER(RaGetIfaddrs).stubs().will(invoke(GetDescRaGetIfAddrsWithLinkLocalStub));
+    InvalidateNicAddrCache(devicePhyId);
 
     uint32_t descNum = 0;
     ASSERT_EQ(HcommEndpointGetDescNum(0, &descNum), HCCL_SUCCESS);
@@ -895,9 +898,10 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescNum_When_A2A3OnlyLinkLocalIpv6_Exp
         .with(mockcpp::any(), outBound(devicePhyId))
         .will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
-    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).expects(never());
     MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumOneStub));
     MOCKER(RaGetIfaddrs).stubs().will(invoke(GetDescRaGetIfAddrsOnlyLinkLocalStub));
+    InvalidateNicAddrCache(devicePhyId);
 
     uint32_t descNum = 0;
     EXPECT_EQ(HcommEndpointGetDescNum(0, &descNum), HCCL_E_NOT_FOUND);
@@ -912,9 +916,10 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescs_When_A3CapacityNotEnough_Expect_
         .with(mockcpp::any(), outBound(devicePhyId))
         .will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
-    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).expects(never());
     MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumStub));
     MOCKER(RaGetIfaddrs).stubs().will(invoke(GetDescRaGetIfAddrsStub));
+    InvalidateNicAddrCache(devicePhyId);
 
     uint32_t descNum = 1U;
     EndpointDesc desc{};
@@ -931,8 +936,9 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescNum_When_A2A3NoNicIp_Expect_E_NOT_
         .with(mockcpp::any(), outBound(devicePhyId))
         .will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
-    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).expects(never());
     MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumZeroStub));
+    InvalidateNicAddrCache(devicePhyId);
 
     uint32_t descNum = 0;
     EXPECT_EQ(HcommEndpointGetDescNum(0, &descNum), HCCL_E_NOT_FOUND);
@@ -948,8 +954,9 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescNum_When_A2A3DriverNotSupport_Expe
         .with(mockcpp::any(), outBound(devicePhyId))
         .will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
-    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).expects(never());
     MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumFailStub));
+    InvalidateNicAddrCache(devicePhyId);
 
     uint32_t descNum = 0;
     EXPECT_EQ(HcommEndpointGetDescNum(0, &descNum), HCCL_E_NOT_SUPPORT);
@@ -965,16 +972,17 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescs_When_A2A3QueryIfAddrsFails_Expec
         .with(mockcpp::any(), outBound(devicePhyId))
         .will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
-    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).expects(never());
     MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumStub));
     MOCKER(RaGetIfaddrs).stubs().will(invoke(GetDescRaGetIfAddrsFailStub));
+    InvalidateNicAddrCache(devicePhyId);
 
     uint32_t descNum = 2U;
     EndpointDesc descs[2]{};
     EXPECT_EQ(HcommEndpointGetDescs(0, &descNum, descs), HCCL_E_NETWORK);
 }
 
-TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescNum_When_A2A3_Expect_HdcReleasedAfterQuery)
+TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescNum_When_A2A3CacheMiss_Expect_QueryAndFillCache)
 {
     constexpr uint32_t devicePhyId = 7U;
     MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910B)).will(returnValue(HCCL_SUCCESS));
@@ -983,16 +991,70 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescNum_When_A2A3_Expect_HdcReleasedAf
         .with(mockcpp::any(), outBound(devicePhyId))
         .will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
-    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).expects(exactly(1)).with(eq(0U));
+    // 会话常驻至进程退出/设备 reset，查询后不再 DeInit
+    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).expects(never());
     MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumStub));
     MOCKER(RaGetIfaddrs).stubs().will(invoke(GetDescRaGetIfAddrsStub));
+    InvalidateNicAddrCache(devicePhyId);
+
+    uint32_t descNum = 0;
+    EXPECT_EQ(HcommEndpointGetDescNum(0, &descNum), HCCL_SUCCESS);
+    EXPECT_EQ(descNum, 2U);
+
+    std::vector<DeviceNicIfAddr> cached;
+    EXPECT_TRUE(GetNicAddrCache(devicePhyId, cached));
+    EXPECT_EQ(cached.size(), 2U);
+}
+
+TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescNum_When_A2A3DriverNotSupport_Expect_NoCacheAndHdcKept)
+{
+    constexpr uint32_t devicePhyId = 7U;
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910B)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDevicePhyIdByIndex)
+        .stubs()
+        .with(mockcpp::any(), outBound(devicePhyId))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
+    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).expects(never());
+    MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumFailStub));
+    InvalidateNicAddrCache(devicePhyId);
+
+    uint32_t descNum = 0;
+    EXPECT_EQ(HcommEndpointGetDescNum(0, &descNum), HCCL_E_NOT_SUPPORT);
+
+    std::vector<DeviceNicIfAddr> cached;
+    EXPECT_FALSE(GetNicAddrCache(devicePhyId, cached));
+}
+
+TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescNum_When_A2A3CacheHit_Expect_SkipNetworkQuery)
+{
+    constexpr uint32_t devicePhyId = 7U;
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910B)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDevicePhyIdByIndex)
+        .stubs()
+        .with(mockcpp::any(), outBound(devicePhyId))
+        .will(returnValue(HCCL_SUCCESS));
+    // 缓存命中时完全绕开会话建立与网络查询
+    MOCKER_CPP(&Hccl::HccpHdcManager::Init).expects(never());
+    MOCKER(RaGetIfnum).expects(never());
+    InvalidateNicAddrCache(devicePhyId);
+    std::vector<DeviceNicIfAddr> cached(2);
+    cached[0].family = AF_INET;
+    cached[0].scopeId = 0;
+    cached[0].ip.addr.s_addr = htonl(0x0A0A0A01U);
+    cached[0].ifName = "eth0";
+    cached[1].family = AF_INET;
+    cached[1].scopeId = 0;
+    cached[1].ip.addr.s_addr = htonl(0x0A0A0A02U);
+    cached[1].ifName = "eth1";
+    SetNicAddrCache(devicePhyId, cached, GetNicAddrCacheGeneration(devicePhyId));
 
     uint32_t descNum = 0;
     EXPECT_EQ(HcommEndpointGetDescNum(0, &descNum), HCCL_SUCCESS);
     EXPECT_EQ(descNum, 2U);
 }
 
-TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescNum_When_A2A3DriverNotSupport_Expect_HdcReleased)
+TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescNum_When_A2A3CacheInvalidated_Expect_RequeryAndRefill)
 {
     constexpr uint32_t devicePhyId = 7U;
     MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_910B)).will(returnValue(HCCL_SUCCESS));
@@ -1001,11 +1063,25 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointGetDescNum_When_A2A3DriverNotSupport_Expe
         .with(mockcpp::any(), outBound(devicePhyId))
         .will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&Hccl::HccpHdcManager::Init).stubs().will(ignoreReturnValue());
-    MOCKER_CPP(&Hccl::HccpHdcManager::DeInit).expects(exactly(1)).with(eq(0U));
-    MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumFailStub));
+    MOCKER(RaGetIfnum).stubs().will(invoke(GetDescRaGetIfNumStub));
+    MOCKER(RaGetIfaddrs).stubs().will(invoke(GetDescRaGetIfAddrsStub));
+    // 先回填缓存再失效，模拟设备 reset/refresh 后的重新查询路径
+    InvalidateNicAddrCache(devicePhyId);
+    std::vector<DeviceNicIfAddr> stale(1);
+    stale[0].family = AF_INET;
+    stale[0].scopeId = 0;
+    stale[0].ip.addr.s_addr = htonl(0x0A0A0A01U);
+    stale[0].ifName = "eth0";
+    SetNicAddrCache(devicePhyId, stale, GetNicAddrCacheGeneration(devicePhyId));
+    InvalidateNicAddrCache(devicePhyId);
 
     uint32_t descNum = 0;
-    EXPECT_EQ(HcommEndpointGetDescNum(0, &descNum), HCCL_E_NOT_SUPPORT);
+    EXPECT_EQ(HcommEndpointGetDescNum(0, &descNum), HCCL_SUCCESS);
+    EXPECT_EQ(descNum, 2U);
+
+    std::vector<DeviceNicIfAddr> cached;
+    EXPECT_TRUE(GetNicAddrCache(devicePhyId, cached));
+    EXPECT_EQ(cached.size(), 2U);
 }
 
 TEST_F(HcommCAdptTest, ut_HcommChannelCreate_When_NotAiCpu_Expect_Success)

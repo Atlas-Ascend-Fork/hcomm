@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 #include "../channel.h"
+#include "endpoint_pair/channel/channel_pub.h"
 #include "aicpu_ts_channel_entity.h"
 #include "hccl_dispatcher_ctx.h"
 #include "hccl_socket.h"

@@ -21,7 +21,7 @@
  *      - 注销即复位标志位：重复注销早退；注销后再次 Register 真实重注册
  *   3. OnDeviceStateRefresh（通过注册时捕获的回调指针间接触发）
  *      - state 过滤分支：非 ACL_RT_DEVICE_STATE_SET_POST 早退，不调用任何 RTS API
- *      - hrtGetDeviceRefresh / hrtGetDevicePhyIdByIndex / hrtGetDeviceType 失败早退分支
+ *      - hrtGetDevicePhyIdByIndex / hrtGetDeviceType 失败早退分支
  *      - 全流程成功分支
  *      - catch (const std::exception&) 与 catch (...) 异常捕获分支
  *      - deviceId 边界值（INT32_MIN 侧负值 / INT32_MAX）
@@ -46,6 +46,7 @@
 #include "hccl_common.h"
 #include "dtype_common.h"
 #include "base_comm_mgr.h"
+#include "hcomm_adapter_hccp.h"
 
 namespace {
 /* ===== 注册/注销时捕获的状态（跨用例保留，首个成功注册时写入一次） ===== */
@@ -56,7 +57,6 @@ void* g_capturedArgs = reinterpret_cast<void*>(0x1);   // 哨兵值，区分"未
 /* ===== 每个用例执行前重置的计数/哨兵 ===== */
 int g_regCallCount = 0;     // stub_regCapture 被调用次数（注册与注销共用）
 int g_regFailCallCount = 0; // stub_regFail 被调用次数
-int g_getRefreshCalls = 0;  // hrtGetDeviceRefresh mock 被调用次数
 int g_getPhyIdCalls = 0;    // hrtGetDevicePhyIdByIndex mock 被调用次数
 int g_getTypeCalls = 0;     // hrtGetDeviceType mock 被调用次数
 // 注销时捕获的 callback 入参（哨兵初值，用于区分"未调用"与"callback=nullptr"）
@@ -97,44 +97,12 @@ aclError stub_regSwitchable(const char* regName, aclrtDeviceStateCallback callba
     return stub_regCapture(regName, callback, args);
 }
 
-/* ===== hrtGetDeviceRefresh 的 mock stub ===== */
-HcclResult stub_getDeviceRefreshSuccess(s32* deviceLogicId)
-{
-    g_getRefreshCalls++;
-    if (deviceLogicId != nullptr) {
-        *deviceLogicId = 0;
-    }
-    return HCCL_SUCCESS;
-}
-
-HcclResult stub_getDeviceRefreshFail(s32* deviceLogicId)
-{
-    g_getRefreshCalls++;
-    (void)deviceLogicId;
-    return HCCL_E_INTERNAL;
-}
-
-// 抛 std::exception，覆盖 OnDeviceStateRefresh 的 catch (const std::exception&) 分支
-HcclResult stub_getDeviceRefreshThrowStd(s32* deviceLogicId)
-{
-    (void)deviceLogicId;
-    throw std::runtime_error("stub std exception");
-}
-
-// 抛非 std::exception 类型，覆盖 OnDeviceStateRefresh 的 catch (...) 分支
-HcclResult stub_getDeviceRefreshThrowInt(s32* deviceLogicId)
-{
-    (void)deviceLogicId;
-    throw 42;
-}
-
 /* ===== hrtGetDevicePhyIdByIndex 的 mock stub ===== */
 HcclResult stub_getPhyIdByIndexSuccess(u32 deviceLogicId, u32& devicePhyId, bool isRefresh)
 {
-    (void)deviceLogicId;
     (void)isRefresh;
     g_getPhyIdCalls++;
-    devicePhyId = 0;
+    devicePhyId = deviceLogicId; // 回显入参，验证按回调入参 deviceId 失效
     return HCCL_SUCCESS;
 }
 
@@ -145,6 +113,24 @@ HcclResult stub_getPhyIdByIndexFail(u32 deviceLogicId, u32& devicePhyId, bool is
     (void)isRefresh;
     g_getPhyIdCalls++;
     return HCCL_E_INTERNAL;
+}
+
+// 抛 std::exception，覆盖 OnDeviceStateRefresh 的 catch (const std::exception&) 分支
+HcclResult stub_getPhyIdByIndexThrowStd(u32 deviceLogicId, u32& devicePhyId, bool isRefresh)
+{
+    (void)deviceLogicId;
+    (void)devicePhyId;
+    (void)isRefresh;
+    throw std::runtime_error("stub std exception");
+}
+
+// 抛非 std::exception 类型，覆盖 OnDeviceStateRefresh 的 catch (...) 分支
+HcclResult stub_getPhyIdByIndexThrowInt(u32 deviceLogicId, u32& devicePhyId, bool isRefresh)
+{
+    (void)deviceLogicId;
+    (void)devicePhyId;
+    (void)isRefresh;
+    throw 42;
 }
 
 /* ===== hrtGetDeviceType 的 mock stub ===== */
@@ -173,7 +159,6 @@ protected:
         g_regCallCount = 0;
         g_regFailCallCount = 0;
         g_regShouldFail = false;
-        g_getRefreshCalls = 0;
         g_getPhyIdCalls = 0;
         g_getTypeCalls = 0;
         g_unregSeenCallback = reinterpret_cast<aclrtDeviceStateCallback>(0x1);
@@ -306,115 +291,92 @@ TEST_F(DeviceRefreshCallbackTest, Ut_When_RegisterAfterUnregister_Expect_Registe
 
 /* ===== 3. OnDeviceStateRefresh 间接测试（通过注册时捕获的回调指针触发） ===== */
 
-// 用例3.1：state 过滤分支。
-// 测试目的：state 非 ACL_RT_DEVICE_STATE_SET_POST 时早退，不调用任何 RTS API。
-// 输入设置：三个非 SET_POST 状态（SET_PRE / RESET_PRE / RESET_POST）。
-// 预期结果：hrtGetDeviceRefresh mock 调用次数为 0。
+// 用例3.1：非 SET_POST 状态早退，不调用任何 RTS API。
 TEST_F(DeviceRefreshCallbackTest, Ut_When_OnRefreshStateNotSetPost_Expect_EarlyReturnWithoutRtsCall)
 {
     ASSERT_NE(g_capturedCallback, nullptr);
-    MOCKER(hrtGetDeviceRefresh).stubs().will(invoke(stub_getDeviceRefreshSuccess));
+    MOCKER(hrtGetDevicePhyIdByIndex).stubs().will(invoke(stub_getPhyIdByIndexSuccess));
+    MOCKER(hrtGetDeviceType).stubs().will(invoke(stub_getDeviceTypeSuccess));
     g_capturedCallback(0, ACL_RT_DEVICE_STATE_SET_PRE, nullptr);
     g_capturedCallback(0, ACL_RT_DEVICE_STATE_RESET_PRE, nullptr);
     g_capturedCallback(0, ACL_RT_DEVICE_STATE_RESET_POST, nullptr);
     GlobalMockObject::verify();
-    EXPECT_EQ(g_getRefreshCalls, 0);
-}
-
-// 用例3.2：hrtGetDeviceRefresh 失败分支。
-// 测试目的：获取刷新设备逻辑 ID 失败时打告警并早退，后续 RTS API 不被调用。
-// 预期结果：仅 hrtGetDeviceRefresh 被调用 1 次，后两个 API 调用次数为 0。
-TEST_F(DeviceRefreshCallbackTest, Ut_When_OnRefreshGetDeviceRefreshFail_Expect_EarlyReturn)
-{
-    ASSERT_NE(g_capturedCallback, nullptr);
-    MOCKER(hrtGetDeviceRefresh).stubs().will(invoke(stub_getDeviceRefreshFail));
-    g_capturedCallback(0, ACL_RT_DEVICE_STATE_SET_POST, nullptr);
-    GlobalMockObject::verify();
-    EXPECT_EQ(g_getRefreshCalls, 1);
     EXPECT_EQ(g_getPhyIdCalls, 0);
     EXPECT_EQ(g_getTypeCalls, 0);
 }
 
-// 用例3.3：hrtGetDevicePhyIdByIndex 失败分支。
-// 测试目的：逻辑 ID 转物理 ID 失败时打告警并早返回，hrtGetDeviceType 不被调用。
-// 预期结果：前两个 API 各调用 1 次，hrtGetDeviceType 调用次数为 0。
+// 用例3.2：hrtGetDevicePhyIdByIndex 失败时打告警早退，不调用 hrtGetDeviceType。
 TEST_F(DeviceRefreshCallbackTest, Ut_When_OnRefreshGetPhyIdFail_Expect_EarlyReturn)
 {
     ASSERT_NE(g_capturedCallback, nullptr);
-    MOCKER(hrtGetDeviceRefresh).stubs().will(invoke(stub_getDeviceRefreshSuccess));
     MOCKER(hrtGetDevicePhyIdByIndex).stubs().will(invoke(stub_getPhyIdByIndexFail));
     g_capturedCallback(0, ACL_RT_DEVICE_STATE_SET_POST, nullptr);
     GlobalMockObject::verify();
-    EXPECT_EQ(g_getRefreshCalls, 1);
     EXPECT_EQ(g_getPhyIdCalls, 1);
     EXPECT_EQ(g_getTypeCalls, 0);
 }
 
-// 用例3.4：hrtGetDeviceType 失败分支。
-// 测试目的：获取设备类型失败时打告警并早返回，不走成功日志分支。
-// 预期结果：三个 API 均被调用 1 次。
+// 用例3.3：hrtGetDeviceType 失败时打告警早退；缓存仍须先失效。
 TEST_F(DeviceRefreshCallbackTest, Ut_When_OnRefreshGetDeviceTypeFail_Expect_EarlyReturn)
 {
     ASSERT_NE(g_capturedCallback, nullptr);
-    MOCKER(hrtGetDeviceRefresh).stubs().will(invoke(stub_getDeviceRefreshSuccess));
     MOCKER(hrtGetDevicePhyIdByIndex).stubs().will(invoke(stub_getPhyIdByIndexSuccess));
     MOCKER(hrtGetDeviceType).stubs().will(invoke(stub_getDeviceTypeFail));
+    // 缓存失效先于 hrtGetDeviceType，失败早退也不滞留旧地址
+    std::vector<hcomm::DeviceNicIfAddr> cached(1);
+    hcomm::SetNicAddrCache(0, cached, hcomm::GetNicAddrCacheGeneration(0));
+    std::vector<hcomm::DeviceNicIfAddr> cacheOut;
+    EXPECT_TRUE(hcomm::GetNicAddrCache(0, cacheOut));
     g_capturedCallback(0, ACL_RT_DEVICE_STATE_SET_POST, nullptr);
     GlobalMockObject::verify();
-    EXPECT_EQ(g_getRefreshCalls, 1);
     EXPECT_EQ(g_getPhyIdCalls, 1);
     EXPECT_EQ(g_getTypeCalls, 1);
+    EXPECT_FALSE(hcomm::GetNicAddrCache(0, cacheOut));
 }
 
-// 用例3.5：全流程成功分支（正常流程）。
-// 测试目的：三个 RTS API 均成功时走到成功日志分支，完整执行刷新流程。
-// 预期结果：三个 API 各被调用 1 次，进程不崩溃。
+// 用例3.4：全流程成功分支；验证按回调入参 deviceId(1) 推导的 key=1 缓存被失效。
 TEST_F(DeviceRefreshCallbackTest, Ut_When_OnRefreshAllApiSuccess_Expect_CompleteFlow)
 {
     ASSERT_NE(g_capturedCallback, nullptr);
-    MOCKER(hrtGetDeviceRefresh).stubs().will(invoke(stub_getDeviceRefreshSuccess));
     MOCKER(hrtGetDevicePhyIdByIndex).stubs().will(invoke(stub_getPhyIdByIndexSuccess));
     MOCKER(hrtGetDeviceType).stubs().will(invoke(stub_getDeviceTypeSuccess));
+    // 预置回调入参 deviceId 对应设备的缓存，回调后应被失效
+    std::vector<hcomm::DeviceNicIfAddr> cached(1);
+    hcomm::SetNicAddrCache(1, cached, hcomm::GetNicAddrCacheGeneration(1));
+    std::vector<hcomm::DeviceNicIfAddr> cacheOut;
+    EXPECT_TRUE(hcomm::GetNicAddrCache(1, cacheOut));
     g_capturedCallback(1, ACL_RT_DEVICE_STATE_SET_POST, nullptr);
     GlobalMockObject::verify();
-    EXPECT_EQ(g_getRefreshCalls, 1);
     EXPECT_EQ(g_getPhyIdCalls, 1);
     EXPECT_EQ(g_getTypeCalls, 1);
+    EXPECT_FALSE(hcomm::GetNicAddrCache(1, cacheOut));
 }
 
-// 用例3.6：边界条件——deviceId 极值。
-// 测试目的：deviceId 为负值/INT32_MAX 时刷新流程正常执行，不崩溃。
-// 预期结果：三个 API 各被调用 2 次（两种边界各触发一次）。
+// 用例3.5：deviceId 极值（负值 / INT32_MAX）不崩溃。
 TEST_F(DeviceRefreshCallbackTest, Ut_When_OnRefreshBoundaryDeviceId_Expect_NoCrash)
 {
     ASSERT_NE(g_capturedCallback, nullptr);
-    MOCKER(hrtGetDeviceRefresh).stubs().will(invoke(stub_getDeviceRefreshSuccess));
     MOCKER(hrtGetDevicePhyIdByIndex).stubs().will(invoke(stub_getPhyIdByIndexSuccess));
     MOCKER(hrtGetDeviceType).stubs().will(invoke(stub_getDeviceTypeSuccess));
     g_capturedCallback(-1, ACL_RT_DEVICE_STATE_SET_POST, nullptr);
     g_capturedCallback(0x7FFFFFFF, ACL_RT_DEVICE_STATE_SET_POST, nullptr);
     GlobalMockObject::verify();
-    EXPECT_EQ(g_getRefreshCalls, 2);
     EXPECT_EQ(g_getPhyIdCalls, 2);
     EXPECT_EQ(g_getTypeCalls, 2);
 }
 
-// 用例3.7：异常场景——RTS API 抛 std::exception。
-// 测试目的：覆盖 OnDeviceStateRefresh 的 catch (const std::exception&) 分支，异常被捕获仅打告警。
-// 预期结果：进程不崩溃（异常未逃逸出回调）。
+// 用例3.6：RTS API 抛 std::exception 被捕获，不逃逸出回调。
 TEST_F(DeviceRefreshCallbackTest, Ut_When_OnRefreshThrowStdException_Expect_CaughtNoCrash)
 {
     ASSERT_NE(g_capturedCallback, nullptr);
-    MOCKER(hrtGetDeviceRefresh).stubs().will(invoke(stub_getDeviceRefreshThrowStd));
+    MOCKER(hrtGetDevicePhyIdByIndex).stubs().will(invoke(stub_getPhyIdByIndexThrowStd));
     g_capturedCallback(0, ACL_RT_DEVICE_STATE_SET_POST, nullptr);
 }
 
-// 用例3.8：异常场景——RTS API 抛非 std::exception 类型。
-// 测试目的：覆盖 OnDeviceStateRefresh 的 catch (...) 分支，未知异常被捕获仅打告警。
-// 预期结果：进程不崩溃（异常未逃逸出回调）。
+// 用例3.7：RTS API 抛非 std::exception 被捕获，不逃逸出回调。
 TEST_F(DeviceRefreshCallbackTest, Ut_When_OnRefreshThrowUnknownException_Expect_CaughtNoCrash)
 {
     ASSERT_NE(g_capturedCallback, nullptr);
-    MOCKER(hrtGetDeviceRefresh).stubs().will(invoke(stub_getDeviceRefreshThrowInt));
+    MOCKER(hrtGetDevicePhyIdByIndex).stubs().will(invoke(stub_getPhyIdByIndexThrowInt));
     g_capturedCallback(0, ACL_RT_DEVICE_STATE_SET_POST, nullptr);
 }

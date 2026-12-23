@@ -205,6 +205,15 @@ struct DeviceNicIfAddr {
 // 驱动包不支持返回HCCL_E_NOT_SUPPORT，设备未配置IP返回HCCL_E_NOT_FOUND
 HcclResult GetDeviceNicIfAddrs(u32 devicePhyId, std::vector<DeviceNicIfAddr>& nicAddrs);
 
+// 网卡地址缓存：按 devicePhyId 缓存过滤后的查询结果，命中时完全绕开会话建立与网络查询；
+// 设备 reset/refresh 时经 InvalidateNicAddrCache 失效，下次查询重新拉取。
+// 代际契约：SetNicAddrCache 仅在 generation 与当前代际相等时写入，否则丢弃；
+// 调用方必须在查询前用 GetNicAddrCacheGeneration 采样，查询后原样回传，防止 reset 竞态回填旧地址。
+bool GetNicAddrCache(u32 devicePhyId, std::vector<DeviceNicIfAddr>& nicAddrs);
+uint64_t GetNicAddrCacheGeneration(u32 devicePhyId);
+void SetNicAddrCache(u32 devicePhyId, const std::vector<DeviceNicIfAddr>& nicAddrs, uint64_t generation);
+void InvalidateNicAddrCache(u32 devicePhyId);
+
 /**
  * @brief 使用已初始化的HCCP Context将Device上的UBoE EID查询为IPv4地址
  */

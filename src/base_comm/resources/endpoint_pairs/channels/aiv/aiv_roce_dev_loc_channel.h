@@ -24,6 +24,8 @@
 #include "mem_device_pub.h"
 #include "transport_pub.h"
 #include "../channel.h"
+#include "endpoint_pair/channel/channel_pub.h"
+#include "hcomm/hcomm_res_entity_defs.h"
 #include "aicpu_ts_roce_reged_mem_mgr.h"
 #include "aiv_channel_entity.h"
 
@@ -32,12 +34,9 @@ namespace hcomm {
 class AicpuTsRoceEndpoint;
 
 /**
- * @note 职责：AIV 引擎（A2/A3）RoCE 通道，与 AicpuTsRoceDevLocChannel 平级派生（均继承 Channel），独立实现
- *       AIV 所需的建联、初始化、状态推进与销毁控制链路；AIV 模式不使用 notify。
- *       transport 就绪后由 host 导出设备侧 ChannelEntity：SQ/CQ 取自 transport 队列信息，
- *       buffer 取自  强类型接口。
- * @note channelKind 取 AIV_ROCE（与 AivRoceHostLocChannel 一致）：AIV 通道走通用 kernel 启动路径，
- *       由 hostEntity 内容区分 HostLoc/DevLoc，不沿用 AICPU_TS_ROCE_DEV_LOC。
+ * @note 职责：AIV 引擎（A2/A3）RoCE 设备侧通道（DevLoc）。独立完成建联、transport 初始化、状态推进与
+ *       销毁控制；transport 就绪后由 host 导出设备侧 ChannelEntity，不使用 notify。
+ *       channelKind 为 AIV_ROCE，走通用 kernel 启动路径，HostLoc/DevLoc 由 hostEntity 内容区分。
  */
 class AivRoceDevLocChannel final : public Channel, public IAivHostEntitySource {
 public:
@@ -60,7 +59,7 @@ public:
 
 protected:
     HcclResult ParseInputParam() override;
-    HcclResult ConfigureChannelTransport(hccl::MachinePara&);
+    HcclResult ConfigureChannelTransport(hccl::MachinePara& params);
 
 private:
     HcclResult DecideSocketRole() override;

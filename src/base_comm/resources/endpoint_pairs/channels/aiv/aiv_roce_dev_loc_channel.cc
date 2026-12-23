@@ -19,6 +19,7 @@
 #include <securec.h>
 #include "log.h"
 #include "hccl/hccl_channel.h"
+#include "common/cast_utils_pub.h"
 #include "endpoint.h"
 #include "../../../endpoints/aicpu_ts_roce_endpoint.h"
 #include "server_socket_context/aicpu_ts_roce_server_socket_context.h"
@@ -39,6 +40,8 @@
 namespace hcomm {
 namespace {
     constexpr uint32_t kDefaultRocePort = 16666;
+    // dispatcher commId 缓冲区大小
+    constexpr uint32_t kDispatcherCommIdBufSize = 160U;
     // AIV 直通通道默认 QP 数与单通道允许交换的 memHandles 上限（防止对端声明超大数量）
     constexpr uint32_t ROCE_DEFAULT_QUEUE_NUM = HCCL_QPS_PER_CONNECTION_DEFAULT;
     constexpr uint8_t kHcommTrafficClassConfigNotSet = 0xff;
@@ -190,7 +193,7 @@ HcclResult AivRoceDevLocChannel::ParseInputParam()
         CHK_PRT_RET(j == count, HCCL_ERROR("Unregistered AIV RoCE MR at index %u", i), HCCL_E_PARA);
         auto* buffer = static_cast<hccl::LocalRdmaRmaBuffer*>(handle);
         RoceMemDetails mr{};
-        mr.devAddr = reinterpret_cast<uintptr_t>(buffer->GetDevAddr());
+        mr.devAddr = ReinterpretAs<uintptr_t>(buffer->GetDevAddr());
         mr.size = buffer->GetSize();
         mr.key = buffer->GetKey();
         localMds_.push_back(mr);
@@ -420,7 +423,7 @@ HcclResult AivRoceDevLocChannel::ConfigureChannelTransport(hccl::MachinePara& pa
 
 HcclResult AivRoceDevLocChannel::AssignDispatcherCommId()
 {
-    char commBuf[160];
+    char commBuf[kDispatcherCommIdBufSize];
     int nc = snprintf_s(commBuf, sizeof(commBuf), sizeof(commBuf) - 1U, "hcomm_roce_ch_%p", static_cast<void*>(this));
     CHK_PRT_RET(nc < 0, HCCL_ERROR("[AivRoceDevLocChannel] snprintf_s commId failed"), HCCL_E_INTERNAL);
     dispatcherCommId_.assign(commBuf);

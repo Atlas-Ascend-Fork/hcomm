@@ -123,10 +123,13 @@ HcclResult FillRoceEndpointDesc(uint32_t devicePhyId, const DeviceNicIfAddr& nic
 
 HcclResult GetDeviceNicAddrs(int32_t userDevId, uint32_t devicePhyId, std::vector<DeviceNicIfAddr>& nicAddrs)
 {
+    // 缓存命中直接返回，完全绕开会话建立与网络查询；设备 reset/refresh 时已按 devicePhyId 失效
+    if (GetNicAddrCache(devicePhyId, nicAddrs)) {
+        return HCCL_SUCCESS;
+    }
+    uint64_t cacheGeneration = GetNicAddrCacheGeneration(devicePhyId);
     Hccl::HccpHdcManager::GetInstance().Init(static_cast<uint32_t>(userDevId));
     HcclResult ret = GetDeviceNicIfAddrs(devicePhyId, nicAddrs);
-    // 查询结束即释放HDC会话，避免占用后导致ROCE Endpoint创建时RaInit冲突
-    Hccl::HccpHdcManager::GetInstance().DeInit(static_cast<uint32_t>(userDevId));
     CHK_RET(ret);
     // CommAddr 不携带 scopeId，链路本地 IPv6 无法唯一标识，不能用于建链
     nicAddrs.erase(
@@ -140,6 +143,8 @@ HcclResult GetDeviceNicAddrs(int32_t userDevId, uint32_t devicePhyId, std::vecto
         nicAddrs.empty(),
         HCCL_WARNING("[%s] no usable nic ip after filtering link-local IPv6, devicePhyId[%u].", __func__, devicePhyId),
         HCCL_E_NOT_FOUND);
+    // 仅缓存过滤后成功且非空的结果
+    SetNicAddrCache(devicePhyId, nicAddrs, cacheGeneration);
     return HCCL_SUCCESS;
 }
 

@@ -864,6 +864,15 @@ int NicIfAddrsEmptyStub(struct RaGetIfattr* attr, struct InterfaceInfo infoList[
     *num = 0U;
     return 0;
 }
+
+int NicIfAddrsExceedCapacityStub(struct RaGetIfattr* attr, struct InterfaceInfo infoList[], unsigned int* num)
+{
+    (void)attr;
+    (void)infoList;
+    // 返回超出调用方容量的接口数，验证越界保护分支
+    *num = 3U;
+    return 0;
+}
 } // namespace
 
 TEST_F(HcommAdapterHccpTest, Ut_GetDeviceNicIfAddrs_When_Ipv4AndIpv6_Expect_Success)
@@ -920,4 +929,79 @@ TEST_F(HcommAdapterHccpTest, Ut_GetDeviceNicIfAddrs_When_QueryReturnsZero_Expect
     std::vector<DeviceNicIfAddr> nicAddrs;
     EXPECT_EQ(GetDeviceNicIfAddrs(3U, nicAddrs), HCCL_E_NOT_FOUND);
     EXPECT_TRUE(nicAddrs.empty());
+}
+
+TEST_F(HcommAdapterHccpTest, Ut_GetDeviceNicIfAddrs_When_QueryIfAddrsExceedsCapacity_Expect_E_NETWORK)
+{
+    MOCKER(RaGetIfnum).stubs().will(invoke(NicIfNumStub));
+    MOCKER(RaGetIfaddrs).stubs().will(invoke(NicIfAddrsExceedCapacityStub));
+
+    std::vector<DeviceNicIfAddr> nicAddrs;
+    EXPECT_EQ(GetDeviceNicIfAddrs(3U, nicAddrs), HCCL_E_NETWORK);
+    EXPECT_TRUE(nicAddrs.empty());
+}
+
+TEST_F(HcommAdapterHccpTest, Ut_NicAddrCache_When_NotCached_Expect_Miss)
+{
+    constexpr u32 devicePhyId = 5U;
+    InvalidateNicAddrCache(devicePhyId);
+
+    std::vector<DeviceNicIfAddr> nicAddrs;
+    EXPECT_FALSE(GetNicAddrCache(devicePhyId, nicAddrs));
+    EXPECT_TRUE(nicAddrs.empty());
+}
+
+TEST_F(HcommAdapterHccpTest, Ut_NicAddrCache_When_SetThenGet_Expect_Hit)
+{
+    constexpr u32 devicePhyId = 4U;
+    InvalidateNicAddrCache(devicePhyId);
+    std::vector<DeviceNicIfAddr> cached(1);
+    cached[0].family = AF_INET;
+    cached[0].scopeId = 1;
+    cached[0].ip.addr.s_addr = htonl(0xC0A80301U);
+    cached[0].ifName = "eth0";
+    SetNicAddrCache(devicePhyId, cached, GetNicAddrCacheGeneration(devicePhyId));
+
+    std::vector<DeviceNicIfAddr> nicAddrs;
+    EXPECT_TRUE(GetNicAddrCache(devicePhyId, nicAddrs));
+    ASSERT_EQ(nicAddrs.size(), 1U);
+    EXPECT_EQ(nicAddrs[0].family, AF_INET);
+    EXPECT_EQ(nicAddrs[0].scopeId, 1);
+    EXPECT_EQ(nicAddrs[0].ip.addr.s_addr, htonl(0xC0A80301U));
+    EXPECT_EQ(nicAddrs[0].ifName, "eth0");
+}
+
+TEST_F(HcommAdapterHccpTest, Ut_NicAddrCache_When_Invalidated_Expect_Miss)
+{
+    constexpr u32 devicePhyId = 6U;
+    InvalidateNicAddrCache(devicePhyId);
+    std::vector<DeviceNicIfAddr> cached(1);
+    cached[0].family = AF_INET;
+    cached[0].ifName = "eth0";
+    SetNicAddrCache(devicePhyId, cached, GetNicAddrCacheGeneration(devicePhyId));
+    std::vector<DeviceNicIfAddr> nicAddrs;
+    ASSERT_TRUE(GetNicAddrCache(devicePhyId, nicAddrs));
+
+    InvalidateNicAddrCache(devicePhyId);
+
+    EXPECT_FALSE(GetNicAddrCache(devicePhyId, nicAddrs));
+}
+
+TEST_F(HcommAdapterHccpTest, Ut_NicAddrCache_When_SetWithStaleGeneration_Expect_Discarded)
+{
+    constexpr u32 devicePhyId = 8U;
+    InvalidateNicAddrCache(devicePhyId);
+    const auto staleGeneration = GetNicAddrCacheGeneration(devicePhyId);
+    InvalidateNicAddrCache(devicePhyId);
+    std::vector<DeviceNicIfAddr> cached(1);
+    cached[0].family = AF_INET;
+    cached[0].ifName = "eth0";
+
+    // 失效前取到的代际，失效后回填应被丢弃，避免并发查询用旧结果覆盖新缓存
+    SetNicAddrCache(devicePhyId, cached, staleGeneration);
+    std::vector<DeviceNicIfAddr> nicAddrs;
+    EXPECT_FALSE(GetNicAddrCache(devicePhyId, nicAddrs));
+
+    SetNicAddrCache(devicePhyId, cached, GetNicAddrCacheGeneration(devicePhyId));
+    EXPECT_TRUE(GetNicAddrCache(devicePhyId, nicAddrs));
 }

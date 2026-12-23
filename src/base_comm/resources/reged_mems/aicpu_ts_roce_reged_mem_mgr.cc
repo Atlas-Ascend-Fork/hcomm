@@ -308,7 +308,7 @@ HcclResult AicpuTsRoceRegedMemMgr::UnregisterMemory(void* memHandle)
 
 // 与 hccs_reged_mem_mgr.cc 同名函数同构（仅元素类型与 ctx 键不同），改动需两处同步。
 std::shared_ptr<hccl::LocalRdmaRmaBuffer>
-AicpuTsRoceRegedMemMgr::ReclaimSoftDeletedParentEntriesOfPeers(hccl::LocalRdmaRmaBuffer* refBuffer)
+AicpuTsRoceRegedMemMgr::ReclaimSoftDeletedParentEntriesOfPeers(const hccl::LocalRdmaRmaBuffer* refBuffer) const
 {
     std::shared_ptr<hccl::LocalRdmaRmaBuffer> keepAlive;
     if (ctx_ == nullptr) {

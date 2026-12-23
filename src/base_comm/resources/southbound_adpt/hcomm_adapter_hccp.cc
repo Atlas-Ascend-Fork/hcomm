@@ -14,6 +14,7 @@
 #include "hcomm_adapter_hccp.h"
 
 #include <algorithm>
+#include <map>
 #include <mutex>
 #include <unistd.h>
 
@@ -677,6 +678,64 @@ HcclResult HccpRaGetDevBaseAttr(void* ctxHandle, struct DevBaseAttr* attr)
     return HCCL_SUCCESS;
 }
 
+namespace {
+    // 进程级缓存常驻、不随静态析构销毁：采用不析构堆单例 + 函数局部 static 指针懒建，
+    // 与仓内既有 intentional leak 访问器口径一致，规避跨 TU 动态初始化顺序未定义。
+    std::mutex& NicAddrCacheMutex()
+    {
+        static std::mutex* mutex = new std::mutex();
+        return *mutex;
+    }
+
+    std::map<u32, std::vector<DeviceNicIfAddr>>& NicAddrCache()
+    {
+        static std::map<u32, std::vector<DeviceNicIfAddr>>* cache = new std::map<u32, std::vector<DeviceNicIfAddr>>();
+        return *cache;
+    }
+
+    std::map<u32, uint64_t>& NicAddrCacheGeneration()
+    {
+        static std::map<u32, uint64_t>* generation = new std::map<u32, uint64_t>();
+        return *generation;
+    }
+} // namespace
+
+bool GetNicAddrCache(u32 devicePhyId, std::vector<DeviceNicIfAddr>& nicAddrs)
+{
+    std::lock_guard<std::mutex> lock(NicAddrCacheMutex());
+    auto it = NicAddrCache().find(devicePhyId);
+    if (it == NicAddrCache().end()) {
+        return false;
+    }
+    nicAddrs = it->second;
+    return true;
+}
+
+uint64_t GetNicAddrCacheGeneration(u32 devicePhyId)
+{
+    std::lock_guard<std::mutex> lock(NicAddrCacheMutex());
+    auto it = NicAddrCacheGeneration().find(devicePhyId);
+    return it == NicAddrCacheGeneration().end() ? 0 : it->second;
+}
+
+void SetNicAddrCache(u32 devicePhyId, const std::vector<DeviceNicIfAddr>& nicAddrs, uint64_t generation)
+{
+    std::lock_guard<std::mutex> lock(NicAddrCacheMutex());
+    auto it = NicAddrCacheGeneration().find(devicePhyId);
+    uint64_t curGeneration = it == NicAddrCacheGeneration().end() ? 0 : it->second;
+    if (curGeneration != generation) {
+        return;
+    }
+    NicAddrCache()[devicePhyId] = nicAddrs;
+}
+
+void InvalidateNicAddrCache(u32 devicePhyId)
+{
+    std::lock_guard<std::mutex> lock(NicAddrCacheMutex());
+    NicAddrCache().erase(devicePhyId);
+    ++NicAddrCacheGeneration()[devicePhyId];
+}
+
 HcclResult GetDeviceNicIfAddrs(u32 devicePhyId, std::vector<DeviceNicIfAddr>& nicAddrs)
 {
     nicAddrs.clear();
@@ -694,15 +753,23 @@ HcclResult GetDeviceNicIfAddrs(u32 devicePhyId, std::vector<DeviceNicIfAddr>& ni
         ifNum == 0, HCCL_WARNING("[%s] device has no nic ip, devPhyId[%u].", __func__, devicePhyId), HCCL_E_NOT_FOUND);
 
     std::vector<InterfaceInfo> ifAddrs(ifNum);
-    ret = RaGetIfaddrs(&config, ifAddrs.data(), &ifNum);
+    unsigned int ifAddrsNum = ifNum;
+    ret = RaGetIfaddrs(&config, ifAddrs.data(), &ifAddrsNum);
     CHK_PRT_RET(
         ret != 0, HCCL_ERROR("[%s] RaGetIfaddrs failed, devPhyId[%u], ret[%d].", __func__, devicePhyId, ret),
         HCCL_E_NETWORK);
     CHK_PRT_RET(
-        ifNum == 0, HCCL_WARNING("[%s] device has no nic ip, devPhyId[%u].", __func__, devicePhyId), HCCL_E_NOT_FOUND);
+        ifAddrsNum > ifNum,
+        HCCL_ERROR(
+            "[%s] RaGetIfaddrs ifNum[%u] exceeds capacity[%u], devPhyId[%u].", __func__, ifAddrsNum, ifNum,
+            devicePhyId),
+        HCCL_E_NETWORK);
+    CHK_PRT_RET(
+        ifAddrsNum == 0, HCCL_WARNING("[%s] device has no nic ip, devPhyId[%u].", __func__, devicePhyId),
+        HCCL_E_NOT_FOUND);
 
-    nicAddrs.resize(ifNum);
-    for (unsigned int i = 0; i < ifNum; ++i) {
+    nicAddrs.resize(ifAddrsNum);
+    for (unsigned int i = 0; i < ifAddrsNum; ++i) {
         nicAddrs[i].family = ifAddrs[i].family;
         nicAddrs[i].scopeId = ifAddrs[i].scopeId;
         nicAddrs[i].ip = ifAddrs[i].ifaddr.ip;

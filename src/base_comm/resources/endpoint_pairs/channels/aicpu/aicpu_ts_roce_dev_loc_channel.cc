@@ -38,6 +38,8 @@ namespace hcomm {
 
 namespace {
     constexpr uint32_t kDefaultRocePort = 16666;
+    // dispatcher commId 缓冲区大小
+    constexpr uint32_t kDispatcherCommIdBufSize = 160U;
 
     HcclResult CommAddrToHcclIp(const CommAddr& ca, hccl::HcclIpAddress& out)
     {
@@ -337,7 +339,7 @@ HcclResult AicpuTsRoceDevLocChannel::BuildDispatcherAndTransport()
 
 HcclResult AicpuTsRoceDevLocChannel::AssignDispatcherCommId()
 {
-    char commBuf[160];
+    char commBuf[kDispatcherCommIdBufSize];
     int nc = snprintf_s(commBuf, sizeof(commBuf), sizeof(commBuf) - 1U, "hcomm_roce_ch_%p", static_cast<void*>(this));
     CHK_PRT_RET(nc < 0, HCCL_ERROR("[AicpuTsRoceDevLocChannel] snprintf_s commId failed"), HCCL_E_INTERNAL);
     dispatcherCommId_.assign(commBuf);

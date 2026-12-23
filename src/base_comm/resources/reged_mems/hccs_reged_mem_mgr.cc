@@ -132,8 +132,7 @@ HccsRegedMemMgr::~HccsRegedMemMgr()
     allRegisteredBuffers_.clear();
 }
 
-std::shared_ptr<HccsSharedTreeCtx>
-HccsRegedMemMgr::EnsureSharedCtx(const std::shared_ptr<LocalIpcRmaBufferMgr>& tree) const
+std::shared_ptr<HccsSharedTreeCtx> HccsRegedMemMgr::EnsureSharedCtx(const std::shared_ptr<LocalIpcRmaBufferMgr>& tree)
 {
     if (tree == nullptr) {
         return nullptr;
@@ -154,14 +153,14 @@ HccsRegedMemMgr::EnsureSharedCtx(const std::shared_ptr<LocalIpcRmaBufferMgr>& tr
     if (oldCtx != nullptr) {
         // 改绑前先从旧上下文摘除本实例，避免旧 ctx 的 peer 用旧锁访问本实例记录（数据竞争/悬垂）
         std::lock_guard<std::mutex> oldLock(oldCtx->mu);
-        UnregisterHccsMgr(oldCtx, const_cast<HccsRegedMemMgr*>(this));
+        UnregisterHccsMgr(oldCtx, this);
     }
     {
         std::lock_guard<std::mutex> ctxLock(sharedCtxMu_);
         sharedCtx_ = ctx;
     }
     // 树被并发首建替换时重新登记，避免持死树的锁或不在实例列表内
-    RegisterHccsMgr(ctx, const_cast<HccsRegedMemMgr*>(this));
+    RegisterHccsMgr(ctx, this);
     return ctx;
 }
 
@@ -335,7 +334,7 @@ HcclResult HccsRegedMemMgr::UnregisterMemory(void* memHandle)
 
 // 与 aicpu_ts_roce_reged_mem_mgr.cc 同名函数同构（仅元素类型与 ctx 键不同），改动需两处同步。
 std::shared_ptr<hccl::LocalIpcRmaBuffer> HccsRegedMemMgr::ReclaimSoftDeletedParentEntriesOfPeers(
-    const std::shared_ptr<HccsSharedTreeCtx>& sharedCtx, hccl::LocalIpcRmaBuffer* refBuffer)
+    const std::shared_ptr<HccsSharedTreeCtx>& sharedCtx, const hccl::LocalIpcRmaBuffer* refBuffer) const
 {
     std::shared_ptr<hccl::LocalIpcRmaBuffer> keepAlive;
     if (sharedCtx == nullptr) {
@@ -384,7 +383,7 @@ HcclResult HccsRegedMemMgr::SerializeToMemDesc(
     }
 
     *descLen = static_cast<uint32_t>(ipcRmaBufferDesc.length());
-    *memDesc = const_cast<char*>(ipcRmaBufferDesc.c_str());
+    *memDesc = &ipcRmaBufferDesc[0];
     return HCCL_SUCCESS;
 }
 
@@ -699,7 +698,8 @@ void HccsRegedMemMgr::ReleaseRemoteIpcReference(const hccl::BufferKey<uintptr_t,
             return;
         }
         remoteIpcRmaBuffer = it->second.buffer;
-        last = (--it->second.openRef == 0U);
+        --it->second.openRef;
+        last = (it->second.openRef == 0U);
         if (last) {
             remoteIpcOpenRefs_.erase(it);
         }
@@ -732,10 +732,10 @@ void HccsRegedMemMgr::RollbackRemoteIpcOpened(std::vector<hccl::BufferKey<uintpt
     }
 }
 
-HcclResult HccsRegedMemMgr::MemoryOpenRemoteIpc(std::vector<hccl::BufferKey<uintptr_t, u64>>& openedKeysOut)
+HcclResult HccsRegedMemMgr::MemoryOpenRemoteIpc(std::vector<hccl::BufferKey<uintptr_t, u64>>& openedKeys)
 {
     HCCL_INFO("[%s] Begin", __FUNCTION__);
-    openedKeysOut.clear();
+    openedKeys.clear();
     std::lock_guard<std::mutex> opsLock(remoteIpcOpsMutex_);
     std::vector<hccl::BufferKey<uintptr_t, u64>> memKeys;
     for (auto it = remoteIpcRmaBufferMgr_.Begin(); it != remoteIpcRmaBufferMgr_.End();
@@ -743,14 +743,14 @@ HcclResult HccsRegedMemMgr::MemoryOpenRemoteIpc(std::vector<hccl::BufferKey<uint
         memKeys.push_back(it->first);
     }
 
-    std::vector<hccl::BufferKey<uintptr_t, u64>> openedKeys;
+    std::vector<hccl::BufferKey<uintptr_t, u64>> openedKeyList;
     for (const auto& memKey : memKeys) {
         auto refPair = remoteIpcRmaBufferMgr_.FindAndRef(memKey);
         if (!refPair.first || refPair.second == nullptr) {
             HCCL_ERROR(
                 "[HccsRegedMemMgr][%s] addr[%p], size[%lu] reference failed!", __FUNCTION__, memKey.Addr(),
                 memKey.Size());
-            RollbackRemoteIpcOpened(openedKeys);
+            RollbackRemoteIpcOpened(openedKeyList);
             return HCCL_E_NOT_FOUND;
         }
 
@@ -776,13 +776,13 @@ HcclResult HccsRegedMemMgr::MemoryOpenRemoteIpc(std::vector<hccl::BufferKey<uint
             if (!delOk) {
                 HCCL_ERROR("[HccsRegedMemMgr][%s] rollback reference failed.", __FUNCTION__);
             }
-            RollbackRemoteIpcOpened(openedKeys);
+            RollbackRemoteIpcOpened(openedKeyList);
             return openRet;
         }
-        openedKeys.push_back(memKey);
+        openedKeyList.push_back(memKey);
     }
 
-    openedKeysOut = openedKeys;
+    openedKeys = openedKeyList;
     return HCCL_SUCCESS;
 }
 
@@ -848,7 +848,7 @@ HcclResult HccsRegedMemMgr::GetRemoteIpcRmaBufferEx(std::vector<HcclMemEx>& remo
     return HCCL_SUCCESS;
 }
 
-HcclResult HccsRegedMemMgr::GetLocalIpcRmaBufferEx(std::vector<HcclMemEx>& localIpcRmaBufferVecEx) const
+HcclResult HccsRegedMemMgr::GetLocalIpcRmaBufferEx(std::vector<HcclMemEx>& localIpcRmaBufferVecEx)
 {
     // 共享树可能被其他实例的注销路径修改，遍历期间持同一把锁
     NetDevContext* netDevCtx = static_cast<NetDevContext*>(netDevCtx_);

@@ -73,7 +73,7 @@ private:
     void TrackRegisteredBuffer(const std::shared_ptr<hccl::LocalRdmaRmaBuffer>& localBuffer);
     // 从同 phyId 其他实例回收此前软删除的父记录（父子可能分属不同实例）
     std::shared_ptr<hccl::LocalRdmaRmaBuffer>
-    ReclaimSoftDeletedParentEntriesOfPeers(hccl::LocalRdmaRmaBuffer* refBuffer);
+    ReclaimSoftDeletedParentEntriesOfPeers(const hccl::LocalRdmaRmaBuffer* refBuffer) const;
 
     HcclResult GatherLocalMemDetails(std::vector<RoceMemDetails>& localOut) const;
     HcclResult AppendLocalNotifyMemDetails(std::vector<RoceMemDetails>& localOut) const;

@@ -149,6 +149,13 @@ base_comm 内不得再新增 Meyers 单例 / 函数级 static 对象 / 文件级
   - `AicpuTsRoceServerSocketContext::ListenSocketMapMutex/GetServerSocketMap`
     （resources/endpoints/server_socket_context/aicpu_ts_roce_server_socket_context.cc）——
     host 侧 listen socket 表；
+- host 侧网卡地址缓存（resources/southbound_adpt/hcomm_adapter_hccp.cc 的
+  `NicAddrCacheMutex/NicAddrCache/NicAddrCacheGeneration` 函数局部 static 指针访问器）——
+  按 devPhyId 缓存 GetDeviceNicAddrs 过滤链路本地 IPv6 后的成功结果（填缓存见
+  primitives/api_c_adpt/hcomm_endpoint_c_adpt.cc），串行锁 + 失效代际，设备 reset/refresh
+  回调直接失效。
+  intentional leak 不析构（口径同 R8 例外 TpManager/RdmaHandleManager），存活覆盖静态
+  析构窗口，避免回调在窗口内访问已析构实例加锁 UB；无资源需显式归还，残留随进程回收。
 - 注册内存共享树上下文注册表（`resources/reged_mems/hccs_reged_mem_mgr.cc` 的
   `HccsCtxMapMutex/HccsCtxMap`、`aicpu_ts_roce_reged_mem_mgr.cc` 的
   `PhyLocalRdmaBundleMapMu/PhyIdToLocalBufferMgrCtxMap`）——按「共享树实例地址 / phyId」
