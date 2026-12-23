@@ -19,13 +19,6 @@ if(NOT DEFINED PRODUCT_SIDE)
     set(PRODUCT_SIDE "host")
 endif()
 
-# 构建 Device 侧需设置 TOOLCHAIN_DIR 环境变量
-if(DEFINED ENV{TOOLCHAIN_DIR} AND ENABLE_BUILD_DEVICE)
-    set(ENABLE_DEVICE ON)
-else()
-    set(ENABLE_DEVICE OFF)
-endif()
-
 message(STATUS "ASCEND_CANN_PACKAGE_PATH=${ASCEND_CANN_PACKAGE_PATH}")
 message(STATUS "CANN_3RD_LIB_PATH=${CANN_3RD_LIB_PATH}")
 message(STATUS "PRODUCT_SIDE=${PRODUCT_SIDE}")
@@ -148,7 +141,7 @@ elseif(BUILD_OPEN_PROJECT)
     # 检查构建依赖
     check_cann_pkg_build_deps("hcomm")
     # host_only 供 install.sh 判断 host/device 包升级关系
-    if(ENABLE_DEVICE)
+    if(ENABLE_BUILD_DEVICE OR SUPERBUILD_ENABLE_DEVICE)
         set(HOST_ONLY "false")
     else()
         set(HOST_ONLY "true")
@@ -161,7 +154,7 @@ elseif(BUILD_OPEN_PROJECT)
     add_subdirectory(python)
 
     # Device 侧编译构建
-    if(ENABLE_DEVICE)
+    if(ENABLE_BUILD_DEVICE)
         add_cann_device_project(hcomm
             EXT_ARGS -DLAUNCH_COMPILE_TOOL=${LAUNCH_COMPILE_TOOL}
         )
