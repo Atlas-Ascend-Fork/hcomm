@@ -21,6 +21,8 @@
 #undef protected
 
 #include "hcomm_c_adpt.h" // HcommEndpointStartListen/HcommEndpointListenConfig（StartListen 收敛基类钉住用例）
+#include "hccl_dispatcher_ctx.h" // 钉住 HCCS 通道不触碰 DispatcherCtx 登记接口
+#include "notify_pool.h"         // TransportInit 用例需打桩 NotifyPool::Init 截断后续设备依赖
 
 using namespace hcomm;
 
@@ -30,6 +32,36 @@ public:
     explicit StubAicpuTsHccsEndpoint(const EndpointDesc& desc) : AicpuTsHccsEndpoint(desc) {}
     HcclResult Init() override { return HCCL_SUCCESS; }
 };
+
+// transport 只绑定 HcclDispatcherInit 出来的 dispatcher，不应再触碰 DispatcherCtx 登记表；
+// 以下桩记录 ctx 接口是否被调用，用于钉住该约束
+static HcclResult StubHcclDispatcherInitOk(DispatcherType /*type*/, s32 /*devicePhyId*/, HcclDispatcher* dispatcher)
+{
+    *dispatcher = reinterpret_cast<HcclDispatcher>(0x1);
+    return HCCL_SUCCESS;
+}
+
+static bool g_dispatcherCtxTouched = false;
+
+static bool StubFindDispatcherCtxMark(DispatcherCtxPtr* ctx, const char* /*commId*/)
+{
+    g_dispatcherCtxTouched = true;
+    *ctx = nullptr;
+    return false;
+}
+
+static HcclResult StubCreateDispatcherCtxMark(DispatcherCtxPtr* ctx, u32 /*devPhyId*/, const char* /*commId*/)
+{
+    g_dispatcherCtxTouched = true;
+    *ctx = nullptr;
+    return HCCL_SUCCESS;
+}
+
+static HcclResult StubDestroyDispatcherCtxMark(DispatcherCtxPtr /*ctx*/, const char* /*commId*/)
+{
+    g_dispatcherCtxTouched = true;
+    return HCCL_SUCCESS;
+}
 } // namespace
 
 class AicpuTsHccsChannelTest : public testing::Test {
@@ -157,6 +189,35 @@ TEST_F(AicpuTsHccsChannelTest, Ut_BuildSocket_WhenModeNone_Expect_NoOpSuccess)
     EXPECT_EQ(ch.BuildSocket(), HCCL_SUCCESS);
     EXPECT_EQ(ch.socket_, nullptr);             // 未注入不受影响
     EXPECT_EQ(ch.local_.serverSocket, nullptr); // 不建监听 socket
+}
+
+// HCCS 通道全程不查找/创建/销毁 DispatcherCtx：transport 只使用 HcclDispatcherInit 出来的 dispatcher_，
+// TS 线程的 dispatcher 由 AicpuTsThread 自持；历史上多通道共享无名 ctx 且无所有权销毁是 UAF 根因，此处钉住不回退
+TEST_F(AicpuTsHccsChannelTest, Ut_TransportInitAndDeInit_Expect_NoDispatcherCtxTouched)
+{
+    EndpointDesc epDesc{};
+    epDesc.protocol = COMM_PROTOCOL_HCCS;
+    epDesc.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    epDesc.loc.device.devPhyId = 3;
+    StubAicpuTsHccsEndpoint stubEp(epDesc);
+    HcommChannelDesc desc{};
+    AicpuTsHccsChannel ch(reinterpret_cast<EndpointHandle>(&stubEp), desc, COMM_ENGINE_RESERVED);
+    ch.local_.ep.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    ch.local_.ep.loc.device.devPhyId = 3;
+
+    g_dispatcherCtxTouched = false;
+    MOCKER_CPP(&AicpuTsHccsChannel::SetMachinePara).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(HcclDispatcherInit).stubs().will(invoke(StubHcclDispatcherInitOk));
+    MOCKER(HcclDispatcherDestroy).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(FindDispatcherByCommId).stubs().will(invoke(StubFindDispatcherCtxMark));
+    MOCKER(CreateDispatcherCtx).stubs().will(invoke(StubCreateDispatcherCtxMark));
+    MOCKER(DestroyDispatcherCtx).stubs().will(invoke(StubDestroyDispatcherCtxMark));
+    MOCKER_CPP(&hccl::NotifyPool::Init).stubs().will(returnValue(HCCL_E_NOT_SUPPORT)); // 截断后续设备依赖
+
+    EXPECT_EQ(ch.TransportInit(), HCCL_E_NOT_SUPPORT);
+    ch.TransportDeInit();
+
+    EXPECT_FALSE(g_dispatcherCtxTouched);
 }
 
 // ===================== DisableMemAccess 守卫用例 =====================
