@@ -108,7 +108,8 @@ typedef struct HcclCommConfigDef {
     - 该配置仅支持推理特性。
     - 部分HCCL算子在数据量不满足Vector Core运行要求时，会自动回退到默认展开模式下发。
     - 该配置项仅支持Broadcast、Reduce、AllReduce、ReduceScatter、Scatter、AllGather、AlltoAll、AlltoAllV、AlltoAllVC算子，当前仅支持单机场景。
-      - 针对Reduce、AllReduce、ReduceScatter算子，数据类型支持int8、int16、int32、int64、float16、float32、bfp16。
+      - 针对Reduce、AllReduce算子，数据类型支持int8、int16、int32、int64、float16、float32、bfp16，reduce的操作类型仅支持sum、max、min，不支持prod。
+      - 针对ReduceScatter算子，数据类型支持int8、int16、int32、int64、float16、float32、bfp16、hifloat8，reduce的操作类型仅支持sum、max、min，不支持prod。
 
     - 该配置项下，支持控核能力，建议业务根据实际使用场景中计算算子与通信算子的并发情况进行Vector Core核数的配置。
 
