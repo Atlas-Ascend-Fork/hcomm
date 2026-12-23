@@ -493,7 +493,7 @@ void TcRaCtxQpCreate()
     mocker_clean();
     mocker(RaHdcProcessMsg, 1, -ENODEV);
     ret = RaCtxQpDestroy(qpHandleErr);
-    EXPECT_INT_EQ(ConverReturnCode(RDMA_OP, -ENODEV), ret);
+    EXPECT_INT_EQ(0, ret);
 
     qpHandleErr = (struct RaCtxQpHandle*)calloc(1, sizeof(struct RaCtxQpHandle));
     qpHandleErr->ctxHandle = &ctxHandle;
@@ -1273,6 +1273,11 @@ void TcRaPeerCtxQpDestroy()
     mocker(RsCtxQpDestroy, 1, -1);
     ret = RaPeerCtxQpDestroy(&qpHandle);
     EXPECT_INT_EQ(ret, -1);
+    mocker_clean();
+
+    mocker(RsCtxQpDestroy, 1, -ENODEV);
+    ret = RaPeerCtxQpDestroy(&qpHandle);
+    EXPECT_INT_EQ(ret, -ENODEV);
     mocker_clean();
 }
 

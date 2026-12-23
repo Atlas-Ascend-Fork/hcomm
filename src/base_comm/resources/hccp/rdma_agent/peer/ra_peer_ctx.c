@@ -398,6 +398,8 @@ int RaPeerCtxQpDestroy(struct RaCtxQpHandle *qpHandle)
     RsSetCtx(phyId);
     ret = RsCtxQpDestroy(&devInfo, qpHandle->id);
     RaPeerMutexUnlock(phyId);
+    CHK_PRT_RETURN(ret == -ENODEV,
+        hccp_warn_rma("[deinit][ra_peer_qp]rs_ctx_qp_destroy unsuccessful ret[%d] phyId[%u]", ret, phyId), ret);
     if (ret != 0) {
         hccp_err("[deinit][ra_peer_qp]rs_ctx_qp_destroy failed, ret[%d] phyId[%u]", ret, phyId);
     }

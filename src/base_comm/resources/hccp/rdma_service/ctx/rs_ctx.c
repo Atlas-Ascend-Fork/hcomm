@@ -621,6 +621,8 @@ RS_ATTRI_VISI_DEF int RsCtxQpDestroy(struct RaRsDevInfo *devInfo, unsigned int i
     CHK_PRT_RETURN(ret != 0, hccp_err("get dev_cb failed, ret:%d devIndex:0x%x", ret, devInfo->devIndex), ret);
 
     ret = RsUbCtxJettyDestroy(devCb, id);
+    CHK_PRT_RETURN(ret == -ENODEV,
+        hccp_warn_rma("rs_ub_ctx_jetty_destroy unsuccessful, ret:%d devIndex:0x%x", ret, devInfo->devIndex), ret);
     CHK_PRT_RETURN(ret != 0, hccp_err("rs_ub_ctx_jetty_destroy failed, ret:%d devIndex:0x%x", ret, devInfo->devIndex),
         ret);
 
