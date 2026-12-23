@@ -199,6 +199,9 @@ ChannelStatus AicpuTsUrmaChannel::GetStatus()
     if (channelStatus_ == ChannelStatus::FAILED || channelStatus_ == ChannelStatus::SOCKET_TIMEOUT) {
         return channelStatus_;
     }
+    if (memTransport_ == nullptr) {
+        return ChannelStatus::INIT;
+    }
 
     ChannelStatus out = TransportStatusToChannelStatus(memTransport_->GetStatus(), local_.ep, GetChannelDesc());
     channelStatus_ = out;

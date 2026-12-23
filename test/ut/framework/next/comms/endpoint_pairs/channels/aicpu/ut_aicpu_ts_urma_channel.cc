@@ -319,6 +319,16 @@ TEST_F(AicpuTsUrmaChannelTest, Ut_GetStatus_DfxInfo_TEST)
     GlobalMockObject::reset();
 }
 
+TEST_F(AicpuTsUrmaChannelTest, Ut_GetStatus_When_MemTransportNull_Expect_INIT)
+{
+    HcommChannelDesc desc{};
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
+    AicpuTsUrmaChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+    ASSERT_TRUE(ch.memTransport_ == nullptr);
+
+    EXPECT_EQ(ch.GetStatus(), ChannelStatus::INIT);
+}
+
 TEST_F(AicpuTsUrmaChannelTest, Ut_StartListen_When_RoleNotServer_Expect_SUCCESS)
 {
     HcommChannelDesc desc{};
