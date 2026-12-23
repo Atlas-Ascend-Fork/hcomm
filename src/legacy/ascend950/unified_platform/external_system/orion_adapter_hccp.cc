@@ -679,7 +679,7 @@ RaSocketFdHandleParam HrtRaBlockGetOneSocket(u32 role, RaSocketGetParam& param, 
     return RaSocketFdHandleParam(socketInfo.fdHandle, socketInfo.status, remoteIp_);
 }
 
-void HrtRaSocketBlockSend(const FdHandle fdHandle, const void* data, u32 sendSize)
+void HrtRaSocketBlockSend(const FdHandle fdHandle, const void* data, u64 sendSize)
 {
     CHECK_NULLPTR(fdHandle, "[HrtRaSocketBlockSend] fdHandle is nullptr!");
     CHECK_NULLPTR(data, "[HrtRaSocketBlockSend] data is nullptr!");
@@ -687,17 +687,21 @@ void HrtRaSocketBlockSend(const FdHandle fdHandle, const void* data, u32 sendSiz
     void* sendData = const_cast<void*>(data);
     const std::chrono::seconds timeout = std::chrono::seconds(EnvLinkTimeoutGet());
     const auto start = std::chrono::steady_clock::now();
-    u32 totalSentSize = 0;
+    u64 totalSentSize = 0;
     unsigned long long sentSize = 0;
 
-    HCCL_INFO("before ra socket send, para: fdHandle[%p], data[%p], size[%u]", fdHandle, sendData, sendSize);
+    HCCL_INFO(
+        "before ra socket send, para: fdHandle[%p], data[%p], size[%llu]", fdHandle, sendData,
+        static_cast<unsigned long long>(sendSize));
 
     while (true) {
         // 底层ra_socket_send host网卡无限制，device网卡由于HDC通道限制的限制有大小限制(目前大小为64KB)
         ret = RaSocketSend(
             fdHandle, ReinterpretAs<void*>(ReinterpretAs<uintptr_t>(sendData) + totalSentSize),
             sendSize - totalSentSize, &sentSize);
-        HCCL_INFO("ra socket send, data[%p], size[%u] send size[%u]", sendData, sendSize, totalSentSize);
+        HCCL_INFO(
+            "ra socket send, data[%p], size[%llu] send size[%llu]", sendData, static_cast<unsigned long long>(sendSize),
+            static_cast<unsigned long long>(totalSentSize));
         if (ret == 0) {
             totalSentSize += sentSize;
             if (totalSentSize == sendSize) { // 只有完全发送完才返回成功
@@ -708,9 +712,10 @@ void HrtRaSocketBlockSend(const FdHandle fdHandle, const void* data, u32 sendSiz
                 MACRO_THROW(
                     NetworkApiException,
                     StringFormat(
-                        "[Send][RaSocket]errNo[0x%016llx] ra socket send failed, fdHandle=%p, data=%p, size=%u, "
-                        "retSize=%u",
-                        HCCL_ERROR_CODE(HcclResult::HCCL_E_NETWORK), fdHandle, data, sendSize, sentSize));
+                        "[Send][RaSocket]errNo[0x%016llx] ra socket send failed, fdHandle=%p, data=%p, size=%llu, "
+                        "retSize=%llu",
+                        HCCL_ERROR_CODE(HcclResult::HCCL_E_NETWORK), fdHandle, data,
+                        static_cast<unsigned long long>(sendSize), sentSize));
             }
             SaluSleep(ONE_HUNDRED_MICROSECOND_OF_USLEEP);
         } else if (ret == SOCK_EAGAIN) {
@@ -720,9 +725,10 @@ void HrtRaSocketBlockSend(const FdHandle fdHandle, const void* data, u32 sendSiz
             MACRO_THROW(
                 NetworkApiException,
                 StringFormat(
-                    "[Send][RaSocket]errNo[0x%016llx] ra socket send failed, fdHandle=%p, data=%p, size=%u, "
-                    "retSize=%u, ret=%d",
-                    HCCL_ERROR_CODE(HcclResult::HCCL_E_NETWORK), fdHandle, data, sendSize, sentSize, ret));
+                    "[Send][RaSocket]errNo[0x%016llx] ra socket send failed, fdHandle=%p, data=%p, size=%llu, "
+                    "retSize=%llu, ret=%d",
+                    HCCL_ERROR_CODE(HcclResult::HCCL_E_NETWORK), fdHandle, data,
+                    static_cast<unsigned long long>(sendSize), sentSize, ret));
         }
         /* 获取当前时间，如果耗时超过timeout，则返回错误 */
         const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start);
@@ -730,9 +736,10 @@ void HrtRaSocketBlockSend(const FdHandle fdHandle, const void* data, u32 sendSiz
             MACRO_THROW(
                 NetworkApiException,
                 StringFormat(
-                    "[Send][RaSocket]errNo[0x%016llx] Wait timeout for sockets send, fdHandle[%p], data[%p], size[%u], "
-                    "retsize[%u], ret[%d]",
-                    HCCL_ERROR_CODE(HcclResult::HCCL_E_NETWORK), fdHandle, data, sendSize, sentSize, ret));
+                    "[Send][RaSocket]errNo[0x%016llx] Wait timeout for sockets send, fdHandle[%p], data[%p], "
+                    "size=%llu, retsize=%llu, ret[%d]",
+                    HCCL_ERROR_CODE(HcclResult::HCCL_E_NETWORK), fdHandle, data,
+                    static_cast<unsigned long long>(sendSize), sentSize, ret));
         }
     }
     HCCL_INFO("ra socket send finished,ret[%d]", ret);
@@ -779,23 +786,26 @@ HcclResult HrtRaSocketIRecv(const FdHandle fdHandle, void* data, u64 size, u64* 
         ret);
     return HCCL_E_TCP_TRANSFER;
 }
-void HrtRaSocketBlockRecv(const FdHandle fdHandle, void* data, u32 size)
+void HrtRaSocketBlockRecv(const FdHandle fdHandle, void* data, u64 size)
 {
     auto startTime = std::chrono::steady_clock::now();
     unsigned long long recvSize = 0;
     s32 rtRet = 0;
-    u32 getedLen = 0;
+    u64 getedLen = 0;
     const std::chrono::seconds timeout = std::chrono::seconds(EnvLinkTimeoutGet());
 
     CHECK_NULLPTR(fdHandle, "[HrtRaSocketBlockRecv] fdHandle is nullptr!");
     CHECK_NULLPTR(data, "[HrtRaSocketBlockRecv] data is nullptr!");
-    HCCL_INFO("before ra socket recv, para: fdHandle[%p], data[%p], size[%u]", fdHandle, data, size);
+    HCCL_INFO(
+        "before ra socket recv, para: fdHandle[%p], data[%p], size[%llu]", fdHandle, data,
+        static_cast<unsigned long long>(size));
     while (true) {
         if ((std::chrono::steady_clock::now() - startTime) >= timeout) {
             std::string errMsg = StringFormat(
                 "[Recv][RaSocket]errNo[0x%016llx] Wait timeout for sockets recv, data[%p], "
-                "size[%u], recvSize[%u], fdHandle[%p], ret[%d]",
-                HCCL_ERROR_CODE(HcclResult::HCCL_E_NETWORK), data, size, recvSize, fdHandle, rtRet);
+                "size[%llu], recvSize[%llu], fdHandle[%p], ret[%d]",
+                HCCL_ERROR_CODE(HcclResult::HCCL_E_NETWORK), data, static_cast<unsigned long long>(size), recvSize,
+                fdHandle, rtRet);
             HCCL_ERROR("%s", errMsg.c_str());
             HCCL_ERROR("Please check the following reasons:");
             HCCL_ERROR("1. check the firewall configuration or try to disable the firewall.");
@@ -811,9 +821,9 @@ void HrtRaSocketBlockRecv(const FdHandle fdHandle, void* data, u32 size)
                     NetworkApiException,
                     StringFormat(
                         "[Recv][RaSocket]errNo[0x%016llx] socket receive call RaSocketRecv failed,"
-                        "rtSize[%u], bigger size[%zu], fdHandle[%p], data[%p], retSize[%u], ret[%d]",
-                        HCCL_ERROR_CODE(HcclResult::HCCL_E_TCP_TRANSFER), getedLen, size, fdHandle, data, recvSize,
-                        rtRet));
+                        "rtSize[%llu], bigger size[%llu], fdHandle[%p], data[%p], retSize[%llu], ret[%d]",
+                        HCCL_ERROR_CODE(HcclResult::HCCL_E_TCP_TRANSFER), static_cast<unsigned long long>(getedLen),
+                        static_cast<unsigned long long>(size), fdHandle, data, recvSize, rtRet));
             }
             if (getedLen == size) {
                 break;
@@ -822,8 +832,8 @@ void HrtRaSocketBlockRecv(const FdHandle fdHandle, void* data, u32 size)
             MACRO_THROW(
                 NetworkApiException,
                 StringFormat(
-                    "[Recv][RaSocket]recv fail, fdHandle=%p, data=%p, bufLen=%u, recLen=%lld, ret=%d", fdHandle, data,
-                    size, recvSize, rtRet));
+                    "[Recv][RaSocket]recv fail, fdHandle=%p, data=%p, bufLen=%llu, recLen=%llu, ret=%d", fdHandle, data,
+                    static_cast<unsigned long long>(size), recvSize, rtRet));
         } else if (rtRet == SOCK_ESOCKCLOSED || rtRet == SOCK_CLOSE) { // 连接关闭，出错
             RPT_INPUT_ERR(
                 true, "EI0015", std::vector<std::string>({"error_reason"}),
@@ -837,8 +847,9 @@ void HrtRaSocketBlockRecv(const FdHandle fdHandle, void* data, u32 size)
                 NetworkApiException,
                 StringFormat(
                     "[Recv][RaSocket]errNo[0x%016llx] recv fail, call RaSocketRecv failed, sock_esockclosed, "
-                    "fdhandle=%p, data=%p, bufLen=%u, recLen=%lld, ret=%d",
-                    HCCL_ERROR_CODE(HcclResult::HCCL_E_TCP_TRANSFER), fdHandle, data, size, recvSize, rtRet));
+                    "fdhandle=%p, data=%p, bufLen=%llu, recLen=%llu, ret=%d",
+                    HCCL_ERROR_CODE(HcclResult::HCCL_E_TCP_TRANSFER), fdHandle, data,
+                    static_cast<unsigned long long>(size), recvSize, rtRet));
         } else if (rtRet != 0) {
             SaluSleep(ONE_MILLISECOND_OF_USLEEP); // 尚未接收到数据,延时1ms
             continue;

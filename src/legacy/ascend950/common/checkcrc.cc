@@ -116,14 +116,14 @@ HcclResult CheckCrc::CalcStringCrc(const char* str, u32* crcValue)
 {
     CHK_PTR_NULL(str);
     CHK_PTR_NULL(crcValue);
-    s32 strLength;
+    u64 strLength;
 
     strLength = strlen(str);
     CHK_PRT_RET(
-        strLength <= 0, HCCL_ERROR("[Calc][StringCrc]String is empty, String length[%d].", strLength), HCCL_E_PARA);
+        strLength == 0, HCCL_ERROR("[Calc][StringCrc]String is empty, String length[%llu].", strLength), HCCL_E_PARA);
 
     // 计算并设置CRC值
-    CHK_RET(this->Calc32Crc(str, static_cast<u64>(strLength), crcValue));
+    CHK_RET(this->Calc32Crc(str, strLength, crcValue));
 
     return HCCL_SUCCESS;
 }

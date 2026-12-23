@@ -1229,7 +1229,8 @@ TEST_F(RankInfoDetectClientTest, Ut_RecvRankTable_When_Normal_Expect_Success)
 
     // 字节流转换为vector<char>格式
     MOCKER(aclrtMallocHostWithCfg).stubs().will(returnValue(1));
-    std::vector<char> hostAlloc(MAX_BUFFER_LEN);
+    // RecvRankTableMsg 先收长度再按实际消息大小申请 HostBuffer：桩缓冲按消息实际大小给足即可
+    std::vector<char> hostAlloc(rankInfoMsg.size());
     MOCKER(HrtMallocHost).stubs().with(mockcpp::any()).will(returnValue(static_cast<void*>(hostAlloc.data())));
     MOCKER(HrtFreeHost).stubs().with(mockcpp::any()).will(ignoreReturnValue());
     g_clientIncoming.clear();
@@ -1249,7 +1250,8 @@ TEST_F(RankInfoDetectClientTest, Ut_RecvRankTable_When_EagainAndTrickleFeed_Expe
 {
     vector<char> rankInfoMsg = BuildMockRankInfoMsg("");
     MOCKER(aclrtMallocHostWithCfg).stubs().will(returnValue(1));
-    std::vector<char> hostAlloc(MAX_BUFFER_LEN);
+    // RecvRankTableMsg 先收长度再按实际消息大小申请 HostBuffer：桩缓冲按消息实际大小给足即可
+    std::vector<char> hostAlloc(rankInfoMsg.size());
     MOCKER(HrtMallocHost).stubs().with(mockcpp::any()).will(returnValue(static_cast<void*>(hostAlloc.data())));
     MOCKER(HrtFreeHost).stubs().with(mockcpp::any()).will(ignoreReturnValue());
     g_clientIncoming.clear();
@@ -1264,7 +1266,7 @@ TEST_F(RankInfoDetectClientTest, Ut_RecvRankTable_When_EagainAndTrickleFeed_Expe
 TEST_F(RankInfoDetectClientTest, Ut_RecvRankTable_When_PeerClosed_Expect_NetworkError)
 {
     MOCKER(aclrtMallocHostWithCfg).stubs().will(returnValue(1));
-    std::vector<char> hostAlloc(MAX_BUFFER_LEN);
+    std::vector<char> hostAlloc(64);
     MOCKER(HrtMallocHost).stubs().with(mockcpp::any()).will(returnValue(static_cast<void*>(hostAlloc.data())));
     MOCKER(HrtFreeHost).stubs().with(mockcpp::any()).will(ignoreReturnValue());
     MOCKER_CPP(&Socket::IRecv).stubs().will(invoke(SupplyClientIRecvClosed));
@@ -1274,7 +1276,7 @@ TEST_F(RankInfoDetectClientTest, Ut_RecvRankTable_When_PeerClosed_Expect_Network
 TEST_F(RankInfoDetectClientTest, Ut_RecvRankTable_When_DeadlineReached_Expect_NetworkError)
 {
     MOCKER(aclrtMallocHostWithCfg).stubs().will(returnValue(1));
-    std::vector<char> hostAlloc(MAX_BUFFER_LEN);
+    std::vector<char> hostAlloc(64);
     MOCKER(HrtMallocHost).stubs().with(mockcpp::any()).will(returnValue(static_cast<void*>(hostAlloc.data())));
     MOCKER(HrtFreeHost).stubs().with(mockcpp::any()).will(ignoreReturnValue());
     g_clientIncoming.clear();
@@ -1291,7 +1293,7 @@ TEST_F(RankInfoDetectClientTest, Ut_RecvRankTable_When_DeadlineReached_Expect_Ne
 TEST_F(RankInfoDetectClientTest, Ut_RecvRankTable_When_IRecvError_Expect_NetworkError)
 {
     MOCKER(aclrtMallocHostWithCfg).stubs().will(returnValue(1));
-    std::vector<char> hostAlloc(MAX_BUFFER_LEN);
+    std::vector<char> hostAlloc(64);
     MOCKER(HrtMallocHost).stubs().with(mockcpp::any()).will(returnValue(static_cast<void*>(hostAlloc.data())));
     MOCKER(HrtFreeHost).stubs().with(mockcpp::any()).will(ignoreReturnValue());
     g_clientIncoming.clear();

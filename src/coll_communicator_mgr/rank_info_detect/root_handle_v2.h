@@ -141,7 +141,7 @@ using HcclScalableRootHandleV2 = struct HcclScalableRootHandleDefV2 {
 };
 
 // buffer大小
-constexpr u32 MAX_BUFFER_LEN = 100 * 1024 * 1024; // 100M（子表上界：大规模 ranktable 有真实需要）
+constexpr u64 MAX_BUFFER_LEN = 4ULL * 1024 * 1024 * 1024; // 4G（子表上界：大规模 ranktable 有真实需要）
 
 constexpr u64 MAX_MESH_FAILED_LIST_LEN = 1 * 1024 * 1024;
 

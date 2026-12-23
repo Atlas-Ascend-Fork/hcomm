@@ -22,6 +22,8 @@ public:
     explicit SocketAgent(Socket* socket) : socket_(socket) {}
 
     HcclResult SendMsg(const void* data, u64 dataLen) const;
+    bool RecvMsgLen(u64& revMsgLen) const;
+    bool RecvMsgBody(void* msg, u64 revMsgLen) const;
     bool RecvMsg(void* msg, u64& revMsgLen, u64 maxLen = MAX_BUFFER_LEN) const;
 
 private:

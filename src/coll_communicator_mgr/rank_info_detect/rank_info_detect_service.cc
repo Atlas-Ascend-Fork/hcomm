@@ -720,7 +720,7 @@ bool RankInfoDetectService::RecvRemoteAgentId(SocketAgent& connSocketAgent, std:
     // 接收消息
     u64 revMsgLen = 0;
     char msg[MAX_AGENT_BUF_SIZE] = {0};
-    bool ret = connSocketAgent.RecvMsg(msg, revMsgLen);
+    bool ret = connSocketAgent.RecvMsg(msg, revMsgLen, sizeof(msg));
     CHK_PRT_RET(
         !ret || revMsgLen >= MAX_AGENT_BUF_SIZE,
         HCCL_ERROR("[RankInfoDetectService::%s] recv error, revMsgLen[%llu].", __func__, revMsgLen), false);
@@ -753,12 +753,18 @@ HcclResult RankInfoDetectService::RecvRankInfoMsg(SocketAgent& connSocketAgent, 
     HCCL_INFO("[RankInfoDetectService::%s] start.", __func__);
 
     u64 revMsgLen = 0;
-    std::unique_ptr<HostBuffer> msg = std::make_unique<HostBuffer>(MAX_BUFFER_LEN);
-    char* msgAddr = reinterpret_cast<char*>(msg->GetAddr());
     bool recvOk = false;
-    TRY_CATCH_RETURN(recvOk = connSocketAgent.RecvMsg(msgAddr, revMsgLen););
+    TRY_CATCH_RETURN(recvOk = connSocketAgent.RecvMsgLen(revMsgLen););
     CHK_PRT_RET(
-        !recvOk, HCCL_ERROR("[RankInfoDetectService::%s] RecvMsg fail, revMsgLen[%llu]", __func__, revMsgLen),
+        !recvOk, HCCL_ERROR("[RankInfoDetectService::%s] RecvMsgLen fail, revMsgLen[%llu]", __func__, revMsgLen),
+        HCCL_E_NETWORK);
+
+    std::unique_ptr<HostBuffer> msg;
+    TRY_CATCH_RETURN(msg = std::make_unique<HostBuffer>(revMsgLen););
+    char* msgAddr = reinterpret_cast<char*>(msg->GetAddr());
+    TRY_CATCH_RETURN(recvOk = connSocketAgent.RecvMsgBody(msgAddr, revMsgLen););
+    CHK_PRT_RET(
+        !recvOk, HCCL_ERROR("[RankInfoDetectService::%s] RecvMsgBody fail, revMsgLen[%llu]", __func__, revMsgLen),
         HCCL_E_NETWORK);
 
     // 以vector<char>格式保存

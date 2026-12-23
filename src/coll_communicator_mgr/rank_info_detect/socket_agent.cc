@@ -32,26 +32,42 @@ HcclResult SocketAgent::SendMsg(const void* data, u64 dataLen) const
     return HCCL_SUCCESS;
 }
 
-bool SocketAgent::RecvMsg(void* msg, u64& revMsgLen, u64 maxLen) const
+bool SocketAgent::RecvMsgLen(u64& revMsgLen) const
 {
-    HCCL_INFO("[SocketAgent::%s] start.", __func__);
-
-    // 检查 msg 是否为 nullptr
-    CHK_PRT_THROW(
-        msg == nullptr, HCCL_ERROR("[RankInfoDetectService::%s] msg is nullptr", __func__), NullPtrException,
-        "RecvMsg fail");
-
     // 先接收长度
     EXCEPTION_CATCH(socket_->Recv(&revMsgLen, sizeof(revMsgLen)), return false);
     CHK_PRT_RET(
         revMsgLen == 0 || revMsgLen > MAX_BUFFER_LEN,
         HCCL_ERROR("[SocketAgent::%s] Invalid length[%llu]", __func__, revMsgLen), false);
+    return true;
+}
+
+bool SocketAgent::RecvMsgBody(void* msg, u64 revMsgLen) const
+{
+    // 检查 msg 是否为 nullptr
+    CHK_PRT_THROW(
+        msg == nullptr, HCCL_ERROR("[SocketAgent::%s] msg is nullptr", __func__), NullPtrException, "RecvMsg fail");
+
+    // 再接收内容
+    bool recvOk = true;
+    EXCEPTION_CATCH(recvOk = socket_->Recv(msg, revMsgLen), return false);
+    CHK_PRT_RET(!recvOk, HCCL_ERROR("[SocketAgent::%s] Recv body failed, revMsgLen[%llu]", __func__, revMsgLen), false);
+    return true;
+}
+
+bool SocketAgent::RecvMsg(void* msg, u64& revMsgLen, u64 maxLen) const
+{
+    HCCL_INFO("[SocketAgent::%s] start.", __func__);
+
+    if (!RecvMsgLen(revMsgLen)) {
+        return false;
+    }
     CHK_PRT_RET(
         revMsgLen > maxLen,
         HCCL_ERROR("[SocketAgent::%s] revMsgLen[%llu] exceeds maxLen[%llu]", __func__, revMsgLen, maxLen), false);
-
-    // 再接收内容
-    EXCEPTION_CATCH(socket_->Recv(msg, revMsgLen), return false);
+    if (!RecvMsgBody(msg, revMsgLen)) {
+        return false;
+    }
 
     HCCL_INFO("[SocketAgent::%s] end, revMsgLen[%llu].", __func__, revMsgLen);
     return true;
