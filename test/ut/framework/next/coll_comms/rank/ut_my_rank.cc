@@ -428,6 +428,33 @@ TEST_F(MyRankTest, Ut_When_GetDevicePortByAddr_NullMapOrPort_Expect_E_PTR)
     myRank->rankIpPortMap_ = savedMap;
 }
 
+TEST_F(MyRankTest, Ut_When_GetListenPortByAddr_PortRangeMinZero_Expect_DefaultPort)
+{
+    // 端口段配置了但 min 为 0 时，fallbackPort 应回落到 DEFAULT_VALUE_TCPPORT
+    const Hccl::EnvHostNicConfig& fakeEnvConfig = Hccl::EnvConfig::GetInstance().GetHostNicConfig();
+    const_cast<Hccl::EnvHostNicConfig&>(fakeEnvConfig).hcclDeviceSocketPortRange
+        = Hccl::CfgField<std::vector<Hccl::SocketPortRange>>{
+            "HCCL_NPU_SOCKET_PORT_RANGE", {{0, 18888}}, [](const std::string& s) -> std::vector<Hccl::SocketPortRange> {
+                return Hccl::CastSocketPortRange(s, "HCCL_NPU_SOCKET_PORT_RANGE");
+            }};
+    const_cast<Hccl::EnvHostNicConfig&>(fakeEnvConfig).hcclDeviceSocketPortRange.isParsed = true;
+
+    // 用不在端口表中的 rank/IP 触发 fallback 路径
+    uint32_t port = 0;
+    HcclResult ret = myRank->GetListenPortByAddr(
+        99, Hccl::IpAddress("9.9.9.9"), ENDPOINT_LOC_TYPE_DEVICE, COMM_ENGINE_AICPU_TS, &port);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(port, hccl::DEFAULT_VALUE_TCPPORT);
+
+    // 恢复端口段为空，避免影响后续用例
+    const_cast<Hccl::EnvHostNicConfig&>(fakeEnvConfig).hcclDeviceSocketPortRange
+        = Hccl::CfgField<std::vector<Hccl::SocketPortRange>>{
+            "HCCL_NPU_SOCKET_PORT_RANGE", {}, [](const std::string& s) -> std::vector<Hccl::SocketPortRange> {
+                return Hccl::CastSocketPortRange(s, "HCCL_NPU_SOCKET_PORT_RANGE");
+            }};
+    const_cast<Hccl::EnvHostNicConfig&>(fakeEnvConfig).hcclDeviceSocketPortRange.isParsed = true;
+}
+
 TEST_F(MyRankTest, Ut_When_BatchCreateChannels_Expect_SUCCESS)
 {
     extern s32 log_level_get_stub();

@@ -515,6 +515,9 @@ u32 SocketManager::GetDeviceListenPort(const u32& rankId, const IpAddress& ipAdd
     auto portRanges = EnvConfig::GetInstance().GetHostNicConfig().GetDeviceSocketPortRange();
     if (!portRanges.empty()) {
         defaultListenPort_.store(portRanges[0].min, std::memory_order_relaxed);
+        if (defaultListenPort_.load(std::memory_order_relaxed) == 0) {
+            defaultListenPort_.store(hccl::DEFAULT_VALUE_TCPPORT, std::memory_order_relaxed);
+        }
         HCCL_INFO(
             "[SocketManager::%s] Can't find rankId[%u], addr[%s] listen port, use port[%u] from "
             "HCCL_NPU_SOCKET_PORT_RANGE and cache it",

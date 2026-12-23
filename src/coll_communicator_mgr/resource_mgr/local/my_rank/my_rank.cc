@@ -481,6 +481,9 @@ HcclResult MyRank::GetListenPortByAddr(
         if (!portRanges.empty()) {
             fallbackPort = portRanges[0].min;
         }
+        if (fallbackPort == 0) {
+            fallbackPort = DEFAULT_VALUE_TCPPORT;
+        }
         HCCL_INFO(
             "[MyRank][%s] no port entry for rank[%u] addr[%s], use fallback port[%u].", __func__, rank,
             addr.GetIpStr().c_str(), fallbackPort);

@@ -258,6 +258,25 @@ TEST_F(SocketManagerTest, Ut_GetDeviceListenPort_When_EnvConfigured_Expect_UsePo
     GlobalMockObject::verify();
 }
 
+TEST_F(SocketManagerTest, Ut_GetDeviceListenPort_When_PortRangeMinZero_Expect_DefaultPort)
+{
+    // 端口段配置了但 min 为 0 时，应回落到默认端口 DEFAULT_VALUE_TCPPORT
+    EnvHostNicConfig envConfig;
+    EnvHostNicConfig& fakeEnvConfig = envConfig;
+    fakeEnvConfig.hcclDeviceSocketPortRange = CfgField<std::vector<SocketPortRange>>{
+        "HCCL_NPU_SOCKET_PORT_RANGE", {{0, 18888}}, [](const std::string& s) -> std::vector<SocketPortRange> {
+            return CastSocketPortRange(s, "HCCL_NPU_SOCKET_PORT_RANGE");
+        }};
+    fakeEnvConfig.hcclDeviceSocketPortRange.isParsed = true;
+    MOCKER_CPP(&EnvConfig::GetHostNicConfig).stubs().will(returnValue(fakeEnvConfig));
+
+    SocketManager socketMgr(localRank, devicePhyId, devicePhyId, "tmp");
+    IpAddress addr("1.0.0.0");
+    u32 port = socketMgr.GetDeviceListenPort(localRank, addr);
+    EXPECT_EQ(port, hccl::DEFAULT_VALUE_TCPPORT);
+    GlobalMockObject::verify();
+}
+
 TEST_F(SocketManagerTest, Ut_GetDeviceListenPort_When_EnvNotConfigured_Expect_UseDefaultPort)
 {
     EnvHostNicConfig envConfig;
