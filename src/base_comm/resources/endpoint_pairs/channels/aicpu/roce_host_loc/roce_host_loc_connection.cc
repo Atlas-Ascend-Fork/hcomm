@@ -18,11 +18,16 @@
 namespace hcomm {
 static constexpr uint32_t DEFAULT_CQN = 0;
 // DbVendorSpecified bitfield layout, matching Roce3DbEntry.dw0.bs:
-//   cos      at bits 24-26 (3 bits)
-//   mtuShift at bits 50-52 (3 bits)
+//   cos       at bits 24-26 (3 bits)
+//   mtuShift  at bits 50-52 (3 bits)
+//   sgidIndex at bits 53-59 (7 bits)
 static constexpr uint32_t UB_DB_VENDOR_COS_SHIFT = 24;
 static constexpr uint32_t UB_DB_VENDOR_MTUSHIFT_SHIFT = 50;
+static constexpr uint32_t UB_DB_VENDOR_SGID_INDEX_SHIFT = 53;
 static constexpr uint32_t UB_DB_VENDOR_FIELD_MASK = 0x7;
+static constexpr uint32_t UB_DB_VENDOR_SGID_INDEX_MASK = 0x7F;
+static constexpr uint64_t UB_QP_VENDOR_SGID_INDEX_MASK = 0xFF00;
+static constexpr uint32_t UB_QP_VENDOR_SGID_INDEX_SHIFT = 8;
 
 RoceHostLocConnection::RoceHostLocConnection(Hccl::Socket* socket, RdmaHandle rdmaHandle, uint32_t cqAttrFlags)
     : socket_(socket),
@@ -414,14 +419,18 @@ HcclResult RoceHostLocConnection::BuildSqContext(SqContext* context)
     // PCIe模式(DEFAULT)和UBNIC模式(INDEP_UB)均填入软DB地址, 供上层按需选择使用
     context->contextInfo.roceSq.dbSwVa = ReinterpretAs<uint64_t>(ndaQpInfo_.sqInfo.dbrPiVa.iovBase);
     if (dmaMode_ == QBUF_DMA_MODE_INDEP_UB) {
-        uint8_t mtuShift = static_cast<uint8_t>(localQpAttr.pathMtu - 1);
-        uint8_t dbCos = static_cast<uint8_t>(localQpAttr.vendorPrivInfo & 0xFF);
-        context->contextInfo.roceSq.dbVendorSpecified
-            |= (static_cast<uint64_t>(mtuShift & UB_DB_VENDOR_FIELD_MASK) << UB_DB_VENDOR_MTUSHIFT_SHIFT);
-        context->contextInfo.roceSq.dbVendorSpecified
-            |= (static_cast<uint64_t>(dbCos & UB_DB_VENDOR_FIELD_MASK) << UB_DB_VENDOR_COS_SHIFT);
+        const uint8_t mtuShift = static_cast<uint8_t>(localQpAttr.pathMtu - 1);
+        const uint8_t dbCos = static_cast<uint8_t>(localQpAttr.vendorPrivInfo & 0xFF);
+        const uint8_t sgidIndex = static_cast<uint8_t>(
+            (localQpAttr.vendorPrivInfo & UB_QP_VENDOR_SGID_INDEX_MASK) >> UB_QP_VENDOR_SGID_INDEX_SHIFT);
+        auto& dbVendorSpecified = context->contextInfo.roceSq.dbVendorSpecified;
+        dbVendorSpecified |= (static_cast<uint64_t>(mtuShift & UB_DB_VENDOR_FIELD_MASK) << UB_DB_VENDOR_MTUSHIFT_SHIFT);
+        dbVendorSpecified |= (static_cast<uint64_t>(dbCos & UB_DB_VENDOR_FIELD_MASK) << UB_DB_VENDOR_COS_SHIFT);
+        dbVendorSpecified
+            |= (static_cast<uint64_t>(sgidIndex & UB_DB_VENDOR_SGID_INDEX_MASK) << UB_DB_VENDOR_SGID_INDEX_SHIFT);
 
-        HCCL_INFO("[RoceHostLocConnection::%s] mtuShift=%u, dbCos=%u", __func__, mtuShift, dbCos);
+        HCCL_INFO(
+            "[RoceHostLocConnection::%s] mtuShift=%u, dbCos=%u, sgidIndex=%u", __func__, mtuShift, dbCos, sgidIndex);
     }
 
     HCCL_INFO(
@@ -481,11 +490,15 @@ std::vector<char> RoceHostLocConnection::GetSqUniqueId() const
         HCCL_ERROR("[RoceHostLocConnection::%s]RaGetQpAttr failed, ret[%d]", __func__, ret);
         return {};
     }
-    uint8_t mtuShift = static_cast<uint8_t>(localQpAttr.pathMtu - 1);
-    uint8_t dbCos = static_cast<uint8_t>(localQpAttr.vendorPrivInfo & 0xFF);
+    const uint8_t mtuShift = static_cast<uint8_t>(localQpAttr.pathMtu - 1);
+    const uint8_t dbCos = static_cast<uint8_t>(localQpAttr.vendorPrivInfo & 0xFF);
+    const uint8_t sgidIndex = static_cast<uint8_t>(
+        (localQpAttr.vendorPrivInfo & UB_QP_VENDOR_SGID_INDEX_MASK) >> UB_QP_VENDOR_SGID_INDEX_SHIFT);
     uint64_t dbVendorSpecified = 0;
     dbVendorSpecified |= (static_cast<uint64_t>(mtuShift & UB_DB_VENDOR_FIELD_MASK) << UB_DB_VENDOR_MTUSHIFT_SHIFT);
     dbVendorSpecified |= (static_cast<uint64_t>(dbCos & UB_DB_VENDOR_FIELD_MASK) << UB_DB_VENDOR_COS_SHIFT);
+    dbVendorSpecified
+        |= (static_cast<uint64_t>(sgidIndex & UB_DB_VENDOR_SGID_INDEX_MASK) << UB_DB_VENDOR_SGID_INDEX_SHIFT);
 
     Hccl::BinaryStream binaryStream;
     // 打包1825网卡NDA直驱资源
@@ -501,8 +514,8 @@ std::vector<char> RoceHostLocConnection::GetSqUniqueId() const
     binaryStream << dbVendorSpecified;
 
     HCCL_DEBUG(
-        "[RoceHostLocConnection::%s] mtuShift[%d], dbCos[%u], dbVendorSpecified[0x%llx]", __func__, mtuShift, dbCos,
-        dbVendorSpecified);
+        "[RoceHostLocConnection::%s] mtuShift[%u], dbCos[%u], sgidIndex[%u], dbVendorSpecified[0x%llx]", __func__,
+        mtuShift, dbCos, sgidIndex, dbVendorSpecified);
 
     std::vector<char> result;
     binaryStream.Dump(result);

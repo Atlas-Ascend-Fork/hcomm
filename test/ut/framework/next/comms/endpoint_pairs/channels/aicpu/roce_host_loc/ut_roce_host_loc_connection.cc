@@ -13,6 +13,7 @@
 #include <mockcpp/mokc.h>
 #include <mockcpp/mockcpp.hpp>
 #include "roce_host_loc_connection.h"
+#include "roce_host_loc_conn_lite.h"
 #include "socket.h"
 #include "orion_adapter_hccp.h"
 #include "hccp.h"
@@ -20,6 +21,10 @@
 #define private public
 
 using namespace hcomm;
+
+static constexpr int TEST_PATH_MTU = 4;
+static constexpr uint64_t TEST_VENDOR_PRIV_INFO = 0xFEDCBA987654B215ULL;
+static constexpr uint64_t TEST_DB_VENDOR_SPECIFIED = 0x064C000005000000ULL;
 
 static uint32_t g_capturedQosTc = 0;
 static uint32_t g_capturedQosSl = 0;
@@ -29,6 +34,13 @@ static int CaptureRaSetQpAttrQos(void*, struct QosAttr* attr)
     g_capturedQosTc = attr->tc;
     g_capturedQosSl = attr->sl;
     ++g_qosCallCount;
+    return 0;
+}
+
+static int GetTestQpAttr(void*, struct QpAttr* attr)
+{
+    attr->pathMtu = TEST_PATH_MTU;
+    attr->vendorPrivInfo = TEST_VENDOR_PRIV_INFO;
     return 0;
 }
 
@@ -58,7 +70,7 @@ protected:
             .will(returnValue(HCCL_SUCCESS));
         MOCKER(Hccl::HrtRaNdaCqDestroy).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(HCCL_SUCCESS));
         MOCKER(Hccl::HrtRaQpDestroy).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
-        MOCKER(RaGetQpAttr).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(0));
+        MOCKER(RaGetQpAttr).stubs().will(invoke(GetTestQpAttr));
     }
 
     void MockRsAttrSuccess()
@@ -251,6 +263,11 @@ TEST_F(RoceHostLocConnectionTest, Ut_When_BuildSqContext_Expect_Success)
 {
     std::cout << "Start Ut_When_BuildSqContext_Expect_Success" << std::endl;
 
+    int directFlag = DIRECT_FLAG_UB;
+    MOCKER(RaNdaGetDirectFlag)
+        .stubs()
+        .with(mockcpp::any(), outBoundP(&directFlag, sizeof(directFlag)))
+        .will(returnValue(0));
     RdmaHandle rdmaHandle = (void*)0x1000000;
     RoceHostLocConnection connection(fakeSocket, rdmaHandle, 0);
 
@@ -271,6 +288,7 @@ TEST_F(RoceHostLocConnectionTest, Ut_When_BuildSqContext_Expect_Success)
     SqContext sqContext;
     ret = connection.BuildSqContext(&sqContext);
     EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(sqContext.contextInfo.roceSq.dbVendorSpecified, TEST_DB_VENDOR_SPECIFIED);
 
     std::cout << "End Ut_When_BuildSqContext_Expect_Success" << std::endl;
 }
@@ -325,7 +343,9 @@ TEST_F(RoceHostLocConnectionTest, Ut_When_GetUniqueId_Expect_NotEmpty)
     EXPECT_EQ(ret, HCCL_SUCCESS);
 
     std::vector<char> uniqueId = connection.GetUniqueId();
-    EXPECT_FALSE(uniqueId.empty());
+    ASSERT_FALSE(uniqueId.empty());
+    Hccl::RoceHostLocConnLite connLite(uniqueId);
+    EXPECT_EQ(connLite.sqContext.dbVendorSpecified, TEST_DB_VENDOR_SPECIFIED);
 
     std::cout << "End Ut_When_GetUniqueId_Expect_NotEmpty" << std::endl;
 }

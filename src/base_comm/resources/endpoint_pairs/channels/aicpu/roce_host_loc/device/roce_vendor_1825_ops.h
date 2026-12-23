@@ -154,7 +154,6 @@ struct Roce3CqeEntry {
 
 // Doorbell related
 constexpr uint32_t ROCE_SQ_DOORBELL_TYPE = 21;
-constexpr uint32_t ROCE_INIT_SQ_DB_SGIT_IDX = 1;
 
 using Roce3DbEntry = struct {
     union {
@@ -208,21 +207,23 @@ public:
         dbEntry.dw0.bs.subType = 0;
         dbEntry.dw0.bs.resv = 0;
         dbEntry.dw0.bs.pi = ((sqHead_ >> SQ_HEAD_PI_SHIFT_BITS) & 0xff);
-        dbEntry.dw0.bs.sgidIndex = ROCE_INIT_SQ_DB_SGIT_IDX;
         dbEntry.dw0.bs.type = ROCE_SQ_DOORBELL_TYPE;
 
         dbEntry.dw0.bs.mtuShift = static_cast<uint32_t>(
             (sqContext_->dbVendorSpecified >> UB_DB_VENDOR_MTUSHIFT_SHIFT) & UB_DB_VENDOR_FIELD_MASK);
         dbEntry.dw0.bs.cos = static_cast<uint32_t>(
             (sqContext_->dbVendorSpecified >> UB_DB_VENDOR_COS_SHIFT) & UB_DB_VENDOR_FIELD_MASK);
+        dbEntry.dw0.bs.sgidIndex = static_cast<uint32_t>(
+            (sqContext_->dbVendorSpecified >> UB_DB_VENDOR_SGID_INDEX_SHIFT) & UB_DB_VENDOR_SGID_INDEX_MASK);
 
         dbAddr = sqContext_->dbHwVa + ((sqHead_ & 0xff) << SQ_HEAD_DB_ADDR_SHIFT_BITS);
         dbValue = dbEntry.dw0.db_value;
 
         HCCL_INFO(
-            "[Roce1825Ops::%s] SQ DB ready, qpn[%u], sqHead[%u], mtuShift[%u], cos[%u], "
+            "[Roce1825Ops::%s] SQ DB ready, qpn[%u], sqHead[%u], mtuShift[%u], cos[%u], sgidIndex[%u], "
             "dbAddr[0x%llx], dbValue[0x%llx]",
-            __func__, sqContext_->qpn, sqHead_, dbEntry.dw0.bs.mtuShift, dbEntry.dw0.bs.cos, dbAddr, dbValue);
+            __func__, sqContext_->qpn, sqHead_, dbEntry.dw0.bs.mtuShift, dbEntry.dw0.bs.cos, dbEntry.dw0.bs.sgidIndex,
+            dbAddr, dbValue);
         return HCCL_SUCCESS;
     }
 
