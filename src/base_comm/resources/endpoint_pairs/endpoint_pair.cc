@@ -161,6 +161,9 @@ void EndpointPair::ResolveServerListenPort(const Hccl::PortData& portData, uint3
     // 查不到则回落默认端口（端口段首或默认监听端口）
     const auto portRanges = Hccl::EnvConfig::GetInstance().GetHostNicConfig().GetDeviceSocketPortRange();
     listenPort = portRanges.empty() ? DEFAULT_SOCKET_LISTEN_PORT : portRanges[0].min;
+    if (listenPort == 0) {
+        listenPort = DEFAULT_SOCKET_LISTEN_PORT;
+    }
     HCCL_INFO(
         "[EndpointPair][%s] listen port fallback, rankId[%u], ip[%s], port[%u]", __func__, portData.GetRankId(),
         keyIp.GetIpStr().c_str(), listenPort);

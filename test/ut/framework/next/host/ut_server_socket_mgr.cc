@@ -554,3 +554,18 @@ TEST_F(ServerSocketMgrInterfaceTest, ResolveServerListenPortWhenRankOrIpMissingI
     endpointPair.ResolveServerListenPort(ipMiss, port);
     EXPECT_EQ(port, 16666U);
 }
+
+TEST_F(ServerSocketMgrInterfaceTest, ResolveServerListenPortWhenRangeMinIsZeroExpectDefaultPort)
+{
+    // 端口段配置了但 min 为 0 时，应回落到默认监听端口 DEFAULT_SOCKET_LISTEN_PORT
+    MOCKER_CPP(&Hccl::EnvConfig::GetHostNicConfig)
+        .expects(once())
+        .will(returnValue(MakeDevicePortRangeConfig(true, 0U)));
+    EndpointPair endpointPair(EndpointDesc{}, EndpointDesc{}, std::make_shared<Hccl::RankIpPortMap>());
+    Hccl::IpAddress ip("1.7.0.1");
+    Hccl::DevNetPortType type(Hccl::ConnectProtoType::UB);
+    Hccl::PortData localPort(3, type, 0, ip);
+    uint32_t port = 0;
+    endpointPair.ResolveServerListenPort(localPort, port);
+    EXPECT_EQ(port, 16666U);
+}
