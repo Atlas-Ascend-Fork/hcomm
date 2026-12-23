@@ -17,9 +17,11 @@
 
 namespace hccl {
 
+constexpr uint32_t MULTI_QP_COUNT_MAX = 32U;
+
 RoceChannelDescConfigurator::RoceChannelDescConfigurator(uint32_t channelNum) : srcPortBuffers_(channelNum) {}
 
-void RoceChannelDescConfigurator::FillPortsFromHostMultiQpConfig(std::vector<uint16_t>& ports)
+bool RoceChannelDescConfigurator::FillPortsFromHostMultiQpConfig(std::vector<uint16_t>& ports)
 {
     ports.clear();
     s32 deviceLogicId = INVALID_INT;
@@ -27,16 +29,17 @@ void RoceChannelDescConfigurator::FillPortsFromHostMultiQpConfig(std::vector<uin
     if ((hrtGetDevice(&deviceLogicId) != HCCL_SUCCESS)
         || (hrtGetDevicePhyIdByIndex(static_cast<uint32_t>(deviceLogicId), devicePhyId, false) != HCCL_SUCCESS)) {
         HCCL_WARNING("[%s] get device phy id failed, fall back to MultiQpSrcPort.cfg", __func__);
-        return;
+        return false;
     }
 
     const auto& hostMultiQpConfig = CollCommMgr::GetInstance().GetConfigMgr().GetHostMultiQpConfig();
     const auto* configuredPorts = hostMultiQpConfig.GetUdpPorts(devicePhyId);
     if (configuredPorts != nullptr) {
         ports = *configuredPorts;
-        return;
+        return true;
     }
     HCCL_INFO("[%s] no matching host multi qp UDP ports for phyId[%u]", __func__, devicePhyId);
+    return false;
 }
 
 HcclResult RoceChannelDescConfigurator::FillPortsFromMultiQpSrcPortConfig(
@@ -71,8 +74,7 @@ HcclResult RoceChannelDescConfigurator::FillPortsFromMultiQpSrcPortConfig(
 HcclResult
 RoceChannelDescConfigurator::ResolveRoceSrcPorts(const HcclChannelDesc& hcclDesc, std::vector<uint16_t>& ports)
 {
-    FillPortsFromHostMultiQpConfig(ports);
-    if (!ports.empty()) {
+    if (FillPortsFromHostMultiQpConfig(ports)) {
         return HCCL_SUCCESS;
     }
 
@@ -101,20 +103,17 @@ HcclResult RoceChannelDescConfigurator::FillRoceSrcPortList(
     if (ports.empty()) {
         return HCCL_SUCCESS;
     }
-    const uint32_t queueNum = hcommDesc.roceAttr.queueNum;
-    if (ports.size() != static_cast<std::size_t>(queueNum)) {
-        HCCL_RUN_WARNING(
-            "[%s] UDP source port count[%zu] does not match queueNum[%u], ports will be truncated or reused "
-            "cyclically",
-            __func__, ports.size(), queueNum);
-    }
     auto& srcPortBuffer = srcPortBuffers_[channelIndex];
-    srcPortBuffer.resize(queueNum);
-    for (uint32_t index = 0; index < queueNum; ++index) {
-        srcPortBuffer[index] = ports[index % ports.size()];
+    srcPortBuffer.resize(MULTI_QP_COUNT_MAX);
+    const size_t bufferSize = srcPortBuffer.size();
+    const size_t portCount = ports.size();
+    for (size_t index = 0; index < bufferSize; ++index) {
+        srcPortBuffer[index] = ports[index % portCount];
     }
     hcommDesc.roceAttr.srcPortList = srcPortBuffer.data();
-    HCCL_INFO("[%s] success: queueNum[%u] portCount[%zu]", __func__, queueNum, ports.size());
+    HCCL_INFO(
+        "[%s] channelIndex[%u] queueNum[%u] portCount[%zu]", __func__, channelIndex, hcommDesc.roceAttr.queueNum,
+        portCount);
     return HCCL_SUCCESS;
 }
 

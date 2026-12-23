@@ -3790,7 +3790,7 @@ TEST_F(HostCpuRoceChannelTest, Ut_BuildConnection_When_PortsCountLessThanLoopTim
 TEST_F(HostCpuRoceChannelTest, Ut_BuildConnection_Expect_PerQpPorts)
 {
     SetupBcMocks();
-    uint16_t srcPorts[] = {10001, 10002, 10003};
+    uint16_t srcPorts[] = {10001, 10002, 10003, 10001};
     channelDesc.roceAttr.srcPortList = srcPorts;
     const uint16_t unbound = 0;
     const struct {
@@ -3821,11 +3821,15 @@ TEST_F(HostCpuRoceChannelTest, Ut_BuildConnection_Expect_PerQpPorts)
         ASSERT_EQ(channel->BuildConnection(), tc.result);
         ASSERT_EQ(channel->connections_.size(), tc.expectedNet.size());
         ASSERT_EQ(channel->connections_.size(), tc.expectedBus.size());
+        if (tc.result == HCCL_SUCCESS) {
+            ASSERT_EQ(channel->local_.srcPortBuf_.size(), tc.expectedBus.size());
+            EXPECT_EQ(channel->channelDesc_.roceAttr.srcPortList, channel->local_.srcPortBuf_.data());
+        }
         for (size_t i = 0; i < tc.expectedBus.size(); ++i) {
             const auto& conn = channel->connections_[i];
             EXPECT_EQ(conn->GetQpInfo().lagPort, tc.expectedNet[i]);
             EXPECT_EQ(conn->qpInfo_.lbValue, tc.expectedBus[i]);
-            EXPECT_EQ(conn->qpInfo_.udpSport, srcPorts[i % tc.queueNum]);
+            EXPECT_EQ(conn->qpInfo_.udpSport, srcPorts[i]);
         }
     }
 }

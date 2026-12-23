@@ -25,6 +25,7 @@ namespace hccl {
 
 constexpr char HOST_MULTI_QP_CONFIG_PATH[] = "/etc/hcomm.cfg";
 constexpr char HOST_RDMA_UDP_PORTS_LIST_ENV[] = "HCCL_HOST_RDMA_UDP_PORTS_LIST";
+constexpr char RDMA_QPS_PER_CONNECTION_ENV[] = "HCCL_RDMA_QPS_PER_CONNECTION";
 constexpr uint32_t MULTI_QP_COUNT_MIN = 1U;
 constexpr uint32_t MULTI_QP_COUNT_MAX = 32U;
 constexpr uint32_t UDP_PORT_MIN = 1U;
@@ -240,7 +241,7 @@ ParseEnvUdpPortsList(const std::string& value, std::unordered_map<uint32_t, Host
     }
     if (value.size() > HOST_RDMA_UDP_PORTS_LIST_LEN_MAX) {
         HCCL_ERROR(
-            "[%s] HCCL_HOST_RDMA_UDP_PORTS_LIST length[%zu] exceeds the maximum[%zu].", __func__, value.size(),
+            "[%s] %s length[%zu] exceeds the maximum[%zu].", __func__, HOST_RDMA_UDP_PORTS_LIST_ENV, value.size(),
             HOST_RDMA_UDP_PORTS_LIST_LEN_MAX);
         return false;
     }
@@ -273,12 +274,22 @@ HcclResult HostMultiQpConfig::Parse()
     std::unordered_map<uint32_t, HostMultiQpDeviceConfig> configs;
     const std::string envValue = hcomm::GetEnv(HOST_RDMA_UDP_PORTS_LIST_ENV);
     if (!ParseEnvUdpPortsList(envValue, configs)) {
-        HCCL_ERROR("[%s] parse HCCL_HOST_RDMA_UDP_PORTS_LIST failed.", __func__);
+        HCCL_ERROR("[%s] parse %s failed.", __func__, HOST_RDMA_UDP_PORTS_LIST_ENV);
         return HCCL_E_PARA;
     }
     HCCL_RUN_INFO(
-        "[HCCL_ENV] HCCL_HOST_RDMA_UDP_PORTS_LIST set by %s, device config count[%zu]",
+        "[HCCL_ENV][%s] %s set by %s, device config count[%zu]", __func__, HOST_RDMA_UDP_PORTS_LIST_ENV,
         envValue.empty() ? "default" : "environment", configs.size());
+
+    const std::string qpsEnv = hcomm::GetEnv(RDMA_QPS_PER_CONNECTION_ENV);
+    if (!configs.empty() && qpsEnv.empty()) {
+        HCCL_INFO(
+            "[HCCL_ENV][%s] %s is unset; infer Host RoCE QP count from the UDP source port count in %s.", __func__,
+            RDMA_QPS_PER_CONNECTION_ENV, HOST_RDMA_UDP_PORTS_LIST_ENV);
+        for (auto& deviceConfig : configs) {
+            deviceConfig.second.qpCount = static_cast<uint32_t>(deviceConfig.second.udpPorts.size());
+        }
+    }
 
     std::ifstream inFile;
     inFile.open(HOST_MULTI_QP_CONFIG_PATH, std::ifstream::in);
