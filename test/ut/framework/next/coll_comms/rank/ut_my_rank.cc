@@ -141,6 +141,30 @@ static int32_t StubHcommChannelGetStatus(const ChannelHandle* /*channelList*/, u
 static s32 g_linkTimeout = 1;
 static s32 StubGetLinkTimeOut() { return g_linkTimeout; }
 
+static std::vector<ChannelExchangeInfo> g_resumeChannelInfos;
+
+static std::vector<ChannelExchangeInfo> StubResumeGetAllChannelInfos(hccl::MyRank* self)
+{
+    (void)self;
+    return g_resumeChannelInfos;
+}
+
+static ChannelExchangeInfo MakeResumeChannelInfo(ChannelHandle hostHandle, uint32_t remoteRank)
+{
+    ChannelExchangeInfo info{};
+    info.hostHandle = hostHandle;
+    info.engine = COMM_ENGINE_AICPU_TS;
+    info.remoteRank = remoteRank;
+    info.protocol = COMM_PROTOCOL_UB_MEM;
+    info.localEndpoint.protocol = COMM_PROTOCOL_UB_MEM;
+    info.localEndpoint.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    info.localEndpoint.commAddr.addr = Hccl::IpAddress("1.0.0.0").GetBinaryAddress().addr;
+    info.localEndpoint.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    info.remoteEndpoint = info.localEndpoint;
+    info.remoteEndpoint.commAddr.addr = Hccl::IpAddress("2.0.0.0").GetBinaryAddress().addr;
+    return info;
+}
+
 } // namespace
 
 HcclResult GetAllMemoryStub(CommMems*, std::vector<HcclMem>& mems, std::vector<std::string>& tags, uint64_t& version)
@@ -3807,4 +3831,63 @@ TEST_F(MyRankTest, Ut_CreateChannels_When_ExchangeReturnsTcpConnect_Expect_DcaDe
     EXPECT_EQ(ret, HCCL_E_TCP_CONNECT);
     EXPECT_EQ(hcomm::DcaStubAddIpQueueCallCount(), 1u);
     GlobalMockObject::verify();
+}
+
+TEST_F(MyRankTest, Ut_Resume_When_ChannelResumeFails_Expect_PrintChannelErrorDetailsAndReturnError)
+{
+    g_resumeChannelInfos = {MakeResumeChannelInfo(0x1001, 1), MakeResumeChannelInfo(0x1002, 2)};
+    MOCKER_CPP(&hccl::MyRank::GetAllChannelInfos, std::vector<ChannelExchangeInfo>(hccl::MyRank::*)() const)
+        .stubs()
+        .will(invoke(StubResumeGetAllChannelInfos));
+    MOCKER_CPP(&hcomm::ChannelProcess::ChannelResume, HcclResult(const ChannelHandle*, uint32_t))
+        .stubs()
+        .with(mockcpp::any(), mockcpp::any())
+        .will(returnValue(HCCL_E_TIMEOUT));
+
+    g_stubStatusFirst = hcomm::HCOMM_CHANNEL_STATUS_FAILED;
+    g_stubStatus = hcomm::HCOMM_CHANNEL_STATUS_FAILED;
+    g_stubStatusCallCount = 0;
+    MOCKER(HcommChannelGetStatus).stubs().will(invoke(StubHcommChannelGetStatus));
+    MOCKER(hrtGetDevice).stubs().will(invoke(+[](s32* deviceLogicId) -> HcclResult {
+        *deviceLogicId = 0;
+        return HCCL_SUCCESS;
+    }));
+    MOCKER(hrtGetDevicePhyIdByIndex).stubs().will(invoke(+[](u32, u32& devicePhyId, bool) -> HcclResult {
+        devicePhyId = 8;
+        return HCCL_SUCCESS;
+    }));
+    MOCKER(Hccl::HrtRaGetTlsStatus).stubs().will(invoke(+[](RaInfo*, Hccl::TlsStatus& tlsStatus) -> HcclResult {
+        tlsStatus = Hccl::TlsStatus::ENABLE;
+        return HCCL_SUCCESS;
+    }));
+
+    EXPECT_EQ(myRank->Resume(), HCCL_E_TIMEOUT);
+    EXPECT_EQ(g_stubStatusCallCount, 1u);
+    g_resumeChannelInfos.clear();
+}
+
+TEST_F(MyRankTest, Ut_Resume_When_ChannelGetStatusFails_Expect_ReturnResumeError)
+{
+    g_resumeChannelInfos = {MakeResumeChannelInfo(0x1001, 1)};
+    MOCKER_CPP(&hccl::MyRank::GetAllChannelInfos, std::vector<ChannelExchangeInfo>(hccl::MyRank::*)() const)
+        .stubs()
+        .will(invoke(StubResumeGetAllChannelInfos));
+    MOCKER_CPP(&hcomm::ChannelProcess::ChannelResume, HcclResult(const ChannelHandle*, uint32_t))
+        .stubs()
+        .with(mockcpp::any(), mockcpp::any())
+        .will(returnValue(HCCL_E_NETWORK));
+    MOCKER(HcommChannelGetStatus).stubs().will(returnValue(static_cast<HcommResult>(HCCL_E_INTERNAL)));
+
+    EXPECT_EQ(myRank->Resume(), HCCL_E_NETWORK);
+    g_resumeChannelInfos.clear();
+}
+
+TEST_F(MyRankTest, Ut_Resume_When_ChannelInfosEmpty_Expect_Success)
+{
+    g_resumeChannelInfos.clear();
+    MOCKER_CPP(&hccl::MyRank::GetAllChannelInfos, std::vector<ChannelExchangeInfo>(hccl::MyRank::*)() const)
+        .stubs()
+        .will(invoke(StubResumeGetAllChannelInfos));
+
+    EXPECT_EQ(myRank->Resume(), HCCL_SUCCESS);
 }

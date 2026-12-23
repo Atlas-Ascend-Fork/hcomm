@@ -2274,22 +2274,73 @@ HcclResult MyRank::Clean()
     return HcclResult::HCCL_SUCCESS;
 }
 
+static HcclResult CollectChannelResumeStatus(
+    const std::vector<ChannelExchangeInfo>& channelInfos, std::vector<ChannelHandle>& channelList,
+    std::vector<HcclChannelDesc>& channelDescs, std::vector<int32_t>& statusList)
+{
+    const uint32_t channelNum = static_cast<uint32_t>(channelInfos.size());
+
+    for (uint32_t i = 0; i < channelNum; ++i) {
+        channelDescs[i].remoteRank = channelInfos[i].remoteRank;
+        channelDescs[i].channelProtocol = channelInfos[i].protocol;
+        channelDescs[i].localEndpoint = channelInfos[i].localEndpoint;
+        channelDescs[i].remoteEndpoint = channelInfos[i].remoteEndpoint;
+    }
+
+    HcclResult statusRet
+        = static_cast<HcclResult>(HcommChannelGetStatus(channelList.data(), channelNum, statusList.data()));
+    if (statusRet != HCCL_SUCCESS) {
+        HCCL_WARNING(
+            "[NsRecovery][%s] HcommChannelGetStatus failed, ret[%d], skip printing channel error details.", __func__,
+            static_cast<int32_t>(statusRet));
+        return statusRet;
+    }
+    return HCCL_SUCCESS;
+}
+
 HcclResult MyRank::Resume()
 {
     HCCL_INFO("[NsRecovery][%s] MyRank::Resume start, commId[%s].", __func__, config_.GetConfigCommName().c_str());
-    auto channelList = GetAllChannelList();
-    if (channelList.empty()) {
+    auto channelInfos = GetAllChannelInfos();
+    if (channelInfos.empty()) {
         HCCL_INFO(
             "[NsRecovery][%s] commId[%s] Resume list empty, No need to resume!", __func__,
             config_.GetConfigCommName().c_str());
         return HcclResult::HCCL_SUCCESS;
     }
 
+    std::vector<ChannelHandle> channelList;
+    channelList.reserve(channelInfos.size());
+    for (const ChannelExchangeInfo& info : channelInfos) {
+        channelList.emplace_back(info.hostHandle);
+    }
+
+    const uint32_t channelNum = static_cast<uint32_t>(channelInfos.size());
+    auto printChannelErrors
+        = [this, channelNum, &channelList](
+              const std::vector<HcclChannelDesc>& channelDescs, std::vector<int32_t>& statusList, int64_t elapsed) {
+              std::vector<Hccl::TlsStatus> tlsStatusList(channelNum, Hccl::TlsStatus::UNKNOWN);
+              GetAbnormalChannelTlsStatus(channelDescs.data(), statusList.data(), channelNum, tlsStatusList);
+              logger::ChannelLogger::PrintChannelErrorDetails(
+                  rankId_, channelNum, channelDescs.data(), channelList.data(), statusList.data(),
+                  static_cast<uint64_t>(elapsed), tlsStatusList.data());
+          };
+
+    auto startTime = std::chrono::steady_clock::now();
     auto ret = ChannelProcess::ChannelResume(channelList.data(), channelList.size());
     if (ret != HcclResult::HCCL_SUCCESS) {
+        auto elapsed
+            = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - startTime)
+                  .count();
         HCCL_ERROR(
-            "[NsRecovery][%s] MyRank::Resume failed, commId[%s], ret = 0x%016llx", __func__,
-            config_.GetConfigCommName().c_str(), HCCL_ERROR_CODE(ret));
+            "[NsRecovery][%s] MyRank::Resume failed, commId[%s], ret = 0x%016llx, channelNum[%u], elapsed[%lld]ms",
+            __func__, config_.GetConfigCommName().c_str(), HCCL_ERROR_CODE(ret), channelNum, elapsed);
+        std::vector<HcclChannelDesc> channelDescs(channelNum, HcclChannelDesc{});
+        std::vector<int32_t> statusList(channelNum, 0);
+        if (CollectChannelResumeStatus(channelInfos, channelList, channelDescs, statusList)
+            == HcclResult::HCCL_SUCCESS) {
+            printChannelErrors(channelDescs, statusList, elapsed);
+        }
         return ret;
     }
 

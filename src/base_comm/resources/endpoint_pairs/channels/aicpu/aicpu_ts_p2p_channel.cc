@@ -102,6 +102,9 @@ ChannelStatus AicpuTsP2pChannel::GetStatus()
     if (channelStatus_ == ChannelStatus::FAILED || channelStatus_ == ChannelStatus::SOCKET_TIMEOUT) {
         return channelStatus_;
     }
+    if (memTransport_ == nullptr) {
+        return ChannelStatus::INIT;
+    }
 
     channelStatus_ = TransportStatusToChannelStatus(memTransport_->GetStatus(), local_.ep, GetChannelDesc());
     return channelStatus_;

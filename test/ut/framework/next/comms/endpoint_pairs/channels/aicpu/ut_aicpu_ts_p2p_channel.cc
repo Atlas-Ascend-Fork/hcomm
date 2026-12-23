@@ -597,3 +597,13 @@ TEST_F(AicpuTsP2pChannelTest, Ut_BuildNotify_Unified_Expect_IpcLocalNotifyCreate
     EXPECT_EQ(ch.local_.commonRes.notifyVec[0], ch.local_.notifies[0].get());
     EXPECT_NE(dynamic_cast<Hccl::IpcLocalNotify*>(ch.local_.notifies[0].get()), nullptr); // 工厂分派 IpcLocalNotify
 }
+
+TEST_F(AicpuTsP2pChannelTest, Ut_GetStatus_When_MemTransportNull_Expect_INIT)
+{
+    StubEndpointForP2pChannel endpoint;
+    HcommChannelDesc desc{};
+    AicpuTsP2pChannel ch(reinterpret_cast<EndpointHandle>(&endpoint), desc, COMM_ENGINE_RESERVED);
+    ASSERT_TRUE(ch.memTransport_ == nullptr);
+
+    EXPECT_EQ(ch.GetStatus(), ChannelStatus::INIT);
+}
