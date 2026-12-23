@@ -321,8 +321,8 @@ struct RaSocketFdHandleParam {
 };
 RaSocketFdHandleParam HrtRaBlockGetOneSocket(u32 role, RaSocketGetParam& param, u32 timeout = 0);
 
-void HrtRaSocketBlockSend(const FdHandle fdHandle, const void* data, u32 sendSize);
-void HrtRaSocketBlockRecv(const FdHandle fdHandle, void* data, u32 size);
+void HrtRaSocketBlockSend(const FdHandle fdHandle, const void* data, u64 sendSize);
+void HrtRaSocketBlockRecv(const FdHandle fdHandle, void* data, u64 size);
 HcclResult HrtRaSocketISend(const FdHandle fdHandle, const void* data, u64 size, u64* sentSize);
 HcclResult HrtRaSocketIRecv(const FdHandle fdHandle, void* data, u64 size, u64* recvSize);
 

@@ -437,8 +437,9 @@ HcclResult RankInfoDetectClient::ConstructRankTable(RankTableInfo& localRankTabl
         } else if (bufSize > MAX_BUFFER_LEN) {
             RPT_INPUT_ERR(
                 true, "EI0015", std::vector<std::string>({"error_reason"}),
-                std::vector<std::string>(
-                    {StringFormat("bufSize[%zu] exceeds max[%u], devPhyId[%u]", bufSize, MAX_BUFFER_LEN, devPhyId_)}));
+                std::vector<std::string>({StringFormat(
+                    "bufSize[%zu] exceeds max[%llu], devPhyId[%u]", bufSize,
+                    static_cast<unsigned long long>(MAX_BUFFER_LEN), devPhyId_)}));
         }
         CHK_PRT_RET(
             result != 0 || bufSize > MAX_BUFFER_LEN,
@@ -532,8 +533,6 @@ HcclResult RankInfoDetectClient::RecvRankTableMsg(vector<char>& rankInfoMsg)
 
     // 接收数据
     u64 revMsgLen = 0;
-    std::unique_ptr<HostBuffer> msg = std::make_unique<HostBuffer>(MAX_BUFFER_LEN);
-    char* msgAddr = reinterpret_cast<char*>(msg->GetAddr());
     // 多等 SOCKET_LINK_EXTRA_TIMEOUT：root 建链超时后还要做 mesh 和广播，遗言会晚于 linkTimeOut 才到。
     const s32 linkTimeOut = EnvConfig::GetInstance().GetSocketConfig().GetLinkTimeOut();
     const auto deadline
@@ -544,12 +543,15 @@ HcclResult RankInfoDetectClient::RecvRankTableMsg(vector<char>& rankInfoMsg)
         HCCL_ERROR("[RankInfoDetectClient::%s] Invalid length[%llu].", __func__, revMsgLen);
         recvOk = false;
     }
+    std::unique_ptr<HostBuffer> msg;
     if (recvOk) {
-        recvOk = socketAgent_.RecvWithDeadline(msgAddr, revMsgLen, deadline);
+        TRY_CATCH_RETURN(msg = std::make_unique<HostBuffer>(revMsgLen););
+        recvOk = socketAgent_.RecvWithDeadline(reinterpret_cast<char*>(msg->GetAddr()), revMsgLen, deadline);
     }
     CHK_PRT_RET(!recvOk, HCCL_ERROR("RankInfoDetectClient::%s, recv rankTable error.", __func__), HCCL_E_NETWORK);
 
     // 以vector<char>格式保存
+    char* msgAddr = reinterpret_cast<char*>(msg->GetAddr());
     rankInfoMsg.resize(revMsgLen);
     rankInfoMsg.assign(msgAddr, msgAddr + revMsgLen);
 

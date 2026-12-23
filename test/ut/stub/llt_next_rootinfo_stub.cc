@@ -110,7 +110,7 @@ bool HrtRaSocketTryListenOneStart(RaSocketListenParam& in, HrtNetworkMode netMod
     return true;
 }
 
-void HrtRaSocketBlockSend(const FdHandle fdHandle, const void* data, u32 sendSize)
+void HrtRaSocketBlockSend(const FdHandle fdHandle, const void* data, u64 sendSize)
 {
     (void)fdHandle;
     (void)data;

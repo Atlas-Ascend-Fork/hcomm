@@ -469,9 +469,9 @@ global:
         "Hccl::Socket::IRecv(void*, unsigned long long, unsigned long long&) const";
         "Hccl::Socket::ISend(void const*, unsigned long long, unsigned long long&) const";
         "Hccl::Socket::Listen(unsigned int&)";
-        "Hccl::Socket::Recv(void*, unsigned int) const";
+        "Hccl::Socket::Recv(void*, unsigned long long) const";
         "Hccl::Socket::RecvAsync(void*, unsigned int)";
-        "Hccl::Socket::Send(void const*, unsigned int) const";
+        "Hccl::Socket::Send(void const*, unsigned long long) const";
         "Hccl::Socket::SendAsync(void const*, unsigned int)";
         "Hccl::Socket::StopListen()";
         "Hccl::SocketHandleManager::Create(unsigned int, Hccl::PortData const&)";

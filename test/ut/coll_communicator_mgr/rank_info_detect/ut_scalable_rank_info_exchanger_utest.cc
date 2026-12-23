@@ -88,7 +88,7 @@ std::vector<char> Frame(u32 source, const std::vector<char>& payload, const std:
 
 // mockcpp 2.7-h6 passes a non-const C* as the first invoke argument,
 // including for const member functions (ApiHookFunctor / getParameterWithThis).
-bool CaptureSend(Socket*, const void* data, u32 size)
+bool CaptureSend(Socket*, const void* data, u64 size)
 {
     ++sendCallCount;
     if (sendFailAt != 0 && sendCallCount == sendFailAt) {
@@ -100,7 +100,7 @@ bool CaptureSend(Socket*, const void* data, u32 size)
     return true;
 }
 
-bool SupplyRecv(Socket*, void* data, u32 size)
+bool SupplyRecv(Socket*, void* data, u64 size)
 {
     ioOrder += 'R';
     if (incoming.size() < size) {

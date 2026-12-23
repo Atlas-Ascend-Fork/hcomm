@@ -24,6 +24,8 @@ public:
     explicit SocketAgent(Socket* socket) : socket_(socket) {}
 
     HcclResult SendMsg(const void* data, u64 dataLen) const;
+    bool RecvMsgLen(u64& revMsgLen) const;
+    bool RecvMsgBody(void* msg, u64 revMsgLen) const;
     bool RecvMsg(void* msg, u64& revMsgLen, u64 maxLen = MAX_BUFFER_LEN) const;
     // 读满 dataLen 字节，deadline 为绝对截止时间点。
     bool RecvWithDeadline(void* data, u64 dataLen, const std::chrono::steady_clock::time_point& deadline) const;

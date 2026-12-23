@@ -18,8 +18,8 @@
 
 namespace hccl {
 
-// ranktable JSON 文件大小上限：1GB。
-inline constexpr u64 RANKTABLE_MAX_SIZE = 1ULL * 1024 * 1024 * 1024;
+// ranktable JSON 文件大小上限：4GB。
+inline constexpr u64 RANKTABLE_MAX_SIZE = 4ULL * 1024 * 1024 * 1024;
 
 // 快速解析器的编译期参数。集中放在对应头文件便于查看和调整，不导出符号。
 // rank_count 触发预分配时的每 rank 最小字节估算值，避免伪造的大 rank_count 造成巨量内存预留。

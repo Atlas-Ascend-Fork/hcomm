@@ -35,6 +35,7 @@ set(src_to_test_list
     ut_op_retry_state_factory.cc
     ut_op_retry_state_machine.cc
     detect_connection_anomalies/ut_detect_connection_anomalies.cc
+    ut_socket_block_io.cc
     ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/detect_connection_anomalies/detect_connection_anomalies.cc
     ${HCCL_CODE_ROOT}/src/legacy/ascend950/unified_platform/external_system/orion_adapter_hccp.cc
     ${HCCL_CODE_ROOT}/src/legacy/ascend950/unified_platform/resource/socket/socket.cc

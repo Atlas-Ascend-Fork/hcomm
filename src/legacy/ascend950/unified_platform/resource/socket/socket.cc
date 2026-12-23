@@ -118,7 +118,7 @@ SocketStatus Socket::GetStatus(u32 timeout)
     return socketStatus;
 }
 
-bool Socket::Send(const void* sendBuf, u32 size) const
+bool Socket::Send(const void* sendBuf, u64 size) const
 {
     socketStatus = SocketStatus::SENDING;
     HrtRaSocketBlockSend(fdHandle, sendBuf, size);
@@ -126,7 +126,7 @@ bool Socket::Send(const void* sendBuf, u32 size) const
     return true;
 }
 
-bool Socket::Recv(void* recvBuf, u32 size) const
+bool Socket::Recv(void* recvBuf, u64 size) const
 {
     socketStatus = SocketStatus::RECVING;
     HrtRaSocketBlockRecv(fdHandle, recvBuf, size);

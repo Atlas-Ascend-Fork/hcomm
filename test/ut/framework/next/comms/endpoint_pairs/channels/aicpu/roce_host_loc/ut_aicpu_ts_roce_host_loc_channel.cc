@@ -861,7 +861,7 @@ TEST_F(AicpuTsRoceHostLocChannelTest, Ut_When_H2DResPack_Expect_Success)
 
 // ==================== 对端声明长度/数量校验（防超大内存申请） ====================
 
-static bool RecvExchangeSizeZeroStub(Hccl::Socket* socket, void* buf, uint32_t size)
+static bool RecvExchangeSizeZeroStub(Hccl::Socket* socket, void* buf, uint64_t size)
 {
     (void)socket;
     if (buf != nullptr && size >= sizeof(uint64_t)) {

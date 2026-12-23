@@ -639,7 +639,7 @@ TEST_F(HostCpuRoceChannelTest, Ut_When_Init_NotifyNumOutOfRange_Expect_HCCL_E_PA
     void* memHandle = static_cast<void*>(localRdmaRmaBuffer.get());
     channelDesc.memHandles = &memHandle;
     channelDesc.memHandleNum = 1;
-    channelDesc.notifyNum = 8193;
+    channelDesc.notifyNum = 640001;
     auto impl_ = std::make_unique<hcomm::HostCpuRoceChannel>(endpointHandle, channelDesc, COMM_ENGINE_RESERVED);
     // Init
     EXPECT_EQ(impl_->Init(), HCCL_E_PARA);

@@ -161,7 +161,7 @@ namespace {
             failedList.assign(static_cast<size_t>(failedLen), '\0');
             recvOk = (failedLen == 0);
             if (!recvOk) {
-                EXCEPTION_CATCH(recvOk = socket.Recv(failedList.data(), static_cast<u32>(failedLen)), recvOk = false);
+                EXCEPTION_CATCH(recvOk = socket.Recv(failedList.data(), failedLen), recvOk = false);
             }
         }
         if (recvOk) {
@@ -540,7 +540,7 @@ HcclResult ScalableRankInfoExchanger::SendPartial(Socket& socket) const
         return HCCL_SUCCESS; // 空的失败列表只发长度0，不发内容
     }
     CHK_PRT_RET(
-        !socket.Send(localFailedList_.data(), static_cast<u32>(failedLen)),
+        !socket.Send(localFailedList_.data(), failedLen),
         HCCL_ERROR("[ScalableRankInfoExchanger::%s] send failed list failed", __func__), HCCL_E_NETWORK);
     return HCCL_SUCCESS;
 }
@@ -569,8 +569,8 @@ HcclResult ScalableRankInfoExchanger::RecvPartial(Socket& socket, u32 peer)
         HCCL_E_PARA);
     std::vector<char> data(static_cast<size_t>(size));
     CHK_PRT_RET(
-        !socket.Recv(data.data(), static_cast<u32>(size)),
-        HCCL_ERROR("[ScalableRankInfoExchanger::%s] recv partial failed", __func__), HCCL_E_NETWORK);
+        !socket.Recv(data.data(), size), HCCL_ERROR("[ScalableRankInfoExchanger::%s] recv partial failed", __func__),
+        HCCL_E_NETWORK);
     std::string failedList;
     CHK_RET(RecvMeshFailedListSegment(socket, peer, failedList));
     partials_[peer] = std::move(data);

@@ -145,7 +145,7 @@ static void FillExchangePayload(void* recvBuf, u32 size)
     }
 }
 
-static bool StubRecvExchangePayload(Hccl::Socket* self, void* recvBuf, u32 size)
+static bool StubRecvExchangePayload(Hccl::Socket* self, void* recvBuf, u64 size)
 {
     (void)self;
     FillExchangePayload(recvBuf, size);
@@ -171,7 +171,7 @@ static HcclResult StubChannelGetDescMixed(ChannelHandle channelHandle, HcommChan
 }
 
 // 记录实际调用收发接口的socket（self），同时保持原有回包填充逻辑
-static bool StubSendRecord(Hccl::Socket* self, const void* sendBuf, u32 size)
+static bool StubSendRecord(Hccl::Socket* self, const void* sendBuf, u64 size)
 {
     (void)sendBuf;
     (void)size;
@@ -179,7 +179,7 @@ static bool StubSendRecord(Hccl::Socket* self, const void* sendBuf, u32 size)
     return true;
 }
 
-static bool StubRecvRecord(Hccl::Socket* self, void* recvBuf, u32 size)
+static bool StubRecvRecord(Hccl::Socket* self, void* recvBuf, u64 size)
 {
     g_ioCalls.syncRecv.push_back(self);
     FillExchangePayload(recvBuf, size);

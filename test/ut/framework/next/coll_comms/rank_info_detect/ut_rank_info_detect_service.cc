@@ -349,10 +349,8 @@ TEST_F(RankInfoDetectServiceTest, Ut_GetRankTable_When_Normal_Expect_Success)
     void* msg = rankInfoMsg.data();
     u64 msgLen = rankInfoMsg.size();
     u64& revMsgLen = msgLen;
-    MOCKER_CPP(&SocketAgent::RecvMsg)
-        .stubs()
-        .with(outBoundP(msg, msgLen), outBound(revMsgLen), mockcpp::any())
-        .will(returnValue(true));
+    MOCKER_CPP(&SocketAgent::RecvMsgLen).stubs().with(outBound(revMsgLen)).will(returnValue(true));
+    MOCKER_CPP(&SocketAgent::RecvMsgBody).stubs().with(outBoundP(msg, msgLen), mockcpp::any()).will(returnValue(true));
 
     EXPECT_EQ(rankInfoDetectService_->GetRankTable(true), HcclResult::HCCL_SUCCESS);
 }
@@ -386,9 +384,10 @@ TEST_F(RankInfoDetectServiceTest, Ut_GetRankTable_When_RecvFail_Expect_TolerateA
     void* msg = rankInfoMsg.data();
     u64 msgLen = rankInfoMsg.size();
     u64& revMsgLen = msgLen;
-    MOCKER_CPP(&SocketAgent::RecvMsg)
+    MOCKER_CPP(&SocketAgent::RecvMsgLen).stubs().with(outBound(revMsgLen)).will(returnValue(true));
+    MOCKER_CPP(&SocketAgent::RecvMsgBody)
         .stubs()
-        .with(outBoundP(msg, msgLen), outBound(revMsgLen), mockcpp::any())
+        .with(outBoundP(msg, msgLen), mockcpp::any())
         .will(returnValue(true))
         .then(returnValue(false));
 
@@ -1261,10 +1260,8 @@ TEST_F(RankInfoDetectServiceTest, Ut_SetupScalable_When_MeshMergeCallbackFail_Ex
     void* msg = rankInfoMsg.data();
     u64 msgLen = rankInfoMsg.size();
     u64& revMsgLen = msgLen;
-    MOCKER_CPP(&SocketAgent::RecvMsg)
-        .stubs()
-        .with(outBoundP(msg, msgLen), outBound(revMsgLen), mockcpp::any())
-        .will(returnValue(true));
+    MOCKER_CPP(&SocketAgent::RecvMsgLen).stubs().with(outBound(revMsgLen)).will(returnValue(true));
+    MOCKER_CPP(&SocketAgent::RecvMsgBody).stubs().with(outBoundP(msg, msgLen), mockcpp::any()).will(returnValue(true));
 
     MOCKER_CPP(&RankInfoDetectService::BroadcastRankTable).expects(once()).will(returnValue(HCCL_SUCCESS));
     std::function<HcclResult(RankTableInfo&, std::string&, u32, std::chrono::steady_clock::time_point)> callback
@@ -1316,10 +1313,8 @@ TEST_F(RankInfoDetectServiceTest, Ut_SetupScalable_When_BroadcastFail_Expect_Err
     void* msg = rankInfoMsg.data();
     u64 msgLen = rankInfoMsg.size();
     u64& revMsgLen = msgLen;
-    MOCKER_CPP(&SocketAgent::RecvMsg)
-        .stubs()
-        .with(outBoundP(msg, msgLen), outBound(revMsgLen), mockcpp::any())
-        .will(returnValue(true));
+    MOCKER_CPP(&SocketAgent::RecvMsgLen).stubs().with(outBound(revMsgLen)).will(returnValue(true));
+    MOCKER_CPP(&SocketAgent::RecvMsgBody).stubs().with(outBoundP(msg, msgLen), mockcpp::any()).will(returnValue(true));
 
     MOCKER_CPP(&RankInfoDetectService::BroadcastRankTable).expects(once()).will(returnValue(HCCL_E_PARA));
     std::function<HcclResult(RankTableInfo&, std::string&, u32, std::chrono::steady_clock::time_point)> callback
@@ -1441,10 +1436,8 @@ TEST_F(RankInfoDetectServiceTest, Ut_SetupScalable_When_PartialFail_Expect_Survi
     void* msg = rankInfoMsg.data();
     u64 msgLen = rankInfoMsg.size();
     u64& revMsgLen = msgLen;
-    MOCKER_CPP(&SocketAgent::RecvMsg)
-        .stubs()
-        .with(outBoundP(msg, msgLen), outBound(revMsgLen), mockcpp::any())
-        .will(returnValue(true));
+    MOCKER_CPP(&SocketAgent::RecvMsgLen).stubs().with(outBound(revMsgLen)).will(returnValue(true));
+    MOCKER_CPP(&SocketAgent::RecvMsgBody).stubs().with(outBoundP(msg, msgLen), mockcpp::any()).will(returnValue(true));
 
     MOCKER_CPP(&RankInfoDetectService::BroadcastRankTable).expects(once()).will(returnValue(HCCL_SUCCESS));
 

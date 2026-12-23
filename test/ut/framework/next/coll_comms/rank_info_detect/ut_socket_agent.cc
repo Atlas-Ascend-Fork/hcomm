@@ -149,3 +149,112 @@ TEST_F(SocketAgentTest, Ut_RecvWithDeadline_When_IRecvError_Expect_Fail)
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     EXPECT_FALSE(agent_->RecvWithDeadline(recvBuf.data(), recvBuf.size(), deadline));
 }
+
+namespace {
+std::vector<u64> blkSendSizes;
+std::vector<u64> blkRecvSizes;
+u64 blkRecvNextLen = 0;
+bool blkRecvTruncate = false;
+
+bool BlkSendStub(Socket*, const void*, u64 size)
+{
+    blkSendSizes.push_back(size);
+    return true;
+}
+
+bool BlkRecvStub(Socket*, void* data, u64 size)
+{
+    blkRecvSizes.push_back(size);
+    if (blkRecvTruncate) {
+        return false;
+    }
+    if (size == sizeof(u64)) {
+        *static_cast<u64*>(data) = blkRecvNextLen;
+    }
+    return true;
+}
+} // namespace
+
+TEST_F(SocketAgentTest, Ut_RecvMsgLen_When_ValidLength_Expect_Success)
+{
+    blkRecvNextLen = 100;
+    blkRecvTruncate = false;
+    blkRecvSizes.clear();
+    MOCKER_CPP(&Socket::Recv).stubs().will(invoke(BlkRecvStub));
+
+    u64 revMsgLen = 0;
+    EXPECT_TRUE(agent_->RecvMsgLen(revMsgLen));
+    EXPECT_EQ(revMsgLen, 100U);
+    EXPECT_EQ(blkRecvSizes, std::vector<u64>({sizeof(u64)}));
+}
+
+TEST_F(SocketAgentTest, Ut_RecvMsgLen_When_ZeroOrOverLimit_Expect_Fail)
+{
+    blkRecvTruncate = false;
+    MOCKER_CPP(&Socket::Recv).stubs().will(invoke(BlkRecvStub));
+
+    for (u64 len : {u64{0}, MAX_BUFFER_LEN + 1}) {
+        blkRecvNextLen = len;
+        u64 revMsgLen = 0;
+        EXPECT_FALSE(agent_->RecvMsgLen(revMsgLen));
+    }
+}
+
+TEST_F(SocketAgentTest, Ut_RecvMsgBody_When_RecvFail_Expect_Fail)
+{
+    blkRecvTruncate = true;
+    blkRecvSizes.clear();
+    MOCKER_CPP(&Socket::Recv).stubs().will(invoke(BlkRecvStub));
+
+    std::vector<u8> recvBuf(16, 0);
+    EXPECT_FALSE(agent_->RecvMsgBody(recvBuf.data(), recvBuf.size()));
+    EXPECT_EQ(blkRecvSizes, std::vector<u64>({16U}));
+}
+
+TEST_F(SocketAgentTest, Ut_RecvMsgBody_When_Exactly4G_Expect_SingleFullRecv)
+{
+    blkRecvTruncate = false;
+    blkRecvSizes.clear();
+    MOCKER_CPP(&Socket::Recv).stubs().will(invoke(BlkRecvStub));
+
+    std::vector<u8> recvBuf(8, 0);
+    EXPECT_TRUE(agent_->RecvMsgBody(recvBuf.data(), MAX_BUFFER_LEN));
+    EXPECT_EQ(blkRecvSizes, std::vector<u64>({MAX_BUFFER_LEN}));
+}
+
+TEST_F(SocketAgentTest, Ut_SendMsg_When_Exactly4G_Expect_SingleFullSend)
+{
+    blkSendSizes.clear();
+    MOCKER_CPP(&Socket::Send).stubs().will(invoke(BlkSendStub));
+
+    std::vector<u8> sendBuf(8, 0);
+    EXPECT_EQ(agent_->SendMsg(sendBuf.data(), MAX_BUFFER_LEN), HCCL_SUCCESS);
+    EXPECT_EQ(blkSendSizes, std::vector<u64>({sizeof(u64), MAX_BUFFER_LEN}));
+}
+
+TEST_F(SocketAgentTest, Ut_RecvMsg_When_Normal_Expect_Success)
+{
+    blkRecvNextLen = 16;
+    blkRecvTruncate = false;
+    blkRecvSizes.clear();
+    MOCKER_CPP(&Socket::Recv).stubs().will(invoke(BlkRecvStub));
+
+    std::vector<u8> recvBuf(16, 0);
+    u64 revMsgLen = 0;
+    EXPECT_TRUE(agent_->RecvMsg(recvBuf.data(), revMsgLen));
+    EXPECT_EQ(revMsgLen, 16U);
+    EXPECT_EQ(blkRecvSizes, std::vector<u64>({sizeof(u64), 16U}));
+}
+
+TEST_F(SocketAgentTest, Ut_RecvMsg_When_ExceedsCallerMaxLen_Expect_FailWithoutBodyRecv)
+{
+    blkRecvNextLen = 16;
+    blkRecvTruncate = false;
+    blkRecvSizes.clear();
+    MOCKER_CPP(&Socket::Recv).stubs().will(invoke(BlkRecvStub));
+
+    std::vector<u8> recvBuf(16, 0);
+    u64 revMsgLen = 0;
+    EXPECT_FALSE(agent_->RecvMsg(recvBuf.data(), revMsgLen, 8));
+    EXPECT_EQ(blkRecvSizes, std::vector<u64>({sizeof(u64)}));
+}

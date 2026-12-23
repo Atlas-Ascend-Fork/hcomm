@@ -137,7 +137,7 @@ TEST_F(HcclOneSidedConnTest, DisableMemAccess_BufferNotFound)
     EXPECT_NO_THROW(conn.DisableMemAccess(desc));
 }
 
-static bool StubRecvForRemoteMemDesc(Socket* socket, void* data, u32 size)
+static bool StubRecvForRemoteMemDesc(Socket* socket, void* data, u64 size)
 {
     (void)socket;
     static u32 actualNumOfRemote = 1;

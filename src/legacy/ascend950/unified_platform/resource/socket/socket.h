@@ -52,8 +52,8 @@ public:
     void Close();
     void StopListen();
 
-    bool Send(const void* sendBuf, u32 size) const;
-    bool Recv(void* recvBuf, u32 size) const;
+    bool Send(const void* sendBuf, u64 size) const;
+    bool Recv(void* recvBuf, u64 size) const;
     HcclResult ISend(const void* sendBuf, u64 size, u64& sentSize) const;
     HcclResult IRecv(void* recvBuf, u64 size, u64& recvSize) const;
 
