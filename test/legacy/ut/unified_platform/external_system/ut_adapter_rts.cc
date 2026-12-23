@@ -29,6 +29,72 @@ using namespace Hccl;
 
 static constexpr int32_t RT_NOT_SUPPORT = 207000;
 
+static aclmdlRICaptureMode g_firstExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+static aclmdlRICaptureMode g_secondExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+static uint32_t g_exchangeCallCount = 0U;
+
+static aclError StubExchangeCaptureMode(aclmdlRICaptureMode* mode)
+{
+    if (mode == nullptr) {
+        return ACL_ERROR_RT_PARAM_INVALID;
+    }
+    if (g_exchangeCallCount == 0U) {
+        g_firstExchangeMode = *mode;
+        *mode = ACL_MODEL_RI_CAPTURE_MODE_GLOBAL;
+    } else {
+        g_secondExchangeMode = *mode;
+        *mode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+    }
+    ++g_exchangeCallCount;
+    return ACL_SUCCESS;
+}
+
+static aclError StubExchangeCaptureModeFailFirst(aclmdlRICaptureMode* mode)
+{
+    g_firstExchangeMode = *mode;
+    ++g_exchangeCallCount;
+    return ACL_ERROR_RT_PARAM_INVALID;
+}
+
+static aclError StubExchangeCaptureModeRestoreFail(aclmdlRICaptureMode* mode)
+{
+    if (g_exchangeCallCount == 0U) {
+        g_firstExchangeMode = *mode;
+        *mode = ACL_MODEL_RI_CAPTURE_MODE_GLOBAL;
+        ++g_exchangeCallCount;
+        return ACL_SUCCESS;
+    }
+    g_secondExchangeMode = *mode;
+    ++g_exchangeCallCount;
+    return ACL_ERROR_RT_PARAM_INVALID;
+}
+
+static aclError g_aclrtMemcpyResult = ACL_SUCCESS;
+
+static aclError
+StubAclrtMemcpyCheckOrder(void* dst, size_t destMax, const void* src, size_t count, aclrtMemcpyKind kind)
+{
+    (void)dst;
+    (void)destMax;
+    (void)src;
+    (void)count;
+    (void)kind;
+    EXPECT_EQ(g_exchangeCallCount, 1U);
+    return g_aclrtMemcpyResult;
+}
+
+static aclError g_aclrtMemsetResult = ACL_SUCCESS;
+
+static aclError StubAclrtMemsetCheckOrder(void* dst, size_t destMax, int value, size_t count)
+{
+    (void)dst;
+    (void)destMax;
+    (void)value;
+    (void)count;
+    EXPECT_EQ(g_exchangeCallCount, 1U);
+    return g_aclrtMemsetResult;
+}
+
 rtError_t rtDevBinaryUnRegister(void* hdl);
 
 static aclError StubAclrtNotifyGetExportKey(aclrtNotify notify, char* key, size_t len, uint64_t flags)
@@ -481,35 +547,242 @@ TEST_F(AdapterRtsTest, HrtFree_return_nok)
     EXPECT_EQ(HrtFree(nullptr), HcclResult::HCCL_E_RUNTIME);
 }
 
+TEST_F(AdapterRtsTest, HrtMemcpy_return_ok)
+{
+    // Given
+    g_exchangeCallCount = 0U;
+    g_aclrtMemcpyResult = ACL_SUCCESS;
+    g_firstExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+    g_secondExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+    MOCKER(aclmdlRICaptureThreadExchangeMode).stubs().will(invoke(StubExchangeCaptureMode));
+    MOCKER(aclrtMemcpy)
+        .expects(once())
+        .with(mockcpp::any(), eq(128), mockcpp::any(), eq(64), eq(ACL_MEMCPY_HOST_TO_HOST))
+        .will(invoke(StubAclrtMemcpyCheckOrder));
+    // then
+    EXPECT_EQ(HrtMemcpy(nullptr, 128, nullptr, 64, Hccl::rtMemcpyKind_t::RT_MEMCPY_HOST_TO_HOST), HCCL_SUCCESS);
+    EXPECT_EQ(g_exchangeCallCount, 2U);
+    EXPECT_EQ(g_firstExchangeMode, ACL_MODEL_RI_CAPTURE_MODE_RELAXED);
+    EXPECT_EQ(g_secondExchangeMode, ACL_MODEL_RI_CAPTURE_MODE_GLOBAL);
+}
+
 TEST_F(AdapterRtsTest, HrtMemcpy_d2d_return_nok)
 {
     // Given
-    MOCKER(aclmdlRICaptureThreadExchangeMode).stubs().will(returnValue(0));
-    MOCKER(aclrtMemcpy).stubs().will(returnValue(1));
+    g_exchangeCallCount = 0U;
+    g_aclrtMemcpyResult = ACL_ERROR_RT_PARAM_INVALID;
+    g_firstExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+    g_secondExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+    MOCKER(aclmdlRICaptureThreadExchangeMode).stubs().will(invoke(StubExchangeCaptureMode));
+    MOCKER(aclrtMemcpy)
+        .expects(once())
+        .with(mockcpp::any(), eq(64), mockcpp::any(), eq(64), eq(ACL_MEMCPY_DEVICE_TO_DEVICE))
+        .will(invoke(StubAclrtMemcpyCheckOrder));
     // then
     EXPECT_EQ(
         HrtMemcpy(nullptr, 64, nullptr, 64, Hccl::rtMemcpyKind_t::RT_MEMCPY_DEVICE_TO_DEVICE),
         HcclResult::HCCL_E_RUNTIME);
+    EXPECT_EQ(g_exchangeCallCount, 2U);
+    EXPECT_EQ(g_firstExchangeMode, ACL_MODEL_RI_CAPTURE_MODE_RELAXED);
+    EXPECT_EQ(g_secondExchangeMode, ACL_MODEL_RI_CAPTURE_MODE_GLOBAL);
 }
 
 TEST_F(AdapterRtsTest, HrtMemcpy_h2h_return_nok)
 {
     // Given
-    MOCKER(aclmdlRICaptureThreadExchangeMode).stubs().will(returnValue(0));
-    MOCKER(aclrtMemcpy).stubs().will(returnValue(1));
+    g_exchangeCallCount = 0U;
+    g_aclrtMemcpyResult = ACL_ERROR_RT_PARAM_INVALID;
+    g_firstExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+    g_secondExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+    MOCKER(aclmdlRICaptureThreadExchangeMode).stubs().will(invoke(StubExchangeCaptureMode));
+    MOCKER(aclrtMemcpy)
+        .expects(once())
+        .with(mockcpp::any(), eq(64), mockcpp::any(), eq(64), eq(ACL_MEMCPY_HOST_TO_HOST))
+        .will(invoke(StubAclrtMemcpyCheckOrder));
     // then
     EXPECT_EQ(
         HrtMemcpy(nullptr, 64, nullptr, 64, Hccl::rtMemcpyKind_t::RT_MEMCPY_HOST_TO_HOST), HcclResult::HCCL_E_RUNTIME);
+    EXPECT_EQ(g_exchangeCallCount, 2U);
+    EXPECT_EQ(g_firstExchangeMode, ACL_MODEL_RI_CAPTURE_MODE_RELAXED);
+    EXPECT_EQ(g_secondExchangeMode, ACL_MODEL_RI_CAPTURE_MODE_GLOBAL);
 }
 
 TEST_F(AdapterRtsTest, HrtMemcpy_reserved_return_nok)
 {
     // Given
-    MOCKER(aclmdlRICaptureThreadExchangeMode).stubs().will(returnValue(0));
-    MOCKER(aclrtMemcpy).stubs().will(returnValue(1));
+    g_exchangeCallCount = 0U;
+    g_aclrtMemcpyResult = ACL_ERROR_RT_PARAM_INVALID;
+    g_firstExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+    g_secondExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+    MOCKER(aclmdlRICaptureThreadExchangeMode).stubs().will(invoke(StubExchangeCaptureMode));
+    MOCKER(aclrtMemcpy)
+        .expects(once())
+        .with(mockcpp::any(), eq(64), mockcpp::any(), eq(64), eq(ACL_MEMCPY_DEFAULT))
+        .will(invoke(StubAclrtMemcpyCheckOrder));
     // then
     EXPECT_EQ(
         HrtMemcpy(nullptr, 64, nullptr, 64, Hccl::rtMemcpyKind_t::RT_MEMCPY_RESERVED), HcclResult::HCCL_E_RUNTIME);
+    EXPECT_EQ(g_exchangeCallCount, 2U);
+    EXPECT_EQ(g_firstExchangeMode, ACL_MODEL_RI_CAPTURE_MODE_RELAXED);
+    EXPECT_EQ(g_secondExchangeMode, ACL_MODEL_RI_CAPTURE_MODE_GLOBAL);
+}
+
+TEST_F(AdapterRtsTest, HrtMemcpy_exchange_fails_still_copy)
+{
+    // Given
+    g_exchangeCallCount = 0U;
+    g_aclrtMemcpyResult = ACL_SUCCESS;
+    g_firstExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+    MOCKER(aclmdlRICaptureThreadExchangeMode).expects(once()).will(invoke(StubExchangeCaptureModeFailFirst));
+    MOCKER(aclrtMemcpy)
+        .expects(once())
+        .with(mockcpp::any(), eq(128), mockcpp::any(), eq(64), eq(ACL_MEMCPY_HOST_TO_HOST))
+        .will(invoke(StubAclrtMemcpyCheckOrder));
+    // then
+    EXPECT_EQ(HrtMemcpy(nullptr, 128, nullptr, 64, Hccl::rtMemcpyKind_t::RT_MEMCPY_HOST_TO_HOST), HCCL_SUCCESS);
+    EXPECT_EQ(g_exchangeCallCount, 1U);
+}
+
+TEST_F(AdapterRtsTest, HrtMemsetWithValue_return_ok)
+{
+    // Given
+    g_exchangeCallCount = 0U;
+    g_aclrtMemsetResult = ACL_SUCCESS;
+    g_firstExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+    g_secondExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+    MOCKER(aclmdlRICaptureThreadExchangeMode).stubs().will(invoke(StubExchangeCaptureMode));
+    MOCKER(aclrtMemset)
+        .expects(once())
+        .with(mockcpp::any(), eq(128), eq(0x5A), eq(64))
+        .will(invoke(StubAclrtMemsetCheckOrder));
+    // then
+    EXPECT_EQ(HrtMemsetWithValue(nullptr, 128, 64, 0x5A), HCCL_SUCCESS);
+    EXPECT_EQ(g_exchangeCallCount, 2U);
+    EXPECT_EQ(g_firstExchangeMode, ACL_MODEL_RI_CAPTURE_MODE_RELAXED);
+    EXPECT_EQ(g_secondExchangeMode, ACL_MODEL_RI_CAPTURE_MODE_GLOBAL);
+}
+
+TEST_F(AdapterRtsTest, HrtMemsetWithValue_return_nok)
+{
+    // Given
+    g_exchangeCallCount = 0U;
+    g_aclrtMemsetResult = ACL_ERROR_RT_PARAM_INVALID;
+    g_firstExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+    g_secondExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+    MOCKER(aclmdlRICaptureThreadExchangeMode).stubs().will(invoke(StubExchangeCaptureMode));
+    MOCKER(aclrtMemset)
+        .expects(once())
+        .with(mockcpp::any(), eq(128), eq(0x5A), eq(64))
+        .will(invoke(StubAclrtMemsetCheckOrder));
+    // then
+    EXPECT_EQ(HrtMemsetWithValue(nullptr, 128, 64, 0x5A), HCCL_E_RUNTIME);
+    EXPECT_EQ(g_exchangeCallCount, 2U);
+    EXPECT_EQ(g_firstExchangeMode, ACL_MODEL_RI_CAPTURE_MODE_RELAXED);
+    EXPECT_EQ(g_secondExchangeMode, ACL_MODEL_RI_CAPTURE_MODE_GLOBAL);
+}
+
+TEST_F(AdapterRtsTest, HrtMemsetWithValue_exchange_fails_still_memset)
+{
+    // Given
+    MOCKER(aclmdlRICaptureThreadExchangeMode).expects(once()).will(returnValue(1));
+    MOCKER(aclrtMemset).expects(once()).with(mockcpp::any(), eq(128), eq(0x5A), eq(64)).will(returnValue(0));
+    // then
+    EXPECT_EQ(HrtMemsetWithValue(nullptr, 128, 64, 0x5A), HCCL_SUCCESS);
+}
+
+TEST_F(AdapterRtsTest, HrtMemcpy_exchange_not_support_still_copy)
+{
+    // Given
+    MOCKER(aclmdlRICaptureThreadExchangeMode).expects(once()).will(returnValue(RT_NOT_SUPPORT));
+    MOCKER(aclrtMemcpy)
+        .expects(once())
+        .with(mockcpp::any(), eq(128), mockcpp::any(), eq(64), eq(ACL_MEMCPY_HOST_TO_HOST))
+        .will(returnValue(0));
+    // then
+    EXPECT_EQ(HrtMemcpy(nullptr, 128, nullptr, 64, Hccl::rtMemcpyKind_t::RT_MEMCPY_HOST_TO_HOST), HCCL_SUCCESS);
+}
+
+TEST_F(AdapterRtsTest, HrtMemsetWithValue_exchange_not_support_still_memset)
+{
+    // Given
+    MOCKER(aclmdlRICaptureThreadExchangeMode).expects(once()).will(returnValue(RT_NOT_SUPPORT));
+    MOCKER(aclrtMemset).expects(once()).with(mockcpp::any(), eq(128), eq(0x5A), eq(64)).will(returnValue(0));
+    // then
+    EXPECT_EQ(HrtMemsetWithValue(nullptr, 128, 64, 0x5A), HCCL_SUCCESS);
+}
+
+TEST_F(AdapterRtsTest, HrtMemsetWithValue_restore_fails_after_success)
+{
+    // Given
+    MOCKER(aclmdlRICaptureThreadExchangeMode).expects(exactly(2)).will(returnValue(0)).then(returnValue(1));
+    MOCKER(aclrtMemset).expects(once()).with(mockcpp::any(), eq(128), eq(0x5A), eq(64)).will(returnValue(0));
+    // then
+    EXPECT_EQ(HrtMemsetWithValue(nullptr, 128, 64, 0x5A), HCCL_E_RUNTIME);
+}
+
+TEST_F(AdapterRtsTest, HrtMemsetWithValue_restore_fails_after_copy_failure)
+{
+    // Given
+    MOCKER(aclmdlRICaptureThreadExchangeMode).expects(exactly(2)).will(returnValue(0)).then(returnValue(1));
+    MOCKER(aclrtMemset).expects(once()).with(mockcpp::any(), eq(128), eq(0x5A), eq(64)).will(returnValue(1));
+    // then
+    EXPECT_EQ(HrtMemsetWithValue(nullptr, 128, 64, 0x5A), HCCL_E_RUNTIME);
+}
+
+TEST_F(AdapterRtsTest, HrtMemcpy_restore_fails_after_success)
+{
+    // Given
+    g_exchangeCallCount = 0U;
+    g_aclrtMemcpyResult = ACL_SUCCESS;
+    g_firstExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+    g_secondExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+    MOCKER(aclmdlRICaptureThreadExchangeMode).expects(exactly(2)).will(invoke(StubExchangeCaptureModeRestoreFail));
+    MOCKER(aclrtMemcpy)
+        .expects(once())
+        .with(mockcpp::any(), eq(128), mockcpp::any(), eq(64), eq(ACL_MEMCPY_HOST_TO_HOST))
+        .will(invoke(StubAclrtMemcpyCheckOrder));
+    // then
+    EXPECT_EQ(HrtMemcpy(nullptr, 128, nullptr, 64, Hccl::rtMemcpyKind_t::RT_MEMCPY_HOST_TO_HOST), HCCL_E_RUNTIME);
+    EXPECT_EQ(g_exchangeCallCount, 2U);
+    EXPECT_EQ(g_firstExchangeMode, ACL_MODEL_RI_CAPTURE_MODE_RELAXED);
+    EXPECT_EQ(g_secondExchangeMode, ACL_MODEL_RI_CAPTURE_MODE_GLOBAL);
+}
+
+TEST_F(AdapterRtsTest, HrtMemcpy_copy_and_restore_fail)
+{
+    // Given
+    g_exchangeCallCount = 0U;
+    g_aclrtMemcpyResult = ACL_ERROR_RT_PARAM_INVALID;
+    g_firstExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+    g_secondExchangeMode = ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
+    MOCKER(aclmdlRICaptureThreadExchangeMode).expects(exactly(2)).will(invoke(StubExchangeCaptureModeRestoreFail));
+    MOCKER(aclrtMemcpy)
+        .expects(once())
+        .with(mockcpp::any(), eq(128), mockcpp::any(), eq(64), eq(ACL_MEMCPY_HOST_TO_HOST))
+        .will(invoke(StubAclrtMemcpyCheckOrder));
+    // then
+    EXPECT_EQ(HrtMemcpy(nullptr, 128, nullptr, 64, Hccl::rtMemcpyKind_t::RT_MEMCPY_HOST_TO_HOST), HCCL_E_RUNTIME);
+    EXPECT_EQ(g_exchangeCallCount, 2U);
+    EXPECT_EQ(g_firstExchangeMode, ACL_MODEL_RI_CAPTURE_MODE_RELAXED);
+    EXPECT_EQ(g_secondExchangeMode, ACL_MODEL_RI_CAPTURE_MODE_GLOBAL);
+}
+
+TEST_F(AdapterRtsTest, HrtMemset_return_ok)
+{
+    // Given
+    MOCKER(aclmdlRICaptureThreadExchangeMode).expects(exactly(2)).will(returnValue(0));
+    MOCKER(aclrtMemset).expects(once()).with(mockcpp::any(), eq(128), eq(0), eq(64)).will(returnValue(0));
+    // then
+    EXPECT_EQ(HrtMemset(nullptr, 128, 64), HCCL_SUCCESS);
+}
+
+TEST_F(AdapterRtsTest, HrtMemset_return_nok)
+{
+    // Given
+    MOCKER(aclmdlRICaptureThreadExchangeMode).expects(exactly(2)).will(returnValue(0));
+    MOCKER(aclrtMemset).expects(once()).with(mockcpp::any(), eq(128), eq(0), eq(64)).will(returnValue(1));
+    // then
+    EXPECT_EQ(HrtMemset(nullptr, 128, 64), HCCL_E_RUNTIME);
 }
 
 TEST_F(AdapterRtsTest, HrtIpcSetMemoryName_return_nok)

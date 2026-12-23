@@ -149,6 +149,12 @@ HcclResult HrtMemset(void* dst, uint64_t destMax, uint64_t count)
     return HCCL_SUCCESS;
 }
 
+HcclResult HrtMemsetWithValue(void* dst, uint64_t destMax, uint64_t count, int value)
+{
+    memset(dst, value, count);
+    return HCCL_SUCCESS;
+}
+
 HcclResult HrtMemcpy(void* dst, uint64_t destMax, const void* src, uint64_t count, rtMemcpyKind_t kind)
 {
     (void)kind;
