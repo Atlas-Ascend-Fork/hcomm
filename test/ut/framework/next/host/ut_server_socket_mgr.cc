@@ -40,6 +40,22 @@ protected:
     }
 };
 
+TEST_F(ServerSocketMgrTest, Ut_When_FixedPortListenThrow_Expect_ReturnInternal)
+{
+    using ListenFp = void (Hccl::Socket::*)();
+    Hccl::IpAddress ipAddr("9.9.9.52");
+    Hccl::Socket socket(
+        nullptr, ipAddr, 60042, ipAddr, "server", Hccl::SocketRole::SERVER, Hccl::NicType::HOST_NIC_TYPE);
+    uint32_t actualPort = 60042;
+    uint32_t outPort = 0;
+    MOCKER_CPP_VIRTUAL(socket, &Hccl::Socket::Listen, ListenFp).stubs().will(throws(Hccl::SocketException("ut")));
+
+    HcclResult ret = GetServerSocketMgr().ListenSocketIfNeeded(&socket, false, actualPort, &outPort);
+    EXPECT_EQ(ret, HCCL_E_INTERNAL);
+    EXPECT_EQ(outPort, 0u);
+    socket.isDestroyed = true;
+}
+
 TEST_F(ServerSocketMgrTest, Ut_When_Device_Socket_Listen_Expect_SUCCESS)
 {
     Hccl::IpAddress ipAddr("1.0.0.0");

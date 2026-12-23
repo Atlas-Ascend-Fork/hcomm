@@ -196,7 +196,15 @@ HcclResult ServerSocketMgr::ListenSocketIfNeeded(
         HCCL_INFO("[ServerSocketMgr][%s] port[%u] has been listen", __func__, actualPort);
         return HCCL_SUCCESS;
     }
-    EXCEPTION_CATCH(serverSocket->Listen(), return HCCL_E_INTERNAL);
+    try {
+        serverSocket->Listen();
+    } catch (const std::exception& e) {
+        HCCL_ERROR(
+            "[ServerSocketMgr][%s] Local %s listen the port %u failed, maybe other process be listen it, exception "
+            "caught:%s",
+            __func__, serverSocket->Describe().c_str(), actualPort, e.what());
+        return HCCL_E_INTERNAL;
+    }
     return HCCL_SUCCESS;
 }
 
