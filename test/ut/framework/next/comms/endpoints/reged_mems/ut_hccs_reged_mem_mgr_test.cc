@@ -11,9 +11,11 @@
 #include "gtest/gtest.h"
 #include <mockcpp/mockcpp.hpp>
 #include <algorithm>
+#include <atomic>
 #include <sstream>
 #include <string>
 #include <memory>
+#include <thread>
 #include <vector>
 
 #include "hccl_network.h"
@@ -925,4 +927,116 @@ TEST_F(HccsRegedMemMgrTest, ut_HccsRegedMemMgr_When_OverUnimportThenReimport_Exp
     ASSERT_EQ(mgr.MemoryUnimport(memDesc, descLen), HCCL_SUCCESS);
     EXPECT_EQ(GetRef(mgr.remoteIpcRmaBufferMgr_, key), 0u);
     EXPECT_EQ(mgr.MemoryUnimport(memDesc, descLen), HCCL_E_NOT_FOUND);
+}
+
+// netDevCtx_ 为空时 GetAllMemHandles 不得访问空指针，返回空列表
+TEST_F(HccsRegedMemMgrTest, ut_HccsRegedMemMgr_When_NetDevCtxNull_Expect_GetAllMemHandlesSafe)
+{
+    HccsRegedMemMgr mgr(nullptr);
+
+    void* handles = reinterpret_cast<void*>(0x1);
+    uint32_t count = 99U;
+    EXPECT_EQ(mgr.GetAllMemHandles(&handles, &count), HCCL_SUCCESS);
+    EXPECT_EQ(count, 0U);
+    EXPECT_EQ(handles, nullptr);
+}
+
+// 并发探针：三路并发——mgr 注册/注销（持 sharedCtx->mu）与 legacy 直写共享树（不经
+// sharedCtx->mu，模拟 hccl_mem.cc / transport_ipc_mem.cc）同时对 GetLocalIpcRmaBufferEx
+// 与 GetAllMemHandles 发起枚举；在 ASAN 下校验快照遍历与锁内读取不出现悬垂/迭代器失效。
+TEST_F(HccsRegedMemMgrTest, ut_HccsRegedMemMgr_When_ConcurrentRegisterAndEnumerate_Expect_NoCrash)
+{
+    MOCKER_CPP(&hccl::LocalIpcRmaBuffer::Init).stubs().will(returnValue(HCCL_SUCCESS));
+
+    hccl::HcclIpAddress localIp;
+    ASSERT_EQ(localIp.SetReadableAddress("127.0.0.1"), HCCL_SUCCESS);
+    hccl::NetDevContext netCtx;
+    ASSERT_EQ(netCtx.Init(NicType::DEVICE_NIC_TYPE, 0, 0, localIp), HCCL_SUCCESS);
+
+    auto legacyTree = netCtx.GetlocalIpcRmaBufferMgr();
+    ASSERT_NE(legacyTree, nullptr);
+
+    HccsRegedMemMgr mgr(reinterpret_cast<HcclNetDevCtx>(&netCtx));
+
+    constexpr int kIterations = 200;
+    std::atomic<bool> start{false};
+    std::atomic<int> failures{0};
+
+    // 1) mgr 路径写者：RegisterMemory / UnregisterMemory（持 sharedCtx->mu）
+    std::thread writer([&]() {
+        while (!start.load()) {
+        }
+        for (int i = 0; i < kIterations; ++i) {
+            HcommMem mem{};
+            mem.type = CommMemType::COMM_MEM_TYPE_DEVICE;
+            mem.addr
+                = reinterpret_cast<void*>(static_cast<uintptr_t>(0x100000UL + static_cast<uintptr_t>(i) * 0x1000UL));
+            mem.size = 0x1000;
+            void* handle = nullptr;
+            if (mgr.RegisterMemory(&mem, "concurrent", &handle) != HCCL_SUCCESS) {
+                failures.fetch_add(1);
+                continue;
+            }
+            if (mgr.UnregisterMemory(handle) != HCCL_SUCCESS) {
+                failures.fetch_add(1);
+            }
+        }
+    });
+
+    // 2) legacy 路径写者：直接对共享树 Add/Del，不持 sharedCtx->mu（GetLocalIpcRmaBufferEx
+    //    的 ForEach 快照必须能扛住这类并发写，否则裸迭代会迭代器失效）
+    std::thread legacyWriter([&]() {
+        while (!start.load()) {
+        }
+        for (int i = 0; i < kIterations; ++i) {
+            const uintptr_t addr = 0x80000000UL + static_cast<uintptr_t>(i) * 0x2000UL;
+            constexpr u64 kLegacySize = 0x1000;
+            hccl::BufferKey<uintptr_t, u64> key(addr, kLegacySize);
+            std::shared_ptr<hccl::LocalIpcRmaBuffer> buf;
+            try {
+                buf = std::make_shared<hccl::LocalIpcRmaBuffer>(
+                    reinterpret_cast<HcclNetDevCtx>(&netCtx), reinterpret_cast<void*>(addr), kLegacySize,
+                    hccl::RmaMemType::DEVICE);
+            } catch (...) {
+                failures.fetch_add(1);
+                continue;
+            }
+            if (!legacyTree->AddWithoutCheck(key, buf).second) {
+                failures.fetch_add(1);
+                continue;
+            }
+            try {
+                (void)legacyTree->Del(key);
+            } catch (...) {
+                failures.fetch_add(1);
+            }
+        }
+    });
+
+    // 3) 读者：GetAllMemHandles 校验 count 与 handles 的一致性，并并发遍历共享树
+    std::thread reader([&]() {
+        while (!start.load()) {
+        }
+        for (int i = 0; i < kIterations; ++i) {
+            void* handles = nullptr;
+            uint32_t count = 0U;
+            if (mgr.GetAllMemHandles(&handles, &count) != HCCL_SUCCESS) {
+                failures.fetch_add(1);
+                continue;
+            }
+            if ((count == 0U) != (handles == nullptr)) {
+                failures.fetch_add(1);
+            }
+            std::vector<HcclMemEx> localVec;
+            if (mgr.GetLocalIpcRmaBufferEx(localVec) != HCCL_SUCCESS) {
+                failures.fetch_add(1);
+            }
+        }
+    });
+
+    start.store(true);
+    writer.join();
+    legacyWriter.join();
+    reader.join();
+    EXPECT_EQ(failures.load(), 0);
 }

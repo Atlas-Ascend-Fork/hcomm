@@ -481,7 +481,15 @@ HcclResult AicpuTsRoceRegedMemMgr::MemoryUnimport(const void* memDesc, uint32_t 
 HcclResult AicpuTsRoceRegedMemMgr::GetAllMemHandles(void** memHandles, uint32_t* memHandleNum)
 {
     HCCL_INFO("[%s] Begin", __FUNCTION__);
+    CHK_PTR_NULL(memHandles);
     CHK_PTR_NULL(memHandleNum);
+
+    // hcclBufRecords_ 的写入点（TrackRegisteredBuffer/UnregisterMemory）均持 *ctx->mu，
+    // 读取 size()/data() 须持同一把锁，避免并发注册/注销时 vector 重分配与读取竞争。
+    std::unique_lock<std::mutex> phyLocalLock;
+    if (ctx_ != nullptr) {
+        phyLocalLock = std::unique_lock<std::mutex>(*ctx_->mu);
+    }
 
     *memHandleNum = static_cast<uint32_t>(hcclBufRecords_.size());
     if (*memHandleNum == 0U) {

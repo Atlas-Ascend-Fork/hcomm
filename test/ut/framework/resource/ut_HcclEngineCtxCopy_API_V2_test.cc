@@ -95,3 +95,29 @@ TEST_F(HcclEngineCtxCopyV2Test, Ut_HcclEngineCtxCopyV2_When_Overflow_Expect_Retu
     HcclResult destroyResult = HcclEngineCtxDestroy(comm, ctxTag, COMM_ENGINE_CPU);
     EXPECT_EQ(destroyResult, HCCL_SUCCESS);
 }
+
+TEST_F(HcclEngineCtxCopyV2Test, Ut_HcclEngineCtxCopyV2_When_EngineInvalid_Expect_Return_EPARA)
+{
+    unsetenv("HCCL_DFS_CONFIG");
+    std::shared_ptr<hccl::hcclComm> hcclCommPtr;
+    std::shared_ptr<Hccl::RankGraph> rankGraphV2;
+    void* comm;
+    HcclResult ret;
+    SetUpCommAndGraph(hcclCommPtr, rankGraphV2, comm, ret);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    const char* ctxTag = "host_tag";
+    void* ctx = nullptr;
+    uint64_t size = 256;
+
+    HcclResult createResult = HcclEngineCtxCreate(comm, ctxTag, COMM_ENGINE_CPU, size, &ctx);
+    EXPECT_EQ(createResult, HCCL_SUCCESS);
+
+    uint8_t srcBuffer[8] = {0};
+    CommEngine invalidEngine = static_cast<CommEngine>(99);
+    // 基线 V2 路径对非法枚举返回 HCCL_E_NOT_FOUND（查表未命中），入口校验后退一为 HCCL_E_PARA
+    HcclResult copyResult = HcclEngineCtxCopy(comm, invalidEngine, ctxTag, srcBuffer, sizeof(srcBuffer), 0);
+    EXPECT_EQ(copyResult, HCCL_E_PARA);
+
+    HcclResult destroyResult = HcclEngineCtxDestroy(comm, ctxTag, COMM_ENGINE_CPU);
+    EXPECT_EQ(destroyResult, HCCL_SUCCESS);
+}

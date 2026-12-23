@@ -31,6 +31,8 @@ communicator/
 ├── coll_comm_mgr.cc                         # CollCommMgr 实现（多通信域注册表 + 共享资源）
 ├── independent_op.h                         # IndependentOp 类声明
 ├── independent_op.cc                        # IndependentOp 实现（独立算子AICPU通信域公共初始化）
+├── independent_op_context_manager.h         # ContextManager 类声明（通信引擎上下文管理）
+├── independent_op_context_manager.cc        # ContextManager 实现（引擎 ctx 创建/查询/拷贝/销毁 + 互斥保护）
 ├── legacy_op_hcom_info.h                    # legacy ascend910 历史兼容（HcclInfoTag/HcclOpInfoCtx）
 ├── group_schedule_mgr/
 │   ├── group_schedule_mgr.h                 # GroupScheduleMgr 类声明 + thread_local P2P 任务接口
@@ -850,6 +852,16 @@ classDiagram
 | `GetAicpuCommState() / SetAicpuCommState(bool)` | 公有 | 无 / [in] aicpuCommState | `bool` / void | 获取/设置 AICPU 通信域初始化状态（atomic，acquire/release 序） |
 | `GetCommMemMgr() / GetCommEngineResMgr() / GetContextManager() / GetChannelManager()` | 公有内联 | 无 | 引用 | 获取各资源管理器 |
 | `KernelLaunchAicpuCommInit()` | 公有 | 无 | `HcclResult` | 创建局部流（aicpuStreamMode=1），下发 `RunAicpuCommInit` kernel 完成 AICPU 侧通信域公共初始化，同步后上报 kernel 耗时（HcommProfilingReportKernel） |
+
+### ContextManager（independent_op_context_manager.h/.cc）
+
+| 接口 | 类型 | 参数 | 返回值 | 功能说明 |
+|------|------|------|--------|----------|
+| `CreateCommEngineCtx(const std::string&, CommEngine, uint64_t, void**)` | 公有 | [in] tag, [in] engine, [in] size, [out] ctx | `HcclResult` | 按 tag+engine 创建上下文：CPU/CPU_TS/CCU 用 malloc，AICPU/AICPU_TS/AIV 用 hrtMalloc；同 key 重复创建返回 `HCCL_E_PARA`；全程持 `mutex_` |
+| `GetCommEngineCtx(const std::string&, CommEngine, void**, uint64_t*)` | 公有 | [in] tag, [in] engine, [out] ctx, [out] size | `HcclResult` | 查询上下文地址与长度（`mutex_` 内委托 `GetCommEngineCtxNoLock`）；未命中返回 `HCCL_E_PARA` |
+| `CopyCommEngineCtx(const std::string&, CommEngine, const void*, uint64_t, uint64_t)` | 公有 | [in] tag, [in] engine, [in] srcCtx, [in] size, [in] dstCtxOffset | `HcclResult` | 将 srcCtx 拷入目标 ctx 的 `[dstCtxOffset, dstCtxOffset+size)`：持 `mutex_` 完成查表、校验与拷贝；先比偏移再比剩余空间（防 `dstCtxOffset + size` 回绕），越界返回 `HCCL_E_PARA` 且不写入；拷贝复用 `HcommEngineCtxCopy` |
+| `DestroyCommEngineCtx(const std::string&, CommEngine)` | 公有 | [in] tag, [in] engine | `HcclResult` | 释放并移除 ctx（`mutex_` 保护），与 `CopyCommEngineCtx` 互斥 |
+| `GetCommEngineCtxNoLock(...)` | 私有 | 同 `GetCommEngineCtx` | `HcclResult` | 无锁查表实现，仅供已持 `mutex_` 的成员调用 |
 
 ### GroupScheduleMgr 及全局 P2P 接口
 

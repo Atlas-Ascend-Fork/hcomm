@@ -12,7 +12,9 @@
 #include <mockcpp/mockcpp.hpp>
 #include <securec.h>
 #include <algorithm>
+#include <atomic>
 #include <string>
+#include <thread>
 #include <vector>
 #include <memory>
 
@@ -473,4 +475,70 @@ TEST_F(AicpuTsRoceRegedMemMgrTest, Ut_GetAllMemHandles_When_RecordsExist_Expect_
     EXPECT_EQ(memMgr.UnregisterMemory(h2), HCCL_SUCCESS);
     EXPECT_EQ(memMgr.GetAllMemHandles(&handles, &count), HCCL_SUCCESS);
     EXPECT_EQ(count, 0U);
+}
+
+// GetAllMemHandles: memHandles 为空返回 E_PTR
+TEST_F(AicpuTsRoceRegedMemMgrTest, Ut_GetAllMemHandles_When_HandlesOutNull_Returns_E_PTR)
+{
+    AicpuTsRoceRegedMemMgr mgr(nullptr, nullptr);
+    uint32_t count = 0U;
+    EXPECT_EQ(mgr.GetAllMemHandles(nullptr, &count), HCCL_E_PTR);
+}
+
+// 并发探针：注册/注销与 GetAllMemHandles 并发执行，校验 count 与 handles 一致
+TEST_F(AicpuTsRoceRegedMemMgrTest, Ut_GetAllMemHandles_When_ConcurrentRegister_Expect_NoCrash)
+{
+    MOCKER_CPP(&hccl::LocalRdmaRmaBuffer::Init).stubs().will(returnValue(HCCL_SUCCESS));
+
+    hccl::HcclIpAddress localIp;
+    ASSERT_EQ(localIp.SetReadableAddress("127.0.0.1"), HCCL_SUCCESS);
+    hccl::NetDevContext netCtx;
+    ASSERT_EQ(netCtx.Init(NicType::DEVICE_NIC_TYPE, 0, 0, localIp), HCCL_SUCCESS);
+
+    AicpuTsRoceRegedMemMgr memMgr(reinterpret_cast<HcclNetDev>(&netCtx), nullptr);
+
+    constexpr int kIterations = 200;
+    std::atomic<bool> start{false};
+    std::atomic<int> failures{0};
+
+    std::thread writer([&]() {
+        while (!start.load()) {
+        }
+        for (int i = 0; i < kIterations; ++i) {
+            HcommMem mem{};
+            mem.addr
+                = reinterpret_cast<void*>(static_cast<uintptr_t>(0x200000UL + static_cast<uintptr_t>(i) * 0x1000UL));
+            mem.size = 0x1000;
+            mem.type = COMM_MEM_TYPE_DEVICE;
+            void* handle = nullptr;
+            if (memMgr.RegisterMemory(&mem, "concurrent", &handle) != HCCL_SUCCESS) {
+                failures.fetch_add(1);
+                continue;
+            }
+            if (memMgr.UnregisterMemory(handle) != HCCL_SUCCESS) {
+                failures.fetch_add(1);
+            }
+        }
+    });
+
+    std::thread reader([&]() {
+        while (!start.load()) {
+        }
+        for (int i = 0; i < kIterations; ++i) {
+            void* handles = nullptr;
+            uint32_t count = 0U;
+            if (memMgr.GetAllMemHandles(&handles, &count) != HCCL_SUCCESS) {
+                failures.fetch_add(1);
+                continue;
+            }
+            if ((count == 0U) != (handles == nullptr)) {
+                failures.fetch_add(1);
+            }
+        }
+    });
+
+    start.store(true);
+    writer.join();
+    reader.join();
+    EXPECT_EQ(failures.load(), 0);
 }

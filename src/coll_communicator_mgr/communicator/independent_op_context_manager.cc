@@ -12,6 +12,7 @@
 #include "log.h"
 #include "adapter_rts_common.h"
 #include "common/comm_engine_utils_pub.h"
+#include "comm_engine/engine_ctx/engine_ctx_pub.h"
 
 namespace hccl {
 ContextManager::ContextManager() {}
@@ -64,9 +65,8 @@ HcclResult ContextManager::CreateCommEngineCtx(const std::string& tag, CommEngin
     return HCCL_SUCCESS;
 }
 
-HcclResult ContextManager::GetCommEngineCtx(const std::string& tag, CommEngine engine, void** ctx, uint64_t* size)
+HcclResult ContextManager::GetCommEngineCtxNoLock(const std::string& tag, CommEngine engine, void** ctx, uint64_t* size)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
     // Ctx未创建返回
     if (contextMap_.find(tag) == contextMap_.end()) {
         HCCL_INFO("[%s] not exist a context with tag[%s]", __func__, tag.c_str());
@@ -89,26 +89,34 @@ HcclResult ContextManager::GetCommEngineCtx(const std::string& tag, CommEngine e
     return HCCL_SUCCESS;
 }
 
+HcclResult ContextManager::GetCommEngineCtx(const std::string& tag, CommEngine engine, void** ctx, uint64_t* size)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return GetCommEngineCtxNoLock(tag, engine, ctx, size);
+}
+
 HcclResult ContextManager::CopyCommEngineCtx(
     const std::string& tag, CommEngine engine, const void* srcCtx, uint64_t size, uint64_t dstCtxOffset)
 {
-    void* dstCtx;
+    CHK_PTR_NULL(srcCtx);
+    // 持锁完成“查 ctx 信息 + 边界校验 + 拷贝”：避免并发 DestroyCommEngineCtx 释放 dstCtx 后仍被写入
+    std::lock_guard<std::mutex> lock(mutex_);
+    void* dstCtx = nullptr;
     uint64_t dstSize = 0;
-    if (engine == COMM_ENGINE_AICPU_TS || engine == COMM_ENGINE_AICPU || engine == COMM_ENGINE_AIV) {
-        CHK_RET(GetCommEngineCtx(tag, engine, &dstCtx, &dstSize));
-        // 从Host内存拷贝到Device Context内存上
-        CHK_RET(hrtMemSyncCopy(
-            static_cast<uint8_t*>(dstCtx) + dstCtxOffset, size, srcCtx, size,
-            HcclRtMemcpyKind::HCCL_RT_MEMCPY_KIND_HOST_TO_DEVICE));
-    } else if (engine == COMM_ENGINE_CPU || engine == COMM_ENGINE_CPU_TS || engine == COMM_ENGINE_CCU) {
-        CHK_RET(GetCommEngineCtx(tag, engine, &dstCtx, &dstSize));
-        (void)memcpy_s(static_cast<uint8_t*>(dstCtx) + dstCtxOffset, size, srcCtx, size);
-    } else {
+    CHK_RET(GetCommEngineCtxNoLock(tag, engine, &dstCtx, &dstSize));
+    // 写区间必须落在 ctx 实际长度内：先比偏移、再比剩余空间，避免 dstCtxOffset + size 回绕
+    CHK_PRT_RET(
+        dstCtxOffset > dstSize || size > dstSize - dstCtxOffset,
         HCCL_ERROR(
-            "[%s]copy engine ctx failed, Unsupported engine[%s], tag[%s]", __func__,
-            GetEnumToString(GetCommEngineStatusStrMap(), engine).c_str(), tag.c_str());
-        return HCCL_E_PARA;
-    }
+            "[%s]copy engine ctx failed: dst range out of buffer. tag[%s], engine[%s], dstSize[%llu], "
+            "dstCtxOffset[%llu], copySize[%llu]",
+            __func__, tag.c_str(), GetEnumToString(GetCommEngineStatusStrMap(), engine).c_str(),
+            static_cast<unsigned long long>(dstSize), static_cast<unsigned long long>(dstCtxOffset),
+            static_cast<unsigned long long>(size)),
+        HCCL_E_PARA);
+    // 与 V2 路径 EngineCtxs::CopyCommEngineCtx 复用同一个拷贝原语，避免两侧语义漂移
+    CHK_RET(static_cast<HcclResult>(
+        HcommEngineCtxCopy(engine, static_cast<uint8_t*>(dstCtx) + dstCtxOffset, srcCtx, size)));
     HCCL_INFO(
         "[%s]copy engine ctx success, tag[%s], engine[%s]", __func__, tag.c_str(),
         GetEnumToString(GetCommEngineStatusStrMap(), engine).c_str());

@@ -17,6 +17,7 @@ set(src_to_test_list
     ut_HcclEngineCtxDestroy_API_test.cc
     ut_HcclEngineCtxGet_API_test.cc
     ut_HcclEngineCtxCreate_API_test.cc
+    ut_HcclEngineCtxCopy_API_test.cc
     ut_HcclCreateOpResCtx_API_test.cc
     ut_HcclGetRemoteIpcHcclBuf_API_test.cc
     ut_HcclOpArgs_size_check.cc

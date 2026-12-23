@@ -14,6 +14,7 @@
 #include "log.h"
 #include "hccl_comm_pub.h"
 #include "independent_op.h"
+#include "hccl_independent_common.h"
 #include <string>
 #include "param_check_pub.h"
 #include "common/comm_engine_utils_pub.h"
@@ -139,6 +140,12 @@ HcclResult HcclEngineCtxCopy(
 {
     CHK_PTR_NULL(comm);
     CHK_PTR_NULL(srcCtx);
+    // engine 枚举先于下游查表拦截，与 thread_c_adpt.cc 的入口校验保持一致
+    CHK_PRT_RET(
+        !IsValidCommEngine(engine),
+        HCCL_ERROR(
+            "[%s] commEngine[%s] is invalid", __func__, GetEnumToString(GetCommEngineStatusStrMap(), engine).c_str()),
+        HCCL_E_PARA);
     const char* ctxTagTmp = (ctxTag == nullptr) ? COMM_RESERVE_CTX_TAG : ctxTag;
     CHK_PRT_RET(
         strlen(ctxTagTmp) > HCCL_RES_TAG_MAX_LEN,

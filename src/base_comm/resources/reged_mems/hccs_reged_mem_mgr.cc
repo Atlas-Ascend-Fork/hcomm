@@ -803,6 +803,17 @@ HcclResult HccsRegedMemMgr::GetAllMemHandles(void** memHandles, uint32_t* memHan
     HCCL_INFO("[%s] Begin", __FUNCTION__);
     CHK_PTR_NULL(memHandles);
     CHK_PTR_NULL(memHandleNum);
+    // 记录表在注册/注销路径下由 sharedCtx->mu 保护，读取前需持同一把锁，
+    // 否则会与 push_back/erase 竞争（vector 重分配导致 data() 悬垂）。
+    // 返回 mgr 内部存储裸指针，仅可同步立即消费，不得保存或跨越后续注册/注销使用。
+    NetDevContext* netDevCtx = (netDevCtx_ == nullptr) ? nullptr : static_cast<NetDevContext*>(netDevCtx_);
+    std::shared_ptr<LocalIpcRmaBufferMgr> localIpcRmaBufferMgr
+        = (netDevCtx == nullptr) ? nullptr : netDevCtx->GetlocalIpcRmaBufferMgr();
+    std::shared_ptr<HccsSharedTreeCtx> sharedCtx = EnsureSharedCtx(localIpcRmaBufferMgr);
+    std::unique_lock<std::mutex> treeLock;
+    if (sharedCtx != nullptr) {
+        treeLock = std::unique_lock<std::mutex>(sharedCtx->mu);
+    }
     *memHandleNum = static_cast<uint32_t>(handlesRecords_.size());
     *memHandles = handlesRecords_.empty() ? nullptr : static_cast<void*>(handlesRecords_.data());
     HCCL_INFO("[HccsRegedMemMgr][GetAllMemHandles] memHandleNum[%u]", *memHandleNum);
@@ -861,9 +872,15 @@ HcclResult HccsRegedMemMgr::GetLocalIpcRmaBufferEx(std::vector<HcclMemEx>& local
         treeLock = std::unique_lock<std::mutex>(sharedCtx->mu);
     }
 
+    // 该树还会被 legacy 单边接口（hccl_mem.cc / transport_ipc_mem.cc）直接 Add/Del，它们不持 sharedCtx->mu；
+    // 仅靠上述实例锁不能防迭代器失效，故在树自身的读锁内（ForEach）取 shared_ptr 快照再遍历。
+    std::vector<std::shared_ptr<hccl::LocalIpcRmaBuffer>> localIpcRmaBuffers;
+    localIpcRmaBufferMgr->ForEach([&localIpcRmaBuffers](const auto&, const auto& localIpcRmaBuffer) {
+        localIpcRmaBuffers.emplace_back(localIpcRmaBuffer);
+    });
+
     HcclMemEx mem;
-    for (auto it = localIpcRmaBufferMgr->Begin(); it != localIpcRmaBufferMgr->End();) {
-        const std::shared_ptr<hccl::LocalIpcRmaBuffer>& localIpcRmaBuffer = it->second.buffer;
+    for (const auto& localIpcRmaBuffer : localIpcRmaBuffers) {
         mem.addr = localIpcRmaBuffer->GetAddr();
         mem.size = localIpcRmaBuffer->GetSize();
         mem.type = localIpcRmaBuffer->GetMemType() == RmaMemType::DEVICE ? HcclMemType::HCCL_MEM_TYPE_DEVICE :
@@ -873,7 +890,6 @@ HcclResult HccsRegedMemMgr::GetLocalIpcRmaBufferEx(std::vector<HcclMemEx>& local
         HCCL_INFO(
             "[HccsRegedMemMgr][GetLocalIpcRmaBufferEx]local addr:%p, size[%lu], type[%u], devAddr[%p]", mem.addr,
             mem.size, static_cast<u32>(mem.type), mem.devAddr);
-        it = localIpcRmaBufferMgr->Next(it);
     }
     return HCCL_SUCCESS;
 }

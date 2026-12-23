@@ -31,6 +31,8 @@ communicator/
 ├── coll_comm_mgr.cc                         # CollCommMgr implementation (multi-domain registry + shared resources)
 ├── independent_op.h                         # IndependentOp class declaration
 ├── independent_op.cc                        # IndependentOp implementation (common init of the independent op AICPU communication domain)
+├── independent_op_context_manager.h         # ContextManager class declaration (communication engine context management)
+├── independent_op_context_manager.cc        # ContextManager implementation (engine ctx create/get/copy/destroy + mutex protection)
 ├── legacy_op_hcom_info.h                    # legacy ascend910 historical compatibility (HcclInfoTag/HcclOpInfoCtx)
 ├── group_schedule_mgr/
 │   ├── group_schedule_mgr.h                 # GroupScheduleMgr class declaration + thread_local P2P task interfaces
@@ -850,6 +852,16 @@ classDiagram
 | `GetAicpuCommState() / SetAicpuCommState(bool)` | Public | None / [in] aicpuCommState | `bool` / void | Gets/sets the AICPU communication domain initialization state (atomic, acquire/release ordering) |
 | `GetCommMemMgr() / GetCommEngineResMgr() / GetContextManager() / GetChannelManager()` | Public inline | None | Reference | Gets each resource manager |
 | `KernelLaunchAicpuCommInit()` | Public | None | `HcclResult` | Creates a local stream (aicpuStreamMode=1), dispatches the `RunAicpuCommInit` kernel to complete the common initialization of the AICPU-side communication domain, and reports the kernel duration after synchronization (HcommProfilingReportKernel) |
+
+### ContextManager (independent_op_context_manager.h/.cc)
+
+| Interface | Type | Parameters | Return | Description |
+|------|------|------|--------|----------|
+| `CreateCommEngineCtx(const std::string&, CommEngine, uint64_t, void**)` | Public | [in] tag, [in] engine, [in] size, [out] ctx | `HcclResult` | Creates a context by tag+engine: malloc for CPU/CPU_TS/CCU, hrtMalloc for AICPU/AICPU_TS/AIV; creating the same key twice returns `HCCL_E_PARA`; holds `mutex_` throughout |
+| `GetCommEngineCtx(const std::string&, CommEngine, void**, uint64_t*)` | Public | [in] tag, [in] engine, [out] ctx, [out] size | `HcclResult` | Queries the context address and size (delegates to `GetCommEngineCtxNoLock` under `mutex_`); returns `HCCL_E_PARA` when not found |
+| `CopyCommEngineCtx(const std::string&, CommEngine, const void*, uint64_t, uint64_t)` | Public | [in] tag, [in] engine, [in] srcCtx, [in] size, [in] dstCtxOffset | `HcclResult` | Copies srcCtx into the target ctx range `[dstCtxOffset, dstCtxOffset+size)`: lookup, bounds check and copy are all done under `mutex_`; compares offset first and then the remaining space (prevents `dstCtxOffset + size` wraparound), out-of-range returns `HCCL_E_PARA` without writing; copy reuses `HcommEngineCtxCopy` |
+| `DestroyCommEngineCtx(const std::string&, CommEngine)` | Public | [in] tag, [in] engine | `HcclResult` | Frees and removes the ctx (under `mutex_`), mutually exclusive with `CopyCommEngineCtx` |
+| `GetCommEngineCtxNoLock(...)` | Private | Same as `GetCommEngineCtx` | `HcclResult` | Lock-free lookup used only by members that already hold `mutex_` |
 
 ### GroupScheduleMgr and Global P2P Interfaces
 
