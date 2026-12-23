@@ -647,6 +647,86 @@ TEST_F(AicpuTsUboeChannelTest, Ut_H2DResPack_RoundTrip_EntityResourcesBuildParse
     delete fakeSock;
 }
 
+TEST_F(AicpuTsUboeChannelTest, Ut_BuildDeviceEntity_ShareSqContextWithPiCi)
+{
+    FakeEndpoint fe;
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(&fe);
+    auto fakeSock = new FakeSocket();
+    HcommChannelDesc desc = MakeFakeChannelDesc(fakeSock);
+    desc.remoteEndpoint.protocol = COMM_PROTOCOL_UBOE;
+
+    AicpuTsUboeChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+    ch.channelStatus_ = ChannelStatus::READY;
+    ch.local_.notifyNum = 1;
+    ch.bufferNum_ = 1;
+    ch.connNum_ = 1;
+    ch.devEpMemTablePtr_ = 0x5A5A0000ULL;
+
+    auto notifyUptr = std::make_unique<Hccl::FakeUbLocalNotify>(fe.GetRdmaHandle(), true);
+    Hccl::UbLocalNotify* rawNotify = notifyUptr.get();
+    ch.local_.notifies.push_back(std::move(notifyUptr));
+    ch.local_.commonRes.notifyVec.push_back(rawNotify);
+
+    auto buffer = std::make_shared<Hccl::Buffer>(0x100, 0x100);
+    auto locUbRmaBufPtr = std::make_unique<Hccl::FakeLocalUbRmaBuffer>(buffer, fe.GetRdmaHandle());
+    ch.local_.commonRes.bufferVec.push_back(locUbRmaBufPtr.get());
+
+    auto uboeConn = std::make_unique<Hccl::FakeDevUbUboeConnection>(
+        fe.GetRdmaHandle(), Hccl::IpAddress("127.0.0.1"), Hccl::IpAddress("127.0.0.2"), Hccl::OpMode::OPBASE, true,
+        Hccl::HrtUbJfcMode::STARS_POLL, Hccl::IpAddress("127.0.0.1"), Hccl::IpAddress("127.0.0.2"));
+    ch.local_.commonRes.connVec.push_back(uboeConn.get());
+    ch.connections_.push_back(std::move(uboeConn));
+
+    ch.rmtNotifyVec_.push_back(std::make_unique<Hccl::RemoteUbRmaBuffer>(fe.GetRdmaHandle()));
+    ch.rmtBufferVec_.push_back(std::make_unique<Hccl::RemoteUbRmaBuffer>(fe.GetRdmaHandle()));
+
+    using DeviceMemAllocRetByValue = hccl::DeviceMem (*)(u64, bool);
+    mockcpp::mockAPI<DeviceMemAllocRetByValue>::get(
+        "hccl::DeviceMem::alloc", "BuildDeviceEntity_DeviceMem_alloc_by_value",
+        static_cast<DeviceMemAllocRetByValue>(&hccl::DeviceMem::alloc))
+        .stubs()
+        .will(invoke(+[](u64 size, bool) {
+            void* ptr = std::malloc(static_cast<size_t>(size));
+            return hccl::DeviceMem(ptr, size, false);
+        }));
+    MOCKER(hrtMemSyncCopy)
+        .stubs()
+        .will(invoke(+[](void* dst, uint64_t, const void* src, uint64_t count, HcclRtMemcpyKind) {
+            (void)std::memcpy(dst, src, count);
+            return HCCL_SUCCESS;
+        }));
+    std::vector<char> packedUniqueId;
+    ASSERT_EQ(ch.GetUniqueIdV2(packedUniqueId), HCCL_SUCCESS);
+    Hccl::BinaryStream packStream;
+    packStream << packedUniqueId;
+    Hccl::ModuleData module{};
+    packStream.Dump(module.data);
+    std::vector<Hccl::ModuleData> modules(Hccl::AicpuResMgrType::STREAM + 1U);
+    modules[Hccl::AicpuResMgrType::STREAM] = module;
+    MOCKER_CPP(&Hccl::AicpuResPackageHelper::ParsePackedData).stubs().with(mockcpp::any()).will(returnValue(modules));
+
+    ASSERT_EQ(ch.EnsureSqContextDevAddr(), HCCL_SUCCESS);
+    const uint64_t piCiAddr = ch.GetSqContextDevAddr();
+    ASSERT_NE(piCiAddr, 0ULL);
+
+    ChannelHandle entityHandle = 0;
+    ASSERT_EQ(ch.BuildDeviceEntity(static_cast<ChannelHandle>(0x1), entityHandle), HCCL_SUCCESS);
+    ASSERT_NE(entityHandle, 0U);
+
+    const auto* entity = reinterpret_cast<const ChannelEntity*>(entityHandle);
+    EXPECT_EQ(entity->protocol, COMM_PROTOCOL_UBOE);
+    EXPECT_EQ(entity->sqNum, 1U);
+    EXPECT_EQ(reinterpret_cast<uint64_t>(entity->sqContextAddr), piCiAddr);
+    EXPECT_EQ(ch.GetSqContextDevAddr(), piCiAddr);
+
+    // 已发布后重复 Build 直接复用同一实体，不重新分配
+    ChannelHandle cachedHandle = 0;
+    ASSERT_EQ(ch.BuildDeviceEntity(static_cast<ChannelHandle>(0x1), cachedHandle), HCCL_SUCCESS);
+    EXPECT_EQ(cachedHandle, entityHandle);
+
+    delete fakeSock;
+}
+
 TEST_F(AicpuTsUboeChannelTest, Ut_GetChannelKind_Returns_AICPU_TS_UBOE)
 {
     HcommChannelDesc desc{};
@@ -1263,16 +1343,22 @@ hccl::DeviceMem UboeEnsureAllocCounting(u64 size, bool)
 }
 } // namespace
 
-TEST_F(AicpuTsUboeChannelTest, Ut_EnsureSqContextDevAddr_When_ConnectionsEmpty_Expect_SuccessWithoutAlloc)
+TEST_F(AicpuTsUboeChannelTest, Ut_EnsureSqContextDevAddr_When_ConnectionsEmpty_Expect_StillAlloc)
 {
     HcommChannelDesc desc{};
     EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
     AicpuTsUboeChannel ch(ep, desc, COMM_ENGINE_RESERVED);
 
+    using DeviceMemAllocRetByValue = hccl::DeviceMem (*)(u64, bool);
+    mockcpp::mockAPI<DeviceMemAllocRetByValue>::get(
+        "hccl::DeviceMem::alloc", "UboeEnsure_DeviceMem_alloc_no_conn",
+        static_cast<DeviceMemAllocRetByValue>(&hccl::DeviceMem::alloc))
+        .stubs()
+        .will(invoke(UboeEnsureAllocCounting));
     g_uboeEnsureAllocCalls = 0;
     EXPECT_EQ(ch.EnsureSqContextDevAddr(), HCCL_SUCCESS);
-    EXPECT_EQ(ch.GetSqContextDevAddr(), 0U);
-    EXPECT_EQ(g_uboeEnsureAllocCalls, 0U);
+    EXPECT_NE(ch.GetSqContextDevAddr(), 0U);
+    EXPECT_EQ(g_uboeEnsureAllocCalls, 1U);
 }
 
 TEST_F(AicpuTsUboeChannelTest, Ut_EnsureSqContextDevAddr_When_ConnectionsReady_Expect_AllocFillAndIdempotent)
@@ -1286,13 +1372,6 @@ TEST_F(AicpuTsUboeChannelTest, Ut_EnsureSqContextDevAddr_When_ConnectionsReady_E
     auto conn = std::make_unique<Hccl::DevUbUboeConnection>(
         fe.GetRdmaHandle(), Hccl::IpAddress("127.0.0.1"), Hccl::IpAddress("127.0.0.2"), Hccl::OpMode::OPBASE, true,
         Hccl::HrtUbJfcMode::STARS_POLL, Hccl::IpAddress("127.0.0.1"), Hccl::IpAddress("127.0.0.2"));
-    const uint32_t presetJettyId = 123U;
-    const uint64_t presetSqVa = 0x5678ABCDULL;
-    ASSERT_EQ(
-        conn->SetSharedJettyFields(
-            0, nullptr, presetJettyId, presetSqVa, 0x100, nullptr, 0, 32, 0, Hccl::CqCreateInfo{}, 0, nullptr, nullptr,
-            nullptr, nullptr),
-        HCCL_SUCCESS);
     ch.connections_.push_back(std::move(conn));
 
     using DeviceMemAllocRetByValue = hccl::DeviceMem (*)(u64, bool);
@@ -1312,11 +1391,6 @@ TEST_F(AicpuTsUboeChannelTest, Ut_EnsureSqContextDevAddr_When_ConnectionsReady_E
     EXPECT_EQ(ch.EnsureSqContextDevAddr(), HCCL_SUCCESS);
     EXPECT_NE(ch.GetSqContextDevAddr(), 0U);
     EXPECT_EQ(g_uboeEnsureAllocCalls, 1U);
-
-    const SqContext* staged = reinterpret_cast<const SqContext*>(ch.GetSqContextDevAddr());
-    EXPECT_EQ(staged->type, SQ_CONTEXT_TYPE_UB_JFS);
-    EXPECT_EQ(staged->contextInfo.ubJfs.jfsID, presetJettyId);
-    EXPECT_EQ(staged->contextInfo.ubJfs.sqVa, presetSqVa);
 
     const uint64_t firstAddr = ch.GetSqContextDevAddr();
     EXPECT_EQ(ch.EnsureSqContextDevAddr(), HCCL_SUCCESS);
@@ -1349,31 +1423,4 @@ TEST_F(AicpuTsUboeChannelTest, Ut_EnsureSqContextDevAddr_When_AllocFails_Expect_
     g_uboeEnsureAllocCalls = 0;
     EXPECT_EQ(ch.EnsureSqContextDevAddr(), HCCL_E_MEMORY);
     EXPECT_EQ(ch.GetSqContextDevAddr(), 0U);
-}
-
-TEST_F(AicpuTsUboeChannelTest, Ut_EnsureSqContextDevAddr_When_H2dCopyFails_Expect_ErrorAndAddrZero)
-{
-    FakeEndpoint fe;
-    EndpointHandle ep = reinterpret_cast<EndpointHandle>(&fe);
-    auto fakeSock = std::make_unique<FakeSocket>(Hccl::SocketStatus::OK);
-    HcommChannelDesc desc = MakeFakeChannelDesc(fakeSock.get());
-    AicpuTsUboeChannel ch(ep, desc, COMM_ENGINE_RESERVED);
-
-    auto conn = std::make_unique<Hccl::DevUbUboeConnection>(
-        fe.GetRdmaHandle(), Hccl::IpAddress("127.0.0.1"), Hccl::IpAddress("127.0.0.2"), Hccl::OpMode::OPBASE, true,
-        Hccl::HrtUbJfcMode::STARS_POLL, Hccl::IpAddress("127.0.0.1"), Hccl::IpAddress("127.0.0.2"));
-    ch.connections_.push_back(std::move(conn));
-
-    using DeviceMemAllocRetByValue = hccl::DeviceMem (*)(u64, bool);
-    mockcpp::mockAPI<DeviceMemAllocRetByValue>::get(
-        "hccl::DeviceMem::alloc", "UboeEnsure_DeviceMem_alloc_ok_h2d_fail",
-        static_cast<DeviceMemAllocRetByValue>(&hccl::DeviceMem::alloc))
-        .stubs()
-        .will(invoke(UboeEnsureAllocCounting));
-    MOCKER(hrtMemSyncCopy).stubs().will(returnValue(HCCL_E_INTERNAL));
-
-    g_uboeEnsureAllocCalls = 0;
-    EXPECT_EQ(ch.EnsureSqContextDevAddr(), HCCL_E_INTERNAL);
-    EXPECT_EQ(ch.GetSqContextDevAddr(), 0U);
-    EXPECT_EQ(g_uboeEnsureAllocCalls, 1U);
 }

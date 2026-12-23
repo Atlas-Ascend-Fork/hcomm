@@ -1705,8 +1705,7 @@ HcclResult MyRank::FinalizeChannelsByEngine(
     const ChannelHandle* deviceChannelHandleList, ChannelHandle* channelHandles)
 {
     if (engine == COMM_ENGINE_AICPU || engine == COMM_ENGINE_AICPU_TS) {
-        // 输出 handle = device 句柄（ctx 模式为 ctxPtr）；URMA 通道转换为 ChannelEntity，
-        // 兼容 asc-comm 数据面，其它协议保持 upstream ctx/device 句柄。
+        // 输出 handle = device 句柄（ctx 模式为 ctxPtr）；URMA/PCIE/UBOE/UB_RTP 通道转换为 ChannelEntity，
         CHK_SAFETY_FUNC_RET(memcpy_s(
             channelHandles, channelNum * sizeof(ChannelHandle), deviceChannelHandleList,
             channelNum * sizeof(ChannelHandle)));

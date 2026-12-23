@@ -1200,7 +1200,9 @@ HcclResult ChannelProcess::PreAllocSqContexts(ChannelHandle hostChannelHandle)
     CHK_RET(ChannelGet(hostChannelHandle, &ch));
     CHK_PTR_NULL(ch);
     auto* channel = static_cast<Channel*>(ch);
-    if (channel->GetChannelKind() != HcommChannelKind::AICPU_TS_URMA) {
+    if (channel->GetChannelKind() != HcommChannelKind::AICPU_TS_URMA
+        && channel->GetChannelKind() != HcommChannelKind::AICPU_TS_UBOE
+        && channel->GetChannelKind() != HcommChannelKind::AICPU_TS_UB_RTP) {
         return HCCL_SUCCESS;
     }
     auto* entity = channel->GetChannelEntity();
@@ -1208,7 +1210,6 @@ HcclResult ChannelProcess::PreAllocSqContexts(ChannelHandle hostChannelHandle)
     if (entity->IsDeviceEntityReady()) {
         return HCCL_SUCCESS;
     }
-    // URMA 预分配也走 Ensure 接口，不再按类型直达。
     return channel->EnsureSqContextDevAddr();
 }
 
@@ -1218,6 +1219,8 @@ HcclResult ChannelProcess::ChannelIsAicpuTsEntity(ChannelHandle channelHandle, b
     return WithChannelByHandleLocked(channelHandle, [&isAicpuTsEntity](Channel& channel) -> HcclResult {
         // 锁内查询，避免 destroy 并发释放
         isAicpuTsEntity = channel.GetChannelKind() == HcommChannelKind::AICPU_TS_URMA
+                          || channel.GetChannelKind() == HcommChannelKind::AICPU_TS_UBOE
+                          || channel.GetChannelKind() == HcommChannelKind::AICPU_TS_UB_RTP
                           || channel.GetChannelKind() == HcommChannelKind::AICPU_TS_PCIE;
         return HcclResult::HCCL_SUCCESS;
     });

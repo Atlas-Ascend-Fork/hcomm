@@ -257,36 +257,19 @@ HcclResult AicpuTsUrmaChannel::H2DResPack(std::vector<char>& buffer)
 
 HcclResult AicpuTsUrmaChannel::BuildDeviceEntity(ChannelHandle compatChannelHandle, ChannelHandle& entityHandle)
 {
-    std::lock_guard<std::mutex> lock(deviceEntityMutex_);
-    if (deviceEntityHandle_ != 0) {
-        entityHandle = deviceEntityHandle_;
-        return HCCL_SUCCESS;
-    }
-
     std::vector<char> packedData;
     CHK_RET(H2DResPack(packedData));
     CHK_RET(entityResources_.Build(
         packedData, GetEngine(), channelDesc_.remoteEndpoint.protocol, compatChannelHandle, entityHandle));
-    deviceEntityHandle_ = entityHandle;
     return HCCL_SUCCESS;
 }
 
 HcclResult AicpuTsUrmaChannel::RefreshDeviceEntity()
 {
-    std::lock_guard<std::mutex> lock(deviceEntityMutex_);
-    if (deviceEntityHandle_ == 0) {
-        HCCL_INFO("[%s::%s] entity is not published, skip refresh.", channelClassName_, __func__);
-        return HCCL_SUCCESS;
-    }
-
     std::vector<char> packedData;
     CHK_RET(H2DResPack(packedData));
 
     CHK_RET(entityResources_.Refresh(packedData, GetEngine(), channelDesc_.remoteEndpoint.protocol));
-    HCCL_INFO(
-        "[%s] refresh published entity done, entity[0x%llx], sqContexts[0x%llx].", __func__,
-        static_cast<unsigned long long>(ReinterpretAs<uintptr_t>(deviceEntityHandle_)),
-        static_cast<unsigned long long>(entityResources_.GetSqContextsDevAddr()));
     return HCCL_SUCCESS;
 }
 

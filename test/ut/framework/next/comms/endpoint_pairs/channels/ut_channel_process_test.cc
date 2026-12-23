@@ -17,6 +17,8 @@
 #include "aiv_urma_channel.h"
 #include "aiv_roce_host_loc_channel.h"
 #include "aicpu_ts_channel_entity.h"
+#include "aicpu_ts_uboe_channel.h"
+#include "aicpu_ts_uboe_ub_rtp_channel_helper.h"
 #include "aicpu_ts_urma_channel.h"
 #include "aiv_channel_entity.h"
 #include "launch_aicpu.h"
@@ -968,7 +970,9 @@ public:
 
     void SetStatus(hcomm::ChannelStatus s) { fakeStatus_ = s; }
     void SetDesc(const HcommChannelDesc& d) { desc_ = d; }
+    void SetChannelKind(hcomm::HcommChannelKind kind) { channelKind_ = kind; }
     void SetCtxPtrForTest(void* ctxPtr) { ctxPtr_ = ctxPtr; }
+    uint32_t GetEnsureSqContextCalls() const { return ensureSqContextCalls_; }
 
     HcclResult GetNotifyNum(uint32_t* notifyNum) const override { return HCCL_SUCCESS; }
     HcclResult GetRemoteMems(uint32_t* memNum, CommMem** remoteMem, char*** memInfos) override { return HCCL_SUCCESS; }
@@ -985,6 +989,11 @@ public:
     HcclResult Write(void* dst, const void* src, uint64_t len) override { return HCCL_SUCCESS; }
     HcclResult Read(void* dst, const void* src, uint64_t len) override { return HCCL_SUCCESS; }
     HcclResult ChannelFence() override { return HCCL_SUCCESS; }
+    HcclResult EnsureSqContextDevAddr() override
+    {
+        ++ensureSqContextCalls_;
+        return HCCL_SUCCESS;
+    }
 
     // 数据面实体窄接口：fake 自身充当实体，Set/IsDeviceEntityReady 用例调用走实体接口
     hcomm::IChannelEntity* GetChannelEntity() override { return this; }
@@ -997,6 +1006,7 @@ private:
     hcomm::ChannelStatus fakeStatus_{hcomm::ChannelStatus::INIT};
     HcommChannelDesc desc_{};
     bool deviceEntityReady_{false};
+    uint32_t ensureSqContextCalls_{0};
     void* ctxPtr_{nullptr};
 };
 
@@ -1026,6 +1036,7 @@ TEST_F(TestChannelProcess, Ut_HcommChannelBuildDeviceEntity_When_NotAivDirectCha
 {
     MOCKER(hrtGetDevice).stubs().will(returnValue(HCCL_SUCCESS));
     auto ch = std::make_shared<FakeChannel>(COMM_ENGINE_AICPU, hcomm::ChannelStatus::READY);
+    ch->SetChannelKind(hcomm::HcommChannelKind::CPU_ROCE);
     ChannelHandle handle = RegisterFakeChannel(ch);
     uint64_t devEntity = 0;
     // FakeChannel 既非 AivRoceHostLocChannel 也非 AivUrmaChannel → 命中 else 分支返回 E_PARA
@@ -1038,6 +1049,76 @@ TEST_F(TestChannelProcess, Ut_HcommChannelBuildDeviceEntity_When_HandleNotFound_
     ChannelHandle handle = static_cast<ChannelHandle>(0x9999);
     uint64_t devEntity = 0;
     EXPECT_EQ(HcommChannelBuildDeviceEntity(handle, &devEntity), static_cast<HcommResult>(HCCL_E_NOT_FOUND));
+}
+
+// UBOE/UB_RTP 已纳入实体白名单，经统一入口应走到 helper 的 BuildDeviceEntity
+TEST_F(TestChannelProcess, Ut_HcommChannelBuildDeviceEntity_When_Uboe_Expect_DispatchToHelper)
+{
+    MOCKER(hrtGetDevice).stubs().will(returnValue(HCCL_SUCCESS));
+    hcomm::AicpuTsUboeChannel channel(nullptr, HcommChannelDesc{}, COMM_ENGINE_RESERVED);
+    ChannelHandle hostHandle = reinterpret_cast<ChannelHandle>(&channel);
+    ChannelHandle deviceHandle = static_cast<ChannelHandle>(0x5678);
+
+    int32_t deviceId = 0;
+    hcomm::DeviceChannelKey d2hKey{deviceId, deviceHandle};
+    hcomm::DeviceChannelKey h2dKey{deviceId, hostHandle};
+    {
+        std::lock_guard<std::mutex> lock(ChannelRegistry().ChannelMapMtx());
+        ChannelRegistry().ChannelMap().emplace(
+            hostHandle, std::shared_ptr<hcomm::Channel>(&channel, [](hcomm::Channel*) {}));
+        ChannelRegistry().ChannelD2HMap()[d2hKey] = hostHandle;
+        ChannelRegistry().ChannelH2DMap()[h2dKey] = deviceHandle;
+        ChannelRegistry().ChannelDestroyHandleMap()[h2dKey] = deviceHandle;
+    }
+
+    MOCKER_CPP(&hcomm::AicpuTsUboeUbRtpChannelHelper::BuildDeviceEntity)
+        .expects(once())
+        .will(invoke(+[](hcomm::AicpuTsUboeUbRtpChannelHelper*, ChannelHandle, ChannelHandle& out) {
+            out = static_cast<ChannelHandle>(0x9abc);
+            return HCCL_SUCCESS;
+        }));
+
+    uint64_t devEntity = 0;
+    EXPECT_EQ(HcommChannelBuildDeviceEntity(deviceHandle, &devEntity), static_cast<HcommResult>(HCCL_SUCCESS));
+    EXPECT_EQ(devEntity, 0x9abcU);
+
+    std::lock_guard<std::mutex> lock(ChannelRegistry().ChannelMapMtx());
+    ChannelRegistry().ChannelMap().erase(hostHandle);
+    ChannelRegistry().ChannelD2HMap().erase(d2hKey);
+    ChannelRegistry().ChannelH2DMap().erase(h2dKey);
+    ChannelRegistry().ChannelDestroyHandleMap().erase(h2dKey);
+}
+
+TEST_F(TestChannelProcess, Ut_ChannelIsAicpuTsEntity_When_UbFamily_Expect_True)
+{
+    MOCKER(hrtGetDevice).stubs().will(returnValue(HCCL_SUCCESS));
+    auto ch = std::make_shared<FakeChannel>(COMM_ENGINE_AICPU, hcomm::ChannelStatus::READY);
+    ch->SetChannelKind(hcomm::HcommChannelKind::AICPU_TS_UBOE);
+    ChannelHandle handle = RegisterFakeChannel(ch);
+
+    bool isEntity = false;
+    EXPECT_EQ(hcomm::ChannelProcess::ChannelIsAicpuTsEntity(handle, isEntity), HCCL_SUCCESS);
+    EXPECT_TRUE(isEntity);
+}
+
+TEST_F(TestChannelProcess, Ut_PreAllocSqContexts_When_Uboe_Expect_EnsureCalled)
+{
+    auto ch = std::make_shared<FakeChannel>(COMM_ENGINE_AICPU, hcomm::ChannelStatus::READY);
+    ch->SetChannelKind(hcomm::HcommChannelKind::AICPU_TS_UB_RTP);
+    ChannelHandle handle = RegisterFakeChannel(ch);
+
+    EXPECT_EQ(hcomm::ChannelProcess::PreAllocSqContexts(handle), HCCL_SUCCESS);
+    EXPECT_EQ(ch->GetEnsureSqContextCalls(), 1U);
+}
+
+TEST_F(TestChannelProcess, Ut_PreAllocSqContexts_When_KindNotInWhiteList_Expect_EnsureNotCalled)
+{
+    auto ch = std::make_shared<FakeChannel>(COMM_ENGINE_AICPU, hcomm::ChannelStatus::READY);
+    ch->SetChannelKind(hcomm::HcommChannelKind::AICPU_TS_PCIE);
+    ChannelHandle handle = RegisterFakeChannel(ch);
+
+    EXPECT_EQ(hcomm::ChannelProcess::PreAllocSqContexts(handle), HCCL_SUCCESS);
+    EXPECT_EQ(ch->GetEnsureSqContextCalls(), 0U);
 }
 
 // 辅助：注册任意 Channel 子类到全局 map
@@ -1102,7 +1183,11 @@ TEST_F(TestChannelProcess, Ut_HcommChannelBuildDeviceEntity_When_AivUboe_Expect_
 // FakeChannel 同时实现 IAivHostEntitySource：命中 ChannelBuildDeviceEntity 的 AIV 预分配实体分支
 class FakeAivHostChannel : public FakeChannel, public hcomm::IAivHostEntitySource {
 public:
-    FakeAivHostChannel() : FakeChannel(COMM_ENGINE_AIV, hcomm::ChannelStatus::READY) {}
+    FakeAivHostChannel() : FakeChannel(COMM_ENGINE_AIV, hcomm::ChannelStatus::READY)
+    {
+        // AIV host 实体走 ChannelBuildDeviceEntity 的 AIV 分支，不能落入 AICPU TS 实体白名单
+        SetChannelKind(hcomm::HcommChannelKind::AIV_URMA);
+    }
 
     bool IsChannelReady() override { return true; }
     HcclResult GetHostEntityCapacity(

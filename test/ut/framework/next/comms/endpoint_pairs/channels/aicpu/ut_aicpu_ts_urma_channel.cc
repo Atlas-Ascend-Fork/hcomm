@@ -186,65 +186,6 @@ TEST_F(AicpuTsUrmaChannelTest, Ut_Resume_When_ResetLocalNotifiesFailed_Expect_Re
     EXPECT_EQ(ch.Resume(), HCCL_E_INTERNAL);
 }
 
-HcclResult StubAicpuChannelEntityResourcesBuild(
-    AicpuChannelEntityResources*, const std::vector<char>&, CommEngine, CommProtocol, ChannelHandle, ChannelHandle& out)
-{
-    out = static_cast<ChannelHandle>(0x1234U);
-    return HCCL_SUCCESS;
-}
-
-TEST_F(AicpuTsUrmaChannelTest, Ut_BuildDeviceEntity_When_Concurrent_Expect_BuildOnceAndShareHandle)
-{
-    HcommChannelDesc desc{};
-    EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
-    AicpuTsUrmaChannel ch(ep, desc, COMM_ENGINE_RESERVED);
-
-    constexpr ChannelHandle compatHandle = 0x1111U;
-    MOCKER_CPP(&AicpuTsUrmaChannel::H2DResPack, HcclResult(AicpuTsUrmaChannel::*)(std::vector<char>&))
-        .expects(exactly(1))
-        .will(returnValue(HCCL_SUCCESS));
-    MOCKER_CPP(&AicpuChannelEntityResources::Build)
-        .expects(exactly(1))
-        .will(invoke(StubAicpuChannelEntityResourcesBuild));
-
-    // mockcpp 全局 mock 状态非线程安全，子线程不得触发被 mock 的函数：
-    // 先单线程完成首次构建并缓存实体，再并发调用验证缓存命中的一致性。
-    ChannelHandle firstHandle = 0;
-    ASSERT_EQ(ch.BuildDeviceEntity(compatHandle, firstHandle), HCCL_SUCCESS);
-
-    constexpr uint32_t threadNum = 8U;
-    std::array<ChannelHandle, threadNum> handles{};
-    std::array<HcclResult, threadNum> results{};
-    results.fill(HCCL_E_INTERNAL);
-    std::atomic<uint32_t> readyCount{0};
-    std::atomic<bool> startFlag{false};
-    std::vector<std::thread> threads;
-    threads.reserve(threadNum);
-    for (uint32_t i = 0; i < threadNum; ++i) {
-        threads.emplace_back([&ch, &handles, &results, &readyCount, &startFlag, i]() {
-            ++readyCount;
-            while (!startFlag.load()) {
-                std::this_thread::yield();
-            }
-            results[i] = ch.BuildDeviceEntity(0x1234U, handles[i]);
-        });
-    }
-    while (readyCount.load() != threadNum) {
-        std::this_thread::yield();
-    }
-    startFlag.store(true);
-    for (auto& thread : threads) {
-        thread.join();
-    }
-
-    for (uint32_t i = 0; i < threadNum; ++i) {
-        EXPECT_EQ(results[i], HCCL_SUCCESS);
-        EXPECT_EQ(handles[i], handles[0]);
-        EXPECT_EQ(handles[i], static_cast<ChannelHandle>(0x1234U));
-    }
-    EXPECT_EQ(ch.deviceEntityHandle_, firstHandle);
-}
-
 TEST_F(AicpuTsUrmaChannelTest, UT_ParseInputParam_When_ExchangeAllMemsFalse_Expect_FillCommonRes)
 {
     StubEndpointForUrmaChannel endpoint;
@@ -587,7 +528,6 @@ using HrtMemcpyType = HcclResult (*)(void*, uint64_t, const void*, uint64_t, Hcc
 // 已发布态预置：sqContexts/entityMem 为非 owner 占位，旧代 4 张表 owner=true 以便断言提交期释放
 void SetupPublishedEntity(AicpuTsUrmaChannel& ch)
 {
-    ch.deviceEntityHandle_ = static_cast<ChannelHandle>(0x1234U);
     ch.entityResources_.sqContexts_ = DeviceMem(reinterpret_cast<void*>(0x2000U), 64U, false);
     ch.entityResources_.entityMem_ = DeviceMem(reinterpret_cast<void*>(0x2100U), 64U, false);
     ch.entityResources_.localNotifies_ = DeviceMem(reinterpret_cast<void*>(0x3000U), 16U, true);
@@ -604,7 +544,10 @@ TEST_F(AicpuTsUrmaChannelTest, Ut_RefreshDeviceEntity_When_NotPublished_Expect_S
     EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
     AicpuTsUrmaChannel ch(ep, desc, COMM_ENGINE_RESERVED);
 
-    MOCKER_CPP(&AicpuTsUrmaChannel::H2DResPack, HcclResult(AicpuTsUrmaChannel::*)(std::vector<char>&)).expects(never());
+    MOCKER_CPP(&AicpuTsUrmaChannel::H2DResPack, HcclResult(AicpuTsUrmaChannel::*)(std::vector<char>&))
+        .expects(exactly(1))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&AicpuChannelEntityResources::Build).expects(never());
 
     EXPECT_EQ(ch.RefreshDeviceEntity(), HCCL_SUCCESS);
 }
@@ -620,7 +563,7 @@ TEST_F(AicpuTsUrmaChannelTest, Ut_RefreshDeviceEntity_When_PackFail_Expect_Propa
         .will(returnValue(HCCL_E_INTERNAL));
     MOCKER_CPP(&AicpuChannelEntityResources::Build).expects(never());
 
-    ch.deviceEntityHandle_ = static_cast<ChannelHandle>(0x1234U);
+    ch.entityResources_.entityMem_ = DeviceMem(reinterpret_cast<void*>(0x2100U), 64U, false);
     EXPECT_EQ(ch.RefreshDeviceEntity(), HCCL_E_INTERNAL);
 }
 
@@ -637,7 +580,7 @@ TEST_F(AicpuTsUrmaChannelTest, Ut_RefreshDeviceEntity_When_NotPreallocated_Expec
     MOCKER_CPP(&AicpuChannelEntityResources::Build).expects(never());
     MOCKER((Hccl::HrtMemcpy)).stubs().will(invoke(static_cast<HrtMemcpyType>(StubHrtMemcpySequenced)));
 
-    ch.deviceEntityHandle_ = static_cast<ChannelHandle>(0x1234U);
+    ch.entityResources_.entityMem_ = DeviceMem(reinterpret_cast<void*>(0x2100U), 64U, false);
     g_memSyncCallCount = 0U;
     g_memSyncFailAt = 0U;
     g_memSyncCalls.clear();

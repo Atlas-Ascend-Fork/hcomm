@@ -452,6 +452,10 @@ HcclResult AicpuChannelEntityResources::Build(
     const std::vector<char>& packedChannelData, CommEngine engine, CommProtocol protocol, ChannelHandle originHandle,
     ChannelHandle& entityHandle)
 {
+    if (entityMem_) {
+        entityHandle = ReinterpretAs<ChannelHandle>(entityMem_.ptr());
+        return HCCL_SUCCESS;
+    }
     Hccl::AicpuResPackageHelper packageHelper;
     std::vector<Hccl::ModuleData> dataVec = packageHelper.ParsePackedData(packedChannelData);
     CHK_PRT_RET(
@@ -620,11 +624,12 @@ HcclResult AicpuChannelEntityResources::Build(
     entity.sqContextAddr = static_cast<SqContext*>(sqContexts_.ptr());
     entity.cqContextAddr = nullptr;
 
-    entityMem_ = DeviceMem::alloc(sizeof(ChannelEntity));
-    CHK_PRT_RET(!entityMem_, HCCL_ERROR("[%s] alloc device entity failed.", __func__), HCCL_E_MEMORY);
+    DeviceMem entityMem = DeviceMem::alloc(sizeof(ChannelEntity));
+    CHK_PRT_RET(!entityMem, HCCL_ERROR("[%s] alloc device entity failed.", __func__), HCCL_E_MEMORY);
     CHK_RET(hrtMemSyncCopy(
-        entityMem_.ptr(), sizeof(ChannelEntity), &entity, sizeof(ChannelEntity),
+        entityMem.ptr(), sizeof(ChannelEntity), &entity, sizeof(ChannelEntity),
         HcclRtMemcpyKind::HCCL_RT_MEMCPY_KIND_HOST_TO_DEVICE));
+    entityMem_ = std::move(entityMem);
     entityHandle = ReinterpretAs<ChannelHandle>(entityMem_.ptr());
     return HCCL_SUCCESS;
 }
@@ -632,6 +637,10 @@ HcclResult AicpuChannelEntityResources::Build(
 HcclResult AicpuChannelEntityResources::Refresh(
     const std::vector<char>& packedChannelData, CommEngine engine, CommProtocol protocol)
 {
+    if (!entityMem_) {
+        HCCL_INFO("[%s] entity is not published, skip refresh.", __func__);
+        return HCCL_SUCCESS;
+    }
     CHK_PRT_RET(
         !sqContexts_ || !entityMem_,
         HCCL_ERROR(

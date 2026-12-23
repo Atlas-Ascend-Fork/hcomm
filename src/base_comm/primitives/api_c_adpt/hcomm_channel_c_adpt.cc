@@ -28,6 +28,7 @@
 #include "aicpu_ts_channel_entity.h"
 #include "aicpu_ts_urma_channel.h"
 #include "aicpu_ts_p2p_channel.h"
+#include "aicpu_ts_uboe_ub_rtp_channel_helper.h"
 #include "channel_config.h"
 #include "shared_jetty_mgr.h"
 #include "base_comm_node_accessors.h"
@@ -675,6 +676,8 @@ static HcommResult BuildAicpuTsDirectDeviceEntity(ChannelHandle channelHandle, u
     CHK_PTR_NULL(channelPtr);
     auto* channel = static_cast<Channel*>(channelPtr);
     if (channel->GetChannelKind() != HcommChannelKind::AICPU_TS_URMA
+        && channel->GetChannelKind() != HcommChannelKind::AICPU_TS_UBOE
+        && channel->GetChannelKind() != HcommChannelKind::AICPU_TS_UB_RTP
         && channel->GetChannelKind() != HcommChannelKind::AICPU_TS_PCIE) {
         HCCL_ERROR(
             "[%s] unsupported channel kind[%s], handle[0x%llx].", __func__,
@@ -689,6 +692,10 @@ static HcommResult BuildAicpuTsDirectDeviceEntity(ChannelHandle channelHandle, u
     // Entity 的兼容句柄必须是 device 原始通道句柄；外部已发布句柄统一为 ChannelEntity。
     if (channel->GetChannelKind() == HcommChannelKind::AICPU_TS_URMA) {
         CHK_RET(static_cast<AicpuTsUrmaChannel*>(channel)->BuildDeviceEntity(deviceHandle, builtHandle));
+    } else if (
+        channel->GetChannelKind() == HcommChannelKind::AICPU_TS_UBOE
+        || channel->GetChannelKind() == HcommChannelKind::AICPU_TS_UB_RTP) {
+        CHK_RET(static_cast<AicpuTsUboeUbRtpChannelHelper*>(channel)->BuildDeviceEntity(deviceHandle, builtHandle));
     } else {
         CHK_RET(static_cast<AicpuTsP2pChannel*>(channel)->BuildDeviceEntity(deviceHandle, builtHandle));
     }

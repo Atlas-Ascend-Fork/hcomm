@@ -19,6 +19,7 @@
 
 #include "channel.h"
 #include "aicpu_ts_channel_entity.h"
+#include "aicpu_ts_channel_entity_resources.h"
 
 // Orion
 #include "ub_mem_transport.h"
@@ -46,11 +47,12 @@ public:
     HcclResult H2DResPack(std::vector<char>& buffer);
     HcclResult Clean() override;
     HcclResult Resume() override;
+    HcclResult BuildDeviceEntity(ChannelHandle compatChannelHandle, ChannelHandle& entityHandle);
 
     IChannelEntity* GetChannelEntity() override { return &aicpuTsEntity_; }
 
-    HcclResult EnsureSqContextDevAddr() override;
-    uint64_t GetSqContextDevAddr() const override { return sqContextDevAddr_; }
+    HcclResult EnsureSqContextDevAddr() override { return entityResources_.PreAllocSqContexts(); }
+    uint64_t GetSqContextDevAddr() const override { return entityResources_.GetSqContextsDevAddr(); }
 
 protected:
     static constexpr u64 NORMAL_NOTIFY_VAL = 1;
@@ -119,12 +121,9 @@ protected:
 
     DevBaseAttr devBaseAttr_{};
 
-    // pi/ci 绑定用的 SqContext 及其设备地址（Ensure/Clean/建链重建由上层串行保证）。
-    hccl::DeviceMem sqContextMem_{};
-    uint64_t sqContextDevAddr_{0};
-
 private:
     AicpuTsChannelEntity aicpuTsEntity_;
+    AicpuChannelEntityResources entityResources_;
 };
 
 } // namespace hcomm
