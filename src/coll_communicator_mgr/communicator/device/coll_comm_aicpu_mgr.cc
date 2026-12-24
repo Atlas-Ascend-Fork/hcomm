@@ -70,8 +70,8 @@ HcclResult CollCommAicpuMgr::InitComm(CommAicpuParam* commAicpuParam)
 HcclResult CollCommAicpuMgr::AcquireAndCreateComm(const std::string& group, CollCommAicpu** outComm)
 {
     std::unique_lock<std::shared_mutex> rwlock(commMapMutex_);
-    auto iter = commMap_.find(group);
-    if (iter != commMap_.end()) {
+    auto [iter, inserted] = commMap_.try_emplace(group);
+    if (!inserted) {
         // 已存在 — 确保 CollCommAicpu 已创建
         if (iter->second.comm == nullptr) {
             EXCEPTION_CATCH(iter->second.comm = std::make_unique<CollCommAicpu>(), return HCCL_E_PTR);
@@ -81,12 +81,9 @@ HcclResult CollCommAicpuMgr::AcquireAndCreateComm(const std::string& group, Coll
         return HCCL_SUCCESS;
     }
 
-    // 未找到则创建新实例
-    CommEntry entry;
-    EXCEPTION_CATCH(entry.comm = std::make_unique<CollCommAicpu>(), return HCCL_E_PTR);
-
-    *outComm = entry.comm.get();
-    commMap_.insert({group, std::move(entry)});
+    // 未找到则就地创建新实例；构造异常时回滚空条目，避免 commMap_ 残留 nullptr
+    EXCEPTION_CATCH(iter->second.comm = std::make_unique<CollCommAicpu>(), commMap_.erase(iter); return HCCL_E_PTR);
+    *outComm = iter->second.comm.get();
     HCCL_RUN_INFO("[%s]Created new comm group [%s]", __func__, group.c_str());
     return HCCL_SUCCESS;
 }
@@ -102,7 +99,7 @@ CollCommAicpu* CollCommAicpuMgr::AcquireCommForUse(const std::string& group)
     auto waitPollTimeOutMs = std::chrono::milliseconds(pollTimeoutMs);
 
     while (true) {
-        std::unique_lock<std::shared_mutex> rwlock(commMapMutex_);
+        std::shared_lock<std::shared_mutex> rwlock(commMapMutex_);
         auto iter = commMap_.find(group);
         if (iter == commMap_.end()) {
             HCCL_ERROR(
@@ -126,24 +123,25 @@ CollCommAicpu* CollCommAicpuMgr::AcquireCommForUse(const std::string& group)
             usleep(pollIntervalUs);
             continue;
         }
-        iter->second.isLocked = true;
         AicpuThreadProcess::GetMutex().lock_shared();
+        // 先获取共享锁再置位 isLocked，保证并发 ReleaseComm 见到 true 时 unlock_shared 必然已配对
+        iter->second.isLocked.store(true);
         currentComm_ = iter->second.comm.get();
         HCCL_INFO("[CollCommAicpuMgr][%s]success, group[%s]", __func__, group.c_str());
         return iter->second.comm.get();
     }
 }
 
+// 需与 AcquireCommForUse 同线程成对调用
 void CollCommAicpuMgr::ReleaseComm(const std::string& group)
 {
-    std::unique_lock<std::shared_mutex> rwlock(commMapMutex_);
+    std::shared_lock<std::shared_mutex> rwlock(commMapMutex_);
     auto iter = commMap_.find(group);
     if (iter == commMap_.end()) {
         return;
     }
     currentComm_ = nullptr;
-    if (iter->second.isLocked) {
-        iter->second.isLocked = false;
+    if (iter->second.isLocked.exchange(false)) {
         AicpuThreadProcess::GetMutex().unlock_shared();
         iter->second.useMtx->unlock();
     }
@@ -190,7 +188,7 @@ HcclResult CollCommAicpuMgr::DestroyComm(const std::string& group)
     aicpuComm->SetCommmStatus(HcclCommStatus::HCCL_COMM_STATUS_INVALID);
 
     // 正在使用中，不销毁，返回重试状态让调用方稍后再试
-    if (iter->second.isLocked) {
+    if (iter->second.isLocked.load()) {
         HCCL_RUN_WARNING("[CollCommAicpuMgr][%s]comm group [%s] has been used, skip erase", __func__, group.c_str());
         return HCCL_E_AGAIN;
     }
