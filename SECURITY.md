@@ -24,15 +24,22 @@
 
 | 类型 | 开源代码地址 | 文件名                                 | 公网 IP 地址/公网 URL 地址/域名/邮箱地址/压缩文件地址                                                                           | 用途说明                                      |
 | :--: | :----------: | :------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------ | :-------------------------------------------- |
-| 依赖 |    不涉及    | cmake/third_party/makeself-fetch.cmake | https://gitcode.com/cann-src-third-party/makeself/releases/download/v2.5.0-h1/makeself-release-2.5.0.tar.gz | 从 gitcode 下载 makeself 源码，作为编译依赖   |
-| 依赖 |    不涉及    | cmake/third_party/json.cmake           | https://gitcode.com/cann-src-third-party/json/releases/download/v3.12.0/json-3.12.0.tar.gz                                             | 从 gitcode 下载 json 源码，作为编译依赖       |
-| 依赖 |    不涉及    | cmake/third_party/openssl.cmake          |  https://gitcode.com/cann-src-third-party/openssl/releases/download/openssl-3.0.9/openssl-openssl-3.0.9.tar.gz                         | 从 gitcode 下载 openssl 源码，作为编译依赖 |
-| 依赖 |    不涉及    | cmake/third_party/gtest.cmake          | https://gitcode.com/cann-src-third-party/googletest/releases/download/v1.14.0/googletest-1.14.0.tar.gz                          | 从 gitcode 下载 googletest 源码，作为编译依赖 |
-| 依赖 |    不涉及    | cmake/third_party/mockcpp.cmake          |  https://gitcode.com/cann-src-third-party/mockcpp/releases/download/v2.7-h6/mockcpp-2.7.tar.gz                         | 从 gitcode 下载 mockcpp 源码，作为编译依赖 |
-| 依赖 |    不涉及    | cmake/third_party/mockcpp.cmake          |  https://gitcode.com/cann-src-third-party/mockcpp/releases/download/v2.7-h6/mockcpp-2.7-h6.patch                      | 从 gitcode 下载 mockcpp 补丁，作为编译依赖 |
-| 依赖 |    不涉及    | cmake/third_party/protobuf.cmake          |  https://gitcode.com/cann-src-third-party/protobuf/releases/download/v25.1/protobuf-25.1.tar.gz                         | 从 gitcode 下载 protobuf 源码，作为编译依赖 |
-| 依赖 |    不涉及    | rdma-core      | https://gitcode.com/cann-src-third-party/rdma-core/releases/download/v42.7-h1/rdma-core-42.7.tar.gz                  | 从 gitcode 下载 rdma-core 源码，作为编译依赖 |
-| 依赖 |    不涉及    | rdma-core-patch      | https://gitcode.com/cann-src-third-party/rdma-core/releases/download/v42.7-h2/rdma-core-42.7.patch                            | 从 gitcode 下载 rdma-core-patch 源码，作为编译依赖 |
+| 依赖 |    不涉及    | abseil-cpp-20230802.1.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/abseil-cpp/abseil-cpp-20230802.1.tar.gz | 从 obs 镜像下载 abseil-cpp 源码，作为编译依赖 |
+| 依赖 |    不涉及    | backport-CVE-2025-0838.patch | https://gitcode.com/cann-src-third-party/abseil-cpp/releases/download/20230802.1-h0/backport-CVE-2025-0838.patch | 从 gitcode 下载 abseil-cpp 补丁，作为编译依赖 |
+| 依赖 |    不涉及    | boost_1_87_0.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/boost/boost_1_87_0.tar.gz | 从 obs 镜像下载 boost 源码，作为编译依赖 |
+| 依赖 |    不涉及    | cmake-master-066.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/cmake/cmake-master-066.tar.gz | 从 obs 镜像下载 cann-cmake 构建配置，作为编译依赖 |
+| 依赖 |    不涉及    | cann-hcomm-utils_9.3.0_linux-aarch64.tar.gz | https://ascend-cann.obs.cn-north-4.myhuaweicloud.com/CANN/20261216_newest/cann-hcomm-utils_9.3.0_linux-aarch64.tar.gz | 从 obs 镜像下载 hcomm_utils 预编译包，作为编译依赖 |
+| 依赖 |    不涉及    | cann-hcomm-utils_9.3.0_linux-x86_64.tar.gz | https://ascend-cann.obs.cn-north-4.myhuaweicloud.com/CANN/20261216_newest/cann-hcomm-utils_9.3.0_linux-x86_64.tar.gz | 从 obs 镜像下载 hcomm_utils 预编译包，作为编译依赖 |
+| 依赖 |    不涉及    | googletest-1.14.0.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/googletest/googletest-1.14.0.tar.gz | 从 obs 镜像下载 googletest 源码，作为编译依赖 |
+| 依赖 |    不涉及    | json-3.12.0.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/json/json-3.12.0.tar.gz | 从 obs 镜像下载 json 源码，作为编译依赖 |
+| 依赖 |    不涉及    | makeself-release-2.5.0.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/makeself/makeself-release-2.5.0.tar.gz | 从 obs 镜像下载 makeself 源码，作为编译依赖 |
+| 依赖 |    不涉及    | makeself-2.5.0.patch | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/makeself/fix/makeself-2.5.0.patch | 从 obs 镜像下载 makeself 补丁，作为编译依赖 |
+| 依赖 |    不涉及    | mockcpp-2.7.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/mockcpp/mockcpp-2.7.tar.gz | 从 obs 镜像下载 mockcpp 源码，作为编译依赖 |
+| 依赖 |    不涉及    | mockcpp-2.7-h6.patch | https://gitcode.com/cann-src-third-party/mockcpp/releases/download/v2.7-h6/mockcpp-2.7-h6.patch | 从 gitcode 下载 mockcpp 补丁，作为编译依赖 |
+| 依赖 |    不涉及    | openssl-openssl-3.0.9.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/openssl/openssl-openssl-3.0.9.tar.gz | 从 obs 镜像下载 openssl 源码，作为编译依赖 |
+| 依赖 |    不涉及    | protobuf-25.1.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/protobuf/protobuf-25.1.tar.gz | 从 obs 镜像下载 protobuf 源码，作为编译依赖 |
+| 依赖 |    不涉及    | rdma-core-42.7.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/rdma-core/rdma-core-42.7.tar.gz | 从 obs 镜像下载 rdma-core 源码，作为编译依赖 |
+| 依赖 |    不涉及    | rdma-core-42.7.patch | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/rdma-core/rdma-core-42.7.patch | 从 obs 镜像下载 rdma-core 补丁，作为编译依赖 |
 
 ---
 

@@ -89,15 +89,41 @@ trap 'if [[ -n "${TEMP_FILE}" ]]; then rm -f -- "${TEMP_FILE}"; fi' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-for TOOL in wget sha256sum; do
-    if ! command -v "${TOOL}" >/dev/null 2>&1; then
-        echo "Error: ${TOOL} is required." >&2
-        exit 1
-    fi
-done
+if ! command -v sha256sum >/dev/null 2>&1; then
+    echo "Error: sha256sum is required." >&2
+    exit 1
+fi
+# Keep wget as the default downloader to preserve the existing download behavior; fall back to curl
+# when wget is absent (e.g. Windows Git Bash bundles curl but has no wget).
+if command -v wget >/dev/null 2>&1; then
+    DOWNLOADER="wget"
+elif command -v curl >/dev/null 2>&1; then
+    DOWNLOADER="curl"
+else
+    echo "Error: wget (preferred) or curl is required." >&2
+    exit 1
+fi
 
 check_sha256() {
     printf '%s  %s\n' "$1" "$2" | sha256sum --check --status
+}
+
+download_file() {
+    local URL="$1" DST="$2"
+    # 证书校验失败（如企业网关代理重签名证书）时降级重试；文件完整性由 SHA256 校验保证
+    if [[ "${DOWNLOADER}" == "wget" ]]; then
+        if wget -q --show-progress --timeout=60 --tries=3 -O "${DST}" "${URL}"; then
+            return 0
+        fi
+        echo "Warning: secure download failed, retrying without certificate check: ${URL}" >&2
+        wget -q --no-check-certificate --show-progress --timeout=60 --tries=3 -O "${DST}" "${URL}"
+    else
+        if curl -fL --connect-timeout 60 --speed-limit 1 --speed-time 60 --retry 3 --progress-bar -o "${DST}" "${URL}"; then
+            return 0
+        fi
+        echo "Warning: secure download failed, retrying without certificate check: ${URL}" >&2
+        curl -kfL --connect-timeout 60 --speed-limit 1 --speed-time 60 --retry 3 --progress-bar -o "${DST}" "${URL}"
+    fi
 }
 
 for ITEM in "${DOWNLOAD_LIST[@]}"; do
@@ -116,13 +142,9 @@ for ITEM in "${DOWNLOAD_LIST[@]}"; do
     mkdir -p -- "$(dirname "${FILE_PATH}")"
     TEMP_FILE=$(mktemp -- "${FILE_PATH}.part.XXXXXX")
     echo "Download from ${URL} to ${FILE_PATH}"
-    # 证书校验失败（如企业网关代理重签名证书）时降级重试；文件完整性由 SHA256 校验保证
-    if ! wget -q --show-progress --timeout=60 --tries=3 -O "${TEMP_FILE}" "${URL}"; then
-        echo "Warning: secure download failed, retrying without certificate check: ${FILE_NAME}" >&2
-        if ! wget -q --no-check-certificate --show-progress --timeout=60 --tries=3 -O "${TEMP_FILE}" "${URL}"; then
-            echo "Error: download failed: ${FILE_NAME}" >&2
-            exit 1
-        fi
+    if ! download_file "${URL}" "${TEMP_FILE}"; then
+        echo "Error: download failed: ${FILE_NAME}" >&2
+        exit 1
     fi
     if ! check_sha256 "${SHA256}" "${TEMP_FILE}"; then
         echo "Error: SHA256 mismatch: ${FILE_NAME}" >&2

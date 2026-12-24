@@ -236,11 +236,11 @@ bash build.sh --ut
 | hcomm_utils     | 9.3.0 (aarch64) | [cann-hcomm-utils_9.3.0_linux-aarch64.tar.gz](https://ascend-cann.obs.cn-north-4.myhuaweicloud.com/CANN/20261216_newest/cann-hcomm-utils_9.3.0_linux-aarch64.tar.gz) |
 | hcomm_utils     | 9.3.0 (x86_64)  | [cann-hcomm-utils_9.3.0_linux-x86_64.tar.gz](https://ascend-cann.obs.cn-north-4.myhuaweicloud.com/CANN/20261216_newest/cann-hcomm-utils_9.3.0_linux-x86_64.tar.gz)   |
 | json            | 3.12.0          | [json-3.12.0.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/json/json-3.12.0.tar.gz)                                                                      |
-| makeself        | 2.5.0-h1        | [makeself-release-2.5.0.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/makeself/makeself-release-2.5.0.tar.gz)                                            |
-| makeself-patch  | 2.5.0-h1        | [makeself-2.5.0.patch](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/makeself/fix/makeself-2.5.0.patch)                                                          |
+| makeself        | 2.5.0          | [makeself-release-2.5.0.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/makeself/makeself-release-2.5.0.tar.gz)                                            |
+| makeself-patch  | 2.5.0          | [makeself-2.5.0.patch](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/makeself/fix/makeself-2.5.0.patch)                                                          |
 | openssl         | 3.0.9           | [openssl-openssl-3.0.9.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/openssl/openssl-openssl-3.0.9.tar.gz)                                               |
-| rdma-core       | 42.7-h2         | [rdma-core-42.7.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/rdma-core/rdma-core-42.7.tar.gz)                                                           |
-| rdma-core-patch | 42.7-h2         | [rdma-core-42.7.patch](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/rdma-core/rdma-core-42.7.patch)                                                             |
+| rdma-core       | 42.7           | [rdma-core-42.7.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/rdma-core/rdma-core-42.7.tar.gz)                                                           |
+| rdma-core-patch | 42.7           | [rdma-core-42.7.patch](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/rdma-core/rdma-core-42.7.patch)                                                             |
 
 **UT/ST测试（--ut / --st）新增**
 
@@ -250,7 +250,7 @@ bash build.sh --ut
 | abseil-cpp-patch | 20230802.1-h0 | [backport-CVE-2025-0838.patch](https://gitcode.com/cann-src-third-party/abseil-cpp/releases/download/20230802.1-h0/backport-CVE-2025-0838.patch) |
 | boost            | 1.87.0        | [boost_1_87_0.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/boost/boost_1_87_0.tar.gz)                                               |
 | googletest       | 1.14.0        | [googletest-1.14.0.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/googletest/googletest-1.14.0.tar.gz)                                |
-| mockcpp          | 2.7-h6        | [mockcpp-2.7.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/mockcpp/mockcpp-2.7.tar.gz)                                               |
+| mockcpp          | 2.7           | [mockcpp-2.7.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/mockcpp/mockcpp-2.7.tar.gz)                                               |
 | mockcpp-patch    | 2.7-h6        | [mockcpp-2.7-h6.patch](https://gitcode.com/cann-src-third-party/mockcpp/releases/download/v2.7-h6/mockcpp-2.7-h6.patch)                          |
 | protobuf         | 25.1          | [protobuf-25.1.tar.gz](https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/protobuf/protobuf-25.1.tar.gz)                                          |
 

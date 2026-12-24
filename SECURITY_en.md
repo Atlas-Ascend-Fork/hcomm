@@ -24,15 +24,22 @@ The public URLs included in the code of this project are declared as follows:
 
 | Type | Open Source Code Address | File Name | Public IP Address or Public URL or Domain or Email or Archive Address | Purpose |
 | :--: | :----------: | :----- | :-------------------------------------------------------------- | :-------------------------------------------- |
-| Dependency | Not Applicable | cmake/third_party/makeself-fetch.cmake | https://gitcode.com/cann-src-third-party/makeself/releases/download/v2.5.0-h1/makeself-release-2.5.0.tar.gz | Download makeself source code from gitcode as a build dependency |
-| Dependency | Not Applicable | cmake/third_party/json.cmake | https://gitcode.com/cann-src-third-party/json/releases/download/v3.12.0/json-3.12.0.tar.gz | Download json source code from gitcode as a build dependency |
-| Dependency | Not Applicable | cmake/third_party/openssl.cmake | https://gitcode.com/cann-src-third-party/openssl/releases/download/openssl-3.0.9/openssl-openssl-3.0.9.tar.gz | Download openssl source code from gitcode as a build dependency |
-| Dependency | Not Applicable | cmake/third_party/gtest.cmake | https://gitcode.com/cann-src-third-party/googletest/releases/download/v1.14.0/googletest-1.14.0.tar.gz | Download googletest source code from gitcode as a build dependency |
-| Dependency | Not Applicable | cmake/third_party/mockcpp.cmake | https://gitcode.com/cann-src-third-party/mockcpp/releases/download/v2.7-h6/mockcpp-2.7.tar.gz | Download mockcpp source code from gitcode as a build dependency |
-| Dependency | Not Applicable | cmake/third_party/mockcpp.cmake | https://gitcode.com/cann-src-third-party/mockcpp/releases/download/v2.7-h6/mockcpp-2.7-h6.patch | Download mockcpp patch from gitcode as a build dependency |
-| Dependency | Not Applicable | cmake/third_party/protobuf.cmake | https://gitcode.com/cann-src-third-party/protobuf/releases/download/v25.1/protobuf-25.1.tar.gz | Download protobuf source code from gitcode as a build dependency |
-| Dependency | Not Applicable | rdma-core | https://gitcode.com/cann-src-third-party/rdma-core/releases/download/v42.7-h1/rdma-core-42.7.tar.gz | Download rdma-core source code from gitcode as a build dependency |
-| Dependency | Not Applicable | rdma-core-patch | https://gitcode.com/cann-src-third-party/rdma-core/releases/download/v42.7-h2/rdma-core-42.7.patch | Download rdma-core-patch source code from gitcode as a build dependency |
+| Dependency | Not Applicable | abseil-cpp-20230802.1.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/abseil-cpp/abseil-cpp-20230802.1.tar.gz | Download abseil-cpp source code from the obs mirror as a build dependency |
+| Dependency | Not Applicable | backport-CVE-2025-0838.patch | https://gitcode.com/cann-src-third-party/abseil-cpp/releases/download/20230802.1-h0/backport-CVE-2025-0838.patch | Download abseil-cpp patch from gitcode as a build dependency |
+| Dependency | Not Applicable | boost_1_87_0.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/boost/boost_1_87_0.tar.gz | Download boost source code from the obs mirror as a build dependency |
+| Dependency | Not Applicable | cmake-master-066.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/cmake/cmake-master-066.tar.gz | Download cann-cmake build configuration from the obs mirror as a build dependency |
+| Dependency | Not Applicable | cann-hcomm-utils_9.3.0_linux-aarch64.tar.gz | https://ascend-cann.obs.cn-north-4.myhuaweicloud.com/CANN/20261216_newest/cann-hcomm-utils_9.3.0_linux-aarch64.tar.gz | Download hcomm_utils prebuilt package from the obs mirror as a build dependency |
+| Dependency | Not Applicable | cann-hcomm-utils_9.3.0_linux-x86_64.tar.gz | https://ascend-cann.obs.cn-north-4.myhuaweicloud.com/CANN/20261216_newest/cann-hcomm-utils_9.3.0_linux-x86_64.tar.gz | Download hcomm_utils prebuilt package from the obs mirror as a build dependency |
+| Dependency | Not Applicable | googletest-1.14.0.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/googletest/googletest-1.14.0.tar.gz | Download googletest source code from the obs mirror as a build dependency |
+| Dependency | Not Applicable | json-3.12.0.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/json/json-3.12.0.tar.gz | Download json source code from the obs mirror as a build dependency |
+| Dependency | Not Applicable | makeself-release-2.5.0.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/makeself/makeself-release-2.5.0.tar.gz | Download makeself source code from the obs mirror as a build dependency |
+| Dependency | Not Applicable | makeself-2.5.0.patch | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/makeself/fix/makeself-2.5.0.patch | Download makeself patch from the obs mirror as a build dependency |
+| Dependency | Not Applicable | mockcpp-2.7.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/mockcpp/mockcpp-2.7.tar.gz | Download mockcpp source code from the obs mirror as a build dependency |
+| Dependency | Not Applicable | mockcpp-2.7-h6.patch | https://gitcode.com/cann-src-third-party/mockcpp/releases/download/v2.7-h6/mockcpp-2.7-h6.patch | Download mockcpp patch from gitcode as a build dependency |
+| Dependency | Not Applicable | openssl-openssl-3.0.9.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/openssl/openssl-openssl-3.0.9.tar.gz | Download openssl source code from the obs mirror as a build dependency |
+| Dependency | Not Applicable | protobuf-25.1.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/protobuf/protobuf-25.1.tar.gz | Download protobuf source code from the obs mirror as a build dependency |
+| Dependency | Not Applicable | rdma-core-42.7.tar.gz | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/rdma-core/rdma-core-42.7.tar.gz | Download rdma-core source code from the obs mirror as a build dependency |
+| Dependency | Not Applicable | rdma-core-42.7.patch | https://cann-3rd.obs.cn-north-4.myhuaweicloud.com/rdma-core/rdma-core-42.7.patch | Download rdma-core patch from the obs mirror as a build dependency |
 
 ---
 
