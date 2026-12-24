@@ -14,6 +14,7 @@
 #include "log.h"
 #include "acl/acl_rt.h"
 #include "hccp.h"
+#include "orion_adapter_rts.h"
 
 namespace hcomm {
 static constexpr uint32_t DEFAULT_CQN = 0;
@@ -90,6 +91,35 @@ static void NdaFree(void* ptr)
     }
 }
 
+namespace {
+    HcclResult GetHrtMemcpyKind(uint32_t direct, Hccl::rtMemcpyKind_t& kind)
+    {
+        switch (direct) {
+            case MEMCPY_DIRECT_HOST_TO_HOST: {
+                kind = Hccl::RT_MEMCPY_HOST_TO_HOST;
+                break;
+            }
+            case MEMCPY_DIRECT_HOST_TO_DEVICE: {
+                kind = Hccl::RT_MEMCPY_HOST_TO_DEVICE;
+                break;
+            }
+            case MEMCPY_DIRECT_DEVICE_TO_HOST: {
+                kind = Hccl::RT_MEMCPY_DEVICE_TO_HOST;
+                break;
+            }
+            case MEMCPY_DIRECT_DEVICE_TO_DEVICE: {
+                kind = Hccl::RT_MEMCPY_DEVICE_TO_DEVICE;
+                break;
+            }
+            default: {
+                HCCL_ERROR("[RoceHostLocConnection::GetNdaOps] Not support the memory copy type[%d].", direct);
+                return HCCL_E_PARA;
+            }
+        }
+        return HCCL_SUCCESS;
+    }
+} // namespace
+
 void RoceHostLocConnection::GetNdaOps()
 {
     ndaOps_ = {
@@ -97,43 +127,24 @@ void RoceHostLocConnection::GetNdaOps()
         .free = NdaFree,
         .memset_s =
             [](void* dst, int value, size_t count) {
-                aclError ret = aclrtMemset(dst, count, value, count);
-                if (ret != ACL_SUCCESS) {
+                HcclResult ret = Hccl::HrtMemsetWithValue(dst, count, count, value);
+                if (ret != HCCL_SUCCESS) {
                     HCCL_ERROR(
-                        "[RoceHostLocConnection::GetNdaOps] aclrtMemset failed, ret[%d], dst[%p], value[%d], "
-                        "count[%zu]",
+                        "[RoceHostLocConnection::GetNdaOps] HrtMemsetWithValue failed, ret[%d], "
+                        "dst[%p], value[%d], count[%zu]",
                         ret, dst, value, count);
                 }
             },
         .memcpy_s = [](void* dst, size_t dstSize, void* src, size_t srcSize, uint32_t direct) -> int {
-            aclrtMemcpyKind kind = ACL_MEMCPY_DEFAULT;
-            switch (direct) {
-                case MEMCPY_DIRECT_HOST_TO_HOST: {
-                    kind = ACL_MEMCPY_HOST_TO_HOST;
-                    break;
-                }
-                case MEMCPY_DIRECT_HOST_TO_DEVICE: {
-                    kind = ACL_MEMCPY_HOST_TO_DEVICE;
-                    break;
-                }
-                case MEMCPY_DIRECT_DEVICE_TO_HOST: {
-                    kind = ACL_MEMCPY_DEVICE_TO_HOST;
-                    break;
-                }
-                case MEMCPY_DIRECT_DEVICE_TO_DEVICE: {
-                    kind = ACL_MEMCPY_DEVICE_TO_DEVICE;
-                    break;
-                }
-                default: {
-                    HCCL_ERROR("[RoceHostLocConnection::GetNdaOps] Not support the memory copy type[%d].", direct);
-                    return -1;
-                }
+            Hccl::rtMemcpyKind_t kind = Hccl::RT_MEMCPY_HOST_TO_HOST;
+            if (GetHrtMemcpyKind(direct, kind) != HCCL_SUCCESS) {
+                return -1;
             }
-            aclError ret = aclrtMemcpy(dst, dstSize, src, srcSize, kind);
-            if (ret != ACL_SUCCESS) {
+            HcclResult ret = Hccl::HrtMemcpy(dst, dstSize, src, srcSize, kind);
+            if (ret != HCCL_SUCCESS) {
                 HCCL_ERROR(
-                    "[RoceHostLocConnection::GetNdaOps] aclrtMemcpy failed, ret[%d], dst[%p], src[%p], dstSize[%zu], "
-                    "srcSize[%zu]",
+                    "[RoceHostLocConnection::GetNdaOps] HrtMemcpy failed, ret[%d], dst[%p], src[%p], "
+                    "dstSize[%zu], srcSize[%zu]",
                     ret, dst, src, dstSize, srcSize);
                 return -1;
             }

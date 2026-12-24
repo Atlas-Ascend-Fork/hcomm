@@ -339,6 +339,7 @@ global:
         "Hccl::HrtMalloc(unsigned long long, int, void*&)";
         "Hccl::HrtMemcpy(void*, unsigned long, void const*, unsigned long, Hccl::tagRtMemcpyKind)";
         "Hccl::HrtMemset(void*, unsigned long, unsigned long)";
+        "Hccl::HrtMemsetWithValue(void*, unsigned long, unsigned long, int)";
         "Hccl::HrtRaCreateQpWithCq(void*, int, int, void*, void*, Hccl::QpInfoDef&, Hccl::CqInfoDef&, bool)";
         "Hccl::HrtRaDestroyQpWithCq(Hccl::QpInfoDef const&, bool)";
         "Hccl::HrtRaGetTlsStatus(RaInfo*, Hccl::TlsStatus&)";

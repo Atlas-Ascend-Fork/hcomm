@@ -677,13 +677,27 @@ HcclResult MemcpyKindTranslate(rtMemcpyKind_t kind, aclrtMemcpyKind* rtKind)
     }
 }
 
+static constexpr const char* HRT_MEMCPY_FUNC_NAME = "HrtMemcpy";
+static constexpr const char* HRT_MEMSET_WITH_VALUE_FUNC_NAME = "HrtMemsetWithValue";
+
+static HcclResult RestoreCaptureMode(aclmdlRICaptureMode& mode, const char* func)
+{
+    HcclResult ret = HrtThreadExchangeCaptureMode(&mode);
+    if (ret != HCCL_SUCCESS && ret != HCCL_E_NOT_SUPPORT) {
+        HCCL_ERROR("[%s] HrtThreadExchangeCaptureMode restore return [%d].", func, ret);
+        return HCCL_E_RUNTIME;
+    }
+    return HCCL_SUCCESS;
+}
+
 HcclResult HrtMemcpy(void* dst, uint64_t destMax, const void* src, uint64_t count, rtMemcpyKind_t kind)
 {
     aclmdlRICaptureMode mode = aclmdlRICaptureMode::ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
     HcclResult hcclRet = HrtThreadExchangeCaptureMode(&mode);
+    const bool exchanged = (hcclRet == HCCL_SUCCESS);
     CHK_PRT_CONT(
         hcclRet != HCCL_SUCCESS && hcclRet != HCCL_E_NOT_SUPPORT,
-        HCCL_WARNING("[hrtMemcpy] HrtThreadExchangeCaptureMode return [%d].", hcclRet));
+        HCCL_WARNING("[HrtMemcpy] HrtThreadExchangeCaptureMode return [%d].", hcclRet));
     aclrtMemcpyKind rtKind = ACL_MEMCPY_DEFAULT;
     hcclRet = MemcpyKindTranslate(kind, &rtKind);
     aclError ret = aclrtMemcpy(dst, destMax, src, count, rtKind);
@@ -693,37 +707,56 @@ HcclResult HrtMemcpy(void* dst, uint64_t destMax, const void* src, uint64_t coun
             "[SyncCopy][Mem]errNo[0x%016llx] rtMemcpy failed. "
             "return[%d], para: dstAddr[%p], destMax[%llu], srcAddr[%p], count[%llu], kind[%d].",
             HCCL_ERROR_CODE(HcclResult::HCCL_E_RUNTIME), ret, dst, destMax, src, count, kind);
+        if (exchanged) {
+            HcclResult restoreRet = RestoreCaptureMode(mode, HRT_MEMCPY_FUNC_NAME);
+            if (restoreRet != HCCL_SUCCESS) {
+                return restoreRet;
+            }
+        }
         return HCCL_E_RUNTIME;
     }
-    hcclRet = HrtThreadExchangeCaptureMode(&mode);
-    CHK_PRT_CONT(
-        hcclRet != HCCL_SUCCESS && hcclRet != HCCL_E_NOT_SUPPORT,
-        HCCL_WARNING("[hrtMemcpy] HrtThreadExchangeCaptureMode return [%d].", hcclRet));
+    if (exchanged) {
+        HcclResult restoreRet = RestoreCaptureMode(mode, HRT_MEMCPY_FUNC_NAME);
+        if (restoreRet != HCCL_SUCCESS) {
+            return restoreRet;
+        }
+    }
     return HCCL_SUCCESS;
 }
 
-HcclResult HrtMemset(void* dst, uint64_t destMax, uint64_t count)
+HcclResult HrtMemsetWithValue(void* dst, uint64_t destMax, uint64_t count, int value)
 {
-    HCCL_INFO("[HrtMemset] dst[%p], destMax[%llu], count[%llu].", dst, destMax, count);
+    HCCL_INFO("[HrtMemsetWithValue] dst[%p], destMax[%llu], count[%llu], value[%d].", dst, destMax, count, value);
     aclmdlRICaptureMode mode = aclmdlRICaptureMode::ACL_MODEL_RI_CAPTURE_MODE_RELAXED;
     HcclResult hcclRet = HrtThreadExchangeCaptureMode(&mode);
+    const bool exchanged = (hcclRet == HCCL_SUCCESS);
     CHK_PRT_CONT(
         hcclRet != HCCL_SUCCESS && hcclRet != HCCL_E_NOT_SUPPORT,
-        HCCL_WARNING("[hrtMemSet] HrtThreadExchangeCaptureMode return [%d].", hcclRet));
-    aclError ret = aclrtMemset(dst, destMax, 0, count);
+        HCCL_WARNING("[HrtMemsetWithValue] HrtThreadExchangeCaptureMode return [%d].", hcclRet));
+    aclError ret = aclrtMemset(dst, destMax, value, count);
     if (ret != ACL_SUCCESS) {
         HCCL_ERROR(
             "[SyncSet][Mem]errNo[0x%016llx] aclrtMemset failed. "
-            "return[%d], para: dstAddr[%p], destMax[%llu], count[%llu].",
-            HCCL_ERROR_CODE(HcclResult::HCCL_E_RUNTIME), ret, dst, destMax, count);
+            "return[%d], para: dstAddr[%p], destMax[%llu], count[%llu], value[%d].",
+            HCCL_ERROR_CODE(HcclResult::HCCL_E_RUNTIME), ret, dst, destMax, count, value);
+        if (exchanged) {
+            HcclResult restoreRet = RestoreCaptureMode(mode, HRT_MEMSET_WITH_VALUE_FUNC_NAME);
+            if (restoreRet != HCCL_SUCCESS) {
+                return restoreRet;
+            }
+        }
         return HCCL_E_RUNTIME;
     }
-    hcclRet = HrtThreadExchangeCaptureMode(&mode);
-    CHK_PRT_CONT(
-        hcclRet != HCCL_SUCCESS && hcclRet != HCCL_E_NOT_SUPPORT,
-        HCCL_WARNING("[hrtMemSet] HrtThreadExchangeCaptureMode return [%d].", hcclRet));
+    if (exchanged) {
+        HcclResult restoreRet = RestoreCaptureMode(mode, HRT_MEMSET_WITH_VALUE_FUNC_NAME);
+        if (restoreRet != HCCL_SUCCESS) {
+            return restoreRet;
+        }
+    }
     return HCCL_SUCCESS;
 }
+
+HcclResult HrtMemset(void* dst, uint64_t destMax, uint64_t count) { return HrtMemsetWithValue(dst, destMax, count, 0); }
 
 HcclResult HrtIpcSetMemoryName(void* ptr, char_t* name, u64 ptrMaxLen, u32 nameMaxLen)
 {

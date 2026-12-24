@@ -259,6 +259,7 @@ HcclResult HrtMalloc(u64 size, aclrtMemType_t memType, void*& devPtr);
 HcclResult HrtFree(void* devPtr);
 HcclResult HrtMemcpy(void* dst, uint64_t destMax, const void* src, uint64_t count, rtMemcpyKind_t kind);
 HcclResult HrtMemset(void* dst, uint64_t destMax, uint64_t count);
+HcclResult HrtMemsetWithValue(void* dst, uint64_t destMax, uint64_t count, int value);
 HcclResult HrtIpcSetMemoryName(void* ptr, char_t* name, u64 ptrMaxLen, u32 nameMaxLen);
 HcclResult HrtIpcDestroyMemoryName(const char_t* name);
 HcclResult HrtIpcOpenMemory(const char_t* name, void*& ptr);

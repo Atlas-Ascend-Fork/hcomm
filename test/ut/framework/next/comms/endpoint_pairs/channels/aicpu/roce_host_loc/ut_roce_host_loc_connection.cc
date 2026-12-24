@@ -14,6 +14,7 @@
 #include <mockcpp/mockcpp.hpp>
 #include "roce_host_loc_connection.h"
 #include "roce_host_loc_conn_lite.h"
+#include "orion_adapter_rts.h"
 #include "socket.h"
 #include "orion_adapter_hccp.h"
 #include "hccp.h"
@@ -29,6 +30,7 @@ static constexpr uint64_t TEST_DB_VENDOR_SPECIFIED = 0x064C000005000000ULL;
 static uint32_t g_capturedQosTc = 0;
 static uint32_t g_capturedQosSl = 0;
 static uint32_t g_qosCallCount = 0;
+
 static int CaptureRaSetQpAttrQos(void*, struct QosAttr* attr)
 {
     g_capturedQosTc = attr->tc;
@@ -414,19 +416,19 @@ TEST_F(RoceHostLocConnectionTest, Ut_When_NdaMemset_Expect_Correct)
     char buffer[64] = {};
 
     // success
-    MOCKER(aclrtMemset)
-        .stubs()
-        .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any())
-        .will(returnValue(ACL_SUCCESS));
-    connection.ndaOps_.memset_s(buffer, 0, sizeof(buffer));
+    MOCKER(Hccl::HrtMemsetWithValue)
+        .expects(once())
+        .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), eq(0x5A))
+        .will(returnValue(HCCL_SUCCESS));
+    connection.ndaOps_.memset_s(buffer, 0x5A, sizeof(buffer));
+    GlobalMockObject::verify();
 
     // failure
-    GlobalMockObject::verify();
-    MOCKER(aclrtMemset)
-        .stubs()
-        .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any())
-        .will(returnValue(ACL_ERROR_RT_PARAM_INVALID));
-    connection.ndaOps_.memset_s(buffer, 0, sizeof(buffer));
+    MOCKER(Hccl::HrtMemsetWithValue)
+        .expects(once())
+        .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), eq(0x5A))
+        .will(returnValue(HCCL_E_RUNTIME));
+    connection.ndaOps_.memset_s(buffer, 0x5A, sizeof(buffer));
 
     std::cout << "End Ut_When_NdaMemset_Expect_Correct" << std::endl;
 }
@@ -442,26 +444,38 @@ TEST_F(RoceHostLocConnectionTest, Ut_When_NdaMemcpy_Expect_Correct)
     char src[64] = {};
     char dst[64] = {};
 
-    // success: H2H, H2D, D2H, D2D
-    MOCKER(aclrtMemcpy)
-        .stubs()
-        .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any())
-        .will(returnValue(ACL_SUCCESS));
-    EXPECT_EQ(connection.ndaOps_.memcpy_s(dst, sizeof(dst), src, sizeof(src), MEMCPY_DIRECT_HOST_TO_HOST), 0);
-    EXPECT_EQ(connection.ndaOps_.memcpy_s(dst, sizeof(dst), src, sizeof(src), MEMCPY_DIRECT_HOST_TO_DEVICE), 0);
-    EXPECT_EQ(connection.ndaOps_.memcpy_s(dst, sizeof(dst), src, sizeof(src), MEMCPY_DIRECT_DEVICE_TO_HOST), 0);
-    EXPECT_EQ(connection.ndaOps_.memcpy_s(dst, sizeof(dst), src, sizeof(src), MEMCPY_DIRECT_DEVICE_TO_DEVICE), 0);
+    // success: 四向映射必须分别落到对应的 HrtMemcpyKind
+    struct MemcpyKindCase {
+        uint32_t direct;
+        Hccl::rtMemcpyKind_t kind;
+    };
+    const MemcpyKindCase kindCases[] = {
+        {MEMCPY_DIRECT_HOST_TO_HOST, Hccl::RT_MEMCPY_HOST_TO_HOST},
+        {MEMCPY_DIRECT_HOST_TO_DEVICE, Hccl::RT_MEMCPY_HOST_TO_DEVICE},
+        {MEMCPY_DIRECT_DEVICE_TO_HOST, Hccl::RT_MEMCPY_DEVICE_TO_HOST},
+        {MEMCPY_DIRECT_DEVICE_TO_DEVICE, Hccl::RT_MEMCPY_DEVICE_TO_DEVICE},
+    };
+    for (const auto& kindCase : kindCases) {
+        MOCKER(Hccl::HrtMemcpy)
+            .expects(once())
+            .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), eq(kindCase.kind))
+            .will(returnValue(HCCL_SUCCESS));
+        EXPECT_EQ(connection.ndaOps_.memcpy_s(dst, sizeof(dst), src, sizeof(src), kindCase.direct), 0);
+        GlobalMockObject::verify();
+    }
 
-    // unknown direction
+    // unknown direction: 不应调用 HrtMemcpy
+    MOCKER(Hccl::HrtMemcpy).expects(never());
     EXPECT_EQ(connection.ndaOps_.memcpy_s(dst, sizeof(dst), src, sizeof(src), 99), -1);
-
-    // aclrtMemcpy failure
     GlobalMockObject::verify();
-    MOCKER(aclrtMemcpy)
-        .stubs()
-        .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any())
-        .will(returnValue(ACL_ERROR_RT_PARAM_INVALID));
+
+    // HrtMemcpy failure
+    MOCKER(Hccl::HrtMemcpy)
+        .expects(once())
+        .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), eq(Hccl::RT_MEMCPY_HOST_TO_DEVICE))
+        .will(returnValue(HCCL_E_RUNTIME));
     EXPECT_EQ(connection.ndaOps_.memcpy_s(dst, sizeof(dst), src, sizeof(src), MEMCPY_DIRECT_HOST_TO_DEVICE), -1);
+    GlobalMockObject::verify();
 
     std::cout << "End Ut_When_NdaMemcpy_Expect_Correct" << std::endl;
 }
