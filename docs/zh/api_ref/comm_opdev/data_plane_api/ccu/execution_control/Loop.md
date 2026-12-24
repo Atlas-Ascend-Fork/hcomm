@@ -59,7 +59,7 @@ public:
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| loopCfg | 输入 | Loop配置，类型为`ccu::Variable`，迭代次数等参数在运行期由Variable值决定。该参数包含64bit，其中[12:0]表示该Loop的循环次数，[44:13]表示Loop各次循环中数据传输类指令使用到的地址偏移量，数据地址=Address寄存器的值+[44:13]*循环次数，[52:45]表示该Loop使用的EngineID，用户需填0，运行时框架来填该值。 |
+| loopCfg | 输入 | Loop配置，类型为`ccu::Variable`，迭代次数等参数在运行期由Variable值决定。该参数包含64bit，其中[12:0]表示该Loop的循环次数（须大于0），[44:13]表示Loop各次循环中数据传输类指令使用到的地址偏移量，数据地址=Address寄存器的值+[44:13]*循环次数，[52:45]表示该Loop使用的EngineID，用户需填0，运行时框架来填该值。 |
 | func | 输入 | 同构造方式1。 |
 
 ### CcuLoopConfig
@@ -68,8 +68,8 @@ config-based构造使用的参数结构，字段如下：
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `addrOffset` | `uint64_t` | 每轮迭代，body内`Address`自动偏移的字节数。 |
-| `iterNum` | `uint64_t` | 迭代总次数。 |
+| `addrOffset` | `uint64_t` | 每轮迭代，body内`Address`自动偏移的字节数，取值范围为0~4294967295。 |
+| `iterNum` | `uint64_t` | 迭代总次数，须大于0，取值范围为1~8191。 |
 
 ## 异常
 
@@ -78,20 +78,22 @@ config-based构造使用的参数结构，字段如下：
 | 原因 | 错误码 |
 | --- | --- |
 | `func`的lambda有入参（Loop要求无参lambda） | `CCU_E_PARA` |
+| 在硬件Loop body或Func body内构造 | `CCU_E_INTERNAL` |
 | 硬件资源不足等 | `CCU_E_UNAVAIL`等 |
 
 ## 约束说明
 
 - `ccu::Loop`构造时body立即记录，构造完成后不可再向该Loop追加内容。
 - body的`Func`lambda必须无入参，有入参时构造抛出异常。
+- `ccu::Loop`不可在硬件Loop body或Func body内构造，否则抛出携带`CCU_E_INTERNAL`的异常。
 - Loop body内有以下禁忌：
-  - 会被拒绝（返回`CCU_E_NOT_SUPPORT`）：[EventRecord](../synchronization/EventRecord.md)的两个重载——`EventRecord(Event)`与`EventRecord(const char*)`（即[LocalNotifyRecord](../synchronization/LocalNotifyRecord.md)），二者在body内都不可用。
-  - 会抛异常（错误码`CCU_E_INTERNAL`）：在body内调用[CallFunc](CallFunc.md)（`ccu::CallFunc<F>`）。
-  - 不允许在body内嵌套[CCU_IF](CCU_IF.md)、[CCU_WHILE](CCU_WHILE.md)、[CCU_DO](CCU_DO.md)等软件控制流宏。
-  - 建议避免在body内调用[NotifyRecord](../synchronization/NotifyRecord.md)、[WriteVariableWithNotify](../synchronization/WriteVariableWithNotify.md)：这两个接口在body内不会报错，但Loop body会被并行展开，远端notify语义在并行环境中不唯一，应谨慎使用。
+  - 会被拒绝（返回`CCU_E_NOT_SUPPORT`）：在body内调用[EventRecord](../synchronization/EventRecord.md)的两个重载（`EventRecord(Event)`与`EventRecord(const char*)`，即[LocalNotifyRecord](../synchronization/LocalNotifyRecord.md)）、[NotifyRecord](../synchronization/NotifyRecord.md)、[WriteVariableWithNotify](../synchronization/WriteVariableWithNotify.md)。Loop body退出阶段会抛出携带`CCU_E_NOT_SUPPORT`的异常（经kernel注册入口统一捕获后，注册接口返回`CCU_E_INTERNAL`）。
+  - 会抛异常（错误码`CCU_E_INTERNAL`）：在body内调用[CallFunc](CallFunc.md)（`ccu::CallFunc<F>`），或嵌套[CCU_IF](CCU_IF.md)、[CCU_ELSE](CCU_ELSE.md)、[CCU_WHILE](CCU_WHILE.md)、[CCU_DO](CCU_DO.md)等软件控制流宏。
 - `ccu::Loop`必须加入`ccu::LoopGroup`才能下发硬件循环指令（详见[功能说明](#功能说明)），不要单独使用。
-- `ccu::Loop`对象不可在`ccu::LoopGroup`中被重复添加。
-- 通过var-based方式构造`ccu::Loop`时，需要保证`loopCfg`的值符合运行时预期，其中[12:0]位表示期望的循环次数；[44:13]位表示每次循环期望的地址偏移值；[52:45]位表示EngineID，该EngineID需要预留为0，框架自动分配EngineID。
+- 不同`ccu::LoopGroup`可复用同一个`ccu::Loop`对象，多个Group共享该Loop对应的指令与资源。
+- 同一`ccu::LoopGroup`内不可重复使用同一个`ccu::Loop`对象，否则会导致执行时发生资源冲突。
+- 通过var-based方式构造`ccu::Loop`时，需要保证`loopCfg`的值符合运行时预期，其中[12:0]位表示期望的循环次数（须大于0）；[44:13]位表示每次循环期望的地址偏移值；[52:45]位表示EngineID，该EngineID需要预留为0，框架自动分配EngineID。
+- 通过config-based方式构造`ccu::Loop`时，须保证`iterNum`大于0；通过var-based方式构造时，须保证`loopCfg[12:0]`大于0。
 
 ## 调用示例
 

@@ -55,6 +55,8 @@ For the definition and generation of `CondExpr`, see [CCU_IF](CCU_IF.md#paramete
 
 `CCU_WHILE` is a preprocessor macro and does not return [CcuResult](../../../datatype_definition/CcuResult.md) by itself. If an internal error occurs after macro expansion (such as duplicate labels or an invalid handle), `CCU_E_PARA`/`CCU_E_NOT_FOUND` may be generated. In this case, the macro does not throw an exception or block registration: on failure, the body is skipped, but registration still succeeds. Errors are not fed back through the return value, so pay attention to this during debugging.
 
+Note: This does not apply when `CCU_WHILE` is used inside a hardware Loop body: the macro is intercepted and an exception carrying `CCU_E_INTERNAL` is thrown when the loop body exits (caught uniformly at the kernel registration entry, and the registration API returns `CCU_E_INTERNAL`).
+
 ## Constraints
 
 - `CCU_WHILE(condExpr)` must be immediately followed by a loop code block enclosed in {}.
@@ -62,7 +64,7 @@ For the definition and generation of `CondExpr`, see [CCU_IF](CCU_IF.md#paramete
 - The immediate value (`imm`) compared in `condExpr` must be of the `uint64_t` type.
 - When used as a standalone while loop, `CCU_WHILE` can be nested, and an inner `CCU_WHILE` can be used inside the body of an outer `CCU_WHILE`.
 - `CCU_WHILE` (standalone while) can be nested in combination with `CCU_IF`.
-- `CCU_WHILE` (regardless of its semantics) cannot be used inside the body lambda of `ccu::Loop`, because software branches/loops are not supported inside a hardware loop body.
+- `CCU_WHILE` (regardless of its semantics) cannot be used inside the body lambda of `ccu::Loop`; software branches/loops are not supported inside a hardware loop body. Otherwise, the call is intercepted, and an exception carrying `CCU_E_INTERNAL` is thrown when the loop body exits (caught uniformly at the kernel registration entry, and the registration API returns `CCU_E_INTERNAL`).
 
 ## Example
 

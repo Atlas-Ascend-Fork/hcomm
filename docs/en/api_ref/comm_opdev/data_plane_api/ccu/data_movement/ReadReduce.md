@@ -75,6 +75,7 @@ CcuResult ReadReduce(ChannelHandle ch, LocalAddr local, RemoteAddr remote,
 - `local` must have a valid initial value (such as 0 or negative infinity) written before the call; otherwise, the reduction result is undefined.
 - The parameter order is local end (destination) first and remote end (source) second: `ReadReduce(ch, local, remote, ...)`.
 - All `ChannelHandle` objects in the same kernel must belong to the same die. Channels of different dies cannot be mixed in the same kernel.
+- The data volume (`len`) must satisfy `0 < len ≤ 256 MB` (256 MB = 268435456 bytes). If `len` is 0 or greater than 256 MB, the hardware does not support it and reports an error.
 - This API is asynchronous. You must wait for the reduction to complete by calling `EventWait(event, mask)` before reading the result.
 
 ## Example

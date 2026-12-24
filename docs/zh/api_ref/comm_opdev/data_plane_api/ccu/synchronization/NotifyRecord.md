@@ -50,9 +50,10 @@ CcuResult NotifyRecord(ChannelHandle channel, uint32_t remoteNotifyIdx, uint16_t
 | --- | --- |
 | `CCU_SUCCESS` | 操作成功。 |
 | `CCU_E_PTR` | 当前不存在处于注册中的kernel（接口在kernel注册阶段之外被调用）。 |
+| `CCU_E_NOT_SUPPORT` | 在硬件Loop body内调用，不支持。 |
 
 > [!NOTE]说明
-> 本接口在调用处返回`CCU_SUCCESS`，不校验channel/`remoteNotifyIdx`；channel绑定die的一致性由`HcommCcuKernelRegister`统一校验（依据本kernel期间用到的全部channel），不一致时返回`CCU_E_PARA`。本接口不拦截硬件Loop body内调用，请勿在Loop body内使用（参见[Loop](../execution_control/Loop.md)）。
+> 本接口在调用处返回`CCU_SUCCESS`，不校验channel/`remoteNotifyIdx`；channel绑定die的一致性由`HcommCcuKernelRegister`统一校验（依据本kernel期间用到的全部channel），不一致时返回`CCU_E_PARA`。本接口不可在硬件Loop body内调用，否则将返回`CCU_E_NOT_SUPPORT`（参见[Loop](../execution_control/Loop.md)）。
 
 ## 约束说明
 

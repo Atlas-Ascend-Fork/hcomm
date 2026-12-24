@@ -58,9 +58,10 @@ CcuResult WriteVariableWithNotify(ChannelHandle channel, Variable var,
 | `CCU_SUCCESS` | 操作成功。 |
 | `CCU_E_NOT_FOUND` | `var`对应的Variable句柄未在当前kernel注册（句柄无效）。 |
 | `CCU_E_PTR` | 当前不存在处于注册中的kernel（接口在kernel注册阶段之外被调用）。 |
+| `CCU_E_NOT_SUPPORT` | 在硬件Loop body内调用，不支持。 |
 
 > [!NOTE]说明
-> 本接口在调用处不校验channel/`remoteVarIdx`/`remoteNotifyIdx`；channel绑定die的一致性由`HcommCcuKernelRegister`统一校验（依据本kernel期间用到的全部channel），不一致时返回 `CCU_E_PARA`。本接口不拦截硬件Loop body内调用，请勿在Loop body内使用。
+> 本接口在调用处不校验channel/`remoteVarIdx`/`remoteNotifyIdx`；channel绑定die的一致性由`HcommCcuKernelRegister`统一校验（依据本kernel期间用到的全部channel），不一致时返回 `CCU_E_PARA`。本接口不可在硬件Loop body内调用，否则将返回`CCU_E_NOT_SUPPORT`。
 
 ## 约束说明
 

@@ -85,16 +85,21 @@ config-based构造使用的参数结构，字段如下：
 | `maxLoopNum`为0，或var-based构造的运行期配置Variable为空 | `CCU_E_PARA` |
 | 实际加入的Loop数超过`maxLoopNum`（LoopEngine池容量不足） | `CCU_E_PARA` |
 | 物理资源不足 | `CCU_E_UNAVAIL` 等 |
+| 在硬件Loop body或Func body内构造 | `CCU_E_INTERNAL` |
 
 ## 约束说明
 
 - `ccu::LoopGroup`构造时会立即遍历`loops`列表，将每个Loop注册到Group，注册后不可再修改Group成员。
+- `ccu::LoopGroup`不可在硬件Loop body或Func body内构造，否则抛出携带`CCU_E_INTERNAL`的异常。
 - `loops`列表中的`ccu::Loop`对象必须已在`ccu::LoopGroup`构造前完成构造（即body已记录）。
-- 同一个`ccu::Loop`对象不应被加入多个`ccu::LoopGroup`。
+- 不同`ccu::LoopGroup`可复用同一个`ccu::Loop`对象，多个Group共享该Loop对应的指令与资源。
+- 同一`ccu::LoopGroup`内不可重复使用同一个`ccu::Loop`对象，否则会导致执行时发生资源冲突。
 - Group内各Loop的body约束与独立`ccu::Loop`相同（参见[Loop](Loop.md)的约束说明）。
 - `maxLoopNum`必须大于0，为0时构造直接失败（`CCU_E_PARA`）。
 - `maxLoopNum`应 ≥ `loops`列表实际大小（即真正会加入Group的Loop数，含展开复用）；偏小会导致后续加入Loop时因LoopEngine池容量不足而失败（`CCU_E_PARA`）。
 - 通过var-based方式构造`ccu::LoopGroup`时，需要保证`parallelCfg`的值符合运行时预期，其中[47:41]位表示构造时`loops`中包含的`ccu::Loop`个数，该值需要等于`loops`的size；[54:48]位表示需要自动展开Loop ID，该ID的值需要小于等于`ccu::Loop`的个数；[61:55]位表示的展开次数，按照该值将所有需要展开的loop展开后，得到的loop总数需要小于等于`maxLoopNum`值。
+- `loops`中直接定义的`ccu::Loop`个数（`parallelCfg[47:41]`）不可超过127。
+- Loop展开后的总`ccu::Loop`个数不可超过128（即展开后总数需小于等于`maxLoopNum`，且`maxLoopNum`上限为128）。
 
 ## 调用示例
 

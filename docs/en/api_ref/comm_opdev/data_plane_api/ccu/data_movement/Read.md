@@ -78,6 +78,7 @@ CcuResult Read(ChannelHandle ch, CcuBuffer local, RemoteAddr remote,
 - The parameter order is local end (destination) first and remote end (source) last: `Read(ch, local, remote, ...)`.
 - All `ChannelHandle` objects in the same kernel must belong to the same die. Channels of different dies cannot be mixed in the same kernel.
 - In overload 2, `len` cannot exceed the size of a single `CcuBuffer` slice (4096 bytes). The caller must ensure this upper limit; exceeding it leads to undefined hardware behavior at runtime.
+- The data volume (`len`) must satisfy `0 < len ≤ 256 MB` (256 MB = 268435456 bytes). If `len` is 0 or greater than 256 MB, the hardware does not support it and reports an error.
 - This API is an asynchronous operation. You must wait for the read to complete by calling `EventWait(event, mask)` before accessing the target memory.
 
 ## Example

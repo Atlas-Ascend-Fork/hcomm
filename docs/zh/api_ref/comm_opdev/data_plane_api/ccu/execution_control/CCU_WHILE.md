@@ -53,6 +53,8 @@ CCU_DO {
 
 `CCU_WHILE`为预处理器宏，本身不返回[CcuResult](../../../datatype_definition/CcuResult.md)。宏展开后若发生内部错误（如label重复、句柄无效），可能产生`CCU_E_PARA`/`CCU_E_NOT_FOUND`，此时宏不抛异常、也不阻断注册：失败时body会被跳过，但注册仍然成功，错误不通过返回值反馈，调试时需留意。
 
+注意：硬件Loop body内的使用不适用上述“宏不抛异常、也不阻断注册”的说明——`CCU_WHILE`会被拦截，并在Loop body退出阶段抛出携带`CCU_E_INTERNAL`的异常（经kernel注册入口统一捕获后，注册接口返回`CCU_E_INTERNAL`）。
+
 ## 约束说明
 
 - `CCU_WHILE（condExpr）`后必须紧跟{}包裹的循环代码块。
@@ -60,7 +62,7 @@ CCU_DO {
 - `condExpr`中比较的立即数（`imm`）必须为`uint64_t`类型。
 - 作为独立while循环使用时，`CCU_WHILE`可以嵌套，内层`CCU_WHILE`可在外层`CCU_WHILE`的body内使用。
 - `CCU_WHILE`（独立while）可以与`CCU_IF`组合嵌套。
-- `CCU_WHILE`（无论哪种语义）不可在`ccu::Loop`的body lambda内部使用，硬件Loop body内不支持软件分支/循环。
+- `CCU_WHILE`（无论哪种语义）不可在`ccu::Loop`的body lambda内部使用；硬件Loop body内不支持软件分支/循环，否则该调用会被拦截，并在Loop body退出阶段抛出携带`CCU_E_INTERNAL`的异常（经kernel注册入口统一捕获后，注册接口返回`CCU_E_INTERNAL`）。
 
 ## 调用示例
 

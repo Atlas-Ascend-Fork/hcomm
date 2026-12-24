@@ -59,6 +59,7 @@ public:
 - The lambda parameter type of `ccu::Func` must be passable from `ccu::Variable&`. In practice it can be written as one of `ccu::Variable` / `ccu::Variable&` / `const ccu::Variable&`; other types (such as `int` or `ccu::Address`) cause a compile-time error due to template substitution failure (note: currently no `static_assert` is applied to the parameter type, so the error appears as a deep template diagnostic and is less readable than the one for the return value type).
 - The lambda of `ccu::Func` must return `void`; otherwise a compile-time error is reported (with a readable diagnostic provided by an explicit `static_assert` in the implementation).
 - Different `ccu::Func` objects synthesize independent FuncBlocks even if their lambda bodies are identical (the key is `&Obj`, not a hash of the lambda body).
+- `ccu::Loop` and `ccu::LoopGroup` cannot be constructed inside the body lambda of `ccu::Func`; otherwise, an exception carrying `CCU_E_INTERNAL` is thrown.
 
 ## Example
 

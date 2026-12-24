@@ -295,8 +295,7 @@ Once created, resources do not support dynamic reclamation. For example, for a r
 
 ### Data Movement
 
-- The length of a data movement operation cannot be 0. Otherwise, the hardware behavior is unpredictable.
-- The length of data moved from local memory to remote memory must be less than 256 MB.
+- The length of a data movement operation must satisfy 0 < len ≤ 256 MB.
 - The length of a data movement operation involving CcuBuffer must be less than or equal to 4096 bytes.
 - Reading data from or writing data to the CcuBuffer of another device is not supported.
 

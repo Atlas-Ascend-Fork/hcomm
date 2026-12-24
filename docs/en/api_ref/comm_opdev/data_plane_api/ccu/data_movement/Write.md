@@ -78,6 +78,7 @@ CcuResult Write(ChannelHandle ch, RemoteAddr remote, CcuBuffer local,
 - The parameter order is remote end (destination) first and local end (source) second: `Write(ch, remote, local, ...)`.
 - All `ChannelHandle` objects in the same kernel must belong to the same die. Channels of different dies cannot be mixed in the same kernel.
 - In overload 2, `len` cannot exceed the size of a single `CcuBuffer` slice (4096 bytes). The caller must ensure this upper limit; exceeding it leads to undefined hardware behavior at runtime.
+- The data volume (`len`) must satisfy `0 < len ≤ 256 MB` (256 MB = 268435456 bytes). If `len` is 0 or greater than 256 MB, the hardware does not support it and reports an error.
 - This API is asynchronous. You must call `EventWait(event, mask)` to wait for the write to complete before the remote data is guaranteed to be visible.
 
 ## Example

@@ -67,12 +67,13 @@ CcuResult LocalCopy(LocalAddr dst, CcuBuffer src, Variable len, Event event, uin
 | `CCU_E_NOT_FOUND` | 传入的`dst`/`src`/`len`/`event`句柄未在当前kernel注册。 |
 
 > [!NOTE]说明
-> 本接口不会返回`CCU_E_PARA`。`len`超过`CcuBuffer`单片4096字节时不会报错（详见"约束说明"），但运行期行为未定义。
+> 本接口不会返回`CCU_E_PARA`。涉及`CcuBuffer`时，当`4096字节 < len ≤ 256MB`时不会报错（详见"约束说明"），但运行期行为未定义。
 
 ## 约束说明
 
 - `dst`与`src`的内存区间不可重叠，重叠时行为未定义。
 - 涉及`CcuBuffer`时（重载2/3），`len`不可超过`CcuBuffer`单片大小（4096字节）；该上限须由调用方自行保证，超出会导致运行期硬件行为未定义。
+- 搬运数据量（`len`）须满足`0 < len ≤ 256MB`（256MB = 268435456字节）；`len`为0或大于256MB时硬件不支持，会报错。
 - 本接口为异步操作，须通过`EventWait(event, mask)`等待搬运完成后再访问目标内存。
 
 ## 调用示例

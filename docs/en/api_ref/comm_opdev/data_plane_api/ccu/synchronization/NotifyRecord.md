@@ -52,9 +52,10 @@ CcuResult NotifyRecord(ChannelHandle channel, uint32_t remoteNotifyIdx, uint16_t
 | --- | --- |
 | `CCU_SUCCESS` | The operation is successful. |
 | `CCU_E_PTR` | No kernel is currently in the registration phase (the API is called outside the kernel registration phase). |
+| `CCU_E_NOT_SUPPORT` | Called inside a hardware loop body, which is not supported. |
 
 > [!NOTE] Note
-> This API returns `CCU_SUCCESS` at the call site and does not verify the channel/`remoteNotifyIdx`. The consistency of the die bound to the channel is uniformly verified by `HcommCcuKernelRegister` (based on all channels used during this kernel), and `CCU_E_PARA` is returned if they are inconsistent. This API does not intercept calls inside the hardware loop body. Do not use it inside the loop body (see [Loop](../execution_control/Loop.md)).
+> This API returns `CCU_SUCCESS` at the call site and does not verify the channel/`remoteNotifyIdx`. The consistency of the die bound to the channel is uniformly verified by `HcommCcuKernelRegister` (based on all channels used during this kernel), and `CCU_E_PARA` is returned if they are inconsistent. This API cannot be called inside a hardware loop body; otherwise, `CCU_E_NOT_SUPPORT` is returned (see [Loop](../execution_control/Loop.md)).
 
 ## Constraints
 

@@ -54,6 +54,7 @@ For the complete usage, see [CCU_IF](CCU_IF.md).
 - `CCU_IF` supports matching only one `CCU_ELSE`. A single `if` with multiple `else` branches is not supported.
 - `CCU_ELSE` must immediately follow `CCU_IF { body }`. It cannot appear independently or in any other position.
 - No other CCU API calls are allowed between `CCU_IF { body }` and `CCU_ELSE { else-body }`.
+- `CCU_ELSE` cannot be used inside a hardware Loop body. Otherwise, the call is intercepted, and an exception carrying `CCU_E_INTERNAL` is thrown when the loop body exits (caught uniformly at the kernel registration entry, and the registration API returns `CCU_E_INTERNAL`).
 
 > [!CAUTION] Caution
 > Once any CCU API call (such as data movement or synchronization) is inserted in between, the framework automatically closes the `CCU_IF` in advance. The subsequent `CCU_ELSE` then cannot find a matching `CCU_IF`, so its body is skipped while registration still succeeds. No error value is returned at runtime, making this extremely difficult to debug. Ensure that no CCU API call exists between `CCU_IF { ... }` and `CCU_ELSE { ... }`.
