@@ -14,6 +14,7 @@
 #include "coll_comm_aicpu.h"
 #include "dpu_taskexp_dev_mem_registry.h"
 #include "aicpu_init_param.h"
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
@@ -58,7 +59,7 @@ private:
     struct CommEntry {
         std::unique_ptr<CollCommAicpu> comm;
         std::unique_ptr<std::mutex> useMtx{std::make_unique<std::mutex>()};
-        bool isLocked{false};
+        std::atomic<bool> isLocked{false};
     };
 
     std::shared_mutex commMapMutex_;
