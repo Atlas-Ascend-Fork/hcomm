@@ -1758,7 +1758,7 @@ STATIC int RsUbCtxDrvJettyCreate(struct RsCtxJettyCb *jettyCb, struct RsCtxJfcCb
     jettyInitCfg.jfs_cfg = jfsCfg;
 
     jettyInitCfg.shared.jfr = jettyCb->devCb->shareJfr;
-    jettyInitCfg.shared.jfc = (urma_jfc_t *)(uintptr_t)recvJfcCb->jfcAddr;
+    jettyInitCfg.shared.jfc = jettyCb->devCb->shareJfc;
 
     if (jettyCb->jettyMode == JETTY_MODE_URMA_NORMAL) {
         jettyCb->jetty = RsUrmaCreateJetty(jettyCb->devCb->urmaCtx, &jettyInitCfg);
