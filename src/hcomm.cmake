@@ -256,6 +256,30 @@ else()
     )
 endif()
 
+# 预编译高频使用公共头文件，加快构建效率；仅 GNU 8+ 支持
+if(BUILD_OPEN_PROJECT AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 8)
+    target_precompile_headers(hcomm PRIVATE
+        <algorithm>
+        <atomic>
+        <chrono>
+        <cstdint>
+        <cstring>
+        <functional>
+        <list>
+        <map>
+        <memory>
+        <mutex>
+        <queue>
+        <set>
+        <sstream>
+        <string>
+        <thread>
+        <unordered_map>
+        <utility>
+        <vector>
+    )
+endif()
+
 # 符号隐藏: 仅导出白名单符号; 非 release 模式依赖动态符号, 不挂载。
 # experimental 导出 = baseline(hcomm.map) ∪ extra(hcomm_experimental_extra.map)，只维护一份 baseline。
 set(HCOMM_VERSION_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/hcomm.map")

@@ -171,13 +171,37 @@ else()
     )
 endif()
 
-# 安装
+# 预编译高频使用公共头文件，加快构建效率；仅 GNU 8+ 支持
+if(BUILD_OPEN_PROJECT AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 8)
+    target_precompile_headers(hccl_plf PRIVATE
+        <algorithm>
+        <atomic>
+        <chrono>
+        <cstdint>
+        <cstring>
+        <functional>
+        <list>
+        <map>
+        <memory>
+        <mutex>
+        <queue>
+        <set>
+        <sstream>
+        <string>
+        <thread>
+        <unordered_map>
+        <utility>
+        <vector>
+    )
+endif()
+
 # 符号隐藏: 仅导出白名单符号; 非 release 模式依赖动态符号, 不挂载
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
     target_link_options(hccl_plf PRIVATE "-Wl,--version-script=${CMAKE_CURRENT_LIST_DIR}/hccl_plf.map")
     set_property(TARGET hccl_plf APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/hccl_plf.map")
 endif()
 
+# 安装
 install(TARGETS hccl_plf
     LIBRARY DESTINATION ${INSTALL_LIBRARY_DIR} ${INSTALL_OPTIONAL}
     COMPONENT hcomm

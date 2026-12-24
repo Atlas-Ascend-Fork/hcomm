@@ -294,6 +294,30 @@ target_include_directories(hccl_v2 PRIVATE
     ${HCOMM_DIR}/external_depends/tsch
 )
 
+# 预编译高频使用公共头文件，加快构建效率；仅 GNU 8+ 支持
+if(BUILD_OPEN_PROJECT AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 8)
+    target_precompile_headers(hccl_v2 PRIVATE
+        <algorithm>
+        <atomic>
+        <chrono>
+        <cstdint>
+        <cstring>
+        <functional>
+        <list>
+        <map>
+        <memory>
+        <mutex>
+        <queue>
+        <set>
+        <sstream>
+        <string>
+        <unordered_map>
+        <utility>
+        <vector>
+        <regex>
+    )
+endif()
+
 # 符号隐藏: 仅导出白名单符号; 非 release 模式依赖动态符号, 不挂载。
 # experimental 导出 = baseline(hccl_v2.map) ∪ extra(hccl_v2_experimental_extra.map)，只维护一份 baseline。
 set(HCCL_V2_VERSION_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/hccl_v2.map")
