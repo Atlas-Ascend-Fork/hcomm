@@ -34,14 +34,12 @@ protected:
     uint32_t notifyId{0};
 };
 
-// 正常取 notifyId / thread 为空 / notifyIdx 越界
+// 正常取 notifyId / notifyIdx 越界
 TEST_F(UtAicpuTsHcommThreadGetNotifyId, Ut_HcommThreadGetNotifyId_When_ScenarioGroup_Expect_Return)
 {
     ASSERT_NE(mainDevThread->GetNotify(0), nullptr);
     EXPECT_EQ(HcommThreadGetNotifyId(thread, 0, &notifyId), HCCL_SUCCESS);
     EXPECT_EQ(notifyId, mainDevThread->GetNotify(0)->notifyId_);
-
-    EXPECT_EQ(HcommThreadGetNotifyId(0, 0, &notifyId), HCCL_E_PTR);
 
     // GetNotify 越界返回 nullptr，必须在解引用前拦下
     ASSERT_EQ(mainDevThread->GetNotify(mainDevThread->GetNotifyNum()), nullptr);

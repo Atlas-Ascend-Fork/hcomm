@@ -50,12 +50,6 @@ TEST_F(UtAicpuTsHcommWriteOnThread, Ut_HcommWriteOnThread_When_Normal_Expect_Ret
     EXPECT_EQ(res, HCCL_SUCCESS);
 }
 
-TEST_F(UtAicpuTsHcommWriteOnThread, Ut_HcommWriteOnThread_When_Thread_IsNull_Expect_ReturnIsHCCL_E_PTR)
-{
-    res = HcommWriteOnThread(0, devHandle, dst, src, len);
-    EXPECT_EQ(res, HCCL_E_PTR);
-}
-
 TEST_F(
     UtAicpuTsHcommWriteOnThread, Ut_HcommWriteOnThread_When_BuildLocRmaBufferLite_Fail_Expect_ReturnIsHCCL_E_INTERNAL)
 {

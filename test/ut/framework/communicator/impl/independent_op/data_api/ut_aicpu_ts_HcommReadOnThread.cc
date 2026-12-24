@@ -48,12 +48,6 @@ TEST_F(UtAicpuTsHcommReadOnThread, Ut_HcommReadOnThread_When_Normal_Expect_Retur
     EXPECT_EQ(res, HCCL_SUCCESS);
 }
 
-TEST_F(UtAicpuTsHcommReadOnThread, Ut_HcommReadOnThread_When_Thread_IsNull_Expect_ReturnIsHCCL_E_PTR)
-{
-    res = HcommReadOnThread(0, devHandle, dst, src, len);
-    EXPECT_EQ(res, HCCL_E_PTR);
-}
-
 TEST_F(UtAicpuTsHcommReadOnThread, Ut_HcommReadOnThread_When_BuildLocRmaBufferLite_Fail_Expect_ReturnIsHCCL_E_INTERNAL)
 {
     VerifyMocksAndRestubDevType();

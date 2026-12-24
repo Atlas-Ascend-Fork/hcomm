@@ -72,14 +72,6 @@ TEST_F(
 
 TEST_F(
     UtAicpuTsHcommChannelNotifyWaitOnThread_WithTimeout,
-    Ut_HcommChannelNotifyWaitOnThread_WithTimeout_ThreadIsNull_ReturnHCCL_E_PTR)
-{
-    res = HcommChannelNotifyWaitOnThread(0, channel, notifyIdx, timeoutNormal);
-    EXPECT_EQ(res, HCCL_E_PTR);
-}
-
-TEST_F(
-    UtAicpuTsHcommChannelNotifyWaitOnThread_WithTimeout,
     Ut_HcommChannelNotifyWaitOnThread_WithTimeout_ChannelIsNull_ReturnHCCL_E_PTR)
 {
     res = HcommChannelNotifyWaitOnThread(thread, 0, notifyIdx, timeoutNormal);

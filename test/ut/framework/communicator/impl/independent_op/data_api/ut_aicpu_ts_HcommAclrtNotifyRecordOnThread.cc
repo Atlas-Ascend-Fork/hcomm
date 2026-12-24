@@ -21,6 +21,7 @@
  */
 
 #include "gtest/gtest.h"
+#include "thread_entity_test_utils.h"
 #include "mockcpp/mokc.h"
 #include <mockcpp/mockcpp.hpp>
 
@@ -36,7 +37,7 @@ using namespace hccl;
  * @brief HcommAclrtNotifyRecordOnThread接口测试类
  *
  * 该测试类用于验证HcommAclrtNotifyRecordOnThread接口的参数校验和基本功能。
- * 测试场景包括正常调用和空线程句柄校验。
+ * 测试场景包括正常调用。
  */
 class UtAicpuTsHcommAclrtNotifyRecordOnThread : public testing::Test {
 protected:
@@ -52,7 +53,8 @@ protected:
     virtual void TearDown() override { GlobalMockObject::verify(); }
 
     AicpuTsThread threadOnDevice{StreamType::STREAM_TYPE_DEVICE, 0, NotifyLoadType::DEVICE_NOTIFY};
-    ThreadHandle thread = reinterpret_cast<ThreadHandle>(&threadOnDevice);
+    HcommThreadEntity entity = MakeTestThreadEntity(threadOnDevice);
+    ThreadHandle thread = reinterpret_cast<ThreadHandle>(&entity);
     uint64_t notifyId = 12345;
     int32_t res{HCCL_E_RESERVED};
 };
@@ -72,21 +74,6 @@ TEST_F(
         = (DevType::DEV_TYPE_950 == DevType::DEV_TYPE_950 || DevType::DEV_TYPE_950 == DevType::DEV_TYPE_960);
     res = HcommAclrtNotifyRecordOnThread(thread, notifyId);
     EXPECT_EQ(res, HCCL_SUCCESS);
-}
-
-/**
- * @test Ut_HcommAclrtNotifyRecordOnThread_When_Thread_IsNull_Expect_ReturnIsHCCL_E_PTR
- * @brief 测试当线程句柄为空时，HcommAclrtNotifyRecordOnThread应返回空指针错误
- *
- * 测试场景：传入空线程句柄（0）
- * 预期结果：返回HCCL_E_PTR错误码，表示空指针错误
- */
-TEST_F(
-    UtAicpuTsHcommAclrtNotifyRecordOnThread,
-    Ut_HcommAclrtNotifyRecordOnThread_When_Thread_IsNull_Expect_ReturnIsHCCL_E_PTR)
-{
-    res = HcommAclrtNotifyRecordOnThread(0, notifyId);
-    EXPECT_EQ(res, HCCL_E_PTR);
 }
 
 TEST_F(

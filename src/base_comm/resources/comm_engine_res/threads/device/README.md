@@ -35,7 +35,7 @@ device/
 ├── cpu_device_queue_namecard_restore_kernel.cc # 名片投递实现：校验 SQ/CQ 描述，按句柄回填实体
 ├── cpu_device_notify_addr_update_kernel.h      # notify 地址更新 kernel 入口声明（RunCpuThreadNotifyAddrUpdate）
 ├── cpu_device_notify_addr_update_kernel.cc     # notify 地址更新实现：按句柄回填实体 notify 寻址
-└── thread_entity_utils.h                       # ThreadEntity 解包与 ABI 校验（magic/version/size）
+└── thread_entity_utils.h                       # ThreadEntity 解包（offsetof 取 compatThreadHandle）
 ```
 
 **目录特征**：
@@ -125,7 +125,7 @@ device/
 |------|------|
 | `HcommResult HcommThreadCreateAicpu(const char* uniqueId, size_t uniqueIdLen, ThreadHandle* handle)` | 创建并初始化 AICPU 线程，注册到全局线程表并返回句柄。`uniqueId`/`handle` 为空返回 `HCOMM_E_PTR`；线程 `Init` 失败透传其返回码。 |
 | `HcommResult HcommThreadFillEntityRtsq(ThreadHandle handle, HcommThreadEntity* entity)` | 刷新预分配 `ThreadEntity` 的 RTSQ 运行时快照。`entity` 为空返回 `HCOMM_E_PTR`；`handle==0` 返回 `HCOMM_E_PARA`；句柄未注册返回 `HCOMM_E_NOT_FOUND`；句柄非 `AicpuTsThread` 类型返回 `HCOMM_E_PTR`。 |
-| `HcommResult HcommThreadUnwrapHandle(ThreadHandle* handle)` | 原地解包 device `ThreadEntity` 句柄；`handle` 为空返回 `HCOMM_E_PTR`；ABI 不匹配返回 `HCOMM_E_PARA`/`HCOMM_E_INTERNAL`。 |
+| `HcommResult HcommThreadUnwrapHandle(ThreadHandle* handle)` | 原地解包为 `compatThreadHandle`，由调用方检查结果是否为零。`handle` 为空返回 `HCOMM_E_PTR`；入参必须是有效实体地址，解包会解引用该地址（零句柄不作拦截）。 |
 | `HcommResult HcommThreadGetStreamLite(ThreadHandle handle, void** streamLite)` | 查询线程关联的 `StreamLite` 指针。`streamLite` 出参为空返回 `HCOMM_E_PTR`；`handle==0` 返回 `HCOMM_E_PARA`；句柄未注册返回 `HCOMM_E_NOT_FOUND`；`StreamLite` 为空返回 `HCOMM_E_PTR`。 |
 | `HcommResult HcommThreadIsFakeDeviceRes(ThreadHandle handle, bool* isFake)` | 查询线程是否为 GE 导出的桩线程。`isFake` 出参为空返回 `HCOMM_E_PTR`；`handle==0` 返回 `HCOMM_E_PARA`；句柄未注册返回 `HCOMM_E_NOT_FOUND`。 |
 | `HcommResult HcommThreadSetStatus(ThreadHandle handle, ThreadStatus status)` | 设置 AICPU TS 线程状态（taskexception 检测到 error CQE 时置 `THREAD_EXCEPTION`，单向置位无复位）。`handle==0` 返回 `HCOMM_E_PARA`；句柄未注册返回 `HCOMM_E_NOT_FOUND`；句柄非 `AicpuTsThread` 类型返回 `HCOMM_E_PTR`。 |

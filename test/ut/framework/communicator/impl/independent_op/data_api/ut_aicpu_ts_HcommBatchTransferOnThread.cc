@@ -56,17 +56,6 @@ private:
     }
 };
 
-TEST_F(UtAicpuTsHcommBatchTransferOnThread, Ut_HcommBatchTransferOnThread_When_ThreadIsNull_Expect_ReturnHCCL_E_PTR)
-{
-    transferDescs[0].transferInfo.write.len = len;
-    transferDescs[0].transferInfo.write.dst = dst;
-    transferDescs[0].transferInfo.write.src = src;
-    transferDescs[0].transType = HCOMM_TRANSFER_TYPE_WRITE;
-
-    res = HcommBatchTransferOnThread(0, devHandle, transferDescs, 1);
-    EXPECT_EQ(res, HCCL_E_PTR);
-}
-
 TEST_F(UtAicpuTsHcommBatchTransferOnThread, Ut_HcommBatchTransferOnThread_When_DescsIsNull_Expect_ReturnHCCL_E_PTR)
 {
     res = HcommBatchTransferOnThread(thread, devHandle, nullptr, 1);

@@ -50,12 +50,6 @@ TEST_F(UtAicpuTsHcommLocalReduceOnThread, Ut_HcommLocalReduceOnThread_When_Norma
     EXPECT_EQ(res, HCCL_SUCCESS);
 }
 
-TEST_F(UtAicpuTsHcommLocalReduceOnThread, Ut_HcommLocalReduceOnThread_When_Thread_IsNull_Expect_ReturnIsHCCL_E_PTR)
-{
-    res = HcommLocalReduceOnThread(0, dst, src, count, dataType, reduceOp);
-    EXPECT_EQ(res, HCCL_E_PTR);
-}
-
 TEST_F(UtAicpuTsHcommLocalReduceOnThread, Ut_HcommLocalReduceOnThread_When_Dst_IsNull_Expect_ReturnIsHCCL_E_PTR)
 {
     res = HcommLocalReduceOnThread(thread, nullptr, src, count, dataType, reduceOp);

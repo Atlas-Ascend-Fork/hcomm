@@ -37,6 +37,7 @@
 #include "orion_adapter_hal.h"
 #include "driver/ascend_hal.h"
 #include "cpu_thread_test_mock_deps.h"
+#include "thread_entity_test_utils.h"
 
 using namespace hccl;
 // Hrt* 系列在 namespace Hccl（extern "C" 链接），用目标 using 声明引入，
@@ -1961,14 +1962,16 @@ TEST_F(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_DescIncomplete_Expect_Fail)
     EXPECT_EQ(1u, RunDpuQueueNamecardRestore(&param));
 }
 
-TEST_F(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_ThreadHandleNull_Expect_Fail)
+TEST_F(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_ThreadHandleUninitialized_Expect_Fail)
 {
     FakeDputag mem;
     DpuQueueNamecardParam param{};
     param.sqDesc = mem.SqDesc();
     param.cqDesc = mem.CqDesc();
 
-    // 名片没有落点：CQ 守护侧再也拿不到这张 CQ，直接判失败
+    // 实体的 compatThreadHandle 未初始化，解包后句柄为 0，名片没有落点
+    HcommThreadEntity entity{};
+    param.threadHandle = reinterpret_cast<ThreadHandle>(&entity);
     EXPECT_EQ(1u, RunDpuQueueNamecardRestore(&param));
 }
 
@@ -2354,7 +2357,8 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_LocalCopy_When_NamecardGiven_Expect_SqeSubm
     param.cqDesc = mem.CqDesc();
     param.sqDesc = mem.SqDesc();
     param.layout = mem.Layout();
-    param.threadHandle = reinterpret_cast<ThreadHandle>(entity.get());
+    HcommThreadEntity threadEntity = MakeTestThreadEntity(*entity);
+    param.threadHandle = reinterpret_cast<ThreadHandle>(&threadEntity);
     ASSERT_EQ(0u, RunDpuQueueNamecardRestore(&param));
 
     void* dst = reinterpret_cast<void*>(0x1000ULL);
@@ -2368,7 +2372,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_LocalCopy_When_NamecardGiven_Expect_SqeSubm
     EXPECT_EQ(64U, got.u.localCopy.len);
     EXPECT_EQ(0U, got.taskId);
 
-    EXPECT_TRUE(EraseCpuDeviceThread(param.threadHandle));
+    EXPECT_TRUE(EraseCpuDeviceThread(threadEntity.compatThreadHandle));
 }
 
 TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyWait_When_NamecardGiven_Expect_SqeSubmitted)
@@ -2392,7 +2396,8 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyWait_When_NamecardGiven_Expect_SqeSub
     param.cqDesc = mem.CqDesc();
     param.sqDesc = mem.SqDesc();
     param.layout = mem.Layout();
-    param.threadHandle = reinterpret_cast<ThreadHandle>(entity.get());
+    HcommThreadEntity threadEntity = MakeTestThreadEntity(*entity);
+    param.threadHandle = reinterpret_cast<ThreadHandle>(&threadEntity);
     param.notifyNum = NOTIFY_TEST_NUM;
     std::vector<uint8_t> args = MakeNamecardArgs(param);
     ASSERT_EQ(0u, RunDpuQueueNamecardRestore(args.data()));
@@ -2406,7 +2411,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyWait_When_NamecardGiven_Expect_SqeSub
     EXPECT_EQ(0u, got.taskId);
     EXPECT_EQ(1u, mem.pipeSqMeta()->pi);
 
-    EXPECT_TRUE(EraseCpuDeviceThread(param.threadHandle));
+    EXPECT_TRUE(EraseCpuDeviceThread(threadEntity.compatThreadHandle));
 }
 
 TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyRecord_When_DstVariants_Expect_MatchedSqeOrError)
@@ -2426,7 +2431,8 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyRecord_When_DstVariants_Expect_Matche
     param.cqDesc = mem.CqDesc();
     param.sqDesc = mem.SqDesc();
     param.layout = mem.Layout();
-    param.threadHandle = reinterpret_cast<ThreadHandle>(entity.get());
+    HcommThreadEntity threadEntity = MakeTestThreadEntity(*entity);
+    param.threadHandle = reinterpret_cast<ThreadHandle>(&threadEntity);
     ASSERT_EQ(0u, RunDpuQueueNamecardRestore(&param));
 
     // 空句柄：参数错误直接失败，不占 taskId
@@ -2463,7 +2469,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyRecord_When_DstVariants_Expect_Matche
     EXPECT_EQ(1u, got.taskId); // taskId 跨两次提交连续分配
     EXPECT_EQ(2u, mem.pipeSqMeta()->pi);
 
-    EXPECT_TRUE(EraseCpuDeviceThread(param.threadHandle));
+    EXPECT_TRUE(EraseCpuDeviceThread(threadEntity.compatThreadHandle));
 }
 
 TEST_F(TestCpuTaskPipe, Ut_DpuEntity_ChannelOps_When_NamecardGiven_Expect_SqeFields)
@@ -2483,7 +2489,8 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_ChannelOps_When_NamecardGiven_Expect_SqeFie
     param.cqDesc = mem.CqDesc();
     param.sqDesc = mem.SqDesc();
     param.layout = mem.Layout();
-    param.threadHandle = reinterpret_cast<ThreadHandle>(entity.get());
+    HcommThreadEntity threadEntity = MakeTestThreadEntity(*entity);
+    param.threadHandle = reinterpret_cast<ThreadHandle>(&threadEntity);
     ASSERT_EQ(0u, RunDpuQueueNamecardRestore(&param));
 
     const ChannelHandle channel = 0x3000ULL;
@@ -2534,7 +2541,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_ChannelOps_When_NamecardGiven_Expect_SqeFie
 
     EXPECT_EQ(6u, mem.pipeSqMeta()->pi);
 
-    EXPECT_TRUE(EraseCpuDeviceThread(param.threadHandle));
+    EXPECT_TRUE(EraseCpuDeviceThread(threadEntity.compatThreadHandle));
 }
 
 TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyShmAddr_When_IdxAndNamecard_Expect_AddrOrError)
@@ -2558,7 +2565,8 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyShmAddr_When_IdxAndNamecard_Expect_Ad
     param.cqDesc = mem.CqDesc();
     param.sqDesc = mem.SqDesc();
     param.layout = mem.Layout();
-    param.threadHandle = reinterpret_cast<ThreadHandle>(entity.get());
+    HcommThreadEntity threadEntity = MakeTestThreadEntity(*entity);
+    param.threadHandle = reinterpret_cast<ThreadHandle>(&threadEntity);
     param.notifyDevAddr = reinterpret_cast<uint64_t>(devShmem);
     param.notifyHostAddr = reinterpret_cast<uint64_t>(hostShmem);
     param.notifyNum = NOTIFY_TEST_NUM;
@@ -2575,7 +2583,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyShmAddr_When_IdxAndNamecard_Expect_Ad
     EXPECT_EQ(HCCL_E_PARA, entity->GetNotifyDevShmAddr(NOTIFY_TEST_NUM, shmAddr));
     EXPECT_EQ(HCCL_E_PARA, entity->GetNotifyHostShmAddr(NOTIFY_TEST_NUM, shmAddr));
 
-    EXPECT_TRUE(EraseCpuDeviceThread(param.threadHandle));
+    EXPECT_TRUE(EraseCpuDeviceThread(threadEntity.compatThreadHandle));
 }
 
 // 名片初始化失败路径：SQ 描述非法 -> 名片不就绪、提交器未初始化；shmem 地址未设 -> 取值报错
@@ -2655,7 +2663,8 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyInfoAndSubmit_When_Normal_Expect_Fiel
     param.cqDesc = mem.CqDesc();
     param.sqDesc = mem.SqDesc();
     param.layout = mem.Layout();
-    param.threadHandle = reinterpret_cast<ThreadHandle>(wrEntity.get());
+    HcommThreadEntity threadEntity = MakeTestThreadEntity(*wrEntity);
+    param.threadHandle = reinterpret_cast<ThreadHandle>(&threadEntity);
     ASSERT_EQ(0u, RunDpuQueueNamecardRestore(&param));
 
     const ChannelHandle channel = 0x5000ULL;
@@ -2686,7 +2695,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyInfoAndSubmit_When_Normal_Expect_Fiel
     EXPECT_EQ(1u, got.taskId);
     EXPECT_EQ(2u, mem.pipeSqMeta()->pi);
 
-    EXPECT_TRUE(EraseCpuDeviceThread(param.threadHandle));
+    EXPECT_TRUE(EraseCpuDeviceThread(threadEntity.compatThreadHandle));
 }
 
 TEST_F(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_ThreadHandleGiven_Expect_NamecardFilled)
@@ -2704,7 +2713,8 @@ TEST_F(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_ThreadHandleGiven_Expect_Na
     param.cqDesc = mem.CqDesc();
     param.sqDesc = mem.SqDesc();
     param.layout = mem.Layout();
-    param.threadHandle = reinterpret_cast<ThreadHandle>(entity.get());
+    HcommThreadEntity threadEntity = MakeTestThreadEntity(*entity);
+    param.threadHandle = reinterpret_cast<ThreadHandle>(&threadEntity);
 
     auto* dpuEntity = static_cast<CpuDeviceThread*>(entity.get());
     EXPECT_FALSE(dpuEntity->IsNamecardReady());
@@ -2717,13 +2727,13 @@ TEST_F(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_ThreadHandleGiven_Expect_Na
     EXPECT_TRUE(dpuEntity->GetSqSubmitter().IsInited());
     EXPECT_EQ(param.sqDesc.base, dpuEntity->GetSqSubmitter().GetSqDesc().base);
 
-    EXPECT_TRUE(EraseCpuDeviceThread(param.threadHandle));
+    EXPECT_TRUE(EraseCpuDeviceThread(threadEntity.compatThreadHandle));
 }
 
 TEST_F(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_ThreadHandleUnknown_Expect_OkWithoutNamecard)
 {
     FakeDputag mem;
-    // device 侧会先解引用句柄取 ABI 头，句柄必须是有效实体地址；这里只让 compatThreadHandle
+    // device 侧会先解引用句柄，句柄必须是有效实体地址；这里只让 compatThreadHandle
     // 不在登记表里，模拟销毁与投递竞争时名片无处可落
     HcommThreadEntity entity{};
     entity.abiHeader = {HCOMM_THREAD_ENTITY_VERSION, HCOMM_THREAD_ENTITY_MAGIC_WORD, sizeof(entity), 0};

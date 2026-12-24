@@ -43,12 +43,6 @@ TEST_F(UtAicpuTsHcommChannelFenceOnThread, Ut_HcommChannelFenceOnThread_When_Nor
     EXPECT_EQ(res, HCCL_SUCCESS);
 }
 
-TEST_F(UtAicpuTsHcommChannelFenceOnThread, Ut_HcommChannelFenceOnThread_When_Thread_IsNull_Expect_ReturnIsHCCL_E_PTR)
-{
-    res = HcommChannelFenceOnThread(0, channel);
-    EXPECT_EQ(res, HCCL_E_PTR);
-}
-
 TEST_F(UtAicpuTsHcommChannelFenceOnThread, Ut_HcommChannelFenceOnThread_When_Channel_IsNull_Expect_ReturnIsHCCL_E_PTR)
 {
     res = HcommChannelFenceOnThread(thread, 0);

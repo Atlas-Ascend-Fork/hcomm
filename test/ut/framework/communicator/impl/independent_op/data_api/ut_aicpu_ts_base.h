@@ -15,6 +15,7 @@
 #include "aicpu_ts_thread.h"
 #include "aicpu_ts_thread_interface.h"
 #include "dispatcher_aicpu.h"
+#include "thread_entity_test_utils.h"
 
 class UtAicpuTsBase : public testing::Test {
 protected:
@@ -48,7 +49,7 @@ protected:
         mainDevThread->SetAddTaskInfoCallback(callback);
         EXPECT_EQ(ret, HCCL_SUCCESS);
 
-        thread = reinterpret_cast<ThreadHandle>(mainDevThread.get());
+        threadEntity = hccl::MakeTestThreadEntity(*mainDevThread);
 
         MOCKER_CPP(
             &Hccl::IAicpuTsThread::SdmaCopy, HcclResult(Hccl::IAicpuTsThread::*)(uint64_t, uint64_t, uint64_t) const)
@@ -68,5 +69,6 @@ protected:
 
     std::unique_ptr<hccl::AicpuTsThread> threadOnDevice;
     std::unique_ptr<hccl::AicpuTsThread> mainDevThread;
-    ThreadHandle thread;
+    HcommThreadEntity threadEntity{};
+    ThreadHandle thread = reinterpret_cast<ThreadHandle>(&threadEntity);
 };

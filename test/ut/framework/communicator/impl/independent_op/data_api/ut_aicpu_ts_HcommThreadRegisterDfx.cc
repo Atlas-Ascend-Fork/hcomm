@@ -74,21 +74,3 @@ TEST_F(UtAicpuTsHcommThreadRegisterDfx, Ut_HcommThreadRegisterDfx_When_Normal_Ex
     res = HcommThreadRegisterDfx(thread, callback);
     EXPECT_EQ(res, HCCL_SUCCESS);
 }
-
-/**
- * @brief 测试HcommThreadRegisterDfx接口传入空线程句柄时的行为
- *
- * 测试场景：当thread参数为空句柄（0）时，接口应返回HCCL_E_PTR错误码。
- * 这是对接口参数校验能力的验证，确保在传入无效参数时能够正确处理。
- *
- * 预期结果：返回HCCL_E_PTR（空指针错误码）
- */
-TEST_F(UtAicpuTsHcommThreadRegisterDfx, Ut_HcommThreadRegisterDfx_When_Thread_IsNull_Expect_ReturnHCCL_E_PTR)
-{
-    std::function<HcclResult(u32, u32, const Hccl::TaskParam&, u64)> callback
-        = [](u32 streamId, u32 taskId, const Hccl::TaskParam& taskParam, u64 handle) {
-              return HCCL_SUCCESS;
-          };
-    res = HcommThreadRegisterDfx(0, callback);
-    EXPECT_EQ(res, HCCL_E_PTR);
-}

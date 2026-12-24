@@ -62,17 +62,17 @@ extern "C" __attribute__((visibility("default"))) uint32_t RunDpuQueueNamecardRe
             param->notifyNum, hccl::DPU_THREAD_NOTIFY_NUM_MAX);
         return DPU_QUEUE_NAMECARD_RESTORE_FAIL;
     }
-    // 名片只落到线程实体上：handle 为 0 就没有落点，CQ 与 SQ 都会丢失
-    if (param->threadHandle == 0) {
-        HCCL_ERROR("[RunDpuQueueNamecardRestore] thread handle is null, namecard has no destination.");
-        return DPU_QUEUE_NAMECARD_RESTORE_FAIL;
-    }
     auto threadHandle = param->threadHandle;
     HcclResult unwrapRet = hccl::UnwrapThreadHandle(threadHandle);
     if (unwrapRet != HCCL_SUCCESS) {
         HCCL_ERROR(
             "[RunDpuQueueNamecardRestore] unwrap thread handle failed, handle[0x%llx], ret[0x%x]", param->threadHandle,
             unwrapRet);
+        return DPU_QUEUE_NAMECARD_RESTORE_FAIL;
+    }
+    // 名片只落到线程实体上：handle 为 0 就没有落点，CQ 与 SQ 都会丢失
+    if (threadHandle == 0) {
+        HCCL_ERROR("[RunDpuQueueNamecardRestore] thread handle is null, namecard has no destination.");
         return DPU_QUEUE_NAMECARD_RESTORE_FAIL;
     }
     std::shared_ptr<hccl::CpuDeviceThread> entity = FindCpuDeviceThread(threadHandle);

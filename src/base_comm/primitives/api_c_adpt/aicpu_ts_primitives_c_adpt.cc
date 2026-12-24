@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <atomic>
 #include <cmath>
 #include "common/cast_utils_pub.h"
 #include "common/device/plf_resource_runtime_pub.h"
@@ -65,9 +66,8 @@ bool IsSupportReduce(HcommDataType dataType, HcommReduceOp op)
 
 HcommResult HcommThreadGetNotifyId(ThreadHandle thread, uint32_t notifyIdx, uint32_t* notifyId)
 {
-    CHK_RET(UnwrapThreadHandle(thread));
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
     LocalNotify* const notifyPtr = threadPtr->GetNotify(notifyIdx);
     CHK_PTR_NULL(notifyPtr);
     *notifyId = notifyPtr->notifyId_;
@@ -80,15 +80,13 @@ int32_t HcommLocalCopyOnThread(ThreadHandle thread, void* dst, const void* src, 
     PLF_CONFIG_INFO(
         PLF_DATA_OP, "[%s] thread[0x%llx], dst[0x%llx], src[0x%llx], len[%llu].", __func__, thread, dst, src, len);
 
-    CHK_RET(UnwrapThreadHandle(thread));
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
 
     CHK_PTR_NULL(dst);
     CHK_PTR_NULL(src);
-    AddThread(thread);
+    AddThread(ReinterpretAs<ThreadHandle>(threadPtr));
     LogAddrAlignCheck512B(__func__, dst, src);
-
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
 
     HcclResult ret = HCCL_SUCCESS;
     if (threadPtr->EqualToOrGreaterThan950()) {
@@ -96,7 +94,7 @@ int32_t HcommLocalCopyOnThread(ThreadHandle thread, void* dst, const void* src, 
     } else {
         HcclBuf srcBuf{const_cast<void*>(src), len, nullptr};
         HcclBuf dstBuf{dst, len, nullptr};
-        Stream* stream = GetStream(thread);
+        Stream* stream = GetStream(ReinterpretAs<ThreadHandle>(threadPtr));
         CHK_PTR_NULL(stream);
         // 未绑定ctx在此拦下, 防止下游兜底新建DEFAULT dispatcher错配下发
         CHK_PTR_NULL(GetDispatcherCtx());
@@ -104,7 +102,9 @@ int32_t HcommLocalCopyOnThread(ThreadHandle thread, void* dst, const void* src, 
     }
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
-        HCCL_ERROR("[%s] FAIL. thread[0x%llx], dst[0x%llx], src[0x%llx], len[%llu].", __func__, thread, dst, src, len),
+        HCCL_ERROR(
+            "[%s] FAIL. thread[0x%llx], dst[0x%llx], src[0x%llx], len[%llu].", __func__,
+            ReinterpretAs<ThreadHandle>(threadPtr), dst, src, len),
         ret);
     return HCCL_SUCCESS;
 }
@@ -121,15 +121,13 @@ int32_t HcommLocalReduceOnThread(
         PLF_DATA_OP, "[%s] thread[0x%llx], dst[0x%llx], src[0x%llx], count[%llu], dataType[%d], reduceOp[%d].",
         __func__, thread, dst, src, count, dataType, reduceOp);
 
-    CHK_RET(UnwrapThreadHandle(thread));
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
 
     CHK_PTR_NULL(dst);
     CHK_PTR_NULL(src);
-    AddThread(thread);
+    AddThread(ReinterpretAs<ThreadHandle>(threadPtr));
     LogAddrAlignCheck512B(__func__, dst, src);
-
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
 
     HcclResult ret = HCCL_SUCCESS;
     if (threadPtr->EqualToOrGreaterThan950()) {
@@ -139,7 +137,7 @@ int32_t HcommLocalReduceOnThread(
             HCCL_ERROR(
                 "[%s] FAIL at CheckDataTypeAndReduceOp. thread[0x%llx], dst[0x%llx], src[0x%llx], "
                 "count[%llu], dataType[%d], reduceOp[%d].",
-                __func__, thread, dst, src, count, dataType, reduceOp),
+                __func__, ReinterpretAs<ThreadHandle>(threadPtr), dst, src, count, dataType, reduceOp),
             ret);
         uint64_t len = count * SIZE_TABLE[dataType];
         EXCEPTION_CATCH(ret = threadPtr->LocalReduce(dst, src, len, dataType, reduceOp), ret = HCCL_E_INTERNAL);
@@ -155,7 +153,7 @@ int32_t HcommLocalReduceOnThread(
         HcclBuf srcBuf{const_cast<void*>(src), len, nullptr};
         HcclBuf dstBuf{dst, len, nullptr};
         HcclReduceInfo reduceInfo{static_cast<HcclDataType>(dataType), static_cast<HcclReduceOp>(reduceOp)};
-        Stream* stream = GetStream(thread);
+        Stream* stream = GetStream(ReinterpretAs<ThreadHandle>(threadPtr));
         CHK_PTR_NULL(stream);
         CHK_PTR_NULL(GetDispatcherCtx());
         ret = HcclLocalCopyReduce(stream, &dstBuf, &srcBuf, reduceInfo);
@@ -176,32 +174,31 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
         PLF_DATA_OP, "[%s] thread[0x%llx], dstThread[0x%llx], dstNotifyIdx[%u].", __func__, thread, dstThread,
         dstNotifyIdx);
 
-    CHK_RET(UnwrapThreadHandle(thread));
-    CHK_RET(UnwrapThreadHandle(dstThread));
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
+    CHK_PTR_NULL(ReinterpretAs<void*>(dstThread));
+    Thread* const dstThreadPtr = *ReinterpretAs<Thread**>(dstThread + COMPAT_THREAD_OFFSET);
 
-    AddThread(thread);
-
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
-    Thread* const dstThreadPtr = ReinterpretAs<Thread*>(dstThread);
-    CHK_PTR_NULL(dstThreadPtr);
+    AddThread(ReinterpretAs<ThreadHandle>(threadPtr));
 
     HcclResult ret = HCCL_SUCCESS;
     if (threadPtr->EqualToOrGreaterThan950()) {
-        EXCEPTION_CATCH(ret = threadPtr->LocalNotifyRecord(dstThread, dstNotifyIdx), ret = HCCL_E_INTERNAL);
+        EXCEPTION_CATCH(
+            ret = threadPtr->LocalNotifyRecord(ReinterpretAs<ThreadHandle>(dstThreadPtr), dstNotifyIdx),
+            ret = HCCL_E_INTERNAL);
     } else {
-        Stream* stream = GetStream(thread);
+        Stream* stream = GetStream(ReinterpretAs<ThreadHandle>(threadPtr));
         CHK_PTR_NULL(stream);
         CHK_PTR_NULL(GetDispatcherCtx());
-        LocalNotify* notify = GetNotify(dstThread, dstNotifyIdx);
+        LocalNotify* notify = GetNotify(ReinterpretAs<ThreadHandle>(dstThreadPtr), dstNotifyIdx);
         CHK_PTR_NULL(notify);
         ret = HcclLocalNotifyRecord(stream, notify);
     }
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
         HCCL_ERROR(
-            "[%s] FAIL. thread[0x%llx], dstThread[0x%llx], dstNotifyIdx[%u].", __func__, thread, dstThread,
-            dstNotifyIdx),
+            "[%s] FAIL. thread[0x%llx], dstThread[0x%llx], dstNotifyIdx[%u].", __func__,
+            ReinterpretAs<ThreadHandle>(threadPtr), ReinterpretAs<ThreadHandle>(dstThreadPtr), dstNotifyIdx),
         ret);
     HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
@@ -212,27 +209,27 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
     PLF_CONFIG_INFO(
         PLF_DATA_OP, "[%s] thread[0x%llx], notifyIdx[%u], timeOut[%u]s.", __func__, thread, notifyIdx, timeOut);
 
-    CHK_RET(UnwrapThreadHandle(thread));
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
 
-    AddThread(thread);
-
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
+    AddThread(ReinterpretAs<ThreadHandle>(threadPtr));
 
     HcclResult ret = HCCL_SUCCESS;
     if (threadPtr->EqualToOrGreaterThan950()) {
         EXCEPTION_CATCH(ret = threadPtr->LocalNotifyWait(notifyIdx, timeOut), ret = HCCL_E_INTERNAL);
     } else {
-        Stream* stream = GetStream(thread);
+        Stream* stream = GetStream(ReinterpretAs<ThreadHandle>(threadPtr));
         CHK_PTR_NULL(stream);
         CHK_PTR_NULL(GetDispatcherCtx());
-        LocalNotify* notify = GetNotify(thread, notifyIdx);
+        LocalNotify* notify = GetNotify(ReinterpretAs<ThreadHandle>(threadPtr), notifyIdx);
         CHK_PTR_NULL(notify);
         ret = HcclLocalNotifyWait(stream, notify, timeOut);
     }
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
-        HCCL_ERROR("[%s] FAIL. thread[0x%llx], notifyIdx[%u], timeOut[%u]s.", __func__, thread, notifyIdx, timeOut),
+        HCCL_ERROR(
+            "[%s] FAIL. thread[0x%llx], notifyIdx[%u], timeOut[%u]s.", __func__, ReinterpretAs<ThreadHandle>(threadPtr),
+            notifyIdx, timeOut),
         ret);
     HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
@@ -242,24 +239,25 @@ int32_t HcommAclrtNotifyRecordOnThread(ThreadHandle thread, uint64_t dstNotifyId
 {
     PLF_CONFIG_INFO(PLF_DATA_OP, "[%s] thread[0x%llx], dstNotifyId[%llu].", __func__, thread, dstNotifyId);
 
-    CHK_RET(UnwrapThreadHandle(thread));
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
 
-    AddThread(thread);
-
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
+    AddThread(ReinterpretAs<ThreadHandle>(threadPtr));
 
     HcclResult ret = HCCL_SUCCESS;
     if (threadPtr->EqualToOrGreaterThan950()) {
         EXCEPTION_CATCH(ret = threadPtr->LocalNotifyRecord(dstNotifyId), ret = HCCL_E_INTERNAL);
     } else {
-        Stream* stream = GetStream(thread);
+        Stream* stream = GetStream(ReinterpretAs<ThreadHandle>(threadPtr));
         CHK_PTR_NULL(stream);
         CHK_PTR_NULL(GetDispatcherCtx());
         ret = HcclLocalBareNotifyRecord(stream, dstNotifyId);
     }
     CHK_PRT_RET(
-        ret != HCCL_SUCCESS, HCCL_ERROR("[%s] FAIL. thread[0x%llx], dstNotifyId[%llu].", __func__, thread, dstNotifyId),
+        ret != HCCL_SUCCESS,
+        HCCL_ERROR(
+            "[%s] FAIL. thread[0x%llx], dstNotifyId[%llu].", __func__, ReinterpretAs<ThreadHandle>(threadPtr),
+            dstNotifyId),
         ret);
     HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
@@ -270,26 +268,26 @@ int32_t HcommAclrtNotifyWaitOnThread(ThreadHandle thread, uint64_t notifyId, uin
     PLF_CONFIG_INFO(
         PLF_DATA_OP, "[%s] thread[0x%llx], notifyId[%llu], timeOut[%u]s.", __func__, thread, notifyId, timeOut);
 
-    CHK_RET(UnwrapThreadHandle(thread));
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
 
-    AddThread(thread);
-
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
+    AddThread(ReinterpretAs<ThreadHandle>(threadPtr));
 
     HcclResult ret = HCCL_SUCCESS;
     if (threadPtr->EqualToOrGreaterThan950()) {
         EXCEPTION_CATCH(
             ret = threadPtr->LocalNotifyWaitById(static_cast<uint32_t>(notifyId), timeOut), ret = HCCL_E_INTERNAL);
     } else {
-        Stream* stream = GetStream(thread);
+        Stream* stream = GetStream(ReinterpretAs<ThreadHandle>(threadPtr));
         CHK_PTR_NULL(stream);
         CHK_PTR_NULL(GetDispatcherCtx());
         ret = HcclLocalBareNotifyWait(stream, notifyId, timeOut);
     }
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
-        HCCL_ERROR("[%s] FAIL. thread[0x%llx], notifyId[%llu], timeOut[%u]s.", __func__, thread, notifyId, timeOut),
+        HCCL_ERROR(
+            "[%s] FAIL. thread[0x%llx], notifyId[%llu], timeOut[%u]s.", __func__,
+            ReinterpretAs<ThreadHandle>(threadPtr), notifyId, timeOut),
         ret);
     HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
@@ -313,12 +311,6 @@ HcclResult CommTaskLaunch(ThreadHandle* threads, uint32_t threadNum) // host fft
     CHK_PTR_NULL(threads);
     CHK_PRT_RET(threadNum < 1, HCCL_ERROR("[CommTaskLaunch]threadNum is less than 1"), HCCL_E_PARA);
 
-    std::vector<ThreadHandle> resolvedThreads(threads, threads + threadNum);
-    for (auto& handle : resolvedThreads) {
-        CHK_RET(UnwrapThreadHandle(handle));
-    }
-    threads = resolvedThreads.data();
-
     Thread* threadPtr = ReinterpretAs<Thread*>(threads[0]);
     CHK_PTR_NULL(threadPtr);
 
@@ -326,7 +318,6 @@ HcclResult CommTaskLaunch(ThreadHandle* threads, uint32_t threadNum) // host fft
         HCCL_INFO("[%s] Running on A5.", __func__);
         for (uint32_t i = 0; i < threadNum; i++) {
             Thread* threadPtrLoop = ReinterpretAs<Thread*>(threads[i]);
-            CHK_PTR_NULL(threadPtrLoop);
             HCCL_INFO("[%s] Launching task in thread[0x%llx].", __func__, threads[i]);
             EXCEPTION_CATCH(threadPtrLoop->LaunchTask(), return HCCL_E_INTERNAL);
         }
@@ -349,12 +340,6 @@ HcclResult DispatchAllStreams(const ThreadHandle* threads, uint32_t threadNum)
     CHK_PTR_NULL(threads);
     CHK_PRT_RET(threadNum < 1, HCCL_ERROR("[DispatchAllStreams]threadNum is less than 1"), HCCL_E_PARA);
 
-    std::vector<ThreadHandle> resolvedThreads(threads, threads + threadNum);
-    for (auto& handle : resolvedThreads) {
-        CHK_RET(UnwrapThreadHandle(handle));
-    }
-    threads = resolvedThreads.data();
-
     Thread* threadPtr = ReinterpretAs<Thread*>(threads[0]);
     CHK_PTR_NULL(threadPtr);
 
@@ -365,7 +350,6 @@ HcclResult DispatchAllStreams(const ThreadHandle* threads, uint32_t threadNum)
 
     for (uint32_t i = 0; i < threadNum; i++) {
         Thread* threadPtrLoop = ReinterpretAs<Thread*>(threads[i]);
-        CHK_PTR_NULL(threadPtrLoop);
         EXCEPTION_CATCH(threadPtrLoop->TryLaunchTask(), return HCCL_E_INTERNAL);
     }
     return HCCL_SUCCESS;
@@ -495,12 +479,10 @@ int32_t HcommWriteOnThread(ThreadHandle thread, ChannelHandle channel, void* dst
     CHK_PTR_NULL(dst);
     CHK_PTR_NULL(src);
     CHK_RET(hcomm::UnwrapChannelHandle(channel));
-    CHK_RET(UnwrapThreadHandle(thread));
-    AddThread(thread);
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
+    AddThread(ReinterpretAs<ThreadHandle>(threadPtr));
     LogAddrAlignCheck512B(__func__, dst, src);
-
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
 
     HcclResult ret = HCCL_SUCCESS;
     if (threadPtr->EqualToOrGreaterThan950()) {
@@ -516,7 +498,7 @@ int32_t HcommWriteOnThread(ThreadHandle thread, ChannelHandle channel, void* dst
             HCCL_ERROR(
                 "[%s] FAIL at BuildLocRmaBufferLite. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], "
                 "len[%llu].",
-                __func__, thread, channel, dst, src, len),
+                __func__, ReinterpretAs<ThreadHandle>(threadPtr), channel, dst, src, len),
             ret);
         const Hccl::Buffer rmtBuf{ReinterpretAs<uintptr_t>(dst), len};
         CHK_RET(transportLitePtr->Write(locRmaBuf, rmtBuf, *streamLitePtr));
@@ -524,7 +506,7 @@ int32_t HcommWriteOnThread(ThreadHandle thread, ChannelHandle channel, void* dst
         HcclBuf locBuf{const_cast<void*>(src), len, nullptr};
         HcclBuf rmtBuf{dst, len, nullptr};
 
-        Stream* stream = GetStream(thread);
+        Stream* stream = GetStream(ReinterpretAs<ThreadHandle>(threadPtr));
         CHK_PTR_NULL(stream);
 
         ret = HcclRemoteWrite(stream, ReinterpretAs<void*>(channel), &rmtBuf, &locBuf);
@@ -532,8 +514,8 @@ int32_t HcommWriteOnThread(ThreadHandle thread, ChannelHandle channel, void* dst
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
         HCCL_ERROR(
-            "[%s] FAIL. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], len[%llu].", __func__, thread,
-            channel, dst, src, len),
+            "[%s] FAIL. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], len[%llu].", __func__,
+            ReinterpretAs<ThreadHandle>(threadPtr), channel, dst, src, len),
         ret);
     HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
@@ -551,12 +533,10 @@ int32_t HcommWriteReduceOnThread(
     CHK_PTR_NULL(dst);
     CHK_PTR_NULL(src);
     CHK_RET(hcomm::UnwrapChannelHandle(channel));
-    CHK_RET(UnwrapThreadHandle(thread));
-    AddThread(thread);
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
+    AddThread(ReinterpretAs<ThreadHandle>(threadPtr));
     LogAddrAlignCheck512B(__func__, dst, src);
-
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
 
     HcclResult ret = HCCL_SUCCESS;
     auto isGe950 = threadPtr->EqualToOrGreaterThan950();
@@ -567,7 +547,7 @@ int32_t HcommWriteReduceOnThread(
             HCCL_ERROR(
                 "[%s] FAIL at CheckDataTypeAndReduceOp. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], "
                 "count[%llu], dataType[%d], reduceOp[%d].",
-                __func__, thread, channel, dst, src, count, dataType, reduceOp),
+                __func__, ReinterpretAs<ThreadHandle>(threadPtr), channel, dst, src, count, dataType, reduceOp),
             ret);
     } else {
         CHK_PRT_RET(
@@ -593,7 +573,7 @@ int32_t HcommWriteReduceOnThread(
             HCCL_ERROR(
                 "[%s] FAIL at BuildLocRmaBufferLite. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], "
                 "count[%llu], dataType[%d], reduceOp[%d].",
-                __func__, thread, channel, dst, src, count, dataType, reduceOp),
+                __func__, ReinterpretAs<ThreadHandle>(threadPtr), channel, dst, src, count, dataType, reduceOp),
             ret);
         const Hccl::Buffer rmtBuf{ReinterpretAs<uintptr_t>(dst), len};
 
@@ -605,7 +585,7 @@ int32_t HcommWriteReduceOnThread(
         HcclBuf rmtBuf{dst, len, nullptr};
         HcclReduceInfo reduceInfo{static_cast<HcclDataType>(dataType), static_cast<HcclReduceOp>(reduceOp)};
 
-        Stream* stream = GetStream(thread);
+        Stream* stream = GetStream(ReinterpretAs<ThreadHandle>(threadPtr));
         CHK_PTR_NULL(stream);
 
         ret = HcclRemoteWriteReduce(stream, ReinterpretAs<void*>(channel), &rmtBuf, &locBuf, reduceInfo);
@@ -615,7 +595,7 @@ int32_t HcommWriteReduceOnThread(
         HCCL_ERROR(
             "[%s] FAIL. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], count[%llu], dataType[%d], "
             "reduceOp[%d].",
-            __func__, thread, channel, dst, src, count, dataType, reduceOp),
+            __func__, ReinterpretAs<ThreadHandle>(threadPtr), channel, dst, src, count, dataType, reduceOp),
         ret);
     HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
@@ -628,7 +608,8 @@ HcclResult CommWriteReduceWithNotify(
     CHK_PTR_NULL(src);
     CHK_PTR_NULL(dst);
     CHK_RET(hcomm::UnwrapChannelHandle(channel));
-    CHK_RET(UnwrapThreadHandle(thread));
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    thread = *ReinterpretAs<ThreadHandle*>(thread + COMPAT_THREAD_OFFSET);
     AddThread(thread);
     CHK_PRT_RET(
         (IsSupportReduce(dataType, reduceOp) == false),
@@ -658,12 +639,10 @@ int32_t HcommWriteWithNotifyOnThread(
     CHK_PTR_NULL(dst);
     CHK_PTR_NULL(src);
     CHK_RET(hcomm::UnwrapChannelHandle(channel));
-    CHK_RET(UnwrapThreadHandle(thread));
-    AddThread(thread);
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
+    AddThread(ReinterpretAs<ThreadHandle>(threadPtr));
     LogAddrAlignCheck512B(__func__, dst, src);
-
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
 
     HcclResult ret = HCCL_SUCCESS;
     if (threadPtr->EqualToOrGreaterThan950()) {
@@ -680,7 +659,7 @@ int32_t HcommWriteWithNotifyOnThread(
             HCCL_ERROR(
                 "[%s] FAIL at BuildLocRmaBufferLite. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], "
                 "len[%llu], remoteNotifyIdx[%u].",
-                __func__, thread, channel, dst, src, len, remoteNotifyIdx),
+                __func__, ReinterpretAs<ThreadHandle>(threadPtr), channel, dst, src, len, remoteNotifyIdx),
             ret);
         const Hccl::Buffer rmtBuf{ReinterpretAs<uintptr_t>(dst), len};
 
@@ -691,7 +670,7 @@ int32_t HcommWriteWithNotifyOnThread(
         HcclBuf locBuf{const_cast<void*>(src), len, nullptr};
         HcclBuf rmtBuf{dst, len, nullptr};
 
-        Stream* stream = GetStream(thread);
+        Stream* stream = GetStream(ReinterpretAs<ThreadHandle>(threadPtr));
         CHK_PTR_NULL(stream);
 
         ret = HcclRemoteWriteWithNotify(stream, ReinterpretAs<void*>(channel), &rmtBuf, &locBuf, remoteNotifyIdx);
@@ -700,7 +679,7 @@ int32_t HcommWriteWithNotifyOnThread(
         ret != HCCL_SUCCESS,
         HCCL_ERROR(
             "[%s] FAIL. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], len[%llu], remoteNotifyIdx[%u].",
-            __func__, thread, channel, dst, src, len, remoteNotifyIdx),
+            __func__, ReinterpretAs<ThreadHandle>(threadPtr), channel, dst, src, len, remoteNotifyIdx),
         ret);
     HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
@@ -713,7 +692,8 @@ int32_t HcommWriteReduceWithNotifyOnThread(
     CHK_PTR_NULL(dst);
     CHK_PTR_NULL(src);
     CHK_PRT_RET(channel == 0, HCCL_ERROR("[%s] channel handle is null", __func__), HCCL_E_PTR);
-    CHK_RET(UnwrapThreadHandle(thread));
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
     // 快照解包前句柄，入口日志与失败日志打印同一值
     const ChannelHandle entryChannel = channel;
 
@@ -721,10 +701,9 @@ int32_t HcommWriteReduceWithNotifyOnThread(
         PLF_DATA_OP,
         "[%s] thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], count[%llu], dataType[%d], reduceOp[%d], "
         "remoteNotifyIdx[%u].",
-        __func__, thread, entryChannel, dst, src, count, dataType, reduceOp, remoteNotifyIdx);
+        __func__, ReinterpretAs<ThreadHandle>(threadPtr), entryChannel, dst, src, count, dataType, reduceOp,
+        remoteNotifyIdx);
 
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
     // DPU(THREAD_TYPE_CPU) 线程的 channel 为 host 侧句柄，数据面只透传给 SQE、由 DPU 侧消费，禁止在此解包。
     if (threadPtr->GetThreadType() != THREAD_TYPE_CPU) {
         CHK_RET(hcomm::UnwrapChannelHandle(channel));
@@ -741,7 +720,8 @@ int32_t HcommWriteReduceWithNotifyOnThread(
             HCCL_ERROR(
                 "[%s] FAIL at CheckDataTypeAndReduceOp. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], "
                 "count[%llu], dataType[%d], reduceOp[%d], remoteNotifyIdx[%u].",
-                __func__, thread, entryChannel, dst, src, count, dataType, reduceOp, remoteNotifyIdx),
+                __func__, ReinterpretAs<ThreadHandle>(threadPtr), entryChannel, dst, src, count, dataType, reduceOp,
+                remoteNotifyIdx),
             ret);
         EXCEPTION_CATCH(
             ret = threadPtr->LocalChannelWriteReduceWithNotify(
@@ -755,10 +735,11 @@ int32_t HcommWriteReduceWithNotifyOnThread(
         HCCL_ERROR(
             "[%s] FAIL. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], count[%llu], dataType[%d], "
             "reduceOp[%d], remoteNotifyIdx[%u].",
-            __func__, thread, entryChannel, dst, src, count, dataType, reduceOp, remoteNotifyIdx),
+            __func__, ReinterpretAs<ThreadHandle>(threadPtr), entryChannel, dst, src, count, dataType, reduceOp,
+            remoteNotifyIdx),
         ret);
     // 全部校验与下发成功后再登记线程，避免 BATCH 模式失败路径残留未就绪线程记录
-    AddThread(thread);
+    AddThread(ReinterpretAs<ThreadHandle>(threadPtr));
     HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
 }
@@ -768,17 +749,15 @@ int32_t HcommReadOnThread(ThreadHandle thread, ChannelHandle channel, void* dst,
     CHK_PTR_NULL(dst);
     CHK_PTR_NULL(src);
     CHK_RET(hcomm::UnwrapChannelHandle(channel));
-    CHK_RET(UnwrapThreadHandle(thread));
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
 
     PLF_CONFIG_INFO(
-        PLF_DATA_OP, "[%s] thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], len[%llu].", __func__, thread,
-        channel, dst, src, len);
+        PLF_DATA_OP, "[%s] thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], len[%llu].", __func__,
+        ReinterpretAs<ThreadHandle>(threadPtr), channel, dst, src, len);
 
-    AddThread(thread);
+    AddThread(ReinterpretAs<ThreadHandle>(threadPtr));
     LogAddrAlignCheck512B(__func__, dst, src);
-
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
 
     HcclResult ret = HCCL_SUCCESS;
     if (threadPtr->EqualToOrGreaterThan950()) {
@@ -794,7 +773,7 @@ int32_t HcommReadOnThread(ThreadHandle thread, ChannelHandle channel, void* dst,
             HCCL_ERROR(
                 "[%s] FAIL at BuildLocRmaBufferLite. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], "
                 "len[%llu].",
-                __func__, thread, channel, dst, src, len),
+                __func__, ReinterpretAs<ThreadHandle>(threadPtr), channel, dst, src, len),
             ret);
         const Hccl::Buffer rmtBuf{ReinterpretAs<uintptr_t>(src), len};
 
@@ -803,7 +782,7 @@ int32_t HcommReadOnThread(ThreadHandle thread, ChannelHandle channel, void* dst,
         HcclBuf locBuf{dst, len, nullptr};
         HcclBuf rmtBuf{const_cast<void*>(src), len, nullptr};
 
-        Stream* stream = GetStream(thread);
+        Stream* stream = GetStream(ReinterpretAs<ThreadHandle>(threadPtr));
         CHK_PTR_NULL(stream);
 
         ret = HcclRemoteRead(stream, ReinterpretAs<void*>(channel), &locBuf, &rmtBuf);
@@ -811,8 +790,8 @@ int32_t HcommReadOnThread(ThreadHandle thread, ChannelHandle channel, void* dst,
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
         HCCL_ERROR(
-            "[%s] FAIL. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], len[%llu].", __func__, thread,
-            channel, dst, src, len),
+            "[%s] FAIL. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], len[%llu].", __func__,
+            ReinterpretAs<ThreadHandle>(threadPtr), channel, dst, src, len),
         ret);
     HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
@@ -825,18 +804,16 @@ int32_t HcommReadReduceOnThread(
     CHK_PTR_NULL(dst);
     CHK_PTR_NULL(src);
     CHK_RET(hcomm::UnwrapChannelHandle(channel));
-    CHK_RET(UnwrapThreadHandle(thread));
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
 
     PLF_CONFIG_INFO(
         PLF_DATA_OP,
         "[%s] thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], count[%llu], dataType[%d], reduceOp[%d].",
-        __func__, thread, channel, dst, src, count, dataType, reduceOp);
+        __func__, ReinterpretAs<ThreadHandle>(threadPtr), channel, dst, src, count, dataType, reduceOp);
 
-    AddThread(thread);
+    AddThread(ReinterpretAs<ThreadHandle>(threadPtr));
     LogAddrAlignCheck512B(__func__, dst, src);
-
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
 
     HcclResult ret = HCCL_SUCCESS;
     if (threadPtr->EqualToOrGreaterThan950()) {
@@ -846,7 +823,7 @@ int32_t HcommReadReduceOnThread(
             HCCL_ERROR(
                 "[%s] FAIL at CheckDataTypeAndReduceOp. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], "
                 "count[%llu], dataType[%d], reduceOp[%d].",
-                __func__, thread, channel, dst, src, count, dataType, reduceOp),
+                __func__, ReinterpretAs<ThreadHandle>(threadPtr), channel, dst, src, count, dataType, reduceOp),
             ret);
         uint64_t len = count * SIZE_TABLE[dataType];
         auto* const transportLitePtr = ReinterpretAs<Hccl::BaseTransportLiteImpl*>(channel);
@@ -861,7 +838,7 @@ int32_t HcommReadReduceOnThread(
             HCCL_ERROR(
                 "[%s] FAIL at BuildLocRmaBufferLite. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], "
                 "count[%llu], dataType[%d], reduceOp[%d].",
-                __func__, thread, channel, dst, src, count, dataType, reduceOp),
+                __func__, ReinterpretAs<ThreadHandle>(threadPtr), channel, dst, src, count, dataType, reduceOp),
             ret);
         const Hccl::Buffer rmtBuf{ReinterpretAs<uintptr_t>(src), len};
         Hccl::ReduceIn reduceIn{mapHcommDataTypeToA5.at(dataType), mapHcommReduceOpToA5.at(reduceOp)};
@@ -880,7 +857,7 @@ int32_t HcommReadReduceOnThread(
         HcclBuf rmtBuf{const_cast<void*>(src), len, nullptr};
         HcclReduceInfo reduceInfo{static_cast<HcclDataType>(dataType), static_cast<HcclReduceOp>(reduceOp)};
 
-        Stream* stream = GetStream(thread);
+        Stream* stream = GetStream(ReinterpretAs<ThreadHandle>(threadPtr));
         CHK_PTR_NULL(stream);
         CHK_PTR_NULL(GetDispatcherCtx());
 
@@ -891,7 +868,7 @@ int32_t HcommReadReduceOnThread(
         HCCL_ERROR(
             "[%s] FAIL. thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], count[%llu], dataType[%d], "
             "reduceOp[%d].",
-            __func__, thread, channel, dst, src, count, dataType, reduceOp),
+            __func__, ReinterpretAs<ThreadHandle>(threadPtr), channel, dst, src, count, dataType, reduceOp),
         ret);
     HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
@@ -902,19 +879,18 @@ int32_t HcommBatchTransferOnThread(
 {
     CHK_PTR_NULL(transferDescs);
     CHK_RET(hcomm::UnwrapChannelHandle(channel));
-    CHK_RET(UnwrapThreadHandle(thread));
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
 
     PLF_CONFIG_INFO(
-        PLF_DATA_OP, "[%s] thread[0x%llx], channel[0x%llx], transferDescNum[%u].", __func__, thread, channel,
-        transferDescNum);
+        PLF_DATA_OP, "[%s] thread[0x%llx], channel[0x%llx], transferDescNum[%u].", __func__,
+        ReinterpretAs<ThreadHandle>(threadPtr), channel, transferDescNum);
 
     CHK_PRT_RET(transferDescNum == 0, HCCL_ERROR("[%s] transferDescNum is 0.", __func__), HCCL_E_PARA);
 
     LogDescsAddrAlignCheck512B(__func__, transferDescs, transferDescNum);
 
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
-    AddThread(thread);
+    AddThread(ReinterpretAs<ThreadHandle>(threadPtr));
 
     HcclResult ret = HCCL_SUCCESS;
     auto isGe950 = threadPtr->EqualToOrGreaterThan950();
@@ -925,7 +901,7 @@ int32_t HcommBatchTransferOnThread(
         CHK_PTR_NULL(streamLitePtr);
         ret = ubTransportLitePtr->ExecuteBatchTransfer(streamLitePtr, transferDescs, transferDescNum);
     } else {
-        Stream* stream = GetStream(thread);
+        Stream* stream = GetStream(ReinterpretAs<ThreadHandle>(threadPtr));
         CHK_PTR_NULL(stream);
         hccl::Transport* transport = ReinterpretAs<hccl::Transport*>(channel);
         CHK_PTR_NULL(transport);
@@ -948,9 +924,8 @@ int32_t HcommWriteNbiOnThread(ThreadHandle thread, ChannelHandle channel, void* 
     CHK_PTR_NULL(src);
     CHK_PTR_NULL(dst);
 
-    CHK_RET(UnwrapThreadHandle(thread));
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
 
     HcclResult ret = HCCL_SUCCESS;
     if (threadPtr->EqualToOrGreaterThan950()) {
@@ -985,10 +960,8 @@ int32_t HcommWriteWithNotifyNbiOnThread(
     CHK_PTR_NULL(src);
     CHK_PTR_NULL(dst);
 
-    CHK_RET(UnwrapThreadHandle(thread));
-
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
 
     HcclResult ret = HCCL_SUCCESS;
     if (threadPtr->EqualToOrGreaterThan950()) {
@@ -1033,13 +1006,12 @@ int32_t HcommReadNbi(ChannelHandle channel, void* dst, const void* src, uint64_t
 
 int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle channel, uint32_t remoteNotifyIdx)
 {
-    CHK_RET(UnwrapThreadHandle(thread));
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
     PLF_CONFIG_INFO(
-        PLF_DATA_OP, "[%s] thread[0x%llx], channel[0x%llx], remoteNotifyIdx[%u].", __func__, thread, channel,
-        remoteNotifyIdx);
+        PLF_DATA_OP, "[%s] thread[0x%llx], channel[0x%llx], remoteNotifyIdx[%u].", __func__,
+        ReinterpretAs<ThreadHandle>(threadPtr), channel, remoteNotifyIdx);
 
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
     // host dpu场景cpu thread下 channel 为host侧channel，数据面只传递给sqe，不能在此解引用
     // 快照解包前句柄，失败日志与入口日志打印同一值
     const ChannelHandle entryChannel = channel;
@@ -1052,8 +1024,8 @@ int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle chan
         EXCEPTION_CATCH(ret = threadPtr->LocalChannelNotifyRecord(channel, remoteNotifyIdx), ret = HCCL_E_INTERNAL);
     } else {
         CHK_RET(hcomm::UnwrapChannelHandle(channel));
-        AddThread(thread);
-        Stream* stream = GetStream(thread);
+        AddThread(ReinterpretAs<ThreadHandle>(threadPtr));
+        Stream* stream = GetStream(ReinterpretAs<ThreadHandle>(threadPtr));
         CHK_PTR_NULL(stream);
 
         ret = HcclRemoteNotifyRecord(stream, ReinterpretAs<void*>(channel), remoteNotifyIdx);
@@ -1061,8 +1033,8 @@ int32_t HcommChannelNotifyRecordOnThread(ThreadHandle thread, ChannelHandle chan
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
         HCCL_ERROR(
-            "[%s] FAIL. thread[0x%llx], channel[0x%llx], remoteNotifyIdx[%u].", __func__, thread, entryChannel,
-            remoteNotifyIdx),
+            "[%s] FAIL. thread[0x%llx], channel[0x%llx], remoteNotifyIdx[%u].", __func__,
+            ReinterpretAs<ThreadHandle>(threadPtr), entryChannel, remoteNotifyIdx),
         ret);
     HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
@@ -1077,13 +1049,12 @@ int32_t HcommChannelNotifyRecord(ChannelHandle channel, uint32_t remoteNotifyIdx
 int32_t
 HcommChannelNotifyWaitOnThread(ThreadHandle thread, ChannelHandle channel, uint32_t localNotifyIdx, uint32_t timeOut)
 {
-    CHK_RET(UnwrapThreadHandle(thread));
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
     PLF_CONFIG_INFO(
-        PLF_DATA_OP, "[%s] thread[0x%llx], channel[0x%llx], localNotifyIdx[%u], timeOut[%u]s.", __func__, thread,
-        channel, localNotifyIdx, timeOut);
+        PLF_DATA_OP, "[%s] thread[0x%llx], channel[0x%llx], localNotifyIdx[%u], timeOut[%u]s.", __func__,
+        ReinterpretAs<ThreadHandle>(threadPtr), channel, localNotifyIdx, timeOut);
 
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
     // host dpu场景cpu thread下 channel 为host侧channel，数据面只传递给sqe，不能在此解引用
     // 快照解包前句柄，失败日志与入口日志打印同一值
     const ChannelHandle entryChannel = channel;
@@ -1097,8 +1068,8 @@ HcommChannelNotifyWaitOnThread(ThreadHandle thread, ChannelHandle channel, uint3
             ret = threadPtr->LocalChannelNotifyWait(channel, localNotifyIdx, timeOut), ret = HCCL_E_INTERNAL);
     } else {
         CHK_RET(hcomm::UnwrapChannelHandle(channel));
-        AddThread(thread);
-        Stream* stream = GetStream(thread);
+        AddThread(ReinterpretAs<ThreadHandle>(threadPtr));
+        Stream* stream = GetStream(ReinterpretAs<ThreadHandle>(threadPtr));
         CHK_PTR_NULL(stream);
 
         ret = HcclRemoteNotifyWait(stream, ReinterpretAs<void*>(channel), localNotifyIdx, timeOut);
@@ -1106,8 +1077,8 @@ HcommChannelNotifyWaitOnThread(ThreadHandle thread, ChannelHandle channel, uint3
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
         HCCL_ERROR(
-            "[%s] FAIL. thread[0x%llx], channel[0x%llx], localNotifyIdx[%u], timeOut[%u]s.", __func__, thread,
-            entryChannel, localNotifyIdx, timeOut),
+            "[%s] FAIL. thread[0x%llx], channel[0x%llx], localNotifyIdx[%u], timeOut[%u]s.", __func__,
+            ReinterpretAs<ThreadHandle>(threadPtr), entryChannel, localNotifyIdx, timeOut),
         ret);
     HCCL_DEBUG("[%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;
@@ -1122,7 +1093,8 @@ int32_t HcommChannelNotifyWait(ChannelHandle channel, uint32_t localNotifyIdx, u
 HcclResult CommFence(ThreadHandle thread, ChannelHandle channel) // 控制前后的任务保序
 {
     CHK_RET(hcomm::UnwrapChannelHandle(channel));
-    CHK_RET(UnwrapThreadHandle(thread));
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    thread = *ReinterpretAs<ThreadHandle*>(thread + COMPAT_THREAD_OFFSET);
 
     HCCL_DEBUG("[CommFence] thread[0x%llx], channel[0x%llx].", thread, channel);
     Stream* stream = GetStream(thread);
@@ -1149,12 +1121,11 @@ int32_t HcommChannelRegisterDfx(
     return HCCL_SUCCESS;
 }
 
+// 以下 DFX 接口接收 Thread 对象地址。
 HcommResult
 HcommThreadRegisterDfx(ThreadHandle thread, std::function<HcclResult(u32, u32, const Hccl::TaskParam&, u64)> callback)
 {
-    CHK_RET(UnwrapThreadHandle(thread));
     Thread* threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
     CHK_RET(threadPtr->SetAddTaskInfoCallback(callback));
     HCCL_INFO("[HcommThreadRegisterDfx] ThreadHandle[0x%llx] Init success", thread);
     return HCCL_SUCCESS;
@@ -1162,16 +1133,13 @@ HcommThreadRegisterDfx(ThreadHandle thread, std::function<HcclResult(u32, u32, c
 
 HcommResult HcommThreadRegisterCheckExecStatus(ThreadHandle thread, std::function<HcclResult(bool)> callback)
 {
-    CHK_RET(UnwrapThreadHandle(thread));
     Thread* threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
     CHK_RET(threadPtr->SetCheckExecStatusCallback(callback));
     return HCCL_SUCCESS;
 }
 
 HcommResult HcommNewThreadRegisterDfx(ThreadHandle thread, std::function<void(Hccl::TaskInfoCircularQueue*)> callback)
 {
-    CHK_RET(UnwrapThreadHandle(thread));
     hccl::AicpuTsThread* tsThread = ReinterpretAs<hccl::AicpuTsThread*>(thread);
     CHK_PTR_NULL(tsThread);
     tsThread->SetReportStreamTaskCallback(std::move(callback));
@@ -1181,7 +1149,6 @@ HcommResult HcommNewThreadRegisterDfx(ThreadHandle thread, std::function<void(Hc
 
 HcommResult HcommNewThreadRegisterGetLatestDfxOpInfo(ThreadHandle thread, std::function<const void*()> callback)
 {
-    CHK_RET(UnwrapThreadHandle(thread));
     hccl::AicpuTsThread* tsThread = ReinterpretAs<hccl::AicpuTsThread*>(thread);
     CHK_PTR_NULL(tsThread);
     tsThread->SetGetLatestDfxOpInfoCallback(std::move(callback));
@@ -1192,9 +1159,8 @@ HcommResult HcommNewThreadRegisterGetLatestDfxOpInfo(ThreadHandle thread, std::f
 int32_t HcommFenceOnThread(ThreadHandle thread)
 {
     HCCL_DEBUG("[%s] thread[0x%llx].", __func__, thread);
-    CHK_RET(UnwrapThreadHandle(thread));
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
 
     HcclResult ret = HCCL_SUCCESS;
     if (threadPtr->EqualToOrGreaterThan950()) {
@@ -1233,10 +1199,9 @@ int32_t HcommFlush() { return HCCL_E_NOT_SUPPORT; }
 
 int32_t HcommChannelFenceOnThread(ThreadHandle thread, ChannelHandle channel)
 {
-    CHK_RET(UnwrapThreadHandle(thread));
-    HCCL_DEBUG("[%s] thread[0x%llx], channel[0x%llx].", __func__, thread, channel);
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
+    HCCL_DEBUG("[%s] thread[0x%llx], channel[0x%llx].", __func__, ReinterpretAs<ThreadHandle>(threadPtr), channel);
     // host dpu场景cpu thread下 channel 为host侧channel，数据面只传递给sqe，不能在此解引用
     if (threadPtr->GetThreadType() != THREAD_TYPE_CPU) {
         CHK_RET(hcomm::UnwrapChannelHandle(channel));
@@ -1261,9 +1226,9 @@ int32_t HcommChannelFence(ChannelHandle channel)
 
 int32_t HcommThreadJoin(ThreadHandle thread, uint32_t timeout)
 {
-    CHK_RET(UnwrapThreadHandle(thread));
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    thread = *ReinterpretAs<ThreadHandle*>(thread + COMPAT_THREAD_OFFSET);
     hccl::Thread* threadPtr = ReinterpretAs<hccl::Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
 
     HCCL_INFO("[%s] START. thread[0x%llx].", __func__, thread);
 
@@ -1308,9 +1273,8 @@ int32_t HcommThreadJoin(ThreadHandle thread, uint32_t timeout)
 
 int32_t HcommChannelDrainOnThread(ThreadHandle thread, ChannelHandle channel)
 {
-    CHK_RET(UnwrapThreadHandle(thread));
-    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
-    CHK_PTR_NULL(threadPtr);
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    Thread* const threadPtr = *ReinterpretAs<Thread**>(thread + COMPAT_THREAD_OFFSET);
     // host dpu场景cpu thread下 channel 为host侧channel，数据面只传递给sqe，不能在此解引用
     if (threadPtr->GetThreadType() != THREAD_TYPE_CPU) {
         CHK_RET(hcomm::UnwrapChannelHandle(channel));
@@ -1321,14 +1285,17 @@ int32_t HcommChannelDrainOnThread(ThreadHandle thread, ChannelHandle channel)
         EXCEPTION_CATCH(ret = threadPtr->LocalChannelDrain(channel), ret = HCCL_E_INTERNAL);
     } else {
         CHK_RET(hcomm::UnwrapChannelHandle(channel));
-        AddThread(thread);
-        Stream* stream = GetStream(thread);
+        AddThread(ReinterpretAs<ThreadHandle>(threadPtr));
+        Stream* stream = GetStream(ReinterpretAs<ThreadHandle>(threadPtr));
         CHK_PTR_NULL(stream);
         ret = HcclRemoteDrain(stream, ReinterpretAs<void*>(channel));
     }
 
     CHK_PRT_RET(
-        ret != HCCL_SUCCESS, HCCL_ERROR("[%s] Run FAIL. thread[0x%llx], channel[0x%llx].", __func__, thread, channel),
+        ret != HCCL_SUCCESS,
+        HCCL_ERROR(
+            "[%s] Run FAIL. thread[0x%llx], channel[0x%llx].", __func__, ReinterpretAs<ThreadHandle>(threadPtr),
+            channel),
         ret);
 
     return HCCL_SUCCESS;
