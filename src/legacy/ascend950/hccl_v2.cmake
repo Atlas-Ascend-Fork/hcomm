@@ -157,9 +157,6 @@ target_include_directories(hccl_v2 PRIVATE
     ${HCOMM_DIR}/src/legacy/ascend950/framework/topo/new_topo_builder/rank_table_info
     ${HCOMM_DIR}/src/legacy/ascend950/framework/topo/new_topo_builder/topo_info
     ${HCOMM_DIR}/src/legacy/ascend950/framework/topo/rank_info_detect
-    ${HCOMM_DIR}/src/legacy/ascend950/framework/topo/topo_addr_info
-    ${HCOMM_DIR}/src/legacy/ascend950/framework/topo/topo_addr_info/include
-    ${HCOMM_DIR}/src/legacy/ascend950/framework/topo/topo_addr_info/src
     ${HCOMM_DIR}/src/legacy/ascend950/include
     ${HCOMM_DIR}/src/legacy/ascend950/interface
     ${HCOMM_DIR}/src/legacy/ascend950/local_build
@@ -288,6 +285,9 @@ target_include_directories(hccl_v2 PRIVATE
     ${HCOMM_DIR}/src/base_comm/common
     ${HCOMM_DIR}/src/base_comm/resources/comm_engine_res/threads
     ${HCOMM_DIR}/src/base_comm/resources/comm_engine_res/threads/device
+    ${HCOMM_DIR}/src/base_comm/inc/local_addr_info
+    # task_exception_handler.cpp 通过内部 hal.h 调用 get_server_id（不对外暴露）
+    ${HCOMM_DIR}/src/base_comm/local_addr_info
     # base_comm DPU 共享类型头（dpu_types.h 等）
     ${HCOMM_DIR}/src/base_comm/resources/comm_engine_res/threads/cpu_thread/legacy_dpu_thread
     # 外部依赖

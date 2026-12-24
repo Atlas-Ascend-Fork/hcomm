@@ -238,6 +238,7 @@ hcomm
 │   ├── base_comm                        # Basic communication layer
 │   │   ├── common                       # Common basic function directory of the basic communication layer
 │   │   ├── config_mgr                   # Environment variable configuration management
+│   │   ├── local_addr_info              # Address info for earch network layer
 │   │   ├── inc                          # Boundary projection headers (*_pub.h) exposed by base_comm to upper layers
 │   │   ├── primitives                   # Basic communication primitives
 │   │   └── resource                     # Basic communication resources

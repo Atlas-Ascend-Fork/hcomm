@@ -12,17 +12,17 @@ cmake_minimum_required(VERSION 3.9)
 project(topoaddrinfo VERSION 1.0.0 DESCRIPTION "topo addr info generator")
 
 add_library(topoaddrinfo SHARED
-    src/hal.c
-    src/topo.c
-    src/eid_util.c
-    src/rank_info_types.c
-    src/topo_addr_info.c
-    src/product_card.c
-    src/product_server.c
-    src/product_pod.c
-    src/npu_nic_affinity.c
-    src/xml_parser.c
-    src/topo_addr_info_log.c
+    hal.c
+    topo.c
+    eid_util.c
+    rank_info_types.c
+    topo_addr_info.c
+    product_card.c
+    product_server.c
+    product_pod.c
+    npu_nic_affinity.c
+    xml_parser.c
+    topo_addr_info_log.c
 )
 
 target_compile_options(topoaddrinfo PRIVATE
@@ -45,10 +45,8 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release")
 endif()
 
 target_include_directories(topoaddrinfo PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${HCOMM_DIR}/src/legacy/ascend910/pub_inc
-    ${HCOMM_DIR}/src/legacy/ascend910/pub_inc/new
-    ${HCOMM_DIR}/src/legacy/ascend910/common/error_manager
+    ${HCOMM_DIR}/src/base_comm/inc/local_addr_info
+    ${CMAKE_CURRENT_SOURCE_DIR}
     ${HCOMM_DIR}/include
 )
 

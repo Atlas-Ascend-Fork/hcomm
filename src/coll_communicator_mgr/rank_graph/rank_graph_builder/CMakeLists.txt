@@ -25,7 +25,6 @@ set(rank_graph_builder_include_dirs
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${HCOMM_DIR}/src/coll_communicator_mgr/rank_graph/rank_table_info
     ${HCOMM_DIR}/src/coll_communicator_mgr/rank_graph/topo_info
-    ${HCOMM_DIR}/src/legacy/ascend950/framework/topo/topo_addr_info/include
 )
 
 if(TARGET hcomm_coll_comm_obj)

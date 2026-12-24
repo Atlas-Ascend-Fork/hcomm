@@ -24,6 +24,9 @@ add_subdirectory(primitives)
 add_subdirectory(resources)
 add_subdirectory(config_mgr)
 add_subdirectory(dfx)
+if(PRODUCT_SIDE STREQUAL "host")
+    add_subdirectory(local_addr_info)
+endif()
 
 # device 侧 base_comm 静态库 libbase_comm_aicpu.a，供 aicpu_custom 静态链接，
 # 避免 aicpu_custom -> base_comm -> aicpu_custom 的循环符号依赖。

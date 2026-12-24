@@ -34,7 +34,7 @@ set(rootinfo_detect_include_dirs
     ${HCOMM_DIR}/src/coll_communicator_mgr/rank_graph/topo_info
     ${HCOMM_DIR}/src/legacy/ascend950/framework/entrance
     ${HCOMM_DIR}/src/legacy/ascend950/framework/topo/rank_info_detect
-    ${HCOMM_DIR}/src/legacy/ascend950/framework/topo/topo_addr_info/include
+    ${HCOMM_DIR}/src/base_comm/inc/local_addr_info
     ${HCOMM_DIR}/src/legacy/ascend950/unified_platform/external_system
 )
 

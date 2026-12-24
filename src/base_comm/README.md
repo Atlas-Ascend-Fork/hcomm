@@ -10,6 +10,8 @@ base_comm 是 hcomm 仓的基础通信层（L3，最底层）：资源管理 + �
 - 通信资源管理：endpoint、channel、socket、注册内存、CCU 资源等（resources/）；
 - 通信原语执行：host 侧 C 适配接口与 AICPU 侧原语（primitives/）；
 - 配置与基础设施：配置管理（config_mgr/）、DFX 异常上报（dfx/）、动态库符号加载等公共组件（common/）；
+- 拓扑地址信息：Host 侧拓扑地址信息查询（local_addr_info/），向上隔离不同硬件形态组网细节，
+  获取 NPU 的地址信息；
 - 资源树管理：进程级/设备级资源统一收敛到以 BaseCommMgr 为根的资源树，治理进程退出期静态对象
   乱序析构——详见"资源树管理"节，改动树结构、增删节点、调整成员声明顺序前必须先读该节。
 
@@ -20,6 +22,7 @@ base_comm/
 ├── common/                          公共组件（TpMgr / EidInfoMgr / HccpTlvHdcMgr / orion 适配 / 动态库符号加载）
 ├── config_mgr/                      配置管理（ConfigMgr / CommConfiger 适配）
 ├── dfx/                             DFX（异常处理与上报）
+├── local_addr_info/                 拓扑地址信息查询（向上隔离不同硬件形态组网细节，获取NPU的地址信息）
 ├── primitives/                      通信原语（api_c_adpt C 接口适配 / aicpu / dfx）
 ├── resources/                       通信资源（ccu / comm_engine_res / endpoint_pairs / endpoints /
 │                                      flush / hccp / reged_mems / southbound_adpt）

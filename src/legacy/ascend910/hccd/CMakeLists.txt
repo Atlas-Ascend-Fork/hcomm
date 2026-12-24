@@ -227,9 +227,6 @@ target_include_directories(hccd PRIVATE
     ${HCOMM_DIR}/src/legacy/ascend950/framework/topo/new_topo_builder/rank_table_info
     ${HCOMM_DIR}/src/legacy/ascend950/framework/topo/new_topo_builder/topo_info
     ${HCOMM_DIR}/src/legacy/ascend950/framework/topo/rank_info_detect
-    ${HCOMM_DIR}/src/legacy/ascend950/framework/topo/topo_addr_info
-    ${HCOMM_DIR}/src/legacy/ascend950/framework/topo/topo_addr_info/include
-    ${HCOMM_DIR}/src/legacy/ascend950/framework/topo/topo_addr_info/src
     ${HCOMM_DIR}/src/legacy/ascend950/include
     ${HCOMM_DIR}/src/legacy/ascend950/interface
     ${HCOMM_DIR}/src/legacy/ascend950/local_build

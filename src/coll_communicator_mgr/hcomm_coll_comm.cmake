@@ -56,6 +56,7 @@ target_include_directories(hcomm_coll_comm_obj PRIVATE
     ${HCOMM_DIR}/pkg_inc/legacy/hccl
     
     # base_comm dependency ledger
+    ${HCOMM_DIR}/src/base_comm/inc/local_addr_info
 
     # hccp internal headers (coll_comm is allowed to depend on resources/hccp/inc)
     ${HCOMM_DIR}/src/base_comm/resources/hccp/inc
@@ -155,7 +156,6 @@ target_include_directories(hcomm_coll_comm_obj PRIVATE
     ${HCOMM_DIR}/src/legacy/ascend950/framework/resource_manager/stream
     ${HCOMM_DIR}/src/legacy/ascend950/framework/topo
     ${HCOMM_DIR}/src/legacy/ascend950/framework/topo/rank_info_detect
-    ${HCOMM_DIR}/src/legacy/ascend950/framework/topo/topo_addr_info/include
     ${HCOMM_DIR}/src/legacy/ascend950/interface
     ${HCOMM_DIR}/src/legacy/ascend950/service/collective
     ${HCOMM_DIR}/src/legacy/ascend950/service/collective/primitive

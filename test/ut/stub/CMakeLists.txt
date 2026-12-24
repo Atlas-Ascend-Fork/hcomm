@@ -563,6 +563,7 @@ target_include_directories(hccl_llt  PRIVATE
     ${HCCL_CODE_ROOT}/src/legacy/ascend950/framework/dfx/
     ${HCCL_CODE_ROOT}/src/legacy/ascend950/framework/resource_manager/stream
     ${HCCL_CODE_ROOT}/src/legacy/ascend950/interface/
+    ${HCCL_CODE_ROOT}/src/base_comm/inc/local_addr_info
 
 )
 

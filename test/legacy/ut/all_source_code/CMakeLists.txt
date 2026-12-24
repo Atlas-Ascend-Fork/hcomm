@@ -326,14 +326,18 @@ target_sources(hccl_v2_utest
 
         ${HCCL_V2_CODE_ROOT}/framework/topo/rank_info_detect/preempt_port_manager.cc
 
-        ${HCCL_V2_CODE_ROOT}/framework/topo/topo_addr_info/src/eid_util.c
-        ${HCCL_V2_CODE_ROOT}/framework/topo/topo_addr_info/src/hal.c
-        ${HCCL_V2_CODE_ROOT}/framework/topo/topo_addr_info/src/product_card.c
-        ${HCCL_V2_CODE_ROOT}/framework/topo/topo_addr_info/src/product_server.c
-        ${HCCL_V2_CODE_ROOT}/framework/topo/topo_addr_info/src/product_pod.c
-        ${HCCL_V2_CODE_ROOT}/framework/topo/topo_addr_info/src/rank_info_types.c
-        ${HCCL_V2_CODE_ROOT}/framework/topo/topo_addr_info/src/topo_addr_info.c
-        ${HCCL_V2_CODE_ROOT}/framework/topo/topo_addr_info/src/topo.c
+        ${HCCL_CODE_ROOT}/src/base_comm/local_addr_info/eid_util.c
+        ${HCCL_CODE_ROOT}/src/base_comm/local_addr_info/hal.c
+        ${HCCL_CODE_ROOT}/src/base_comm/local_addr_info/product_card.c
+        ${HCCL_CODE_ROOT}/src/base_comm/local_addr_info/product_server.c
+        ${HCCL_CODE_ROOT}/src/base_comm/local_addr_info/product_pod.c
+        ${HCCL_CODE_ROOT}/src/base_comm/local_addr_info/rank_info_types.c
+        ${HCCL_CODE_ROOT}/src/base_comm/local_addr_info/topo_addr_info.c
+        ${HCCL_CODE_ROOT}/src/base_comm/local_addr_info/topo.c
+        ${HCCL_CODE_ROOT}/src/base_comm/local_addr_info/npu_nic_affinity.c
+        ${HCCL_CODE_ROOT}/src/base_comm/local_addr_info/xml_parser.c
+        ${HCCL_CODE_ROOT}/src/base_comm/local_addr_info/topo_addr_info_log.c
+
 
         ${HCCL_V2_CODE_ROOT}/framework/aiv/aiv_ins_preprocessor.cpp
         ${HCCL_V2_CODE_ROOT}/framework/aiv/aiv_ins/aiv_ins.cc

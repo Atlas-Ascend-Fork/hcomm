@@ -89,9 +89,7 @@
 #include "ranktable_stub_clos.h"
 #include "dev_buffer.h"
 #include "rma_buffer.h"
-#include "topo_addr_info.h"
 #include "dpu_kernel_entrance.h"
-#include "hal.h"
 #undef private
 #undef protected
 

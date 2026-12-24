@@ -122,6 +122,10 @@ target_include_directories(hccl_v2_utest PRIVATE
         ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/op_retry
         ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/op_retry/device
         ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/op_retry/host
+        ${HCCL_CODE_ROOT}/src/base_comm/inc/topo_addr_info/
+        ${HCCL_CODE_ROOT}/src/base_comm/topo_addr_info/
+        ${HCCL_CODE_ROOT}/src/base_comm/inc/local_addr_info/
+        ${HCCL_CODE_ROOT}/src/base_comm/local_addr_info/
 
         ${HCCL_LLT_ROOT}/common/virtual_topo_stub/
         ${HCCL_LLT_ROOT}/ut/framework/topo/ranktable/

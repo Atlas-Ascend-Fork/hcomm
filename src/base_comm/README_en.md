@@ -14,6 +14,8 @@ Core capabilities:
   (primitives/);
 - Configuration and infrastructure: config management (config_mgr/), DFX exception reporting (dfx/),
   dynamic library symbol loading and other common components (common/);
+- Topology address info: host-side topology address information query (local_addr_info/),
+  isolating upper layers from hardware-specific networking details and obtaining NPU address info;
 - Resource tree management: process-level and device-level resources are consolidated into the
   resource tree rooted at BaseCommMgr, fixing probabilistic coredumps caused by unordered static
   destruction at process exit — see "Resource Tree Management"; read that section before changing
@@ -27,6 +29,7 @@ base_comm/
 │                                      adaptation / dynamic library symbol loading)
 ├── config_mgr/                      Configuration management (ConfigMgr / CommConfiger adaptation)
 ├── dfx/                             DFX (exception handling and reporting)
+├── local_addr_info/                 Topology address information query
 ├── primitives/                      Communication primitives (api_c_adpt C adaptation / aicpu / dfx)
 ├── resources/                       Communication resources (ccu / comm_engine_res / endpoint_pairs /
 │                                      endpoints / flush / hccp / reged_mems / southbound_adpt)
