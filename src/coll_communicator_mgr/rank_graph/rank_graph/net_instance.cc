@@ -117,7 +117,7 @@ void NetInstance::AddLink(const shared_ptr<NetInstance::Link>& link)
     });
 
     if (hasLink) {
-        HCCL_WARNING(
+        HCCL_DEBUG(
             "[NetInstance::AddLink] unsuccessful in adding %s to %s, "
             "the fabric group already has the same link.",
             link->Describe().c_str(), this->Describe().c_str());
@@ -477,7 +477,7 @@ void NetInstance::Node::AddConnInterface(u32 layer, const shared_ptr<NetInstance
     auto& interfacesVec = interfacesMap_[layer];
     for (const auto& iface : interfacesVec) {
         if (*iface == *interface) {
-            HCCL_WARNING(
+            HCCL_DEBUG(
                 "[NetInstance][Node][AddConnInterface] interface addr[%s] has existed.",
                 interface->GetAddr().Describe().c_str());
             return;
