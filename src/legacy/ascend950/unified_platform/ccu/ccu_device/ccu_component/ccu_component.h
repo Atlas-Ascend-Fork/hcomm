@@ -92,7 +92,11 @@ private:
     using ImportOutParamPair = std::pair<RdmaHandle, HrtRaUbJettyImportedOutParam>;
     std::unordered_map<uint8_t, std::vector<ImportOutParamPair>> importedOutParamMap{};
     std::unordered_map<IpAddress, TpInfo> tpInfoMap{};
-    std::unordered_map<IpAddress, TpAttrInfo> tpAttrInfoMap{};
+    struct LoopTpAttrCache {
+        TpAttrInfo tpAttrInfo{};
+        RdmaHandle rdmaHandle{nullptr};
+    };
+    std::unordered_map<IpAddress, LoopTpAttrCache> tpAttrInfoMap{};
     std::unordered_map<IpAddress, uint32_t> psnMap{};
 
     // CCU Task Kill相关状态

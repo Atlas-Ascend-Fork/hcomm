@@ -634,35 +634,39 @@ HcclResult TpManager::GetOrSetLocalPsn(const RaUbGetTpInfoParam& param, const Tp
     return HcclResult::HCCL_SUCCESS;
 }
 
-HcclResult TpManager::FindAndGetTpAttr(const TpHandle tpHandle, TpAttrInfo& tpAttrInfo)
+HcclResult TpManager::FindAndGetTpAttr(RdmaHandle rdmaHandle, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo)
 {
     std::lock_guard<std::mutex> lock(tpAttrCtxMutex);
-    auto attrIter = tpAttrCtxMap.find(tpHandle);
-    if (attrIter != tpAttrCtxMap.end()) {
-        attrIter->second.useCnt += 1;
-        tpAttrInfo = attrIter->second.tpAttrInfo;
-        HCCL_INFO(
-            "[TpManager][%s] cache hit, tpHandle[0x%llx] useCnt[%u].", __func__,
-            static_cast<unsigned long long>(tpHandle), attrIter->second.useCnt);
-        return HcclResult::HCCL_SUCCESS;
+    auto attrIter = tpAttrCtxMap.find(TpAttrKey{rdmaHandle, tpHandle});
+    if (attrIter == tpAttrCtxMap.end()) {
+        return HcclResult::HCCL_E_NOT_FOUND;
     }
-
-    return HcclResult::HCCL_E_NOT_FOUND;
+    attrIter->second.useCnt += 1;
+    tpAttrInfo = attrIter->second.tpAttrInfo;
+    HCCL_INFO(
+        "[TpManager][%s] cache hit, rdmaHandle[%p] tpHandle[0x%llx] useCnt[%u].", __func__, rdmaHandle,
+        static_cast<unsigned long long>(tpHandle), attrIter->second.useCnt);
+    return HcclResult::HCCL_SUCCESS;
 }
 
 HcclResult TpManager::GetTpAttr(const GetTpAttrParam& param, TpAttrInfo& tpAttrInfo, RdmaHandle rdmaHandle)
 {
+    CHK_PTR_NULL(rdmaHandle);
+
     const TpHandle tpHandle = param.tpHandle;
-    if (FindAndGetTpAttr(tpHandle, tpAttrInfo) == HcclResult::HCCL_SUCCESS) {
+    if (FindAndGetTpAttr(rdmaHandle, tpHandle, tpAttrInfo) == HcclResult::HCCL_SUCCESS) {
         return HcclResult::HCCL_SUCCESS;
     }
 
     std::unique_lock<std::mutex> reqCtxLock(tpAttrReqMutex);
-    auto reqCtxIter = tpAttrReqCtxMap.find(tpHandle);
+    const TpAttrKey attrKey{rdmaHandle, tpHandle};
+    auto reqCtxIter = tpAttrReqCtxMap.find(attrKey);
     if (reqCtxIter == tpAttrReqCtxMap.end()) {
-        HCCL_INFO("[TpManager][%s] get new tpAttr, param[%s].", __func__, param.Describe().c_str());
+        HCCL_INFO(
+            "[TpManager][%s] get new tpAttr, rdmaHandle[%p] param[%s].", __func__, rdmaHandle,
+            param.Describe().c_str());
 
-        TpAttrRequestCtx& reqCtx = tpAttrReqCtxMap[tpHandle];
+        TpAttrRequestCtx& reqCtx = tpAttrReqCtxMap[attrKey];
         CHK_RET(StartGetTpAttrRequest(param, reqCtx, rdmaHandle));
         return HcclResult::HCCL_E_AGAIN;
     }
@@ -675,7 +679,7 @@ HcclResult TpManager::GetTpAttr(const GetTpAttrParam& param, TpAttrInfo& tpAttrI
     TpAttrRequestCtx completedReqCtx = reqCtxIter->second;
     tpAttrReqCtxMap.erase(reqCtxIter);
     reqCtxLock.unlock();
-    CHK_RET(HandleCompletedTpAttrRequest(std::move(completedReqCtx), tpHandle, tpAttrInfo));
+    CHK_RET(HandleCompletedTpAttrRequest(std::move(completedReqCtx), rdmaHandle, tpHandle, tpAttrInfo));
     return HcclResult::HCCL_SUCCESS;
 }
 
@@ -689,14 +693,15 @@ HcclResult TpManager::StartGetTpAttrRequest(
 }
 
 HcclResult TpManager::HandleCompletedTpAttrRequest(
-    const TpManager::TpAttrRequestCtx reqCtx, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo)
+    const TpManager::TpAttrRequestCtx reqCtx, RdmaHandle rdmaHandle, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo)
 {
     TpAttrInfo tmpTpAttrInfo(reqCtx.tpAttr);
 
     std::lock_guard<std::mutex> lock(tpAttrCtxMutex);
-    tpAttrCtxMap[tpHandle] = {std::move(tmpTpAttrInfo), 1};
+    const TpAttrKey attrKey{rdmaHandle, tpHandle};
+    tpAttrCtxMap[attrKey] = {std::move(tmpTpAttrInfo), 1};
 
-    tpAttrInfo = tpAttrCtxMap[tpHandle].tpAttrInfo;
+    tpAttrInfo = tpAttrCtxMap[attrKey].tpAttrInfo;
     return HcclResult::HCCL_SUCCESS;
 }
 
@@ -756,30 +761,30 @@ HcclResult TpManager::ReleaseTpInfo(const RaUbGetTpInfoParam& param, const TpInf
     return HcclResult::HCCL_SUCCESS;
 }
 
-HcclResult TpManager::ReleaseTpAttr(const TpHandle tpHandle, const TpAttrInfo& tpAttrInfo)
+HcclResult TpManager::ReleaseTpAttr(RdmaHandle rdmaHandle, const TpHandle tpHandle, const TpAttrInfo& tpAttrInfo)
 {
     (void)tpAttrInfo;
     std::lock_guard<std::mutex> lock(tpAttrCtxMutex);
-    auto attrIter = tpAttrCtxMap.find(tpHandle);
+    auto attrIter = tpAttrCtxMap.find(TpAttrKey{rdmaHandle, tpHandle});
     if (attrIter == tpAttrCtxMap.end()) {
         HCCL_ERROR(
-            "[TpManager][%s] failed, tp attr is not found, "
-            "tpHandle[0x%llx].",
-            __func__, tpHandle);
+            "[TpManager][%s] failed, tp attr is not found, rdmaHandle[%p] tpHandle[0x%llx].", __func__, rdmaHandle,
+            static_cast<unsigned long long>(tpHandle));
         return HcclResult::HCCL_E_NOT_FOUND;
     }
 
     if (attrIter->second.useCnt > 1) {
         attrIter->second.useCnt -= 1;
         HCCL_INFO(
-            "[TpManager][%s] ref decrement, useCnt[%u -> %u] tpHandle[0x%llx].", __func__, attrIter->second.useCnt + 1U,
-            attrIter->second.useCnt, static_cast<unsigned long long>(tpHandle));
+            "[TpManager][%s] ref decrement, useCnt[%u -> %u] rdmaHandle[%p] tpHandle[0x%llx].", __func__,
+            attrIter->second.useCnt + 1U, attrIter->second.useCnt, rdmaHandle,
+            static_cast<unsigned long long>(tpHandle));
         return HcclResult::HCCL_SUCCESS;
     }
 
     HCCL_INFO(
-        "[TpManager][%s] last ref, erase cache entry, useCnt[%u] tpHandle[0x%llx].", __func__, attrIter->second.useCnt,
-        static_cast<unsigned long long>(tpHandle));
+        "[TpManager][%s] last ref, erase cache entry, useCnt[%u] rdmaHandle[%p] tpHandle[0x%llx].", __func__,
+        attrIter->second.useCnt, rdmaHandle, static_cast<unsigned long long>(tpHandle));
     tpAttrCtxMap.erase(attrIter);
     return HcclResult::HCCL_SUCCESS;
 }

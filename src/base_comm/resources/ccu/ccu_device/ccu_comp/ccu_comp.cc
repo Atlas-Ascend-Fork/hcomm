@@ -580,10 +580,13 @@ HcclResult CcuComponent::GetLoopTpInfo(const uint8_t dieId, const CommAddr& comm
     if (srcIter == tpInfoMap_.end()) {
         TpInfo newTpInfo{};
         CHK_RET(RequestNewLoopTpInfo(devPhyId_, commAddr, newTpInfo));
-        tpInfoMap_[dieId] = std::move(newTpInfo);
+        LoopTpInfoCache cache{};
+        cache.tpInfo = std::move(newTpInfo);
+        cache.commAddr = commAddr;
+        tpInfoMap_[dieId] = std::move(cache);
     }
 
-    tpInfo = tpInfoMap_[dieId];
+    tpInfo = tpInfoMap_[dieId].tpInfo;
     return HcclResult::HCCL_SUCCESS;
 }
 
@@ -634,11 +637,14 @@ HcclResult CcuComponent::GetLoopTpAttr(const uint8_t dieId, const CommAddr& comm
         const CtxHandle ctxHandle = static_cast<CtxHandle>(rdmaHandleMgr.GetByIp(devPhyId_, ipAddr));
 
         TpAttrInfo newTpAttrInfo{};
-        CHK_RET(RequestNewLoopTpAttr(devPhyId_, ctxHandle, tpInfoIter->second.tpHandle, newTpAttrInfo));
-        tpAttrInfoMap_[dieId] = std::move(newTpAttrInfo);
+        CHK_RET(RequestNewLoopTpAttr(devPhyId_, ctxHandle, tpInfoIter->second.tpInfo.tpHandle, newTpAttrInfo));
+        LoopTpAttrCache cache{};
+        cache.tpAttrInfo = std::move(newTpAttrInfo);
+        cache.ctxHandle = ctxHandle;
+        tpAttrInfoMap_[dieId] = std::move(cache);
     }
 
-    tpAttrInfo = tpAttrInfoMap_[dieId];
+    tpAttrInfo = tpAttrInfoMap_[dieId].tpAttrInfo;
     return HcclResult::HCCL_SUCCESS;
 }
 
@@ -1399,32 +1405,23 @@ HcclResult CcuComponent::ReleaseAllTpInfos()
     }
     for (auto& item : tpAttrInfoMap_) {
         const auto& dieId = item.first;
-        const auto& tpAttrInfo = item.second;
+        const auto& cache = item.second;
         const auto& tpInfoIter = tpInfoMap_.find(dieId);
-        if (tpInfoIter != tpInfoMap_.end() && tpInfoIter->second.tpHandle != 0) {
-            (void)GetTpMgr(devPhyId_).ReleaseTpAttr(tpInfoIter->second.tpHandle, tpAttrInfo);
+        if (tpInfoIter == tpInfoMap_.end() || tpInfoIter->second.tpInfo.tpHandle == 0) {
+            continue;
         }
+        (void)GetTpMgr(devPhyId_).ReleaseTpAttr(cache.ctxHandle, tpInfoIter->second.tpInfo.tpHandle, cache.tpAttrInfo);
     }
     tpAttrInfoMap_.clear();
     for (auto& item : tpInfoMap_) {
-        const auto& dieId = item.first;
-        const auto& tpInfo = item.second;
-        if (tpInfo.tpHandle == 0) {
+        auto& cache = item.second;
+        if (cache.tpInfo.tpHandle == 0) {
             continue;
         }
 
-        const auto& dieIdIter = loopFeCommAddrMap_.find(dieId);
-        if (dieIdIter == loopFeCommAddrMap_.end()) {
-            HCCL_ERROR(
-                "[CcuComponent][%s] failed, dieId[%u] loop comm address"
-                " is not found, userDevId[%d].",
-                __func__, static_cast<uint32_t>(dieId), userDevId_);
-            return HcclResult::HCCL_E_NOT_FOUND;
-        }
-        const auto& commAddr = dieIdIter->second.second;
-        const GetTpInfoParam& tpParam = MakeLoopGetTpInfoParam(commAddr);
-        (void)GetTpMgr(devPhyId_).ReleaseTpInfo(tpParam, tpInfo);
-        item.second.tpHandle = 0; // 清理handle，避免重复释放
+        const GetTpInfoParam& tpParam = MakeLoopGetTpInfoParam(cache.commAddr);
+        (void)GetTpMgr(devPhyId_).ReleaseTpInfo(tpParam, cache.tpInfo);
+        cache.tpInfo.tpHandle = 0; // 清理handle，避免重复释放
     }
     tpInfoMap_.clear();
     return HcclResult::HCCL_SUCCESS;

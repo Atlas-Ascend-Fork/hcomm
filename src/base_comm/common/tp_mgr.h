@@ -137,7 +137,7 @@ public:
     HcclResult GetTpAttr(const GetTpAttrParam& param, TpAttrInfo& tpAttrInfo, CtxHandle ctxHandle);
     // unimport jetty 会 URMA 销毁 tp 资源，hccl 配套删除记录
     HcclResult ReleaseTpInfo(const GetTpInfoParam& param, const TpInfo& tpInfo);
-    HcclResult ReleaseTpAttr(const TpHandle tpHandle, const TpAttrInfo& tpAttrInfo);
+    HcclResult ReleaseTpAttr(CtxHandle ctxHandle, const TpHandle tpHandle, const TpAttrInfo& tpAttrInfo);
     static HcclResult GetTpTotalTimeout(const TpAttrInfo& tpAttrInfo, uint32_t& tpTimeOutMs);
 
     /// 哨兵值：调用方未传入 TA 超时值，CalcTaTimeout 将回退到协议默认值
@@ -187,8 +187,28 @@ private:
         struct TpAttr tpAttr {};
     };
 
-    using TpAttrCtxMap = std::unordered_map<TpHandle, TpAttrCtx>;
-    using TpAttrReqCtxMap = std::unordered_map<TpHandle, TpAttrRequestCtx>;
+    // attr 缓存与在途请求均按 (ctxHandle, tpHandle) 索引；不同 FE 可能返回相同数值的 tpHandle。
+    struct TpAttrKey {
+        CtxHandle ctxHandle{nullptr};
+        TpHandle tpHandle{0};
+
+        bool operator==(const TpAttrKey& other) const
+        {
+            return ctxHandle == other.ctxHandle && tpHandle == other.tpHandle;
+        }
+    };
+
+    struct TpAttrKeyHash {
+        std::size_t operator()(const TpAttrKey& key) const noexcept
+        {
+            const std::size_t ctxHash = std::hash<const void*>{}(static_cast<const void*>(key.ctxHandle));
+            const std::size_t handleHash = std::hash<TpHandle>{}(key.tpHandle);
+            return ctxHash ^ (handleHash << 1);
+        }
+    };
+
+    using TpAttrCtxMap = std::unordered_map<TpAttrKey, TpAttrCtx, TpAttrKeyHash>;
+    using TpAttrReqCtxMap = std::unordered_map<TpAttrKey, TpAttrRequestCtx, TpAttrKeyHash>;
 
     /// 三级索引：先按本端 IP，再按对端 IP，最后按 QoS 档（0–7，与 GetTpInfo/TP-SL 策略里用的档位一致）。
     using InfoQosMap = std::unordered_map<uint32_t, TpInfoCtx>;
@@ -203,7 +223,7 @@ private:
     TpMgr& operator=(const TpMgr& that) = delete;
 
     HcclResult FindAndGetTpInfo(const GetTpInfoParam& param, TpInfo& tpInfo);
-    HcclResult FindAndGetTpAttr(const TpHandle tpHandle, TpAttrInfo& tpAttrInfo);
+    HcclResult FindAndGetTpAttr(CtxHandle ctxHandle, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo);
     HcclResult LookupInfoCtxEntry(
         InfoCtxMap& infoMap, const Hccl::IpAddress& locAddr, const Hccl::IpAddress& rmtAddr, const QosKey qosKey,
         InfoCtxMap::iterator& lit, InfoRmtMap::iterator& rit, InfoQosMap::iterator& qosIt) const;
@@ -222,8 +242,8 @@ private:
         const uint32_t tpListIndex, const uint32_t mappedSl, TpInfo& tpInfo) const;
     HcclResult CommitTpInfoToCache(const GetTpInfoParam& param, TpInfo& tpInfo);
     HcclResult HandleCompletedRequest(RequestCtx reqCtx, const GetTpInfoParam& param, TpInfo& tpInfo);
-    HcclResult
-    HandleCompletedTpAttrRequest(const TpAttrRequestCtx reqCtx, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo);
+    HcclResult HandleCompletedTpAttrRequest(
+        const TpAttrRequestCtx reqCtx, CtxHandle ctxHandle, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo);
 
     InfoCtxMap& GetInfoCtxMap(const TpProtocol tpProtocol);
     ReqCtxMap& GetReqCtxMap(const TpProtocol tpProtocol);

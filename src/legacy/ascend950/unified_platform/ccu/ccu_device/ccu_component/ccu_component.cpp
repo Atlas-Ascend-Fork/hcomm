@@ -137,12 +137,13 @@ void CcuComponent::Deinit()
     }
 
     for (const auto& item : tpAttrInfoMap) {
-        const auto& ipAddr = item.first;
-        const auto& tpAttrInfo = item.second;
-        const auto& tpInfoIter = tpInfoMap.find(ipAddr);
-        if (tpInfoIter != tpInfoMap.end() && tpInfoIter->second.tpHandle != 0) {
-            (void)TpManager::GetInstance(devLogicId).ReleaseTpAttr(tpInfoIter->second.tpHandle, tpAttrInfo);
+        const auto& cache = item.second;
+        const auto& tpInfoIter = tpInfoMap.find(item.first);
+        if (tpInfoIter == tpInfoMap.end() || tpInfoIter->second.tpHandle == 0) {
+            continue;
         }
+        (void)TpManager::GetInstance(devLogicId)
+            .ReleaseTpAttr(cache.rdmaHandle, tpInfoIter->second.tpHandle, cache.tpAttrInfo);
     }
     tpAttrInfoMap.clear();
 
@@ -581,7 +582,7 @@ HcclResult CcuComponent::GetLoopTpAttr(const IpAddress& ipAddr, const TpHandle t
 {
     const auto& srcIter = tpAttrInfoMap.find(ipAddr);
     if (srcIter != tpAttrInfoMap.end()) {
-        tpAttrInfo = srcIter->second;
+        tpAttrInfo = srcIter->second.tpAttrInfo;
         return HcclResult::HCCL_SUCCESS;
     }
 
@@ -614,7 +615,10 @@ HcclResult CcuComponent::GetLoopTpAttr(const IpAddress& ipAddr, const TpHandle t
         return HcclResult::HCCL_E_INTERNAL;
     }
 
-    tpAttrInfoMap[ipAddr] = tempTpAttrInfo;
+    LoopTpAttrCache cache{};
+    cache.tpAttrInfo = tempTpAttrInfo;
+    cache.rdmaHandle = rdmaHandle;
+    tpAttrInfoMap[ipAddr] = cache;
     tpAttrInfo = tempTpAttrInfo;
     return HcclResult::HCCL_SUCCESS;
 }

@@ -606,16 +606,62 @@ TEST_F(CcuComponentTest, Ut_GetLoopTpAttr_Cached_ReturnsCachedValue)
     ccuComponent.devLogicId = devLogicId;
 
     IpAddress ipAddr("10.0.0.1");
-    TpAttrInfo cachedTpAttrInfo{};
-    cachedTpAttrInfo.tpAttr.at = 2;
-    cachedTpAttrInfo.tpAttr.retryTimesInit = 1;
-    ccuComponent.tpAttrInfoMap[ipAddr] = cachedTpAttrInfo;
+    CcuComponent::LoopTpAttrCache cachedTpAttr{};
+    cachedTpAttr.tpAttrInfo.tpAttr.at = 2;
+    cachedTpAttr.tpAttrInfo.tpAttr.retryTimesInit = 1;
+    ccuComponent.tpAttrInfoMap[ipAddr] = cachedTpAttr;
 
     TpHandle tpHandle = 12345;
     TpAttrInfo result;
     EXPECT_EQ(ccuComponent.GetLoopTpAttr(ipAddr, tpHandle, result), HcclResult::HCCL_SUCCESS);
     EXPECT_EQ(result.tpAttr.at, 2);
     EXPECT_EQ(result.tpAttr.retryTimesInit, 1);
+
+    GlobalMockObject::verify();
+}
+
+RdmaHandle gCapturedReleaseTpAttrHandle = nullptr;
+TpHandle gCapturedReleaseTpAttrTpHandle = 0;
+uint32_t gReleaseTpAttrCallCnt = 0;
+
+HcclResult
+StubReleaseTpAttrCapture(TpManager* self, RdmaHandle rdmaHandle, const TpHandle tpHandle, const TpAttrInfo& tpAttrInfo)
+{
+    (void)self;
+    (void)tpAttrInfo;
+    gCapturedReleaseTpAttrHandle = rdmaHandle;
+    gCapturedReleaseTpAttrTpHandle = tpHandle;
+    gReleaseTpAttrCallCnt += 1;
+    return HcclResult::HCCL_SUCCESS;
+}
+
+TEST_F(CcuComponentTest, Ut_Deinit_When_LoopTpCached_Expect_ReleaseWithRdmaHandle)
+{
+    const int32_t devLogicId = MAX_MODULE_DEVICE_NUM - 1;
+    CcuComponent ccuComponent;
+    ccuComponent.devLogicId = devLogicId;
+    ccuComponent.devPhyId = 0;
+
+    IpAddress ipAddr("10.0.0.4");
+    TpInfo tpInfo{};
+    tpInfo.tpHandle = 12345;
+    ccuComponent.tpInfoMap[ipAddr] = tpInfo;
+
+    CcuComponent::LoopTpAttrCache tpAttrCache{};
+    tpAttrCache.rdmaHandle = reinterpret_cast<RdmaHandle>(0x12345678);
+    ccuComponent.tpAttrInfoMap[ipAddr] = tpAttrCache;
+
+    gCapturedReleaseTpAttrHandle = nullptr;
+    gCapturedReleaseTpAttrTpHandle = 0;
+    gReleaseTpAttrCallCnt = 0;
+    MOCKER_CPP(&TpManager::ReleaseTpAttr).stubs().will(invoke(StubReleaseTpAttrCapture));
+
+    EXPECT_NO_THROW(ccuComponent.Deinit());
+    EXPECT_EQ(gReleaseTpAttrCallCnt, 1U);
+    EXPECT_EQ(gCapturedReleaseTpAttrHandle, reinterpret_cast<RdmaHandle>(0x12345678));
+    EXPECT_EQ(gCapturedReleaseTpAttrTpHandle, 12345U);
+    EXPECT_TRUE(ccuComponent.tpInfoMap.empty());
+    EXPECT_TRUE(ccuComponent.tpAttrInfoMap.empty());
 
     GlobalMockObject::verify();
 }
@@ -686,9 +732,9 @@ TEST_F(CcuComponentTest, Ut_CreateAndImportLoopJettys_When_MappedPrioritySet_Exp
     tpInfo.mappedJettyPriority = 7U;
     ccuComponent.tpInfoMap[ipAddr] = tpInfo;
 
-    TpAttrInfo tpAttrInfo{};
-    tpAttrInfo.tpAttr.at = 1U;
-    ccuComponent.tpAttrInfoMap[ipAddr] = tpAttrInfo;
+    CcuComponent::LoopTpAttrCache tpAttrCache{};
+    tpAttrCache.tpAttrInfo.tpAttr.at = 1U;
+    ccuComponent.tpAttrInfoMap[ipAddr] = tpAttrCache;
 
     MOCKER_CPP(&RdmaHandleManager::GetByIp).stubs().will(returnValue(reinterpret_cast<RdmaHandle>(0x222)));
     MOCKER_CPP(&RdmaHandleManager::GetJfcHandle).stubs().will(returnValue(static_cast<JfcHandle>(0x333ULL)));
@@ -727,8 +773,8 @@ TEST_F(CcuComponentTest, Ut_CreateAndImportLoopJettys_When_NoMappedPriority_Expe
     tpInfo.hasMappedJettyPriority = false;
     ccuComponent.tpInfoMap[ipAddr] = tpInfo;
 
-    TpAttrInfo tpAttrInfo{};
-    ccuComponent.tpAttrInfoMap[ipAddr] = tpAttrInfo;
+    CcuComponent::LoopTpAttrCache tpAttrCache{};
+    ccuComponent.tpAttrInfoMap[ipAddr] = tpAttrCache;
 
     MOCKER_CPP(&RdmaHandleManager::GetByIp).stubs().will(returnValue(reinterpret_cast<RdmaHandle>(0x555)));
     MOCKER_CPP(&RdmaHandleManager::GetJfcHandle).stubs().will(returnValue(static_cast<JfcHandle>(0x666ULL)));

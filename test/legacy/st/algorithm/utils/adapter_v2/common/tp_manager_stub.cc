@@ -53,8 +53,11 @@ HcclResult TpManager::GetTpAttr(const GetTpAttrParam& param, TpAttrInfo& tpAttrI
     return HcclResult::HCCL_SUCCESS;
 }
 
-HcclResult TpManager::ReleaseTpAttr(const TpHandle tpHandle, const TpAttrInfo& tpAttrInfo)
+HcclResult TpManager::ReleaseTpAttr(RdmaHandle rdmaHandle, const TpHandle tpHandle, const TpAttrInfo& tpAttrInfo)
 {
+    (void)rdmaHandle;
+    (void)tpHandle;
+    (void)tpAttrInfo;
     return HcclResult::HCCL_SUCCESS;
 }
 

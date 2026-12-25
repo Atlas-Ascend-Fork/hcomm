@@ -153,10 +153,10 @@ TEST_F(CcuComponentTest, Ut_CcuComponent_GetLoopTpAttr_Cached_ReturnsCachedValue
     hcomm::CcuComponent ccuComponent{};
     ccuComponent.userDevId_ = devLogicId;
 
-    hcomm::TpAttrInfo cachedTpAttrInfo{};
-    cachedTpAttrInfo.tpAttr.at = 2;
-    cachedTpAttrInfo.tpAttr.retryTimesInit = 1;
-    ccuComponent.tpAttrInfoMap_[0] = cachedTpAttrInfo;
+    hcomm::CcuComponent::LoopTpAttrCache cachedTpAttr{};
+    cachedTpAttr.tpAttrInfo.tpAttr.at = 2;
+    cachedTpAttr.tpAttrInfo.tpAttr.retryTimesInit = 1;
+    ccuComponent.tpAttrInfoMap_[0] = cachedTpAttr;
 
     CommAddr commAddr{};
     hcomm::TpAttrInfo result{};

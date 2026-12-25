@@ -153,6 +153,7 @@ TEST_F(CcuConnTest, Ut_GetTpAttr_CTP_ReturnsSuccess)
 
     HcclResult ret = connection->GetTpAttr();
     EXPECT_EQ(ret, HcclResult::HCCL_SUCCESS);
+    EXPECT_FALSE(connection->hasTpAttr_);
 
     GlobalMockObject::verify();
 }
@@ -170,6 +171,7 @@ TEST_F(CcuConnTest, Ut_GetTpAttr_RTP_TpMgrReturnsAgain_ReturnsAgain)
 
     HcclResult ret = connection->GetTpAttr();
     EXPECT_EQ(ret, HcclResult::HCCL_E_AGAIN);
+    EXPECT_FALSE(connection->hasTpAttr_);
 
     GlobalMockObject::verify();
 }
@@ -187,6 +189,7 @@ TEST_F(CcuConnTest, Ut_GetTpAttr_RTP_TpMgrReturnsSuccess_ReturnsSuccess)
 
     HcclResult ret = connection->GetTpAttr();
     EXPECT_EQ(ret, HcclResult::HCCL_SUCCESS);
+    EXPECT_TRUE(connection->hasTpAttr_);
 
     GlobalMockObject::verify();
 }
@@ -374,4 +377,50 @@ TEST_F(CcuConnTest, Ut_Deserialize_When_JettySizeEqual_Expect_SUCCESS)
     EXPECT_EQ(connection->rmtCcuBufTokenId_, connection->ccuBufTokenId_);
     EXPECT_EQ(connection->rmtCcuBufTokenValue_, connection->ccuBufTokenValue_);
     EXPECT_EQ(connection->importJettyCtxs_.size(), connection->jettyNum_);
+}
+
+hcomm::CtxHandle gCapturedReleaseTpAttrCtx = nullptr;
+hcomm::TpHandle gCapturedReleaseTpAttrTpHandle = 0;
+uint32_t gReleaseTpAttrCallCnt = 0;
+
+HcclResult StubCcuConnReleaseTpAttrCapture(
+    hcomm::TpMgr* self, hcomm::CtxHandle ctxHandle, const hcomm::TpHandle tpHandle, const hcomm::TpAttrInfo& tpAttrInfo)
+{
+    (void)self;
+    (void)tpAttrInfo;
+    gCapturedReleaseTpAttrCtx = ctxHandle;
+    gCapturedReleaseTpAttrTpHandle = tpHandle;
+    gReleaseTpAttrCallCnt += 1;
+    return HcclResult::HCCL_SUCCESS;
+}
+
+TEST_F(CcuConnTest, Ut_ReleaseConnRes_RTP_When_TpCached_Expect_ReleaseTpAttrWithCtx)
+{
+    auto resPair = MockMakeCcuConnection(hcomm::TpProtocol::RTP);
+    auto connection = resPair.first.get();
+    hcomm::TpMgr tpMgr;
+    constexpr hcomm::TpHandle fakeTpHandle = 0x1234;
+    hcomm::CtxHandle fakeCtxHandle = reinterpret_cast<hcomm::CtxHandle>(0x5678);
+
+    connection->tpProtocol_ = hcomm::TpProtocol::RTP;
+    connection->tpMgr_ = &tpMgr;
+    connection->ctxHandle_ = fakeCtxHandle;
+    connection->tpInfo_.tpHandle = fakeTpHandle;
+    connection->hasTpAttr_ = true;
+
+    gCapturedReleaseTpAttrCtx = nullptr;
+    gCapturedReleaseTpAttrTpHandle = 0;
+    gReleaseTpAttrCallCnt = 0;
+    MOCKER_CPP(&Hccl::RdmaHandleManager::IsHandleValid).stubs().will(returnValue(true));
+    MOCKER_CPP(&hcomm::TpMgr::ReleaseTpAttr).stubs().will(invoke(StubCcuConnReleaseTpAttrCapture));
+    MOCKER_CPP(&hcomm::TpMgr::ReleaseTpInfo).stubs().will(returnValue(HcclResult::HCCL_SUCCESS));
+
+    EXPECT_EQ(connection->ReleaseConnRes(), HcclResult::HCCL_SUCCESS);
+    EXPECT_EQ(gReleaseTpAttrCallCnt, 1U);
+    EXPECT_EQ(gCapturedReleaseTpAttrCtx, fakeCtxHandle);
+    EXPECT_EQ(gCapturedReleaseTpAttrTpHandle, fakeTpHandle);
+    EXPECT_EQ(connection->tpInfo_.tpHandle, 0U);
+    EXPECT_FALSE(connection->hasTpAttr_);
+
+    GlobalMockObject::verify();
 }

@@ -287,6 +287,7 @@ HcclResult CcuConnection::GetTpAttr()
         return HcclResult::HCCL_E_NETWORK;
     }
 
+    hasTpAttr_ = true;
     return HcclResult::HCCL_SUCCESS;
 }
 
@@ -564,14 +565,15 @@ HcclResult CcuConnection::ReleaseConnRes()
     importJettyCtxs_.clear();
 
     // 归还 TP 只用 Init 缓存指针：析构期不得经全局访问器重入半析构的资源树（README R10 处置 2）
-    if (tpMgr_ != nullptr && tpProtocol_ == TpProtocol::RTP && tpInfo_.tpHandle != 0) {
-        (void)tpMgr_->ReleaseTpAttr(tpInfo_.tpHandle, tpAttrInfo_);
+    if (hasTpAttr_) {
+        CHK_PTR_NULL(tpMgr_);
+        (void)tpMgr_->ReleaseTpAttr(ctxHandle_, tpInfo_.tpHandle, tpAttrInfo_);
+        hasTpAttr_ = false;
     }
 
     if (tpInfo_.tpHandle != 0) { // tp handle 复用，只释放一次
-        if (tpMgr_ != nullptr) {
-            (void)tpMgr_->ReleaseTpInfo(MakeGetTpInfoParam(), tpInfo_);
-        }
+        CHK_PTR_NULL(tpMgr_);
+        (void)tpMgr_->ReleaseTpInfo(MakeGetTpInfoParam(), tpInfo_);
         tpInfo_.tpHandle = 0;
         tpInfo_.hasMappedJettyPriority = false;
     }

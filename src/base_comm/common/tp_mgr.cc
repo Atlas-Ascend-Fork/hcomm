@@ -519,32 +519,34 @@ HcclResult TpMgr::StartGetTpAttrForFirstTp(const GetTpInfoParam& param, RequestC
     return HcclResult::HCCL_SUCCESS;
 }
 
-HcclResult TpMgr::FindAndGetTpAttr(const TpHandle tpHandle, TpAttrInfo& tpAttrInfo)
+HcclResult TpMgr::FindAndGetTpAttr(CtxHandle ctxHandle, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo)
 {
     std::lock_guard<std::mutex> lock(tpAttrCtxMutex_);
-    auto attrIter = tpAttrCtxMap_.find(tpHandle);
-    if (attrIter != tpAttrCtxMap_.end()) {
-        attrIter->second.useCnt += 1;
-        tpAttrInfo = attrIter->second.tpAttrInfo;
-        return HcclResult::HCCL_SUCCESS;
+    auto attrIter = tpAttrCtxMap_.find(TpAttrKey{ctxHandle, tpHandle});
+    if (attrIter == tpAttrCtxMap_.end()) {
+        return HcclResult::HCCL_E_NOT_FOUND;
     }
-
-    return HcclResult::HCCL_E_NOT_FOUND;
+    attrIter->second.useCnt += 1;
+    tpAttrInfo = attrIter->second.tpAttrInfo;
+    return HcclResult::HCCL_SUCCESS;
 }
 
 HcclResult TpMgr::GetTpAttr(const GetTpAttrParam& param, TpAttrInfo& tpAttrInfo, CtxHandle ctxHandle)
 {
+    CHK_PTR_NULL(ctxHandle);
+
     const TpHandle tpHandle = param.tpHandle;
-    if (FindAndGetTpAttr(tpHandle, tpAttrInfo) == HcclResult::HCCL_SUCCESS) {
+    if (FindAndGetTpAttr(ctxHandle, tpHandle, tpAttrInfo) == HcclResult::HCCL_SUCCESS) {
         return HcclResult::HCCL_SUCCESS;
     }
 
     std::unique_lock<std::mutex> reqCtxLock(tpAttrReqMutex_);
-    auto reqCtxIter = tpAttrReqCtxMap_.find(tpHandle);
+    const TpAttrKey attrKey{ctxHandle, tpHandle};
+    auto reqCtxIter = tpAttrReqCtxMap_.find(attrKey);
     if (reqCtxIter == tpAttrReqCtxMap_.end()) {
-        HCCL_INFO("[TpMgr][%s] get new tpAttr, param[%s].", __func__, param.Describe().c_str());
+        HCCL_INFO("[TpMgr][%s] get new tpAttr, ctx[%p] param[%s].", __func__, ctxHandle, param.Describe().c_str());
 
-        TpAttrRequestCtx& reqCtx = tpAttrReqCtxMap_[tpHandle];
+        TpAttrRequestCtx& reqCtx = tpAttrReqCtxMap_[attrKey];
         CHK_RET(StartGetTpAttrRequest(param, reqCtx, ctxHandle));
         return HcclResult::HCCL_E_AGAIN;
     }
@@ -559,7 +561,7 @@ HcclResult TpMgr::GetTpAttr(const GetTpAttrParam& param, TpAttrInfo& tpAttrInfo,
     TpAttrRequestCtx completedReqCtx = reqCtxIter->second;
     tpAttrReqCtxMap_.erase(reqCtxIter);
     reqCtxLock.unlock();
-    CHK_RET(HandleCompletedTpAttrRequest(std::move(completedReqCtx), tpHandle, tpAttrInfo));
+    CHK_RET(HandleCompletedTpAttrRequest(std::move(completedReqCtx), ctxHandle, tpHandle, tpAttrInfo));
     return HcclResult::HCCL_SUCCESS;
 }
 
@@ -585,26 +587,27 @@ TpMgr::StartGetTpAttrRequest(const GetTpAttrParam& param, TpMgr::TpAttrRequestCt
 }
 
 HcclResult TpMgr::HandleCompletedTpAttrRequest(
-    const TpMgr::TpAttrRequestCtx reqCtx, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo)
+    const TpMgr::TpAttrRequestCtx reqCtx, CtxHandle ctxHandle, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo)
 {
     TpAttrInfo tmpTpAttrInfo(reqCtx.tpAttr);
 
     std::lock_guard<std::mutex> lock(tpAttrCtxMutex_);
-    tpAttrCtxMap_[tpHandle] = {std::move(tmpTpAttrInfo), 1};
+    const TpAttrKey attrKey{ctxHandle, tpHandle};
+    tpAttrCtxMap_[attrKey] = {std::move(tmpTpAttrInfo), 1};
 
-    tpAttrInfo = tpAttrCtxMap_[tpHandle].tpAttrInfo;
+    tpAttrInfo = tpAttrCtxMap_[attrKey].tpAttrInfo;
     return HcclResult::HCCL_SUCCESS;
 }
 
-HcclResult TpMgr::ReleaseTpAttr(const TpHandle tpHandle, [[maybe_unused]] const TpAttrInfo& tpAttrInfo)
+HcclResult
+TpMgr::ReleaseTpAttr(CtxHandle ctxHandle, const TpHandle tpHandle, [[maybe_unused]] const TpAttrInfo& tpAttrInfo)
 {
     std::lock_guard<std::mutex> lock(tpAttrCtxMutex_);
-    auto attrIter = tpAttrCtxMap_.find(tpHandle);
+    auto attrIter = tpAttrCtxMap_.find(TpAttrKey{ctxHandle, tpHandle});
     if (attrIter == tpAttrCtxMap_.end()) {
         HCCL_ERROR(
-            "[TpMgr][%s] failed, tp attr is not found, "
-            "tpHandle[0x%llx].",
-            __func__, static_cast<unsigned long long>(tpHandle));
+            "[TpMgr][%s] failed, tp attr is not found, ctx[%p] tpHandle[0x%llx].", __func__, ctxHandle,
+            static_cast<unsigned long long>(tpHandle));
         return HcclResult::HCCL_E_NOT_FOUND;
     }
 

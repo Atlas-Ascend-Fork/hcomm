@@ -154,8 +154,16 @@ private:
     std::unordered_map<uint8_t, std::vector<HrtRaUbJettyCreatedOutParam>> createdOutParamMap_{};
     using ImportOutParamPair = std::pair<CtxHandle, HrtRaUbJettyImportedOutParam>;
     std::unordered_map<uint8_t, std::vector<ImportOutParamPair>> importedOutParamMap_{};
-    std::unordered_map<uint8_t, TpInfo> tpInfoMap_{};
-    std::unordered_map<uint8_t, TpAttrInfo> tpAttrInfoMap_{};
+    struct LoopTpInfoCache {
+        TpInfo tpInfo{};
+        CommAddr commAddr{};
+    };
+    std::unordered_map<uint8_t, LoopTpInfoCache> tpInfoMap_{};
+    struct LoopTpAttrCache {
+        TpAttrInfo tpAttrInfo{};
+        CtxHandle ctxHandle{nullptr};
+    };
+    std::unordered_map<uint8_t, LoopTpAttrCache> tpAttrInfoMap_{};
     enum class CcuTaskKillStatus : uint8_t { INIT = 0, TASK_KILL = 1, KILL_DONE = 2, CLEAN_TIF = 3, INVALID = 4 };
     CcuTaskKillStatus status{CcuTaskKillStatus::INVALID};
 

@@ -230,15 +230,16 @@ void PrepareLoopJettyTestFixture(
     comp.ccuRmaBufferMap_[dieId]
         = std::make_unique<Hccl::LocalUbRmaBuffer>(buffer, reinterpret_cast<RdmaHandle>(0x200));
 
-    TpInfo tpInfo{};
-    tpInfo.tpHandle = 0xABCDULL;
-    tpInfo.hasMappedJettyPriority = true;
-    tpInfo.mappedJettyPriority = mappedJettyPriority;
-    comp.tpInfoMap_[dieId] = tpInfo;
+    CcuComponent::LoopTpInfoCache tpInfoCache{};
+    tpInfoCache.tpInfo.tpHandle = 0xABCDULL;
+    tpInfoCache.tpInfo.hasMappedJettyPriority = true;
+    tpInfoCache.tpInfo.mappedJettyPriority = mappedJettyPriority;
+    tpInfoCache.commAddr = commAddr;
+    comp.tpInfoMap_[dieId] = tpInfoCache;
 
-    TpAttrInfo tpAttrInfo{};
-    tpAttrInfo.tpAttr.at = 1U;
-    comp.tpAttrInfoMap_[dieId] = tpAttrInfo;
+    CcuComponent::LoopTpAttrCache tpAttrCache{};
+    tpAttrCache.tpAttrInfo.tpAttr.at = 1U;
+    comp.tpAttrInfoMap_[dieId] = tpAttrCache;
 
     MOCKER_CPP(&Hccl::RdmaHandleManager::GetByIp).stubs().will(returnValue(reinterpret_cast<RdmaHandle>(0x300)));
     MOCKER_CPP(&Hccl::RdmaHandleManager::GetJfcHandle)
@@ -275,7 +276,7 @@ TEST_F(CcuCompPubTest, Ut_CreateAndImportLoopJettys_When_NoMappedPriority_Expect
     const uint8_t dieId = 1U;
     const CommAddr commAddr = MakeLoopCommAddr("127.0.0.2");
     PrepareLoopJettyTestFixture(comp, dieId, commAddr, 0U);
-    comp.tpInfoMap_[dieId].hasMappedJettyPriority = false;
+    comp.tpInfoMap_[dieId].tpInfo.hasMappedJettyPriority = false;
 
     JettyInfo jettyInfo{};
     jettyInfo.taJettyId = 101U;
@@ -471,6 +472,109 @@ TEST_F(CcuCompPubTest, Ut_RequestNewLoopTpInfo_When_Called_Expect_LoopGetTpInfoP
     EXPECT_TRUE(gCapturedLoopTpParam.ccuLoopbackGetTpInfo);
     EXPECT_EQ(gCapturedLoopTpParam.tpProtocol, TpProtocol::RTP);
     EXPECT_EQ(tpInfo.mappedJettyPriority, 2U);
+    ASSERT_EQ(comp.tpInfoMap_.count(1), 1U);
+    EXPECT_EQ(comp.tpInfoMap_[1].commAddr.type, commAddr.type);
+    EXPECT_EQ(comp.tpInfoMap_[1].commAddr.addr.s_addr, commAddr.addr.s_addr);
+}
+
+CtxHandle gCapturedGetTpAttrCtx = nullptr;
+TpHandle gCapturedGetTpAttrTpHandle = 0;
+
+HcclResult StubTpMgrGetLoopTpAttr(TpMgr*, const GetTpAttrParam& param, TpAttrInfo& tpAttrInfo, CtxHandle ctxHandle)
+{
+    (void)tpAttrInfo;
+    gCapturedGetTpAttrCtx = ctxHandle;
+    gCapturedGetTpAttrTpHandle = param.tpHandle;
+    return HcclResult::HCCL_SUCCESS;
+}
+
+TEST_F(CcuCompPubTest, Ut_GetLoopTpAttr_When_NotCached_Expect_CacheCtxFromGetByIp)
+{
+    CcuComponent comp{};
+    comp.devPhyId_ = 0U;
+    comp.userDevId_ = 0;
+
+    const CommAddr commAddr = MakeLoopCommAddr("10.0.0.10");
+    constexpr TpHandle fakeTpHandle = 0xABCDULL;
+    CcuComponent::LoopTpInfoCache tpInfoCache{};
+    tpInfoCache.tpInfo.tpHandle = fakeTpHandle;
+    tpInfoCache.commAddr = commAddr;
+    comp.tpInfoMap_[1] = tpInfoCache;
+
+    constexpr uint64_t fakeCtx = 0x1234ULL;
+    gCapturedGetTpAttrCtx = nullptr;
+    gCapturedGetTpAttrTpHandle = 0;
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByIp).stubs().will(returnValue(reinterpret_cast<RdmaHandle>(fakeCtx)));
+    MOCKER_CPP(&TpMgr::GetTpAttr).stubs().will(invoke(StubTpMgrGetLoopTpAttr));
+
+    TpAttrInfo result{};
+    EXPECT_EQ(comp.GetLoopTpAttr(1, commAddr, result), HcclResult::HCCL_SUCCESS);
+    EXPECT_EQ(gCapturedGetTpAttrCtx, reinterpret_cast<CtxHandle>(fakeCtx));
+    EXPECT_EQ(gCapturedGetTpAttrTpHandle, fakeTpHandle);
+    ASSERT_EQ(comp.tpAttrInfoMap_.count(1), 1U);
+    EXPECT_EQ(comp.tpAttrInfoMap_[1].ctxHandle, reinterpret_cast<CtxHandle>(fakeCtx));
+}
+
+GetTpInfoParam gCapturedReleaseTpInfoParam{};
+CtxHandle gCapturedReleaseTpAttrCtx = nullptr;
+TpHandle gCapturedReleaseTpAttrTpHandle = 0;
+uint32_t gReleaseTpInfoCallCnt = 0;
+uint32_t gReleaseTpAttrCallCnt = 0;
+
+HcclResult StubTpMgrReleaseLoopTpInfo(TpMgr*, const GetTpInfoParam& param, const TpInfo& tpInfo)
+{
+    (void)tpInfo;
+    gCapturedReleaseTpInfoParam = param;
+    gReleaseTpInfoCallCnt += 1;
+    return HcclResult::HCCL_SUCCESS;
+}
+
+HcclResult
+StubTpMgrReleaseLoopTpAttr(TpMgr*, CtxHandle ctxHandle, const TpHandle tpHandle, const TpAttrInfo& tpAttrInfo)
+{
+    (void)tpAttrInfo;
+    gCapturedReleaseTpAttrCtx = ctxHandle;
+    gCapturedReleaseTpAttrTpHandle = tpHandle;
+    gReleaseTpAttrCallCnt += 1;
+    return HcclResult::HCCL_SUCCESS;
+}
+
+TEST_F(CcuCompPubTest, Ut_ReleaseAllTpInfos_When_LoopAddrMapEmpty_Expect_ReleaseWithCachedAddr)
+{
+    CcuComponent comp{};
+    comp.devPhyId_ = 0U;
+    comp.userDevId_ = 0;
+
+    const CommAddr commAddr = MakeLoopCommAddr("10.0.0.9");
+    constexpr TpHandle fakeTpHandle = 0xABCDULL;
+    CtxHandle fakeCtx = reinterpret_cast<CtxHandle>(0x5678);
+    CcuComponent::LoopTpInfoCache cache{};
+    cache.tpInfo.tpHandle = fakeTpHandle;
+    cache.commAddr = commAddr;
+    comp.tpInfoMap_[1] = cache;
+
+    CcuComponent::LoopTpAttrCache attrCache{};
+    attrCache.ctxHandle = fakeCtx;
+    comp.tpAttrInfoMap_[1] = attrCache;
+
+    gCapturedReleaseTpInfoParam = GetTpInfoParam{};
+    gCapturedReleaseTpAttrCtx = nullptr;
+    gCapturedReleaseTpAttrTpHandle = 0;
+    gReleaseTpInfoCallCnt = 0;
+    gReleaseTpAttrCallCnt = 0;
+    MOCKER_CPP(&TpMgr::ReleaseTpAttr).stubs().will(invoke(StubTpMgrReleaseLoopTpAttr));
+    MOCKER_CPP(&TpMgr::ReleaseTpInfo).stubs().will(invoke(StubTpMgrReleaseLoopTpInfo));
+
+    EXPECT_EQ(comp.ReleaseAllTpInfos(), HcclResult::HCCL_SUCCESS);
+    EXPECT_EQ(gReleaseTpAttrCallCnt, 1U);
+    EXPECT_EQ(gCapturedReleaseTpAttrCtx, fakeCtx);
+    EXPECT_EQ(gCapturedReleaseTpAttrTpHandle, fakeTpHandle);
+    EXPECT_EQ(gReleaseTpInfoCallCnt, 1U);
+    EXPECT_EQ(gCapturedReleaseTpInfoParam.locAddr.type, commAddr.type);
+    EXPECT_EQ(gCapturedReleaseTpInfoParam.locAddr.addr.s_addr, commAddr.addr.s_addr);
+    EXPECT_EQ(gCapturedReleaseTpInfoParam.rmtAddr.addr.s_addr, commAddr.addr.s_addr);
+    EXPECT_TRUE(comp.tpInfoMap_.empty());
+    EXPECT_TRUE(comp.tpAttrInfoMap_.empty());
 }
 
 namespace {

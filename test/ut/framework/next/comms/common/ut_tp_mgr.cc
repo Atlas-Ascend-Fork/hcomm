@@ -755,7 +755,7 @@ TEST_F(TpMgrTest, Ut_TpMgr_GetTpAttr_And_ReleaseTpAttr_Expect_Success)
     const CtxHandle ctxHandle = reinterpret_cast<CtxHandle>(static_cast<uintptr_t>(0x12345678U));
     ASSERT_EQ(PollGetTpAttr(mgr, attrParam, tpAttrInfo, ctxHandle), HCCL_SUCCESS);
     EXPECT_EQ(mgr.GetTpAttr(attrParam, tpAttrInfo, ctxHandle), HCCL_SUCCESS);
-    EXPECT_EQ(mgr.ReleaseTpAttr(tpInfo.tpHandle, tpAttrInfo), HCCL_SUCCESS);
+    EXPECT_EQ(mgr.ReleaseTpAttr(ctxHandle, tpInfo.tpHandle, tpAttrInfo), HCCL_SUCCESS);
 }
 
 TEST_F(TpMgrTest, Ut_TpMgr_ReleaseTpInfo_UseCntDecrement_Expect_Success)
@@ -819,8 +819,8 @@ TEST_F(TpMgrTest, Ut_TpMgr_ReleaseTpAttr_UseCntDecrement_Expect_Success)
     const CtxHandle ctxHandle = reinterpret_cast<CtxHandle>(static_cast<uintptr_t>(0x12345678U));
     ASSERT_EQ(PollGetTpAttr(mgr, attrParam, tpAttrInfo, ctxHandle), HCCL_SUCCESS);
     ASSERT_EQ(mgr.GetTpAttr(attrParam, tpAttrInfo, ctxHandle), HCCL_SUCCESS);
-    EXPECT_EQ(mgr.ReleaseTpAttr(tpInfo.tpHandle, tpAttrInfo), HCCL_SUCCESS);
-    EXPECT_EQ(mgr.ReleaseTpAttr(tpInfo.tpHandle, tpAttrInfo), HCCL_SUCCESS);
+    EXPECT_EQ(mgr.ReleaseTpAttr(ctxHandle, tpInfo.tpHandle, tpAttrInfo), HCCL_SUCCESS);
+    EXPECT_EQ(mgr.ReleaseTpAttr(ctxHandle, tpInfo.tpHandle, tpAttrInfo), HCCL_SUCCESS);
 }
 
 TEST_F(TpMgrTest, Ut_TpMgr_ReleaseTpInfo_QosKeyMismatch_Expect_NotFound)
@@ -855,4 +855,31 @@ TEST_F(TpMgrTest, Ut_TpMgr_GetTpInfo_Uboe_ThreeTp_Qos2_Expect_GroupedFirstQos)
     ASSERT_EQ(PollGetTpInfo(mgr, param, tpInfo), HCCL_SUCCESS);
     EXPECT_TRUE(tpInfo.hasMappedJettyPriority);
     EXPECT_NE(tpInfo.tpHandle, 0U);
+}
+
+TEST_F(TpMgrTest, Ut_TpMgr_GetTpAttr_NullCtx_Expect_Ptr)
+{
+    TpMgr& mgr = GetTpMgr(0);
+    const GetTpAttrParam attrParam(0xABCULL, (1U << 10U));
+    TpAttrInfo tpAttrInfo{};
+    EXPECT_EQ(mgr.GetTpAttr(attrParam, tpAttrInfo, nullptr), HCCL_E_PTR);
+}
+
+TEST_F(TpMgrTest, Ut_TpMgr_GetTpAttr_SameHandleDifferentCtx_Expect_IndependentCache)
+{
+    TpMgr& mgr = GetTpMgr(0);
+    const TpHandle sharedHandle = 0xABCULL;
+    const GetTpAttrParam attrParam(sharedHandle, (1U << 10U));
+    const CtxHandle ctxA = reinterpret_cast<CtxHandle>(static_cast<uintptr_t>(0xA001));
+    const CtxHandle ctxB = reinterpret_cast<CtxHandle>(static_cast<uintptr_t>(0xB001));
+    TpAttrInfo tpAttrInfoA{};
+    TpAttrInfo tpAttrInfoB{};
+
+    ASSERT_EQ(PollGetTpAttr(mgr, attrParam, tpAttrInfoA, ctxA), HCCL_SUCCESS);
+    EXPECT_EQ(mgr.GetTpAttr(attrParam, tpAttrInfoB, ctxB), HCCL_E_AGAIN);
+    ASSERT_EQ(PollGetTpAttr(mgr, attrParam, tpAttrInfoB, ctxB), HCCL_SUCCESS);
+    EXPECT_EQ(mgr.ReleaseTpAttr(ctxA, sharedHandle, tpAttrInfoA), HCCL_SUCCESS);
+    EXPECT_EQ(mgr.GetTpAttr(attrParam, tpAttrInfoB, ctxB), HCCL_SUCCESS);
+    EXPECT_EQ(mgr.ReleaseTpAttr(ctxB, sharedHandle, tpAttrInfoB), HCCL_SUCCESS);
+    EXPECT_EQ(mgr.ReleaseTpAttr(ctxB, sharedHandle, tpAttrInfoB), HCCL_SUCCESS);
 }

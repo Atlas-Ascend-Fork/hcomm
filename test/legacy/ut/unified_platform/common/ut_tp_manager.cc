@@ -614,7 +614,9 @@ TEST_F(TpManagerTest, tp_manager_get_tpattr_and_release_success)
     EXPECT_EQ(result, HCCL_SUCCESS);
     result = TpManager::GetInstance(devLogicId).GetTpAttr(attrParam, tpAttrInfo, rdmaHandle);
     EXPECT_EQ(result, HCCL_SUCCESS);
-    result = TpManager::GetInstance(devLogicId).ReleaseTpAttr(tpInfo.tpHandle, tpAttrInfo);
+    result = TpManager::GetInstance(devLogicId).ReleaseTpAttr(rdmaHandle, tpInfo.tpHandle, tpAttrInfo);
+    EXPECT_EQ(result, HCCL_SUCCESS);
+    result = TpManager::GetInstance(devLogicId).ReleaseTpAttr(rdmaHandle, tpInfo.tpHandle, tpAttrInfo);
     EXPECT_EQ(result, HCCL_SUCCESS);
 }
 
@@ -806,4 +808,43 @@ TEST_F(TpManagerTest, Ut_CalcTaTimeout_Jetty_Ctp_Boundary_4000msEqual_Expect_Def
 TEST_F(TpManagerTest, Ut_CalcTaTimeout_Jetty_Tp_Boundary_8000msEqual_Expect_Upgrade24)
 {
     EXPECT_EQ(TpManager::CalcTaTimeout(TpProtocol::TP, TpManager::TA_TIMEOUT_NOT_SET, 8000U), 24U);
+}
+
+TEST_F(TpManagerTest, Ut_GetTpAttr_SameHandleDifferentCtx_Expect_IndependentCache)
+{
+    const int32_t devLogicId = 0;
+    const TpHandle sharedHandle = 0xABCULL;
+    GetTpAttrParam attrParam(sharedHandle, (1U << 10U));
+    RdmaHandle ctxA = reinterpret_cast<RdmaHandle>(static_cast<uintptr_t>(0xA001));
+    RdmaHandle ctxB = reinterpret_cast<RdmaHandle>(static_cast<uintptr_t>(0xB001));
+    TpAttrInfo tpAttrInfoA{};
+    TpAttrInfo tpAttrInfoB{};
+
+    HcclResult result = TpManager::GetInstance(devLogicId).GetTpAttr(attrParam, tpAttrInfoA, ctxA);
+    EXPECT_EQ(result, HCCL_E_AGAIN);
+    result = TpManager::GetInstance(devLogicId).GetTpAttr(attrParam, tpAttrInfoA, ctxA);
+    EXPECT_EQ(result, HCCL_SUCCESS);
+
+    result = TpManager::GetInstance(devLogicId).GetTpAttr(attrParam, tpAttrInfoB, ctxB);
+    EXPECT_EQ(result, HCCL_E_AGAIN);
+    result = TpManager::GetInstance(devLogicId).GetTpAttr(attrParam, tpAttrInfoB, ctxB);
+    EXPECT_EQ(result, HCCL_SUCCESS);
+
+    result = TpManager::GetInstance(devLogicId).ReleaseTpAttr(ctxA, sharedHandle, tpAttrInfoA);
+    EXPECT_EQ(result, HCCL_SUCCESS);
+    result = TpManager::GetInstance(devLogicId).GetTpAttr(attrParam, tpAttrInfoB, ctxB);
+    EXPECT_EQ(result, HCCL_SUCCESS);
+    result = TpManager::GetInstance(devLogicId).ReleaseTpAttr(ctxB, sharedHandle, tpAttrInfoB);
+    EXPECT_EQ(result, HCCL_SUCCESS);
+    result = TpManager::GetInstance(devLogicId).ReleaseTpAttr(ctxB, sharedHandle, tpAttrInfoB);
+    EXPECT_EQ(result, HCCL_SUCCESS);
+}
+
+TEST_F(TpManagerTest, tp_manager_get_tp_attr_null_ctx)
+{
+    const int32_t devLogicId = 0;
+    GetTpAttrParam attrParam(0xABCULL, (1U << 10U));
+    TpAttrInfo tpAttrInfo{};
+    HcclResult result = TpManager::GetInstance(devLogicId).GetTpAttr(attrParam, tpAttrInfo, nullptr);
+    EXPECT_EQ(result, HCCL_E_PTR);
 }

@@ -93,7 +93,7 @@ public:
     // unimport jetty 会 URMA 销毁 tp 资源，hccl 配套删除记录
     HcclResult ReleaseTpInfo(const RaUbGetTpInfoParam& param, const TpInfo& tpInfo);
     HcclResult GetTpAttr(const GetTpAttrParam& param, TpAttrInfo& tpAttrInfo, RdmaHandle rdmaHandle);
-    HcclResult ReleaseTpAttr(const TpHandle tpHandle, const TpAttrInfo& tpAttrInfo);
+    HcclResult ReleaseTpAttr(RdmaHandle rdmaHandle, const TpHandle tpHandle, const TpAttrInfo& tpAttrInfo);
 
     static HcclResult GetTpTotalTimeout(const TpAttrInfo& tpAttrInfo, uint32_t& tpTimeOutMs);
     static uint32_t TaHwValueToMs(uint8_t hwValue);
@@ -160,8 +160,28 @@ private:
     using ReqRmtMap = std::unordered_map<IpAddress, ReqQosMap>;
     using ReqCtxMap = std::unordered_map<IpAddress, ReqRmtMap>;
 
-    using TpAttrCtxMap = std::unordered_map<TpHandle, TpAttrCtx>;
-    using TpAttrReqCtxMap = std::unordered_map<TpHandle, TpAttrRequestCtx>;
+    // attr 缓存与在途请求均按 (rdmaHandle, tpHandle) 索引；不同 FE 可能返回相同数值的 tpHandle。
+    struct TpAttrKey {
+        RdmaHandle rdmaHandle{nullptr};
+        TpHandle tpHandle{0};
+
+        bool operator==(const TpAttrKey& other) const
+        {
+            return rdmaHandle == other.rdmaHandle && tpHandle == other.tpHandle;
+        }
+    };
+
+    struct TpAttrKeyHash {
+        std::size_t operator()(const TpAttrKey& key) const noexcept
+        {
+            const std::size_t rdmaHandleHash = std::hash<const void*>{}(static_cast<const void*>(key.rdmaHandle));
+            const std::size_t handleHash = std::hash<TpHandle>{}(key.tpHandle);
+            return rdmaHandleHash ^ (handleHash << 1);
+        }
+    };
+
+    using TpAttrCtxMap = std::unordered_map<TpAttrKey, TpAttrCtx, TpAttrKeyHash>;
+    using TpAttrReqCtxMap = std::unordered_map<TpAttrKey, TpAttrRequestCtx, TpAttrKeyHash>;
 
     InfoCtxMap ctpInfoMap;
     ReqCtxMap ctpReqMap;
@@ -208,11 +228,11 @@ private:
         const RaUbGetTpInfoParam& param, RequestCtx& reqCtx, ReqQosMap& qosReqMap, ReqQosMap::iterator it,
         std::unique_lock<std::mutex>& reqCtxLock, TpInfo& tpInfo);
     HcclResult StartGetTpInfoListRequest(const RaUbGetTpInfoParam& param, RequestCtx& reqCtx, bool isSync) const;
-    HcclResult FindAndGetTpAttr(const TpHandle tpHandle, TpAttrInfo& tpAttrInfo);
+    HcclResult FindAndGetTpAttr(RdmaHandle rdmaHandle, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo);
     HcclResult
     StartGetTpAttrRequest(const GetTpAttrParam& param, TpAttrRequestCtx& reqCtx, RdmaHandle rdmaHandle) const;
-    HcclResult
-    HandleCompletedTpAttrRequest(const TpAttrRequestCtx reqCtx, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo);
+    HcclResult HandleCompletedTpAttrRequest(
+        const TpAttrRequestCtx reqCtx, RdmaHandle rdmaHandle, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo);
 
     HcclResult StartGetTpAttrForFirstTpDevice(const RaUbGetTpInfoParam& param, RequestCtx& reqCtx) const;
     HcclResult
