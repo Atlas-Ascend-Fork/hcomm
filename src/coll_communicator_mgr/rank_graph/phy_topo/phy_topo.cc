@@ -131,7 +131,7 @@ void PhyTopo::Node::AddConnInterface(const std::shared_ptr<PhyTopo::ConnInterfac
 {
     for (const auto& iface : interfaces) {
         if (*iface == *interface) {
-            HCCL_WARNING("[PhyTopo][Node][AddConnInterface] %s has existed.", interface->Describe().c_str());
+            HCCL_DEBUG("[PhyTopo][Node][AddConnInterface] %s has existed.", interface->Describe().c_str());
             return;
         }
     }
