@@ -853,7 +853,7 @@ RS_ATTRI_VISI_DEF int RsSocketListenStart(struct SocketListenInfo conn[], uint32
 
     RS_SOCKET_PARA_CHECK(num, conn);
     if (conn[0].family == AF_INET6) {
-        scopeId = RsGetIpv6ScopeId(conn[0].localIp.addr6);
+        scopeId = RsGetIpv6ScopeId(conn[0].phyId, conn[0].localIp.addr6);
         CHK_PRT_RETURN(scopeId < 0, hccp_err("scope_id[%d] is invalid", scopeId), -EINVAL);
     }
 
@@ -977,7 +977,7 @@ RS_ATTRI_VISI_DEF int RsSocketListenStartV2(struct SocketListenInfoV2 conn[], ui
 
     RS_SOCKET_PARA_CHECK(num, conn);
     if (conn[0].family == AF_INET6) {
-        scopeId = RsGetIpv6ScopeId(conn[0].localIp.addr6);
+        scopeId = RsGetIpv6ScopeId(conn[0].phyId, conn[0].localIp.addr6);
         CHK_PRT_RETURN(scopeId < 0, hccp_err("scope_id[%d] is invalid", scopeId), -EINVAL);
     }
 
@@ -1696,7 +1696,7 @@ RS_ATTRI_VISI_DEF int RsSocketBatchConnect(struct SocketConnectInfo conn[], uint
         }
 
         if (conn[i].family == AF_INET6) {
-            connCb->scopeId = RsGetIpv6ScopeId(conn[i].localIp.addr6);
+            connCb->scopeId = RsGetIpv6ScopeId(conn[i].phyId, conn[i].localIp.addr6);
             if (connCb->scopeId < 0) {
                 hccp_err("scope_id[%d] is invalid", connCb->scopeId);
                 ret = connCb->scopeId;
@@ -1846,7 +1846,7 @@ RS_ATTRI_VISI_DEF int RsSocketBatchConnectV2(struct SocketConnectInfoV2 conn[], 
         }
 
         if (conn[i].family == AF_INET6) {
-            connCb->scopeId = RsGetIpv6ScopeId(conn[i].localIp.addr6);
+            connCb->scopeId = RsGetIpv6ScopeId(conn[i].phyId, conn[i].localIp.addr6);
             if (connCb->scopeId < 0) {
                 hccp_err("scope_id[%d] is invalid", connCb->scopeId);
                 ret = connCb->scopeId;
@@ -2513,9 +2513,8 @@ STATIC int RsFillIfaddrInfos(struct IfaddrInfo ifaddrInfos[], unsigned int *num,
 
     type = RsGetDeviceType(phyId);
     CHK_PRT_RETURN(type == RS_HARDWARE_UNKNOWN, hccp_err("rs_get_device_type failed, type[%d]", type), -EINVAL);
-    ret = getifaddrs(&ifaddr);
-    CHK_PRT_RETURN(ret == -1, hccp_err("get ifaddrs failed, ret[%d], errno[%d]", ret, errno), -ESYSFUNC);
-    /* Walk through linked list, maintaining head pointer so we can free list later */
+    ret = RsGetIfaddrList(phyId, &ifaddr);
+    CHK_PRT_RETURN(ret != 0, hccp_err("get ifaddr list failed, phyId[%u], ret[%d]", phyId, ret), ret);
     for (ifa = ifaddr; ifa != NULL; ifa = ifa->ifa_next) {
         if (ifa->ifa_addr == NULL || ifa->ifa_netmask == NULL) {
             continue;
@@ -2541,12 +2540,8 @@ STATIC int RsFillIfaddrInfos(struct IfaddrInfo ifaddrInfos[], unsigned int *num,
         }
     }
 
-    freeifaddrs(ifaddr);
-    ifaddr = NULL;
     return 0;
 out:
-    freeifaddrs(ifaddr);
-    ifaddr = NULL;
     return -EAGAIN;
 }
 
@@ -2563,9 +2558,8 @@ STATIC int RsFillIfaddrInfosV2(struct InterfaceInfo interfaceInfos[], unsigned i
     *num = 0;
     type = RsGetDeviceType(phyId);
     CHK_PRT_RETURN(type == RS_HARDWARE_UNKNOWN, hccp_err("rs_get_device_type failed, type[%d]", type), -EINVAL);
-    ret = getifaddrs(&ifaddr);
-    CHK_PRT_RETURN(ret != 0, hccp_err("get ifaddrs failed, ret[%d], errno[%d]", ret, errno), -ESYSFUNC);
-    /* Walk through linked list, maintaining head pointer so we can free list later */
+    ret = RsGetIfaddrList(phyId, &ifaddr);
+    CHK_PRT_RETURN(ret != 0, hccp_err("get ifaddr list failed, phyId[%u], ret[%d]", phyId, ret), ret);
     for (ifa = ifaddr; ifa != NULL; ifa = ifa->ifa_next) {
         if (ifa->ifa_addr == NULL || ifa->ifa_netmask == NULL) {
             continue;
@@ -2609,8 +2603,6 @@ STATIC int RsFillIfaddrInfosV2(struct InterfaceInfo interfaceInfos[], unsigned i
         }
     }
 
-    freeifaddrs(ifaddr);
-    ifaddr = NULL;
     return ret;
 }
 
@@ -2626,9 +2618,8 @@ STATIC int RsFillIfnum(unsigned int phyId, bool isAll, unsigned int *num, unsign
         type = RsGetDeviceType(phyId);
         CHK_PRT_RETURN(type == RS_HARDWARE_UNKNOWN, hccp_err("rs_get_device_type failed, type[%d]", type), -EINVAL);
     }
-    ret = getifaddrs(&ifaddr);
-    CHK_PRT_RETURN(ret == -1, hccp_err("get ifaddrs failed, ret[%d], errno[%d]", ret, errno), -ESYSFUNC);
-    /* Walk through linked list, maintaining head pointer so we can free list later */
+    ret = RsGetIfaddrList(phyId, &ifaddr);
+    CHK_PRT_RETURN(ret != 0, hccp_err("get ifaddr list failed, phyId[%u], ret[%d]", phyId, ret), ret);
     for (ifa = ifaddr; ifa != NULL; ifa = ifa->ifa_next) {
         if (ifa->ifa_addr == NULL || ifa->ifa_netmask == NULL) {
             continue;
@@ -2652,12 +2643,8 @@ STATIC int RsFillIfnum(unsigned int phyId, bool isAll, unsigned int *num, unsign
         }
     }
 
-    freeifaddrs(ifaddr);
-    ifaddr = NULL;
     return 0;
 out:
-    freeifaddrs(ifaddr);
-    ifaddr = NULL;
     return -EAGAIN;
 }
 

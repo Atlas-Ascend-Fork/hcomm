@@ -403,6 +403,33 @@ STATIC void RsDeinitRscbCfg(struct rs_cb *rscb)
     RsDestroyEpoll(rscb);
 }
 
+STATIC int RsGetIfaddrListWithRetry(struct ifaddrs **ifaddrList)
+{
+    struct ifaddrs *list = NULL;
+    unsigned int i = 0;
+    int errNo = 0;
+    int ret = 0;
+
+    CHK_PRT_RETURN(ifaddrList == NULL, hccp_err("param error, ifaddrList is NULL"), -EINVAL);
+    *ifaddrList = NULL;
+    for (i = 0; i < RS_GETIFADDRS_RETRY_CNT; i++) {
+        list = NULL;
+        errno = 0;
+        ret = getifaddrs(&list);
+        errNo = errno;
+        if (ret == 0) {
+            *ifaddrList = list;
+            return 0;
+        }
+        hccp_run_warn("getifaddrs unsuccessful, ret:%d, errno:%d, strerrno[%s], attempt:%u", ret, errNo,
+            strerror(errNo), i + 1);
+        if (i + 1 < RS_GETIFADDRS_RETRY_CNT) {
+            sleep(RS_GETIFADDRS_RETRY_INTERVAL_SEC);
+        }
+    }
+    return -ESYSFUNC;
+}
+
 RS_ATTRI_VISI_DEF int RsInit(struct RsInitConfig *cfg)
 {
     struct rs_cb *rscb = NULL;
@@ -447,9 +474,9 @@ RS_ATTRI_VISI_DEF int RsInit(struct RsInitConfig *cfg)
         goto fd_map_err;
     }
 
-    ret = getifaddrs(&rscb->ifaddrList);
+    ret = RsGetIfaddrListWithRetry(&rscb->ifaddrList);
     if (ret != 0) {
-        hccp_err("getifaddrs failed, ret:%d, errno:%d", ret, errno);
+        hccp_err("getifaddrs failed after retry, ret:%d", ret);
         goto getifaddrs_err;
     }
 

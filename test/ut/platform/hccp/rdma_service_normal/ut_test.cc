@@ -55,6 +55,8 @@ TEST_M(RS, TcRsSocketOps);
 TEST_M(RS, TcRsWhiteList);
 TEST_M(RS, TcRsPeerGetIfaddrs);
 TEST_M(RS, TcRsGetIfnum);
+TEST_M(RS, TcRsGetIfaddrs);
+TEST_M(RS, TcRsGetIfaddrsV2);
 TEST_M(RS, TcRsGetInterfaceVersion);
 
 TEST_M(RS, TcRsGetCurTime);
