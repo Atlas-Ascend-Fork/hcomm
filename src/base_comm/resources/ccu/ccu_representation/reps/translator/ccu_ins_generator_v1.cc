@@ -866,6 +866,10 @@ namespace CcuRep {
         UNUSED(ccuKernel);
         CHK_PTR_NULL(bundlePtr);
         const auto& loops = bundlePtr->GetLoops();
+        if (loops.empty()) {
+            HCCL_ERROR("[CcuInsGeneratorV1::CcuRepLoopGroupBundleTranslate] loops is empty.");
+            return HcclResult::HCCL_E_PARA;
+        }
 
         LoadLoopGroupParams(instr, curInstrId, bundlePtr, dep);
         LoadLoopGroupBundleConfig(instr, curInstrId, bundlePtr);
