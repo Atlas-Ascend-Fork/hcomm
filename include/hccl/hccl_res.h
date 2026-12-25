@@ -137,7 +137,9 @@ typedef enum {
  * @param[out] thread 返回的线程句柄
  * @return HcclResult 执行结果状态码
  * @note 内部逻辑：先判断通信域中是否已存在该useType对应的专用线程，
- *       若存在则直接返回，不存在则调用HcclThreadAcquire创建并缓存(图模式下不创建直接返回0)
+ *       若存在则直接返回，不存在则调用HcommThreadAlloc创建并缓存(图模式下不创建直接返回0)
+ *       针对HCCL_DED_THREAD_TYPE_AICPU_LAUNCH的thread，前4个notify已被使用
+ *       notify0和notify3供HCCL使用，notify1和notify2供MC2使用
  */
 extern HcclResult HcclDedicatedThreadAcquire(
     HcclComm comm, HcclDedicatedThreadType useType, uint32_t notifyNumPerThread, ThreadHandle* thread);
