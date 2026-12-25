@@ -90,9 +90,10 @@ public:
 
     bool IsInited() const { return inited_; }
     const QueueDescriptor& GetSqDesc() const { return sqDesc_; }
-    void SetDfxOpIndex(uint32_t opIndex)
+    void SetDfxOpInfo(uint32_t opIndex, uint32_t cpuWaitAicpuNotifyId)
     {
         opIndex_ = opIndex;
+        cpuWaitAicpuNotifyId_ = cpuWaitAicpuNotifyId;
         aicpuTaskIdValid_ = false;
     }
 
@@ -121,6 +122,7 @@ private:
     uint32_t pi_{0};
     uint32_t nextTaskId_{0};
     uint32_t opIndex_{TASK_DFX_OP_INDEX_INVALID};
+    uint32_t cpuWaitAicpuNotifyId_{DPU_NOTIFY_ID_INVALID};
     uint32_t aicpuTaskId_{TASK_DFX_AICPU_TASK_ID_INVALID};
     bool aicpuTaskIdValid_{false};
     bool inited_{false};
@@ -265,6 +267,7 @@ inline HcclResult CpuDeviceSqSubmitter::Submit(DpuSqe& sqe, uint32_t& taskId, ui
     taskId = nextTaskId_++;
     sqe.taskId = taskId;
     sqe.userDfxData = PackUserDfxData();
+    sqe.cpuWaitAicpuNotifyId = cpuWaitAicpuNotifyId_;
 
     // 整格一次写全，消费侧取出即为完整元素
     CopyQueueElem(SqeAt(pi_ % sqDesc_.depth), &sqe);

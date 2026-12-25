@@ -131,36 +131,17 @@ HcclResult DpuTaskExceptionLite::HandleDpuCq(CollCommAicpu* aicpuComm, const hcc
         return HCCL_E_MEMORY;
     }
     HCCL_ERROR(
-        "[DpuTaskExceptionLite::%s] cqe error, comm[%s], hcclErrCode[%d], taskId[%u], streamId[%u]", __func__,
-        aicpuComm->GetIdentifier().c_str(), cqe.hcclErrCode, cqe.taskId, cqe.streamId);
-    // 先上报再推进：单槽队列推进即丢，上报失败会静默丢错
-    const HcclResult reportRet = ReportDpuCqError(aicpuComm);
-    if (reportRet == HCCL_E_AGAIN) {
-        return HCCL_SUCCESS; // 尚无算子上下文，保留 CQE 等下次重报
-    }
-    if (reportRet != HCCL_SUCCESS) {
-        return reportRet;
-    }
+        "[DpuTaskExceptionLite::%s] cqe error, comm[%s], hcclErrCode[%d], taskId[%u], streamId[%u], "
+        "cpuWaitAicpuNotifyId[%u]",
+        __func__, aicpuComm->GetIdentifier().c_str(), cqe.hcclErrCode, cqe.taskId, cqe.streamId,
+        cqe.cpuWaitAicpuNotifyId);
+    rtLogicCqReport_t exceptionInfo{};
+    CHK_RET(
+        HcclCommTaskExceptionLite::GetInstance().SendTaskExceptionByMBox(cqe.cpuWaitAicpuNotifyId, 0, exceptionInfo));
+    aicpuComm->SetErrorReported(true);
     // release 推进：本侧已读完该格，生产侧见到新 ci 后才可复用
     const uint32_t nextCi = ci + 1U;
     __atomic_store_n(ReinterpretAs<uint32_t*>(cqDesc.ciAddr), nextCi, __ATOMIC_RELEASE);
-    return HCCL_SUCCESS;
-}
-
-HcclResult DpuTaskExceptionLite::ReportDpuCqError(CollCommAicpu* aicpuComm)
-{
-    // 取 host 等 device 的 notifyId，投 MBox 触发 host 侧回调
-    const auto curDfxOpInfo
-        = static_cast<const Hccl::DfxDfxOpInfo*>(aicpuComm->GetHcclCommDfxLite()->GetLatestDfxOpInfo());
-    if (curDfxOpInfo == nullptr) {
-        HCCL_WARNING(
-            "[DpuTaskExceptionLite::%s] no op info yet, comm[%s]", __func__, aicpuComm->GetIdentifier().c_str());
-        return HCCL_E_AGAIN; // 还没有算子就没有上报通道，不置「已上报」，等下次下发后重报
-    }
-    u32 notifyId = curDfxOpInfo->cpuWaitAicpuNotifyId;
-    rtLogicCqReport_t exceptionInfo{};
-    CHK_RET(HcclCommTaskExceptionLite::GetInstance().SendTaskExceptionByMBox(notifyId, 0, exceptionInfo));
-    aicpuComm->SetErrorReported(true);
     return HCCL_SUCCESS;
 }
 

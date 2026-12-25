@@ -23,6 +23,11 @@ communicator 模块是 HCOMM 集合通信域管理（HCCM，L2 层）的**核心
 
 ## 目录描述
 
+- **层级归属** — `coll_communicator_mgr` / `communicator`
+- **编译归属** — Host (`hcomm_coll_comm_obj`), AICPU (`ccl_kernel`)
+- **依赖头** — Host (`comm_engine_res_manager.h`, `hcclCommDfx.h`), AICPU (`comm_engine_res_aicpu_mgr.h`, `hcclCommDfxLite.h`)
+- **被谁调用** — `HcclDfxRegOpInfoByCommId` (Host, AICPU), `RunAicpuDfxInitV2` (AICPU)
+
 ```text
 communicator/
 ├── coll_comm.h                              # CollComm 类声明 + HcommWindow 全局索引接口
@@ -897,7 +902,7 @@ classDiagram
 | `Clean()` | 公有 | 无 | `HcclResult` | 通道资源清理（遍历 channelHandleList_ 调用 transport->Clean） |
 | `Resume(HcclChannelUrmaRes*)` | 公有 | [in] commParam | `HcclResult` | 快恢：ResumeChannels + nsRecovery SetNeedClean(false) + 真线程 Rtsq Reset + SetErrorReported(false) + READY |
 | `CheckIndOpExecStatus(bool)` | 公有 | [in] timeout | `HcclResult` | 算子执行状态检查（注册为线程回调）：超时打印 taskException 返回 HCCL_E_INTERNAL；SUSPENDING 返回 HCCL_E_SUSPENDING；非 READY 失败 |
-| `InitDfxOpInfo(HcclDfxOpInfo*)` | 公有 | [in] aicpuDfxInfo | `HcclResult` | 组装 DfxDfxOpInfo（opType/count/src/dst/opIndex 等）写入 dfx_，并写 opIndex 到 taskexception 共享内存（偏移 5） |
+| `InitDfxOpInfo(HcclDfxOpInfo*)` | 公有 | [in] aicpuDfxInfo | `HcclResult` | 将算子信息写入 `dfx_`。若已配置 TaskException 共享内存，将 `opIndex` 写入偏移 5 字节处。仅当 `algTagLen != 0` 时，递增 `dpuOpIndex_` 并将其与 `cpuWaitAicpuNotifyId` 同步到通信域内的所有 `CpuDeviceThread`，供提交 DPU SQE 使用。P2P 的 Wait 和 Record 标签为空，保留原有 DPU 线程上下文。 |
 | `ProfilingReportDeviceOp()` | 公有 | 无 | `HcclResult` | 上报设备侧算子 profiling：ReportAllTasks(threads) + ReportHcclOpInfo |
 | `UpdateTask()` | 公有 | 无 | `HcclResult` | 更新 profiling 统计（dfx_.UpdateProfStat） |
 

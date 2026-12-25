@@ -87,7 +87,10 @@ public:
     const QueueDescriptor& GetCqDesc() const { return cqDesc_; }
     CpuDeviceSqSubmitter& GetSqSubmitter() const { return sqSubmitter_; }
 
-    void SetDfxOpIndex(uint32_t opIndex) { sqSubmitter_.SetDfxOpIndex(opIndex); }
+    void SetDfxOpInfo(uint32_t opIndex, uint32_t cpuWaitAicpuNotifyId)
+    {
+        sqSubmitter_.SetDfxOpInfo(opIndex, cpuWaitAicpuNotifyId);
+    }
 
     HcclResult GetNotifyDevShmAddr(uint32_t notifyIdx, uint64_t& shmAddr) const override;
     HcclResult GetNotifyHostShmAddr(uint32_t notifyIdx, uint64_t& shmAddr) const override;

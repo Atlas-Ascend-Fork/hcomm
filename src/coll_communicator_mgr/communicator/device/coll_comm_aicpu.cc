@@ -313,14 +313,18 @@ HcclResult CollCommAicpu::InitDfxOpInfo(HcclDfxOpInfo* aicpuDfxInfo)
         memcpy_s(newDfxOpInfo.algTag, sizeof(newDfxOpInfo.algTag) - 1, aicpuDfxInfo->algTag, algTagLen));
 
     (void)WriteOpIndexToTaskExpMem(newDfxOpInfo.opIndex);
-    UpdateCpuDeviceThreadOpIndex(newDfxOpInfo.opIndex);
+    // P2P 的 Wait 和 Record 在 AICPU TS 线程上执行，算法标签为空，不更新信息
+    if (algTagLen != 0) {
+        ++dpuOpIndex_;
+        UpdateCpuDeviceThreadDfxInfo(dpuOpIndex_, newDfxOpInfo.cpuWaitAicpuNotifyId);
+    }
 
     CHK_RET(dfx_.SetCurrDfxOpInfo(&newDfxOpInfo));
     return HCCL_SUCCESS;
 }
 
-// 队列模式没有异常区可回读算子序，只能由编排侧随 SQE 下发：执行段上报与 host 异常定位都靠它
-void CollCommAicpu::UpdateCpuDeviceThreadOpIndex(u32 opIndex)
+// 随 SQE 下发算子序和 cpuWaitAicpuNotifyId，异常回调使用失败任务提交时的上下文
+void CollCommAicpu::UpdateCpuDeviceThreadDfxInfo(u32 opIndex, u32 cpuWaitAicpuNotifyId)
 {
     CommEngineResAicpuMgr* resMgr = GetCommEngineResMgr();
     if (resMgr == nullptr) {
@@ -330,7 +334,7 @@ void CollCommAicpu::UpdateCpuDeviceThreadOpIndex(u32 opIndex)
     for (const ThreadHandle handle : resMgr->GetAllCpuDeviceThread()) {
         std::shared_ptr<hccl::CpuDeviceThread> entity = FindCpuDeviceThread(handle);
         if (entity != nullptr) {
-            entity->SetDfxOpIndex(opIndex);
+            entity->SetDfxOpInfo(opIndex, cpuWaitAicpuNotifyId);
         }
     }
 }

@@ -130,7 +130,7 @@ private:
     DpuTaskInfoEntry dpuTaskInfo_{};
     u32 dpuStreamId_{0}; // DPU 的 runtime stream id
     std::function<HcclResult(const Hccl::TaskParam&, u64)> dpuCallback_{};
-    static constexpr u32 DPU_OP_INFO_RING_CAPACITY = 2048;
+    static constexpr u32 DPU_OP_INFO_RING_CAPACITY = 4096;
     std::array<std::shared_ptr<Hccl::DfxOpInfo>, DPU_OP_INFO_RING_CAPACITY> opInfoRing_{};
     std::mutex opInfoRingMutex_;
     std::atomic<bool> dpuOpInfoEnabled_{false};

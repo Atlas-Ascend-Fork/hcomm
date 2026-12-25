@@ -70,8 +70,9 @@ typedef enum : uint16_t {
     DPU_OP_ACLRT_NOTIFY_WAIT,
 } DpuOpKind;
 
-constexpr uint64_t DPU_CHANNEL_NONE = 0U;       // 句柄为 0 = 本操作不用 channel
-constexpr uint32_t DPU_TASK_NONE = 0xFFFFFFFFU; // 只出现在 CQE 侧（此条不属于任何任务）
+constexpr uint64_t DPU_CHANNEL_NONE = 0U;               // 句柄为 0 = 本操作不用 channel
+constexpr uint32_t DPU_NOTIFY_ID_INVALID = 0xFFFFFFFFU; // 未注册的 cpuWaitAicpuNotifyId
+constexpr uint32_t DPU_TASK_NONE = 0xFFFFFFFFU;         // 只出现在 CQE 侧（此条不属于任何任务）
 // SQE 未携带算子序：执行段见到它就不把本条任务归到任何算子
 constexpr uint64_t DPU_SQE_DFX_DATA_NONE = 0xFFFFFFFFFFFFFFFFULL;
 
@@ -138,8 +139,9 @@ struct DpuSqe {      // 64 字节定长
     uint16_t opKind; // +0  判别式，见 DpuOpKind；0 = 空元素
     uint32_t taskId; // +4  与 CQE 配对认领
     // 8B 识别前缀 + 本字段 16B = 24B 头部，恰好接上 +24 的 40B union 凑足 64B；
-    uint64_t userDfxData; // +8  生产侧填的算子序号，执行段据此把本条任务归到所属算子
-    uint64_t reserved;    // +16
+    uint64_t userDfxData;          // +8  生产侧填的算子序号，执行段据此把本条任务归到所属算子
+    uint32_t cpuWaitAicpuNotifyId; // +16 任务所属算子的 Host 等待通知 ID
+    uint32_t reserved;             // +20 预留
     union { // +24, 40 字节；raws 定宽，各变体只声明自己用到的字段，余量由 raws 覆盖
         uint8_t raws[40];
         DpuChannelReadInfo channelRead;
@@ -160,22 +162,24 @@ struct DpuSqe {      // 64 字节定长
 };
 static_assert(sizeof(DpuSqe) == DPU_SQE_SIZE, "DpuSqe must be 64B");
 static_assert(offsetof(DpuSqe, userDfxData) == 8, "SQE userDfxData offset check");
+static_assert(offsetof(DpuSqe, cpuWaitAicpuNotifyId) == 16, "SQE notify ID offset check");
 static_assert(offsetof(DpuSqe, u) == 24, "DpuSqe union must be 8B-aligned");
 
 // ─────────────────────────────────────────────────────────────
 // 3. CQ 元素：64 字节，与 SQE 同宽
 // ─────────────────────────────────────────────────────────────
-// CQE 只装「这次失败」的定位信息：错误码 + taskId/streamId；当前算子序号是持久标记，放 DpuCqMeta 不进回执。
-struct DpuCqe {          // 64 字节定长
-    int32_t hcclErrCode; // +0  任务执行错误码
-    uint32_t taskId;     // +4  报错定位键：镜像队列里按 taskId 找失败任务
-    uint32_t streamId;   // +8  报错定位键：按逻辑流分片镜像队列
-    uint32_t reserved0;  // +12 对齐填充：补齐 8B 边界让 extra 落 +16
-    uint64_t extra[6];   // +16 预留
+// CQE 携带失败任务的定位信息和上报 cpuWaitAicpuNotifyId，算子序由 DpuCqMeta 记录
+struct DpuCqe {                    // 64 字节定长
+    int32_t hcclErrCode;           // +0  任务执行错误码
+    uint32_t taskId;               // +4  报错定位键：镜像队列里按 taskId 找失败任务
+    uint32_t streamId;             // +8  报错定位键：按逻辑流分片镜像队列
+    uint32_t cpuWaitAicpuNotifyId; // +12 从失败 SQE 回传，供 device 侧投递 MBox
+    uint64_t extra[6];             // +16 预留
 };
 static_assert(sizeof(DpuCqe) == DPU_CQE_SIZE, "DpuCqe must be 64B");
 static_assert(offsetof(DpuCqe, taskId) == 4, "CQE taskId offset check");
 static_assert(offsetof(DpuCqe, streamId) == 8, "CQE streamId offset check");
+static_assert(offsetof(DpuCqe, cpuWaitAicpuNotifyId) == 12, "CQE notify ID offset check");
 static_assert(offsetof(DpuCqe, extra) == 16, "CQE extra must be 8B-aligned");
 
 // ─────────────────────────────────────────────────────────────

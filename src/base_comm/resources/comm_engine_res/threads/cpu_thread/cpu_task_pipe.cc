@@ -155,15 +155,18 @@ HcclResult CpuTaskPipe::RunLoop()
             }
             // 任何失败都要回执：CQ 是队列唯一的失败通知通道，漏掉这一格上层只能看到后续操作超时
             const uint32_t cqeStreamId = ResolveCqeStreamId(sqe);
+            const uint32_t opIndex = ToDfxOpIndex(sqe);
             HCCL_ERROR(
-                "[CpuTaskPipe][%s] dpu task failed, opKind[%u], taskId[%u], streamId[%u], ret[%d]", __func__,
-                static_cast<uint32_t>(sqe.opKind), sqe.taskId, ConvertToReportDfxId(cqeStreamId),
-                static_cast<int32_t>(ret));
+                "[CpuTaskPipe][%s] dpu task failed, opKind[%u], taskId[%u], streamId[%u], opIndex[%u], "
+                "aicpuTaskId[%u], cpuWaitAicpuNotifyId[%u], ret[%d]",
+                __func__, static_cast<uint32_t>(sqe.opKind), sqe.taskId, ConvertToReportDfxId(cqeStreamId), opIndex,
+                ToDfxAicpuTaskId(sqe), sqe.cpuWaitAicpuNotifyId, static_cast<int32_t>(ret));
             DpuCqe cqe{};
             cqe.hcclErrCode = static_cast<int32_t>(ret);
             cqe.taskId = sqe.taskId;
             cqe.streamId = cqeStreamId;
-            RecordDpuException(cqe, ToDfxOpIndex(sqe));
+            cqe.cpuWaitAicpuNotifyId = sqe.cpuWaitAicpuNotifyId;
+            RecordDpuException(cqe, opIndex);
             (void)PushCqe(cqe);
             return ret;
         }
