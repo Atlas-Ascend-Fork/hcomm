@@ -23,6 +23,7 @@
 #include "env_aicpu_order_launch_config.h"
 #include "env_aicpu_task_cache_config.h"
 #include "env_ub_config.h"
+#include "comm_engine/thread/order_ctrl_thread_pub.h"
 
 using namespace hcomm;
 
@@ -54,6 +55,12 @@ private:
     const char* name_;
     std::string savedValue_;
     bool hadValue_{false};
+};
+
+/// 恢复 base_comm 进程级按序下发开关为默认值，RAII 保证用例间隔离
+class OrderLaunchSwitchGuard {
+public:
+    ~OrderLaunchSwitchGuard() { hccl::HcommSetOrderLaunchSwitch(hccl::AICPU_ORDER_LAUNCH_ENABLE_DEFAULT); }
 };
 
 } // namespace
@@ -322,6 +329,7 @@ TEST(ConfigMgrTest, Ut_AicpuOrderLaunchEnable_NotSet_Expect_DefaultTrue)
     hccl::EnvAicpuOrderLaunchConfig cfg;
     EXPECT_EQ(cfg.Parse(), HCCL_SUCCESS);
     EXPECT_TRUE(cfg.GetAicpuOrderLaunchEnable());
+    EXPECT_TRUE(hccl::HcommGetOrderLaunchSwitch());
 }
 
 TEST(ConfigMgrTest, Ut_AicpuOrderLaunchEnable_ValidValue1_Expect_True)
@@ -331,15 +339,18 @@ TEST(ConfigMgrTest, Ut_AicpuOrderLaunchEnable_ValidValue1_Expect_True)
     hccl::EnvAicpuOrderLaunchConfig cfg;
     EXPECT_EQ(cfg.Parse(), HCCL_SUCCESS);
     EXPECT_TRUE(cfg.GetAicpuOrderLaunchEnable());
+    EXPECT_TRUE(hccl::HcommGetOrderLaunchSwitch());
 }
 
 TEST(ConfigMgrTest, Ut_AicpuOrderLaunchEnable_ValidValue0_Expect_False)
 {
     EnvGuard guard("HCCL_AICPU_ORDER_LAUNCH_ENABLE");
+    OrderLaunchSwitchGuard switchGuard;
     guard.Set("0");
     hccl::EnvAicpuOrderLaunchConfig cfg;
     EXPECT_EQ(cfg.Parse(), HCCL_SUCCESS);
     EXPECT_FALSE(cfg.GetAicpuOrderLaunchEnable());
+    EXPECT_FALSE(hccl::HcommGetOrderLaunchSwitch());
 }
 
 TEST(ConfigMgrTest, Ut_AicpuOrderLaunchEnable_InvalidValue_Expect_Error)
@@ -356,6 +367,7 @@ TEST(ConfigMgrTest, Ut_AicpuOrderLaunchEnable_InvalidValue_Expect_Error)
 TEST(ConfigMgrTest, Ut_AicpuOrderLaunchEnable_ParseOnceIdempotent_Expect_SameResult)
 {
     EnvGuard guard("HCCL_AICPU_ORDER_LAUNCH_ENABLE");
+    OrderLaunchSwitchGuard switchGuard;
     hccl::EnvAicpuOrderLaunchConfig cfg;
 
     // 合法值：首次解析成功后缓存，环境变量再改不生效
@@ -364,6 +376,7 @@ TEST(ConfigMgrTest, Ut_AicpuOrderLaunchEnable_ParseOnceIdempotent_Expect_SameRes
     guard.Set("1");
     EXPECT_EQ(cfg.Parse(), HCCL_SUCCESS);
     EXPECT_FALSE(cfg.GetAicpuOrderLaunchEnable());
+    EXPECT_FALSE(hccl::HcommGetOrderLaunchSwitch());
 
     // 非法值：失败不缓存，重复 Parse() 均返回错误
     guard.Set("abc");
@@ -376,7 +389,12 @@ TEST(ConfigMgrTest, Ut_AicpuOrderLaunchEnable_ParseOnceIdempotent_Expect_SameRes
 
 class CollCommConfigMgrTest : public testing::Test {
 protected:
-    void TearDown() override { mockcpp::GlobalMockObject::verify(); }
+    void TearDown() override
+    {
+        // EnvAicpuOrderLaunchConfig::Parse 会把开关下发到 base_comm 进程级状态，用例结束后恢复默认值避免串扰
+        hccl::HcommSetOrderLaunchSwitch(hccl::AICPU_ORDER_LAUNCH_ENABLE_DEFAULT);
+        mockcpp::GlobalMockObject::verify();
+    }
 };
 
 TEST_F(CollCommConfigMgrTest, Ut_Init_When_AllConfigsValid_Expect_ParseOnce)
