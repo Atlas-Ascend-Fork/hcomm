@@ -349,7 +349,12 @@ HcclResult RankInfoDetectClient::CheckStatus()
             return HCCL_E_TIMEOUT;
         }
 
-        if (clientSocket_->GetStatus() == SocketStatus::OK) {
+        SocketStatus status = SocketStatus::INIT;
+        EXCEPTION_CATCH(status = clientSocket_->GetStatus(), {
+            // 如果连接失败，继续重试，回到 while 循环，希望超时后返回 HCCL_E_TIMEOUT 和 EI0015 错误码
+            status = SocketStatus::CONNECTING;
+        });
+        if (status == SocketStatus::OK) {
             HCCL_DEBUG("[RankInfoDetectClient::%s] client get socket connection success.", __func__);
             break;
         }
