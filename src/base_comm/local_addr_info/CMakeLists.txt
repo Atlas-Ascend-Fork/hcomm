@@ -54,6 +54,7 @@ target_link_libraries(topoaddrinfo PRIVATE
     $<BUILD_INTERFACE:intf_pub>
     $<BUILD_INTERFACE:ascend_hal_headers>
     $<BUILD_INTERFACE:runtime_headers>
+    hccl_plf
     dl
     c_sec
 )

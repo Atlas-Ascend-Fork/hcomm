@@ -40,6 +40,15 @@ typedef enum {
     NPU_NIC_ADDR_TYPE_IPV6,
 } NpuNicAddrType;
 
+#define TOPO_DEV_TYPE_960 (8)
+
+typedef enum {
+    PRODUCT_FORM_INVALID = -1,
+    PRODUCT_FORM_DEFAULT = 0,
+    PRODUCT_FORM_A6,
+    PRODUCT_FORM_BUTT,
+} ProductForm;
+
 #define NET_TYPE_TOPO_FILE_DESC "TOPO_FILE_DESC"
 #define NET_TYPE_MESH "TOPO_FILE_DESC"
 #define NET_TYPE_CLOS "CLOS"
@@ -105,6 +114,8 @@ void RootInfoAddRank(RootInfo* root_info, const Rank* rank);
 char* RootInfoToString(const RootInfo* root_info);
 
 TopoAddrResult ProcessLayerRoce(int npu_id, NetLayer* layer);
+
+ProductForm TopoGetProductForm(void);
 
 #ifdef __cplusplus
 }

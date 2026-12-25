@@ -16,6 +16,7 @@
 #include <syslog.h>
 #include <sys/stat.h>
 #include "hal.h"
+#include "rank_info_types.h"
 #include "topo.h"
 #include "topo_addr_info_perf.h"
 #include "product_card.h"
@@ -61,6 +62,14 @@ static GetSizeFuncTable g_get_size_func_table[] = {
     {MAIN_BOARD_ID_POD_FLEX_RTP, ServerGetRootinfoLen},
 };
 
+static GetSizeFuncTable g_get_size_func_table_a6[] = {
+    {MAIN_BOARD_ID_A6_SERVER, ServerGetRootinfoLen},
+    {MAIN_BOARD_ID_A6_SERVER_ROCE_UBG, ServerGetRootinfoLen},
+    {MAIN_BOARD_ID_A6_POD_UBG, ServerGetRootinfoLen},
+    {MAIN_BOARD_ID_A6_POD_ROCE, ServerGetRootinfoLen},
+    {MAIN_BOARD_ID_A6_POD_ROCE_1P6T_SU2, ServerGetRootinfoLen},
+};
+
 static GetRootinfoFuncTable g_get_rootinfo_func_table[] = {
     {MAIN_BOARD_ID_CARD_NOMESH, GetCardRankInfo},
     {MAIN_BOARD_ID_CARD_2PMESH, GetCardRankInfo},
@@ -79,6 +88,14 @@ static GetRootinfoFuncTable g_get_rootinfo_func_table[] = {
     {MAIN_BOARD_ID_POD_2D, PodGetRootinfo},
     {MAIN_BOARD_ID_POD_FLEX, ServerGetRootinfo},
     {MAIN_BOARD_ID_POD_FLEX_RTP, ServerGetRootinfo},
+};
+
+static GetRootinfoFuncTable g_get_rootinfo_func_table_a6[] = {
+    {MAIN_BOARD_ID_A6_SERVER, ServerGetRootinfo},
+    {MAIN_BOARD_ID_A6_SERVER_ROCE_UBG, ServerGetRootinfo},
+    {MAIN_BOARD_ID_A6_POD_UBG, ServerGetRootinfo},
+    {MAIN_BOARD_ID_A6_POD_ROCE, ServerGetRootinfo},
+    {MAIN_BOARD_ID_A6_POD_ROCE_1P6T_SU2, ServerGetRootinfo},
 };
 
 int TopoAddrInfoGetSize(int phyId, size_t* size)
@@ -102,10 +119,22 @@ int TopoAddrInfoGetSize(int phyId, size_t* size)
         return ret;
     }
 
-    // 从g_get_size_func_table中查找对应的函数
-    for (size_t i = 0; i < sizeof(g_get_size_func_table) / sizeof(g_get_size_func_table[0]); i++) {
-        if (g_get_size_func_table[i].mainboard_id == mainboard_id) {
-            return g_get_size_func_table[i].get_size_func(size);
+    ProductForm productForm = TopoGetProductForm();
+    const GetSizeFuncTable* table = NULL;
+    size_t tableNum = 0;
+    if (productForm == PRODUCT_FORM_A6) {
+        table = g_get_size_func_table_a6;
+        tableNum = sizeof(g_get_size_func_table_a6) / sizeof(g_get_size_func_table_a6[0]);
+    } else if (productForm == PRODUCT_FORM_DEFAULT) {
+        table = g_get_size_func_table;
+        tableNum = sizeof(g_get_size_func_table) / sizeof(g_get_size_func_table[0]);
+    } else {
+        TOPO_ERR("TopoAddrInfoGetSize: get product form failed, product form %d", productForm);
+        return -1;
+    }
+    for (size_t i = 0; i < tableNum; i++) {
+        if (table[i].mainboard_id == mainboard_id) {
+            return table[i].get_size_func(size);
         }
     }
     TOPO_ERR("TopoAddrInfoGetSize:MainBoardId %d not found in g_get_size_func_table, use default", mainboard_id);
@@ -203,13 +232,27 @@ int TopoAddrInfoGet(int phyId, char* rankInfo, size_t* bufSize)
         return ret;
     }
 
+    ProductForm productForm = TopoGetProductForm();
+    const GetRootinfoFuncTable* table = NULL;
+    size_t tableNum = 0;
+    if (productForm == PRODUCT_FORM_A6) {
+        table = g_get_rootinfo_func_table_a6;
+        tableNum = sizeof(g_get_rootinfo_func_table_a6) / sizeof(GetRootinfoFuncTable);
+    } else if (productForm == PRODUCT_FORM_DEFAULT) {
+        table = g_get_rootinfo_func_table;
+        tableNum = sizeof(g_get_rootinfo_func_table) / sizeof(GetRootinfoFuncTable);
+    } else {
+        TOPO_ERR("TopoAddrInfoGet: get product form failed, product form %d", productForm);
+        TOPO_PERF_END(TopoAddrInfoGet);
+        return -1;
+    }
     bool found = false;
-    for (size_t i = 0; i < sizeof(g_get_rootinfo_func_table) / sizeof(GetRootinfoFuncTable); ++i) {
-        if (g_get_rootinfo_func_table[i].mainboard_id != mainboard_id) {
+    for (size_t i = 0; i < tableNum; ++i) {
+        if (table[i].mainboard_id != mainboard_id) {
             continue;
         }
         found = true;
-        int funcRet = g_get_rootinfo_func_table[i].get_rootinfo_func(phyId, mainboard_id, rankInfo, bufSize);
+        int funcRet = table[i].get_rootinfo_func(phyId, mainboard_id, rankInfo, bufSize);
         if (funcRet != 0) {
             TOPO_ERR("TopoAddrInfoGet: get_rootinfo func failed for mainboard_id %u, ret=%d", mainboard_id, funcRet);
             TOPO_PERF_END(TopoAddrInfoGet);

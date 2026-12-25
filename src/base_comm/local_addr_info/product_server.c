@@ -57,6 +57,7 @@ typedef struct stLevelInfo {
 
 typedef struct _stUBRule {
     unsigned int mainBoardId[MAX_MAIN_BOARD_ID_NUM];
+    ProductForm productForm;
     unsigned int spodType;
     int levelNum;
     LevelInfo levelInfos[MAX_LEVEL_NUM];
@@ -99,6 +100,7 @@ int GetNetInstanceIdForCluster(
 static const NetInfo g_netInfoList[] = {
     {
         .mainBoardId = {MAIN_BOARD_ID_SERVER_350L, MAIN_BOARD_INVALID},
+        .productForm = PRODUCT_FORM_DEFAULT,
         .spodType = TOPO_TYPE_IGNORE,
         .levelNum = 3,
         {
@@ -126,6 +128,7 @@ static const NetInfo g_netInfoList[] = {
     },
     {
         .mainBoardId = {MAIN_BOARD_ID_SERVER_8PMESH, MAIN_BOARD_INVALID},
+        .productForm = PRODUCT_FORM_DEFAULT,
         .spodType = TOPO_TYPE_IGNORE,
         .levelNum = 3,
         {
@@ -152,6 +155,7 @@ static const NetInfo g_netInfoList[] = {
     },
     {
         .mainBoardId = {MAIN_BOARD_ID_SERVER_8PMESH_UBOE, MAIN_BOARD_INVALID},
+        .productForm = PRODUCT_FORM_DEFAULT,
         .spodType = TOPO_TYPE_IGNORE,
         .levelNum = 4,
         {
@@ -187,6 +191,7 @@ static const NetInfo g_netInfoList[] = {
     },
     { // 由两个8 NPU服务器组成一个16NPU的小超节点，共16个NPU组成fullmesh组网
         .mainBoardId = {MAIN_BOARD_ID_SERVER_8PMESH_UBOE, MAIN_BOARD_INVALID},
+        .productForm = PRODUCT_FORM_DEFAULT,
         .spodType = TOPO_TYPE_SERVER_16FM, // 两个服务器组16p fullmesh
         .levelNum = 3,
         {
@@ -214,6 +219,7 @@ static const NetInfo g_netInfoList[] = {
     },
     {
         .mainBoardId = {MAIN_BOARD_ID_SERVER_8PMESH_NOSP_UBOE, MAIN_BOARD_INVALID}, // 这种形态无超平面，但是有UBOE
+        .productForm = PRODUCT_FORM_DEFAULT,
         .spodType = TOPO_TYPE_IGNORE,
         .levelNum = 3,
         {
@@ -240,6 +246,7 @@ static const NetInfo g_netInfoList[] = {
     },
     {
         .mainBoardId = {MAIN_BOARD_ID_SERVER_8PMESH_NOSP, MAIN_BOARD_INVALID}, // 无超平面，无UBOE
+        .productForm = PRODUCT_FORM_DEFAULT,
         .spodType = TOPO_TYPE_IGNORE,
         .levelNum = 2,
         {
@@ -257,6 +264,7 @@ static const NetInfo g_netInfoList[] = {
     },
     {
         .mainBoardId = {MAIN_BOARD_ID_SERVER_TYPE1, MAIN_BOARD_INVALID},
+        .productForm = PRODUCT_FORM_DEFAULT,
         .spodType = TOPO_TYPE_IGNORE,
         .levelNum = 3,
         {
@@ -280,6 +288,7 @@ static const NetInfo g_netInfoList[] = {
     },
     {
         .mainBoardId = {MAIN_BOARD_ID_POD_FLEX, MAIN_BOARD_ID_POD_FLEX_RTP, MAIN_BOARD_INVALID},
+        .productForm = PRODUCT_FORM_DEFAULT,
         .spodType = TOPO_TYPE_IGNORE,
         .levelNum = 4,
         {
@@ -315,6 +324,7 @@ static const NetInfo g_netInfoList[] = {
     },
     {
         .mainBoardId = {MAIN_BOARD_ID_SERVER_550EL_100, MAIN_BOARD_ID_SERVER_550EL_100_2, MAIN_BOARD_INVALID},
+        .productForm = PRODUCT_FORM_DEFAULT,
         .spodType = TOPO_TYPE_IGNORE,
         .levelNum = 3,
         {
@@ -341,6 +351,7 @@ static const NetInfo g_netInfoList[] = {
     },
     {
         .mainBoardId = {MAIN_BOARD_ID_SERVER_550EL_200, MAIN_BOARD_INVALID},
+        .productForm = PRODUCT_FORM_DEFAULT,
         .spodType = TOPO_TYPE_IGNORE,
         .levelNum = 3,
         {
@@ -369,6 +380,7 @@ static const NetInfo g_netInfoList[] = {
     },
     {
         .mainBoardId = {MAIN_BOARD_ID_SERVER_650E_4P, MAIN_BOARD_INVALID},
+        .productForm = PRODUCT_FORM_DEFAULT,
         .spodType = TOPO_TYPE_IGNORE,
         .levelNum = 3,
         {
@@ -389,6 +401,167 @@ static const NetInfo g_netInfoList[] = {
                 .instanceIdFunc = GetNetInstanceIdForCluster,
                 .ueList = {
                     {.dieId = UDIE_1, .feId = 0, .type = UE_TYPE_UBOE, .ports = "1/8"}
+                }
+            },
+            CLOS_LEVEL3
+        }
+    },
+    {
+        .mainBoardId = {MAIN_BOARD_ID_A6_SERVER, MAIN_BOARD_INVALID},
+        .productForm = PRODUCT_FORM_A6,
+        .spodType = TOPO_TYPE_IGNORE,
+        .levelNum = 2,
+        {
+            {
+                .level = 0,
+                .netType = NET_TYPE_CLOS,
+                .ueNum = 2,
+                .instanceIdFunc = GetNetInstanceIdForPod,
+                .ueList = {
+                    {.dieId = UDIE_0, .feId = 2, .type = UE_TYPE_CLOS},
+                    {.dieId = UDIE_1, .feId = 3, .type = UE_TYPE_CLOS}
+                }
+            },
+            {
+                .level = 1,
+                .netType = NET_TYPE_CLOS,
+                .ueNum = 2,
+                .instanceIdFunc = GetNetInstanceIdForSuperPod,
+                .ueList = {
+                    {.dieId = UDIE_0, .feId = 2, .type = UE_TYPE_CLOS},
+                    {.dieId = UDIE_1, .feId = 3, .type = UE_TYPE_CLOS}
+                }
+            }
+        }
+    },
+    {
+        .mainBoardId = {MAIN_BOARD_ID_A6_SERVER_ROCE_UBG, MAIN_BOARD_INVALID},
+        .productForm = PRODUCT_FORM_A6,
+        .spodType = TOPO_TYPE_IGNORE,
+        .levelNum = 4,
+        {
+            {
+                .level = 0,
+                .netType = NET_TYPE_CLOS,
+                .ueNum = 2,
+                .instanceIdFunc = GetNetInstanceIdForPod,
+                .ueList = {
+                    {.dieId = UDIE_0, .feId = 2, .type = UE_TYPE_CLOS},
+                    {.dieId = UDIE_1, .feId = 3, .type = UE_TYPE_CLOS}
+                }
+            },
+            {
+                .level = 1,
+                .netType = NET_TYPE_CLOS,
+                .ueNum = 2,
+                .instanceIdFunc = GetNetInstanceIdForSuperPod,
+                .ueList = {
+                    {.dieId = UDIE_0, .feId = 2, .type = UE_TYPE_CLOS},
+                    {.dieId = UDIE_1, .feId = 3, .type = UE_TYPE_CLOS}
+                }
+            },
+            {
+                .level = 2,
+                .netType = NET_TYPE_CLOS,
+                .ueNum = 1,
+                .instanceIdFunc = GetNetInstanceIdForCluster,
+                .ueList = {
+                    {.dieId = UDIE_1, .feId = 14, .type = UE_TYPE_UB_RTP, .ports = "1/16,1/17,1/18,1/19"}
+                }
+            },
+            CLOS_LEVEL3
+        }
+    },
+    {
+        .mainBoardId = {MAIN_BOARD_ID_A6_POD_UBG, MAIN_BOARD_INVALID},
+        .productForm = PRODUCT_FORM_A6,
+        .spodType = TOPO_TYPE_IGNORE,
+        .levelNum = 3,
+        {
+            {
+                .level = 0,
+                .netType = NET_TYPE_CLOS,
+                .ueNum = 2,
+                .instanceIdFunc = GetNetInstanceIdForPod,
+                .ueList = {
+                    {.dieId = UDIE_0, .feId = 2, .type = UE_TYPE_CLOS},
+                    {.dieId = UDIE_1, .feId = 3, .type = UE_TYPE_CLOS}
+                }
+            },
+            {
+                .level = 1,
+                .netType = NET_TYPE_CLOS,
+                .ueNum = 2,
+                .instanceIdFunc = GetNetInstanceIdForSuperPod,
+                .ueList = {
+                    {.dieId = UDIE_0, .feId = 2, .type = UE_TYPE_CLOS},
+                    {.dieId = UDIE_1, .feId = 3, .type = UE_TYPE_CLOS}
+                }
+            },
+            {
+                .level = 2,
+                .netType = NET_TYPE_CLOS,
+                .ueNum = 1,
+                .instanceIdFunc = GetNetInstanceIdForCluster,
+                .ueList = {
+                    {.dieId = UDIE_1, .feId = 14, .type = UE_TYPE_UB_RTP, .ports = "1/16,1/17,1/18,1/19"}
+                }
+            }
+        }
+    },
+    {
+        .mainBoardId = {MAIN_BOARD_ID_A6_POD_ROCE, MAIN_BOARD_INVALID},
+        .productForm = PRODUCT_FORM_A6,
+        .spodType = TOPO_TYPE_IGNORE,
+        .levelNum = 3,
+        {
+            {
+                .level = 0,
+                .netType = NET_TYPE_CLOS,
+                .ueNum = 2,
+                .instanceIdFunc = GetNetInstanceIdForPod,
+                .ueList = {
+                    {.dieId = UDIE_0, .feId = 2, .type = UE_TYPE_CLOS},
+                    {.dieId = UDIE_1, .feId = 3, .type = UE_TYPE_CLOS}
+                }
+            },
+            {
+                .level = 1,
+                .netType = NET_TYPE_CLOS,
+                .ueNum = 2,
+                .instanceIdFunc = GetNetInstanceIdForSuperPod,
+                .ueList = {
+                    {.dieId = UDIE_0, .feId = 2, .type = UE_TYPE_CLOS},
+                    {.dieId = UDIE_1, .feId = 3, .type = UE_TYPE_CLOS}
+                }
+            },
+            CLOS_LEVEL3
+        }
+    },
+    {
+        .mainBoardId = {MAIN_BOARD_ID_A6_POD_ROCE_1P6T_SU2, MAIN_BOARD_INVALID},
+        .productForm = PRODUCT_FORM_A6,
+        .spodType = TOPO_TYPE_IGNORE,
+        .levelNum = 3,
+        {
+            {
+                .level = 0,
+                .netType = NET_TYPE_CLOS,
+                .ueNum = 2,
+                .instanceIdFunc = GetNetInstanceIdForPod,
+                .ueList = {
+                    {.dieId = UDIE_0, .feId = 2, .type = UE_TYPE_CLOS},
+                    {.dieId = UDIE_1, .feId = 3, .type = UE_TYPE_CLOS}
+                }
+            },
+            {
+                .level = 1,
+                .netType = NET_TYPE_CLOS,
+                .ueNum = 2,
+                .instanceIdFunc = GetNetInstanceIdForSuperPod,
+                .ueList = {
+                    {.dieId = UDIE_0, .feId = 2, .type = UE_TYPE_CLOS},
+                    {.dieId = UDIE_1, .feId = 3, .type = UE_TYPE_CLOS}
                 }
             },
             CLOS_LEVEL3
@@ -461,17 +634,18 @@ static int IsMainBoardIdInList(unsigned int mainBoardId, const NetInfo* netInfo)
     return 0;
 }
 
-static const NetInfo* GetNetInfo(unsigned int mainBoardId, unsigned int spodType)
+static const NetInfo* GetNetInfo(unsigned int mainBoardId, unsigned int spodType, ProductForm productForm)
 {
     // 优先匹配满足mainboard id和 super pod type的情况
     for (size_t i = 0; i < sizeof(g_netInfoList) / sizeof(g_netInfoList[0]); ++i) {
-        if (IsMainBoardIdInList(mainBoardId, &g_netInfoList[i]) && g_netInfoList[i].spodType == spodType) {
+        if (IsMainBoardIdInList(mainBoardId, &g_netInfoList[i]) && g_netInfoList[i].spodType == spodType
+            && g_netInfoList[i].productForm == productForm) {
             return &g_netInfoList[i];
         }
     }
     //  忽略spod type，只匹配mainboard id
     for (size_t i = 0; i < sizeof(g_netInfoList) / sizeof(g_netInfoList[0]); ++i) {
-        if (IsMainBoardIdInList(mainBoardId, &g_netInfoList[i])) {
+        if (IsMainBoardIdInList(mainBoardId, &g_netInfoList[i]) && g_netInfoList[i].productForm == productForm) {
             return &g_netInfoList[i];
         }
     }
@@ -570,6 +744,28 @@ static int LayerAddUBOE(const UBEntity* ue, const UEInfo* ueInfo, NetLayer* laye
     return result;
 }
 
+/* 拆分配置端口并逐个添加 */
+static int AddConfiguredPorts(const char* ports, Addr* addr)
+{
+    char portsCopy[MAX_PORT_LEN * MAX_PORT_NUM] = {0};
+    if (ports == NULL || ports[0] == '\0') {
+        TOPO_ERR("AddConfiguredPorts: empty ports config");
+        return -1;
+    }
+    if (strcpy_s(portsCopy, sizeof(portsCopy), ports) != EOK) {
+        TOPO_ERR("AddConfiguredPorts: ports config \"%s\" is too long", ports);
+        return -1;
+    }
+    char* savePtr = NULL;
+    for (char* port = strtok_r(portsCopy, ",", &savePtr); port != NULL; port = strtok_r(NULL, ",", &savePtr)) {
+        if (AddrAddPort(addr, port) != 0) {
+            TOPO_ERR("AddConfiguredPorts: add port \"%s\" failed", port);
+            return -1;
+        }
+    }
+    return 0;
+}
+
 static int LayerAddUbRtp(const UBEntity* ue, const UEInfo* ueInfo, NetLayer* layer)
 {
     Addr addr;
@@ -577,13 +773,9 @@ static int LayerAddUbRtp(const UBEntity* ue, const UEInfo* ueInfo, NetLayer* lay
     int result = -1;
     for (unsigned int i = 0; i < ue->eidNum; ++i) {
         AddrSetEID(&addr, &ue->eidList[i].eid);
-        char port[MAX_PORT_LEN] = {0};
-        int ret = sprintf_s(port, MAX_PORT_LEN, "%s", ueInfo->ports);
-        if (ret < 0) {
-            TOPO_ERR("set ub rtp port failed, ret = %d", ret);
+        if (AddConfiguredPorts(ueInfo->ports, &addr) != 0) {
             break;
         }
-        AddrAddPort(&addr, port);
         result = 0;
     }
     if (result != 0) {
@@ -719,9 +911,14 @@ int ServerGetRootinfo(int npu_id, unsigned mainboard_id, void* buf, size_t* len)
         localId = npu_id + (spod_info.server_index * SERVER_NPU_NUM);
     }
     RankInit(&rank, npu_id, localId);
+    ProductForm productForm = TopoGetProductForm();
+    if (productForm == PRODUCT_FORM_INVALID) {
+        TOPO_ERR("NPU phy id %d get product form failed, MainBoardId %u", npu_id, mainboard_id);
+        return -1;
+    }
     TopoGetFilePath(mainboard_id, spod_info.super_pod_type, rootinfo.topo_file_path, MAX_TOPO_PATH_LEN);
 
-    const NetInfo* netInfo = GetNetInfo(mainboard_id, spod_info.super_pod_type);
+    const NetInfo* netInfo = GetNetInfo(mainboard_id, spod_info.super_pod_type, productForm);
     if (netInfo == NULL) {
         TOPO_ERR(
             "NPU phy id %d Get NetInfo Failed, MainBoardId %u, super pod type %d", npu_id, mainboard_id,

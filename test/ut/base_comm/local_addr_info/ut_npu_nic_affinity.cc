@@ -659,6 +659,8 @@ protected:
             .stubs()
             .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any())
             .will(mockcpp::invoke(mock_topo_info));
+        /* 产品形态探测依赖真实 libacl_rt.so，UT 环境不可用；统一按 A5（DEFAULT）处理 */
+        MOCKER(TopoGetProductForm).stubs().will(returnValue(PRODUCT_FORM_DEFAULT));
         /* 生产代码经 hal_dlopen/hal_dlsym 动态加载 libibverbs 枚举 HCA：默认模拟可用，
            设备列表由 SetupFakeHca 登记，设备默认可打开 */
         ResetIbvMock();

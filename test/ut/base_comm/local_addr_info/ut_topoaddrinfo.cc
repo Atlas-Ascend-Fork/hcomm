@@ -40,6 +40,7 @@
 
 extern "C" int load_dcmi();
 extern "C" void reinit();
+extern "C" int hrtGetDeviceType(int* devType);
 extern "C" const UBEntity* GetUBEntityByFilter(const UEList* ueList, int dieId, int ueId, int type);
 
 /* 链接时用 --wrap 把 getifaddrs 替换为测试桩 __wrap_getifaddrs，桩返回
@@ -312,6 +313,7 @@ protected:
     {
         FileMockReset();
         UtLogReset();
+        MOCKER(TopoGetProductForm).stubs().will(returnValue(PRODUCT_FORM_DEFAULT));
         g_topo_DlogRecord = UtLogRecord;
         g_topo_CheckLogLevel = UtCheckLogLevel;
         std::cout << "A Test case in TopoAddrInfoTest SetUP" << std::endl;
@@ -1997,4 +1999,591 @@ TEST_F(GetServerIdTest, Ut_GetServerId_FormatMacFail)
     EXPECT_EQ(get_server_id(serverId, sizeof(serverId)), -1);
     EXPECT_TRUE(UtLogContains("format mac address failed"));
     EXPECT_TRUE(UtLogContains("len=32"));
+}
+
+/* A6 带 RoCE + UBG 机型的 UEList mock：两个 CLOS 实体 + 一个 UBG 实体 */
+static void mock_uelist_for_a6_server_roce_ubg(UEList* ueList)
+{
+    memset_s(ueList, sizeof(UEList), 0x00, sizeof(UEList));
+    // die0 FE2：portgroup EID + 偶数端口 0~18
+    hex32_to_bin16("00000000003f02000000000000000000", ueList->ueList[0].eidList[0].eid.raw);
+    hex32_to_bin16("00000000000002000000000000000000", ueList->ueList[0].eidList[1].eid.raw);
+    hex32_to_bin16("00000000000202000000000000000000", ueList->ueList[0].eidList[2].eid.raw);
+    hex32_to_bin16("00000000000402000000000000000000", ueList->ueList[0].eidList[3].eid.raw);
+    hex32_to_bin16("00000000000602000000000000000000", ueList->ueList[0].eidList[4].eid.raw);
+    hex32_to_bin16("00000000000802000000000000000000", ueList->ueList[0].eidList[5].eid.raw);
+    hex32_to_bin16("00000000000a02000000000000000000", ueList->ueList[0].eidList[6].eid.raw);
+    hex32_to_bin16("00000000000c02000000000000000000", ueList->ueList[0].eidList[7].eid.raw);
+    hex32_to_bin16("00000000000e02000000000000000000", ueList->ueList[0].eidList[8].eid.raw);
+    hex32_to_bin16("00000000001002000000000000000000", ueList->ueList[0].eidList[9].eid.raw);
+    hex32_to_bin16("00000000001202000000000000000000", ueList->ueList[0].eidList[10].eid.raw);
+    ueList->ueList[0].eidNum = 11;
+
+    // die1 FE3：portgroup EID + 偶数端口 8~14
+    hex32_to_bin16("00000000007f03000000000000000000", ueList->ueList[1].eidList[0].eid.raw);
+    hex32_to_bin16("00000000004803000000000000000000", ueList->ueList[1].eidList[1].eid.raw);
+    hex32_to_bin16("00000000004a03000000000000000000", ueList->ueList[1].eidList[2].eid.raw);
+    hex32_to_bin16("00000000004c03000000000000000000", ueList->ueList[1].eidList[3].eid.raw);
+    hex32_to_bin16("00000000004e03000000000000000000", ueList->ueList[1].eidList[4].eid.raw);
+    ueList->ueList[1].eidNum = 5;
+
+    // die1 FE14 UBG：硬件只上报 1 条 EID
+    hex32_to_bin16("0000000000500e800000000000000000", ueList->ueList[2].eidList[0].eid.raw);
+    ueList->ueList[2].eidNum = 1;
+    ueList->ueNum = 3;
+}
+
+/* A6 无 RoCE 无 UBG 机型的 UEList mock：两个 CLOS 实体 */
+static void mock_uelist_for_a6_server(UEList* ueList)
+{
+    memset_s(ueList, sizeof(UEList), 0x00, sizeof(UEList));
+    // die0 FE2：portgroup EID + 偶数端口 0~18
+    hex32_to_bin16("00000000003f02000000000000000000", ueList->ueList[0].eidList[0].eid.raw);
+    hex32_to_bin16("00000000000002000000000000000000", ueList->ueList[0].eidList[1].eid.raw);
+    hex32_to_bin16("00000000000202000000000000000000", ueList->ueList[0].eidList[2].eid.raw);
+    hex32_to_bin16("00000000000402000000000000000000", ueList->ueList[0].eidList[3].eid.raw);
+    hex32_to_bin16("00000000000602000000000000000000", ueList->ueList[0].eidList[4].eid.raw);
+    hex32_to_bin16("00000000000802000000000000000000", ueList->ueList[0].eidList[5].eid.raw);
+    hex32_to_bin16("00000000000a02000000000000000000", ueList->ueList[0].eidList[6].eid.raw);
+    hex32_to_bin16("00000000000c02000000000000000000", ueList->ueList[0].eidList[7].eid.raw);
+    hex32_to_bin16("00000000000e02000000000000000000", ueList->ueList[0].eidList[8].eid.raw);
+    hex32_to_bin16("00000000001002000000000000000000", ueList->ueList[0].eidList[9].eid.raw);
+    hex32_to_bin16("00000000001202000000000000000000", ueList->ueList[0].eidList[10].eid.raw);
+    ueList->ueList[0].eidNum = 11;
+
+    // die1 FE3：portgroup EID + 偶数端口 8~14
+    hex32_to_bin16("00000000007f03000000000000000000", ueList->ueList[1].eidList[0].eid.raw);
+    hex32_to_bin16("00000000004803000000000000000000", ueList->ueList[1].eidList[1].eid.raw);
+    hex32_to_bin16("00000000004a03000000000000000000", ueList->ueList[1].eidList[2].eid.raw);
+    hex32_to_bin16("00000000004c03000000000000000000", ueList->ueList[1].eidList[3].eid.raw);
+    hex32_to_bin16("00000000004e03000000000000000000", ueList->ueList[1].eidList[4].eid.raw);
+    ueList->ueList[1].eidNum = 5;
+    ueList->ueNum = 2;
+}
+
+// 解析 A6 rootinfo 并按 net_layer 索引层级, 屏蔽 RoCE 层存在与否带来的顺序差异
+static std::map<int, const nlohmann::json*> IndexLayersByNetLayer(const nlohmann::json& rootinfo)
+{
+    std::map<int, const nlohmann::json*> layers;
+    for (const auto& level : rootinfo["rank_list"][0]["level_list"]) {
+        layers[level["net_layer"].get<int>()] = &level;
+    }
+    return layers;
+}
+
+// 断言单条 A6 CLOS 地址: EID、平面名与端口列表逐字段一致
+static void AssertA6ClosAddr(
+    const nlohmann::json& addr, const char* expectedAddr, const char* expectedPlane,
+    const nlohmann::json& expectedPorts)
+{
+    EXPECT_EQ(addr["addr"].get<std::string>(), expectedAddr);
+    EXPECT_EQ(addr["plane_id"].get<std::string>(), expectedPlane);
+    EXPECT_EQ(addr["ports"], expectedPorts);
+}
+
+// 断言 A6 的 CLOS 层: 两个 die 各一条 portgroup 地址, ports 为硬件上报的偶数端口
+static void AssertA6ClosLayer(const nlohmann::json& layer, const char* expectedInstanceId)
+{
+    EXPECT_EQ(layer["net_type"].get<std::string>(), "CLOS");
+    EXPECT_EQ(layer["net_instance_id"].get<std::string>(), expectedInstanceId);
+    const auto& addrs = layer["rank_addr_list"];
+    ASSERT_EQ(addrs.size(), 2U);
+    AssertA6ClosAddr(
+        addrs[0], "00000000003f02000000000000000000", "plane_clos_0",
+        nlohmann::json::array({"0/0", "0/2", "0/4", "0/6", "0/8", "0/10", "0/12", "0/14", "0/16", "0/18"}));
+    AssertA6ClosAddr(
+        addrs[1], "00000000007f03000000000000000000", "plane_clos_1",
+        nlohmann::json::array({"1/8", "1/10", "1/12", "1/14"}));
+}
+
+/* A6 POD UBG 机型：die0 FE2 CLOS(0-15)，die1 FE2 CTP(0-3)、FE3 CLOS(4-11)、FE14 UBG */
+static void mock_uelist_for_a6_pod_ubg(UEList* ueList)
+{
+    memset_s(ueList, sizeof(UEList), 0x00, sizeof(UEList));
+    // die0 FE2：portgroup EID + 偶数端口 0~14
+    hex32_to_bin16("00000000003f02000000000000000000", ueList->ueList[0].eidList[0].eid.raw);
+    hex32_to_bin16("00000000000002000000000000000000", ueList->ueList[0].eidList[1].eid.raw);
+    hex32_to_bin16("00000000000202000000000000000000", ueList->ueList[0].eidList[2].eid.raw);
+    hex32_to_bin16("00000000000402000000000000000000", ueList->ueList[0].eidList[3].eid.raw);
+    hex32_to_bin16("00000000000602000000000000000000", ueList->ueList[0].eidList[4].eid.raw);
+    hex32_to_bin16("00000000000802000000000000000000", ueList->ueList[0].eidList[5].eid.raw);
+    hex32_to_bin16("00000000000a02000000000000000000", ueList->ueList[0].eidList[6].eid.raw);
+    hex32_to_bin16("00000000000c02000000000000000000", ueList->ueList[0].eidList[7].eid.raw);
+    hex32_to_bin16("00000000000e02000000000000000000", ueList->ueList[0].eidList[8].eid.raw);
+    ueList->ueList[0].eidNum = 9;
+
+    // die1 FE2 CTP：偶数端口 0~2（不参与 CLOS/UBG）
+    hex32_to_bin16("00000000004002000000000000000000", ueList->ueList[1].eidList[0].eid.raw);
+    hex32_to_bin16("00000000004202000000000000000000", ueList->ueList[1].eidList[1].eid.raw);
+    ueList->ueList[1].eidNum = 2;
+
+    // die1 FE3：portgroup EID + 偶数端口 4~10
+    hex32_to_bin16("00000000007f03000000000000000000", ueList->ueList[2].eidList[0].eid.raw);
+    hex32_to_bin16("00000000004403000000000000000000", ueList->ueList[2].eidList[1].eid.raw);
+    hex32_to_bin16("00000000004603000000000000000000", ueList->ueList[2].eidList[2].eid.raw);
+    hex32_to_bin16("00000000004803000000000000000000", ueList->ueList[2].eidList[3].eid.raw);
+    hex32_to_bin16("00000000004a03000000000000000000", ueList->ueList[2].eidList[4].eid.raw);
+    ueList->ueList[2].eidNum = 5;
+
+    // die1 FE14 UBG：硬件只上报 1 条 EID
+    hex32_to_bin16("0000000000500e800000000000000000", ueList->ueList[3].eidList[0].eid.raw);
+    ueList->ueList[3].eidNum = 1;
+    ueList->ueNum = 4;
+}
+
+/* A6 POD ROCE 机型：die0 FE2 CLOS(0-15)，die1 FE2 CTP(0-3)、FE3 CLOS(4-11) */
+static void mock_uelist_for_a6_pod_roce(UEList* ueList)
+{
+    memset_s(ueList, sizeof(UEList), 0x00, sizeof(UEList));
+    // die0 FE2：portgroup EID + 偶数端口 0~14
+    hex32_to_bin16("00000000003f02000000000000000000", ueList->ueList[0].eidList[0].eid.raw);
+    hex32_to_bin16("00000000000002000000000000000000", ueList->ueList[0].eidList[1].eid.raw);
+    hex32_to_bin16("00000000000202000000000000000000", ueList->ueList[0].eidList[2].eid.raw);
+    hex32_to_bin16("00000000000402000000000000000000", ueList->ueList[0].eidList[3].eid.raw);
+    hex32_to_bin16("00000000000602000000000000000000", ueList->ueList[0].eidList[4].eid.raw);
+    hex32_to_bin16("00000000000802000000000000000000", ueList->ueList[0].eidList[5].eid.raw);
+    hex32_to_bin16("00000000000a02000000000000000000", ueList->ueList[0].eidList[6].eid.raw);
+    hex32_to_bin16("00000000000c02000000000000000000", ueList->ueList[0].eidList[7].eid.raw);
+    hex32_to_bin16("00000000000e02000000000000000000", ueList->ueList[0].eidList[8].eid.raw);
+    ueList->ueList[0].eidNum = 9;
+
+    // die1 FE2 CTP：偶数端口 0~2（不参与 CLOS/UBG）
+    hex32_to_bin16("00000000004002000000000000000000", ueList->ueList[1].eidList[0].eid.raw);
+    hex32_to_bin16("00000000004202000000000000000000", ueList->ueList[1].eidList[1].eid.raw);
+    ueList->ueList[1].eidNum = 2;
+
+    // die1 FE3：portgroup EID + 偶数端口 4~10
+    hex32_to_bin16("00000000007f03000000000000000000", ueList->ueList[2].eidList[0].eid.raw);
+    hex32_to_bin16("00000000004403000000000000000000", ueList->ueList[2].eidList[1].eid.raw);
+    hex32_to_bin16("00000000004603000000000000000000", ueList->ueList[2].eidList[2].eid.raw);
+    hex32_to_bin16("00000000004803000000000000000000", ueList->ueList[2].eidList[3].eid.raw);
+    hex32_to_bin16("00000000004a03000000000000000000", ueList->ueList[2].eidList[4].eid.raw);
+    ueList->ueList[2].eidNum = 5;
+    ueList->ueNum = 3;
+}
+
+// 断言 A6 POD 的 CLOS 层: die0 偶数端口 0-14, die1 偶数端口 4-10
+static void AssertA6PodClosLayer(const nlohmann::json& layer, const char* expectedInstanceId)
+{
+    EXPECT_EQ(layer["net_type"].get<std::string>(), "CLOS");
+    EXPECT_EQ(layer["net_instance_id"].get<std::string>(), expectedInstanceId);
+    const auto& addrs = layer["rank_addr_list"];
+    ASSERT_EQ(addrs.size(), 2U);
+    nlohmann::json die0Ports = nlohmann::json::array();
+    for (int p = 0; p <= 14; p += 2) {
+        die0Ports.push_back("0/" + std::to_string(p));
+    }
+    nlohmann::json die1Ports = nlohmann::json::array();
+    for (int p = 4; p <= 10; p += 2) {
+        die1Ports.push_back("1/" + std::to_string(p));
+    }
+    AssertA6ClosAddr(addrs[0], "00000000003f02000000000000000000", "plane_clos_0", die0Ports);
+    AssertA6ClosAddr(addrs[1], "00000000007f03000000000000000000", "plane_clos_1", die1Ports);
+}
+
+/* 产品形态读取失败：不得回落 A5 拓扑，入口直接返回错误 */
+TEST_F(TopoAddrInfoTest, ut_rootinfo_product_form_invalid)
+{
+    unsigned int mainboard_id = MAIN_BOARD_ID_A6_SERVER;
+    char drv_path[256] = "/usr/local/Ascend2";
+    GlobalMockObject::reset((const void*)TopoGetProductForm);
+    MOCKER(TopoGetProductForm).stubs().will(returnValue(PRODUCT_FORM_INVALID));
+    MOCKER(hal_get_mainboard_id).stubs().with(mockcpp::any(), outBoundP(&mainboard_id)).will(returnValue(0));
+    MOCKER(hal_get_driver_install_path)
+        .stubs()
+        .with(outBoundP(drv_path, strlen(drv_path)), mockcpp::any())
+        .will(returnValue(0));
+
+    size_t bufSize = 0;
+    EXPECT_EQ(TopoAddrInfoGetSize(0, &bufSize), -1);
+
+    char buf[8192] = {0};
+    bufSize = sizeof(buf);
+    EXPECT_EQ(TopoAddrInfoGet(0, buf, &bufSize), -1);
+
+    struct dcmi_spod_info spinfo;
+    memset_s(&spinfo, sizeof(spinfo), 0x00, sizeof(spinfo));
+    MOCKER(hal_get_spod_info).stubs().with(mockcpp::any(), outBoundP(&spinfo)).will(returnValue(0));
+    char path[256] = {0};
+    EXPECT_EQ(TopoAddrInfoGetTopoFilePath(0, path, sizeof(path)), -1);
+
+    UEList ueList;
+    memset_s(&ueList, sizeof(ueList), 0x00, sizeof(ueList));
+    MOCKER(HalGetUBEntityList).stubs().with(mockcpp::any(), outBoundP(&ueList)).will(returnValue(0));
+    size_t rootinfoLen = sizeof(buf);
+    EXPECT_EQ(ServerGetRootinfo(0, mainboard_id, buf, &rootinfoLen), -1);
+}
+
+TEST_F(TopoAddrInfoTest, ut_rootinfo_for_a6_server_roce_ubg)
+{
+    /*
+    模拟 A6 带 RoCE+UBG 机型（0x23）：L0/L1 为 die0(FE2)+die1(FE3) 的 CLOS 平面（硬件只上报偶数端口），
+    L2 为 die1 FE14 的 UBG(UB_RTP) 出口（单 EID，端口按配置拆分为多条），L3 RoCE 无配置时跳过
+    */
+    unsigned int mainboard_id = MAIN_BOARD_ID_A6_SERVER_ROCE_UBG;
+    char drv_path[256] = "/usr/local/Ascend2";
+    UEList ueList;
+    mock_uelist_for_a6_server_roce_ubg(&ueList);
+    GlobalMockObject::reset((const void*)TopoGetProductForm);
+    MOCKER(TopoGetProductForm).stubs().will(returnValue(PRODUCT_FORM_A6));
+
+    struct dcmi_spod_info spinfo;
+    spinfo.sdid = 0x00000000;
+    spinfo.super_pod_size = 128;
+    spinfo.super_pod_id = 1;
+    spinfo.server_index = 1;
+    spinfo.chassis_id = 0x00000000;
+    spinfo.super_pod_type = 0x00000000;
+
+    MOCKER(hal_get_mainboard_id).stubs().with(mockcpp::any(), outBoundP(&mainboard_id)).will(returnValue(0));
+    MOCKER(hal_get_driver_install_path)
+        .stubs()
+        .with(outBoundP(drv_path, strlen(drv_path)), mockcpp::any())
+        .will(returnValue(0));
+    MOCKER(HalGetUBEntityList).stubs().with(mockcpp::any(), outBoundP(&ueList)).will(returnValue(0));
+    MOCKER(hal_get_spod_info).stubs().with(mockcpp::any(), outBoundP(&spinfo)).will(returnValue(0));
+
+    size_t bufSize = 0;
+    EXPECT_EQ(TopoAddrInfoGetSize(0, &bufSize), 0);
+    char* buf = (char*)malloc(bufSize);
+    ASSERT_TRUE(buf != NULL);
+    memset_s(buf, bufSize, 0x00, bufSize);
+    int ret = TopoAddrInfoGet(0, buf, &bufSize);
+    EXPECT_EQ(ret, 0);
+    printf("[%s]\n", buf);
+
+    // 结构化校验顶层字段
+    nlohmann::json rootinfo = nlohmann::json::parse(buf);
+    EXPECT_EQ(rootinfo["rank_count"].get<int>(), 1);
+    EXPECT_NE(
+        rootinfo["topo_file_path"].get<std::string>().find("driver/topo/960/atlas_860_1.json"), std::string::npos);
+    std::map<int, const nlohmann::json*> layers = IndexLayersByNetLayer(rootinfo);
+    // L0/L1/L2 必须存在; RoCE 层(level3)依赖真实XML, UT环境不保证生成
+    ASSERT_GE(layers.size(), 3U);
+    ASSERT_TRUE(layers.count(0) > 0);
+    ASSERT_TRUE(layers.count(1) > 0);
+    ASSERT_TRUE(layers.count(2) > 0);
+    // L0/L1: 两个 die 的 CLOS 地址, 实例作用域分别为 Pod/SuperPod
+    AssertA6ClosLayer(*layers[0], "sp_1_srv_1");
+    AssertA6ClosLayer(*layers[1], "sp_1");
+    // L2: UBG 出口单 EID, 配置的多个端口拆分为多条
+    const nlohmann::json& level2 = *layers[2];
+    EXPECT_EQ(level2["net_type"].get<std::string>(), "CLOS");
+    EXPECT_EQ(level2["net_instance_id"].get<std::string>(), "cluster");
+    ASSERT_EQ(level2["rank_addr_list"].size(), 1U);
+    EXPECT_EQ(level2["rank_addr_list"][0]["addr"].get<std::string>(), "0000000000500e800000000000000000");
+    EXPECT_EQ(level2["rank_addr_list"][0]["plane_id"].get<std::string>(), "plane_ub_rtp");
+    EXPECT_EQ(level2["rank_addr_list"][0]["ports"], nlohmann::json::array({"1/16", "1/17", "1/18", "1/19"}));
+    // 无 mesh 层
+    for (const auto& kv : layers) {
+        EXPECT_NE((*kv.second)["net_type"].get<std::string>(), "TOPO_FILE_DESC");
+    }
+
+    free(buf);
+}
+
+TEST_F(TopoAddrInfoTest, ut_rootinfo_for_a6_server)
+{
+    /*
+    模拟 A6 无 RoCE 无 UBG 机型（0x21）：L0/L1 为 die0(FE2)+die1(FE3) 的 CLOS 平面
+    （硬件只上报偶数端口），无 UBG 层与 RoCE 层
+    */
+    unsigned int mainboard_id = MAIN_BOARD_ID_A6_SERVER;
+    char drv_path[256] = "/usr/local/Ascend2";
+    UEList ueList;
+    mock_uelist_for_a6_server(&ueList);
+    GlobalMockObject::reset((const void*)TopoGetProductForm);
+    MOCKER(TopoGetProductForm).stubs().will(returnValue(PRODUCT_FORM_A6));
+
+    struct dcmi_spod_info spinfo;
+    spinfo.sdid = 0x00000000;
+    spinfo.super_pod_size = 128;
+    spinfo.super_pod_id = 1;
+    spinfo.server_index = 1;
+    spinfo.chassis_id = 0x00000000;
+    spinfo.super_pod_type = 0x00000000;
+
+    MOCKER(hal_get_mainboard_id).stubs().with(mockcpp::any(), outBoundP(&mainboard_id)).will(returnValue(0));
+    MOCKER(hal_get_driver_install_path)
+        .stubs()
+        .with(outBoundP(drv_path, strlen(drv_path)), mockcpp::any())
+        .will(returnValue(0));
+    MOCKER(HalGetUBEntityList).stubs().with(mockcpp::any(), outBoundP(&ueList)).will(returnValue(0));
+    MOCKER(hal_get_spod_info).stubs().with(mockcpp::any(), outBoundP(&spinfo)).will(returnValue(0));
+
+    size_t bufSize = 0;
+    EXPECT_EQ(TopoAddrInfoGetSize(0, &bufSize), 0);
+    char* buf = (char*)malloc(bufSize);
+    ASSERT_TRUE(buf != NULL);
+    memset_s(buf, bufSize, 0x00, bufSize);
+    int ret = TopoAddrInfoGet(0, buf, &bufSize);
+    EXPECT_EQ(ret, 0);
+    printf("[%s]\n", buf);
+
+    // 结构化校验顶层字段
+    nlohmann::json rootinfo = nlohmann::json::parse(buf);
+    EXPECT_EQ(rootinfo["rank_count"].get<int>(), 1);
+    EXPECT_NE(
+        rootinfo["topo_file_path"].get<std::string>().find("driver/topo/960/atlas_860_1.json"), std::string::npos);
+    std::map<int, const nlohmann::json*> layers = IndexLayersByNetLayer(rootinfo);
+    // L0/L1 必须存在; 无 UBG/RoCE 层
+    ASSERT_GE(layers.size(), 2U);
+    ASSERT_TRUE(layers.count(0) > 0);
+    ASSERT_TRUE(layers.count(1) > 0);
+    // L0/L1: 按配置的 die0 FE2、die1 FE3 精确匹配
+    AssertA6ClosLayer(*layers[0], "sp_1_srv_1");
+    AssertA6ClosLayer(*layers[1], "sp_1");
+    // 无 UBG 层
+    EXPECT_TRUE(layers.count(2) == 0);
+    // 无 RoCE 层
+    EXPECT_TRUE(layers.count(3) == 0);
+    // 无 mesh 层
+    for (const auto& kv : layers) {
+        EXPECT_NE((*kv.second)["net_type"].get<std::string>(), "TOPO_FILE_DESC");
+    }
+
+    free(buf);
+}
+
+TEST_F(TopoAddrInfoTest, ut_rootinfo_for_a6_pod_ubg)
+{
+    /*
+    模拟 A6 POD UBG 机型（0x03）：L0/L1 为 die0(FE2)+die1(FE3) 的 CLOS 平面，
+    L2 为 die1 FE14 的 UBG(UB_RTP) 出口，配置端口拆分为 4 条
+    */
+    unsigned int mainboard_id = MAIN_BOARD_ID_A6_POD_UBG;
+    char drv_path[256] = "/usr/local/Ascend2";
+    UEList ueList;
+    mock_uelist_for_a6_pod_ubg(&ueList);
+    GlobalMockObject::reset((const void*)TopoGetProductForm);
+    MOCKER(TopoGetProductForm).stubs().will(returnValue(PRODUCT_FORM_A6));
+
+    struct dcmi_spod_info spinfo;
+    spinfo.sdid = 0x00000000;
+    spinfo.super_pod_size = 128;
+    spinfo.super_pod_id = 1;
+    spinfo.server_index = 1;
+    spinfo.chassis_id = 0x00000000;
+    spinfo.super_pod_type = 0x00000000;
+
+    MOCKER(hal_get_mainboard_id).stubs().with(mockcpp::any(), outBoundP(&mainboard_id)).will(returnValue(0));
+    MOCKER(hal_get_driver_install_path)
+        .stubs()
+        .with(outBoundP(drv_path, strlen(drv_path)), mockcpp::any())
+        .will(returnValue(0));
+    MOCKER(HalGetUBEntityList).stubs().with(mockcpp::any(), outBoundP(&ueList)).will(returnValue(0));
+    MOCKER(hal_get_spod_info).stubs().with(mockcpp::any(), outBoundP(&spinfo)).will(returnValue(0));
+
+    size_t bufSize = 0;
+    EXPECT_EQ(TopoAddrInfoGetSize(0, &bufSize), 0);
+    char* buf = (char*)malloc(bufSize);
+    ASSERT_TRUE(buf != NULL);
+    memset_s(buf, bufSize, 0x00, bufSize);
+    int ret = TopoAddrInfoGet(0, buf, &bufSize);
+    EXPECT_EQ(ret, 0);
+    printf("[%s]\n", buf);
+
+    nlohmann::json rootinfo = nlohmann::json::parse(buf);
+    EXPECT_EQ(rootinfo["rank_count"].get<int>(), 1);
+    EXPECT_NE(
+        rootinfo["topo_file_path"].get<std::string>().find("driver/topo/960/atlas_960_1.json"), std::string::npos);
+    std::map<int, const nlohmann::json*> layers = IndexLayersByNetLayer(rootinfo);
+    ASSERT_GE(layers.size(), 3U);
+    ASSERT_TRUE(layers.count(0) > 0);
+    ASSERT_TRUE(layers.count(1) > 0);
+    ASSERT_TRUE(layers.count(2) > 0);
+    AssertA6PodClosLayer(*layers[0], "sp_1_srv_1");
+    AssertA6PodClosLayer(*layers[1], "sp_1");
+    // L2: UBG 出口单 EID, 配置的多个端口拆分为多条
+    const nlohmann::json& level2 = *layers[2];
+    EXPECT_EQ(level2["net_type"].get<std::string>(), "CLOS");
+    EXPECT_EQ(level2["net_instance_id"].get<std::string>(), "cluster");
+    ASSERT_EQ(level2["rank_addr_list"].size(), 1U);
+    EXPECT_EQ(level2["rank_addr_list"][0]["addr"].get<std::string>(), "0000000000500e800000000000000000");
+    EXPECT_EQ(level2["rank_addr_list"][0]["plane_id"].get<std::string>(), "plane_ub_rtp");
+    EXPECT_EQ(level2["rank_addr_list"][0]["ports"], nlohmann::json::array({"1/16", "1/17", "1/18", "1/19"}));
+    // 无 RoCE 层
+    EXPECT_TRUE(layers.count(3) == 0);
+    // 无 mesh 层
+    for (const auto& kv : layers) {
+        EXPECT_NE((*kv.second)["net_type"].get<std::string>(), "TOPO_FILE_DESC");
+    }
+
+    free(buf);
+}
+
+TEST_F(TopoAddrInfoTest, ut_rootinfo_for_a6_pod_roce)
+{
+    /*
+    模拟 A6 POD ROCE 机型（0x05）：L0/L1 为 CLOS 平面，L3 RoCE 无配置时跳过
+    */
+    unsigned int mainboard_id = MAIN_BOARD_ID_A6_POD_ROCE;
+    char drv_path[256] = "/usr/local/Ascend2";
+    UEList ueList;
+    mock_uelist_for_a6_pod_roce(&ueList);
+    GlobalMockObject::reset((const void*)TopoGetProductForm);
+    MOCKER(TopoGetProductForm).stubs().will(returnValue(PRODUCT_FORM_A6));
+
+    struct dcmi_spod_info spinfo;
+    spinfo.sdid = 0x00000000;
+    spinfo.super_pod_size = 128;
+    spinfo.super_pod_id = 1;
+    spinfo.server_index = 1;
+    spinfo.chassis_id = 0x00000000;
+    spinfo.super_pod_type = 0x00000000;
+
+    MOCKER(hal_get_mainboard_id).stubs().with(mockcpp::any(), outBoundP(&mainboard_id)).will(returnValue(0));
+    MOCKER(hal_get_driver_install_path)
+        .stubs()
+        .with(outBoundP(drv_path, strlen(drv_path)), mockcpp::any())
+        .will(returnValue(0));
+    MOCKER(HalGetUBEntityList).stubs().with(mockcpp::any(), outBoundP(&ueList)).will(returnValue(0));
+    MOCKER(hal_get_spod_info).stubs().with(mockcpp::any(), outBoundP(&spinfo)).will(returnValue(0));
+
+    size_t bufSize = 0;
+    EXPECT_EQ(TopoAddrInfoGetSize(0, &bufSize), 0);
+    char* buf = (char*)malloc(bufSize);
+    ASSERT_TRUE(buf != NULL);
+    memset_s(buf, bufSize, 0x00, bufSize);
+    int ret = TopoAddrInfoGet(0, buf, &bufSize);
+    EXPECT_EQ(ret, 0);
+    printf("[%s]\n", buf);
+
+    nlohmann::json rootinfo = nlohmann::json::parse(buf);
+    EXPECT_EQ(rootinfo["rank_count"].get<int>(), 1);
+    EXPECT_NE(
+        rootinfo["topo_file_path"].get<std::string>().find("driver/topo/960/atlas_960_1.json"), std::string::npos);
+    std::map<int, const nlohmann::json*> layers = IndexLayersByNetLayer(rootinfo);
+    // L0/L1 必须存在; L3 RoCE 依赖真实XML, UT环境不保证生成
+    ASSERT_GE(layers.size(), 2U);
+    ASSERT_TRUE(layers.count(0) > 0);
+    ASSERT_TRUE(layers.count(1) > 0);
+    AssertA6PodClosLayer(*layers[0], "sp_1_srv_1");
+    AssertA6PodClosLayer(*layers[1], "sp_1");
+    // 无 UBG 层
+    EXPECT_TRUE(layers.count(2) == 0);
+    // 无 mesh 层
+    for (const auto& kv : layers) {
+        EXPECT_NE((*kv.second)["net_type"].get<std::string>(), "TOPO_FILE_DESC");
+    }
+
+    free(buf);
+}
+
+TEST_F(TopoAddrInfoTest, ut_rootinfo_for_a6_pod_roce_1p6t_su2)
+{
+    /*
+    模拟 A6 POD ROCE 1.6T SU2 机型（0x07）：配置与 A6 POD ROCE 完全一致
+    */
+    unsigned int mainboard_id = MAIN_BOARD_ID_A6_POD_ROCE_1P6T_SU2;
+    char drv_path[256] = "/usr/local/Ascend2";
+    UEList ueList;
+    mock_uelist_for_a6_pod_roce(&ueList);
+    GlobalMockObject::reset((const void*)TopoGetProductForm);
+    MOCKER(TopoGetProductForm).stubs().will(returnValue(PRODUCT_FORM_A6));
+
+    struct dcmi_spod_info spinfo;
+    spinfo.sdid = 0x00000000;
+    spinfo.super_pod_size = 128;
+    spinfo.super_pod_id = 1;
+    spinfo.server_index = 1;
+    spinfo.chassis_id = 0x00000000;
+    spinfo.super_pod_type = 0x00000000;
+
+    MOCKER(hal_get_mainboard_id).stubs().with(mockcpp::any(), outBoundP(&mainboard_id)).will(returnValue(0));
+    MOCKER(hal_get_driver_install_path)
+        .stubs()
+        .with(outBoundP(drv_path, strlen(drv_path)), mockcpp::any())
+        .will(returnValue(0));
+    MOCKER(HalGetUBEntityList).stubs().with(mockcpp::any(), outBoundP(&ueList)).will(returnValue(0));
+    MOCKER(hal_get_spod_info).stubs().with(mockcpp::any(), outBoundP(&spinfo)).will(returnValue(0));
+
+    size_t bufSize = 0;
+    EXPECT_EQ(TopoAddrInfoGetSize(0, &bufSize), 0);
+    char* buf = (char*)malloc(bufSize);
+    ASSERT_TRUE(buf != NULL);
+    memset_s(buf, bufSize, 0x00, bufSize);
+    int ret = TopoAddrInfoGet(0, buf, &bufSize);
+    EXPECT_EQ(ret, 0);
+    printf("[%s]\n", buf);
+
+    nlohmann::json rootinfo = nlohmann::json::parse(buf);
+    EXPECT_EQ(rootinfo["rank_count"].get<int>(), 1);
+    EXPECT_NE(
+        rootinfo["topo_file_path"].get<std::string>().find("driver/topo/960/atlas_960_1.json"), std::string::npos);
+    std::map<int, const nlohmann::json*> layers = IndexLayersByNetLayer(rootinfo);
+    // L0/L1 必须存在; L3 RoCE 依赖真实XML, UT环境不保证生成
+    ASSERT_GE(layers.size(), 2U);
+    ASSERT_TRUE(layers.count(0) > 0);
+    ASSERT_TRUE(layers.count(1) > 0);
+    AssertA6PodClosLayer(*layers[0], "sp_1_srv_1");
+    AssertA6PodClosLayer(*layers[1], "sp_1");
+    // 无 UBG 层
+    EXPECT_TRUE(layers.count(2) == 0);
+    // 无 mesh 层
+    for (const auto& kv : layers) {
+        EXPECT_NE((*kv.second)["net_type"].get<std::string>(), "TOPO_FILE_DESC");
+    }
+
+    free(buf);
+}
+
+TEST_F(TopoAddrInfoTest, ut_get_product_form_probe)
+{
+    /* 走真实 TopoGetProductForm，UT 默认桩返回 950，应映射为默认形态 */
+    GlobalMockObject::reset((const void*)TopoGetProductForm);
+    EXPECT_EQ(TopoGetProductForm(), PRODUCT_FORM_DEFAULT);
+}
+
+/* 设备类型为 960 时应识别为 A6 形态 */
+TEST_F(TopoAddrInfoTest, ut_get_product_form_a6)
+{
+    int devType = TOPO_DEV_TYPE_960;
+    GlobalMockObject::reset((const void*)TopoGetProductForm);
+    MOCKER(hrtGetDeviceType).stubs().with(outBoundP(&devType)).will(returnValue(0));
+    EXPECT_EQ(TopoGetProductForm(), PRODUCT_FORM_A6);
+}
+
+/* hrtGetDeviceType 获取失败：返回 INVALID 并输出错误日志 */
+TEST_F(TopoAddrInfoTest, ut_get_product_form_hrt_get_dev_type_fail)
+{
+    GlobalMockObject::reset((const void*)TopoGetProductForm);
+    MOCKER(hrtGetDeviceType).stubs().with(mockcpp::any()).will(returnValue(-1));
+    EXPECT_EQ(TopoGetProductForm(), PRODUCT_FORM_INVALID);
+    EXPECT_TRUE(UtLogContains("hrtGetDeviceType failed"));
+}
+
+/* UBG 端口添加失败：AddrAddPort 失败时 AddConfiguredPorts 返回错误，仅告警不阻断 rootinfo */
+TEST_F(TopoAddrInfoTest, ut_rootinfo_for_a6_server_roce_ubg_add_port_fail)
+{
+    unsigned int mainboard_id = MAIN_BOARD_ID_A6_SERVER_ROCE_UBG;
+    char drv_path[256] = "/usr/local/Ascend2";
+    UEList ueList;
+    mock_uelist_for_a6_server_roce_ubg(&ueList);
+    GlobalMockObject::reset((const void*)TopoGetProductForm);
+    MOCKER(TopoGetProductForm).stubs().will(returnValue(PRODUCT_FORM_A6));
+
+    struct dcmi_spod_info spinfo;
+    memset_s(&spinfo, sizeof(spinfo), 0x00, sizeof(spinfo));
+    spinfo.super_pod_size = 128;
+    spinfo.super_pod_id = 1;
+    spinfo.server_index = 1;
+
+    MOCKER(hal_get_mainboard_id).stubs().with(mockcpp::any(), outBoundP(&mainboard_id)).will(returnValue(0));
+    MOCKER(hal_get_driver_install_path)
+        .stubs()
+        .with(outBoundP(drv_path, strlen(drv_path)), mockcpp::any())
+        .will(returnValue(0));
+    MOCKER(HalGetUBEntityList).stubs().with(mockcpp::any(), outBoundP(&ueList)).will(returnValue(0));
+    MOCKER(hal_get_spod_info).stubs().with(mockcpp::any(), outBoundP(&spinfo)).will(returnValue(0));
+    MOCKER(AddrAddPort).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(-1));
+
+    size_t bufSize = 0;
+    EXPECT_EQ(TopoAddrInfoGetSize(0, &bufSize), 0);
+    char* buf = (char*)malloc(bufSize);
+    ASSERT_TRUE(buf != NULL);
+    memset_s(buf, bufSize, 0x00, bufSize);
+    EXPECT_EQ(TopoAddrInfoGet(0, buf, &bufSize), 0);
+    EXPECT_TRUE(UtLogContains("AddConfiguredPorts: add port"));
+    free(buf);
 }

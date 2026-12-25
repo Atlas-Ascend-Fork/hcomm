@@ -20,6 +20,21 @@
 
 #define MAX_PORTS_STR_LEN (512)
 
+extern int hrtGetDeviceType(int* devType);
+
+ProductForm TopoGetProductForm(void)
+{
+    int devType = 0;
+    int ret = hrtGetDeviceType(&devType);
+    if (ret != 0) {
+        TOPO_ERR("TopoGetProductForm: hrtGetDeviceType failed, ret=%d", ret);
+        return PRODUCT_FORM_INVALID;
+    }
+    ProductForm productForm = (devType == TOPO_DEV_TYPE_960) ? PRODUCT_FORM_A6 : PRODUCT_FORM_DEFAULT;
+    TOPO_INFO("TopoGetProductForm: devType=%d, productForm=%d", devType, productForm);
+    return productForm;
+}
+
 char* AddrToString(const Addr* addr)
 {
     const size_t max_buffer_size = 102400;

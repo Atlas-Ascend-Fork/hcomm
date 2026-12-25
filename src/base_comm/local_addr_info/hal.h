@@ -96,6 +96,11 @@ struct dcmi_spod_info {
 #define MAIN_BOARD_ID_POD_2D (0x03)
 #define MAIN_BOARD_ID_POD_FLEX (0x2D)
 #define MAIN_BOARD_ID_POD_FLEX_RTP (0x2F)
+#define MAIN_BOARD_ID_A6_SERVER (0x21)
+#define MAIN_BOARD_ID_A6_SERVER_ROCE_UBG (0x23)
+#define MAIN_BOARD_ID_A6_POD_UBG (0x03)
+#define MAIN_BOARD_ID_A6_POD_ROCE (0x05)
+#define MAIN_BOARD_ID_A6_POD_ROCE_1P6T_SU2 (0x07)
 
 /* 定义拓扑类型 */
 #define TOPO_TYPE_IGNORE (99)     // 忽略该拓扑类型

@@ -18,6 +18,7 @@
 #include "securec.h"
 #include "topo_addr_info_log.h"
 #include "hal.h"
+#include "rank_info_types.h"
 
 #define MAX_TOPO_FILE_SIZE (40960)
 
@@ -145,6 +146,46 @@ int TopoGetClosPort(unsigned int mainboardId, int dieId, int* ports, int* portCn
 
 #define MAX_DRIVER_INSTALL_PATH (128)
 
+typedef struct {
+    unsigned int mainboard_id;
+    unsigned int spod_type;
+    const char* topo_path;
+} TopoFilePathTable;
+
+/* 同一 mainboard_id 下，特殊 spod_type 项需放在 TOPO_TYPE_IGNORE 默认项之前 */
+static const TopoFilePathTable g_topo_file_path_table[] = {
+    {MAIN_BOARD_ID_CARD_NOMESH, TOPO_TYPE_IGNORE, "driver/topo/950/atlas_350_1.json"},
+    {MAIN_BOARD_ID_CARD_2PMESH, TOPO_TYPE_IGNORE, "driver/topo/950/atlas_350_2.json"},
+    {MAIN_BOARD_ID_CARD_4PMESH, TOPO_TYPE_IGNORE, "driver/topo/950/atlas_350_3.json"},
+    {MAIN_BOARD_ID_POD, TOPO_TYPE_IGNORE, "driver/topo/950/atlas_950_1.json"},
+    {MAIN_BOARD_ID_POD_2D, TOPO_TYPE_IGNORE, "driver/topo/950/atlas_950_1.json"},
+    {MAIN_BOARD_ID_POD_FLEX, TOPO_TYPE_IGNORE, "driver/topo/950/atlas_950_2.json"},
+    {MAIN_BOARD_ID_POD_FLEX_RTP, TOPO_TYPE_IGNORE, "driver/topo/950/atlas_950_2.json"},
+    {MAIN_BOARD_ID_SERVER_TYPE1, TOPO_TYPE_SERVER_16FM, "driver/topo/950/atlas_850_2.json"},
+    {MAIN_BOARD_ID_SERVER_TYPE1, TOPO_TYPE_IGNORE, "driver/topo/950/atlas_850_1.json"},
+    {MAIN_BOARD_ID_SERVER_8PMESH, TOPO_TYPE_SERVER_16FM, "driver/topo/950/atlas_850_2.json"},
+    {MAIN_BOARD_ID_SERVER_8PMESH, TOPO_TYPE_IGNORE, "driver/topo/950/atlas_850_1.json"},
+    {MAIN_BOARD_ID_SERVER_8PMESH_UBOE, TOPO_TYPE_SERVER_16FM, "driver/topo/950/atlas_850_2.json"},
+    {MAIN_BOARD_ID_SERVER_8PMESH_UBOE, TOPO_TYPE_IGNORE, "driver/topo/950/atlas_850_1.json"},
+    {MAIN_BOARD_ID_SERVER_8PMESH_NOSP, TOPO_TYPE_SERVER_16FM, "driver/topo/950/atlas_850_2.json"},
+    {MAIN_BOARD_ID_SERVER_8PMESH_NOSP, TOPO_TYPE_IGNORE, "driver/topo/950/atlas_850_1.json"},
+    {MAIN_BOARD_ID_SERVER_8PMESH_NOSP_UBOE, TOPO_TYPE_SERVER_16FM, "driver/topo/950/atlas_850_2.json"},
+    {MAIN_BOARD_ID_SERVER_8PMESH_NOSP_UBOE, TOPO_TYPE_IGNORE, "driver/topo/950/atlas_850_1.json"},
+    {MAIN_BOARD_ID_SERVER_350L, TOPO_TYPE_IGNORE, "driver/topo/950/atlas_850_3.json"},
+    {MAIN_BOARD_ID_SERVER_550EL_100, TOPO_TYPE_IGNORE, "driver/topo/950/atlas_550EL_100.json"},
+    {MAIN_BOARD_ID_SERVER_550EL_100_2, TOPO_TYPE_IGNORE, "driver/topo/950/atlas_550EL_100.json"},
+    {MAIN_BOARD_ID_SERVER_550EL_200, TOPO_TYPE_IGNORE, "driver/topo/950/atlas_550EL_200.json"},
+    {MAIN_BOARD_ID_SERVER_650E_4P, TOPO_TYPE_IGNORE, "driver/topo/950/atlas_650E.json"},
+};
+
+static const TopoFilePathTable g_topo_file_path_table_a6[] = {
+    {MAIN_BOARD_ID_A6_SERVER, TOPO_TYPE_IGNORE, "driver/topo/960/atlas_860_1.json"},
+    {MAIN_BOARD_ID_A6_SERVER_ROCE_UBG, TOPO_TYPE_IGNORE, "driver/topo/960/atlas_860_1.json"},
+    {MAIN_BOARD_ID_A6_POD_UBG, TOPO_TYPE_IGNORE, "driver/topo/960/atlas_960_1.json"},
+    {MAIN_BOARD_ID_A6_POD_ROCE, TOPO_TYPE_IGNORE, "driver/topo/960/atlas_960_1.json"},
+    {MAIN_BOARD_ID_A6_POD_ROCE_1P6T_SU2, TOPO_TYPE_IGNORE, "driver/topo/960/atlas_960_1.json"},
+};
+
 int TopoGetFilePath(unsigned mainboard_id, unsigned int spod_type, char* buf_size, size_t buf_len)
 {
     char driver_install_path[MAX_DRIVER_INSTALL_PATH] = {0};
@@ -152,53 +193,34 @@ int TopoGetFilePath(unsigned mainboard_id, unsigned int spod_type, char* buf_siz
         TOPO_ERR("TopoGetFilePath: hal_get_driver_install_path failed");
         return -1;
     }
-    int ret = -1;
-    switch (mainboard_id) {
-        case MAIN_BOARD_ID_CARD_NOMESH:
-            ret = sprintf_s(buf_size, buf_len, "%s/%s", driver_install_path, "driver/topo/950/atlas_350_1.json");
-            break;
-        case MAIN_BOARD_ID_CARD_2PMESH:
-            ret = sprintf_s(buf_size, buf_len, "%s/%s", driver_install_path, "driver/topo/950/atlas_350_2.json");
-            break;
-        case MAIN_BOARD_ID_CARD_4PMESH:
-            ret = sprintf_s(buf_size, buf_len, "%s/%s", driver_install_path, "driver/topo/950/atlas_350_3.json");
-            break;
-        case MAIN_BOARD_ID_POD:
-        case MAIN_BOARD_ID_POD_2D:
-            ret = sprintf_s(buf_size, buf_len, "%s/%s", driver_install_path, "driver/topo/950/atlas_950_1.json");
-            break;
-        case MAIN_BOARD_ID_POD_FLEX:
-        case MAIN_BOARD_ID_POD_FLEX_RTP:
-            ret = sprintf_s(buf_size, buf_len, "%s/%s", driver_install_path, "driver/topo/950/atlas_950_2.json");
-            break;
-        case MAIN_BOARD_ID_SERVER_TYPE1:
-        case MAIN_BOARD_ID_SERVER_8PMESH:
-        case MAIN_BOARD_ID_SERVER_8PMESH_UBOE:
-        case MAIN_BOARD_ID_SERVER_8PMESH_NOSP:
-        case MAIN_BOARD_ID_SERVER_8PMESH_NOSP_UBOE:
-            if (spod_type == TOPO_TYPE_SERVER_16FM) {
-                ret = sprintf_s(buf_size, buf_len, "%s/%s", driver_install_path, "driver/topo/950/atlas_850_2.json");
-            } else {
-                ret = sprintf_s(buf_size, buf_len, "%s/%s", driver_install_path, "driver/topo/950/atlas_850_1.json");
-            }
-            break;
-        case MAIN_BOARD_ID_SERVER_350L:
-            ret = sprintf_s(buf_size, buf_len, "%s/%s", driver_install_path, "driver/topo/950/atlas_850_3.json");
-            break;
-        case MAIN_BOARD_ID_SERVER_550EL_100:
-        case MAIN_BOARD_ID_SERVER_550EL_100_2:
-            ret = sprintf_s(buf_size, buf_len, "%s/%s", driver_install_path, "driver/topo/950/atlas_550EL_100.json");
-            break;
-        case MAIN_BOARD_ID_SERVER_550EL_200:
-            ret = sprintf_s(buf_size, buf_len, "%s/%s", driver_install_path, "driver/topo/950/atlas_550EL_200.json");
-            break;
-        case MAIN_BOARD_ID_SERVER_650E_4P:
-            ret = sprintf_s(buf_size, buf_len, "%s/%s", driver_install_path, "driver/topo/950/atlas_650E.json");
-            break;
-        default:
-            TOPO_WARN("TopoGetFilePath: unsupported mainboard_id=%u spod_type=%u", mainboard_id, spod_type);
-            return -1;
+    ProductForm productForm = TopoGetProductForm();
+    const TopoFilePathTable* table = NULL;
+    size_t tableNum = 0;
+    if (productForm == PRODUCT_FORM_A6) {
+        table = g_topo_file_path_table_a6;
+        tableNum = sizeof(g_topo_file_path_table_a6) / sizeof(g_topo_file_path_table_a6[0]);
+    } else if (productForm == PRODUCT_FORM_DEFAULT) {
+        table = g_topo_file_path_table;
+        tableNum = sizeof(g_topo_file_path_table) / sizeof(g_topo_file_path_table[0]);
+    } else {
+        TOPO_ERR("TopoGetFilePath: get product form failed, mainboard_id=%u spod_type=%u", mainboard_id, spod_type);
+        return -1;
     }
+    const char* topoPath = NULL;
+    for (size_t i = 0; i < tableNum; ++i) {
+        if (table[i].mainboard_id == mainboard_id
+            && (table[i].spod_type == spod_type || table[i].spod_type == TOPO_TYPE_IGNORE)) {
+            topoPath = table[i].topo_path;
+            break;
+        }
+    }
+    if (topoPath == NULL) {
+        TOPO_WARN(
+            "TopoGetFilePath: unsupported mainboard_id=%u spod_type=%u product_form=%d", mainboard_id, spod_type,
+            productForm);
+        return -1;
+    }
+    int ret = sprintf_s(buf_size, buf_len, "%s/%s", driver_install_path, topoPath);
     if (ret < 0) {
         TOPO_WARN(
             "TopoGetFilePath: sprintf_s truncated, mainboard_id=%u spod_type=%u buf_len=%zu "
