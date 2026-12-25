@@ -29,6 +29,13 @@ namespace RankInfoUtils {
         u32 basePort = EnvConfig::GetInstance().GetHostNicConfig().GetIfBasePort();
         if (basePort != HCCL_INVALID_PORT) {
             u32 listenPort = basePort + devPhyId + portOffset;
+            CHK_PRT_THROW(
+                listenPort >= HCCL_INVALID_PORT,
+                HCCL_ERROR(
+                    "[%s] listenPort[%u] computed from HCCL_IF_BASE_PORT[%u], devPhyId[%u] and portOffset[%u] "
+                    "exceeds the maximum port[%u].",
+                    __func__, listenPort, basePort, devPhyId, portOffset, HCCL_INVALID_PORT - 1),
+                InvalidParamsException, "listenPort computed from HCCL_IF_BASE_PORT exceeds the maximum port");
             HCCL_INFO("[%s] BasePort is configured, listenPort[%u].", __func__, listenPort);
             return listenPort;
         }
@@ -91,7 +98,9 @@ namespace RankInfoUtils {
         u32 portOffset)
     {
         if (listenSocket != nullptr) {
-            if (DecideListenPort(devPhyId, portOffset) == HCCL_INVALID_PORT) {
+            u32 listenPort = HCCL_INVALID_PORT;
+            TRY_CATCH_PRINT_ERROR(listenPort = DecideListenPort(devPhyId, portOffset););
+            if (listenPort == HCCL_INVALID_PORT) {
                 TRY_CATCH_PRINT_ERROR(PreemptPortManager::GetInstance(devLogicId).Release(listenSocket););
             } else {
                 TRY_CATCH_PRINT_ERROR(listenSocket->StopListen(););

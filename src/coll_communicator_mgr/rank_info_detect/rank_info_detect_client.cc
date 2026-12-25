@@ -36,10 +36,10 @@
 #include "preempt_port_manager_v2.h"
 #include "sal.h"
 #include "json/json_api.h"
+#include "rank_info_utils.h"
 
 namespace Hccl {
 namespace {
-    constexpr u32 HOST_DATA_BASE_PORT = 60000;
     constexpr u32 HOST_DATA_PORT_COUNT = 15;
     // 无UB场景下level0的兜底netInstId前缀，仅用于日志辨识实例用途；
     // 下游识别兜底层一律依据pcie_fallback标记字段，不依赖此名称。

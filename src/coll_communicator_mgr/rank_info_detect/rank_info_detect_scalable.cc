@@ -75,7 +75,7 @@ HcclResult RankInfoDetectScalable::SetupServerListen(IpAddress& hostIp, u32& hos
         hostIp.IsInvalid(), HCCL_ERROR("[RankInfoDetectScalable::%s] get hostIp fail.", __func__), HCCL_E_INTERNAL);
 
     // 获取端口号
-    TRY_CATCH_RETURN(hostPort = RankInfoUtils::DecideListenPort(devPhyId_, 0););
+    TRY_CATCH_RETURN(hostPort = RankInfoUtils::DecideListenPort(devPhyId_, HOST_CONTROL_PORT_OFFSET););
 
     // 创建socket，启动监听
     bool whiteListDisable = EnvConfig::GetInstance().GetHostNicConfig().GetWhitelistDisable();
@@ -101,13 +101,15 @@ HcclResult RankInfoDetectScalable::SetupServerListen(IpAddress& hostIp, u32& hos
 
     HcclResult listenRet = RankInfoUtils::ListenOrPreempt(devLogicId_, listenSocket, hostPort);
     if (listenRet != HCCL_SUCCESS) {
-        RankInfoUtils::ReleaseListenSocketResources(devLogicId_, devPhyId_, listenSocket, hostIp, 0);
+        RankInfoUtils::ReleaseListenSocketResources(
+            devLogicId_, devPhyId_, listenSocket, hostIp, HOST_CONTROL_PORT_OFFSET);
         return listenRet;
     }
 
     if (listenSocket->GetListenPort() == 0 || hostPort == HCCL_INVALID_PORT) {
         HCCL_ERROR("[RankInfoDetectScalable::%s] server listen port setup failed, port[%u].", __func__, hostPort);
-        RankInfoUtils::ReleaseListenSocketResources(devLogicId_, devPhyId_, listenSocket, hostIp, 0);
+        RankInfoUtils::ReleaseListenSocketResources(
+            devLogicId_, devPhyId_, listenSocket, hostIp, HOST_CONTROL_PORT_OFFSET);
         return HCCL_E_INTERNAL;
     }
     serverListenSocket_ = listenSocket;
@@ -354,7 +356,7 @@ void RankInfoDetectScalable::ReleaseServerResources()
             }
         }
         RankInfoUtils::ReleaseListenSocketResources(
-            devLogicId_, devPhyId_, serverListenSocket_, serverListenSocket_->GetLocalIp(), 0);
+            devLogicId_, devPhyId_, serverListenSocket_, serverListenSocket_->GetLocalIp(), HOST_CONTROL_PORT_OFFSET);
     }
     serverListenSocket_.reset();
 }

@@ -58,6 +58,13 @@ void FillHostWhiteList(Whitelist* whitelist, std::vector<IpAddress>& whiteList)
     whiteList = ReturnLocalHostWhitelist();
 }
 
+HcclResult StubServerInit([[maybe_unused]] RankInfoDetect* self, shared_ptr<Socket>& serverSocket)
+{
+    serverSocket = make_shared<Socket>(
+        nullptr, IpAddress(), 0, IpAddress(), "server", SocketRole::SERVER, Hccl::NicType::HOST_NIC_TYPE);
+    return HcclResult::HCCL_SUCCESS;
+}
+
 } // namespace
 
 class RankInfoDetectTest : public testing::Test {
@@ -117,6 +124,14 @@ protected:
         MOCKER_CPP(&RankInfoDetect::GetHandleAndAddHostSocketWhitelist).stubs().with().will(returnValue(ret));
     }
 
+    void MockFixedPortBasePort(u32 basePort)
+    {
+        fakeEnvConfig_.hcclIfBasePort = CfgField<u32>{"HCCL_IF_BASE_PORT", basePort, Str2T<u32>};
+        fakeEnvConfig_.hcclIfBasePort.isParsed = true;
+        fakeEnvConfig_.hcclHostSocketPortRange.isParsed = true;
+        MOCKER_CPP(&Hccl::EnvConfig::GetHostNicConfig).stubs().will(returnValue(fakeEnvConfig_));
+    }
+
     std::shared_ptr<RankInfoDetectService> CreatePruneTestService()
     {
         auto serverSocket = std::make_shared<Socket>(
@@ -132,6 +147,7 @@ protected:
     IpAddress localIp;
     SocketHandle socketHandle;
     std::string tag = "test";
+    EnvHostNicConfig fakeEnvConfig_;
 };
 
 TEST_F(RankInfoDetectTest, Ut_SetupServer_When_Invalid_Ip_Expect_E_INTERNAL)
@@ -422,6 +438,62 @@ TEST_F(RankInfoDetectTest, Ut_DecideListenPort_When_Config_PORT_BASE_Expect_Righ
     // check
     RankInfoDetect rankInfoDetect;
     EXPECT_EQ(RankInfoUtils::DecideListenPort(rankInfoDetect.devPhyId_, 0), 40000);
+}
+
+// 验证使用HCCL_IF_BASE_PORT指定端口起始分配值时，算出的控制面监听端口为65535可以正常返回
+TEST_F(RankInfoDetectTest, Ut_DecideListenPort_When_PortEqualsMaxValid_Expect_ReturnPort)
+{
+    MockFixedPortBasePort(65504);
+    EXPECT_EQ(RankInfoUtils::DecideListenPort(15, HOST_CONTROL_PORT_OFFSET), 65535);
+}
+
+// 验证使用HCCL_IF_BASE_PORT指定端口起始分配值时，算出的控制面监听端口超过65535会报参数错误
+TEST_F(RankInfoDetectTest, Ut_DecideListenPort_When_PortExceedsMax_Expect_Throw)
+{
+    MockFixedPortBasePort(65520);
+    EXPECT_THROW(RankInfoUtils::DecideListenPort(0, HOST_CONTROL_PORT_OFFSET), Hccl::InvalidParamsException);
+    EXPECT_THROW(RankInfoUtils::DecideListenPort(1, HOST_CONTROL_PORT_OFFSET), Hccl::InvalidParamsException);
+}
+
+// 验证使用HCCL_IF_BASE_PORT指定端口起始分配值时，控制面监听端口超过65535会导致通信域初始化返回参数错误
+TEST_F(RankInfoDetectTest, Ut_SetupServer_When_PortExceedsMax_Expect_EPara)
+{
+    MockFixedPortBasePort(65520);
+    MOCKER(GetBootstrapIp).stubs().with(mockcpp::any()).will(returnValue(IpAddress("127.0.0.1")));
+
+    RankInfoDetect rankInfoDetect;
+    HcclRootHandleV2 rootHandle{};
+    EXPECT_EQ(rankInfoDetect.SetupServer(rootHandle), HcclResult::HCCL_E_PARA);
+}
+
+// 验证释放监听资源时算出的端口非法，不会向外抛出异常
+TEST_F(RankInfoDetectTest, Ut_ReleaseListenSocketResources_When_PortExceedsMax_Expect_NoThrow)
+{
+    MockFixedPortBasePort(65520);
+    IpAddress hostIp("127.0.0.1");
+    shared_ptr<Socket> listenSocket = make_shared<Socket>(
+        nullptr, hostIp, 65536, hostIp, "server", SocketRole::SERVER, Hccl::NicType::HOST_NIC_TYPE);
+
+    EXPECT_NO_THROW(RankInfoUtils::ReleaseListenSocketResources(0, 0, listenSocket, hostIp, HOST_CONTROL_PORT_OFFSET));
+}
+
+// 验证使用HCCL_IF_BASE_PORT指定端口起始分配值时，SetupServer分配的控制面端口正确，且后续步骤失败时会释放已创建的监听资源
+TEST_F(RankInfoDetectTest, Ut_SetupServer_When_Config_PORT_BASE_Expect_HostPortIsBasePlusControlOffset)
+{
+    MockFixedPortBasePort(40000);
+    MOCKER(GetBootstrapIp).stubs().with(mockcpp::any()).will(returnValue(IpAddress("127.0.0.1")));
+    MOCKER_CPP(&RankInfoDetect::ServerInit).stubs().with(mockcpp::any()).will(invoke(StubServerInit));
+    MOCKER_CPP(&RankInfoDetect::GetRootHandle).stubs().with(mockcpp::any()).will(returnValue(HcclResult::HCCL_SUCCESS));
+    MOCKER_CPP(&RankInfoDetect::GetHandleAndAddHostSocketWhitelist).stubs().with().will(returnValue(HCCL_E_INTERNAL));
+    MOCKER_CPP(&RankInfoUtils::ReleaseListenSocketResources)
+        .expects(once())
+        .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), eq(HOST_CONTROL_PORT_OFFSET));
+
+    RankInfoDetect rankInfoDetect;
+    rankInfoDetect.devPhyId_ = 3;
+    HcclRootHandleV2 rootHandle{};
+    EXPECT_EQ(rankInfoDetect.SetupServer(rootHandle), HcclResult::HCCL_E_INTERNAL);
+    EXPECT_EQ(rankInfoDetect.hostPort_, 40019);
 }
 
 TEST_F(RankInfoDetectTest, Ut_GetRootHandle_When_Input_Expect_NO_THROW)
