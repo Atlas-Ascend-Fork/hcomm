@@ -49,13 +49,15 @@ CCU_IF(condExpr) {
 
 `CCU_IF`为预处理器宏，本身不返回[CcuResult](../../../datatype_definition/CcuResult.md)。宏展开后若发生内部错误（如label重复、句柄无效），可能产生`CCU_E_PARA`/`CCU_E_NOT_FOUND`，此时宏不抛异常、也不阻断注册：失败时body会被跳过，但注册仍然成功。这与"`CCU_ELSE`无法配对时body被跳过"属于同一类情况——错误不通过返回值反馈，调试时需留意。
 
+注意：硬件Loop body内的使用不适用上述“宏不抛异常、也不阻断注册”的说明——`CCU_IF`会被拦截，并在Loop body退出阶段抛出携带`CCU_E_INTERNAL`的异常（经kernel注册入口统一捕获后，注册接口返回`CCU_E_INTERNAL`）。
+
 ## 约束说明
 
 - `CCU_IF（condExpr）`后必须紧跟{}包裹的then代码块
 - 针对Ascend 950PR&950DT系列产品，`CCU_IF`当前的`condExpr`只支持==和!=两种判断模式
 - `CCU_IF`可以单独使用（无`CCU_ELSE`），也可以配合`CCU_ELSE`使用，两种写法均合法。
 - 支持嵌套：`CCU_IF`内部可以再嵌套`CCU_IF`。
-- `CCU_IF`不建议在硬件Loop（`ccu::Loop`）的body lambda内部使用——硬件Loop body内不支持软件分支；框架不强制校验，但行为未定义。
+- `CCU_IF`不可在硬件Loop（`ccu::Loop`）的body lambda内部使用——硬件Loop body内不支持软件分支；否则该调用会被拦截，并在Loop body退出阶段抛出携带`CCU_E_INTERNAL`的异常（经kernel注册入口统一捕获后，注册接口返回`CCU_E_INTERNAL`）。
 - `condExpr`中比较的立即数（`imm`）必须为`uint64_t`类型，Variable与Variable之间的比较不支持直接用于`CCU_IF`。
 
 ### 为什么`CCU_IF`与`CCU_ELSE`之间不能插入其他调用

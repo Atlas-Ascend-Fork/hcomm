@@ -87,16 +87,21 @@ When `ccu::LoopGroup` fails to be constructed, an exception is thrown (carrying 
 | `maxLoopNum` is 0, or the runtime configuration variable for var-based construction is empty. | `CCU_E_PARA` |
 | The number of loops actually added exceeds `maxLoopNum` (insufficient LoopEngine pool capacity). | `CCU_E_PARA` |
 | Insufficient physical resources (XN/GSA/CKE/MS, etc.). | `CCU_E_UNAVAIL`, etc. |
+| Constructed inside a hardware Loop body or a Func body. | `CCU_E_INTERNAL` |
 
 ## Constraints
 
 - When `ccu::LoopGroup` is constructed, it immediately traverses the `loops` list and registers each loop to the group. After registration, the group members cannot be modified.
+- `ccu::LoopGroup` cannot be constructed inside a hardware Loop body or a Func body; otherwise, an exception carrying `CCU_E_INTERNAL` is thrown.
 - The `ccu::Loop` objects in the `loops` list must have been constructed (that is, the body has been recorded) before the `ccu::LoopGroup` is constructed.
-- The same `ccu::Loop` object should not be added to multiple `ccu::LoopGroup` objects.
+- Different `ccu::LoopGroup` objects can reuse the same `ccu::Loop` object; multiple groups share the instructions and resources corresponding to that loop.
+- The same `ccu::Loop` object must not be used more than once in the same `ccu::LoopGroup`; otherwise, a resource conflict occurs at execution time.
 - The body constraints of each loop in a group are the same as those of an independent `ccu::Loop` (see the constraints in [Loop](Loop.md)).
 - `maxLoopNum` must be greater than 0. If it is 0, construction fails directly (`CCU_E_PARA`).
 - `maxLoopNum` should be greater than or equal to the actual size of the `loops` list (that is, the number of loops that will actually be added to the group, including those reused by unrolling). If it is too small, adding loops later will fail due to insufficient LoopEngine pool capacity (`CCU_E_PARA`).
 - When constructing `ccu::LoopGroup` in a var-based manner, ensure that the value of `parallelCfg` meets the runtime expectations. Bits [47:41] indicate the number of `ccu::Loop` objects contained in `loops` at construction time, and this value must equal the size of `loops`. Bits [54:48] indicate the loop ID to be automatically unrolled, and this ID must be less than or equal to the number of `ccu::Loop` objects. Bits [61:55] indicate the unrolling count. After unrolling all loops that need to be unrolled according to this value, the total number of loops obtained must be less than or equal to the value of `maxLoopNum`.
+- The number of `ccu::Loop` objects directly defined in `loops` (`parallelCfg[47:41]`) must not exceed 127.
+- The total number of `ccu::Loop` objects after unrolling must not exceed 128 (that is, the total after unrolling must be less than or equal to `maxLoopNum`, and the upper limit of `maxLoopNum` is 128).
 
 ## Example
 

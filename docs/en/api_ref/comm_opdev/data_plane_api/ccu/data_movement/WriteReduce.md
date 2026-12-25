@@ -72,6 +72,7 @@ CcuResult WriteReduce(ChannelHandle ch, RemoteAddr remote, LocalAddr local,
 - The peer `remote` memory must have a valid initial value written before the call (written by the remote kernel); otherwise, the reduction result is undefined.
 - The parameter order is remote end (destination) first and local end (source) second: `WriteReduce(ch, remote, local, ...)`.
 - All `ChannelHandle` objects in the same kernel must belong to the same die. Channels of different dies cannot be mixed in the same kernel.
+- The data volume (`len`) must satisfy `0 < len ≤ 256 MB` (256 MB = 268435456 bytes). If `len` is 0 or greater than 256 MB, the hardware does not support it and reports an error.
 - This API is asynchronous. You must call `EventWait(event, mask)` to wait for the reduction to complete, so that the remote data is guaranteed to be visible.
 
 ## Example

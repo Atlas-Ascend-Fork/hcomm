@@ -69,12 +69,13 @@ CcuResult LocalCopy(LocalAddr dst, CcuBuffer src, Variable len, Event event, uin
 | `CCU_E_NOT_FOUND` | The passed `dst`/`src`/`len`/`event` handle is not registered in the current kernel. |
 
 > [!NOTE] Note
-> This API does not return `CCU_E_PARA`. When `len` exceeds 4096 bytes per `CcuBuffer` slice, no error is reported (for details, see "Constraints"), but the runtime behavior is undefined.
+> This API does not return `CCU_E_PARA`. When `CcuBuffer` is involved, no error is reported when `4096 bytes < len ≤ 256 MB` (for details, see "Constraints"), but the runtime behavior is undefined.
 
 ## Constraints
 
 - The memory ranges of `dst` and `src` must not overlap. If they overlap, the behavior is undefined.
 - When `CcuBuffer` is involved (overloads 2/3), `len` must not exceed the size of a single `CcuBuffer` slice (4096 bytes). The caller must guarantee this upper limit; exceeding it results in undefined runtime hardware behavior.
+- The data volume (`len`) must satisfy `0 < len ≤ 256 MB` (256 MB = 268435456 bytes). If `len` is 0 or greater than 256 MB, the hardware does not support it and reports an error.
 - This API is asynchronous. You must wait for the movement to complete by calling `EventWait(event, mask)` before accessing the destination memory.
 
 ## Example

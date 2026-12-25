@@ -60,9 +60,10 @@ CcuResult WriteVariableWithNotify(ChannelHandle channel, Variable var,
 | `CCU_SUCCESS` | The operation succeeded. |
 | `CCU_E_NOT_FOUND` | The variable handle corresponding to `var` is not registered in the current kernel (invalid handle). |
 | `CCU_E_PTR` | No kernel is currently in the registered state (the API is called outside the kernel registration phase). |
+| `CCU_E_NOT_SUPPORT` | Called inside a hardware loop body, which is not supported. |
 
 > [!NOTE] Note
-> This API does not validate channel/`remoteVarIdx`/`remoteNotifyIdx` at the call site. The consistency of the die bound to the channel is uniformly validated by `HcommCcuKernelRegister` (based on all channels used during this kernel), and `CCU_E_PARA` is returned on inconsistency. This API does not intercept calls inside the hardware loop body. Do not use it inside the loop body.
+> This API does not validate channel/`remoteVarIdx`/`remoteNotifyIdx` at the call site. The consistency of the die bound to the channel is uniformly validated by `HcommCcuKernelRegister` (based on all channels used during this kernel), and `CCU_E_PARA` is returned on inconsistency. This API cannot be called inside a hardware loop body; otherwise, `CCU_E_NOT_SUPPORT` is returned.
 
 ## Constraints
 

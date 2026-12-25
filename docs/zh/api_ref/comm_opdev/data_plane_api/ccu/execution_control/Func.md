@@ -57,6 +57,7 @@ public:
 - `ccu::Func`lambda形参类型必须能从`ccu::Variable&`传入，实际可写为`ccu::Variable` / `ccu::Variable&` / `const ccu::Variable&`三者之一，其他类型（如`int`、`ccu::Address`）会因模板替换失败而编译报错（注：当前未对形参类型加`static_assert`，错误信息以深层模板诊断形式出现，可读性不如返回值类型那条）。
 - `ccu::Func`lambda必须返回`void`，否则编译期报错（由实现内显式`static_assert`给出可读诊断）。
 - 不同的`ccu::Func`对象即使lambda内容相同，也各自合成独立的FuncBlock（Key是`&Obj`，不是lambda内容的hash）。
+- 在`ccu::Func`的lambda body内不可构造`ccu::Loop`或`ccu::LoopGroup`，否则抛出携带`CCU_E_INTERNAL`的异常。
 
 ## 调用示例
 

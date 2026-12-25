@@ -70,6 +70,7 @@ CcuResult WriteReduce(ChannelHandle ch, RemoteAddr remote, LocalAddr local,
 - 对端`remote`内存须在调用前已写入有效初值（由对端kernel负责），否则归约结果未定义。
 - 参数顺序为对端（目的）在前、本端（源）在后：`WriteReduce(ch, remote, local, ...)`。
 - 同一kernel内所有`ChannelHandle`须属于同一die，不同die的channel不可混入同一kernel。
+- 搬运数据量（`len`）须满足`0 < len ≤ 256MB`（256MB = 268435456字节）；`len`为0或大于256MB时硬件不支持，会报错。
 - 本接口为异步操作，须通过`EventWait(event, mask)`等待归约完成，方可保证对端数据可见。
 
 ## 调用示例

@@ -14,7 +14,7 @@
 - 大量同结构迭代且body内只有本地搬运操作 → 使用硬件Loop（`ccu::Loop`/`ccu::LoopGroup`）。
 - 同一段逻辑在kernel内被调用两次或以上 → 使用FuncBlock（`ccu::Func`+`ccu::CallFunc`）。
 
-三种子类可以组合：允许在软件循环（`CCU_WHILE`/`CCU_IF`）内嵌套硬件Loop。不要反向嵌套——硬件Loop body内不应使用软件控制流（`CCU_IF`/`CCU_WHILE`/`CCU_DO`）。框架不强制校验反向嵌套，但行为未定义，请勿使用；仅`CallFunc`在硬件Loop body内会抛出携带`CCU_E_INTERNAL`的异常（经kernel注册入口统一捕获后，注册接口返回`CCU_E_INTERNAL`）。
+三种子类可以组合：允许在软件循环（`CCU_WHILE`/`CCU_IF`）内嵌套硬件Loop。反向嵌套不允许：硬件Loop body内不可使用软件控制流（`CCU_IF`/`CCU_ELSE`/`CCU_WHILE`/`CCU_DO`），否则会被拦截，并在Loop body退出阶段抛出携带`CCU_E_INTERNAL`的异常（经kernel注册入口统一捕获后，注册接口返回`CCU_E_INTERNAL`）。`CallFunc`在硬件Loop body内同样会抛出`CCU_E_INTERNAL`；`EventRecord`/`LocalNotifyRecord`/`NotifyRecord`/`WriteVariableWithNotify`在硬件Loop body内会被拒绝并返回`CCU_E_NOT_SUPPORT`；Loop body退出阶段会抛出携带`CCU_E_NOT_SUPPORT`的异常（经kernel注册入口统一捕获后，注册接口返回`CCU_E_INTERNAL`），详见[Loop](Loop.md)。
 
 ## 接口列表
 

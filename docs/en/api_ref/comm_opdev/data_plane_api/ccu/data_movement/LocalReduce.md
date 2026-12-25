@@ -97,6 +97,7 @@ CcuResult LocalReduce(const CcuBuffer* buffers, uint32_t count,
 - For overload 2, `count` is in the range `[2, 8]`. When `count > 8`, an exception is thrown (carrying an error code). When `count == 0`, `CCU_E_PARA` is returned directly. When `count == 1`, it is not rejected but the hardware behavior is undefined (use overload 1 instead).
 - For overload 2, in the precision expansion scenario (low-precision input + SUM with promoted-precision output), `buffers` must reserve additional MS according to the expansion ratio to accommodate the expanded output; otherwise, the hardware reads/writes out of bounds and the behavior is undefined.
 - When `CcuBuffer` is involved (overload 2), `len` must not exceed the size of a single `CcuBuffer` (4096 bytes). This upper limit must be guaranteed by the caller; exceeding it causes undefined hardware behavior at runtime.
+- The data volume (`len`) must satisfy `0 < len ≤ 256 MB` (256 MB = 268435456 bytes). If `len` is 0 or greater than 256 MB, the hardware does not support it and reports an error.
 - This API is asynchronous. You must wait for the reduction to complete by calling `EventWait(event, mask)` before reading the result.
 
 ## Example

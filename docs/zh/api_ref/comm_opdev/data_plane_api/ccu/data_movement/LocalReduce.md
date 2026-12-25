@@ -95,6 +95,7 @@ CcuResult LocalReduce(const CcuBuffer* buffers, uint32_t count,
 - 重载2的`count`取值范围为 `[2, 8]`；`count > 8` 时抛出异常（携带错误码），`count == 0` 直接返回 `CCU_E_PARA`，`count == 1` 不被拒但硬件行为未定义（请改用重载1）。
 - 重载2在精度膨胀场景（低精度输入 + SUM 升精度输出）下，`buffers` 须按膨胀比例额外预留CcuBuffer 以容纳膨胀后的输出，否则硬件读写越界、行为未定义。
 - 涉及`CcuBuffer`时（重载2），`len`不可超过`CcuBuffer`单片大小（4096字节）；该上限须由调用方自行保证，超出会导致运行期硬件行为未定义。
+- 搬运数据量（`len`）须满足`0 < len ≤ 256MB`（256MB = 268435456字节）；`len`为0或大于256MB时硬件不支持，会报错。
 - 本接口为异步操作，须通过`EventWait(event, mask)`等待归约完成后再读取结果。
 
 ## 调用示例

@@ -61,7 +61,7 @@ public:
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| loopCfg | Input | Loop configuration. The type is `ccu::Variable`. Parameters such as the iteration count are determined by the variable value at runtime. This parameter contains 64 bits, where [12:0] indicates the iteration count of the loop, [44:13] indicates the address offset used by data transfer instructions in each iteration of the loop, data address = value of the address register + [44:13] × iteration count, and [52:45] indicates **EngineID** used by the loop. The user must fill in 0, and the runtime framework fills in this value. |
+| loopCfg | Input | Loop configuration. The type is `ccu::Variable`. Parameters such as the iteration count are determined by the variable value at runtime. This parameter contains 64 bits, where [12:0] indicates the iteration count of the loop (must be greater than 0), [44:13] indicates the address offset used by data transfer instructions in each iteration of the loop, data address = value of the address register + [44:13] × iteration count, and [52:45] indicates **EngineID** used by the loop. The user must fill in 0, and the runtime framework fills in this value. |
 | func | Input | Same as construction method 1. |
 
 ### CcuLoopConfig
@@ -70,8 +70,8 @@ Fields in the parameter structure used by the config-based construction method a
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `addrOffset` | `uint64_t` | Number of bytes by which `Address` in the body is automatically offset per iteration. |
-| `iterNum` | `uint64_t` | Total number of iterations. |
+| `addrOffset` | `uint64_t` | Number of bytes by which `Address` in the body is automatically offset per iteration. The value range is 0 to 4294967295. |
+| `iterNum` | `uint64_t` | Total number of iterations. Must be greater than 0. The value range is 1 to 8191. |
 
 ## Exceptions
 
@@ -80,20 +80,22 @@ When `ccu::Loop` fails to be constructed, an exception is thrown (carrying the [
 | Cause | Error Code |
 | --- | --- |
 | The lambda of `func` has input parameters (Loop requires a lambda with no parameters). | `CCU_E_PARA` |
+| Constructed inside a hardware Loop body or a Func body. | `CCU_E_INTERNAL` |
 | Insufficient hardware resources, etc. | `CCU_E_UNAVAIL`, etc. |
 
 ## Constraints
 
 - During construction of `ccu::Loop`, the body is recorded immediately. After construction is complete, no more content can be appended to the loop.
 - The `Func` lambda of the body must have no input parameters. If it has input parameters, an exception is thrown during construction.
+- `ccu::Loop` cannot be constructed inside a hardware Loop body or a Func body; otherwise, an exception carrying `CCU_E_INTERNAL` is thrown.
 - The loop body has the following restrictions:
-  - Will be rejected (returns `CCU_E_NOT_SUPPORT`): Neither of the two overloads of [EventRecord](../synchronization/EventRecord.md), namely `EventRecord(Event)` and `EventRecord(const char*)` (that is, [LocalNotifyRecord](../synchronization/LocalNotifyRecord.md)), is available in the body.
-  - Will throw an exception (error code `CCU_E_INTERNAL`): calling [CallFunc](CallFunc.md) (`ccu::CallFunc<F>`) in the body.
-  - Nesting software control flow macros such as [CCU_IF](CCU_IF.md), [CCU_WHILE](CCU_WHILE.md), and [CCU_DO](CCU_DO.md) in the body is not allowed.
-  - It is recommended to avoid calling [NotifyRecord](../synchronization/NotifyRecord.md) and [WriteVariableWithNotify](../synchronization/WriteVariableWithNotify.md) in the body. These two APIs do not report errors in the body, but the loop body is expanded in parallel, and the remote notify semantics are not unique in a parallel environment. Use them with caution.
+  - Will be rejected (returns `CCU_E_NOT_SUPPORT`): calling [EventRecord](../synchronization/EventRecord.md) (both overloads: `EventRecord(Event)` and `EventRecord(const char*)`, that is, [LocalNotifyRecord](../synchronization/LocalNotifyRecord.md)), [NotifyRecord](../synchronization/NotifyRecord.md), or [WriteVariableWithNotify](../synchronization/WriteVariableWithNotify.md) in the body. An exception carrying `CCU_E_NOT_SUPPORT` is thrown when the loop body exits (caught uniformly at the kernel registration entry, and the registration API returns `CCU_E_INTERNAL`).
+  - Will throw an exception (error code `CCU_E_INTERNAL`): calling [CallFunc](CallFunc.md) (`ccu::CallFunc<F>`) in the body, or nesting software control flow macros such as [CCU_IF](CCU_IF.md), [CCU_ELSE](CCU_ELSE.md), [CCU_WHILE](CCU_WHILE.md), and [CCU_DO](CCU_DO.md) in the body.
 - `ccu::Loop` must be added to `ccu::LoopGroup` before a hardware loop instruction can be delivered (for details, see [Description](#description)). Do not use it alone.
-- A `ccu::Loop` object cannot be added to a `ccu::LoopGroup` repeatedly.
-- When constructing `ccu::Loop` in the var-based manner, ensure that the value of `loopCfg` meets the runtime expectation, where bits [12:0] indicate the expected number of iterations, bits [44:13] indicate the expected address offset per iteration, and bits [52:45] indicate the **EngineID**. This **EngineID** must be reserved as 0 and the framework automatically assigns the **EngineID**.
+- Different `ccu::LoopGroup` objects can reuse the same `ccu::Loop` object; multiple groups share the instructions and resources corresponding to that loop.
+- The same `ccu::Loop` object must not be used more than once in the same `ccu::LoopGroup`; otherwise, a resource conflict occurs at execution time.
+- When constructing `ccu::Loop` in the var-based manner, ensure that the value of `loopCfg` meets the runtime expectation, where bits [12:0] indicate the expected number of iterations (must be greater than 0), bits [44:13] indicate the expected address offset per iteration, and bits [52:45] indicate the **EngineID**. This **EngineID** must be reserved as 0 and the framework automatically assigns the **EngineID**.
+- When constructing `ccu::Loop` in the config-based manner, ensure that `iterNum` is greater than 0; when constructing it in the var-based manner, ensure that `loopCfg[12:0]` is greater than 0.
 
 ## Example
 

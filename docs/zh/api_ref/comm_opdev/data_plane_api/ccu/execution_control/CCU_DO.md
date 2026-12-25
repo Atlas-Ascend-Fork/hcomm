@@ -51,7 +51,7 @@ CCU_DO {
 
 - `CCU_DO`必须紧跟`CCU_WHILE(cond);`收尾，缺少收尾时运行期行为错误，且不会产生任何编译期或注册期错误。
 - `CCU_DO { body }`与配套的`CCU_WHILE(cond);`之间不允许插入其他CCU API调用，否则do-while无法正确配对。
-- `CCU_DO ... CCU_WHILE`不可在`ccu::Loop`的body lambda内部使用，硬件Loop body内不支持软件循环。
+- `CCU_DO ... CCU_WHILE`不可在`ccu::Loop`的body lambda内部使用；硬件Loop body内不支持软件循环，否则该调用会被拦截，并在Loop body退出阶段抛出携带`CCU_E_INTERNAL`的异常（经kernel注册入口统一捕获后，注册接口返回`CCU_E_INTERNAL`）。
 - `condExpr`中比较的立即数（`imm`）必须为`uint64_t`类型。
 
 ## 调用示例

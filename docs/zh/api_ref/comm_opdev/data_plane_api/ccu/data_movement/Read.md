@@ -76,6 +76,7 @@ CcuResult Read(ChannelHandle ch, CcuBuffer local, RemoteAddr remote,
 - 参数顺序为本端（目的）在前、对端（源）在后：`Read(ch, local, remote, ...)`。
 - 同一kernel内所有`ChannelHandle`须属于同一die，不同die的channel不可混入同一kernel。
 - 重载2时，`len`不可超过`CcuBuffer`单片大小（4096字节）；该上限须由调用方自行保证，超出会导致运行期硬件行为未定义。
+- 搬运数据量（`len`）须满足`0 < len ≤ 256MB`（256MB = 268435456字节）；`len`为0或大于256MB时硬件不支持，会报错。
 - 本接口为异步操作，须通过`EventWait(event, mask)`等待读取完成后再访问目标内存。
 
 ## 调用示例

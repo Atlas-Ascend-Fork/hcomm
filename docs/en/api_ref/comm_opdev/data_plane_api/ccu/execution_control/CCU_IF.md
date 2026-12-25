@@ -51,13 +51,15 @@ CCU_IF(condExpr) {
 
 `CCU_IF` is a preprocessor macro and does not return [CcuResult](../../../datatype_definition/CcuResult.md) by itself. After macro expansion, if an internal error occurs (such as a duplicate label or an invalid handle), `CCU_E_PARA`/`CCU_E_NOT_FOUND` may be generated. In this case, the macro does not throw an exception or block registration: on failure, the body is skipped, but registration still succeeds. This is the same type of situation as "the body is skipped when `CCU_ELSE` cannot be paired" - the error is not fed back through the return value, so pay attention to it during debugging.
 
+Note: This does not apply when `CCU_IF` is used inside a hardware Loop body: the macro is intercepted and an exception carrying `CCU_E_INTERNAL` is thrown when the loop body exits (caught uniformly at the kernel registration entry, and the registration API returns `CCU_E_INTERNAL`).
+
 ## Constraints
 
 - `CCU_IF(condExpr)` must be followed by a then code block enclosed in {}.
 - For Ascend 950PR&950DT products, the current `condExpr` of `CCU_IF` supports only the == and != comparison modes.
 - `CCU_IF` can be used alone (without `CCU_ELSE`) or together with `CCU_ELSE`. Both usages are valid.
 - Nesting is supported: `CCU_IF` can be nested inside another `CCU_IF`.
-- `CCU_IF` is not recommended for use inside the body lambda of a hardware loop (`ccu::Loop`) -- software branching is not supported inside a hardware loop body. The framework does not forcibly verify it, but the behavior is undefined.
+- `CCU_IF` cannot be used inside the body lambda of a hardware loop (`ccu::Loop`) -- software branching is not supported inside a hardware loop body. Otherwise, the call is intercepted, and an exception carrying `CCU_E_INTERNAL` is thrown when the loop body exits (caught uniformly at the kernel registration entry, and the registration API returns `CCU_E_INTERNAL`).
 - The immediate value (`imm`) compared in `condExpr` must be of the `uint64_t` type. Comparison between two variables is not supported for direct use in `CCU_IF`.
 
 ### Why No Other Calls Can Be Inserted Between `CCU_IF` and `CCU_ELSE`

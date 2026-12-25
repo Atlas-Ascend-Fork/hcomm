@@ -53,7 +53,7 @@ CCU_DO {
 
 - `CCU_DO` must be immediately terminated by `CCU_WHILE(cond);`. If the termination is missing, the runtime behavior is incorrect, and no compile-time or registration-time error is generated.
 - No other CCU API calls are allowed between `CCU_DO { body }` and its matching `CCU_WHILE(cond);`; otherwise, the do-while loop cannot be paired correctly.
-- `CCU_DO ... CCU_WHILE` cannot be used inside the body lambda of `ccu::Loop`, because software loops are not supported inside a hardware loop body.
+- `CCU_DO ... CCU_WHILE` cannot be used inside the body lambda of `ccu::Loop`; software loops are not supported inside a hardware loop body. Otherwise, the call is intercepted, and an exception carrying `CCU_E_INTERNAL` is thrown when the loop body exits (caught uniformly at the kernel registration entry, and the registration API returns `CCU_E_INTERNAL`).
 - The immediate value (`imm`) compared in `condExpr` must be of the `uint64_t` type.
 
 ## Example
