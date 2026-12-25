@@ -7264,7 +7264,7 @@ void TcRsRdevGetAttr()
     EXPECT_INT_NE(ret, 0);
     mocker_clean();
 
-    /* extDevCap 含 INLINE_REDUCE 位 -> attr.extCap 透传该能力位 */
+    /* extDevCap 含 INLINE_REDUCE 位 -> 当前版本不开启该能力，统一回退清除 */
     mocker_clean();
     gRdevGetAttrDirectFlag = DIRECT_FLAG_UB;
     gRdevGetAttrExtDevCap = IBV_EXTEND_DEV_NDR_INLINE_REDUCE;
@@ -7272,7 +7272,7 @@ void TcRsRdevGetAttr()
     mocker_invoke((stub_fn_t)ibv_query_port, StubIbvQueryPort, 10);
     ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
     EXPECT_INT_EQ(ret, 0);
-    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDR_INLINE_REDUCE);
+    EXPECT_INT_EQ(attr.extCap, 0);
     mocker_clean();
 
     /* extDevCap 不含该位 -> attr.extCap==0 */
@@ -7286,7 +7286,7 @@ void TcRsRdevGetAttr()
     EXPECT_INT_EQ(attr.extCap, 0);
     mocker_clean();
 
-    /* INLINE_REDUCE 能力位不再按 directFlag 门控，直接透传 */
+    /* INLINE_REDUCE 能力位不再按 directFlag 门控，同样统一回退清除 */
     mocker_clean();
     gRdevGetAttrDirectFlag = DIRECT_FLAG_PCIE;
     gRdevGetAttrExtDevCap = IBV_EXTEND_DEV_NDR_INLINE_REDUCE;
@@ -7294,7 +7294,7 @@ void TcRsRdevGetAttr()
     mocker_invoke((stub_fn_t)ibv_query_port, StubIbvQueryPort, 10);
     ret = RsRdevGetAttr(phyId, rdevIndex, &attr);
     EXPECT_INT_EQ(ret, 0);
-    EXPECT_INT_EQ(attr.extCap, IBV_EXTEND_DEV_NDR_INLINE_REDUCE);
+    EXPECT_INT_EQ(attr.extCap, 0);
     mocker_clean();
 
     /* UBX 350L 老固件 fw<30.5.2.15：仅清 NDA，NDA_INLINE_REDUCE 与 NDR 保留 */

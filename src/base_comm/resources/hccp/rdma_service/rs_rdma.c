@@ -1384,6 +1384,13 @@ RS_ATTRI_VISI_DEF int RsRdevGetAttr(unsigned int phyId, unsigned int rdevIndex, 
         attr->extCap &= ~(uint32_t)IBV_EXTEND_DEV_NDA;
     }
 
+    /* 当前版本不开启 NDR INLINE REDUCE 能力，无论是否置位统一回退清除 */
+    if ((attr->extCap & (uint32_t)IBV_EXTEND_DEV_NDR_INLINE_REDUCE) != 0) {
+        hccp_warn_rma("NDR INLINE REDUCE is not supported in current version, clear cap, phyId:%u rdevIndex:%u", phyId,
+            rdevIndex);
+        attr->extCap &= ~(uint32_t)IBV_EXTEND_DEV_NDR_INLINE_REDUCE;
+    }
+
     hccp_dbg("phyId:%u status:%u maxMsgSize:%u maxQpWr:%u maxCqe:%u extCap:0x%x", phyId, attr->status, attr->maxMsgSize,
         attr->maxQpWr, attr->maxCqe, attr->extCap);
     return 0;
