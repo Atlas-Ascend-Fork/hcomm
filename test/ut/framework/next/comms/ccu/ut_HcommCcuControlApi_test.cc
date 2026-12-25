@@ -631,6 +631,95 @@ TEST_F(HcommCcuControlApiTest, Ut_LoopGroupCreate_MaxLoopNumOverV2Limit_Expect_F
     RegisterLoopGroupWithMaxLoopNum(hcomm::CcuVersion::CCU_V2, 513, false);
 }
 
+static void RegisterDemoKernelAndCheckRegisterEnd(
+    hcomm::CcuVersion ccuVersion, void* demoFunc, const char* demoFuncName, CcuKernelArg kernelArg,
+    bool expectRegisterEndSuccess)
+{
+    constexpr uint32_t fakeDevId = MAX_MODULE_DEVICE_NUM - 2;
+    (void)MockCcuDeviceEnv(fakeDevId, ccuVersion);
+
+    HcommCcuResDescHandle resDescs[hcomm::CCU_MAX_IODIE_NUM] = {0, 0};
+    CreateCcuResDescsPair(resDescs, ccuVersion);
+    constexpr uint32_t descNum = 2;
+    CcuInsHandle insHandle{0};
+    EXPECT_EQ(HcommCcuInsCreate(resDescs, descNum, &insHandle), CcuResult::CCU_SUCCESS);
+    EXPECT_EQ(HcommCcuKernelRegisterStart(insHandle), CcuResult::CCU_SUCCESS);
+
+    const void* kernelArgs[] = {kernelArg};
+    CcuKernelHandle kernelHandle{0};
+    CcuResult ccuRet
+        = HcommCcuKernelRegister(insHandle, 0, const_cast<char*>(demoFuncName), demoFunc, kernelArgs, 1, &kernelHandle);
+    EXPECT_EQ(ccuRet, CcuResult::CCU_SUCCESS);
+    if (ccuRet == CcuResult::CCU_SUCCESS) {
+        ccuRet = HcommCcuKernelRegisterEnd(insHandle);
+        if (expectRegisterEndSuccess) {
+            EXPECT_EQ(ccuRet, CcuResult::CCU_SUCCESS);
+        } else {
+            EXPECT_NE(ccuRet, CcuResult::CCU_SUCCESS);
+        }
+    }
+
+    EXPECT_EQ(HcommCcuInsDestroy(insHandle), CcuResult::CCU_SUCCESS);
+    DestroyCcuResDescs(resDescs);
+}
+
+static void RegisterLoopIterNumDemo(hcomm::CcuVersion ccuVersion, uint64_t iterNum, bool expectRegisterEndSuccess)
+{
+    CcuLoopGroupIterNumKernelArg demoArg{};
+    demoArg.iterNum = iterNum;
+    RegisterDemoKernelAndCheckRegisterEnd(
+        ccuVersion, reinterpret_cast<void*>(CcuLoopGroupIterNumDemoKernel), "CcuLoopGroupIterNumDemoKernel",
+        static_cast<CcuKernelArg>(&demoArg), expectRegisterEndSuccess);
+}
+
+TEST_F(HcommCcuControlApiTest, Ut_LoopGroupTranslate_When_LoopIterNumIsZero_When_V1_Expect_RegisterEndFail)
+{
+    RegisterLoopIterNumDemo(hcomm::CcuVersion::CCU_V1, 0, false);
+}
+
+TEST_F(HcommCcuControlApiTest, Ut_LoopGroupTranslate_When_LoopIterNumExceedsLimit_When_V1_Expect_RegisterEndFail)
+{
+    RegisterLoopIterNumDemo(hcomm::CcuVersion::CCU_V1, 8192, false);
+}
+
+TEST_F(HcommCcuControlApiTest, Ut_LoopGroupTranslate_When_LoopIterNumAtLimit_When_V1_Expect_RegisterEndSuccess)
+{
+    RegisterLoopIterNumDemo(hcomm::CcuVersion::CCU_V1, 8191, true);
+}
+
+TEST_F(HcommCcuControlApiTest, Ut_LoopGroupTranslate_When_LoopIterNumIsZero_When_V2_Expect_RegisterEndFail)
+{
+    RegisterLoopIterNumDemo(hcomm::CcuVersion::CCU_V2, 0, false);
+}
+
+TEST_F(HcommCcuControlApiTest, Ut_LoopGroupTranslate_When_LoopIterNumExceedsLimit_When_V2_Expect_RegisterEndFail)
+{
+    RegisterLoopIterNumDemo(hcomm::CcuVersion::CCU_V2, 8192, false);
+}
+
+TEST_F(HcommCcuControlApiTest, Ut_LoopGroupTranslate_When_LoopIterNumAtLimit_When_V2_Expect_RegisterEndSuccess)
+{
+    RegisterLoopIterNumDemo(hcomm::CcuVersion::CCU_V2, 8191, true);
+}
+
+TEST_F(HcommCcuControlApiTest, Ut_LoopGroupTranslate_When_LoopCountIs128_When_V1_Expect_RegisterEndFail)
+{
+    CcuLoopGroupLoopCountKernelArg demoArg{};
+    demoArg.loopCount = 128;
+    RegisterDemoKernelAndCheckRegisterEnd(
+        hcomm::CcuVersion::CCU_V1, reinterpret_cast<void*>(CcuLoopGroupLoopCountDemoKernel),
+        "CcuLoopGroupLoopCountDemoKernel", static_cast<CcuKernelArg>(&demoArg), false);
+}
+
+TEST_F(HcommCcuControlApiTest, Ut_LoopGroupTranslate_When_LoopCountIs127_When_V1_Expect_RegisterEndSuccess)
+{
+    CcuLoopGroupLoopCountKernelArg demoArg{};
+    demoArg.loopCount = 127;
+    RegisterDemoKernelAndCheckRegisterEnd(
+        hcomm::CcuVersion::CCU_V1, reinterpret_cast<void*>(CcuLoopGroupLoopCountDemoKernel),
+        "CcuLoopGroupLoopCountDemoKernel", static_cast<CcuKernelArg>(&demoArg), true);
+}
+
 TEST_F(HcommCcuControlApiTest, Ut_HcommCcuKernelRegister_When_AllFine_Expect_ReturnCcuSUCCESS)
 {
     // 整体打桩，处理ccu资源

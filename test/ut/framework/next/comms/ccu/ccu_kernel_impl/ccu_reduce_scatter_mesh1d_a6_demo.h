@@ -68,11 +68,11 @@ struct LoopGroupResourceV2 {
     uint32_t bufCount{0};
 };
 
-static inline constexpr uint64_t SetBits(uint16_t end) { return ((uint64_t(1) << (end + 1)) - uint64_t(1)); }
+static inline constexpr uint64_t SetBits(uint16_t end) { return (uint64_t(1) << end) - uint64_t(1); }
 
 static inline uint64_t GetMaxLoopIterNum()
 {
-    constexpr uint16_t loopNumBitNum = 12;
+    constexpr uint16_t loopNumBitNum = 13;
     return SetBits(loopNumBitNum);
 }
 

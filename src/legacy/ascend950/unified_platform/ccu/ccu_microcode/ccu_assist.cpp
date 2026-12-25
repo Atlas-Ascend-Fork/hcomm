@@ -25,12 +25,12 @@ namespace CcuRep {
         return ((uint64_t(1) << (end - start + 1)) - uint64_t(1)) << start;
     }
 
-    constexpr uint64_t SetBits(uint16_t end) { return ((uint64_t(1) << (end + 1)) - uint64_t(1)); }
+    constexpr uint64_t SetBits(uint16_t end) { return (uint64_t(1) << end) - uint64_t(1); }
 
     // 辅助函数
     uint64_t GetMaxLoopIterNum()
     {
-        constexpr uint16_t loopNumBitNum = 12;
+        constexpr uint16_t loopNumBitNum = 13;
         return SetBits(loopNumBitNum);
     }
 

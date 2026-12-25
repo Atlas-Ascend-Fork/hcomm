@@ -12,8 +12,10 @@
 #include <memory>
 #include <string>
 #include <climits>
+#include <vector>
 
 #include "ccu_ins_generator_v1.h"
+#include "ccu_ins_generator_v2.h"
 #include "ccu_rep_base_v1.h"
 #include "ccu_rep_block_v1.h"
 #include "ccu_rep_nop_v1.h"
@@ -175,6 +177,7 @@ namespace CcuRep {
                 CcuInsGeneratorV1 insGen;
                 CcuRepLoopGroupBundle::LoopEntry entry;
                 entry.config = CcuLoopCfg{};
+                entry.config.iterNum = 1;
                 entry.executor = Executor(nullptr);
                 entry.repLoopBlock = std::make_shared<CcuRepLoopBlock>(&insGen, "loop_block");
                 entry.repLoopBlock->Append(std::make_shared<CcuRepNop>(&insGen));
@@ -277,6 +280,74 @@ namespace CcuRep {
 
             std::string desc = bundle.Describe();
             EXPECT_NE(desc.find("LoopGroupBundle"), std::string::npos);
+        }
+
+        class CcuRepLoopGroupBundleV2Test : public ::testing::Test {
+        protected:
+            CcuInsGeneratorV2 insGen{};
+            void SetUp() override {}
+
+            static CcuRepLoopGroupBundle::LoopEntry MakeTranslatedLoopEntry(CcuInsGeneratorBase* generator)
+            {
+                CcuRepLoopGroupBundle::LoopEntry entry;
+                entry.config = CcuLoopCfg{};
+                entry.config.iterNum = 1;
+                entry.executor = Executor(nullptr);
+                entry.repLoopBlock = std::make_shared<CcuRepLoopBlock>(generator, "loop_block_v2");
+                entry.repLoopBlock->Append(std::make_shared<CcuRepNop>(generator));
+                entry.loopParamVar = Variable(nullptr);
+                entry.iterNumVar = Variable(nullptr);
+                entry.addrOffsetVar = Variable(nullptr);
+                entry.ctxIdVar = Variable(nullptr);
+                entry.layout = CcuRepLoopGroupBundle::Layout::Config;
+
+                CcuInstr blockInstr[1]{};
+                CcuInstr* blockPtr = blockInstr;
+                uint16_t blockInstrId = 0;
+                TransDep blockDep{0, 0, 1, 1, 0, {0, 0}, {0}, 0, 0, {0, 0, 0}, {0, 0}, 0, false};
+                entry.repLoopBlock->Translate(nullptr, blockPtr, blockInstrId, blockDep);
+                return entry;
+            }
+
+            static std::shared_ptr<CcuRepLoopGroupBundle>
+            MakeConfigBundle(CcuInsGeneratorBase* generator, uint64_t loopNum)
+            {
+                CcuLoopGroupCfg grpCfg{};
+                Variable parallelParam(nullptr);
+                Variable offsetParam(nullptr);
+                auto bundle = std::make_shared<CcuRepLoopGroupBundle>(generator, grpCfg, parallelParam, offsetParam);
+                bundle->SetXnOffsetVar(Variable(nullptr));
+                for (uint64_t i = 0; i < loopNum; i++) {
+                    bundle->AddLoop(MakeTranslatedLoopEntry(generator));
+                }
+                bundle->SetTotalLoopNum(loopNum);
+                return bundle;
+            }
+        };
+
+        TEST_F(CcuRepLoopGroupBundleV2Test, Translate_When_LoopNumIs512_Expect_Throw)
+        {
+            constexpr uint64_t loopNum = 512;
+            auto bundle = MakeConfigBundle(&insGen, loopNum);
+            std::vector<CcuInstr> instr(loopNum * 4 + 16);
+            CcuInstr* instrPtr = instr.data();
+            uint16_t instrId = 0;
+            TransDep dep{0, 0, 1, 1, 0, {0, 0}, {0}, 0, 0, {0, 0, 0}, {0, 0}, 0, false};
+
+            EXPECT_THROW(bundle->Translate(nullptr, instrPtr, instrId, dep), Hccl::CcuApiException);
+        }
+
+        TEST_F(CcuRepLoopGroupBundleV2Test, Translate_When_LoopNumIs511_Expect_Success)
+        {
+            constexpr uint64_t loopNum = 511;
+            auto bundle = MakeConfigBundle(&insGen, loopNum);
+            std::vector<CcuInstr> instr(loopNum * 4 + 16);
+            CcuInstr* instrPtr = instr.data();
+            uint16_t instrId = 0;
+            TransDep dep{0, 0, 1, 1, 0, {0, 0}, {0}, 0, 0, {0, 0, 0}, {0, 0}, 0, false};
+
+            EXPECT_TRUE(bundle->Translate(nullptr, instrPtr, instrId, dep));
+            EXPECT_EQ(instrId, static_cast<uint16_t>(loopNum * 4 + 7));
         }
 
     } // namespace

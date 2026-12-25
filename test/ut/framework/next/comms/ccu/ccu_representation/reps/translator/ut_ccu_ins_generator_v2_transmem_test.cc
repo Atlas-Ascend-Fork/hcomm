@@ -196,6 +196,27 @@ namespace CcuRep {
             ExpectOffsetMode(instr, 1u, 1u);
         }
 
+        TEST_F(CcuInsGeneratorV2TransMemTest, WriteTranslate_When_ConstValueNotRegistered_Expect_ThrowCcuApiException)
+        {
+            // 不调用 PrepareConstValue, 常量表为空: 翻译取常量失败应报 CcuApiException, 而非 map::at 的
+            // std::out_of_range
+            Address remAddr{&context};
+            Variable remToken{&context};
+            Address locAddr{&context};
+            Variable locToken{&context};
+            RemoteAddr rem{remAddr, remToken};
+            LocalAddr loc{locAddr, locToken};
+            Variable len{&context};
+            CompletedEvent sem{&context};
+
+            CcuRepWrite rep(&insGen, CHANNEL_HANDLE, rem, loc, len, sem, MASK);
+
+            CcuInstr instr{};
+            CcuInstr* instrPtr = &instr;
+            uint16_t instrId = 0;
+            EXPECT_THROW(rep.Translate(&kernel, instrPtr, instrId, dep), Hccl::CcuApiException);
+        }
+
     }; // namespace
 }; // namespace CcuRep
 }; // namespace hcomm

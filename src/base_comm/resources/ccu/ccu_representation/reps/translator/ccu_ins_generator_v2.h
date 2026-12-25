@@ -199,6 +199,10 @@ namespace CcuRep {
         // RecordSharedNotify 两分支构成(见 CcuRepRecordSharedNotifyTranslate, 改发射条数须同步):
         // 跨Die: AssignI(ckeAddr立即数入commXn[2])+StoreXToMem+SetCKE; 本Die: SetCKE+2*Nop
         static constexpr uint32_t V2_RECORD_SHARED_NOTIFY_INSTR_NUM = 3;
+        // Loop 的 iterNum 上限与 V1 一致（V1 的 iterNum 字段为 13 bit），超过时翻译期直接报错
+        static constexpr uint64_t CCU_LOOP_ITER_NUM_MAX_V2 = 0x1FFF;
+        // LoopGroup 内用户定义的 Loop 数最多为 511；按展开次数克隆后，总 Loop 数最多为 512
+        static constexpr uint64_t MAX_CONFIG_LOOPGROUP_LOOP_NUM_V2 = 512U;
 
         std::unordered_map<CcuRepType, uint32_t> repTypeInstrCount
             = {{CcuRepType::READ, 1},
