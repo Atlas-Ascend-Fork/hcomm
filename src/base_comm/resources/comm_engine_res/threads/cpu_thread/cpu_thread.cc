@@ -21,6 +21,8 @@
 #include "securec.h"
 #include "adapter_rts.h"
 #include "orion_adapter_rts.h"
+#include "orion_adapter_hal.h"
+#include "driver/ascend_hal.h"
 #include "log.h"
 
 // 命名空间提醒：带 `Hccl::` 前缀的是 dpu_types.h 系列（大写命名空间），
@@ -152,26 +154,31 @@ HcclResult CpuThread::InitQueueShmem()
     // device 侧没有 AICPU taskexception 监控线程，申请了也没有人回写停止标志，停止握手会白等满 10s
     int32_t deviceLogicId = 0;
     CHK_RET(ResolveDeviceLogicId(deviceLogicId));
-    // 只申请队列所需的 256KB，尺寸由队列契约头自带常量给出
-    CHK_RET(AllocDputagShmem(deviceLogicId, DPU_TAG_QUEUE_BYTES));
+    // 布局按链路分档：UB 用 64K 队列深度的紧凑布局；PCIE 保持旧 2×128KB 半区与 1K 队列深度，不跟随 UB 放大
+    int64_t connectType = 0;
+    CHK_RET(Hccl::HrtHalGetDeviceInfo(deviceLogicId, MODULE_TYPE_SYSTEM, INFO_TYPE_HD_CONNECT_TYPE, connectType));
+    const DpuTagLayoutSpec& spec
+        = (connectType == HOST_DEVICE_CONNECT_TYPE_UB) ? DPU_TAG_LAYOUT_UB : DPU_TAG_LAYOUT_PCIE;
+    CHK_RET(AllocDputagShmem(deviceLogicId, spec.tagBytes));
 
     // 地址一律显式给全、消费侧不做偏移算术：半区布局约定只在这里出现一次
     const uint64_t sqHalf = ReinterpretAs<uint64_t>(dputagAddr_);
-    const uint64_t cqHalf = sqHalf + DPU_TAG_HALF_BYTES;
+    const uint64_t cqHalf = sqHalf + spec.sqHalfBytes;
     queueLayout_.sqMeta = sqHalf + DPU_SQ_META_OFF;
     queueLayout_.sqElem = sqHalf + DPU_SQ_ELEM_OFF;
     queueLayout_.cqMeta = cqHalf + DPU_CQ_META_OFF;
     queueLayout_.cqElem = cqHalf + DPU_CQ_ELEM_OFF;
-    queueLayout_.sqDepth = DPU_SQ_DEPTH;
+    queueLayout_.sqDepth = spec.sqDepth;
     queueLayout_.cqDepth = DPU_CQ_DEPTH;
     queueLayout_.elemSize = DPU_SQE_SIZE;
 
     HCCL_INFO(
-        "[CpuThread][%s] dputag[%p] sqMeta[0x%llx] sqElem[0x%llx] cqMeta[0x%llx] cqElem[0x%llx] sqDepth[%u] "
-        "cqDepth[%u]",
-        __func__, dputagAddr_, static_cast<unsigned long long>(queueLayout_.sqMeta),
-        static_cast<unsigned long long>(queueLayout_.sqElem), static_cast<unsigned long long>(queueLayout_.cqMeta),
-        static_cast<unsigned long long>(queueLayout_.cqElem), queueLayout_.sqDepth, queueLayout_.cqDepth);
+        "[CpuThread][%s] dputag[%p] connectType[%ld] tagBytes[%llu] sqMeta[0x%llx] sqElem[0x%llx] cqMeta[0x%llx] "
+        "cqElem[0x%llx] sqDepth[%u] cqDepth[%u]",
+        __func__, dputagAddr_, connectType, static_cast<unsigned long long>(spec.tagBytes),
+        static_cast<unsigned long long>(queueLayout_.sqMeta), static_cast<unsigned long long>(queueLayout_.sqElem),
+        static_cast<unsigned long long>(queueLayout_.cqMeta), static_cast<unsigned long long>(queueLayout_.cqElem),
+        queueLayout_.sqDepth, queueLayout_.cqDepth);
     return HCCL_SUCCESS;
 }
 

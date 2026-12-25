@@ -55,23 +55,36 @@ constexpr uint8_t EXIT_SIGNAL = 3; // 旧方案 TaskService 通道的退出回�
 // 上游 DPU 用例仅需要固定测试容量，非资源上限。
 constexpr uint32_t NOTIFY_TEST_NUM = 256U;
 
-// 与真实 DPUTAG 同形的两块假半区：半区内的偏移完全照 DPU_*_OFF 摆，只是把 50MB 缩到刚够用，
-// 让「名片算得对不对」这件事在没有 100MB 申请的前提下也能验
-constexpr uint64_t FAKE_HALF_BYTES = DPU_SQ_ELEM_OFF + DPU_SQ_ELEM_BYTES;
-// 两半区共用这个尺寸：CQ 侧再长就越过 vector 尾部，Poke/Peek 会变成堆越界
-static_assert(DPU_CQ_ELEM_OFF + DPU_CQ_ELEM_BYTES <= FAKE_HALF_BYTES, "CQ 半区超出 FakeDputag 缩小缓冲");
+// 当前用例的链路档位：SetUp 按 GetParam() 写入，FakeDputag 默认取它，UB / PCIE 各跑一遍
+inline const DpuTagLayoutSpec* g_activeLayout = &DPU_TAG_LAYOUT_UB;
+const DpuTagLayoutSpec& ActiveLayout() { return *g_activeLayout; }
+
+// 当前档位对应的连接类型：驱动 InitQueueShmem 的布局选择分支
+int64_t ActiveConnectType()
+{
+    return (&ActiveLayout() == &DPU_TAG_LAYOUT_UB) ? HOST_DEVICE_CONNECT_TYPE_UB : HOST_DEVICE_CONNECT_TYPE_PCIE;
+}
+
+// 与真实 DPUTAG 同形的假缓冲：按 DpuTagLayoutSpec 切分半区与偏移，CQ 半区不得越出 tagBytes
+static_assert(
+    DPU_TAG_LAYOUT_UB.cqHalfBytes <= DPU_TAG_LAYOUT_UB.tagBytes - DPU_TAG_LAYOUT_UB.sqHalfBytes,
+    "UB 档 CQ 半区超出 FakeDputag 缓冲");
+static_assert(
+    DPU_TAG_LAYOUT_PCIE.cqHalfBytes <= DPU_TAG_LAYOUT_PCIE.tagBytes - DPU_TAG_LAYOUT_PCIE.sqHalfBytes,
+    "PCIE 档 CQ 半区超出 FakeDputag 缓冲");
 
 class FakeDputag {
 public:
-    FakeDputag() : buf_(2 * FAKE_HALF_BYTES, 0xAA) // 全填垃圾：Init 若不清零，用例就会看到 0xAA
+    explicit FakeDputag(const DpuTagLayoutSpec& spec = ActiveLayout())
+        : buf_(spec.tagBytes, 0xAA) // 全填垃圾：Init 若不清零，用例就会看到 0xAA
     {
         const uint64_t sqHalf = reinterpret_cast<uint64_t>(buf_.data());
-        const uint64_t cqHalf = sqHalf + FAKE_HALF_BYTES;
+        const uint64_t cqHalf = sqHalf + spec.sqHalfBytes;
         layout_.sqMeta = sqHalf + DPU_SQ_META_OFF;
         layout_.sqElem = sqHalf + DPU_SQ_ELEM_OFF;
         layout_.cqMeta = cqHalf + DPU_CQ_META_OFF;
         layout_.cqElem = cqHalf + DPU_CQ_ELEM_OFF;
-        layout_.sqDepth = DPU_SQ_DEPTH;
+        layout_.sqDepth = spec.sqDepth;
         layout_.cqDepth = DPU_CQ_DEPTH;
         layout_.elemSize = DPU_SQE_SIZE;
     }
@@ -339,11 +352,13 @@ std::vector<uint8_t> MakeNamecardArgs(const DpuQueueNamecardParam& param)
 }
 } // namespace
 
-class TestCpuTaskPipe : public BaseInit {
+// 参数化：同一批用例在 UB 紧凑布局与 PCIE 旧 2×128KB 布局下各跑一遍
+class TestCpuTaskPipe : public BaseInit, public testing::WithParamInterface<const DpuTagLayoutSpec*> {
 public:
     void SetUp() override
     {
         BaseInit::SetUp();
+        g_activeLayout = GetParam();
         // main.cc 预置了非法的 HCCL_DFS_CONFIG=connection_fault_detction_time:0，
         // LaunchDpuKernelWithArgs 经 EnvConfig 读到会抛异常，须先清除（同 test_cpu_thread_class.cc）
         unsetenv("HCCL_DFS_CONFIG");
@@ -355,6 +370,7 @@ public:
         ClearCpuDeviceThread();
         BaseInit::TearDown();
         GlobalMockObject::verify();
+        g_activeLayout = &DPU_TAG_LAYOUT_UB;
     }
 
     // DPU 名片类用例的公共准备：建 950 上的 CPU 线程实体
@@ -371,7 +387,7 @@ public:
 
 // ==================== 布局契约 ====================
 
-TEST_F(TestCpuTaskPipe, Ut_Layout_When_StaticContract_Expect_ExactSizes)
+TEST_P(TestCpuTaskPipe, Ut_Layout_When_StaticContract_Expect_ExactSizes)
 {
     // 头里已有 static_assert，这里运行期再钉一遍：跨核 POD 的尺寸一旦漂移就是静默错位
     EXPECT_EQ(64u, sizeof(DpuSqe));
@@ -394,13 +410,24 @@ TEST_F(TestCpuTaskPipe, Ut_Layout_When_StaticContract_Expect_ExactSizes)
     EXPECT_EQ(16u, sizeof(DpuQueueLaunchParam));
     EXPECT_EQ(8u, offsetof(DpuQueueLaunchParam, deviceId));
     EXPECT_EQ(0u, offsetof(DpuQueueNamecardParam, cqDesc));
-    EXPECT_EQ(1024u, DPU_SQ_DEPTH);
+    EXPECT_EQ(65536u, DPU_SQ_DEPTH_UB);
+    EXPECT_EQ(1024u, DPU_SQ_DEPTH_PCIE);
     EXPECT_EQ(1u, DPU_CQ_DEPTH);
-    EXPECT_EQ(1023u, DPU_SQ_USABLE_DEPTH);
-    EXPECT_EQ(128ULL * 1024, DPU_TAG_HALF_BYTES);
-    // 两半区都装得下各自的队列（静态断言的运行期对照）
-    EXPECT_LE(DPU_SQ_ELEM_OFF + DPU_SQ_ELEM_BYTES, DPU_TAG_HALF_BYTES);
-    EXPECT_LE(DPU_CQ_ELEM_OFF + DPU_CQ_ELEM_BYTES, DPU_TAG_HALF_BYTES);
+    EXPECT_EQ(65535u, DPU_SQ_DEPTH_UB - 1U);
+    EXPECT_EQ(1023u, DPU_SQ_DEPTH_PCIE - 1U);
+    // UB 档：半区即「元数据 + 元素区」，无保留位（SQ 4KB + 4MB、CQ 4KB + 64B）
+    EXPECT_EQ(4198400ULL, DPU_TAG_LAYOUT_UB.sqHalfBytes);
+    EXPECT_EQ(4160ULL, DPU_TAG_LAYOUT_UB.cqHalfBytes);
+    // 布局占用 4202560B，申请尺寸按 4K 向上取整到 4206592B（1027 页）
+    EXPECT_EQ(4202560ULL, DPU_TAG_LAYOUT_UB.sqHalfBytes + DPU_TAG_LAYOUT_UB.cqHalfBytes);
+    EXPECT_EQ(4206592ULL, DPU_TAG_LAYOUT_UB.tagBytes);
+    EXPECT_EQ(0ULL, DPU_TAG_LAYOUT_UB.tagBytes % 4096ULL);
+    EXPECT_EQ(DPU_TAG_LAYOUT_UB.sqHalfBytes, DPU_SQ_ELEM_OFF + 65536ULL * DPU_SQE_SIZE);
+    EXPECT_EQ(DPU_TAG_LAYOUT_UB.cqHalfBytes, DPU_CQ_ELEM_OFF + DPU_CQ_ELEM_BYTES);
+    // PCIE 档：保持旧的 2×128KB 半区（含尾部保留），不跟随 UB 变大
+    EXPECT_EQ(131072ULL, DPU_TAG_LAYOUT_PCIE.sqHalfBytes);
+    EXPECT_EQ(131072ULL, DPU_TAG_LAYOUT_PCIE.cqHalfBytes);
+    EXPECT_EQ(262144ULL, DPU_TAG_LAYOUT_PCIE.tagBytes);
     // SQ 元数据落半区偏移 0：终止/复位握手已不落共享内存，无需再留位
     EXPECT_EQ(0ULL, DPU_SQ_META_OFF);
     EXPECT_EQ(0ULL, DPU_CQ_META_OFF);
@@ -408,7 +435,7 @@ TEST_F(TestCpuTaskPipe, Ut_Layout_When_StaticContract_Expect_ExactSizes)
 
 // ==================== CpuTaskPipe：建队列 ====================
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Init_When_LayoutGiven_Expect_MetaZeroedAndFilled)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Init_When_LayoutGiven_Expect_MetaZeroedAndFilled)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -416,7 +443,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Init_When_LayoutGiven_Expect_MetaZeroedAndFi
     EXPECT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
     EXPECT_TRUE(pipe.IsInited());
     // DpuShmemMgr::Alloc 只清首字节，游标与算子序号必须是本步显式清零的（假半区预填 0xAA）
-    EXPECT_EQ(DPU_SQ_DEPTH, pipe.SqMeta()->depth);
+    EXPECT_EQ(ActiveLayout().sqDepth, pipe.SqMeta()->depth);
     EXPECT_EQ(DPU_SQE_SIZE, pipe.SqMeta()->elemSize);
     EXPECT_EQ(0u, pipe.SqMeta()->pi);
     EXPECT_EQ(0u, pipe.SqMeta()->ci);
@@ -431,7 +458,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Init_When_LayoutGiven_Expect_MetaZeroedAndFi
     EXPECT_TRUE(pipe.IsInited());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Init_When_LayoutInvalid_Expect_Para)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Init_When_LayoutInvalid_Expect_Para)
 {
     CpuTaskPipe pipe;
     FakeDputag mem;
@@ -459,7 +486,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Init_When_LayoutInvalid_Expect_Para)
     EXPECT_FALSE(pipe.IsInited());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_NotInited_Expect_Internal)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_NotInited_Expect_Internal)
 {
     CpuTaskPipe pipe;
     EXPECT_EQ(HCCL_E_INTERNAL, pipe.Run());
@@ -467,7 +494,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_NotInited_Expect_Internal)
 
 // ==================== CpuTaskPipe：destroy/reset 退出 ====================
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_DestroyFlag_Expect_ExitAndAck)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_DestroyFlag_Expect_ExitAndAck)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -479,7 +506,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_DestroyFlag_Expect_ExitAndAck)
     EXPECT_FALSE(pipe.HasNotExited());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ErrorExit_Then_Destroy_Expect_Acked)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ErrorExit_Then_Destroy_Expect_Acked)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -498,7 +525,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ErrorExit_Then_Destroy_Expect_Acked
     EXPECT_TRUE(pipe.IsDestroyFlagSet()); // 没人回写了，只有 HasNotExited 能兜住
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_AbortFlag_Expect_ClearSqAndResetCursorWithoutExit)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_AbortFlag_Expect_ClearSqAndResetCursorWithoutExit)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -539,7 +566,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_AbortFlag_Expect_ClearSqAndResetCur
     EXPECT_TRUE(exited.load());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_UnsupportedSqe_Expect_StopWithNotSupportCqe)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_UnsupportedSqe_Expect_StopWithNotSupportCqe)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -575,7 +602,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_UnsupportedSqe_Expect_StopWithNotSu
     EXPECT_EQ(6u, cqe.streamId);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_SqeFailed_Expect_ExceptionRecordedForHost)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_SqeFailed_Expect_ExceptionRecordedForHost)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -602,7 +629,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_SqeFailed_Expect_ExceptionRecordedF
     EXPECT_FALSE(pipe.GetDpuException(errCode, taskId, streamId, opIndex));
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_LocalCopySqe_Expect_DstCopiedAndCiAdvances)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_LocalCopySqe_Expect_DstCopiedAndCiAdvances)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -639,7 +666,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_LocalCopySqe_Expect_DstCopiedAndCiA
 
 // ==================== CpuTaskPipe：Run 侧 thread 级 notify 分派 ====================
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyWaitSqe_Expect_ConsumeAndZeroBack)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyWaitSqe_Expect_ConsumeAndZeroBack)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -677,7 +704,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyWaitSqe_Expect_ConsumeA
     EXPECT_TRUE(exited.load());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_ThreadNotifyWait_When_IdDegraded_Expect_InvalidSentinelReported)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_ThreadNotifyWait_When_IdDegraded_Expect_InvalidSentinelReported)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -725,7 +752,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_ThreadNotifyWait_When_IdDegraded_Expect_Inva
     EXPECT_EQ(DFX_INVALID_U64, reportedNotifyId);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_ThreadNotifyWait_When_ReporterInjected_Expect_ReportWithExecutingTask)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_ThreadNotifyWait_When_ReporterInjected_Expect_ReportWithExecutingTask)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -781,7 +808,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_ThreadNotifyWait_When_ReporterInjected_Expec
     EXPECT_EQ(7u, reportedTaskId);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_LocalCopy_When_ReporterInjected_Expect_Reported)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_LocalCopy_When_ReporterInjected_Expect_Reported)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -832,7 +859,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_LocalCopy_When_ReporterInjected_Expect_Repor
     EXPECT_FALSE(reportedFailed);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_LocalCopy_When_LenZero_Expect_NoReport)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_LocalCopy_When_LenZero_Expect_NoReport)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -872,7 +899,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_LocalCopy_When_LenZero_Expect_NoReport)
     EXPECT_EQ(0u, reportCount);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_ThreadNotifyRecordToDpu_When_ShmemMissing_Expect_ReportedFailed)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_ThreadNotifyRecordToDpu_When_ShmemMissing_Expect_ReportedFailed)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -921,7 +948,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_ThreadNotifyRecordToDpu_When_ShmemMissing_Ex
     EXPECT_EQ(42U, reportedNotifyId);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_CommFence_When_ReporterInjected_Expect_Reported)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_CommFence_When_ReporterInjected_Expect_Reported)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -965,7 +992,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_CommFence_When_ReporterInjected_Expect_Repor
     EXPECT_FALSE(reportedFailed);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyWaitTimeout_Expect_TimeoutCqe)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyWaitTimeout_Expect_TimeoutCqe)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1010,7 +1037,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyWaitTimeout_Expect_Time
     EXPECT_EQ(6u, cqe.streamId); // dpuStreamId_ 随回执带出，镜像队列按它认领
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyWaitNoShmem_Expect_ParaCqe)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyWaitNoShmem_Expect_ParaCqe)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1047,7 +1074,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyWaitNoShmem_Expect_Para
     EXPECT_EQ(9u, cqe.taskId);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToDpuSqe_Expect_NotifyByteMarked)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToDpuSqe_Expect_NotifyByteMarked)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1083,7 +1110,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToDpuSqe_Expect_N
     EXPECT_TRUE(exited.load());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuSqe_Expect_RecordToNotifyId)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuSqe_Expect_RecordToNotifyId)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1132,7 +1159,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuSqe_Expect_R
     EXPECT_TRUE(exited.load());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuSqe_Expect_ReportAllOnce)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuSqe_Expect_ReportAllOnce)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1175,7 +1202,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuSqe_Expect_R
     EXPECT_TRUE(exited.load());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuSqeWithoutReporter_Expect_NoCrash)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuSqeWithoutReporter_Expect_NoCrash)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1208,7 +1235,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuSqeWithoutRe
     EXPECT_TRUE(exited.load());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_RecordToDpuSqe_Then_Destroy_Expect_ReportAllOnExit)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_RecordToDpuSqe_Then_Destroy_Expect_ReportAllOnExit)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1258,7 +1285,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_RecordToDpuSqe_Then_Destroy_Expect_
     EXPECT_TRUE(destroyFlagSeen.load()); // 导出先于清标志：否则宿主可能在导出完成前释放 pipe
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_Abort_Expect_ReportAllOnAbort)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_Abort_Expect_ReportAllOnAbort)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1310,7 +1337,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_Abort_Expect_ReportAllOnAbort)
     runner.join();
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuFailed_Expect_InternalCqe)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuFailed_Expect_InternalCqe)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1360,7 +1387,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ThreadNotifyRecordToNpuFailed_Expec
 
 // ==================== CpuTaskPipe：Run 侧 channel 级分派 ====================
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelOpsSqe_Expect_ConsumedWithoutCqe)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelOpsSqe_Expect_ConsumedWithoutCqe)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1411,7 +1438,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelOpsSqe_Expect_ConsumedWithou
     EXPECT_TRUE(exited.load());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_WriteReduceAgain_Expect_RetryWithoutExit)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_WriteReduceAgain_Expect_RetryWithoutExit)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1452,7 +1479,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_WriteReduceAgain_Expect_RetryWithou
     EXPECT_TRUE(exited.load());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_WriteNbiAgain_Expect_RetryWithoutExit)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_WriteNbiAgain_Expect_RetryWithoutExit)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1495,7 +1522,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_WriteNbiAgain_Expect_RetryWithoutEx
 
 // WQ 被 drain 也回收不了的 WR 持续占满（drain 成功但写规约恒 E_AGAIN）：
 // 重放必须有上界，超界后回执失败 CQE 并退出，不能永久自旋
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_WriteReduceAgainPersist_Expect_BoundedRetryThenErrorCqe)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_WriteReduceAgainPersist_Expect_BoundedRetryThenErrorCqe)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1536,7 +1563,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_WriteReduceAgainPersist_Expect_Boun
     EXPECT_EQ(6u, cqe.streamId);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelNotifyWaitFailed_Expect_InternalCqe)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelNotifyWaitFailed_Expect_InternalCqe)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1554,7 +1581,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelNotifyWaitFailed_Expect_Inte
 }
 
 // channel 任务失败回执：注入了 DFX 映射出口时 CQE 带映射的 stream id，验证不回退管道 stream id
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelDfxIdMapped_Expect_CqeUsesMappedId)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelDfxIdMapped_Expect_CqeUsesMappedId)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1597,7 +1624,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelDfxIdMapped_Expect_CqeUsesMa
 }
 
 // 映射出口返回无效值时回退管道流号
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelDfxIdUnmapped_Expect_CqeUsesPipeStreamId)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelDfxIdUnmapped_Expect_CqeUsesPipeStreamId)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1635,7 +1662,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelDfxIdUnmapped_Expect_CqeUses
     EXPECT_EQ(6u, mem.PeekCqElem(0).streamId);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelNotifyRecordFailed_Expect_InternalCqe)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelNotifyRecordFailed_Expect_InternalCqe)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1653,7 +1680,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelNotifyRecordFailed_Expect_In
 
 // NotifyRecord 的 E_AGAIN 可能发生在部分 QP 已下发之后，不具备重放安全性，
 // 必须保持失败回执语义，不能像 write-reduce 那样重放当前 SQE
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelNotifyRecordAgain_Expect_ErrorCqeNotReplay)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelNotifyRecordAgain_Expect_ErrorCqeNotReplay)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1670,7 +1697,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelNotifyRecordAgain_Expect_Err
     RunSqeExpectErrorCqe(mem, pipe, sqe, HCCL_E_AGAIN);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelWriteWithNotifyNbiFailed_Expect_InternalCqe)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelWriteWithNotifyNbiFailed_Expect_InternalCqe)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1689,7 +1716,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelWriteWithNotifyNbiFailed_Exp
     RunSqeExpectErrorCqe(mem, pipe, sqe, HCCL_E_INTERNAL);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelWriteNbiFailed_Expect_InternalCqe)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelWriteNbiFailed_Expect_InternalCqe)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1707,7 +1734,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelWriteNbiFailed_Expect_Intern
     RunSqeExpectErrorCqe(mem, pipe, sqe, HCCL_E_INTERNAL);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelDrainFailed_Expect_InternalCqe)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelDrainFailed_Expect_InternalCqe)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1722,7 +1749,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelDrainFailed_Expect_InternalC
     RunSqeExpectErrorCqe(mem, pipe, sqe, HCCL_E_INTERNAL);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelFenceFailed_Expect_InternalCqe)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelFenceFailed_Expect_InternalCqe)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1737,7 +1764,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelFenceFailed_Expect_InternalC
     RunSqeExpectErrorCqe(mem, pipe, sqe, HCCL_E_INTERNAL);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_CommFenceFailed_Expect_InternalCqe)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_Run_When_CommFenceFailed_Expect_InternalCqe)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1755,7 +1782,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_CommFenceFailed_Expect_InternalCqe)
 
 // 每个用例先 pipe.Init：它清零两页元数据，这正是host在投递名片之前的动作，
 // 之后 submitter.Init 读到的初始 pi 才是 0 而不是假半区的 0xAA
-TEST_F(TestCpuTaskPipe, Ut_SqSubmitter_Init_When_DescInvalid_Expect_Para)
+TEST_P(TestCpuTaskPipe, Ut_SqSubmitter_Init_When_DescInvalid_Expect_Para)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1786,7 +1813,7 @@ TEST_F(TestCpuTaskPipe, Ut_SqSubmitter_Init_When_DescInvalid_Expect_Para)
     EXPECT_EQ(mem.SqDesc().base, submitter.GetSqDesc().base);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_SqSubmitter_Submit_When_Normal_Expect_ElemWrittenAndPiAdvanced)
+TEST_P(TestCpuTaskPipe, Ut_SqSubmitter_Submit_When_Normal_Expect_ElemWrittenAndPiAdvanced)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1821,14 +1848,15 @@ TEST_F(TestCpuTaskPipe, Ut_SqSubmitter_Submit_When_Normal_Expect_ElemWrittenAndP
     EXPECT_EQ(static_cast<uint16_t>(DPU_OP_CHANNEL_READ), mem.PeekSqElem(1).opKind);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_SqSubmitter_Submit_When_RingFull_Expect_Timeout)
+TEST_P(TestCpuTaskPipe, Ut_SqSubmitter_Submit_When_RingFull_Expect_Timeout)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
     ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
     // 满判据牺牲一格：在途 depth-1 条即视为满，此时 pi 已到 ci + depth - 1
+    const uint32_t depth = ActiveLayout().sqDepth;
     mem.PokeSqCi(0);
-    mem.PokeSqPi(DPU_SQ_USABLE_DEPTH);
+    mem.PokeSqPi(depth - 1U);
 
     CpuDeviceSqSubmitter submitter;
     ASSERT_EQ(HCCL_SUCCESS, submitter.Init(mem.SqDesc()));
@@ -1836,42 +1864,42 @@ TEST_F(TestCpuTaskPipe, Ut_SqSubmitter_Submit_When_RingFull_Expect_Timeout)
     DpuSqe sqe{};
     uint32_t taskId = 0xFFFFFFFFU;
     EXPECT_EQ(HCCL_E_TIMEOUT, submitter.Submit(sqe, taskId, 0)); // timeOutMs = 0：只探查一次
-    EXPECT_EQ(DPU_SQ_USABLE_DEPTH, pipe.SqMeta()->pi);           // 环满不动 pi，也不占 taskId
+    EXPECT_EQ(depth - 1U, pipe.SqMeta()->pi);                    // 队列满不动 pi，也不占 taskId
     EXPECT_EQ(0xFFFFFFFFU, taskId);
 
     // 对端放走一格后立刻可入队
     mem.PokeSqCi(1);
     ASSERT_EQ(HCCL_SUCCESS, submitter.Submit(sqe, taskId, 0));
-    EXPECT_EQ(DPU_SQ_USABLE_DEPTH + 1U, pipe.SqMeta()->pi);
+    EXPECT_EQ(depth, pipe.SqMeta()->pi); // 放行一格后 pi = depth - 1 + 1
     EXPECT_EQ(0u, taskId);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_IsDispatchFailureRecoverable_When_NotSupport_Expect_True)
+TEST_P(TestCpuTaskPipe, Ut_IsDispatchFailureRecoverable_When_NotSupport_Expect_True)
 {
     EXPECT_TRUE(IsDispatchFailureRecoverable(HCCL_E_NOT_SUPPORT));
 }
 
-TEST_F(TestCpuTaskPipe, Ut_IsDispatchFailureRecoverable_When_Internal_Expect_False)
+TEST_P(TestCpuTaskPipe, Ut_IsDispatchFailureRecoverable_When_Internal_Expect_False)
 {
     EXPECT_FALSE(IsDispatchFailureRecoverable(HCCL_E_INTERNAL));
 }
 
-TEST_F(TestCpuTaskPipe, Ut_CalcSqFullTimeoutMs_When_Zero_Expect_Unlimited)
+TEST_P(TestCpuTaskPipe, Ut_CalcSqFullTimeoutMs_When_Zero_Expect_Unlimited)
 {
     EXPECT_EQ(UINT32_MAX, CalcSqFullTimeoutMs(0U));
 }
 
-TEST_F(TestCpuTaskPipe, Ut_CalcSqFullTimeoutMs_When_NormalSeconds_Expect_MilliSeconds)
+TEST_P(TestCpuTaskPipe, Ut_CalcSqFullTimeoutMs_When_NormalSeconds_Expect_MilliSeconds)
 {
     EXPECT_EQ(1856000U, CalcSqFullTimeoutMs(1856U));
 }
 
-TEST_F(TestCpuTaskPipe, Ut_CalcSqFullTimeoutMs_When_Overflow_Expect_ClampToMax)
+TEST_P(TestCpuTaskPipe, Ut_CalcSqFullTimeoutMs_When_Overflow_Expect_ClampToMax)
 {
     EXPECT_EQ(UINT32_MAX, CalcSqFullTimeoutMs(UINT32_MAX));
 }
 
-TEST_F(TestCpuTaskPipe, Ut_SqSubmitter_When_ProducerConsumer_Expect_SameSlotIndex)
+TEST_P(TestCpuTaskPipe, Ut_SqSubmitter_When_ProducerConsumer_Expect_SameSlotIndex)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1908,9 +1936,266 @@ TEST_F(TestCpuTaskPipe, Ut_SqSubmitter_When_ProducerConsumer_Expect_SameSlotInde
     EXPECT_TRUE(exited.load());
 }
 
+namespace {
+constexpr uint32_t WRAP_CONSUME_NUM = 4U; // 绕回消费段待消费格数：depth-2 / depth-1 / 0 / 1
+
+// 构造一条 local copy SQE（taskId 默认 0）
+DpuSqe MakeLocalCopySqe(uint64_t dst, uint64_t src, uint32_t len, uint32_t taskId = 0)
+{
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_LOCAL_COPY;
+    sqe.taskId = taskId;
+    sqe.u.localCopy.dst = dst;
+    sqe.u.localCopy.src = src;
+    sqe.u.localCopy.len = len;
+    return sqe;
+}
+
+// 生产侧单次提交：ci/pi 取指定值时提交一条 local copy，核对 pi 推进一格且整格落在 pi % depth
+void SubmitLocalCopyAt(uint32_t depth, uint32_t ci, uint32_t pi)
+{
+    uint8_t srcBuf[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+    uint8_t dstBuf[sizeof(srcBuf)] = {0};
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+    mem.PokeSqCi(ci);
+    mem.PokeSqPi(pi);
+
+    CpuDeviceSqSubmitter submitter;
+    ASSERT_EQ(HCCL_SUCCESS, submitter.Init(mem.SqDesc()));
+
+    DpuSqe sqe
+        = MakeLocalCopySqe(reinterpret_cast<uint64_t>(dstBuf), reinterpret_cast<uint64_t>(srcBuf), sizeof(srcBuf));
+    uint32_t taskId = 0xFFFFFFFFU;
+    ASSERT_EQ(HCCL_SUCCESS, submitter.Submit(sqe, taskId, 0));
+    EXPECT_EQ(0u, taskId);
+
+    // 写侧：pi +1、ci 不动；整格落在 slot = pi % depth（depth-1 的下一格即 slot 0）
+    EXPECT_EQ(pi + 1U, LoadCursor(&pipe.SqMeta()->pi));
+    EXPECT_EQ(ci, LoadCursor(&pipe.SqMeta()->ci));
+    const DpuSqe written = mem.PeekSqElem(pi % depth);
+    EXPECT_EQ(static_cast<uint16_t>(DPU_OP_LOCAL_COPY), written.opKind);
+    EXPECT_EQ(0u, written.taskId);
+    EXPECT_EQ(reinterpret_cast<uint64_t>(dstBuf), written.u.localCopy.dst);
+}
+
+// 非零基准的满判据：pi - ci == depth - 1 时 Submit 超时且不占 taskId，ci 放行一格后恢复可提交
+void VerifyRingFullAtNonZeroBase(uint32_t depth)
+{
+    uint8_t srcBuf[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+    uint8_t dstBuf[sizeof(srcBuf)] = {0};
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+
+    const uint32_t ci = depth - 2U;
+    const uint32_t pi = ci + depth - 1U; // pi - ci == depth - 1，且基准已在第二轮附近
+    mem.PokeSqCi(ci);
+    mem.PokeSqPi(pi);
+
+    CpuDeviceSqSubmitter submitter;
+    ASSERT_EQ(HCCL_SUCCESS, submitter.Init(mem.SqDesc()));
+
+    DpuSqe sqe
+        = MakeLocalCopySqe(reinterpret_cast<uint64_t>(dstBuf), reinterpret_cast<uint64_t>(srcBuf), sizeof(srcBuf));
+    uint32_t taskId = 0xFFFFFFFFU;
+    EXPECT_EQ(HCCL_E_TIMEOUT, submitter.Submit(sqe, taskId, 0));
+    EXPECT_EQ(0xFFFFFFFFU, taskId); // 满时连 taskId 都不占
+    EXPECT_EQ(pi, LoadCursor(&pipe.SqMeta()->pi));
+    EXPECT_EQ(ci, LoadCursor(&pipe.SqMeta()->ci));
+
+    // 消费侧放行一格（ci + 1）后不再满：写进 slot = pi % depth
+    mem.PokeSqCi(ci + 1U);
+    ASSERT_EQ(HCCL_SUCCESS, submitter.Submit(sqe, taskId, 0));
+    EXPECT_EQ(0u, taskId);
+    EXPECT_EQ(pi + 1U, LoadCursor(&pipe.SqMeta()->pi));
+    EXPECT_EQ(ci + 1U, LoadCursor(&pipe.SqMeta()->ci));
+    EXPECT_EQ(0u, mem.PeekSqElem(pi % depth).taskId);
+    EXPECT_EQ(reinterpret_cast<uint64_t>(dstBuf), mem.PeekSqElem(pi % depth).u.localCopy.dst);
+}
+
+// 消费侧铺格：memset 清空 SQ 元素区（未写格 opKind=0，读错格会走 default 暴露），再按 ci % depth 绕回铺格
+void PrepareWrapConsumeSqes(FakeDputag& mem, uint32_t depth, uint32_t ci, uint8_t dst[][8], uint8_t payload[][8])
+{
+    memset(reinterpret_cast<void*>(mem.Layout().sqElem), 0, static_cast<size_t>(depth) * DPU_SQE_SIZE);
+    memset(dst, 0, WRAP_CONSUME_NUM * 8U);
+    for (uint32_t k = 0; k < WRAP_CONSUME_NUM; ++k) {
+        for (uint32_t b = 0; b < 8; ++b) {
+            payload[k][b] = static_cast<uint8_t>(0x10U * k + b + 1U);
+        }
+        mem.PokeSqElem(
+            (ci + k) % depth,
+            MakeLocalCopySqe(reinterpret_cast<uint64_t>(dst[k]), reinterpret_cast<uint64_t>(payload[k]), 8, ci + k));
+    }
+    mem.PokeSqCi(ci);
+    mem.PokeSqPi(ci + WRAP_CONSUME_NUM);
+}
+
+// 消费侧：ci 从 depth-2 起逐格消费，核对按 ci % depth 绕回取格、pi 不变且无 CQE
+void VerifyConsumeWrapBoundary(uint32_t depth)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+
+    const uint32_t ci = depth - 2U;
+    uint8_t payload[WRAP_CONSUME_NUM][8];
+    uint8_t dst[WRAP_CONSUME_NUM][8];
+    PrepareWrapConsumeSqes(mem, depth, ci, dst, payload);
+
+    std::atomic<bool> exited{false};
+    std::thread runner([&pipe, &exited]() {
+        (void)pipe.Run();
+        exited = true;
+    });
+    const bool drained = WaitUntil([&pipe, ci]() {
+        return LoadCursor(&pipe.SqMeta()->ci) == ci + WRAP_CONSUME_NUM;
+    });
+    pipe.RequestDestroy();
+    runner.join();
+    EXPECT_TRUE(exited.load());
+    ASSERT_TRUE(drained);
+
+    // 消费侧：ci 逐格推进 N 格，pi 不变；每个 ci 取到的都是 ci % depth 那格
+    EXPECT_EQ(ci + WRAP_CONSUME_NUM, LoadCursor(&pipe.SqMeta()->ci));
+    EXPECT_EQ(ci + WRAP_CONSUME_NUM, LoadCursor(&pipe.SqMeta()->pi));
+    EXPECT_EQ(0u, LoadCursor(&pipe.CqMeta()->pi)); // 全部成功，无 CQE
+    for (uint32_t k = 0; k < WRAP_CONSUME_NUM; ++k) {
+        EXPECT_EQ(0, memcmp(dst[k], payload[k], 8));
+    }
+}
+} // namespace
+
+TEST_P(TestCpuTaskPipe, Ut_Sq_WrapBoundary_When_PiCiNearDepth_Expect_SlotAndCursor)
+{
+    const uint32_t depth = ActiveLayout().sqDepth; // 当前档位队列深度：UB 65536 / PCIE 1024
+
+    // 生产侧：ci/pi 落在 depth-2..depth+1，Submit 后 pi 推进一格且整格落在 pi % depth
+    SubmitLocalCopyAt(depth, depth - 2U, depth - 2U); // 未绕回：写 slot depth-2
+    SubmitLocalCopyAt(depth, depth - 1U, depth - 1U); // 末格：写 slot depth-1
+    SubmitLocalCopyAt(depth, depth, depth);           // 第二轮起点：绕过 depth 回到 slot 0
+    SubmitLocalCopyAt(depth, depth + 1U, depth + 1U); // 第二轮第二格：写 slot 1
+
+    VerifyRingFullAtNonZeroBase(depth); // 生产侧满判据：非零基准、pi - ci == depth - 1
+    VerifyConsumeWrapBoundary(depth);   // 消费侧：ci 依次取 depth-2/depth-1/depth/depth+1
+}
+
+TEST_P(TestCpuTaskPipe, Ut_Sq_Layout_When_PiAtDepth_Expect_HalfBlockAndWrap)
+{
+    const DpuTagLayoutSpec& spec = ActiveLayout();
+    const uint32_t depth = spec.sqDepth;
+    FakeDputag mem; // 默认按当前参数档位构造
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+    EXPECT_EQ(depth, pipe.SqMeta()->depth);
+    // 半区起点：UB 档 CQ 紧贴 SQ 元素区末尾（无保留位），PCIE 档仍是 128KB 旧边界
+    EXPECT_EQ(mem.Layout().sqMeta + spec.sqHalfBytes, mem.Layout().cqMeta);
+
+    // 从末格 depth-1 开始：写 slot depth-1（pi depth-1 -> depth），再写一格应绕回 slot 0（pi depth -> depth+1）
+    mem.PokeSqCi(depth - 1U);
+    mem.PokeSqPi(depth - 1U);
+    CpuDeviceSqSubmitter submitter;
+    ASSERT_EQ(HCCL_SUCCESS, submitter.Init(mem.SqDesc()));
+
+    uint8_t srcBuf[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+    uint8_t dstBuf[sizeof(srcBuf)] = {0};
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_LOCAL_COPY;
+    sqe.u.localCopy.dst = reinterpret_cast<uint64_t>(dstBuf);
+    sqe.u.localCopy.src = reinterpret_cast<uint64_t>(srcBuf);
+    sqe.u.localCopy.len = sizeof(srcBuf);
+
+    uint32_t taskId = 0xFFFFFFFFU;
+    ASSERT_EQ(HCCL_SUCCESS, submitter.Submit(sqe, taskId, 0));
+    EXPECT_EQ(0u, taskId);
+    EXPECT_EQ(depth, LoadCursor(&pipe.SqMeta()->pi));
+    EXPECT_EQ(0u, mem.PeekSqElem(depth - 1U).taskId);
+
+    ASSERT_EQ(HCCL_SUCCESS, submitter.Submit(sqe, taskId, 0));
+    EXPECT_EQ(1u, taskId);
+    EXPECT_EQ(depth + 1U, LoadCursor(&pipe.SqMeta()->pi));
+    EXPECT_EQ(1u, mem.PeekSqElem(0u).taskId); // 绕回第一格
+
+    // 消费侧按 ci % depth 取格：两条都消费成功，ci 停在 depth+1，无 CQE
+    std::atomic<bool> exited{false};
+    std::thread runner([&pipe, &exited]() {
+        (void)pipe.Run();
+        exited = true;
+    });
+    const bool drained = WaitUntil([&pipe, depth]() {
+        return LoadCursor(&pipe.SqMeta()->ci) == depth + 1U;
+    });
+    pipe.RequestDestroy();
+    runner.join();
+    EXPECT_TRUE(exited.load());
+    ASSERT_TRUE(drained);
+    EXPECT_EQ(depth + 1U, LoadCursor(&pipe.SqMeta()->ci));
+    EXPECT_EQ(0u, LoadCursor(&pipe.CqMeta()->pi));
+}
+
+TEST_P(TestCpuTaskPipe, Ut_Sq_Guard_When_MaxSlotWritten_Expect_CqUntouched)
+{
+    const uint32_t depth = ActiveLayout().sqDepth;
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+
+    // 合法写入范围 [sqElem, sqEnd)：UB 档 sqEnd == cqMeta，PCIE 档 sqEnd 后为半区保留区
+    const uint64_t sqEnd = mem.Layout().sqElem + static_cast<uint64_t>(depth) * DPU_SQE_SIZE;
+    EXPECT_LE(sqEnd, mem.Layout().cqMeta);
+    // 哨兵快照取紧邻 SQ 元素区之后的 64B：若末格写穿 1 格，这份快照必然对不上
+    uint8_t guardBefore[DPU_SQE_SIZE] = {0};
+    ASSERT_EQ(EOK, memcpy_s(guardBefore, sizeof(guardBefore), reinterpret_cast<const void*>(sqEnd), DPU_SQE_SIZE));
+    const DpuCqMeta cqMetaBefore = *mem.pipeCqMeta();
+
+    // CQ 元素区另放哨兵，确认 SQ 写满也不碰 CQ 元素
+    DpuCqe cqSentinel{};
+    cqSentinel.hcclErrCode = static_cast<int32_t>(HCCL_E_INTERNAL);
+    cqSentinel.taskId = 0x5A5A5A5AU;
+    cqSentinel.streamId = 0x1234U;
+    mem.PokeCqElem(0, cqSentinel);
+
+    CpuDeviceSqSubmitter submitter;
+    ASSERT_EQ(HCCL_SUCCESS, submitter.Init(mem.SqDesc()));
+
+    // pi 指向最后一格（队列空，不触发满判据）：提交恰好写 slot depth-1，之后 pi 推进到 depth
+    mem.PokeSqCi(depth - 1U);
+    mem.PokeSqPi(depth - 1U);
+
+    uint8_t srcBuf[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+    uint8_t dstBuf[sizeof(srcBuf)] = {0};
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_LOCAL_COPY;
+    sqe.u.localCopy.dst = reinterpret_cast<uint64_t>(dstBuf);
+    sqe.u.localCopy.src = reinterpret_cast<uint64_t>(srcBuf);
+    sqe.u.localCopy.len = static_cast<uint64_t>(sizeof(srcBuf));
+    uint32_t taskId = 0xFFFFFFFFU;
+    ASSERT_EQ(HCCL_SUCCESS, submitter.Submit(sqe, taskId, 0));
+    EXPECT_EQ(0u, taskId);
+    EXPECT_EQ(depth, LoadCursor(&pipe.SqMeta()->pi));
+    EXPECT_EQ(depth - 1U, LoadCursor(&pipe.SqMeta()->ci));
+
+    // 末格整格落在 [sqEnd-64, sqEnd)，内容完整可读回
+    const DpuSqe written = mem.PeekSqElem(depth - 1U);
+    EXPECT_EQ(static_cast<uint16_t>(DPU_OP_LOCAL_COPY), written.opKind);
+    EXPECT_EQ(0u, written.taskId);
+    EXPECT_EQ(reinterpret_cast<uint64_t>(dstBuf), written.u.localCopy.dst);
+    EXPECT_EQ(reinterpret_cast<uint64_t>(srcBuf), written.u.localCopy.src);
+    EXPECT_EQ(static_cast<uint64_t>(sizeof(srcBuf)), written.u.localCopy.len);
+
+    // 越界守卫：紧邻 SQ 元素区之后的 64B 与 CQ 元数据原样未动、CQ 元素哨兵仍可读回
+    EXPECT_EQ(0, std::memcmp(guardBefore, reinterpret_cast<const void*>(sqEnd), DPU_SQE_SIZE));
+    EXPECT_EQ(0, std::memcmp(&cqMetaBefore, mem.pipeCqMeta(), sizeof(DpuCqMeta)));
+    const DpuCqe cqeAfter = mem.PeekCqElem(0);
+    EXPECT_EQ(cqSentinel.hcclErrCode, cqeAfter.hcclErrCode);
+    EXPECT_EQ(cqSentinel.taskId, cqeAfter.taskId);
+    EXPECT_EQ(cqSentinel.streamId, cqeAfter.streamId);
+}
+
 // ==================== CpuTaskPipe：回执 ====================
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_PushCqe_When_Normal_Expect_PiAdvanced)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_PushCqe_When_Normal_Expect_PiAdvanced)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1933,7 +2218,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_PushCqe_When_Normal_Expect_PiAdvanced)
     EXPECT_EQ(static_cast<int32_t>(HCCL_E_INTERNAL), readBack.hcclErrCode);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_TaskPipe_PushCqe_When_CqFull_Expect_DropWithoutAdvance)
+TEST_P(TestCpuTaskPipe, Ut_TaskPipe_PushCqe_When_CqFull_Expect_DropWithoutAdvance)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -1948,12 +2233,12 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_PushCqe_When_CqFull_Expect_DropWithoutAdvanc
 
 // ==================== 地址投递 kernel ====================
 
-TEST_F(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_ArgsNull_Expect_Fail)
+TEST_P(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_ArgsNull_Expect_Fail)
 {
     EXPECT_EQ(1u, RunDpuQueueNamecardRestore(nullptr)); // 1 = DPU_QUEUE_NAMECARD_RESTORE_FAIL
 }
 
-TEST_F(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_DescIncomplete_Expect_Fail)
+TEST_P(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_DescIncomplete_Expect_Fail)
 {
     FakeDputag mem;
     DpuQueueNamecardParam param{};
@@ -1966,7 +2251,7 @@ TEST_F(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_DescIncomplete_Expect_Fail)
     EXPECT_EQ(1u, RunDpuQueueNamecardRestore(&param));
 }
 
-TEST_F(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_ThreadHandleUninitialized_Expect_Fail)
+TEST_P(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_ThreadHandleUninitialized_Expect_Fail)
 {
     FakeDputag mem;
     DpuQueueNamecardParam param{};
@@ -1979,7 +2264,7 @@ TEST_F(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_ThreadHandleUninitialized_E
     EXPECT_EQ(1u, RunDpuQueueNamecardRestore(&param));
 }
 
-TEST_F(TestCpuTaskPipe, Ut_InitDfxOpInfo_When_P2pWaitAndRecord_Expect_OnlyRealOpsAdvanceDpuIndex)
+TEST_P(TestCpuTaskPipe, Ut_InitDfxOpInfo_When_P2pWaitAndRecord_Expect_OnlyRealOpsAdvanceDpuIndex)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -2030,7 +2315,7 @@ TEST_F(TestCpuTaskPipe, Ut_InitDfxOpInfo_When_P2pWaitAndRecord_Expect_OnlyRealOp
 
 // ==================== device 侧 CQ 轮询 ====================
 
-TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_DepthZero_Expect_NoOp)
+TEST_P(TestCpuTaskPipe, Ut_DpuCqPoll_When_DepthZero_Expect_NoOp)
 {
     CollCommAicpu aicpuComm;
     aicpuComm.identifier_ = "dpuCqPollDepthZero";
@@ -2040,7 +2325,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_DepthZero_Expect_NoOp)
     EXPECT_FALSE(aicpuComm.IsErrorReported());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_NextOpSubmitted_Expect_ReportFailedOpNotifyId)
+TEST_P(TestCpuTaskPipe, Ut_DpuCqPoll_When_NextOpSubmitted_Expect_ReportFailedOpNotifyId)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -2071,7 +2356,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_NextOpSubmitted_Expect_ReportFailedOpN
     EXPECT_TRUE(aicpuComm.IsErrorReported());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_MBoxFails_Expect_ReturnErrorAndKeepCqe)
+TEST_P(TestCpuTaskPipe, Ut_DpuCqPoll_When_MBoxFails_Expect_ReturnErrorAndKeepCqe)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -2093,7 +2378,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_MBoxFails_Expect_ReturnErrorAndKeepCqe
     EXPECT_FALSE(aicpuComm.IsErrorReported());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_InvalidNotifyId_Expect_ForwardIdToMBox)
+TEST_P(TestCpuTaskPipe, Ut_DpuCqPoll_When_InvalidNotifyId_Expect_ForwardIdToMBox)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -2122,7 +2407,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_InvalidNotifyId_Expect_ForwardIdToMBox
 
 // 失败注入的公共现场：一格错误回执待消费（pi = 1, ci = 0），
 // stub 按调用序把第 g_failAtCall 次 memcpy_s 报失败。游标读写走原子操作，不可注入。
-TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_CqeReadFail_Expect_MemoryError)
+TEST_P(TestCpuTaskPipe, Ut_DpuCqPoll_When_CqeReadFail_Expect_MemoryError)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -2146,7 +2431,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_CqeReadFail_Expect_MemoryError)
     EXPECT_FALSE(aicpuComm.IsErrorReported());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_TaskExceptionDisabled_Expect_EarlyReturn)
+TEST_P(TestCpuTaskPipe, Ut_DpuCqPoll_When_TaskExceptionDisabled_Expect_EarlyReturn)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -2180,7 +2465,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_TaskExceptionDisabled_Expect_EarlyRetu
     hcomm::SetTaskExceptionEnable(savedEnable);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_AlreadyReported_Expect_EarlyReturn)
+TEST_P(TestCpuTaskPipe, Ut_DpuCqPoll_When_AlreadyReported_Expect_EarlyReturn)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -2202,7 +2487,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_AlreadyReported_Expect_EarlyReturn)
     EXPECT_TRUE(aicpuComm.IsErrorReported());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_QueueEmpty_Expect_EarlyReturn)
+TEST_P(TestCpuTaskPipe, Ut_DpuCqPoll_When_QueueEmpty_Expect_EarlyReturn)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
@@ -2221,7 +2506,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuCqPoll_When_QueueEmpty_Expect_EarlyReturn)
 
 // ==================== 队列模式与旧方案的互斥 ====================
 
-TEST_F(TestCpuTaskPipe, Ut_QueueMode_When_Normal_Expect_LaunchedWithoutTaskService)
+TEST_P(TestCpuTaskPipe, Ut_QueueMode_When_Normal_Expect_LaunchedWithoutTaskService)
 {
     MockInitDeps(DevType::DEV_TYPE_950);
     MOCKER(HrtSetXpuDevice).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
@@ -2244,7 +2529,7 @@ TEST_F(TestCpuTaskPipe, Ut_QueueMode_When_Normal_Expect_LaunchedWithoutTaskServi
     sim.join();
 }
 
-TEST_F(TestCpuTaskPipe, Ut_QueueMode_When_SetXpuDeviceFailed_Expect_NoPipeLeftBehind)
+TEST_P(TestCpuTaskPipe, Ut_QueueMode_When_SetXpuDeviceFailed_Expect_NoPipeLeftBehind)
 {
     MockInitDeps(DevType::DEV_TYPE_950);
     MOCKER(HrtSetXpuDevice).stubs().with(mockcpp::any()).will(returnValue(HCCL_E_RUNTIME));
@@ -2259,7 +2544,7 @@ TEST_F(TestCpuTaskPipe, Ut_QueueMode_When_SetXpuDeviceFailed_Expect_NoPipeLeftBe
     EXPECT_EQ(HCCL_SUCCESS, thread.DeInit()); // 未拉起则早退，不 reset
 }
 
-TEST_F(TestCpuTaskPipe, Ut_QueueMode_When_LegacyOccupied_Expect_NotSupport)
+TEST_P(TestCpuTaskPipe, Ut_QueueMode_When_LegacyOccupied_Expect_NotSupport)
 {
     MockInitDeps(DevType::DEV_TYPE_950);
     MOCKER(HrtSetXpuDevice).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
@@ -2278,7 +2563,7 @@ TEST_F(TestCpuTaskPipe, Ut_QueueMode_When_LegacyOccupied_Expect_NotSupport)
     EXPECT_EQ(HCCL_SUCCESS, thread.GetLegacy()->DeInit());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_LegacyInit_When_QueueModeOccupied_Expect_NotSupport)
+TEST_P(TestCpuTaskPipe, Ut_LegacyInit_When_QueueModeOccupied_Expect_NotSupport)
 {
     MockInitDeps(DevType::DEV_TYPE_950);
     MOCKER(HrtSetXpuDevice).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
@@ -2297,7 +2582,7 @@ TEST_F(TestCpuTaskPipe, Ut_LegacyInit_When_QueueModeOccupied_Expect_NotSupport)
     sim.join();
 }
 
-TEST_F(TestCpuTaskPipe, Ut_QueueMode_When_NotInited_Expect_DescriptorRefused)
+TEST_P(TestCpuTaskPipe, Ut_QueueMode_When_NotInited_Expect_DescriptorRefused)
 {
     CpuThread thread;
     DpuSyncLayout layout{};
@@ -2309,9 +2594,11 @@ TEST_F(TestCpuTaskPipe, Ut_QueueMode_When_NotInited_Expect_DescriptorRefused)
     EXPECT_EQ(HCCL_E_INTERNAL, thread.GetDevSyncLayout(layout, sqDesc, cqDesc, notifyHostAddr, notifyDevAddr));
 }
 
-TEST_F(TestCpuTaskPipe, Ut_QueueMode_When_Launched_Expect_DevSyncLayoutConsistent)
+TEST_P(TestCpuTaskPipe, Ut_QueueMode_When_Launched_Expect_DevSyncLayoutConsistent)
 {
-    MockInitDeps(DevType::DEV_TYPE_950);
+    const DpuTagLayoutSpec& spec = ActiveLayout();
+    // 按当前档位桩出连接类型，两个参数实例各走一遍 InitQueueShmem 的布局选择分支
+    MockInitDeps(DevType::DEV_TYPE_950, InitFailPoint::kNone, false, ActiveConnectType());
     MOCKER(HrtSetXpuDevice).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
     MOCKER(aclrtDestroyStreamForce).stubs().with(mockcpp::any()).will(returnValue(ACL_SUCCESS));
     MOCKER(HrtResetXpuDevice).stubs().will(returnValue(HCCL_SUCCESS));
@@ -2331,6 +2618,10 @@ TEST_F(TestCpuTaskPipe, Ut_QueueMode_When_Launched_Expect_DevSyncLayoutConsisten
     uint64_t notifyDevAddr = 0;
     ASSERT_EQ(HCCL_SUCCESS, thread.GetDevSyncLayout(layout, sqDesc, cqDesc, notifyHostAddr, notifyDevAddr));
     const DpuSyncLayout& hostLayout = thread.GetQueueLayout();
+    // 布局选择运行期断言：队列深度、半区偏移、申请注册尺寸均与当前档位一致
+    EXPECT_EQ(spec.sqDepth, layout.sqDepth);
+    EXPECT_EQ(spec.sqHalfBytes, layout.cqMeta - layout.sqMeta);
+    EXPECT_EQ(spec.tagBytes, g_hostRegisterSize);
     EXPECT_EQ(hostLayout.sqDepth, layout.sqDepth);
     EXPECT_EQ(hostLayout.cqDepth, layout.cqDepth);
     EXPECT_EQ(hostLayout.elemSize, layout.elemSize);
@@ -2361,7 +2652,7 @@ TEST_F(TestCpuTaskPipe, Ut_QueueMode_When_Launched_Expect_DevSyncLayoutConsisten
 
 // ==================== 新方案挂 AICPU 引擎：device 侧实体与其登记表 ====================
 
-TEST_F(TestCpuTaskPipe, Ut_DpuEntity_When_ThreadTypeCpu_Expect_EntityWithFakeRes)
+TEST_P(TestCpuTaskPipe, Ut_DpuEntity_When_ThreadTypeCpu_Expect_EntityWithFakeRes)
 {
     bool isCpuDeviceThread = false;
     std::shared_ptr<Thread> entity;
@@ -2387,7 +2678,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_When_ThreadTypeCpu_Expect_EntityWithFakeRes
     EXPECT_EQ(nullptr, FindCpuDeviceThread(handle));
 }
 
-TEST_F(TestCpuTaskPipe, Ut_DpuEntity_When_ThreadTypeTs_Expect_NotDpuThread)
+TEST_P(TestCpuTaskPipe, Ut_DpuEntity_When_ThreadTypeTs_Expect_NotDpuThread)
 {
     bool isCpuDeviceThread = true;
     std::shared_ptr<Thread> entity;
@@ -2400,7 +2691,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_When_ThreadTypeTs_Expect_NotDpuThread)
     EXPECT_EQ(nullptr, entity);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_DpuEntity_When_DataPlaneOps_Expect_NotSupport)
+TEST_P(TestCpuTaskPipe, Ut_DpuEntity_When_DataPlaneOps_Expect_NotSupport)
 {
     CpuDeviceThread entity("testCommId", 0, static_cast<uint32_t>(DevType::DEV_TYPE_950));
     EXPECT_TRUE(entity.IsFakeDeviceRes());
@@ -2413,13 +2704,13 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_When_DataPlaneOps_Expect_NotSupport)
     EXPECT_EQ(HCCL_E_NOT_SUPPORT, entity.LocalReduce(nullptr, nullptr, 0, HCOMM_DATA_TYPE_FP32, HCOMM_REDUCE_SUM));
 }
 
-TEST_F(TestCpuTaskPipe, Ut_DpuEntity_When_IsDeviceA5_Expect_TrueFor950)
+TEST_P(TestCpuTaskPipe, Ut_DpuEntity_When_IsDeviceA5_Expect_TrueFor950)
 {
     EXPECT_TRUE(CpuDeviceThread("c", 0, static_cast<uint32_t>(DevType::DEV_TYPE_950)).IsDeviceA5());
     EXPECT_FALSE(CpuDeviceThread("c", 0, static_cast<uint32_t>(DevType::DEV_TYPE_910B)).IsDeviceA5());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_DpuEntity_LocalCopy_When_NamecardGiven_Expect_SqeSubmitted)
+TEST_P(TestCpuTaskPipe, Ut_DpuEntity_LocalCopy_When_NamecardGiven_Expect_SqeSubmitted)
 {
     FakeDputag mem;
     mem.PokeSqPi(0);
@@ -2456,7 +2747,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_LocalCopy_When_NamecardGiven_Expect_SqeSubm
     EXPECT_TRUE(EraseCpuDeviceThread(threadEntity.compatThreadHandle));
 }
 
-TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyWait_When_NamecardGiven_Expect_SqeSubmitted)
+TEST_P(TestCpuTaskPipe, Ut_DpuEntity_NotifyWait_When_NamecardGiven_Expect_SqeSubmitted)
 {
     FakeDputag mem;
     mem.PokeSqPi(0);
@@ -2495,7 +2786,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyWait_When_NamecardGiven_Expect_SqeSub
     EXPECT_TRUE(EraseCpuDeviceThread(threadEntity.compatThreadHandle));
 }
 
-TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyRecord_When_DstVariants_Expect_MatchedSqeOrError)
+TEST_P(TestCpuTaskPipe, Ut_DpuEntity_NotifyRecord_When_DstVariants_Expect_MatchedSqeOrError)
 {
     FakeDputag mem;
     mem.PokeSqPi(0);
@@ -2553,7 +2844,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyRecord_When_DstVariants_Expect_Matche
     EXPECT_TRUE(EraseCpuDeviceThread(threadEntity.compatThreadHandle));
 }
 
-TEST_F(TestCpuTaskPipe, Ut_DpuEntity_ChannelOps_When_NamecardGiven_Expect_SqeFields)
+TEST_P(TestCpuTaskPipe, Ut_DpuEntity_ChannelOps_When_NamecardGiven_Expect_SqeFields)
 {
     FakeDputag mem;
     mem.PokeSqPi(0);
@@ -2625,7 +2916,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_ChannelOps_When_NamecardGiven_Expect_SqeFie
     EXPECT_TRUE(EraseCpuDeviceThread(threadEntity.compatThreadHandle));
 }
 
-TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyShmAddr_When_IdxAndNamecard_Expect_AddrOrError)
+TEST_P(TestCpuTaskPipe, Ut_DpuEntity_NotifyShmAddr_When_IdxAndNamecard_Expect_AddrOrError)
 {
     FakeDputag mem;
     bool isCpuDeviceThread = false;
@@ -2668,7 +2959,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyShmAddr_When_IdxAndNamecard_Expect_Ad
 }
 
 // 名片初始化失败路径：SQ 描述非法 -> 名片不就绪、提交器未初始化；shmem 地址未设 -> 取值报错
-TEST_F(TestCpuTaskPipe, Ut_DpuEntity_Namecard_When_DescInvalidOrShmAddrUnset_Expect_ErrCode)
+TEST_P(TestCpuTaskPipe, Ut_DpuEntity_Namecard_When_DescInvalidOrShmAddrUnset_Expect_ErrCode)
 {
     FakeDputag mem;
     bool isCpuDeviceThread = false;
@@ -2704,7 +2995,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_Namecard_When_DescInvalidOrShmAddrUnset_Exp
 }
 
 // 名片正常路径：UpdateNotifyInfo 刷新地址/容量；提交 NBI / WRN 时 SQE 字段与 taskId 递增
-TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyInfoAndSubmit_When_Normal_Expect_FieldsMatched)
+TEST_P(TestCpuTaskPipe, Ut_DpuEntity_NotifyInfoAndSubmit_When_Normal_Expect_FieldsMatched)
 {
     FakeDputag mem;
     bool isCpuDeviceThread = false;
@@ -2779,7 +3070,7 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyInfoAndSubmit_When_Normal_Expect_Fiel
     EXPECT_TRUE(EraseCpuDeviceThread(threadEntity.compatThreadHandle));
 }
 
-TEST_F(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_ThreadHandleGiven_Expect_NamecardFilled)
+TEST_P(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_ThreadHandleGiven_Expect_NamecardFilled)
 {
     FakeDputag mem;
     bool isCpuDeviceThread = false;
@@ -2811,7 +3102,7 @@ TEST_F(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_ThreadHandleGiven_Expect_Na
     EXPECT_TRUE(EraseCpuDeviceThread(threadEntity.compatThreadHandle));
 }
 
-TEST_F(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_ThreadHandleUnknown_Expect_OkWithoutNamecard)
+TEST_P(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_ThreadHandleUnknown_Expect_OkWithoutNamecard)
 {
     FakeDputag mem;
     // device 侧会先解引用句柄，句柄必须是有效实体地址；这里只让 compatThreadHandle
@@ -2830,7 +3121,7 @@ TEST_F(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_ThreadHandleUnknown_Expect_
 
 // ==================== 新方案的 host→device 类型判据与线程分派 ====================
 
-TEST_F(TestCpuTaskPipe, Ut_ConvertTable_When_AicpuCpuPair_Expect_HostNotifyOnline)
+TEST_P(TestCpuTaskPipe, Ut_ConvertTable_When_AicpuCpuPair_Expect_HostNotifyOnline)
 {
     NotifyLoadType loadType = NotifyLoadType::DEVICE_NOTIFY;
     StreamType streamType = StreamType::STREAM_TYPE_DEVICE;
@@ -2845,7 +3136,7 @@ TEST_F(TestCpuTaskPipe, Ut_ConvertTable_When_AicpuCpuPair_Expect_HostNotifyOnlin
     EXPECT_EQ(StreamType::STREAM_TYPE_DEVICE, streamType);
 }
 
-TEST_F(TestCpuTaskPipe, Ut_CreateThread_When_ThreadTypeCpu_Expect_CpuThreadForBothEngines)
+TEST_P(TestCpuTaskPipe, Ut_CreateThread_When_ThreadTypeCpu_Expect_CpuThreadForBothEngines)
 {
     for (CommEngine engine : {COMM_ENGINE_CPU, COMM_ENGINE_AICPU}) {
         std::shared_ptr<Thread> thread;
@@ -2863,13 +3154,13 @@ TEST_F(TestCpuTaskPipe, Ut_CreateThread_When_ThreadTypeCpu_Expect_CpuThreadForBo
 
 // ==================== cpu_abort_flag ====================
 
-TEST_F(TestCpuTaskPipe, Ut_CpuAbortFlag_When_NotSet_Expect_False)
+TEST_P(TestCpuTaskPipe, Ut_CpuAbortFlag_When_NotSet_Expect_False)
 {
     // 未登记时检查恒为 false：控制面线程与老流程都走这条，不得误判
     EXPECT_FALSE(hccl::IsCpuAbortFlagSet());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_CpuAbortFlag_When_Set_Expect_ReflectAbortFlag)
+TEST_P(TestCpuTaskPipe, Ut_CpuAbortFlag_When_Set_Expect_ReflectAbortFlag)
 {
     std::atomic<bool> abortFlag{false};
     {
@@ -2885,7 +3176,7 @@ TEST_F(TestCpuTaskPipe, Ut_CpuAbortFlag_When_Set_Expect_ReflectAbortFlag)
     EXPECT_FALSE(hccl::IsCpuAbortFlagSet());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_CpuAbortFlag_When_SetRepeatedly_Expect_FirstFlagKept)
+TEST_P(TestCpuTaskPipe, Ut_CpuAbortFlag_When_SetRepeatedly_Expect_FirstFlagKept)
 {
     std::atomic<bool> first{true};
     std::atomic<bool> second{false};
@@ -2902,7 +3193,7 @@ TEST_F(TestCpuTaskPipe, Ut_CpuAbortFlag_When_SetRepeatedly_Expect_FirstFlagKept)
     EXPECT_FALSE(hccl::IsCpuAbortFlagSet());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_CpuThread_Abort_When_LegacyLaunched_Expect_NotSupport)
+TEST_P(TestCpuTaskPipe, Ut_CpuThread_Abort_When_LegacyLaunched_Expect_NotSupport)
 {
     MockInitDeps(DevType::DEV_TYPE_950);
     MOCKER(HrtSetXpuDevice).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
@@ -2921,7 +3212,7 @@ TEST_F(TestCpuTaskPipe, Ut_CpuThread_Abort_When_LegacyLaunched_Expect_NotSupport
     EXPECT_EQ(HCCL_SUCCESS, thread.DeInit());
 }
 
-TEST_F(TestCpuTaskPipe, Ut_CpuThread_Abort_When_NoKernel_Expect_NotSupport)
+TEST_P(TestCpuTaskPipe, Ut_CpuThread_Abort_When_NoKernel_Expect_NotSupport)
 {
     CpuThread thread;
     ASSERT_EQ(nullptr, thread.GetTaskPipe());
@@ -2931,3 +3222,9 @@ TEST_F(TestCpuTaskPipe, Ut_CpuThread_Abort_When_NoKernel_Expect_NotSupport)
 
     EXPECT_EQ(HCCL_E_NOT_SUPPORT, thread.WaitAbortDone(0));
 }
+
+INSTANTIATE_TEST_SUITE_P(
+    PerLinkLayout, TestCpuTaskPipe, testing::Values(&DPU_TAG_LAYOUT_UB, &DPU_TAG_LAYOUT_PCIE),
+    [](const testing::TestParamInfo<const DpuTagLayoutSpec*>& info) {
+        return std::string(info.param == &DPU_TAG_LAYOUT_UB ? "UB" : "PCIE");
+    });

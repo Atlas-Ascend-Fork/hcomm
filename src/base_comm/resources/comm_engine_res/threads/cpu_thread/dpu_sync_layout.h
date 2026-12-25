@@ -25,12 +25,11 @@ namespace hccl {
 // ─────────────────────────────────────────────────────────────
 // 1. 尺寸与容量
 // ─────────────────────────────────────────────────────────────
-constexpr uint32_t DPU_SQE_SIZE = 64U;                      // == HCCL_SQE_SIZE（stream_pub.h），一格一宽
-constexpr uint32_t DPU_CQE_SIZE = 64U;                      // 与 SQE 同宽 → SQ/CQ 可复用同一个环形实现
-constexpr uint32_t DPU_SQ_DEPTH = 1024U;                    // SQ 环深：一个通信域最多 32 个 DPU 线程
-constexpr uint32_t DPU_CQ_DEPTH = 1U;                       // CQ 单槽：只在 SQE 执行异常时写
-constexpr uint32_t DPU_SQ_USABLE_DEPTH = DPU_SQ_DEPTH - 1U; // 满/空判据同形，牺牲一格
-constexpr uint32_t DPU_SQ_ELEM_BYTES = DPU_SQ_DEPTH * DPU_SQE_SIZE;
+constexpr uint32_t DPU_SQE_SIZE = 64U;        // == HCCL_SQE_SIZE（stream_pub.h），一格一宽
+constexpr uint32_t DPU_CQE_SIZE = 64U;        // 与 SQE 同宽 → SQ/CQ 可复用同一个环形实现
+constexpr uint32_t DPU_SQ_DEPTH_UB = 65536U;  // UB SQ 队列深度，须为 2 的幂
+constexpr uint32_t DPU_SQ_DEPTH_PCIE = 1024U; // PCIE SQ 队列深度，须为 2 的幂
+constexpr uint32_t DPU_CQ_DEPTH = 1U;         // CQ 单槽：只在 SQE 执行异常时写
 constexpr uint32_t DPU_CQ_ELEM_BYTES = DPU_CQ_DEPTH * DPU_CQE_SIZE;
 
 // ─────────────────────────────────────────────────────────────
@@ -227,36 +226,76 @@ struct QueueDescriptor {
 static_assert(sizeof(QueueDescriptor) == 32, "QueueDescriptor must be 32B");
 
 // ─────────────────────────────────────────────────────────────
-// 6. DPUTAG 内部切分：两个半区各自独立，偏移 0 直接落队列元数据
+// 6. DPUTAG 内部切分：按链路分两档布局，host 侧按连接类型选择对应布局
 // ─────────────────────────────────────────────────────────────
 // 终止/复位已不落共享内存（改 host 侧 destroyFlag_/resetFlag_），SQ 半区无需再为握手字节留位
 
-// DPUTAG（256KB = 2 × 128KB）里落的数据结构与占用：
+// DPUTAG 共享内存按链路分两档（host 侧按连接类型选择对应布局，见 cpu_thread.cc InitQueueShmem）：
+//
+// [UB 档] 紧凑布局，布局占用 4202560B = 4MB + 8KB + 64B；申请尺寸按 4K 向上取整到 4206592B（1027 页），
+//          32 个 DPU 线程合计约 128.4MB
+//   SQ 半区 [0, 4198400)：
+//     [0, 4096)       DpuSqMeta（4KB）：depth/elemSize/pi/ci
+//     [4096, 4198400) DpuSqe[65536]（4MB）：SQ 环形任务队列，每格 64B
+//   CQ 半区 [4198400, 4202560)：
+//     [0, 4096)       DpuCqMeta（4KB）：depth/elemSize/pi/ci/opIndex
+//     [4096, 4160)    DpuCqe[1]（64B）：CQ
+//   [4202560, 4206592)  4K 页对齐
+//
+// [PCIE 档] 旧 2 × 128KB 半区布局，总 256KB，32 个 DPU 线程合计 8MB
 //   SQ 半区 [0, 128KB)：
 //     [0, 4096)       DpuSqMeta（4KB）：depth/elemSize/pi/ci
 //     [4096, 69632)   DpuSqe[1024]（64KB）：SQ 环形任务队列，每格 64B
 //     [69632, 128KB)  保留（60KB）
 //   CQ 半区 [128KB, 256KB)：
-//     [0, 4096)       DpuCqMeta（4KB）：depth/elemSize/pi/ci/opIndex/失败留痕
-//     [4096, 4160)    DpuCqe[1]（64B）：CQ 单槽回执队列
+//     [0, 4096)       DpuCqMeta（4KB）：depth/elemSize/pi/ci/opIndex
+//     [4096, 4160)    DpuCqe[1]（64B）：CQ
 //     [4160, 128KB)   保留
-//   32 个 DPU 线程合计 8MB
-constexpr uint64_t DPU_TAG_HALF_BYTES = 128ULL * 1024;
-constexpr uint64_t DPU_TAG_QUEUE_BYTES = DPU_TAG_HALF_BYTES * 2; // 单线程 DPUTAG 申请尺寸
+
 // npu2dpu 半区 —— SQ 方向
 constexpr uint64_t DPU_SQ_META_OFF = 0;
 constexpr uint64_t DPU_SQ_ELEM_OFF = DPU_SQ_META_OFF + sizeof(DpuSqMeta);
 // dpu2npu 半区 —— CQ 方向
 constexpr uint64_t DPU_CQ_META_OFF = 0;
 constexpr uint64_t DPU_CQ_ELEM_OFF = DPU_CQ_META_OFF + sizeof(DpuCqMeta);
-static_assert(DPU_SQ_ELEM_OFF + DPU_SQ_ELEM_BYTES <= DPU_TAG_HALF_BYTES, "SQ 越出 npu2dpu 半区");
-static_assert(DPU_CQ_ELEM_OFF + DPU_CQ_ELEM_BYTES <= DPU_TAG_HALF_BYTES, "CQ 越出 dpu2npu 半区");
+
+// 单档 DPUTAG 布局规格：队列深度 + 两个半区尺寸 + 单线程申请总尺寸（tagBytes 须按页对齐）
+struct DpuTagLayoutSpec {
+    uint32_t sqDepth;
+    uint64_t sqHalfBytes;
+    uint64_t cqHalfBytes;
+    uint64_t tagBytes;
+};
+
+// 申请尺寸对齐粒度：HAL 的 host 内存注册按页建立映射，外部把 tagBytes 按 4K 向上取整再交给 AllocDputagShmem
+constexpr uint64_t DPU_TAG_MIN_ALIGN = 4096U;
+constexpr uint64_t DPU_UB_SQ_HALF_BYTES = DPU_SQ_ELEM_OFF + static_cast<uint64_t>(DPU_SQ_DEPTH_UB) * DPU_SQE_SIZE;
+constexpr uint64_t DPU_CQ_HALF_BYTES = DPU_CQ_ELEM_OFF + DPU_CQ_ELEM_BYTES;
+// UB DpuTag 采用紧凑布局：半区尺寸保持精确值，申请总尺寸按 4K 向上取整
+constexpr uint64_t DPU_UB_LAYOUT_BYTES = DPU_UB_SQ_HALF_BYTES + DPU_CQ_HALF_BYTES;
+constexpr uint64_t DPU_UB_TAG_BYTES
+    = ((DPU_UB_LAYOUT_BYTES + DPU_TAG_MIN_ALIGN - 1U) / DPU_TAG_MIN_ALIGN) * DPU_TAG_MIN_ALIGN;
+constexpr DpuTagLayoutSpec DPU_TAG_LAYOUT_UB{
+    DPU_SQ_DEPTH_UB, DPU_UB_SQ_HALF_BYTES, DPU_CQ_HALF_BYTES, DPU_UB_TAG_BYTES};
+// PCIE DpuTag SQ与CQ各占半区
+constexpr uint64_t DPU_TAG_HALF_BYTES = 128ULL * 1024;
+constexpr DpuTagLayoutSpec DPU_TAG_LAYOUT_PCIE{
+    DPU_SQ_DEPTH_PCIE, DPU_TAG_HALF_BYTES, DPU_TAG_HALF_BYTES, DPU_TAG_HALF_BYTES * 2};
+static_assert(
+    DPU_SQ_ELEM_OFF + static_cast<uint64_t>(DPU_SQ_DEPTH_PCIE) * DPU_SQE_SIZE <= DPU_TAG_HALF_BYTES,
+    "PCIE SQ 越出 npu2dpu 半区");
+static_assert(
+    DPU_TAG_LAYOUT_UB.sqHalfBytes + DPU_TAG_LAYOUT_UB.cqHalfBytes <= DPU_TAG_LAYOUT_UB.tagBytes, "UB 布局越出申请尺寸");
+static_assert(DPU_TAG_LAYOUT_UB.tagBytes % DPU_TAG_MIN_ALIGN == 0, "UB 申请尺寸未按 4K 对齐");
+static_assert(DPU_TAG_LAYOUT_PCIE.tagBytes % DPU_TAG_MIN_ALIGN == 0, "PCIE 申请尺寸未按 4K 对齐");
+static_assert(DPU_CQ_ELEM_OFF + DPU_CQ_ELEM_BYTES <= DPU_TAG_HALF_BYTES, "PCIE CQ 越出 dpu2npu 半区");
 // 紧凑布局下元数据/元素区不再整页对齐，靠对齐断言钉住各自类型的要求
 static_assert(DPU_SQ_META_OFF % alignof(DpuSqMeta) == 0, "SQ 元数据基址未按其对齐要求对齐");
 static_assert(DPU_SQ_ELEM_OFF % alignof(DpuSqe) == 0, "SQ 元素区基址未按 DpuSqe 对齐要求对齐");
 static_assert(DPU_CQ_META_OFF % alignof(DpuCqMeta) == 0, "CQ 元数据基址未按其对齐要求对齐");
 static_assert(DPU_CQ_ELEM_OFF % alignof(DpuCqe) == 0, "CQ 元素区基址未按 DpuCqe 对齐要求对齐");
-static_assert((DPU_SQ_DEPTH & (DPU_SQ_DEPTH - 1U)) == 0, "SQ 环形取模要求深度为 2 的幂");
+static_assert((DPU_SQ_DEPTH_UB & (DPU_SQ_DEPTH_UB - 1U)) == 0, "UB SQ 环形取模要求深度为 2 的幂");
+static_assert((DPU_SQ_DEPTH_PCIE & (DPU_SQ_DEPTH_PCIE - 1U)) == 0, "PCIE SQ 环形取模要求深度为 2 的幂");
 static_assert(DPU_CQ_DEPTH == 1U, "CQ 单槽，深度恒为 1");
 
 // ─────────────────────────────────────────────────────────────
@@ -267,7 +306,7 @@ struct DpuSyncLayout { // 名片：host与 kernel 各持一份内存中的同一
     uint64_t sqElem;   // SQ 元素区起始
     uint64_t cqMeta;   // DpuCqMeta 地址（游标 + 算子序号）
     uint64_t cqElem;   // CQ 元素区起始
-    uint32_t sqDepth;  // SQ 环深（2 的幂）
+    uint32_t sqDepth;  // SQ 队列深度（2 的幂）
     uint32_t cqDepth;  // CQ 槽数（恒 1：单槽）
     uint32_t elemSize;
     // 本轮host与 kernel 同址，故不区分两侧视角；若上板证伪（两地址空间）再补 host/kernel 双份字段
