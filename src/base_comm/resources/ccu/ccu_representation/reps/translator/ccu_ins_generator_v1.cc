@@ -867,8 +867,8 @@ namespace CcuRep {
         CHK_PTR_NULL(bundlePtr);
         const auto& loops = bundlePtr->GetLoops();
 
-        LoadLoopGroupParams(instr, curInstrId, bundlePtr, dep);
-        LoadLoopGroupBundleConfig(instr, curInstrId, bundlePtr);
+        CHK_RET(LoadLoopGroupParams(instr, curInstrId, bundlePtr, dep));
+        CHK_RET(LoadLoopGroupBundleConfig(instr, curInstrId, bundlePtr));
 
         constexpr uint16_t kLoopEntryInstrOffset = 3;
         LoopGroupInstr(
@@ -898,12 +898,19 @@ namespace CcuRep {
         return HcclResult::HCCL_SUCCESS;
     }
 
-    void CcuInsGeneratorV1::LoadLoopGroupParams(
+    HcclResult CcuInsGeneratorV1::LoadLoopGroupParams(
         CcuInstr*& instr, uint16_t& curInstrId, const CcuRepLoopGroupBundle* bundlePtr, const TransDep& dep) const
     {
         const auto& loops = bundlePtr->GetLoops();
         for (const auto& loop : loops) {
             if (loop.layout == CcuRepLoopGroupBundle::Layout::Config) {
+                if (loop.config.iterNum == 0 || loop.config.iterNum > CCU_LOOP_ITER_NUM_MAX_V1) {
+                    HCCL_ERROR(
+                        "[CcuInsGeneratorV1::LoadLoopGroupParams] loop iterNum[%lu] is out of range [1, %lu], "
+                        "executorId[%u].",
+                        loop.config.iterNum, CCU_LOOP_ITER_NUM_MAX_V1, static_cast<uint32_t>(loop.executor.Id()));
+                    return HcclResult::HCCL_E_PARA;
+                }
                 uint64_t lpImm = GetLoopParam(loop.executor.Id(), loop.config.addrOffset, loop.config.iterNum);
                 LoadImdToXnInstr(instr++, loop.loopParamVar.Id(), lpImm);
                 curInstrId++;
@@ -915,13 +922,20 @@ namespace CcuRep {
                 curInstrId++;
             }
         }
+        return HcclResult::HCCL_SUCCESS;
     }
 
-    void CcuInsGeneratorV1::LoadLoopGroupBundleConfig(
+    HcclResult CcuInsGeneratorV1::LoadLoopGroupBundleConfig(
         CcuInstr*& instr, uint16_t& curInstrId, const CcuRepLoopGroupBundle* bundlePtr) const
     {
         if (bundlePtr->GetLayout() != CcuRepLoopGroupBundle::Layout::Config) {
-            return;
+            return HcclResult::HCCL_SUCCESS;
+        }
+        if (bundlePtr->GetTotalLoopNum() >= MAX_CONFIG_LOOPGROUP_LOOP_NUM_V1) {
+            HCCL_ERROR(
+                "[CcuInsGeneratorV1::LoadLoopGroupBundleConfig] user-defined loop num[%lu] must be less than %lu.",
+                bundlePtr->GetTotalLoopNum(), MAX_CONFIG_LOOPGROUP_LOOP_NUM_V1);
+            return HcclResult::HCCL_E_PARA;
         }
         uint64_t parallelImm = GetParallelParam(
             bundlePtr->GetConfig().cloneNum, bundlePtr->GetRepeatLoopIdx(), bundlePtr->GetTotalLoopNum());
@@ -933,6 +947,7 @@ namespace CcuRep {
             bundlePtr->GetConfig().eventOffset);
         LoadImdToXnInstr(instr++, bundlePtr->GetOffsetParam().Id(), offsetImm);
         curInstrId++;
+        return HcclResult::HCCL_SUCCESS;
     }
 
     uint16_t CcuInsGeneratorV1::CcuRepLoopGroupBundleInstrCount(const CcuRepLoopGroupBundle* bundlePtr) const

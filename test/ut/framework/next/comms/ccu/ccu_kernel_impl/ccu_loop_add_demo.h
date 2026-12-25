@@ -385,6 +385,44 @@ inline CcuResult CcuLoopGroupMaxLoopNumDemoKernel(CcuKernelArg arg)
     return CcuResult::CCU_SUCCESS;
 }
 
+struct CcuLoopGroupIterNumKernelArg {
+    uint64_t iterNum{1};
+};
+
+inline CcuResult CcuLoopGroupIterNumDemoKernel(CcuKernelArg arg)
+{
+    using namespace ccu;
+    auto* args = static_cast<CcuLoopGroupIterNumKernelArg*>(arg);
+    Func body([&]() {});
+    LoopConfig loopCfg = {.addrOffset = 0, .iterNum = args->iterNum};
+    Loop loop(loopCfg, body);
+    LoopGroupConfig grpCfg
+        = {.cloneNum = 0, .cloneLoopOffset = 0, .addrOffset = 0, .ccuBufferOffset = 0, .eventOffset = 0};
+    LoopGroup group(grpCfg, 1, {loop});
+    return CcuResult::CCU_SUCCESS;
+}
+
+struct CcuLoopGroupLoopCountKernelArg {
+    uint32_t loopCount{1};
+};
+
+inline CcuResult CcuLoopGroupLoopCountDemoKernel(CcuKernelArg arg)
+{
+    using namespace ccu;
+    auto* args = static_cast<CcuLoopGroupLoopCountKernelArg*>(arg);
+    std::vector<Loop> loops;
+    loops.reserve(args->loopCount);
+    for (uint32_t i = 0; i < args->loopCount; i++) {
+        Func body([&]() {});
+        LoopConfig loopCfg = {.addrOffset = 0, .iterNum = 1};
+        loops.emplace_back(loopCfg, body);
+    }
+    LoopGroupConfig grpCfg
+        = {.cloneNum = 0, .cloneLoopOffset = 0, .addrOffset = 0, .ccuBufferOffset = 0, .eventOffset = 0};
+    LoopGroup group(grpCfg, args->loopCount, loops);
+    return CcuResult::CCU_SUCCESS;
+}
+
 inline CcuResult CcuIfInLoopInvalidDemoKernel(CcuKernelArg arg)
 {
     using namespace ccu;

@@ -72,11 +72,11 @@ namespace {
         }
     }
 
-    constexpr uint64_t SetBits(uint16_t end) { return ((uint64_t(1) << (end + 1)) - uint64_t(1)); }
+    constexpr uint64_t SetBits(uint16_t end) { return (uint64_t(1) << end) - uint64_t(1); }
 
     uint16_t ParseRepeatNumFromParallelParam(uint64_t parallelParam)
     {
-        // 与编码侧 ccu_assist.cc GetParallelParam 保持一致：repeatBitNum=7 对应 SetBits(7)=0xFF（8 位掩码）
+        // 与编码侧 ccu_assist.cc GetParallelParam 保持一致：repeatBitNum=7 对应 SetBits(7)=0x7F（7 位掩码）
         constexpr uint16_t repeatBitNum = 7;
         constexpr uint16_t repeatNumShiftBit = 55;
         return (parallelParam >> repeatNumShiftBit) & SetBits(repeatBitNum);

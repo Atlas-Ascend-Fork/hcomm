@@ -137,15 +137,20 @@ namespace CcuRep {
         uint32_t GetInstrCount(CcuRepType repType) override;
 
     private:
+        // Loop 指令的 iterNum 字段宽度为 13 bit，超过该上限时翻译期直接报错，不做截断
+        static constexpr uint64_t CCU_LOOP_ITER_NUM_MAX_V1 = 0x1FFF;
+        // LoopGroup 内用户定义的 Loop 数最多为 127；按展开次数克隆后，总 Loop 数最多为 128
+        static constexpr uint64_t MAX_CONFIG_LOOPGROUP_LOOP_NUM_V1 = 128U;
+
         void LoadFuncCallInArgs(
             CcuInstr* instr, std::vector<CcuRepArg>& inArgs, std::vector<Variable>& formalIns,
             uint16_t reserveXnId) const;
         void LoadFuncCallOutArgs(
             CcuInstr* instr, uint32_t offset, std::vector<CcuRepArg>& outArgs, CcuRepReferenceManager* funcManager,
             uint16_t reserveXnId) const;
-        void LoadLoopGroupParams(
+        HcclResult LoadLoopGroupParams(
             CcuInstr*& instr, uint16_t& curInstrId, const CcuRepLoopGroupBundle* bundlePtr, const TransDep& dep) const;
-        void
+        HcclResult
         LoadLoopGroupBundleConfig(CcuInstr*& instr, uint16_t& curInstrId, const CcuRepLoopGroupBundle* bundlePtr) const;
 
         std::unordered_map<CcuRepType, uint32_t> repTypeInstrCount

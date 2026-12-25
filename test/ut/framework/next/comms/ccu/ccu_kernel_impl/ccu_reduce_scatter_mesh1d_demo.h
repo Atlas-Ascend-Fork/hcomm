@@ -84,11 +84,11 @@ struct LoopGroupResource {
 // Bit-packing 辅助函数（对应 ccu_kernel_utils.cc）
 // ============================================================================
 
-static inline constexpr uint64_t SetBits(uint16_t end) { return ((uint64_t(1) << (end + 1)) - uint64_t(1)); }
+static inline constexpr uint64_t SetBits(uint16_t end) { return (uint64_t(1) << end) - uint64_t(1); }
 
 static inline uint64_t GetMaxLoopIterNum()
 {
-    constexpr uint16_t loopNumBitNum = 12;
+    constexpr uint16_t loopNumBitNum = 13;
     return SetBits(loopNumBitNum);
 }
 

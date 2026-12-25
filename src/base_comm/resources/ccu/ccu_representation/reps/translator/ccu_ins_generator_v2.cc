@@ -101,6 +101,20 @@ namespace CcuRep {
             return GetRmtToken(channelImpl, info.rmtToken);
         }
 
+        HcclResult
+        GetConstValueVar(const std::unordered_map<uint64_t, Variable>& constValue2VarMap, uint64_t key, Variable& var)
+        {
+            auto it = constValue2VarMap.find(key);
+            if (it == constValue2VarMap.end()) {
+                HCCL_ERROR(
+                    "[GetConstValueVar] const value not found in constValue2VarMap, map size[%zu].",
+                    constValue2VarMap.size());
+                return HcclResult::HCCL_E_INTERNAL;
+            }
+            var = Variable(it->second);
+            return HcclResult::HCCL_SUCCESS;
+        }
+
         // And、Or、Xor 共用：下标为 subtype 枚举值。lhsIsDst 为 true 时左操作数取目标 VarC，否则取 VarA
         struct LogicOperandSpec {
             bool valid;
@@ -223,11 +237,14 @@ namespace CcuRep {
         config.msIdMode = 1;
         uint32_t channelId = channelImpl->GetChannelId();
         const auto& constValue2VarMap = ccuKernel->GetConstValue2VarMap();
+        Variable ccuResSpaceTokenVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, dep.ccuResSpaceTokenInfo, ccuResSpaceTokenVar));
+        Variable channelIdVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, channelId, channelIdVar));
         TransMem(
-            instr++, repBufRead->GetDst().Id(), constValue2VarMap.at(dep.ccuResSpaceTokenInfo).Id(),
-            repBufRead->GetSrc().addr.Id(), repBufRead->GetSrc().token.Id(), repBufRead->GetLen().Id(),
-            constValue2VarMap.at(channelId).Id(), notify, reduce, config, repBufRead->GetSem().Id(),
-            repBufRead->GetMask());
+            instr++, repBufRead->GetDst().Id(), ccuResSpaceTokenVar.Id(), repBufRead->GetSrc().addr.Id(),
+            repBufRead->GetSrc().token.Id(), repBufRead->GetLen().Id(), channelIdVar.Id(), notify, reduce, config,
+            repBufRead->GetSem().Id(), repBufRead->GetMask());
 
         return HcclResult::HCCL_SUCCESS;
     }
@@ -259,11 +276,15 @@ namespace CcuRep {
 
         uint64_t rmtCcuResToken{};
         CHK_RET(GetRmtToken(channelImpl, rmtCcuResToken));
-        notify.xntId = constValue2VarMap.at(rmtCcuResToken).Id();
+        Variable rmtCcuResTokenVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, rmtCcuResToken, rmtCcuResTokenVar));
+        Variable channelIdVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, channelId, channelIdVar));
+        notify.xntId = rmtCcuResTokenVar.Id();
         TransMem(
             instr++, repWrite->GetRem().addr.Id(), repWrite->GetRem().token.Id(), repWrite->GetLoc().addr.Id(),
-            repWrite->GetLoc().token.Id(), repWrite->GetLen().Id(), constValue2VarMap.at(channelId).Id(), notify,
-            reduce, config, repWrite->GetSem().Id(), repWrite->GetMask());
+            repWrite->GetLoc().token.Id(), repWrite->GetLen().Id(), channelIdVar.Id(), notify, reduce, config,
+            repWrite->GetSem().Id(), repWrite->GetMask());
 
         return HcclResult::HCCL_SUCCESS;
     }
@@ -293,10 +314,12 @@ namespace CcuRep {
         }
         uint32_t channelId = channelImpl->GetChannelId();
         const auto& constValue2VarMap = ccuKernel->GetConstValue2VarMap();
+        Variable channelIdVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, channelId, channelIdVar));
         TransMem(
             instr++, repRemMem->GetLoc().addr.Id(), repRemMem->GetLoc().token.Id(), repRemMem->GetRem().addr.Id(),
-            repRemMem->GetRem().token.Id(), repRemMem->GetLen().Id(), constValue2VarMap.at(channelId).Id(), notify,
-            reduce, config, repRemMem->GetSem().Id(), repRemMem->GetMask());
+            repRemMem->GetRem().token.Id(), repRemMem->GetLen().Id(), channelIdVar.Id(), notify, reduce, config,
+            repRemMem->GetSem().Id(), repRemMem->GetMask());
 
         return HcclResult::HCCL_SUCCESS;
     }
@@ -355,11 +378,12 @@ namespace CcuRep {
                 reduce.reduceOpCode = ccuRepLocCpy->GetOpType();
             }
             const auto& constValue2VarMap = ccuKernel->GetConstValue2VarMap();
+            Variable channelIdVar;
+            CHK_RET(GetConstValueVar(constValue2VarMap, dep.reserveChannalId[0], channelIdVar));
             CcuV2::TransMem(
                 instr++, ccuRepLocCpy->GetDstAddrId(), ccuRepLocCpy->GetDstTokenId(), ccuRepLocCpy->GetSrcAddrId(),
-                ccuRepLocCpy->GetSrcTokenId(), ccuRepLocCpy->GetLenId(),
-                constValue2VarMap.at(dep.reserveChannalId[0]).Id(), notify, reduce, config, ccuRepLocCpy->GetSemId(),
-                ccuRepLocCpy->GetMask());
+                ccuRepLocCpy->GetSrcTokenId(), ccuRepLocCpy->GetLenId(), channelIdVar.Id(), notify, reduce, config,
+                ccuRepLocCpy->GetSemId(), ccuRepLocCpy->GetMask());
         }
 
         return HcclResult::HCCL_SUCCESS;
@@ -385,14 +409,18 @@ namespace CcuRep {
 
         uint64_t rmtCcuResToken{};
         CHK_RET(GetRmtToken(channelImpl, rmtCcuResToken));
-        notify.xntId = constValue2VarMap.at(rmtCcuResToken).Id();
-        HCCL_INFO(
-            "DstTokenXnId[%u], NotifyTokenXnId[%u]", constValue2VarMap.at(dep.ccuResSpaceTokenInfo).Id(), notify.xntId);
+        Variable rmtCcuResTokenVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, rmtCcuResToken, rmtCcuResTokenVar));
+        Variable ccuResSpaceTokenVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, dep.ccuResSpaceTokenInfo, ccuResSpaceTokenVar));
+        Variable channelIdVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, channelId, channelIdVar));
+        notify.xntId = rmtCcuResTokenVar.Id();
+        HCCL_INFO("DstTokenXnId[%u], NotifyTokenXnId[%u]", ccuResSpaceTokenVar.Id(), notify.xntId);
         TransMem(
             instr++, ccuRepBufWrite->GetDst().addr.Id(), ccuRepBufWrite->GetDst().token.Id(),
-            ccuRepBufWrite->GetSrc().Id(), constValue2VarMap.at(dep.ccuResSpaceTokenInfo).Id(),
-            ccuRepBufWrite->GetLen().Id(), constValue2VarMap.at(channelId).Id(), notify, reduce, config,
-            ccuRepBufWrite->GetSem().Id(), ccuRepBufWrite->GetMask());
+            ccuRepBufWrite->GetSrc().Id(), ccuResSpaceTokenVar.Id(), ccuRepBufWrite->GetLen().Id(), channelIdVar.Id(),
+            notify, reduce, config, ccuRepBufWrite->GetSem().Id(), ccuRepBufWrite->GetMask());
 
         return HcclResult::HCCL_SUCCESS;
     }
@@ -515,14 +543,22 @@ namespace CcuRep {
             __func__, info));
 
         const auto& constValue2VarMap = ccuKernel->GetConstValue2VarMap();
+        Variable rmtSignalAddrVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, info.rmtSignalAddr, rmtSignalAddrVar));
+        Variable rmtTokenVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, info.rmtToken, rmtTokenVar));
+        Variable rmtVarAddrVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, info.rmtVarAddr, rmtVarAddrVar));
+        Variable channelIdVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, info.channelId, channelIdVar));
         CcuV2::TransMemNotifyInfo notify = {};
-        notify.xnId = constValue2VarMap.at(info.rmtSignalAddr).Id();
-        notify.xntId = constValue2VarMap.at(info.rmtToken).Id();
+        notify.xnId = rmtSignalAddrVar.Id();
+        notify.xntId = rmtTokenVar.Id();
         notify.value = ccuRepRemPostVar->GetMask();
 
         SyncWtX(
-            instr++, constValue2VarMap.at(info.rmtVarAddr).Id(), constValue2VarMap.at(info.rmtToken).Id(),
-            ccuRepRemPostVar->GetParam().Id(), constValue2VarMap.at(info.channelId).Id(), notify, 0, 0);
+            instr++, rmtVarAddrVar.Id(), rmtTokenVar.Id(), ccuRepRemPostVar->GetParam().Id(), channelIdVar.Id(), notify,
+            0, 0);
 
         return HcclResult::HCCL_SUCCESS;
     }
@@ -538,12 +574,18 @@ namespace CcuRep {
             ccuRepRemPostSem->GetChannel(), ccuRepRemPostSem->GetSemIndex(), std::nullopt, __func__, info));
 
         const auto& constValue2VarMap = ccuKernel->GetConstValue2VarMap();
+        Variable rmtSignalAddrVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, info.rmtSignalAddr, rmtSignalAddrVar));
+        Variable rmtTokenVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, info.rmtToken, rmtTokenVar));
+        Variable channelIdVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, info.channelId, channelIdVar));
         CcuV2::TransMemNotifyInfo notify = {};
-        notify.xnId = constValue2VarMap.at(info.rmtSignalAddr).Id();
-        notify.xntId = constValue2VarMap.at(info.rmtToken).Id();
+        notify.xnId = rmtSignalAddrVar.Id();
+        notify.xntId = rmtTokenVar.Id();
         notify.value = ccuRepRemPostSem->GetMask();
 
-        CcuV2::SyncWtX(instr++, notify, constValue2VarMap.at(info.channelId).Id(), 0, 0);
+        CcuV2::SyncWtX(instr++, notify, channelIdVar.Id(), 0, 0);
 
         return HcclResult::HCCL_SUCCESS;
     }
@@ -565,13 +607,19 @@ namespace CcuRep {
             // V2 中无其他读者)，StoreXToMem 随后读取该 XN 作为对端 cke 地址。
             CcuV2::AssignI(instr++, dep.commXn[2], ckeAddr);
             const auto& constValue2VarMap = ccuKernel->GetConstValue2VarMap();
+            Variable memTokenVar;
+            CHK_RET(GetConstValueVar(constValue2VarMap, dep.memTokenInfo, memTokenVar));
+            Variable ckeMaskVar;
+            CHK_RET(GetConstValueVar(constValue2VarMap, ccuRepRecordSharedNotify->GetMask(), ckeMaskVar));
+            Variable ckeMaskLenVar;
+            CHK_RET(GetConstValueVar(constValue2VarMap, CCU_RESOURCE_CKE_MASK_LENGTH, ckeMaskLenVar));
             CcuV2::CacheConfig cacheConfig{0x0, 0x0};
             CcuV2::StoreXToMem(
                 instr++,
-                dep.commXn[2],                                                  // 对端cke xn
-                constValue2VarMap.at(dep.memTokenInfo).Id(),                    // 对端cke xn token
-                constValue2VarMap.at(ccuRepRecordSharedNotify->GetMask()).Id(), // cke mask
-                constValue2VarMap.at(CCU_RESOURCE_CKE_MASK_LENGTH).Id(),        // cke mask，2字节
+                dep.commXn[2],      // 对端cke xn
+                memTokenVar.Id(),   // 对端cke xn token
+                ckeMaskVar.Id(),    // cke mask
+                ckeMaskLenVar.Id(), // cke mask，2字节
                 cacheConfig,
                 dep.commSignal, // store完成后同步的cke
                 1);             // store完成后同步的cke mask
@@ -1146,14 +1194,18 @@ namespace CcuRep {
         CHK_PTR_NULL(loadPtr);
         CHK_PTR_NULL(ccuKernel);
         const auto& constValue2VarMap = ccuKernel->GetConstValue2VarMap();
+        Variable addrVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, loadPtr->GetAddr(), addrVar));
+        Variable memTokenVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, dep.memTokenInfo, memTokenVar));
+        Variable xnSizeVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, CCU_RESOURCE_XN_PER_SIZE * loadPtr->GetNum(), xnSizeVar));
         CcuV2::CacheConfig cacheConfig{0x0, 0x0};
 
         // var寄存器的真实id在常量准备阶段（Register）无法获取，故不记录在常量表中，单独赋值处理
         CcuV2::LoadImdToXn(instr++, dep.commXn[0], loadPtr->GetVar().Id()); // dst xn id
         CcuV2::LoadXFromMem(
-            instr++, dep.commXn[0], constValue2VarMap.at(loadPtr->GetAddr()).Id(),
-            constValue2VarMap.at(dep.memTokenInfo).Id(),
-            constValue2VarMap.at(CCU_RESOURCE_XN_PER_SIZE * loadPtr->GetNum()).Id(), cacheConfig, dep.commSignal,
+            instr++, dep.commXn[0], addrVar.Id(), memTokenVar.Id(), xnSizeVar.Id(), cacheConfig, dep.commSignal,
             loadPtr->GetMask());
         CcuV2::SetCKE(instr++, 0, 0, dep.commSignal, loadPtr->GetMask(), 1);
 
@@ -1167,14 +1219,17 @@ namespace CcuRep {
         CHK_PTR_NULL(loadVarPtr);
         CHK_PTR_NULL(ccuKernel);
         const auto& constValue2VarMap = ccuKernel->GetConstValue2VarMap();
+        Variable memTokenVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, dep.memTokenInfo, memTokenVar));
+        Variable xnSizeVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, CCU_RESOURCE_XN_PER_SIZE * loadVarPtr->GetNum(), xnSizeVar));
         CcuV2::CacheConfig cacheConfig{0x0, 0x0};
 
         // var寄存器的真实id在常量准备阶段（Register）无法获取，故不记录在常量表中，单独赋值处理
         CcuV2::LoadImdToXn(instr++, dep.commXn[0], loadVarPtr->GetVar().Id()); // dst xn id
         CcuV2::LoadXFromMem(
-            instr++, dep.commXn[0], loadVarPtr->GetSrc().Id(), constValue2VarMap.at(dep.memTokenInfo).Id(),
-            constValue2VarMap.at(CCU_RESOURCE_XN_PER_SIZE * loadVarPtr->GetNum()).Id(), cacheConfig, dep.commSignal,
-            loadVarPtr->GetMask());
+            instr++, dep.commXn[0], loadVarPtr->GetSrc().Id(), memTokenVar.Id(), xnSizeVar.Id(), cacheConfig,
+            dep.commSignal, loadVarPtr->GetMask());
         CcuV2::SetCKE(instr++, 0, 0, dep.commSignal, loadVarPtr->GetMask(), 1);
         return HcclResult::HCCL_SUCCESS;
     }
@@ -1214,14 +1269,19 @@ namespace CcuRep {
         CHK_PTR_NULL(storePtr);
         CHK_PTR_NULL(ccuKernel);
         const auto& constValue2VarMap = ccuKernel->GetConstValue2VarMap();
+        Variable addrVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, storePtr->GetAddr(), addrVar));
+        Variable memTokenVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, dep.memTokenInfo, memTokenVar));
+        Variable xnSizeVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, CCU_RESOURCE_XN_PER_SIZE * storePtr->GetNum(), xnSizeVar));
         CcuV2::CacheConfig cacheConfig{0x0, 0x0};
 
         // var寄存器的真实id在常量准备阶段（Register）无法获取，故不记录在常量表中，单独赋值处理
         CcuV2::LoadImdToXn(instr++, dep.commXn[0], storePtr->GetVar().Id()); // src xn id
         CcuV2::StoreXToMem(
-            instr++, constValue2VarMap.at(storePtr->GetAddr()).Id(), constValue2VarMap.at(dep.memTokenInfo).Id(),
-            dep.commXn[0], constValue2VarMap.at(CCU_RESOURCE_XN_PER_SIZE * storePtr->GetNum()).Id(), cacheConfig,
-            dep.commSignal, storePtr->GetMask());
+            instr++, addrVar.Id(), memTokenVar.Id(), dep.commXn[0], xnSizeVar.Id(), cacheConfig, dep.commSignal,
+            storePtr->GetMask());
         CcuV2::SetCKE(instr++, 0, 0, dep.commSignal, storePtr->GetMask(), 1);
 
         return HcclResult::HCCL_SUCCESS;
@@ -1238,15 +1298,17 @@ namespace CcuRep {
         // var寄存器的真实id在常量准备阶段（Register）无法获取，故不记录在常量表中，单独赋值处理
         CcuV2::LoadImdToXn(instr++, dep.commXn[0], storeVarPtr->GetVar().Id());
         const auto& constValue2VarMap = ccuKernel->GetConstValue2VarMap();
+        Variable xnSizeVar;
+        CHK_RET(GetConstValueVar(constValue2VarMap, CCU_RESOURCE_XN_PER_SIZE * storeVarPtr->GetNum(), xnSizeVar));
         if (storeVarPtr->GetHscbFlag()) {
             CcuV2::HSCBStoreXToMem(
-                instr++, storeVarPtr->GetDst().Id(), dep.commXn[0],
-                constValue2VarMap.at(CCU_RESOURCE_XN_PER_SIZE * storeVarPtr->GetNum()).Id(), cacheConfig,
-                dep.commSignal, storeVarPtr->GetMask());
+                instr++, storeVarPtr->GetDst().Id(), dep.commXn[0], xnSizeVar.Id(), cacheConfig, dep.commSignal,
+                storeVarPtr->GetMask());
         } else {
+            Variable memTokenVar;
+            CHK_RET(GetConstValueVar(constValue2VarMap, dep.memTokenInfo, memTokenVar));
             CcuV2::StoreXToMem(
-                instr++, storeVarPtr->GetDst().Id(), constValue2VarMap.at(dep.memTokenInfo).Id(), dep.commXn[0],
-                constValue2VarMap.at(CCU_RESOURCE_XN_PER_SIZE * storeVarPtr->GetNum()).Id(), cacheConfig,
+                instr++, storeVarPtr->GetDst().Id(), memTokenVar.Id(), dep.commXn[0], xnSizeVar.Id(), cacheConfig,
                 dep.commSignal, storeVarPtr->GetMask());
         }
         CcuV2::SetCKE(instr++, 0, 0, dep.commSignal, storeVarPtr->GetMask(), 1);
@@ -1576,6 +1638,13 @@ namespace CcuRep {
             CcuV2::LoadImdToXn(instr++, loop.ctxIdVar.Id(), loop.executor.Id());
             curInstrId++;
             if (loop.layout == CcuRepLoopGroupBundle::Layout::Config) {
+                if (loop.config.iterNum == 0 || loop.config.iterNum > CCU_LOOP_ITER_NUM_MAX_V2) {
+                    HCCL_ERROR(
+                        "[CcuInsGeneratorV2::LoopConfigTranslate] loop iterNum[%lu] is out of range [1, %lu], "
+                        "executorId[%u].",
+                        loop.config.iterNum, CCU_LOOP_ITER_NUM_MAX_V2, static_cast<uint32_t>(loop.executor.Id()));
+                    return HcclResult::HCCL_E_PARA;
+                }
                 CcuV2::LoadImdToXn(instr++, loop.iterNumVar.Id(), loop.config.iterNum);
                 curInstrId++;
                 CcuV2::LoadImdToXn(instr++, loop.addrOffsetVar.Id(), loop.config.addrOffset);
@@ -1605,6 +1674,12 @@ namespace CcuRep {
     {
         loopGroupConfigId = bundlePtr->GetParallelVar().Id();
         if (isConfig) {
+            if (bundlePtr->GetTotalLoopNum() >= MAX_CONFIG_LOOPGROUP_LOOP_NUM_V2) {
+                HCCL_ERROR(
+                    "[CcuInsGeneratorV2::LoopGroupConfigTranslate] user-defined loop num[%lu] must be less than %lu.",
+                    bundlePtr->GetTotalLoopNum(), MAX_CONFIG_LOOPGROUP_LOOP_NUM_V2);
+                return HcclResult::HCCL_E_PARA;
+            }
             const auto& cfg = bundlePtr->GetConfig();
             uint64_t parallelImm
                 = GetParallelParamV2(cfg.cloneNum, bundlePtr->GetRepeatLoopIdx(), bundlePtr->GetTotalLoopNum());

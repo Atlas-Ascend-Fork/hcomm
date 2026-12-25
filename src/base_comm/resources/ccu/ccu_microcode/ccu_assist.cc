@@ -27,7 +27,7 @@ namespace CcuRep {
         return ((uint64_t(1) << (end - start + 1)) - uint64_t(1)) << start;
     }
 
-    constexpr uint64_t SetBits(uint16_t end) { return ((uint64_t(1) << (end + 1)) - uint64_t(1)); }
+    constexpr uint64_t SetBits(uint16_t end) { return (uint64_t(1) << end) - uint64_t(1); }
 
     uint64_t GetLoopParam(uint64_t loopCtxId, uint64_t gsaOffset, uint64_t loopIterNum)
     {

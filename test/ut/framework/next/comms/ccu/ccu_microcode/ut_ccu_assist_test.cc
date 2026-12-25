@@ -39,6 +39,15 @@ namespace CcuRep {
             EXPECT_EQ(result, 0);
         }
 
+        TEST_F(CcuAssistTest, GetLoopParam_IterNumAtLimit) { EXPECT_EQ(GetLoopParam(0, 0, 8191), 8191ULL); }
+
+        TEST_F(CcuAssistTest, GetLoopParam_IterNumOverLimit) { EXPECT_EQ(GetLoopParam(0, 0, 8192), 0ULL); }
+
+        TEST_F(CcuAssistTest, GetLoopParam_AddrOffsetOverLimit)
+        {
+            EXPECT_EQ(GetLoopParam(0, uint64_t(1) << 32, 0), 0ULL);
+        }
+
         TEST_F(CcuAssistTest, GetToken)
         {
             uint64_t tokenId = 10;
@@ -54,6 +63,48 @@ namespace CcuRep {
             uint64_t result = GetToken(0, 0, 0);
             EXPECT_EQ(result, 0);
         }
+
+        TEST_F(CcuAssistTest, GetToken_TokenIdAtLimit)
+        {
+            uint64_t tokenId = (uint64_t(1) << 20) - 1;
+            EXPECT_EQ(GetToken(tokenId, 0, 1), (tokenId << 32) | (uint64_t(1) << 52));
+        }
+
+        TEST_F(CcuAssistTest, GetToken_TokenIdOverLimit) { EXPECT_EQ(GetToken(uint64_t(1) << 20, 0, 0), 0ULL); }
+
+        TEST_F(CcuAssistTest, GetToken_TokenValueOverLimit) { EXPECT_EQ(GetToken(0, uint64_t(1) << 32, 0), 0ULL); }
+
+        TEST_F(CcuAssistTest, GetParallelParam_AllFieldsAtLimit)
+        {
+            uint64_t expected = (uint64_t(127) << 55) | (uint64_t(127) << 48) | (uint64_t(127) << 41);
+            EXPECT_EQ(GetParallelParam(127, 127, 127), expected);
+        }
+
+        TEST_F(CcuAssistTest, GetParallelParam_LoopNumOverLimit) { EXPECT_EQ(GetParallelParam(0, 0, 128), 0ULL); }
+
+        TEST_F(CcuAssistTest, GetParallelParam_RepeatLoopIndexOverLimit)
+        {
+            EXPECT_EQ(GetParallelParam(0, 128, 0), 0ULL);
+        }
+
+        TEST_F(CcuAssistTest, GetParallelParamV2_AllFieldsAtLimit)
+        {
+            uint64_t expected = (uint64_t(511) << 19) | (uint64_t(511) << 10) | 1023ULL;
+            EXPECT_EQ(GetParallelParamV2(511, 511, 1023), expected);
+        }
+
+        TEST_F(CcuAssistTest, GetParallelParamV2_LoopNumOverLimit) { EXPECT_EQ(GetParallelParamV2(0, 0, 1024), 0ULL); }
+
+        TEST_F(CcuAssistTest, GetOffsetParam_AllFieldsAtLimit)
+        {
+            uint64_t addrOffset = (uint64_t(1) << 32) - 1;
+            uint64_t expected = (addrOffset << 21) | (uint64_t(2047) << 10) | 1023ULL;
+            EXPECT_EQ(GetOffsetParam(addrOffset, 2047, 1023), expected);
+        }
+
+        TEST_F(CcuAssistTest, GetOffsetParam_EventOffsetOverLimit) { EXPECT_EQ(GetOffsetParam(0, 0, 1024), 0ULL); }
+
+        TEST_F(CcuAssistTest, GetOffsetParam_CcuBufferOffsetOverLimit) { EXPECT_EQ(GetOffsetParam(0, 2048, 0), 0ULL); }
 
         TEST_F(CcuAssistTest, GetCcuReduceType_SUM)
         {
