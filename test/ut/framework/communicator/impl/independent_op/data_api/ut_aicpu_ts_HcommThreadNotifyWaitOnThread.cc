@@ -50,14 +50,6 @@ TEST_F(UtAicpuTsHcommThreadNotifyWaitOnThread, Ut_HcommThreadNotifyWaitOnThread_
 
 TEST_F(
     UtAicpuTsHcommThreadNotifyWaitOnThread,
-    Ut_HcommThreadNotifyWaitOnThread_When_Thread_IsNull_Expect_ReturnIsHCCL_E_PTR)
-{
-    res = HcommThreadNotifyWaitOnThread(0, notifyIdx, timeOut);
-    EXPECT_EQ(res, HCCL_E_PTR);
-}
-
-TEST_F(
-    UtAicpuTsHcommThreadNotifyWaitOnThread,
     Ut_HcommThreadNotifyWaitOnThread_When_DispatcherCtxNotBound_Expect_ReturnIsHCCL_E_PTR)
 {
     GlobalMockObject::verify();

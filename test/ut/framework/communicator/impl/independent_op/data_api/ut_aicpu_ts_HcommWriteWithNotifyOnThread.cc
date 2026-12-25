@@ -53,13 +53,6 @@ TEST_F(UtAicpuTsHcommWriteWithNotifyOnThread, Ut_HcommWriteWithNotifyOnThread_Wh
 }
 
 TEST_F(
-    UtAicpuTsHcommWriteWithNotifyOnThread, Ut_HcommWriteWithNotifyOnThread_When_Thread_IsNull_Expect_ReturnIsHCCL_E_PTR)
-{
-    res = HcommWriteWithNotifyOnThread(0, channel, dst, src, len, notifyIdx);
-    EXPECT_EQ(res, HCCL_E_PTR);
-}
-
-TEST_F(
     UtAicpuTsHcommWriteWithNotifyOnThread,
     Ut_HcommWriteWithNotifyOnThread_When_Channel_IsNull_Expect_ReturnIsHCCL_E_PTR)
 {

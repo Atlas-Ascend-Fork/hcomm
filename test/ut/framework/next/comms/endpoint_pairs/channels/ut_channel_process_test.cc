@@ -1578,18 +1578,6 @@ TEST_F(TestChannelProcess, Ut_UnwrapChannelHandle_When_ChannelEntity_UnwrapCompa
     EXPECT_EQ(handle, static_cast<ChannelHandle>(0x1234));
 }
 
-// --- UnwrapChannelHandle: AICPU ChannelEntity 兼容句柄缺失时报错 ---
-TEST_F(TestChannelProcess, Ut_UnwrapChannelHandle_When_ChannelEntityCompatHandleNull_Return_E_INTERNAL)
-{
-    ChannelEntity entity{};
-    entity.abiHeader.version = HCOMM_CHANNEL_ENTITY_VERSION;
-    entity.abiHeader.magicWord = HCOMM_CHANNEL_ENTITY_MAGIC_WORD;
-    entity.abiHeader.size = sizeof(ChannelEntity);
-
-    ChannelHandle handle = reinterpret_cast<ChannelHandle>(&entity);
-    EXPECT_EQ(hcomm::UnwrapChannelHandle(handle), HCCL_E_INTERNAL);
-}
-
 // --- UnwrapChannelHandle: upstream ctx 句柄解包为 device transport 句柄 ---
 TEST_F(TestChannelProcess, Ut_UnwrapChannelHandle_When_LegacyCtx_UnwrapDeviceHandle)
 {

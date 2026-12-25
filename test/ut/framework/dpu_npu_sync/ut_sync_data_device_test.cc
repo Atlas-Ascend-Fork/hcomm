@@ -15,6 +15,7 @@
 #include <thread>
 #include "thread.h"
 #include "aicpu_ts_thread.h"
+#include "thread_entity_test_utils.h"
 
 using namespace hccl;
 
@@ -154,13 +155,6 @@ TEST_F(SyncDataDeviceTest, ut_HcommWaitResponse_When_Normal_Expect_ReturnIsHCCL_
     devShmem = nullptr;
 }
 
-TEST_F(SyncDataDeviceTest, ut_HcommThreadSynchronize_When_ThreadIsNull_Expect_ReturnIsHCCL_E_PTR)
-{
-    ThreadHandle thread = 0;
-    int32_t ret = HcommThreadSynchronize(thread);
-    EXPECT_EQ(ret, HCCL_E_PTR);
-}
-
 TEST_F(SyncDataDeviceTest, ut_HcommThreadSynchronize_When_ThreadIsValid_Expect_ReturnIsHCCL_SUCCESS)
 {
     hccl::AicpuTsThread* aicpuTsThreadPtr = new (std::nothrow) FakeA5AicpuTsThread();
@@ -175,7 +169,8 @@ TEST_F(SyncDataDeviceTest, ut_HcommThreadSynchronize_When_ThreadIsValid_Expect_R
             return HCCL_SUCCESS;
         }));
 
-    ThreadHandle thread = reinterpret_cast<ThreadHandle>(aicpuTsThreadPtr);
+    HcommThreadEntity entity = MakeTestThreadEntity(*aicpuTsThreadPtr);
+    ThreadHandle thread = reinterpret_cast<ThreadHandle>(&entity);
     int32_t ret = HcommThreadSynchronize(thread);
 
     EXPECT_EQ(ret, HCCL_SUCCESS);
@@ -193,7 +188,8 @@ TEST_F(SyncDataDeviceTest, ut_HcommThreadSynchronize_When_ExceptionState_Expect_
 
     aicpuTsThreadPtr->SetStatus(ThreadStatus::THREAD_EXCEPTION);
 
-    ThreadHandle thread = reinterpret_cast<ThreadHandle>(aicpuTsThreadPtr);
+    HcommThreadEntity entity = MakeTestThreadEntity(*aicpuTsThreadPtr);
+    ThreadHandle thread = reinterpret_cast<ThreadHandle>(&entity);
     int32_t ret = HcommThreadSynchronize(thread);
 
     EXPECT_EQ(ret, HCCL_E_INTERNAL);
@@ -220,7 +216,8 @@ TEST_F(SyncDataDeviceTest, ut_HcommThreadSynchronize_When_ExceptionSetDuringPoll
             return HCCL_SUCCESS;
         }));
 
-    ThreadHandle thread = reinterpret_cast<ThreadHandle>(aicpuTsThreadPtr);
+    HcommThreadEntity entity = MakeTestThreadEntity(*aicpuTsThreadPtr);
+    ThreadHandle thread = reinterpret_cast<ThreadHandle>(&entity);
     int32_t ret = HcommThreadSynchronize(thread);
 
     EXPECT_EQ(ret, HCCL_E_INTERNAL);

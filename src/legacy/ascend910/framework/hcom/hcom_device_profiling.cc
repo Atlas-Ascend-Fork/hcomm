@@ -34,7 +34,8 @@ extern HcclResult HcommProfilingInit(ThreadHandle* threads, u32 threadNum)
     }
     for (u32 i = 0; i < threadNum; i++) {
         ThreadHandle thread = threads[i];
-        CHK_RET(UnwrapThreadHandle(thread));
+        CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+        thread = *ReinterpretAs<ThreadHandle*>(thread + hccl::COMPAT_THREAD_OFFSET);
         Stream* stream = GetStream(thread);
         CHK_PTR_NULL(stream);
         HcclSqeContext* sqeContext = stream->GetSqeContextPtr();
@@ -53,7 +54,8 @@ extern HcclResult HcommProfilingInit(ThreadHandle* threads, u32 threadNum)
 extern HcclResult HcommProfilingReportMainStreamAndFirstTask(ThreadHandle thread)
 {
 #ifdef CCL_KERNEL_AICPU
-    CHK_RET(UnwrapThreadHandle(thread));
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    thread = *ReinterpretAs<ThreadHandle*>(thread + hccl::COMPAT_THREAD_OFFSET);
     bool profL0Open = dfx::ProfilingManager::IsProfL0On();
     bool profL1Open = dfx::ProfilingManager::IsProfL1On();
     HCCL_DEBUG("[%s] profL0Open:%d, profL1Open:%d", __func__, profL0Open, profL1Open);
@@ -81,7 +83,8 @@ extern HcclResult HcommProfilingReportMainStreamAndFirstTask(ThreadHandle thread
 extern HcclResult HcommProfilingReportMainStreamAndLastTask(ThreadHandle thread)
 {
 #ifdef CCL_KERNEL_AICPU
-    CHK_RET(UnwrapThreadHandle(thread));
+    CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+    thread = *ReinterpretAs<ThreadHandle*>(thread + hccl::COMPAT_THREAD_OFFSET);
     Stream* stream = GetStream(thread);
     CHK_PTR_NULL(stream);
     HcclSqeContext* sqeContext = stream->GetSqeContextPtr();
@@ -136,7 +139,8 @@ extern HcclResult HcommProfilingEnd(ThreadHandle* threads, u32 threadNum)
     if (dfx::ProfilingManager::GetProfL1State()) {
         for (u32 i = 0; i < threadNum; i++) {
             ThreadHandle thread = threads[i];
-            CHK_RET(UnwrapThreadHandle(thread));
+            CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+            thread = *ReinterpretAs<ThreadHandle*>(thread + hccl::COMPAT_THREAD_OFFSET);
             Stream* stream = GetStream(thread);
             CHK_PTR_NULL(stream);
             HCCL_DEBUG("[%s] thread id = [%u]", __func__, stream->id());
@@ -146,7 +150,8 @@ extern HcclResult HcommProfilingEnd(ThreadHandle* threads, u32 threadNum)
 
     for (u32 i = 0; i < threadNum; i++) {
         ThreadHandle thread = threads[i];
-        CHK_RET(UnwrapThreadHandle(thread));
+        CHK_PTR_NULL(ReinterpretAs<void*>(thread));
+        thread = *ReinterpretAs<ThreadHandle*>(thread + hccl::COMPAT_THREAD_OFFSET);
         Stream* stream = GetStream(thread);
         CHK_PTR_NULL(stream);
         HCCL_DEBUG("[%s] thread id = [%u]", __func__, stream->id());

@@ -54,43 +54,31 @@ protected:
     ThreadHandle wrappedHandle_{};
 };
 
-TEST_F(A3ThreadProfilingTest, WrappedAndRawHandlesSupportProfiling)
+TEST_F(A3ThreadProfilingTest, EntityHandleSupportsProfiling)
 {
     MOCKER(dfx::ProfilingManager::ReportMainStreamTask)
-        .expects(exactly(2))
+        .expects(once())
         .with(mockcpp::any(), eq(uint16_t{9}), eq(uint16_t{0}))
         .will(returnValue(HCCL_SUCCESS));
     MOCKER(dfx::ProfilingManager::ReportMainStreamTask)
-        .expects(exactly(2))
+        .expects(once())
         .with(mockcpp::any(), eq(uint16_t{8}), eq(uint16_t{1}))
         .will(returnValue(HCCL_SUCCESS));
-    MOCKER(dfx::ProfilingManager::UpdateStartReportSqeIdx).expects(exactly(4)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(dfx::ProfilingManager::UpdateStartReportSqeIdx).expects(exactly(2)).will(returnValue(HCCL_SUCCESS));
     MOCKER(dfx::ProfilingManager::ReportTaskInfo)
-        .expects(exactly(2))
+        .expects(once())
         .with(mockcpp::any(), eq(static_cast<void*>(sqeContext_.get())))
         .will(returnValue(HCCL_SUCCESS));
 
-    for (ThreadHandle handle : {wrappedHandle_, rawHandle_}) {
-        EXPECT_EQ(HcommProfilingReportMainStreamAndFirstTask(handle), HCCL_SUCCESS);
-        EXPECT_EQ(HcommProfilingReportMainStreamAndLastTask(handle), HCCL_SUCCESS);
-    }
-    ThreadHandle handles[] = {wrappedHandle_, rawHandle_};
-    EXPECT_EQ(HcommProfilingInit(handles, 2), HCCL_SUCCESS);
+    EXPECT_EQ(HcommProfilingReportMainStreamAndFirstTask(wrappedHandle_), HCCL_SUCCESS);
+    EXPECT_EQ(HcommProfilingReportMainStreamAndLastTask(wrappedHandle_), HCCL_SUCCESS);
+    ThreadHandle handles[] = {wrappedHandle_};
+    EXPECT_EQ(HcommProfilingInit(handles, 1), HCCL_SUCCESS);
     EXPECT_EQ(handles[0], wrappedHandle_);
-    EXPECT_EQ(handles[1], rawHandle_);
-    EXPECT_EQ(HcommProfilingEnd(handles, 2), HCCL_SUCCESS);
+    EXPECT_EQ(HcommProfilingEnd(handles, 1), HCCL_SUCCESS);
     EXPECT_EQ(handles[0], wrappedHandle_);
-    EXPECT_EQ(handles[1], rawHandle_);
     EXPECT_EQ(entity_.compatThreadHandle, rawHandle_);
     EXPECT_EQ(entity_.sqContextAddr, nullptr);
 }
 
-TEST_F(A3ThreadProfilingTest, RejectsUninitializedWrapperBeforeAccessingThread)
-{
-    entity_.compatThreadHandle = 0;
-    EXPECT_EQ(HcommProfilingReportMainStreamAndFirstTask(wrappedHandle_), HCCL_E_INTERNAL);
-    EXPECT_EQ(HcommProfilingReportMainStreamAndLastTask(wrappedHandle_), HCCL_E_INTERNAL);
-    EXPECT_EQ(HcommProfilingEnd(&wrappedHandle_, 1), HCCL_E_INTERNAL);
-    EXPECT_EQ(HcommProfilingInit(&wrappedHandle_, 1), HCCL_E_INTERNAL);
-}
 } // namespace

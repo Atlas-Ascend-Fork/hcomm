@@ -35,8 +35,10 @@ struct HcommAicpuChannelCtx {
 /**
  * @brief 把 AICPU ctx / ChannelEntity 句柄解包为下层 device 句柄；原始句柄原样返回。
  * @param[in,out] handle 待解包的通道句柄
- * @return HCCL_SUCCESS 表示解包完成或无需解包；HCCL_E_PTR/HCCL_E_INTERNAL 表示入参或 ABI 非法
+ * @return HCCL_SUCCESS 表示解包完成或无需解包；HCCL_E_PTR 表示入参为空，
+ *         HCCL_E_INTERNAL 仅在 ctx 分支的 ABI 或 deviceChannel 非法时返回
  * @note 边界头不打日志，错误由调用方打印，避免边界头反向依赖 legacy 日志头。
+ *       ChannelEntity 的 ABI 与兼容句柄在构建期已校验，此处不再重复检查。
  */
 inline HcclResult UnwrapChannelHandle(ChannelHandle& handle)
 {
@@ -61,12 +63,6 @@ inline HcclResult UnwrapChannelHandle(ChannelHandle& handle)
         return HCCL_SUCCESS;
     }
 
-    if (entity->abiHeader.version != HCOMM_CHANNEL_ENTITY_VERSION || entity->abiHeader.size < sizeof(ChannelEntity)) {
-        return HCCL_E_INTERNAL;
-    }
-    if (entity->compatChannelHandle == 0) {
-        return HCCL_E_INTERNAL;
-    }
     handle = entity->compatChannelHandle;
     return HCCL_SUCCESS;
 }

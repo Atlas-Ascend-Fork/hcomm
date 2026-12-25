@@ -184,6 +184,7 @@ HcclResult HcommProfilingReportKernelStartTask(uint64_t thread, const char* grou
     CollCommAicpu* currentComm = CollCommAicpuMgr::GetInstance().GetCurrentComm();
     CHK_PTR_NULL(currentComm);
     CHK_RET(static_cast<HcclResult>(HcommThreadUnwrapHandle(&thread)));
+    CHK_PRT_RET(thread == 0, HCCL_ERROR("[%s] thread entity is not initialized", __func__), HCCL_E_INTERNAL);
     CHK_RET(currentComm->UpdateTask());
     void* streamLitePtr = nullptr;
     CHK_RET(static_cast<HcclResult>(HcommThreadGetStreamLite(thread, &streamLitePtr)));
@@ -214,6 +215,7 @@ HcclResult HcommProfilingReportKernelEndTask(uint64_t thread, const char* groupn
     }
 
     CHK_RET(static_cast<HcclResult>(HcommThreadUnwrapHandle(&thread)));
+    CHK_PRT_RET(thread == 0, HCCL_ERROR("[%s] thread entity is not initialized", __func__), HCCL_E_INTERNAL);
     void* streamLitePtr = nullptr;
     CHK_PRT_RET(
         HcommThreadGetStreamLite(thread, &streamLitePtr) != HCOMM_SUCCESS || streamLitePtr == nullptr,

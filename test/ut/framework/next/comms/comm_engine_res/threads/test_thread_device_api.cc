@@ -59,14 +59,13 @@ private:
 
 // 参数校验（device 分支）：空指针/空句柄
 // handle==0 经 GetThreadByHandle 校验返回 HCOMM_E_PARA；Destroy 的 handle==0 统一为 HCOMM_E_PARA；
-// 出参为 null 经 CHK_PTR_NULL 返回 HCCL_E_PTR（==HCOMM_E_PTR）；UnwrapHandle/CreateAicpu 各自独立校验仍返回 HCOMM_E_PTR
+// 出参为 null 经 CHK_PTR_NULL 返回 HCCL_E_PTR（==HCOMM_E_PTR）；CreateAicpu 独立校验仍返回 HCOMM_E_PTR。
+// UnwrapHandle 的入参要求是有效实体地址，不再覆盖 0 句柄。
 TEST_F(ThreadDeviceApiTest, ParamChecks_NullArgs_Expect_ErrorCode)
 {
     EXPECT_EQ(HcommThreadCreateAicpu(nullptr, 0, nullptr), static_cast<HcommResult>(HCOMM_E_PTR));
     EXPECT_EQ(HcommThreadCreateAicpu("t", 1, nullptr), static_cast<HcommResult>(HCOMM_E_PTR));
-    ThreadHandle nullHandle = 0;
     EXPECT_EQ(HcommThreadUnwrapHandle(nullptr), HCOMM_E_PTR);
-    EXPECT_EQ(HcommThreadUnwrapHandle(&nullHandle), HCOMM_E_PTR);
     void* streamLite = nullptr;
     EXPECT_EQ(HcommThreadGetStreamLite(0, &streamLite), static_cast<HcommResult>(HCOMM_E_PARA));
     EXPECT_EQ(HcommThreadGetStreamLite(0, nullptr), static_cast<HcommResult>(HCOMM_E_PTR));
@@ -182,20 +181,16 @@ TEST_F(ThreadDeviceApiTest, UnwrappedEntityQueriesRegisteredThread)
     EXPECT_EQ(HcommThreadDestroy(rawHandle), HCOMM_E_NOT_FOUND);
 }
 
-TEST_F(ThreadDeviceApiTest, UnwrapRejectsInvalidAndUninitializedEntity)
+TEST_F(ThreadDeviceApiTest, UnwrapReturnsZeroForUninitializedEntity)
 {
     HcommThreadEntity entity{};
     entity.abiHeader = {HCOMM_THREAD_ENTITY_VERSION, HCOMM_THREAD_ENTITY_MAGIC_WORD, sizeof(HcommThreadEntity), 0};
     ThreadHandle handle = reinterpret_cast<ThreadHandle>(&entity);
-    EXPECT_EQ(HcommThreadUnwrapHandle(&handle), HCOMM_E_INTERNAL);
-    entity.abiHeader.version = HCOMM_THREAD_ENTITY_VERSION + 1;
-    EXPECT_EQ(HcommThreadUnwrapHandle(&handle), HCOMM_E_PARA);
-    entity.abiHeader.version = HCOMM_THREAD_ENTITY_VERSION;
-    entity.abiHeader.size = sizeof(HcommThreadEntity) - 1;
-    EXPECT_EQ(HcommThreadUnwrapHandle(&handle), HCOMM_E_PARA);
+    ASSERT_EQ(HcommThreadUnwrapHandle(&handle), HCOMM_SUCCESS);
+    EXPECT_EQ(handle, 0U);
 }
 
-TEST_F(ThreadDeviceApiTest, GeFakeRawHandleSurvivesUnwrap)
+TEST_F(ThreadDeviceApiTest, GeFakeThreadCanBeQueriedAfterUnwrapWithoutAbiHeader)
 {
     hccl::AicpuTsThread mockThread{std::string()};
     MOCKER_CPP_VIRTUAL(mockThread, &hccl::AicpuTsThread::Init)
@@ -206,7 +201,9 @@ TEST_F(ThreadDeviceApiTest, GeFakeRawHandleSurvivesUnwrap)
         }));
     ThreadHandle rawHandle = 0;
     ASSERT_EQ(HcommThreadCreateAicpu("t", 1, &rawHandle), HCOMM_SUCCESS);
-    ThreadHandle resolved = rawHandle;
+    HcommThreadEntity entity{};
+    entity.compatThreadHandle = rawHandle;
+    ThreadHandle resolved = reinterpret_cast<ThreadHandle>(&entity);
     ASSERT_EQ(HcommThreadUnwrapHandle(&resolved), HCOMM_SUCCESS);
     EXPECT_EQ(resolved, rawHandle);
     bool isFake = false;

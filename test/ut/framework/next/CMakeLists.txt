@@ -296,6 +296,8 @@ add_executable(hccl_utest_thread_device
     main.cc
     hccl_api_base_test.cc
     comms/comm_engine_res/threads/test_thread_device_api.cc
+    coll_comms/api_c_adpt/ut_dev_coll_comm_c_adpt.cc
+    ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/api_c_adpt/dev/dev_coll_comm_c_adpt.cc
     ${HCCL_CODE_ROOT}/src/base_comm/resources/comm_engine_res/threads/thread.cc
     ${HCCL_CODE_ROOT}/src/legacy/ascend950/unified_platform/resource/stream/aicpu/rtsq_base.cc
     ${HCCL_CODE_ROOT}/src/legacy/ascend950/unified_platform/resource/stream/aicpu/rtsq_a5.cc

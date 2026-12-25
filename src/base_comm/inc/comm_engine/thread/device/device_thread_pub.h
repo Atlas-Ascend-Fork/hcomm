@@ -68,8 +68,8 @@ HcommResult HcommThreadReset(ThreadHandle handle);
 HcommResult HcommThreadSetNsStatus(ThreadHandle handle, HcommThreadStatus status);
 
 /**
- * @brief Unwrap a device ThreadEntity handle in place; raw thread handles are preserved.
- * @param[in,out] handle thread handle to unwrap; must refer to a live ThreadEntity or Thread object
+ * @brief Replace a device HcommThreadEntity handle with its underlying Thread handle.
+ * @param[in,out] handle must refer to a live HcommThreadEntity on input. The caller must check for zero on output.
  * @return HcommResult HCOMM_SUCCESS on success, error code otherwise
  */
 HcommResult HcommThreadUnwrapHandle(ThreadHandle* handle);

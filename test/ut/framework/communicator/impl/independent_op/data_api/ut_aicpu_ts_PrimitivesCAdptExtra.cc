@@ -55,16 +55,12 @@ protected:
     uint64_t dataBuffer[2] = {0, 1};
 };
 
-// channel 为空 / thread 为空 / 数据类型不支持 reduce / thread 上没有 stream
+// channel 为空 / 数据类型不支持 reduce / thread 上没有 stream
 TEST_F(UtAicpuTsPrimitivesCAdptExtra, Ut_CommWriteReduceWithNotify_When_ArgsInvalid_Expect_ErrCode)
 {
     EXPECT_EQ(
         CommWriteReduceWithNotify(
             thread, 0, &dataBuffer[0], &dataBuffer[1], 1, HCOMM_DATA_TYPE_FP32, HCOMM_REDUCE_SUM, 0),
-        HCCL_E_PTR);
-    EXPECT_EQ(
-        CommWriteReduceWithNotify(
-            0, channel, &dataBuffer[0], &dataBuffer[1], 1, HCOMM_DATA_TYPE_FP32, HCOMM_REDUCE_SUM, 0),
         HCCL_E_PTR);
     EXPECT_EQ(
         CommWriteReduceWithNotify(
@@ -76,14 +72,11 @@ TEST_F(UtAicpuTsPrimitivesCAdptExtra, Ut_CommWriteReduceWithNotify_When_ArgsInva
         HCCL_E_PTR);
 }
 
-// WriteNbi / WriteWithNotifyNbi：thread 为空，以及 A5 线程只支持设备侧实现
+// WriteNbi / WriteWithNotifyNbi：A5 线程只支持设备侧实现
 TEST_F(UtAicpuTsPrimitivesCAdptExtra, Ut_WriteNbiOnThreadApis_When_ThreadNullOrA5_Expect_ErrCode)
 {
-    EXPECT_EQ(HcommWriteNbiOnThread(0, channel, &dataBuffer[0], &dataBuffer[1], sizeof(dataBuffer)), HCCL_E_PTR);
     EXPECT_EQ(
         HcommWriteNbiOnThread(thread, channel, &dataBuffer[0], &dataBuffer[1], sizeof(dataBuffer)), HCCL_E_NOT_SUPPORT);
-    EXPECT_EQ(
-        HcommWriteWithNotifyNbiOnThread(0, channel, &dataBuffer[0], &dataBuffer[1], sizeof(dataBuffer), 0), HCCL_E_PTR);
     EXPECT_EQ(
         HcommWriteWithNotifyNbiOnThread(thread, channel, &dataBuffer[0], &dataBuffer[1], sizeof(dataBuffer), 0),
         HCCL_E_NOT_SUPPORT);
@@ -96,18 +89,18 @@ TEST_F(UtAicpuTsPrimitivesCAdptExtra, Ut_CommFence_When_ArgsInvalid_Expect_Ptr)
     EXPECT_EQ(CommFence(thread, channel), HCCL_E_PTR);
 }
 
-// Dfx 注册类接口：句柄为空报参数错误，正常句柄注册成功
+// Dfx 注册类接口：channel 句柄为空报参数错误，正常句柄注册成功
 TEST_F(UtAicpuTsPrimitivesCAdptExtra, Ut_RegisterDfxApis_When_NullOrNormal_Expect_Return)
 {
     EXPECT_EQ(HcommChannelRegisterDfx(0, taskInfoCallback), HCCL_E_PTR);
     EXPECT_EQ(HcommChannelRegisterDfx(channel, taskInfoCallback), HCCL_SUCCESS);
-    EXPECT_EQ(HcommThreadRegisterDfx(0, taskInfoCallback), HCCL_E_PTR);
-    EXPECT_EQ(HcommThreadRegisterDfx(thread, taskInfoCallback), HCCL_SUCCESS);
-    EXPECT_EQ(HcommThreadRegisterCheckExecStatus(thread, execStatusCallback), HCCL_SUCCESS);
-    EXPECT_EQ(HcommNewThreadRegisterDfx(thread, [](Hccl::TaskInfoCircularQueue*) {}), HCCL_SUCCESS);
+    const ThreadHandle rawThread = threadEntity.compatThreadHandle;
+    EXPECT_EQ(HcommThreadRegisterDfx(rawThread, taskInfoCallback), HCCL_SUCCESS);
+    EXPECT_EQ(HcommThreadRegisterCheckExecStatus(rawThread, execStatusCallback), HCCL_SUCCESS);
+    EXPECT_EQ(HcommNewThreadRegisterDfx(rawThread, [](Hccl::TaskInfoCircularQueue*) {}), HCCL_SUCCESS);
     EXPECT_EQ(
         HcommNewThreadRegisterGetLatestDfxOpInfo(
-            thread,
+            rawThread,
             []() {
                 return static_cast<const void*>(nullptr);
             }),

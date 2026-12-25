@@ -97,25 +97,22 @@ public:
     mutable uint32_t dispatchCount{0};
 };
 
-TEST_F(UtLaunchContext, BatchLaunchAndDispatchPreserveWrappedAndRawHandles)
+TEST_F(UtLaunchContext, BatchLaunchAndDispatchUseResolvedThreads)
 {
     // CommTaskLaunch/DispatchAllStreams 内部按全局芯片类型走 A5(LaunchTask)/A3(stream) 分支，
     // 未 mock 时 hrtGetDeviceType 取数失败会落入 A3 分支导致用例失败。
     MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
     CountingCtxThread first;
     CountingCtxThread second;
-    HcommThreadEntity ctx{};
-    ctx.abiHeader = {HCOMM_THREAD_ENTITY_VERSION, HCOMM_THREAD_ENTITY_MAGIC_WORD, sizeof(HcommThreadEntity), 0};
-    ctx.compatThreadHandle = reinterpret_cast<ThreadHandle>(&first);
-    const ThreadHandle ctxHandle = reinterpret_cast<ThreadHandle>(&ctx);
-    const ThreadHandle rawHandle = reinterpret_cast<ThreadHandle>(&second);
-    ThreadHandle handles[]{ctxHandle, rawHandle};
+    const ThreadHandle firstHandle = reinterpret_cast<ThreadHandle>(&first);
+    const ThreadHandle secondHandle = reinterpret_cast<ThreadHandle>(&second);
+    ThreadHandle handles[]{firstHandle, secondHandle};
     EXPECT_EQ(CommTaskLaunch(handles, 2), HCCL_SUCCESS);
     EXPECT_EQ(DispatchAllStreams(handles, 2), HCCL_SUCCESS);
     EXPECT_EQ(first.launchCount, 1);
     EXPECT_EQ(second.launchCount, 1);
     EXPECT_EQ(first.dispatchCount, 1);
     EXPECT_EQ(second.dispatchCount, 1);
-    EXPECT_EQ(handles[0], ctxHandle);
-    EXPECT_EQ(handles[1], rawHandle);
+    EXPECT_EQ(handles[0], firstHandle);
+    EXPECT_EQ(handles[1], secondHandle);
 }

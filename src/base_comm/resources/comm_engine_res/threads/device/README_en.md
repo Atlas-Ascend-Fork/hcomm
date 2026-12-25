@@ -34,7 +34,7 @@ device/
 ├── cpu_device_queue_namecard_restore_kernel.cc # Namecard delivery implementation: validates SQ/CQ descriptors, backfills entity by handle
 ├── cpu_device_notify_addr_update_kernel.h      # Notify address update kernel entry declaration (RunCpuThreadNotifyAddrUpdate)
 ├── cpu_device_notify_addr_update_kernel.cc     # Notify address update implementation: backfills entity notify addressing by handle
-└── thread_entity_utils.h                       # ThreadEntity unwrapping and ABI validation (magic/version/size)
+└── thread_entity_utils.h                       # ThreadEntity unwrapping (reads compatThreadHandle via offsetof)
 ```
 
 **Directory features**:
@@ -124,7 +124,7 @@ Declared in `comm_engine/thread/device/device_thread_pub.h`, implemented in `thr
 |-----------|-------------|
 | `HcommResult HcommThreadCreateAicpu(const char* uniqueId, size_t uniqueIdLen, ThreadHandle* handle)` | Creates and initializes an AICPU thread, registers it in the global thread table, and returns the handle. Null `uniqueId`/`handle` returns `HCOMM_E_PTR`; a thread `Init` failure propagates its return code. |
 | `HcommResult HcommThreadFillEntityRtsq(ThreadHandle handle, HcommThreadEntity* entity)` | Refreshes the RTSQ runtime snapshot in a preallocated `ThreadEntity`. Null `entity` returns `HCOMM_E_PTR`; `handle==0` returns `HCOMM_E_PARA`; unregistered handle returns `HCOMM_E_NOT_FOUND`; non-`AicpuTsThread` handle type returns `HCOMM_E_PTR`. |
-| `HcommResult HcommThreadUnwrapHandle(ThreadHandle* handle)` | Unwraps a device `ThreadEntity` handle in place; null `handle` returns `HCOMM_E_PTR`; ABI mismatch returns `HCOMM_E_PARA`/`HCOMM_E_INTERNAL`. |
+| `HcommResult HcommThreadUnwrapHandle(ThreadHandle* handle)` | Unwraps the handle in place to `compatThreadHandle`. The caller checks for a zero result. A null `handle` returns `HCOMM_E_PTR`; the input must be a valid entity address because unwrapping dereferences it (a zero handle is not intercepted). |
 | `HcommResult HcommThreadGetStreamLite(ThreadHandle handle, void** streamLite)` | Queries the `StreamLite` pointer associated with a thread. Null `streamLite` out-param returns `HCOMM_E_PTR`; `handle==0` returns `HCOMM_E_PARA`; unregistered handle returns `HCOMM_E_NOT_FOUND`; null `StreamLite` returns `HCOMM_E_PTR`. |
 | `HcommResult HcommThreadIsFakeDeviceRes(ThreadHandle handle, bool* isFake)` | Queries whether a thread is a GE-exported stub thread. Null `isFake` out-param returns `HCOMM_E_PTR`; `handle==0` returns `HCOMM_E_PARA`; unregistered handle returns `HCOMM_E_NOT_FOUND`. |
 | `HcommResult HcommThreadSetStatus(ThreadHandle handle, ThreadStatus status)` | Sets the AICPU TS thread status (taskexception sets `THREAD_EXCEPTION` on detecting an error CQE; one-way, no reset path). `handle==0` returns `HCOMM_E_PARA`; unregistered handle returns `HCOMM_E_NOT_FOUND`; non-`AicpuTsThread` handle type returns `HCOMM_E_PTR`. |

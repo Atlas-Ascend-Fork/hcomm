@@ -50,12 +50,6 @@ TEST_F(UtAicpuTsHcommReadReduceOnThread, Ut_HcommReadReduceOnThread_When_Normal_
     EXPECT_EQ(res, HCCL_SUCCESS);
 }
 
-TEST_F(UtAicpuTsHcommReadReduceOnThread, Ut_HcommReadReduceOnThread_When_Thread_IsNull_Expect_ReturnIsHCCL_E_PTR)
-{
-    res = HcommReadReduceOnThread(0, devHandle, dst, src, count, dataType, reduceOp);
-    EXPECT_EQ(res, HCCL_E_PTR);
-}
-
 TEST_F(UtAicpuTsHcommReadReduceOnThread, Ut_HcommReadReduceOnThread_When_DataType_IsInvalid_Expect_ReturnIsHCCL_E_PARA)
 {
     dataType = HCOMM_DATA_TYPE_RESERVED;

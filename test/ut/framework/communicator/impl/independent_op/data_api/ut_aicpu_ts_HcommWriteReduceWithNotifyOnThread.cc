@@ -81,14 +81,6 @@ TEST_F(
 
 TEST_F(
     UtAicpuTsHcommWriteReduceWithNotifyOnThread,
-    Ut_HcommWriteReduceWithNotifyOnThread_When_Thread_IsNull_Expect_ReturnIsHCCL_E_PTR)
-{
-    res = HcommWriteReduceWithNotifyOnThread(0, channel, dst, src, count, dataType, reduceOp, notifyIdx);
-    EXPECT_EQ(res, HCCL_E_PTR);
-}
-
-TEST_F(
-    UtAicpuTsHcommWriteReduceWithNotifyOnThread,
     Ut_HcommWriteReduceWithNotifyOnThread_When_Channel_IsNull_Expect_ReturnIsHCCL_E_PTR)
 {
     res = HcommWriteReduceWithNotifyOnThread(thread, 0, dst, src, count, dataType, reduceOp, notifyIdx);
@@ -175,8 +167,9 @@ TEST_F(
     entity.compatChannelHandle = ReinterpretAs<ChannelHandle>(&transportOnDevice);
     const ChannelHandle entryChannel = ReinterpretAs<ChannelHandle>(&entity);
 
+    HcommThreadEntity dpuEntity = MakeTestThreadEntity(dpuThread);
     res = HcommWriteReduceWithNotifyOnThread(
-        ReinterpretAs<ThreadHandle>(&dpuThread), entryChannel, dst, src, count, dataType, reduceOp, notifyIdx);
+        ReinterpretAs<ThreadHandle>(&dpuEntity), entryChannel, dst, src, count, dataType, reduceOp, notifyIdx);
     ASSERT_EQ(res, HCCL_SUCCESS);
     ASSERT_EQ(1U, sqPi);
 

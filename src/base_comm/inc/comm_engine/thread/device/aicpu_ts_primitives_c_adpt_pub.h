@@ -23,7 +23,7 @@ extern "C" {
 
 /**
  * @brief 查询线程内指定索引 notify 的 runtime notifyId。
- * @param[in] thread 线程句柄（device 侧 AicpuTsThread）
+ * @param[in] thread 线程句柄（有效的 HcommThreadEntity 地址）
  * @param[in] notifyIdx notify 索引
  * @param[out] notifyId 输出的 runtime notifyId
  * @return HcommResult HCOMM_SUCCESS 成功，否则对应错误码
