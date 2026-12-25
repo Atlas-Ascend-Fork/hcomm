@@ -128,8 +128,7 @@ private:
         const void* dst, const void* src, const uint64_t len, const bool withNotify, const uint32_t dpuNotifyId,
         const uint32_t lkey, const size_t rmtIdx, struct ibv_send_wr& reduceWr) const;
 
-    // 将整段数据按 max(qpThreshold, ceil(len/qpNum)) 分配到各 QP，再由每个 QP 内部按硬件单 WR
-    // 上限逐片下发。分配不到数据的 QP 仍下发空 WR，保证每个 QP 都有 CQE。
+    // 第一级切片：按 QP 分配数据量并逐 QP 下发；任一 QP 失败即终止
     HcclResult PostRdmaOpAllQps(
         const char* caller, ibv_wr_opcode opcode, const void* localAddr, const void* remoteAddr, const uint64_t len,
         uint32_t immData);

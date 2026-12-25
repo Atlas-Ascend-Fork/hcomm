@@ -942,17 +942,47 @@ TEST_F(RoceHostLocTransportLiteImplTest, Ut_CalcUseQpNum_Expect_NdrChunkSemantic
     EXPECT_EQ(tileLen, 1);
     EXPECT_EQ(tileLenTail, 1);
 
+    // 10B 按 6B 阈值只能由单 QP 承担：均分成两片各 5B 会低于阈值
     auto splitId = BuildTransportUniqueId(6, BUFFER_NUM, 2, 6);
     RoceHostLocTransportLiteImpl splitTransport(splitId);
-    EXPECT_EQ(splitTransport.CalcUseQpNum(10, tileLen, tileLenTail), 2);
-    EXPECT_EQ(tileLen, 6);
-    EXPECT_EQ(tileLenTail, 4);
+    EXPECT_EQ(splitTransport.CalcUseQpNum(10, tileLen, tileLenTail), 1);
+    EXPECT_EQ(tileLen, 10);
+    EXPECT_EQ(tileLenTail, 10);
 
+    // 阈值大于总长：单 QP，tileLen 不再大于 totalLen
     auto largeThresholdId = BuildTransportUniqueId(6, BUFFER_NUM, 2, 20);
     RoceHostLocTransportLiteImpl largeThresholdTransport(largeThresholdId);
     EXPECT_EQ(largeThresholdTransport.CalcUseQpNum(10, tileLen, tileLenTail), 1);
-    EXPECT_EQ(tileLen, 20);
+    EXPECT_EQ(tileLen, 10);
     EXPECT_EQ(tileLenTail, 10);
+
+    // 多 QP + 余量：19B / 6B 阈值 / 3 QP 切成 6/6/7，尾片承接余量
+    auto remainderId = BuildTransportUniqueId(6, BUFFER_NUM, 3, 6);
+    RoceHostLocTransportLiteImpl remainderTransport(remainderId);
+    EXPECT_EQ(remainderTransport.CalcUseQpNum(19, tileLen, tileLenTail), 3);
+    EXPECT_EQ(tileLen, 6);
+    EXPECT_EQ(tileLenTail, 7);
+
+    // 401B / 100B 阈值 / 4 QP：100/100/100/101，锁住多 QP 中段取值 + 余量尾片
+    auto midRangeId = BuildTransportUniqueId(6, BUFFER_NUM, 4, 100);
+    RoceHostLocTransportLiteImpl midRangeTransport(midRangeId);
+    EXPECT_EQ(midRangeTransport.CalcUseQpNum(401, tileLen, tileLenTail), 4);
+    EXPECT_EQ(tileLen, 100);
+    EXPECT_EQ(tileLenTail, 101);
+
+    // Reduce 元素对齐 + 余量：24B / elem=4 / 6B 阈值 → 12/12
+    auto reduceAlignedId = BuildTransportUniqueId(6, BUFFER_NUM, 2, 6);
+    RoceHostLocTransportLiteImpl reduceAlignedTransport(reduceAlignedId);
+    EXPECT_EQ(reduceAlignedTransport.CalcUseQpNum(24, tileLen, tileLenTail, 4), 2);
+    EXPECT_EQ(tileLen, 12);
+    EXPECT_EQ(tileLenTail, 12);
+
+    // Reduce 对齐单位 + 余量：40B / elem=4 / 10B 阈值 / 4 QP：minUnits=3 → 3 QP 切成 12/12/16
+    auto reduceRemainderId = BuildTransportUniqueId(6, BUFFER_NUM, 4, 10);
+    RoceHostLocTransportLiteImpl reduceRemainderTransport(reduceRemainderId);
+    EXPECT_EQ(reduceRemainderTransport.CalcUseQpNum(40, tileLen, tileLenTail, 4), 3);
+    EXPECT_EQ(tileLen, 12);
+    EXPECT_EQ(tileLenTail, 16);
 }
 
 TEST_F(RoceHostLocTransportLiteImplTest, Ut_WriteReduce_MultiQp_Expect_ElementAlignedSlices)
@@ -979,6 +1009,34 @@ TEST_F(RoceHostLocTransportLiteImplTest, Ut_WriteReduce_MultiQp_Expect_ElementAl
     ASSERT_EQ(g_writeReduceSliceSizes.size(), 2);
     EXPECT_EQ(g_writeReduceSliceSizes[0], 8);
     EXPECT_EQ(g_writeReduceSliceSizes[1], 4);
+}
+
+TEST_F(RoceHostLocTransportLiteImplTest, Ut_WriteReduce_MultiQpWithThreshold_Expect_FloorSplitWithRemainder)
+{
+    auto thresholdId = BuildTransportUniqueId(6, BUFFER_NUM, 3, 6);
+    RoceHostLocTransportLiteImpl transport(thresholdId);
+    RmaBufferLite locBuf(0x4000, 28, 0x400, 0);
+    Hccl::Buffer rmtBuf{0x5000, 0x200};
+    ReduceIn reduceIn(DataType::FP32, ReduceOp::SUM);
+    std::vector<char> streamId{};
+    BoundedStreamGuard streamGuard(streamId);
+    StreamLite& stream = streamGuard.stream;
+    g_writeReduceSliceSizes.clear();
+
+    MOCKER_CPP(static_cast<HcclResult (RoceHostLocConnLite::*)(
+                   const RmaBufSliceLite&, const RmtRmaBufSliceLite&, const SqeConfigLite&, DataType, ReduceOp,
+                   unsigned long long&, unsigned long long&)>(&RoceHostLocConnLite::WriteReduce))
+        .expects(exactly(3))
+        .will(invoke(CaptureWriteReduceSlice));
+    MOCKER_CPP(&RoceHostLocTransportLiteImpl::BuildRdmaDbSendTask).expects(exactly(3)).will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&RoceHostLocConnLite::PollCq).expects(exactly(3)).will(returnValue(HCCL_SUCCESS));
+
+    // 28B/FP32(4B) → units=7，minUnitsPerQp=ceil(6/4)=2，useQpNum=min(3, 7/2)=3 → 8/8/12
+    EXPECT_EQ(transport.WriteReduce(locBuf, rmtBuf, reduceIn, stream), HCCL_SUCCESS);
+    ASSERT_EQ(g_writeReduceSliceSizes.size(), 3);
+    EXPECT_EQ(g_writeReduceSliceSizes[0], 8);
+    EXPECT_EQ(g_writeReduceSliceSizes[1], 8);
+    EXPECT_EQ(g_writeReduceSliceSizes[2], 12);
 }
 
 TEST_F(RoceHostLocTransportLiteImplTest, Ut_WriteReduce_InvalidElementLength_Expect_ParameterError)
