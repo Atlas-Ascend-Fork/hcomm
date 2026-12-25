@@ -23,6 +23,11 @@ Core capabilities include:
 
 ## Directory Description
 
+- **Layer Affiliation** — `coll_communicator_mgr` / `communicator`
+- **Build Affiliation** — Host (`hcomm_coll_comm_obj`), AICPU (`ccl_kernel`)
+- **Dependency Headers** — Host (`comm_engine_res_manager.h`, `hcclCommDfx.h`), AICPU (`comm_engine_res_aicpu_mgr.h`, `hcclCommDfxLite.h`)
+- **Upstream Callers** — `HcclDfxRegOpInfoByCommId` (Host, AICPU), `RunAicpuDfxInitV2` (AICPU)
+
 ```text
 communicator/
 ├── coll_comm.h                              # CollComm class declaration + HcommWindow global index interfaces
@@ -885,7 +890,7 @@ classDiagram
 | `Clean()` | Public | None | `HcclResult` | Channel resource cleanup (traverses channelHandleList_ and calls transport->Clean) |
 | `Resume(HcclChannelUrmaRes*)` | Public | [in] commParam | `HcclResult` | Fast recovery: ResumeChannels + nsRecovery SetNeedClean(false) + real-thread Rtsq Reset + SetErrorReported(false) + READY |
 | `CheckIndOpExecStatus(bool)` | Public | [in] timeout | `HcclResult` | Operator execution status check (registered as a thread callback): prints taskException on timeout and returns HCCL_E_INTERNAL; returns HCCL_E_SUSPENDING for SUSPENDING; fails when not READY |
-| `InitDfxOpInfo(HcclDfxOpInfo*)` | Public | [in] aicpuDfxInfo | `HcclResult` | Assembles DfxDfxOpInfo (opType/count/src/dst/opIndex, etc.) into dfx_, and writes opIndex to the taskexception shared memory (offset 5) |
+| `InitDfxOpInfo(HcclDfxOpInfo*)` | Public | [in] aicpuDfxInfo | `HcclResult` | Stores operator information in `dfx_` and writes `opIndex` at byte offset 5 in TaskException shared memory when available. Only when `algTagLen != 0` does it increment `dpuOpIndex_` and pass it with `cpuWaitAicpuNotifyId` to every `CpuDeviceThread` in the communicator for DPU SQE submission. P2P Wait and Record have empty tags and leave the DPU thread context unchanged. |
 | `ProfilingReportDeviceOp()` | Public | None | `HcclResult` | Reports device-side operator profiling: ReportAllTasks(threads) + ReportHcclOpInfo |
 | `UpdateTask()` | Public | None | `HcclResult` | Updates profiling statistics (dfx_.UpdateProfStat) |
 

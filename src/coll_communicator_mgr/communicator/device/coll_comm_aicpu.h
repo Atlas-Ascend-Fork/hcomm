@@ -90,8 +90,8 @@ public:
 private:
     HcclResult InitHDCommunicate(CommAicpuParam* commAicpuParam);
     HcclResult WriteOpIndexToTaskExpMem(u32 opIndex);
-    // 把算子序下发到本域全部队列线程，随其后的每条 SQE 带出
-    void UpdateCpuDeviceThreadOpIndex(u32 opIndex);
+    // 把算子序和 cpuWaitAicpuNotifyId 下发到通信域内cpu device thread，随其后的 SQE 带出
+    void UpdateCpuDeviceThreadDfxInfo(u32 opIndex, u32 cpuWaitAicpuNotifyId);
 
     u32 devId_{0};
     // 通用的通道
@@ -120,6 +120,7 @@ private:
     std::vector<ChannelHandle> channelHandleList_;
 
     u32 index_{0};
+    u32 dpuOpIndex_{0};
 };
 
 #endif // COLL_COMM_AICPU_H

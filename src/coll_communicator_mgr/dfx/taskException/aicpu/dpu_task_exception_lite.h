@@ -29,7 +29,6 @@ public:
 
 private:
     static HcclResult IsHandleDpuStop(uint8_t* taskexceptionVa, bool& isStop);
-    static HcclResult ReportDpuCqError(CollCommAicpu* aicpuComm); // 取 notifyId 投 MBox，成功后置「已上报」
 };
 
 } // namespace hcomm

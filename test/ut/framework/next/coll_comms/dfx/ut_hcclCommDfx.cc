@@ -970,8 +970,13 @@ TEST_F(HcclCommDfxTest, Ut_SetDpuTaskOpInfo_When_DpuEnabled_Expect_RingWritten)
     opInfo->opIndex_ = 42;
     dfx_->GetDpuCommDfx()->SetDpuTaskOpInfo(opInfo);
 
-    constexpr u32 DPU_OP_INFO_RING_CAPACITY = 2048;
-    EXPECT_EQ(dfx_->GetDpuCommDfx()->opInfoRing_[42 % DPU_OP_INFO_RING_CAPACITY].get(), opInfo.get());
+    const auto& ring = dfx_->GetDpuCommDfx()->opInfoRing_;
+    ASSERT_EQ(4096U, ring.size());
+    auto next = std::make_shared<Hccl::DfxOpInfo>();
+    next->opIndex_ = 42U + 2048U;
+    dfx_->GetDpuCommDfx()->SetDpuTaskOpInfo(next);
+    EXPECT_EQ(opInfo.get(), ring[42].get());
+    EXPECT_EQ(next.get(), ring[next->opIndex_].get());
 }
 
 TEST_F(HcclCommDfxTest, Ut_SetCurrDfxOpInfo_When_DpuNotEnabled_Expect_RingEmpty)
@@ -980,6 +985,5 @@ TEST_F(HcclCommDfxTest, Ut_SetCurrDfxOpInfo_When_DpuNotEnabled_Expect_RingEmpty)
     opInfo->opIndex_ = 99;
     EXPECT_EQ(dfx_->SetCurrDfxOpInfo(opInfo), HCCL_SUCCESS);
 
-    constexpr u32 DPU_OP_INFO_RING_CAPACITY = 2048;
-    EXPECT_EQ(dfx_->GetDpuCommDfx()->opInfoRing_[99 % DPU_OP_INFO_RING_CAPACITY], nullptr);
+    EXPECT_EQ(dfx_->GetDpuCommDfx()->opInfoRing_[99], nullptr);
 }

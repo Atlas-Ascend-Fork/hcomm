@@ -392,11 +392,14 @@ TEST_P(TestCpuTaskPipe, Ut_Layout_When_StaticContract_Expect_ExactSizes)
     // 头里已有 static_assert，这里运行期再钉一遍：跨核 POD 的尺寸一旦漂移就是静默错位
     EXPECT_EQ(64u, sizeof(DpuSqe));
     EXPECT_EQ(8u, offsetof(DpuSqe, userDfxData));
+    EXPECT_EQ(16u, offsetof(DpuSqe, cpuWaitAicpuNotifyId));
+    EXPECT_EQ(20u, offsetof(DpuSqe, reserved));
     EXPECT_EQ(24u, offsetof(DpuSqe, u));
     EXPECT_EQ(24u, offsetof(DpuSqe, u.channelWrite.channelHandle)); // channelHandle 已下沉进 channel 变体首字段
     EXPECT_EQ(64u, sizeof(DpuCqe));
     EXPECT_EQ(4u, offsetof(DpuCqe, taskId));
     EXPECT_EQ(8u, offsetof(DpuCqe, streamId));
+    EXPECT_EQ(12u, offsetof(DpuCqe, cpuWaitAicpuNotifyId));
     EXPECT_EQ(16u, offsetof(DpuCqe, extra));
     EXPECT_EQ(4096u, sizeof(DpuSqMeta));
     EXPECT_EQ(4096u, sizeof(DpuCqMeta));
@@ -1833,6 +1836,7 @@ TEST_P(TestCpuTaskPipe, Ut_SqSubmitter_Submit_When_Normal_Expect_ElemWrittenAndP
     const DpuSqe got = mem.PeekSqElem(0);
     EXPECT_EQ(static_cast<uint16_t>(DPU_OP_CHANNEL_WRITE), got.opKind);
     EXPECT_EQ(0u, got.taskId);
+    EXPECT_EQ(DPU_NOTIFY_ID_INVALID, got.cpuWaitAicpuNotifyId); // 尚未注册算子信息
     EXPECT_EQ(0x1234U, got.u.channelWrite.dstAddr);
     EXPECT_EQ(0x99U, got.u.channelWrite.len);
 
@@ -2260,6 +2264,55 @@ TEST_P(TestCpuTaskPipe, Ut_QueueNamecardRestore_When_ThreadHandleUninitialized_E
     EXPECT_EQ(1u, RunDpuQueueNamecardRestore(&param));
 }
 
+TEST_P(TestCpuTaskPipe, Ut_InitDfxOpInfo_When_P2pWaitAndRecord_Expect_OnlyRealOpsAdvanceDpuIndex)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+    auto queue = std::make_unique<Hccl::DfxOpInfoCircularQueue>();
+    CollCommAicpu comm;
+    comm.dfx_.opInfoQueue_ = queue.get();
+    comm.commEngineResMgr_ = std::make_unique<CommEngineResAicpuMgr>(comm.dfx_, [](bool) {
+        return HCCL_SUCCESS;
+    });
+    bool isCpuDeviceThread = false;
+    auto entity = MakeFakeCpuEntity("comm_p2p_dfx", isCpuDeviceThread);
+    ASSERT_TRUE(isCpuDeviceThread);
+    ASSERT_NE(nullptr, entity.get());
+    comm.commEngineResMgr_->threadMgr_->cpuDeviceThreads_.push_back(reinterpret_cast<ThreadHandle>(entity.get()));
+    auto& submitter = static_cast<CpuDeviceThread*>(entity.get())->GetSqSubmitter();
+    ASSERT_EQ(HCCL_SUCCESS, submitter.Init(mem.SqDesc()));
+
+    HcclDfxOpInfo info{};
+    info.opType = HCCL_CMD_SEND; // 即使辅助 Kernel 携带算子类型，也不应推进 DPU 计数。
+    info.cpuWaitAicpuNotifyId = 5U;
+    ASSERT_EQ(HCCL_SUCCESS, comm.InitDfxOpInfo(&info)); // Wait
+    EXPECT_EQ(0U, comm.dpuOpIndex_);
+    EXPECT_EQ(TASK_DFX_OP_INDEX_INVALID, submitter.opIndex_);
+    EXPECT_EQ(DPU_NOTIFY_ID_INVALID, submitter.cpuWaitAicpuNotifyId_);
+    info.algTag[0] = 'S';
+    info.cpuWaitAicpuNotifyId = 7U;
+    ASSERT_EQ(HCCL_SUCCESS, comm.InitDfxOpInfo(&info));
+    DpuSqe sqe{};
+    uint32_t taskId = 0;
+    ASSERT_EQ(HCCL_SUCCESS, submitter.Submit(sqe, taskId));
+    EXPECT_EQ(1U, static_cast<uint32_t>(mem.PeekSqElem(0).userDfxData));
+    EXPECT_EQ(7U, mem.PeekSqElem(0).cpuWaitAicpuNotifyId);
+
+    HcclDfxOpInfo record{};
+    ASSERT_EQ(HCCL_SUCCESS, comm.InitDfxOpInfo(&record));
+    EXPECT_EQ(1U, comm.dpuOpIndex_);
+    EXPECT_EQ(1U, submitter.opIndex_);
+    EXPECT_EQ(7U, submitter.cpuWaitAicpuNotifyId_);
+    info.opType = HCCL_CMD_ALLREDUCE;
+    info.cpuWaitAicpuNotifyId = 9U;
+    ASSERT_EQ(HCCL_SUCCESS, comm.InitDfxOpInfo(&info));
+    ASSERT_EQ(HCCL_SUCCESS, submitter.Submit(sqe, taskId));
+    EXPECT_EQ(2U, static_cast<uint32_t>(mem.PeekSqElem(1).userDfxData));
+    EXPECT_EQ(9U, mem.PeekSqElem(1).cpuWaitAicpuNotifyId);
+    EXPECT_EQ(4U, comm.index_);
+}
+
 // ==================== device 侧 CQ 轮询 ====================
 
 TEST_P(TestCpuTaskPipe, Ut_DpuCqPoll_When_DepthZero_Expect_NoOp)
@@ -2272,59 +2325,88 @@ TEST_P(TestCpuTaskPipe, Ut_DpuCqPoll_When_DepthZero_Expect_NoOp)
     EXPECT_FALSE(aicpuComm.IsErrorReported());
 }
 
-TEST_P(TestCpuTaskPipe, Ut_DpuCqPoll_When_CqeError_Expect_ConsumeCiAndReport)
+TEST_P(TestCpuTaskPipe, Ut_DpuCqPoll_When_NextOpSubmitted_Expect_ReportFailedOpNotifyId)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
     ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+    CpuDeviceSqSubmitter submitter;
+    ASSERT_EQ(HCCL_SUCCESS, submitter.Init(mem.SqDesc()));
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_INVALID; // 触发失败回执
+    uint32_t taskId = 0;
+    submitter.SetDfxOpInfo(42U, 7U);
+    ASSERT_EQ(HCCL_SUCCESS, submitter.Submit(sqe, taskId));
+    submitter.SetDfxOpInfo(43U, 9U);
+    ASSERT_EQ(HCCL_SUCCESS, submitter.Submit(sqe, taskId));
+    EXPECT_EQ(7U, mem.PeekSqElem(0).cpuWaitAicpuNotifyId);
+    EXPECT_EQ(9U, mem.PeekSqElem(1).cpuWaitAicpuNotifyId);
+    ASSERT_EQ(HCCL_E_NOT_SUPPORT, pipe.Run());
+    const auto cqe = mem.PeekCqElem(0);
+    EXPECT_EQ(7U, cqe.cpuWaitAicpuNotifyId);
 
     CollCommAicpu aicpuComm;
     aicpuComm.identifier_ = "dpuCqPollCqe";
-    QueueDescriptor cqDesc = mem.CqDesc();
-
-    DpuCqe cqe{};
-    cqe.taskId = 21u;
-    cqe.streamId = 3u;
-    cqe.hcclErrCode = static_cast<int32_t>(HCCL_E_INTERNAL);
-    mem.PokeCqElem(0, cqe);
-    mem.PokeCq(1u, 0u); // pi = 1, ci = 0：一格待消费
-
-    Hccl::DfxDfxOpInfo fakeOpInfo{};
-    fakeOpInfo.cpuWaitAicpuNotifyId = 7u;
-    MOCKER_CPP(&hccl::HcclCommDfxLite::GetLatestDfxOpInfo)
-        .stubs()
-        .will(returnValue(static_cast<const void*>(&fakeOpInfo)));
-    MOCKER_CPP(&hcomm::HcclCommTaskExceptionLite::SendTaskExceptionByMBox).stubs().will(returnValue(HCCL_SUCCESS));
-
-    EXPECT_EQ(HCCL_SUCCESS, hcomm::DpuTaskExceptionLite::HandleDpuCq(&aicpuComm, cqDesc));
-    EXPECT_EQ(1u, mem.pipeCqMeta()->ci); // 消费完推进 ci，即使命中了错误
+    MOCKER_CPP(&hcomm::HcclCommTaskExceptionLite::SendTaskExceptionByMBox)
+        .expects(once())
+        .with(eq(7U), eq(0U), mockcpp::any())
+        .will(returnValue(HCCL_SUCCESS));
+    EXPECT_EQ(HCCL_SUCCESS, hcomm::DpuTaskExceptionLite::HandleDpuCq(&aicpuComm, mem.CqDesc()));
+    EXPECT_EQ(1U, mem.pipeCqMeta()->ci);
     EXPECT_TRUE(aicpuComm.IsErrorReported());
 }
 
-TEST_P(TestCpuTaskPipe, Ut_DpuCqPoll_When_NoOpInfo_Expect_KeepCqeWithoutReport)
+TEST_P(TestCpuTaskPipe, Ut_DpuCqPoll_When_MBoxFails_Expect_ReturnErrorAndKeepCqe)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+    DpuCqe cqe{};
+    cqe.cpuWaitAicpuNotifyId = 7U;
+    cqe.hcclErrCode = static_cast<int32_t>(HCCL_E_INTERNAL);
+    mem.PokeCqElem(0, cqe);
+    mem.PokeCq(1U, 0U);
+
+    CollCommAicpu aicpuComm;
+    aicpuComm.identifier_ = "dpuCqPollMBoxFails";
+    MOCKER_CPP(&hcomm::HcclCommTaskExceptionLite::SendTaskExceptionByMBox)
+        .expects(once())
+        .with(eq(7U), eq(0U), mockcpp::any())
+        .will(returnValue(HCCL_E_DRV));
+    EXPECT_EQ(HCCL_E_DRV, hcomm::DpuTaskExceptionLite::HandleDpuCq(&aicpuComm, mem.CqDesc()));
+    EXPECT_EQ(0U, mem.pipeCqMeta()->ci);
+    EXPECT_FALSE(aicpuComm.IsErrorReported());
+}
+
+TEST_P(TestCpuTaskPipe, Ut_DpuCqPoll_When_InvalidNotifyId_Expect_ForwardIdToMBox)
 {
     FakeDputag mem;
     CpuTaskPipe pipe;
     ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
 
     CollCommAicpu aicpuComm;
-    aicpuComm.identifier_ = "dpuCqPollNoOp"; // dfx_ 未初始化 → GetLatestDfxOpInfo() 为 nullptr
+    aicpuComm.identifier_ = "dpuCqPollInvalidNotifyId";
+    MOCKER_CPP(&hcomm::HcclCommTaskExceptionLite::SendTaskExceptionByMBox)
+        .expects(once())
+        .with(eq(DPU_NOTIFY_ID_INVALID), eq(0U), mockcpp::any())
+        .will(returnValue(HCCL_SUCCESS));
     QueueDescriptor cqDesc = mem.CqDesc();
 
     DpuCqe cqe{};
+    cqe.cpuWaitAicpuNotifyId = DPU_NOTIFY_ID_INVALID;
     cqe.hcclErrCode = static_cast<int32_t>(HCCL_E_INTERNAL);
     mem.PokeCqElem(0, cqe);
     mem.PokeCq(1u, 0u);
 
     EXPECT_EQ(HCCL_SUCCESS, hcomm::DpuTaskExceptionLite::HandleDpuCq(&aicpuComm, cqDesc));
-    // 还没有算子就没有可用的上报通道：先上报后推进，上报不成则 ci 不动，回执留着下次重报
-    EXPECT_EQ(0u, mem.pipeCqMeta()->ci);
-    EXPECT_FALSE(aicpuComm.IsErrorReported());
+    EXPECT_EQ(1u, mem.pipeCqMeta()->ci);
+    EXPECT_EQ(HCCL_SUCCESS, hcomm::DpuTaskExceptionLite::HandleDpuCq(&aicpuComm, cqDesc));
+    EXPECT_EQ(1u, mem.pipeCqMeta()->ci);
+    EXPECT_TRUE(aicpuComm.IsErrorReported());
 }
 
 // 失败注入的公共现场：一格错误回执待消费（pi = 1, ci = 0），
-// stub 按调用序把第 g_failAtCall 次 memcpy_s 报失败。游标读写走原子操作，不可注入，
-// 拷贝 CQE 内容是本函数唯一的可失败点
+// stub 按调用序把第 g_failAtCall 次 memcpy_s 报失败。游标读写走原子操作，不可注入。
 TEST_P(TestCpuTaskPipe, Ut_DpuCqPoll_When_CqeReadFail_Expect_MemoryError)
 {
     FakeDputag mem;
@@ -2360,16 +2442,15 @@ TEST_P(TestCpuTaskPipe, Ut_DpuCqPoll_When_TaskExceptionDisabled_Expect_EarlyRetu
     QueueDescriptor cqDesc = mem.CqDesc();
 
     DpuCqe cqe{};
+    cqe.cpuWaitAicpuNotifyId = 0U; // 0 也是有效 ID
     cqe.hcclErrCode = static_cast<int32_t>(HCCL_E_INTERNAL);
     mem.PokeCqElem(0, cqe);
     mem.PokeCq(1u, 0u);
 
-    Hccl::DfxDfxOpInfo fakeOpInfo{};
-    fakeOpInfo.cpuWaitAicpuNotifyId = 7u;
-    MOCKER_CPP(&hccl::HcclCommDfxLite::GetLatestDfxOpInfo)
-        .stubs()
-        .will(returnValue(static_cast<const void*>(&fakeOpInfo)));
-    MOCKER_CPP(&hcomm::HcclCommTaskExceptionLite::SendTaskExceptionByMBox).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hcomm::HcclCommTaskExceptionLite::SendTaskExceptionByMBox)
+        .expects(once())
+        .with(eq(0U), eq(0U), mockcpp::any())
+        .will(returnValue(HCCL_SUCCESS));
 
     const bool savedEnable = hcomm::GetTaskExceptionEnable();
     hcomm::SetTaskExceptionEnable(false);
