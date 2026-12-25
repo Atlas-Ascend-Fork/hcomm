@@ -21,13 +21,14 @@
 
 namespace Hccl {
 
+constexpr u32 HOST_DATA_BASE_PORT = 60000;
 constexpr u32 HOST_CONTROL_BASE_PORT = 60016; // 控制面起始port，当前专用于拓扑探测使用
 constexpr u32 HOST_CONTROL_PORT_COUNT
     = 15; // 拓扑探测使用的端口范围在[60016, 60016 + 15]闭区间，共 HOST_CONTROL_PORT_COUNT + 1 个端口
+constexpr u32 HOST_CONTROL_PORT_OFFSET = HOST_CONTROL_BASE_PORT - HOST_DATA_BASE_PORT;
 
 namespace RankInfoUtils {
 
-    // 固定端口模式下返回 base + devPhyId + portOffset，否则返回 HCCL_INVALID_PORT
     u32 DecideListenPort(u32 devPhyId, u32 portOffset);
 
     // portRange无配置时给默认区间，有配置时取后半段

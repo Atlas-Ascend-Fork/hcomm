@@ -244,7 +244,7 @@ HcclResult RankInfoDetect::SetupServer(HcclRootHandleV2& rootHandle)
     CHK_PRT_RET(hostIp_.IsInvalid(), HCCL_ERROR("[RankInfoDetect::%s] get hostIp fail.", __func__), HCCL_E_INTERNAL);
 
     // 获取端口号port
-    TRY_CATCH_RETURN(hostPort_ = RankInfoUtils::DecideListenPort(devPhyId_, 0););
+    TRY_CATCH_RETURN(hostPort_ = RankInfoUtils::DecideListenPort(devPhyId_, HOST_CONTROL_PORT_OFFSET););
 
     // 1. 创建serverSocket，启动监听并获取实际端口
     shared_ptr<Socket> serverSocket = nullptr;
@@ -439,7 +439,8 @@ HcclResult RankInfoDetect::ReleaseServerResource(shared_ptr<Socket>& serverSocke
         wlistInfo_.clear();
     }
     // 释放监听端口、销毁 socket 并归还 host socket handle
-    RankInfoUtils::ReleaseListenSocketResources(devLogicId_, devPhyId_, serverSocket, hostIp_, 0);
+    RankInfoUtils::ReleaseListenSocketResources(
+        devLogicId_, devPhyId_, serverSocket, hostIp_, HOST_CONTROL_PORT_OFFSET);
     serverSocket = nullptr;
     HCCL_INFO("[RankInfoDetect::%s] released server socket and port.", __func__);
     return HCCL_SUCCESS;

@@ -53,6 +53,7 @@
 #include "phy_topo_builder.h"
 #include "rank_graph_test_data_builder.h"
 #include "preempt_port_manager_v2.h"
+#include "rank_info_utils.h"
 #include "server_socket/server_socket_mgr.h"
 #include "orion_adapter_hccp.h"
 #include "json/json_api.h"
@@ -1691,6 +1692,29 @@ TEST_F(RankInfoDetectClientTest, Ut_HostListenPortDetect_BasePort_Expect_HostPor
     // Cleanup: TearDown resets hostSocket_
     rankInfoDetectClient_->SocketTearDown(0);
     hccl::PhyTopo::GetInstance()->Clear(); // 清理上一次测试的拓扑状态
+}
+
+// 验证使用HCCL_IF_BASE_PORT指定端口起始分配值时，同一设备的数据面监听端口与控制面监听端口不相同
+TEST_F(RankInfoDetectClientTest, Ut_SetupHostListenPort_When_BasePortConfigured_Expect_DiffersFromControlPort)
+{
+    static EnvHostNicConfig fakeConfig;
+    fakeConfig.hcclHostSocketPortRange = CfgField<std::vector<SocketPortRange>>{
+        "HCCL_HOST_SOCKET_PORT_RANGE", {}, [](const std::string& s) -> std::vector<SocketPortRange> {
+            return CastSocketPortRange(s, "HCCL_HOST_SOCKET_PORT_RANGE");
+        }};
+    fakeConfig.hcclHostSocketPortRange.isParsed = true;
+    fakeConfig.hcclIfBasePort = CfgField<u32>{"HCCL_IF_BASE_PORT", 40000, Str2T<u32>};
+    fakeConfig.hcclIfBasePort.isParsed = true;
+    MOCKER_CPP(&EnvConfig::GetHostNicConfig).stubs().will(returnValue(fakeConfig));
+
+    IpAddress hostIp("192.168.1.8");
+    const u32 devPhyIds[] = {0, 15};
+    for (u32 devPhyId : devPhyIds) {
+        uint32_t dataPort = 0;
+        EXPECT_NO_THROW(rankInfoDetectClient_->SetupHostListenPort(0, devPhyId, hostIp, dataPort));
+        EXPECT_EQ(dataPort, 40000 + devPhyId);
+        EXPECT_NE(dataPort, RankInfoUtils::DecideListenPort(devPhyId, HOST_CONTROL_PORT_OFFSET));
+    }
 }
 
 TEST_F(RankInfoDetectClientTest, Ut_HostListenPortDetect_PortRange_Expect_ListenOnDpuAddr)

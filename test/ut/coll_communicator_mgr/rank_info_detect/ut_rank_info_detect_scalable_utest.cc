@@ -30,6 +30,9 @@
 #include "hccp_peer_manager.h"
 #include "orion_adapter_rts.h"
 #include "acl/acl_rt.h"
+#include "bootstrap_ip.h"
+#include "env_config/env_config_v2.h"
+#include "rank_info_utils.h"
 
 using namespace Hccl;
 
@@ -67,6 +70,23 @@ void FillScalableRootInfo(HcclRootInfo& rootInfo, const char* identifier, u32 li
     handle.rootHandle.listenPort = listenPort;
     handle.meshPort = meshPort;
     (void)memcpy_s(rootInfo.internal, HCCL_ROOT_INFO_BYTES, &handle, sizeof(handle));
+}
+
+void MockServerListenCommon()
+{
+    MOCKER(GetBootstrapIp).stubs().with(mockcpp::any()).will(returnValue(IpAddress("127.0.0.1")));
+    MOCKER_CPP(&HostSocketHandleManager::Create).stubs().will(returnValue(reinterpret_cast<SocketHandle>(0x1)));
+}
+
+void MockFixedPortBasePort(u32 basePort)
+{
+    static EnvHostNicConfig fakeEnvConfig;
+    fakeEnvConfig.hcclIfBasePort = CfgField<u32>{"HCCL_IF_BASE_PORT", basePort, Str2T<u32>};
+    fakeEnvConfig.hcclIfBasePort.isParsed = true;
+    fakeEnvConfig.hcclHostSocketPortRange.isParsed = true;
+    fakeEnvConfig.whitelistDisable = CfgField<bool>{"HCCL_WHITELIST_DISABLE", true, CastBin2Bool};
+    fakeEnvConfig.whitelistDisable.isParsed = true;
+    MOCKER_CPP(&Hccl::EnvConfig::GetHostNicConfig).stubs().will(returnValue(fakeEnvConfig));
 }
 
 } // namespace
@@ -213,4 +233,73 @@ TEST_F(RankInfoDetectScalableProviderTest, Ut_DetectRankTableScalable_When_Root0
 
     std::lock_guard<std::mutex> lock(GetScalableDetectRegistryMutex());
     GetScalableDetectRegistry().Erase("mesh_domain_root_1");
+}
+
+// 验证多root场景使用HCCL_IF_BASE_PORT指定端口起始分配值时，root节点的监听端口为“起始端口 + 设备号 + 16”
+TEST_F(
+    RankInfoDetectScalableProviderTest,
+    Ut_SetupServerListen_When_Config_PORT_BASE_Expect_HostPortIsBasePlusControlOffset)
+{
+    MockFixedPortBasePort(40000);
+    MockServerListenCommon();
+    MOCKER_CPP(&RankInfoUtils::ListenOrPreempt).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Socket::GetListenPort).stubs().will(returnValue(static_cast<u32>(1)));
+
+    RankInfoDetectScalable detect(0, 0, 3);
+    IpAddress hostIp;
+    u32 hostPort = HCCL_INVALID_PORT;
+    EXPECT_EQ(detect.SetupServerListen(hostIp, hostPort), HCCL_SUCCESS);
+    EXPECT_EQ(hostPort, 40019);
+    EXPECT_TRUE(detect.serverListenSocket_ != nullptr);
+}
+
+// 验证多root场景下root节点建立监听失败时，释放已创建的监听资源并返回错误码
+TEST_F(RankInfoDetectScalableProviderTest, Ut_SetupServerListen_When_ListenOrPreemptFails_Expect_ReleaseAndReturnCode)
+{
+    MockFixedPortBasePort(40000);
+    MockServerListenCommon();
+    MOCKER_CPP(&RankInfoUtils::ListenOrPreempt).stubs().will(returnValue(HCCL_E_PARA));
+    MOCKER_CPP(&RankInfoUtils::ReleaseListenSocketResources)
+        .expects(once())
+        .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), eq(HOST_CONTROL_PORT_OFFSET));
+
+    RankInfoDetectScalable detect(0, 0, 0);
+    IpAddress hostIp;
+    u32 hostPort = HCCL_INVALID_PORT;
+    EXPECT_EQ(detect.SetupServerListen(hostIp, hostPort), HCCL_E_PARA);
+    EXPECT_TRUE(detect.serverListenSocket_ == nullptr);
+}
+
+// 验证多root场景下root节点监听后得到的端口无效时，释放已创建的监听资源并返回HCCL_E_INTERNAL
+TEST_F(RankInfoDetectScalableProviderTest, Ut_SetupServerListen_When_ListenPortIsZero_Expect_EInternal)
+{
+    MockFixedPortBasePort(40000);
+    MockServerListenCommon();
+    MOCKER_CPP(&RankInfoUtils::ListenOrPreempt).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Socket::GetListenPort).stubs().will(returnValue(static_cast<u32>(0)));
+    MOCKER_CPP(&RankInfoUtils::ReleaseListenSocketResources)
+        .expects(once())
+        .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), eq(HOST_CONTROL_PORT_OFFSET));
+
+    RankInfoDetectScalable detect(0, 0, 0);
+    IpAddress hostIp;
+    u32 hostPort = HCCL_INVALID_PORT;
+    EXPECT_EQ(detect.SetupServerListen(hostIp, hostPort), HCCL_E_INTERNAL);
+    EXPECT_TRUE(detect.serverListenSocket_ == nullptr);
+}
+
+// 验证多root场景下root节点的监听socket处于监听状态时，ReleaseServerResources会释放其监听资源
+TEST_F(RankInfoDetectScalableProviderTest, Ut_ReleaseServerResources_When_ServerSocketListening_Expect_ReleaseCalled)
+{
+    MOCKER_CPP(&RankInfoUtils::ReleaseListenSocketResources)
+        .expects(once())
+        .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), eq(HOST_CONTROL_PORT_OFFSET));
+
+    RankInfoDetectScalable detect(0, 0, 0);
+    detect.serverListenSocket_ = std::make_shared<Socket>(
+        nullptr, IpAddress("127.0.0.1"), 40016, IpAddress("127.0.0.1"), "server", SocketRole::SERVER,
+        NicType::HOST_NIC_TYPE);
+    detect.serverListenSocket_->Listen();
+    detect.ReleaseServerResources();
+    EXPECT_TRUE(detect.serverListenSocket_ == nullptr);
 }
