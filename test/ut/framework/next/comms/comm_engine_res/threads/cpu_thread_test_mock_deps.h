@@ -22,10 +22,12 @@
 namespace {
 using namespace hccl;
 // Hrt* 在 namespace Hccl 且带 extern "C"，逐名引入避免与 hccl 命名空间二义
+using Hccl::HrtFree;
 using Hccl::HrtGetDevicePhyIdByUserDevId;
 using Hccl::HrtHalGetDeviceInfo;
 using Hccl::HrtHalHostRegister;
 using Hccl::HrtHalHostUnregister;
+using Hccl::HrtMalloc;
 
 // Init 失败矩阵的注入点。mockcpp「先注册先命中」，同一依赖一旦注册成功桩，
 // 后面再注册失败桩不会生效，故失败须在注册时选定
@@ -65,10 +67,13 @@ inline aclError StubSetCurrentContext(aclrtContext ctx)
     return (g_setCtxFailAt == g_setCtxCall) ? ACL_ERROR_INVALID_PARAM : ACL_SUCCESS;
 }
 
+inline uint8_t g_mockPcieTagMem[DPU_TAG_LAYOUT_PCIE.tagBytes] = {0};
+inline uint64_t g_hostRegisterSize = 0;
+
 // UB 分支的 device 侧地址取自注册回填的 accessVA_，桩不回填会让 AllocDputagShmem 判空失败
 inline HcclResult StubHostRegister(void* srcPtr, uint64_t size, uint32_t flag, int32_t deviceLogicId, void** dstPtr)
 {
-    (void)size;
+    g_hostRegisterSize = size;
     (void)flag;
     (void)deviceLogicId;
     if (dstPtr != nullptr) {
@@ -89,20 +94,11 @@ inline aclError StubCreateStreamWithFakeHandle(aclrtStream* stream, uint32_t pri
     return ACL_SUCCESS;
 }
 
-// Init / InitQueueMode 成功路径上除 hrtGetDeviceType / HrtSetXpuDevice / HrtResetXpuDevice 以外的全部依赖。
-//  1. aclrtCreateStreamWithConfig 默认不注入 fake stream，让 rtStream_ 保持 nullptr；需要观测
-//     「失败出口回收已建流」的用例传 fakeStream = true；
-//  2. HrtHalGetDeviceInfo 返回 UB 连接类型，让 DpuShmemMgr::Alloc 走「真实 malloc + 4K 对齐」分支，
-//     避免 PCIE 分支 HrtMalloc 桩返回假地址被 memset_s 写入导致段错误；
-//  3. fail 指定让哪一个依赖失败，其余保持成功，用于逐步覆盖 Init 的失败矩阵。
-inline void MockInitDeps(DevType devType, InitFailPoint fail = InitFailPoint::kNone, bool fakeStream = false)
+// Init / InitQueueMode 成功路径上的运行时依赖：设备类型、上下文、流、kernel 加载
+inline void MockInitRuntimeDeps(DevType devType, InitFailPoint fail, bool fakeStream)
 {
     static char realPathBuf[1] = {0};
     MOCKER(realpath).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(static_cast<char*>(realPathBuf)));
-    g_getCtxCall = 0;
-    g_getCtxFailAt = (fail == InitFailPoint::kGetCurrentContextNpu) ?
-                         1u :
-                         ((fail == InitFailPoint::kGetCurrentContextDpu) ? 2u : 0u);
     MOCKER(hrtGetDeviceType)
         .stubs()
         .with(outBound(devType))
@@ -116,8 +112,6 @@ inline void MockInitDeps(DevType devType, InitFailPoint fail = InitFailPoint::kN
     }
     // aclrtSetCurrentContext 在 Init 路径上首次被调用即 LaunchKernel 里「切回 npu ctx」，故用计数桩按次注入；
     // failAt == 0 时恒成功，与固定成功桩等价
-    g_setCtxCall = 0;
-    g_setCtxFailAt = (fail == InitFailPoint::kSetContextNpuAfterLaunch) ? 1u : 0u;
     MOCKER(aclrtSetCurrentContext).stubs().with(mockcpp::any()).will(invoke(StubSetCurrentContext));
     MOCKER(aclrtBinaryLoadFromFile)
         .stubs()
@@ -138,26 +132,50 @@ inline void MockInitDeps(DevType devType, InitFailPoint fail = InitFailPoint::kN
         .stubs()
         .with(mockcpp::any(), mockcpp::any(), mockcpp::any())
         .will(returnValue(fail == InitFailPoint::kGetFunction ? ACL_ERROR_INVALID_PARAM : ACL_SUCCESS));
+}
 
-    // InitShmem 的 DPU 共享内存申请链（DPUTAG + DPUTASKEXCEPTION）
+// Init/InitQueueMode 共享内存相关依赖（含连接类型返回与 PCIE 分支 HrtMalloc 桩）
+inline void MockInitShmemDeps(InitFailPoint fail, int64_t connectType)
+{
     int32_t logicDevId = 0;
     MOCKER(aclrtGetLogicDevIdByUserDevId)
         .stubs()
         .with(mockcpp::any(), outBoundP(&logicDevId))
         .will(returnValue(fail == InitFailPoint::kLogicDevId ? ACL_ERROR_INVALID_PARAM : ACL_SUCCESS));
-    int64_t connectType = HOST_DEVICE_CONNECT_TYPE_UB;
     MOCKER(HrtHalGetDeviceInfo)
         .stubs()
         .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), outBound(connectType))
         .will(returnValue(HCCL_SUCCESS));
     MOCKER(HrtHalHostRegister).stubs().will(invoke(StubHostRegister));
     MOCKER(HrtHalHostUnregister).stubs().will(returnValue(HCCL_SUCCESS));
-
+    if (connectType == HOST_DEVICE_CONNECT_TYPE_PCIE) {
+        MOCKER(HrtMalloc)
+            .stubs()
+            .with(mockcpp::any(), mockcpp::any(), outBound(static_cast<void*>(g_mockPcieTagMem)))
+            .will(returnValue(HCCL_SUCCESS));
+        MOCKER(HrtFree).stubs().will(returnValue(HCCL_SUCCESS));
+    }
     // Stream(nullptr) 构造里 InitDevPhyId 的依赖
     MOCKER(HrtGetDevicePhyIdByUserDevId)
         .stubs()
         .with(mockcpp::any(), outBound(static_cast<Hccl::DevId>(0)))
         .will(returnValue(HCCL_SUCCESS));
+}
+
+// Init / InitQueueMode 依赖桩统一入口：复位全局计数后依次注册运行时依赖与共享内存依赖
+inline void MockInitDeps(
+    DevType devType, InitFailPoint fail = InitFailPoint::kNone, bool fakeStream = false,
+    int64_t connectType = HOST_DEVICE_CONNECT_TYPE_UB)
+{
+    g_hostRegisterSize = 0;
+    g_getCtxCall = 0;
+    g_getCtxFailAt = (fail == InitFailPoint::kGetCurrentContextNpu) ?
+                         1u :
+                         ((fail == InitFailPoint::kGetCurrentContextDpu) ? 2u : 0u);
+    g_setCtxCall = 0;
+    g_setCtxFailAt = (fail == InitFailPoint::kSetContextNpuAfterLaunch) ? 1u : 0u;
+    MockInitRuntimeDeps(devType, fail, fakeStream);
+    MockInitShmemDeps(fail, connectType);
 }
 } // namespace
 

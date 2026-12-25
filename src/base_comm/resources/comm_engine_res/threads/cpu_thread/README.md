@@ -51,6 +51,7 @@ cpu_thread/
 - **SQ 消费侧**（`CpuTaskPipe::RunLoop`，kernel 侧）：acquire 读 `pi`/`ci`，取格执行，成功后 release 推进 `ci`。
 - **CQ**：仅失败时写回执，单槽（`DPU_CQ_DEPTH == 1`），满则丢弃并告警。
 - **失败留痕**：失败时把 `taskId`/`streamId`/`opIndex`/`errCode` 另存到 `DpuCqMeta` 的 err 字段（CQE 会被 AIPCPU 侧守护消费，元数据持久可读）。
+- **布局按连接类型分档**（`dpu_sync_layout.h` / `CpuThread::InitQueueShmem`）：`HrtHalGetDeviceInfo` 查 `INFO_TYPE_HD_CONNECT_TYPE`，UB 取 `DPU_TAG_LAYOUT_UB`（SQ 深度 65536，紧凑布局：4KB Meta + 4MB 元素区 + 4KB CQ Meta + 64B CQE，布局占用 4202560B，申请尺寸按 4K 对齐为 4206592B）；其余链路（PCIE）取 `DPU_TAG_LAYOUT_PCIE`（SQ 深度 1024，保留旧 2×128KB 半区，共 256KB）。半区尺寸与深度由 `DpuTagLayoutSpec` 给出。
 
 ### 2. DFX 上报注入
 
@@ -84,3 +85,4 @@ cpu_thread/
 - 队列模式按每通信域一条 DPU 线程（`THREAD_TYPE_CPU` 申请数量为 1）适配；`AttachThreadTaskDfxReporter` 在 `threadNum > 1` 时打 WARNING，此时 dpu stream id 归属仅保留最后一条线程，channel 任务身份仍按 channel handle 映射的 DFX stream id。若将来支持多线程，需要把 stream id 归属与去重按线程粒度统一改造。
 - 终止握手不设超时：超时返回会让调用方在 kernel 仍在访问共享内存时释放资源（UAF），因此刻意无限等待；kernel 被 runtime 强杀的情况属已知缺口。
 - `CpuTaskPipe` 实例由 host 构造、kernel 只取裸指针，两侧必须同进程同地址空间。
+- 共享内存预算按链路分档：每个 DPU 线程的 DPUTAG 在 UB 约 4.2MB（4K 对齐后 4206592B）、PCIE 256KB，32 线程合计分别约 128.4MB / 8MB；新增线程或调整布局时需按此评估 host 内存。

@@ -115,7 +115,8 @@ HcclResult CpuThreadBase::ResolveDeviceLogicId(int32_t& deviceLogicId)
 HcclResult CpuThreadBase::AllocDputagShmem(int32_t deviceLogicId, uint64_t size)
 {
     // DPUTAG 的申请与注册全部由独立管理器 DpuShmemMgr 托管：
-    // 910/950 都不再依赖 legacy 侧单独的全局表，两个实体各持一个管理器实例、各自申请各自所需（100MB / 256KB）
+    // 910/950 都不再依赖 legacy 侧单独的全局表，两个实体各持一个管理器实例、各自按需申请
+    // （legacy 100MB / CpuThread 按连接类型取 dpu_sync_layout.h 中对应布局的 DpuTagLayoutSpec::tagBytes）
     CHK_RET(shmemMgr_.Alloc(Hccl::DPU_TAG, size, deviceLogicId));
     // host 侧地址供 TaskService 与终止握手写 flag；device 侧地址供 HcclDevMemAcquire（device scatter
     // kernel 解引用），UB 下两者不同、PCIE/SVM 下同址

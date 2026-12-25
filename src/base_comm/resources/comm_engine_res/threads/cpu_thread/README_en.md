@@ -51,6 +51,7 @@ cpu_thread/
 - **SQ consumer side** (`CpuTaskPipe::RunLoop`, kernel side): acquire-loads `pi`/`ci`, takes the slot, executes, and release-stores `ci` on success.
 - **CQ**: written only on failure, single slot (`DPU_CQ_DEPTH == 1`); a full CQ drops the event and logs a warning.
 - **Failure trail**: on failure the `taskId`/`streamId`/`opIndex`/`errCode` are stored into the err fields of `DpuCqMeta` — the CQE is consumed by the AICPU-side guard, while the metadata stays readable.
+- **Layout selected by connect type** (`dpu_sync_layout.h` / `CpuThread::InitQueueShmem`): `HrtHalGetDeviceInfo` reads `INFO_TYPE_HD_CONNECT_TYPE`; UB uses `DPU_TAG_LAYOUT_UB` (SQ depth 65536, compact layout: 4KB Meta + 4MB elements + 4KB CQ Meta + 64B CQE, layout footprint 4202560B, allocation size rounded up to 4K = 4206592B), other links (PCIE) use `DPU_TAG_LAYOUT_PCIE` (SQ depth 1024, legacy 2×128KB halves, 256KB in total). The half sizes and depth come from `DpuTagLayoutSpec`.
 
 ### 2. DFX reporting injection
 
@@ -84,3 +85,4 @@ Each `CpuThread` holds a notify-index → DFX-id table (`notifyIds_`), allocated
 - Queue mode targets one DPU thread per communication domain (`THREAD_TYPE_CPU` is acquired with a count of 1); `AttachThreadTaskDfxReporter` logs a WARNING when `threadNum > 1`, in which case only the last thread's dpu stream id is kept, while channel task identity still uses the channel-handle mapped stream id. Supporting multiple threads requires a thread-level rework of stream id attribution and deduplication.
 - The terminate handshake has no timeout: returning on timeout would let the caller free resources while the kernel is still touching shared memory (UAF), so it deliberately waits forever. A kernel killed by the runtime before writing back the flag is a known gap.
 - The `CpuTaskPipe` instance is constructed by the host; the kernel only holds a raw pointer. Both sides must be in the same process and address space.
+- Shared-memory budget depends on the link: per DPU thread the DPUTAG takes about 4.2MB on UB (4206592B after 4K alignment) and 256KB on PCIE, i.e. about 128.4MB / 8MB for 32 threads; account for this when adding threads or changing the layout.

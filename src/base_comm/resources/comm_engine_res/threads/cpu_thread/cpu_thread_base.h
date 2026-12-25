@@ -77,8 +77,8 @@ protected:
     /**
      * @brief 申请并注册 DPUTAG 共享内存，并置位 dputagAddr_/dputagHostPtr_
      * @param[in] deviceLogicId 由 ResolveDeviceLogicId 解析后传入（派生类还要用它申请自己的内存）
-     * @param[in] size 申请尺寸：默认 100MB（TaskService 通道），SQ/CQ 队列侧传 256KB（两者同 tag
-     * 名、各持各的管理器实例）
+     * @param[in] size 申请尺寸：默认 100MB（TaskService 通道），SQ/CQ 队列侧传按连接类型选择布局后的
+     * DpuTagLayoutSpec::tagBytes（见 dpu_sync_layout.h；两者同 tag 名、各持各的管理器实例）
      */
     HcclResult AllocDputagShmem(int32_t deviceLogicId, uint64_t size = Hccl::SHARE_HBM_MEMORY_SIZE);
 
