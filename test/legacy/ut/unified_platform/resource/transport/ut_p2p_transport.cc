@@ -25,6 +25,7 @@
 #include "internal_exception.h"
 #include "timeout_exception.h"
 #include "socket_exception.h"
+#include "invalid_params_exception.h"
 #include "local_ipc_rma_buffer_v2.h"
 #include "ipc_local_notify.h"
 #include "dev_buffer.h"
@@ -362,4 +363,24 @@ TEST_F(P2PTransportTest, P2PTransport_post_wait)
     transport.rmtNotifyVec.push_back(std::move(ipcRemoteNotify));
 
     transport.Post(0, stream);
+}
+
+TEST_F(P2PTransportTest, P2PTransport_recv_exchange_data_when_size_invalid)
+{
+    BaseMemTransport::CommonLocRes locRes;
+    BaseMemTransport::Attribution attr;
+    IpAddress ipAddress("1.0.0.0");
+    LinkData link(PortDeploymentType::P2P, LinkProtocol::HCCS, 0, 1, ipAddress, ipAddress, 10, 20, 0);
+    Socket fakeSocket(nullptr, ipAddress, 100, ipAddress, "tag", SocketRole::SERVER, NicType::DEVICE_NIC_TYPE);
+
+    MOCKER(HrtEnableP2P).expects(never());
+    MOCKER(HrtDisableP2P).expects(never());
+
+    P2PTransport transport(locRes, attr, link, fakeSocket);
+
+    transport.exchangeDataSize = 0;
+    EXPECT_THROW(transport.RecvExchangeData(), InvalidParamsException);
+
+    transport.exchangeDataSize = 64U * 1024U * 1024U + 1U;
+    EXPECT_THROW(transport.RecvExchangeData(), InvalidParamsException);
 }

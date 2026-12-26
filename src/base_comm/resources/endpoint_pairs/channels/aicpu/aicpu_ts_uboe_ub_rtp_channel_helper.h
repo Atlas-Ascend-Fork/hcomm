@@ -88,7 +88,7 @@ protected:
     void ConnVecPack(Hccl::BinaryStream& binaryStream);
     HcclResult RmtBufferVecUnpackProc(
         u32 locNum, Hccl::BinaryStream& binaryStream, RemoteBufferVec& bufferVec, UboeRmtBufType type);
-    void RmtDrainBufferUnpackProc(Hccl::BinaryStream& binaryStream);
+    HcclResult RmtDrainBufferUnpackProc(Hccl::BinaryStream& binaryStream);
     HcclResult ConnVecUnpackProc(Hccl::BinaryStream& binaryStream, bool& result);
 
     HcclResult GetUniqueIdV2(std::vector<char>& result);

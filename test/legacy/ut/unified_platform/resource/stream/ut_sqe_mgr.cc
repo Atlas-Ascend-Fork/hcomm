@@ -275,3 +275,22 @@ TEST_F(SqeMgrTest, test_QuerySqBaseAdd)
     MOCKER(halSqCqQuery).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(1));
     EXPECT_THROW(sqeManager->QuerySqBaseAddr(sqId), DrvApiException);
 }
+
+TEST_F(SqeMgrTest, test_Add_When_SqeCntReachesLimit)
+{
+    const u32 fullSqId = 7;
+    MOCKER_CPP(&SqeMgr::QuerySqDepth).stubs().with(mockcpp::any()).will(returnValue(AC_SQE_MAX_CNT));
+    MOCKER_CPP(&SqeMgr::QuerySqTail).stubs().with(mockcpp::any()).will(returnValue(static_cast<u32>(0)));
+    MOCKER_CPP(&SqeMgr::QuerySqHead).stubs().with(mockcpp::any()).will(returnValue(static_cast<u32>(0)));
+    MOCKER_CPP(&SqeMgr::QuerySqBaseAddr).stubs().with(mockcpp::any()).will(returnValue(reinterpret_cast<u64>(&mockSq)));
+    ASSERT_EQ(sqeManager->Begin(fullSqId), HcclResult::HCCL_SUCCESS);
+
+    SqInfo* sqInfo = sqeManager->sqInfos[fullSqId].get();
+    ASSERT_NE(sqInfo, nullptr);
+    sqInfo->sqeCnt = AC_SQE_MAX_CNT;
+
+    HcclNotifyWaitSqe notifyWaitSqe;
+    notifyWaitSqe.Config(1, 0, 1);
+    EXPECT_EQ(sqeManager->Add(fullSqId, &notifyWaitSqe), HcclResult::HCCL_E_INTERNAL);
+    EXPECT_EQ(sqInfo->sqeCnt, AC_SQE_MAX_CNT);
+}

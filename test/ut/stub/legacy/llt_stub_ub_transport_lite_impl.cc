@@ -78,7 +78,7 @@ UbTransportLiteImpl::BuildLocRmaBufferLite(const uintptr_t addr, const size_t si
 void UbTransportLiteImpl::ClearConnOut() {}
 
 // 检查connection不能为空
-void UbTransportLiteImpl::CheckConnVec(const std::string& desc) {}
+void UbTransportLiteImpl::CheckConnVec(const std::string& desc) const {}
 
 RmaBufSliceLite UbTransportLiteImpl::GetRmaBufSlicelite(const RmaBufferLite& lite) const
 {

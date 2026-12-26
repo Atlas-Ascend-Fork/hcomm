@@ -424,3 +424,50 @@ TEST_F(CcuConnTest, Ut_ReleaseConnRes_RTP_When_TpCached_Expect_ReleaseTpAttrWith
 
     GlobalMockObject::verify();
 }
+
+TEST_F(CcuConnTest, Ut_Deserialize_When_StreamTruncated_Expect_E_PARA)
+{
+    auto resPair = MockMakeCcuConnection(hcomm::TpProtocol::RTP);
+    auto connection = resPair.first.get();
+    connection->status_ = hcomm::CcuConnStatus::EXCHANGEABLE;
+    connection->jettyNum_ = static_cast<uint32_t>(connection->ccuJettys_.size());
+
+    Hccl::BinaryStream dtoStream;
+    dtoStream << connection->ccuBufAddr_;
+    dtoStream << connection->ccuBufSize_;
+    dtoStream << connection->ccuBufTokenId_;
+    dtoStream << connection->ccuBufTokenValue_;
+    dtoStream << connection->jettyNum_;
+    dtoStream << static_cast<u32>(0);
+    u8 partialKey[4] = {0};
+    dtoStream << partialKey;
+    std::vector<char> dtoData{};
+    dtoStream.Dump(dtoData);
+
+    EXPECT_EQ(connection->Deserialize(dtoData), HcclResult::HCCL_E_PARA);
+}
+
+TEST_F(CcuConnTest, Ut_Deserialize_When_HeaderTruncated_Expect_E_PARA)
+{
+    auto resPair = MockMakeCcuConnection(hcomm::TpProtocol::RTP);
+    auto connection = resPair.first.get();
+    connection->status_ = hcomm::CcuConnStatus::EXCHANGEABLE;
+
+    std::vector<char> dtoData{0x01, 0x02};
+    EXPECT_EQ(connection->Deserialize(dtoData), HcclResult::HCCL_E_PARA);
+}
+
+TEST_F(CcuConnTest, Ut_Deserialize_When_TpInfoTruncated_Expect_E_PARA)
+{
+    auto resPair = MockMakeCcuConnection(hcomm::TpProtocol::RTP);
+    auto connection = resPair.first.get();
+    connection->status_ = hcomm::CcuConnStatus::EXCHANGEABLE;
+    connection->jettyNum_ = static_cast<uint32_t>(connection->ccuJettys_.size());
+
+    std::vector<char> dtoData{};
+    ASSERT_EQ(connection->Serialize(dtoData), HcclResult::HCCL_SUCCESS);
+    ASSERT_GT(dtoData.size(), 1U);
+    dtoData.pop_back();
+
+    EXPECT_EQ(connection->Deserialize(dtoData), HcclResult::HCCL_E_PARA);
+}

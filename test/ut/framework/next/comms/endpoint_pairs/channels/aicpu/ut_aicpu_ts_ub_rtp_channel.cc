@@ -722,3 +722,61 @@ TEST_F(AicpuTsUbRtpChannelTest, Ut_AicpuTsUbRtpChannelProcessState_When_ResNotRe
         EXPECT_EQ(ch.ubRtpStatus, AicpuTsUbRtpChannel::UbRtpStatus::SEND_SIZE);
     }
 }
+
+TEST_F(AicpuTsUbRtpChannelTest, Ut_RecvExchangeData_When_SizeInvalid_Expect_Para)
+{
+    HcommChannelDesc desc{};
+    AicpuTsUbRtpChannel ch(reinterpret_cast<EndpointHandle>(0x1), desc, COMM_ENGINE_RESERVED);
+
+    ch.recvDataSize_ = 0;
+    EXPECT_EQ(ch.RecvExchangeData(), HCCL_E_PARA);
+
+    ch.recvDataSize_ = static_cast<u32>(AicpuTsUboeUbRtpChannelHelper::MAX_EXCHANGE_DATA_SIZE) + 1U;
+    EXPECT_EQ(ch.RecvExchangeData(), HCCL_E_PARA);
+}
+
+TEST_F(AicpuTsUbRtpChannelTest, Ut_ConnVecUnpackProc_When_RmtConnNumExceeds_Expect_Para)
+{
+    HcommChannelDesc desc{};
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
+    AicpuTsUbRtpChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+    ch.connNum_ = 1;
+
+    Hccl::BinaryStream bs;
+    u32 rmtConnNum = 2;
+    bs << rmtConnNum;
+
+    bool result = false;
+    EXPECT_EQ(ch.ConnVecUnpackProc(bs, result), HcclResult::HCCL_E_PARA);
+}
+
+TEST_F(AicpuTsUbRtpChannelTest, Ut_ConnVecUnpackProc_When_StreamTruncated_Expect_Para)
+{
+    HcommChannelDesc desc{};
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
+    AicpuTsUbRtpChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+    ch.connNum_ = 1;
+
+    Hccl::BinaryStream bs;
+    u32 rmtConnNum = 1;
+    bs << rmtConnNum;
+    u32 pos = 0;
+    bs << pos;
+    u8 partial = 0;
+    bs << partial;
+
+    bool result = false;
+    EXPECT_EQ(ch.ConnVecUnpackProc(bs, result), HcclResult::HCCL_E_PARA);
+}
+
+TEST_F(AicpuTsUbRtpChannelTest, Ut_RmtDrainBufferUnpackProc_When_StreamTruncated_Expect_Para)
+{
+    HcommChannelDesc desc{};
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
+    AicpuTsUbRtpChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+
+    Hccl::BinaryStream bs;
+    u8 partial = 0;
+    bs << partial;
+    EXPECT_EQ(ch.RmtDrainBufferUnpackProc(bs), HcclResult::HCCL_E_PARA);
+}

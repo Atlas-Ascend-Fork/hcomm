@@ -57,13 +57,14 @@ HcclResult CcuJettyCtxMgrV1::Alloc(
     const uint32_t jettyResStartId = jettyResInfos[0].startId; // 资源分配器中的索引号
     const uint32_t jettyCtxStartId = strategy.startLocalJettyCtxId + jettyResStartId;
     const uint32_t taJettyStartId = strategy.startTaJettyId + jettyResStartId;
-    CHK_PRT_RET(
-        jettyCtxStartId > jettySpecNum_ - jettyNum,
+    if (jettySpecNum_ < jettyNum || jettyCtxStartId > jettySpecNum_ - jettyNum) {
         HCCL_WARNING(
             "[CcuJettyCtxMgrV1][%s] jetty resource is not enough, allocated "
             "jettyCtxId[%u] should be less than %u, userDevId[%d], dieId[%u], feId[%u].",
-            __func__, jettyCtxStartId, jettySpecNum_, userDevId_, dieId_, feId),
-        HcclResult::HCCL_E_UNAVAIL);
+            __func__, jettyCtxStartId, jettySpecNum_, userDevId_, dieId_, feId);
+        CHK_RET(allocatorHandle->idAllocator->Release(jettyResStartId, jettyNum));
+        return HcclResult::HCCL_E_UNAVAIL;
+    }
 
     constexpr CcuJettyType type_ = CcuJettyType::CCUM_CACHED_JETTY;
     jettyInfos.resize(jettyNum);

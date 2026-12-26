@@ -27,6 +27,17 @@ static void InitTestMissionReq(MissionReq& missionReq, MissionReqType reqType)
     missionReq.req[1] = 0;
 }
 
+static HcclResult StubAllocMissionForDie1(
+    CcuComponent*, const uint8_t dieId, const ResType, const uint32_t num, const bool, std::vector<ResInfo>& resInfos)
+{
+    if (dieId != 1U) {
+        return HCCL_E_INTERNAL;
+    }
+    resInfos.clear();
+    resInfos.emplace_back(77U, num);
+    return HCCL_SUCCESS;
+}
+
 class CcuResBatchAllocatorTest : public testing::Test {
 protected:
     static void SetUpTestCase()
@@ -77,6 +88,28 @@ TEST_F(CcuResBatchAllocatorTest, Ut_Alloc_When_ReqNumIs0_Expect_ReturnSuccessDir
 
     auto ret = allocat.missionMgr_.Alloc(handleKey, missionReq, missionInfos);
     EXPECT_EQ(ret, HcclResult::HCCL_SUCCESS);
+}
+
+TEST_F(CcuResBatchAllocatorTest, Ut_MissionMgrPreAlloc_When_OnlyDie1Enabled_Expect_StartIdFromDie1)
+{
+    const int32_t userDevId = 47;
+    auto& specs = CcuResSpecifications::GetInstance(userDevId);
+    specs.initFlag_ = true;
+    specs.dieEnableFlags_[0] = false;
+    specs.dieEnableFlags_[1] = true;
+    specs.resSpecs_[1].missionNum = 16U;
+
+    MOCKER_CPP(&CcuComponent::AllocRes).stubs().will(invoke(StubAllocMissionForDie1));
+
+    CcuResBatchAllocator allocator;
+    std::array<bool, CCU_MAX_IODIE_NUM> dieFlags{};
+    dieFlags[1] = true;
+    EXPECT_EQ(allocator.missionMgr_.PreAlloc(userDevId, 4U, dieFlags), HCCL_SUCCESS);
+
+    const auto& blocks = allocator.missionMgr_.GetBlocks();
+    ASSERT_EQ(blocks.size(), 4U);
+    EXPECT_EQ(blocks[0].startId, 77U);
+    EXPECT_EQ(blocks[3].startId, 89U);
 }
 
 TEST_F(CcuResBatchAllocatorTest, Ut_QueryRemainRes_When_NoAllocations_Expect_MaxGapEqualsTotalCapacity)

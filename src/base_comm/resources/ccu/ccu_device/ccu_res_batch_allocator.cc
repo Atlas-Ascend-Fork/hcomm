@@ -1037,10 +1037,13 @@ HcclResult CcuResBatchAllocator::CcuMissionMgr::PreAlloc(
     }
 
     uint32_t missionNum = 0;
-    if (dieEnableFlags_[0]) {
-        missionNum = missionNums[0];
-    } else if (dieEnableFlags_[1]) {
-        missionNum = missionNums[1];
+    uint32_t missionStartId = 0;
+    for (uint32_t dieIdx = 0; dieIdx < CCU_MAX_IODIE_NUM; dieIdx++) {
+        if (dieEnableFlags_[dieIdx]) {
+            missionNum = missionNums[dieIdx];
+            missionStartId = missionStartIds[dieIdx];
+            break;
+        }
     }
 
     if (dieEnableFlags_[0] && dieEnableFlags_[1] && missionStartIds[0] != missionStartIds[1]) {
@@ -1058,7 +1061,7 @@ HcclResult CcuResBatchAllocator::CcuMissionMgr::PreAlloc(
     for (uint32_t i = 0; i < blockNum; i++) {
         BlockInfo blockInfo;
         blockInfo.id = i;
-        blockInfo.startId = missionStartIds[0] + i * strategy_;
+        blockInfo.startId = missionStartId + i * strategy_;
         blockInfo.num = strategy_;
         blockInfo.allocated = false;
         blockInfo.handle = 0;

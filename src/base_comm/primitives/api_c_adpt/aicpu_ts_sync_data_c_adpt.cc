@@ -14,6 +14,7 @@
 #include <chrono>
 #include <thread>
 #include <atomic>
+#include <cstring>
 
 #include "log.h"
 #include "thread.h"
@@ -95,9 +96,18 @@ int32_t HcommSendRequest(MsgHandle handle, const char* msgTag, const void* src, 
     CHK_PTR_NULL(dstOnDevShmem);
     CHK_PTR_NULL(msgTag);
     CHK_PTR_NULL(src);
+    CHK_PTR_NULL(msgId);
+
+    const size_t msgTagLen = strnlen(msgTag, MSG_TAG_SIZE_BYTE);
+    CHK_PRT_RET(
+        msgTagLen >= MSG_TAG_SIZE_BYTE,
+        HCCL_ERROR(
+            "[%s] msgTag length[%zu] exceeds limit[%zu], msgTag must be a C string shorter than the limit.", __func__,
+            msgTagLen, MSG_TAG_SIZE_BYTE),
+        HCCL_E_PARA);
 
     HCCL_INFO(
-        "[%s] START. msgHandle[0x%llx], msgTag[%s], src[0x%llx], sizeByte[%zu].", __func__, handle, msgTag, src,
+        "[%s] START. msgHandle[0x%llx], msgTagLen[%zu], src[0x%llx], sizeByte[%zu].", __func__, handle, msgTagLen, src,
         sizeByte);
 
     static std::atomic<uint32_t> s_msgId{0};
@@ -118,7 +128,7 @@ int32_t HcommSendRequest(MsgHandle handle, const char* msgTag, const void* src, 
     ret = memcpy_s(dstMsgIdPtr, sizeof(*msgId), msgId, sizeof(*msgId));
     CHK_PRT_RET(ret != EOK, HCCL_ERROR("[%s][memcpy_s] Writing msgId ERROR[%d].", __func__, ret), HCCL_E_INTERNAL);
 
-    ret = memcpy_s(dstMsgTagPtr, MSG_TAG_SIZE_BYTE, msgTag, MSG_TAG_SIZE_BYTE);
+    ret = memcpy_s(dstMsgTagPtr, MSG_TAG_SIZE_BYTE, msgTag, msgTagLen + 1);
     CHK_PRT_RET(ret != EOK, HCCL_ERROR("[%s][memcpy_s] Writing msgTag ERROR[%d].", __func__, ret), HCCL_E_INTERNAL);
 
 #if defined(__aarch64__) || defined(__arm__)

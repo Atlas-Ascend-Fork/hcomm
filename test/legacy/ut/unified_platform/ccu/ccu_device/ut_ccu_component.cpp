@@ -16,6 +16,7 @@
 #define private public
 #define protected public
 #include "ccu_component.h"
+#include "ccu_jetty_ctx_mgr_v1_legacy.h"
 
 #include "hccl_common_v2.h"
 #include "ccu_res_specs_legacy.h"
@@ -683,6 +684,79 @@ TEST_F(CcuComponentTest, Ut_GetLoopTpAttr_NotCached_CallsRaGetTpAttrAsync)
     EXPECT_EQ(ccuComponent.tpAttrInfoMap.count(ipAddr), 1);
 
     GlobalMockObject::verify();
+}
+
+TEST_F(CcuComponentTest, Ut_GetLoopTpAttr_When_GetTpAttrKeepsEagain_Expect_Internal)
+{
+    const int32_t devLogicId = MAX_MODULE_DEVICE_NUM - 1;
+    CcuComponent ccuComponent;
+    ccuComponent.devLogicId = devLogicId;
+    ccuComponent.devPhyId = 0;
+
+    IpAddress ipAddr("10.0.0.3");
+    TpHandle tpHandle = 12345;
+
+    MOCKER_CPP(&RdmaHandleManager::GetByIp).stubs().will(returnValue((void*)0x12345678));
+    MOCKER_CPP(&TpManager::GetTpAttr).stubs().will(returnValue(HcclResult::HCCL_E_AGAIN));
+
+    TpAttrInfo result;
+    EXPECT_EQ(ccuComponent.GetLoopTpAttr(ipAddr, tpHandle, result), HcclResult::HCCL_E_INTERNAL);
+
+    GlobalMockObject::verify();
+}
+
+TEST_F(CcuComponentTest, Ut_GetTpInfo_When_GetTpInfoKeepsEagain_Expect_Throw)
+{
+    const int32_t devLogicId = MAX_MODULE_DEVICE_NUM - 1;
+    CcuComponent ccuComponent;
+    ccuComponent.devLogicId = devLogicId;
+    ccuComponent.devPhyId = 0;
+
+    IpAddress ipAddr("10.0.0.4");
+    MOCKER_CPP(&RdmaHandleManager::GetByIp).stubs().will(returnValue((void*)0x12345678));
+    MOCKER_CPP(&TpManager::GetTpInfo).stubs().will(returnValue(HcclResult::HCCL_E_AGAIN));
+
+    EXPECT_THROW(ccuComponent.GetTpInfo(ipAddr), InternalException);
+
+    GlobalMockObject::verify();
+}
+
+TEST_F(CcuComponentTest, Ut_AllocJettyCtx_When_JettyCtxStartIdExceedsSpecNum_Expect_Unavail)
+{
+    CcuJettyCtxMgrV1 mgr{};
+    mgr.jettySpecNum = 4U;
+
+    PfeJettyStrategy strategy{};
+    strategy.feId = 1U;
+    strategy.pfeId = 1U;
+    strategy.startTaJettyId = 0U;
+    strategy.size = 8U;
+    strategy.startLocalJettyCtxId = 8U;
+    mgr.allocator_ = std::make_unique<CcuJettyCtxMgrV1::JettyAllocator>(strategy);
+
+    std::vector<JettyInfo> jettyInfos;
+    EXPECT_EQ(mgr.Alloc(1U, 1U, 1U, jettyInfos), HcclResult::HCCL_E_UNAVAIL);
+}
+
+TEST_F(CcuComponentTest, Ut_AllocJettyCtx_When_JettySpecNumLessThanJettyNum_Expect_UnavailAndRelease)
+{
+    CcuJettyCtxMgrV1 mgr{};
+    mgr.jettySpecNum = 0U;
+
+    PfeJettyStrategy strategy{};
+    strategy.feId = 1U;
+    strategy.pfeId = 1U;
+    strategy.startTaJettyId = 0U;
+    strategy.size = 8U;
+    strategy.startLocalJettyCtxId = 8U;
+    mgr.allocator_ = std::make_unique<CcuJettyCtxMgrV1::JettyAllocator>(strategy);
+
+    std::vector<JettyInfo> jettyInfos;
+    EXPECT_EQ(mgr.Alloc(1U, 1U, 1U, jettyInfos), HcclResult::HCCL_E_UNAVAIL);
+    std::vector<ResInfo> releasedInfos;
+    ASSERT_EQ(mgr.allocator_->idAllocator->Alloc(1U, true, releasedInfos), HcclResult::HCCL_SUCCESS);
+    ASSERT_EQ(releasedInfos.size(), 1U);
+    EXPECT_EQ(releasedInfos[0].startId, 0U);
 }
 
 namespace {

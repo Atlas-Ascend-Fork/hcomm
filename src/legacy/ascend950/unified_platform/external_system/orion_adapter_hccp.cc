@@ -1258,8 +1258,8 @@ HcclResult HrtRaGetNotifyBaseAddr(RdmaHandle rdmaHandle, u64* va, u64* size)
     auto startTime = std::chrono::steady_clock::now();
     auto timeout = std::chrono::seconds(EnvLinkTimeoutGet());
     while (true) {
-        unsigned long long notifyVa;
-        unsigned long long notifySize;
+        unsigned long long notifyVa = 0;
+        unsigned long long notifySize = 0;
         s32 ret = RaGetNotifyBaseAddr(rdmaHandle, &notifyVa, &notifySize);
         if (ret == 0) {
             *va = notifyVa;
@@ -1271,7 +1271,9 @@ HcclResult HrtRaGetNotifyBaseAddr(RdmaHandle rdmaHandle, u64* va, u64* size)
                 HCCL_ERROR(
                     "[Get][RaNotifyBaseAddr]errNo[0x%016llx] ra get notify base addr "
                     "timeout[%lld s]. return[%d], params: rdmaHandle[%p], va[0x%llx], size[%llu]",
-                    HCCL_ERROR_CODE(HcclResult::HCCL_E_NETWORK), timeout, ret, rdmaHandle, notifyVa, notifySize);
+                    HCCL_ERROR_CODE(HcclResult::HCCL_E_NETWORK), static_cast<long long>(timeout.count()), ret,
+                    rdmaHandle, notifyVa, notifySize);
+                return HCCL_E_NETWORK;
             }
             SaluSleep(ONE_MILLISECOND_OF_USLEEP);
         } else {
@@ -1364,7 +1366,7 @@ void HrtRaQpDestroy(QpHandle qpHandle)
     }
 }
 
-void HrtRaQpConnectAsync(QpHandle qpHandle, FdHandle fdHandle)
+HcclResult HrtRaQpConnectAsync(QpHandle qpHandle, FdHandle fdHandle)
 {
     CHECK_NULLPTR(qpHandle, "[HrtRaQpConnectAsync] qpHandle is nullptr!");
     CHECK_NULLPTR(fdHandle, "[HrtRaQpConnectAsync] fdHandle is nullptr!");
@@ -1375,22 +1377,24 @@ void HrtRaQpConnectAsync(QpHandle qpHandle, FdHandle fdHandle)
     while (true) {
         s32 ret = RaQpConnectAsync(qpHandle, fdHandle);
         if (ret == 0) {
-            break;
+            return HCCL_SUCCESS;
         } else if (ret == SOCK_EAGAIN) {
             bool bTimeout = ((std::chrono::steady_clock::now() - startTime) >= timeout);
             if (bTimeout != 0) {
                 HCCL_ERROR(
                     "[ConnectAsync][RaQp]errNo[0x%016llx] ra qp connect async "
                     "timeout[%lld s]. qpHandle=[%p], fdHandle=[%p], return[%d].",
-                    HCCL_ERROR_CODE(HcclResult::HCCL_E_NETWORK), timeout, qpHandle, fdHandle, ret);
+                    HCCL_ERROR_CODE(HcclResult::HCCL_E_NETWORK), static_cast<long long>(timeout.count()), qpHandle,
+                    fdHandle, ret);
+                return HCCL_E_NETWORK;
             }
             SaluSleep(ONE_MILLISECOND_OF_USLEEP);
         } else {
-            MACRO_THROW(
-                NetworkApiException, StringFormat(
-                                         "[ConnectAsync][RaQp]errNo[0x%016llx] ra qp connect async fail. call "
-                                         "RaQpConnectAsync failed, qpHandle=%p, fdHandle=%p, return[%d]",
-                                         HCCL_ERROR_CODE(HcclResult::HCCL_E_NETWORK), qpHandle, fdHandle, ret));
+            HCCL_ERROR(
+                "[ConnectAsync][RaQp]errNo[0x%016llx] ra qp connect async fail. call "
+                "RaQpConnectAsync failed, qpHandle=%p, fdHandle=%p, return[%d]",
+                HCCL_ERROR_CODE(HcclResult::HCCL_E_NETWORK), qpHandle, fdHandle, ret);
+            return HCCL_E_NETWORK;
         }
     }
 }
@@ -1452,7 +1456,7 @@ void HrtRaMrDereg(QpHandle qpHandle, RaMrInfo& info)
     }
 }
 
-static void HrtRaSendWr(QpHandle qpHandle, struct SendWr* wr, struct SendWrRsp* opRsp)
+static HcclResult HrtRaSendWr(QpHandle qpHandle, struct SendWr* wr, struct SendWrRsp* opRsp)
 {
     CHECK_NULLPTR(qpHandle, "[HrtRaSendWr] qpHandle is nullptr!");
     CHECK_NULLPTR(wr, "[HrtRaSendWr] wr is nullptr!");
@@ -1463,25 +1467,29 @@ static void HrtRaSendWr(QpHandle qpHandle, struct SendWr* wr, struct SendWrRsp* 
     while (true) {
         s32 ret = RaSendWr(qpHandle, wr, opRsp);
         if (ret == 0) {
-            break;
+            return HCCL_SUCCESS;
         } else if (ret == SOCK_ENOENT || ret == SOCK_EAGAIN) {
             bool bTimeout = ((std::chrono::steady_clock::now() - startTime) >= timeout);
             if (bTimeout) {
                 HCCL_ERROR(
-                    "[Send][RaWr]errNo[0x%016llx] ra get send async timeout[%d s]. "
+                    "[Send][RaWr]errNo[0x%016llx] ra get send async timeout[%lld s]. "
                     "return[%d], params: qpHandle[%p], send_wrAddr[%p], opRspAddr[%p]",
-                    HCCL_ERROR_CODE(HcclResult::HCCL_E_ROCE_TRANSFER), timeout, ret, qpHandle, wr, opRsp);
-                SaluSleep(ONE_MILLISECOND_OF_USLEEP);
+                    HCCL_ERROR_CODE(HcclResult::HCCL_E_ROCE_TRANSFER), static_cast<long long>(timeout.count()), ret,
+                    qpHandle, wr, opRsp);
+                return HCCL_E_ROCE_TRANSFER;
             }
+            SaluSleep(ONE_MILLISECOND_OF_USLEEP);
         } else {
-            string msg
-                = StringFormat("call RaSendWr failed, qpHandle=%p, send_wrAddr=%p opRspAddr=%p", qpHandle, wr, opRsp);
-            MACRO_THROW(NetworkApiException, msg);
+            HCCL_ERROR(
+                "[Send][RaWr]errNo[0x%016llx] call RaSendWr failed, qpHandle=%p, send_wrAddr=%p opRspAddr=%p, "
+                "return[%d]",
+                HCCL_ERROR_CODE(HcclResult::HCCL_E_ROCE_TRANSFER), qpHandle, wr, opRsp, ret);
+            return HCCL_E_ROCE_TRANSFER;
         }
     }
 }
 
-RaSendWrResp HrtRaSendOneWr(QpHandle qpHandle, HRaSendWr& in)
+HcclResult HrtRaSendOneWr(QpHandle qpHandle, HRaSendWr& in, RaSendWrResp& out)
 {
     CHECK_NULLPTR(qpHandle, "[HrtRaSendOneWr] qpHandle is nullptr!");
     HCCL_INFO(
@@ -1498,9 +1506,13 @@ RaSendWrResp HrtRaSendOneWr(QpHandle qpHandle, HRaSendWr& in)
     wr.bufNum = 1; // 此处list只有一个，设置为1
     wr.bufList = &bufList;
     struct SendWrRsp opRsp = {};
-    HrtRaSendWr(qpHandle, &wr, &opRsp);
+    HcclResult ret = HrtRaSendWr(qpHandle, &wr, &opRsp);
+    if (ret != HCCL_SUCCESS) {
+        return ret;
+    }
 
-    return RaSendWrResp(opRsp.wqeTmp.sqIndex, opRsp.wqeTmp.wqeIndex, opRsp.db.dbIndex, opRsp.db.dbInfo);
+    out = RaSendWrResp(opRsp.wqeTmp.sqIndex, opRsp.wqeTmp.wqeIndex, opRsp.db.dbIndex, opRsp.db.dbInfo);
+    return HCCL_SUCCESS;
 }
 
 string HrtRaGetKeyDescribe(const u8* key, u32 len)

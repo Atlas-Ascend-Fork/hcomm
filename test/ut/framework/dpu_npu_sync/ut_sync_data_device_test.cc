@@ -121,6 +121,67 @@ TEST_F(SyncDataDeviceTest, ut_HcommSendRequest_When_HandleIsNull_Expect_ReturnIs
     EXPECT_EQ(ret, HCCL_E_PTR);
 }
 
+TEST_F(SyncDataDeviceTest, ut_HcommSendRequest_When_MsgIdIsNull_Expect_ReturnIsHCCL_E_PTR)
+{
+    void* devShmem = AllocZeroedShmem();
+    MsgHandle handle = reinterpret_cast<MsgHandle>(devShmem);
+    const char msgTag[MSG_TAG_SIZE_BYTE] = "Hello HCCL";
+    const char data[] = "Open Source is Good.";
+
+    int32_t ret = HcommSendRequest(handle, msgTag, data, sizeof(data), nullptr);
+
+    EXPECT_EQ(ret, HCCL_E_PTR);
+    EXPECT_EQ(static_cast<MsgHeader*>(devShmem)->flag, 0);
+
+    free(devShmem);
+    devShmem = nullptr;
+}
+
+TEST_F(SyncDataDeviceTest, ut_HcommSendRequest_When_MsgTagLengthIs256_Expect_ReturnIsHCCL_E_PARA)
+{
+    void* devShmem = AllocZeroedShmem();
+
+    MsgHandle handle = reinterpret_cast<MsgHandle>(devShmem);
+    char msgTag[MSG_TAG_SIZE_BYTE + 1] = {};
+    memset_s(msgTag, sizeof(msgTag), 'A', MSG_TAG_SIZE_BYTE);
+    const char data[] = "Open Source is Good.";
+    const size_t dataSizeByte = sizeof(data);
+    uint32_t outMsgId = 0;
+
+    int32_t ret = HcommSendRequest(handle, msgTag, data, dataSizeByte, &outMsgId);
+
+    EXPECT_EQ(ret, HCCL_E_PARA);
+    EXPECT_EQ(static_cast<MsgHeader*>(devShmem)->flag, 0);
+
+    free(devShmem);
+    devShmem = nullptr;
+}
+
+TEST_F(SyncDataDeviceTest, ut_HcommSendRequest_When_MsgTagLengthIs255_Expect_ReturnIsHCCL_SUCCESS_And_NullTerminated)
+{
+    void* devShmem = AllocZeroedShmem();
+
+    MsgHandle handle = reinterpret_cast<MsgHandle>(devShmem);
+    char msgTag[MSG_TAG_SIZE_BYTE] = {};
+    memset_s(msgTag, sizeof(msgTag), 'A', MSG_TAG_SIZE_BYTE - 1);
+    const char data[] = "Open Source is Good.";
+    const size_t dataSizeByte = sizeof(data);
+    uint32_t outMsgId = 0;
+
+    int32_t ret = HcommSendRequest(handle, msgTag, data, dataSizeByte, &outMsgId);
+
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    MsgHeader* structedDevShmem = static_cast<MsgHeader*>(devShmem);
+    EXPECT_EQ(structedDevShmem->flag, 1);
+    EXPECT_EQ(structedDevShmem->msgTag[MSG_TAG_SIZE_BYTE - 2], 'A');
+    EXPECT_EQ(structedDevShmem->msgTag[MSG_TAG_SIZE_BYTE - 1], '\0');
+    EXPECT_EQ(structedDevShmem->msgId, outMsgId);
+    EXPECT_STREQ(static_cast<char*>(devShmem) + sizeof(MsgHeader) + CTRL_HDR_DATA_SIZE_LEN, data);
+
+    free(devShmem);
+    devShmem = nullptr;
+}
+
 TEST_F(SyncDataDeviceTest, ut_HcommWaitResponse_When_Normal_Expect_ReturnIsHCCL_SUCCESS_And_ResultIsCorrect)
 {
     void* devShmem = AllocZeroedShmem();

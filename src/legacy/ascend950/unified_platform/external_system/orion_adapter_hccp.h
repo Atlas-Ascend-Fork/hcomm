@@ -350,7 +350,7 @@ constexpr u32 HRT_INVALID_QPN = 0xFFFFFFFFU; // sentinel returned by HrtGetQpNum
 
 u32 HrtGetQpNum(QpHandle qpHandle);
 void HrtRaQpDestroy(QpHandle qpHandle);
-void HrtRaQpConnectAsync(QpHandle qpHandle, FdHandle fdHandle);
+HcclResult HrtRaQpConnectAsync(QpHandle qpHandle, FdHandle fdHandle);
 int HrtGetRaQpStatus(QpHandle qpHandle);
 
 struct RaMrInfo {
@@ -391,7 +391,7 @@ struct RaSendWrResp {
     {}
 };
 
-RaSendWrResp HrtRaSendOneWr(QpHandle qpHandle, HRaSendWr& in);
+HcclResult HrtRaSendOneWr(QpHandle qpHandle, HRaSendWr& in, RaSendWrResp& out);
 
 string HrtRaGetKeyDescribe(const u8* key, u32 len);
 

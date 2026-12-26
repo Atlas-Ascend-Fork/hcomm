@@ -1591,3 +1591,182 @@ TEST_F(UbMemTransportTest, Ut_UbMemTransportStatusMachine_When_SendAllAgain_Retu
     EXPECT_EQ(transStatus, TransportStatus::SOCKET_OK);
     EXPECT_EQ(transport.ubStatus, UbMemTransport::UbStatus::SEND_DATA);
 }
+
+TEST_F(UbMemTransportTest, Ut_RecvExchangeData_When_SizeInvalid_Expect_Para)
+{
+    BaseMemTransport::CommonLocRes locRes;
+    BaseMemTransport::Attribution attr;
+    BaseMemTransport::LocCntNotifyRes locCntRes;
+    LinkData link(BasePortType(PortDeploymentType::P2P), 0, 1, 0, 1);
+    void* rdmaHandle = (void*)0x100;
+    IpAddress ipAddress("1.0.0.0");
+    Socket fakeSocket(nullptr, ipAddress, 100, ipAddress, "tag", SocketRole::SERVER, NicType::DEVICE_NIC_TYPE);
+
+    UbMemTransport transport(locRes, attr, link, fakeSocket, rdmaHandle, locCntRes, isRecvFirst);
+
+    transport.exchangeDataSize = 0;
+    EXPECT_EQ(transport.RecvExchangeData(), HCCL_E_PARA);
+
+    transport.exchangeDataSize = 64U * 1024U * 1024U + 1U;
+    EXPECT_EQ(transport.RecvExchangeData(), HCCL_E_PARA);
+}
+
+TEST_F(UbMemTransportTest, Ut_RmtBufferVecUnpackProc_When_StreamTruncated_Expect_Para)
+{
+    BaseMemTransport::CommonLocRes locRes;
+    BaseMemTransport::Attribution attr;
+    BaseMemTransport::LocCntNotifyRes locCntRes;
+    LinkData link(BasePortType(PortDeploymentType::P2P), 0, 1, 0, 1);
+    void* rdmaHandle = (void*)0x100;
+    IpAddress ipAddress("1.0.0.0");
+    Socket fakeSocket(nullptr, ipAddress, 100, ipAddress, "tag", SocketRole::SERVER, NicType::DEVICE_NIC_TYPE);
+
+    UbMemTransport transport(locRes, attr, link, fakeSocket, rdmaHandle, locCntRes, isRecvFirst);
+
+    BinaryStream binaryStream;
+    binaryStream << static_cast<u32>(2);
+    std::vector<char> data;
+    binaryStream.Dump(data);
+    BinaryStream truncatedStream(data);
+    EXPECT_EQ(
+        transport.RmtBufferVecUnpackProc(
+            0, truncatedStream, transport.rmtBufferVec, UbMemTransport::UbRmtBufType::NOTIFY, false),
+        HCCL_E_PARA);
+}
+
+TEST_F(UbMemTransportTest, Ut_RmtBufferVecUnpackProc_When_DtoTruncatedAfterPos_Expect_Para)
+{
+    BaseMemTransport::CommonLocRes locRes;
+    BaseMemTransport::Attribution attr;
+    BaseMemTransport::LocCntNotifyRes locCntRes;
+    LinkData link(BasePortType(PortDeploymentType::P2P), 0, 1, 0, 1);
+    void* rdmaHandle = (void*)0x100;
+    IpAddress ipAddress("1.0.0.0");
+    Socket fakeSocket(nullptr, ipAddress, 100, ipAddress, "tag", SocketRole::SERVER, NicType::DEVICE_NIC_TYPE);
+
+    UbMemTransport transport(locRes, attr, link, fakeSocket, rdmaHandle, locCntRes, isRecvFirst);
+
+    BinaryStream binaryStream;
+    binaryStream << static_cast<u32>(1);
+    binaryStream << static_cast<u32>(0);
+    std::vector<char> data;
+    binaryStream.Dump(data);
+    BinaryStream truncatedStream(data);
+    EXPECT_EQ(
+        transport.RmtBufferVecUnpackProc(
+            0, truncatedStream, transport.rmtBufferVec, UbMemTransport::UbRmtBufType::NOTIFY, false),
+        HCCL_E_PARA);
+}
+
+TEST_F(UbMemTransportTest, Ut_GetRemoteSeg_When_BufferVecHasNullptr_Expect_Skip)
+{
+    BaseMemTransport::CommonLocRes locRes;
+    BaseMemTransport::Attribution attr;
+    BaseMemTransport::LocCntNotifyRes locCntRes;
+    LinkData link(BasePortType(PortDeploymentType::P2P), 0, 1, 0, 1);
+    void* rdmaHandle = (void*)0x100;
+    IpAddress ipAddress("1.0.0.0");
+    Socket fakeSocket(nullptr, ipAddress, 100, ipAddress, "tag", SocketRole::SERVER, NicType::DEVICE_NIC_TYPE);
+
+    UbMemTransport transport(locRes, attr, link, fakeSocket, rdmaHandle, locCntRes, isRecvFirst);
+    transport.rmtBufferVec.push_back(nullptr);
+
+    u64 seg = 0;
+    EXPECT_EQ(transport.GetRemoteSeg(reinterpret_cast<const void*>(0x100), 0x10, &seg), HCCL_E_INTERNAL);
+}
+
+TEST_F(UbMemTransportTest, Ut_DrainBufUnpack_When_StreamTruncated_Expect_Para)
+{
+    BaseMemTransport::CommonLocRes locRes;
+    BaseMemTransport::Attribution attr;
+    BaseMemTransport::LocCntNotifyRes locCntRes;
+    LinkData link(BasePortType(PortDeploymentType::P2P), 0, 1, 0, 1);
+    void* rdmaHandle = (void*)0x100;
+    IpAddress ipAddress("1.0.0.0");
+    Socket fakeSocket(nullptr, ipAddress, 100, ipAddress, "tag", SocketRole::SERVER, NicType::DEVICE_NIC_TYPE);
+
+    UbMemTransport transport(locRes, attr, link, fakeSocket, rdmaHandle, locCntRes, isRecvFirst);
+
+    BinaryStream binaryStream;
+    u8 partial = 0;
+    binaryStream << partial;
+    EXPECT_EQ(transport.DrainBufUnpack(binaryStream), HCCL_E_PARA);
+}
+
+TEST_F(UbMemTransportTest, Ut_ConnVecUnpackProc_When_StreamTruncated_Expect_Para)
+{
+    BaseMemTransport::CommonLocRes locRes;
+    BaseMemTransport::Attribution attr;
+    BaseMemTransport::LocCntNotifyRes locCntRes;
+    LinkData link(BasePortType(PortDeploymentType::P2P), 0, 1, 0, 1);
+    void* rdmaHandle = (void*)0x100;
+    IpAddress ipAddress("1.0.0.0");
+    Socket fakeSocket(nullptr, ipAddress, 100, ipAddress, "tag", SocketRole::SERVER, NicType::DEVICE_NIC_TYPE);
+
+    UbMemTransport transport(locRes, attr, link, fakeSocket, rdmaHandle, locCntRes, isRecvFirst);
+    transport.connNum = 1;
+
+    BinaryStream binaryStream;
+    u32 rmtConnNum = 1;
+    binaryStream << rmtConnNum;
+    u32 pos = 0;
+    binaryStream << pos;
+    u8 partial = 0;
+    binaryStream << partial;
+
+    bool needSendFinish = false;
+    EXPECT_EQ(transport.ConnVecUnpackProc(binaryStream, needSendFinish), HCCL_E_PARA);
+}
+
+TEST_F(UbMemTransportTest, Ut_ConnVecUnpackProc_When_CountTruncated_Expect_Para)
+{
+    BaseMemTransport::CommonLocRes locRes;
+    BaseMemTransport::Attribution attr;
+    BaseMemTransport::LocCntNotifyRes locCntRes;
+    LinkData link(BasePortType(PortDeploymentType::P2P), 0, 1, 0, 1);
+    void* rdmaHandle = (void*)0x100;
+    IpAddress ipAddress("1.0.0.0");
+    Socket fakeSocket(nullptr, ipAddress, 100, ipAddress, "tag", SocketRole::SERVER, NicType::DEVICE_NIC_TYPE);
+
+    UbMemTransport transport(locRes, attr, link, fakeSocket, rdmaHandle, locCntRes, isRecvFirst);
+
+    BinaryStream binaryStream;
+    bool needSendFinish = false;
+    EXPECT_EQ(transport.ConnVecUnpackProc(binaryStream, needSendFinish), HCCL_E_PARA);
+}
+
+TEST_F(UbMemTransportTest, Ut_CntNotifyDescUnpack_When_SizeTruncated_Expect_Para)
+{
+    BaseMemTransport::CommonLocRes locRes;
+    BaseMemTransport::Attribution attr;
+    BaseMemTransport::LocCntNotifyRes locCntRes;
+    LinkData link(BasePortType(PortDeploymentType::P2P), 0, 1, 0, 1);
+    void* rdmaHandle = (void*)0x100;
+    IpAddress ipAddress("1.0.0.0");
+    Socket fakeSocket(nullptr, ipAddress, 100, ipAddress, "tag", SocketRole::SERVER, NicType::DEVICE_NIC_TYPE);
+
+    UbMemTransport transport(locRes, attr, link, fakeSocket, rdmaHandle, locCntRes, isRecvFirst);
+    transport.cntNotifyDescSize = 1;
+
+    BinaryStream binaryStream;
+    EXPECT_EQ(transport.CntNotifyDescUnpack(binaryStream), HCCL_E_PARA);
+}
+
+TEST_F(UbMemTransportTest, Ut_CntNotifyDescUnpack_When_BodyTruncated_Expect_Para)
+{
+    BaseMemTransport::CommonLocRes locRes;
+    BaseMemTransport::Attribution attr;
+    BaseMemTransport::LocCntNotifyRes locCntRes;
+    LinkData link(BasePortType(PortDeploymentType::P2P), 0, 1, 0, 1);
+    void* rdmaHandle = (void*)0x100;
+    IpAddress ipAddress("1.0.0.0");
+    Socket fakeSocket(nullptr, ipAddress, 100, ipAddress, "tag", SocketRole::SERVER, NicType::DEVICE_NIC_TYPE);
+
+    UbMemTransport transport(locRes, attr, link, fakeSocket, rdmaHandle, locCntRes, isRecvFirst);
+    transport.cntNotifyDescSize = 1;
+
+    BinaryStream binaryStream;
+    u32 descSize = 1;
+    binaryStream << descSize;
+    EXPECT_EQ(transport.CntNotifyDescUnpack(binaryStream), HCCL_E_PARA);
+}

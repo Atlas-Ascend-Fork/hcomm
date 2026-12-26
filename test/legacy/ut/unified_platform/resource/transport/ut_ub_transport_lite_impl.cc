@@ -366,6 +366,36 @@ TEST_F(UbTransportLiteImplTest, construct_v2_blob_into_v1_path_expect_throw)
     EXPECT_THROW(MemTransportLite transportLite(liteData, transportCallback), InternalException);
 }
 
+TEST_F(UbTransportLiteImplTest, data_plane_empty_conn_vec_expect_throw)
+{
+    BinaryStream binaryStream;
+    u32 type = static_cast<u32>(TransportType::UB);
+    u32 zero = 0;
+    binaryStream << type;
+    binaryStream << zero; // notifyNum
+    binaryStream << zero; // bufferNum
+    binaryStream << zero; // rmtbufferNum
+    binaryStream << zero; // connNum
+    std::vector<char> emptyVector;
+    binaryStream << emptyVector; // notifyUniqueIds
+    binaryStream << emptyVector; // rmtNotifyUniqueIds
+    binaryStream << emptyVector; // rmtBufferUniqueIds
+    binaryStream << emptyVector; // connUniqueIds
+    std::vector<char> liteData;
+    binaryStream.Dump(liteData);
+
+    LinkData linkData(BasePortType(PortDeploymentType::DEV_NET, ConnectProtoType::UB), 0, 1, 0, 1);
+    MirrorTaskManager mirrorTaskMgr(0, &GlobalMirrorTasks::Instance(), true);
+    auto transportCallback = MemTransportCallback(linkData, mirrorTaskMgr);
+    MemTransportLite transportLite(liteData, transportCallback);
+    auto& ubTransportLite = *(dynamic_cast<UbTransportLiteImpl*>(transportLite.impl.get()));
+    EXPECT_THROW(ubTransportLite.GetTpn(), InternalException);
+    EXPECT_EQ(ubTransportLite.SetSqPiCi(nullptr, nullptr), HCCL_E_PTR);
+    uint32_t pi = 0;
+    uint32_t ci = 0;
+    EXPECT_EQ(ubTransportLite.SetSqPiCi(&pi, &ci), HCCL_E_INTERNAL);
+}
+
 /* ---------- UbConnLiteMgr AppendCompletedCis ---------- */
 
 TEST_F(UbTransportLiteImplTest, UbConnLiteMgr_AppendCompletedCis_ExpectCiUpdated)

@@ -395,6 +395,12 @@ HcclResult UbMemTransport::SendExchangeData()
 
 HcclResult UbMemTransport::RecvExchangeData()
 {
+    CHK_PRT_RET(
+        UNLIKELY(exchangeDataSize == 0 || exchangeDataSize > UB_UPDATE_EXCHANGE_DATA_MAX_SIZE),
+        HCCL_ERROR(
+            "[UbMemTransport][RecvExchangeData] exchangeDataSize[%u] is invalid, limit[%llu]", exchangeDataSize,
+            UB_UPDATE_EXCHANGE_DATA_MAX_SIZE),
+        HCCL_E_PARA);
     recvData.resize(exchangeDataSize);
     bool ret = false;
     HCCL_DEBUG("Starting to recv message size[%zu] bytes, isHost_[%d]", recvData.size(), isHost_);
@@ -544,6 +550,10 @@ HcclResult UbMemTransport::DrainBufUnpack(BinaryStream& binaryStream)
     HCCL_INFO("start unpack drain buffer");
     ExchangeUbBufferDto dto;
     dto.Deserialize(binaryStream);
+    if (binaryStream.IsReadFailed()) {
+        HCCL_ERROR("[UbMemTransport::DrainBufUnpack] drain buffer dto is truncated");
+        return HCCL_E_PARA;
+    }
 
     if (dto.size == 0) {
         rmtDrainBuffer_ = nullptr;
@@ -558,8 +568,12 @@ HcclResult UbMemTransport::DrainBufUnpack(BinaryStream& binaryStream)
 
 HcclResult UbMemTransport::CntNotifyDescUnpack(BinaryStream& binaryStream)
 {
-    u32 descSize;
+    u32 descSize{0};
     binaryStream >> descSize;
+    if (binaryStream.IsReadFailed()) {
+        HCCL_ERROR("[UbMemTransport::CntNotifyDescUnpack] stream is truncated when reading descSize");
+        return HCCL_E_PARA;
+    }
     if (descSize != cntNotifyDescSize) {
         HCCL_ERROR(
             "[UbMemTransport::CntNotifyDescUnpack] size=%u is not equal to rmtNum=%u", descSize, cntNotifyDescSize);
@@ -568,8 +582,12 @@ HcclResult UbMemTransport::CntNotifyDescUnpack(BinaryStream& binaryStream)
     rmtCntNotifyDesc.clear();
     u32 pos = 0;
     for (pos = 0; pos < descSize; pos++) {
-        char c;
+        char c{0};
         binaryStream >> c;
+        if (binaryStream.IsReadFailed()) {
+            HCCL_ERROR("[UbMemTransport::CntNotifyDescUnpack] stream is truncated at desc[%u]", pos);
+            return HCCL_E_PARA;
+        }
         rmtCntNotifyDesc.push_back(c);
     }
     HCCL_INFO("unpack cntNotify Desc=%s", Bytes2hex(rmtCntNotifyDesc.data(), rmtCntNotifyDesc.size()).c_str());
@@ -579,10 +597,17 @@ HcclResult UbMemTransport::CntNotifyDescUnpack(BinaryStream& binaryStream)
 HcclResult UbMemTransport::RmtBufferVecUnpackProc(
     u32 locNum, BinaryStream& binaryStream, RemoteBufferVec& bufferVec, UbRmtBufType type, bool skipExisting)
 {
-    u32 rmtNum;
+    u32 rmtNum{0};
     binaryStream >> rmtNum;
     if (UNLIKELY(type == UbRmtBufType::BUFFER && rmtNum > MAX_BUFFER_NUM)) {
         HCCL_ERROR("[UbMemTransport][RmtBufferVecUnpackProc] rmtNum[%u] exceeds limit[%u]", rmtNum, MAX_BUFFER_NUM);
+        return HCCL_E_PARA;
+    }
+    if (UNLIKELY(
+            binaryStream.IsReadFailed()
+            || binaryStream.GetRemainingSize()
+                   < static_cast<long long>(rmtNum) * static_cast<long long>(sizeof(u32)))) {
+        HCCL_ERROR("[UbMemTransport][RmtBufferVecUnpackProc] stream is truncated, rmtNum[%u]", rmtNum);
         return HCCL_E_PARA;
     }
 
@@ -590,10 +615,14 @@ HcclResult UbMemTransport::RmtBufferVecUnpackProc(
     HCCL_INFO("unpack %s %s, locNum=%u, rmtNum=%u", type.Describe().c_str(), GetLinkDescInfo().c_str(), locNum, rmtNum);
 
     for (u32 i = 0; i < rmtNum; i++) {
-        u32 pos;
+        u32 pos{0};
         binaryStream >> pos;
         ExchangeUbBufferDto dto;
         dto.Deserialize(binaryStream);
+        if (binaryStream.IsReadFailed()) {
+            HCCL_ERROR("[UbMemTransport][RmtBufferVecUnpackProc] stream is truncated at item[%u]", i);
+            return HCCL_E_PARA;
+        }
         if (skipExisting && bufferVec.size() > pos) {
             // 对于之前已经加过的资源，无需追加
             continue;
@@ -616,8 +645,12 @@ HcclResult UbMemTransport::RmtBufferVecUnpackProc(
 
 HcclResult UbMemTransport::ConnVecUnpackProc(BinaryStream& binaryStream, bool& needSendFinish)
 {
-    u32 rmtConnNum;
+    u32 rmtConnNum{0};
     binaryStream >> rmtConnNum;
+    if (binaryStream.IsReadFailed()) {
+        HCCL_ERROR("[UbMemTransport::ConnVecUnpackProc] stream is truncated when reading rmtConnNum");
+        return HCCL_E_PARA;
+    }
     HCCL_INFO("start unpack conn %s connNum=%u, rmtConnNum=%u", GetLinkDescInfo().c_str(), connNum, rmtConnNum);
     if (connNum != rmtConnNum) {
         HCCL_ERROR("[UbMemTransport::ConnVecUnpackProc] connNum=%u is not equal to rmtConnNum=%u", connNum, rmtConnNum);
@@ -626,10 +659,14 @@ HcclResult UbMemTransport::ConnVecUnpackProc(BinaryStream& binaryStream, bool& n
 
     needSendFinish = false; // 不需要发送 finish
     for (u32 i = 0; i < rmtConnNum; i++) {
-        u32 pos;
+        u32 pos{0};
         binaryStream >> pos;
         ExchangeUbConnDto rmtDto;
         rmtDto.Deserialize(binaryStream);
+        if (binaryStream.IsReadFailed()) {
+            HCCL_ERROR("[UbMemTransport::ConnVecUnpackProc] stream is truncated at conn[%u]", i);
+            return HCCL_E_PARA;
+        }
         HCCL_INFO("unpack connection pos=%u dto %s", pos, rmtDto.Describe().c_str());
         if (commonLocRes.connVec[i]->GetStatus() != RmaConnStatus::READY) {
             HCCL_INFO(
@@ -1005,13 +1042,6 @@ HcclResult UbMemTransport::UpdateMemInfo(std::vector<LocalRmaBuffer*>& bufferVec
         result = CheckSocketStatus("RecvDataSize");
         CHK_PRT_RET(
             result != HCCL_SUCCESS, HCCL_ERROR("[UbMemTransport][UpdateMemInfo] failed to receive dataSize."), result);
-        // 对端声明的数据长度不可信，为0或超过上限时拒绝分配，防止超大内存申请导致OOM
-        CHK_PRT_RET(
-            UNLIKELY(exchangeDataSize == 0 || exchangeDataSize > UB_UPDATE_EXCHANGE_DATA_MAX_SIZE),
-            HCCL_ERROR(
-                "[UbMemTransport][UpdateMemInfo] exchangeDataSize[%u] is invalid, limit[%llu]", exchangeDataSize,
-                UB_UPDATE_EXCHANGE_DATA_MAX_SIZE),
-            HCCL_E_PARA);
         CHK_RET(SendExchangeData());
         result = CheckSocketStatus("SendExchangeData");
         CHK_PRT_RET(result != HCCL_SUCCESS, HCCL_ERROR("[UbMemTransport][UpdateMemInfo] failed to send data."), result);
@@ -1094,6 +1124,9 @@ HcclResult UbMemTransport::GetRemoteSeg(const void* addr, u64 len, u64* seg)
 
     bool isAddrInRange = false;
     for (auto& it : rmtBufferVec) {
+        if (it == nullptr) {
+            continue;
+        }
         Buffer iterBuf(it->GetAddr(), it->GetSize());
         if (iterBuf.Contains(ReinterpretAs<uintptr_t>(addr), len)) {
             *seg = it->GetSegVa();

@@ -71,6 +71,11 @@ HcclResult SqeMgr::Add(u32 sqId, HcclSqe* sqe)
         return HcclResult::HCCL_E_NOT_FOUND;
     }
 
+    if (sqInfo->sqeCnt >= AC_SQE_MAX_CNT) {
+        HCCL_ERROR("SqeMgr::%s sqeCnt[%u] reaches limit[%u] sq_id=%u", __func__, sqInfo->sqeCnt, AC_SQE_MAX_CNT, sqId);
+        return HcclResult::HCCL_E_INTERNAL;
+    }
+
     void* nextBufferAddr = static_cast<u8*>(sqInfo->sqeBuffer) + sqInfo->sqeCnt * AC_SQE_SIZE;
 
     HCCL_INFO("SqeMgr::%s sqe->GetSqe() %llu", __func__, sqe->GetSqe());

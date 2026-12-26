@@ -1962,3 +1962,89 @@ TEST_F(AdapterHccpTest, HrtRaCreateQpWithCq_QpCreateFail_RollbackDestroyCq)
     EXPECT_NE(ret, HCCL_SUCCESS);
     EXPECT_EQ(g_cqDestroyCallCount, 1U);
 }
+
+namespace Hccl {
+extern s32 g_linkTimeout;
+}
+
+TEST_F(AdapterHccpTest, Ut_HrtRaSendOneWr_WhenRaSendWrKeepsEagain_Expect_RoceTransferError)
+{
+    const s32 savedTimeout = Hccl::g_linkTimeout;
+    Hccl::g_linkTimeout = -1;
+    MOCKER(RaSendWr).stubs().will(returnValue(static_cast<s32>(SOCK_EAGAIN)));
+
+    HRaSendWr in(0x1000ULL, 16U, 0x2000ULL, 0U, 0);
+    RaSendWrResp out(0U, 0U, 0U, 0UL);
+    EXPECT_EQ(HrtRaSendOneWr(reinterpret_cast<QpHandle>(0x1), in, out), HCCL_E_ROCE_TRANSFER);
+
+    Hccl::g_linkTimeout = savedTimeout;
+}
+
+TEST_F(AdapterHccpTest, Ut_HrtRaSendOneWr_WhenRaSendWrFails_Expect_RoceTransferError)
+{
+    MOCKER(RaSendWr).stubs().will(returnValue(static_cast<s32>(-1)));
+
+    HRaSendWr in(0x1000ULL, 16U, 0x2000ULL, 0U, 0);
+    RaSendWrResp out(0U, 0U, 0U, 0UL);
+    EXPECT_EQ(HrtRaSendOneWr(reinterpret_cast<QpHandle>(0x1), in, out), HCCL_E_ROCE_TRANSFER);
+}
+
+TEST_F(AdapterHccpTest, Ut_HrtRaSendOneWr_WhenEagainThenOk_Expect_Success)
+{
+    const s32 savedTimeout = Hccl::g_linkTimeout;
+    Hccl::g_linkTimeout = 1;
+    MOCKER(RaSendWr).stubs().will(returnValue(static_cast<s32>(SOCK_EAGAIN))).then(returnValue(0));
+
+    HRaSendWr in(0x1000ULL, 16U, 0x2000ULL, 0U, 0);
+    RaSendWrResp out(0U, 0U, 0U, 0UL);
+    EXPECT_EQ(HrtRaSendOneWr(reinterpret_cast<QpHandle>(0x1), in, out), HCCL_SUCCESS);
+
+    Hccl::g_linkTimeout = savedTimeout;
+}
+
+TEST_F(AdapterHccpTest, Ut_HrtRaGetNotifyBaseAddr_WhenKeepsEagain_Expect_NetworkError)
+{
+    const s32 savedTimeout = Hccl::g_linkTimeout;
+    Hccl::g_linkTimeout = -1;
+    MOCKER(RaGetNotifyBaseAddr).stubs().will(returnValue(static_cast<s32>(SOCK_EAGAIN)));
+
+    u64 va = 0;
+    u64 size = 0;
+    EXPECT_EQ(HrtRaGetNotifyBaseAddr(reinterpret_cast<RdmaHandle>(0x1), &va, &size), HCCL_E_NETWORK);
+
+    Hccl::g_linkTimeout = savedTimeout;
+}
+
+TEST_F(AdapterHccpTest, Ut_HrtRaGetNotifyBaseAddr_WhenFails_Expect_NetworkError)
+{
+    MOCKER(RaGetNotifyBaseAddr).stubs().will(returnValue(static_cast<s32>(SOCK_ENOENT)));
+
+    u64 va = 0;
+    u64 size = 0;
+    EXPECT_EQ(HrtRaGetNotifyBaseAddr(reinterpret_cast<RdmaHandle>(0x1), &va, &size), HCCL_E_NETWORK);
+}
+
+TEST_F(AdapterHccpTest, Ut_HrtRaQpConnectAsync_WhenKeepsEagain_Expect_NetworkError)
+{
+    const s32 savedTimeout = Hccl::g_linkTimeout;
+    Hccl::g_linkTimeout = -1;
+    MOCKER(RaQpConnectAsync).stubs().will(returnValue(static_cast<s32>(SOCK_EAGAIN)));
+
+    EXPECT_EQ(HrtRaQpConnectAsync(reinterpret_cast<QpHandle>(0x1), reinterpret_cast<FdHandle>(0x2)), HCCL_E_NETWORK);
+
+    Hccl::g_linkTimeout = savedTimeout;
+}
+
+TEST_F(AdapterHccpTest, Ut_HrtRaQpConnectAsync_WhenOk_Expect_Success)
+{
+    MOCKER(RaQpConnectAsync).stubs().will(returnValue(0));
+
+    EXPECT_EQ(HrtRaQpConnectAsync(reinterpret_cast<QpHandle>(0x1), reinterpret_cast<FdHandle>(0x2)), HCCL_SUCCESS);
+}
+
+TEST_F(AdapterHccpTest, Ut_HrtRaQpConnectAsync_WhenFails_Expect_NetworkError)
+{
+    MOCKER(RaQpConnectAsync).stubs().will(returnValue(static_cast<s32>(SOCK_ENOENT)));
+
+    EXPECT_EQ(HrtRaQpConnectAsync(reinterpret_cast<QpHandle>(0x1), reinterpret_cast<FdHandle>(0x2)), HCCL_E_NETWORK);
+}

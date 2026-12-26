@@ -352,7 +352,7 @@ void UbTransportLiteImpl::ClearConnOut()
 }
 
 // 检查connection不能为空
-void UbTransportLiteImpl::CheckConnVec(const std::string& desc)
+void UbTransportLiteImpl::CheckConnVec(const std::string& desc) const
 {
     if (UNLIKELY(connVec.size() == 0)) {
         THROW<InternalException>(StringFormat("connVec size is 0 %s", desc.c_str()));
@@ -386,8 +386,7 @@ HcclResult UbTransportLiteImpl::Post(u32 index, const StreamLite& stream)
 
     auto taskId = stream.GetRtsq()->GetTaskId();
 
-    // 当前使用1个connection，下标为0 构建sqe
-    RmaConnLite* conn = connVec[0];
+    RmaConnLite* conn = cachedConn_;
 
     // 展开下发WQE前, 按需设置cache context
     UbConnLite* ubConnLitePtr = nullptr;
@@ -630,8 +629,7 @@ HcclResult UbTransportLiteImpl::Read(const RmaBufferLite& loc, const Buffer& rmt
 
     auto taskId = stream.GetRtsq()->GetTaskId();
 
-    // 当前使用1个connection,下标为0
-    RmaConnLite* conn = connVec[0];
+    RmaConnLite* conn = cachedConn_;
 
     // 展开下发WQE前, 按需设置cache context
     UbConnLite* ubConnLitePtr = nullptr;
@@ -673,8 +671,7 @@ HcclResult UbTransportLiteImpl::Write(const RmaBufferLite& loc, const Buffer& rm
 
     auto taskId = stream.GetRtsq()->GetTaskId();
 
-    // 当前使用1个connection，下标为0
-    RmaConnLite* conn = connVec[0];
+    RmaConnLite* conn = cachedConn_;
 
     // 展开下发WQE前, 按需设置cache context
     UbConnLite* ubConnLitePtr = nullptr;
@@ -717,8 +714,7 @@ void UbTransportLiteImpl::ReadReduce(
 
     auto taskId = stream.GetRtsq()->GetTaskId();
 
-    // 当前使用1个connection，下标为0
-    RmaConnLite* conn = connVec[0];
+    RmaConnLite* conn = cachedConn_;
 
     // 展开下发WQE前, 按需设置cache context
     UbConnLite* ubConnLitePtr = nullptr;
@@ -769,8 +765,7 @@ HcclResult UbTransportLiteImpl::WriteReduce(
 
     auto taskId = stream.GetRtsq()->GetTaskId();
 
-    // 当前使用1个connection，下标为0
-    RmaConnLite* conn = connVec[0];
+    RmaConnLite* conn = cachedConn_;
 
     // 展开下发WQE前, 按需设置cache context
     UbConnLite* ubConnLitePtr = nullptr;
@@ -889,8 +884,7 @@ void UbTransportLiteImpl::BatchTransfer(
 
     auto taskId = stream.GetRtsq()->GetTaskId();
 
-    // 当前使用1个connection，下标为0 (当前只有一个connection，对应一个jetty)
-    RmaConnLite* conn = connVec[0];
+    RmaConnLite* conn = cachedConn_;
 
     u32 insNum = loc.size();
 
@@ -1240,8 +1234,7 @@ void UbTransportLiteImpl::BatchTransferAll(
 
     auto taskId = stream.GetRtsq()->GetTaskId();
 
-    // 当前使用1个connection，下标为0 (当前只有一个connection，对应一个jetty)
-    RmaConnLite* conn = connVec[0];
+    RmaConnLite* conn = cachedConn_;
 
     // 展开下发WQE前, 按需设置cache context
     UbConnLite* ubConnLitePtr = nullptr;
@@ -1308,7 +1301,6 @@ inline void UbTransportLiteImpl::BatchTransferAllWqe_(
                 cfg.userConfig = true;
             }
             u32 inlineData = 1;
-            // 当前使用1个connection，下标为0 构建sqe
             RmtRmaBufSliceLite notifySlice;
             CHK_RET_THROW(
                 InternalException, "[UbTransportLiteImpl]GetRmtNotifySliceLite failed",
@@ -1384,8 +1376,7 @@ void UbTransportLiteImpl::Drain(const StreamLite& stream)
 
     auto taskId = stream.GetRtsq()->GetTaskId();
 
-    // 当前使用1个connection，下标为0 (当前只有一个connection，对应一个jetty)
-    RmaConnLite* conn = connVec[0];
+    RmaConnLite* conn = cachedConn_;
 
     // 展开下发WQE前, 按需设置cache context
     UbConnLite* ubConnLitePtr = nullptr;
@@ -1448,8 +1439,7 @@ HcclResult UbTransportLiteImpl::WriteWithNotify(
 
     auto taskId = stream.GetRtsq()->GetTaskId();
 
-    // 当前使用1个connection，下标为0
-    RmaConnLite* conn = connVec[0];
+    RmaConnLite* conn = cachedConn_;
 
     // 展开下发WQE前, 按需设置cache context
     UbConnLite* ubConnLitePtr = nullptr;
@@ -1497,8 +1487,7 @@ HcclResult UbTransportLiteImpl::WriteReduceWithNotify(
 
     auto taskId = stream.GetRtsq()->GetTaskId();
 
-    // 当前使用1个connection，下标为0
-    RmaConnLite* conn = connVec[0];
+    RmaConnLite* conn = cachedConn_;
 
     // 展开下发WQE前, 按需设置cache context
     UbConnLite* ubConnLitePtr = nullptr;
@@ -1543,8 +1532,7 @@ void UbTransportLiteImpl::BatchOneSidedRead(
     SqeConfigLite cfg;
     SetFenceConfig(cfg);
 
-    // 当前使用1个connection，下标为0
-    RmaConnLite* conn = connVec[0];
+    RmaConnLite* conn = cachedConn_;
 
     // 展开下发WQE前, 按需设置cache context
     UbConnLite* ubConnLitePtr = nullptr;
@@ -1575,8 +1563,7 @@ void UbTransportLiteImpl::BatchOneSidedWrite(
     SqeConfigLite cfg;
     SetFenceConfig(cfg);
 
-    // 当前使用1个connection，下标为0
-    RmaConnLite* conn = connVec[0];
+    RmaConnLite* conn = cachedConn_;
 
     // 展开下发WQE前, 按需设置cache context
     UbConnLite* ubConnLitePtr = nullptr;
@@ -1601,15 +1588,15 @@ void UbTransportLiteImpl::BatchOneSidedWrite(
         BuildUbDbSendTask(stream, conn, connOut.pi));
 }
 
-Eid UbTransportLiteImpl::GetLocEid() const { return connVec[0]->GetLocEid(); }
+Eid UbTransportLiteImpl::GetLocEid() const { return GetConnPtr(__func__)->GetLocEid(); }
 
-Eid UbTransportLiteImpl::GetRmtEid() const { return connVec[0]->GetRmtEid(); }
+Eid UbTransportLiteImpl::GetRmtEid() const { return GetConnPtr(__func__)->GetRmtEid(); }
 
-uint64_t UbTransportLiteImpl::GetJettyHandle() const { return connVec[0]->GetJettyHandle(); }
+uint64_t UbTransportLiteImpl::GetJettyHandle() const { return GetConnPtr(__func__)->GetJettyHandle(); }
 
-uint32_t UbTransportLiteImpl::GetJettyId() const { return connVec[0]->GetJettyId(); }
+uint32_t UbTransportLiteImpl::GetJettyId() const { return GetConnPtr(__func__)->GetJettyId(); }
 
-uint32_t UbTransportLiteImpl::GetTpn() const { return connVec[0]->GetTpn(); }
+uint32_t UbTransportLiteImpl::GetTpn() const { return GetConnPtr(__func__)->GetTpn(); }
 
 HcclResult UbTransportLiteImpl::Clean()
 {

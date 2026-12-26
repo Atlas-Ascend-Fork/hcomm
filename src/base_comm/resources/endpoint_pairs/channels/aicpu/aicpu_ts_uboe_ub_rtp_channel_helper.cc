@@ -267,6 +267,12 @@ HcclResult AicpuTsUboeUbRtpChannelHelper::SendExchangeData()
 
 HcclResult AicpuTsUboeUbRtpChannelHelper::RecvExchangeData()
 {
+    CHK_PRT_RET(
+        recvDataSize_ == 0 || recvDataSize_ > MAX_EXCHANGE_DATA_SIZE,
+        HCCL_ERROR(
+            "[AicpuTsUboeUbRtpChannelHelper::%s] recvDataSize[%u] is invalid, limit[%llu]", __func__, recvDataSize_,
+            MAX_EXCHANGE_DATA_SIZE),
+        HCCL_E_PARA);
     recvData_.resize(recvDataSize_);
     TRY_CATCH_RETURN(local_.socket->RecvAsync(ReinterpretAs<u8*>(recvData_.data()), recvData_.size()););
     HCCL_INFO("[AicpuTsUboeUbRtpChannelHelper::%s] recv data", __func__);
@@ -281,7 +287,9 @@ HcclResult AicpuTsUboeUbRtpChannelHelper::RecvDataProcess(bool& needFinish)
     Hccl::BinaryStream binaryStream(recvData_);
     CHK_RET(RmtBufferVecUnpackProc(local_.notifyNum, binaryStream, rmtNotifyVec_, UboeRmtBufType::NOTIFY));
     CHK_RET(RmtBufferVecUnpackProc(bufferNum_, binaryStream, rmtBufferVec_, UboeRmtBufType::BUFFER));
-    TRY_CATCH_RETURN(RmtDrainBufferUnpackProc(binaryStream););
+    HcclResult drainRet = HCCL_SUCCESS;
+    TRY_CATCH_RETURN(drainRet = RmtDrainBufferUnpackProc(binaryStream););
+    CHK_RET(drainRet);
     bool result = false;
     CHK_RET(ConnVecUnpackProc(binaryStream, result));
     needFinish = result;
@@ -326,11 +334,15 @@ HcclResult AicpuTsUboeUbRtpChannelHelper::RmtBufferVecUnpackProc(
     return HcclResult::HCCL_SUCCESS;
 }
 
-void AicpuTsUboeUbRtpChannelHelper::RmtDrainBufferUnpackProc(Hccl::BinaryStream& binaryStream)
+HcclResult AicpuTsUboeUbRtpChannelHelper::RmtDrainBufferUnpackProc(Hccl::BinaryStream& binaryStream)
 {
     HCCL_INFO("[AicpuTsUboeUbRtpChannelHelper::%s] start unpack drain buffer", __func__);
     Hccl::ExchangeUbBufferDto dto;
     dto.Deserialize(binaryStream);
+    if (binaryStream.IsReadFailed()) {
+        HCCL_ERROR("[AicpuTsUboeUbRtpChannelHelper::%s] drain buffer dto is truncated", __func__);
+        return HcclResult::HCCL_E_PARA;
+    }
 
     if (dto.size == 0) {
         rmtDrainBuffer_ = nullptr;
@@ -341,12 +353,17 @@ void AicpuTsUboeUbRtpChannelHelper::RmtDrainBufferUnpackProc(Hccl::BinaryStream&
             "[AicpuTsUboeUbRtpChannelHelper::%s] unpack drain buffer rmtDrainBuffer=%s", __func__,
             rmtDrainBuffer_->Describe().c_str());
     }
+    return HcclResult::HCCL_SUCCESS;
 }
 
 HcclResult AicpuTsUboeUbRtpChannelHelper::ConnVecUnpackProc(Hccl::BinaryStream& binaryStream, bool& result)
 {
-    u32 rmtConnNum;
+    u32 rmtConnNum{0};
     binaryStream >> rmtConnNum;
+    if (binaryStream.IsReadFailed()) {
+        HCCL_ERROR("[%s::%s] stream is truncated when reading rmtConnNum", channelClassName_, __func__);
+        return HcclResult::HCCL_E_PARA;
+    }
     HCCL_INFO(
         "[%s::%s] start unpack conn connNum=%u, rmtConnNum=%u", channelClassName_, __func__, connNum_, rmtConnNum);
     if (connNum_ != rmtConnNum) {
@@ -357,10 +374,14 @@ HcclResult AicpuTsUboeUbRtpChannelHelper::ConnVecUnpackProc(Hccl::BinaryStream& 
 
     result = false;
     for (u32 i = 0; i < rmtConnNum; i++) {
-        u32 pos;
+        u32 pos{0};
         binaryStream >> pos;
         Hccl::ExchangeUbConnDto rmtDto;
         rmtDto.Deserialize(binaryStream);
+        if (binaryStream.IsReadFailed()) {
+            HCCL_ERROR("[%s::%s] stream is truncated at conn[%u]", channelClassName_, __func__, i);
+            return HcclResult::HCCL_E_PARA;
+        }
         HCCL_INFO(
             "[%s::%s] unpack connection pos=%u dto %s", channelClassName_, __func__, pos, rmtDto.Describe().c_str());
         if (local_.commonRes.connVec[i]->GetStatus() != Hccl::RmaConnStatus::READY) {

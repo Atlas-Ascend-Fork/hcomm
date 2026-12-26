@@ -550,8 +550,8 @@ TpInfo CcuComponent::RequestNewTpInfo(const IpAddress& srcIpAddr, const IpAddres
         if ((std::chrono::steady_clock::now() - startTime) >= timeout) {
             THROW<InternalException>(
                 "[CcuComponent][%s] failed, get tp info "
-                "timeout[%d ms], devLogicId[%d].",
-                __func__, timeout, devLogicId);
+                "timeout[%lld ms], devLogicId[%d].",
+                __func__, static_cast<long long>(timeout.count()), devLogicId);
         }
     }
 
@@ -603,8 +603,8 @@ HcclResult CcuComponent::GetLoopTpAttr(const IpAddress& ipAddr, const TpHandle t
     while (ret == HcclResult::HCCL_E_AGAIN) {
         if ((std::chrono::steady_clock::now() - startTime) >= timeout) {
             HCCL_ERROR(
-                "[CcuComponent][%s] failed, get tp attr timeout[%d ms], devLogicId[%d].", __func__, timeout,
-                devLogicId);
+                "[CcuComponent][%s] failed, get tp attr timeout[%lld ms], devLogicId[%d].", __func__,
+                static_cast<long long>(timeout.count()), devLogicId);
             return HcclResult::HCCL_E_INTERNAL;
         }
         ret = tpMgr.GetTpAttr(tpAttrParam, tempTpAttrInfo, rdmaHandle);

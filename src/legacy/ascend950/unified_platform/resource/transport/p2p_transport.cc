@@ -21,6 +21,8 @@
 
 namespace Hccl {
 
+constexpr u32 P2P_EXCHANGE_DATA_MAX_SIZE = 64U * 1024U * 1024U;
+
 P2PTransport::P2PTransport(
     CommonLocRes& commonLocRes, Attribution& attr, const LinkData& linkData, const Socket& socket)
     : BaseMemTransport(commonLocRes, attr, linkData, socket, TransportType::P2P)
@@ -357,6 +359,11 @@ void P2PTransport::SendExchangeData()
 
 void P2PTransport::RecvExchangeData()
 {
+    if (exchangeDataSize == 0 || exchangeDataSize > P2P_EXCHANGE_DATA_MAX_SIZE) {
+        MACRO_THROW(
+            InvalidParamsException,
+            StringFormat("exchangeDataSize[%u] is invalid, limit[%u]", exchangeDataSize, P2P_EXCHANGE_DATA_MAX_SIZE));
+    }
     recvData.resize(exchangeDataSize);
     socket->RecvAsync(&recvData[0], recvData.size());
     HCCL_INFO(

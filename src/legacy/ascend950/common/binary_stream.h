@@ -73,16 +73,30 @@ public:
     BinaryStream& operator>>(T& t)
     {
         stream.read(reinterpret_cast<char*>(&t), sizeof(T));
+        if (stream.fail()) {
+            readFailed_ = true;
+        }
         return *this;
     }
 
     // 对string的读取函数
     BinaryStream& operator>>(std::string& s)
     {
-        size_t size;
+        size_t size = 0;
         stream.read(reinterpret_cast<char*>(&size), sizeof(size)); // 先从流中读取字符串长度
-        s.resize(size);                                            // 为string分配足够空间
-        stream.read(&s[0], size); // 直接读取数据到string的缓冲区中，无需再分配内存
+        if (stream.fail() || size > static_cast<size_t>(GetRemainingSize())) {
+            readFailed_ = true;
+            s.clear();
+            return *this;
+        }
+        s.resize(size); // 为string分配足够空间
+        if (size > 0) {
+            stream.read(&s[0], size); // 直接读取数据到string的缓冲区中，无需再分配内存
+            if (stream.fail()) {
+                readFailed_ = true;
+                s.clear();
+            }
+        }
         return *this;
     }
 
@@ -90,11 +104,22 @@ public:
     template <typename T>
     BinaryStream& operator>>(std::vector<T>& vec)
     {
-        size_t size;
+        size_t size = 0;
         *this >> size;
-        vec.resize(size);
-        for (auto& elem : vec) {
+        if (IsReadFailed() || size > static_cast<size_t>(GetRemainingSize())) {
+            readFailed_ = true;
+            vec.clear();
+            return *this;
+        }
+        vec.clear();
+        for (size_t i = 0; i < size; ++i) {
+            T elem{};
             *this >> elem;
+            if (IsReadFailed()) {
+                vec.clear();
+                return *this;
+            }
+            vec.push_back(std::move(elem));
         }
         return *this;
     }
@@ -141,10 +166,17 @@ public:
         return result;
     }
 
-    void Clear() { stream.clear(); }
+    bool IsReadFailed() const { return readFailed_ || stream.fail(); }
+
+    void Clear()
+    {
+        stream.clear();
+        readFailed_ = false;
+    }
 
 private:
     std::stringstream stream;
+    bool readFailed_{false};
 };
 
 } // namespace Hccl

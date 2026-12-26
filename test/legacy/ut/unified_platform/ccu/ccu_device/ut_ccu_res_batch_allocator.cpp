@@ -382,6 +382,17 @@ TEST_F(CcuResBatchAllocatorTest, Ut_GetResourceAndReleaseResHandle_When_resHandl
     EXPECT_EQ(ret, HcclResult::HCCL_E_PARA);
 }
 
+static HcclResult StubAllocMissionForDie1(
+    CcuComponent*, const uint8_t dieId, const ResType, const uint32_t num, const bool, std::vector<ResInfo>& resInfos)
+{
+    if (dieId != 1U) {
+        return HCCL_E_INTERNAL;
+    }
+    resInfos.clear();
+    resInfos.emplace_back(77U, num);
+    return HCCL_SUCCESS;
+}
+
 TEST_F(CcuResBatchAllocatorTest, Ut_AllocConsecutiveRes_When_AllocRes_fail_Expect_HCCL_E_PARA)
 {
     // 前置条件
@@ -666,4 +677,25 @@ TEST_F(CcuResBatchAllocatorTest, Ut_GetConsecutiveRemainSize_When_Full_Expect_Ze
     allocator.Alloc(50, true, resInfos);
 
     EXPECT_EQ(allocator.GetConsecutiveRemainSize(), 0u);
+}
+
+TEST_F(CcuResBatchAllocatorTest, Ut_MissionMgrPreAlloc_When_OnlyDie1Enabled_Expect_StartIdFromDie1)
+{
+    const int32_t devLogicId = 47;
+    auto& specs = CcuResSpecifications::GetInstance(devLogicId);
+    specs.dieEnableFlags[0] = false;
+    specs.dieEnableFlags[1] = true;
+    specs.resSpecs[1].missionNum = 16U;
+
+    MOCKER_CPP(&CcuComponent::AllocRes).stubs().will(invoke(StubAllocMissionForDie1));
+
+    CcuResBatchAllocator allocator;
+    std::array<bool, MAX_CCU_IODIE_NUM> dieFlags{};
+    dieFlags[1] = true;
+    EXPECT_EQ(allocator.missionMgr.PreAlloc(devLogicId, 4U, dieFlags), HCCL_SUCCESS);
+
+    const auto& blocks = allocator.missionMgr.GetBlocks();
+    ASSERT_EQ(blocks.size(), 4U);
+    EXPECT_EQ(blocks[0].startId, 77U);
+    EXPECT_EQ(blocks[3].startId, 89U);
 }

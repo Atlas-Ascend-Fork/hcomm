@@ -12,6 +12,8 @@
 #include "gtest/gtest.h"
 #include "mockcpp/mokc.h"
 #include <mockcpp/mockcpp.hpp>
+#include "channel.h"
+#include "binary_stream.h"
 #define private public
 #include "channels/aiv/aiv_ub_mem_transport.h"
 #include "p2p_enable_manager.h"
@@ -86,6 +88,7 @@ TEST_F(AivUbMemTransportStatusTest, St_GetStatus_When_SOCKET_OK_Expect_Success)
 
     aivTransport.baseStatus_ = Hccl::TransportStatus::SOCKET_OK;
     aivTransport.aivUbStatus_ = hcomm::AivUbMemTransport::AivUbMemTransportStatus::SOCKET_OK;
+    aivTransport.exchangeDataSize_ = 1;
 
     MOCKER_CPP(&AivUbMemTransport::RmtBufferUnpackProc).stubs();
     MOCKER_CPP(&Hccl::Socket::SendAsync, void(Hccl::Socket::*)(const void*, u32))
@@ -268,4 +271,66 @@ TEST_F(AivUbMemTransportStatusTest, Ut_GetStatus_When_EnableP2PFail_Expect_Statu
         EXPECT_EQ(aivTransport.GetStatus(), Hccl::TransportStatus::INVALID);
         EXPECT_FALSE(aivTransport.p2pEnableStarted_);
     }
+}
+
+TEST_F(AivUbMemTransportStatusTest, Ut_RecvMemInfo_When_SizeZero_Expect_Para)
+{
+    Hccl::Socket* fakeSocket = reinterpret_cast<Hccl::Socket*>(0x1);
+    HcommChannelDesc desc{};
+    AivUbMemTransport aivTransport(localRmaBufferVec_, fakeSocket, desc);
+
+    aivTransport.exchangeDataSize_ = 0;
+    EXPECT_EQ(aivTransport.RecvMemInfo(), HCCL_E_PARA);
+}
+
+TEST_F(AivUbMemTransportStatusTest, Ut_RecvMemInfo_When_SizeAtUpperLimit_Expect_Success)
+{
+    Hccl::Socket* fakeSocket = reinterpret_cast<Hccl::Socket*>(0x1);
+    HcommChannelDesc desc{};
+    AivUbMemTransport aivTransport(localRmaBufferVec_, fakeSocket, desc);
+
+    aivTransport.exchangeDataSize_ = static_cast<uint32_t>(hcomm::Channel::MAX_EXCHANGE_DATA_SIZE);
+    MOCKER_CPP(&Hccl::Socket::RecvAsync, void(Hccl::Socket::*)(void*, u32))
+        .stubs()
+        .with(mockcpp::any(), mockcpp::any())
+        .will(invoke(StubSocketRecvAsyncNoop));
+    EXPECT_EQ(aivTransport.RecvMemInfo(), HCCL_SUCCESS);
+    EXPECT_EQ(aivTransport.recvData_.size(), static_cast<size_t>(hcomm::Channel::MAX_EXCHANGE_DATA_SIZE));
+}
+
+TEST_F(AivUbMemTransportStatusTest, Ut_RecvMemInfo_When_SizeExceedsUpperLimit_Expect_Para)
+{
+    Hccl::Socket* fakeSocket = reinterpret_cast<Hccl::Socket*>(0x1);
+    HcommChannelDesc desc{};
+    AivUbMemTransport aivTransport(localRmaBufferVec_, fakeSocket, desc);
+
+    aivTransport.exchangeDataSize_ = static_cast<uint32_t>(hcomm::Channel::MAX_EXCHANGE_DATA_SIZE) + 1U;
+    EXPECT_EQ(aivTransport.RecvMemInfo(), HCCL_E_PARA);
+}
+
+TEST_F(AivUbMemTransportStatusTest, Ut_RecvDataProcess_When_StreamTruncated_Expect_Para)
+{
+    Hccl::Socket* fakeSocket = reinterpret_cast<Hccl::Socket*>(0x1);
+    HcommChannelDesc desc{};
+    AivUbMemTransport aivTransport(localRmaBufferVec_, fakeSocket, desc);
+    aivTransport.recvData_.clear();
+    EXPECT_EQ(aivTransport.RecvDataProcess(), HCCL_E_PARA);
+}
+
+TEST_F(AivUbMemTransportStatusTest, Ut_RecvDataProcess_When_DtoTruncated_Expect_Para)
+{
+    Hccl::Socket* fakeSocket = reinterpret_cast<Hccl::Socket*>(0x1);
+    HcommChannelDesc desc{};
+    AivUbMemTransport aivTransport(localRmaBufferVec_, fakeSocket, desc);
+
+    Hccl::BinaryStream binaryStream;
+    u32 vecSize = 1;
+    binaryStream << vecSize;
+    u8 partial = 0;
+    binaryStream << partial;
+    std::vector<char> data;
+    binaryStream.Dump(data);
+    aivTransport.recvData_ = data;
+
+    EXPECT_EQ(aivTransport.RecvDataProcess(), HCCL_E_PARA);
 }

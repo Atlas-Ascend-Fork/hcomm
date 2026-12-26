@@ -8,8 +8,13 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <array>
+#include <limits>
+#include <string>
+#include <vector>
 #include <mockcpp/mokc.h>
 #include <mockcpp/mockcpp.hpp>
 
@@ -64,4 +69,89 @@ TEST_F(BinaryStreamTest, test_binarystream_dump)
     std::vector<char> buf;
     bs.Dump(buf);
     EXPECT_EQ(memcmp(buf.data(), bytes, sizeof(bytes)), 0);
+}
+
+TEST_F(BinaryStreamTest, test_binarystream_vector_roundtrip)
+{
+    std::vector<u32> src = {1, 2, 3, 4, 5};
+    BinaryStream writer;
+    writer << src;
+    std::vector<char> data;
+    writer.Dump(data);
+
+    BinaryStream reader(data);
+    std::vector<u32> dst;
+    reader >> dst;
+    EXPECT_FALSE(reader.IsReadFailed());
+    EXPECT_EQ(dst, src);
+}
+
+TEST_F(BinaryStreamTest, test_binarystream_string_roundtrip)
+{
+    std::string src = "hello world";
+    BinaryStream writer;
+    writer << src;
+    std::vector<char> data;
+    writer.Dump(data);
+
+    BinaryStream reader(data);
+    std::string dst;
+    reader >> dst;
+    EXPECT_FALSE(reader.IsReadFailed());
+    EXPECT_EQ(dst, src);
+}
+
+TEST_F(BinaryStreamTest, test_binarystream_vector_read_exhausted_boundary)
+{
+    std::vector<u32> src = {7, 8, 9};
+    BinaryStream writer;
+    writer << src;
+    std::vector<char> data;
+    writer.Dump(data);
+
+    BinaryStream reader(data);
+    std::vector<u32> dst;
+    reader >> dst;
+    EXPECT_FALSE(reader.IsReadFailed());
+    EXPECT_EQ(static_cast<long long>(reader.GetRemainingSize()), 0);
+    EXPECT_EQ(dst, src);
+}
+
+TEST_F(BinaryStreamTest, test_binarystream_vector_read_large_count_clear)
+{
+    std::vector<char> data(sizeof(size_t), 0);
+    size_t huge = std::numeric_limits<size_t>::max();
+    std::memcpy(data.data(), &huge, sizeof(size_t));
+
+    BinaryStream reader(data);
+    std::vector<u32> dst;
+    reader >> dst;
+    EXPECT_TRUE(reader.IsReadFailed());
+    EXPECT_TRUE(dst.empty());
+}
+
+TEST_F(BinaryStreamTest, test_binarystream_vector_read_item_larger_than_remaining_clear)
+{
+    std::vector<char> data(sizeof(size_t) + 8, 0);
+    size_t count = 2;
+    std::memcpy(data.data(), &count, sizeof(size_t));
+
+    BinaryStream reader(data);
+    std::vector<std::array<char, 64>> dst;
+    reader >> dst;
+    EXPECT_TRUE(reader.IsReadFailed());
+    EXPECT_TRUE(dst.empty());
+}
+
+TEST_F(BinaryStreamTest, test_binarystream_string_read_large_length_clear)
+{
+    std::vector<char> data(sizeof(size_t), 0);
+    size_t huge = std::numeric_limits<size_t>::max();
+    std::memcpy(data.data(), &huge, sizeof(size_t));
+
+    BinaryStream reader(data);
+    std::string dst = "keep";
+    reader >> dst;
+    EXPECT_TRUE(reader.IsReadFailed());
+    EXPECT_TRUE(dst.empty());
 }

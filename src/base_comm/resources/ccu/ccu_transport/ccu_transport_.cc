@@ -28,6 +28,7 @@ namespace hcomm {
 
 constexpr uint32_t FINISH_MSG_SIZE = 128;
 constexpr char FINISH_MSG[FINISH_MSG_SIZE] = "Transport exchange data ready!";
+constexpr uint32_t CCU_EXCHANGE_DATA_MAX_SIZE = 64U * 1024U * 1024U;
 
 HcclResult BuildCcuConnection(
     const CcuTransport::CcuConnectionInfo& ccuConnectionInfo, std::unique_ptr<CcuConnection>& ccuConnection)
@@ -396,6 +397,12 @@ HcclResult CcuTransport::SendConnAndTransInfo()
 
 HcclResult CcuTransport::RecvConnAndTransInfo()
 {
+    CHK_PRT_RET(
+        exchangeDataSize_ == 0 || exchangeDataSize_ > CCU_EXCHANGE_DATA_MAX_SIZE,
+        HCCL_ERROR(
+            "[CcuTransport][%s] exchangeDataSize[%u] is invalid, limit[%u]", __func__, exchangeDataSize_,
+            CCU_EXCHANGE_DATA_MAX_SIZE),
+        HCCL_E_PARA);
     recvData_.resize(exchangeDataSize_);
     EXCEPTION_HANDLE_BEGIN
     socket_->RecvAsync(recvData_.data(), recvData_.size());
@@ -472,7 +479,7 @@ HcclResult CcuTransport::RecvTransInfo()
 HcclResult CcuTransport::RecvTransInfoProcess()
 {
     Hccl::BinaryStream binaryStream(recvTrans_);
-    TransResUnpackProc(binaryStream);
+    CHK_RET(TransResUnpackProc(binaryStream));
     return HcclResult::HCCL_SUCCESS;
 }
 
@@ -547,6 +554,14 @@ HcclResult CcuTransport::TransResUnpackProc(Hccl::BinaryStream& binaryStream)
 {
     uint32_t resSize{0};
     binaryStream >> resSize;
+    CHK_PRT_RET(
+        binaryStream.IsReadFailed()
+            || static_cast<std::int64_t>(resSize)
+                   > binaryStream.GetRemainingSize() / static_cast<std::int64_t>(sizeof(uint32_t)),
+        HCCL_ERROR(
+            "[CcuTransport][%s] rmt ckes size[%u] exceeds stream remaining[%lld]", __func__, resSize,
+            static_cast<long long>(binaryStream.GetRemainingSize())),
+        HCCL_E_PARA);
     rmtRes_.ckes.clear();
     for (uint32_t i = 0; i < resSize; i++) {
         uint32_t cke{0};
@@ -556,6 +571,14 @@ HcclResult CcuTransport::TransResUnpackProc(Hccl::BinaryStream& binaryStream)
     HCCL_INFO("Recv ckesSize[%u]", resSize);
 
     binaryStream >> resSize;
+    CHK_PRT_RET(
+        binaryStream.IsReadFailed()
+            || static_cast<std::int64_t>(resSize)
+                   > binaryStream.GetRemainingSize() / static_cast<std::int64_t>(sizeof(uint32_t)),
+        HCCL_ERROR(
+            "[CcuTransport][%s] rmt xns size[%u] exceeds stream remaining[%lld]", __func__, resSize,
+            static_cast<long long>(binaryStream.GetRemainingSize())),
+        HCCL_E_PARA);
     rmtRes_.xns.clear();
     for (uint32_t i = 0; i < resSize; i++) {
         uint32_t xn{0};

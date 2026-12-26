@@ -1424,3 +1424,15 @@ TEST_F(AicpuTsUboeChannelTest, Ut_EnsureSqContextDevAddr_When_AllocFails_Expect_
     EXPECT_EQ(ch.EnsureSqContextDevAddr(), HCCL_E_MEMORY);
     EXPECT_EQ(ch.GetSqContextDevAddr(), 0U);
 }
+
+TEST_F(AicpuTsUboeChannelTest, Ut_RecvExchangeData_When_SizeInvalid_Expect_Para)
+{
+    HcommChannelDesc desc{};
+    AicpuTsUboeChannel ch(reinterpret_cast<EndpointHandle>(0x1), desc, COMM_ENGINE_RESERVED);
+
+    ch.recvDataSize_ = 0;
+    EXPECT_EQ(ch.RecvExchangeData(), HCCL_E_PARA);
+
+    ch.recvDataSize_ = static_cast<u32>(AicpuTsUboeUbRtpChannelHelper::MAX_EXCHANGE_DATA_SIZE) + 1U;
+    EXPECT_EQ(ch.RecvExchangeData(), HCCL_E_PARA);
+}

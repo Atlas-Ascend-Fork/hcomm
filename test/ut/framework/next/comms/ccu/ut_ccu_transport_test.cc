@@ -11,12 +11,13 @@
 #include "gtest/gtest.h"
 #include <mockcpp/mockcpp.hpp>
 
-#include "ccu_transport_.h"
 #include "binary_stream.h"
 #include "hccl_common.h"
 
 #define private public
 #define protected public
+
+#include "ccu_transport_.h"
 
 using namespace hcomm;
 
@@ -103,6 +104,41 @@ TEST_F(CcuTransportTest, Ut_GetDieId_When_Set_Expect_CorrectValue)
 {
     transport->dieId_ = 1;
     EXPECT_EQ(transport->GetDieId(), 1U);
+}
+
+TEST_F(CcuTransportTest, Ut_RecvConnAndTransInfo_When_ExchangeDataSizeInvalid_Expect_Para)
+{
+    transport->exchangeDataSize_ = 0;
+    EXPECT_EQ(transport->RecvConnAndTransInfo(), HcclResult::HCCL_E_PARA);
+
+    transport->exchangeDataSize_ = 64U * 1024U * 1024U + 1U;
+    EXPECT_EQ(transport->RecvConnAndTransInfo(), HcclResult::HCCL_E_PARA);
+}
+
+TEST_F(CcuTransportTest, Ut_TransResUnpackProc_When_ResSizeExceedsStream_Expect_Para)
+{
+    Hccl::BinaryStream ckesStream;
+    ckesStream << static_cast<u32>(2);
+    std::vector<char> ckesData;
+    ckesStream.Dump(ckesData);
+    Hccl::BinaryStream ckesIn(ckesData);
+    EXPECT_EQ(transport->TransResUnpackProc(ckesIn), HcclResult::HCCL_E_PARA);
+
+    Hccl::BinaryStream xnsStream;
+    xnsStream << static_cast<u32>(0) << static_cast<u32>(2);
+    std::vector<char> xnsData;
+    xnsStream.Dump(xnsData);
+    Hccl::BinaryStream xnsIn(xnsData);
+    EXPECT_EQ(transport->TransResUnpackProc(xnsIn), HcclResult::HCCL_E_PARA);
+}
+
+TEST_F(CcuTransportTest, Ut_RecvTransInfoProcess_When_TransResEmpty_Expect_Success)
+{
+    Hccl::BinaryStream packStream;
+    packStream << static_cast<u32>(0) << static_cast<u32>(0);
+    transport->recvTrans_.clear();
+    packStream.Dump(transport->recvTrans_);
+    EXPECT_EQ(transport->RecvTransInfoProcess(), HcclResult::HCCL_SUCCESS);
 }
 
 TEST_F(CcuTransportTest, Ut_GetLocCkeByIndex_When_Empty_Expect_ReturnHCCL_E_PARA)
@@ -453,4 +489,10 @@ TEST_F(CcuTransportTest, Ut_CcuTransportStatusMachine_When_ResSufficientAndConne
 
     GlobalMockObject::verify();
     GlobalMockObject::reset();
+}
+
+TEST_F(CcuTransportTest, Ut_RecvTransInfoProcess_When_CountFieldTruncated_Expect_Para)
+{
+    transport->recvTrans_ = {0x01, 0x02};
+    EXPECT_EQ(transport->RecvTransInfoProcess(), HcclResult::HCCL_E_PARA);
 }

@@ -11,6 +11,12 @@
 #include "gtest/gtest.h"
 #include <mockcpp/mockcpp.hpp>
 
+#define private public
+#define protected public
+#include "ccu_jetty_ctx_mgr_v1.h"
+#undef protected
+#undef private
+
 #include "ccu_jetty_ctx_mgr_v2.h"
 #include "ccu_wqebb_mgr_v2.h"
 #include "ccu_res_specs.h"
@@ -229,4 +235,25 @@ TEST_F(CcuJettyCtxMgrV2Test, Ut_Release_When_NotAllocated_Expect_ReturnHCCL_E_PA
     std::vector<JettyInfo> jettyInfos{info};
 
     EXPECT_EQ(mgr.Release(2, jettyInfos), HcclResult::HCCL_E_PARA);
+}
+
+TEST_F(CcuJettyCtxMgrV2Test, Ut_AllocV1_When_JettySpecNumLessThanJettyNum_Expect_Unavail)
+{
+    CcuJettyCtxMgrV1 mgr(0, 0, 0);
+    mgr.jettySpecNum_ = 0U;
+
+    PfeJettyStrategy strategy{};
+    strategy.feId = 1U;
+    strategy.pfeId = 1U;
+    strategy.startTaJettyId = 0U;
+    strategy.size = 8U;
+    strategy.startLocalJettyCtxId = 8U;
+    mgr.allocator_ = std::make_unique<CcuJettyCtxMgrV1::JettyAllocator>(strategy);
+
+    std::vector<JettyInfo> jettyInfos;
+    EXPECT_EQ(mgr.Alloc(1U, 1U, 1U, jettyInfos), HcclResult::HCCL_E_UNAVAIL);
+    std::vector<ResInfo> releasedInfos;
+    ASSERT_EQ(mgr.allocator_->idAllocator->Alloc(1U, true, releasedInfos), HcclResult::HCCL_SUCCESS);
+    ASSERT_EQ(releasedInfos.size(), 1U);
+    EXPECT_EQ(releasedInfos[0].startId, 0U);
 }

@@ -36,7 +36,7 @@ private:
     QpHandle qpHandle{nullptr};
     void CheckQpStatus(QpHandle handle);
 
-    MAKE_ENUM(RdmaConnStatus, INIT, CONNECTING, SOCKET_TIMEOUT)
+    MAKE_ENUM(RdmaConnStatus, INIT, CONNECTING, SOCKET_TIMEOUT, CONN_INVALID)
     RdmaConnStatus rdmaConnStatus{RdmaConnStatus::INIT};
 
     unique_ptr<BaseTask> PrepareOneRdmaSendForWrite(

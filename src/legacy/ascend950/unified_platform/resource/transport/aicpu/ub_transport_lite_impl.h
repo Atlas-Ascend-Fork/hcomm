@@ -325,7 +325,16 @@ private:
 
     void BuildNotifyWaitTask(const StreamLite& stream, u32 notifyId);
 
-    void CheckConnVec(const std::string& desc);
+    void CheckConnVec(const std::string& desc) const;
+
+    inline RmaConnLite* GetConnPtr(const char* desc) const
+    {
+        if (UNLIKELY(cachedConn_ == nullptr)) {
+            CheckConnVec(desc);
+            return connVec.empty() ? nullptr : connVec[0];
+        }
+        return cachedConn_;
+    }
 
     void SetFenceConfig(SqeConfigLite& cfg);
 
@@ -518,6 +527,12 @@ private:
     // 展开下发WQE前，按需设置wqe tasks
     inline HcclResult PreLaunchWqe(UbConnLite*& ubConnLitePtr, bool& needCacheTask, RmaConnLite* connPtr)
     {
+        if (UNLIKELY(connPtr == nullptr)) {
+            GetConnPtr("PreLaunchWqe");
+            HCCL_ERROR("[UbTransportLiteImpl][PreLaunchWqe] connPtr is null");
+            return HCCL_E_INTERNAL;
+        }
+
         // 校验needCacheTaskCallback_
         // 注意: A5新流程下needCacheTaskCallback_一定非空; 但A5老流程下不支持aicpu task cache,
         // needCacheTaskCallback_为空;

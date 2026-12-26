@@ -151,6 +151,7 @@ TransportTuple MockMakeCcuTransport(bool allocCkeUnavailFlag, bool allocXnUnavai
         jettyInfo.sqBufSize = fakeSqBufSize + i;
         channelInfo.jettyInfos.push_back(jettyInfo);
         auto ccuJetty = make_unique<CcuJetty>(locAddr, jettyInfo);
+        ccuJetty->outParam_.keySize = 1U;
         ccuJettyPtrs.emplace_back(ccuJetty.get());
         ccuJettys.emplace_back(std::move(ccuJetty));
     }
@@ -388,4 +389,27 @@ TEST_F(CcuTransportTest, Ut_AppendRes_UNAVAIL_When_AppendXn_Return_UNAVAIL)
     HcclResult unavailResult = HcclResult::HCCL_E_UNAVAIL;
 
     EXPECT_EQ(transport->AppendRes(1, 1), unavailResult);
+}
+
+TEST_F(CcuTransportTest, Ut_TransResUnpackProc_When_StreamTruncated_Expect_Throw)
+{
+    auto transportRes = MockMakeCcuTransport(true, true);
+    auto transport = get<0>(transportRes).get();
+
+    BinaryStream binaryStream;
+    binaryStream << static_cast<u32>(2);
+    std::vector<char> data;
+    binaryStream.Dump(data);
+    BinaryStream truncatedStream(data);
+    EXPECT_THROW(transport->TransResUnpackProc(truncatedStream), InvalidParamsException);
+}
+
+TEST_F(CcuTransportTest, Ut_TransResUnpackProc_When_CountFieldTruncated_Expect_Throw)
+{
+    auto transportRes = MockMakeCcuTransport(true, true);
+    auto transport = get<0>(transportRes).get();
+
+    std::vector<char> data{0x01, 0x02};
+    BinaryStream truncatedStream(data);
+    EXPECT_THROW(transport->TransResUnpackProc(truncatedStream), InvalidParamsException);
 }

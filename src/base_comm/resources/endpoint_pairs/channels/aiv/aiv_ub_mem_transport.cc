@@ -9,6 +9,7 @@
  */
 
 #include "aiv_ub_mem_transport.h"
+#include "channel.h"
 #include "exception_handler.h"
 #include "../../../../../../legacy/ascend950/unified_platform/resource/socket/socket.h"
 #include "../../../../../../legacy/ascend950/unified_platform/resource/buffer/exchange_ipc_buffer_dto.h"
@@ -300,6 +301,12 @@ AivUbMemTransport::BufferPack(Hccl::BinaryStream& binaryStream, std::vector<Hccl
 
 HcclResult AivUbMemTransport::RecvMemInfo()
 {
+    if (exchangeDataSize_ == 0 || exchangeDataSize_ > hcomm::Channel::MAX_EXCHANGE_DATA_SIZE) {
+        HCCL_ERROR(
+            "[AivUbMemTransport::%s] exchangeDataSize[%u] is invalid, limit[%llu]", __func__, exchangeDataSize_,
+            static_cast<unsigned long long>(hcomm::Channel::MAX_EXCHANGE_DATA_SIZE));
+        return HCCL_E_PARA;
+    }
     recvData_.resize(exchangeDataSize_);
     EXCEPTION_HANDLE_BEGIN
     socket_->RecvAsync(&recvData_[0], recvData_.size());
@@ -322,6 +329,9 @@ void AivUbMemTransport::RmtBufferUnpackProc(Hccl::BinaryStream& binaryStream)
 {
     u32 vecSize{0};
     binaryStream >> vecSize;
+    if (binaryStream.IsReadFailed()) {
+        EXCEPTION_THROW_IF_ERR(HCCL_E_PARA, "[AivUbMemTransport][RmtBufferUnpackProc] stream is truncated.");
+    }
     HCCL_INFO("[AivUbMemTransport::%s] vecSize=%u", __func__, vecSize);
     uint32_t totalBufferNum = rmtBufferVec_.size() + vecSize;
     if (UNLIKELY(totalBufferNum > MAX_BUFFER_NUM)) {
@@ -331,6 +341,9 @@ void AivUbMemTransport::RmtBufferUnpackProc(Hccl::BinaryStream& binaryStream)
     for (u32 pos = 0; pos < vecSize; ++pos) {
         Hccl::ExchangeIpcBufferDto dto;
         dto.Deserialize(binaryStream);
+        if (binaryStream.IsReadFailed()) {
+            EXCEPTION_THROW_IF_ERR(HCCL_E_PARA, "[AivUbMemTransport][RmtBufferUnpackProc] dto is truncated.");
+        }
         HCCL_INFO("[AivUbMemTransport::%s] dto[%s]", __func__, dto.Describe().c_str());
         if (dto.size == 0) { // size为0，则为 remote 空buffer
             HCCL_INFO("[AivUbMemTransport::%s] unpack nullptr, pos=%u", __func__, pos);

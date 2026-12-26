@@ -10,6 +10,7 @@
 
 #include "dev_rdma_connection.h"
 #include "not_support_exception.h"
+#include "network_api_exception.h"
 #include "orion_adapter_rts.h"
 namespace Hccl {
 
@@ -35,14 +36,30 @@ DevRdmaConnection::DevRdmaConnection(Socket* socket, RdmaHandle rdmaHandle, OpMo
     qpHandle = HrtRaQpCreate(rdmaHandle, QP_FLAG_RC, qpMode);
 }
 
-void DevRdmaConnection::Connect() { GetStatus(); }
+void DevRdmaConnection::Connect()
+{
+    GetStatus();
+    if (rdmaConnStatus == RdmaConnStatus::CONN_INVALID) {
+        MACRO_THROW(
+            NetworkApiException,
+            StringFormat("[DevRdmaConnection::Connect] qp connect failed, qpHandle[%p]", qpHandle));
+    }
+}
 
 RmaConnStatus DevRdmaConnection::GetStatus()
 {
     if (status == RmaConnStatus::INIT) {
         if (rdmaConnStatus == RdmaConnStatus::INIT) {
             if (socket->GetStatus() == SocketStatus::OK) {
-                HrtRaQpConnectAsync(qpHandle, socket->GetFdHandle());
+                HcclResult ret = HrtRaQpConnectAsync(qpHandle, socket->GetFdHandle());
+                if (ret != HCCL_SUCCESS) {
+                    HCCL_ERROR(
+                        "[DevRdmaConnection::GetStatus] HrtRaQpConnectAsync failed, ret[%d], qpHandle[%p]",
+                        static_cast<int>(ret), qpHandle);
+                    rdmaConnStatus = RdmaConnStatus::CONN_INVALID;
+                    status = RmaConnStatus::CONN_INVALID;
+                    return status;
+                }
                 rdmaConnStatus = RdmaConnStatus::CONNECTING;
                 CheckQpStatus(qpHandle);
             } else if (socket->GetStatus() == SocketStatus::TIMEOUT) {
@@ -77,7 +94,14 @@ unique_ptr<BaseTask> DevRdmaConnection::PrepareWrite(
     }
     // RDMA_WRITE: op = 0
     HRaSendWr wr(localMemBuf.addr, localMemBuf.size, remoteMemBuf.addr, 0, RA_SEND_SIGNALED);
-    RaSendWrResp resp = HrtRaSendOneWr(qpHandle, wr);
+    RaSendWrResp resp(0U, 0U, 0U, 0UL);
+    HcclResult ret = HrtRaSendOneWr(qpHandle, wr, resp);
+    if (ret != HCCL_SUCCESS) {
+        MACRO_THROW(
+            NetworkApiException, StringFormat(
+                                     "[DevRdmaConnection::PrepareWrite] rdma send failed, ret[%d], qpHandle[%p]",
+                                     static_cast<int>(ret), qpHandle));
+    }
 
     return make_unique<TaskRdmaSend>(resp.dbIndex, static_cast<u64>(resp.dbInfo));
 }

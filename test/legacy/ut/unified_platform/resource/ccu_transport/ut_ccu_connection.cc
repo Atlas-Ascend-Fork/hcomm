@@ -138,6 +138,7 @@ pair<unique_ptr<CcuConnection>, vector<unique_ptr<CcuJetty>>> MockMakeCcuConnect
         jettyInfo.sqBufSize = fakeSqBufSize + i;
         channelInfo.jettyInfos.push_back(jettyInfo);
         auto ccuJetty = make_unique<CcuJetty>(locAddr, jettyInfo);
+        ccuJetty->outParam_.keySize = 1U;
         ccuJettyPtrs.emplace_back(ccuJetty.get());
         ccuJettys.emplace_back(std::move(ccuJetty));
     }
@@ -468,4 +469,70 @@ TEST_F(CcuConnectionTest, Ut_GetStatus_When_RemHandleZero_Expect_StillConnected)
     MOCKER(HrtRaUbUnimportJetty).stubs().will(invoke(UnimportJettyCountStub));
     resPair.first.reset();
     EXPECT_EQ(g_unimportCallCount, 0U);
+}
+
+TEST_F(CcuConnectionTest, Ut_Deserialize_When_RemoteJettyNumInvalid_Expect_Throw)
+{
+    auto resPair = MockMakeCcuConnection(TpProtocol::CTP);
+    auto connection = resPair.first.get();
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::INIT);
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::INIT);
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::EXCHANGEABLE);
+
+    BinaryStream dtoStream;
+    dtoStream << static_cast<u64>(0) << static_cast<u32>(0) << static_cast<u32>(0) << static_cast<u32>(0);
+    std::vector<char> dtoData;
+    dtoStream.Dump(dtoData);
+    EXPECT_THROW(connection->Deserialize(dtoData), InternalException);
+
+    BinaryStream oversizeStream;
+    oversizeStream << static_cast<u64>(0) << static_cast<u32>(0) << static_cast<u32>(0) << static_cast<u32>(129);
+    std::vector<char> oversizeData;
+    oversizeStream.Dump(oversizeData);
+    EXPECT_THROW(connection->Deserialize(oversizeData), InternalException);
+}
+
+TEST_F(CcuConnectionTest, Ut_Deserialize_When_StreamTruncated_Expect_Throw)
+{
+    auto resPair = MockMakeCcuConnection(TpProtocol::CTP);
+    auto connection = resPair.first.get();
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::INIT);
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::INIT);
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::EXCHANGEABLE);
+
+    BinaryStream dtoStream;
+    dtoStream << static_cast<u64>(0) << static_cast<u32>(0) << static_cast<u32>(0) << static_cast<u32>(1);
+    dtoStream << static_cast<u32>(0);
+    u8 partialKey[4] = {0};
+    dtoStream << partialKey;
+    std::vector<char> dtoData;
+    dtoStream.Dump(dtoData);
+    EXPECT_THROW(connection->Deserialize(dtoData), InternalException);
+}
+
+TEST_F(CcuConnectionTest, Ut_Deserialize_When_HeaderTruncated_Expect_Throw)
+{
+    auto resPair = MockMakeCcuConnection(TpProtocol::CTP);
+    auto connection = resPair.first.get();
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::INIT);
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::INIT);
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::EXCHANGEABLE);
+
+    std::vector<char> dtoData{0x01, 0x02};
+    EXPECT_THROW(connection->Deserialize(dtoData), InternalException);
+}
+
+TEST_F(CcuConnectionTest, Ut_Deserialize_When_TpInfoTruncated_Expect_Throw)
+{
+    auto resPair = MockMakeCcuConnection(TpProtocol::CTP);
+    auto connection = resPair.first.get();
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::INIT);
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::INIT);
+    EXPECT_EQ(connection->GetStatus(), CcuConnStatus::EXCHANGEABLE);
+
+    std::vector<char> dtoData;
+    connection->Serialize(dtoData);
+    ASSERT_GT(dtoData.size(), 1U);
+    dtoData.pop_back();
+    EXPECT_THROW(connection->Deserialize(dtoData), InternalException);
 }

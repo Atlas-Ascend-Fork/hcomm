@@ -413,28 +413,41 @@ void CcuTransport::ConnInfoUnpackProc(BinaryStream& binaryStream) const
 
 void CcuTransport::TransResUnpackProc(BinaryStream& binaryStream)
 {
-    uint32_t resSzie;
+    auto checkResSize = [&binaryStream](uint32_t resSize, const char* resName) {
+        if (binaryStream.IsReadFailed()
+            || static_cast<std::int64_t>(resSize)
+                   > binaryStream.GetRemainingSize() / static_cast<std::int64_t>(sizeof(uint32_t))) {
+            THROW<InvalidParamsException>(StringFormat(
+                "[CcuTransport::TransResUnpackProc] rmt %s size[%u] exceeds stream remaining[%lld]", resName, resSize,
+                static_cast<long long>(binaryStream.GetRemainingSize())));
+        }
+    };
+
+    uint32_t resSzie{0};
     binaryStream >> resSzie;
+    checkResSize(resSzie, "ckes");
     rmtRes.ckes.clear();
     for (uint32_t i = 0; i < resSzie; i++) {
-        uint32_t cke;
+        uint32_t cke{0};
         binaryStream >> cke;
         rmtRes.ckes.push_back(cke);
     }
     HCCL_INFO("Recv ckesSize[%u]", resSzie);
 
     binaryStream >> resSzie;
+    checkResSize(resSzie, "cntCkes");
     rmtRes.cntCkes.clear();
     for (uint32_t i = 0; i < resSzie; i++) {
-        uint32_t cntCke;
+        uint32_t cntCke{0};
         binaryStream >> cntCke;
         rmtRes.cntCkes.push_back(cntCke);
     }
 
     binaryStream >> resSzie;
+    checkResSize(resSzie, "xns");
     rmtRes.xns.clear();
     for (uint32_t i = 0; i < resSzie; i++) {
-        uint32_t xn;
+        uint32_t xn{0};
         binaryStream >> xn;
         rmtRes.xns.push_back(xn);
     }

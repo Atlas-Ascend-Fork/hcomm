@@ -19,6 +19,9 @@
 
 namespace Hccl {
 
+// 单个 channel 的 jetty 个数上限：ChannelCtxDataV1 中 jetty 个数减 1 后用 7bit 编码，最大 128
+constexpr uint32_t MAX_JETTY_NUM_LIMIT = 128;
+
 CcuConnection::CcuConnection(
     const IpAddress& locAddr, const IpAddress& rmtAddr, const CcuChannelInfo& channelInfo,
     const std::vector<CcuJetty*>& ccuJettys)
@@ -257,6 +260,16 @@ void CcuConnection::Deserialize(const std::vector<char>& dtoData)
 
     uint32_t remoteJettySize{0};
     dtoStream >> remoteJettySize;
+    if (dtoStream.IsReadFailed()) {
+        HCCL_ERROR("[CcuConnection][%s], stream is truncated when reading remoteJettySize.", __func__);
+        ThrowAbnormalStatus(std::string(__func__));
+    }
+    if (remoteJettySize == 0 || remoteJettySize > MAX_JETTY_NUM_LIMIT) {
+        HCCL_ERROR(
+            "[CcuConnection][%s], remoteJettySize[%u] is invalid, limit[%u].", __func__, remoteJettySize,
+            MAX_JETTY_NUM_LIMIT);
+        ThrowAbnormalStatus(std::string(__func__));
+    }
 
     importJettyCtxs.clear();
     importJettyCtxs.resize(remoteJettySize);
@@ -267,11 +280,19 @@ void CcuConnection::Deserialize(const std::vector<char>& dtoData)
         dtoStream >> importCtx.remoteQpKey;            // 保存key数组
         importCtx.inParam.key = importCtx.remoteQpKey; // 保存指针用于接口调用
         dtoStream >> importCtx.inParam.keyLen;
+        if (dtoStream.IsReadFailed()) {
+            HCCL_ERROR("[CcuConnection][%s], stream is truncated when unpacking remote jetty.", __func__);
+            ThrowAbnormalStatus(std::string(__func__));
+        }
     }
 
     if (tpProtocol != TpProtocol::INVALID) {
         dtoStream >> jettyImportCfg.remoteTpHandle;
         dtoStream >> jettyImportCfg.remotePsn;
+        if (dtoStream.IsReadFailed()) {
+            HCCL_ERROR("[CcuConnection][%s], stream is truncated when unpacking tp info.", __func__);
+            ThrowAbnormalStatus(std::string(__func__));
+        }
 
         HCCL_INFO(
             "[CcuConnection][%s] tpEnable, remoteTpHandle[0x%llx], remotePsn[%u].", __func__,

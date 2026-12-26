@@ -351,6 +351,10 @@ HcclResult CcuConnection::Deserialize(const std::vector<char>& dtoData)
 
     uint32_t remoteJettySize{0};
     dtoStream >> remoteJettySize;
+    CHK_PRT_RET(
+        dtoStream.IsReadFailed(),
+        HCCL_ERROR("[CcuConnection][%s] stream is truncated when reading remoteJettySize.", __func__),
+        HcclResult::HCCL_E_PARA);
 
     // 对端声明的jetty数量需与本地一致，防止直接resize导致超大内存申请
     CHK_PRT_RET(
@@ -369,11 +373,19 @@ HcclResult CcuConnection::Deserialize(const std::vector<char>& dtoData)
         dtoStream >> importCtx.remoteQpKey;            // 保存key数组
         importCtx.inParam.key = importCtx.remoteQpKey; // 保存指针用于接口调用
         dtoStream >> importCtx.inParam.keyLen;
+        CHK_PRT_RET(
+            dtoStream.IsReadFailed(),
+            HCCL_ERROR("[CcuConnection][%s] stream is truncated when unpacking remote jetty.", __func__),
+            HcclResult::HCCL_E_PARA);
     }
 
     if (tpProtocol_ != TpProtocol::INVALID) {
         dtoStream >> jettyImportCfg_.remoteTpHandle;
         dtoStream >> jettyImportCfg_.remotePsn;
+        CHK_PRT_RET(
+            dtoStream.IsReadFailed(),
+            HCCL_ERROR("[CcuConnection][%s] stream is truncated when unpacking tp info.", __func__),
+            HcclResult::HCCL_E_PARA);
 
         HCCL_INFO(
             "[CcuConnection][%s] tpEnable, remoteTpHandle[0x%llx], remotePsn[%u].", __func__,

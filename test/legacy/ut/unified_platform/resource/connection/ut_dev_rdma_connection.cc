@@ -18,6 +18,7 @@
 #include "socket.h"
 #include "orion_adapter_rts.h"
 #include "not_support_exception.h"
+#include "network_api_exception.h"
 #include "hccp.h"
 #include "hccp_ctx.h"
 #include "hccp_common.h"
@@ -68,7 +69,7 @@ TEST_F(DevRdmaConnectionTest, rma_net_connection_get_status_return_ok)
         .will(returnValue(HcclResult::HCCL_SUCCESS));
     QpHandle fakeQpHandle = (void*)0x1000000;
     MOCKER(HrtRaQpCreate).stubs().with(mockcpp::any(), mockcpp::any(), mockcpp::any()).will(returnValue(fakeQpHandle));
-    MOCKER(HrtRaQpConnectAsync).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(0));
+    MOCKER(HrtRaQpConnectAsync).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(HCCL_SUCCESS));
     // construct DevRdmaConnection
     DevRdmaConnection devRdmaConnection(fakeSocket, rdmaHandle, OpMode::OPBASE);
 
@@ -150,7 +151,7 @@ TEST_F(DevRdmaConnectionTest, rma_net_connection_get_status_return_time_connecti
         .with(outBound(Hccl::DevType((DevType)DevType::DEV_TYPE_910A2)))
         .will(returnValue(HcclResult::HCCL_SUCCESS));
     MOCKER(HrtRaQpCreate).stubs().with(mockcpp::any(), mockcpp::any(), mockcpp::any()).will(returnValue(fakeQpHandle));
-    MOCKER(HrtRaQpConnectAsync).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(0));
+    MOCKER(HrtRaQpConnectAsync).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(HCCL_SUCCESS));
     // When
     DevRdmaConnection devRdmaConnection(fakeSocket, rdmaHandle, OpMode::OPBASE);
     MOCKER(HrtGetRaQpStatus).stubs().with(mockcpp::any()).will(returnValue(0)).then(returnValue(1));
@@ -243,6 +244,62 @@ TEST_F(DevRdmaConnectionTest, rma_net_connection_prepare_write_tasks)
     MemoryBuffer localMemBuffer10(0, 0, 0);
     MemoryBuffer remoteMemBuffer10(2000, 10, 0);
     EXPECT_THROW(devRdmaConnection.PrepareWrite(remoteMemBuffer10, localMemBuffer10, config), InvalidParamsException);
+}
+
+TEST_F(DevRdmaConnectionTest, rma_net_connection_get_status_connect_failed)
+{
+    MOCKER_CPP(&Socket::GetStatus).stubs().will(returnValue((SocketStatus)SocketStatus::OK));
+    RdmaHandle rdmaHandle = (void*)0x1000000;
+    QpHandle fakeQpHandle = (void*)0x1000000;
+
+    MOCKER(HrtGetDeviceType)
+        .stubs()
+        .with(outBound(Hccl::DevType((DevType)DevType::DEV_TYPE_910A2)))
+        .will(returnValue(HcclResult::HCCL_SUCCESS));
+    MOCKER(HrtRaQpCreate).stubs().with(mockcpp::any(), mockcpp::any(), mockcpp::any()).will(returnValue(fakeQpHandle));
+    MOCKER(HrtRaQpConnectAsync).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(HCCL_E_NETWORK));
+
+    DevRdmaConnection devRdmaConnection(fakeSocket, rdmaHandle, OpMode::OPBASE);
+    RmaConnStatus status = devRdmaConnection.GetStatus();
+    EXPECT_EQ(RmaConnStatus::CONN_INVALID, status);
+    EXPECT_EQ(DevRdmaConnection::RdmaConnStatus::CONN_INVALID, devRdmaConnection.rdmaConnStatus);
+}
+
+TEST_F(DevRdmaConnectionTest, rma_net_connection_connect_failed)
+{
+    MOCKER_CPP(&Socket::GetStatus).stubs().will(returnValue((SocketStatus)SocketStatus::OK));
+    RdmaHandle rdmaHandle = (void*)0x1000000;
+    QpHandle fakeQpHandle = (void*)0x1000000;
+
+    MOCKER(HrtGetDeviceType)
+        .stubs()
+        .with(outBound(Hccl::DevType((DevType)DevType::DEV_TYPE_910A2)))
+        .will(returnValue(HcclResult::HCCL_SUCCESS));
+    MOCKER(HrtRaQpCreate).stubs().with(mockcpp::any(), mockcpp::any(), mockcpp::any()).will(returnValue(fakeQpHandle));
+    MOCKER(HrtRaQpConnectAsync).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(HCCL_E_NETWORK));
+
+    DevRdmaConnection devRdmaConnection(fakeSocket, rdmaHandle, OpMode::OPBASE);
+    EXPECT_THROW(devRdmaConnection.Connect(), NetworkApiException);
+}
+
+TEST_F(DevRdmaConnectionTest, rma_net_connection_prepare_write_send_failed)
+{
+    MOCKER_CPP(&Socket::GetStatus).stubs().will(returnValue((SocketStatus)SocketStatus::OK));
+    RdmaHandle rdmaHandle = (void*)0x1000000;
+    QpHandle fakeQpHandle = (void*)0x1000000;
+
+    MOCKER(HrtGetDeviceType)
+        .stubs()
+        .with(outBound(Hccl::DevType((DevType)DevType::DEV_TYPE_910A2)))
+        .will(returnValue(HcclResult::HCCL_SUCCESS));
+    MOCKER(HrtRaQpCreate).stubs().with(mockcpp::any(), mockcpp::any(), mockcpp::any()).will(returnValue(fakeQpHandle));
+    MOCKER(RaSendWr).stubs().will(returnValue(static_cast<s32>(-1)));
+
+    DevRdmaConnection devRdmaConnection(fakeSocket, rdmaHandle, OpMode::OPBASE);
+    MemoryBuffer localMemBuffer(0, 100, 0);
+    MemoryBuffer remoteMemBuffer(2000, 100, 0);
+    SqeConfig config{};
+    EXPECT_THROW(devRdmaConnection.PrepareWrite(remoteMemBuffer, localMemBuffer, config), NetworkApiException);
 }
 
 TEST_F(DevRdmaConnectionTest, rma_net_connection_prepare_read_tasks)
