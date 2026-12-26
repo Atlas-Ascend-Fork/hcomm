@@ -240,12 +240,23 @@ u32 RoceHostLocTransportLiteImpl::CalcUseQpNum(u64 totalLen, u64& tileLen, u64& 
         alignment = 1;
     }
 
-    const u64 avgTileLen = totalLen / connNum_ + (totalLen % connNum_ != 0 ? 1 : 0);
-    tileLen = std::max(static_cast<u64>(qpThreshold_), avgTileLen);
-    tileLen = (tileLen / alignment + (tileLen % alignment != 0 ? 1 : 0)) * alignment;
+    if (qpThreshold_ == 0) {
+        // 未配置多QP阈值（特性关闭）：保持ceil(totalLen/connNum)均分
+        const u64 avgTileLen = totalLen / connNum_ + (totalLen % connNum_ != 0 ? 1 : 0);
+        tileLen = (avgTileLen / alignment + (avgTileLen % alignment != 0 ? 1 : 0)) * alignment;
+        u64 useQpNum = totalLen / tileLen + (totalLen % tileLen != 0 ? 1 : 0);
+        useQpNum = std::min(useQpNum, static_cast<u64>(connNum_));
+        tileLenTail = totalLen - (useQpNum - 1) * tileLen;
+        return static_cast<u32>(useQpNum);
+    }
 
-    u64 useQpNum = totalLen / tileLen + (totalLen % tileLen != 0 ? 1 : 0);
-    useQpNum = std::min(useQpNum, static_cast<u64>(connNum_));
+    // 启用阈值（qpThreshold>0）：按对齐单位alignment换算后，计算用于发送数据的QP数量useQpNum；
+    // useQpNum>1时，前useQpNum-1个QP的数据长度tileLen、最后一个QP的数据长度tileLenTail
+    // 均为alignment的整数倍且不小于qpThreshold
+    const u64 units = totalLen / alignment;
+    const u64 minUnitsPerQp = (static_cast<u64>(qpThreshold_) + alignment - 1) / alignment;
+    const u64 useQpNum = std::min(static_cast<u64>(connNum_), std::max<u64>(1, units / minUnitsPerQp));
+    tileLen = (units / useQpNum) * alignment;
     tileLenTail = totalLen - (useQpNum - 1) * tileLen;
     return static_cast<u32>(useQpNum);
 }

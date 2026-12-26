@@ -859,15 +859,27 @@ HcclResult HostCpuRoceChannel::PostRdmaOpAllQps(
     CHK_RET(FindRemoteBuffer(ReinterpretAs<uint64_t>(remoteAddr), len, rmtIdx));
     const uint32_t localKey = localBuffer->GetLkey();
 
-    // 第一级切片：每个 QP 承担 max(qpThreshold, ceil(len/qpNum)) 的数据量；
-    // 分配不到数据的 QP 仍需下发空 WR。
-    const uint64_t chunkSizePerQp
-        = std::max(static_cast<uint64_t>(channelDesc_.roceAttr.qpThreshold), DivCeil(len, qpInfos.size()));
-    const uint64_t usedQpNum = (chunkSizePerQp == 0ULL) ? 0ULL : DivCeil(len, chunkSizePerQp);
+    // 计算用于发送数据的QP数量usedQpNum与每个QP发送的数据量chunkSizePerQp
+    // 确保len>=qpThreshold时usedQpNum个QP发送的数据均不小于qpThreshold
+    const uint64_t threshold = channelDesc_.roceAttr.qpThreshold;
+    const uint64_t qpNum = static_cast<uint64_t>(qpInfos.size());
+    uint64_t usedQpNum = qpNum;
+    uint64_t chunkSizePerQp = DivCeil(len, qpNum);
+    if (threshold != 0ULL) {
+        usedQpNum = std::min<uint64_t>(qpNum, std::max<uint64_t>(1ULL, len / threshold));
+        chunkSizePerQp = len / usedQpNum;
+    }
     // 循环i轮开始前已经发送的数据长度
     uint64_t offset = 0;
-    for (uint32_t i = 0; i < qpInfos.size(); ++i) {
-        const uint64_t chunkLen = std::min(chunkSizePerQp, len - offset);
+    for (uint32_t i = 0; i < qpNum; ++i) {
+        uint64_t chunkLen = 0ULL;
+        // 前usedQpNum-1个QP各承接chunkSizePerQp长度数据，最后一个QP承接余量；usedQpNum>1时每个有数据QP的数据量不小于qpThreshold
+        // min仅兜底qpThreshold==0时len不足以均分的旧行为，启用阈值时不会生效
+        if (i + 1 < usedQpNum) {
+            chunkLen = std::min(chunkSizePerQp, len - offset);
+        } else if (i + 1 == usedQpNum) {
+            chunkLen = len - offset;
+        }
         // 复用外层已取到的 QP 句柄，避免重复获取 QPs
         const QpRef qpRef{i, qpInfos[i].qp};
         const PostRdmaOpCtx ctx{
@@ -885,10 +897,11 @@ HcclResult HostCpuRoceChannel::PostRdmaOpAllQps(
     }
     fenceFlag_ = false;
     HCCL_INFO(
-        "[%s::%s] SUCCESS. localAddr[%p], remoteAddr[%p], len[0x%llx], qpNum[%zu], chunkSizePerQp[0x%llx], "
-        "usedQpNum[%llu].",
+        "[%s::%s] SUCCESS. localAddr[%p], remoteAddr[%p], len[0x%llx], qpNum[%zu], usedQpNum[%llu], "
+        "chunkSizePerQp[0x%llx], qpThreshold[0x%x].",
         channelClassName_, caller, localAddr, remoteAddr, len, qpInfos.size(),
-        static_cast<unsigned long long>(chunkSizePerQp), static_cast<unsigned long long>(usedQpNum));
+        static_cast<unsigned long long>(usedQpNum), static_cast<unsigned long long>(chunkSizePerQp),
+        channelDesc_.roceAttr.qpThreshold);
     return HCCL_SUCCESS;
 }
 
@@ -2121,19 +2134,30 @@ HcclResult HostCpuRoceChannel::PostWriteReduceChunks(
     const uint64_t len, const uint32_t elemSize, const uint8_t mappedReduceOp, const uint8_t mappedReduceType,
     const uint32_t dpuNotifyId, const uint32_t lkey, const size_t rmtIdx)
 {
-    // 第一级切片：每个 QP 承担 max(qpThreshold, ceil(len/qpNum)) 的数据量，按元素上取整对齐；
-    // 若此处向下取整，各 QP 容量之和可能小于 len，尾部数据被静默丢弃（notify 却已下发），
-    // 因此必须上取整到元素边界，保证 qpNum * chunkElemsPerQp * elemSize >= len。
-    // 分配不到数据的 QP 仍下发空 WR（携带 notify），保证每个 QP 都能收到一次 notify
-    const uint64_t chunkSizePerQp
-        = std::max(static_cast<uint64_t>(channelDesc_.roceAttr.qpThreshold), DivCeil(len, qpInfo.size()));
-    const uint64_t chunkElemsPerQp = std::max<uint64_t>(1, DivCeil(chunkSizePerQp, elemSize));
+    // 将阈值下限（Byte）按元素大小换算为元素个数，计算用于发送数据的QP数量usedQpNum与每个QP发送的元素个数chunkElemsPerQp
+    // 确保len>=qpThreshold时usedQpNum个QP发送的数据均不小于qpThreshold
+    const uint64_t units = len / elemSize;
+    const uint64_t qpNum = static_cast<uint64_t>(qpInfo.size());
+    uint64_t usedQpNum = qpNum;
+    uint64_t chunkElemsPerQp = std::max<uint64_t>(1, DivCeil(units, qpNum));
+    if (channelDesc_.roceAttr.qpThreshold != 0ULL) {
+        const uint64_t minElemsPerQp = DivCeil(channelDesc_.roceAttr.qpThreshold, elemSize);
+        usedQpNum = std::min<uint64_t>(qpNum, std::max<uint64_t>(1ULL, units / minElemsPerQp));
+        chunkElemsPerQp = units / usedQpNum;
+    }
     uint64_t offset = 0;
     // inline-reduce 不是幂等操作：一旦有 WR 成功下发，后续失败不能再向上返回 E_AGAIN，
     // 否则上层重放会对同一区间重复规约并重复递增 notify
     bool anyPosted = false;
-    for (uint32_t i = 0; i < qpInfo.size(); ++i) {
-        const uint64_t chunkLen = std::min(chunkElemsPerQp * elemSize, len - offset);
+    for (uint32_t i = 0; i < qpNum; ++i) {
+        // 前usedQpNum-1个QP各承接chunkElemsPerQp个元素的数据，最后一个QP承接余量；
+        // usedQpNum>1时每个有数据QP的数据量不小于qpThreshold。min仅兜底qpThreshold==0时len不足以均分的旧行为，启用阈值时不会生效
+        uint64_t chunkLen = 0ULL;
+        if (i + 1 < usedQpNum) {
+            chunkLen = std::min(chunkElemsPerQp * elemSize, len - offset);
+        } else if (i + 1 == usedQpNum) {
+            chunkLen = len - offset;
+        }
         const QpRef qpRef{i, qpInfo[i].qp};
         const HcclResult sendRet = PostWriteReducePerQp(
             caller, qpRef, static_cast<const char*>(localAddr) + offset, static_cast<const char*>(remoteAddr) + offset,

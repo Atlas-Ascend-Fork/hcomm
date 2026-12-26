@@ -2045,6 +2045,64 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteReduceWithNotify_When_QpThresholdExceedsL
     EXPECT_EQ(impl_->wqeNums_[1], 1);
 }
 
+// WriteReduceWithNotify: 阈值 floor 语义——len=28B/FP32(4B)、阈值=10B、4 QP
+// minElemsPerQp=ceil(10/4)=3，units=7，usedQpNum=min(4, 7/3)=2 → 切成 12/16/0/0
+TEST_F(HostCpuRoceChannelTest, Ut_WriteReduceWithNotify_When_QpThresholdMidRange_Expect_ElementFloorSplit)
+{
+    SetupSuccessfulConnectionMocks();
+    auto impl_ = CreateInitAndConnect();
+    impl_->maxMsgSize_ = 4096;
+    impl_->channelDesc_.roceAttr.qpThreshold = 10;
+    impl_->wqeNums_ = {0, 0, 0, 0};
+    impl_->remoteDpuNotifyIds_ = {2};
+
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    ASSERT_GE(testBuffers.localSize, 28u);
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
+
+    std::vector<Hccl::QpInfo> qpInfos(4);
+    for (uint32_t i = 0; i < qpInfos.size(); ++i) {
+        qpInfos[i].qp = reinterpret_cast<struct ibv_qp*>(0x2000 + i);
+    }
+    MOCKER_CPP(&HostCpuRoceChannel::GetQpInfos).stubs().will(returnValue(qpInfos));
+    MOCKER_CPP(&HostCpuRoceChannel::IbvPostSend).stubs().will(invoke(CaptureIbvPostSendStub));
+    MOCKER_CPP(&HostCpuRoceChannel::PostAndCheckSendExt).stubs().will(invoke(CapturePostAndCheckSendExtStub));
+
+    EXPECT_EQ(
+        impl_->WriteReduceWithNotify(
+            reinterpret_cast<void*>(remoteAddr), reinterpret_cast<void*>(localAddr), 28, HCCL_DATA_TYPE_FP32,
+            HCCL_REDUCE_SUM, 0),
+        HCCL_SUCCESS);
+
+    // QP0/QP1 有数据：3/4 个元素 → 12B + 16B（第 2 个 QP 承接余量）
+    ASSERT_EQ(g_capturedExtPosts.size(), 2u);
+    EXPECT_EQ(g_capturedExtPosts[0].qp, qpInfos[0].qp);
+    EXPECT_EQ(g_capturedExtPosts[0].sge.length, 12u);
+    EXPECT_EQ(g_capturedExtPosts[0].sge.addr, localAddr);
+    EXPECT_EQ(g_capturedExtPosts[0].wr.wr.rdma.remote_addr, remoteAddr);
+    EXPECT_TRUE(g_capturedExtPosts[0].signaled);
+    EXPECT_EQ(g_capturedExtPosts[0].wr.imm_data, 0x01000002u);
+    EXPECT_EQ(g_capturedExtPosts[1].qp, qpInfos[1].qp);
+    EXPECT_EQ(g_capturedExtPosts[1].sge.length, 16u);
+    EXPECT_EQ(g_capturedExtPosts[1].sge.addr, localAddr + 12);
+    EXPECT_EQ(g_capturedExtPosts[1].wr.wr.rdma.remote_addr, remoteAddr + 12);
+    EXPECT_TRUE(g_capturedExtPosts[1].signaled);
+    EXPECT_EQ(g_capturedExtPosts[1].wr.imm_data, 0x01000002u);
+
+    // QP2/QP3 无数据：length=0 的普通 WRITE_WITH_IMM 传 notify
+    ASSERT_EQ(g_capturedPosts.size(), 2u);
+    for (uint32_t i = 0; i < 2; ++i) {
+        EXPECT_EQ(g_capturedPosts[i].qp, qpInfos[2 + i].qp);
+        ASSERT_EQ(g_capturedPosts[i].wrs.size(), 1u);
+        EXPECT_EQ(g_capturedPosts[i].wrs[0].opcode, IBV_WR_RDMA_WRITE_WITH_IMM);
+        EXPECT_EQ(g_capturedPosts[i].wrs[0].imm_data, 2u);
+        EXPECT_EQ(g_capturedPosts[i].sges[0].length, 0u);
+    }
+    EXPECT_EQ(impl_->wqeNums_[2], 1);
+    EXPECT_EQ(impl_->wqeNums_[3], 1);
+}
+
 // WriteWithNotify: 下发失败时返回错误码，且 DFX 回调收到非 0 endTime 与 isFailed=true
 TEST_F(HostCpuRoceChannelTest, Ut_WriteWithNotify_When_PostFails_Expect_ErrorAndDfxEndTime)
 {
@@ -2204,6 +2262,45 @@ TEST_F(HostCpuRoceChannelTest, Ut_Write_When_QpThresholdExceedsLen_Expect_EmptyW
     // 每个 QP 恰好 1 个 CQE
     EXPECT_EQ(impl_->wqeNums_[0], 1);
     EXPECT_EQ(impl_->wqeNums_[1], 1);
+}
+
+// Write: 阈值 floor 语义——len=100、qpThreshold=30、4 QP 切成 33/33/34/0（最后一个有数据的 QP 承接余量）
+TEST_F(HostCpuRoceChannelTest, Ut_Write_When_QpThresholdMidRange_Expect_FloorSplitWithRemainder)
+{
+    SetupSuccessfulConnectionMocks();
+    auto impl_ = CreateInitAndConnect();
+    impl_->maxMsgSize_ = 4096;
+    impl_->wqeNums_ = {0, 0, 0, 0};
+    impl_->channelDesc_.roceAttr.qpThreshold = 30;
+
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    const uint64_t localAddr = testBuffers.localAddr;
+    ASSERT_GE(testBuffers.localSize, 100u);
+    const uint64_t remoteAddr = testBuffers.remoteAddr;
+
+    std::vector<Hccl::QpInfo> qpInfos(4);
+    for (uint32_t i = 0; i < qpInfos.size(); ++i) {
+        qpInfos[i].qp = reinterpret_cast<struct ibv_qp*>(0x2000 + i);
+    }
+    MOCKER_CPP(&HostCpuRoceChannel::GetQpInfos).stubs().will(returnValue(qpInfos));
+    MOCKER_CPP(&HostCpuRoceChannel::IbvPostSend).stubs().will(invoke(CaptureIbvPostSendStub));
+
+    g_capturedPosts.clear();
+    EXPECT_EQ(impl_->Write(reinterpret_cast<void*>(remoteAddr), reinterpret_cast<void*>(localAddr), 100), HCCL_SUCCESS);
+
+    // usedQpNum = min(4, 100/30) = 3：前 2 个 QP 各 33B，第 3 个 QP 承接余量 34B，QP3 下发空 WR
+    ASSERT_EQ(g_capturedPosts.size(), 4u);
+    const uint64_t expectLens[4] = {33, 33, 34, 0};
+    const uint64_t expectOffsets[4] = {0, 33, 66, 100};
+    for (uint32_t i = 0; i < 4; ++i) {
+        EXPECT_EQ(g_capturedPosts[i].qp, qpInfos[i].qp);
+        ASSERT_EQ(g_capturedPosts[i].sges.size(), 1u);
+        EXPECT_EQ(g_capturedPosts[i].sges[0].length, expectLens[i]);
+        EXPECT_EQ(g_capturedPosts[i].sges[0].addr, localAddr + expectOffsets[i]);
+        EXPECT_EQ(g_capturedPosts[i].wrs[0].wr.rdma.remote_addr, remoteAddr + expectOffsets[i]);
+        EXPECT_EQ(g_capturedPosts[i].wrs[0].send_flags, static_cast<int>(IBV_SEND_SIGNALED));
+        EXPECT_EQ(impl_->wqeNums_[i], 1);
+    }
 }
 
 // Read: 2 QP 各自按 maxMsgSize_ 切片，全部 READ，仅尾片 SIGNALED|FENCE
