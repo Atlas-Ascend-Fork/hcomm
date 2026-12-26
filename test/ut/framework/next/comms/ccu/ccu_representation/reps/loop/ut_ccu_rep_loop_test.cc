@@ -233,6 +233,25 @@ namespace CcuRep {
             EXPECT_EQ(instrId, kExpectedInstrCount);
         }
 
+        TEST_F(CcuRepLoopGroupBundleTest, Translate_When_LoopNumIs0_Expect_Failure)
+        {
+            CcuLoopGroupCfg grpCfg{};
+            Variable parallelParam(nullptr);
+            Variable offsetParam(nullptr);
+            CcuRepLoopGroupBundle bundle(&insGen, grpCfg, parallelParam, offsetParam);
+
+            constexpr uint16_t kInstrCount = 16;
+            CcuInstr instr[kInstrCount] = {};
+            CcuInstr* instrPtr = instr;
+            uint16_t instrId = 0;
+            TransDep dep{0, 0, 1, 1, 0, {0, 0}, {0}, 0, 0, {0, 0, 0}, {0, 0}, 0, false};
+
+            HcclResult ret = insGen.CcuRepLoopGroupBundleTranslate(nullptr, instrPtr, instrId, &bundle, dep);
+
+            EXPECT_EQ(ret, HcclResult::HCCL_E_PARA);
+            EXPECT_EQ(instrId, 0);
+        }
+
         TEST_F(CcuRepLoopGroupBundleTest, GetStartLoopInstrId)
         {
             CcuLoopGroupCfg grpCfg{};

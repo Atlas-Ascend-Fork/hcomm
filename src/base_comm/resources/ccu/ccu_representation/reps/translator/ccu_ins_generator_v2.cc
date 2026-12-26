@@ -1730,6 +1730,10 @@ namespace CcuRep {
         UNUSED(ccuKernel);
         CHK_PTR_NULL(bundlePtr);
         const auto& loops = bundlePtr->GetLoops();
+        if (loops.empty()) {
+            HCCL_ERROR("[CcuInsGeneratorV2::CcuRepLoopGroupBundleTranslate] loops is empty.");
+            return HcclResult::HCCL_E_PARA;
+        }
         const auto layout = bundlePtr->GetLayout();
         // 兼容路径：V2 下需插入位重排指令
         const bool isCompat = (layout == CcuRepLoopGroupBundle::Layout::PackedVar);
