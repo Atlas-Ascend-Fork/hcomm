@@ -70,7 +70,7 @@ TEST(DevUbConnectionTest, rma_ub_connection_get_pi_sqDepth_ok)
 
     // Then
     EXPECT_EQ(devUbConnection.piVal, 0);
-    EXPECT_EQ(devUbConnection.sqDepth, 8192);
+    EXPECT_EQ(devUbConnection.sqDepth, 1024);
 }
 
 TEST(DevUbConnectionTest, rma_ub_connection_get_jfcMode_and_jettyHandle_ok)

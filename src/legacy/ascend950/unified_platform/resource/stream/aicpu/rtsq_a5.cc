@@ -790,8 +790,7 @@ HcclResult RtsqA5::GetLastStreamIdAndTaskId(uint16_t& streamId, uint16_t& taskId
     return GetSqeHeaderFieldsBySqIdx(lastIdx, streamId, taskId, sqeType, notifyId);
 }
 
-// 背景线程轮询SQ完成情况，将已完成的DbSend slot取出并上报给CiTracker
-// 由RtsqPollCompletionDaemon周期性调用（约10ms）
+// 查询SQ完成情况，将已完成的DbSend slot取出并上报给CiTracker
 void RtsqA5::PollCompletion()
 {
     u32 newHead = DeriveUnwrappedSqHead();

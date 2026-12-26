@@ -10,7 +10,7 @@ Core capabilities:
 
 1. **Thread lifecycle management** (`AicpuThreadProcess`): Manages AICPU thread initialization, destruction, and supplementary notification; maintains the global thread list and read-write lock.
 2. **Thread entry interfaces** (`aicpu_thread_kernel.h`): Declares `extern "C"` visible thread entry functions for runtime invocation.
-3. **RTSQ completion polling daemon** (`RtsqPollCompletionDaemon`): A background thread periodically polls all AICPU threads' RTSQ completion events to advance CI.
+3. **RTSQ completion polling daemon** (`RtsqPollCompletionDaemon`): A background thread periodically polls all AICPU threads' RTSQ completion events to advance CI; when the data-plane JFS watermark is reached or the SQ-full wait loop calls `AicpuDaemonService::Wake()`, the background thread is woken early, and an early-woken round (less than 10ms since the last full round) executes only time-sensitive tasks (this daemon).
 4. **DPU thread device-side entity and queue namecard delivery** (`CpuDeviceThread` + `cpu_device_thread_registry`): Builds and registers the device-side entity for DPU threads by handle, and receives the queue namecard (SQ/CQ descriptors and notify addressing) and notify address updates delivered from the host side; the entity holds the SQ submitter, CQ descriptor and notify addressing, so the AICPU orchestration side submits SQEs by handle and the CQ daemon fetches the CQ by handle.
 
 ---
@@ -19,7 +19,7 @@ Core capabilities:
 
 ```text
 device/
-├── CMakeLists.txt                              # Adds module source files to the ccl_kernel target
+├── CMakeLists.txt                              # Adds module source files to the base_comm_aicpu target
 ├── aicpu_thread_kernel.h                       # extern "C" thread entry declarations (RunAicpuThreadInit, etc.)
 ├── aicpu_thread_kernel.cc                      # Thread entry implementation, delegates to AicpuThreadProcess
 ├── aicpu_thread_process.h                      # Thread management class declaration (static methods + static members)
@@ -36,6 +36,8 @@ device/
 ├── cpu_device_notify_addr_update_kernel.cc     # Notify address update implementation: backfills entity notify addressing by handle
 └── thread_entity_utils.h                       # ThreadEntity unwrapping (reads compatThreadHandle via offsetof)
 ```
+
+**Position and dependency declaration**: **Layer Affiliation**: L3 (`base_comm/resources/comm_engine_res/threads/device/`); **Build Affiliation**: device-side `base_comm_aicpu` (`CMakeLists.txt` adds the module sources to `base_comm_aicpu`); **Dependency Headers**: `src/legacy/ascend950/framework/communicator/aicpu/daemon/aicpu_daemon_service.h`, `src/legacy/ascend950/framework/communicator/aicpu/daemon/daemon_func.h`, `src/legacy/ascend950/unified_platform/resource/stream/aicpu/stream_lite.h`, `src/base_comm/inc/comm_engine/thread/device/device_thread_pub.h`; **Upstream Callers**: AICPU runtime (`RunAicpuThread*` entries), `AicpuDaemonService` (the background thread invokes daemon `Call()`).
 
 **Directory features**:
 
@@ -74,7 +76,8 @@ device/
 | Interface | Description |
 |-----------|-------------|
 | `static RtsqPollCompletionDaemon& GetInstance()` | Returns the singleton reference. |
-| `void Call() override` | Daemon cycle entry point: iterates `AicpuThreadProcess::GetThreads()`, calls `PollCompletion()` on each thread's RTSQ. |
+| `void Call() override` | Daemon cycle entry point: holds the `AicpuThreadProcess::GetMutex()` read lock while iterating `AicpuThreadProcess::GetThreads()`, calls `PollCompletion()` on each thread's RTSQ; a per-RTSQ `EXCEPTION_CATCH` logs and skips only that thread without affecting the rest; the outer `TRY_CATCH_PRINT_ERROR` catches all exceptions, logs only without rethrowing, the next tick retries automatically and the process does not exit. |
+| `DaemonFuncType GetFuncType() const override` | Returns `DAEMON_FUNC_TYPE_TIME_SENSITIVE` (time-sensitive): only tasks of this type run in an early-woken round triggered by the data-plane watermark. |
 
 ### Daemon Registration and Unregistration
 
@@ -84,6 +87,8 @@ device/
 | Last thread destruction | `AicpuThreadProcess::StopBackGroundThread()` | ① esched teardown notify to host (`HcommEschedNotifyHost`) + esched detach (strictly 1:1 with attach, executed only when `bgEschedAttached_` is true) ② unregister daemons: `AicpuDaemonService::Unregister(&ExceptionHandle::GetInstance())`, `AicpuDaemonService::Unregister(&RtsqPollCompletionDaemon::GetInstance())` |
 
 After registration, `AicpuDaemonService::ServiceRun` periodically calls `Call()` in a background thread. The background thread is started by `StartMC2MaintenanceThread` (runtime weak symbol), shared across multiple Daemons.
+
+When the data-plane `UbConnLite::MakeSureAvailableSpace` reaches the JFS watermark (`sqDepth_ * JFS_WAKE_WATERMARK_RATIO`, default 0.5), it directly calls `AicpuDaemonService::GetInstance().Wake()` (merged-semaphore semantics) to wake the background thread early; a woken round less than 10ms since the last full round executes only tasks with `GetFuncType() == DAEMON_FUNC_TYPE_TIME_SENSITIVE` (this daemon), while other daemons keep the 10ms full-round cadence. In the SQ-full wait loop, the data plane also calls `AicpuDaemonService::GetInstance().Wake()` to wake the background thread early and refresh CI.
 
 ### cpu_device_thread.h (DPU thread device-side entity)
 
@@ -146,6 +151,7 @@ sequenceDiagram
     participant TP as AicpuThreadProcess
     participant Svc as AicpuDaemonService
     participant Daemon as RtsqPollCompletionDaemon
+    participant DP as Data Plane (UbConnLite)
     participant Rtsq as RtsqBase
 
     rect rgb(230, 245, 255)
@@ -160,13 +166,27 @@ sequenceDiagram
     rect rgb(230, 255, 230)
     Note over Daemon, Rtsq: Background thread periodic invocation
     loop Each Daemon cycle
+    alt Full round (>= 10ms since last full round)
     Svc->>Daemon: Call()
+    else Early-woken round (< 10ms since last full round)
+    Note over Svc, Daemon: Only tasks with GetFuncType()==DAEMON_FUNC_TYPE_TIME_SENSITIVE run
+    Svc->>Daemon: Call()
+    end
     Daemon->>TP: GetThreads() [shared_lock]
     loop Each AICPU thread
     Daemon->>Rtsq: GetRtsq()
     Daemon->>Rtsq: PollCompletion()
     end
     end
+    end
+
+    rect rgb(255, 245, 220)
+    Note over DP, Daemon: Data-plane watermark early wake and SQ-full wait-loop wake
+    DP->>Svc: AicpuDaemonService::GetInstance().Wake() [merged semaphore]
+    Svc->>Daemon: Early-woken round runs only time-sensitive Call()
+    DP->>Svc: AicpuDaemonService::GetInstance().Wake() [SQ-full wait loop early wake]
+    Svc->>Daemon: Early-woken round runs only time-sensitive Call()
+    Daemon->>Rtsq: PollCompletion()
     end
 
     rect rgb(255, 230, 230)
@@ -187,10 +207,12 @@ sequenceDiagram
 |----------|------------|
 | **Platform dependency** | Background thread only enabled on `DEV_TYPE_950` / `DEV_TYPE_960` devices (checked in `AicpuThreadInit`). |
 | **Threading model** | Daemon `Call()` executes in the background thread started by `StartMC2MaintenanceThread`, separated from data-plane threads. |
-| **Concurrency safety** | `AicpuThreadProcess::mutex_` (`shared_mutex`) protects `threads_`; `Call()` holds read lock during iteration, `Init/Destroy` hold write lock during modification. |
+| **Exception containment** | The `PollCompletion` chain inside `Call()` (e.g., hal query failure in `QuerySqHead -> QuerySqStatusByType`) may THROW; a per-RTSQ `EXCEPTION_CATCH` logs and skips only that thread while the rest continue polling; the outer `TRY_CATCH_PRINT_ERROR` catches all remaining exceptions, logs only without rethrowing, the background thread keeps running and the next tick retries automatically. |
+| **Wake and cadence** | Data-plane watermark early wake and SQ-full wait-loop wake (`AicpuDaemonService::Wake`, merged-semaphore semantics) execute only tasks with `GetFuncType() == DAEMON_FUNC_TYPE_TIME_SENSITIVE` (this daemon); full rounds (including non-time-sensitive daemons) keep the 10ms cadence anchored at `lastFullRoundTime_`. |
+| **Concurrency safety** | `AicpuThreadProcess::mutex_` (`shared_mutex`) protects `threads_`; `Call()` holds the read lock during iteration, and `Init/Destroy` hold the write lock during modification. |
 | **Background thread start/stop** | `InitBackGroundThread` is guarded by `daemonFuncRegistered_`, idempotent; the first execution performs esched attach (local dev id sourced the same way as the CheckExceptionCqe exception path: the thread StreamLite's host-delivered phyId converted via `drvGetLocalDevIDByHostDevID`, falling back to the userDevId when no usable stream exists), and sets `bgEschedAttached_` only on real attach success. `StopBackGroundThread`, at last-thread destruction: esched teardown notify + esched detach (using `bgEschedDevId_` cached at init, strictly 1:1 with attach) + Daemon unregistration; does not stop the background thread itself (managed by runtime). |
 | **Layer attribution** | L3 (`base_comm`), symmetric with the L2-layer `CollRtsqPollCompletionDaemon`; the difference is the source of thread enumeration (`AicpuThreadProcess` vs `CollCommAicpuMgr`). |
-| **Dependency direction** | Depends on `aicpu_daemon_service.h`, `stream_lite.h`, `daemon_func.h`, all at L3 layer or lower, complying with layered dependency direction constraints. |
+| **Dependency direction** | Depends on `legacy/ascend950` headers `daemon/aicpu_daemon_service.h`, `daemon/daemon_func.h`, `unified_platform/resource/stream/aicpu/stream_lite.h` and `base_comm/inc` header `comm_engine/thread/device/device_thread_pub.h`, complying with layered dependency direction constraints. |
 | **DPU entity resources** | `CpuDeviceThread` holds no device stream resources (no `StreamLite`/`pImpl_`/`Rtsq`); the constructor sets `fakeDeviceRes_` immediately, and resource registration and task submission are uniformly intercepted and skipped by this flag, sharing the same policy as GE ordering stub threads (see `SetFakeDeviceRes` in `thread.h`); DFX registration in `InitThreads` is skipped via `IsFakeDeviceRes()`. |
 | **DPU local primitives** | Single-argument `LocalNotifyRecord(notifyId)`/`LocalNotifyWait(notifyId)` and `LocalReduce` are unsupported and return `HCCL_E_NOT_SUPPORT`; cross-thread notify, notify wait with timeout, channel-level primitives and local copy are converted to SQEs and submitted to the DPU via the SQ submitter. |
 | **DPU namecard timing** | `IsNamecardReady()` returning false means the queue kernel has not been launched yet and consumers must spin idle; if SQ submitter initialization fails, the namecard is not marked ready, with no recovery path. |

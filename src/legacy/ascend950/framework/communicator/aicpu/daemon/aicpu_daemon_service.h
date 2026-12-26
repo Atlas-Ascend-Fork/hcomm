@@ -14,6 +14,8 @@
 #include <cstdint>
 #include <vector>
 #include <mutex>
+#include <chrono>
+#include <condition_variable>
 #include "daemon_func.h"
 #include "enum_factory.h"
 
@@ -34,11 +36,18 @@ public:
     void Register(DaemonFunc* daemonFunc);
     void Unregister(DaemonFunc* daemonFunc);
     void Break(); // 强制停止
+    void Wake();  // 提前唤醒
 
 private:
     std::vector<DaemonFunc*> daemonFuncs;
     bool needBreak{false};
     static std::mutex mutexForFuncs_;
+
+    // 下面是提前唤醒背景进行ci更新的相关变量
+    std::mutex wakeMutex_;
+    std::condition_variable wakeCv_;
+    bool wakePending_{false};
+    std::chrono::steady_clock::time_point lastFullRoundTime_{};
 };
 } // namespace Hccl
 #endif // HCCL_AICPU_DAEMON_SERVICE_H

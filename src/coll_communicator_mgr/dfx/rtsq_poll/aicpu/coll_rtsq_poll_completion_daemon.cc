@@ -10,6 +10,7 @@
 
 #include "coll_rtsq_poll_completion_daemon.h"
 #include "comm_engine/thread/device/device_thread_pub.h"
+#include "exception_util.h"
 #include "log.h"
 #include "stream_lite.h"
 
@@ -21,7 +22,7 @@ CollRtsqPollCompletionDaemon& CollRtsqPollCompletionDaemon::GetInstance()
     return instance;
 }
 
-void CollRtsqPollCompletionDaemon::Call()
+static void PollAllComms()
 {
     std::shared_lock<std::shared_mutex> rwlock(CollCommAicpuMgr::GetInstance().GetMutex());
 
@@ -65,9 +66,11 @@ void CollRtsqPollCompletionDaemon::Call()
             if (rtsq == nullptr) {
                 continue;
             }
-            rtsq->PollCompletion();
+            EXCEPTION_CATCH(rtsq->PollCompletion(), continue);
         }
     }
 }
+
+void CollRtsqPollCompletionDaemon::Call() { TRY_CATCH_PRINT_ERROR(PollAllComms()); }
 
 } // namespace hcomm

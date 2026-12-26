@@ -503,7 +503,7 @@ DevUbConnection::DevUbConnection(
       jettyMode_(jettyMode)
 {
     if (sqDepth == UB_SQ_DEPTH_NOT_SET) {
-        sqDepth = 8192U;
+        sqDepth = 1024U;
         if (opMode == OpMode::OFFLOAD && !devUsed) {
             sqDepth = 128U;
         }
@@ -1549,6 +1549,8 @@ void AicpuDaemonService::Break() {}
 
 std::mutex AicpuDaemonService::mutexForFuncs_;
 
+void AicpuDaemonService::Wake() {}
+
 void TaskExceptionHandler::Process(rtExceptionInfo_t* expectionInfo) {}
 
 void TaskExceptionHandler::PrintAicpuErrorMessage(rtExceptionInfo_t* expectionInfo, bool& isExistAicpuError) {}
@@ -2307,3 +2309,10 @@ ThreadEntityResources* AicpuTsThread::GetThreadEntityResources(CommEngine target
     return GetThreadEntityResourcesCommon(threadHandleMap_, targetEngine);
 }
 } // namespace hccl
+
+// ub_conn_lite.cc 以 CCL_KERNEL_AICPU 编译后，等满等待路径会引用这些符号。
+bool IsBatchLaunchMode() { return false; }
+
+u32 GetSqFullTimeOut() { return 1; } // 1s 超时兜底，避免单测长时间等待
+
+HcclResult HandleDispatchAllStreams() { return HCCL_SUCCESS; }

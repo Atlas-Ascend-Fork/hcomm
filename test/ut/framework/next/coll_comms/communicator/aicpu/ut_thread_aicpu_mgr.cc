@@ -21,7 +21,9 @@
 #include "aicpu_ts_thread.h"
 #include "stream_lite.h"
 #include "rtsq_a5.h"
+#include "aicpu_rtsq_poll_daemon.h"
 #undef private
+#include "aicpu_thread_process.h"
 
 using namespace hccl;
 
@@ -199,4 +201,48 @@ TEST_F(ThreadAicpuMgrTest, InitThreads_MultiBatch_AppendsEntitiesAndKeepsEarlier
     EXPECT_EQ(entityB.compatThreadHandle, handleB);
     EXPECT_TRUE(mgr.cpuExportThread_.empty());
     EXPECT_TRUE(mgr.cpuDeviceThreads_.empty());
+}
+
+namespace {
+class PollTestThread : public hccl::AicpuTsThread {
+public:
+    explicit PollTestThread(void* streamLite) : hccl::AicpuTsThread(std::string()), streamLitePtr_(streamLite) {}
+    void* GetStreamLitePtr() const override { return streamLitePtr_; }
+
+private:
+    void* streamLitePtr_;
+};
+
+class PollTestRtsq : public Hccl::RtsqBase {
+public:
+    PollTestRtsq() : Hccl::RtsqBase(0, 0, 0) {}
+    void PollCompletion() override { ++pollCount; }
+
+    uint32_t pollCount{0};
+};
+} // namespace
+
+TEST_F(ThreadAicpuMgrTest, RtsqPollCompletionDaemon_Call_PollsThreads)
+{
+    auto& daemon = hcomm::RtsqPollCompletionDaemon::GetInstance();
+    EXPECT_EQ(daemon.GetFuncType(), Hccl::DaemonFuncType::DAEMON_FUNC_TYPE_TIME_SENSITIVE);
+
+    auto& threads = const_cast<std::vector<std::shared_ptr<hccl::Thread>>&>(AicpuThreadProcess::GetThreads());
+    const auto savedThreads = threads;
+    threads.clear();
+    threads.push_back(nullptr);
+    threads.push_back(std::make_shared<PollTestThread>(nullptr));
+    Hccl::StreamLite stream(126, 7, 0, 0);
+    threads.push_back(std::make_shared<PollTestThread>(&stream));
+    Hccl::StreamLite fakeRtsqStream(128, 9, 0, 0);
+    fakeRtsqStream.rtsq = std::make_unique<PollTestRtsq>();
+    auto* fakeRtsq = static_cast<PollTestRtsq*>(fakeRtsqStream.GetRtsq());
+    threads.push_back(std::make_shared<PollTestThread>(&fakeRtsqStream));
+    Hccl::StreamLite emptyRtsqStream(127, 8, 0, 0);
+    emptyRtsqStream.rtsq.reset();
+    threads.push_back(std::make_shared<PollTestThread>(&emptyRtsqStream));
+
+    daemon.Call();
+    EXPECT_EQ(fakeRtsq->pollCount, 1U);
+    threads = savedThreads;
 }

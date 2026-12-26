@@ -9,6 +9,7 @@
  */
 
 #include "aicpu_rtsq_poll_daemon.h"
+#include "exception_util.h"
 #include "log.h"
 #include "thread.h"
 #include "aicpu_thread_process.h"
@@ -21,7 +22,7 @@ RtsqPollCompletionDaemon& RtsqPollCompletionDaemon::GetInstance()
     return instance;
 }
 
-void RtsqPollCompletionDaemon::Call()
+static void PollAllThreads()
 {
     std::shared_lock<std::shared_mutex> rwlock(AicpuThreadProcess::GetMutex());
     const auto& threads = AicpuThreadProcess::GetThreads();
@@ -37,8 +38,10 @@ void RtsqPollCompletionDaemon::Call()
         if (rtsq == nullptr) {
             continue;
         }
-        rtsq->PollCompletion();
+        EXCEPTION_CATCH(rtsq->PollCompletion(), continue);
     }
 }
+
+void RtsqPollCompletionDaemon::Call() { TRY_CATCH_PRINT_ERROR(PollAllThreads()); }
 
 } // namespace hcomm

@@ -11,11 +11,21 @@
 #ifndef HCCL_DAEMON_FUNC_H
 #define HCCL_DAEMON_FUNC_H
 
+#include <cstdint>
+
 namespace Hccl {
+
+enum class DaemonFuncType : uint8_t {
+    DAEMON_FUNC_TYPE_DEFAULT = 0,        // 常规任务: 按10ms全量节奏执行
+    DAEMON_FUNC_TYPE_TIME_SENSITIVE = 1, // 时间敏感类
+};
+
 class DaemonFunc {
 public:
     virtual ~DaemonFunc() = default;
     virtual void Call() = 0;
+
+    virtual DaemonFuncType GetFuncType() const { return DaemonFuncType::DAEMON_FUNC_TYPE_DEFAULT; }
 };
 } // namespace Hccl
 #endif // HCCL_DAEMON_FUNC_H

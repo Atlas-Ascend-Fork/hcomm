@@ -20,6 +20,11 @@ class CollRtsqPollCompletionDaemon : public Hccl::DaemonFunc {
 public:
     static CollRtsqPollCompletionDaemon& GetInstance();
     void Call() override;
+    Hccl::DaemonFuncType GetFuncType() const override
+    {
+        // 时间敏感回调返回TIME_SENSITIVE
+        return Hccl::DaemonFuncType::DAEMON_FUNC_TYPE_TIME_SENSITIVE;
+    }
 
 private:
     CollRtsqPollCompletionDaemon() = default;

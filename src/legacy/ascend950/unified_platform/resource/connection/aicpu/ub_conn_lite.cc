@@ -22,10 +22,12 @@
 #ifdef CCL_KERNEL_AICPU
 #include "hcomm_primitives.h"
 #include "aicpu_ts_primitives_c_adpt.h"
+#include "daemon/aicpu_daemon_service.h"
 #endif
 
 constexpr u32 MAX_LOG_TIMEOUT_MS = 500;
-constexpr u32 SQ_FULL_PRINT_INTERVAL = 70; // 溢出等待时日志打印间隔70s
+constexpr u32 SQ_FULL_PRINT_INTERVAL = 70;       // 溢出等待时日志打印间隔70s
+constexpr double JFS_WAKE_WATERMARK_RATIO = 0.5; // JFS水位达到0.5提前唤醒背景线程刷新ci
 
 namespace Hccl {
 constexpr u32 ADDR_BIT_OFFSET = 32;
@@ -870,14 +872,18 @@ UbConnLiteParam::UbConnLiteParam(std::vector<char>& uniqueId)
 // 每隔SQ_FULL_PRINT_INTERVAL秒打印一次状态, 等待超时返回HCCL_E_INTERNAL
 HcclResult UbConnLite::MakeSureAvailableSpace(u32 wqeCount) const
 {
+    u32 sqFullTimeout = RTSQ_FULL_TIMEOUT_DEFAULT;
+#ifdef CCL_KERNEL_AICPU
+    sqFullTimeout = Hccl::PlfGetSqFullTimeOut();
+    // 达到水位唤醒背景线程刷新ci
+    if (GetInflight() >= static_cast<u32>(sqDepth_ * JFS_WAKE_WATERMARK_RATIO)) {
+        Hccl::AicpuDaemonService::GetInstance().Wake();
+    }
+#endif
     if (!CheckOverflow(wqeCount)) {
         return HCCL_SUCCESS;
     }
 
-    u32 sqFullTimeout = RTSQ_FULL_TIMEOUT_DEFAULT;
-#ifdef CCL_KERNEL_AICPU
-    sqFullTimeout = Hccl::PlfGetSqFullTimeOut();
-#endif
     auto startTime = std::chrono::steady_clock::now();
     const std::chrono::seconds printInterval(SQ_FULL_PRINT_INTERVAL);
     auto lastPrintTime = startTime - printInterval;
@@ -917,6 +923,8 @@ HcclResult UbConnLite::MakeSureAvailableSpace(u32 wqeCount) const
                 __func__, dispatchRet, dieId_, funcId_, jettyId_, sqDepth_, GetPi(), GetCi(), GetInflight(), wqeCount);
             return dispatchRet;
         }
+
+        Hccl::AicpuDaemonService::GetInstance().Wake();
 #endif
     }
     return HCCL_SUCCESS;

@@ -39,6 +39,7 @@
 #undef protected
 
 #include "binary_stream.h"
+#include "aicpu_daemon_service.h"
 #include "endpoint_pair/channel/ub_unique_id_pub.h" // UB_UNIQUE_ID_EXT_*：V2 扩展区契约（零依赖薄头）
 #include "ut_v2_unique_id_helper.h" // MakeEmptyUbV2UniqueId：三处重复构造器收敛单一定义（检视整改）
 
@@ -456,7 +457,7 @@ TEST_F(AicpuTaskCacheEntryTest, VNotifyFusedRecordRestoresAfterZero)
     CheckVNotifyReplay(entry, entry.vOpInfo_, true, true, true, true);
     EXPECT_EQ(entry.wqeTaskArrayInfos_[0].wqeTaskArray[1].wqeWriteWithNotify.localU.sge.length, 8U);
     EXPECT_EQ(static_cast<uint32_t>(entry.wqeTaskArrayInfos_[0].wqeTaskArray[1].wqeWriteWithNotify.comm.sgeNum), 1U);
-    EXPECT_EQ(entry.connOverflowInfos_[0].wqebbCount, 3U);
+    EXPECT_EQ(entry.wqeTaskArrayInfos_[0].wqebbCount, 3U);
 }
 
 TEST_F(AicpuTaskCacheEntryTest, VNotifyRejectsConflictingLocalIds)
@@ -1339,7 +1340,6 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshWqeTasks_VZeroAndRestoreLengthsAndAddress
     uint64_t emptyAddrs[] = {0, 0};
     uint64_t emptySizes[] = {96, 128};
     // Validate the null sides, then refresh tasks without submitting them to hardware queues.
-    entry.connOverflowInfos_.clear();
     entry.launchOrder_.clear();
     ASSERT_EQ(entry.RefreshAndLaunch(emptyAddrs, emptySizes, 2, zeroCounts), HCCL_SUCCESS);
     ASSERT_EQ(entry.RefreshWqeTasks_(arrayInfo, emptyAddrs, emptySizes, 2, zeroCounts), HCCL_SUCCESS);
@@ -1386,7 +1386,6 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshWqeTasks_VZeroAndRestoreLengthsAndAddress
         arrayInfo.wqeTaskArray[1].wqeWrite.u.sge.dataAddrLow);
     EXPECT_EQ(writeAddr, newAddrs[0] + 96);
     // 不访问硬件队列，仅验证 V 类命中入口的参数校验可通过。
-    entry.connOverflowInfos_.clear();
     entry.launchOrder_.clear();
     EXPECT_EQ(entry.RefreshAndLaunch(newAddrs, newSizes, 2, newCounts), HCCL_SUCCESS);
 
@@ -2573,41 +2572,10 @@ TEST_F(AicpuTaskCacheEntryTest, RefreshSqeTasks_TaskConfigDebug)
     entry.isTaskConfigDebug_ = false;
 }
 
-// ===================== CheckWqeOverflow_ Tests =====================
+// ===================== WqebbCount计数(AddWqeArray)与逐数组SQ溢出检查 Tests =====================
 // 注意: 溢出路径会阻塞等待sqFullTimeout后返回HCCL_E_INTERNAL, UT环境无法等待, 用MOCKER_CPP打桩注入失败
 
-TEST_F(AicpuTaskCacheEntryTest, CheckWqeOverflow_NoOverflow_ReturnsSuccess)
-{
-    hcomm::AicpuTaskCacheEntry entry;
-    ASSERT_EQ(InitEntryWithTwoAddrs(entry), HCCL_SUCCESS);
-
-    uint64_t locAddr = TEST_BASE_ADDR_0 + 0x10;
-    uint64_t rmtAddr = TEST_BASE_ADDR_1 + 0x20;
-    std::vector<Hccl::WqeTask> wqeTasks = {MakeWqeTaskRead(locAddr, rmtAddr)};
-    ASSERT_EQ(
-        entry.AddWqeArray(ubConnLite_.get(), ubTransport_.get(), wqeTasks, 0, 0, false, MakeDbSqeProfInfo(false)),
-        HCCL_SUCCESS);
-    AddUbdmaSqeToClearTmpMap(entry);
-
-    ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
-
-    // pi=0, ci=0, inflight=0, wqebbCount=1, 0+1 <= 128
-    EXPECT_EQ(entry.CheckWqeOverflow_(), HCCL_SUCCESS);
-}
-
-TEST_F(AicpuTaskCacheEntryTest, CheckWqeOverflow_MakeSureAvailableSpaceFail_PropagatesError)
-{
-    hcomm::AicpuTaskCacheEntry entry;
-    ASSERT_EQ(InitEntryWithTwoAddrs(entry), HCCL_SUCCESS);
-
-    // 直接注入一条溢出信息, 打桩 MakeSureAvailableSpace 返回 HCCL_E_INTERNAL, 断言错误被上抛
-    entry.connOverflowInfos_.push_back({ubConnLite_.get(), 1U});
-    MOCKER_CPP(&Hccl::UbConnLite::MakeSureAvailableSpace).stubs().will(returnValue(HCCL_E_INTERNAL));
-    EXPECT_EQ(entry.CheckWqeOverflow_(), HCCL_E_INTERNAL);
-    GlobalMockObject::verify();
-}
-
-TEST_F(AicpuTaskCacheEntryTest, BuildConnOverflowInfos_WriteWithNotifyOccupiesTwoWqebb)
+TEST_F(AicpuTaskCacheEntryTest, AddWqeArray_ComputesWqebbCountWithWriteWithNotifyOccupyingTwoWqebb)
 {
     hcomm::AicpuTaskCacheEntry entry;
     ASSERT_EQ(InitEntryWithTwoAddrs(entry), HCCL_SUCCESS);
@@ -2620,38 +2588,106 @@ TEST_F(AicpuTaskCacheEntryTest, BuildConnOverflowInfos_WriteWithNotifyOccupiesTw
     ASSERT_EQ(
         entry.AddWqeArray(ubConnLite_.get(), ubTransport_.get(), wqeTasks, 0, 0, false, MakeDbSqeProfInfo(false)),
         HCCL_SUCCESS);
-    AddUbdmaSqeToClearTmpMap(entry);
 
-    ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
-
-    // 同一UbConnLite只有一组: 1(read) + 2(write with notify) = 3个wqebb
-    ASSERT_EQ(entry.connOverflowInfos_.size(), 1U);
-    EXPECT_EQ(entry.connOverflowInfos_[0].wqebbCount, 3U);
+    // AddWqeArray时即完成计数, 无需等待SubmitCacheEntry: 1(read) + 2(write with notify) = 3个wqebb
+    ASSERT_EQ(entry.wqeTaskArrayInfos_.size(), 1U);
+    EXPECT_EQ(entry.wqeTaskArrayInfos_[0].wqebbCount, 3U);
 }
 
-TEST_F(AicpuTaskCacheEntryTest, BuildConnOverflowInfos_SameConnAccumulatesAcrossArrays)
+TEST_F(AicpuTaskCacheEntryTest, LaunchTasksByOrder_PerArraySpaceCheckBlocksBeforeLaunch)
 {
     hcomm::AicpuTaskCacheEntry entry;
     ASSERT_EQ(InitEntryWithTwoAddrs(entry), HCCL_SUCCESS);
 
     uint64_t locAddr = TEST_BASE_ADDR_0 + 0x10;
     uint64_t rmtAddr = TEST_BASE_ADDR_1 + 0x20;
-    std::vector<Hccl::WqeTask> wqeTasks0 = {MakeWqeTaskWriteWithNotify(locAddr, rmtAddr)};
+    std::vector<Hccl::WqeTask> wqeTasks = {MakeWqeTaskRead(locAddr, rmtAddr)};
     ASSERT_EQ(
-        entry.AddWqeArray(ubConnLite_.get(), ubTransport_.get(), wqeTasks0, 0, 0, false, MakeDbSqeProfInfo(false)),
+        entry.AddWqeArray(ubConnLite_.get(), ubTransport_.get(), wqeTasks, 0, 0, false, MakeDbSqeProfInfo(false)),
         HCCL_SUCCESS);
-    std::vector<Hccl::WqeTask> wqeTasks1 = {MakeWqeTaskRead(locAddr, rmtAddr)};
-    ASSERT_EQ(
-        entry.AddWqeArray(ubConnLite_.get(), ubTransport_.get(), wqeTasks1, 1, 0, false, MakeDbSqeProfInfo(false)),
-        HCCL_SUCCESS);
-    AddUbdmaSqeToClearTmpMap(entry, 0);
-    AddUbdmaSqeToClearTmpMap(entry, 1);
-
+    AddUbdmaSqeToClearTmpMap(entry);
     ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
 
-    // 同一UbConnLite被两个WQE数组引用, 占用累加: 2(write with notify) + 1(read) = 3个wqebb
-    ASSERT_EQ(entry.connOverflowInfos_.size(), 1U);
-    EXPECT_EQ(entry.connOverflowInfos_[0].wqebbCount, 3U);
+    // 打桩 MakeSureAvailableSpace 返回 HCCL_E_INTERNAL, 断言逐数组检查在刷新/下发前拦截, pi不前进
+    MOCKER_CPP(&Hccl::UbConnLite::MakeSureAvailableSpace).stubs().will(returnValue(HCCL_E_INTERNAL));
+    uint64_t newBaseAddrs[] = {0x50000, 0x60000};
+    uint64_t newMemSizes[] = {TEST_MEM_SIZE_0, TEST_MEM_SIZE_1};
+    EXPECT_EQ(entry.LaunchTasksByOrder_(newBaseAddrs, newMemSizes, 2, false, {}), HCCL_E_INTERNAL);
+    GlobalMockObject::verify();
+    EXPECT_EQ(ubConnLite_->GetPi(), 0U);
+}
+
+TEST_F(AicpuTaskCacheEntryTest, LaunchTasksByOrder_PerArraySpaceCheckPassesAndLaunches)
+{
+    hcomm::AicpuTaskCacheEntry entry;
+    ASSERT_EQ(InitEntryWithTwoAddrs(entry), HCCL_SUCCESS);
+    std::vector<uint8_t> sqStorage(TEST_SQ_DEPTH * 64, 0);
+    ubConnLite_ = std::make_unique<UbConnLite>(
+        UbJettyLiteId(0, 0, 0), UbJettyLiteAttr(0, reinterpret_cast<uint64_t>(sqStorage.data()), TEST_SQ_DEPTH, 0),
+        Eid{});
+    ubConnLite_->SetSqPiCi(&mockPiSlot, &mockCiSlot);
+
+    uint64_t locAddr = TEST_BASE_ADDR_0 + 0x10;
+    uint64_t rmtAddr = TEST_BASE_ADDR_1 + 0x20;
+    std::vector<Hccl::WqeTask> wqeTasks
+        = {MakeWqeTaskRead(locAddr, rmtAddr), MakeWqeTaskWriteWithNotify(locAddr, rmtAddr)};
+    ASSERT_EQ(
+        entry.AddWqeArray(ubConnLite_.get(), ubTransport_.get(), wqeTasks, 0, 0, false, MakeDbSqeProfInfo(false)),
+        HCCL_SUCCESS);
+    AddUbdmaSqeToClearTmpMap(entry);
+    ASSERT_EQ(entry.SubmitCacheEntry(), HCCL_SUCCESS);
+
+    // 仅下发WQE数组, 避免UT中触发SQE硬件下发路径(参考既有"不访问硬件队列"的做法)
+    entry.launchOrder_.pop_back(); // 去掉AddUbdmaSqeToClearTmpMap引入的SQE数组
+
+    // pi=0, ci=0, inflight=0, wqebbCount=3, 0+3 <= 128
+    uint64_t newBaseAddrs[] = {0x50000, 0x60000};
+    uint64_t newMemSizes[] = {TEST_MEM_SIZE_0, TEST_MEM_SIZE_1};
+    EXPECT_EQ(entry.LaunchTasksByOrder_(newBaseAddrs, newMemSizes, 2, false, {}), HCCL_SUCCESS);
+    EXPECT_EQ(ubConnLite_->GetPi(), 3U); // 1(read) + 2(write with notify)
+}
+
+namespace {
+uint32_t* g_overflowCiSlot = nullptr;
+uint32_t g_wakeCallCount = 0;
+
+void AdvanceCiOnWake(Hccl::AicpuDaemonService* self)
+{
+    (void)self;
+    ++g_wakeCallCount;
+    if (g_overflowCiSlot != nullptr && g_wakeCallCount >= 2) {
+        *g_overflowCiSlot = TEST_SQ_DEPTH; // 等满等待循环中的 Wake 后 ci 追平 pi, inflight 归零后等待循环退出
+    }
+}
+} // namespace
+
+// 触发条件1(真实占用达水位: inflight >= sqDepth*0.5)经信号量唤醒后台线程, 低水位不唤醒;
+// 触发条件2(本次预留将打满: inflight+wqeCount > sqDepth)进入等满等待循环: 每轮 dispatch + Wake,
+// 打桩在等待循环的 Wake 中推进 ci 使环腾空, 断言循环内 dispatch 与 Wake 调用次数后退出
+TEST_F(AicpuTaskCacheEntryTest, MakeSureAvailableSpace_WakeAtWatermarkAndOverflowWait)
+{
+    // 触发条件1: inflight=64 >= 128*0.5=64 经信号量唤醒ctrl cpu后台轮询线程
+    mockPiSlot = 64;
+    MOCKER_CPP(&Hccl::AicpuDaemonService::Wake).expects(once());
+    EXPECT_EQ(ubConnLite_->MakeSureAvailableSpace(0), HCCL_SUCCESS);
+    GlobalMockObject::verify();
+
+    mockPiSlot = 30; // inflight=30 < 64, wqeCount=4 -> 34 < 128也不打满, 不触发唤醒
+    MOCKER_CPP(&Hccl::AicpuDaemonService::Wake).expects(never());
+    EXPECT_EQ(ubConnLite_->MakeSureAvailableSpace(4), HCCL_SUCCESS);
+    GlobalMockObject::verify();
+
+    // 触发条件2: inflight=128, wqeCount=1 -> 129 > 128 进入等满等待循环
+    mockPiSlot = TEST_SQ_DEPTH;
+    mockCiSlot = 0;
+    g_overflowCiSlot = &mockCiSlot;
+    g_wakeCallCount = 0;
+    MOCKER(HandleDispatchAllStreams).expects(once()).will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Hccl::AicpuDaemonService::Wake).expects(exactly(2)).will(invoke(AdvanceCiOnWake));
+
+    EXPECT_EQ(ubConnLite_->MakeSureAvailableSpace(1), HCCL_SUCCESS);
+    g_overflowCiSlot = nullptr;
+    GlobalMockObject::verify();
 }
 
 // ===================== ReportSqeArrayProfiling_ (profiling disabled path) =====================

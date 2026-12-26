@@ -303,12 +303,17 @@ HcclResult AicpuTaskCacheEntry::AddWqeArray(
     wqeTaskArrayInfo.originalOpcodes.reserve(wqeCount);
     wqeTaskArrayInfo.originalSgeNums.reserve(wqeCount);
     wqeTaskArrayInfo.originalInlineEns.reserve(wqeCount);
+    uint32_t wqebbCount = 0;
     for (const WqeTask& task : wqeTasks) {
         const auto* common = static_cast<const UdmaSqeCommon*>(static_cast<const void*>(&task));
-        wqeTaskArrayInfo.originalOpcodes.push_back(static_cast<uint8_t>(common->opcode));
+        const uint8_t opcode = static_cast<uint8_t>(common->opcode);
+        // 带notify的WQE占用2个wqebb, 其余WQE占用1个wqebb
+        wqebbCount += (opcode == WRITE_WITH_NOTIFY_OPCODE) ? 2 : 1;
+        wqeTaskArrayInfo.originalOpcodes.push_back(opcode);
         wqeTaskArrayInfo.originalSgeNums.push_back(static_cast<uint8_t>(common->sgeNum));
         wqeTaskArrayInfo.originalInlineEns.push_back(static_cast<uint8_t>(common->inlineEn));
     }
+    wqeTaskArrayInfo.wqebbCount = wqebbCount;
     wqeTaskArrayInfo.ubConnLitePtr = ubConnLitePtr;
     wqeTaskArrayInfo.ubTransportLiteImplPtr = ubTransportLiteImplPtr;
     wqeTaskArrayInfo.dbSqeLocation.dbSqeIdx = dbSqeIdx;
@@ -373,7 +378,6 @@ HcclResult AicpuTaskCacheEntry::SubmitCacheEntry()
     }
     CHK_RET(SubmitDbSqeProfRefreshInfo_());
     CHK_RET(ValidateLaunchOrder_());
-    CHK_RET(BuildConnOverflowInfos_());
 
     return HCCL_SUCCESS;
 }
@@ -816,10 +820,6 @@ HcclResult AicpuTaskCacheEntry::RefreshAndLaunch(
         CHK_RET(ValidateVOpWqeMetadata_(vOpInfo));
     }
 
-    // 下发前检查jetty SQ深度, 避免cache hit时WQE溢出
-    // 溢出时阻塞等待空间释放, 等待超时返回HCCL_E_INTERNAL
-    CHK_RET(CheckWqeOverflow_());
-
     // V 类暂沿用录制时的 token；非 V 类保持原有的按新地址刷新 token 行为。
     if (!isVOp_) {
         CHK_RET(RefreshTokenInfos_(baseAddrs, memSizes, count));
@@ -857,46 +857,6 @@ HcclResult AicpuTaskCacheEntry::ValidateOverlap_(const uint64_t* baseAddrs, cons
                 __func__, i, recorded.overlapBytes, recorded.inputOverlapOffset, recorded.outputOverlapOffset,
                 current.overlapBytes, current.inputOverlapOffset, current.outputOverlapOffset),
             HCCL_E_PARA);
-    }
-    return HCCL_SUCCESS;
-}
-
-inline HcclResult AicpuTaskCacheEntry::BuildConnOverflowInfos_()
-{
-    // 按UbConnLite分组, 统计每个connection的WQE实际占用的wqebb总数, 预计算后供CheckWqeOverflow_使用
-    // 注意1: 同一个UbConnLite可能被多个WQE数组引用, 需要累加占用数量
-    // 注意2: 每个WQE占用1个wqebb, 带notify的WQE额外多占1个(参考LaunchOneWqeWithNotify中pi += 2)
-    connOverflowInfos_.clear();
-    for (size_t i = 0; i < wqeTaskArrayInfos_.size(); i++) {
-        UbConnLite* ubConnLitePtr = wqeTaskArrayInfos_[i].ubConnLitePtr;
-        const vector<WqeTask>& wqeTasks = wqeTaskArrayInfos_[i].wqeTaskArray;
-        uint32_t wqebbCount = static_cast<uint32_t>(wqeTasks.size());
-        for (size_t wqeIdx = 0; wqeIdx < wqeTasks.size(); wqeIdx++) {
-            const UdmaSqeCommon* wqeCommonPtr
-                = static_cast<const UdmaSqeCommon*>(static_cast<const void*>(&wqeTasks[wqeIdx]));
-            if (static_cast<uint8_t>(wqeCommonPtr->opcode) == WRITE_WITH_NOTIFY_OPCODE) {
-                wqebbCount += 1;
-            }
-        }
-        bool found = false;
-        for (auto& info : connOverflowInfos_) {
-            if (info.ubConnLitePtr == ubConnLitePtr) {
-                info.wqebbCount += wqebbCount;
-                found = true;
-                break;
-            }
-        }
-        if (!found) {
-            connOverflowInfos_.push_back({ubConnLitePtr, wqebbCount});
-        }
-    }
-    return HCCL_SUCCESS;
-}
-
-inline HcclResult AicpuTaskCacheEntry::CheckWqeOverflow_()
-{
-    for (const auto& info : connOverflowInfos_) {
-        CHK_RET(info.ubConnLitePtr->MakeSureAvailableSpace(info.wqebbCount));
     }
     return HCCL_SUCCESS;
 }
@@ -983,6 +943,9 @@ inline HcclResult AicpuTaskCacheEntry::LaunchTasksByOrder_(
         } else if (taskType == TaskArrayType::kTaskArrayTypeWqe) {
             // 注意: wqeArrayIdx已在SubmitCacheEntry校验, 无需重复校验
             WqeTaskArrayInfo& wqeTaskArrayInfo = wqeTaskArrayInfos_[wqeArrayIdx];
+
+            // 检查jetty深度
+            CHK_RET(wqeTaskArrayInfo.ubConnLitePtr->MakeSureAvailableSpace(wqeTaskArrayInfo.wqebbCount));
 
             // 刷新WQE数组
             CHK_RET(RefreshWqeTasks_(wqeTaskArrayInfo, baseAddrs, memSizes, count, vOpInfo));

@@ -203,6 +203,7 @@ public:
     void SetCurrentTransportContext(u64 channelHandle, u8 linkType, u8 transportType) override;
 
     HcclResult RecordDbSendSlot(UbTransportLiteImpl* transport, u32 dbSqeIdx, u16 seqIdx, u16 piValue);
+    // 内部互斥锁串行化同一实例的 PollCompletion，允许数据面与后台线程并发调用
     void PollCompletion() override;
 
 private:

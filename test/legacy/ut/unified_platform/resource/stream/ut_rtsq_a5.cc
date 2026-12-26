@@ -1964,6 +1964,20 @@ TEST_F(RtsqA5Test, FastRecoveryRebindKeepsPublicTrackingDomain)
     GlobalMockObject::reset();
 }
 
+TEST_F(RtsqA5Test, Reset_SqDepthZero_ExpectThrowBeforeBaseSqHeadMaxSize)
+{
+    RtsqA5 rtsq(fakedevPhyId, fakeStreamId, fakeSqId);
+    rtsq.baseSqHeadMaxSize_ = 12345U; // 哨兵: 异常须在InitSendTrackingState改写它之前抛出
+
+    // 清SetUp桩后统一压0(head/tail/depth/cqe均查回0, 不影响断言目标), 避免同名桩抢占顺序不确定
+    GlobalMockObject::reset();
+    MOCKER_CPP(&RtsqBase::QuerySqStatusByType).stubs().with(mockcpp::any()).will(returnValue(0u));
+
+    EXPECT_THROW(rtsq.Reset(false), Hccl::InternalException);
+    EXPECT_EQ(12345U, rtsq.baseSqHeadMaxSize_); // InitSendTrackingState未执行, 除零保护在前
+    GlobalMockObject::reset();
+}
+
 // ===================== SQE Transport Context Propagation Tests =====================
 // 目的: 校验 RefreshInfo 快照 pendingSqe* 后立即复位 current*, 同批次内未显式设置上下文的
 //       后续 SQE 获得默认值 (DFX_INVALID_U64/LINK_ONCHIP/DFX_TRANSPORT_TYPE_LOCAL),

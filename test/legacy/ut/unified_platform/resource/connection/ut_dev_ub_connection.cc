@@ -301,7 +301,7 @@ TEST_F(DevUbConnectionTest, rma_ub_connection_get_pi_sqDepth_ok)
 
     // Then
     EXPECT_EQ(devUbConnection.piVal, 0);
-    EXPECT_EQ(devUbConnection.sqDepth, 8192);
+    EXPECT_EQ(devUbConnection.sqDepth, 1024);
 }
 
 TEST_F(DevUbConnectionTest, rma_ub_connection_get_jfcMode_and_jettyHandle_ok)
@@ -664,7 +664,7 @@ TEST_F(DevUbConnectionTest, Ut_UserCtlMode_SqDepthSixtyFour_NoClamp)
 
 /**
  * 场景：USER_CTL 模式下，sqDepth 未配置（UB_SQ_DEPTH_NOT_SET）时使用默认值
- * 预期：sqDepth 为 OPBASED_UB_SQ_DEPTH_MAX（8192）
+ * 预期：sqDepth 为 OPBASED_UB_SQ_DEPTH_MAX（1024）
  */
 TEST_F(DevUbConnectionTest, Ut_UserCtlMode_SqDepthNotSet_UsesDefault)
 {
@@ -677,7 +677,7 @@ TEST_F(DevUbConnectionTest, Ut_UserCtlMode_SqDepthNotSet_UsesDefault)
         linkData.GetLocalAddr(), linkData.GetRemoteAddr(), static_cast<u8>(UB_QOS_DEFAULT),
         TpManager::TA_TIMEOUT_NOT_SET, COMM_ENGINE_RESERVED, UB_SQ_DEPTH_NOT_SET);
 
-    EXPECT_EQ(ubRtpConn.sqDepth, 8192U);
+    EXPECT_EQ(ubRtpConn.sqDepth, 1024U);
 }
 
 static HcclResult StubGetTpInfoWithMappedQos(TpManager*, const RaUbGetTpInfoParam&, TpInfo& tpInfo, bool)

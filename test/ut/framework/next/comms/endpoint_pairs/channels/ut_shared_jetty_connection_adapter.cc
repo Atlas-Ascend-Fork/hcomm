@@ -34,7 +34,7 @@ std::function<HcclResult()> BuildTpReleaseCallback(Hccl::DevUbConnection::TpOwne
 
 namespace {
 // 与 dev_ub_connection.cc 中 OPBASED_UB_SQ_DEPTH_MAX 对齐（构造函数把 UB_SQ_DEPTH_NOT_SET 转换为此值）
-constexpr uint32_t DEFAULT_OPBASE_UB_SQ_DEPTH = 8192U;
+constexpr uint32_t DEFAULT_OPBASE_UB_SQ_DEPTH = 1024U;
 
 class StubEndpointForAdapt : public UrmaEndpoint {
 public:

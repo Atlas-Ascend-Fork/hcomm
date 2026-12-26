@@ -19,6 +19,7 @@
 #include <memory>
 #include <shared_mutex>
 #include <thread>
+#include "rtsq_poll/aicpu/coll_rtsq_poll_completion_daemon.h"
 
 #ifndef private
 #define private public
@@ -630,6 +631,7 @@ TEST_F(TestCollCommAicpuMgr, Ut_InitComm_MockInit_CreatesAndDestroys)
         });
     }
 
+    CollCommAicpuMgr::GetInstance().ReleaseComm("initcomm_test_group");
     CollCommAicpuMgr::GetInstance().DestroyComm("initcomm_test_group");
 }
 

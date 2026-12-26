@@ -49,6 +49,9 @@ void RtsqBase::Reset(bool reset)
     }
 
     sqDepth_ = QuerySqDepth();
+    if (sqDepth_ == 0) {
+        THROW<InternalException>("sqDepth_ cannot be zero.");
+    }
     sqBaseAddr_ = QuerySqBaseAddr();
     SetTaskIdBySqeId();
     HCCL_INFO("%s, %s", __func__, GetHwSqDescribe().c_str());

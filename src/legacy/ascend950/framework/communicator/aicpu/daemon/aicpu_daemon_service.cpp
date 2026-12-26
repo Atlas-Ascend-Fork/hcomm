@@ -10,7 +10,7 @@
 
 #include "aicpu_daemon_service.h"
 #include <algorithm>
-#include "sal.h"
+#include <chrono>
 #include "log.h"
 
 namespace Hccl {
@@ -34,8 +34,15 @@ void AicpuDaemonService::ServiceRun(void* info)
             break;
         }
 
+        const auto now = std::chrono::steady_clock::now();
+        const bool fullRound = (now - lastFullRoundTime_ >= std::chrono::microseconds(TEN_MILLISECOND_OF_USLEEP));
+
         std::unique_lock<std::mutex> lock(mutexForFuncs_);
         for (auto& func : daemonFuncs) {
+            // 距上次全量执行不足10ms,仅执行DAEMON_FUNC_TYPE_TIME_SENSITIVE任务
+            if (!fullRound && func->GetFuncType() != DaemonFuncType::DAEMON_FUNC_TYPE_TIME_SENSITIVE) {
+                continue;
+            }
             func->Call();
             if (needBreak) {
                 break;
@@ -46,10 +53,35 @@ void AicpuDaemonService::ServiceRun(void* info)
             HCCL_RUN_INFO("Background thread needBreak");
             break;
         }
+        if (fullRound) {
+            lastFullRoundTime_ = now;
+        }
 
-        SaluSleep(TEN_MILLISECOND_OF_USLEEP);
+        auto waitDuration = lastFullRoundTime_ + std::chrono::microseconds(TEN_MILLISECOND_OF_USLEEP)
+                            - std::chrono::steady_clock::now();
+        if (waitDuration < std::chrono::steady_clock::duration::zero()) {
+            waitDuration = std::chrono::steady_clock::duration::zero();
+        }
+
+        std::unique_lock<std::mutex> wakeLock(wakeMutex_);
+        wakeCv_.wait_for(wakeLock, waitDuration, [this]() {
+            return wakePending_;
+        });
+        wakePending_ = false;
     }
     HCCL_RUN_INFO("Exit background thread");
+}
+
+void AicpuDaemonService::Wake()
+{
+    {
+        std::lock_guard<std::mutex> lock(wakeMutex_);
+        if (wakePending_) {
+            return;
+        }
+        wakePending_ = true;
+    }
+    wakeCv_.notify_one();
 }
 
 void AicpuDaemonService::ServiceStop(void* info) const
@@ -93,4 +125,5 @@ void AicpuDaemonService::Break()
     needBreak = true;
     HCCL_INFO("Background thread received break");
 }
+
 } // namespace Hccl

@@ -19,10 +19,29 @@
 #include "coll_comm_aicpu_destroy_func.h"
 #include "coll_comm_aicpu_mgr.h"
 #include "coll_comm_aicpu.h"
+#include "stream_lite.h"
 #undef private
 #undef protected
+#include "rtsq_poll/aicpu/coll_rtsq_poll_completion_daemon.h"
 
 using namespace hccl;
+
+namespace {
+class PollTestRtsq : public Hccl::RtsqBase {
+public:
+    PollTestRtsq() : Hccl::RtsqBase(0, 0, 0) {}
+    void PollCompletion() override { ++pollCount; }
+
+    uint32_t pollCount{0};
+};
+} // namespace
+
+static Hccl::StreamLite* g_pollStreamLite = nullptr;
+static HcommResult StubGetStreamLiteForPoll(ThreadHandle, void** streamLite)
+{
+    *streamLite = g_pollStreamLite;
+    return HCOMM_SUCCESS;
+}
 
 class CollCommAicpuDestroyFuncTest : public testing::Test {
 protected:
@@ -114,5 +133,39 @@ TEST_F(CollCommAicpuDestroyFuncTest, Ut_Call_When_CommReadyButNoDestroyCmd_Expec
 
     // 清理
     EXPECT_EQ(CollCommAicpuMgr::GetInstance().DestroyComm(commAicpuParam.hcomId), HCCL_SUCCESS);
+    GlobalMockObject::verify();
+}
+
+TEST_F(CollCommAicpuDestroyFuncTest, Ut_CollRtsqPollCompletionDaemon_Call_PollsThreadRtsq)
+{
+    MOCKER_CPP(&CollCommAicpu::InitAicpuIndOp).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(HcommThreadGetStreamLite).stubs().will(invoke(StubGetStreamLiteForPoll));
+
+    CommAicpuParam commAicpuParam{};
+    std::string commName = "rtsq_poll_daemon_test_group";
+    strncpy(commAicpuParam.hcomId, commName.c_str(), HCOMID_MAX_SIZE - 1);
+    ASSERT_EQ(CollCommAicpuMgr::GetInstance().InitComm(&commAicpuParam), HCCL_SUCCESS);
+
+    CollCommAicpu* aicpuComm = CollCommAicpuMgr::GetInstance().FindCommByGroup(commName);
+    ASSERT_NE(aicpuComm, nullptr);
+    aicpuComm->SetCommmStatus(HcclCommStatus::HCCL_COMM_STATUS_READY);
+    aicpuComm->commEngineResMgr_ = std::make_unique<CommEngineResAicpuMgr>(aicpuComm->dfx_, [](bool) {
+        return HCCL_SUCCESS;
+    });
+    constexpr ThreadHandle thread = 0x1234;
+    aicpuComm->commEngineResMgr_->threadMgr_->threads_.push_back(thread);
+
+    Hccl::StreamLite streamLite(1, 2, 3, 4);
+    streamLite.rtsq = std::make_unique<PollTestRtsq>();
+    auto* fakeRtsq = static_cast<PollTestRtsq*>(streamLite.GetRtsq());
+    g_pollStreamLite = &streamLite;
+    auto& daemon = hcomm::CollRtsqPollCompletionDaemon::GetInstance();
+    EXPECT_EQ(daemon.GetFuncType(), Hccl::DaemonFuncType::DAEMON_FUNC_TYPE_TIME_SENSITIVE);
+    EXPECT_NO_THROW(daemon.Call());
+    EXPECT_EQ(fakeRtsq->pollCount, 1U);
+    g_pollStreamLite = nullptr;
+    aicpuComm->commEngineResMgr_->threadMgr_->threads_.clear();
+
+    EXPECT_EQ(CollCommAicpuMgr::GetInstance().DestroyComm(commName), HCCL_SUCCESS);
     GlobalMockObject::verify();
 }
