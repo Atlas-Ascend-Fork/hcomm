@@ -9,6 +9,7 @@
  */
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <mutex>
@@ -50,6 +51,7 @@
 #ifndef CCL_KERNEL_AICPU
 #include "base_comm_node_accessors.h"
 #include "handle_registry_procs.h"
+#include "comm_engine/thread/order_ctrl_thread_pub.h"
 #endif
 
 using namespace std;
@@ -371,9 +373,10 @@ static HcclResult FreeThreadHandlesLocked(
             deviceHandles.push_back(inHandle);
         }
 
-        // order 控制流线程的持有者仅握 host 句柄，按入参收集的常规路径抓不到其 device 实体：
-        // 按引擎查该线程记录的导出句柄，补进 deviceHandles，随后续 kernel 统一下发到 device 销毁
-        if (IsOrderCtrlThread(mappedHandle)) {
+        // order 控制流线程释放时只传 host 句柄，常规路径拿不到它导出的 device 实体；
+        // 这里按引擎补查导出句柄，加进 deviceHandles 交给销毁 kernel 一起删。
+        // 按序下发关闭时没有这种线程，直接跳过，后续跟随流资源管理整改。
+        if (HcommGetOrderLaunchSwitch() && IsOrderCtrlThread(mappedHandle)) {
             for (CommEngine engine : {COMM_ENGINE_AICPU_TS, COMM_ENGINE_AICPU}) {
                 ThreadHandle exportedHandle = itC->second->FindThreadHandleByCommEngine(engine);
                 bool exported = exportedHandle != 0; // 该引擎是否导出过 device 实体
@@ -505,6 +508,12 @@ HcclResult LookupD2HHandle(ThreadHandle deviceHandle, ThreadHandle& outHostHandl
     outHostHandle = it->second;
     return HCCL_SUCCESS;
 }
+
+static std::atomic<bool> g_orderLaunchSwitch{AICPU_ORDER_LAUNCH_ENABLE_DEFAULT};
+
+void HcommSetOrderLaunchSwitch(bool enable) { g_orderLaunchSwitch.store(enable, std::memory_order_release); }
+
+bool HcommGetOrderLaunchSwitch() { return g_orderLaunchSwitch.load(std::memory_order_acquire); }
 
 void MarkOrderCtrlThread(ThreadHandle hostHandle)
 {

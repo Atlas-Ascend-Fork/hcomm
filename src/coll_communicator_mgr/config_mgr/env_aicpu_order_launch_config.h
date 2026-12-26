@@ -14,6 +14,7 @@
 #include <mutex>
 
 #include "config/base_config_pub.h"
+#include "comm_engine/thread/order_ctrl_thread_pub.h"
 
 namespace hccl {
 
@@ -21,7 +22,8 @@ namespace hccl {
  * @brief AI CPU保序任务下发开关（HCCL_AICPU_ORDER_LAUNCH_ENABLE，HCCL 语义的环境变量落在通信域管理层）。
  *
  * CollCommConfigMgr::Init()调用Parse()完成解析：非法配置当场报错（EI0001），
- * 合法值缓存在字段内；读取期通过 GetAicpuOrderLaunchEnable() 直接取缓存值，不再解析。
+ * 解析成功后缓存结果，之后用成员函数 GetAicpuOrderLaunchEnable() 直接取缓存，不再重新解析；
+ * 同时用 HcommSetOrderLaunchSwitch() 把开关值同步给 base_comm。
  * hccl 侧经 HcclConfigGetInfo 的 HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE 查询项获取该值。
  */
 class EnvAicpuOrderLaunchConfig {
@@ -30,9 +32,6 @@ public:
     bool GetAicpuOrderLaunchEnable() const { return aicpuOrderLaunchEnable_.Get(); }
 
 private:
-    // 默认值：开启AI CPU保序任务下发
-    static constexpr bool AICPU_ORDER_LAUNCH_ENABLE_DEFAULT = true;
-
     // 环境变量字段（解析器复用通用模板，取值仅支持1或0，默认开启）
     hcomm::EnvField<bool> aicpuOrderLaunchEnable_{
         "HCCL_AICPU_ORDER_LAUNCH_ENABLE", AICPU_ORDER_LAUNCH_ENABLE_DEFAULT, hcomm::StrToBool};

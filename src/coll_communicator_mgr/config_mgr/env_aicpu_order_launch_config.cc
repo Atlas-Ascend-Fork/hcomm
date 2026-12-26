@@ -30,6 +30,8 @@ HcclResult EnvAicpuOrderLaunchConfig::Parse()
     HCCL_RUN_INFO(
         "[HCCL_ENV] HCCL_AICPU_ORDER_LAUNCH_ENABLE set by %s to [%d]", aicpuOrderLaunchEnable_.GetSource(),
         GetAicpuOrderLaunchEnable());
+    // 将开关值下发到 base_comm 进程级开关，供释放线程路径短路 order 控制流标记查询
+    HcommSetOrderLaunchSwitch(GetAicpuOrderLaunchEnable());
     parsed_ = true;
     parseRet_ = HCCL_SUCCESS;
     return HCCL_SUCCESS;
