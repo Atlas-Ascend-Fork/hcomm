@@ -298,12 +298,12 @@ void CollServiceBase::AddOpCounterMems()
     HCCL_INFO("[CollServiceBase::%s] start.", __func__);
 
     u64 size = 4 * 3; // 第一个四字节用于计数加1, 后面两个四字节分别保存headCounter和tailCounter
-    counterBuf = std::make_shared<DevBuffer>(size);
+    std::shared_ptr<DevBuffer> counterBufTmp = std::make_shared<DevBuffer>(size);
 
     // 初始化第一个四字节置1, 用于计数加1, reduce task add 1
     u64 srcSize = 4;
     float srcValue = 1;
-    void* srcAddr = reinterpret_cast<void*>(counterBuf->GetAddr());
+    void* srcAddr = reinterpret_cast<void*>(counterBufTmp->GetAddr());
     CHK_RET_THROW(
         InternalException, "[CollServiceBase::AddOpCounterMems] HrtMemcpy srcAddr failed",
         HrtMemcpy(srcAddr, srcSize, &srcValue, srcSize, RT_MEMCPY_HOST_TO_DEVICE));
@@ -311,14 +311,16 @@ void CollServiceBase::AddOpCounterMems()
     // 初始化后面两个四字节置0
     u64 countMemSize = srcSize;
     float startValue = 0; // value为0表示从0开始计数
-    void* headCountAddr = reinterpret_cast<void*>(counterBuf->GetAddr() + srcSize);
-    void* tailCountAddr = reinterpret_cast<void*>(counterBuf->GetAddr() + srcSize * 2);
+    void* headCountAddr = reinterpret_cast<void*>(counterBufTmp->GetAddr() + srcSize);
+    void* tailCountAddr = reinterpret_cast<void*>(counterBufTmp->GetAddr() + srcSize * 2);
     CHK_RET_THROW(
         InternalException, "[CollServiceBase::AddOpCounterMems] HrtMemcpy headCount failed",
         HrtMemcpy(headCountAddr, countMemSize, &startValue, countMemSize, RT_MEMCPY_HOST_TO_DEVICE));
     CHK_RET_THROW(
         InternalException, "[CollServiceBase::AddOpCounterMems] HrtMemcpy tailCount failed",
         HrtMemcpy(tailCountAddr, countMemSize, &startValue, countMemSize, RT_MEMCPY_HOST_TO_DEVICE));
+
+    counterBuf = std::move(counterBufTmp);
     HCCL_INFO(
         "[CollServiceBase::%s] end, counterBuf[%llu] srcAddr[%p] headCountAddr[%p] tailCountAddr[%p].", __func__,
         counterBuf->GetAddr(), srcAddr, headCountAddr, tailCountAddr);
@@ -388,9 +390,13 @@ HcclResult CollServiceBase::GetSnapShotDynamicBuf([[maybe_unused]] CollOperator&
 constexpr u32 TAILADDR_OFFSET_MULTIPLIER = 2;
 void CollServiceBase::SaveMirrorDfxOpInfo()
 {
-    auto dfxOpInfo = std::make_shared<DfxOpInfo>();
     CHECK_NULLPTR(comm, "[CollServiceBase::SaveMirrorDfxOpInfo] comm is nullptr!");
 
+    if (counterBuf == nullptr) {
+        AddOpCounterMems();
+    }
+
+    auto dfxOpInfo = std::make_shared<DfxOpInfo>();
     dfxOpInfo->op_ = *comm->GetCurrentCollOperator();
     dfxOpInfo->tag_ = dfxOpInfo->op_.opTag;
     dfxOpInfo->algType_ = comm->GetCurAlgName().c_str();
@@ -408,10 +414,11 @@ void CollServiceBase::SaveMirrorDfxOpInfo()
 
 void CollServiceBase::AddCountTask(bool isHead)
 {
+    CHECK_NULLPTR(comm, "[CollServiceBase::AddCountTask] comm is nullptr!");
+
     if (counterBuf == nullptr) {
         AddOpCounterMems();
     }
-    CHECK_NULLPTR(comm, "[CollServiceBase::AddCountTask] comm is nullptr!");
 
     u64 size = sizeof(float);
     void* dst = isHead == true ? reinterpret_cast<void*>(counterBuf->GetAddr() + size) :

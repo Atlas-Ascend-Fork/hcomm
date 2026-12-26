@@ -108,11 +108,8 @@ TaskInfoQueue* MirrorTaskManagerLite::GetQueue(u32 streamId) const
 
 TaskInfo* MirrorTaskManagerLite::GetTaskInfo(u32 streamId, u32 taskId) const
 {
-    TaskInfoQueue* queue = nullptr;
-    try {
-        queue = GetQueue(streamId);
-    } catch (HcclException& e) {
-        HCCL_ERROR("Hccl exception %s was caught.", e.what());
+    TaskInfoQueue* queue = GetQueue(streamId);
+    if (queue == nullptr || queue->IsEmpty()) {
         return nullptr;
     }
 
@@ -120,14 +117,14 @@ TaskInfo* MirrorTaskManagerLite::GetTaskInfo(u32 streamId, u32 taskId) const
         return taskInfo->taskId_ == taskId;
     };
 
-    auto task = *queue->Find(FindTask);
-    if (task == *queue->End()) {
+    auto task = queue->Find(FindTask);
+    if (*task == *queue->End()) {
         return nullptr;
-    };
+    }
 
     HCCL_INFO("[MirrorTaskManagerLite][GetTaskInfo]find streamId(sqId)[%u] taskId(sqeId)[%u]", streamId, taskId);
 
-    return (*task).get();
+    return (*(*task)).get();
 }
 
 std::unordered_map<u32, StreamQueueEntry>::iterator MirrorTaskManagerLite::Begin() { return streamQueues_.begin(); }

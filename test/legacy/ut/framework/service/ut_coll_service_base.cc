@@ -26,9 +26,53 @@
 #undef protected
 #undef private
 
+#include "orion_adapter_rts.h"
+
+#include <cstring>
 #include <memory>
+#include <vector>
 
 using namespace Hccl;
+
+namespace {
+struct HrtMemcpyCall {
+    void* dst{nullptr};
+    uint64_t destMax{0};
+    uint64_t count{0};
+    Hccl::rtMemcpyKind_t kind{};
+    float value{0.0f};
+};
+
+std::vector<HrtMemcpyCall> g_hrtMemcpyCalls;
+u32 g_hrtMemcpyCallCount = 0;
+u32 g_hrtMemcpyFailAtCall = 0;
+u32 g_hrtFreeCallCount = 0;
+
+HcclResult CaptureHrtMemcpy(void* dst, uint64_t destMax, const void* src, uint64_t count, Hccl::rtMemcpyKind_t kind)
+{
+    ++g_hrtMemcpyCallCount;
+    HrtMemcpyCall call;
+    call.dst = dst;
+    call.destMax = destMax;
+    call.count = count;
+    call.kind = kind;
+    // 仅 H2D 拷贝的源地址是 host 内存；D2H 拷贝的源地址是假设备地址，不能解引用
+    if (kind == Hccl::rtMemcpyKind_t::RT_MEMCPY_HOST_TO_DEVICE && src != nullptr && count >= sizeof(float)) {
+        std::memcpy(&call.value, src, sizeof(float));
+    }
+    g_hrtMemcpyCalls.push_back(call);
+    if (g_hrtMemcpyFailAtCall != 0 && g_hrtMemcpyCallCount == g_hrtMemcpyFailAtCall) {
+        return HcclResult::HCCL_E_RUNTIME;
+    }
+    return HcclResult::HCCL_SUCCESS;
+}
+
+HcclResult CaptureHrtFree(void* /* devPtr */)
+{
+    ++g_hrtFreeCallCount;
+    return HcclResult::HCCL_SUCCESS;
+}
+} // namespace
 
 class CollServiceBaseTest : public testing::Test {
 protected:
@@ -39,6 +83,10 @@ protected:
     virtual void SetUp()
     {
         std::cout << "A Test case in CollServiceBaseTest SetUp" << std::endl;
+        g_hrtMemcpyCalls.clear();
+        g_hrtMemcpyCallCount = 0;
+        g_hrtMemcpyFailAtCall = 0;
+        g_hrtFreeCallCount = 0;
         // 初始化memTransportManager
         comm.InitMemTransportManager();
         // 向transport map添加transport
@@ -139,4 +187,88 @@ TEST_F(CollServiceBaseTest, Ut_RegisterCclLocRmaBuffer_When_MyselfNull_Expect_Nu
     CollServiceAiCpuImpl collService(&comm);
 
     EXPECT_THROW(collService.RegisterCclLocRmaBuffer(), NullPtrException);
+}
+
+// 覆盖 SaveMirrorDfxOpInfo 中 counterBuf 为空时重新申请计数内存的分支
+TEST_F(CollServiceBaseTest, Ut_SaveMirrorDfxOpInfo_When_CounterBufNull_Expect_Alloc)
+{
+    CollServiceAiCpuImpl collService(&comm);
+    comm.InitMirrorTaskManager();
+    comm.currentCollOperator = std::make_unique<CollOperator>();
+    comm.currentCollOperator->opTag = "test_tag";
+
+    void* fakeDevAddr = reinterpret_cast<void*>(0x1000);
+    constexpr uintptr_t fakeAddrValue = 0x1000;
+    g_hrtMemcpyCalls.clear();
+    MOCKER(HrtMalloc)
+        .expects(once())
+        .with(mockcpp::eq(static_cast<u64>(12)), mockcpp::any(), outBound(fakeDevAddr))
+        .will(returnValue(HcclResult::HCCL_SUCCESS));
+    MOCKER(HrtMemcpy).stubs().will(invoke(CaptureHrtMemcpy));
+    MOCKER(HrtFree).expects(once()).with(mockcpp::any()).will(returnValue(HcclResult::HCCL_SUCCESS));
+
+    collService.counterBuf = nullptr;
+    EXPECT_NO_THROW(collService.SaveMirrorDfxOpInfo());
+    ASSERT_NE(collService.counterBuf, nullptr);
+    EXPECT_EQ(collService.counterBuf->GetAddr(), fakeAddrValue);
+
+    // 校验三段计数器初始化拷贝的地址、长度、方向和初始值
+    ASSERT_EQ(g_hrtMemcpyCalls.size(), 3U);
+    EXPECT_EQ(g_hrtMemcpyCalls[0].dst, reinterpret_cast<void*>(fakeAddrValue));
+    EXPECT_EQ(g_hrtMemcpyCalls[1].dst, reinterpret_cast<void*>(fakeAddrValue + 4));
+    EXPECT_EQ(g_hrtMemcpyCalls[2].dst, reinterpret_cast<void*>(fakeAddrValue + 8));
+    for (const auto& call : g_hrtMemcpyCalls) {
+        EXPECT_EQ(call.destMax, 4U);
+        EXPECT_EQ(call.count, 4U);
+        EXPECT_EQ(call.kind, Hccl::rtMemcpyKind_t::RT_MEMCPY_HOST_TO_DEVICE);
+    }
+    EXPECT_FLOAT_EQ(g_hrtMemcpyCalls[0].value, 1.0F);
+    EXPECT_FLOAT_EQ(g_hrtMemcpyCalls[1].value, 0.0F);
+    EXPECT_FLOAT_EQ(g_hrtMemcpyCalls[2].value, 0.0F);
+
+    // 校验写入 dfxOpInfo 的 head/tail 计数器地址偏移
+    auto dfxOpInfo = comm.GetMirrorTaskManager().GetCurrDfxOpInfo();
+    ASSERT_NE(dfxOpInfo, nullptr);
+    EXPECT_EQ(dfxOpInfo->headOpCounterAddr_, fakeAddrValue + 4);
+    EXPECT_EQ(dfxOpInfo->tailOpCounterAddr_, fakeAddrValue + 8);
+}
+
+// 覆盖计数器内存初始化中 HrtMemcpy 失败的回滚与恢复后重试路径
+TEST_F(CollServiceBaseTest, Ut_SaveMirrorDfxOpInfo_When_HrtMemcpyFail_Expect_InternalAndRetry)
+{
+    comm.InitMirrorTaskManager();
+    comm.currentCollOperator = std::make_unique<CollOperator>();
+    comm.currentCollOperator->opTag = "test_tag";
+
+    void* fakeDevAddr = reinterpret_cast<void*>(0x1000);
+    constexpr uintptr_t fakeAddrValue = 0x1000;
+    MOCKER(HrtMalloc)
+        .stubs()
+        .with(mockcpp::eq(static_cast<u64>(12)), mockcpp::any(), outBound(fakeDevAddr))
+        .will(returnValue(HcclResult::HCCL_SUCCESS));
+    MOCKER(HrtMemcpy).stubs().will(invoke(CaptureHrtMemcpy));
+    MOCKER(HrtFree).stubs().with(mockcpp::any()).will(invoke(CaptureHrtFree));
+
+    const u32 failAtCalls[] = {2U, 3U};
+    for (u32 failAtCall : failAtCalls) {
+        CollServiceAiCpuImpl collService(&comm);
+        collService.counterBuf = nullptr;
+
+        g_hrtMemcpyCallCount = 0;
+        g_hrtMemcpyFailAtCall = failAtCall;
+        g_hrtFreeCallCount = 0;
+        EXPECT_THROW(collService.SaveMirrorDfxOpInfo(), InternalException);
+        EXPECT_EQ(collService.counterBuf, nullptr);
+        EXPECT_EQ(g_hrtMemcpyCallCount, failAtCall);
+        EXPECT_EQ(g_hrtFreeCallCount, 1U);
+
+        // HrtMemcpy 恢复成功后，再次调用应重新分配计数器内存
+        g_hrtMemcpyCallCount = 0;
+        g_hrtMemcpyFailAtCall = 0;
+        EXPECT_NO_THROW(collService.SaveMirrorDfxOpInfo());
+        ASSERT_NE(collService.counterBuf, nullptr);
+        EXPECT_EQ(collService.counterBuf->GetAddr(), fakeAddrValue);
+        EXPECT_EQ(g_hrtMemcpyCallCount, 3U);
+        EXPECT_EQ(g_hrtFreeCallCount, 1U);
+    }
 }
