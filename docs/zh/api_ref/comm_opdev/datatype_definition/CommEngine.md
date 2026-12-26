@@ -20,6 +20,17 @@ typedef enum {
 
 ## 产品支持情况
 
+<!-- npu="960" id4 -->
+针对Ascend 960DT系列产品，支持的通信引擎如下：
+
+  - COMM_ENGINE_CPU
+  - COMM_ENGINE_CPU_TS
+  - COMM_ENGINE_AICPU
+  - COMM_ENGINE_AICPU_TS
+  - COMM_ENGINE_AIV
+  - COMM_ENGINE_CCU
+<!-- end id4 -->
+
 <!-- npu="950" id1 -->
 针对Ascend 950PR&950DT系列产品，支持的通信引擎如下：
 

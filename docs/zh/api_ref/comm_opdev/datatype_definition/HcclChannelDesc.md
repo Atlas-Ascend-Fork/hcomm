@@ -11,11 +11,11 @@ typedef struct {
     CommAbiHeader header;
     uint32_t remoteRank;              /* 远端rankId */
     CommProtocol channelProtocol;     /* 通信协议 */
-    EndpointDesc localEndpoint;       /* 本地网络设备端侧描述，仅Ascend 950PR&950DT系列产品支持 */
-    EndpointDesc remoteEndpoint;      /* 远端网络设备端侧描述，仅Ascend 950PR&950DT系列产品支持 */
+    EndpointDesc localEndpoint;       /* 本地网络设备端侧描述 */
+    EndpointDesc remoteEndpoint;      /* 远端网络设备端侧描述 */
     uint32_t notifyNum;               /* channel上使用的同步信号数量，范围为0~64，默认为0 */
-    HcclMemHandle *memHandles;        /* 注册到通信域的待交换内存句柄，仅Ascend 950PR&950DT系列产品的AIV引擎支持 */
-    uint32_t memHandleNum;            /* 注册到通信域的待交换内存句柄数量，仅Ascend 950PR&950DT系列产品的AIV引擎支持 */
+    HcclMemHandle *memHandles;        /* 注册到通信域的待交换内存句柄 */
+    uint32_t memHandleNum;            /* 注册到通信域的待交换内存句柄数量 */
     union {
         uint8_t raws[128];            /* 通用缓存 */
         struct {
@@ -34,3 +34,19 @@ typedef struct {
     };
 } HcclChannelDesc;
 ```
+
+其中localEndpoint、remoteEndpoint仅支持如下产品：
+<!-- npu="960" id1 -->
+- Ascend 960DT系列产品
+<!-- end id1 -->
+<!-- npu="950" id2 -->
+- Ascend 950PR&950DT系列产品
+<!-- end id2 -->
+
+其中memHandles、memHandleNum仅在如下产品的AIV引擎支持：
+<!-- npu="960" id3 -->
+- Ascend 960DT系列产品
+<!-- end id3 -->
+<!-- npu="950" id4 -->
+- Ascend 950PR&950DT系列产品
+<!-- end id4 -->
