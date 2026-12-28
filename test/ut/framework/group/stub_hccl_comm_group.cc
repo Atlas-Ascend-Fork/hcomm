@@ -17,6 +17,12 @@
 #include "op_base.h"
 #include "adapter_rts_common.h"
 
+// 供用例注入失败与统计调用次数，验证 groupLaunch 的错误码传播行为
+HcclResult g_stubBatchSendRecvGroupRet = HCCL_SUCCESS;
+u32 g_stubBatchSendRecvGroupCallCount = 0;
+HcclResult g_stubStreamSynchronizeRet = HCCL_SUCCESS;
+u32 g_stubStreamSynchronizeCallCount = 0;
+
 namespace hccl {
 
 HcclResult hcclComm::SetGroupMode(bool isGroup)
@@ -27,6 +33,14 @@ HcclResult hcclComm::SetGroupMode(bool isGroup)
 
 } // namespace hccl
 
-HcclResult HcclBatchSendRecvGroup(HcclSendRecvItem*, uint32_t, HcclComm, aclrtStream) { return HCCL_SUCCESS; }
+HcclResult HcclBatchSendRecvGroup(HcclSendRecvItem*, uint32_t, HcclComm, aclrtStream)
+{
+    g_stubBatchSendRecvGroupCallCount++;
+    return g_stubBatchSendRecvGroupRet;
+}
 
-HcclResult hcclStreamSynchronize(HcclRtStream, s32) { return HCCL_SUCCESS; }
+HcclResult hcclStreamSynchronize(HcclRtStream, s32)
+{
+    g_stubStreamSynchronizeCallCount++;
+    return g_stubStreamSynchronizeRet;
+}

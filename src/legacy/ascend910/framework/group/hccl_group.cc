@@ -35,7 +35,7 @@ HcclResult initGroupPlanner(HcclComm comm)
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     std::shared_ptr<struct hcclKernelPlanner> planner = hcclComm->planner;
     u32 rankSize = INVALID_VALUE_RANKSIZE;
-    hcclComm->GetRankSize(rankSize);
+    CHK_RET(hcclComm->GetRankSize(rankSize));
     planner->rankSize = rankSize;
     HCCL_DEBUG("[initGroupPlanner] ranksize: %d", rankSize);
 
@@ -49,12 +49,11 @@ HcclResult taskAppend(HcclComm comm, hcclOpInfo& info)
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     std::shared_ptr<struct hcclKernelPlanner> planner = hcclComm->planner;
     if (planner->nTasksP2p == -1) {
-        initGroupPlanner(comm);
+        CHK_RET(initGroupPlanner(comm));
     }
 
-    HcclResult ret = HCCL_SUCCESS;
     if (info.coll == HcclCMDType::HCCL_CMD_SEND || info.coll == HcclCMDType::HCCL_CMD_RECEIVE) {
-        hcclComm->SetGroupMode(true);
+        CHK_RET(hcclComm->SetGroupMode(true));
         bool isSendOp = (info.coll == HcclCMDType::HCCL_CMD_SEND);
         HcclSendRecvItem item;
         item.sendRecvType = isSendOp ? HcclSendRecvType::HCCL_SEND : HcclSendRecvType::HCCL_RECV;
@@ -83,7 +82,7 @@ HcclResult taskAppend(HcclComm comm, hcclOpInfo& info)
     if (itComm == hcclGroupCommList.end()) {
         hcclGroupCommList.push_back(comm);
     }
-    return ret;
+    return HCCL_SUCCESS;
 }
 
 HcclResult
@@ -283,44 +282,55 @@ static HcclResult groupLaunch()
 { // 将各种通信域初始化/destroy的asyncJobs，在这里触发放到背景线程执行
     HCCL_INFO("[groupLaunch] entered");
 
-    asyncJobLaunch();
+    HcclResult ret = HCCL_SUCCESS;
+    CHK_RET(asyncJobLaunch());
     HCCL_DEBUG("[groupLaunch] asyncJobLaunch done");
     for (HcclComm comm : hcclGroupCommList) {
-        doLaunches(comm);
+        HcclResult launchRet = doLaunches(comm);
+        if (launchRet != HCCL_SUCCESS) {
+            HCCL_ERROR("[groupLaunch] doLaunches failed, ret[%d]", launchRet);
+            ret = (ret == HCCL_SUCCESS) ? launchRet : ret;
+        }
     }
     HCCL_INFO("[groupLaunch] doLaunches done");
-    // 流同步
     for (HcclComm comm : hcclGroupCommList) {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         std::shared_ptr<struct hcclKernelPlanner> planner = hcclComm->planner;
         for (auto it : planner->collStreams) {
-            CHK_RET(hcclStreamSynchronize(it));
+            HcclResult syncRet = hcclStreamSynchronize(it);
+            if (syncRet != HCCL_SUCCESS) {
+                HCCL_ERROR("[groupLaunch] hcclStreamSynchronize failed, ret[%d]", syncRet);
+                ret = (ret == HCCL_SUCCESS) ? syncRet : ret;
+            }
         }
     }
     HCCL_INFO("groupLaunch Done!");
-    return HCCL_SUCCESS;
+    return ret;
 }
 
-inline void groupLocalResetJobState()
+inline HcclResult groupLocalResetJobState()
 {
+    HcclResult ret = HCCL_SUCCESS;
     // hcclcomm中group相关的变量
     for (HcclComm comm : hcclGroupCommList) {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         hcclComm->planner = std::make_shared<hcclKernelPlanner>();
-        hcclComm->SetGroupMode(false);
+        HcclResult resetRet = hcclComm->SetGroupMode(false);
+        ret = (ret == HCCL_SUCCESS) ? resetRet : ret;
     }
     hcclGroupCommList.clear();
 
-    return;
+    return ret;
 }
 
 HcclResult HcclLegacyGroupEnd()
 {
-    groupLaunch();
-    HCCL_INFO("[GroupEnd] done groupLaunch");
-    groupLocalResetJobState();
+    HcclResult ret = groupLaunch();
+    HCCL_INFO("[GroupEnd] done groupLaunch, ret[%d]", ret);
+    HcclResult resetRet = groupLocalResetJobState();
+    ret = (ret == HCCL_SUCCESS) ? resetRet : ret;
     HCCL_INFO("[GroupEnd] to the end");
-    return HCCL_SUCCESS;
+    return ret;
 }
 
 HcclResult HcclLegacyAsyncJobLaunch() { return asyncJobLaunch(); }

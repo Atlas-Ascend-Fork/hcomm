@@ -98,7 +98,7 @@ HcclResult HcclAllReduceInner(
     CHK_PTR_NULL(stream);
 
     if (hcclGroupDepth > 0) {
-        struct hcclOpInfo info;
+        struct hcclOpInfo info {};
         info.coll = HcclCMDType::HCCL_CMD_ALLREDUCE;
         info.sendbuff = sendBuf;
         info.recvbuff = recvBuf;

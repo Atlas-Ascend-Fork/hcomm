@@ -10,6 +10,9 @@
 
 #include "hccl_api_base_test.h"
 
+// thread_local globals from hccl_group.cc
+extern thread_local std::vector<HcclComm> hcclGroupCommList;
+
 class HcclReduceTest : public BaseInit {
 public:
     void SetUp() override
@@ -173,5 +176,36 @@ TEST_F(HcclReduceTest, Ut_HcclReduce_When_GroupModeSuccess_Expect_ReturnIsHCCL_S
     EXPECT_EQ(ret, HCCL_SUCCESS);
 
     hcclGroupDepth = 0;
+    UT_UNSET_SENDBUF_RECVBUF_COMM_STREAM_WITHSTREAMSYNCHRONIZEFIRST(comm, stream);
+}
+
+// group入队时doLaunches消费recvCount/op/root，三个字段必须与入参一致，否则root节点结果不更新
+TEST_F(HcclReduceTest, Ut_HcclReduce_When_GroupMode_Expect_TaskAppendFieldsComplete)
+{
+    UT_SET_SENDBUF_RECVBUF_COUNT(HCCL_COM_DATA_SIZE, HCCL_COM_DATA_SIZE, HCCL_COM_DATA_SIZE);
+    u32 root = 1;
+    UT_COMM_CREATE_DEFAULT(comm);
+    UT_STREAM_CREATE_DEFAULT(stream);
+    hcclGroupDepth = 1;
+
+    HcclResult ret = HcclReduceInner(sendBuf, recvBuf, count, HCCL_DATA_TYPE_INT8, HCCL_REDUCE_MAX, root, comm, stream);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+
+    hccl::hcclComm* commImpl = static_cast<hccl::hcclComm*>(comm);
+    ASSERT_NE(commImpl->planner, nullptr);
+    ASSERT_EQ(commImpl->planner->collTaskQueue.size(), 1ULL);
+    const hcclOpInfo& task = commImpl->planner->collTaskQueue.back();
+    EXPECT_EQ(task.coll, HcclCMDType::HCCL_CMD_REDUCE);
+    EXPECT_EQ(task.sendbuff, static_cast<void*>(sendBuf));
+    EXPECT_EQ(task.recvbuff, static_cast<void*>(recvBuf));
+    EXPECT_EQ(task.sendCount, count);
+    EXPECT_EQ(task.recvCount, count);
+    EXPECT_EQ(task.sendType, HCCL_DATA_TYPE_INT8);
+    EXPECT_EQ(task.recvType, HCCL_DATA_TYPE_INT8);
+    EXPECT_EQ(task.op, HCCL_REDUCE_MAX);
+    EXPECT_EQ(task.root, root);
+
+    hcclGroupDepth = 0;
+    hcclGroupCommList.clear();
     UT_UNSET_SENDBUF_RECVBUF_COMM_STREAM_WITHSTREAMSYNCHRONIZEFIRST(comm, stream);
 }

@@ -27,6 +27,12 @@ extern thread_local s32 hcclGroupDepth;
 extern thread_local std::deque<std::shared_ptr<struct hcclAsyncJob>> hcclInitJobs;
 extern thread_local std::vector<HcclComm> hcclGroupCommList;
 
+// stub 注入点，定义于 stub_hccl_comm_group.cc
+extern HcclResult g_stubBatchSendRecvGroupRet;
+extern u32 g_stubBatchSendRecvGroupCallCount;
+extern HcclResult g_stubStreamSynchronizeRet;
+extern u32 g_stubStreamSynchronizeCallCount;
+
 // ==================== calcOpDataVolume ====================
 
 class CalcOpDataVolumeTest : public testing::Test {
@@ -614,4 +620,91 @@ TEST_F(GroupEndTest, ExecutesDoLaunches_CallsHcclBatchSendRecvGroup)
     HcclResult ret = HcclLegacyGroupEnd();
     EXPECT_EQ(ret, HCCL_SUCCESS);
     EXPECT_TRUE(hcclGroupCommList.empty());
+}
+
+// ==================== groupLaunch 错误码传播 ====================
+
+static HcclResult FailingAsyncFunc(struct hcclAsyncJob*) { return HCCL_E_INTERNAL; }
+
+class GroupEndErrorPropagationTest : public testing::Test {
+protected:
+    void SetUp() override
+    {
+        hcclGroupCommList.clear();
+        hcclInitJobs.clear();
+        hcclGroupDepth = 0;
+        g_stubBatchSendRecvGroupRet = HCCL_SUCCESS;
+        g_stubBatchSendRecvGroupCallCount = 0;
+        g_stubStreamSynchronizeRet = HCCL_SUCCESS;
+        g_stubStreamSynchronizeCallCount = 0;
+    }
+    void TearDown() override
+    {
+        hcclGroupCommList.clear();
+        hcclInitJobs.clear();
+        comms.clear();
+        g_stubBatchSendRecvGroupRet = HCCL_SUCCESS;
+        g_stubStreamSynchronizeRet = HCCL_SUCCESS;
+    }
+
+    hcclComm* AddComm()
+    {
+        comms.push_back(std::make_unique<hcclComm>());
+        hcclComm* comm = comms.back().get();
+        comm->planner->nTasksP2p = 1;
+        HcclSendRecvItem item;
+        memset(&item, 0, sizeof(item));
+        comm->planner->sendRecvInfo.push_back(item);
+        hcclGroupCommList.push_back(comm);
+        return comm;
+    }
+
+    std::vector<std::unique_ptr<hcclComm>> comms;
+};
+
+TEST_F(GroupEndErrorPropagationTest, DoLaunchesFails_ExpectGroupEndReturnsError)
+{
+    AddComm();
+    g_stubBatchSendRecvGroupRet = HCCL_E_PARA;
+
+    HcclResult ret = HcclLegacyGroupEnd();
+    EXPECT_EQ(ret, HCCL_E_PARA);
+    // 失败时仍需清理组状态，避免残留脏状态
+    EXPECT_TRUE(hcclGroupCommList.empty());
+}
+
+TEST_F(GroupEndErrorPropagationTest, FirstCommFails_ExpectRemainingCommsStillLaunched)
+{
+    AddComm();
+    AddComm();
+    g_stubBatchSendRecvGroupRet = HCCL_E_INTERNAL;
+
+    HcclResult ret = HcclLegacyGroupEnd();
+    EXPECT_EQ(ret, HCCL_E_INTERNAL);
+    // 不早退：两个通信域均已下发，避免部分rank不下发导致挂死
+    EXPECT_EQ(g_stubBatchSendRecvGroupCallCount, 2U);
+}
+
+TEST_F(GroupEndErrorPropagationTest, StreamSyncFails_ExpectGroupEndReturnsError)
+{
+    hcclComm* comm = AddComm();
+    comm->planner->collStreams.insert(reinterpret_cast<HcclRtStream>(0x1000));
+    comm->planner->collStreams.insert(reinterpret_cast<HcclRtStream>(0x2000));
+    g_stubStreamSynchronizeRet = HCCL_E_RUNTIME;
+
+    HcclResult ret = HcclLegacyGroupEnd();
+    EXPECT_EQ(ret, HCCL_E_RUNTIME);
+    // 不早退：两条流均已同步，避免设备侧残留任务
+    EXPECT_EQ(g_stubStreamSynchronizeCallCount, 2U);
+}
+
+TEST_F(GroupEndErrorPropagationTest, AsyncJobFails_ExpectGroupEndReturnsError)
+{
+    auto job = std::make_shared<hcclAsyncJob>();
+    HcclComm comm = nullptr;
+    ASSERT_EQ(commInitTaskAppend(job, FailingAsyncFunc, &comm), HCCL_SUCCESS);
+
+    HcclResult ret = HcclLegacyGroupEnd();
+    EXPECT_EQ(ret, HCCL_E_INTERNAL);
+    EXPECT_TRUE(hcclInitJobs.empty());
 }

@@ -1822,7 +1822,7 @@ HcclBroadcastInner(void* buf, uint64_t count, HcclDataType dataType, uint32_t ro
 
     // Group特性
     if (hcclGroupDepth > 0) {
-        struct hcclOpInfo info;
+        struct hcclOpInfo info {};
         info.coll = HcclCMDType::HCCL_CMD_BROADCAST;
         info.sendbuff = buf;
         info.sendCount = count;
@@ -1964,7 +1964,7 @@ HcclResult HcclReduceScatterInner(
 
     // Group特性
     if (hcclGroupDepth > 0) {
-        struct hcclOpInfo info;
+        struct hcclOpInfo info {};
         info.coll = HcclCMDType::HCCL_CMD_REDUCE_SCATTER;
         info.sendbuff = sendBuf;
         info.recvbuff = recvBuf;
@@ -2099,7 +2099,7 @@ HcclResult HcclReduceScatterVInner(
 
     // Group特性
     if (hcclGroupDepth > 0) {
-        struct hcclOpInfo info;
+        struct hcclOpInfo info {};
         info.coll = HcclCMDType::HCCL_CMD_REDUCE_SCATTER_V;
         info.sendbuff = sendBuf;
         info.recvbuff = recvBuf;
@@ -2279,7 +2279,7 @@ HcclResult HcclScatterInner(
 
     // Group特性
     if (hcclGroupDepth > 0) {
-        struct hcclOpInfo info;
+        struct hcclOpInfo info {};
         info.coll = HcclCMDType::HCCL_CMD_SCATTER;
         info.sendbuff = sendBuf;
         info.recvbuff = recvBuf;
@@ -2431,7 +2431,7 @@ HcclResult HcclAllGatherInner(
 
     // Group特性
     if (hcclGroupDepth > 0) {
-        struct hcclOpInfo info;
+        struct hcclOpInfo info {};
         info.coll = HcclCMDType::HCCL_CMD_ALLGATHER;
         info.sendbuff = sendBuf;
         info.recvbuff = recvBuf;
@@ -2555,7 +2555,7 @@ HcclResult HcclAllGatherVInner(
 
     // Group特性
     if (hcclGroupDepth > 0) {
-        struct hcclOpInfo info;
+        struct hcclOpInfo info {};
         info.coll = HcclCMDType::HCCL_CMD_ALLGATHER_V;
         info.sendbuff = sendBuf;
         info.recvbuff = recvBuf;
@@ -2711,7 +2711,7 @@ HcclResult HcclSendInner(
     // Group特性
     if (hcclGroupDepth > 0) {
         HCCL_INFO("[HcclSendInner] groupDepth[%d]", hcclGroupDepth);
-        struct hcclOpInfo info;
+        struct hcclOpInfo info {};
         info.coll = HcclCMDType::HCCL_CMD_SEND;
         info.sendbuff = sendBuf;
         info.sendCount = count;
@@ -2815,7 +2815,7 @@ HcclRecvInner(void* recvBuf, uint64_t count, HcclDataType dataType, uint32_t src
     // Group特性
     if (hcclGroupDepth > 0) {
         HCCL_INFO("[HcclRecvInner] groupDepth[%d]", hcclGroupDepth);
-        struct hcclOpInfo info;
+        struct hcclOpInfo info {};
         info.coll = HcclCMDType::HCCL_CMD_RECEIVE;
         info.recvbuff = recvBuf;
         info.recvCount = count;
@@ -3332,7 +3332,7 @@ HcclResult HcclAlltoAllInner(
 
     // Group特性
     if (hcclGroupDepth > 0) {
-        struct hcclOpInfo info;
+        struct hcclOpInfo info {};
         info.coll = HcclCMDType::HCCL_CMD_ALLTOALL;
         info.sendbuff = const_cast<void*>(sendBuf);
         info.recvbuff = const_cast<void*>(recvBuf);
@@ -3458,7 +3458,7 @@ HcclResult HcclAlltoAllVInner(
 
     // Group特性
     if (hcclGroupDepth > 0) {
-        struct hcclOpInfo info;
+        struct hcclOpInfo info {};
         info.coll = HcclCMDType::HCCL_CMD_ALLTOALLV;
         info.sendbuff = const_cast<void*>(sendBuf);
         info.recvbuff = const_cast<void*>(recvBuf);
@@ -3596,7 +3596,7 @@ HcclResult HcclAlltoAllVCInner(
 
     // Group特性
     if (hcclGroupDepth > 0) {
-        struct hcclOpInfo info;
+        struct hcclOpInfo info {};
         info.coll = HcclCMDType::HCCL_CMD_ALLTOALLVC;
         info.sendbuff = const_cast<void*>(sendBuf);
         info.recvbuff = const_cast<void*>(recvBuf);
@@ -3740,13 +3740,16 @@ HcclResult HcclReduceInner(
 
     // Group特性
     if (hcclGroupDepth > 0) {
-        struct hcclOpInfo info;
+        struct hcclOpInfo info {};
         info.coll = HcclCMDType::HCCL_CMD_REDUCE;
         info.sendbuff = sendBuf;
         info.recvbuff = recvBuf;
         info.sendCount = count;
+        info.recvCount = count;
         info.sendType = dataType;
         info.recvType = dataType;
+        info.op = op;
+        info.root = root;
         info.comm = comm;
         info.stream = stream;
         CHK_RET(taskAppend(comm, info));
