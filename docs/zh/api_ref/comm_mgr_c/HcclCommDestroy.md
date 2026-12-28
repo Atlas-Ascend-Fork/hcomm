@@ -2,21 +2,24 @@
 
 ## 产品支持情况
 
-<!-- npu="950" id1 -->
-- Ascend 950PR&950DT系列产品：支持
+<!-- npu="960" id1 -->
+- Ascend 960DT系列产品：支持
 <!-- end id1 -->
-<!-- npu="A3" id2 -->
-- Atlas A3系列产品：支持
+<!-- npu="950" id2 -->
+- Ascend 950PR&950DT系列产品：支持
 <!-- end id2 -->
-<!-- npu="910b" id3 -->
-- Atlas A2系列产品：支持
+<!-- npu="A3" id3 -->
+- Atlas A3系列产品：支持
 <!-- end id3 -->
-<!-- npu="310p" id4 -->
-- Atlas推理系列产品：支持
+<!-- npu="910b" id4 -->
+- Atlas A2系列产品：支持
 <!-- end id4 -->
-<!-- npu="910" id5 -->
-- Atlas训练系列产品：支持
+<!-- npu="310p" id5 -->
+- Atlas推理系列产品：支持
 <!-- end id5 -->
+<!-- npu="910" id6 -->
+- Atlas训练系列产品：支持
+<!-- end id6 -->
 
 ## 功能说明
 
@@ -40,7 +43,16 @@ HcclResult HcclCommDestroy(HcclComm comm)
 
 ## 约束说明
 
-- 此接口支持跨线程调用（Ascend 950PR&950DT系列产品暂不支持）：
+<!-- npu="960,950" id7 -->
+- 以下产品暂不支持跨线程调用本接口：
+  <!-- npu="960" id8 -->
+  - Ascend 960DT系列产品
+  <!-- end id8 -->
+  <!-- npu="950" id9 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id9 -->
+<!-- end id7 -->
+- 在其他产品中，此接口支持跨线程调用：
   - 当通信域状态处于建链卡住或者未被占用状态时，支持跨线程调用此接口销毁通信域，并返回HCCL_SUCCESS。
 
     通信域销毁成功后，正在处于建链卡住状态的通信算子无需等待超时时间会直接报错退出，并打印ERROR级别日志，日志关键字为“Terminating operation due to external request”。

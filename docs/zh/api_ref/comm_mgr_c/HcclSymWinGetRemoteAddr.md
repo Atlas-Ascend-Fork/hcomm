@@ -2,29 +2,38 @@
 
 ## 产品支持情况
 
-<!-- npu="950" id1 -->
-- Ascend 950PR&950DT系列产品：支持
+<!-- npu="960" id1 -->
+- Ascend 960DT系列产品：支持
 <!-- end id1 -->
-<!-- npu="A3" id2 -->
-- Atlas A3系列产品：不支持
+<!-- npu="950" id2 -->
+- Ascend 950PR&950DT系列产品：支持
 <!-- end id2 -->
-<!-- npu="910b" id3 -->
-- Atlas A2系列产品：不支持
+<!-- npu="A3" id3 -->
+- Atlas A3系列产品：不支持
 <!-- end id3 -->
-<!-- npu="310p" id4 -->
-- Atlas推理系列产品：不支持
+<!-- npu="910b" id4 -->
+- Atlas A2系列产品：不支持
 <!-- end id4 -->
-<!-- npu="910" id5 -->
-- Atlas训练系列产品：不支持
+<!-- npu="310p" id5 -->
+- Atlas推理系列产品：不支持
 <!-- end id5 -->
+<!-- npu="910" id6 -->
+- Atlas训练系列产品：不支持
+<!-- end id6 -->
 
 ## 功能说明
 
 根据对称内存窗口资源句柄和偏移，获取指定rank ID的远端对称内存窗口中该偏移对应的地址指针。
 
-<!-- npu="950" id6 -->
-针对Ascend 950PR&950DT系列产品，本接口支持URMA场景。
-<!-- end id6 -->
+<!-- npu="960,950" id7 -->
+针对如下产品，本接口支持URMA场景：
+<!-- npu="960" id8 -->
+- Ascend 960DT系列产品
+<!-- end id8 -->
+<!-- npu="950" id9 -->
+- Ascend 950PR&950DT系列产品
+<!-- end id9 -->
+<!-- end id7 -->
 
 ## 函数原型
 
@@ -47,14 +56,21 @@ HcclResult HcclSymWinGetRemoteAddr(HcclCommSymWindow winHandle, size_t offset, u
 
 ## 约束说明
 
-<!-- npu="950" id7 -->
-- 针对Ascend 950PR&950DT系列产品，仅支持URMA场景。该场景下：
+<!-- npu="960,950" id10 -->
+- 本接口约束如下：
   - 调用该接口前需确保对称内存窗口已完成注册，且相关URMA通信通道已完成建链和远端内存信息更新。
 
     使用集合通信接口时，相关通道创建和远端内存信息更新由集合通信内部完成；使用独立通信通道资源接口时，需在通道创建成功后再调用该接口。
   - 传入的winHandle必须为已注册的有效对称内存窗口句柄。若通过[HcclCommSymWinGet](HcclCommSymWinGet.md)获取窗口句柄时未命中，返回的winHandle为空，不能继续传入本接口；若对应peerRank的远端内存信息尚未完成更新，本接口将返回错误。
   - 若窗口非URMA模式，本接口将返回错误并将*ptr置为nullptr，此时应改用[HcclSymWinGetPeerPointer](HcclSymWinGetPeerPointer.md)获取地址。
-<!-- end id7 -->
+- 上述约束仅适用于如下产品：
+  <!-- npu="960" id11 -->
+  - Ascend 960DT系列产品
+  <!-- end id11 -->
+  <!-- npu="950" id12 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id12 -->
+<!-- end id10 -->
 - 该接口仅支持通信算子展开模式为AI CPU的场景。
 - 该接口仅支持在Device侧调用。
 

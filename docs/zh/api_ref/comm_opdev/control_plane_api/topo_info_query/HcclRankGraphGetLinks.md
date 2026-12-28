@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id6 -->
+- Ascend 960DT系列产品：支持
+<!-- end id6 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -71,15 +74,48 @@ HcclResult HcclRankGraphGetLinks(HcclComm comm, uint32_t netLayer, uint32_t srcR
 
 ## 约束说明
 
-- Ascend 950PR&950DT系列产品查询任意层时，若`srcRank == dstRank`，接口返回`HCCL_E_PARA`。
-- Ascend 950PR&950DT系列产品禁用layer 0后，查询`netLayer=0`时，若保留本地归属信息且源、目的rank合法且不同，返回`HCCL_SUCCESS`，但`links=NULL`、`linkNum=0`，不提供layer 0通信链路；若没有本地归属信息，则返回`HCCL_E_PARA`。
+<!-- npu="960,950" id7 -->
+- 针对如下产品，查询任意层时，若`srcRank == dstRank`，接口返回`HCCL_E_PARA`：
+  <!-- npu="960" id8 -->
+  - Ascend 960DT系列产品
+  <!-- end id8 -->
+  <!-- npu="950" id9 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id9 -->
+<!-- end id7 -->
+<!-- npu="960,950" id10 -->
+- 针对如下产品，禁用layer 0后，查询`netLayer=0`时，若保留本地归属信息且源、目的rank合法且不同，返回`HCCL_SUCCESS`，但`links=NULL`、`linkNum=0`，不提供layer 0通信链路；若没有本地归属信息，则返回`HCCL_E_PARA`：
+  <!-- npu="960" id11 -->
+  - Ascend 960DT系列产品
+  <!-- end id11 -->
+  <!-- npu="950" id12 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id12 -->
+<!-- end id10 -->
 - 返回的内存由库内管理，调用者严禁释放。
 - 返回结果为通信域内按参数缓存的只读数据。每次调用返回的结果不再变化；同一通信域内后续调用（无论参数是否相同）不会使已返回的结果失效。各通信域独立缓存，互不影响。
-- Ascend 950PR&950DT系列产品返回的links列表顺序：P2P链路在前且保持原相对顺序；CLOS链路按源端点端口数量降序追加。
+<!-- npu="960,950" id13 -->
+- 针对如下产品，返回的links列表顺序：P2P链路在前且保持原相对顺序；CLOS链路按源端点端口数量降序追加：
+  <!-- npu="960" id14 -->
+  - Ascend 960DT系列产品
+  <!-- end id14 -->
+  <!-- npu="950" id15 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id15 -->
+<!-- end id13 -->
 - comm必须为有效的通信域句柄（由通信域创建接口获得，调用期间保持有效）。禁止传入空指针、野指针或已销毁的句柄。
 - 指针仅在快照恢复重建或通信域销毁时失效，且快照恢复/销毁不得与查询并发。
 - 不得修改返回的内存；跨线程使用前无需深拷贝。
-- 线程安全：在Ascend 950PR&950DT系列产品上，同一通信域多线程并发调用本接口是安全的；Atlas A2系列与Atlas A3系列产品不支持多线程并发调用。
+<!-- npu="960,950" id16 -->
+- 线程安全：针对如下产品，同一通信域多线程并发调用本接口是安全的：
+  <!-- npu="960" id17 -->
+  - Ascend 960DT系列产品
+  <!-- end id17 -->
+  <!-- npu="950" id18 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id18 -->
+<!-- end id16 -->
+- 线程安全：Atlas A2系列与Atlas A3系列产品不支持多线程并发调用。
 - 通信域销毁（HcclCommDestroy）不得与本接口并发，销毁前须确保所有查询线程已结束对该通信域的所有调用。
 
 ## 调用示例

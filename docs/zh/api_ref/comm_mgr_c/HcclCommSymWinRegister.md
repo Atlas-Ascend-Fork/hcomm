@@ -2,21 +2,24 @@
 
 ## 产品支持情况
 
-<!-- npu="950" id1 -->
-- Ascend 950PR&950DT系列产品：支持
+<!-- npu="960" id1 -->
+- Ascend 960DT系列产品：支持
 <!-- end id1 -->
-<!-- npu="A3" id2 -->
-- Atlas A3系列产品：支持
+<!-- npu="950" id2 -->
+- Ascend 950PR&950DT系列产品：支持
 <!-- end id2 -->
-<!-- npu="910b" id3 -->
-- Atlas A2系列产品：不支持
+<!-- npu="A3" id3 -->
+- Atlas A3系列产品：支持
 <!-- end id3 -->
-<!-- npu="310p" id4 -->
-- Atlas推理系列产品：不支持
+<!-- npu="910b" id4 -->
+- Atlas A2系列产品：不支持
 <!-- end id4 -->
-<!-- npu="910" id5 -->
-- Atlas训练系列产品：不支持
+<!-- npu="310p" id5 -->
+- Atlas推理系列产品：不支持
 <!-- end id5 -->
+<!-- npu="910" id6 -->
+- Atlas训练系列产品：不支持
+<!-- end id6 -->
 
 ## 功能说明
 
@@ -26,20 +29,27 @@
 
 当前对称内存支持如下场景：
 
-<!-- npu="950" id6 -->
-- 针对Ascend 950PR&950DT系列产品：
+<!-- npu="960,950" id7 -->
+- 通信引擎为AIV，通信协议为URMA：用户将已申请的Device内存注册为对称内存窗口，该场景需要配合[HcclTeamCreate](../comm_opdev/control_plane_api/comms_domain_resource_mgmt/HcclTeamCreate.md)接口使用。
 
-  - 通信引擎为AIV，通信协议为URMA：用户将已申请的Device内存注册为对称内存窗口，该场景需要配合[HcclTeamCreate](../comm_opdev/control_plane_api/comms_domain_resource_mgmt/HcclTeamCreate.md)接口使用。
+- 通信引擎为AI CPU，通信协议为URMA：用户将已申请的Device内存注册为对称内存窗口。该场景下，[HcclCommSymWinRegister](HcclCommSymWinRegister.md)完成本端对称内存窗口登记后，按通信域内是否已存在相关UB/URMA通道分两种时序：已存在时，注册接口在既有通道上即刻完成跨rank的内存注册、memHandle交换和远端内存信息更新，注册返回后即可查询远端地址；不存在时，上述交换延迟到相关UB/URMA通信通道创建时完成，使用集合通信接口时该流程由集合通信算子内部触发。在远端内存信息更新完成前，不应调用[HcclSymWinGetRemoteAddr](HcclSymWinGetRemoteAddr.md)获取远端地址。
 
-  - 通信引擎为AI CPU，通信协议为URMA：用户将已申请的Device内存注册为对称内存窗口。该场景下，[HcclCommSymWinRegister](HcclCommSymWinRegister.md)完成本端对称内存窗口登记后，按通信域内是否已存在相关UB/URMA通道分两种时序：已存在时，注册接口在既有通道上即刻完成跨rank的内存注册、memHandle交换和远端内存信息更新，注册返回后即可查询远端地址；不存在时，上述交换延迟到相关UB/URMA通信通道创建时完成，使用集合通信接口时该流程由集合通信算子内部触发。在远端内存信息更新完成前，不应调用[HcclSymWinGetRemoteAddr](HcclSymWinGetRemoteAddr.md)获取远端地址。
+- 通信引擎为AIV，通信协议为UB Memory：用户在申请虚拟内存和物理内存并完成映射后，将虚拟内存注册为对称内存。该场景通过提前预留相同大小、相同布局的虚拟地址来实现对称内存。
 
-  - 通信引擎为AIV，通信协议为UB Memory：用户在申请虚拟内存和物理内存并完成映射后，将虚拟内存注册为对称内存。该场景通过提前预留相同大小、相同布局的虚拟地址来实现对称内存。
-<!-- end id6 -->
-<!-- npu="A3" id7 -->
-- Atlas A3系列产品的HCCS场景：用户在申请虚拟内存和物理内存并完成映射后，将虚拟内存注册为对称内存。该场景通过提前预留相同大小、相同布局的虚拟地址来实现对称内存。
+- 如上场景仅适用于如下产品：
+
+  <!-- npu="960" id8 -->
+  - Ascend 960DT系列产品
+  <!-- end id8 -->
+  <!-- npu="950" id9 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id9 -->
 <!-- end id7 -->
+<!-- npu="A3" id10 -->
+- Atlas A3系列产品的HCCS场景：用户在申请虚拟内存和物理内存并完成映射后，将虚拟内存注册为对称内存。该场景通过提前预留相同大小、相同布局的虚拟地址来实现对称内存。
+<!-- end id10 -->
 
-<!-- npu="A3" id8 -->
+<!-- npu="A3" id11 -->
 Atlas A3系列产品HCCS场景的对称内存基本实现模型如下图所示。
 
 ![对称内存实现模型](./figures/symmetric_memory.png)
@@ -47,7 +57,7 @@ Atlas A3系列产品HCCS场景的对称内存基本实现模型如下图所示�
 - 为每个rank申请虚拟内存，假设每个rank对应的虚拟内存大小为heap_size，通信域中的rank数量为rank_size，则通信域中总虚拟内存大小为heap_size\*rank_size。
 - 每个rank的虚拟地址布局都是相同的。
 - 不同rank的物理地址映射到每个rank对应位置的虚拟地址，实现对其他rank内存的访问。
-<!-- end id8 -->
+<!-- end id11 -->
 
 对称内存功能使得HCCL可以直接对业务传入的内存进行操作，无需经过中间缓冲区（HCCL buffer），从而减少内存拷贝开销。
 
@@ -69,36 +79,63 @@ HcclResult HcclCommSymWinRegister(HcclComm comm, void *addr, uint64_t size, Hccl
 
 ### comm说明
 
-<!-- npu="950" id13 -->
-- 针对Ascend 950PR&950DT系列产品：
-
+<!-- npu="960,950" id12 -->
+- 针对comm配置，要求如下：
   - URMA场景下，无需通过hcclSymWinMaxMemSizePerRank配置预留的对称内存大小。
-
   - UB Memory场景下，初始化通信域时可通过[HcclCommConfig](./data_type_definition/HcclCommConfig.md)的hcclSymWinMaxMemSizePerRank参数配置每个rank预留的对称虚拟地址空间大小，单位GB，默认值16，取值约束请参见该参数说明。当前通信域在本进程中预留的对称虚拟地址空间总大小为：当前通信域的LSA WorldTeam成员数 × HcclCommConfig.hcclSymWinMaxMemSizePerRank，单位GB。同一进程内多个通信域分别预留各自的对称虚拟地址空间，进程内的总预留量为各通信域预留量之和。
-<!-- end id13 -->
-<!-- npu="A3" id14 -->
+- comm配置的如上约束仅适用于如下产品：
+
+  <!-- npu="960" id13 -->
+  - Ascend 960DT系列产品
+  <!-- end id13 -->
+  <!-- npu="950" id14 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id14 -->
+
+<!-- end id12 -->
+<!-- npu="A3" id15 -->
 - Atlas A3系列产品的HCCS场景下，建议使用超节点内最大的通信域，即覆盖最大卡数的通信域。初始化通信域时可以通过[HcclCommConfig](./data_type_definition/HcclCommConfig.md)的hcclSymWinMaxMemSizePerRank参数设置每个rank预留的对称内存大小，若不设置hcclSymWinMaxMemSizePerRank，使用默认值16GB。当前通信域预留的总虚拟对称内存大小为：rankSize * HcclCommConfig.hcclSymWinMaxMemSizePerRank。
-<!-- end id14 -->
+<!-- end id15 -->
 
 ### addr说明
 
-<!-- npu="950" id15 -->
-- Ascend 950PR&950DT系列产品的URMA场景下，该地址需为预留虚拟地址并完成物理内存映射的Device内存地址，建议通过[HcommMemAlloc](HcommMemAlloc.md)接口申请。内存需要在调用[HcclCommSymWinDeregister](HcclCommSymWinDeregister.md)解注册前保持有效。
-- Ascend 950PR&950DT系列产品的UB Memory场景下，该地址为预留并完成物理内存映射的虚拟地址。
-<!-- end id15 -->
-<!-- npu="A3" id16 -->
-- Atlas A3系列产品的HCCS场景下，该地址为预留的虚拟内存地址，虚拟内存需要调用aclrtReserveMemAddress接口预留。
+<!-- npu="960,950" id16 -->
+- 针对addr配置，要求如下：
+  - URMA场景下，该地址需为预留虚拟地址并完成物理内存映射的Device内存地址，建议通过[HcommMemAlloc](HcommMemAlloc.md)接口申请。内存需要在调用[HcclCommSymWinDeregister](HcclCommSymWinDeregister.md)解注册前保持有效。
+  - UB Memory场景下，该地址为预留并完成物理内存映射的虚拟地址。
+- addr配置的如上要求仅适用于如下产品：
+
+  <!-- npu="960" id17 -->
+  - Ascend 960DT系列产品
+  <!-- end id17 -->
+  <!-- npu="950" id18 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id18 -->
+
 <!-- end id16 -->
+<!-- npu="A3" id19 -->
+- Atlas A3系列产品的HCCS场景下，该地址为预留的虚拟内存地址，虚拟内存需要调用aclrtReserveMemAddress接口预留。
+<!-- end id19 -->
 
 ### size说明
 
-<!-- npu="950" id17 -->
-- Ascend 950PR&950DT系列产品的URMA场景下，size需要大于0，且所有rank调用该接口时输入的size需要保持一致。
-- Ascend 950PR&950DT系列产品的UB Memory场景下，size需要大于0，且`[addr, addr+size)`必须完整位于已映射的物理内存范围内。
-<!-- end id17 -->
-<!-- npu="A3" id18 -->
+<!-- npu="960,950" id20 -->
+- 针对size配置，要求如下：
+  - URMA场景下，size需要大于0，且所有rank调用该接口时输入的size需要保持一致。
+  - UB Memory场景下，size需要大于0，且`[addr, addr+size)`必须完整位于已映射的物理内存范围内。
+- size配置的如上要求仅适用于如下产品：
+
+  <!-- npu="960" id21 -->
+  - Ascend 960DT系列产品
+  <!-- end id21 -->
+  <!-- npu="950" id22 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id22 -->
+
+<!-- end id20 -->
+<!-- npu="A3" id23 -->
 - Atlas A3系列产品的HCCS场景下，0 < size <= HcclCommConfig.hcclSymWinMaxMemSizePerRank，并且size不能超过“与addr做映射的物理内存”大小（即调用aclrtMallocPhysical接口申请的Device物理内存）。对称内存注册按物理内存的大小对齐，实际注册的对称内存窗口大小等于“与addr做映射的物理内存”的大小。
-<!-- end id18 -->
+<!-- end id23 -->
 
 ## 返回值
 
@@ -106,16 +143,23 @@ HcclResult HcclCommSymWinRegister(HcclComm comm, void *addr, uint64_t size, Hccl
 
 ## 约束说明
 
-<!-- npu="950" id11 -->
-- 针对Ascend 950PR&950DT系列产品：
-  - 通信引擎为AIV时，仅支持URMA场景和UB Memory场景。
-  - 通信引擎为AI CPU时，仅支持URMA场景。
+<!-- npu="960,950" id24 -->
+- 约束如下：
   - 通信引擎为AI CPU的URMA场景下，仅支持集合通信算子ReduceScatter、AllReduce、AllGather、Broadcast、AlltoAll、AlltoAllVC。
-  - URMA场景不要求对称组网，所有参与rank输入的size参数需要保持一致。
+  - URMA场景不要求对称组网。
   - UB Memory场景下，需确保同一通信域内所有LSA WorldTeam成员同时调用本接口。各成员的注册调用次序及每次注册的输入地址所映射的物理内存大小必须保持一致，否则注册失败。
   - UB Memory场景的注册包含LSA WorldTeam成员间的集合操作。若集合操作完成后成员本地执行失败（如本地映射失败、资源不足），本通信域的UB Memory对称内存将进入不可用状态，后续注册直接返回错误；此时需解注册已注册的窗口并销毁、重建通信域。
-<!-- end id11 -->
-<!-- npu="A3" id12 -->
+- 如上约束仅适用于如下产品：
+
+  <!-- npu="960" id25 -->
+  - Ascend 960DT系列产品
+  <!-- end id25 -->
+  <!-- npu="950" id26 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id26 -->
+
+<!-- end id24 -->
+<!-- npu="A3" id27 -->
 - 针对Atlas A3系列产品：
   - 仅支持HCCS链路通信场景。
   - 仅支持对称组网，即每个Server内卡数相同的场景。
@@ -123,7 +167,7 @@ HcclResult HcclCommSymWinRegister(HcclComm comm, void *addr, uint64_t size, Hccl
   - 仅支持集合通信算子AllGather、ReduceScatter、AllReduce、AlltoAll。
   - 需确保通信域中的所有rank同时调用本接口。
   - 所有rank的输入地址映射的物理内存大小一致（对称内存注册按物理内存的大小对齐）。
-<!-- end id12 -->
+<!-- end id27 -->
 - 使用对称内存功能时，算子的输入、输出内存必须调用此接口注册为对称内存。
 - 调用该接口注册的内存需要使用[HcclCommSymWinDeregister](HcclCommSymWinDeregister.md)接口解注册。
 - 当前不支持将已解注册的同一块用户内存再次注册为对称内存窗口。例如，用户申请内存buffer，注册窗口win1并完成通信后，将该buffer对应的所有窗口解注册；即使尚未释放buffer，也不支持再使用它注册窗口win2。若需使用同一buffer进行多次通信，请保持窗口注册状态，在全部通信完成后再解注册窗口并释放buffer。
@@ -132,8 +176,8 @@ HcclResult HcclCommSymWinRegister(HcclComm comm, void *addr, uint64_t size, Hccl
 
 ## 调用示例
 
-<!-- npu="950" id9 -->
-### Ascend 950PR&950DT系列产品 URMA场景
+<!-- npu="960,950" id28 -->
+### URMA场景
 
 如需根据本地地址查询窗口及偏移，请参见[HcclCommSymWinGet](HcclCommSymWinGet.md)；如需在URMA场景下显式获取远端地址，请参见[HcclSymWinGetRemoteAddr](HcclSymWinGetRemoteAddr.md)。
 
@@ -195,9 +239,9 @@ ACLCHECK(aclrtDestroyStream(stream));
 // 销毁通信域
 HCCLCHECK(HcclCommDestroy(hcclComm));
 ```
-<!-- end id9 -->
+<!-- end id28 -->
 
-<!-- npu="A3" id10 -->
+<!-- npu="A3" id29 -->
 ### Atlas A3系列产品HCCS场景
 
 ```c
@@ -285,4 +329,4 @@ ACLCHECK(aclrtDestroyStream(stream));
 // 销毁通信域
 HCCLCHECK(HcclCommDestroy(hcclComm));
 ```
-<!-- end id10 -->
+<!-- end id29 -->

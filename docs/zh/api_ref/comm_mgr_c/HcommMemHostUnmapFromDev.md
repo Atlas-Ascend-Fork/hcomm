@@ -2,21 +2,24 @@
 
 ## 产品支持情况
 
-<!-- npu="950" id1 -->
-- Ascend 950PR&950DT系列产品：支持
+<!-- npu="960" id1 -->
+- Ascend 960DT系列产品：支持
 <!-- end id1 -->
-<!-- npu="A3" id2 -->
-- Atlas A3系列产品：支持
+<!-- npu="950" id2 -->
+- Ascend 950PR&950DT系列产品：支持
 <!-- end id2 -->
-<!-- npu="910b" id3 -->
-- Atlas A2系列产品：支持
+<!-- npu="A3" id3 -->
+- Atlas A3系列产品：支持
 <!-- end id3 -->
-<!-- npu="310p" id4 -->
-- Atlas推理系列产品：不支持
+<!-- npu="910b" id4 -->
+- Atlas A2系列产品：支持
 <!-- end id4 -->
-<!-- npu="910" id5 -->
-- Atlas训练系列产品：不支持
+<!-- npu="310p" id5 -->
+- Atlas推理系列产品：不支持
 <!-- end id5 -->
+<!-- npu="910" id6 -->
+- Atlas训练系列产品：不支持
+<!-- end id6 -->
 
 ## 功能说明
 
@@ -41,7 +44,16 @@ HcommResult HcommMemHostUnmapFromDev(const CommMem* hostMem)
 - `HCCL_E_PTR`：`hostMem` 为空指针。
 - `HCCL_E_PARA`：`hostMem` 参数非法（`type` 不是`COMM_MEM_TYPE_HOST`或`addr` 为空指针）。
 - `HCCL_E_RUNTIME`：获取当前Device、获取芯片类型、获取Host到Device（H2D）协议或Host内存注销接口调用失败。
-- `HCCL_E_NOT_SUPPORT`：当前Runtime版本不支持`rtHostUnRegisterByPciAtu`，H2D为PCIe协议且产品为Ascend 950PR&950DT系列产品时无法完成Host内存注销。
+- `HCCL_E_NOT_SUPPORT`：当前Runtime版本不支持`rtHostUnRegisterByPciAtu`。
+<!-- npu="960,950" id7 -->
+- `HCCL_E_NOT_SUPPORT`：H2D为PCIe协议时，以下产品无法完成Host内存注销：
+  <!-- npu="960" id8 -->
+  - Ascend 960DT系列产品
+  <!-- end id8 -->
+  <!-- npu="950" id9 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id9 -->
+<!-- end id7 -->
 
 ## 约束说明
 
@@ -50,7 +62,17 @@ HcommResult HcommMemHostUnmapFromDev(const CommMem* hostMem)
 - 必须与`HcommMemHostMap2Dev`成对调用，`hostMem`需与映射时的入参一致。
 - 注销成功后，映射得到的dVA失效，不能再被Device侧访问。
 - 重复注销或注销未映射的地址时，由Runtime返回错误。
-- H2D为PCIe协议且产品为Ascend 950PR&950DT系列产品时使用`rtHostUnRegisterByPciAtu`，其他产品使用ACL的Host内存注销接口（`aclrtHostUnregister`）；两种方式均以Host侧地址（hVA）为入参。
+<!-- npu="960,950" id10 -->
+- H2D为PCIe协议时，以下产品使用`rtHostUnRegisterByPciAtu`：
+  <!-- npu="960" id11 -->
+  - Ascend 960DT系列产品
+  <!-- end id11 -->
+  <!-- npu="950" id12 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id12 -->
+<!-- end id10 -->
+- 其他产品使用ACL的Host内存注销接口（`aclrtHostUnregister`）。
+- `rtHostUnRegisterByPciAtu`和`aclrtHostUnregister`两种注销方式均以Host侧地址（hVA）为入参。
 - 当Runtime不支持H2D连接类型查询（例如老版本Runtime）时，接口按非PCIe处理，回退`aclrtHostUnregister`注销路径。
 
 ## 调用示例

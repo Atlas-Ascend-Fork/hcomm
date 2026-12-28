@@ -50,12 +50,20 @@ typedef struct HcclCommConfigDef {
   - 该配置项申请的内存为HCCL独占，不可与其他业务内存复用。
   - 未配置hcclBufferName时，基于该配置项创建的通信域会独占“2\*hcclBufferSize”大小的内存，保证多通信域并发算子互不影响；配置hcclBufferName共享CCLBuffer时，该内存由同名通信域共用。
   - 针对集合通信算子，当数据量超过该配置值时，可能会出现性能下降的情况，建议hcclBufferSize配置值大于数据量。
-  - 配置hcclBufferName共享CCLBuffer时，hcclBufferSize的实际生效值由首个创建该共享CCLBuffer的通信域决定：Ascend 950PR&950DT系列产品要求同名通信域配置相同的hcclBufferSize。
+  <!-- npu="960,950" id1 -->
+  - 配置hcclBufferName共享CCLBuffer时，hcclBufferSize的实际生效值由首个创建该共享CCLBuffer的通信域决定，以下产品要求同名通信域配置相同的hcclBufferSize：
+    <!-- npu="960" id2 -->
+    - Ascend 960DT系列产品
+    <!-- end id2 -->
+    <!-- npu="950" id3 -->
+    - Ascend 950PR&950DT系列产品
+    <!-- end id3 -->
+  <!-- end id1 -->
 - **hcclDeterministic**：确定性计算开关，支持如下型号：
 
   下面分别列出不同AI处理器支持的取值及含义，未列出的代表不支持配置。
 
-  <!-- npu="960" id3 -->
+  <!-- npu="960" id4 -->
   - Ascend 960DT系列产品，支持的取值及含义如下：
     - 0：不开启确定性计算。针对Ascend 960DT系列产品，所有归约类通信算子强制使用确定性计算，不受该配置影响。
     - 1（默认值）：开启归约类通信算子的确定性计算。
@@ -66,9 +74,9 @@ typedef struct HcclCommConfigDef {
       - 不支持RoCE协议的链路。
 
     调用[HcclCommConfigInit](../HcclCommConfigInit.md)后，如不修改hcclDeterministic，通信域将继承进程级确定性配置。HCCL_DETERMINISTIC环境变量已配置时使用环境变量配置；环境变量未配置、但已调用HcclSetConfig时使用接口配置；二者均未配置时使用普通确定性计算。显式配置0、1或2时，以通信域配置为准。配置其他值时，创建通信域失败并返回HCCL_E_PARA。
-  <!-- end id3 -->
+  <!-- end id4 -->
 
-  <!-- npu="950" id1 -->
+  <!-- npu="950" id5 -->
   - Ascend 950PR&950DT系列产品，支持的取值及含义如下：
     - 0：不开启确定性计算。针对Ascend 950PR&950DT系列产品，所有归约类通信算子强制使用确定性计算，不受该配置影响。
     - 1（默认值）：开启归约类通信算子的确定性计算。
@@ -79,9 +87,9 @@ typedef struct HcclCommConfigDef {
       - 不支持RoCE协议的链路。
 
     调用[HcclCommConfigInit](../HcclCommConfigInit.md)后，如不修改hcclDeterministic，通信域将继承进程级确定性配置。HCCL_DETERMINISTIC环境变量已配置时使用环境变量配置；环境变量未配置、但已调用HcclSetConfig时使用接口配置；二者均未配置时使用普通确定性计算。显式配置0、1或2时，以通信域配置为准。配置其他值时，创建通信域失败并返回HCCL_E_PARA。
-  <!-- end id1 -->
+  <!-- end id5 -->
 
-  <!-- npu="910b,A3" id2 -->
+  <!-- npu="910b,A3" id6 -->
   - Atlas A2系列产品和Atlas A3系列产品：支持的取值及含义如下：
     - 0（默认值）：代表关闭确定性计算。
     - 1：开启归约类通信算子的确定性计算，支持通信算子AllReduce、ReduceScatter、Reduce、ReduceScatterV。
@@ -89,7 +97,7 @@ typedef struct HcclCommConfigDef {
       - 仅支持多机对称分布场景，不支持非对称分布的场景。
       - 开启保序时，不支持饱和模式，仅支持INF/NaN模式。
       - 相较于确定性计算，开启保序功能后会产生一定的性能下降，建议在推理场景下使用该功能。
-  <!-- end id2 -->
+  <!-- end id6 -->
 
     > [!NOTE]说明
     > 在不开启确定性计算的场景下，多次执行的结果可能不同。这个差异的来源，一般是因为在算子实现中存在异步的多线程执行，会导致浮点数累加的顺序变化。当开启确定性计算后，算子在相同的硬件和输入下，多次执行将产生相同的输出。
@@ -108,7 +116,7 @@ typedef struct HcclCommConfigDef {
 
   下面分别列出不同AI处理器支持的取值及含义，未列出的代表不支持配置。
 
-  <!-- npu="960" id9 -->
+  <!-- npu="960" id7 -->
   **针对Ascend 960DT系列产品，支持的取值及含义如下：**
 
   - 0：使用默认算子展开模式，针对**Ascend 960DT系列产品**，通信算子默认在AI CPU计算单元展开。
@@ -173,16 +181,12 @@ typedef struct HcclCommConfigDef {
 
     例外：legacy通信域在CCU不可用时，自动回退为“2：AI CPU模式”，不报错退出。
 
-  - 10：通信算子在Device侧的Vector Core计算单元展开，通过URMA（统一远程内存访问）直驱通信，host侧编排、kernel直接读写对端内存。
-    - 该配置项仅支持AllGather、AlltoAllV算子，单机及多机组网均支持。
-    - 该配置要求CANN及配套HCOMM版本不低于9.0.2，不满足时按未支持处理。
-    - 该配置为通信域粒度的显式配置：启用后对应算子优先使用URMA算法，不随数据量变化切换模式。
-  <!-- end id9 -->
+  <!-- end id7 -->
 
-  <!-- npu="950" id4 -->
+  <!-- npu="950" id8 -->
   **针对Ascend 950PR&950DT系列产品，支持的取值及含义如下：**
 
-  - 0：使用默认算子展开模式，针对**Ascend 950PR&950DT系列产品**，通信算子默认在AI CPU计算单元展开。
+  - 0：使用默认算子展开模式，通信算子默认在AI CPU计算单元展开。
   - 2：通信算子在AI CPU计算单元展开，使用STARS调度器调度运行。
 
     该配置项支持Broadcast、Reduce、AllReduce、Scatter、ReduceScatter、ReduceScatterV、AllGather、AllGatherV、AlltoAll、AlltoAllV、AlltoAllVC、Send、Recv、BatchSendRecv算子。
@@ -249,9 +253,9 @@ typedef struct HcclCommConfigDef {
     - 该配置项仅支持AllGather、AlltoAllV算子，单机及多机组网均支持。
     - 该配置要求CANN及配套HCOMM版本不低于9.2.0，不满足时按未支持处理。
     - 该配置为通信域粒度的显式配置：启用后对应算子优先使用URMA算法，不随数据量变化切换模式。
-  <!-- end id4 -->
+  <!-- end id8 -->
 
-  <!-- npu="A3" id5 -->
+  <!-- npu="A3" id9 -->
   **针对Atlas A3系列产品，支持的取值及含义如下：**
 
   - 0：使用默认算子展开模式，Atlas A3系列产品默认使用Device侧的AI CPU计算单元。
@@ -279,9 +283,9 @@ typedef struct HcclCommConfigDef {
     - 该配置仅支持对称组网、推理特性。
     - 该配置项支持AllReduce、ReduceScatter、AllGather、AlltoAll、AlltoAllV、AlltoAllVC算子。相关算子支持的数据类型及场景限制参见配置“3”。
     - 该配置项下，集合通信支持控核能力，不同算子的Vector Core核数要求与配置“3”相同。
-  <!-- end id5 -->
+  <!-- end id9 -->
 
-  <!-- npu="910b" id6 -->
+  <!-- npu="910b" id10 -->
    **针对Atlas A2系列产品，支持的取值及含义如下：**
 
   - 0：使用默认算子展开模式，Atlas A2系列产品默认使用Host侧CPU。
@@ -315,17 +319,17 @@ typedef struct HcclCommConfigDef {
     - 该配置仅支持对称组网、推理特性。
     - 该配置项仅支持AllReduce、AlltoAll、AlltoAllV、AlltoAllVC、AllGather、ReduceScatter算子。相关算子支持的数据类型及场景限制参见配置“3”。
     - 该配置项下，集合通信支持控核能力，不同算子的Vector Core核数要求与配置“3”相同。
-  <!-- end id6 -->
+  <!-- end id10 -->
 
     > [!NOTE]说明
     > - 多通信域并行场景下，不支持多个通信域同时配置为“3”或“4”（AIV Only模式）。
-    > <!-- npu="910b" id7 -->
+    > <!-- npu="910b" id11 -->
     > - 针对Atlas A2系列产品，通信算子展开模式设置为“3”或“4”时，同时设置hcclDeterministic配置为“1”（开启确定性计算），在单机的单算子和图模式场景下，当数据量≤8MB时，仅AllReduce和ReduceScatter算子的确定性计算生效，其他场景和算子则以hcclDeterministic配置为准。
     > - 针对Atlas A2系列产品，若hcclDeterministic配置为“2”（开启保序功能），hcclOpExpansionMode不支持配置为“3”或“4”，以保序功能为准。
-    > <!-- end id7 -->
-    > <!-- npu="A3" id8 -->
+    > <!-- end id11 -->
+    > <!-- npu="A3" id12 -->
     > - 针对Atlas A3系列产品，通信算子展开模式设置为“3”或“4”时，若同时设置hcclDeterministic为“1”（开启确定性计算）或“2”（开启保序功能），当数据量＜8MB时，仅AllReduce和ReduceScatter算子的确定性计算生效，其他场景和算子则以hcclDeterministic配置为准。
-    > <!-- end id8 -->
+    > <!-- end id12 -->
 
 - **hcclRdmaTrafficClass**：配置RDMA网卡的traffic class，取值范围为\[0,255\]，需要配置为4的整数倍。
 
@@ -347,13 +351,29 @@ typedef struct HcclCommConfigDef {
 
   **注意事项：**
 
-  - Ascend 950PR&950DT系列产品不支持此配置。
+  <!-- npu="960,950" id13 -->
+  - 以下产品不支持此配置：
+    <!-- npu="960" id14 -->
+    - Ascend 960DT系列产品
+    <!-- end id14 -->
+    <!-- npu="950" id15 -->
+    - Ascend 950PR&950DT系列产品
+    <!-- end id15 -->
+  <!-- end id13 -->
 
 - **hcclJobID**：NSLB-DP场景使用字段，代表当前分布式业务的唯一标识，由AI框架生成。
 
   **注意事项：**
 
-  - Ascend 950PR&950DT系列产品不支持此配置。
+  <!-- npu="960,950" id16 -->
+  - 以下产品不支持此配置：
+    <!-- npu="960" id17 -->
+    - Ascend 960DT系列产品
+    <!-- end id17 -->
+    <!-- npu="950" id18 -->
+    - Ascend 950PR&950DT系列产品
+    <!-- end id18 -->
+  <!-- end id16 -->
 
 - **aclGraphZeroCopyEnable**：该参数仅在图捕获模式（aclgraph）下对Reduce类算子生效，用于控制其是否开启零拷贝功能。
   - 0（默认值）：关闭零拷贝功能。
@@ -361,7 +381,15 @@ typedef struct HcclCommConfigDef {
 
   **注意事项：**
 
-  - Ascend 950PR&950DT系列产品不支持此配置。
+  <!-- npu="960,950" id19 -->
+  - 以下产品不支持此配置：
+    <!-- npu="960" id20 -->
+    - Ascend 960DT系列产品
+    <!-- end id20 -->
+    <!-- npu="950" id21 -->
+    - Ascend 950PR&950DT系列产品
+    <!-- end id21 -->
+  <!-- end id19 -->
 
 - **hcclExecTimeOut**：不同设备进程在分布式训练或推理过程中存在卡间执行任务不一致的场景（如仅特定进程会保存checkpoint数据），通过该参数可控制设备间执行时同步等待的时间，在该配置时间内各设备进程等待其他设备执行通信同步。单位为s，取值范围和针对不同产品类型的使用约束请参见环境变量[HCCL_EXEC_TIMEOUT](https://gitcode.com/cann/hccl/blob/master/docs/zh/user_guide/hccl_env/HCCL_EXEC_TIMEOUT.md)。
 
@@ -375,7 +403,15 @@ typedef struct HcclCommConfigDef {
   **注意事项：**
 
   - 0xFFFFFFFF被用作优先级判断标识，当配置为0xFFFFFFFF时，此通信域配置无效，会按照优先级取环境变量配置或默认值1836。
-  - Ascend 950PR&950DT系列产品不支持此配置，可通过HCCL_EXEC_TIMEOUT环境变量配置全局超时时间。
+  <!-- npu="960,950" id22 -->
+  - 以下产品不支持此配置，可通过HCCL_EXEC_TIMEOUT环境变量配置全局超时时间：
+    <!-- npu="960" id23 -->
+    - Ascend 960DT系列产品
+    <!-- end id23 -->
+    <!-- npu="950" id24 -->
+    - Ascend 950PR&950DT系列产品
+    <!-- end id24 -->
+  <!-- end id22 -->
 
 - **hcclAlgo**：用于配置集合通信Server间通信算法以及超节点间通信算法，支持全局配置算法类型与按算子配置算法类型两种配置方式。需注意，HCCL提供自适应算法选择功能，默认会根据产品形态、数据量和Server个数选择合适的算法，一般情况下用户无需手工指定。若通过此参数指定了Server间通信算法，则自适应算法选择功能不再生效。
 
@@ -400,17 +436,70 @@ typedef struct HcclCommConfigDef {
 
 - **hcclQos**：用于配置超平面QoS的级别，取值范围：\[0, 7\]。
 
-   针对Ascend 950PR&950DT系列产品，默认值为：4
-   针对Atlas A3系列产品和Atlas A2系列产品，默认值为：6
+  <!-- npu="960" id25 -->
+  针对Ascend 960DT系列产品，默认值为：4
+  <!-- end id25 -->
+  <!-- npu="950" id26 -->
+  针对Ascend 950PR&950DT系列产品，默认值为：4
+  <!-- end id26 -->
+  针对Atlas A3系列产品和Atlas A2系列产品，默认值为：6
 
-- **hcclSymWinMaxMemSizePerRank**：用于配置当前通信域中每个rank预留的对称虚拟地址空间大小，单位GB，默认值16。该参数适用于Atlas A3系列产品的HCCS场景和Ascend 950PR&950DT系列产品的UB Memory场景。Atlas A3系列产品的HCCS场景下，取值范围：\[1, 当前环境中允许分配的物理内存最大值\]。Ascend 950PR&950DT系列产品的UB Memory场景下，配置值必须大于0，换算后的字节数不得超过设备总HBM容量，并须满足运行时内存分配粒度的对齐要求；该参数配置的是虚拟地址空间容量，不代表实际分配的物理内存大小。Ascend 950PR&950DT系列产品的URMA场景使用已申请的Device内存注册对称内存窗口，不依赖该参数配置预留的对称内存大小。
+- **hcclSymWinMaxMemSizePerRank**：用于配置当前通信域中每个rank预留的对称虚拟地址空间大小，单位GB，默认值16。该参数适用于如下场景：
+  - Atlas A3系列产品的HCCS场景下，取值范围：\[1, 当前环境中允许分配的物理内存最大值\]。
+  <!-- npu="960,950" id27 -->
+  - 以下产品的UB Memory场景，配置值必须大于0，换算后的字节数不得超过设备总HBM容量，并须满足运行时内存分配粒度的对齐要求；该参数配置的是虚拟地址空间容量，不代表实际分配的物理内存大小：
+    <!-- npu="960" id28 -->
+    - Ascend 960DT系列产品
+    <!-- end id28 -->
+    <!-- npu="950" id29 -->
+    - Ascend 950PR&950DT系列产品
+    <!-- end id29 -->
+  <!-- end id27 -->
+  <!-- npu="960,950" id30 -->
+  - 以下产品的URMA场景，使用已申请的Device内存注册对称内存窗口，不依赖该参数配置预留的对称内存大小：
+    <!-- npu="960" id31 -->
+    - Ascend 960DT系列产品
+    <!-- end id31 -->
+    <!-- npu="950" id32 -->
+    - Ascend 950PR&950DT系列产品
+    <!-- end id32 -->
+  <!-- end id30 -->
 
-- **hcclChannelSqDepth**：用于配置通信发送队列（SQ）深度，目前仅支持Ascend 950PR&950DT系列产品，且仅在AIV展开模式和UB_CTP、UB_RTP、UBoE协议下可配置。配置值会向上调整为最近的2的整数次幂，调整后的有效取值范围为[16, 设备的max_jfs_depth]。其余场景下保持为无效值。当hcclChannelSqDepth与hcclChannelScqDepth同时配置时，hcclChannelScqDepth不得小于hcclChannelSqDepth（HOST、AIV场景），否则通道创建返回HCCL_E_PARA。
+- **hcclChannelSqDepth**：用于配置通信发送队列（SQ）深度。
 
-- **hcclChannelScqDepth**：用于配置通信发送完成队列（SCQ）深度，目前仅支持Ascend 950PR&950DT系列产品，且仅在AIV展开模式和UB_CTP、UB_RTP、UBoE协议下可配置。配置值会向上调整为最近的2的整数次幂，调整后的有效取值范围为[64, 32768]。独占队列未配置该字段时，默认深度为32768。共享jetty模式会校验配置的深度，实际深度由共享队列决定。在不支持配置该字段的场景中，该字段不生效。当hcclChannelSqDepth与hcclChannelScqDepth同时配置时，hcclChannelScqDepth不得小于hcclChannelSqDepth（HOST、AIV场景），否则通道创建返回HCCL_E_PARA。
+  <!-- npu="960,950" id33 -->
+  - 仅在AIV展开模式和UB_CTP、UB_RTP、UBoE协议下可配置。配置值会向上调整为最近的2的整数次幂，调整后的有效取值范围为[16, 设备的max_jfs_depth]。其余场景下保持为无效值。当hcclChannelSqDepth与hcclChannelScqDepth同时配置时，hcclChannelScqDepth不得小于hcclChannelSqDepth（HOST、AIV场景），否则通道创建返回HCCL_E_PARA。
+  - 如上约束仅适用于如下产品：
 
-- **hcclUseNetLayer**：配置通信域允许使用的Net Layer，仅支持Ascend 950PR&950DT系列产品。V13新增字段，默认为空字符串（未配置），旧版本配置不读取此字段。容量为32字节，包含字符串结束符，表达式最多31字节。
+    <!-- npu="960" id34 -->
+    - Ascend 960DT系列产品
+    <!-- end id34 -->
+    <!-- npu="950" id35 -->
+    - Ascend 950PR&950DT系列产品
+    <!-- end id35 -->
 
+  <!-- end id33 -->
+
+- **hcclChannelScqDepth**：用于配置通信发送完成队列（SCQ）深度。
+
+  <!-- npu="960,950" id36 -->
+  - 仅在AIV展开模式和UB_CTP、UB_RTP、UBoE协议下可配置。配置值会向上调整为最近的2的整数次幂，调整后的有效取值范围为[64, 32768]。独占队列未配置该字段时，默认深度为32768。共享jetty模式会校验配置的深度，实际深度由共享队列决定。在不支持配置该字段的场景中，该字段不生效。当hcclChannelSqDepth与hcclChannelScqDepth同时配置时，hcclChannelScqDepth不得小于hcclChannelSqDepth（HOST、AIV场景），否则通道创建返回HCCL_E_PARA。
+  - 如上约束仅适用于如下产品：
+
+    <!-- npu="960" id37 -->
+    - Ascend 960DT系列产品
+    <!-- end id37 -->
+    <!-- npu="950" id38 -->
+    - Ascend 950PR&950DT系列产品
+    <!-- end id38 -->
+
+  <!-- end id36 -->
+
+- **hcclUseNetLayer**：配置通信域允许使用的Net Layer。
+
+  V13新增字段，默认为空字符串（未配置），旧版本配置不读取此字段。容量为32字节，包含字符串结束符，表达式最多31字节。
+
+  <!-- npu="960,950" id39 -->
   **注意事项：**
 
   - 支持层号`0`～`7`，使用英文逗号分隔，例如`2`、`0,2`；`not(0)`表示排除第0层，保留其他候选层。允许重复层号和标记间的ASCII空白，不支持中文标点、范围或嵌套表达式；列表顺序不表示优先级。
@@ -420,6 +509,17 @@ typedef struct HcclCommConfigDef {
   - 子域参数为空时继承父域允许范围与子域候选层的交集；显式配置只能收窄该范围，不重新读取环境变量。若父域已按逻辑超节点ID拆分，子域继承父域分组，显式选层请求通过语法校验后会被忽略，并打印`WARNING`。
   - 支持RootInfo、ClusterInfo/RankTable建域及子域创建。InitAll、Scalable暂不支持显式选层，合法显式配置返回`HCCL_E_NOT_SUPPORT`，环境变量配置同样受此限制。
   - 配置在初始化时生效，不支持动态修改。环境变量首次成功解析后在进程内复用，包括未配置状态。显式选层生效时，同域各rank的有效层集合须一致。所选层无法满足算子要求时，由后续匹配、选路或执行报错，不回退到禁用层。
+
+  - 如上配置仅适用于如下产品：
+
+    <!-- npu="960" id40 -->
+    - Ascend 960DT系列产品
+    <!-- end id40 -->
+    <!-- npu="950" id41 -->
+    - Ascend 950PR&950DT系列产品
+    <!-- end id41 -->
+
+  <!-- end id39 -->
 
 ## 配置优先级说明
 

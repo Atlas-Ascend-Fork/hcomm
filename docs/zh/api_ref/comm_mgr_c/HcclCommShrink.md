@@ -5,21 +5,24 @@
 
 ## 产品支持情况
 
-<!-- npu="950" id1 -->
-- Ascend 950PR&950DT系列产品：支持
+<!-- npu="960" id1 -->
+- Ascend 960DT系列产品：支持
 <!-- end id1 -->
-<!-- npu="A3" id2 -->
-- Atlas A3系列产品：不支持
+<!-- npu="950" id2 -->
+- Ascend 950PR&950DT系列产品：支持
 <!-- end id2 -->
-<!-- npu="910b" id3 -->
-- Atlas A2系列产品：不支持
+<!-- npu="A3" id3 -->
+- Atlas A3系列产品：不支持
 <!-- end id3 -->
-<!-- npu="310p" id4 -->
-- Atlas推理系列产品：不支持
+<!-- npu="910b" id4 -->
+- Atlas A2系列产品：不支持
 <!-- end id4 -->
-<!-- npu="910" id5 -->
-- Atlas训练系列产品：不支持
+<!-- npu="310p" id5 -->
+- Atlas推理系列产品：不支持
 <!-- end id5 -->
+<!-- npu="910" id6 -->
+- Atlas训练系列产品：不支持
+<!-- end id6 -->
 
 ## 功能说明
 
@@ -64,7 +67,6 @@ HcclResult HcclCommShrink(
 
 ## 约束说明
 
-- 仅支持Ascend 950PR&950DT系列产品。
 - 仅支持由rootInfo方式创建的通信域。由[HcclCommInitClusterInfo](HcclCommInitClusterInfo.md)或[HcclCommInitClusterInfoConfig](HcclCommInitClusterInfoConfig.md)创建的通信域不支持缩容。
 - 子通信域暂不支持静态扩缩容。创建子通信域的接口请参见[HcclCreateSubCommConfig](HcclCreateSubCommConfig.md)。
 - 缩容前必须同步所有相关Stream，确保`comm`上没有在途集合通信、点对点通信或资源操作。

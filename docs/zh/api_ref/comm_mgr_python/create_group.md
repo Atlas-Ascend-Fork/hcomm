@@ -2,21 +2,24 @@
 
 ## 产品支持情况
 
-<!-- npu="950" id1 -->
-- Ascend 950PR&950DT系列产品：支持
+<!-- npu="960" id1 -->
+- Ascend 960DT系列产品：支持
 <!-- end id1 -->
-<!-- npu="A3" id2 -->
-- Atlas A3系列产品：支持
+<!-- npu="950" id2 -->
+- Ascend 950PR&950DT系列产品：支持
 <!-- end id2 -->
-<!-- npu="910b" id3 -->
-- Atlas A2系列产品：支持
+<!-- npu="A3" id3 -->
+- Atlas A3系列产品：支持
 <!-- end id3 -->
-<!-- npu="310p" id4 -->
-- Atlas推理系列产品：支持
+<!-- npu="910b" id4 -->
+- Atlas A2系列产品：支持
 <!-- end id4 -->
-<!-- npu="910" id5 -->
-- Atlas训练系列产品：支持
+<!-- npu="310p" id5 -->
+- Atlas推理系列产品：支持
 <!-- end id5 -->
+<!-- npu="910" id6 -->
+- Atlas训练系列产品：支持
+<!-- end id6 -->
 
 ## 功能说明
 
@@ -53,11 +56,11 @@ def create_group(group, rank_num, rank_ids)
 - 调用该接口的rank必须在当前接口入参group定义的范围内，不在此范围内的rank调用该接口会失败。
 - 针对rank_ids参数，在不同单板类型上，有不同的限制。
 
-  <!-- npu="A3" id8 -->
+  <!-- npu="A3" id7 -->
   **针对Atlas A3系列产品**：建议每个超节点中的Server数量一致，每个Server中的rank数量一致，若不一致，会造成性能劣化。
-  <!-- end id8 -->
+  <!-- end id7 -->
 
-  <!-- npu="910b" id9 -->
+  <!-- npu="910b" id8 -->
   **针对Atlas A2系列产品：**
   - 对于Server单机场景，rank_ids无限制条件。
   - 对于Server集群场景，rank_ids需满足如下条件：
@@ -81,9 +84,9 @@ def create_group(group, rank_num, rank_ids)
     rank_ids=[1,2,9,10,17,18]
 
     rank_ids=[4,5,6,7,12,13,14,15,20,21,22,23]
-  <!-- end id9 -->
+  <!-- end id8 -->
 
-  <!-- npu="910" id6 -->
+  <!-- npu="910" id9 -->
   **针对Atlas训练系列产品：**
   - 对于Server单机场景，rank_ids需满足如下条件：
 
@@ -109,10 +112,10 @@ def create_group(group, rank_num, rank_ids)
        rank_ids=[1,2,9,10,17,18]
 
        rank_ids=[4,5,6,7,12,13,14,15,20,21,22,23]
-  <!-- end id6 -->
-  <!-- npu="310p" id7 -->
+  <!-- end id9 -->
+  <!-- npu="310p" id10 -->
   **针对Atlas 300I Duo 推理卡**：仅支持Server单机场景，rank_ids无限制条件。
-  <!-- end id7 -->
+  <!-- end id10 -->
 
   补充说明：建议rank_ids按照Device物理连接顺序进行排序，即将物理连接上较近的device编排在一起。例如，若device_ip按照物理连接从小到大设置，则rank_ids也建议按照从小到大的顺序设置。
 

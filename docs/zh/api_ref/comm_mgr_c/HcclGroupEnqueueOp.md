@@ -2,21 +2,24 @@
 
 ## 产品支持情况
 
-<!-- npu="950" id1 -->
-- Ascend 950PR&950DT系列产品：支持
+<!-- npu="960" id1 -->
+- Ascend 960DT系列产品：支持
 <!-- end id1 -->
-<!-- npu="A3" id2 -->
-- Atlas A3系列产品：不支持
+<!-- npu="950" id2 -->
+- Ascend 950PR&950DT系列产品：支持
 <!-- end id2 -->
-<!-- npu="910b" id3 -->
-- Atlas A2系列产品：不支持
+<!-- npu="A3" id3 -->
+- Atlas A3系列产品：不支持
 <!-- end id3 -->
-<!-- npu="310p" id4 -->
-- Atlas推理系列产品：不支持
+<!-- npu="910b" id4 -->
+- Atlas A2系列产品：不支持
 <!-- end id4 -->
-<!-- npu="910" id5 -->
-- Atlas训练系列产品：不支持
+<!-- npu="310p" id5 -->
+- Atlas推理系列产品：不支持
 <!-- end id5 -->
+<!-- npu="910" id6 -->
+- Atlas训练系列产品：不支持
+<!-- end id6 -->
 
 ## 功能说明
 
@@ -51,7 +54,7 @@ HcclResult HcclGroupEnqueueOp(HcclComm comm, const HcclOpDesc* opDesc, aclrtStre
 
 - 须在HcclGroupStart与HcclGroupEnd之间调用，group未开启时入队失败。
 - opDesc的p2p.cmdType仅支持HCCL_CMD_SEND和HCCL_CMD_RECEIVE，类型定义请参见[HcclCMDType](./data_type_definition/HcclCMDType.md)。
-- 仅支持V2通信域（Ascend 950PR&950DT系列），非V2通信域返回HCCL_E_PTR。
+- 仅支持V2通信域，非V2通信域返回HCCL_E_PTR。
 - group内入队的算子任务总数上限为2048（跨通信域累计），超出后返回HCCL_E_INTERNAL。
 - func的签名须为`HcclResult (*)(HcclSendRecvItem* sendRecvInfo, uint32_t itemNum, HcclComm comm, aclrtStream stream)`。
 - 同一通信域内多次入队传入的func须为同一函数，否则HcclGroupEnd批量执行时返回HCCL_E_PARA。

@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id9 -->
+- Ascend 960DT系列产品：支持
+<!-- end id9 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -47,6 +50,12 @@ HcclResult HcclThreadAcquire(HcclComm comm, CommEngine engine, uint32_t threadNu
 1. 返回的通信线程与同步资源由库内管理，调用者严禁释放。
 
 2. 当前各产品形态支持的CommEngine范围：
+
+   <!-- npu="960" id10 -->
+   - Ascend 960DT系列产品：
+     - COMM_ENGINE_CPU_TS
+     - COMM_ENGINE_AICPU_TS
+   <!-- end id10 -->
 
    <!-- npu="950" id6 -->
    - Ascend 950PR&950DT系列产品：

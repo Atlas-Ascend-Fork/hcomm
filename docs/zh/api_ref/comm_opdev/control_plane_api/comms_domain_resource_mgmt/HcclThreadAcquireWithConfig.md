@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id10 -->
+- Ascend 960DT系列产品：支持
+<!-- end id10 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -38,7 +41,7 @@ HcclResult HcclThreadAcquireWithConfig(HcclComm comm, CommEngine engine, uint32_
 | comm | 输入 | 通信域句柄。<br>HcclComm类型的定义可参见[HcclComm](../../../comm_mgr_c/data_type_definition/HcclComm.md)。 |
 | engine | 输入 | 通信引擎类型。<br>CommEngine类型的定义可参见[CommEngine](../../datatype_definition/CommEngine.md)。 |
 | threadNum | 输入 | 通信线程数量。 |
-| type | 输入 | 线程类型，支持THREAD_TYPE_TS与THREAD_TYPE_CPU（Host CPU线程仅支持在Ascend 950PR&950DT系列产品上申请）。<br>ThreadType类型的定义可参见[ThreadType](../../datatype_definition/ThreadType.md)。 |
+| type | 输入 | 线程类型，支持THREAD_TYPE_TS与THREAD_TYPE_CPU（Host CPU线程仅支持在Ascend 950PR&950DT系列产品和Ascend 960DT系列产品上申请）。<br>ThreadType类型的定义可参见[ThreadType](../../datatype_definition/ThreadType.md)。 |
 | config | 输入 | 线程配置信息数组，数组长度须与threadNum一致。调用前须使用[ThreadConfigInit](./ThreadConfigInit.md)接口进行参数初始化。 <br>ThreadConfig类型的定义可参见[ThreadConfig](../../datatype_definition/ThreadConfig.md)。|
 | threads | 输出 | 返回的通信线程句柄。需传入threadNum大小的ThreadHandle类型数组；Host CPU线程的句柄可直接作为kernel参数下发至Device侧使用。<br>ThreadHandle类型的定义可参见[ThreadHandle](../../datatype_definition/ThreadHandle.md)。 |
 
@@ -51,6 +54,12 @@ HcclResult HcclThreadAcquireWithConfig(HcclComm comm, CommEngine engine, uint32_
 1. 返回的通信线程与同步资源由库内管理，调用者严禁释放。
 
 2. 当前各产品形态支持的CommEngine范围：
+
+   <!-- npu="960" id11 -->
+   - Ascend 960DT系列产品：
+     - COMM_ENGINE_CPU
+     - COMM_ENGINE_AICPU
+   <!-- end id11 -->
 
    <!-- npu="950" id6 -->
    - Ascend 950PR&950DT系列产品：
@@ -80,11 +89,17 @@ HcclResult HcclThreadAcquireWithConfig(HcclComm comm, CommEngine engine, uint32_
 
 6. 同一通信域内后续申请携带的notifyNumPerThread大于线程当前Notify数量时触发扩容，Notify容量只增不减。
 
-<!-- npu="950" id9 -->
-7. Host CPU线程（`type = THREAD_TYPE_CPU`）仅支持在Ascend 950PR&950DT系列产品上申请，且须使用`COMM_ENGINE_AICPU`引擎；以`COMM_ENGINE_CPU`搭配该类型申请将返回`HCCL_E_PARA`。
+   <!-- npu="960,950" id9 -->
+7. Host CPU线程（`type = THREAD_TYPE_CPU`）仅支持在如下产品上申请，且须使用`COMM_ENGINE_AICPU`引擎；以`COMM_ENGINE_CPU`搭配该类型申请将返回`HCCL_E_PARA`：
+   <!-- npu="960" id12 -->
+   - Ascend 960DT系列产品
+   <!-- end id12 -->
+   <!-- npu="950" id13 -->
+   - Ascend 950PR&950DT系列产品
+   <!-- end id13 -->
 8. Host CPU线程上的数据面任务由Host侧按提交顺序执行，须由单一编排kernel顺序提交；任务执行失败后该线程停止执行后续已提交任务，错误经任务异常机制上报。
 9. Host CPU线程扩容后其Notify状态整体清零，应在该线程无在途任务时扩容。
-<!-- end id9 -->
+   <!-- end id9 -->
 
 ## 调用示例
 

@@ -2,33 +2,42 @@
 
 ## 产品支持情况
 
-<!-- npu="950" id1 -->
-- Ascend 950PR&950DT系列产品：支持
+<!-- npu="960" id1 -->
+- Ascend 960DT系列产品：支持
 <!-- end id1 -->
-<!-- npu="A3" id2 -->
-- Atlas A3系列产品：不支持
+<!-- npu="950" id2 -->
+- Ascend 950PR&950DT系列产品：支持
 <!-- end id2 -->
-<!-- npu="910b" id3 -->
-- Atlas A2系列产品：不支持
+<!-- npu="A3" id3 -->
+- Atlas A3系列产品：不支持
 <!-- end id3 -->
-<!-- npu="310p" id4 -->
-- Atlas推理系列产品：不支持
+<!-- npu="910b" id4 -->
+- Atlas A2系列产品：不支持
 <!-- end id4 -->
-<!-- npu="910" id5 -->
-- Atlas训练系列产品：不支持
+<!-- npu="310p" id5 -->
+- Atlas推理系列产品：不支持
 <!-- end id5 -->
+<!-- npu="910" id6 -->
+- Atlas训练系列产品：不支持
+<!-- end id6 -->
 
 ## 功能说明
 
 根据对称内存窗口资源句柄、偏移和对端标识，在HOST侧获取对称内存窗口中对应的对端Device地址指针。
 
-<!-- npu="950" id8 -->
-针对Ascend 950PR&950DT系列产品的UB Memory场景，对端标识为LSA WorldTeam的member ID，接口返回该LSA成员在对称VA空间中的Device地址。本接口在HOST侧调用。URMA场景不支持本接口，应使用[HcclSymWinGetRemoteAddr](HcclSymWinGetRemoteAddr.md)获取远端地址。
+<!-- npu="960,950" id7 -->
+针对如下产品，在UB Memory场景下，对端标识为LSA WorldTeam的member ID，接口返回该LSA成员在对称VA空间中的Device地址。本接口在HOST侧调用。URMA场景不支持本接口，应使用[HcclSymWinGetRemoteAddr](HcclSymWinGetRemoteAddr.md)获取远端地址：
+<!-- npu="960" id8 -->
+- Ascend 960DT系列产品
 <!-- end id8 -->
+<!-- npu="950" id9 -->
+- Ascend 950PR&950DT系列产品
+<!-- end id9 -->
+<!-- end id7 -->
 
-<!-- npu="A3" id6 -->
+<!-- npu="A3" id10 -->
 针对Atlas A3系列产品，对称内存窗口未绑定UB Memory布局，本接口返回HCCL_E_NOT_SUPPORT并将*ptr置为nullptr，此时应改用[HcclSymWinGetPeerPointer](HcclSymWinGetPeerPointer.md)获取地址。
-<!-- end id6 -->
+<!-- end id10 -->
 
 ## 函数原型
 
@@ -59,11 +68,18 @@ HcclResult HcclSymWinGetPeerDevicePointer(HcclCommSymWindow winHandle, size_t of
 
 ## 约束说明
 
-<!-- npu="950" id9 -->
-- 针对Ascend 950PR&950DT系列产品，UB Memory场景支持，URMA场景不支持，输入的peerMemberId必须是LSA WorldTeam的member ID。
-- UB Memory场景会在运行时校验member ID，超出`[0, lsaTeamSize)`时返回`HCCL_E_PARA`。
-- UB Memory场景会在运行时校验offset，超出`[0, 窗口用户size)`时返回`HCCL_E_PARA`。
-<!-- end id9 -->
+<!-- npu="960,950" id11 -->
+- UB Memory场景会在运行时校验输入参数：
+  - member ID超出`[0, lsaTeamSize)`时返回`HCCL_E_PARA`。
+  - offset超出`[0, 窗口用户size)`时返回`HCCL_E_PARA`。
+- 上述约束仅适用于如下产品：
+  <!-- npu="960" id12 -->
+  - Ascend 960DT系列产品
+  <!-- end id12 -->
+  <!-- npu="950" id13 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id13 -->
+<!-- end id11 -->
 - 该接口在HOST侧调用，返回对端Device地址。
 - 本接口符号由`libhcomm.so`提供；Release构建下仅由HOST侧版本脚本`src/legacy/ascend910/framework/hcomm.map`导出，非Release构建不挂载该脚本。设备侧库`libccl_kernel.so`与`libaicpu_custom.so`不导出该符号。调用方应链接`libhcomm.so`，或通过`dlsym`从`libhcomm.so`加载本接口符号，不得从设备侧库中查找。
 - 接口失败时*ptr一定为nullptr，调用方不得沿用上一次查询得到的地址。
