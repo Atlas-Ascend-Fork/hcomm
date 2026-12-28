@@ -198,7 +198,6 @@ target_include_directories(hccd PRIVATE
     ${HCOMM_DIR}/src/legacy/ascend950/framework/entrance
     ${HCOMM_DIR}/src/legacy/ascend950/framework/entrance/hcom
     ${HCOMM_DIR}/src/legacy/ascend950/framework/entrance/hcom_comm
-    ${HCOMM_DIR}/src/legacy/ascend950/framework/entrance/one_sided_service
     ${HCOMM_DIR}/src/legacy/ascend950/framework/entrance/op_base
     ${HCOMM_DIR}/src/legacy/ascend950/framework/env_config
     ${HCOMM_DIR}/src/legacy/ascend950/framework/fault_recovery

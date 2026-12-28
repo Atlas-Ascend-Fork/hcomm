@@ -20,24 +20,6 @@
 #include "adapter_rts_common.h"
 #include "global_mem_manager.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-HcclResult __attribute__((weak))
-HcclRegisterMemV2(HcclComm comm, u32 remoteRank, int type, void* addr, u64 size, HcclMemDesc* desc);
-HcclResult __attribute__((weak)) HcclDeregisterMemV2(HcclComm comm, HcclMemDesc* desc);
-HcclResult __attribute__((weak)) HcclExchangeMemDescV2(
-    HcclComm comm, u32 remoteRank, HcclMemDescs* local, int timeout, HcclMemDescs* remote, u32* actualNum);
-HcclResult __attribute__((weak)) HcclEnableMemAccessV2(HcclComm comm, HcclMemDesc* remoteMemDesc, HcclMem* remoteMem);
-HcclResult __attribute__((weak)) HcclDisableMemAccessV2(HcclComm comm, HcclMemDesc* remoteMemDesc);
-HcclResult __attribute__((weak))
-HcclBatchPutV2(HcclComm comm, u32 remoteRank, HcclOneSideOpDesc* desc, u32 descNum, rtStream_t stream);
-HcclResult __attribute__((weak))
-HcclBatchGetV2(HcclComm comm, u32 remoteRank, HcclOneSideOpDesc* desc, u32 descNum, rtStream_t stream);
-#ifdef __cplusplus
-}
-#endif
-
 using namespace hccl;
 using namespace std;
 
@@ -160,11 +142,8 @@ HcclResult HcclRegisterMem(HcclComm comm, u32 remoteRank, int type, void* addr, 
         std::vector<std::string>({"HcclRegisterMem", "nullptr", "memory description", "non-null pointer"}));
     CHK_PTR_NULL(desc);
     HCCLV2_FUNC_RUN([&]() -> HcclResult {
-        hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
-        HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclRegisterMemV2(commV2, remoteRank, type, addr, size, desc));
-        return HCCL_SUCCESS;
+        HCCL_ERROR("[HcclRegisterMem] is not support on this version");
+        return HCCL_E_NOT_SUPPORT;
     }());
     u32 localRank = INVALID_VALUE_RANKID;
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
@@ -234,11 +213,8 @@ HcclResult HcclDeregisterMem(HcclComm comm, HcclMemDesc* desc)
         std::vector<std::string>({"HcclDeregisterMem", "nullptr", "memory description", "non-null pointer"}));
     CHK_PTR_NULL(desc);
     HCCLV2_FUNC_RUN([&]() -> HcclResult {
-        hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
-        HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclDeregisterMemV2(commV2, desc));
-        return HCCL_SUCCESS;
+        HCCL_ERROR("[HcclDeregisterMem] is not support on this version");
+        return HCCL_E_NOT_SUPPORT;
     }());
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     std::string commIdentifier = hcclComm->GetIdentifier();
@@ -290,11 +266,8 @@ HcclResult HcclExchangeMemDesc(
             LOG_KEYWORDS_TASK_EXEC.c_str(), LOG_KEYWORDS_INVALID_ARGUMENT.c_str(), timeout),
         HCCL_E_PARA);
     HCCLV2_FUNC_RUN([&]() -> HcclResult {
-        hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
-        HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclExchangeMemDescV2(commV2, remoteRank, local, timeout, remote, actualNum));
-        return HCCL_SUCCESS;
+        HCCL_ERROR("[HcclExchangeMemDesc] is not support on this version");
+        return HCCL_E_NOT_SUPPORT;
     }());
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     std::string commIdentifier = hcclComm->GetIdentifier();
@@ -343,11 +316,8 @@ HcclResult HcclEnableMemAccess(HcclComm comm, HcclMemDesc* remoteMemDesc, CommMe
         std::vector<std::string>({"HcclEnableMemAccess", "nullptr", "remoteMem Param error", "non-null pointer"}));
     CHK_PTR_NULL(remoteMem);
     HCCLV2_FUNC_RUN([&]() -> HcclResult {
-        hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
-        HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclEnableMemAccessV2(commV2, remoteMemDesc, reinterpret_cast<HcclMem*>(remoteMem)));
-        return HCCL_SUCCESS;
+        HCCL_ERROR("[HcclEnableMemAccess] is not support on this version");
+        return HCCL_E_NOT_SUPPORT;
     }());
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     std::string commIdentifier = hcclComm->GetIdentifier();
@@ -379,11 +349,8 @@ HcclResult HcclDisableMemAccess(HcclComm comm, HcclMemDesc* remoteMemDesc)
         std::vector<std::string>({"HcclEnableMemAccess", "nullptr", "remote memory description", "non-null pointer"}));
     CHK_PTR_NULL(remoteMemDesc);
     HCCLV2_FUNC_RUN([&]() -> HcclResult {
-        hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
-        HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclDisableMemAccessV2(commV2, remoteMemDesc));
-        return HCCL_SUCCESS;
+        HCCL_ERROR("[HcclDisableMemAccess] is not support on this version");
+        return HCCL_E_NOT_SUPPORT;
     }());
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     std::string commIdentifier = hcclComm->GetIdentifier();
@@ -456,12 +423,8 @@ HcclResult HcclBatchPut(HcclComm comm, u32 remoteRank, HcclOneSideOpDesc* desc, 
 {
     EXCEPTION_HANDLE_BEGIN
     HCCLV2_FUNC_RUN([&]() -> HcclResult {
-        CHK_PTR_NULL(comm);
-        hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
-        HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclBatchPutV2(commV2, remoteRank, desc, descNum, stream));
-        return HCCL_SUCCESS;
+        HCCL_ERROR("[HcclBatchPut] is not support on this version");
+        return HCCL_E_NOT_SUPPORT;
     }());
     HcclOneSidedSetIfProfile();
     HcclUs startut = TIME_NOW();
@@ -499,12 +462,8 @@ HcclResult HcclBatchGet(HcclComm comm, u32 remoteRank, HcclOneSideOpDesc* desc, 
 {
     EXCEPTION_HANDLE_BEGIN
     HCCLV2_FUNC_RUN([&]() -> HcclResult {
-        CHK_PTR_NULL(comm);
-        hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
-        HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclBatchGetV2(commV2, remoteRank, desc, descNum, stream));
-        return HCCL_SUCCESS;
+        HCCL_ERROR("[HcclBatchGet] is not support on this version");
+        return HCCL_E_NOT_SUPPORT;
     }());
     HcclOneSidedSetIfProfile();
     HcclUs startut = TIME_NOW();

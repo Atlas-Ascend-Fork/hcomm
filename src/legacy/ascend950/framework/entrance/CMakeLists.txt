@@ -11,7 +11,6 @@
 add_subdirectory(hcom)
 add_subdirectory(hcom_comm)
 add_subdirectory(op_base)
-add_subdirectory(one_sided_service)
 
 if(TARGET hccl_v2)
     target_sources(hccl_v2 PRIVATE

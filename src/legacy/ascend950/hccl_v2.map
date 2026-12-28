@@ -20,8 +20,6 @@ global:
     HcclAlltoAllVCV2;
     HcclAlltoAllVV2;
     HcclBarrierV2;
-    HcclBatchGetV2;
-    HcclBatchPutV2;
     HcclBatchSendRecvV2;
     HcclBroadcastV2;
     HcclCommActivateCommMemoryV2;
@@ -47,15 +45,11 @@ global:
     HcclCommUnsetMemoryRangeV2;
     HcclCommWorkingDevNicSetV2;
     HcclCreateSubCommConfigV2;
-    HcclDeregisterMemV2;
     HcclDevMemAcquireV2;
-    HcclDisableMemAccessV2;
     HcclDlclose;
     HcclDlopen;
     HcclDlsym;
     HcclDpuTaskexpShmemRestore;
-    HcclEnableMemAccessV2;
-    HcclExchangeMemDescV2;
     HcclFreeOpArgsV2;
     HcclGetAicpuOpStreamAndNotifyV2;
     HcclGetAlgExecParamV2;
@@ -98,7 +92,6 @@ global:
     HcclReduceScatterV2;
     HcclReduceScatterVV2;
     HcclReduceV2;
-    HcclRegisterMemV2;
     HcclScatterV2;
     HcclSendV2;
     HcclSetConfigV2;
