@@ -1,6 +1,6 @@
 # LoopGroup
 
-<!-- md-trans-meta sourceCommit=ae8853368d7d40349ca3d85c71c85b4c03169bf6 translatedAt=2026-09-28T08:04:06.890Z pushedAt=2026-09-30T06:46:42.938Z -->
+<!-- md-trans-meta sourceCommit=403a1edf6c48521080943088ceffb65bb7d046fa translatedAt=2026-12-07T11:56:20.921Z pushedAt=2026-12-18T03:12:45.371Z nl=2 -->
 
 ## Supported Products
 
@@ -61,7 +61,7 @@ public:
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| **parallelCfg** | Input | Parallel configuration variable, which determines the parallel parameters at runtime. This parameter contains 64 bits, where [47:41] indicates the number of loop instructions contained in the loop group, [54:48] indicates the loop offset at which the loop instructions contained in the loop group start automatic loop unrolling, and [61:55] indicates the number of times the loop needs to be unrolled. For example, X[47:41]=4 indicates that the program contains 4 loop instructions, Xn[54:48]=1 indicates that unrolling starts from the loop numbered 1, and Xn[61:55]=3 indicates that loop1, loop2, and loop3 are each copied and unrolled 3 times, while loop0 is not copied. After unrolling, the total number of loops is 4 + (4-1) * 3 = 13. |
+| parallelCfg | Input | Parallel configuration variable that determines parallel parameters at runtime. This parameter contains 64 bits, where [47:41] indicates the number of loop instructions contained in the loop group, [54:48] indicates the loop offset at which the loop instructions contained in the loop group need to complete automatic loop unrolling, and [61:55] indicates the number of times the loop needs to be unrolled. Example: parallelCfg[47:41]=4 indicates that the program contains 4 loop instructions, parallelCfg[54:48]=1 indicates that unrolling starts from the loop numbered 1, and parallelCfg[61:55]=3 indicates that loop1, loop2, and loop3 are each copied and unrolled 3 times, while loop0 is not copied. After unrolling, the total number of loops is 4 + (4-1) × 3 = 13. |
 | **offsetCfg** | Input | Offset configuration variable, which determines the offset parameters at runtime. This parameter contains 64 bits, where [9:0] indicates the event resource offset used after the loop is unrolled, [20:10] indicates the CcuBuffer resource offset used after the loop is unrolled, and [52:21] indicates the address accumulation offset used by each data transfer instruction after the loop is unrolled. |
 | **maxLoopNum** | Input | Same as construction method 1. |
 | **loops** | Input | Same as construction method 1. |
@@ -86,7 +86,7 @@ When `ccu::LoopGroup` fails to be constructed, an exception is thrown (carrying 
 | --- | --- |
 | `maxLoopNum` is 0, or the runtime configuration variable for var-based construction is empty. | `CCU_E_PARA` |
 | The number of loops actually added exceeds `maxLoopNum` (insufficient LoopEngine pool capacity). | `CCU_E_PARA` |
-| Insufficient physical resources (XN/GSA/CKE/MS, etc.). | `CCU_E_UNAVAIL`, etc. |
+| Insufficient physical resources. | `CCU_E_UNAVAIL`, etc. |
 | Constructed inside a hardware Loop body or a Func body. | `CCU_E_INTERNAL` |
 
 ## Constraints
@@ -154,14 +154,14 @@ CcuResult CcuLoopAddDemoKernel(CcuKernelArg arg)
     // ========== LoopGroup variable-based ==========
     Variable varLoopParam1{}, varLoopParam2{}, varParallel{}, varOffset{};
 
-    // loopParam: ctxId[52:45] | gsaOffset[44:13] | iterNum[12:0]
-    varLoopParam1 = 0x0000000002000003ULL; // gsaOffset=4096, iterNum=3
-    varLoopParam2 = 0x0000000002000004ULL; // gsaOffset=4096, iterNum=4
+    // loopParam: ctxId[52:45] | addrOffset[44:13] | iterNum[12:0]
+    varLoopParam1 = 0x0000000002000003ULL; // addrOffset=4096, iterNum=3
+    varLoopParam2 = 0x0000000002000004ULL; // addrOffset=4096, iterNum=4
 
     // repeatNum=2, repeatLoopIndex=1, totalLoopNum=2
     varParallel = 0x0101040000000000ULL;
 
-    // gsaOffset=4096, msOffset=1, ckeOffset=1
+    // addrOffset=4096, ccuBufferOffset=1, eventOffset=1
     varOffset = 0x0000000200000401ULL;
 
     Func body1([&]() {

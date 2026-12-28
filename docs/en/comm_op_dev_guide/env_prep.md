@@ -1,10 +1,10 @@
 # Environment Setup
 
-<!-- md-trans-meta sourceCommit=f613c76cef5703d4701e6a9ab2fa1b4633784cff translatedAt=2026-08-11T06:56:33.407Z pushedAt=2026-08-20T11:39:14.555Z -->
+<!-- md-trans-meta sourceCommit=4a5976c86b3b379d6c13050dfb9f5bbfc211bb8b translatedAt=2026-12-07T11:06:20.310Z pushedAt=2026-12-18T03:16:17.630Z nl=2 -->
 
 1. Install the driver, firmware, and CANN software package.
 
-    The development and use of HCCL communication operators depend on the CANN software package. For detailed installation steps, see *[CANN Software Installation Guide](https://hiascend.com/en/document/redirect/CannCommunityInstSoftware)*.
+    The development and use of HCCL communication operators depend on the CANN software package. For detailed installation steps, see [CANN Software Installation](https://hiascend.com/document/redirect/CannCommunityInstSoftware).
 
 2. Set the environment variables.
 

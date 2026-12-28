@@ -1,6 +1,6 @@
 # Array
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:07:25.287Z pushedAt=2026-09-30T07:32:43.456Z -->
+<!-- md-trans-meta sourceCommit=403a1edf6c48521080943088ceffb65bb7d046fa translatedAt=2026-12-07T11:57:12.822Z pushedAt=2026-12-18T03:12:45.373Z nl=2 -->
 
 ## Supported Products
 
@@ -73,7 +73,7 @@ public:
 | --- | --- |
 | `Array<Variable> vars(n);` | Allocates `n` physically contiguous scalar register handles. |
 | `Array<Event> evts(n);` | Allocates `n` physically contiguous completion event unit handles. |
-| `Array<CcuBuffer> bufs(n);` | Allocates `n` physically contiguous MS handles. |
+| `Array<CcuBuffer> bufs(n);` | Allocates `n` physically contiguous CcuBuffer handles. |
 | `Array<Variable> vars(acqHandle, n);` | Binds the first `n` scalar registers reserved on the host side and does not allocate new scalar registers. |
 | `Array<Event> evts(acqHandle, n);` | Binds the first `n` completion event units reserved on the host side and does not allocate new completion event units. |
 
@@ -103,10 +103,10 @@ If construction fails, an exception is thrown, which is uniformly caught by [Hco
 - `Array(count)` and `Array(acqHandle, count)` with `count > 0` can be constructed only during the kernel registration phase.
 - The destructor does not release hardware resources. Do not save the `handle` value of an element outside the kernel, because the handle becomes invalid after translation is complete.
 - `Array<T>` specializes only the three types: `Variable/Event/CcuBuffer`. Instantiating it with other types fails at compilation time.
-- Multiple separately declared `Variable`/`Event`/`CcuBuffer` objects are not guaranteed to be physically contiguous, and cannot be used with APIs that require physically contiguous resources (such as batch `Load`/`Store` and multi-buffer `LocalReduce`).
+- Multiple separately declared `Variable`/`Event`/`CcuBuffer` objects are not guaranteed to be physically contiguous, and cannot be used with APIs that require physically contiguous resources (such as batch `Load`/`Store` and multi-CcuBuffer `LocalReduce`).
 
 > [!NOTE] Note
-> `Load`/`Store` performs a contiguity check on the variable array (returning `CCU_E_PARA` if it is not contiguous), whereas the multi-buffer overload of `LocalReduce` does not check whether the CcuBuffers are physically contiguous, so the caller must guarantee this. When multiple buffers are allocated without using `Array`, no error is reported immediately, but the runtime behavior is undefined.
+> `Load`/`Store` performs a contiguity check on the variable array (returning `CCU_E_PARA` if it is not contiguous), whereas the multi-CcuBuffer overload of `LocalReduce` does not check whether the CcuBuffers are physically contiguous, so the caller must guarantee this. When multiple CcuBuffers are allocated without using `Array`, no error is reported immediately, but the runtime behavior is undefined.
 
 - `Array(count)` only allocates virtual handles and always succeeds. If the resource pool cannot provide *N* contiguous physical resources, `CCU_E_UNAVAIL` is returned during the `HcommCcuKernelRegister` phase, rather than being thrown at construction time.
 - `Array(acqHandle, count)` validates the reserved handle and `count` when `count > 0`. If the parameters are invalid, an exception is thrown at construction time, and success is no longer guaranteed.
@@ -121,7 +121,7 @@ CcuResult MyKernel(CcuKernelArg arg) {
     Array<Variable> vArr(4);
     Load(0x80000000ULL, vArr, 4);    // Load four uint64_t values at a time.
 
-    // Allocate 4 physically contiguous CcuBuffers in batch for multi-buffer reduction.
+    // Batch-allocate four physically contiguous CcuBuffers for multi-CcuBuffer reduction.
     Array<CcuBuffer> bufs(4);
     Variable len;
     Event evt;

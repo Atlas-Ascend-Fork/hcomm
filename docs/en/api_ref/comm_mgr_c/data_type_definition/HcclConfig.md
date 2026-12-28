@@ -1,6 +1,6 @@
 # HcclConfig
 
-<!-- md-trans-meta sourceCommit=2b912e7d2b105735579276a63a51364890c56788 translatedAt=2026-09-28T06:35:47.323Z pushedAt=2026-09-28T08:21:08.556Z -->
+<!-- md-trans-meta sourceCommit=51516cfe5907ec49c2024f975145ceff7ebfcccb translatedAt=2026-12-07T11:02:21.198Z pushedAt=2026-12-18T03:12:45.272Z nl=2 -->
 
 ## Description
 
@@ -19,8 +19,8 @@ typedef enum {
 
 - **HCCL_DETERMINISTIC**: Whether to enable deterministic computation.
 
-  - **0**: Disables deterministic computation.
+  - **0**: Disables deterministic computation. For Ascend 950PR&950DT products, reduction communication operators still use deterministic computation.
   - **1**: Enables deterministic computation.
-  - **2**: Enables the order preservation function (supported only by Atlas A2 training products/Atlas A2 inference products).
+  - **2**: Enables the order-preserving function, supported on Ascend 950PR&950DT products, Atlas A3 products, and Atlas A2 products. For the operators supported by each product and usage constraints, see [HCCL_DETERMINISTIC](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_DETERMINISTIC.md).
 
 - **HCCL_CONFIG_RESERVED**: Reserved parameter.

@@ -1,6 +1,6 @@
 # HcclGroupStart
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:25:47.046Z pushedAt=2026-09-29T01:43:12.100Z -->
+<!-- md-trans-meta sourceCommit=94af7203e6f86bd6bf4d5f5472d4b5fa0925964c translatedAt=2026-12-07T11:18:20.088Z pushedAt=2026-12-18T03:12:45.302Z nl=2 -->
 
 ## Supported Products
 
@@ -24,11 +24,11 @@
 
 Starts a group call.
 
-Multiple functions called between **HcclGroupStart** and **HcclGroupEnd** are executed as a whole. A group call supports the following three scenarios:
+Multiple functions called between **HcclGroupStart** and **HcclGroupEnd** are supported as a group call in the following three scenarios:
 
 - Managing NPUs in a single process with multiple threads: supports calling the communicator management APIs [HcclCommInitClusterInfo](HcclCommInitClusterInfo.md), [HcclCommInitClusterInfoConfig](HcclCommInitClusterInfoConfig.md), [HcclCommInitRootInfo](HcclCommInitRootInfo.md), [HcclCommInitRootInfoConfig](HcclCommInitRootInfoConfig.md), and [HcclCommDestroy](HcclCommDestroy.md).
-- Merging multiple collective communication operations (not supported on Ascend 950PR&950DT products).
-- Merging multiple point-to-point communication operations.
+- Supports collective communication (not supported on Ascend 950PR&950DT products).
+- Supports point-to-point communication with merged processing.
 
 ## Function Prototype
 
@@ -48,8 +48,8 @@ None
 
 - The group call APIs can be used for communicator management only in a single-server environment.
 - Within a single group call, APIs for communicator management, collective communication, and point-to-point communication cannot be mixed.
-- When merging multiple point-to-point communication operations, the [HcclBatchSendRecv](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/api_ref/comm_op_interface/HcclBatchSendRecv.md) API is not supported.
-- When merging multiple collective communication operations, ensure that there are no dependencies between the collective communication operations.
+- When the group call API is used, the [HcclBatchSendRecv](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/api_ref/comm_op_interface/HcclBatchSendRecv.md) API is not supported.
+- When the group call API is used, ensure that there are no dependencies between collective communication operations.
 - **HcclGroupStart** must be used together with **HcclGroupEnd**, with **HcclGroupStart** called first and **HcclGroupEnd** called last.
 
 ## Example
@@ -59,7 +59,7 @@ None
     ```c
     HcclComm hccl_comms[devCount];
     HcclGroupStart();
-    for(int i = 0; i &lt; ndev; i++){
+    for(int i = 0; i < ndev; i++){
         //
             aclrtSetDevice(i);
             HcclCommInitRootInfo(devCount, &rootInfo, global_rank, &(hccl_comms[i]));
@@ -67,7 +67,7 @@ None
     HcclGroupEnd();
     ```
 
-- Example 2: Merging multiple collective communication operations
+- Example 2: collective communication example call
 
     ```c
     HcclGroupStart();
@@ -76,14 +76,14 @@ None
     HcclGroupEnd();
     ```
 
-- Example 3: Merging multiple point-to-point communication operations
+- Example 3: point-to-point communication example call
 
     ```c
     HcclGroupStart();
-    for(int i = 0; i &lt; devCount; i++){
+    for(int i = 0; i < devCount; i++){
         HCCLCHECK(HcclSend(sendBuf[i], count, HCCL_DATA_TYPE_FP32, i, hcclComm, stream));
         }
-    for(int i = 0; i &lt; devCount; i++){
+    for(int i = 0; i < devCount; i++){
         HCCLCHECK(HcclRecv(recvBuf[i], count, HCCL_DATA_TYPE_FP32, i, hcclComm, stream));
         }
     HcclGroupEnd();

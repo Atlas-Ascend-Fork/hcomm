@@ -1,6 +1,6 @@
 # HcclRankGraphGetEndpointInfo
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:41:07.977Z pushedAt=2026-09-30T02:44:10.120Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:44:41.290Z pushedAt=2026-12-18T03:12:45.348Z nl=2 -->
 
 ## Supported Products
 
@@ -47,7 +47,9 @@ HcclResult HcclRankGraphGetEndpointInfo(HcclComm comm, uint32_t rankId, const En
 
 ## Constraints
 
-None
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
+- Thread safety: On Ascend 950PR&950DT products, concurrent calls to this API from multiple threads within the same communicator are safe; Atlas A2 and Atlas A3 products do not support concurrent calls from multiple threads.
+- Communicator destruction (**HcclCommDestroy**) must not run concurrently with this API.
 
 ## Example
 

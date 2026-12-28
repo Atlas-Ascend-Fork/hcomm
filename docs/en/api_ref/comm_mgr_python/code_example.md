@@ -1,6 +1,6 @@
 # Sample Code
 
-<!-- md-trans-meta sourceCommit=7494246995d6d252dbb49e1c6304dffdf77e6d53 translatedAt=2026-09-28T06:42:33.881Z pushedAt=2026-09-29T02:33:47.803Z -->
+<!-- md-trans-meta sourceCommit=7a2917adc758727249c235b891941b0b3c0f0478 translatedAt=2026-12-07T11:21:15.784Z pushedAt=2026-12-18T03:12:45.306Z nl=2 -->
 
 This code example targets a TensorFlow 1.15 network and uses the default global communicator for communication.
 

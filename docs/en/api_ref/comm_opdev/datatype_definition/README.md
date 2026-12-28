@@ -1,6 +1,6 @@
 # Data Type Definitions
 
-<!-- md-trans-meta sourceCommit=d7dccb74e04a028e6531edec11eb2f6ccff0e9bf translatedAt=2026-09-28T09:02:31.609Z pushedAt=2026-10-08T06:28:18.358Z -->
+<!-- md-trans-meta sourceCommit=c8ca63249c3927ba5ccec53695fd683eea82e093 translatedAt=2026-12-07T12:25:30.224Z pushedAt=2026-12-18T03:12:45.419Z nl=2 -->
 
 - [CommTopo](CommTopo.md)
 - [CommLink](CommLink.md)
@@ -42,6 +42,7 @@
 - [HcommChannelDesc](HcommChannelDesc.md)
 - [HcommChannelConfig](HcommChannelConfig.md)
 - [HcommChannelConfigType](HcommChannelConfigType.md)
+- [HcommChannelStatus](HcommChannelStatus.md)
 - [HcclComm](../../comm_mgr_c/data_type_definition/HcclComm.md)
 - [HcclHeterogMode](HcclHeterogMode.md)
 - [HcclMemHandle](HcclMemHandle.md)
@@ -61,3 +62,5 @@
 - [CcuKernelArg](CcuKernelArg.md)
 - [HcommCcuResDescHandle](HcommCcuResDescHandle.md)
 - [HcommCcuResType](HcommCcuResType.md)
+- [HcommExceptionCallback](HcommExceptionCallback.md)
+- [HcommExceptionInfo](HcommExceptionInfo.md)

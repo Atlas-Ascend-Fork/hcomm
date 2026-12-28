@@ -1,6 +1,6 @@
 # CommAddr
 
-<!-- md-trans-meta sourceCommit=7494246995d6d252dbb49e1c6304dffdf77e6d53 translatedAt=2026-09-28T08:52:12.312Z pushedAt=2026-10-08T03:55:28.757Z -->
+<!-- md-trans-meta sourceCommit=6868a2fb0358ec7039983859babc22afccdaf727 translatedAt=2026-12-07T12:20:23.584Z pushedAt=2026-12-18T03:12:45.410Z nl=2 -->
 
 ## Description
 

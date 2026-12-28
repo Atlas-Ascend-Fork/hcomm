@@ -1,6 +1,6 @@
 # Communication Operator Development Guide
 
-<!-- md-trans-meta sourceCommit=ff80fe42f7f980cd3b8311a83eb85ab21677a6eb translatedAt=2026-09-24T07:12:58.481Z pushedAt=2026-10-08T08:31:03.167Z -->
+<!-- md-trans-meta sourceCommit=12b9da129198d6583e2fda3d2795475e54d8064e translatedAt=2026-12-07T11:06:32.524Z pushedAt=2026-12-18T03:16:17.631Z nl=2 -->
 
 - [Introduction](intro.md)
 - [Environment Setup](env_prep.md)
@@ -45,4 +45,4 @@
     - [Build and Deploy](./ccu_comm_op_dev/build_deploy.md)
 
 - [Testing in the NPU Environment](npu_test.md)
-- [Communication Operator Development APIs<a name="sub_menu"></a>](../api_ref/comm_opdev/README.md)
+- [Communication Operator Development API<a name="sub_menu" npu_parse_enabled="true"></a>](../api_ref/comm_opdev/README.md)

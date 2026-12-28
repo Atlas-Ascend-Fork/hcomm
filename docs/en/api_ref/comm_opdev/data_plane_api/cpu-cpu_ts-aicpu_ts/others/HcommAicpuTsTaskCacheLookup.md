@@ -1,6 +1,6 @@
 # HcommAicpuTsTaskCacheLookup
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:46:10.335Z pushedAt=2026-10-08T03:33:55.479Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T12:17:56.951Z pushedAt=2026-12-18T03:12:45.406Z nl=2 -->
 
 ## Supported Products
 
@@ -22,7 +22,7 @@
 
 ## Description
 
-Checks whether the operator expansion task corresponding to the specified tag is already cached in the AICPU Task Cache. This API is the entry API for using the AICPU Task Cache. Based on the lookup result, it determines whether to follow the cache hit path (calling **HcommAicpuTsTaskCacheExecute**) or the cache miss path (calling **HcommAicpuTsTaskCacheStart** and **HcommAicpuTsTaskCacheEnd**).
+Checks whether the operator expansion task corresponding to the specified tag is already cached in the AI CPU Task Cache. This API is the entry API for using the AI CPU Task Cache. Based on the lookup result, it determines whether to follow the cache hit path (calling **HcommAicpuTsTaskCacheExecute**) or the cache miss path (calling **HcommAicpuTsTaskCacheStart** and **HcommAicpuTsTaskCacheEnd**).
 
 ## Function Prototype
 

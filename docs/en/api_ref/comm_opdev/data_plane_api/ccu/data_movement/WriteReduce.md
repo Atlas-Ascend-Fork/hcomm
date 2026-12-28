@@ -1,6 +1,6 @@
 # WriteReduce
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:57:39.487Z pushedAt=2026-10-08T10:13:50.984Z -->
+<!-- md-trans-meta sourceCommit=403a1edf6c48521080943088ceffb65bb7d046fa translatedAt=2026-12-07T11:52:59.199Z pushedAt=2026-12-18T03:12:45.364Z nl=2 -->
 
 ## Supported Products
 
@@ -22,7 +22,7 @@
 
 ## Description
 
-Initiates a cross-rank write and in-place reduction on the remote end within a CCU kernel. Through the established `ChannelHandle`, this API sends the local HBM data to the remote end and merges it with the existing data in the remote HBM using the specified operator (`remote = reduce(remote, local, opType)`). When the hardware completes the operation, bit `mask` of `event` is automatically set to 1. This API is asynchronous.
+Initiates a cross-rank write and in-place reduction on the remote end within a CCU kernel. Through the established `ChannelHandle`, this API sends the local on-chip memory data to the remote end and merges it with the existing data in the remote on-chip memory using the specified operator (`remote = reduce(remote, local, opType)`). When the hardware completes the operation, bit `mask` of `event` is automatically set to **1**. This API is asynchronous.
 
 Note:
 
@@ -46,10 +46,10 @@ CcuResult WriteReduce(ChannelHandle ch, RemoteAddr remote, LocalAddr local,
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
 | ch | Input | Cross-rank channel handle (`ChannelHandle`). The die bound to the channel must belong to the same die as all channels in this kernel (uniformly verified in `HcommCcuKernelRegister`; for details, see the caution above). |
-| remote | Input | Target address of the remote HBM (`RemoteAddr`). The remote memory must have a valid initial value written before the call (written by the remote kernel); after the hardware completes, the content at this address is updated to the reduction result. |
-| local | Input | Source address of the local HBM (`LocalAddr`). |
+| remote | Input | Target address of the remote on-chip memory (`RemoteAddr`). The remote memory must have a valid initial value written before the call (written by the remote kernel); after the hardware completes, the content at this address is updated to the reduction result. |
+| local | Input | Source address of the local on-chip memory (`LocalAddr`). |
 | len | Input | Number of bytes to operate, of type `Variable` (variable length at runtime). |
-| dataType | Input | Data type. For values, see the `HcclDataType` enumeration. Only the following seven types are supported: `HCCL_DATA_TYPE_INT8`, `HCCL_DATA_TYPE_INT16`, `HCCL_DATA_TYPE_INT32`, `HCCL_DATA_TYPE_UINT32`, `HCCL_DATA_TYPE_FP16`, `HCCL_DATA_TYPE_FP32`, and `HCCL_DATA_TYPE_BFP16`. Other values are rejected and an exception is thrown (with an error code). |
+| dataType | Input | Data type. For values, see the `HcclDataType` enumeration. Only the following six types are supported: `HCCL_DATA_TYPE_UINT8`, `HCCL_DATA_TYPE_INT16`, `HCCL_DATA_TYPE_INT32`, `HCCL_DATA_TYPE_FP16`, `HCCL_DATA_TYPE_FP32`, and `HCCL_DATA_TYPE_BFP16`. Other values are rejected and an exception is thrown (with an error code). |
 | opType | Input | Reduction operator. For values, see the `HcclReduceOp` enumeration. Only `HCCL_REDUCE_SUM` (sum), `HCCL_REDUCE_MAX` (maximum), and `HCCL_REDUCE_MIN` (minimum) are supported. `HCCL_REDUCE_PROD` is not supported; passing it is rejected and an exception is thrown (with an error code). When the SUM operation is used, the sum result of low-precision input data is first promoted to a higher precision and then adjusted back to the same precision as the input data. |
 | event | Input | Completion event object. When the hardware reduction write completes, `event[mask]` is automatically set, and the downstream calls `EventWait(event, mask)` to wait. |
 | mask | Input | 16-bit event mask. The default value is `1` (that is, bit0). |

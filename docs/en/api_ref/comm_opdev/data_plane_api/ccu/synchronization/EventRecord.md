@@ -1,6 +1,6 @@
 # EventRecord
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:16:00.708Z pushedAt=2026-09-30T08:58:53.711Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T12:00:58.852Z pushedAt=2026-12-18T03:12:45.378Z nl=2 -->
 
 ## Supported Products
 
@@ -41,7 +41,7 @@ CcuResult EventRecord(Event e, uint16_t mask = 1);
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| e | Input | Local event object. When the `Event` class is constructed, a CKE virtual handle is allocated (physical resources are allocated in the `HcommCcuKernelRegister` phase), and no manual allocation is required. |
+| e | Input | Local event object. When the `Event` class is constructed, an event virtual handle is allocated (physical resources are allocated in the `HcommCcuKernelRegister` phase), and no manual allocation is required. |
 | mask | Input | 16-bit event mask that specifies the bit to be set. The default value is `1` (that is, bit0). Different bits of the same `Event` object are independent of each other and can carry multiple pairs. |
 
 ## Return Value

@@ -1,6 +1,6 @@
 # ThreadConfig
 
-<!-- md-trans-meta sourceCommit=4af10b8ce51fdf33b4182261887dbef8ef8acfcc translatedAt=2026-09-28T09:02:30.639Z pushedAt=2026-10-08T06:29:10.136Z -->
+<!-- md-trans-meta sourceCommit=a57bbb7c84cf7d78594ed8482fdf8407a1235e7a translatedAt=2026-12-07T12:25:58.085Z pushedAt=2026-12-18T03:12:45.420Z nl=2 -->
 
 ## Description
 
@@ -21,5 +21,5 @@ typedef struct {
 | Member | Description |
 | --- | --- |
 | header | ABI header containing version and other information. For the definition of the CommAbiHeader type, see [CommAbiHeader](CommAbiHeader.md). |
-| notifyNumPerThread | Number of synchronization resources (Notify) in each communication thread. The value ranges from 0 to 65535. Limited by the underlying Notify resource pool, the total number of synchronization resources of all threads in a communicator cannot exceed 65536. |
+| notifyNumPerThread | Quantity of synchronization resources (Notify) in each communication thread, ranging from 0 to 65535 (uint16 field width). The actual available quantity is determined by underlying resources (notify creation, device memory, etc.), and no software upper limit is imposed on the total quantity of synchronization resources across all threads in a communicator. |
 | reserved | Reserved field. |

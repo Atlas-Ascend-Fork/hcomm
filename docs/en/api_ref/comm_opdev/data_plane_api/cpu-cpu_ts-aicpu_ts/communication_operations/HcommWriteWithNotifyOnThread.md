@@ -1,6 +1,6 @@
 # HcommWriteWithNotifyOnThread
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:38:10.693Z pushedAt=2026-10-08T02:51:56.579Z -->
+<!-- md-trans-meta sourceCommit=520ea3821dbddb6bfa807c5a66e4dd4fecf532bc translatedAt=2026-12-07T12:13:11.658Z pushedAt=2026-12-18T03:12:45.398Z nl=2 -->
 
 ## Supported Products
 
@@ -47,11 +47,14 @@ int32_t HcommWriteWithNotifyOnThread(ThreadHandle thread, ChannelHandle channel,
 
 ## Constraints
 
-This API must be used together with [HcommChannelNotifyWaitOnThread](HcommChannelNotifyWaitOnThread.md).
+- This API must be used together with [HcommChannelNotifyWaitOnThread](HcommChannelNotifyWaitOnThread.md).
 
 <!-- npu="950" id6 -->
-On Ascend 950PR&950DT products, this API can be called only in AICPU_TS mode on the device side.
+- On the Ascend 950PR&950DT products, this API can be called only in AICPU_TS mode on the device side.
 <!-- end id6 -->
+
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
+- The same `ChannelHandle` does not support concurrent access from multiple threads.
 
 ## Example
 

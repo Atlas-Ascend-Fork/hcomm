@@ -1,6 +1,6 @@
 # HcclTeamGetLsaTeam
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:34:32.367Z pushedAt=2026-09-30T02:12:16.409Z -->
+<!-- md-trans-meta sourceCommit=85a51a55829540020c757166d676ecc4dada5d54 translatedAt=2026-12-07T11:39:06.701Z pushedAt=2026-12-18T03:12:45.341Z nl=2 -->
 
 ## Supported Products
 
@@ -43,15 +43,16 @@ HcclResult HcclTeamGetLsaTeam(HcclComm comm, HcommTeamHandle *lsaTeam)
 | --- | --- |
 | HCCL_SUCCESS | The LSA WorldTeam is obtained successfully. |
 | HCCL_E_PTR | comm or lsaTeam is NULL. |
-| HCCL_E_NOT_SUPPORT | comm is not a CommunicatorV2 communicator. |
+| HCCL_E_NOT_SUPPORT | This API is not supported by the current product. |
 | HCCL_E_NOT_FOUND | No LSA WorldTeam is pre-created in the communicator. |
 | HCCL_E_INTERNAL | The LSA WorldTeam metadata is abnormal. |
 
 ## Constraints
 
-1. Only CommunicatorV2 communicators are supported.
+1. This API supports only the Ascend 950PR&950DT products.
 2. The communicator must successfully pre-create the UB Memory LSA WorldTeam during initialization; otherwise, **HCCL_E_NOT_FOUND** is returned.
 3. The returned LSA WorldTeam is owned by the communicator, and the caller must not destroy it separately through **HcclTeamDestroy**. After the communicator is destroyed, the handle becomes invalid.
+4. **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

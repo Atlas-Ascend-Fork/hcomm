@@ -1,6 +1,6 @@
 # HcommCcuGetMemToken
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:05:17.552Z pushedAt=2026-09-29T07:14:16.870Z -->
+<!-- md-trans-meta sourceCommit=4a5976c86b3b379d6c13050dfb9f5bbfc211bb8b translatedAt=2026-12-07T11:29:55.681Z pushedAt=2026-12-18T03:12:45.320Z nl=2 -->
 
 ## Supported Products
 
@@ -22,7 +22,7 @@
 
 ## Description
 
-Converts the virtual address (VA) of a host process into a memory token accessible by CCU hardware. CCU hardware does not directly use process virtual addresses to access HBM. You must first use this API to convert the memory region corresponding to `(srcVa, size)` into a 64-bit token issued by the driver, then pass the token to the kernel function through `kernelArg` or `taskArgs`, and assign it to `LocalAddr.token` or `RemoteAddr.token` inside the kernel.
+Converts the virtual address (VA) of a host process into a memory token accessible by CCU hardware. CCU hardware does not directly use process virtual addresses to access on-chip memory. You must first use this API to convert the memory region corresponding to `(srcVa, size)` into a 64-bit token issued by the driver, then pass the token to the kernel function through `kernelArg` or `taskArgs`, and assign it to `LocalAddr.token` or `RemoteAddr.token` inside the kernel.
 
 This API has no dependency on the main lifecycle flow of a CCU instance. It can be called at any time after an instance is created. Typically, a token is obtained and filled into `kernelArg` before calling [HcommCcuKernelRegister](HcommCcuKernelRegister.md).
 
@@ -63,7 +63,7 @@ CcuResult HcommCcuGetMemToken(uint64_t srcVa, uint64_t size, uint64_t *tokenInfo
 ## Example
 
 ```c
-// srcVa is the starting address of the registered HBM memory, and size is the byte size of the memory region.
+// srcVa is the start address of the registered on-chip memory, and size is the byte size of the memory region.
 uint64_t srcVa = /* Virtual address (VA) of the registered memory. */;
 uint64_t size  = /* Byte size of the memory region. */;
 

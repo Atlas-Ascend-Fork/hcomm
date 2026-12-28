@@ -1,6 +1,6 @@
 # HcommAcquireComm
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:44:09.613Z pushedAt=2026-10-08T03:14:41.303Z -->
+<!-- md-trans-meta sourceCommit=520ea3821dbddb6bfa807c5a66e4dd4fecf532bc translatedAt=2026-12-07T12:16:07.873Z pushedAt=2026-12-18T03:12:45.405Z nl=2 -->
 
 ## Supported Products
 
@@ -44,6 +44,7 @@ int32_t HcommAcquireComm(const char* commId)
 
 1. This API can be called only on the device side in AI CPU mode.
 2. **HcommAcquireComm** and **HcommReleaseComm** correspond to the lock and unlock actions respectively, and must be called in pairs. The API internally intercepts repeated lock scenarios to prevent the same communicator from being occupied by multiple threads simultaneously.
+3. Concurrency note: This API must be called serially, and the communicator is protected by a global lock inside the API. When the target communicator is already occupied by another thread, this API keeps waiting until the thread occupying the communicator calls [HcommReleaseComm](HcommReleaseComm.md) to release it. Release it in a timely manner to avoid blocking other threads.
 
 ## Example
 

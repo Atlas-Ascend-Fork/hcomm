@@ -1,6 +1,6 @@
 # ReadReduce
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:55:06.119Z pushedAt=2026-09-30T04:04:07.673Z -->
+<!-- md-trans-meta sourceCommit=403a1edf6c48521080943088ceffb65bb7d046fa translatedAt=2026-12-07T11:52:16.452Z pushedAt=2026-12-18T03:12:45.363Z nl=2 -->
 
 ## Supported Products
 
@@ -22,7 +22,7 @@
 
 ## Description
 
-Initiates a cross-rank read and in-place reduction operation in a CCU kernel. It reads data from the remote HBM through the established `ChannelHandle`, and merges the data with the existing data in the local HBM using the specified operator (`local = reduce(local, fetch_from_remote, opType)`). When the hardware completes the operation, bit `mask` of `event` is automatically set to 1. This API is asynchronous.
+Initiates a cross-rank read and in-place reduction operation in a CCU kernel. It reads data from the remote on-chip memory through the established `ChannelHandle`, and merges the data with the existing data in the local on-chip memory using the specified operator (`local = reduce(local, fetch_from_remote, opType)`). When the hardware completes the operation, bit `mask` of `event` is automatically set to 1. This API is asynchronous.
 
 > [!NOTE] Note
 > The parameter order follows the "destination first, source last" convention: `ReadReduce(ch, local, remote, ...)`, where `local` (the destination, which is also the accumulation end of the reduction) is in the second position, and `remote` (the source) is in the third position.
@@ -49,10 +49,10 @@ CcuResult ReadReduce(ChannelHandle ch, LocalAddr local, RemoteAddr remote,
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
 | ch | Input | Cross-rank channel handle (`ChannelHandle`). The die bound to the channel must belong to the same die as all channels in this kernel (uniformly verified in `HcommCcuKernelRegister`; for details, see the caution above). |
-| local | Input/Output | Local HBM destination address (`LocalAddr`). A valid initial value must be written before the call; after the hardware completes, it is updated to the reduction result. |
-| remote | Input | Remote HBM source address (`RemoteAddr`). |
+| local | Input/Output | Local on-chip memory destination address (`LocalAddr`). A valid initial value must be written before the call; after the hardware completes, it is updated to the reduction result. |
+| remote | Input | Remote on-chip memory source address (`RemoteAddr`). |
 | len | Input | Number of bytes to operate on, of type `Variable` (variable length at runtime). |
-| dataType | Input | Data type. For values, see the `HcclDataType` enumeration. Only the following seven types are supported: `HCCL_DATA_TYPE_INT8`, `HCCL_DATA_TYPE_INT16`, `HCCL_DATA_TYPE_INT32`, `HCCL_DATA_TYPE_UINT32`, `HCCL_DATA_TYPE_FP16`, `HCCL_DATA_TYPE_FP32`, and `HCCL_DATA_TYPE_BFP16`. Other values are rejected and an exception is thrown (with an error code). |
+| dataType | Input | Data type. For values, see the `HcclDataType` enumeration. Only the following six types are supported: `HCCL_DATA_TYPE_UINT8`, `HCCL_DATA_TYPE_INT16`, `HCCL_DATA_TYPE_INT32`, `HCCL_DATA_TYPE_FP16`, `HCCL_DATA_TYPE_FP32`, and `HCCL_DATA_TYPE_BFP16`. Other values are rejected and an exception is thrown (with an error code). |
 | opType | Input | Reduction operator. For values, see the `HcclReduceOp` enumeration. Only `HCCL_REDUCE_SUM` (sum), `HCCL_REDUCE_MAX` (maximum), and `HCCL_REDUCE_MIN` (minimum) are supported. `HCCL_REDUCE_PROD` is not supported; passing it is rejected and an exception is thrown (with an error code). When the SUM operation is used, the sum result of low-precision input data is first promoted to a higher precision and then adjusted back to the same precision as the input data. |
 | event | Input | Completion event object. When the hardware reduction read completes, `event[mask]` is automatically set. Downstream calls `EventWait(event, mask)` to wait. |
 | mask | Input | 16-bit event mask. The default value is `1` (that is, bit0). |
@@ -83,7 +83,7 @@ CcuResult ReadReduce(ChannelHandle ch, LocalAddr local, RemoteAddr remote,
 ```cpp
 using namespace hcomm::ccu;
 
-// Scenario: Read from the remote HBM and perform FP16 SUM reduction with the local data.
+// Scenario: read from peer on-chip memory and perform FP16 SUM reduction with the local end data.
 CcuResult MyKernel(CcuKernelArg arg) {
     auto *params = static_cast<MyKernelArg *>(arg);  // CcuKernelArg is void*. Cast it to the user input parameter structure first.
     ChannelHandle ch = params->channelHandle;

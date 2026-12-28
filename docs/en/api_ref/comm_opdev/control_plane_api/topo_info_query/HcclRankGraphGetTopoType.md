@@ -1,6 +1,6 @@
 # HcclRankGraphGetTopoType
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:45:49.799Z pushedAt=2026-09-30T03:06:01.317Z -->
+<!-- md-trans-meta sourceCommit=ab5449dfa640ed05c084d2f7322ca48b3dddf3ac translatedAt=2026-12-07T11:48:21.364Z pushedAt=2026-12-18T03:12:45.354Z nl=2 -->
 
 ## Supported Products
 
@@ -45,7 +45,10 @@ HcclResult HcclRankGraphGetTopoType(HcclComm comm, uint32_t netLayer, uint32_t t
 
 ## Constraints
 
-- On Ascend 950PR&950DT products with layer selection configured, querying a disabled layer, including `netLayer=0`, returns `HCCL_E_PARA`. Retained local grouping information does not make that layer's topology instances or their types available.
+- On Ascend 950PR&950DT products, after layer selection is configured, querying a disabled layer (including `netLayer=0`) returns `HCCL_E_PARA`; retaining local group information does not mean that the topology instance and its type at that layer can still be queried.
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
+- Thread safety: On Ascend 950PR&950DT products, concurrent calls to this API from multiple threads within the same communicator are safe; Atlas A2 products and Atlas A3 products do not support concurrent calls from multiple threads.
+- Communicator destruction (**HcclCommDestroy**) must not run concurrently with this API.
 
 ## Example
 

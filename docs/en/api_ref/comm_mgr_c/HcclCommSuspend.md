@@ -1,6 +1,6 @@
 # HcclCommSuspend
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:15:07.404Z pushedAt=2026-09-28T10:50:40.878Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:12:21.521Z pushedAt=2026-12-18T03:12:45.289Z nl=2 -->
 
 > [!NOTE] Note
 > This API is reserved and may change in the future. It is not intended for developer use.
@@ -49,6 +49,7 @@ HcclResult HcclCommSuspend(HcclComm comm)
 
 - This API must be used together with [HcclCommResume](HcclCommResume.md).
 - This API cannot be executed concurrently with APIs related to collective communication or point-to-point communication.
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

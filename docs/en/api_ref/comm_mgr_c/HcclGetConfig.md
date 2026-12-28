@@ -1,11 +1,11 @@
 # HcclGetConfig
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:22:06.139Z pushedAt=2026-09-29T01:12:43.620Z -->
+<!-- md-trans-meta sourceCommit=35a03f7817dc31d476f7e1ac1125be78a1c4d189 translatedAt=2026-12-07T11:15:59.624Z pushedAt=2026-12-18T03:12:45.296Z nl=2 -->
 
 ## Supported Products
 
 <!-- npu="950" id1 -->
-- Ascend 950PR&950DT products: Not supported
+- Ascend 950PR&950DT products: Supported
 <!-- end id1 -->
 <!-- npu="A3" id2 -->
 - Atlas A3 products: Supported
@@ -43,7 +43,7 @@ HcclResult HcclGetConfig(HcclConfig config, HcclConfigValue *configValue)
 
 ## Constraints
 
-None
+This API returns the process-level deterministic configuration and is not used to query the effective configuration of a single communicator. To query the effective configuration of a specified communicator, call [HcclConfigGetInfo](HcclConfigGetInfo.md).
 
 ## Example
 

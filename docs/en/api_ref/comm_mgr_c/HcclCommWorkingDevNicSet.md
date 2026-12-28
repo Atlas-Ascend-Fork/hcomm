@@ -1,6 +1,6 @@
 # HcclCommWorkingDevNicSet
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:17:17.134Z pushedAt=2026-09-28T11:39:53.971Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:14:15.240Z pushedAt=2026-12-18T03:12:45.293Z nl=2 -->
 
 ## Supported Products
 
@@ -27,11 +27,11 @@ In cluster scenarios, configures the communication NICs in a communicator. It su
 When configuring communication NICs in a single operation, all devices in the same communicator must call this API, and the **ranks**, **useBackup**, and **nRanks** parameter configurations delivered by all devices must be consistent.
 
 > [!NOTE] Note
-> When configuring the communication NIC, note the impact of the following operations:
+> During communication NIC configuration, note the impact of the following operations:
 >
-> - If commands to switch to the backup NIC and to switch to the primary NIC are issued simultaneously, and one end of a link switches to the primary NIC while the other end switches to the backup NIC, the command fails.
-> - If a link exists between device 1 and device 2, and the first command switches device 1 to the backup NIC while the second command switches device 2 back to the default NIC, the link between device 1 and device 2 uses the default NIC for communication, while the links between device 1 and other devices use the backup NIC for communication.
-> - If the NICs of device 1 and device 2 are each other's backup NICs, and both devices simultaneously issue the command to switch to the backup NIC, the communication NICs used by device 1 and device 2 are swapped.
+> - When commands to switch to the backup NIC and to the primary NIC are delivered simultaneously, if one end of a link switches to the primary NIC while the other end switches to the backup NIC, the command execution fails.
+> - If a link exists between device 1 and device 2, the first delivered command switches device 1 to the backup NIC, and the second delivered command switches device 2 to the default NIC. In this case, the link between device 1 and device 2 uses the default NIC for communication, while the links between device 1 and other devices use the backup NIC for communication.
+> - If the NICs of device 1 and device 2 are backup NICs for each other, and both devices deliver the command to switch to the backup NIC simultaneously, the communication NICs used by device 1 and device 2 are swapped.
 
 ## Function Prototype
 
@@ -64,6 +64,7 @@ HcclResult HcclCommWorkingDevNicSet(HcclComm comm, uint32_t *ranks, bool *useBac
 - For the same rank, the **HcclCommWorkingDevNicSet** API must be called one by one in order. Concurrent calls are not supported.
 - For the entire communicator, when calling **HcclCommWorkingDevNicSet**, ensure that the same delivery order is used across different ranks.
 - The communicator pointed to by the **comm** handle must have had operators delivered before NIC configuration can be performed. Subsequently delivered operators of the same type and with the same parameters will continue to use the same NIC configuration, while other newly delivered operators will use the default NIC for communication. If these requirements are not met, NIC configuration will fail.
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

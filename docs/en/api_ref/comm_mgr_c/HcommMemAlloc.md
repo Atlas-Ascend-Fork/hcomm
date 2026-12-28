@@ -1,6 +1,6 @@
 # HcommMemAlloc
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:29:09.550Z pushedAt=2026-09-29T02:12:24.644Z -->
+<!-- md-trans-meta sourceCommit=a5950b158c047ef6edee800e55cebbb374413d55 translatedAt=2026-12-07T11:20:31.637Z pushedAt=2026-12-18T03:12:45.304Z nl=2 -->
 
 ## Supported Products
 
@@ -47,7 +47,7 @@ HcommResult HcommMemAlloc(void **ptr, size_t size)
 
 ## Return Value
 
-[HcommResult](./data_type_definition/HcclResult.md): The API returns `HCCL_SUCCESS` on success, and other values on failure.
+[HcommResult](../comm_opdev/datatype_definition/HcommResult.md): The API returns `HCCL_SUCCESS` on success, and other values on failure.
 
 - `HCCL_E_PARA`: Invalid parameter (`ptr` is a null pointer or `size` is **0**).
 - `HCCL_E_RUNTIME`: ACL runtime API call failure (failure to obtain the device, reserve the virtual address, allocate the physical memory, or perform the mapping).

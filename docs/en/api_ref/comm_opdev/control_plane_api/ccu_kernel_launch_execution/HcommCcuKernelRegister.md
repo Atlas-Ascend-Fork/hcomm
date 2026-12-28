@@ -1,6 +1,6 @@
 # HcommCcuKernelRegister
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:06:26.506Z pushedAt=2026-09-29T07:33:15.473Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:30:04.684Z pushedAt=2026-12-18T03:12:45.322Z nl=2 -->
 
 ## Supported Products
 
@@ -38,7 +38,7 @@ CcuResult HcommCcuKernelRegister(CcuInsHandle insHandle, uint32_t dieId,
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| insHandle | Input | CCU instance handle, obtained from the HCCL communicator. Passing an invalid handle returns `CCU_E_PTR`. |
+| insHandle | Input | CCU instance handle, obtained from the communicator. Passing in an invalid handle returns `CCU_E_PTR`. |
 | dieId | Input | Specifies the die on which the kernel runs, which must be consistent with the die used in the channel parameter information. |
 | kernelFuncName | Input | Kernel name string, used for performance analysis and debugging identification. A null pointer or an empty string is allowed, in which case the default name `"CCU_KERNEL"` is used. If the length exceeds 128 characters, it is truncated to the first 128 characters. This string may differ from the symbol name of the kernel function. |
 | kernelFunc | Input | Pointer to the kernel function, which cannot be a null pointer. |
@@ -74,7 +74,7 @@ typedef struct {
     uint32_t loopCount;
 } MyKernelArg;
 
-// User-defined kernel function. The function body calls the Ccu* series of APIs.
+// User-defined kernel function. Ccu* series APIs are called inside the function body.
 CcuResult MyKernel(CcuKernelArg arg)
 {
     // CcuKernelArg is void* (see ccu_types.h). You can define a custom input parameter structure and pass it through kernelArgs.
@@ -95,7 +95,7 @@ CcuKernelHandle kernelHandle = 0;
 CcuResult ret = HcommCcuKernelRegister(
     insHandle,
     dieId,                          // Specify the die on which the kernel runs.
-    "MyKernel",                     // Kernel name, used for debugging. It can be empty.
+    "MyKernel",                     // Kernel name, used for debugging. Can be empty.
     (const void *)MyKernel,         // Kernel function pointer.
     kernelArgs,                     // Kernel input parameter pointer array.
     argNum,                         // Number of input parameters.

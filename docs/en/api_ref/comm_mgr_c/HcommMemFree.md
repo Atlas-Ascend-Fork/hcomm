@@ -1,6 +1,6 @@
 # HcommMemFree
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:32:15.524Z pushedAt=2026-10-08T07:50:36.396Z -->
+<!-- md-trans-meta sourceCommit=a5950b158c047ef6edee800e55cebbb374413d55 translatedAt=2026-12-07T11:20:57.581Z pushedAt=2026-12-18T03:12:45.305Z nl=2 -->
 
 ## Supported Products
 
@@ -45,7 +45,7 @@ HcommResult HcommMemFree(void *ptr)
 
 ## Return Value
 
-[HcommResult](./data_type_definition/HcclResult.md): The API returns `HCCL_SUCCESS` on success, and `HCCL_E_RUNTIME` if an ACL runtime API call fails (failure to look up the handle, perform unmapping, release the physical memory, or release the virtual address).
+[HcommResult](../comm_opdev/datatype_definition/HcommResult.md): The API returns `HCCL_SUCCESS` on success, and `HCCL_E_RUNTIME` if an ACL runtime API call fails (failure to look up the handle, perform unmapping, release the physical memory, or release the virtual address).
 
 ## Constraints
 

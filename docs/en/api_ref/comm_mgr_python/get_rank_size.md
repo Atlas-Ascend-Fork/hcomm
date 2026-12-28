@@ -1,6 +1,6 @@
 # get_rank_size
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:45:32.753Z pushedAt=2026-09-29T02:53:48.626Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:21:39.074Z pushedAt=2026-12-18T03:12:45.307Z nl=2 -->
 
 ## Supported Products
 
@@ -46,7 +46,7 @@ Int type. The API returns the number of ranks in the group.
 - The rank that calls this API must be within the range defined by the group parameter of the current API. If a rank outside this range calls this API, the call fails.
 
 - After [create_group](create_group.md) is complete, call this API to obtain the number of ranks in this group.
-- If **hccl_world_group** is passed in, the number of ranks in the HCCL world group is returned.
+- If **hccl_world_group** is passed in, the number of ranks in **hccl_world_group** is returned.
 
 ## Example
 

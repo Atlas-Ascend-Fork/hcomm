@@ -1,6 +1,6 @@
 # HcclCommSymWinGet
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:17:26.877Z pushedAt=2026-09-28T11:02:27.242Z -->
+<!-- md-trans-meta sourceCommit=6edcbcca3aa662530512e7caaa92ac1a14dec51e translatedAt=2026-12-07T11:12:57.407Z pushedAt=2026-12-18T03:12:45.290Z nl=2 -->
 
 ## Supported Products
 
@@ -60,6 +60,8 @@ HcclResult HcclCommSymWinGet(HcclComm comm, void *ptr, size_t size, HcclCommSymW
 - For Atlas A3 products, only the HCCS link communication scenario is supported.
 <!-- end id9 -->
 - Only the scenario where the communication operator expansion mode is AI CPU is supported.
+- This API does not support concurrent calls by multiple threads. The caller must ensure that calls to this API from different threads are executed serially.
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

@@ -1,6 +1,6 @@
 # HcclCommInitAll
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:10:11.099Z pushedAt=2026-10-08T07:39:12.132Z -->
+<!-- md-trans-meta sourceCommit=51516cfe5907ec49c2024f975145ceff7ebfcccb translatedAt=2026-12-07T11:08:23.836Z pushedAt=2026-12-18T03:12:45.283Z nl=2 -->
 
 ## Supported Products
 

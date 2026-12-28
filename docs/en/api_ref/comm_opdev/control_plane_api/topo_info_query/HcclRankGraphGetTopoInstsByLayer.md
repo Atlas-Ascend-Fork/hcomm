@@ -1,6 +1,6 @@
 # HcclRankGraphGetTopoInstsByLayer
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:45:31.077Z pushedAt=2026-09-30T03:03:20.181Z -->
+<!-- md-trans-meta sourceCommit=ab5449dfa640ed05c084d2f7322ca48b3dddf3ac translatedAt=2026-12-07T11:48:10.087Z pushedAt=2026-12-18T03:12:45.354Z nl=2 -->
 
 ## Supported Products
 
@@ -20,11 +20,11 @@
 - Atlas inference products: Not supported
 <!-- end id5 -->
 
-## Description
+## Function Description
 
 Given a communicator and a topology layer ID, queries the set of topology instances where the current rank resides.
 
-## Function Prototype
+## Prototype
 
 ```c
 HcclResult HcclRankGraphGetTopoInstsByLayer(HcclComm comm, uint32_t netLayer, uint32_t **topoInsts, uint32_t *topoInstNum)
@@ -45,9 +45,14 @@ HcclResult HcclRankGraphGetTopoInstsByLayer(HcclComm comm, uint32_t netLayer, ui
 
 ## Constraints
 
-- On Ascend 950PR&950DT products with layer selection configured, querying a disabled layer, including `netLayer=0`, returns `HCCL_E_PARA`. Retained local groups are not returned as topology instances of that layer.
+- On Ascend 950PR&950DT products, after layer selection is configured, querying a disabled layer (including `netLayer=0`) returns `HCCL_E_PARA`, and the retained local grouping information will not be returned as the topology instance of that layer.
 - The returned memory is managed by the library. The caller must not release it.
-- Copy the returned data in a timely manner. Repeated calls in the same communicator may invalidate the previous result.
+- The returned result is read-only data cached by parameter within the communicator. The result returned by each call does not change; subsequent calls within the same communicator (regardless of whether the parameters are the same) will not invalidate the already returned result. Each communicator caches independently and does not affect the others.
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
+- The pointer becomes invalid only when the snapshot is restored and rebuilt or when the communicator is destroyed, and snapshot restoration/destruction must not be used with concurrent queries.
+- The returned memory must not be modified; no deep copy is required before cross-thread use.
+- Thread safety: On Ascend 950PR&950DT products, concurrent calls to this API by multiple threads in the same communicator are safe; Atlas A2 and Atlas A3 products do not support concurrent calls by multiple threads.
+- Communicator destruction (**HcclCommDestroy**) must not be used with concurrent calls to this API. Before destruction, ensure that all query threads have finished all calls to the communicator.
 
 ## Example
 

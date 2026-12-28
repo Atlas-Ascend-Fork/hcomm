@@ -1,6 +1,6 @@
 # Querying Topology Information
 
-<!-- md-trans-meta sourceCommit=b3aeada8ad178e55bc5a83b8ba51324990d4c8f3 translatedAt=2026-09-24T07:04:53.165Z pushedAt=2026-10-08T08:31:03.153Z -->
+<!-- md-trans-meta sourceCommit=6d3040d96e244b9323b26ee0a1eafc56dc53dacb translatedAt=2026-12-07T11:00:39.573Z pushedAt=2026-12-18T03:16:17.618Z nl=2 -->
 
 ## Background
 
@@ -12,7 +12,7 @@ The following table lists the topology information that can be queried through H
 
 | Topology Information | Query API |
 | --- | --- |
-| Obtains the rank ID corresponding to a device in a specified communicator. | [HcclGetRankId](../../api_ref/comm_mgr_c/HcclGetRankId.md) |
+| Obtains the rank ID of a device in a specified communicator. | [HcclGetRankId](../../api_ref/comm_mgr_c/HcclGetRankId.md) |
 | Queries the number of ranks in a specified communicator. | [HcclGetRankSize](../../api_ref/comm_mgr_c/HcclGetRankSize.md) |
 | Queries the list of topology hierarchy numbers that contain the current rank and the number of topology hierarchies. | [HcclRankGraphGetLayers](../../api_ref/comm_opdev/control_plane_api/topo_info_query/HcclRankGraphGetLayers.md) |
 | Given a communicator and a topology hierarchy number, returns the list of all rank IDs and the number of ranks in the topology instance where the current rank resides at this hierarchy. | [HcclRankGraphGetRanksByLayer](../../api_ref/comm_opdev/control_plane_api/topo_info_query/HcclRankGraphGetRanksByLayer.md) |

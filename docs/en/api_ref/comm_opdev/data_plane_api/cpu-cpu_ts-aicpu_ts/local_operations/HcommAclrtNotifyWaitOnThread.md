@@ -1,6 +1,6 @@
 # HcommAclrtNotifyWaitOnThread
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:40:05.044Z pushedAt=2026-10-08T02:56:00.303Z -->
+<!-- md-trans-meta sourceCommit=543e6b9cadb436a70527a2a5521c46eefb3fcdcc translatedAt=2026-12-07T12:14:13.472Z pushedAt=2026-12-18T03:12:45.400Z nl=2 -->
 
 ## Supported Products
 
@@ -34,7 +34,7 @@ int32_t HcommAclrtNotifyWaitOnThread(ThreadHandle thread, uint64_t notifyId, uin
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| thread | Input | Thread handle, which is the thread obtained through the [HcclThreadAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md) API.<br>For the definition of the ThreadHandle type, see [ThreadHandle](../../../datatype_definition/ThreadHandle.md). |
+| thread | Input | Thread handle, which is the threads obtained through the [HcclThreadAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md) or [HcclThreadAcquireWithStream](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithStream.md) API.<br>For the definition of the ThreadHandle type, see [ThreadHandle](../../../datatype_definition/ThreadHandle.md). |
 | notifyId | Input | Synchronization signal ID, which is the **notifyId** obtained through the **aclrtGetNotifyId** API. |
 | timeOut | Input | Timeout duration, in seconds.<br>  - **0**: waits indefinitely.<br>  - > 0: the configured specific timeout duration. |
 
@@ -44,7 +44,7 @@ int32_t HcommAclrtNotifyWaitOnThread(ThreadHandle thread, uint64_t notifyId, uin
 
 ## Constraints
 
-None
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
 
 ## Example
 

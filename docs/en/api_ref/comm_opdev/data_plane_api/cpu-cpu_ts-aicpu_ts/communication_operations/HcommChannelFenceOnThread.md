@@ -1,6 +1,6 @@
 # HcommChannelFenceOnThread
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:23:52.344Z pushedAt=2026-10-08T01:14:56.514Z -->
+<!-- md-trans-meta sourceCommit=5511d6ef152c5e597efc418a3fdd7f356d94df9f translatedAt=2026-12-07T12:05:11.464Z pushedAt=2026-12-18T03:12:45.385Z nl=2 -->
 
 ## Supported Products
 
@@ -22,7 +22,7 @@
 
 ## Description
 
-Inserts a memory fence operation on a specified communication thread and communication channel to ensure that channel read/write operations before the fence are completed before the channel read/write operations after the fence.
+Inserts a memory barrier operation on the specified communication thread and communication channel to ensure that channel read and write operations before the barrier complete before channel read and write operations after the barrier. In host CPU thread mode, this API submits a memory barrier task to the host CPU thread's task queue and returns immediately. A successful API return only indicates that the submission succeeded, not that the barrier has completed.
 
 ## Function Prototype
 
@@ -34,7 +34,7 @@ int32_t HcommChannelFenceOnThread(ThreadHandle thread, ChannelHandle channel)
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| thread | Input | Communication thread handle. When called on the AI CPU side, this is the thread obtained through the [HcclThreadAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md) API. When called on the host CPU side, this parameter has no effect and can be set to **0**.<br>For the definition of the ThreadHandle type, see [ThreadHandle](../../../datatype_definition/ThreadHandle.md). |
+| thread | Input | Communication thread handle. When called on the AI CPU side, this is the threads obtained through the [HcclThreadAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md) or [HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md) API. When called on the host CPU side, the parameter has no effect, and 0 can be passed in. A host CPU thread (`THREAD_TYPE_CPU`) can only be allocated by the [HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md) API.<br>For the definition of the ThreadHandle type, see [ThreadHandle](../../../datatype_definition/ThreadHandle.md). |
 | channel | Input | Communication channel handle, which is the channel obtained through [HcommChannelCreate](../../../control_plane_api/basic_resource_mgmt/HcommChannelCreate.md) or [HcclChannelAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelAcquire.md). For constraints on channel, see the constraints.<br>For the definition of the ChannelHandle type, see [ChannelHandle](../../../datatype_definition/ChannelHandle.md). |
 
 ## Return Value
@@ -44,12 +44,16 @@ int32_t HcommChannelFenceOnThread(ThreadHandle thread, ChannelHandle channel)
 ## Constraints
 
 <!-- npu="950" id6 -->
-For Ascend 950PR&950DT products, this API can be called on both the AI CPU side and the host CPU side.
+For Ascend 950PR&950DT products, the API supports calls on the AI CPU side and the host CPU side, and also supports calls on the device side using a host CPU thread (the `THREAD_TYPE_CPU` thread allocated by the [HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md) API).
 
-- When the API is called on the AI CPU side, the communication engine is AICPU_TS, and the communication protocols UB_CTP and UBoE are supported.
+- When the API is called on the AI CPU side, the communication engine is AICPU_TS, and the communication protocols UB_CTP, UBoE, and UB_RTP are supported.
 - When the API is called on the host CPU side, if [HcommChannelCreate](../../../control_plane_api/basic_resource_mgmt/HcommChannelCreate.md) or [HcclChannelAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelAcquire.md) is called to allocate the input parameter `channel`, `engine = COMM_ENGINE_CPU` must be passed in, and `channelDesc.remoteEndpoint.protocol` must be `COMM_PROTOCOL_ROCE` or `COMM_PROTOCOL_UB_CTP`.
 - When the API is called on the host CPU, the `thread` parameter has no effect and can be set to **0**.
+- In host CPU thread mode, this API submits a memory barrier task to the host CPU thread's task queue and returns immediately. The task is executed by the host side in submission order. A successful API return only indicates that the submission succeeded. The `channel` input parameter must meet the channel constraints for the host CPU side call described above.
 <!-- end id6 -->
+
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
+- The same `ChannelHandle` does not support concurrent access from multiple threads.
 
 ## Example
 
@@ -57,7 +61,7 @@ For Ascend 950PR&950DT products, this API can be called on both the AI CPU side 
 
 ```c
 // Allocate communication thread resources.
-CommEngine engine = CommEngine::COMM_ENGINE_AICPU_TS; // Used by the Ascend 950PR&950DT product series.
+CommEngine engine = CommEngine::COMM_ENGINE_AICPU_TS; // Used by the Ascend 950PR&950DT products.
 uint32_t threadNum = 1;
 uint32_t notifyNumPerThread = 1;
 ThreadHandle thread;

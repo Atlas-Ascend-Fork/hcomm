@@ -1,6 +1,6 @@
 # HcommLocalCopyOnThread
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:40:26.543Z pushedAt=2026-10-08T02:58:22.551Z -->
+<!-- md-trans-meta sourceCommit=ff859314160f3be24b3f7cae496a84dacac33697 translatedAt=2026-12-07T12:14:39.670Z pushedAt=2026-12-18T03:12:45.401Z nl=2 -->
 
 ## Supported Products
 
@@ -34,7 +34,7 @@ int32_t HcommLocalCopyOnThread(ThreadHandle thread, void *dst, const void *src, 
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| thread | Input | Communication thread handle, which is the thread obtained through the [HcclThreadAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md) API.<br>For the definition of the ThreadHandle type, see [ThreadHandle](../../../datatype_definition/ThreadHandle.md). |
+| thread | Input | Communication thread handle, which is the threads obtained through the [HcclThreadAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md) or [HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md) API. A host CPU thread (`THREAD_TYPE_CPU`) can be requested only through the [HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md) API.<br>For the definition of the ThreadHandle type, see [ThreadHandle](../../../datatype_definition/ThreadHandle.md). |
 | dst | Output | Destination memory address, which is device memory. |
 | src | Input | Source memory address, which is device memory. |
 | len | Input | Data length (in bytes). |
@@ -45,11 +45,14 @@ int32_t HcommLocalCopyOnThread(ThreadHandle thread, void *dst, const void *src, 
 
 ## Constraints
 
-**dst** and **src** are allocated device memory.
+- **dst** and **src** are allocated device memory.
 
 <!-- npu="950" id6 -->
-On Ascend 950PR&950DT products, this API can be called only in AICPU_TS mode on the device side.
+- On Ascend 950PR&950DT products, this API can be called on the device side in AICPU_TS mode, and can also be called on the device side by a host CPU thread (a `THREAD_TYPE_CPU` thread requested through the [HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md) API).
+- In host CPU thread mode, this API submits the copy task to the task queue of the host CPU thread and returns immediately. The tasks are executed by the host side in submission order. A success return from the API indicates only that the submission succeeded.
 <!-- end id6 -->
+
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
 
 ## Example
 

@@ -1,6 +1,6 @@
 # HcommCcuEventAlloc
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:10:11.597Z pushedAt=2026-09-29T08:14:52.315Z -->
+<!-- md-trans-meta sourceCommit=403a1edf6c48521080943088ceffb65bb7d046fa translatedAt=2026-12-07T11:32:05.172Z pushedAt=2026-12-18T03:12:45.325Z nl=2 -->
 
 ## Supported Products
 

@@ -1,6 +1,6 @@
 # LocalCopy
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:51:42.294Z pushedAt=2026-09-30T03:42:56.343Z -->
+<!-- md-trans-meta sourceCommit=403a1edf6c48521080943088ceffb65bb7d046fa translatedAt=2026-12-07T11:50:25.396Z pushedAt=2026-12-18T03:12:45.360Z nl=2 -->
 
 ## Supported Products
 
@@ -26,9 +26,9 @@ Initiates a local memory copy operation (asynchronous) within a CCU kernel. When
 
 | Overload | Source | Target |
 | --- | --- | --- |
-| Overload 1 | Local HBM (`LocalAddr`) | Local HBM (`LocalAddr`) |
-| Overload 2 | Local HBM (`LocalAddr`) | Local MS Buffer (`CcuBuffer`) |
-| Overload 3 | Local MS Buffer (`CcuBuffer`) | Local HBM (`LocalAddr`) |
+| Overload 1 | Local on-chip memory (`LocalAddr`) | Local on-chip memory (`LocalAddr`) |
+| Overload 2 | Local on-chip memory (`LocalAddr`) | Local CcuBuffer (`CcuBuffer`) |
+| Overload 3 | Local CcuBuffer (`CcuBuffer`) | Local on-chip memory (`LocalAddr`) |
 
 > [!NOTE] Note
 > This API is asynchronous. After calling it, you must call `EventWait(event, mask)` to wait for the movement to complete; otherwise, the destination memory data is indeterminate. Unlike `EventRecord`, `event[mask]` is automatically set when the hardware completes data movement, so there is no need to explicitly call `EventRecord`.
@@ -38,11 +38,11 @@ Initiates a local memory copy operation (asynchronous) within a CCU kernel. When
 ```cpp
 namespace hcomm {
 namespace ccu {
-// Overload 1: Local HBM to local HBM.
+// Overload 1: local on-chip memory → local on-chip memory.
 CcuResult LocalCopy(LocalAddr dst, LocalAddr src, Variable len, Event event, uint16_t mask = 1);
-// Overload 2: Local HBM to local MS Buffer.
+// Overload 2: local on-chip memory → local CcuBuffer.
 CcuResult LocalCopy(CcuBuffer dst, LocalAddr src, Variable len, Event event, uint16_t mask = 1);
-// Overload 3: Local MS Buffer to local HBM.
+// Overload 3: local CcuBuffer → local on-chip memory.
 CcuResult LocalCopy(LocalAddr dst, CcuBuffer src, Variable len, Event event, uint16_t mask = 1);
 } // namespace ccu
 } // namespace hcomm
@@ -52,7 +52,7 @@ CcuResult LocalCopy(LocalAddr dst, CcuBuffer src, Variable len, Event event, uin
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| dst | Input/Output | Target address (where the hardware migration result is written). For overloads 1/3, it is `LocalAddr` (a composite object of the local HBM address and token); for overload 2, it is `CcuBuffer` (a local MS Buffer slice object, with a maximum of 4096 bytes per slice). |
+| dst | Input/Output | Target address (where the hardware copy result is written). For overloads 1/3, it is `LocalAddr` (a composite object of the local on-chip memory address and token); for overload 2, it is `CcuBuffer` (a local CcuBuffer slice object, with a maximum of 4096 bytes per slice). |
 | src | Input | Source address. For overloads 1/2, it is `LocalAddr`; for overload 3, it is `CcuBuffer`. |
 | len | Input | Number of bytes to copy, of type `Variable` (variable length at runtime). When `CcuBuffer` is involved, it must not exceed 4096 bytes. |
 | event | Input | Completion event object. When the hardware completes data movement, `event[mask]` is automatically set, and the downstream calls `EventWait(event, mask)` to wait. |
@@ -83,7 +83,7 @@ CcuResult LocalCopy(LocalAddr dst, CcuBuffer src, Variable len, Event event, uin
 ```cpp
 using namespace hcomm::ccu;
 
-// Scenario 1: Local HBM to local HBM copy.
+// Scenario 1: local on-chip memory → local on-chip memory copy.
 CcuResult MyKernel(CcuKernelArg arg) {
     LocalAddr src, dst;
     Variable len;
@@ -94,7 +94,7 @@ CcuResult MyKernel(CcuKernelArg arg) {
     return CCU_SUCCESS;
 }
 
-// Scenario 2: Local HBM to local MS Buffer copy.
+// Scenario 2: local on-chip memory → local CcuBuffer copy.
 CcuResult MyKernel2(CcuKernelArg arg) {
     CcuBuffer buf;
     LocalAddr src;
@@ -106,7 +106,7 @@ CcuResult MyKernel2(CcuKernelArg arg) {
     return CCU_SUCCESS;
 }
 
-// Scenario 3: Local MS Buffer to local HBM copy.
+// Scenario 3: local CcuBuffer → local on-chip memory copy.
 CcuResult MyKernel3(CcuKernelArg arg) {
     LocalAddr dst;
     CcuBuffer buf;

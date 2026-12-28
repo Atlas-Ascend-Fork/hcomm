@@ -1,6 +1,6 @@
 # Build and Deployment
 
-<!-- md-trans-meta sourceCommit=1ed0535ba46025e54fb68f42726e7319b84ac5ca translatedAt=2026-08-11T07:13:45.230Z pushedAt=2026-08-20T11:39:14.572Z -->
+<!-- md-trans-meta sourceCommit=a3a3c58531c9804313653ffa3b1678cfb2daa4e6 translatedAt=2026-12-07T11:03:52.694Z pushedAt=2026-12-18T03:16:17.626Z nl=2 -->
 
 After developing a communication operator, you need to deploy it to the operating environment for functional verification.
 
@@ -9,8 +9,8 @@ After developing a communication operator, you need to deploy it to the operatin
 The HCCL code repository provides a custom operator build and packaging project. Developers can refer to the [custom AllGather communication operator example](https://gitcode.com/cann/hccl/tree/9.3.0/examples/05_custom_ops_allgather/ccu) for development. The directory structure is as follows:
 
 ```text
-├── build.sh                                # HCCL repository root build project entry
-├── CMakeLists.txt                          # HCCL repository root build configuration file
+├── build.sh                                # Entry to compilation project in the root directory of the HCCL code repository
+├── CMakeLists.txt                          # HCCL code repository root directory build configuration file
 ├── cmake/                                  # CMake functions
 │   ├── config.cmake
 │   ├── package.cmake
@@ -30,9 +30,9 @@ The HCCL code repository provides a custom operator build and packaging project.
     │   ├── hccl_custom_allgather.h         # Custom AllGather operator API header file
     │   ├── binary_stream.h                 # Serialization header file
     │   ├── common.h                        # Common type header file
-    │   └── log.h                           # Log macro definition
+    │   └── log.h                           # Logging macro definitions
     └── testcase/
-        ├── main.cc                          # Test sample source file
+        ├── main.cc                          # Test example source file
         └── Makefile                         # Build configuration file
 ```
 
@@ -70,7 +70,7 @@ You are advised to organize code files based on the directory structure above. P
     - \<ops\>: Custom operator name, which is user-defined and must be unique.
     - \<ops\_project\_path\>: Root directory of the custom operator project, which can be configured as an absolute path or a relative path.
 
-After the build is complete, a custom operator installation package **cann-hccl\_custom\_<ops\>\_linux-<arch\>.run** is generated in the **build\_out** directory of the current directory, where:
+    After the build is complete, a custom operator installation package **cann-hccl\_custom\_<ops\>\_linux-<arch\>.run** is generated in the **build\_out** directory of the current directory, where:
 
     - \<ops\>: indicates the operator name specified by the **--ops** parameter when building the custom operator package.
     - \<arch\>: indicates the system architecture of the current build environment.

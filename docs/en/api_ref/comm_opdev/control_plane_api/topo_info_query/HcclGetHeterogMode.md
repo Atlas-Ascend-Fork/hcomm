@@ -1,6 +1,6 @@
 # HcclGetHeterogMode
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:39:42.923Z pushedAt=2026-09-30T02:38:28.596Z -->
+<!-- md-trans-meta sourceCommit=6edcbcca3aa662530512e7caaa92ac1a14dec51e translatedAt=2026-12-07T11:44:06.299Z pushedAt=2026-12-18T03:12:45.347Z nl=2 -->
 
 ## Supported Products
 
@@ -43,7 +43,7 @@ HcclResult HcclGetHeterogMode(HcclComm comm, HcclHeterogMode *mode)
 
 ## Constraints
 
-None
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

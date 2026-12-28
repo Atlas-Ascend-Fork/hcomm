@@ -1,6 +1,6 @@
 # CCU Operator
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-24T07:11:58.222Z pushedAt=2026-10-08T08:31:03.165Z -->
+<!-- md-trans-meta sourceCommit=51516cfe5907ec49c2024f975145ceff7ebfcccb translatedAt=2026-12-07T11:06:03.376Z pushedAt=2026-12-18T03:16:17.629Z nl=2 -->
 
 This section uses the CCU collective communication operator as an example to introduce the overall process of developing communication operators using HCCL communication programming APIs, helping you quickly understand the development steps of communication operators.
 
@@ -18,7 +18,7 @@ This sample supports the following Ascend products. The networking requires Mesh
 
 ## Sample Introduction
 
-You can click [here](https://gitcode.com/cann/hccl/tree/9.3.0/examples/05_custom_ops_allgather/ccu) to obtain the complete CCU sample code. This sample uses the HCCL communication operator development APIs to implement the AllGather operator based on the CCU communication engine. The main implementation process is as follows:
+You can click [CCU sample](https://gitcode.com/cann/hccl/tree/9.3.0/examples/05_custom_ops_allgather/ccu) to obtain the complete sample code. This sample uses the HCCL communication operator development APIs to implement the AllGather operator based on the CCU communication engine. The main implementation process is as follows:
 
 - **Query the topology information of the communicator**: Call the topology information query APIs **HcclGetRankId\(\)** and **HcclGetRankSize\(\)** to obtain the **rank\_id** of the current thread and the number of ranks in the communicator.
 - **Create thread resources**: Call the resource management API **HcclThreadAcquire\(\)** to allocate communication thread resources.
@@ -26,7 +26,7 @@ You can click [here](https://gitcode.com/cann/hccl/tree/9.3.0/examples/05_custom
 - **Register a CCU kernel**: Call **HcommCcuKernelRegister\(\)** to create a CCU kernel and generate CCU instructions for execution on the CCU.
 - **Obtain local communication memory**: Call **HcclGetHcclBuffer\(\)** to obtain local communication memory information.
 - **Prepare input data**: Call **HcommLocalCopyOnThread\(\)** to copy input data to the local communication memory.
-- **Generate a token secret key**: Call **HcommCcuGetMemToken\(\)** to generate a secret key that uniquely identifies an address block for remote interaction.
+- **Generate a token secret key**: Call **HcommCcuGetMemToken\(\)** to generate a secret key that uniquely identifies a block of address information for remote interaction.
 - **Launch the CCU kernel**: Call **HcommCcuKernelLaunch\(\)** to launch the CCU kernel.
 - **Perform pre-synchronization**: Call the **ccu::WriteVariableWithNotify\(\)** API to notify the remote end that data is ready.
 - **Write data**: Call the **ccu::Write\(\)** API to write local data to the remote communication memory.
@@ -157,7 +157,7 @@ The following uses the custom AllGather operator as an example to explain its im
     CcuResult regEndRet = HcommCcuKernelRegisterEnd(insHandle);
     ```
 
-5. Obtain the local HCCL Buffer address.
+5. Obtain the local HCCL Buffer memory address.
 
     ```c
     CHK_RET(HcclGetHcclBuffer(comm, &cclBufferAddr, &cclBufferSize));

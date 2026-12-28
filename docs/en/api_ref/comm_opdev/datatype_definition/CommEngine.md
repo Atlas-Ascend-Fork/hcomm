@@ -1,6 +1,6 @@
 # CommEngine
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:52:32.973Z pushedAt=2026-10-08T03:56:21.059Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T12:20:55.049Z pushedAt=2026-12-18T03:12:45.412Z nl=2 -->
 
 ## Description
 
@@ -13,8 +13,8 @@ typedef enum {
     COMM_ENGINE_RESERVED = -1,    //< Reserved communication engine.
     COMM_ENGINE_CPU = 0,          //< HOST CPU engine.
     COMM_ENGINE_CPU_TS = 1,       //< HOST CPU TS engine.
-    COMM_ENGINE_AICPU = 2,        //< AICPU engine.
-    COMM_ENGINE_AICPU_TS = 3,     //< AICPU TS engine.
+    COMM_ENGINE_AICPU = 2,        //< AI CPU engine
+    COMM_ENGINE_AICPU_TS = 3,     //< AI CPU TS engine
     COMM_ENGINE_AIV = 4,          //< AIV engine.
     COMM_ENGINE_CCU = 5,          //< CCU engine.
 } CommEngine;
@@ -26,11 +26,13 @@ typedef enum {
 For the Ascend 950PR&950DT products, the supported communication engines are as follows:
 
   - COMM_ENGINE_CPU
+  - COMM_ENGINE_CPU_TS
+  - COMM_ENGINE_AICPU
   - COMM_ENGINE_AICPU_TS
   - COMM_ENGINE_AIV
   - COMM_ENGINE_CCU
 <!-- end id1 -->
-
+    
 <!-- npu="A3" id2 -->
 For Atlas A3 products, the supported communication engines are as follows:
 

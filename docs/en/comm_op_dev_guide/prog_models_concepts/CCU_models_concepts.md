@@ -1,6 +1,6 @@
 # CCU Programming Model and Concepts
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-24T07:08:46.753Z pushedAt=2026-10-08T08:31:03.166Z -->
+<!-- md-trans-meta sourceCommit=65fb383c8f0eecde252ddb44524fa11375b9ba97 translatedAt=2026-12-07T11:05:25.355Z pushedAt=2026-12-18T03:16:17.628Z nl=2 -->
 
 ## CCU Architecture
 
@@ -77,7 +77,7 @@ A typical CCU usage pattern is to use on-chip cache for data relay, thereby redu
 > [!NOTE] Note
 >
 > - CCU concurrent operations require resource contiguity.
-> - Use **ccu::Array** to create resources. Note that using native arrays to create resources (for example, **Variable vars\[10\]**) does not guarantee resource contiguity.
+> - Use **ccu::Array** for creation; note that using native arrays to create resources (for example, Variable vars\[10\]) does not guarantee resource contiguity.
 
 ### Usage Example
 
@@ -85,7 +85,7 @@ A typical CCU usage pattern is to use on-chip cache for data relay, thereby redu
 // Single resource
 ccu::Variable var; 
 ccu::CcuBuffer buf;  
-// Allocate resources in batches.
+// Batch resource allocation
 ccu::Array<ccu::Variable> vars(10); 
 ccu::Array<ccu::Event> events(5); 
 ```
@@ -123,9 +123,9 @@ As shown in the figure, the CCU provides the following data movement capabilitie
 - Immediate value assignment
 
     ```c
-    // Assign a value to the general-purpose register.
+    // General-purpose register assignment
     Variable x; x = 5;  
-    // Assign a value to the address register.
+    // Address register assignment
     uint64_t ptr; 
     // ... 
     Address addr; 
@@ -185,9 +185,9 @@ For the ADD operation on FP16/BF16 data, to avoid precision loss, the CCU promot
   ccu::Func func([](){
       Write(chann, remoteMem, localCcuBuf, 4096);
   }); 
-  ccu::Loop loop({4096, 10}, func);  // Execute the loop 10 times, with an address increment offset of 4096B each time. 
+  ccu::Loop loop({4096, 10}, func);  // Execute the loop 10 times, with an address increment offset of 4096B each time 
   
-  // For each loop in the LoopGroup, from the 0th loop to the last one, replicate it 5 times.
+  // For the Loops in the LoopGroup, from the 0th Loop to the last, copy each 5 times
   ccu::LoopGroup loopGroup({5, 0, 4096*10, 10, 10}, {loop});
   ```
 
@@ -232,25 +232,26 @@ After two communication entities establish a channel: (1) The local end can writ
 Example:
 
 ```c
-// Send a notification to the remote end.
+// Send a notification to the remote end
 ccu::NotifyRecord(channelHandle, 0, 0x12);  
-// Wait for the notification from the remote end.
+// Wait for a remote notification
 ccu::NotifyWait(channelHandle, 0, 0x12);
 ```
 
 ## Flow Control
 
-- Conditional branching
+- Conditional branching.
 
   ```c
   CCU_IF(counter != limit) {
-       // then-block} 
+       // then-block
+  }
   CCU_ELSE {
        // else-block
   } 
   ```
 
-- Loops
+- Loop
 
   ```c
   CCU_WHILE(counter != limit) {
@@ -259,21 +260,21 @@ ccu::NotifyWait(channelHandle, 0, 0x12);
   } 
   ```
 
-- Function blocks
+- Function block
 
   | Type/API | Description |
   | --- | --- |
   | `ccu::Func` | Defines a function block. |
   | `ccu::CallFunc<func>(...)` | Calls a function block. |
 
-- Usage example
+- Usage Example
 
   ```c
-  // Define the function block.
+  // Define a function block
   ccu::Func myFunc([](Variable x, Variable y){
      ...
   });  
-  // Call the function block.
+  // Call the function block
   Variable arg1, arg2;
   ...
   ccu::CallFunc<myFunc>(arg1, arg2); 
@@ -286,7 +287,7 @@ ccu::NotifyWait(channelHandle, 0, 0x12);
 - A CCU task descriptor supports a maximum of 13 64-bit parameters.
 - The parameter loading instruction **LoadArg** must be called at the very beginning of the program.
 
-### Resource Creation
+### Creating Resources
 
 Once created, resources do not support dynamic reclamation. For example, for a resource defined in a local scope, such as a **Variable**, the **Variable** object itself is destroyed when the local scope ends, but the corresponding register resources are not reclaimed.
 

@@ -1,6 +1,6 @@
 # HcclGetCommName
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:22:14.919Z pushedAt=2026-09-29T01:11:16.594Z -->
+<!-- md-trans-meta sourceCommit=6edcbcca3aa662530512e7caaa92ac1a14dec51e translatedAt=2026-12-07T11:15:13.467Z pushedAt=2026-12-18T03:12:45.295Z nl=2 -->
 
 ## Supported Products
 
@@ -43,7 +43,7 @@ HcclResult HcclGetCommName(HcclComm comm, char* commName)
 
 ## Constraints
 
-None
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

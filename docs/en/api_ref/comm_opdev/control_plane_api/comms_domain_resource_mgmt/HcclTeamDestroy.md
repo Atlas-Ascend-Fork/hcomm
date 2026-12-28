@@ -1,6 +1,6 @@
 # HcclTeamDestroy
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:34:16.526Z pushedAt=2026-09-30T02:08:32.464Z -->
+<!-- md-trans-meta sourceCommit=4dd1138018888262763f76577ff974ac9fa7a2f8 translatedAt=2026-12-07T11:38:18.821Z pushedAt=2026-12-18T03:12:45.340Z nl=2 -->
 
 ## Supported Products
 
@@ -45,6 +45,8 @@ HcclResult HcclTeamDestroy(HcommTeamHandle team)
 1. During destruction, the local memory of the team's **syncMem** is released, the **CommRegMem** memory handle of **syncMem** is deregistered, and the registration entries are cleared.
 
 2. The team handle cannot be used after it is destroyed.
+
+3. This API does not support concurrent calls by multiple threads. The caller must ensure that calls to this API from different threads are executed serially.
 
 ## Example
 

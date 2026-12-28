@@ -1,6 +1,6 @@
 # HcommEndpointCreate
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:56:58.830Z pushedAt=2026-09-29T06:02:13.065Z -->
+<!-- md-trans-meta sourceCommit=81b24c9658b67d4593f152d2c9874a6427f392a0 translatedAt=2026-12-07T11:23:57.403Z pushedAt=2026-12-18T03:12:45.313Z nl=2 -->
 
 ## Supported Products
 
@@ -8,10 +8,10 @@
 - Ascend 950PR&950DT products: Supported
 <!-- end id1 -->
 <!-- npu="A3" id2 -->
-- Atlas A3 products: Supported
+- Atlas A3 training products/Atlas A3 inference products: Supported
 <!-- end id2 -->
 <!-- npu="910b" id3 -->
-- Atlas A2 products: Supported
+- Atlas A2 training products/Atlas A2 inference products: Supported
 <!-- end id3 -->
 <!-- npu="910" id4 -->
 - Atlas training products: Not supported
@@ -43,8 +43,35 @@ HcommResult HcommEndpointCreate(const EndpointDesc *endpoint, EndpointHandle *en
 
 ## Constraints
 
- - When the endpoint is on the host side, the supported protocols are RoCE and UB_CTP.
- - When the endpoint is on the device side, the supported protocols are RoCE, UB_CTP, UB_MEM, PCIe, UBoE, HCCS, and UB_RTP. Among them, UB_RTP is supported only by Ascend 950PR&950DT products.
+The supported protocols depend on the endpoint location (**loc**) and the chip model, as detailed below. If the protocol does not match the chip type, the API returns failure.
+
+<!-- npu="950" id6 -->
+For Ascend 950PR/Ascend 950DT:
+
+- The endpoint location (loc) can be on the host side or the device side.
+- The protocols supported on the host side are RoCE and UB_CTP.
+- The protocols supported on the device side are UB_CTP, UB_MEM, PCIe, UBoe, and UB_RTP.
+
+The HCCS protocol is not supported.
+<!-- end id6 -->
+
+<!-- npu="A3" id7 -->
+For Atlas A3 training products/Atlas A3 inference products:
+
+- Only endpoints on the device side are supported.
+- The protocols supported on the device side are RoCE and HCCS.
+
+The endpoint located at the host side is not supported; protocols such as UB_CTP, UB_MEM, PCIe, UBoe, and UB_RTP are not supported.
+<!-- end id7 -->
+
+<!-- npu="910b" id8 -->
+For Atlas A2 training products/Atlas A2 inference products:
+
+- Only endpoints on the device side are supported.
+- The protocols supported on the device side are RoCE and HCCS.
+
+The endpoint located at the host side is not supported; protocols such as UB_CTP, UB_MEM, PCIe, UBoe, and UB_RTP are not supported.
+<!-- end id8 -->
 
 ## Example
 

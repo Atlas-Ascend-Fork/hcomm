@@ -1,6 +1,6 @@
 # Loop
 
-<!-- md-trans-meta sourceCommit=ae8853368d7d40349ca3d85c71c85b4c03169bf6 translatedAt=2026-09-28T08:03:08.752Z pushedAt=2026-10-08T10:16:59.031Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:55:59.472Z pushedAt=2026-12-18T03:12:45.370Z nl=2 -->
 
 ## Supported Products
 
@@ -102,7 +102,7 @@ When `ccu::Loop` fails to be constructed, an exception is thrown (carrying the [
 ```cpp
 using namespace hcomm::ccu;
 
-// Scenario: Move four consecutive 4 KB data blocks from HBM to the MS Buffer in sequence.
+// Scenario: Move four consecutive 4 KB data blocks from on-chip memory to CcuBuffer in sequence.
 // The hardware loop automatically advances the address by addrOffset, so there is no need to manually increment the address.
 CcuResult MyKernel(CcuKernelArg arg) {
     Variable r1, numA, numB;

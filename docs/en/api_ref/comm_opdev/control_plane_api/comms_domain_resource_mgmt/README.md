@@ -1,13 +1,12 @@
 # Communicator Resource Management
 
-<!-- md-trans-meta sourceCommit=5e822e106dd44884857b1544d861234d008f3f23 translatedAt=2026-09-28T07:38:27.934Z pushedAt=2026-09-30T02:34:29.088Z -->
+<!-- md-trans-meta sourceCommit=0b7cd39d774c00a01e14160e713321f8f2f2f4cf translatedAt=2026-12-07T11:43:53.992Z pushedAt=2026-12-18T03:12:45.346Z nl=2 -->
 
 - [HcclGetHcclBuffer](HcclGetHcclBuffer.md)
 - [HcclGetHcclBufferCleared](HcclGetHcclBufferCleared.md)
 - [HcclThreadAcquire](HcclThreadAcquire.md)
 - [HcclThreadAcquireWithStream](HcclThreadAcquireWithStream.md)
 - [HcclThreadAcquireWithConfig](HcclThreadAcquireWithConfig.md)
-- [HcclThreadExportToCommEngine](HcclThreadExportToCommEngine.md)
 - [HcclDedicatedThreadAcquire](HcclDedicatedThreadAcquire.md)
 - [ThreadConfigInit](ThreadConfigInit.md)
 - [HcclThreadResGetInfo](HcclThreadResGetInfo.md)

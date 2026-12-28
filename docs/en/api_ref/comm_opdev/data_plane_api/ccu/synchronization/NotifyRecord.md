@@ -1,6 +1,6 @@
 # NotifyRecord
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:19:16.067Z pushedAt=2026-09-30T09:05:09.329Z -->
+<!-- md-trans-meta sourceCommit=403a1edf6c48521080943088ceffb65bb7d046fa translatedAt=2026-12-07T12:02:39.402Z pushedAt=2026-12-18T03:12:45.380Z nl=2 -->
 
 ## Supported Products
 

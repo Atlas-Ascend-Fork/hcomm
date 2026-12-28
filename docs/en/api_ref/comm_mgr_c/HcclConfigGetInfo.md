@@ -1,6 +1,6 @@
 # HcclConfigGetInfo
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:18:24.237Z pushedAt=2026-09-28T11:42:52.346Z -->
+<!-- md-trans-meta sourceCommit=2797ad213321a801b83aabf69151e011aeb281f3 translatedAt=2026-12-07T11:15:14.056Z pushedAt=2026-12-18T03:12:45.295Z nl=2 -->
 
 ## Supported Products
 
@@ -24,7 +24,7 @@
 
 Obtains the HCCL configuration information of a specified communicator.
 
-Queries the corresponding configuration information based on the configuration item type and writes it into the buffer provided by the caller. Currently, it supports querying the expansion mode of communication operators, the communication algorithm configuration string, and the number of UB multi-channels.
+Queries the corresponding configuration information based on the configuration item type and writes it into the buffer provided by the caller. Currently, it supports querying the expansion mode of communication operators, the communication algorithm configuration string, the number of UB multi-channels, the deterministic computing level, and the UDI and AI CPU order-preserving task delivery switch.
 
 ## Function Prototype
 
@@ -38,7 +38,7 @@ HcclResult HcclConfigGetInfo(HcclComm comm, HcclConfigType cfgType, uint32_t inf
 | --- | --- | --- |
 | comm | Input | Communicator handle.<br>For the definition of the HcclComm type, see [HcclComm](./data_type_definition/HcclComm.md). |
 | cfgType | Input | Type of the configuration item to query. For the definition of HcclConfigType, see [HcclConfigType](./data_type_definition/HcclConfigType.md). |
-| infoLen | Input | Size (in bytes) of the target configuration type. When querying **HCCL_CONFIG_TYPE_OP_EXPANSION_MODE**, it must be equal to the actual size of the configuration type to be queried. When querying **HCCL_CONFIG_TYPE_HCCL_ALGO**, it must be no less than **HCCL_COMM_ALGO_MAX_LENGTH** bytes. When querying **HCCL_CONFIG_TYPE_UB_MULTI_CHANNEL_NUM**, it must be equal to **sizeof(uint32_t)**. |
+| infoLen | Input | Size (in bytes) of the target configuration type. When querying **HCCL_CONFIG_TYPE_OP_EXPANSION_MODE**, it must be equal to the actual size of the configuration type to be queried; when querying **HCCL_CONFIG_TYPE_HCCL_ALGO**, it must be no less than **HCCL_COMM_ALGO_MAX_LENGTH**; when querying **HCCL_CONFIG_TYPE_UB_MULTI_CHANNEL_NUM**, **HCCL_CONFIG_TYPE_DETERMINISTIC**, or **HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE**, it must be equal to sizeof(uint32_t); when querying **HCCL_CONFIG_TYPE_UDI**, it must be no less than **UDI_MAX_LENGTH** bytes (this configuration item currently supports query only on Atlas training products). |
 | info | Output | Output buffer for the configuration information, which must be aligned to the target configuration type and writable. |
 
 ## Return Value
@@ -47,7 +47,9 @@ HcclResult HcclConfigGetInfo(HcclComm comm, HcclConfigType cfgType, uint32_t inf
 
 ## Constraints
 
-None
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
+- When querying **HCCL_CONFIG_TYPE_DETERMINISTIC**, returns the valid configuration of the specified communicator: 0 or 1 indicates normal deterministic computing, and 2 indicates strict deterministic computing, that is, the order-preserving function.
+- When querying **HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE**, returns the AI CPU order-preserving task delivery switch (1 = enabled, 0 = disabled), which is obtained from the process-level environment variable **HCCL_AICPU_ORDER_LAUNCH_ENABLE**. The value range is 1 or 0, and the default value is **1** (enabled). This environment variable is parsed during communicator initialization, and an invalid configuration causes communicator initialization to fail.
 
 ## Example
 
@@ -59,10 +61,25 @@ HcclResult ret = HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_OP_EXPANSION_MODE, siz
 // Query the communication algorithm string.
 char algoInfo[HCCL_COMM_ALGO_MAX_LENGTH];
 uint32_t algoSize = HCCL_COMM_ALGO_MAX_LENGTH; // Must be no less than HCCL_COMM_ALGO_MAX_LENGTH.
-HcclResult ret = HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_HCCL_ALGO, algoSize, algoInfo);
+ret = HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_HCCL_ALGO, algoSize, algoInfo);
 
 // Query the number of UB multi-channels.
 uint32_t multiChannelNum = 0;
 uint32_t numSize = sizeof(uint32_t); // Must be equal to the target type size.
-HcclResult ret = HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_UB_MULTI_CHANNEL_NUM, numSize, &multiChannelNum);
+ret = HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_UB_MULTI_CHANNEL_NUM, numSize, &multiChannelNum);
+
+// Query the deterministic computing level.
+uint32_t deterministic = 0;
+uint32_t deterministicSize = sizeof(uint32_t); // Must be equal to the size of the target type.
+ret = HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_DETERMINISTIC, deterministicSize, &deterministic);
+
+// Query UDI.
+char udiInfo[UDI_MAX_LENGTH];
+uint32_t udiSize = UDI_MAX_LENGTH; // Must be no less than UDI_MAX_LENGTH.
+ret = HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_UDI, udiSize, udiInfo);
+
+// Query the AI CPU order-preserving task delivery switch.
+uint32_t aicpuOrderLaunchEnable = 0;
+uint32_t enableSize = sizeof(uint32_t); // Must be equal to the size of the target type.
+ret = HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE, enableSize, &aicpuOrderLaunchEnable);
 ```

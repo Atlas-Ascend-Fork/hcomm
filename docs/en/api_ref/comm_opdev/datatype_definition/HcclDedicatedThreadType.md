@@ -1,6 +1,6 @@
 # HcclDedicatedThreadType
 
-<!-- md-trans-meta sourceCommit=459e4836fcaab27928c332213fec68eb6ccd895c translatedAt=2026-09-28T08:56:51.433Z pushedAt=2026-10-08T05:55:43.852Z -->
+<!-- md-trans-meta sourceCommit=2d3212a1d0469fb89c0942dc6b01fe4ec0c68af6 translatedAt=2026-12-07T12:21:40.161Z pushedAt=2026-12-18T03:12:45.414Z nl=2 -->
 
 ## Description
 
@@ -29,7 +29,7 @@ typedef enum {
 | HCCL_DED_THREAD_TYPE_AICPU_LAUNCH_GE | Dedicated thread used for AI CPU task launch in graph mode. |
 | HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_OPBASE | Dedicated thread used for AI CPU ordered task launch in single operator mode. |
 | HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_ACLGRAPH | Dedicated thread used for AI CPU ordered task launch in aclgraph mode. |
-| HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_GE | Dedicated thread used for AI CPU ordered task launch in graph mode. An attached stream must be set in advance. |
+| HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_GE | Dedicated thread used for AI CPU order-preserving task launch in graph mode. An auxiliary stream must be set in advance. |
 | HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_DEVICE | Dedicated thread used for AI CPU ordered task launch on the device side. |
 
 ## Constraints

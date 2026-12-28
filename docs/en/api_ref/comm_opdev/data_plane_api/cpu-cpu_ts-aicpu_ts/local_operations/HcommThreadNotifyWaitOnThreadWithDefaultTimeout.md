@@ -1,6 +1,6 @@
 # HcommThreadNotifyWaitOnThreadWithDefaultTimeout
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:42:47.571Z pushedAt=2026-10-08T03:12:56.697Z -->
+<!-- md-trans-meta sourceCommit=5511d6ef152c5e597efc418a3fdd7f356d94df9f translatedAt=2026-12-07T12:15:59.443Z pushedAt=2026-12-18T03:12:45.403Z nl=2 -->
 
 ## Supported Products
 
@@ -22,7 +22,7 @@
 
 ## Description
 
-Waits for the synchronization signal sent by other threads. It is mainly used in multi-thread synchronization waiting scenarios. **It uses the default timeout duration set through [HcommSetNotifyWaitTimeOut](../communication_operations/HcommSetNotifyWaitTimeOut.md)**, so you do not need to manually pass a timeout parameter.
+Waits for a synchronous signal sent by another thread, mainly used in multi-thread synchronization wait scenarios. **Uses the default timeout duration set via [HcommSetNotifyWaitTimeOut](../communication_operations/HcommSetNotifyWaitTimeOut.md)**, with no need to manually pass the timeout parameter. In host CPU thread mode, this API will wait for the task to be submitted to the host CPU thread's task queue and return immediately; a successful API return only indicates that the submission was successful.
 
 ## Function Prototype
 
@@ -34,8 +34,8 @@ int32_t HcommThreadNotifyWaitOnThreadWithDefaultTimeout(ThreadHandle thread, uin
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| thread | Input | Thread handle, which is the thread obtained through the [HcclThreadAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md) API.<br>For the definition of the ThreadHandle type, see [ThreadHandle](../../../datatype_definition/ThreadHandle.md). |
-| notifyIdx | Input | Index of the Notify notification to wait for.<br>Value range: [0, the value of the notifyNumPerThread parameter passed to [HcclThreadAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md)). |
+| thread | Input | Thread handle, which is the threads obtained via the [HcclThreadAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md) or [HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md) API. A host CPU thread (`THREAD_TYPE_CPU`) can only be requested via the [HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md) API.<br>For the definition of the ThreadHandle type, see [ThreadHandle](../../../datatype_definition/ThreadHandle.md). |
+| notifyIdx | Input | Notify index to wait for.<br>Value range: [0, the value of the **notifyNumPerThread** parameter configured when the thread is requested). |
 
 ## Return Value
 
@@ -45,26 +45,28 @@ int32_t HcommThreadNotifyWaitOnThreadWithDefaultTimeout(ThreadHandle thread, uin
 
 1. **Default timeout duration**
    - The default timeout duration is set through the [HcommSetNotifyWaitTimeOut](../communication_operations/HcommSetNotifyWaitTimeOut.md) API.
-   - If it is not set, in AICPU_TS mode, the default timeout duration on the device side is 1836 seconds, and that on the host side is 1836+50 seconds.
+   - If not set, in AICPU_TS mode, the device side default timeout duration is 1836 seconds, and the host side default timeout duration is 1836+27 seconds; in host CPU thread mode, the default timeout duration is 1836 seconds.
 
 2. **Conditions for timeout to take effect**
-   - The configured timeout duration is applied to the wait operation of this API.
-   - Setting it to **0** indicates waiting indefinitely without timeout.
+   - The configured timeout duration is applied to the wait operation of this API without appending the default offset.
+   - Setting it to **0** indicates waiting indefinitely without timeout; in host CPU thread mode, it indicates an immediate timeout return.
    - Setting it to a value greater than 0 indicates a specific timeout duration (unit: second).
 
 3. **Special handling in non-AICPU_TS mode**
-   - In non-AICPU_TS mode, if the default timeout duration is not manually set, the system automatically adds a 50-second offset to the default value as a safety buffer.
+   - In non-AICPU_TS mode, if the default timeout duration is not manually set, the system automatically adds a 27-second offset to the default value as a safety buffer.
 
 ## Constraints
 
 - This API must be used together with [HcommThreadNotifyRecordOnThread](./HcommThreadNotifyRecordOnThread.md).
 <!-- npu="950" id6 -->
-- On Ascend 950PR&950DT products, this API can be called on both the device side and the host CPU side in AICPU_TS mode.
+- On the Ascend 950PR&950DT products, AICPU_TS mode is supported for calls on the device side, calls on the host CPU side, and calls on the device side using a host CPU thread (the `THREAD_TYPE_CPU` thread requested via the [HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md) API).
+- In host CPU thread mode, this API will wait for the task to be submitted to the host CPU thread's task queue and return immediately, with the host side executing tasks in submission order; a successful API return only indicates that the submission was successful. The default timeout duration is also set via [HcommSetNotifyWaitTimeOut](../communication_operations/HcommSetNotifyWaitTimeOut.md), but when set to 0, it returns immediately on timeout and does not indicate waiting indefinitely.
 <!-- end id6 -->
-- In AICPU_TS mode, before calling this API on the host side or device side, if you need to set the timeout duration, call [HcommSetNotifyWaitTimeOut](../communication_operations/HcommSetNotifyWaitTimeOut.md) on the corresponding side. If the setting API is not called, the default timeout duration is 1836 seconds (1836+50 seconds by default on the host side).
+- In AICPU_TS mode, before calling this API on the host side or device side, if you need to set the timeout duration, call [HcommSetNotifyWaitTimeOut](../communication_operations/HcommSetNotifyWaitTimeOut.md) on the corresponding side. If the setting API is not called, the default timeout duration is 1836 seconds (1836+27 seconds by default on the host side).
 <!-- npu="950" id7 -->
 - For the AICPU_TS mode of Ascend 950PR&950DT products, `notifyIdx` must be smaller than the number of Notify resources on the local thread, and `notifyNumPerThread` must be greater than 0 when the thread is created.
 <!-- end id7 -->
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
 
 ## Example
 
@@ -97,8 +99,7 @@ HcclComm comm;
 CommEngine engine = COMM_ENGINE_AICPU_TS;
 ThreadHandle threads[2];
 uint32_t notifyNumPerThread = 2;
-HcclThreadAcquire(comm, engine, 1, notifyNumPerThread, &threads[0]);
-HcclThreadAcquire(comm, engine, 1, notifyNumPerThread, &threads[1]);
+HcclThreadAcquire(comm, engine, 2, notifyNumPerThread, threads);
 
 // Allocate other resources.
 // Copy the parameters and launch the kernel.

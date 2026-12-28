@@ -1,6 +1,6 @@
 # Communicator Creation and Management APIs (C Language)
 
-<!-- md-trans-meta sourceCommit=635c7fdb5608aa6a5003e8fe276b99b6606d011c translatedAt=2026-09-28T06:30:21.893Z pushedAt=2026-09-29T02:29:35.089Z -->
+<!-- md-trans-meta sourceCommit=7948357c49d227d2fa1da2f3d452494a5864b9c7 translatedAt=2026-12-07T11:21:18.905Z pushedAt=2026-12-18T03:12:45.306Z nl=2 -->
 
 - [Data Type Definition<a name="sub_menu"></a>](./data_type_definition/README.md)
 - [Communicator Management](comm_mgmt.md)
@@ -58,6 +58,7 @@
   - [HcclGroupStart](HcclGroupStart.md)
   - [HcclGroupEnd](HcclGroupEnd.md)
   - [HcclGroupStatusGet](HcclGroupStatusGet.md)
+  - [HcclGroupEnqueueOp](HcclGroupEnqueueOp.md)
   - [HcclAicpuKernelLaunch](HcclAicpuKernelLaunch.md)
   - [HcclOpDescInit](HcclOpDescInit.md)
   - [HcclKernelLaunchCfgInit](HcclKernelLaunchCfgInit.md)

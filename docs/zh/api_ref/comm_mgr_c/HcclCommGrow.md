@@ -80,7 +80,6 @@ HcclResult HcclCommGrow(
 - 扩容后，对称内存窗口、CCU实例、Channel、Thread等资源不会自动迁移到新通信域，需在新通信域上重新注册、绑定或获取。
 - 存活rank传入的`comm`必须为有效的通信域句柄，禁止传入野指针或已销毁的句柄；新加入rank必须传入`NULL`。
 
-
 ## 调用示例
 
 ```c

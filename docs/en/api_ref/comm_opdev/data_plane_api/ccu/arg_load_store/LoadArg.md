@@ -1,6 +1,6 @@
 # LoadArg
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:49:17.306Z pushedAt=2026-09-30T03:30:34.607Z -->
+<!-- md-trans-meta sourceCommit=403a1edf6c48521080943088ceffb65bb7d046fa translatedAt=2026-12-07T11:49:19.624Z pushedAt=2026-12-18T03:12:45.357Z nl=2 -->
 
 ## Supported Products
 

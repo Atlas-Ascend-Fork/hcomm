@@ -1,6 +1,6 @@
 # HcommEndpointGetDescNum
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:57:29.160Z pushedAt=2026-09-29T06:07:48.201Z -->
+<!-- md-trans-meta sourceCommit=ad62d1fa1a289cc037d44e34fc0aabbbfb90b60b translatedAt=2026-12-07T11:24:37.150Z pushedAt=2026-12-18T03:12:45.313Z nl=2 -->
 
 ## Supported Products
 
@@ -8,10 +8,10 @@
 - Ascend 950PR&950DT products: Supported
 <!-- end id1 -->
 <!-- npu="A3" id2 -->
-- Atlas A3 products: Supported
+- Atlas A3 products: Not supported
 <!-- end id2 -->
 <!-- npu="910b" id3 -->
-- Atlas A2 products: Supported
+- Atlas A2 products: Not supported
 <!-- end id3 -->
 <!-- npu="910" id4 -->
 - Atlas training products: Not supported
@@ -34,7 +34,7 @@ HcommResult HcommEndpointGetDescNum(int32_t userDevId, uint32_t *descNum)
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| `userDevId` | Input | User device ID of the NPU. |
+| `userDevId` | Input | NPU user device ID. |
 | `descNum` | Output | When the API is called successfully, the number of network-semantic `Endpoint` objects is returned. When this pointer is non-null but the API call fails, the value is `0`. This parameter cannot be a null pointer. |
 
 ## Return Value
@@ -43,10 +43,10 @@ HcommResult HcommEndpointGetDescNum(int32_t userDevId, uint32_t *descNum)
 
 ## Constraints
 
-- Currently, this API is supported on Ascend 950PR&950DT products, Atlas A3 products, and Atlas A2 products.
-- The query scope includes only network-semantic `Endpoint` objects. Ascend 950PR&950DT products return `COMM_PROTOCOL_UBC_CTP`, `COMM_PROTOCOL_UBG`, and `COMM_PROTOCOL_UBOE`; Atlas A3/A2 products return `COMM_PROTOCOL_ROCE`. Memory-semantic `Endpoint` objects such as `COMM_PROTOCOL_UB_MEM` and `COMM_PROTOCOL_HCCS` are not returned.
-- `userDevId` must be the user device ID of a valid and present NPU device.
-- If an Ascend 950PR&950DT device has no EID configured, or an Atlas A3/A2 device has no NIC IP configured, the API returns a not-found error and `descNum` is `0`. For Atlas A3/A2 products, the NIC IP query capability is provided by the driver package; if the driver package does not support it, the API returns a not-supported error.
+- Currently, this API is supported only on Ascend 950PR&950DT products.
+- The query scope includes only network-semantic `Endpoint` objects. Supported communication protocols include `COMM_PROTOCOL_UBC_CTP`, `COMM_PROTOCOL_UBG`, and `COMM_PROTOCOL_UBOE`. Memory-semantic `Endpoint` objects such as `COMM_PROTOCOL_UB_MEM` and `COMM_PROTOCOL_HCCS` are not returned.
+- `userDevId` must be a valid and present NPU user device ID.
+- If the NPU device has no EID configured, the API returns a not-found error, and `descNum` is `0`.
 
 ## Example
 
@@ -57,7 +57,7 @@ HcommResult HcommEndpointGetDescNum(int32_t userDevId, uint32_t *descNum)
 
 int main(void)
 {
-    /* Input: user device ID of the NPU device to query. */
+    /* Input: ID of the NPU user device to query. */
     const int32_t userDevId = 0;
 
     /* Output: number of network-semantic endpoints. */

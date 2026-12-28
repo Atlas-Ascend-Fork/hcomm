@@ -1,6 +1,6 @@
 # HcclChannelDestroy
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:24:14.456Z pushedAt=2026-09-29T11:36:24.386Z -->
+<!-- md-trans-meta sourceCommit=6edcbcca3aa662530512e7caaa92ac1a14dec51e translatedAt=2026-12-07T11:33:25.447Z pushedAt=2026-12-18T03:12:45.329Z nl=2 -->
 
 ## Supported Products
 
@@ -55,6 +55,7 @@ HcclResult HcclChannelDestroy(HcclComm comm, const ChannelHandle* channels, uint
 5. Within the same communicator, this API must not be called concurrently with [HcclChannelAcquire](HcclChannelAcquire.md) or [HcclChannelQuery](HcclChannelQuery.md). The caller must ensure that the related calls are executed serially.
 
 6. Within the same communicator, this API does not support concurrent calls. The caller must ensure that the calls are executed serially.
+7. **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

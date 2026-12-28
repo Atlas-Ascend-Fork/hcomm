@@ -1,6 +1,6 @@
 # HcclOpP2pDesc
 
-<!-- md-trans-meta sourceCommit=2b912e7d2b105735579276a63a51364890c56788 translatedAt=2026-09-28T06:39:58.752Z pushedAt=2026-09-28T08:34:30.677Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:04:06.960Z pushedAt=2026-12-18T03:12:45.276Z nl=2 -->
 
 ## Description
 
@@ -28,4 +28,4 @@ typedef struct {
 - **dataType**: data type. For the type definition, see [HcclDataType](./HcclDataType.md).
 - **count**: number of data elements to be transferred. It must match the actual data size and type of the buffer corresponding to **dataType**.
 - **remoteRank**: remote rank ID, which specifies the ID of the peer node for communication. It must be within the valid rank ID range of the communicator.
-- **unfoldStream**: unfold stream, used for stream control of AI CPU communication tasks.
+- **unfoldStream**: unfolded stream, used for stream control of AI CPU communication tasks.

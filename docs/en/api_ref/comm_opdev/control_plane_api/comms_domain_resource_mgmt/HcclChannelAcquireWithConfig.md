@@ -1,6 +1,6 @@
 # HcclChannelAcquireWithConfig
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:21:05.037Z pushedAt=2026-09-29T11:18:23.307Z -->
+<!-- md-trans-meta sourceCommit=c198f8ba4cc6ec0b08afa13d5a4401e2256f8242 translatedAt=2026-12-07T11:33:06.800Z pushedAt=2026-12-18T03:12:45.329Z nl=2 -->
 
 ## Supported Products
 
@@ -72,6 +72,7 @@ HcclResult HcclChannelAcquireWithConfig(HcclComm comm, CommEngine engine,
    - Channel destruction is managed uniformly by the communicator, and the caller does not need to destroy them separately.
 
 5. After this API call completes, the **config** object can be destroyed through [HcclChannelConfigDestroy](HcclChannelConfigDestroy.md) without affecting the created channels.
+6. **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

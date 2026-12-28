@@ -1,10 +1,10 @@
 # HcclOpDesc
 
-<!-- md-trans-meta sourceCommit=2b912e7d2b105735579276a63a51364890c56788 translatedAt=2026-09-28T06:38:51.698Z pushedAt=2026-09-28T08:28:18.384Z -->
+<!-- md-trans-meta sourceCommit=32491d169c8e400d6ed13d171cd0985bfd0963d9 translatedAt=2026-12-07T11:03:42.218Z pushedAt=2026-12-18T03:12:45.275Z nl=2 -->
 
 ## Description
 
-Describes the operator information when the AI CPU runs a kernel function, including the operator type, name, and communication-related parameters. This structure is used in custom communication operator scenarios and supports the description of Send and Receive communication tasks.
+Describes the operator information when the AI CPU runs a kernel function, including the operator type, name, and communication-related parameters. This structure is used in HCCL built-in communication operator scenarios and supports the description of Send and Receive communication tasks.
 
 ## Prototype
 

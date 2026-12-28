@@ -1,6 +1,6 @@
 # HcclChannelAcquire
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:21:02.273Z pushedAt=2026-10-08T09:24:21.877Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:33:00.764Z pushedAt=2026-12-18T03:12:45.328Z nl=2 -->
 
 ## Supported Products
 
@@ -40,7 +40,7 @@ HcclResult HcclChannelAcquire(HcclComm comm, CommEngine engine, const HcclChanne
 | engine | Input | Communication engine type.<br>For the definition of the CommEngine type, see [CommEngine](../../datatype_definition/CommEngine.md). |
 | channelDescs | Input | Communication channel description list. The list length is **channelNum**.<br>For the definition of the HcclChannelDesc type, see [HcclChannelDesc](../../datatype_definition/HcclChannelDesc.md). The list is obtained by calling [HcclRankGraphGetLinks](../topo_info_query/HcclRankGraphGetLinks.md) to obtain link information and then filling it in. |
 | channelNum | Input | Number of communication channels. The value range of **channelNum** is (0, 1024 * 1024]. |
-| channels | Output | Communication channel handle list. The length of the communication channel handle list is **channelNum**. |
+| channels | Output | Communication channel handle list, with a list length of **channelNum**. |
 
 ## Return Value
 
@@ -94,6 +94,7 @@ HcclResult HcclChannelAcquire(HcclComm comm, CommEngine engine, const HcclChanne
      - COMM_PROTOCOL_HCCS
      - COMM_PROTOCOL_HCCS_ONLY
    <!-- end id8 -->
+6. **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

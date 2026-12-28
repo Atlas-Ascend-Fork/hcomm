@@ -1,6 +1,6 @@
 # HcclTeamCreate
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:33:27.272Z pushedAt=2026-09-30T02:03:26.708Z -->
+<!-- md-trans-meta sourceCommit=43f8f4ec39ec10168665e60d3056f26b7e769656 translatedAt=2026-12-07T11:38:16.278Z pushedAt=2026-12-18T03:12:45.340Z nl=2 -->
 
 ## Supported Products
 
@@ -46,9 +46,11 @@ HcclResult HcclTeamCreate(HcclComm comm, const HcclTeamCreateDesc* desc, HcommTe
 
 1. The **worldTeam** is automatically created during communicator initialization, and users do not need to create it manually. **HcclTeamCreate** locates the corresponding pre-created **worldTeam** based on the `protocol` and `netLayer` in `desc`.
 
-2. `desc` must be initialized through [HcclTeamCreateDescInit](HcclTeamCreateDescInit.md). `protocol` cannot be **COMM_PROTOCOL_RESERVED**, and currently only the URMA protocol is supported (corresponding to the enumeration values **COMM_PROTOCOL_UB_CTP**/**UBC_TP**/**UBOE**/**UB_RTP**).
+2. `desc` must be initialized through [HcclTeamCreateDescInit](HcclTeamCreateDescInit.md). `protocol` cannot be **COMM_PROTOCOL_RESERVED**, and currently only the URMA protocol is supported (corresponding to the enumeration values **COMM_PROTOCOL_UB_CTP**, **UBC_TP**, and **UB_RTP**).
 
 3. If link establishment fails, **HcclTeamCreate** automatically rolls back the created team and its resources, and `team` is output as **NULL**.
+4. This API does not support concurrent calls by multiple threads. The caller must ensure that calls to this API from different threads are executed serially.
+5. **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 
@@ -70,8 +72,8 @@ if (ret != HCCL_SUCCESS) {
 // Allocate device memory.
 void* devPtr = nullptr;
 size_t memSize = 1024;
-aclError aclRet = aclrtMalloc(&devPtr, memSize, ACL_MEM_MALLOC_HUGE_FIRST);
-if (aclRet != ACL_SUCCESS) {
+HcommResult hcommRet = HcommMemAlloc(&devPtr, memSize);
+if (hcommRet != 0) {
     return HCCL_E_RUNTIME;
 }
 HcclCommSymWindow symWin;
@@ -114,8 +116,8 @@ if (ret != HCCL_SUCCESS) {
     return ret;
 }
 // Free the memory.
-aclRet = aclrtFree(devPtr);
-if (aclRet != ACL_SUCCESS) {
+hcommRet = HcommMemFree(devPtr);
+if (hcommRet != 0) {
     return HCCL_E_RUNTIME;
 }
 // Destroy the communicator.

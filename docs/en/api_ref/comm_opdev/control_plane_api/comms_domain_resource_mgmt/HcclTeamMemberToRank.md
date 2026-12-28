@@ -1,6 +1,6 @@
 # HcclTeamMemberToRank
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:35:14.392Z pushedAt=2026-09-30T02:13:57.443Z -->
+<!-- md-trans-meta sourceCommit=85a51a55829540020c757166d676ecc4dada5d54 translatedAt=2026-12-07T11:39:20.647Z pushedAt=2026-12-18T03:12:45.342Z nl=2 -->
 
 ## Supported Products
 
@@ -46,14 +46,15 @@ HcclResult HcclTeamMemberToRank(
 | --- | --- |
 | HCCL_SUCCESS | Conversion succeeded. |
 | HCCL_E_PTR | **comm**, **team**, or **rankId** is NULL. |
-| HCCL_E_NOT_SUPPORT | **comm** is not a CommunicatorV2 communicator. |
+| HCCL_E_NOT_SUPPORT | The current product does not support this API. |
 | HCCL_E_NOT_FOUND | **team** is not registered in the team manager corresponding to **comm**. |
 | HCCL_E_PARA | **team** does not belong to **comm**, or **memberId** is out of the team member range. |
 
 ## Constraints
 
-1. Only CommunicatorV2 communicators are supported.
+1. This API is supported only on Ascend 950PR&950DT products.
 2. **team** must belong to **comm** and remain valid during the call.
+3. **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

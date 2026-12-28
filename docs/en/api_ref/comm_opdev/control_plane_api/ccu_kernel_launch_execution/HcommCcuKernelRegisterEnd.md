@@ -1,6 +1,6 @@
 # HcommCcuKernelRegisterEnd
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:07:41.009Z pushedAt=2026-09-29T07:37:27.447Z -->
+<!-- md-trans-meta sourceCommit=1d018e1981fe653906e8cbba4aa388dba882f45e translatedAt=2026-12-07T11:30:35.913Z pushedAt=2026-12-18T03:12:45.321Z nl=2 -->
 
 ## Supported Products
 
@@ -34,7 +34,7 @@ CcuResult HcommCcuKernelRegisterEnd(CcuInsHandle insHandle)
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| insHandle | Input | CCU instance handle, obtained from the HCCL communicator. Passing an invalid handle returns `CCU_E_PTR`. |
+| insHandle | Input | CCU instance handle, obtained from the Hccl communicator. Passing an invalid handle returns `CCU_E_PTR`. |
 
 ## Return Value
 

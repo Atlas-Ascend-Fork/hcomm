@@ -1,6 +1,6 @@
 # HcclCommMemReg
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:26:58.045Z pushedAt=2026-09-29T11:54:44.085Z -->
+<!-- md-trans-meta sourceCommit=6edcbcca3aa662530512e7caaa92ac1a14dec51e translatedAt=2026-12-07T11:35:00.337Z pushedAt=2026-12-18T03:12:45.333Z nl=2 -->
 
 ## Supported Products
 
@@ -49,6 +49,7 @@ HcclResult HcclCommMemReg(HcclComm comm, const char *memTag, const CommMem *mem,
 - Within a communicator, registering the same **memTag** repeatedly returns the **HCCL_E_PARA** error and does not reuse the existing registered memory handle.
 - Within a communicator, different **memTags** can be mapped to overlapping or identical memory regions.
 - When `mem->type` is `COMM_MEM_TYPE_CCU`, it indicates that CCU resource space memory is registered, which is supported only by Ascend 950PR&950DT products. The registration process for CCU memory is the same as that for the device. For details, see [CommMemType](../../datatype_definition/CommMemType.md).
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

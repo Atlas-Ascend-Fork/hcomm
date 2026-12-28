@@ -1,6 +1,6 @@
 # HcclCommUnsetMemoryRange
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:17:05.378Z pushedAt=2026-09-28T11:32:11.206Z -->
+<!-- md-trans-meta sourceCommit=6edcbcca3aa662530512e7caaa92ac1a14dec51e translatedAt=2026-12-07T11:13:38.275Z pushedAt=2026-12-18T03:12:45.291Z nl=2 -->
 
 > [!NOTE] Note
 > This API is for trial use and may be changed later. It cannot be used in production environments.
@@ -47,6 +47,8 @@ HcclResult HcclCommUnsetMemoryRange(HcclComm comm, void *baseVirPtr)
 ## Constraints
 
 If activated memory still exists in this virtual address space, this API fails to execute.
+
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

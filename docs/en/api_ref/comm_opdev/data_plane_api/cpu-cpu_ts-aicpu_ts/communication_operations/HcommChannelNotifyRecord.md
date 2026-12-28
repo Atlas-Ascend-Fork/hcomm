@@ -1,6 +1,6 @@
 # HcommChannelNotifyRecord
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:23:57.913Z pushedAt=2026-10-08T01:18:27.760Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T12:04:45.662Z pushedAt=2026-12-18T03:12:45.385Z nl=2 -->
 
 ## Supported Products
 
@@ -49,6 +49,7 @@ int32_t HcommChannelNotifyRecord(ChannelHandle channel, uint32_t remoteNotifyIdx
 - `remoteNotifyIdx` must be smaller than the number of Notify resources on the other end of the communication channel, and `notifyNum` must be greater than 0 when the communication channel is created.
 <!-- end id6 -->
 - This API must be used together with [HcommChannelNotifyWait](HcommChannelNotifyWait.md).
+- The same `ChannelHandle` does not support concurrent access from multiple threads.
 
 ## Example
 

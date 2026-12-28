@@ -1,6 +1,6 @@
 # HcclThreadResGetInfo
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:37:06.564Z pushedAt=2026-09-30T02:32:55.133Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:43:09.889Z pushedAt=2026-12-18T03:12:45.346Z nl=2 -->
 
 ## Supported Products
 
@@ -35,7 +35,7 @@ HcclResult HcclThreadResGetInfo(HcclComm comm, ThreadHandle thread, ThreadResTyp
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
 | comm | Input | Communicator handle.<br>For the definition of the HcclComm type, see [HcclComm](../../../comm_mgr_c/data_type_definition/HcclComm.md). |
-| thread | Input | Thread handle.<br>For the definition of the ThreadHandle type, see [ThreadHandle](../../datatype_definition/ThreadHandle.md). A communication thread can be created by calling APIs such as [HcclThreadAcquire](./HcclThreadAcquire.md), [HcclThreadAcquireWithConfig](./HcclThreadAcquireWithConfig.md), and [HcclThreadAcquireWithStream](./HcclThreadAcquireWithStream.md). |
+| thread | Input | Thread handle.<br>For the definition of the threadHandle type, see [ThreadHandle](../../datatype_definition/ThreadHandle.md). A communication thread can be created by calling APIs such as [HcclThreadAcquire](./HcclThreadAcquire.md), [HcclThreadAcquireWithConfig](./HcclThreadAcquireWithConfig.md), and [HcclThreadAcquireWithStream](./HcclThreadAcquireWithStream.md). |
 | resType | Input | Underlying resource type (such as stream).<br>For the definition of the ThreadResType type, see [ThreadResType](../../datatype_definition/ThreadResType.md). |
 | infoLen | Input | Size of the target resource information. |
 | info | Output | Buffer for outputting resource information. The return type is the corresponding resource type obtained. |
@@ -47,6 +47,8 @@ HcclResult HcclThreadResGetInfo(HcclComm comm, ThreadHandle thread, ThreadResTyp
 ## Constraints
 
 This API supports only obtaining the underlying stream resource of a communication thread (type: [ThreadResTypeStream](../../datatype_definition/ThreadResTypeStream.md)).
+
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

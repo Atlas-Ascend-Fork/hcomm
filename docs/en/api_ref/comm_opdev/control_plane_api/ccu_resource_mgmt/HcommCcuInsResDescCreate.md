@@ -1,6 +1,6 @@
 # HcommCcuInsResDescCreate
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:13:48.572Z pushedAt=2026-09-29T09:13:46.659Z -->
+<!-- md-trans-meta sourceCommit=65fb383c8f0eecde252ddb44524fa11375b9ba97 translatedAt=2026-12-07T11:32:13.645Z pushedAt=2026-12-18T03:12:45.326Z nl=2 -->
 
 ## Supported Products
 

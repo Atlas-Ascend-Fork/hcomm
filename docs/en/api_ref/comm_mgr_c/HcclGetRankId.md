@@ -1,6 +1,6 @@
 # HcclGetRankId
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:24:05.210Z pushedAt=2026-09-29T01:15:54.588Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:15:59.973Z pushedAt=2026-12-18T03:12:45.297Z nl=2 -->
 
 ## Supported Products
 
@@ -27,7 +27,7 @@ Obtains the rank ID of a device in a specified communicator.
 ## Function Prototype
 
 ```c
-HcclResult HcclGetRankId(HcclComm comm, uint32_t *rank)
+HcclResult HcclGetRankId(HcclComm comm, uint32_t* rank)
 ```
 
 ## Parameters
@@ -43,7 +43,14 @@ HcclResult HcclGetRankId(HcclComm comm, uint32_t *rank)
 
 ## Constraints
 
-None
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
+<!-- npu="950" id6 -->
+- For Ascend 950PR&950DT products, the same communicator supports concurrent calls to this API from multiple threads.
+<!-- end id6 -->
+<!-- npu="A3,910b" id7 -->
+- For Atlas A2 products and Atlas A3 products, concurrent calls to this API from multiple threads are not supported.
+<!-- end id7 -->
+- Communicator destruction (**HcclCommDestroy**) must not run concurrently with this API.
 
 ## Example
 

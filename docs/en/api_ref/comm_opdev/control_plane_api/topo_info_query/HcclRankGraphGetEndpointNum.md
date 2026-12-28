@@ -1,6 +1,6 @@
 # HcclRankGraphGetEndpointNum
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:41:37.945Z pushedAt=2026-09-30T02:44:52.954Z -->
+<!-- md-trans-meta sourceCommit=001d6f6c81afb2b9bdc1841e6408d6a6936b1447 translatedAt=2026-12-07T11:44:41.871Z pushedAt=2026-12-18T03:12:45.349Z nl=2 -->
 
 ## Supported Products
 
@@ -45,7 +45,10 @@ HcclResult HcclRankGraphGetEndpointNum(HcclComm comm, uint32_t layer, uint32_t t
 
 ## Constraints
 
-- On Ascend 950PR&950DT products with layer selection configured, querying a disabled layer, including `netLayer=0`, returns `HCCL_E_PARA`. Retained local grouping information does not provide an endpoint count for that layer.
+- On Ascend 950PR&950DT products, after layer selection is configured, querying a disabled layer (including `layer=0`) returns `HCCL_E_PARA` and does not provide the number of endpoints of that layer through the retained local group information.
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
+- Thread safety: On Ascend 950PR&950DT products, concurrent calls to this API from multiple threads within the same communicator are safe. Atlas A2 and Atlas A3 products do not support concurrent calls from multiple threads.
+- Communicator destruction (**HcclCommDestroy**) must not run concurrently with this API.
 
 ## Example
 

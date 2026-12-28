@@ -1,6 +1,6 @@
 # HcclRankGraphGetRanksByTopoInst
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:43:54.831Z pushedAt=2026-09-30T02:59:55.722Z -->
+<!-- md-trans-meta sourceCommit=ab5449dfa640ed05c084d2f7322ca48b3dddf3ac translatedAt=2026-12-07T11:47:20.988Z pushedAt=2026-12-18T03:12:45.352Z nl=2 -->
 
 ## Supported Products
 
@@ -20,11 +20,11 @@
 - Atlas inference products: Not supported
 <!-- end id5 -->
 
-## Description
+## Function Description
 
 Given a communicator and a topology layer ID, queries the rank information contained in the specified topology instance corresponding to the current rank.
 
-## Function Prototype
+## Prototype
 
 ```c
 HcclResult HcclRankGraphGetRanksByTopoInst(HcclComm comm, uint32_t netLayer, uint32_t topoInstId, uint32_t **ranks, uint32_t *rankNum)
@@ -46,16 +46,20 @@ HcclResult HcclRankGraphGetRanksByTopoInst(HcclComm comm, uint32_t netLayer, uin
 
 ## Constraints
 
-- When virtual grouping is enabled and the queried layer has virtual groups, only ranks shared by the specified topology instance and the current rank's virtual group are returned. An empty intersection returns HCCL_E_NOT_FOUND. Check the return code before using the output parameters.
-- On Ascend 950PR&950DT products with layer selection configured, querying a disabled layer, including `netLayer=0`, returns `HCCL_E_PARA`. Retained local group members are not substituted for members of that layer's topology instance.
+- When virtual grouping is enabled and a virtual group exists at the query layer, only the intersection of the specified topology instance and the virtual group to which the current rank belongs is returned. If the intersection is empty, **HCCL_E_NOT_FOUND** is returned. The caller must check the return code before using the output parameters.
+- On Ascend 950PR&950DT products, after layer selection is configured, querying a disabled layer (including `netLayer=0`) returns `HCCL_E_PARA`, and the reserved local group members are not used to replace the members of the topology instance at that layer.
 - The returned memory is managed by the library. The caller must not release it.
-- Returned results are read-only data cached by the (`netLayer`, `topoInstId`) parameter pair within each communicator. The result returned by each call remains unchanged. Subsequent calls within the same communicator, whether with the same or different parameters, do not invalidate previously returned results. Each communicator maintains an independent cache.
-- Returned pointers become invalid only when the communicator is rebuilt during snapshot recovery or destroyed. Snapshot recovery and destruction must not run concurrently with queries.
+- The returned result is read-only data cached by parameters within the communicator. The result returned by each call does not change thereafter. Subsequent calls within the same communicator (regardless of whether the parameters are the same) will not invalidate the previously returned result. Each communicator caches data independently and does not affect others.
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
+- The pointer becomes invalid only when the snapshot is restored and rebuilt or when the communicator is destroyed, and snapshot restoration/destruction must not be concurrent with the query.
+- The returned memory must not be modified. No deep copy is required before cross-thread use.
+- Thread safety: On Ascend 950PR&950DT products, concurrent calls to this API by multiple threads within the same communicator are safe. Atlas A2 and Atlas A3 products do not support concurrent calls by multiple threads.
+- Communicator destruction (**HcclCommDestroy**) must not be concurrent with this API. Before destruction, ensure that all query threads have finished all calls to the communicator.
 
 ## Example
 
 ```c
- // 8-device communicator, the same 8p Mesh
+ //8-device communicator, the same 8p Mesh
 HcclComm comm;
 uint32_t netLayer = 0;
 uint32_t topoInstId = 0;

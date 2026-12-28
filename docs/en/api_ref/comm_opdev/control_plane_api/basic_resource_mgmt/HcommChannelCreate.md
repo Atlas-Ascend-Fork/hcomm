@@ -1,6 +1,6 @@
 # HcommChannelCreate
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:52:45.590Z pushedAt=2026-09-29T03:39:23.628Z -->
+<!-- md-trans-meta sourceCommit=6f6a47596387afbe3c80d3ae475af2f04bde6ed9 translatedAt=2026-12-07T11:22:34.941Z pushedAt=2026-12-18T03:12:45.309Z nl=2 -->
 
 ## Supported Products
 
@@ -20,13 +20,13 @@
 - Atlas inference products: Not supported
 <!-- end id5 -->
 
-## Description
+## Function Description
 
 Creates communication channels. This API is a resource management API. Based on the created network endpoints, it creates communication channels in batches according to the given channel description information, providing the data transmission infrastructure for point-to-point communication or collective communication.
 
-After this API is executed, only the channel objects are created, and **link connections are not established immediately**. The caller needs to subsequently drive the link establishment state machine through the [HcommChannelGetStatus](HcommChannelGetStatus.md) API until all channels in the batch are ready. The caller can then perform communication operations.
+After this API is executed, only the channel objects are created, and **link connections are not established immediately**. The caller needs to subsequently drive the link establishment state machine through the [HcommChannelGetStatus](HcommChannelGetStatus.md) API and perform communication operations after the entire batch of channels becomes ready.
 
-## Function Prototype
+## Prototype
 
 ```c
 HcommResult HcommChannelCreate(EndpointHandle endpointHandle, CommEngine engine, HcommChannelDesc *channelDescs, uint32_t channelNum, ChannelHandle *channels);
@@ -51,13 +51,15 @@ HcommResult HcommChannelCreate(EndpointHandle endpointHandle, CommEngine engine,
 - The length of the **channelDescs** array must be consistent with the **channelNum** parameter.
 - The **remoteEndpoint** in **HcommChannelDesc** must be correctly filled with the remote endpoint information.
 - When **exchangeAllMems** in **HcommChannelDesc** is **false**, **memHandles** and **memHandleNum** must be configured.
-- In the AIV direct URMA scenario, the number of memories participating in the exchange on the local and remote ends must be consistent; otherwise, channel creation fails.
+- In the RoCE scenario, **roceAttr.sqDepth**/**scqDepth** must be configured in pairs (configuring only one of them returns a parameter error). When both sides are explicitly configured, **scqDepth** must be no less than **sqDepth**. For the value range and default values of the fields, see [HcommChannelDesc](../../datatype_definition/HcommChannelDesc.md).
+- The **port** field in **HcommChannelDesc** (listening port or target port) must not overlap with the port range used when creating the communicator; otherwise, it conflicts with the listening port occupied internally by the communicator, causing channel link establishment failure.
+- In the AIV direct-drive URMA scenario, the number of memory regions participating in the exchange on the local and remote ends must be consistent; otherwise, channel creation fails.
 - When the current **CommEngine** is configured as CCU, only one **memHandle** can be exchanged.
 - When the current **CommEngine** is configured as CCU, external configuration of **NotifyNum** is not supported, and the default is 4 CCU Notify.
 - The communication protocols supported by each **CommEngine** depend on the chip model, as described below:
 
   <!-- npu="950" id6 -->
-  For Ascend 950PR&950DT products, the communication protocols supported by each communication engine are as follows:
+  For the Ascend 950PR&950DT products, the communication protocols supported by each communication engine are as follows:
 
   - COMM_ENGINE_CPU
     - COMM_PROTOCOL_ROCE
@@ -65,23 +67,29 @@ HcommResult HcommChannelCreate(EndpointHandle endpointHandle, CommEngine engine,
   - COMM_ENGINE_AICPU_TS
     - COMM_PROTOCOL_UBOE
     - COMM_PROTOCOL_UB_CTP
+    - COMM_PROTOCOL_UB_RTP
     - COMM_PROTOCOL_ROCE
   - COMM_ENGINE_AIV
     - COMM_PROTOCOL_UB_CTP
+    - COMM_PROTOCOL_UB_MEM
     - COMM_PROTOCOL_ROCE
+
+  - In the scenario where the **AICPU_TS** or AIV engine uses the host RoCE NIC, ensure that:
+    - The NIC driver supports NDA (NPU Direct Asynchronous, which means the NPU directly operates the NIC without requiring host CPU proxy implementation, reducing fixed overhead), for example, the SP561 series NICs based on the Hi1825 chip.
+    - The bus architecture and engine support it. For example, the AIV engine supports NDA under the PCIe bus architecture, but the AICPU_TS engine does not support NDA under the PCIe bus architecture.
   <!-- end id6 -->
 
   <!-- npu="A3" id7 -->
-  For Atlas A3 products, the communication protocols supported by each communication engine are as follows:
+  For the Atlas A3 products, the communication protocols supported by each communication engine are as follows:
 
   - COMM_ENGINE_AICPU_TS
     - COMM_PROTOCOL_HCCS
     - COMM_PROTOCOL_ROCE
 
-  - Only DEVICE-side endpoints can be used to create channels. For the protocols supported by endpoints, see [HcommEndpointCreate](HcommEndpointCreate.md).
-  - The HCCS protocol is used for link establishment between chips within the same host, and the RoCE protocol is used for cross-host link establishment. The listening port for link establishment is specified by the port field in HcommChannelDesc; when port is set to 0, the default port 16666 is used. Cross-host link establishment requires the peer end to complete listening first and the network to be reachable.
-  - The COMM_ENGINE_CPU, COMM_ENGINE_CPU_TS, COMM_ENGINE_AIV, and COMM_ENGINE_CCU engines are not supported for channel creation.
-  - When channels are created based on endpoints of the NIC plugin type, the supported engine and protocol combinations depend on the plugin implementation.
+  - Only creating a channel based on the device-side endpoint is supported. For the protocols supported by the endpoint, see [HcommEndpointCreate](HcommEndpointCreate.md).
+  - The HCCS protocol is used for link establishment between chips on the same host, and the RoCE protocol is used for cross-host link establishment. The listening port for link establishment is determined by the port field in **HcommChannelDesc**. When port is 0, the default port 16666 is used. Cross-host link establishment requires the peer to complete listening first and the network to be reachable.
+  - Creating a channel does not support the **COMM_ENGINE_CPU**, **COMM_ENGINE_CPU_TS**, **COMM_ENGINE_AIV**, and **COMM_ENGINE_CCU** engines.
+  - When creating a channel based on an endpoint of the NIC plugin type, the supported engine and protocol combinations depend on the plugin implementation.
   <!-- end id7 -->
 
   <!-- npu="910b" id8 -->
@@ -91,10 +99,10 @@ HcommResult HcommChannelCreate(EndpointHandle endpointHandle, CommEngine engine,
     - COMM_PROTOCOL_HCCS
     - COMM_PROTOCOL_ROCE
 
-  - Only DEVICE-side endpoints can be used to create channels. For the protocols supported by endpoints, see [HcommEndpointCreate](HcommEndpointCreate.md).
-  - The HCCS protocol is used for link establishment between chips within the same host, and the RoCE protocol is used for cross-host link establishment. The listening port for link establishment is specified by the port field in HcommChannelDesc; when port is set to 0, the default port 16666 is used. Cross-host link establishment requires the peer end to complete listening first and the network to be reachable.
-  - The COMM_ENGINE_CPU, COMM_ENGINE_CPU_TS, COMM_ENGINE_AIV, and COMM_ENGINE_CCU engines are not supported for channel creation.
-  - When channels are created based on endpoints of the NIC plugin type, the supported engine and protocol combinations depend on the plugin implementation.
+  - Only creating a channel based on the device-side endpoint is supported. For the protocols supported by the endpoint, see [HcommEndpointCreate](HcommEndpointCreate.md).
+  - The HCCS protocol is used for link establishment between chips on the same host, and the RoCE protocol is used for cross-host link establishment. The listening port for link establishment is determined by the port field in **HcommChannelDesc**. When port is 0, the default port 16666 is used. Cross-host link establishment requires the peer to complete listening first and the network to be reachable.
+  - Creating a channel does not support the **COMM_ENGINE_CPU**, **COMM_ENGINE_CPU_TS**, **COMM_ENGINE_AIV**, and **COMM_ENGINE_CCU** engines.
+  - When creating a channel based on an endpoint of the NIC plugin type, the supported engine and protocol combinations depend on the plugin implementation.
   <!-- end id8 -->
 
   **Note:**
@@ -105,16 +113,16 @@ HcommResult HcommChannelCreate(EndpointHandle endpointHandle, CommEngine engine,
 
 ```c
 EndpointHandle endpointHandle = nullptr;
- // ... Code for creating endpoints (omitted).
+ // ... Code for creating the endpoint (omitted)
 
- // Create multiple channels.
+ // Create multiple channels
  const uint32_t CHANNEL_NUM = 4;
  HcommChannelDesc channelDescs[CHANNEL_NUM] = {0};
  ChannelHandle channels[CHANNEL_NUM] = {0};
 
- // Prepare the channel descriptors and create the channels.
+ // Prepare the channel descriptors and create the channels
  for (uint32_t i = 0; i < CHANNEL_NUM; i++) {
-     // ... Fill in channelDescs[i].
+     // ... Fill channelDescs[i]
  }
 
  HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU,

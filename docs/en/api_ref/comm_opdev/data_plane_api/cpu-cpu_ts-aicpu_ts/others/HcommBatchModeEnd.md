@@ -1,6 +1,6 @@
 # HcommBatchModeEnd
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:47:01.689Z pushedAt=2026-10-08T03:38:43.248Z -->
+<!-- md-trans-meta sourceCommit=520ea3821dbddb6bfa807c5a66e4dd4fecf532bc translatedAt=2026-12-07T12:18:16.808Z pushedAt=2026-12-18T03:12:45.407Z nl=2 -->
 
 ## Supported Products
 
@@ -42,10 +42,11 @@ int32_t HcommBatchModeEnd(const char *batchTag)
 
 ## Constraints
 
-**HcommBatchModeStart** and **HcommBatchModeEnd** must be called in pairs and executed in the same thread.
+- **HcommBatchModeStart** and **HcommBatchModeEnd** must be called in pairs and executed in the same thread.
+- Concurrency note: This API must be called serially.
 
 <!-- npu="950" id6 -->
-Only Ascend 950PR&950DT products support batch mode and immediate execution mode (without calling the batch APIs). Other products must use batch mode.
+- Only the Ascend 950PR&950DT products support batch mode and immediate execution mode (without calling the batch APIs). Other products must use batch mode.
 <!-- end id6 -->
 
 ## Example

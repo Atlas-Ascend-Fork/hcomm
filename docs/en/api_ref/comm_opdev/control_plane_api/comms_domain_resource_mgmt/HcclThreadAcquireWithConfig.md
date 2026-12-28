@@ -1,6 +1,6 @@
 # HcclThreadAcquireWithConfig
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:36:21.700Z pushedAt=2026-09-30T02:27:54.394Z -->
+<!-- md-trans-meta sourceCommit=ff859314160f3be24b3f7cae496a84dacac33697 translatedAt=2026-12-07T11:42:41.879Z pushedAt=2026-12-18T03:12:45.345Z nl=2 -->
 
 ## Supported Products
 
@@ -25,7 +25,7 @@
 Obtains communication threads based on the communicator and thread configuration, and allocates a specified number of synchronization resources (Notify) to each communication thread. For related concepts, see [Communication Operator Development Guide - Concurrency Model](../../../../comm_op_dev_guide/prog_models_concepts/concurrency_model.md).
 
 > [!NOTE] Note
-> Compared with [HcclThreadAcquire](./HcclThreadAcquire.md), this API supports configuring the number of synchronization resources (Notify) for each thread through the ThreadConfig structure, which is suitable for scenarios where different threads require different numbers of Notify resources.
+> Compared with [HcclThreadAcquire](./HcclThreadAcquire.md), this API supports configuring the number of synchronization resources (Notify) per thread through the **ThreadConfig** structure, which is suitable for scenarios where different threads need different numbers of Notify resources. It also supports allocating host CPU threads (`type = THREAD_TYPE_CPU`).
 
 ## Function Prototype
 
@@ -40,9 +40,9 @@ HcclResult HcclThreadAcquireWithConfig(HcclComm comm, CommEngine engine, uint32_
 | comm | Input | Communicator handle.<br>For the definition of the HcclComm type, see [HcclComm](../../../comm_mgr_c/data_type_definition/HcclComm.md). |
 | engine | Input | Communication engine type.<br>For the definition of the CommEngine type, see [CommEngine](../../datatype_definition/CommEngine.md). |
 | threadNum | Input | Number of communication threads. |
-| type | Input | Thread type.<br>For the definition of the ThreadType type, see [ThreadType](../../datatype_definition/ThreadType.md). |
+| type | Input | Thread type. **THREAD_TYPE_TS** and **THREAD_TYPE_CPU** are supported (Host CPU threads can be allocated only on Ascend 950PR&950DT products).<br>For the definition of the **ThreadType** type, see [ThreadType](../../datatype_definition/ThreadType.md). |
 | config | Input | Array of thread configuration information. The array length must be the same as **threadNum**. Before calling this API, call [ThreadConfigInit](./ThreadConfigInit.md) to initialize the parameters.<br>For the definition of the ThreadConfig type, see [ThreadConfig](../../datatype_definition/ThreadConfig.md). |
-| threads | Output | Returned communication thread handles. Pass in a **ThreadHandle** array of size **threadNum**.<br>For the definition of the ThreadHandle type, see [ThreadHandle](../../datatype_definition/ThreadHandle.md). |
+| threads | Output | Returned communication thread handle. A **ThreadHandle** array of **threadNum** size needs to be passed in. The handle of a host CPU thread can be directly delivered to the device side as a kernel parameter.<br>For the definition of the **ThreadHandle** type, see [ThreadHandle](../../datatype_definition/ThreadHandle.md). |
 
 ## Return Value
 
@@ -74,11 +74,21 @@ HcclResult HcclThreadAcquireWithConfig(HcclComm comm, CommEngine engine, uint32_
 
 3. This API does not support the **COMM_ENGINE_AIV**, **COMM_ENGINE_CCU**, **COMM_ENGINE_CPU_TS**, and **COMM_ENGINE_AICPU_TS** communication engines.
 
-  > To create a TS-type thread, pass the **COMM_ENGINE_CPU** or **COMM_ENGINE_AICPU** communication engine and set `type` to **THREAD_TYPE_TS**.
+   > To create a TS-type thread, pass the **COMM_ENGINE_CPU** or **COMM_ENGINE_AICPU** communication engine and set `type` to **THREAD_TYPE_TS**.
 
-<!-- npu="950" id9 -->
-4. Host CPU threads (`type = THREAD_TYPE_CPU`) can only be acquired on Ascend 950PR&950DT products and must use the **COMM_ENGINE_AICPU** engine; passing **COMM_ENGINE_CPU** with this type returns **HCCL_E_PARA**.
-<!-- end id9 -->
+4. **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
+
+5. When allocating again with the same engine and type within the same communicator, the API returns the handle of the already created communication thread without creating a duplicate. When multiple threads are needed, allocate them in a single call.
+
+6. When subsequent allocation within the same communicator carries a **notifyNumPerThread** greater than the current Notify quantity of the thread, scale-out is triggered, and the Notify capacity only increases, never decreases.
+
+   <!-- npu="950" id9 -->
+7. Host CPU threads (`type = THREAD_TYPE_CPU`) are only supported on Ascend 950PR&950DT products and must use the `COMM_ENGINE_AICPU` engine.
+
+8. Data plane tasks on a Host CPU thread are executed by the Host side in submission order and must be submitted sequentially by a single orchestration kernel. After a task fails, this thread stops executing subsequent submitted tasks, and the error is reported through the task exception mechanism.
+
+9. After a Host CPU thread is scaled out, its Notify state is cleared as a whole. Scale-out should be performed when this thread has no in-flight tasks.
+   <!-- end id9 -->
 
 ## Example
 
@@ -112,4 +122,18 @@ configs[1].notifyNumPerThread = 4;
 configs[2].notifyNumPerThread = 1;
 ThreadHandle threads[3];
 HcclThreadAcquireWithConfig(comm, engine, threadNum, THREAD_TYPE_TS, configs, threads);
+```
+
+The following is an example of allocating a host CPU thread:
+
+```c
+// Communicator handle.
+HcclComm comm;
+CommEngine engine = COMM_ENGINE_AICPU;
+ThreadConfig config;
+ThreadConfigInit(&config, 1);
+config.notifyNumPerThread = 2;
+ThreadHandle dpuThread;
+HcclThreadAcquireWithConfig(comm, engine, 1, THREAD_TYPE_CPU, &config, &dpuThread);
+// After delivering dpuThread as a kernel parameter to orchestrate the kernel, submit data plane tasks on the Device side using a Host CPU thread.
 ```

@@ -1,6 +1,6 @@
 # HcclChannelGetRemoteMems
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:25:14.880Z pushedAt=2026-09-29T11:40:10.075Z -->
+<!-- md-trans-meta sourceCommit=ac76075b4e82a5cb6959aac96ab3ed758405c241 translatedAt=2026-12-07T11:34:04.535Z pushedAt=2026-12-18T03:12:45.330Z nl=2 -->
 
 ## Supported Products
 
@@ -46,7 +46,9 @@ HcclResult HcclChannelGetRemoteMems(HcclComm comm, ChannelHandle channel, uint32
 
 ## Constraints
 
-None
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
+- Thread safety: On Ascend 950PR&950DT products, concurrent calls to this API by multiple threads in the same communicator are safe; Atlas A2 and Atlas A3 products do not support concurrent calls by multiple threads.
+- Communicator destruction (**HcclCommDestroy**) must not run concurrently with this API.
 
 ## Example
 

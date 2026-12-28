@@ -1,6 +1,6 @@
 # HCOMM Header Files and Library Files
 
-<!-- md-trans-meta sourceCommit=ea28a2a84bd47924bd51751e37d9926552e1ad78 translatedAt=2026-09-28T06:07:14.081Z pushedAt=2026-10-08T07:43:27.236Z -->
+<!-- md-trans-meta sourceCommit=c8ca63249c3927ba5ccec53695fd683eea82e093 translatedAt=2026-12-07T12:27:08.517Z pushedAt=2026-12-18T03:12:45.422Z nl=2 -->
 
 Huawei Communication (HCOMM) is the communication base library of HCCL. It provides communicator and communication resource management capabilities and serves as the underlying foundation of the CANN collective communication stack. HCCL dynamically loads HCOMM APIs through dlsym. HCCL and HCOMM are compiled and versioned independently.
 
@@ -48,6 +48,7 @@ You need to include the required files based on the HCOMM APIs you actually use.
 | hcomm/hcomm_res.h | Used to define C APIs for basic resource management such as endpoint/memory registration/thread. | libhcomm.so |
 | hcomm/hcomm_res_defs.h | Used to define HCOMM ABI version, handles, and resource description structures. | libhcomm.so |
 | hcomm/hcomm_channel.h | Used to define HCOMM channel description, channel creation/destruction, channel configuration, and other channel management C APIs and types. | libhcomm.so |
+| hcomm/hcomm_exception.h | Defines the C APIs for registering/unregistering task exception callbacks on the host/device side, the **HcommExceptionCallback** callback prototype, and the **HcommExceptionInfo** exception information structure. | libhcomm.so |
 | hcomm/ccu/ccu_primitives.hpp | CCU primitive aggregation header, containing type aliases and resource creation entry points. | libhcomm.so |
 | hcomm/ccu/ccu_launch.h | Used to define C APIs for CCU kernel registration and launch (weak symbols). | libhcomm.so |
 | hcomm/ccu/ccu_res.h | Used to define C APIs for CCU resource management and memory CCU access token (**HcommCcuGetMemToken**). | libhcomm.so |

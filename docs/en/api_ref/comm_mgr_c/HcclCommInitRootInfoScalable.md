@@ -1,11 +1,11 @@
 # HcclCommInitRootInfoScalable
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:12:48.741Z pushedAt=2026-09-28T10:33:01.196Z -->
+<!-- md-trans-meta sourceCommit=afb94d696f29f78379e276e1663a06570731f869 translatedAt=2026-12-07T11:10:42.387Z pushedAt=2026-12-18T03:12:45.288Z nl=2 -->
 
 ## Supported Products
 
 <!-- npu="950" id1 -->
-- Ascend 950PR&950DT products: Not supported
+- Ascend 950PR&950DT products: Supported
 <!-- end id1 -->
 <!-- npu="A3" id2 -->
 - Atlas A3 products: Supported
@@ -52,6 +52,8 @@ HcclResult HcclCommInitRootInfoScalable(uint32_t nRanks, uint32_t nRoot, const H
 
 - The **nRanks**, **nRoot**, **rootInfoList**, and **config** of all ranks in the same communicator must be identical, and the content and order of **rootInfoList** must be exactly the same.
 - **nRoot** must satisfy 0 < **nRoot** ≤ **nRanks**.
+- The division of root nodes must be consistent with the internal grouping policy of HCCL: the rank-to-root ownership is derived by HCCL through average grouping (the rank with the smallest **rankId** in a group serves as the root, and the first **nRanks%nRoot** roots each carry one additional rank). When dividing root nodes on the user side (for example, specifying a root for each group), the division must be consistent with this policy; otherwise, link establishment failure or an incomplete communicator membership may occur.
+- In the multi-root (scalable) scenario, the link establishment timeout (**HCCL_CONNECT_TIMEOUT**) must be increased by an additional 40s on top of the expected value to reserve time for the root to broadcast the rank information of link establishment failures.
 
 ## Example
 

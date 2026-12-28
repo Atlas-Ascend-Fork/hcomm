@@ -1,6 +1,6 @@
 # HcclChannelDesc
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:56:24.261Z pushedAt=2026-10-08T05:52:57.777Z -->
+<!-- md-trans-meta sourceCommit=e9037473f0725c0ca746e0c10a606f2a668b06f5 translatedAt=2026-12-07T12:21:16.055Z pushedAt=2026-12-18T03:12:45.412Z nl=2 -->
 
 ## Description
 
@@ -21,10 +21,7 @@ typedef struct {
     union {
         uint8_t raws[128];            /* General-purpose buffer. */
         struct {
-            uint32_t queueNum;        /* Number of QPs. Value range: [1, 32]. Recommended range: [1, 8].
-                                         When not configured (0xFFFFFFFF), the default value is determined by priority (from left to right, highest first):
-                                         configuration file /etc/hcomm.cfg > environment variable HCCL_RDMA_QP_PORT_CONFIG_PATH > environment variable HCCL_RDMA_QPS_PER_CONNECTION (default 1).
-                                         For host-side RoCE NICs, when queueNum is 1, the number of QPs is determined by the number of bus paths supported by the RoCE NIC. */
+            uint32_t queueNum;        /* QP quantity, value range: [1,32], recommended configuration range: [1,8]; defaults to 1 when not configured (0xFFFFFFFF). */
             uint32_t retryCnt;        /* Maximum number of retransmissions, ranging from 0 to 7, defaulting to 7. */
             uint32_t retryInterval;   /* Retransmission interval, ranging from 5 to 24, defaulting to 20 (corresponding to 4.096*2^20 us). */
             uint8_t tc;               /* Traffic class (QoS), ranging from 0 to 255, defaulting to 132. Supported only on Atlas A2 products and Atlas A3 products. */

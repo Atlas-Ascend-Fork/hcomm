@@ -1,6 +1,6 @@
 # HcclGetHcclBuffer
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:32:28.316Z pushedAt=2026-09-30T01:57:20.819Z -->
+<!-- md-trans-meta sourceCommit=ac76075b4e82a5cb6959aac96ab3ed758405c241 translatedAt=2026-12-07T11:37:24.195Z pushedAt=2026-12-18T03:12:45.338Z nl=2 -->
 
 ## Supported Products
 
@@ -48,6 +48,10 @@ HcclResult HcclGetHcclBuffer(HcclComm comm, void **buffer, uint64_t *size)
 ## Constraints
 
 If the communicator contains only one rank, no HCCL communication memory is allocated, and the output parameter `buffer` is a null pointer and `size` is **0**.
+
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
+- Thread safety: On Ascend 950PR&950DT products, concurrent calls to this API from multiple threads within the same communicator are safe. Atlas A2 and Atlas A3 products do not support multithreaded concurrent calls.
+- Communicator destruction (**HcclCommDestroy**) must not run concurrently with this API.
 
 ## Example
 

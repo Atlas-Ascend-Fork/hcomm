@@ -1,6 +1,6 @@
 # HcclCommConfigCapability
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:33:43.225Z pushedAt=2026-09-28T08:18:06.978Z -->
+<!-- md-trans-meta sourceCommit=6b1ec96770c00fe3598e1efa4b285afff1e0f62b translatedAt=2026-12-07T11:02:16.844Z pushedAt=2026-12-18T03:12:45.271Z nl=2 -->
 
 ## Description
 
@@ -21,7 +21,7 @@ typedef enum {
     HCCL_COMM_CONFIG_EXEC_TIMEOUT = 8,  /* Communication execution timeout. */ 
     HCCL_COMM_CONFIG_ALGO = 9,  /* Communication algorithm configuration. */
     HCCL_COMM_CONFIG_RETRY = 10,  /* Communication retry configuration. It is not supported by Ascend 950PR&950DT products for now. */
-    HCCL_COMM_CONFIG_BUFFER_NAME = 11,  /* Shared CCLBuffer name */
+    HCCL_COMM_CONFIG_BUFFER_NAME = 11,  /* Shared CCLBuffer name. */
     HCCL_COMM_CONFIG_RESERVED              /* Reserved field. */
 } HcclCommConfigCapability;
 ```

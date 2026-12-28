@@ -1,6 +1,6 @@
 # HcclGetRankSize
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:23:21.623Z pushedAt=2026-09-29T01:18:04.578Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:16:22.832Z pushedAt=2026-12-18T03:12:45.298Z nl=2 -->
 
 ## Supported Products
 
@@ -27,7 +27,7 @@ Queries the total number of ranks in a specified communicator.
 ## Function Prototype
 
 ```c
-HcclResult HcclGetRankSize(HcclComm comm, uint32_t *rankSize)
+HcclResult HcclGetRankSize(HcclComm comm, uint32_t* rankSize)
 ```
 
 ## Parameters
@@ -43,7 +43,14 @@ HcclResult HcclGetRankSize(HcclComm comm, uint32_t *rankSize)
 
 ## Constraints
 
-- **HcclComm** must be obtained through the communicator creation API and must remain within its valid lifecycle. Do not pass an invalid pointer as the communicator input parameter.
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
+<!-- npu="950" id6 -->
+- For Ascend 950PR&950DT products, the same communicator supports concurrent calls to this API from multiple threads.
+<!-- end id6 -->
+<!-- npu="A3,910b" id7 -->
+- For Atlas A2 products and Atlas A3 products, concurrent calls to this API from multiple threads are not supported.
+<!-- end id7 -->
+- Communicator destruction (**HcclCommDestroy**) must not run concurrently with this API.
 
 ## Example
 

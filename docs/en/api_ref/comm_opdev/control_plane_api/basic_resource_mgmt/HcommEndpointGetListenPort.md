@@ -1,6 +1,6 @@
 # HcommEndpointGetListenPort
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:58:23.585Z pushedAt=2026-09-29T06:22:00.390Z -->
+<!-- md-trans-meta sourceCommit=082a165ddd4e507446edb375b5eeef825c88115f translatedAt=2026-12-07T11:25:39.908Z pushedAt=2026-12-18T03:12:45.315Z nl=2 -->
 
 ## Supported Products
 
@@ -8,10 +8,10 @@
 - Ascend 950PR&950DT products: Supported
 <!-- end id1 -->
 <!-- npu="A3" id2 -->
-- Atlas A3 products: Supported
+- Atlas A3 products: Not supported
 <!-- end id2 -->
 <!-- npu="910b" id3 -->
-- Atlas A2 products: Supported
+- Atlas A2 products: Not supported
 <!-- end id3 -->
 <!-- npu="910" id4 -->
 - Atlas training products: Not supported

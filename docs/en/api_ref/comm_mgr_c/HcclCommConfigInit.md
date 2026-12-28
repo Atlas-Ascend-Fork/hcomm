@@ -1,6 +1,6 @@
 # HcclCommConfigInit
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:07:40.522Z pushedAt=2026-09-28T08:51:44.470Z -->
+<!-- md-trans-meta sourceCommit=d7b71072680826d9bb8caaefd4dfc0ccf98e994a translatedAt=2026-12-07T11:06:37.094Z pushedAt=2026-12-18T03:12:45.280Z nl=2 -->
 
 ## Supported Products
 
@@ -20,13 +20,13 @@
 - Atlas training products: Supported
 <!-- end id5 -->
 
-## Description
+## Function Description
 
 Initializes the communicator configuration.
 
-The current configuration version is V13. `hcclUseNetLayer` defaults to an empty string (not configured). For selection rules, see [HcclCommConfig](./data_type_definition/HcclCommConfig.md).
+The current configuration version is V13. `hcclUseNetLayer` defaults to an empty string (not configured). For the layer selection rule, see [HcclCommConfig](./data_type_definition/HcclCommConfig.md).
 
-## Function Prototype
+## Prototype
 
 ```c
 static inline void HcclCommConfigInit(HcclCommConfig *config)
@@ -55,15 +55,15 @@ uint32_t deviceId = 0;
 HcclRootInfo rootInfo;
 HcclGetRootInfo(&rootInfo);
 
-// Create and initialize the communicator configuration.
+// Create and initialize the communicator configuration item.
 HcclCommConfig config;
 HcclCommConfigInit(&config);
 // Modify the communicator configuration as needed.
-config.hcclBufferSize = 1024;  // Buffer size for shared data, in MB. The value must be greater than or equal to 1, and the default value is 200.
-config.hcclDeterministic = 1;  // Enable deterministic computation for reduction-type communication operators. Default value: 0, which disables deterministic computation.
+config.hcclBufferSize = 1024;  // Size of the shared data buffer, in MB. The value must be greater than or equal to 1. The default value is 200.
+config.hcclDeterministic = 1;  // Enable deterministic computation for reduction-type communication operators.
 strncpy(config.hcclCommName, "comm_1", COMM_NAME_MAX_LENGTH - 1);
 config.hcclCommName[COMM_NAME_MAX_LENGTH - 1] = '\0';
-// Initialize the communicator.
+// Initialize the collective communicator.
 HcclComm hcclComm;
 HCCLCHECK(HcclCommInitRootInfoConfig(rankSize, &rootInfo, deviceId, &config, &hcclComm));
 

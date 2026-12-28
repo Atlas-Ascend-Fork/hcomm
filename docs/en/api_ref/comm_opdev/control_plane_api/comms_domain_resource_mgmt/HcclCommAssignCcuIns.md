@@ -1,6 +1,6 @@
 # HcclCommAssignCcuIns
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:26:34.362Z pushedAt=2026-09-29T11:52:09.853Z -->
+<!-- md-trans-meta sourceCommit=6edcbcca3aa662530512e7caaa92ac1a14dec51e translatedAt=2026-12-07T11:34:30.456Z pushedAt=2026-12-18T03:12:45.332Z nl=2 -->
 
 ## Supported Products
 
@@ -60,6 +60,7 @@ HcclResult HcclCommAssignCcuIns(HcclComm comm, CcuInsHandle insHandle)
 - The same communicator does not support repeated binding. Regardless of whether the new and old handles are the same, calling this API again returns `HCCL_E_PARA`, and the original binding relationship remains unchanged.
 - This API only guarantees concurrency safety among multiple `HcclCommAssignCcuIns` calls. The caller must ensure that this API is not executed concurrently with `HcclCommQueryCcuIns`, `HcclCommQueryAssignedCcuIns`, or `HcclCommDestroy`.
 - `insHandle` must be created on the current device where `comm` resides.
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

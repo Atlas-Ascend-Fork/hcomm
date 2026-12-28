@@ -1,6 +1,6 @@
 # GetResByChannel
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:10:07.546Z pushedAt=2026-09-30T08:03:54.881Z -->
+<!-- md-trans-meta sourceCommit=403a1edf6c48521080943088ceffb65bb7d046fa translatedAt=2026-12-07T11:58:35.102Z pushedAt=2026-12-18T03:12:45.374Z nl=2 -->
 
 ## Supported Products
 
@@ -24,7 +24,7 @@
 
 Obtains the handle to a channel-shared variable slot within a CCU kernel.
 
-This slot is a shared variable that has already been reserved on the local end when the channel is established and is mirrored one-to-one with the slot number of the remote end. This API does not consume additional XN registers; it only wraps the existing slot into an operable variable object.
+This slot is a shared variable that has already been reserved on the local end when the channel establishes a link and is mirrored one-to-one with the slot number of the remote end. This API does not consume additional variables; it only wraps the existing slot into an operable variable object.
 
 Typical scenario: the peer rank writes a value into shared variable slot N of the local channel through [WriteVariableWithNotify](../synchronization/WriteVariableWithNotify.md), and the local kernel uses `GetResByChannel<Variable>(ch, N)` to obtain the handle to the same slot and read the value sent by the remote end.
 
@@ -55,7 +55,7 @@ Variable GetResByChannel<Variable>(ChannelHandle channel, uint32_t varIndex);
 
 ## Return Value
 
-Returns a `Variable` object whose `handle` points to the `varIndex`-th shared variable slot of the channel. This variable does not consume additional XN; its release right belongs to the channel and is not released upon destruction of the returned variable.
+Returns a `Variable` object whose `handle` points to the `varIndex`-th shared variable slot of the channel. This object does not allocate a new variable; its release right belongs to the channel and is not released upon destruction of the returned variable.
 
 If the call fails, an exception is thrown (carrying an error code). Common error codes:
 
@@ -67,7 +67,7 @@ If the call fails, an exception is thrown (carrying an error code). Common error
 ## Constraints
 
 - This API can only be called during the kernel registration phase, and must be within the kernel function body executed by `HcommCcuKernelRegister`.
-- No new XN resources are consumed. Its allocation behavior is completely different from that of `Variable v;` (ordinary construction), and the two are not interchangeable.
+- No new variable resources are consumed. Its allocation behavior is completely different from that of `Variable v;` (ordinary construction), and the two are not interchangeable.
 - The lifetime of the returned variable is managed by the channel and remains valid until the channel is destroyed.
 - Currently, only `T = Variable` is supported. Calling with other types results in a compile-time failure.
 
@@ -83,7 +83,7 @@ CcuResult MyKernel(CcuKernelArg arg) {
     auto* params = static_cast<MyKernelArg*>(arg);
     ChannelHandle ch = params->channelHandle;
 
-    // Obtain the pre-allocated Variable[0] of the channel (without allocating a new XN).
+    // Obtain the preallocated Variable[0] of the channel (do not request a new Variable).
     Variable syncVar = GetResByChannel<Variable>(ch, 0);
 
     // Wait for the remote end to write (see WriteVariableWithNotify for details).

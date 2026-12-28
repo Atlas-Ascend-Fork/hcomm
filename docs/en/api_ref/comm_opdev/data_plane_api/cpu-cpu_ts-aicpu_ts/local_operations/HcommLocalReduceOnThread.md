@@ -1,6 +1,6 @@
 # HcommLocalReduceOnThread
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:41:38.954Z pushedAt=2026-10-08T03:01:21.113Z -->
+<!-- md-trans-meta sourceCommit=b4eea8b0acc754358a1e9cc18614c5e8c6bfb77c translatedAt=2026-12-07T12:14:43.696Z pushedAt=2026-12-18T03:12:45.401Z nl=2 -->
 
 ## Supported Products
 
@@ -47,11 +47,13 @@ int32_t HcommLocalReduceOnThread(ThreadHandle thread, void *dst, const void *src
 
 ## Constraints
 
-The **dst** and **src** memory must be device memory.
+- The **dst** and **src** memory must be device memory.
 
 <!-- npu="950" id6 -->
-On Ascend 950PR&950DT products, this API can be called only in AICPU_TS mode on the Device side.
+- On the Ascend 950PR&950DT products, this API can be called only in AICPU_TS mode on the device side.
 <!-- end id6 -->
+
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
 
 ## Example
 
@@ -76,7 +78,7 @@ void* outputMem;
 aclrtMallocWithCfg(&inputMem, memSize, static_cast<aclrtMemMallocPolicy>(policy), &cfg);
 aclrtMallocWithCfg(&outputMem, memSize, static_cast<aclrtMemMallocPolicy>(policy), &cfg);
 // Perform the Reduce operation on the device side.
-uint64_t count = memSize / SIZE_TABLE[HCOMM_DATA_TYPE_FP32];
+uint64_t count = memSize / sizeof(float); // The size of a single HCOMM_DATA_TYPE_FP32 element is 4 bytes.
 HcommLocalReduceOnThread(thread, outputMem, inputMem, count, HCOMM_DATA_TYPE_FP32, HCOMM_REDUCE_SUM);
 ```
 

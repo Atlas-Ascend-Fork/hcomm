@@ -1,6 +1,6 @@
 # Store
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:50:03.562Z pushedAt=2026-10-08T09:29:37.498Z -->
+<!-- md-trans-meta sourceCommit=403a1edf6c48521080943088ceffb65bb7d046fa translatedAt=2026-12-07T11:49:50.506Z pushedAt=2026-12-18T03:12:45.360Z nl=2 -->
 
 ## Supported Products
 
@@ -22,7 +22,7 @@
 
 ## Description
 
-Writes the `uint64_t` value of one or more variables to an HBM address in a CCU kernel.
+Writes the `uint64_t` value of one or more variables to an on-chip memory address in a CCU kernel.
 
 It is the reverse operation of `Load` and supports the same two address types, which are automatically selected based on the type of the first parameter:
 
@@ -56,19 +56,19 @@ CcuResult Store(Variable addrVar, Array<Variable>& vArr, uint32_t num);
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| addr | Input | Immediate HBM destination address (`uint64_t`). It must be a physical address accessible to the CCU or a tokenized VA, determined in the registration phase and immutable at runtime. |
-| v | Input | Source variable (overload 1, num=1). At runtime, the value of this variable is written to `HBM[addr]`. |
+| addr | Input | Immediate on-chip memory destination address (`uint64_t`). It must be a physical address accessible to the CCU or a tokenized VA, determined in the registration phase and immutable at runtime. |
+| v | Input | Source variable (overload 1, num=1). At runtime, the value of this variable is written to the on-chip memory address `addr`. |
 | vArr | Input | First element of the source variable array (overload 2, num>1). It must be allocated through `ccu::Array<Variable>` to ensure physical contiguity. |
-| num | Input | Number of `uint64_t` elements to store (overload 2), which must be greater than 0. When `num>1`, `vArr[0]`, `vArr[1]`, ..., `vArr[num-1]` are written to `HBM[addr]`, `HBM[addr+8]`, ..., `HBM[addr+(num-1)*8]`, respectively. |
+| num | Input | Number of `uint64_t` elements to store (overload 2). It must satisfy `1 ≤ num ≤ vArr.size()`. When `num>1`, `vArr[0]`, `vArr[1]`, ..., `vArr[num-1]` are written to the on-chip memory addresses `addr`, `addr+8`, ..., `addr+(num-1)*8`, respectively. |
 
 ### Overload 3/4 Parameters (Variable Address, Indirect Addressing)
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| addrVar | Input | Address variable (`Variable`). At runtime, the value stored in this variable is used as the HBM destination address, and it must have been assigned a valid address value. |
+| addrVar | Input | Address variable (`Variable`). At runtime, the value stored in this variable is used as the on-chip memory destination address, and it must have been assigned a valid address value. |
 | v | Input | Source variable (overload 3, num=1). |
 | vArr | Input | First element of the source variable array (overload 4, num>1). It must be allocated through `ccu::Array<Variable>` to ensure physical contiguity. |
-| num | Input | Number of `uint64_t` elements to store (overload 4), which must be greater than 0. The semantics are the same as overload 2, with the address taken from the runtime value of `addrVar`. |
+| num | Input | Number of `uint64_t` elements to store (overload 4). Must satisfy `1 ≤ num ≤ vArr.size()`. The semantics are the same as overload 2, with the address taken from the runtime value of `addrVar`. |
 
 ## Return Value
 
@@ -77,16 +77,15 @@ CcuResult Store(Variable addrVar, Array<Variable>& vArr, uint32_t num);
 | Return Value | Description |
 | --- | --- |
 | `CCU_SUCCESS` | The operation succeeds. |
-| `CCU_E_PARA` | Parameter error: `num` is 0; or when `num>1`, the `vArr` elements are not physically contiguous. |
+| `CCU_E_PARA` | Parameter error: `num` is 0 or greater than `vArr.size()`; or when `num>1`, the elements of `vArr` are physically non-contiguous. |
 | `CCU_E_PTR` | No kernel is currently in the registration phase (the interface is called outside the kernel registration phase). |
-| `CCU_E_NOT_FOUND` | The passed `v`/`vArr` handle (or the adjacent handle of `vArr[1..num-1]`) is not registered in the current kernel; or `num` is greater than the actual length of `vArr`, causing access to a non-existent adjacent handle. |
+| `CCU_E_NOT_FOUND` | The passed `v`/`vArr` handle (or the adjacent handles of `vArr[1..num-1]`) is not registered in the current kernel. |
 
 ## Constraints
 
 - `addr` must be a physical address accessible to the CCU or a tokenized VA. Directly passing a non-tokenized process virtual address will trigger a driver error.
-- `num` must be greater than 0. Passing 0 returns `CCU_E_PARA`.
+- `num` must satisfy `1 ≤ num ≤ vArr.size()`. This API performs this check before accessing `vArr[0]`; passing 0 or a value exceeding `vArr.size()` returns `CCU_E_PARA` without reaching the underlying API. For an empty `Array` (where `vArr.size()` is **0**), passing any `num` also returns `CCU_E_PARA`.
 - When `num>1` (overloads 2/4), `vArr` must point to a physically contiguous array of `Variable` objects, which must be allocated through `ccu::Array<Variable>`. Declaring multiple `Variable` objects separately does not guarantee physical contiguity. If this requirement is violated, `CCU_E_PARA` is returned at the `Store(...)` call site.
-- `num` must be less than or equal to the actual length of `vArr`. This API does not check `num <= vArr.size()`. If `num` is out of range, adjacent handles that do not belong to `vArr` may be accessed, or `CCU_E_NOT_FOUND` is returned. Ensure that `num` does not exceed the allocated length.
 - `addrVar` (overloads 3/4) must have been assigned a valid address value (through `LoadArg`, immediate assignment, or arithmetic operations) before this API is called.
 - The immediate address (overloads 1/2) is determined during the registration phase and cannot be changed at runtime. Use overloads 3/4 when a runtime dynamic address is required.
 

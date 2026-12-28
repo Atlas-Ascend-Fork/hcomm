@@ -1,6 +1,6 @@
 # set_split_strategy_by_size
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:48:59.728Z pushedAt=2026-09-29T03:18:56.822Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:21:49.963Z pushedAt=2026-12-18T03:12:45.308Z nl=2 -->
 
 ## Supported Products
 
@@ -34,7 +34,7 @@ def set_split_strategy_by_size(dataSizeList, group="hccl_world_group")
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| dataSizeList | Input | List type.<br>List of gradient parameter data size percentages.<br>  - The gradient data size percentage list must be non-negative, and the sum of all percentages in the gradient data size sequence must be 100.<br>  - Gradient splitting supports a maximum of 8 segments.<br>  - For example, if a model has 150 MB of gradient data in total and needs to be split into three segments of 90 MB, 30 MB, and 30 MB, set **dataSizeList = [60,20,20]**. |
+| dataSizeList | Input | List type.<br>List of gradient parameter data size percentages.<br>  - The gradient data size percentage list must be non-negative, and the sum of all percentages in the gradient data size sequence must be 100.<br>  - Gradient splitting supports a maximum of 8 segments.<br>  - For example, if a model has 150 MB of gradient data in total and needs to be split into three segments of 90 MB, 30 MB, and 30 MB, set dataSizeList = [60,20,20]. |
 | group | Input | String type, with a maximum length of 128 bytes including the terminator.<br>Group name. It can be **hccl_world_group** or a custom group. The default value is **hccl_world_group**. |
 
 ## Return Value

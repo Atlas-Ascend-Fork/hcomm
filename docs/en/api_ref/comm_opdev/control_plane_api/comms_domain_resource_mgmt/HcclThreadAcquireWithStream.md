@@ -1,6 +1,6 @@
 # HcclThreadAcquireWithStream
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:36:52.366Z pushedAt=2026-09-30T02:30:49.150Z -->
+<!-- md-trans-meta sourceCommit=c198f8ba4cc6ec0b08afa13d5a4401e2256f8242 translatedAt=2026-12-07T11:42:43.581Z pushedAt=2026-12-18T03:12:45.344Z nl=2 -->
 
 ## Supported Products
 
@@ -46,7 +46,8 @@ HcclResult HcclThreadAcquireWithStream(HcclComm comm, CommEngine engine, aclrtSt
 
 ## Constraints
 
-This API supports only the **COMM_ENGINE_CPU**, **COMM_ENGINE_CPU_TS**, and **COMM_ENGINE_CCU** communication engines.
+- This API supports only the **COMM_ENGINE_CPU**, **COMM_ENGINE_CPU_TS**, and **COMM_ENGINE_CCU** communication engines.
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

@@ -1,6 +1,6 @@
 # Defining Operator APIs
 
-<!-- md-trans-meta sourceCommit=2b912e7d2b105735579276a63a51364890c56788 translatedAt=2026-09-24T07:07:41.114Z pushedAt=2026-10-08T08:31:03.159Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:03:46.963Z pushedAt=2026-12-18T03:16:17.624Z nl=2 -->
 
 Developers need to first create an operator API definition header file based on the functionality of the communication operator. Subsequent calls to this communication operator depend on this header file.
 

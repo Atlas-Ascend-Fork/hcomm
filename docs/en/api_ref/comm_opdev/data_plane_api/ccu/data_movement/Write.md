@@ -1,6 +1,6 @@
 # Write
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:57:03.520Z pushedAt=2026-09-30T05:59:59.009Z -->
+<!-- md-trans-meta sourceCommit=403a1edf6c48521080943088ceffb65bb7d046fa translatedAt=2026-12-07T11:52:40.050Z pushedAt=2026-12-18T03:12:45.366Z nl=2 -->
 
 ## Supported Products
 
@@ -22,12 +22,12 @@
 
 ## Description
 
-Initiates a cross-rank (asynchronous) write operation within a CCU kernel. It writes local data to the remote HBM through the established `ChannelHandle`. When the hardware completes the operation, bit `mask` of `event` is automatically set to **1**. The following two source types are supported:
+Initiates a cross-rank (asynchronous) write operation within a CCU kernel. It writes local data to the remote on-chip memory through the established `ChannelHandle`. When the hardware completes the operation, bit `mask` of `event` is automatically set to **1**. The following two source types are supported:
 
 | Overload | Source | Target |
 | --- | --- | --- |
-| Overload 1 | Local HBM (`LocalAddr`) | Remote HBM (`RemoteAddr`) |
-| Overload 2 | Local MS Buffer (`CcuBuffer`) | Remote HBM (`RemoteAddr`) |
+| Overload 1 | Local on-chip memory (`LocalAddr`) | Remote on-chip memory (`RemoteAddr`) |
+| Overload 2 | Local CcuBuffer (`CcuBuffer`) | Remote on-chip memory (`RemoteAddr`) |
 
 Note:
 
@@ -39,10 +39,10 @@ Note:
 ```cpp
 namespace hcomm {
 namespace ccu {
-// Overload 1: Local HBM → Remote HBM.
+// Overload 1: local on-chip memory → peer on-chip memory.
 CcuResult Write(ChannelHandle ch, RemoteAddr remote, LocalAddr local,
                 Variable len, Event event, uint16_t mask = 1);
-// Overload 2: Local MS Buffer → Remote HBM.
+// Overload 2: local CcuBuffer → peer on-chip memory.
 CcuResult Write(ChannelHandle ch, RemoteAddr remote, CcuBuffer local,
                 Variable len, Event event, uint16_t mask = 1);
 } // namespace ccu
@@ -54,8 +54,8 @@ CcuResult Write(ChannelHandle ch, RemoteAddr remote, CcuBuffer local,
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
 | ch | Input | Cross-rank channel handle (`ChannelHandle`). The die bound to the channel must belong to the same die as all channels in this kernel (uniformly verified in `HcommCcuKernelRegister`; for details, see the caution above). |
-| remote | Input | Target HBM address on the remote end (`RemoteAddr`, a composite object of the remote HBM address and token). |
-| local | Input | Local source address. For overload 1, it is `LocalAddr` (a composite object of the local HBM address and token); for overload 2, it is `CcuBuffer` (a local MS Buffer slice object, with a maximum of 4096 bytes per slice). |
+| remote | Input | Target on-chip memory address on the remote end (`RemoteAddr`, a composite object of the remote on-chip memory address and token). |
+| local | Input | Local source address. For overload 1, it is `LocalAddr` (a composite object of the local on-chip memory address and token); for overload 2, it is `CcuBuffer` (a local CcuBuffer slice object, with a maximum of 4096 bytes per slice). |
 | len | Input | Number of bytes to write, of the `Variable` type (variable length at runtime). For overload 2, it cannot exceed 4096 bytes. |
 | event | Input | Completion event object. When the hardware write completes, `event[mask]` is automatically set, and the downstream calls `EventWait(event, mask)` to wait. |
 | mask | Input | 16-bit event mask. The default value is `1` (that is, bit0). |
@@ -86,7 +86,7 @@ CcuResult Write(ChannelHandle ch, RemoteAddr remote, CcuBuffer local,
 ```cpp
 using namespace hcomm::ccu;
 
-// Scenario 1: Local HBM to remote HBM.
+// Scenario 1: local on-chip memory to peer on-chip memory.
 CcuResult MyKernel(CcuKernelArg arg) {
     auto *params = static_cast<MyKernelArg *>(arg);  // CcuKernelArg is void*. Cast it to the user input parameter struct first.
     ChannelHandle ch = params->channelHandle;
@@ -100,7 +100,7 @@ CcuResult MyKernel(CcuKernelArg arg) {
     return CCU_SUCCESS;
 }
 
-// Scenario 2: Local MS Buffer to remote HBM.
+// Scenario 2: local CcuBuffer to peer on-chip memory.
 CcuResult MyKernel2(CcuKernelArg arg) {
     auto *params = static_cast<MyKernelArg *>(arg);  // CcuKernelArg is void*. Cast it to the user input parameter struct first.
     ChannelHandle ch = params->channelHandle;

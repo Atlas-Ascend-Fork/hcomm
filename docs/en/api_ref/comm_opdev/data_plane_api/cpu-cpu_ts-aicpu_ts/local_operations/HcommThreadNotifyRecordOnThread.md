@@ -1,6 +1,6 @@
 # HcommThreadNotifyRecordOnThread
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:41:47.152Z pushedAt=2026-10-08T03:03:30.603Z -->
+<!-- md-trans-meta sourceCommit=ff859314160f3be24b3f7cae496a84dacac33697 translatedAt=2026-12-07T12:15:12.112Z pushedAt=2026-12-18T03:12:45.402Z nl=2 -->
 
 ## Supported Products
 
@@ -34,9 +34,9 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| thread | Input | Communication thread handle, which is the thread obtained through the [HcclThreadAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md) API.<br>For the definition of the ThreadHandle type, see [ThreadHandle](../../../datatype_definition/ThreadHandle.md). |
-| dstThread | Input | Target communication thread handle, which is the thread obtained through the [HcclThreadAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md) API.<br>For the definition of the ThreadHandle type, see [ThreadHandle](../../../datatype_definition/ThreadHandle.md). |
-| dstNotifyIdx | Input | Target notify index.<br>Value range: [0, the value of the notifyNumPerThread parameter passed to [HcclThreadAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md)). |
+| thread | Input | Communication thread handle, which is the thread obtained through the [HcclThreadAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md) or [HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md) API. A host CPU thread (`THREAD_TYPE_CPU`) can only be requested through the [HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md) API.<br>For the definition of the ThreadHandle type, see [ThreadHandle](../../../datatype_definition/ThreadHandle.md). |
+| dstThread | Input | Target communication thread handle, which is the thread obtained through the [HcclThreadAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md) or [HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md) API. Either a TS type thread or a host CPU thread is supported.<br>For the definition of the ThreadHandle type, see [ThreadHandle](../../../datatype_definition/ThreadHandle.md). |
+| dstNotifyIdx | Input | Target Notify index.<br>Value range: [0, the value of the notifyNumPerThread parameter configured when the target thread is requested). |
 
 ## Return Value
 
@@ -44,11 +44,14 @@ int32_t HcommThreadNotifyRecordOnThread(ThreadHandle thread, ThreadHandle dstThr
 
 ## Constraints
 
-This API must be used together with [HcommThreadNotifyWaitOnThread](HcommThreadNotifyWaitOnThread.md).
+- This API must be used together with [HcommThreadNotifyWaitOnThread](HcommThreadNotifyWaitOnThread.md).
 
 <!-- npu="950" id6 -->
-On Ascend 950PR&950DT products, this API can be called only in AICPU_TS mode on the Device side.
+- On Ascend 950PR&950DT products, this API can be called on the device side in AICPU_TS mode, and can also be called on the device side by a host CPU thread (a `THREAD_TYPE_CPU` thread requested through the [HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md) API).
+- In host CPU thread mode, this API submits the record task to the task queue of the host CPU thread and returns immediately. The tasks are executed by the host side in submission order, and a success return from the API indicates only that the submission succeeded. `dstThread` supports host CPU threads and TS type threads (`THREAD_TYPE_TS`).
 <!-- end id6 -->
+
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
 
 ## Example
 
@@ -78,8 +81,7 @@ HcclComm comm;
 CommEngine engine = COMM_ENGINE_AICPU_TS;
 ThreadHandle threads[2];
 uint32_t notifyNumPerThread = 2;
-HcclThreadAcquire(comm, engine, 1, notifyNumPerThread, &threads[0]);
-HcclThreadAcquire(comm, engine, 1, notifyNumPerThread, &threads[1]);
+HcclThreadAcquire(comm, engine, 2, notifyNumPerThread, threads);
 
 // Allocate other resources.
 // Copy parameters and launch the kernel.

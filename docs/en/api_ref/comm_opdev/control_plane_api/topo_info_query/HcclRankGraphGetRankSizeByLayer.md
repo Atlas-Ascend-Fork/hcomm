@@ -1,6 +1,6 @@
 # HcclRankGraphGetRankSizeByLayer
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:45:09.492Z pushedAt=2026-09-30T03:02:06.920Z -->
+<!-- md-trans-meta sourceCommit=ab5449dfa640ed05c084d2f7322ca48b3dddf3ac translatedAt=2026-12-07T11:47:33.228Z pushedAt=2026-12-18T03:12:45.353Z nl=2 -->
 
 ## Supported Products
 
@@ -53,7 +53,10 @@ HcclResult HcclRankGraphGetRankSizeByLayer(HcclComm comm, uint32_t netLayer, uin
 
 ## Constraints
 
-- On Ascend 950PR&950DT products with layer 0 disabled, querying `netLayer=0` still returns the current rank's group member count if local group identity information is retained; a sub-communicator counts only its own members. This does not enable layer 0 communication. Without that identity information, the query returns `HCCL_E_PARA`.
+- On Ascend 950PR&950DT products, after layer 0 is disabled, when local ownership information is retained, `netLayer=0` still returns the number of members in the group where this rank is located (a subdomain counts only its own members); this does not mean that layer 0 can be used for communication. When no local ownership information exists, `HCCL_E_PARA` is returned.
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
+- Thread safety: On Ascend 950PR&950DT products, concurrent calls to this API by multiple threads in the same communicator are safe; Atlas A2 products and Atlas A3 products do not support concurrent calls by multiple threads.
+- Communicator destruction (**HcclCommDestroy**) must not run concurrently with this API.
 
 ## Example
 

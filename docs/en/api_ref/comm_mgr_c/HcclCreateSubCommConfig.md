@@ -1,6 +1,6 @@
 # HcclCreateSubCommConfig
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:20:31.984Z pushedAt=2026-09-28T11:50:15.188Z -->
+<!-- md-trans-meta sourceCommit=6edcbcca3aa662530512e7caaa92ac1a14dec51e translatedAt=2026-12-07T11:14:30.225Z pushedAt=2026-12-18T03:12:45.294Z nl=2 -->
 
 ## Supported Products
 
@@ -62,6 +62,7 @@ HcclResult HcclCreateSubCommConfig(HcclComm *comm, uint32_t rankNum, uint32_t *r
 - Ranks that do not need to create a sub-communicator should pass **rankIds=nullptr** and **subCommId=0xFFFFFFFF**. In this case, the **subCommId** parameter is not verified.
 - Only splitting a sub-communicator from a global communicator is supported. Further splitting a sub-communicator within a sub-communicator is not supported.
 - Calling this API to split a sub-communicator from multiple processes or threads on a single device is not supported.
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

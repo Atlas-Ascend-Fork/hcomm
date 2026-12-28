@@ -1,6 +1,6 @@
 # HcommChannelFence
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:23:13.059Z pushedAt=2026-10-08T01:11:47.281Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T12:04:14.444Z pushedAt=2026-12-18T03:12:45.383Z nl=2 -->
 
 ## Supported Products
 
@@ -46,6 +46,7 @@ int32_t HcommChannelFence(ChannelHandle channel)
 - For Ascend 950PR&950DT products, this API can be called only on the host CPU, and cannot be called on the AI CPU side.
 - When calling [HcommChannelCreate](../../../control_plane_api/basic_resource_mgmt/HcommChannelCreate.md) or [HcclChannelAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelAcquire.md) to allocate the input parameter channel, set `engine = COMM_ENGINE_CPU`, and `channelDesc.remoteEndpoint.protocol` must be `COMM_PROTOCOL_ROCE` or `COMM_PROTOCOL_UB_CTP`.
 <!-- end id6 -->
+- The same `ChannelHandle` does not support concurrent access from multiple threads.
 
 ## Example
 
@@ -54,7 +55,7 @@ int32_t HcommChannelFence(ChannelHandle channel)
 ```c
 // Omitted: Create the communicator handle comm.
 
-// Apply for communication channel resources.
+// Allocate communication channel resources.
 CommEngine engine = CommEngine::COMM_ENGINE_CPU;
 uint32_t channelNum = 1;
 HcclChannelDesc channelDesc;

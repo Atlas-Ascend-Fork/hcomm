@@ -1,16 +1,15 @@
 # Selecting Algorithms
 
-<!-- md-trans-meta sourceCommit=8167da4e7ea711e122efa4d6174265e53a4c6bc8 translatedAt=2026-09-24T06:30:32.771Z pushedAt=2026-10-08T08:31:03.152Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T10:59:23.833Z pushedAt=2026-12-18T03:16:17.615Z nl=2 -->
 
 ## Selection Policy
 
-AI CPU communication operators should select a communication algorithm based on the actual physical topology. For example:
+The AI CPU communication operator should select a communication algorithm based on the actual physical topology, for example:
 
 - For a single-server multi-device mesh topology, the Mesh algorithm is recommended to leverage direct inter-device links for parallel communication.
-
 - For a topology with multiple servers and a single device per server, the NHR algorithm is recommended for communication along cross-server links.
 
-The following figure shows the AI CPU communication algorithm selection schematic diagram.
+The following figure shows the AI CPU communication algorithm selection:
 
 ![](./figures/algo_select_new.png)
 
@@ -24,7 +23,7 @@ The following figure shows the AI CPU communication algorithm selection schemati
 ```c
 CommEngine engine;
 if (engine == CommEngine::COMM_ENGINE_AICPU_TS) {
-    algName = "AicpuMesh";  // Select the Mesh algorithm implemented by AI CPU.
+    algName = "AicpuMesh";  // Select the Mesh algorithm expanded by the AI CPU.
 } else {
     return HCCL_E_NOT_SUPPORT;
 }

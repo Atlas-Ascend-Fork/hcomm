@@ -1,6 +1,6 @@
 # HcommReadNbiOnThread
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:29:23.007Z pushedAt=2026-10-08T01:49:50.106Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T12:08:50.456Z pushedAt=2026-12-18T03:12:45.390Z nl=2 -->
 
 ## Supported Products
 
@@ -34,7 +34,7 @@ int32_t HcommReadNbiOnThread(ThreadHandle thread, ChannelHandle channel, void *d
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| thread | Input | Communication thread handle. It currently has no effect, and you can pass 0. |
+| thread | Input | Communication thread handle. It currently has no effect, so pass 0. |
 | channel | Input | Communication channel handle, which is the channel obtained through [HcommChannelCreate](../../../control_plane_api/basic_resource_mgmt/HcommChannelCreate.md) or [HcclChannelAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelAcquire.md). For constraints on the channel, see the constraints.<br>For the definition of the ChannelHandle type, see [ChannelHandle](../../../datatype_definition/ChannelHandle.md). |
 | dst | Output | Destination memory address. In the basic communication scenario, the read initiator must use the local memory address registered through [HcommMemReg](../../../control_plane_api/basic_resource_mgmt/HcommMemReg.md). In the collective communication scenario, it is the local communication memory address obtained through [HcclGetHcclBuffer](../../../control_plane_api/comms_domain_resource_mgmt/HcclGetHcclBuffer.md) or [HcclChannelGetHcclBuffer](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelGetHcclBuffer.md). |
 | src | Input | Source memory address. In the basic communication scenario, it is the remote memory address imported through [HcommMemImport](../../../control_plane_api/basic_resource_mgmt/HcommMemImport.md). In the collective communication scenario, it is the remote communication memory address obtained through [HcclChannelGetHcclBuffer](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelGetHcclBuffer.md). |
@@ -47,11 +47,13 @@ int32_t HcommReadNbiOnThread(ThreadHandle thread, ChannelHandle channel, void *d
 ## Constraints
 
 <!-- npu="950" id6 -->
-- For Ascend 950PR&950DT products, this API can be called only on the host CPU. When calling [HcommChannelCreate](../../../control_plane_api/basic_resource_mgmt/HcommChannelCreate.md) or [HcclChannelAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelAcquire.md) to allocate the input parameter channel, you need to pass `engine = COMM_ENGINE_CPU`, and `channelDesc.remoteEndpoint.protocol` must be `COMM_PROTOCOL_ROCE` or `COMM_PROTOCOL_UB_CTP`. Among them, the NBI read API (**HcommReadNbiOnThread**) and the NBI write API (**HcommWriteNbiOnThread**) support only the RoCE protocol (a DPU/1825 NIC must be configured), and do not support the UB_CTP protocol.
+- For Ascend 950PR&950DT products, this API can be called only on the host CPU. When calling [HcommChannelCreate](../../../control_plane_api/basic_resource_mgmt/HcommChannelCreate.md) or [HcclChannelAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelAcquire.md) to allocate the input parameter **channel**, you need to pass `engine = COMM_ENGINE_CPU`, and `channelDesc.remoteEndpoint.protocol` must be `COMM_PROTOCOL_ROCE` or `COMM_PROTOCOL_UB_CTP`. Among them, the NBI read API (**HcommReadNbiOnThread**) and the NBI write API (**HcommWriteNbiOnThread**) support only the RoCE protocol (an SP561 series NIC based on the Hi1825 chip or a third-party NIC must be configured), and do not support the UB_CTP protocol.
 <!-- end id6 -->
 - When this API is called on the host CPU, the `thread` parameter has no effect and can be set to **0**.
 - `[dst, dst + len)` must fall within the memory range registered or obtained on the local end, and `[src, src + len)` must fall within the memory range imported or obtained on the remote end.
 - A successful return from this API only indicates that the read request has been submitted. To confirm that the read operation is complete, the caller should call [HcommChannelFenceOnThread](HcommChannelFenceOnThread.md) to wait for the submitted read operations on the channel to complete.
+- When the `thread` parameter takes effect, the same `ThreadHandle` does not support concurrent access from multiple threads.
+- The same `ChannelHandle` does not support concurrent access from multiple threads.
 
 ## Example
 

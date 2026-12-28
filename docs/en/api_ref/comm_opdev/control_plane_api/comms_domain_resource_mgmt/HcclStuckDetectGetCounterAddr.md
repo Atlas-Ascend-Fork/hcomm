@@ -1,6 +1,6 @@
 # HcclStuckDetectGetCounterAddr
 
-<!-- md-trans-meta sourceCommit=999ba56f185da6fca7c6c072d4328220e4c8698a translatedAt=2026-11-13T09:40:00.000Z pushedAt=2026-11-13T09:40:00.000Z -->
+<!-- md-trans-meta sourceCommit=0b7cd39d774c00a01e14160e713321f8f2f2f4cf translatedAt=2026-12-07T11:38:23.060Z pushedAt=2026-12-18T03:12:45.343Z nl=2 -->
 
 ## Supported Products
 
@@ -20,35 +20,35 @@
 - Atlas inference products: Not supported
 <!-- end id5 -->
 
-## Description
+## Function Description
 
-This API is called on the host to obtain the device addresses of the stuck-detection counters for a communicator. The host only obtains and passes the addresses and must not dereference these device addresses directly. The device-side kernel reads the counters through these addresses.
+This API is called on the host side to obtain the device addresses of the stuck detection counters for a specified communicator. The host side is only responsible for obtaining and passing the addresses and cannot directly dereference these device addresses. The device-side kernel reads the counters through these addresses.
 
 Counter semantics:
 
-- `headOpCounterAddr`: Head counter address; incremented on the device before an operator starts.
-- `tailOpCounterAddr`: Tail counter address; incremented on the device after an operator completes.
-- `head - tail` indicates the number of in-flight operators.
-- `addOneMemAddr`: Address of the constant 1 on the device; the kernel uses it as the source of an atomic add or LocalReduce to increment head/tail.
+- `headOpCounterAddr`: head counter address. The operator adds 1 before execution starts on the device side.
+- `tailOpCounterAddr`: tail counter address. The operator adds 1 after execution completes on the device side.
+- `head - tail` indicates the number of in-flight operators that have not yet completed.
+- `addOneMemAddr`: address pointing to the constant 1 on the device side. The kernel adds 1 to head/tail through atomic add or LocalReduce.
 
 Typical usage:
 
-1. Create and initialize a V2 communicator on the host and ensure `stuck_detection` is enabled.
-2. Call this API on the host to obtain `headOpCounterAddr`, `tailOpCounterAddr`, and `addOneMemAddr`.
-3. Write these three values into the kernel arguments, together with the counter size `counterMemSize = sizeof(int32_t)` and the enable flag `isEnableCounter`.
-4. The device-side kernel increments head/tail through the addresses and uses `head - tail` to determine whether the communicator is still making progress.
+1. The host side creates and initializes a V2 communicator and ensures that `stuck_detection` is enabled.
+2. The host side calls this API to obtain `headOpCounterAddr`, `tailOpCounterAddr`, and `addOneMemAddr`.
+3. The host side writes these three values into the kernel input parameters, and supplements the counter size `counterMemSize = sizeof(int32_t)` and the enable flag `isEnableCounter`.
+4. The device-side kernel adds 1 to head/tail according to the addresses, and determines whether the communicator continues to advance according to `head - tail`.
 
-The following table shows the typical mapping to kernel arguments in the hccl AIV/CCU/AICPU integration:
+In the AIV/CCU/AICPU integration of the HCCL repository, the values are typically mapped to kernel input parameters as follows:
 
-| API Output | Typical Kernel Argument | Device-Side Usage |
+| API Output | Typical Kernel Input Parameter | Device-side Purpose |
 | --- | --- | --- |
-| `headOpCounterAddr` | `headCountMem` | Head counter address; incremented before an operator starts and read by the detector |
-| `tailOpCounterAddr` | `tailCountMem` | Tail counter address; incremented after an operator completes and read by the detector |
-| `addOneMemAddr` | `addOneMem` | Address of constant 1, used as the source of an atomic add or LocalReduce |
+| `headOpCounterAddr` | `headCountMem` | Head counter address. The operator adds 1 before it starts, and the detection side reads it. |
+| `tailOpCounterAddr` | `tailCountMem` | Tail counter address. The operator adds 1 after it completes, and the detection side reads it. |
+| `addOneMemAddr` | `addOneMem` | Address of the constant 1, used as the source address for atomic add or LocalReduce. |
 
-An address of 0 indicates that detection is disabled or address retrieval failed; the kernel should skip counter operations in this case. On the host, cache the result per communicator to avoid querying it on every kernel launch, and obtain it again after the communicator is destroyed or resumed. The detection threshold should be greater than normal queuing and NotifyWait latency; otherwise, normal waiting may be misreported.
+An address of 0 indicates that detection is not enabled or that address acquisition failed, and the kernel should skip the counting logic. The host side is recommended to cache the result of this API by communicator to avoid querying on every kernel input parameter delivery. The result should be re-obtained after communicator destruction or resumption. The detection threshold should be greater than the time consumed by normal queuing, NotifyWait, and other operations; otherwise, false positives may occur during normal waiting.
 
-## Function Prototype
+## Prototype
 
 ```c
 HcclResult HcclStuckDetectGetCounterAddr(
@@ -59,41 +59,41 @@ HcclResult HcclStuckDetectGetCounterAddr(
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| comm | Input | Communicator handle. Only V2 communicators are supported.<br>For the definition of the HcclComm type, see [HcclComm](../../../comm_mgr_c/data_type_definition/HcclComm.md). |
-| headOpCounterAddr | Output | Device address of the head counter; 0 when detection is disabled or address retrieval fails. |
-| tailOpCounterAddr | Output | Device address of the tail counter; 0 when detection is disabled or address retrieval fails. |
-| addOneMemAddr | Output | Device address of the constant 1 used by counter reduction; 0 when detection is disabled or address retrieval fails. |
+| comm | Input | Communicator handle. Only V2 communicators are supported.<br>For the definition of the **HcclComm** type, see [HcclComm](../../../comm_mgr_c/data_type_definition/HcclComm.md). |
+| headOpCounterAddr | Output | Device address of the head counter. Returns **0** when detection is not enabled or an exception occurs during acquisition. |
+| tailOpCounterAddr | Output | Device address of the tail counter. Returns **0** when detection is not enabled or an exception occurs during acquisition. |
+| addOneMemAddr | Output | Device address of the constant 1, used for count reduction. Returns **0** when detection is not enabled or an exception occurs during acquisition. |
 
 ## Return Value
 
-[HcclResult](../../../comm_mgr_c/data_type_definition/HcclResult.md): Returns `HCCL_SUCCESS` on success and an error code on failure.
+[HcclResult](../../../comm_mgr_c/data_type_definition/HcclResult.md): Returns `HCCL_SUCCESS` on success; otherwise, returns the corresponding error code.
 
 - `HCCL_E_PTR`: `comm` or any output pointer is null, or the internal communicator/manager is null.
-- `HCCL_E_NOT_SUPPORT`: The communicator is a legacy communicator.
-- `HCCL_E_INTERNAL`: Invalid communicator information, invalid counter address, or an exception occurred while querying the counter address.
-- `HCCL_E_MEMORY`: Counter pool allocation failed or slots are exhausted.
-- When detection is disabled, returns `HCCL_SUCCESS` with all three outputs set to 0.
+- `HCCL_E_NOT_SUPPORT`: A legacy communicator is passed in.
+- `HCCL_E_INTERNAL`: The communicator information is invalid/unavailable, the counter address is invalid, or an exception occurs during the counter query process.
+- `HCCL_E_MEMORY`: Counter pool allocation fails or slots are exhausted.
+- When the detection switch is off, `HCCL_SUCCESS` is returned and all three output parameters are 0.
 
 ## Constraints
 
-- Only V2 communicators are supported; legacy communicators return `HCCL_E_NOT_SUPPORT`.
-- This API can be called only on the host. The returned addresses are device virtual addresses and must not be dereferenced by the host; pass them to the device through kernel arguments.
-- It is recommended to place the three outputs in the same kernel argument structure. On the device, read head/tail as `int32_t`; pass `addOneMemAddr` only as the address of constant 1.
-- Even if a non-zero address is returned, do not use normal host memory access to read the counters; the counters are accessed only by the device-side kernel or CCU.
-- Stuck detection is controlled by `stuck_detection:on/off` in `HCCL_DFS_CONFIG` and is enabled by default. The value is case-sensitive.
-- When `cluster_heartbeat` is disabled, heartbeat links are not established and events are not broadcast to peers; however, the `ClusterMonitor` background thread may still start or be reused, and this API may still return valid addresses and participate in local detection.
-- Stuck detection relies on the `ClusterMonitor` background thread. A communicator with `rankSize == 1` is not registered with `ClusterMonitor`; a pure single-rank process does not start the detection thread, so its counters are not sampled. If another multi-rank communicator on the same device has already started the thread, counters allocated on demand for the single-rank communicator may be sampled by that thread, but this is not guaranteed. Do not assume detection is active merely because this API returns valid addresses.
-- The returned addresses are valid only while `comm` is alive and must not be used after the communicator is destroyed. A released slot may be reused by another communicator.
-- Do not call this API concurrently with `HcclCommDestroy`.
+- Only V2 communicators are supported. A legacy communicator returns `HCCL_E_NOT_SUPPORT`.
+- This API can only be called on the host side. The returned addresses are device virtual addresses. The host side must not directly dereference them and should pass them to the device side through kernel input parameters.
+- It is recommended to place the three outputs into the same kernel input parameter structure for delivery. When the device side reads head/tail, it processes them as `int32_t`. `addOneMemAddr` is passed only as the address of the constant 1.
+- Even if a non-zero address has been obtained, the host side cannot read the counter through ordinary memory access. The counter is accessed by the device-side kernel or CCU.
+- Whether stuck detection is enabled is controlled by `stuck_detection:on/off` in `HCCL_DFS_CONFIG`, and it is enabled by default. The value is case-sensitive.
+- When `cluster_heartbeat` is closed, the heartbeat link is not established and no broadcast is sent to the peer. However, the `ClusterMonitor` monitoring thread may still be started or reused, and the API may still return a valid address and participate in local detection.
+- Stuck detection depends on the `ClusterMonitor` background thread for sampling. Currently, a communicator with `rankSize == 1` is not registered with `ClusterMonitor`. A pure single-rank process does not start the detection thread, and the count is not sampled. If another multi-rank communicator on the same device has started the thread, the lazily allocated count of the single-rank communicator may be sampled by that thread, but this is not guaranteed. A valid address returned by the API alone cannot be used to conclude that detection has taken effect.
+- The returned addresses are valid only while `comm` is alive. They must not be used after communicator destruction. After slots are reclaimed, they may be reused by other communicators.
+- This API must not be called concurrently with `HcclCommDestroy`.
 
 ## Example
 
-### Host-Side Retrieval and Passing
+### Obtaining and Passing on the Host Side
 
-The host obtains the addresses and passes them as kernel arguments:
+The host side obtains the addresses and delivers them as kernel input parameters:
 
 ```c
-// Kernel arguments: filled by the host and used by the device-side kernel
+// Kernel input parameters: filled by the host side and used by the device-side kernel.
 typedef struct {
     uint64_t headCountMem;
     uint64_t tailCountMem;
@@ -102,8 +102,8 @@ typedef struct {
     uint32_t isEnableCounter;
 } StuckDetectKernelArgs;
 
-// Precondition: comm has been initialized as a V2 communicator by the communicator creation API
-HcclComm comm = nullptr; // Placeholder: replace with an initialized V2 communicator handle
+// Precondition: comm has been initialized as a V2 communicator by the communicator creation API.
+HcclComm comm = nullptr; // Placeholder: replace with an initialized V2 communicator handle.
 if (comm == nullptr) {
     return HCCL_E_PTR;
 }
@@ -114,7 +114,7 @@ uint64_t addOneMemAddr = 0;
 HcclResult ret = HcclStuckDetectGetCounterAddr(
     comm, &headOpCounterAddr, &tailOpCounterAddr, &addOneMemAddr);
 if (ret != HCCL_SUCCESS) {
-    // Error handling
+    // Error handling.
     return ret;
 }
 
@@ -126,22 +126,22 @@ args.counterMemSize = sizeof(int32_t);
 args.isEnableCounter =
     (headOpCounterAddr != 0 && tailOpCounterAddr != 0 && addOneMemAddr != 0) ? 1 : 0;
 
-// Pass args as kernel arguments; do not dereference these addresses on the host
+// Deliver args as kernel input parameters. The host side must not directly dereference these addresses.
 ```
 
-### Device-Side Usage
+### Use on the Device Side
 
 The device-side kernel reads the counters (pseudocode):
 
 ```c
-// args are the kernel arguments passed by the host
+// args is the kernel input parameter delivered by the host side.
 if (args->isEnableCounter != 0) {
     volatile int32_t *head = (volatile int32_t *)(uintptr_t)args->headCountMem;
     volatile int32_t *tail = (volatile int32_t *)(uintptr_t)args->tailCountMem;
     int32_t headValue = *head;
     int32_t tailValue = *tail;
-    // Use head - tail to determine whether the communicator is still making progress
+    // Determine whether the communicator continues to advance according to head - tail.
 }
 
-// args->addOneMem points to constant 1 and is used as the source for incrementing head/tail
+// args->addOneMem points to the constant 1, used as the source address for adding 1 to the head/tail count.
 ```

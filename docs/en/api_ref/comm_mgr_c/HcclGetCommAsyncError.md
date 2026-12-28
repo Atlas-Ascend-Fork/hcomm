@@ -1,6 +1,6 @@
 # HcclGetCommAsyncError
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:20:30.644Z pushedAt=2026-09-29T01:11:05.089Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:15:10.946Z pushedAt=2026-12-18T03:12:45.293Z nl=2 -->
 
 ## Supported Products
 
@@ -50,6 +50,7 @@ HcclResult HcclGetCommAsyncError(HcclComm comm, HcclResult *asyncError)
 
 - This API can be called only after a communicator is established.
 - This API cannot be called after the communicator is destroyed.
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

@@ -1,8 +1,8 @@
 # Overall Process
 
-<!-- md-trans-meta sourceCommit=53fdf106ef330fac6b558d13103b73026d3055b6 translatedAt=2026-09-24T07:04:54.351Z pushedAt=2026-10-08T08:31:03.155Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:00:28.504Z pushedAt=2026-12-18T03:16:17.619Z nl=2 -->
 
-The development and execution of HCCL AI CPU communication operators are divided into two phases: host-side preparation and AI CPU-side execution. The host side is responsible for parsing the topology, selecting algorithms, applying for resources, and dispatching AI CPU kernels. After the kernel starts, the AI CPU side orchestrates tasks based on the resource context. Therefore, ***kernel dispatch comes first, and task orchestration comes second***.
+The development and execution of HCCL AI CPU communication operators are divided into two phases: host-side preparation and AI CPU-side execution. The host side is responsible for parsing the topology, selecting algorithms, allocating resources, and dispatching AI CPU kernels. After the kernel starts, the AI CPU side orchestrates tasks based on the resource context. Therefore, ***kernel dispatch comes first, and task orchestration comes second***.
 
 ```mermaid
 %%{init: {
@@ -27,7 +27,7 @@ sequenceDiagram
     participant HCCL_H as communication operator API (host)
     participant HCOMM_H as HCOMM(Host API)
     participant RTS as RTS
-    participant HCCL_K as AICPU Kernel
+    participant HCCL_K as AI CPU Kernel
     participant HCOMM_D as HCOMM(Device API)
 
     activate HCCL_H
@@ -48,7 +48,7 @@ sequenceDiagram
     else First execution
         HCOMM_H-->>HCCL_H: The context does not exist.
         HCCL_H->>HCOMM_H: Create a context.
-        HCCL_H->>HCOMM_H: Allocate and export host/AI CPU control threads.
+        HCCL_H->>HCOMM_H: Allocate and export the host/AI CPU control thread
         HCCL_H->>HCOMM_H: Allocate algorithm threads, Notify resources, channels, and communication memory.
         HCCL_H->>HCOMM_H: Serialize the resource context and copy it to the device.
         HCOMM_H-->>HCCL_H: Return the device context.
@@ -56,19 +56,19 @@ sequenceDiagram
     deactivate HCOMM_H
 
     Note over HCCL_H,HCCL_K: The host dispatches the kernel first, and task orchestration is executed after the kernel starts.
-    HCCL_H->>+HCOMM_H: The host thread notifies the AI CPU control thread.
+    HCCL_H->>+HCOMM_H: The host thread notifies the AI CPU control thread
     HCOMM_H-->>-HCCL_H: HcclResult
-    HCCL_H->>+RTS: aclrtLaunchKernelWithConfig dispatches the AI CPU kernel.
+    HCCL_H->>+RTS: aclrtLaunchKernelWithConfig delivers the AI CPU kernel
     RTS-->>HCCL_H: aclResult
     RTS->>HCCL_K: Start the kernel.
     deactivate RTS
-    HCCL_H->>+HCOMM_H: The host thread waits for the AI CPU completion notification.
+    HCCL_H->>+HCOMM_H: The host thread waits for AI CPU completion notification
 
     activate HCCL_K
     HCCL_K->>HCCL_K: Deserialize the resource context.
     HCCL_K->>+HCOMM_D: HcommBatchModeStart(tag)
     HCOMM_D-->>-HCCL_K: HcclResult
-    HCCL_K->>+HCOMM_D: The AI CPU control thread waits for the host startup notification.
+    HCCL_K->>+HCOMM_D: The AI CPU control thread waits for host startup notification
     HCOMM_D-->>-HCCL_K: HcclResult
 
     Note over HCCL_K,HCOMM_D: Execute algorithm task orchestration within the kernel.
@@ -76,13 +76,13 @@ sequenceDiagram
     HCCL_K->>+HCOMM_D: Orchestrate thread synchronization, channel synchronization, and data transfer tasks.
     HCOMM_D-->>-HCCL_K: HcclResult
 
-    HCCL_K->>+HCOMM_D: The AI CPU control thread notifies the host thread.
+    HCCL_K->>+HCOMM_D: The AI CPU control thread notifies the host thread
     HCOMM_D-->>-HCCL_K: HcclResult
     HCCL_K->>+HCOMM_D: HcommBatchModeEnd(tag)
     HCOMM_D-->>-HCCL_K: HcclResult
     deactivate HCCL_K
 
-    HCOMM_H-->>-HCCL_H: The AI CPU execution is completed.
+    HCOMM_H-->>-HCCL_H: The AI CPU execution completed
     deactivate HCCL_H
 ```
 
@@ -93,5 +93,5 @@ The main responsibilities of each phase are as follows:
 3. ***Selecting algorithms***: Select a registered algorithm implementation based on conditions such as the operator type, execution engine, topology, data size, and data type. This step can be omitted for custom operators that have only one fixed implementation.
 4. ***Creating resources***: Compute and allocate threads, Notify resources, channels, communication memory, and resource context, and copy the context required for AI CPU execution to the device.
 5. ***Dispatching kernels***: The host establishes a startup synchronization relationship with the AI CPU control thread, and then dispatches the AI CPU kernel to the execution stream.
-6. ***Orchestrating tasks***: After the AI CPU kernel starts and obtains the resource context, it calls the algorithm execution logic to orchestrate operations such as thread synchronization, channel synchronization, and data transfer onto the corresponding threads.
-7. ***Completing synchronization***: After the AI CPU side completes orchestration, it notifies the host. The host side waits for this notification to ensure the execution order between the communication task and the business stream.
+6. ***Orchestrating tasks***: After the AI CPU kernel starts and obtains the resource context, it calls the algorithm execution logic to orchestrate operations such as thread synchronization, channel synchronization, and data movement onto the corresponding threads.
+7. ***Completing synchronization***: After the AI CPU side completes orchestration, it notifies the host. The host side waits for this notification to ensure the execution order between the communication task and the service stream.

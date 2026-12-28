@@ -1,6 +1,6 @@
 # HcommWriteWithNotifyNbi
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:36:54.738Z pushedAt=2026-10-08T02:45:39.881Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T12:12:36.477Z pushedAt=2026-12-18T03:12:45.397Z nl=2 -->
 
 ## Supported Products
 
@@ -55,6 +55,7 @@ int32_t HcommWriteWithNotifyNbi(ChannelHandle channel, void *dst, const void *sr
 - `remoteNotifyIdx` must be smaller than the number of Notify resources on the other end of the communication channel, and `notifyNum` must be greater than 0 when the communication channel is created.
 - The write target end should call [HcommChannelNotifyWait](HcommChannelNotifyWait.md) to wait for the synchronization signal.
 - A successful return from this API only indicates that the write-with-notification request has been submitted successfully. To confirm that the submitted write operations on the local channel have completed, call [HcommChannelFence](HcommChannelFence.md).
+- The same `ChannelHandle` does not support concurrent access from multiple threads.
 
 ## Example
 

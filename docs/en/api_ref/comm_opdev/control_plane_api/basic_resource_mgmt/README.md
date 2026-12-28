@@ -1,6 +1,6 @@
 # Basic Resource Management
 
-<!-- md-trans-meta sourceCommit=7602369f0a9a7246c66d2c4e05f0b1dde45fc3b6 translatedAt=2026-09-28T07:05:01.562Z pushedAt=2026-09-29T07:09:32.954Z -->
+<!-- md-trans-meta sourceCommit=0f4fad65b828e471ddca14a7442b23825a5f4d93 translatedAt=2026-12-07T11:28:53.374Z pushedAt=2026-12-18T03:12:45.318Z nl=2 -->
 
 - [HcommEndpointCreate](HcommEndpointCreate.md)
 - [HcommEndpointDestroy](HcommEndpointDestroy.md)
@@ -21,7 +21,12 @@
 - [HcommChannelConfigSetInt](HcommChannelConfigSetInt.md)
 - [HcommChannelCreateWithConfig](HcommChannelCreateWithConfig.md)
 - [HcommChannelGetStatus](HcommChannelGetStatus.md)
+- [HcommChannelGetRemoteMems](HcommChannelGetRemoteMems.md)
 - [HcommChannelDestroy](HcommChannelDestroy.md)
 - [HcommThreadAlloc](HcommThreadAlloc.md)
+- [HcommThreadAbort](HcommThreadAbort.md)
 - [HcommThreadFree](HcommThreadFree.md)
 - [HcommThreadResGetInfo](HcommThreadResGetInfo.md)
+- [HcommExceptionRegisterCallback](HcommExceptionRegisterCallback.md)
+- [HcommExceptionUnregisterCallback](HcommExceptionUnregisterCallback.md)
+- [HcommExceptionInfoInit](HcommExceptionInfoInit.md)

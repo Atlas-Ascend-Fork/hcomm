@@ -1,6 +1,6 @@
 # NotifyWait
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:19:21.273Z pushedAt=2026-09-30T09:06:30.904Z -->
+<!-- md-trans-meta sourceCommit=403a1edf6c48521080943088ceffb65bb7d046fa translatedAt=2026-12-07T12:02:45.036Z pushedAt=2026-12-18T03:12:45.381Z nl=2 -->
 
 ## Supported Products
 

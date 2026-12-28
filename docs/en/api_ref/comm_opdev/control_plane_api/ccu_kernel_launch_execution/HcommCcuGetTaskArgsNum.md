@@ -1,6 +1,6 @@
 # HcommCcuGetTaskArgsNum
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:06:10.030Z pushedAt=2026-09-29T07:21:22.553Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:29:58.219Z pushedAt=2026-12-18T03:12:45.320Z nl=2 -->
 
 ## Supported Products
 
@@ -62,7 +62,7 @@ CcuResult HcommCcuGetTaskArgsNum(CcuKernelHandle kernelHandle, uint32_t *taskArg
 
 ```c
 // Obtain insHandle from the communicator, and obtain kernelHandle from HcommCcuKernelRegister.
-// CcuLoadArg(0) and CcuLoadArg(1) are called inside the kernel function body.
+// CcuLoadArg(0) and CcuLoadArg(1) are called within the kernel function body.
 CcuKernelHandle kernelHandle = 0;
 // ... HcommCcuKernelRegisterStart / HcommCcuKernelRegister / HcommCcuKernelRegisterEnd are omitted here ...
 

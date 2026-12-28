@@ -1,6 +1,6 @@
 # Topology Model
 
-<!-- md-trans-meta sourceCommit=4b3acc1183ff175f340b0421dbe1faf9a723a585 translatedAt=2026-08-11T07:20:01.735Z pushedAt=2026-08-20T11:39:14.579Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:05:27.088Z pushedAt=2026-12-18T03:16:17.627Z nl=2 -->
 
 ## Background
 
@@ -29,4 +29,4 @@ The following figure shows an example of a topology model, which is used to intr
 - Endpoint: A logical port of a node. A node can contain one or more endpoints.
 - Edge: An edge in a graph, representing the connection relationship between different nodes. The two ends of an edge are the endpoints of two nodes.
 - Link: Information indicating that a link can be established between two communication entities, including the endpoints at both ends.
-- Topology hierarchy: Actual network topologies are hierarchical. As shown in the following figure, the topology is divided into two layers: layer 0 and layer 1, with two layer-0 topologies inside. Each layer of the network topology has its own topology type, such as Fullmesh and Clos.
+- Topology hierarchy: Actual network topologies are hierarchical. As shown in the preceding figure, the topology is divided into two layers: layer 0 and layer 1, with two layer-0 topologies inside. Each layer of the network topology has its own topology type, such as Fullmesh and Clos.

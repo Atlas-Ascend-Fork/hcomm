@@ -1,6 +1,6 @@
 # HcommWriteReduceOnThread
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:35:31.908Z pushedAt=2026-10-08T11:19:35.004Z -->
+<!-- md-trans-meta sourceCommit=7ce06d6cbc21201882599b78cd1607e5df7e8533 translatedAt=2026-12-07T12:11:46.586Z pushedAt=2026-12-18T03:12:45.396Z nl=2 -->
 
 ## Supported Products
 
@@ -60,14 +60,15 @@ int32_t HcommWriteReduceOnThread(ThreadHandle thread, ChannelHandle channel, voi
 
 ## Constraints
 
-None
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
+- The same `ChannelHandle` does not support concurrent access from multiple threads.
 
 ## Example
 
 ```c
 // Allocate communication thread resources.
 CommEngine engine = CommEngine::COMM_ENGINE_CPU_TS; // Used by the Atlas A3 products.
-CommEngine engine = CommEngine::COMM_ENGINE_AICPU_TS; // Used by the Ascend 950PR&950DT products.
+// CommEngine engine = CommEngine::COMM_ENGINE_AICPU_TS; // Used by Ascend 950PR&950DT products.
 uint32_t threadNum = 1;
 uint32_t notifyNumPerThread = 1;
 ThreadHandle thread;

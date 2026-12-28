@@ -1,6 +1,6 @@
 # Topology Information Query
 
-<!-- md-trans-meta sourceCommit=2b912e7d2b105735579276a63a51364890c56788 translatedAt=2026-09-28T07:47:07.558Z pushedAt=2026-09-30T03:08:47.802Z -->
+<!-- md-trans-meta sourceCommit=6d3040d96e244b9323b26ee0a1eafc56dc53dacb translatedAt=2026-12-07T11:48:43.397Z pushedAt=2026-12-18T03:12:45.355Z nl=2 -->
 
 - [HcclRankGraphGetLayers](HcclRankGraphGetLayers.md)
 - [HcclRankGraphGetRanksByLayer](HcclRankGraphGetRanksByLayer.md)

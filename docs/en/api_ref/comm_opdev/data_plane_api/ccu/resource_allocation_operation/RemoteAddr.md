@@ -1,6 +1,6 @@
 # RemoteAddr
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:13:39.356Z pushedAt=2026-09-30T08:28:59.301Z -->
+<!-- md-trans-meta sourceCommit=403a1edf6c48521080943088ceffb65bb7d046fa translatedAt=2026-12-07T12:00:20.968Z pushedAt=2026-12-18T03:12:45.376Z nl=2 -->
 
 ## Supported Products
 
@@ -22,9 +22,9 @@
 
 ## Description
 
-`ccu::RemoteAddr` is a C++ wrapper class for the remote HBM address within a CCU kernel. It is a composite object of "address (`Address`) + token (`Variable`)", and its structure mirrors that of [LocalAddr](LocalAddr.md).
+`ccu::RemoteAddr` is a C++ wrapper class for the remote on-chip memory address within a CCU kernel. It is a composite object of "address (`Address`) + token (`Variable`)", and its structure mirrors that of [LocalAddr](LocalAddr.md).
 
-- Allocation on construction: The default constructor allocates one GSA (for `addr`) and one XN (for `token`) at once.
+- Allocation on construction: The default constructor allocates one Address (for `addr`) and one Variable (for `token`) at once.
 - No release on destruction: The destructor does not release hardware resources. The virtual handle becomes invalid after translation is complete, and the physical resources are managed and reclaimed uniformly over the lifecycle of the CCU instance.
 
 `RemoteAddr` is dedicated to cross-rank read/write operations (`Read`/`Write`/`ReadReduce`/`WriteReduce`), carrying the physical address and security token of the target memory on the remote rank. `addr` and `token` must come from the remote rank and must not be mixed with the `LocalAddr` fields of the local rank.
@@ -36,9 +36,9 @@ namespace hcomm {
 namespace ccu {
 class RemoteAddr final {
 public:
-    RemoteAddr();                        // Allocation on construction (allocates GSA + XN at the same time).
-    Address addr;                        // Remote HBM address field (GSA register).
-    Variable token;                      // Remote security token field (XN register).
+    RemoteAddr();                        // construction means Alloc (allocates both Address and Variable).
+    Address addr;                        // peer on-chip memory address field.
+    Variable token;                      // peer security token field.
     CcuRemoteAddrHandle handle{0};      // Composite handle.
 };
 } // namespace ccu
@@ -49,18 +49,18 @@ public:
 
 | Construction Form | Description |
 | --- | --- |
-| `RemoteAddr ra;` | Allocates one GSA and one XN virtual handle at once, and writes back the three handles `ra.handle`/`ra.addr.handle`/`ra.token.handle`. |
+| `RemoteAddr ra;` | Allocates one Address and one Variable virtual handle at once, and writes back the three handles `ra.handle`/`ra.addr.handle`/`ra.token.handle`. |
 
-The C++ constructor only allocates virtual handles: it always succeeds when called within the kernel registration phase; if it is not called within the kernel registration phase, an exception is thrown during construction (carrying error code `CCU_E_PTR`). When the physical resources of GSA/XN are insufficient, `CCU_E_UNAVAIL` is returned during the `HcommCcuKernelRegister` phase, rather than being thrown during construction.
+The C++ constructor only allocates virtual handles: it always succeeds when called within the kernel registration phase; if it is not called within the kernel registration phase, an exception is thrown during construction (carrying error code `CCU_E_PTR`). When the physical resources of Address/Variable are insufficient, `CCU_E_UNAVAIL` is returned during the `HcommCcuKernelRegister` phase, rather than being thrown during construction.
 
 > [!CAUTION] Caution
-> The `RemoteAddr` class has copy/move constructors, which only copy the three fields `handle`, `addr.handle`, and `token.handle` and do not allocate new GSA/XN. After `RemoteAddr r2 = r1;`, `r1` and `r2` point to the same group of registers. `operator=(const RemoteAddr&)` executes a device-side register assignment instruction (with the same semantics as `LocalAddr`). The two are asymmetric, so pay special attention when using them.
+> The `RemoteAddr` class has copy/move constructors, which only copy the three fields `handle`, `addr.handle`, and `token.handle` and do not allocate new Address/Variable. After `RemoteAddr r2 = r1;`, `r1` and `r2` point to the same group of registers. `operator=(const RemoteAddr&)` executes a device-side register assignment instruction (with the same semantics as `LocalAddr`). The two are asymmetric, so pay special attention when using them.
 
 ## Field Description
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `addr` | `Address` | Target address of the remote HBM. It must be filled with the VA and token of the remote rank (the result of the remote `HcommCcuGetMemToken`). For operator semantics, see [Address](Address.md). |
+| `addr` | `Address` | Target address of the remote on-chip memory. It must be filled with the VA and token of the remote rank (the result of the remote `HcommCcuGetMemToken`). For operator semantics, see [Address](Address.md). |
 | `token` | `Variable` | Remote security token value. It must be paired with `addr`, come from the remote rank, and must not be mixed with the local token. For operator semantics, see [Variable](Variable.md). |
 
 ## Constraints
@@ -98,7 +98,7 @@ CcuResult MyKernel(CcuKernelArg arg) {
     Event evt;
     len = 1024;
 
-    Read(ch, local, remote, len, evt);   // Read from the remote HBM to the local HBM.
+    Read(ch, local, remote, len, evt);   // Read from the peer on-chip memory to the local on-chip memory.
     EventWait(evt);
 
     return CCU_SUCCESS;

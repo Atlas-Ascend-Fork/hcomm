@@ -1,6 +1,6 @@
 # HcclCommSymWinRegister
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:16:42.168Z pushedAt=2026-09-28T11:29:30.953Z -->
+<!-- md-trans-meta sourceCommit=85a51a55829540020c757166d676ecc4dada5d54 translatedAt=2026-12-07T11:13:43.755Z pushedAt=2026-12-18T03:12:45.292Z nl=2 -->
 
 ## Supported Products
 
@@ -33,7 +33,7 @@ Currently, symmetric memory supports the following scenarios:
 
   - When the communication engine is AIV and the communication protocol is URMA: The user registers the allocated device memory as a symmetric memory window. This scenario must be used together with the [HcclTeamCreate](../comm_opdev/control_plane_api/comms_domain_resource_mgmt/HcclTeamCreate.md) API.
 
-  - When the communication engine is AI CPU and the communication protocol is URMA: The user registers the allocated device memory as a symmetric memory window. In this scenario, [HcclCommSymWinRegister](HcclCommSymWinRegister.md) only completes the local symmetric memory window registration; cross-rank memory registration, **memHandle** exchange, and remote memory information update are completed when the related UB/URMA communication channel is created. When using collective communication APIs, this process is triggered internally by the collective communication operator. Before the remote memory information update is completed, [HcclSymWinGetRemoteAddr](HcclSymWinGetRemoteAddr.md) should not be called to obtain the remote address.
+  - When the communication engine is AI CPU and the communication protocol is URMA: The user registers the allocated device memory as a symmetric memory window. In this scenario, after [HcclCommSymWinRegister](HcclCommSymWinRegister.md) completes the local symmetric memory window registration, two timing sequences apply depending on whether the relevant UB/URMA channel already exists within the communicator: if it exists, the registration API immediately completes cross-rank memory registration, memHandle exchange, and remote memory information update on the existing channel, and the remote address can be queried after the registration returns; if it does not exist, the exchange is deferred until the relevant UB/URMA communication channel is created, and when the collective communication API is used, this process is triggered internally by the collective communication operator. Before the remote memory information update is complete, [HcclSymWinGetRemoteAddr](HcclSymWinGetRemoteAddr.md) should not be called to obtain the remote address.
 
   - When the communication engine is AIV and the communication protocol is UB Memory: After allocating virtual memory and physical memory and completing the mapping, the user registers the virtual memory as symmetric memory. In this scenario, symmetric memory is implemented by reserving virtual addresses of the same size and the same layout in advance.
 <!-- end id6 -->
@@ -72,7 +72,11 @@ HcclResult HcclCommSymWinRegister(HcclComm comm, void *addr, uint64_t size, Hccl
 ### comm Description
 
 <!-- npu="950" id13 -->
-- In the URMA scenario for Ascend 950PR&950DT products, there is no need to configure the reserved symmetric memory size through **hcclSymWinMaxMemSizePerRank**.
+- For Ascend 950PR&950DT products:
+
+  - In the URMA scenario, the reserved symmetric memory size does not need to be configured through **hcclSymWinMaxMemSizePerRank**.
+
+  - In the UB Memory scenario, when initializing the communicator, the **hcclSymWinMaxMemSizePerRank** parameter of [HcclCommConfig](./data_type_definition/HcclCommConfig.md) can be used to configure the size of the symmetric virtual address space reserved for each rank, in GB, with a default value of **16**. For the value constraints, see the description of this parameter. The total size of the symmetric virtual address space reserved by the current communicator in this process is: the number of LSA WorldTeam members of the current communicator × **HcclCommConfig.hcclSymWinMaxMemSizePerRank**, in GB. Multiple communicators in the same process reserve their own symmetric virtual address spaces separately, and the total reserved amount in the process is the sum of the reserved amounts of all communicators.
 <!-- end id13 -->
 <!-- npu="A3" id14 -->
 - In the HCCS scenario for Atlas A3 products, it is recommended to use the largest communicator within the SuperPoD, that is, the communicator covering the maximum number of devices. When initializing the communicator, you can set the symmetric memory size reserved for each rank through the **hcclSymWinMaxMemSizePerRank** parameter of [HcclCommConfig](./data_type_definition/HcclCommConfig.md). If **hcclSymWinMaxMemSizePerRank** is not set, the default value of 16 GB is used. The total virtual symmetric memory size reserved by the current communicator is: **rankSize** * **HcclCommConfig.hcclSymWinMaxMemSizePerRank**.
@@ -119,17 +123,18 @@ HcclResult HcclCommSymWinRegister(HcclComm comm, void *addr, uint64_t size, Hccl
   - Only symmetric networking is supported, that is, the scenario where each server has the same number of devices.
   - Only the scenario where AI servers within a SuperPoD use HCCS links for SDMA communication is supported. The scenario where RoCE is used for RDMA communication is not supported (that is, setting the environment variable **HCCL_INTER_HCCS_DISABLE** to **TRUE** is not supported; this environment variable is invalid in the single-server scenario).
   - Only collective communication operators AllGather, ReduceScatter, AllReduce, and AlltoAll are supported.
-  - Only collective communication operators are supported.
   - Ensure that all ranks in the communicator call this registration API at the same time.
   - The physical memory sizes mapped by the input addresses of all ranks must be the same (symmetric memory registration is aligned by physical memory size).
 <!-- end id12 -->
 - When using the symmetric memory feature, the input and output memory of operators must be registered as symmetric memory by calling this API.
 - The memory registered by calling this API must be deregistered by calling [HcclCommSymWinDeregister](HcclCommSymWinDeregister.md).
+- This API does not support concurrent calls by multiple threads. The caller must ensure that calls to this API from different threads are executed serially.
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 
 <!-- npu="950" id9 -->
-### URMA Scenario for Ascend 950PR&950DT Products 
+### URMA Scenario for Ascend 950PR&950DT Products
 
 To query the window and offset based on the local address, see [HcclCommSymWinGet](HcclCommSymWinGet.md); to explicitly obtain the remote address in the URMA scenario, see [HcclSymWinGetRemoteAddr](HcclSymWinGetRemoteAddr.md).
 

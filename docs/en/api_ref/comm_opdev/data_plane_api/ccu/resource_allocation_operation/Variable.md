@@ -1,6 +1,6 @@
 # Variable
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:14:47.902Z pushedAt=2026-09-30T08:45:54.784Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T12:00:43.895Z pushedAt=2026-12-18T03:12:45.377Z nl=2 -->
 
 ## Supported Products
 

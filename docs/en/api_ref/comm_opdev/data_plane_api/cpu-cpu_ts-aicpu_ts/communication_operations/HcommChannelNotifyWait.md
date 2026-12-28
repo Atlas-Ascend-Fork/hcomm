@@ -1,6 +1,6 @@
 # HcommChannelNotifyWait
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:25:22.809Z pushedAt=2026-10-08T01:26:05.654Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T12:05:53.148Z pushedAt=2026-12-18T03:12:45.386Z nl=2 -->
 
 ## Supported Products
 
@@ -45,11 +45,12 @@ int32_t HcommChannelNotifyWait(ChannelHandle channel, uint32_t localNotifyIdx, u
 ## Constraints
 
 <!-- npu="950" id6 -->
-- For Ascend 950PR/Ascend 950DT products, this API can be called only on the host CPU, and cannot be called on the AI CPU side.
+- For Ascend 950PR&950DT products, this API can be called only on the host CPU, and cannot be called on the AI CPU side.
 - When calling [HcommChannelCreate](../../../control_plane_api/basic_resource_mgmt/HcommChannelCreate.md) or [HcclChannelAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelAcquire.md) to allocate the input parameter channel, set `engine = COMM_ENGINE_CPU` and `channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE`. This API does not support protocol channels such as URMA/UBC.
 - `localNotifyIdx` must be smaller than the number of Notify resources on the local communication channel, `notifyNum` must be greater than 0 when the communication channel is created, and `timeOut` must be greater than 0.
 <!-- end id6 -->
 - This API must be used together with [HcommChannelNotifyRecord](HcommChannelNotifyRecord.md).
+- The same `ChannelHandle` does not support concurrent access from multiple threads.
 
 ## Example
 

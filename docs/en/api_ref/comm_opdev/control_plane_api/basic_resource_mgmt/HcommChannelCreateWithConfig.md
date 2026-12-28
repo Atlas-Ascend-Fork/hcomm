@@ -1,6 +1,6 @@
 # HcommChannelCreateWithConfig
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:52:58.864Z pushedAt=2026-10-08T08:27:54.796Z -->
+<!-- md-trans-meta sourceCommit=6f6a47596387afbe3c80d3ae475af2f04bde6ed9 translatedAt=2026-12-07T11:22:52.642Z pushedAt=2026-12-18T03:12:45.311Z nl=2 -->
 
 ## Supported Products
 
@@ -24,14 +24,14 @@
 
 Creates a communication channel through a configuration object. It is an enhanced version of [HcommChannelCreate](HcommChannelCreate.md) that supports passing advanced configurations such as shared Jetty through the configuration object.
 
-When **config** is **nullptr** or **IS_SHARED_QUEUE** is not set, the behavior is exactly equivalent to [HcommChannelCreate](HcommChannelCreate.md).
+When **config** is **nullptr** or **HCOMM_CHANNEL_CONFIG_TYPE_IS_SHARED_QUEUE** is not set, the behavior is fully equivalent to [HcommChannelCreate](HcommChannelCreate.md).
 
-When **IS_SHARED_QUEUE** is set to **true** in **config**, the shared Jetty mode is enabled:
+When **HCOMM_CHANNEL_CONFIG_TYPE_IS_SHARED_QUEUE=true** in **config**, the shared Jetty mode is enabled:
 
 - For channels created by calling this API multiple times with the same **endpointHandle**, if the source and destination **endpointPair**s are the same, the same underlying Jetty resource is shared, enabling reuse of communication resources.
 - It is suitable for scenarios that require frequent creation/destruction of communication channels, significantly reducing the link establishment overhead.
 
-After this API is executed, only the channel objects are created, and **link connections are not established immediately**. The caller needs to subsequently drive the link establishment state machine through the [HcommChannelGetStatus](HcommChannelGetStatus.md) API until all channels in the batch are ready. The caller can then perform communication operations.
+After this API is executed, only the channel objects are created, and **link connections are not established immediately**. The caller needs to subsequently drive the link establishment state machine through the [HcommChannelGetStatus](HcommChannelGetStatus.md) API and perform communication operations after the entire batch of channels becomes ready.
 
 ## Function Prototype
 
@@ -57,27 +57,33 @@ HcommResult HcommChannelCreateWithConfig(EndpointHandle endpointHandle, CommEngi
 
 ## Constraints
 
-1. The length of the **channelDescs** array must be consistent with the **channelNum** parameter.
+- The length of the **channelDescs** array must be consistent with the **channelNum** parameter.
 
-2. When **config** is **nullptr**, the behavior is completely equivalent to [HcommChannelCreate](HcommChannelCreate.md).
+- When **config** is **nullptr** or **HCOMM_CHANNEL_CONFIG_TYPE_IS_SHARED_QUEUE** is not set, the behavior is fully equivalent to [HcommChannelCreate](HcommChannelCreate.md).
 
-3. When **IS_SHARED_QUEUE** is set to **true**, the following additional constraints apply:
-   - Only the UB network semantic protocols (COMM_PROTOCOL_UB_CTP/COMM_PROTOCOL_UB_RTP) are supported. UBMem/RoCE/UBOE are not supported.
-   - Channels created by calling this API multiple times with the same **endpointHandle** share the same Jetty.
-   - Channels created by calling this API with different **endpointHandle** values do not share a Jetty.
-   - Different channels sharing a Jetty do not support concurrent use. The caller must call them serially in business order.
-   - Before destroying **endpointHandle**, ensure that all channels sharing the Jetty have been destroyed.
+<!-- npu="A3,910b" id6 -->
+- For the following products, **config** can only be configured as **nullptr**, or **HCOMM_CHANNEL_CONFIG_TYPE_IS_SHARED_QUEUE** is set to **false**.
+  <!-- npu="A3" id7 -->
+  - Atlas A3 products
+  <!-- end id7 -->
+  <!-- npu="910b" id8 -->
+  - Atlas A2 products
+  <!-- end id8 -->
+<!-- end id6 -->
 
-4. The **config** object can be destroyed through [HcommChannelConfigDestroy](HcommChannelConfigDestroy.md) immediately after this API call completes, without affecting the created channels.
+<!-- npu="950" id9 -->
+- For Ascend 950PR&950DT products, setting **HCOMM_CHANNEL_CONFIG_TYPE_IS_SHARED_QUEUE** to **true** is supported.
 
-5. The communication protocols supported by each CommEngine depend on the chip model, as described below:
+  When **HCOMM_CHANNEL_CONFIG_TYPE_IS_SHARED_QUEUE=true**, the following additional constraints apply:
+    - Only the UB network semantic protocols (**COMM_PROTOCOL_UB_CTP**/**COMM_PROTOCOL_UB_RTP**) are supported; UBMem/RoCE/UBOE are not supported.
+    - The engine parameter can only be configured as **COMM_ENGINE_AIV**.
+    - Channels created by calling this API multiple times with the same **endpointHandle** share the same Jetty.
+    - Channels created by calling this API with different **endpointHandle** values do not share a Jetty.
+    - Different channels sharing a Jetty do not support concurrent use. The caller must call them serially in service order.
+    - Before destroying **endpointHandle**, ensure that all channels sharing the Jetty have been destroyed.
+<!-- end id9 -->
 
-   <!-- npu="950" id6 -->
-   For Ascend 950PR&950DT products, only the UB network semantic protocols (UB_CTP/UB_RTP) of the AIV engine are supported:
-   - COMM_ENGINE_AIV
-     - COMM_PROTOCOL_UB_CTP
-     - COMM_PROTOCOL_UB_RTP
-   <!-- end id6 -->
+- The **config** object can be destroyed through [HcommChannelConfigDestroy](HcommChannelConfigDestroy.md) immediately after this API call completes, without affecting the created channels.
 
 ## Example
 

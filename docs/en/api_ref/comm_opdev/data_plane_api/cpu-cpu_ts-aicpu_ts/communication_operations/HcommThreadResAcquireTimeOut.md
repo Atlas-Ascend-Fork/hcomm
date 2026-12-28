@@ -1,6 +1,6 @@
 # HcommThreadResAcquireTimeOut
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:31:49.864Z pushedAt=2026-10-08T02:10:26.192Z -->
+<!-- md-trans-meta sourceCommit=520ea3821dbddb6bfa807c5a66e4dd4fecf532bc translatedAt=2026-12-07T12:10:18.820Z pushedAt=2026-12-18T03:12:45.393Z nl=2 -->
 
 ## Supported Products
 
@@ -68,6 +68,7 @@ This API is mainly used in the following scenarios:
 - It is recommended that you set an appropriate timeout value during initialization or before allocating resources.
 - If the timeout value is set to **0**, the thread waits indefinitely, which may cause deadlock. Use this value with caution.
 - Currently, only integers are supported for `timeOut`. Decimal values are not supported.
+- Concurrency note: This API is a global configuration API and must be called serially.
 
 ## Example
 

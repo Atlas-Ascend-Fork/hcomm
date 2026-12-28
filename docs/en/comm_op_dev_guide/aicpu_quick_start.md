@@ -1,6 +1,6 @@
 # AI CPU Operator
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-24T07:11:30.582Z pushedAt=2026-10-08T08:31:03.164Z -->
+<!-- md-trans-meta sourceCommit=51516cfe5907ec49c2024f975145ceff7ebfcccb translatedAt=2026-12-07T11:05:57.153Z pushedAt=2026-12-18T03:16:17.628Z nl=2 -->
 
 This section uses the AI CPU point-to-point communication operator as an example to describe the overall process of developing communication operators using HCCL communication programming APIs, helping you quickly understand the development steps of communication operators.
 
@@ -20,7 +20,7 @@ This sample supports the following products, with single-server *N*-device netwo
 
 ## Sample Introduction
 
-You can click [here](https://gitcode.com/cann/hccl/tree/9.3.0/examples/04_custom_ops_p2p) to obtain the complete sample code. This sample uses HCCL communication operator development APIs to implement the Send and Receive operators based on the AI CPU communication engine. The main implementation process is as follows:
+You can click [here](https://gitcode.com/cann/hccl/tree/9.3.0/examples/04_custom_ops_p2p) to obtain the complete sample code. This example uses HCCL communication operator development APIs to implement the Send and Receive operators based on the AI CPU communication engine. The main implementation process is as follows:
 
 - **Query topology information of the communicator**: Call the topology query APIs **HcclGetRankId\(\)** and **HcclGetRankSize\(\)** to obtain the **rank_id** operated by the current thread and the number of ranks in the communicator.
 - **Create thread resources**: Call the resource management API **HcclThreadAcquire\(\)** to allocate communication thread resources.

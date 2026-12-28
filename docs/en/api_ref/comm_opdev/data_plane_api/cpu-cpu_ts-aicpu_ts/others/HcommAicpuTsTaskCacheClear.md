@@ -1,6 +1,6 @@
 # HcommAicpuTsTaskCacheClear
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:44:31.913Z pushedAt=2026-10-08T03:17:16.236Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T12:16:17.320Z pushedAt=2026-12-18T03:12:45.404Z nl=2 -->
 
 ## Supported Products
 
@@ -22,7 +22,7 @@
 
 ## Description
 
-Clears the cache entry corresponding to the specified **tag** in the AICPU Task Cache and releases the cache space occupied by the cache entry. This API is used to clear caches that are no longer needed in scenarios such as communicator destruction or fast fault recovery.
+Clears the cache entry corresponding to the specified tag in the AI CPU Task Cache and releases the cache space occupied by the cache entry. This API is used to clear caches that are no longer needed in scenarios such as communicator destruction or fast fault recovery.
 
 ## Function Prototype
 

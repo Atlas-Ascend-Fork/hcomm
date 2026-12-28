@@ -1,8 +1,8 @@
 # HcclCommConfig
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:33:26.529Z pushedAt=2026-10-08T07:51:53.403Z -->
+<!-- md-trans-meta sourceCommit=76e21389c199ade0cebd285c5eebfa718e5e70f0 translatedAt=2026-12-07T11:03:24.208Z pushedAt=2026-12-18T03:12:45.280Z nl=2 -->
 
-## Description
+## Function Description
 
 When initializing a communicator with specific configurations, this data type is used to define the communicator configuration information, including multiple configuration items such as the buffer size, deterministic computation switch, communicator name, communication operator expansion mode, communication algorithm, and symmetric memory reservation.
 
@@ -50,16 +50,24 @@ typedef struct HcclCommConfigDef {
 
   - This configuration item has a higher priority than the **HCCL_BUFFSIZE** environment variable.
   - The memory requested by this configuration item is exclusively used by HCCL and cannot be reused by other service memory.
-  - If **hcclBufferName** is not configured, a communicator created based on this configuration item exclusively occupies memory of "2 × **hcclBufferSize**", ensuring that concurrent operators of multiple communicators do not affect each other. If **hcclBufferName** is configured to share a CCLBuffer, the memory is shared by communicators with the same name.
+  - When **hcclBufferName** is not configured, the communicator created based on this configuration item exclusively occupies memory of "2\*hcclBufferSize" size, ensuring that concurrent operators of multiple communicators do not affect each other. When **hcclBufferName** is configured to share a CCLBuffer, this memory is shared by communicators with the same name.
   - For collective communication operators, performance may degrade when the data size exceeds this configured value. It is recommended that the **hcclBufferSize** value be greater than the data size.
-  - When **hcclBufferName** is configured to share a CCLBuffer, the effective **hcclBufferSize** is determined by the first communicator that creates the shared CCLBuffer. For Ascend 950PR&950DT products, communicators with the same name must configure the same **hcclBufferSize**.
-
+  - When **hcclBufferName** is configured to share a CCLBuffer, the effective value of **hcclBufferSize** is determined by the first communicator that creates the shared CCLBuffer: Ascend 950PR&950DT products require that communicators with the same name be configured with the same **hcclBufferSize**.
 - **hcclDeterministic**: deterministic computation switch, supported on the following models:
 
   The following lists the supported values and their meanings for different AI processors. Values not listed are not supported.
 
   <!-- npu="950" id1 -->
-  - Ascend 950PR&950DT products: This configuration is not supported. You can configure the global deterministic computation switch through the **HCCL_DETERMINISTIC** environment variable.
+  - For Ascend 950PR&950DT products, the supported values and their meanings are as follows:
+    - **0**: deterministic computation is not enabled. For Ascend 950PR&950DT products, all reduction-type communication operators forcibly use deterministic computation and are not affected by this configuration.
+    - **1** (default value): enables deterministic computation for reduction-type communication operators.
+    - **2**: enables strict deterministic computation for reduction-type communication operators, that is, the ordering guarantee function (ensuring that the reduction order of all bits is consistent on the basis of determinism). The AllReduce and ReduceScatter operators are supported. When this parameter is set to this value, the following conditions must be met:
+      - The communication scale requires rank size ≥ 3.
+      - Only the INF/NaN mode is supported; the saturation mode is not supported.
+      - Only the AI CPU and AIV expansion modes are supported. When an HCCL operator uses the **CCU_MS** or **CCU_SCHED** expansion mode, it falls back to the AI CPU expansion mode for delivery. When an HCCL operator uses the **CCU_MS_ONLY** or **CCU_SCHED_ONLY** expansion mode, if the strict deterministic computation requirements cannot be satisfied, it exits with an error and does not fall back automatically. For the exceptional behavior of legacy communicators, see the description of the corresponding expansion mode.
+      - Links using the RoCE protocol are not supported.
+
+    After calling [HcclCommConfigInit](../HcclCommConfigInit.md), if **hcclDeterministic** is not modified, the communicator inherits the process-level deterministic configuration. When the **HCCL_DETERMINISTIC** environment variable is configured, the environment variable configuration is used; when the environment variable is not configured but **HcclSetConfig** has been called, the API configuration is used; when neither is configured, ordinary deterministic computation is used. When 0, 1, or 2 is explicitly configured, the communicator configuration takes precedence. When other values are configured, communicator creation fails and **HCCL_E_PARA** is returned.
   <!-- end id1 -->
 
   <!-- npu="910b,A3" id2 -->
@@ -81,7 +89,6 @@ typedef struct HcclCommConfigDef {
   **Note:**
 
   - The specified communicator name must be unique among all communicators. If it is not specified, HCCL automatically generates one.
-  - This field does not take effect when `HcclCommShrink` or `HcclCommGrow` creates a derived communicator. HCCL automatically generates the derived communicator name from the derivation chain. The parent communicator name cannot be inherited or reused.
   - When the communicator operator expansion mode is configured as CCU, the operator internally creates a communicator with the suffix "_negotiation" to ensure the consistency of CCU resource usage across different ranks. When specifying a communicator name, avoid ending it with "_negotiation" to prevent duplicate communicator names.
 
 - **hcclUdi**: User-defined information, with a maximum length of 128. It is left empty by default.
@@ -97,53 +104,67 @@ typedef struct HcclCommConfigDef {
 
     This configuration item supports the Broadcast, Reduce, AllReduce, Scatter, ReduceScatter, ReduceScatterV, AllGather, AllGatherV, AlltoAll, AlltoAllV, AlltoAllVC, Send, Recv, and BatchSendRecv operators.
 
-    In graph mode (Ascend IR) or graph capture (aclgraph) scenarios, when the communication algorithm uses the AI CPU mode, the number of concurrent graphs on a single card cannot exceed 6. Otherwise, communication may be blocked because the AI CPU cores are fully occupied.
+    In the graph mode (Ascend IR) or graph capture (**aclgraph**) scenario, when the communication algorithm uses the AI CPU mode, the number of concurrent graphs on a single device must not exceed the AI CPU upper limit reserved by the system for collective communication (the default upper limit is 6, but the actual available amount may be reduced due to occupation by other services). Otherwise, communication may be blocked because the AI CPU cores are fully occupied.
 
   - **3**: Communication operators are expanded on the Vector Core compute unit on the device side.
-    - This configuration supports only symmetric networking and the inference feature.
-    - In this configuration, if the data size does not meet the running requirements on Vector Core, some operators automatically switch to the default mode.
+    - This configuration only supports the inference feature.
+    - Some HCCL operators automatically fall back to the default expansion mode for delivery when the data size does not meet the Vector Core running requirements.
     - This configuration supports only the Broadcast, Reduce, AllReduce, ReduceScatter, Scatter, AllGather, AlltoAll, AlltoAllV, and AlltoAllVC operators, and currently supports only the single-server scenario.
       - For the Reduce, AllReduce, and ReduceScatter operators, the supported data types are int8, int16, int32, int64, float16, float32, and bfp16.
 
     - Under this configuration item, the core control capability is supported. It is recommended that you configure the number of Vector Cores based on the concurrency of computation operators and communication operators in the actual usage scenario.
 
   - **4**: The communication operator is expanded on the Vector Core compute unit on the device side, but mode switching does not occur as the data size changes. Vector Core is always used for computation. If the running conditions of Vector Core are not met, an error is reported and the process exits.
-    - This configuration supports only symmetric networking and the inference feature.
+    - This configuration only supports the inference feature.
     - For the operators supported by this configuration and the constraints, see configuration "3".
+    - The maximum communicator scale supported by this configuration item: the **rankSize** of a single communicator does not exceed 1024, and for the AlltoAllV and AlltoAllVC operators it does not exceed 256. When the upper limit is exceeded, the operator execution exits with an error and does not automatically switch modes.
 
-  - **5**: The communication operator is expanded on the Collective Communication Unit (CCU) and uses the Memory Slice (MS) mode. Ascend 950PR does not support this configuration.
+  - **5**: The communication operator is expanded on the CCU (Collective Communication Unit) and uses CcuBuffer for memory read/write (that is, the **CCU_MS** mode). Ascend 950PR does not support this configuration.
 
-    The MS mode uses the on-chip MS of the CCU as an intermediate buffer when communicating with multiple remote ends, to save memory read/write bandwidth. MS is characterized by a small size but high speed. When CCU resources are insufficient, the system automatically switches to "2: AI CPU mode".
-    - This configuration supports only the Broadcast, Reduce, AllReduce, ReduceScatter, AllGather, AllGatherV, and ReduceScatterV operators, and currently supports only the single-server scenario.
-      - For the Broadcast, AllGather, and AllGatherV operators, the supported data types are int8, uint8, int16, uint16, int32, uint32, int64, uint64, float16, float32, float64, and bfp16.
-      - For the Reduce, AllReduce, ReduceScatter, and ReduceScatterV operators, the supported data types are int16, int32, float16, float32, and bfp16.
+    In this mode, when the CCU communicates with multiple remote ends, CcuBuffer is used as an intermediate buffer to save memory read/write bandwidth. CcuBuffer is characterized by a small size but high speed.
 
-  - **6**: The communication operator is expanded on the CCU and uses the scheduling mode.
+    When CCU resources are insufficient, an HCCL operator first attempts to fall back from the **CCU_MS** mode to the **CCU_SCHED** mode for delivery; if the **CCU_SCHED** mode still cannot satisfy the running conditions, it falls back to the AI CPU expansion mode for delivery.
 
-    The scheduling mode uses the CCU as a scheduler to schedule UB WQE tasks to the UB engine. In the scheduling mode, the on-chip MS of the CCU is not used, and HBM-to-HBM data transfer is performed directly between two ranks.
+    This configuration supports only the Broadcast, Reduce, AllReduce, ReduceScatter, and AllGather operators, and currently supports only the single-server scenario.
+    - For the Broadcast and AllGather operators, the supported data types are int8, uint8, int16, uint16, int32, uint32, int64, uint64, float16, float32, float64, and bfp16.
+    - For the Reduce, AllReduce, and ReduceScatter operators, the supported data types are int16, int32, float16, float32, and bfp16.
 
-    For the AllReduce, ReduceScatter, and Reduce operators in single-server communication scenarios, when the data size exceeds a certain value, the system automatically switches to "2: AI_CPU mode" to prevent performance degradation (this threshold is not fixed and is adjusted based on factors such as the operator running mode and network scale).
+    For the rules of CCU resource expansion and reuse of extra instances, see the description of the CCU scheduling mode below.
+
+  - **6**: The communication operator is expanded on the CCU and uses the scheduling mode (that is, the **CCU_SCHED** mode).
+
+    The scheduling mode uses the CCU as a scheduler to schedule UB WQE tasks to the UB engine. In the scheduling mode, CcuBuffer is not used, and data is directly transferred from on-chip memory to on-chip memory between two ranks.
+
+    In the single-device communication scenario, when the data size exceeds a certain threshold, the HCCL AllReduce, ReduceScatter, and Reduce operators automatically fall back to the AI CPU expansion mode for delivery to avoid performance degradation. This threshold is not fixed and is adjusted according to factors such as the operator running mode and the network scale.
 
     In this mode, the ReduceScatterV and AllGatherV operators support only the single-server scenario.
 
-    When CCU resources are insufficient, the system automatically switches to "2: AI CPU mode".
+    When AlltoAllV is executed in the CCU scheduling mode, if the capacity of the existing CCU instance in the communicator cannot satisfy its resource requirements, HCCL automatically applies for an extra CCU instance when the remaining device resources allow, and uses this instance to execute the operator without additional configuration.
 
-  - **8**: The communication operator is expanded on the CCU. The execution mode is the same as that of "5". The difference is that mode switching does not occur based on the data size or resource status, and an error is reported when the running conditions are not met.
+    - Each communicator creates at most one extra CCU instance. The original instance and the extra instance each carry the complete operator resource requirements, and their capacities are not combined.
+    - When subsequent HCCL operators allocate CCU resources in the same communicator, the existing extra instance is reused first; if the capacity of the extra instance is insufficient, it is not expanded further, and the capacity of the original instance is not checked again. Instead, the existing fallback process is followed.
+    - Resource application in the single operator mode, graph mode (Ascend IR), and graph capture (aclgraph) is supported. Graph replay does not repeatedly create extra instances. Extra instances are released when the communicator is destroyed, and the service does not need to release them separately.
 
-    For the operators supported by this configuration and the constraints, see configuration "5".
+    For the usage constraints of expansion and the matching version requirements, see the description of the **CCU_SCHED** configuration item in [HCCL_OP_EXPANSION_MODE](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_OP_EXPANSION_MODE.md).
 
-    Exception: In legacy communicator scenarios, when the CCU is unavailable, the system automatically switches to "2: AI CPU mode" instead of reporting an error.
+    When an HCCL operator cannot obtain CCU resources that satisfy the requirements, it automatically falls back to the AI CPU expansion mode for delivery.
 
-  - **9**: The communication operator is expanded on the CCU and uses the scheduling mode. The execution mode is the same as that of "6". The difference is that mode switching does not occur based on the data size or resource status, and an error is reported when the running conditions are not met.
+  - **8**: The communication operator is expanded on the CCU, and the execution method is the same as that of "5". The difference is that it does not switch modes according to the data size or resource status, and exits with an error when the running conditions are not satisfied.
 
-    For the operators supported by this configuration and the constraints, see configuration "6".
+    For the operators supported by this configuration item and the constraints, see configuration "5".
 
-    Exception: In legacy communicator scenarios, when the CCU is unavailable, the system automatically switches to "2: AI CPU mode" instead of reporting an error.
+    Exception: when the CCU is unavailable, a legacy communicator automatically falls back to "2: AI CPU mode" and does not exit with an error.
 
-  - **10**: The communication operator is expanded on the Vector Core on the device side, driven directly via URMA (Unified Remote Memory Access): orchestrated on the host side, with the kernel directly reading from and writing to the memory of the remote rank.
-    - This configuration supports only the AllGather and AlltoAllV operators, in both single-server and multi-server networking scenarios.
-    - This configuration requires CANN and the matching HCOMM version to be 9.2.0 or later; otherwise, it is treated as unsupported.
-    - This is an explicit communicator-level configuration: after it is enabled, the corresponding operators preferentially use the URMA algorithm, without mode switching as the data volume changes.
+  - **9**: The communication operator is expanded on the CCU and uses the scheduling mode. The execution method is the same as that of "6". The difference is that it does not switch modes according to the data size or resource status, and exits with an error when the running conditions are not satisfied.
+
+    For the operators supported by this configuration item and the constraints, see configuration "6".
+
+    Exception: when the CCU is unavailable, a legacy communicator automatically falls back to "2: AI CPU mode" and does not exit with an error.
+
+  - **10**: The communication operator is expanded on the Vector Core compute unit on the device side, and drives communication directly through URMA (Unified Remote Memory Access). The host side orchestrates, and the kernel directly reads and writes the peer memory.
+    - This configuration item only supports the AllGather and AlltoAllV operators, and supports both single-device and multi-machine networking.
+    - This configuration requires CANN and the matching HCOMM version to be no earlier than 9.2.0. If this requirement is not satisfied, it is treated as unsupported.
+    - This configuration is an explicit configuration at the communicator granularity: after it is enabled, the corresponding operators prioritize the URMA algorithm and do not switch modes as the data size changes.
   <!-- end id4 -->
 
   <!-- npu="A3" id5 -->
@@ -153,14 +174,15 @@ typedef struct HcclCommConfigDef {
   - **2**: The communication operator is expanded on the AI CPU compute unit.
   - **3**: Communication operators are expanded on the Vector Core compute unit on the device side.
     - This configuration supports only symmetric networking and the inference feature.
-    - In this configuration, if the data size does not meet the running requirements on Vector Core, some operators automatically switch to the default mode.
+    - Some HCCL operators automatically fall back to the default expansion mode for delivery when the data size does not meet the Vector Core running requirements.
     - This configuration item supports only the Broadcast, AllReduce, ReduceScatter, AllGather, AlltoAll, AlltoAllV, and AlltoAllVC operators.
       - For the Broadcast operator, the supported data types are int8, uint8, int16, uint16, int32, uint32, float16, float32, bfp16, int64, uint64, and float64. Only single-server/multi-server communication within a SuperPoD is supported, and only the single-operator mode and Ascend IR graph mode are supported. Cross-SuperPoD communication is not supported.
       - For the AllReduce operator, the supported data types are int8, int16, int32, float16, float32, and bfp16. The reduce operation types support only sum, max, and min. Only single-server and multi-server communication within a SuperPoD is supported. Cross-SuperPoD communication is not supported.
       - For the ReduceScatter operator, the supported data types are int8, int16, int32, float16, float32, and bfp16. The reduce operation types support only sum, max, and min. Only single-server and multi-server communication within a SuperPoD is supported. Cross-SuperPoD communication is not supported.
       - For the AllGather, AlltoAll, AlltoAllV, and AlltoAllVC operators, the supported data types are int8, uint8, int16, uint16, int32, uint32, float16, float32, and bfp16. Only single-server and multi-server communication within a SuperPoD is supported. Cross-SuperPoD communication is not supported.
 
-    - For the Broadcast, AllReduce, ReduceScatter, AllGather, and AlltoAll (single-server communication scenario) operators, when the data size exceeds a certain value, the system automatically switches to "2: AI CPU mode" to prevent performance degradation (this threshold is not fixed and is adjusted based on factors such as the operator running mode, whether deterministic computation is enabled, and the network scale). For the AlltoAllV, AlltoAllVC, and AlltoAll (multi-server communication scenario) operators, the system does not automatically switch to "2: AI CPU" mode. To avoid performance deterioration, when the maximum communication data size between any two ranks does not exceed 1 MB, it is recommended to configure "3: AIV mode"; otherwise, use "2: AI CPU mode".
+    - In the single-device communication scenario, when the data size exceeds a certain threshold, the HCCL Broadcast, AllReduce, ReduceScatter, AllGather, and AlltoAll operators automatically fall back to the AI CPU expansion mode for delivery to avoid performance degradation. This threshold is not fixed and is adjusted according to factors such as the operator running mode, whether deterministic computation is enabled, and the network scale.
+    - The HCCL AlltoAllV, AlltoAllVC, and AlltoAll (multi-machine communication scenario) operators do not automatically fall back to the AI CPU expansion mode for delivery. To avoid performance degradation, when the maximum communication data size between any two ranks does not exceed 1 MB, it is recommended to configure "3: AIV mode"; otherwise, use "2: AI CPU mode".
     - Under this configuration item, collective communication supports the core control capability. It is recommended that you configure the number of Vector Cores based on the concurrency of computation operators and communication operators in the actual usage scenario.
 
       - For the Broadcast operator, it is recommended to allocate at least ranksize Vector Cores.
@@ -184,11 +206,11 @@ typedef struct HcclCommConfigDef {
 
     This configuration item supports only the AllGather, AlltoAll, AlltoAllV, and AlltoAllVC operators.
 
-    In graph mode (Ascend IR) or graph capture (aclgraph) scenarios, when the communication algorithm uses the AI CPU mode, the number of concurrent graphs on a single device cannot exceed 6. Otherwise, communication may be blocked because the AI CPU cores are fully occupied.
+    In graph mode (Ascend IR) or graph capture (aclgraph) scenarios, when the communication algorithm uses the AI CPU mode, the number of concurrent graphs on a single card cannot exceed 6. Otherwise, communication may be blocked because the AI CPU cores are fully occupied.
 
   - **3**: Communication operators are expanded on the Vector Core compute unit on the device side.
     - This configuration supports only symmetric networking and the inference feature.
-    - In this configuration, if the data size does not meet the running requirements on Vector Core, some operators automatically switch to the default mode.
+    - Some HCCL operators automatically fall back to the default expansion mode for delivery when the data size does not meet the Vector Core running requirements.
     - This configuration item supports only the Broadcast, AllReduce, AlltoAll, AlltoAllV, AlltoAllVC, AllGather, ReduceScatter, AllGatherV, and ReduceScatterV operators.
       - For the Broadcast operator, the supported data types are int8, uint8, int16, uint16, int32, uint32, float16, float32, and bfp16. Only the single-operator mode with 8 or fewer devices in a single-server scenario is supported.
       - For the AllReduce operator, the supported data types are int8, int16, int32, float16, float32, and bfp16. The reduce operation types support only sum, max, and min.
@@ -211,14 +233,14 @@ typedef struct HcclCommConfigDef {
     - Under this configuration, collective communication supports the core control capability. The Vector Core quantity requirements of different operators are the same as those of configuration "3".
   <!-- end id6 -->
 
-    > [!NOTE] Note
+    > [!NOTE]Description
     > - In the multi-communicator parallel scenario, multiple communicators cannot be configured as "3" or "4" (AIV Only mode) at the same time.
     > <!-- npu="910b" id7 -->
-    > - For Atlas A2 products, when the communication operator expansion mode is set to "3" or "4" and **hcclDeterministic** is set to "1" (deterministic computation enabled), in the single-server single-operator and graph mode scenarios, when the data size is less than or equal to 8 MB, deterministic computation takes effect only for the AllReduce and ReduceScatter operators. For other scenarios and operators, the **hcclDeterministic** configuration prevails.
-    > - For Atlas A2 products, if **hcclDeterministic** is configured as "2" (order preservation enabled), **hcclOpExpansionMode** cannot be configured as "3" or "4", and the order preservation feature prevails.
+    > - For Atlas A2 products, when the communication operator expansion mode is set to "3" or "4" and hcclDeterministic is set to "1" (enable deterministic computation), in the single-device single operator and graph mode scenarios, when the data size is ≤ 8 MB, deterministic computation takes effect only for the AllReduce and ReduceScatter operators. For other scenarios and operators, the hcclDeterministic configuration prevails.
+    > - For Atlas A2 products, if hcclDeterministic is configured as "2" (enable the ordering guarantee function), hcclOpExpansionMode does not support configuration as "3" or "4", and the ordering guarantee function prevails.
     > <!-- end id7 -->
     > <!-- npu="A3" id8 -->
-    > - For Atlas A3 products, when the communication operator expansion mode is set to "3" or "4" and **hcclDeterministic** is set to "1" (deterministic computation enabled) or "2" (order preservation enabled), when the data size is less than 8 MB, deterministic computation takes effect only for the AllReduce and ReduceScatter operators. For other scenarios and operators, the **hcclDeterministic** configuration prevails.
+    > - For Atlas A3 products, when the communication operator expansion mode is set to "3" or "4", if hcclDeterministic is also set to "1" (enable deterministic computation) or "2" (enable the ordering guarantee function), when the data size is < 8 MB, deterministic computation takes effect only for the AllReduce and ReduceScatter operators. For other scenarios and operators, the hcclDeterministic configuration prevails.
     > <!-- end id8 -->
 
 - **hcclRdmaTrafficClass**: Configures the traffic class of the RDMA NIC. The value range is \[0, 255\], and the value must be an integer multiple of 4.
@@ -257,15 +279,13 @@ typedef struct HcclCommConfigDef {
 
   - Ascend 950PR&950DT products do not support this configuration.
 
-- **hcclExecTimeOut**: During distributed training or inference, different device processes may execute tasks inconsistently across devices (for example, only specific processes save checkpoint data). This parameter controls the synchronization wait time for execution between devices. Within the configured time, each device process waits for other devices to perform communication synchronization. The unit is s. For the value range and usage constraints for different product types, see the environment variable [HCCL_EXEC_TIMEOUT](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_EXEC_TIMEOUT.md).
+- **hcclExecTimeOut**: During distributed training or inference, different device processes may execute tasks inconsistently across devices (for example, only specific processes save checkpoint data). This parameter controls the synchronization wait time between devices during execution, within which each device process waits for other devices to perform communication synchronization. The unit is s. For the value range and usage constraints for different product types, see the environment variable [HCCL_EXEC_TIMEOUT](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_EXEC_TIMEOUT.md).
 
   **Configuration example:**
 
     ```text
-    # Configure an integer number of seconds. Set it to 1800s.
+    # Integer seconds configuration, configured as 1800s
     hcclExecTimeOut = 1800
-    # Configure with ten-millisecond precision. Set it to 50ms.
-    hcclExecTimeOut = 0.05
     ```
 
   **Note:**
@@ -275,7 +295,7 @@ typedef struct HcclCommConfigDef {
 
 - **hcclAlgo**: used to configure the inter-server communication algorithm and the inter-SuperPoD communication algorithm for collective communication. It supports two configuration modes: configuring the algorithm type globally and configuring the algorithm type by operator. Note that HCCL provides an adaptive algorithm selection function, which selects an appropriate algorithm by default based on the product form, data size, and number of servers. Generally, you do not need to specify an algorithm manually. If you specify an inter-server communication algorithm through this parameter, the adaptive algorithm selection function no longer takes effect.
 
-  For the parameter information of the configuration modes and the algorithm types supported by different product types, see the environment variable [HCCL_ALGO](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_ALGO.md).
+  For the parameter information of the configuration methods and the algorithm types supported by different product types, see the environment variable [HCCL_ALGO](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_ALGO.md).
 
 - **hcclRetryEnable**: used to configure whether to enable the retry feature of HCCL operators. Retry means that when a communication operator reports an SDMA or RDMA CQE error during execution, HCCL attempts to retry this communication operator. **It is supported only on Atlas A3 products.**
 
@@ -299,21 +319,22 @@ typedef struct HcclCommConfigDef {
    For Ascend 950PR&950DT products, the default value is **4**.
    For Atlas A3 products and Atlas A2 products, the default value is **6**.
 
-- **hcclSymWinMaxMemSizePerRank**: In the HCCS scenario of Atlas A3 products, this parameter specifies the symmetric memory size reserved for each rank in the current communicator, in GB. Value range: \[1, the maximum physical memory size that can be allocated in the current environment\], with a default value of **16**. This parameter takes effect only in the HCCS scenario of Atlas A3 products. In the URMA scenario of Ascend 950PR&950DT products, the allocated device memory is used to register the symmetric memory window, and the reserved symmetric memory size does not depend on this parameter.
+- **hcclSymWinMaxMemSizePerRank**: used to configure the size of the symmetric virtual address space reserved for each rank in the current communicator, in GB, with a default value of 16. This parameter applies to the HCCS scenario of Atlas A3 products and the UB Memory scenario of Ascend 950PR&950DT products. In the HCCS scenario of Atlas A3 products, the value range is: \[1, the maximum physical memory that can be allocated in the current environment\]. In the UB Memory scenario of Ascend 950PR&950DT products, the configuration value must be greater than 0, the converted number of bytes must not exceed the total HBM capacity of the device, and the alignment requirements of the runtime memory allocation granularity must be satisfied. This parameter configures the virtual address space capacity and does not represent the actual allocated physical memory size. In the URMA scenario of Ascend 950PR&950DT products, the applied Device memory is used to register the symmetric memory window, and it does not depend on the symmetric memory size reserved by this parameter.
 
-- **hcclChannelSqDepth**: used to configure the depth of the communication send queue (SQ). Currently, it is supported only in the A5 scenario, and configurable only in the AIV expansion mode and under the UB_CTP and UB_RTP protocols. The configured value is rounded up to the nearest power of 2, and the adjusted effective value range is [16, the device's max_jfs_depth]. In other scenarios, it remains an invalid value.
+- **hcclChannelSqDepth**: used to configure the depth of the communication send queue (SQ). Currently, it only supports Ascend 950PR&950DT products and can be configured only in the AIV expansion mode and under the UB_CTP and UB_RTP protocols. The configuration value is rounded up to the nearest power of 2, and the adjusted valid value range is [16, the device's max_jfs_depth]. In other scenarios, it remains an invalid value. When **hcclChannelSqDepth** and **hcclChannelScqDepth** are configured at the same time, **hcclChannelScqDepth** must not be less than **hcclChannelSqDepth** (HOST and AIV scenarios); otherwise, channel creation returns **HCCL_E_PARA**.
 
+- **hcclChannelScqDepth**: used to configure the depth of the communication send completion queue (SCQ). Currently, it only supports Ascend 950PR&950DT products and can be configured only in the AIV expansion mode and under the UB_CTP, UBC_TP, and UB_RTP protocols. The configuration value is rounded up to the nearest power of 2, and the adjusted valid value range is [64, 32768]. When this field is not configured for an exclusive queue, the default depth is 32768. In the shared jetty mode, the configured depth is verified, and the actual depth is determined by the shared queue. In scenarios where this field is not supported for configuration, this field does not take effect. When **hcclChannelSqDepth** and **hcclChannelScqDepth** are configured at the same time, **hcclChannelScqDepth** must not be less than **hcclChannelSqDepth** (HOST and AIV scenarios); otherwise, channel creation returns **HCCL_E_PARA**.
 
-- **hcclUseNetLayer**: Specifies the Net Layers allowed for communication. Supported only on Ascend 950PR&950DT products. Introduced in V13, this field defaults to an empty string (not configured) and is not read from earlier configuration versions. Its capacity is 32 bytes including the null terminator, allowing an expression of at most 31 bytes.
+- **hcclUseNetLayer**: configures the Net Layer allowed for the communicator. It only supports Ascend 950PR&950DT products. This is a field added in V13, defaulting to an empty string (not configured). Older versions do not read this field. The capacity is 32 bytes, including the string terminator, and the expression is at most 31 bytes.
 
-  **Note:**
+  **Precautions:**
 
-  - Supports layer IDs `0` to `7`, separated by ASCII commas, for example, `2` or `0,2`. `not(0)` excludes layer 0 and retains the other candidate layers. Duplicate IDs and ASCII whitespace between tokens are allowed. Non-ASCII punctuation, ranges, and nested expressions are not supported. List order does not indicate priority.
-  - Every layer named in an inclusion or exclusion expression must exist, and an explicit selection must not be empty. Overlong, unterminated, whitespace-only, or otherwise invalid settings return `HCCL_E_PARA` without falling back to defaults.
-  - For an independent communicator, a nonempty parameter takes precedence without reading or validating the environment variable. An empty parameter uses `HCCL_USE_NET_LAYER`; if neither is configured, existing behavior is preserved. The environment variable uses the same syntax and must be set before starting the application, for example, `export HCCL_USE_NET_LAYER='not(0)'`.
-  - An empty sub-communicator parameter inherits the intersection of the parent's allowed layers and the sub-communicator's candidate layers. An explicit setting can only narrow this range. The environment variable is not reread.
-  - Supports RootInfo, ClusterInfo/RankTable, and sub-communicator creation. InitAll and Scalable do not currently support explicit selection; a valid explicit setting returns `HCCL_E_NOT_SUPPORT`. This also applies to environment variable settings.
-  - Selection takes effect during initialization and cannot be changed dynamically. The first successfully parsed environment setting, including an unset setting, is reused for the process. All ranks in a communicator must have the same effective selection. If the selected layers cannot meet an operator's requirements, subsequent matching, routing, or execution reports an error without falling back to disabled layers.
+  - Layer numbers `0` to `7` are supported, separated by English commas, for example, `2` and `0,2`. `not(0)` means excluding layer 0 and keeping other candidate layers. Duplicate layer numbers and ASCII whitespace between tokens are allowed. Chinese punctuation, ranges, and nested expressions are not supported. The list order does not represent priority.
+  - The layers mentioned in both the positive selection and exclusion expressions must exist, and the explicit layer selection result cannot be empty. Overlong, unterminated, whitespace-only, or other invalid configurations return `HCCL_E_PARA` and do not fall back to the default configuration.
+  - When the independent domain parameter is non-empty, it is used first, and the environment variable is neither read nor verified. When the parameter is empty, `HCCL_USE_NET_LAYER` is read. When neither is configured, the original behavior is maintained. The environment variable has the same syntax and should be set before starting the application, for example, `export HCCL_USE_NET_LAYER='not(0)'`.
+  - When the subdomain parameter is empty, it inherits the intersection of the parent domain's allowed range and the subdomain's candidate layers. Explicit configuration can only narrow this range and does not re-read the environment variable.
+  - Communicator creation and subdomain creation through RootInfo and ClusterInfo/RankTable are supported. InitAll and Scalable do not currently support explicit layer selection. A valid explicit configuration returns `HCCL_E_NOT_SUPPORT`, and the environment variable configuration is subject to the same restriction.
+  - The configuration takes effect at initialization and does not support dynamic modification. After the environment variable is successfully parsed for the first time, it is reused within the process, including the unconfigured state. All ranks in the same domain should ensure consistent valid layer selection. When the selected layers cannot satisfy the operator requirements, an error is reported by the subsequent matching, routing, or execution, and it does not fall back to disabled layers.
 
 ## Configuration Priority
 
@@ -335,13 +356,13 @@ The preceding configurations are at the communicator level. For some parameters,
 
 | Configuration Item | Configuration Priority |
 | --- | --- |
-| hcclBufferSize | Configuration item **hcclBufferSize** (communicator-level configuration) > environment variable [HCCL_BUFFSIZE](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_BUFFSIZE.md) (global configuration) > default value **200**. |
+| hcclBufferSize | Configuration item **hcclBufferSize** (communicator-level configuration) > environment variable [HCCL_BUFFSIZE](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_BUFFSIZE.md) (global configuration) > default value 200. |
 | hcclDeterministic | Configuration item **hcclDeterministic** (communicator-level configuration) > environment variable [HCCL_DETERMINISTIC](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_DETERMINISTIC.md) (global configuration) > default deterministic switch (same as the default value of the environment variable **HCCL_DETERMINISTIC**). |
-| hcclOpExpansionMode | Configuration item **hcclOpExpansionMode** (communicator-level configuration) > environment variable [HCCL_OP_EXPANSION_MODE](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_OP_EXPANSION_MODE.md) (global configuration) > default operator expansion mode (same as the default value of the environment variable **HCCL_OP_EXPANSION_MODE**).|
-| hcclRdmaTrafficClass | Configuration item **hcclRdmaTrafficClass** (communicator-level configuration) > environment variable [HCCL_RDMA_TC](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_RDMA_TC.md) (global configuration) > default value **132**. |
-| hcclRdmaServiceLevel | Configuration item **hcclRdmaServiceLevel** (communicator-level configuration) > environment variable [HCCL_RDMA_SL](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_RDMA_SL.md) (global configuration) > default value **4**. |
+| hcclOpExpansionMode | Configuration item **hcclOpExpansionMode** (communicator-level configuration) > environment variable [HCCL_OP_EXPANSION_MODE](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_OP_EXPANSION_MODE.md) (global configuration) > default operator expansion mode (same as the default value of the environment variable **HCCL_OP_EXPANSION_MODE**). |
+| hcclRdmaTrafficClass | Configuration item **hcclRdmaTrafficClass** (communicator-level configuration) > environment variable [HCCL_RDMA_TC](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_RDMA_TC.md) (global configuration) > default value 132. |
+| hcclRdmaServiceLevel | Configuration item **hcclRdmaServiceLevel** (communicator-level configuration) > environment variable [HCCL_RDMA_SL](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_RDMA_SL.md) (global configuration) > default value 4. |
 | hcclExecTimeOut | Configuration item **hcclExecTimeOut** (communicator-level configuration) > environment variable [HCCL_EXEC_TIMEOUT](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_EXEC_TIMEOUT.md) (global configuration) > default timeout (same as the default value of the environment variable **HCCL_EXEC_TIMEOUT**). |
 | hcclAlgo | Configuration item **hcclAlgo** (communicator-level configuration) > environment variable [HCCL_ALGO](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_ALGO.md) (global configuration) > adaptive algorithm selection. |
-| hcclRetryEnable | Configuration item **hcclRetryEnable** (communicator-level configuration) > environment variable [HCCL_OP_RETRY_ENABLE](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_OP_RETRY_ENABLE.md) (global configuration) > default value **0**. |
-| hcclRetryParams | Configuration item **hcclRetryParams** (communicator-level configuration) > environment variable [HCCL_OP_RETRY_PARAMS](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_OP_RETRY_PARAMS.md) (global configuration) > default configuration (**MaxCnt**: **1**, **HoldTime**: **5000**, **IntervalTime**: **1000**). |
-| hcclUseNetLayer | Independent communicator: nonempty communicator parameter > HCCL_USE_NET_LAYER environment variable > existing default behavior. Sub-communicator: nonempty sub-communicator parameter > inheritance from the parent, without rereading the environment variable. |
+| hcclRetryEnable | Configuration item **hcclRetryEnable** (communicator-level configuration) > environment variable [HCCL_OP_RETRY_ENABLE](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_OP_RETRY_ENABLE.md) (global configuration) > default value 0. |
+| hcclRetryParams | Configuration item **hcclRetryParams** (communicator-level configuration) > environment variable [HCCL_OP_RETRY_PARAMS](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_OP_RETRY_PARAMS.md) (global configuration) > default configuration (MaxCnt: 1, HoldTime: 5000, IntervalTime: 1000). |
+| hcclUseNetLayer | Independent communicator: non-empty communicator parameter > environment variable [HCCL_USE_NET_LAYER](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/hccl_env/HCCL_USE_NET_LAYER.md) > original default behavior. Sub-communicator: non-empty subdomain parameter > inherit from the parent domain, without re-reading the environment variable. |

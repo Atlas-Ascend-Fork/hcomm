@@ -1,6 +1,6 @@
 # HcclDedicatedThreadAcquire
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:29:22.639Z pushedAt=2026-10-08T09:25:32.947Z -->
+<!-- md-trans-meta sourceCommit=2d3212a1d0469fb89c0942dc6b01fe4ec0c68af6 translatedAt=2026-12-07T11:35:49.458Z pushedAt=2026-12-18T03:12:45.336Z nl=2 -->
 
 ## Supported Products
 
@@ -20,7 +20,7 @@
 - Atlas inference products: Not supported
 <!-- end id5 -->
 
-## Description
+## Function Description
 
 Allocates a dedicated communication thread based on the communicator and allocates a specified number of synchronization resources (Notify) for the thread. Depending on **useType**, thread management is divided into two types:
 
@@ -33,7 +33,7 @@ This API is mainly used in dedicated scenarios such as AI CPU task dispatch. For
 > [!NOTE] Note
 > Compared with [HcclThreadAcquire](./HcclThreadAcquire.md), this API caches dedicated threads by **useType**, and repeated calls with the same **useType** reuse the same thread. It supports only dedicated dispatch scenarios and does not support specifying a communication engine through **CommEngine**.
 
-## Function Prototype
+## Prototype
 
 ```c
 HcclResult HcclDedicatedThreadAcquire(HcclComm comm, HcclDedicatedThreadType useType, uint32_t notifyNumPerThread, ThreadHandle *thread)
@@ -43,10 +43,10 @@ HcclResult HcclDedicatedThreadAcquire(HcclComm comm, HcclDedicatedThreadType use
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| comm | Input | Communicator handle.<br>For the definition of the HcclComm type, see [HcclComm](../../../comm_mgr_c/data_type_definition/HcclComm.md). |
-| useType | Input | Dedicated thread usage type. For the definition of the HcclDedicatedThreadType type, see [HcclDedicatedThreadType](../../datatype_definition/HcclDedicatedThreadType.md). |
-| notifyNumPerThread | Input | Number of synchronization resources (Notify) in the communication thread. Value range: \[0, 64\]. Configure it properly based on the service scenario to avoid resource shortage or waste. |
-| thread | Output | Returned dedicated communication thread handle.<br>For the definition of the ThreadHandle type, see [ThreadHandle](../../datatype_definition/ThreadHandle.md). |
+| comm | Input | Communicator handle.<br>For the definition of the **HcclComm** type, see [HcclComm](../../../comm_mgr_c/data_type_definition/HcclComm.md). |
+| useType | Input | Dedicated thread usage type. For the definition of the **HcclDedicatedThreadType** type, see [HcclDedicatedThreadType](../../datatype_definition/HcclDedicatedThreadType.md). |
+| notifyNumPerThread | Input | Quantity of synchronization resources (Notify) in the communication thread. The actually available quantity is determined by the underlying resources. Configure it appropriately according to the business scenario to avoid resource shortage or waste. |
+| thread | Output | Returned dedicated communication thread handle.<br>For the definition of the **ThreadHandle** type, see [ThreadHandle](../../datatype_definition/ThreadHandle.md). |
 
 ## Return Value
 
@@ -62,25 +62,26 @@ HcclResult HcclDedicatedThreadAcquire(HcclComm comm, HcclDedicatedThreadType use
 
    - **HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_OPBASE**: Caches the CPU_TS thread by **aclrtContext**. Repeated calls under the same context reuse the same thread.
    - **HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_ACLGRAPH**: Caches the CPU_TS thread by **aclrtContext**, with a cache independent of OPBASE.
-   - **HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_GE**: Obtains the thread from the attached stream that has been set. If no attached stream is set, the returned thread handle is 0.
+   - **HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_GE**: Obtains the thread from the set attached stream. If the attached stream is not set, the returned thread handle is 0.
    - **HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_DEVICE**: Caches the AICPU_TS thread by communicator identifier.
 
-4. For the order-preservation types, when the GE type does not have an attached stream set, the returned thread handle is 0 (the API still returns **HCCL_SUCCESS**), indicating that no dedicated order-preservation thread needs to be created.
+4. For the ordering types, when the attached stream is not set for the GE type, the returned thread handle is 0 (the API still returns **HCCL_SUCCESS**), indicating that no dedicated ordering thread needs to be created.
 
-5. In graph mode (when **useType** is **HCCL_DED_THREAD_TYPE_AICPU_LAUNCH_GE**), if no attached stream is set, the API does not actually create a thread, and the returned thread handle is 0.
+5. In graph mode (when **useType** is **HCCL_DED_THREAD_TYPE_AICPU_LAUNCH_GE**), if the attached stream is not set, the API does not actually create a thread, and the returned thread handle is 0.
 
 6. Before calling the **HcclDedicatedThreadAcquire** API to allocate a dedicated thread, you must first call the **aclrtSetDevice** API on the same thread to specify **deviceId**.
 
 7. **HCCL_DED_THREAD_TYPE_INVALID** is an invalid value. Passing it returns **HCCL_E_PARA**.
+8. **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 
-The following is an example of allocating a dedicated thread for AI CPU task dispatch:
+The following is an example of acquiring a dedicated thread for AI CPU task dispatch:
 
 ```c
 // Communicator handle.
 HcclComm comm;
-// Allocate dedicated threads of the AICPU_LAUNCH type, including two Notify resources.
+// Acquire a dedicated thread of type AICPU_LAUNCH, including 2 notifies.
 ThreadHandle dedThread;
 HcclResult ret = HcclDedicatedThreadAcquire(comm, HCCL_DED_THREAD_TYPE_AICPU_LAUNCH, 2, &dedThread);
 if (ret != HCCL_SUCCESS) {
@@ -93,8 +94,8 @@ The following is an example of allocating a dedicated thread in graph mode:
 ```c
 // Communicator handle.
 HcclComm comm;
-// Allocate a dedicated thread of the AICPU_LAUNCH_GE type in graph mode.
-// If no attached stream is set, the returned thread is 0 and the thread is not actually created.
+// Acquire a dedicated thread of type AICPU_LAUNCH_GE in graph mode.
+// If the attached stream is not set, the returned thread is 0 and no thread is actually created.
 ThreadHandle dedThread;
 HcclResult ret = HcclDedicatedThreadAcquire(comm, HCCL_DED_THREAD_TYPE_AICPU_LAUNCH_GE, 2, &dedThread);
 if (ret != HCCL_SUCCESS) {
@@ -107,7 +108,7 @@ The following is an example of allocating a dedicated thread for order-preservat
 ```c
 // Communicator handle.
 HcclComm comm;
-// Allocate dedicated threads of the OPBASE order-preservation type, including one Notify resource.
+// Acquire a dedicated thread of OPBASE ordering type, including 1 notify.
 ThreadHandle orderThread;
 HcclResult ret = HcclDedicatedThreadAcquire(comm, HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_OPBASE, 1, &orderThread);
 if (ret != HCCL_SUCCESS) {
@@ -120,13 +121,13 @@ The following is an example of allocating a dedicated thread for order-preservat
 ```c
 // Communicator handle.
 HcclComm comm;
-// In graph mode, set the attached stream first, then allocate dedicated threads of the GE order-preservation type.
+// In graph mode, set the attached stream first, and then acquire a dedicated thread of GE ordering type.
 ThreadHandle geOrderThread;
 HcclResult ret = HcclDedicatedThreadAcquire(comm, HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_GE, 1, &geOrderThread);
 if (ret != HCCL_SUCCESS) {
     // Error handling.
 }
-// If geOrderThread is 0, it indicates that no attached stream is set.
+// If geOrderThread is 0, the attached stream is not set.
 ```
 
 The following shows an example of allocating a dedicated thread for device-side order-preservation task dispatch:
@@ -134,7 +135,7 @@ The following shows an example of allocating a dedicated thread for device-side 
 ```c
 // Communicator handle.
 HcclComm comm;
-// Allocate dedicated threads of the device order-preservation type, including one Notify resource.
+// Acquire a dedicated thread of device ordering type, including 1 notify.
 ThreadHandle deviceOrderThread;
 HcclResult ret = HcclDedicatedThreadAcquire(comm, HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_DEVICE, 1, &deviceOrderThread);
 if (ret != HCCL_SUCCESS) {

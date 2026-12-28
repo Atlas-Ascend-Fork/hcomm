@@ -1,6 +1,6 @@
 # HcclKernelFuncInfo
 
-<!-- md-trans-meta sourceCommit=80101cd3106bc42b522595efad5c56429d70fbeb translatedAt=2026-09-28T06:37:59.553Z pushedAt=2026-09-28T08:24:32.264Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:03:11.907Z pushedAt=2026-12-18T03:12:45.273Z nl=2 -->
 
 ## Description
 

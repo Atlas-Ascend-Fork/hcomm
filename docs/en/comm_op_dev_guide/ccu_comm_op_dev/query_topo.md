@@ -1,6 +1,6 @@
 # Querying Topology Information
 
-<!-- md-trans-meta sourceCommit=2b912e7d2b105735579276a63a51364890c56788 translatedAt=2026-09-24T07:08:37.118Z pushedAt=2026-10-08T08:31:03.160Z -->
+<!-- md-trans-meta sourceCommit=6d3040d96e244b9323b26ee0a1eafc56dc53dacb translatedAt=2026-12-07T11:04:41.026Z pushedAt=2026-12-18T03:16:17.626Z nl=2 -->
 
 ## Background
 

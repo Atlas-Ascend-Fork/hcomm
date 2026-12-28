@@ -1,6 +1,6 @@
 # Dispatching the Operator
 
-<!-- md-trans-meta sourceCommit=4bce6591eb0a4898412343ee53a224437de00bfe translatedAt=2026-08-11T07:05:08.981Z pushedAt=2026-08-20T11:39:14.560Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:00:03.397Z pushedAt=2026-12-18T03:16:17.617Z nl=2 -->
 
 After completing communication operator task orchestration, developers need to dispatch kernel functions to a specific communication engine for execution.
 
@@ -73,7 +73,7 @@ struct AlgResourceCtx {
     CommBuffer localBuffer;                                 // Local communication buffer
     CommBuffer remoteBuffer;                                // Remote communication buffer
     ChannelHandle channelHandle;                            // Communication channel resource
-    uint32_t notifyIds[AICPU_CONTROL_NOTIFY_NUM];           // Device-side control Notify in AI CPU mode
+    uint32_t notifyIds[AICPU_CONTROL_NOTIFY_NUM];           // Controls notify on the device side in AI CPU mode.
 };
 
 struct OpParam {

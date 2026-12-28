@@ -1,6 +1,6 @@
 # EventWait
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:17:36.849Z pushedAt=2026-10-08T10:19:32.797Z -->
+<!-- md-trans-meta sourceCommit=403a1edf6c48521080943088ceffb65bb7d046fa translatedAt=2026-12-07T12:01:17.756Z pushedAt=2026-12-18T03:12:45.378Z nl=2 -->
 
 ## Supported Products
 
@@ -66,7 +66,7 @@ CcuResult EventWait(Event e, uint16_t mask = 1);
 ```cpp
 using namespace hcomm::ccu;
 
-// Wait for the local HBM-to-HBM copy to complete before continuing.
+// Scenario: Wait for the local on-chip memory to on-chip memory copy to complete before continuing.
 // Inside the CCU kernel function body.
 CcuResult MyKernel(CcuKernelArg arg) {
     LocalAddr src, dst;

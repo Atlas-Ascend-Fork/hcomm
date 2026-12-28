@@ -1,12 +1,12 @@
 # Creating Resources
 
-<!-- md-trans-meta sourceCommit=73cabe45b7e2f3d9616f1af5c4030feff964f98d translatedAt=2026-09-24T07:04:26.269Z pushedAt=2026-10-08T08:31:03.153Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T10:59:28.605Z pushedAt=2026-12-18T03:16:17.617Z nl=2 -->
 
 ## Communication Resource Computation
 
-Before task orchestration, a communication operator needs to compute resources based on the algorithm's concurrency mode and communication objects. AI CPU communication primarily uses the following resources:
+Before task orchestration, a communication operator needs to compute resources based on the concurrent method of the algorithm and the communication objects. AI CPU communication mainly uses the following resources:
 
-- **Context**: Stores information about resources such as threads, channels, and communication memory. After resource creation on the host, the context is serialized and copied to the device for deserialization by the AI CPU kernel.
+- **Context**: Stores resource information such as thread, channel, and communication memory. After the host side completes resource creation, it serializes and copies the context to the device for deserialization and use by the AI CPU kernel.
 - **Thread**: Expresses the serial and concurrent relationships of tasks within a single rank. Tasks on the same thread are executed sequentially, while tasks on different threads can be executed concurrently. An algorithm typically has one primary thread and several secondary threads.
 - **Thread Notify**: Used for synchronization between the primary and secondary threads within the same rank.
 - **Channel**: Connects the local rank with a remote rank for cross-rank data transfer and synchronization.
@@ -17,7 +17,7 @@ Thread Notify and channel Notify have different scopes. They should be counted s
 
 ## Full-Mesh Resource Example
 
-Take the single-server 4-device full-mesh topology of the current custom AllGather AI CPU as an example. Each rank communicates directly with the other three ranks.
+Taking the standalone 4-rank full-mesh connection of the current custom AllGather AI CPU sample as an example, each rank directly communicates with the remaining 3 ranks:
 
 ![Mesh Algorithm Hardware Topology Example](./figures/mesh.png)
 
@@ -61,9 +61,9 @@ Therefore, the number of channel Notify resources allocated for each rank is `3 
 
 ### Host and AI CPU Control Synchronization
 
-In addition to the algorithm threads, the sample also creates a pair of threads for synchronization control between the host and the AI CPU kernel:
+In addition to the algorithm threads, the sample also creates a pair of threads for control synchronization between the host and the AI CPU kernel:
 
-- Before the kernel is delivered, the host thread notifies the AI CPU control thread that execution can begin.
+- The host thread notifies the AI CPU control thread that it can start execution before the kernel is delivered.
 - The AI CPU control thread notifies the host thread after completing task orchestration.
 - Each of the two threads uses one control Notify resource, which is not counted in the four logical Notify resources of the algorithm's primary and secondary threads.
 
@@ -75,11 +75,11 @@ The resource summary for the single-server 4-device sample is as follows.
 | Algorithm Thread Notify | 4 | Two for the primary thread and one for each secondary thread |
 | Channel | 3 | Connected to the other three ranks respectively |
 | Channel Notify | 9 | Three Notify resources for each channel |
-| Host/AI CPU Control Notify | 2 | One for the host control thread and one for the AI CPU control thread |
+| Host/AI CPU control Notify | 2 | One for host control thread and one for AI CPU control thread |
 
 ## Sample Code
 
-The following code snippet shows how the main resources are computed in the custom AllGather sample of the current AI CPU:
+The following code snippet shows the main resource calculation method of the current AI CPU custom AllGather sample.
 
 1. Compute the algorithm threads and thread Notify resources.
 
@@ -126,4 +126,4 @@ The following code snippet shows how the main resources are computed in the cust
                              &remoteAddr, &remoteSize);
     ```
 
-After the resources are created, the host serializes the context and copies it to the device. After the AI CPU kernel is started, it deserializes the context and then uses the threads, Notify resources, channels, and communication memory within it for task orchestration.
+After resource creation is complete, the host serializes the context and copies it to the device. After the AI CPU kernel starts, it deserializes the context and then uses the threads, Notify resources, channels, and communication memory in it for task orchestration.

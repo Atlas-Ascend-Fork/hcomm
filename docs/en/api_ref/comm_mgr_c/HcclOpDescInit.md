@@ -1,6 +1,6 @@
 # HcclOpDescInit
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:27:09.357Z pushedAt=2026-09-29T01:51:18.213Z -->
+<!-- md-trans-meta sourceCommit=32491d169c8e400d6ed13d171cd0985bfd0963d9 translatedAt=2026-12-07T11:20:13.490Z pushedAt=2026-12-18T03:12:45.303Z nl=2 -->
 
 ## Supported Products
 
@@ -22,9 +22,9 @@
 
 ## Description
 
-Initializes the **HcclOpDesc** structure to describe the operator information when the AI CPU runs a kernel function.
+Initializes the **HcclOpDesc** structure, which describes the operator information when the AI CPU runs the kernel function. Setting and using this structure are part of the internal implementation of the HCCL built-in communication operators (Send and Recv), and users do not need to call it.
 
-This API first fills the entire structure with 0xFF and then sets the ABI header information (including the version number, magic number, and structure size) to put the structure into a usable initial state. After calling this API, developers need to set fields such as **opDescType**, **opName**, and union members (for example, **p2p**) as required by the actual communication task, and then pass the structure to [HcclAicpuKernelLaunch](./HcclAicpuKernelLaunch.md) to dispatch the task.
+This API first fills the entire structure with 0xFF and then sets the ABI header information (including the version number, magic number, and structure size) to put the structure into a usable initial state. After HCCL internally calls this API, it sets fields such as **opDescType**, **opName**, and union members (for example, p2p) as required by the actual communication task, and then passes the structure to [HcclAicpuKernelLaunch](./HcclAicpuKernelLaunch.md) to deliver the task.
 
 ## Function Prototype
 
@@ -49,6 +49,8 @@ static inline HcclResult HcclOpDescInit(HcclOpDesc *opDesc)
 
 ## Example
 
+The following example shows the internal implementation of the HCCL built-in Send operator. Users do not need to construct and deliver it.
+
 ```c
 HcclComm comm;
 CommEngine engine = COMM_ENGINE_AICPU_TS;
@@ -60,10 +62,10 @@ if (ret != HCCL_SUCCESS) {
     // Handle the error.
 }
 
-// Initialize the operator description parameter.
+// Initialize the operator description parameters and deliver the built-in Send operator.
 HcclOpDesc opInfo;
 HcclOpDescInit(&opInfo);
-opInfo.opDescType = 1;  // Represents a Send or Receive operator.
+opInfo.opDescType = 1;  // Represents the Send or Recv operator.
 opInfo.p2p.buffer = sendBuffer;
 opInfo.p2p.cmdType = HCCL_CMD_SEND;
 opInfo.p2p.dataType = HCCL_DATA_TYPE_FP32;
@@ -71,11 +73,11 @@ opInfo.p2p.count = dataSize;
 opInfo.p2p.remoteRank = destRank;
 opInfo.p2p.unfoldStream = userStream;
 
-// Initialize the kernel function information.
+// Initialize the kernel function information (the dynamic library name and kernel function name are all fixed implementations of the HCCL built-in Send operator, not user-defined).
 HcclKernelFuncInfo funcInfo;
-strncpy_s(funcInfo.kernelSoName, HCCL_KERNEL_SO_NAME_MAX_LEN, "libscatter_aicpu_kernel.so", strlen("libscatter_aicpu_kernel.so") + 1);
+strncpy_s(funcInfo.kernelSoName, HCCL_KERNEL_SO_NAME_MAX_LEN, "libhccl_aicpu_kernel.so", strlen("libhccl_aicpu_kernel.so") + 1);
 strncpy_s(funcInfo.kernelFuncName, HCCL_KERNEL_FUNC_NAME_MAX_LEN, "HcclLaunchP2pAicpuKernel", strlen("HcclLaunchP2pAicpuKernel") + 1);
-funcInfo.args = kernelArgs;
+funcInfo.args = kernelArgs;  // Send operator task context, constructed internally by HCCL.
 funcInfo.argSize = argsSize;
 
 // Initialize the kernel function configuration.
@@ -83,7 +85,7 @@ HcclKernelLaunchCfg kernelLaunchCfg;
 HcclKernelLaunchCfgInit(&kernelLaunchCfg);
 kernelLaunchCfg.timeOut = 60;
 
-// Run the AICPU kernel function.
+// Run the AI CPU kernel function.
 ret = HcclAicpuKernelLaunch(comm, &opInfo, &funcInfo, aicpuThreadHandle, userStream, &kernelLaunchCfg);
 if (ret != HCCL_SUCCESS) {
     // Handle the error.

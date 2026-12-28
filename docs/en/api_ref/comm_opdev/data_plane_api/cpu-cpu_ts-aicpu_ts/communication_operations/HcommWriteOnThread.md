@@ -1,6 +1,6 @@
 # HcommWriteOnThread
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:34:34.671Z pushedAt=2026-10-08T02:23:39.620Z -->
+<!-- md-trans-meta sourceCommit=93b24daccbe3dcc5ba35a86596b099b4d7b4468e translatedAt=2026-12-07T12:11:24.495Z pushedAt=2026-12-18T03:12:45.395Z nl=2 -->
 
 ## Supported Products
 
@@ -44,18 +44,21 @@ int32_t HcommWriteOnThread(ThreadHandle thread, ChannelHandle channel, void *dst
 
 **int32_t**: This API returns **0** on success and a non-zero value on failure.
 
-<!-- npu="950" id6 -->
 ## Constraints
 
-For Ascend 950PR&950DT products, only the UB_CTP and UBoE communication protocols are supported.
+<!-- npu="950" id6 -->
+- For Ascend 950PR&950DT products, only the UB_CTP, UBoE, and UB_RTP communication protocols are supported.
 <!-- end id6 -->
+
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
+- The same `ChannelHandle` does not support concurrent access from multiple threads.
 
 ## Example
 
 ```c
 // Allocate communication thread resources.
 CommEngine engine = CommEngine::COMM_ENGINE_CPU_TS; // Used by Atlas A3 products.
-CommEngine engine = CommEngine::COMM_ENGINE_AICPU_TS; // Used by the Ascend 950PR&950DT product series.
+// CommEngine engine = CommEngine::COMM_ENGINE_AICPU_TS; // Used by Ascend 950PR&950DT products.
 uint32_t threadNum = 1;
 uint32_t notifyNumPerThread = 1;
 ThreadHandle thread;
@@ -63,9 +66,9 @@ HcclComm comm;
 HcclThreadAcquire(comm, engine, threadNum, notifyNumPerThread, &thread);
 
 // Allocate communication channel resources.
+uint32_t channelNum = 1;
 HcclChannelDesc channelDesc;
 HcclChannelDescInit(&channelDesc, channelNum);
-uint32_t channelNum = 1;
 ChannelHandle channel;
 HcclChannelAcquire(comm, engine, &channelDesc, channelNum, &channel);
 

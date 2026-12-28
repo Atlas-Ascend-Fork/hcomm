@@ -65,7 +65,6 @@ HcclResult HcclCommGetRootInfo(HcclComm comm, HcclRootInfo *rootInfo)
 - 默认不产生编译期告警。若定义`HCCL_ENABLE_EXPERIMENTAL_WARNING`开启试验特性告警，且编译选项同时开启`-Werror`（或MSVC `/WX`），告警会导致编译失败。请仅在调用点附近局部抑制告警，并在调用后恢复告警设置。例如，GCC/Clang可使用`#pragma GCC diagnostic ignored "-Wattribute-warning"`，MSVC可使用`#pragma warning(disable: 4996)`。
 - `comm`必须为有效的通信域句柄，禁止传入空指针、野指针或已销毁的句柄。
 
-
 ## 调用示例
 
 ```c

@@ -1,6 +1,6 @@
 # HcclP2pKernelParam
 
-<!-- md-trans-meta sourceCommit=2b912e7d2b105735579276a63a51364890c56788 translatedAt=2026-09-28T06:40:40.321Z pushedAt=2026-09-28T08:36:04.386Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:04:27.547Z pushedAt=2026-12-18T03:12:45.277Z nl=2 -->
 
 ## Description
 

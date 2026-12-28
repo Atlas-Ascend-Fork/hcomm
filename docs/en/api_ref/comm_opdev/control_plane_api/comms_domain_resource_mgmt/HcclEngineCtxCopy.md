@@ -1,6 +1,6 @@
 # HcclEngineCtxCopy
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:29:10.076Z pushedAt=2026-09-30T01:45:05.410Z -->
+<!-- md-trans-meta sourceCommit=6edcbcca3aa662530512e7caaa92ac1a14dec51e translatedAt=2026-12-07T11:35:54.091Z pushedAt=2026-12-18T03:12:45.334Z nl=2 -->
 
 ## Supported Products
 
@@ -47,7 +47,7 @@ HcclResult HcclEngineCtxCopy(HcclComm comm, CommEngine engine, const char *ctxTa
 
 ## Constraints
 
-None
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

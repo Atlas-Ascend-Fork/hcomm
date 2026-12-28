@@ -1,6 +1,6 @@
 # HcommWriteNbi
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:32:36.963Z pushedAt=2026-10-08T02:15:36.423Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T12:10:31.088Z pushedAt=2026-12-18T03:12:45.394Z nl=2 -->
 
 ## Supported Products
 
@@ -47,10 +47,11 @@ int32_t HcommWriteNbi(ChannelHandle channel, void *dst, const void *src, uint64_
 
 <!-- npu="950" id6 -->
 - For Ascend 950PR&950DT products, this API can be called only on the host CPU, and cannot be called on the AI CPU side.
-- When calling [HcommChannelCreate](../../../control_plane_api/basic_resource_mgmt/HcommChannelCreate.md) or [HcclChannelAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelAcquire.md) to allocate the input parameter channel, set `engine = COMM_ENGINE_CPU` and `channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE`, and configure the DPU/1825 NIC.
+- When calling [HcommChannelCreate](../../../control_plane_api/basic_resource_mgmt/HcommChannelCreate.md) or [HcclChannelAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelAcquire.md) to allocate the input parameter **channel**, pass `engine = COMM_ENGINE_CPU` and `channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE`, and configure the SP561 series NIC based on the Hi1825 chip or a third-party NIC.
 <!-- end id6 -->
 - `[src, src + len)` must fall within the memory range registered or obtained on the local end, and `[dst, dst + len)` must fall within the memory range imported or obtained on the remote end.
 - A successful return from this API only indicates that the write request has been submitted. To confirm that the write operation is complete, call [HcommChannelFence](HcommChannelFence.md) to wait for the submitted write operations on the channel to complete.
+- The same `ChannelHandle` does not support concurrent access from multiple threads.
 
 ## Example
 

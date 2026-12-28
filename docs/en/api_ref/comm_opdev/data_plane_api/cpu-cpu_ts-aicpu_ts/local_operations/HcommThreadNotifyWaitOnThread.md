@@ -1,6 +1,6 @@
 # HcommThreadNotifyWaitOnThread
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:41:51.594Z pushedAt=2026-10-08T03:05:41.945Z -->
+<!-- md-trans-meta sourceCommit=0f4fad65b828e471ddca14a7442b23825a5f4d93 translatedAt=2026-12-07T12:15:44.239Z pushedAt=2026-12-18T03:12:45.403Z nl=2 -->
 
 ## Supported Products
 
@@ -22,7 +22,7 @@
 
 ## Description
 
-Waits for a synchronization signal. This API blocks and waits for the thread to run until the specified Notify is recorded.
+Waits for a synchronous signal. This API blocks and waits for the thread to run until the specified Notify is recorded. In host CPU thread mode, this API waits for the task to be submitted to the host CPU thread's task queue and returns immediately after the thread's task queue. A successful API return only indicates that the submission was successful.
 
 ## Function Prototype
 
@@ -34,8 +34,8 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| thread | Input | Thread handle, which is the thread obtained through the [HcclThreadAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md) API.<br>For the definition of the ThreadHandle type, see [ThreadHandle](../../../datatype_definition/ThreadHandle.md). |
-| notifyIdx | Input | Index of the Notify notification to wait for.<br>Value range: [0, the value of the notifyNumPerThread parameter passed to [HcclThreadAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md)). |
+| thread | Input | Thread handle, which is the threads obtained through the [HcclThreadAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquire.md) or [HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md) API. A host CPU thread (`THREAD_TYPE_CPU`) can be requested only through the [HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md) API.<br>For the definition of the ThreadHandle type, see [ThreadHandle](../../../datatype_definition/ThreadHandle.md). |
+| notifyIdx | Input | Notify index to wait for.<br>Value range: [0, the value of the notifyNumPerThread parameter configured when the thread is requested). |
 | timeOut | Input | Timeout duration, in seconds.<br>  - **0**: waits indefinitely.<br>  - > 0: the configured timeout duration.<br> |
 
 ## Return Value
@@ -44,11 +44,14 @@ int32_t HcommThreadNotifyWaitOnThread(ThreadHandle thread, uint32_t notifyIdx, u
 
 ## Constraints
 
-This API must be used together with [HcommThreadNotifyRecordOnThread](HcommThreadNotifyRecordOnThread.md).
+- This API must be used together with [HcommThreadNotifyRecordOnThread](HcommThreadNotifyRecordOnThread.md).
 
 <!-- npu="950" id6 -->
-On Ascend 950PR&950DT products, this API can be called only in AICPU_TS mode on the Device side.
+- On Ascend 950PR&950DT products, this API supports being called on the device side in AICPU_TS mode, and also supports being called on the device side as a host CPU thread (the `THREAD_TYPE_CPU` thread requested by the [HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md) API).
+- In host CPU thread mode, this API waits for the task to be submitted to the host CPU thread's task queue and returns immediately after the thread's task queue. The host side executes the tasks in the order of submission. A successful API return only indicates that the submission was successful.
 <!-- end id6 -->
+
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
 
 ## Example
 
@@ -78,8 +81,7 @@ HcclComm comm;
 CommEngine engine = COMM_ENGINE_AICPU_TS;
 ThreadHandle threads[2];
 uint32_t notifyNumPerThread = 2;
-HcclThreadAcquire(comm, engine, 1, notifyNumPerThread, &threads[0]);
-HcclThreadAcquire(comm, engine, 1, notifyNumPerThread, &threads[1]);
+HcclThreadAcquire(comm, engine, 2, notifyNumPerThread, threads);
 
 // Allocate the remaining resources.
 // Copy the parameters and launch the kernel.

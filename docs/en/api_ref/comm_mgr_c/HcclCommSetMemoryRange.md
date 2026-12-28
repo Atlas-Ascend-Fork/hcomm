@@ -1,6 +1,6 @@
 # HcclCommSetMemoryRange
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:13:59.218Z pushedAt=2026-09-28T10:47:19.198Z -->
+<!-- md-trans-meta sourceCommit=6edcbcca3aa662530512e7caaa92ac1a14dec51e translatedAt=2026-12-07T11:11:22.481Z pushedAt=2026-12-18T03:12:45.287Z nl=2 -->
 
 > [!NOTE] Note
 > This API is for trial use and may be changed later. It cannot be used in production environments.
@@ -53,6 +53,7 @@ HcclResult HcclCommSetMemoryRange(HcclComm comm, void *baseVirPtr, size_t size, 
 - This API can be called only within a communicator whose scope is a single server. Otherwise, an error is reported.
 - When this API is called multiple times, the input memory addresses must not be duplicated or have overlapping ranges.
 - For other constraints, see [General Constraints](./zero_copy_readme.md).
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

@@ -1,6 +1,6 @@
 # Introduction
 
-<!-- md-trans-meta sourceCommit=ea28a2a84bd47924bd51751e37d9926552e1ad78 translatedAt=2026-09-28T08:13:04.287Z pushedAt=2026-09-30T08:16:02.717Z -->
+<!-- md-trans-meta sourceCommit=0f7cb130eea721405607033c7ce8c5b1d4b27fb7 translatedAt=2026-12-07T11:59:34.147Z pushedAt=2026-12-18T03:12:45.375Z nl=2 -->
 
 This section provides the APIs for allocating and binding virtual resource handles within the CCU kernel, as well as the APIs for assignment and arithmetic operations on `Variable`/`Address`.
 
@@ -14,8 +14,8 @@ The APIs are classified by resource type as follows:
 | Address register | [Address](Address.md) | — | — | — |
 | Completion event unit | [Event](Event.md) | [Array\<Event\>](Array.md) | — | [`Event(acqHandle, index)`](Event.md), [`Array<Event>(acqHandle, count)`](Array.md) |
 | On-chip CcuBuffer (4 KB) | [CcuBuffer](CcuBuffer.md) | [Array\<CcuBuffer\>](Array.md) | — | — |
-| Local HBM composite address | [LocalAddr](LocalAddr.md) | — | — | — |
-| Remote HBM composite address | [RemoteAddr](RemoteAddr.md) | — | — | — |
+| Local on-chip memory composite address | [LocalAddr](LocalAddr.md) | — | — | — |
+| Remote on-chip memory composite address | [RemoteAddr](RemoteAddr.md) | — | — | — |
 
 In the table, **Channel Reference** and **Binding Host-Side Reserved Resources** do not follow the virtual-first, physical-later model: the former binds the slot reserved when the channel link is established, while the latter binds the resources reserved on the host side by [HcommCcuVariableAlloc](../../../control_plane_api/ccu_resource_mgmt/HcommCcuVariableAlloc.md) and [HcommCcuEventAlloc](../../../control_plane_api/ccu_resource_mgmt/HcommCcuEventAlloc.md). Neither allocates new resources; they throw an exception when the parameters are invalid, unlike the default constructors which always succeed.
 

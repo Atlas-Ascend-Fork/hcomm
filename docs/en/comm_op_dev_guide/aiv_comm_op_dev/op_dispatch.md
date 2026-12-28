@@ -1,10 +1,10 @@
 # Dispatching the Operator
 
-<!-- md-trans-meta sourceCommit=4bce6591eb0a4898412343ee53a224437de00bfe translatedAt=2026-08-11T07:10:27.637Z pushedAt=2026-08-20T11:39:14.566Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:01:53.246Z pushedAt=2026-12-18T03:16:17.620Z nl=2 -->
 
 After completing the scheduling of communication operator tasks, developers need to dispatch the kernel function to a specific communication engine for execution.
 
-Define the AIV kernel function in the following format, where `<aiv_kernel_func_name>` is the name of the AIV kernel function.
+Define the AIV kernel function. The format is as follows, where `<aiv_kernel_func_name>` is the AIV kernel function name.
 
 ```c
 extern "C" __global__ __aicore__ void <aiv_kernel_func_name>(void *param)

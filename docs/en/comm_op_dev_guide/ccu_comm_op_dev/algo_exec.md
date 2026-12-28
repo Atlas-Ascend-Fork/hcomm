@@ -1,6 +1,6 @@
 # Executing Algorithms
 
-<!-- md-trans-meta sourceCommit=bbc253bc4059ffbc8cc6b575bbf0ec1bf6cec5ed translatedAt=2026-09-24T07:06:58.034Z pushedAt=2026-10-08T08:31:03.157Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:03:17.854Z pushedAt=2026-12-18T03:16:17.623Z nl=2 -->
 
 After a kernel is dispatched, the CCU hardware executes algorithms based on the tasks scheduled in the kernel, completing data movement and synchronization.
 
@@ -15,14 +15,14 @@ The algorithm in the kernel mainly includes the following steps:
 
 1. Initialize resources.
 
-    Variables such as **Variable**, **LocalAddr**, **RemoteAddr**, and **CompetedEvent** that the algorithm requires must be declared. If a **Variable** is to be written by a remote rank, it must be bound to a channel during initialization, for example:
+    Variables such as **Variable**, **LocalAddr**, **RemoteAddr**, and **CompletedEvent** that the algorithm requires must be declared. If a **Variable** is to be written by a remote rank, it must be bound to a channel during initialization, for example:
 
     ```c
     auto *kernelArg = static_cast<CcuKernelArgAllGatherMesh1DMem2Mem *>(arg);
     AllGatherMesh1DMem2MemContext ctx;
     ctx.arg = kernelArg;
     
-    // Initialize resources.
+    // Initialize resources
     ctx.output.resize(ctx.arg->rankSize);
     ctx.token.resize(ctx.arg->rankSize);
     uint32_t channelIdx = 0;
@@ -49,7 +49,7 @@ The algorithm in the kernel mainly includes the following steps:
     Commonly used data plane APIs are **NotifyRecord** and **NotifyWait**. During pre-synchronization, you can also write the value of a **Variable** to the peer end, which requires the **WriteVariableWithNotify** API, for example:
 
     ```c
-    // Write the value in the output variable to the peer end and synchronize it to bit 1 of synchronization register 0.
+    // Write the value in the output variable to the peer and synchronize it to bit1 of synchronization register 0
     for (uint32_t i = 0; i < ctx.arg->channelCount; i++) {
         CCU_CHK_RET(ccu::WriteVariableWithNotify(ctx.arg->channels[i], ctx.output[ctx.arg->rankId],
             OUTPUT_XN_ID, CKE_IDX_0, 1 << OUTPUT_XN_ID));
@@ -67,7 +67,7 @@ The algorithm in the kernel mainly includes the following steps:
 Taking the custom AllGather operator as an example, the task scheduling code snippet for the CCU engine is as follows:
 
 > [!NOTE] Note
-> This example uses one 16-bit completion event, with one bit per rank, and supports at most 16 ranks. For larger communicators, group the completion events and adjust the masks and waits before reusing this algorithm. This is an example-specific limit, not a communicator-size limit of the library.
+> This example uses a single 16-bit completion event, with each rank occupying one bit, so it supports a maximum of 16 ranks. For a larger communicator, the completion event must first be grouped, and the mask and wait logic adjusted accordingly, before this algorithm can be reused. This limitation applies only to this example and is not the upper limit of the communicator size of the communication library.
 
 ```c
 constexpr int OUTPUT_XN_ID = 1;
@@ -83,13 +83,13 @@ CcuResult CcuAllGatherMesh1DMem2MemKernel(CcuKernelArg arg)
         HCCL_ERROR("[CcuKernelAllGatherMesh1DMem2Mem] channels is empty!");
         return CcuResult::CCU_E_INTERNAL;
     }
-    // One completion-event bit is required for each rank.
+    // Each rank requires one bit of the completion event.
     if (ctx.arg->rankSize > 16) {
         HCCL_ERROR("[CcuKernelAllGatherMesh1DMem2Mem] rankSize[%llu] exceeds the example limit of 16.",
             static_cast<unsigned long long>(ctx.arg->rankSize));
         return CcuResult::CCU_E_PARA;
     }
-    // 1. Initialize resources.
+    // 1. Initialize resources
     ctx.output.resize(ctx.arg->rankSize);
     ctx.token.resize(ctx.arg->rankSize);
     uint32_t channelIdx = 0;
@@ -100,7 +100,7 @@ CcuResult CcuAllGatherMesh1DMem2MemKernel(CcuKernelArg arg)
             channelIdx++;
         }
     }
-    // 2. Load parameters.
+    // 2. Load parameters
     uint32_t argId = 0;
     CCU_CHK_RET(ccu::LoadArg(ctx.input, argId++));
     CCU_CHK_RET(ccu::LoadArg(ctx.output[ctx.arg->rankId], argId++));
@@ -112,7 +112,7 @@ CcuResult CcuAllGatherMesh1DMem2MemKernel(CcuKernelArg arg)
     CCU_CHK_RET(ccu::LoadArg(ctx.goSize.loopParam, argId++));
     CCU_CHK_RET(ccu::LoadArg(ctx.goSize.parallelParam, argId++));
     CCU_CHK_RET(ccu::LoadArg(ctx.goSize.residual, argId++));
-    // 3. Perform pre-synchronization.
+    // 3. Pre-synchronization
     for (uint32_t i = 0; i < ctx.arg->channelCount; i++) {
         CCU_CHK_RET(ccu::WriteVariableWithNotify(ctx.arg->channels[i], ctx.output[ctx.arg->rankId],
             OUTPUT_XN_ID, CKE_IDX_0, 1 << OUTPUT_XN_ID));
@@ -123,7 +123,7 @@ CcuResult CcuAllGatherMesh1DMem2MemKernel(CcuKernelArg arg)
     for (uint32_t i = 0; i < ctx.arg->channelCount; i++) {
         CCU_CHK_RET(ccu::NotifyWait(ctx.arg->channels[i], CKE_IDX_0, allBit));
     }
-    // 4. Execute algorithms.
+    // 4. Execute the algorithm
     ccu::LocalAddr src;
     ccu::LocalAddr localDst;
     std::vector<ccu::RemoteAddr> dst;
@@ -148,21 +148,21 @@ CcuResult CcuAllGatherMesh1DMem2MemKernel(CcuKernelArg arg)
         for (uint64_t rankIdx = 0; rankIdx < ctx.arg->rankSize; rankIdx++) {
             const uint16_t mask = 1 << rankIdx;
             if (rankIdx != ctx.arg->rankId) {
-                CCU_CHK_RET(ccu::Write(ctx.arg->channels[channelId], dst[rankIdx], src, ctx.sliceSize, ctx.event, mask)); // Write local device data to the remote address.
+                CCU_CHK_RET(ccu::Write(ctx.arg->channels[channelId], dst[rankIdx], src, ctx.sliceSize, ctx.event, mask)); // Write this device's data to the remote address
                 channelId++;
             } else {
-                CCU_CHK_RET(ccu::LocalCopy(localDst, src, ctx.sliceSize, ctx.event, mask)); // Copy the data of this rank to the local destination.
+                CCU_CHK_RET(ccu::LocalCopy(localDst, src, ctx.sliceSize, ctx.event, mask)); // Copy this rank's data to the local destination
             }
         }
         const uint16_t totalMask = (1 << ctx.arg->rankSize) - 1;
-        CCU_CHK_RET(ccu::EventWait(ctx.event, totalMask)); // Wait for data movement of the local device to complete.
+        CCU_CHK_RET(ccu::EventWait(ctx.event, totalMask)); // Wait for the data movement of this device to complete
     }
-    // 5. Perform post-synchronization.
+    // 5. Post-synchronization
     for (uint32_t i = 0; i < ctx.arg->channelCount; i++) {
         CCU_CHK_RET(ccu::NotifyRecord(ctx.arg->channels[i], CKE_IDX_0, 1 << POST_SYNC_ID));
     }
     for (uint32_t i = 0; i < ctx.arg->channelCount; i++) {
-        CCU_CHK_RET(ccu::NotifyWait(ctx.arg->channels[i], CKE_IDX_0, 1 << POST_SYNC_ID)); // Wait for data movement of the remote device to complete.
+        CCU_CHK_RET(ccu::NotifyWait(ctx.arg->channels[i], CKE_IDX_0, 1 << POST_SYNC_ID)); // Wait for the remote device's data movement to complete
     }
     return CcuResult::CCU_SUCCESS;
 }

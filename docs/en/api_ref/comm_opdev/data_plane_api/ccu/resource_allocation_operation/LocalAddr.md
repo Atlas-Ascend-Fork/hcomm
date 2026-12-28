@@ -1,6 +1,6 @@
 # LocalAddr
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:10:48.213Z pushedAt=2026-09-30T08:10:06.463Z -->
+<!-- md-trans-meta sourceCommit=403a1edf6c48521080943088ceffb65bb7d046fa translatedAt=2026-12-07T11:59:39.081Z pushedAt=2026-12-18T03:12:45.375Z nl=2 -->
 
 ## Supported Products
 
@@ -22,12 +22,12 @@
 
 ## Description
 
-`ccu::LocalAddr` is a C++ wrapper class for the local HBM address within a CCU kernel. It is a composite object of "address (`Address`) + token (`Variable`)".
+`ccu::LocalAddr` is a C++ wrapper class for the local on-chip memory address within a CCU kernel. It is a composite object of "address (`Address`) + token (`Variable`)".
 
-- Allocation on construction: The default constructor allocates one GSA (for `addr`) and one XN (for `token`) at a time.
+- Allocation on construction: The default constructor allocates one Address (for `addr`) and one Variable (for `token`) at once.
 - No release on destruction: The destructor does not release hardware resources; the virtual handle becomes invalid after translation completes, and the physical resource is managed and reclaimed uniformly over the lifecycle of the CCU instance.
 
-CCU hardware does not accept process virtual addresses. To access HBM, you must use the token converted by `HcommCcuGetMemToken` (called on the host side). The `addr` field of `LocalAddr` stores the physical address (or the tokenized VA), and the `token` field stores the matching security token value.
+CCU hardware does not accept process virtual addresses. To access on-chip memory, you must use the token converted by `HcommCcuGetMemToken` (called on the host side). The `addr` field of `LocalAddr` stores the physical address (or the tokenized VA), and the `token` field stores the matching security token value.
 
 ## Class Declaration
 
@@ -36,9 +36,9 @@ namespace hcomm {
 namespace ccu {
 class LocalAddr final {
 public:
-    LocalAddr();                         // Allocation on construction (allocates GSA + XN simultaneously).
-    Address addr;                        // Local HBM address field (GSA register).
-    Variable token;                      // Security token field (XN register).
+    LocalAddr();                         // Construct immediately, allocating both Address and Variable.
+    Address addr;                        // Local on-chip memory address field.
+    Variable token;                      // Security token field.
     CcuLocalAddrHandle handle{0};       // Composite handle.
 };
 } // namespace ccu
@@ -49,18 +49,18 @@ public:
 
 | Construction Form | Description |
 | --- | --- |
-| `LocalAddr la;` | Allocates one GSA and one XN virtual handle at a time, and fills in the three handles `la.handle`/`la.addr.handle`/`la.token.handle`. |
+| `LocalAddr la;` | Allocates one Address and one Variable virtual handle at once, and fills in the three handles `la.handle`/`la.addr.handle`/`la.token.handle`. |
 
-The C++ constructor only allocates virtual handles: when called during the kernel registration phase, it always succeeds; if it is not called during the kernel registration phase, an exception is thrown at construction time (carrying the error code `CCU_E_PTR`). When the GSA/XN physical resources are insufficient, `CCU_E_UNAVAIL` is returned during the `HcommCcuKernelRegister` phase, rather than being thrown at construction time.
+The C++ constructor only allocates virtual handles: when called during the kernel registration phase, it always succeeds; if it is not called during the kernel registration phase, an exception is thrown at construction time (carrying the error code `CCU_E_PTR`). When the Address/Variable physical resources are insufficient, `CCU_E_UNAVAIL` is returned during the `HcommCcuKernelRegister` phase, rather than being thrown at construction time.
 
 > [!CAUTION] Caution
-> The `LocalAddr` class has copy/move constructors, which only copy the three fields `handle` / `addr.handle` / `token.handle` and do not allocate new GSA/XN resources. After `LocalAddr l2 = l1;`, `l1` and `l2` point to the same group of registers. However, `operator=(const LocalAddr& other)` (assignment, not construction) is not a handle copy: it executes `this->addr = other.addr; this->token = other.token;`, that is, it delivers two device-side register assignment instructions (see `Address::operator=` / `Variable::operator=`), performing a value transfer between two independent groups of registers. The two semantics are asymmetric, so pay special attention when using them.
+> The `LocalAddr` class has copy/move constructors, which only copy the three fields `handle` / `addr.handle` / `token.handle` and do not allocate new Address/Variable resources. After `LocalAddr l2 = l1;`, `l1` and `l2` point to the same group of registers. However, `operator=(const LocalAddr& other)` (assignment, not construction) is not a handle copy: it executes `this->addr = other.addr; this->token = other.token;`, that is, it delivers two device-side register assignment instructions (see `Address::operator=` / `Variable::operator=`), performing a value transfer between two independent groups of registers. The two semantics are asymmetric, so pay special attention when using them.
 
 ## Field Description
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `addr` | `Address` | Local HBM address. Assign a value through `la.addr = imm` (immediate value) or `la.addr = var` (Variable). For operator semantics, see [Address](Address.md). |
+| `addr` | `Address` | Local on-chip memory address. Assign a value through `la.addr = imm` (immediate value) or `la.addr = var` (Variable). For operator semantics, see [Address](Address.md). |
 | `token` | `Variable` | Security token value. After the host obtains it by calling `HcommCcuGetMemToken`, pass it into the kernel through `kernelArg` or `taskArgs`+`LoadArg`, and then assign it to `la.token`. For operator semantics, see [Variable](Variable.md). |
 
 ## Constraints

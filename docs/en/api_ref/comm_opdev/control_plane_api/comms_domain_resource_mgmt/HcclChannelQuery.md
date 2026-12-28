@@ -1,6 +1,6 @@
 # HcclChannelQuery
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:25:57.175Z pushedAt=2026-09-29T11:46:19.144Z -->
+<!-- md-trans-meta sourceCommit=6edcbcca3aa662530512e7caaa92ac1a14dec51e translatedAt=2026-12-07T11:34:27.472Z pushedAt=2026-12-18T03:12:45.331Z nl=2 -->
 
 ## Supported Products
 
@@ -55,6 +55,7 @@ HcclResult HcclChannelQuery(HcclComm comm, CommEngine engine, const HcclChannelD
 4. Within the same communicator, this API must not be called concurrently with [HcclChannelAcquire](HcclChannelAcquire.md) or [HcclChannelDestroy](HcclChannelDestroy.md). The caller must ensure that the related calls are executed serially.
 
 5. Within the same communicator, concurrent calls to this API are not supported. The caller must ensure that the calls are executed serially.
+6. **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

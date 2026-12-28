@@ -1,6 +1,6 @@
 # HcommBatchTransferOnThread
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:22:19.996Z pushedAt=2026-09-30T09:28:49.632Z -->
+<!-- md-trans-meta sourceCommit=520ea3821dbddb6bfa807c5a66e4dd4fecf532bc translatedAt=2026-12-07T12:03:32.227Z pushedAt=2026-12-18T03:12:45.382Z nl=2 -->
 
 ## Supported Products
 
@@ -47,15 +47,17 @@ int32_t HcommBatchTransferOnThread(ThreadHandle thread, ChannelHandle channel,
 ## Constraints
 
 <!-- npu="A3,910b" id6 -->
-For the following products, this API supports only the RoCE communication protocol, and **transType** supports only **HCOMM_TRANSFER_TYPE_WRITE** and **HCOMM_TRANSFER_TYPE_READ**. For other types, **HCCL_E_NOT_SUPPORT** is returned.
-
-<!-- npu="A3" id7 -->
-- Atlas A3 products
-<!-- end id7 -->
-<!-- npu="910b" id8 -->
-- Atlas A2 products
-<!-- end id8 -->
+- For the following products, this API supports only the RoCE communication protocol, and **transType** supports only **HCOMM_TRANSFER_TYPE_WRITE** and **HCOMM_TRANSFER_TYPE_READ**. For other types, **HCCL_E_NOT_SUPPORT** is returned.
+    <!-- npu="A3" id7 -->
+    - Atlas A3 products
+    <!-- end id7 -->
+    <!-- npu="910b" id8 -->
+    - Atlas A2 products
+    <!-- end id8 -->
 <!-- end id6 -->
+
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
+- The same `ChannelHandle` does not support concurrent access from multiple threads.
 
 ## Example
 

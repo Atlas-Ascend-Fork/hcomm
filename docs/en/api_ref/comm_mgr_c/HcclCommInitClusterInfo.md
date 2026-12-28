@@ -1,6 +1,6 @@
 # HcclCommInitClusterInfo
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:11:10.510Z pushedAt=2026-09-28T09:28:16.090Z -->
+<!-- md-trans-meta sourceCommit=51516cfe5907ec49c2024f975145ceff7ebfcccb translatedAt=2026-12-07T11:08:44.486Z pushedAt=2026-12-18T03:12:45.284Z nl=2 -->
 
 ## Supported Products
 
@@ -24,7 +24,7 @@
 
 Initializes HCCL based on the rank table and creates an HCCL communicator.
 
-The rank table file is a JSON-format file that configures the NPU resource information involved in collective communication. For details about the rank table file configuration, see the [cluster information configuration](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/cluster_info_config/README.md).
+The rank table file is a JSON-format file that configures the NPU resource information involved in collective communication. For details about the rank table file configuration, see the [Cluster Information Configuration](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/cluster_info_config/README.md).
 
 ## Function Prototype
 

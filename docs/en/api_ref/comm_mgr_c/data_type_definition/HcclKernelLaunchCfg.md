@@ -1,6 +1,6 @@
 # HcclKernelLaunchCfg
 
-<!-- md-trans-meta sourceCommit=80101cd3106bc42b522595efad5c56429d70fbeb translatedAt=2026-09-28T06:38:20.483Z pushedAt=2026-09-28T08:25:39.647Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:03:18.120Z pushedAt=2026-12-18T03:12:45.274Z nl=2 -->
 
 ## Description
 

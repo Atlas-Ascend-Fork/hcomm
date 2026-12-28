@@ -1,12 +1,12 @@
 # Selecting Algorithms
 
-<!-- md-trans-meta sourceCommit=2b912e7d2b105735579276a63a51364890c56788 translatedAt=2026-09-24T07:07:29.286Z pushedAt=2026-10-08T08:31:03.159Z -->
+<!-- md-trans-meta sourceCommit=51516cfe5907ec49c2024f975145ceff7ebfcccb translatedAt=2026-12-07T11:03:16.996Z pushedAt=2026-12-18T03:16:17.624Z nl=2 -->
 
 ## Selection Strategy
 
-The CCU engine saves HBM bandwidth, reduces communication expansion time compared with the AI CPU mode, and does not occupy computing hardware (for example, AIV). However, CCU hardware resources are limited. Therefore, it is recommended to use the CCU engine in key scenarios that require ultimate performance, such as TP and EP parallelism.
+Using the CCU engine saves on-chip memory bandwidth, reduces communication expansion time compared with the AI CPU mode, and does not occupy computing hardware (for example, AIV). However, the hardware resources of the CCU are limited. Therefore, it is recommended to use the CCU engine in key scenarios that require ultimate performance, such as TP and EP parallelism.
 
-**Figure 1** Communication algorithm selection diagram
+**Figure 1** Communication algorithm selection diagram  
 ![](figures/ccu_algo_select.png "Communication algorithm selection diagram")
 
 As shown in the preceding figure, the CCU communication operator supports multiple algorithm implementations. Developers can select the optimal communication algorithm based on topology information.
@@ -17,7 +17,7 @@ As shown in the preceding figure, the CCU communication operator supports multip
 > [!NOTE] Note
 >
 >1. If a communication operator has only one algorithm implementation, you can skip the algorithm selection step in this section.
->2. The algorithms described in this chapter are implemented by developers. The algorithms configured by the **HCCL\_ALGO** environment variable are built-in HCCL algorithms. For details about the built-in HCCL algorithms, see the collective communication algorithm introduction under the relevant reference in *[HCCL Collective Communication Library User Guide](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/README.md)*.
+>2. The algorithms described in this chapter are implemented by developers. The algorithms configured by the **HCCL\_ALGO** environment variable are HCCL built-in algorithms. For details about HCCL built-in algorithms, see "References \> Introduction to Collective Communication Algorithms" in the [HCCL Collective Communication Library User Guide](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/README.md).
 
 ## Sample Code
 

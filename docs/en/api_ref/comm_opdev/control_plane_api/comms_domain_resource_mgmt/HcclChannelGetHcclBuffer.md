@@ -1,6 +1,6 @@
 # HcclChannelGetHcclBuffer
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:25:02.508Z pushedAt=2026-09-29T11:38:51.250Z -->
+<!-- md-trans-meta sourceCommit=ac76075b4e82a5cb6959aac96ab3ed758405c241 translatedAt=2026-12-07T11:34:01.622Z pushedAt=2026-12-18T03:12:45.331Z nl=2 -->
 
 ## Supported Products
 
@@ -45,7 +45,10 @@ HcclResult HcclChannelGetHcclBuffer(HcclComm comm, ChannelHandle channel, void *
 
 ## Constraints
 
-None
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
+- Thread safety: On Ascend 950PR&950DT products, concurrent calls to this API by multiple threads in the same communicator are safe; Atlas A2 products and Atlas A3 products do not support concurrent calls by multiple threads.
+- The returned buffer is the channel resource itself (not a query snapshot). The buffer remains valid until the channel is destroyed.
+- Communicator destruction (**HcclCommDestroy**) must not be concurrent with this API.
 
 ## Example
 

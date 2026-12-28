@@ -1,11 +1,11 @@
 # HcclSetConfig
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:28:17.522Z pushedAt=2026-09-29T01:55:49.007Z -->
+<!-- md-trans-meta sourceCommit=35a03f7817dc31d476f7e1ac1125be78a1c4d189 translatedAt=2026-12-07T11:19:47.692Z pushedAt=2026-12-18T03:12:45.302Z nl=2 -->
 
 ## Supported Products
 
 <!-- npu="950" id1 -->
-- Ascend 950PR&950DT products: Not supported
+- Ascend 950PR&950DT products: Supported
 <!-- end id1 -->
 <!-- npu="A3" id2 -->
 - Atlas A3 products: Supported
@@ -47,7 +47,9 @@ HcclResult HcclSetConfig(HcclConfig config, HcclConfigValue configValue)
 
 ## Constraints
 
-None
+- When **config** is **HCCL_DETERMINISTIC**, **configValue.value** only supports **0**, **1**, or **2**. If any other value is configured, **HCCL_E_PARA** is returned.
+- If deterministic computing has been configured through the **HCCL_DETERMINISTIC** environment variable, calling this API does not override the environment variable configuration.
+- This API configures process-level deterministic computing. When deterministic computing is explicitly configured for a communicator through **hcclDeterministic** in **HcclCommConfig**, the communicator configuration takes precedence during communicator creation.
 
 ## Example
 

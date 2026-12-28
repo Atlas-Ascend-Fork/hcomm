@@ -1,6 +1,6 @@
 # HcclHeterogMode
 
-<!-- md-trans-meta sourceCommit=f613c76cef5703d4701e6a9ab2fa1b4633784cff translatedAt=2026-09-28T08:57:15.056Z pushedAt=2026-10-08T05:56:31.865Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T12:21:53.811Z pushedAt=2026-12-18T03:12:45.413Z nl=2 -->
 
 ## Description
 

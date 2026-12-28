@@ -1,6 +1,6 @@
 # HcclThreadAcquire
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:36:20.841Z pushedAt=2026-09-30T02:21:50.935Z -->
+<!-- md-trans-meta sourceCommit=8e6429ce52315c2dee39acbce2ce8c5753423e85 translatedAt=2026-12-07T11:40:29.323Z pushedAt=2026-12-18T03:12:45.344Z nl=2 -->
 
 ## Supported Products
 
@@ -37,7 +37,7 @@ HcclResult HcclThreadAcquire(HcclComm comm, CommEngine engine, uint32_t threadNu
 | comm | Input | Communicator handle.<br>For the definition of the HcclComm type, see [HcclComm](../../../comm_mgr_c/data_type_definition/HcclComm.md). |
 | engine | Input | Communication engine type.<br>For the definition of the CommEngine type, see [CommEngine](../../datatype_definition/CommEngine.md). |
 | threadNum | Input | Number of communication threads. |
-| notifyNumPerThread | Input | Number of synchronization resources (Notify) in each communication thread. Value range: \[0, 65535\], with the specific limit determined by the specific product. It is recommended to configure them reasonably based on the service scenario to avoid resource shortage or waste. |
+| notifyNumPerThread | Input | Number of synchronization resources (Notify) in each communication thread. The value range is \[0, 65535\] (limited by the **ThreadConfig** field width), and the actual available number is determined by the underlying resources (notify creation, device memory, etc.). Configure it properly based on the service scenario to avoid resource shortage or waste. |
 | threads | Output | Returned communication thread handles. Pass in a **ThreadHandle** array of size **threadNum**.<br>For the definition of the ThreadHandle type, see [ThreadHandle](../../datatype_definition/ThreadHandle.md). |
 
 ## Return Value
@@ -69,6 +69,9 @@ HcclResult HcclThreadAcquire(HcclComm comm, CommEngine engine, uint32_t threadNu
    <!-- end id8 -->
 
 3. This API does not support the **COMM_ENGINE_AIV** and **COMM_ENGINE_CCU** communication engines.
+4. **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
+5. This API only creates THREAD_TYPE_TS (TS type) communication threads. To request a host CPU thread (`THREAD_TYPE_CPU`), use the [HcclThreadAcquireWithConfig](./HcclThreadAcquireWithConfig.md) API.
+6. When the same engine is requested repeatedly within the same communicator, the created communication thread handle is returned without creating it again. Request all threads at once when multiple threads are needed.
 
 ## Example
 
@@ -77,7 +80,7 @@ The following shows an example of creating thread resources:
 ```c
 // Communicator handle.
 HcclComm comm;
-// Allocate 5 communication threads of the AICPU_TS type, each with 2 Notify resources.
+// Request 5 communication threads of the AICPU_TS type, each containing 2 notifies.
 CommEngine engine = COMM_ENGINE_AICPU_TS;
 ThreadHandle threads[5];
 HcclThreadAcquire(comm, engine, 5, 2, threads);
@@ -116,7 +119,7 @@ HcclThreadAcquire(comm, COMM_ENGINE_AICPU_TS, 1, 1, &aicpuThread);
 // Export the created AICPU_TS thread as a thread available on the CPU.
 ThreadHandle exportedCpuThread;
 HcclThreadExportToCommEngine(comm, 1, &aicpuThread, COMM_ENGINE_CPU_TS, &exportedCpuThread);
-// Export the created CPU thread as a thread available on the AI CPU.
+// Export the created CPU-type thread as a thread available on the AI CPU.
 ThreadHandle exportedAicpuThread;
 HcclThreadExportToCommEngine(comm, 1, &cpuThread, COMM_ENGINE_AICPU_TS, &exportedAicpuThread);
 

@@ -1,6 +1,6 @@
 # HcommAicpuTsTaskCacheEnd
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:44:35.446Z pushedAt=2026-10-08T10:32:13.942Z -->
+<!-- md-trans-meta sourceCommit=3de7d4b5ffd7a7a9557c126819f17d2e46a5845f translatedAt=2026-12-07T12:17:33.270Z pushedAt=2026-12-18T03:12:45.405Z nl=2 -->
 
 ## Supported Products
 
@@ -22,7 +22,7 @@
 
 ## Description
 
-Notifies the AICPU Task Cache to stop caching tasks in the cache miss scenario. This API is called after operator expansion is complete. It will submit a cache entry to update the internal address refresh information and token information as well as count the cache space consumption.
+In the cache miss scenario, call this API after operator expansion is complete to notify the AI CPU Task Cache to stop caching tasks. This API submits the cache entry, updates the internal address refresh information and the token refresh requirement flag, and collects cache space consumption statistics. During the submission phase, the token in the WQE is not rewritten; the token of the normal-format data is updated on demand during subsequent Execute replay.
 
 ## Function Prototype
 

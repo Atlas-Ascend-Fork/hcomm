@@ -1,6 +1,6 @@
 # HcclCommInitRootInfoConfig
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:12:16.113Z pushedAt=2026-09-28T10:25:28.596Z -->
+<!-- md-trans-meta sourceCommit=35a03f7817dc31d476f7e1ac1125be78a1c4d189 translatedAt=2026-12-07T11:09:41.064Z pushedAt=2026-12-18T03:12:45.286Z nl=2 -->
 
 ## Supported Products
 
@@ -68,7 +68,7 @@ HcclCommConfig config;
 HcclCommConfigInit(&config);
 // Modify the communicator configuration as needed.
 config.hcclBufferSize = 1024;  // Buffer size of the shared data, in MB. The value must be greater than or equal to 1, and the default value is 200.
-config.hcclDeterministic = 1;  // Enable deterministic computation for reduction-type communication operators. The default value is 0, which disables deterministic computation.
+config.hcclDeterministic = 1;  // Enable deterministic computing for reduction communication operators.
 std::strcpy(config.hcclCommName, "comm_1");
 // Initialize the collective communicator.
 HcclComm hcclComm;

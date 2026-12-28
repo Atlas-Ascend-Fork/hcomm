@@ -1,12 +1,12 @@
 # Sample Execution
 
-<!-- md-trans-meta sourceCommit=f613c76cef5703d4701e6a9ab2fa1b4633784cff translatedAt=2026-09-28T06:48:29.945Z pushedAt=2026-09-29T03:10:48.606Z -->
+<!-- md-trans-meta sourceCommit=51516cfe5907ec49c2024f975145ceff7ebfcccb translatedAt=2026-12-07T11:21:44.996Z pushedAt=2026-12-18T03:12:45.308Z nl=2 -->
 
 This section uses a single-server 8-device network with resource information configured through a rank table file as an example to describe how to run the sample code in [Code Example](code_example.md).
 
 1. Prepare the rank table file.
 
-    For details about how to configure the rank table, see [Cluster Information Configuration](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/cluster_info_config/README.md). Here, **rank_table.json** is used as an example name.
+    For details about how to configure the rank table, see the [Cluster Information Configuration](https://gitcode.com/cann/hccl/blob/9.3.0/docs/en/user_guide/cluster_info_config/README.md). Here, **rank_table.json** is used as an example name.
 
 2. Construct the startup script.
 
@@ -17,12 +17,12 @@ This section uses a single-server 8-device network with resource information con
     source /usr/local/Ascend/cann/set_env.sh
     # TF Adapter Python library, where ${TFPLUGIN_INSTALL_PATH} is the installation path of the TF Adapter software package.
     export PYTHONPATH=${TFPLUGIN_INSTALL_PATH}:$PYTHONPATH
-
+    
     export RANK_SIZE=8
     export RANK_TABLE_FILE=/home/test/rank_table.json    # Path of the rank table resource configuration file. Replace it with the actual path.
     export JOB_ID=10087      # User-defined job ID, which can contain uppercase and lowercase letters, digits, hyphens, or underscores.
-
-    for((RANK_ID=0;RANK_ID&lt;$((RANK_SIZE));RANK_ID++));
+    
+    for((RANK_ID=0;RANK_ID<$((RANK_SIZE));RANK_ID++));
     do
         export RANK_ID=$RANK_ID
         export ASCEND_DEVICE_ID=$RANK_ID
@@ -34,7 +34,7 @@ This section uses a single-server 8-device network with resource information con
 3. Execute the startup script.
 
     ```bash
-    bash hccl_start_8p.sh
+    bash hccl_start_8p.sh 
     ```
 
     The result is as follows:

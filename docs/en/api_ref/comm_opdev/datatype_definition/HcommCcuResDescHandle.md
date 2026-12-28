@@ -1,6 +1,6 @@
 # HcommCcuResDescHandle
 
-<!-- md-trans-meta sourceCommit=d7dccb74e04a028e6531edec11eb2f6ccff0e9bf translatedAt=2026-09-28T08:58:12.275Z pushedAt=2026-10-08T06:06:42.185Z -->
+<!-- md-trans-meta sourceCommit=65fb383c8f0eecde252ddb44524fa11375b9ba97 translatedAt=2026-12-07T12:22:05.278Z pushedAt=2026-12-18T03:12:45.414Z nl=2 -->
 
 ## Description
 

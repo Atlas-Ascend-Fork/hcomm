@@ -1,6 +1,6 @@
 # HcclGetHcclBufferCleared
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T07:32:50.974Z pushedAt=2026-09-30T01:59:24.002Z -->
+<!-- md-trans-meta sourceCommit=ec031f54da39c34ac70dcc23933039debf189b7c translatedAt=2026-12-07T11:37:48.331Z pushedAt=2026-12-18T03:12:45.339Z nl=2 -->
 
 ## Supported Products
 
@@ -48,6 +48,9 @@ HcclResult HcclGetHcclBufferCleared(HcclComm comm, void **buffer, uint64_t *size
 ## Constraints
 
 If the communicator contains only one rank, no HCCL communication memory is allocated, and the output parameter `buffer` is a null pointer with `size` set to 0.
+
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
+- This API does not support concurrent calls from multiple threads (it internally includes a device memory clear operation). If it must be used in a multithreaded environment, the caller is responsible for ensuring serialization or synchronization.
 
 ## Example
 

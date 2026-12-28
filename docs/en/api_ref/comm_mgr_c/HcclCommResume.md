@@ -1,6 +1,6 @@
 # HcclCommResume
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T06:13:45.470Z pushedAt=2026-09-28T10:44:10.548Z -->
+<!-- md-trans-meta sourceCommit=6edcbcca3aa662530512e7caaa92ac1a14dec51e translatedAt=2026-12-07T11:11:05.326Z pushedAt=2026-12-18T03:12:45.286Z nl=2 -->
 
 > [!NOTE] Note
 > This API is reserved and may change in the future. It is not intended for developer use.
@@ -49,6 +49,7 @@ HcclResult HcclCommResume(HcclComm comm)
 
 - Before calling this API, call the **aclrtDeviceTaskAbort** API provided by ACL to stop task execution on the current device.
 - Before calling this API to restore the communicator state, perform a cluster synchronization operation.
+- **comm** must be a valid communicator handle (obtained through the communicator creation API and kept valid during the call). Do not pass a null pointer, wild pointer, or destroyed handle.
 
 ## Example
 

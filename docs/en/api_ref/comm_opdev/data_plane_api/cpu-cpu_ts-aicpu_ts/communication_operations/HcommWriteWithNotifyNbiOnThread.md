@@ -1,6 +1,6 @@
 # HcommWriteWithNotifyNbiOnThread
 
-<!-- md-trans-meta sourceCommit=cca54d1cd891f10b71bb835d788da440620115a5 translatedAt=2026-09-28T08:37:24.502Z pushedAt=2026-10-08T02:48:54.012Z -->
+<!-- md-trans-meta sourceCommit=ff859314160f3be24b3f7cae496a84dacac33697 translatedAt=2026-12-07T12:12:48.007Z pushedAt=2026-12-18T03:12:45.398Z nl=2 -->
 
 ## Supported Products
 
@@ -34,7 +34,7 @@ int32_t HcommWriteWithNotifyNbiOnThread(ThreadHandle thread, ChannelHandle chann
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| thread | Input | Communication thread handle. It currently has no effect, so pass 0. |
+| thread | Input | Communication thread handle. It has no effect when called on the host CPU side, so pass in 0. When called on the device side as a host CPU thread, it is the `THREAD_TYPE_CPU` thread allocated by the [HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md) API. |
 | channel | Input | Communication channel handle, which is the channel obtained through [HcclChannelAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelAcquire.md). For constraints on the channel, see the constraints.<br>For the definition of the ChannelHandle type, see [ChannelHandle](../../../datatype_definition/ChannelHandle.md). |
 | dst | Output | Destination memory address, which is the memory obtained through [HcclGetHcclBuffer](../../../control_plane_api/comms_domain_resource_mgmt/HcclGetHcclBuffer.md) or [HcclChannelGetHcclBuffer](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelGetHcclBuffer.md). |
 | src | Input | Source memory address, which is the local memory address obtained through [HcclGetHcclBuffer](../../../control_plane_api/comms_domain_resource_mgmt/HcclGetHcclBuffer.md) or [HcclChannelGetHcclBuffer](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelGetHcclBuffer.md). |
@@ -48,13 +48,16 @@ int32_t HcommWriteWithNotifyNbiOnThread(ThreadHandle thread, ChannelHandle chann
 ## Constraints
 
 <!-- npu="950" id6 -->
-- For Ascend 950PR&950DT products, this API can be called only on the host CPU. When calling [HcclChannelAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelAcquire.md) to allocate the input parameter `channel`, pass `engine = COMM_ENGINE_CPU` and `channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE`. This API is not supported on channels using protocols such as URMA/UBC.
+- For Ascend 950PR&950DT products, this API supports calls on the host CPU and also supports calls on the device side using a host CPU thread (a `THREAD_TYPE_CPU` thread allocated by the [HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md) API). When calling [HcclChannelAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelAcquire.md) to allocate the input channel, pass in `engine = COMM_ENGINE_CPU` and `channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE`. This API does not support URMA/UBC and other protocol channels.
+- In host CPU thread mode, this API submits the write task to the task queue of the host CPU thread and returns immediately. The host side executes the tasks in submission order. A successful return from the API only indicates that the task was submitted successfully.
 <!-- end id6 -->
 - When this API is called on the host CPU, the `thread` parameter has no effect and can be set to **0**.
 - `[src, src + len)` must fall within the memory range registered or obtained on the local end, and `[dst, dst + len)` must fall within the memory range imported or obtained on the remote end.
 - `remoteNotifyIdx` must be smaller than the number of Notify resources on the other end of the communication channel, and `notifyNum` must be greater than 0 when the communication channel is created.
 - This API must be used together with [HcommChannelNotifyWaitOnThread](HcommChannelNotifyWaitOnThread.md). The write target end should call this API to wait for the synchronization signal.
 - A successful return from this API only indicates that the write request with notification has been submitted successfully. To confirm that the submitted write operations on the local channel are complete, the caller should call [HcommChannelFenceOnThread](HcommChannelFenceOnThread.md) to wait for the submitted write operations on the channel to complete.
+- When the `thread` parameter takes effect, the same `ThreadHandle` does not support concurrent access from multiple threads.
+- The same `ChannelHandle` does not support concurrent access from multiple threads.
 
 ## Example
 
