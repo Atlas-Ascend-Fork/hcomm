@@ -180,12 +180,9 @@ HcclResult ExceptionHandle::CheckExceptionCqe(hccl::Thread* thread, uint32_t dev
         return HCCL_SUCCESS;
     }
 
-    HCCL_ERROR(
-        "[ExceptionHandle][CheckExceptionCqe] CQE exception detected, "
-        "devId[%u], streamId[%u], taskId[%u], errorCode[0x%x], errorType[0x%x]",
-        devId, cqeException.streamId, cqeException.taskId, cqeException.errorCode, cqeException.errorType);
     HcommExceptionInfo exceptionInfo{};
     CHK_RET(FillExceptionInfo(exceptionInfo, thread, cqeException.taskId, cqeException));
+    LogCqeException(devId, cqeException);
     ExceptionCallbackMgr::GetInstance().NotifyAll(exceptionInfo);
 
     // 跨设备投递给 host 侧 EschedEventListener
@@ -254,6 +251,27 @@ HcclResult ExceptionHandle::FillExceptionInfo(
     exceptionInfo.expandInfo.detail.starsInfo.statusMerged = ubCqeErrCode;
 
     return HCCL_SUCCESS;
+}
+
+void ExceptionHandle::LogCqeException(uint32_t devId, const rtLogicCqReport_t& cqeException) const
+{
+    const auto devType = hcomm::devtype_detail::FetchDevType(__func__);
+    if (devType.has_value() && *devType == DevType::DEV_TYPE_960) {
+        /* 960 的 UB CQE status 存放于 u1.info[0]，errorCode 字段在 960 上无实际意义，改打印 u1.info[0] 的信息 */
+        HCCL_ERROR(
+            "[ExceptionHandle][LogCqeException] CQE exception detected, "
+            "devId[%u], streamId[%u], taskId[%u], errorType[0x%x], "
+            "jettyId[%u], ubCqeStatus[%u], ubCqeSubStatus[%u]",
+            devId, cqeException.streamId, cqeException.taskId, cqeException.errorType,
+            static_cast<uint32_t>(cqeException.u1.info[0].jettyId),
+            static_cast<uint32_t>(cqeException.u1.info[0].status),
+            static_cast<uint32_t>(cqeException.u1.info[0].subStatus));
+    } else {
+        HCCL_ERROR(
+            "[ExceptionHandle][LogCqeException] CQE exception detected, "
+            "devId[%u], streamId[%u], taskId[%u], errorCode[0x%x], errorType[0x%x]",
+            devId, cqeException.streamId, cqeException.taskId, cqeException.errorCode, cqeException.errorType);
+    }
 }
 
 HcclResult ExceptionHandle::HandleExceptionCqe()

@@ -40,6 +40,7 @@ private:
     HcclResult FillExceptionInfo(
         HcommExceptionInfo& exceptionInfo, hccl::Thread* thread, uint32_t taskId,
         const rtLogicCqReport_t& cqeException);
+    void LogCqeException(uint32_t devId, const rtLogicCqReport_t& cqeException) const;
     uint32_t SwitchCqeErrCodeToHcclErrCode(uint32_t cqeErrCode);
     HcclResult CheckRepeatBySqeId(Hccl::StreamLite* streamLite, uint32_t devId, uint16_t taskId, uint16_t streamId);
     dfx::CqeStatus ReceiveCqeReport(uint32_t devId, Hccl::StreamLite* streamLite, rtLogicCqReport_t& cqeException);
