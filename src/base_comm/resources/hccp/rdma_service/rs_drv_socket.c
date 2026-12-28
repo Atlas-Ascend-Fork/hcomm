@@ -76,8 +76,9 @@ int RsGetIfaddrList(unsigned int phyId, struct ifaddrs **ifaddrList)
     return 0;
 }
 
-int RsGetIpv6ScopeId(unsigned int phyId, struct in6_addr localIp)
+int RsGetIpv6ScopeId(unsigned int phyId, union HccpIpAddr localIp)
 {
+    struct RsIpAddrInfo ipInfo = {0};
     struct in6_addr ipv6Addr = {0};
     struct ifaddrs *ifaddr = NULL;
     struct ifaddrs *ifa = NULL;
@@ -92,7 +93,7 @@ int RsGetIpv6ScopeId(unsigned int phyId, struct in6_addr localIp)
         }
         ipv6Addr = ((struct sockaddr_in6 *)ifa->ifa_addr)->sin6_addr;
         for (i = 0; i < IPV6_S6_ADDR_SIZE; i++) {
-            if (ipv6Addr.s6_addr[i] != localIp.s6_addr[i]) {
+            if (ipv6Addr.s6_addr[i] != localIp.addr6.s6_addr[i]) {
                 break;
             }
         }
@@ -102,7 +103,9 @@ int RsGetIpv6ScopeId(unsigned int phyId, struct in6_addr localIp)
         }
     }
 
-    hccp_err("get scope id failed");
+    ret = RsConvertIpAddr(AF_INET6, &localIp, &ipInfo);
+    CHK_PRT_RETURN(ret != 0, hccp_err("convert(ntop) ip failed, phyId[%u], ret:%d", phyId, ret), ret);
+    hccp_err("get scope id failed, phyId[%u], localIp[%s]", phyId, ipInfo.readAddr);
     return -EINVAL;
 }
 

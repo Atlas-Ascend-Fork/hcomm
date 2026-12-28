@@ -299,6 +299,14 @@ static int StubGetifaddrsFailThenSuccess(struct ifaddrs** ifap)
     return 0;
 }
 
+static void StubFreeifaddrs(struct ifaddrs* ifa)
+{
+    if (ifa == NULL) {
+        return;
+    }
+    free(ifa);
+}
+
 static unsigned int StubSleep(unsigned int seconds)
 {
     g_sleepCalls++;
@@ -403,8 +411,10 @@ void TcRsInitGetIfaddrRetry()
     ASSERT_ADDR_NE(gRsCb->ifaddrList, NULL);
     mocker_clean();
 
+    mocker_invoke((stub_fn_t)freeifaddrs, StubFreeifaddrs, 1);
     ret = RsDeinit(&cfg);
     EXPECT_INT_EQ(ret, 0);
+    mocker_clean();
 }
 
 void TcRsDeinit2()
