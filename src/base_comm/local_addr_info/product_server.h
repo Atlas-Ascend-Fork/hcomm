@@ -25,6 +25,7 @@ enum UbEntityType {
     UE_TYPE_UBOE = 2,
     UE_TYPE_UB_RTP = 3,
     UE_TYPE_CLOS_PORTS = 4,
+    UE_TYPE_MESH_PG = 5, // mesh层使用PG(PortGroup) EID聚合地址
 };
 
 int ServerGetRootinfoLen(size_t* len);

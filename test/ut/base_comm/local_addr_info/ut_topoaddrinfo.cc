@@ -1692,7 +1692,8 @@ TEST_F(TopoAddrInfoTest, ut_rootinfo_for_server_650e_4p)
     /*
     模拟650E四模组一体机（0x33）：机内4P mesh双die + UBOE参数面，无超平面
     输入双die的mesh实体（各1 pg + 6业务口）和单EID的UBOE实体
-    预期：mesh层双die地址齐全、pg被过滤、plane_0/plane_1分组、UBOE层一条IP、RoCE层无配置时跳过
+    预期：mesh层每个die输出1条PG地址并挂全部6个物理口、物理口EID不单独出现、plane_0/plane_1分组、
+    UBOE层一条IP、RoCE层无配置时跳过
     */
     unsigned int mainboard_id = MAIN_BOARD_ID_SERVER_650E_4P; // 650E四模组一体机
     char drv_path[256] = "/usr/local/Ascend2";
@@ -1723,22 +1724,25 @@ TEST_F(TopoAddrInfoTest, ut_rootinfo_for_server_650e_4p)
     EXPECT_EQ(ret, 0);
     printf("[%s]\n", buf);
 
-    // 校验die0的mesh地址：6个业务口都在，pg被过滤
-    EXPECT_TRUE(strstr(buf, "000000000008030000100000df000901") != NULL);
-    EXPECT_TRUE(strstr(buf, "000000000007030000100000df000801") != NULL);
-    EXPECT_TRUE(strstr(buf, "000000000006030000100000df000701") != NULL);
-    EXPECT_TRUE(strstr(buf, "000000000005030000100000df000601") != NULL);
-    EXPECT_TRUE(strstr(buf, "000000000004030000100000df000501") != NULL);
-    EXPECT_TRUE(strstr(buf, "000000000003030000100000df000401") != NULL);
-    EXPECT_TRUE(strstr(buf, "00000000003f030000100000df000b01") == NULL); // die0的pg不进名片
-    // 校验die1的mesh地址：6个业务口都在，pg被过滤
-    EXPECT_TRUE(strstr(buf, "000000000047050000100000df001800") != NULL);
-    EXPECT_TRUE(strstr(buf, "000000000046050000100000df001700") != NULL);
-    EXPECT_TRUE(strstr(buf, "000000000045050000100000df001600") != NULL);
-    EXPECT_TRUE(strstr(buf, "000000000044050000100000df001500") != NULL);
-    EXPECT_TRUE(strstr(buf, "000000000043050000100000df001400") != NULL);
-    EXPECT_TRUE(strstr(buf, "000000000042050000100000df001300") != NULL);
-    EXPECT_TRUE(strstr(buf, "00000000007f050000100000df001b00") == NULL); // die1的pg不进名片
+    // 校验die0的mesh地址：PG EID作为唯一地址，6个物理口挂在ports中
+    EXPECT_TRUE(strstr(buf, "00000000003f030000100000df000b01") != NULL);
+    EXPECT_TRUE(strstr(buf, "\"ports\": [\"0/8\",\"0/7\",\"0/6\",\"0/5\",\"0/4\",\"0/3\"]") != NULL);
+    // 物理口EID不再单独作为addr出现
+    EXPECT_TRUE(strstr(buf, "000000000008030000100000df000901") == NULL);
+    EXPECT_TRUE(strstr(buf, "000000000007030000100000df000801") == NULL);
+    EXPECT_TRUE(strstr(buf, "000000000006030000100000df000701") == NULL);
+    EXPECT_TRUE(strstr(buf, "000000000005030000100000df000601") == NULL);
+    EXPECT_TRUE(strstr(buf, "000000000004030000100000df000501") == NULL);
+    EXPECT_TRUE(strstr(buf, "000000000003030000100000df000401") == NULL);
+    // 校验die1的mesh地址：PG EID作为唯一地址，6个物理口挂在ports中
+    EXPECT_TRUE(strstr(buf, "00000000007f050000100000df001b00") != NULL);
+    EXPECT_TRUE(strstr(buf, "\"ports\": [\"1/7\",\"1/6\",\"1/5\",\"1/4\",\"1/3\",\"1/2\"]") != NULL);
+    EXPECT_TRUE(strstr(buf, "000000000047050000100000df001800") == NULL);
+    EXPECT_TRUE(strstr(buf, "000000000046050000100000df001700") == NULL);
+    EXPECT_TRUE(strstr(buf, "000000000045050000100000df001600") == NULL);
+    EXPECT_TRUE(strstr(buf, "000000000044050000100000df001500") == NULL);
+    EXPECT_TRUE(strstr(buf, "000000000043050000100000df001400") == NULL);
+    EXPECT_TRUE(strstr(buf, "000000000042050000100000df001300") == NULL);
 
     // 校验双die的plane分组
     EXPECT_TRUE(strstr(buf, "plane_0") != NULL);

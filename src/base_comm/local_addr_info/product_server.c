@@ -390,8 +390,8 @@ static const NetInfo g_netInfoList[] = {
                 .ueNum = 2,
                 .instanceIdFunc = GetNetInstanceIdForOS,
                 .ueList = {
-                    {.dieId = UDIE_0, .feId = MAX_UE_ID, .type = UE_TYPE_MESH},
-                    {.dieId = UDIE_1, .feId = MAX_UE_ID, .type = UE_TYPE_MESH}
+                    {.dieId = UDIE_0, .feId = MAX_UE_ID, .type = UE_TYPE_MESH_PG},
+                    {.dieId = UDIE_1, .feId = MAX_UE_ID, .type = UE_TYPE_MESH_PG}
                 }
             },
             {
@@ -713,6 +713,35 @@ static int LayerAddClos(const UBEntity* ue, NetLayer* layer)
     return 0;
 }
 
+static int LayerAddMeshPg(int npuId, const UBEntity* ue, NetLayer* layer)
+{
+    int portGroupIdx = UBEntityGetPortGroupIdx(ue);
+    if (portGroupIdx < 0) {
+        TOPO_WARN(
+            "no portgroup EID found, fallback to physical port mesh, npuId = %d, dieId = %d, feId = %d, eidNum = %u",
+            npuId, UBEntityGetDieId(ue), UBEntityGetId(ue), ue->eidNum);
+        return LayerAddMesh(ue, layer, UE_TYPE_MESH);
+    }
+    int dieId = UrmaEidGetDieId(&ue->eidList[portGroupIdx].eid);
+    Addr addr;
+    (void)memset_s(&addr, sizeof(Addr), 0x00, sizeof(Addr));
+    AddrSetEID(&addr, &ue->eidList[portGroupIdx].eid);
+    for (unsigned int i = 0; i < ue->eidNum; ++i) {
+        if (UrmaEidIsPortGroup(&ue->eidList[i].eid)) {
+            continue;
+        }
+        char port[MAX_PORT_LEN] = {0};
+        (void)sprintf_s(port, MAX_PORT_LEN, "%d/%d", dieId, UrmaEidGetPortId(&ue->eidList[i].eid));
+        AddrAddPort(&addr, port);
+    }
+
+    char planeId[MAX_PLANE_ID_LEN] = {0};
+    (void)sprintf_s(planeId, sizeof(planeId), "plane_%d", dieId);
+    AddrSetPlaneId(&addr, planeId);
+    NetLayerAddAddr(layer, &addr);
+    return 0;
+}
+
 static int LayerAddUBOE(const UBEntity* ue, const UEInfo* ueInfo, NetLayer* layer)
 {
 #define INVLID_IP_PREFIX "254" // 该IP是有协议栈无DHCP等场景自动生成的本地私有地址前缀
@@ -876,6 +905,8 @@ static int ProcessLayer(
         }
         if (type == UE_TYPE_MESH || type == UE_TYPE_CLOS_PORTS) {
             ret = LayerAddMesh(ue, layer, type);
+        } else if (type == UE_TYPE_MESH_PG) {
+            ret = LayerAddMeshPg(npuId, ue, layer);
         } else if (type == UE_TYPE_CLOS) {
             ret = LayerAddClos(ue, layer);
         } else if (type == UE_TYPE_UBOE) {
