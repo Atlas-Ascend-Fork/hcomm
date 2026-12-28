@@ -51,7 +51,7 @@ HcclResult HcclGroupEnqueueOp(HcclComm comm, const HcclOpDesc* opDesc, aclrtStre
 
 - 须在HcclGroupStart与HcclGroupEnd之间调用，group未开启时入队失败。
 - opDesc的p2p.cmdType仅支持HCCL_CMD_SEND和HCCL_CMD_RECEIVE，类型定义请参见[HcclCMDType](./data_type_definition/HcclCMDType.md)。
-- 仅支持V2通信域（Ascend 950PR&950DT系列），非V2通信域返回HCCL_E_PTR。
+- 在不支持该接口的产品上调用该接口，通信域返回HCCL_E_PTR。
 - group内入队的算子任务总数上限为2048（跨通信域累计），超出后返回HCCL_E_INTERNAL。
 - func的签名须为`HcclResult (*)(HcclSendRecvItem* sendRecvInfo, uint32_t itemNum, HcclComm comm, aclrtStream stream)`。
 - 同一通信域内多次入队传入的func须为同一函数，否则HcclGroupEnd批量执行时返回HCCL_E_PARA。

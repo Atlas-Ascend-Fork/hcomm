@@ -31,7 +31,7 @@
 
 典型使用方式：
 
-1. Host侧创建并初始化V2通信域，确保`stuck_detection`已开启；
+1. Host侧创建并初始化通信域，确保`stuck_detection`已开启；
 2. Host侧调用本接口，获取`headOpCounterAddr`、`tailOpCounterAddr`、`addOneMemAddr`；
 3. Host侧将这三个值写入Kernel入参，并补充计数器大小`counterMemSize = sizeof(int32_t)`和使能标记`isEnableCounter`；
 4. Device侧Kernel根据地址对head/tail执行加1，并根据`head - tail`判断通信域是否继续推进。
@@ -57,7 +57,7 @@ HcclResult HcclStuckDetectGetCounterAddr(
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| comm | 输入 | 通信域句柄。仅支持V2通信域。<br>HcclComm类型的定义可参见[HcclComm](../../../comm_mgr_c/data_type_definition/HcclComm.md)。 |
+| comm | 输入 | 通信域句柄。<br>HcclComm类型的定义可参见[HcclComm](../../../comm_mgr_c/data_type_definition/HcclComm.md)。 |
 | headOpCounterAddr | 输出 | head计数器Device地址；未开启或获取异常时返回0。 |
 | tailOpCounterAddr | 输出 | tail计数器Device地址；未开启或获取异常时返回0。 |
 | addOneMemAddr | 输出 | 常量1的Device地址，供计数归约使用；未开启或获取异常时返回0。 |
@@ -74,7 +74,7 @@ HcclResult HcclStuckDetectGetCounterAddr(
 
 ## 约束说明
 
-- 仅支持V2通信域；legacy通信域返回`HCCL_E_NOT_SUPPORT`。
+- legacy通信域返回`HCCL_E_NOT_SUPPORT`。
 - 本接口只能在Host侧调用。返回的地址是Device虚拟地址，Host侧不得直接解引用，应通过Kernel入参传给Device侧使用。
 - 建议将三个输出放入同一个Kernel入参结构体下发；Device侧读取head/tail时按`int32_t`处理，`addOneMemAddr`仅作为常量1地址传递。
 - 即使用户已经拿到非0地址，Host侧也不能用普通内存访问方式读取计数器；计数器由Device侧Kernel或CCU访问。
@@ -100,8 +100,8 @@ typedef struct {
     uint32_t isEnableCounter;
 } StuckDetectKernelArgs;
 
-// 前置条件：comm已由通信域创建接口初始化为V2通信域
-HcclComm comm = nullptr; // 占位：替换为已初始化的V2通信域句柄
+// 前置条件：comm已由通信域创建接口初始化通信域
+HcclComm comm = nullptr; // 占位：替换为已初始化通信域句柄
 if (comm == nullptr) {
     return HCCL_E_PTR;
 }
