@@ -11,7 +11,7 @@
 1. **线程生命周期管理**（`AicpuThreadProcess`）：管理 AICPU 线程的初始化、销毁、补充通知，维护全局线程列表及读写锁。
 2. **线程入口接口**（`aicpu_thread_kernel.h`）：声明 `extern "C"` 可见的线程入口函数，供 runtime 调用。
 3. **RTSQ 完成轮询守护**（`RtsqPollCompletionDaemon`）：后台线程周期性轮询所有 AICPU 线程的 RTSQ 完成事件，推进 CI；数据面 JFS 水位达到阈值或等满等待循环中调用 `AicpuDaemonService::Wake()` 提前唤醒后台线程，被提前唤醒的轮次（距上次全量执行不足 10ms）仅执行时间敏感类任务（本守护）。
-3.5. **CQE异常检测守护**（`ExceptionHandle`）：后台线程周期性轮询AICPU线程的CQE完成队列，检测error CQE并经esched通道上报host（详见[esched_listener模块](../../../../dfx/esched_listener/README.md)）。
+3.5. **CQE异常检测守护**（`ExceptionHandle`）：后台线程周期性轮询AICPU线程的CQE完成队列，检测error CQE并经esched通道上报host（详见[Task Exception模块](../../../../dfx/task_exception/README.md)）。
 4. **DPU 线程 device 侧实体与队列名片投递**（`CpuDeviceThread` + `cpu_device_thread_registry`）：在 device 侧为 DPU 线程构建实体并按句柄登记，接收 host 侧投递的队列名片（SQ/CQ 描述与 notify 寻址）及 notify 地址更新；实体持有 SQ 提交器、CQ 描述与 notify 寻址，供 AICPU 编排侧按句柄提交 SQE、CQ 守护按句柄取 CQ。
 
 ---

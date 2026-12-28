@@ -13,7 +13,6 @@ if(TARGET hcomm_base_obj)
         esched_listener.cc
         device_thread_registry.cc
     )
-    target_include_directories(hcomm_base_obj PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}
-    )
 endif()
+
+add_subdirectory(device)

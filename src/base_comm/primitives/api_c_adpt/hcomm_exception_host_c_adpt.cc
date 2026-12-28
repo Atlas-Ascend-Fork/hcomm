@@ -9,7 +9,7 @@
  */
 
 #include "hcomm_exception.h"
-#include "esched_listener.h"
+#include "task_exception/esched_listener.h"
 #include "log.h"
 
 HcommResult HcommExceptionRegisterCallback(HcommExceptionCallback cb, void* userData)

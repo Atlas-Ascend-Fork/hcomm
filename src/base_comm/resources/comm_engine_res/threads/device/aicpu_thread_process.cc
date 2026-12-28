@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Copyright (c) 2025 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
@@ -10,14 +10,14 @@
 
 #include "aicpu_thread_process.h"
 #include "common/dev_type_utils_pub.h"
-#include "exception_handle.h"
+#include "task_exception/device/exception_handle.h"
 #include "comm_engine/thread/device/device_thread_pub.h"
 #include "stream_lite.h"
 #include "aicpu_rtsq_poll_daemon.h"
 #include "cpu_device_thread.h"
 #include "cpu_device_thread_registry.h"
 #include "ascend_hal.h"
-#include "esched_event_pub.h"
+#include "task_exception/device/esched_event_dev.h"
 #include "adapter/adapter_hal.h"
 #include "adapter_hal_pub.h"
 

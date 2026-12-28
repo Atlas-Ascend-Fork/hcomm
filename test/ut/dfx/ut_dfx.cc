@@ -15,13 +15,15 @@
 
 #include <mockcpp/mockcpp.hpp>
 
-#include "exception_callback_mgr.h"
+#include "task_exception/device/exception_callback_mgr.h"
 #include "aicpu_daemon_service.h"
 #include "daemon_func.h"
-#include "exception_handle.h"
+#include "task_exception/device/exception_handle.h"
 #include "hcomm_exception.h"
-#include "esched_event_pub.h"
+#include "task_exception/device/esched_event_dev.h"
+#include "task_exception/inc/esched_event_pub.h"
 #include "ascend_hal.h"
+#include "adapter_hal_pub.h" /* HrtHalDrvQueryProcessHostPid 声明（NotifyHost 直调用例桩目标） */
 
 #define private public
 #include "stream_task_monitor.h"
@@ -1072,15 +1074,156 @@ TEST_F(StreamTaskMonitorTest, IsNeedRefreshMonitorDataTrueWhenIntraCardNotifyWai
 
 /* ================ HcommEschedNotifyHost 直调 UT ========================= */
 /* 测试理由：载荷组装逻辑（event_summary 字段填充 + 降级分支）在调用点 UT 中全被
- * MOCKER 掩盖，函数体零覆盖；直调验证字段正确性与 hostPid==0 降级。 */
+ * MOCKER 掩盖，函数体零覆盖；直调验证字段正确性与降级分支。
+ * 降级分支共 6 条，本组覆盖其中 4 条：hostPid 查询失败、hostPid 为 0、halGetHostID 调用失败、
+ * SubmitEventEx 投递失败。另外 2 条（halEschedSubmitEventEx 符号为空、halGetHostID 符号为空）在 UT 中
+ * 不可达：两个弱符号都解析到 llt 桩（llt_hccl_stub.cc）的强定义，地址不为空。
+ * halEschedSubmitEventEx 为 exception_handle.cc 自声明弱符号（SDK 不交付），UT 中解析到 llt 桩
+ * （llt_hccl_stub.cc）的空实现；此处以 MOCKER + invoke 覆盖该桩，使提交路径可控（成功/失败由
+ * g_submitEventExResult 控制），并由 TearDown 的 GlobalMockObject::verify() 回收，不影响其他 fixture。 */
+
+static drvError_t g_submitEventExResult = DRV_ERROR_NONE;
+static unsigned int g_submitEventExDevId = 0;
+static unsigned int g_submitEventExHostId = 0;
+static struct event_summary g_submitEventExEvent {};
+
+/* 与 exception_handle.cc 的自声明弱符号及 llt 桩签名一致，供 MOCKER 取址 */
+extern "C" drvError_t halEschedSubmitEventEx(unsigned int devId, unsigned int hostId, struct event_summary* event);
+
+static drvError_t StubSubmitEventEx(unsigned int devId, unsigned int hostId, struct event_summary* event)
+{
+    g_submitEventExDevId = devId;
+    g_submitEventExHostId = hostId;
+    if (event != nullptr) {
+        g_submitEventExEvent = *event;
+    }
+    return g_submitEventExResult;
+}
+
+static void ResetSubmitEventExStub()
+{
+    g_submitEventExResult = DRV_ERROR_NONE;
+    g_submitEventExDevId = 0;
+    g_submitEventExHostId = 0;
+    g_submitEventExEvent = {};
+}
 
 class HcommNotifyHostTest : public testing::Test {
 protected:
-    void SetUp() override {}
+    /* outBound 约束面向引用出参，hostPid/halGetHostID 的宿主参数均为指针，改用 invoke 桩解引用写值 */
+    static unsigned int g_queryHostPidValue;
+    static HcclResult g_queryHostPidRet;
+    static uint32_t g_getHostIdValue;
+    static drvError_t g_getHostIdRet;
+
+    static HcclResult
+    StubQueryHostPid(int pid, unsigned int* chipId, unsigned int* vfid, unsigned int* hostPid, unsigned int* cpType)
+    {
+        (void)pid;
+        (void)chipId;
+        (void)vfid;
+        (void)cpType;
+        if (hostPid != nullptr) {
+            *hostPid = g_queryHostPidValue;
+        }
+        return g_queryHostPidRet;
+    }
+
+    static drvError_t StubGetHostID(uint32_t* hostId)
+    {
+        if (hostId != nullptr) {
+            *hostId = g_getHostIdValue;
+        }
+        return g_getHostIdRet;
+    }
+
+    void SetUp() override
+    {
+        ResetSubmitEventExStub();
+        g_queryHostPidValue = 100;
+        g_queryHostPidRet = HCCL_SUCCESS;
+        g_getHostIdValue = 7;
+        g_getHostIdRet = DRV_ERROR_NONE;
+        MOCKER(HrtHalDrvQueryProcessHostPid)
+            .stubs()
+            .with(any(), any(), any(), any(), any())
+            .will(invoke(StubQueryHostPid));
+        MOCKER(halGetHostID).stubs().with(any()).will(invoke(StubGetHostID));
+        MOCKER(halEschedSubmitEventEx).stubs().with(any(), any(), any()).will(invoke(StubSubmitEventEx));
+    }
+
+    void TearDown() override
+    {
+        GlobalMockObject::verify();
+        ResetSubmitEventExStub(); /* 不让失败返回值残留到其他用例 */
+    }
+
+    static HcommEschedExceptionMsg MakeMsg()
+    {
+        HcommEschedExceptionMsg msg = {};
+        msg.thread = 0x12000000ULL;
+        msg.taskId = 7;
+        msg.retCode = 3;
+        msg.deviceId = 1;
+        return msg;
+    }
 };
+
+unsigned int HcommNotifyHostTest::g_queryHostPidValue = 100;
+HcclResult HcommNotifyHostTest::g_queryHostPidRet = HCCL_SUCCESS;
+uint32_t HcommNotifyHostTest::g_getHostIdValue = 7;
+drvError_t HcommNotifyHostTest::g_getHostIdRet = DRV_ERROR_NONE;
 
 TEST_F(HcommNotifyHostTest, NullMsgReturnsError)
 {
     /* msg=nullptr 在任何 HAL 状态下都在首行 CHK_PTR_NULL 拦截 */
     EXPECT_NE(HcommEschedNotifyHost(0, 0, nullptr), HCCL_SUCCESS);
+}
+
+TEST_F(HcommNotifyHostTest, QueryPidFailsReturnsDrvError)
+{
+    /* hostPid 查询失败（对应宿主进程未注册等场景）：返回 HCCL_E_DRV */
+    g_queryHostPidRet = HCCL_E_INTERNAL;
+    auto msg = MakeMsg();
+    EXPECT_EQ(HcommEschedNotifyHost(0, HCOMM_ESCHED_SUB_EVENT_EXCEPTION, &msg), HCCL_E_DRV);
+}
+
+TEST_F(HcommNotifyHostTest, HostPidZeroSkipsNotify)
+{
+    /* hostPid==0（host 侧业务进程不可寻址）：降级跳过，返回 NOT_SUPPORT */
+    g_queryHostPidValue = 0;
+    auto msg = MakeMsg();
+    EXPECT_EQ(HcommEschedNotifyHost(0, HCOMM_ESCHED_SUB_EVENT_EXCEPTION, &msg), HCCL_E_NOT_SUPPORT);
+}
+
+TEST_F(HcommNotifyHostTest, GetHostIdFailsReturnsInternal)
+{
+    /* halGetHostID 失败：返回 HCCL_E_INTERNAL，不触发投递 */
+    g_getHostIdRet = DRV_ERROR_INVALID_VALUE;
+    auto msg = MakeMsg();
+    EXPECT_EQ(HcommEschedNotifyHost(0, HCOMM_ESCHED_SUB_EVENT_EXCEPTION, &msg), HCCL_E_INTERNAL);
+}
+
+TEST_F(HcommNotifyHostTest, SubmitFailsReturnsDrvError)
+{
+    /* SubmitEventEx 投递失败：返回 HCCL_E_DRV */
+    g_submitEventExResult = DRV_ERROR_INVALID_VALUE;
+    auto msg = MakeMsg();
+    EXPECT_EQ(HcommEschedNotifyHost(2, HCOMM_ESCHED_SUB_EVENT_EXCEPTION, &msg), HCCL_E_DRV);
+}
+
+TEST_F(HcommNotifyHostTest, SuccessSubmitsEventWithContractFields)
+{
+    /* 成功路径：event_summary 契约字段（pid/组号/事件号/子事件/载荷）逐项校验 */
+    auto msg = MakeMsg();
+    EXPECT_EQ(HcommEschedNotifyHost(2, HCOMM_ESCHED_SUB_EVENT_EXCEPTION, &msg), HCCL_SUCCESS);
+
+    EXPECT_EQ(g_submitEventExDevId, 2U);
+    EXPECT_EQ(g_submitEventExHostId, 7U);
+    EXPECT_EQ(g_submitEventExEvent.pid, 100U);                          /* host 业务进程 pid，事件按此路由 */
+    EXPECT_EQ(g_submitEventExEvent.grp_id, HCOMM_ESCHED_HOST_GROUP_ID); /* 与 host CreateGrp 组号一致 */
+    EXPECT_EQ(g_submitEventExEvent.event_id, HCOMM_ESCHED_EVENT_ID);
+    EXPECT_EQ(g_submitEventExEvent.subevent_id, HCOMM_ESCHED_SUB_EVENT_EXCEPTION);
+    EXPECT_EQ(g_submitEventExEvent.msg_len, sizeof(HcommEschedExceptionMsg));
+    EXPECT_EQ(g_submitEventExEvent.msg, ReinterpretAs<char_t*>(&msg)); /* 载荷原样透传 */
 }

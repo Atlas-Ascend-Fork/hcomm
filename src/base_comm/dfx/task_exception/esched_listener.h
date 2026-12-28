@@ -19,7 +19,7 @@
 #include <vector>
 #include "hccl_types.h"
 #include "hcomm_exception.h"
-#include "esched_event_pub.h"
+#include "task_exception/inc/esched_event_pub.h"
 
 namespace hcomm {
 
@@ -64,6 +64,31 @@ public:
     HcclResult Deinit();
 
 private:
+    /**
+     * @brief 监听线程生命周期状态机（IDLE/RUNNING/STOPPED/CLOSED）。
+     * 状态迁移一览：
+     * - IDLE → RUNNING：StartListenerLocked 成功（首次 alloc）
+     * - RUNNING → IDLE：StartListenerLocked 创建线程失败，回滚预置的 RUNNING
+     *   （瞬态，随后由调用方迁移 CLOSED）
+     * - RUNNING → STOPPED：teardown 全设备归零，请求停机（线程见非 RUNNING 退出）
+     * - STOPPED → IDLE：StopAndReclaimLocked 回收线程后复位（下次 alloc 可重启）
+     * - IDLE → CLOSED：Register 前置弱符号缺失，或 StartListenerLocked 失败（调用方迁移）
+     * - RUNNING → CLOSED：waitEvent 通道级错误，或 ListenerLoop 入口符号缺失
+     *   （监听线程内以 CAS 原子迁移，不覆盖 Deinit 并发写入的状态）
+     * - RUNNING/STOPPED → CLOSED：Deinit 关闭监听器（CLOSED 兼作停机请求，
+     *   监听线程见非 RUNNING 自行退出）
+     *
+     * CLOSED 为终态，表示监听器不再拉起，成因有两种（esched 通道故障、Deinit 关闭），
+     * 可通过日志区分。进入 CLOSED 后，本进程内不再拉起：Register 返回 NOT_SUPPORT，
+     * alloc 不回收不重启（残留线程由 Deinit 兜底 join）。Deinit 遇 CLOSED 直接 join。
+     */
+    enum class ListenerState : int32_t {
+        IDLE = 0, /* 监听未启动（初始态或回收后），可拉起 */
+        RUNNING,  /* 监听线程运行中 */
+        STOPPED,  /* 监听线程已退出/待回收（teardown 停机），下次 alloc 回收后重启 */
+        CLOSED    /* 终态：监听器不再拉起（通道故障或 Deinit 关闭） */
+    };
+
     EschedEventListener() = default;
     ~EschedEventListener();
     EschedEventListener(const EschedEventListener&) = delete;
@@ -79,15 +104,20 @@ private:
     void HandleExceptionEvent(const HcommEschedExceptionMsg& msg); /* subevent=1：触发异常回调 */
     void HandleTearDownEvent(int32_t userDevId);                   /* subevent=0：device停止背景线程 */
     HcclResult StartListenerLocked();                              /* attach(hostId)+CreateGrp+Subscribe+起线程 */
-    void StopAndReclaimLocked();       /* join 已退出的监听线程并复位状态，允许重启 */
+    void StopAndReclaimLocked(); /* join 已退出的监听线程并复位 IDLE，允许重启（STOPPED 且线程 joinable） */
     bool AllDevicesIdleLocked() const; /* 所有已登记设备的线程句柄数均为 0 */
+    ListenerState GetState() const { return state_.load(std::memory_order_acquire); }
+    void SetState(ListenerState newState) { state_.store(newState, std::memory_order_release); }
+    /* 原子条件迁移（CAS）：仅当当前状态等于 expected 时迁移为 desired，否则不写——
+     * 供监听线程与 Deinit 做条件迁移，避免无锁的先读后写与对方写入交错覆盖 */
+    bool CasState(ListenerState expected, ListenerState desired)
+    {
+        return state_.compare_exchange_strong(expected, desired, std::memory_order_acq_rel, std::memory_order_acquire);
+    }
 
     std::mutex mutex_;
-    std::vector<CallbackEntry> callbacks_;     /* 回调列表 */
-    std::atomic<bool> listenerStarted_{false}; /* 表示线程启动过且没被回收 */
-    std::atomic<bool> deiniting_{false};       /* 表示单例对象已经进入析构状态 */
-    std::atomic<bool> running_{false};         /* 表示线程是否运行中 */
-    std::atomic<bool> eschedFatal_{false}; /* esched 通道故障标记：置位后不再拉起监听线程，Register 返回 NOT_SUPPORT */
+    std::vector<CallbackEntry> callbacks_;                  /* 回调列表 */
+    std::atomic<ListenerState> state_{ListenerState::IDLE}; /* 监听生命周期状态机 */
 
     uint32_t hostId_{0};
     std::thread listenerThread_;

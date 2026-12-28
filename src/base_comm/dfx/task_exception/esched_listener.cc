@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
@@ -19,7 +19,7 @@
 #include "device_thread_registry.h"
 #include "log.h"
 #include "securec.h"
-#include "esched_event_pub.h"
+#include "task_exception/inc/esched_event_pub.h"
 #include "common/dev_type_utils_pub.h"
 
 #ifdef __cplusplus
@@ -52,21 +52,20 @@ HcclResult EschedEventListener::Register(HcommExceptionCallback cb, void* userDa
         HCCL_RUN_WARNING("[EschedEventListener][%s] device generation not supported, register not supported", __func__);
         return HCCL_E_NOT_SUPPORT;
     }
-    /* 检测几个依赖的弱符号是否加载成功，若未成功则不继续注册，向上返回不支持 */
-    if (halEschedSubscribeEvent == nullptr || halEschedWaitEvent == nullptr || halGetHostID == nullptr) {
-        eschedFatal_ = true;
+    /* 检测几个依赖的弱符号是否加载成功，未成功则迁移 CLOSED 终态并向上返回不支持 */
+    bool symbolsUnavailable
+        = halEschedSubscribeEvent == nullptr || halEschedWaitEvent == nullptr || halGetHostID == nullptr;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (symbolsUnavailable) {
+        SetState(ListenerState::CLOSED);
         HCCL_RUN_WARNING("[EschedEventListener][%s] esched symbols unavailable, register not supported", __func__);
         return HCCL_E_NOT_SUPPORT;
     }
-    // eschedFatal_ 置位后注册失败返回 NOT_SUPPORT
-    CHK_PRT_RET(
-        eschedFatal_,
+    /* CLOSED 终态下注册失败返回 NOT_SUPPORT（通道此前已故障或监听器已关闭） */
+    if (GetState() == ListenerState::CLOSED) {
         HCCL_RUN_WARNING(
-            "[EschedEventListener][%s] esched channel unavailable or fatal, register not supported", __func__),
-        HCCL_E_NOT_SUPPORT);
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (deiniting_) {
-        return HCCL_SUCCESS;
+            "[EschedEventListener][%s] esched channel unavailable or closed, register not supported", __func__);
+        return HCCL_E_NOT_SUPPORT;
     }
     for (auto& entry : callbacks_) {
         if (entry.cb == cb) {
@@ -84,9 +83,6 @@ HcclResult EschedEventListener::Unregister(HcommExceptionCallback cb)
 {
     CHK_PTR_NULL(cb);
     std::lock_guard<std::mutex> lock(mutex_);
-    if (deiniting_) {
-        return HCCL_SUCCESS;
-    }
     size_t beforeSize = callbacks_.size();
     callbacks_.erase(
         std::remove_if(
@@ -108,15 +104,13 @@ void EschedEventListener::OnHostThreadAlloc(int32_t userDevId, uint32_t threadNu
         return;
     }
     std::lock_guard<std::mutex> lock(mutex_);
-    if (deiniting_) {
-        return;
-    }
-    if (!eschedFatal_) {
+    /* CLOSED 终态不回收不重启（残留线程由 Deinit 兜底 join），其余状态先回收再按需重启 */
+    if (GetState() != ListenerState::CLOSED) {
         StopAndReclaimLocked();
-        if (!listenerStarted_) {
+        if (GetState() == ListenerState::IDLE) {
             HcclResult startRet = StartListenerLocked();
             if (startRet != HCCL_SUCCESS) {
-                eschedFatal_ = true;
+                SetState(ListenerState::CLOSED);
                 HCCL_ERROR(
                     "[EschedEventListener][%s] start failed, ret[%d], esched channel fatal, no restart", __func__,
                     startRet);
@@ -183,16 +177,16 @@ HcclResult EschedEventListener::StartListenerLocked()
         return HCCL_E_DRV;
     }
 
-    running_ = true;
+    SetState(ListenerState::RUNNING);
     try {
         listenerThread_ = std::thread(&EschedEventListener::ListenerLoopWrapper);
     } catch (const std::exception& e) {
-        running_ = false;
+        /* 仅回滚预置状态，CLOSED 由调用方 startRet 失败分支迁移 */
+        SetState(ListenerState::IDLE);
         (void)hrtHalEschedDettachDevice(hostId_);
         HCCL_ERROR("[EschedEventListener][%s] create listener thread failed: %s", __func__, e.what());
         return HCCL_E_INTERNAL;
     }
-    listenerStarted_ = true;
     HCCL_INFO(
         "[EschedEventListener][%s] listener started, hostId[%u], grpId[%u]", __func__, hostId_,
         HCOMM_ESCHED_HOST_GROUP_ID);
@@ -201,9 +195,9 @@ HcclResult EschedEventListener::StartListenerLocked()
 
 void EschedEventListener::StopAndReclaimLocked()
 {
-    if (listenerStarted_ && !running_.load(std::memory_order_acquire) && listenerThread_.joinable()) {
+    if (GetState() == ListenerState::STOPPED && listenerThread_.joinable()) {
         listenerThread_.join();
-        listenerStarted_ = false;
+        SetState(ListenerState::IDLE);
         HCCL_INFO("[EschedEventListener][%s] listener thread reclaimed", __func__);
     }
 }
@@ -226,7 +220,10 @@ void EschedEventListener::HandleTearDownEvent(int32_t userDevId)
         HCCL_INFO("[EschedEventListener][%s] deviceId[%d] torn down, other devices still active", __func__, userDevId);
         return;
     }
-    running_ = false;
+    /* 全部设备归零：请求监听线程停机 */
+    if (GetState() == ListenerState::RUNNING) {
+        SetState(ListenerState::STOPPED);
+    }
     HCCL_INFO("[EschedEventListener][%s] all devices idle, stop listener", __func__);
 }
 
@@ -286,13 +283,13 @@ void EschedEventListener::ListenerLoop()
 
     if (halEschedWaitEvent == nullptr) {
         HCCL_ERROR("[EschedEventListener][%s] esched symbols unavailable, exit loop", __func__);
-        eschedFatal_ = true;
-        running_ = false;
+        /* 仅当仍为 RUNNING 才迁移 CLOSED：Deinit 已置 CLOSED 时不覆盖 */
+        (void)CasState(ListenerState::RUNNING, ListenerState::CLOSED);
         return;
     }
 
     bool dropLogged = false;
-    while (running_.load(std::memory_order_acquire)) {
+    while (GetState() == ListenerState::RUNNING) {
         struct event_info event = {};
         drvError_t ret
             = halEschedWaitEvent(hostId_, HCOMM_ESCHED_HOST_GROUP_ID, EVENT_THREAD_ID, WAIT_TIMEOUT_MS, &event);
@@ -329,12 +326,13 @@ void EschedEventListener::ListenerLoop()
             continue; /* 正常无事件超时，继续等 */
         } else {
             HCCL_ERROR("[EschedEventListener][%s] waitEvent error, ret[%d], exit loop", __func__, ret);
-            eschedFatal_ = true;
+            /* 以 CAS 迁移 CLOSED，避免无锁的先读后写覆盖 Deinit 写入的状态：
+             * Deinit 已置 CLOSED 时本迁移不生效，状态保持 CLOSED */
+            (void)CasState(ListenerState::RUNNING, ListenerState::CLOSED);
             break;
         }
     }
 
-    running_ = false;
     (void)hrtHalEschedDettachDevice(hostId_);
     HCCL_RUN_INFO("[EschedEventListener][%s] listener loop exit", __func__);
 }
@@ -343,19 +341,23 @@ HcclResult EschedEventListener::Deinit()
 {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!listenerStarted_) {
+        ListenerState cur = GetState();
+        if (cur == ListenerState::IDLE) {
             return HCCL_SUCCESS;
         }
-        deiniting_ = true;
-        running_ = false;
+        /* 置 CLOSED 兼作停机请求，监听线程见非 RUNNING 自行退出；已是 CLOSED 则无需迁移。
+         * 监听线程的 CasState(RUNNING→CLOSED) 不取锁，若此处直接 store 会与它交错，
+         * 故 RUNNING 入口以 CAS 迁移；迁移失败说明监听线程刚置 CLOSED，结果相同 */
+        if (cur == ListenerState::RUNNING) {
+            (void)CasState(ListenerState::RUNNING, ListenerState::CLOSED);
+        } else if (cur == ListenerState::STOPPED) {
+            SetState(ListenerState::CLOSED);
+        }
     }
 
     if (listenerThread_.joinable()) {
         listenerThread_.join();
     }
-    std::lock_guard<std::mutex> lock(mutex_);
-    listenerStarted_ = false;
-    deiniting_ = false;
     HCCL_INFO("[EschedEventListener][%s] deinit success", __func__);
     return HCCL_SUCCESS;
 }

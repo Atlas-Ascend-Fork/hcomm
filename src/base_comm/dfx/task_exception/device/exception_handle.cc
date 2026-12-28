@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
@@ -18,7 +18,7 @@
 #include "exception_callback_mgr.h"
 #include "exception_util.h"
 #include "ascend_hal.h"
-#include "esched_event_pub.h"
+#include "task_exception/device/esched_event_dev.h"
 #include "adapter_hal_pub.h"
 #include <unistd.h>
 

@@ -8,12 +8,6 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-set(src_list
-    exception_handle.cc
-    exception_callback_mgr.cc
-    hcomm_exception_execute_callback.cc
-)
-
 if(TARGET hcomm_base_obj)
     target_sources(hcomm_base_obj PRIVATE
         prof_utils.cc
@@ -25,14 +19,5 @@ if(TARGET hcomm_base_obj)
     )
 endif()
 
-if(TARGET base_comm_aicpu)
-    target_sources(base_comm_aicpu PRIVATE
-        ${src_list}
-    )
-    target_include_directories(base_comm_aicpu PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}
-    )
-endif()
-
 add_subdirectory(aicpu)
-add_subdirectory(esched_listener)
+add_subdirectory(task_exception)

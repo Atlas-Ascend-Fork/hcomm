@@ -9,7 +9,7 @@
  */
 
 #include "hcomm_exception.h"
-#include "exception_callback_mgr.h"
+#include "task_exception/device/exception_callback_mgr.h"
 #include "log.h"
 
 int32_t HcommExceptionRegisterCallback(HcommExceptionCallback cb, void* userData)

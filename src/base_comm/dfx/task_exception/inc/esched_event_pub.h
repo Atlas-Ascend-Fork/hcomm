@@ -12,7 +12,6 @@
 #define HCOMM_ESCHED_EVENT_PUB_H
 
 #include <stdint.h>
-#include "hccl_types.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -43,15 +42,6 @@ typedef struct tagHcommEschedExceptionMsg {
 #ifdef __cplusplus
 static_assert(sizeof(HcommEschedExceptionMsg) == 128, "esched event msg must be 128B aligned");
 #endif
-
-/*
- * device 侧经 halEschedSubmitEventEx 跨设备投递事件给 EschedEventListener 监听
- * param[in] devId       当前 device local id
- * param[in] subEventId  HCOMM_ESCHED_SUB_EVENT_EXCEPTION / HCOMM_ESCHED_SUB_EVENT_TEARDOWN
- * param[in] msg         事件载荷
- * return HCCL_SUCCESS 成功；HAL 扩展符号缺失或投递失败时返回错误码
- */
-HcclResult HcommEschedNotifyHost(uint32_t devId, uint32_t subEventId, HcommEschedExceptionMsg* msg);
 
 #ifdef __cplusplus
 }
