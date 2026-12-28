@@ -432,8 +432,7 @@ HcclResult RoceHostLocConnection::BuildSqContext(SqContext* context)
     if (dmaMode_ == QBUF_DMA_MODE_INDEP_UB) {
         const uint8_t mtuShift = static_cast<uint8_t>(localQpAttr.pathMtu - 1);
         const uint8_t dbCos = static_cast<uint8_t>(localQpAttr.vendorPrivInfo & 0xFF);
-        const uint8_t sgidIndex = static_cast<uint8_t>(
-            (localQpAttr.vendorPrivInfo & UB_QP_VENDOR_SGID_INDEX_MASK) >> UB_QP_VENDOR_SGID_INDEX_SHIFT);
+        const uint8_t sgidIndex = static_cast<uint8_t>(localQpAttr.gidIdx) & UB_DB_VENDOR_SGID_INDEX_MASK;
         auto& dbVendorSpecified = context->contextInfo.roceSq.dbVendorSpecified;
         dbVendorSpecified |= (static_cast<uint64_t>(mtuShift & UB_DB_VENDOR_FIELD_MASK) << UB_DB_VENDOR_MTUSHIFT_SHIFT);
         dbVendorSpecified |= (static_cast<uint64_t>(dbCos & UB_DB_VENDOR_FIELD_MASK) << UB_DB_VENDOR_COS_SHIFT);
@@ -503,8 +502,7 @@ std::vector<char> RoceHostLocConnection::GetSqUniqueId() const
     }
     const uint8_t mtuShift = static_cast<uint8_t>(localQpAttr.pathMtu - 1);
     const uint8_t dbCos = static_cast<uint8_t>(localQpAttr.vendorPrivInfo & 0xFF);
-    const uint8_t sgidIndex = static_cast<uint8_t>(
-        (localQpAttr.vendorPrivInfo & UB_QP_VENDOR_SGID_INDEX_MASK) >> UB_QP_VENDOR_SGID_INDEX_SHIFT);
+    const uint8_t sgidIndex = static_cast<uint8_t>(localQpAttr.gidIdx) & UB_DB_VENDOR_SGID_INDEX_MASK;
     uint64_t dbVendorSpecified = 0;
     dbVendorSpecified |= (static_cast<uint64_t>(mtuShift & UB_DB_VENDOR_FIELD_MASK) << UB_DB_VENDOR_MTUSHIFT_SHIFT);
     dbVendorSpecified |= (static_cast<uint64_t>(dbCos & UB_DB_VENDOR_FIELD_MASK) << UB_DB_VENDOR_COS_SHIFT);

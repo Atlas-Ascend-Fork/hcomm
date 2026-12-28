@@ -25,7 +25,8 @@ using namespace hcomm;
 
 static constexpr int TEST_PATH_MTU = 4;
 static constexpr uint64_t TEST_VENDOR_PRIV_INFO = 0xFEDCBA987654B215ULL;
-static constexpr uint64_t TEST_DB_VENDOR_SPECIFIED = 0x064C000005000000ULL;
+static constexpr uint32_t TEST_GID_IDX = 42;
+static constexpr uint64_t TEST_DB_VENDOR_SPECIFIED = 0x054C000005000000ULL;
 
 static uint32_t g_capturedQosTc = 0;
 static uint32_t g_capturedQosSl = 0;
@@ -43,6 +44,7 @@ static int GetTestQpAttr(void*, struct QpAttr* attr)
 {
     attr->pathMtu = TEST_PATH_MTU;
     attr->vendorPrivInfo = TEST_VENDOR_PRIV_INFO;
+    attr->gidIdx = TEST_GID_IDX;
     return 0;
 }
 
