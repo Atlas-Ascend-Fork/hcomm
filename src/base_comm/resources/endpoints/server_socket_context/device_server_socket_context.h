@@ -13,9 +13,7 @@
 
 #include <cstdint>
 #include <mutex>
-#include "port.h"
 #include "externalinput_pub.h"
-#include "hcomm_res_defs.h"
 #include "server_socket_context.h"
 
 namespace hcomm {
@@ -29,15 +27,30 @@ public:
     HcclResult ServerSocketListen(const uint32_t port) override;
     HcclResult ServerSocketStopListen(const uint32_t port) override;
     HcclResult ServerSocketGetListenPort(uint32_t* port) override;
+    HcclResult GetCommAddr(CommAddr& commAddr) const override
+    {
+        commAddr = commAddr_;
+        return HCCL_SUCCESS;
+    }
+    HcclResult GetLocType(EndpointLocType& locType) const override
+    {
+        locType = locType_;
+        return HCCL_SUCCESS;
+    }
+    HcclResult GetProtoType(Hccl::ConnectProtoType& protoType) const override
+    {
+        protoType = protoType_;
+        return HCCL_SUCCESS;
+    }
 
 private:
     HcclResult ServerSocketStopListenImpl(const uint32_t port);
     Hccl::ConnectProtoType protoType_;
-    uint32_t devPhyId_;       // 构造时从 endpointDesc_.loc.device.devPhyId 传入
-    EndpointLocType locType_; // 构造时传入，用于前置检查
-    std::mutex portMutex_;
+    EndpointLocType locType_;
+    CommAddr commAddr_;
+    mutable std::mutex portMutex_;
     uint32_t dynamicPort_{HCCL_INVALID_PORT};
-    CommAddr commAddr_; // 构造时从 endpointDesc.commAddr 传入，方法内经 CommAddrToIpAddress 转换
+    uint32_t devPhyId_;
 };
 
 } // namespace hcomm

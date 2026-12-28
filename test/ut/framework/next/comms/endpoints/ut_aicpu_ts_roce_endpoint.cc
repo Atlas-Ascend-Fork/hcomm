@@ -150,7 +150,7 @@ TEST_F(AicpuTsRoceEndpointTest, Ut_Init_WhenLocIsHost_Returns_NOT_SUPPORT)
     desc.commAddr.type = COMM_ADDR_TYPE_IP_V4;
 
     AicpuTsRoceEndpoint ep(desc);
-    EXPECT_EQ(ep.Init(), HCCL_E_NOT_SUPPORT);
+    EXPECT_EQ(ep.Init(nullptr), HCCL_E_NOT_SUPPORT);
 }
 
 TEST_F(AicpuTsRoceEndpointTest, Ut_AddListenSocketWhiteList_WhenEmpty_Returns_PARA)
@@ -273,7 +273,7 @@ TEST_F(AicpuTsRoceEndpointTest, Ut_CreateEndpoint_DeviceRoce_Returns_SUCCESS_Wit
     desc.commAddr.type = COMM_ADDR_TYPE_IP_V4;
     ASSERT_EQ(inet_pton(AF_INET, "10.10.10.30", &desc.commAddr.addr), 1);
     std::unique_ptr<Endpoint> ep;
-    ASSERT_EQ(Endpoint::CreateEndpoint(desc, ep), HCCL_SUCCESS);
+    ASSERT_EQ(Endpoint::CreateEndpoint(desc, nullptr, ep), HCCL_SUCCESS);
     ASSERT_NE(ep.get(), nullptr);
 }
 
@@ -346,9 +346,9 @@ TEST_F(AicpuTsRoceEndpointTest, Ut_TwoInitsSameDevicePhyId_ShareOneNetDevSlot)
 
     {
         AicpuTsRoceEndpoint ep1(desc);
-        ASSERT_EQ(ep1.Init(), HCCL_SUCCESS);
+        ASSERT_EQ(ep1.Init(nullptr), HCCL_SUCCESS);
         AicpuTsRoceEndpoint ep2(desc);
-        ASSERT_EQ(ep2.Init(), HCCL_SUCCESS);
+        ASSERT_EQ(ep2.Init(nullptr), HCCL_SUCCESS);
         auto& nd = AicpuTsRoceEndpoint::GetNetDevMap();
         ASSERT_EQ(nd.size(), 1U);
         ASSERT_EQ(nd.at(0U).refCount, 2U);
@@ -377,7 +377,7 @@ TEST_F(AicpuTsRoceEndpointTest, Ut_Init_DeviceRoce_WhenDepsMocked_Returns_SUCCES
     ASSERT_EQ(inet_pton(AF_INET, "10.10.10.50", &desc.commAddr.addr), 1);
 
     AicpuTsRoceEndpoint ep(desc);
-    ASSERT_EQ(ep.Init(), HCCL_SUCCESS);
+    ASSERT_EQ(ep.Init(nullptr), HCCL_SUCCESS);
 }
 
 TEST_F(AicpuTsRoceEndpointTest, Ut_Init_When_EndpointDescPhyIdMismatch_Expect_OverwriteWithDevicePhyId)
@@ -401,7 +401,7 @@ TEST_F(AicpuTsRoceEndpointTest, Ut_Init_When_EndpointDescPhyIdMismatch_Expect_Ov
     ASSERT_EQ(inet_pton(AF_INET, "10.10.10.50", &desc.commAddr.addr), 1);
 
     AicpuTsRoceEndpoint ep(desc);
-    ASSERT_EQ(ep.Init(), HCCL_SUCCESS);
+    ASSERT_EQ(ep.Init(nullptr), HCCL_SUCCESS);
     EXPECT_EQ(ep.GetEndpointDesc().loc.device.devPhyId, devicePhyId);
 }
 
@@ -437,7 +437,7 @@ TEST_F(AicpuTsRoceEndpointTest, Ut_ServerSocketListen_WhenNoExistingSocket_Inser
     desc.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
     desc.commAddr.type = COMM_ADDR_TYPE_IP_V4;
     AicpuTsRoceEndpoint ep(desc);
-    ASSERT_EQ(ep.Init(), HCCL_SUCCESS);
+    ASSERT_EQ(ep.Init(nullptr), HCCL_SUCCESS);
 
     ASSERT_NE(ep.GetServerSocketContext(), nullptr);
     ASSERT_EQ(ep.GetServerSocketContext()->ServerSocketListen(16666U), HCCL_SUCCESS);
@@ -476,4 +476,19 @@ TEST_F(AicpuTsRoceEndpointTest, Ut_AcceptDataSocket_WhenListenPresent_Returns_SU
     std::shared_ptr<hccl::HcclSocket> out;
     ASSERT_EQ(ctx.AcceptDataSocket(18888U, "ut_tag", out, 0U), HCCL_SUCCESS);
     ASSERT_NE(out.get(), nullptr);
+}
+
+TEST_F(AicpuTsRoceEndpointTest, Ut_Init_WhenConfigHasCtrlPlaneAddr_Returns_NOT_SUPPORT)
+{
+    EndpointDesc desc{};
+    desc.protocol = COMM_PROTOCOL_ROCE;
+    desc.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    desc.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    ASSERT_EQ(inet_pton(AF_INET, "10.10.10.60", &desc.commAddr.addr), 1);
+
+    AicpuTsRoceEndpoint ep(desc);
+    HcommEndpointConfigData cfg{};
+    cfg.ctrlPlaneAddr.type = COMM_ADDR_TYPE_IP_V4;
+    cfg.ctrlPlaneAddr.addr = Hccl::IpAddress("192.168.10.60").GetBinaryAddress().addr;
+    EXPECT_EQ(ep.Init(&cfg), HCCL_E_NOT_SUPPORT);
 }

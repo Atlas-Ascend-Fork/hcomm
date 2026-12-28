@@ -329,6 +329,35 @@ TEST_F(ServerSocketContextTest, Ut_AicpuTsHccsGetListenPort_When_InheritBaseDefa
     EXPECT_EQ(ctx.ServerSocketGetListenPort(&port), HCCL_E_NOT_SUPPORT);
 }
 
+TEST_F(ServerSocketContextTest, Ut_HostGetCommAddr_When_CalledViaBase_Expect_AddrSnapshot)
+{
+    EndpointDesc desc = MakeHostRoceDesc();
+    HostServerSocketContext ctx(Hccl::ConnectProtoType::RDMA, desc.commAddr);
+    ServerSocketContext* base = &ctx;
+    CommAddr commAddr{};
+    ASSERT_EQ(base->GetCommAddr(commAddr), HCCL_SUCCESS);
+    EXPECT_EQ(commAddr.type, desc.commAddr.type);
+    EXPECT_EQ(commAddr.addr.s_addr, desc.commAddr.addr.s_addr);
+}
+
+TEST_F(ServerSocketContextTest, Ut_DeviceGetCommAddr_When_CalledViaBase_Expect_AddrSnapshot)
+{
+    EndpointDesc desc = MakeDeviceUbDesc();
+    DeviceServerSocketContext ctx(Hccl::ConnectProtoType::UB, 0U, ENDPOINT_LOC_TYPE_DEVICE, desc.commAddr);
+    ServerSocketContext* base = &ctx;
+    CommAddr commAddr{};
+    ASSERT_EQ(base->GetCommAddr(commAddr), HCCL_SUCCESS);
+    EXPECT_EQ(commAddr.type, desc.commAddr.type);
+    EXPECT_EQ(commAddr.addr.s_addr, desc.commAddr.addr.s_addr);
+}
+
+TEST_F(ServerSocketContextTest, Ut_AicpuTsRoceGetCommAddr_When_InheritBaseDefault_Expect_NotSupport)
+{
+    AicpuTsRoceServerSocketContext ctx(nullptr, 0U);
+    CommAddr commAddr{};
+    EXPECT_EQ(ctx.GetCommAddr(commAddr), HCCL_E_NOT_SUPPORT);
+}
+
 // ==================== AicpuTsRoceServerSocketContext（HcclSocket 自管理路径）覆盖率补充 ====================
 // HcclSocket(netDevCtx, port) 构造仅存指针不 deref，netDev 传假非空指针即可走 CreateListenSocketLocked 全路径
 // （Init 内 CHK_PTR_NULL(netDevCtx_) 是 nullptr 返回 E_PTR 的来源）；Init/Listen/GetLocalPort/Accept/AddWhiteList

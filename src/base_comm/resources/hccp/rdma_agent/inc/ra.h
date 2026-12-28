@@ -142,7 +142,7 @@ struct RaRdmaHandle {
     uint64_t sensorHandle;
     uint64_t qpCnt; // record the number of ra_qp_create_with_attrs function calls
     bool enabled2mbLite;
-    uint8_t gid[HCCP_GID_RAW_LEN];
+    union HccpGid gid;
     uint64_t notifyVa;
     uint64_t notifySize;
     struct RaListHead typicalLiteCqList;

@@ -95,7 +95,7 @@ protected:
         epDesc.commAddr.addr = localIp.GetBinaryAddress().addr;
         epDesc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
         endpoint = std::make_unique<CpuUrmaEndpoint>(epDesc);
-        endpoint->Init();
+        endpoint->Init(nullptr);
         endpointHandle = static_cast<EndpointHandle>(endpoint.get());
 
         channelDesc.remoteEndpoint = epDesc;

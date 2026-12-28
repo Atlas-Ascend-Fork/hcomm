@@ -20,6 +20,7 @@
 /* 跨域共享的基础设施函数 */
 HcclResult RefreshEndpointContext(const EndpointDesc& endpointDesc);
 HcclResult RefreshCommEngineContext(CommEngine engine);
+bool IsEndpointCtrlPlaneSeparated(EndpointHandle endpointHandle);
 
 namespace Hccl {
 

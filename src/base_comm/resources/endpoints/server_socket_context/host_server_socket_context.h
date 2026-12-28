@@ -13,14 +13,10 @@
 
 #include <cstdint>
 #include <mutex>
-#include "port.h"
-#include "hcomm_res_defs.h"
 #include "externalinput_pub.h"
 #include "server_socket_context.h"
 
 namespace hcomm {
-
-// ---- ServerSocketMgr 路径（原基类公共成员 protoType_/portMutex_/dynamicPort_ 下放至子类）----
 
 // HOST 侧 Endpoint 使用：devPhyId 经 hrtGetDevice + hrtGetDevicePhyIdByIndex 获取，NicType=HOST_NIC_TYPE
 class HostServerSocketContext : public ServerSocketContext {
@@ -30,14 +26,29 @@ public:
     HcclResult ServerSocketListen(const uint32_t port) override;
     HcclResult ServerSocketStopListen(const uint32_t port) override;
     HcclResult ServerSocketGetListenPort(uint32_t* port) override;
+    HcclResult GetCommAddr(CommAddr& commAddr) const override
+    {
+        commAddr = commAddr_;
+        return HCCL_SUCCESS;
+    }
+    HcclResult GetLocType(EndpointLocType& locType) const override
+    {
+        locType = locType_;
+        return HCCL_SUCCESS;
+    }
+    HcclResult GetProtoType(Hccl::ConnectProtoType& protoType) const override
+    {
+        protoType = protoType_;
+        return HCCL_SUCCESS;
+    }
 
 private:
     HcclResult ServerSocketStopListenImpl(const uint32_t port);
-    // devPhyId 在每个方法内部调 hrtGetDevice + hrtGetDevicePhyIdByIndex 获取
     Hccl::ConnectProtoType protoType_;
-    std::mutex portMutex_;
+    EndpointLocType locType_;
+    CommAddr commAddr_;
+    mutable std::mutex portMutex_;
     uint32_t dynamicPort_{HCCL_INVALID_PORT};
-    CommAddr commAddr_; // 构造时从 endpointDesc.commAddr 传入，方法内经 CommAddrToIpAddress 转换
 };
 
 } // namespace hcomm

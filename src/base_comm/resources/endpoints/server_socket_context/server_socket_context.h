@@ -13,16 +13,15 @@
 
 #include <cstdint>
 #include "port.h"
+#include "hcomm_res_defs.h"
 
 namespace hcomm {
 
 /**
- * @note 职责：封装 ServerSocketListen/ServerSocketStopListen/ServerSocketGetListenPort 的纯虚接口。
- *       接口形态与迁移前 Endpoint 基类一致：仅传入 port，不传 ipAddr；Listen 纯虚；
- *       StopListen/GetListenPort 虚默认返回 HCCL_E_NOT_SUPPORT（迁移前未覆写的子类继承此行为，
- *       基类默认实现不检查入参）。基类不持有数据成员：需要按地址监听的子类（Host/Device）自行持有
- *       commAddr（构造时从 endpointDesc.commAddr 传入），方法内经 CommAddrToIpAddress 转换为
- *       IpAddress 使用（与迁移前一致）；不使用地址的子类不持有。
+ * @note 职责：封装 ServerSocketListen/ServerSocketStopListen/ServerSocketGetListenPort 的纯虚接口，
+ *       以及控制面地址/locType/protoType 查询接口（基类默认返回 NOT_SUPPORT）。
+ *       需要按地址监听的子类（Host/Device）自行持有 commAddr/locType/protoType，
+ *       构造时赋值、构造后只读，方法内经 CommAddrToIpAddress 转换为 IpAddress 使用。
  */
 class ServerSocketContext {
 public:
@@ -31,6 +30,13 @@ public:
     virtual HcclResult ServerSocketListen(uint32_t port) = 0;
     virtual HcclResult ServerSocketStopListen([[maybe_unused]] uint32_t port) { return HCCL_E_NOT_SUPPORT; }
     virtual HcclResult ServerSocketGetListenPort([[maybe_unused]] uint32_t* port) { return HCCL_E_NOT_SUPPORT; }
+
+    virtual HcclResult GetCommAddr([[maybe_unused]] CommAddr& commAddr) const { return HCCL_E_NOT_SUPPORT; }
+    virtual HcclResult GetLocType([[maybe_unused]] EndpointLocType& locType) const { return HCCL_E_NOT_SUPPORT; }
+    virtual HcclResult GetProtoType([[maybe_unused]] Hccl::ConnectProtoType& protoType) const
+    {
+        return HCCL_E_NOT_SUPPORT;
+    }
 };
 
 } // namespace hcomm

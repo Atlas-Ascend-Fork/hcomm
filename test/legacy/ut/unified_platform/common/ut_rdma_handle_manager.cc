@@ -431,3 +431,195 @@ TEST_F(RdmaHandleManagerTest, uboe_query_rejects_null_ctx_handle)
     EXPECT_EQ(mgr.activeHandles_.count(nullptr), 0U);
     EXPECT_TRUE(mgr.uboeIpv4EidMap.empty());
 }
+
+// ===================== GetByGidInfo / CreateByGidInfo（GID 独立键空间） =====================
+
+namespace {
+constexpr const char* GID_TEST_DESC = "hca0:3";
+
+HcclResult StubHrtRaRdmaInitByGidOk(HrtNetworkMode, u32, const std::string&, RdmaHandle& handle)
+{
+    handle = reinterpret_cast<void*>(0x6D000001);
+    return HCCL_SUCCESS;
+}
+
+HcclResult StubHrtRaRdmaInitByGidFail(HrtNetworkMode, u32, const std::string&, RdmaHandle& handle)
+{
+    handle = nullptr;
+    return HCCL_E_INTERNAL;
+}
+
+HcclResult StubHrtRaRdmaInitByGidNullHandle(HrtNetworkMode, u32, const std::string&, RdmaHandle& handle)
+{
+    handle = nullptr;
+    return HCCL_SUCCESS;
+}
+
+void ClearGidCache(RdmaHandleManager& mgr, u32 devPhyId)
+{
+    if (devPhyId < mgr.rdmaGidInfoHandleMap.size()) {
+        for (auto& protoMap : mgr.rdmaGidInfoHandleMap[devPhyId]) {
+            protoMap.clear();
+        }
+    }
+    mgr.netWorkModeMap.clear();
+    mgr.tokenInfoMap.clear();
+    mgr.activeHandles_.clear();
+}
+} // namespace
+
+TEST_F(RdmaHandleManagerTest, get_by_gid_creates_handle_on_miss_and_reuses_on_hit)
+{
+    const u32 devPhyId = 31;
+    auto& mgr = RdmaHandleManager::GetInstance();
+    ClearGidCache(mgr, devPhyId);
+
+    MOCKER(HrtRaRdmaInitByGidInfo, HcclResult(HrtNetworkMode, u32, const std::string&, RdmaHandle&))
+        .expects(exactly(1))
+        .will(invoke(StubHrtRaRdmaInitByGidOk));
+
+    RdmaHandle handle = nullptr;
+    EXPECT_EQ(
+        mgr.GetByGidInfo(devPhyId, LinkProtoType::RDMA, GID_TEST_DESC, PortDeploymentType::HOST_NET, handle),
+        HCCL_SUCCESS);
+    EXPECT_NE(handle, nullptr);
+    EXPECT_EQ(mgr.rdmaGidInfoHandleMap[devPhyId][LinkProtoType::RDMA].count(GID_TEST_DESC), 1U);
+
+    RdmaHandle handle2 = nullptr;
+    EXPECT_EQ(
+        mgr.GetByGidInfo(devPhyId, LinkProtoType::RDMA, GID_TEST_DESC, PortDeploymentType::HOST_NET, handle2),
+        HCCL_SUCCESS);
+    EXPECT_EQ(handle, handle2);
+
+    ClearGidCache(mgr, devPhyId);
+}
+
+TEST_F(RdmaHandleManagerTest, get_by_gid_passes_raw_gid_desc_to_adapter)
+{
+    const u32 devPhyId = 32;
+    auto& mgr = RdmaHandleManager::GetInstance();
+    ClearGidCache(mgr, devPhyId);
+
+    MOCKER(HrtRaRdmaInitByGidInfo, HcclResult(HrtNetworkMode, u32, const std::string&, RdmaHandle&))
+        .expects(exactly(1))
+        .will(invoke(StubHrtRaRdmaInitByGidFail));
+
+    RdmaHandle handle = reinterpret_cast<void*>(0x1);
+    EXPECT_EQ(
+        mgr.GetByGidInfo(devPhyId, LinkProtoType::RDMA, "hca0", PortDeploymentType::HOST_NET, handle), HCCL_E_INTERNAL);
+    EXPECT_EQ(handle, nullptr);
+    EXPECT_TRUE(mgr.rdmaGidInfoHandleMap[devPhyId][LinkProtoType::RDMA].empty());
+
+    ClearGidCache(mgr, devPhyId);
+}
+
+TEST_F(RdmaHandleManagerTest, get_by_gid_rejects_non_rdma_protocol)
+{
+    const u32 devPhyId = 33;
+    auto& mgr = RdmaHandleManager::GetInstance();
+    ClearGidCache(mgr, devPhyId);
+
+    MOCKER(HrtRaRdmaInitByGidInfo, HcclResult(HrtNetworkMode, u32, const std::string&, RdmaHandle&)).expects(never());
+
+    RdmaHandle handle = nullptr;
+    EXPECT_EQ(
+        mgr.GetByGidInfo(devPhyId, LinkProtoType::HCCS_PCIE, GID_TEST_DESC, PortDeploymentType::HOST_NET, handle),
+        HCCL_E_NOT_SUPPORT);
+
+    ClearGidCache(mgr, devPhyId);
+}
+
+TEST_F(RdmaHandleManagerTest, get_by_gid_rejects_invalid_dev_phy_id)
+{
+    auto& mgr = RdmaHandleManager::GetInstance();
+    const u32 invalidDevPhyId = static_cast<u32>(mgr.rdmaGidInfoHandleMap.size()) + 1U;
+
+    MOCKER(HrtRaRdmaInitByGidInfo, HcclResult(HrtNetworkMode, u32, const std::string&, RdmaHandle&)).expects(never());
+
+    RdmaHandle handle = nullptr;
+    EXPECT_EQ(
+        mgr.GetByGidInfo(invalidDevPhyId, LinkProtoType::RDMA, GID_TEST_DESC, PortDeploymentType::HOST_NET, handle),
+        HCCL_E_PARA);
+    EXPECT_EQ(handle, nullptr);
+}
+
+TEST_F(RdmaHandleManagerTest, get_by_gid_propagates_init_failure)
+{
+    const u32 devPhyId = 34;
+    auto& mgr = RdmaHandleManager::GetInstance();
+    ClearGidCache(mgr, devPhyId);
+
+    MOCKER(HrtRaRdmaInitByGidInfo, HcclResult(HrtNetworkMode, u32, const std::string&, RdmaHandle&))
+        .expects(exactly(1))
+        .will(invoke(StubHrtRaRdmaInitByGidFail));
+
+    RdmaHandle handle = reinterpret_cast<void*>(0x2);
+    EXPECT_EQ(
+        mgr.GetByGidInfo(devPhyId, LinkProtoType::RDMA, GID_TEST_DESC, PortDeploymentType::HOST_NET, handle),
+        HCCL_E_INTERNAL);
+    EXPECT_EQ(handle, nullptr); // CreateByGidInfo 入口先置空出参，失败路径不再回填
+    EXPECT_TRUE(mgr.rdmaGidInfoHandleMap[devPhyId][LinkProtoType::RDMA].empty());
+
+    ClearGidCache(mgr, devPhyId);
+}
+
+TEST_F(RdmaHandleManagerTest, get_by_gid_rejects_non_host_net_deploy_type)
+{
+    const u32 devPhyId = 35;
+    auto& mgr = RdmaHandleManager::GetInstance();
+    ClearGidCache(mgr, devPhyId);
+
+    MOCKER(HrtRaRdmaInitByGidInfo, HcclResult(HrtNetworkMode, u32, const std::string&, RdmaHandle&)).expects(never());
+
+    RdmaHandle handle = nullptr;
+    EXPECT_EQ(
+        mgr.GetByGidInfo(devPhyId, LinkProtoType::RDMA, GID_TEST_DESC, PortDeploymentType::DEV_NET, handle),
+        HCCL_E_NOT_SUPPORT);
+
+    ClearGidCache(mgr, devPhyId);
+}
+
+TEST_F(RdmaHandleManagerTest, get_by_gid_rejects_null_handle_on_success)
+{
+    const u32 devPhyId = 36;
+    auto& mgr = RdmaHandleManager::GetInstance();
+    ClearGidCache(mgr, devPhyId);
+
+    MOCKER(HrtRaRdmaInitByGidInfo, HcclResult(HrtNetworkMode, u32, const std::string&, RdmaHandle&))
+        .expects(exactly(1))
+        .will(invoke(StubHrtRaRdmaInitByGidNullHandle));
+
+    RdmaHandle handle = reinterpret_cast<void*>(0x3);
+    EXPECT_EQ(
+        mgr.GetByGidInfo(devPhyId, LinkProtoType::RDMA, GID_TEST_DESC, PortDeploymentType::HOST_NET, handle),
+        HCCL_E_PTR);
+    EXPECT_EQ(handle, nullptr);
+    EXPECT_TRUE(mgr.rdmaGidInfoHandleMap[devPhyId][LinkProtoType::RDMA].empty());
+
+    ClearGidCache(mgr, devPhyId);
+}
+
+// DestroyGidHandles：清理 GID 独立键空间，对 RDMA 句柄执行反初始化与 token 销毁
+TEST_F(RdmaHandleManagerTest, destroy_gid_handles_clears_gid_handle_map)
+{
+    const u32 devPhyId = 37;
+    auto& mgr = RdmaHandleManager::GetInstance();
+    ClearGidCache(mgr, devPhyId);
+
+    MOCKER(HrtRaRdmaInitByGidInfo, HcclResult(HrtNetworkMode, u32, const std::string&, RdmaHandle&))
+        .stubs()
+        .will(invoke(StubHrtRaRdmaInitByGidOk));
+    MOCKER(HrtRaRdmaDeInit, void(RdmaHandle, HrtNetworkMode)).stubs();
+
+    RdmaHandle handle = nullptr;
+    ASSERT_EQ(
+        mgr.GetByGidInfo(devPhyId, LinkProtoType::RDMA, GID_TEST_DESC, PortDeploymentType::HOST_NET, handle),
+        HCCL_SUCCESS);
+    ASSERT_NE(handle, nullptr);
+    ASSERT_EQ(mgr.rdmaGidInfoHandleMap[devPhyId][LinkProtoType::RDMA].count(GID_TEST_DESC), 1U);
+
+    mgr.DestroyGidHandles();
+    EXPECT_TRUE(mgr.rdmaGidInfoHandleMap.empty());
+
+    ClearGidCache(mgr, devPhyId);
+}

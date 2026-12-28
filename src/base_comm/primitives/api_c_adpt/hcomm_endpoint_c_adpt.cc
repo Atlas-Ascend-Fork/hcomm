@@ -17,6 +17,7 @@
 #include "hcomm_c_adpt_common.h"
 #include "log.h"
 #include "endpoint.h"
+#include "endpoint_config.h"
 #include "endpoint_monitor.h"
 #include "param_check_pub.h"
 #include "exception_handler.h"
@@ -148,7 +149,7 @@ HcclResult GetDeviceNicAddrs(int32_t userDevId, uint32_t devicePhyId, std::vecto
     return HCCL_SUCCESS;
 }
 
-HcclResult ValidateEndpointDesc(const EndpointDesc* endpoint, const EndpointHandle* endpointHandle)
+HcclResult CheckEndpointDesc(const EndpointDesc* endpoint, const EndpointHandle* endpointHandle)
 {
     CHK_PTR_NULL(endpoint);
     CHK_PTR_NULL(endpointHandle);
@@ -234,17 +235,18 @@ HcommResult CreatePluginEndpointHolder(
     return HCCL_SUCCESS;
 }
 
-HcclResult CreateBuiltinEndpoint(const EndpointDesc* endpoint, EndpointHandle* endpointHandle)
+HcclResult
+CreateBuiltinEndpoint(const EndpointDesc* endpoint, const HcommEndpointConfigData* cfg, EndpointHandle* endpointHandle)
 {
     CHK_RET(RefreshEndpointContext(*endpoint));
     std::unique_ptr<Endpoint> endpointPtr = nullptr;
-    HcclResult ret = Endpoint::CreateEndpoint(*endpoint, endpointPtr);
+    HcclResult ret = Endpoint::CreateEndpoint(*endpoint, cfg, endpointPtr);
     if (ret != HCCL_SUCCESS) {
         HCCL_ERROR("call Endpoint::CreateEndpoint failed");
         return ret;
     }
     CHK_PTR_NULL(endpointPtr);
-    ret = endpointPtr->Init();
+    ret = endpointPtr->Init(cfg);
     if (ret != HCCL_SUCCESS) {
         HCCL_ERROR("call endpointPtr->Init failed");
         return ret;
@@ -408,10 +410,32 @@ HcommResult HcommEndpointGet(EndpointHandle endpointHandle, void** endpoint) // 
     return HCCL_SUCCESS;
 }
 
+bool IsEndpointCtrlPlaneSeparated(EndpointHandle endpointHandle)
+{
+    void* endpointRaw = nullptr;
+    if (static_cast<HcclResult>(HcommEndpointGet(endpointHandle, &endpointRaw)) != HCCL_SUCCESS
+        || endpointRaw == nullptr) {
+        return false;
+    }
+    auto* endpoint = static_cast<Endpoint*>(endpointRaw);
+    const ServerSocketContext* serverSocketContext = endpoint->GetServerSocketContext();
+    if (serverSocketContext == nullptr) {
+        return false;
+    }
+    CommAddr ctrlPlaneAddr{};
+    if (serverSocketContext->GetCommAddr(ctrlPlaneAddr) != HCCL_SUCCESS) {
+        return false;
+    }
+    if (ctrlPlaneAddr.type != COMM_ADDR_TYPE_IP_V4 && ctrlPlaneAddr.type != COMM_ADDR_TYPE_IP_V6) {
+        return false;
+    }
+    return !(ctrlPlaneAddr == endpoint->GetEndpointDesc().commAddr);
+}
+
 HcommResult HcommEndpointCreate(const EndpointDesc* endpoint, EndpointHandle* endpointHandle)
 {
     EXCEPTION_HANDLE_BEGIN
-    CHK_RET(ValidateEndpointDesc(endpoint, endpointHandle));
+    CHK_RET(CheckEndpointDesc(endpoint, endpointHandle));
     if (endpoint->loc.locType == ENDPOINT_LOC_TYPE_HOST) {
         const NicPluginEntry* pluginEntry = FindHostNicPlugin(endpoint->protocol);
         if (pluginEntry != nullptr) {
@@ -419,9 +443,36 @@ HcommResult HcommEndpointCreate(const EndpointDesc* endpoint, EndpointHandle* en
         }
     }
     (void)HcommResMgrInit();
-    CHK_RET(CreateBuiltinEndpoint(endpoint, endpointHandle));
+    CHK_RET(CreateBuiltinEndpoint(endpoint, nullptr, endpointHandle));
     BaseCommMgr::RegisterDeviceResetCallback();
     BaseCommMgr::RegisterDeviceRefreshCallback();
+    EXCEPTION_HANDLE_END
+    return HCCL_SUCCESS;
+}
+
+HcommResult
+HcommEndpointCreateWithConfig(const EndpointDesc* endpoint, HcommEndpointConfig config, EndpointHandle* endpointHandle)
+{
+    if (config == nullptr) {
+        HCCL_INFO("[%s] config is nullptr, back to HcommEndpointCreate", __func__);
+        return HcommEndpointCreate(endpoint, endpointHandle);
+    }
+
+    EXCEPTION_HANDLE_BEGIN
+    CHK_RET(CheckEndpointDesc(endpoint, endpointHandle));
+    auto* cfg = static_cast<hcomm::HcommEndpointConfigData*>(config);
+    CHK_PTR_NULL(cfg);
+    if (cfg->ctrlPlaneAddr.type == COMM_ADDR_TYPE_RESERVED) {
+        HCCL_ERROR("[%s] ctrl plane addr is not configured in config[%p].", __func__, config);
+        return HCCL_E_PARA;
+    }
+
+    (void)HcommResMgrInit();
+    CHK_RET(CreateBuiltinEndpoint(endpoint, cfg, endpointHandle));
+
+    BaseCommMgr::RegisterDeviceResetCallback();
+    BaseCommMgr::RegisterDeviceRefreshCallback();
+    HCCL_RUN_INFO("[%s] success. endpointHandle[%p].", __func__, *endpointHandle);
     EXCEPTION_HANDLE_END
     return HCCL_SUCCESS;
 }

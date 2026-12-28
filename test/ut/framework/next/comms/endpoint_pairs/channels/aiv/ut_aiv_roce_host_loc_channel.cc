@@ -80,7 +80,7 @@ protected:
         endpointDesc.commAddr.addr = localIp.GetBinaryAddress().addr;
         endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
         endpoint = std::make_unique<CpuRoceEndpoint>(endpointDesc);
-        endpoint->Init();
+        endpoint->Init(nullptr);
         endpointHandle = static_cast<EndpointHandle>(endpoint.get());
 
         EndpointDesc endpointDesc2;

@@ -16,6 +16,7 @@
 #include "hccl/hccl_res.h"
 #include "hccl/hccl_types.h"
 #include "hcomm_res_defs.h"
+#include "comm_address.h"
 #include <string>
 #include "i_channel_entity.h"
 #include "mem_device_pub.h"
@@ -103,15 +104,16 @@ struct ChannelTraits {
 
 /**
  * @brief 本端：本端端点信息与本端侧的建链、传输资源。
- * @note 端点字段与 ChannelRemote 同构（ep/ip），epPtr/devicePhyId 为本端独有；
+ * @note 端点字段与 ChannelRemote 同构（ep/ctrlPlaneAddr/dataPlaneAddr），epPtr/devicePhyId 为本端独有；
  * socket/notify/rdma 等建链与传输资源均由本端持有。
  */
 struct ChannelLocal {
     // ---- 本端端点 ----
-    Endpoint* epPtr{nullptr};            // 本端 Endpoint 对象（endpointHandle 下转）
-    EndpointDesc ep{};                   // 本端端点描述
-    uint32_t devicePhyId{0};             // 本端设备物理 ID
-    Hccl::IpAddress ip{};                // 本端建链地址（IP 或 EID）
+    Endpoint* epPtr{nullptr};        // 本端 Endpoint 对象（endpointHandle 下转）
+    EndpointDesc ep{};               // 本端端点描述
+    uint32_t devicePhyId{0};         // 本端设备物理 ID
+    Hccl::IpAddress ctrlPlaneAddr{}; // 本端建链地址（IP 或 EID）
+    CommAddress dataPlaneAddr{};
     std::vector<uint16_t> srcPortBuf_{}; // 本端源端口号深拷贝，防止调用方释放后悬空
 
     // ---- 本端建链与 socket 持有 ----
@@ -156,11 +158,13 @@ struct RemoteMemCache {
 
 /**
  * @brief 对端：channel 持有的对端端点描述、建链地址与对端内存在本端的缓存。
- * @note 端点字段与 ChannelLocal 同构：local_.ep ↔ ep、local_.ip ↔ ip。
+ * @note 端点字段与 ChannelLocal 同构：local_.ep ↔ ep、local_.ctrlPlaneAddr ↔ ctrlPlaneAddr、
+ *       local_.dataPlaneAddr ↔ dataPlaneAddr。
  */
 struct ChannelRemote {
-    EndpointDesc ep{};         // 对端 Endpoint 描述
-    Hccl::IpAddress ip{};      // 对端建链地址（IP 或 EID）
+    EndpointDesc ep{};               // 对端 Endpoint 描述
+    Hccl::IpAddress ctrlPlaneAddr{}; // 对端建链地址（IP 或 EID）
+    CommAddress dataPlaneAddr{};
     RemoteMemCache memCache{}; // 对端用户内存缓存（GetRemoteMems 出参；自带锁与复合临界区契约）
 };
 
@@ -171,7 +175,7 @@ struct ChannelRemote {
  */
 class Channel {
 public:
-    Channel() {};
+    Channel() = default;
     virtual ~Channel();
 
     // 禁拷贝（避免切片/资源重复释放等）
@@ -251,7 +255,9 @@ protected:
 
     HcclResult CollectLocalRmaBuffers(std::vector<Hccl::LocalRmaBuffer*>& bufferVec);
 
-    HcclResult GetEndpointIp(const EndpointDesc& ep, Hccl::IpAddress& ip);
+    HcclResult GetLocalCtrlPlaneAddr(Hccl::IpAddress& ip);
+    HcclResult GetRemoteCtrlPlaneAddr(Hccl::IpAddress& ip);
+    HcclResult GetDataPlaneAddr(const EndpointDesc& ep, CommAddress& addr);
     HcclResult GetFirstIpByPhyId(uint32_t devicePhyId, uint32_t superDevId, Hccl::IpAddress& ip) const;
 
     SocketBuildMode GetSocketBuildMode() const { return traits_.socketBuildMode; }

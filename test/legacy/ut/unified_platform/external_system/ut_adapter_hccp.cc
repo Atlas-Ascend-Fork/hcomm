@@ -15,6 +15,7 @@
 #include "hccp_ctx.h"
 #include "hccp_common.h"
 #include "orion_adapter_hccp.h"
+#include "hcomm_res_defs.h"
 #include "network_api_exception.h"
 #include "null_ptr_exception.h"
 #include "internal_exception.h"
@@ -1961,6 +1962,240 @@ TEST_F(AdapterHccpTest, HrtRaCreateQpWithCq_QpCreateFail_RollbackDestroyCq)
     HcclResult ret = HrtRaCreateQpWithCq(handle, 0, 0, fakeChannel, fakeChannel, info, cq, false);
     EXPECT_NE(ret, HCCL_SUCCESS);
     EXPECT_EQ(g_cqDestroyCallCount, 1U);
+}
+
+// ===================== SplitGidDesc / HrtRaRdmaInitByGidInfo UT =====================
+// 注：设计文档中的 SplitGidText 对应当前实现符号 SplitGidDesc
+
+namespace {
+struct RdevInitCapture {
+    bool called{false};
+    RdevInitInfo info{};
+};
+
+RdevInitCapture g_rdevInitCapture;
+s32 g_rdevInitRet = 0;
+bool g_rdevInitReturnNullHandle = false;
+
+void ResetRdevInitCapture()
+{
+    g_rdevInitCapture = RdevInitCapture{};
+    g_rdevInitRet = 0;
+    g_rdevInitReturnNullHandle = false;
+}
+
+int StubRaRdevInitV3(const struct RdevInitInfo* initInfo, void** rdmaHandle)
+{
+    g_rdevInitCapture.called = true;
+    if (initInfo != nullptr) {
+        g_rdevInitCapture.info = *initInfo;
+    }
+    static int fakeHandleStorage = 0;
+    if (rdmaHandle != nullptr) {
+        *rdmaHandle
+            = (g_rdevInitRet != 0 || g_rdevInitReturnNullHandle) ? nullptr : static_cast<void*>(&fakeHandleStorage);
+    }
+    return g_rdevInitRet;
+}
+} // namespace
+
+TEST_F(AdapterHccpTest, Ut_SplitGidDesc_When_Valid_Expect_ParseHcaNameAndIndex)
+{
+    std::string hcaName;
+    uint32_t gidIndex = 0;
+
+    EXPECT_TRUE(SplitGidDesc("mlnx5_1:1", hcaName, gidIndex));
+    EXPECT_EQ(hcaName, "mlnx5_1");
+    EXPECT_EQ(gidIndex, 1U);
+
+    // 按最后一个 ':' 切分，兼容 hcaName 中含 ':' 的情形；gidIndex 支持前导零
+    EXPECT_TRUE(SplitGidDesc("foo:bar:0012", hcaName, gidIndex));
+    EXPECT_EQ(hcaName, "foo:bar");
+    EXPECT_EQ(gidIndex, 12U);
+
+    EXPECT_TRUE(SplitGidDesc("hca:0", hcaName, gidIndex));
+    EXPECT_EQ(hcaName, "hca");
+    EXPECT_EQ(gidIndex, 0U);
+
+    EXPECT_TRUE(SplitGidDesc("hca:4294967295", hcaName, gidIndex));
+    EXPECT_EQ(hcaName, "hca");
+    EXPECT_EQ(gidIndex, 0xFFFFFFFFU);
+}
+
+TEST_F(AdapterHccpTest, Ut_SplitGidDesc_When_FormatInvalid_Expect_FalseAndOutputUnchanged)
+{
+    const std::string invalidInputs[] = {
+        "", "hca0", ":1", "hca0:", "hca0:1a", "hca0:-1", std::string(HCOMM_HCA_NAME_GID_INDEX_MAX_LEN + 1U, 'a') + ":1",
+    };
+    for (const auto& input : invalidInputs) {
+        std::string hcaName = "keep";
+        uint32_t gidIndex = 0xABCDU;
+        EXPECT_FALSE(SplitGidDesc(input, hcaName, gidIndex)) << "input: " << input;
+        EXPECT_EQ(hcaName, "keep");
+        EXPECT_EQ(gidIndex, 0xABCDU);
+    }
+}
+
+TEST_F(AdapterHccpTest, Ut_SplitGidDesc_When_HcaNameLengthBoundary_Expect_ValidAndInvalid)
+{
+    std::string hcaName;
+    uint32_t gidIndex = 0;
+
+    const std::string maxHcaName(HCOMM_HCA_NAME_MAX_LEN - 1U, 'a');
+    EXPECT_TRUE(SplitGidDesc(maxHcaName + ":1", hcaName, gidIndex));
+    EXPECT_EQ(hcaName, maxHcaName);
+    EXPECT_EQ(gidIndex, 1U);
+
+    const std::string tooLongHcaName(HCOMM_HCA_NAME_MAX_LEN, 'a');
+    hcaName = "keep";
+    gidIndex = 0xABCDU;
+    EXPECT_FALSE(SplitGidDesc(tooLongHcaName + ":1", hcaName, gidIndex));
+    EXPECT_EQ(hcaName, "keep");
+    EXPECT_EQ(gidIndex, 0xABCDU);
+}
+
+TEST_F(AdapterHccpTest, Ut_SplitGidDesc_When_GidIndexOverflow_Expect_False)
+{
+    const std::string invalidInputs[] = {
+        "hca:4294967296",
+        "hca:99999999999",
+        "hca:00000000001",
+    };
+    for (const auto& input : invalidInputs) {
+        std::string hcaName = "keep";
+        uint32_t gidIndex = 0xABCDU;
+        EXPECT_FALSE(SplitGidDesc(input, hcaName, gidIndex)) << "input: " << input;
+        EXPECT_EQ(hcaName, "keep");
+        EXPECT_EQ(gidIndex, 0xABCDU);
+    }
+}
+
+TEST_F(AdapterHccpTest, Ut_HrtRaRdmaInitByGid_When_Valid_Expect_GidInitInfoFilled)
+{
+    ResetRdevInitCapture();
+    MOCKER(RaRdevInitV3).stubs().will(invoke(StubRaRdevInitV3));
+
+    RdmaHandle handle = nullptr;
+    HcclResult ret = HrtRaRdmaInitByGidInfo(HrtNetworkMode::PEER, 7U, "mlnx5_1:3", handle);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_NE(handle, nullptr);
+    ASSERT_TRUE(g_rdevInitCapture.called);
+
+    const RdevInitInfo& info = g_rdevInitCapture.info;
+    EXPECT_EQ(info.initType, RDEV_INIT_TYPE_GID_INFO);
+    EXPECT_EQ(info.mode, static_cast<int>(NetworkMode::NETWORK_PEER_ONLINE));
+    EXPECT_EQ(info.notifyType, static_cast<unsigned int>(NO_USE));
+    EXPECT_FALSE(info.enabled910aLite);
+    EXPECT_FALSE(info.disabledLiteThread);
+    EXPECT_FALSE(info.enabled2mbLite);
+    EXPECT_EQ(info.gidInfo.phyId, 7U);
+    EXPECT_EQ(info.gidInfo.gidIdx, 3U);
+    EXPECT_EQ(std::string(info.gidInfo.name), "mlnx5_1");
+    for (size_t i = 7U; i < sizeof(info.gidInfo.name); ++i) {
+        EXPECT_EQ(info.gidInfo.name[i], '\0') << "offset " << i;
+    }
+}
+
+TEST_F(AdapterHccpTest, Ut_HrtRaRdmaInitByGid_When_HdcMode_Expect_OfflineMode)
+{
+    ResetRdevInitCapture();
+    MOCKER(RaRdevInitV3).stubs().will(invoke(StubRaRdevInitV3));
+
+    RdmaHandle handle = nullptr;
+    HcclResult ret = HrtRaRdmaInitByGidInfo(HrtNetworkMode::HDC, 7U, "mlnx5_1:3", handle);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    ASSERT_TRUE(g_rdevInitCapture.called);
+    EXPECT_EQ(g_rdevInitCapture.info.mode, static_cast<int>(NetworkMode::NETWORK_OFFLINE));
+}
+
+TEST_F(AdapterHccpTest, Ut_HrtRaRdmaInitByGid_When_HcaNameTooLong_Expect_E_PARA)
+{
+    ResetRdevInitCapture();
+    MOCKER(RaRdevInitV3).expects(never());
+
+    const std::string tooLongHcaName(HCOMM_HCA_NAME_MAX_LEN, 'a');
+    RdmaHandle handle = reinterpret_cast<RdmaHandle>(0x1);
+    HcclResult ret = HrtRaRdmaInitByGidInfo(HrtNetworkMode::PEER, 7U, tooLongHcaName + ":1", handle);
+    EXPECT_EQ(ret, HCCL_E_PARA);
+    EXPECT_EQ(handle, nullptr);
+    EXPECT_FALSE(g_rdevInitCapture.called);
+}
+
+TEST_F(AdapterHccpTest, Ut_HrtRaRdmaInitByGid_When_HcaNameMaxVisibleLen_Expect_Success)
+{
+    ResetRdevInitCapture();
+    MOCKER(RaRdevInitV3).stubs().will(invoke(StubRaRdevInitV3));
+
+    const std::string maxHcaName(HCOMM_HCA_NAME_MAX_LEN - 1U, 'a');
+    RdmaHandle handle = nullptr;
+    HcclResult ret = HrtRaRdmaInitByGidInfo(HrtNetworkMode::PEER, 7U, maxHcaName + ":1", handle);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_NE(handle, nullptr);
+    ASSERT_TRUE(g_rdevInitCapture.called);
+    EXPECT_EQ(std::string(g_rdevInitCapture.info.gidInfo.name), maxHcaName);
+    EXPECT_EQ(g_rdevInitCapture.info.gidInfo.name[HCOMM_HCA_NAME_MAX_LEN - 1U], '\0');
+}
+
+TEST_F(AdapterHccpTest, Ut_HrtRaRdmaInitByGid_When_RaRdevInitV3ReturnsNullHandle_Expect_EPtr)
+{
+    ResetRdevInitCapture();
+    g_rdevInitReturnNullHandle = true;
+    MOCKER(RaRdevInitV3).stubs().will(invoke(StubRaRdevInitV3));
+
+    RdmaHandle handle = reinterpret_cast<RdmaHandle>(0x1);
+    HcclResult ret = HrtRaRdmaInitByGidInfo(HrtNetworkMode::PEER, 7U, "mlnx5_1:3", handle);
+    EXPECT_EQ(ret, HCCL_E_PTR);
+    EXPECT_EQ(handle, nullptr);
+    EXPECT_TRUE(g_rdevInitCapture.called);
+}
+
+TEST_F(AdapterHccpTest, Ut_HrtRaRdmaInitByGid_When_RaRdevInitV3Fails_Expect_MappedError)
+{
+    ResetRdevInitCapture();
+    MOCKER(RaRdevInitV3).stubs().will(invoke(StubRaRdevInitV3));
+    gCapturedErrorCode.clear();
+    MOCKER(RptInputErr).stubs().will(invoke(StubRptInputErrCapture));
+
+    g_rdevInitRet = HCCP_ELINKDOWN;
+    RdmaHandle handle = nullptr;
+    EXPECT_EQ(HrtRaRdmaInitByGidInfo(HrtNetworkMode::PEER, 7U, "mlnx5_1:3", handle), HCCL_E_NETWORK);
+    EXPECT_EQ(handle, nullptr);
+    EXPECT_EQ(gCapturedErrorCode, "EI0009");
+
+    gCapturedErrorCode.clear();
+    g_rdevInitRet = HCCP_EINVALIDIPS;
+    handle = nullptr;
+    EXPECT_EQ(HrtRaRdmaInitByGidInfo(HrtNetworkMode::PEER, 7U, "mlnx5_1:3", handle), HCCL_E_PARA);
+    EXPECT_EQ(handle, nullptr);
+    EXPECT_TRUE(gCapturedErrorCode.empty());
+
+    g_rdevInitRet = 128003; // HCCP_INIT_EINVAL_CODE
+    handle = nullptr;
+    EXPECT_EQ(HrtRaRdmaInitByGidInfo(HrtNetworkMode::PEER, 7U, "mlnx5_1:3", handle), HCCL_E_PARA);
+    EXPECT_EQ(handle, nullptr);
+
+    g_rdevInitRet = 528002; // HCCP_INIT_ENOTSUPP_CODE
+    handle = nullptr;
+    EXPECT_EQ(HrtRaRdmaInitByGidInfo(HrtNetworkMode::PEER, 7U, "mlnx5_1:3", handle), HCCL_E_NOT_SUPPORT);
+    EXPECT_EQ(handle, nullptr);
+
+    g_rdevInitRet = 1;
+    handle = nullptr;
+    EXPECT_EQ(HrtRaRdmaInitByGidInfo(HrtNetworkMode::PEER, 7U, "mlnx5_1:3", handle), HCCL_E_NETWORK);
+    EXPECT_EQ(handle, nullptr);
+}
+
+TEST_F(AdapterHccpTest, Ut_HrtRaRdmaInitByGid_When_MemcpyNameFails_Expect_EPtr)
+{
+    ResetRdevInitCapture();
+    MOCKER(memcpy_s).stubs().will(returnValue(-1));
+    MOCKER(RaRdevInitV3).expects(never());
+
+    RdmaHandle handle = reinterpret_cast<RdmaHandle>(0x1);
+    HcclResult ret = HrtRaRdmaInitByGidInfo(HrtNetworkMode::PEER, 7U, "mlnx5_1:3", handle);
+    EXPECT_EQ(ret, HCCL_E_PTR);
+    EXPECT_EQ(handle, nullptr);
+    EXPECT_FALSE(g_rdevInitCapture.called);
 }
 
 namespace Hccl {

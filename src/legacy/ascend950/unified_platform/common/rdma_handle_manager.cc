@@ -28,6 +28,10 @@ RdmaHandleManager::RdmaHandleManager()
     for (u32 i = 0; i < rdmaHandleMap.size(); ++i) {
         rdmaHandleMap[i].resize(LINK_PROTO_TYPE_NUM);
     }
+    rdmaGidInfoHandleMap.resize(MAX_DEVICE_NUM);
+    for (u32 i = 0; i < rdmaGidInfoHandleMap.size(); ++i) {
+        rdmaGidInfoHandleMap[i].resize(LINK_PROTO_TYPE_NUM);
+    }
 }
 
 RdmaHandleManager::~RdmaHandleManager() { DECTOR_TRY_CATCH("RdmaHandleManager", DestroyAll()); }
@@ -126,7 +130,7 @@ RdmaHandle RdmaHandleManager::Get(u32 devPhyId, const PortData& localPort, LinkP
 }
 
 RdmaHandle RdmaHandleManager::GetByAddr(
-    u32 devPhyId, const LinkProtoType& localProtocolType, IpAddress& localIp, PortDeploymentType type)
+    u32 devPhyId, const LinkProtoType& localProtocolType, const IpAddress& localIp, PortDeploymentType type)
 {
     std::lock_guard<std::mutex> lock(managerMutex);
 
@@ -156,6 +160,43 @@ RdmaHandle RdmaHandleManager::GetByAddr(
     return res;
 }
 
+HcclResult RdmaHandleManager::GetByGidInfo(
+    u32 devPhyId, const LinkProtoType& localProtocolType, const std::string& gidDesc, PortDeploymentType type,
+    RdmaHandle& handle)
+{
+    std::lock_guard<std::mutex> lock(managerMutex);
+
+    if (devPhyId >= rdmaGidInfoHandleMap.size()) {
+        HCCL_ERROR(
+            "[RdmaHandleManager::%s] devPhyId[%u] is invalid, should be less than [%zu]", __func__, devPhyId,
+            rdmaGidInfoHandleMap.size());
+        return HCCL_E_PARA;
+    }
+    if (localProtocolType != LinkProtoType::RDMA) {
+        HCCL_WARNING(
+            "[RdmaHandleManager::%s] GID not support protocol[%s]", __func__, localProtocolType.Describe().c_str());
+        return HCCL_E_NOT_SUPPORT;
+    }
+
+    auto& protoGidMap = rdmaGidInfoHandleMap[devPhyId][localProtocolType];
+    auto gidIt = protoGidMap.find(gidDesc);
+    if (gidIt == protoGidMap.end()) {
+        HCCL_WARNING("[RdmaHandleManager::%s] gidDesc[%s] miss, create new rdma handle", __func__, gidDesc.c_str());
+        CHK_RET(CreateByGidInfo(devPhyId, localProtocolType, gidDesc, type, handle));
+        protoGidMap[gidDesc] = handle;
+        HCCL_INFO(
+            "[RdmaHandleManager::%s] handle[%p], devPhyId[%u], gidDesc[%s]", __func__, handle, devPhyId,
+            gidDesc.c_str());
+        return HCCL_SUCCESS;
+    }
+
+    handle = gidIt->second;
+    HCCL_INFO(
+        "[RdmaHandleManager::%s] handle[%p], devPhyId[%u], gidDesc[%s]", __func__, gidIt->second, devPhyId,
+        gidDesc.c_str());
+    return HCCL_SUCCESS;
+}
+
 RdmaHandle RdmaHandleManager::GetByIp(u32 devPhyId, const IpAddress& localIp)
 {
     std::lock_guard<std::mutex> lock(managerMutex);
@@ -180,6 +221,43 @@ RdmaHandle RdmaHandleManager::GetByIp(u32 devPhyId, const IpAddress& localIp)
     }
 
     return res;
+}
+
+HcclResult RdmaHandleManager::CreateByGidInfo(
+    u32 devPhyId, const LinkProtoType& localProtocolType, const std::string& gidDesc, PortDeploymentType type,
+    RdmaHandle& handle)
+{
+    handle = nullptr;
+
+    if (type != PortDeploymentType::HOST_NET) {
+        HCCL_ERROR(
+            "[RdmaHandleManager::%s] unsupported type[%s] for GID, only HOST_NET supported now", __func__,
+            type.Describe().c_str());
+        return HCCL_E_NOT_SUPPORT;
+    }
+    const HrtNetworkMode netMode = HrtNetworkMode::PEER;
+
+    HCCL_INFO(
+        "[RdmaHandleManager::%s] create new rdma handle, devPhyId[%u], protocol[%s], gidDesc[%s], netMode[%d]",
+        __func__, devPhyId, localProtocolType.Describe().c_str(), gidDesc.c_str(), static_cast<int>(netMode));
+
+    HcclResult ret = HrtRaRdmaInitByGidInfo(netMode, devPhyId, gidDesc, handle);
+    if (ret != HcclResult::HCCL_SUCCESS) {
+        HCCL_ERROR(
+            "[RdmaHandleManager::%s] HrtRaRdmaInitByGidInfo failed, ret[%d], devPhyId[%u], gidDesc[%s]", __func__,
+            static_cast<int>(ret), devPhyId, gidDesc.c_str());
+        return ret;
+    }
+    if (handle == nullptr) {
+        HCCL_ERROR(
+            "[RdmaHandleManager::%s] HrtRaRdmaInitByGidInfo returned success but handle is nullptr, devPhyId[%u]",
+            __func__, devPhyId);
+        return HCCL_E_PTR;
+    }
+
+    netWorkModeMap[handle] = netMode;
+    activeHandles_.insert(handle);
+    return HCCL_SUCCESS;
 }
 
 bool RdmaHandleManager::FindCachedJfcHandle(
@@ -410,6 +488,8 @@ void RdmaHandleManager::DestroyAll()
         }
     }
 
+    DestroyGidHandles();
+
     rdmaHandleMap.clear();
     DieAndFuncIdMap.clear();
     RtpEnableMap.clear();
@@ -417,6 +497,24 @@ void RdmaHandleManager::DestroyAll()
     jfcHandleMap.clear();
     cqInfoMap.clear();
     netWorkModeMap.clear();
+}
+
+void RdmaHandleManager::DestroyGidHandles()
+{
+    // GID 独立键空间清理（RDMA 句柄反初始化后清表，防泄漏）
+    for (u32 i = 0; i < rdmaGidInfoHandleMap.size(); ++i) {
+        for (u32 j = 0; j < rdmaGidInfoHandleMap[i].size(); ++j) {
+            for (auto& handleIter : rdmaGidInfoHandleMap[i][j]) {
+                if (j == RDMA_HANDLE_INDEX && handleIter.second != nullptr) {
+                    DECTOR_TRY_CATCH(
+                        "rdma gid handle deinit",
+                        HrtRaRdmaDeInit(handleIter.second, netWorkModeMap[handleIter.second]));
+                }
+            }
+            rdmaGidInfoHandleMap[i][j].clear();
+        }
+    }
+    rdmaGidInfoHandleMap.clear();
 }
 
 HcclResult RdmaHandleManager::GetEidByAnyEidInfo(
@@ -531,6 +629,14 @@ void RdmaHandleManager::CollectHandlesToCleanup(u32 devPhyId, std::vector<Handle
             }
         }
         rdmaHandleMap[devPhyId][j].clear();
+    }
+    for (u32 j = 0; j < rdmaGidInfoHandleMap[devPhyId].size(); ++j) {
+        for (auto& handleIter : rdmaGidInfoHandleMap[devPhyId][j]) {
+            if (handleIter.second != nullptr) {
+                handlesToCleanup.push_back({handleIter.second, j});
+            }
+        }
+        rdmaGidInfoHandleMap[devPhyId][j].clear();
     }
 }
 

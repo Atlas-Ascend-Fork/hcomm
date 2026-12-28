@@ -10,6 +10,7 @@
 
 #include "common/cast_utils_pub.h"
 #include "orion_adapter_hccp.h"
+#include "hcomm_res_defs.h"
 #include <chrono>
 #include <unistd.h>
 #include <memory>
@@ -1237,6 +1238,129 @@ void HrtRaRdmaDeInit(RdmaHandle rdmaHandle, HrtNetworkMode netMode)
                                      "rdmaHandle=%p, return[%d].",
                                      HCCL_ERROR_CODE(HcclResult::HCCL_E_NETWORK), rdmaHandle, ret));
     }
+}
+
+bool SplitGidDesc(std::string_view gidDesc, std::string& hcaName, uint32_t& gidIndex)
+{
+    if (gidDesc.empty() || gidDesc.size() > HCOMM_HCA_NAME_GID_INDEX_MAX_LEN) {
+        HCCL_WARNING(
+            "[%s] invalid gidDesc[%.*s], size[%zu], HCOMM_HCA_NAME_GID_INDEX_MAX_LEN[%u]", __func__,
+            static_cast<int>(gidDesc.size()), gidDesc.data(), gidDesc.size(), HCOMM_HCA_NAME_GID_INDEX_MAX_LEN);
+        return false;
+    }
+    const size_t sepPos = gidDesc.rfind(':');
+    if (sepPos == std::string_view::npos || sepPos == 0 || sepPos == gidDesc.size() - 1) {
+        HCCL_WARNING(
+            "[%s] invalid gidDesc[%.*s], no valid ':' separator", __func__, static_cast<int>(gidDesc.size()),
+            gidDesc.data());
+        return false;
+    }
+    const std::string_view name = gidDesc.substr(0, sepPos);
+    if (name.size() >= HCOMM_HCA_NAME_MAX_LEN) {
+        HCCL_WARNING(
+            "[%s] invalid hcaName[%.*s], size[%zu] >= HCOMM_HCA_NAME_MAX_LEN[%u]", __func__,
+            static_cast<int>(name.size()), name.data(), name.size(), HCOMM_HCA_NAME_MAX_LEN);
+        return false;
+    }
+
+    const std::string_view indexStr = gidDesc.substr(sepPos + 1);
+    constexpr size_t UINT32_MAX_DIGITS = 10;
+    if (indexStr.size() > UINT32_MAX_DIGITS) {
+        HCCL_WARNING(
+            "[%s] invalid gidIndex[%.*s], overflow", __func__, static_cast<int>(indexStr.size()), indexStr.data());
+        return false;
+    }
+    u64 value = 0;
+    for (char c : indexStr) {
+        if (c < '0' || c > '9') {
+            HCCL_WARNING(
+                "[%s] invalid gidIndex[%.*s], not decimal digit", __func__, static_cast<int>(indexStr.size()),
+                indexStr.data());
+            return false;
+        }
+        value = value * 10 + static_cast<u64>(c - '0');
+    }
+    if (value > UINT32_MAX) {
+        HCCL_WARNING(
+            "[%s] invalid gidIndex[%.*s], overflow", __func__, static_cast<int>(indexStr.size()), indexStr.data());
+        return false;
+    }
+
+    hcaName.assign(name.data(), name.size());
+    gidIndex = static_cast<uint32_t>(value);
+    HCCL_INFO("[%s] hcaName[%s], gidIndex[%u]", __func__, hcaName.c_str(), gidIndex);
+    return true;
+}
+
+constexpr s32 HCCP_INIT_EINVAL_CODE = 128003;
+constexpr s32 HCCP_INIT_ENOTSUPP_CODE = 528002;
+
+static HcclResult
+HrtRaRdmaInitByGidInfoInner(int mode, u32 phyId, const std::string& hcaName, uint32_t gidIndex, RdmaHandle& handle)
+{
+    RdevInitInfo initInfo{};
+    initInfo.initType = RDEV_INIT_TYPE_GID_INFO;
+    initInfo.mode = mode;
+    initInfo.notifyType = NO_USE;
+    initInfo.gidInfo.phyId = phyId;
+    initInfo.gidInfo.gidIdx = gidIndex;
+    s32 sret = memcpy_s(initInfo.gidInfo.name, sizeof(initInfo.gidInfo.name), hcaName.c_str(), hcaName.size());
+    if (sret != EOK) {
+        HCCL_ERROR("[%s] memcpy_s hcaName failed, sret[%d], hcaName[%s]", __func__, sret, hcaName.c_str());
+        return HCCL_E_PTR;
+    }
+    initInfo.gidInfo.name[hcaName.size()] = '\0';
+    HCCL_RUN_INFO(
+        "[%s] RaRdevInitV3 initInfo: initType[%d], mode[%d], notifyType[%u], enabled910aLite[%d], "
+        "disabledLiteThread[%d], enabled2mbLite[%d], gidInfo.phyId[%u], gidInfo.gidIdx[%u], gidInfo.name[%s]",
+        __func__, static_cast<int>(initInfo.initType), initInfo.mode, initInfo.notifyType,
+        static_cast<int>(initInfo.enabled910aLite), static_cast<int>(initInfo.disabledLiteThread),
+        static_cast<int>(initInfo.enabled2mbLite), initInfo.gidInfo.phyId, initInfo.gidInfo.gidIdx,
+        initInfo.gidInfo.name);
+
+    s32 ret = RaRdevInitV3(&initInfo, &handle);
+    RPT_INPUT_ERR(
+        ret == HCCP_ELINKDOWN, "EI0009", vector<string>({"device_id", "reason"}),
+        vector<string>({std::to_string(phyId), "The network port is down"}));
+    if (ret != 0) {
+        HcclResult hcclRet = HCCL_E_NETWORK;
+        if (ret == HCCP_EINVALIDIPS || ret == HCCP_INIT_EINVAL_CODE) {
+            hcclRet = HCCL_E_PARA;
+        } else if (ret == HCCP_INIT_ENOTSUPP_CODE) {
+            hcclRet = HCCL_E_NOT_SUPPORT;
+        }
+        HCCL_ERROR(
+            "[%s] RaRdevInitV3 failed, ret[%d], phyId[%u], hcaName[%s], gidIndex[%u], mode[%d]", __func__, ret, phyId,
+            hcaName.c_str(), gidIndex, mode);
+        return hcclRet;
+    }
+    if (handle == nullptr) {
+        HCCL_ERROR(
+            "[%s] RaRdevInitV3 returned success but handle is nullptr, phyId[%u], hcaName[%s], gidIndex[%u]", __func__,
+            phyId, hcaName.c_str(), gidIndex);
+        return HCCL_E_PTR;
+    }
+    HCCL_INFO(
+        "[%s] success, handle[%p], phyId[%u], hcaName[%s], gidIndex[%u]", __func__, handle, phyId, hcaName.c_str(),
+        gidIndex);
+    return HCCL_SUCCESS;
+}
+
+HcclResult HrtRaRdmaInitByGidInfo(HrtNetworkMode netMode, u32 phyId, const std::string& gidDesc, RdmaHandle& handle)
+{
+    handle = nullptr;
+
+    std::string hcaName;
+    uint32_t gidIndex = 0;
+    if (!SplitGidDesc(gidDesc, hcaName, gidIndex)) {
+        HCCL_ERROR("[%s] invalid gidDesc[%s]", __func__, gidDesc.c_str());
+        return HCCL_E_PARA;
+    }
+    int mode = HRT_NETWORK_MODE_MAP.at(netMode);
+    HCCL_INFO(
+        "[%s] Input params: mode=%d, phyId=%u, hcaName[%s], gidIndex[%u]", __func__, mode, phyId, hcaName.c_str(),
+        gidIndex);
+    return HrtRaRdmaInitByGidInfoInner(mode, phyId, hcaName, gidIndex, handle);
 }
 
 HcclResult HrtRaGetNotifyBaseAddr(RdmaHandle rdmaHandle, u64* va, u64* size)

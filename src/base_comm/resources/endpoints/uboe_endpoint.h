@@ -31,7 +31,7 @@ public:
     explicit UboeEndpoint(const EndpointDesc& endpointDesc);
     ~UboeEndpoint() noexcept override;
 
-    HcclResult Init() override;
+    HcclResult Init(const HcommEndpointConfigData* cfg) override;
     // 本端走进程级 mgr（硬件注册），实例级归属记录经 Record/Remove/GetAllLocalMemHandles 承载；远端走实例级 mgr
     LocalRegedMemMgr* GetLocalRegMemMgr() override { return localMemMgr_.get(); }
     RemoteRegedMemMgr* GetRemoteRegMemMgr() override { return remoteMemMgr_.get(); }

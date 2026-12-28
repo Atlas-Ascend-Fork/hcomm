@@ -102,7 +102,7 @@ protected:
         endpointDesc.commAddr.addr = localIp.GetBinaryAddress().addr;
         endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
         endpoint = std::make_unique<CpuRoceEndpoint>(endpointDesc);
-        endpoint->Init();
+        endpoint->Init(nullptr);
         endpointHandle = static_cast<EndpointHandle>(endpoint.get());
 
         // 基类 ParseInputParam 依赖：自由函数 hrt + endpoint 注册表查询（endpoint 为未注册的裸对象）。

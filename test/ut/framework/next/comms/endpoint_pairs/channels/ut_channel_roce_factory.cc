@@ -49,7 +49,7 @@ public:
           ctxHandle_(rdma),
           mgr_(mgr)
     {}
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init(const HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
     // 内存方法在 mgr 上，Endpoint 不再承载；AIV RoCE DevLoc 通道要求 mgr 非空，由用例按需注入
     LocalRegedMemMgr* GetLocalRegMemMgr() override { return mgr_; }
     void* GetRdmaHandle() override { return ctxHandle_; }
@@ -341,8 +341,12 @@ namespace {
 class ChannelDefaultsTestDouble : public Channel {
 public:
     // 基类 protected 接口经 TestDouble 再暴露,保持基类窄可见性设计
+    using Channel::BuildSocket;
     using Channel::channelDesc_;
     using Channel::DecideSocketRole;
+    using Channel::GetDataPlaneAddr;
+    using Channel::GetLocalCtrlPlaneAddr;
+    using Channel::GetRemoteCtrlPlaneAddr;
     using Channel::local_;
     using Channel::remote_;
     using Channel::traits_;
@@ -506,7 +510,7 @@ TEST_F(UtChannelRoceFactory, TransportStatusToChannelStatus_SameTs_Dedup_PlfChan
     const std::string output = testing::internal::GetCapturedStdout();
     log_level_set_stub(originalLogLevel);
 
-    // 4 次调用中仅 INIT/READY 各触发一次 PLF_CONFIG_INFO，共 2 条 PLF 日志
+    // 4 次调用中仅 INIT/READY 各触发一次状态变化，每次变化输出两条 PLF 日志，共 4 条
     const auto countOf = [&output](const std::string& needle) {
         size_t count = 0;
         size_t pos = 0;
@@ -516,9 +520,11 @@ TEST_F(UtChannelRoceFactory, TransportStatusToChannelStatus_SameTs_Dedup_PlfChan
         }
         return count;
     };
-    EXPECT_EQ(countOf("PLF_CHANNEL"), 2U);
-    // PLF_CONFIG_INFO 的 format 包含 "status[%d]", 两条日志分别对应 INIT 和 READY
+    EXPECT_EQ(countOf("PLF_CHANNEL"), 4U);
+    // 每次状态变化的第二条日志包含 "status[%d]"，两条分别对应 INIT 和 READY
     EXPECT_EQ(countOf("status["), 2U);
+    // 每次状态变化的第一条日志打印两端的控制面地址和数据面地址
+    EXPECT_EQ(countOf("ctrlPlaneAddr"), 2U);
 }
 
 TEST_F(UtChannelRoceFactory, Channel_DecideSocketRole_WhenListenReservedLocalAddrSmaller_Expect_Server)
@@ -526,16 +532,10 @@ TEST_F(UtChannelRoceFactory, Channel_DecideSocketRole_WhenListenReservedLocalAdd
     ChannelDefaultsTestDouble ch;
     ch.traits_.socketBuildMode = SocketBuildMode::LISTEN_AND_BORROW;
     ch.channelDesc_.role = HCOMM_SOCKET_ROLE_RESERVED;
-    ch.local_.ep.protocol = COMM_PROTOCOL_ROCE;
-    ch.remote_.ep.protocol = COMM_PROTOCOL_ROCE;
-    ch.local_.ep.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
-    ch.remote_.ep.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
-    ch.local_.ep.commAddr.type = COMM_ADDR_TYPE_IP_V4;
-    ch.remote_.ep.commAddr.type = COMM_ADDR_TYPE_IP_V4;
     const Hccl::IpAddress localIp("1.0.0.0");
     const Hccl::IpAddress remoteIp("2.0.0.0");
-    ch.local_.ep.commAddr.addr = localIp.GetBinaryAddress().addr;
-    ch.remote_.ep.commAddr.addr = remoteIp.GetBinaryAddress().addr;
+    ch.local_.ctrlPlaneAddr = localIp;
+    ch.remote_.ctrlPlaneAddr = remoteIp;
 
     EXPECT_EQ(ch.DecideSocketRole(), HCCL_SUCCESS);
     EXPECT_TRUE(ch.local_.isSocketServer);
@@ -571,6 +571,8 @@ TEST_F(UtChannelRoceFactory, Channel_DecideSocketRole_WhenSameIpAndLocalDeviceId
     ch.channelDesc_.role = HCOMM_SOCKET_ROLE_RESERVED;
     SetIpv4Endpoint(ch.local_.ep, "10.1.1.1", 1U);
     SetIpv4Endpoint(ch.remote_.ep, "10.1.1.1", 2U);
+    ch.local_.ctrlPlaneAddr = Hccl::IpAddress("10.1.1.1");
+    ch.remote_.ctrlPlaneAddr = Hccl::IpAddress("10.1.1.1");
 
     EXPECT_EQ(ch.DecideSocketRole(), HCCL_SUCCESS);
     EXPECT_TRUE(ch.local_.isSocketServer);
@@ -583,6 +585,8 @@ TEST_F(UtChannelRoceFactory, Channel_DecideSocketRole_WhenSameIpAndLocalDeviceId
     ch.channelDesc_.role = HCOMM_SOCKET_ROLE_RESERVED;
     SetIpv4Endpoint(ch.local_.ep, "10.1.1.1", 3U);
     SetIpv4Endpoint(ch.remote_.ep, "10.1.1.1", 2U);
+    ch.local_.ctrlPlaneAddr = Hccl::IpAddress("10.1.1.1");
+    ch.remote_.ctrlPlaneAddr = Hccl::IpAddress("10.1.1.1");
 
     EXPECT_EQ(ch.DecideSocketRole(), HCCL_SUCCESS);
     EXPECT_FALSE(ch.local_.isSocketServer);
@@ -594,8 +598,8 @@ TEST_F(UtChannelRoceFactory, Channel_DecideSocketRole_WhenIpTextOrderDiffers_Exp
     ch.traits_.socketBuildMode = SocketBuildMode::LISTEN_AND_BORROW;
     ch.channelDesc_.role = HCOMM_SOCKET_ROLE_RESERVED;
     // 文本字典序中 "10.0.0.2" < "9.0.0.1"，但二进制地址 10.0.0.2 > 9.0.0.1。
-    SetIpv4Endpoint(ch.local_.ep, "10.0.0.2", 1U);
-    SetIpv4Endpoint(ch.remote_.ep, "9.0.0.1", 2U);
+    ch.local_.ctrlPlaneAddr = Hccl::IpAddress("10.0.0.2");
+    ch.remote_.ctrlPlaneAddr = Hccl::IpAddress("9.0.0.1");
 
     EXPECT_EQ(ch.DecideSocketRole(), HCCL_SUCCESS);
     EXPECT_FALSE(ch.local_.isSocketServer);
@@ -661,4 +665,70 @@ TEST_F(UtChannelRoceFactory, AivUboeQueueDepthAlignment)
     desc.ubAttr.sqDepth = UB_SQ_DEPTH_NOT_SET;
     desc.ubAttr.scqDepth = UB_SCQ_DEPTH_NOT_SET;
     EXPECT_EQ(CheckUbAttr(desc, COMM_ENGINE_AIV), HCCL_SUCCESS);
+}
+
+namespace {
+class EmptyServerSocketContextForChannel : public ServerSocketContext {
+public:
+    HcclResult ServerSocketListen(uint32_t) override { return HCCL_SUCCESS; }
+};
+
+class StubEndpointWithContextForChannel : public Endpoint {
+public:
+    StubEndpointWithContextForChannel(const EndpointDesc& desc, ServerSocketContext* ctx) : Endpoint(desc), ctx_(ctx) {}
+    HcclResult Init(const HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
+    LocalRegedMemMgr* GetLocalRegMemMgr() override { return nullptr; }
+    void* GetRdmaHandle() override { return nullptr; }
+    bool IsCtxHandleValid() const override { return false; }
+    ServerSocketContext* GetServerSocketContext() override { return ctx_; }
+
+private:
+    ServerSocketContext* ctx_{nullptr};
+};
+} // namespace
+
+TEST_F(UtChannelRoceFactory, Channel_GetLocalCtrlPlaneAddr_WhenDataPlaneGid_ExpectNotSupport)
+{
+    ChannelDefaultsTestDouble ch;
+    ch.traits_.ipMode = EndpointIpMode::FROM_COMM_ADDR;
+    ch.local_.epPtr = nullptr;
+    static const char kGid[] = "mlnx5_1:1";
+    ch.local_.ep.commAddr.type = COMM_ADDR_TYPE_GID;
+    ch.local_.ep.commAddr.hcaNameGidIndex = kGid;
+
+    Hccl::IpAddress ip;
+    EXPECT_EQ(ch.GetLocalCtrlPlaneAddr(ip), HCCL_E_NOT_SUPPORT);
+}
+
+TEST_F(UtChannelRoceFactory, Channel_GetRemoteCtrlPlaneAddr_WhenIdAddr_ExpectSuccess)
+{
+    ChannelDefaultsTestDouble ch;
+    ch.traits_.ipMode = EndpointIpMode::FROM_COMM_ADDR;
+    ch.channelDesc_.remoteCtrlPlaneAddr.type = COMM_ADDR_TYPE_ID;
+
+    Hccl::IpAddress ip;
+    EXPECT_EQ(ch.GetRemoteCtrlPlaneAddr(ip), HCCL_SUCCESS);
+}
+
+TEST_F(UtChannelRoceFactory, Channel_BuildSocket_WhenServerSocketContextNull_ExpectPara)
+{
+    ChannelDefaultsTestDouble ch;
+    ch.traits_.socketBuildMode = SocketBuildMode::LISTEN_AND_BORROW;
+    ch.local_.socket = nullptr;
+    ch.local_.epPtr = nullptr;
+
+    EXPECT_EQ(ch.BuildSocket(), HCCL_E_PARA);
+}
+
+TEST_F(UtChannelRoceFactory, Channel_BuildSocket_WhenGetLocTypeFail_ExpectNotSupport)
+{
+    ChannelDefaultsTestDouble ch;
+    ch.traits_.socketBuildMode = SocketBuildMode::LISTEN_AND_BORROW;
+    ch.local_.socket = nullptr;
+    EmptyServerSocketContextForChannel ctx;
+    EndpointDesc ep{};
+    StubEndpointWithContextForChannel stub(ep, &ctx);
+    ch.local_.epPtr = &stub;
+
+    EXPECT_EQ(ch.BuildSocket(), HCCL_E_NOT_SUPPORT);
 }

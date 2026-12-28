@@ -153,12 +153,29 @@ typedef enum {
     COMM_ADDR_TYPE_IP_V6 = 1,     ///< IPv6地址类型
     COMM_ADDR_TYPE_ID = 2,        ///< ID地址类型
     COMM_ADDR_TYPE_EID = 3,       ///< EID地址类型
+    COMM_ADDR_TYPE_GID = 4,       ///< GID地址类型
 } CommAddrType;
+
+/**
+ * @brief GID 字符串长度限制（均包含结尾 '\0'）
+ * @note HCOMM_HCA_NAME_MAX_LEN：hca_name 部分的最大长度，含 '\0'，即最多 63 个可见字符
+ * @note HCOMM_HCA_NAME_GID_INDEX_MAX_LEN：完整 "hca_name:gid_index" 的最大长度，含 '\0'，
+ *       即最多 127 个可见字符；解析时从 hcaNameGidIndex 开始读，遇到 '\0' 或读满
+ *       HCOMM_HCA_NAME_GID_INDEX_MAX_LEN 字节即停止，未在限长内遇到 '\0' 视为非法
+ */
+#define HCOMM_HCA_NAME_MAX_LEN 64U
+#define HCOMM_HCA_NAME_GID_INDEX_MAX_LEN 128U
 
 /**
  * @brief 通信设备地址描述结构体
  * @note 支持CommAddrType的扩展，地址最大长度36字节
+ * @note 强制 4 字节对齐：GID 的 const char* 成员按自然对齐会把 CommAddr 撑到 48B/align 8；
+ *       这里保持 CommAddr 40B/align 4，指针成员位于 offset 4（4 字节对齐，非 8 字节对齐）。
+ *       禁止取 &commAddr.hcaNameGidIndex 传给按 8 字节对齐访问的接口。
+ * @note hcaNameGidIndex 为gid字符串的指针，不拥有字符串；字符串必须 NUL 结尾（或在
+ *       HCOMM_HCA_NAME_GID_INDEX_MAX_LEN 内遇到 '\0'），且生命周期覆盖 CommAddr 的所有使用方。
  */
+#pragma pack(push, 4)
 typedef struct {
     CommAddrType type; ///< 通信地址类别
     union {
@@ -167,8 +184,10 @@ typedef struct {
         struct in6_addr addr6;          ///< IPv6地址结构
         uint32_t id;                    ///< 标识
         uint8_t eid[COMM_ADDR_EID_LEN]; ///< EID地址类型
+        const char* hcaNameGidIndex;    ///< GID地址类型
     };
 } CommAddr;
+#pragma pack(pop)
 
 /**
  * @brief 通信设备Endpoint位置类型枚举
@@ -210,6 +229,13 @@ typedef struct {
         uint8_t raws[52]; ///< 通用数据
     };
 } EndpointDesc;
+
+#ifdef __cplusplus
+static_assert(sizeof(CommAddr) == 40, "CommAddr must stay 40 bytes");
+static_assert(alignof(CommAddr) == 4, "CommAddr must stay 4-byte aligned");
+static_assert(sizeof(EndpointDesc) == 160, "EndpointDesc must stay 160 bytes");
+static_assert(alignof(EndpointDesc) == 4, "EndpointDesc must stay 4-byte aligned");
+#endif
 
 /**
  * @enum CommMemType

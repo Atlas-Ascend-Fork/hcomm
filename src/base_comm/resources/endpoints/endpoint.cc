@@ -10,7 +10,9 @@
 
 #include "endpoint.h"
 #include <functional>
+#include <string>
 #include "common/dev_type_utils_pub.h"
+#include "common/protocol_utils_pub.h"
 #include "aicpu_ts_roce_endpoint.h"
 #include "cpu_roce_endpoint.h"
 #include "urma_endpoint.h"
@@ -21,6 +23,7 @@
 #include "aicputs_hccs_endpoint.h"
 #include "hccp_common.h"
 #include "hccp.h"
+#include "hccp_peer_manager.h"
 #include "adapter_rts_common.h"
 #include "rdma_handle_manager.h"
 #include "proc_reged_mem_mgr_cache.h"
@@ -28,6 +31,8 @@
 #include "dfx/endpoint_monitor.h"
 #include "log.h"
 #include "common/orion_adpt_utils_pub.h"
+#include "common/comm_address_utils_pub.h"
+#include "common/comm_address.h"
 
 namespace hcomm {
 static bool IsSupported(const EndpointDesc& endpointDesc)
@@ -60,6 +65,31 @@ static bool IsSupported(const EndpointDesc& endpointDesc)
     return protocolSupported && locTypeSupported;
 }
 
+static HcclResult IsSupportGid(const EndpointDesc& endpointDesc)
+{
+    if (endpointDesc.commAddr.type == COMM_ADDR_TYPE_GID
+        && (endpointDesc.protocol != COMM_PROTOCOL_ROCE || endpointDesc.loc.locType != ENDPOINT_LOC_TYPE_HOST)) {
+        HCCL_ERROR(
+            "[%s] GID commAddr is only supported by COMM_PROTOCOL_ROCE & ENDPOINT_LOC_TYPE_HOST, "
+            "not support protocol[%s], locType[%s].",
+            __func__, GetEnumToString(GetCommProtocolStrMap(), endpointDesc.protocol).c_str(),
+            GetEndpointLocTypeStr(endpointDesc.loc.locType));
+        return HCCL_E_NOT_SUPPORT;
+    }
+    return HCCL_SUCCESS;
+}
+
+static HcclResult IsSupportSetCtrlAddr(const EndpointDesc& endpointDesc, const HcommEndpointConfigData* cfg)
+{
+    if (cfg != nullptr && endpointDesc.loc.locType != ENDPOINT_LOC_TYPE_HOST) {
+        HCCL_ERROR(
+            "[%s] endpoint with config only supports ENDPOINT_LOC_TYPE_HOST, but endpointDesc.loc.locType [%s].",
+            __func__, GetEndpointLocTypeStr(endpointDesc.loc.locType));
+        return HCCL_E_NOT_SUPPORT;
+    }
+    return HCCL_SUCCESS;
+}
+
 Endpoint::Endpoint(const EndpointDesc& endpointDesc) { endpointDesc_ = endpointDesc; }
 
 Endpoint::~Endpoint()
@@ -72,7 +102,8 @@ Endpoint::~Endpoint()
     // 两者同为 EndpointMgr 成员，声明序保证 SharedJettyMgr 晚于 endpoint 表析构（摘除时本表确定存活）。
 }
 
-HcclResult Endpoint::CreateEndpoint(const EndpointDesc& endpointDesc, std::unique_ptr<Endpoint>& endpointPtr)
+HcclResult Endpoint::CreateEndpoint(
+    const EndpointDesc& endpointDesc, const HcommEndpointConfigData* cfg, std::unique_ptr<Endpoint>& endpointPtr)
 {
     if (!IsSupported(endpointDesc)) {
         HCCL_ERROR(
@@ -80,6 +111,8 @@ HcclResult Endpoint::CreateEndpoint(const EndpointDesc& endpointDesc, std::uniqu
             endpointDesc.protocol, endpointDesc.loc.locType);
         return HCCL_E_PARA;
     }
+    CHK_RET(IsSupportSetCtrlAddr(endpointDesc, cfg));
+    CHK_RET(IsSupportGid(endpointDesc));
 
     HCCL_INFO(
         "[%s]endpointDesc.protocol [%d] endpointDesc.loc.locType [%d].", __func__, endpointDesc.protocol,
@@ -156,19 +189,30 @@ HcclResult Endpoint::CreateEndpointBase(const EndpointDesc& endpointDesc, std::u
     return HCCL_E_PARA;
 }
 
-// 特性查询共用：取host侧RDMA handle
 static HcclResult GetRdmaHandleFromEndpointDesc(const EndpointDesc& endpointDesc, const char* caller, void*& rdmaHandle)
 {
-    Hccl::IpAddress ipAddr{};
-    CHK_RET(CommAddrToIpAddress(endpointDesc.commAddr, ipAddr));
     s32 devId = 0;
     CHK_RET(hrtGetDevice(&devId));
     u32 devPhyId = 0;
     CHK_RET(hrtGetDevicePhyIdByIndex(devId, devPhyId));
-
     auto& rdmaHandleMgr = Hccl::RdmaHandleManager::GetInstance();
-    rdmaHandle = static_cast<void*>(
-        rdmaHandleMgr.GetByAddr(devPhyId, Hccl::LinkProtoType::RDMA, ipAddr, Hccl::PortDeploymentType::HOST_NET));
+    EXCEPTION_CATCH(Hccl::HccpPeerManager::GetInstance().Init(devId), return HCCL_E_INTERNAL);
+
+    CommAddress commAddress{};
+    CHK_RET(CommAddrToCommAddress(endpointDesc.commAddr, commAddress));
+
+    if (commAddress.GetType() == COMM_ADDR_TYPE_GID) {
+        const std::string gidAddr = std::get<std::string>(commAddress.Get());
+        HCCL_INFO("[%s] gid string[%s]", caller, commAddress.Describe().c_str());
+        Hccl::RdmaHandle gidHandle = nullptr;
+        CHK_RET(rdmaHandleMgr.GetByGidInfo(
+            devPhyId, Hccl::LinkProtoType::RDMA, gidAddr, Hccl::PortDeploymentType::HOST_NET, gidHandle));
+        rdmaHandle = static_cast<void*>(gidHandle);
+    } else {
+        const Hccl::IpAddress ipAddr = std::get<Hccl::IpAddress>(commAddress.Get());
+        rdmaHandle = static_cast<void*>(
+            rdmaHandleMgr.GetByAddr(devPhyId, Hccl::LinkProtoType::RDMA, ipAddr, Hccl::PortDeploymentType::HOST_NET));
+    }
     CHK_PTR_NULL(rdmaHandle);
 
     HCCL_INFO("[%s] rdmaHandle[%p]", caller, rdmaHandle);

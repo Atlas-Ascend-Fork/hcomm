@@ -11,9 +11,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include "config_log.h"
 #include "hccp.h"
 #include "ra.h"
+#include "ra_init.h"
 #include "ra_rs_comm.h"
+#include "ra_rs_err.h"
 #include "ra_client_host.h"
 #include "ra_rdma.h"
 
@@ -176,4 +179,88 @@ HCCP_ATTRI_VISI_DEF int RaGetQpLbValue(void *qpHandle, int *lbValue)
 
     ret = raQpHandle->rdmaOps->raGetQpLbValue(raQpHandle, lbValue);
     return ConverReturnCode(RDMA_OP, ret);
+}
+
+STATIC int RaRdevInitV3Check(const struct RdevInitInfo *initInfo)
+{
+    CHK_PRT_RETURN(initInfo->gidInfo.phyId >= RA_MAX_PHY_ID_NUM,
+        hccp_err("[init][ra_rdev]phyId(%u) is invalid! it must be less than %d!", initInfo->gidInfo.phyId,
+            RA_MAX_PHY_ID_NUM),
+        -EINVAL);
+    CHK_PRT_RETURN(initInfo->notifyType != NO_USE,
+        hccp_err("[init][ra_rdev]unsupported notifyType(%u) for GID init", initInfo->notifyType), -EINVAL);
+    CHK_PRT_RETURN(initInfo->gidInfo.name[0] == '\0' ||
+                       memchr(initInfo->gidInfo.name, '\0', sizeof(initInfo->gidInfo.name)) == NULL,
+        hccp_err("[init][ra_rdev]gid hca name is empty or not null-terminated, phyId(%u)", initInfo->gidInfo.phyId),
+        -EINVAL);
+    return 0;
+}
+
+STATIC int RaRdevInitV3ByGidInfo(const struct RdevInitInfo *initInfo, void **rdmaHandle)
+{
+    struct RaRdmaHandle *rdmaHandleTmp = NULL;
+    int ret;
+
+    ret = RaRdevInitV3Check(initInfo);
+    CHK_PRT_RETURN(ret, hccp_err("[init][ra_rdev]ra_rdev_init_v3_check failed, ret(%d)", ret),
+        ConverReturnCode(HCCP_INIT, ret));
+
+    hccp_run_info("rdev_init_v3:initType=%d mode=%d phyId=%u gidIndex=%u devName=%s notifyType=%u", initInfo->initType,
+        initInfo->mode, initInfo->gidInfo.phyId, initInfo->gidInfo.gidIdx, initInfo->gidInfo.name,
+        initInfo->notifyType);
+
+    rdmaHandleTmp = calloc(1, sizeof(struct RaRdmaHandle));
+    CHK_PRT_RETURN(rdmaHandleTmp == NULL, hccp_err("[init][ra_rdev]calloc for rdmaHandle failed"),
+        ConverReturnCode(HCCP_INIT, -ENOMEM));
+    rdmaHandleTmp->disabledLiteThread = initInfo->disabledLiteThread;
+    rdmaHandleTmp->enabled910aLite = initInfo->enabled910aLite;
+    rdmaHandleTmp->enabled2mbLite = initInfo->enabled2mbLite;
+    ret = RaGetInitRdmaHandle(initInfo->mode, rdmaHandleTmp);
+    if (ret != 0) {
+        hccp_err("[init][ra_rdev] get rdma handle failed, ret(%d)", ret);
+        goto err;
+    }
+
+    rdmaHandleTmp->rdevInfo.phyId = initInfo->gidInfo.phyId;
+    rdmaHandleTmp->rdevInfo.family = AF_INET;
+    if (rdmaHandleTmp->rdmaOps == NULL || rdmaHandleTmp->rdmaOps->raRdevInitV3 == NULL) {
+        hccp_err("[init][ra_rdev]raRdevInitV3 is not supported");
+        ret = -ENOTSUPP;
+        goto err;
+    }
+    ret = rdmaHandleTmp->rdmaOps->raRdevInitV3(&initInfo->gidInfo, initInfo->notifyType, &rdmaHandleTmp->rdevIndex,
+        &rdmaHandleTmp->gid);
+    if (ret) {
+        if (ret == -ENOLINK) {
+            hccp_warn_rma("[init][ra_rdev]raRdevInitV3 unsuccessful, ret(%d)", ret);
+        } else {
+            hccp_err("[init][ra_rdev]raRdevInitV3 failed, ret(%d)", ret);
+        }
+        goto err;
+    }
+    *rdmaHandle = (void *)rdmaHandleTmp;
+    RaRdevSetHandle(initInfo->gidInfo.phyId, *rdmaHandle);
+    return 0;
+err:
+    free(rdmaHandleTmp);
+    rdmaHandleTmp = NULL;
+    return ConverReturnCode(HCCP_INIT, ret);
+}
+
+HCCP_ATTRI_VISI_DEF int RaRdevInitV3(const struct RdevInitInfo *initInfo, void **rdmaHandle)
+{
+    CHK_PRT_RETURN(initInfo == NULL || rdmaHandle == NULL, hccp_err("[init][ra_rdev]initInfo or rdmaHandle is NULL"),
+        ConverReturnCode(HCCP_INIT, -EINVAL));
+    *rdmaHandle = NULL;
+
+    if (initInfo->initType == RDEV_INIT_TYPE_GID_INFO) {
+        return RaRdevInitV3ByGidInfo(initInfo, rdmaHandle);
+    }
+
+    if (initInfo->initType == RDEV_INIT_TYPE_RDEV_INFO) {
+        return RaRdevInitV2(*initInfo, initInfo->rdevInfo, rdmaHandle);
+    }
+
+    hccp_err("[init][ra_rdev]unsupported initType(%d)", initInfo->initType);
+    return ConverReturnCode(HCCP_INIT, -ENOTSUPP);
 }

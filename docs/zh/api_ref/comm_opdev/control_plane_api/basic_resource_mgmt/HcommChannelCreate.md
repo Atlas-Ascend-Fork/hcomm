@@ -34,7 +34,7 @@ HcommResult HcommChannelCreate(EndpointHandle endpointHandle, CommEngine engine,
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| endpointHandle | 输入 | 网络设备端点句柄，标识一个已创建的本地网络设备端点。<br>EndpointHandle类型的定义请参见[EndpointHandle](../../datatype_definition/EndpointHandle.md)，该句柄必须通过[HcommEndpointCreate](HcommEndpointCreate.md)成功创建，且未销毁。 |
+| endpointHandle | 输入 | 网络设备端点句柄，标识一个已创建的本地网络设备端点。<br>EndpointHandle类型的定义请参见[EndpointHandle](../../datatype_definition/EndpointHandle.md)，该句柄必须通过[HcommEndpointCreate](HcommEndpointCreate.md)或[HcommEndpointCreateWithConfig](HcommEndpointCreateWithConfig.md)成功创建，且未销毁。 |
 | engine | 输入 | 通信引擎类型，指定通道的执行位置。<br>CommEngine类型的定义请参见[CommEngine](../../datatype_definition/CommEngine.md)。<br>需要注意：必须是有效的引擎类型。 |
 | channelDescs | 输入 | 通道描述符数组，每个元素描述一个待创建通道的属性信息。<br>HcommChannelDesc类型的定义请参见[HcommChannelDesc](../../datatype_definition/HcommChannelDesc.md)。<br>数组元素数量必须等于channelNum，每个元素需正确填充必要字段。 |
 | channelNum | 输入 | 待创建的通道数量。<br>单位：个，取值范围：[1, 1048576]。<br>该参数需要大于0。 |
@@ -49,6 +49,8 @@ HcommResult：接口成功返回0，其他失败。
 - channelDescs数组长度必须与channelNum参数一致。
 - HcommChannelDesc中的remoteEndpoint必须正确填充远端端点信息。
 - 当HcommChannelDesc中exchangeAllMems为false时，必须配置memHandles和memHandleNum。
+- 本端与远端控制面分离状态必须一致：本端Endpoint已通过[HcommEndpointCreateWithConfig](HcommEndpointCreateWithConfig.md)设置了控制面地址，且与数据面地址`EndpointDesc.commAddr`不同（即启用控制面分离），则`remoteCtrlPlaneAddr`须设置为控制面地址；本端Endpoint未配置控制面地址时，`remoteCtrlPlaneAddr`须保持`COMM_ADDR_TYPE_RESERVED`；否则返回`HCOMM_E_NOT_SUPPORT`。
+- 本端Endpoint未配置控制面地址，且`remoteCtrlPlaneAddr`未设置（即为`COMM_ADDR_TYPE_RESERVED`）时，HCOMM使用`remoteEndpoint.commAddr`同时作为远端数据面与控制面地址。
 - RoCE场景下，roceAttr.sqDepth/scqDepth须成对配置（仅配置其一返回参数错误），双边显式配置时要求scqDepth不小于sqDepth；字段取值范围与默认值参见[HcommChannelDesc](../../datatype_definition/HcommChannelDesc.md)。
 - HcommChannelDesc中的port字段（监听端口或目标端口）不支持与通信域创建时使用的端口范围重复，否则会与通信域内部占用的监听端口冲突，导致通道建链失败。
 - AIV直驱URMA场景下，本端与远端参与交换的内存数量必须一致，否则Channel创建失败。

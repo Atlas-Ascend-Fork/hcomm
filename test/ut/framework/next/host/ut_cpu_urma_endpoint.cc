@@ -27,6 +27,10 @@
 #define private public
 using namespace hcomm;
 
+namespace Hccl {
+extern bool gStubGidInitSuccess;
+} // namespace Hccl
+
 namespace {
 // CpuUrmaEndpoint::localMemMgr_ 为 shared_ptr<LocalRegedMemMgr>（进程级 mgr），mock 直接赋基类指针
 class FakeRegedMemMgrForEndpointUt : public UbRegedMemMgr {
@@ -87,13 +91,50 @@ protected:
 TEST_F(CpuUrmaEndpointTest, Ut_When_Normal_Init_Expect_HCCL_SUCCESS)
 {
     auto endpoint = std::make_unique<CpuUrmaEndpoint>(endpointDesc);
-    EXPECT_EQ(endpoint->Init(), HCCL_SUCCESS);
+    EXPECT_EQ(endpoint->Init(nullptr), HCCL_SUCCESS);
+}
+
+TEST_F(CpuUrmaEndpointTest, Ut_When_Init_With_CtrlPlaneConfig_Expect_TcpServerSocketContext)
+{
+    HcommEndpointConfigData cfg{};
+    cfg.ctrlPlaneAddr.type = COMM_ADDR_TYPE_IP_V4;
+    Hccl::IpAddress ctrlIp("192.168.56.60");
+    cfg.ctrlPlaneAddr.addr = ctrlIp.GetBinaryAddress().addr;
+
+    auto endpoint = std::make_unique<CpuUrmaEndpoint>(endpointDesc);
+    ASSERT_EQ(endpoint->Init(&cfg), HCCL_SUCCESS);
+
+    ServerSocketContext* context = endpoint->GetServerSocketContext();
+    ASSERT_NE(context, nullptr);
+    Hccl::ConnectProtoType protoType = Hccl::ConnectProtoType::INVALID;
+    EXPECT_EQ(context->GetProtoType(protoType), HCCL_SUCCESS);
+    EXPECT_EQ(protoType, Hccl::ConnectProtoType::TCP);
+    CommAddr contextAddr{};
+    EXPECT_EQ(context->GetCommAddr(contextAddr), HCCL_SUCCESS);
+    EXPECT_EQ(contextAddr.type, COMM_ADDR_TYPE_IP_V4);
+    EXPECT_EQ(contextAddr.addr.s_addr, cfg.ctrlPlaneAddr.addr.s_addr);
+}
+
+// GID 地址：Init 走 CommAddrToKey -> IsGid 分支，回填 hcaNameGidIndex；
+// UB_CTP 协议非 RDMA，GetByGidInfo 返回 HCCL_E_NOT_SUPPORT
+TEST_F(CpuUrmaEndpointTest, Ut_When_Init_With_GidCommAddr_Expect_Return_NOT_SUPPORT)
+{
+    static char gidBuf[] = "mlnx5_1:1";
+    endpointDesc.commAddr.type = COMM_ADDR_TYPE_GID;
+    endpointDesc.commAddr.hcaNameGidIndex = gidBuf;
+    Hccl::gStubGidInitSuccess = true;
+
+    auto endpoint = std::make_unique<CpuUrmaEndpoint>(endpointDesc);
+    EXPECT_EQ(endpoint->Init(nullptr), HCCL_E_NOT_SUPPORT);
+    EXPECT_STREQ(endpointDesc.commAddr.hcaNameGidIndex, "mlnx5_1:1");
+
+    Hccl::gStubGidInitSuccess = false;
 }
 
 TEST_F(CpuUrmaEndpointTest, Ut_When_ServerSocketListen_Normal_Expect_HCCL_SUCCESS)
 {
     auto endpoint = std::make_unique<CpuUrmaEndpoint>(endpointDesc);
-    EXPECT_EQ(endpoint->Init(), HCCL_SUCCESS);
+    EXPECT_EQ(endpoint->Init(nullptr), HCCL_SUCCESS);
     MOCKER_CPP(&hcomm::ServerSocketMgr::ServerSocketStartListen).stubs().will(returnValue(HCCL_SUCCESS));
     // 监听 3 方法由 ServerSocketContext 承载，经 GetServerSocketContext() 访问
     EXPECT_EQ(endpoint->GetServerSocketContext()->ServerSocketListen(60001), HCCL_SUCCESS);
@@ -102,7 +143,7 @@ TEST_F(CpuUrmaEndpointTest, Ut_When_ServerSocketListen_Normal_Expect_HCCL_SUCCES
 TEST_F(CpuUrmaEndpointTest, Ut_When_ServerSocketStopListen_Normal_Expect_HCCL_SUCCESS)
 {
     auto endpoint = std::make_unique<CpuUrmaEndpoint>(endpointDesc);
-    EXPECT_EQ(endpoint->Init(), HCCL_SUCCESS);
+    EXPECT_EQ(endpoint->Init(nullptr), HCCL_SUCCESS);
     MOCKER_CPP(&hcomm::ServerSocketMgr::ServerSocketStopListen).stubs().will(returnValue(HCCL_SUCCESS));
     EXPECT_EQ(endpoint->GetServerSocketContext()->ServerSocketStopListen(60001), HCCL_SUCCESS);
 }
@@ -110,7 +151,7 @@ TEST_F(CpuUrmaEndpointTest, Ut_When_ServerSocketStopListen_Normal_Expect_HCCL_SU
 TEST_F(CpuUrmaEndpointTest, Ut_When_RegisterMemory_Normal_Expect_HCCL_SUCCESS)
 {
     auto endpoint = std::make_unique<CpuUrmaEndpoint>(endpointDesc);
-    EXPECT_EQ(endpoint->Init(), HCCL_SUCCESS);
+    EXPECT_EQ(endpoint->Init(nullptr), HCCL_SUCCESS);
 
     endpoint->localMemMgr_ = std::make_shared<FakeRegedMemMgrForEndpointUt>();
     HcommMem mem;
@@ -125,7 +166,7 @@ TEST_F(CpuUrmaEndpointTest, Ut_When_RegisterMemory_Normal_Expect_HCCL_SUCCESS)
 TEST_F(CpuUrmaEndpointTest, Ut_When_UnregisterMemory_Normal_Expect_HCCL_SUCCESS)
 {
     auto endpoint = std::make_unique<CpuUrmaEndpoint>(endpointDesc);
-    EXPECT_EQ(endpoint->Init(), HCCL_SUCCESS);
+    EXPECT_EQ(endpoint->Init(nullptr), HCCL_SUCCESS);
 
     endpoint->localMemMgr_ = std::make_shared<FakeRegedMemMgrForEndpointUt>();
     void* memHandle = (void*)0x12345678;
@@ -136,7 +177,7 @@ TEST_F(CpuUrmaEndpointTest, Ut_When_UnregisterMemory_Normal_Expect_HCCL_SUCCESS)
 TEST_F(CpuUrmaEndpointTest, Ut_When_ServerSocketGetListenPort_Normal_Expect_HCCL_SUCCESS)
 {
     auto endpoint = std::make_unique<CpuUrmaEndpoint>(endpointDesc);
-    EXPECT_EQ(endpoint->Init(), HCCL_SUCCESS);
+    EXPECT_EQ(endpoint->Init(nullptr), HCCL_SUCCESS);
     uint32_t port = 0;
     uint32_t portValue = 60001;
 
@@ -151,7 +192,7 @@ TEST_F(CpuUrmaEndpointTest, Ut_When_ServerSocketGetListenPort_Normal_Expect_HCCL
 TEST_F(CpuUrmaEndpointTest, Ut_When_UnregisterMemory_Twice_Expect_HCCL_E_NOT_FOUND)
 {
     auto endpoint = std::make_unique<CpuUrmaEndpoint>(endpointDesc);
-    ASSERT_EQ(endpoint->Init(), HCCL_SUCCESS);
+    ASSERT_EQ(endpoint->Init(nullptr), HCCL_SUCCESS);
 
     // 换用真实 UbRegedMemMgr，验证注销入口守卫
     endpoint->localMemMgr_ = std::make_shared<UbRegedMemMgr>(nullptr);
@@ -170,7 +211,7 @@ TEST_F(CpuUrmaEndpointTest, Ut_When_UnregisterMemory_Twice_Expect_HCCL_E_NOT_FOU
 TEST_F(CpuUrmaEndpointTest, Ut_When_UnregisterMemory_NotRegistered_Expect_HCCL_E_NOT_FOUND)
 {
     auto endpoint = std::make_unique<CpuUrmaEndpoint>(endpointDesc);
-    ASSERT_EQ(endpoint->Init(), HCCL_SUCCESS);
+    ASSERT_EQ(endpoint->Init(nullptr), HCCL_SUCCESS);
 
     endpoint->localMemMgr_ = std::make_shared<UbRegedMemMgr>(nullptr);
     EXPECT_EQ(endpoint->GetLocalRegMemMgr()->UnregisterMemory(reinterpret_cast<void*>(0x1)), HCCL_E_NOT_FOUND);

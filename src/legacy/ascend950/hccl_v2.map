@@ -435,7 +435,8 @@ global:
         "Hccl::ProfilingReporter::UpdateProfStat()";
         "Hccl::RaGetAuxInfo(void*, Hccl::AuxInfoIn, Hccl::AuxInfoOut&)";
         "Hccl::RdmaHandleManager::DeInit(unsigned int)";
-        "Hccl::RdmaHandleManager::GetByAddr(unsigned int, Hccl::LinkProtoType const&, Hccl::IpAddress&, Hccl::PortDeploymentType)";
+        "Hccl::RdmaHandleManager::GetByAddr(unsigned int, Hccl::LinkProtoType const&, Hccl::IpAddress const&, Hccl::PortDeploymentType)";
+        "Hccl::RdmaHandleManager::GetByGidInfo(unsigned int, Hccl::LinkProtoType const&, std::string const&, Hccl::PortDeploymentType, void*&)";
         "Hccl::RdmaHandleManager::GetByIp(unsigned int, Hccl::IpAddress const&)";
         "Hccl::RdmaHandleManager::GetEidByIpv4Addr(Hccl::IpAddress const&, Hccl::IpAddress&)";
         "Hccl::RdmaHandleManager::GetEndpointFeatureCapability(void*, Hccl::EndpointFeatureCapability&)";

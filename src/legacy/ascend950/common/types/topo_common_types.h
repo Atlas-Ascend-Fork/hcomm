@@ -62,6 +62,12 @@ inline bool operator==(const CommAddr& lhs, const CommAddr& rhs)
             // 假设 COMM_ADDR_EID_LEN 是一个常量，比如 16
             return memcmp(lhs.eid, rhs.eid, COMM_ADDR_EID_LEN) == 0;
 
+        case COMM_ADDR_TYPE_GID:
+            return (lhs.hcaNameGidIndex == rhs.hcaNameGidIndex)
+                   || (lhs.hcaNameGidIndex != nullptr && rhs.hcaNameGidIndex != nullptr
+                       && std::strncmp(lhs.hcaNameGidIndex, rhs.hcaNameGidIndex, HCOMM_HCA_NAME_GID_INDEX_MAX_LEN)
+                              == 0);
+
         case COMM_ADDR_TYPE_RESERVED:
         default:
             return true;
@@ -114,6 +120,20 @@ struct hash<CommAddr> {
             case COMM_ADDR_TYPE_ID: {
                 // ID类型哈希
                 h = h ^ static_cast<size_t>(commAddr.id);
+                break;
+            }
+            case COMM_ADDR_TYPE_GID: {
+                const char* gidText = commAddr.hcaNameGidIndex;
+                if (gidText == nullptr) {
+                    break;
+                }
+                for (u32 i = 0; i < HCOMM_HCA_NAME_GID_INDEX_MAX_LEN; ++i) {
+                    const unsigned char c = static_cast<unsigned char>(gidText[i]);
+                    h = h ^ (static_cast<size_t>(c) << ((i % sizeof(size_t)) * 8));
+                    if (c == '\0') {
+                        break;
+                    }
+                }
                 break;
             }
             default: {

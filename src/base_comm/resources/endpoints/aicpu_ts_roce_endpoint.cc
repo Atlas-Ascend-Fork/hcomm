@@ -178,8 +178,12 @@ HcclResult AicpuTsRoceEndpoint::AcquireRdmaContext(uint32_t devPhyId, const Endp
     return HCCL_SUCCESS;
 }
 
-HcclResult AicpuTsRoceEndpoint::Init()
+HcclResult AicpuTsRoceEndpoint::Init(const HcommEndpointConfigData* cfg)
 {
+    if (cfg != nullptr && cfg->ctrlPlaneAddr.type != COMM_ADDR_TYPE_RESERVED) {
+        HCCL_ERROR("[AicpuTsRoceEndpoint][%s] ctrl plane addr by cfg is not supported.", __func__);
+        return HCCL_E_NOT_SUPPORT;
+    }
     HCCL_INFO("[%s] localEndpoint protocol[%d]", __func__, endpointDesc_.protocol);
 
     if (endpointDesc_.loc.locType != ENDPOINT_LOC_TYPE_DEVICE) {

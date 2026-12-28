@@ -32,6 +32,10 @@
 
 using namespace hcomm;
 
+namespace Hccl {
+extern bool gStubGidInitSuccess;
+} // namespace Hccl
+
 class AicpuUbRtpEndpointTest : public testing::Test {
 protected:
     static void SetUpTestCase() { std::cout << "AicpuUbRtpEndpointTest tests set up." << std::endl; }
@@ -136,6 +140,26 @@ TEST_F(AicpuUbRtpEndpointTest, Ut_HcommEndpointCreate_When_UbRtp_Device_Expect_R
 
     HcommResult ret = HcommEndpointCreate(&endpointDesc, &endpointHandle);
     EXPECT_EQ(ret, HCCL_SUCCESS);
+}
+
+// GID 地址创建 UB_RTP endpoint：Init 走 CommAddrToKey->IsGid 分支回填 hcaNameGidIndex；
+// UB 系协议非 RDMA，GetByGidInfo 返回 HCCL_E_NOT_SUPPORT
+TEST_F(AicpuUbRtpEndpointTest, Ut_HcommEndpointCreate_When_UbRtp_GidCommAddr_Expect_Return_NOT_SUPPORT)
+{
+    MOCKER(hrtGetDeviceType).stubs().will(invoke(stub_hrtGetDeviceType_950));
+
+    static char gidBuf[] = "mlnx5_1:1";
+    EndpointDesc endpointDesc;
+    CreateEndpointDesc(endpointDesc);
+    endpointDesc.commAddr.type = COMM_ADDR_TYPE_GID;
+    endpointDesc.commAddr.hcaNameGidIndex = gidBuf;
+    Hccl::gStubGidInitSuccess = true;
+
+    EndpointHandle endpointHandle = nullptr;
+    HcommResult ret = HcommEndpointCreate(&endpointDesc, &endpointHandle);
+    EXPECT_EQ(ret, HCCL_E_NOT_SUPPORT);
+
+    Hccl::gStubGidInitSuccess = false;
 }
 
 TEST_F(AicpuUbRtpEndpointTest, Ut_CreateBuiltinEndpoint_When_DeviceIdInvalid_Expect_SkipNotifyAndCreateSuccess)

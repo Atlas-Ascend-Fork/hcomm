@@ -16,6 +16,8 @@
 #include "roce_reged_mem_mgr.h"
 #include "common/cast_utils_pub.h"
 #include "common/orion_adpt_utils_pub.h"
+#include "common/comm_address_utils_pub.h"
+#include "common/comm_address.h"
 #include "endpoint_remote_reged_mem_mgr.h"
 #include "proc_reged_mem_mgr_cache.h"
 #include "base_comm_node_accessors.h"
@@ -183,7 +185,7 @@ HcclResult CpuRoceEndpoint::ReleaseCache()
     return HCCL_SUCCESS;
 }
 
-HcclResult CpuRoceEndpoint::Init()
+HcclResult CpuRoceEndpoint::Init(const HcommEndpointConfigData* cfg)
 {
     HCCL_INFO("[%s] localEndpoint protocol[%d]", __func__, endpointDesc_.protocol);
 
@@ -197,21 +199,27 @@ HcclResult CpuRoceEndpoint::Init()
     CHK_RET(CheckDevTypeSupport(
         {DevType::DEV_TYPE_950, DevType::DEV_TYPE_960}, endpointDesc_.protocol, endpointDesc_.loc.locType));
 
-    Hccl::IpAddress ipAddr{};
-    CHK_RET(CommAddrToIpAddress(endpointDesc_.commAddr, ipAddr));
     s32 devId = 0;
     CHK_RET(hrtGetDevice(&devId));
     EXCEPTION_CATCH(Hccl::HccpPeerManager::GetInstance().Init(devId), return HCCL_E_INTERNAL);
     u32 devPhyId = 0;
     CHK_RET(hrtGetDevicePhyIdByIndex(devId, devPhyId));
-    // RdmaHandleManager 调用收口到 EndpointCtxMgr（per-device，经 hcomm::GetEndpointCtxMgr 访问器）
-    EndpointCtxKey ctxKey{devPhyId, COMM_PROTOCOL_ROCE, endpointDesc_.loc.locType, ipAddr};
+
+    CommAddress addrKey{};
+    CHK_RET(CommAddrToCommAddress(endpointDesc_.commAddr, addrKey));
+    if (addrKey.GetType() == COMM_ADDR_TYPE_GID) {
+        // 保存字符串副本，并把endpointDesc_的借用指针重指到它，避免外部字符串释放后指针失效
+        gidAddr_ = std::get<std::string>(addrKey.Get());
+        endpointDesc_.commAddr.hcaNameGidIndex = gidAddr_.c_str();
+    }
+    EndpointCtxKey ctxKey{devPhyId, COMM_PROTOCOL_ROCE, endpointDesc_.loc.locType, addrKey};
+
     CHK_RET(GetEndpointCtxMgr(ctxKey.devPhyId).Acquire(ctxKey, false, endpointCtx_));
     CHK_PTR_NULL(endpointCtx_);
     ctxHandle_ = endpointCtx_->ctxHandle;
     HCCL_INFO(
-        "CpuRoceEndpoint::%s success, devPhyId[%u], ipAddr[%s], ctxHandle[%p]", __func__, devPhyId,
-        ipAddr.Describe().c_str(), ctxHandle_);
+        "CpuRoceEndpoint::%s success, devPhyId[%u], addrKey[%s], ctxHandle[%p]", __func__, devPhyId,
+        addrKey.Describe().c_str(), ctxHandle_);
 
     // useAllocMemBase：见 RoceRegedMemMgr 类注（本质 D2N=UB；当前以 lbMax>0 代理，待 HCCP 接口）
     Capabilities caps{};
@@ -224,7 +232,7 @@ HcclResult CpuRoceEndpoint::Init()
     const bool useAllocMemBase = (caps.lbMax > 0);
     HCCL_INFO("[CpuRoceEndpoint::Init] lbMax[%d] useAllocMemBase[%d]", caps.lbMax, static_cast<int>(useAllocMemBase));
 
-    MemMgrCacheKey key{devPhyId, COMM_PROTOCOL_ROCE, ipAddr, LocTypeToPortType(endpointDesc_.loc.locType)};
+    MemMgrCacheKey key{devPhyId, COMM_PROTOCOL_ROCE, addrKey, LocTypeToPortType(endpointDesc_.loc.locType)};
     auto createMgr = [this, useAllocMemBase]() {
         return std::make_shared<RoceRegedMemMgr>(ctxHandle_, useAllocMemBase);
     };
@@ -235,8 +243,14 @@ HcclResult CpuRoceEndpoint::Init()
         return ret;
     }
 
-    // ServerSocketContext：Init 成功路径构造，commAddr 供方法内转换 IpAddress 使用
-    serverSocketContext_.emplace(Hccl::ConnectProtoType::RDMA, endpointDesc_.commAddr);
+    // ServerSocketContext：优先使用配置的控制面地址，否则沿用数据面地址
+    CommAddr serverSocketAddr = endpointDesc_.commAddr;
+    Hccl::ConnectProtoType protoType = Hccl::ConnectProtoType::RDMA;
+    if (cfg != nullptr && cfg->ctrlPlaneAddr.type != COMM_ADDR_TYPE_RESERVED) {
+        serverSocketAddr = cfg->ctrlPlaneAddr;
+        protoType = Hccl::ConnectProtoType::TCP;
+    }
+    serverSocketContext_.emplace(protoType, serverSocketAddr);
     return HCCL_SUCCESS;
 }
 

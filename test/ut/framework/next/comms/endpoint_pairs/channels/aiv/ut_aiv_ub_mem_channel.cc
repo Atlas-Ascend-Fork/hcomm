@@ -18,6 +18,7 @@
 #define protected public
 #include "aiv_ub_mem_channel.h"
 #include "../sockets/socket_mgr.h"
+#include "server_socket_context/server_socket_context.h"
 #undef protected
 #undef private
 #include "hcomm_c_adpt.h"
@@ -49,14 +50,33 @@ HcommResult StubEndpointStopListen(EndpointHandle, uint32_t port)
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
 
+class StubServerSocketContextForAivUbMemChannel : public ServerSocketContext {
+public:
+    HcclResult ServerSocketListen(uint32_t) override { return HCCL_SUCCESS; }
+    HcclResult GetLocType(EndpointLocType& locType) const override
+    {
+        locType = ENDPOINT_LOC_TYPE_DEVICE;
+        return HCCL_SUCCESS;
+    }
+    HcclResult GetProtoType(Hccl::ConnectProtoType& protoType) const override
+    {
+        protoType = Hccl::ConnectProtoType::UB;
+        return HCCL_SUCCESS;
+    }
+};
+
 class StubEndpointForAivUbMemChannel : public Endpoint {
 public:
     explicit StubEndpointForAivUbMemChannel(const EndpointDesc& desc) : Endpoint(desc) {}
 
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init(const HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
     LocalRegedMemMgr* GetLocalRegMemMgr() override { return nullptr; }
     void* GetRdmaHandle() override { return nullptr; }
     bool IsCtxHandleValid() const override { return false; }
+    ServerSocketContext* GetServerSocketContext() override { return &serverSocketContext_; }
+
+private:
+    StubServerSocketContextForAivUbMemChannel serverSocketContext_{};
 };
 
 Socket MakeFakeSocket()
@@ -133,13 +153,15 @@ TEST_F(AivUbMemChannelTest, Ut_BuildSocket_When_PreCreatedSocket_Expect_ReturnSu
 // BuildSocket 当 socket_ 为 nullptr 时通过 SocketMgr 创建 Socket
 TEST_F(AivUbMemChannelTest, Ut_BuildSocket_When_SocketNull_Expect_CreateBySocketMgr)
 {
-    EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
+    EndpointDesc localDesc{};
+    StubEndpointForAivUbMemChannel endpoint(localDesc);
     HcommChannelDesc desc = MakeDefaultDesc();
     desc.port = 60001;
     desc.role = HCOMM_SOCKET_ROLE_SERVER;
     desc.channelName = "test_channel";
-    AivUbMemChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+    AivUbMemChannel ch(reinterpret_cast<EndpointHandle>(&endpoint), desc, COMM_ENGINE_RESERVED);
     Socket socket = MakeFakeSocket();
+    ch.local_.epPtr = &endpoint;
     ch.local_.socket = nullptr;
     ch.local_.ep.loc.device.devPhyId = 3;
     // 就位 ParseInputParam 应留下的状态：端口已按 desc 解析（BuildSocket 取 local_.serverPort 作监听端口）
@@ -159,13 +181,15 @@ TEST_F(AivUbMemChannelTest, Ut_BuildSocket_When_SocketNull_Expect_CreateBySocket
 // BuildSocket 当 port=0 时使用默认端口 DEFAULT_LISTENING_PORT(60001)
 TEST_F(AivUbMemChannelTest, Ut_BuildSocket_When_PortZero_Expect_UseDefaultPort)
 {
-    EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
+    EndpointDesc localDesc{};
+    StubEndpointForAivUbMemChannel endpoint(localDesc);
     HcommChannelDesc desc = MakeDefaultDesc();
     desc.port = 0;
     desc.role = HCOMM_SOCKET_ROLE_SERVER;
     desc.channelName = "test";
-    AivUbMemChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+    AivUbMemChannel ch(reinterpret_cast<EndpointHandle>(&endpoint), desc, COMM_ENGINE_RESERVED);
     Socket socket = MakeFakeSocket();
+    ch.local_.epPtr = &endpoint;
     ch.local_.socket = nullptr;
     ch.local_.ep.loc.device.devPhyId = 3;
     // 就位 ParseInputParam 应留下的状态：desc.port=0 回退默认端口（BuildSocket 取 local_.serverPort 作监听端口）
@@ -182,13 +206,15 @@ TEST_F(AivUbMemChannelTest, Ut_BuildSocket_When_PortZero_Expect_UseDefaultPort)
 // BuildSocket 当 channelName=nullptr 时使用默认标签 "AUTOMATIC_SOCKET_TAG"
 TEST_F(AivUbMemChannelTest, Ut_BuildSocket_When_ChannelNameNull_Expect_UseDefaultTag)
 {
-    EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
+    EndpointDesc localDesc{};
+    StubEndpointForAivUbMemChannel endpoint(localDesc);
     HcommChannelDesc desc = MakeDefaultDesc();
     desc.port = 60001;
     desc.role = HCOMM_SOCKET_ROLE_SERVER;
     desc.channelName = nullptr;
-    AivUbMemChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+    AivUbMemChannel ch(reinterpret_cast<EndpointHandle>(&endpoint), desc, COMM_ENGINE_RESERVED);
     Socket socket = MakeFakeSocket();
+    ch.local_.epPtr = &endpoint;
     ch.local_.socket = nullptr;
     ch.local_.ep.loc.device.devPhyId = 3;
 
@@ -204,13 +230,15 @@ TEST_F(AivUbMemChannelTest, Ut_BuildSocket_When_ChannelNameNull_Expect_UseDefaul
 // BuildSocket 当 role=HCOMM_SOCKET_ROLE_RESERVED 时设 noRankId=true
 TEST_F(AivUbMemChannelTest, Ut_BuildSocket_When_RoleReserved_Expect_SetNoRankIdTrue)
 {
-    EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
+    EndpointDesc localDesc{};
+    StubEndpointForAivUbMemChannel endpoint(localDesc);
     HcommChannelDesc desc = MakeDefaultDesc();
     desc.port = 60001;
     desc.role = HCOMM_SOCKET_ROLE_RESERVED;
     desc.channelName = "test";
-    AivUbMemChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+    AivUbMemChannel ch(reinterpret_cast<EndpointHandle>(&endpoint), desc, COMM_ENGINE_RESERVED);
     Socket socket = MakeFakeSocket();
+    ch.local_.epPtr = &endpoint;
     ch.local_.socket = nullptr;
     ch.local_.ep.loc.device.devPhyId = 3;
 
@@ -225,12 +253,14 @@ TEST_F(AivUbMemChannelTest, Ut_BuildSocket_When_RoleReserved_Expect_SetNoRankIdT
 // BuildSocket 当 SocketMgr::GetSocket 返回失败时透传错误码
 TEST_F(AivUbMemChannelTest, Ut_BuildSocket_When_GetSocketFail_Expect_ReturnError)
 {
-    EndpointHandle ep = reinterpret_cast<EndpointHandle>(0x1);
+    EndpointDesc localDesc{};
+    StubEndpointForAivUbMemChannel endpoint(localDesc);
     HcommChannelDesc desc = MakeDefaultDesc();
     desc.port = 60001;
     desc.role = HCOMM_SOCKET_ROLE_SERVER;
     desc.channelName = "test";
-    AivUbMemChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+    AivUbMemChannel ch(reinterpret_cast<EndpointHandle>(&endpoint), desc, COMM_ENGINE_RESERVED);
+    ch.local_.epPtr = &endpoint;
     ch.local_.socket = nullptr;
     ch.local_.ep.loc.device.devPhyId = 3;
 

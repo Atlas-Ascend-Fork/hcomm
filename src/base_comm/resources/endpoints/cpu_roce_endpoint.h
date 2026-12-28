@@ -32,7 +32,7 @@ public:
 
     ~CpuRoceEndpoint() noexcept override;
 
-    HcclResult Init() override;
+    HcclResult Init(const HcommEndpointConfigData* cfg) override;
 
     // 本端走进程级 mgr（硬件注册），实例级归属记录经 Record/Remove/GetAllLocalMemHandles 承载；远端走实例级 mgr
     LocalRegedMemMgr* GetLocalRegMemMgr() override { return localMemMgr_.get(); }
@@ -63,6 +63,7 @@ private:
     HcclResult ReleaseCache();
 
     void* ctxHandle_{nullptr};
+    std::string gidAddr_{};
     std::shared_ptr<EndpointCtx> endpointCtx_{};
     std::shared_ptr<LocalRegedMemMgr> localMemMgr_{}; // 进程级 mgr（跨 endpoint 复用，承担硬件注册）
     // 本实例注册的 memHandle 记录（不可变快照发布）：Record/Remove 持锁拷贝当前代、私有副本改后

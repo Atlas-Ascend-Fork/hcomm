@@ -241,6 +241,125 @@ void TcRaPeerRdevInit04()
     EXPECT_INT_EQ(2, ret);
 }
 
+void TcRaPeerRdevInitV3()
+{
+    int ret;
+    struct RdevInitGidInfo gidInfo = {0};
+    unsigned int rdevIndex = 0;
+    union HccpGid gid = {0};
+
+    /* 底层 RsRdevInitV3 成功 */
+    mocker(RsRdevInitV3, 1, 0);
+    ret = RaPeerRdevInitV3(&gidInfo, NO_USE, &rdevIndex, &gid);
+    mocker_clean();
+    EXPECT_INT_EQ(0, ret);
+
+    /* 底层失败：-ENOLINK 与其它错误均原样透传 */
+    mocker(RsRdevInitV3, 1, -ENOLINK);
+    ret = RaPeerRdevInitV3(&gidInfo, NO_USE, &rdevIndex, &gid);
+    mocker_clean();
+    EXPECT_INT_EQ(-ENOLINK, ret);
+
+    mocker(RsRdevInitV3, 1, -EINVAL);
+    ret = RaPeerRdevInitV3(&gidInfo, NO_USE, &rdevIndex, &gid);
+    mocker_clean();
+    EXPECT_INT_EQ(-EINVAL, ret);
+}
+
+void TcRaRdevInitV3()
+{
+    int ret;
+    struct RdevInitInfo initInfo = {0};
+    void* rdmaHandle = NULL;
+
+    /* 入参为空 */
+    ret = RaRdevInitV3(NULL, &rdmaHandle);
+    EXPECT_INT_EQ(128003, ret);
+    ret = RaRdevInitV3(&initInfo, NULL);
+    EXPECT_INT_EQ(128003, ret);
+
+    /* initType 非法值 */
+    initInfo.initType = (enum RdevInitType)99;
+    ret = RaRdevInitV3(&initInfo, &rdmaHandle);
+    EXPECT_INT_EQ(528002, ret);
+    EXPECT_ADDR_EQ(rdmaHandle, NULL);
+
+    /* 非 PEER 模式（HDC 不支持 GID） */
+    initInfo.initType = RDEV_INIT_TYPE_GID_INFO;
+    initInfo.mode = NETWORK_OFFLINE;
+    initInfo.gidInfo.phyId = 0;
+    initInfo.gidInfo.gidIdx = 0;
+    (void)memcpy_s(initInfo.gidInfo.name, sizeof(initInfo.gidInfo.name), "hca0", sizeof("hca0"));
+    ret = RaRdevInitV3(&initInfo, &rdmaHandle);
+    EXPECT_INT_EQ(528002, ret);
+    EXPECT_ADDR_EQ(rdmaHandle, NULL);
+
+    /* phyId 越界（RA_MAX_PHY_ID_NUM 为静态数组上界） */
+    initInfo.mode = NETWORK_PEER_ONLINE;
+    initInfo.gidInfo.phyId = RA_MAX_PHY_ID_NUM;
+    ret = RaRdevInitV3(&initInfo, &rdmaHandle);
+    EXPECT_INT_EQ(128003, ret);
+    EXPECT_ADDR_EQ(rdmaHandle, NULL);
+
+    /* notifyType 非 NO_USE（GID 不支持 notify） */
+    initInfo.gidInfo.phyId = 0;
+    initInfo.notifyType = NOTIFY;
+    ret = RaRdevInitV3(&initInfo, &rdmaHandle);
+    EXPECT_INT_EQ(128003, ret);
+    EXPECT_ADDR_EQ(rdmaHandle, NULL);
+    initInfo.notifyType = NO_USE;
+
+    /* 成功路径：底层 RsRdevInitV3 桩返回 0 */
+    initInfo.gidInfo.phyId = 0;
+    initInfo.gidInfo.gidIdx = 3;
+    (void)memcpy_s(initInfo.gidInfo.name, sizeof(initInfo.gidInfo.name), "hca0", sizeof("hca0"));
+    ret = RaRdevInitV3(&initInfo, &rdmaHandle);
+    EXPECT_INT_EQ(0, ret);
+    EXPECT_ADDR_NE(rdmaHandle, NULL);
+
+    /* RaPeerRdevInitV3 失败经 ConverReturnCode 映射 */
+    mocker(RaPeerRdevInitV3, 1, -ENOLINK);
+    ret = RaRdevInitV3(&initInfo, &rdmaHandle);
+    mocker_clean();
+    EXPECT_INT_EQ(328004, ret);
+    EXPECT_ADDR_EQ(rdmaHandle, NULL);
+
+    mocker(RaPeerRdevInitV3, 1, -EINVAL);
+    ret = RaRdevInitV3(&initInfo, &rdmaHandle);
+    mocker_clean();
+    EXPECT_INT_EQ(128003, ret);
+    EXPECT_ADDR_EQ(rdmaHandle, NULL);
+
+    initInfo = (struct RdevInitInfo){0};
+    initInfo.initType = RDEV_INIT_TYPE_RDEV_INFO;
+    initInfo.mode = NETWORK_PEER_ONLINE;
+    initInfo.rdevInfo.phyId = RA_MAX_PHY_ID_NUM;
+    initInfo.rdevInfo.family = AF_INET;
+    ret = RaRdevInitV3(&initInfo, &rdmaHandle);
+    EXPECT_INT_EQ(128003, ret);
+    EXPECT_ADDR_EQ(rdmaHandle, NULL);
+
+    rdmaHandle = NULL;
+    TcHdcEnvInit();
+    mocker(RaRdevInitCheckIp, 10, 0);
+    mocker((stub_fn_t)HdcSendRecvPkt, 10, 0);
+    mocker_invoke(RaHdcGetInterfaceVersion, RaGetInterfaceVersionStub, 10);
+    mocker_invoke(RaHdcGetLiteSupport, RaHdcGetLiteSupportStub, 10);
+    mocker(RaHdcNotifyBaseAddrInit, 10, 0);
+    gInterfaceVersion = 1;
+    initInfo = (struct RdevInitInfo){0};
+    initInfo.initType = RDEV_INIT_TYPE_RDEV_INFO;
+    initInfo.mode = NETWORK_OFFLINE;
+    initInfo.notifyType = NOTIFY;
+    initInfo.rdevInfo.phyId = 0;
+    initInfo.rdevInfo.family = AF_INET;
+    initInfo.rdevInfo.localIp.addr.s_addr = 0;
+    ret = RaRdevInitV3(&initInfo, &rdmaHandle);
+    EXPECT_INT_EQ(0, ret);
+    EXPECT_ADDR_NE(rdmaHandle, NULL);
+    TcHdcEnvDeinit();
+}
+
 void TcRaPeerRdevDeinit01()
 {
     int ret;

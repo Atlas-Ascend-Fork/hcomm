@@ -83,12 +83,29 @@ EndpointDesc MakeUboeEndpointDesc()
     return desc;
 }
 
+CommAddress MakeIpDataAddress(const Hccl::IpAddress& ip)
+{
+    EndpointDesc desc = MakeUboeEndpointDesc();
+    desc.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    desc.commAddr.addr = ip.GetBinaryAddress().addr;
+    return CommAddress(desc.commAddr);
+}
+
+CommAddress MakeGidDataAddress()
+{
+    static const char kGid[] = "mlnx5_1:1";
+    CommAddr addr{};
+    addr.type = COMM_ADDR_TYPE_GID;
+    addr.hcaNameGidIndex = kGid;
+    return CommAddress(addr);
+}
+
 // Lightweight fake for external dependencies used by AicpuTsUboeChannel.
 class FakeEndpoint : public Endpoint {
 public:
     FakeEndpoint() : Endpoint(MakeUboeEndpointDesc()) { ctxHandle_ = reinterpret_cast<void*>(0xDEADBEEF); }
 
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init(const HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
     // 内存方法在 mgr 上，Endpoint 不再承载
     LocalRegedMemMgr* GetLocalRegMemMgr() override { return nullptr; }
     void* GetRdmaHandle() override { return ctxHandle_; }
@@ -1423,6 +1440,131 @@ TEST_F(AicpuTsUboeChannelTest, Ut_EnsureSqContextDevAddr_When_AllocFails_Expect_
     g_uboeEnsureAllocCalls = 0;
     EXPECT_EQ(ch.EnsureSqContextDevAddr(), HCCL_E_MEMORY);
     EXPECT_EQ(ch.GetSqContextDevAddr(), 0U);
+}
+
+// EidPack：dataIp 为合法 IP 时走 GetIp->GetEidByIpv4Addr->SetIp，回填 sendEidData_
+TEST_F(AicpuTsUboeChannelTest, Ut_EidPack_WhenDataIpValid_Expect_SendEidDataFilled)
+{
+    FakeEndpoint fe;
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(&fe);
+    auto fakeSock = std::make_unique<FakeSocket>(Hccl::SocketStatus::OK);
+    HcommChannelDesc desc = MakeFakeChannelDesc(fakeSock.get());
+    AicpuTsUboeChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+
+    Hccl::IpAddress ip("127.0.0.1");
+    ch.local_.ep.commAddr = MakeUboeEndpointDesc().commAddr;
+    ch.local_.dataPlaneAddr = MakeIpDataAddress(ip);
+
+    ch.EidPack();
+    EXPECT_FALSE(ch.sendEidData_.empty());
+}
+
+// EidPack：dataIp 为 GID 时 GetIp 失败，提前返回且不回填 sendEidData_
+TEST_F(AicpuTsUboeChannelTest, Ut_EidPack_WhenDataIpIsGid_Expect_EarlyReturn)
+{
+    FakeEndpoint fe;
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(&fe);
+    auto fakeSock = std::make_unique<FakeSocket>(Hccl::SocketStatus::OK);
+    HcommChannelDesc desc = MakeFakeChannelDesc(fakeSock.get());
+    AicpuTsUboeChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+
+    ch.local_.ep.commAddr = MakeUboeEndpointDesc().commAddr;
+    ch.local_.dataPlaneAddr = MakeGidDataAddress();
+
+    ch.EidPack();
+    EXPECT_TRUE(ch.sendEidData_.empty());
+}
+
+// RecvEidDataProcess：dataIp 为合法 IP 时走 GetIp->RmtEidUnpackProc->SetIp
+TEST_F(AicpuTsUboeChannelTest, Ut_RecvEidDataProcess_WhenDataIpValid_Expect_NoThrow)
+{
+    FakeEndpoint fe;
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(&fe);
+    auto fakeSock = std::make_unique<FakeSocket>(Hccl::SocketStatus::OK);
+    HcommChannelDesc desc = MakeFakeChannelDesc(fakeSock.get());
+    AicpuTsUboeChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+
+    Hccl::IpAddress ip("127.0.0.1");
+    ch.recvEidData_ = ip.GetUniqueId();
+    ch.remote_.dataPlaneAddr = MakeIpDataAddress(ip);
+
+    EXPECT_NO_THROW(ch.RecvEidDataProcess());
+    ASSERT_EQ(ch.remote_.dataPlaneAddr.GetType(), COMM_ADDR_TYPE_IP_V4);
+    const auto* resultIp = std::get_if<Hccl::IpAddress>(&ch.remote_.dataPlaneAddr.Get());
+    ASSERT_NE(resultIp, nullptr);
+    EXPECT_EQ(resultIp->GetIpStr(), ip.GetIpStr());
+}
+
+// RecvEidDataProcess：dataIp 为 GID 时 GetIp 失败，提前返回
+TEST_F(AicpuTsUboeChannelTest, Ut_RecvEidDataProcess_WhenDataIpIsGid_Expect_EarlyReturn)
+{
+    FakeEndpoint fe;
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(&fe);
+    auto fakeSock = std::make_unique<FakeSocket>(Hccl::SocketStatus::OK);
+    HcommChannelDesc desc = MakeFakeChannelDesc(fakeSock.get());
+    AicpuTsUboeChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+
+    ch.remote_.dataPlaneAddr = MakeGidDataAddress();
+
+    EXPECT_NO_THROW(ch.RecvEidDataProcess());
+}
+
+// BuildStateMachineConn：local_.dataPlaneAddr 为 GID 时 GetIp 失败，返回 HCCL_E_PARA
+TEST_F(AicpuTsUboeChannelTest, Ut_BuildStateMachineConn_WhenLocalDataIpIsGid_Expect_ReturnPara)
+{
+    FakeEndpoint fe;
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(&fe);
+    auto fakeSock = std::make_unique<FakeSocket>(Hccl::SocketStatus::OK);
+    HcommChannelDesc desc = MakeFakeChannelDesc(fakeSock.get());
+    AicpuTsUboeChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+
+    ch.local_.dataPlaneAddr = MakeGidDataAddress();
+    ch.remote_.dataPlaneAddr = MakeIpDataAddress(Hccl::IpAddress("127.0.0.1"));
+
+    EXPECT_EQ(ch.BuildStateMachineConn(), HCCL_E_PARA);
+}
+
+// BuildStateMachineConn：remote_.dataPlaneAddr 为 GID 时 GetIp 失败，返回 HCCL_E_PARA
+TEST_F(AicpuTsUboeChannelTest, Ut_BuildStateMachineConn_WhenRemoteDataIpIsGid_Expect_ReturnPara)
+{
+    FakeEndpoint fe;
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(&fe);
+    auto fakeSock = std::make_unique<FakeSocket>(Hccl::SocketStatus::OK);
+    HcommChannelDesc desc = MakeFakeChannelDesc(fakeSock.get());
+    AicpuTsUboeChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+
+    ch.local_.dataPlaneAddr = MakeIpDataAddress(Hccl::IpAddress("127.0.0.1"));
+    ch.remote_.dataPlaneAddr = MakeGidDataAddress();
+
+    EXPECT_EQ(ch.BuildStateMachineConn(), HCCL_E_PARA);
+}
+
+// BuildStateMachineConn：数据面 IP 合法时真实构造 DevUbUboeConnection 并入 connVec
+TEST_F(AicpuTsUboeChannelTest, Ut_BuildStateMachineConn_WhenDataIpValid_Expect_CreatesUboeConn)
+{
+    FakeEndpoint fe;
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(&fe);
+    auto fakeSock = std::make_unique<FakeSocket>(Hccl::SocketStatus::OK);
+    HcommChannelDesc desc = MakeFakeChannelDesc(fakeSock.get());
+
+    AicpuTsUboeChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+    ch.local_.ep = fe.GetEndpointDesc();
+    ch.remote_.ep = fe.GetEndpointDesc();
+    ch.local_.rdmaHandle = fe.GetRdmaHandle();
+    Hccl::IpAddress locAddr = fe.GetIpAddress();
+    Hccl::IpAddress rmtAddr = fe.GetIpAddress();
+    ch.local_.dataPlaneAddr = MakeIpDataAddress(locAddr);
+    ch.remote_.dataPlaneAddr = MakeIpDataAddress(rmtAddr);
+    ch.devBaseAttr_.maxReadSize = 256 * 1024 * 1024;
+    ch.devBaseAttr_.maxWriteSize = 256 * 1024 * 1024;
+
+    MOCKER_CPP(&Hccl::TpManager::Init).stubs();
+    MOCKER(hrtGetDevice).stubs().will(returnValue(HCCL_SUCCESS));
+
+    auto ret = ch.BuildStateMachineConn();
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(ch.local_.commonRes.connVec.size(), 1u);
+    EXPECT_NE(dynamic_cast<Hccl::DevUbUboeConnection*>(ch.local_.commonRes.connVec[0]), nullptr);
 }
 
 TEST_F(AicpuTsUboeChannelTest, Ut_RecvExchangeData_When_SizeInvalid_Expect_Para)

@@ -765,7 +765,7 @@ int RsQueryGid(struct rdev rdevInfo, struct ibv_context *ibCtxTmp, uint8_t ibPor
     return 0;
 }
 
-STATIC int RsGetDevRdevIndex(struct RsRdevCb *rdevCb, unsigned int *rdevIndex, int index)
+int RsGetDevRdevIndex(struct RsRdevCb *rdevCb, unsigned int *rdevIndex, int index)
 {
     (void)rdevCb;
     (void)rdevIndex;
@@ -793,7 +793,7 @@ STATIC int RsGetDevRdevIndex(struct RsRdevCb *rdevCb, unsigned int *rdevIndex, i
     return 0;
 }
 
-STATIC int RsGetHostRdevIndex(struct rdev rdevInfo, struct RsRdevCb *rdevCb, unsigned int *rdevIndex, int index)
+int RsGetHostRdevIndex(struct rdev rdevInfo, struct RsRdevCb *rdevCb, unsigned int *rdevIndex, int index)
 {
     struct RsRdevCb *rdevCbTmp2 = NULL;
     struct RsRdevCb *rdevCbTmp = NULL;
@@ -892,7 +892,7 @@ int RsGetRsCb(unsigned int phyId, struct rs_cb **rsCb)
     return 0;
 }
 
-STATIC int RsGetSqDepthAndQpMaxNum(struct RsRdevCb *rdevCb, unsigned int rdevIndex)
+int RsGetSqDepthAndQpMaxNum(struct RsRdevCb *rdevCb, unsigned int rdevIndex)
 {
     (void)rdevCb;
     (void)rdevIndex;
@@ -918,7 +918,7 @@ STATIC int RsGetSqDepthAndQpMaxNum(struct RsRdevCb *rdevCb, unsigned int rdevInd
     return 0;
 }
 
-STATIC int RsSetupPdAndNotify(struct RsRdevCb *rdevCb)
+int RsSetupPdAndNotify(struct RsRdevCb *rdevCb)
 {
     int ret;
 
@@ -937,11 +937,12 @@ dealloc_pd:
     return ret;
 }
 
-STATIC int RsRdevCbInfoInit(struct rdev rdevInfo, struct rs_cb *rsCb, struct RsRdevCb *rdevCb)
+int RsRdevCbInfoInit(struct rdev rdevInfo, struct rs_cb *rsCb, struct RsRdevCb *rdevCb, enum RdevInitType initType)
 {
     int ret;
 
     rdevCb->ibPort = RS_PORT_DEF;
+    rdevCb->initType = initType;
     rdevCb->rsCb = rsCb;
     rdevCb->notifyVaBase = rsCb->notifyVaBase;
     rdevCb->notifySize = rsCb->notifySize;
@@ -958,7 +959,7 @@ STATIC int RsRdevCbInit(struct rdev rdevInfo, struct RsRdevCb *rdevCb, struct rs
 {
     int ret;
 
-    ret = RsRdevCbInfoInit(rdevInfo, rsCb, rdevCb);
+    ret = RsRdevCbInfoInit(rdevInfo, rsCb, rdevCb, RDEV_INIT_TYPE_RDEV_INFO);
     CHK_PRT_RETURN(ret, hccp_err("rs_rdev_cb_info_init failed, ret %d", ret), ret);
 
     ret = pthread_mutex_init(&rdevCb->rdevMutex, NULL);

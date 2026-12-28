@@ -27,6 +27,8 @@
 - [EndpointAttrDieId](EndpointAttrDieId.md)
 - [EndpointAttrLocation](EndpointAttrLocation.md)
 - [EndpointHandle](EndpointHandle.md)
+- [HcommEndpointConfig](HcommEndpointConfig.md)
+- [HcommEndpointConfigType](HcommEndpointConfigType.md)
 - [HcclChannelDesc](HcclChannelDesc.md)
 - [HcclChannelConfig](HcclChannelConfig.md)
 - [HcclChannelConfigType](HcclChannelConfigType.md)

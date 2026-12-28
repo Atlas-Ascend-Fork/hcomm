@@ -374,7 +374,11 @@ global:
     HcommChannelNotifyWaitOnThread;
     HcommChannelNotifyWaitOnThreadWithDefaultTimeout;
     HcommEndpointCheckFeature;
+    HcommEndpointConfigCreate;
+    HcommEndpointConfigDestroy;
+    HcommEndpointConfigSet;
     HcommEndpointCreate;
+    HcommEndpointCreateWithConfig;
     HcommEndpointDestroy;
     HcommEndpointGetDescNum;
     HcommEndpointGetDescs;

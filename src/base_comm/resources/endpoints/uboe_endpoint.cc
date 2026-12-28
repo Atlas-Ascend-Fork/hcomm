@@ -19,6 +19,8 @@
 #include "rdma_handle_manager.h"
 #include "mgr/endpoint_ctx_mgr.h"
 #include "common/orion_adpt_utils_pub.h"
+#include "common/comm_address_utils_pub.h"
+#include "common/comm_address.h"
 #include "common/dev_type_utils_pub.h"
 
 namespace hcomm {
@@ -106,15 +108,15 @@ HcclResult UboeEndpoint::ReleaseCache()
     return HCCL_SUCCESS;
 }
 
-HcclResult UboeEndpoint::Init()
+HcclResult UboeEndpoint::Init(const HcommEndpointConfigData* cfg)
 {
     HCCL_INFO("[%s] localEndpoint protocol[%d]", __func__, endpointDesc_.protocol);
 
     CHK_RET(CheckDevTypeSupport(
         {DevType::DEV_TYPE_950, DevType::DEV_TYPE_960}, endpointDesc_.protocol, endpointDesc_.loc.locType));
 
-    Hccl::IpAddress ipAddr{};
-    CHK_RET(CommAddrToIpAddress(endpointDesc_.commAddr, ipAddr));
+    CommAddress addrKey{};
+    CHK_RET(CommAddrToCommAddress(endpointDesc_.commAddr, addrKey));
 
     s32 deviceLogicId;
     u32 devPhyId;
@@ -123,15 +125,15 @@ HcclResult UboeEndpoint::Init()
     endpointDesc_.loc.device.devPhyId = devPhyId;
 
     Hccl::HccpHdcManager::GetInstance().Init(deviceLogicId);
-    EndpointCtxKey ctxKey{devPhyId, COMM_PROTOCOL_UB_CTP, endpointDesc_.loc.locType, ipAddr};
+    EndpointCtxKey ctxKey{devPhyId, COMM_PROTOCOL_UB_CTP, endpointDesc_.loc.locType, addrKey};
     CHK_RET(GetEndpointCtxMgr(ctxKey.devPhyId).Acquire(ctxKey, true, endpointCtx_));
     CHK_PTR_NULL(endpointCtx_);
     ctxHandle_ = endpointCtx_->ctxHandle;
     HCCL_INFO(
-        "%s success, devPhyId[%u], ipAddr[%s], ctxHandle[%p]", __func__, devPhyId, ipAddr.Describe().c_str(),
+        "%s success, devPhyId[%u], addrKey[%s], ctxHandle[%p]", __func__, devPhyId, addrKey.Describe().c_str(),
         ctxHandle_);
 
-    MemMgrCacheKey key{devPhyId, COMM_PROTOCOL_UB_CTP, ipAddr, LocTypeToPortType(endpointDesc_.loc.locType)};
+    MemMgrCacheKey key{devPhyId, COMM_PROTOCOL_UB_CTP, addrKey, LocTypeToPortType(endpointDesc_.loc.locType)};
     auto createMgr = [this]() {
         return std::make_shared<UbRegedMemMgr>(ctxHandle_);
     };
@@ -142,10 +144,13 @@ HcclResult UboeEndpoint::Init()
         return ret;
     }
 
+    CommAddr serverSocketAddr = endpointDesc_.commAddr;
+    if (cfg != nullptr && cfg->ctrlPlaneAddr.type != COMM_ADDR_TYPE_RESERVED) {
+        serverSocketAddr = cfg->ctrlPlaneAddr;
+    }
     EXCEPTION_CATCH(
         serverSocketContext_.emplace(
-            Hccl::ConnectProtoType::UB, endpointDesc_.loc.device.devPhyId, endpointDesc_.loc.locType,
-            endpointDesc_.commAddr),
+            Hccl::ConnectProtoType::UB, endpointDesc_.loc.device.devPhyId, endpointDesc_.loc.locType, serverSocketAddr),
         {
             CHK_RET(ReleaseEndpointCtx());
             return HCCL_E_INTERNAL;

@@ -10,9 +10,40 @@
 
 #include "endpoint_ctx_mgr.h"
 #include "log.h"
+#include "orion_adpt_utils.h"
+#include "common/comm_address.h"
 #include "rdma_handle_manager.h"
 
 namespace hcomm {
+
+namespace {
+    HcclResult AcquireGidHandle(
+        Hccl::RdmaHandleManager& rdmaHandleMgr, const EndpointCtxKey& key, const Hccl::LinkProtoType& linkProto,
+        void*& ctxHandle)
+    {
+        const std::string& gidAddr = std::get<std::string>(key.addr.Get());
+        Hccl::PortDeploymentType deployType = Hccl::PortDeploymentType::INVALID;
+        CHK_RET(EndpointLocTypeToPortDeploymentType(key.locType, deployType));
+        const HcclResult gidRet = rdmaHandleMgr.GetByGidInfo(key.devPhyId, linkProto, gidAddr, deployType, ctxHandle);
+        if (gidRet != HCCL_SUCCESS) {
+            HCCL_ERROR(
+                "[%s] GetByGidInfo failed, ret[%d], devPhyId[%u], gid[%s].", __func__, static_cast<int>(gidRet),
+                key.devPhyId, key.addr.Describe().c_str());
+        }
+        return gidRet;
+    }
+
+    HcclResult CheckAcquiredHandle(void* ctxHandle, const EndpointCtxKey& key)
+    {
+        if (ctxHandle == nullptr) {
+            HCCL_ERROR(
+                "[%s] ctxHandle is null, locType[%d], devPhyId[%u]", __func__, static_cast<int>(key.locType),
+                key.devPhyId);
+            return HCCL_E_PTR;
+        }
+        return HCCL_SUCCESS;
+    }
+} // namespace
 
 HcclResult EndpointCtxMgr::Acquire(const EndpointCtxKey& key, bool isUboeIp, std::shared_ptr<EndpointCtx>& endpointCtx)
 {
@@ -23,11 +54,15 @@ HcclResult EndpointCtxMgr::Acquire(const EndpointCtxKey& key, bool isUboeIp, std
         return HCCL_E_PARA;
     }
     auto& rdmaHandleMgr = Hccl::RdmaHandleManager::GetInstance();
-    Hccl::IpAddress queryIp = key.ip;
+    CommAddress queryAddr = key.addr;
     if (isUboeIp) {
-        rdmaHandleMgr.UboeIpv4ToEid(key.ip, queryIp, key.devPhyId);
+        Hccl::IpAddress sourceIp{};
+        EXCEPTION_CATCH(sourceIp = std::get<Hccl::IpAddress>(queryAddr.Get()), return HCCL_E_PARA);
+        Hccl::IpAddress queryIp{};
+        EXCEPTION_CATCH(rdmaHandleMgr.UboeIpv4ToEid(sourceIp, queryIp, key.devPhyId), return HCCL_E_INTERNAL);
+        queryAddr.Get() = queryIp;
     }
-    EndpointCtxKey queryKey{key.devPhyId, key.protocol, key.locType, queryIp};
+    EndpointCtxKey queryKey{key.devPhyId, key.protocol, key.locType, queryAddr};
 
     std::lock_guard<std::mutex> lock(mtx_);
 
@@ -82,26 +117,25 @@ HcclResult EndpointCtxMgr::AcquireHandleLocked(
     if (key.protocol == COMM_PROTOCOL_ROCE) {
         linkProto = Hccl::LinkProtoType::RDMA;
     }
+    if (key.addr.GetType() == COMM_ADDR_TYPE_GID) {
+        CHK_RET(AcquireGidHandle(rdmaHandleMgr, key, linkProto, ctxHandle));
+        return CheckAcquiredHandle(ctxHandle, key);
+    }
     if (key.locType == ENDPOINT_LOC_TYPE_HOST) {
-        Hccl::IpAddress ip = key.ip; // GetByAddr takes non-const ref
+        Hccl::IpAddress ip = std::get<Hccl::IpAddress>(key.addr.Get());
         EXCEPTION_CATCH(
             ctxHandle = static_cast<void*>(
                 rdmaHandleMgr.GetByAddr(key.devPhyId, linkProto, ip, Hccl::PortDeploymentType::HOST_NET)),
             return HCCL_E_INTERNAL);
     } else if (key.locType == ENDPOINT_LOC_TYPE_DEVICE) {
+        Hccl::IpAddress ip = std::get<Hccl::IpAddress>(key.addr.Get());
         EXCEPTION_CATCH(
-            ctxHandle = static_cast<void*>(rdmaHandleMgr.GetByIp(key.devPhyId, key.ip)), return HCCL_E_INTERNAL);
+            ctxHandle = static_cast<void*>(rdmaHandleMgr.GetByIp(key.devPhyId, ip)), return HCCL_E_INTERNAL);
     } else {
         HCCL_ERROR("[%s] unexpected locType[%d], devPhyId[%u]", __func__, static_cast<int>(key.locType), key.devPhyId);
         return HCCL_E_PARA;
     }
-    if (ctxHandle == nullptr) {
-        HCCL_ERROR(
-            "[%s] GetByAddr/GetByIp returned null, locType[%d], devPhyId[%u]", __func__, static_cast<int>(key.locType),
-            key.devPhyId);
-        return HCCL_E_PTR;
-    }
-    return HCCL_SUCCESS;
+    return CheckAcquiredHandle(ctxHandle, key);
 }
 
 void EndpointCtxMgr::Release(const EndpointCtxKey& key)

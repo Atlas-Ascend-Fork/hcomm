@@ -143,6 +143,9 @@ int RaPeerGetIfaddrs(unsigned int phyId, struct InterfaceInfo interfaceInfos[], 
 int RaPeerRdevInit(struct RaRdmaHandle *rdmaHandle, unsigned int notifyType, struct rdev rdevInfo,
     unsigned int *rdevIndex);
 
+int RaPeerRdevInitV3(const struct RdevInitGidInfo *gidInfo, unsigned int notifyType, unsigned int *rdevIndex,
+    union HccpGid *gid);
+
 int RaPeerRdevGetPortStatus(struct RaRdmaHandle *rdmaHandle, enum PortStatus *status);
 
 int RaPeerRdevGetAttr(struct RaRdmaHandle *rdmaHandle, struct RdevAttr *attr);

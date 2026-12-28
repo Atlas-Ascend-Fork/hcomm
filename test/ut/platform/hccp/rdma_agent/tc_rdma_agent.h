@@ -25,6 +25,8 @@ void TcRaPeerRdevInit01();
 void TcRaPeerRdevInit02();
 void TcRaPeerRdevInit03();
 void TcRaPeerRdevInit04();
+void TcRaPeerRdevInitV3();
+void TcRaRdevInitV3();
 void TcRaPeerRdevDeinit01();
 void TcRaPeerRdevDeinit02();
 void TcRaPeerRdevDeinit03();

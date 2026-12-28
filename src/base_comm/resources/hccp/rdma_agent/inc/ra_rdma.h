@@ -13,5 +13,6 @@
 
 #include "ra.h"
 
+int RaGetInitRdmaHandle(int mode, struct RaRdmaHandle *rdmaHandle);
 void RaRdevSaveNotifyMr(struct RaRdmaHandle *rdmaHandle, int ret, uint64_t va, uint64_t size);
 #endif // RA_RDMA_H

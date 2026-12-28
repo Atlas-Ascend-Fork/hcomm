@@ -70,7 +70,7 @@ class FakeParseEndpoint : public Endpoint {
 public:
     FakeParseEndpoint() : Endpoint(MakeUbRtpEndpointDesc()) { ctxHandle_ = reinterpret_cast<void*>(0xDEADBEEF); }
 
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init(const HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
     // 内存方法在 mgr 上，Endpoint 不再承载
     LocalRegedMemMgr* GetLocalRegMemMgr() override { return nullptr; }
     void* GetRdmaHandle() override { return ctxHandle_; }
@@ -251,8 +251,12 @@ TEST_F(AicpuTsUbRtpChannelTest, Ut_BuildConnection_Creates_UbRtpConn)
     ch.local_.rdmaHandle = fe.GetRdmaHandle();
     Hccl::IpAddress locAddr = fe.GetIpAddress();
     Hccl::IpAddress rmtAddr = fe.GetIpAddress();
-    ch.local_.ip = locAddr;
-    ch.remote_.ip = rmtAddr;
+    ch.local_.ctrlPlaneAddr = locAddr;
+    ch.remote_.ctrlPlaneAddr = rmtAddr;
+    ASSERT_NE(ch.local_.dataPlaneAddr.GetType(), COMM_ADDR_TYPE_GID);
+    ASSERT_NE(ch.remote_.dataPlaneAddr.GetType(), COMM_ADDR_TYPE_GID);
+    std::get<Hccl::IpAddress>(ch.local_.dataPlaneAddr.Get()) = locAddr;
+    std::get<Hccl::IpAddress>(ch.remote_.dataPlaneAddr.Get()) = rmtAddr;
     ch.devBaseAttr_.maxReadSize = 256 * 1024 * 1024;
     ch.devBaseAttr_.maxWriteSize = 256 * 1024 * 1024;
 
@@ -721,6 +725,38 @@ TEST_F(AicpuTsUbRtpChannelTest, Ut_AicpuTsUbRtpChannelProcessState_When_ResNotRe
         EXPECT_EQ(ch.ProcessUbRtpState(), HCCL_SUCCESS);
         EXPECT_EQ(ch.ubRtpStatus, AicpuTsUbRtpChannel::UbRtpStatus::SEND_SIZE);
     }
+}
+
+TEST_F(AicpuTsUbRtpChannelTest, Ut_BuildStateMachineConn_WhenDataPlaneAddrGid_Expect_PARA)
+{
+    FakeEndpoint fe;
+    EndpointHandle ep = reinterpret_cast<EndpointHandle>(&fe);
+    auto fakeSock = std::make_unique<FakeSocket>();
+    HcommChannelDesc desc = MakeFakeChannelDesc(fakeSock.get());
+
+    AicpuTsUbRtpChannel ch(ep, desc, COMM_ENGINE_RESERVED);
+    ch.local_.ep = fe.GetEndpointDesc();
+    ch.remote_.ep = fe.GetEndpointDesc();
+    ch.local_.rdmaHandle = fe.GetRdmaHandle();
+
+    static const char kGid[] = "mlnx5_1:1";
+    CommAddr gidAddr{};
+    gidAddr.type = COMM_ADDR_TYPE_GID;
+    gidAddr.hcaNameGidIndex = kGid;
+    ch.local_.dataPlaneAddr = CommAddress(gidAddr);
+    ch.remote_.dataPlaneAddr = CommAddress([] {
+        CommAddr ip{};
+        ip.type = COMM_ADDR_TYPE_IP_V4;
+        ip.addr = Hccl::IpAddress("127.0.0.1").GetBinaryAddress().addr;
+        return ip;
+    }());
+    ch.devBaseAttr_.maxReadSize = 256 * 1024 * 1024;
+    ch.devBaseAttr_.maxWriteSize = 256 * 1024 * 1024;
+
+    MOCKER_CPP(&Hccl::TpManager::Init).stubs();
+    MOCKER(hrtGetDevice).stubs().will(returnValue(HCCL_SUCCESS));
+
+    EXPECT_EQ(ch.BuildStateMachineConn(), HCCL_E_PARA);
 }
 
 TEST_F(AicpuTsUbRtpChannelTest, Ut_RecvExchangeData_When_SizeInvalid_Expect_Para)

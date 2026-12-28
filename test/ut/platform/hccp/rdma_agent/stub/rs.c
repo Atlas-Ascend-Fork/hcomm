@@ -236,6 +236,16 @@ int RsSocketDeinit(struct rdev rdevInfo) { return 0; }
 
 int RsRdevInit(struct rdev rdevInfo, unsigned int notifyType, unsigned int* rdevIndex) { return 0; }
 
+int RsRdevInitV3(
+    const struct RdevInitGidInfo* gidInfo, unsigned int notifyType, unsigned int* rdevIndex, union HccpGid* gid)
+{
+    (void)gidInfo;
+    (void)notifyType;
+    (void)rdevIndex;
+    (void)gid;
+    return 0;
+}
+
 int RsRdevInitWithBackup(
     struct rdev rdevInfo, struct rdev backupRdevInfo, unsigned int notifyType, unsigned int* rdevIndex)
 {

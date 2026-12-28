@@ -20,18 +20,20 @@
 #include "ip_address.h"
 #include "port.h"
 #include "hcomm_res_defs.h"
+#include "comm_address.h"
 
 namespace hcomm {
 
 struct MemMgrCacheKey {
     u32 devPhyId{0};
     CommProtocol protocol{COMM_PROTOCOL_ROCE};
-    Hccl::IpAddress ip{};
+    CommAddress addr{};
     Hccl::PortDeploymentType portType{Hccl::PortDeploymentType::HOST_NET};
 
     bool operator==(const MemMgrCacheKey& other) const
     {
-        return devPhyId == other.devPhyId && protocol == other.protocol && ip == other.ip && portType == other.portType;
+        return devPhyId == other.devPhyId && protocol == other.protocol && addr == other.addr
+               && portType == other.portType;
     }
 };
 
@@ -41,7 +43,7 @@ struct MemMgrCacheKeyHash {
         return Hccl::HashCombine({
             std::hash<u32>{}(k.devPhyId),
             std::hash<int>{}(static_cast<int>(k.protocol)),
-            std::hash<Hccl::IpAddress>{}(k.ip),
+            CommAddressHash{}(k.addr),
             std::hash<int>{}(static_cast<int>(k.portType)),
         });
     }

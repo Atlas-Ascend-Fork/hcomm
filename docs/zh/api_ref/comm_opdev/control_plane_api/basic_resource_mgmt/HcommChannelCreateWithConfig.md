@@ -42,7 +42,7 @@ HcommResult HcommChannelCreateWithConfig(EndpointHandle endpointHandle, CommEngi
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| endpointHandle | 输入 | 网络设备端点句柄，标识一个已创建的本地网络设备端点。<br>EndpointHandle类型的定义请参见[EndpointHandle](../../datatype_definition/EndpointHandle.md)，该句柄必须通过[HcommEndpointCreate](HcommEndpointCreate.md)成功创建，且未销毁。 |
+| endpointHandle | 输入 | 网络设备端点句柄，标识一个已创建的本地网络设备端点。<br>EndpointHandle类型的定义请参见[EndpointHandle](../../datatype_definition/EndpointHandle.md)，该句柄必须通过[HcommEndpointCreate](HcommEndpointCreate.md)或[HcommEndpointCreateWithConfig](HcommEndpointCreateWithConfig.md)成功创建，且未销毁。 |
 | engine | 输入 | 通信引擎类型，指定通道的执行位置。<br>CommEngine类型的定义请参见[CommEngine](../../datatype_definition/CommEngine.md)。 |
 | channelDescs | 输入 | 通道描述符数组，每个元素描述一个待创建通道的属性信息。<br>HcommChannelDesc类型的定义请参见[HcommChannelDesc](../../datatype_definition/HcommChannelDesc.md)。 |
 | channelNum | 输入 | 待创建的通道数量，取值范围：[1, 1048576]。 |
@@ -79,6 +79,7 @@ HcommResult：接口成功返回0，其他失败。
     - 使用不同endpointHandle调用创建的Channel不共享Jetty。
     - 共享Jetty的不同Channel不支持并发使用，需由调用者按业务顺序串行调用。
     - 销毁endpointHandle前需确保所有共享Jetty的Channel已销毁。
+    - 共享Jetty路径与非共享路径的`remoteCtrlPlaneAddr`约束一致，均按[HcommChannelCreate](HcommChannelCreate.md)的`remoteCtrlPlaneAddr`校验与本地/远端控制面分离一致性规则处理，不额外要求必须为`COMM_ADDR_TYPE_RESERVED`。
 <!-- end id9 -->
 
 - config对象在本接口调用完成后即可通过[HcommChannelConfigDestroy](HcommChannelConfigDestroy.md)销毁，不影响已创建的Channel。

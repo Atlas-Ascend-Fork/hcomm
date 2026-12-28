@@ -43,6 +43,8 @@ struct RaSocketOps {
 struct RaRdmaOps {
     int (*raRdevInit)(struct RaRdmaHandle *rdmaHandle, unsigned int notifyType, struct rdev rdevInfo,
         unsigned int *rdevIndex);
+    int (*raRdevInitV3)(const struct RdevInitGidInfo *gidInfo, unsigned int notifyType, unsigned int *rdevIndex,
+        union HccpGid *gid);
     int (*raRdevGetPortStatus)(struct RaRdmaHandle *rdmaHandle, enum PortStatus *status);
     int (*raRdevGetAttr)(struct RaRdmaHandle *rdmaHandle, struct RdevAttr *attr);
     int (*raGetLbMax)(struct RaRdmaHandle *rdmaHandle, int *lbMax);
@@ -107,6 +109,8 @@ struct RaRdmaOps {
     int (*raCreateSrq)(struct RaRdmaHandle *handle, struct SrqAttr *attr);
     int (*raDestroySrq)(struct RaRdmaHandle *handle, struct SrqAttr *attr);
 };
+
+extern struct RaRdmaOps gRaPeerRdmaOps;
 
 enum ErrTypeDef {
     TYPE_EXE_OK = 0,             // execute successful.

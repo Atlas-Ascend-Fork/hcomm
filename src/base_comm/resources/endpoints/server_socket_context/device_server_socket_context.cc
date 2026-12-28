@@ -20,9 +20,9 @@ namespace hcomm {
 DeviceServerSocketContext::DeviceServerSocketContext(
     Hccl::ConnectProtoType protoType, uint32_t devPhyId, EndpointLocType locType, const CommAddr& commAddr)
     : protoType_(protoType),
-      devPhyId_(devPhyId),
       locType_(locType),
-      commAddr_(commAddr)
+      commAddr_(commAddr),
+      devPhyId_(devPhyId)
 {}
 
 DeviceServerSocketContext::~DeviceServerSocketContext()

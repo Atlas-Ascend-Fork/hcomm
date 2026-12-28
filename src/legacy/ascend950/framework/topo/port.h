@@ -60,6 +60,8 @@ inline LinkProtoType LinkProtocol2LinkProtoType(LinkProtocol linkProtocol)
         linkType = LinkProtoType::RDMA;
     } else if (linkProtocol == LinkProtocol::PCIE) {
         linkType = LinkProtoType::HCCS_PCIE;
+    } else if (linkProtocol == LinkProtocol::TCP) {
+        linkType = LinkProtoType::TCP;
     } else {
         THROW<NotSupportException>(StringFormat(
             "[LinkProtocol2LinkProtoType] linkProtocol[%s] don't support.", linkProtocol.Describe().c_str()));

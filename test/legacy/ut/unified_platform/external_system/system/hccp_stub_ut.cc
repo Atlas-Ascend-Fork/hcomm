@@ -247,6 +247,13 @@ int RaSocketDeinit(void* socket_handle) { return 0; }
  */
 int RaRdevInit(int mode, unsigned int NotifyTypeT, struct rdev rdev_info, void** rdma_handle) { return 0; }
 
+int RaRdevInitV3(const struct RdevInitInfo* initInfo, void** rdma_handle)
+{
+    (void)initInfo;
+    (void)rdma_handle;
+    return 0;
+}
+
 /**
  * @ingroup libinit
  * @brief Rdma_agent rdev deinitialization

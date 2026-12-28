@@ -10,6 +10,8 @@
 
 set(src_list
     comm_addr_logger.cc
+    comm_address.cc
+    comm_address_utils.cc
     orion_adpt_utils.cc
     hccp_tlv_hdc_mgr.cc
     eid_info_mgr.cc

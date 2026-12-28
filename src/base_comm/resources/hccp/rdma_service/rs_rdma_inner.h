@@ -26,6 +26,11 @@
 #define RS_MAX_RD_ATOMIC_NUM_PEER_ONLINE 16 // host RDMA adapt
 #define RS_BUF_SIZE 2048
 #define RS_PORT_DEF 1
+#define HCCP_GID_FMT "0x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x"
+#define HCCP_GID_RAW_ARGS(gid)                                                                                         \
+    (gid)[0], (gid)[1], (gid)[2], (gid)[3], (gid)[4], (gid)[5], (gid)[6], (gid)[7], (gid)[8], (gid)[9], (gid)[10],     \
+        (gid)[11], (gid)[12], (gid)[13], (gid)[14], (gid)[15]
+#define HCCP_GID_ARGS(gid) HCCP_GID_RAW_ARGS((gid).raw)
 
 #define RS_QP_PARA_CHECK(phyId)                                                                                        \
     do {                                                                                                               \
@@ -86,10 +91,18 @@ struct RsRdevCb {
     struct RsListHead list;
 
     int supportLite;
+    enum RdevInitType initType;
+    union ibv_gid gid;
     struct {
         bool backupFlag;
         struct rdev rdevInfo;
         struct ibv_context *ibCtx;
     } backupInfo;
 };
+
+int RsGetDevRdevIndex(struct RsRdevCb *rdevCb, unsigned int *rdevIndex, int index);
+int RsGetHostRdevIndex(struct rdev rdevInfo, struct RsRdevCb *rdevCb, unsigned int *rdevIndex, int index);
+int RsGetSqDepthAndQpMaxNum(struct RsRdevCb *rdevCb, unsigned int rdevIndex);
+int RsSetupPdAndNotify(struct RsRdevCb *rdevCb);
+int RsRdevCbInfoInit(struct rdev rdevInfo, struct rs_cb *rsCb, struct RsRdevCb *rdevCb, enum RdevInitType initType);
 #endif // RS_RDMA_INNER_H

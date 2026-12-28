@@ -136,18 +136,24 @@ HcclResult AicpuTsUbRtpChannel::BuildStateMachineConn()
     Hccl::OpMode opMode = Hccl::OpMode::OPBASE;
     bool devUsed = true; // aicpu 为 true
     HCCL_INFO(
-        "[%s::%s] LinkProtocol[%s], local_.ip[%s], remote_.ip[%s], qos[%u]", channelClassName_, __func__,
-        ctx.protocol.Describe().c_str(), local_.ip.Describe().c_str(), remote_.ip.Describe().c_str(),
-        static_cast<unsigned int>(ctx.qosPre));
+        "[%s::%s] LinkProtocol[%s], local_.dataPlaneAddr[%s], remote_.dataPlaneAddr[%s], qos[%u]", channelClassName_,
+        __func__, ctx.protocol.Describe().c_str(), local_.dataPlaneAddr.Describe().c_str(),
+        remote_.dataPlaneAddr.Describe().c_str(), static_cast<unsigned int>(ctx.qosPre));
 
     // UB_RTP 协议对应 HCOMM_TA_RTP_UB_TIMEOUT，由 base_comm 从环境变量获取后传入
     u8 taTimeOut = 0;
     uint32_t taTimeOutValue = 0;
     CHK_RET(hcomm::GetConfigMgr().GetRdmaConfig().GetTaRtpUbTimeOut(taTimeOutValue));
     taTimeOut = static_cast<u8>(taTimeOutValue);
+    if (local_.dataPlaneAddr.GetType() == COMM_ADDR_TYPE_GID || remote_.dataPlaneAddr.GetType() == COMM_ADDR_TYPE_GID) {
+        HCCL_ERROR("[%s::%s] data plane address is GID, cannot get IP.", channelClassName_, __func__);
+        return HCCL_E_PARA;
+    }
+    const Hccl::IpAddress localIp = std::get<Hccl::IpAddress>(local_.dataPlaneAddr.Get());
+    const Hccl::IpAddress remoteIp = std::get<Hccl::IpAddress>(remote_.dataPlaneAddr.Get());
     std::unique_ptr<Hccl::DevUbConnection> ubConn = std::make_unique<Hccl::DevUbRtpConnection>(
-        local_.rdmaHandle, local_.ip, remote_.ip, opMode, devUsed, Hccl::HrtUbJfcMode::STARS_POLL, local_.ip,
-        remote_.ip, ctx.qosPre, taTimeOut, COMM_ENGINE_AICPU_TS, ctx.sqDepth, ctx.scqDepth);
+        local_.rdmaHandle, localIp, remoteIp, opMode, devUsed, Hccl::HrtUbJfcMode::STARS_POLL, localIp, remoteIp,
+        ctx.qosPre, taTimeOut, COMM_ENGINE_AICPU_TS, ctx.sqDepth, ctx.scqDepth);
     CHK_SMART_PTR_NULL(ubConn);
 
     if (devBaseAttr_.maxReadSize == 0 || devBaseAttr_.maxWriteSize == 0) {

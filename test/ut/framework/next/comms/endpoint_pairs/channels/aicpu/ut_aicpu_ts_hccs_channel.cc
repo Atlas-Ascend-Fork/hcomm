@@ -23,6 +23,8 @@
 #include "hcomm_c_adpt.h" // HcommEndpointStartListen/HcommEndpointListenConfig（StartListen 收敛基类钉住用例）
 #include "hccl_dispatcher_ctx.h" // 钉住 HCCS 通道不触碰 DispatcherCtx 登记接口
 #include "notify_pool.h"         // TransportInit 用例需打桩 NotifyPool::Init 截断后续设备依赖
+#include "global_net_dev_manager.h"
+#include "adapter_rts_common.h"
 
 using namespace hcomm;
 
@@ -30,7 +32,7 @@ namespace {
 class StubAicpuTsHccsEndpoint : public AicpuTsHccsEndpoint {
 public:
     explicit StubAicpuTsHccsEndpoint(const EndpointDesc& desc) : AicpuTsHccsEndpoint(desc) {}
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init(const HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
 };
 
 // transport 只绑定 HcclDispatcherInit 出来的 dispatcher，不应再触碰 DispatcherCtx 登记表；
@@ -295,4 +297,147 @@ TEST_F(AicpuTsHccsChannelTest, Ut_EnableMemAccess_WhenClientSide_Expect_SuccessA
 
     EXPECT_EQ(ch.EnableMemAccess(), HCCL_SUCCESS);
     EXPECT_TRUE(ch.memAccessEnabled_);
+}
+
+// 角色为 RESERVED 时按控制面 IP 大小推导 socket 角色：本端 IP 更小则作 server
+TEST_F(AicpuTsHccsChannelTest, Ut_DecideSocketRole_WhenReserved_LocalCtrlIpSmaller_Expect_Server)
+{
+    EndpointDesc epDesc{};
+    epDesc.protocol = COMM_PROTOCOL_HCCS;
+    epDesc.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    epDesc.loc.device.devPhyId = 3;
+    StubAicpuTsHccsEndpoint stubEp(epDesc);
+    stubEp.regedMemMgr_ = std::make_shared<HccsRegedMemMgr>(nullptr);
+
+    HcommChannelDesc desc{};
+    desc.role = HCOMM_SOCKET_ROLE_RESERVED;
+    desc.remoteEndpoint.protocol = COMM_PROTOCOL_HCCS;
+    desc.remoteEndpoint.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    desc.remoteEndpoint.loc.device.devPhyId = 4;
+    AicpuTsHccsChannel ch(reinterpret_cast<EndpointHandle>(&stubEp), desc, COMM_ENGINE_RESERVED);
+    ch.local_.epPtr = &stubEp;
+    ch.local_.ctrlPlaneAddr = Hccl::IpAddress("10.1.1.1");
+    ch.remote_.ctrlPlaneAddr = Hccl::IpAddress("10.1.1.2");
+
+    EXPECT_EQ(ch.DecideSocketRole(), HCCL_SUCCESS);
+    EXPECT_TRUE(ch.local_.isSocketServer);
+}
+
+// 角色为 RESERVED 时本端控制面 IP 更大，推导为 client
+TEST_F(AicpuTsHccsChannelTest, Ut_DecideSocketRole_WhenReserved_LocalCtrlIpGreater_Expect_Client)
+{
+    EndpointDesc epDesc{};
+    epDesc.protocol = COMM_PROTOCOL_HCCS;
+    epDesc.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    epDesc.loc.device.devPhyId = 3;
+    StubAicpuTsHccsEndpoint stubEp(epDesc);
+    stubEp.regedMemMgr_ = std::make_shared<HccsRegedMemMgr>(nullptr);
+
+    HcommChannelDesc desc{};
+    desc.role = HCOMM_SOCKET_ROLE_RESERVED;
+    desc.remoteEndpoint.protocol = COMM_PROTOCOL_HCCS;
+    desc.remoteEndpoint.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    desc.remoteEndpoint.loc.device.devPhyId = 4;
+    AicpuTsHccsChannel ch(reinterpret_cast<EndpointHandle>(&stubEp), desc, COMM_ENGINE_RESERVED);
+    ch.local_.epPtr = &stubEp;
+    ch.local_.ctrlPlaneAddr = Hccl::IpAddress("10.1.1.9");
+    ch.remote_.ctrlPlaneAddr = Hccl::IpAddress("10.1.1.2");
+
+    EXPECT_EQ(ch.DecideSocketRole(), HCCL_SUCCESS);
+    EXPECT_FALSE(ch.local_.isSocketServer);
+}
+
+TEST_F(AicpuTsHccsChannelTest, Ut_EndpointInit_WhenConfigHasCtrlPlaneAddr_Returns_NOT_SUPPORT)
+{
+    EndpointDesc epDesc{};
+    epDesc.protocol = COMM_PROTOCOL_HCCS;
+    epDesc.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    epDesc.loc.device.devPhyId = 3;
+
+    AicpuTsHccsEndpoint ep(epDesc);
+    HcommEndpointConfigData cfg{};
+    cfg.ctrlPlaneAddr.type = COMM_ADDR_TYPE_IP_V4;
+    cfg.ctrlPlaneAddr.addr = Hccl::IpAddress("192.168.10.61").GetBinaryAddress().addr;
+    EXPECT_EQ(ep.Init(&cfg), HCCL_E_NOT_SUPPORT);
+}
+
+namespace {
+HcclResult StubTryGetDeviceIndexByPhyIdFail(u32, u32& deviceLogicId)
+{
+    deviceLogicId = 0;
+    return HCCL_E_NOT_SUPPORT;
+}
+
+CommAddress MakeHccsTestCommAddressIpv4(const char* ip)
+{
+    CommAddr addr{};
+    addr.type = COMM_ADDR_TYPE_IP_V4;
+    addr.addr = Hccl::IpAddress(ip).GetBinaryAddress().addr;
+    return CommAddress(addr);
+}
+
+CommAddress MakeHccsTestCommAddressGid()
+{
+    static const char kGid[] = "mlnx5_1:1";
+    CommAddr addr{};
+    addr.type = COMM_ADDR_TYPE_GID;
+    addr.hcaNameGidIndex = kGid;
+    return CommAddress(addr);
+}
+} // namespace
+
+TEST_F(AicpuTsHccsChannelTest, Ut_BuildConnection_WhenDataPlaneAddrGid_Expect_PARA)
+{
+    EndpointDesc epDesc{};
+    epDesc.protocol = COMM_PROTOCOL_HCCS;
+    epDesc.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    epDesc.loc.device.devPhyId = 3;
+    StubAicpuTsHccsEndpoint stubEp(epDesc);
+
+    HcommChannelDesc desc{};
+    desc.role = HCOMM_SOCKET_ROLE_CLIENT;
+    desc.channelName = "ut_hccs_gid";
+    AicpuTsHccsChannel ch(reinterpret_cast<EndpointHandle>(&stubEp), desc, COMM_ENGINE_RESERVED);
+    ch.local_.ep = epDesc;
+    ch.remote_.ep = epDesc;
+    ch.local_.epPtr = &stubEp;
+    ch.local_.isSocketServer = false;
+    ch.local_.dataPlaneAddr = MakeHccsTestCommAddressGid();
+    ch.remote_.dataPlaneAddr = MakeHccsTestCommAddressIpv4("127.0.0.1");
+
+    MOCKER(hrtTryGetDeviceIndexByPhyId).stubs().will(invoke(StubTryGetDeviceIndexByPhyIdFail));
+    MOCKER_CPP(&AicpuTsHccsChannel::EnableP2P).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hccl::GlobalNetDevMgr::ServerInit).stubs().will(returnValue(HCCL_SUCCESS));
+
+    EXPECT_EQ(ch.BuildConnection(), HCCL_E_PARA);
+    ch.serverInited_ = false;
+}
+
+TEST_F(AicpuTsHccsChannelTest, Ut_BuildConnection_WhenDataPlaneAddrIp_Expect_SUCCESS)
+{
+    EndpointDesc epDesc{};
+    epDesc.protocol = COMM_PROTOCOL_HCCS;
+    epDesc.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    epDesc.loc.device.devPhyId = 3;
+    StubAicpuTsHccsEndpoint stubEp(epDesc);
+
+    HcommChannelDesc desc{};
+    desc.role = HCOMM_SOCKET_ROLE_CLIENT;
+    desc.channelName = "ut_hccs_ip";
+    AicpuTsHccsChannel ch(reinterpret_cast<EndpointHandle>(&stubEp), desc, COMM_ENGINE_RESERVED);
+    ch.local_.ep = epDesc;
+    ch.remote_.ep = epDesc;
+    ch.local_.epPtr = &stubEp;
+    ch.local_.isSocketServer = false;
+    ch.local_.dataPlaneAddr = MakeHccsTestCommAddressIpv4("127.0.0.1");
+    ch.remote_.dataPlaneAddr = MakeHccsTestCommAddressIpv4("127.0.0.2");
+
+    MOCKER(hrtTryGetDeviceIndexByPhyId).stubs().will(invoke(StubTryGetDeviceIndexByPhyIdFail));
+    MOCKER_CPP(&AicpuTsHccsChannel::EnableP2P).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hccl::GlobalNetDevMgr::ServerInit).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hccl::GlobalNetDevMgr::ConnectToServer).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&AicpuTsHccsChannel::EnableMemAccess).stubs().will(returnValue(HCCL_SUCCESS));
+
+    EXPECT_EQ(ch.BuildConnection(), HCCL_SUCCESS);
+    ch.serverInited_ = false;
 }

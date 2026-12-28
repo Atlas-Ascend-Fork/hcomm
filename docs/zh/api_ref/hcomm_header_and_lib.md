@@ -43,7 +43,7 @@ HCOMM对外头文件在`${INSTALL_DIR}/include/`目录下的hccl/、hcomm/、hco
 | hccl/hccl_sym_win.h | 用于定义对称内存窗口（Symmetric Window）访问接口。 | libhcomm.so |
 | hccl/hccl_launch.h | 用于定义P2P算子描述与Launch相关结构。 | libhcomm.so |
 | hcomm/hcomm_primitives.h | 用于定义通道/线程句柄、归约算子等基础原语类型，提供数据搬运与同步原语。 | libhcomm.so |
-| hcomm/hcomm_res.h | 用于定义Endpoint/内存注册/线程等基础资源管理C接口。 | libhcomm.so |
+| hcomm/hcomm_res.h | 用于定义Endpoint/Endpoint配置对象/内存注册/线程等基础资源管理C接口。 | libhcomm.so |
 | hcomm/hcomm_res_defs.h | 用于定义HCOMM ABI版本、句柄与资源描述结构。 | libhcomm.so |
 | hcomm/hcomm_channel.h | 用于定义HCOMM通道描述、通道创建/销毁、Channel配置等通道管理C接口与类型。 | libhcomm.so |
 | hcomm/hcomm_exception.h | 用于定义host/device两侧task exception回调的注册/注销C接口、HcommExceptionCallback回调原型与HcommExceptionInfo异常信息结构体。 | libhcomm.so |

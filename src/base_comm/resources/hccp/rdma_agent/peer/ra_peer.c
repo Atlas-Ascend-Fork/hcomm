@@ -749,10 +749,11 @@ STATIC int RaPeerLoopbackQpModifyPrepare(struct RaQpHandle *qpHandle, struct Typ
     qpInfo->gidIdx = qpHandle->gidIdx;
     qpInfo->retryCnt = QP_DEFAULT_MAX_ATTR_RETRY_CNT;
     qpInfo->retryTime = QP_DEFAULT_MAX_ATTR_TIMEOUT;
-    ret = memcpy_s(qpInfo->gid, sizeof(qpInfo->gid), qpHandle->rdmaHandle->gid, sizeof(qpHandle->rdmaHandle->gid));
+    ret = memcpy_s(qpInfo->gid, sizeof(qpInfo->gid), qpHandle->rdmaHandle->gid.raw,
+        sizeof(qpHandle->rdmaHandle->gid.raw));
     CHK_PRT_RETURN(ret != 0,
         hccp_err("memcpy_s gid failed, ret:%d, dst_len:%u, src_len:%d, phyId:%u", ret, sizeof(qpInfo->gid),
-            qpHandle->rdmaHandle->gid, qpHandle->phyId),
+            qpHandle->rdmaHandle->gid.raw, qpHandle->phyId),
         -ESAFEFUNC);
 
     return ret;
@@ -1342,6 +1343,23 @@ notify_base_addr_uninit:
         hccp_err("[init][ra_peer_rdev] notify_base_addr_uninit failed, ret(%d), phyId(%u)", retVal, rdevInfo.phyId),
         retVal);
     return ret;
+}
+
+int RaPeerRdevInitV3(const struct RdevInitGidInfo *gidInfo, unsigned int notifyType, unsigned int *rdevIndex,
+    union HccpGid *gid)
+{
+    unsigned int phyId = gidInfo->phyId;
+    int ret;
+
+    RsSetCtx(phyId);
+
+    PEER_PTHREAD_MUTEX_LOCK(&gRaPeerMutex[phyId]);
+    ret = RsRdevInitV3(gidInfo, notifyType, rdevIndex, gid);
+    PEER_PTHREAD_MUTEX_UNLOCK(&gRaPeerMutex[phyId]);
+    CHK_PRT_RETURN(ret == -ENOLINK,
+        hccp_warn_rma("[init][ra_peer_rdev] rs_rdev_init_v3 unsuccessful[%d], phyId[%u]", ret, phyId), ret);
+    CHK_PRT_RETURN(ret != 0, hccp_err("[init][ra_peer_rdev] rs_rdev_init_v3 failed[%d], phyId[%u]", ret, phyId), ret);
+    return 0;
 }
 
 int RaPeerRdevGetPortStatus(struct RaRdmaHandle *rdmaHandle, enum PortStatus *status)

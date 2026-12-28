@@ -34,7 +34,7 @@ public:
           mgr_(std::move(mgr))
     {}
 
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init(const hcomm::HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
 
     hcomm::LocalRegedMemMgr* GetLocalRegMemMgr() override { return mgr_.get(); }
     void* GetRdmaHandle() override { return nullptr; }

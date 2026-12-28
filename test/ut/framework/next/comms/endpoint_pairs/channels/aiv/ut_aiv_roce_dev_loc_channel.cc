@@ -55,7 +55,7 @@ public:
         ctxHandle_ = rdmaHandle;
     }
 
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init(const HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
     void* GetRdmaHandle() override { return ctxHandle_; }
     bool IsCtxHandleValid() const override { return ctxHandle_ != nullptr; }
     LocalRegedMemMgr* GetLocalRegMemMgr() override { return nullptr; }
@@ -142,7 +142,7 @@ public:
           mgr_(mgr)
     {}
 
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init(const HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
     LocalRegedMemMgr* GetLocalRegMemMgr() override { return mgr_; }
     void* GetRdmaHandle() override { return ctxHandle_; }
     bool IsCtxHandleValid() const override { return ctxHandle_ != nullptr; }
@@ -450,7 +450,7 @@ TEST_F(AivRoceDevLocChannelTest, Ut_ParseInputParam_WhenSameIp_Returns_E_PARA)
     EXPECT_EQ(ch.ParseInputParam(), HCCL_E_PARA);
 }
 
-TEST_F(AivRoceDevLocChannelTest, Ut_ParseInputParam_WhenCommAddrTypeInvalid_Returns_NOT_SUPPORT)
+TEST_F(AivRoceDevLocChannelTest, Ut_ParseInputParam_WhenCommAddrTypeInvalid_Returns_E_PARA)
 {
     EndpointDesc local{};
     local.protocol = COMM_PROTOCOL_ROCE;
@@ -464,7 +464,7 @@ TEST_F(AivRoceDevLocChannelTest, Ut_ParseInputParam_WhenCommAddrTypeInvalid_Retu
     StubEndpointForAivRoceDevLocChannel stub(local, reinterpret_cast<void*>(0x9U));
     AivRoceDevLocChannel ch(reinterpret_cast<EndpointHandle>(&stub), desc, COMM_ENGINE_RESERVED);
     StubChannelBaseParseDeps(&stub);
-    EXPECT_EQ(ch.ParseInputParam(), HCCL_E_NOT_SUPPORT);
+    EXPECT_EQ(ch.ParseInputParam(), HCCL_E_PARA);
 }
 
 // ---------- ParseInputParam MR 校验 ----------

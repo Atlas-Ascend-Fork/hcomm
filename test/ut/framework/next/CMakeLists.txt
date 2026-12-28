@@ -52,6 +52,7 @@ set(src_to_test_list
     coll_comms/rank/comm_mems/test_comm_reg_mem_api.cc
     comms/api_c_adpt/ut_hcomm_res_mgr_test.cc
     comms/api_c_adpt/ut_hcomm_endpoint_test.cc
+    comms/api_c_adpt/ut_hcomm_endpoint_config_test.cc
     comms/api_c_adpt/ut_hcomm_endpoint_uboe_test.cc
     comms/api_c_adpt/ut_hcomm_endpoint_ub_rtp_test.cc
     comms/api_c_adpt/ut_hcomm_mem_test.cc

@@ -24,6 +24,7 @@
 #include "proc_reged_mem_mgr_cache.h"
 #include "comm_queue_context/comm_queue_context.h"
 #include "dfx/endpoint_monitor.h"
+#include "endpoint_config.h"
 #include "server_socket_context/server_socket_context.h"
 #include "mgr/endpoint_ctx_mgr.h"
 
@@ -52,9 +53,10 @@ public:
 
     virtual ~Endpoint();
 
-    static HcclResult CreateEndpoint(const EndpointDesc& endpointDesc, std::unique_ptr<Endpoint>& endpointPtr);
+    static HcclResult CreateEndpoint(
+        const EndpointDesc& endpointDesc, const HcommEndpointConfigData* cfg, std::unique_ptr<Endpoint>& endpointPtr);
 
-    virtual HcclResult Init() = 0;
+    virtual HcclResult Init(const HcommEndpointConfigData* cfg) = 0;
 
     // 返回本端内存 mgr（各派生类 override 返回自身成员）
     // 返回裸指针视图：生命周期由宿主 endpoint 保证，调用方不得在 endpoint 存活期外持有

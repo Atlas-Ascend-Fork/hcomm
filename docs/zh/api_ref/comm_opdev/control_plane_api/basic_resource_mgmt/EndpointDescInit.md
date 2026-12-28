@@ -41,7 +41,8 @@ HcommResult EndpointDescInit(EndpointDesc *endpoint, uint32_t num)
 
 ## 约束说明
 
-无。
+- 本接口将`EndpointDesc`填充为`0xFF`，并显式将`protocol`、`commAddr.type`、`loc.locType`设置为`RESERVED`。
+- 初始化后`commAddr.hcaNameGidIndex`不是有效指针；使用GID地址时必须填充`commAddr.type=COMM_ADDR_TYPE_GID`与`hcaNameGidIndex`。
 
 ## 调用示例
 

@@ -633,7 +633,9 @@ HcclResult HccpGetIpByEid(void* ctxHandle, const CommAddr& eidAddr, CommAddr& ip
     CHK_PTR_NULL(ctxHandle);
     CHK_PRT_RET(
         eidAddr.type != COMM_ADDR_TYPE_EID,
-        HCCL_ERROR("[%s] invalid address type[%d], expected COMM_ADDR_TYPE_EID.", __func__, eidAddr.type), HCCL_E_PARA);
+        HCCL_ERROR(
+            "[%s] invalid address type[%s], expected COMM_ADDR_TYPE_EID.", __func__, CommAddrTypeToStr(eidAddr.type)),
+        HCCL_E_PARA);
 
     union HccpEid hccpEid {};
     CHK_SAFETY_FUNC_RET(memcpy_s(hccpEid.raw, sizeof(hccpEid.raw), eidAddr.eid, sizeof(eidAddr.eid)));

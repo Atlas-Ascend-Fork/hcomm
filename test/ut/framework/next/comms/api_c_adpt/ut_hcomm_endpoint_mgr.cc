@@ -19,6 +19,7 @@
 #define protected public
 #include "endpoint_handle_mgr.h"
 #include "endpoint_ctx_mgr.h"
+#include "common/comm_address.h"
 #undef protected
 #undef private
 
@@ -40,7 +41,7 @@ public:
     explicit UtStubEndpoint(const EndpointDesc& desc) : Endpoint(desc) {}
     ~UtStubEndpoint() noexcept override = default;
 
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init(const HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
     LocalRegedMemMgr* GetLocalRegMemMgr() override { return nullptr; }
     void* GetRdmaHandle() override { return nullptr; }
     bool IsCtxHandleValid() const override { return false; }
@@ -63,7 +64,10 @@ EndpointCtxKey MakeKey(uint32_t devPhyId, CommProtocol proto, EndpointLocType lo
     key.devPhyId = devPhyId;
     key.protocol = proto;
     key.locType = locType;
-    key.ip = Hccl::IpAddress(ipStr);
+    CommAddr addr{};
+    addr.type = COMM_ADDR_TYPE_IP_V4;
+    addr.addr = Hccl::IpAddress(ipStr).GetBinaryAddress().addr;
+    key.addr = CommAddress(addr);
     return key;
 }
 
@@ -72,7 +76,7 @@ void MockRdmaHandle(void* handle)
     // mock RdmaHandleManager::GetByAddr / GetByIp 返回非空 rdmaHandle
     MOCKER_CPP(&Hccl::RdmaHandleManager::GetByAddr).stubs().will(returnValue(handle));
     MOCKER_CPP(&Hccl::RdmaHandleManager::GetByIp).stubs().will(returnValue(handle));
-    // UboeIpv4ToEid 空实现：Acquire 内 queryIp 初值=key.ip，空 stub 不改变 queryIp，
+    // UboeIpv4ToEid 空实现：Acquire 内 queryIp 初值=key.addr 中的 IP，空 stub 不改变 queryIp，
     // GetByIp 已 mock 与地址无关，缓存键两次调用一致，不影响断言
     MOCKER_CPP(&Hccl::RdmaHandleManager::UboeIpv4ToEid).stubs();
     // mock IsHandleValid：缓存命中校验时需要返回 true（mock handle 不在 activeHandles_）

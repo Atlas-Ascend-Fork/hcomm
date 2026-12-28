@@ -381,7 +381,12 @@ ChannelStatus HostCpuRoceChannel::GetStatus()
     ChannelStatus status;
     HcclResult ret = GetStatus(status);
     if (ret != HCCL_SUCCESS && ret != HCCL_E_AGAIN) {
-        HCCL_ERROR("[%s::%s] get status exception occurred, HcclResult=[%d]", channelClassName_, __func__, ret);
+        HCCL_ERROR(
+            "[%s::%s] get status exception occurred, ctrlPlaneAddr, local[%s], remote[%s]; dataPlaneAddr, local[%s], "
+            "remote[%s], HcclResult[%d]",
+            channelClassName_, __func__, local_.ctrlPlaneAddr.GetIpStr().c_str(),
+            remote_.ctrlPlaneAddr.GetIpStr().c_str(), local_.dataPlaneAddr.Describe().c_str(),
+            remote_.dataPlaneAddr.Describe().c_str(), ret);
         channelStatus_ = ChannelStatus::FAILED;
         return ChannelStatus::FAILED;
     }
@@ -2254,7 +2259,7 @@ HcclResult HostCpuRoceChannel::FindLocalBuffer(
         HCCL_ERROR(
             "[HostCpuRoceChannel::%s] FAIL. Can not Found Target Buffer addr[0x%llx], len[0x%llx], addr+len[0x%llx]. "
             "channel[0x%llx], localIp[%s].",
-            __func__, addr, len, addr + len, ReinterpretAs<uint64_t>(this), local_.ip.GetIpStr().c_str()),
+            __func__, addr, len, addr + len, ReinterpretAs<uint64_t>(this), local_.dataPlaneAddr.Describe().c_str()),
         findRet);
     CHK_PRT_RET(
         localBuffer == nullptr || localBuffer->GetRmaType() != Hccl::RmaType::RDMA,
@@ -2280,7 +2285,7 @@ HcclResult HostCpuRoceChannel::FindRemoteBuffer(const uint64_t addr, const uint6
     HCCL_ERROR(
         "[HostCpuRoceChannel::%s] FAIL. Can not Found Target Buffer addr[0x%llx], len[0x%llx], addr+len[0x%llx]. "
         "channel[0x%llx], remoteIp[%s].",
-        __func__, addr, len, endAddr, ReinterpretAs<uint64_t>(this), remote_.ip.GetIpStr().c_str());
+        __func__, addr, len, endAddr, ReinterpretAs<uint64_t>(this), remote_.dataPlaneAddr.Describe().c_str());
     return HCCL_E_NOT_FOUND;
 }
 

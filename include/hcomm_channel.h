@@ -18,21 +18,27 @@ extern "C" {
 #endif // __cplusplus
 
 static const uint32_t HCOMM_CHANNEL_MAGIC_WORD = 0x0fcf0f0fU;
-static const uint32_t HCOMM_CHANNEL_VERSION_ONE = 1U;
-/** ABI v3：相比 v1 增加 uint32_t qos 与 const char *channelName（channel 业务匹配标识） */
-/** ABI v4：相比 v3 增加 roceAttr.srcPortList（QP 源端口号，union 内字段，sizeof 不变） */
-static const uint32_t HCOMM_CHANNEL_VERSION = 4U;
 
 // channelName标识最大长度（字节）
 static const uint32_t HCOMM_CHANNEL_NAME_MAX_LEN = 191U;
 static const uint32_t HCOMM_CHANNEL_DESC_RAW_MAX_LEN = 128U; ///< HcommChannelDesc union通用缓存最大长度（字节）
 
+static const uint32_t HCOMM_CHANNEL_VERSION_ONE = 1U;
+static const uint32_t HCOMM_CHANNEL_VERSION_TWO = 2U;
+static const uint32_t HCOMM_CHANNEL_VERSION_THREE = 3U;
+static const uint32_t HCOMM_CHANNEL_VERSION_FOUR = 4U;
+static const uint32_t HCOMM_CHANNEL_VERSION_FIVE = 5U;
+static const uint32_t HCOMM_CHANNEL_VERSION = 5U;
+// HcommChannelDesc 的 ABI 版本锚点常量，VERSION 为当前 ABI 版本；版本历史：
+//      v1：HCOMM_CHANNEL_VERSION_ONE，无 union 之后的 qos 字段，见 HCOMM_CHANNEL_DESC_ABI_V1_SIZE。
+//      v2：HCOMM_CHANNEL_VERSION_TWO，相比 v1 增加 uint32_t qos（通道QoS，与协议解耦）。
+//      v3：HCOMM_CHANNEL_VERSION_THREE，相比 v2 const char *channelName（channel 业务匹配标识）。
+//      v4：HCOMM_CHANNEL_VERSION_FOUR，相比 v3 增加 roceAttr.srcPortList（QP 源端口号，union 内字段，sizeof 不变）。
+//      v5：HCOMM_CHANNEL_VERSION_FIVE，相比 v4 增加 remoteCtrlPlaneAddr（远端控制面地址，末尾非固定区扩展）。
+
 /**
  * @brief 通道描述参数
- * @note 结构体末尾扩展需要自增版本号，并补充兼容处理逻辑。
- *       ABI v1：HCOMM_CHANNEL_VERSION_ONE，无 union 之后的 qos 字段，见 HCOMM_CHANNEL_DESC_ABI_V1_SIZE。
- *       ABI v3：HCOMM_CHANNEL_VERSION，相比 v1 增加 uint32_t qos 与 const char *channelName（channel 业务匹配标识）。
- *       ABI v4：HCOMM_CHANNEL_VERSION，相比 v3 增加 roceAttr.srcPortList（QP 源端口号，union 内字段，sizeof 不变）。
+ * @note 结构体末尾扩展需要自增版本号，并补充兼容处理逻辑；ABI 版本历史见上方版本常量区注释。
  */
 typedef struct {
     CommAbiHeader header;        ///< ABI头部，包含版本等信息
@@ -77,11 +83,19 @@ typedef struct {
     };
     uint32_t qos; ///< 通道 QoS（与协议解耦；集合通信场景通常来自通信域 hcclQos）；取值范围：[0, 7]，或 0xFFFFFFFF
                   ///< 表示未配置。未配置时：RoCE 不改写 roceAttr.sl/tc；UB 类协议由内部默认 QoS（4）决定。
-    const char* channelName; ///< channel业务匹配标识，两端需相同；NULL表示匿名channel
+    const char* channelName;      ///< channel业务匹配标识，两端需相同；NULL表示匿名channel
+    CommAddr remoteCtrlPlaneAddr; ///< 远端控制面地址（控制通道与数据通道分离时生效）
 } HcommChannelDesc;
 
 /** v1 描述符在内存中的长度（不含 union 之后的 trailing qos），用于兼容校验 */
 #define HCOMM_CHANNEL_DESC_ABI_V1_SIZE (offsetof(HcommChannelDesc, qos))
+/** v2 描述符在内存中的长度（含 trailing qos，不含 channelName），用于兼容校验 */
+#define HCOMM_CHANNEL_DESC_ABI_V2_SIZE (offsetof(HcommChannelDesc, channelName))
+/** v3/v4 描述符在内存中的长度（含 channelName，不含末尾 remoteCtrlPlaneAddr），用于兼容校验 */
+#define HCOMM_CHANNEL_DESC_ABI_V3_SIZE (offsetof(HcommChannelDesc, remoteCtrlPlaneAddr))
+#define HCOMM_CHANNEL_DESC_ABI_V4_SIZE HCOMM_CHANNEL_DESC_ABI_V3_SIZE
+/** v5 描述符在内存中的长度（当前完整布局），用于兼容校验 */
+#define HCOMM_CHANNEL_DESC_ABI_V5_SIZE (sizeof(HcommChannelDesc))
 
 /**
  * @brief 初始化HcommChannelDesc结构体
@@ -114,6 +128,7 @@ static inline HcommResult HcommChannelDescInit(HcommChannelDesc* channelDesc, ui
         channelDesc->port = 0;
         channelDesc->roceAttr.srcPortList = NULL;
         channelDesc->channelName = NULL;
+        channelDesc->remoteCtrlPlaneAddr.type = COMM_ADDR_TYPE_RESERVED;
         if (EndpointDescInit(&channelDesc->remoteEndpoint, 1) != 0) {
             return hcommEInternal;
         }

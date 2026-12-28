@@ -601,3 +601,22 @@ TEST_F(TestHcommEndpoint, Ut_HcommMemReg_When_FindHandleRecordMiss_Expect_NotFou
 
     EXPECT_EQ(HcommEndpointDestroy(epHandle), HCCL_SUCCESS);
 }
+
+// config 为 nullptr 时行为与 HcommEndpointCreate 等价，包含 Host NIC 插件探测流程
+TEST_F(TestHcommEndpoint, Ut_HcommEndpointCreateWithConfig_When_ConfigNull_Expect_FallbackToPluginCreate)
+{
+    MOCKER((hcomm::FindHostNicPlugin))
+        .stubs()
+        .will(returnValue(static_cast<const hcomm::NicPluginEntry*>(&g_fakeEpPluginEntry)));
+
+    EndpointDesc endpointDesc{};
+    endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
+    endpointDesc.protocol = COMM_PROTOCOL_ROCE;
+    EndpointHandle epHandle = nullptr;
+    EXPECT_EQ(HcommEndpointCreateWithConfig(&endpointDesc, nullptr, &epHandle), HCCL_SUCCESS);
+    EXPECT_EQ(g_fakeEpScenario.createEndpointCalls, 1U);
+    ASSERT_NE(epHandle, nullptr);
+
+    EXPECT_EQ(HcommEndpointDestroy(epHandle), HCCL_SUCCESS);
+    EXPECT_EQ(g_fakeEpScenario.destroyEndpointCalls, 1U);
+}

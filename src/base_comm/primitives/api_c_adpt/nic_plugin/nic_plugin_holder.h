@@ -144,7 +144,7 @@ public:
         return serverSocketContext_.has_value() ? &serverSocketContext_.value() : nullptr;
     }
 
-    HcclResult Init() override { return HCCL_E_NOT_SUPPORT; }
+    HcclResult Init([[maybe_unused]] const HcommEndpointConfigData* cfg) override { return HCCL_E_NOT_SUPPORT; }
     void* GetRdmaHandle() override { return nullptr; }
     bool IsCtxHandleValid() const override { return false; }
 

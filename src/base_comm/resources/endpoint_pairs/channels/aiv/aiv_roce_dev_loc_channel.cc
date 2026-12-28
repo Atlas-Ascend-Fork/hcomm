@@ -33,6 +33,7 @@
 #include "mem_device_pub.h"
 #include "sal_pub.h"
 #include "env_config.h"
+#include "orion_adpt_utils.h"
 #include "externalinput_pub.h"
 #include "transport_pub.h"
 #include "acl/acl_rt.h"
@@ -71,7 +72,7 @@ namespace {
             out = hccl::HcclIpAddress(ca.addr6);
             return HCCL_SUCCESS;
         }
-        HCCL_ERROR("[AivRoceDevLocChannel] unsupported CommAddr type[%d]", ca.type);
+        HCCL_ERROR("[AivRoceDevLocChannel] unsupported CommAddr type[%s]", CommAddrTypeToStr(ca.type));
         return HCCL_E_NOT_SUPPORT;
     }
 

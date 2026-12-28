@@ -83,6 +83,7 @@ global:
     RaPeerRdevGetAttr;
     RaPeerRdevGetPortStatus;
     RaPeerRdevInit;
+    RaPeerRdevInitV3;
     RaPeerRecvWrlist;
     RaPeerRegisterMr;
     RaPeerSendWr;

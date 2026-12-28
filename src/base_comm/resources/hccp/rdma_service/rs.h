@@ -199,6 +199,8 @@ RS_ATTRI_VISI_DEF int RsSocketDeinit(struct rdev rdevInfo);
 RS_ATTRI_VISI_DEF int RsRdevInit(struct rdev rdevInfo, unsigned int notifyType, unsigned int *rdevIndex);
 RS_ATTRI_VISI_DEF int RsRdevInitWithBackup(struct rdev rdevInfo, struct rdev backupRdevInfo, unsigned int notifyType,
     unsigned int *rdevIndex);
+RS_ATTRI_VISI_DEF int RsRdevInitV3(const struct RdevInitGidInfo *gidInfo, unsigned int notifyType,
+    unsigned int *rdevIndex, union HccpGid *gid);
 RS_ATTRI_VISI_DEF int RsRdevGetPortStatus(unsigned int phyId, unsigned int rdevIndex, enum PortStatus *status);
 RS_ATTRI_VISI_DEF int RsRdevGetAttr(unsigned int phyId, unsigned int rdevIndex, struct RdevAttr *attr);
 RS_ATTRI_VISI_DEF int RsGetLbMax(unsigned int phyId, unsigned int rdevIndex, int *lbMax);

@@ -23,6 +23,10 @@
 #include "adapter_rts_common.h"
 #include "hccp_hdc_manager.h"
 
+namespace Hccl {
+extern bool gStubGidInitSuccess;
+} // namespace Hccl
+
 class AivUbMemEndpointTest : public testing::Test {
 protected:
     static void SetUpTestCase() { std::cout << "AivUbMemEndpointTest tests set up." << std::endl; }
@@ -249,4 +253,22 @@ TEST_F(AivUbMemEndpointTest, Ut_When_Double_Register_Unregister_Same_Handle_Expe
     EXPECT_EQ(ret, HCCL_SUCCESS);
     ret = HcommMemUnreg(endpointHandle, memHandle);
     EXPECT_EQ(ret, HCCL_E_NOT_FOUND);
+}
+
+// GID 地址仅支持 ROCE & HOST，创建 UB_MEM endpoint 返回 HCCL_E_NOT_SUPPORT
+TEST_F(AivUbMemEndpointTest, Ut_When_Create_UbMem_Endpoint_With_GidCommAddr_Expect_Return_NOT_SUPPORT)
+{
+    static char gidBuf[] = "mlnx5_1:1";
+    EndpointDesc endpointDesc;
+    endpointDesc.protocol = COMM_PROTOCOL_UB_MEM;
+    endpointDesc.commAddr.type = COMM_ADDR_TYPE_GID;
+    endpointDesc.commAddr.hcaNameGidIndex = gidBuf;
+    endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    Hccl::gStubGidInitSuccess = true;
+
+    void* endpointHandle{nullptr};
+    HcommResult ret = HcommEndpointCreate(&endpointDesc, &endpointHandle);
+    EXPECT_EQ(ret, HCCL_E_NOT_SUPPORT);
+
+    Hccl::gStubGidInitSuccess = false;
 }

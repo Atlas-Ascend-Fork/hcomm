@@ -68,6 +68,8 @@ _Static_assert(
     (uint32_t)HCCP_EXT_CAP_DEV_NDA_INLINE_REDUCE == (uint32_t)IBV_EXTEND_DEV_NDA_INLINE_REDUCE,
     "HCCP_EXT_CAP_DEV_NDA_INLINE_REDUCE mismatch with IBV_EXTEND_DEV_NDA_INLINE_REDUCE");
 
+extern void mocker_u64_invoke(stub_u64_fn_t sh, stub_u64_fn_t th, int most);
+
 extern void RsGetCurTime(struct timeval* time);
 extern int memset_s(void* dest, size_t destMax, int c, size_t count);
 extern int RsPthreadMutexInit(struct rs_cb* rscb, struct RsInitConfig* cfg);
@@ -83,6 +85,7 @@ extern int
 RsInitTypicalMrCb(unsigned int phyId, struct RdmaMrRegInfo* mrRegInfo, struct RsRdevCb* devCb, struct RsMrCb* mrCb);
 extern int RsGetIbCtxAndRdevIndex(struct rdev rdevInfo, struct RsRdevCb* rdevCb, unsigned int* rdevIndex);
 extern int RsQueryGid(struct rdev rdevInfo, struct ibv_context* ibCtxTmp, uint8_t ibPort, int* gidIdx);
+extern int RsDrvGetGidIndex(struct RsRdevCb* rdevCb, struct ibv_port_attr* attr, int* idx);
 extern int RsRdevCbInit(struct rdev rdevInfo, struct RsRdevCb* rdevCb, struct rs_cb* rsCb, unsigned int* rdevIndex);
 extern int RsDrvQueryNotifyAndAllocPd(struct RsRdevCb* rdevCb);
 extern int RsDrvRegNotifyMr(struct RsRdevCb* rdevCb);
@@ -235,7 +238,7 @@ extern void RsFreeRdevList(struct rs_cb* rscb);
 extern void RsRdmaRetryTimeoutExceptionCheck(struct SensorNode* sensorNode, struct ibv_wc* wc);
 extern int RsSocketCheckCredit(struct RsConnCb* connCb, struct RsListenInfo* listenInfo);
 extern const char* RsIbvGetDeviceName(struct ibv_device* device);
-extern int RsGetHostRdevIndex(struct rdev rdevInfo, struct RsRdevCb* rdevCb, int* rdevIndex, int flag);
+extern int RsGetHostRdevIndex(struct rdev rdevInfo, struct RsRdevCb* rdevCb, unsigned int* rdevIndex, int flag);
 extern int RsServerSendWlistCheckResult(struct RsConnInfo* conn, bool flag);
 
 const char* stub_RsIbvGetDeviceName(struct ibv_context* context) { return "910B"; }
@@ -925,7 +928,82 @@ int StubIbvQueryPort(struct ibv_context* context, uint8_t portNum, struct ibv_po
     return 0;
 }
 
+/* gid 表桩：类型恒为 RoCE v2，GID 内容按桩固定填充，用于验证 GID/IP 两种匹配路径 */
+static int StubIbvQueryGidTypeRoceV2(
+    struct ibv_context* context, uint8_t portNum, unsigned int index, enum ibv_gid_type_sysfs* type)
+{
+    (void)context;
+    (void)portNum;
+    (void)index;
+    *type = IBV_GID_TYPE_SYSFS_ROCE_V2;
+    return 0;
+}
+
+static int StubIbvQueryGidFixed(struct ibv_context* context, uint8_t portNum, int index, union ibv_gid* gid)
+{
+    (void)context;
+    (void)portNum;
+    (void)index;
+    (void)memset_s(gid, sizeof(union ibv_gid), 0x5A, sizeof(union ibv_gid));
+    return 0;
+}
+
+static int StubIbvQueryGidIpv4(struct ibv_context* context, uint8_t portNum, int index, union ibv_gid* gid)
+{
+    uint32_t gidV4[4];
+    (void)context;
+    (void)portNum;
+    (void)index;
+    gidV4[0] = 0;
+    gidV4[1] = 0;
+    gidV4[2] = htonl(0x0000FFFF);
+    gidV4[3] = inet_addr("1.2.3.4");
+    (void)memcpy_s(gid, sizeof(union ibv_gid), gidV4, sizeof(gidV4));
+    return 0;
+}
+
+/* ---- V3 GID 全链路桩：覆盖 RsIbvQueryGid 失败（ibCtx 关闭 + 错误返回）分支 ---- */
+static struct rs_cb gV3StubRsCb;
+static struct ibv_context gV3StubIbCtx;
+static struct ibv_device* gV3StubDevList[2];
+
+static int StubRsGetRsCbV3(unsigned int phyId, struct rs_cb** rsCb)
+{
+    (void)phyId;
+    (void)memset_s(&gV3StubRsCb, sizeof(struct rs_cb), 0, sizeof(struct rs_cb));
+    gV3StubRsCb.hccpMode = NETWORK_PEER_ONLINE;
+    RS_INIT_LIST_HEAD(&(gV3StubRsCb.rdevList));
+    *rsCb = &gV3StubRsCb;
+    return 0;
+}
+
+static struct ibv_device** StubRsIbvGetDeviceListV3(int* numDevices)
+{
+    gV3StubDevList[0] = (struct ibv_device*)(uintptr_t)0x1;
+    gV3StubDevList[1] = NULL;
+    *numDevices = 1;
+    return gV3StubDevList;
+}
+
+static struct ibv_context* StubRsIbvOpenDeviceV3(struct ibv_device* device)
+{
+    (void)device;
+    return &gV3StubIbCtx;
+}
+
+static int StubIbvQueryPortActiveV3(struct ibv_context* context, uint8_t portNum, struct ibv_port_attr* portAttr)
+{
+    (void)context;
+    (void)portNum;
+    portAttr->gid_tbl_len = 2;
+    portAttr->state = IBV_PORT_ACTIVE;
+    return 0;
+}
+
 extern int ibv_query_port(struct ibv_context* context, uint8_t portNum, struct ibv_port_attr* portAttr);
+extern int
+ibv_query_gid_type(struct ibv_context* context, uint8_t portNum, unsigned int index, enum ibv_gid_type_sysfs* type);
+extern int ibv_query_gid(struct ibv_context* context, uint8_t portNum, int index, union ibv_gid* gid);
 void TcRsQpCreate()
 {
     int ret = 0;
@@ -3644,6 +3722,54 @@ void TcRsQueryGid()
     return;
 }
 
+void TcRsDrvGetGidIndex()
+{
+    struct RsRdevCb rdevCb = {0};
+    struct ibv_port_attr attr = {0};
+    int idx = -1;
+    int ret = 0;
+
+    /* GID 方式：表中含 init 保存的 GID -> 命中并返回对应下标（此处为 0） */
+    rdevCb.ibPort = 1;
+    rdevCb.initType = RDEV_INIT_TYPE_GID_INFO;
+    (void)memset_s(&(rdevCb.gid), sizeof(union ibv_gid), 0x5A, sizeof(union ibv_gid));
+    mocker_invoke((stub_fn_t)ibv_query_port, StubIbvQueryPort, 10);
+    mocker_invoke((stub_fn_t)ibv_query_gid_type, StubIbvQueryGidTypeRoceV2, 10);
+    mocker_invoke((stub_fn_t)ibv_query_gid, StubIbvQueryGidFixed, 10);
+    ret = RsDrvGetGidIndex(&rdevCb, &attr, &idx);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(idx, 0);
+    mocker_clean();
+
+    /* GID 方式：表中不含 init 保存的 GID -> -ENODEV */
+    idx = -1;
+    rdevCb.ibPort = 1;
+    rdevCb.initType = RDEV_INIT_TYPE_GID_INFO;
+    (void)memset_s(&(rdevCb.gid), sizeof(union ibv_gid), 0x00, sizeof(union ibv_gid));
+    mocker_invoke((stub_fn_t)ibv_query_port, StubIbvQueryPort, 10);
+    mocker_invoke((stub_fn_t)ibv_query_gid_type, StubIbvQueryGidTypeRoceV2, 10);
+    mocker_invoke((stub_fn_t)ibv_query_gid, StubIbvQueryGidFixed, 10);
+    ret = RsDrvGetGidIndex(&rdevCb, &attr, &idx);
+    EXPECT_INT_EQ(ret, -ENODEV);
+    mocker_clean();
+
+    /* IP 方式：initType=RDEV_INFO 走原有按 localIp 匹配逻辑（IPv4 映射 GID 命中） */
+    idx = -1;
+    rdevCb.ibPort = 1;
+    rdevCb.initType = RDEV_INIT_TYPE_RDEV_INFO;
+    rdevCb.localIp.family = AF_INET;
+    rdevCb.localIp.binAddr.addr.s_addr = inet_addr("1.2.3.4");
+    mocker_invoke((stub_fn_t)ibv_query_port, StubIbvQueryPort, 10);
+    mocker_invoke((stub_fn_t)ibv_query_gid_type, StubIbvQueryGidTypeRoceV2, 10);
+    mocker_invoke((stub_fn_t)ibv_query_gid, StubIbvQueryGidIpv4, 10);
+    ret = RsDrvGetGidIndex(&rdevCb, &attr, &idx);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(idx, 0);
+    mocker_clean();
+
+    return;
+}
+
 void TcRsGetHostRdevIndex()
 {
     struct RsRdevCb rdevCb = {0};
@@ -3768,6 +3894,80 @@ void TcRsRdevInit()
     mocker(RsApiInit, 1, -EINVAL);
     ret = RsRdevInit(rdevInfo, NOTIFY, &rdevIndex);
     EXPECT_INT_EQ(ret, -EINVAL);
+    mocker_clean();
+
+    return;
+}
+
+void TcRsRdevInitV3()
+{
+    struct RdevInitGidInfo gidInfo = {0};
+    unsigned int rdevIndex = 0;
+    union HccpGid gid = {0};
+    int ret = 0;
+
+    gidInfo.phyId = 0;
+    gidInfo.gidIdx = 3;
+    strncpy_s(gidInfo.name, sizeof(gidInfo.name), "hca0", sizeof("hca0") - 1);
+
+    /* 入参为空 */
+    ret = RsRdevInitV3(NULL, NOTIFY, &rdevIndex, &gid);
+    EXPECT_INT_EQ(ret, -EINVAL);
+    ret = RsRdevInitV3(&gidInfo, NOTIFY, NULL, &gid);
+    EXPECT_INT_EQ(ret, -EINVAL);
+    ret = RsRdevInitV3(&gidInfo, NOTIFY, &rdevIndex, NULL);
+    EXPECT_INT_EQ(ret, -EINVAL);
+
+    /* RsApiInit 失败 */
+    mocker(RsApiInit, 1, -EINVAL);
+    ret = RsRdevInitV3(&gidInfo, NOTIFY, &rdevIndex, &gid);
+    EXPECT_INT_EQ(ret, -EINVAL);
+    mocker_clean();
+
+    /* RsGetRsCb 失败（phyId 无效） */
+    mocker(RsApiInit, 1, 0);
+    mocker(RsGetRsCb, 1, -EINVAL);
+    ret = RsRdevInitV3(&gidInfo, NOTIFY, &rdevIndex, &gid);
+    EXPECT_INT_EQ(ret, -EINVAL);
+    mocker_clean();
+
+    /* calloc 失败 */
+    mocker(RsApiInit, 1, 0);
+    mocker(RsGetRsCb, 20, 0);
+    mocker(calloc, 20, NULL);
+    ret = RsRdevInitV3(&gidInfo, NOTIFY, &rdevIndex, &gid);
+    EXPECT_INT_EQ(ret, -ENOMEM);
+    mocker_clean();
+
+    /* 设备列表为空 */
+    mocker(RsApiInit, 1, 0);
+    mocker(RsGetRsCb, 20, 0);
+    mocker(RsIbvGetDeviceList, 20, NULL);
+    ret = RsRdevInitV3(&gidInfo, NOTIFY, &rdevIndex, &gid);
+    EXPECT_INT_EQ(ret, -EINVAL);
+    mocker_clean();
+
+    /* RsIbvQueryGid 失败：验证 ibCtx 关闭与错误返回（泄漏修复回归） */
+    strncpy_s(gidInfo.name, sizeof(gidInfo.name), "910B", sizeof("910B") - 1);
+    gidInfo.gidIdx = 0;
+    mocker(RsApiInit, 1, 0);
+    mocker_invoke(RsGetRsCb, StubRsGetRsCbV3, 1);
+    /* 以下三个桩返回指针，必须用 mocker_u64_invoke 保留 64 位返回值，避免地址被截断 */
+    mocker_u64_invoke((stub_u64_fn_t)RsIbvGetDeviceList, (stub_u64_fn_t)StubRsIbvGetDeviceListV3, 1);
+    mocker(RsSensorNodeRegister, 1, 0);
+    mocker_u64_invoke((stub_u64_fn_t)RsIbvGetDeviceName, (stub_u64_fn_t)stub_RsIbvGetDeviceName, 10);
+    mocker_u64_invoke((stub_u64_fn_t)RsIbvOpenDevice, (stub_u64_fn_t)StubRsIbvOpenDeviceV3, 1);
+    mocker_invoke((stub_fn_t)ibv_query_port, StubIbvQueryPortActiveV3, 10);
+    mocker_invoke((stub_fn_t)ibv_query_gid_type, StubIbvQueryGidTypeRoceV2, 10);
+    mocker(RsIbvQueryDevice, 1, 0);
+    mocker((stub_fn_t)pthread_mutex_lock, 20, 0);
+    mocker((stub_fn_t)pthread_mutex_unlock, 20, 0);
+    mocker(RsIbvQueryGid, 1, 1);       /* 测点：保存 GID 查询失败 */
+    mocker(RsIbvCloseDevice, 10, 0);   /* 泄漏修复分支：失败后关闭 ibCtx */
+    mocker(RsIbvFreeDeviceList, 1, 0); /* devList 为桩静态数组，避免真 free */
+    mocker(RsSensorNodeUnregister, 1, 0);
+    ret = RsRdevInitV3(&gidInfo, NO_USE, &rdevIndex, &gid);
+    EXPECT_INT_EQ(ret, 1);
     mocker_clean();
 
     return;

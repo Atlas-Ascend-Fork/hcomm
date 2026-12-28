@@ -10,6 +10,8 @@
 
 #include "orion_adpt_utils.h"
 
+#include <cstring>
+
 // Orion
 #include "adapter_rts_common.h"
 #include "orion_adapter_hccp.h"
@@ -32,6 +34,8 @@ const char* CommAddrTypeToStr(CommAddrType type)
             return "COMM_ADDR_TYPE_EID";
         case COMM_ADDR_TYPE_ID:
             return "COMM_ADDR_TYPE_ID";
+        case COMM_ADDR_TYPE_GID:
+            return "COMM_ADDR_TYPE_GID";
         case COMM_ADDR_TYPE_RESERVED:
             return "COMM_ADDR_TYPE_RESERVED";
         default:
@@ -43,7 +47,8 @@ HcclResult CommAddrToIpAddress(const CommAddr& commAddr, Hccl::IpAddress& ipAddr
 {
     if (commAddr.type != COMM_ADDR_TYPE_IP_V4 && commAddr.type != COMM_ADDR_TYPE_IP_V6
         && commAddr.type != COMM_ADDR_TYPE_EID) {
-        if (commAddr.type == COMM_ADDR_TYPE_ID || commAddr.type == COMM_ADDR_TYPE_RESERVED) {
+        if (commAddr.type == COMM_ADDR_TYPE_RESERVED || commAddr.type == COMM_ADDR_TYPE_ID
+            || commAddr.type == COMM_ADDR_TYPE_GID) {
             HCCL_WARNING(
                 "[%s] is unsuccessful, comm address type[%d][%s] is not supported.", __func__, commAddr.type,
                 CommAddrTypeToStr(commAddr.type));
@@ -163,7 +168,7 @@ HcclResult CommAddrTypeToHcclAddressType(CommAddrType commAddrType, HcclAddressT
             hcclAddressType = HCCL_ADDR_TYPE_IP_V6;
             break;
         default:
-            HCCL_ERROR("[%s] Invalid CommAddrType[%u]", __func__, commAddrType);
+            HCCL_ERROR("[%s] Invalid CommAddrType[%d][%s]", __func__, commAddrType, CommAddrTypeToStr(commAddrType));
             return HCCL_E_NOT_FOUND;
     }
     return HCCL_SUCCESS;
@@ -180,8 +185,7 @@ Hccl::LinkData BuildDefaultLinkData()
     return Hccl::LinkData(portDeploymentType, linkProtocol, locDevPhyId, rmtDevPhyId, locAddr, rmtAddr);
 }
 
-static HcclResult
-EndpointLocTypeToPortDeploymentType(const EndpointLocType locType, Hccl::PortDeploymentType& deployType)
+HcclResult EndpointLocTypeToPortDeploymentType(const EndpointLocType locType, Hccl::PortDeploymentType& deployType)
 {
     switch (locType) {
         case EndpointLocType::ENDPOINT_LOC_TYPE_HOST:

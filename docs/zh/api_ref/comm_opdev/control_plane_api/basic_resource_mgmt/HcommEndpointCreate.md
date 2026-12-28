@@ -49,6 +49,7 @@ HcommResult：接口返回0表示成功，其他失败。
 - Endpoint位置（loc）可为HOST侧或DEVICE侧。
 - HOST侧支持的protocol为RoCE、UB_CTP。
 - DEVICE侧支持的protocol为UB_CTP、UB_MEM、PCIe、UBoe、UB_RTP。
+- 仅HOST侧且protocol为RoCE时支持使用GID作为数据面创建Endpoint。
 
 不支持HCCS协议。
 <!-- end id6 -->

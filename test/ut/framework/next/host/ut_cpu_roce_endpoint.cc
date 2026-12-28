@@ -14,6 +14,10 @@
 #include "cpu_roce_endpoint.h"
 #include "hcomm_res.h"
 #include "hcomm_c_adpt.h"
+#include "common/orion_adpt_utils_pub.h"
+#include "common/comm_address_utils_pub.h"
+#include "common/comm_address.h"
+#include "orion_adpt_utils.h"
 #include "rdma_handle_manager.h"
 #include "buffer/local_rdma_rma_buffer_v2.h"
 #include "ip_address.h"
@@ -22,6 +26,7 @@
 #include "network_api_exception.h"
 #include "endpoint.h"
 #include "adapter_rts.h"
+#include "orion_adapter_hccp.h"
 
 class CpuRoceEndpointTest : public testing::Test {
 protected:
@@ -117,6 +122,221 @@ TEST_F(CpuRoceEndpointTest, Ut_When_RdmaHandle_Init_Fail_Expect_Return_HCCL_E_PT
     MOCKER(&Hccl::RdmaHandleManager::GetByAddr).stubs().will(returnValue(rdmaHandle2));
     HcommResult ret = HcommEndpointCreate(&endpointDesc, &endpointHandle);
     EXPECT_EQ(ret, HCCL_E_PTR);
+}
+
+TEST_F(CpuRoceEndpointTest, ut_CommAddrToGidString_When_Normal_Expect_ReturnSuccess)
+{
+    static char gidBuf[] = "mlnx5_1:1";
+    CommAddr commAddr{};
+    commAddr.type = COMM_ADDR_TYPE_GID;
+    commAddr.hcaNameGidIndex = gidBuf;
+    std::string gidAddr = "stale";
+    HcclResult ret = hcomm::CommAddrToGidString(commAddr, gidAddr);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(gidAddr, std::string("mlnx5_1:1"));
+}
+
+TEST_F(CpuRoceEndpointTest, ut_CommAddrToGidString_When_NotGid_Expect_ReturnNotSupportAndClear)
+{
+    std::string gidAddr = "stale";
+    CommAddr ipType{};
+    ipType.type = COMM_ADDR_TYPE_IP_V4;
+    EXPECT_EQ(hcomm::CommAddrToGidString(ipType, gidAddr), HCCL_E_NOT_SUPPORT);
+    EXPECT_TRUE(gidAddr.empty());
+}
+
+TEST_F(CpuRoceEndpointTest, ut_CommAddrToGidString_When_NullPtr_Expect_ReturnEPtr)
+{
+    std::string gidAddr = "stale";
+    CommAddr nullPtr{};
+    nullPtr.type = COMM_ADDR_TYPE_GID;
+    nullPtr.hcaNameGidIndex = nullptr;
+    EXPECT_EQ(hcomm::CommAddrToGidString(nullPtr, gidAddr), HCCL_E_PTR);
+    EXPECT_TRUE(gidAddr.empty());
+}
+
+TEST_F(CpuRoceEndpointTest, ut_CommAddrToGidString_When_Empty_Expect_ReturnEPara)
+{
+    std::string gidAddr = "stale";
+    CommAddr zeroLen{};
+    zeroLen.type = COMM_ADDR_TYPE_GID;
+    zeroLen.hcaNameGidIndex = "";
+    EXPECT_EQ(hcomm::CommAddrToGidString(zeroLen, gidAddr), HCCL_E_PARA);
+    EXPECT_TRUE(gidAddr.empty());
+}
+
+TEST_F(CpuRoceEndpointTest, ut_CommAddrToGidString_When_OverMaxLen_Expect_ReturnHCCL_E_PARA)
+{
+    std::string longGid(HCOMM_HCA_NAME_GID_INDEX_MAX_LEN, 'a');
+    CommAddr commAddr{};
+    commAddr.type = COMM_ADDR_TYPE_GID;
+    commAddr.hcaNameGidIndex = longGid.c_str();
+    std::string gidAddr;
+    EXPECT_EQ(hcomm::CommAddrToGidString(commAddr, gidAddr), HCCL_E_PARA);
+    EXPECT_TRUE(gidAddr.empty());
+}
+
+TEST_F(CpuRoceEndpointTest, ut_CommAddrToGidString_When_MaxVisibleLen_Expect_Success)
+{
+    std::string maxGid(HCOMM_HCA_NAME_GID_INDEX_MAX_LEN - 1U, 'a');
+    CommAddr commAddr{};
+    commAddr.type = COMM_ADDR_TYPE_GID;
+    commAddr.hcaNameGidIndex = maxGid.c_str();
+    std::string gidAddr;
+    EXPECT_EQ(hcomm::CommAddrToGidString(commAddr, gidAddr), HCCL_SUCCESS);
+    EXPECT_EQ(gidAddr, maxGid);
+}
+
+TEST_F(CpuRoceEndpointTest, ut_CommAddrToCommAddress_When_Gid_Expect_FillGidAddr)
+{
+    static char gidBuf[] = "mlnx5_1:1";
+    CommAddr commAddr{};
+    commAddr.type = COMM_ADDR_TYPE_GID;
+    commAddr.hcaNameGidIndex = gidBuf;
+    hcomm::CommAddress addr;
+    HcclResult ret = hcomm::CommAddrToCommAddress(commAddr, addr);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(addr.GetType(), COMM_ADDR_TYPE_GID);
+    std::string gidAddr = std::get<std::string>(addr.Get());
+    EXPECT_EQ(gidAddr, std::string("mlnx5_1:1"));
+    EXPECT_EQ(addr.Describe(), "type[COMM_ADDR_TYPE_GID], value[mlnx5_1:1]");
+}
+
+TEST_F(CpuRoceEndpointTest, ut_CommAddrToCommAddress_When_IpV4_Expect_FillIp)
+{
+    Hccl::IpAddress srcIp("10.0.0.1");
+    CommAddr commAddr{};
+    commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    commAddr.addr = srcIp.GetBinaryAddress().addr;
+    hcomm::CommAddress addr;
+    HcclResult ret = hcomm::CommAddrToCommAddress(commAddr, addr);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(addr.GetType(), COMM_ADDR_TYPE_IP_V4);
+    Hccl::IpAddress ipAddr = std::get<Hccl::IpAddress>(addr.Get());
+    EXPECT_EQ(ipAddr.GetIpStr(), "10.0.0.1");
+    EXPECT_NE(addr.GetType(), COMM_ADDR_TYPE_GID);
+    EXPECT_EQ(addr.Describe(), "type[COMM_ADDR_TYPE_IP_V4], value[" + srcIp.Describe() + "]");
+}
+
+TEST_F(CpuRoceEndpointTest, ut_CommAddrToCommAddress_When_ReservedOrId_Expect_KeepTypeOnly)
+{
+    CommAddr reserved{};
+    reserved.type = COMM_ADDR_TYPE_RESERVED;
+    hcomm::CommAddress addr;
+    HcclResult ret = hcomm::CommAddrToCommAddress(reserved, addr);
+    EXPECT_EQ(ret, HCCL_E_PARA);
+    EXPECT_EQ(addr.GetType(), COMM_ADDR_TYPE_RESERVED);
+
+    CommAddr idType{};
+    idType.type = COMM_ADDR_TYPE_ID;
+    ret = hcomm::CommAddrToCommAddress(idType, addr);
+    EXPECT_EQ(ret, HCCL_E_PARA);
+    EXPECT_EQ(addr.GetType(), COMM_ADDR_TYPE_RESERVED);
+}
+
+TEST_F(CpuRoceEndpointTest, ut_CommAddrToCommAddress_When_InvalidType_Expect_ReturnHCCL_E_PARA)
+{
+    CommAddr commAddr{};
+    commAddr.type = static_cast<CommAddrType>(99);
+    hcomm::CommAddress addr;
+    HcclResult ret = hcomm::CommAddrToCommAddress(commAddr, addr);
+    EXPECT_EQ(ret, HCCL_E_PARA);
+}
+
+namespace Hccl {
+extern bool gStubGidInitSuccess;
+extern int gStubGidInitCalls;
+} // namespace Hccl
+using Hccl::HrtRaRdmaInitByGidInfo;
+
+TEST_F(CpuRoceEndpointTest, ut_GetByGid_When_InitFail_Expect_ReturnNullptr)
+{
+    Hccl::gStubGidInitSuccess = false;
+    Hccl::RdmaHandle handle = nullptr;
+    EXPECT_EQ(
+        Hccl::RdmaHandleManager::GetInstance().GetByGidInfo(
+            7, Hccl::LinkProtoType::RDMA, std::string("mlnx5_1:1"), Hccl::PortDeploymentType::HOST_NET, handle),
+        HCCL_E_NOT_SUPPORT);
+    EXPECT_EQ(handle, nullptr);
+}
+
+TEST_F(CpuRoceEndpointTest, Ut_When_GidAddr_Expect_Route_GetByGid)
+{
+    static char gidBuf[] = "mlnx5_1:3";
+    EndpointDesc endpointDesc{};
+    endpointDesc.protocol = COMM_PROTOCOL_ROCE;
+    endpointDesc.commAddr.type = COMM_ADDR_TYPE_GID;
+    endpointDesc.commAddr.hcaNameGidIndex = gidBuf;
+    endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
+    void* endpointHandle{nullptr};
+    Hccl::gStubGidInitSuccess = true;
+    HcommResult ret = HcommEndpointCreate(&endpointDesc, &endpointHandle);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    (void)HcommEndpointDestroy(endpointHandle);
+    Hccl::gStubGidInitSuccess = false;
+}
+
+TEST_F(CpuRoceEndpointTest, Ut_When_GidAddr_GetByGid_Fail_Expect_Return_HCCL_E_PTR)
+{
+    static char gidBuf[] = "mlnx5_2:5";
+    EndpointDesc endpointDesc{};
+    endpointDesc.protocol = COMM_PROTOCOL_ROCE;
+    endpointDesc.commAddr.type = COMM_ADDR_TYPE_GID;
+    endpointDesc.commAddr.hcaNameGidIndex = gidBuf;
+    endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
+    void* endpointHandle{nullptr};
+    MOCKER(HrtRaRdmaInitByGidInfo).stubs().will(returnValue(HCCL_SUCCESS));
+    HcommResult ret = HcommEndpointCreate(&endpointDesc, &endpointHandle);
+    EXPECT_EQ(ret, HCCL_E_PTR);
+}
+
+TEST_F(CpuRoceEndpointTest, ut_GetByGid_When_InitSuccess_Expect_HandleCached)
+{
+    Hccl::gStubGidInitSuccess = true;
+    Hccl::gStubGidInitCalls = 0;
+    Hccl::RdmaHandle first = nullptr;
+    EXPECT_EQ(
+        Hccl::RdmaHandleManager::GetInstance().GetByGidInfo(
+            7, Hccl::LinkProtoType::RDMA, std::string("mlx5_2:5"), Hccl::PortDeploymentType::HOST_NET, first),
+        HCCL_SUCCESS);
+    EXPECT_NE(first, nullptr);
+    EXPECT_EQ(Hccl::gStubGidInitCalls, 1);
+    Hccl::RdmaHandle second = nullptr;
+    EXPECT_EQ(
+        Hccl::RdmaHandleManager::GetInstance().GetByGidInfo(
+            7, Hccl::LinkProtoType::RDMA, std::string("mlx5_2:5"), Hccl::PortDeploymentType::HOST_NET, second),
+        HCCL_SUCCESS);
+    EXPECT_EQ(second, first);
+    EXPECT_EQ(Hccl::gStubGidInitCalls, 1);
+    Hccl::RdmaHandle third = nullptr;
+    EXPECT_EQ(
+        Hccl::RdmaHandleManager::GetInstance().GetByGidInfo(
+            7, Hccl::LinkProtoType::RDMA, std::string("mlx5_2:6"), Hccl::PortDeploymentType::HOST_NET, third),
+        HCCL_SUCCESS);
+    EXPECT_NE(third, nullptr);
+    EXPECT_NE(third, first);
+    EXPECT_EQ(Hccl::gStubGidInitCalls, 2);
+    Hccl::gStubGidInitSuccess = false;
+}
+
+TEST_F(CpuRoceEndpointTest, ut_MemMgrCacheKey_When_SameIpDifferentGid_Expect_NotEqual)
+{
+    hcomm::MemMgrCacheKey keyA{};
+    keyA.devPhyId = 0;
+    CommAddr gidA{};
+    gidA.type = COMM_ADDR_TYPE_GID;
+    gidA.hcaNameGidIndex = "mlnx5_1:1";
+    keyA.addr = hcomm::CommAddress(gidA);
+    hcomm::MemMgrCacheKey keyB = keyA;
+    CommAddr gidB{};
+    gidB.type = COMM_ADDR_TYPE_GID;
+    gidB.hcaNameGidIndex = "mlnx6_1:2";
+    keyB.addr = hcomm::CommAddress(gidB);
+    EXPECT_FALSE(keyA == keyB);
+    EXPECT_NE(hcomm::MemMgrCacheKeyHash{}(keyA), hcomm::MemMgrCacheKeyHash{}(keyB));
+    hcomm::MemMgrCacheKey keyC = keyA;
+    EXPECT_TRUE(keyA == keyC);
+    EXPECT_EQ(hcomm::MemMgrCacheKeyHash{}(keyA), hcomm::MemMgrCacheKeyHash{}(keyC));
 }
 
 // HcommEndpointStartListen
@@ -337,7 +557,7 @@ TEST_F(CpuRoceEndpointTest, ut_GetCapabilities_When_Normal_Expect_ReturnSuccess_
     endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
     hcomm::CpuRoceEndpoint endpoint(endpointDesc);
     hcomm::CpuRoceEndpoint::Capabilities caps;
-    endpoint.Init();
+    endpoint.Init(nullptr);
     HcommResult ret = endpoint.GetCapabilities(caps);
     EXPECT_EQ(ret, HCCL_SUCCESS);
     static constexpr uint64_t EXPECTED_MAX_TRANSFER_SZ = 96ULL * 1024 * 1024;
@@ -370,7 +590,7 @@ TEST_F(CpuRoceEndpointTest, ut_GetCapabilities_When_MaxMsgSizeIsZero_Expect_HCCL
     endpointDesc.protocol = COMM_PROTOCOL_ROCE;
     endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
     hcomm::CpuRoceEndpoint endpoint(endpointDesc);
-    EXPECT_EQ(endpoint.Init(), HCCL_E_PARA);
+    EXPECT_EQ(endpoint.Init(nullptr), HCCL_E_PARA);
 }
 
 // GetCapabilities: RaRdevGetAttr 调用失败时返回 HCCL_E_NETWORK
@@ -381,7 +601,7 @@ TEST_F(CpuRoceEndpointTest, ut_GetCapabilities_When_RaRdevGetAttrFails_Expect_HC
     endpointDesc.protocol = COMM_PROTOCOL_ROCE;
     endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
     hcomm::CpuRoceEndpoint endpoint(endpointDesc);
-    EXPECT_EQ(endpoint.Init(), HCCL_E_NETWORK);
+    EXPECT_EQ(endpoint.Init(nullptr), HCCL_E_NETWORK);
 }
 
 // GetCapabilities 多次调用，验证缓存一致性
@@ -393,7 +613,7 @@ TEST_F(CpuRoceEndpointTest, ut_GetCapabilities_When_CalledTwice_Expect_SameResul
     hcomm::CpuRoceEndpoint endpoint(endpointDesc);
     hcomm::CpuRoceEndpoint::Capabilities caps1;
     hcomm::CpuRoceEndpoint::Capabilities caps2;
-    endpoint.Init();
+    endpoint.Init(nullptr);
     HcommResult ret = endpoint.GetCapabilities(caps1);
     EXPECT_EQ(ret, HCCL_SUCCESS);
     ret = endpoint.GetCapabilities(caps2);

@@ -18,6 +18,8 @@
 #include "rdma_handle_manager.h"
 #include "mgr/endpoint_ctx_mgr.h"
 #include "common/orion_adpt_utils_pub.h"
+#include "common/comm_address_utils_pub.h"
+#include "common/comm_address.h"
 #include "common/dev_type_utils_pub.h"
 
 namespace hcomm {
@@ -55,7 +57,7 @@ HcclResult UbRtpEndpoint::ReleaseEndpointCtx()
     return HCCL_SUCCESS;
 }
 
-HcclResult UbRtpEndpoint::Init()
+HcclResult UbRtpEndpoint::Init(const HcommEndpointConfigData* cfg)
 {
     HCCL_INFO("[%s] localEndpoint protocol[%d]", __func__, endpointDesc_.protocol);
 
@@ -63,8 +65,8 @@ HcclResult UbRtpEndpoint::Init()
         {DevType::DEV_TYPE_950, DevType::DEV_TYPE_960}, endpointDesc_.protocol, endpointDesc_.loc.locType));
 
     // UB_RTP 直接从 EID type CommAddr 获取地址，不做 IP→EID 转换
-    Hccl::IpAddress eidAddr{};
-    CHK_RET(CommAddrToIpAddress(endpointDesc_.commAddr, eidAddr));
+    CommAddress addrKey{};
+    CHK_RET(CommAddrToCommAddress(endpointDesc_.commAddr, addrKey));
 
     s32 deviceLogicId;
     u32 devPhyId;
@@ -73,12 +75,12 @@ HcclResult UbRtpEndpoint::Init()
     endpointDesc_.loc.device.devPhyId = devPhyId;
 
     Hccl::HccpHdcManager::GetInstance().Init(deviceLogicId);
-    EndpointCtxKey ctxKey{devPhyId, COMM_PROTOCOL_UB_CTP, endpointDesc_.loc.locType, eidAddr};
+    EndpointCtxKey ctxKey{devPhyId, COMM_PROTOCOL_UB_CTP, endpointDesc_.loc.locType, addrKey};
     CHK_RET(GetEndpointCtxMgr(ctxKey.devPhyId).Acquire(ctxKey, false, endpointCtx_));
     CHK_PTR_NULL(endpointCtx_);
     ctxHandle_ = endpointCtx_->ctxHandle;
     HCCL_INFO(
-        "%s success, devPhyId[%u], eidAddr[%s], ctxHandle[%p]", __func__, devPhyId, eidAddr.Describe().c_str(),
+        "%s success, devPhyId[%u], addrKey[%s], ctxHandle[%p]", __func__, devPhyId, addrKey.Describe().c_str(),
         ctxHandle_);
 
     // ub_rtp 的本端/远端内存 mgr 均为实例独有，不走进程级缓存
@@ -95,10 +97,13 @@ HcclResult UbRtpEndpoint::Init()
     // 接入真实监听上下文（替代历史 no-op 语义）：承载 HcommEndpointGetListenPort（惰性创建监听并
     // 分配动态端口）与 StartListen/StopListen。devPhyId 已在上方解析写入，构造需晚于该步骤。
     // 析构时仅释放 GetListenPort 惰性创建的监听引用；StartListen 创建的监听需配对 StopListen 释放。
+    CommAddr serverSocketAddr = endpointDesc_.commAddr;
+    if (cfg != nullptr && cfg->ctrlPlaneAddr.type != COMM_ADDR_TYPE_RESERVED) {
+        serverSocketAddr = cfg->ctrlPlaneAddr;
+    }
     EXCEPTION_CATCH(
         serverSocketContext_.emplace(
-            Hccl::ConnectProtoType::UB, endpointDesc_.loc.device.devPhyId, endpointDesc_.loc.locType,
-            endpointDesc_.commAddr),
+            Hccl::ConnectProtoType::UB, endpointDesc_.loc.device.devPhyId, endpointDesc_.loc.locType, serverSocketAddr),
         {
             CHK_RET(ReleaseEndpointCtx());
             return HCCL_E_INTERNAL;

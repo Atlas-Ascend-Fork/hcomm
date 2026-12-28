@@ -33,7 +33,7 @@ public:
 
     ~AicpuTsHccsEndpoint() override;
 
-    HcclResult Init() override;
+    HcclResult Init(const HcommEndpointConfigData* cfg) override;
 
     // 组合 mgr：本端直达对象；远端经 Forwarder 包装同一对象（避免 mgr 多继承）
     LocalRegedMemMgr* GetLocalRegMemMgr() override { return regedMemMgr_.get(); }

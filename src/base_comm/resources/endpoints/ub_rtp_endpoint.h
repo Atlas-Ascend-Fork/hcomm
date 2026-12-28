@@ -29,7 +29,7 @@ public:
     explicit UbRtpEndpoint(const EndpointDesc& endpointDesc);
     ~UbRtpEndpoint() noexcept override;
 
-    HcclResult Init() override;
+    HcclResult Init(const HcommEndpointConfigData* cfg) override;
     // 本端走 mgr（ub_rtp 不入进程级缓存，为实例独有），远端走实例级 mgr
     LocalRegedMemMgr* GetLocalRegMemMgr() override { return localMemMgr_.get(); }
     RemoteRegedMemMgr* GetRemoteRegMemMgr() override { return remoteMemMgr_.get(); }

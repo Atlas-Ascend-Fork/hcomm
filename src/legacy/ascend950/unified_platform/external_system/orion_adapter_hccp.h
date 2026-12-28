@@ -11,6 +11,7 @@
 #ifndef HCCLV2_ADAPTER_HCCP_H
 #define HCCLV2_ADAPTER_HCCP_H
 #include <vector>
+#include <string_view>
 #include <unordered_set>
 #include "hccp_common.h"
 #include "ip_address.h"
@@ -335,6 +336,10 @@ constexpr u32 RDMA_MEM_KEY_LEN_ROCE = 4; // 暂定ROCE k的ey长度为4， 未�
 RdmaHandle HrtRaRdmaInit(HrtNetworkMode netMode, RaInterface& in);
 s32 HrtRaRdmaInit(HrtNetworkMode netMode, RaInterface& in, RdmaHandle& rdmaHandle);
 void HrtRaRdmaDeInit(RdmaHandle rdmaHandle, HrtNetworkMode netMode);
+
+HcclResult HrtRaRdmaInitByGidInfo(HrtNetworkMode netMode, u32 phyId, const std::string& gidDesc, RdmaHandle& handle);
+
+bool SplitGidDesc(std::string_view gidDesc, std::string& hcaName, uint32_t& gidIndex);
 
 HcclResult HrtRaGetNotifyBaseAddr(RdmaHandle rdmaHandle, u64* va, u64* size);
 

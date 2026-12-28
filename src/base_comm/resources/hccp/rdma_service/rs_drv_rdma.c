@@ -12,6 +12,8 @@
 #include "config_log.h"
 #include <unistd.h>
 #include <stdlib.h>
+#include <string.h>
+#include <errno.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 
@@ -23,6 +25,7 @@
 #include "verbs_exp.h"
 #include "dl_hal_function.h"
 #include "dl_ibverbs_function.h"
+#include "rs_nda.h"
 #include "rs_drv_rdma.h"
 
 int gMaxCqeNum = 0;
@@ -283,7 +286,11 @@ int RsDrvGetGidIndex(struct RsRdevCb *rdevCb, struct ibv_port_attr *attr, int *i
         ret = RsIbvQueryGid(rdevCb->ibCtx, rdevCb->ibPort, i, &gidTmp);
         CHK_PRT_RETURN(ret, hccp_err("query gid failed i %d, ret %d", i, ret), -EOPENSRC);
 
-        ret = RsDrvCompareIpGid((int)rdevCb->localIp.family, rdevCb->localIp.binAddr, &gidTmp);
+        if (rdevCb->initType == RDEV_INIT_TYPE_GID_INFO) {
+            ret = (memcmp(&gidTmp, &(rdevCb->gid), sizeof(union ibv_gid)) == 0) ? 0 : -ENODEV;
+        } else {
+            ret = RsDrvCompareIpGid((int)rdevCb->localIp.family, rdevCb->localIp.binAddr, &gidTmp);
+        }
         if (ret == 0) {
             gidIdx = i;
             break;
@@ -1368,5 +1375,304 @@ int RsDrvNormalQpCreate(struct RsQpCb *qpCb, struct ibv_qp_init_attr *qpInitAttr
 
 normal_init_qp_err:
     (void)RsIbvDestroyQp(qpCb->ibQp);
+    return ret;
+}
+
+STATIC int RsCheckGidInfoOnPort(struct ibv_context *ibCtx, struct RsRdevCb *rdevCb,
+    const struct RdevInitGidInfo *gidInfo)
+{
+    static const char *portStates[] = {"Nop", "Down", "Init", "Armed", "", "Active Defer"};
+    struct ibv_port_attr attr = {0};
+    enum ibv_gid_type_sysfs gidType;
+    int ret;
+
+    ret = RsIbvQueryPort(ibCtx, rdevCb->ibPort, &attr);
+    CHK_PRT_RETURN(ret != 0, hccp_err("ibv_query_port failed, ret %d ibPort %u", ret, rdevCb->ibPort), -EOPENSRC);
+    CHK_PRT_RETURN(gidInfo->gidIdx >= (unsigned int)attr.gid_tbl_len,
+        hccp_err("gidIndex[%u] out of range, portNum:%u, gidTblLen:%d", gidInfo->gidIdx, rdevCb->ibPort,
+            attr.gid_tbl_len),
+        -EINVAL);
+    ret = RsIbvQueryGidType(ibCtx, rdevCb->ibPort, gidInfo->gidIdx, &gidType);
+    CHK_PRT_RETURN(ret != 0, hccp_err("query gid type failed, ret %d, gidIndex:%u", ret, gidInfo->gidIdx), -EOPENSRC);
+    CHK_PRT_RETURN(gidType != IBV_GID_TYPE_SYSFS_ROCE_V2,
+        hccp_err("unsupported gidType[%d], portNum:%u, gidIndex:%u", gidType, rdevCb->ibPort, gidInfo->gidIdx),
+        -EINVAL);
+    CHK_PRT_RETURN(attr.state != IBV_PORT_ACTIVE,
+        hccp_warn_rma("port number %u state is %s, gidIndex:%u", rdevCb->ibPort, portStates[attr.state],
+            gidInfo->gidIdx),
+        -ENOLINK);
+    return 0;
+}
+
+STATIC int RsTryOpenAndCheckGidInfoDev(struct ibv_device *dev, const struct RdevInitGidInfo *gidInfo,
+    struct RsRdevCb *rdevCb, unsigned int *rdevIndex, int devIdx, struct ibv_context **ibCtx)
+{
+    struct rdev rdevInfo = {0};
+    int ret;
+
+    *ibCtx = RsIbvOpenDevice(dev);
+    CHK_PRT_RETURN(*ibCtx == NULL, hccp_err("ibv_open_device failed ! devName:%s, devNum:%d", gidInfo->name, devIdx),
+        -ENODEV);
+
+    ret = RsCheckGidInfoOnPort(*ibCtx, rdevCb, gidInfo);
+    if (ret != 0) {
+        goto close_dev;
+    }
+
+    rdevInfo.phyId = gidInfo->phyId;
+    rdevInfo.family = AF_INET;
+    if (rdevCb->rsCb->hccpMode == NETWORK_PEER_ONLINE) {
+        ret = RsGetHostRdevIndex(rdevInfo, rdevCb, rdevIndex, devIdx);
+    } else {
+        ret = RsGetDevRdevIndex(rdevCb, rdevIndex, devIdx);
+    }
+    if (ret != 0) {
+        hccp_err("get index failed, ret:%d", ret);
+        goto close_dev;
+    }
+
+    ret = RsIbvQueryDevice(*ibCtx, &rdevCb->deviceAttr);
+    if (ret != 0) {
+        hccp_err("query device failed, ret:%d", ret);
+        goto close_dev;
+    }
+    return 0;
+
+close_dev:
+    RsIbvCloseDevice(*ibCtx);
+    return ret;
+}
+
+STATIC int RsGetIbCtxByGidInfo(const struct RdevInitGidInfo *gidInfo, struct RsRdevCb *rdevCb, unsigned int *rdevIndex)
+{
+    struct ibv_context *ibCtxTmp = NULL;
+    const char *devName = NULL;
+    int ret;
+    int i;
+
+    for (i = 0; (i < rdevCb->devNum) && (rdevCb->devList[i] != NULL); ++i) { // lint !e101
+        devName = RsIbvGetDeviceName(rdevCb->devList[i]);
+        if (devName == NULL) {
+            hccp_err("RsIbvGetDeviceName failed, devNum:%d, errno:%d", i, errno);
+            continue;
+        }
+        if (strcmp(devName, gidInfo->name) != 0) {
+            continue;
+        }
+        ret = RsTryOpenAndCheckGidInfoDev(rdevCb->devList[i], gidInfo, rdevCb, rdevIndex, i, &ibCtxTmp);
+        if (ret != 0) {
+            return ret;
+        }
+        rdevCb->ibCtx = ibCtxTmp;
+        return 0;
+    }
+    hccp_err("can not find ibCtx by device name[%s], phyId[%u], gidIndex[%u], devNum[%d]", gidInfo->name,
+        gidInfo->phyId, gidInfo->gidIdx, rdevCb->devNum);
+    return -ENODEV;
+}
+
+STATIC int RsRdevCbMutexInit(struct RsRdevCb *rdevCb)
+{
+    int ret;
+
+    ret = pthread_mutex_init(&rdevCb->rdevMutex, NULL);
+    CHK_PRT_RETURN(ret, hccp_err("rdevCb pthread_mutex_init failed ret %d, normal ret 0", ret), -ESYSFUNC);
+
+    ret = pthread_mutex_init(&rdevCb->cqeErrCntMutex, NULL);
+    if (ret) {
+        hccp_err("rdevCb cqeErrCntMutex pthread_mutex_init failed ret %d, normal ret 0", ret);
+        pthread_mutex_destroy(&rdevCb->rdevMutex);
+        return ret;
+    }
+
+    RS_PTHREAD_MUTEX_LOCK(&rdevCb->rdevMutex);
+    RS_INIT_LIST_HEAD(&rdevCb->qpList);
+    RS_INIT_LIST_HEAD(&rdevCb->typicalMrList);
+    RS_PTHREAD_MUTEX_ULOCK(&rdevCb->rdevMutex);
+
+    return 0;
+}
+
+STATIC int RsRdevCbCompleteInit(struct RsRdevCb *rdevCb, unsigned int rdevIndex)
+{
+    int ret;
+
+    ret = RsGetSqDepthAndQpMaxNum(rdevCb, rdevIndex);
+    CHK_PRT_RETURN(ret, hccp_err("RsGetSqDepthAndQpMaxNum failed, ret[%d], rdevIndex[%u]", ret, rdevIndex), ret);
+
+#ifdef CUSTOM_INTERFACE
+    if (RsIsCustomInterfaceSupported()) {
+        ret = RsRoceMmapAiDbReg(rdevCb->ibCtx, (unsigned int)rdevCb->rsCb->aicpuPid);
+        CHK_PRT_RETURN(ret, hccp_err("RsRoceMmapAiDbReg failed, ret[%d], rdevIndex[%u]", ret, rdevIndex), ret);
+    }
+#endif
+
+    ret = RsInitNdaCb(rdevCb);
+    if (ret != 0) {
+        hccp_err("RsInitNdaCb failed, ret[%d], rdevIndex[%u]", ret, rdevIndex);
+        goto unmmap_ai_db;
+    }
+
+    ret = RsSetupPdAndNotify(rdevCb);
+    if (ret != 0) {
+        hccp_err("RsSetupPdAndNotify failed, ret[%d], rdevIndex[%u]", ret, rdevIndex);
+        goto free_nda_cb;
+    }
+
+    return 0;
+
+free_nda_cb:
+    RsDeinitNdaCb(rdevCb);
+unmmap_ai_db:
+#ifdef CUSTOM_INTERFACE
+    if (RsIsCustomInterfaceSupported()) {
+        (void)RsRoceUnmmapAiDbReg(rdevCb->ibCtx);
+    }
+#endif
+    return ret;
+}
+
+STATIC int RsRdevCbInitByGidInfo(const struct RdevInitGidInfo *gidInfo, struct RsRdevCb *rdevCb, struct rs_cb *rsCb,
+    unsigned int *rdevIndex)
+{
+    struct rdev rdevInfo = {0};
+    int ret;
+
+    rdevInfo.phyId = gidInfo->phyId;
+    rdevInfo.family = AF_INET;
+
+    ret = RsRdevCbInfoInit(rdevInfo, rsCb, rdevCb, RDEV_INIT_TYPE_GID_INFO);
+    CHK_PRT_RETURN(ret, hccp_err("RsRdevCbInfoInit failed, ret %d", ret), ret);
+
+    ret = RsRdevCbMutexInit(rdevCb);
+    CHK_PRT_RETURN(ret, hccp_err("RsRdevCbMutexInit failed ret %d, normal ret 0", ret), ret);
+
+    ret = RsGetIbCtxByGidInfo(gidInfo, rdevCb, rdevIndex);
+    if (ret) {
+        if (ret == -ENOLINK) {
+            hccp_warn_rma("RsGetIbCtxByGidInfo unsuccessful, ret:%d, phyId:%u, gidIndex:%u, devName:%s", ret,
+                gidInfo->phyId, gidInfo->gidIdx, gidInfo->name);
+        } else {
+            hccp_err("RsGetIbCtxByGidInfo failed, ret:%d, phyId:%u, gidIndex:%u, devName:%s", ret, gidInfo->phyId,
+                gidInfo->gidIdx, gidInfo->name);
+        }
+        goto destroy_cqe_mutex;
+    }
+
+    ret = RsIbvQueryGid(rdevCb->ibCtx, rdevCb->ibPort, (int)gidInfo->gidIdx, &(rdevCb->gid));
+    if (ret != 0) {
+        hccp_err("RsIbvQueryGid failed, ret %d, gidIndex:%u", ret, gidInfo->gidIdx);
+        goto close_dev;
+    }
+
+    ret = RsRdevCbCompleteInit(rdevCb, *rdevIndex);
+    if (ret != 0) {
+        goto close_dev;
+    }
+    return 0;
+
+close_dev:
+    RsIbvCloseDevice(rdevCb->ibCtx);
+destroy_cqe_mutex:
+    pthread_mutex_destroy(&rdevCb->cqeErrCntMutex);
+    pthread_mutex_destroy(&rdevCb->rdevMutex);
+    return ret;
+}
+
+STATIC int RsRdevCbAllocAndRegister(struct RsRdevCb **rdevCbOut, struct rs_cb **rsCbOut, unsigned int phyId,
+    unsigned int notifyType)
+{
+    struct RsRdevCb *rdevCb = NULL;
+    struct rs_cb *rsCb = NULL;
+    int ret;
+
+    ret = RsGetRsCb(phyId, &rsCb);
+    CHK_PRT_RETURN(ret, hccp_err("RsGetRsCb failed, phyId[%u] invalid, ret %d", phyId, ret), ret);
+
+    rdevCb = calloc(1, sizeof(struct RsRdevCb));
+    CHK_PRT_RETURN(rdevCb == NULL, hccp_err("calloc for rdevCb failed"), -ENOMEM);
+
+    rdevCb->notifyType = notifyType;
+    rdevCb->devList = RsIbvGetDeviceList(&(rdevCb->devNum));
+    if (rdevCb->devList == NULL || rdevCb->devNum == 0) {
+        hccp_err("devList is NULL, or devNum[%d] is 0", rdevCb->devNum);
+        ret = -EINVAL;
+        goto free_rs_cb;
+    }
+
+    ret = RsSensorNodeRegister(phyId, rsCb);
+    if (ret != 0) {
+        hccp_err("[init][rs_rdev]RsSensorNodeRegister failed, phyId(%u), ret(%d)", phyId, ret);
+        goto free_dev_list;
+    }
+
+    *rdevCbOut = rdevCb;
+    *rsCbOut = rsCb;
+    return 0;
+
+free_dev_list:
+    RsIbvFreeDeviceList(rdevCb->devList);
+free_rs_cb:
+    free(rdevCb);
+    rdevCb = NULL;
+    return ret;
+}
+
+STATIC void RsRdevCbDeallocAndUnregister(struct RsRdevCb *rdevCb)
+{
+    if (rdevCb == NULL) {
+        return;
+    }
+    RsSensorNodeUnregister(rdevCb->rsCb);
+    RsIbvFreeDeviceList(rdevCb->devList);
+    free(rdevCb);
+}
+
+RS_ATTRI_VISI_DEF int RsRdevInitV3(const struct RdevInitGidInfo *gidInfo, unsigned int notifyType,
+    unsigned int *rdevIndex, union HccpGid *gid)
+{
+    struct RsRdevCb *rdevCb = NULL;
+    struct rs_cb *rsCb = NULL;
+    unsigned int phyId = 0;
+    int ret;
+
+    CHK_PRT_RETURN(gidInfo == NULL || rdevIndex == NULL, hccp_err("gidInfo or rdevIndex is NULL"), -EINVAL);
+    CHK_PRT_RETURN(gid == NULL, hccp_err("gid is NULL"), -EINVAL);
+    phyId = gidInfo->phyId;
+
+    ret = RsApiInit();
+    CHK_PRT_RETURN(ret, hccp_err("RsApiInit failed! ret[%d]", ret), ret);
+
+    ret = RsRdevCbAllocAndRegister(&rdevCb, &rsCb, phyId, notifyType);
+    if (ret != 0) {
+        goto err_deinit_api;
+    }
+
+    ret = RsRdevCbInitByGidInfo(gidInfo, rdevCb, rsCb, rdevIndex);
+    if (ret != 0) {
+        if (ret == -ENOLINK) {
+            hccp_warn_rma("RsRdevCbInitByGidInfo unsuccessful ret %d, phyId[%u] gidIndex[%u] devName[%s]", ret, phyId,
+                gidInfo->gidIdx, gidInfo->name);
+        } else {
+            hccp_err("RsRdevCbInitByGidInfo failed ret %d, phyId[%u] gidIndex[%u] devName[%s]", ret, phyId,
+                gidInfo->gidIdx, gidInfo->name);
+        }
+        goto err_dealloc;
+    }
+
+    (void)memcpy_s(gid->raw, HCCP_GID_RAW_LEN, rdevCb->gid.raw, HCCP_GID_RAW_LEN);
+
+    RS_PTHREAD_MUTEX_LOCK(&rsCb->mutex);
+    RsListAddTail(&rdevCb->list, &rsCb->rdevList);
+    RS_PTHREAD_MUTEX_ULOCK(&rsCb->mutex);
+    hccp_run_info("rdev init success, phyId:%u, gidIndex:%u, devName:%s, rdevIndex:%u, gid:" HCCP_GID_FMT, phyId,
+        gidInfo->gidIdx, rdevCb->devName, *rdevIndex, HCCP_GID_ARGS(rdevCb->gid));
+    return 0;
+
+err_dealloc:
+    RsRdevCbDeallocAndUnregister(rdevCb);
+    rdevCb = NULL;
+err_deinit_api:
+    RsApiDeinit();
     return ret;
 }

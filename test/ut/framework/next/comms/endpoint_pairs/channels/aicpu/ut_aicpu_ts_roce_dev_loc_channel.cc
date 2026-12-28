@@ -27,6 +27,8 @@
 #include "transport_pub.h"
 #include "mem_device_pub.h"
 #include "aicpu_ts_roce_reged_mem_mgr.h"
+#include "hccl_network.h"
+#include "aicpu_ts_roce_endpoint.h"
 
 #define private public
 #include "aicpu/aicpu_ts_roce_dev_loc_channel.h"
@@ -42,7 +44,7 @@ public:
         ctxHandle_ = rdmaHandle;
     }
 
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init(const HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
     void* GetRdmaHandle() override { return ctxHandle_; }
     bool IsCtxHandleValid() const override { return ctxHandle_ != nullptr; }
     // 内存方法在 mgr 上，Endpoint 不再承载
@@ -129,7 +131,7 @@ public:
             });
     }
 
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init(const HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
     LocalRegedMemMgr* GetLocalRegMemMgr() override { return mgr_.get(); }
     RemoteRegedMemMgr* GetRemoteRegMemMgr() override { return remoteForwarder_.get(); }
     void* GetRdmaHandle() override { return ctxHandle_; }
@@ -260,9 +262,9 @@ TEST_F(AicpuTsRoceDevLocChannelTest, Ut_ValidateSerializeParams_WhenQpNumTooLarg
     EXPECT_EQ(ch.ValidateSerializeParams(34U, 0U, 0U), HCCL_E_INTERNAL);
 }
 
-// commAddr 类型校验已随 IP 获取上收基类 ParseInputParam（GetEndpointIp→CommAddrToIpAddress），
-// 本用例改在 ParseInputParam 层验证同一语义，期望错误码保持 HCCL_E_NOT_SUPPORT 不变
-TEST_F(AicpuTsRoceDevLocChannelTest, Ut_ParseInputParam_WhenCommAddrTypeInvalid_Returns_NOT_SUPPORT)
+// commAddr 类型校验已随地址键获取上收基类 ParseInputParam（GetDataPlaneKey→CommAddrToCommAddress），
+// 本用例改在 ParseInputParam 层验证同一语义，CommAddrToCommAddress 对未知类型返回 HCCL_E_PARA
+TEST_F(AicpuTsRoceDevLocChannelTest, Ut_ParseInputParam_WhenCommAddrTypeInvalid_Returns_E_PARA)
 {
     EndpointDesc local{};
     local.protocol = COMM_PROTOCOL_ROCE;
@@ -276,7 +278,52 @@ TEST_F(AicpuTsRoceDevLocChannelTest, Ut_ParseInputParam_WhenCommAddrTypeInvalid_
     ASSERT_EQ(inet_pton(AF_INET, "192.168.20.1", &desc.remoteEndpoint.commAddr.addr), 1);
     AicpuTsRoceDevLocChannel ch(reinterpret_cast<EndpointHandle>(&stub), desc, COMM_ENGINE_RESERVED);
     StubChannelBaseParseDeps(&stub);
-    EXPECT_EQ(ch.ParseInputParam(), HCCL_E_NOT_SUPPORT);
+    EXPECT_EQ(ch.ParseInputParam(), HCCL_E_PARA);
+}
+
+TEST_F(AicpuTsRoceDevLocChannelTest, Ut_ParseInputParam_WhenCtrlPlaneAddrConfigured_MergedIntoRemoteIp)
+{
+    EndpointDesc local{};
+    local.protocol = COMM_PROTOCOL_ROCE;
+    local.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    local.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    ASSERT_EQ(inet_pton(AF_INET, "192.168.10.1", &local.commAddr.addr), 1);
+    StubEndpointForAicpuTsRoceDevLocChannel stub(local, reinterpret_cast<void*>(0x9U));
+    HcommChannelDesc desc{};
+    desc.role = HCOMM_SOCKET_ROLE_CLIENT;
+    desc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    desc.remoteEndpoint.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    ASSERT_EQ(inet_pton(AF_INET, "192.168.20.1", &desc.remoteEndpoint.commAddr.addr), 1);
+    desc.remoteCtrlPlaneAddr.type = COMM_ADDR_TYPE_IP_V4;
+    ASSERT_EQ(inet_pton(AF_INET, "192.168.30.1", &desc.remoteCtrlPlaneAddr.addr), 1);
+    AicpuTsRoceDevLocChannel ch(reinterpret_cast<EndpointHandle>(&stub), desc, COMM_ENGINE_RESERVED);
+    StubChannelBaseParseDeps(&stub);
+    EXPECT_EQ(ch.ParseInputParam(), HCCL_SUCCESS);
+    Hccl::IpAddress ctrlIp("192.168.30.1");
+    EXPECT_EQ(ch.remote_.ctrlPlaneAddr.GetIpStr(), ctrlIp.GetIpStr());
+    Hccl::IpAddress epIp("192.168.20.1");
+    ASSERT_NE(ch.remote_.dataPlaneAddr.GetType(), COMM_ADDR_TYPE_GID);
+    const Hccl::IpAddress dataIp = std::get<Hccl::IpAddress>(ch.remote_.dataPlaneAddr.Get());
+    EXPECT_EQ(dataIp.GetIpStr(), epIp.GetIpStr());
+}
+
+TEST_F(AicpuTsRoceDevLocChannelTest, Ut_ParseInputParam_WhenCtrlPlaneAddrReserved_Expect_ReturnError)
+{
+    EndpointDesc local{};
+    local.protocol = COMM_PROTOCOL_ROCE;
+    local.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    local.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    ASSERT_EQ(inet_pton(AF_INET, "192.168.10.1", &local.commAddr.addr), 1);
+    StubEndpointForAicpuTsRoceDevLocChannel stub(local, reinterpret_cast<void*>(0x9U));
+    HcommChannelDesc desc{};
+    desc.role = HCOMM_SOCKET_ROLE_CLIENT;
+    desc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    desc.remoteEndpoint.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    ASSERT_EQ(inet_pton(AF_INET, "192.168.20.1", &desc.remoteEndpoint.commAddr.addr), 1);
+    desc.remoteCtrlPlaneAddr.type = COMM_ADDR_TYPE_RESERVED;
+    AicpuTsRoceDevLocChannel ch(reinterpret_cast<EndpointHandle>(&stub), desc, COMM_ENGINE_RESERVED);
+    StubChannelBaseParseDeps(&stub);
+    EXPECT_EQ(ch.ParseInputParam(), HCCL_E_PARA);
 }
 
 TEST_F(AicpuTsRoceDevLocChannelTest, Ut_ValidateSerializeParams_WhenValid_Returns_SUCCESS)
@@ -905,4 +952,75 @@ TEST_F(AicpuTsRoceDevLocChannelTest, Ut_StartListen_WhenReservedClientSide_Expec
 
     MOCKER(HcommEndpointStartListen).expects(never());
     EXPECT_EQ(ch.StartListen(), HCCL_SUCCESS);
+}
+
+namespace {
+CommAddress MakeRoceDevLocIpv4Address(const char* ip)
+{
+    CommAddr addr{};
+    addr.type = COMM_ADDR_TYPE_IP_V4;
+    addr.addr = Hccl::IpAddress(ip).GetBinaryAddress().addr;
+    return CommAddress(addr);
+}
+
+CommAddress MakeRoceDevLocGidAddress()
+{
+    static const char kGid[] = "mlnx5_1:1";
+    CommAddr addr{};
+    addr.type = COMM_ADDR_TYPE_GID;
+    addr.hcaNameGidIndex = kGid;
+    return CommAddress(addr);
+}
+} // namespace
+
+TEST_F(AicpuTsRoceDevLocChannelTest, Ut_BuildDataSocket_WhenDataPlaneAddrIp_Expect_SUCCESS)
+{
+    EndpointDesc local{};
+    local.protocol = COMM_PROTOCOL_ROCE;
+    local.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    local.loc.device.devPhyId = 0U;
+    local.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    ASSERT_EQ(inet_pton(AF_INET, "192.168.10.1", &local.commAddr.addr), 1);
+
+    hccl::NetDevContext netDevCtx;
+    AicpuTsRoceEndpoint ep(local);
+    ep.netDev_ = reinterpret_cast<HcclNetDev>(&netDevCtx);
+
+    HcommChannelDesc desc{};
+    desc.role = HCOMM_SOCKET_ROLE_CLIENT;
+    desc.channelName = "ut_roce_dev_loc_ip";
+    AicpuTsRoceDevLocChannel ch(reinterpret_cast<EndpointHandle>(&ep), desc, COMM_ENGINE_RESERVED);
+    ch.local_.isSocketServer = false;
+    ch.remote_.ctrlPlaneAddr = Hccl::IpAddress("192.168.10.2");
+    ch.remote_.dataPlaneAddr = MakeRoceDevLocIpv4Address("192.168.10.3");
+
+    MOCKER_CPP(&AicpuTsRoceDevLocChannel::BuildClientDataSocket).stubs().will(returnValue(HCCL_SUCCESS));
+    ch.dataSocket_ = std::make_shared<hccl::HcclSocket>(static_cast<HcclNetDevCtx>(nullptr), 23456U);
+    EXPECT_EQ(ch.BuildDataSocket(), HCCL_SUCCESS);
+}
+
+TEST_F(AicpuTsRoceDevLocChannelTest, Ut_BuildDataSocket_WhenDataPlaneAddrGid_Expect_PARA)
+{
+    EndpointDesc local{};
+    local.protocol = COMM_PROTOCOL_ROCE;
+    local.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
+    local.loc.device.devPhyId = 0U;
+    local.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    ASSERT_EQ(inet_pton(AF_INET, "192.168.11.1", &local.commAddr.addr), 1);
+
+    hccl::NetDevContext netDevCtx;
+    AicpuTsRoceEndpoint ep(local);
+    ep.netDev_ = reinterpret_cast<HcclNetDev>(&netDevCtx);
+
+    HcommChannelDesc desc{};
+    desc.role = HCOMM_SOCKET_ROLE_CLIENT;
+    desc.channelName = "ut_roce_dev_loc_gid";
+    AicpuTsRoceDevLocChannel ch(reinterpret_cast<EndpointHandle>(&ep), desc, COMM_ENGINE_RESERVED);
+    ch.local_.isSocketServer = false;
+    ch.remote_.ctrlPlaneAddr = Hccl::IpAddress("192.168.11.2");
+    ch.remote_.dataPlaneAddr = MakeRoceDevLocGidAddress();
+
+    MOCKER_CPP(&AicpuTsRoceDevLocChannel::BuildClientDataSocket).stubs().will(returnValue(HCCL_SUCCESS));
+    ch.dataSocket_ = std::make_shared<hccl::HcclSocket>(static_cast<HcclNetDevCtx>(nullptr), 23456U);
+    EXPECT_EQ(ch.BuildDataSocket(), HCCL_E_PARA);
 }

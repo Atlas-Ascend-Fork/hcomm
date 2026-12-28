@@ -39,7 +39,7 @@ public:
         jettyContext_ = std::make_unique<JettyContext>();
     }
 
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init(const HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
 
 private:
     static EndpointDesc MakeDesc()

@@ -20,7 +20,9 @@
 #include <mockcpp/mockcpp.hpp>
 #include <string.h>
 #include <string>
+#include <vector>
 #include "endpoint.h"
+#include "server_socket_context/server_socket_context.h"
 #include "hcomm_c_adpt.h"
 #include "hcomm_res_defs.h"
 #include "hcomm_channel.h"
@@ -460,21 +462,51 @@ namespace {
 class ChannelAdptStubEndpoint final : public Endpoint {
 public:
     explicit ChannelAdptStubEndpoint(const EndpointDesc& desc) : Endpoint(desc) {}
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init(const HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
     LocalRegedMemMgr* GetLocalRegMemMgr() override { return nullptr; }
     void* GetRdmaHandle() override { return nullptr; }
     bool IsCtxHandleValid() const override { return false; }
+    ServerSocketContext* GetServerSocketContext() override { return ssc_.get(); }
+    void SetServerSocketContext(std::unique_ptr<ServerSocketContext> ssc) { ssc_ = std::move(ssc); }
+
+private:
+    std::unique_ptr<ServerSocketContext> ssc_;
 };
+
+class ChannelAdptStubServerSocketContext final : public ServerSocketContext {
+public:
+    explicit ChannelAdptStubServerSocketContext(const CommAddr& commAddr) : commAddr_(commAddr) {}
+    HcclResult ServerSocketListen(uint32_t) override { return HCCL_SUCCESS; }
+    HcclResult GetCommAddr(CommAddr& commAddr) const override
+    {
+        commAddr = commAddr_;
+        return HCCL_SUCCESS;
+    }
+
+private:
+    CommAddr commAddr_{};
+};
+
+CommAddr MakeCtrlPlaneAddr(uint32_t ipV4)
+{
+    CommAddr addr{};
+    addr.type = COMM_ADDR_TYPE_IP_V4;
+    addr.addr.s_addr = ipV4;
+    return addr;
+}
 
 class ScopedChannelAdptStubEndpoint {
 public:
     explicit ScopedChannelAdptStubEndpoint(
-        EndpointLocType locType = ENDPOINT_LOC_TYPE_DEVICE, CommProtocol protocol = COMM_PROTOCOL_HCCS)
+        EndpointLocType locType = ENDPOINT_LOC_TYPE_DEVICE, CommProtocol protocol = COMM_PROTOCOL_HCCS,
+        const CommAddr& commAddr = CommAddr{})
     {
         EndpointDesc desc{};
         desc.loc.locType = locType;
         desc.protocol = protocol;
+        desc.commAddr = commAddr;
         auto ep = std::make_unique<ChannelAdptStubEndpoint>(desc);
+        stub_ = ep.get();
         handle_ = reinterpret_cast<EndpointHandle>(ep.get());
         GetEndpointHandleMgr().Add(handle_, std::move(ep));
     }
@@ -488,7 +520,13 @@ public:
 
     EndpointHandle Get() const { return handle_; }
 
+    void SetServerSocketContext(const CommAddr& commAddr)
+    {
+        stub_->SetServerSocketContext(std::make_unique<ChannelAdptStubServerSocketContext>(commAddr));
+    }
+
 private:
+    ChannelAdptStubEndpoint* stub_ = nullptr;
     EndpointHandle handle_ = nullptr;
 };
 
@@ -500,6 +538,7 @@ const char* gCapturedChannelDescChannelName = nullptr;
 uint32_t gCapturedRoceSqDepth = 0U;
 uint32_t gCapturedRoceScqDepth = 0U;
 uint16_t* gCapturedRoceSrcPortList = nullptr;
+CommAddr gCapturedRemoteCtrlPlaneAddr{};
 
 HcclResult CaptureCreateChannelsLoop(
     EndpointHandle, CommEngine, HcommChannelDesc* channelDescs, uint32_t channelNum, HcommChannelConfig, ChannelHandle*)
@@ -512,8 +551,165 @@ HcclResult CaptureCreateChannelsLoop(
         gCapturedRoceSqDepth = channelDescs[0].roceAttr.sqDepth;
         gCapturedRoceScqDepth = channelDescs[0].roceAttr.scqDepth;
         gCapturedRoceSrcPortList = channelDescs[0].roceAttr.srcPortList;
+        gCapturedRemoteCtrlPlaneAddr = channelDescs[0].remoteCtrlPlaneAddr;
     }
     return HCCL_SUCCESS;
+}
+
+std::vector<HcommChannelDesc> gCapturedChannelDescs;
+
+HcclResult CaptureCreateChannelsLoopForArray(
+    EndpointHandle, CommEngine, HcommChannelDesc* channelDescs, uint32_t channelNum, HcommChannelConfig, ChannelHandle*)
+{
+    gCapturedChannelDescs.clear();
+    if (channelDescs != nullptr && channelNum > 0U) {
+        gCapturedChannelDescs.assign(channelDescs, channelDescs + channelNum);
+    }
+    return HCCL_SUCCESS;
+}
+
+// 旧版本 HcommChannelDesc 布局镜像：用于构造真实旧步长的描述符数组。
+union LegacyChannelDescAttr {
+    uint8_t raws[HCOMM_CHANNEL_DESC_RAW_MAX_LEN];
+    struct {
+        uint32_t queueNum;
+        uint32_t retryCnt;
+        uint32_t retryInterval;
+        uint8_t tc;
+        uint8_t sl;
+        uint32_t qpThreshold;
+        uint32_t cqAttrFlags;
+        uint16_t* srcPortList;
+        uint32_t sqDepth;
+        uint32_t scqDepth;
+    } roceAttr;
+    struct {
+        uint32_t qos;
+    } hccsAttr;
+    struct {
+        uint32_t sqDepth;
+        uint32_t scqDepth;
+    } ubAttr;
+    struct {
+        uint8_t pathMode;
+    } ubMemAttr;
+};
+
+struct LegacyHcommChannelDescV1 {
+    CommAbiHeader header;
+    EndpointDesc remoteEndpoint;
+    uint32_t notifyNum;
+    bool exchangeAllMems;
+    HcommMemHandle* memHandles;
+    uint32_t memHandleNum;
+    HcommSocket socket;
+    HcommSocketRole role;
+    uint16_t port;
+    LegacyChannelDescAttr attr;
+};
+
+struct LegacyHcommChannelDescV2 {
+    CommAbiHeader header;
+    EndpointDesc remoteEndpoint;
+    uint32_t notifyNum;
+    bool exchangeAllMems;
+    HcommMemHandle* memHandles;
+    uint32_t memHandleNum;
+    HcommSocket socket;
+    HcommSocketRole role;
+    uint16_t port;
+    LegacyChannelDescAttr attr;
+    uint32_t qos;
+};
+
+struct LegacyHcommChannelDescV4 {
+    CommAbiHeader header;
+    EndpointDesc remoteEndpoint;
+    uint32_t notifyNum;
+    bool exchangeAllMems;
+    HcommMemHandle* memHandles;
+    uint32_t memHandleNum;
+    HcommSocket socket;
+    HcommSocketRole role;
+    uint16_t port;
+    LegacyChannelDescAttr attr;
+    uint32_t qos;
+    const char* channelName;
+};
+
+static_assert(
+    sizeof(LegacyHcommChannelDescV1) == HCOMM_CHANNEL_DESC_ABI_V1_SIZE,
+    "LegacyHcommChannelDescV1 must match ABI v1 size");
+static_assert(
+    sizeof(LegacyHcommChannelDescV2) == HCOMM_CHANNEL_DESC_ABI_V2_SIZE,
+    "LegacyHcommChannelDescV2 must match ABI v2 size");
+static_assert(
+    sizeof(LegacyHcommChannelDescV4) == HCOMM_CHANNEL_DESC_ABI_V3_SIZE,
+    "LegacyHcommChannelDescV4 must match ABI v3 size");
+static_assert(
+    sizeof(LegacyHcommChannelDescV4) == HCOMM_CHANNEL_DESC_ABI_V4_SIZE,
+    "LegacyHcommChannelDescV4 must match ABI v4 size");
+
+void PrepareLegacyV1Desc(LegacyHcommChannelDescV1& desc, uint32_t notifyNum, uint32_t commAddrIp)
+{
+    (void)memset(&desc, 0xFF, sizeof(desc));
+    desc.header.version = HCOMM_CHANNEL_VERSION_ONE;
+    desc.header.magicWord = HCOMM_CHANNEL_MAGIC_WORD;
+    desc.header.size = static_cast<uint32_t>(sizeof(LegacyHcommChannelDescV1));
+    desc.header.reserved = 0;
+    desc.notifyNum = notifyNum;
+    desc.exchangeAllMems = false;
+    desc.memHandles = nullptr;
+    desc.memHandleNum = 0;
+    desc.socket = nullptr;
+    desc.role = HCOMM_SOCKET_ROLE_RESERVED;
+    desc.port = 0;
+    desc.remoteEndpoint = EndpointDesc{};
+    desc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    desc.remoteEndpoint.commAddr = MakeCtrlPlaneAddr(commAddrIp);
+}
+
+void PrepareLegacyV2Desc(LegacyHcommChannelDescV2& desc, uint32_t notifyNum, uint32_t commAddrIp, uint32_t qos)
+{
+    (void)memset(&desc, 0xFF, sizeof(desc));
+    desc.header.version = HCOMM_CHANNEL_VERSION_TWO;
+    desc.header.magicWord = HCOMM_CHANNEL_MAGIC_WORD;
+    desc.header.size = static_cast<uint32_t>(sizeof(LegacyHcommChannelDescV2));
+    desc.header.reserved = 0;
+    desc.notifyNum = notifyNum;
+    desc.exchangeAllMems = false;
+    desc.memHandles = nullptr;
+    desc.memHandleNum = 0;
+    desc.socket = nullptr;
+    desc.role = HCOMM_SOCKET_ROLE_RESERVED;
+    desc.port = 0;
+    desc.remoteEndpoint = EndpointDesc{};
+    desc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    desc.remoteEndpoint.commAddr = MakeCtrlPlaneAddr(commAddrIp);
+    desc.qos = qos;
+}
+
+void PrepareLegacyV4Desc(
+    LegacyHcommChannelDescV4& desc, uint32_t notifyNum, uint32_t commAddrIp, uint32_t qos, const char* channelName)
+{
+    (void)memset(&desc, 0xFF, sizeof(desc));
+    desc.header.version = HCOMM_CHANNEL_VERSION_FOUR;
+    desc.header.magicWord = HCOMM_CHANNEL_MAGIC_WORD;
+    desc.header.size = static_cast<uint32_t>(sizeof(LegacyHcommChannelDescV4));
+    desc.header.reserved = 0;
+    desc.notifyNum = notifyNum;
+    desc.exchangeAllMems = false;
+    desc.memHandles = nullptr;
+    desc.memHandleNum = 0;
+    desc.socket = nullptr;
+    desc.role = HCOMM_SOCKET_ROLE_RESERVED;
+    desc.port = 0;
+    desc.attr.roceAttr.srcPortList = nullptr;
+    desc.remoteEndpoint = EndpointDesc{};
+    desc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    desc.remoteEndpoint.commAddr = MakeCtrlPlaneAddr(commAddrIp);
+    desc.qos = qos;
+    desc.channelName = channelName;
 }
 
 } // namespace
@@ -535,6 +731,15 @@ TEST_F(HcommCAdptTest, ut_HcommChannelCreate_When_AivNormal_Expect_Success)
     HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_AIV, &channelDesc, 1, channels);
     EXPECT_EQ(ret, HCCL_SUCCESS);
     EXPECT_EQ(gCapturedChannelDescSqDepth, 512U);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelDescInit_When_Default_Return_CtrlPlaneReserved)
+{
+    HcommChannelDesc channelDesc{};
+    channelDesc.remoteCtrlPlaneAddr.type = static_cast<CommAddrType>(99);
+    ASSERT_EQ(HcommChannelDescInit(&channelDesc, 1), HCCL_SUCCESS);
+    EXPECT_EQ(channelDesc.header.version, HCOMM_CHANNEL_VERSION);
+    EXPECT_EQ(channelDesc.remoteCtrlPlaneAddr.type, COMM_ADDR_TYPE_RESERVED);
 }
 
 TEST_F(HcommCAdptTest, ut_HcommChannelCreate_When_ChannelDescsNull_Expect_E_PTR)
@@ -1636,6 +1841,176 @@ TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_GetByAddrNull_Expect_EP
     EXPECT_EQ(value, false);
 }
 
+// ===================== GetRdmaHandleFromEndpointDesc 覆盖（经 CheckFeature 触发） =====================
+namespace {
+bool gGetByGidCalled = false;
+Hccl::LinkProtoType gCapturedGidProto = Hccl::LinkProtoType::INVALID;
+Hccl::PortDeploymentType gCapturedGidDeployType = Hccl::PortDeploymentType::INVALID;
+std::string gCapturedGidDesc;
+HcclResult gGetByGidRet = HCCL_SUCCESS;
+bool gGetByGidNullHandle = false;
+int gFakeGidHandleStorage = 0;
+
+void ResetGetByGidCapture()
+{
+    gGetByGidCalled = false;
+    gCapturedGidProto = Hccl::LinkProtoType::INVALID;
+    gCapturedGidDeployType = Hccl::PortDeploymentType::INVALID;
+    gCapturedGidDesc.clear();
+    gGetByGidRet = HCCL_SUCCESS;
+    gGetByGidNullHandle = false;
+}
+
+HcclResult StubGetByGid(
+    Hccl::RdmaHandleManager*, u32, const Hccl::LinkProtoType& proto, const std::string& gidDesc,
+    Hccl::PortDeploymentType deployType, Hccl::RdmaHandle& handle)
+{
+    gGetByGidCalled = true;
+    gCapturedGidProto = proto;
+    gCapturedGidDesc = gidDesc;
+    gCapturedGidDeployType = deployType;
+    if (gGetByGidRet != HCCL_SUCCESS) {
+        handle = nullptr;
+        return gGetByGidRet;
+    }
+    handle = gGetByGidNullHandle ? nullptr : static_cast<Hccl::RdmaHandle>(&gFakeGidHandleStorage);
+    return HCCL_SUCCESS;
+}
+
+void SetupCheckFeatureDeviceMocks()
+{
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+    s32 devId = 0;
+    MOCKER(hrtGetDevice).stubs().with(outBoundP(&devId)).will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Hccl::HccpPeerManager::Init).stubs().with(mockcpp::any()).will(ignoreReturnValue());
+    u32 devPhyId = 0;
+    MOCKER(hrtGetDevicePhyIdByIndex).stubs().with(mockcpp::any(), outBound(devPhyId)).will(returnValue(HCCL_SUCCESS));
+}
+} // namespace
+
+TEST_F(HcommCAdptTest, Ut_GetRdmaHandleFromEndpointDesc_When_Gid_Expect_GetByGidUsed)
+{
+    ResetGetByGidCapture();
+    SetupCheckFeatureDeviceMocks();
+
+    EndpointDesc endpointDesc{};
+    endpointDesc.protocol = COMM_PROTOCOL_ROCE;
+    endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
+    static char gidBuf[] = "ut_gid_hca:7";
+    endpointDesc.commAddr.type = COMM_ADDR_TYPE_GID;
+    endpointDesc.commAddr.hcaNameGidIndex = gidBuf;
+
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByGidInfo).expects(once()).will(invoke(StubGetByGid));
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByAddr).expects(never());
+
+    struct RdevAttr rdevAttr {};
+    rdevAttr.extCap = HCCP_EXT_CAP_DEV_NDA;
+    MOCKER(RaRdevGetAttr).stubs().with(mockcpp::any(), outBoundP(&rdevAttr, sizeof(rdevAttr))).will(returnValue(0));
+
+    bool value = false;
+    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_NDA, &endpointDesc, &value);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(value, true);
+    EXPECT_TRUE(gGetByGidCalled);
+    EXPECT_EQ(gCapturedGidDesc, "ut_gid_hca:7");
+    EXPECT_TRUE(gCapturedGidProto == Hccl::LinkProtoType::RDMA);
+    EXPECT_TRUE(gCapturedGidDeployType == Hccl::PortDeploymentType::HOST_NET);
+}
+
+TEST_F(HcommCAdptTest, Ut_GetRdmaHandleFromEndpointDesc_When_Ipv4_Expect_GetByAddrUsed)
+{
+    SetupCheckFeatureDeviceMocks();
+
+    EndpointDesc endpointDesc{};
+    endpointDesc.protocol = COMM_PROTOCOL_ROCE;
+    endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
+    endpointDesc.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    MOCKER(hcomm::CommAddrToIpAddress).stubs().will(returnValue(HCCL_SUCCESS));
+
+    void* fakeRdmaHandle = reinterpret_cast<void*>(0x12345630);
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByAddr).expects(once()).will(returnValue(fakeRdmaHandle));
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByGidInfo).expects(never());
+
+    struct RdevAttr rdevAttr {};
+    rdevAttr.extCap = HCCP_EXT_CAP_DEV_NDR;
+    MOCKER(RaRdevGetAttr).stubs().with(mockcpp::any(), outBoundP(&rdevAttr, sizeof(rdevAttr))).will(returnValue(0));
+
+    bool value = false;
+    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_PROXY, &endpointDesc, &value);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(value, true);
+}
+
+TEST_F(HcommCAdptTest, Ut_GetRdmaHandleFromEndpointDesc_When_GidGetByGidFails_Expect_PropagateError)
+{
+    ResetGetByGidCapture();
+    gGetByGidRet = HCCL_E_PARA;
+    SetupCheckFeatureDeviceMocks();
+
+    EndpointDesc endpointDesc{};
+    endpointDesc.protocol = COMM_PROTOCOL_ROCE;
+    endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
+    static char gidBuf[] = "ut_gid_hca:8";
+    endpointDesc.commAddr.type = COMM_ADDR_TYPE_GID;
+    endpointDesc.commAddr.hcaNameGidIndex = gidBuf;
+
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByGidInfo).expects(once()).will(invoke(StubGetByGid));
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByAddr).expects(never());
+    MOCKER(RaRdevGetAttr).expects(never());
+
+    bool value = false;
+    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_NDA, &endpointDesc, &value);
+    EXPECT_EQ(ret, HCCL_E_PARA);
+    EXPECT_EQ(value, false);
+    EXPECT_TRUE(gGetByGidCalled);
+}
+
+TEST_F(HcommCAdptTest, Ut_GetRdmaHandleFromEndpointDesc_When_GidHandleNull_Expect_EPtr)
+{
+    ResetGetByGidCapture();
+    gGetByGidNullHandle = true;
+    SetupCheckFeatureDeviceMocks();
+
+    EndpointDesc endpointDesc{};
+    endpointDesc.protocol = COMM_PROTOCOL_ROCE;
+    endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
+    static char gidBuf[] = "ut_gid_hca:9";
+    endpointDesc.commAddr.type = COMM_ADDR_TYPE_GID;
+    endpointDesc.commAddr.hcaNameGidIndex = gidBuf;
+
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByGidInfo).expects(once()).will(invoke(StubGetByGid));
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByAddr).expects(never());
+    MOCKER(RaRdevGetAttr).expects(never());
+
+    bool value = false;
+    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_NDA, &endpointDesc, &value);
+    EXPECT_EQ(ret, HCCL_E_PTR);
+    EXPECT_EQ(value, false);
+    EXPECT_TRUE(gGetByGidCalled);
+}
+
+TEST_F(HcommCAdptTest, Ut_GetRdmaHandleFromEndpointDesc_When_GidStringInvalid_Expect_Error)
+{
+    ResetGetByGidCapture();
+    SetupCheckFeatureDeviceMocks();
+
+    EndpointDesc endpointDesc{};
+    endpointDesc.protocol = COMM_PROTOCOL_ROCE;
+    endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
+    endpointDesc.commAddr.type = COMM_ADDR_TYPE_GID;
+    endpointDesc.commAddr.hcaNameGidIndex = nullptr;
+
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByGidInfo).expects(never());
+    MOCKER_CPP(&Hccl::RdmaHandleManager::GetByAddr).expects(never());
+    MOCKER(RaRdevGetAttr).expects(never());
+
+    bool value = false;
+    HcommResult ret = HcommEndpointCheckFeature(HCOMM_ENDPOINT_FEATURE_NDA, &endpointDesc, &value);
+    // 非法 CommAddr 在 CommAddress 构造时抛 InvalidParamsException，经 TRY_CATCH_RETURN 映射为 HCCL_E_PARA
+    EXPECT_EQ(ret, HCCL_E_PARA);
+    EXPECT_EQ(value, false);
+}
+
 TEST_F(HcommCAdptTest, ut_HcommEndpointCheckFeature_When_RaRdevGetAttrFailed_Expect_EInternal)
 {
     MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
@@ -2050,8 +2425,8 @@ TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_CurrentVersionDesc_KeepsRoceQueueDe
 }
 
 /**
- * 场景: 当前版本desc，设置 srcPortList 指针
- * 预期: 经 ProcessHcommChannelDescs 处理后，srcPortList 保持输入值（透传）
+ * 场景: v4 desc（srcPortList 引入版本），设置 srcPortList 指针
+ * 预期: 掩码判据为 version < 4U，v4 desc 不被掩码，srcPortList 保持输入值（透传）
  */
 TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V4Desc_KeepsSrcPortList)
 {
@@ -2061,7 +2436,7 @@ TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V4Desc_KeepsSrcPortList)
     EndpointHandle endpointHandle = stubEndpoint.Get();
     HcommChannelDesc channelDesc{};
     ASSERT_EQ(HcommChannelDescInit(&channelDesc, 1), HCCL_SUCCESS);
-    channelDesc.header.version = HCOMM_CHANNEL_VERSION;
+    channelDesc.header.version = 4U;
     channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
     channelDesc.roceAttr.srcPortList = portList;
     ChannelHandle channels[1] = {0};
@@ -2070,7 +2445,6 @@ TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V4Desc_KeepsSrcPortList)
 
     HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, &channelDesc, 1, channels);
     EXPECT_EQ(ret, HCCL_SUCCESS);
-    // 当前版本 desc 的 srcPortList 应被正确透传
     EXPECT_EQ(gCapturedRoceSrcPortList, portList);
 }
 
@@ -2160,7 +2534,7 @@ TEST_F(HcommCAdptTest, Ut_HcommChannelGetMemUpdatePack_When_Normal_Expect_Forwar
 
 /**
  * 场景: v4 desc，union 偏移 4 与 roceAttr.retryCnt 别名，模拟存量二进制仅填写 RoCE 属性
- * 预期: scqDepth 掩码判据为 version < HCOMM_CHANNEL_VERSION(4U)，v4 desc 不被掩码，
+ * 预期: scqDepth 掩码判据已再锚定为 version < 4U，v4 desc 不被掩码，
  *       union 偏移 4 的 retryCnt 别名值按位透传为 ubAttr.scqDepth（对齐 master 行为）
  */
 TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V4Desc_PassesThroughUbScqDepth)
@@ -2170,7 +2544,7 @@ TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V4Desc_PassesThroughUbScqDepth)
     EndpointHandle endpointHandle = stubEndpoint.Get();
     HcommChannelDesc channelDesc{};
     ASSERT_EQ(HcommChannelDescInit(&channelDesc, 1), HCCL_SUCCESS);
-    channelDesc.header.version = HCOMM_CHANNEL_VERSION;
+    channelDesc.header.version = 4U;
     channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
     channelDesc.roceAttr.retryCnt = 5U; // 模拟存量 v4 二进制：union 偏移 4 处填的是 retryCnt
     ChannelHandle channels[1] = {0};
@@ -2184,17 +2558,17 @@ TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V4Desc_PassesThroughUbScqDepth)
 }
 
 /**
- * 场景: v5 desc（ubAttr.scqDepth 引入版本），显式配置 scqDepth
- * 预期: 经 ProcessHcommChannelDescs 处理后，ubAttr.scqDepth 保持输入值（透传）
+ * 场景: 未来版本 desc（高于当前 ABI 版本），显式配置 ubAttr.scqDepth
+ * 预期: 高于引入版本的 desc 不触发 union 掩码，ubAttr.scqDepth 保持输入值（透传）
  */
-TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V5Desc_KeepsUbScqDepth)
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_FutureVersionDesc_KeepsUbScqDepth)
 {
     gCapturedChannelDescScqDepth = 0U;
     ScopedChannelAdptStubEndpoint stubEndpoint;
     EndpointHandle endpointHandle = stubEndpoint.Get();
     HcommChannelDesc channelDesc{};
     ASSERT_EQ(HcommChannelDescInit(&channelDesc, 1), HCCL_SUCCESS);
-    channelDesc.header.version = 5U; // v5 时代二进制下发的描述子版本
+    channelDesc.header.version = HCOMM_CHANNEL_VERSION + 1;
     channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
     channelDesc.ubAttr.scqDepth = 512U;
     ChannelHandle channels[1] = {0};
@@ -2203,6 +2577,471 @@ TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V5Desc_KeepsUbScqDepth)
 
     HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, &channelDesc, 1, channels);
     EXPECT_EQ(ret, HCCL_SUCCESS);
-    // v5 desc 的 ubAttr.scqDepth 应被透传
     EXPECT_EQ(gCapturedChannelDescScqDepth, 512U);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V5Desc_KeepsRemoteCtrlPlaneAddr)
+{
+    gCapturedRemoteCtrlPlaneAddr = CommAddr{};
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    stubEndpoint.SetServerSocketContext(MakeCtrlPlaneAddr(0x0A000002U));
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    HcommChannelDesc channelDesc{};
+    ASSERT_EQ(HcommChannelDescInit(&channelDesc, 1), HCCL_SUCCESS);
+    channelDesc.header.version = HCOMM_CHANNEL_VERSION;
+    channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    channelDesc.remoteCtrlPlaneAddr.type = COMM_ADDR_TYPE_IP_V4;
+    channelDesc.remoteCtrlPlaneAddr.addr.s_addr = 0x0A000001U;
+    ChannelHandle channels[1] = {0};
+
+    MOCKER(ChannelProcess::CreateChannelsLoop).stubs().will(invoke(CaptureCreateChannelsLoop));
+
+    HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, &channelDesc, 1, channels);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(gCapturedRemoteCtrlPlaneAddr.type, COMM_ADDR_TYPE_IP_V4);
+    EXPECT_EQ(gCapturedRemoteCtrlPlaneAddr.addr.s_addr, 0x0A000001U);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V5Desc_UnsetCtrlPlaneAddr_FilledFromRemoteEndpoint)
+{
+    gCapturedRemoteCtrlPlaneAddr = CommAddr{};
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    HcommChannelDesc channelDesc{};
+    ASSERT_EQ(HcommChannelDescInit(&channelDesc, 1), HCCL_SUCCESS);
+    channelDesc.header.version = HCOMM_CHANNEL_VERSION;
+    channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    channelDesc.remoteEndpoint.commAddr.type = COMM_ADDR_TYPE_IP_V4;
+    channelDesc.remoteEndpoint.commAddr.addr.s_addr = 0x0A000011U;
+    ChannelHandle channels[1] = {0};
+
+    MOCKER(ChannelProcess::CreateChannelsLoop).stubs().will(invoke(CaptureCreateChannelsLoop));
+
+    HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, &channelDesc, 1, channels);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(gCapturedRemoteCtrlPlaneAddr.type, COMM_ADDR_TYPE_IP_V4);
+    EXPECT_EQ(gCapturedRemoteCtrlPlaneAddr.addr.s_addr, 0x0A000011U);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V5Desc_UnsetCtrlPlaneAddr_FilledWithTopologyId)
+{
+    gCapturedRemoteCtrlPlaneAddr = CommAddr{};
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    HcommChannelDesc channelDesc{};
+    ASSERT_EQ(HcommChannelDescInit(&channelDesc, 1), HCCL_SUCCESS);
+    channelDesc.header.version = HCOMM_CHANNEL_VERSION;
+    channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    channelDesc.remoteEndpoint.commAddr.type = COMM_ADDR_TYPE_ID;
+    ChannelHandle channels[1] = {0};
+
+    MOCKER(ChannelProcess::CreateChannelsLoop).stubs().will(invoke(CaptureCreateChannelsLoop));
+
+    HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, &channelDesc, 1, channels);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(gCapturedRemoteCtrlPlaneAddr.type, COMM_ADDR_TYPE_ID);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V5Desc_RemoteSeparatedLocalNot_Expect_E_NOT_SUPPORT)
+{
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    HcommChannelDesc channelDesc{};
+    ASSERT_EQ(HcommChannelDescInit(&channelDesc, 1), HCCL_SUCCESS);
+    channelDesc.header.version = HCOMM_CHANNEL_VERSION;
+    channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    channelDesc.remoteCtrlPlaneAddr = MakeCtrlPlaneAddr(0x0A000099U);
+    ChannelHandle channels[1] = {0};
+
+    HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, &channelDesc, 1, channels);
+    EXPECT_EQ(ret, HCOMM_E_NOT_SUPPORT);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V5Desc_RemoteUnsetLocalSeparated_Expect_E_NOT_SUPPORT)
+{
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    stubEndpoint.SetServerSocketContext(MakeCtrlPlaneAddr(0x0A000002U));
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    HcommChannelDesc channelDesc{};
+    ASSERT_EQ(HcommChannelDescInit(&channelDesc, 1), HCCL_SUCCESS);
+    channelDesc.header.version = HCOMM_CHANNEL_VERSION;
+    channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    channelDesc.remoteEndpoint.commAddr = MakeCtrlPlaneAddr(0x0A000011U);
+    ChannelHandle channels[1] = {0};
+
+    HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, &channelDesc, 1, channels);
+    EXPECT_EQ(ret, HCOMM_E_NOT_SUPPORT);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V5Desc_BothSeparated_Expect_Success)
+{
+    gCapturedRemoteCtrlPlaneAddr = CommAddr{};
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    stubEndpoint.SetServerSocketContext(MakeCtrlPlaneAddr(0x0A000002U));
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    HcommChannelDesc channelDesc{};
+    ASSERT_EQ(HcommChannelDescInit(&channelDesc, 1), HCCL_SUCCESS);
+    channelDesc.header.version = HCOMM_CHANNEL_VERSION;
+    channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    channelDesc.remoteEndpoint.commAddr = MakeCtrlPlaneAddr(0x0A000011U);
+    channelDesc.remoteCtrlPlaneAddr = MakeCtrlPlaneAddr(0x0A000099U);
+    ChannelHandle channels[1] = {0};
+
+    MOCKER(ChannelProcess::CreateChannelsLoop).stubs().will(invoke(CaptureCreateChannelsLoop));
+
+    HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, &channelDesc, 1, channels);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(gCapturedRemoteCtrlPlaneAddr.type, COMM_ADDR_TYPE_IP_V4);
+    EXPECT_EQ(gCapturedRemoteCtrlPlaneAddr.addr.s_addr, 0x0A000099U);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V5Desc_LocalSscSameAsDesc_Expect_Success)
+{
+    gCapturedRemoteCtrlPlaneAddr = CommAddr{};
+    ScopedChannelAdptStubEndpoint stubEndpoint(
+        ENDPOINT_LOC_TYPE_DEVICE, COMM_PROTOCOL_HCCS, MakeCtrlPlaneAddr(0x0A000030U));
+    stubEndpoint.SetServerSocketContext(MakeCtrlPlaneAddr(0x0A000030U));
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    HcommChannelDesc channelDesc{};
+    ASSERT_EQ(HcommChannelDescInit(&channelDesc, 1), HCCL_SUCCESS);
+    channelDesc.header.version = HCOMM_CHANNEL_VERSION;
+    channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    channelDesc.remoteEndpoint.commAddr = MakeCtrlPlaneAddr(0x0A000011U);
+    ChannelHandle channels[1] = {0};
+
+    MOCKER(ChannelProcess::CreateChannelsLoop).stubs().will(invoke(CaptureCreateChannelsLoop));
+
+    HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, &channelDesc, 1, channels);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(gCapturedRemoteCtrlPlaneAddr.type, COMM_ADDR_TYPE_IP_V4);
+    EXPECT_EQ(gCapturedRemoteCtrlPlaneAddr.addr.s_addr, 0x0A000011U);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V1Desc_ClearsRemoteCtrlPlaneAddr)
+{
+    gCapturedRemoteCtrlPlaneAddr = CommAddr{};
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    HcommChannelDesc channelDesc{};
+    ASSERT_EQ(HcommChannelDescInit(&channelDesc, 1), HCCL_SUCCESS);
+    channelDesc.header.version = HCOMM_CHANNEL_VERSION_ONE;
+    channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    channelDesc.remoteCtrlPlaneAddr.type = COMM_ADDR_TYPE_IP_V4;
+    channelDesc.remoteCtrlPlaneAddr.addr.s_addr = 0x0A000002U;
+    ChannelHandle channels[1] = {0};
+
+    MOCKER(ChannelProcess::CreateChannelsLoop).stubs().will(invoke(CaptureCreateChannelsLoop));
+
+    HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, &channelDesc, 1, channels);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(gCapturedRemoteCtrlPlaneAddr.type, COMM_ADDR_TYPE_RESERVED);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V4Desc_ClearsRemoteCtrlPlaneAddr)
+{
+    gCapturedRemoteCtrlPlaneAddr = CommAddr{};
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    HcommChannelDesc channelDesc{};
+    ASSERT_EQ(HcommChannelDescInit(&channelDesc, 1), HCCL_SUCCESS);
+    channelDesc.header.version = 4U;
+    channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    channelDesc.remoteCtrlPlaneAddr.type = COMM_ADDR_TYPE_IP_V4;
+    channelDesc.remoteCtrlPlaneAddr.addr.s_addr = 0x0A000003U;
+    ChannelHandle channels[1] = {0};
+
+    MOCKER(ChannelProcess::CreateChannelsLoop).stubs().will(invoke(CaptureCreateChannelsLoop));
+
+    HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, &channelDesc, 1, channels);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(gCapturedRemoteCtrlPlaneAddr.type, COMM_ADDR_TYPE_RESERVED);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V5Desc_InvalidCtrlPlaneAddrType_Expect_E_NOT_SUPPORT)
+{
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    const CommAddrType invalidTypes[] = {COMM_ADDR_TYPE_ID, COMM_ADDR_TYPE_EID};
+    MOCKER(ChannelProcess::CreateChannelsLoop).stubs().will(invoke(CaptureCreateChannelsLoop));
+    for (CommAddrType invalidType : invalidTypes) {
+        HcommChannelDesc channelDesc{};
+        ASSERT_EQ(HcommChannelDescInit(&channelDesc, 1), HCCL_SUCCESS);
+        channelDesc.header.version = HCOMM_CHANNEL_VERSION;
+        channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+        channelDesc.remoteCtrlPlaneAddr.type = invalidType;
+        ChannelHandle channels[1] = {0};
+
+        HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, &channelDesc, 1, channels);
+        EXPECT_EQ(ret, HCOMM_E_NOT_SUPPORT);
+    }
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_MixedCtrlPlaneAddr_Expect_E_NOT_SUPPORT)
+{
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    HcommChannelDesc channelDescs[2] = {};
+    for (auto& desc : channelDescs) {
+        ASSERT_EQ(HcommChannelDescInit(&desc, 1), HCCL_SUCCESS);
+        desc.header.version = HCOMM_CHANNEL_VERSION;
+        desc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    }
+    channelDescs[0].remoteCtrlPlaneAddr.type = COMM_ADDR_TYPE_IP_V4;
+    channelDescs[0].remoteCtrlPlaneAddr.addr.s_addr = 0x0A000001U;
+    ChannelHandle channels[2] = {0, 0};
+
+    HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, channelDescs, 2, channels);
+    EXPECT_EQ(ret, HCOMM_E_NOT_SUPPORT);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_AllDescsCtrlPlaneAddr_Expect_Success)
+{
+    gCapturedRemoteCtrlPlaneAddr = CommAddr{};
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    stubEndpoint.SetServerSocketContext(MakeCtrlPlaneAddr(0x0A000002U));
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    HcommChannelDesc channelDescs[2] = {};
+    for (auto& desc : channelDescs) {
+        ASSERT_EQ(HcommChannelDescInit(&desc, 1), HCCL_SUCCESS);
+        desc.header.version = HCOMM_CHANNEL_VERSION;
+        desc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+        desc.remoteCtrlPlaneAddr.type = COMM_ADDR_TYPE_IP_V4;
+        desc.remoteCtrlPlaneAddr.addr.s_addr = 0x0A000001U;
+    }
+    ChannelHandle channels[2] = {0, 0};
+
+    MOCKER(ChannelProcess::CreateChannelsLoop).stubs().will(invoke(CaptureCreateChannelsLoop));
+
+    HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, channelDescs, 2, channels);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(gCapturedRemoteCtrlPlaneAddr.type, COMM_ADDR_TYPE_IP_V4);
+    EXPECT_EQ(gCapturedRemoteCtrlPlaneAddr.addr.s_addr, 0x0A000001U);
+}
+
+// ===================== HcommChannelDesc 旧/新 ABI 数组步长兼容 UT =====================
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V4LegacyDescArray_Expect_BothItemsParsed)
+{
+    gCapturedChannelDescs.clear();
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    LegacyHcommChannelDescV4 legacyDescs[2] = {};
+    PrepareLegacyV4Desc(legacyDescs[0], 1U, 0x0A000011U, 1U, "legacy-v4-0");
+    PrepareLegacyV4Desc(legacyDescs[1], 2U, 0x0A000012U, 2U, "legacy-v4-1");
+    ChannelHandle channels[2] = {0, 0};
+
+    MOCKER(ChannelProcess::CreateChannelsLoop).stubs().will(invoke(CaptureCreateChannelsLoopForArray));
+
+    HcommResult ret = HcommChannelCreate(
+        endpointHandle, COMM_ENGINE_CPU, reinterpret_cast<HcommChannelDesc*>(legacyDescs), 2, channels);
+    ASSERT_EQ(ret, HCCL_SUCCESS);
+    ASSERT_EQ(gCapturedChannelDescs.size(), 2U);
+    EXPECT_EQ(gCapturedChannelDescs[0].notifyNum, 1U);
+    EXPECT_EQ(gCapturedChannelDescs[1].notifyNum, 2U);
+    EXPECT_EQ(gCapturedChannelDescs[0].qos, 1U);
+    EXPECT_EQ(gCapturedChannelDescs[1].qos, 2U);
+    EXPECT_STREQ(gCapturedChannelDescs[0].channelName, "legacy-v4-0");
+    EXPECT_STREQ(gCapturedChannelDescs[1].channelName, "legacy-v4-1");
+    EXPECT_EQ(gCapturedChannelDescs[1].remoteEndpoint.commAddr.addr.s_addr, 0x0A000012U);
+    // v4 无 remoteCtrlPlaneAddr 字段，应走默认 RESERVED + 远端数据面地址回退，而不是误读后一项数据
+    EXPECT_EQ(gCapturedChannelDescs[1].remoteCtrlPlaneAddr.type, COMM_ADDR_TYPE_IP_V4);
+    EXPECT_EQ(gCapturedChannelDescs[1].remoteCtrlPlaneAddr.addr.s_addr, 0x0A000012U);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V1LegacyDescArray_Expect_BothItemsParsed)
+{
+    gCapturedChannelDescs.clear();
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    LegacyHcommChannelDescV1 legacyDescs[2] = {};
+    PrepareLegacyV1Desc(legacyDescs[0], 1U, 0x0A000021U);
+    PrepareLegacyV1Desc(legacyDescs[1], 2U, 0x0A000022U);
+    ChannelHandle channels[2] = {0, 0};
+
+    MOCKER(ChannelProcess::CreateChannelsLoop).stubs().will(invoke(CaptureCreateChannelsLoopForArray));
+
+    HcommResult ret = HcommChannelCreate(
+        endpointHandle, COMM_ENGINE_CPU, reinterpret_cast<HcommChannelDesc*>(legacyDescs), 2, channels);
+    ASSERT_EQ(ret, HCCL_SUCCESS);
+    ASSERT_EQ(gCapturedChannelDescs.size(), 2U);
+    EXPECT_EQ(gCapturedChannelDescs[0].notifyNum, 1U);
+    EXPECT_EQ(gCapturedChannelDescs[1].notifyNum, 2U);
+    EXPECT_EQ(gCapturedChannelDescs[1].qos, 0xFFFFFFFFU);
+    EXPECT_EQ(gCapturedChannelDescs[1].channelName, nullptr);
+    EXPECT_EQ(gCapturedChannelDescs[1].remoteEndpoint.commAddr.addr.s_addr, 0x0A000022U);
+    EXPECT_EQ(gCapturedChannelDescs[1].remoteCtrlPlaneAddr.type, COMM_ADDR_TYPE_IP_V4);
+    EXPECT_EQ(gCapturedChannelDescs[1].remoteCtrlPlaneAddr.addr.s_addr, 0x0A000022U);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V2LegacyDescArray_Expect_BothItemsParsed)
+{
+    gCapturedChannelDescs.clear();
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    LegacyHcommChannelDescV2 legacyDescs[2] = {};
+    PrepareLegacyV2Desc(legacyDescs[0], 1U, 0x0A000031U, 1U);
+    PrepareLegacyV2Desc(legacyDescs[1], 2U, 0x0A000032U, 2U);
+    ChannelHandle channels[2] = {0, 0};
+
+    MOCKER(ChannelProcess::CreateChannelsLoop).stubs().will(invoke(CaptureCreateChannelsLoopForArray));
+
+    HcommResult ret = HcommChannelCreate(
+        endpointHandle, COMM_ENGINE_CPU, reinterpret_cast<HcommChannelDesc*>(legacyDescs), 2, channels);
+    ASSERT_EQ(ret, HCCL_SUCCESS);
+    ASSERT_EQ(gCapturedChannelDescs.size(), 2U);
+    EXPECT_EQ(gCapturedChannelDescs[1].notifyNum, 2U);
+    EXPECT_EQ(gCapturedChannelDescs[0].qos, 1U);
+    EXPECT_EQ(gCapturedChannelDescs[1].qos, 2U);
+    EXPECT_EQ(gCapturedChannelDescs[1].channelName, nullptr);
+    EXPECT_EQ(gCapturedChannelDescs[1].remoteEndpoint.commAddr.addr.s_addr, 0x0A000032U);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V3LegacyDescArray_Expect_BothItemsParsed)
+{
+    gCapturedChannelDescs.clear();
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    LegacyHcommChannelDescV4 legacyDescs[2] = {};
+    PrepareLegacyV4Desc(legacyDescs[0], 1U, 0x0A000035U, 1U, "legacy-v3-0");
+    PrepareLegacyV4Desc(legacyDescs[1], 2U, 0x0A000036U, 2U, "legacy-v3-1");
+    for (auto& desc : legacyDescs) {
+        desc.header.version = HCOMM_CHANNEL_VERSION_THREE;
+        desc.header.size = static_cast<uint32_t>(HCOMM_CHANNEL_DESC_ABI_V3_SIZE);
+    }
+    ChannelHandle channels[2] = {0, 0};
+
+    MOCKER(ChannelProcess::CreateChannelsLoop).stubs().will(invoke(CaptureCreateChannelsLoopForArray));
+
+    HcommResult ret = HcommChannelCreate(
+        endpointHandle, COMM_ENGINE_CPU, reinterpret_cast<HcommChannelDesc*>(legacyDescs), 2, channels);
+    ASSERT_EQ(ret, HCCL_SUCCESS);
+    ASSERT_EQ(gCapturedChannelDescs.size(), 2U);
+    EXPECT_EQ(gCapturedChannelDescs[1].notifyNum, 2U);
+    EXPECT_EQ(gCapturedChannelDescs[1].qos, 2U);
+    EXPECT_STREQ(gCapturedChannelDescs[1].channelName, "legacy-v3-1");
+    EXPECT_EQ(gCapturedChannelDescs[1].roceAttr.srcPortList, nullptr);
+    EXPECT_EQ(gCapturedChannelDescs[1].remoteCtrlPlaneAddr.type, COMM_ADDR_TYPE_IP_V4);
+    EXPECT_EQ(gCapturedChannelDescs[1].remoteCtrlPlaneAddr.addr.s_addr, 0x0A000036U);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_V5DescArray_Expect_BothItemsParsed)
+{
+    gCapturedChannelDescs.clear();
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    stubEndpoint.SetServerSocketContext(MakeCtrlPlaneAddr(0x0A000099U));
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    HcommChannelDesc channelDescs[2] = {};
+    ASSERT_EQ(HcommChannelDescInit(channelDescs, 2), HCCL_SUCCESS);
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        channelDescs[i].notifyNum = i + 1U;
+        channelDescs[i].remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+        channelDescs[i].remoteEndpoint.commAddr = MakeCtrlPlaneAddr(0x0A000040U + i);
+        channelDescs[i].remoteCtrlPlaneAddr = MakeCtrlPlaneAddr(0x0A000050U + i);
+        channelDescs[i].qos = i + 1U;
+        channelDescs[i].channelName = (i == 0U) ? "v5-desc-0" : "v5-desc-1";
+    }
+    ChannelHandle channels[2] = {0, 0};
+
+    MOCKER(ChannelProcess::CreateChannelsLoop).stubs().will(invoke(CaptureCreateChannelsLoopForArray));
+
+    HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, channelDescs, 2, channels);
+    ASSERT_EQ(ret, HCCL_SUCCESS);
+    ASSERT_EQ(gCapturedChannelDescs.size(), 2U);
+    EXPECT_EQ(gCapturedChannelDescs[0].notifyNum, 1U);
+    EXPECT_EQ(gCapturedChannelDescs[1].notifyNum, 2U);
+    EXPECT_EQ(gCapturedChannelDescs[1].qos, 2U);
+    EXPECT_STREQ(gCapturedChannelDescs[1].channelName, "v5-desc-1");
+    EXPECT_EQ(gCapturedChannelDescs[1].remoteCtrlPlaneAddr.type, COMM_ADDR_TYPE_IP_V4);
+    EXPECT_EQ(gCapturedChannelDescs[1].remoteCtrlPlaneAddr.addr.s_addr, 0x0A000051U);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_MixedVersionDescArray_Expect_E_PARA)
+{
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    HcommChannelDesc channelDescs[2] = {};
+    ASSERT_EQ(HcommChannelDescInit(channelDescs, 2), HCCL_SUCCESS);
+    for (auto& desc : channelDescs) {
+        desc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    }
+    channelDescs[1].header.version = HCOMM_CHANNEL_VERSION_FOUR;
+    ChannelHandle channels[2] = {0, 0};
+    MOCKER(ChannelProcess::CreateChannelsLoop).expects(never());
+
+    HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, channelDescs, 2, channels);
+    EXPECT_EQ(ret, HCOMM_E_PARA);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_FutureVersionDescArray_Expect_CurrentStride)
+{
+    gCapturedChannelDescs.clear();
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    HcommChannelDesc channelDescs[2] = {};
+    ASSERT_EQ(HcommChannelDescInit(channelDescs, 2), HCCL_SUCCESS);
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        channelDescs[i].header.version = HCOMM_CHANNEL_VERSION + 1U;
+        channelDescs[i].notifyNum = i + 1U;
+        channelDescs[i].remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+        channelDescs[i].remoteEndpoint.commAddr = MakeCtrlPlaneAddr(0x0A000060U + i);
+        channelDescs[i].qos = i + 1U;
+        channelDescs[i].channelName = (i == 0U) ? "future-desc-0" : "future-desc-1";
+    }
+    ChannelHandle channels[2] = {0, 0};
+
+    MOCKER(ChannelProcess::CreateChannelsLoop).stubs().will(invoke(CaptureCreateChannelsLoopForArray));
+
+    HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, channelDescs, 2, channels);
+    ASSERT_EQ(ret, HCCL_SUCCESS);
+    ASSERT_EQ(gCapturedChannelDescs.size(), 2U);
+    EXPECT_EQ(gCapturedChannelDescs[1].notifyNum, 2U);
+    EXPECT_EQ(gCapturedChannelDescs[1].qos, 2U);
+    EXPECT_STREQ(gCapturedChannelDescs[1].channelName, "future-desc-1");
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_When_HeaderMagicInvalid_Expect_E_PARA)
+{
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    HcommChannelDesc channelDesc{};
+    ASSERT_EQ(HcommChannelDescInit(&channelDesc, 1), HCCL_SUCCESS);
+    channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    channelDesc.header.magicWord = 0U;
+    ChannelHandle channels[1] = {0};
+    MOCKER(ChannelProcess::CreateChannelsLoop).expects(never());
+
+    HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, &channelDesc, 1, channels);
+    EXPECT_EQ(ret, HCOMM_E_PARA);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_When_SecondHeaderMagicInvalid_Expect_E_PARA)
+{
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    HcommChannelDesc channelDescs[2] = {};
+    ASSERT_EQ(HcommChannelDescInit(channelDescs, 2), HCCL_SUCCESS);
+    for (auto& desc : channelDescs) {
+        desc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    }
+    channelDescs[1].header.magicWord = 0U;
+    ChannelHandle channels[2] = {0, 0};
+    MOCKER(ChannelProcess::CreateChannelsLoop).expects(never());
+
+    HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, channelDescs, 2, channels);
+    EXPECT_EQ(ret, HCOMM_E_PARA);
+}
+
+TEST_F(HcommCAdptTest, Ut_HcommChannelCreate_When_HeaderSizeInvalid_Expect_E_PARA)
+{
+    ScopedChannelAdptStubEndpoint stubEndpoint;
+    EndpointHandle endpointHandle = stubEndpoint.Get();
+    HcommChannelDesc channelDesc{};
+    ASSERT_EQ(HcommChannelDescInit(&channelDesc, 1), HCCL_SUCCESS);
+    channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE;
+    channelDesc.header.size = static_cast<uint32_t>(sizeof(CommAbiHeader) - 1U);
+    ChannelHandle channels[1] = {0};
+    MOCKER(ChannelProcess::CreateChannelsLoop).expects(never());
+
+    HcommResult ret = HcommChannelCreate(endpointHandle, COMM_ENGINE_CPU, &channelDesc, 1, channels);
+    EXPECT_EQ(ret, HCOMM_E_PARA);
 }

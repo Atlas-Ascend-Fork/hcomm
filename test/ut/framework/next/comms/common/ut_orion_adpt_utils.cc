@@ -178,3 +178,17 @@ TEST(UtOrionAdptUtils, CheckUbSqDepth_LowerBound)
     ctx.sqDepth = 16U;
     EXPECT_EQ(CheckUbSqDepth(ctx, devBaseAttr), HCCL_SUCCESS);
 }
+
+TEST(UtOrionAdptUtils, CommAddrTypeToStr_WhenGid_ExpectName)
+{
+    EXPECT_STREQ(CommAddrTypeToStr(COMM_ADDR_TYPE_GID), "COMM_ADDR_TYPE_GID");
+}
+
+TEST(UtOrionAdptUtils, CommAddrToIpAddress_WhenGid_Returns_NotSupport)
+{
+    CommAddr ca{};
+    ca.type = COMM_ADDR_TYPE_GID;
+    ca.hcaNameGidIndex = "mlnx5_1:1";
+    Hccl::IpAddress ip;
+    EXPECT_EQ(CommAddrToIpAddress(ca, ip), HCCL_E_NOT_SUPPORT);
+}

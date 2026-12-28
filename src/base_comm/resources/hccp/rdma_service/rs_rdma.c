@@ -20,6 +20,7 @@
 #include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <errno.h>
+#include <string.h>
 #include "securec.h"
 #include "config_log.h"
 #include "rs.h"
@@ -2384,8 +2385,11 @@ STATIC int RsTypicalQpStateModifytoRtr(struct RsQpCb *qpCb, struct TypicalQp *lo
         IBV_QP_STATE | IBV_QP_AV | IBV_QP_PATH_MTU | IBV_QP_DEST_QPN | IBV_QP_RQ_PSN | IBV_QP_MAX_DEST_RD_ATOMIC |
             IBV_QP_MIN_RNR_TIMER);
     CHK_PRT_RETURN(ret,
-        hccp_err("[modifyto_rtr]local_qpn[%u] remote_qpn[%u] ibv_modify_qp failed ret[%d], errno[%d]", localQpInfo->qpn,
-            remoteQpInfo->qpn, ret, errno),
+        hccp_err("[modifyto_rtr]local_qpn[%u] remote_qpn[%u] ibv_modify_qp failed ret[%d], errno[%d], "
+                 "is_global[%u] dlid[%u] sgid[%d] dgid_subnet[%016llx] dgid_intf[%016llx] mtu[%d] mrr_atomic[%u]",
+            localQpInfo->qpn, remoteQpInfo->qpn, ret, errno, attr.ah_attr.is_global, attr.ah_attr.dlid,
+            attr.ah_attr.grh.sgid_index, (unsigned long long)remoteInfoGid.global.subnet_prefix,
+            (unsigned long long)remoteInfoGid.global.interface_id, attr.path_mtu, attr.max_dest_rd_atomic),
         -EOPENSRC);
     hccp_info_rma("qp qos attr: qpn[%u] tc[%u] sl[%u]", localQpInfo->qpn, localQpInfo->tc, localQpInfo->sl);
     return 0;

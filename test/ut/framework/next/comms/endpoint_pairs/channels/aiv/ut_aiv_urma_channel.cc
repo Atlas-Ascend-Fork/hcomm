@@ -20,6 +20,7 @@
 #include "../sockets/socket_mgr.h"
 #include "base_comm_node_accessors.h"
 #include "aiv_urma_transport.h"
+#include "server_socket_context/server_socket_context.h"
 #undef protected
 #undef private
 #include "hcomm_c_adpt.h"
@@ -50,6 +51,21 @@ LinkData MakeDefaultLinkData()
     return LinkData(portType, 0, 1, 0, 0);
 }
 
+class StubServerSocketContextForAivUrmaChannel : public ServerSocketContext {
+public:
+    HcclResult ServerSocketListen(uint32_t) override { return HCCL_SUCCESS; }
+    HcclResult GetLocType(EndpointLocType& locType) const override
+    {
+        locType = ENDPOINT_LOC_TYPE_DEVICE;
+        return HCCL_SUCCESS;
+    }
+    HcclResult GetProtoType(Hccl::ConnectProtoType& protoType) const override
+    {
+        protoType = Hccl::ConnectProtoType::RDMA;
+        return HCCL_SUCCESS;
+    }
+};
+
 class StubEndpointForAivUrmaChannel : public Endpoint {
 public:
     explicit StubEndpointForAivUrmaChannel(const EndpointDesc& desc, void* rdmaHandle) : Endpoint(desc)
@@ -57,14 +73,16 @@ public:
         ctxHandle_ = rdmaHandle;
     }
 
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init(const HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
     // 本端/远端内存操作走 GetLocalRegMemMgr()/GetRemoteRegMemMgr()，stub 均不实现
     LocalRegedMemMgr* GetLocalRegMemMgr() override { return nullptr; }
     void* GetRdmaHandle() override { return ctxHandle_; }
     bool IsCtxHandleValid() const override { return ctxHandle_ != nullptr; }
+    ServerSocketContext* GetServerSocketContext() override { return &serverSocketContext_; }
 
 private:
     void* ctxHandle_{nullptr};
+    StubServerSocketContextForAivUrmaChannel serverSocketContext_{};
 };
 
 class StubLocalUbRmaBufferWithExchangeDto : public LocalUbRmaBuffer {

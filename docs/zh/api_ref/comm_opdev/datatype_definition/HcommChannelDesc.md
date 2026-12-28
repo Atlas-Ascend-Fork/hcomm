@@ -59,5 +59,8 @@ typedef struct {
     const char *channelName;  /* channel业务匹配标识，两端需相同；NULL表示匿名channel。
                                  非NULL时最大长度为HCOMM_CHANNEL_NAME_MAX_LEN = 191字节（不含字符串终止符'\0'） */
                               /* 如果有多个channel描述符，描述符的remoteEndpoint、port等字段相同，它们的channelName必须不同 */
+    CommAddr remoteCtrlPlaneAddr; /* 远端控制面地址，ABI v5新增；未配置时为COMM_ADDR_TYPE_RESERVED。
+                                     仅当header.version不小于HCOMM_CHANNEL_VERSION_FIVE（通过HcommChannelDescInit初始化或显式设置header.version）时生效；
+                                     低版本描述符中该字段按COMM_ADDR_TYPE_RESERVED处理 */
 } HcommChannelDesc;
 ```

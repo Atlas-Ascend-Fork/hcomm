@@ -266,6 +266,21 @@ HcommResult CheckChannelDescQos(const HcommChannelDesc& channelDesc)
     return HCOMM_E_PARA;
 }
 
+HcommResult CheckRemoteCtrlPlaneAddr(const HcommChannelDesc& channelDesc)
+{
+    switch (channelDesc.remoteCtrlPlaneAddr.type) {
+        case COMM_ADDR_TYPE_RESERVED: // RESERVED表示remoteCtrlPlaneAddr没主动赋值，预期控制通道地址与数据通道相同
+        case COMM_ADDR_TYPE_IP_V4:
+        case COMM_ADDR_TYPE_IP_V6:
+            return HCOMM_SUCCESS;
+        default:
+            HCCL_ERROR(
+                "[%s] invalid remoteCtrlPlaneAddr.type[%s], should be RESERVED(unset), IP_V4 or IP_V6.", __func__,
+                CommAddrTypeToStr(channelDesc.remoteCtrlPlaneAddr.type));
+            return HCOMM_E_NOT_SUPPORT;
+    }
+}
+
 static HcommResult CheckChannelDescMemHandles(const HcommChannelDesc& channelDesc)
 {
     if (channelDesc.exchangeAllMems == true || channelDesc.memHandleNum == 0) {
@@ -422,20 +437,73 @@ void ApplyHcommChannelDescV1Fields(const HcommChannelDesc& channelDesc, HcommCha
     channelDescFinal.port = channelDesc.port;
 }
 
+size_t GetHcommChannelDescSizeByVersion(uint32_t version)
+{
+    switch (version) {
+        case HCOMM_CHANNEL_VERSION_ONE:
+            return HCOMM_CHANNEL_DESC_ABI_V1_SIZE;
+        case HCOMM_CHANNEL_VERSION_TWO:
+            return HCOMM_CHANNEL_DESC_ABI_V2_SIZE;
+        case HCOMM_CHANNEL_VERSION_THREE:
+            return HCOMM_CHANNEL_DESC_ABI_V3_SIZE;
+        case HCOMM_CHANNEL_VERSION_FOUR:
+            return HCOMM_CHANNEL_DESC_ABI_V4_SIZE;
+        case HCOMM_CHANNEL_VERSION_FIVE:
+        default:
+            return HCOMM_CHANNEL_DESC_ABI_V5_SIZE;
+    }
+}
+
+HcommResult GetChannelDescStride(const CommAbiHeader& header, size_t& stride)
+{
+    if (header.magicWord != HCOMM_CHANNEL_MAGIC_WORD) {
+        HCCL_ERROR(
+            "[%s] channelDesc.header.magicWord[0x%08x] is invalid, expected[0x%08x].", __func__, header.magicWord,
+            HCOMM_CHANNEL_MAGIC_WORD);
+        return HCOMM_E_PARA;
+    }
+
+    if (header.version > HCOMM_CHANNEL_VERSION) {
+        HCCL_RUN_WARNING(
+            "The version of provided [%u] is higher than the current version[%u], "
+            "unsupported configuration will be ignored.",
+            header.version, HCOMM_CHANNEL_VERSION);
+    } else if (header.version < HCOMM_CHANNEL_VERSION) {
+        HCCL_RUN_WARNING(
+            "The version of provided [%u] is lower than the current version[%u], "
+            "configurations supported by later versions will be ignored.",
+            header.version, HCOMM_CHANNEL_VERSION);
+    }
+
+    stride = GetHcommChannelDescSizeByVersion(header.version);
+    HCCL_RUN_INFO("[%s] channelDesc header version[%u], stride[%zu].", __func__, header.version, stride);
+    return HCOMM_SUCCESS;
+}
+
+HcommResult
+CheckChannelDescHeader(const CommAbiHeader& header, const CommAbiHeader& headerFinal, uint32_t channelDescVerBase)
+{
+    if (header.version != channelDescVerBase) {
+        HCCL_ERROR(
+            "[%s] inconsistent channelDesc.header.version[%u], expected[%u].", __func__, header.version,
+            channelDescVerBase);
+        return HCOMM_E_PARA;
+    }
+    if (header.size < sizeof(CommAbiHeader)) {
+        HCCL_ERROR("[%s] invalid channelDesc.header.size[%u].", __func__, header.size);
+        return HCOMM_E_PARA;
+    }
+    if (header.magicWord != headerFinal.magicWord) {
+        HCCL_ERROR(
+            "[%s] channelDesc.header.magicWord[0x%08x] is invalid, expected[0x%08x].", __func__, header.magicWord,
+            headerFinal.magicWord);
+        return HCOMM_E_PARA;
+    }
+    return HCOMM_SUCCESS;
+}
+
 HcommResult ProcessHcommChannelDescs(const HcommChannelDesc& channelDesc, HcommChannelDesc& channelDescFinal)
 {
-    if (channelDesc.header.size < sizeof(CommAbiHeader)) {
-        HCCL_ERROR("[%s] invalid channelDesc.header.size[%u].", __func__, channelDesc.header.size);
-        return HCCL_E_PARA;
-    }
-
-    if (channelDesc.header.magicWord != channelDescFinal.header.magicWord) {
-        HCCL_ERROR(
-            "[%s] channelDesc.header.magicWord[0x%08x] is invalid, expected[0x%08x].", __func__,
-            channelDesc.header.magicWord, channelDescFinal.header.magicWord);
-        return HCCL_E_PARA;
-    }
-
     const uint32_t copySize = (channelDescFinal.header.size < channelDesc.header.size ? channelDescFinal.header.size :
                                                                                         channelDesc.header.size)
                               - sizeof(CommAbiHeader);
@@ -443,17 +511,6 @@ HcommResult ProcessHcommChannelDescs(const HcommChannelDesc& channelDesc, HcommC
         ReinterpretAs<uint8_t*>(&channelDescFinal) + sizeof(CommAbiHeader), copySize,
         ReinterpretAs<const uint8_t*>(&channelDesc) + sizeof(CommAbiHeader), copySize));
     ApplyHcommChannelDescV1Fields(channelDesc, channelDescFinal);
-    if (channelDesc.header.version > HCOMM_CHANNEL_VERSION) {
-        HCCL_RUN_WARNING(
-            "The version of provided [%u] is higher than the current version[%u], "
-            "unsupported configuration will be ignored.",
-            channelDesc.header.version, HCOMM_CHANNEL_VERSION);
-    } else if (channelDesc.header.version < HCOMM_CHANNEL_VERSION) {
-        HCCL_RUN_WARNING(
-            "The version of provided [%u] is lower than the current version[%u], "
-            "configurations supported by later versions will be ignored.",
-            channelDesc.header.version, HCOMM_CHANNEL_VERSION);
-    }
 
     // qos：低版本时置默认值
     if (channelDesc.header.version <= HCOMM_CHANNEL_VERSION_ONE) {
@@ -463,7 +520,6 @@ HcommResult ProcessHcommChannelDescs(const HcommChannelDesc& channelDesc, HcommC
     }
 
     // v3：channelName，低版本时置 NULL
-    constexpr uint32_t HCOMM_CHANNEL_VERSION_THREE = 3U;
     if (channelDesc.header.version < HCOMM_CHANNEL_VERSION_THREE) {
         channelDescFinal.channelName = nullptr;
     } else {
@@ -483,25 +539,51 @@ HcommResult ProcessHcommChannelDescs(const HcommChannelDesc& channelDesc, HcommC
     }
 
     // v4：roceAttr.srcPortList，低版本时 union 内该位置为脏数据，置 NULL
-    if (channelDesc.header.version < HCOMM_CHANNEL_VERSION) {
+    if (channelDesc.header.version < HCOMM_CHANNEL_VERSION_FOUR) {
         channelDescFinal.roceAttr.srcPortList = nullptr;
     } else {
         channelDescFinal.roceAttr.srcPortList = channelDesc.roceAttr.srcPortList;
     }
 
     // v4：roceAttr 队列深度（sqDepth/scqDepth），低版本时 union 内该位置为脏数据，置默认哨兵
-    if (channelDesc.header.version < HCOMM_CHANNEL_VERSION) {
+    if (channelDesc.header.version < HCOMM_CHANNEL_VERSION_FOUR) {
         channelDescFinal.roceAttr.sqDepth = INVALID_UINT;
         channelDescFinal.roceAttr.scqDepth = INVALID_UINT;
     }
 
-    // v5：ubAttr.scqDepth，低版本时 union 内该位置为脏数据，置默认哨兵值。
-    if (channelDesc.header.version < HCOMM_CHANNEL_VERSION) {
+    // v4：ubAttr.scqDepth，低版本时 union 内该位置为脏数据，置默认哨兵值。
+    if (channelDesc.header.version < HCOMM_CHANNEL_VERSION_FOUR) {
         channelDescFinal.ubAttr.scqDepth = UB_SCQ_DEPTH_NOT_SET;
     } else {
         channelDescFinal.ubAttr.scqDepth = channelDesc.ubAttr.scqDepth;
     }
 
+    if (channelDesc.header.version < HCOMM_CHANNEL_VERSION_FIVE) {
+        channelDescFinal.remoteCtrlPlaneAddr.type = COMM_ADDR_TYPE_RESERVED;
+    } else {
+        channelDescFinal.remoteCtrlPlaneAddr = channelDesc.remoteCtrlPlaneAddr;
+    }
+
+    return HCOMM_SUCCESS;
+}
+
+static HcommResult
+CheckCtrlPlaneSeparationConsistency(bool localCtrlPlaneSeparated, const HcommChannelDesc& channelDesc)
+{
+    const HcommResult checkRet = CheckRemoteCtrlPlaneAddr(channelDesc);
+    if (checkRet != HCOMM_SUCCESS) {
+        return checkRet;
+    }
+    bool remoteCtrlPlaneSeparated = channelDesc.remoteCtrlPlaneAddr.type != COMM_ADDR_TYPE_RESERVED;
+    if (remoteCtrlPlaneSeparated != localCtrlPlaneSeparated) {
+        HCCL_ERROR(
+            "[%s] ctrl plane separation mismatch: remote separated[%u], local separated[%u].", __func__,
+            static_cast<uint32_t>(remoteCtrlPlaneSeparated), static_cast<uint32_t>(localCtrlPlaneSeparated));
+        return HCOMM_E_NOT_SUPPORT;
+    }
+    HCCL_INFO(
+        "[%s] ctrl plane separation: local[%u], remote[%u].", __func__, static_cast<uint32_t>(localCtrlPlaneSeparated),
+        static_cast<uint32_t>(remoteCtrlPlaneSeparated));
     return HCOMM_SUCCESS;
 }
 
@@ -511,15 +593,27 @@ HcommResult NormalizeHcommChannelDescs(
 {
     channelDescFinals.clear();
     channelDescFinals.reserve(channelNum);
+    size_t channelDescStride = 0;
+    CHK_RET(static_cast<HcclResult>(GetChannelDescStride(channelDescs[0].header, channelDescStride)));
+    const uint32_t channelDescVerBase = channelDescs[0].header.version;
+    const uint8_t* channelDescPtrBase = ReinterpretAs<const uint8_t*>(channelDescs);
     EndpointLocType localLocType = ENDPOINT_LOC_TYPE_DEVICE;
     CHK_RET(static_cast<HcclResult>(GetEndPointLocType(endpointHandle, localLocType)));
+    bool localCtrlPlaneSeparated = IsEndpointCtrlPlaneSeparated(endpointHandle);
     for (uint32_t idx = 0; idx < channelNum; ++idx) {
+        const HcommChannelDesc* channelDescPtr
+            = ReinterpretAs<const HcommChannelDesc*>(channelDescPtrBase + static_cast<size_t>(idx) * channelDescStride);
         HcommChannelDesc channelDescFinal{};
         HcommResult ret = HcommChannelDescInit(&channelDescFinal, 1);
         if (ret != HCOMM_SUCCESS) {
             return ret;
         }
-        ret = ProcessHcommChannelDescs(channelDescs[idx], channelDescFinal);
+        ret = CheckChannelDescHeader(channelDescPtr->header, channelDescFinal.header, channelDescVerBase);
+        if (ret != HCOMM_SUCCESS) {
+            HCCL_ERROR("[%s] CheckChannelDescHeader failed, idx[%u], ret[%d].", __func__, idx, ret);
+            return ret;
+        }
+        ret = ProcessHcommChannelDescs(*channelDescPtr, channelDescFinal);
         if (ret != HCOMM_SUCCESS) {
             HCCL_ERROR("[%s] failed to normalize channelDesc[%u], ret[%d].", __func__, idx, ret);
             return ret;
@@ -528,6 +622,18 @@ HcommResult NormalizeHcommChannelDescs(
         if (ret != HCOMM_SUCCESS) {
             HCCL_ERROR("[%s] CheckChannelDescQos failed, ret[%d].", __func__, ret);
             return ret;
+        }
+        ret = CheckCtrlPlaneSeparationConsistency(localCtrlPlaneSeparated, channelDescFinal);
+        if (ret != HCOMM_SUCCESS) {
+            HCCL_ERROR("[%s] ctrl plane separation is not consistent, ret[%d].", __func__, ret);
+            return ret;
+        }
+        if (channelDescFinal.remoteCtrlPlaneAddr.type == COMM_ADDR_TYPE_RESERVED) {
+            // RESERVED表示remoteCtrlPlaneAddr没主动赋值，设置控制通道地址与数据通道相同
+            channelDescFinal.remoteCtrlPlaneAddr = channelDescFinal.remoteEndpoint.commAddr;
+            HCCL_INFO(
+                "[%s] remote control plane addr is set by data plane addr[CommAddrType[%s]].", __func__,
+                CommAddrTypeToStr(channelDescFinal.remoteEndpoint.commAddr.type));
         }
         CHK_RET(static_cast<HcclResult>(CheckChannelDescMemHandles(channelDescFinal)));
         ret = CheckUbAttr(channelDescFinal, engine);

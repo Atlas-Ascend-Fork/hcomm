@@ -3,7 +3,11 @@
 本节提供Endpoint、内存、通道及线程等基础资源的管理接口，用于资源的创建、注册、获取与释放。
 
 - [HcommEndpointCreate](HcommEndpointCreate.md)
+- [HcommEndpointCreateWithConfig](HcommEndpointCreateWithConfig.md)
 - [HcommEndpointDestroy](HcommEndpointDestroy.md)
+- [HcommEndpointConfigCreate](HcommEndpointConfigCreate.md)
+- [HcommEndpointConfigDestroy](HcommEndpointConfigDestroy.md)
+- [HcommEndpointConfigSet](HcommEndpointConfigSet.md)
 - [HcommEndpointCheckFeature](HcommEndpointCheckFeature.md)
 - [HcommEndpointGetListenPort](HcommEndpointGetListenPort.md)
 - [HcommEndpointGetDescNum](HcommEndpointGetDescNum.md)

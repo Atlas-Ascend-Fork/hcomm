@@ -679,6 +679,19 @@ HCCP_ATTRI_VISI_DEF int RaRdevInitV2(struct RdevInitInfo initInfo, struct rdev r
 
 /**
  * @ingroup libinit
+ * @brief Rdma_agent rdev initialization
+ * @param init_info [IN] init info, initType supports:
+ *   - RDEV_INIT_TYPE_GID_INFO: init by gid info (device name + gid index), mode must be NETWORK_PEER_ONLINE
+ *   - RDEV_INIT_TYPE_RDEV_INFO: init by ip addr, mode supports NETWORK_OFFLINE / NETWORK_PEER_ONLINE
+ * @param rdma_handle [OUT] rdma_handle rdma handle info
+ * @see ra_rdev_deinit
+ * @retval #zero Success
+ * @retval #non-zero Failure
+ */
+HCCP_ATTRI_VISI_DEF int RaRdevInitV3(const struct RdevInitInfo *initInfo, void **rdmaHandle);
+
+/**
+ * @ingroup libinit
  * @brief Rdma_agent rdev initialization with backup
  * @param init_info [IN] init info, can customize to start lite thread or not
  * @param rdev_info [IN] rdev_info including dev_id and ip info

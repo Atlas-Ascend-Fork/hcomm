@@ -15,6 +15,7 @@
 #include "net_dev/global_net_dev_manager.h"
 #include "base_comm_node_accessors.h"
 #include "hccs_reged_mem_mgr.h"
+#include "orion_adpt_utils.h"
 
 using namespace hccl;
 
@@ -43,12 +44,16 @@ AicpuTsHccsEndpoint::~AicpuTsHccsEndpoint()
     }
 }
 
-HcclResult AicpuTsHccsEndpoint::Init()
+HcclResult AicpuTsHccsEndpoint::Init(const HcommEndpointConfigData* cfg)
 {
+    if (cfg != nullptr && cfg->ctrlPlaneAddr.type != COMM_ADDR_TYPE_RESERVED) {
+        HCCL_ERROR("[AicpuTsHccsEndpoint][%s] ctrl plane addr by cfg is not supported.", __func__);
+        return HCCL_E_NOT_SUPPORT;
+    }
     HCCL_INFO(
-        "[%s]localEndpoint protocol[%d], type[%d], id[%u] locType[%d], devPhyId[%u], serverIdx[%u], "
+        "[%s]localEndpoint protocol[%d], type[%s], id[%u] locType[%d], devPhyId[%u], serverIdx[%u], "
         "superDevId[%u], superPodIdx[%u]",
-        __func__, endpointDesc_.protocol, endpointDesc_.commAddr.type, endpointDesc_.commAddr.id,
+        __func__, endpointDesc_.protocol, CommAddrTypeToStr(endpointDesc_.commAddr.type), endpointDesc_.commAddr.id,
         endpointDesc_.loc.locType, endpointDesc_.loc.device.devPhyId, endpointDesc_.loc.device.serverIdx,
         endpointDesc_.loc.device.superDevId, endpointDesc_.loc.device.superPodIdx);
 

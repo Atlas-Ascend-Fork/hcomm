@@ -27,6 +27,10 @@
 #include "hcomm_adapter_hccp.h"
 #include "rdma_handle_manager.h"
 
+namespace Hccl {
+extern bool gStubGidInitSuccess;
+} // namespace Hccl
+
 class AicpuUboeEndpointTest : public testing::Test {
 protected:
     static void SetUpTestCase() { std::cout << "AicpuUboeEndpointTest tests set up." << std::endl; }
@@ -186,7 +190,7 @@ TEST_F(AicpuUboeEndpointTest, Ut_HcommEndpointCreate_When_Uboe_Host_Expect_Retur
     EXPECT_EQ(ret, HCCL_E_PARA);
 }
 
-TEST_F(AicpuUboeEndpointTest, Ut_HcommEndpointCreate_When_ID_TYPE_CommAddr_Expect_Return_NOT_SUPPORT)
+TEST_F(AicpuUboeEndpointTest, Ut_HcommEndpointCreate_When_ID_TYPE_CommAddr_Expect_Return_E_PARA)
 {
     EndpointDesc endpointDesc;
     CreateEndpointDesc(endpointDesc);
@@ -195,10 +199,10 @@ TEST_F(AicpuUboeEndpointTest, Ut_HcommEndpointCreate_When_ID_TYPE_CommAddr_Expec
     EndpointHandle endpointHandle;
 
     HcommResult ret = HcommEndpointCreate(&endpointDesc, &endpointHandle);
-    EXPECT_EQ(ret, HCCL_E_NOT_SUPPORT);
+    EXPECT_EQ(ret, HCCL_E_PARA);
 }
 
-TEST_F(AicpuUboeEndpointTest, Ut_HcommEndpointCreate_When_Invalid_CommAddr_Expect_Return_NOT_SUPPORT)
+TEST_F(AicpuUboeEndpointTest, Ut_HcommEndpointCreate_When_Invalid_CommAddr_Expect_Return_E_PARA)
 {
     EndpointDesc endpointDesc;
     CreateEndpointDesc(endpointDesc);
@@ -207,7 +211,7 @@ TEST_F(AicpuUboeEndpointTest, Ut_HcommEndpointCreate_When_Invalid_CommAddr_Expec
     EndpointHandle endpointHandle;
 
     HcommResult ret = HcommEndpointCreate(&endpointDesc, &endpointHandle);
-    EXPECT_EQ(ret, HCCL_E_NOT_SUPPORT);
+    EXPECT_EQ(ret, HCCL_E_PARA);
 }
 
 // 内存注册和解注册成功
@@ -374,4 +378,21 @@ TEST_F(AicpuUboeEndpointTest, Ut_When_Double_Register_Unregister_Memory_Expect_R
     EXPECT_EQ(ret, HCCL_SUCCESS);
     ret = HcommMemUnreg(endpointHandle, memHandle2);
     EXPECT_EQ(ret, HCCL_SUCCESS);
+}
+
+// GID 地址仅支持 ROCE & HOST，创建 UBOE endpoint 返回 HCCL_E_NOT_SUPPORT
+TEST_F(AicpuUboeEndpointTest, Ut_HcommEndpointCreate_When_Uboe_GidCommAddr_Expect_Return_NOT_SUPPORT)
+{
+    static char gidBuf[] = "mlnx5_1:1";
+    EndpointDesc endpointDesc;
+    CreateEndpointDesc(endpointDesc);
+    endpointDesc.commAddr.type = COMM_ADDR_TYPE_GID;
+    endpointDesc.commAddr.hcaNameGidIndex = gidBuf;
+    Hccl::gStubGidInitSuccess = true;
+
+    EndpointHandle endpointHandle = nullptr;
+    HcommResult ret = HcommEndpointCreate(&endpointDesc, &endpointHandle);
+    EXPECT_EQ(ret, HCCL_E_NOT_SUPPORT);
+
+    Hccl::gStubGidInitSuccess = false;
 }

@@ -33,6 +33,7 @@
 #include "mem_device_pub.h"
 #include "sal_pub.h"
 #include "env_config.h"
+#include "orion_adpt_utils.h"
 
 namespace hcomm {
 
@@ -51,7 +52,7 @@ namespace {
             out = hccl::HcclIpAddress(ca.addr6);
             return HCCL_SUCCESS;
         }
-        HCCL_ERROR("[AicpuTsRoceDevLocChannel] unsupported CommAddr type[%d]", ca.type);
+        HCCL_ERROR("[AicpuTsRoceDevLocChannel] unsupported CommAddr type[%s]", CommAddrTypeToStr(ca.type));
         return HCCL_E_NOT_SUPPORT;
     }
 
@@ -251,8 +252,7 @@ HcclResult AicpuTsRoceDevLocChannel::BuildDataSocket()
     auto* netDevCtxPtr = static_cast<hccl::NetDevContext*>(netDevCtx);
     machinePara_.localIpAddr = netDevCtxPtr->GetLocalIp();
 
-    hccl::HcclIpAddress remoteIp{};
-    CHK_RET(CommAddrToHcclIp(remote_.ep.commAddr, remoteIp));
+    const hccl::HcclIpAddress remoteIp = IpAddressToHcclIpAddress(remote_.ctrlPlaneAddr);
 
     uint32_t port = channelDesc_.port != 0 ? channelDesc_.port : kDefaultRocePort;
     std::string socketTag;
@@ -268,7 +268,12 @@ HcclResult AicpuTsRoceDevLocChannel::BuildDataSocket()
         CHK_RET(BuildServerDataSocket(roceEp, remoteIp, port, socketTag));
     }
 
-    machinePara_.remoteIpAddr = remoteIp;
+    if (remote_.dataPlaneAddr.GetType() == COMM_ADDR_TYPE_GID) {
+        HCCL_ERROR("[AicpuTsRoceDevLocChannel][%s] data plane address is GID, cannot get IP.", SocketRoleTag());
+        return HCCL_E_PARA;
+    }
+    const Hccl::IpAddress dataIp = std::get<Hccl::IpAddress>(remote_.dataPlaneAddr.Get());
+    machinePara_.remoteIpAddr = IpAddressToHcclIpAddress(dataIp);
     machinePara_.localSocketPort = dataSocket_->GetLocalPort();
     machinePara_.remoteSocketPort = dataSocket_->GetRemotePort();
     HCCL_INFO(

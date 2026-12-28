@@ -78,7 +78,7 @@ HcclResult AicpuTsHccsChannel::DecideSocketRole()
         "[%s::%s] unexpected channelDesc.role[%d]; "
         "using inner logic to decide socket role based on endpoint IPs",
         channelClassName_, __func__, static_cast<int>(channelDesc_.role));
-    if (local_.ip.GetIpStr() < remote_.ip.GetIpStr()) {
+    if (local_.ctrlPlaneAddr.GetIpStr() < remote_.ctrlPlaneAddr.GetIpStr()) {
         local_.isSocketServer = true;
     }
     return HCCL_SUCCESS;
@@ -103,11 +103,17 @@ HcclResult AicpuTsHccsChannel::BuildConnection()
 
     HCCL_INFO(
         "[%s::%s] local devPhyId [%u] ip[%s] remote devPhyId [%u] ip[%s]", channelClassName_, __func__,
-        local_.ep.loc.device.devPhyId, local_.ip.GetIpStr().c_str(), remote_.ep.loc.device.devPhyId,
-        remote_.ip.GetIpStr().c_str());
+        local_.ep.loc.device.devPhyId, local_.dataPlaneAddr.Describe().c_str(), remote_.ep.loc.device.devPhyId,
+        remote_.dataPlaneAddr.Describe().c_str());
 
-    const HcclIpAddress localV1Ip = IpAddressToHcclIpAddress(local_.ip);
-    const HcclIpAddress remoteV1Ip = IpAddressToHcclIpAddress(remote_.ip);
+    if (local_.dataPlaneAddr.GetType() == COMM_ADDR_TYPE_GID || remote_.dataPlaneAddr.GetType() == COMM_ADDR_TYPE_GID) {
+        HCCL_ERROR("[%s::%s] data plane address is GID, cannot get IP.", channelClassName_, __func__);
+        return HCCL_E_PARA;
+    }
+    const Hccl::IpAddress localIp = std::get<Hccl::IpAddress>(local_.dataPlaneAddr.Get());
+    const Hccl::IpAddress remoteIp = std::get<Hccl::IpAddress>(remote_.dataPlaneAddr.Get());
+    const HcclIpAddress localV1Ip = IpAddressToHcclIpAddress(localIp);
+    const HcclIpAddress remoteV1Ip = IpAddressToHcclIpAddress(remoteIp);
 
     if (channelDesc_.channelName != nullptr) {
         socketTag_ = std::string(channelDesc_.channelName);
@@ -127,8 +133,8 @@ HcclResult AicpuTsHccsChannel::BuildConnection()
     HCCL_INFO(
         "[%s::%s] local devPhyId [%u] ip[%s] "
         "remote devPhyId[%u] ip[%s] socketTag_[%s]",
-        channelClassName_, __func__, local_.ep.loc.device.devPhyId, local_.ip.GetIpStr().c_str(),
-        remote_.ep.loc.device.devPhyId, remote_.ip.GetIpStr().c_str(), socketTag_.c_str());
+        channelClassName_, __func__, local_.ep.loc.device.devPhyId, local_.dataPlaneAddr.Describe().c_str(),
+        remote_.ep.loc.device.devPhyId, remote_.dataPlaneAddr.Describe().c_str(), socketTag_.c_str());
     return EnableMemAccess();
 }
 

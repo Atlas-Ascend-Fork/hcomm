@@ -345,7 +345,7 @@ protected:
         endpointDesc.commAddr.addr = localIp.GetBinaryAddress().addr;
         endpointDesc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
         endpoint = std::make_unique<CpuRoceEndpoint>(endpointDesc);
-        endpoint->Init();
+        endpoint->Init(nullptr);
         endpointHandle = static_cast<EndpointHandle>(endpoint.get());
         EndpointDesc endpointDesc2;
         endpointDesc2.protocol = COMM_PROTOCOL_ROCE;
@@ -508,7 +508,7 @@ public:
     {
         ctxHandle_ = (void*)0x1000000; // non-null so CHK_PTR_NULL(local_.rdmaHandle) passes
     }
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init(const HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
     // 本端/远端内存操作走 GetLocalRegMemMgr()/GetRemoteRegMemMgr()，stub 均不实现
     LocalRegedMemMgr* GetLocalRegMemMgr() override { return nullptr; }
     void* GetRdmaHandle() override { return ctxHandle_; }
@@ -517,6 +517,19 @@ public:
 private:
     void* ctxHandle_{nullptr};
 };
+
+static bool gSocketCfgCaptured = false;
+static Hccl::BinaryAddr gCapturedControlSocketRemoteAddr{};
+
+static HcclResult
+CaptureGetSocketCfg(hcomm::SocketMgr* self, const Hccl::SocketConfig& socketConfig, Hccl::Socket*& socket)
+{
+    (void)self;
+    (void)socket;
+    gSocketCfgCaptured = true;
+    gCapturedControlSocketRemoteAddr = socketConfig.link.GetRemoteAddr().GetBinaryAddress();
+    return HCCL_SUCCESS;
+}
 
 TEST_F(HostCpuRoceChannelTest, Ut_When_Normal_Expect_HCCL_SUCCESS)
 {
@@ -617,6 +630,56 @@ TEST_F(HostCpuRoceChannelTest, Ut_Init_When_ExchangeAllMemsIsTrue_And_SocketIsNu
     status = impl_->GetStatus();
     EXPECT_EQ(impl_->rdmaStatus_, HostCpuRoceChannel::RdmaStatus::CONN_OK);
     EXPECT_EQ(status, ChannelStatus::READY);
+}
+
+TEST_F(HostCpuRoceChannelTest, Ut_When_CtrlPlaneAddrConfigured_Expect_ControlSocketUsesCtrlAddr)
+{
+    gSocketCfgCaptured = false;
+    gCapturedControlSocketRemoteAddr = Hccl::BinaryAddr{};
+    channelDesc.socket = nullptr;
+    channelDesc.remoteCtrlPlaneAddr.type = COMM_ADDR_TYPE_IP_V4;
+    Hccl::IpAddress ctrlIp("3.0.0.0");
+    channelDesc.remoteCtrlPlaneAddr.addr = ctrlIp.GetBinaryAddress().addr;
+
+    MOCKER_CPP(&hcomm::SocketMgr::GetSocket).stubs().will(invoke(CaptureGetSocketCfg));
+
+    auto impl_ = std::make_unique<hcomm::HostCpuRoceChannel>(endpointHandle, channelDesc, COMM_ENGINE_RESERVED);
+    EXPECT_EQ(impl_->ParseInputParam(), HCCL_SUCCESS);
+    EXPECT_EQ(impl_->BuildSocket(), HCCL_SUCCESS);
+    EXPECT_TRUE(gSocketCfgCaptured);
+    EXPECT_EQ(gCapturedControlSocketRemoteAddr.addr.s_addr, ctrlIp.GetBinaryAddress().addr.s_addr);
+}
+
+TEST_F(HostCpuRoceChannelTest, Ut_When_CtrlPlaneAddrReserved_Expect_ParseInputParamReturnError)
+{
+    channelDesc.remoteCtrlPlaneAddr.type = COMM_ADDR_TYPE_RESERVED;
+
+    auto impl_ = std::make_unique<hcomm::HostCpuRoceChannel>(endpointHandle, channelDesc, COMM_ENGINE_RESERVED);
+    EXPECT_EQ(impl_->ParseInputParam(), HCCL_E_PARA);
+}
+
+TEST_F(HostCpuRoceChannelTest, Ut_When_ContextCommAddrDivergesFromDesc_Expect_LocalIpFromContext)
+{
+    Hccl::IpAddress divergedIp("9.9.9.9");
+    endpoint->endpointDesc_.commAddr.addr = divergedIp.GetBinaryAddress().addr;
+    channelDesc.remoteCtrlPlaneAddr.type = COMM_ADDR_TYPE_IP_V4;
+    channelDesc.remoteCtrlPlaneAddr.addr = Hccl::IpAddress("2.0.0.0").GetBinaryAddress().addr;
+    auto impl_ = std::make_unique<hcomm::HostCpuRoceChannel>(endpointHandle, channelDesc, COMM_ENGINE_RESERVED);
+    EXPECT_EQ(impl_->ParseInputParam(), HCCL_SUCCESS);
+    Hccl::IpAddress contextIp("1.0.0.0");
+    Hccl::IpAddress remoteEpIp("2.0.0.0");
+    EXPECT_EQ(impl_->local_.ctrlPlaneAddr.GetBinaryAddress().addr.s_addr, contextIp.GetBinaryAddress().addr.s_addr);
+    EXPECT_EQ(impl_->remote_.ctrlPlaneAddr.GetBinaryAddress().addr.s_addr, remoteEpIp.GetBinaryAddress().addr.s_addr);
+}
+
+TEST_F(HostCpuRoceChannelTest, Ut_When_NoServerSocketContext_Expect_LocalIpFromDescFallback)
+{
+    endpoint->serverSocketContext_.reset();
+    Hccl::IpAddress descIp("7.0.0.7");
+    endpoint->endpointDesc_.commAddr.addr = descIp.GetBinaryAddress().addr;
+    auto impl_ = std::make_unique<hcomm::HostCpuRoceChannel>(endpointHandle, channelDesc, COMM_ENGINE_RESERVED);
+    EXPECT_EQ(impl_->ParseInputParam(), HCCL_SUCCESS);
+    EXPECT_EQ(impl_->local_.ctrlPlaneAddr.GetBinaryAddress().addr.s_addr, descIp.GetBinaryAddress().addr.s_addr);
 }
 
 TEST_F(HostCpuRoceChannelTest, Ut_When_Init_Param_Nullptr_Expect_HCCL_E_PTR)

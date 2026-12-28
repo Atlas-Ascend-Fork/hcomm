@@ -340,6 +340,20 @@ s32 HrtRaRdmaInit(HrtNetworkMode, RaInterface&, RdmaHandle& rdmaHandle)
     return 0;
 }
 
+// GID 查询路径桩（orion_adapter_hccp 定义于 hccl_v2/libhcomm，hccl_llt 需链接符号）
+bool gStubGidInitSuccess = false;
+int gStubGidInitCalls = 0;
+HcclResult HrtRaRdmaInitByGidInfo(HrtNetworkMode, u32, const std::string&, RdmaHandle& rdmaHandle)
+{
+    gStubGidInitCalls++;
+    if (!gStubGidInitSuccess) {
+        rdmaHandle = nullptr;
+        return HCCL_E_NOT_SUPPORT;
+    }
+    rdmaHandle = (RdmaHandle)(0x56780000U + static_cast<u32>(gStubGidInitCalls));
+    return HCCL_SUCCESS;
+}
+
 HcclResult HrtGetSocVer(std::string& socName)
 {
     socName = "Ascend958B";

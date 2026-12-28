@@ -13,6 +13,7 @@ add_subdirectory(ccu)
 set(src_list
     hcomm_c_adpt.cc
     hcomm_endpoint_c_adpt.cc
+    hcomm_endpoint_config_c_adpt.cc
     hcomm_mem_c_adpt.cc
     hcomm_channel_c_adpt.cc
     hcomm_thread_c_adpt.cc

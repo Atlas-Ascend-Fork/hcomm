@@ -145,6 +145,8 @@ TEST_M(RdmaAgent, TcRaPeerRdevInit01);
 TEST_M(RdmaAgent, TcRaPeerRdevInit02);
 TEST_M(RdmaAgent, TcRaPeerRdevInit03);
 TEST_M(RdmaAgent, TcRaPeerRdevInit04);
+TEST_M(RdmaAgent, TcRaPeerRdevInitV3);
+TEST_M(RdmaAgent, TcRaRdevInitV3);
 TEST_M(RdmaAgent, TcRaPeerRdevDeinit01);
 TEST_M(RdmaAgent, TcRaPeerRdevDeinit02);
 TEST_M(RdmaAgent, TcRaPeerRdevDeinit03);

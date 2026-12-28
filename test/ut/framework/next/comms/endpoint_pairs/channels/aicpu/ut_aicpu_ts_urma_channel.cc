@@ -18,6 +18,7 @@
 #include "endpoint.h"
 #include "buffer/local_ub_rma_buffer.h"
 #include "../sockets/socket_mgr.h"
+#include "server_socket_context/server_socket_context.h"
 #undef private
 #undef protected
 #include "socket_handle_manager.h"
@@ -32,18 +33,35 @@
 using namespace hcomm;
 
 namespace {
+class StubServerSocketContextForAicpuTsUrmaChannel : public ServerSocketContext {
+public:
+    HcclResult ServerSocketListen(uint32_t) override { return HCCL_SUCCESS; }
+    HcclResult GetLocType(EndpointLocType& locType) const override
+    {
+        locType = ENDPOINT_LOC_TYPE_DEVICE;
+        return HCCL_SUCCESS;
+    }
+    HcclResult GetProtoType(Hccl::ConnectProtoType& protoType) const override
+    {
+        protoType = Hccl::ConnectProtoType::UB;
+        return HCCL_SUCCESS;
+    }
+};
+
 class StubEndpointForUrmaChannel : public Endpoint {
 public:
     StubEndpointForUrmaChannel() : Endpoint(MakeDesc()) { ctxHandle_ = reinterpret_cast<void*>(0x1); }
 
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init(const HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
     // 内存方法在 mgr 上，Endpoint 不再承载
     LocalRegedMemMgr* GetLocalRegMemMgr() override { return nullptr; }
     void* GetRdmaHandle() override { return ctxHandle_; }
     bool IsCtxHandleValid() const override { return ctxHandle_ != nullptr; }
+    ServerSocketContext* GetServerSocketContext() override { return &serverSocketContext_; }
 
 private:
     void* ctxHandle_{nullptr};
+    StubServerSocketContextForAicpuTsUrmaChannel serverSocketContext_{};
     static EndpointDesc MakeDesc()
     {
         EndpointDesc desc{};

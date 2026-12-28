@@ -23,7 +23,7 @@ class UbMemEndpoint : public Endpoint {
 public:
     explicit UbMemEndpoint(const EndpointDesc& endpointDesc);
     ~UbMemEndpoint() noexcept override;
-    HcclResult Init() override;
+    HcclResult Init(const HcommEndpointConfigData* cfg) override;
     u64 GetServerId() const { return serverId_; }
     // 只管本端内存（ub_mem 无远端导入，GetRemoteRegMemMgr 用基类默认返回 nullptr）
     LocalRegedMemMgr* GetLocalRegMemMgr() override { return localMemMgr_.get(); }

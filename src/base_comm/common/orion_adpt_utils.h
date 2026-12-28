@@ -11,6 +11,8 @@
 #ifndef ORION_ADPT_UTILS_H
 #define ORION_ADPT_UTILS_H
 
+#include <string>
+
 #include "hccl_net_dev_defs.h"
 #include "hcomm_adapter_hccp.h"
 #include "common/orion_adpt_utils_pub.h"
@@ -22,6 +24,7 @@
 namespace hcomm {
 
 HcclResult IpAddressToCommAddr(const Hccl::IpAddress& ipAddr, CommAddr& commAddr);
+const char* CommAddrTypeToStr(CommAddrType type);
 
 constexpr u32 UB_SQ_DEPTH_MIN = 16U;
 constexpr u32 UB_SCQ_DEPTH_MIN = 64U;
@@ -32,6 +35,8 @@ constexpr u32 UB_SCQ_DEPTH_NOT_SET = 0xFFFFFFFFU;   // scqDepth 哨兵值，表�
 constexpr uint32_t UB_WQEBB_NUM_PER_WQE = 4U;       // URMA约束每个WQE包含4个WQEBB，SQ在途WQEBB数 = WQE数×4
 
 HcclResult CommAddrToIpAddress(const CommAddr& commAddr, Hccl::IpAddress& ipAddr);
+HcclResult EndpointLocTypeToPortDeploymentType(const EndpointLocType locType, Hccl::PortDeploymentType& deployType);
+
 Hccl::IpAddress HcclIpAddressToIpAddress(const hccl::HcclIpAddress& v1);
 hccl::HcclIpAddress IpAddressToHcclIpAddress(const Hccl::IpAddress& v2);
 HcclResult CommProtocolToLinkProtocol(CommProtocol commProtocol, Hccl::LinkProtocol& linkProtocol);

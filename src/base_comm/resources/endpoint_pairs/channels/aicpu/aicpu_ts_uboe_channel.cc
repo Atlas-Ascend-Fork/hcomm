@@ -11,6 +11,7 @@
 #include "common/cast_utils_pub.h"
 #include "aicpu_ts_uboe_channel.h"
 #include "orion_adpt_utils.h"
+#include "common/comm_address.h"
 #include "base_comm_node_accessors.h"
 #include "endpoint.h"
 
@@ -112,8 +113,10 @@ HcclResult AicpuTsUboeChannel::Clean()
     bufferNum_ = 0;
     connNum_ = 0;
     recvDataSize_ = 0;
-    local_.ip = Hccl::IpAddress();
-    remote_.ip = Hccl::IpAddress();
+    local_.ctrlPlaneAddr = Hccl::IpAddress();
+    remote_.ctrlPlaneAddr = Hccl::IpAddress();
+    local_.dataPlaneAddr = CommAddress();
+    remote_.dataPlaneAddr = CommAddress();
 
     {
         std::lock_guard<std::mutex> lock(remote_.memCache.mutex);
@@ -145,17 +148,23 @@ HcclResult AicpuTsUboeChannel::BuildStateMachineConn()
         "[AicpuTsUboeChannel::%s] LinkProtocol[%s], locIpv4Addr[%s], rmtIpv4Addr[%s]", __func__,
         ctx.protocol.Describe().c_str(), ctx.locAddr.Describe().c_str(), ctx.rmtAddr.Describe().c_str());
     HCCL_INFO(
-        "[AicpuTsUboeChannel::%s] local_.ip[%s], remote_.ip[%s]", __func__, local_.ip.Describe().c_str(),
-        remote_.ip.Describe().c_str());
+        "[AicpuTsUboeChannel::%s] local_.dataPlaneAddr[%s], remote_.dataPlaneAddr[%s]", __func__,
+        local_.dataPlaneAddr.Describe().c_str(), remote_.dataPlaneAddr.Describe().c_str());
 
     // UBOE 协议对应 HCOMM_TA_RTP_UBOE_TIMEOUT，由 base_comm 从环境变量获取后传入
     u8 taTimeOut = 0;
     uint32_t taTimeOutValue = 0;
     CHK_RET(hcomm::GetConfigMgr().GetRdmaConfig().GetTaRtpUboeTimeOut(taTimeOutValue));
     taTimeOut = static_cast<u8>(taTimeOutValue);
+    if (local_.dataPlaneAddr.GetType() == COMM_ADDR_TYPE_GID || remote_.dataPlaneAddr.GetType() == COMM_ADDR_TYPE_GID) {
+        HCCL_ERROR("[%s::%s] data plane address is GID, cannot get IP.", channelClassName_, __func__);
+        return HCCL_E_PARA;
+    }
+    const Hccl::IpAddress localIp = std::get<Hccl::IpAddress>(local_.dataPlaneAddr.Get());
+    const Hccl::IpAddress remoteIp = std::get<Hccl::IpAddress>(remote_.dataPlaneAddr.Get());
     std::unique_ptr<Hccl::DevUbConnection> ubConn = std::make_unique<Hccl::DevUbUboeConnection>(
-        local_.rdmaHandle, local_.ip, remote_.ip, opMode, devUsed, Hccl::HrtUbJfcMode::STARS_POLL, ctx.locAddr,
-        ctx.rmtAddr, ctx.qosPre, taTimeOut, COMM_ENGINE_AICPU_TS, ctx.sqDepth, ctx.scqDepth);
+        local_.rdmaHandle, localIp, remoteIp, opMode, devUsed, Hccl::HrtUbJfcMode::STARS_POLL, ctx.locAddr, ctx.rmtAddr,
+        ctx.qosPre, taTimeOut, COMM_ENGINE_AICPU_TS, ctx.sqDepth, ctx.scqDepth);
     CHK_SMART_PTR_NULL(ubConn);
 
     if (devBaseAttr_.maxReadSize == 0 || devBaseAttr_.maxWriteSize == 0) {
@@ -199,11 +208,16 @@ void AicpuTsUboeChannel::EidPack()
 {
     Hccl::IpAddress locIpv4Addr;
     CommAddrToIpAddress(local_.ep.commAddr, locIpv4Addr);
-    Hccl::RdmaHandleManager::GetInstance().GetEidByIpv4Addr(locIpv4Addr, local_.ip);
-    sendEidData_ = local_.ip.GetUniqueId();
+    if (local_.dataPlaneAddr.GetType() == COMM_ADDR_TYPE_GID) {
+        HCCL_ERROR("[AicpuTsUboeChannel::%s] local_.dataPlaneAddr is GID, cannot get IP.", __func__);
+        return;
+    }
+    Hccl::IpAddress& dataIp = std::get<Hccl::IpAddress>(local_.dataPlaneAddr.Get());
+    Hccl::RdmaHandleManager::GetInstance().GetEidByIpv4Addr(locIpv4Addr, dataIp);
+    sendEidData_ = dataIp.GetUniqueId();
     HCCL_INFO(
-        "[AicpuTsUboeChannel::%s] locIpv4Addr[%s], local_.ip[%s], sendEidData_ size[%u]", __func__,
-        locIpv4Addr.Describe().c_str(), local_.ip.Describe().c_str(), sendEidData_.size());
+        "[AicpuTsUboeChannel::%s] locIpv4Addr[%s], local_.dataPlaneAddr[%s], sendEidData_ size[%u]", __func__,
+        locIpv4Addr.Describe().c_str(), local_.dataPlaneAddr.Describe().c_str(), sendEidData_.size());
 }
 
 HcclResult AicpuTsUboeChannel::SendEidData()
@@ -222,7 +236,14 @@ HcclResult AicpuTsUboeChannel::RecvEidData()
     return HCCL_SUCCESS;
 }
 
-void AicpuTsUboeChannel::RecvEidDataProcess() { RmtEidUnpackProc(remote_.ip); }
+void AicpuTsUboeChannel::RecvEidDataProcess()
+{
+    if (remote_.dataPlaneAddr.GetType() == COMM_ADDR_TYPE_GID) {
+        HCCL_ERROR("[AicpuTsUboeChannel::%s] remote_.dataPlaneAddr is GID, cannot get IP.", __func__);
+        return;
+    }
+    RmtEidUnpackProc(std::get<Hccl::IpAddress>(remote_.dataPlaneAddr.Get()));
+}
 
 void AicpuTsUboeChannel::RmtEidUnpackProc(Hccl::IpAddress& rmtAddr)
 {

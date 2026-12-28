@@ -32,7 +32,7 @@ class StubEndpointForP2pChannel : public Endpoint {
 public:
     explicit StubEndpointForP2pChannel(bool idCommAddr = false) : Endpoint(MakeDesc(idCommAddr)) {}
 
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init(const HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
     // 内存方法在 mgr 上，Endpoint 不再承载
     LocalRegedMemMgr* GetLocalRegMemMgr() override { return nullptr; }
     void* GetRdmaHandle() override { return ctxHandle_; }

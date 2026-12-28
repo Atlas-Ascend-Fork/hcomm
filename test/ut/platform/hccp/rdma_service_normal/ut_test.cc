@@ -62,6 +62,8 @@ TEST_M(RS, TcRsGetInterfaceVersion);
 TEST_M(RS, TcRsGetCurTime);
 TEST_M(RS, TcRsGetHostRdevIndex);
 TEST_M(RS, TcRsRdevCbInit);
+TEST_M(RS, TcRsRdevInitV3);
+TEST_M(RS, TcRsDrvGetGidIndex);
 TEST_M(RS, TcRsSslFree);
 TEST_M(RS, TcRsSslDeinit);
 TEST_M(RS, TcRsSslCaKyInit);

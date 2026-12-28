@@ -34,6 +34,10 @@
 #undef private
 using namespace hcomm;
 
+namespace Hccl {
+extern bool gStubGidInitSuccess;
+} // namespace Hccl
+
 namespace {
 // UT 直连：模拟 Init 内的 DeviceServerSocketContext 构造（commAddr 从 endpointDesc 传入，方法内转换 IpAddress）
 void EmplaceUrmaServerSocketContext(UrmaEndpoint& ep, EndpointLocType locType)
@@ -59,7 +63,11 @@ protected:
         endpointDesc.loc.device.devPhyId = 0;
 
         MOCKER(hrtGetDevice).stubs().will(returnValue(HCCL_SUCCESS));
-        MOCKER(hrtGetDevicePhyIdByIndex).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(HCCL_SUCCESS));
+        unsigned int devicePhyId = 0U;
+        MOCKER(hrtGetDevicePhyIdByIndex)
+            .stubs()
+            .with(mockcpp::any(), outBound(devicePhyId))
+            .will(returnValue(HCCL_SUCCESS));
         MOCKER(hrtGetDeviceType).stubs().will(invoke(+[](DevType& t) -> HcclResult {
             t = DevType::DEV_TYPE_950;
             return HCCL_SUCCESS;
@@ -269,4 +277,29 @@ TEST_F(UrmaEndpointTest, Ut_When_GetAsyncEvents_Expect_HCCL_E_INTERNAL)
     EXPECT_EQ(endpoint->GetAsyncEvents(devPhyId, events, num), HCCL_E_INTERNAL);
     Hccl::RdmaHandleManager::GetInstance().activeHandles_.erase(fakeHandle);
     GlobalMockObject::verify();
+}
+
+// 驱动 UrmaEndpoint::Init 的 IP_V4 成功路径：覆盖 CommAddrToKey/EndpointCtxKey/MemMgrCacheKey 改写行
+TEST_F(UrmaEndpointTest, Ut_When_Init_Normal_IpV4_Expect_HCCL_SUCCESS)
+{
+    MOCKER(&Hccl::RdmaHandleManager::GetByAddr)
+        .stubs()
+        .will(returnValue(reinterpret_cast<Hccl::RdmaHandle>(0x1000000U)));
+    auto endpoint = std::make_unique<UrmaEndpoint>(endpointDesc);
+    EXPECT_EQ(endpoint->Init(nullptr), HCCL_SUCCESS);
+}
+
+// GID 地址：Init 走 CommAddrToKey->IsGid 分支，回填 hcaNameGidIndex；
+// UB_CTP 协议非 RDMA，GetByGidInfo 返回 HCCL_E_NOT_SUPPORT
+TEST_F(UrmaEndpointTest, Ut_When_Init_With_GidCommAddr_Expect_Return_NOT_SUPPORT)
+{
+    static char gidBuf[] = "mlnx5_1:1";
+    endpointDesc.commAddr.type = COMM_ADDR_TYPE_GID;
+    endpointDesc.commAddr.hcaNameGidIndex = gidBuf;
+    Hccl::gStubGidInitSuccess = true;
+
+    auto endpoint = std::make_unique<UrmaEndpoint>(endpointDesc);
+    EXPECT_EQ(endpoint->Init(nullptr), HCCL_E_NOT_SUPPORT);
+
+    Hccl::gStubGidInitSuccess = false;
 }

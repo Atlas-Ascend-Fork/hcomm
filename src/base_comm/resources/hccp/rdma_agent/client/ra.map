@@ -123,6 +123,7 @@ global:
     RaRdevGetSupportLite;
     RaRdevInit;
     RaRdevInitV2;
+    RaRdevInitV3;
     RaRdevInitWithBackup;
     RaRecvWrVerbs;
     RaRecvWrlist;

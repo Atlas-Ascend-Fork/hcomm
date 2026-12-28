@@ -14,6 +14,7 @@
 #include <memory>
 #include "endpoint_pair/channel/channel_process_pub.h"
 #include "endpoint.h"
+#include "server_socket_context/server_socket_context.h"
 #include "hcomm_channel.h"
 #include "mockcpp/mockcpp.hpp"
 #include "shared_jetty_mgr.h"
@@ -26,10 +27,29 @@ class ChannelStubEndpoint final : public hcomm::Endpoint {
 public:
     explicit ChannelStubEndpoint(const EndpointDesc& desc) : Endpoint(desc) {}
 
-    HcclResult Init() override { return HCCL_SUCCESS; }
+    HcclResult Init(const hcomm::HcommEndpointConfigData*) override { return HCCL_SUCCESS; }
     hcomm::LocalRegedMemMgr* GetLocalRegMemMgr() override { return nullptr; }
     void* GetRdmaHandle() override { return nullptr; }
     bool IsCtxHandleValid() const override { return false; }
+    hcomm::ServerSocketContext* GetServerSocketContext() override { return ssc_.get(); }
+    void SetServerSocketContext(std::unique_ptr<hcomm::ServerSocketContext> ssc) { ssc_ = std::move(ssc); }
+
+private:
+    std::unique_ptr<hcomm::ServerSocketContext> ssc_;
+};
+
+class ChannelStubServerSocketContext final : public hcomm::ServerSocketContext {
+public:
+    explicit ChannelStubServerSocketContext(const CommAddr& commAddr) : commAddr_(commAddr) {}
+    HcclResult ServerSocketListen(uint32_t) override { return HCCL_SUCCESS; }
+    HcclResult GetCommAddr(CommAddr& commAddr) const override
+    {
+        commAddr = commAddr_;
+        return HCCL_SUCCESS;
+    }
+
+private:
+    CommAddr commAddr_{};
 };
 
 class ScopedChannelStubEndpoint {
@@ -39,6 +59,7 @@ public:
         EndpointDesc desc{};
         desc.loc.locType = locType;
         auto ep = std::make_unique<ChannelStubEndpoint>(desc);
+        stub_ = ep.get();
         handle_ = reinterpret_cast<EndpointHandle>(ep.get());
         hcomm::GetEndpointHandleMgr().Add(handle_, std::move(ep));
     }
@@ -52,7 +73,13 @@ public:
 
     EndpointHandle Get() const { return handle_; }
 
+    void SetServerSocketContext(const CommAddr& commAddr)
+    {
+        stub_->SetServerSocketContext(std::make_unique<ChannelStubServerSocketContext>(commAddr));
+    }
+
 private:
+    ChannelStubEndpoint* stub_ = nullptr;
     EndpointHandle handle_ = nullptr;
 };
 

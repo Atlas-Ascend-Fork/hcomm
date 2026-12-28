@@ -14,6 +14,8 @@
 #include "channel.h"
 #include "config_plf_log_v2.h"
 #include "common/orion_adpt_utils_pub.h"
+#include "common/comm_address_utils_pub.h"
+#include "common/comm_address.h"
 #include "orion_adpt_utils.h"
 #include "hcomm_c_adpt.h"
 #include "endpoint.h"
@@ -48,6 +50,33 @@
 
 namespace hcomm {
 using Hccl::PLF_CHANNEL;
+
+namespace {
+    HcclResult CtrlPlaneAddrToLinkData(const ChannelLocal& local, const ChannelRemote& remote, Hccl::LinkData& linkData)
+    {
+        ServerSocketContext* serverSocketContext
+            = (local.epPtr != nullptr) ? local.epPtr->GetServerSocketContext() : nullptr;
+        if (serverSocketContext == nullptr) {
+            HCCL_ERROR("[%s] serverSocketContext is nullptr.", __func__);
+            return HCCL_E_PARA;
+        }
+        EndpointLocType locType = ENDPOINT_LOC_TYPE_RESERVED;
+        CHK_RET(serverSocketContext->GetLocType(locType));
+        Hccl::PortDeploymentType portDeploymentType = Hccl::PortDeploymentType::INVALID;
+        CHK_RET(EndpointLocTypeToPortDeploymentType(locType, portDeploymentType));
+
+        Hccl::ConnectProtoType connProtoType = Hccl::ConnectProtoType::INVALID;
+        CHK_RET(serverSocketContext->GetProtoType(connProtoType));
+        Hccl::LinkProtocol linkProtocol = Hccl::ConnProto2LinkProtocol(connProtoType);
+        const uint32_t locDevPhyId = local.ep.loc.device.devPhyId;
+        const uint32_t rmtDevPhyId = remote.ep.loc.device.devPhyId;
+
+        linkData = Hccl::LinkData(
+            portDeploymentType, linkProtocol, locDevPhyId, rmtDevPhyId, local.ctrlPlaneAddr, remote.ctrlPlaneAddr,
+            locDevPhyId, rmtDevPhyId);
+        return HCCL_SUCCESS;
+    }
+} // namespace
 
 Channel::Channel(
     EndpointHandle endpointHandle, const HcommChannelDesc& channelDesc, CommEngine engine, HcommChannelKind channelKind,
@@ -159,15 +188,19 @@ HcclResult Channel::ParseInputParam()
     local_.socket = ReinterpretAs<Hccl::Socket*>(channelDesc_.socket);
     local_.rdmaHandle = local_.epPtr->GetRdmaHandle();
 
-    CHK_RET(GetEndpointIp(local_.ep, local_.ip));
-    CHK_RET(GetEndpointIp(remote_.ep, remote_.ip));
+    CHK_RET(GetLocalCtrlPlaneAddr(local_.ctrlPlaneAddr));
+    CHK_RET(GetRemoteCtrlPlaneAddr(remote_.ctrlPlaneAddr));
+    CHK_RET(GetDataPlaneAddr(local_.ep, local_.dataPlaneAddr));
+    CHK_RET(GetDataPlaneAddr(remote_.ep, remote_.dataPlaneAddr));
 
     HCCL_INFO(
-        "[%s::%s] local devPhyId[%u] IP/EID[%s] remote devPhyId[%u] IP/EID[%s], serverPort[%u]", channelClassName_,
-        __func__, local_.ep.loc.device.devPhyId, local_.ip.GetIpStr().c_str(), remote_.ep.loc.device.devPhyId,
-        remote_.ip.GetIpStr().c_str(), local_.serverPort);
+        "[%s::%s] ctrlPlaneAddr, local[%s], remote[%s]; dataPlaneAddr, local[%s], remote[%s]", channelClassName_,
+        __func__, local_.ctrlPlaneAddr.GetIpStr().c_str(), remote_.ctrlPlaneAddr.GetIpStr().c_str(),
+        local_.dataPlaneAddr.Describe().c_str(), remote_.dataPlaneAddr.Describe().c_str());
 
-    HCCL_INFO("[%s::%s] localProtocol[%d]", channelClassName_, __func__, local_.ep.protocol);
+    HCCL_INFO(
+        "[%s::%s] local devPhyId[%u], remote devPhyId[%u], serverPort[%u], localProtocol[%d]", channelClassName_,
+        __func__, local_.ep.loc.device.devPhyId, remote_.ep.loc.device.devPhyId, local_.serverPort, local_.ep.protocol);
 
     CHK_RET(DecideSocketRole());
 
@@ -181,12 +214,10 @@ HcclResult Channel::DecideSocketRole()
     } else if (channelDesc_.role == HCOMM_SOCKET_ROLE_CLIENT) {
         local_.isSocketServer = false;
     } else if (traits_.socketBuildMode == SocketBuildMode::LISTEN_AND_BORROW) {
-        // 仅 LISTEN_AND_BORROW 的 RESERVED 按地址/rank 推导，保证监听与数据 socket 角色同源
-        Hccl::LinkData linkData = BuildDefaultLinkData();
-        CHK_RET(EndpointDescPairToLinkData(local_.ep, remote_.ep, linkData));
-        local_.isSocketServer = linkData.GetLocalAddr() < linkData.GetRemoteAddr()
-                                || (linkData.GetLocalAddr() == linkData.GetRemoteAddr()
-                                    && linkData.GetLocalRankId() < linkData.GetRemoteRankId());
+        // 仅 LISTEN_AND_BORROW 的 RESERVED 按控制面地址/设备号推导，与 BuildSocket 组装的控制链同源
+        local_.isSocketServer = local_.ctrlPlaneAddr < remote_.ctrlPlaneAddr
+                                || (local_.ctrlPlaneAddr == remote_.ctrlPlaneAddr
+                                    && local_.ep.loc.device.devPhyId < remote_.ep.loc.device.devPhyId);
         HCCL_INFO(
             "[%s::%s] role is RESERVED, derive isSocketServer[%d] by addr/rank.", channelClassName_, __func__,
             local_.isSocketServer);
@@ -226,17 +257,71 @@ HcclResult Channel::CollectLocalRmaBuffers(std::vector<Hccl::LocalRmaBuffer*>& b
     return HCCL_SUCCESS;
 }
 
-HcclResult Channel::GetEndpointIp(const EndpointDesc& ep, Hccl::IpAddress& ip)
+HcclResult Channel::GetLocalCtrlPlaneAddr(Hccl::IpAddress& ip)
+{
+    if (traits_.ipMode == EndpointIpMode::FROM_COMM_ADDR) {
+        ServerSocketContext* serverSocketContext
+            = (local_.epPtr != nullptr) ? local_.epPtr->GetServerSocketContext() : nullptr;
+        if (serverSocketContext != nullptr) {
+            CommAddr commAddr{};
+            if (serverSocketContext->GetCommAddr(commAddr) == HCCL_SUCCESS && commAddr.type != COMM_ADDR_TYPE_ID
+                && commAddr.type != COMM_ADDR_TYPE_RESERVED) {
+                HCCL_INFO(
+                    "[%s::%s] local ip from serverSocketContext commAddr, type[%s]", channelClassName_, __func__,
+                    CommAddrTypeToStr(commAddr.type));
+                return CommAddrToIpAddress(commAddr, ip);
+            }
+        }
+    }
+    // 未获取到控制面地址时，回退到使用数据面地址作为本端控制面IP
+    CommAddress addr{};
+    CHK_RET(GetDataPlaneAddr(local_.ep, addr));
+    if (addr.GetType() == COMM_ADDR_TYPE_GID) {
+        HCCL_ERROR(
+            "[%s::%s] local data plane address is GID, cannot be used as control plane IP.", channelClassName_,
+            __func__);
+        return HCCL_E_NOT_SUPPORT;
+    }
+    ip = std::get<Hccl::IpAddress>(addr.Get());
+    return HCCL_SUCCESS;
+}
+
+HcclResult Channel::GetRemoteCtrlPlaneAddr(Hccl::IpAddress& ip)
+{
+    if (channelDesc_.remoteCtrlPlaneAddr.type == COMM_ADDR_TYPE_RESERVED) {
+        HCCL_ERROR(
+            "[%s::%s] remoteCtrlPlaneAddr type is RESERVED, desc not normalized by creation side.", channelClassName_,
+            __func__);
+        return HCCL_E_PARA;
+    }
+    if (channelDesc_.remoteCtrlPlaneAddr.type == COMM_ADDR_TYPE_ID) {
+        if (traits_.ipMode == EndpointIpMode::FROM_VNIC) {
+            return GetFirstIpByPhyId(remote_.ep.loc.device.devPhyId, remote_.ep.loc.device.superDevId, ip);
+        }
+        return HCCL_SUCCESS;
+    }
+    return CommAddrToIpAddress(channelDesc_.remoteCtrlPlaneAddr, ip);
+}
+
+HcclResult Channel::GetDataPlaneAddr(const EndpointDesc& ep, CommAddress& addr)
 {
     switch (traits_.ipMode) {
-        case EndpointIpMode::FROM_VNIC:
-            return GetFirstIpByPhyId(ep.loc.device.devPhyId, ep.loc.device.superDevId, ip);
+        case EndpointIpMode::FROM_VNIC: { // 仅A2/A3
+            Hccl::IpAddress ip{};
+            CHK_RET(GetFirstIpByPhyId(ep.loc.device.devPhyId, ep.loc.device.superDevId, ip));
+            if (addr.GetType() == COMM_ADDR_TYPE_GID) {
+                HCCL_ERROR("[%s::%s] data plane address is GID, cannot set IP.", channelClassName_, __func__);
+                return HCCL_E_PARA;
+            }
+            std::get<Hccl::IpAddress>(addr.Get()) = ip;
+            return HCCL_SUCCESS;
+        }
         case EndpointIpMode::FROM_COMM_ADDR:
             // COMM_ADDR_TYPE_ID/RESERVED 为拓扑标识（如 PCIE 点位）而非 IP，建链不依赖 IP，跳过解析
             if (ep.commAddr.type == COMM_ADDR_TYPE_ID || ep.commAddr.type == COMM_ADDR_TYPE_RESERVED) {
                 return HCCL_SUCCESS;
             }
-            return CommAddrToIpAddress(ep.commAddr, ip);
+            return CommAddrToCommAddress(ep.commAddr, addr);
         default:
             return HCCL_SUCCESS;
     }
@@ -278,7 +363,7 @@ HcclResult Channel::BuildSocket()
     HCCL_INFO("[%s::%s] socket ptr is NULL, rebuildSocket", channelClassName_, __func__);
 
     Hccl::LinkData linkData = BuildDefaultLinkData();
-    CHK_RET(EndpointDescPairToLinkData(local_.ep, remote_.ep, linkData));
+    CHK_RET(CtrlPlaneAddrToLinkData(local_, remote_, linkData));
     HCCL_INFO("[%s::%s] built linkData: %s", channelClassName_, __func__, linkData.Describe().c_str());
     std::string socketTag
         = (channelDesc_.channelName != nullptr) ? std::string(channelDesc_.channelName) : "AUTOMATIC_SOCKET_TAG";
@@ -419,32 +504,23 @@ void Channel::PutSocketIfNeeded()
 }
 
 ChannelStatus Channel::TransportStatusToChannelStatus(
-    Hccl::TransportStatus ts, const EndpointDesc& localEp, const HcommChannelDesc& channelDesc)
+    Hccl::TransportStatus ts, [[maybe_unused]] const EndpointDesc& localEp, const HcommChannelDesc& channelDesc)
 {
     const EndpointDesc& remoteEp = channelDesc.remoteEndpoint;
 
     if (ts != lastTransportStatus_) {
         lastTransportStatus_ = ts;
         if ((Hccl::GetPlfDebugConfigValue() & PLF_CHANNEL) != 0) {
-            Hccl::IpAddress localAddr{};
-            std::string localEid = "invalid";
-            if (CommAddrToIpAddress(localEp.commAddr, localAddr) == HCCL_SUCCESS) {
-                localEid = localAddr.Describe();
-            }
-
-            Hccl::IpAddress remoteAddr{};
-            std::string remoteEid = "invalid";
-            if (CommAddrToIpAddress(remoteEp.commAddr, remoteAddr) == HCCL_SUCCESS) {
-                remoteEid = remoteAddr.Describe();
-            }
-
             const char* socketTag = channelDesc.channelName != nullptr ? channelDesc.channelName : "anonymous";
 
             PLF_CONFIG_INFO(
-                PLF_CHANNEL, "[%s::%s] status[%d], protocol[%s], localEid[%s], remoteEid[%s], socketTag[%s].",
-                channelClassName_, __func__, static_cast<int>(ts),
-                GetEnumToString(GetCommProtocolStrMap(), remoteEp.protocol).c_str(), localEid.c_str(),
-                remoteEid.c_str(), socketTag);
+                PLF_CHANNEL, "[%s::%s] ctrlPlaneAddr, local[%s], remote[%s]; dataPlaneAddr, local[%s], remote[%s]",
+                channelClassName_, __func__, local_.ctrlPlaneAddr.GetIpStr().c_str(),
+                remote_.ctrlPlaneAddr.GetIpStr().c_str(), local_.dataPlaneAddr.Describe().c_str(),
+                remote_.dataPlaneAddr.Describe().c_str());
+            PLF_CONFIG_INFO(
+                PLF_CHANNEL, "[%s::%s] status[%d], protocol[%s], socketTag[%s].", channelClassName_, __func__,
+                static_cast<int>(ts), GetEnumToString(GetCommProtocolStrMap(), remoteEp.protocol).c_str(), socketTag);
         }
     }
     switch (ts) {

@@ -20,6 +20,7 @@ namespace hcomm {
 
 HostServerSocketContext::HostServerSocketContext(Hccl::ConnectProtoType protoType, const CommAddr& commAddr)
     : protoType_(protoType),
+      locType_(ENDPOINT_LOC_TYPE_HOST),
       commAddr_(commAddr)
 {}
 

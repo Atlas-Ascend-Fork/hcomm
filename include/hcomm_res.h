@@ -18,7 +18,24 @@
 extern "C" {
 #endif // __cplusplus
 
+typedef void* HcommEndpointConfig;
+
+typedef enum {
+    HCOMM_ENDPOINT_CONFIG_TYPE_INVALID = -1,
+    HCOMM_ENDPOINT_CONFIG_TYPE_CTRL_PLANE_IP = 0,
+} HcommEndpointConfigType;
+
+extern HcommResult HcommEndpointConfigCreate(HcommEndpointConfig* config);
+
+extern HcommResult HcommEndpointConfigDestroy(HcommEndpointConfig config);
+
+extern HcommResult
+HcommEndpointConfigSet(HcommEndpointConfig config, HcommEndpointConfigType type, uint32_t infoLen, const void* info);
+
 extern HcommResult HcommEndpointCreate(const EndpointDesc* endpoint, EndpointHandle* endpointHandle);
+
+extern HcommResult
+HcommEndpointCreateWithConfig(const EndpointDesc* endpoint, HcommEndpointConfig config, EndpointHandle* endpointHandle);
 
 extern HcommResult HcommEndpointDestroy(EndpointHandle endpointHandle);
 

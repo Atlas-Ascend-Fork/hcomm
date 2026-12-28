@@ -21,6 +21,8 @@
 #include "rdma_handle_manager.h"
 #include "mgr/endpoint_ctx_mgr.h"
 #include "common/orion_adpt_utils_pub.h"
+#include "common/comm_address_utils_pub.h"
+#include "common/comm_address.h"
 
 namespace hcomm {
 
@@ -104,7 +106,7 @@ HcclResult UrmaEndpoint::ReleaseCache()
     return HCCL_SUCCESS;
 }
 
-HcclResult UrmaEndpoint::Init()
+HcclResult UrmaEndpoint::Init(const HcommEndpointConfigData* cfg)
 {
     HCCL_INFO("[%s] localEndpoint protocol[%d]", __func__, endpointDesc_.protocol);
 
@@ -118,16 +120,12 @@ HcclResult UrmaEndpoint::Init()
     CHK_RET(CheckDevTypeSupport(
         {DevType::DEV_TYPE_950, DevType::DEV_TYPE_960}, endpointDesc_.protocol, endpointDesc_.loc.locType));
 
-    Hccl::IpAddress ipAddr{};
-    HcclResult ret = CommAddrToIpAddress(endpointDesc_.commAddr, ipAddr);
-    if (ret != HCCL_SUCCESS) {
-        HCCL_ERROR("call CommAddrToIpAddress failed");
-        return ret;
-    }
+    CommAddress addrKey{};
+    CHK_RET(CommAddrToCommAddress(endpointDesc_.commAddr, addrKey));
 
     u32 devPhyId;
     s32 deviceLogicId;
-    ret = hrtGetDevice(&deviceLogicId);
+    HcclResult ret = hrtGetDevice(&deviceLogicId);
     if (ret != HCCL_SUCCESS) {
         HCCL_ERROR("call hrtGetDevice failed, deviceLogicId[%d]", deviceLogicId);
         return ret;
@@ -147,15 +145,15 @@ HcclResult UrmaEndpoint::Init()
         endpointDesc_.loc.device.devPhyId = devPhyId;
     }
 
-    EndpointCtxKey ctxKey{devPhyId, COMM_PROTOCOL_UB_CTP, endpointDesc_.loc.locType, ipAddr};
+    EndpointCtxKey ctxKey{devPhyId, COMM_PROTOCOL_UB_CTP, endpointDesc_.loc.locType, addrKey};
     CHK_RET(GetEndpointCtxMgr(ctxKey.devPhyId).Acquire(ctxKey, false, endpointCtx_));
     CHK_PTR_NULL(endpointCtx_);
     ctxHandle_ = endpointCtx_->ctxHandle;
     HCCL_INFO(
-        "%s success, devPhyId[%u], ipAddr[%s], ctxHandle[%p]", __func__, devPhyId, ipAddr.Describe().c_str(),
+        "%s success, devPhyId[%u], addrKey[%s], ctxHandle[%p]", __func__, devPhyId, addrKey.Describe().c_str(),
         ctxHandle_);
 
-    MemMgrCacheKey key{devPhyId, COMM_PROTOCOL_UB_CTP, ipAddr, LocTypeToPortType(endpointDesc_.loc.locType)};
+    MemMgrCacheKey key{devPhyId, COMM_PROTOCOL_UB_CTP, addrKey, LocTypeToPortType(endpointDesc_.loc.locType)};
     auto createMgr = [this]() {
         return std::make_shared<UbRegedMemMgr>(ctxHandle_);
     };
@@ -166,10 +164,12 @@ HcclResult UrmaEndpoint::Init()
         return ret;
     }
 
-    // ServerSocketContext：以修正后的 devPhyId/locType 构造，commAddr 供方法内转换 IpAddress 使用
+    CommAddr serverSocketAddr = endpointDesc_.commAddr;
+    if (cfg != nullptr && cfg->ctrlPlaneAddr.type != COMM_ADDR_TYPE_RESERVED) {
+        serverSocketAddr = cfg->ctrlPlaneAddr;
+    }
     serverSocketContext_.emplace(
-        Hccl::ConnectProtoType::UB, endpointDesc_.loc.device.devPhyId, endpointDesc_.loc.locType,
-        endpointDesc_.commAddr);
+        Hccl::ConnectProtoType::UB, endpointDesc_.loc.device.devPhyId, endpointDesc_.loc.locType, serverSocketAddr);
 
     // ccu模式专用的资源分配器
     ccuChannelCtxPool_.reset(new (std::nothrow) CcuChannelCtxPool(deviceLogicId));

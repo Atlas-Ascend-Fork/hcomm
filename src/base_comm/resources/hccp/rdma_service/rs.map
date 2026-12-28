@@ -129,6 +129,7 @@ global:
     RsRdevGetPortStatus;
     RsRdevInit;
     RsRdevInitWithBackup;
+    RsRdevInitV3;
     RsRecvWrlist;
     RsRegisterMr;
     RsRemapMr;

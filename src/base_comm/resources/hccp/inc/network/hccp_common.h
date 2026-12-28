@@ -57,6 +57,7 @@ enum WhiteListStatus {
 #define RA_QP_CREATE_WITH_ATTR_RESERVED 32
 #define CQE_ERR_INFO_MAX_NUM 128
 #define HCCP_GID_RAW_LEN 16U
+#define HCCP_HCA_NAME_MAX_LEN 64U
 #define REMAP_MR_MAX_NUM 128U
 
 /**
@@ -140,12 +141,36 @@ struct rdev {
     union HccpIpAddr localIp;
 };
 
+/**
+ * @ingroup libinit
+ * rdev init info type of RdevInitInfo
+ */
+enum RdevInitType {
+    RDEV_INIT_TYPE_RDEV_INFO = 0, /**< init by rdev info(ip semantic), union rdevInfo */
+    RDEV_INIT_TYPE_GID_INFO = 1,  /**< init by gid info(device name + gid index), union gidInfo */
+};
+
+/**
+ * @ingroup libinit
+ * gid info of RdevInitInfo when initType is RDEV_INIT_TYPE_GID_INFO
+ */
+struct RdevInitGidInfo {
+    unsigned int phyId;               /**< physical device id */
+    unsigned int gidIdx;              /**< gid index */
+    char name[HCCP_HCA_NAME_MAX_LEN]; /**< hca device name, matched with ibv_get_device_name result exactly */
+};
+
 struct RdevInitInfo {
     int mode;
     unsigned int notifyType;
     bool enabled910aLite;    /**< true will enable 910A lite, invalid if enabled_2mb_lite is false; default is false */
     bool disabledLiteThread; /**< true will not start lite thread, flag invalid if enabled_910a/2mb_lite is false */
     bool enabled2mbLite;     /**< true will enable 2MB lite(include 910A & 910B), default is false */
+    enum RdevInitType initType; /**< rdev info type, see RdevInitType */
+    union {
+        struct rdev rdevInfo;           /**< ip semantic, valid when initType is RDEV_INIT_TYPE_RDEV_INFO */
+        struct RdevInitGidInfo gidInfo; /**< gid semantic, valid when initType is RDEV_INIT_TYPE_GID_INFO */
+    };
 };
 
 struct SocketInitInfoT {

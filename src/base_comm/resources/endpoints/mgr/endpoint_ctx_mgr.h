@@ -16,6 +16,7 @@
 #include <unordered_map>
 #include "port.h"
 #include "hcomm_res_defs.h"
+#include "comm_address.h"
 #include "rdma_handle_manager.h"
 
 namespace hcomm {
@@ -27,10 +28,10 @@ struct EndpointCtxKey {
     u32 devPhyId{0};
     CommProtocol protocol{COMM_PROTOCOL_RESERVED};
     EndpointLocType locType{ENDPOINT_LOC_TYPE_RESERVED};
-    Hccl::IpAddress ip{}; // HOST 侧为原始 IP；DEVICE 侧 UB 为 EID 地址；UBOE 入参为原始 IPv4、缓存键为转换后 EID
+    CommAddress addr{};
     bool operator==(const EndpointCtxKey& o) const
     {
-        return devPhyId == o.devPhyId && protocol == o.protocol && locType == o.locType && ip == o.ip;
+        return devPhyId == o.devPhyId && protocol == o.protocol && locType == o.locType && addr == o.addr;
     }
 };
 
@@ -41,7 +42,7 @@ struct EndpointCtxKeyHash {
             std::hash<u32>{}(k.devPhyId),
             std::hash<int>{}(static_cast<int>(k.protocol)),
             std::hash<int>{}(static_cast<int>(k.locType)),
-            std::hash<Hccl::IpAddress>{}(k.ip),
+            CommAddressHash{}(k.addr),
         });
     }
 };
@@ -68,13 +69,7 @@ public:
     EndpointCtxMgr(const EndpointCtxMgr&) = delete;
     EndpointCtxMgr& operator=(const EndpointCtxMgr&) = delete;
 
-    // --- EndpointCtx 去重（RdmaHandleManager 调用收口于此）---
-    // 统一获取入口，按 key.locType 分支（key 内含 locType，与去重 key 同源）：
-    // - ENDPOINT_LOC_TYPE_HOST：走 RdmaHandleManager::GetByAddr（PortDeploymentType 固定 HOST_NET），
-    //   承载迁移前 cpu_roce/cpu_urma 语义（cpu_urma 为 RDMA→RDMA 链路的 UB PEER 模式）
-    // - ENDPOINT_LOC_TYPE_DEVICE：走 RdmaHandleManager::GetByIp(devPhyId, key.ip)（HDC 模式），
-    //   承载迁移前 urma/ub_rtp 语义；isUboeIp=true 表示 key.ip 为 UBOE 原始 IPv4，
-    //   先 UboeIpv4ToEid 转换为 EID 再查（转换后 EID 进缓存键，与 rdmaHandleMap 键同构）
+    // 获取EndpointCtx，内部去重
     HcclResult Acquire(const EndpointCtxKey& key, bool isUboeIp, std::shared_ptr<EndpointCtx>& endpointCtx);
 
     // 调用方须先释放（reset）自身持有的 EndpointCtx 引用再调用——use_count 判定依赖此前提；

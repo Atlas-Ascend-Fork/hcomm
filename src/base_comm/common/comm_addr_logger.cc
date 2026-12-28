@@ -10,6 +10,7 @@
 
 #include "common/comm_addr_logger_pub.h"
 #include "log.h"
+#include "orion_adpt_utils.h"
 #include <arpa/inet.h>
 #include <array>
 #include <securec.h>
@@ -117,8 +118,8 @@ namespace logger {
     {
         std::string addrStr = ToString(commAddr);
         HCCL_INFO(
-            "[%s] channelDescs[%u] %s commAddr: type[%d], addr[%s]", __func__, idx, endpointName, commAddr.type,
-            addrStr.c_str());
+            "[%s] channelDescs[%u] %s commAddr: type[%s], addr[%s]", __func__, idx, endpointName,
+            CommAddrTypeToStr(commAddr.type), addrStr.c_str());
     }
 
 } // namespace logger

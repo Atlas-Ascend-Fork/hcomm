@@ -18,6 +18,8 @@
 #include "base_comm_node_accessors.h"
 #include "hccl_mem_defs.h"
 #include "common/orion_adpt_utils_pub.h"
+#include "common/comm_address_utils_pub.h"
+#include "common/comm_address.h"
 
 namespace hcomm {
 UbMemEndpoint::UbMemEndpoint(const EndpointDesc& endpointDesc) : Endpoint(endpointDesc) {}
@@ -50,13 +52,13 @@ HcclResult UbMemEndpoint::ReleaseCache()
     return HCCL_SUCCESS;
 }
 
-HcclResult UbMemEndpoint::Init()
+HcclResult UbMemEndpoint::Init(const HcommEndpointConfigData* cfg)
 {
     CHK_RET(CheckDevTypeSupport(
         {DevType::DEV_TYPE_950, DevType::DEV_TYPE_960}, endpointDesc_.protocol, endpointDesc_.loc.locType));
 
-    Hccl::IpAddress ipAddr{};
-    CHK_RET(CommAddrToIpAddress(endpointDesc_.commAddr, ipAddr));
+    CommAddress addrKey{};
+    CHK_RET(CommAddrToCommAddress(endpointDesc_.commAddr, addrKey));
 
     s32 devId = 0;
     CHK_RET(hrtGetDevice(&devId));
@@ -73,15 +75,17 @@ HcclResult UbMemEndpoint::Init()
         endpointDesc_.loc.device.devPhyId = devPhyId;
     }
 
-    MemMgrCacheKey key{devPhyId, COMM_PROTOCOL_UB_MEM, ipAddr, LocTypeToPortType(endpointDesc_.loc.locType)};
+    MemMgrCacheKey key{devPhyId, COMM_PROTOCOL_UB_MEM, addrKey, LocTypeToPortType(endpointDesc_.loc.locType)};
     auto createMgr = [sId = serverId_]() {
         return std::make_shared<UbMemRegedMemMgr>(sId);
     };
     CHK_RET(AttachCache(key, createMgr));
 
-    // ServerSocketContext：参照 UrmaEndpoint，以 devPhyId/locType/commAddr 构造，供 HcommEndpointStartListen 真实监听
-    serverSocketContext_.emplace(
-        Hccl::ConnectProtoType::UB, devPhyId, endpointDesc_.loc.locType, endpointDesc_.commAddr);
+    CommAddr serverSocketAddr = endpointDesc_.commAddr;
+    if (cfg != nullptr && cfg->ctrlPlaneAddr.type != COMM_ADDR_TYPE_RESERVED) {
+        serverSocketAddr = cfg->ctrlPlaneAddr;
+    }
+    serverSocketContext_.emplace(Hccl::ConnectProtoType::UB, devPhyId, endpointDesc_.loc.locType, serverSocketAddr);
 
     return HcclResult::HCCL_SUCCESS;
 }
