@@ -174,8 +174,8 @@ HcclResult TransportMem::SendLocalMemDesc(const RmaMemDescs& localMemDescs)
 
 HcclResult TransportMem::ReceiveRemoteMemDesc(RmaMemDescs& remoteMemDescs, u32& actualNumOfRemote)
 {
+    u32 capacityOfRemoteMemDescs = remoteMemDescs.arrayLength;
     HcclResult ret = dataSocket_->Recv(&actualNumOfRemote, sizeof(u32));
-    remoteMemDescs.arrayLength = actualNumOfRemote;
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
         HCCL_ERROR(
@@ -184,6 +184,14 @@ HcclResult TransportMem::ReceiveRemoteMemDesc(RmaMemDescs& remoteMemDescs, u32& 
             HCCL_ERROR_CODE(ret), localRankId_, ret),
         ret);
     HCCL_DEBUG("receive actualNumOfRemote:%u", actualNumOfRemote);
+    CHK_PRT_RET(
+        actualNumOfRemote > capacityOfRemoteMemDescs,
+        HCCL_ERROR(
+            "[TransportMem][ReceiveRemoteMemDesc]localRank[%u] receive actualNumOfRemote[%u] exceeds "
+            "remoteMemDescs capacity[%u], connection may be corrupted",
+            localRankId_, actualNumOfRemote, capacityOfRemoteMemDescs),
+        HCCL_E_INTERNAL);
+    remoteMemDescs.arrayLength = actualNumOfRemote;
     if (actualNumOfRemote == 0) {
         HCCL_INFO("actualNumOfRemote[%u], no need to receive data", actualNumOfRemote);
     } else {
