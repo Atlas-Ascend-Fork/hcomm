@@ -147,9 +147,6 @@ TEST_F(HcclIndependentOpEngineTest, Ut_HcclThreadExportToCommEngine_When_Param_I
     // 需要转换的thread为0
     ret = HcclThreadExportToCommEngine(comm, 0, threads, CommEngine::COMM_ENGINE_CPU, exportedThreads);
     EXPECT_EQ(ret, HCCL_E_PARA);
-    // 需要转换的thread超过40
-    ret = HcclThreadExportToCommEngine(comm, 41, threads, CommEngine::COMM_ENGINE_CPU, exportedThreads);
-    EXPECT_EQ(ret, HCCL_E_PARA);
 
     // 需要导入的地址为空
     ret = HcclThreadExportToCommEngine(comm, 1, nullptr, CommEngine::COMM_ENGINE_CPU, exportedThreads);

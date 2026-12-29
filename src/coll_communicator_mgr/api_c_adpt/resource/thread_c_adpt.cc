@@ -33,7 +33,6 @@
 #include "dfx/res_pub.h"
 #include "common/dev_type_utils_pub.h"
 using namespace hccl;
-constexpr u32 MAX_EXPORT_THREAD_NUM = 40U;
 static const std::unordered_set<HcclDedicatedThreadType> ORDER_LAUNCH_TYPES = {
     HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_OPBASE,
     HCCL_DED_THREAD_TYPE_AICPU_ORDER_LAUNCH_ACLGRAPH,
@@ -488,8 +487,8 @@ HcclResult HcclThreadExportToCommEngine(
             "[%s] commEngine[%s] is invalid", __func__,
             GetEnumToString(GetCommEngineStatusStrMap(), dstCommEngine).c_str()),
         HCCL_E_PARA);
-    if (threadNum == 0 || threadNum > MAX_EXPORT_THREAD_NUM) {
-        HCCL_ERROR("[%s] threadNum[%u] is 0 or greater than %u", __func__, threadNum, MAX_EXPORT_THREAD_NUM);
+    if (threadNum == 0) {
+        HCCL_ERROR("[%s] threadNum[%u] is 0", __func__, threadNum);
         return HCCL_E_PARA;
     }
 

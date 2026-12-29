@@ -43,7 +43,7 @@ HcclResult HcclChannelAcquireWithConfig(HcclComm comm, CommEngine engine,
 | comm | 输入 | 通信域句柄。<br>HcclComm类型的定义如下：<br>typedef void *HcclComm; |
 | engine | 输入 | 通信引擎类型。<br>CommEngine类型的定义请参见[CommEngine](../../datatype_definition/CommEngine.md)。 |
 | channelDescs | 输入 | 通信通道描述列表，列表长度为channelNum。<br>HcclChannelDesc类型的定义请参见[HcclChannelDesc](../../datatype_definition/HcclChannelDesc.md)。<br>**必须使用[HcclChannelDescInit](HcclChannelDescInit.md)进行初始化。** |
-| channelNum | 输入 | 通信通道数量，取值范围为(0, 1024 * 1024]。 |
+| channelNum | 输入 | 通信通道数量，取值必须大于0。 |
 | config | 输入 | Channel配置对象指针，可为nullptr（等价于[HcclChannelAcquire](HcclChannelAcquire.md)）。<br>HcclChannelConfig类型的定义请参见[HcclChannelConfig](../../datatype_definition/HcclChannelConfig.md)。<br>通过[HcclChannelConfigCreate](HcclChannelConfigCreate.md)创建。 |
 | channels | 输出 | 通信通道句柄列表，列表长度为channelNum。 |
 

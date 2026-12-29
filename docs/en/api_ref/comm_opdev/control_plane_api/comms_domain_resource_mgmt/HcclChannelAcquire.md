@@ -39,7 +39,7 @@ HcclResult HcclChannelAcquire(HcclComm comm, CommEngine engine, const HcclChanne
 | comm | Input | Communicator handle.<br>The HcclComm type is defined as follows:<br>typedef void *HcclComm; |
 | engine | Input | Communication engine type.<br>For the definition of the CommEngine type, see [CommEngine](../../datatype_definition/CommEngine.md). |
 | channelDescs | Input | Communication channel description list. The list length is **channelNum**.<br>For the definition of the HcclChannelDesc type, see [HcclChannelDesc](../../datatype_definition/HcclChannelDesc.md). The list is obtained by calling [HcclRankGraphGetLinks](../topo_info_query/HcclRankGraphGetLinks.md) to obtain link information and then filling it in. |
-| channelNum | Input | Number of communication channels. The value range of **channelNum** is (0, 1024 * 1024]. |
+| channelNum | Input | Number of communication channels. The value must be greater than 0. |
 | channels | Output | Communication channel handle list. The length of the communication channel handle list is **channelNum**. |
 
 ## Return Value

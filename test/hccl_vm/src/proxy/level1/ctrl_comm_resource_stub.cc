@@ -62,7 +62,6 @@ static void TryLaunchAicpuDevProcForRank(int32_t rankId, uint32_t deviceKey)
     HCCL_VM_INFO("device process for rankId[{}] launched, pid={}", rankId, procMgr.GetPid());
 }
 
-constexpr uint32_t MAX_CHANNEL_NUM = 1024 * 1024;
 constexpr uint64_t CCU_DEFAULT_NOTIFY_NUM = 8;
 
 // 单线程 Notify 受理上限对齐真实 hcomm：coll_communicator_mgr/api_c_adpt/resource/thread_c_adpt.cc
@@ -1135,12 +1134,12 @@ HcclThreadResGetInfo(HcclComm comm, ThreadHandle thread, ThreadResType resType, 
  * 根据传入的HcclChannelDesc数组，检查通信域中是否已存在匹配的通道
  * （commId + engine + remoteRankId + channelProtocol），若存在则复用，否则新建。
  * 对于CCU引擎，notifyNum固定为8，不支持外部配置。
- * channelNum的取值范围为(0, 1024 * 1024]。
+ * channelNum的取值必须大于0。
  *
  * @param comm 输入：通信域句柄。
  * @param engine 输入：通信引擎类型。
  * @param channelDescs 输入：通道描述数组，由HcclChannelDescInit初始化。
- * @param channelNum 输入：通道数量，取值范围(0, 1024 * 1024]。
+ * @param channelNum 输入：通道数量，取值必须大于0。
  * @param channels 输出：返回的通道句柄数组，需传入channelNum大小。
  *
  * @return HcclResult 接口成功返回HCCL_SUCCESS，其他失败。
@@ -1157,8 +1156,8 @@ HcclResult HcclChannelAcquire(
         return HCCL_E_PTR;
     }
 
-    if (channelNum == 0 || channelNum > MAX_CHANNEL_NUM) {
-        HCCL_VM_ERROR("channelNum {:d} out of range (0, {:d}]", channelNum, MAX_CHANNEL_NUM);
+    if (channelNum == 0) {
+        HCCL_VM_ERROR("channelNum {:d} is 0", channelNum);
         return HCCL_E_PARA;
     }
 
@@ -1273,13 +1272,13 @@ HcclResult HcclChannelAcquire(
  * @param comm 输入：通信域句柄。
  * @param engine 输入：通信引擎类型。
  * @param channelDescs 输入：通道描述数组，由HcclChannelDescInit初始化。
- * @param channelNum 输入：通道数量，取值范围(0, 1024 * 1024]。
+ * @param channelNum 输入：通道数量，取值必须大于0。
  * @param channels 输出：查询结果句柄数组，需传入channelNum大小；不存在的通道置0。
  *
  * @return HcclResult 接口成功返回HCCL_SUCCESS，其他失败。
  * @retval HCCL_SUCCESS 查询成功
  * @retval HCCL_E_PTR comm、channelDescs或channels指针为空
- * @retval HCCL_E_PARA channelNum为0或超过上限
+ * @retval HCCL_E_PARA channelNum为0
  * @retval HCCL_E_INTERNAL 通信域不存在
  */
 HcclResult HcclChannelQuery(
@@ -1290,8 +1289,8 @@ HcclResult HcclChannelQuery(
         return HCCL_E_PTR;
     }
 
-    if (channelNum == 0 || channelNum > MAX_CHANNEL_NUM) {
-        HCCL_VM_ERROR("channelNum {:d} out of range (0, {:d}]", channelNum, MAX_CHANNEL_NUM);
+    if (channelNum == 0) {
+        HCCL_VM_ERROR("channelNum {:d} is 0", channelNum);
         return HCCL_E_PARA;
     }
 

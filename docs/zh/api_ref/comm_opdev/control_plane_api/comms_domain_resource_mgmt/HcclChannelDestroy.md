@@ -34,7 +34,7 @@ HcclResult HcclChannelDestroy(HcclComm comm, const ChannelHandle* channels, uint
 | --- | --- | --- |
 | comm | 输入 | 通信域句柄。<br>HcclComm类型的定义如下：<br>typedef void *HcclComm; |
 | channels | 输入 | 待销毁的通信通道句柄列表，列表长度为channelNum，句柄需为[HcclChannelAcquire](HcclChannelAcquire.md)返回的有效句柄。 |
-| channelNum | 输入 | 通信通道数量，channelNum的取值范围为(0, 1024 * 1024]。 |
+| channelNum | 输入 | 通信通道数量，取值必须大于0。 |
 
 ## 返回值
 

@@ -1095,23 +1095,6 @@ TEST_F(HcclChannelDescTest, Ut_HcclChannelQuery_When_CollCommNull_Expect_E_PTR)
     EXPECT_EQ(HcclChannelQuery(comm, CommEngine::COMM_ENGINE_CCU, channelDesc.data(), 1, channels.data()), HCCL_E_PTR);
 }
 
-// 适配层: channelNum 超过上限(1024*1024)时返回 E_PARA
-TEST_F(HcclChannelDescTest, Ut_HcclChannelQuery_When_NumExceedsMax_Expect_E_PARA)
-{
-    std::vector<HcclChannelDesc> channelDesc(1);
-    std::vector<ChannelHandle> channels(1);
-    GetChannelDesc(channelDesc);
-    EXPECT_EQ(
-        HcclChannelQuery(comm, CommEngine::COMM_ENGINE_CCU, channelDesc.data(), 1024 * 1024 + 1, channels.data()),
-        HCCL_E_PARA);
-}
-
-TEST_F(HcclChannelDescTest, Ut_HcclChannelDestroy_When_NumExceedsMax_Expect_E_PARA)
-{
-    ChannelHandle channels[1] = {g_testChannel};
-    EXPECT_EQ(HcclChannelDestroy(comm, channels, 1024 * 1024 + 1), HCCL_E_PARA);
-}
-
 // 适配层: channelDesc 的 magicWord 非法时, ProcessHcclResPackReq 失败并透传 E_PARA
 TEST_F(HcclChannelDescTest, Ut_HcclChannelQuery_When_DescMagicWordInvalid_Expect_E_PARA)
 {

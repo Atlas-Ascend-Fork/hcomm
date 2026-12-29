@@ -36,7 +36,7 @@ HcclResult HcclChannelDestroy(HcclComm comm, const ChannelHandle* channels, uint
 | --- | --- | --- |
 | comm | Input | Communicator handle.<br>The HcclComm type is defined as follows:<br>typedef void *HcclComm; |
 | channels | Input | List of communication channel handles to be destroyed. The list length is **channelNum**. The handles must be valid handles returned by [HcclChannelAcquire](HcclChannelAcquire.md). |
-| channelNum | Input | Number of communication channels. The value range of **channelNum** is (0, 1024 * 1024]. |
+| channelNum | Input | Number of communication channels. The value must be greater than 0. |
 
 ## Return Value
 

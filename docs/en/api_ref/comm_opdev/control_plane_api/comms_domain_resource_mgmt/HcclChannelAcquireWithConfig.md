@@ -45,7 +45,7 @@ HcclResult HcclChannelAcquireWithConfig(HcclComm comm, CommEngine engine,
 | comm | Input | Communicator handle.<br>The HcclComm type is defined as follows:<br>typedef void *HcclComm; |
 | engine | Input | Communication engine type.<br>For the definition of the CommEngine type, see [CommEngine](../../datatype_definition/CommEngine.md). |
 | channelDescs | Input | Communication channel description list, with a list length of **channelNum**.<br>For the definition of the HcclChannelDesc type, see [HcclChannelDesc](../../datatype_definition/HcclChannelDesc.md).<br>**[HcclChannelDescInit](HcclChannelDescInit.md) must be used for initialization.** |
-| channelNum | Input | Number of communication channels, with a value range of (0, 1024 * 1024]. |
+| channelNum | Input | Number of communication channels. The value must be greater than 0. |
 | config | Input | Pointer to the channel configuration object, which can be **nullptr** (equivalent to [HcclChannelAcquire](HcclChannelAcquire.md)).<br>For the definition of the HcclChannelConfig type, see [HcclChannelConfig](../../datatype_definition/HcclChannelConfig.md).<br>It is created with [HcclChannelConfigCreate](HcclChannelConfigCreate.md). |
 | channels | Output | Communication channel handle list, with a list length of **channelNum**. |
 

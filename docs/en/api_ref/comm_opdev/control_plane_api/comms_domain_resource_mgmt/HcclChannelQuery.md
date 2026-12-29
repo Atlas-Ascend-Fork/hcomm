@@ -37,7 +37,7 @@ HcclResult HcclChannelQuery(HcclComm comm, CommEngine engine, const HcclChannelD
 | comm | Input | Communicator handle.<br>The HcclComm type is defined as follows:<br>typedef void *HcclComm; |
 | engine | Input | Communication engine type.<br>For the definition of the CommEngine type, see [CommEngine](../../datatype_definition/CommEngine.md). |
 | channelDescs | Input | List of communication channel descriptions, with a length of **channelNum**. It must be initialized using [HcclChannelDescInit](HcclChannelDescInit.md).<br>For the definition of the HcclChannelDesc type, see [HcclChannelDesc](../../datatype_definition/HcclChannelDesc.md). |
-| channelNum | Input | Number of communication channels. The value range of **channelNum** is (0, 1024 * 1024]. |
+| channelNum | Input | Number of communication channels. The value must be greater than 0. |
 | channels | Output | List of query result handles, with a length of **channelNum**. If a channel already exists, the corresponding handle is returned; otherwise, **0** (a null handle) is returned. |
 
 ## Return Value

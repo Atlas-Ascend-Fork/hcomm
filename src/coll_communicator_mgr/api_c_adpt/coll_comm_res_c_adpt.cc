@@ -593,8 +593,6 @@ bool CheckCommEngine(const CommEngine engine, const uint32_t opExpansionMode)
 
 static bool IsAicpuEngine(CommEngine engine) { return engine == COMM_ENGINE_AICPU || engine == COMM_ENGINE_AICPU_TS; }
 
-constexpr uint32_t CHANNEL_NUM_MAX = 1024 * 1024; // channel的默认限制最大为1024 * 1024
-
 HcclResult RegisterToClusterMonitor(HcclComm comm)
 {
     HCCL_INFO("[%s] START, comm[%p].", __func__, comm);
@@ -729,10 +727,7 @@ static HcclResult CheckChannelResParams(
     CHK_PTR_NULL(channelDescs);
     CHK_PTR_NULL(channels);
     CHK_PRT_RET(
-        (channelNum == 0 || channelNum > CHANNEL_NUM_MAX),
-        HCCL_ERROR(
-            "[%s]Invalid channelNum, channelNum[%u], max channel num[%u]", __func__, channelNum, CHANNEL_NUM_MAX),
-        HCCL_E_PARA);
+        channelNum == 0, HCCL_ERROR("[%s]Invalid channelNum, channelNum[%u]", __func__, channelNum), HCCL_E_PARA);
     return HCCL_SUCCESS;
 }
 
@@ -947,10 +942,7 @@ HcclResult HcclChannelDestroy(HcclComm comm, const ChannelHandle* channels, uint
     // 入参校验
     CHK_PTR_NULL(comm);
     CHK_PTR_NULL(channels);
-    CHK_PRT_RET(
-        (channelNum == 0 || channelNum > CHANNEL_NUM_MAX),
-        HCCL_ERROR("[%s]Invalid channelNum[%u], max channel num[%u]", __func__, channelNum, CHANNEL_NUM_MAX),
-        HCCL_E_PARA);
+    CHK_PRT_RET(channelNum == 0, HCCL_ERROR("[%s]Invalid channelNum[%u]", __func__, channelNum), HCCL_E_PARA);
 
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     HCCL_RUN_INFO("Entry-%s channelNum[%u] group[%s]", __func__, channelNum, hcclComm->GetIdentifier().c_str());

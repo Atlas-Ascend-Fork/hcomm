@@ -35,7 +35,7 @@ HcclResult HcclChannelQuery(HcclComm comm, CommEngine engine, const HcclChannelD
 | comm | 输入 | 通信域句柄。<br>HcclComm类型的定义如下：<br>typedef void *HcclComm; |
 | engine | 输入 | 通信引擎类型。<br>CommEngine类型的定义可参见[CommEngine](../../datatype_definition/CommEngine.md)。 |
 | channelDescs | 输入 | 通信通道描述列表，列表长度为channelNum，必须使用[HcclChannelDescInit](HcclChannelDescInit.md)初始化。<br>HcclChannelDesc类型的定义可参见[HcclChannelDesc](../../datatype_definition/HcclChannelDesc.md)。 |
-| channelNum | 输入 | 通信通道数量，channelNum的取值范围为(0, 1024 * 1024]。 |
+| channelNum | 输入 | 通信通道数量，取值必须大于0。 |
 | channels | 输出 | 查询结果句柄列表，长度为channelNum；通道已存在返回对应句柄，不存在返回0（空句柄）。 |
 
 ## 返回值
