@@ -171,6 +171,15 @@ HcclResult CollReduceScatterVMeshOpbaseExecutor::RunReduceScattervLevel0SingleMo
     const u32 unitSize = SIZE_TABLE[dataType];
     u32 level0RankSize = level0CommInfo.localRankSize;
 
+    // PCIe场景aggregation被折半导致从流不足
+    if (algResResp_->slaveStreams.size() < level0RankSize - 1U) {
+        HCCL_ERROR(
+            "[CollReduceScatterVMeshOpbaseExecutor][RunReduceScattervLevel0SingleModule] ReduceScatterV is not "
+            "supported on PCIe topo, level0 rankSize[%u] requires [%u] slave streams, but only [%zu] allocated.",
+            level0RankSize, level0RankSize - 1U, algResResp_->slaveStreams.size());
+        return HCCL_E_NOT_SUPPORT;
+    }
+
     /* *******************节点内reducescatter ******************************************/
     // reduce_scatter_v 计算slice，数据分成ranksize份，每份的起始偏移和大小
     std::vector<Slice> inputSlices;

@@ -242,6 +242,15 @@ HcclResult CollAllGatherVMeshExecutor::RunSingleMesh(const OpParam& param, ExecM
     SubCommInfo level0CommInfo = GetSubCommInfo(COMM_LEVEL0, COMM_INDEX_0);
     u32 rankSize = level0CommInfo.localRankSize;
 
+    // PCIe场景aggregation被折半导致从流不足
+    if (algResResp_->slaveStreams.size() < rankSize - 1U) {
+        HCCL_ERROR(
+            "[CollAllGatherVMeshExecutor][RunSingleMesh] AllGatherV is not supported on PCIe topo, level0 "
+            "rankSize[%u] requires [%u] slave streams, but only [%zu] allocated.",
+            rankSize, rankSize - 1U, algResResp_->slaveStreams.size());
+        return HCCL_E_NOT_SUPPORT;
+    }
+
     // DMA消减后仅使用ccl out通信，ccl out根据实际使用大小重新申请内存空间
     u64 inputMemSize = execMem.inputMem.size();
     u64 baseOffset = 0;

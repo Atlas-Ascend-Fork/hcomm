@@ -3224,6 +3224,207 @@ TEST_F(HcclImplTest, ut_ReduceScatterVFor910BMesh)
     delete executor;
     GlobalMockObject::verify();
 }
+
+TEST_F(HcclImplTest, ut_ReduceScatterVFor910BMesh_SlaveStreamNotEnough)
+{
+    HcclResult ret = HCCL_SUCCESS;
+    std::string tag = "test";
+    DeviceMem inputMem = DeviceMem::alloc(4096);
+    DeviceMem outputMem = DeviceMem::alloc(4096);
+    u64 count = 1024;
+    HcclDataType dataType = HCCL_DATA_TYPE_FP32;
+    HcclReduceOp op = HCCL_REDUCE_SUM;
+    Stream stream(StreamType::STREAM_TYPE_ONLINE);
+
+    HcclCommParams params;
+    RankTable_t rankTable;
+    TestConstructParam(params, rankTable);
+    params.deviceType = DevType::DEV_TYPE_910B;
+    std::unique_ptr<HcclCommunicator> implBase(new (std::nothrow) HcclCommunicator());
+
+    MOCKER_CPP(&HcclCommunicator::InitRaResource).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
+
+    ret = implBase->Init(params, rankTable);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+
+    std::unique_ptr<hcclImpl>& impl = implBase->implAlg_->pimpl_;
+    std::shared_ptr<AlgConfigurator> algConfigurator = implBase->implAlg_->algConfigurator_;
+
+    impl->deviceLogicId_ = 0;
+    impl->deviceType_ = DevType::DEV_TYPE_910B;
+    algConfigurator->algType_[HcclCMDType::HCCL_CMD_REDUCE_SCATTER].algoLevel0 = AlgTypeLevel0::ALG_LEVEL0_NP_MESH;
+    algConfigurator->algType_[HcclCMDType::HCCL_CMD_REDUCE_SCATTER].algoLevel1 = AlgTypeLevel1::ALG_LEVEL1_RING;
+    impl->topoType_ = TopoType::TOPO_TYPE_NP_MESH;
+
+    (void)SetWorkflowMode(HcclWorkflowMode::HCCL_WORKFLOW_MODE_OP_BASE);
+
+    CCLBufferManager& cclBufferManager = implBase->implAlg_->cclBufferManager_;
+    const HcclDispatcher dispatcher = implBase->implAlg_->dispatcher_;
+    std::unique_ptr<TopoMatcher>& topoMatcher = implBase->implAlg_->topoMatcher_;
+    topoMatcher->topoInfo_.deviceLogicId = 0;
+    topoMatcher->topoInfo_.deviceType = DevType::DEV_TYPE_910B;
+    topoMatcher->topoInfo_.topoType = TopoType::TOPO_TYPE_NP_MESH;
+    // 单模组场景走RunReduceScattervLevel0SingleModule，PCIe场景aggregation被折半
+    topoMatcher->topoInfo_.moduleNum = 1;
+    topoMatcher->topoInfo_.deviceNumPerAggregation = 1;
+    std::unique_ptr<ReduceScatterVOperator> operation(
+        new (std::nothrow) ReduceScatterVOperator(algConfigurator.get(), cclBufferManager, dispatcher, topoMatcher));
+
+    CollReduceScatterVMeshOpbaseExecutor* executor
+        = new CollReduceScatterVMeshOpbaseExecutor(impl->dispatcher_, topoMatcher);
+
+    std::vector<u64> counts{1, 2, 3, 4};
+    std::vector<u64> displs{0};
+    for (auto i = 1; i < counts.size(); ++i) {
+        displs.emplace_back(displs[i - 1] + counts[i - 1]);
+    }
+
+    OpParam opParam;
+    opParam.tag = "test";
+    opParam.inputPtr = inputMem.ptr();
+    opParam.inputSize = 4096;
+    opParam.outputPtr = outputMem.ptr();
+    opParam.outputSize = 4096;
+    opParam.VDataDes.counts = counts.data();
+    opParam.VDataDes.displs = displs.data();
+    opParam.VDataDes.dataType = HCCL_DATA_TYPE_FP32;
+    opParam.reduceType = HCCL_REDUCE_SUM;
+    opParam.stream = Stream(StreamType::STREAM_TYPE_ONLINE);
+
+    std::string algName = "";
+    std::string newTag = opParam.tag;
+    ret = operation->SelectAlg(tag, opParam, algName, newTag);
+    opParam.tag = newTag;
+
+    MOCKER_CPP(&TransportManager::Alloc).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(CollExecutorBase::RunTemplate).stubs().will(returnValue(HCCL_SUCCESS));
+    SubCommInfo mockCommInfo{0, 2, std::vector<LINK>()}; // level0 rankSize为2，模板需要1条从流
+    MOCKER_CPP(&CollNativeExecutorBase::GetSubCommInfo).stubs().will(returnValue(mockCommInfo));
+
+    AlgResourceRequest resourceRequest;
+    AlgResourceResponse resourceResponse;
+    ret = executor->CalcResRequest(opParam, resourceRequest);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    implBase->AllocAlgResource(
+        newTag, HcclCMDType::HCCL_CMD_REDUCE_SCATTER_V, opParam, resourceRequest, resourceResponse);
+    resourceResponse.cclInputMem = inputMem;
+    resourceResponse.cclOutputMem = outputMem;
+    DeviceMem scratchMem = DeviceMem::alloc(4096);
+    resourceResponse.scratchMem = scratchMem;
+    resourceResponse.slaveStreams.clear(); // 从流数量不足
+    resourceResponse.notifiesMain.resize(1);
+    resourceResponse.notifiesAux.resize(1);
+    resourceResponse.notifiesDevMain.resize(1);
+    resourceResponse.notifiesDevAux.resize(1);
+    executor->inCCLbufferSize_ = inputMem.size();
+
+    ret = executor->Orchestrate(opParam, resourceResponse);
+    EXPECT_EQ(ret, HCCL_E_NOT_SUPPORT);
+
+    implBase = nullptr;
+
+    delete executor;
+    GlobalMockObject::verify();
+}
+
+TEST_F(HcclImplTest, ut_AllGatherVFor910BMesh_SlaveStreamNotEnough)
+{
+    HcclResult ret = HCCL_SUCCESS;
+    std::string tag = "test";
+    DeviceMem inputMem = DeviceMem::alloc(4096);
+    DeviceMem outputMem = DeviceMem::alloc(4096);
+    u64 count = 1024;
+    HcclDataType dataType = HCCL_DATA_TYPE_FP32;
+    HcclReduceOp op = HCCL_REDUCE_SUM;
+    Stream stream(StreamType::STREAM_TYPE_ONLINE);
+
+    HcclCommParams params;
+    RankTable_t rankTable;
+    TestConstructParamForOneServer(params, rankTable);
+    params.deviceType = DevType::DEV_TYPE_910B;
+    std::unique_ptr<HcclCommunicator> implBase(new (std::nothrow) HcclCommunicator());
+
+    MOCKER_CPP(&HcclCommunicator::InitRaResource).stubs().with(mockcpp::any()).will(returnValue(HCCL_SUCCESS));
+
+    ret = implBase->Init(params, rankTable);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+
+    std::unique_ptr<hcclImpl>& impl = implBase->implAlg_->pimpl_;
+    std::shared_ptr<AlgConfigurator> algConfigurator = implBase->implAlg_->algConfigurator_;
+
+    impl->deviceLogicId_ = 0;
+    impl->deviceType_ = DevType::DEV_TYPE_910B;
+    algConfigurator->algType_[HcclCMDType::HCCL_CMD_ALLGATHER_V].algoLevel0 = AlgTypeLevel0::ALG_LEVEL0_NP_MESH;
+    algConfigurator->algType_[HcclCMDType::HCCL_CMD_ALLGATHER_V].algoLevel1 = AlgTypeLevel1::ALG_LEVEL1_RING;
+    impl->topoType_ = TopoType::TOPO_TYPE_NP_MESH;
+
+    (void)SetWorkflowMode(HcclWorkflowMode::HCCL_WORKFLOW_MODE_OP_BASE);
+
+    CCLBufferManager& cclBufferManager = implBase->implAlg_->cclBufferManager_;
+    const HcclDispatcher dispatcher = implBase->implAlg_->dispatcher_;
+    std::unique_ptr<TopoMatcher>& topoMatcher = implBase->implAlg_->topoMatcher_;
+    topoMatcher->topoInfo_.deviceLogicId = 0;
+    topoMatcher->topoInfo_.deviceType = DevType::DEV_TYPE_910B;
+    topoMatcher->topoInfo_.topoType = TopoType::TOPO_TYPE_NP_MESH;
+    // 单模组场景走RunSingleMesh，PCIe场景aggregation被折半
+    topoMatcher->topoInfo_.moduleNum = 1;
+    topoMatcher->topoInfo_.deviceNumPerAggregation = 1;
+    std::unique_ptr<AllGatherVOperator> operation(
+        new (std::nothrow) AllGatherVOperator(algConfigurator.get(), cclBufferManager, dispatcher, topoMatcher));
+
+    CollAllGatherVMeshExecutor* executor = new CollAllGatherVMeshExecutor(impl->dispatcher_, topoMatcher);
+
+    std::vector<u64> counts{1, 2, 3, 4};
+    std::vector<u64> displs{0};
+    for (auto i = 1; i < counts.size(); ++i) {
+        displs.emplace_back(displs[i - 1] + counts[i - 1]);
+    }
+
+    OpParam opParam;
+    opParam.tag = "test";
+    opParam.inputPtr = inputMem.ptr();
+    opParam.inputSize = 4096;
+    opParam.outputPtr = outputMem.ptr();
+    opParam.outputSize = 4096;
+    opParam.VDataDes.counts = counts.data();
+    opParam.VDataDes.displs = displs.data();
+    opParam.VDataDes.dataType = HCCL_DATA_TYPE_FP32;
+    opParam.stream = Stream(StreamType::STREAM_TYPE_ONLINE);
+
+    std::string algName = "";
+    std::string newTag = opParam.tag;
+    ret = operation->SelectAlg(tag, opParam, algName, newTag);
+    opParam.tag = newTag;
+
+    MOCKER_CPP(&TransportManager::Alloc).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(CollExecutorBase::RunTemplate).stubs().will(returnValue(HCCL_SUCCESS));
+    SubCommInfo mockCommInfo{0, 2, std::vector<LINK>()}; // level0 rankSize为2，模板需要1条从流
+    MOCKER_CPP(&CollNativeExecutorBase::GetSubCommInfo).stubs().will(returnValue(mockCommInfo));
+
+    AlgResourceRequest resourceRequest;
+    AlgResourceResponse resourceResponse;
+    ret = executor->CalcResRequest(opParam, resourceRequest);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    implBase->AllocAlgResource(newTag, HcclCMDType::HCCL_CMD_ALLGATHER_V, opParam, resourceRequest, resourceResponse);
+    resourceResponse.cclInputMem = inputMem;
+    resourceResponse.cclOutputMem = outputMem;
+    DeviceMem scratchMem = DeviceMem::alloc(4096);
+    resourceResponse.scratchMem = scratchMem;
+    resourceResponse.slaveStreams.clear(); // 从流数量不足
+    resourceResponse.notifiesMain.resize(1);
+    resourceResponse.notifiesAux.resize(1);
+    resourceResponse.notifiesDevMain.resize(1);
+    resourceResponse.notifiesDevAux.resize(1);
+
+    ret = executor->Orchestrate(opParam, resourceResponse);
+    EXPECT_EQ(ret, HCCL_E_NOT_SUPPORT);
+
+    implBase = nullptr;
+
+    delete executor;
+    GlobalMockObject::verify();
+}
+
 TEST_F(HcclImplTest, ut_ReduceScatterVAivSmallCount)
 {
     HcclResult ret = HCCL_SUCCESS;
