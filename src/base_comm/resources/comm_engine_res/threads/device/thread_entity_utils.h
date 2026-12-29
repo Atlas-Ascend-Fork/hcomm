@@ -22,7 +22,7 @@ inline constexpr size_t COMPAT_THREAD_OFFSET = offsetof(HcommThreadEntity, compa
 // 仅在 device 上解包；handle 必须是有效的 HcommThreadEntity 地址。
 inline HcclResult UnwrapThreadHandle(ThreadHandle& handle)
 {
-    handle = *reinterpret_cast<ThreadHandle*>(handle + COMPAT_THREAD_OFFSET);
+    handle = *ReinterpretAs<ThreadHandle*>(handle + COMPAT_THREAD_OFFSET);
     return HCCL_SUCCESS;
 }
 } // namespace hccl
