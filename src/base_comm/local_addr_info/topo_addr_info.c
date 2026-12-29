@@ -119,7 +119,7 @@ int TopoAddrInfoGetSize(int phyId, size_t* size)
         return ret;
     }
 
-    ProductForm productForm = TopoGetProductForm();
+    ProductForm productForm = hal_get_product_form();
     const GetSizeFuncTable* table = NULL;
     size_t tableNum = 0;
     if (productForm == PRODUCT_FORM_A6) {
@@ -232,7 +232,7 @@ int TopoAddrInfoGet(int phyId, char* rankInfo, size_t* bufSize)
         return ret;
     }
 
-    ProductForm productForm = TopoGetProductForm();
+    ProductForm productForm = hal_get_product_form();
     const GetRootinfoFuncTable* table = NULL;
     size_t tableNum = 0;
     if (productForm == PRODUCT_FORM_A6) {

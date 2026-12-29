@@ -102,6 +102,13 @@ struct dcmi_spod_info {
 #define MAIN_BOARD_ID_A6_POD_ROCE (0x05)
 #define MAIN_BOARD_ID_A6_POD_ROCE_1P6T_SU2 (0x07)
 
+typedef enum {
+    PRODUCT_FORM_INVALID = -1,
+    PRODUCT_FORM_DEFAULT = 0,
+    PRODUCT_FORM_A6,
+    PRODUCT_FORM_BUTT,
+} ProductForm;
+
 /* 定义拓扑类型 */
 #define TOPO_TYPE_IGNORE (99)     // 忽略该拓扑类型
 #define TOPO_TYPE_SERVER_8P (0)   // 普通服务
@@ -116,6 +123,8 @@ struct dcmi_spod_info {
 int hal_get_eid_list_by_phy_id(int phyId, dcmi_urma_eid_info_t* eidList, size_t* eidCnt);
 
 int hal_get_mainboard_id(int phyId, unsigned int* mainboardId);
+
+ProductForm hal_get_product_form(void);
 
 int hal_get_device_pcie_info(int phyId, struct dcmi_pcie_info_all* pcieInfo);
 

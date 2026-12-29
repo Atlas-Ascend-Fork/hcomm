@@ -193,7 +193,7 @@ int TopoGetFilePath(unsigned mainboard_id, unsigned int spod_type, char* buf_siz
         TOPO_ERR("TopoGetFilePath: hal_get_driver_install_path failed");
         return -1;
     }
-    ProductForm productForm = TopoGetProductForm();
+    ProductForm productForm = hal_get_product_form();
     const TopoFilePathTable* table = NULL;
     size_t tableNum = 0;
     if (productForm == PRODUCT_FORM_A6) {

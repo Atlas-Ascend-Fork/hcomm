@@ -105,6 +105,8 @@ static int (*halGetDeviceInfo)(unsigned int devId, uint32_t moduleType, int32_t 
 static int (*dcmiv2_get_topo_info_by_device_id_and_nic_name)(
     int dev_id, char* nic_name, int nic_name_len, int* topo_type);
 
+static const char* (*aclrtGetSocName)(void);
+
 void* hal_dlopen(const char* filename, int flag) { return dlopen(filename, flag); }
 
 void* hal_dlsym(void* handle, const char* symbol) { return dlsym(handle, symbol); }
@@ -246,6 +248,38 @@ static int load_dcmiv2_get_topo_info_by_device_id_and_nic_name()
     return 0;
 }
 
+/* aclrtGetSocName 为可选能力，取不到时无法判定是否为A6产品，按需加载 */
+static int load_aclrt_get_soc_name()
+{
+    static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+    static void* acl = NULL;
+    static int isInit = HAL_FALSE;
+    pthread_mutex_lock(&mutex);
+    if (acl != NULL && isInit == HAL_TRUE) {
+        pthread_mutex_unlock(&mutex);
+        return 0;
+    }
+    if (acl == NULL) {
+        acl = hal_dlopen("libacl_rt.so", RTLD_LAZY);
+    }
+    if (acl == NULL) {
+        const char* err = dlerror();
+        TOPO_ERR("load_aclrt_get_soc_name: dlopen libacl_rt.so failed, dlerror=%s", err != NULL ? err : "unknown");
+        pthread_mutex_unlock(&mutex);
+        return -1;
+    }
+    aclrtGetSocName = hal_dlsym(acl, "aclrtGetSocName");
+    if (aclrtGetSocName == NULL) {
+        const char* err = dlerror();
+        TOPO_ERR("load_aclrt_get_soc_name: dlsym aclrtGetSocName failed, dlerror=%s", err != NULL ? err : "unknown");
+        pthread_mutex_unlock(&mutex);
+        return -1;
+    }
+    isInit = HAL_TRUE;
+    pthread_mutex_unlock(&mutex);
+    return 0;
+}
+
 int hal_get_ibv_ops(IbvVerbsOps* ops)
 {
     if (ops == NULL) {
@@ -311,6 +345,25 @@ int hal_get_mainboard_id(int phyId, unsigned int* mainboardId)
     }
     *mainboardId = (unsigned int)value;
     return ret;
+}
+
+ProductForm hal_get_product_form(void)
+{
+    if (load_aclrt_get_soc_name() != 0) {
+        TOPO_ERR("hal_get_product_form: aclrtGetSocName interface is not available");
+        return PRODUCT_FORM_INVALID;
+    }
+    const char* socName = aclrtGetSocName();
+    if (socName == NULL) {
+        TOPO_ERR("hal_get_product_form: aclrtGetSocName returned NULL");
+        return PRODUCT_FORM_INVALID;
+    }
+    ProductForm productForm = PRODUCT_FORM_DEFAULT;
+    if (strstr(socName, "Ascend960") != NULL || strstr(socName, "ascend960") != NULL) {
+        productForm = PRODUCT_FORM_A6;
+    }
+    TOPO_INFO("hal_get_product_form: socName=%s, productForm=%d", socName, productForm);
+    return productForm;
 }
 
 int get_server_id(char* server_id, size_t len)

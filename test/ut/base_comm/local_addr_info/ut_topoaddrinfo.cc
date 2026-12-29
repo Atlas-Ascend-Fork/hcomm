@@ -40,7 +40,6 @@
 
 extern "C" int load_dcmi();
 extern "C" void reinit();
-extern "C" int hrtGetDeviceType(int* devType);
 extern "C" const UBEntity* GetUBEntityByFilter(const UEList* ueList, int dieId, int ueId, int type);
 
 /* 链接时用 --wrap 把 getifaddrs 替换为测试桩 __wrap_getifaddrs，桩返回
@@ -313,7 +312,7 @@ protected:
     {
         FileMockReset();
         UtLogReset();
-        MOCKER(TopoGetProductForm).stubs().will(returnValue(PRODUCT_FORM_DEFAULT));
+        MOCKER(hal_get_product_form).stubs().will(returnValue(PRODUCT_FORM_DEFAULT));
         g_topo_DlogRecord = UtLogRecord;
         g_topo_CheckLogLevel = UtCheckLogLevel;
         std::cout << "A Test case in TopoAddrInfoTest SetUP" << std::endl;
@@ -2190,8 +2189,8 @@ TEST_F(TopoAddrInfoTest, ut_rootinfo_product_form_invalid)
 {
     unsigned int mainboard_id = MAIN_BOARD_ID_A6_SERVER;
     char drv_path[256] = "/usr/local/Ascend2";
-    GlobalMockObject::reset((const void*)TopoGetProductForm);
-    MOCKER(TopoGetProductForm).stubs().will(returnValue(PRODUCT_FORM_INVALID));
+    GlobalMockObject::reset((const void*)hal_get_product_form);
+    MOCKER(hal_get_product_form).stubs().will(returnValue(PRODUCT_FORM_INVALID));
     MOCKER(hal_get_mainboard_id).stubs().with(mockcpp::any(), outBoundP(&mainboard_id)).will(returnValue(0));
     MOCKER(hal_get_driver_install_path)
         .stubs()
@@ -2228,8 +2227,8 @@ TEST_F(TopoAddrInfoTest, ut_rootinfo_for_a6_server_roce_ubg)
     char drv_path[256] = "/usr/local/Ascend2";
     UEList ueList;
     mock_uelist_for_a6_server_roce_ubg(&ueList);
-    GlobalMockObject::reset((const void*)TopoGetProductForm);
-    MOCKER(TopoGetProductForm).stubs().will(returnValue(PRODUCT_FORM_A6));
+    GlobalMockObject::reset((const void*)hal_get_product_form);
+    MOCKER(hal_get_product_form).stubs().will(returnValue(PRODUCT_FORM_A6));
 
     struct dcmi_spod_info spinfo;
     spinfo.sdid = 0x00000000;
@@ -2296,8 +2295,8 @@ TEST_F(TopoAddrInfoTest, ut_rootinfo_for_a6_server)
     char drv_path[256] = "/usr/local/Ascend2";
     UEList ueList;
     mock_uelist_for_a6_server(&ueList);
-    GlobalMockObject::reset((const void*)TopoGetProductForm);
-    MOCKER(TopoGetProductForm).stubs().will(returnValue(PRODUCT_FORM_A6));
+    GlobalMockObject::reset((const void*)hal_get_product_form);
+    MOCKER(hal_get_product_form).stubs().will(returnValue(PRODUCT_FORM_A6));
 
     struct dcmi_spod_info spinfo;
     spinfo.sdid = 0x00000000;
@@ -2359,8 +2358,8 @@ TEST_F(TopoAddrInfoTest, ut_rootinfo_for_a6_pod_ubg)
     char drv_path[256] = "/usr/local/Ascend2";
     UEList ueList;
     mock_uelist_for_a6_pod_ubg(&ueList);
-    GlobalMockObject::reset((const void*)TopoGetProductForm);
-    MOCKER(TopoGetProductForm).stubs().will(returnValue(PRODUCT_FORM_A6));
+    GlobalMockObject::reset((const void*)hal_get_product_form);
+    MOCKER(hal_get_product_form).stubs().will(returnValue(PRODUCT_FORM_A6));
 
     struct dcmi_spod_info spinfo;
     spinfo.sdid = 0x00000000;
@@ -2425,8 +2424,8 @@ TEST_F(TopoAddrInfoTest, ut_rootinfo_for_a6_pod_roce)
     char drv_path[256] = "/usr/local/Ascend2";
     UEList ueList;
     mock_uelist_for_a6_pod_roce(&ueList);
-    GlobalMockObject::reset((const void*)TopoGetProductForm);
-    MOCKER(TopoGetProductForm).stubs().will(returnValue(PRODUCT_FORM_A6));
+    GlobalMockObject::reset((const void*)hal_get_product_form);
+    MOCKER(hal_get_product_form).stubs().will(returnValue(PRODUCT_FORM_A6));
 
     struct dcmi_spod_info spinfo;
     spinfo.sdid = 0x00000000;
@@ -2483,8 +2482,8 @@ TEST_F(TopoAddrInfoTest, ut_rootinfo_for_a6_pod_roce_1p6t_su2)
     char drv_path[256] = "/usr/local/Ascend2";
     UEList ueList;
     mock_uelist_for_a6_pod_roce(&ueList);
-    GlobalMockObject::reset((const void*)TopoGetProductForm);
-    MOCKER(TopoGetProductForm).stubs().will(returnValue(PRODUCT_FORM_A6));
+    GlobalMockObject::reset((const void*)hal_get_product_form);
+    MOCKER(hal_get_product_form).stubs().will(returnValue(PRODUCT_FORM_A6));
 
     struct dcmi_spod_info spinfo;
     spinfo.sdid = 0x00000000;
@@ -2534,27 +2533,51 @@ TEST_F(TopoAddrInfoTest, ut_rootinfo_for_a6_pod_roce_1p6t_su2)
 
 TEST_F(TopoAddrInfoTest, ut_get_product_form_probe)
 {
-    /* 走真实 TopoGetProductForm，UT 默认桩返回 950，应映射为默认形态 */
-    GlobalMockObject::reset((const void*)TopoGetProductForm);
-    EXPECT_EQ(TopoGetProductForm(), PRODUCT_FORM_DEFAULT);
-}
+    /* 走真实 hal_get_product_form，覆盖加载失败、符号缺失、SocName 为空、A6 与默认形态 */
+    GlobalMockObject::reset((const void*)hal_get_product_form);
+    static char fakeHandle = 0;
+    static bool dlopenOk = false;
+    static bool dlsymOk = false;
+    static const char* socName = NULL;
+    static const char* (*socNameFn)() = []() -> const char* {
+        return socName;
+    };
+    dlopenOk = false;
+    dlsymOk = false;
+    socName = NULL;
 
-/* 设备类型为 960 时应识别为 A6 形态 */
-TEST_F(TopoAddrInfoTest, ut_get_product_form_a6)
-{
-    int devType = TOPO_DEV_TYPE_960;
-    GlobalMockObject::reset((const void*)TopoGetProductForm);
-    MOCKER(hrtGetDeviceType).stubs().with(outBoundP(&devType)).will(returnValue(0));
-    EXPECT_EQ(TopoGetProductForm(), PRODUCT_FORM_A6);
-}
+    void* (*fakeDlopen)(const char*, int) = [](const char* libName, int flag) -> void* {
+        (void)flag;
+        if (strcmp(libName, "libacl_rt.so") == 0 && dlopenOk) {
+            return &fakeHandle;
+        }
+        return NULL;
+    };
+    void* (*fakeDlsym)(void*, const char*) = [](void* handle, const char* symbol) -> void* {
+        if (handle == &fakeHandle && dlsymOk && strcmp(symbol, "aclrtGetSocName") == 0) {
+            return (void*)socNameFn;
+        }
+        return NULL;
+    };
+    MOCKER(hal_dlopen).stubs().with(mockcpp::any(), mockcpp::any()).will(mockcpp::invoke(fakeDlopen));
+    MOCKER(hal_dlsym).stubs().with(mockcpp::any(), mockcpp::any()).will(mockcpp::invoke(fakeDlsym));
 
-/* hrtGetDeviceType 获取失败：返回 INVALID 并输出错误日志 */
-TEST_F(TopoAddrInfoTest, ut_get_product_form_hrt_get_dev_type_fail)
-{
-    GlobalMockObject::reset((const void*)TopoGetProductForm);
-    MOCKER(hrtGetDeviceType).stubs().with(mockcpp::any()).will(returnValue(-1));
-    EXPECT_EQ(TopoGetProductForm(), PRODUCT_FORM_INVALID);
-    EXPECT_TRUE(UtLogContains("hrtGetDeviceType failed"));
+    // 1. libacl_rt.so 加载失败：返回无效形态
+    EXPECT_EQ(hal_get_product_form(), PRODUCT_FORM_INVALID);
+    // 2. 库加载成功但 aclrtGetSocName 符号缺失：返回无效形态
+    dlopenOk = true;
+    EXPECT_EQ(hal_get_product_form(), PRODUCT_FORM_INVALID);
+    // 3. 符号加载成功但 SocName 为空：返回无效形态
+    dlsymOk = true;
+    EXPECT_EQ(hal_get_product_form(), PRODUCT_FORM_INVALID);
+    // 4. SocName 命中 A6 关键字（含小写）：返回 A6
+    socName = "Ascend960PR";
+    EXPECT_EQ(hal_get_product_form(), PRODUCT_FORM_A6);
+    socName = "ascend960";
+    EXPECT_EQ(hal_get_product_form(), PRODUCT_FORM_A6);
+    // 5. 非 A6 SocName：返回默认形态
+    socName = "Ascend910B";
+    EXPECT_EQ(hal_get_product_form(), PRODUCT_FORM_DEFAULT);
 }
 
 /* UBG 端口添加失败：AddrAddPort 失败时 AddConfiguredPorts 返回错误，仅告警不阻断 rootinfo */
@@ -2564,8 +2587,8 @@ TEST_F(TopoAddrInfoTest, ut_rootinfo_for_a6_server_roce_ubg_add_port_fail)
     char drv_path[256] = "/usr/local/Ascend2";
     UEList ueList;
     mock_uelist_for_a6_server_roce_ubg(&ueList);
-    GlobalMockObject::reset((const void*)TopoGetProductForm);
-    MOCKER(TopoGetProductForm).stubs().will(returnValue(PRODUCT_FORM_A6));
+    GlobalMockObject::reset((const void*)hal_get_product_form);
+    MOCKER(hal_get_product_form).stubs().will(returnValue(PRODUCT_FORM_A6));
 
     struct dcmi_spod_info spinfo;
     memset_s(&spinfo, sizeof(spinfo), 0x00, sizeof(spinfo));

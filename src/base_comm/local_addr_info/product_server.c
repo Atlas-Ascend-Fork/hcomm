@@ -942,7 +942,7 @@ int ServerGetRootinfo(int npu_id, unsigned mainboard_id, void* buf, size_t* len)
         localId = npu_id + (spod_info.server_index * SERVER_NPU_NUM);
     }
     RankInit(&rank, npu_id, localId);
-    ProductForm productForm = TopoGetProductForm();
+    ProductForm productForm = hal_get_product_form();
     if (productForm == PRODUCT_FORM_INVALID) {
         TOPO_ERR("NPU phy id %d get product form failed, MainBoardId %u", npu_id, mainboard_id);
         return -1;
