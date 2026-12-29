@@ -178,8 +178,7 @@ static HcclResult DevMulPorts(const std::string& value, std::vector<std::uint16_
         while ((pos = value.find(separator, start)) != std::string::npos) {
             if (pos == start) {
                 HCCL_ERROR("[MulQpInfo][DevMulPorts]format error, value[%s]", value.c_str());
-                ret = HcclResult::HCCL_E_PARA;
-                break;
+                return HcclResult::HCCL_E_PARA;
             }
             ret = DevStrToUint16(value.substr(start, pos - start), tempCount);
             if (ret != HcclResult::HCCL_SUCCESS) {
@@ -190,9 +189,13 @@ static HcclResult DevMulPorts(const std::string& value, std::vector<std::uint16_
         }
         if (start >= value.size()) {
             HCCL_ERROR("[MulQpInfo][DevMulPorts]format error, value[%s]", value.c_str());
-            ret = HcclResult::HCCL_E_NETWORK;
+            return HcclResult::HCCL_E_PARA;
         }
-        (void)ports.emplace_back(std::stoul(value.substr(start), nullptr, 0));
+        ret = DevStrToUint16(value.substr(start), tempCount);
+        if (ret != HcclResult::HCCL_SUCCESS) {
+            return ret;
+        }
+        ports.emplace_back(tempCount);
     }
     return ret;
 }

@@ -53,6 +53,7 @@ set(hccl_utest_misc_list
     ut_topoinfo_exchange_agent.cc
     ut_exchange_info.cc
     ut_rankconsistent_v2.cc
+    ut_multi_qpInfo_manager.cc
 )
 add_executable(hccl_utest_misc ${hccl_utest_misc_list})
 
