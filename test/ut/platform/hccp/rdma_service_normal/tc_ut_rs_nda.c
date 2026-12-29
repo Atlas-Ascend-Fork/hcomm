@@ -241,6 +241,11 @@ void TcRsInitNdaCbDirectFlag()
     static const uint64_t pcieMainboardIds[] = {
         0x00, 0x61, 0x81, 0xC1, 0xE1, 0x04,
     };
+    /* 960 UB 直连板型 mainboard_id，与 950 取值存在碰撞，需与 rs_nda.c 960 分组逐项保持一致 */
+    static const uint64_t ubMainboardIds960[] = {
+        0x03, 0x05, 0x07, /* POD */
+        0x21, 0x23,       /* Server */
+    };
     struct RsRdevCb rdevCb = {0};
     unsigned int i = 0;
     int ret = 0;
@@ -272,6 +277,31 @@ void TcRsInitNdaCbDirectFlag()
         EXPECT_INT_EQ(ret, 0);
         EXPECT_INT_EQ(rdevCb.directFlag, DIRECT_FLAG_PCIE);
     }
+
+    /* 960 productType 命中 960 分组：UB 直连板型 mainboard_id -> DIRECT_FLAG_UB（验证与 950 的分组隔离） */
+    mocker_clean();
+    gNdaMainboardRet = 0;
+    mocker(RsGetProductType, 100, PRODUCT_TYPE_960);
+    mocker_invoke((stub_fn_t)DlHalGetDeviceInfo, DlHalGetDeviceInfoMainboardStub, 8);
+    mocker_invoke(RsIbvOpenExtend, RsIbvOpenExtendNullStub, 8);
+
+    for (i = 0; i < sizeof(ubMainboardIds960) / sizeof(ubMainboardIds960[0]); i++) {
+        gNdaMainboardId = (int64_t)ubMainboardIds960[i];
+        memset(&rdevCb, 0, sizeof(rdevCb));
+        rdevCb.rsCb = gRsCb;
+        ret = RsInitNdaCb(&rdevCb);
+        EXPECT_INT_EQ(ret, 0);
+        EXPECT_INT_EQ(rdevCb.directFlag, DIRECT_FLAG_UB);
+    }
+
+    /* 960 非 UB 直连板型 -> DIRECT_FLAG_PCIE（0x44 为 950 A+X Server 板型，验证跨产品分组隔离） */
+    gNdaMainboardId = 0x44;
+    memset(&rdevCb, 0, sizeof(rdevCb));
+    rdevCb.rsCb = gRsCb;
+    ret = RsInitNdaCb(&rdevCb);
+    EXPECT_INT_EQ(ret, 0);
+    EXPECT_INT_EQ(rdevCb.directFlag, DIRECT_FLAG_PCIE);
+    mocker_clean();
 
     /* productType 不属于白名单产品（如 910B）时，不查询 mainboard_id，直接判定为 PCIE */
     mocker_clean();

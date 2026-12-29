@@ -153,14 +153,21 @@ bool RsNdaUnsupportedOnUbx350L(struct RsRdevCb *rdevCb)
 
 /*
  * 950 机型（天成 POD / A+K Server / A+X Server）的 D2N UB 直连 mainboard_id 白名单。
- * mainboard_id 取值随 product 不同而不同，须先按 productType 定位分组再匹配 mainboard_id。
- * 960/350 未纳入本表：这两类产品的 D2N UB 直连板型尚未确认，且 mainboard_id 存在跨产品取值碰撞，
+ * mainboard_id 取值存在跨产品碰撞（如 960 分组五个值均在 950 清单内），须先按 productType
+ * 定位分组再匹配 mainboard_id，不能仅凭 mainboard_id 区分产品。
+ * 350 未纳入本表：该产品的 D2N UB 直连板型尚未确认，且 mainboard_id 存在跨产品取值碰撞，
  * 为避免误判为 DIRECT_FLAG_UB，暂按 DIRECT_FLAG_PCIE 处理；确认后在此补充分组即可。
  */
 static const uint8_t gUbMainboardIdList950[] = {
     0x03, 0x05, 0x07,                                           /* 天成 POD */
     0x21, 0x23, 0x25, 0x27, 0x29, 0x2B, 0x2D, 0x2F, 0x31, 0x33, /* A+K Server */
     0x44, 0x46, 0x48, 0x4A, 0x4C,                               /* A+X Server */
+};
+
+/* 960 机型的 D2N UB 直连 mainboard_id 白名单。 */
+static const uint8_t gUbMainboardIdList960[] = {
+    0x03, 0x05, 0x07, /* POD */
+    0x21, 0x23,       /* Server */
 };
 
 struct NdaUbMainboardGroup {
@@ -171,6 +178,7 @@ struct NdaUbMainboardGroup {
 
 static const struct NdaUbMainboardGroup gUbMainboardIdTable[] = {
     {PRODUCT_TYPE_950, gUbMainboardIdList950, sizeof(gUbMainboardIdList950) / sizeof(gUbMainboardIdList950[0])},
+    {PRODUCT_TYPE_960, gUbMainboardIdList960, sizeof(gUbMainboardIdList960) / sizeof(gUbMainboardIdList960[0])},
 };
 
 STATIC const struct NdaUbMainboardGroup *RsNdaFindUbMainboardGroup(enum ProductType productType)
