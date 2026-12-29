@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace hcomm {
 namespace CcuRep {
@@ -174,29 +175,37 @@ namespace CcuRep {
             Variable offsetParam(nullptr);
             auto loopGroupPtr = std::make_shared<CcuRepLoopGroupBundle>(&insGen, grpCfg, parallelParam, offsetParam);
             context.CollectProfilingReps(loopGroupPtr);
-            EXPECT_EQ(context.GetLGProfilingInfo().lgProfilingReps.size(), 1U);
+            // LoopGroup rep 收集进 allLgProfilingReps；lgProfilingInfo.lgProfilingReps 的关联发生在 AddProfiling 时
+            EXPECT_EQ(context.allLgProfilingReps.size(), 1U);
+            EXPECT_EQ(context.GetLGProfilingInfo().lgProfilingReps.size(), 0U);
         }
 
         TEST_F(CcuRepContextTest, AddSqeProfiling)
         {
             CcuRepContext context;
             context.SetDieId(3);
-            context.AddSqeProfiling();
+            context.AddSqeProfiling("Ut_SqeKernel");
             EXPECT_EQ(context.GetProfilingInfo().size(), 1U);
             EXPECT_EQ(context.GetProfilingInfo()[0].type, static_cast<uint8_t>(CcuProfilinType::CCU_TASK_PROFILING));
-            EXPECT_EQ(context.GetProfilingInfo()[0].dieId, 3U);
+            // dieId 首填为默认值 0（首填时未确定，构建期选 die 后由 UpdateProfilingDieId 刷新），不受 context 当前
+            // dieId 影响
+            EXPECT_EQ(context.GetProfilingInfo()[0].dieId, 0U);
         }
 
+        // WaitEvent 卡片登记入口重载（ccu_sync.cc 生产路径）：填卡走 ResetProfilingChannelCache，ckeId 置哨兵供 launch
+        // 期回填。
         TEST_F(CcuRepContextTest, AddProfiling_Simple)
         {
             CcuRepContext context;
-            std::string name = "test_profiling";
-            uint32_t mask = 0xF;
-            int32_t result = context.AddProfiling(name, mask);
-            EXPECT_EQ(result, HCCL_SUCCESS);
+            const std::string name = "test_profiling";
+            const uint32_t mask = 0xF;
+            EXPECT_EQ(context.AddProfiling(name, mask), HcclResult::HCCL_SUCCESS);
             EXPECT_EQ(context.GetProfilingInfo().size(), 1U);
             EXPECT_EQ(context.GetProfilingInfo()[0].type, static_cast<uint8_t>(CcuProfilinType::CCU_WAITCKE_PROFILING));
             EXPECT_EQ(context.GetProfilingInfo()[0].name, name);
+            EXPECT_EQ(
+                context.GetProfilingInfo()[0].ckeId, INVALID_CKE_ID); // 哨兵值，launch 期由 GetEventId 回填真实事件号
+            EXPECT_EQ(context.GetProfilingInfo()[0].mask, mask);
         }
 
         TEST_F(CcuRepContextTest, Append_CollectsProfilingReps)

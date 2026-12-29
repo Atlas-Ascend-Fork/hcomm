@@ -37,6 +37,7 @@ set(src_to_test_list
     ccu_kernel_impl/ccu_groupcopy_kernel.cc
     # ut_ccu_mgr_test.cc  
     ./ccu_representation/interface/ut_ccu_interface_assist.cc
+    ./ccu_representation/context/ut_ccu_rep_context_test.cc
     ./ccu_device/ut_ccu_res_batch_allocator.cc
     ./ccu_device/ccu_comp/ccu_channel/ccu_pfe/ut_ccu_pfe_cfg_mgr.cc
     ./ccu_device/ccu_comp/ccu_channel/ccu_channel_ctx_v2/ut_ccu_wqebb_mgr_v2.cc

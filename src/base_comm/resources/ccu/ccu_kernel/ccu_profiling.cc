@@ -20,8 +20,6 @@
 #include "ccu_rep_loopgroup_bundle_v1.h"
 #include "dfx/prof_utils_pub.h"
 #include "hcomm_c_adpt.h"
-#include "securec.h"
-#include "../../endpoint_pairs/channels/ccu/ccu_urma_channel.h"
 
 namespace hcomm {
 
@@ -222,7 +220,7 @@ HcclResult CcuProfiling::CollectSqeAndWaitCkeProfilingInfo(uint32_t instrId)
         }
         profInfo.instrId = waitCkeRep->StartInstrId();
         if (profInfo.ckeId == INVALID_CKE_ID) {
-            profInfo.ckeId = waitCkeRep->GetId();
+            profInfo.ckeId = waitCkeRep->GetEventId();
             HCCL_INFO("[%s] waitcke[%u]", __func__, profInfo.ckeId);
         }
         vec.push_back(profInfo);
@@ -512,46 +510,15 @@ HcclResult CcuProfiling::ConstructProfilingInfo(
     return HcclResult::HCCL_SUCCESS;
 }
 
+// profiling 信息填充统一转调 CcuRepContext::AddProfiling 的 CCU_LOOPGROUP_PROFILING 重载；HcclDataType 与
+// HcommDataType 枚举值相同，static_cast 直接转换
 HcclResult CcuProfiling::AddProfilingInfo(
     const ChannelHandle* channels, uint32_t channelNum, HcclDataType dataType, HcclDataType outputDataType,
     HcclReduceOp opType, const std::string& opName)
 {
-    CHK_PTR_NULL(channels);
-    if (channelNum > CCU_MAX_CHANNEL_NUM) {
-        HCCL_ERROR("[%s] channelNum[%u] exceeds CCU_MAX_CHANNEL_NUM[%u]", __func__, channelNum, CCU_MAX_CHANNEL_NUM);
-        return HCCL_E_PARA;
-    }
-    repCtx_.ccuProfilingInfoCache.type = static_cast<uint8_t>(CcuProfilinType::CCU_LOOPGROUP_PROFILING);
-    repCtx_.ccuProfilingInfoCache.name = opName;
-    repCtx_.ccuProfilingInfoCache.reduceOpType = opType;
-    repCtx_.ccuProfilingInfoCache.inputDataType = dataType;
-    repCtx_.ccuProfilingInfoCache.outputDataType = outputDataType;
-    repCtx_.ccuProfilingInfoCache.missionId = repCtx_.GetMissionId();
-
-    CHK_SAFETY_FUNC_RET(memset_s(
-        repCtx_.ccuProfilingInfoCache.channelId, sizeof(repCtx_.ccuProfilingInfoCache.channelId),
-        INVALID_VALUE_CHANNELID, sizeof(repCtx_.ccuProfilingInfoCache.channelId)));
-    for (uint32_t i = 0; i < channelNum; i++) {
-        void* channelPtr{nullptr};
-        CHK_RET(static_cast<HcclResult>(HcommChannelGet(channels[i], &channelPtr)));
-        auto* channelImpl = dynamic_cast<CcuUrmaChannel*>(static_cast<Channel*>(channelPtr));
-        CHK_PTR_NULL(channelImpl);
-        repCtx_.ccuProfilingInfoCache.channelId[i] = channelImpl->GetChannelId();
-        repCtx_.ccuProfilingInfoCache.channelHandle[i] = channels[i];
-        HCCL_INFO(
-            "[%s]type[%d], name[%s], opType[%d], dataType[%d], outputDataType[%d], missionId[%u], "
-            "channelHandle[0x%llx], channelId[%u]",
-            __func__, repCtx_.ccuProfilingInfoCache.type, repCtx_.ccuProfilingInfoCache.name.c_str(), opType, dataType,
-            outputDataType, repCtx_.ccuProfilingInfoCache.missionId,
-            static_cast<unsigned long long>(repCtx_.ccuProfilingInfoCache.channelHandle[i]),
-            repCtx_.ccuProfilingInfoCache.channelId[i]);
-    }
-    repCtx_.lgProfilingInfo.ccuProfilingInfos.push_back(repCtx_.ccuProfilingInfoCache);
-    if (repCtx_.allLgProfilingReps.empty()) {
-        HCCL_WARNING("[%s] allLgProfilingReps is empty, skip LoopGroup rep association", __func__);
-    } else {
-        repCtx_.lgProfilingInfo.lgProfilingReps.push_back(repCtx_.allLgProfilingReps.back());
-    }
+    CHK_RET(static_cast<HcclResult>(repCtx_.AddProfiling(
+        channels, channelNum, static_cast<HcommDataType>(dataType), static_cast<HcommDataType>(outputDataType),
+        static_cast<HcommReduceOp>(opType), opName)));
     return HCCL_SUCCESS;
 }
 

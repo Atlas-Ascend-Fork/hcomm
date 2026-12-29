@@ -30,9 +30,9 @@ namespace CcuRep {
     }
 
     void CcuRepLocWaitEvent::SetDependencyInfo(
-        const std::unordered_map<uint32_t, std::vector<std::shared_ptr<CcuRepBase>>>& depInfo)
+        std::unordered_map<uint32_t, std::vector<std::shared_ptr<CcuRepBase>>> depInfo)
     {
-        depInfo_ = depInfo;
+        depInfo_ = std::move(depInfo);
     }
 
     std::vector<std::shared_ptr<CcuRepBase>> CcuRepLocWaitEvent::GetDependencyInfo(uint32_t bit)

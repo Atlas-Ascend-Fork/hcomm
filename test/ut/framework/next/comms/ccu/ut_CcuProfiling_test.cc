@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "ccu_profiling.h"
+#include "ccu_ins_generator_v1.h"
 #include "dfx/prof_utils_pub.h"
 #include "log.h"
 
@@ -173,6 +174,27 @@ namespace {
             HcclResult::HCCL_E_PARA);
     }
 
+    // 复用的 ccuProfilingInfoCache 上次残留 channelHandle 须复位, 重新填写前回到无效值, 不携带旧句柄。
+    TEST_F(CcuProfilingTest, Ut_AddProfilingInfo_When_CacheHandleResidue_Expect_HandleResetToSentinel)
+    {
+        const ChannelHandle channels[1]{0};
+        repCtx_.ccuProfilingInfoCache.channelHandle[3] = 0x1234; // 注入残留句柄(上次遗留)
+        repCtx_.ccuProfilingInfoCache.channelId[3] = 0x5678;     // 注入残留 channelId
+
+        EXPECT_EQ(
+            profiling_.AddProfilingInfo(
+                channels, 0, HcclDataType::HCCL_DATA_TYPE_FP32, HcclDataType::HCCL_DATA_TYPE_FP32,
+                HcclReduceOp::HCCL_REDUCE_SUM, "Ut_LoopGroupOp"),
+            HcclResult::HCCL_SUCCESS);
+
+        const auto& lgInfos = repCtx_.GetLGProfilingInfo().ccuProfilingInfos;
+        ASSERT_EQ(lgInfos.size(), 1U);
+        for (size_t i = 0; i < CCU_MAX_CHANNEL_NUM; i++) {
+            EXPECT_EQ(lgInfos.back().channelId[i], INVALID_VALUE_CHANNELID) << "slot[" << i << "]";
+            EXPECT_EQ(lgInfos.back().channelHandle[i], Hccl::INVALID_VALUE_NOTIFYID) << "slot[" << i << "]";
+        }
+    }
+
     // 空 rep 需在取 StartInstrId 之前被拦下, 故同时注入 waitcke 缓存与空 rep。
     TEST_F(CcuProfilingTest, Ut_GetCcuProfilingInfo_When_WaitCkeRepNull_Expect_PtrError)
     {
@@ -203,6 +225,38 @@ namespace {
         ASSERT_NE(dfxResult.ccuStaticInfo, nullptr);
         EXPECT_FALSE(dfxResult.ccuStaticInfo->empty());
         GlobalMockObject::verify();
+    }
+
+    // ckeId 为无效值且 rep 有效时, launch 期由 GetEventId 回填真实事件号。
+    TEST_F(CcuProfilingTest, Ut_GetCcuProfilingInfo_When_WaitCkeRepValid_Expect_CkeIdBackfilledByEventId)
+    {
+        class FakeWaitCkeRep : public CcuRep::CcuRepBase {
+        public:
+            explicit FakeWaitCkeRep(uint32_t eventId) : eventId_(eventId) {}
+            bool Translate(CcuKernel*, CcuRep::CcuInstr*&, uint16_t&, const CcuRep::TransDep&) override { return true; }
+            std::string Describe() override { return "FakeWaitCkeRep"; }
+            uint32_t GetEventId() override { return eventId_; }
+
+        private:
+            uint32_t eventId_;
+        };
+
+        constexpr uint32_t testEventId = 0x1F;
+        CcuProfilingInfo waitCkeInfo{};
+        waitCkeInfo.type = static_cast<uint8_t>(CcuProfilinType::CCU_WAITCKE_PROFILING);
+        waitCkeInfo.ckeId = INVALID_CKE_ID; // 无效值触发回填分支
+        repCtx_.GetProfilingInfo().push_back(waitCkeInfo);
+        repCtx_.waitCkeProfilingReps.push_back(std::make_shared<FakeWaitCkeRep>(testEventId));
+
+        std::shared_ptr<std::vector<CcuProfilingInfo>> ccuStaticInfo;
+        std::shared_ptr<std::vector<CcuProfilingInfo>> ccuDetailInfo;
+        EXPECT_EQ(
+            profiling_.GetCcuProfilingInfo(nullptr, 0, ccuStaticInfo, ccuDetailInfo, TEST_INSTR_ID),
+            HcclResult::HCCL_SUCCESS);
+
+        const auto& out = profiling_.GetAllCcuProfilingInfo();
+        ASSERT_EQ(out.size(), 1U);
+        EXPECT_EQ(out[0].ckeId, testEventId); // GetEventId 回填生效, 不再是无效值
     }
 } // namespace
 } // namespace hcomm

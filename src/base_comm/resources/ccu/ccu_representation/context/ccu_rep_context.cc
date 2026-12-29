@@ -146,9 +146,7 @@ namespace CcuRep {
         ccuProfilingInfoCache.name = name;
         ccuProfilingInfoCache.ckeId = INVALID_CKE_ID;
         ccuProfilingInfoCache.mask = mask;
-        CHK_SAFETY_FUNC_RET(memset_s(
-            ccuProfilingInfoCache.channelId, sizeof(ccuProfilingInfoCache.channelId), INVALID_VALUE_CHANNELID,
-            sizeof(ccuProfilingInfoCache.channelId)));
+        CHK_RET(static_cast<HcclResult>(ResetProfilingChannelCache()));
 
         HCCL_INFO("[%s]name[%s], mask[%u], type[%d]", __func__, name.c_str(), mask, ccuProfilingInfoCache.type);
         profilingInfo.push_back(ccuProfilingInfoCache);
@@ -167,9 +165,7 @@ namespace CcuRep {
         ccuProfilingInfoCache.name = name;
         CHK_RET(channelImpl->GetLocCkeByIndex(signalIndex, ccuProfilingInfoCache.ckeId));
         ccuProfilingInfoCache.mask = mask;
-        CHK_SAFETY_FUNC_RET(memset_s(
-            ccuProfilingInfoCache.channelId, sizeof(ccuProfilingInfoCache.channelId), INVALID_VALUE_CHANNELID,
-            sizeof(ccuProfilingInfoCache.channelId)));
+        CHK_RET(static_cast<HcclResult>(ResetProfilingChannelCache()));
         ccuProfilingInfoCache.channelId[0] = channelImpl->GetChannelId();
         ccuProfilingInfoCache.channelHandle[0] = channel;
 
@@ -196,9 +192,7 @@ namespace CcuRep {
         ccuProfilingInfoCache.outputDataType = 0xFF; // 0xFF 无效值
         ccuProfilingInfoCache.missionId = GetMissionId();
 
-        CHK_SAFETY_FUNC_RET(memset_s(
-            ccuProfilingInfoCache.channelId, sizeof(ccuProfilingInfoCache.channelId), INVALID_VALUE_CHANNELID,
-            sizeof(ccuProfilingInfoCache.channelId)));
+        CHK_RET(static_cast<HcclResult>(ResetProfilingChannelCache()));
         for (u32 i = 0; i < channelNum; i++) {
             void* channelPtr{nullptr};
             CHK_RET(static_cast<HcclResult>(HcommChannelGet(channels[i], &channelPtr)));
@@ -223,7 +217,7 @@ namespace CcuRep {
 
     int32_t CcuRepContext::AddProfiling(
         const ChannelHandle* channels, uint32_t channelNum, HcommDataType hcommDataType,
-        HcommDataType hcommOutputDataType, HcommReduceOp hcommOpType)
+        HcommDataType hcommOutputDataType, HcommReduceOp hcommOpType, const std::string& name)
     {
         HcclDataType dataType = static_cast<HcclDataType>(hcommDataType);
         HcclDataType outputDataType = static_cast<HcclDataType>(hcommOutputDataType);
@@ -236,15 +230,13 @@ namespace CcuRep {
             return HCCL_E_PARA;
         }
         ccuProfilingInfoCache.type = static_cast<uint8_t>(CcuProfilinType::CCU_LOOPGROUP_PROFILING);
-        ccuProfilingInfoCache.name = "GroupReduce";
+        ccuProfilingInfoCache.name = name;
         ccuProfilingInfoCache.reduceOpType = opType;
         ccuProfilingInfoCache.inputDataType = dataType;
         ccuProfilingInfoCache.outputDataType = outputDataType;
         ccuProfilingInfoCache.missionId = GetMissionId();
 
-        CHK_SAFETY_FUNC_RET(memset_s(
-            ccuProfilingInfoCache.channelId, sizeof(ccuProfilingInfoCache.channelId), INVALID_VALUE_CHANNELID,
-            sizeof(ccuProfilingInfoCache.channelId)));
+        CHK_RET(static_cast<HcclResult>(ResetProfilingChannelCache()));
         for (u32 i = 0; i < channelNum; ++i) {
             void* channelPtr{nullptr};
             CHK_RET(static_cast<HcclResult>(HcommChannelGet(channels[i], &channelPtr)));
@@ -269,10 +261,21 @@ namespace CcuRep {
         return HCCL_SUCCESS;
     }
 
+    int32_t CcuRepContext::ResetProfilingChannelCache()
+    {
+        CHK_SAFETY_FUNC_RET(memset_s(
+            ccuProfilingInfoCache.channelId, sizeof(ccuProfilingInfoCache.channelId), INVALID_VALUE_CHANNELID,
+            sizeof(ccuProfilingInfoCache.channelId)));
+        // 复位 channelHandle 无效值，避免复用缓存残留旧句柄
+        for (u32 i = 0; i < CCU_MAX_CHANNEL_NUM; i++) {
+            ccuProfilingInfoCache.channelHandle[i] = Hccl::INVALID_VALUE_NOTIFYID;
+        }
+        return HCCL_SUCCESS;
+    }
+
     void CcuRepContext::SetDependencyInfo(uint32_t id, uint32_t mask, const std::shared_ptr<CcuRepBase>& rep)
     {
         // 按 mask 各置位 bit 分别登记：异常侧按 1<<i 单 bit 查询，多 bit mask 需拆解到每个单 bit key
-        constexpr uint32_t CCU_CKE_BIT_NUM = 16; // CKE 的 bit 数最多为 16
         auto& inner = depInfo[id];
         for (uint32_t i = 0; i < CCU_CKE_BIT_NUM; i++) {
             uint32_t bit = 1u << i;

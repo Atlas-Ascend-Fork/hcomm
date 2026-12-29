@@ -22,7 +22,6 @@ namespace CcuRep {
             CcuInsGeneratorBase* insGenPtr, const ChannelHandle channel, uint16_t semIndex, uint16_t mask);
         bool Translate(CcuKernel* ccuKernel, CcuInstr*& instr, uint16_t& instrId, const TransDep& dep) override;
         std::string Describe() override;
-        uint32_t GetId() override { return signalId; }
         uint32_t GetChannelId() const { return channelId; }
 
         ChannelHandle GetChannel() const { return channel; }
@@ -35,7 +34,6 @@ namespace CcuRep {
         uint32_t channelId{0};
         uint16_t semIndex{0};
         uint16_t mask{0};
-        uint32_t signalId{0};
     };
 
 }; // namespace CcuRep

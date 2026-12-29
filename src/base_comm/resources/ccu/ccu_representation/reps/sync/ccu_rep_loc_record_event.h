@@ -22,7 +22,7 @@ namespace CcuRep {
         explicit CcuRepLocRecordEvent(CcuInsGeneratorBase* insGenPtr, const CompletedEvent& event, uint32_t mask);
         bool Translate(CcuKernel* ccuKernel, CcuInstr*& instr, uint16_t& instrId, const TransDep& dep) override;
         std::string Describe() override;
-        uint16_t GetEventId() { return event_.Id(); }
+        uint32_t GetEventId() override { return event_.Id(); }
         uint32_t GetMask() const { return mask_; }
 
         CompletedEvent GetEvent() { return event_; }

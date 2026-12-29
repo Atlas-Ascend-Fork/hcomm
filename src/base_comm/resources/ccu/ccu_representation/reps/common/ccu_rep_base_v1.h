@@ -51,7 +51,7 @@ namespace CcuRep {
         virtual ~CcuRepBase();
         virtual bool Translate(CcuKernel* ccuKernel, CcuInstr*& instr, uint16_t& instrId, const TransDep& dep) = 0;
         virtual std::string Describe() = 0;
-        virtual uint32_t GetId() { return 0; }
+        virtual uint32_t GetEventId() { return 0; }
 
         CcuRepType Type() const;
         bool Translated() const;

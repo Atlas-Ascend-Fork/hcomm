@@ -23,8 +23,8 @@
 #include "task_param.h"
 
 namespace hcomm {
-constexpr uint16_t INVALID_CKE_ID = 0xFFFF;                     // CKE ID非法值
-constexpr uint64_t INVALID_VALUE_NOTIFYID = 0xFFFFFFFFFFFFFFFF; // NOTIFY id非法值
+constexpr uint16_t INVALID_CKE_ID = 0xFFFF; // CKE ID非法值
+constexpr uint16_t CCU_CKE_BIT_NUM = 16;    // CKE位宽
 
 enum class CcuProfilinType { CCU_TASK_PROFILING, CCU_WAITCKE_PROFILING, CCU_LOOPGROUP_PROFILING, CCU_MAP_PROFILING };
 
@@ -70,7 +70,7 @@ namespace CcuRep {
         int32_t AddProfiling(const ChannelHandle* channels, uint32_t channelNum);
         int32_t AddProfiling(
             const ChannelHandle* channels, uint32_t channelNum, HcommDataType hcommDataType,
-            HcommDataType hcommOutputDataType, HcommReduceOp hcommOpType);
+            HcommDataType hcommOutputDataType, HcommReduceOp hcommOpType, const std::string& name = "GroupReduce");
 
         void SetDependencyInfo(uint32_t id, uint32_t mask, const std::shared_ptr<CcuRepBase>& rep);
         std::unordered_map<uint32_t, std::vector<std::shared_ptr<CcuRepBase>>> GetDependencyInfo(uint32_t id);
@@ -95,6 +95,8 @@ namespace CcuRep {
         std::unordered_map<uint32_t, std::unordered_map<uint32_t, std::vector<std::shared_ptr<CcuRepBase>>>> depInfo;
 
     private:
+        int32_t ResetProfilingChannelCache();
+
         std::shared_ptr<CcuRep::CcuRepBlock> activeBlock{nullptr};
         std::shared_ptr<CcuRep::CcuRepBlock> mainBlock{nullptr};
 

@@ -23,7 +23,6 @@ namespace CcuRep {
             bool isProfiling = true);
         bool Translate(CcuKernel* ccuKernel, CcuInstr*& instr, uint16_t& instrId, const TransDep& dep) override;
         std::string Describe() override;
-        uint32_t GetId() override { return signalId; }
         uint16_t GetChannelId() const { return channelId; }
 
         bool GetIsProfiling() const { return isProfiling; }
@@ -37,7 +36,6 @@ namespace CcuRep {
         uint16_t semIndex{0};
         uint16_t mask{0};
         bool isProfiling{true};
-        uint32_t signalId{0};
         uint16_t channelId{0};
     };
 
