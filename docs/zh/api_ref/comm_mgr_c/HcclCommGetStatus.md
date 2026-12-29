@@ -46,6 +46,8 @@ HcclResult HcclCommGetStatus(const char *commId, HcclCommStatus *status)
 
 自定义通信算子场景使用。
 
+开启算子重执行时，AI CPU侧可能返回HCCL_SUCCESS，并将status设置为HCCL_COMM_STATUS_OP_RETRYING。调用方应同时检查接口返回值和status，按重执行流程处理该状态。普通新算子下发可等待状态恢复为HCCL_COMM_STATUS_READY后继续。
+
 ## 调用示例
 
 ```c

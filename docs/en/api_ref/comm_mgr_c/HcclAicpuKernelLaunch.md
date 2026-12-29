@@ -68,7 +68,7 @@ if (ret != HCCL_SUCCESS) {
 
 HcclOpDesc opInfo;
 HcclOpDescInit(&opInfo);
-opInfo.opDescType = 1;  // Represents the Send or Receive operator.
+opInfo.opDescType = HCCL_OP_DESC_TYPE_P2P;  // Represents the Send or Receive operator.
 opInfo.p2p.buffer = sendBuffer;
 opInfo.p2p.cmdType = HCCL_CMD_SEND;
 opInfo.p2p.dataType = HCCL_DATA_TYPE_FP32;

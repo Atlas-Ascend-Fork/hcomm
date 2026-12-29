@@ -25,7 +25,7 @@
 
 获取指定通信域的HCCL配置信息。
 
-根据配置项类型查询对应的配置信息，并写入调用者提供的缓冲区中，当前支持查询通信算子的展开模式、通信算法配置字符串、UB多channel数量、确定性计算等级、UDI、AI CPU保序任务下发开关及AI CPU任务缓存开关。
+根据配置项类型查询对应的配置信息，并写入调用者提供的缓冲区中，当前支持查询通信算子的展开模式、通信算法配置字符串、UB多channel数量、确定性计算等级、UDI、AI CPU保序任务下发开关、AI CPU任务缓存开关及最终生效的算子重执行使能状态。
 
 ## 函数原型
 
@@ -39,7 +39,7 @@ HcclResult HcclConfigGetInfo(HcclComm comm, HcclConfigType cfgType, uint32_t inf
 | --- | --- | --- |
 | comm | 输入 | 通信域句柄。<br>HcclComm类型的定义可参见[HcclComm](./data_type_definition/HcclComm.md)。 |
 | cfgType | 输入 | 需要查询的配置项类型，HcclConfigType的定义可参见[HcclConfigType](./data_type_definition/HcclConfigType.md)。 |
-| infoLen | 输入 | 目标配置类型的大小（字节数）。查询HCCL_CONFIG_TYPE_OP_EXPANSION_MODE时必须等于待查询配置类型的实际大小；查询HCCL_CONFIG_TYPE_HCCL_ALGO时必须不小于HCCL_COMM_ALGO_MAX_LENGTH；查询HCCL_CONFIG_TYPE_UB_MULTI_CHANNEL_NUM、HCCL_CONFIG_TYPE_DETERMINISTIC或HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE时必须等于sizeof(uint32_t)；查询HCCL_CONFIG_TYPE_UDI时必须不小于UDI_MAX_LENGTH字节数（该配置项当前仅Atlas训练系列产品支持查询）；查询HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE时必须等于sizeof(int32_t)。 |
+| infoLen | 输入 | 目标配置类型的大小（字节数）。查询HCCL_CONFIG_TYPE_OP_EXPANSION_MODE时必须等于待查询配置类型的实际大小；查询HCCL_CONFIG_TYPE_HCCL_ALGO时必须不小于HCCL_COMM_ALGO_MAX_LENGTH；查询HCCL_CONFIG_TYPE_UB_MULTI_CHANNEL_NUM、HCCL_CONFIG_TYPE_DETERMINISTIC、HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE或HCCL_CONFIG_TYPE_OP_RETRY_ENABLE_EFFECTIVE时必须等于sizeof(uint32_t)；查询HCCL_CONFIG_TYPE_UDI时必须不小于UDI_MAX_LENGTH字节数（该配置项当前仅Atlas训练系列产品支持查询）；查询HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE时必须等于sizeof(int32_t)。 |
 | info | 输出 | 配置信息输出缓冲区，必须按目标配置类型对齐且可写。 |
 
 ## 返回值
@@ -53,6 +53,7 @@ HcclResult HcclConfigGetInfo(HcclComm comm, HcclConfigType cfgType, uint32_t inf
 - 查询`HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE`时，`infoLen`必须等于`sizeof(int32_t)`，`info`指向`int32_t`。返回-1表示未配置，0表示关闭，1表示开启。该配置由HCOMM通信域管理层在配置管理器初始化时解析环境变量`HCCL_AICPU_TASK_CACHE_ENABLE`，进程内所有通信域共享；未配置时，调用者保留原有cache开关结果。
 - `HCCL_AICPU_TASK_CACHE_ENABLE`支持`true`、`false`、`1`、`0`，大小写不敏感，忽略首尾空白；未设置、空串或纯空白按未配置处理，其他值使配置初始化返回`HCCL_E_PARA`。
 - 查询HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE时，返回AI CPU保序任务下发开关（1=开启，0=关闭），取自进程级环境变量HCCL_AICPU_ORDER_LAUNCH_ENABLE，取值范围为1或0，默认值为1（开启）。该环境变量在通信域初始化时解析，配置非法会导致通信域初始化失败。
+- 查询HCCL_CONFIG_TYPE_OP_RETRY_ENABLE_EFFECTIVE时，info应指向uint32_t变量，输出综合HCCL_OP_RETRY等环境变量、commConfig和通信域约束后最终生效的算子重执行使能状态，而不是单纯的环境变量或用户commConfig配置值。0表示关闭，1表示开启。
 
 ## 调用示例
 
@@ -90,4 +91,9 @@ ret = HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE, taskCach
 uint32_t aicpuOrderLaunchEnable = 0;
 uint32_t enableSize = sizeof(uint32_t); // 必须等于目标类型大小
 ret = HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE, enableSize, &aicpuOrderLaunchEnable);
+
+// 查询最终生效的算子重执行使能状态
+uint32_t opRetryEnableEffective = 0;
+uint32_t retryEnableSize = sizeof(uint32_t);
+ret = HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_OP_RETRY_ENABLE_EFFECTIVE, retryEnableSize, &opRetryEnableEffective);
 ```

@@ -45,7 +45,7 @@ static inline HcclResult HcclKernelLaunchCfgInit(HcclKernelLaunchCfg *kernelLaun
 
 ## 约束说明
 
-- 该接口仅完成ABI头部信息的初始化，结构体其余字段被填充为0xFF，调用者需在初始化后按需设置业务字段（如timeOut）。
+- 该接口设置ABI头部信息，并将execTimeOut初始化为0；其余字段被填充为0xFF，调用者需在初始化后按需设置业务字段（如timeOut）。
 - 传入的指针必须指向已分配内存的HcclKernelLaunchCfg对象，不能为空指针。
 
 ## 调用示例
@@ -54,7 +54,7 @@ static inline HcclResult HcclKernelLaunchCfgInit(HcclKernelLaunchCfg *kernelLaun
 // 初始化核函数配置
 HcclKernelLaunchCfg kernelLaunchCfg;
 HcclKernelLaunchCfgInit(&kernelLaunchCfg);
-kernelLaunchCfg.timeOut = 60;  // 设置超时时间，单位为秒
+kernelLaunchCfg.timeOut = 60;  // 设置AICPU kernel下发/调度等待超时时间，单位为秒
 
 // 运行AI CPU核函数
 HcclResult ret = HcclAicpuKernelLaunch(comm, &opInfo, &funcInfo, aicpuThreadHandle, userStream, &kernelLaunchCfg);

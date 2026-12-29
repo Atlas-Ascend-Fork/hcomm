@@ -44,7 +44,7 @@ static inline HcclResult HcclKernelLaunchCfgInit(HcclKernelLaunchCfg *kernelLaun
 
 ## Constraints
 
-- This API only initializes the ABI header information. The remaining fields of the structure are filled with 0xFF. After initialization, the caller needs to set the service fields (such as **timeOut**) as required.
+- This API initializes the ABI header and sets **execTimeOut** to **0**. The remaining fields are filled with 0xFF. After initialization, the caller needs to set service fields such as **timeOut** as required.
 - The pointer passed in must point to an **HcclKernelLaunchCfg** object with allocated memory and cannot be a null pointer.
 
 ## Example
@@ -53,7 +53,7 @@ static inline HcclResult HcclKernelLaunchCfgInit(HcclKernelLaunchCfg *kernelLaun
 // Initialize the kernel function configuration.
 HcclKernelLaunchCfg kernelLaunchCfg;
 HcclKernelLaunchCfgInit(&kernelLaunchCfg);
-kernelLaunchCfg.timeOut = 60;  // Set the timeout, in seconds.
+kernelLaunchCfg.timeOut = 60;  // Set the AICPU kernel launch/scheduling wait timeout, in seconds.
 
 // Run the AI CPU kernel function.
 HcclResult ret = HcclAicpuKernelLaunch(comm, &opInfo, &funcInfo, aicpuThreadHandle, userStream, &kernelLaunchCfg);

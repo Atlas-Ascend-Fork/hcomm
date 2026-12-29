@@ -583,7 +583,7 @@ classDiagram
         -GetThreadCqe(thread, cqeException, cqeStatus) HcclResult
         -ProcessCqe(aicpuComm, exceptionInfo, cqeStatus, aicpuCommInfo) HcclResult
         -FillExceptionInfo(info, exceptionInfo) void
-        -ReportErrMsg(aicpuComm, exceptionInfo) HcclResult
+        -ReportErrMsg(aicpuComm, exceptionInfo, canRetry, isRetryableCqe, isAcquired) HcclResult
         -GenerateErrorMessageReport(...) HcclResult
         -GenerateTaskErrMsg(...) void
         -FillNotifyErrMsg(...) void
@@ -727,7 +727,7 @@ classDiagram
 | `GetThreadCqe(Thread*, rtLogicCqReport_t&, CqeStatus&)` | Private | [in] thread, [out] cqeException, [out] cqeStatus | `HcclResult` | Gets CQE exception information for the specified thread through CqReportRecv. |
 | `ProcessCqe(CollCommAicpu*, const rtLogicCqReport_t&, const CqeStatus&, const vector<pair<string,CollCommAicpuMgr*>>&)` | Private | [in] aicpuComm, [in] exceptionInfo, [in] cqeStatus, [in] aicpuCommInfo | `HcclResult` | Processes CQE exceptions: first forwards error event to registered callbacks (payload taskId is 32-bit composed full value, retCode carries raw CQE errorCode), then prints TaskException, reports to Host, prints all communication domain information on NotifyWait timeout. |
 | `FillExceptionInfo(HcommExceptionInfo&, const rtLogicCqReport_t&)` | Private | [in,out] info, [in] exceptionInfo | void | Builds the exception callback payload: taskId is 32-bit composed full value, retCode carries raw CQE errorCode; statusMerged is resolved by ResolveUbCqeStatus per generation (960 reads jetty0.status, see "UB CQE Status Parsing Constraint" for the basis; 950 reads errorCode low byte, query-failure or unadapted sets the 0xFF sentinel; non-UB also reads errorCode low byte). |
-| `ReportErrMsg(CollCommAicpu*, const rtLogicCqReport_t&)` | Private | [in] aicpuComm, [in] exceptionInfo | `HcclResult` | Checks IsErrorReported. If not reported, generates ErrorMessageReport, reports to Host through HDC, notifies TSFW through Mailbox, and sets ErrorReported(true). |
+| `ReportErrMsg(CollCommAicpu*, const rtLogicCqReport_t&, const bool, const bool, bool&)` | Private | [in] aicpuComm, [in] exceptionInfo, [in] canRetry, [in] isRetryableCqe, [in/out] isAcquired | `HcclResult` | Checks IsErrorReported. If not reported, generates ErrorMessageReport, reports to Host through HDC, notifies TSFW through Mailbox, and sets ErrorReported(true). When isRetryableCqe is true but retry is disabled by comm/op settings, logs the corresponding commRetryDisableCause/opNoRetryCause. |
 | `GenerateErrorMessageReport(CollCommAicpu*, const TaskInfo&, const rtLogicCqReport_t&, ErrorMessageReport&)` | Private | [in] aicpuComm, [in] taskInfo, [in] exceptionInfo, [out] errMsgInfo | `HcclResult` | Fills common fields of ErrorMessageReport based on task information, then calls GenerateTaskErrMsg to fill task-type-specific fields. |
 | `GenerateTaskErrMsg(const TaskInfo&, ErrorMessageReport&, const rtLogicCqReport_t&)` | Private | [in] taskInfo, [out] errMsgInfo, [in] exceptionInfo | void | Dispatches to FillNotifyErrMsg/FillReduceErrMsg/FillDmaErrMsg/FillUbErrMsg/FillSdmaErrMsg/FillReduceInlineErrMsg based on taskType; 960 UB tasks print the jetty0 full-field detail line (with status/subStatus text) via PrintUbLinkErrInfo, non-UB tasks keep the default print. |
 | `FillNotifyErrMsg(const TaskInfo&, ErrorMessageReport&)` | Private | [in] taskInfo, [out] errMsgInfo | void | Fills notifyId and notifyValue for NOTIFY_WAIT/NOTIFY_RECORD types. |

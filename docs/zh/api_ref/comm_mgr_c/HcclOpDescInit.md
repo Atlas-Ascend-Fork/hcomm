@@ -45,7 +45,7 @@ static inline HcclResult HcclOpDescInit(HcclOpDesc *opDesc)
 
 ## 约束说明
 
-- 该接口仅完成ABI头部信息的初始化，结构体其余字段被填充为0xFF，调用者需在初始化后按需设置业务字段（如opDescType、p2p.buffer、p2p.cmdType等）。
+- 该接口设置ABI头部信息，并将opDescType初始化为HCCL_OP_DESC_TYPE_INVALID；其余字段被填充为0xFF，调用者需在初始化后按需设置业务字段（如opDescType、p2p.buffer、p2p.cmdType等）。
 - 传入的指针必须指向已分配内存的HcclOpDesc对象，不能为空指针。
 
 ## 调用示例
@@ -66,7 +66,7 @@ if (ret != HCCL_SUCCESS) {
 // 初始化算子描述参数，下发内置Send算子
 HcclOpDesc opInfo;
 HcclOpDescInit(&opInfo);
-opInfo.opDescType = 1;  // 代表Send或Recv算子
+opInfo.opDescType = HCCL_OP_DESC_TYPE_P2P;  // 代表Send或Recv算子
 opInfo.p2p.buffer = sendBuffer;
 opInfo.p2p.cmdType = HCCL_CMD_SEND;
 opInfo.p2p.dataType = HCCL_DATA_TYPE_FP32;

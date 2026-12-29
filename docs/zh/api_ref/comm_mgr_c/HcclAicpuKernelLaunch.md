@@ -69,7 +69,7 @@ if (ret != HCCL_SUCCESS) {
 // 初始化算子描述参数，下发内置Send算子
 HcclOpDesc opInfo;
 HcclOpDescInit(&opInfo);
-opInfo.opDescType = 1;  // 代表Send或Recv算子
+opInfo.opDescType = HCCL_OP_DESC_TYPE_P2P;  // 代表Send或Recv算子
 opInfo.p2p.buffer = sendBuffer;
 opInfo.p2p.cmdType = HCCL_CMD_SEND;
 opInfo.p2p.dataType = HCCL_DATA_TYPE_FP32;
@@ -87,7 +87,7 @@ funcInfo.argSize = argsSize;
 // 初始化核函数配置
 HcclKernelLaunchCfg kernelLaunchCfg;
 HcclKernelLaunchCfgInit(&kernelLaunchCfg);
-kernelLaunchCfg.timeOut = 60;  // 超时时间，单位为秒
+kernelLaunchCfg.timeOut = 60;  // AICPU kernel下发/调度等待超时时间，单位为秒
 
 // 运行AI CPU核函数
 ret = HcclAicpuKernelLaunch(comm, &opInfo, &funcInfo, aicpuThreadHandle, userStream, &kernelLaunchCfg);

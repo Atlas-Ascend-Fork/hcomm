@@ -44,7 +44,7 @@ static inline HcclResult HcclOpDescInit(HcclOpDesc *opDesc)
 
 ## Constraints
 
-- This API only initializes the ABI header information. The remaining fields of the structure are filled with 0xFF. After initialization, callers need to set the service fields (such as **opDescType**, **p2p.buffer**, and **p2p.cmdType**) as required.
+- This API initializes the ABI header and sets **opDescType** to **HCCL_OP_DESC_TYPE_INVALID**. The remaining fields are filled with 0xFF. After initialization, callers need to set service fields (such as **opDescType**, **p2p.buffer**, and **p2p.cmdType**) as required.
 - The pointer passed in must point to an **HcclOpDesc** object with allocated memory and cannot be a null pointer.
 
 ## Example
@@ -63,7 +63,7 @@ if (ret != HCCL_SUCCESS) {
 // Initialize the operator description parameter.
 HcclOpDesc opInfo;
 HcclOpDescInit(&opInfo);
-opInfo.opDescType = 1;  // Represents a Send or Receive operator.
+opInfo.opDescType = HCCL_OP_DESC_TYPE_P2P;  // Represents a Send or Receive operator.
 opInfo.p2p.buffer = sendBuffer;
 opInfo.p2p.cmdType = HCCL_CMD_SEND;
 opInfo.p2p.dataType = HCCL_DATA_TYPE_FP32;
