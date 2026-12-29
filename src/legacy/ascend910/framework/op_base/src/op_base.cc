@@ -459,7 +459,8 @@ HcclResult CheckOpBasedHcom(HcclOpInfoCtx& opBaseHcom, const uint32_t rank, cons
 }
 
 HcclResult HcclCommInitCollComm(
-    [[maybe_unused]] uint32_t rank, void** commV2, [[maybe_unused]] const HcclCommConfig* config, HcclComm* comm)
+    [[maybe_unused]] uint32_t rank, void** commV2, [[maybe_unused]] const HcclCommConfig* config, HcclComm* comm,
+    [[maybe_unused]] bool isNonRetryableComm)
 {
     CHK_PTR_NULL(comm);
     CHK_PTR_NULL(*commV2);
@@ -493,7 +494,8 @@ HcclResult HcclCommInitCollComm(
     CHK_RET(HcclGetRankGraphV2(commV2, &rankGraph));
 
     // Collcomm初始化
-    CHK_RET(hcclCommPtr->InitCollComm(*commV2, rankGraph, rank, cclBuffer, commName, config));
+    CHK_RET(hcclCommPtr->InitCollComm(
+        *commV2, rankGraph, rank, cclBuffer, commName, config, CollCommInitMode::fullMode, isNonRetryableComm));
 
     std::unique_lock<std::mutex> lock(opBaseHcom.opGroupMapMutex);
     opBaseHcom.opGroup2CommMap[hcclCommPtr->GetIdentifier()] = hcclCommPtr;
@@ -851,7 +853,9 @@ HcclResult HcclCreateSubCommConfig(
         CHK_RET(ReadHcclCommConfig(config, normalizedConfig));
         CHK_RET(HcclCreateSubCommConfigV2(
             &commV2, rankNum, rankIds, subCommId, subCommRankId, &normalizedConfig, &subCommV2));
-        HcclResult ret = HcclCommInitCollComm(subCommRankId, &subCommV2, &normalizedConfig, subComm);
+        // 普通子通信域不支持重执行；该标记仅作用于新建子域，不改变父域的重执行状态。
+        HcclResult ret
+            = HcclCommInitCollComm(subCommRankId, &subCommV2, &normalizedConfig, subComm, /*isNonRetryableComm=*/true);
         if (ret != HCCL_SUCCESS) {
             HCCL_ERROR("[HcclCommInitCollComm]HcclCommInitCollComm failed. Destroy subCommV2");
             CHK_RET(HcclCommDestroyV2(subCommV2));
@@ -1650,7 +1654,8 @@ HcclResult HcclCommInitRootInfoScalableInner(
     HCCLV2_FUNC_RUN([&]() -> HcclResult {
         void* commV2 = nullptr;
         CHK_RET(HcclCommInitRootInfoScalableV2(nRanks, nRoot, rootInfoList, rank, nExtRoot, config, &commV2));
-        HcclResult ret = HcclCommInitCollComm(rank, &commV2, config, comm);
+        // scalable多root域不支持重执行
+        HcclResult ret = HcclCommInitCollComm(rank, &commV2, config, comm, /*isNonRetryableComm=*/true);
         if (ret != HCCL_SUCCESS) {
             HCCL_ERROR("[HcclCommInitRootInfoScalable]HcclCommInitCollComm failed. Destroy commV2.");
             CHK_RET(HcclCommDestroyV2(commV2));
@@ -3110,6 +3115,17 @@ static HcclResult GetUdiConfig(hccl::CollComm* collComm, uint32_t infoLen, void*
     static_cast<char*>(info)[udi.size()] = '\0';
     return HcclResult::HCCL_SUCCESS;
 }
+
+static HcclResult GetCommRetryEnableConfig(hccl::CollComm* collComm, uint32_t infoLen, void* info)
+{
+    constexpr size_t infoExpectedLen = sizeof(uint32_t);
+    if (static_cast<size_t>(infoLen) != infoExpectedLen) {
+        HCCL_ERROR("[%s] infoLen[%u] not expected[%zu].", __func__, infoLen, infoExpectedLen);
+        return HcclResult::HCCL_E_PARA;
+    }
+    *static_cast<uint32_t*>(info) = collComm->GetCommRetryEnable() ? 1U : 0U;
+    return HcclResult::HCCL_SUCCESS;
+}
 #endif
 
 HcclResult HcclConfigGetInfo(
@@ -3137,6 +3153,8 @@ HcclResult HcclConfigGetInfo(
             return GetAicpuTaskCacheConfig(infoLen, info);
         case HcclConfigType::HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE:
             return GetAicpuOrderLaunchEnableConfig(infoLen, info);
+        case HcclConfigType::HCCL_CONFIG_TYPE_OP_RETRY_ENABLE_EFFECTIVE:
+            return GetCommRetryEnableConfig(collComm, infoLen, info);
         default:
             HCCL_ERROR("[%s] cfgType[%d] is invalid.", __func__, cfgType);
             return HcclResult::HCCL_E_PARA;

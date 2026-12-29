@@ -9,6 +9,8 @@
  */
 
 #include "gtest/gtest.h"
+#include <atomic>
+#include <chrono>
 #include "dfx/device/dfx_res_pub.h"
 #include "mockcpp/mokc.h"
 #include <mockcpp/mockcpp.hpp>
@@ -25,6 +27,8 @@
 #include "adapter_hal_pub.h"
 #include "dlhal_function_v2.h"
 #include "rtsq_base.h"
+#include "ns_recovery/aicpu/ns_recovery_func_lite.h"
+#include "aicpu_hccl_sqcq.h"
 #include "coll_comm_aicpu_mgr.h"
 #include "dfx/device/dfx_profiling_handler_lite_pub.h"
 #include "adapter_error_manager_pub.h"
@@ -39,6 +43,7 @@ using namespace hcomm;
 constexpr u32 RT_UB_LOCAL_OPERATIOINERR = 0x2;
 constexpr u32 RT_UB_REMOTE_OPERATIOINERR = 0x3;
 constexpr u32 RT_UB_LINK_FAILEDERR = 0x5;
+constexpr uint8_t A5_SDMA_SQE_TYPE = 11;
 
 inline void InitCommEngineResMgr(CollCommAicpu& c)
 {
@@ -79,7 +84,7 @@ static rtLogicCqReport_t MakeMc2ExcCqe(u32 sqId, u32 taskId, u32 streamId)
     exceptionInfo.streamId = static_cast<uint16_t>(streamId);
     exceptionInfo.errorCode = 0x262402;
     exceptionInfo.errorType = 0x3F;
-    exceptionInfo.sqeType = 11;
+    exceptionInfo.sqeType = A5_SDMA_SQE_TYPE;
     return exceptionInfo;
 }
 
@@ -181,8 +186,9 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_SwitchSdmaCqeErrCodeToTsErrCode_taskexc
     rtLogicCqReport_t exceptionInfo;
     dfx::CqeStatus cqeStatus = dfx::CqeStatus::kDefault;
     std::vector<std::pair<std::string, CollCommAicpu*>> aicpuCommInfo;
-    HcclResult ret
-        = HcclCommTaskExceptionLite::GetInstance().ProcessCqe(nullptr, exceptionInfo, cqeStatus, aicpuCommInfo);
+    bool retryFlagAcquired = true;
+    HcclResult ret = HcclCommTaskExceptionLite::GetInstance().ProcessCqe(
+        nullptr, exceptionInfo, cqeStatus, aicpuCommInfo, retryFlagAcquired);
     EXPECT_EQ(ret, HCCL_SUCCESS);
     hcomm::SetTaskExceptionEnable(true);
 }
@@ -200,7 +206,7 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_SendTaskExceptionByMBox_When_UBSqeType_
 TEST_F(hcclCommTaskExceptionLiteTest, Ut_SendTaskExceptionByMBox_When_SDMASqeType_Expect_ReturnHCCL_SUCCESS)
 {
     rtLogicCqReport_t exceptionInfo;
-    exceptionInfo.sqeType = 11;
+    exceptionInfo.sqeType = A5_SDMA_SQE_TYPE;
     exceptionInfo.errorCode = RT_SDMA_COMPERR;
 
     HcclResult ret = HcclCommTaskExceptionLite::GetInstance().SendTaskExceptionByMBox(notifyId, tsId, exceptionInfo);
@@ -323,6 +329,20 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_HandleDpuTaskexception_When_StopFlagIsO
     EXPECT_EQ(ret, HCCL_SUCCESS);
     EXPECT_EQ(shmem[0], 0);
     EXPECT_EQ(aicpuComm.dfx_.IsTaskExpStopped(), true);
+}
+
+TEST_F(hcclCommTaskExceptionLiteTest, Ut_HandleDpuTaskexception_When_ErrorReported_Expect_StopAcknowledged)
+{
+    std::vector<uint8_t> shmem(10, 0);
+    shmem[0] = 1;
+    CollCommAicpu aicpuComm;
+    aicpuComm.dfx_.SetTaskExpDevMem(shmem.data());
+    aicpuComm.SetErrorReported(true);
+
+    EXPECT_EQ(HcclCommTaskExceptionLite::GetInstance().HandleDpuTaskexception(&aicpuComm), HCCL_SUCCESS);
+    EXPECT_EQ(shmem[0], 0);
+    EXPECT_TRUE(aicpuComm.dfx_.IsTaskExpStopped());
+    EXPECT_TRUE(aicpuComm.IsErrorReported());
 }
 
 TEST_F(hcclCommTaskExceptionLiteTest, Ut_HandleDpuTaskexception_When_ErrorFlagZero_Expect_ReturnSuccess)
@@ -532,7 +552,9 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_GenerateErrorMessageReport_When_DfxOpIn
 TEST_F(hcclCommTaskExceptionLiteTest, Ut_ReportErrMsg_When_CommNull_Expect_ReturnPtrError)
 {
     rtLogicCqReport_t exceptionInfo{};
-    HcclResult ret = HcclCommTaskExceptionLite::GetInstance().ReportErrMsg(nullptr, exceptionInfo);
+    bool retryFlagAcquired = true;
+    HcclResult ret = HcclCommTaskExceptionLite::GetInstance().ReportErrMsg(
+        nullptr, exceptionInfo, false, false, retryFlagAcquired);
     EXPECT_EQ(ret, HCCL_E_PTR);
 }
 
@@ -578,7 +600,9 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_ReportErrMsg_When_FindDfxTaskInfoNull_E
     rtLogicCqReport_t exceptionInfo{};
     exceptionInfo.streamId = 0;
     exceptionInfo.sqId = 99;
-    HcclResult ret = HcclCommTaskExceptionLite::GetInstance().ReportErrMsg(&aicpuComm, exceptionInfo);
+    bool retryFlagAcquired = true;
+    HcclResult ret = HcclCommTaskExceptionLite::GetInstance().ReportErrMsg(
+        &aicpuComm, exceptionInfo, false, false, retryFlagAcquired);
     EXPECT_EQ(ret, HCCL_E_PTR);
 }
 
@@ -599,7 +623,9 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_ReportErrMsg_When_DfxOpInfoInvalid_Expe
     exceptionInfo.taskId = 1;
     exceptionInfo.streamId = 0;
     exceptionInfo.sqId = 0;
-    HcclResult ret = HcclCommTaskExceptionLite::GetInstance().ReportErrMsg(&aicpuComm, exceptionInfo);
+    bool retryFlagAcquired = true;
+    HcclResult ret = HcclCommTaskExceptionLite::GetInstance().ReportErrMsg(
+        &aicpuComm, exceptionInfo, false, false, retryFlagAcquired);
     EXPECT_EQ(ret, HCCL_E_PTR);
 }
 
@@ -622,7 +648,9 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_ReportErrMsg_When_ErrorAlreadyReported_
     exceptionInfo.taskId = 1;
     exceptionInfo.streamId = 0;
     exceptionInfo.sqId = 0;
-    HcclResult ret = HcclCommTaskExceptionLite::GetInstance().ReportErrMsg(&aicpuComm, exceptionInfo);
+    bool retryFlagAcquired = true;
+    HcclResult ret = HcclCommTaskExceptionLite::GetInstance().ReportErrMsg(
+        &aicpuComm, exceptionInfo, false, false, retryFlagAcquired);
     EXPECT_EQ(ret, HCCL_SUCCESS);
 }
 
@@ -646,7 +674,9 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_ReportErrMsg_When_QueueMarkedAllRead_Ex
     exceptionInfo.taskId = 1;
     exceptionInfo.streamId = 0;
     exceptionInfo.sqId = 0;
-    HcclResult ret = HcclCommTaskExceptionLite::GetInstance().ReportErrMsg(&aicpuComm, exceptionInfo);
+    bool retryFlagAcquired = true;
+    HcclResult ret = HcclCommTaskExceptionLite::GetInstance().ReportErrMsg(
+        &aicpuComm, exceptionInfo, false, false, retryFlagAcquired);
     EXPECT_EQ(ret, HCCL_SUCCESS);
 }
 
@@ -1007,13 +1037,61 @@ static PreparedCommWithTask PrepareCommWithOneTask(u32 taskType, u32 sqId = 0, u
     return p;
 }
 
+static bool g_reportedCanRetry = false;
+
+static HcclResult
+CaptureReportErrMsg(HcclCommTaskExceptionLite*, CollCommAicpu*, const rtLogicCqReport_t&, bool canRetry, bool, bool&)
+{
+    g_reportedCanRetry = canRetry;
+    return HCCL_SUCCESS;
+}
+
+TEST_F(hcclCommTaskExceptionLiteTest, Ut_ProcessCqe_OnlyCurrentUnfoldedOpCanRetry)
+{
+    auto p = PrepareCommWithOneTask(static_cast<u32>(Hccl::TaskParamTypeVal::TASK_UB), 0, 1);
+    p.aicpuComm->commRetryEnable_ = true;
+    p.aicpuComm->index_ = 101;
+    p.opInfo.opRetryEnable = 1;
+
+    MOCKER_CPP(&HcclCommTaskExceptionLite::PrintTaskExceptionBySqeId).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&HcclCommTaskExceptionLite::ReportErrMsg).stubs().will(invoke(CaptureReportErrMsg));
+
+    rtLogicCqReport_t exceptionInfo{};
+    exceptionInfo.sqId = 0;
+    exceptionInfo.taskId = 1;
+    exceptionInfo.streamId = 0;
+    exceptionInfo.errorCode = RT_SDMA_COMPERR;
+    exceptionInfo.sqeType = A5_SDMA_SQE_TYPE;
+    std::vector<std::pair<std::string, CollCommAicpu*>> aicpuCommInfo;
+    bool isAcquired = false;
+    const bool oldTaskExceptionEnable = hcomm::GetTaskExceptionEnable();
+    hcomm::SetTaskExceptionEnable(true);
+
+    g_reportedCanRetry = true;
+    EXPECT_EQ(
+        HcclCommTaskExceptionLite::GetInstance().ProcessCqe(
+            p.aicpuComm, exceptionInfo, dfx::CqeStatus::kCqeException, aicpuCommInfo, isAcquired),
+        HCCL_SUCCESS);
+    EXPECT_FALSE(g_reportedCanRetry);
+
+    p.aicpuComm->index_ = p.opInfo.opIndex;
+    EXPECT_EQ(
+        HcclCommTaskExceptionLite::GetInstance().ProcessCqe(
+            p.aicpuComm, exceptionInfo, dfx::CqeStatus::kCqeException, aicpuCommInfo, isAcquired),
+        HCCL_SUCCESS);
+    EXPECT_TRUE(g_reportedCanRetry);
+
+    hcomm::SetTaskExceptionEnable(oldTaskExceptionEnable);
+    delete p.aicpuComm;
+}
+
 TEST_F(hcclCommTaskExceptionLiteTest, Ut_PrintTaskExceptionBySqeId_When_Normal_Expect_LogBaseGroupOpData)
 {
     auto p = PrepareCommWithOneTask(static_cast<u32>(Hccl::TaskParamTypeVal::TASK_UB), 0, 1);
 
     log_level_set_stub(DLOG_INFO);
     testing::internal::CaptureStdout();
-    HcclResult ret = HcclCommTaskExceptionLite::GetInstance().PrintTaskExceptionBySqeId(p.aicpuComm, 0, p.sqeId);
+    HcclResult ret = HcclCommTaskExceptionLite::GetInstance().PrintTaskExceptionBySqeId(p.aicpuComm, 0, p.sqeId, false);
     std::string output = testing::internal::GetCapturedStdout();
     log_level_set_stub(DLOG_ERROR);
 
@@ -1032,7 +1110,7 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_PrintTaskExceptionBySqeId_When_NotifyWa
 
     log_level_set_stub(DLOG_INFO);
     testing::internal::CaptureStdout();
-    HcclResult ret = HcclCommTaskExceptionLite::GetInstance().PrintTaskExceptionBySqeId(p.aicpuComm, 0, p.sqeId);
+    HcclResult ret = HcclCommTaskExceptionLite::GetInstance().PrintTaskExceptionBySqeId(p.aicpuComm, 0, p.sqeId, false);
     std::string output = testing::internal::GetCapturedStdout();
     log_level_set_stub(DLOG_ERROR);
 
@@ -1217,11 +1295,11 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_ThreadsPrinted_When_SameSqeId_Expect_Sk
 
     log_level_set_stub(DLOG_INFO);
     testing::internal::CaptureStdout();
-    HcclCommTaskExceptionLite::GetInstance().PrintTaskExceptionBySqeId(p.aicpuComm, 0, p.sqeId);
+    HcclCommTaskExceptionLite::GetInstance().PrintTaskExceptionBySqeId(p.aicpuComm, 0, p.sqeId, false);
     std::string output1 = testing::internal::GetCapturedStdout();
 
     testing::internal::CaptureStdout();
-    HcclCommTaskExceptionLite::GetInstance().PrintTaskExceptionBySqeId(p.aicpuComm, 0, p.sqeId);
+    HcclCommTaskExceptionLite::GetInstance().PrintTaskExceptionBySqeId(p.aicpuComm, 0, p.sqeId, false);
     std::string output2 = testing::internal::GetCapturedStdout();
     log_level_set_stub(DLOG_ERROR);
 
@@ -1852,8 +1930,9 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_ProcessCqe_When_ReportDisabled_Expect_M
     hcomm::SetTaskExceptionEnable(false);
 
     std::vector<std::pair<std::string, CollCommAicpu*>> aicpuCommInfo;
+    bool isAcquired = false;
     HcclResult ret = HcclCommTaskExceptionLite::GetInstance().ProcessCqe(
-        nullptr, MakeMc2ExcCqe(5, 0x1234, 0x5678), dfx::CqeStatus::kCqeException, aicpuCommInfo);
+        nullptr, MakeMc2ExcCqe(5, 0x1234, 0x5678), dfx::CqeStatus::kCqeException, aicpuCommInfo, isAcquired);
     EXPECT_EQ(ret, HCCL_SUCCESS);
     EXPECT_EQ(g_utMc2ExcCnt, 1); // 回传先于报告开关
     // 关键回归：taskId 必须是 GetSqeId 拼合的 32 位全量，16 位直塞会导致查账 miss
@@ -1873,8 +1952,9 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_ProcessCqe_When_NoRegistrant_Expect_NoC
     hcomm::SetTaskExceptionEnable(false);
 
     std::vector<std::pair<std::string, CollCommAicpu*>> aicpuCommInfo;
+    bool isAcquired = false;
     HcclResult ret = HcclCommTaskExceptionLite::GetInstance().ProcessCqe(
-        nullptr, MakeMc2ExcCqe(3, 0x1234, 0x5678), dfx::CqeStatus::kCqeException, aicpuCommInfo);
+        nullptr, MakeMc2ExcCqe(3, 0x1234, 0x5678), dfx::CqeStatus::kCqeException, aicpuCommInfo, isAcquired);
     EXPECT_EQ(ret, HCCL_SUCCESS); // 无注册方：空转不报错
     EXPECT_EQ(g_utMc2ExcCnt, 0);
 
@@ -1889,8 +1969,105 @@ TEST_F(hcclCommTaskExceptionLiteTest, Ut_ProcessCqe_When_ReportEnabled_Expect_Mc
     // 报告链路正常走（任务查不到打 not found），回传不受影响
     auto p = PrepareCommWithOneTask(static_cast<u32>(Hccl::TaskParamTypeVal::TASK_UB), 0, 1);
     std::vector<std::pair<std::string, CollCommAicpu*>> aicpuCommInfo;
+    bool isAcquired = false;
     (void)HcclCommTaskExceptionLite::GetInstance().ProcessCqe(
-        p.aicpuComm, MakeMc2ExcCqe(9, 1, 1), dfx::CqeStatus::kCqeException, aicpuCommInfo);
+        p.aicpuComm, MakeMc2ExcCqe(9, 1, 1), dfx::CqeStatus::kCqeException, aicpuCommInfo, isAcquired);
     EXPECT_EQ(g_utMc2ExcCnt, 1);
     delete p.aicpuComm;
+}
+
+TEST_F(hcclCommTaskExceptionLiteTest, AlreadyReportedErrorLeavesPendingDpuErrorUntouched)
+{
+    std::vector<uint8_t> shmem{0, 1, 0};
+    CollCommAicpu comm;
+    comm.dfx_.SetTaskExpDevMem(shmem.data());
+    comm.SetErrorReported(true);
+    EXPECT_EQ(HcclCommTaskExceptionLite::GetInstance().HandleDpuTaskexception(&comm), HCCL_SUCCESS);
+    EXPECT_EQ(shmem[1], 1U);
+    EXPECT_FALSE(comm.dfx_.IsTaskExpStopped());
+}
+
+class TaskExceptionRetryReportTest : public hcclCommTaskExceptionLiteTest, public testing::WithParamInterface<bool> {};
+
+TEST_P(TaskExceptionRetryReportTest, ReportConsumesReaderAndSelectsRetryOrMailbox)
+{
+    const bool canRetry = GetParam();
+    CollCommAicpu comm;
+    comm.commRetryEnable_ = true;
+    Hccl::DfxDfxOpInfo op{};
+    op.opRetryEnable = canRetry;
+    Hccl::DfxTaskInfo task{};
+    task.dfxOpInfo = reinterpret_cast<u64>(&op);
+    MOCKER_CPP(&HcclCommTaskExceptionLite::FindDfxTaskInfo).stubs().will(returnValue(&task));
+    MOCKER_CPP(&HcclCommTaskExceptionLite::GenerateErrorMessageReport).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&CollCommAicpu::SendErrorMessageReportToHost).expects(once()).will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&HcclCommTaskExceptionLite::SendTaskExceptionByMBox)
+        .expects(exactly(canRetry ? 0 : 1))
+        .will(returnValue(HCCL_SUCCESS));
+
+    bool acquired = false;
+    ASSERT_EQ(comm.GetOpRetryLite().AcquireRetryFlag(BACKGROUND_LITE_TYPE_TASK_EXCEPTION, acquired), HCCL_SUCCESS);
+    ASSERT_TRUE(acquired);
+    rtLogicCqReport_t cqe{};
+    EXPECT_EQ(
+        HcclCommTaskExceptionLite::GetInstance().ReportErrMsg(&comm, cqe, canRetry, true, acquired), HCCL_SUCCESS);
+    EXPECT_FALSE(acquired);
+    EXPECT_TRUE(comm.IsErrorReported());
+    EXPECT_EQ(comm.GetOpRetryLite().GetRetryFlag(), canRetry ? FLAG_RETRYING : FLAG_NO_RETRY);
+}
+
+INSTANTIATE_TEST_SUITE_P(OpRetryEnabledOrDisabled, TaskExceptionRetryReportTest, testing::Bool());
+
+HcclResult ResetOpRetryException(CollCommAicpu*);
+
+TEST_F(hcclCommTaskExceptionLiteTest, ResetRetryExceptionDrainsCqAndPropagatesDriverError)
+{
+    Hccl::StreamLite stream(0, 0, 0, 0);
+    MockThreadForReportErr thread(&stream);
+    thread.SetCommEngine(COMM_ENGINE_AICPU_TS);
+    CollCommAicpu comm;
+    InitCommEngineResMgr(comm);
+    auto& threads = comm.GetCommEngineResMgr()->threadMgr_->threads_;
+    threads.push_back(reinterpret_cast<ThreadHandle>(&thread));
+    MOCKER(NsRecoveryFuncLite::StreamClean).expects(exactly(2));
+    MOCKER(CqReportRecv)
+        .expects(exactly(3))
+        .will(returnValue(dfx::CqeStatus::kCqeException))
+        .then(returnValue(dfx::CqeStatus::kDefault))
+        .then(returnValue(dfx::CqeStatus::kCqeInnerError));
+    EXPECT_EQ(ResetOpRetryException(&comm), HCCL_SUCCESS);
+    EXPECT_EQ(ResetOpRetryException(&comm), HCCL_E_INTERNAL);
+    threads.clear();
+}
+
+TEST_F(hcclCommTaskExceptionLiteTest, RetryReaderTimeoutFallsBackToMailboxAndRetainsReaderForCaller)
+{
+    CollCommAicpu comm;
+    comm.commRetryEnable_ = true;
+    Hccl::DfxDfxOpInfo op{};
+    op.opRetryEnable = 1;
+    Hccl::DfxTaskInfo task{};
+    task.dfxOpInfo = reinterpret_cast<u64>(&op);
+    MOCKER_CPP(&HcclCommTaskExceptionLite::FindDfxTaskInfo).stubs().will(returnValue(&task));
+    MOCKER_CPP(&HcclCommTaskExceptionLite::GenerateErrorMessageReport).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&CollCommAicpu::SendErrorMessageReportToHost).expects(once()).will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&HcclCommTaskExceptionLite::SendTaskExceptionByMBox).expects(once()).will(returnValue(HCCL_SUCCESS));
+    bool acquired = false;
+    auto& retry = comm.GetOpRetryLite();
+    ASSERT_EQ(retry.AcquireRetryFlag(BACKGROUND_LITE_TYPE_TASK_EXCEPTION, acquired), HCCL_SUCCESS);
+    ASSERT_TRUE(acquired);
+    bool polling = false;
+    ASSERT_EQ(retry.AcquireRetryFlag(BACKGROUND_LITE_TYPE_RTSQ_POLL_COMPLETION, polling), HCCL_SUCCESS);
+    ASSERT_TRUE(polling);
+    using Clock = std::chrono::steady_clock;
+    MOCKER_CPP(&Clock::now).stubs().will(invoke(+[]() {
+        static std::atomic<int64_t> ticks{0};
+        return Clock::time_point{std::chrono::seconds(ticks.fetch_add(30))};
+    }));
+    rtLogicCqReport_t cqe{};
+    EXPECT_EQ(HcclCommTaskExceptionLite::GetInstance().ReportErrMsg(&comm, cqe, true, true, acquired), HCCL_SUCCESS);
+    EXPECT_TRUE(comm.IsErrorReported());
+    EXPECT_TRUE(acquired);
+    EXPECT_EQ(retry.ReleaseRetryFlag(BACKGROUND_LITE_TYPE_TASK_EXCEPTION), HCCL_SUCCESS);
+    EXPECT_EQ(retry.ReleaseRetryFlag(BACKGROUND_LITE_TYPE_RTSQ_POLL_COMPLETION), HCCL_SUCCESS);
 }

@@ -164,6 +164,7 @@ global:
     RunAicpuKfcResInitV2;
     RunAicpuKfcSrvLaunch;
     RunAicpuNotifyRecordAicpuKernel;
+    RunAicpuOpUnfold;
     RunAicpuNotifyWaitAicpuKernel;
     RunAicpuRpcSrvGroupLaunch;
     RunAicpuRpcSrvLaunch;
@@ -287,6 +288,7 @@ global:
         "Hccl::RankTableInfo::RankTableInfo(Hccl::BinaryStream&)";
         "Hccl::RmaBufSliceLite::RmaBufSliceLite(unsigned long long, unsigned long long, unsigned int, unsigned int)";
         "Hccl::RmtRmaBufSliceLite::RmtRmaBufSliceLite(unsigned long long, unsigned long long, unsigned int, unsigned int, unsigned int, unsigned int)";
+        "Hccl::RtsqBase::QueryCqeStatus() const";
         "Hccl::RtsqBase::QuerySqHead() const";
         "Hccl::RtsqBase::QuerySqTail() const";
         "Hccl::StreamLite::GetRtsq() const";

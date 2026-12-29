@@ -13,6 +13,7 @@
 #define COLL_COMM_AICPU_INIT_PARAM_H
 
 #include "hccl_common.h"
+#include "hccl/hccl_diag.h"
 #include "hdc_pub.h"
 #include "comm_engine/aicpu_comm_def_pub.h"
 
@@ -20,7 +21,12 @@ struct DevAicpuCommConfig {
     bool taskExceptionEnable{true};
     u32 notifyWaitTimeout{1836};
     u64 plfDebugConfig{0};
-    u32 taskMonitorInterval{0}; // task执行耗时监控阈值(ms)，0表示关闭
+    u32 taskMonitorInterval{0};  // task执行耗时监控阈值(ms)，0表示关闭
+    bool commRetryEnable{false}; // 通信域粒度重执行使能条件, 来自CollComm::commRetryEnable_
+    char commRetryDisableCause[HCCL_OP_RETRY_DISABLE_CAUSE_LEN]{}; // 通信域粒度重执行不可使能原因
+    s32 linkTimeout{0};                                            // HCCL_CONNECT_TIMEOUT (in units of seconds)
+    u32 retryHoldTime{1000};                                       // 首次重执行等待时间，单位ms
+    u32 retryIntervalTime{1000};                                   // 重执行间隔时间，单位ms
     // 如要新增配置类字段，在此处添加
 };
 
@@ -34,6 +40,8 @@ struct CommAicpuParam {
     u32 userRank{0};
     hccl::HDCommunicateParams kfcControlTransferH2DParams;
     hccl::HDCommunicateParams kfcStatusTransferD2HParams;
+    hccl::HDCommunicateParams opRetryControlTransferH2DParams;
+    hccl::HDCommunicateParams opRetryStatusTransferD2HParams;
     DevAicpuCommConfig commConfig; // 收编通信域配置类变量
     char udi[HCOMID_MAX_SIZE]{};
 };

@@ -14,8 +14,8 @@
 #include <string.h>
 
 #include "adapter_rts_common.h"
+#include "hccl/hccl_diag.h"
 #include "endpoint_pair/channel/channel_process_pub.h"
-#include "include/hccl_communicator.h"
 #include "rank_graph.h"
 #include "securec.h"
 #include "thread.h"
@@ -42,18 +42,15 @@ HcclResult OpRetryHostController::InitHDCommunicateForOpRetry(s32 deviceLogicId,
 
 HcclResult OpRetryHostController::InitOpRetry(const OpRetryHostInitParam& param)
 {
-    Hccl::HcclCommunicator* commV2 = static_cast<Hccl::HcclCommunicator*>(param.comm);
-    CHK_PTR_NULL(commV2);
-
-    comm_ = param.comm;
     commId_ = param.commId;
     rankGraph_ = param.rankGraph;
     opExpansionMode_ = param.opExpansionMode;
     config_ = param.opRetryConfig;
+    isRoot_ = param.commConnections.isRoot;
 
     if (param.isNonRetryableComm) {
         config_.commRetryEnable = false;
-        // 不可重执行通信域（扩缩容派生域/scalable域/无父域的扩容域）
+        // 不可重执行通信域（普通子域/扩缩容派生域/scalable域/无父域的扩容域）
         CHK_RET(config_.UpdateCommRetryDisableCause(std::string("non-retryable comm")));
         HCCL_RUN_INFO(
             "[OpRetryHostController][InitOpRetry] non-retryable comm does not support OpRetry, commId[%s]",
@@ -61,8 +58,7 @@ HcclResult OpRetryHostController::InitOpRetry(const OpRetryHostInitParam& param)
         return HCCL_SUCCESS;
     }
 
-    CollCommConnections commConnections;
-    CHK_RET(commV2->GetCommConnections(commConnections));
+    CollCommConnections commConnections = param.commConnections;
 
     Hccl::IpAddress hostIp;
     Hccl::IpAddress devIp;
@@ -155,10 +151,10 @@ bool OpRetryHostController::IsCommRetryEnabled() const
 HcclResult OpRetryHostController::GetCommRetryDisableCause(char* cause, u32 causeLen) const
 {
     CHK_PTR_NULL(cause);
-    if (causeLen < COMM_RETRY_DISABLE_CAUSE_LEN) {
+    if (causeLen < HCCL_OP_RETRY_DISABLE_CAUSE_LEN) {
         HCCL_ERROR(
             "[OpRetryHostController][GetCommRetryDisableCause] causeLen[%u] is less than %u.", causeLen,
-            COMM_RETRY_DISABLE_CAUSE_LEN);
+            HCCL_OP_RETRY_DISABLE_CAUSE_LEN);
         return HCCL_E_PARA;
     }
 
@@ -166,8 +162,8 @@ HcclResult OpRetryHostController::GetCommRetryDisableCause(char* cause, u32 caus
     CHK_SAFETY_FUNC_RET(memset_s(cause, causeLen, 0, causeLen));
 
     std::lock_guard<std::mutex> lock(opRetryMutex_);
-    const size_t causeStrLen = strnlen(config_.commRetryDisableCause, COMM_RETRY_DISABLE_CAUSE_LEN);
-    if (causeStrLen >= COMM_RETRY_DISABLE_CAUSE_LEN) {
+    const size_t causeStrLen = strnlen(config_.commRetryDisableCause, HCCL_OP_RETRY_DISABLE_CAUSE_LEN);
+    if (causeStrLen >= HCCL_OP_RETRY_DISABLE_CAUSE_LEN) {
         HCCL_ERROR("[OpRetryHostController][GetCommRetryDisableCause] stored cause is not null-terminated.");
         return HCCL_E_PARA;
     }
@@ -192,7 +188,7 @@ HcclResult OpRetryHostController::GetHDCommunicateForOpRetry(
     return HCCL_SUCCESS;
 }
 
-HcclResult OpRetryHostController::UpdateThreadRes(std::vector<std::shared_ptr<hccl::Thread>>& newThreads)
+HcclResult OpRetryHostController::UpdateThreadRes(const std::vector<std::shared_ptr<hccl::Thread>>& newThreads)
 {
     std::lock_guard<std::mutex> lock(opRetryMutex_);
     if (config_.commRetryEnable) {
@@ -223,18 +219,20 @@ HcclResult OpRetryHostController::UpdateThreadRes(std::vector<std::shared_ptr<hc
 }
 
 HcclResult OpRetryHostController::UpdateChannelRes(
-    ChannelHandle* newDeviceChannelHandleList, ChannelHandle* newHostChannelHandleList, uint32_t channelNum)
+    const ChannelHandle* newDeviceChannelHandleList, const ChannelHandle* newHostChannelHandleList, uint32_t channelNum)
 {
     std::lock_guard<std::mutex> lock(opRetryMutex_);
-    if (config_.commRetryEnable) {
+    if (config_.commRetryEnable && channelNum != 0) {
+        CHK_PTR_NULL(newDeviceChannelHandleList);
+        CHK_PTR_NULL(newHostChannelHandleList);
         CHK_PTR_NULL(opRetryHostChannelResPtr_);
+        CHK_PTR_NULL(opRetryDeviceChannelResPtr_);
         size_t oldHostSize = 0;
         size_t newHostSize = 0;
         opRetryHostChannelResPtr_->Insert(newHostChannelHandleList, channelNum, oldHostSize, newHostSize);
         HCCL_INFO(
             "[OpRetryHostController][UpdateChannelRes] oldHostSize[%zu] newHostSize[%zu]", oldHostSize, newHostSize);
 
-        CHK_PTR_NULL(opRetryDeviceChannelResPtr_);
         size_t oldDeviceSize = 0;
         size_t newDeviceSize = 0;
         opRetryDeviceChannelResPtr_->Insert(newDeviceChannelHandleList, channelNum, oldDeviceSize, newDeviceSize);
@@ -274,12 +272,6 @@ HcclResult OpRetryHostController::CheckSetRetryStateToWaitResume()
         }
     }
 
-    // 本函数发生在ns快恢PRE阶段, 本通信域一定不会并发销毁, commV2仍然合法
-    Hccl::HcclCommunicator* commV2 = static_cast<Hccl::HcclCommunicator*>(comm_);
-    CHK_PTR_NULL(commV2);
-    CollCommConnections commConnections;
-    CHK_RET(commV2->GetCommConnections(commConnections));
-
     // 再次检查是否使能重执行
     std::lock_guard<std::mutex> lock(opRetryMutex_);
     if (!config_.commRetryEnable || opRetryManager_ == nullptr) {
@@ -288,7 +280,7 @@ HcclResult OpRetryHostController::CheckSetRetryStateToWaitResume()
     HCCL_RUN_INFO(
         "[OpRetryHostController][CheckSetRetryStateToWaitResume] commId[%s] wait server/agent to WaitResume",
         commId_.c_str());
-    CHK_RET(opRetryManager_->SetRetryStateToWaitResume(commId_, commConnections.isRoot));
+    CHK_RET(opRetryManager_->SetRetryStateToWaitResume(commId_, isRoot_));
     return HCCL_SUCCESS;
 }
 
@@ -302,18 +294,12 @@ HcclResult OpRetryHostController::CheckExitWaitResumeState()
         }
     }
 
-    // 本函数发生在ns快恢POST阶段, 本通信域一定不会并发销毁, commV2仍然合法
-    Hccl::HcclCommunicator* commV2 = static_cast<Hccl::HcclCommunicator*>(comm_);
-    CHK_PTR_NULL(commV2);
-    CollCommConnections commConnections;
-    CHK_RET(commV2->GetCommConnections(commConnections));
-
     // 再次检查是否使能重执行
     std::lock_guard<std::mutex> lock(opRetryMutex_);
     if (!config_.commRetryEnable || opRetryManager_ == nullptr) {
         return HCCL_SUCCESS;
     }
-    CHK_RET(opRetryManager_->ExitWaitResumeState(commId_, commConnections.isRoot));
+    CHK_RET(opRetryManager_->ExitWaitResumeState(commId_, isRoot_));
     return HCCL_SUCCESS;
 }
 
@@ -376,7 +362,7 @@ HcclResult OpRetryHostController::UpdateCommRetryEnable(
             HCCL_RUN_WARNING(
                 "[OpRetryHostController][UpdateCommRetryEnable] commId[%s], hasL2Layer[%d], isInterLogicSuperPod[%d], "
                 "L2[%d] does not take effect -> disable opretry!",
-                commId_.c_str(), isInterLogicSuperPod, isInterSuperPodRetry);
+                commId_.c_str(), hasL2Layer, isInterLogicSuperPod, isInterSuperPodRetry);
         } else if (serverNum > 1) {
             config_.commRetryEnable = isInterServerRetry;
             if (!config_.commRetryEnable) {

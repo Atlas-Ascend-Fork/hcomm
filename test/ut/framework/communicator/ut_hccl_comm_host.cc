@@ -202,6 +202,8 @@ TEST_F(HcclCommHostTest, Ut_ResumeWhenIsCommunicatorV2ExpectSuccess)
     // Mock CollComm::Init and GetHDCommunicate so InitCollComm succeeds and collComm_ is created
     MOCKER_CPP(&CollComm::Init).stubs().will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&CollComm::GetHDCommunicate).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&CollComm::TakeRankInfoDetectFromCommunicator).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&CollComm::GetHDCommunicateForOpRetry).stubs().will(returnValue(HCCL_SUCCESS));
     // Stub CollComm::Resume to return success
     MOCKER_CPP(&CollComm::Resume).stubs().will(returnValue(HCCL_SUCCESS));
 
@@ -238,6 +240,8 @@ TEST_F(HcclCommHostTest, Ut_ResumeWhenIsCommunicatorV2AndCollResumeFailsExpectEr
 
     MOCKER_CPP(&CollComm::Init).stubs().will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&CollComm::GetHDCommunicate).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&CollComm::TakeRankInfoDetectFromCommunicator).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&CollComm::GetHDCommunicateForOpRetry).stubs().will(returnValue(HCCL_SUCCESS));
     // Fail resume
     MOCKER_CPP(&CollComm::Resume).stubs().will(returnValue(HCCL_E_INTERNAL));
 
@@ -273,6 +277,8 @@ TEST_F(HcclCommHostTest, Ut_GetCommStatusWhenIsCommunicatorV2ExpectCollStatus)
 
     MOCKER_CPP(&CollComm::Init).stubs().will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&CollComm::GetHDCommunicate).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&CollComm::TakeRankInfoDetectFromCommunicator).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&CollComm::GetHDCommunicateForOpRetry).stubs().will(returnValue(HCCL_SUCCESS));
     // stub GetCommStatus to return SUSPENDING
     MOCKER_CPP(&CollComm::GetCommStatus).stubs().will(returnValue(HcclCommStatus::HCCL_COMM_STATUS_SUSPENDING));
 

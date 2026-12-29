@@ -58,11 +58,12 @@ public:
     static NsRecoveryFuncLite& GetInstance();
     virtual void Call() override;
 
+    static void StreamClean(CollCommAicpu* comm);
+
 private:
     void HandleStopLaunch(CollCommAicpu* comm) const;
     void HandleClean(CollCommAicpu* comm);
-    void StreamClean(CollCommAicpu* comm);
-    HcclResult DeviceQuery(const uint32_t devId, const uint32_t step, const uint64_t timeout);
+    static HcclResult DeviceQuery(const uint32_t devId, const uint32_t step, const uint64_t timeout);
 
     NsRecoveryFuncLite() = default;
     NsRecoveryFuncLite(const NsRecoveryFuncLite&) = delete;

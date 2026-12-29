@@ -461,7 +461,9 @@ typedef enum {
     HCCL_CONFIG_TYPE_DETERMINISTIC = 3,
     HCCL_CONFIG_TYPE_UDI = 4,
     HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE = 5,
-    HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE = 6
+    HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE = 6,
+    HCCL_CONFIG_TYPE_OP_RETRY_ENABLE_EFFECTIVE
+    = 7, // 综合环境变量、commConfig及通信域约束后的最终生效算子重执行使能状态
 } HcclConfigType;
 
 typedef HcclOpExpansionMode HcclConfigTypeOpExpansionMode;

@@ -31,7 +31,9 @@ set(src_to_test_list
     ut_dfx_profiling_handler_lite.cc
     ut_dfx_profiling_reporter_lite.cc
     ut_dfx_profiling_command_handle_lite.cc
+    ut_aicpu_op_retry_fsm.cc
     ut_op_retry_config.cc
+    ut_op_retry_lite_state.cc
     ut_op_retry_state_factory.cc
     ut_op_retry_state_machine.cc
     detect_connection_anomalies/ut_detect_connection_anomalies.cc

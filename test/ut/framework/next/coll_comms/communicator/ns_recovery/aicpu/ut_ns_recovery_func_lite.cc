@@ -9,6 +9,8 @@
  */
 
 #include "gtest/gtest.h"
+#include <atomic>
+#include <chrono>
 #include <mockcpp/mokc.h>
 #include <mockcpp/mockcpp.hpp>
 
@@ -166,4 +168,80 @@ TEST_F(NsRecoveryFuncLiteTest, Ut_HandleStopLaunch_When_CommAlreadySuspending_Ex
 
     EXPECT_EQ(coll.GetCommmStatus(), HcclCommStatus::HCCL_COMM_STATUS_SUSPENDING);
     EXPECT_FALSE(coll.nsRecoveryLitePtr_->IsNeedClean());
+}
+
+TEST_F(NsRecoveryFuncLiteTest, StopLaunchWaitsForRetryOwnerThenSuspends)
+{
+    CollCommAicpu comm;
+    comm.SetCommmStatus(HCCL_COMM_STATUS_READY);
+    comm.commRetryEnable_ = true;
+    comm.nsRecoveryLitePtr_ = std::make_shared<NsRecoveryLite>();
+    MOCKER_CPP(&NsRecoveryLite::BackGroundGetCmd)
+        .stubs()
+        .will(returnValue(Hccl::KfcCommand(Hccl::KfcCommand::NS_STOP_LAUNCH)));
+    MOCKER_CPP(&NsRecoveryLite::BackGroundSetStatus).expects(once());
+
+    auto& retry = comm.GetOpRetryLite();
+    RecoveryStatus previous = RECOVERY_STATUS_DEFAULT;
+    ASSERT_TRUE(retry.RecoveryStatusCheck0AndSet(RECOVERY_STATUS_OP_RETRY, previous));
+    auto& recovery = NsRecoveryFuncLite::GetInstance();
+    recovery.HandleStopLaunch(&comm);
+    EXPECT_TRUE(comm.nsRecoveryLitePtr_->IsNeedClean());
+    EXPECT_TRUE(comm.IsRecoveryStatusErrorReported());
+    EXPECT_EQ(comm.GetCommmStatus(), HCCL_COMM_STATUS_READY);
+    EXPECT_EQ(retry.GetRecoveryStatus(), RECOVERY_STATUS_OP_RETRY);
+
+    retry.ResetRecoveryStatus();
+    recovery.HandleStopLaunch(&comm);
+    EXPECT_EQ(retry.GetRecoveryStatus(), RECOVERY_STATUS_NS_RECOVERY);
+    EXPECT_EQ(comm.GetCommmStatus(), HCCL_COMM_STATUS_SUSPENDING);
+    EXPECT_FALSE(comm.IsRecoveryStatusErrorReported());
+    GlobalMockObject::verify();
+}
+
+TEST_F(NsRecoveryFuncLiteTest, CleanReleasesRetryFlagAfterStoppingStreams)
+{
+    CollCommAicpu comm;
+    comm.commRetryEnable_ = true;
+    comm.nsRecoveryLitePtr_ = std::make_shared<NsRecoveryLite>();
+    comm.nsRecoveryLitePtr_->SetNeedClean(true);
+    ASSERT_TRUE(comm.GetOpRetryLite().TryMarkRetrying());
+    MOCKER_CPP(&NsRecoveryLite::BackGroundGetCmd)
+        .stubs()
+        .will(returnValue(Hccl::KfcCommand(Hccl::KfcCommand::NS_CLEAN)));
+    MOCKER(NsRecoveryFuncLite::StreamClean).expects(once());
+    MOCKER_CPP(&CollCommAicpu::Clean).expects(once()).will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&NsRecoveryLite::BackGroundSetStatus).expects(once());
+
+    NsRecoveryFuncLite::GetInstance().HandleClean(&comm);
+    EXPECT_FALSE(comm.nsRecoveryLitePtr_->IsNeedClean());
+    EXPECT_EQ(comm.GetOpRetryLite().GetRetryFlag(), FLAG_NO_RETRY);
+    GlobalMockObject::verify();
+}
+
+TEST_F(NsRecoveryFuncLiteTest, CleanTimesOutWithoutStealingActiveReader)
+{
+    CollCommAicpu comm;
+    comm.commRetryEnable_ = true;
+    comm.nsRecoveryLitePtr_ = std::make_shared<NsRecoveryLite>();
+    comm.nsRecoveryLitePtr_->SetNeedClean(true);
+    bool acquired = false;
+    auto& retry = comm.GetOpRetryLite();
+    ASSERT_EQ(retry.AcquireRetryFlag(BACKGROUND_LITE_TYPE_TASK_EXCEPTION, acquired), HCCL_SUCCESS);
+    ASSERT_TRUE(acquired);
+    MOCKER_CPP(&NsRecoveryLite::BackGroundGetCmd)
+        .stubs()
+        .will(returnValue(Hccl::KfcCommand(Hccl::KfcCommand::NS_CLEAN)));
+    MOCKER(NsRecoveryFuncLite::StreamClean).expects(once());
+    MOCKER_CPP(&CollCommAicpu::Clean).expects(once()).will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&NsRecoveryLite::BackGroundSetStatus).expects(once());
+    using Clock = std::chrono::steady_clock;
+    MOCKER_CPP(&Clock::now).stubs().will(invoke(+[]() {
+        static std::atomic<int64_t> ticks{0};
+        return Clock::time_point{std::chrono::seconds(ticks.fetch_add(30))};
+    }));
+    NsRecoveryFuncLite::GetInstance().HandleClean(&comm);
+    EXPECT_EQ(retry.GetRetryFlag(), FLAG_CANNOT_RETRY);
+    EXPECT_EQ(retry.ReleaseRetryFlag(BACKGROUND_LITE_TYPE_TASK_EXCEPTION), HCCL_SUCCESS);
+    GlobalMockObject::verify();
 }

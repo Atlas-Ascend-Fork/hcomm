@@ -37,6 +37,7 @@
 #include <cstring>
 #include "common/cast_utils_pub.h"
 #include "sal_pub.h"
+#include "env_config/env_config_v2.h"
 
 #include <algorithm>
 #include <tuple>
@@ -50,6 +51,7 @@
 #include "launch_aicpu.h"
 #include "launch_device.h"
 #include "flush_manager.h"
+#include "rank_graph.h"
 #include "dfx/prof_utils_pub.h"
 #include "dfx/res_pub.h"
 
@@ -196,14 +198,22 @@ void SymmetricMemoryDeleter::operator()(SymmetricMemory* ptr) const { delete ptr
 
 CollComm::CollComm(
     void* comm, uint32_t rankId, const std::string& commName, const ManagerCallbacks& callbacks,
-    CollCommInitMode initMode)
+    CollCommInitMode initMode, bool isNonRetryableComm)
     : comm_(comm),
       rankId_(rankId),
       commId_(commName),
       config_(commName),
       callbacks_(callbacks),
-      initMode_(initMode)
+      initMode_(initMode),
+      isNonRetryableComm_(isNonRetryableComm)
 {
+    if (isNonRetryableComm_) {
+        // 普通子通信域、静态扩缩容派生域、scalable多root域及无父通信域的新扩容通信域不注册重执行资源更新的回调函数;
+        // 注意: 必须在MyRank/ThreadMgr保存回调前清空, invoker使用前会校验回调是否为空
+        callbacks_.updateOpRetryThreadRes = nullptr;
+        callbacks_.updateOpRetryChannelRes = nullptr;
+        HCCL_RUN_INFO("[CollComm][CollComm] isNonRetryableComm[%d], commId[%s]", isNonRetryableComm_, commId_.c_str());
+    }
     groupScheduleMgr = std::make_shared<GroupScheduleMgr>();
 }
 
@@ -212,6 +222,11 @@ CollComm::~CollComm()
     DECTOR_TRY_CATCH("CollComm", {
         if (!IsFullMode()) { // SimpleMode是简化版collComm，只初始化了myrank、rankgraph未初始化以下资源，不需要析构处理
             return;
+        }
+
+        if (UNLIKELY(!opRetryHostController_.IsDeInited())) {
+            HCCL_RUN_WARNING(
+                "[CollComm][~CollComm] OpRetryManager is not null, which should be cleared by DeInitOpRetry");
         }
 
         if (dcaInited_) {
@@ -357,6 +372,22 @@ HcclResult CollComm::InitRankGraph(void* rankGraph)
     return HCCL_SUCCESS;
 }
 
+hcomm::OpRetryConfig CollComm::BuildOpRetryConfig(const hcomm::OpRetryConfig& envRetryConfig) const
+{
+    hcomm::OpRetryConfig retryConfig = envRetryConfig;
+    if (hcclCommConfig_.hcclRetryEnable[0] != '\0') {
+        retryConfig.perLevelRetryEnables[hcomm::OP_RETRY_ENABLE_LEVEL_0] = config_.GetConfigIntraServerRetryEnable();
+        retryConfig.perLevelRetryEnables[hcomm::OP_RETRY_ENABLE_LEVEL_1] = config_.GetConfigInterServerRetryEnable();
+        retryConfig.perLevelRetryEnables[hcomm::OP_RETRY_ENABLE_LEVEL_2] = config_.GetConfigInterSuperPodRetryEnable();
+    }
+    if (hcclCommConfig_.hcclRetryParams[0] != '\0') {
+        retryConfig.retryMaxCnt = config_.GetConfigRetryMaxCnt();
+        retryConfig.retryHoldTime = config_.GetConfigRetryHoldTime();
+        retryConfig.retryIntervalTime = config_.GetConfigRetryIntervalTime();
+    }
+    return retryConfig;
+}
+
 HcclResult
 CollComm::InitFullMode(void* rankGraph, aclrtBinHandle binHandle, HcclMem cclBuffer, uint32_t opExpansionMode)
 {
@@ -418,6 +449,28 @@ CollComm::InitFullMode(void* rankGraph, aclrtBinHandle binHandle, HcclMem cclBuf
 
     // flush 收编后落在这里：原 CommunicatorImpl::InitFlushHandle 的时机与本函数同属通信域建立期
     InitFlushHandle(rankGraph, deviceLogicId_, commId_);
+
+    // 初始化A5重执行，通信域CommConfig (通过HcclCommConfig apply得到) 非空配置按 enable/params 独立覆盖环境变量
+    const auto& envRetryConfig = CollCommMgr::GetInstance().GetConfigMgr().GetEnvOpRetryConfig();
+    const hcomm::OpRetryConfig finalRetryConfig = BuildOpRetryConfig(envRetryConfig.GetOpRetryConfig());
+
+    hcomm::CollCommConnections commConnections;
+    if (!isNonRetryableComm_) {
+        CHK_RET(comV2->GetCommConnections(commConnections));
+    }
+
+    hcomm::OpRetryHostInitParam opRetryInitParam;
+    opRetryInitParam.commConnections = std::move(commConnections);
+    opRetryInitParam.commId = commId_;
+    opRetryInitParam.rankId = rankId_;
+    opRetryInitParam.deviceLogicId = deviceLogicId_;
+    opRetryInitParam.rankSize = rankNum;
+    opRetryInitParam.opExpansionMode = myRank_->GetOpExpansionMode();
+    opRetryInitParam.linkTimeout = Hccl::EnvConfig::GetInstance().GetSocketConfig().GetLinkTimeOut();
+    opRetryInitParam.rankGraph = rankgraph_;
+    opRetryInitParam.isNonRetryableComm = isNonRetryableComm_;
+    opRetryInitParam.opRetryConfig = finalRetryConfig;
+    CHK_RET(opRetryHostController_.InitOpRetry(opRetryInitParam));
 
     EXCEPTION_HANDLE_END
     return HCCL_SUCCESS;
@@ -1332,6 +1385,9 @@ HcclResult CollComm::InitKfcAndRegisterCollComm()
     return HCCL_SUCCESS;
 }
 
+// 释放A5算子重执行相关资源
+void CollComm::DeInitOpRetry() { opRetryHostController_.DeInitOpRetry(); }
+
 HcclResult CollComm::ShutdownRankInfoDetect()
 {
     if (rankInfoDetect_ != nullptr) {
@@ -1435,6 +1491,8 @@ void CollComm::SetRankInfoDetect(std::shared_ptr<Hccl::RankInfoDetect> detect)
 
 void CollComm::TransferRankInfoDetect(CollComm& target)
 {
+    // Grow/Shrink提交成功后，父域不再支持重执行；先注销状态机并释放资源，再转移detect所有权。
+    DeInitOpRetry();
     auto detect = TakeRankInfoDetect();
     target.SetRankInfoDetect(std::move(detect));
     if (target.GetRankInfoDetect() != nullptr) {
@@ -1593,6 +1651,9 @@ HcclResult CollComm::InitHDCommunicate()
         return HCCL_E_PTR);
     CHK_RET(kfcStatusTransferD2H_->InitHost());
 
+    // 重执行HDC始终创建，具体资源由HostController持有。
+    CHK_RET(opRetryHostController_.InitHDCommunicateForOpRetry(deviceLogicId_, commId_));
+
     return HCCL_SUCCESS;
 }
 
@@ -1605,6 +1666,13 @@ HcclResult CollComm::GetHDCommunicate(
     kfcStatusTransferD2HParams = kfcStatusTransferD2H_->GetCommunicateParams();
     HCCL_INFO("%s success, group[%s]", __func__, commId_.c_str());
     return HCCL_SUCCESS;
+}
+
+HcclResult CollComm::GetHDCommunicateForOpRetry(
+    HDCommunicateParams& opRetryControlTransferH2DParams, HDCommunicateParams& opRetryStatusTransferD2HParams)
+{
+    return opRetryHostController_.GetHDCommunicateForOpRetry(
+        opRetryControlTransferH2DParams, opRetryStatusTransferD2HParams);
 }
 
 HcclCommStatus CollComm::GetCommStatus() const
@@ -1629,6 +1697,16 @@ HcclResult CollComm::Suspend()
         CHK_SMART_PTR_NULL(myRank_);
 
         commStatus_ = HcclCommStatus::HCCL_COMM_STATUS_SUSPENDING;
+    }
+
+    // 校验是否为AICPU展开 (非AICPU展开无host重执行状态机, 无需同步快恢状态)
+    // 注意: 假设与A3 hccl_communicator.cc 中Suspend的 (GetAicpuUnfoldFlag() || GetAicpuCommEngine()) 等价
+    const uint32_t opExpansionMode = myRank_->GetOpExpansionMode();
+    const bool isAicpuExpansionMode = opExpansionMode == static_cast<uint32_t>(Hccl::HcclAccelerator::AICPU_TS)
+                                      || opExpansionMode == static_cast<uint32_t>(Hccl::HcclAccelerator::AICPU);
+    if (isAicpuExpansionMode) {
+        // 如果是AICPU展开, 在使能重执行的情况下, 等待host server/agent状态机进入WaitResume状态后, 再执行StopLaunch
+        CHK_RET(CheckSetRetryStateToWaitResume());
     }
 
     // 通信域异常退出时，AICPU侧可能正阻塞在HcommWaitResponse中轮询DPU响应（见WaitFlagReady），
@@ -1708,6 +1786,16 @@ HcclResult CollComm::Resume()
 
         HCCL_INFO("[CollComm][NsRecovery][%s] commId[%s] start to Resume.", __func__, commId_.c_str());
         CHK_SMART_PTR_NULL(myRank_);
+
+        // 校验是否为AICPU展开 (非AICPU展开无host重执行状态机, 无需同步快恢状态)
+        // 注意: 假设与A3 hccl_communicator.cc 中Resume的 (GetAicpuUnfoldFlag() || GetAicpuCommEngine()) 等价
+        const uint32_t opExpansionMode = myRank_->GetOpExpansionMode();
+        const bool isAicpuExpansionMode = opExpansionMode == static_cast<uint32_t>(Hccl::HcclAccelerator::AICPU_TS)
+                                          || opExpansionMode == static_cast<uint32_t>(Hccl::HcclAccelerator::AICPU);
+        if (isAicpuExpansionMode) {
+            CHK_RET(CheckExitWaitResumeState());
+        }
+
         auto ret = myRank_->Resume();
         if (ret != HcclResult::HCCL_SUCCESS) {
             HCCL_ERROR(
@@ -1879,6 +1967,32 @@ HcclResult CollComm::GetHcclBinHandle(aclrtBinHandle& binHcclHandle, const std::
     return HCCL_SUCCESS;
 }
 
+HcclResult CollComm::UpdateOpRetryThreadRes(std::vector<std::shared_ptr<Thread>>& newThreads)
+{
+    return opRetryHostController_.UpdateThreadRes(newThreads);
+}
+
+HcclResult CollComm::UpdateOpRetryChannelRes(
+    ChannelHandle* newDeviceChannelHandleList, ChannelHandle* newHostChannelHandleList, uint32_t channelNum)
+{
+    return opRetryHostController_.UpdateChannelRes(newDeviceChannelHandleList, newHostChannelHandleList, channelNum);
+}
+
+// Stop/Resume Transport阶段清理/恢复aicpu host channels
+HcclResult CollComm::SetChannelStatus(const std::vector<ChannelHandle>& hostChannelHandles, bool statusStop)
+{
+    return opRetryHostController_.SetChannelStatus(hostChannelHandles, statusStop);
+}
+
+// 适配ns快恢, suspend阶段强制host server/agent状态机切换到WaitResume状态
+HcclResult CollComm::CheckSetRetryStateToWaitResume()
+{
+    return opRetryHostController_.CheckSetRetryStateToWaitResume();
+}
+
+// 适配ns快恢, resume阶段通知host/server状态机退出WaitResume状态
+HcclResult CollComm::CheckExitWaitResumeState() { return opRetryHostController_.CheckExitWaitResumeState(); }
+
 HcclResult CollComm::HcclBinaryUnLoad()
 {
     std::lock_guard<std::mutex> lock(binHcclmutex_);
@@ -1989,7 +2103,9 @@ HcclResult CollComm::SetupDerivedCollComm(
 
     // commId 已在 BuildDerivedCommParams 中设置（CreateDerivedComm 构造 HcclCommunicator 前固化）
     EXCEPTION_CATCH(
-        collComm = std::make_unique<CollComm>(ctx.drivedHcclComm.get(), myNewRankId, commName, callbacks_, initMode),
+        collComm = std::make_unique<CollComm>(
+            ctx.drivedHcclComm.get(), myNewRankId, commName, callbacks_, initMode,
+            /*isNonRetryableComm=*/true), // 静态扩缩容的派生域不支持重执行
         return HCCL_E_PTR);
 
     // 持有 HcclCommunicator 的 shared_ptr，防止 CreateDerivedComm 返回后 ctx.drivedHcclComm 释放导致 comm_ 悬垂
@@ -2587,7 +2703,8 @@ HcclResult CollComm::CommGrowNewRank(
     };
     EXCEPTION_CATCH(
         newCollComm = std::make_unique<CollComm>(
-            commResult.drivedHcclComm.get(), rank, identifierNew, callbacks, CollCommInitMode::fullMode),
+            commResult.drivedHcclComm.get(), rank, identifierNew, callbacks, CollCommInitMode::fullMode,
+            /*isNonRetryableComm=*/true), // 无父通信域的新扩容通信域不支持重执行
         return HCCL_E_PTR);
 
     // 未设置 deterministic。新 rank 无父域可继承，与首父建域一致：哨兵值时从环境变量获取 fallback
@@ -2636,4 +2753,5 @@ HcclResult CollComm::CommGrowNewRank(
     HCCL_INFO("[%s] SUCCESS. nRanks[%u], rank[%u].", __func__, nRanks, rank);
     return HCCL_SUCCESS;
 }
+
 } // namespace hccl

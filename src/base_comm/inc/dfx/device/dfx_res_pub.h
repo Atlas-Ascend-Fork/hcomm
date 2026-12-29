@@ -56,7 +56,7 @@ struct DfxDfxOpInfo {
 
     // 算子级重执行约束结果（offset 359-391）
     uint8_t opRetryEnable{0}; // 0: 不使能, 1: 使能
-    char opRetryDisableCause[OP_RETRY_DISABLE_CAUSE_LEN]{0};
+    char opRetryDisableCause[HCCL_OP_RETRY_DISABLE_CAUSE_LEN]{0};
     // 总计 392B：8B字段56B + 4B字段12B + 1B字段3B + algTag 288B + 重执行字段33B（1B使能位 + 32B原因串）
 
     std::string Describe() const

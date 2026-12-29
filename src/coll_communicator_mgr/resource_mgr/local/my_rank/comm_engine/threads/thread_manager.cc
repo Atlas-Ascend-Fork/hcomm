@@ -327,6 +327,33 @@ HcclResult ThreadMgr::SupplementThread(
         ret != HCCL_SUCCESS, HCCL_ERROR("[%s] HcommThreadAllocWithConfig failed, ret[%d]", __func__, ret),
         static_cast<HcclResult>(ret));
 
+    std::vector<std::shared_ptr<Thread>> newThreads;
+    if (engine == COMM_ENGINE_AICPU || engine == COMM_ENGINE_AICPU_TS) {
+        // 注意: 这里校验了CommEngine, 一定是device main/slave streams, 不含host streams (例如unfoldStream,
+        // orderStream等)
+
+        // 将创建的thread handles转为对应的thread pointer
+        newThreads.resize(newHandles.size());
+        for (size_t handleIdx = 0; handleIdx < newHandles.size(); handleIdx++) {
+            // 注意: newHandles[handleIdx]对应的是aicpu thread在device侧的handle,
+            // 而LookupThreadByHandle会首先找host侧的g_ThreadMap, 如果没有则会找device侧的g_ThreadD2HMap
+            HcclResult lookupRet = hccl::LookupThreadByHandle(newHandles[handleIdx], newThreads[handleIdx]);
+            if (lookupRet != HCCL_SUCCESS) {
+                HCCL_ERROR("[ThreadMgr][%s] LookupThreadByHandle failed, ret[%d]", __func__, lookupRet);
+                // 回滚本批已分配但未入池的句柄，避免泄漏
+                (void)HcommThreadFree(newHandles.data(), supplementThreadNum);
+                return lookupRet;
+            }
+            if (newThreads[handleIdx] == nullptr) {
+                HCCL_ERROR(
+                    "[ThreadMgr][%s] LookupThreadByHandle returned a null thread, index[%zu]", __func__, handleIdx);
+                // 回滚本批已分配但未入池的句柄，避免泄漏
+                (void)HcommThreadFree(newHandles.data(), supplementThreadNum);
+                return HCCL_E_PTR;
+            }
+        }
+    }
+
     // 3. 查询 stream/sqId（HOST CPU dpu 线程的流在 LegacyDpuThread::Init 内部才建，acquire 时尚未就绪，走空流分支）
     std::vector<ThreadMeta> metas;
     metas.reserve(supplementThreadNum);
@@ -364,6 +391,17 @@ HcclResult ThreadMgr::SupplementThread(
             meta.sqId = sqId;
         }
         metas.emplace_back(std::move(meta));
+    }
+
+    // 整批资源校验通过后再登记，避免查询失败回滚时留下重执行记录。
+    if (!newThreads.empty() && callbacks_.updateOpRetryThreadRes != nullptr) {
+        HcclResult updateRet = callbacks_.updateOpRetryThreadRes(newThreads);
+        if (updateRet != HCCL_SUCCESS) {
+            HCCL_ERROR("[ThreadMgr][%s] updateOpRetryThreadRes failed, ret[%d]", __func__, updateRet);
+            // 回滚本批已分配但未入池的句柄，避免泄漏
+            (void)HcommThreadFree(newHandles.data(), supplementThreadNum);
+            return updateRet;
+        }
     }
 
     // 全部查询成功：统一入池

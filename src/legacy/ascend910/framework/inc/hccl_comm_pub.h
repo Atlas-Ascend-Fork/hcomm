@@ -399,7 +399,8 @@ public:
 #ifndef HCCD
     HcclResult InitCollComm(
         void* commV2, void* rankGraph, uint32_t userRank, HcclMem cclBuffer, const std::string& commName,
-        const HcclCommConfig* config, CollCommInitMode initMode = CollCommInitMode::fullMode);
+        const HcclCommConfig* config, CollCommInitMode initMode = CollCommInitMode::fullMode,
+        bool isNonRetryableComm = false);
     HcclResult InitCollCommInner(uint32_t userRank);
     HcclResult SetCollCommInitSource(CommInitSource initSource);
     // 子通信域 CollComm 初始化完成后，从父域继承通信上下文（初始化来源、root 身份映射）。

@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2025 Huawei Technologies Co., Ltd.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
  * Please refer to the License for details. You may not use this file except in compliance with the License.
@@ -123,30 +123,6 @@ HcclResult OpRetryBase::WaitResponse(
         HCCL_DEBUG(
             "[Host][OpRetry][Server][%s] success, cmd[%u], state[%s], linkTimeout[%d]", __func__, retryInfo.cmd,
             GetReadableState(retryInfo.retryState), linkTimeout);
-    }
-    return ret;
-}
-
-HcclResult OpRetryBase::IssueCommand(
-    RetryContext* retryCtx, std::shared_ptr<Hccl::Socket> socket, RetryCommand command, s32 linkTimeout)
-{
-    HcclResult ret = Send(retryCtx, socket, &command, sizeof(RetryCommand), linkTimeout, "Server");
-    if (ret == HCCL_SUCCESS) {
-        HCCL_DEBUG(
-            "[Host][OpRetry][Server][%s] success, command[%s], linkTimeout[%d]", __func__, GetReadableCmd(command),
-            linkTimeout);
-    }
-    return ret;
-}
-
-HcclResult OpRetryBase::WaitCommand(
-    RetryContext* retryCtx, std::shared_ptr<Hccl::Socket> socket, RetryCommand& command, s32 linkTimeout)
-{
-    HcclResult ret = Recv(retryCtx, socket, &command, sizeof(RetryCommand), linkTimeout, "Agent");
-    if (ret == HCCL_SUCCESS) {
-        HCCL_DEBUG(
-            "[Host][OpRetry][Agent][%s] success, command[%s], linkTimeout[%d]", __func__, GetReadableCmd(command),
-            linkTimeout);
     }
     return ret;
 }

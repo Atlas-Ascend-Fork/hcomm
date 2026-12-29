@@ -244,6 +244,7 @@ void CollCommAicpuMgr::InitIndopEnv(CommAicpuParam* commAicpuParam)
 {
     hcomm::SetTaskExceptionEnable(commAicpuParam->commConfig.taskExceptionEnable);
     Hccl::SetPlfDebugConfigValue(commAicpuParam->commConfig.plfDebugConfig);
+
     hcomm::StreamTaskMonitor::GetInstance().SetInterval(commAicpuParam->commConfig.taskMonitorInterval);
     hcomm::StreamTaskMonitor::GetInstance().SetTaskExceptionEnable(commAicpuParam->commConfig.taskExceptionEnable);
     HCCL_RUN_INFO(

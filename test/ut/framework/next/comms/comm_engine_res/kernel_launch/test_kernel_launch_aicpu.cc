@@ -11,6 +11,7 @@
 #include "../../../hccl_api_base_test.h"
 #include "hccl/hccl_launch.h"
 #include "hccl_independent_common.h"
+#include "op_retry_common_def.h"
 #include "acl/acl_rt.h"
 #include "hccl_group.h"
 #include "hccl/hccl_diag.h"
@@ -24,6 +25,7 @@
 #undef private
 
 extern HcclResult groupLaunchA5();
+extern HcclResult CopyHcclDeviceSoToDevice(HcclComm comm, const HcclKernelFuncInfo* funcInfo);
 
 class TestKernelLaunchAicpu : public BaseInit {
 public:
@@ -108,10 +110,13 @@ TEST_F(TestKernelLaunchAicpu, Ut_HcclAicpuKernelLaunch_When_FuncInfoIsNull_Expec
 TEST_F(TestKernelLaunchAicpu, Ut_HcclAicpuKernelLaunch_When_UserStreamIsNull_Expect_HCCL_E_PTR)
 {
     HcclComm comm = reinterpret_cast<HcclComm>(0x1000);
-    HcclOpDesc opInfo;
-    HcclKernelFuncInfo funcInfo;
+    HcclOpDesc opInfo{};
+    ASSERT_EQ(HcclOpDescInit(&opInfo), HCCL_SUCCESS);
+    opInfo.opDescType = HCCL_OP_DESC_TYPE_P2P;
+    HcclKernelFuncInfo funcInfo{};
     ThreadHandle aicpuThreadHandle = 0;
-    HcclKernelLaunchCfg kernelLaunchCfg;
+    HcclKernelLaunchCfg kernelLaunchCfg{};
+    ASSERT_EQ(HcclKernelLaunchCfgInit(&kernelLaunchCfg), HCCL_SUCCESS);
     kernelLaunchCfg.timeOut = 120U;
 
     HcclResult ret = HcclAicpuKernelLaunch(comm, &opInfo, &funcInfo, aicpuThreadHandle, nullptr, &kernelLaunchCfg);
@@ -121,17 +126,61 @@ TEST_F(TestKernelLaunchAicpu, Ut_HcclAicpuKernelLaunch_When_UserStreamIsNull_Exp
 TEST_F(TestKernelLaunchAicpu, Ut_HcclAicpuKernelLaunch_When_ArgSizePositiveButArgsNull_Expect_HCCL_E_PTR)
 {
     HcclComm comm = reinterpret_cast<HcclComm>(0x1000);
-    HcclOpDesc opInfo;
-    HcclKernelFuncInfo funcInfo;
+    HcclOpDesc opInfo{};
+    ASSERT_EQ(HcclOpDescInit(&opInfo), HCCL_SUCCESS);
+    opInfo.opDescType = HCCL_OP_DESC_TYPE_P2P;
+    HcclKernelFuncInfo funcInfo{};
     funcInfo.argSize = 100;
     funcInfo.args = nullptr;
     ThreadHandle aicpuThreadHandle = 0;
     aclrtStream userStream = reinterpret_cast<aclrtStream>(0x1000);
-    HcclKernelLaunchCfg kernelLaunchCfg;
+    HcclKernelLaunchCfg kernelLaunchCfg{};
+    ASSERT_EQ(HcclKernelLaunchCfgInit(&kernelLaunchCfg), HCCL_SUCCESS);
     kernelLaunchCfg.timeOut = 120U;
 
     HcclResult ret = HcclAicpuKernelLaunch(comm, &opInfo, &funcInfo, aicpuThreadHandle, userStream, &kernelLaunchCfg);
     EXPECT_EQ(ret, HCCL_E_PTR);
+}
+
+TEST_F(TestKernelLaunchAicpu, Ut_HcclAicpuKernelLaunch_When_P2pHeaderNotMatchAndArgsNull_Expect_HCCL_E_PTR)
+{
+    HcclComm comm = reinterpret_cast<HcclComm>(0x1000);
+    HcclOpDesc opInfo{};
+    opInfo.opDescType = HCCL_OP_DESC_TYPE_P2P;
+    HcclKernelFuncInfo funcInfo{};
+    funcInfo.argSize = 100;
+    funcInfo.args = nullptr;
+    aclrtStream userStream = reinterpret_cast<aclrtStream>(0x1000);
+    HcclKernelLaunchCfg kernelLaunchCfg{};
+
+    HcclResult ret = HcclAicpuKernelLaunch(comm, &opInfo, &funcInfo, 0, userStream, &kernelLaunchCfg);
+    EXPECT_EQ(ret, HCCL_E_PTR);
+}
+
+TEST_F(TestKernelLaunchAicpu, Ut_HcclAicpuKernelLaunch_When_CollOpDescHeaderNotMatch_Expect_HCCL_E_NOT_SUPPORT)
+{
+    HcclComm comm = reinterpret_cast<HcclComm>(0x1000);
+    HcclOpDesc opInfo{};
+    opInfo.opDescType = HCCL_OP_DESC_TYPE_COLL;
+    HcclKernelFuncInfo funcInfo{};
+    HcclKernelLaunchCfg kernelLaunchCfg{};
+    ASSERT_EQ(HcclKernelLaunchCfgInit(&kernelLaunchCfg), HCCL_SUCCESS);
+
+    HcclResult ret = HcclAicpuKernelLaunch(comm, &opInfo, &funcInfo, 0, g_usrStream, &kernelLaunchCfg);
+    EXPECT_EQ(ret, HCCL_E_NOT_SUPPORT);
+}
+
+TEST_F(TestKernelLaunchAicpu, Ut_HcclAicpuKernelLaunch_When_CollLaunchCfgHeaderNotMatch_Expect_HCCL_E_NOT_SUPPORT)
+{
+    HcclComm comm = reinterpret_cast<HcclComm>(0x1000);
+    HcclOpDesc opInfo{};
+    ASSERT_EQ(HcclOpDescInit(&opInfo), HCCL_SUCCESS);
+    opInfo.opDescType = HCCL_OP_DESC_TYPE_COLL;
+    HcclKernelFuncInfo funcInfo{};
+    HcclKernelLaunchCfg kernelLaunchCfg{};
+
+    HcclResult ret = HcclAicpuKernelLaunch(comm, &opInfo, &funcInfo, 0, g_usrStream, &kernelLaunchCfg);
+    EXPECT_EQ(ret, HCCL_E_NOT_SUPPORT);
 }
 
 TEST_F(TestKernelLaunchAicpu, Ut_HcclAicpuKernelLaunch_Expect_AicpuKernelLaunchDirectPassed)
@@ -141,7 +190,9 @@ TEST_F(TestKernelLaunchAicpu, Ut_HcclAicpuKernelLaunch_Expect_AicpuKernelLaunchD
     GetHcclGroupCommList().push_back(comm);
     hcclGroupDepth = 0;
     uint8_t arg;
-    HcclOpDesc opInfo;
+    HcclOpDesc opInfo{};
+    ASSERT_EQ(HcclOpDescInit(&opInfo), HCCL_SUCCESS);
+    opInfo.opDescType = HCCL_OP_DESC_TYPE_P2P;
     opInfo.p2p.unfoldStream = reinterpret_cast<aclrtStream>(0x2000);
     HcclKernelFuncInfo funcInfo{};
     funcInfo.argSize = 1;
@@ -149,7 +200,8 @@ TEST_F(TestKernelLaunchAicpu, Ut_HcclAicpuKernelLaunch_Expect_AicpuKernelLaunchD
     ASSERT_EQ(strcpy_s(funcInfo.kernelSoName, HCCL_KERNEL_SO_NAME_MAX_LEN, "libscatter_aicpu_kernel.so"), EOK);
     ThreadHandle aicpuThreadHandle = 0;
     aclrtStream userStream = reinterpret_cast<aclrtStream>(0x1000);
-    HcclKernelLaunchCfg kernelLaunchCfg;
+    HcclKernelLaunchCfg kernelLaunchCfg{};
+    ASSERT_EQ(HcclKernelLaunchCfgInit(&kernelLaunchCfg), HCCL_SUCCESS);
     kernelLaunchCfg.timeOut = 120U;
 
     static CollComm g_mockCollComm(nullptr, 0, "test", ManagerCallbacks{}, CollCommInitMode::simpleMode);
@@ -173,6 +225,86 @@ TEST_F(TestKernelLaunchAicpu, Ut_HcclAicpuKernelLaunch_Expect_AicpuKernelLaunchD
     HcclResult ret = HcclAicpuKernelLaunch(comm, &opInfo, &funcInfo, aicpuThreadHandle, userStream, &kernelLaunchCfg);
     EXPECT_EQ(ret, HCCL_SUCCESS);
     GlobalMockObject::verify();
+}
+
+class TestCollKernelLaunchAicpu : public TestKernelLaunchAicpu {
+protected:
+    hccl::hcclComm hostComm;
+    HcclOpDesc opInfo{};
+    HcclKernelFuncInfo funcInfo{};
+    HcclKernelLaunchCfg cfg{};
+    uint8_t payload = 0x5a;
+
+    void SetUp() override
+    {
+        TestKernelLaunchAicpu::SetUp();
+        ASSERT_EQ(HcclOpDescInit(&opInfo), HCCL_SUCCESS);
+        ASSERT_EQ(HcclKernelLaunchCfgInit(&cfg), HCCL_SUCCESS);
+        opInfo.opDescType = HCCL_OP_DESC_TYPE_COLL;
+        opInfo.coll.unfoldStream = g_usrStream;
+        cfg.execTimeOut = 100;
+        funcInfo.args = &payload;
+        funcInfo.argSize = sizeof(payload);
+        ASSERT_EQ(strcpy_s(funcInfo.kernelSoName, sizeof(funcInfo.kernelSoName), "libhccl_aicpu_kernel.so"), EOK);
+        ASSERT_EQ(strcpy_s(funcInfo.kernelFuncName, sizeof(funcInfo.kernelFuncName), "HcclOpUnfoldKernel"), EOK);
+
+        static CollComm collComm(nullptr, 0, "test", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+        MOCKER_CPP(&hcclComm::GetCollComm).stubs().will(returnValue(&collComm));
+        MOCKER_CPP(&hcclComm::GetBinHandle).stubs().will(returnValue(reinterpret_cast<aclrtBinHandle>(0x1000)));
+        static const DevType deviceType = DevType::DEV_TYPE_950;
+        MOCKER(hrtGetDeviceType).stubs().with(outBound(deviceType)).will(returnValue(HCCL_SUCCESS));
+        MOCKER(CopyHcclDeviceSoToDevice).stubs().will(returnValue(HCCL_SUCCESS));
+        MOCKER(HcommGetProfilingSysCycleTime).stubs().will(returnValue(uint64_t{1}));
+        MOCKER(aclrtBinaryGetFunction)
+            .expects(once())
+            .will(invoke(+[](aclrtBinHandle, const char* name, aclrtFuncHandle* handle) -> aclError {
+                EXPECT_STREQ("RunAicpuOpUnfold", name);
+                *handle = g_mockFuncHandle;
+                return ACL_SUCCESS;
+            }));
+        MOCKER(HcclGetCommName).expects(once()).will(invoke(+[](HcclComm, char* name) -> HcclResult {
+            return strcpy_s(name, hcomm::HcclOpIdentifier::COMM_IDENTIFIER_MAX_LENGTH, "test") == EOK ? HCCL_SUCCESS :
+                                                                                                        HCCL_E_INTERNAL;
+        }));
+    }
+};
+
+TEST_F(TestCollKernelLaunchAicpu, AllReducePacksArgumentsAndLaunches)
+{
+    opInfo.coll.cmdType = HcclCMDType::HCCL_CMD_ALLREDUCE;
+    MOCKER(aclrtKernelArgsInit).stubs().will(invoke(MockAclrtKernelArgsInit));
+    MOCKER(aclrtKernelArgsAppend)
+        .expects(once())
+        .will(invoke(+[](aclrtArgsHandle, void* data, uint64_t size, aclrtParamHandle* handle) -> aclError {
+            EXPECT_NE(nullptr, data);
+            EXPECT_EQ(sizeof(HcclCcKernelParam) + sizeof(uint8_t), size);
+            if (data != nullptr && size == sizeof(HcclCcKernelParam) + sizeof(uint8_t)) {
+                const auto* param = static_cast<const HcclCcKernelParam*>(data);
+                EXPECT_STREQ("AllReduce_test", param->tag);
+                EXPECT_EQ(125U, param->retryWaitTimeout);
+                EXPECT_EQ(1U, param->opParamSize);
+                EXPECT_EQ(0x5a, param->opParamData[0]);
+            }
+            *handle = g_mockParamHandle;
+            return ACL_SUCCESS;
+        }));
+    MOCKER(aclrtKernelArgsFinalize).stubs().will(returnValue(ACL_SUCCESS));
+    MOCKER(aclrtLaunchKernelWithConfig)
+        .expects(once())
+        .with(eq(g_mockFuncHandle), mockcpp::any(), eq(g_usrStream), mockcpp::any(), eq(g_mockArgsHandle))
+        .will(returnValue(ACL_SUCCESS));
+    MOCKER(HcclReportAicpuKernel).stubs().will(returnValue(HCCL_SUCCESS));
+
+    EXPECT_EQ(HCCL_SUCCESS, HcclAicpuKernelLaunch(&hostComm, &opInfo, &funcInfo, 0, g_usrStream, &cfg));
+}
+
+TEST_F(TestCollKernelLaunchAicpu, UnsupportedCollCommandReturnsParaWithoutLaunching)
+{
+    opInfo.coll.cmdType = HcclCMDType::HCCL_CMD_SEND;
+    MOCKER(aclrtKernelArgsInit).expects(never());
+    MOCKER(aclrtLaunchKernelWithConfig).expects(never());
+
+    EXPECT_EQ(HCCL_E_PARA, HcclAicpuKernelLaunch(&hostComm, &opInfo, &funcInfo, 0, g_usrStream, &cfg));
 }
 
 TEST_F(TestKernelLaunchAicpu, Ut_groupLaunchA5_When_OneSendAndOneRecvTask_Expect_HCCL_SUCCESS)
@@ -262,4 +394,95 @@ TEST_F(TestKernelLaunchAicpu, Ut_groupLaunchA5_When_NoGroupComm_Expect_HCCL_SUCC
     SetHcclP2pTaskNums(0);
     HcclResult ret = groupLaunchA5();
     EXPECT_EQ(ret, HCCL_SUCCESS);
+}
+
+TEST_F(TestKernelLaunchAicpu, RejectsIncompatibleHeadersBeforeDispatch)
+{
+    hccl::hcclComm comm;
+    HcclOpDesc op{};
+    HcclKernelLaunchCfg cfg{};
+    HcclKernelFuncInfo func{};
+    ASSERT_EQ(HcclOpDescInit(&op), HCCL_SUCCESS);
+    ASSERT_EQ(HcclKernelLaunchCfgInit(&cfg), HCCL_SUCCESS);
+    auto launch = [&]() {
+        return HcclAicpuKernelLaunch(&comm, &op, &func, 0, g_usrStream, &cfg);
+    };
+
+    ++op.header.version;
+    EXPECT_EQ(launch(), HCCL_E_NOT_SUPPORT);
+    ASSERT_EQ(HcclOpDescInit(&op), HCCL_SUCCESS);
+    cfg.header.magicWord ^= 1U;
+    EXPECT_EQ(launch(), HCCL_E_NOT_SUPPORT);
+    ASSERT_EQ(HcclKernelLaunchCfgInit(&cfg), HCCL_SUCCESS);
+    EXPECT_EQ(launch(), HCCL_E_PARA);
+    op.opDescType = HCCL_OP_DESC_TYPE_INVALID;
+    EXPECT_EQ(launch(), HCCL_E_PARA);
+}
+
+TEST_F(TestKernelLaunchAicpu, GroupSendCopiesArgumentsBeforeReturning)
+{
+    hccl::hcclComm comm;
+    CollComm coll(nullptr, 0, "ut_group_send", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+    coll.groupScheduleMgr = std::make_shared<GroupScheduleMgr>();
+    auto& planner = *coll.groupScheduleMgr;
+    planner.nTasksP2p_ = 0;
+    planner.peers_.resize(1);
+    MOCKER_CPP(&hcclComm::GetCollComm).stubs().will(returnValue(&coll));
+    HcclOpDesc op{};
+    HcclKernelLaunchCfg cfg{};
+    ASSERT_EQ(HcclOpDescInit(&op), HCCL_SUCCESS);
+    ASSERT_EQ(HcclKernelLaunchCfgInit(&cfg), HCCL_SUCCESS);
+    op.opDescType = HCCL_OP_DESC_TYPE_P2P;
+    op.p2p.cmdType = HCCL_CMD_SEND;
+    op.p2p.remoteRank = 0;
+    op.p2p.unfoldStream = g_usrStream;
+    uint8_t arg = 42;
+    HcclKernelFuncInfo func{};
+    func.args = &arg;
+    func.argSize = sizeof(arg);
+
+    const auto oldDepth = hcclGroupDepth;
+    hcclGroupDepth = 1;
+    auto ret = HcclAicpuKernelLaunch(&comm, &op, &func, 0, g_usrStream, &cfg);
+    hcclGroupDepth = oldDepth;
+    ASSERT_EQ(ret, HCCL_SUCCESS);
+    arg = 0;
+    ASSERT_EQ(planner.peers_[0].sendQue.size(), 1U);
+    const auto& task = planner.peers_[0].sendQue.front();
+    ASSERT_EQ(task.argSize, 1U);
+    EXPECT_EQ(task.args[0], 42);
+    EXPECT_EQ(task.usrStream, g_usrStream);
+}
+
+TEST_F(TestCollKernelLaunchAicpu, ArgumentFinalizationFailurePreventsKernelLaunch)
+{
+    opInfo.coll.cmdType = HCCL_CMD_ALLREDUCE;
+    MOCKER(aclrtKernelArgsInit).stubs().will(invoke(MockAclrtKernelArgsInit));
+    MOCKER(aclrtKernelArgsAppend).stubs().will(invoke(MockAclrtKernelArgsAppend));
+    MOCKER(aclrtKernelArgsFinalize).expects(once()).will(returnValue(static_cast<aclError>(1)));
+    MOCKER(aclrtLaunchKernelWithConfig).expects(never());
+    EXPECT_EQ(HcclAicpuKernelLaunch(&hostComm, &opInfo, &funcInfo, 0, g_usrStream, &cfg), HCCL_E_RUNTIME);
+}
+
+TEST_F(TestKernelLaunchAicpu, DeviceLibraryCopyPropagatesRuntimeLookupFailure)
+{
+    hccl::hcclComm host;
+    CollComm coll(nullptr, 0, "ut_copy", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+    HcclKernelFuncInfo info{};
+    ASSERT_EQ(strcpy_s(info.kernelSoName, sizeof(info.kernelSoName), "libhccl_aicpu_kernel.so"), EOK);
+    ASSERT_EQ(strcpy_s(info.kernelFuncName, sizeof(info.kernelFuncName), "HcclOpUnfoldKernel"), EOK);
+    MOCKER_CPP(&hcclComm::GetCollComm).stubs().will(returnValue(&coll));
+    MOCKER_CPP(&CollComm::GetHcclBinHandle)
+        .expects(exactly(2))
+        .will(invoke(+[](CollComm*, aclrtBinHandle& bin, const std::string& name) {
+            EXPECT_EQ(name, "libhccl_aicpu_kernel.so");
+            bin = reinterpret_cast<aclrtBinHandle>(0x1000);
+            return HCCL_SUCCESS;
+        }));
+    MOCKER(aclrtBinaryGetFunction)
+        .expects(exactly(2))
+        .will(returnValue(static_cast<aclError>(1)))
+        .then(invoke(MockAclrtBinaryGetFunction));
+    EXPECT_EQ(CopyHcclDeviceSoToDevice(&host, &info), HCCL_E_RUNTIME);
+    EXPECT_EQ(CopyHcclDeviceSoToDevice(&host, &info), HCCL_SUCCESS);
 }

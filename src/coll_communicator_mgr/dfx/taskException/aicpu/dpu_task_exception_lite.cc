@@ -68,6 +68,9 @@ HcclResult DpuTaskExceptionLite::HandleDpuTaskexception(CollCommAicpu* aicpuComm
         hcclCommDfxLite->MarkTaskExpStopped();
         return HCCL_SUCCESS;
     }
+    if (aicpuComm->IsErrorReported()) {
+        return HCCL_SUCCESS; // 防重：与 task exception 上报共用同一份「已上报」状态
+    }
     // 查是否有错误
     uint16_t errorCode = 0;
     errno_t ret = memcpy_s(
@@ -95,6 +98,10 @@ HcclResult DpuTaskExceptionLite::HandleDpuTaskexception(CollCommAicpu* aicpuComm
             HCCL_ERROR("[DpuTaskExceptionLite::%s] memset_s failed on flag, return[%d].", __func__, ret);
             return HCCL_E_MEMORY;
         }
+        // 4、设置已上报状态, 防止重复上报;
+        // 注意: taskexceptionVa已经被memset, 不会重复报host dpu错误;
+        //     主要是为了避免hcclCommTaskExceptionLite中ReportErrMsg识别AICPU error并触发重执行
+        aicpuComm->SetErrorReported(true);
     }
     return HCCL_SUCCESS;
 }

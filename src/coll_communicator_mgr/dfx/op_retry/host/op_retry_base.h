@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2025 Huawei Technologies Co., Ltd.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
  * Please refer to the License for details. You may not use this file except in compliance with the License.
@@ -98,12 +98,6 @@ protected:
     HcclResult WaitResponse(
         RetryContext* retryCtx, std::shared_ptr<Hccl::Socket> socket, AgentRetryInfo& retryInfo, s32 linkTimeout);
 
-    // server向agent发送命令
-    HcclResult
-    IssueCommand(RetryContext* retryCtx, std::shared_ptr<Hccl::Socket> socket, RetryCommand command, s32 linkTimeout);
-    HcclResult WaitCommand( // agent轮询命令
-        RetryContext* retryCtx, std::shared_ptr<Hccl::Socket> socket, RetryCommand& command, s32 linkTimeout);
-
     // server向agent发送命令, 携带opid
     HcclResult IssueCommandWithOpId(
         RetryContext* retryCtx, std::shared_ptr<Hccl::Socket> socket, RetryCommandInfo& commandInfo, s32 linkTimeout);
@@ -181,7 +175,7 @@ protected:
 class RetryContext {
 public:
     // agent状态机初始化
-    RetryContext(OpRetryAgentParam& param, std::shared_ptr<OpRetryBase> retryBase)
+    RetryContext(const OpRetryAgentParam& param, std::shared_ptr<OpRetryBase> retryBase)
     {
         group_ = param.group;
         agentSocket_ = param.agentConnection;
@@ -214,7 +208,7 @@ public:
 
     // server状态机初始化
     RetryContext(
-        std::map<u32, std::shared_ptr<Hccl::Socket>>& sockets, std::shared_ptr<OpRetryBase> retryBase,
+        const std::map<u32, std::shared_ptr<Hccl::Socket>>& sockets, std::shared_ptr<OpRetryBase> retryBase,
         const OpRetryAgentInfo& agentInfo)
     {
         retryBase_ = retryBase;

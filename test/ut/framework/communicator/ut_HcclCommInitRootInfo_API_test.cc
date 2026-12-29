@@ -17,6 +17,7 @@ public:
     void SetUp() override
     {
         BaseInit::SetUp();
+        Ut_Device_Set(0);
         // 将建链超时时间设置为1s，减少测试用例运行时间
         MOCKER(GetExternalInputHcclLinkTimeOut).stubs().with(mockcpp::any()).will(returnValue(1));
     }
@@ -35,7 +36,7 @@ public:
 TEST_F(HcclCommInitRootInfoTest, Ut_HcclCommInitRootInfo_When_nRanksIsZero_Expect_ReturnIsHCCL_E_PARA)
 {
     int nRanks = 0;
-    HcclRootInfo id = Ut_Get_Root_Info(0);
+    HcclRootInfo id{};
     int rank = 0;
 
     HcclResult ret = HcclCommInitRootInfo(nRanks, &id, rank, &comm);
@@ -63,7 +64,6 @@ TEST_F(HcclCommInitRootInfoTest, Ut_HcclCommInitRootInfo_When_GetDeviceError_Exp
 
 TEST_F(HcclCommInitRootInfoTest, Ut_HcclCommInitRootInfo_When_RootInfoIsNull_Expect_ReturnIsHCCL_E_PTR)
 {
-    Ut_Device_Set(0);
     int nRanks = 1;
     HcclRootInfo* pId = nullptr;
     int rank = 0;
@@ -77,7 +77,7 @@ TEST_F(HcclCommInitRootInfoTest, Ut_HcclCommInitRootInfo_When_RootInfoIsNull_Exp
 TEST_F(HcclCommInitRootInfoTest, Ut_HcclCommInitRootInfo_When_RankGreaterThannRanks_Expect_ReturnIsHCCL_E_PARA)
 {
     int nRanks = 10;
-    HcclRootInfo id = Ut_Get_Root_Info(0);
+    HcclRootInfo id{};
     int rank = 10;
 
     HcclResult ret = HcclCommInitRootInfo(nRanks, &id, rank, &comm);
@@ -89,7 +89,7 @@ TEST_F(HcclCommInitRootInfoTest, Ut_HcclCommInitRootInfo_When_RankGreaterThannRa
 TEST_F(HcclCommInitRootInfoTest, Ut_HcclCommInitRootInfo_When_PCommIsNull_Expect_ReturnIsHCCL_E_PTR)
 {
     int nRanks = 1;
-    HcclRootInfo id = Ut_Get_Root_Info(0);
+    HcclRootInfo id{};
     int rank = 0;
 
     HcclResult ret = HcclCommInitRootInfo(nRanks, &id, rank, nullptr);

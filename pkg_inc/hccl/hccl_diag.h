@@ -21,7 +21,7 @@ extern "C" {
 #endif // __cplusplus
 const u32 HCOMM_ALG_TAG_LENGTH = 288;
 // 算子重执行不使能原因的可读字符串长度, 需与HCCL侧HcclDfxOpInfoCompat保持一致
-const u32 OP_RETRY_DISABLE_CAUSE_LEN = 32;
+const u32 HCCL_OP_RETRY_DISABLE_CAUSE_LEN = 32;
 /**
  * @brief 算子上报性能数据（开始时间戳）
  * @param[in] beginTime 算子开始执行的时间戳
@@ -78,7 +78,7 @@ struct HcclDfxOpInfo {
     uint64_t outputMemSize = 0;
     // 算子重执行信息
     uint8_t opRetryEnable = 0; // 0: 不使能, 1: 使能
-    char opRetryDisableCause[OP_RETRY_DISABLE_CAUSE_LEN] = {};
+    char opRetryDisableCause[HCCL_OP_RETRY_DISABLE_CAUSE_LEN] = {};
     int8_t reserve[63]; // 预留扩展字段
 };
 

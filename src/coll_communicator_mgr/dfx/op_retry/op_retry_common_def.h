@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2025 Huawei Technologies Co., Ltd.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
  * Please refer to the License for details. You may not use this file except in compliance with the License.
@@ -22,9 +22,6 @@ class Socket;
 
 namespace hcomm {
 
-// 通信域级算子重执行不可用原因字符串长度，包含末尾'\0';
-// 其他具体原因在对应约束分支通过临时std::string设置，并在写入前校验长度
-constexpr uint32_t COMM_RETRY_DISABLE_CAUSE_LEN = 32;
 constexpr char COMM_RETRY_DISABLE_CAUSE_UNKNOWN[] = "unknown"; // 未知原因
 constexpr char COMM_RETRY_DISABLE_CAUSE_NONE[] = "none";       // 无禁用原因
 
@@ -115,7 +112,7 @@ struct HcclOpIdentifier { // 这个随用随补充
     };
     char tag[TAG_LENGTH]{}; // 通信算子的标签
     uint32_t index = 0;     // 集合通信算子在通信域内的编号
-    uint32_t streamId = ~0u; // 用于Send/Recv/BSR停止/清理指定stream -> A5算子重执行暂不支持, 始终为默认非法值
+    uint32_t streamId = ~0u; // 用于Send/Recv/BSR停止/清理指定stream；INIT流程按opUnfoldParam写入真实streamId
     HcclCMDType opType = HcclCMDType::HCCL_CMD_INVALID;
     bool isSendRecv = false;
     uint32_t srcRank = ~0u; // 初始化时使用默认非法值，与rank0区别开

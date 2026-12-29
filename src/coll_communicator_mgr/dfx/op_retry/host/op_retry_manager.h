@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2025 Huawei Technologies Co., Ltd.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
  * Please refer to the License for details. You may not use this file except in compliance with the License.
@@ -40,7 +40,8 @@ public:
     }
 
     HcclResult RegisterOpRetryMachine(
-        OpRetryAgentParam& agentParam, bool isRoot, std::map<u32, std::shared_ptr<Hccl::Socket>>& serverConnections);
+        const OpRetryAgentParam& agentParam, bool isRoot,
+        const std::map<u32, std::shared_ptr<Hccl::Socket>>& serverConnections);
     HcclResult UnRegisterOpRetryMachine(const std::string& group);
 
     // 注意: A5算子重执行暂不支持跨超借轨, 因此无需查找主备RDMA网口的linkPortStatus, 注释以下函数
@@ -55,8 +56,6 @@ public:
 
     HcclResult SetRetryStateToWaitResume(const std::string& group, bool isRoot);
     HcclResult ExitWaitResumeState(const std::string& group, bool isRoot);
-    bool IsPaused(const std::string& group);
-    bool IsResumed(const std::string& group);
 
 private:
     HcclResult Init();
@@ -95,19 +94,17 @@ private:
         }
         return HCCL_SUCCESS;
     }
-    HcclResult RegisterAgentRetryMachine(OpRetryAgentParam& agentParam);
+    HcclResult RegisterAgentRetryMachine(const OpRetryAgentParam& agentParam);
     HcclResult RegisterServerRetryMachine(
-        const std::string& group, std::map<u32, std::shared_ptr<Hccl::Socket>>& serverConnections,
+        const std::string& group, const std::map<u32, std::shared_ptr<Hccl::Socket>>& serverConnections,
         const OpRetryAgentInfo& agentInfo);
     void RetryStateMonitor(
         const std::string& group, std::shared_ptr<RetryContext> retryCtx, const std::atomic<bool>& startExec,
         HcclRtContext rtCtx);
 
 private:
-    // 注意: A3原设计是单例模式, 多通信域共享全局OpRetryManager, 因此计划维护commName到server/agent
-    // RetryCtl的映射及原子锁;
-    //     但后续改为通信域粒度, 每个通信域维护一个OpRetryManager, 因此理论上无需维护上述映射以及ProcessLock_;
-    //     A5延续A3数据结构设计, 保留映射表, 但移除ProcessLock_.
+    // A5 每个通信域拥有独立的 OpRetryManager，以下 map 不跨实例共享。
+    // 保留 A3 的 group 键，用于按通信域查找 agent/server 状态机以及注册失败时回滚。
     // 注意: 下列变量在host线程ns快恢PRE阶段调用SetRetryStateToWaitResume/ExitWaitResumeState时被读取,
     //     在host线程创建/释放通信域调用RegisterOpRetryMachine/UnRegisterOpRetryMachine时被写入,
     //     上述过程在同一个通信域内一定串行, 无需维护原子锁.

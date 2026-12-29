@@ -25,6 +25,7 @@
 #include "hccl/hccl_comm.h"
 #include "securec.h"
 #include "comm_manager.h"
+#include <string.h>
 
 using namespace hccl;
 
@@ -98,6 +99,9 @@ static std::shared_ptr<Hccl::DfxOpInfo> ConvertToDfxOpInfo(const HcclDfxOpInfo& 
     dfxOpInfoOnce->algTag_ = dfxOpInfo.algTag;
     dfxOpInfoOnce->beginTime_ = dfxOpInfo.beginTime;
     dfxOpInfoOnce->cpuWaitAicpuNotifyId_ = dfxOpInfo.cpuWaitAicpuNotifyId;
+    dfxOpInfoOnce->opRetryEnable_ = dfxOpInfo.opRetryEnable;
+    dfxOpInfoOnce->opRetryDisableCause_.assign(
+        dfxOpInfo.opRetryDisableCause, strnlen(dfxOpInfo.opRetryDisableCause, sizeof(dfxOpInfo.opRetryDisableCause)));
 
     return dfxOpInfoOnce;
 }

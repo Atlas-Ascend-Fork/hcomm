@@ -1723,6 +1723,11 @@ HcclResult MyRank::FinalizeChannelsByEngine(
         nsRecoveryProcessor_->AddNsRecoveryData(
             engine, deviceHandles.data(), hostChannelHandleList, channelNum, commTag);
 
+        // 将创建的new host/device channels append到CollComm::opRetryHost/DeviceChannelResPtr_中, 用于A5算子重执行
+        if (callbacks_.updateOpRetryChannelRes != nullptr) {
+            CHK_RET(callbacks_.updateOpRetryChannelRes(channelHandles, hostChannelHandleList, channelNum));
+        }
+
         return HCCL_SUCCESS;
     }
 

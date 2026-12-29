@@ -26,7 +26,7 @@ class RankGraph;
 
 namespace hcomm {
 struct OpRetryHostInitParam {
-    void* comm{nullptr};
+    CollCommConnections commConnections{};
     std::string commId;
     u32 rankId{0};
     s32 deviceLogicId{0};
@@ -45,14 +45,17 @@ public:
     ~OpRetryHostController() = default;
 
     HcclResult InitHDCommunicateForOpRetry(s32 deviceLogicId, const std::string& commId);
+    // 先初始化 H2D/D2H 通道；返回成功后以 IsCommRetryEnabled() 为准。
     HcclResult InitOpRetry(const OpRetryHostInitParam& param);
     void DeInitOpRetry();
     HcclResult GetHDCommunicateForOpRetry(
         hccl::HDCommunicateParams& controlTransferH2DParams, hccl::HDCommunicateParams& statusTransferD2HParams) const;
-    HcclResult UpdateThreadRes(std::vector<std::shared_ptr<hccl::Thread>>& newThreads);
+    HcclResult UpdateThreadRes(const std::vector<std::shared_ptr<hccl::Thread>>& newThreads);
     HcclResult UpdateChannelRes(
-        ChannelHandle* newDeviceChannelHandleList, ChannelHandle* newHostChannelHandleList, uint32_t channelNum);
+        const ChannelHandle* newDeviceChannelHandleList, const ChannelHandle* newHostChannelHandleList,
+        uint32_t channelNum);
     HcclResult SetChannelStatus(const std::vector<ChannelHandle>& hostChannelHandles, bool statusStop) const;
+    // 以下两个接口在重执行启用时会阻塞等待状态切换。
     HcclResult CheckSetRetryStateToWaitResume();
     HcclResult CheckExitWaitResumeState();
 
@@ -77,10 +80,10 @@ private:
     std::shared_ptr<OpRetryChannelRes> opRetryDeviceChannelResPtr_{nullptr};
     std::shared_ptr<hccl::HDCommunicate> opRetryControlTransferH2D_{nullptr};
     std::shared_ptr<hccl::HDCommunicate> opRetryStatusTransferD2H_{nullptr};
-    void* comm_{nullptr};
     std::string commId_;
     hccl::RankGraph* rankGraph_{nullptr};
     u32 opExpansionMode_{0};
+    bool isRoot_{false};
 };
 } // namespace hcomm
 

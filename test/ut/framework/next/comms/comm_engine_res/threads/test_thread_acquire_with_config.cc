@@ -186,6 +186,8 @@ TEST_F(TestHcclThreadAcquireWithConfig, Ut_When_V2_EngineResMgrNullptr_Expect_HC
     MOCKER_CPP(&AicpuThreadLaunchMgr::ThreadKernelLaunchForComm).stubs().will(returnValue(0));
     MOCKER_CPP(&CollComm::Init).stubs().will(returnValue(0));
     MOCKER_CPP(&CollComm::GetHDCommunicate).stubs().will(returnValue(0));
+    MOCKER_CPP(&CollComm::TakeRankInfoDetectFromCommunicator).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&CollComm::GetHDCommunicateForOpRetry).stubs().will(returnValue(HCCL_SUCCESS));
 
     auto hcclCommPtr = CreateV2Comm();
     ThreadConfig threadConfig;

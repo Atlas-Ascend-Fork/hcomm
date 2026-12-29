@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2025 Huawei Technologies Co., Ltd.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
  * Please refer to the License for details. You may not use this file except in compliance with the License.
@@ -26,7 +26,8 @@ HcclResult OpRetryManager::Init()
 }
 
 HcclResult OpRetryManager::RegisterOpRetryMachine(
-    OpRetryAgentParam& agentParam, bool isRoot, std::map<u32, std::shared_ptr<Hccl::Socket>>& serverConnections)
+    const OpRetryAgentParam& agentParam, bool isRoot,
+    const std::map<u32, std::shared_ptr<Hccl::Socket>>& serverConnections)
 {
     // 校验入参
     CHK_SMART_PTR_NULL(agentParam.h2dPtr);
@@ -78,9 +79,9 @@ HcclResult OpRetryManager::RegisterOpRetryMachine(
     return HCCL_SUCCESS;
 }
 
-HcclResult OpRetryManager::RegisterAgentRetryMachine(OpRetryAgentParam& agentParam)
+HcclResult OpRetryManager::RegisterAgentRetryMachine(const OpRetryAgentParam& agentParam)
 {
-    std::string& group = agentParam.group;
+    const std::string& group = agentParam.group;
     if (agentOpRetry_.find(group) != agentOpRetry_.end()) {
         HCCL_RUN_INFO(
             "[Host][OpRetry][Manager][%s] group[%s] has Registered to agentOpRetry, skip", __func__, group.c_str());
@@ -129,7 +130,7 @@ HcclResult OpRetryManager::RegisterAgentRetryMachine(OpRetryAgentParam& agentPar
 }
 
 HcclResult OpRetryManager::RegisterServerRetryMachine(
-    const std::string& group, std::map<u32, std::shared_ptr<Hccl::Socket>>& serverConnections,
+    const std::string& group, const std::map<u32, std::shared_ptr<Hccl::Socket>>& serverConnections,
     const OpRetryAgentInfo& agentInfo)
 {
     if (serverOpRetry_.find(group) != serverOpRetry_.end()) {
@@ -364,22 +365,6 @@ HcclResult OpRetryManager::ExitWaitResumeState(const std::string& group, bool is
     HCCL_RUN_INFO("[Host][OpRetry][Manager][%s] group[%s], exit wait resume state success, ", __func__, group.c_str());
 
     return HCCL_SUCCESS;
-}
-
-bool OpRetryManager::IsPaused(const std::string& group)
-{
-    return (serverOpRetry_.find(group) == serverOpRetry_.end() || serverOpRetry_[group].retryCtx == nullptr
-            || serverOpRetry_[group].retryCtx->IsPaused())
-           && (agentOpRetry_.find(group) == agentOpRetry_.end() || agentOpRetry_[group].retryCtx == nullptr
-               || agentOpRetry_[group].retryCtx->IsPaused());
-}
-
-bool OpRetryManager::IsResumed(const std::string& group)
-{
-    return (serverOpRetry_.find(group) == serverOpRetry_.end() || serverOpRetry_[group].retryCtx == nullptr
-            || !serverOpRetry_[group].retryCtx->IsPaused())
-           && (agentOpRetry_.find(group) == agentOpRetry_.end() || agentOpRetry_[group].retryCtx == nullptr
-               || !agentOpRetry_[group].retryCtx->IsPaused());
 }
 
 } // namespace hcomm

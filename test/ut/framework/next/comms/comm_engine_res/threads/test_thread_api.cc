@@ -886,6 +886,8 @@ TEST_F(TestHcclThread, Ut_HcclThreadAcquire_When_engineResMgrNullptr_Return_HCCL
     MOCKER_CPP(&AicpuThreadLaunchMgr::ThreadKernelLaunchForComm).stubs().will(returnValue(0));
     MOCKER_CPP(&CollComm::Init).stubs().will(returnValue(0));
     MOCKER_CPP(&CollComm::GetHDCommunicate).stubs().will(returnValue(0));
+    MOCKER_CPP(&CollComm::TakeRankInfoDetectFromCommunicator).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&CollComm::GetHDCommunicateForOpRetry).stubs().will(returnValue(HCCL_SUCCESS));
 
     void* commV2 = (void*)0x2000;
     RankGraphStub rankGraphStub;
@@ -1101,6 +1103,8 @@ TEST_F(TestHcclThread, Ut_HcclGetNotifyNumInThread_When_engineResMgrNullptr_Retu
     MOCKER(GetRunSideIsDevice).stubs().with(outBound(isDeviceSide)).will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&CollComm::Init).stubs().will(returnValue(0));
     MOCKER_CPP(&CollComm::GetHDCommunicate).stubs().will(returnValue(0));
+    MOCKER_CPP(&CollComm::TakeRankInfoDetectFromCommunicator).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&CollComm::GetHDCommunicateForOpRetry).stubs().will(returnValue(HCCL_SUCCESS));
     void* commV2 = (void*)0x2000;
     RankGraphStub rankGraphStub;
     std::shared_ptr<Hccl::RankGraph> rankGraphV2 = rankGraphStub.Create2PGraph();
@@ -1237,6 +1241,8 @@ TEST_F(TestHcclThread, Ut_HcclThreadAcquireWithStream_When_engineResMgrNullptr_R
     MOCKER(GetRunSideIsDevice).stubs().with(outBound(isDeviceSide)).will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&CollComm::Init).stubs().will(returnValue(0));
     MOCKER_CPP(&CollComm::GetHDCommunicate).stubs().will(returnValue(0));
+    MOCKER_CPP(&CollComm::TakeRankInfoDetectFromCommunicator).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&CollComm::GetHDCommunicateForOpRetry).stubs().will(returnValue(HCCL_SUCCESS));
     Stream* stream = nullptr;
     stream = new (std::nothrow) Stream(hccl::StreamType::STREAM_TYPE_ONLINE);
     void* rtStream = stream->ptr();

@@ -15,6 +15,7 @@
 #include "kfc.h"
 #include "hccl_aicpu_hdc_handler.h"
 #include <memory>
+#include <atomic>
 
 namespace hccl {
 

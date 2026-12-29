@@ -277,3 +277,17 @@ TEST_F(OpBaseMiscTest, Ut_HcclCommSymWinGet_When_GetCommSymWinSucceeds_Expect_Re
     EXPECT_EQ(ret, HCCL_SUCCESS);
     Ut_Comm_Destroy(comm);
 }
+
+TEST_F(OpBaseMiscTest, CommRetryEnableRequiresUint32AndReturnsCommunicatorSetting)
+{
+    UT_COMM_CREATE_DEFAULT(comm);
+    CollComm collComm(nullptr, 0, "ut_retry_config", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+    MOCKER_CPP(&hcclComm::GetCollComm).stubs().will(returnValue(&collComm));
+    constexpr auto config = HcclConfigType::HCCL_CONFIG_TYPE_OP_RETRY_ENABLE_EFFECTIVE;
+    uint32_t enabled = UINT32_MAX;
+    EXPECT_EQ(HcclConfigGetInfo(comm, config, sizeof(uint8_t), &enabled), HCCL_E_PARA);
+    EXPECT_EQ(enabled, UINT32_MAX);
+    EXPECT_EQ(HcclConfigGetInfo(comm, config, sizeof(enabled), &enabled), HCCL_SUCCESS);
+    EXPECT_EQ(enabled, collComm.GetCommRetryEnable() ? 1U : 0U);
+    Ut_Comm_Destroy(comm);
+}

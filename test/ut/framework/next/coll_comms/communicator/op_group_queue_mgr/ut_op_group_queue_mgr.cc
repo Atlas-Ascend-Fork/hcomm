@@ -60,7 +60,7 @@ HcclResult MockExecFuncFail(HcclSendRecvItem* sendRecvInfo, uint32_t itemNum, Hc
 static HcclOpDesc MakeOpDesc(HcclCMDType cmdType, uint32_t remoteRank, void* buffer)
 {
     HcclOpDesc opDesc{};
-    opDesc.opDescType = 1; // 1: P2P算子
+    opDesc.opDescType = HCCL_OP_DESC_TYPE_P2P;
     opDesc.p2p.buffer = buffer;
     opDesc.p2p.cmdType = cmdType;
     opDesc.p2p.dataType = HcclDataType::HCCL_DATA_TYPE_FP32;

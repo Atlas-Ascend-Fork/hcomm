@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2025 Huawei Technologies Co., Ltd.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
  * Please refer to the License for details. You may not use this file except in compliance with the License.
@@ -90,7 +90,7 @@ HcclResult OpRetryAgentBase::ProcessError(RetryContext* retryCtx)
     HCCL_ERROR(
         "[Host][OpRetry][Agent][%s] run fail, rankId[%u], state[%s], IpInfo[%s]", __func__, retryCtx->GetRankId(),
         retryCtx->GetReadableCtxState(), retryCtx->GetDfxIpInfo());
-    // 状态切换至RETRY_STATE_RESP_RUNNING_ERR（上报Server）
+    // 状态切换至RETRY_STATE_RESP_RUNNING_ERR
     CHK_RET(CreateOpRetryAgentByState(RETRY_STATE_RESP_RUNNING_ERR, retryCtx));
     return HCCL_SUCCESS;
 }

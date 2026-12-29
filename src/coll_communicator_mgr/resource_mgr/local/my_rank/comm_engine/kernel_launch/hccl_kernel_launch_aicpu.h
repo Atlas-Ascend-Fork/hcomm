@@ -14,5 +14,11 @@
 #include "hccl/hccl_types.h"
 
 HcclResult groupLaunchA5();
+HcclResult HcclAicpuKernelLaunchP2p(
+    HcclComm comm, const HcclOpDesc* opInfo, const HcclKernelFuncInfo* funcInfo, ThreadHandle aicpuThreadHandle,
+    aclrtStream userStream, const HcclKernelLaunchCfg* kernelLaunchCfg);
+HcclResult HcclAicpuKernelLaunchColl(
+    HcclComm comm, const HcclOpDesc* opInfo, const HcclKernelFuncInfo* funcInfo, ThreadHandle aicpuThreadHandle,
+    const HcclKernelLaunchCfg* kernelLaunchCfg);
 
 #endif

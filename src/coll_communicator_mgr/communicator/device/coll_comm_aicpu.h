@@ -33,6 +33,8 @@
 #include "hccl/hccl_diag.h"
 #include "comm_engine_res_aicpu_mgr.h"
 #include <vector>
+#include "op_retry/device/aicpu_op_retry_lite.h"
+#include "op_retry_common_def.h"
 
 namespace hccl {
 class HcclCommAicpu;
@@ -68,11 +70,14 @@ public:
     HcclResult BackGroundGetCmd(Hccl::KfcCommand& cmd);
     HcclResult BackGroundSetStatus(Hccl::KfcStatus state);
     u32 UpdateIndex();
+    u32 GetIndex() const { return index_; }
 
     HcclCommStatus GetCommmStatus() { return commStatus_; }
     void SetCommmStatus(HcclCommStatus status);
 
     // N秒快恢
+    bool IsRecoveryStatusErrorReported() { return isRecoveryStatusErrorReported_; }
+    void SetRecoveryStatusErrorReported(bool isReported) { isRecoveryStatusErrorReported_ = isReported; }
     hccl::NsRecoveryLitePtr GetNsRecoveryLitePtr();
     HcclResult Resume(HcclChannelUrmaRes* commParam);
     // 建链后由 RunAicpuCommRecordChannels kernel 记录本 comm 的 handle 列表，供后台线程 Clean 使用
@@ -86,6 +91,15 @@ public:
     HcclResult InitDfxOpInfo(HcclDfxOpInfo* aicpuDfxInfo);
     HcclResult ProfilingReportDeviceOp();
     HcclResult UpdateTask();
+
+    // 重执行相关
+    hccl::OpRetryLite& GetOpRetryLite();
+    bool GetCommRetryEnable() const { return commRetryEnable_; }
+    const char* GetCommRetryDisableCause() const { return commRetryDisableCause_; }
+    u32 GetRetryHoldTime() const { return retryHoldTime_; }
+    u32 GetRetryIntervalTime() const { return retryIntervalTime_; }
+    s32 GetLinkTimeout() const { return linkTimeout_; }
+    HcclResult CalcRetryableOpExecIndex(HcclCcKernelParam* opUnfoldParam, u32& opIndex);
 
 private:
     HcclResult InitHDCommunicate(CommAicpuParam* commAicpuParam);
@@ -115,12 +129,27 @@ private:
     std::pair<std::shared_ptr<hccl::HcclCommAicpu>, std::atomic_bool> legacy910CollComm_;
 
     // N秒快恢相关
+    bool isRecoveryStatusErrorReported_{false}; // 避免HandleStopLaunch中设置RecoveryStatus的error日志刷屏
     hccl::NsRecoveryLitePtr nsRecoveryLitePtr_{nullptr};
     // 本 comm 的 device handle 列表（建链后由记录 channel kernel 填充，Clean 时遍历）
     std::vector<ChannelHandle> channelHandleList_;
 
     u32 index_{0};
     u32 dpuOpIndex_{0};
+
+    // 重执行相关
+    // 以下变量通过commConfig逐通信域配置，在CollCommAicpu中单独维护，不在aicpu_env_config中使用全局变量。
+    bool commRetryEnable_{false};
+    char commRetryDisableCause_[HCCL_OP_RETRY_DISABLE_CAUSE_LEN]{}; // 与opRetryDisableCause共享常量避免引入hccd依赖
+    u32 retryHoldTime_{0};
+    u32 retryIntervalTime_{0};
+    s32 linkTimeout_{0};
+
+    // 重执行背景同步(retryFlag/recoveryStatus)/HDC相关
+    hccl::OpRetryLite opRetryLite_;
+    std::shared_ptr<hccl::HDCommunicate> opRetryControlTransferH2D_{nullptr};
+    std::shared_ptr<hccl::HDCommunicate> opRetryStatusTransferD2H_{nullptr};
+    std::unordered_map<s32, u32> opExecIndexMap_;
 };
 
 #endif // COLL_COMM_AICPU_H

@@ -38,18 +38,28 @@ typedef struct {
 
 const uint32_t HCCL_OP_DESC_OP_NAME_MAX_LEN = 256;
 
+typedef enum {
+    HCCL_OP_DESC_TYPE_P2P = 1,
+    HCCL_OP_DESC_TYPE_COLL = 2,
+    HCCL_OP_DESC_TYPE_INVALID = UINT32_MAX
+} HcclOpDescType;
+
 typedef struct {
     CommAbiHeader header;
     uint32_t opDescType;
     char opName[HCCL_OP_DESC_OP_NAME_MAX_LEN];
     union {
         uint8_t raws[76];
-        HcclOpP2pDesc p2p;
+        HcclOpP2pDesc p2p; // 48 bytes
+        struct {
+            HcclCMDType cmdType;
+            void* unfoldStream;
+        } coll; // 16 bytes
     };
 } HcclOpDesc;
 
 const uint32_t HCCL_OPDESC_MAGIC_WORD = 0x0f0f0f0f;
-const uint32_t HCCL_OPDESC_VERSION = 1;
+const uint32_t HCCL_OPDESC_VERSION = 2; // 如果更新HcclOpDesc, 则增加版本号
 
 /**
  * @brief 初始化HcclOpDesc结构体
@@ -69,6 +79,9 @@ static inline HcclResult HcclOpDescInit(HcclOpDesc* opDesc)
         opDesc->header.magicWord = HCCL_OPDESC_MAGIC_WORD;
         opDesc->header.size = sizeof(HcclOpDesc);
         opDesc->header.reserved = 0;
+
+        // opDescType 默认为 HCCL_OP_DESC_TYPE_INVALID, 便于后续判断是否被正确初始化
+        opDesc->opDescType = HCCL_OP_DESC_TYPE_INVALID;
     } else {
         return HCCL_E_PTR;
     }
@@ -86,12 +99,15 @@ typedef struct {
 } HcclKernelFuncInfo;
 
 const uint32_t HCCL_KERNEL_LAUNCH_CFG_MAGIC_WORD = 0x0f0f0f0f;
-const uint32_t HCCL_KERNEL_LAUNCH_CFG_VERSION = 1;
+const uint32_t HCCL_KERNEL_LAUNCH_CFG_VERSION = 2; // 如果更新HcclKernelLaunchCfg, 则增加版本号
 
 typedef struct {
-    CommAbiHeader header;
+    CommAbiHeader header; // 16 bytes
+    // 传给aclrtLaunchKernelWithConfig的kernel下发/调度等待超时，单位为秒
     uint64_t timeOut;
-    uint8_t reserved[104];
+    // 用户配置的算子基础执行超时，单位为秒；用于派生设备侧软件/重执行等待超时，0表示不启用设备侧软件超时
+    uint32_t execTimeOut;
+    uint8_t reserved[100]; // padding至128 bytes
 } HcclKernelLaunchCfg;
 
 /**
@@ -110,6 +126,7 @@ static inline HcclResult HcclKernelLaunchCfgInit(HcclKernelLaunchCfg* kernelLaun
         kernelLaunchCfg->header.version = HCCL_KERNEL_LAUNCH_CFG_VERSION;
         kernelLaunchCfg->header.magicWord = HCCL_KERNEL_LAUNCH_CFG_MAGIC_WORD;
         kernelLaunchCfg->header.size = sizeof(HcclKernelLaunchCfg);
+        kernelLaunchCfg->execTimeOut = 0; // 设备侧软件超时未设置默认为0
         kernelLaunchCfg->header.reserved = 0;
     } else {
         return HCCL_E_PTR;

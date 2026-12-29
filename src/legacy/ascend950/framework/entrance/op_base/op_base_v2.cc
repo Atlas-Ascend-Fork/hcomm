@@ -2414,7 +2414,7 @@ HcclResult HcclCommInitRootInfoScalableV2(
     // 打印ranktable
     rankTable.Dump();
 
-    // 创建通信域
+    // 创建通信域 (scalable多root域不支持重执行)
     ret = CreateCommConfigRootInfo(rank, config, identifier, rankTable, comm, /*isNonRetryableComm=*/true);
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,

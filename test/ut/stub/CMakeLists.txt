@@ -550,9 +550,6 @@ target_include_directories(hccl_llt  PRIVATE
     ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/streamTaskMonitor/aicpu
     ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/ns_recovery
     ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/ns_recovery/aicpu
-    ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/op_retry
-    ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/op_retry/device
-    ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/dfx/op_retry/host
     ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/resource_mgr/local/my_rank/endpoints
     ${HCCL_CODE_ROOT}/src/coll_communicator_mgr/resource_mgr/local/my_rank/comm_engine/engine_ctxs
     ${HCCL_CODE_ROOT}/src/legacy/ascend910/framework/device/framework

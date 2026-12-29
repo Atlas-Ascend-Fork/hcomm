@@ -50,6 +50,20 @@ HcclResult HcclCommInitClusterInfoConfigV2(const char*, uint32_t, HcclCommConfig
     return HCCL_E_NOT_SUPPORT;
 }
 
+HcclResult HcclCreateSubCommConfigV2(
+    HcclComm* comm, uint32_t rankNum, uint32_t* rankIds, uint64_t subCommId, uint32_t subCommRankId,
+    HcclCommConfig* config, HcclComm* subComm)
+{
+    (void)comm;
+    (void)rankNum;
+    (void)rankIds;
+    (void)subCommId;
+    (void)subCommRankId;
+    (void)config;
+    (void)subComm;
+    return HCCL_E_NOT_SUPPORT;
+}
+
 namespace {
 const HcclCommConfig* g_forwardedConfig = nullptr;
 std::unique_ptr<hccl::hcclComm> g_forwardedComm;
@@ -76,14 +90,45 @@ HcclResult ObserveRootConfig(uint32_t, const HcclRootInfo*, uint32_t, const Hccl
     return HCCL_SUCCESS;
 }
 
-HcclResult ObserveCollConfig(uint32_t rank, void** commV2, const HcclCommConfig* config, HcclComm* comm)
+HcclResult
+ObserveCollConfig(uint32_t rank, void** commV2, const HcclCommConfig* config, HcclComm* comm, bool isNonRetryableComm)
 {
+    (void)isNonRetryableComm;
     EXPECT_EQ(config, g_forwardedConfig);
     // 后续入口会设置建域来源，桩也需返回持有 CollComm 的有效对象。
     g_forwardedComm = std::make_unique<hccl::hcclComm>();
     g_forwardedComm->collComm_ = std::make_unique<hccl::CollComm>(
         *commV2, rank, "config_forwarding", hccl::ManagerCallbacks{}, hccl::CollCommInitMode::simpleMode);
     *comm = g_forwardedComm.get();
+    return HCCL_SUCCESS;
+}
+
+bool g_subCommNonRetryable = false;
+std::unique_ptr<hccl::hcclComm> g_subComm;
+
+HcclResult StubCreateSubCommConfigV2(
+    HcclComm* comm, uint32_t rankNum, uint32_t* rankIds, uint64_t subCommId, uint32_t subCommRankId,
+    HcclCommConfig* config, HcclComm* subComm)
+{
+    (void)comm;
+    (void)rankNum;
+    (void)rankIds;
+    (void)subCommId;
+    (void)subCommRankId;
+    (void)config;
+    *subComm = reinterpret_cast<HcclComm>(0x2);
+    return HCCL_SUCCESS;
+}
+
+HcclResult ObserveSubCommInitCollComm(
+    uint32_t rank, void** commV2, const HcclCommConfig* config, HcclComm* comm, bool isNonRetryableComm)
+{
+    (void)config;
+    g_subCommNonRetryable = isNonRetryableComm;
+    g_subComm = std::make_unique<hccl::hcclComm>();
+    g_subComm->collComm_ = std::make_unique<hccl::CollComm>(
+        *commV2, rank, "sub_comm", hccl::ManagerCallbacks{}, hccl::CollCommInitMode::simpleMode);
+    *comm = g_subComm.get();
     return HCCL_SUCCESS;
 }
 
@@ -424,10 +469,11 @@ HcclResult StubGetCommNameV2(HcclComm comm, char* commName)
 
 HcclResult StubInitCollComm(
     hccl::hcclComm* comm, void* commV2, void* rankGraph, uint32_t userRank, HcclMem cclBuffer,
-    const std::string& commName, const HcclCommConfig* config, hccl::CollCommInitMode initMode)
+    const std::string& commName, const HcclCommConfig* config, hccl::CollCommInitMode initMode, bool isNonRetryableComm)
 {
     (void)rankGraph;
     (void)cclBuffer;
+    (void)isNonRetryableComm;
     uint32_t callIndex = g_initCallCount.fetch_add(1);
     uint32_t configMode = config == nullptr ? DEFAULT_MODE : config->hcclOpExpansionMode;
     {
@@ -483,6 +529,34 @@ TEST_F(HcomInitCollCommTest, ut_HcomInitCollComm_When_commV2IsNullptr_Expect_Ret
     HcomInfo& hcomInfo = HcomGetCtxHomInfo();
     HcclResult ret = HcomInitCollComm(0, nullptr, hcomInfo.pComm);
     EXPECT_EQ(ret, HCCL_E_PTR);
+}
+
+TEST_F(HcomInitCollCommTest, Ut_HcclCreateSubCommConfig_When_V2Init_Expect_NonRetryableComm)
+{
+    g_subCommNonRetryable = false;
+    g_subComm.reset();
+    bool supportsV2 = true;
+    MOCKER(HcclDeviceRefresh).stubs().with(outBound(s32{0})).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetHcclV2Support)
+        .stubs()
+        .with(outBoundP(&supportsV2, sizeof(supportsV2)))
+        .will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&hccl::hcclComm::GetCommunicatorV2).stubs().will(returnValue(reinterpret_cast<void*>(0x1)));
+    MOCKER_CPP(&hccl::CollComm::DeInitOpRetry).expects(never());
+    MOCKER(HcclCreateSubCommConfigV2).expects(once()).will(invoke(StubCreateSubCommConfigV2));
+    MOCKER(HcclCommInitCollComm).expects(once()).will(invoke(ObserveSubCommInitCollComm));
+
+    HcclCommConfig config;
+    HcclCommConfigInit(&config);
+    uint32_t rankIds[] = {0};
+    auto parent = std::make_unique<hccl::hcclComm>();
+    parent->collComm_ = std::make_unique<hccl::CollComm>(
+        reinterpret_cast<void*>(0x1), 0, "parent", hccl::ManagerCallbacks{}, hccl::CollCommInitMode::simpleMode);
+    HcclComm parentComm = parent.get();
+    HcclComm subComm = nullptr;
+    EXPECT_EQ(HcclCreateSubCommConfig(&parentComm, 1, rankIds, 2, 0, &config, &subComm), HCCL_SUCCESS);
+    EXPECT_TRUE(g_subCommNonRetryable);
+    g_subComm.reset();
 }
 
 // 看护空输出指针在解引用前被拒绝。

@@ -42,6 +42,7 @@
 #include "host_multi_qp_config.h"
 #include "shared_jetty_channel_pool.h"
 #include "hccl/hccl_diag.h"
+#include "hcom.h"
 #include "adapter_rts_common.h"
 
 #define private public
@@ -1426,4 +1427,31 @@ TEST_F(HcclChannelDescTest, Ut_HcclReportAicpuKernel_When_CurrOpInfoValid_Expect
     EXPECT_EQ(22u, g_aicpuKernelStreamId);
     EXPECT_EQ(11u, g_aicpuKernelTaskId);
     EXPECT_EQ(DFX_INVALID_U64, g_aicpuKernelHandle);
+}
+
+TEST_F(HcclChannelDescTest, RegisterDfxOpCopiesFullWidthRetryDisableCause)
+{
+    static HcclComm fixtureComm;
+    fixtureComm = comm;
+    MOCKER(HcomGetCommHandleByGroup).expects(once()).will(invoke(+[](const char* group, HcclComm* handle) {
+        EXPECT_STREQ(group, "ut_dfx_retry");
+        *handle = fixtureComm;
+        return HCCL_SUCCESS;
+    }));
+    MOCKER_CPP(&hccl::hcclComm::IsCommunicatorV2).stubs().will(returnValue(true));
+    MOCKER_CPP(&HcclCommDfx::UpdateProfStat).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&HcclCommDfx::SetCurrDfxOpInfo)
+        .expects(once())
+        .will(invoke(+[](HcclCommDfx*, std::shared_ptr<Hccl::DfxOpInfo> op) {
+            EXPECT_EQ(op->opRetryEnable_, 1U);
+            EXPECT_EQ(op->opRetryDisableCause_, std::string(HCCL_OP_RETRY_DISABLE_CAUSE_LEN, 'x'));
+            return HCCL_SUCCESS;
+        }));
+
+    char commId[] = "ut_dfx_retry";
+    HcclDfxOpInfo op{};
+    op.opRetryEnable = 1;
+    std::memset(op.opRetryDisableCause, 'x', sizeof(op.opRetryDisableCause));
+    EXPECT_EQ(HcclDfxRegOpInfoByCommId(commId, &op), HCCL_SUCCESS);
+    fixtureComm = nullptr;
 }

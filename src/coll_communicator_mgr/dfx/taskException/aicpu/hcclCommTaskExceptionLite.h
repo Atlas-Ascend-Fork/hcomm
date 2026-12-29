@@ -48,11 +48,13 @@ private:
     HcclResult GetThreadCqe(ThreadHandle thread, rtLogicCqReport_t& cqeException, CqeStatus& cqeStatus);
     HcclResult ProcessCqe(
         CollCommAicpu* aicpuComm, const rtLogicCqReport_t& exceptionInfo, const CqeStatus& cqeStatus,
-        const std::vector<std::pair<std::string, CollCommAicpu*>>& aicpuCommInfo);
+        const std::vector<std::pair<std::string, CollCommAicpu*>>& aicpuCommInfo, bool& isAcquired);
     void FillExceptionInfo(HcommExceptionInfo& info, const rtLogicCqReport_t& exceptionInfo);
 
     // errMsg上报到host
-    HcclResult ReportErrMsg(CollCommAicpu* aicpuComm, const rtLogicCqReport_t& exceptionInfo);
+    HcclResult ReportErrMsg(
+        CollCommAicpu* aicpuComm, const rtLogicCqReport_t& exceptionInfo, const bool canRetry,
+        const bool isRetryableCqe, bool& isAcquired);
     HcclResult GenerateErrorMessageReport(
         CollCommAicpu* aicpuComm, const Hccl::DfxTaskInfo& taskInfo, const rtLogicCqReport_t& exceptionInfo,
         Hccl::ErrorMessageReport& errMsgInfo);
@@ -76,7 +78,7 @@ private:
     uint16_t SwitchSdmaCqeErrCodeToTsErrCode(u32 cqeErrCode);
 
     // 打印流上的task信息的方法函数
-    HcclResult PrintTaskExceptionBySqeId(CollCommAicpu* aicpuComm, u32 sqId, u32 sqeId);
+    HcclResult PrintTaskExceptionBySqeId(CollCommAicpu* aicpuComm, u32 sqId, u32 sqeId, bool canRetry);
     HcclResult PrintTaskContextInfo(CollCommAicpu* aicpuComm, u32 sqId, u32 taskId);
     HcclResult
     CollectTaskContext(CollCommAicpu* aicpuComm, u32 sqId, u32 taskId, std::vector<Hccl::DfxTaskInfo*>& taskContext);

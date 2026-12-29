@@ -343,7 +343,8 @@ HcclResult GetCaptureInfo(aclrtStream stream, aclmdlRICaptureStatus& captureStat
 
 HcclResult HcclGetInitTilingList(const void* mc2Tiling, const void* p[], uint32_t& cnt);
 
-HcclResult HcclCommInitCollComm(uint32_t rank, void** commV2, const HcclCommConfig* config, HcclComm* comm);
+HcclResult HcclCommInitCollComm(
+    uint32_t rank, void** commV2, const HcclCommConfig* config, HcclComm* comm, bool isNonRetryableComm = false);
 HcclResult HcclMc2ComOpResCtx(
     HcclComm comm, uint8_t opType, HcclDataType srcDataType, HcclDataType dstDataType, HcclReduceOp reduceType,
     uint64_t count, char* algConfig, uint32_t commEngine, rtStream_t& aicpuStream);

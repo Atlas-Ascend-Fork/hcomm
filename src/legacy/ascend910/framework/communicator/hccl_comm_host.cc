@@ -330,7 +330,7 @@ inline uint32_t GetCollCommOpExpansionMode(CollComm* collComm)
 
 HcclResult hcclComm::InitCollComm(
     void* commV2, void* rankGraph, uint32_t userRank, HcclMem cclBuffer, const std::string& commName,
-    const HcclCommConfig* config, CollCommInitMode initMode)
+    const HcclCommConfig* config, CollCommInitMode initMode, bool isNonRetriableComm)
 {
     // fullMode的非空配置已由受理入口补齐，直接沿用；simpleMode保持原行为。
     // aicpu侧初始化状态的回调函数
@@ -347,7 +347,16 @@ HcclResult hcclComm::InitCollComm(
     callbacks.reportProfilingKernel = [this](uint64_t beginTime, std::string kernelName) {
         return this->ReportProfilingKernel(beginTime, kernelName);
     };
-
+    // 用于A5算子重执行
+    callbacks.updateOpRetryThreadRes = [this](std::vector<std::shared_ptr<Thread>>& newThreads) {
+        return this->collComm_->UpdateOpRetryThreadRes(newThreads);
+    };
+    callbacks.updateOpRetryChannelRes
+        = [this](
+              ChannelHandle* newDeviceChannelHandleList, ChannelHandle* newHostChannelHandleList, uint32_t channelNum) {
+              return this->collComm_->UpdateOpRetryChannelRes(
+                  newDeviceChannelHandleList, newHostChannelHandleList, channelNum);
+          };
     // Aicpu通信域初始化参数
     auto ret = snprintf_s(commAicpuParam_.hcomId, HCOMID_MAX_SIZE, HCOMID_MAX_SIZE - 1, "%s", commName.c_str());
     if (ret < 0) {
@@ -363,7 +372,8 @@ HcclResult hcclComm::InitCollComm(
     CHK_RET(InitBinHandle());
 
     EXCEPTION_CATCH(
-        collComm_ = std::make_unique<CollComm>(commV2, userRank, commName, callbacks, initMode), return HCCL_E_PTR);
+        collComm_ = std::make_unique<CollComm>(commV2, userRank, commName, callbacks, initMode, isNonRetriableComm),
+        return HCCL_E_PTR);
 
     HcclConfigValue processDeterministicConfig{};
     if (config == nullptr || config->hcclDeterministic == HCCL_COMM_DETERMINISTIC_CONFIG_NOT_SET) {
@@ -400,6 +410,8 @@ HcclResult hcclComm::InitCollComm(
 
     CHK_RET(collComm_->GetHDCommunicate(
         commAicpuParam_.kfcControlTransferH2DParams, commAicpuParam_.kfcStatusTransferD2HParams));
+    CHK_RET(collComm_->GetHDCommunicateForOpRetry(
+        commAicpuParam_.opRetryControlTransferH2DParams, commAicpuParam_.opRetryStatusTransferD2HParams));
     commAicpuParam_.userRank = collComm_->GetMyRankId();
     commAicpuParam_.userRankSize = collComm_->GetRankSize();
     commAicpuParam_.commConfig.taskExceptionEnable
@@ -415,15 +427,24 @@ HcclResult hcclComm::InitCollComm(
     }
     commAicpuParam_.commConfig.taskMonitorInterval
         = Hccl::EnvConfig::GetInstance().GetLogConfig().GetDfsConfig().taskMonitorInterval;
+    commAicpuParam_.commConfig.commRetryEnable
+        = collComm_->GetCommRetryEnable(); // collComm_->Init时已完成重执行约束校验
+    CHK_RET(collComm_->GetCommRetryDisableCause(
+        commAicpuParam_.commConfig.commRetryDisableCause,
+        static_cast<u32>(sizeof(commAicpuParam_.commConfig.commRetryDisableCause))));
+    commAicpuParam_.commConfig.retryHoldTime = collComm_->GetRetryHoldTime();
+    commAicpuParam_.commConfig.retryIntervalTime = collComm_->GetRetryIntervalTime();
+    commAicpuParam_.commConfig.linkTimeout = Hccl::EnvConfig::GetInstance().GetSocketConfig().GetLinkTimeOut();
     const auto opExpansionMode = GetCollCommOpExpansionMode(collComm_.get());
     HCCL_RUN_INFO(
         "[%s]success, commId[%s], deviceLogicId[%u], devicePhyId[%u], devType[%u], "
         "userRank[%u], userRankSize[%u], opExpansionMode[%u], taskExceptionEnable[%d], notifyWaitTimeout[%u], "
-        "plfDebugConfig[0x%llx], taskMonitorInterval[%u ms].",
+        "plfDebugConfig[0x%llx], taskMonitorInterval[%u ms], commRetryEnable[%d], linkTimeout[%d].",
         __func__, collComm_->GetCommId().c_str(), commAicpuParam_.deviceLogicId, commAicpuParam_.devicePhyId,
         commAicpuParam_.deviceType, commAicpuParam_.userRank, commAicpuParam_.userRankSize, opExpansionMode,
         commAicpuParam_.commConfig.taskExceptionEnable, commAicpuParam_.commConfig.notifyWaitTimeout,
-        commAicpuParam_.commConfig.plfDebugConfig, commAicpuParam_.commConfig.taskMonitorInterval);
+        commAicpuParam_.commConfig.plfDebugConfig, commAicpuParam_.commConfig.taskMonitorInterval,
+        commAicpuParam_.commConfig.commRetryEnable, commAicpuParam_.commConfig.linkTimeout);
 
     // 当前需要支持coll comm与legacy comm混跑，coll comm确定加速模式后，需要设置comm加速模式
     auto* commImplV2 = static_cast<Hccl::HcclCommunicator*>(commV2);
@@ -617,6 +638,13 @@ HcclResult hcclComm::SetupAicpuCommForDerivedComm()
     CHK_PTR_NULL(collComm_);
     const std::string& commName = collComm_->GetCommId();
     HCCL_INFO("[SetupAicpuCommForDerivedComm] commId[%s].", commName.c_str());
+    const bool commRetryEnable = collComm_->GetCommRetryEnable();
+    CHK_PRT_RET(
+        commRetryEnable,
+        HCCL_ERROR(
+            "[SetupAicpuCommForDerivedComm] commRetryEnable must be false for derived comm, commId[%s].",
+            commName.c_str()),
+        HCCL_E_INTERNAL);
 
     // 1. 填充 commAicpuParam_（与 InitCollComm 一致）
     auto ret = snprintf_s(commAicpuParam_.hcomId, HCOMID_MAX_SIZE, HCOMID_MAX_SIZE - 1, "%s", commName.c_str());
@@ -645,6 +673,13 @@ HcclResult hcclComm::SetupAicpuCommForDerivedComm()
     }
     commAicpuParam_.commConfig.taskMonitorInterval
         = Hccl::EnvConfig::GetInstance().GetLogConfig().GetDfsConfig().taskMonitorInterval;
+    // 派生域当前不支持重执行，CollCommAicpu仍需与Host侧最终状态和参数保持一致。
+    commAicpuParam_.commConfig.commRetryEnable = commRetryEnable;
+    CHK_RET(collComm_->GetCommRetryDisableCause(
+        commAicpuParam_.commConfig.commRetryDisableCause,
+        static_cast<u32>(sizeof(commAicpuParam_.commConfig.commRetryDisableCause))));
+    commAicpuParam_.commConfig.retryHoldTime = collComm_->GetRetryHoldTime();
+    commAicpuParam_.commConfig.retryIntervalTime = collComm_->GetRetryIntervalTime();
 
     // 2. 更新 CollComm callbacks：用本 hcclComm 替换建域时的占位 callbacks
     ManagerCallbacks newCallbacks;

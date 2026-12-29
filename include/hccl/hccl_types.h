@@ -240,7 +240,8 @@ typedef enum {
 
 typedef enum {
     HCCL_COMM_STATUS_READY = 0,
-    HCCL_COMM_STATUS_SUSPENDING = 1,
+    HCCL_COMM_STATUS_SUSPENDING = 1,  // 通信域挂起 (ns快恢)
+    HCCL_COMM_STATUS_OP_RETRYING = 2, // 正在重新执行故障算子
     HCCL_COMM_STATUS_INVALID = 254,
     HCCL_COMM_STATUS_RESERVED = 255
 } HcclCommStatus;

@@ -14,6 +14,7 @@
 #include <map>
 
 #include "exception_util.h"
+#include "hccl/hccl_diag.h"
 #include "log.h"
 #include "securec.h"
 
@@ -21,12 +22,12 @@ namespace hcomm {
 HcclResult OpRetryConfig::UpdateCommRetryDisableCause(const std::string& cause)
 {
     size_t causeLen = cause.size();
-    if (causeLen >= COMM_RETRY_DISABLE_CAUSE_LEN) {
+    if (causeLen >= HCCL_OP_RETRY_DISABLE_CAUSE_LEN) {
         HCCL_RUN_WARNING(
             "[OpRetryConfig] commRetryDisableCause length[%zu] exceeds limit, truncate to %u chars.", causeLen,
-            COMM_RETRY_DISABLE_CAUSE_LEN - 1);
-        // 预留末尾'\0'，最多保留COMM_RETRY_DISABLE_CAUSE_LEN - 1个有效字符。
-        causeLen = COMM_RETRY_DISABLE_CAUSE_LEN - 1;
+            HCCL_OP_RETRY_DISABLE_CAUSE_LEN - 1);
+        // 预留末尾'\0'，最多保留HCCL_OP_RETRY_DISABLE_CAUSE_LEN - 1个有效字符。
+        causeLen = HCCL_OP_RETRY_DISABLE_CAUSE_LEN - 1;
     }
 
     const errno_t ret = memcpy_s(commRetryDisableCause, sizeof(commRetryDisableCause), cause.c_str(), causeLen);

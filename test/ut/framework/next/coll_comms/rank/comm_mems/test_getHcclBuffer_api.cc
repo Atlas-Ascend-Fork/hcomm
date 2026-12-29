@@ -184,6 +184,8 @@ TEST_F(TestHcclGetHcclBuffer, Ut_HcclGetHcclBuffer_When_MyRankNullptr_Return_HCC
     MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
     MOCKER_CPP(&CollComm::Init).stubs().will(returnValue(0));
     MOCKER_CPP(&CollComm::GetHDCommunicate).stubs().will(returnValue(0));
+    MOCKER_CPP(&CollComm::TakeRankInfoDetectFromCommunicator).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&CollComm::GetHDCommunicateForOpRetry).stubs().will(returnValue(HCCL_SUCCESS));
     MOCKER(IsSupportHCCLV2).stubs().will(returnValue(true));
     setenv("HCCL_INDEPENDENT_OP", "1", 1);
 

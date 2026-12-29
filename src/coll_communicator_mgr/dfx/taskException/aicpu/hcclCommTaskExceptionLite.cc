@@ -30,6 +30,9 @@
 #include "kernel_entrance.h"
 #include "ub_transport_lite_impl.h"
 #include "res_TE.h"
+#include "aicpu_op_retry_log_control.h"
+#include <chrono>
+#include <thread>
 
 namespace hcomm {
 constexpr u32 RT_SDMA_COMPERR = 0x9; // A3 sdma error类型为0x9时，表示写拷贝发生超时代答，或者数据搬移时地址译码错误
@@ -96,58 +99,138 @@ HcclResult HcclCommTaskExceptionLite::HandleExceptionCqe()
             || (aicpuComm->GetCommmStatus() == HcclCommStatus::HCCL_COMM_STATUS_SUSPENDING)) {
             continue;
         }
-        std::shared_lock<std::shared_mutex> threadRwlock(aicpuComm->GetCommEngineResMgr()->GetThreadMutex());
-        // 算子侧保证一个通信域只选择一种host dpu方式：拿到队列名片的就不会再有 legacy kernel 往 taskexp 写错误
-        bool hasCqNamecard = false;
-        for (auto handle : aicpuComm->GetCommEngineResMgr()->GetAllCpuDeviceThread()) {
-            std::shared_ptr<hccl::CpuDeviceThread> entity = FindCpuDeviceThread(handle);
-            if (entity == nullptr || !entity->IsNamecardReady()) {
+
+        // 如果使能重执行, 避免aicpu背景线程轮询CQ与host清流冲突;
+        // 如果后续对SR/BSR支持重执行, 则需更细粒度控制 (只对当前通信域下故障BSR相关的streams跳过CQE轮询,
+        // 避免遗漏其他CQE)
+        const bool commRetryEnable = aicpuComm->GetCommRetryEnable();
+        hccl::OpRetryLite& opRetryLite = aicpuComm->GetOpRetryLite();
+        bool isAcquired = false;
+        if (commRetryEnable) {
+            HcclResult acquireRet = opRetryLite.AcquireRetryFlag(hccl::BACKGROUND_LITE_TYPE_TASK_EXCEPTION, isAcquired);
+
+            // 因枚举越界/backgroundLiteStatus已占用返回错误码, 不属于不可恢复错误, 打印error日志后继续等待下一轮处理
+            if (UNLIKELY(acquireRet != HCCL_SUCCESS)) {
+                bool isReported = false;
+                // 注意: IsRetryFlagErrorReported 的入参均为合法枚举常量, 一定不会因越界返回错误码;
+                // 此处不处理返回值, 避免错误日志刷屏
+                (void)(opRetryLite.IsRetryFlagErrorReported(
+                    hccl::BACKGROUND_LITE_TYPE_TASK_EXCEPTION, hccl::RETRY_FLAG_OP_TYPE_ACQUIRE, isReported));
+                if (!isReported) {
+                    HCCL_ERROR(
+                        "[TaskException][AICPU][%s]AcquireRetryFlag fail, ret[%u], group[%s]", __func__,
+                        static_cast<u32>(acquireRet), aicpuComm->GetIdentifier().c_str());
+                    // 标记error日志已打印, 避免重复打印 (同上不处理返回值)
+                    (void)(opRetryLite.SetRetryFlagErrorReported(
+                        hccl::BACKGROUND_LITE_TYPE_TASK_EXCEPTION, hccl::RETRY_FLAG_OP_TYPE_ACQUIRE, true));
+                }
                 continue;
             }
-            hasCqNamecard = true;
-            CHK_RET(DpuTaskExceptionLite::HandleDpuCq(aicpuComm, entity->GetCqDesc())); // SQ/CQ 队列的 CQ 回执轮询
-        }
-        if (!hasCqNamecard) {
-            CHK_RET(HandleDpuTaskexception(aicpuComm)); // task exception 通道
-        }
 
-        const std::vector<ThreadHandle>& threads = aicpuComm->GetCommEngineResMgr()->GetAllThread();
-        for (auto thread : threads) {
-            rtLogicCqReport_t cqeException;
-            dfx::CqeStatus cqeStatus = dfx::CqeStatus::kDefault;
-            void* streamLitePtr = nullptr;
-            CHK_RET(static_cast<HcclResult>(HcommThreadGetStreamLite(thread, &streamLitePtr)));
-            Hccl::StreamLite* streamLite = static_cast<Hccl::StreamLite*>(streamLitePtr);
-            CHK_PTR_NULL(streamLite);
-
-            HcclResult ret = GetThreadCqe(thread, cqeException, cqeStatus);
-            CHK_PRT_RET(
-                ret != HCCL_SUCCESS,
-                HCCL_ERROR(
-                    "[%s]GetThreadCqe fail, aicpuComm[%s], streamId[%u]", __func__, aicpuComm->GetIdentifier().c_str(),
-                    streamLite->GetId()),
-                ret);
-
-            // 检测到 error CQE 时，标记线程异常状态，使 HcommThreadSynchronize 能退出 sqHead != sqTail 死循环
-            if (cqeStatus == dfx::CqeStatus::kCqeException) {
-                HcommResult markRet = HcommThreadSetStatus(thread, ThreadStatus::THREAD_EXCEPTION);
-                if (markRet != HCOMM_SUCCESS) {
-                    HCCL_ERROR(
-                        "[%s]HcommThreadSetStatus fail, thread[0x%llx], ret[%d]", __func__,
-                        static_cast<unsigned long long>(thread), static_cast<int>(markRet));
-                }
+            // 因aicpu kernel正在重执行流程未获取retryFlag, 继续等待下一轮处理
+            if (!isAcquired) {
+                continue;
             }
 
-            ret = ProcessCqe(aicpuComm, cqeException, cqeStatus, aicpuCommInfo);
-            CHK_PRT_RET(
-                ret != HCCL_SUCCESS,
-                HCCL_ERROR(
-                    "[%s]ProcessCqe fail, aicpuComm[%s], streamId[%u], "
-                    "cqeStatus[%lld]",
-                    __func__, aicpuComm->GetIdentifier().c_str(), streamLite->GetId(),
-                    static_cast<long long>(cqeStatus)),
-                ret);
+            // 成功获取retryFlag后, 重置error日志打印状态 (同上不处理返回值)
+            (void)(opRetryLite.SetRetryFlagErrorReported(
+                hccl::BACKGROUND_LITE_TYPE_TASK_EXCEPTION, hccl::RETRY_FLAG_OP_TYPE_ACQUIRE, false));
         }
+
+        // CHK_RET等提前返回只退出此处理块；外层统一释放引用，避免失败路径遗留处理中状态。
+        HcclResult ret = HCCL_SUCCESS;
+        ret = [&]() -> HcclResult {
+            std::shared_lock<std::shared_mutex> threadRwlock(aicpuComm->GetCommEngineResMgr()->GetThreadMutex());
+            // 算子侧保证一个通信域只选择一种host dpu方式：拿到队列名片的就不会再有 legacy kernel 往 taskexp 写错误
+            // 注意: 无论是namecard还是taskException, 发生host dpu错误后都会设置aicpuComm->errorReported状态,
+            //     后续ReportErrMsg不会检查AICPU error, 也不会触发重执行 (A5 AICPU重执行暂不支持host dpu)
+            bool hasCqNamecard = false;
+            for (auto handle : aicpuComm->GetCommEngineResMgr()->GetAllCpuDeviceThread()) {
+                std::shared_ptr<hccl::CpuDeviceThread> entity = FindCpuDeviceThread(handle);
+                if (entity == nullptr || !entity->IsNamecardReady()) {
+                    continue;
+                }
+                hasCqNamecard = true;
+                CHK_RET(DpuTaskExceptionLite::HandleDpuCq(aicpuComm, entity->GetCqDesc())); // SQ/CQ 队列的 CQ 回执轮询
+            }
+            if (!hasCqNamecard) {
+                CHK_RET(HandleDpuTaskexception(aicpuComm)); // task exception 通道
+            }
+
+            const std::vector<ThreadHandle>& threads = aicpuComm->GetCommEngineResMgr()->GetAllThread();
+            for (auto thread : threads) {
+                rtLogicCqReport_t cqeException;
+                dfx::CqeStatus cqeStatus = dfx::CqeStatus::kDefault;
+                void* streamLitePtr = nullptr;
+                CHK_RET(static_cast<HcclResult>(HcommThreadGetStreamLite(thread, &streamLitePtr)));
+                Hccl::StreamLite* streamLite = static_cast<Hccl::StreamLite*>(streamLitePtr);
+                CHK_PTR_NULL(streamLite);
+
+                HcclResult ret = GetThreadCqe(thread, cqeException, cqeStatus);
+                CHK_PRT_RET(
+                    ret != HCCL_SUCCESS,
+                    HCCL_ERROR(
+                        "[TaskException][AICPU][%s]GetThreadCqe fail, aicpuComm[%s], streamId[%u]", __func__,
+                        aicpuComm->GetIdentifier().c_str(), streamLite->GetId()),
+                    ret);
+
+                // 检测到 error CQE 时，标记线程异常状态，使 HcommThreadSynchronize 能退出 sqHead != sqTail 死循环
+                if (cqeStatus == dfx::CqeStatus::kCqeException) {
+                    HcommResult markRet = HcommThreadSetStatus(thread, ThreadStatus::THREAD_EXCEPTION);
+                    if (markRet != HCOMM_SUCCESS) {
+                        HCCL_ERROR(
+                            "[%s]HcommThreadSetStatus fail, thread[0x%llx], ret[%d]", __func__,
+                            static_cast<unsigned long long>(thread), static_cast<int>(markRet));
+                    }
+                }
+
+                ret = ProcessCqe(aicpuComm, cqeException, cqeStatus, aicpuCommInfo, isAcquired);
+                CHK_PRT_RET(
+                    ret != HCCL_SUCCESS,
+                    HCCL_ERROR(
+                        "[TaskException][AICPU][%s]ProcessCqe fail, aicpuComm[%s], streamId[%u], cqeStatus[%lld], "
+                        "commRetryEnable[%d] isAcquired[%d]",
+                        __func__, aicpuComm->GetIdentifier().c_str(), streamLite->GetId(),
+                        static_cast<long long>(cqeStatus), commRetryEnable, isAcquired),
+                    ret);
+
+                // 重执行开启且遇到error CQE, retryFlag已释放引用, 应停止本通信域后续thread CQE查询, 避免与重执行冲突
+                if (commRetryEnable && !isAcquired) {
+                    break;
+                }
+            }
+            return HCCL_SUCCESS;
+        }();
+
+        // 如果isAcquired为true, 表示前面的lambda函数未触发重执行/ns快恢, 或者直接返回失败,
+        // 当前模块仍占用flag, 需在此处释放flag.
+        // 注意: 如果不使能重执行, isAcquired一定是false
+        if (isAcquired) {
+            const HcclResult releaseRet = opRetryLite.ReleaseRetryFlag(hccl::BACKGROUND_LITE_TYPE_TASK_EXCEPTION);
+
+            // 因refCnt不一致/枚举越界/backgroundLiteStatus已占用返回错误码, 不属于不可恢复错误,
+            // 打印error日志后继续等待下一轮处理
+            if (UNLIKELY(releaseRet != HCCL_SUCCESS)) {
+                bool isReported = false;
+                // 注意: IsRetryFlagErrorReported 的入参均为合法枚举常量, 一定不会因越界返回错误码;
+                // 此处不处理返回值, 避免错误日志刷屏
+                (void)(opRetryLite.IsRetryFlagErrorReported(
+                    hccl::BACKGROUND_LITE_TYPE_TASK_EXCEPTION, hccl::RETRY_FLAG_OP_TYPE_RELEASE, isReported));
+                if (!isReported) {
+                    HCCL_ERROR(
+                        "[TaskException][AICPU][%s]ReleaseRetryFlag fail, ret[%u], group[%s]", __func__,
+                        static_cast<u32>(releaseRet), aicpuComm->GetIdentifier().c_str());
+                    // 标记error日志已打印, 避免重复打印 (同上不处理返回值)
+                    (void)(opRetryLite.SetRetryFlagErrorReported(
+                        hccl::BACKGROUND_LITE_TYPE_TASK_EXCEPTION, hccl::RETRY_FLAG_OP_TYPE_RELEASE, true));
+                }
+            } else {
+                // 成功释放retryFlag后, 重置error日志打印状态 (同上不处理返回值)
+                (void)(opRetryLite.SetRetryFlagErrorReported(
+                    hccl::BACKGROUND_LITE_TYPE_TASK_EXCEPTION, hccl::RETRY_FLAG_OP_TYPE_RELEASE, false));
+            }
+        }
+        CHK_RET(ret);
     }
     return HCCL_SUCCESS;
 }
@@ -204,7 +287,7 @@ HcclResult HcclCommTaskExceptionLite::PrintCommTaskException(CollCommAicpu* aicp
             continue;
         }
         const u32 sqeId = GetSqeId(taskId, streamId);
-        HcclResult pRet = PrintTaskExceptionBySqeId(aicpuComm, streamLite->GetSqId(), sqeId);
+        HcclResult pRet = PrintTaskExceptionBySqeId(aicpuComm, streamLite->GetSqId(), sqeId, false);
         CHK_PRT_CONT(
             pRet != HCCL_SUCCESS, HCCL_ERROR(
                                       "PrintTaskExceptionBySqeId fail, comm[%s], sqId[%u], sqeId[%u]",
@@ -244,7 +327,7 @@ HcclCommTaskExceptionLite::GetThreadCqe(ThreadHandle thread, rtLogicCqReport_t& 
 
 HcclResult HcclCommTaskExceptionLite::ProcessCqe(
     CollCommAicpu* aicpuComm, const rtLogicCqReport_t& exceptionInfo, const CqeStatus& cqeStatus,
-    const std::vector<std::pair<std::string, CollCommAicpu*>>& aicpuCommInfo)
+    const std::vector<std::pair<std::string, CollCommAicpu*>>& aicpuCommInfo, bool& isAcquired)
 {
     if (cqeStatus == dfx::CqeStatus::kDefault) {
         return HCCL_SUCCESS;
@@ -267,16 +350,36 @@ HcclResult HcclCommTaskExceptionLite::ProcessCqe(
         return HCCL_SUCCESS;
     }
 
-    HcclResult ret = HCCL_SUCCESS;
+    // A3 Ns快恢不包含RT_SDMA_DATAERR， A5当前包含
+    const bool commRetryEnable = aicpuComm->GetCommRetryEnable();
+    const bool isSdmaTypeErr = cqeStatus == CqeStatus::kCqeException && exceptionInfo.sqeType == sdmaSqeType;
+    const u32 sdmaStatus = exceptionInfo.errorCode; // 不需要& SDMA_CQE_STATUS_MASK (0xFF)
+    const bool isSdmaDataErr = sdmaStatus == RT_SDMA_COMPDATAERR || sdmaStatus == RT_SDMA_COMPERR;
+
+    // 注意: RT_UB_LOCAL_OPERATIOINERR || RT_UB_REMOTE_OPERATIOINERR会有HBM UCE引发, 不在重执行支持范围内
+    const bool isUbTypeErr = cqeStatus == CqeStatus::kCqeException && exceptionInfo.sqeType == ubSqeType;
+    const u32 ubStatus = exceptionInfo.errorCode & UB_CQE_STATUS_MASK;
+    const bool isUbDataErr = ubStatus == RT_UB_LINK_FAILEDERR;
+    const bool isRetryableCqe = (isSdmaTypeErr && isSdmaDataErr) || (isUbTypeErr && isUbDataErr);
+
     const u32 sqeId = GetSqeId(exceptionInfo.taskId, exceptionInfo.streamId);
-    ret = PrintTaskExceptionBySqeId(aicpuComm, exceptionInfo.sqId, sqeId);
+    Hccl::DfxTaskInfo* curTask = FindDfxTaskInfo(aicpuComm, exceptionInfo.sqId, sqeId);
+    const Hccl::DfxDfxOpInfo* opInfo = (curTask != nullptr && curTask->dfxOpInfo != DFX_INVALID_U64) ?
+                                           reinterpret_cast<const Hccl::DfxDfxOpInfo*>(curTask->dfxOpInfo) :
+                                           nullptr;
+    const uint8_t opRetryEnable = opInfo != nullptr ? opInfo->opRetryEnable : 0;
+    const bool isOpIndexMatched = opInfo != nullptr && opInfo->opIndex == aicpuComm->GetIndex();
+    const bool canRetry = isRetryableCqe && commRetryEnable && isOpIndexMatched && (opRetryEnable == 1);
+
+    HcclResult ret = HCCL_SUCCESS;
+    ret = PrintTaskExceptionBySqeId(aicpuComm, exceptionInfo.sqId, sqeId, canRetry);
     CHK_PRT_CONT(
         ret != HCCL_SUCCESS, HCCL_ERROR(
                                  "[PrintTaskExceptionBySqeId]fail, ret[%d], group[%s], sqId[%u], taskId[%u]", ret,
                                  aicpuComm->GetIdentifier().c_str(), exceptionInfo.sqId,
                                  exceptionInfo.taskId)); // 如果上报失败，继续打印taskException
 
-    ret = ReportErrMsg(aicpuComm, exceptionInfo);
+    ret = ReportErrMsg(aicpuComm, exceptionInfo, canRetry, isRetryableCqe, isAcquired);
     CHK_PRT_CONT(
         ret != HCCL_SUCCESS,
         HCCL_ERROR(
@@ -379,7 +482,9 @@ void HcclCommTaskExceptionLite::FillExceptionInfo(HcommExceptionInfo& info, cons
     info.expandInfo.detail.starsInfo.statusMerged = statusMerged;
 }
 
-HcclResult HcclCommTaskExceptionLite::ReportErrMsg(CollCommAicpu* aicpuComm, const rtLogicCqReport_t& exceptionInfo)
+HcclResult HcclCommTaskExceptionLite::ReportErrMsg(
+    CollCommAicpu* aicpuComm, const rtLogicCqReport_t& exceptionInfo, const bool canRetry, const bool isRetryableCqe,
+    bool& isAcquired)
 {
     CHK_PTR_NULL(aicpuComm);
 
@@ -388,29 +493,115 @@ HcclResult HcclCommTaskExceptionLite::ReportErrMsg(CollCommAicpu* aicpuComm, con
     }
 
     const u32 sqeId = GetSqeId(exceptionInfo.taskId, exceptionInfo.streamId);
-    HCCL_INFO(
-        "[%s]group[%s], sqeId[0x%x], taskId[%u], streamId[%u].", __func__, aicpuComm->GetIdentifier().c_str(), sqeId,
-        exceptionInfo.taskId, exceptionInfo.streamId);
-
     Hccl::DfxTaskInfo* curTask = FindDfxTaskInfo(aicpuComm, exceptionInfo.sqId, sqeId);
-    CHK_PTR_NULL(curTask);
-
-    const Hccl::DfxDfxOpInfo* opInfo = (curTask->dfxOpInfo != DFX_INVALID_U64) ?
+    const Hccl::DfxDfxOpInfo* opInfo = (curTask != nullptr && curTask->dfxOpInfo != DFX_INVALID_U64) ?
                                            reinterpret_cast<const Hccl::DfxDfxOpInfo*>(curTask->dfxOpInfo) :
                                            nullptr;
+    HCCL_INFO(
+        "[TaskException][AICPU][%s]commId[%s], sqeId[0x%x], taskId[%u], streamId[%u], canRetry[%d], isAcquired[%d], "
+        "dfxOpInfo.opIndex[%u], aicpuComm.index_[%u].",
+        __func__, aicpuComm->GetIdentifier().c_str(), sqeId, exceptionInfo.taskId, exceptionInfo.streamId, canRetry,
+        isAcquired, opInfo != nullptr ? opInfo->opIndex : INVALID_U32, aicpuComm->GetIndex());
+
+    // 仅针对UB/SDMA可重执行CQE打印被通信域/算子约束禁止的原因，避免对不可重执行错误产生误导日志。
+    if (isRetryableCqe) {
+        if (!aicpuComm->GetCommRetryEnable()) {
+            HCCL_ERROR(
+                "[TaskException][AICPU]commId[%s] hccl aicpu can not retry, commRetryEnable is false, "
+                "commRetryDisableCause[%s].",
+                aicpuComm->GetIdentifier().c_str(), aicpuComm->GetCommRetryDisableCause());
+        } else if (opInfo != nullptr && opInfo->opRetryEnable == 0) {
+            HCCL_ERROR(
+                "[TaskException][AICPU]commId[%s] hccl aicpu can not retry, opRetryEnable is 0, "
+                "opRetryDisableCause[%s], opType[%u], algTag[%s], inputPtr[0x%llx], outputPtr[0x%llx].",
+                aicpuComm->GetIdentifier().c_str(), opInfo->opRetryDisableCause, static_cast<u32>(opInfo->opType),
+                opInfo->algTag, static_cast<unsigned long long>(opInfo->srcAddr),
+                static_cast<unsigned long long>(opInfo->dstAddr));
+        }
+    }
+
+    CHK_PTR_NULL(curTask);
     CHK_PTR_NULL(opInfo);
 
     Hccl::ErrorMessageReport errMsgInfo{};
     CHK_RET(GenerateErrorMessageReport(aicpuComm, *curTask, exceptionInfo, errMsgInfo));
     CHK_RET(aicpuComm->SendErrorMessageReportToHost(errMsgInfo));
 
-    u32 notifyId = opInfo->cpuWaitAicpuNotifyId;
-    CHK_RET(SendTaskExceptionByMBox(notifyId, 0, exceptionInfo));
+    // 注意: 如果commRetryEnable=false, canRetry和isAcquired一定也是false
+    if (!canRetry) {
+        // 当前异常不触发重执行，仅释放本模块实际取得的引用。
+        // 注意: 如果不使能重执行, isAcquired一定是false
+        if (isAcquired) {
+            const HcclResult releaseRet
+                = aicpuComm->GetOpRetryLite().ReleaseRetryFlag(hccl::BACKGROUND_LITE_TYPE_TASK_EXCEPTION);
+
+            // 因refCnt不一致/枚举越界/backgroundLiteStatus未占用返回错误码, 不属于不可恢复错误,
+            // 打印error日志后继续等待下一轮处理;
+            // 注意: 本函数要么返回成功设置errorReported=true, 要么返回失败stopCall=true, error日志不会刷屏
+            CHK_PRT_CONT(
+                releaseRet != HCCL_SUCCESS,
+                HCCL_ERROR(
+                    "[TaskException][AICPU][%s]ReleaseRetryFlag fail, ret[%u], group[%s]", __func__,
+                    static_cast<u32>(releaseRet), aicpuComm->GetIdentifier().c_str()));
+        }
+        isAcquired = false; // 不再占用retry flag
+
+        // 触发非SDMA/UB错误、不使能重执行触发SDMA/UB错误、使能重执行触发无法重执行的错误时，进行故障上报
+        u32 notifyId = opInfo->cpuWaitAicpuNotifyId;
+        CHK_RET(SendTaskExceptionByMBox(notifyId, 0, exceptionInfo));
+    } else {
+        hccl::OpRetryLite& opRetryLite = aicpuComm->GetOpRetryLite();
+        // 尝试释放refcnt并设置retry flag, 使能重执行触发SDMA/UB错误时, 触发重执行;
+        // 注意: 只有refcnt=1 (即当前只有TaskException模块在占用retry flag), 才能安全地清理refcnt并设置flag.
+        // 注意: 当前背景线程不同lite模块是串行执行的, 因此这里refcnt一定是1; 这里防御性编程防止后续出现并行背景模块.
+        bool isMarked = false;
+        bool isRetryErrorReported = false;
+        const auto startTime = std::chrono::steady_clock::now();
+        while (!isMarked) {
+            const HcclResult tryRet
+                = opRetryLite.TryMarkRetryingAndDecRefCnt(hccl::BACKGROUND_LITE_TYPE_TASK_EXCEPTION, isMarked);
+
+            // 因backgroundLiteType不是TaskException/枚举越界/backgroundLiteStatus未占用返回错误码,
+            // 不属于不可恢复错误, 打印error日志后继续等待下一轮处理
+            if (UNLIKELY(tryRet != HCCL_SUCCESS)) {
+                if (!isRetryErrorReported) { // 避免日志刷屏
+                    HCCL_ERROR(
+                        "[TaskException][AICPU][%s]TryMarkRetryingAndDecRefCnt fail, ret[%u], group[%s]", __func__,
+                        static_cast<u32>(tryRet), aicpuComm->GetIdentifier().c_str());
+                    isRetryErrorReported = true;
+                }
+            }
+
+            // 超时检查
+            if (std::chrono::steady_clock::now() - startTime
+                >= std::chrono::milliseconds(hccl::OpRetryLite::RETRY_STATE_WAIT_TIMEOUT_MS)) {
+                HCCL_ERROR(
+                    "[TaskException][AICPU][%s]wait background query timeout[%u ms], retryFlag[%u], group[%s]; "
+                    "background exec status: %s",
+                    __func__, hccl::OpRetryLite::RETRY_STATE_WAIT_TIMEOUT_MS, opRetryLite.GetRetryFlag(),
+                    aicpuComm->GetIdentifier().c_str(), opRetryLite.GetBackgroundLiteStatusStr().c_str());
+
+                // 标记重执行失败, 降级走非重执行上报路径: 补发MBox事件, 否则下发侧收不到故障通知会一直挂住
+                // 注意: 此处不返回错误码, 避免冒泡到Call()置stopCall_, 使TaskException守护对所有通信域永久停止
+                // 注意: TryMarkRetryingAndDecRefCnt失败时未扣减refCnt, 本模块仍持有引用,
+                //      因此保持isAcquired=true, 由外层HandleExceptionCqe统一释放
+                const u32 notifyId = opInfo->cpuWaitAicpuNotifyId;
+                CHK_RET(SendTaskExceptionByMBox(notifyId, 0, exceptionInfo));
+                aicpuComm->SetErrorReported(true);
+                return HCCL_SUCCESS;
+            }
+            std::this_thread::yield();
+        }
+        isAcquired = false; // 不再占用retry flag
+    }
+
+    // 只关注首报错, 避免重复触发ns快恢/重执行
     aicpuComm->SetErrorReported(true);
     return HCCL_SUCCESS;
 }
 
-HcclResult HcclCommTaskExceptionLite::PrintTaskExceptionBySqeId(CollCommAicpu* aicpuComm, u32 sqId, u32 sqeId)
+HcclResult
+HcclCommTaskExceptionLite::PrintTaskExceptionBySqeId(CollCommAicpu* aicpuComm, u32 sqId, u32 sqeId, bool canRetry)
 {
     CHK_PTR_NULL(aicpuComm);
 
@@ -427,6 +618,9 @@ HcclResult HcclCommTaskExceptionLite::PrintTaskExceptionBySqeId(CollCommAicpu* a
     u32 sqHead = 0U;
     u32 sqTail = 0U;
     (void)QuerySqStatus(devId_, sqId, sqHead, sqTail);
+
+    // 如果使能重执行, 按照warning级别打印task exception
+    hcomm::OpRetryLogControl retryLog(false, canRetry);
 
     const u32 streamId = GetStreamIdBySqId(aicpuComm, curTask->sqId);
     HCCL_ERROR(
@@ -680,7 +874,10 @@ HcclResult HcclCommTaskExceptionLite::SendTaskExceptionByMBox(
         ResolveUbCqeStatus(exceptionInfo, __func__, ubCqeErrCode);
         aicpuSqe.u.aicpu_record.ret_code = SwitchUBCqeErrCodeToTsErrCode(ubCqeErrCode);
     } else if (exceptionInfo.sqeType == sdmaSqeType) {
-        aicpuSqe.u.aicpu_record.ret_code = SwitchSdmaCqeErrCodeToTsErrCode(exceptionInfo.errorCode);
+        aicpuSqe.u.aicpu_record.ret_code
+            = SwitchSdmaCqeErrCodeToTsErrCode(exceptionInfo.errorCode); // 不需要& SDMA_CQE_STATUS_MASK (0xFF)
+    } else if (exceptionInfo.errorCode == TS_ERROR_AICPU_HCCL_OP_RETRY_FAILED) {
+        aicpuSqe.u.aicpu_record.ret_code = TS_ERROR_AICPU_HCCL_OP_RETRY_FAILED;
     } else {
         aicpuSqe.u.aicpu_record.ret_code = TS_ERROR_HCCL_OTHER_ERROR;
     }

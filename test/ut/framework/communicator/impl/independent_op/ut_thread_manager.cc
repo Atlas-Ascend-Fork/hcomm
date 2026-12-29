@@ -16,6 +16,7 @@
 #include "comm_engine/thread/dfx/thread_dfx_pub.h"
 #include "../../hccl_api_base_test.h"
 #include "hccl_tbe_task.h"
+#include "thread.h"
 #include "thread_manager.h"
 #include "launch_aicpu.h"
 #include "comm_engine/aicpu_launch_manager_pub.h"
@@ -84,12 +85,22 @@ static HcommResult StubThreadResGetInfo(ThreadHandle, ThreadResType, uint32_t, v
     return static_cast<HcommResult>(HCCL_SUCCESS);
 }
 
+static HcclResult StubLookupThreadByHandle(ThreadHandle handle, std::shared_ptr<Thread>& outThread)
+{
+    (void)handle;
+    outThread = std::make_shared<AicpuTsThread>("ut_aicpu_thread");
+    return HCCL_SUCCESS;
+}
+
 // 重置 spy 并 mock AICPU host 线程分配链路的 L0 边界，使 UT 不依赖真实线程资源
 static void MockAicpuCommInitEnv()
 {
     g_aicpuSpy = AicpuCommInitSpy();
     MOCKER(HcommThreadAllocWithCommConfig).stubs().will(invoke(StubThreadAllocWithCommConfig));
     MOCKER(HcommThreadResGetInfo).stubs().will(invoke(StubThreadResGetInfo));
+
+    MOCKER(LookupThreadByHandle).stubs().will(invoke(StubLookupThreadByHandle));
+
     MOCKER(hrtStreamGetSqid).stubs().will(returnValue(HCCL_SUCCESS));
     MOCKER(HcommThreadSupplementNotify).stubs().will(returnValue(static_cast<HcommResult>(HCCL_SUCCESS)));
     MOCKER(HcommThreadFree).stubs().will(returnValue(static_cast<HcommResult>(HCCL_SUCCESS)));
@@ -113,6 +124,12 @@ public:
             return HCCL_SUCCESS;
         };
         callbacks.reportProfilingKernel = [](uint64_t, std::string) {
+            return HCCL_SUCCESS;
+        };
+        callbacks.updateOpRetryThreadRes = [](std::vector<std::shared_ptr<Thread>>&) {
+            return HCCL_SUCCESS;
+        };
+        callbacks.updateOpRetryChannelRes = [](ChannelHandle*, ChannelHandle*, uint32_t) {
             return HCCL_SUCCESS;
         };
         // binHandle 只透传给 CpuThreadService 的 taskexp 下发器，本组用例不触发下发，传空即可
@@ -160,6 +177,12 @@ public:
             return g_aicpuSpy.initRet;
         };
         callbacks.reportProfilingKernel = [](uint64_t, std::string) {
+            return HCCL_SUCCESS;
+        };
+        callbacks.updateOpRetryThreadRes = [](std::vector<std::shared_ptr<Thread>>&) {
+            return HCCL_SUCCESS;
+        };
+        callbacks.updateOpRetryChannelRes = [](ChannelHandle*, ChannelHandle*, uint32_t) {
             return HCCL_SUCCESS;
         };
         return callbacks;
@@ -489,6 +512,34 @@ TEST_F(ThreadManagerTest, Ut_HcclThreadAcquireV2_When_AicpuFirstAcquire_Expect_C
     ASSERT_NE(g_aicpuSpy.initSeq, 0U);
     ASSERT_NE(g_aicpuSpy.allocSeq, 0U);
     EXPECT_LT(g_aicpuSpy.initSeq, g_aicpuSpy.allocSeq); // comm-init 先于线程分配
+}
+
+TEST_F(ThreadManagerTest, Ut_HcclThreadAcquireV2_When_SqidQueryFails_Expect_FreeWithoutRetryRegistration)
+{
+    MockGetRunSideIsDevice();
+    g_aicpuSpy = AicpuCommInitSpy();
+    MOCKER(HcommThreadAllocWithCommConfig).stubs().will(invoke(StubThreadAllocWithCommConfig));
+    MOCKER(LookupThreadByHandle).stubs().will(invoke(StubLookupThreadByHandle));
+    MOCKER(HcommThreadResGetInfo).stubs().will(invoke(StubThreadResGetInfo));
+    MOCKER(hrtStreamGetSqid).expects(once()).will(returnValue(HCCL_E_INTERNAL));
+    MOCKER(HcommThreadFree)
+        .expects(once())
+        .with(mockcpp::any(), eq(1U))
+        .will(returnValue(static_cast<HcommResult>(HCCL_SUCCESS)));
+    auto callbacks = MakeAicpuSpyCallbacks();
+    callbacks.updateOpRetryThreadRes = [](std::vector<std::shared_ptr<Thread>>&) {
+        ADD_FAILURE() << "Failed allocation was registered for retry";
+        return HCCL_SUCCESS;
+    };
+    ThreadMgr mgr(4, 8, "test", nullptr, callbacks);
+    ThreadConfig config{};
+    ASSERT_EQ(ThreadConfigInit(&config, 1), HCCL_SUCCESS);
+    config.notifyNumPerThread = 2;
+    ThreadHandle handle = 0;
+    std::vector<uint32_t> threadId;
+    EXPECT_EQ(
+        mgr.HcclThreadAcquireV2(COMM_ENGINE_AICPU, 1, ThreadType::THREAD_TYPE_TS, &config, &handle, threadId),
+        HCCL_E_INTERNAL);
 }
 
 // AICPU 重复 acquire：comm-init 防重生效，不重复执行
@@ -963,4 +1014,53 @@ TEST_F(ThreadManagerTest, A3AcquireAndAcquireV2ReuseCtxHandle)
         threadManager->HcclThreadAcquireV2(COMM_ENGINE_AICPU, 1, THREAD_TYPE_TS, &config, threads, threadIds),
         HCCL_SUCCESS);
     EXPECT_EQ(threads[0], ctxHandle);
+}
+
+TEST_F(ThreadManagerTest, FailedRetryRegistrationLeavesPoolEmptyForNextAcquire)
+{
+    MockGetRunSideIsDevice();
+    MockAicpuCommInitEnv();
+    auto callbacks = MakeAicpuSpyCallbacks();
+    unsigned registrations = 0;
+    callbacks.updateOpRetryThreadRes = [&](std::vector<std::shared_ptr<Thread>>& threads) {
+        EXPECT_EQ(threads.size(), 1U);
+        return ++registrations == 1 ? HCCL_E_INTERNAL : HCCL_SUCCESS;
+    };
+    ThreadMgr mgr(4, 8, "test", nullptr, callbacks);
+    ThreadConfig config{};
+    ASSERT_EQ(ThreadConfigInit(&config, 1), HCCL_SUCCESS);
+    config.notifyNumPerThread = 2;
+    ThreadHandle handle = 0;
+    std::vector<uint32_t> ids;
+    auto acquire = [&]() {
+        return mgr.HcclThreadAcquireV2(COMM_ENGINE_AICPU, 1, ThreadType::THREAD_TYPE_TS, &config, &handle, ids);
+    };
+    EXPECT_EQ(acquire(), HCCL_E_INTERNAL);
+    EXPECT_TRUE(ids.empty());
+    EXPECT_EQ(acquire(), HCCL_SUCCESS);
+    EXPECT_EQ(registrations, 2U);
+    EXPECT_EQ(g_aicpuSpy.allocCnt, 2U);
+}
+
+TEST_F(ThreadManagerTest, FailedLookupsRollBackEachUnregisteredThread)
+{
+    MockGetRunSideIsDevice();
+    g_aicpuSpy = AicpuCommInitSpy();
+    MOCKER(HcommThreadAllocWithCommConfig).stubs().will(invoke(StubThreadAllocWithCommConfig));
+    MOCKER(LookupThreadByHandle).expects(exactly(2)).will(returnValue(HCCL_E_INTERNAL)).then(returnValue(HCCL_SUCCESS));
+    MOCKER(HcommThreadFree)
+        .expects(exactly(2))
+        .with(mockcpp::any(), eq(1U))
+        .will(returnValue(static_cast<HcommResult>(HCOMM_SUCCESS)));
+    ThreadMgr mgr(4, 8, "test", nullptr, MakeAicpuSpyCallbacks());
+    ThreadConfig config{};
+    ASSERT_EQ(ThreadConfigInit(&config, 1), HCCL_SUCCESS);
+    config.notifyNumPerThread = 2;
+    ThreadHandle handle = 0;
+    std::vector<uint32_t> ids;
+    for (const auto expected : {HCCL_E_INTERNAL, HCCL_E_PTR}) {
+        EXPECT_EQ(
+            mgr.HcclThreadAcquireV2(COMM_ENGINE_AICPU, 1, ThreadType::THREAD_TYPE_TS, &config, &handle, ids), expected);
+        EXPECT_TRUE(ids.empty());
+    }
 }

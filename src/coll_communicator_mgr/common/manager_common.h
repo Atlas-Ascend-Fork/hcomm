@@ -12,12 +12,15 @@
 #define MANAGER_COMMON_H
 
 #include "hccl_types.h"
+#include "hccl/hccl_channel.h"
 #include "transport_manager.h"
 #include "common.h"
 #include <string>
 #include <vector>
 
 namespace hccl {
+
+class Thread;
 
 struct ManagerCallbacks {
     // 获取Aicpu通信域状态
@@ -28,6 +31,9 @@ struct ManagerCallbacks {
     std::function<HcclResult()> kernelLaunchAicpuCommInit;
     // report kernel
     std::function<HcclResult(uint64_t, std::string)> reportProfilingKernel;
+    // A5算子重执行
+    std::function<HcclResult(std::vector<std::shared_ptr<Thread>>&)> updateOpRetryThreadRes;
+    std::function<HcclResult(ChannelHandle*, ChannelHandle*, uint32_t)> updateOpRetryChannelRes;
 };
 
 struct ChannelManagerCallbacks {

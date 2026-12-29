@@ -212,6 +212,7 @@ global:
     RunAicpuKfcSrvLaunch;
     RunAicpuNotifyRecordAicpuKernel;
     RunAicpuNotifyWaitAicpuKernel;
+    RunAicpuOpUnfold;
     RunAicpuRpcSrvGroupLaunch;
     RunAicpuRpcSrvLaunch;
     RunAicpuRpcSrvLaunchV2;

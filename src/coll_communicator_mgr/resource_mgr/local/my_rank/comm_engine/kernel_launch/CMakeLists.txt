@@ -10,6 +10,8 @@
 
 set(src_list
     hccl_kernel_launch_aicpu.cc
+    hccl_kernel_launch_aicpu_coll.cc
+    hccl_kernel_launch_aicpu_p2p.cc
     dpu_taskexp_kernel_launch.cc
 )
 

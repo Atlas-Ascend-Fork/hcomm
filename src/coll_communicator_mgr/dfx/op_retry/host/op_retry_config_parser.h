@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "hccl/hccl_diag.h"
 #include "hccl/hccl_types.h"
 #include "op_retry_common_def.h"
 
@@ -36,7 +37,7 @@ struct OpRetryConfig {
     HcclResult UpdateCommRetryDisableCause(const std::string& cause);
 
     bool commRetryEnable{false};
-    char commRetryDisableCause[COMM_RETRY_DISABLE_CAUSE_LEN]{};
+    char commRetryDisableCause[HCCL_OP_RETRY_DISABLE_CAUSE_LEN]{}; // 与opRetryDisableCause共享常量避免引入hccd依赖
     std::array<bool, OP_RETRY_ENABLE_LEVEL_NUM> perLevelRetryEnables{};
     uint32_t retryMaxCnt{1};
     uint32_t retryIntervalTime{1000};

@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2025 Huawei Technologies Co., Ltd.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
  * Please refer to the License for details. You may not use this file except in compliance with the License.
@@ -56,7 +56,7 @@ using Hccl::SetThreadName;
 #endif
 
 // IP info字符串用于日志打印 (host IP + device IP)
-constexpr u32 OPRETRY_DFX_IPINFO_LENGTH = 256;
+constexpr u32 OP_RETRY_DFX_IPINFO_LENGTH = 256;
 
 // 注意: A5算子重执行暂不支持跨超借轨, 注释以下常量
 // constexpr u32 CONNECT_REMOTE_DEFAULT = 1;
@@ -354,11 +354,11 @@ typedef enum {
 struct AgentRetryInfo {
     u32 cmd = RETRY_INFO_CMD; // 表示AgentRetryInfo为agent-to-server response
     u32 rankId = 0;
-    RetryState retryState = RETRY_STATE_RESERVED;    // 重执行状态机当前状态
-    bool linkState = true;                           // 预留, link状态
-    hcomm::OpRetryKfcExecStatus opInfo;              // 用于device to agent上报算子执行状态
-    char dfxIpInfo[OPRETRY_DFX_IPINFO_LENGTH] = {0}; // 重执行状态机维测信息（deviceIP + hostIP）
-    bool isNeedReportOpRetryErr = false;             // 针对重执行算子不一致和inplace场景，上报故障
+    RetryState retryState = RETRY_STATE_RESERVED;     // 重执行状态机当前状态
+    bool linkState = true;                            // 预留, link状态
+    hcomm::OpRetryKfcExecStatus opInfo;               // 用于device to agent上报算子执行状态
+    char dfxIpInfo[OP_RETRY_DFX_IPINFO_LENGTH] = {0}; // 重执行状态机维测信息（deviceIP + hostIP）
+    bool isNeedReportOpRetryErr = false;              // 针对重执行算子不一致和inplace场景，上报故障
 
     // 注意: A5算子重执行暂不支持借轨, 注释此变量
     // bool isChangeLinkFlag = false;  // 当前是否为借轨

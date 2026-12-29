@@ -41,11 +41,14 @@
 #include "hcomm_team_entity_defs.h"
 #include "../rank_info_detect/root_handle_v2.h"
 #include "rank_table_info.h"
+#include "ip_address.h"
+#include "op_retry_host_controller.h"
 namespace Hccl {
 class DevBuffer;
 class RankInfoDetect;
 } // namespace Hccl
 namespace hccl {
+
 class SymmetricMemory;
 class UbMemSymmetricMemory;
 
@@ -80,7 +83,7 @@ class CollComm {
 public:
     CollComm(
         void* comm, uint32_t rankId, const std::string& commName, const ManagerCallbacks& callbacks,
-        CollCommInitMode initMode = CollCommInitMode::fullMode);
+        CollCommInitMode initMode = CollCommInitMode::fullMode, bool isNonRetryableComm = false);
     ~CollComm();
 
     struct DerivationInfo {
@@ -267,6 +270,8 @@ public:
     const std::string& GetCommId() const { return commId_; }
     HcclResult
     GetHDCommunicate(HDCommunicateParams& kfcControlTransferH2DParams, HDCommunicateParams& kfcStatusTransferD2HParams);
+    HcclResult GetHDCommunicateForOpRetry(
+        HDCommunicateParams& opRetryControlTransferH2DParams, HDCommunicateParams& opRetryStatusTransferD2HParams);
     Hccl::ErrorMessageReport GetAicpuTaskException();
     HcclResult GetParentRankId(u32& parentRankId) const;
     uint32_t UpdateIndex();
@@ -290,6 +295,24 @@ public:
     HcclResult GetHcclBinHandle(aclrtBinHandle& binHcclHandle, const std::string& soName);
     std::shared_ptr<class GroupScheduleMgr> groupScheduleMgr{nullptr}; // for group
     OpGroupQueueMgr groupQueueMgr{};                                   // for group enqueue
+
+    // A5算子重执行相关
+    void DeInitOpRetry(); // 显式关闭OpRetryMachine (需要在关闭socket前调用)
+    HcclResult UpdateOpRetryThreadRes(std::vector<std::shared_ptr<Thread>>& newThreads);
+    HcclResult UpdateOpRetryChannelRes(
+        ChannelHandle* newDeviceChannelHandleList, ChannelHandle* newHostChannelHandleList, uint32_t channelNum);
+    // Stop/Resume Transport阶段清理/恢复aicpu host channels
+    HcclResult SetChannelStatus(const std::vector<ChannelHandle>& hostChannelHandles, bool statusStop);
+    inline bool GetCommRetryEnable() const { return opRetryHostController_.IsCommRetryEnabled(); }
+    inline HcclResult GetCommRetryDisableCause(char* cause, u32 causeLen) const
+    {
+        return opRetryHostController_.GetCommRetryDisableCause(cause, causeLen);
+    }
+    inline u32 GetRetryHoldTime() const { return opRetryHostController_.GetRetryHoldTime(); }
+    inline u32 GetRetryIntervalTime() const { return opRetryHostController_.GetRetryIntervalTime(); }
+    // 适配ns快恢 (suspend阶段等待GetCommRetryEnable()host状态机进入WaitResume, resume阶段退出WaitResume)
+    HcclResult CheckSetRetryStateToWaitResume();
+    HcclResult CheckExitWaitResumeState(); // 注意: A5算子重执行暂不支持借轨, 无需传入isChangedLink
 
 private:
     // 校验实际图未超出建图选层范围后发布查询视图；失败不替换当前图。
@@ -350,6 +373,9 @@ private:
      */
     HcclResult InitFullMode(void* rankGraph, aclrtBinHandle binHandle, HcclMem cclBuffer, uint32_t opExpansionMode);
     HcclResult InitSimpleMode(void* rankGraph, aclrtBinHandle binHandle, HcclMem cclBuffer, uint32_t opExpansionMode);
+
+    // -- 重执行配置合并 --
+    hcomm::OpRetryConfig BuildOpRetryConfig(const hcomm::OpRetryConfig& envRetryConfig) const;
 
     HcclResult HcclBinaryUnLoad();
 
@@ -424,6 +450,8 @@ private:
     Hccl::RankIpPortMapPtr rankIpPortMap_;
 
     CollCommInitMode initMode_{CollCommInitMode::fullMode}; // 初始化模式
+    // 静态扩缩容派生域、scalable多root域及无原通信域直接扩容的新rank域不支持重执行。
+    bool isNonRetryableComm_{false};
 
     // -- 派生身份字段（Shrink/Grow 共用）--
     std::string topParentIdentifier_;     // 链首父标识，派生 identifier 的基底
@@ -456,8 +484,12 @@ private:
     // memTag→HcommWindow device（RegisterPendingSymmetricMemHandles 时登记，UpdateHcommWindowRemoteMem 直接查）
     std::unordered_map<std::string, void*> tagToHcommMap_;
     std::shared_mutex hcommWindowMutex_; // 读写锁：查询类（GetCommSymWin/UpdateHcommWindowRemoteMem）多读
+
     // 串行化对称内存补交换全流程（读缓存→算缺集→交换→回填），防止并发注册/注销修改缓存导致不一致
     std::mutex symMemExchangeMtx_;
+
+    // A5算子重执行由HostController管理配置、HDC、动态资源及状态机生命周期。
+    hcomm::OpRetryHostController opRetryHostController_{};
 };
 } // namespace hccl
 

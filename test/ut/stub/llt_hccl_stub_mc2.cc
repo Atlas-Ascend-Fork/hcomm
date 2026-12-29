@@ -15,6 +15,7 @@
 #include <thread>
 #include "hcomm_task_struct.h"
 #include "type_def.h"
+#include "hccl/hccl_types.h"
 
 using mc2Funcs = void (*)(void*);
 extern "C" {
@@ -265,3 +266,11 @@ status_t GetTaskAndStreamId(uint64_t& taskId, uint32_t& streamId)
 }
 
 } // namespace aicpu
+
+// The kernel-entry UT loads this symbol from the existing LLT shared library.
+extern "C" __attribute__((visibility("default"))) HcclResult UtHcclOpUnfold(void* args)
+{
+    auto* payload = static_cast<uint8_t*>(args);
+    ++payload[0];
+    return static_cast<HcclResult>(payload[1]);
+}

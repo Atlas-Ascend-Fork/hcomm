@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 #include <string>
 #include <vector>
+#include "hccl/hccl_diag.h"
 #include "op_retry_config_parser.h"
 
 namespace {
@@ -26,8 +27,8 @@ TEST_F(OpRetryConfigTest, UpdateRetryDisableCauseTruncatesTooLongCause)
     ASSERT_EQ(config.UpdateCommRetryDisableCause(std::string("valid cause")), HCCL_SUCCESS);
     EXPECT_STREQ(config.commRetryDisableCause, "valid cause");
 
-    const std::string tooLongCause(hcomm::COMM_RETRY_DISABLE_CAUSE_LEN, 'x');
-    const std::string expectedCause(hcomm::COMM_RETRY_DISABLE_CAUSE_LEN - 1, 'x');
+    const std::string tooLongCause(HCCL_OP_RETRY_DISABLE_CAUSE_LEN, 'x');
+    const std::string expectedCause(HCCL_OP_RETRY_DISABLE_CAUSE_LEN - 1, 'x');
     ASSERT_EQ(config.UpdateCommRetryDisableCause(tooLongCause), HCCL_SUCCESS);
     EXPECT_STREQ(config.commRetryDisableCause, expectedCause.c_str());
 }

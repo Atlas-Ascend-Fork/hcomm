@@ -1930,6 +1930,13 @@ TEST_F(MyRankTest, Ut_FinalizeChannelsByEngine_When_AicpuTsUrma_Expect_NsRecover
 
     ChannelHandle hostHandles[2] = {0x1000U, 0x1001U};
     ChannelHandle publicHandles[2] = {0, 0};
+    std::vector<ChannelHandle> retryDeviceHandles;
+    std::vector<ChannelHandle> retryHostHandles;
+    myRank->callbacks_.updateOpRetryChannelRes = [&](ChannelHandle* device, ChannelHandle* host, uint32_t count) {
+        retryDeviceHandles.assign(device, device + count);
+        retryHostHandles.assign(host, host + count);
+        return HCCL_SUCCESS;
+    };
     ASSERT_EQ(
         myRank->FinalizeChannelsByEngine(
             COMM_ENGINE_AICPU_TS, "test_ns_recovery", 2U, hostHandles, deviceHandles, publicHandles),
@@ -1937,6 +1944,8 @@ TEST_F(MyRankTest, Ut_FinalizeChannelsByEngine_When_AicpuTsUrma_Expect_NsRecover
 
     EXPECT_EQ(publicHandles[0], 0x7777U);
     EXPECT_EQ(publicHandles[1], 0x7777U);
+    EXPECT_EQ(retryDeviceHandles, (std::vector<ChannelHandle>{publicHandles[0], publicHandles[1]}));
+    EXPECT_EQ(retryHostHandles, (std::vector<ChannelHandle>{hostHandles[0], hostHandles[1]}));
     ASSERT_EQ(g_nsRecoveryRegisterCalls.size(), 1U);
     EXPECT_EQ(g_nsRecoveryRegisterCalls[0].engine, COMM_ENGINE_AICPU_TS);
     ASSERT_EQ(g_nsRecoveryRegisterCalls[0].deviceHandles.size(), 2U);

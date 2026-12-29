@@ -27,7 +27,10 @@
 #include "aicpu_channel_process.h"
 #include "log.h"
 #include "common/cast_utils_pub.h"
+#include <chrono>
+#include <cstdint>
 #include <unordered_set>
+#include <thread>
 
 using hcomm::IsValidLiteTransportHandle;
 using hcomm::UnwrapChannelHandle;
@@ -39,8 +42,12 @@ CollCommAicpu::~CollCommAicpu()
 
 HcclResult CollCommAicpu::InitAicpuIndOp(CommAicpuParam* commAicpuParam)
 {
-    if (commStatus_ == HcclCommStatus::HCCL_COMM_STATUS_READY) {
-        HCCL_RUN_INFO("[CollCommAicpu][%s]Group[%s] already initialized, skip reinit", __func__, identifier_.c_str());
+    // 注意: 通信域处于算子重执行状态下, 一定已经初始化过, 无需重新初始化
+    if (commStatus_ == HcclCommStatus::HCCL_COMM_STATUS_READY
+        || commStatus_ == HcclCommStatus::HCCL_COMM_STATUS_OP_RETRYING) {
+        HCCL_RUN_INFO(
+            "[CollCommAicpu][%s] Group[%s] commStatus[%d] already initialized, skip reinit", __func__,
+            identifier_.c_str(), commStatus_);
         return HCCL_SUCCESS;
     }
     CHK_PTR_NULL(commAicpuParam);
@@ -51,6 +58,21 @@ HcclResult CollCommAicpu::InitAicpuIndOp(CommAicpuParam* commAicpuParam)
     udi_ = std::string(commAicpuParam->udi);
     topoInfo_.userRankSize = commAicpuParam->userRankSize;
     topoInfo_.userRank = commAicpuParam->userRank;
+
+    // 重执行相关配置
+    commRetryEnable_ = commAicpuParam->commConfig.commRetryEnable;
+    const size_t commCauseLen
+        = strnlen(commAicpuParam->commConfig.commRetryDisableCause, HCCL_OP_RETRY_DISABLE_CAUSE_LEN);
+    if (commCauseLen >= HCCL_OP_RETRY_DISABLE_CAUSE_LEN) {
+        HCCL_ERROR("[CollCommAicpu][%s] commRetryDisableCause is not null-terminated.", __func__);
+        return HCCL_E_PARA;
+    }
+    CHK_SAFETY_FUNC_RET(memcpy_s(
+        commRetryDisableCause_, sizeof(commRetryDisableCause_), commAicpuParam->commConfig.commRetryDisableCause,
+        commCauseLen + 1));
+    retryHoldTime_ = commAicpuParam->commConfig.retryHoldTime;
+    retryIntervalTime_ = commAicpuParam->commConfig.retryIntervalTime;
+    linkTimeout_ = commAicpuParam->commConfig.linkTimeout;
 
     CHK_RET(hrtSetWorkModeAicpu(true));
     CHK_RET(hrtSetlocalDevice(topoInfo_.deviceLogicId));
@@ -66,6 +88,9 @@ HcclResult CollCommAicpu::InitAicpuIndOp(CommAicpuParam* commAicpuParam)
 
     EXCEPTION_CATCH(nsRecoveryLitePtr_ = std::make_shared<hccl::NsRecoveryLite>(), return HCCL_E_PTR);
     nsRecoveryLitePtr_->Init(kfcControlTransferH2D_, kfcStatusTransferD2H_);
+
+    // 初始化opRetryLite (host始终会为重执行初始化HDC, 这里无需判断commRetryEnable_)
+    opRetryLite_.Init(opRetryControlTransferH2D_, opRetryStatusTransferD2H_);
 
     CHK_RET(Hccl::DlHalFunctionV2::GetInstance().DlHalFunctionInit());
 
@@ -84,9 +109,11 @@ HcclResult CollCommAicpu::InitAicpuIndOp(CommAicpuParam* commAicpuParam)
 
     HCCL_RUN_INFO(
         "[%s]success, group[%s], hcclUdi[%s], deviceLogicId[%u], devicePhyId[%u], deviceType[%u], rankSize[%u] "
-        "userRank[%u], devId[%u]",
+        "userRank[%u], devId[%u], commRetryEnable[%d], retryHoldTime[%u ms], retryIntervalTime[%u ms], "
+        "linkTimeout[%d s]",
         __func__, identifier_.c_str(), udi_.c_str(), topoInfo_.deviceLogicId, topoInfo_.devicePhyId,
-        topoInfo_.deviceType, topoInfo_.userRankSize, topoInfo_.userRank, devId_);
+        topoInfo_.deviceType, topoInfo_.userRankSize, topoInfo_.userRank, devId_, commRetryEnable_, retryHoldTime_,
+        retryIntervalTime_, linkTimeout_);
     return HCCL_SUCCESS;
 }
 
@@ -102,6 +129,18 @@ HcclResult CollCommAicpu::InitHDCommunicate(CommAicpuParam* commAicpuParam)
         CHK_SMART_PTR_NULL(kfcStatusTransferD2H_);
         CHK_RET(kfcStatusTransferD2H_->InitDevice(commAicpuParam->kfcStatusTransferD2HParams));
     }
+
+    // 反序列化重执行专用HDC (host始终会为重执行初始化HDC, 这里无需判断commRetryEnable_)
+    if (commAicpuParam->opRetryControlTransferH2DParams.buffLen != 0 && opRetryControlTransferH2D_ == nullptr) {
+        EXCEPTION_CATCH((opRetryControlTransferH2D_ = std::make_shared<hccl::HDCommunicate>()), return HCCL_E_PTR);
+        CHK_SMART_PTR_NULL(opRetryControlTransferH2D_);
+        CHK_RET(opRetryControlTransferH2D_->InitDevice(commAicpuParam->opRetryControlTransferH2DParams));
+    }
+    if (commAicpuParam->opRetryStatusTransferD2HParams.buffLen != 0 && opRetryStatusTransferD2H_ == nullptr) {
+        EXCEPTION_CATCH((opRetryStatusTransferD2H_ = std::make_shared<hccl::HDCommunicate>()), return HCCL_E_PTR);
+        CHK_SMART_PTR_NULL(opRetryStatusTransferD2H_);
+        CHK_RET(opRetryStatusTransferD2H_->InitDevice(commAicpuParam->opRetryStatusTransferD2HParams));
+    }
     return HCCL_SUCCESS;
 }
 
@@ -110,6 +149,8 @@ void CollCommAicpu::SetCommmStatus(HcclCommStatus status)
     HCCL_INFO("[%s]group[%s], commStatus[%d]", __func__, identifier_.c_str(), static_cast<int>(status));
     commStatus_ = status;
 }
+
+hccl::OpRetryLite& CollCommAicpu::GetOpRetryLite() { return opRetryLite_; }
 
 // N秒快恢通道恢复：逐 channel 解析序列化的 transport uniqueId，调用对应 transport 的 Resume 重建链路
 static HcclResult ResumeChannels(HcclChannelUrmaRes* commParam)
@@ -178,6 +219,25 @@ HcclResult CollCommAicpu::Resume(HcclChannelUrmaRes* commParam)
         CHK_RET(static_cast<HcclResult>(HcommThreadReset(handle)));
     }
 
+    // 如果使能重执行, 重置重执行相关状态
+    if (commRetryEnable_) {
+        opRetryLite_.ResetRecoveryStatus();
+
+        const auto startTime = std::chrono::steady_clock::now();
+        while (!opRetryLite_.TryMarkNoNeedRetry()) {
+            if (std::chrono::steady_clock::now() - startTime
+                >= std::chrono::milliseconds(hccl::OpRetryLite::RETRY_STATE_WAIT_TIMEOUT_MS)) {
+                HCCL_ERROR(
+                    "[CollCommAicpu][Resume] wait background query timeout[%u ms], retryFlag[%u], commId[%s]; "
+                    "background exec status: %s",
+                    hccl::OpRetryLite::RETRY_STATE_WAIT_TIMEOUT_MS, opRetryLite_.GetRetryFlag(), identifier_.c_str(),
+                    opRetryLite_.GetBackgroundLiteStatusStr().c_str());
+                return HCCL_E_TIMEOUT;
+            }
+            std::this_thread::yield();
+        }
+    }
+
     SetErrorReported(false);
     commStatus_ = HcclCommStatus::HCCL_COMM_STATUS_READY;
     HCCL_RUN_INFO("[CollCommAicpu][NsRecovery][%s] commId[%s] resume success.", __func__, identifier_.c_str());
@@ -242,17 +302,59 @@ hccl::NsRecoveryLitePtr CollCommAicpu::GetNsRecoveryLitePtr() { return nsRecover
 
 HcclResult CollCommAicpu::CheckIndOpExecStatus(bool timeout)
 {
-    if (timeout) {
+    hcomm::OpRetryKfcCommand cmd{hcomm::OpRetryKfcCommand::NONE};
+    HcclResult ret = HCCL_SUCCESS;
+    hccl::OpRetryFlag retryVal = hccl::FLAG_NO_RETRY;
+    if (commRetryEnable_) {
+        HcclChannelUrmaRes* channelInfo = nullptr;
+        ret = opRetryLite_.OpRetryGetCmd(cmd, &channelInfo);
+        CHK_PRT_RET(
+            ret != HCCL_SUCCESS,
+            HCCL_ERROR("[%s]comm[%s] opRetryGetCmd fail, ret[%d]", __func__, identifier_.c_str(), ret),
+            HCCL_E_INTERNAL);
+        retryVal = opRetryLite_.GetRetryFlag();
+    }
+    if (UNLIKELY(timeout)) {
         HCCL_ERROR("[%s]comm[%s] op launch timeout, print taskException", __func__, identifier_.c_str());
         hcomm::HcclCommTaskExceptionLite::GetInstance().PrintCommTaskException(this);
         hcomm::HcclCommTaskExceptionLite::GetInstance().PrintAllCommTaskException();
         return HCCL_E_INTERNAL;
-    } else if (commStatus_ == HCCL_COMM_STATUS_SUSPENDING) {
-        HCCL_WARNING("[%s]comm[%s] commStatus[%d] is suspending", __func__, identifier_.c_str(), commStatus_);
+    } else if (UNLIKELY(commStatus_ == HCCL_COMM_STATUS_SUSPENDING || retryVal == hccl::FLAG_RETRYING)) {
+        // 发生task exception, 触发ns快恢 或者 算子重执行
+        HCCL_WARNING(
+            "[%s]comm[%s] commStatus[%d] is suspending (retryValue[%u])", __func__, identifier_.c_str(), commStatus_,
+            retryVal);
         return HCCL_E_SUSPENDING;
-    } else if (commStatus_ != HCCL_COMM_STATUS_READY) {
-        HCCL_ERROR("[%s]comm[%s] commStatus[%d] is not ready, return fail", __func__, identifier_.c_str(), commStatus_);
+    } else if (UNLIKELY(commStatus_ != HCCL_COMM_STATUS_READY && commStatus_ != HCCL_COMM_STATUS_OP_RETRYING)) {
+        // 注意: 通信域处于算子重执行状态下, 也是合理的算子执行状态
+        HCCL_ERROR(
+            "[%s]comm[%s] commStatus[%d] is not ready or retrying, return fail", __func__, identifier_.c_str(),
+            commStatus_);
         return HCCL_E_INTERNAL;
+    } else if (UNLIKELY(ret == HCCL_SUCCESS && cmd == hcomm::OpRetryKfcCommand::OPRETRY_STOP_LAUNCH)) {
+        HCCL_WARNING(
+            "[%s]comm[%s] is suspending because of cmd[%d]", __func__, identifier_.c_str(), static_cast<int>(cmd));
+
+        // 如果使能重执行, 尝试标记retry flag为重执行状态
+        if (commRetryEnable_) {
+            const auto startTime = std::chrono::steady_clock::now();
+            while (!opRetryLite_.TryMarkRetrying()) {
+                if (UNLIKELY(
+                        std::chrono::steady_clock::now() - startTime
+                        >= std::chrono::milliseconds(hccl::OpRetryLite::RETRY_STATE_WAIT_TIMEOUT_MS))) {
+                    HCCL_ERROR(
+                        "[%s] wait background query timeout[%u ms], retryFlag[%u], comm[%s]; "
+                        "background exec status: %s",
+                        __func__, hccl::OpRetryLite::RETRY_STATE_WAIT_TIMEOUT_MS, opRetryLite_.GetRetryFlag(),
+                        identifier_.c_str(), opRetryLite_.GetBackgroundLiteStatusStr().c_str());
+                    return HCCL_E_TIMEOUT;
+                }
+                // 注意: CheckIndOpExecStatus由aicpu kernel下发SQE时调用, 检查通信域状态, 确认是否继续下发;
+                // 当前分支接收到STOP_LAUNCH命令, 说明已有其他卡故障, 应尽快进入重执行流程, 不要yield让核避免阻塞重执行;
+                // 与Resume不同 (Resume时aicpu kernel均退出, host单独下发kernel恢复通信域, 不存在阻塞问题).
+            }
+        }
+        return HCCL_E_SUSPENDING;
     }
     return HCCL_SUCCESS;
 }
@@ -288,6 +390,39 @@ HcclResult CollCommAicpu::RegisterProfCallBack() { return Hccl::DfxRegisterProfC
 
 u32 CollCommAicpu::UpdateIndex() { return index_ += 1; }
 
+HcclResult CollCommAicpu::CalcRetryableOpExecIndex(HcclCcKernelParam* opUnfoldParam, u32& opIndex)
+{
+    s32 commIndex = 0;
+    // 用于重执行和taskException打印的算子计数，bsr/sendrecv/其他算子分别计数
+    if (opUnfoldParam->cmdType == HcclCMDType::HCCL_CMD_BATCH_SEND_RECV) {
+        commIndex = -1; // batchSendRecv使用 key = -1
+    } else if (
+        opUnfoldParam->cmdType == HcclCMDType::HCCL_CMD_SEND
+        || opUnfoldParam->cmdType == HcclCMDType::HCCL_CMD_RECEIVE) {
+        commIndex = opUnfoldParam->sendRecvRemoteRank;
+    } else {
+        commIndex = opUnfoldParam->userRank;
+    }
+
+    auto it = opExecIndexMap_.find(commIndex);
+    if (it != opExecIndexMap_.end()) {
+        // 编号从 1 开始，返回 0 表示计数已耗尽。
+        CHK_PRT_RET(
+            it->second == UINT32_MAX,
+            HCCL_ERROR("[%s] op index exhausted, group[%s], commIndex[%d]", __func__, identifier_.c_str(), commIndex),
+            HCCL_E_INTERNAL);
+        opIndex = ++(it->second);
+    } else {
+        opExecIndexMap_.insert({commIndex, 1});
+        opIndex = 1;
+    }
+
+    HCCL_DEBUG(
+        "%s tag:%s opType:%u commIndex:%d opIndex:%u index_:%u", __func__, opUnfoldParam->tag, opUnfoldParam->cmdType,
+        commIndex, opIndex, index_);
+    return HCCL_SUCCESS;
+}
+
 HcclResult CollCommAicpu::InitDfxOpInfo(HcclDfxOpInfo* aicpuDfxInfo)
 {
     HCCL_INFO(
@@ -307,6 +442,10 @@ HcclResult CollCommAicpu::InitDfxOpInfo(HcclDfxOpInfo* aicpuDfxInfo)
     newDfxOpInfo.dstSize = aicpuDfxInfo->outputMemSize;
     newDfxOpInfo.opIndex = UpdateIndex();
     newDfxOpInfo.cpuWaitAicpuNotifyId = aicpuDfxInfo->cpuWaitAicpuNotifyId;
+    newDfxOpInfo.opRetryEnable = aicpuDfxInfo->opRetryEnable;
+    CHK_SAFETY_FUNC_RET(strncpy_s(
+        newDfxOpInfo.opRetryDisableCause, sizeof(newDfxOpInfo.opRetryDisableCause), aicpuDfxInfo->opRetryDisableCause,
+        sizeof(newDfxOpInfo.opRetryDisableCause) - 1));
     newDfxOpInfo.algType = static_cast<u8>(Hccl::AlgTypeVal::ALG_TYPE_NOT_SPECIFIED);
     auto algTagLen = strnlen(aicpuDfxInfo->algTag, sizeof(newDfxOpInfo.algTag) - 1);
     CHK_SAFETY_FUNC_RET(

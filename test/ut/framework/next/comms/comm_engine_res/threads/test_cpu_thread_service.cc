@@ -93,6 +93,12 @@ ManagerCallbacks MakeCallbacks()
     callbacks.reportProfilingKernel = [](uint64_t, std::string) {
         return HCCL_SUCCESS;
     };
+    callbacks.updateOpRetryThreadRes = [](std::vector<std::shared_ptr<Thread>>&) {
+        return HCCL_SUCCESS;
+    };
+    callbacks.updateOpRetryChannelRes = [](ChannelHandle*, ChannelHandle*, uint32_t) {
+        return HCCL_SUCCESS;
+    };
     return callbacks;
 }
 

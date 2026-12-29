@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -351,6 +352,13 @@ int FillTmpTopoPath(int phyId, char* path, size_t bufSize)
     return 0;
 }
 
+std::filebuf* StubRootInfoFileUnavailable(std::filebuf*, const char* filePath, std::ios_base::openmode openMode)
+{
+    EXPECT_STREQ(filePath, "/etc/hccl_rootinfo.json");
+    EXPECT_EQ(openMode, std::ifstream::in);
+    return nullptr;
+}
+
 HcclResult BuildEmptyTopo(hccl::PhyTopoBuilder* builder, const std::string& topoPath)
 {
     (void)builder;
@@ -587,6 +595,10 @@ TEST_F(RankInfoDetectClientTest, Ut_ConstructRankTable_When_SelectedSingleRank_E
 {
     std::string testJsonPath{"/tmp"};
 
+    // ifstream 构造函数通过 filebuf::open 打开文件，需拦截此入口以隔离真实 rootinfo 文件。
+    MOCKER_CPP(static_cast<std::filebuf* (std::filebuf::*)(const char*, std::ios_base::openmode)>(&std::filebuf::open))
+        .expects(exactly(7))
+        .will(invoke(StubRootInfoFileUnavailable));
     MOCKER(realpath)
         .stubs()
         .with(mockcpp::any(), outBoundP(const_cast<char*>(testJsonPath.c_str()), testJsonPath.size() + 1))
@@ -605,10 +617,13 @@ TEST_F(RankInfoDetectClientTest, Ut_ConstructRankTable_When_SelectedSingleRank_E
         .with(mockcpp::any(), outBound(testJsonContent))
         .will(returnValue(HCCL_SUCCESS));
     size_t expectedSize = testJsonContent.size();
-    MOCKER(TopoAddrInfoGetSize).stubs().with(0, outBoundP(&expectedSize, sizeof(size_t))).will(returnValue(0));
+    MOCKER(TopoAddrInfoGetSize)
+        .expects(exactly(7))
+        .with(0, outBoundP(&expectedSize, sizeof(size_t)))
+        .will(returnValue(0));
     const char* rootInfoCtx = testJsonContent.c_str();
     MOCKER(TopoAddrInfoGet)
-        .stubs()
+        .expects(exactly(7))
         .with(
             0, outBoundP(const_cast<char*>(rootInfoCtx), testJsonContent.size()),
             outBoundP(&expectedSize, sizeof(size_t)))
@@ -632,12 +647,16 @@ TEST_F(RankInfoDetectClientTest, Ut_ConstructRankTable_When_SelectedSingleRank_E
         EXPECT_EQ(localRankTable.version, "2.0");
         EXPECT_EQ(localRankTable.rankCount, item.rankSize);
         ASSERT_EQ(localRankTable.ranks.size(), 1U);
+        EXPECT_EQ(localRankTable.ranks[0].rankId, 0U);
+        EXPECT_EQ(localRankTable.ranks[0].deviceId, 0U);
         const auto& levels = localRankTable.ranks[0].rankLevelInfos;
         const bool defaultSingleRank = item.rankSize == 1 && item.expression[0] == '\0';
         ASSERT_EQ(levels.size(), defaultSingleRank ? 1U : 2U);
         EXPECT_EQ(levels.front().netLayer, 0U);
         if (!defaultSingleRank) {
             EXPECT_EQ(levels.back().netLayer, 3U);
+            ASSERT_EQ(levels[0].rankAddrs.size(), 1U);
+            EXPECT_EQ(levels[0].rankAddrs[0].addr.GetIpStr(), "223.0.0.28");
         }
         rankInfoDetectClient_->PrepareNetLayerCheck(localRankTable.ranks.front());
         EXPECT_EQ(rankInfoDetectClient_->localNetLayerCheck_.layers, item.selectedMask);
@@ -710,6 +729,11 @@ TEST_F(RankInfoDetectClientTest, Ut_LogicSuperPod_When_MultiRankConfiguredOrUnse
                     EXPECT_EQ(setenv("HCCL_LOGIC_SUPERPOD_ID", logicId, 1), 0);
                 }
                 rankInfoDetectClient_->rankSize_ = 2;
+                // 隔离真实rootinfo文件，确保使用下方模拟的拓扑JSON。
+                MOCKER_CPP(static_cast<std::filebuf* (std::filebuf::*)(const char*, std::ios_base::openmode)>(
+                               &std::filebuf::open))
+                    .stubs()
+                    .will(invoke(StubRootInfoFileUnavailable));
                 std::string testJsonPath{"/tmp"};
                 MOCKER(realpath)
                     .stubs()

@@ -1297,6 +1297,12 @@ HcclResult HcclCommDestroyWrapper([[maybe_unused]] struct hcclAsyncJob* job_)
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
         CHK_PTR_NULL(commV2);
         CHK_RET(HcclCommStateNotify(comm, HcclCommStatePhase::HCCL_COMM_STATE_PHASE_DESTROY_PRE));
+        if (hcclComm->GetCollComm() != nullptr) {
+            // Unregister重执行状态机 (if any; 必须按照DeInitOpRetry -> 释放detectAgent/Root -> ~CollComm的顺序);
+            // 注意: HcclCommDestroyV2内部会调用bridge->closeCommConnections释放detectAgent/Root;
+            //     detectAgent/Root由于CollComm中的shared pointer尚未释放, 不会立即析构
+            hcclComm->GetCollComm()->DeInitOpRetry();
+        }
         // 先销毁通信域（channel/socket 先释放），再 Shutdown detect（detect 释放 handle/RA），避免 detect TearDown
         // 踩空。
         CHK_RET(HcclCommDestroyV2(
@@ -1304,6 +1310,7 @@ HcclResult HcclCommDestroyWrapper([[maybe_unused]] struct hcclAsyncJob* job_)
         if (hcclComm->GetCollComm() != nullptr) {
             // 下列析构仅对静态扩缩容后的派生域生效
             hcclComm->GetCollComm()->ReleaseCommunicatorResources();
+            // 释放detectAgent/Root (必须按照DeInitOpRetry -> 释放detectAgent/Root -> ~CollComm的顺序)
             (void)hcclComm->GetCollComm()->ShutdownRankInfoDetect();
         }
         string group = hcclComm->GetIdentifier();
@@ -1313,7 +1320,7 @@ HcclResult HcclCommDestroyWrapper([[maybe_unused]] struct hcclAsyncJob* job_)
             std::unique_lock<std::mutex> lock(opBaseHcom.opGroupMapMutex);
             auto iter = opBaseHcom.opGroup2CommMap.find(group);
             if (iter != opBaseHcom.opGroup2CommMap.end()) {
-                EXCEPTION_CATCH(opBaseHcom.opGroup2CommMap.erase(group), return HCCL_E_MEMORY);
+                EXCEPTION_CATCH(opBaseHcom.opGroup2CommMap.erase(group), return HCCL_E_MEMORY); // 释放CollComm
             } else {
                 HCCL_ERROR(
                     "[HcclCommDestroy] comm is not exist, comm=%p, group=%s, ownerDeviceId=%d", comm, group.c_str(),
@@ -1420,23 +1427,30 @@ HcclResult HcclCommDestroy([[maybe_unused]] HcclComm comm)
         CHK_RET(HcclCommStateNotify(comm, HcclCommStatePhase::HCCL_COMM_STATE_PHASE_DESTROY_PRE));
         // 先拷贝orion通信域地址，避免coll comm销毁后无法获取
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
+        if (hcclComm->GetCollComm() != nullptr) {
+            // Unregister重执行状态机 (if any; 必须按照DeInitOpRetry -> 释放detectAgent/Root -> ~CollComm的顺序);
+            // 注意: HcclCommDestroyV2内部会调用bridge->closeCommConnections释放detectAgent/Root;
+            //     detectAgent/Root由于CollComm中的shared pointer尚未释放, 不会立即析构
+            hcclComm->GetCollComm()->DeInitOpRetry();
+        }
         // 先销毁通信域（channel/socket 先释放），再 Shutdown detect（detect 释放 handle/RA），避免 detect TearDown
         // 踩空。
         CHK_RET(HcclCommDestroyV2(
             commV2)); // 临时处理，dpustream的销毁要在其他资源销毁前完成。待新方案CpuThread上库后，原dpuStream删除可以恢复顺序
+        string group = hcclComm->GetIdentifier();
         if (hcclComm->GetCollComm() != nullptr) {
             // 下列析构仅对静态扩缩容后的派生域生效
             hcclComm->GetCollComm()->ReleaseCommunicatorResources();
+            // 释放detectAgent/Root (必须按照DeInitOpRetry -> 释放detectAgent/Root -> ~CollComm的顺序)
             CHK_RET(hcclComm->GetCollComm()->ShutdownRankInfoDetect());
         }
-        string group = hcclComm->GetIdentifier();
         HcclOpInfoCtx& opBaseHcom = CollCommMgr::GetInstance().LegacyGetHcclExistDeviceOpInfoCtx(ownerDeviceId);
         // opGroupMapMutex 仅覆盖对 opGroup2CommMap 的 find/erase 避免回调里销毁子通信域时同线程递归加锁死锁
         {
             std::unique_lock<std::mutex> lock(opBaseHcom.opGroupMapMutex);
             auto iter = opBaseHcom.opGroup2CommMap.find(group);
             if (iter != opBaseHcom.opGroup2CommMap.end()) {
-                EXCEPTION_CATCH(opBaseHcom.opGroup2CommMap.erase(group), return HCCL_E_MEMORY);
+                EXCEPTION_CATCH(opBaseHcom.opGroup2CommMap.erase(group), return HCCL_E_MEMORY); // 释放CollComm
             } else {
                 HCCL_ERROR(
                     "[HcclCommDestroy] comm is not exist, comm=%p, group=%s, ownerDeviceId=%d", comm, group.c_str(),

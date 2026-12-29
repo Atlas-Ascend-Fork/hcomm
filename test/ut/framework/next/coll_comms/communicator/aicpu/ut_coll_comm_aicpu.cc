@@ -15,6 +15,9 @@
 
 #include "coll_comm_aicpu.h"
 #include "coll_comm_aicpu_mgr.h"
+#include "rtsq_poll/aicpu/coll_rtsq_poll_completion_daemon.h"
+#include "stream_task_monitor.h"
+#include "stream_lite.h"
 #include "ns_recovery/aicpu/ns_recovery_lite.h"
 // Resume 用例构造 device 侧打包数据与反序列化结果用
 #include "aicpu_res_package_helper.h"
@@ -92,8 +95,10 @@ TEST_F(CollCommAicpuTest, Ut_Resume_When_EmptyList_Expect_Success_And_ResetsNsRe
 {
     CollCommAicpu coll;
 
-    // 初始化 nsRecovery 使其可调用 Resume
+    // 初始化 nsRecovery 使其可调用 Resume，并使能 Resume 中的 OpRetry 状态清理
     coll.nsRecoveryLitePtr_ = std::make_shared<NsRecoveryLite>();
+    coll.commRetryEnable_ = true;
+    ASSERT_TRUE(coll.opRetryLite_.TryMarkRetrying());
     // 初始化 commEngineResMgr_，避免 GetCommEngineResMgr()->GetAllThreadHandle() 解引用 nullptr
     coll.commEngineResMgr_ = std::make_unique<CommEngineResAicpuMgr>(coll.dfx_, [](bool) {
         return HCCL_SUCCESS;
@@ -113,6 +118,7 @@ TEST_F(CollCommAicpuTest, Ut_Resume_When_EmptyList_Expect_Success_And_ResetsNsRe
     EXPECT_EQ(ret, HCCL_SUCCESS);
     EXPECT_EQ(coll.GetCommmStatus(), HcclCommStatus::HCCL_COMM_STATUS_READY);
     EXPECT_FALSE(coll.GetNsRecoveryLitePtr()->IsNeedClean());
+    EXPECT_EQ(coll.opRetryLite_.GetRetryFlag(), FLAG_NO_RETRY);
 
     // null 入参由 ResumeChannels 前的 CHK_PTR_NULL 拦截
     EXPECT_NE(coll.Resume(nullptr), HCCL_SUCCESS);
@@ -222,6 +228,7 @@ TEST_F(CollCommAicpuTest, Ut_Resume_When_ChannelHandleUnresolvable_Return_Error)
 TEST_F(CollCommAicpuTest, Ut_CheckIndOpExecStatus_Return_HCCL_E_SUSPENDING)
 {
     CollCommAicpu coll;
+    MOCKER_CPP(&OpRetryLite::OpRetryGetCmd).stubs().will(returnValue(HCCL_SUCCESS));
     coll.SetCommmStatus(HcclCommStatus::HCCL_COMM_STATUS_SUSPENDING);
     auto ret = coll.CheckIndOpExecStatus(0);
     EXPECT_EQ(ret, HCCL_E_SUSPENDING);
@@ -294,6 +301,7 @@ TEST_F(CollCommAicpuTest, Ut_GetDevId_DefaultZero)
 TEST_F(CollCommAicpuTest, Ut_CheckIndOpExecStatus_ReturnError_When_InvalidStatus)
 {
     CollCommAicpu coll;
+    MOCKER_CPP(&OpRetryLite::OpRetryGetCmd).stubs().will(returnValue(HCCL_SUCCESS));
     coll.SetCommmStatus(HcclCommStatus::HCCL_COMM_STATUS_INVALID);
     auto ret = coll.CheckIndOpExecStatus(0);
     EXPECT_NE(ret, HCCL_SUCCESS);
@@ -438,4 +446,199 @@ TEST_F(CollCommAicpuTest, Ut_Resume_When_PiCiAddrElementNull_Expect_SkipBindingA
 
     guard.DestroyNow();
     EXPECT_EQ(guard.ret, HCCL_SUCCESS);
+}
+
+TEST_F(CollCommAicpuTest, StreamMonitorReleasesReaderWhenResourcesAreMissing)
+{
+    CollCommAicpu comm;
+    comm.commRetryEnable_ = true;
+    comm.SetCommmStatus(HCCL_COMM_STATUS_READY);
+    auto& retry = comm.GetOpRetryLite();
+    auto& monitor = hcomm::StreamTaskMonitor::GetInstance();
+    ASSERT_TRUE(retry.TryMarkRetrying());
+    EXPECT_EQ(monitor.MonitorComm(&comm), HCCL_SUCCESS);
+    EXPECT_EQ(retry.GetRetryFlag(), FLAG_RETRYING);
+    ASSERT_TRUE(retry.TryMarkNoNeedRetry());
+    EXPECT_EQ(monitor.MonitorComm(&comm), HCCL_E_PTR);
+    EXPECT_TRUE(retry.TryMarkRetrying());
+}
+
+class BackgroundRetryReaderTest :
+    public CollCommAicpuMgrStatusTest,
+    public testing::WithParamInterface<BackgroundLiteType> {
+protected:
+    HcclResult Poll(CollCommAicpu& comm)
+    {
+        switch (GetParam()) {
+            case BACKGROUND_LITE_TYPE_RTSQ_POLL_COMPLETION:
+                hcomm::CollRtsqPollCompletionDaemon::GetInstance().Call();
+                return HCCL_SUCCESS;
+            case BACKGROUND_LITE_TYPE_TASK_EXCEPTION:
+                return hcomm::HcclCommTaskExceptionLite::GetInstance().HandleExceptionCqe();
+            default:
+                return hcomm::StreamTaskMonitor::GetInstance().MonitorComm(&comm);
+        }
+    }
+};
+
+TEST_P(BackgroundRetryReaderTest, DuplicatePollPreservesOwnerAndNextPollClearsError)
+{
+    RegisterComm("ut_retry_reader", HCCL_COMM_STATUS_READY);
+    auto* comm = CollCommAicpuMgr::GetInstance().FindCommByGroup("ut_retry_reader");
+    ASSERT_NE(comm, nullptr);
+    comm->commRetryEnable_ = true;
+    comm->commEngineResMgr_ = std::make_unique<CommEngineResAicpuMgr>(comm->dfx_, [](bool) {
+        return HCCL_SUCCESS;
+    });
+    MOCKER_CPP(&hcomm::HcclCommTaskExceptionLite::HandleDpuTaskexception).stubs().will(returnValue(HCCL_SUCCESS));
+    auto& retry = comm->GetOpRetryLite();
+    bool acquired = false;
+    ASSERT_EQ(retry.AcquireRetryFlag(GetParam(), acquired), HCCL_SUCCESS);
+    ASSERT_TRUE(acquired);
+    EXPECT_EQ(Poll(*comm), HCCL_SUCCESS);
+    EXPECT_EQ(retry.GetRetryFlag(), FLAG_CANNOT_RETRY);
+    bool reported = false;
+    ASSERT_EQ(retry.IsRetryFlagErrorReported(GetParam(), RETRY_FLAG_OP_TYPE_ACQUIRE, reported), HCCL_SUCCESS);
+    EXPECT_TRUE(reported);
+    ASSERT_EQ(retry.ReleaseRetryFlag(GetParam()), HCCL_SUCCESS);
+
+    ASSERT_TRUE(retry.TryMarkRetrying());
+    EXPECT_EQ(Poll(*comm), HCCL_SUCCESS);
+    EXPECT_EQ(retry.GetRetryFlag(), FLAG_RETRYING);
+    ASSERT_TRUE(retry.TryMarkNoNeedRetry());
+    EXPECT_EQ(Poll(*comm), HCCL_SUCCESS);
+    ASSERT_EQ(retry.IsRetryFlagErrorReported(GetParam(), RETRY_FLAG_OP_TYPE_ACQUIRE, reported), HCCL_SUCCESS);
+    EXPECT_FALSE(reported);
+    EXPECT_TRUE(retry.TryMarkRetrying());
+}
+
+TEST_P(BackgroundRetryReaderTest, FailedReleaseIsRecordedForThePollingReader)
+{
+    RegisterComm("ut_release_error", HCCL_COMM_STATUS_READY);
+    auto* comm = CollCommAicpuMgr::GetInstance().FindCommByGroup("ut_release_error");
+    ASSERT_NE(comm, nullptr);
+    comm->commRetryEnable_ = true;
+    comm->commEngineResMgr_ = std::make_unique<CommEngineResAicpuMgr>(comm->dfx_, [](bool) {
+        return HCCL_SUCCESS;
+    });
+    MOCKER_CPP(&hcomm::HcclCommTaskExceptionLite::HandleDpuTaskexception).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&OpRetryLite::ReleaseRetryFlag).expects(once()).will(returnValue(HCCL_E_INTERNAL));
+    EXPECT_EQ(Poll(*comm), HCCL_SUCCESS);
+    bool reported = false;
+    ASSERT_EQ(
+        comm->GetOpRetryLite().IsRetryFlagErrorReported(GetParam(), RETRY_FLAG_OP_TYPE_RELEASE, reported),
+        HCCL_SUCCESS);
+    EXPECT_TRUE(reported);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    BackgroundPollers, BackgroundRetryReaderTest,
+    testing::Values(
+        BACKGROUND_LITE_TYPE_RTSQ_POLL_COMPLETION, BACKGROUND_LITE_TYPE_TASK_EXCEPTION,
+        BACKGROUND_LITE_TYPE_STREAM_TASK_MONITOR));
+
+TEST_F(CollCommAicpuTest, RetryCommandStopsSubmissionAndRetainsFlagOnNextCheck)
+{
+    CollCommAicpu comm;
+    comm.commRetryEnable_ = true;
+    comm.SetCommmStatus(HCCL_COMM_STATUS_READY);
+    comm.GetOpRetryLite().Init(std::make_shared<HDCommunicate>(), std::make_shared<HDCommunicate>());
+    MOCKER_CPP(&AicpuOpRetryHdcHandler::GetKfcCommand)
+        .stubs()
+        .will(invoke(+[](AicpuOpRetryHdcHandler*, hcomm::OpRetryKfcCommand& command) {
+            command = hcomm::OpRetryKfcCommand::OPRETRY_STOP_LAUNCH;
+            return HCCL_SUCCESS;
+        }));
+    EXPECT_EQ(comm.CheckIndOpExecStatus(false), HCCL_E_SUSPENDING);
+    EXPECT_EQ(comm.GetOpRetryLite().GetRetryFlag(), FLAG_RETRYING);
+    EXPECT_EQ(comm.CheckIndOpExecStatus(false), HCCL_E_SUSPENDING);
+}
+
+TEST_F(CollCommAicpuTest, UnterminatedDisableCauseIsRejectedBeforeDeviceSetup)
+{
+    CommAicpuParam param{};
+    auto& cause = param.commConfig.commRetryDisableCause;
+    ASSERT_EQ(memset_s(cause, sizeof(cause), 'x', sizeof(cause)), EOK);
+    CollCommAicpu comm;
+    EXPECT_EQ(comm.InitAicpuIndOp(&param), HCCL_E_PARA);
+    EXPECT_EQ(comm.GetCommmStatus(), HCCL_COMM_STATUS_INVALID);
+}
+
+TEST_F(CollCommAicpuTest, RetryHdcInitializesEachDirectionOnlyOnce)
+{
+    CommAicpuParam param{};
+    param.opRetryControlTransferH2DParams.buffLen = 64;
+    param.opRetryStatusTransferD2HParams.buffLen = 128;
+    CollCommAicpu comm;
+    MOCKER_CPP(&HDCommunicate::InitDevice).expects(exactly(2)).will(returnValue(HCCL_SUCCESS));
+    ASSERT_EQ(comm.InitHDCommunicate(&param), HCCL_SUCCESS);
+    const auto control = comm.opRetryControlTransferH2D_;
+    const auto status = comm.opRetryStatusTransferD2H_;
+    ASSERT_NE(control, nullptr);
+    ASSERT_NE(status, nullptr);
+    EXPECT_NE(control, status);
+    ASSERT_EQ(comm.InitHDCommunicate(&param), HCCL_SUCCESS);
+    EXPECT_EQ(comm.opRetryControlTransferH2D_, control);
+    EXPECT_EQ(comm.opRetryStatusTransferD2H_, status);
+}
+
+TEST_F(CollCommAicpuMgrStatusTest, RtsqPollSkipsMissingStreamsAndReleasesRetryReader)
+{
+    RegisterComm("ut_rtsq_lookup", HCCL_COMM_STATUS_READY);
+    auto* comm = CollCommAicpuMgr::GetInstance().FindCommByGroup("ut_rtsq_lookup");
+    ASSERT_NE(comm, nullptr);
+    comm->commRetryEnable_ = true;
+    comm->commEngineResMgr_ = std::make_unique<CommEngineResAicpuMgr>(comm->dfx_, [](bool) {
+        return HCCL_SUCCESS;
+    });
+    auto& threads = comm->commEngineResMgr_->threadMgr_->threads_;
+    Hccl::StreamLite validStream(0, 0, 0, 0);
+    const auto valid = reinterpret_cast<ThreadHandle>(&validStream);
+    threads = {0, 1, 2, valid};
+    MOCKER(HcommThreadGetStreamLite)
+        .expects(exactly(3))
+        .will(invoke(+[](ThreadHandle handle, void** stream) -> HcommResult {
+            *stream = handle > 2 ? reinterpret_cast<void*>(handle) : nullptr;
+            return handle == 1 ? HCOMM_E_NOT_FOUND : HCOMM_SUCCESS;
+        }));
+    hcomm::CollRtsqPollCompletionDaemon::GetInstance().Call();
+    threads.clear();
+    EXPECT_TRUE(comm->GetOpRetryLite().TryMarkRetrying());
+}
+
+TEST_F(CollCommAicpuMgrStatusTest, TaskExceptionReaderReleasesFlagAfterCqReadOrProcessingFailure)
+{
+    RegisterComm("ut_cq_errors", HCCL_COMM_STATUS_READY);
+    auto* comm = CollCommAicpuMgr::GetInstance().FindCommByGroup("ut_cq_errors");
+    ASSERT_NE(comm, nullptr);
+    comm->commRetryEnable_ = true;
+    comm->commEngineResMgr_ = std::make_unique<CommEngineResAicpuMgr>(comm->dfx_, [](bool) {
+        return HCCL_SUCCESS;
+    });
+    Hccl::StreamLite stream(0, 0, 0, 0);
+    auto& threads = comm->commEngineResMgr_->threadMgr_->threads_;
+    threads.push_back(reinterpret_cast<ThreadHandle>(&stream));
+    MOCKER(HcommThreadGetStreamLite).stubs().will(invoke(+[](ThreadHandle handle, void** out) -> HcommResult {
+        *out = reinterpret_cast<void*>(handle);
+        return HCOMM_SUCCESS;
+    }));
+    using Handler = hcomm::HcclCommTaskExceptionLite;
+    MOCKER_CPP(&Handler::HandleDpuTaskexception).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&Handler::GetThreadCqe)
+        .expects(exactly(2))
+        .will(returnValue(HCCL_E_RUNTIME))
+        .then(invoke(+[](Handler*, ThreadHandle, rtLogicCqReport_t& report, dfx::CqeStatus& status) {
+            report = {};
+            status = dfx::CqeStatus::kCqeException;
+            return HCCL_SUCCESS;
+        }));
+    MOCKER(HcommThreadSetStatus).expects(once()).will(returnValue(static_cast<HcommResult>(HCOMM_E_PARA)));
+    MOCKER_CPP(&Handler::ProcessCqe).expects(once()).will(returnValue(HCCL_E_INTERNAL));
+    auto& retry = comm->GetOpRetryLite();
+    for (auto expected : {HCCL_E_RUNTIME, HCCL_E_INTERNAL}) {
+        EXPECT_EQ(Handler::GetInstance().HandleExceptionCqe(), expected);
+        EXPECT_TRUE(retry.TryMarkRetrying());
+        EXPECT_TRUE(retry.TryMarkNoNeedRetry());
+    }
+    threads.clear();
 }

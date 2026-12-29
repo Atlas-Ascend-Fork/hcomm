@@ -138,22 +138,92 @@ HcclResult StreamTaskMonitor::MonitorComm(CollCommAicpu* aicpuComm)
         || (commStatus == HcclCommStatus::HCCL_COMM_STATUS_SUSPENDING)) {
         return HCCL_SUCCESS;
     }
-    auto* engineResMgr = aicpuComm->GetCommEngineResMgr();
-    CHK_PTR_NULL(engineResMgr);
-    std::shared_lock<std::shared_mutex> threadRwlock(engineResMgr->GetThreadMutex());
-    const std::vector<ThreadHandle>& threads = engineResMgr->GetAllThread();
-    for (auto& thread : threads) {
-        void* streamLitePtr = nullptr;
-        if (HcommThreadGetStreamLite(thread, &streamLitePtr) != HCOMM_SUCCESS) {
-            continue;
+
+    // 如果使能重执行, 避免aicpu背景线程轮询CQ与host清流冲突;
+    // 如果后续对SR/BSR支持重执行, 则需更细粒度控制 (只对当前通信域下故障BSR相关的streams跳过CQE轮询, 避免遗漏其他CQE)
+    hccl::OpRetryLite& opRetryLite = aicpuComm->GetOpRetryLite();
+    bool isAcquired = false;
+    if (aicpuComm->GetCommRetryEnable()) {
+        HcclResult acquireRet
+            = opRetryLite.AcquireRetryFlag(hccl::BACKGROUND_LITE_TYPE_STREAM_TASK_MONITOR, isAcquired);
+
+        // 因枚举越界/backgroundLiteStatus已占用返回错误码, 不属于不可恢复错误, 打印error日志后继续等待下一轮处理
+        if (UNLIKELY(acquireRet != HCCL_SUCCESS)) {
+            bool isReported = false;
+            // 注意: IsRetryFlagErrorReported 的入参均为合法枚举常量, 一定不会因越界返回错误码;
+            // 此处不处理返回值, 避免错误日志刷屏
+            (void)(opRetryLite.IsRetryFlagErrorReported(
+                hccl::BACKGROUND_LITE_TYPE_STREAM_TASK_MONITOR, hccl::RETRY_FLAG_OP_TYPE_ACQUIRE, isReported));
+            if (!isReported) {
+                HCCL_ERROR(
+                    "[StreamTaskMonitor][%s]AcquireRetryFlag fail, ret[%u], group[%s]", __func__,
+                    static_cast<u32>(acquireRet), aicpuComm->GetIdentifier().c_str());
+                // 标记error日志已打印, 避免重复打印 (同上不处理返回值)
+                (void)(opRetryLite.SetRetryFlagErrorReported(
+                    hccl::BACKGROUND_LITE_TYPE_STREAM_TASK_MONITOR, hccl::RETRY_FLAG_OP_TYPE_ACQUIRE, true));
+            }
+            return HCCL_SUCCESS;
         }
-        Hccl::StreamLite* streamLite = static_cast<Hccl::StreamLite*>(streamLitePtr);
-        HcclResult mRet = MonitorStream(aicpuComm, streamLite);
-        if (mRet != HCCL_SUCCESS) {
-            return mRet;
+
+        // 因aicpu kernel正在重执行流程未获取retryFlag, 继续等待下一轮处理
+        if (!isAcquired) {
+            return HCCL_SUCCESS;
+        }
+
+        // 成功获取retryFlag后, 重置error日志打印状态 (同上不处理返回值)
+        (void)(opRetryLite.SetRetryFlagErrorReported(
+            hccl::BACKGROUND_LITE_TYPE_STREAM_TASK_MONITOR, hccl::RETRY_FLAG_OP_TYPE_ACQUIRE, false));
+    }
+
+    // CHK_RET等提前返回只退出此处理块；外层统一释放引用，避免失败路径遗留处理中状态。
+    HcclResult ret = HCCL_SUCCESS;
+    ret = [&]() -> HcclResult {
+        auto* engineResMgr = aicpuComm->GetCommEngineResMgr();
+        CHK_PTR_NULL(engineResMgr);
+        std::shared_lock<std::shared_mutex> threadRwlock(engineResMgr->GetThreadMutex());
+        const std::vector<ThreadHandle>& threads = engineResMgr->GetAllThread();
+        for (auto& thread : threads) {
+            void* streamLitePtr = nullptr;
+            if (HcommThreadGetStreamLite(thread, &streamLitePtr) != HCOMM_SUCCESS) {
+                continue;
+            }
+            Hccl::StreamLite* streamLite = static_cast<Hccl::StreamLite*>(streamLitePtr);
+            HcclResult mRet = MonitorStream(aicpuComm, streamLite);
+            if (mRet != HCCL_SUCCESS) {
+                return mRet;
+            }
+        }
+        return HCCL_SUCCESS;
+    }();
+
+    // 注意: 如果不使能重执行, isAcquired一定是false
+    if (isAcquired) {
+        HcclResult releaseRet = opRetryLite.ReleaseRetryFlag(hccl::BACKGROUND_LITE_TYPE_STREAM_TASK_MONITOR);
+
+        // 因refCnt不一致/枚举越界/backgroundLiteStatus已占用返回错误码, 不属于不可恢复错误,
+        // 打印error日志后继续等待下一轮处理
+        if (UNLIKELY(releaseRet != HCCL_SUCCESS)) {
+            bool isReported = false;
+            // 注意: IsRetryFlagErrorReported 的入参均为合法枚举常量, 一定不会因越界返回错误码;
+            // 此处不处理返回值, 避免错误日志刷屏
+            (void)(opRetryLite.IsRetryFlagErrorReported(
+                hccl::BACKGROUND_LITE_TYPE_STREAM_TASK_MONITOR, hccl::RETRY_FLAG_OP_TYPE_RELEASE, isReported));
+            if (!isReported) {
+                HCCL_ERROR(
+                    "[StreamTaskMonitor][%s]ReleaseRetryFlag fail, ret[%u], group[%s]", __func__,
+                    static_cast<u32>(releaseRet), aicpuComm->GetIdentifier().c_str());
+                // 标记error日志已打印, 避免重复打印 (同上不处理返回值)
+                (void)(opRetryLite.SetRetryFlagErrorReported(
+                    hccl::BACKGROUND_LITE_TYPE_STREAM_TASK_MONITOR, hccl::RETRY_FLAG_OP_TYPE_RELEASE, true));
+            }
+        } else {
+            // 成功释放retryFlag后, 重置error日志打印状态 (同上不处理返回值)
+            (void)(opRetryLite.SetRetryFlagErrorReported(
+                hccl::BACKGROUND_LITE_TYPE_STREAM_TASK_MONITOR, hccl::RETRY_FLAG_OP_TYPE_RELEASE, false));
         }
     }
-    return HCCL_SUCCESS;
+
+    return ret;
 }
 
 HcclResult StreamTaskMonitor::MonitorStream(CollCommAicpu* aicpuComm, Hccl::StreamLite* streamLite)

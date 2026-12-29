@@ -17,6 +17,7 @@ public:
     void SetUp() override
     {
         BaseInit::SetUp();
+        Ut_Device_Set(0);
         // 将建链超时时间设置为1s，减少测试用例运行时间
         MOCKER(GetExternalInputHcclLinkTimeOut).stubs().with(mockcpp::any()).will(returnValue(1));
     }
@@ -35,7 +36,7 @@ public:
 TEST_F(HcclCommInitRootInfoConfigTest, Ut_HcclCommInitRootInfoConfig_When_nRanksIsZero_Expect_ReturnIsHCCL_E_PARA)
 {
     int nRanks = 0;
-    HcclRootInfo id = Ut_Get_Root_Info(0);
+    HcclRootInfo id{};
     int rank = 0;
     HcclCommConfig commConfig;
     HcclCommConfigInit(&commConfig);
@@ -49,7 +50,6 @@ TEST_F(HcclCommInitRootInfoConfigTest, Ut_HcclCommInitRootInfoConfig_When_nRanks
 
 TEST_F(HcclCommInitRootInfoConfigTest, Ut_HcclCommInitRootInfoConfig_When_RootInfoIsNull_Expect_ReturnIsHCCL_E_PTR)
 {
-    Ut_Device_Set(0);
     int nRanks = 1;
     HcclRootInfo* pId = nullptr;
     int rank = 0;
@@ -67,7 +67,7 @@ TEST_F(
     HcclCommInitRootInfoConfigTest, Ut_HcclCommInitRootInfoConfig_When_RankGreaterThannRanks_Expect_ReturnIsHCCL_E_PARA)
 {
     int nRanks = 10;
-    HcclRootInfo id = Ut_Get_Root_Info(0);
+    HcclRootInfo id{};
     int rank = 10;
     HcclCommConfig commConfig;
     HcclCommConfigInit(&commConfig);
@@ -79,10 +79,10 @@ TEST_F(
     Ut_Comm_Destroy(comm);
 }
 
-TEST_F(HcclCommInitRootInfoConfigTest, Ut_HcclCommInitRootInfoConfig_When_PCommIsNull_Expect_ReturnIsHCCL_E_PARA)
+TEST_F(HcclCommInitRootInfoConfigTest, Ut_HcclCommInitRootInfoConfig_When_PCommConfigIsNull_Expect_ReturnIsHCCL_E_PARA)
 {
     int nRanks = 1;
-    HcclRootInfo id = Ut_Get_Root_Info(0);
+    HcclRootInfo id{};
     int rank = 0;
     HcclCommConfig* pCommConfig = nullptr;
 
@@ -92,10 +92,10 @@ TEST_F(HcclCommInitRootInfoConfigTest, Ut_HcclCommInitRootInfoConfig_When_PCommI
     Ut_Comm_Destroy(comm);
 }
 
-TEST_F(HcclCommInitRootInfoConfigTest, Ut_HcclCommInitRootInfoConfig_When_PCommConfigIsNull_Expect_ReturnIsHCCL_E_PTR)
+TEST_F(HcclCommInitRootInfoConfigTest, Ut_HcclCommInitRootInfoConfig_When_PCommIsNull_Expect_ReturnIsHCCL_E_PTR)
 {
     int nRanks = 1;
-    HcclRootInfo id = Ut_Get_Root_Info(0);
+    HcclRootInfo id{};
     int rank = 0;
     HcclCommConfig commConfig;
     HcclCommConfigInit(&commConfig);
