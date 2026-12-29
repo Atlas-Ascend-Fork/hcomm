@@ -587,7 +587,7 @@ TpMgr::StartGetTpAttrRequest(const GetTpAttrParam& param, TpMgr::TpAttrRequestCt
 }
 
 HcclResult TpMgr::HandleCompletedTpAttrRequest(
-    const TpMgr::TpAttrRequestCtx reqCtx, CtxHandle ctxHandle, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo)
+    const TpMgr::TpAttrRequestCtx reqCtx, const CtxHandle ctxHandle, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo)
 {
     TpAttrInfo tmpTpAttrInfo(reqCtx.tpAttr);
 

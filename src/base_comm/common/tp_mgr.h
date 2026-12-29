@@ -243,7 +243,7 @@ private:
     HcclResult CommitTpInfoToCache(const GetTpInfoParam& param, TpInfo& tpInfo);
     HcclResult HandleCompletedRequest(RequestCtx reqCtx, const GetTpInfoParam& param, TpInfo& tpInfo);
     HcclResult HandleCompletedTpAttrRequest(
-        const TpAttrRequestCtx reqCtx, CtxHandle ctxHandle, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo);
+        const TpAttrRequestCtx reqCtx, const CtxHandle ctxHandle, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo);
 
     InfoCtxMap& GetInfoCtxMap(const TpProtocol tpProtocol);
     ReqCtxMap& GetReqCtxMap(const TpProtocol tpProtocol);

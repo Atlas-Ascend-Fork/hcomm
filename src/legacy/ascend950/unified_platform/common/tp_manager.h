@@ -234,7 +234,7 @@ private:
     HcclResult
     StartGetTpAttrRequest(const GetTpAttrParam& param, TpAttrRequestCtx& reqCtx, RdmaHandle rdmaHandle) const;
     HcclResult HandleCompletedTpAttrRequest(
-        const TpAttrRequestCtx reqCtx, RdmaHandle rdmaHandle, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo);
+        const TpAttrRequestCtx reqCtx, const RdmaHandle rdmaHandle, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo);
 
     HcclResult StartGetTpAttrForFirstTpDevice(const RaUbGetTpInfoParam& param, RequestCtx& reqCtx) const;
     HcclResult

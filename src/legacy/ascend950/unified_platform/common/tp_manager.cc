@@ -695,7 +695,8 @@ HcclResult TpManager::StartGetTpAttrRequest(
 }
 
 HcclResult TpManager::HandleCompletedTpAttrRequest(
-    const TpManager::TpAttrRequestCtx reqCtx, RdmaHandle rdmaHandle, const TpHandle tpHandle, TpAttrInfo& tpAttrInfo)
+    const TpManager::TpAttrRequestCtx reqCtx, const RdmaHandle rdmaHandle, const TpHandle tpHandle,
+    TpAttrInfo& tpAttrInfo)
 {
     TpAttrInfo tmpTpAttrInfo(reqCtx.tpAttr);
 
