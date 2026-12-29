@@ -574,6 +574,8 @@ HcclResult TpManager::RunAsyncGetTpInfo(const RaUbGetTpInfoParam& param, TpInfo&
 HcclResult TpManager::GetTpInfo(const RaUbGetTpInfoParam& param, TpInfo& tpInfo, bool isSync)
 {
     CHK_RET(CheckTpProtocol(param.tpProtocol));
+    // 从查询缓存前开始加锁，避免其他线程在申请结果写入缓存前查询同一键，因缓存未命中而重复申请 TP。
+    std::lock_guard<std::mutex> lock(getTpInfoMutex);
     if (FindAndGetTpInfo(param, tpInfo) == HcclResult::HCCL_SUCCESS) {
         return HcclResult::HCCL_SUCCESS;
     }

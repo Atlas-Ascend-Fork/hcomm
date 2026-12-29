@@ -192,6 +192,7 @@ private:
 
     std::mutex tpAttrCtxMutex;
     std::mutex tpAttrReqMutex;
+    std::mutex getTpInfoMutex;
 
     TpManager() = default;
     ~TpManager() = default;
