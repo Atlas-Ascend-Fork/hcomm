@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id6 -->
+- Ascend 960DT系列产品：支持
+<!-- end id6 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -32,12 +35,17 @@ namespace ccu {
 
 class LoopGroup {
 public:
-    // 构造方式1：config-based（Group参数在注册期已知）
+    // 构造方式：config-based（Group参数在注册期已知）
     LoopGroup(const CcuLoopGroupConfig &loopGroupCfg, uint32_t maxLoopNum,
               const std::vector<Loop> &loops);
+    // 构造方式：cfg-based（Group参数在注册期已知）
+    LoopGroup(const CcuLoopGroupCfg &loopGroupCfg, uint32_t maxLoopNum, const std::vector<Loop>& loops);
 
-    // 构造方式2：var-based（Group参数在运行期由Variable决定）
+    // 构造方式：V1版本var-based（Group参数在运行期由Variable决定）
     LoopGroup(Variable &parallelCfg, Variable &offsetCfg, uint32_t maxLoopNum,
+              const std::vector<Loop> &loops);
+    // 构造方式：V2版本var-based（寄存器偏移可配置）
+    LoopGroup(Variable &parallelCfgV2, Variable &offsetCfgV2, Variable &varOffsetCfg, uint32_t maxLoopNum,
               const std::vector<Loop> &loops);
 };
 
@@ -47,22 +55,50 @@ public:
 
 ## 参数说明
 
-### 构造方式1：config-based
+### 构造方式：config-based
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| loopGroupCfg | 输入 | LoopGroup配置，类型为`CcuLoopGroupConfig`，字段含义见下表。 |
-| maxLoopNum | 输入 | 本Group最多容纳的Loop数量，框架据此预留LoopEngine资源池容量。 |
-| loops | 输入 | 要加入本Group的`ccu::Loop`对象列表。列表中每个Loop会在`LoopGroup`构造函数内自动被注册到Group。 |
+| `loopGroupCfg` | 输入 | LoopGroup配置，类型为`CcuLoopGroupConfig`，字段含义见下表。 |
+| `maxLoopNum` | 输入 | 本Group最多容纳的Loop数量，框架据此预留LoopEngine资源池容量。 |
+| `loops` | 输入 | 要加入本Group的`ccu::Loop`对象列表。列表中每个Loop会在`LoopGroup`构造函数内自动被注册到Group。 |
 
-### 构造方式2：var-based
+### 构造方式：cfg-based
+
+<!-- npu="950" id7 -->
+> [!NOTE]说明
+> Ascend 950PR&950DT系列产品不支持此构造方式。
+<!-- end id7 -->
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| parallelCfg | 输入 | 并行配置Variable，运行期决定并行参数。该参数包含64bit，其中[47:41]表示loopgroup内包含的Loop指令个数，其中[54:48]表示Loopgroup中包含的Loop指令需要完成Loop自动展开的Loop偏移，其中[61:55]表示Loop需要展开的次数。举例：parallelCfg[47:41]=4表示程序中包含4个Loop指令，parallelCfg[54:48]=1表示从编号为1的Loop开始展开，parallelCfg[61:55]=3表示loop1，loop2，loop3分别复制展开3次，loop0不进行复制，经过展开后总Loop个数为4 + (4-1) * 3 = 13 |
-| offsetCfg | 输入 | 偏移配置Variable，运行期决定偏移参数。 该参数包含64bit，其中[9:0]表示Loop进行展开后使用的Event资源偏移量，[20:10]表示Loop进行展开后使用的CcuBuffer资源偏移量，[52:21]表示Loop进行展开后各个数据传输类指令使用的Address累加的偏移量。|
-| maxLoopNum | 输入 | 同构造方式1。 |
-| loops | 输入 | 同构造方式1。 |
+| `loopGroupCfg` | 输入 | LoopGroup配置，类型为`CcuLoopGroupCfg`，字段含义见[CcuLoopGroupCfg](#cculoopgroupcfg)。 |
+| `maxLoopNum` | 输入 | 本Group最多容纳的Loop数量，框架据此预留LoopEngine资源池容量。 |
+| `loops` | 输入 | 加入本Group的`ccu::Loop`对象列表。列表中每个Loop会在`LoopGroup`构造函数内自动被注册到Group。 |
+
+### 构造方式：V1版本var-based
+
+| 参数名 | 输入/输出 | 描述 |
+| --- | --- | --- |
+| `parallelCfg` | 输入 | 并行配置Variable，运行期决定并行参数。该参数包含64bit，其中[47:41]表示loopgroup内包含的Loop指令个数，其中[54:48]表示Loopgroup中包含的Loop指令需要完成Loop自动展开的Loop偏移，其中[61:55]表示Loop需要展开的次数。举例：parallelCfg[47:41]=4表示程序中包含4个Loop指令，parallelCfg[54:48]=1表示从编号为1的Loop开始展开，parallelCfg[61:55]=3表示loop1，loop2，loop3分别复制展开3次，loop0不进行复制，经过展开后总Loop个数为4 + (4-1) * 3 = 13 |
+| `offsetCfg` | 输入 | 偏移配置Variable，运行期决定偏移参数。 该参数包含64bit，其中[9:0]表示Loop进行展开后使用的Event资源偏移量，[20:10]表示Loop进行展开后使用的CcuBuffer资源偏移量，[52:21]表示Loop进行展开后各个数据传输类指令使用的Address累加的偏移量。|
+| `maxLoopNum` | 输入 | 同构造方式：config-based。 |
+| `loops` | 输入 | 同构造方式：config-based。 |
+
+### 构造方式：V2版本var-based
+
+<!-- npu="950" id8 -->
+> [!NOTE]说明
+> Ascend 950PR&950DT系列产品不支持此构造方式。
+<!-- end id8 -->
+
+| 参数名 | 输入/输出 | 描述 |
+| --- | --- | --- |
+| `parallelCfgV2` | 输入 | V2版本并行配置Variable，运行期决定并行参数。该参数包含64bit，其中[9:0]表示loopgroup内包含的Loop指令个数，其中[18:10]表示Loopgroup中包含的Loop指令中开始自动展开的偏移（即从第几个Loop开始需要完成自动展开），其中[27:19]表示Loop需要展开的次数。举例：parallelCfgV2[9:0]=4表示程序中包含4个Loop指令，parallelCfgV2[18:10]=1表示从编号为1的Loop开始展开，parallelCfgV2[27:19]=3表示loop1，loop2，loop3分别复制展开3次，loop0不进行复制，经过展开后总Loop个数为4 + (4-1) * 3 = 13 |
+| `offsetCfgV2` | 输入 | V2版本偏移配置Variable，运行期决定偏移参数。该参数包含64bit，其中[9:0]表示Loop进行展开后使用的Event资源偏移量，[20:10]表示Loop进行展开后使用的CcuBuffer资源偏移量，[52:21]表示Loop进行展开后各个数据传输类指令使用的Address累加的偏移量。 |
+| `varOffsetCfg` | 输入 | 寄存器偏移配置Variable，仅[31:0]为有效位。 |
+| `maxLoopNum` | 输入 | 本Group最多容纳的Loop数量，框架据此预留LoopEngine资源池容量。 |
+| `loops` | 输入 | 加入本Group的`ccu::Loop`对象列表。列表中每个Loop会在`LoopGroup`构造函数内自动被注册到Group。 |
 
 ### CcuLoopGroupConfig
 
@@ -75,6 +111,20 @@ config-based构造使用的参数结构，字段如下：
 | `addrOffset` | `uint32_t` | 克隆实例间`Address`的偏移字节数。 |
 | `ccuBufferOffset` | `uint32_t` | 克隆实例间`CcuBuffer`切片的偏移片数。 |
 | `eventOffset` | `uint32_t` | 克隆实例间`Event`槽位的偏移位数。 |
+
+### CcuLoopGroupCfg
+
+cfg-based构造使用的参数结构，字段如下：
+
+| 字段 | 类型 | 描述 |
+| --- | --- | --- |
+| `header` | `CcuCfgHeader` | 版本头结构体，用户无需设置，构造LoopGroup时自动初始化。 |
+| `cloneNum` | `uint32_t` | 并行克隆数量，指定Group内并发执行的实例数。 |
+| `cloneLoopOffset` | `uint32_t` | 克隆实例间Loop的偏移量。 |
+| `addrOffset` | `uint32_t` | 克隆实例间`Address`的偏移字节数。 |
+| `ccuBufferOffset` | `uint32_t` | 克隆实例间`CcuBuffer`切片的偏移片数。 |
+| `eventOffset` | `uint32_t` | 克隆实例间`Event`槽位的偏移位数。 |
+| `varOffset` | `uint32_t` | 克隆实例间寄存器槽位的偏移位数。 |
 
 ## 异常
 
@@ -98,8 +148,12 @@ config-based构造使用的参数结构，字段如下：
 - `maxLoopNum`必须大于0，为0时构造直接失败（`CCU_E_PARA`）。
 - `maxLoopNum`应 ≥ `loops`列表实际大小（即真正会加入Group的Loop数，含展开复用）；偏小会导致后续加入Loop时因LoopEngine池容量不足而失败（`CCU_E_PARA`）。
 - 通过var-based方式构造`ccu::LoopGroup`时，需要保证`parallelCfg`的值符合运行时预期，其中[47:41]位表示构造时`loops`中包含的`ccu::Loop`个数，该值需要等于`loops`的size；[54:48]位表示需要自动展开Loop ID，该ID的值需要小于等于`ccu::Loop`的个数；[61:55]位表示的展开次数，按照该值将所有需要展开的loop展开后，得到的loop总数需要小于等于`maxLoopNum`值。
-- `loops`中直接定义的`ccu::Loop`个数（`parallelCfg[47:41]`）不可超过127。
-- Loop展开后的总`ccu::Loop`个数不可超过128（即展开后总数需小于等于`maxLoopNum`，且`maxLoopNum`上限为128）。
+<!-- npu="950" id9 -->
+- Ascend 950PR&950DT系列产品：`loops`中直接定义的`ccu::Loop`个数（`parallelCfg[47:41]`）不可超过127，Loop展开后的总`ccu::Loop`个数不可超过128（即展开后总数需小于等于`maxLoopNum`，且`maxLoopNum`上限为128）。
+<!-- end id9 -->
+<!-- npu="960" id10 -->
+- Ascend 960DT系列产品：V2版本var-based构造使用`parallelCfgV2`，其中[9:0]位表示`loops`中直接定义的`ccu::Loop`个数；LoopEngine资源池上限为512，直接定义与展开后的总`ccu::Loop`个数均须小于等于`maxLoopNum`，且`maxLoopNum`上限为512。
+<!-- end id10 -->
 
 ## 调用示例
 

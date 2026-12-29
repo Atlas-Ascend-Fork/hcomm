@@ -4,6 +4,9 @@
 
 ## Supported Products
 
+<!-- npu="960" id6 -->
+- Ascend 960DT products: Supported
+<!-- end id6 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT products: Supported
 <!-- end id1 -->
@@ -57,6 +60,11 @@ CcuResult HcommCcuQueryRemainResDesc(HcommCcuResDescHandle resDesc)
 - The caller must ensure that `resDesc` is not concurrently modified or destroyed during the query.
 - The query result overwrites the existing numbers of resources in the descriptor. To retain the original configured values, the caller must back them up before the call.
 - This API can be called only on the host side, not inside a kernel function body.
+
+<!-- npu="960" id7 -->
+> [!NOTE] Note
+> For Ascend 960DT products, addresses are carried by scalar registers (Variable), so the queried remaining Address resource is 0 and the Address resources consumed by dynamic resource allocation are also 0. In addition, for scenarios where users proactively request static resource quantities, since Ascend 960DT products differ from previous generations in resource consumption during instruction translation, full compatibility cannot be guaranteed and users need to be aware of the resource consumption differences.
+<!-- end id7 -->
 
 ## Dependencies
 

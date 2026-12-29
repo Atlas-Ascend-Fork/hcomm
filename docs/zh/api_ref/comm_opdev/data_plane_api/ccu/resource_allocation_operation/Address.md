@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id6 -->
+- Ascend 960DT系列产品：支持
+<!-- end id6 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -46,6 +49,7 @@ public:
     void operator+=(const Address& other) const;               // Address就地加Address
     /*内部表达式对象*/ operator+(const Address& that) const;    // Address+Address
     /*内部表达式对象*/ operator+(const Variable& var) const;    // Address+Variable
+    /*内部表达式对象*/ operator+(const uint16_t imm) const;    // Address+imm
     CcuAddressHandle handle{0};                                 // 虚拟句柄
 };
 // Variable + Address（交换律，全局函数）
@@ -53,6 +57,11 @@ public:
 } // namespace ccu
 } // namespace hcomm
 ```
+
+<!-- npu="960" id7 -->
+> [!NOTE]说明
+> `operator+(const uint16_t imm) const`仅支持Ascend 960DT系列产品。
+<!-- end id7 -->
 
 ## 构造函数说明
 
@@ -80,6 +89,7 @@ public:
 | 表达式写法 | 硬件语义 |
 | --- | --- |
 | `r = a + b;`（`a/b`均为`Address`） | `r ← a + b`。 |
+| `r = a + imm;`（a为Address，imm为立即数） | `r ← a + imm`。 |
 | `r = addr + var;` / `r = var + addr;` | `r ← addr + var`。两种写法语义相同（交换律）。 |
 | `addr += var;`（`var`为`Variable`） | `addr ← addr + var`（就地操作，比`addr = addr + var`节省一条指令）。 |
 | `addr += other;`（`other`为`Address`） | `addr ← addr + other`。 |
@@ -93,7 +103,12 @@ public:
 - 析构不释放硬件资源，不应在kernel之外保存或比较`handle`值，翻译完成后句柄即失效。
 - `Address`不可被赋值到`Variable`，即不提供`Variable = Address`操作。
 - 当前仅支持加法运算，不支持减法、乘法、除法。
-- 立即数不可直接参与算术（`addr + 0x100`不合法），须先将偏移量赋给一个Variable后再参与运算。
+<!-- npu="950" id9 -->
+- Ascend 950PR&950DT系列产品不支持Address与立即数的加法，即不支持`r = a + imm;`（`addr + 0x100`不合法）。立即数不可直接参与算术，须先将偏移量赋给一个Variable后再参与运算。
+<!-- end id9 -->
+<!-- npu="960" id10 -->
+- Ascend 960DT系列产品支持Address与立即数的加法（`r = a + imm;`）；算术运算仍仅支持加法，不支持减法、乘法、除法。
+<!-- end id10 -->
 - C++ 构造只申请虚拟句柄，恒成功不抛异常；Address物理资源不足时，由 `HcommCcuKernelRegister` 阶段返回 `CCU_E_UNAVAIL`，不是在构造时抛出。
 
 ## 调用示例

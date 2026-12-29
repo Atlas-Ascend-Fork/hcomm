@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id6 -->
+- Ascend 960DT系列产品：支持
+<!-- end id6 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -35,11 +38,15 @@ namespace ccu {
 
 class Loop {
 public:
-    // 构造方式1：config-based（迭代参数在注册期已知）
+    // 构造方式：config-based（迭代参数在注册期已知）
     Loop(const CcuLoopConfig &loopCfg, const Func &func);
+    // 构造方式：cfg-based（迭代参数在注册期已知）
+    Loop(const CcuLoopCfg &loopCfg, const Func &func);
 
-    // 构造方式2：var-based（迭代参数在运行期由Variable 决定）
+    // 构造方式：var-based（迭代参数在运行期由Variable决定）
     Loop(Variable &loopCfg, const Func &func);
+    // 构造方式：var-based（循环次数与偏移地址可配置）
+    Loop(Variable &iterNum, Variable &addrOffset, const Func &func);
 };
 
 } // namespace ccu
@@ -48,19 +55,44 @@ public:
 
 ## 参数说明
 
-### 构造方式1：config-based
+### 构造方式：config-based
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| loopCfg | 输入 | Loop配置，类型为`CcuLoopConfig`，字段含义见下表。迭代次数和地址偏移在kernel注册期确定。 |
-| func | 输入 | Loop的body，类型为`ccu::Func`，要求为无入参的`Func`（lambda无参数）。构造时body lambda立即执行一次。 |
+| `loopCfg` | 输入 | Loop配置，类型为`CcuLoopConfig`，字段含义见下表。迭代次数和地址偏移在kernel注册期确定。 |
+| `func` | 输入 | Loop的body，类型为`ccu::Func`，要求为无入参的`Func`（lambda无参数）。构造时body lambda立即执行一次。 |
 
-### 构造方式2：var-based
+### 构造方式：cfg-based
+
+<!-- npu="950" id7 -->
+> [!NOTE]说明
+> Ascend 950PR&950DT系列产品不支持此构造方式。
+<!-- end id7 -->
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| loopCfg | 输入 | Loop配置，类型为`ccu::Variable`，迭代次数等参数在运行期由Variable值决定。该参数包含64bit，其中[12:0]表示该Loop的循环次数（须大于0），[44:13]表示Loop各次循环中数据传输类指令使用到的地址偏移量，数据地址=Address寄存器的值+[44:13]*循环次数，[52:45]表示该Loop使用的EngineID，用户需填0，运行时框架来填该值。 |
-| func | 输入 | 同构造方式1。 |
+| `loopCfg` | 输入 | Loop配置，类型为`CcuLoopCfg`，字段含义见[CcuLoopCfg](#cculoopcfg)。迭代次数和地址偏移在kernel注册期确定。 |
+| `func` | 输入 | Loop的body，类型为`ccu::Func`，要求为无入参的`Func`（lambda无参数）。构造时body lambda立即执行一次。 |
+
+### 构造方式：var-based（迭代参数在运行期由Variable决定）
+
+| 参数名 | 输入/输出 | 描述 |
+| --- | --- | --- |
+| `loopCfg` | 输入 | Loop配置，类型为`ccu::Variable`，迭代次数等参数在运行期由Variable值决定。该参数包含64bit，其中[12:0]表示该Loop的循环次数（须大于0），[44:13]表示Loop各次循环中数据传输类指令使用到的地址偏移量，数据地址=Address寄存器的值+[44:13]*循环次数，[52:45]表示该Loop使用的EngineID，用户需填0，运行时框架来填该值。 |
+| `func` | 输入 | 同构造方式：config-based。 |
+
+### 构造方式：var-based（循环次数与偏移地址可配置）
+
+<!-- npu="950" id8 -->
+> [!NOTE]说明
+> Ascend 950PR&950DT系列产品不支持此构造方式。
+<!-- end id8 -->
+
+| 参数名 | 输入/输出 | 描述 |
+| --- | --- | --- |
+| `iterNum` | 输入 | Loop循环次数配置，类型为`ccu::Variable`。该参数包含64bit，其中[12:0]为有效位（须大于0）。 |
+| `addrOffset` | 输入 | Loop地址偏移配置，类型为`ccu::Variable`。该参数包含64bit，其中[31:0]为有效位。 |
+| `func` | 输入 | Loop的body，类型为`ccu::Func`，要求为无入参的`Func`（lambda无参数）。构造时body lambda立即执行一次。 |
 
 ### CcuLoopConfig
 
@@ -68,6 +100,16 @@ config-based构造使用的参数结构，字段如下：
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
+| `addrOffset` | `uint64_t` | 每轮迭代，body内`Address`自动偏移的字节数，取值范围为0~4294967295。 |
+| `iterNum` | `uint64_t` | 迭代总次数，须大于0，取值范围为1~8191。 |
+
+### CcuLoopCfg
+
+cfg-based构造使用的参数结构，字段如下：
+
+| 字段 | 类型 | 描述 |
+| --- | --- | --- |
+| `header` | `CcuCfgHeader` | 版本头结构体，用户无需设置，构造Loop时自动初始化。 |
 | `addrOffset` | `uint64_t` | 每轮迭代，body内`Address`自动偏移的字节数，取值范围为0~4294967295。 |
 | `iterNum` | `uint64_t` | 迭代总次数，须大于0，取值范围为1~8191。 |
 
@@ -92,8 +134,14 @@ config-based构造使用的参数结构，字段如下：
 - `ccu::Loop`必须加入`ccu::LoopGroup`才能下发硬件循环指令（详见[功能说明](#功能说明)），不要单独使用。
 - 不同`ccu::LoopGroup`可复用同一个`ccu::Loop`对象，多个Group共享该Loop对应的指令与资源。
 - 同一`ccu::LoopGroup`内不可重复使用同一个`ccu::Loop`对象，否则会导致执行时发生资源冲突。
-- 通过var-based方式构造`ccu::Loop`时，需要保证`loopCfg`的值符合运行时预期，其中[12:0]位表示期望的循环次数（须大于0）；[44:13]位表示每次循环期望的地址偏移值；[52:45]位表示EngineID，该EngineID需要预留为0，框架自动分配EngineID。
-- 通过config-based方式构造`ccu::Loop`时，须保证`iterNum`大于0；通过var-based方式构造时，须保证`loopCfg[12:0]`大于0。
+- 通过单Variable（var-based，`loopCfg`）方式构造`ccu::Loop`时，需要保证`loopCfg`的值符合运行时预期，其中[12:0]位表示期望的循环次数（须大于0）；[44:13]位表示每次循环期望的地址偏移值；[52:45]位表示EngineID，该EngineID需要预留为0，框架自动分配EngineID。
+- 通过`CcuLoopConfig`（config-based）或`CcuLoopCfg`（cfg-based）方式构造`ccu::Loop`时，须保证`iterNum`大于0；通过单Variable（var-based，`loopCfg`）方式构造时，须保证`loopCfg[12:0]`大于0；通过双Variable（`iterNum`+`addrOffset`）方式构造时，须保证`iterNum[12:0]`大于0。
+
+<!-- npu="960" id9 -->
+- cfg-based（`CcuLoopCfg`）与双Variable var-based（`iterNum`+`addrOffset`）构造方式仅Ascend 960DT系列产品支持（见[产品支持情况](#产品支持情况)）。
+- 通过`CcuLoopCfg`（cfg-based）方式构造时，`iterNum`须大于0且取值范围为1~8191，`addrOffset`取值范围为0~4294967295。
+- 通过双Variable（`iterNum`+`addrOffset`）方式构造时，`iterNum[12:0]`须大于0；`addrOffset[31:0]`为有效位。
+<!-- end id9 -->
 
 ## 调用示例
 
@@ -118,8 +166,8 @@ CcuResult MyKernel(CcuKernelArg arg) {
     cfg.iterNum = 4;
     Loop l(cfg, body);   // 构造时body立即记录（但仅录制IR，未下发硬件循环指令）
 
-    // 关键：必须加入LoopGroup 才会真正下发循环指令
-    CcuLoopGroupConfig grpCfg{};   // 单Loop 场景全字段置0 即可
+    // 关键：必须加入LoopGroup才会真正下发循环指令
+    CcuLoopGroupConfig grpCfg{};   // 单Loop场景全字段置0即可
     LoopGroup g(grpCfg, /*maxLoopNum=*/1, {l});
 
     return CCU_SUCCESS;

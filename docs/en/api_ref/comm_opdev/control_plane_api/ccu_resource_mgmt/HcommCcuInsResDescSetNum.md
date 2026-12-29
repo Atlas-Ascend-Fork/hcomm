@@ -4,6 +4,9 @@
 
 ## Supported Products
 
+<!-- npu="960" id6 -->
+- Ascend 960DT products: Supported
+<!-- end id6 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT products: Supported
 <!-- end id1 -->

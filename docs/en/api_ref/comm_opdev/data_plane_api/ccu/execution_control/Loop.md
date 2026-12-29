@@ -4,6 +4,9 @@
 
 ## Supported Products
 
+<!-- npu="960" id6 -->
+- Ascend 960DT products: Supported
+<!-- end id6 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT products: Supported
 <!-- end id1 -->
@@ -37,11 +40,15 @@ namespace ccu {
 
 class Loop {
 public:
-    // Construction method 1: config-based (iteration parameters are known at registration).
+    // Construction method: config-based (iteration parameters are known at registration).
     Loop(const CcuLoopConfig &loopCfg, const Func &func);
+    // Construction method: cfg-based (iteration parameters are known at registration).
+    Loop(const CcuLoopCfg &loopCfg, const Func &func);
 
-    // Construction method 2: var-based (iteration parameters are determined by a variable at runtime).
+    // Construction method: var-based (iteration parameters are determined by a Variable at runtime).
     Loop(Variable &loopCfg, const Func &func);
+    // Construction method: var-based (iteration count and address offset are configurable).
+    Loop(Variable &iterNum, Variable &addrOffset, const Func &func);
 };
 
 } // namespace ccu
@@ -50,19 +57,44 @@ public:
 
 ## Parameters
 
-### Construction Method 1: config-based
+### Construction: config-based
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| loopCfg | Input | Loop configuration. The type is `CcuLoopConfig`. For the meaning of each field, see the following table. The iteration count and address offset are determined during kernel registration. |
-| func | Input | Loop body. The type is `ccu::Func`, which must be a `Func` with no input parameters (a lambda with no parameters). During construction, the body lambda is executed once immediately. |
+| `loopCfg` | Input | Loop configuration. The type is `CcuLoopConfig`. For the meaning of each field, see the following table. The iteration count and address offset are determined during kernel registration. |
+| `func` | Input | Loop body. The type is `ccu::Func`, which must be a `Func` with no input parameters (a lambda with no parameters). During construction, the body lambda is executed once immediately. |
 
-### Construction Method 2: var-based
+### Construction: cfg-based
+
+<!-- npu="950" id7 -->
+> [!NOTE] Note
+> Ascend 950PR&950DT products do not support this construction method.
+<!-- end id7 -->
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| loopCfg | Input | Loop configuration. The type is `ccu::Variable`. Parameters such as the iteration count are determined by the variable value at runtime. This parameter contains 64 bits, where [12:0] indicates the iteration count of the loop (must be greater than 0), [44:13] indicates the address offset used by data transfer instructions in each iteration of the loop, data address = value of the address register + [44:13] × iteration count, and [52:45] indicates **EngineID** used by the loop. The user must fill in 0, and the runtime framework fills in this value. |
-| func | Input | Same as construction method 1. |
+| `loopCfg` | Input | Loop configuration. The type is `CcuLoopCfg`. For the meaning of each field, see [CcuLoopCfg](#cculoopcfg). The iteration count and address offset are determined during kernel registration. |
+| `func` | Input | Loop body. The type is `ccu::Func`, which must be a `Func` with no input parameters (a lambda with no parameters). During construction, the body lambda is executed once immediately. |
+
+### Construction: var-based (iteration parameters determined by Variable at runtime)
+
+| Parameter | Input/Output | Description |
+| --- | --- | --- |
+| `loopCfg` | Input | Loop configuration. The type is `ccu::Variable`. Parameters such as the iteration count are determined by the variable value at runtime. This parameter contains 64 bits, where [12:0] indicates the iteration count of the loop (must be greater than 0), [44:13] indicates the address offset used by data transfer instructions in each iteration of the loop, data address = value of the address register + [44:13] × iteration count, and [52:45] indicates **EngineID** used by the loop. The user must fill in 0, and the runtime framework fills in this value. |
+| `func` | Input | Same as construction: config-based. |
+
+### Construction: var-based (iterations and offset configurable)
+
+<!-- npu="950" id8 -->
+> [!NOTE] Note
+> Ascend 950PR&950DT products do not support this construction method.
+<!-- end id8 -->
+
+| Parameter | Input/Output | Description |
+| --- | --- | --- |
+| `iterNum` | Input | Loop iteration count configuration, of the `ccu::Variable` type. This parameter contains 64 bits, where [12:0] are the valid bits (must be greater than 0). |
+| `addrOffset` | Input | Loop address offset configuration, of the `ccu::Variable` type. This parameter contains 64 bits, where [31:0] are the valid bits. |
+| `func` | Input | Loop body. The type is `ccu::Func`, which must be a `Func` with no input parameters (a lambda with no parameters). During construction, the body lambda is executed once immediately. |
 
 ### CcuLoopConfig
 
@@ -72,6 +104,16 @@ Fields in the parameter structure used by the config-based construction method a
 | --- | --- | --- |
 | `addrOffset` | `uint64_t` | Number of bytes by which `Address` in the body is automatically offset per iteration. The value range is 0 to 4294967295. |
 | `iterNum` | `uint64_t` | Total number of iterations. Must be greater than 0. The value range is 1 to 8191. |
+
+### CcuLoopCfg
+
+Fields in the parameter structure used by the cfg-based construction method are as follows:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `header` | `CcuCfgHeader` | Version header structure. Users do not need to set it; it is automatically initialized when the Loop is constructed. |
+| `addrOffset` | `uint64_t` | Number of bytes by which `Address` in the body is automatically offset per iteration. The value range is 0 to 4294967295. |
+| `iterNum` | `uint64_t` | Total number of iterations. Must be greater than 0, and the value range is 1 to 8191. |
 
 ## Exceptions
 
@@ -94,8 +136,14 @@ When `ccu::Loop` fails to be constructed, an exception is thrown (carrying the [
 - `ccu::Loop` must be added to `ccu::LoopGroup` before a hardware loop instruction can be delivered (for details, see [Description](#description)). Do not use it alone.
 - Different `ccu::LoopGroup` objects can reuse the same `ccu::Loop` object; multiple groups share the instructions and resources corresponding to that loop.
 - The same `ccu::Loop` object must not be used more than once in the same `ccu::LoopGroup`; otherwise, a resource conflict occurs at execution time.
-- When constructing `ccu::Loop` in the var-based manner, ensure that the value of `loopCfg` meets the runtime expectation, where bits [12:0] indicate the expected number of iterations (must be greater than 0), bits [44:13] indicate the expected address offset per iteration, and bits [52:45] indicate the **EngineID**. This **EngineID** must be reserved as 0 and the framework automatically assigns the **EngineID**.
-- When constructing `ccu::Loop` in the config-based manner, ensure that `iterNum` is greater than 0; when constructing it in the var-based manner, ensure that `loopCfg[12:0]` is greater than 0.
+- When constructing `ccu::Loop` in the single-Variable (var-based, `loopCfg`) manner, ensure that the value of `loopCfg` meets the runtime expectation, where bits [12:0] indicate the expected number of iterations (must be greater than 0), bits [44:13] indicate the expected address offset per iteration, and bits [52:45] indicate the **EngineID**. This **EngineID** must be reserved as 0 and the framework automatically assigns the **EngineID**.
+- When constructing `ccu::Loop` with `CcuLoopConfig` (config-based) or `CcuLoopCfg` (cfg-based), ensure that `iterNum` is greater than 0; when constructing it in the single-Variable (var-based, `loopCfg`) manner, ensure that `loopCfg[12:0]` is greater than 0; when constructing it in the dual-Variable (`iterNum` + `addrOffset`) manner, ensure that `iterNum[12:0]` is greater than 0.
+
+<!-- npu="960" id9 -->
+- The cfg-based (`CcuLoopCfg`) and dual-Variable var-based (`iterNum` + `addrOffset`) construction methods are supported only on Ascend 960DT products (see [Supported Products](#supported-products)).
+- When constructing `ccu::Loop` with `CcuLoopCfg` (cfg-based), `iterNum` must be greater than 0 with a value range of 1 to 8191, and `addrOffset` ranges from 0 to 4294967295.
+- When constructing `ccu::Loop` in the dual-Variable (`iterNum` + `addrOffset`) manner, `iterNum[12:0]` must be greater than 0, and `addrOffset[31:0]` are the valid bits.
+<!-- end id9 -->
 
 ## Example
 

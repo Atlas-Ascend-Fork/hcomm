@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id6 -->
+- Ascend 960DT系列产品：支持
+<!-- end id6 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -55,6 +58,11 @@ CcuResult HcommCcuQueryRemainResDesc(HcommCcuResDescHandle resDesc)
 - 调用方须保证查询期间不并发修改或销毁`resDesc`。
 - 查询结果覆盖描述符中已有的资源数量。如需保留原始设置值，调用方应在调用前自行备份。
 - 本接口只能在主机侧调用，不能在Kernel函数体内调用。
+
+<!-- npu="960" id7 -->
+> [!NOTE]说明
+> 针对Ascend 960DT系列产品，由于地址改为由标量寄存器（Variable）承载，故查询到Address的剩余资源量为0，使用动态资源申请接口后消耗的Address资源也为0。并且，对于用户主动申请静态数量资源的场景，因为Ascend 960DT系列产品与之前代际产品相比，指令翻译时资源消耗有不同，无法完全保证兼容，用户需要感知资源消耗差异。
+<!-- end id7 -->
 
 ## 依赖关系
 

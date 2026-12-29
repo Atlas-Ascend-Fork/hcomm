@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id6 -->
+- Ascend 960DT系列产品：支持
+<!-- end id6 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -43,7 +46,7 @@ CCU_IF(condExpr) {
 
 | 参数名 | 描述 |
 | --- | --- |
-| condExpr | 条件表达式，类型为`hcomm::ccu::CondExpr`。通过`ccu::Variable`的`operator==(uint64_t)`或`operator!=(uint64_t)`产生，例如`v == 0`或`v != limit`。条件在运行期由CCU硬件计算。 |
+| condExpr | 条件表达式，类型为`hcomm::ccu::CondExpr`。支持`==`、`!=`、`<`、`<=`、`>`、`>=`六种比较运算符：Ascend 960DT系列产品中，六种运算符均支持与立即数比较，且均支持与Variable（右值）比较；Ascend 950PR&950DT系列产品仅支持`==`和`!=`，且仅支持与立即数比较。条件在运行期由CCU硬件计算。 |
 
 ## 返回值
 
@@ -54,11 +57,11 @@ CCU_IF(condExpr) {
 ## 约束说明
 
 - `CCU_IF（condExpr）`后必须紧跟{}包裹的then代码块
-- 针对Ascend 950PR&950DT系列产品，`CCU_IF`当前的`condExpr`只支持==和!=两种判断模式
+- 针对Ascend 950PR&950DT系列产品，`CCU_IF`的`condExpr`只支持`==`和`!=`两种判断模式，且仅支持与立即数比较。
 - `CCU_IF`可以单独使用（无`CCU_ELSE`），也可以配合`CCU_ELSE`使用，两种写法均合法。
 - 支持嵌套：`CCU_IF`内部可以再嵌套`CCU_IF`。
 - `CCU_IF`不可在硬件Loop（`ccu::Loop`）的body lambda内部使用——硬件Loop body内不支持软件分支；否则该调用会被拦截，并在Loop body退出阶段抛出携带`CCU_E_INTERNAL`的异常（经kernel注册入口统一捕获后，注册接口返回`CCU_E_INTERNAL`）。
-- `condExpr`中比较的立即数（`imm`）必须为`uint64_t`类型，Variable与Variable之间的比较不支持直接用于`CCU_IF`。
+- Ascend 950PR&950DT系列产品不支持Variable与Variable之间的比较；Ascend 960DT系列产品支持与Variable（右值）比较。
 
 ### 为什么`CCU_IF`与`CCU_ELSE`之间不能插入其他调用
 

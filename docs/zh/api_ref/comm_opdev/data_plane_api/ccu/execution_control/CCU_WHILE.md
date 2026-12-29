@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id6 -->
+- Ascend 960DT系列产品：支持
+<!-- end id6 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -45,7 +48,7 @@ CCU_DO {
 
 | 参数名 | 描述 |
 | --- | --- |
-| condExpr | 条件表达式，类型为`hcomm::ccu::CondExpr`。通过`ccu::Variable`的`operator==(uint64_t)`或`operator!=(uint64_t)`产生。条件在运行期由CCU硬件计算。 |
+| condExpr | 条件表达式，类型为`hcomm::ccu::CondExpr`。支持`==`、`!=`、`<`、`<=`、`>`、`>=`六种比较运算符：Ascend 960DT系列产品中，六种运算符均支持与立即数比较，且均支持与Variable（右值）比较；Ascend 950PR&950DT系列产品仅支持`==`和`!=`，且仅支持与立即数比较。条件在运行期由CCU硬件计算。 |
 
 `CondExpr`的定义与生成方式请参见[CCU_IF](CCU_IF.md#参数说明)。
 
@@ -58,8 +61,8 @@ CCU_DO {
 ## 约束说明
 
 - `CCU_WHILE（condExpr）`后必须紧跟{}包裹的循环代码块。
-- 针对Ascend 950PR&950DT系列产品，`CCU_WHILE`当前的`condExpr`只支持==和!=两种判断模式。
-- `condExpr`中比较的立即数（`imm`）必须为`uint64_t`类型。
+- 针对Ascend 950PR&950DT系列产品，`CCU_WHILE`的`condExpr`只支持`==`和`!=`两种判断模式，且仅支持与立即数比较。
+- Ascend 950PR&950DT系列产品不支持Variable与Variable之间的比较；Ascend 960DT系列产品支持与Variable（右值）比较。
 - 作为独立while循环使用时，`CCU_WHILE`可以嵌套，内层`CCU_WHILE`可在外层`CCU_WHILE`的body内使用。
 - `CCU_WHILE`（独立while）可以与`CCU_IF`组合嵌套。
 - `CCU_WHILE`（无论哪种语义）不可在`ccu::Loop`的body lambda内部使用；硬件Loop body内不支持软件分支/循环，否则该调用会被拦截，并在Loop body退出阶段抛出携带`CCU_E_INTERNAL`的异常（经kernel注册入口统一捕获后，注册接口返回`CCU_E_INTERNAL`）。

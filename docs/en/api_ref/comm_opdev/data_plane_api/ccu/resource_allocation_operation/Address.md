@@ -4,6 +4,9 @@
 
 ## Supported Products
 
+<!-- npu="960" id6 -->
+- Ascend 960DT products: Supported
+<!-- end id6 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT products: Supported
 <!-- end id1 -->
@@ -48,6 +51,7 @@ public:
     void operator+=(const Address& other) const;               // Add Address to Address in place.
     /* Internal expression object. */ operator+(const Address& that) const;    // Address + Address.
     /* Internal expression object. */ operator+(const Variable& var) const;    // Address + Variable.
+    /*internal expression object*/ operator+(const uint16_t imm) const;    // Address+imm
     CcuAddressHandle handle{0};                                 // Virtual handle.
 };
 // Variable + Address (commutative, global function).
@@ -55,6 +59,11 @@ public:
 } // namespace ccu
 } // namespace hcomm
 ```
+
+<!-- npu="960" id7 -->
+> [!NOTE] Note
+> operator+(const uint16_t imm) const is only supported on Ascend 960DT products.
+<!-- end id7 -->
 
 ## Constructor Description
 
@@ -82,6 +91,7 @@ If construction fails, an exception is thrown (carrying the [CcuResult](../../..
 | Expression Syntax | Hardware Semantics |
 | --- | --- |
 | `r = a + b;` (`a`/`b` are both `Address`) | `GSA_r ← GSA_a + GSA_b`. |
+| `r = a + imm;` (a is Address, imm is immediate) | `r ← a + imm`. |
 | `r = addr + var;` / `r = var + addr;` | `GSA_r ← GSA_addr + XN_var`. The two forms have the same semantics (commutative law). |
 | `addr += var;` (`var` is `Variable`) | `GSA_addr ← GSA_addr + XN_var` (in-place operation, saving one instruction compared with `addr = addr + var`). |
 | `addr += other;` (`other` is `Address`) | `GSA_addr ← GSA_addr + GSA_other`. |
@@ -95,7 +105,12 @@ If construction fails, an exception is thrown (carrying the [CcuResult](../../..
 - The destructor does not release hardware resources. Do not save or compare the `handle` value outside the kernel; the handle becomes invalid once translation is complete.
 - `Address` cannot be assigned to `Variable`, that is, the `Variable = Address` operation is not provided.
 - Currently, only addition is supported. Subtraction, multiplication, and division are not supported.
-- An immediate cannot directly participate in arithmetic (`addr + 0x100` is invalid). You must first assign the offset to a variable before using it in an operation.
+<!-- npu="950" id9 -->
+- Ascend 950PR&950DT products do not support addition of an Address and an immediate, i.e., `r = a + imm;` is not supported (`addr + 0x100` is invalid). An immediate cannot directly participate in arithmetic; you must first assign the offset to a Variable before using it in an operation.
+<!-- end id9 -->
+<!-- npu="960" id10 -->
+- Ascend 960DT products support addition between an Address and an immediate (`r = a + imm;`). Arithmetic is still limited to addition; subtraction, multiplication, and division are not supported.
+<!-- end id10 -->
 - The C++ constructor only allocates a virtual handle and always succeeds without throwing an exception. When `GSA` physical resources are insufficient, `HcommCcuKernelRegister` returns `CCU_E_UNAVAIL` during the registration phase instead of throwing an exception at construction time.
 
 ## Example

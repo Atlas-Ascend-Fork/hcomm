@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id6 -->
+- Ascend 960DT系列产品：支持
+<!-- end id6 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -41,10 +44,46 @@ public:
     explicit Variable(CcuVariableHandle varHandle, uint32_t index = 0);
     void operator=(uint64_t immediate) const;                    // 赋立即数
     void operator=(const Variable& other) const;                 // Variable间赋值
+    void operator=(Variable&& other);                            // 移动赋值
+    void operator=(CcuArithmeticOperator<Variable, Variable> op) const;  // 表达式赋值（被`r = a + b`消费）
     void operator+=(const Variable& other) const;               // 就地加法
     /*内部表达式对象*/ operator+(const Variable& that) const;    // 加法（表达式模板）
     CondExpr operator==(uint64_t immediate);                     // 产出CondExpr
     CondExpr operator!=(uint64_t immediate);                     // 产出CondExpr
+    // ---- 以下运算符仅Ascend 960DT系列产品支持 ----
+    void operator=(CcuArithmeticOperator<Variable, uint16_t> op) const;  // 表达式赋值（算术·立即数）
+    void operator=(CcuLogicOperator<Variable, Variable> op) const;       // 表达式赋值（逻辑）
+    void operator=(CcuLogicUnaryOperator<Variable> op) const;            // 表达式赋值（逻辑·取反）
+    void operator=(CcuShiftOperator<Variable, Variable> op) const;       // 表达式赋值（移位）
+    /*内部表达式对象*/ operator+(const uint16_t imm) const;       // 加法（立即数）
+    /*内部表达式对象*/ operator-(const Variable& that) const;    // 减法（表达式模板）
+    /*内部表达式对象*/ operator-(const uint16_t imm) const;       // 减法（立即数）
+    /*内部表达式对象*/ operator*(const Variable& that) const;    // 乘法（表达式模板）
+    /*内部表达式对象*/ operator*(const uint16_t imm) const;       // 乘法（立即数）
+    /*内部表达式对象*/ operator&(const Variable& that) const;    // 按位与
+    /*内部表达式对象*/ operator|(const Variable& that) const;    // 按位或
+    /*内部表达式对象*/ operator^(const Variable& that) const;    // 按位异或
+    /*内部表达式对象*/ operator~() const;                        // 按位取反
+    /*内部表达式对象*/ operator<<(const Variable& that) const;   // 左移
+    /*内部表达式对象*/ operator>>(const Variable& that) const;   // 右移
+    void operator+=(const uint16_t imm) const;                    // 就地加法（立即数）
+    void operator-=(const Variable& other) const;                // 就地减法
+    void operator-=(const uint16_t imm) const;                    // 就地减法（立即数）
+    void operator*=(const Variable& other) const;                // 就地乘法
+    void operator*=(const uint16_t imm) const;                    // 就地乘法（立即数）
+    void operator&=(const Variable& other) const;                // 就地按位与
+    void operator|=(const Variable& other) const;                // 就地按位或
+    void operator^=(const Variable& other) const;                // 就地按位异或
+    void operator<<=(const Variable& other) const;               // 就地左移
+    void operator>>=(const Variable& other) const;               // 就地右移
+    CondExpr operator<(uint64_t immediate);                      // 产出CondExpr（小于）
+    CondExpr operator<=(uint64_t immediate);                     // 产出CondExpr（小于等于）
+    CondExpr operator>(uint64_t immediate);                      // 产出CondExpr（大于）
+    CondExpr operator>=(uint64_t immediate);                     // 产出CondExpr（大于等于）
+    CondExpr operator<(const Variable& varB);                    // 产出CondExpr（与Variable右值比较，小于）
+    CondExpr operator<=(const Variable& varB);                   // 产出CondExpr（与Variable右值比较，小于等于）
+    CondExpr operator>(const Variable& varB);                    // 产出CondExpr（与Variable右值比较，大于）
+    CondExpr operator>=(const Variable& varB);                   // 产出CondExpr（与Variable右值比较，大于等于）
     CcuVariableHandle handle{0};                                 // 虚拟句柄
 };
 } // namespace ccu
@@ -84,6 +123,18 @@ public:
 | --- | --- |
 | `r = a + b;` | `r ← a + b`（单条双源加法指令）。`operator+`返回表达式模板对象，被`operator=`消费时生成一条device加法，不产生临时Variable。 |
 | `r += b;` | `r ← r + b`。与`r = r + b`语义相同，无临时对象。 |
+<!-- npu="960" id11 -->
+| `r = a - b;` | `r ← a - b`（单条双源减法指令，仅Ascend 960DT系列产品支持）。 |
+| `r = a * b;` | `r ← a * b`（单条双源乘法指令，仅Ascend 960DT系列产品支持）。 |
+| `r -= b;` | `r ← r - b`（仅Ascend 960DT系列产品支持）。 |
+| `r *= b;` | `r ← r * b`（仅Ascend 960DT系列产品支持）。 |
+| `r = a & b;` | `r ← a & b`（按位与，仅Ascend 960DT系列产品支持）。 |
+| `r = a \| b;` | `r ← a \| b`（按位或，仅Ascend 960DT系列产品支持）。 |
+| `r = a ^ b;` | `r ← a ^ b`（按位异或，仅Ascend 960DT系列产品支持）。 |
+| `r = ~a;` | `r ← ~a`（按位取反，仅Ascend 960DT系列产品支持）。 |
+| `r = a << b;` | `r ← a << b`（左移，仅Ascend 960DT系列产品支持）。 |
+| `r = a >> b;` | `r ← a >> b`（右移，仅Ascend 960DT系列产品支持）。 |
+<!-- end id11 -->
 
 > [!CAUTION]注意
 > `r = a + b`使用表达式模板（内部类型）以避免产生临时Variable占用额外标量寄存器。不要把`a + b`的结果存入普通C++变量，否则不会生成对应的device操作。
@@ -94,6 +145,16 @@ public:
 | --- | --- | --- |
 | `n == imm` | `CondExpr` | 产出条件表达式对象，不产生任何device操作，专供`CCU_IF`/`CCU_WHILE`/`CCU_DO...CCU_WHILE()`宏消费。 |
 | `n != imm` | `CondExpr` | 同上。 |
+<!-- npu="960" id14 -->
+| `n < imm` | `CondExpr` | 小于比较（仅Ascend 960DT系列产品支持）。 |
+| `n <= imm` | `CondExpr` | 小于等于比较（仅Ascend 960DT系列产品支持）。 |
+| `n > imm` | `CondExpr` | 大于比较（仅Ascend 960DT系列产品支持）。 |
+| `n >= imm` | `CondExpr` | 大于等于比较（仅Ascend 960DT系列产品支持）。 |
+| `n < var` | `CondExpr` | 与Variable右值比较（小于，仅Ascend 960DT系列产品支持）。 |
+| `n <= var` | `CondExpr` | 与Variable右值比较（小于等于，仅Ascend 960DT系列产品支持）。 |
+| `n > var` | `CondExpr` | 与Variable右值比较（大于，仅Ascend 960DT系列产品支持）。 |
+| `n >= var` | `CondExpr` | 与Variable右值比较（大于等于，仅Ascend 960DT系列产品支持）。 |
+<!-- end id14 -->
 
 > [!CAUTION]注意
 > `CondExpr`只能被控制流宏消费，不能用作普通C++布尔表达式（如`if (n == 0)`）。塞入普通`if`不会产生任何CCU控制流，表达式被直接丢弃。
@@ -102,8 +163,13 @@ public:
 
 - 只能在kernel注册阶段构造Variable。
 - 析构不释放硬件资源，不应在kernel之外保存或比较`handle`值，翻译完成后句柄即失效。
+<!-- npu="950" id9 -->
 - 当前仅支持加法运算，不支持减法、乘法、除法。
 - 立即数不可直接参与算术（`v + 1`不合法），须先赋给一个Variable（`one = 1;`）后再参与运算（`v = v + one;`）。
+<!-- end id9 -->
+<!-- npu="960" id10 -->
+- Ascend 960DT系列产品：支持减法、乘法、与、或、异或、非及移位等运算，也支持立即数参与算术运算（如`v = v + 1`），详见上文[算术运算符](#算术运算符)与[条件运算符](#条件运算符)说明。
+<!-- end id10 -->
 - 默认构造仅申请虚拟句柄（不消耗物理标量寄存器），**在kernel注册阶段内构造恒成功**；若在注册阶段之外构造（不在`HcommCcuKernelRegister`调用的kernel函数体内），底层`CcuVariableAlloc`找不到当前kernel，会抛出携带`CCU_E_PTR`的`CcuException`。标量寄存器物理资源不足由`HcommCcuKernelRegister`阶段返回`CCU_E_UNAVAIL`，不在构造时触发。
 - 预约句柄构造`Variable v(varHandle, index);`同样只能在kernel注册阶段调用，会校验预约句柄与`index`，参数不合法时抛出异常，不再保证恒成功。
 
