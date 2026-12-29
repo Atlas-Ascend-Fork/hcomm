@@ -16,8 +16,10 @@
 
 // 多个通信域能并发跑通信算子，一个通信域只绑定一个dispatch_ctx线程变量
 // 若不用通信域绑定线程变量，需要创建默认dispatch_ctx
-static std::unordered_map<std::string, DispatcherCtxPtr> g_ctx;
-std::mutex g_mtx; // 考虑已有的universal_map，或读写锁
+// 进程退出期仍可能有 device 侧线程/通道析构进入本文件（残留实例由静态 threads_ 析构触发）
+static std::unordered_map<std::string, DispatcherCtxPtr>& g_ctx
+    = *new std::unordered_map<std::string, DispatcherCtxPtr>();
+std::mutex& g_mtx = *new std::mutex();
 thread_local DispatcherCtxPtr gDispatcherCtx = nullptr;
 
 bool FindDispatcherByCommId(DispatcherCtxPtr* ctx, const char* commId)
@@ -126,7 +128,7 @@ bool DeleteCommIdByDispatcherCtx(DispatcherCtxPtr ctx)
 // 不分成两个接口，防止重复释放
 HcclResult DestroyDispatcherCtx(DispatcherCtxPtr ctx, const char* commId)
 {
-    static std::mutex deleteMutex_;
+    static std::mutex& deleteMutex_ = *new std::mutex();
     const std::lock_guard<std::mutex> lock(deleteMutex_);
     CHK_PTR_NULL(commId);
     CHK_PTR_NULL(ctx);

@@ -30,7 +30,7 @@ bool UbConnLiteMgr::IsExist(const std::string& key) { return ubConnLiteMap.find(
 
 UbConnLiteMgr& UbConnLiteMgr::GetInstance()
 {
-    static UbConnLiteMgr ubConnLiteMgr;
+    static UbConnLiteMgr& ubConnLiteMgr = *new UbConnLiteMgr();
     return ubConnLiteMgr;
 }
 
