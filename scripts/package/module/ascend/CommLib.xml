@@ -45,6 +45,7 @@
     <file_info value="include" copy_type="source" src_path="hcomm/include" dst_path="$(TARGET_ENV)/include/hcomm" install_path="$(TARGET_ENV)/include/hcomm" install_type="devel" install_mod="440">
         <file value="hcomm_primitives.h" install_softlink="$(TARGET_ENV)/include/hccl/hcomm_primitives.h"/>
         <file value="hcomm_res_defs.h" install_softlink="$(TARGET_ENV)/include/hccl/hcomm_res_defs.h"/>
+        <file value="hcomm_result.h" install_softlink="$(TARGET_ENV)/include/hccl/hcomm_result.h"/>
         <file value="hcomm_res.h"/>
         <file value="hcomm_team_defs.h" install_softlink="$(TARGET_ENV)/include/hccl/hcomm_team_defs.h"/>
         <file value="hcomm_channel.h" install_softlink="$(TARGET_ENV)/include/hccl/hcomm_channel.h"/>

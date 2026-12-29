@@ -22,6 +22,7 @@ set(src_list
     opbase_adpt.cc
     dev_type_utils.cc
     process_exit_flag.cc
+    hcomm_result.cc
 )
 
 if(TARGET hcomm_base_obj)

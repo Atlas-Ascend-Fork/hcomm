@@ -47,6 +47,7 @@ You need to include the required files based on the HCOMM APIs you actually use.
 | hcomm/hcomm_primitives.h | Used to define basic primitive types such as channel/thread handles and reduction operators, and provides data movement and synchronization primitives. | libhcomm.so |
 | hcomm/hcomm_res.h | Used to define C APIs for basic resource management such as endpoint/memory registration/thread. | libhcomm.so |
 | hcomm/hcomm_res_defs.h | Used to define HCOMM ABI version, handles, and resource description structures. | libhcomm.so |
+| hcomm/hcomm_result.h | Used to define the HCOMM return type HcommResult and error code enum HcommResultDef, and provides the error code-to-string API HcommGetErrorString. | libhcomm.so |
 | hcomm/hcomm_channel.h | Used to define HCOMM channel description, channel creation/destruction, channel configuration, and other channel management C APIs and types. | libhcomm.so |
 | hcomm/ccu/ccu_primitives.hpp | CCU primitive aggregation header, containing type aliases and resource creation entry points. | libhcomm.so |
 | hcomm/ccu/ccu_launch.h | Used to define C APIs for CCU kernel registration and launch (weak symbols). | libhcomm.so |

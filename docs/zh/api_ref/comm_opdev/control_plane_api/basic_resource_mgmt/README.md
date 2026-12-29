@@ -34,3 +34,4 @@
 - [HcommExceptionRegisterCallback](HcommExceptionRegisterCallback.md)
 - [HcommExceptionUnregisterCallback](HcommExceptionUnregisterCallback.md)
 - [HcommExceptionInfoInit](HcommExceptionInfoInit.md)
+- [HcommGetErrorString](HcommGetErrorString.md)

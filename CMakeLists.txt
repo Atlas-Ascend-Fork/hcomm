@@ -197,6 +197,7 @@ elseif(BUILD_OPEN_PROJECT)
     install(FILES
         include/hcomm_res.h
         include/hcomm_res_defs.h
+        include/hcomm_result.h
         include/hcomm_channel.h
         include/hcomm_team_defs.h
         include/hcomm_exception.h

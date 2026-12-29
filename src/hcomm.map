@@ -387,6 +387,7 @@ global:
     HcommExceptionUnregisterCallback;
     HcommFenceOnThread;
     HcommFlush;
+    HcommGetErrorString;
     HcommGetProfilingSysCycleTime;
     HcommLocalCopyOnThread;
     HcommLocalReduceOnThread;

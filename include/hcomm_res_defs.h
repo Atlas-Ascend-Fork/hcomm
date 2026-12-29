@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include <arpa/inet.h>
+#include "hcomm_result.h"
 #include "securec.h"
 
 #ifdef __cplusplus
@@ -23,18 +24,6 @@ extern "C" {
 
 // 用宏而非 static const：该值被用作数组维，C 下需要整型常量表达式（static const 非编译期常量）。
 #define COMM_ADDR_EID_LEN 16U
-
-typedef int32_t HcommResult;
-
-typedef enum {
-    HCOMM_SUCCESS = 0,       /**< success */
-    HCOMM_E_PARA = 1,        /**< parameter error */
-    HCOMM_E_PTR = 2,         /**< empty pointer */
-    HCOMM_E_MEMORY = 3,      /**< memory error */
-    HCOMM_E_INTERNAL = 4,    /**< internal error */
-    HCOMM_E_NOT_SUPPORT = 5, /**< not support feature */
-    HCOMM_E_NOT_FOUND = 6    /**< not found specific resource */
-} HcommResultDef;
 
 /* 网络设备句柄 */
 typedef void* EndpointHandle;

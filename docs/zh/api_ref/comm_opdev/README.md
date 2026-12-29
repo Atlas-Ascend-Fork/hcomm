@@ -149,6 +149,7 @@
     - [HcommExceptionRegisterCallback](./control_plane_api/basic_resource_mgmt/HcommExceptionRegisterCallback.md)
     - [HcommExceptionUnregisterCallback](./control_plane_api/basic_resource_mgmt/HcommExceptionUnregisterCallback.md)
     - [HcommExceptionInfoInit](./control_plane_api/basic_resource_mgmt/HcommExceptionInfoInit.md)
+    - [HcommGetErrorString](./control_plane_api/basic_resource_mgmt/HcommGetErrorString.md)
   - [CCU 资源管理](./control_plane_api/ccu_resource_mgmt/index.md)
     - [简介](./control_plane_api/ccu_resource_mgmt/README.md)
     - [资源描述符](./control_plane_api/ccu_resource_mgmt/_dump_node_ccuResDesc.md)

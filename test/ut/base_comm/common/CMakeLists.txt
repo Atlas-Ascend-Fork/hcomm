@@ -12,6 +12,7 @@ set(hccl_ut_base_comm_common_list
     main.cc
     ut_opbase_adpt.cc
     ut_dev_type_utils.cc
+    ut_hcomm_error_string.cc
 )
 
 add_executable(hccl_ut_base_comm_common ${hccl_ut_base_comm_common_list})
