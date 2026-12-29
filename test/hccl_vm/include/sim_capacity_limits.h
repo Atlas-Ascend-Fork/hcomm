@@ -260,6 +260,24 @@ static_assert(
 // 全连接场景下单 rank 的对端 jetty 数超过 4096 时由 TryReserveAicpuJettyHwId 在运行期
 // 稳定返回 false（耗尽不回绕），调用方须按建链失败处理，不再由编译期断言代管。
 
+// ==================== UB WQE 环（jetty SQ）深度合同 ====================
+// 生产者合同（hcomm ub_conn_lite.cc / dev_ub_connection.cc）：
+//   - sqDepth 为 WQE 单位（默认 8192，2 的幂）；环深 = sqDepth×4 WQEBB（64B 槽），
+//     落 RaJetty.sqDepth；0（旧行/未设置）由解析侧回落默认值。
+//   - pi 为 u16 自由递增（模 65536），按 WQEBB 计：普通 WQE +1、WRITE_WITH_NOTIFY +2；
+//     槽位 = pi % 环深；notify 起始槽 = 环深-1 时跨环尾（前 64B 尾槽、后 32B 槽 0）。
+//   - 每门铃批恰一个 cqe=1（批末 WQE），piValue1 = 批后 pi。
+constexpr uint32_t HCCL_VM_UB_WQEBB_BYTES = 64;
+constexpr uint32_t HCCL_VM_UB_WQEBB_PER_WQE = 4;
+constexpr uint32_t HCCL_VM_UB_SQ_DEPTH_WQE_DEFAULT = 8192;
+constexpr uint32_t HCCL_VM_UB_SQ_DEPTH_WQEBB_DEFAULT = HCCL_VM_UB_SQ_DEPTH_WQE_DEFAULT * HCCL_VM_UB_WQEBB_PER_WQE;
+constexpr uint64_t HCCL_VM_UB_SQ_BUF_BYTES_DEFAULT
+    = static_cast<uint64_t>(HCCL_VM_UB_SQ_DEPTH_WQEBB_DEFAULT) * HCCL_VM_UB_WQEBB_BYTES; // 2MB
+constexpr uint32_t HCCL_VM_UB_PI_MOD = 65536;                                            // u16 pi 自然回绕模
+static_assert(
+    HCCL_VM_UB_PI_MOD % HCCL_VM_UB_SQ_DEPTH_WQEBB_DEFAULT == 0,
+    "u16 pi wrap must align with ring laps (slot = pi % depth stays consistent across 65536->0)");
+
 // 把最大合法 deviceKey 摆到它的字段起点（bit 25），结果仍低于事件 id tag 区（bit 60 起的 0xD 段）⇒ 任何合法三段 id 的顶
 // 4 位恒为 0 ⇒ 三段 id 与 0xD/0xE 事件 id 两个 64 位空间永不撞值
 static_assert(

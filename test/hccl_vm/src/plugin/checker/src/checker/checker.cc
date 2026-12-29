@@ -140,6 +140,9 @@ namespace {
             }
             translateTimer.SetStatus("success");
         }
+        // [A1] 翻译完成后 task_meta 不再被读取（唯一消费者即上方翻译器），立即释放
+        // 底层存储降低常驻内存；StorageManager 其余成员供后续检查阶段继续使用。
+        storage.ReleaseTaskMetaData();
 
         HcclResult ret = HCCL_SUCCESS;
         auto translatedNodes = taskMetaTranslatorV3.TakeNodes();
@@ -253,10 +256,6 @@ namespace {
                 return "MODEL_EXEC_START";
             case TaskGraphGeneratorV3::TaskType::MODEL_EXEC_START_SUB:
                 return "MODEL_EXEC_START_SUB";
-            case TaskGraphGeneratorV3::TaskType::MODEL_EXEC_END_SUB:
-                return "MODEL_EXEC_END_SUB";
-            case TaskGraphGeneratorV3::TaskType::MODEL_EXEC_END:
-                return "MODEL_EXEC_END";
             default:
                 return "INVALID";
         }

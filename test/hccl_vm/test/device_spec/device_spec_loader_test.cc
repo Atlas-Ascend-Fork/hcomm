@@ -95,6 +95,7 @@ TEST(DeviceSpecLoader, ParseAscend960Ok)
 
     EXPECT_EQ(spec.specVersion, 1U);
     EXPECT_EQ(spec.name, "ascend960");
+    EXPECT_EQ(spec.deviceRes.eventNum, 65535U);
     EXPECT_EQ(spec.ccuVersion, CcuVersion::CCU_V2);
     EXPECT_EQ(spec.dieNum, 2U);
     EXPECT_TRUE(spec.socVersion.empty());

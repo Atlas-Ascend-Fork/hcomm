@@ -12,14 +12,25 @@
 #define HCCL_TASK_THREAD_H
 
 #include <functional>
+#include <map>
+#include <tuple>
 #include <thread>
 #include <vector>
 
 #include "sim_common_defs.h"
 
 namespace VirtualRunTime {
+// 与 Checker 的 TaskModelExec::Key() 一致，同一设备、模型、执行序号只能有一个待消费的 START。
+using ModelStartKey = std::tuple<uint32_t, uint64_t, uint32_t>;
+struct ModelStartStreams {
+    uint64_t trigger;
+    uint64_t execution;
+};
+using PendingModelStarts = std::map<ModelStartKey, ModelStartStreams>;
+
 HcclSim::HcclVmResult TaskMemcpy(const HcclTaskMetaData& task);
 HcclSim::HcclVmResult TaskReduce(const HcclTaskMetaData& task);
+HcclSim::HcclVmResult TaskModelStart(const HcclTaskMetaData& task, PendingModelStarts& pendingStarts);
 HcclSim::HcclVmResult TaskNotifyRecord(const HcclTaskMetaData& task);
 HcclSim::HcclVmResult TaskNotifyWait(const HcclTaskMetaData& task);
 HcclSim::HcclVmResult TaskCcuGraph(const HcclTaskMetaData& task);

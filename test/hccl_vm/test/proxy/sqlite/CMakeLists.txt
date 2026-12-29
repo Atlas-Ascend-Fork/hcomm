@@ -19,6 +19,11 @@
 add_executable(test_aclrt_memory_stub aclrt_memory_stub_test.cc)
 target_sources(test_aclrt_memory_stub PRIVATE
     ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_memory_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/runtime_model_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_stream_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_runtime_config.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level3/ascend_hal_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/resource_limit_manager.cc
     ${CMAKE_SOURCE_DIR}/src/proxy/common/hccl_proxy_common.cc
     ${CMAKE_SOURCE_DIR}/src/common/sim_sub_process_manager.cc
     ${CMAKE_SOURCE_DIR}/src/common/sim_pipe_io.cc
@@ -43,6 +48,10 @@ target_sources(test_ascend_hal_proxy_stub PRIVATE
     ${CMAKE_SOURCE_DIR}/src/proxy/level3/ascend_hal_stub.cc
     ${CMAKE_SOURCE_DIR}/src/proxy/common/hccl_proxy_common.cc
     ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_memory_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/runtime_model_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_stream_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_runtime_config.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/resource_limit_manager.cc
     ${CMAKE_SOURCE_DIR}/src/runtime_state/db_sim_runner_common.cc
     ${CMAKE_SOURCE_DIR}/src/common/sim_sub_process_manager.cc
     ${CMAKE_SOURCE_DIR}/src/common/sim_pipe_io.cc
@@ -57,7 +66,14 @@ add_executable(test_ctrl_base_resource_stub ctrl_base_resource_stub_test.cc)
 target_sources(test_ctrl_base_resource_stub PRIVATE
     ${CMAKE_SOURCE_DIR}/src/proxy/level1/ctrl_base_resource_stub.cc
     ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_stream_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/runtime_model_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_runtime_config.cc
     ${CMAKE_SOURCE_DIR}/src/proxy/level2/resource_limit_manager.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level3/ascend_hal_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/common/hccl_proxy_common.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_memory_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/common/sim_sub_process_manager.cc
+    ${CMAKE_SOURCE_DIR}/src/common/sim_pipe_io.cc
 )
 set_target_properties(test_ctrl_base_resource_stub PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/bin"
@@ -78,8 +94,11 @@ target_sources(test_ctrl_comm_resource_stub PRIVATE
     ${CMAKE_SOURCE_DIR}/src/proxy/level1/level1_proxy_common.cc
     ${CMAKE_SOURCE_DIR}/src/proxy/common/hccl_proxy_common.cc
     ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_stream_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_runtime_config.cc
     ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_memory_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/runtime_model_stub.cc
     ${CMAKE_SOURCE_DIR}/src/proxy/level2/resource_limit_manager.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level3/ascend_hal_stub.cc
     ${CMAKE_SOURCE_DIR}/src/common/sim_sub_process_manager.cc
     ${CMAKE_SOURCE_DIR}/src/common/sim_pipe_io.cc
 )
@@ -102,6 +121,13 @@ target_link_libraries(test_ctrl_comm_resource_stub PRIVATE
 add_executable(test_aclrt_device_stub aclrt_device_stub_test.cc)
 target_sources(test_aclrt_device_stub PRIVATE
     ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_device_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_context_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/runtime_model_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_stream_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_runtime_config.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level3/ascend_hal_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_memory_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/resource_limit_manager.cc
     ${CMAKE_SOURCE_DIR}/src/proxy/common/hccl_proxy_common.cc
     ${CMAKE_SOURCE_DIR}/src/common/sim_sub_process_manager.cc
     ${CMAKE_SOURCE_DIR}/src/common/sim_dpu_kernel_lib_mgr.cc
@@ -110,6 +136,9 @@ target_sources(test_aclrt_device_stub PRIVATE
 )
 set_target_properties(test_aclrt_device_stub PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/bin"
+)
+target_compile_definitions(test_aclrt_device_stub PRIVATE
+    HCCLVM_DEVICE_SPEC_TEST_DIR="${CMAKE_SOURCE_DIR}/asset/cluster_model/config/device"
 )
 target_link_libraries(test_aclrt_device_stub PRIVATE
     gtest_main
@@ -264,3 +293,51 @@ target_link_libraries(test_hccp_ra_socket_diag PRIVATE
     storage
     log
 )
+
+add_executable(test_graph_capture_event graph_capture_event_test.cc ${CMAKE_SOURCE_DIR}/test/plugin/main.cc)
+target_sources(test_graph_capture_event PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_device_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/common/sim_sub_process_manager.cc
+    ${CMAKE_SOURCE_DIR}/src/common/sim_dpu_kernel_lib_mgr.cc
+    ${CMAKE_SOURCE_DIR}/src/common/sim_pipe_io.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/platform_info_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_kernel_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/compute_copy.cc
+    compute_copy_test.cc
+    kernel_args_test.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_memory_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/common/hccl_proxy_common.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_stream_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_runtime_config.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level3/ascend_hal_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/resource_limit_manager.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/runtime_model_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_notify_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_event_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_model_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/store/store_sim_store_pub.cc
+    ${CMAKE_SOURCE_DIR}/src/store/store_binary_data_operator.cc
+)
+target_include_directories(test_graph_capture_event PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2
+)
+set_target_properties(test_graph_capture_event PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/bin"
+)
+target_link_libraries(test_graph_capture_event PRIVATE
+    event_executor_v2_test_support
+    ccu_executor_common_objs
+    loader
+    gtest_main
+    common
+    runtime_state
+    operation_data
+    simulator_storage
+    storage
+    store
+    log
+)
+add_test(NAME graph_capture_event COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/run_memory_tests.py $<TARGET_FILE:test_graph_capture_event>)
+# GetHcclExecTimeoutSeconds 首次读取后会缓存结果，需在测试进程启动前设置无进展超时。
+set_tests_properties(graph_capture_event PROPERTIES TIMEOUT 45 ENVIRONMENT "HCCL_EXEC_TIMEOUT=1")

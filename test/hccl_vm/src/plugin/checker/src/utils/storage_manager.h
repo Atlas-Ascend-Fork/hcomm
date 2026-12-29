@@ -214,13 +214,18 @@ public:
     HcclResult ChannelRead(FILE* fp, ChannelInfo& chInfo);
 
     HcclVmInstrData GetHvmInstrData() const;
-    HcclResult Trans2CheckerParam(sim::operation::OpDetailTab& detailTab, ::OpDetails& detail);
+    HcclResult Trans2CheckerParam(const sim::operation::OpDetailTab& detailTab, ::OpDetails& detail);
     /**
      * 取当前已解码的 V3 task 元数据。
      * 返回只读引用以避免每次调用都拷贝一整份（1024 卡场景可达数百 MB）；
      * 调用方不得在持有该引用期间触发会重置 task 元数据的操作。
      */
     const HcclVmTaskMetaData& GetHvmTaskMetaData() const;
+    // [A1] task_meta 的唯一消费者是翻译器（TaskMetaTranslatorV3 单遍读取），翻译
+    // 完成后其底层存储即死数据，但 StorageManager 单例常驻到进程结束。调用本接口
+    // 释放 vector 底层存储降低常驻内存峰值；其余成员（内存布局/通信域映射等）被
+    // 后续检查阶段使用，保持不动。幂等，释放后仍可经 Load* 接口重新加载。
+    void ReleaseTaskMetaData();
     /**
      * @brief 填充 CCU 解码上下文：devType + per-(deviceId, dieId) 的 CCU 资源基址表。
      *

@@ -266,6 +266,12 @@ set_target_properties(test_ai_core_stub PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/bin"
 )
 target_link_libraries(test_ai_core_stub gtest_main)
+if(TARGET hccl_aiv_kernel_base)
+    target_compile_definitions(test_ai_core_stub PRIVATE HCCL_VM_TEST_AIV_KERNEL)
+    target_include_directories(test_ai_core_stub BEFORE PRIVATE
+        $<TARGET_PROPERTY:hccl_aiv_kernel_base,INCLUDE_DIRECTORIES>
+    )
+endif()
 
 # test_negotiation_stub —— CCU 协商/回退接口 level0 短路桩单测
 add_executable(test_negotiation_stub negotiation_stub_test.cc)
@@ -309,6 +315,16 @@ target_include_directories(test_sim_sub_process_manager PRIVATE
 set_target_properties(test_sim_sub_process_manager PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/bin"
 )
+
+# test_aiv_host_args_abi —— AIV launch host 参数 ABI 镜像与防呆分派（header-only）：
+# 锁死三种下发形态（内联 256 / 内联大表 768 / by-ptr 混合传参）的字节布局、
+# 名称×大小分派矩阵（事故组合必须显式拒绝）与 by-ptr 四段表几何。
+add_executable(test_aiv_host_args_abi aiv_host_args_abi_test.cc)
+set_target_properties(test_aiv_host_args_abi PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/bin"
+)
+target_link_libraries(test_aiv_host_args_abi gtest_main)
+add_test(NAME test_aiv_host_args_abi COMMAND test_aiv_host_args_abi)
 
 # 引擎专属测试子目录（test/proxy/<模块名>/）：模块存在才接入
 #（sqlite 的真实文件 fixture 用例与 mariadb 的 hccp_rmem endpoint_id 回环用例）。

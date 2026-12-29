@@ -11,6 +11,7 @@
 #include "task_graph_generator_v3.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -141,8 +142,13 @@ namespace TaskGraphGeneratorV3 {
                     if (position.mainStreamId != INVALID_STREAM_ID) {
                         mainStreamIds.insert(position.mainStreamId);
                     }
-                    // Event dependencies are represented by MODEL_EXEC boundaries. Keep the
-                    // replay trigger stream reachable even when opDetails names another stream.
+                    // 捕获流可能先记录框架 Event，再接收 START_SUB。其首个 Record 无需任何
+                    // 跨流信号就能运行。仅接入队首 Record，保留后续 START_SUB 的全部前驱。
+                    if (nodeId == stream.front() && nodes[nodeId]->GetType() == TaskType::RECORD
+                        && AsTaskEvent(nodes[nodeId].get())) {
+                        mainStreamIds.insert(position.streamId);
+                    }
+                    // 触发流不属于通信算子，也必须从大图入口可达。
                     if (nodes[nodeId]->GetType() == TaskType::MODEL_EXEC_START
                         && position.streamId != INVALID_STREAM_ID) {
                         mainStreamIds.insert(position.streamId);
@@ -364,9 +370,9 @@ namespace TaskGraphGeneratorV3 {
         }
 
         std::vector<NodeId> remappedNodeIds(nodes_.size(), INVALID_NODE_ID);
-        std::vector<std::unique_ptr<TaskNode>> compactedNodes;
-        compactedNodes.reserve(nodes_.size() - removedNodeIds.size());
-        for (auto& node : nodes_) {
+        size_t writeIndex = 0;
+        for (size_t readIndex = 0; readIndex < nodes_.size(); ++readIndex) {
+            auto& node = nodes_[readIndex];
             if (node == nullptr) {
                 return HCCL_E_PTR;
             }
@@ -377,17 +383,18 @@ namespace TaskGraphGeneratorV3 {
             if (removedNodeIds.count(oldNodeId) != 0) {
                 continue;
             }
-            const NodeId newNodeId = static_cast<NodeId>(compactedNodes.size());
+            const NodeId newNodeId = static_cast<NodeId>(writeIndex);
             node->SetNodeId(newNodeId);
             remappedNodeIds[oldNodeId] = newNodeId;
-            compactedNodes.push_back(std::move(node));
+            if (writeIndex != readIndex) {
+                nodes_[writeIndex] = std::move(node);
+            }
+            ++writeIndex;
         }
-        nodes_ = std::move(compactedNodes);
+        nodes_.resize(writeIndex);
 
         for (auto& rankEntry : taskQueues_) {
             for (auto& stream : rankEntry.second) {
-                std::vector<NodeId> remappedStream;
-                remappedStream.reserve(stream.size());
                 for (const NodeId nodeId : stream) {
                     if (nodeId < 0 || static_cast<size_t>(nodeId) >= remappedNodeIds.size()
                         || remappedNodeIds[nodeId] == INVALID_NODE_ID) {
@@ -397,9 +404,10 @@ namespace TaskGraphGeneratorV3 {
                             MakeErrorCodeText(ErrorCode::GRAPH_STRUCTURE_INVALID), rankEntry.first, nodeId);
                         return HCCL_E_PARA;
                     }
-                    remappedStream.push_back(remappedNodeIds[nodeId]);
                 }
-                stream = std::move(remappedStream);
+                for (NodeId& nodeId : stream) {
+                    nodeId = remappedNodeIds[nodeId];
+                }
             }
         }
 
@@ -518,7 +526,8 @@ namespace TaskGraphGeneratorV3 {
     }
 
     HcclResult TaskGraphGeneratorV3::PushNextNode(
-        const RankNodeQueues& rankTaskQueues, NodeId currNodeId, std::deque<NodeId>& nodeQue) const
+        const RankNodeQueues& rankTaskQueues, const StreamPosIndex& posInStream, NodeId currNodeId,
+        std::deque<NodeId>& nodeQue) const
     {
         const TaskNode* node = GetNode(currNodeId);
         if (node == nullptr) {
@@ -526,19 +535,21 @@ namespace TaskGraphGeneratorV3 {
         }
 
         const StreamId streamId = node->GetPosition().streamId;
-        if (streamId >= rankTaskQueues.size()) {
+        if (streamId >= rankTaskQueues.size() || streamId >= posInStream.size()) {
             return HCCL_E_PARA;
         }
 
-        const auto& stream = rankTaskQueues[streamId];
-        const auto iter = std::find(stream.begin(), stream.end(), currNodeId);
-        if (iter == stream.end()) {
+        // 队列内线性 std::find 是 O(队列长度)：AddLocalNotifyEdges 每弹出一个节点都调
+        // 一次，大图上流队列长、调用次数多时整体退化成平方级；改为查预排哈希，
+        // 语义与 std::find 首次命中一致。
+        const auto iter = posInStream[streamId].find(currNodeId);
+        if (iter == posInStream[streamId].end()) {
             return HCCL_E_PARA;
         }
 
-        const auto nextIter = iter + 1;
-        if (nextIter != stream.end()) {
-            nodeQue.push_back(*nextIter);
+        const auto nextPos = iter->second + 1U;
+        if (nextPos < rankTaskQueues[streamId].size()) {
+            nodeQue.push_back(rankTaskQueues[streamId][nextPos]);
         }
         return HCCL_SUCCESS;
     }
@@ -616,7 +627,7 @@ namespace TaskGraphGeneratorV3 {
         nodes_.clear();
         hasAiv_ = false;
         hasCcu_ = false;
-        hasModelExec_ = false;
+        hasRuntimeSync_ = false;
         aivExpandStats_ = AivExpandStats{};
         ccuExpandStats_ = CcuExpandStats{};
         g_checkerAivUbBufferSize = 0;
@@ -641,7 +652,7 @@ namespace TaskGraphGeneratorV3 {
         taskQueues_ = std::move(translatedTaskQueues);
         hasAiv_ = false;
         hasCcu_ = false;
-        hasModelExec_ = false;
+        hasRuntimeSync_ = false;
         for (const auto& node : nodes_) {
             if (node == nullptr) {
                 continue;
@@ -651,8 +662,10 @@ namespace TaskGraphGeneratorV3 {
                 hasAiv_ = true;
             } else if (type == TaskType::CCU_GRAPH) {
                 hasCcu_ = true;
-            } else if (type >= TaskType::MODEL_EXEC_START && type <= TaskType::MODEL_EXEC_END) {
-                hasModelExec_ = true;
+            } else if (
+                type == TaskType::MODEL_EXEC_START || type == TaskType::MODEL_EXEC_START_SUB
+                || AsTaskEvent(node.get())) {
+                hasRuntimeSync_ = true;
             }
         }
 
@@ -681,34 +694,54 @@ namespace TaskGraphGeneratorV3 {
             "Start building graph edges, rankCount={}, nodeCount={}, mainStartNodeId={}", taskQueues_.size(),
             nodes_.size(), mainStartNodeId_);
 
+        // 子阶段耗时累计（ns）：定位 BuildGraph 内部热点（建边/notify 配对谁是大头），
+        // 纯计时无行为改动。AIV/CCU 展开各自已有独立计时（aivExpandTotalMs/ccuExpandTotalMs），
+        // 此处不重复统计。
+        const auto nowNs = []() {
+            return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                             std::chrono::steady_clock::now().time_since_epoch())
+                                             .count());
+        };
+        uint64_t perRankEdgesNs = 0;
+        uint64_t modelExecNs = 0;
+        uint64_t localNotifyNs = 0;
+        uint64_t interRankNotifyNs = 0;
+
         HcclResult ret = HCCL_SUCCESS;
+        uint64_t stageStartNs = nowNs();
         for (const auto& rankEntry : taskQueues_) {
             ret = GenGraph4Rank(rankEntry.first, rankEntry.second);
             if (ret != HCCL_SUCCESS) {
                 return ret;
             }
         }
+        perRankEdgesNs = nowNs() - stageStartNs;
 
-        // MODEL_EXEC 菱形跨流边必须在流内顺序边(GenGraph4Rank)之后,notify 边之前补齐, 使 notify
-        // 依赖在正确的模型边界内建立.
-        if (hasModelExec_) {
-            ret = AddModelExecEdges();
+        // 流内顺序就绪后先恢复模型启动和 Event，随后再匹配普通 Notify 和展开 CCU。
+        if (hasRuntimeSync_) {
+            stageStartNs = nowNs();
+            ret = AddRuntimeSyncEdges();
             if (ret != HCCL_SUCCESS) {
                 return ret;
             }
+            modelExecNs = nowNs() - stageStartNs;
         }
 
+        stageStartNs = nowNs();
         for (const auto& rankEntry : taskQueues_) {
             ret = AddLocalNotifyEdges(rankEntry.first, rankEntry.second);
             if (ret != HCCL_SUCCESS) {
                 return ret;
             }
         }
+        localNotifyNs = nowNs() - stageStartNs;
 
+        stageStartNs = nowNs();
         ret = AddInterRankNotifyEdges();
         if (ret != HCCL_SUCCESS) {
             return ret;
         }
+        interRankNotifyNs = nowNs() - stageStartNs;
 
         if (hasAiv_) {
             ret = ExpandAivSubGraphs();
@@ -725,8 +758,10 @@ namespace TaskGraphGeneratorV3 {
         }
 
         HCCL_VM_INFO(
-            "Finished building graph edges, nodeCount={}, edgeCount={}, mainStartNodeId={}", nodes_.size(),
-            CountEdges(), mainStartNodeId_);
+            "Finished building graph edges, nodeCount={}, edgeCount={}, mainStartNodeId={}, "
+            "perRankEdgesMs={}, modelExecMs={}, localNotifyMs={}, interRankNotifyMs={}",
+            nodes_.size(), CountEdges(), mainStartNodeId_, perRankEdgesNs / 1000000ULL, modelExecNs / 1000000ULL,
+            localNotifyNs / 1000000ULL, interRankNotifyNs / 1000000ULL);
         return HCCL_SUCCESS;
     }
 
@@ -758,7 +793,7 @@ namespace TaskGraphGeneratorV3 {
 
         AivGraphsGenerateInputV3 input;
         input.graph = this;
-        input.aivGraphs = aivGraphs;
+        input.aivGraphs = std::move(aivGraphs);
         input.storage = &storage;
         AivGraphGenerateOutputV3 result;
         HcclResult ret = ExpandAivGraphsV3(input, result);
@@ -766,11 +801,12 @@ namespace TaskGraphGeneratorV3 {
             HCCL_VM_ERROR(
                 "{} Failed to expand AIV Graph nodes, "
                 "aivGraphCount={}, ret={}",
-                MakeErrorCodeText(ErrorCode::GRAPH_TRANSLATE_FAILED), aivGraphs.size(), static_cast<uint32_t>(ret));
+                MakeErrorCodeText(ErrorCode::GRAPH_TRANSLATE_FAILED), input.aivGraphs.size(),
+                static_cast<uint32_t>(ret));
             return ret;
         }
 
-        stats.graphCount = aivGraphs.size();
+        stats.graphCount = input.aivGraphs.size();
         stats.internalNodeCount = result.internalNodeCount;
         stats.setWaitEdgeCount = result.setWaitEdgeCount;
         stats.pipeBarrierMergeCount = result.pipeBarrierMergeCount;
@@ -850,7 +886,7 @@ namespace TaskGraphGeneratorV3 {
 
         CcuGraphsGenerateInputV3 input;
         input.graph = this;
-        input.ccuGraphs = ccuGraphs;
+        input.ccuGraphs = std::move(ccuGraphs);
         input.storage = &storage;
         CcuGraphGenerateOutputV3 result;
         HcclResult ret = ExpandCcuGraphsV3(input, result);
@@ -858,10 +894,11 @@ namespace TaskGraphGeneratorV3 {
             HCCL_VM_ERROR(
                 "{} Failed to expand CCU Graph nodes, "
                 "ccuGraphCount={}, ret={}",
-                MakeErrorCodeText(ErrorCode::GRAPH_TRANSLATE_FAILED), ccuGraphs.size(), static_cast<uint32_t>(ret));
+                MakeErrorCodeText(ErrorCode::GRAPH_TRANSLATE_FAILED), input.ccuGraphs.size(),
+                static_cast<uint32_t>(ret));
             return ret;
         }
-        stats.graphCount = ccuGraphs.size();
+        stats.graphCount = input.ccuGraphs.size();
         stats.internalNodeCount = result.internalNodeCount;
         stats.recordWaitEdgeCount = result.recordWaitEdgeCount;
         stats.totalExpandNs = result.expandNs;
@@ -973,6 +1010,16 @@ namespace TaskGraphGeneratorV3 {
         uint64_t unmatchedCnt = 0;
         size_t matchedEdgeCount = 0;
 
+        // 预排每条流的 nodeId → 队列内下标 哈希，供 PushNextNode 做 O(1) 邻接推进。
+        StreamPosIndex posInStream(rankTaskQueues.size());
+        for (size_t streamIndex = 0; streamIndex < rankTaskQueues.size(); ++streamIndex) {
+            posInStream[streamIndex].reserve(rankTaskQueues[streamIndex].size());
+            for (size_t pos = 0; pos < rankTaskQueues[streamIndex].size(); ++pos) {
+                // emplace 保留首次出现，与 std::find 首次命中语义一致
+                posInStream[streamIndex].emplace(rankTaskQueues[streamIndex][pos], pos);
+            }
+        }
+
         const std::set<StreamId> mainStreamIds = GetMainStreamIds(nodes_, deviceId, rankTaskQueues);
         for (const StreamId mainStreamId : mainStreamIds) {
             if (mainStreamId < rankTaskQueues.size() && !rankTaskQueues[mainStreamId].empty()) {
@@ -1007,7 +1054,7 @@ namespace TaskGraphGeneratorV3 {
 
             const AicpuNotify* recordNotify = GetRecordNotify(currNode);
             if (recordNotify != nullptr && IsLocalNotify(*recordNotify)) {
-                HcclResult ret = PushNextNode(rankTaskQueues, currNodeId, rankNodeQue);
+                HcclResult ret = PushNextNode(rankTaskQueues, posInStream, currNodeId, rankNodeQue);
                 if (ret != HCCL_SUCCESS) {
                     return ret;
                 }
@@ -1033,7 +1080,7 @@ namespace TaskGraphGeneratorV3 {
                                 return ret;
                             }
                             bucketIt->second.erase(recordIter);
-                            ret = PushNextNode(rankTaskQueues, currNodeId, rankNodeQue);
+                            ret = PushNextNode(rankTaskQueues, posInStream, currNodeId, rankNodeQue);
                             if (ret != HCCL_SUCCESS) {
                                 return ret;
                             }
@@ -1057,7 +1104,7 @@ namespace TaskGraphGeneratorV3 {
                 continue;
             }
 
-            HcclResult ret = PushNextNode(rankTaskQueues, currNodeId, rankNodeQue);
+            HcclResult ret = PushNextNode(rankTaskQueues, posInStream, currNodeId, rankNodeQue);
             if (ret != HCCL_SUCCESS) {
                 return ret;
             }
@@ -1202,104 +1249,84 @@ namespace TaskGraphGeneratorV3 {
         return HCCL_SUCCESS;
     }
 
-    HcclResult TaskGraphGeneratorV3::AddModelExecEdges()
+    HcclResult TaskGraphGeneratorV3::AddRuntimeSyncEdges()
     {
-        //   按 execSeq 把同一次 rtModelExecute 的 4 个 MODEL_EXEC 节点配对，建两条跨流依赖边：
-        //   主流 MODEL_EXEC_START  -> 从流 MODEL_EXEC_START_SUB（触发重放）
-        //   从流 MODEL_EXEC_END_SUB -> 主流 MODEL_EXEC_END   （重放完成回传）
-        //   （主流/从流的流内顺序边已由 GenGraph4Rank 建好，这里只补菱形两条跨流边。）
-        //   execSeq 是 host 进程内自增，多卡多进程下各 rank 会从 0 开始重复，必须叠加 deviceId
-        //   作为分组键，否则不同 rank 的同 execSeq 会互相覆盖、跨 rank 错配。
-        struct ModelExecGroupKey {
-            DeviceId deviceId{INVALID_DEVICE_ID};
-            uint32_t execSeq{0};
-            bool operator<(const ModelExecGroupKey& rhs) const
-            {
-                if (deviceId != rhs.deviceId) {
-                    return deviceId < rhs.deviceId;
-                }
-                return execSeq < rhs.execSeq;
-            }
+        // 启动和 Event 分开配对。进程内的模型轮次、事件代次都可能在其他 rank 重复。
+        struct Pair {
+            NodeId post{INVALID_NODE_ID};
+            NodeId wait{INVALID_NODE_ID};
         };
-        std::map<ModelExecGroupKey, std::map<uint8_t, NodeId>> execSeqNodes;
-        for (size_t nodeIndex = 0; nodeIndex < nodes_.size(); ++nodeIndex) {
-            const TaskNode* node = nodes_[nodeIndex].get();
-            if (node == nullptr) {
-                continue;
-            }
-            uint8_t role = UINT8_MAX;
-            switch (node->GetType()) {
-                case TaskType::MODEL_EXEC_START:
-                    role = 0;
-                    break;
-                case TaskType::MODEL_EXEC_START_SUB:
-                    role = 1;
-                    break;
-                case TaskType::MODEL_EXEC_END_SUB:
-                    role = 2;
-                    break;
-                case TaskType::MODEL_EXEC_END:
-                    role = 3;
-                    break;
-                default:
-                    continue;
-            }
-            const auto* modelExec = dynamic_cast<const TaskModelExec*>(node);
-            if (modelExec == nullptr) {
-                continue;
-            }
-            execSeqNodes[{node->GetPosition().deviceId, modelExec->GetExecSeq()}][role]
-                = static_cast<NodeId>(nodeIndex);
-        }
-
-        size_t addedEdgeCount = 0;
-        for (const auto& execSeqEntry : execSeqNodes) {
-            const auto& roleNodes = execSeqEntry.second;
-            auto startIt = roleNodes.find(0);
-            auto startSubIt = roleNodes.find(1);
-            auto endSubIt = roleNodes.find(2);
-            auto endIt = roleNodes.find(3);
-            if (startIt == roleNodes.end() || startSubIt == roleNodes.end() || endSubIt == roleNodes.end()
-                || endIt == roleNodes.end()) {
-                HCCL_VM_ERROR(
-                    "Incomplete MODEL_EXEC task group, deviceId={}, execSeq={}, start={}, startSub={}, "
-                    "endSub={}, end={}",
-                    execSeqEntry.first.deviceId, execSeqEntry.first.execSeq, startIt != roleNodes.end(),
-                    startSubIt != roleNodes.end(), endSubIt != roleNodes.end(), endIt != roleNodes.end());
-                continue;
-            }
-            // 触发流已由 GenGraph4Rank 接入 mainStart。仍将 START_SUB 的现有前序依赖复制到
-            // START，使触发端也遵守算子流的已有顺序约束。
-            // 注意: 必须在添加 START -> START_SUB 之前取快照, 否则会把 START 自身当成 START_SUB 的父节点形成环.
-            const TaskNode* startSubNode = GetNode(startSubIt->second);
-            if (startSubNode == nullptr) {
+        // 每次模型重放只配对一次启动任务。结束同步交给普通 Notify 建边。
+        std::map<decltype(std::declval<TaskModelExec>().Key()), Pair> models;
+        std::map<decltype(std::declval<TaskEvent>().Key()), Pair> events;
+        for (const auto& node : nodes_) {
+            if (!node) {
                 return HCCL_E_PTR;
             }
-            const std::vector<TaskNode*> startSubParents = startSubNode->GetParents();
-            for (const TaskNode* parentNode : startSubParents) {
-                if (parentNode == nullptr || parentNode->GetNodeId() == startIt->second) {
-                    continue;
+            NodeId* slot = nullptr;
+            const auto type = node->GetType();
+            if (const auto* event = AsTaskEvent(node.get())) {
+                auto& pair = events[event->Key()];
+                slot = type == TaskType::RECORD ? &pair.post : &pair.wait;
+            } else if (type == TaskType::MODEL_EXEC_START || type == TaskType::MODEL_EXEC_START_SUB) {
+                const auto* exec = dynamic_cast<const TaskModelExec*>(node.get());
+                if (!exec) {
+                    return HCCL_E_PARA;
                 }
-                HcclResult ret = AddEdge(parentNode->GetNodeId(), startIt->second);
-                if (ret != HCCL_SUCCESS) {
-                    return ret;
-                }
+                auto& pair = models[exec->Key()];
+                slot = type == TaskType::MODEL_EXEC_START ? &pair.post : &pair.wait;
+            } else {
+                continue;
             }
-
-            HcclResult ret = AddEdge(startIt->second, startSubIt->second);
-            if (ret != HCCL_SUCCESS) {
-                return ret;
+            if (*slot != INVALID_NODE_ID) {
+                HCCL_VM_ERROR(
+                    "{} Duplicate runtime sync endpoint, previous={}, current={}",
+                    MakeErrorCodeText(ErrorCode::SYNC_RESOURCE_CONFLICT), *slot, node->Describe());
+                return HCCL_E_PARA;
             }
-            ret = AddEdge(endSubIt->second, endIt->second);
-            if (ret != HCCL_SUCCESS) {
-                return ret;
-            }
-            addedEdgeCount += 2;
+            *slot = node->GetNodeId();
         }
 
-        HCCL_VM_DEBUG(
-            "Finished building MODEL_EXEC dependency edges, groupCount={}, addedEdgeCount={}", execSeqNodes.size(),
-            addedEdgeCount);
+        for (const auto& [key, pair] : models) {
+            if (pair.post == INVALID_NODE_ID || pair.wait == INVALID_NODE_ID) {
+                HCCL_VM_ERROR(
+                    "{} Incomplete runtime sync pair, post={}, wait={}",
+                    MakeErrorCodeText(ErrorCode::SYNC_RESOURCE_CONFLICT), pair.post, pair.wait);
+                return HCCL_E_PARA;
+            }
+            // 收集时已验证两个端点均为 TaskModelExec，还需核对它们互指对方所在流。
+            const auto* start = static_cast<const TaskModelExec*>(GetNode(pair.post));
+            const auto* sub = static_cast<const TaskModelExec*>(GetNode(pair.wait));
+            if (start->GetPeerStreamId() != sub->GetPosition().streamId
+                || sub->GetPeerStreamId() != start->GetPosition().streamId) {
+                HCCL_VM_ERROR(
+                    "{} Mismatched model streams, post={}, wait={}",
+                    MakeErrorCodeText(ErrorCode::GRAPH_STRUCTURE_INVALID), start->Describe(), sub->Describe());
+                return HCCL_E_PARA;
+            }
+            CHK_RET(AddEdge(pair.post, pair.wait));
+        }
+        size_t eventEdges = 0;
+        size_t crossStreamEventEdges = 0;
+        for (const auto& [key, pair] : events) {
+            // Record 可以单独供 Host 查询，Wait 必须有同代次的 Record。
+            if (pair.post == INVALID_NODE_ID) {
+                HCCL_VM_ERROR(
+                    "{} Runtime Event Wait has no matching Record, wait={}",
+                    MakeErrorCodeText(ErrorCode::SYNC_RESOURCE_CONFLICT), GetNode(pair.wait)->Describe());
+                return HCCL_E_PARA;
+            }
+            if (pair.wait != INVALID_NODE_ID) {
+                CHK_RET(AddEdge(pair.post, pair.wait));
+                ++eventEdges;
+                if (GetNode(pair.post)->GetPosition().streamId != GetNode(pair.wait)->GetPosition().streamId) {
+                    ++crossStreamEventEdges;
+                }
+            }
+        }
+        HCCL_VM_INFO(
+            "Connected runtime sync pairs, models={}, events={}, eventEdges={}, crossStreamEventEdges={}",
+            models.size(), events.size(), eventEdges, crossStreamEventEdges);
         return HCCL_SUCCESS;
     }
 } // namespace TaskGraphGeneratorV3

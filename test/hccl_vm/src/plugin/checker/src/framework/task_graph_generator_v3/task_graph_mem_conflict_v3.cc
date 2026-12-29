@@ -536,6 +536,12 @@ namespace TaskGraphGeneratorV3 {
          * AppendPipeTasks 的 pipe FIFO 链 / URMA channel FIFO 链顺序连边(cpGm loop merge
          * 原位重接不改变链内次序),程序序已保证不会并发,可与原始队列任务同样剪枝。
          *
+         * 自洽校验（兜底映射破口防护）：MakeAivPosition 对非法 blockId/pipe 有兜底映射
+         * （blockId=max→0、pipe 非法→0），会把合成节点（barrier/syncAll 合并节点等）的
+         * queueId 映射到 block0-scalar 队列，与真实链节点撞号。这类节点不在任何 FIFO 链上，
+         * 必须排除在剪枝之外（宁可走闭包，也不能误判"同链有序"漏掉真冲突）。URMA channel
+         * 队列由 flag 位标识、channel FIFO 链由 BuildUrmaChannelSkeleton 保证，直接合法。
+         *
          * 原始队列任务不满足该判定(streamId 有效或 launchIdx 无效),CCU 展开节点
          * launchIdx 恒为无效值,两类节点均不会误命中。
          *
@@ -548,8 +554,21 @@ namespace TaskGraphGeneratorV3 {
                 return false;
             }
             const TaskPosition& position = node->GetPosition();
-            return position.streamId == INVALID_STREAM_ID && position.launchIdx != std::numeric_limits<uint64_t>::max()
-                   && position.queueId != INVALID_QUEUE_ID;
+            if (position.streamId != INVALID_STREAM_ID || position.launchIdx == std::numeric_limits<uint64_t>::max()
+                || position.queueId == INVALID_QUEUE_ID) {
+                return false;
+            }
+            // URMA channel 队列：flag 位即身份，链完整性由构图侧保证。
+            if ((position.queueId & URMA_QUEUE_ID_FLAG) != 0U) {
+                return true;
+            }
+            // 普通 AIV queue：要求 blockId/pipe 合法且与 queueId 严格自洽，
+            // 把经兜底映射撞号的合成节点排除在 FIFO 剪枝之外。
+            if (position.pipe >= AIV_PIPE_NUM || position.blockId == std::numeric_limits<uint32_t>::max()) {
+                return false;
+            }
+            const uint64_t derivedQueueId = static_cast<uint64_t>(position.blockId) * AIV_PIPE_NUM + position.pipe;
+            return position.queueId == static_cast<QueueId>(derivedQueueId);
         }
 
         void RefreshOverlapCandidateStats(const OverlapCandidateStatsCollector& collector, MemConflictCheckStats& stats)
@@ -726,9 +745,71 @@ namespace TaskGraphGeneratorV3 {
             return static_cast<size_t>(hardwareThreadCount) - static_cast<size_t>(busyThreadCount);
         }
 
+        /**
+         * @brief 分片闭包并行的线程数上限（env 门控）。
+         *
+         * 默认沿用 SHARDED_REACHABILITY_MAX_WORKER_THREADS，保证未设置环境变量时行为与
+         * 原先完全一致；仅当显式设置 HCCL_VM_SHARD_MAX_WORKERS 为正整数时覆盖。该覆盖
+         * 只影响并行度（仍受空余线程数与内存感知上限约束），各分片结果独立写入自己的
+         * 槽位、汇合按卡序归并，故校验语义与结论不受线程数影响。
+         */
+        size_t ResolveShardWorkerCap()
+        {
+            const char* envValue = std::getenv("HCCL_VM_SHARD_MAX_WORKERS");
+            if (envValue == nullptr || *envValue == '\0') {
+                return SHARDED_REACHABILITY_MAX_WORKER_THREADS;
+            }
+            char* end = nullptr;
+            const unsigned long parsed = std::strtoul(envValue, &end, 10);
+            if (end == envValue || *end != '\0' || parsed == 0UL) {
+                return SHARDED_REACHABILITY_MAX_WORKER_THREADS;
+            }
+            return static_cast<size_t>(parsed);
+        }
+
+        /**
+         * @brief 按可用内存反推分片闭包并行的线程数上限。
+         *
+         * 每个 worker 的传播矩阵最坏要物化 nodeCount×分片列宽 个 word（512p AIV
+         * 大图单片可达百 GB 级），若按最坏规模全量并发物化会瞬间挤爆物理内存
+         * （历史 48 线程并发实触 2.1TB 触发全局 OOM）。矩阵实际只物化热点行，
+         * 正常场景远低于最坏值；本上限以 MemAvailable 的固定比例做软预算按最坏
+         * 规模反推，仅在大图接近物理内存时收窄并发，小图不受影响。
+         *
+         * @param nodeCount      输入：主图可达节点总数（矩阵行数）。
+         * @param maxTargetCount 输入：各分片中最大的目标节点数（矩阵列数上界）。
+         * @return 线程数上限，恒不小于 1。
+         */
+        size_t GetMemoryBoundedShardWorkerCap(size_t nodeCount, size_t maxTargetCount)
+        {
+            constexpr double MEMORY_BUDGET_RATIO = 0.6; // MemAvailable 软预算占比
+            const size_t wordCount = (maxTargetCount + 63U) / 64U;
+            const size_t perWorkerWorstBytes = nodeCount * wordCount * sizeof(uint64_t);
+            if (perWorkerWorstBytes == 0U) {
+                return SHARDED_REACHABILITY_MAX_WORKER_THREADS;
+            }
+            std::ifstream meminfoFile("/proc/meminfo");
+            size_t memAvailableKb = 0U;
+            std::string key;
+            while (meminfoFile >> key) {
+                if (key == "MemAvailable:") {
+                    meminfoFile >> memAvailableKb;
+                    break;
+                }
+                std::string restOfLine;
+                std::getline(meminfoFile, restOfLine); // 对齐到下一行行首
+            }
+            if (memAvailableKb == 0U) {
+                return 1U; // 内存信息不可读时保守单线程，避免不可控并发物化
+            }
+            const size_t budgetBytes
+                = static_cast<size_t>(static_cast<double>(memAvailableKb) * 1024.0 * MEMORY_BUDGET_RATIO);
+            return std::max<size_t>(1U, budgetBytes / perWorkerWorstBytes);
+        }
+
         /** @brief 扫描线按桶并行的启用阈值与工作线程数上限(桶数太少时串行更划算)。 */
         constexpr size_t MEM_CONFLICT_PARALLEL_SCAN_BUCKET_THRESHOLD = 16U;
-        constexpr size_t MEM_CONFLICT_PARALLEL_SCAN_MAX_WORKER_THREADS = 8U;
+        constexpr size_t MEM_CONFLICT_PARALLEL_SCAN_MAX_WORKER_THREADS = 48U;
 
         /** @brief 按桶并行扫描的单线程局部结果：各线程只写自己的槽位，汇合时按线程序归并。 */
         struct ScanBucketLocalResult {
@@ -1032,7 +1113,7 @@ namespace TaskGraphGeneratorV3 {
          *
          * 执行模式：卡数不超过 SHARDED_REACHABILITY_PARALLEL_RANK_THRESHOLD 时串行逐卡；
          * 超过阈值时按卡并行，线程数 = min(空余线程数, 卡数, 线程数上限) 动态决定
-         * （上限 SHARDED_REACHABILITY_MAX_WORKER_THREADS=8，主线程同样参与），
+         * （上限 SHARDED_REACHABILITY_MAX_WORKER_THREADS=48，主线程同样参与），
          * 工作线程通过原子计数动态领卡保证负载均衡，任一卡失败后其余线程尽快收工。
          * 独占机器场景可设置环境变量 HCCL_VM_BIND_CORE=1，并行线程按“优先不同物理核”
          * 的顺序绑核，减少线程迁移与缓存失效；开关未开启、无可用 CPU 或绑定失败时
@@ -1115,23 +1196,33 @@ namespace TaskGraphGeneratorV3 {
             }
 
             // 【核心步骤 4】决定执行模式：卡数超过并行阈值且有空余线程时按卡并行，
-            // 线程数 = min(空余线程数, 卡数, 线程数上限)（主线程参与干活，只额外创建
-            // threadCount-1 个线程）；否则保持串行逐卡，避免小规模场景引入线程创建开销。
+            // 线程数 = min(空余线程数, 卡数, 线程数上限, 内存感知上限)（主线程参与干活，
+            // 只额外创建 threadCount-1 个线程）；否则保持串行逐卡，避免小规模场景引入
+            // 线程创建开销。内存感知上限按"每 worker 矩阵最坏物化规模"反推，防止大图
+            // 并发物化挤爆物理内存（详见 GetMemoryBoundedShardWorkerCap）。
             size_t workerThreadCount = 1U;
             size_t idleThreadCount = 1U;
+            // [性能·env 门控] 分片并行上限默认沿用 SHARDED_REACHABILITY_MAX_WORKER_THREADS，
+            // 仅当显式设置 HCCL_VM_SHARD_MAX_WORKERS 时才放开（只改并行度，不改校验语义与
+            // 结果：各线程只写自己的结果槽位，汇合按卡序归并）。默认未设置时与原行为一致。
+            const size_t configuredWorkerThreadCap = ResolveShardWorkerCap();
+            size_t memoryBoundedWorkerThreadCount = configuredWorkerThreadCap;
             if (shardCount > SHARDED_REACHABILITY_PARALLEL_RANK_THRESHOLD) {
                 idleThreadCount = GetIdleThreadCount();
-                workerThreadCount
-                    = std::min(std::min(idleThreadCount, shardCount), SHARDED_REACHABILITY_MAX_WORKER_THREADS);
+                memoryBoundedWorkerThreadCount = GetMemoryBoundedShardWorkerCap(builder.GetNodeCount(), maxTargetCount);
+                workerThreadCount = std::min(
+                    std::min(std::min(idleThreadCount, shardCount), configuredWorkerThreadCap),
+                    memoryBoundedWorkerThreadCount);
             }
             // 线程数日志：workerThreadCount 为参与干活的线程总数（含主线程），实际额外创建线程数为其减一，
-            // 硬件线程数与空余线程数用于核对线程数是如何动态决定的。
+            // 硬件线程数/空余线程数/内存感知上限用于核对线程数是如何动态决定的。
             HCCL_VM_INFO(
                 "Mem conflict sharded reachability thread plan, rankCount={}, workerThreadCount={}, "
                 "createdThreadCount={}, hardwareThreadCount={}, idleThreadCount={}, parallelRankThreshold={}, "
-                "maxWorkerThreadCount={}",
+                "maxWorkerThreadCount={}, memoryBoundedWorkerThreadCount={}",
                 shardCount, workerThreadCount, workerThreadCount - 1U, std::thread::hardware_concurrency(),
-                idleThreadCount, SHARDED_REACHABILITY_PARALLEL_RANK_THRESHOLD, SHARDED_REACHABILITY_MAX_WORKER_THREADS);
+                idleThreadCount, SHARDED_REACHABILITY_PARALLEL_RANK_THRESHOLD, configuredWorkerThreadCap,
+                memoryBoundedWorkerThreadCount);
 
             if (workerThreadCount > 1U) {
                 // 并行模式：原子计数动态领卡，先完成的线程继续领下一张卡，天然负载均衡；

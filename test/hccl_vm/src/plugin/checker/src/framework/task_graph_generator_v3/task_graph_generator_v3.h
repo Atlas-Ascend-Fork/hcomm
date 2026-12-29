@@ -16,6 +16,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 #include "hccl_types.h"
@@ -26,6 +27,8 @@ class StorageManager;
 namespace TaskGraphGeneratorV3 {
     using RankNodeQueues = std::vector<std::vector<NodeId>>;
     using AllRankNodeQueues = std::map<DeviceId, RankNodeQueues>;
+    // 每条流一个 nodeId → 队列内下标 哈希，供 PushNextNode 做 O(1) 邻接推进
+    using StreamPosIndex = std::vector<std::unordered_map<NodeId, size_t>>;
 
     struct CcuExpandStats {
         size_t graphCount{0};
@@ -107,11 +110,12 @@ namespace TaskGraphGeneratorV3 {
         HcclResult GenGraph4Rank(DeviceId deviceId, const RankNodeQueues& rankTaskQueues);
         HcclResult AddLocalNotifyEdges(DeviceId deviceId, const RankNodeQueues& rankTaskQueues);
         HcclResult AddInterRankNotifyEdges();
-        HcclResult AddModelExecEdges();
+        HcclResult AddRuntimeSyncEdges();
         HcclResult ExpandAivSubGraphs();
         HcclResult ExpandCcuSubGraphs();
-        HcclResult
-        PushNextNode(const RankNodeQueues& rankTaskQueues, NodeId currNodeId, std::deque<NodeId>& nodeQue) const;
+        HcclResult PushNextNode(
+            const RankNodeQueues& rankTaskQueues, const StreamPosIndex& posInStream, NodeId currNodeId,
+            std::deque<NodeId>& nodeQue) const;
         bool IsExecutable(NodeId nodeId, const std::vector<uint8_t>& execFlags) const;
         HcclResult ExecuteNode(
             NodeId nodeId, std::deque<NodeId>& graphNodeQue, std::vector<uint8_t>& execFlags,
@@ -124,7 +128,7 @@ namespace TaskGraphGeneratorV3 {
         std::vector<std::unique_ptr<TaskNode>> nodes_;
         bool hasAiv_{false};
         bool hasCcu_{false};
-        bool hasModelExec_{false};
+        bool hasRuntimeSync_{false}; // 当前图含 MODEL_EXEC 或 Event Record/Wait 时置位。
         AivExpandStats aivExpandStats_;
         CcuExpandStats ccuExpandStats_;
         StorageManager* storage_{nullptr};

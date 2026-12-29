@@ -10,6 +10,7 @@
 
 #include <CLI11.hpp>
 #include <cstdint>
+#include <csignal>
 #include <gtest/gtest.h>
 #include <iostream>
 #include <sstream>
@@ -29,6 +30,7 @@
 #include "storage/table_access.h"
 #include "storage_composition/storage_composition.h"
 #include "subcmd_run.h"
+#include "subcmd_run_hixl.h"
 
 using namespace HcclSim;
 #define private public
@@ -320,4 +322,17 @@ TEST_F(RunCommandTest, Execute_NormalPath_InstallsSessionBeforeFirstDbWrite)
     ASSERT_TRUE(count.ok()) << count.diagnostic;
     ASSERT_TRUE(count.value.has_value());
     EXPECT_EQ(*count, 0U);
+}
+
+TEST_F(RunCommandTest, HixlRejectsLevelOneBeforeWorkload)
+{
+    RunHixlCommand hixl;
+    hixl.Setup(*app_);
+    EXPECT_THROW(app_->parse("test run-hixl fake --level 1 --topo-meta 112 /bin/false", true), CLI::ValidationError);
+}
+
+TEST_F(RunCommandTest, HixlPreservesRealWorkloadFailureExitCode)
+{
+    EXPECT_EQ(HixlWorkloadExitCode(std::system("exit 7")), 7);
+    EXPECT_EQ(HixlWorkloadExitCode(std::system("kill -TERM $$")), 128 + SIGTERM);
 }

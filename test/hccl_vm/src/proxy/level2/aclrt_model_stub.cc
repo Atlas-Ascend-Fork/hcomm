@@ -12,13 +12,13 @@
 #define HCCL_VM_MODULE "MODEL_STUB"
 
 #include <cstdint>
-#include <utility>
 
 #include "acl/acl_base.h"
+#include "acl/acl_base_rt.h"
+#include "acl/acl_mdl.h"
 #include "acl/acl_rt.h"
-#include "runtime_state/db_sim_runner_ops.h"
-#include "operation_data/operation_data_ops.h"
-#include "graph_capture.h"
+#include "runtime_model_stub.h"
+#include "super_kernel/super_kernel.h"
 #include "runtime/base.h"
 #include "sim_log.h"
 
@@ -30,13 +30,30 @@ static constexpr rtError_t kRtErrorInvalidValue = 1;
 extern "C" {
 #endif // __cplusplus
 
-// 图模式 rtModel* 采集-重放桩
-// 句柄约定与 stream 桩一致：句柄 = 进程内自增 id（非 DB id，model 不入库）。
-// 类型区分对齐 runtime：rtModelCreate 直建 NORMAL（flag 必须 0，同 runtime rtsModelCreate 校验）；
-// CAPTURE 模型由 aclmdlRICaptureBegin 内部创建（见 aclrt_graph_capture_stub.cc），
-// 对齐 runtime StreamBeginCapture 内部 ModelCreate(RT_MODEL_CAPTURE_MODEL)。
-// rtModelExecute = 遍历采集期录制的 actions 重放 + 末尾等待 boundStreams。
+// torch_npu 在 CaptureEnd 后请求 SK 优化。模拟句柄是本进程的 modelId，不能传给真实 SK 库。
+// 保留捕获时的原始动作，交给 Execute 逐轮下发。这里不执行融合，也不额外提交通信任务。
+aclError aclskOptimize(aclmdlRI model, aclskOptions* options)
+{
+    (void)options;
+    const auto id = reinterpret_cast<uint64_t>(model);
+    if (!graph::Exists(id)) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    HCCL_VM_INFO("aclskOptimize model={}, replay original actions", id);
+    return ACL_SUCCESS;
+}
 
+// GE 在下发后附加任务标签。仿真任务已经通过算子上下文关联，不消费这个诊断标签。
+aclError aclrtCacheLastTaskExtendInfo(const char* tag, size_t tagLen)
+{
+    (void)tag;
+    (void)tagLen;
+    return ACL_SUCCESS;
+}
+
+// Runtime 模型接口。句柄是进程内分配的模型 ID。
+// GE 用 rtModelCreate 建显式模型，ACLGraph 在 CaptureBegin 内部创建捕获模型。
+// 两者共用动作列表和执行流程，只有后者向 CaptureGetInfo 报告 ACTIVE。
 rtError_t rtModelCreate(rtModel_t* mdl, uint32_t flag)
 {
     // 对齐 runtime：rtsModelCreate 校验 flag==0；rtModelCreate 的 flag 在 ApiImpl 中亦未参与建型
@@ -52,98 +69,50 @@ rtError_t rtModelCreate(rtModel_t* mdl, uint32_t flag)
     return RT_ERROR_NONE;
 }
 
+rtError_t rtModelGetId(rtModel_t mdl, uint32_t* modelId)
+{
+    const auto id = reinterpret_cast<uint64_t>(mdl);
+    if (!modelId || !graph::Exists(id)) {
+        return kRtErrorInvalidValue;
+    }
+    *modelId = static_cast<uint32_t>(id);
+    return RT_ERROR_NONE;
+}
+
+rtError_t rtGetModelByStream(rtStream_t stream, rtModel_t* mdl)
+{
+    return graph::GetBoundModel(reinterpret_cast<uint64_t>(stream), mdl) ? RT_ERROR_NONE : kRtErrorInvalidValue;
+}
+
+rtError_t rtModelAddHcclStream(rtStream_t stream, rtModel_t mdl)
+{
+    return graph::RegisterHcclStream(reinterpret_cast<uint64_t>(mdl), reinterpret_cast<uint64_t>(stream)) ?
+               RT_ERROR_NONE :
+               kRtErrorInvalidValue;
+}
+
+rtError_t rtModelGetHcclStream(rtModel_t mdl, rtStream_t* streams, uint32_t* count)
+{
+    return graph::GetHcclStreams(reinterpret_cast<uint64_t>(mdl), streams, count);
+}
+
 rtError_t rtModelBindStream(rtModel_t mdl, rtStream_t stm, uint32_t flag)
 {
-    uint64_t modelId = (uint64_t)(uintptr_t)mdl;
-    uint64_t streamId = (uint64_t)(uintptr_t)stm;
-    if (modelId == 0 || streamId == 0) {
-        return kRtErrorInvalidValue;
-    }
-    std::lock_guard<std::mutex> lock(g_modelMutex);
-    auto it = g_models.find(modelId);
-    if (it == g_models.end()) {
-        return kRtErrorInvalidValue;
-    }
-    auto bindIt = g_modelByStream.find(streamId);
-    if (bindIt != g_modelByStream.end() && bindIt->second != modelId) {
-        HCCL_VM_ERROR(
-            "stream[{}] already bound to model[{}], cannot bind to model[{}]", streamId, bindIt->second, modelId);
-        return kRtErrorInvalidValue;
-    }
-
-    ModelRecord& rec = it->second;
-    if (rec.modelType == RtModelType::RT_MODEL_CAPTURE_MODEL) {
-        const auto stream = sim::runtime::Db::GetById<sim::runtime::Stream>(streamId);
-        if (!stream.ok() || stream->ctx_id == 0 || (rec.phase != ModelPhase::NEW && rec.phase != ModelPhase::CAPTURING)
-            || rec.captureInvalidated || (rec.contextId != 0 && rec.contextId != stream->ctx_id)) {
-            return kRtErrorInvalidValue;
-        }
-        rec.contextId = stream->ctx_id;
-    }
-    rec.boundStreams.insert(streamId);
-    g_modelByStream[streamId] = modelId;
-    if (flag == 0) { // RT_HEAD_STREAM
-        rec.headStreamId = streamId;
-    }
-    rec.phase = ModelPhase::CAPTURING;
-    HCCL_VM_INFO("model={}, stream={}, flag={}", modelId, streamId, flag);
-    return RT_ERROR_NONE;
+    return graph::Bind(reinterpret_cast<uint64_t>(mdl), reinterpret_cast<uint64_t>(stm), flag, false) ?
+               RT_ERROR_NONE :
+               kRtErrorInvalidValue;
 }
 
 rtError_t rtStreamAddToModel(rtStream_t stm, rtModel_t captureMdl)
 {
-    uint64_t modelId = (uint64_t)(uintptr_t)captureMdl;
-    uint64_t streamId = (uint64_t)(uintptr_t)stm;
-    if (modelId == 0 || streamId == 0) {
-        return kRtErrorInvalidValue;
-    }
-    std::lock_guard<std::mutex> lock(g_modelMutex);
-    auto it = g_models.find(modelId);
-    if (it == g_models.end()) {
-        return kRtErrorInvalidValue;
-    }
-    if (it->second.modelType == RtModelType::RT_MODEL_CAPTURE_MODEL) {
-        const auto stream = sim::runtime::Db::GetById<sim::runtime::Stream>(streamId);
-        if (!stream.ok() || it->second.phase != ModelPhase::CAPTURING || it->second.captureInvalidated
-            || stream->ctx_id != it->second.contextId) {
-            return kRtErrorInvalidValue;
-        }
-    }
-    auto bindIt = g_modelByStream.find(streamId);
-    if (bindIt != g_modelByStream.end() && bindIt->second != modelId) {
-        HCCL_VM_ERROR(
-            "stream[{}] already bound to model[{}], cannot add to model[{}]", streamId, bindIt->second, modelId);
-        return kRtErrorInvalidValue;
-    }
-    it->second.boundStreams.insert(streamId);
-    g_modelByStream[streamId] = modelId;
-    HCCL_VM_INFO("stream={}, model={}", streamId, modelId);
-    return RT_ERROR_NONE;
+    return graph::Bind(reinterpret_cast<uint64_t>(captureMdl), reinterpret_cast<uint64_t>(stm), 1, true) ?
+               RT_ERROR_NONE :
+               kRtErrorInvalidValue;
 }
 
 rtError_t rtEndGraph(rtModel_t mdl, rtStream_t stm)
 {
-    uint64_t modelId = (uint64_t)(uintptr_t)mdl;
-    std::lock_guard<std::mutex> lock(g_modelMutex);
-    auto it = g_models.find(modelId);
-    if (it == g_models.end()) {
-        return kRtErrorInvalidValue;
-    }
-    if (it->second.modelType == RtModelType::RT_MODEL_CAPTURE_MODEL) {
-        if (it->second.phase != ModelPhase::CAPTURING || it->second.headStreamId != (uint64_t)(uintptr_t)stm) {
-            HCCL_VM_ERROR("CaptureEnd must use the capture head stream, model={}", modelId);
-            return kRtErrorInvalidValue;
-        }
-        // Capture 结束后，原流可以继续普通下发或采集另一个图；重放仍使用模型快照。
-        ReleaseCaptureBindings(it->second);
-        if (it->second.captureInvalidated) {
-            it->second.phase = ModelPhase::SEALED;
-            return kRtErrorInvalidValue;
-        }
-    }
-    it->second.phase = ModelPhase::SEALED;
-    HCCL_VM_INFO("model={}", modelId);
-    return RT_ERROR_NONE;
+    return graph::Seal(reinterpret_cast<uint64_t>(mdl), reinterpret_cast<uint64_t>(stm), graph::CreateEndGraphNotify);
 }
 
 rtError_t rtEndGraphEx(rtModel_t mdl, rtStream_t stm, uint32_t flags)
@@ -154,130 +123,214 @@ rtError_t rtEndGraphEx(rtModel_t mdl, rtStream_t stm, uint32_t flags)
 
 rtError_t rtModelLoadComplete(rtModel_t mdl)
 {
-    uint64_t modelId = (uint64_t)(uintptr_t)mdl;
-    std::lock_guard<std::mutex> lock(g_modelMutex);
-    auto it = g_models.find(modelId);
-    if (it == g_models.end()) {
-        return kRtErrorInvalidValue;
-    }
-    if (it->second.modelType == RtModelType::RT_MODEL_CAPTURE_MODEL
-        && (it->second.phase != ModelPhase::SEALED || it->second.captureInvalidated)) {
-        return kRtErrorInvalidValue;
-    }
-    it->second.phase = ModelPhase::LOADED;
-    HCCL_VM_INFO("model={}", modelId);
-    return RT_ERROR_NONE;
+    return graph::Load(reinterpret_cast<uint64_t>(mdl)) ? RT_ERROR_NONE : kRtErrorInvalidValue;
 }
 
 rtError_t rtModelExecute(rtModel_t mdl, rtStream_t stm, uint32_t flag)
 {
     (void)flag;
-    uint64_t modelId = (uint64_t)(uintptr_t)mdl;
-    uint64_t mainStreamId = (uint64_t)(uintptr_t)stm; // 需求2：入参流 = 重放触发流(真实主流)
-    if (modelId == 0) {
-        HCCL_VM_ERROR("invalid model handle");
-        return kRtErrorInvalidValue;
-    }
-
-    // 锁内只取 headStreamId 快照，重放动作在锁外执行（ReplayModelActions 自行加锁）
-    uint64_t subStreamId = 0;
-    {
-        std::lock_guard<std::mutex> lock(g_modelMutex);
-        auto it = g_models.find(modelId);
-        if (it == g_models.end()) {
-            HCCL_VM_ERROR("model={} not found", modelId);
-            return kRtErrorInvalidValue;
-        }
-        if (it->second.modelType == RtModelType::RT_MODEL_CAPTURE_MODEL
-            && (it->second.phase != ModelPhase::LOADED || it->second.captureInvalidated)) {
-            return kRtErrorInvalidValue;
-        }
-        subStreamId = it->second.headStreamId; // 采集流 master_stream
-        // aclGraph 的 START_SUB/END_SUB 绑定采集期算子真实主流；普通模型保持 head stream 语义。
-        if (it->second.modelType == RtModelType::RT_MODEL_CAPTURE_MODEL && it->second.capturedOpStreamId != 0) {
-            subStreamId = it->second.capturedOpStreamId;
-        }
-    }
-    uint32_t execSeq = g_nextModelExecSeq++; // 同一次 rtModelExecute 的 4 任务共享 execSeq
-
-    ModelReplayContext replay;
-    if (!PrepareModelReplay(modelId, replay)) {
-        HCCL_VM_ERROR("model={} prepare replay opDetail failed", modelId);
-        return kRtErrorInvalidValue;
-    }
-
-    // 图模式主流修正：克隆 OpDetail 采集期记录的是 master_stream（采集流），而本接口
-    // 入参流（resources_str.stream）才是重放触发的真实主流，直接精确回写。
-    // （旧实现在 aclrtSynchronizeStream 内按“设备维度 id 最大行”猜测修正，嵌套调用下
-    // 会串写算子主流，已移除并收敛到此处。）
-    if (replay.boundaryOpDetailId != 0
-        && sim::operation::UpdateOpDetailMainStream(replay.boundaryOpDetailId, mainStreamId) != 0) {
-        HCCL_VM_ERROR(
-            "model={} update replay opDetail main stream failed, opDetailId={}, mainStreamId={}", modelId,
-            replay.boundaryOpDetailId, mainStreamId);
-    }
-
-    // 空 action（数据量为 0 的空算子等）无动作可重放：不插入 MODEL_EXEC 边界任务，直接成功返回，
-    // 避免 checker 对孤立边界任务做模型执行配对校验时报错。
-    if (replay.actions.empty()) {
-        HCCL_VM_INFO("model={} has no actions, skip MODEL_EXEC boundary tasks", modelId);
-        return RT_ERROR_NONE;
-    }
-
-    // 重放前：主流 Start + 从流 StartSub
-    InsertModelExecTask(execSeq, MODEL_EXEC_START, modelId, mainStreamId, subStreamId);
-    InsertModelExecTask(execSeq, MODEL_EXEC_START_SUB, modelId, subStreamId, mainStreamId);
-
-    // 重放（现有逻辑：action 重发到 action.streamId=采集流，落在 StartSub/EndSub 之间）
-    int ret = ReplayModelActions(modelId, replay);
-
-    sim::operation::CurrOpDetailId() = replay.boundaryOpDetailId;
-    // 重放后：从流 EndSub + 主流 End
-    InsertModelExecTask(execSeq, MODEL_EXEC_END_SUB, modelId, subStreamId, mainStreamId);
-    InsertModelExecTask(execSeq, MODEL_EXEC_END, modelId, mainStreamId, subStreamId);
-
-    HCCL_VM_INFO(
-        "model={}, execSeq={}, mainStream={}, subStream={}, ret={}", modelId, execSeq, mainStreamId, subStreamId, ret);
-    return ret == 0 ? RT_ERROR_NONE : kRtErrorInvalidValue;
+    return graph::Execute(reinterpret_cast<uint64_t>(mdl), reinterpret_cast<uint64_t>(stm)) ? RT_ERROR_NONE :
+                                                                                              kRtErrorInvalidValue;
 }
 
 rtError_t rtModelExecuteSync(rtModel_t mdl, rtStream_t stm, uint32_t flag, int32_t timeout)
 {
     (void)timeout;
-    return rtModelExecute(mdl, stm, flag);
+    (void)flag;
+    return graph::Execute(reinterpret_cast<uint64_t>(mdl), reinterpret_cast<uint64_t>(stm), true) ?
+               RT_ERROR_NONE :
+               kRtErrorInvalidValue;
 }
 
 rtError_t rtModelUnbindStream(rtModel_t mdl, rtStream_t stm)
 {
-    uint64_t modelId = (uint64_t)(uintptr_t)mdl;
-    uint64_t streamId = (uint64_t)(uintptr_t)stm;
-    std::lock_guard<std::mutex> lock(g_modelMutex);
-    auto it = g_models.find(modelId);
-    if (it == g_models.end()) {
-        return kRtErrorInvalidValue;
-    }
-    it->second.boundStreams.erase(streamId);
-    auto binding = g_modelByStream.find(streamId);
-    if (binding != g_modelByStream.end() && binding->second == modelId) {
-        g_modelByStream.erase(binding);
-    }
-    HCCL_VM_INFO("model={}, stream={}", modelId, streamId);
-    return RT_ERROR_NONE;
+    return graph::Unbind(reinterpret_cast<uint64_t>(mdl), reinterpret_cast<uint64_t>(stm)) ? RT_ERROR_NONE :
+                                                                                             kRtErrorInvalidValue;
 }
 
 rtError_t rtModelDestroy(rtModel_t mdl)
 {
-    uint64_t modelId = (uint64_t)(uintptr_t)mdl;
-    std::lock_guard<std::mutex> lock(g_modelMutex);
-    auto it = g_models.find(modelId);
-    if (it == g_models.end()) {
-        return kRtErrorInvalidValue;
+    return graph::Destroy(reinterpret_cast<uint64_t>(mdl)) ? RT_ERROR_NONE : kRtErrorInvalidValue;
+}
+
+// GE 显式建图。BindStream 指定任务归属，EndTask 指定结束通知的位置，BuildEnd 停止添加动作。
+aclError aclmdlRIBuildBegin(aclmdlRI* model, uint32_t flag)
+{
+    return rtModelCreate(model, flag) == RT_ERROR_NONE ? ACL_SUCCESS : ACL_ERROR_INVALID_PARAM;
+}
+
+aclError aclmdlRIBindStream(aclmdlRI model, aclrtStream stream, uint32_t flag)
+{
+    if (flag != ACL_MODEL_STREAM_FLAG_HEAD && flag != ACL_MODEL_STREAM_FLAG_DEFAULT) {
+        return ACL_ERROR_INVALID_PARAM;
     }
-    ReleaseCaptureBindings(it->second);
-    it->second.phase = ModelPhase::DESTROYED;
-    g_models.erase(it);
-    HCCL_VM_INFO("model={}", modelId);
-    return RT_ERROR_NONE;
+    if (!IsModelOfType(reinterpret_cast<uint64_t>(model), RtModelType::RT_MODEL_NORMAL)) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    return rtModelBindStream(model, stream, flag) == RT_ERROR_NONE ? ACL_SUCCESS : ACL_ERROR_INVALID_PARAM;
+}
+
+aclError aclmdlRIEndTask(aclmdlRI model, aclrtStream stream)
+{
+    return graph::AddModelEndTask(
+        reinterpret_cast<uint64_t>(model), reinterpret_cast<uint64_t>(stream), graph::CreateEndGraphNotify);
+}
+
+aclError aclmdlRIBuildEnd(aclmdlRI model, void* reserve)
+{
+    if (reserve || !IsModelOfType(reinterpret_cast<uint64_t>(model), RtModelType::RT_MODEL_NORMAL)) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    return rtModelLoadComplete(model) == RT_ERROR_NONE ? ACL_SUCCESS : ACL_ERROR_INVALID_PARAM;
+}
+
+aclError aclmdlRIUnbindStream(aclmdlRI model, aclrtStream stream)
+{
+    return rtModelUnbindStream(model, stream) == RT_ERROR_NONE ? ACL_SUCCESS : ACL_ERROR_INVALID_PARAM;
+}
+
+// ACLGraph 捕获。创建模型后先绑定头流，后续可通过显式加流或跨流 Event Wait 加入。
+aclError aclmdlRICaptureBegin(aclrtStream stream, aclmdlRICaptureMode mode)
+{
+    if (stream == nullptr) {
+        HCCL_VM_ERROR("with null stream");
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    const uint64_t streamId = (uint64_t)(uintptr_t)stream;
+    const uint64_t modelId = CreateModelRecord(RtModelType::RT_MODEL_CAPTURE_MODEL);
+    if (modelId == 0) {
+        return ACL_ERROR_INTERNAL_ERROR;
+    }
+    // flag=0 对应 RT_HEAD_STREAM，只有该流可以结束捕获
+    const rtError_t ret = rtModelBindStream((rtModel_t)(uintptr_t)modelId, stream, 0U);
+    if (ret != RT_ERROR_NONE) {
+        // 流已被其他会话绑定（重复 capture 同一流），回滚会话
+        HCCL_VM_ERROR("bind stream[{}] failed, ret={}, rollback model={}", streamId, static_cast<int>(ret), modelId);
+        (void)rtModelDestroy((rtModel_t)(uintptr_t)modelId);
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    HCCL_VM_INFO("stream[{}] mode[{}] model[{}], capture session started", streamId, static_cast<int>(mode), modelId);
+    return ACL_SUCCESS;
+}
+
+// GE 的 BindStream 只指定任务归属。CaptureGetInfo 对 GE 始终返回 NONE，
+// 对 ACLGraph 则从该流加入捕获起返回 ACTIVE，直到头流 CaptureEnd。
+aclError aclmdlRICaptureGetInfo(aclrtStream stream, aclmdlRICaptureStatus* status, aclmdlRI* modelRI)
+{
+    // GLOBAL 是捕获模式，不意味着所有流自动属于同一个图。
+    void* ri = nullptr;
+    const bool active = QueryCapturingModel(reinterpret_cast<uint64_t>(stream), &ri);
+    if (status != nullptr) {
+        *status = active ? ACL_MODEL_RI_CAPTURE_STATUS_ACTIVE : ACL_MODEL_RI_CAPTURE_STATUS_NONE;
+    }
+    if (modelRI != nullptr) {
+        *modelRI = active ? static_cast<aclmdlRI>(ri) : nullptr;
+    }
+    return ACL_SUCCESS;
+}
+
+// 结束捕获：收口 CAPTURE 会话（等价 rtEndGraph + rtModelLoadComplete），
+// 经 modelRI 归还句柄，后续 ExecuteAsync/GetId/Destroy 均基于该句柄。
+aclError aclmdlRICaptureEnd(aclrtStream stream, aclmdlRI* modelRI)
+{
+    if (modelRI) {
+        *modelRI = nullptr;
+    }
+    if (stream == nullptr || modelRI == nullptr) {
+        HCCL_VM_ERROR("with null input");
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    const uint64_t streamId = (uint64_t)(uintptr_t)stream;
+    void* ri = nullptr;
+    if (!QueryCapturingModel(streamId, &ri)) {
+        // 对齐真实语义 RT_ERROR_STREAM_NOT_CAPTURED（107029）
+        HCCL_VM_WARN("on stream[{}] without active capture", streamId);
+        return ACL_ERROR_RT_STREAM_NOT_CAPTURED;
+    }
+    const uint64_t modelId = (uint64_t)(uintptr_t)ri;
+    const auto result = rtEndGraph(ri, stream);
+    if (result != RT_ERROR_NONE) {
+        return static_cast<aclError>(result);
+    }
+    if (rtModelLoadComplete(ri) != RT_ERROR_NONE) {
+        (void)rtModelDestroy(ri);
+        HCCL_VM_ERROR("failed, stream={}, model={}", streamId, modelId);
+        return ACL_ERROR_INTERNAL_ERROR;
+    }
+    *modelRI = static_cast<aclmdlRI>(ri);
+    HCCL_VM_INFO("stream[{}] model[{}], session sealed", streamId, modelId);
+    return ACL_SUCCESS;
+}
+
+// HCCL 在捕获期间用此接口临时切换模式。当前桩不模拟各模式对线程调用的限制。
+aclError aclmdlRICaptureThreadExchangeMode(aclmdlRICaptureMode* mode)
+{
+    (void)mode;
+    return ACL_SUCCESS;
+}
+
+// 两类模型共用的 ACL 接口。
+
+aclError aclmdlRISetName(aclmdlRI model, const char* name)
+{
+    return graph::SetName(reinterpret_cast<uint64_t>(model), name) ? ACL_SUCCESS : ACL_ERROR_INVALID_PARAM;
+}
+
+aclError aclmdlRIGetName(aclmdlRI model, uint32_t maxLen, char* name)
+{
+    return graph::GetName(reinterpret_cast<uint64_t>(model), maxLen, name) ? ACL_SUCCESS : ACL_ERROR_INVALID_PARAM;
+}
+
+aclError aclmdlRIExecute(aclmdlRI model, int32_t timeout)
+{
+    return rtModelExecuteSync(model, nullptr, 0, timeout) == RT_ERROR_NONE ? ACL_SUCCESS : ACL_ERROR_INVALID_PARAM;
+}
+
+aclError aclmdlRIExecuteAsync(aclmdlRI modelRI, aclrtStream stream)
+{
+    if (modelRI == nullptr) {
+        HCCL_VM_ERROR("with null modelRI");
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    const uint64_t modelId = (uint64_t)(uintptr_t)modelRI;
+    if (!graph::Exists(modelId)) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    const rtError_t ret = rtModelExecute(modelRI, stream, 0U);
+    if (ret != RT_ERROR_NONE) {
+        HCCL_VM_ERROR("model[{}] replay failed, rtRet={}", modelId, static_cast<int>(ret));
+        return ACL_ERROR_INTERNAL_ERROR;
+    }
+    return ACL_SUCCESS;
+}
+
+aclError aclmdlRIAbort(aclmdlRI model)
+{
+    return graph::Abort(reinterpret_cast<uint64_t>(model)) ? ACL_SUCCESS : ACL_ERROR_INVALID_PARAM;
+}
+
+aclError aclmdlRIGetId(aclmdlRI modelRI, uint32_t* modelRIId)
+{
+    return rtModelGetId(modelRI, modelRIId) == RT_ERROR_NONE ? ACL_SUCCESS : ACL_ERROR_INVALID_PARAM;
+}
+
+aclError aclmdlRIDestroy(aclmdlRI modelRI)
+{
+    if (modelRI == nullptr) {
+        HCCL_VM_ERROR("with null modelRI");
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    const uint64_t modelId = (uint64_t)(uintptr_t)modelRI;
+    if (!graph::Exists(modelId)) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    const rtError_t ret = rtModelDestroy(modelRI);
+    if (ret != RT_ERROR_NONE) {
+        HCCL_VM_ERROR("model[{}] failed, rtRet={}", modelId, static_cast<int>(ret));
+        return ACL_ERROR_INTERNAL_ERROR;
+    }
+    HCCL_VM_INFO("model[{}]", modelId);
+    return ACL_SUCCESS;
 }
 
 // ── rtEvent* 空桩 ──────────────────────────────────────────────

@@ -20,11 +20,16 @@
 #include <tuple>
 #include <vector>
 
+#include "sim_task_identity.h"
 #include "sim_profiling_defs.h"
 
 #define RT_CCU_SQE_ARGS_LEN (13U)
 
 namespace HcclSim {
+enum class HcommMemoryType : uint8_t {
+    UNKNOWN = 0U,
+    DEVICE = 1U,
+};
 constexpr uint64_t DEFAULT_KPOOL_SIZE = 4ULL * 1024 * 1024 * 1024; // 4G
 
 constexpr uint32_t MOVE_TOW_BYTES = 16;
@@ -163,7 +168,6 @@ constexpr uint64_t EMPTY_CLEAR_OFFSET = 10ULL * 1024ULL * 1024ULL;
 constexpr uint64_t PING_OFFSET = 18ULL * 1024ULL * 1024ULL;
 constexpr uint64_t PONG_OFFSET = 34ULL * 1024ULL * 1024ULL;
 constexpr uint64_t SYNC_CELL_BYTES = 128ULL;
-constexpr uint32_t FIXED_TAG = 1;
 
 // ---- AIV 直驱 URMA（Hcomm 层打桩）新增的三段布局 ----
 // 与 hccl 侧 aiv_defines.h / hccl_aiv_utils.h 以及设备侧 AivUrmaCommBase 一致。
@@ -240,6 +244,8 @@ enum class HccLTaskMetaType : char {
     SYNC_STREAM,
     MODEL_EXEC,
     WRITE_WITH_NOTIFY,
+    EVENT_RECORD,
+    EVENT_WAIT,
     INVALID
 };
 
@@ -296,12 +302,21 @@ typedef struct {
     uint64_t dstOffset;
     uint64_t len;
     uint8_t protocol;
+    uint8_t operation;
+    uint8_t srcMemType;
+    uint8_t dstMemType;
+    uint64_t validationTransferId;
+    uint64_t requestedSrcOffset;
+    uint64_t requestedDstOffset;
+    uint64_t requestedLength;
 
     std::string Describe() const
     {
         std::ostringstream oss;
         oss << "srcDeviceId=" << srcDeviceId << " srcOffset=" << srcOffset << " dstDeviceId=" << dstDeviceId
-            << " dstOffset=" << dstOffset << " len=" << len;
+            << " dstOffset=" << dstOffset << " len=" << len << " protocol=" << static_cast<uint32_t>(protocol)
+            << " operation=" << static_cast<uint32_t>(operation) << " srcMemType=" << static_cast<uint32_t>(srcMemType)
+            << " dstMemType=" << static_cast<uint32_t>(dstMemType);
         return oss.str();
     }
 } TransMemTask;
@@ -317,12 +332,13 @@ typedef struct {
     }
 } SyncStreamTask;
 
-// 模型重放触发任务角色：同一次 rtModelExecute 的 4 个任务共享同一个 execSeq，checker 据此配对建边
+// ACLGraph 和显式 GE 共用启动任务对，模型结束由 Notify Record/Wait 表达。
 typedef struct {
-    uint32_t execSeq;      // 同一次 rtModelExecute 的 4 个任务共享，用于 checker 配对
-    uint8_t role;          // 0=MODEL_EXEC_START, 1=MODEL_EXEC_START_SUB, 2=MODEL_EXEC_END_SUB, 3=MODEL_EXEC_END
-    uint64_t modelId;      // 所属 model 句柄（观察用）
-    uint64_t peerStreamId; // 对端流：START 填 sub 流，START_SUB 填 main 流，反向同理
+    enum : uint8_t { START = 0, START_SUB = 1 };
+    uint32_t execSeq; // 同一进程内区分不同轮次
+    uint8_t role;
+    uint64_t modelId;
+    uint64_t peerStreamId; // START 填 EndGraph 所在流，START_SUB 填触发流
 
     std::string Describe() const
     {
@@ -423,6 +439,20 @@ typedef struct {
     }
 } AivTask;
 
+// 同设备按 (eventId, recordSeq) 关联 Record 与 Wait。
+// 同一 Event 可重复 Record，recordSeq 标识代次；每代最多由一个 Wait 消费，完成代次仍可查询。
+typedef struct {
+    uint64_t eventId;
+    uint64_t recordSeq;
+
+    std::string Describe() const
+    {
+        std::ostringstream oss;
+        oss << "eventId=" << eventId << " recordSeq=" << recordSeq;
+        return oss.str();
+    }
+} EventTask;
+
 typedef struct HcclTaskMetaData {
     HccLTaskMetaType taskType;
     HcclTaskProfInfo profInfo; // 整体3字节, checker/runner不使用
@@ -435,6 +465,9 @@ typedef struct HcclTaskMetaData {
     uint8_t taskSrc;
     uint8_t rmEid[16];
     uint8_t lcEid[16];
+    uint8_t captureLevel;
+    uint8_t validationPhase;
+    uint8_t captureKind; // 0=runtime internal, 1=HiXL payload, 2=completion control
     union {
         TransMemTask transMem;
         ReduceTask reduce;
@@ -444,6 +477,7 @@ typedef struct HcclTaskMetaData {
         SyncStreamTask syncStreamTask;
         ModelExecTask modelExec;
         WriteWithNotifyTask writeWithNotify;
+        EventTask event;
     } taskData;
 
     HcclTaskMetaData()
@@ -459,6 +493,9 @@ typedef struct HcclTaskMetaData {
         taskSrc = TASK_SRC_DEFAULT;
         memset(rmEid, 0, sizeof(rmEid));
         memset(lcEid, 0, sizeof(lcEid));
+        captureLevel = 0U;
+        validationPhase = 0U;
+        captureKind = 0U;
         memset(&taskData, 0, sizeof(taskData));
     }
 
@@ -474,6 +511,8 @@ typedef struct HcclTaskMetaData {
             {HccLTaskMetaType::SYNC_STREAM, "SYNC_STREAM"},
             {HccLTaskMetaType::MODEL_EXEC, "MODEL_EXEC"},
             {HccLTaskMetaType::WRITE_WITH_NOTIFY, "WRITE_WITH_NOTIFY"},
+            {HccLTaskMetaType::EVENT_RECORD, "EVENT_RECORD"},
+            {HccLTaskMetaType::EVENT_WAIT, "EVENT_WAIT"},
         };
         auto it = TASK_NAMES.find(taskType);
         return it != TASK_NAMES.end() ? it->second : "INVALID";
@@ -508,6 +547,10 @@ typedef struct HcclTaskMetaData {
                 oss << " taskData={" << taskData.modelExec.Describe() << "}";
             case HccLTaskMetaType::WRITE_WITH_NOTIFY:
                 oss << " taskData={" << taskData.writeWithNotify.Describe() << "}";
+                break;
+            case HccLTaskMetaType::EVENT_RECORD:
+            case HccLTaskMetaType::EVENT_WAIT:
+                oss << " taskData={" << taskData.event.Describe() << "}";
                 break;
             default:
                 break;

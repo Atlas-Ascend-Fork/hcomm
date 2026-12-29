@@ -59,7 +59,12 @@ add_executable(test_aclrt_stream_notify_mariadb aclrt_stream_notify_mariadb_test
 target_sources(test_aclrt_stream_notify_mariadb PRIVATE
     ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_stream_stub.cc
     ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_notify_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/runtime_model_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_runtime_config.cc
     ${CMAKE_SOURCE_DIR}/src/proxy/level2/resource_limit_manager.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level3/ascend_hal_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/common/hccl_proxy_common.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aclrt_memory_stub.cc
 )
 target_include_directories(test_aclrt_stream_notify_mariadb PRIVATE
     ${CMAKE_SOURCE_DIR}/src/proxy/level2

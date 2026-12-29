@@ -162,6 +162,7 @@ function(config_hcclvm_install)
         "${CMAKE_CURRENT_SOURCE_DIR}/asset/generate_server_topo.sh"
         "${CMAKE_CURRENT_SOURCE_DIR}/asset/hccl_config.sh"
         "${CMAKE_CURRENT_SOURCE_DIR}/asset/archive.sh"
+        "${CMAKE_CURRENT_SOURCE_DIR}/asset/run_hixl_smoke.sh"
         DESTINATION "script"
         PERMISSIONS
             OWNER_READ OWNER_WRITE OWNER_EXECUTE

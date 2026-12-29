@@ -79,6 +79,19 @@ bool ResourceLimitManager::TryAcquireStream(uint64_t deviceKey)
     return AcquireLocked(m_streamUsed, deviceKey, 1, spec->deviceRes.streamNum, "[stream-account]", "stream");
 }
 
+bool ResourceLimitManager::GetAvailableStreams(uint64_t deviceKey, uint32_t& available)
+{
+    const auto* spec = sim::runtime::GetDeviceSpec(deviceKey);
+    if (spec == nullptr) {
+        return false;
+    }
+    const auto limit = spec->deviceRes.streamNum;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto used = m_streamUsed[deviceKey];
+    available = used < limit ? limit - used : 0;
+    return true;
+}
+
 void ResourceLimitManager::ReleaseStream(uint64_t deviceKey)
 {
     ReleaseLocked(m_streamUsed, deviceKey, 1, "[stream-account]", "stream");

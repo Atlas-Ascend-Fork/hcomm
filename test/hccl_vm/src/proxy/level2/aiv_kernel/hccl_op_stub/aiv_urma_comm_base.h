@@ -17,6 +17,7 @@
 #include "version/asc_devkit_version.h"
 
 #if (ASC_DEVKIT_VERSION_NUM >= 90200000) && (HCOMM_VERSION_NUM >= 90200000)
+#include <cstring>
 #include "aiv_defines.h"
 #include "hcomm_sim.h"
 
@@ -83,8 +84,9 @@ public:
         LoadChannelInfo();
         LoadSubCommRanks();
         HCCL_VM_INFO(
-            "[AivUrmaCommBase] Init rank={}, level={}, blk={}, subRankSize={}, numBlocks={}, mySubRankIdx={}, len={}",
-            rank_, subCommRankLevel_, blockIdx_, subCommRankSize_, numBlocks_, mySubCommRankIdx_, len_);
+            "[AivUrmaCommBase] Init rank={}, level={}, tag={}, blk={}, subRankSize={}, numBlocks={}, mySubRankIdx={}, "
+            "len={}",
+            rank_, subCommRankLevel_, tag_, blockIdx_, subCommRankSize_, numBlocks_, mySubCommRankIdx_, len_);
     }
 
     __aicore__ inline uint64_t GetPeerCommInfoBase(uint32_t peerRank)
@@ -331,6 +333,7 @@ protected:
     bool isEnableCounter_{false};
     uint32_t numBlocks_{0};
     uint32_t blockIdx_{0};
+    uint32_t tag_{0};
     uint32_t subCommRankLevel_{0};
     uint32_t level0ChannelNumPerRank_{0};
 
@@ -349,8 +352,22 @@ protected:
     uint32_t batchCount_{0};
 
 private:
-    // 仿真：只保留一次 SyncAll 入口屏障。
-    __aicore__ inline void GetTag() { SyncAll<true>(); }
+    __aicore__ inline void GetTag()
+    {
+        if (buffIn_ == 0) {
+            AivSim::AivKernelExecutor::GetInstance().ReportRecordError(
+                "URMA GetTag requires a mapped communication buffer");
+            tag_ = 0;
+            return;
+        }
+        // buffIn_ 保存宿主映射地址。模拟器按核号串行录制，后续核直接读取 0 核写回的新 tag。
+        auto* slot = reinterpret_cast<uint8_t*>(buffIn_) + AIV_FLAG_CLEAR_OFFSET;
+        std::memcpy(&tag_, slot, sizeof(tag_));
+        if (blockIdx_ == 0) {
+            tag_ = (tag_ >= TAG_RESET_COUNT) ? TAG_INIT_VALUE : tag_ + 1;
+            std::memcpy(slot, &tag_, sizeof(tag_));
+        }
+    }
 
     __aicore__ inline bool
     ResolveUrmaSlice(uint64_t addr, uint64_t size, AivSim::AivDataSlice& slice, uint32_t ubBlockId = UINT32_MAX)

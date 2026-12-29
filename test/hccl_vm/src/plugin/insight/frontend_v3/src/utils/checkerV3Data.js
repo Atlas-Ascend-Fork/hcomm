@@ -197,6 +197,8 @@ function buildTaskData(rawNode, lane) {
   const mergedGroupReads = flattenMemorySliceGroups(mergedSrcGroups)
   const taskData = {}
 
+  // RECORD and WAIT give the direction. Only the resource payload distinguishes Event from Notify.
+  if (rawNode?.event) taskData.event = rawNode.event
   const notifyId = toNumber(rawNode?.notify?.notify_id)
   if (Number.isInteger(notifyId)) taskData.notify_id = notifyId
   if (typeof rawNode?.notify?.kind === 'string' && rawNode.notify.kind) {
@@ -266,6 +268,9 @@ function buildTaskSubtitle(taskType, taskData) {
   }
   if (Array.isArray(taskData?.src_slices) && Array.isArray(taskData?.dst_slices) && taskData.dst_slices.length) {
     return `${taskData.src_slices.length} src / ${taskData.dst_slices.length} dst`
+  }
+  if (taskData?.event) {
+    return `event ${taskData.event.event_id} · seq ${taskData.event.record_seq}`
   }
   if (Number.isInteger(taskData?.notify_id)) {
     return `notify ${taskData.notify_id}`
@@ -355,7 +360,7 @@ function normalizeCheckerV3TaskNode(rawNode, lane, nodeLayout, parents, children
     mappingKey: nodeId,
     nodeMappings: [],
     stageName,
-    label: formatDisplayTaskLabel(taskType),
+    label: formatDisplayTaskLabel(taskData.event ? `EVENT ${taskType}` : taskType),
     subtitle: buildTaskSubtitle(taskType, taskData),
     taskType,
     taskData,

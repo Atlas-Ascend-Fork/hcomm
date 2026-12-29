@@ -54,6 +54,7 @@ void SetupTestData()
     device.logic_id = 0;
     device.physical_id = 0;
     device.super_device_id = 0;
+    snprintf(device.soc_version, sizeof(device.soc_version), "Ascend950DT_95A1");
     runnerdb_test::InsertRecord<sim::runtime::Device>(device);
 
     device.logic_id = 1;
@@ -403,39 +404,14 @@ TEST_F(SimRunnerCommonCountTest, GetAICoreCount_WhenDeviceNotExists_ReturnZero)
     EXPECT_EQ(count, 0);
 }
 
-class SimRunnerCommonVectorCubeTest : public testing::Test {
-protected:
-    void SetUp() override
-    {
-        SetupTestData();
+// 使用设备 YAML 的物理核数，不依赖模拟任务调度器下的 ComputeDie 行数。
+class SimRunnerCommonVectorCubeTest : public SimRunnerCommonTest {};
 
-        const sim::runtime::Device device = FindDeviceForTest(0U, 0U);
-        ASSERT_NE(device.id, 0U);
-
-        sim::runtime::TaskSchedulerDevice tsDev{};
-        tsDev.device_id = device.id;
-        tsDev.type = static_cast<uint8_t>(sim::runtime::TS_DEV_TYPE_SCALAR);
-        uint64_t tsId = runnerdb_test::InsertRecord<sim::runtime::TaskSchedulerDevice>(tsDev);
-
-        sim::runtime::ComputeDie die{};
-        die.ts_id = tsId;
-        die.type = static_cast<uint8_t>(sim::runtime::COMPUTE_TYPE_VECTOR);
-        runnerdb_test::InsertRecord<sim::runtime::ComputeDie>(die);
-
-        die.type = static_cast<uint8_t>(sim::runtime::COMPUTE_TYPE_CUBE);
-        runnerdb_test::InsertRecord<sim::runtime::ComputeDie>(die);
-    }
-
-    void TearDown() override { CleanUpDb(); }
-};
-
-// 一行业务函数（内部取设备全部 Scalar scheduler 后按 scheduler 逐个数据库端 COUNT，
-// 不加载 ComputeDie 行集）。
 TEST_F(SimRunnerCommonVectorCubeTest, GetVectorCoreCount_WhenDeviceExists_ReturnCorrectCount)
 {
     auto count = sim::runtime::GetVectorCoreCount(0);
 
-    EXPECT_GE(count, 1);
+    EXPECT_EQ(count, 64U);
 }
 
 TEST_F(SimRunnerCommonVectorCubeTest, GetVectorCoreCount_WhenDeviceNotExists_ReturnZero)
@@ -448,7 +424,7 @@ TEST_F(SimRunnerCommonVectorCubeTest, GetVectorCoreCount_WhenDeviceNotExists_Ret
 TEST_F(SimRunnerCommonVectorCubeTest, GetCubeCoreCount_WhenDeviceExists_ReturnCorrectCount)
 {
     auto count = sim::runtime::GetCubeCoreCount(0);
-    EXPECT_GE(count, 1);
+    EXPECT_EQ(count, 32U);
 }
 
 TEST_F(SimRunnerCommonVectorCubeTest, GetCubeCoreCount_WhenDeviceNotExists_ReturnZero)

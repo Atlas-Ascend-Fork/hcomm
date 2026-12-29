@@ -55,6 +55,8 @@ namespace {
         {
             TaskPosition position;
             position.operatorId = operatorId;
+            // 本用例的 rank 0、1 分别运行在设备 0、1。两台设备上的同号流水线 Event 相互独立。
+            position.deviceId = rankId;
             position.rankId = rankId;
             position.streamId = streamId;
             position.queueId = queueId;

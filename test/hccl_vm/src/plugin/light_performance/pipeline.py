@@ -155,10 +155,11 @@ def run_perf_pipeline(
         device: 单 rank 成图的目标 deviceId (缺省取 opDetails 首个设备)
         iter_filter: 仅仿真指定 opIter 的算子 (缺省全部)
         jetty_num: 覆盖 db 解析的 UB 多 channel(jetty)数; 缺省 None 时按
-            "db 实际值 (任务 jettyId 命中 > RaJetty > CcuChannelTab) 优先,
-            env 落库值 (opDetails.ubMultiChannelNum, proxy 读
-            HCCL_UB_MULTI_CHANNEL_NUM) 仅旧库兜底; 现代 db 无多 jetty 证据
-            时按单 jetty 折算并告警"逐算子折算 (resolve_group_jetty_num)
+            "db 实际值 (任务 jettyId 命中 > CCU 图搬运命中 > RaJetty >
+            CcuChannelTab) 优先, env 落库值 (opDetails.ubMultiChannelNum,
+            proxy 读 HCCL_UB_MULTI_CHANNEL_NUM) 仅旧库兜底; 现代 db 绝不
+            回退 env, 无多 jetty 证据时按单 jetty 折算并告警"逐算子折算
+            (resolve_group_jetty_num)
         port_type: 覆盖 db 落库的端口类型 (Server.port_type, x2/x4);
             缺省 None 即读 db 值 (旧库无该列时默认 x4)。作为 device yaml
             速率表 port_gbps[linktype][port_type] 的宽度键; ascend950
@@ -244,8 +245,8 @@ def run_perf_pipeline(
     # 实际 jetty 数兜底通路 (runnerdb RaJetty, mode=3, 每 eid 对聚合): env 落库值
     # (opDetails.ubMultiChannelNum) 只是业务配置意图, hcomm 实际可能仍按单
     # jetty 建链, 按 env 折算会偏乐观; 主数据源为走网任务 jettyId 命中
-    # (resolve_task_jetty_num), 本查询供任务 meta 无 jetty/eid 时兜底
-    # (旧库无 RaJetty 表时为 None, 回退 env 值)
+    # (resolve_task_jetty_num) 与 CCU 图搬运命中 (resolve_ccu_graph_jetty_num),
+    # 本查询供任务 meta 无 jetty/eid 时兜底 (旧库无 RaJetty 表时为 None)
     pair_counts = None
     if not jetty_num:
         pair_counts = load_pair_jetty_counts(db_path, groups[0].device_id)
@@ -282,12 +283,14 @@ def run_perf_pipeline(
         op_count += 1
         op_name = OP_NAMES.get(group.op_type, f"OP_{group.op_type}")
 
-        # 多 jetty 折算: db 实际值 (任务 jettyId 命中 > RaJetty > CcuChannelTab)
-        # 优先, env 落库值 (proxy 读 HCCL_UB_MULTI_CHANNEL_NUM) 仅旧库兜底;
-        # 现代 db 无多 jetty 证据时按单 jetty 折算并告警;
+        # 多 jetty 折算: db 实际值 (任务 jettyId 命中 > CCU 图搬运命中 >
+        # RaJetty > CcuChannelTab) 优先, env 落库值 (proxy 读
+        # HCCL_UB_MULTI_CHANNEL_NUM) 仅旧库兜底; 现代 db 绝不回退 env,
+        # 无多 jetty 证据时按单 jetty 折算并告警; 传入成图任务供 CCU 模式
+        # 判定实际命中通道与走网流量 (CCU SQE meta 无 jetty/eid);
         # jetty_num 入参非空时整体覆盖 (调试/旧库无该列)
         group_jetty_num, jetty_src, jetty_warn = resolve_group_jetty_num(
-            group, pair_counts, jetty_num)
+            group, pair_counts, jetty_num, graph_tasks=dep.tasks.values())
         if jetty_warn:
             print(f"[JETTY][WARN] comm{group.comm_id}/iter{group.op_iter}: "
                   f"{jetty_warn}")

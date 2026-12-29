@@ -94,7 +94,7 @@ struct DpuDevTaskRingEntry {
     uint32_t state;        /**< FREE/READY */
     uint32_t opDetailId;   /**< 推送时刻的 sim::operation::CurrOpDetailId() */
     HcclTaskMetaData meta; /**< 任务元数据镜像 */
-    uint8_t reserved[2];   /**< 填充至 200B */
+    uint8_t reserved[3];   /**< 填充至 204B */
 };
 
 constexpr uint64_t DPU_DEV_TASK_RING_ENTRY_BYTES = sizeof(DpuDevTaskRingEntry);
@@ -106,8 +106,8 @@ constexpr uint64_t DPU_DEV_TASK_RING_OFF = 1024UL * 1024 - DPU_DEV_TASK_RING_BYT
  * 落库序与设备程序序严格对齐（与 host 侧 DPU_REQ_RING_MARK_OFF 镜像）。 */
 constexpr uint64_t DPU_REQ_RING_MARK_OFF = DPU_DEV_TASK_RING_OFF - 16;
 
-static_assert(sizeof(HcclTaskMetaData) == 190, "HcclTaskMetaData layout drift");
-static_assert(DPU_DEV_TASK_RING_ENTRY_BYTES == 200, "ring entry layout drift");
+static_assert(sizeof(HcclTaskMetaData) == 193, "HcclTaskMetaData layout drift");
+static_assert(DPU_DEV_TASK_RING_ENTRY_BYTES == 204, "ring entry layout drift");
 static_assert(DPU_DEV_TASK_RING_OFF % 8 == 0, "ring base must be 8B aligned");
 static_assert(
     DPU_REQ_DATA_OFF + DPU_TASK_PAYLOAD_MAX <= DPU_DEV_TASK_RING_OFF, "dev task ring overlaps request payload region");

@@ -25,34 +25,83 @@ namespace HcclSim {
 namespace TaskGraphGeneratorV3 {
 
     /**
-     * @brief 分片闭包矩阵的线程级复用缓冲区。
+     * @brief 阶段一（压缩图构建）模式，由 REACHABILITY_COMPRESSED_MODE 控制，默认 auto。
+     *
+     * 生产路径不设置环境变量即走 auto，代码按图规模自动分流，无需人工配置。
+     * fold/hub/verify 保留为工程手段（回退/强制/裁判），生产均不需要设置。
+     *
+     * auto ：默认模式（按图自动选择）：全图节点数 ≥ HUB_AUTO_MIN_GRAPH_NODES 时按
+     *        hub 构建（大图收益所在），不足时按 fold 构建（AICPU/CCU 窄图保持与旧
+     *        路径逐位一致的既有行为，连 refs 统计趟都省掉）。GetCompressedMode()
+     *        返回自动解析后的实际模式。
+     * hub  ：选择性折叠。refs≥2 且 frontier≥阈值的非内存节点（hub）保留为压缩行，
+     *        其父引用只留一条到 hub 的边；refs1 链照旧折叠。边数从乘法放大降为
+     *        加法量级，传播矩阵行数 = 内存节点数 + hub 行数。窄图无节点达标时
+     *        hubRowCount=0，逐位退化为 fold。
+     * fold ：旧折叠路径（永久保留，一键回退）。压缩图只给内存节点分配行，非内存节点的
+     *        frontier 折叠进每个父引用，边数 = Σ refs×slice，大图下可达十亿级。
+     * verify：双跑逐位裁判。同时构建 fold/hub 两份压缩图，每次闭包构建两边各跑一遍并
+     *        逐位比对，不一致即报错返回——hub 已在真实 128 卡数据上验收通过（零
+     *        mismatch）；本模式保留为回归/排障手段（构图逻辑变更后临时复核）。
+     *
+     * raw  ：[隔离实验项] 不压缩（原图 CSR 直传，行数=全图节点数）。仅作 hub 的
+     *        对拍对照与研究用途，默认关闭；其传播固定搭配 plain 矩阵（惰性物化）。
+     *        旧写法 REACHABILITY_COMPRESSED_MODE=plain 作别名兼容（WARN 引导到
+     *        raw + REACHABILITY_PLAIN_MODE=1）。
+     *
+     * 【阶段二：矩阵分配策略】与压缩策略正交，由 REACHABILITY_PLAIN_MODE 控制：
+     * 预分配（默认）：传播矩阵 行数×stride 连续预分配+清零，行直取（行号×stride）。
+     * plain（=1）  ：矩阵按需分配——先 reserve 虚拟空间，行首写时才物化该行的零化
+     *        区域占物理页，冷行（本片不可达任何目标的行）永不物化零成本。只决定
+     *        "行的物理内存何时分配、放在哪"，不碰传播数学与行空间语义，可叠加在
+     *        fold/hub/auto/verify 任意压缩策略之上，结论与预分配逐位一致。
+     */
+    enum class ReachabilityCompressedMode : uint8_t { FOLD = 0U, HUB = 1U, VERIFY = 2U, RAW = 3U, AUTO = 4U };
+
+    /**
+     * @brief auto 模式按 hub 构建的全图节点数下限。
+     *
+     * 低于该规模视为窄图（AICPU/CCU/UT 合成图典型形态）：hub 收益（扇入复印消除）
+     * 在小图上无感，且 fold 是久经验证的旧路径——按 fold 构建保证小图行为与历史
+     * 逐位一致。128 卡 AIV 大图节点数百万级，稳定高于阈值走 hub。
+     */
+    constexpr size_t HUB_AUTO_MIN_GRAPH_NODES = 10000U;
+
+    /**
+     * @brief 分片闭包矩阵的线程级复用缓冲区（支持两种矩阵分配策略）。
      *
      * 大图按卡分片校验时，BuildClosureForNodes 每卡调用一次。历史实现每次
      * 调用都新建 内存节点数×wordCount 的逐行零散矩阵并全量清零，判完即
      * 析构，内存节点数百万级时 malloc/memset/free 与可达传播同量级。
-     * 本缓冲区把矩阵改为单块连续分配，并在一个线程内跨卡复用：
+     * 本缓冲区在一个线程内跨卡复用，矩阵分配策略（阶段二）二选一：
      *
-     *   - 矩阵 matrixData 单块分配，行 i 起始于 i*strideWords（stride 单调
-     *     增长，扩容时整块重建清零）；
-     *   - 传播只写"热行"（能到达本卡任一目标节点的行），调用结束仅按
-     *     hotRows 精确复位热行，不做全量清零；
-     *   - targetCols 查找表同样按 touchedTargetCols 精确复位。
+     *   - 预分配（默认）：matrixData 单块连续分配，行 i 起始于 i*strideWords
+     *     （stride 单调增长，扩容时整块重建清零）；rowArenaOffset 为空；
+     *   - plain（按需分配，REACHABILITY_PLAIN_MODE=1）：matrixData 作 arena，
+     *     虚拟空间一次 reserve（不触物理页），行首写时才把该行零化区域
+     *     resize 物化，行地址经 rowArenaOffset 间接；冷行永不物化零成本。
      *
-     * 【核心不变量】任意两次 BuildClosureForNodes 调用之间，matrixData 全零、
-     * rowHotFlags 全 0、targetCols 全 INVALID、hotRows/touchedTargetCols 为空。
-     * 调用内只写热行与受管条目，结束后按清单精确复位，不变量闭合。
+     * 两种策略共用热行机制：传播只写"热行"（能到达本卡任一目标节点的行），
+     * 调用结束仅按 hotRows/touchedTargetCols 精确复位，不做全量清零。
+     *
+     * 【核心不变量】任意两次 BuildClosureForNodes 调用之间：预分配策略下
+     * matrixData 全零；plain 策略下 matrixData 逻辑清空（空）、rowArenaOffset
+     * 全 NONE；rowHotFlags 全 0、targetCols 全 INVALID、hotRows/
+     * touchedTargetCols 为空。调用内只写热行与受管条目，结束后按清单精确
+     * 复位，不变量闭合。
      *
      * 线程安全：每个工作线程必须持有自己的 scratch，禁止跨线程共享；
      * builder 本体仍保持 Init 后只读，scratch 由调用侧注入。
      */
     struct ShardMatrixScratch {
-        std::vector<uint64_t> matrixData;        /**< 连续矩阵：行 i 位于 i*strideWords */
+        std::vector<uint64_t> matrixData; /**< 预分配：连续矩阵行 i 位于 i*strideWords；plain：物化行 arena */
         std::vector<uint8_t> rowHotFlags;        /**< 行热标记：本次调用内该行是否写过非零位 */
         std::vector<uint32_t> hotRows;           /**< 本次调用写热的行号清单（复位依据） */
         std::vector<uint32_t> targetCols;        /**< 压缩行号 -> 分片列号查找表（调用间复位） */
         std::vector<uint32_t> touchedTargetCols; /**< 本次调用写过的 targetCols 条目清单 */
-        size_t strideWords{0};                   /**< 行步长（word 数），单调增长 */
-        size_t rowCount{0};                      /**< 压缩内存节点数（行数），与 builder 上下文一致 */
+        std::vector<size_t> rowArenaOffset; /**< plain 矩阵：行在 arena 中的偏移（预分配时为空） */
+        size_t strideWords{0};              /**< 行步长（word 数），单调增长 */
+        size_t rowCount{0};                 /**< 行数，与 builder 上下文一致 */
     };
 
     /**
@@ -161,11 +210,44 @@ namespace TaskGraphGeneratorV3 {
          * @param maxTargetCount 输入：本线程将处理的各分片中最大的目标节点数。
          * @return 成功返回 HCCL_SUCCESS；builder 未初始化返回相应错误码。
          * @note 预分配后各分片（targetCount ≤ maxTargetCount）全程零重建，buffer 尺寸
-         *       恒为 内存节点数 × maxWordCount；行数取 builder 固定的压缩内存节点数，
-         *       列 stride = ceil(maxTargetCount/64)，列数更小的分片按 stride 复用，
-         *       只读写前 wordCount 个 word，语义与按需扩容完全一致。
+         *       恒为 压缩行数 × maxWordCount；行数取 builder 固定的压缩行数（hub 模式
+         *       为 内存节点数+hub 行数），列 stride = ceil(maxTargetCount/64)，列数更小的
+         *       分片按 stride 复用，只读写前 wordCount 个 word，语义与按需扩容完全一致。
          */
         HcclResult PrepareScratch(ShardMatrixScratch& scratch, size_t maxTargetCount) const;
+
+        /**
+         * @brief 获取压缩图的行数（fold 模式 = 内存节点数；hub 模式 = 内存节点数 + hub 行数）。
+         * @return 压缩行数；尚未初始化时返回 0。
+         */
+        size_t GetCompressedRowCount() const;
+
+        /**
+         * @brief 获取压缩图的 CSR 边数（hub 模式收益的核心指标）。
+         * @return 压缩边数；尚未初始化时返回 0。
+         */
+        size_t GetCompressedEdgeCount() const;
+
+        /**
+         * @brief 获取压缩图中 hub 行数（fold 模式恒为 0）。
+         * @return hub 行数；尚未初始化时返回 0。
+         */
+        size_t GetHubRowCount() const;
+
+        /**
+         * @brief 获取当前压缩图构建模式（环境变量解析结果）。
+         * @return 构建模式；尚未初始化时返回默认 AUTO。
+         */
+        ReachabilityCompressedMode GetCompressedMode() const;
+
+        /**
+         * @brief 获取阶段二矩阵分配策略是否为 plain（按需分配/惰性物化）。
+         *
+         * 由 REACHABILITY_PLAIN_MODE=1 启用，与压缩策略正交；raw 实验路径
+         * 的传播固定使用惰性物化矩阵，与该开关状态无关。
+         * @return true=plain 矩阵（按需分配）；false=预分配连续矩阵（默认）。
+         */
+        bool IsPlainMatrixEnabled() const;
 
     private:
         struct Impl;

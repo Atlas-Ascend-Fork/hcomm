@@ -12,6 +12,7 @@
 #include "sim_aicpu_pipe_msg.h"
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 #include <unistd.h>
 #include <string>
@@ -21,6 +22,7 @@
 #include <dlfcn.h>
 #include "sim_log.h"
 #include "sim_common_api.h"
+#include "sim_capacity_limits.h"
 #include "barrier_real_wait.h"
 #include "operation_data/operation_data_ops.h"
 #include "hccl_device_pub.h"
@@ -28,7 +30,8 @@
 #include "store_sim_shm_ops.h"
 #include "store_sim_comm_pool_policy.h"
 #include "sim_kernel_lib_mgr.h"
-#include "aicpu_args_stub.h"
+#include "sim_task_identity.h"
+#include "sim_hixl_capture.h"
 #include "hcomm_inner/dpu_sync_layout.h"
 
 namespace sim {
@@ -60,19 +63,28 @@ namespace {
 
     void DrainDpuSq()
     {
-        constexpr uint32_t kDrainTimeoutMs = 60000;
+        constexpr auto logInterval = std::chrono::seconds(10);
+        const auto drainTimeout = std::chrono::seconds(GetHcclExecTimeoutSeconds());
         for (const auto& cur : g_dpuSqCursors) {
             const auto* pi = reinterpret_cast<const uint32_t*>(cur.first);
             const auto* ci = reinterpret_cast<const uint32_t*>(cur.second);
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kDrainTimeoutMs);
+            const auto deadline = std::chrono::steady_clock::now() + drainTimeout;
+            auto nextLogTime = std::chrono::steady_clock::time_point::min();
             while (__atomic_load_n(ci, __ATOMIC_ACQUIRE) != __atomic_load_n(pi, __ATOMIC_ACQUIRE)) {
-                if (std::chrono::steady_clock::now() >= deadline) {
-                    HCCL_VM_WARN(
-                        "DPU SQ drain timeout, piAddr={:#x} pi={} ci={}", cur.first,
+                const auto now = std::chrono::steady_clock::now();
+                if (now >= nextLogTime) {
+                    HCCL_VM_INFO(
+                        "Draining DPU SQ piAddr={:#x} pi={} ci={}", cur.first, __atomic_load_n(pi, __ATOMIC_ACQUIRE),
+                        __atomic_load_n(ci, __ATOMIC_ACQUIRE));
+                    nextLogTime = now + logInterval;
+                }
+                if (now >= deadline) {
+                    HCCL_VM_ERROR(
+                        "DPU SQ drain timeout after {}s, piAddr={:#x} pi={} ci={}", drainTimeout.count(), cur.first,
                         __atomic_load_n(pi, __ATOMIC_ACQUIRE), __atomic_load_n(ci, __ATOMIC_ACQUIRE));
                     break;
                 }
-                std::this_thread::sleep_for(std::chrono::microseconds(1));
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
         }
     }
@@ -130,9 +142,9 @@ int HandlePipeCmdGetDevPtr(uint8_t* payload, uint32_t payloadLen)
     RspGetDevPtrPayload donePayload{};
     void* shmptr = nullptr;
     if (req->fixedVa != 0) {
-        // 对称窗口：按 host 传入的对称 VA 固定映射，使 device 侧可直接解引用该地址。
         size_t mappedSize = 0;
-        shmptr = ShmOpen(req->memName, &mappedSize, reinterpret_cast<void*>(req->fixedVa));
+        const char* backingName = req->useCommPool ? sim::CommPoolPolicy::kPoolName : req->memName;
+        shmptr = ShmOpen(backingName, &mappedSize, reinterpret_cast<void*>(req->fixedVa), req->size);
     } else if (req->useCommPool) {
         const auto it = g_commPoolMappings.find(req->memName);
         if (it != g_commPoolMappings.end()) {
@@ -164,7 +176,7 @@ int HandlePipeCmdGetDevPtr(uint8_t* payload, uint32_t payloadLen)
     return 0;
 }
 
-static int ExecuteAicpuKernel(uint32_t rankId, ExecKernelPayload* kernelReq, void* argsPtr)
+static int ExecuteAicpuKernel(uint32_t rankId, ExecKernelPayload* kernelReq, void* argsPtr, uint32_t argsLen)
 {
     std::string kernelSo = kernelReq->soName;
     std::string kernelName = kernelReq->kernelName;
@@ -182,42 +194,10 @@ static int ExecuteAicpuKernel(uint32_t rankId, ExecKernelPayload* kernelReq, voi
         return -1;
     }
 
-    // CCU退化AICPU场景此处使用的内存先于device进程启动前分配，使用前需转换。
-    // 冻结 HCOMM 48b54e99 消费合同（已逐字段核对 aicpu_init_param.h /
-    // hdc_param.h / coll_comm_aicpu.cc / hdc.cc / hdc_lite.cc，模拟器
-    // aicpu_args_stub.h 镜像与真身布局一致）：
-    //   - 块级可选：buffLen==0 的 HDCommunicateParams 块 InitHDCommunicate
-    //     不消费（仅在 buffLen!=0 时 InitDevice）；
-    //   - 块内必需：被消费块的 deviceAddr 与 readCacheAddr 均经 CHK_PTR_NULL，
-    //     为 0 即 HCCL_E_PARA。
-    // 因此：先整体换算暂存，必需地址（所在块 buffLen!=0）映射失败立即沿既有
-    // 非零 status 链返回，不把 0 地址交给 kernel；全部通过才写回（避免半成功
-    // 覆写后丢失原始地址）；可选块的映射结果照旧写回（保持原语义）。
-    if (kernelName == "RunAicpuIndOpCommInit" || kernelName == "RunAicpuCommInit") {
-        CommAicpuParam* param = reinterpret_cast<CommAicpuParam*>(argsPtr);
-        const uint64_t ctrlDevOrig = param->kfcControlTransferH2DParams.deviceAddr;
-        const uint64_t ctrlCacheOrig = param->kfcControlTransferH2DParams.readCacheAddr;
-        const uint64_t statusDevOrig = param->kfcStatusTransferD2HParams.deviceAddr;
-        const uint64_t ctrlDevMapped = GetDevMapperAddrByDevAddr(ctrlDevOrig);
-        const uint64_t ctrlCacheMapped = GetDevMapperAddrByDevAddr(ctrlCacheOrig);
-        const uint64_t statusDevMapped = GetDevMapperAddrByDevAddr(statusDevOrig);
-        const bool ctrlRequired = param->kfcControlTransferH2DParams.buffLen != 0;
-        const bool statusRequired = param->kfcStatusTransferD2HParams.buffLen != 0;
-        if ((ctrlRequired && (ctrlDevMapped == 0 || ctrlCacheMapped == 0))
-            || (statusRequired && statusDevMapped == 0)) {
-            HCCL_VM_ERROR(
-                "rankId[{}] kernel[{}] comm init required addr translate FAILED: "
-                "ctrlRequired[{}] ctrlDev[0x{:x}->0x{:x}] ctrlCache[0x{:x}->0x{:x}], "
-                "statusRequired[{}] statusDev[0x{:x}->0x{:x}]",
-                rankId, kernelName, ctrlRequired, ctrlDevOrig, ctrlDevMapped, ctrlCacheOrig, ctrlCacheMapped,
-                statusRequired, statusDevOrig, statusDevMapped);
-            return 1;
-        }
-        param->kfcControlTransferH2DParams.deviceAddr = ctrlDevMapped;
-        param->kfcControlTransferH2DParams.readCacheAddr = ctrlCacheMapped;
-        param->kfcStatusTransferD2HParams.deviceAddr = statusDevMapped;
+    if (!PrepareHixlCapture(kernelName, argsPtr, argsLen)) {
+        HCCL_VM_ERROR("invalid HiXL payload capture input, kernel={}", kernelName);
+        return -1;
     }
-
     uint32_t kernelRet = fn(argsPtr);
     if (kernelRet != 0) {
         HCCL_VM_ERROR("rankId[{}] kernel[{}] returned error: {}", rankId, kernelName, kernelRet);
@@ -272,9 +252,23 @@ int HandlePipeCmdExecKernel(uint8_t* payload, uint32_t payloadLen)
         sim::SetBarrierGateContext(0);
     }
 
-    int execRet = ExecuteAicpuKernel(rankId, kernelReq, argsPtr);
-    // 算子 kernel 返回前等 DPU 排空已提交 SQE：DPU 任务全部在本算子轮次内落库，
-    // 避免下一轮算子覆写共享槽位导致归错轮次（仅算子 kernel 触发，init/destroy 跳过）。
+    HcclSim::g_hcommLevel2Context = {};
+    if (kernelReq->validationPhase != 0U) {
+        if (kernelReq->opDetailId != 0U || kernelReq->validationPhase > 2U || kernelReq->validationRankId != rankId
+            || kernelReq->validationDeviceId != GetCurDeviceKey()) {
+            RspExecKernelPayload failed{-1};
+            DeviceSendMsg(PIPE_RSP_EXEC_KERNEL, &failed, sizeof(failed));
+            return -1;
+        }
+        HcclSim::g_hcommLevel2Context
+            = {rankId, kernelReq->validationDeviceId, kernelReq->validationPhase, true, false};
+    }
+    int execRet = ExecuteAicpuKernel(rankId, kernelReq, argsPtr, argsLen);
+    if (HcclSim::g_hcommLevel2Context.failed) {
+        execRet = -1;
+    }
+    HcclSim::g_hcommLevel2Context = {};
+    // Preserve mainline DPU draining after HiXL capture has been finalised.
     if (kernelReq->opDetailId != 0) {
         DrainDpuSq();
     }
@@ -313,13 +307,28 @@ int HandlePipeCmdFreeDevPtr(uint8_t* payload, uint32_t payloadLen)
 int HandlePipeCmdGetWqePtr(uint8_t* payload, uint32_t payloadLen)
 {
     RspGetDevPtrPayload donePayload{};
-    void* ptr = malloc(2 * 1024 * 1024);
+    // host 按 WQEBB 环深请求字节数；旧 host 无 payload 时回落默认 2MB。
+    uint64_t size = HcclSim::HCCL_VM_UB_SQ_BUF_BYTES_DEFAULT;
+    if (payloadLen >= sizeof(ReqGetWqePtrPayload)) {
+        size = reinterpret_cast<ReqGetWqePtrPayload*>(payload)->size;
+    }
+    // 环深合同：64B 整数倍、2 的幂、不超过 u16 pi 空间（pi % 环深 跨 65536 回绕一致）。
+    const uint64_t maxSize = static_cast<uint64_t>(HcclSim::HCCL_VM_UB_PI_MOD) * HcclSim::HCCL_VM_UB_WQEBB_BYTES;
+    if (size == 0 || size > maxSize || (size & (size - 1)) != 0 || size % HcclSim::HCCL_VM_UB_WQEBB_BYTES != 0) {
+        HCCL_VM_ERROR("[device] invalid wqe buffer size requested: {}", size);
+        donePayload.ptr = 0;
+        DeviceSendMsg(PIPE_RSP_GET_WQE_PTR, &donePayload, sizeof(donePayload));
+        return -1;
+    }
+    // 清零分配：WQE 环解析依赖"全零槽=从未写过"判定新环边界，malloc 复用脏内存会误判。
+    void* ptr = calloc(1, static_cast<size_t>(size));
     if (ptr == nullptr) {
+        HCCL_VM_ERROR("[device] calloc wqe buffer failed, size:{}", size);
         donePayload.ptr = 0;
     } else {
         donePayload.ptr = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ptr));
     }
-    HCCL_VM_INFO("[device] alloc wqe buffer :{:p}", ptr);
+    HCCL_VM_INFO("[device] alloc wqe buffer :{:p}, size:{:d}", ptr, size);
 
     DeviceSendMsg(PIPE_RSP_GET_WQE_PTR, &donePayload, sizeof(donePayload));
     return 0;

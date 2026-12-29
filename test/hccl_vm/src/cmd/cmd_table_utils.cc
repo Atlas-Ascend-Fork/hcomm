@@ -301,11 +301,17 @@ void CmdTableShow(std::string& tableName)
         auto selected = sim::runtime::Db::GetByPred<sim::runtime::Event>(HcclSim::Storage::All<sim::runtime::Event>());
         std::vector<sim::runtime::Event> tables = selected.value_or(std::vector<sim::runtime::Event>{});
         PrintTable<sim::runtime::Event>(
-            "| id | create_ctx_id | event_flag | device_res_seq | created_time | status |", tables,
-            [](const sim::runtime::Event& tmp) {
+            "| id | create_ctx_id | event_flag | device_res_seq | created_time | status | device_id | lifecycle | "
+            "record_done/issued | wait_done/issued | min_wait_record_seq |",
+            tables, [](const sim::runtime::Event& tmp) {
                 return "| " + std::to_string(tmp.id) + " | " + std::to_string(tmp.create_ctx_id) + " | "
                        + std::to_string(tmp.event_flag) + " | " + std::to_string(tmp.device_res_seq) + " | "
-                       + std::to_string(tmp.created_time) + " | " + std::to_string(tmp.status) + " |";
+                       + std::to_string(tmp.created_time) + " | " + std::to_string(tmp.status) + " | "
+                       + std::to_string(tmp.device_id) + " | "
+                       + (tmp.lifecycle == sim::runtime::EVENT_ACTIVE ? "ACTIVE" : "DESTROYED") + " | "
+                       + std::to_string(tmp.latest_completed_record_seq) + "/" + std::to_string(tmp.latest_record_seq)
+                       + " | " + std::to_string(tmp.completed_wait_count) + "/" + std::to_string(tmp.wait_count) + " | "
+                       + std::to_string(tmp.min_wait_record_seq) + " |";
             });
     } else if (tableName == "PhyMem") {
         auto selected = sim::runtime::Db::GetByPred<sim::runtime::PhyMemBlock>(

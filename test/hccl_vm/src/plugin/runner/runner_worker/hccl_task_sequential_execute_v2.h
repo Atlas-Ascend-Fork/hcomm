@@ -12,9 +12,11 @@
 #define HCCL_TASK_SEQUENTIAL_EXECUTE_V2_H
 
 #include <map>
+#include <set>
 #include <string>
 
 #include "sim_common_defs.h"
+#include "hccl_task_thread.h"
 #include "sim_loader.h"
 #include "operation_data/operation_data_types.h"
 #include "aiv_graph_executor.h"
@@ -51,6 +53,9 @@ private:
 
     HcclVmResult ExecuteOneTask(HcclTaskMetaData& task);
 
+    HcclVmResult TaskEventRecord(const HcclTaskMetaData& task);
+    HcclVmResult TaskEventWait(const HcclTaskMetaData& task);
+
     // AIV
     HcclVmResult TaskAivGraph(const HcclTaskMetaData& task);
     std::shared_ptr<AivGraphExecutor> GetAivGraphExecutor(uint64_t deviceId, uint64_t launchIdx);
@@ -61,6 +66,12 @@ private:
 
 private:
     loader::Loader& loader_;
+
+    // 每个执行器只保留自己已经执行 START、尚未遇到对应 START_SUB 的启动任务。
+    PendingModelStarts modelStarts_;
+
+    // QQTest 每代 Event Record 至多放行一次 Wait。不同代次可乱序完成，不能只比较最大完成代次。
+    std::set<std::tuple<uint64_t, uint64_t, uint64_t>> readyEvents_; // deviceId, eventId, recordSeq
 
     // <{deviceId, launchIdx}, AivGraphExecutor> 每个AivGraphExecutor对应一个AivGraphTask节点, 因为在顺序执行引擎下,
     // AivGraphTask节点常常不能一次执行完成, 需要记录执行状态并让出

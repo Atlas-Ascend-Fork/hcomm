@@ -11,6 +11,7 @@
 #include "hccl_task_thread.h"
 
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <unordered_map>
 
@@ -31,12 +32,12 @@ std::unordered_map<uint64_t, bool> g_notifyStatus;
 
 HcclVmResult TransformAddr(
     uint64_t srcOffset, uint32_t srcDeviceId, uint64_t dstOffset, uint32_t dstDeviceId, VmUniquePtr& src,
-    VmUniquePtr& dst)
+    VmUniquePtr& dst, uint64_t requiredSize = 0U)
 {
     // 按端点各自的 device 解析：CCU 缓冲(MS) 窗口（0x8000000）在各 rank 共用同一基址，
     // 必须按 device 取各自的后备内存，否则多 rank 的 MS 会互相踩踏。
-    HCCLVM_CHK_RET(GetAddrByOffset(srcOffset, srcDeviceId, src));
-    HCCLVM_CHK_RET(GetAddrByOffset(dstOffset, dstDeviceId, dst));
+    HCCLVM_CHK_RET(GetAddrByOffset(srcOffset, srcDeviceId, requiredSize, src));
+    HCCLVM_CHK_RET(GetAddrByOffset(dstOffset, dstDeviceId, requiredSize, dst));
     return HcclVmResult::HCCL_SIM_SUCCESS;
 }
 
@@ -47,12 +48,20 @@ HcclVmResult TaskMemcpy(const HcclTaskMetaData& task)
         "Memory copy task from src offset= {} to dst offset= {} len= {} started", task.taskData.transMem.srcOffset,
         task.taskData.transMem.dstOffset, task.taskData.transMem.len);
     // 拷贝数据
+
     VmUniquePtr src;
     VmUniquePtr dst;
     HCCLVM_CHK_RET(TransformAddr(
         task.taskData.transMem.srcOffset, task.taskData.transMem.srcDeviceId, task.taskData.transMem.dstOffset,
-        task.taskData.transMem.dstDeviceId, src, dst));
-    memcpy(dst.get(), src.get(), task.taskData.transMem.len);
+        task.taskData.transMem.dstDeviceId, src, dst, task.captureLevel == 2U ? task.taskData.transMem.len : 0U));
+    std::memcpy(dst.get(), src.get(), task.taskData.transMem.len);
+    if (task.captureLevel == 2U && std::memcmp(dst.get(), src.get(), task.taskData.transMem.len) != 0) {
+        HCCL_VM_ERROR(
+            "Memory copy verification failed, src={}, dst={}, len={}", task.taskData.transMem.srcOffset,
+            task.taskData.transMem.dstOffset, task.taskData.transMem.len);
+        return HcclVmResult::HCCL_SIM_E_INTERNAL;
+    }
+
     HCCL_VM_DEBUG("Memory copy task completed.");
     return HcclVmResult::HCCL_SIM_SUCCESS;
 }
@@ -124,6 +133,38 @@ HcclVmResult TaskReduce(const HcclTaskMetaData& task)
             break;
     }
     HCCL_VM_DEBUG("Reduce task completed.");
+    return HcclVmResult::HCCL_SIM_SUCCESS;
+}
+
+HcclVmResult TaskModelStart(const HcclTaskMetaData& task, PendingModelStarts& pendingStarts)
+{
+    const auto& exec = task.taskData.modelExec;
+    const bool post = exec.role == ModelExecTask::START;
+    if (!post && exec.role != ModelExecTask::START_SUB) {
+        return HcclVmResult::HCCL_SIM_E_INTERNAL;
+    }
+    // 任务表中 deviceId 是 64 位，Checker 的 DeviceId 是 32 位，不能让截断后的编号误配。
+    if (task.deviceId > UINT32_MAX) {
+        return HcclVmResult::HCCL_SIM_E_INTERNAL;
+    }
+    const ModelStartKey key{static_cast<uint32_t>(task.deviceId), exec.modelId, exec.execSeq};
+    if (post) {
+        const ModelStartStreams streams{task.streamId, exec.peerStreamId};
+        return pendingStarts.emplace(key, streams).second ? HcclVmResult::HCCL_SIM_SUCCESS :
+                                                            HcclVmResult::HCCL_SIM_E_INTERNAL;
+    }
+    // START 未执行时只阻塞当前队首。找到同一轮后，两端声明的流必须互相指向对方。
+    const auto it = pendingStarts.find(key);
+    if (it == pendingStarts.end()) {
+        return HcclVmResult::HCCL_SIM_VRT_HOLD_CMD;
+    }
+    if (it->second.trigger != exec.peerStreamId || it->second.execution != task.streamId) {
+        HCCL_VM_ERROR(
+            "Mismatched model streams, device={}, model={}, seq={}, START={} -> {}, START_SUB={} <- {}", task.deviceId,
+            exec.modelId, exec.execSeq, it->second.trigger, it->second.execution, task.streamId, exec.peerStreamId);
+        return HcclVmResult::HCCL_SIM_E_INTERNAL;
+    }
+    pendingStarts.erase(it);
     return HcclVmResult::HCCL_SIM_SUCCESS;
 }
 

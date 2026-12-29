@@ -26,6 +26,12 @@ namespace TaskGraphGeneratorV3 {
         size_t pairCount{0};
         size_t checkedBucketCount{0};
         size_t conflictCount{0};
+        size_t transferIndexQueryCount{0};
+        size_t transferIndexHitCount{0};
+        size_t transferIndexFallbackCount{0};
+        size_t transferIndexBudgetFallbackCount{0};
+        size_t transferIndexAuditCount{0};
+        size_t transferIndexMismatchCount{0};
     };
 
     HcclResult CheckSyncResourceConflict(const TaskNode* start, SyncConflictCheckStats* stats = nullptr);

@@ -1650,3 +1650,51 @@ TEST_F(StorageManagerCheckerTest, LoadHcclVmTaskMetaData_CcuTask)
     EXPECT_EQ(loaded.task_meta.size(), 1);
     EXPECT_EQ(loaded.task_meta[0].taskType, HccLTaskMetaType::CCU_GRAPH);
 }
+
+// =====================================================================
+// A1 裁判网：钉死 ReleaseTaskMetaData 的语义——仅释放 task_meta 底层存储，
+// 其余状态不动；幂等；释放后可重新加载。
+// =====================================================================
+
+TEST_F(StorageManagerCheckerTest, ReleaseTaskMetaData_EmptiesVectorKeepsOtherStateAndIsIdempotent)
+{
+    auto& storage = StorageManager::GetInstance();
+
+    std::vector<std::vector<HcclTaskMetaData>> metas(2);
+    HcclTaskMetaData sample{};
+    sample.taskType = HccLTaskMetaType::MEM_CPY;
+    metas[0].push_back(sample);
+    metas[0].push_back(sample);
+    metas[1].push_back(sample);
+    ASSERT_EQ(storage.LoadDecodedHcclVmTaskMetaData(metas), HCCL_SUCCESS);
+    ASSERT_EQ(storage.GetHvmTaskMetaData().task_meta.size(), 3U);
+
+    storage.SetDataId("keep-me");
+    storage.ReleaseTaskMetaData();
+    EXPECT_TRUE(storage.GetHvmTaskMetaData().task_meta.empty());
+    // 其余状态不受影响（内存布局/通信域映射等供后续检查阶段使用）。
+    EXPECT_EQ(storage.GetDataId(), "keep-me");
+
+    // 幂等：重复释放无副作用。
+    EXPECT_NO_THROW(storage.ReleaseTaskMetaData());
+    EXPECT_TRUE(storage.GetHvmTaskMetaData().task_meta.empty());
+}
+
+TEST_F(StorageManagerCheckerTest, ReleaseTaskMetaData_AllowsReload)
+{
+    auto& storage = StorageManager::GetInstance();
+
+    std::vector<std::vector<HcclTaskMetaData>> metas(1);
+    HcclTaskMetaData sample{};
+    sample.taskType = HccLTaskMetaType::MEM_CPY;
+    metas[0].push_back(sample);
+    ASSERT_EQ(storage.LoadDecodedHcclVmTaskMetaData(metas), HCCL_SUCCESS);
+    ASSERT_EQ(storage.GetHvmTaskMetaData().task_meta.size(), 1U);
+
+    storage.ReleaseTaskMetaData();
+    ASSERT_TRUE(storage.GetHvmTaskMetaData().task_meta.empty());
+
+    // 释放后仍可重新加载（多轮运行/重载路径不腐化）。
+    ASSERT_EQ(storage.LoadDecodedHcclVmTaskMetaData(metas), HCCL_SUCCESS);
+    EXPECT_EQ(storage.GetHvmTaskMetaData().task_meta.size(), 1U);
+}

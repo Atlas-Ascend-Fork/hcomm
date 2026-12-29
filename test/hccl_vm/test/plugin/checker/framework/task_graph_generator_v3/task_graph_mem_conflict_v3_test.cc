@@ -71,7 +71,9 @@ namespace {
         T* AddNode(std::unique_ptr<T> node)
         {
             T* raw = node.get();
-            raw->SetNodeId(static_cast<NodeId>(nodes_.size()));
+            // mainStart 占位 nodes_[0] 但生产上 id 独立（-1 不进 nodes_）：真实节点
+            // id 保持 0-based 顺序发放，与生产生成器口径一致（nodes 按 NodeId 直索引）。
+            raw->SetNodeId(static_cast<NodeId>(nodes_.size() - 1U));
             nodes_.emplace_back(std::move(node));
             return raw;
         }
@@ -118,7 +120,6 @@ namespace {
         // queueId=blockId*AIV_PIPE_NUM+pipe(与 aiv_task_transform_v3.cc MakeAivPosition 同口径)。
         void SetAivFifoPosition(TaskNode* node, DeviceId deviceId, uint64_t launchIdx, uint32_t blockId, uint32_t pipe)
         {
-            constexpr uint32_t AIV_PIPE_NUM = 3U;
             TaskPosition position = node->GetPosition();
             position.deviceId = deviceId;
             position.streamId = INVALID_STREAM_ID;
@@ -126,6 +127,22 @@ namespace {
             position.blockId = blockId;
             position.pipe = pipe;
             position.queueId = static_cast<QueueId>(static_cast<uint64_t>(blockId) * AIV_PIPE_NUM + pipe);
+            node->SetPosition(position);
+        }
+
+        // 直接设置 position 各字段（queueId 由调用方显式给出，可与 blockId/pipe 不自洽），
+        // 用于构造合成节点的兜底映射形态：MakeAivPosition 对非法 blockId/pipe 兜底映射
+        // （blockId=max→0、pipe 非法→0），会产生与真实链节点撞号但自身不在链上的 queueId。
+        void SetRawAivPosition(
+            TaskNode* node, DeviceId deviceId, uint64_t launchIdx, uint32_t blockId, uint32_t pipe, QueueId queueId)
+        {
+            TaskPosition position = node->GetPosition();
+            position.deviceId = deviceId;
+            position.streamId = INVALID_STREAM_ID;
+            position.launchIdx = launchIdx;
+            position.blockId = blockId;
+            position.pipe = pipe;
+            position.queueId = queueId;
             node->SetPosition(position);
         }
 
@@ -402,6 +419,84 @@ namespace {
         EXPECT_EQ(stats.aivFifoPrunedPairCount, 0U);
         EXPECT_EQ(stats.orderedCandidatePairCount, 1U);
         EXPECT_EQ(stats.parallelCandidatePairCount, 0U);
+    }
+
+    // 兜底映射破口防护（pipe 非法形态，对应 barrier 合并节点）：
+    // MakeAivPosition 对 pipe 非法值兜底映射 queuePipe=0，queueId=blockId*AIV_PIPE_NUM+0，
+    // 与本 block 真实 scalar(pipe=0) 链节点撞号。该合成节点不在 scalar 链上(真机上可并发)，
+    // 自洽校验必须把它排除在 FIFO 剪枝之外——两节点无顺序边时重叠写必须报冲突，不得漏检。
+    TEST_F(MemConflictTest, AivFifoFallbackPipeCollisionNotPruned)
+    {
+        TaskTransMem* chainNode = AddTransMem(0U, 0x0U, 0x100U);
+        TaskTransMem* syntheticNode = AddTransMem(0U, 0x80U, 0x100U);
+        // 真实链节点：blockId=1, pipe=0, queueId=1*3+0=3（自洽）。
+        SetAivFifoPosition(chainNode, 0U, 7U, 1U, 0U);
+        // 合成节点（barrier 合并节点同款兜底形态）：blockId=1 合法、pipe=max 非法 →
+        // 兜底后 queueId=3，与链节点撞号但自身不在 scalar 链上。
+        SetRawAivPosition(syntheticNode, 0U, 7U, 1U, std::numeric_limits<uint32_t>::max(), 3U);
+        start_->AddChild(chainNode);
+        start_->AddChild(syntheticNode); // 故意不连边：模拟跨 pipe 真实并发
+
+        MemConflictCheckStats stats;
+        EXPECT_EQ(CheckDataMoveTaskMemConflict(start_, nullptr, &stats), HCCL_E_MEMORY);
+        EXPECT_EQ(stats.aivFifoPrunedPairCount, 0U);
+        EXPECT_EQ(stats.parallelCandidatePairCount, 1U);
+    }
+
+    // 兜底映射破口防护（blockId 非法形态，对应 syncAll 合并节点）：
+    // blockId=max 兜底映射 queueBlockId=0，queueId=0*AIV_PIPE_NUM+0=0，与 block0-scalar
+    // 链节点撞号。自洽校验排除剪枝，无顺序边的重叠写必须报冲突。
+    TEST_F(MemConflictTest, AivFifoFallbackBlockCollisionNotPruned)
+    {
+        TaskTransMem* chainNode = AddTransMem(0U, 0x0U, 0x100U);
+        TaskTransMem* syntheticNode = AddTransMem(0U, 0x80U, 0x100U);
+        // 真实链节点：blockId=0, pipe=0, queueId=0（自洽）。
+        SetAivFifoPosition(chainNode, 0U, 7U, 0U, 0U);
+        // 合成节点（syncAll 合并节点同款兜底形态）：blockId=max、pipe=max → 兜底后 queueId=0。
+        const uint32_t invalidId = std::numeric_limits<uint32_t>::max();
+        SetRawAivPosition(syntheticNode, 0U, 7U, invalidId, invalidId, 0U);
+        start_->AddChild(chainNode);
+        start_->AddChild(syntheticNode);
+
+        MemConflictCheckStats stats;
+        EXPECT_EQ(CheckDataMoveTaskMemConflict(start_, nullptr, &stats), HCCL_E_MEMORY);
+        EXPECT_EQ(stats.aivFifoPrunedPairCount, 0U);
+        EXPECT_EQ(stats.parallelCandidatePairCount, 1U);
+    }
+
+    // URMA channel 队列身份由 flag 位标识，channel FIFO 链由构图侧保证：同 channel 两任务
+    // 剪枝合法（自洽校验不得误伤 URMA 合法身份）。
+    TEST_F(MemConflictTest, AivFifoUrmaChannelSameQueuePruned)
+    {
+        TaskTransMem* taskA = AddTransMem(0U, 0x0U, 0x100U);
+        TaskTransMem* taskB = AddTransMem(0U, 0x80U, 0x100U);
+        const QueueId channelQueueId = URMA_QUEUE_ID_FLAG | 5U;
+        SetRawAivPosition(taskA, 0U, 7U, 0U, std::numeric_limits<uint32_t>::max(), channelQueueId);
+        SetRawAivPosition(taskB, 0U, 7U, 0U, std::numeric_limits<uint32_t>::max(), channelQueueId);
+        start_->AddChild(taskA);
+        start_->AddChild(taskB);
+
+        MemConflictCheckStats stats;
+        EXPECT_EQ(CheckDataMoveTaskMemConflict(start_, nullptr, &stats), HCCL_SUCCESS);
+        EXPECT_EQ(stats.aivFifoPrunedPairCount, 1U);
+        EXPECT_EQ(stats.parallelCandidatePairCount, 0U);
+    }
+
+    // URMA channel 任务与 core pipe 任务 queueId 不同（命名空间不撞号）：不同队列不剪枝，
+    // 图上无顺序边时重叠写必须报冲突。
+    TEST_F(MemConflictTest, AivFifoUrmaVsPipeQueueNotPruned)
+    {
+        TaskTransMem* urmaNode = AddTransMem(0U, 0x0U, 0x100U);
+        TaskTransMem* pipeNode = AddTransMem(0U, 0x80U, 0x100U);
+        SetRawAivPosition(urmaNode, 0U, 7U, 0U, std::numeric_limits<uint32_t>::max(), URMA_QUEUE_ID_FLAG | 5U);
+        SetAivFifoPosition(pipeNode, 0U, 7U, 0U, 1U);
+        start_->AddChild(urmaNode);
+        start_->AddChild(pipeNode);
+
+        MemConflictCheckStats stats;
+        EXPECT_EQ(CheckDataMoveTaskMemConflict(start_, nullptr, &stats), HCCL_E_MEMORY);
+        EXPECT_EQ(stats.aivFifoPrunedPairCount, 0U);
+        EXPECT_EQ(stats.parallelCandidatePairCount, 1U);
     }
 
     // 按桶并行扫描(桶数 >= 阈值时启用)：多设备各一个桶,桶内有序写全部按序放过,

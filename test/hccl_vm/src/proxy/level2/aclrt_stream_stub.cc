@@ -12,7 +12,7 @@
 #include "runtime_state/sim_models.h"
 #define HCCL_VM_MODULE "STREAM_STUB"
 
-#include <cerrno>
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -29,6 +29,7 @@
 #include "acl/acl_rt.h"
 #include "store_dump_shm_data.h"
 #include "sim_log.h"
+#include "sim_common_api.h"
 #include "runtime/base.h"
 #include "operation_data/operation_data_ops.h"
 #include "runtime_state/db_sim_runner_ops.h"
@@ -38,6 +39,7 @@
 #include "store_sim_store_pub.h"
 #include "resource_limit_manager.h"
 
+void HcclVmClearStreamResLimit(uint64_t streamId);
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -98,6 +100,7 @@ aclError aclrtDestroyStream(aclrtStream stream)
     HCCL_VM_DEBUG("id:{:d}", streamId);
     // 计数回减（内部反查所属卡并跳过默认流）须在删除行之前完成；stub 不持有 deviceKey。
     HCCL_VM_RELEASE_STREAM_BY_ID(streamId);
+    HcclVmClearStreamResLimit(streamId); // 删除 DB 行前清理 Stream map 和当前线程绑定
     (void)sim::runtime::Db::Delete<sim::runtime::Stream>(HcclSim::Storage::Eq(&sim::runtime::Stream::id, streamId));
     sim::operation::RemoveSyncStreamIter(streamId);
     return ACL_SUCCESS;
@@ -134,12 +137,7 @@ aclError aclrtSetStreamFailureMode(aclrtStream stream, uint64_t mode)
 aclError aclrtSynchronizeStreamWithTimeout(aclrtStream stream, int32_t timeout)
 {
     (void)timeout;
-    uint64_t streamId = (uint64_t)(uintptr_t)stream;
-    // GetMode();
-    std::string mode = "checker";
-    const int WAIT_COUNTDOWN = 10; // 等待20s
-    HCCL_VM_DEBUG("id:{:d}", streamId);
-    return ACL_SUCCESS;
+    return aclrtSynchronizeStream(stream);
 }
 
 /**
@@ -154,34 +152,26 @@ static bool IsDumpDataEnabled()
     return enableDumpData != nullptr && !std::string(enableDumpData).empty() && std::string(enableDumpData) != "0";
 }
 
-static uint64_t GetEnvSeconds(const char* name, uint64_t defaultSeconds)
-{
-    const char* value = std::getenv(name);
-    if (value == nullptr) {
-        return defaultSeconds;
-    }
-    char* end = nullptr;
-    errno = 0;
-    const long long parsedSeconds = std::strtoll(value, &end, 10);
-    if (end != value && *end == '\0' && errno == 0 && parsedSeconds > 0) {
-        return static_cast<uint64_t>(parsedSeconds);
-    }
-    HCCL_VM_WARN("invalid value of env {}:{}, fallback to default {} seconds", name, value, defaultSeconds);
-    return defaultSeconds;
-}
-
 /**
- * @brief 等待 stream 上的 runner 任务全部执行完成（doneTasks==totalTasks 轮询）。
+ * @brief 模型与流同步接口共用。未启动 Runner 时直接返回，否则等待流上的任务全部完成。
  *
- * @param streamId 输入：待等待完成的 stream id。
+ * @param streamId 要同步的流 ID。
  * @return aclError 全部完成返回 ACL_SUCCESS；完成度查询失败返回 ACL_ERROR_INTERNAL_ERROR；
  *         连续 HCCL_EXEC_TIMEOUT（未设置时按 3600s）内无任务完成（无进展）返回 ACL_ERROR_RT_STREAM_SYNC_TIMEOUT。
  */
-static aclError WaitStreamTasksDone(uint64_t streamId)
+aclError WaitStreamTasksDone(uint64_t streamId)
 {
-    constexpr uint64_t defaultStallTimeoutSec = 3600;
+    const auto plugins
+        = sim::runtime::Db::GetByPred<sim::runtime::Plugin>(HcclSim::Storage::Eq(&sim::runtime::Plugin::tag, "runner"));
+    if (!plugins.ok()) {
+        return ACL_ERROR_INTERNAL_ERROR;
+    }
+    if (!plugins.value || plugins.value->empty()) {
+        return ACL_SUCCESS;
+    }
+
     constexpr auto logInterval = std::chrono::seconds(5);
-    const auto stallTimeout = std::chrono::seconds(GetEnvSeconds("HCCL_EXEC_TIMEOUT", defaultStallTimeoutSec));
+    const auto stallTimeout = std::chrono::seconds(GetHcclExecTimeoutSeconds());
     auto stallDeadline = std::chrono::steady_clock::now() + stallTimeout;
     auto nextLogTime = std::chrono::steady_clock::time_point::min();
     uint64_t lastDoneTasks = 0;
@@ -290,16 +280,16 @@ static aclError RegisterSyncStreamTask(uint64_t streamId)
 }
 
 /**
- * @brief 同步 stream：登记 SYNC_STREAM 任务、修正 opdetail 主流、任务完成后置位同步就绪信号。
+ * @brief 同步 stream：登记 SYNC_STREAM 任务，任务完成后置位同步就绪信号。
  *
- * 行为要点：1) 插 SYNC_STREAM 任务并修正最新 opdetail 的主流记录；2) runner 插件在
+ * 行为要点：1) 插 SYNC_STREAM 任务；2) runner 插件在
  * 运行时等待 stream 任务被 runner 执行完毕（无 runner 时无任务可等，直接继续）；
  * 3) dump 开关使能时置位 DeviceStatus.synchronize_strategy=1（RunnerListen 的 bin
  * dump 与 runner 的 all_rank_input_output dump 的就绪信号，不装 runner 也须置位，
  * 否则性能仿真落盘不触发）。
  *
  * @param stream 输入：待同步的 stream 句柄。
- * @return aclError 成功返回 ACL_SUCCESS；syncIdx 获取/任务插入/主流修正/等待失败返回
+ * @return aclError 成功返回 ACL_SUCCESS；syncIdx 获取/任务插入/等待失败返回
  *         对应错误码；stream/context/device 记录缺失返回 ACL_ERROR_INVALID_PARAM。
  */
 aclError aclrtSynchronizeStream(aclrtStream stream)
@@ -310,13 +300,7 @@ aclError aclrtSynchronizeStream(aclrtStream stream)
         return registerRet;
     }
 
-    // 主流修正不再挂在本接口上：
-    // - eager 模式：OpDetail.streamId 在算子入口 RecordOpDbInfo 已记录 API 入参流（即真实主流），
-    //   而算子执行期可能同步任意内部流（如嵌套 warmup 后外层同步 warmup 流、warmup 同步用户流），
-    //   以“同步流”覆写“当前算子主流”会造成主流串写（嵌套场景两算子主流互换）；
-    // - 图模式重放：真实主流 = rtModelExecute 入参流，已在该桩内直接回写克隆 OpDetail
-    //   （见 aclrt_model_stub.cc 的 UpdateOpDetailMainStream），无需经本接口猜测。
-
+    // HLT 同步的触发流可以与通信主流不同。OpDetail 保留算子入口记录的原始流。
     // 记录 synchronize_strategy：aclrtSynchronizeStream 是 DeviceStatus 的写入源，
     // 查到对应 device 的记录就 Update，查不到就 Add。
     auto streamRecord = sim::runtime::Db::GetById<sim::runtime::Stream>(streamId);
@@ -328,19 +312,24 @@ aclError aclrtSynchronizeStream(aclrtStream stream)
     // 同时跳过 DeviceStatus 所需的 stream/context/device 查询链路.
     const bool dumpEnabled = IsDumpDataEnabled();
 
-    auto pluginRows
-        = sim::runtime::Db::GetByPred<sim::runtime::Plugin>(HcclSim::Storage::Eq(&sim::runtime::Plugin::tag, "runner"));
-    const bool runnerStarted = pluginRows.ok() && pluginRows.value.has_value() && !pluginRows.value->empty();
-    if (runnerStarted) {
-        // Runner 已启动，等待stream上所有task运行结束后再置位就绪信号
-        const aclError waitRet = WaitStreamTasksDone(streamId);
-        if (waitRet != ACL_SUCCESS) {
-            return waitRet;
+    const aclError waitRet = WaitStreamTasksDone(streamId);
+    if (waitRet != ACL_SUCCESS) {
+        return waitRet;
+    }
+    if (HcclSim::IsHixlCtpEnabled()) {
+        std::vector<sim::operation::OpTaskTab> completedTasks;
+        if (sim::operation::QueryOpTasksByStreamId(streamId, completedTasks) != 0) {
+            return ACL_ERROR_INTERNAL_ERROR;
+        }
+        if (std::any_of(completedTasks.begin(), completedTasks.end(), [](const auto& task) {
+                return sim::operation::IsOpTaskFailed(task.isDone);
+            })) {
+            HCCL_VM_ERROR("stream[{:d}] contains failed task", streamId);
+            return ACL_ERROR_INTERNAL_ERROR;
         }
     }
 
-    // 就绪信号置位：须在 stream 任务全部完成后（无 runner 时无任务可等直接置位），
-    // 详见 MarkSyncStrategyReady 注释。
+    // FAILED 也属于已完成状态，须先传播任务失败，再发布 dump 就绪信号。
     if (dumpEnabled) {
         return MarkSyncStrategyReady(*streamRecord);
     }
@@ -374,56 +363,26 @@ aclError aclrtStreamQuery(aclrtStream stream, aclrtStreamStatus* status)
 
 aclError aclrtGetStreamAvailableNum(uint32_t* streamCount)
 {
-    (void)streamCount;
-    auto serverId = sim::runtime::GetCurServerId();
-    if (serverId == 0) {
+    const auto serverId = sim::runtime::GetCurServerId();
+    sim::runtime::Runner runner{};
+    if (!streamCount || !serverId) {
         return ACL_ERROR_INVALID_PARAM;
     }
-    sim::runtime::Runner runner;
     if (!sim::runtime::GetCurrRunnerTls(serverId, runner)) {
         return ACL_ERROR_INVALID_PARAM;
     }
-    if (runner.current_ctx_id == 0) {
-        HCCL_VM_ERROR("invalid param");
+    if (!runner.current_ctx_id) {
         return ACL_ERROR_INVALID_PARAM;
     }
-    auto currCtx = sim::runtime::Db::GetById<sim::runtime::Context>(runner.current_ctx_id);
-    if (!currCtx.ok()) {
-        HCCL_VM_ERROR("ctx not found:{:d}", runner.current_ctx_id);
+    const auto context = sim::runtime::Db::GetById<sim::runtime::Context>(runner.current_ctx_id);
+    if (!context.ok()) {
         return ACL_ERROR_INVALID_PARAM;
     }
-
-    auto& devId = currCtx.value->device_id;
-
-    auto device = sim::runtime::Db::GetById<sim::runtime::Device>(devId);
-    if (!device.ok()) {
-        HCCL_VM_ERROR("device not found:{:d}", devId);
+    auto& limits = HcclSim::ResourceLimitManager::GetInstance();
+    if (!limits.GetAvailableStreams(context->device_id, *streamCount)) {
         return ACL_ERROR_INVALID_PARAM;
     }
-
-    auto currCtxs = sim::runtime::Db::GetByPred<sim::runtime::Context>(
-        HcclSim::Storage::Eq(&sim::runtime::Context::device_id, devId));
-    if (!currCtxs.ok() || !currCtxs.value.has_value()) {
-        return ACL_ERROR_INVALID_PARAM;
-    }
-
-    // 上下文集合内查流:ctx_id IN (当前设备全部上下文 ID),一次下推。
-    std::vector<uint64_t> ctxIds;
-    ctxIds.reserve(currCtxs.value->size());
-    for (const auto& ctx : *currCtxs.value) {
-        ctxIds.push_back(ctx.id);
-    }
-    // 数据库端聚合计数：只取行数，不加载行集。
-    auto currStreams = sim::runtime::Db::Count<sim::runtime::Stream>(
-        HcclSim::Storage::In(&sim::runtime::Stream::ctx_id, std::move(ctxIds)));
-    if (!currStreams.ok()) {
-        return ACL_ERROR_INVALID_PARAM;
-    }
-
-    if (memcmp(device.value->soc_version, "A3", strlen("A3") == 0)) {
-        *streamCount = 1984 - static_cast<uint32_t>(*currStreams);
-    }
-
+    HCCL_VM_INFO("device={} available streams={}", context->device_id, *streamCount);
     return ACL_SUCCESS;
 }
 

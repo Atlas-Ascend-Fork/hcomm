@@ -36,7 +36,9 @@ enum class HccLTaskMetaType : char {
     AIV_GRAPH,
     SYNC_STREAM,
     MODEL_EXEC,
-    WRITE_WITH_NOTIFY
+    WRITE_WITH_NOTIFY,
+    EVENT_RECORD,
+    EVENT_WAIT
 };
 
 typedef enum {
@@ -65,6 +67,13 @@ typedef struct {
     uint64_t dstOffset;
     uint64_t len;
     uint8_t protocol;
+    uint8_t operation;
+    uint8_t srcMemType;
+    uint8_t dstMemType;
+    uint64_t validationTransferId;
+    uint64_t requestedSrcOffset;
+    uint64_t requestedDstOffset;
+    uint64_t requestedLength;
 } TransMemTask;
 
 typedef struct {
@@ -73,11 +82,18 @@ typedef struct {
 
 // 与 include/sim_common_defs.h 的 ModelExecTask 二进制布局保持一致（pack 1）
 typedef struct {
-    uint32_t execSeq; // 同一次 rtModelExecute 的 4 个任务共享
-    uint8_t role;     // 0=START, 1=START_SUB, 2=END_SUB, 3=END
+    enum : uint8_t { START = 0, START_SUB = 1 };
+    uint32_t execSeq; // 同一次重放的 START 与 START_SUB 共享
+    uint8_t role;
     uint64_t modelId;
     uint64_t peerStreamId;
 } ModelExecTask;
+
+// 与代理的 EventTask 保持相同的定长布局；同一事件每次 Record 都有独立代次。
+typedef struct {
+    uint64_t eventId;
+    uint64_t recordSeq;
+} EventTask;
 
 typedef struct {
     uint32_t srcDeviceId;
@@ -140,6 +156,9 @@ typedef struct HcclTaskMetaData {
     uint8_t taskSrc;
     uint8_t rmEid[16];
     uint8_t lcEid[16];
+    uint8_t captureLevel;
+    uint8_t validationPhase;
+    uint8_t captureKind;
     union {
         TransMemTask transMem;
         ReduceTask reduce;
@@ -148,6 +167,7 @@ typedef struct HcclTaskMetaData {
         AivTask aiv;
         SyncStreamTask syncStreamTask;
         ModelExecTask modelExec;
+        EventTask event;
         WriteWithNotifyTask writeWithNotify;
     } taskData;
     HcclTaskMetaData()
@@ -163,6 +183,9 @@ typedef struct HcclTaskMetaData {
         taskSrc = TASK_SRC_DEFAULT;
         std::memset(rmEid, 0, sizeof(rmEid));
         std::memset(lcEid, 0, sizeof(lcEid));
+        captureLevel = 0U;
+        validationPhase = 0U;
+        captureKind = 0U;
         std::memset(&taskData, 0, sizeof(taskData));
     }
 } HcclTaskMetaData;

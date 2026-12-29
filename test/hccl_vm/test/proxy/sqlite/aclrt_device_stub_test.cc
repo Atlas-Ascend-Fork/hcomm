@@ -16,17 +16,24 @@
 // 本文件链接真实 production aclrt_device_stub.cc 验证该生命周期合同。
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "acl/acl_base.h"
 #include "acl/acl_rt.h"
+#include "device_spec/device_spec_registry.h"
 #include "hccl_proxy_common.h"
 #include "operation_data/operation_data_ops.h"
+#include "proxy/level2/runtime_model_stub.h"
+#include "runtime_state/db_sim_runner_common.h"
 #include "runtime_state/db_sim_runner_ops.h"
+#include "sim_common_defs.h"
 #include "runtime_state/sim_models.h"
 #include "sim_common_api.h"
 #include "storage/storage_runtime.h"
@@ -39,6 +46,11 @@ aclError aclInit(const char* configPath);
 aclError aclFinalize();
 }
 
+extern uint64_t g_cur_server_key;
+namespace sim::runtime {
+extern thread_local Runner g_runner;
+}
+
 namespace {
 // 测试私有安装根：aclInit 冷 Ensure 按默认路由打开的物理库与预置数据落在同一组
 // 文件，且不触碰真实安装目录。HCCL_VM_INSTALL_ROOT 在首次解析安装根前设置。
@@ -48,6 +60,30 @@ const std::string kTestOpDataDb = kTestInstallRoot + "/data/hccl_vm_data.db";
 const uint64_t kServerId = 1;
 const uint32_t kDeviceLogicId = 0;
 const uint32_t kDevicePhysicalId = 7;
+
+class ScopedTestEnv {
+public:
+    ScopedTestEnv(const char* name, const char* value)
+        : name_(name),
+          present_(std::getenv(name) != nullptr),
+          saved_(present_ ? std::getenv(name) : "")
+    {
+        EXPECT_EQ(::setenv(name_, value, 1), 0);
+    }
+    ~ScopedTestEnv()
+    {
+        if (present_) {
+            ::setenv(name_, saved_.c_str(), 1);
+        } else {
+            ::unsetenv(name_);
+        }
+    }
+
+private:
+    const char* name_;
+    bool present_;
+    std::string saved_;
+};
 
 class AclrtDeviceStubColdInitTest : public testing::Test {
 protected:
@@ -202,6 +238,239 @@ TEST_F(AclrtDeviceStubColdInitTest, aclFinalizeKeepsProcessStorageAvailableForLa
         sim::runtime::Db::Delete<sim::runtime::Context>(HcclSim::Storage::Eq(&sim::runtime::Context::id, ctxId)).ok());
 
     // 5. 全部操作成功；测试无网络/线程/fork；fixture TearDown 显式 CloseProcessSession。
+}
+
+class DeviceSyncTest : public AclrtDeviceStubColdInitTest {
+protected:
+    sim::runtime::Context ctx{};
+    sim::runtime::Stream primary{};
+
+    void SetUp() override
+    {
+        ASSERT_NO_FATAL_FAILURE(AclrtDeviceStubColdInitTest::SetUp());
+        ASSERT_EQ(aclInit(nullptr), ACL_SUCCESS);
+        sim::runtime::ResetDeviceSpecCache();
+        auto& specs = sim::devspec::DeviceSpecRegistry::GetInstance();
+        specs.Reset();
+        ASSERT_TRUE(specs.LoadAll(HCCLVM_DEVICE_SPEC_TEST_DIR)) << specs.LastError();
+        ASSERT_TRUE(sim::runtime::Db::Update<sim::runtime::Device>(
+                        HcclSim::Storage::Eq(&sim::runtime::Device::logic_id, kDeviceLogicId),
+                        HcclSim::Storage::Set(&sim::runtime::Device::soc_version, "Ascend950"))
+                        .ok());
+        g_cur_server_key = kServerId;
+        sim::runtime::Host host{};
+        host.server_id = kServerId;
+        ASSERT_TRUE(sim::runtime::Db::Add(host).ok());
+        sim::runtime::Runner runner{};
+        ASSERT_TRUE(sim::runtime::GetCurrRunnerTls(kServerId, runner));
+        ASSERT_NE(runner.id, 0U);
+        ctx.run_id = runner.id;
+        ctx.device_id = 1;
+        ASSERT_TRUE(sim::runtime::Db::Add(ctx).ok());
+        ASSERT_TRUE(sim::runtime::SetCurrCtxTls(ctx.id));
+        primary.ctx_id = ctx.id;
+        primary.is_primary_default = 1;
+        ASSERT_TRUE(sim::runtime::Db::Add(primary).ok());
+        sim::operation::AddSyncStreamIter(primary.id);
+    }
+
+    void TearDown() override
+    {
+        const auto streams
+            = sim::runtime::Db::GetByPred<sim::runtime::Stream>(HcclSim::Storage::All<sim::runtime::Stream>());
+        if (streams.ok()) {
+            for (const auto& stream : *streams.value) {
+                sim::operation::RemoveSyncStreamIter(stream.id);
+            }
+        }
+        graph::ResetSession();
+        sim::runtime::ResetDeviceSpecCache();
+        sim::devspec::DeviceSpecRegistry::GetInstance().Reset();
+        sim::runtime::g_runner = {};
+        sim::runtime::InvalidateCurrDeviceTls();
+        g_cur_server_key = 0;
+        AclrtDeviceStubColdInitTest::TearDown();
+    }
+
+    void Submit(uint64_t streamId, sim::operation::OpTaskTab& task)
+    {
+        task.streamId = streamId;
+        task.deviceId = ctx.device_id;
+        task.taskType = static_cast<uint32_t>(HccLTaskMetaType::MEM_CPY);
+        ASSERT_EQ(sim::operation::InsertOpTask(task, false, sim::operation::OpBinding::None), 0);
+    }
+};
+
+TEST_F(DeviceSyncTest, DefaultContextStreamRegistersSyncCounterAndCleansOnDestroy)
+{
+    aclrtContext created{};
+    ASSERT_EQ(aclrtCreateContext(&created, kDeviceLogicId), ACL_SUCCESS);
+    ASSERT_EQ(aclrtSetCurrentContext(created), ACL_SUCCESS);
+    aclrtStream stream{};
+    ASSERT_EQ(aclrtCtxGetCurrentDefaultStream(&stream), ACL_SUCCESS);
+    const auto streamId = reinterpret_cast<uint64_t>(stream);
+    uint64_t syncIdx = UINT64_MAX;
+    ASSERT_TRUE(sim::operation::NextStreamSyncIdx(streamId, syncIdx));
+    EXPECT_EQ(syncIdx, 0U);
+    EXPECT_EQ(aclrtSynchronizeStreamWithTimeout(stream, 1000), ACL_SUCCESS);
+    ASSERT_TRUE(sim::operation::NextStreamSyncIdx(streamId, syncIdx));
+    EXPECT_EQ(syncIdx, 2U);
+
+    aclrtStream ordinary{};
+    ASSERT_EQ(aclrtCreateStream(&ordinary), ACL_SUCCESS);
+    const auto ordinaryId = reinterpret_cast<uint64_t>(ordinary);
+    ASSERT_TRUE(sim::operation::NextStreamSyncIdx(ordinaryId, syncIdx));
+    EXPECT_EQ(syncIdx, 0U);
+    EXPECT_EQ(aclrtDestroyStream(ordinary), ACL_SUCCESS);
+    EXPECT_FALSE(sim::operation::NextStreamSyncIdx(ordinaryId, syncIdx));
+
+    EXPECT_EQ(aclrtDestroyContext(created), ACL_SUCCESS);
+    EXPECT_FALSE(sim::operation::NextStreamSyncIdx(streamId, syncIdx));
+    EXPECT_EQ(aclrtSetCurrentContext(reinterpret_cast<aclrtContext>(ctx.id)), ACL_SUCCESS);
+}
+
+TEST_F(DeviceSyncTest, DeviceResetKeepsReferencedDefaultCounterUntilFinalRelease)
+{
+    ASSERT_TRUE(sim::runtime::Db::Update<sim::runtime::Context>(
+                    HcclSim::Storage::Eq(&sim::runtime::Context::id, ctx.id),
+                    HcclSim::Storage::Set(&sim::runtime::Context::ref_cnt, uint64_t{2}))
+                    .ok());
+    sim::operation::AddSyncStreamIter(primary.id);
+    uint64_t syncIdx = UINT64_MAX;
+    ASSERT_TRUE(sim::operation::NextStreamSyncIdx(primary.id, syncIdx));
+    EXPECT_EQ(syncIdx, 0U);
+    ASSERT_EQ(aclrtResetDevice(kDeviceLogicId), ACL_SUCCESS);
+    ASSERT_TRUE(sim::operation::NextStreamSyncIdx(primary.id, syncIdx));
+    EXPECT_EQ(syncIdx, 1U);
+    ASSERT_EQ(aclrtResetDevice(kDeviceLogicId), ACL_SUCCESS);
+    EXPECT_FALSE(sim::operation::NextStreamSyncIdx(primary.id, syncIdx));
+}
+
+TEST_F(DeviceSyncTest, DeviceForceResetRemovesReferencedDefaultCounter)
+{
+    ASSERT_TRUE(sim::runtime::Db::Update<sim::runtime::Context>(
+                    HcclSim::Storage::Eq(&sim::runtime::Context::id, ctx.id),
+                    HcclSim::Storage::Set(&sim::runtime::Context::ref_cnt, uint64_t{2}))
+                    .ok());
+    sim::operation::AddSyncStreamIter(primary.id);
+    ASSERT_EQ(aclrtResetDeviceForce(kDeviceLogicId), ACL_SUCCESS);
+    uint64_t syncIdx = UINT64_MAX;
+    EXPECT_FALSE(sim::operation::NextStreamSyncIdx(primary.id, syncIdx));
+}
+
+TEST_F(DeviceSyncTest, FailedHixlTaskNeverMarksDumpReady)
+{
+    ScopedTestEnv level("HCCL_VM_LEVEL", "2");
+    ScopedTestEnv transport("HCCL_VM_HIXL_TRANSPORT", "ub");
+    for (bool dumpEnabled : {false, true}) {
+        SCOPED_TRACE(dumpEnabled);
+        ScopedTestEnv dump("HCCLVM_ENABLE_DUMP_DATA", dumpEnabled ? "1" : "0");
+        sim::operation::OpTaskTab task{};
+        ASSERT_NO_FATAL_FAILURE(Submit(primary.id, task));
+        ASSERT_EQ(sim::operation::FinishOpTask(task, static_cast<uint8_t>(sim::operation::OpTaskStatus::FAILED)), 0);
+        EXPECT_EQ(aclrtSynchronizeStream(reinterpret_cast<aclrtStream>(primary.id)), ACL_ERROR_INTERNAL_ERROR);
+        const auto status = sim::runtime::Db::GetOneByPred<sim::runtime::DeviceStatus>(
+            HcclSim::Storage::Eq(&sim::runtime::DeviceStatus::device_id, ctx.device_id));
+        EXPECT_EQ(status.code, HcclSim::Storage::DbCode::NOT_FOUND);
+    }
+}
+
+TEST_F(DeviceSyncTest, SuccessfulHixlTaskMarksReadyOnlyWhenDumpEnabled)
+{
+    ScopedTestEnv level("HCCL_VM_LEVEL", "2");
+    ScopedTestEnv transport("HCCL_VM_HIXL_TRANSPORT", "ub");
+    for (bool dumpEnabled : {false, true}) {
+        SCOPED_TRACE(dumpEnabled);
+        ScopedTestEnv dump("HCCLVM_ENABLE_DUMP_DATA", dumpEnabled ? "1" : "0");
+        sim::operation::OpTaskTab task{};
+        ASSERT_NO_FATAL_FAILURE(Submit(primary.id, task));
+        ASSERT_EQ(sim::operation::FinishOpTask(task), 0);
+        EXPECT_EQ(aclrtSynchronizeStream(reinterpret_cast<aclrtStream>(primary.id)), ACL_SUCCESS);
+        const auto status = sim::runtime::Db::GetOneByPred<sim::runtime::DeviceStatus>(
+            HcclSim::Storage::Eq(&sim::runtime::DeviceStatus::device_id, ctx.device_id));
+        if (dumpEnabled) {
+            ASSERT_TRUE(status.ok()) << status.diagnostic;
+            EXPECT_EQ(status->synchronize_strategy, 1U);
+        } else {
+            EXPECT_EQ(status.code, HcclSim::Storage::DbCode::NOT_FOUND);
+        }
+    }
+}
+
+TEST_F(DeviceSyncTest, WithoutRunnerSkipsWaitCaptureAndContextChecks)
+{
+    EXPECT_EQ(aclrtSynchronizeDeviceWithTimeout(-2), ACL_ERROR_RT_PARAM_INVALID);
+    sim::operation::OpTaskTab task{};
+    ASSERT_NO_FATAL_FAILURE(Submit(primary.id, task));
+    EXPECT_EQ(aclrtSynchronizeDeviceWithTimeout(0), ACL_SUCCESS);
+    auto model = CreateModelRecord(RtModelType::RT_MODEL_CAPTURE_MODEL);
+    ASSERT_TRUE(graph::Bind(model, primary.id, 0, false));
+    EXPECT_EQ(aclrtSynchronizeDevice(), ACL_SUCCESS);
+    EXPECT_EQ(aclrtSynchronizeDeviceWithTimeout(0), ACL_SUCCESS);
+    ASSERT_TRUE(sim::runtime::SetCurrCtxTls(0));
+    EXPECT_EQ(aclrtSynchronizeDevice(), ACL_SUCCESS);
+    EXPECT_EQ(aclrtSynchronizeDeviceWithTimeout(5), ACL_SUCCESS);
+
+    std::vector<sim::operation::OpTaskTab> tasks;
+    ASSERT_EQ(sim::operation::QueryAllOpTasks(tasks), 0);
+    ASSERT_EQ(tasks.size(), 1U);
+    EXPECT_FALSE(tasks.front().isDone);
+}
+
+TEST_F(DeviceSyncTest, WithRunnerValidatesContextAndActiveCapture)
+{
+    sim::runtime::Plugin plugin{};
+    std::strcpy(plugin.tag, "runner");
+    ASSERT_TRUE(sim::runtime::Db::Add(plugin).ok());
+    auto model = CreateModelRecord(RtModelType::RT_MODEL_CAPTURE_MODEL);
+    ASSERT_TRUE(graph::Bind(model, primary.id, 0, false));
+    EXPECT_EQ(aclrtSynchronizeDevice(), ACL_ERROR_RT_STREAM_CAPTURED);
+    EXPECT_EQ(aclrtSynchronizeDeviceWithTimeout(0), ACL_ERROR_RT_STREAM_CAPTURED);
+    ASSERT_TRUE(sim::runtime::SetCurrCtxTls(0));
+    EXPECT_EQ(aclrtSynchronizeDevice(), ACL_ERROR_RT_CONTEXT_NULL);
+    EXPECT_EQ(aclrtSynchronizeDeviceWithTimeout(0), ACL_ERROR_RT_CONTEXT_NULL);
+
+    sim::runtime::Context empty = ctx;
+    empty.id = 0;
+    ASSERT_TRUE(sim::runtime::Db::Add(empty).ok());
+    ASSERT_TRUE(sim::runtime::SetCurrCtxTls(empty.id));
+    EXPECT_EQ(aclrtSynchronizeDeviceWithTimeout(0), ACL_SUCCESS);
+}
+
+TEST_F(DeviceSyncTest, WaitsForCurrentContextOnlyAndAddsNoSyncTasks)
+{
+    sim::runtime::Plugin plugin{};
+    std::strcpy(plugin.tag, "runner");
+    ASSERT_TRUE(sim::runtime::Db::Add(plugin).ok());
+    EXPECT_EQ(aclrtSynchronizeDeviceWithTimeout(0), ACL_SUCCESS);
+    sim::runtime::Context other = ctx;
+    other.id = 0;
+    ASSERT_TRUE(sim::runtime::Db::Add(other).ok());
+    sim::runtime::Stream foreign{};
+    foreign.ctx_id = other.id;
+    ASSERT_TRUE(sim::runtime::Db::Add(foreign).ok());
+    sim::runtime::Stream secondary{};
+    secondary.ctx_id = ctx.id;
+    ASSERT_TRUE(sim::runtime::Db::Add(secondary).ok());
+
+    sim::operation::OpTaskTab ignored{}, copy{}, second{};
+    ASSERT_NO_FATAL_FAILURE(Submit(foreign.id, ignored));
+    EXPECT_EQ(aclrtSynchronizeDeviceWithTimeout(0), ACL_SUCCESS);
+    ASSERT_NO_FATAL_FAILURE(Submit(primary.id, copy));
+    EXPECT_EQ(aclrtSynchronizeDeviceWithTimeout(0), ACL_ERROR_RT_STREAM_SYNC_TIMEOUT);
+    ASSERT_NO_FATAL_FAILURE(Submit(secondary.id, second));
+    ASSERT_EQ(sim::operation::FinishOpTask(copy), 0);
+    EXPECT_EQ(aclrtSynchronizeDeviceWithTimeout(5), ACL_ERROR_RT_STREAM_SYNC_TIMEOUT);
+    std::thread worker([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        EXPECT_EQ(sim::operation::FinishOpTask(second), 0);
+    });
+    EXPECT_EQ(aclrtSynchronizeDeviceWithTimeout(1000), ACL_SUCCESS);
+    worker.join();
+    EXPECT_EQ(aclrtSynchronizeDevice(), ACL_SUCCESS);
+    std::vector<sim::operation::OpTaskTab> tasks;
+    ASSERT_EQ(sim::operation::QueryAllOpTasks(tasks), 0);
+    EXPECT_EQ(tasks.size(), 3U);
 }
 } // namespace
 

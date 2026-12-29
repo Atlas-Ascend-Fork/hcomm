@@ -138,7 +138,7 @@ HcclVmResult StartHvmCmd();
 void StartHostClient(int argc, char* argv[]);
 void ServerListen();
 void RunnerListen();
-void ParseCommand(std::string& cmd);
+int ParseCommand(std::string& cmd);
 
 HcclVmResult ClearDbTables();
 HcclVmResult HcclVmResetCommDomain();

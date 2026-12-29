@@ -30,6 +30,7 @@
 #include <map>
 #include <mqueue.h>
 #include <nlohmann_json/json.hpp>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <signal.h>
@@ -1587,8 +1588,16 @@ void RunnerListen()
     constexpr std::chrono::milliseconds kRunnerListenConvergePoll{50};
     // 查询失败重试间隔：异常路径尽快恢复，与空闲轮询用途不同，保持原 10ms。
     constexpr std::chrono::milliseconds kRunnerListenErrorRetry{10};
+    // 缺行(E_NOT_FOUND)重试预算：持续缺行属数据异常，超限降级避免永久自旋；执行中(E_AGAIN)不受预算约束。
+    constexpr std::chrono::seconds kRunnerDumpMissingRowBudget{600};
+    // 等待期日志心跳间隔：重试期间 INFO 限频，避免长算子等待刷屏。
+    constexpr std::chrono::seconds kRunnerDumpAgainLogInterval{30};
     HCCL_VM_INFO("Runner listening...");
     g_runnerListenFlag.store(true);
+    // againSince=本轮等待起点(心跳时长)；missingSince=缺行成因累计起点，转为执行中或非等待结果即重置。
+    std::optional<std::chrono::steady_clock::time_point> againSince;
+    std::optional<std::chrono::steady_clock::time_point> missingSince;
+    auto lastAgainLog = std::chrono::steady_clock::time_point{};
     while (g_runnerListenFlag.load()) {
         // 1. 先计数就绪 DeviceStatus（synchronize_strategy=1，命中单列索引，数据库端
         //    计数聚合不回表）。数量为 0 时本轮无需再查 Device：原触发条件
@@ -1629,15 +1638,53 @@ void RunnerListen()
             continue;
         }
 
-        HCCL_VM_INFO("{:d} rank ready, dump runner data...", readyStatusCount);
-        const auto ret = DumpDataToFile("runner");
-        if (ret == HcclVmResult::HCCL_SIM_E_AGAIN) {
-            // 算子嵌套调用时目标算子未全员完成：保留就绪信号重试
-            std::this_thread::sleep_for(kRunnerListenIdlePoll);
-            continue;
+        if (!againSince.has_value()) {
+            HCCL_VM_INFO("{:d} rank ready, dump runner data...", readyStatusCount);
         }
-        if (ret != HcclVmResult::HCCL_SIM_SUCCESS) {
-            HCCL_VM_WARN("dump data to file failed. ret: {:d}", static_cast<int>(ret));
+        const auto ret = DumpDataToFile("runner");
+        if (ret == HcclVmResult::HCCL_SIM_E_AGAIN || ret == HcclVmResult::HCCL_SIM_E_NOT_FOUND) {
+            // 目标算子未全员完成：保留就绪信号重试。仅持续缺行(E_NOT_FOUND)受预算降级；
+            // 执行中(E_AGAIN)无限等待，长算子不被固定预算误杀（卡死由 runner stall 检测兜底）。
+            const auto now = std::chrono::steady_clock::now();
+            if (!againSince.has_value()) {
+                againSince = now;
+                lastAgainLog = now;
+                HCCL_VM_INFO(
+                    "{:d} rank ready but target op not finished, keep ready signals and retry...", readyStatusCount);
+            }
+            if (ret == HcclVmResult::HCCL_SIM_E_NOT_FOUND) {
+                if (!missingSince.has_value()) {
+                    missingSince = now;
+                }
+            } else {
+                missingSince.reset();
+            }
+            const auto missingWaited = missingSince.has_value() ?
+                                           std::chrono::duration_cast<std::chrono::seconds>(now - *missingSince) :
+                                           std::chrono::seconds{0};
+            if (missingSince.has_value() && missingWaited >= kRunnerDumpMissingRowBudget) {
+                HCCL_VM_ERROR(
+                    "target op row still missing on some rank after {:d}s, give up this round and clear ready signals",
+                    missingWaited.count());
+                againSince.reset();
+                missingSince.reset();
+            } else {
+                if (now - lastAgainLog >= kRunnerDumpAgainLogInterval) {
+                    lastAgainLog = now;
+                    HCCL_VM_INFO(
+                        "target op not finished (rowMissing={}), waited {:d}s, retrying...",
+                        ret == HcclVmResult::HCCL_SIM_E_NOT_FOUND,
+                        std::chrono::duration_cast<std::chrono::seconds>(now - *againSince).count());
+                }
+                std::this_thread::sleep_for(kRunnerListenIdlePoll);
+                continue;
+            }
+        } else {
+            againSince.reset();
+            missingSince.reset();
+            if (ret != HcclVmResult::HCCL_SIM_SUCCESS) {
+                HCCL_VM_WARN("dump data to file failed. ret: {:d}", static_cast<int>(ret));
+            }
         }
 
         // 清空本轮状态，下一轮由 proxy 重新写入 synchronize_strategy=1。
@@ -1646,7 +1693,7 @@ void RunnerListen()
     HCCL_VM_INFO("Runner listening thread exit.");
 }
 
-void ParseCommand(std::string& cmd)
+int ParseCommand(std::string& cmd)
 {
     CLI::App app{"Hccl Virtual Simulator"};
     app.set_help_all_flag("--help-all", "show all the sub command help");
@@ -1667,6 +1714,12 @@ void ParseCommand(std::string& cmd)
             std::exit(app.exit(e));
         }
     }
+    for (const auto& command : commands) {
+        if (command->ExitCode() != 0) {
+            return command->ExitCode();
+        }
+    }
+    return 0;
 }
 
 static void BackupDatabase(const std::string& srcPath)
@@ -1818,6 +1871,8 @@ HcclVmResult ClearDbTables()
     //    （CcuResource 表已随 main 分支清理移除，无逐行重写需求）。
     (void)sim::runtime::Db::DeleteAll<sim::runtime::PhyMemBlock>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);
     (void)sim::runtime::Db::DeleteAll<sim::runtime::VirtualMemBlock>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);
+    // Destroy 只使句柄失效，已入队任务仍需更新 Event。旧任务表清空后，统一清除全部 Event 并重置 ID。
+    (void)sim::runtime::Db::DeleteAll<sim::runtime::Event>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);
     // IPC 导入映射随内存表一起清：地址值跨 run 会复用，残留行会让新 run 命中过期属主
     (void)sim::runtime::Db::DeleteAll<sim::runtime::IpcMemImport>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);
     (void)sim::runtime::Db::DeleteAll<sim::runtime::RaDevice>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);
@@ -1826,6 +1881,9 @@ HcclVmResult ClearDbTables()
     (void)sim::runtime::Db::DeleteAll<sim::runtime::RaJetty>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);
     (void)sim::runtime::Db::DeleteAll<sim::runtime::EndPointPair>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);
     (void)sim::runtime::Db::DeleteAll<sim::runtime::Link>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);
+    (void)sim::runtime::Db::Update<sim::runtime::EndPoint>(
+        HcclSim::Storage::Ne(&sim::runtime::EndPoint::status, uint8_t{0}),
+        HcclSim::Storage::Set(&sim::runtime::EndPoint::status, uint8_t{0}));
     (void)sim::runtime::Db::DeleteAll<sim::runtime::MemoryLayout>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);
     (void)sim::runtime::Db::DeleteAll<sim::runtime::SimModelData>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);
     (void)sim::runtime::Db::DeleteAll<sim::runtime::CcuChannel>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);

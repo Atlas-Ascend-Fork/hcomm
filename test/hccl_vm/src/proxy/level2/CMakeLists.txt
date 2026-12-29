@@ -14,8 +14,7 @@ target_include_directories(hccl_proxy_level2 PRIVATE ${PROXY_INC_DIRS})
 target_sources(hccl_proxy_level2 PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/aclrt_device_stub.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/aclrt_model_stub.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/aclrt_graph_capture_stub.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/graph_capture.cc
+        ${CMAKE_CURRENT_SOURCE_DIR}/runtime_model_stub.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/aclrt_context_stub.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/aclrt_memory_stub.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/aclrt_notify_stub.cc
@@ -29,6 +28,7 @@ target_sources(hccl_proxy_level2 PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/aclrt_exception_stub.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/aclrt_exec_control.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/aclrt_kernel_stub.cc
+        ${CMAKE_CURRENT_SOURCE_DIR}/compute_copy.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/tsd_client_stub.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/aprofiling_stub.cc
         ${CMAKE_CURRENT_SOURCE_DIR}/aclrt_stub.cc
@@ -60,6 +60,12 @@ install(TARGETS hccl_proxy_level2
         GROUP_READ GROUP_EXECUTE
         WORLD_READ WORLD_EXECUTE
 )
+
+if(NOT BUILD_LEVEL1_ONLY)
+    add_library(hixl_ra_loader SHARED ${CMAKE_CURRENT_SOURCE_DIR}/hixl_ra_loader.cc)
+    target_link_libraries(hixl_ra_loader PRIVATE dl)
+    install(TARGETS hixl_ra_loader DESTINATION "lib/${CMAKE_SYSTEM_PROCESSOR}")
+endif()
 
 # AIV构建
 option(BUILD_AIV "Enable aiv kernel build" OFF)

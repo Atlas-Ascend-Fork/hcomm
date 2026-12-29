@@ -11,6 +11,7 @@
 #ifndef AIV_COMMUNICATION_BASE_V2_H
 #define AIV_COMMUNICATION_BASE_V2_H
 
+#include <cstring>
 #include "sync_interface.h"
 #include "sim_common_defs.h"
 #include "aiv_defines.h"
@@ -90,7 +91,7 @@ public:
             gmInBase_ = base;
             gmInOffset_ = 0;
             gmOutBase_ = outBase;
-            gmOutOffset_ = FLAG1_OFFSET;
+            gmOutOffset_ = tag_ % 2 == 0 ? FLAG1_OFFSET : FLAG2_OFFSET;
         } else {
             gmInBase_ = outBase;
             gmInOffset_ = tag_ % 2 == 0 ? GM_OUT_PING_OFFSET : GM_OUT_PONG_OFFSET;
@@ -131,8 +132,19 @@ public:
 
     __aicore__ inline void GetTag(GM_ADDR buffIn)
     {
-        (void)buffIn;
-        tag_ = AivCommInfoLayout::FIXED_TAG;
+        if (buffIn == nullptr) {
+            AivSim::AivKernelExecutor::GetInstance().ReportRecordError(
+                "AIV GetTag requires a mapped communication buffer");
+            tag_ = 0;
+            return;
+        }
+        // buffIn 已映射到宿主内存。模拟器按核号串行录制，后续核直接读取 0 核写回的新 tag。
+        auto* slot = buffIn + AIV_FLAG_CLEAR_OFFSET;
+        std::memcpy(&tag_, slot, sizeof(tag_));
+        if (blockIdx_ == 0) {
+            tag_ = (tag_ == TAG_RESET_COUNT) ? TAG_INIT_VALUE : tag_ + 1;
+            std::memcpy(slot, &tag_, sizeof(tag_));
+        }
     }
 
     __aicore__ inline uint64_t CeilDiv(uint64_t a, uint64_t b);

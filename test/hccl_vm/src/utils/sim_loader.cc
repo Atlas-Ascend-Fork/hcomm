@@ -455,9 +455,9 @@ HcclResult Loader::LoadCompositeOpDetailByOpIter(
     return HcclResult::HCCL_SUCCESS;
 }
 
-HcclResult Loader::FinishOpTask(const sim::operation::OpTaskTab& task)
+HcclResult Loader::FinishOpTask(const sim::operation::OpTaskTab& task, uint8_t status)
 {
-    if (sim::operation::FinishOpTask(task) != 0) {
+    if (sim::operation::FinishOpTask(task, status) != 0) {
         HCCL_VM_ERROR("FinishOpTask failed");
         return HcclResult::HCCL_E_PARA;
     }

@@ -1229,6 +1229,23 @@ const devspec::DeviceSpec* GetDeviceSpec(uint64_t deviceKey)
     return spec;
 }
 
+// 只读获取指定 Device 的硬件默认核数，不回写 g_aivCoreNum/g_cubeCoreNum
+bool GetHardwareCoreCounts(uint64_t deviceKey, uint32_t& vectorCoreNum, uint32_t& cubeCoreNum)
+{
+    std::string socVer;
+    if (!LoadSocVersion(deviceKey, socVer, "GetHardwareCoreCounts")) {
+        return false;
+    }
+    const sim::devspec::DeviceSpec* spec = FindSpecBySocVersion(socVer);
+    if (spec == nullptr) {
+        HCCL_VM_ERROR("hardware spec not found, deviceKey={}, socVersion={}", deviceKey, socVer);
+        return false;
+    }
+    vectorCoreNum = spec->vectorCoreNum;
+    cubeCoreNum = spec->cubeCoreNum;
+    return true;
+}
+
 aclError GetContextByDevId(uint32_t deviceId, sim::runtime::Context& context)
 {
     auto ret = Db::GetOneByPred<Context>(HcclSim::Storage::And(
@@ -1433,35 +1450,16 @@ uint32_t GetAICoreCount(uint64_t deviceId)
                                      .value_or(0U));
 }
 
+// 查询物理规格不能改写 aclrtSetDeviceResLimit 设置的进程限核值。
+// 不同服务器可以复用相同的逻辑设备号，先在当前服务器内定位设备。
 uint32_t GetVectorCoreCount(uint64_t deviceId)
 {
-    // ACL_DEV_ATTR_VECTOR_CORE_NUM Vector Core数量。
-    auto ret = Db::GetOneByPred<Device>(HcclSim::Storage::Eq(&Device::logic_id, deviceId));
-    if (!ret.ok()) {
-        HCCL_VM_ERROR("cannot find device by physical id {:d}", deviceId);
+    Device device{};
+    if (GetDeviceByLogicId(deviceId, device) != ACL_SUCCESS) {
         return 0;
     }
-
-    auto deviceIdx = ret->id;
-
-    auto scalarsResult = Db::GetByPred<TaskSchedulerDevice>(HcclSim::Storage::And(
-        HcclSim::Storage::Eq(&TaskSchedulerDevice::device_id, deviceIdx),
-        HcclSim::Storage::Eq(&TaskSchedulerDevice::type, (uint8_t)TS_DEV_TYPE_SCALAR)));
-    if (!scalarsResult.ok() || !scalarsResult.value.has_value()) {
-        return 0;
-    }
-
-    uint32_t vectorCoreCount = 0;
-    for (const auto& scalar : *scalarsResult.value) {
-        auto tsIdx = scalar.id;
-        // 数据库端 COUNT 聚合：按 scheduler 逐个计数 Vector 核，不加载 ComputeDie 行集。
-        vectorCoreCount += static_cast<uint32_t>(
-            Db::Count<ComputeDie>(HcclSim::Storage::And(
-                                      HcclSim::Storage::Eq(&ComputeDie::ts_id, tsIdx),
-                                      HcclSim::Storage::Eq(&ComputeDie::type, (uint8_t)COMPUTE_TYPE_VECTOR)))
-                .value_or(0U));
-    }
-    return vectorCoreCount;
+    const auto* spec = GetDeviceSpec(device.id);
+    return spec ? spec->vectorCoreNum : 0;
 }
 
 std::string GetHardwareTypeByDevice(uint64_t deviceId)
@@ -1483,32 +1481,12 @@ std::string GetHardwareTypeByDevice(uint64_t deviceId)
 
 uint32_t GetCubeCoreCount(uint64_t deviceId)
 {
-    auto ret = Db::GetOneByPred<Device>(HcclSim::Storage::Eq(&Device::logic_id, deviceId));
-    if (!ret.ok()) {
-        HCCL_VM_ERROR("cannot find device by physical id {:d}", deviceId);
+    Device device{};
+    if (GetDeviceByLogicId(deviceId, device) != ACL_SUCCESS) {
         return 0;
     }
-
-    auto deviceIdx = ret->id;
-
-    auto scalarsResult = Db::GetByPred<TaskSchedulerDevice>(HcclSim::Storage::And(
-        HcclSim::Storage::Eq(&TaskSchedulerDevice::device_id, deviceIdx),
-        HcclSim::Storage::Eq(&TaskSchedulerDevice::type, (uint8_t)TS_DEV_TYPE_SCALAR)));
-    if (!scalarsResult.ok() || !scalarsResult.value.has_value()) {
-        return 0;
-    }
-
-    uint32_t cubeCoreCount = 0;
-    for (const auto& scalar : *scalarsResult.value) {
-        auto tsIdx = scalar.id;
-        // 数据库端 COUNT 聚合：按 scheduler 逐个计数 Cube 核，不加载 ComputeDie 行集。
-        cubeCoreCount += static_cast<uint32_t>(
-            Db::Count<ComputeDie>(HcclSim::Storage::And(
-                                      HcclSim::Storage::Eq(&ComputeDie::ts_id, tsIdx),
-                                      HcclSim::Storage::Eq(&ComputeDie::type, (uint8_t)COMPUTE_TYPE_CUBE)))
-                .value_or(0U));
-    }
-    return cubeCoreCount;
+    const auto* spec = GetDeviceSpec(device.id);
+    return spec ? spec->cubeCoreNum : 0;
 }
 
 std::set<uint64_t> GetUsedServerNum()

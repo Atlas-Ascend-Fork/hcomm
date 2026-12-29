@@ -39,6 +39,7 @@ HcclSim::HcclVmResult GetAddrByOffset(uint64_t offset, VmUniquePtr& addrPtr);
  * @return 成功返回 HCCL_SIM_SUCCESS。
  */
 HcclSim::HcclVmResult GetAddrByOffset(uint64_t offset, uint32_t deviceId, VmUniquePtr& addrPtr);
+HcclSim::HcclVmResult GetAddrByOffset(uint64_t offset, uint32_t deviceId, uint64_t requiredSize, VmUniquePtr& addrPtr);
 
 HcclSim::HcclVmResult InsertTaskToCollection(HcclTaskMetaData* task, uint32_t* index);
 

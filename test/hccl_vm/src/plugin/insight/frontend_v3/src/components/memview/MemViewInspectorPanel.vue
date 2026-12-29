@@ -313,6 +313,10 @@ const selectedNodeMetaRows = computed(() => {
     ['Boundary', formatTaskValue(props.selectedNode?.rawNode?.boundary_type)],
     ['pair_count', formatMaybeNumber(taskData.pair_count)],
     ['group_count', formatMaybeNumber(taskData.group_count)],
+    ['pid', formatMaybeNumber(taskData.event?.pid)],
+    ['device_id', formatMaybeNumber(taskData.event?.device_id)],
+    ['event_id', formatMaybeNumber(taskData.event?.event_id)],
+    ['record_seq', formatMaybeNumber(taskData.event?.record_seq)],
   ]
 
   return rows.filter(([, value]) => value !== '--')

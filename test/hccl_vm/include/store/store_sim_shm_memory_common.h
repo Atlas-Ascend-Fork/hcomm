@@ -16,6 +16,8 @@
 namespace sim {
 // 在非Host进程中映射可用的设备地址（虚拟地址 --> 进程可用的共享内存地址）
 void* AcquireDevPtrInNoHostProcess(void* virPtr, sim::runtime::PhyMemBlock& phyMem);
+void* AcquireDevPtrInNoHostProcess(
+    void* virPtr, uint32_t deviceId, uint64_t requiredSize, sim::runtime::PhyMemBlock& phyMem);
 void ReleaseInNoHostProcess(const sim::runtime::PhyMemBlock& phyMem);
 } // namespace sim
 

@@ -34,9 +34,14 @@ namespace TaskGraphGeneratorV3 {
         TaskMetaTranslatorV3(const TaskMetaTranslatorV3&) = delete;
         TaskMetaTranslatorV3& operator=(const TaskMetaTranslatorV3&) = delete;
 
+        // taskPids: 与 storage 内 task meta 一一对应的提交进程号，可为 nullptr。
+        // HcclTaskMetaData 本身不带 pid，而 Runtime Event 节点的资源身份 Key=(pid, deviceId,
+        // eventId, recordSeq) 需要它才能与大图 AppendRuntimeSyncTasks 造出的节点配对；
+        // 调用方拿得到就传（大图侧有 (pid, taskId) 提交序），拿不到则按 0 处理。
         HcclResult Translate(
             StorageManager& storage, OperatorId operatorId, const std::string& commName = {},
-            uint64_t commHash = std::numeric_limits<uint64_t>::max(), uint32_t opIter = 0);
+            uint64_t commHash = std::numeric_limits<uint64_t>::max(), uint32_t opIter = 0,
+            const std::vector<uint32_t>* taskPids = nullptr);
         void Reset();
         const std::vector<uint32_t>& GetNodeSourceIndices() const { return nodeSourceIndices_; }
 
@@ -65,7 +70,7 @@ namespace TaskGraphGeneratorV3 {
 
         HcclResult TranslateOneTaskMeta(
             const HcclTaskMetaData& taskMeta, StorageManager& storage, uint32_t taskIndex, OperatorId operatorId,
-            const std::string& commName, uint64_t commHash, uint32_t opIter, NodeId& nodeId);
+            const std::string& commName, uint64_t commHash, uint32_t opIter, uint32_t taskPid, NodeId& nodeId);
         HcclResult AddTaskNode(const TaskPosition& position, std::unique_ptr<TaskNode> node, NodeId& nodeId);
 
         std::vector<std::unique_ptr<TaskNode>> nodes_;

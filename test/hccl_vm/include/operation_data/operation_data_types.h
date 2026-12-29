@@ -22,6 +22,15 @@
 constexpr uint32_t AIV_URMA_OUTPUT_PEER_OFFSET_CAP = 1024;
 
 namespace sim::operation {
+enum class OpTaskStatus : uint8_t {
+    PENDING = 0U,
+    SUCCESS = 1U,
+    FAILED = 2U,
+};
+
+inline bool IsOpTaskPending(uint8_t status) { return status == static_cast<uint8_t>(OpTaskStatus::PENDING); }
+inline bool IsOpTaskSuccess(uint8_t status) { return status == static_cast<uint8_t>(OpTaskStatus::SUCCESS); }
+inline bool IsOpTaskFailed(uint8_t status) { return status == static_cast<uint8_t>(OpTaskStatus::FAILED); }
 enum class DbType {
     SQLITE3,
 };
@@ -132,11 +141,11 @@ struct SyncRecordTab {
 struct OpTaskTab {
     uint32_t id; // PK (自增)
     uint32_t pid{0};
-    uint32_t opDetailId{0};          // FK，关联 OpDetailTables
-    uint64_t deviceId{0};            // FK，关联 Device
-    uint64_t streamId{0};            // FK，关联 Stream
-    uint32_t taskType{UINT32_MAX};   // 任务类型
-    bool isDone{false};              // runner是否执行完成
+    uint32_t opDetailId{0};        // FK，关联 OpDetailTables
+    uint64_t deviceId{0};          // FK，关联 Device
+    uint64_t streamId{0};          // FK，关联 Stream
+    uint32_t taskType{UINT32_MAX}; // 任务类型
+    uint8_t isDone{static_cast<uint8_t>(OpTaskStatus::PENDING)};
     std::vector<uint8_t> optaskMeta; // BLOB，动态大小
 };
 

@@ -243,6 +243,23 @@ namespace {
         QueuePositions, CcuLoopParallelPlacementTest,
         testing::Combine(testing::Bool(), testing::Bool(), testing::Values(1, 2, 3)));
 
+    TEST_F(CcuLoopParallelBoundaryTest, AsyncNotifyChainStopsAtRuntimeEvent)
+    {
+        auto* copy = AddNode(std::make_unique<TaskTransMem>(MemSlice{}, MemSlice{}), 0);
+        auto* notify = AddNode(std::make_unique<TaskRecordCCU>(CcuNotify{}), 0);
+        auto* event = AddNode(std::make_unique<TaskEvent>(TaskType::RECORD, 1, 7, 1), 0);
+        auto* next = AddNode(std::make_unique<TaskRecordCCU>(CcuNotify{}), 0);
+        AddEdge(copy, notify);
+        AddEdge(notify, event);
+        AddEdge(event, next);
+
+        TaskNode* tail = nullptr;
+        std::set<TaskNode*> bound;
+        CollectAsyncBoundRecordNodesV3(copy, 0, bound, tail);
+        EXPECT_EQ(tail, notify);
+        EXPECT_EQ(bound, std::set<TaskNode*>{notify});
+    }
+
     TEST_F(CcuLoopParallelBoundaryTest, ExternalDependenciesAreRetainedAlongsideQueueBoundaries)
     {
         TaskNode* queueBefore = AddNode(std::make_unique<TaskRecordCCU>(CcuNotify{}), 0);
@@ -573,6 +590,194 @@ namespace {
         const auto* invalid = dynamic_cast<const TaskBatchReduce*>(graph_.GetNodes().back().get());
         ASSERT_NE(invalid, nullptr);
         EXPECT_EQ(invalid->GetOperandOrder(), BatchReduceOperandOrder::UNKNOWN);
+    }
+
+    // =====================================================================
+    // M4 裁判网：钉死 CcuTraceInfo 改为惰性分配（unique_ptr）之前的全部可观测
+    // 行为。这些用例先于改造通过；改造后必须原样通过，以此证明重构零语义变化。
+    // =====================================================================
+    class TaskNodeCcuTraceRefereeTest : public testing::Test {};
+
+    // 新节点无 trace；GetCcuTrace 返回默认空对象（钉住"未 Set 也可取值"语义）。
+    TEST_F(TaskNodeCcuTraceRefereeTest, FreshNodeHasNoTraceAndGetReturnsDefault)
+    {
+        TaskStart node(BoundaryType::LOOP);
+        EXPECT_FALSE(node.HasCcuTrace());
+        const CcuTraceInfo& trace = node.GetCcuTrace();
+        EXPECT_FALSE(trace.valid);
+        EXPECT_TRUE(trace.opName.empty());
+        EXPECT_TRUE(trace.nodeRole.empty());
+        EXPECT_EQ(trace.instrId, 0U);
+        EXPECT_EQ(trace.position.rankId, INVALID_RANK_ID);
+        EXPECT_EQ(trace.queueId, INVALID_QUEUE_ID);
+        EXPECT_EQ(trace.loopInstrIdStart, UINT16_MAX);
+        EXPECT_EQ(trace.loopCnt, UINT64_MAX);
+        EXPECT_EQ(trace.loopEndNodeId, INVALID_NODE_ID);
+        EXPECT_EQ(trace.loopStartNodeId, INVALID_NODE_ID);
+    }
+
+    // rankId 双向回填：一侧缺省即从另一侧补齐。注意实现为整结构拷贝
+    // （position = taskLoc / taskLoc = position），queueId 等字段随之一起覆盖。
+    TEST_F(TaskNodeCcuTraceRefereeTest, SetCcuTraceBackfillsRankIdBothDirections)
+    {
+        TaskStart nodeA(BoundaryType::LOOP);
+        CcuTraceInfo traceA;
+        traceA.valid = true;
+        traceA.position.rankId = INVALID_RANK_ID;
+        traceA.position.queueId = INVALID_QUEUE_ID;
+        traceA.taskLoc.rankId = 7U;
+        traceA.taskLoc.queueId = 9U;
+        nodeA.SetCcuTrace(traceA);
+        ASSERT_TRUE(nodeA.HasCcuTrace());
+        EXPECT_EQ(nodeA.GetCcuTrace().position.rankId, 7U);
+        EXPECT_EQ(nodeA.GetCcuTrace().taskLoc.rankId, 7U);
+        // 整结构拷贝：position.queueId 也被 taskLoc 覆盖为 9；随后 queueId 从 position 回填为 9。
+        EXPECT_EQ(nodeA.GetCcuTrace().position.queueId, 9U);
+        EXPECT_EQ(nodeA.GetCcuTrace().queueId, 9U);
+
+        TaskStart nodeB(BoundaryType::LOOP);
+        CcuTraceInfo traceB;
+        traceB.valid = true;
+        traceB.position.rankId = 3U;
+        traceB.taskLoc.rankId = INVALID_RANK_ID;
+        nodeB.SetCcuTrace(traceB);
+        EXPECT_EQ(nodeB.GetCcuTrace().position.rankId, 3U);
+        EXPECT_EQ(nodeB.GetCcuTrace().taskLoc.rankId, 3U);
+    }
+
+    // queueId 回填链（顺序敏感）：① position/taskLoc ← queueId；② queueId ← position；
+    // ③ position ← taskLoc；④ taskLoc ← position。
+    TEST_F(TaskNodeCcuTraceRefereeTest, SetCcuTraceBackfillsQueueId)
+    {
+        TaskStart nodeA(BoundaryType::LOOP);
+        CcuTraceInfo traceA;
+        traceA.valid = true;
+        traceA.queueId = 5U;
+        traceA.position.queueId = INVALID_QUEUE_ID;
+        traceA.taskLoc.queueId = INVALID_QUEUE_ID;
+        nodeA.SetCcuTrace(traceA);
+        EXPECT_EQ(nodeA.GetCcuTrace().queueId, 5U);
+        EXPECT_EQ(nodeA.GetCcuTrace().position.queueId, 5U);
+        EXPECT_EQ(nodeA.GetCcuTrace().taskLoc.queueId, 5U);
+
+        TaskStart nodeB(BoundaryType::LOOP);
+        CcuTraceInfo traceB;
+        traceB.valid = true;
+        traceB.queueId = INVALID_QUEUE_ID;
+        traceB.position.queueId = 6U;
+        traceB.taskLoc.queueId = 2U;
+        nodeB.SetCcuTrace(traceB);
+        EXPECT_EQ(nodeB.GetCcuTrace().queueId, 6U);
+        EXPECT_EQ(nodeB.GetCcuTrace().position.queueId, 6U);
+        EXPECT_EQ(nodeB.GetCcuTrace().taskLoc.queueId, 2U);
+
+        // queueId/position 双缺省、仅 taskLoc=4：步骤② queueId 取 position（仍 INVALID），
+        // 步骤③ position 反被 taskLoc 回填为 4——钉住 queueId 保持 INVALID 的实际行为。
+        TaskStart nodeC(BoundaryType::LOOP);
+        CcuTraceInfo traceC;
+        traceC.valid = true;
+        traceC.queueId = INVALID_QUEUE_ID;
+        traceC.position.queueId = INVALID_QUEUE_ID;
+        traceC.taskLoc.queueId = 4U;
+        nodeC.SetCcuTrace(traceC);
+        EXPECT_EQ(nodeC.GetCcuTrace().queueId, INVALID_QUEUE_ID);
+        EXPECT_EQ(nodeC.GetCcuTrace().position.queueId, 4U);
+        EXPECT_EQ(nodeC.GetCcuTrace().taskLoc.queueId, 4U);
+    }
+
+    // 钉住微妙语义：trace.valid=false 时 Set 后 HasCcuTrace()==false，但数据完整保留。
+    TEST_F(TaskNodeCcuTraceRefereeTest, InvalidFlagTraceKeepsDataButHasCcuTraceFalse)
+    {
+        TaskStart node(BoundaryType::LOOP);
+        CcuTraceInfo trace;
+        trace.valid = false;
+        trace.opName = "opX";
+        trace.nodeRole = "loop_start";
+        trace.instrId = 42U;
+        node.SetCcuTrace(std::move(trace));
+        EXPECT_FALSE(node.HasCcuTrace());
+        const CcuTraceInfo& stored = node.GetCcuTrace();
+        EXPECT_EQ(stored.opName, "opX");
+        EXPECT_EQ(stored.nodeRole, "loop_start");
+        EXPECT_EQ(stored.instrId, 42U);
+    }
+
+    // SetPosition 仅同步 valid trace；无 trace 节点不创建 trace；invalid-flag 不同步。
+    TEST_F(TaskNodeCcuTraceRefereeTest, SetPositionSyncsOnlyValidTrace)
+    {
+        TaskStart traced(BoundaryType::LOOP);
+        CcuTraceInfo trace;
+        trace.valid = true;
+        traced.SetCcuTrace(std::move(trace));
+        TaskPosition pos;
+        pos.operatorId = 11U;
+        pos.rankId = 2U;
+        pos.queueId = 9U;
+        traced.SetPosition(pos);
+        EXPECT_EQ(traced.GetPosition().operatorId, 11U);
+        EXPECT_EQ(traced.GetCcuTrace().position.operatorId, 11U);
+        EXPECT_EQ(traced.GetCcuTrace().position.rankId, 2U);
+        EXPECT_EQ(traced.GetCcuTrace().taskLoc.queueId, 9U);
+        EXPECT_EQ(traced.GetCcuTrace().queueId, 9U);
+
+        TaskStart fresh(BoundaryType::LOOP);
+        fresh.SetPosition(pos);
+        EXPECT_FALSE(fresh.HasCcuTrace());
+        EXPECT_TRUE(fresh.GetCcuTrace().opName.empty());
+
+        TaskStart invalidNode(BoundaryType::LOOP);
+        CcuTraceInfo invalidTrace;
+        invalidTrace.valid = false;
+        invalidTrace.position.operatorId = 77U;
+        invalidNode.SetCcuTrace(std::move(invalidTrace));
+        invalidNode.SetPosition(pos);
+        EXPECT_EQ(invalidNode.GetCcuTrace().position.operatorId, 77U); // 未被覆盖
+    }
+
+    // Clear 后回到 fresh 态，且可再次 Set。
+    TEST_F(TaskNodeCcuTraceRefereeTest, ClearCcuTraceResetsToFreshThenResettable)
+    {
+        TaskStart node(BoundaryType::LOOP);
+        CcuTraceInfo trace;
+        trace.valid = true;
+        trace.opName = "opY";
+        node.SetCcuTrace(std::move(trace));
+        ASSERT_TRUE(node.HasCcuTrace());
+        node.ClearCcuTrace();
+        EXPECT_FALSE(node.HasCcuTrace());
+        const CcuTraceInfo& cleared = node.GetCcuTrace();
+        EXPECT_TRUE(cleared.opName.empty());
+        EXPECT_EQ(cleared.instrId, 0U);
+        EXPECT_EQ(cleared.loopCnt, UINT64_MAX);
+
+        CcuTraceInfo trace2;
+        trace2.valid = true;
+        trace2.opName = "opZ";
+        node.SetCcuTrace(std::move(trace2));
+        EXPECT_TRUE(node.HasCcuTrace());
+        EXPECT_EQ(node.GetCcuTrace().opName, "opZ");
+    }
+
+    // Describe 守卫走 HasCcuTrace：valid 时带 ccuTrace={op=...}，无 trace 或 invalid-flag 均省略。
+    TEST_F(TaskNodeCcuTraceRefereeTest, DescribeReflectsTraceFlag)
+    {
+        TaskStart fresh(BoundaryType::LOOP);
+        EXPECT_EQ(fresh.Describe().find("ccuTrace={"), std::string::npos);
+
+        TaskStart traced(BoundaryType::LOOP);
+        CcuTraceInfo trace;
+        trace.valid = true;
+        trace.opName = "opD";
+        trace.nodeRole = "loop_start";
+        traced.SetCcuTrace(std::move(trace));
+        EXPECT_NE(traced.Describe().find("ccuTrace={op=opD"), std::string::npos);
+
+        TaskStart invalidNode(BoundaryType::LOOP);
+        CcuTraceInfo invalidTrace;
+        invalidTrace.valid = false;
+        invalidTrace.opName = "opD2";
+        invalidNode.SetCcuTrace(std::move(invalidTrace));
+        EXPECT_EQ(invalidNode.Describe().find("ccuTrace={"), std::string::npos);
     }
 } // namespace
 } // namespace HcclSim

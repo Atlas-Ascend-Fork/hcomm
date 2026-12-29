@@ -32,6 +32,24 @@ namespace {
 using namespace sim::operation;
 using namespace HcclSim::TaskGraphGeneratorV3;
 
+TEST(ModelStartPairingTest, SeparatesDevicesModelsAndExecutions)
+{
+    const auto key = [](uint32_t device, uint64_t model, uint32_t seq, bool start) {
+        TaskPosition pos{};
+        pos.deviceId = device;
+        pos.streamId = start ? 11 : 45;
+        TaskModelExec node(
+            start ? TaskType::MODEL_EXEC_START : TaskType::MODEL_EXEC_START_SUB, seq, start ? 45 : 11, model);
+        node.SetPosition(pos);
+        return node.Key();
+    };
+    const auto start = key(1, 2, 1, true);
+    EXPECT_EQ(start, key(1, 2, 1, false));
+    EXPECT_NE(start, key(2, 2, 1, false));
+    EXPECT_NE(start, key(1, 3, 1, false));
+    EXPECT_NE(start, key(1, 2, 2, false));
+}
+
 class SyncStreamBigGraphTest : public testing::Test {
 protected:
     void SetUp() override
@@ -107,6 +125,37 @@ protected:
         OpTaskTab task{};
         AddTask(meta, task);
         ASSERT_EQ(task.opDetailId, expectedOwner);
+    }
+
+    void AddRuntimeSync(HccLTaskMetaType type, uint64_t stream, uint64_t resource, uint64_t seq = 0)
+    {
+        HcclTaskMetaData meta{};
+        meta.taskType = type;
+        meta.deviceId = 1;
+        meta.streamId = stream;
+        if (type == HccLTaskMetaType::EVENT_RECORD || type == HccLTaskMetaType::EVENT_WAIT) {
+            meta.taskData.event = {resource, seq};
+        } else {
+            meta.taskData.notify.srcDeviceId = meta.taskData.notify.dstDeviceId = 1;
+            meta.taskData.notify.notifyId = resource;
+        }
+        OpTaskTab task{};
+        AddTask(meta, task);
+        ASSERT_EQ(task.opDetailId, 0U);
+    }
+
+    // 算子窗口内落库的 Runtime Event：与生产侧 MakeEventTask 完全同形（commId=0、rankId=UINT32_MAX），
+    // 但按默认 OpBinding::Current 绑定到当前算子，因此 opDetailId != 0。
+    void AddOpBoundEvent(HccLTaskMetaType type, uint64_t stream, uint64_t eventId, uint64_t seq, OpTaskTab& task)
+    {
+        HcclTaskMetaData meta{};
+        meta.taskType = type;
+        meta.deviceId = 1;
+        meta.streamId = stream;
+        meta.taskData.event = {eventId, seq};
+        AddTask(meta, task);
+        ASSERT_NE(task.opDetailId, 0U);
+        ASSERT_EQ(meta.commId, 0U);
     }
 
     void BuildGraph()
@@ -195,6 +244,257 @@ void SyncStreamBigGraphTest::CheckNestedWarmup(StreamId warmupStream)
     EXPECT_TRUE(graph->HasPath(warmupCopy, warmupSync));
     EXPECT_TRUE(graph->HasPath(outerCopy, outerSync));
     EXPECT_FALSE(graph->HasPath(outerSync, outerCopy));
+}
+
+TEST_F(SyncStreamBigGraphTest, QueryReturnsOnlyModelExecEventNotifyWithoutOpInSubmissionOrder)
+{
+    using Type = HccLTaskMetaType;
+    AddSync(99, 0);
+    AddCopy(2, 0x100000, 0x200000);
+    AddRuntimeSync(Type::EVENT_RECORD, 2, 22, 1);
+    ASSERT_EQ(InsertModelExecStart(1, 1, 100, 2), 0);
+    AddRuntimeSync(Type::EVENT_WAIT, 1, 22, 1);
+    AddRuntimeSync(Type::NOTIFY_RECORD, 2, 45);
+    AddRuntimeSync(Type::NOTIFY_WAIT, 1, 45);
+
+    // 查询层保留已完成、没有模型启动记录的设备以及带通信域的任务，交给 Checker 筛选。
+    HcclTaskMetaData event{};
+    event.taskType = Type::EVENT_RECORD;
+    event.deviceId = 2;
+    event.streamId = 3;
+    event.commId = commId_;
+    event.taskData.event = {23, 1};
+    OpTaskTab done{};
+    done.isDone = true;
+    AddTask(event, done);
+    OpDetailTab op{};
+    AddOp(2, 0x100000, 0x200000, op);
+    event.deviceId = 1;
+    event.streamId = 2;
+    OpTaskTab owned{};
+    AddTask(event, owned);
+    ASSERT_NE(owned.opDetailId, 0U);
+
+    std::vector<OpTaskTab> rows;
+    ASSERT_EQ(QueryModelExecEventNotifyTasksWithoutOp(getpid(), rows), 0);
+    const std::vector<Type> expected{Type::EVENT_RECORD,  Type::MODEL_EXEC,  Type::MODEL_EXEC,  Type::EVENT_WAIT,
+                                     Type::NOTIFY_RECORD, Type::NOTIFY_WAIT, Type::EVENT_RECORD};
+    ASSERT_EQ(rows.size(), expected.size());
+    uint64_t previous = 0;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        EXPECT_GT(rows[i].id, previous);
+        previous = rows[i].id;
+        EXPECT_EQ(rows[i].taskType, static_cast<uint32_t>(expected[i]));
+        EXPECT_EQ(rows[i].opDetailId, 0U);
+    }
+    EXPECT_EQ(rows.back().deviceId, 2U);
+    EXPECT_TRUE(rows.back().isDone);
+}
+
+TEST_F(SyncStreamBigGraphTest, RejectsUnknownModelExecRole)
+{
+    HcclTaskMetaData meta{};
+    meta.taskType = HccLTaskMetaType::MODEL_EXEC;
+    meta.deviceId = 1;
+    meta.streamId = 4;
+    meta.taskData.modelExec = {1, 2, 100, 1};
+    OpTaskTab row{};
+    AddTask(meta, row);
+    OpDetailTab op{};
+    AddOp(4, 0x100000, 0x200000, op);
+    AddCopy(4, 0x100000, 0x200000);
+    ASSERT_EQ(AssignOpEndSeq(op.id), 0);
+    RestoreOpContext({});
+    ASSERT_EQ(checker_.LoadOpData(loader_), HCCL_SUCCESS);
+    EXPECT_EQ(checker_.TranslateTask(), HCCL_E_PARA);
+}
+
+TEST_F(SyncStreamBigGraphTest, GeEndStreamPairsWithTriggerAndEventsOrderDifferentCommunicationStreams)
+{
+    // 两张图复用触发流 1，通过不同的 EndGraph 流激活，各自的通信主流没有直接的启动边。
+    for (uint32_t i = 0; i < 2; ++i) {
+        const uint32_t end = 4 + i;
+        const uint32_t comm = 2 + i;
+        ASSERT_EQ(InsertModelExecStart(1, 1, 100 + i, end), 0);
+        AddRuntimeSync(HccLTaskMetaType::EVENT_RECORD, end, 22, i + 1);
+        AddRuntimeSync(HccLTaskMetaType::EVENT_WAIT, comm, 22, i + 1);
+        OpDetailTab op{};
+        AddOp(comm, 0x100000, 0x200000, op);
+        AddCopy(comm, 0x100000, 0x200000);
+        ASSERT_EQ(AssignOpEndSeq(op.id), 0);
+        RestoreOpContext({});
+        AddRuntimeSync(HccLTaskMetaType::EVENT_RECORD, comm, 23, i + 1);
+        AddRuntimeSync(HccLTaskMetaType::EVENT_WAIT, end, 23, i + 1);
+        AddRuntimeSync(HccLTaskMetaType::NOTIFY_RECORD, end, 45 + i);
+        AddRuntimeSync(HccLTaskMetaType::NOTIFY_WAIT, 1, 45 + i);
+    }
+    ASSERT_NO_FATAL_FAILURE(BuildGraph());
+    const auto* graph = checker_.GetGraph();
+    const auto& queues = graph->GetTaskQueues().at(1);
+    ASSERT_EQ(queues.at(1).size(), 4U);
+    ASSERT_EQ(queues.at(2).size(), 3U);
+    ASSERT_EQ(queues.at(3).size(), 3U);
+    EXPECT_EQ(graph->GetNode(queues.at(4).front())->GetType(), TaskType::MODEL_EXEC_START_SUB);
+    const auto* wait = graph->GetNode(queues.at(2).front());
+    EXPECT_EQ(wait->GetType(), TaskType::WAIT);
+    EXPECT_NE(AsTaskEvent(wait), nullptr);
+    EXPECT_FALSE(IsNotifyWait(wait));
+    EXPECT_TRUE(graph->HasPath(queues.at(2)[1], queues.at(3)[1]));
+    EXPECT_FALSE(graph->HasPath(queues.at(3)[1], queues.at(2)[1]));
+    for (const auto& op : checker_.GetOpParams()) {
+        ASSERT_EQ(op.ranks.front().op.tasks.size(), 1U);
+    }
+}
+
+TEST_F(SyncStreamBigGraphTest, GeReplaysUseStreamOrderAndEventGenerations)
+{
+    for (uint32_t i = 1; i <= 2; ++i) {
+        ASSERT_EQ(InsertModelExecStart(1, 1, 100, 4), 0);
+        AddRuntimeSync(HccLTaskMetaType::EVENT_RECORD, 4, 22, i);
+        AddRuntimeSync(HccLTaskMetaType::EVENT_WAIT, 2, 22, i);
+        OpDetailTab op{};
+        AddOp(2, 0x100000, 0x200000, op);
+        AddCopy(2, 0x100000, 0x200000);
+        ASSERT_EQ(AssignOpEndSeq(op.id), 0);
+        RestoreOpContext({});
+        AddRuntimeSync(HccLTaskMetaType::EVENT_RECORD, 2, 23, i);
+        AddRuntimeSync(HccLTaskMetaType::EVENT_WAIT, 4, 23, i);
+        AddRuntimeSync(HccLTaskMetaType::NOTIFY_RECORD, 4, 45);
+        AddRuntimeSync(HccLTaskMetaType::NOTIFY_WAIT, 1, 45);
+    }
+    ASSERT_NO_FATAL_FAILURE(BuildGraph());
+    const auto* graph = checker_.GetGraph();
+    const auto& queues = graph->GetTaskQueues().at(1);
+    ASSERT_EQ(queues.at(1).size(), 4U);
+    ASSERT_EQ(queues.at(4).size(), 8U);
+    ASSERT_EQ(queues.at(2).size(), 6U);
+    // 每轮由 EndGraph 流的 START_SUB 先行。Record 的直接前驱只有同流任务。
+    for (size_t i = 0; i < 2; ++i) {
+        const auto sub = queues.at(4)[4 * i];
+        const auto record = queues.at(4)[4 * i + 1];
+        EXPECT_EQ(graph->GetNode(sub)->GetType(), TaskType::MODEL_EXEC_START_SUB);
+        const auto* event = AsTaskEvent(graph->GetNode(record));
+        ASSERT_NE(event, nullptr);
+        EXPECT_EQ(event->GetType(), TaskType::RECORD);
+        EXPECT_EQ(event->GetRecordSeq(), i + 1);
+        const auto* wait = AsTaskEvent(graph->GetNode(queues.at(2)[3 * i]));
+        ASSERT_NE(wait, nullptr);
+        EXPECT_EQ(wait->GetType(), TaskType::WAIT);
+        EXPECT_EQ(event->Key(), wait->Key());
+        EXPECT_FALSE(IsNotifyEdge(event, wait));
+        EXPECT_TRUE(IsNotifyEdge(graph->GetNode(queues.at(4)[4 * i + 3]), graph->GetNode(queues.at(1)[2 * i + 1])));
+        ASSERT_EQ(graph->GetParents(record).size(), 1U);
+        EXPECT_EQ(graph->GetParents(record).front()->GetNodeId(), sub);
+        EXPECT_TRUE(graph->HasPath(record, queues.at(2)[3 * i + 1]));
+    }
+    EXPECT_TRUE(graph->HasPath(queues.at(2)[1], queues.at(1)[2]));
+    EXPECT_TRUE(graph->HasPath(queues.at(1)[2], queues.at(2)[4]));
+    EXPECT_FALSE(graph->HasPath(queues.at(4)[5], queues.at(2)[1]));
+}
+
+TEST_F(SyncStreamBigGraphTest, CaptureStreamCanRecordBeforeModelStartAndLeaveOneRecordUnpaired)
+{
+    AddRuntimeSync(HccLTaskMetaType::EVENT_RECORD, 4, 21, 1);
+    AddRuntimeSync(HccLTaskMetaType::EVENT_WAIT, 2, 21, 1);
+    ASSERT_EQ(InsertModelExecStart(1, 1, 100, 4), 0);
+    AddRuntimeSync(HccLTaskMetaType::EVENT_RECORD, 4, 22, 1);
+    OpDetailTab op{};
+    AddOp(2, 0x100000, 0x200000, op);
+    AddCopy(2, 0x100000, 0x200000);
+    ASSERT_EQ(AssignOpEndSeq(op.id), 0);
+    RestoreOpContext({});
+    ASSERT_EQ(checker_.LoadOpData(loader_), HCCL_SUCCESS);
+    ASSERT_EQ(checker_.TranslateTask(), HCCL_SUCCESS);
+    EXPECT_EQ(checker_.GenerateBigGraph(), HCCL_SUCCESS);
+}
+
+// 回归：业务在算子下发窗口内 record event（AllToAllV 大规模 by-ptr 形态先 aclrtMemcpyAsync 拷四段表，
+// 再 aclrtRecordEvent 标记 host 槽可复用），任务被绑到当前算子，只能走 TranslateOneTaskMeta。
+// 修复前该路径没有 EVENT_* 分支，任务在 commId==0 门禁被拒（"reject non-SYNC_STREAM task without a
+// communicator"），单算子与大图建图同时失败；1024p alltoallv 实测 result=failed。
+TEST_F(SyncStreamBigGraphTest, OpBoundEventRecordAloneIsTranslated)
+{
+    OpDetailTab op{};
+    ASSERT_NO_FATAL_FAILURE(AddOp(2, 0x100000, 0x200000, op));
+    ASSERT_NO_FATAL_FAILURE(AddCopy(2, 0x100000, 0x200000));
+    OpTaskTab record{};
+    ASSERT_NO_FATAL_FAILURE(AddOpBoundEvent(HccLTaskMetaType::EVENT_RECORD, 2, 77, 1, record));
+    ASSERT_EQ(AssignOpEndSeq(op.id), 0);
+    RestoreOpContext({});
+
+    ASSERT_NO_FATAL_FAILURE(BuildGraph());
+    const auto recordNode = FindNode(TaskType::RECORD, 2, op.opIter);
+    ASSERT_NE(recordNode, INVALID_NODE_ID);
+    const auto* event = AsTaskEvent(checker_.GetGraph()->GetNode(recordNode));
+    ASSERT_NE(event, nullptr);
+    EXPECT_EQ(event->GetType(), TaskType::RECORD);
+    EXPECT_EQ(event->GetEventId(), 77U);
+    EXPECT_EQ(event->GetRecordSeq(), 1U);
+    // 大图侧把提交进程号传给翻译器，Event 资源身份必须与 AppendRuntimeSyncTasks 造的节点同键。
+    EXPECT_EQ(event->GetPid(), static_cast<uint32_t>(getpid()));
+    EXPECT_EQ(event->GetPosition().deviceId, 1U);
+}
+
+// 算子内成对的 Record/Wait：翻译后由 AddRuntimeSyncEdges 按代次连边，且不与 AICPU Notify 混淆。
+TEST_F(SyncStreamBigGraphTest, OpBoundEventRecordPairsWithWaitAcrossStreams)
+{
+    OpDetailTab op{};
+    ASSERT_NO_FATAL_FAILURE(AddOp(2, 0x100000, 0x200000, op));
+    ASSERT_NO_FATAL_FAILURE(AddCopy(2, 0x100000, 0x200000));
+    OpTaskTab record{};
+    OpTaskTab wait{};
+    ASSERT_NO_FATAL_FAILURE(AddOpBoundEvent(HccLTaskMetaType::EVENT_RECORD, 2, 88, 3, record));
+    ASSERT_NO_FATAL_FAILURE(AddOpBoundEvent(HccLTaskMetaType::EVENT_WAIT, 3, 88, 3, wait));
+    ASSERT_EQ(AssignOpEndSeq(op.id), 0);
+    RestoreOpContext({});
+
+    ASSERT_NO_FATAL_FAILURE(BuildGraph());
+    const auto* graph = checker_.GetGraph();
+    const auto recordNode = FindNode(TaskType::RECORD, 2, op.opIter);
+    const auto waitNode = FindNode(TaskType::WAIT, 3, op.opIter);
+    ASSERT_NE(recordNode, INVALID_NODE_ID);
+    ASSERT_NE(waitNode, INVALID_NODE_ID);
+    const auto* recordEvent = AsTaskEvent(graph->GetNode(recordNode));
+    const auto* waitEvent = AsTaskEvent(graph->GetNode(waitNode));
+    ASSERT_NE(recordEvent, nullptr);
+    ASSERT_NE(waitEvent, nullptr);
+    EXPECT_EQ(recordEvent->Key(), waitEvent->Key());
+    EXPECT_FALSE(IsNotifyWait(waitEvent));
+    EXPECT_TRUE(graph->HasPath(recordNode, waitNode));
+    EXPECT_FALSE(graph->HasPath(waitNode, recordNode));
+}
+
+TEST_F(SyncStreamBigGraphTest, NotifyCannotSatisfyEventWaitWithSameId)
+{
+    ASSERT_EQ(InsertModelExecStart(1, 1, 100, 4), 0);
+    // Notify 已正常配对，Event 缺少自己的 Record，不能借用同编号的 Notify。
+    AddRuntimeSync(HccLTaskMetaType::NOTIFY_RECORD, 4, 22);
+    AddRuntimeSync(HccLTaskMetaType::NOTIFY_WAIT, 2, 22);
+    AddRuntimeSync(HccLTaskMetaType::EVENT_WAIT, 2, 22, 1);
+    OpDetailTab op{};
+    AddOp(2, 0x100000, 0x200000, op);
+    AddCopy(2, 0x100000, 0x200000);
+    ASSERT_EQ(AssignOpEndSeq(op.id), 0);
+    RestoreOpContext({});
+    ASSERT_EQ(checker_.LoadOpData(loader_), HCCL_SUCCESS);
+    ASSERT_EQ(checker_.TranslateTask(), HCCL_SUCCESS);
+    EXPECT_EQ(checker_.GenerateBigGraph(), HCCL_E_PARA);
+}
+
+TEST_F(SyncStreamBigGraphTest, GeRejectsMultipleWaitsOnOneEventGeneration)
+{
+    ASSERT_EQ(InsertModelExecStart(1, 1, 100, 4), 0);
+    AddRuntimeSync(HccLTaskMetaType::EVENT_RECORD, 4, 22, 1);
+    AddRuntimeSync(HccLTaskMetaType::EVENT_WAIT, 2, 22, 1);
+    AddRuntimeSync(HccLTaskMetaType::EVENT_WAIT, 2, 22, 1);
+    OpDetailTab op{};
+    AddOp(2, 0x100000, 0x200000, op);
+    AddCopy(2, 0x100000, 0x200000);
+    ASSERT_EQ(AssignOpEndSeq(op.id), 0);
+    RestoreOpContext({});
+    ASSERT_EQ(checker_.LoadOpData(loader_), HCCL_SUCCESS);
+    ASSERT_EQ(checker_.TranslateTask(), HCCL_SUCCESS);
+    EXPECT_NE(checker_.GenerateBigGraph(), HCCL_SUCCESS);
 }
 
 TEST_F(SyncStreamBigGraphTest, WarmupAndOuterSyncRemainDistinctAndFollowTheirTasks)
@@ -316,7 +616,30 @@ TEST_F(SyncStreamBigGraphTest, ChecksReceiveDataFromPairedTaskRecords)
     OpTaskTab task{};
     ASSERT_NO_FATAL_FAILURE(AddTask(copy, task));
 
+    // 发送端写完远端输出再发通知。接收端通过同一 Notify 等待数据到达，
+    // 后续的 SYNC_STREAM 只负责框架收尾，不能单独证明 Receive 执行过。
+    HcclTaskMetaData record{};
+    record.taskType = HccLTaskMetaType::NOTIFY_RECORD;
+    record.commId = srcComm;
+    record.deviceId = 1;
+    record.rankId = 0;
+    record.streamId = send.streamId;
+    record.taskData.notify.srcDeviceId = 1;
+    record.taskData.notify.dstDeviceId = 2;
+    record.taskData.notify.notifyId = 7;
+    OpTaskTab recordTask{};
+    ASSERT_NO_FATAL_FAILURE(AddTask(record, recordTask));
+
     ASSERT_NO_FATAL_FAILURE(AddPairingCall(dstComm, 1, HCCL_CMD_RECEIVE, 4, recv, output));
+    HcclTaskMetaData wait = record;
+    wait.taskType = HccLTaskMetaType::NOTIFY_WAIT;
+    wait.commId = dstComm;
+    wait.deviceId = 2;
+    wait.rankId = 1;
+    wait.streamId = recv.streamId;
+    OpTaskTab waitTask{};
+    ASSERT_NO_FATAL_FAILURE(AddTask(wait, waitTask));
+
     HcclTaskMetaData sync{};
     sync.taskType = HccLTaskMetaType::SYNC_STREAM;
     sync.commId = dstComm;
@@ -355,7 +678,8 @@ TEST_F(SyncStreamBigGraphTest, ChecksReceiveDataFromPairedTaskRecords)
     EXPECT_EQ(HcclSim::GenAndCheckGraphV3(), HCCL_SUCCESS);
 
     copy.taskData.transMem.len = 8;
-    ASSERT_EQ(tasks[0].size(), 1U);
+    ASSERT_EQ(tasks[0].size(), 2U);
+    ASSERT_EQ(tasks[0][0].taskType, static_cast<uint32_t>(HccLTaskMetaType::MEM_CPY));
     ASSERT_EQ(tasks[0][0].optaskMeta.size(), sizeof(copy));
     std::memcpy(tasks[0][0].optaskMeta.data(), &copy, sizeof(copy));
     ASSERT_EQ(storage.LoadHcclVmTaskMetaData(tasks), HCCL_SUCCESS);

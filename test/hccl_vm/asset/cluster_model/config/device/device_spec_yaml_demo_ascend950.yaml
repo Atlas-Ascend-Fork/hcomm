@@ -322,12 +322,14 @@ ccu:
 device_res:
   stream_num: 2016
   notify_num: 131072
+  event_num: 65535
   ub_jetty:
     normal_pool_size: 4096
 
 compute:
   ai_core_num:     0
   vector_core_num: 64
+  cube_core_num: 32 # vector_core_num 的一半
   ai_cpu_num:      0
 
 # ---------------------------------------------------------------------------

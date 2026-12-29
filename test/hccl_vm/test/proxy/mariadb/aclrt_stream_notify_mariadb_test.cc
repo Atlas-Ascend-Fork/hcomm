@@ -33,25 +33,6 @@
 
 using sim::backends::kMariadbBackendName;
 
-// 链接占位：aclrt_notify_stub.cc 引用 graph_capture.cc 的捕获路径符号（本用例
-// 不触达该路径；生产中由 hccl_proxy_level2 一并链接）。graph_capture.h 以
-// extern "C" 声明，签名与其 160/186 行一致，HcclTaskMetaData 为全局 struct
-// （sim_common_defs.h）。
-struct HcclTaskMetaData;
-extern "C" {
-bool IsCapturingStream(uint64_t streamId)
-{
-    (void)streamId;
-    return false;
-}
-bool RecordThreadTaskAction(uint64_t streamId, const HcclTaskMetaData& taskMeta)
-{
-    (void)streamId;
-    (void)taskMeta;
-    return false;
-}
-} // extern "C"
-
 namespace {
 
 /// MariaDB 会话安装/收尾夹具（镜像 conformance fixture 协议）：

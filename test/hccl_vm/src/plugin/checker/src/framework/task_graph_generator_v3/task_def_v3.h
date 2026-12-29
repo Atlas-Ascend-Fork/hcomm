@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <memory>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -41,6 +42,15 @@ namespace TaskGraphGeneratorV3 {
     constexpr CommId INVALID_COMM_ID = std::numeric_limits<CommId>::max();
     constexpr StreamId INVALID_STREAM_ID = std::numeric_limits<StreamId>::max();
     constexpr QueueId INVALID_QUEUE_ID = std::numeric_limits<QueueId>::max();
+
+    // AIV 展开节点 queueId 编码常量（MakeAivPosition/MakeUrmaPosition 的唯一口径，
+    // 内存冲突的 FIFO 剪枝身份校验依赖同一组常量，禁止各处再自行定义副本）：
+    //   core pipe   : blockId * AIV_PIPE_NUM + pipe      → 0 .. blockCount*3+2
+    //   URMA channel: URMA_QUEUE_ID_FLAG | channelId     → 0x80000000 | (1..URMA_QUEUE_ID_MAX)
+    // 两个命名空间不撞号；queueId 不编码 launch，launch 由 position.launchIdx 独立表达。
+    constexpr uint32_t AIV_PIPE_NUM = 3U;
+    constexpr uint32_t URMA_QUEUE_ID_FLAG = 0x80000000U;
+    constexpr uint32_t URMA_QUEUE_ID_MAX = 0x0000FFFFU;
     constexpr ChannelId INVALID_CHANNEL_ID = std::numeric_limits<ChannelId>::max();
     constexpr uint32_t INVALID_DIE_ID = std::numeric_limits<uint32_t>::max();
     constexpr uint32_t INVALID_MISSION_ID = std::numeric_limits<uint32_t>::max();
@@ -99,6 +109,7 @@ namespace TaskGraphGeneratorV3 {
         BATCH_TRANS_MEM,
         REDUCE,
         BATCH_REDUCE,
+        // 只表示同步方向。TaskEvent 使用事件代次，AICPU / CCU Notify 使用各自的通知资源。
         RECORD,
         WAIT,
         CCU_GRAPH,
@@ -112,10 +123,9 @@ namespace TaskGraphGeneratorV3 {
         START,
         END,
         SYNC_STREAM,
+        // 模型仅生成启动任务对，执行流完成后通过普通 Notify 唤醒触发流。
         MODEL_EXEC_START,
         MODEL_EXEC_START_SUB,
-        MODEL_EXEC_END_SUB,
-        MODEL_EXEC_END,
         // AIV 直驱 URMA：WriteValueNbi 的内联写值（只写 dst，无源内存）。
         AIV_URMA_TRANS_VALUE,
         AIV_URMA_COMMIT_START,
@@ -309,6 +319,8 @@ namespace TaskGraphGeneratorV3 {
         NodeId loopStartNodeId{INVALID_NODE_ID};
     };
 
+    class TaskEvent;
+
     class TaskNode {
     public:
         explicit TaskNode(TaskType type) : type_(type) {}
@@ -322,6 +334,8 @@ namespace TaskGraphGeneratorV3 {
 
         virtual std::string Describe() const = 0;
         virtual std::string DescribeShort() const { return Describe(); }
+        // Event 和 Notify 共用 RECORD / WAIT。只有 TaskEvent 返回自身，避免反复做 RTTI 查询。
+        virtual const TaskEvent* AsEvent() const { return nullptr; }
 
         TaskType GetType() const { return type_; }
         OperatorId GetOperatorId() const { return operatorId_; }
@@ -338,16 +352,21 @@ namespace TaskGraphGeneratorV3 {
         {
             loc_ = position;
             operatorId_ = position.operatorId;
-            if (ccuTraceValid_) {
-                ccuTrace_.position = position;
-                ccuTrace_.taskLoc = position;
-                ccuTrace_.queueId = position.queueId;
+            if (ccuTrace_ != nullptr && ccuTrace_->valid) {
+                ccuTrace_->position = position;
+                ccuTrace_->taskLoc = position;
+                ccuTrace_->queueId = position.queueId;
             }
         }
         const TaskLocation& GetLocation() const { return loc_; }
         void SetLocation(const TaskLocation& location) { SetPosition(location); }
-        bool HasCcuTrace() const { return ccuTraceValid_; }
-        const CcuTraceInfo& GetCcuTrace() const { return ccuTrace_; }
+        bool HasCcuTrace() const { return ccuTrace_ != nullptr && ccuTrace_->valid; }
+        const CcuTraceInfo& GetCcuTrace() const
+        {
+            // 未 Set/Clear 后的空态：返回静态默认实例，保持"可取空值"的既有语义。
+            static const CcuTraceInfo kEmptyTrace{};
+            return ccuTrace_ != nullptr ? *ccuTrace_ : kEmptyTrace;
+        }
         void SetCcuTrace(CcuTraceInfo trace)
         {
             if (trace.position.rankId == INVALID_RANK_ID && trace.taskLoc.rankId != INVALID_RANK_ID) {
@@ -371,14 +390,12 @@ namespace TaskGraphGeneratorV3 {
             if (trace.taskLoc.queueId == INVALID_QUEUE_ID) {
                 trace.taskLoc.queueId = trace.position.queueId;
             }
-            ccuTrace_ = std::move(trace);
-            ccuTraceValid_ = ccuTrace_.valid;
+            if (ccuTrace_ == nullptr) {
+                ccuTrace_ = std::make_unique<CcuTraceInfo>();
+            }
+            *ccuTrace_ = std::move(trace);
         }
-        void ClearCcuTrace()
-        {
-            ccuTrace_ = CcuTraceInfo{};
-            ccuTraceValid_ = false;
-        }
+        void ClearCcuTrace() { ccuTrace_.reset(); }
 
         const std::vector<TaskNode*>& GetParents() const { return parents_; }
         const std::vector<TaskNode*>& GetChildren() const { return children_; }
@@ -392,8 +409,10 @@ namespace TaskGraphGeneratorV3 {
         OperatorId operatorId_{INVALID_OPERATOR_ID};
         NodeId nodeId_{INVALID_NODE_ID};
         TaskPosition loc_;
-        CcuTraceInfo ccuTrace_;
-        bool ccuTraceValid_{false};
+        // M4 惰性分配：CcuTraceInfo 约 424B，绝大多数节点（非 CCU loop）用不到，
+        // 内嵌是全量节点的常驻内存死重；仅 SetCcuTrace 时分配。HasCcuTrace/GetCcuTrace/
+        // ClearCcuTrace/SetPosition 同步的可观测语义与内嵌版逐位一致（裁判 UT 钉死）。
+        std::unique_ptr<CcuTraceInfo> ccuTrace_;
 
     private:
         std::vector<TaskNode*> parents_;
@@ -854,23 +873,73 @@ namespace TaskGraphGeneratorV3 {
         uint64_t syncIdx_{0};
     };
 
+    // Runtime Event 以进程、设备、事件和代次配对。Record 可以单独供 Host 查询。
+    class TaskEvent : public TaskNode {
+    public:
+        TaskEvent(TaskType type, uint32_t pid, uint64_t eventId, uint64_t recordSeq)
+            : TaskNode(type),
+              pid_(pid),
+              eventId_(eventId),
+              recordSeq_(recordSeq)
+        {}
+        std::string Describe() const override;
+        const TaskEvent* AsEvent() const override { return this; }
+        uint32_t GetPid() const { return pid_; }
+        uint64_t GetEventId() const { return eventId_; }
+        uint64_t GetRecordSeq() const { return recordSeq_; }
+        auto Key() const { return std::make_tuple(pid_, GetPosition().deviceId, eventId_, recordSeq_); }
+
+    private:
+        uint32_t pid_;
+        uint64_t eventId_;
+        uint64_t recordSeq_;
+    };
+
+    // 先按方向过滤，遍历大图时跳过搬运、计算等非同步节点的虚函数调用。
+    inline const TaskEvent* AsTaskEvent(const TaskNode* node)
+    {
+        if (!node || (node->GetType() != TaskType::RECORD && node->GetType() != TaskType::WAIT)) {
+            return nullptr;
+        }
+        return node->AsEvent();
+    }
+
+    // 仅 Notify 参与通知资源冲突检测和绘图中的通知对齐。不能仅凭 RECORD → WAIT 判断通知边。
+    inline bool IsNotifyRecord(const TaskNode* node)
+    {
+        return node && node->GetType() == TaskType::RECORD && !node->AsEvent();
+    }
+
+    inline bool IsNotifyWait(const TaskNode* node)
+    {
+        return node && node->GetType() == TaskType::WAIT && !node->AsEvent();
+    }
+
+    inline bool IsNotifyEdge(const TaskNode* src, const TaskNode* dst)
+    {
+        return IsNotifyRecord(src) && IsNotifyWait(dst);
+    }
+
     class TaskModelExec : public TaskNode {
     public:
-        TaskModelExec(TaskType type, uint32_t execSeq, uint64_t peerStreamId)
+        TaskModelExec(TaskType type, uint32_t execSeq, uint64_t peerStreamId, uint64_t modelId)
             : TaskNode(type),
               execSeq_(execSeq),
-              peerStreamId_(peerStreamId)
+              peerStreamId_(peerStreamId),
+              modelId_(modelId)
         {}
         ~TaskModelExec() override = default;
         std::string Describe() const override;
         std::string DescribeShort() const override;
 
+        auto Key() const { return std::make_tuple(GetPosition().deviceId, modelId_, execSeq_); }
         uint32_t GetExecSeq() const { return execSeq_; }
         uint64_t GetPeerStreamId() const { return peerStreamId_; }
 
     private:
         uint32_t execSeq_{0};
         uint64_t peerStreamId_{0};
+        uint64_t modelId_;
     };
 
     class TaskStart : public TaskNode {

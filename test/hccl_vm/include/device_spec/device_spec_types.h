@@ -124,6 +124,7 @@ namespace devspec {
     struct DeviceResSpec {
         uint32_t streamNum{0};
         uint32_t notifyNum{0};
+        uint32_t eventNum{0};
         UbJettySpec ubJetty;
     };
 
@@ -139,6 +140,7 @@ namespace devspec {
         uint32_t dieNum{0};
         DeviceResSpec deviceRes;
         uint32_t vectorCoreNum{0};
+        uint32_t cubeCoreNum{0};
 
         AddrSpace addr;
         std::vector<RegionSpec> regions;

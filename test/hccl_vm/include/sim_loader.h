@@ -64,7 +64,9 @@ public:
     HcclResult LoadCompositeOpDetailByOpIter(
         const std::string& commName, uint64_t commHash, uint32_t opIter,
         std::vector<sim::operation::CompositeOpDetail>& details);
-    HcclResult FinishOpTask(const sim::operation::OpTaskTab& task);
+    HcclResult FinishOpTask(
+        const sim::operation::OpTaskTab& task,
+        uint8_t status = static_cast<uint8_t>(sim::operation::OpTaskStatus::SUCCESS));
 
 private:
     // 成员变量

@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <set>
 #include <vector>
 
 #include "sim_loader.h"
@@ -72,6 +73,8 @@ namespace BigGraphCheckV3 {
         HcclResult SemanticCheck();
 
     private:
+        HcclResult AppendRuntimeSyncTasks(
+            std::vector<std::pair<uint32_t, uint32_t>>& submissionOrder, std::set<uint32_t>& reorderDevices);
         BigGraphData data_;
         StorageManager storage_;
         std::vector<std::unique_ptr<TaskGraphGeneratorV3::TaskNode>> translatedNodes_;

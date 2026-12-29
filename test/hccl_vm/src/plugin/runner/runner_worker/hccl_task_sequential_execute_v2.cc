@@ -18,9 +18,11 @@
 #include <execinfo.h>
 #include <limits>
 #include <set>
+#include <tuple>
 #include <unistd.h>
 #include <unordered_set>
 
+#include "acl/acl_rt.h"
 #include "sim_common_defs.h"
 #include "sim_log.h"
 #include "hccl_task_thread.h"
@@ -36,6 +38,80 @@
 using namespace HcclSim;
 
 namespace VirtualRunTime {
+
+namespace {
+
+    using EventRecordKey = std::tuple<uint64_t, uint64_t, uint64_t>; // deviceId, eventId, recordSeq
+
+    EventRecordKey MakeEventRecordKey(const HcclTaskMetaData& task)
+    {
+        return {task.deviceId, task.taskData.event.eventId, task.taskData.event.recordSeq};
+    }
+
+} // namespace
+
+// Destroy 只使公开句柄失效。已入队的 Record 和 Wait 仍持有执行权，按设备和 Event ID
+// 找到原记录并更新完成进度。Runner 不判断句柄是否有效，也不负责删除 Event 行。
+HcclVmResult SequentialExecutorV2::TaskEventRecord(const HcclTaskMetaData& task)
+{
+    const auto& eventTask = task.taskData.event;
+    const auto event = sim::runtime::Db::GetById<sim::runtime::Event>(eventTask.eventId);
+    if (!event.ok() || event->device_id != task.deviceId) {
+        HCCL_VM_ERROR(
+            "Event not found or device mismatch, event={}, eventDevice={}, taskDevice={}", eventTask.eventId,
+            event.ok() ? event->device_id : UINT64_MAX, task.deviceId);
+        return HcclVmResult::HCCL_SIM_E_INTERNAL;
+    }
+    const auto completedSeq = std::max(event->latest_completed_record_seq, eventTask.recordSeq);
+    const auto status = eventTask.recordSeq == event->latest_record_seq ? ACL_EVENT_RECORDED_STATUS_COMPLETE :
+                                                                          ACL_EVENT_RECORDED_STATUS_NOT_READY;
+    const auto updated = sim::runtime::Db::Update<sim::runtime::Event>(
+        HcclSim::Storage::Eq(&sim::runtime::Event::id, eventTask.eventId),
+        HcclSim::Storage::Set(&sim::runtime::Event::latest_completed_record_seq, completedSeq),
+        HcclSim::Storage::Set(&sim::runtime::Event::status, status));
+    if (!updated.ok()) {
+        HCCL_VM_ERROR(
+            "Failed to update Event completion, event={}, recordSeq={}", eventTask.eventId, eventTask.recordSeq);
+        return HcclVmResult::HCCL_SIM_E_INTERNAL;
+    }
+    // mock-comm 会从头分配 ID，Runner 可能仍持有上轮未被 Wait 消费的信号。
+    // 新 Event 第一次完成 Record 时，先丢弃同一 ID 的所有旧代次。Reset 不会清零完成序号。
+    if (event->latest_completed_record_seq == 0) {
+        const auto first = readyEvents_.lower_bound({task.deviceId, eventTask.eventId, 0});
+        const auto last = readyEvents_.upper_bound({task.deviceId, eventTask.eventId, UINT64_MAX});
+        readyEvents_.erase(first, last);
+    }
+    // 只有校验和 DB 更新都成功后，才向 Wait 发布 Record-ready 状态。
+    readyEvents_.insert(MakeEventRecordKey(task));
+    return HcclVmResult::HCCL_SIM_SUCCESS;
+}
+
+HcclVmResult SequentialExecutorV2::TaskEventWait(const HcclTaskMetaData& task)
+{
+    // 只消费精确匹配的一代。HOLD 和数据库更新失败均不能消耗信号。
+    const auto it = readyEvents_.find(MakeEventRecordKey(task));
+    if (it == readyEvents_.end()) {
+        return HcclVmResult::HCCL_SIM_VRT_HOLD_CMD;
+    }
+
+    // 只在 Record 已满足、本次 Wait 真正放行时更新完成数；HOLD 重试不得重复计数。
+    const auto event = sim::runtime::Db::GetById<sim::runtime::Event>(task.taskData.event.eventId);
+    if (!event.ok() || event->device_id != task.deviceId) {
+        return HcclVmResult::HCCL_SIM_E_INTERNAL;
+    }
+    // 新一轮的 Wait 可能先于第一条 Record 到达，不能消费上一轮同名信号。
+    if (event->latest_completed_record_seq == 0) {
+        return HcclVmResult::HCCL_SIM_VRT_HOLD_CMD;
+    }
+    const auto updated = sim::runtime::Db::Update<sim::runtime::Event>(
+        HcclSim::Storage::Eq(&sim::runtime::Event::id, task.taskData.event.eventId),
+        HcclSim::Storage::Set(&sim::runtime::Event::completed_wait_count, event->completed_wait_count + 1));
+    if (!updated.ok()) {
+        return HcclVmResult::HCCL_SIM_E_INTERNAL;
+    }
+    readyEvents_.erase(it);
+    return HcclVmResult::HCCL_SIM_SUCCESS;
+}
 
 // 按DB变更签名增量刷新CCU资源：
 // 1. ccuInstr表每次微码加载插入一行、ccuChannels表每次通道配置插入一行，行数作为轻量变更签名；
@@ -290,10 +366,9 @@ HcclVmResult SequentialExecutorV2::Execute()
     std::vector<sim::operation::OpTaskTab> streamHeadTasks;
     std::unordered_set<uint64_t> seenStreams;
     for (const auto& task : tasks) {
-        if (!seenStreams.insert(task.streamId).second) {
-            continue;
+        if (seenStreams.insert(task.streamId).second) {
+            streamHeadTasks.emplace_back(task);
         }
-        streamHeadTasks.emplace_back(task);
     }
     HCCL_VM_DEBUG("current task num {}, head task num {}", tasks.size(), streamHeadTasks.size());
 
@@ -320,7 +395,10 @@ HcclVmResult SequentialExecutorV2::Execute()
                 "Task Execute failed, ret={}, mark done to unblock waiters, taskMeta=[{:s}]", static_cast<int>(ret),
                 taskMeta.Describe());
         }
-        if (loader_.FinishOpTask(task) != HcclResult::HCCL_SUCCESS) {
+        const uint8_t taskStatus = static_cast<uint8_t>(
+            ret == HcclVmResult::HCCL_SIM_SUCCESS ? sim::operation::OpTaskStatus::SUCCESS :
+                                                    sim::operation::OpTaskStatus::FAILED);
+        if (loader_.FinishOpTask(task, taskStatus) != HcclResult::HCCL_SUCCESS) {
             // 保护：写失败先区分"表被清掉"与"真写故障"。reset/mock-comm 的 ClearDbTables
             // 会 DROP 全部 opTask_P_* 表，若发生在本轮"读表→执行→写回"窗口内，写回必然失败；
             // 此时任务已不存在、也无宿主等待（等待方按自己 pid 的新表统计），属正常用例翻篇，
@@ -368,7 +446,11 @@ HcclVmResult SequentialExecutorV2::ExecuteOneTask(HcclTaskMetaData& task)
         case HccLTaskMetaType::SYNC_STREAM:
             return HcclVmResult::HCCL_SIM_SUCCESS;
         case HccLTaskMetaType::MODEL_EXEC:
-            return HcclVmResult::HCCL_SIM_SUCCESS;
+            return TaskModelStart(task, modelStarts_);
+        case HccLTaskMetaType::EVENT_RECORD:
+            return TaskEventRecord(task);
+        case HccLTaskMetaType::EVENT_WAIT:
+            return TaskEventWait(task);
         case HccLTaskMetaType::WRITE_WITH_NOTIFY: {
             // 组合任务: 先执行写部分(MEM_CPY/REDUCE), 再执行NOTIFY_RECORD
             HcclTaskMetaData writeTask;
@@ -382,7 +464,7 @@ HcclVmResult SequentialExecutorV2::ExecuteOneTask(HcclTaskMetaData& task)
         }
         default:
             HCCL_VM_ERROR("Unsupported taskType: {:s}", task.TaskTypeName());
-            break;
+            return HcclVmResult::HCCL_SIM_E_NOT_SUPPORT;
     }
     return HcclVmResult::HCCL_SIM_SUCCESS;
 }

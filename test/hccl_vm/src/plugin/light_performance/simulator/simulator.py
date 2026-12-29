@@ -52,10 +52,10 @@ logger = logging.getLogger(__name__)
 
 class _Transfer:
     __slots__ = ("tid", "data_size", "weight", "done",
-                 "transferred", "slice_start", "slice_bw")
+                 "transferred", "slice_start", "slice_bw", "group")
 
     def __init__(self, tid: str, data_size: float, done: simpy.Event,
-                 weight: float = 1.0):
+                 weight: float = 1.0, group: "UtilGroup" = None):
         self.tid = tid
         self.data_size = data_size
         self.weight = weight
@@ -63,6 +63,48 @@ class _Transfer:
         self.transferred = 0.0
         self.slice_start = 0.0
         self.slice_bw = 0.0
+        self.group = group
+
+
+class UtilGroup:
+    """跨端口组利用率查表组。
+
+    同一次逻辑发送被微码按端口比例拆到不同 die/端口组, 各分片落在独立的
+    NetworkPort 带宽管理器。本组让这些分片共享利用率查表基准 = 组内总数据量
+    (标定口径: channel 总数据量), 恢复"按端口比切分 → 同拍完成"。成员加入/
+    离开时中断组内其它管理器, 促其按最新组总量重算利用率。
+    """
+
+    __slots__ = ("members", "_total_original")
+
+    def __init__(self):
+        self.members = {}   # tid -> (transfer, manager)
+        self._total_original = 0.0
+
+    def join(self, transfer: _Transfer, manager: "_BandwidthManager") -> None:
+        self.members[transfer.tid] = (transfer, manager)
+        self._total_original += transfer.data_size
+        self._interrupt_others(manager)
+
+    def leave(self, tid: str, manager: "_BandwidthManager" = None) -> None:
+        self.members.pop(tid, None)
+        self._interrupt_others(manager)
+
+    def _interrupt_others(self, exclude) -> None:
+        for _, mgr in self.members.values():
+            if mgr is exclude:
+                continue
+            mp = mgr._manager_proc
+            if mp is not None and mp.is_alive:
+                try:
+                    mp.interrupt()
+                except RuntimeError:
+                    pass
+
+    @property
+    def total_original(self) -> float:
+        # 稳定基准: 不随成员完成收缩, 避免 join/leave 中断按剩余量反复跨档放大起始偏移
+        return self._total_original
 
 
 class _BandwidthManager:
@@ -94,10 +136,12 @@ class _BandwidthManager:
         self._manager_proc = None
 
     def send(self, tid: str, data_size: float,
-             weight: float = 1.0) -> simpy.Event:
+             weight: float = 1.0, group: UtilGroup = None) -> simpy.Event:
         done = self.env.event()
-        transfer = _Transfer(tid, data_size, done, weight=weight)
+        transfer = _Transfer(tid, data_size, done, weight=weight, group=group)
         self._active[tid] = transfer
+        if group is not None:
+            group.join(transfer, self)
         n = len(self._active)
         if n > self._peak_concurrency:
             self._peak_concurrency = n
@@ -141,12 +185,17 @@ class _BandwidthManager:
             if finished:
                 for t in finished:
                     active.pop(t.tid, None)
+                    if t.group is not None:
+                        t.group.leave(t.tid, self)
                     if not t.done.triggered:
                         t.done.succeed(env.now)
                 continue
 
-            # 总剩余 < 8MB 时用原始数据量求和查利用率, 避免尾部档位塌缩
-            if sum_remaining >= 8388608:
+            # 查表基准: 单一跨端口组用组稳定总原始量 (标定口径: channel 总数据量), 否则本管理器并发和; <8MB 回退原始量
+            groups = {t.group for t in active.values() if t.group is not None}
+            if len(groups) == 1:
+                lookup_size = next(iter(groups)).total_original
+            elif sum_remaining >= 8388608:
                 lookup_size = sum_remaining
             else:
                 lookup_size = sum_original
@@ -157,6 +206,7 @@ class _BandwidthManager:
             else:
                 total_weight = None
 
+            min_tasks = []
             for t in active.values():
                 t.slice_start = now
                 remaining = t.data_size - t.transferred
@@ -168,6 +218,16 @@ class _BandwidthManager:
                 t_time = remaining / effective_bw if effective_bw > 0 else float("inf")
                 if t_time < min_time:
                     min_time = t_time
+                    min_tasks = [t]
+                elif t_time == min_time:
+                    min_tasks.append(t)
+
+            if now + min_time <= now:
+                # 切片时间低于当前时刻 float64 精度 (now+min_time 舍入回 now),
+                # timeout 无法推进时间: 强制完成最短任务, 避免同一时刻零进展活锁
+                for t in min_tasks:
+                    t.transferred = t.data_size
+                continue
 
             try:
                 yield env.timeout(min_time)
@@ -182,6 +242,8 @@ class _BandwidthManager:
                 if finished:
                     for t in finished:
                         active.pop(t.tid, None)
+                        if t.group is not None:
+                            t.group.leave(t.tid, self)
                         if not t.done.triggered:
                             t.done.succeed(env.now)
             except simpy.Interrupt:
@@ -206,11 +268,11 @@ class NetworkPort:
         self._write = _BandwidthManager(env, total_bandwidth, bw_profile_set)
         self._read = _BandwidthManager(env, total_bandwidth, bw_profile_set)
 
-    def send(self, tid: str, data_size: float, is_write: bool) -> simpy.Event:
+    def send(self, tid: str, data_size: float, is_write: bool,
+             group: UtilGroup = None) -> simpy.Event:
         if is_write:
-            return self._write.send(tid, data_size)
-        else:
-            return self._read.send(tid, data_size)
+            return self._write.send(tid, data_size, group=group)
+        return self._read.send(tid, data_size, group=group)
 
     @property
     def bandwidth(self) -> float:
@@ -251,6 +313,7 @@ class HcclSimulator:
         self._notify_events: dict[str, simpy.Event] = {}
         self._task_done_events: dict[str, simpy.Event] = {}
         self._ports: dict[tuple, NetworkPort] = {}
+        self._util_groups: dict[str, UtilGroup] = {}
         self._hbm_mgr: _BandwidthManager = None
         self._makespan: float = 0.0
 
@@ -427,7 +490,15 @@ class HcclSimulator:
                             bw_profile_set.single_port_utilization)
                     port = NetworkPort(env, port_list, total_bw, port_profile)
                     ports[port_key] = port
-                yield port.send(task.task_id, float(task.size), is_write)
+                group = None
+                gid = task.util_group_id
+                if gid:
+                    group = self._util_groups.get(gid)
+                    if group is None:
+                        group = UtilGroup()
+                        self._util_groups[gid] = group
+                yield port.send(task.task_id, float(task.size), is_write,
+                                group=group)
                 if tt == TaskType.WRITE_WITH_NOTIFY:
                     # 写数据落地后向对端发 notify: 固定 record 时延
                     # (对端 wait 不在本 db, 单 rank 仿真前提, 5.4 节;

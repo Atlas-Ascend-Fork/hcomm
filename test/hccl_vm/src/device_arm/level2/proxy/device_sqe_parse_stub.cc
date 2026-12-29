@@ -26,9 +26,11 @@
 #include "operation_data/operation_data_ops.h"
 #include "runtime_state/db_sim_runner_common.h"
 #include "runtime_state/db_sim_runner_ops.h"
+#include "runtime_state/sim_tp_protocol.h"
 #include "sim_capacity_limits.h"
 #include "sim_log.h"
 #include "sim_ip_address.h"
+#include "sim_task_identity.h"
 #include "sqe_v82_stub.h"
 #include "store_sim_run_mode.h"
 #include "udma_data_struct_stub.h"
@@ -42,6 +44,11 @@ static uint32_t g_currSqeGroupId = 0;
 // 任务身份解析: CurrOpDetailId() → OpDetailTab(commId/rankId/deviceId), 公共入口与 UT 共用
 bool ResolveCurrentTaskIdentity(TaskIdentity& identity)
 {
+    const auto& context = HcclSim::g_hcommLevel2Context;
+    if (sim::operation::CurrOpDetailId() == 0 && context.active) {
+        identity = {HcclSim::HCOMM_LEVEL2_CAPTURE_ID, context.rankId, context.deviceId};
+        return true;
+    }
     if (sim::operation::CurrOpDetailId() == 0) {
         // 未经过算子入口劫持（如 HcclBarrier）时 opDetailId 为 0：
         // 按当前设备查 Communicator 表取首行作默认身份，供 SQE 任务标注
@@ -84,6 +91,11 @@ void SetTaskIdentity(HcclTaskMetaData& task, const TaskIdentity& identity)
     task.commId = identity.commId;
     task.rankId = identity.rankId;
     task.deviceId = identity.deviceId;
+    if (identity.commId == HcclSim::HCOMM_LEVEL2_CAPTURE_ID) {
+        task.captureLevel = 2U;
+        task.validationPhase = HcclSim::g_hcommLevel2Context.phase;
+        task.captureKind = HcclSim::g_hcommLevel2Context.payloadKernel ? 2U : 0U;
+    }
 }
 
 // WQE 内 rmtEid 为 uint32[4] 小端字存储, 16字节整体翻转后与 ranktable.json
@@ -147,6 +159,61 @@ bool ParseDavidDrainReadSqeWithIdentity(
     PrintTaskMetaData(taskMeta);
     InsertTaskToCollectionDev(&taskMeta);
     return true;
+}
+
+bool AnnotateUbTransfer(
+    HcclTaskMetaData& task, bool isRead, uint8_t srcType, uint8_t dstType, uint64_t srcRaw, uint64_t dstRaw)
+{
+    if (task.captureLevel != 2U) {
+        return true;
+    }
+    auto jetty = sim::runtime::Db::GetOneByPred<sim::runtime::RaJetty>(HcclSim::Storage::And(
+        HcclSim::Storage::Eq(&sim::runtime::RaJetty::jetty_id, task.jettyId),
+        HcclSim::Storage::Eq(&sim::runtime::RaJetty::pid, static_cast<uint64_t>(getppid())),
+        HcclSim::Storage::Eq(&sim::runtime::RaJetty::mode, HcclSim::HCCL_VM_JETTY_MODE_USER_CTL_NORMAL)));
+    if (!jetty.ok()) {
+        HcclSim::g_hcommLevel2Context.failed = true;
+        return false;
+    }
+    uint8_t protocol = 0U;
+    if (srcType != 1U || dstType != 1U || !sim::runtime::ResolveJettyTpProtocol(*jetty.value, protocol)) {
+        HCCL_VM_ERROR("cannot resolve actual TP resources for jetty {:d}", jetty->id);
+        HcclSim::g_hcommLevel2Context.failed = true;
+        return false;
+    }
+    auto& transfer = task.taskData.transMem;
+    transfer.protocol = protocol;
+    transfer.operation = isRead ? 2U : 1U;
+    transfer.srcMemType = srcType;
+    transfer.dstMemType = dstType;
+    auto& capture = HcclSim::g_hcommLevel2Context;
+    if (!capture.payloadKernel) {
+        return true;
+    }
+    for (const auto& span : capture.spans) {
+        if (srcRaw < span.src || dstRaw < span.dst || srcRaw - span.src != dstRaw - span.dst) {
+            continue;
+        }
+        const uint64_t offset = srcRaw - span.src;
+        if (offset >= span.length || transfer.len > span.length - offset || transfer.srcOffset < offset
+            || transfer.dstOffset < offset) {
+            continue;
+        }
+        task.captureKind = 1U;
+        transfer.validationTransferId = span.id;
+        transfer.requestedSrcOffset = transfer.srcOffset - offset;
+        transfer.requestedDstOffset = transfer.dstOffset - offset;
+        transfer.requestedLength = span.length;
+        return true;
+    }
+    if (isRead && capture.flagSize != 0U && srcRaw == capture.remoteFlag && dstRaw == capture.localFlag
+        && transfer.len == capture.flagSize) {
+        task.captureKind = 2U;
+        return true;
+    }
+    HCCL_VM_ERROR("HiXL southbound transfer does not match payload or completion flag");
+    capture.failed = true;
+    return false;
 }
 
 } // namespace
@@ -214,6 +281,9 @@ void ParseA5SqeFromSqBuffer(uint32_t devId, struct halSqCqConfigInfo* info)
             }
             default: {
                 HCCL_VM_ERROR("not support sqe type[{}].", static_cast<uint32_t>(header->type));
+                if (HcclSim::g_hcommLevel2Context.active) {
+                    HcclSim::g_hcommLevel2Context.failed = true;
+                }
                 break;
             }
         }
@@ -236,6 +306,21 @@ void ParseDavidSDMASqeEstimate(uint32_t streamId, void* sqeBuf, const TaskIdenti
     // 与非评估模式对齐：src 为暂存地址（如 kernel args）不生成 Task，按原始地址直接执行
     if (!ResolveTaskAddressLocalOrImported(srcOffset, GetCurDeviceKey()).ok()) {
         if (sqe->opcode == 0) { // memcpy
+            auto dstResolution = ResolveTaskAddressLocalOrImported(dstOffset, GetCurDeviceKey());
+            if (!dstResolution.ok()) {
+                HCCL_VM_ERROR(
+                    "skip direct-exec SDMA memcpy (estimate) because dst address resolution failed, srcAddr=0x{:x}, "
+                    "dstAddr=0x{:x}, code={}, diagnostic={}",
+                    srcOffset, dstOffset, static_cast<uint32_t>(dstResolution.code), dstResolution.diagnostic);
+                return;
+            }
+            if (length > dstResolution->mappedEndAddress - dstOffset) {
+                HCCL_VM_ERROR(
+                    "skip direct-exec SDMA memcpy (estimate): length exceeds dst registered range, srcAddr=0x{:x}, "
+                    "dstAddr=0x{:x}, len={}, dstRangeEnd=0x{:x}",
+                    srcOffset, dstOffset, length, dstResolution->mappedEndAddress);
+                return;
+            }
             memcpy(reinterpret_cast<void*>(dstOffset), reinterpret_cast<const void*>(srcOffset), length);
             HCCL_VM_INFO(
                 "direct-exec SDMA memcpy (estimate, unresolved host-staging src), srcAddr=0x{:x}, dstAddr=0x{:x}, "
@@ -301,11 +386,40 @@ void ParseDavidSDMASqeWithIdentity(uint32_t streamId, void* sqeBuf, const TaskId
     auto srcResolution = ResolveTaskAddressLocalOrImported(
         GetFull64BitAddr(sqe->u.strideMode0.srcAddrLow, sqe->u.strideMode0.srcAddrHigh), localDeviceId);
     if (!srcResolution.ok()) {
+        if (HcclSim::g_hcommLevel2Context.active) {
+            HcclSim::g_hcommLevel2Context.failed = true;
+            return;
+        }
+        if (sim::IsCheckOnlyMode()) {
+            HCCL_VM_ERROR("check-only mode does not support direct memory access, please switch to normal mode");
+            return;
+        }
+        // 数据库异常不能作为未注册 CPU 暂存地址处理。
+        if (srcResolution.code != HcclSim::Storage::DbCode::NOT_FOUND) {
+            HCCL_VM_ERROR("cannot resolve SDMA source: {}", srcResolution.diagnostic);
+            return;
+        }
         // 适配 AlltoAllVC 新增的 LocalCopyMatrixRow，实现 AICPU 直读本卡 sendCounts，至 cclBuffer
         // src 为 device 侧的暂存地址（kernel args，未登记到 VirtualMemBlock）：不生成 Task 直接执行
         const uint64_t srcAddr = GetFull64BitAddr(sqe->u.strideMode0.srcAddrLow, sqe->u.strideMode0.srcAddrHigh);
         const uint64_t dstAddr = GetFull64BitAddr(sqe->u.strideMode0.dstAddrLow, sqe->u.strideMode0.dstAddrHigh);
         if (sqe->opcode == 0) { // memcpy
+            auto dstResolution = ResolveTaskAddressLocalOrImported(dstAddr, localDeviceId);
+            if (!dstResolution.ok()) {
+                HCCL_VM_ERROR(
+                    "skip direct-exec SDMA memcpy because dst address resolution failed, srcAddr=0x{:x}, "
+                    "dstAddr=0x{:x}, localDeviceId={:d}, code={}, diagnostic={}",
+                    srcAddr, dstAddr, localDeviceId, static_cast<uint32_t>(dstResolution.code),
+                    dstResolution.diagnostic);
+                return;
+            }
+            if (length > dstResolution->mappedEndAddress - dstAddr) {
+                HCCL_VM_ERROR(
+                    "skip direct-exec SDMA memcpy: length exceeds dst registered range, srcAddr=0x{:x}, "
+                    "dstAddr=0x{:x}, len={}, dstRangeEnd=0x{:x}, localDeviceId={:d}",
+                    srcAddr, dstAddr, length, dstResolution->mappedEndAddress, localDeviceId);
+                return;
+            }
             memcpy(reinterpret_cast<void*>(dstAddr), reinterpret_cast<const void*>(srcAddr), length);
             HCCL_VM_INFO(
                 "direct-exec SDMA memcpy (unresolved host-staging src), srcAddr=0x{:x}, dstAddr=0x{:x}, len={}, "
@@ -521,65 +635,64 @@ void ParseDavidWriteValueSqeWithIdentity(uint32_t streamId, void* sqeBuf, const 
     InsertTaskToCollectionDev(&taskMeta);
 }
 
-uint32_t CalculateCiValue(uint64_t wqeBuffer, uint32_t piValue)
+// 反推本批 ci（上一门铃 pi，模 65536）。pi 为 u16 自由递增（按 WQEBB 计：普通 WQE +1、
+// WN +2），槽位 = piPos % ringDepth（合同见 sim_capacity_limits.h）。无状态回扫：从 pi
+// 按 WQE 起始锚点向后数 cqe=1 批末标记（每批恰一个），第 2 个标记末尾即 ci。
+//   - 命中全零槽（真实 WQE 恒 se=1 必非零）= 新环未写区，返回 0；
+//   - 扫满一圈无第二标记（满环批/丢门铃）→ 兜底 ci=pi-ringDepth，WARN。
+// 取址恒在环内，回扫以 ringDepth 为界，不越界、不死循环。
+uint32_t CalculateCiValue(uint64_t wqeBuffer, uint32_t piValue, uint32_t ringDepth)
 {
-    if (piValue == 0) {
-        return 0;
-    }
+    constexpr uint32_t PI_MOD = HcclSim::HCCL_VM_UB_PI_MOD;
+    const uint32_t pi = piValue & (PI_MOD - 1);
+    auto readHeader = [&](uint32_t piPos) {
+        return reinterpret_cast<const UdmaSqeCommon*>(wqeBuffer + (piPos % ringDepth) * HCCL_WQE_SIZE);
+    };
+    uint32_t piPos = (pi + PI_MOD - 2) & (PI_MOD - 1); // 首探 pi-2（notify 占两槽）
     uint32_t cqeCnt = 0;
-    uint32_t prePiVal = (piValue >= 2) ? piValue - 2 : 0; // 先向前查找两个WQE
-    uint64_t wqeAddr = wqeBuffer + prePiVal * HCCL_WQE_SIZE;
-    UdmaSqeCommon* ubCommon = reinterpret_cast<UdmaSqeCommon*>(wqeAddr);
-    while (true) {
+    for (uint32_t step = 0; step < ringDepth; ++step) {
+        const UdmaSqeCommon* ubCommon = readHeader(piPos);
         if (ubCommon->opcode != UdmaSqOpcode::UDMA_OPC_WRITE_WITH_NOTIFY) {
-            prePiVal = piValue - 1;
-            wqeAddr = wqeBuffer + prePiVal * HCCL_WQE_SIZE;
-            ubCommon = reinterpret_cast<UdmaSqeCommon*>(wqeAddr);
+            // pi-2 非 notify 起始 → 批末为 64B WQE，锚 pi-1（与旧实现步进一致）
+            piPos = (piPos + 1) & (PI_MOD - 1);
+            ubCommon = readHeader(piPos);
         }
-
-        piValue = prePiVal;
-
-        // 得到前一个真实的WQE(64字节或128字节)
+        uint32_t words[2] = {0, 0};
+        memcpy(words, ubCommon, sizeof(words));
+        if (words[0] == 0 && words[1] == 0) {
+            return 0; // 从未写过区域：新环，从环头解析
+        }
         if (ubCommon->cqe == 1) {
-            cqeCnt++;
-        }
-
-        // 找到了前一次dolBell的结束下标
-        if (cqeCnt == 2) {
-            if (ubCommon->opcode != UdmaSqOpcode::UDMA_OPC_WRITE_WITH_NOTIFY) {
-                return prePiVal + 1;
+            ++cqeCnt;
+            if (cqeCnt == 2) {
+                const uint32_t wqeSlots = (ubCommon->opcode == UdmaSqOpcode::UDMA_OPC_WRITE_WITH_NOTIFY) ? 2 : 1;
+                return (piPos + wqeSlots) & (PI_MOD - 1);
             }
-            return prePiVal + 2;
         }
-
-        // 找到wqeBuffer的最头部了，直接返回
-        if (prePiVal == 0) {
-            return prePiVal;
-        }
-
-        // 继续向前查找两个WQE
-        prePiVal = (piValue >= 2) ? piValue - 2 : 0;
-        wqeAddr = wqeBuffer + prePiVal * HCCL_WQE_SIZE;
-        ubCommon = reinterpret_cast<UdmaSqeCommon*>(wqeAddr);
+        piPos = (piPos + PI_MOD - 2) & (PI_MOD - 1);
     }
-
-    HCCL_VM_ERROR("calculate ciValue failed.");
-    return 0;
+    HCCL_VM_WARN(
+        "CalculateCiValue full-lap fallback: pi[{}] ringDepth[{}] cqeCnt[{}], ci=pi-ringDepth", pi, ringDepth, cqeCnt);
+    return (pi + PI_MOD - ringDepth) & (PI_MOD - 1);
 }
 
 // UDMA 统一入口: 骨架同主线, case 内按运行模式分派;
-// 本端 lcEid 经 jettyId 查询, 评估/非评估模式均随 jetty 路径任务下发
+// 本端 lcEid 经 jettyId 查询, 评估/非评估模式均随 jetty 路径任务下发。
+// WQE 环为环形缓冲：槽位 = piPos % ringDepth；notify WQE 起始槽 = ringDepth-1 时
+// hcomm 跨环尾拆分（前 64B 在尾槽、后 32B 在槽 0，ub_conn_lite.cc
+// LaunchOneWqeWithNotify），解析前拼装到本地连续 128B。
 void ParseDavidUDMASqeWithIdentity(uint32_t streamId, void* sqeBuf, const TaskIdentity& identity)
 {
     Rt91095StarsUbdmaDBmodeSqe* ubSqe = reinterpret_cast<Rt91095StarsUbdmaDBmodeSqe*>(sqeBuf);
     uint32_t jettyId = ubSqe->jettyId1;
     uint64_t wqeBuffer = 0;
+    uint32_t ringDepth = 0;
     uint8_t lcEid[HcclSim::URMA_EID_LEN] = {0};
     bool eidResolved = false;
-    // 一次读取供给 WQE 基址与 lcEid（原 GetWqebufferByJettyId/GetLocalEidByJettyId
+    // 一次读取供给 WQE 基址、环深与 lcEid（原 GetWqebufferByJettyId/GetLocalEidByJettyId
     // 两次同谓词查询同一行合并；错误分支语义不变：行定位失败按致命返回，
     // EID 链失败仅记日志继续）。
-    if (!GetWqeBufferAndLocalEidByJettyId(jettyId, wqeBuffer, lcEid, eidResolved) || wqeBuffer == 0) {
+    if (!GetWqeBufferAndLocalEidByJettyId(jettyId, wqeBuffer, ringDepth, lcEid, eidResolved) || wqeBuffer == 0) {
         HCCL_VM_ERROR("GetWqebufferByJettyId failed or returned null, jettyId[{}].", jettyId);
         return;
     }
@@ -591,37 +704,73 @@ void ParseDavidUDMASqeWithIdentity(uint32_t streamId, void* sqeBuf, const TaskId
         HCCL_VM_ERROR("GetLocalEidByJettyId failed, jettyId[{}].", jettyId);
     }
 
-    uint32_t piValue = ubSqe->piValue1;
-    uint32_t ciValue = CalculateCiValue(wqeBuffer, ubSqe->piValue1);
-    if (ciValue >= piValue) {
-        HCCL_VM_ERROR("jettyId[{}] ciVal[{}] piValue[{}] streamId[{}].", jettyId, ciValue, piValue, streamId);
+    const uint32_t piValue = ubSqe->piValue1;
+    const uint32_t ciValue = CalculateCiValue(wqeBuffer, piValue, ringDepth);
+    // u16 模差 = 本批 WQEBB 槽数（天然覆盖 65536→0 回绕）
+    const uint32_t slotCount = (piValue - ciValue) & (HcclSim::HCCL_VM_UB_PI_MOD - 1);
+    if (slotCount == 0) {
+        HCCL_VM_INFO(
+            "jettyId[{}] ciVal[{}] piValue[{}] streamId[{}] empty batch.", jettyId, ciValue, piValue, streamId);
+        return;
+    }
+    if (slotCount > ringDepth) {
+        HCCL_VM_ERROR(
+            "jettyId[{}] invalid batch: ciVal[{}] piValue[{}] count[{}] > ringDepth[{}] streamId[{}].", jettyId,
+            ciValue, piValue, slotCount, ringDepth, streamId);
         return;
     }
 
-    HCCL_VM_INFO("jettyId[{}] ciVal[{}] piValue[{}] streamId[{}].", jettyId, ciValue, piValue, streamId);
+    HCCL_VM_INFO(
+        "jettyId[{}] ciVal[{}] piValue[{}] streamId[{}] ringDepth[{}].", jettyId, ciValue, piValue, streamId,
+        ringDepth);
     const bool estimateMode = sim::IsEstimateMode();
-    for (auto index = ciValue; index < piValue; index++) {
-        uint64_t wqeAddr = wqeBuffer + index * HCCL_WQE_SIZE;
-        UdmaSqeCommon* ubCommon = reinterpret_cast<UdmaSqeCommon*>(wqeAddr);
+    uint32_t consumed = 0;
+    while (consumed < slotCount) {
+        const uint32_t piPos = (ciValue + consumed) & (HcclSim::HCCL_VM_UB_PI_MOD - 1);
+        const uint32_t slot = piPos % ringDepth;
+        uint64_t wqeAddr = wqeBuffer + slot * HCCL_WQE_SIZE;
+        const UdmaSqeCommon* ubCommon = reinterpret_cast<const UdmaSqeCommon*>(wqeAddr);
         switch (ubCommon->opcode) {
-            case static_cast<int>(UdmaSqOpcode::UDMA_OPC_WRITE): {
-                estimateMode ? ParseDavidUBReadWriteSqeEstimate(wqeAddr, streamId, jettyId, false, identity, lcEid) :
-                               ParseDavidUBReadWriteSqeWithIdentity(wqeAddr, streamId, jettyId, false, identity, lcEid);
+            case static_cast<int>(UdmaSqOpcode::UDMA_OPC_WRITE):
+            case static_cast<int>(UdmaSqOpcode::UDMA_OPC_READ): {
+                const bool isRead = (ubCommon->opcode == static_cast<uint32_t>(UdmaSqOpcode::UDMA_OPC_READ));
+                estimateMode ?
+                    ParseDavidUBReadWriteSqeEstimate(wqeAddr, streamId, jettyId, isRead, identity, lcEid) :
+                    ParseDavidUBReadWriteSqeWithIdentity(wqeAddr, streamId, jettyId, isRead, identity, lcEid);
+                consumed += 1;
                 break;
             }
             case static_cast<int>(UdmaSqOpcode::UDMA_OPC_WRITE_WITH_NOTIFY): {
-                estimateMode ? ParseDavidUBWriteWithNotifySqeEstimate(wqeAddr, streamId, jettyId, identity, lcEid) :
-                               ParseDavidUBWriteWithNotifySqeWithIdentity(wqeAddr, streamId, jettyId, identity, lcEid);
-                index++; // 占128字节两个WQE
+                // 占 128 字节两个 WQE；起始槽 = ringDepth-1 时 hcomm 跨环尾拆分，
+                // 拼装本地连续 128B（尾槽 64B + 槽 0 64B）再解析。
+                alignas(64) uint8_t straddleBuf[HCCL_WQE_SIZE * 2];
+                uint64_t parseAddr = wqeAddr;
+                if (slot == ringDepth - 1) {
+                    memcpy(straddleBuf, reinterpret_cast<const void*>(wqeAddr), HCCL_WQE_SIZE);
+                    memcpy(straddleBuf + HCCL_WQE_SIZE, reinterpret_cast<const void*>(wqeBuffer), HCCL_WQE_SIZE);
+                    parseAddr = reinterpret_cast<uint64_t>(straddleBuf);
+                }
+                estimateMode ?
+                    ParseDavidUBWriteWithNotifySqeEstimate(parseAddr, streamId, jettyId, identity, lcEid) :
+                    ParseDavidUBWriteWithNotifySqeWithIdentity(parseAddr, streamId, jettyId, identity, lcEid);
+                consumed += 2; // 占128字节两个WQE
                 break;
             }
-            case static_cast<int>(UdmaSqOpcode::UDMA_OPC_READ): {
-                estimateMode ? ParseDavidUBReadWriteSqeEstimate(wqeAddr, streamId, jettyId, true, identity, lcEid) :
-                               ParseDavidUBReadWriteSqeWithIdentity(wqeAddr, streamId, jettyId, true, identity, lcEid);
+            case static_cast<int>(UdmaSqOpcode::UDMA_OPC_NOP): {
+                // task-cache VOp 掩码 notify/零计数占位 WQE（sgeNum=0、无 notify），硬件空操作，不落任务
+                HCCL_VM_INFO(
+                    "jettyId[{}] NOP placeholder skipped (no task), piPos[{}] slot[{}] streamId[{}].", jettyId, piPos,
+                    slot, streamId);
+                consumed += 1;
                 break;
             }
             default: {
-                HCCL_VM_ERROR("not support opcode[{}].", static_cast<uint32_t>(ubCommon->opcode));
+                HCCL_VM_ERROR(
+                    "not support opcode[{}], jettyId[{}] ciVal[{}] piValue[{}] piPos[{}] slot[{}] ringDepth[{}].",
+                    static_cast<uint32_t>(ubCommon->opcode), jettyId, ciValue, piValue, piPos, slot, ringDepth);
+                if (HcclSim::g_hcommLevel2Context.active) {
+                    HcclSim::g_hcommLevel2Context.failed = true;
+                }
                 return;
             }
         }
@@ -752,6 +901,9 @@ void ParseDavidUBReadWriteSqeWithIdentity(
 
     uint32_t rmtDeviceId = 0;
     if (!GetRmtDeviceIdByEid(reinterpret_cast<const uint8_t*>(ubWqe->comm.rmtEid), rmtDeviceId)) {
+        if (HcclSim::g_hcommLevel2Context.active) {
+            HcclSim::g_hcommLevel2Context.failed = true;
+        }
         HCCL_VM_ERROR(
             "skip UDMA SQE because remote device resolution failed, streamId={}, jettyId={}", streamId, jettyId);
         return;
@@ -777,7 +929,7 @@ void ParseDavidUBReadWriteSqeWithIdentity(
     // READ 时 src=远端/dst=本地，WRITE 时 src=本地/dst=远端，任务字段语义不变。
     const uint64_t locAddr = GetFull64BitAddr(ubWqe->u.sge.dataAddrLow, ubWqe->u.sge.dataAddrHigh);
     const uint64_t localDeviceId = GetCurDeviceKey();
-    auto locResolution = ResolveTaskAddress(locAddr, localDeviceId);
+    auto locResolution = ResolveTaskAddress(locAddr, localDeviceId, length);
     if (!locResolution.ok()) {
         // READ 目的地址可能是本端 notify ID(Drain), 命中则转 NOTIFY_RECORD; 其余保持原报错
         if (isRead && ParseDavidDrainReadSqeWithIdentity(locAddr, streamId, jettyId, identity, taskMeta)) {
@@ -791,7 +943,7 @@ void ParseDavidUBReadWriteSqeWithIdentity(
         return;
     }
     const uint64_t rmtAddr = GetFull64BitAddr(ubWqe->comm.rmtAddrLow, ubWqe->comm.rmtAddrHigh);
-    auto rmtResolution = ResolveTaskAddress(rmtAddr, rmtDeviceId);
+    auto rmtResolution = ResolveTaskAddress(rmtAddr, rmtDeviceId, length);
     if (!rmtResolution.ok()) {
         HCCL_VM_ERROR(
             "skip UDMA SQE because remote address resolution failed, rmtAddr=0x{:x}, rmtDeviceId={}, "
@@ -816,6 +968,14 @@ void ParseDavidUBReadWriteSqeWithIdentity(
     taskMeta.taskData.transMem.srcDeviceId = srcDeviceId;
     taskMeta.taskData.transMem.len = length;
 
+    const uint64_t localRaw = GetFull64BitAddr(ubWqe->u.sge.dataAddrLow, ubWqe->u.sge.dataAddrHigh);
+    const uint64_t remoteRaw = GetFull64BitAddr(ubWqe->comm.rmtAddrLow, ubWqe->comm.rmtAddrHigh);
+    if (!AnnotateUbTransfer(
+            taskMeta, isRead, srcResolution->memoryType, dstResolution->memoryType, isRead ? remoteRaw : localRaw,
+            isRead ? localRaw : remoteRaw)) {
+        return;
+    }
+
     // case3:UbConnLite::WriteReduce Reduce
     if (ubWqe->comm.udfFlag == 1) {
         taskMeta.taskType = HccLTaskMetaType::REDUCE;
@@ -832,6 +992,28 @@ void ParseDavidUBReadWriteSqeWithIdentity(
 
     PrintTaskMetaData(taskMeta);
     InsertTaskToCollectionDev(&taskMeta);
+    constexpr uint64_t NOTIFY_BASE = 0x700000000000ULL;
+    constexpr uint64_t NOTIFY_SIZE = 8U;
+    // A hardware READ into an allocated Notify MMIO register records the
+    // notification only after the preceding copy completes on this stream.
+    // ResolveTaskAddress above must have found the Runtime-created backing.
+    if (taskMeta.captureLevel == 2U && taskMeta.captureKind == 2U && isRead && localRaw >= NOTIFY_BASE
+        && (localRaw - NOTIFY_BASE) % NOTIFY_SIZE == 0U && length == NOTIFY_SIZE) {
+        const uint64_t notifyId = (localRaw - NOTIFY_BASE) / NOTIFY_SIZE;
+        const uint64_t taskId = HcclSim::MakeNotifyTaskId(identity.deviceId, notifyId);
+        if (!HcclSim::IsValidNotifyTaskId(taskId)) {
+            HcclSim::g_hcommLevel2Context.failed = true;
+            return;
+        }
+        HcclTaskMetaData record;
+        SetTaskIdentity(record, identity);
+        record.streamId = streamId;
+        record.jettyId = UINT32_MAX;
+        record.taskType = HccLTaskMetaType::NOTIFY_RECORD;
+        record.taskData.notify.notifyId = taskId;
+        SetNotifySourceDevice(record);
+        InsertTaskToCollectionDev(&record);
+    }
 }
 
 // 评估模式: 原始地址 + EID 解析对端(deviceId字段承载rankId), 收集lcEid; 写(MEM_CPY/REDUCE)与notify组合为单任务
@@ -936,6 +1118,34 @@ void ParseDavidUBWriteWithNotifySqeWithIdentity(
     const uint64_t dstOffset = dstResolution->virtualAddress;
     const uint32_t srcDeviceId = srcResolution->physicalDeviceId;
     const uint32_t dstDeviceId = dstResolution->physicalDeviceId;
+    if (taskMeta.captureLevel == 2U) {
+        // HiXL 采集使用独立的数据搬运与通知任务，普通及评估路径保留主线的组合任务。
+        if (ubWqe->comm.udfFlag == 1) {
+            HcclSim::g_hcommLevel2Context.failed = true;
+            return;
+        }
+        taskMeta.taskType = HccLTaskMetaType::MEM_CPY;
+        auto& transfer = taskMeta.taskData.transMem;
+        transfer.srcOffset = srcOffset;
+        transfer.dstOffset = dstOffset;
+        transfer.dstDeviceId = dstDeviceId;
+        transfer.srcDeviceId = srcDeviceId;
+        transfer.len = length;
+        if (!AnnotateUbTransfer(
+                taskMeta, false, srcResolution->memoryType, dstResolution->memoryType,
+                GetFull64BitAddr(ubWqe->localU.sge.dataAddrLow, ubWqe->localU.sge.dataAddrHigh),
+                GetFull64BitAddr(ubWqe->comm.rmtAddrLow, ubWqe->comm.rmtAddrHigh))) {
+            return;
+        }
+        InsertTaskToCollectionDev(&taskMeta);
+        auto notify = taskMeta;
+        notify.taskType = HccLTaskMetaType::NOTIFY_RECORD;
+        const auto address = GetFull64BitAddr(ubWqe->notify.notifyAddrLow, ubWqe->notify.notifyAddrHigh);
+        notify.taskData.notify.notifyId = HcclSim::MakeNotifyTaskId(rmtDeviceId, static_cast<uint32_t>(address));
+        SetRemoteNotifyEndpoints(notify, rmtDeviceId);
+        InsertTaskToCollectionDev(&notify);
+        return;
+    }
     const uint64_t notifyAddr = GetFull64BitAddr(ubWqe->notify.notifyAddrLow, ubWqe->notify.notifyAddrHigh);
     taskMeta.taskType = HccLTaskMetaType::WRITE_WITH_NOTIFY;
     taskMeta.profInfo = HcclTaskProfInfo(

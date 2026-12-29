@@ -277,22 +277,11 @@ struct AivOpArgs {
 
 ## 六、AICPU 依赖（AICPU 模式专用）
 
-本章节说明工具在 AICPU 模式下模拟 host-device 交互的依赖情况。该模式通过 `src/device_arm/hccl_kernel_executor.cc` 中的 `ExecuteAicpuKernel` 函数实现，模拟 AICPU kernel 下发到 device 端的执行过程，涉及多个数据结构的序列化和地址转换。
+本章节说明工具在 AICPU 模式下模拟 host-device 交互的依赖情况。该模式通过 `src/device_arm/common/sim_aicpu_pipe_handler.cc` 中的 `ExecuteAicpuKernel` 函数实现，模拟 AICPU kernel 下发到 device 端的执行过程，kernel args 原样透传。
 
 ### 6.1 AICPU 交互数据结构
 
-工具在 `src/device_arm/common/aicpu_args_stub.h` 中对以下数据结构做了本地备份，以解除对 HCOMM 运行时库的强依赖：
-
-| 数据结构 | 用途 | 对应 kernel 函数 |
-|---------|------|-----------------|
-| `CommAicpuParam` | 通信域初始化参数（hcomId、设备 ID、H2D/D2H 传输参数） | `RunAicpuIndOpCommInit` |
-| `HDCommunicateParams` | H2D/D2H 控制传输参数（deviceAddr、readCacheAddr） | 被 `CommAicpuParam` 引用 |
-| `ThreadMgrAicpuParam` | 线程管理参数（threadNum、序列化 threadParam 数组、deviceHandle） | `RunAicpuIndOpThreadInit`、`RunAicpuThreadSupplementNotify` |
-| `AicpuTsThread` | AICPU 线程信息（streamType、notifyLoadType、devId） | 被 `ThreadMgrAicpuParam` 引用 |
-| `InitTask` | 通道初始化任务（context 指针、isCustom 标志） | `RunAicpuIndOpChannelInitV2` |
-| `HcclChannelUrmaRes` | 通道 URMA 资源描述（channelList、uniqueIdAddr、remoteRankList） | `RunAicpuIndOpChannelInitV2` |
-| `UniqueIdV2Header` | UniqueId V2 头部（type、notifyNum、bufferNum、connNum） | 通道建链序列化数据解析 |
-| `ConnUniqueBlock` | 连接唯一块（柔性数组，包含 `ConnUniqueIds`） | 通道建链序列化数据解析 |
+工具不再对 AICPU kernel 参数结构做本地镜像备份（原 `src/device_arm/common/aicpu_args_stub.h` 已删除）：device 进程在 `aclrtSetDevice` 时即已拉起，其后 `aclrtMalloc` 返回的即是 device 可访问地址，kernel args 由 host 原样透传到 device 侧执行，工具不解析、不改写参数内容，因此对 HCOMM 参数结构布局无编译期依赖。
 
 ### 6.2 OpParam 数据结构（外部依赖）
 

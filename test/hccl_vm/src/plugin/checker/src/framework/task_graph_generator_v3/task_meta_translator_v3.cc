@@ -206,6 +206,11 @@ namespace TaskGraphGeneratorV3 {
                        << ", modelId=" << taskMeta.taskData.modelExec.modelId
                        << ", peerStreamId=" << taskMeta.taskData.modelExec.peerStreamId;
                     break;
+                case HccLTaskMetaType::EVENT_RECORD:
+                case HccLTaskMetaType::EVENT_WAIT:
+                    os << ", deviceId=" << taskMeta.deviceId << ", eventId=" << taskMeta.taskData.event.eventId
+                       << ", recordSeq=" << taskMeta.taskData.event.recordSeq;
+                    break;
                 default:
                     break;
             }
@@ -293,7 +298,8 @@ namespace TaskGraphGeneratorV3 {
     }
 
     HcclResult TaskMetaTranslatorV3::Translate(
-        StorageManager& storage, OperatorId operatorId, const std::string& commName, uint64_t commHash, uint32_t opIter)
+        StorageManager& storage, OperatorId operatorId, const std::string& commName, uint64_t commHash, uint32_t opIter,
+        const std::vector<uint32_t>* taskPids)
     {
         const std::string effectiveCommName = commName.empty() ? storage.GetCurrentCommName() : commName;
         const uint64_t effectiveCommHash = commName.empty() ? storage.GetCurrentCommHash() : commHash;
@@ -306,11 +312,22 @@ namespace TaskGraphGeneratorV3 {
 
         const HcclVmTaskMetaData& taskMetaData = storage.GetHvmTaskMetaData();
         const auto& taskMetaVec = taskMetaData.task_meta;
+        if (taskPids != nullptr && taskPids->size() != taskMetaVec.size()) {
+            // 不是致命错误：pid 只用于 Runtime Event 的资源身份，缺失时退化为 0（同一 Translate
+            // 调用内自洽）。但数量对不上说明调用方的提交序和 meta 序已经错位，必须显式告警。
+            HCCL_VM_WARN(
+                "Task pid list does not match task meta count, pidCount={}, taskMetaCount={}, "
+                "runtime event nodes fall back to pid=0",
+                taskPids->size(), taskMetaVec.size());
+            taskPids = nullptr;
+        }
         HCCL_VM_DEBUG("Start converting task metadata into graph nodes, taskMetaCount={}", taskMetaVec.size());
         for (uint32_t i = 0; i < taskMetaVec.size(); ++i) {
             NodeId nodeId = INVALID_NODE_ID;
+            const uint32_t taskPid = (taskPids != nullptr) ? (*taskPids)[i] : 0U;
             const HcclResult ret = TranslateOneTaskMeta(
-                taskMetaVec[i], storage, i, operatorId, effectiveCommName, effectiveCommHash, effectiveOpIter, nodeId);
+                taskMetaVec[i], storage, i, operatorId, effectiveCommName, effectiveCommHash, effectiveOpIter, taskPid,
+                nodeId);
             if (ret != HCCL_SUCCESS) {
                 HCCL_VM_ERROR(
                     "{} Failed to convert one task into a graph node, taskIndex={}, "
@@ -368,7 +385,7 @@ namespace TaskGraphGeneratorV3 {
 
     HcclResult TaskMetaTranslatorV3::TranslateOneTaskMeta(
         const HcclTaskMetaData& taskMeta, StorageManager& storage, uint32_t taskIndex, OperatorId operatorId,
-        const std::string& commName, uint64_t commHash, uint32_t opIter, NodeId& nodeId)
+        const std::string& commName, uint64_t commHash, uint32_t opIter, uint32_t taskPid, NodeId& nodeId)
     {
         // SYNC_STREAM has no communicator, but it still occupies its host stream and
         // must therefore participate in stream-order edges in the task graph.
@@ -404,26 +421,41 @@ namespace TaskGraphGeneratorV3 {
             }
             position.opIter = opIter;
             const auto& modelExec = taskMeta.taskData.modelExec;
-            TaskType nodeType = TaskType::MODEL_EXEC_END;
-            switch (modelExec.role) {
-                case 0:
-                    nodeType = TaskType::MODEL_EXEC_START;
-                    break;
-                case 1:
-                    nodeType = TaskType::MODEL_EXEC_START_SUB;
-                    break;
-                case 2:
-                    nodeType = TaskType::MODEL_EXEC_END_SUB;
-                    break;
-                case 3:
-                    nodeType = TaskType::MODEL_EXEC_END;
-                    break;
-                default:
-                    HCCL_VM_WARN("Unknown MODEL_EXEC role={}, taskIndex={}", modelExec.role, taskIndex);
-                    nodeType = TaskType::MODEL_EXEC_END;
-                    break;
+            if (modelExec.role != ModelExecTask::START && modelExec.role != ModelExecTask::START_SUB) {
+                HCCL_VM_ERROR("Unknown MODEL_EXEC role={}, taskIndex={}", modelExec.role, taskIndex);
+                return HCCL_E_PARA;
             }
-            auto node = std::make_unique<TaskModelExec>(nodeType, modelExec.execSeq, modelExec.peerStreamId);
+            const auto nodeType
+                = modelExec.role == ModelExecTask::START ? TaskType::MODEL_EXEC_START : TaskType::MODEL_EXEC_START_SUB;
+            auto node = std::make_unique<TaskModelExec>(
+                nodeType, modelExec.execSeq, modelExec.peerStreamId, modelExec.modelId);
+            return AddTaskNode(position, std::move(node), nodeId);
+        }
+
+        // Runtime Event（EVENT_RECORD / EVENT_WAIT）由 aclrt_event_stub 的 MakeEventTask 落库，固定
+        // commId=0、rankId=UINT32_MAX：事件是进程内的运行时资源，本身不属于任何通信域。
+        // 但业务会在算子下发窗口内 record event——例如 AllToAllV 大规模 by-ptr 形态先
+        // aclrtMemcpyAsync 把四段表拷进 devBuf，再 aclrtRecordEvent 标记 host 槽可复用——这类任务被
+        // InsertTaskToCollection 按 OpBinding::Current 绑到当前算子，因此只能走本翻译路径（大图的
+        // AppendRuntimeSyncTasks 只收 opDetailId==0 的行）。处理方式与 SYNC_STREAM/MODEL_EXEC 一致：
+        // 用所属算子的通信域解析位置，节点仍造 TaskEvent，由 AddRuntimeSyncEdges 做 Record/Wait 配对。
+        if (taskMeta.taskType == HccLTaskMetaType::EVENT_RECORD || taskMeta.taskType == HccLTaskMetaType::EVENT_WAIT) {
+            HcclTaskMetaData positionTaskMeta = taskMeta;
+            positionTaskMeta.commId = storage.GetCheckerParam(operatorId).commId;
+            TaskPosition position;
+            HcclResult ret = MakeTaskPosition(positionTaskMeta, storage, operatorId, position);
+            if (ret != HCCL_SUCCESS) {
+                HCCL_VM_ERROR(
+                    "Failed to resolve runtime event task position, taskIndex={}, taskType={}, deviceId={}, "
+                    "streamId={}",
+                    taskIndex, static_cast<uint32_t>(taskMeta.taskType), taskMeta.deviceId, taskMeta.streamId);
+                return ret;
+            }
+            position.opIter = opIter;
+            // 与大图 MakeRuntimeSyncNode 同一映射：原始任务表保留 Event 类型，翻译后 TaskType 只表示动作。
+            const auto role = taskMeta.taskType == HccLTaskMetaType::EVENT_RECORD ? TaskType::RECORD : TaskType::WAIT;
+            const auto& event = taskMeta.taskData.event;
+            auto node = std::make_unique<TaskEvent>(role, taskPid, event.eventId, event.recordSeq);
             return AddTaskNode(position, std::move(node), nodeId);
         }
 

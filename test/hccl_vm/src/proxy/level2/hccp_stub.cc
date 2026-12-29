@@ -43,6 +43,7 @@
 #include "sim_log.h"
 #include "sim_capacity_limits.h"
 #include "hccp_common.h"
+#include "hcomm/hcomm_res_defs.h"
 #include "hccp_ctx.h"
 #include "hccp_async_request.h"
 #include "hccp_tlv.h"
@@ -57,6 +58,8 @@
 #include "operation_data/operation_data_ops.h"
 #include "runtime_state/db_sim_runner_common.h"
 #include "runtime_state/db_sim_runner_ops.h"
+#include "runtime_state/sim_tp_protocol.h"
+
 #include "device_spec/device_spec_registry.h"
 #include "device_spec/device_spec_types.h"
 #include "resource_limit_manager.h"
@@ -313,22 +316,39 @@ void SetRdevAttrInlineReduceCap(T& attr)
 }
 } // namespace
 
+namespace {
+// 本线程最近一次 HcommEndpointCreate 入参协议(CommProtocol); -1 表示尚未捕获。
+// 真机 endpoint 协议经 HcommEndpointCreate -> UbRtpEndpoint/UboeEndpoint::Init ->
+// EndpointCtxMgr::Acquire -> RaCtxInit 下传时 CtxInitAttr 不携带协议字段, 故以 TLS 记录,
+// 供 RaCtxInit 还原"本次 ctx 为何种协议"做设备能力校验。存储与 Get/Set 落在本编译单元
+// (与 RaCtxInit 同源), 使仅链接 hccp_stub.cc 的测试目标也能解析; hcomm_api_stub.cc 经 Set 写入。
+thread_local int32_t t_capturedEndpointProtocol = -1;
+} // namespace
+
+namespace sim {
+int32_t HcommStubGetCapturedEndpointProtocol() { return t_capturedEndpointProtocol; }
+
+void HcommStubSetCapturedEndpointProtocol(int32_t protocol) { t_capturedEndpointProtocol = protocol; }
+} // namespace sim
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
 
-static void* AllocateWqeBuff()
+static void* AllocateWqeBuff(uint64_t size)
 {
     uint8_t rspCmd;
     uint32_t rspLen = 0;
     RspGetDevPtrPayload rspPayload{};
+    ReqGetWqePtrPayload reqPayload{};
+    reqPayload.size = size;
     if (sim::GetAicpuProcMgr().Request(
-            PIPE_CMD_GET_WQE_PTR, nullptr, 0, rspCmd, &rspPayload, sizeof(rspPayload), rspLen)
+            PIPE_CMD_GET_WQE_PTR, &reqPayload, sizeof(reqPayload), rspCmd, &rspPayload, sizeof(rspPayload), rspLen)
         != 0) {
         HCCL_VM_ERROR("Request PIPE_CMD_GET_WQE_PTR failed.");
         return nullptr;
     }
-    HCCL_VM_INFO("alloc wqe buff ptr:{:p}", (void*)rspPayload.ptr);
+    HCCL_VM_INFO("alloc wqe buff ptr:{:p}, size:{:d}", (void*)rspPayload.ptr, size);
     return (void*)rspPayload.ptr;
 }
 
@@ -534,14 +554,11 @@ static void CleanupOneFakeQp(const FakeQpCache& ctx)
             g_dpuCtx.recvCqToQp.erase(ctx.recvCq);
         }
     }
-    // estimate: DPU kernel 线程停止握手晚于资源拆除，销毁窗口内仍会 poll 假 QP/CQ，
-    // 此处 delete 会造成悬垂间接调用（UAF），跳过由进程退出统一回收。
-    if (!sim::IsEstimateMode()) {
-        delete ctx.fakeQp;
-        if (ctx.ownsCq) {
-            delete ctx.sendCq;
-            delete ctx.recvCq;
-        }
+
+    delete ctx.fakeQp;
+    if (ctx.ownsCq) {
+        delete ctx.sendCq;
+        delete ctx.recvCq;
     }
 }
 
@@ -1518,16 +1535,9 @@ int RaCqDestroy(void* rdevHandle, struct CqAttr* attr)
         }
     }
 
-    // estimate: 销毁窗口内 kernel 仍在 poll 假 CQ（同 CleanupOneFakeQp），跳过 delete 防 UAF。
-    if (!sim::IsEstimateMode()) {
-        delete sendCq;
-        delete recvCq;
-        HCCL_VM_INFO("RaDev {:d} delete RaCQ, sendCq:{:p}, recvCq:{:p}", raDevId, (void*)sendCq, (void*)recvCq);
-    } else {
-        HCCL_VM_INFO(
-            "RaDev {:d} delete RaCQ, sendCq:{:p}, recvCq:{:p} (estimate: skip free, dpu kernel still polling)", raDevId,
-            (void*)sendCq, (void*)recvCq);
-    }
+    delete sendCq;
+    delete recvCq;
+    HCCL_VM_INFO("RaDev {:d} delete RaCQ, sendCq:{:p}, recvCq:{:p}", raDevId, (void*)sendCq, (void*)recvCq);
 
     return 0;
 }
@@ -1651,6 +1661,24 @@ int RaCtxInit(struct CtxInitCfg* cfg, struct CtxInitAttr* attr, void** ctxHandle
         HCCL_VM_ERROR("cannot find endpoint eid:{}", eidStr.c_str());
         return -1;
     }
+
+    // 仿真真机 RsUbCtxInit(rs_ub.c) -> urma_get_device_by_eid(eid, URMA_TRANSPORT_UB) 的
+    // 设备协议能力校验: 真机按 EID 命中的必须是能承载本次 ctx 协议的 UB 设备。UBOE 端口
+    // (EndPoint.is_uboe=true)走以太网, 不是 URMA_TRANSPORT_UB 的 RTP/CTP 设备; 用 UB_RTP/
+    // UB_CTP 协议在 UBOE 端口上建 ctx 时真机 urmaDev=NULL、errno=ENODEV(19) 而失败。
+    // 协议取自北向 HcommEndpointCreate 的 TLS 捕获(CtxInitAttr 本身不带协议); 未捕获(-1)
+    // 时跳过校验保持原行为。UBOE ctx(协议=UBOE)则要求命中 UBOE 端口, 与真机一致。
+    const int32_t endpointProtocol = sim::HcommStubGetCapturedEndpointProtocol();
+    if (endpointProtocol >= 0) {
+        const bool isUboeCtx = (endpointProtocol == COMM_PROTOCOL_UBOE);
+        if (endPoint.is_uboe != isUboeCtx) {
+            HCCL_VM_ERROR(
+                "urma_get_device_by_eid failed, urmaDev is NULL, errno:19(ENODEV) eid:{}, protocol:{}, is_uboe:{}",
+                eidStr.c_str(), endpointProtocol, endPoint.is_uboe);
+            return -1;
+        }
+    }
+
     // 纯地址EID(IPv4/IPv6, 如::1.1.0.1)回退命中时登记别名, 供设备EID列表额外上报使hcomm可命中
     if (memcmp(simEid.raw, endPoint.eid, URMA_EID_LEN) != 0) {
         RegisterV4CompatEidAlias(endPoint.device_id, endPoint.id, simEid.raw);
@@ -1815,7 +1843,21 @@ int RaCtxQpCreate(void* ctxHandle, struct QpCreateAttr* attr, struct QpCreateInf
     uint32_t aicpuJettyHwId = 0;
     void* ownedWqeBuf = nullptr; // 仅跟踪本函数分配的 WQE；caller 传入的 buffVa 不归本函数管理
     bool aicpuMode = (attr->ub.mode == JettyMode::JETTY_MODE_USER_CTL_NORMAL) && sim::GetAicpuProcMgr().IsAlive();
+    // 环深合同见 sim_capacity_limits.h：sqDepth(WQE)×4=WQEBB 环深，须 2 的幂且 ≤ u16 pi 空间，否则建链拒绝
+    uint32_t wqebbDepth = 0;
     if (aicpuMode) {
+        uint32_t sqDepthWqe = attr->sqDepth;
+        if (sqDepthWqe == 0 || sqDepthWqe == UINT32_MAX) {
+            sqDepthWqe = HcclSim::HCCL_VM_UB_SQ_DEPTH_WQE_DEFAULT;
+        }
+        if ((sqDepthWqe & (sqDepthWqe - 1)) != 0
+            || sqDepthWqe > HcclSim::HCCL_VM_UB_PI_MOD / HcclSim::HCCL_VM_UB_WQEBB_PER_WQE) {
+            HCCL_VM_ERROR(
+                "invalid ub sqDepth[{}] (WQE units, must be power of two and <= {})", sqDepthWqe,
+                HcclSim::HCCL_VM_UB_PI_MOD / HcclSim::HCCL_VM_UB_WQEBB_PER_WQE);
+            return -1;
+        }
+        wqebbDepth = sqDepthWqe * HcclSim::HCCL_VM_UB_WQEBB_PER_WQE;
         // UB Jetty 存活配额（yaml device_res.ub_jetty.normal_pool_size）+ AICPU 硬件编号（[5312,9407]）
         // 合并发放（ResourceLimitManager 内先 quota +1 判定、再消耗编号，编号耗尽自动回滚 quota）：
         // 任一层耗尽对齐真机资源耗尽返回 RMA_ENOSPC(228103)，不消耗编号、不污染存活值。
@@ -1827,7 +1869,7 @@ int RaCtxQpCreate(void* ctxHandle, struct QpCreateAttr* attr, struct QpCreateInf
         }
         sqBuffer = attr->ub.extMode.sq.buffVa;
         if (sqBuffer == 0) { // 判断是否需要由桩函数分配sqBuffer
-            ownedWqeBuf = AllocateWqeBuff();
+            ownedWqeBuf = AllocateWqeBuff(static_cast<uint64_t>(wqebbDepth) * HcclSim::HCCL_VM_UB_WQEBB_BYTES);
             if (ownedWqeBuf == nullptr) {
                 HCCL_VM_ERROR("get wqe buff failed, jetty hw id[{}] consumed", aicpuJettyHwId);
                 HCCL_VM_RELEASE_UB_JETTY(deviceKey); // WQE 分配失败，回滚前置占用的存活配额
@@ -1852,6 +1894,9 @@ int RaCtxQpCreate(void* ctxHandle, struct QpCreateAttr* attr, struct QpCreateInf
     jty.mode = attr->ub.mode;
     jty.sqBuffer = sqBuffer;
     jty.sqBufType = sqBufferMallocFlag;
+    // WQEBB（64B 槽）单位的环深，供 device 侧 UDMA 解析按 pi % 环深 回绕取址；
+    // 非 AICPU 模式不走 WQE 环解析，保持 0。
+    jty.sqDepth = wqebbDepth;
     jty.pid = getpid();
 
     jty.id = 0;
@@ -1888,7 +1933,13 @@ int RaCtxQpCreate(void* ctxHandle, struct QpCreateAttr* attr, struct QpCreateInf
 
 int RaCtxQpImport(void* ctxHandle, struct QpImportInfoT* qpInfo, void** remQpHandle)
 {
-    uint64_t remoteQpId = *(uint64_t*)(qpInfo->in.key.value);
+    if (ctxHandle == nullptr || qpInfo == nullptr || remQpHandle == nullptr
+        || qpInfo->in.key.size != sizeof(uint64_t)) {
+        return -1;
+    }
+    *remQpHandle = nullptr;
+    uint64_t remoteQpId = 0U;
+    std::memcpy(&remoteQpId, qpInfo->in.key.value, sizeof(remoteQpId));
     auto remoteQpOpt = sim::runtime::Db::GetById<sim::runtime::RaJetty>(remoteQpId);
     if (!remoteQpOpt.ok()) {
         HCCL_VM_ERROR("remote QP {:d} not found", remoteQpId);
@@ -1909,6 +1960,33 @@ int RaCtxQpImport(void* ctxHandle, struct QpImportInfoT* qpInfo, void** remQpHan
     }
     uint64_t localEndpointId = localRaCtxOpt.value->endpoint_id;
     uint64_t remoteEndpointId = rmtRaCtxOpt.value->endpoint_id;
+    auto importedJetty = *remoteQpOpt.value;
+    const bool capture = HcclSim::IsHixlCtpEnabled();
+    const bool hasTp = qpInfo->in.ub.mode == JETTY_IMPORT_MODE_EXP && qpInfo->in.ub.expImportCfg.tpHandle != 0U
+                       && qpInfo->in.ub.expImportCfg.peerTpHandle != 0U;
+    if (capture && !hasTp) {
+        HCCL_VM_ERROR("HiXL Jetty import requires explicit TP resources, remote jetty={:d}", remoteQpId);
+        return -1;
+    }
+    if (capture) {
+        // The imported jetty is owned by the remote context, so reverse the TP handles.
+        importedJetty.local_tp_handle = qpInfo->in.ub.expImportCfg.peerTpHandle;
+        importedJetty.peer_tp_handle = qpInfo->in.ub.expImportCfg.tpHandle;
+        importedJetty.tp_import_ctx = localRaCtxId;
+        importedJetty.peer_endpoint_id = localEndpointId;
+        uint8_t protocol = 0U;
+        if (!sim::runtime::ResolveJettyTpProtocol(importedJetty, protocol)
+            || (remoteQpOpt->local_tp_handle != 0U
+                && (remoteQpOpt->local_tp_handle != importedJetty.local_tp_handle
+                    || remoteQpOpt->peer_tp_handle != importedJetty.peer_tp_handle
+                    || remoteQpOpt->tp_import_ctx != localRaCtxId))) {
+            HCCL_VM_ERROR("invalid or conflicting TP binding for remote jetty {:d}", remoteQpId);
+            return -1;
+        }
+        HCCL_VM_INFO(
+            "TP binding jetty={:d} localTp={:d} peerTp={:d} protocol={:d} rawTpType={:d}", remoteQpId,
+            importedJetty.local_tp_handle, importedJetty.peer_tp_handle, protocol, qpInfo->in.ub.tpType);
+    }
     auto pairOpt = sim::runtime::Db::GetOneByPred<sim::runtime::EndPointPair>(HcclSim::Storage::And(
         HcclSim::Storage::Eq(&sim::runtime::EndPointPair::local_enpoint_id, localEndpointId),
         HcclSim::Storage::Eq(&sim::runtime::EndPointPair::remote_enpoint_id, remoteEndpointId)));
@@ -1928,9 +2006,21 @@ int RaCtxQpImport(void* ctxHandle, struct QpImportInfoT* qpInfo, void** remQpHan
     }
 
     // 回填归属: 被import的远端jetty属于本端endpoint到远端endpoint的链路；本端jetty的归属由对端import时回填
-    (void)sim::runtime::Db::Update<sim::runtime::RaJetty>(
-        HcclSim::Storage::Eq(&sim::runtime::RaJetty::id, remoteQpId),
-        HcclSim::Storage::Set(&sim::runtime::RaJetty::peer_endpoint_id, localEndpointId));
+    // CCU 的多个对端可以共享一个 Jetty，独占 TP 绑定仅用于 HiXL 采集场景。
+    // 普通导入保留已有的 Endpoint 映射。
+    auto bindingUpdated
+        = capture ? sim::runtime::Db::Update<sim::runtime::RaJetty>(
+                        HcclSim::Storage::Eq(&sim::runtime::RaJetty::id, remoteQpId),
+                        HcclSim::Storage::Set(&sim::runtime::RaJetty::peer_endpoint_id, localEndpointId),
+                        HcclSim::Storage::Set(&sim::runtime::RaJetty::local_tp_handle, importedJetty.local_tp_handle),
+                        HcclSim::Storage::Set(&sim::runtime::RaJetty::peer_tp_handle, importedJetty.peer_tp_handle),
+                        HcclSim::Storage::Set(&sim::runtime::RaJetty::tp_import_ctx, importedJetty.tp_import_ctx)) :
+                    sim::runtime::Db::Update<sim::runtime::RaJetty>(
+                        HcclSim::Storage::Eq(&sim::runtime::RaJetty::id, remoteQpId),
+                        HcclSim::Storage::Set(&sim::runtime::RaJetty::peer_endpoint_id, localEndpointId));
+    if (!bindingUpdated.ok()) {
+        return -1;
+    }
 
 #if 0
     sim::operation::JettyMapTab jettyMapInfo {};
@@ -2885,14 +2975,65 @@ int RaCtxLmemRegisterAsync(void* ctxHandle, struct MrRegInfoT* lmemInfo, void** 
 int RaGetTpInfoListAsync(
     void* ctxHandle, struct GetTpCfg* cfg, struct HccpTpInfo infoList[], unsigned int* num, void** reqHandle)
 {
-    (void)ctxHandle;
-    (void)cfg;
+    if (!HcclSim::IsHixlCtpEnabled()) {
+        (void)ctxHandle;
+        (void)cfg;
+        *reqHandle = hccp_async_req::Register(0, hccp_async_req::OP_TP_INFO_LIST);
+        if (*reqHandle == nullptr) {
+            return -1;
+        }
+        *num = 1;
+        infoList[0].tpHandle = 0x12345678;
+        return 0;
+    }
+
+    if (reqHandle == nullptr) {
+        return -1;
+    }
+    *reqHandle = nullptr;
+    if (ctxHandle == nullptr || cfg == nullptr || infoList == nullptr || num == nullptr || *num == 0U) {
+        return -1;
+    }
+    if (!cfg->flag.bs.ctp || cfg->flag.bs.rtp || cfg->flag.bs.uboe || cfg->flag.bs.utp) {
+        return -1;
+    }
+    const uint64_t ctxId = reinterpret_cast<uintptr_t>(ctxHandle);
+    auto context = sim::runtime::Db::GetById<sim::runtime::RaContext>(ctxId);
+    sim::runtime::EndPoint local{};
+    sim::runtime::EndPoint peer{};
+    Eid localEid{};
+    Eid peerEid{};
+    std::memcpy(localEid.raw, cfg->localEid.raw, sizeof(localEid.raw));
+    std::memcpy(peerEid.raw, cfg->peerEid.raw, sizeof(peerEid.raw));
+    if (!context.ok() || sim::runtime::GetEndPointByEidOrIpV4(IpAddress(localEid), local) != ACL_SUCCESS
+        || sim::runtime::GetEndPointByEidOrIpV4(IpAddress(peerEid), peer) != ACL_SUCCESS
+        || context->endpoint_id != local.id || local.is_uboe || peer.is_uboe) {
+        return -1;
+    }
+    sim::runtime::RaTp tp{};
+    tp.ctx_handle = ctxId;
+    tp.local_endpoint_id = local.id;
+    tp.remote_endpoint_id = peer.id;
+    tp.protocol = HcclSim::HIXL_CTP_PROTOCOL;
+    tp.tp_type = 1U;
+    tp.status = 1U;
+    tp.sl_bitmap = 0xeU;
+    auto inserted = sim::runtime::Db::Add<sim::runtime::RaTp>(tp);
+    if (!inserted.ok() || !inserted.value.has_value()) {
+        return -1;
+    }
     *reqHandle = hccp_async_req::Register(0, hccp_async_req::OP_TP_INFO_LIST);
     if (*reqHandle == nullptr) {
+        (void)sim::runtime::Db::Delete<sim::runtime::RaTp>(
+            HcclSim::Storage::Eq(&sim::runtime::RaTp::id, inserted.value->value));
         return -1;
     }
     *num = 1;
-    infoList[0].tpHandle = 0x12345678;
+    infoList[0] = {};
+    infoList[0].tpHandle = inserted.value->value;
+    HCCL_VM_INFO(
+        "TP query ctx={:d} handle={:d} protocol={:d} localEndpoint={:d} peerEndpoint={:d}", ctxId, infoList[0].tpHandle,
+        tp.protocol, local.id, peer.id);
     return 0;
 }
 
@@ -2904,14 +3045,32 @@ int RaGetEidByIpAsync(void* ctxHandle, struct IpInfo ip[], union HccpEid eid[], 
 
 int RaGetTpAttrAsync(void* ctxHandle, uint64_t tpHandle, uint32_t* attrBitmap, struct TpAttr* attr, void** reqHandle)
 {
-    (void)ctxHandle;
-    (void)tpHandle;
-    (void)attrBitmap;
+    if (!HcclSim::IsHixlCtpEnabled()) {
+        (void)ctxHandle;
+        (void)tpHandle;
+        (void)attrBitmap;
+        *reqHandle = hccp_async_req::Register(0, hccp_async_req::OP_TP_ATTR_GET);
+        if (*reqHandle == nullptr) {
+            return -1;
+        }
+        attr->slBitmap = 0xe;
+        return 0;
+    }
+
+    if (reqHandle == nullptr) {
+        return -1;
+    }
+    *reqHandle = nullptr;
+    auto tp = sim::runtime::Db::GetById<sim::runtime::RaTp>(tpHandle);
+    if (attr == nullptr || attrBitmap == nullptr || !tp.ok() || tp->status != 1U
+        || tp->ctx_handle != reinterpret_cast<uintptr_t>(ctxHandle)) {
+        return -1;
+    }
     *reqHandle = hccp_async_req::Register(0, hccp_async_req::OP_TP_ATTR_GET);
     if (*reqHandle == nullptr) {
         return -1;
     }
-    attr->slBitmap = 0xe;
+    attr->slBitmap = tp->sl_bitmap;
     return 0;
 }
 
@@ -3078,10 +3237,27 @@ int RaCtxQpCreateAsync(
 
 int RaSetTpAttrAsync(void* ctxHandle, uint64_t tpHandle, uint32_t attrBitmap, struct TpAttr* attr, void** reqHandle)
 {
-    (void)ctxHandle;
-    (void)tpHandle;
+    if (!HcclSim::IsHixlCtpEnabled()) {
+        (void)ctxHandle;
+        (void)tpHandle;
+        (void)attrBitmap;
+        (void)attr;
+        *reqHandle = hccp_async_req::Register(0, hccp_async_req::OP_TP_ATTR_SET);
+        if (*reqHandle == nullptr) {
+            return -1;
+        }
+        return 0;
+    }
+
+    if (reqHandle == nullptr) {
+        return -1;
+    }
+    *reqHandle = nullptr;
+    auto tp = sim::runtime::Db::GetById<sim::runtime::RaTp>(tpHandle);
+    if (attr == nullptr || !tp.ok() || tp->status != 1U || tp->ctx_handle != reinterpret_cast<uintptr_t>(ctxHandle)) {
+        return -1;
+    }
     (void)attrBitmap;
-    (void)attr;
     *reqHandle = hccp_async_req::Register(0, hccp_async_req::OP_TP_ATTR_SET);
     if (*reqHandle == nullptr) {
         return -1;

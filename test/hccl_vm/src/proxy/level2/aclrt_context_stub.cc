@@ -11,6 +11,7 @@
 // 日志染色: 模块 tag (须在 include sim_log.h 之前)
 #define HCCL_VM_MODULE "CTX_STUB"
 
+#include "runtime_model_stub.h"
 #include <atomic>
 #include <cstdint>
 #include <iostream>
@@ -21,11 +22,13 @@
 #include "acl/acl_base.h"
 #include "acl/acl_rt.h"
 #include "hccl/hccl_types.h"
+#include "operation_data/operation_data_ops.h"
 #include "sim_common_macro.h"
 #include "sim_log.h"
 #include "runtime_state/db_sim_runner_ops.h"
 #include "runtime_state/db_sim_runner_common.h"
 #include "storage/table_access.h"
+#include "store_sim_device_memory_manager.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -67,6 +70,7 @@ aclError aclrtCreateContext(aclrtContext* context, int32_t deviceId)
     if (!insertedStream.ok() || !insertedStream.value.has_value()) {
         return ACL_ERROR_INVALID_PARAM;
     }
+    sim::operation::AddSyncStreamIter(insertedStream.value->value);
     *context = (aclrtContext)currCtxId;
     return ACL_SUCCESS;
 }
@@ -83,6 +87,8 @@ aclError aclrtDestroyContext(aclrtContext context)
         return HcclResult::HCCL_E_NOT_FOUND;
     }
 
+    graph::CloseContext(ctxId);
+    sim::operation::RemoveSyncStreamIter(ret->id);
     (void)sim::runtime::Db::Delete<sim::runtime::Stream>(HcclSim::Storage::Eq(&sim::runtime::Stream::id, ret->id));
     (void)sim::runtime::Db::Delete<sim::runtime::Context>(HcclSim::Storage::Eq(&sim::runtime::Context::id, ctxId));
     // 本函数不走 SetCurrCtxTls（TLS 的 current_ctx_id 保持原值），若销毁的正是当前 ctx，
@@ -174,7 +180,64 @@ aclError aclrtCtxGetSysParamOpt(aclSysParamOpt opt, int64_t* value)
 
 aclError aclrtCtxGetFloatOverflowAddr(void** overflowAddr)
 {
-    (void)overflowAddr;
+    if (overflowAddr == nullptr) {
+        HCCL_VM_ERROR("overflowAddr is nullptr");
+        return ACL_ERROR_INVALID_PARAM;
+    }
+
+    auto serverId = sim::runtime::GetCurServerId();
+    if (serverId == 0) {
+        HCCL_VM_ERROR("GetCurServerId failed");
+        return ACL_ERROR_INVALID_PARAM;
+    }
+
+    sim::runtime::Runner runner;
+    if (!sim::runtime::GetCurrRunnerTls(serverId, runner)) {
+        HCCL_VM_ERROR("GetCurrRunnerTls failed, serverId:{:d}", serverId);
+        return ACL_ERROR_INVALID_PARAM;
+    }
+
+    const uint64_t ctxId = runner.current_ctx_id;
+    if (ctxId == 0) {
+        HCCL_VM_ERROR("current context is invalid");
+        return ACL_ERROR_INVALID_PARAM;
+    }
+
+    auto ctxRet = sim::runtime::Db::GetById<sim::runtime::Context>(ctxId);
+    if (!ctxRet.ok()) {
+        HCCL_VM_ERROR("context not found, ctxId:{:d}", ctxId);
+        return ACL_ERROR_INVALID_PARAM;
+    }
+
+    auto& ctx = *ctxRet.value;
+
+    if (ctx.float_overflow_addr == 0) {
+        // 对齐真实 runtime 的 OVERFLOW_ADDR_MAX_SIZE = 512
+        constexpr size_t kOverflowAddrSize = 512U;
+
+        void* addr = sim::DeviceMemoryManager::GetInstance().AllocVirMem(ctx.device_id, kOverflowAddrSize);
+        if (addr == nullptr) {
+            HCCL_VM_ERROR("alloc float overflow addr failed, ctxId:{:d}, device:{:d}", ctxId, ctx.device_id);
+            return ACL_ERROR_INTERNAL_ERROR;
+        }
+
+        const uint64_t addrValue = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(addr));
+
+        auto updateRet = sim::runtime::Db::Update<sim::runtime::Context>(
+            HcclSim::Storage::Eq(&sim::runtime::Context::id, ctxId),
+            HcclSim::Storage::Set(&sim::runtime::Context::float_overflow_addr, addrValue));
+        if (!updateRet.ok()) {
+            HCCL_VM_ERROR("update float_overflow_addr failed, ctxId:{:d}", ctxId);
+            return ACL_ERROR_INTERNAL_ERROR;
+        }
+
+        ctx.float_overflow_addr = addrValue;
+
+        HCCL_VM_INFO(
+            "float overflow addr allocated, ctxId:{:d}, device:{:d}, addr:0x{:x}", ctxId, ctx.device_id, addrValue);
+    }
+
+    *overflowAddr = reinterpret_cast<void*>(static_cast<uintptr_t>(ctx.float_overflow_addr));
     return ACL_SUCCESS;
 }
 

@@ -90,7 +90,7 @@ class Task:
         "size", "port", "src_eid", "dst_eid",
         "transport_type", "data_type", "link_type", "protocol", "jetty_id",
         "is_write", "src_buf_type", "dst_buf_type",
-        "loop_cnt", "loop_iter_cnt", "loop_tag",
+        "loop_cnt", "loop_iter_cnt", "loop_tag", "util_group_id",
         "start_time", "end_time",
     )
 
@@ -119,6 +119,7 @@ class Task:
         loop_cnt: int = 0,
         loop_iter_cnt: int = 0,
         loop_tag: str = "",
+        util_group_id: str = "",
         start_time: float = -1.0,
         end_time: float = -1.0,
     ):
@@ -145,6 +146,7 @@ class Task:
         self.loop_cnt = loop_cnt
         self.loop_iter_cnt = loop_iter_cnt
         self.loop_tag = loop_tag
+        self.util_group_id = util_group_id
         self.start_time = start_time
         self.end_time = end_time
 

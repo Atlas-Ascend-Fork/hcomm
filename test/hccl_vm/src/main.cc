@@ -85,12 +85,13 @@ int main(int argc, char* argv[])
         if (argc == 1) {
             cmd += " --help";
         }
-        ParseCommand(cmd);
+        const int commandExitCode = ParseCommand(cmd);
         // 迁移前由静态单例析构关闭连接；显式排空并关闭进程存储会话保证引擎关闭顺序。
         auto closed = HcclSim::Storage::StorageRuntime::CloseProcessSession();
         if (!closed.ok()) {
             HCCL_VM_ERROR("close storage session failed: {}", closed.diagnostic);
         }
+        return commandExitCode;
     }
     return 0;
 }

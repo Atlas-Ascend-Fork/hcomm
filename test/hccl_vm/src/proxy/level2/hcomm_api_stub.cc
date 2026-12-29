@@ -21,6 +21,8 @@
 #include "hccl/hccl_types.h"
 #include "hccl/hccl_channel.h"
 #include "hcomm_primitives.h"
+#include "hcomm/hcomm_res_defs.h"
+#include "hcomm/hcomm_res.h"
 #include "hccl_proxy_common.h"
 #include "sim_log.h"
 #include "store_sim_run_mode.h"
@@ -362,6 +364,26 @@ HcommChannelNotifyWaitOnThreadWithDefaultTimeout(ThreadHandle thread, ChannelHan
     return ret;
 }
 
+// HcommEndpointCreate 拦截: 记录本线程 endpoint 协议后纯转发真身(不改变建链行为)。
+// 目的: 真机 RsUbCtxInit 经 urma_get_device_by_eid(eid, URMA_TRANSPORT_UB) 按协议能力
+// 选设备——UBOE 端口(is_uboe)不能承载 UB_RTP/UB_CTP 的 UB ctx, 真机返回 NULL/ENODEV。
+// 工具南向 RaCtxInit 桩原先仅按 EID/IP 查表(无协议能力校验), 会让 UB_RTP-on-UBOE 误成功;
+// 此处捕获协议后由 RaCtxInit 补校验。level1 模式下 level1 桩在 LD_PRELOAD 中先于 level2,
+// HcommEndpointCreate 符号由 level1 接管, 本桩不生效, 不影响北向劫持流程。
+HcommResult HcommEndpointCreate(const EndpointDesc* endpoint, EndpointHandle* endpointHandle)
+{
+    using RealFunc = HcommResult (*)(const EndpointDesc*, EndpointHandle*);
+    const auto realFn = reinterpret_cast<RealFunc>(sim::DlsymRealWithFallback(__func__, "libhcomm.so"));
+    if (realFn == nullptr) {
+        HCCL_VM_ERROR("dlsym failed");
+        return HCCL_E_INTERNAL;
+    }
+    if (endpoint != nullptr) {
+        sim::HcommStubSetCapturedEndpointProtocol(static_cast<int32_t>(endpoint->protocol));
+    }
+    return realFn(endpoint, endpointHandle);
+}
+
 // 评估模式: 通道创建拦截(RoCE通道), 创建后按HcclChannelDesc.notifyNum预填槽位映射; 正常模式纯转发
 HcclResult HcclChannelAcquire(
     HcclComm comm, CommEngine engine, const HcclChannelDesc* channelDescs, uint32_t channelNum, ChannelHandle* channels)
@@ -412,6 +434,8 @@ extern "C" HcclResult HcommCpuThreadNotifyWaitHook(
 
     HcclTaskMetaData taskMetaData{};
     taskMetaData.taskType = HccLTaskMetaType::NOTIFY_WAIT;
+    taskMetaData.profInfo = HcclTaskProfInfo(
+        ProfTaskParamType::TASK_NOTIFY_WAIT, ProfLinkType::LINK_ONCHIP, ProfTransportType::TRANSPORT_LOCAL);
     taskMetaData.deviceId = commDeviceId;
     FillTaskCommInfo(taskMetaData, commDeviceId);
     // 本线程 DPU 虚拟流：deviceKey+slot 均来自 launch 快照 TLS

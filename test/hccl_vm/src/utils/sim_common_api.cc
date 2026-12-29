@@ -10,6 +10,7 @@
 
 #include "sim_common_api.h"
 
+#include <cerrno>
 #include <cstdlib>
 #include <fstream>
 #include <string>
@@ -111,6 +112,29 @@ std::string GetReduceOpStr(HcclReduceOp op)
         return "UNKNOWN";
     }
     return g_ReduceOp2Str[op];
+}
+
+uint64_t GetEnvSeconds(const char* name, uint64_t defaultSeconds)
+{
+    const char* value = std::getenv(name);
+    if (value == nullptr) {
+        return defaultSeconds;
+    }
+    char* end = nullptr;
+    errno = 0;
+    const long long parsedSeconds = std::strtoll(value, &end, 10);
+    if (end != value && *end == '\0' && errno == 0 && parsedSeconds > 0) {
+        return static_cast<uint64_t>(parsedSeconds);
+    }
+    HCCL_VM_WARN("invalid value of env {}:{}, fallback to default {} seconds", name, value, defaultSeconds);
+    return defaultSeconds;
+}
+
+uint64_t GetHcclExecTimeoutSeconds()
+{
+    constexpr uint64_t kDefaultExecTimeoutSec = 3600;
+    static const uint64_t timeoutSec = GetEnvSeconds("HCCL_EXEC_TIMEOUT", kDefaultExecTimeoutSec);
+    return timeoutSec;
 }
 
 namespace {

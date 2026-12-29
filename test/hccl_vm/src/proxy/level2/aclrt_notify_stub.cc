@@ -11,8 +11,13 @@
 // 日志染色: 模块 tag (须在 include sim_log.h 之前)
 #define HCCL_VM_MODULE "NOTIFY_STUB"
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <iostream>
+#include <thread>
 #include <mutex>
 #include <unistd.h>
 #include <utility>
@@ -20,6 +25,7 @@
 
 #include "acl/acl_base.h"
 #include "acl/acl_rt.h"
+#include "operation_data/operation_data_ops.h"
 #include "store_sim_store_pub.h"
 #include "resource_limit_manager.h"
 #include "sim_log.h"
@@ -32,7 +38,9 @@
 #include "storage/table_access.h"
 #include "sim_capacity_limits.h"
 #include "store_sim_run_mode.h"
-#include "graph_capture.h"
+#include "sim_task_identity.h"
+#include "runtime_model_stub.h"
+#include "sim_common_defs.h"
 
 namespace {
 
@@ -66,6 +74,40 @@ private:
 };
 
 DeviceNotifyIdAllocator g_deviceNotifyIds;
+
+constexpr uint32_t STANDALONE_TASK_WAIT_TIMEOUT_MS = 30000U;
+constexpr uint32_t STANDALONE_TASK_WAIT_INTERVAL_MS = 1U;
+
+aclError WaitStandaloneTasks()
+{
+    const uint32_t pid = static_cast<uint32_t>(getpid());
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(STANDALONE_TASK_WAIT_TIMEOUT_MS);
+    while (true) {
+        auto tasks = HcclSim::Storage::Select<sim::operation::OpTaskTab>(
+            HcclSim::Storage::TableScope::Process(pid), HcclSim::Storage::All<sim::operation::OpTaskTab>());
+        if (!tasks.ok()) {
+            HCCL_VM_ERROR("query standalone tasks failed, pid={:d}", pid);
+            return ACL_ERROR_INTERNAL_ERROR;
+        }
+
+        bool hasPendingTask = false;
+        for (const auto& task : *tasks.value) {
+            if (sim::operation::IsOpTaskFailed(task.isDone)) {
+                HCCL_VM_ERROR("standalone task failed, pid={:d}, taskId={:d}", pid, task.id);
+                return ACL_ERROR_INTERNAL_ERROR;
+            }
+            hasPendingTask = hasPendingTask || sim::operation::IsOpTaskPending(task.isDone);
+        }
+        if (!hasPendingTask) {
+            return ACL_SUCCESS;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            HCCL_VM_ERROR("wait standalone tasks timeout, pid={:d}", pid);
+            return ACL_ERROR_INTERNAL_ERROR;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(STANDALONE_TASK_WAIT_INTERVAL_MS));
+    }
+}
 
 bool GetNotifyTaskId(aclrtNotify notify, uint64_t& notifyTaskId)
 {
@@ -255,6 +297,23 @@ aclError aclrtGetNotifyId(aclrtNotify notify, uint32_t* notifyId)
     return ACL_SUCCESS;
 }
 
+static aclError InsertNotifyTask(HcclTaskMetaData task, uint64_t storageId = 0)
+{
+    if (task.taskType == HccLTaskMetaType::NOTIFY_WAIT) {
+        // 按存储主键复位。MariaDB 和 SQLite 均按命中行计数，原值为 0 时仍计为命中。
+        auto res = sim::runtime::Db::Update<sim::runtime::Notify>(
+            HcclSim::Storage::Eq(&sim::runtime::Notify::id, storageId),
+            HcclSim::Storage::Set(&sim::runtime::Notify::value, 0));
+        if (!res.ok()) {
+            HCCL_VM_ERROR("Failed to reset notify, storageId={}", storageId);
+            return ACL_ERROR_INVALID_PARAM;
+        }
+    }
+    uint32_t index = 0;
+    return InsertTaskToCollection(&task, &index) == HcclSim::HcclVmResult::HCCL_SIM_SUCCESS ? ACL_SUCCESS :
+                                                                                              ACL_ERROR_INTERNAL_ERROR;
+}
+
 aclError aclrtRecordNotify(aclrtNotify notify, aclrtStream stream)
 {
     uint64_t streamId = reinterpret_cast<uint64_t>(stream);
@@ -289,20 +348,16 @@ aclError aclrtRecordNotify(aclrtNotify notify, aclrtStream stream)
     }
     PrintTaskMetaData(taskMetaData);
 
-    // 图模式采集态：只录制 NOTIFY_RECORD，不进 DB（重放期 ReplayModelActions 在 START_SUB/END_SUB 之间重插）
-    if (IsCapturingStream(streamId)) {
-        return RecordThreadTaskAction(streamId, taskMetaData) ? ACL_SUCCESS : ACL_ERROR_INTERNAL_ERROR;
+    if (graph::ShouldDeferTaskToModel(streamId)) {
+        return graph::AddTaskToModel(
+                   streamId,
+                   [taskMetaData] {
+                       return InsertNotifyTask(taskMetaData) == ACL_SUCCESS;
+                   }) ?
+                   ACL_SUCCESS :
+                   ACL_ERROR_INTERNAL_ERROR;
     }
-
-    uint32_t index{0};
-    HCCL_VM_DEBUG("Get notify task, id={:d}, streamId={:d}", notifyId, streamId);
-    auto ret = InsertTaskToCollection(&taskMetaData, &index);
-    if (ret != HcclSim::HcclVmResult::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("InsertTaskToCollection fail");
-        return ACL_ERROR_INTERNAL_ERROR;
-    }
-
-    return ACL_SUCCESS;
+    return InsertNotifyTask(taskMetaData);
 }
 
 aclError aclrtWaitAndResetNotify(aclrtNotify notify, aclrtStream stream, uint32_t timeout)
@@ -316,6 +371,45 @@ aclError aclrtWaitAndResetNotify(aclrtNotify notify, aclrtStream stream, uint32_
     }
 
     uint32_t deviceId = (uint32_t)sim::runtime::GetCurrDeviceId();
+
+    // Only standalone HiXL uses this path. Ordinary HCCL must retain its communicator
+    // identity and normal Runtime Notify task flow, even before a communicator is active.
+    const char* phase = std::getenv("HCCL_VM_HIXL_OPERATION");
+    if (sim::runtime::g_cur_comm_key == 0 && HcclSim::IsHixlCtpEnabled() && phase != nullptr
+        && (std::strcmp(phase, "write") == 0 || std::strcmp(phase, "read") == 0)) {
+        HcclTaskMetaData wait{};
+        wait.taskType = HccLTaskMetaType::NOTIFY_WAIT;
+        wait.commId = HcclSim::HCOMM_LEVEL2_CAPTURE_ID;
+        wait.deviceId = sim::runtime::GetCurrDeviceKey();
+        uint64_t serverId = 0U;
+        if (!sim::runtime::GetRankIdByMPI(wait.rankId, serverId)) {
+            return ACL_ERROR_INVALID_PARAM;
+        }
+        wait.streamId = streamId;
+        wait.captureLevel = 2U;
+        wait.validationPhase = std::strcmp(phase, "write") == 0 ? 1U : 2U;
+        wait.captureKind = 2U;
+        wait.taskData.notify.notifyId = notifyId;
+        wait.taskData.notify.srcDeviceId = static_cast<uint32_t>(wait.deviceId);
+        wait.taskData.notify.dstDeviceId = static_cast<uint32_t>(wait.deviceId);
+        uint32_t index = 0U;
+        if (InsertTaskToCollection(&wait, &index) != HcclSim::HCCL_SIM_SUCCESS) {
+            return ACL_ERROR_INTERNAL_ERROR;
+        }
+        const aclError waitResult = WaitStandaloneTasks();
+        if (waitResult != ACL_SUCCESS) {
+            return waitResult;
+        }
+        auto resetResult = sim::runtime::Db::Update<sim::runtime::Notify>(
+            HcclSim::Storage::Eq(&sim::runtime::Notify::id, storageId),
+            HcclSim::Storage::Set(&sim::runtime::Notify::value, 0));
+        if (!resetResult.ok()) {
+            HCCL_VM_ERROR("notify not found:{:d}", storageId);
+            return ACL_ERROR_INVALID_PARAM;
+        }
+        HCCL_VM_DEBUG("reset standalone notify, id={:d}, streamId={:d}", storageId, streamId);
+        return ACL_SUCCESS;
+    }
 
     HcclTaskMetaData taskMetaData;
     taskMetaData.taskType = HccLTaskMetaType::NOTIFY_WAIT;
@@ -341,33 +435,16 @@ aclError aclrtWaitAndResetNotify(aclrtNotify notify, aclrtStream stream, uint32_
     }
     PrintTaskMetaData(taskMetaData);
 
-    // 图模式采集态：只录制 NOTIFY_WAIT，不 reset notify、不进 DB（重放期 ReplayModelActions 再 reset + 重插）
-    if (IsCapturingStream(streamId)) {
-        return RecordThreadTaskAction(streamId, taskMetaData) ? ACL_SUCCESS : ACL_ERROR_INTERNAL_ERROR;
+    if (graph::ShouldDeferTaskToModel(streamId)) {
+        return graph::AddTaskToModel(
+                   streamId,
+                   [taskMetaData, storageId] {
+                       return InsertNotifyTask(taskMetaData, storageId) == ACL_SUCCESS;
+                   }) ?
+                   ACL_SUCCESS :
+                   ACL_ERROR_INTERNAL_ERROR;
     }
-
-    // reset notify（主线语义：等待后复位 value；复位按存储主键，任务 id 与存储主键分离）。
-    // 失败判定只看操作本身（对齐主线 RunnerDB::Update 返回语义）：UPDATE 的 affected
-    // 计数两后端已归一为命中行语义（MariaDB 连接带 CLIENT_FOUND_ROWS，与 SQLite
-    // sqlite3_changes 一致）——Notify.value 本就为 0 时 SET value=0 同值重写命中行
-    // 仍计 1，affected==0 在两后端下都等价于行不存在（notify not found）。
-    auto res = sim::runtime::Db::Update<sim::runtime::Notify>(
-        HcclSim::Storage::Eq(&sim::runtime::Notify::id, storageId),
-        HcclSim::Storage::Set(&sim::runtime::Notify::value, 0));
-    if (!res.ok()) {
-        HCCL_VM_ERROR("notify not found:{:d}", storageId);
-        return ACL_ERROR_INVALID_PARAM;
-    }
-
-    uint32_t index{0};
-    HCCL_VM_DEBUG("Get notify task, id={:d}, streamId={:d}", notifyId, streamId);
-    auto ret = InsertTaskToCollection(&taskMetaData, &index);
-    if (ret != HcclSim::HcclVmResult::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("InsertTaskToCollection fail");
-        return ACL_ERROR_INTERNAL_ERROR;
-    }
-
-    return ACL_SUCCESS;
+    return InsertNotifyTask(taskMetaData, storageId);
 }
 
 aclError aclrtNotifyBatchReset(aclrtNotify* notifies, size_t num)
@@ -539,3 +616,42 @@ rtError_t rtNotifyGetAddrOffset(rtNotify_t notify, uint64_t* devAddrOffset)
 #ifdef __cplusplus
 }
 #endif // __cplusplus
+
+// 复用普通 Notify 的申请、计费和销毁。封装 Runtime 任务下发，跳过通信域解析，
+// 让模型在原 EndTask 流 Record，在每轮传入的触发流 Wait，闭包共享同一份资源。
+aclError graph::CreateEndGraphNotify(EndGraphNotify& submit)
+{
+    aclrtNotify notify = nullptr;
+    const auto ret = aclrtCreateNotify(&notify, ACL_NOTIFY_DEFAULT);
+    if (ret != ACL_SUCCESS) {
+        return ret;
+    }
+    // 使用与通信 Notify 相同的设备 ID 和配额。模型销毁或上下文关闭时归还资源。
+    std::shared_ptr<void> owner(notify, aclrtDestroyNotify);
+    const auto storageId = reinterpret_cast<uint64_t>(notify);
+    const auto row = sim::runtime::Db::GetById<sim::runtime::Notify>(storageId);
+    if (!row.ok()) {
+        return ACL_ERROR_INTERNAL_ERROR;
+    }
+    const uint32_t deviceId = row->device_id;
+    const uint64_t notifyId = row->device_notify_seq;
+    submit = [owner, deviceId, notifyId](uint64_t stream, bool record) {
+        // EndGraph 属于 Runtime，无需查询或借用 HCCL 通信域。
+        HcclTaskMetaData task;
+        task.taskType = record ? HccLTaskMetaType::NOTIFY_RECORD : HccLTaskMetaType::NOTIFY_WAIT;
+        task.profInfo = HcclTaskProfInfo(
+            record ? ProfTaskParamType::TASK_NOTIFY_RECORD : ProfTaskParamType::TASK_NOTIFY_WAIT,
+            ProfLinkType::LINK_ONCHIP, ProfTransportType::TRANSPORT_LOCAL);
+        task.deviceId = deviceId;
+        task.streamId = stream;
+        task.taskData.notify.notifyId = notifyId;
+        task.taskData.notify.srcDeviceId = deviceId;
+        task.taskData.notify.dstDeviceId = deviceId;
+        const auto result = InsertNotifyTask(task, reinterpret_cast<uint64_t>(owner.get()));
+        HCCL_VM_DEBUG(
+            "EndGraph {} device={} stream={} notifyId={} ret={}", record ? "Record" : "Wait", deviceId, stream,
+            notifyId, result);
+        return result == ACL_SUCCESS;
+    };
+    return ACL_SUCCESS;
+}

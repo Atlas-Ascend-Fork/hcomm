@@ -82,7 +82,7 @@ namespace DpuSim {
      *
      * 环布局（请求半区尾部 DPU_DEV_TASK_RING_OFF 起）：
      *   [0, 64)                  环头：tail（u64，ticket 计数器，fetch_add 分配槽位）
-     *   [64, 64 + N*200)         槽位数组，槽位 i 布局 = DpuDevTaskRingEntry
+     *   [64, 64 + N*204)         槽位数组，槽位 i 布局 = DpuDevTaskRingEntry
      * 生产者为 device 进程当前 RPC 线程（thread_local 注册，一线程一环，同 AICPU
      * 一线程一流不变量）；消费者为 host 执行器线程（每轮先查请求 flag：无请求
      * 排空全部就绪记录；有请求按请求头 DPU_REQ_RING_MARK_OFF 水位精确排空后
@@ -102,7 +102,7 @@ namespace DpuSim {
         uint32_t state;        /**< FREE/READY（生产者写、消费者清，acquire/release 语义） */
         uint32_t opDetailId;   /**< device 进程推送时刻的 sim::operation::CurrOpDetailId() */
         HcclTaskMetaData meta; /**< 任务元数据镜像（落库 BLOB 与 device 直写逐字节一致） */
-        uint8_t reserved[2];   /**< 填充至 200B（4 字节对齐步长，防非对齐原子访问） */
+        uint8_t reserved[3];   /**< 填充至 204B（4 字节对齐步长，防非对齐原子访问） */
     };
 
     constexpr uint64_t DPU_DEV_TASK_RING_ENTRY_BYTES = sizeof(DpuDevTaskRingEntry);
@@ -123,8 +123,8 @@ namespace DpuSim {
     constexpr uint64_t DPU_REQ_RING_MARK_OFF = DPU_DEV_TASK_RING_OFF - 16; /**< 环截止水位偏移（8B 对齐） */
 
     /* 与 device 侧 dpu_rpc_device_stub.cc 的镜像常量由两侧 static_assert 共同守护。 */
-    static_assert(sizeof(HcclTaskMetaData) == 190, "HcclTaskMetaData layout drift");
-    static_assert(DPU_DEV_TASK_RING_ENTRY_BYTES == 200, "ring entry layout drift");
+    static_assert(sizeof(HcclTaskMetaData) == 193, "HcclTaskMetaData layout drift");
+    static_assert(DPU_DEV_TASK_RING_ENTRY_BYTES == 204, "ring entry layout drift");
     static_assert(DPU_DEV_TASK_RING_OFF % 8 == 0, "ring base must be 8B aligned");
     static_assert(
         DPU_REQ_DATA_OFF + DPU_TASK_PAYLOAD_MAX <= DPU_DEV_TASK_RING_OFF,

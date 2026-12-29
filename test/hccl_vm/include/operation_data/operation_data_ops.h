@@ -104,12 +104,12 @@
                                          OnDelete::Cascade))) /* (streamId,isDone)：任务完成度聚合（streamId 过滤 +                     \
                                                                  isDone 匹配计数）的 覆盖索引；独立 isDone                            \
                                                                  索引仍服务只按完成态过滤的查询 */                                  \
-        Table(                                                                                                                                     \
-            sim::operation::OpTaskTab,                                                                                                             \
-            (Version(1), Scope::DynamicPid, Field(id, AutoIncrement), Field(pid), Field(opDetailId), Field(deviceId),                              \
-             Field(streamId), Field(taskType), Field(isDone), Field(optaskMeta), PrimaryKey(id),                                                   \
-             Index(opDetailId), /* 流同步回退：最近任务的归属只读索引，避免按流历史排序/读取 optaskMeta */             \
-             Index(streamId, isDone), Index(isDone), Index(deviceId, streamId, id, opDetailId)))                                                   \
+        Table( \
+            sim::operation::OpTaskTab, \
+            (Version(2), Scope::DynamicPid, Field(id, AutoIncrement), Field(pid), Field(opDetailId), Field(deviceId), \
+             Field(streamId), Field(taskType), Field(isDone), Field(optaskMeta), PrimaryKey(id), \
+             Index(opDetailId), /* 流同步回退：最近任务的归属只读索引，避免按流历史排序/读取 optaskMeta */ \
+             Index(streamId, isDone), Index(isDone), Index(deviceId, streamId, id, opDetailId))) \
             Table(                                                                                                                                 \
                 sim::operation::HalfRTTTab, (Version(1), Scope::Static, Field(id, AutoIncrement), Field(deviceId),                                 \
                                              Field(dieId), Field(wishCntXnIdBegin), Field(wishCntXnIdEnd),                                         \
@@ -310,24 +310,30 @@ int InsertHalfRTT(HalfRTTTab& rec);
 int QueryHalfRTTAll(std::vector<HalfRTTTab>& out);
 
 // ==== Dynamic Task 分区 ====
+enum class OpBinding { Current, None };
 // 动态 PID scope 表：host 用 pid、AICPU 模式 device 进程用 ppid 解析物理表。
-int InsertOpTask(OpTaskTab& rec, bool isDevice = false);
+int InsertOpTask(OpTaskTab& rec, bool isDevice = false, OpBinding binding = OpBinding::Current);
+// ACLGraph 和显式 GE 在触发流和模型执行流各写一个定长启动任务。
+int InsertModelExecStart(uint64_t device, uint64_t trigger, uint64_t model, uint64_t endStream);
+// 按提交顺序读取指定进程中 opDetailId == 0 的 MODEL_EXEC、Event 和 Notify 任务。
+// 这里只按任务类型和算子归属筛选，是否加入大图由 Checker 根据设备和通信域决定。
+int QueryModelExecEventNotifyTasksWithoutOp(uint32_t pid, std::vector<OpTaskTab>& tasks);
 // 按当前进程 pid 解析动态表，按 streamId 查任务（迁移前 getpid() 语义）。
 int QueryOpTasksByStreamId(uint64_t streamId, std::vector<OpTaskTab>& tasks);
-// 同一聚合语句返回 stream 上任务总数与已完成数（isDone 为 true 的行数）：
+// 同一聚合语句返回 stream 上任务总数与终态数（SUCCESS 或 FAILED）：
 // 统计在数据库端完成，不加载任务行（optaskMeta BLOB 不回传）。仅成功后
 // 写入两个输出，失败输出不构成有效完成度。
 int QueryOpTaskCompletionByStreamId(uint64_t streamId, uint64_t& total, uint64_t& done);
 // device 屏障真等专用（方案二穿刺）：按 ppid（即 host 进程 pid）解析动态表——与
 // InsertOpTask(isDevice=true) 的选表约定一致——统计本 rank 任务总数与未完成
-// （isDone=false）任务数。用于 device 进程内 HcommThreadJoin 桩轮询"本 rank 已下发
+// （isDone=PENDING）任务数。用于 device 进程内 HcommThreadJoin 桩轮询"本 rank 已下发
 // 任务是否被 runner 全部回放完成"。仅成功后写入两个输出。
 int QueryPendingOpTaskCountDev(uint64_t& total, uint64_t& pending);
 // 同上，叠加 streamId 过滤（per-SQ 粒度）：供 level2 halSqCqQuery(SQ_HEAD) 按流真等
 // （2a′ 形态，streamId 与任务表 streamId 同空间=device SQ id）。仅成功后写入两个输出。
 int QueryPendingOpTaskCountByStreamDev(uint64_t streamId, uint64_t& total, uint64_t& pending);
 // 把指定任务在动态 opTask_P_<pid> 表中标记为完成（isDone=1）。
-int FinishOpTask(const OpTaskTab& task);
+int FinishOpTask(const OpTaskTab& task, uint8_t status = static_cast<uint8_t>(OpTaskStatus::SUCCESS));
 // 枚举 OP_DATA_DB 全部动态 opTask 物理表名（迁移前 sqlite_master LIKE 'opTask_P_%' 语义）。
 int QueryOpTaskTabNames(std::vector<std::string>& names);
 // 汇总全部动态 opTask 表记录（filterDone 时仅未完成任务；迁移前 QueryAllOpTasks 语义）。

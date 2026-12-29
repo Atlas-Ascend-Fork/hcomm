@@ -9,6 +9,7 @@
  */
 
 #include "hccl_device_pub.h"
+#include "sim_task_identity.h"
 
 #include <cerrno>
 #include <csignal>
@@ -307,7 +308,8 @@ uint64_t GetDevMapperAddrByDevAddrImpl(uint64_t devAddr, const char* file, int l
     return result;
 }
 
-HcclSim::Storage::DbResult<TaskAddressResolution> ResolveTaskAddress(uint64_t mappedAddress, uint64_t mappingDeviceId)
+HcclSim::Storage::DbResult<TaskAddressResolution>
+ResolveTaskAddress(uint64_t mappedAddress, uint64_t mappingDeviceId, uint64_t requiredSize)
 {
     using HcclSim::Storage::DbCode;
     // 步骤0：入参防御。Device 主键自增从 1 起，0 是"无当前设备"哨兵
@@ -320,6 +322,9 @@ HcclSim::Storage::DbResult<TaskAddressResolution> ResolveTaskAddress(uint64_t ma
     // 天然具备单分片条件（启用 PartitionBy(device_id) 后由 S2 定向）。
     auto virMemRes = FindDevMappedVirMemByDevice(mappedAddress, mappingDeviceId);
     if (!virMemRes.ok()) {
+        if (HcclSim::g_hcommLevel2Context.active) {
+            HcclSim::g_hcommLevel2Context.failed = true;
+        }
         return {
             virMemRes.code, std::nullopt, virMemRes.affectedRows,
             virMemRes.diagnostic.empty() ? "ResolveTaskAddress: no device-mapped VirtualMemBlock contains the address" :
@@ -331,6 +336,12 @@ HcclSim::Storage::DbResult<TaskAddressResolution> ResolveTaskAddress(uint64_t ma
     // diff 不会下溢；start_ptr + diff 显式防上溢。
     const auto& record = *virMemRes;
     const uint64_t diff = mappedAddress - record.dev_mapped_ptr;
+    if (requiredSize == 0U || requiredSize > record.size - diff) {
+        if (HcclSim::g_hcommLevel2Context.active) {
+            HcclSim::g_hcommLevel2Context.failed = true;
+        }
+        return {DbCode::INVALID_ARGUMENT, std::nullopt, 0, "ResolveTaskAddress: range exceeds allocation"};
+    }
     if (record.start_ptr > UINT64_MAX - diff) {
         return {DbCode::INVALID_ARGUMENT, std::nullopt, 0, "ResolveTaskAddress: virtual address computation overflows"};
     }
@@ -380,6 +391,8 @@ HcclSim::Storage::DbResult<TaskAddressResolution> ResolveTaskAddress(uint64_t ma
     TaskAddressResolution resolution{};
     resolution.virtualAddress = record.start_ptr + diff;
     resolution.physicalDeviceId = static_cast<uint32_t>(physicalDeviceId);
+    resolution.mappedEndAddress = record.dev_mapped_ptr + record.size;
+    resolution.memoryType = static_cast<uint8_t>(HcclSim::HcommMemoryType::DEVICE);
     return {DbCode::OK, resolution, 0, {}};
 }
 
@@ -429,6 +442,7 @@ ResolveImportedTaskAddress(uint64_t mappedAddress, uint64_t importerDeviceId)
     TaskAddressResolution resolution{};
     resolution.virtualAddress = record.start_base + diff;
     resolution.physicalDeviceId = static_cast<uint32_t>(record.owner_phy_device_id);
+    resolution.mappedEndAddress = record.addr_end;
     return {DbCode::OK, resolution, 0, {}};
 }
 
@@ -617,11 +631,13 @@ bool GetWqebufferByJettyId(uint64_t jettyId, uint64_t& wqeBuffer)
     return true;
 }
 
-bool GetWqeBufferAndLocalEidByJettyId(uint64_t jettyId, uint64_t& wqeBuffer, uint8_t* lcEid, bool& eidResolved)
+bool GetWqeBufferAndLocalEidByJettyId(
+    uint64_t jettyId, uint64_t& wqeBuffer, uint32_t& ringDepth, uint8_t* lcEid, bool& eidResolved)
 {
-    // 同次解析只读一次 RaJetty，供 WQE 和 EID 共用，不跨调用缓存。
+    // 同次解析只读一次 RaJetty，供 WQE、环深和 EID 共用，不跨调用缓存。
     // 返回 false 表示 RaJetty 定位失败；EID 链失败仅令 eidResolved=false。
     eidResolved = false;
+    ringDepth = HcclSim::HCCL_VM_UB_SQ_DEPTH_WQEBB_DEFAULT;
     if (!HcclSim::IsAicpuJettyHwIdInRange(jettyId)) {
         HCCL_VM_ERROR(
             "jettyId[{}] outside USER_CTL_NORMAL range [{},{}]", jettyId,
@@ -640,6 +656,16 @@ bool GetWqeBufferAndLocalEidByJettyId(uint64_t jettyId, uint64_t& wqeBuffer, uin
     }
 
     wqeBuffer = raJetty.value->sqBuffer;
+    // 环深合同见 sim_capacity_limits.h：WQEBB 单位、2 的幂、≤ u16 pi 空间；
+    // 旧行 sqDepth=0 或非法值回落默认 32768（与桩默认 2MB 缓冲一致）。
+    const uint32_t depth = raJetty.value->sqDepth;
+    if (depth != 0 && depth <= HcclSim::HCCL_VM_UB_PI_MOD && (depth & (depth - 1)) == 0) {
+        ringDepth = depth;
+    } else if (depth != 0) {
+        HCCL_VM_WARN(
+            "RaJetty jettyId:{:d} invalid sqDepth:{:d}, fallback to default {:d}", jettyId, depth,
+            HcclSim::HCCL_VM_UB_SQ_DEPTH_WQEBB_DEFAULT);
+    }
 
     auto raCtx = sim::runtime::Db::GetById<sim::runtime::RaContext>(raJetty->ctx_handle);
     if (!raCtx.ok()) {

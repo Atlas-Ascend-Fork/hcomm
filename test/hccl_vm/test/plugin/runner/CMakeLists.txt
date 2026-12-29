@@ -175,3 +175,40 @@ target_link_libraries(test_aiv_graph_executor ccu_executor_common_objs ${CCU_EXE
 set_target_properties(test_aiv_graph_executor PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/bin"
 )
+
+add_executable(test_event_executor_v2 event_executor_v2_test.cc ../main.cc)
+# 让 SQLite 代理回归直接驱动同一套 V2 执行器，测试不模拟 Event 的放行逻辑。
+add_library(event_executor_v2_test_support OBJECT
+    ${CMAKE_SOURCE_DIR}/src/plugin/runner/runner_worker/hccl_task_sequential_execute_v2.cc
+    ${CMAKE_SOURCE_DIR}/src/plugin/runner/runner_utils/hccl_task_thread.cc
+    ${CMAKE_SOURCE_DIR}/src/plugin/runner/runner_utils/hccl_task_reduce_process.cc
+    ${CMAKE_SOURCE_DIR}/src/plugin/runner/runner_utils/device_resource.cc
+    ${CMAKE_SOURCE_DIR}/src/plugin/runner/runner_utils/device_resource_manager.cc
+    ${CMAKE_SOURCE_DIR}/src/plugin/runner/runner_utils/storage_manager.cc
+    ${CMAKE_SOURCE_DIR}/src/plugin/runner/aiv_executor/aiv_graph_executor.cc
+    ${CMAKE_SOURCE_DIR}/src/plugin/runner/aiv_executor/aiv_task_snapshot_loader.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aiv_kernel/aiv_mode_stub/ai_core_stub.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aiv_kernel/aiv_mode_stub/aiv_task.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aiv_kernel/aiv_mode_stub/aiv_task_json.cc
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aiv_kernel/ascendc_stub/ascendc_base_stub.cc
+)
+target_include_directories(event_executor_v2_test_support PUBLIC
+    ${CMAKE_SOURCE_DIR}/src/plugin/runner/runner_worker
+    ${CMAKE_SOURCE_DIR}/src/plugin/runner/runner_utils
+    ${CMAKE_SOURCE_DIR}/src/plugin/runner/aiv_executor
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aiv_kernel/aiv_mode_stub
+    ${CMAKE_SOURCE_DIR}/src/proxy/level2/aiv_kernel/ascendc_stub
+)
+target_sources(test_event_executor_v2 PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/store/store_sim_store_pub.cc
+    ${CMAKE_SOURCE_DIR}/src/store/store_binary_data_operator.cc
+    ${CMAKE_SOURCE_DIR}/src/utils/sim_loader.cc
+)
+set_target_properties(test_event_executor_v2 PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/bin"
+)
+target_link_libraries(test_event_executor_v2
+    event_executor_v2_test_support
+    ccu_executor_common_objs ${CCU_EXECUTOR_COMMON_LIBS}
+    simulator_storage storage pthread dl
+)

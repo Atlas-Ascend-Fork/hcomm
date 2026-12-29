@@ -59,6 +59,10 @@ typedef struct {
     uint64_t args;
     // host 在算子记录完成后显式绑定的 opDetail；非 HCCL kernel 为 0。
     uint32_t opDetailId;
+    // HiXL 独立采集使用的任务身份，零值保持普通 HCCL 路径。
+    uint32_t validationRankId;
+    uint32_t validationDeviceId;
+    uint8_t validationPhase;
 } ExecKernelPayload;
 
 typedef struct {
@@ -90,6 +94,10 @@ typedef struct {
 typedef struct {
     uint64_t ptr;
 } ReqDevPtrPayload;
+
+typedef struct {
+    uint64_t size;
+} ReqGetWqePtrPayload;
 
 typedef struct {
     uint64_t srcPtr;

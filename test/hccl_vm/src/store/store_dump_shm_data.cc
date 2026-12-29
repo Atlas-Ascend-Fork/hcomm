@@ -216,40 +216,56 @@ HcclVmResult DumpDataToFile(const std::string& dataId)
         });
     const sim::operation::OpExecutionKey& key = *minOpIterIt;
     if (keys.size() > 1) {
-        HCCL_VM_INFO(
+        HCCL_VM_DEBUG(
             "Multiple operator executions ({:d}) found, select user op with min opIter={}, dataId={}", keys.size(),
             key.opIter, dataId);
     }
-    HCCL_VM_INFO(
+    HCCL_VM_DEBUG(
         "Dumping op dataId={}, commName={}, commHash={}, opIter={}", dataId, key.commName, key.commHash, key.opIter);
 
     // 按当前通信域建立 deviceId -> rankId 映射, 供后续 dump 统一换算.
     // 算子级门禁：目标算子（min opIter）须已全员出栈（endSeq != 0），否则返回
     // E_AGAIN 等待重试，避免嵌套 warmup 的同步提前触发就绪时 dump 到截断数据。
+    // 返回码分口径：DB 错误/成员缺失 E_INTERNAL；缺行 E_NOT_FOUND（调用方设重试预算）；
+    // 行在但未出栈 E_AGAIN（算子执行中，调用方无限等待，长算子不被预算误杀）。
     std::map<uint32_t, uint32_t> deviceToRank;
     bool targetOpFinished = true;
+    bool anyRowMissing = false;
     auto membersResult = sim::runtime::Db::GetByPred<sim::runtime::Communicator>(HcclSim::Storage::And(
         HcclSim::Storage::Eq(&sim::runtime::Communicator::comm_id, key.commName),
         HcclSim::Storage::Eq(&sim::runtime::Communicator::comm_hash, key.commHash)));
-    if (membersResult.ok() && membersResult.value.has_value()) {
+    if (membersResult.ok() && membersResult.value.has_value() && !membersResult.value->empty()) {
         for (const auto& member : *membersResult.value) {
             deviceToRank[static_cast<uint32_t>(member.device_id)] = member.rank_id;
             auto opDetail = HcclSim::Storage::SelectOne<sim::operation::OpDetailTab>(
                 HcclSim::Storage::And(
                     HcclSim::Storage::Eq(&sim::operation::OpDetailTab::commId, member.id),
                     HcclSim::Storage::Eq(&sim::operation::OpDetailTab::opIter, key.opIter)),
+                HcclSim::Storage::OrderBy(&sim::operation::OpDetailTab::id, HcclSim::Storage::SortDirection::ASC),
                 HcclSim::Storage::Fields(&sim::operation::OpDetailTab::id, &sim::operation::OpDetailTab::endSeq));
+            if (!opDetail.ok() && opDetail.code != HcclSim::Storage::DbCode::NOT_FOUND) {
+                HCCL_VM_ERROR(
+                    "query target op detail failed, commId={}, opIter={}, code={}, diagnostic={}", member.id,
+                    key.opIter, static_cast<int>(opDetail.code), opDetail.diagnostic);
+                return HcclVmResult::HCCL_SIM_E_INTERNAL;
+            }
             if (!opDetail.ok() || !opDetail.value.has_value() || opDetail.value->endSeq == 0) {
                 targetOpFinished = false;
+                anyRowMissing = anyRowMissing || !opDetail.value.has_value();
             }
         }
+    } else {
+        HCCL_VM_ERROR(
+            "query communicator members failed or empty, commName={}, commHash={}, code={}, diagnostic={}",
+            key.commName, key.commHash, static_cast<int>(membersResult.code), membersResult.diagnostic);
+        return HcclVmResult::HCCL_SIM_E_INTERNAL;
     }
     if (!targetOpFinished) {
-        HCCL_VM_INFO(
-            "target op not finished on all ranks (opIter={}, commName={}), skip dump this round; "
+        HCCL_VM_DEBUG(
+            "target op not finished on all ranks (opIter={}, commName={}, rowMissing={}), skip dump this round; "
             "keep ready signals and retry",
-            key.opIter, key.commName);
-        return HcclVmResult::HCCL_SIM_E_AGAIN;
+            key.opIter, key.commName, anyRowMissing);
+        return anyRowMissing ? HcclVmResult::HCCL_SIM_E_NOT_FOUND : HcclVmResult::HCCL_SIM_E_AGAIN;
     }
     HCCL_VM_INFO("deviceToRank map size={}, commName={}", deviceToRank.size(), key.commName);
 

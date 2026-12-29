@@ -26,6 +26,26 @@ namespace TaskGraphGeneratorV3 {
     namespace {
         using Json = nlohmann::json;
 
+        const Json& EmptyObject()
+        {
+            static const Json kEmpty = Json::object();
+            return kEmpty;
+        }
+
+        const Json& EmptyArray()
+        {
+            static const Json kEmpty = Json::array();
+            return kEmpty;
+        }
+
+        // 按只读引用取子树，缺字段时回退空对象/空数组。快照任务量在 10 万级，
+        // value() 会把整棵 payload/任务数组子树按值深拷贝一份再丢弃，是加载热点。
+        const Json& FieldOr(const Json& parent, const char* fieldName, const Json& fallback)
+        {
+            const auto iter = parent.find(fieldName);
+            return iter == parent.end() ? fallback : *iter;
+        }
+
         constexpr const char* AIV_TASK_FILE_PREFIX = "hcclvm_aiv_device";
         constexpr const char* AIV_TASK_FILE_LAUNCH_MARKER = "_launch";
         constexpr const char* AIV_TASK_FILE_SUFFIX = "_task.json";
@@ -126,7 +146,7 @@ namespace TaskGraphGeneratorV3 {
             task.commId = taskJson.value("commId", 0ULL);
             task.urmaChannelQueueId = taskJson.value("urmaChannelQueueId", std::numeric_limits<uint64_t>::max());
 
-            const Json payload = taskJson.value("payload", Json::object());
+            const Json& payload = FieldOr(taskJson, "payload", EmptyObject());
             task.pairTaskId = payload.value("pairTaskId", 0U);
             switch (task.taskType) {
                 case AivRuntimeTaskTypeV3::MEM_COPY:
@@ -247,7 +267,7 @@ namespace TaskGraphGeneratorV3 {
                     SetError(errorMessage, "urmaChannels entry has an invalid queueId (0)");
                     return false;
                 }
-                if (!ParseTaskArray(channelJson.value("tasks", Json::array()), channel.tasks, errorMessage)) {
+                if (!ParseTaskArray(FieldOr(channelJson, "tasks", EmptyArray()), channel.tasks, errorMessage)) {
                     return false;
                 }
                 snapshot.urmaChannels.push_back(std::move(channel));
@@ -319,9 +339,9 @@ namespace TaskGraphGeneratorV3 {
                 }
                 AivRuntimeBlockSnapshotV3 block;
                 block.blockIdx = blockJson.value("blockIdx", std::numeric_limits<uint32_t>::max());
-                if (!ParseTaskArray(blockJson.value("scalarTasks", Json::array()), block.scalarTasks, errorMessage)
-                    || !ParseTaskArray(blockJson.value("mte2Tasks", Json::array()), block.mte2Tasks, errorMessage)
-                    || !ParseTaskArray(blockJson.value("mte3Tasks", Json::array()), block.mte3Tasks, errorMessage)) {
+                if (!ParseTaskArray(FieldOr(blockJson, "scalarTasks", EmptyArray()), block.scalarTasks, errorMessage)
+                    || !ParseTaskArray(FieldOr(blockJson, "mte2Tasks", EmptyArray()), block.mte2Tasks, errorMessage)
+                    || !ParseTaskArray(FieldOr(blockJson, "mte3Tasks", EmptyArray()), block.mte3Tasks, errorMessage)) {
                     return false;
                 }
                 snapshot.blocks.push_back(std::move(block));

@@ -98,11 +98,14 @@ function usage() {
   echo "Usage:"
   echo "  sh build_pkg.sh [-h | --help]"
   echo "                  [--install <hccl|hcomm>]"
-  echo "              [--build-type <Release|Debug>]"
+  echo "                  [--deploy <hccl|hcomm|all>]"
+  echo "                  [--build-type=Release|Debug]"
   echo "                  [--full]"
   echo "                  [--tool_path <PATH>]"
   echo ""
   echo "Options:"
+  echo "    --deploy <hccl|hcomm|all>"
+  echo "                   Only deploy the selected installed AICPU package(s), without building."
   echo "    -h, --help     Print usage"
   echo "    --install <hccl|hcomm>"
   echo "                   Build/install the specified component, then decrypt+extract"
@@ -127,6 +130,7 @@ function usage() {
 # 1.默认值
 # MODE 四态：deploy_only / install_hccl / install_hcomm / full
 MODE=deploy_only
+DEPLOY_COMPONENT=all
 BUILD_HCCL=false
 BUILD_HCOMM=false
 TOOL_PATH=""
@@ -156,6 +160,13 @@ while [[ $# -gt 0 ]]; do
                 echo "错误: 无效的参数值，支持的参数值为 hccl 或 hcomm"
                 exit 1
             fi
+            shift 2
+            ;;
+        --deploy)
+            case ${2:-} in
+                hccl|hcomm|all) DEPLOY_COMPONENT=$2 ;;
+                *) echo "错误: --deploy requires hccl, hcomm or all"; exit 1 ;;
+            esac
             shift 2
             ;;
         --full)
@@ -328,14 +339,14 @@ fi
 AICPU_DEPLOY_DIR="$HCCL_VM_PATH/hccl_vm_install/lib/aarch64"
 
 # 默认模式和 install 模式都要从 CANN 根解压，解压到工具目录
-if [ "$BUILD_HCCL" = true ] || [ "$MODE" = "deploy_only" ]; then
+if [ "$BUILD_HCCL" = true ] || { [ "$MODE" = "deploy_only" ] && [ "$DEPLOY_COMPONENT" != hcomm ]; }; then
     echo "部署 aicpu_hccl.tar.gz -> $AICPU_DEPLOY_DIR"
     deploy_aicpu_kernel_pkg "aicpu_hccl.tar.gz" "$ASCEND_HOME_PATH" "$INI_PATH" "$AICPU_DEPLOY_DIR"
 else
     echo "跳过 aicpu_hccl.tar.gz 处理..."
 fi
 
-if [ "$BUILD_HCOMM" = true ] || [ "$MODE" = "deploy_only" ]; then
+if [ "$BUILD_HCOMM" = true ] || { [ "$MODE" = "deploy_only" ] && [ "$DEPLOY_COMPONENT" != hccl ]; }; then
     echo "部署 aicpu_hcomm.tar.gz -> $AICPU_DEPLOY_DIR"
     deploy_aicpu_kernel_pkg "aicpu_hcomm.tar.gz" "$ASCEND_HOME_PATH" "$INI_PATH" "$AICPU_DEPLOY_DIR"
 else

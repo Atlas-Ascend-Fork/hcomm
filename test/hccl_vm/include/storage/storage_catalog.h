@@ -1291,7 +1291,8 @@ namespace Ddl {
                             /* 单行未命中按合同 NOT_FOUND（不变）；诊断携带表名，使"缺哪张表"可区分  */ \
                             /* （地址翻译链 VMB 未命中与 VMB 命中/PhyMemBlock 主键未命中此前逐字同文案）*/ \
                             /* 文案在类型化通道目录层生成，SQLite/Redis 双后端一致。                 */         \
-                            static const std::string kMissDiagnostic = "no matching row in " + std::string{kTableId};               \
+                            static const std::string& kMissDiagnostic                                                               \
+                                = *new const std::string("no matching row in " + std::string{kTableId});                            \
                             return {DbCode::NOT_FOUND, 0, kMissDiagnostic};                                                         \
                         }                                                                                                           \
                         Ddl::FillCtx<Record> fill{context, read, *single};                                                          \

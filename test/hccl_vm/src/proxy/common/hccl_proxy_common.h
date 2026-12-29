@@ -129,6 +129,15 @@ void* GetDevMapperAddrByHostPtr(void* hostPtr);
 
 bool IsAICPUExpMode();
 
+// 取本线程最近一次 HcommEndpointCreate 入参 endpoint 的协议(CommProtocol 值)。
+// 由 level2 hcomm_api_stub.cc 的 HcommEndpointCreate 拦截桩经 Set 接口记录、转发真身前捕获;
+// 供南向 RaCtxInit 仿真真机 urma_get_device_by_eid 的"设备协议能力"校验。
+// 尚未捕获(本线程未经 HcommEndpointCreate)时返回 -1, 调用方据此跳过校验保持原行为。
+// TLS 存储与 Get/Set 实现均落在 hccp_stub.cc(与 RaCtxInit 同编译单元), 保证仅链接
+// hccp_stub.cc 的测试目标亦能解析; hcomm_api_stub.cc 仅经 Set 接口写入。
+int32_t HcommStubGetCapturedEndpointProtocol();
+void HcommStubSetCapturedEndpointProtocol(int32_t protocol);
+
 } // namespace sim
 
 // 查询真实 HcclComm 在当前进程中绑定的本地 Communicator 表行 id.

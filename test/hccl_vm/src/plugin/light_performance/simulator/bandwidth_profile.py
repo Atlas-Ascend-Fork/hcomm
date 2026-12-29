@@ -191,8 +191,9 @@ class BandwidthProfileSet:
     def for_jetty_num(self, jetty_num: int) -> "BandwidthProfileSet":
         """按实际并行 jetty 数折算出本次仿真用的配置集。
 
-        jetty_num 由调用方解析 (db 入口: 任务 jettyId 命中 > RaJetty >
-        CcuChannelTab, env HCCL_UB_MULTI_CHANNEL_NUM 落库值仅旧库兜底)。
+        jetty_num 由调用方解析 (db 入口: 任务 jettyId 命中 > CCU 图搬运命中 >
+        RaJetty > CcuChannelTab, env HCCL_UB_MULTI_CHANNEL_NUM 落库值仅旧库
+        兜底, 现代 db 绝不回退 env)。
         util' = min(1.0, util + (jetty_num - 1) × jetty_utilization_step),
         仅作用于 multi_port_utilization_low 表 (profile_high 为高并发档, 端口已被
         多路传输占满, 多 jetty 不再额外增益; 单端口/d2h 走常量模式, 无表可抬升)。

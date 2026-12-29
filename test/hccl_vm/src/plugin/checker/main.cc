@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <map>
@@ -19,7 +21,6 @@
 #include <thread>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <sstream>
 #include <utility>
 #include <unistd.h>
@@ -44,6 +45,9 @@
 #include "framework/task_graph_generator_v3/ccu_graph_generator_v3/ccu_all_rank_param_recorder_v3.h"
 #include "sim_loader.h"
 #include "sim_common_defs.h"
+#include "sim_task_identity.h"
+#include "sim_transfer_coverage.h"
+#include "operation_data/operation_data_ops.h"
 #include "store/store_sim_run_mode.h"
 #include "utils/check_utils.h"
 #include "utils/error_codes.h"
@@ -52,6 +56,115 @@ using json = nlohmann::json;
 
 // 全局 channel 表（定义于 storage_manager.cc），供 CCU 资源统计的差分参考口径快照使用
 extern std::map<DeviceId, std::map<uint32_t, HcclSim::ChannelsPerDie>> g_allRankChannelInfo;
+
+namespace {
+bool ValidateHcommTasks()
+{
+    const char* path = std::getenv("HCCL_VM_VALIDATE_EXPECTATION_PATH");
+    if (path == nullptr) {
+        return false;
+    }
+    uint64_t expectedBytes = 0U;
+    try {
+        std::ifstream input(path);
+        json expected;
+        input >> expected;
+        if (expected.value("version", 0U) != 2U || expected.value("level", 0U) != 2U
+            || expected.value("protocol", "") != "ub_ctp") {
+            return false;
+        }
+        expectedBytes = expected.value("bytes", uint64_t{0});
+    } catch (const std::exception& error) {
+        HCCL_VM_ERROR("invalid HiXL expectation: {}", error.what());
+        return false;
+    }
+    std::vector<sim::operation::OpTaskTab> tasks;
+    if (expectedBytes == 0U || sim::operation::QueryAllOpTasks(tasks, false) != 0) {
+        return false;
+    }
+    std::map<std::pair<uint32_t, uint64_t>, HcclSim::TransferCoverage> coverage;
+    uint64_t bytes[2] = {}, flagReads[2] = {};
+    std::set<uint64_t> records[2], waits[2];
+    for (const auto& task : tasks) {
+        if (task.optaskMeta.size() != sizeof(HcclTaskMetaData)) {
+            return false;
+        }
+        HcclTaskMetaData metadata{};
+        std::memcpy(&metadata, task.optaskMeta.data(), sizeof(metadata));
+        if (metadata.commId != HcclSim::HCOMM_LEVEL2_CAPTURE_ID) {
+            continue;
+        }
+        if (metadata.captureLevel != 2U || metadata.validationPhase == 0U || metadata.validationPhase > 2U
+            || !sim::operation::IsOpTaskSuccess(task.isDone) || metadata.deviceId == UINT64_MAX
+            || metadata.streamId == UINT64_MAX || metadata.rankId == UINT32_MAX) {
+            return false;
+        }
+        if (metadata.captureKind == 0U) {
+            continue; // Resource initialization must also complete successfully.
+        }
+        const auto phase = metadata.validationPhase - 1U;
+        if (metadata.captureKind == 2U && metadata.taskType == HccLTaskMetaType::NOTIFY_RECORD) {
+            records[phase].insert(metadata.taskData.notify.notifyId);
+            continue;
+        }
+        if (metadata.captureKind == 2U && metadata.taskType == HccLTaskMetaType::NOTIFY_WAIT) {
+            waits[phase].insert(metadata.taskData.notify.notifyId);
+            continue;
+        }
+        const auto& transfer = metadata.taskData.transMem;
+        if (metadata.taskType != HccLTaskMetaType::MEM_CPY || transfer.protocol != HcclSim::HIXL_CTP_PROTOCOL
+            || transfer.srcMemType != 1U || transfer.dstMemType != 1U || transfer.srcDeviceId == 0U
+            || transfer.srcDeviceId == UINT32_MAX || transfer.dstDeviceId == 0U || transfer.dstDeviceId == UINT32_MAX
+            || transfer.srcOffset == 0U || transfer.dstOffset == 0U) {
+            return false;
+        }
+        if (metadata.captureKind == 2U) {
+            if (transfer.operation != 2U || transfer.len != sizeof(uint64_t)) {
+                return false;
+            }
+            ++flagReads[phase];
+            continue;
+        }
+        if (metadata.captureKind != 1U || transfer.operation != metadata.validationPhase
+            || transfer.srcDeviceId == transfer.dstDeviceId || transfer.validationTransferId == 0U
+            || transfer.len > expectedBytes - bytes[phase]) {
+            return false;
+        }
+        auto& ranges = coverage[{task.pid, transfer.validationTransferId}];
+        if (!ranges.Add(
+                transfer.srcOffset, transfer.dstOffset, transfer.len, transfer.requestedSrcOffset,
+                transfer.requestedDstOffset, transfer.requestedLength)) {
+            return false;
+        }
+        bytes[phase] += transfer.len;
+    }
+    for (const auto& span : coverage) {
+        if (!span.second.Complete()) {
+            return false;
+        }
+    }
+    for (unsigned phase = 0; phase < 2; ++phase) {
+        if (bytes[phase] != expectedBytes || flagReads[phase] == 0U || records[phase].empty()
+            || records[phase] != waits[phase]) {
+            return false;
+        }
+    }
+    HCCL_VM_INFO("HCOMM Checker PASS, level=2, UB_CTP D2D payload ranges={}", coverage.size());
+    return true;
+}
+
+void WriteHcommValidationResult(bool passed)
+{
+    const char* path = std::getenv("HCCL_VM_VALIDATE_RESULT_PATH");
+    if (path == nullptr || path[0] == '\0') {
+        return;
+    }
+    std::ofstream output(path, std::ios::out | std::ios::trunc);
+    if (output.is_open()) {
+        output << (passed ? "PASS\n" : "FAIL\n");
+    }
+}
+} // namespace
 
 // 交互式 shell 是否已回到前台、停在提示符处等输入：前台进程组就是该 shell 自己时成立；
 // 前台还在跑命令时，前台进程组是那条命令的进程组。与 cmd_base_utils.cc 的 ShellAtPrompt()
@@ -809,6 +922,11 @@ static void RunCheckerImpl(const std::string& data_id)
             multiOpCheckerResults.size()));
     }
     EmitResultLines();
+    // 结果即价值：最后一批记录（含 RUN_SUMMARY）产生后立即落盘。worker 可能长时间滞留在
+    // 后续收尾（释放上百 GB 图数据）而不返回，EmitRunFinishedMarker 的 FlushLog 需等
+    // worker.join() 完成才可达；期间进程一旦被外部强杀（SIGKILL），滞留 stdio 缓冲的尾部
+    // 记录随之丢失。故 flush 不留到收尾之后，在结果产生点立即触发。
+    FlushLog();
     GenerateCcuResourceStatsReportIfNeeded();
 }
 
@@ -864,6 +982,8 @@ static bool ProcessCommand(const std::string& line)
                 return true;
             }
             RunCheckerAndWait(payload.value("data_id", ""));
+        } else if (action == "validate_hcomm") {
+            WriteHcommValidationResult(ValidateHcommTasks());
         } else if (action == "stop") {
             HCCL_VM_INFO("Received checker stop signal, shutdown...");
             return false;

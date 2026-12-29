@@ -24,12 +24,35 @@
 #include "hccl_device_pub.h"
 #include "sim_aicpu_pipe_handler.h"
 #include "sim_aicpu_pipe_msg.h"
+#include "sim_kernel_lib_mgr.h"
 #include "sim_pipe_io.h"
 #include "store_sim_comm_pool_policy.h"
 #include "store_sim_resource_root.h"
 #include "store_sim_shm_ops.h"
 
 namespace {
+
+TEST(DeviceHcommProviderTest, AcceptsLegacyAndSplitLibraries)
+{
+    for (const char* path :
+         {"libccl_kernel.so", "/opt/cann/lib/libccl_kernel.so", "libbase_comm_aicpu.so",
+          "/opt/cann/lib/libbase_comm_aicpu.so"}) {
+        SCOPED_TRACE(path);
+        EXPECT_TRUE(sim::IsDeviceHcommProvider(path));
+    }
+}
+
+TEST(DeviceHcommProviderTest, RejectsUnresolvedProxyAndSimilarNames)
+{
+    EXPECT_FALSE(sim::IsDeviceHcommProvider(nullptr));
+    for (const char* path :
+         {"", "/", "libhccl_device_proxy.so", "/opt/libccl_kernel.so/libother.so", "fake_libccl_kernel.so",
+          "libccl_kernel.so.bak", "fake_libbase_comm_aicpu.so", "libbase_comm_aicpu.so.bak",
+          "/opt/libbase_comm_aicpu.so/"}) {
+        SCOPED_TRACE(path);
+        EXPECT_FALSE(sim::IsDeviceHcommProvider(path));
+    }
+}
 
 class AicpuMemoryTest : public testing::Test {
 protected:
@@ -296,6 +319,99 @@ TEST_F(AicpuMemoryTest, OrdinaryAllocationUsesItsOwnBackingMemory)
     Release("ordinary");
     ExpectUnmapped(ptr);
     EXPECT_EQ(static_cast<uint8_t*>(owner.get())[0], 0xDE);
+}
+
+TEST_F(AicpuMemoryTest, FixedVaNamedWindowsMapExactRanges)
+{
+    const size_t pageSize = static_cast<size_t>(::sysconf(_SC_PAGESIZE));
+    const size_t reservationSize = 2 * kDataBytes + 2 * pageSize;
+    void* reservation = ::mmap(nullptr, reservationSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    ASSERT_NE(reservation, MAP_FAILED);
+    auto* first = static_cast<uint8_t*>(reservation) + pageSize;
+    auto* second = first + kDataBytes;
+    auto* guardAfter = second + kDataBytes;
+    static_cast<uint8_t*>(reservation)[0] = 0x11;
+    guardAfter[0] = 0x33;
+    ASSERT_EQ(::munmap(first, 2 * kDataBytes), 0);
+
+    std::unique_ptr<void, decltype(&ShmClose)> firstBacking(ShmCreate("fixed_a", kPoolBytes), &ShmClose);
+    std::unique_ptr<void, decltype(&ShmClose)> secondBacking(ShmCreate("fixed_b", kPoolBytes), &ShmClose);
+    ASSERT_NE(firstBacking.get(), nullptr);
+    ASSERT_NE(secondBacking.get(), nullptr);
+
+    auto firstRequest = Request("fixed_a", kDataBytes, false);
+    firstRequest.fixedVa = reinterpret_cast<uint64_t>(first);
+    EXPECT_EQ(sim::HandlePipeCmdGetDevPtr(reinterpret_cast<uint8_t*>(&firstRequest), sizeof(firstRequest)), 0);
+    ASSERT_EQ(Receive<RspGetDevPtrPayload>(PIPE_RSP_GET_DEV_PTR).ptr, firstRequest.fixedVa);
+    std::unique_ptr<void, decltype(&ShmClose)> firstFixed(first, &ShmClose);
+    first[kDataBytes - 1] = 0x5A;
+
+    auto secondRequest = Request("fixed_b", kDataBytes, false);
+    secondRequest.fixedVa = reinterpret_cast<uint64_t>(second);
+    EXPECT_EQ(sim::HandlePipeCmdGetDevPtr(reinterpret_cast<uint8_t*>(&secondRequest), sizeof(secondRequest)), 0);
+    ASSERT_EQ(Receive<RspGetDevPtrPayload>(PIPE_RSP_GET_DEV_PTR).ptr, secondRequest.fixedVa);
+    std::unique_ptr<void, decltype(&ShmClose)> secondFixed(second, &ShmClose);
+    second[0] = 0xA5;
+
+    // 相邻窗口不得互相覆盖；普通物理块同样只能映射请求长度，不能扩张到整个 backing。
+    EXPECT_EQ(first[kDataBytes - 1], 0x5A);
+    EXPECT_EQ(static_cast<uint8_t*>(firstBacking.get())[kDataBytes - 1], 0x5A);
+    EXPECT_EQ(static_cast<uint8_t*>(firstBacking.get())[kDataBytes], 0);
+    EXPECT_EQ(static_cast<uint8_t*>(secondBacking.get())[0], 0xA5);
+    EXPECT_EQ(static_cast<uint8_t*>(reservation)[0], 0x11);
+    EXPECT_EQ(guardAfter[0], 0x33);
+
+    secondFixed.reset();
+    firstFixed.reset();
+    ExpectUnmapped(first);
+    ExpectUnmapped(second);
+    EXPECT_EQ(static_cast<uint8_t*>(reservation)[0], 0x11);
+    EXPECT_EQ(guardAfter[0], 0x33);
+    EXPECT_EQ(::munmap(reservation, reservationSize), 0);
+}
+
+TEST_F(AicpuMemoryTest, FixedVaPoolMapsOnlyRequestedRange)
+{
+    const size_t pageSize = static_cast<size_t>(::sysconf(_SC_PAGESIZE));
+    void* reservation = ::mmap(nullptr, kDataBytes + pageSize, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    ASSERT_NE(reservation, MAP_FAILED);
+    auto* fixed = static_cast<uint8_t*>(reservation);
+    ASSERT_EQ(::munmap(reservation, kDataBytes + pageSize), 0);
+
+    // 唯一名字的物理块在 check-only 下被重定向到池，因此这里故意不创建 missing_unique。
+    auto zeroSized = Request("missing_unique", kDataBytes);
+    zeroSized.size = 0;
+    zeroSized.fixedVa = reinterpret_cast<uint64_t>(fixed);
+    EXPECT_EQ(sim::HandlePipeCmdGetDevPtr(reinterpret_cast<uint8_t*>(&zeroSized), sizeof(zeroSized)), 0);
+    EXPECT_EQ(Receive<RspGetDevPtrPayload>(PIPE_RSP_GET_DEV_PTR).ptr, 0U);
+
+    auto oversized = Request("missing_unique", kPoolBytes + pageSize);
+    oversized.fixedVa = reinterpret_cast<uint64_t>(fixed);
+    EXPECT_EQ(sim::HandlePipeCmdGetDevPtr(reinterpret_cast<uint8_t*>(&oversized), sizeof(oversized)), 0);
+    EXPECT_EQ(Receive<RspGetDevPtrPayload>(PIPE_RSP_GET_DEV_PTR).ptr, 0U);
+
+    auto request = Request("missing_unique", kDataBytes);
+    request.fixedVa = reinterpret_cast<uint64_t>(fixed);
+    EXPECT_EQ(sim::HandlePipeCmdGetDevPtr(reinterpret_cast<uint8_t*>(&request), sizeof(request)), 0);
+    EXPECT_EQ(Receive<RspGetDevPtrPayload>(PIPE_RSP_GET_DEV_PTR).ptr, request.fixedVa);
+    std::unique_ptr<void, decltype(&ShmClose)> fixedOwner(fixed, &ShmClose);
+
+    fixed[0] = 0x5A;
+    fixed[kDataBytes - 1] = 0xA5;
+    EXPECT_EQ(static_cast<uint8_t*>(pool_)[0], 0x5A);
+    EXPECT_EQ(static_cast<uint8_t*>(pool_)[kDataBytes - 1], 0xA5);
+    EXPECT_EQ(ShmLock(fixed), 0);
+    EXPECT_EQ(ShmUnlock(fixed), 0);
+
+    // 请求区间后的页面必须仍可独立映射，且关闭池视图时不能被一并解除。
+    void* guard = ::mmap(
+        fixed + kDataBytes, pageSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    ASSERT_EQ(guard, fixed + kDataBytes);
+    static_cast<uint8_t*>(guard)[0] = 0x3C;
+    fixedOwner.reset();
+    EXPECT_EQ(static_cast<uint8_t*>(guard)[0], 0x3C);
+    ExpectUnmapped(fixed);
+    EXPECT_EQ(::munmap(guard, pageSize), 0);
 }
 
 TEST_F(AicpuMemoryTest, MalformedPayloadsReturnFailureWithoutRemovingExistingMapping)

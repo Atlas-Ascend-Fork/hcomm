@@ -561,7 +561,8 @@ namespace TaskGraphGeneratorV3 {
             }
         }
 
-        // 作用：收集紧跟在 async 节点之后、仍属于同一串行链的 record 节点。
+        // 只把同一队列上紧跟异步任务的 Notify Record 收入并行单元。
+        // 碰到 Runtime Event 就停止，保留它在原流中的位置和按代次建立的依赖。
         void CollectAsyncBoundRecordNodesV3(
             TaskNode* asyncNode, QueueId originalQueueId, std::set<TaskNode*>& nodes, TaskNode*& tailNode)
         {
@@ -571,7 +572,7 @@ namespace TaskGraphGeneratorV3 {
 
             tailNode = asyncNode;
             TaskNode* nextNode = GetSerialSameQueueChildV3(asyncNode, originalQueueId);
-            while (nextNode != nullptr && nextNode->GetType() == TaskType::RECORD) {
+            while (IsNotifyRecord(nextNode)) {
                 nodes.insert(nextNode);
                 tailNode = nextNode;
                 nextNode = GetSerialSameQueueChildV3(nextNode, originalQueueId);
@@ -923,7 +924,7 @@ namespace TaskGraphGeneratorV3 {
                     }
 
                     bool hasMatchingWaitNode = false;
-                    if (tailNode->GetType() == TaskType::RECORD) {
+                    if (IsNotifyRecord(tailNode)) {
                         for (TaskNode* afterNode : unit.afterNodes) {
                             if (HasNodeEdgeV3(tailNode, afterNode) && IsCcuRecordWaitPairV3(tailNode, afterNode)) {
                                 hasMatchingWaitNode = true;
@@ -938,7 +939,7 @@ namespace TaskGraphGeneratorV3 {
                         }
                     } else {
                         HCCL_VM_WARN(
-                            "Skip async parallel exit edge because the tail node is not a RECORD, "
+                            "Skip async parallel exit edge because the tail node is not a Notify Record, "
                             "tail={}",
                             tailNode->Describe());
                     }

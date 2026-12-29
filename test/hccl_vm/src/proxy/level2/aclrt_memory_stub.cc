@@ -24,10 +24,12 @@
 #include "acl/acl_base.h"
 #include "acl/acl_rt.h"
 #include "hccl_proxy_common.h"
+#include "runtime_model_stub.h"
 #include "store_sim_store_pub.h"
 #include "sim_log.h"
 #include "stat/res_stat.h"
 #include "rt_external_mem.h"
+#include "rt_external_stars.h"
 #include "store_sim_comm_pool_policy.h"
 #include "store_sim_device_memory_manager.h"
 #include "store_sim_memory_manager.h"
@@ -785,9 +787,84 @@ static uint32_t ResolveRankIdByDevice(uint64_t commId, uint32_t deviceId)
     return rankId;
 }
 
+static aclError CopyDeviceToDevice(void* dst, const void* src, size_t count, aclrtStream stream)
+{
+    auto deviceId = (uint32_t)sim::runtime::GetCurrDeviceId();
+    HcclTaskMetaData taskMetaData{};
+    taskMetaData.taskType = HccLTaskMetaType::MEM_CPY;
+    taskMetaData.profInfo = HcclTaskProfInfo(
+        ProfTaskParamType::TASK_SDMA, ProfLinkType::LINK_ONCHIP,
+        ProfTransportType::TRANSPORT_LOCAL); // hcomm LocalCopy
+    taskMetaData.deviceId = deviceId;
+    taskMetaData.commId = sim::runtime::g_cur_comm_key;
+    if (taskMetaData.commId == 0) {
+        taskMetaData.rankId = UINT32_MAX;
+    } else if (!sim::runtime::GetCommRankByDeviceId(taskMetaData.commId, deviceId, taskMetaData.rankId)) {
+        HCCL_VM_ERROR("device memcpy task has no valid communicator, deviceId={}", deviceId);
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    taskMetaData.streamId = reinterpret_cast<uint64_t>(stream);
+    taskMetaData.taskData.transMem.srcOffset = sim::GetVirPtrByDevPtr(reinterpret_cast<uint64_t>(src));
+    taskMetaData.taskData.transMem.dstOffset = sim::GetVirPtrByDevPtr(reinterpret_cast<uint64_t>(dst));
+    if (!taskMetaData.taskData.transMem.srcOffset || !taskMetaData.taskData.transMem.dstOffset) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    // 评估模式: deviceId字段承载通信域rankId; 主线保持真实deviceId供checker/runner消费
+    if (taskMetaData.commId != 0 && sim::IsEstimateMode()) {
+        taskMetaData.taskData.transMem.srcDeviceId
+            = ResolveRankIdByDevice(taskMetaData.commId, GetDeviceIdByVirAddr(src));
+        taskMetaData.taskData.transMem.dstDeviceId
+            = ResolveRankIdByDevice(taskMetaData.commId, GetDeviceIdByVirAddr(dst));
+    } else {
+        taskMetaData.taskData.transMem.srcDeviceId = GetDeviceIdByVirAddr(src);
+        taskMetaData.taskData.transMem.dstDeviceId = GetDeviceIdByVirAddr(dst);
+    }
+    taskMetaData.taskData.transMem.len = count;
+
+    uint32_t index{0};
+    auto ret = InsertTaskToCollection(&taskMetaData, &index);
+    if (ret != HcclSim::HcclVmResult::HCCL_SIM_SUCCESS) {
+        HCCL_VM_ERROR("InsertTaskToCollection fail");
+        return ACL_ERROR_INTERNAL_ERROR;
+    }
+
+    // 通信域外的 D2D 只进入 Runner 流队列，无通信任务 CID。
+    if (taskMetaData.commId == 0) {
+        return ACL_SUCCESS;
+    }
+
+    // 下发cid
+    if (taskMetaData.commId > UINT16_MAX || taskMetaData.rankId > UINT16_MAX) {
+        HCCL_VM_ERROR(
+            "device memcpy task identity exceeds task cid range, commId={}, rankId={}", taskMetaData.commId,
+            taskMetaData.rankId);
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    HcclTaskCid taskCid{};
+    taskCid.field.commId = static_cast<uint16_t>(taskMetaData.commId);
+    taskCid.field.rankId = static_cast<uint16_t>(taskMetaData.rankId);
+    taskCid.field.index = index;
+    sim::runtime::Task task{};
+    task.stream_id = taskMetaData.streamId;
+    task.cid = taskCid.value;
+    task.type = (uint8_t)HccLTaskMetaType::MEM_CPY;
+
+    task.id = 0;
+    auto inserted = sim::runtime::Db::Add<sim::runtime::Task>(task);
+    if (!inserted.ok()) {
+        return ACL_ERROR_INTERNAL_ERROR;
+    }
+    return ACL_SUCCESS;
+}
+
 aclError
 aclrtMemcpyAsync(void* dst, size_t destMax, const void* src, size_t count, aclrtMemcpyKind kind, aclrtStream stream)
 {
+    if (kind == ACL_MEMCPY_HOST_TO_BUF_TO_DEVICE) {
+        kind = ACL_MEMCPY_HOST_TO_DEVICE;
+    } else if (kind == ACL_MEMCPY_INNER_DEVICE_TO_DEVICE || kind == ACL_MEMCPY_INTER_DEVICE_TO_DEVICE) {
+        kind = ACL_MEMCPY_DEVICE_TO_DEVICE;
+    }
     if (count > destMax) {
         HCCL_VM_ERROR("memcpyAsync count({}) exceeds destMax({}), dst:{:p}", count, destMax, dst);
         return ACL_ERROR_INVALID_PARAM;
@@ -804,66 +881,23 @@ aclrtMemcpyAsync(void* dst, size_t destMax, const void* src, size_t count, aclrt
         hostPtr = dst;
         devPtr = const_cast<void*>(src);
     } else if (kind == ACL_MEMCPY_DEVICE_TO_DEVICE) {
-        if (sim::runtime::g_cur_comm_key == 0) { // 临时规避集合通信算子外的D2D内存搬运task生成
-            HCCL_VM_WARN("commId invalid, D2D task do not insert, commId={}", sim::runtime::g_cur_comm_key);
+        if (count == 0) {
             return ACL_SUCCESS;
         }
-        auto deviceId = (uint32_t)sim::runtime::GetCurrDeviceId();
-        HcclTaskMetaData taskMetaData{};
-        taskMetaData.taskType = HccLTaskMetaType::MEM_CPY;
-        taskMetaData.profInfo = HcclTaskProfInfo(
-            ProfTaskParamType::TASK_SDMA, ProfLinkType::LINK_ONCHIP,
-            ProfTransportType::TRANSPORT_LOCAL); // hcomm LocalCopy
-        taskMetaData.deviceId = deviceId;
-        taskMetaData.commId = sim::runtime::g_cur_comm_key;
-        if (!sim::runtime::GetCommRankByDeviceId(taskMetaData.commId, deviceId, taskMetaData.rankId)) {
-            HCCL_VM_ERROR("device memcpy task has no valid communicator, deviceId={}", deviceId);
-            return ACL_ERROR_INVALID_PARAM;
+        const auto id = reinterpret_cast<uint64_t>(stream);
+        if (graph::ShouldDeferTaskToModel(id)) {
+            using sim::operation::OpBinding;
+            const auto binding = sim::runtime::g_cur_comm_key == 0 ? OpBinding::None : OpBinding::Current;
+            return graph::AddTaskToModel(
+                       id,
+                       [=] {
+                           return CopyDeviceToDevice(dst, src, count, stream) == ACL_SUCCESS;
+                       },
+                       binding) ?
+                       ACL_SUCCESS :
+                       ACL_ERROR_INTERNAL_ERROR;
         }
-        taskMetaData.streamId = reinterpret_cast<uint64_t>(stream);
-        taskMetaData.taskData.transMem.srcOffset = sim::GetVirPtrByDevPtr(reinterpret_cast<uint64_t>(src));
-        taskMetaData.taskData.transMem.dstOffset = sim::GetVirPtrByDevPtr(reinterpret_cast<uint64_t>(dst));
-        // 评估模式: deviceId字段承载通信域rankId; 主线保持真实deviceId供checker/runner消费
-        if (sim::IsEstimateMode()) {
-            taskMetaData.taskData.transMem.srcDeviceId
-                = ResolveRankIdByDevice(taskMetaData.commId, GetDeviceIdByVirAddr(src));
-            taskMetaData.taskData.transMem.dstDeviceId
-                = ResolveRankIdByDevice(taskMetaData.commId, GetDeviceIdByVirAddr(dst));
-        } else {
-            taskMetaData.taskData.transMem.srcDeviceId = GetDeviceIdByVirAddr(src);
-            taskMetaData.taskData.transMem.dstDeviceId = GetDeviceIdByVirAddr(dst);
-        }
-        taskMetaData.taskData.transMem.len = count;
-
-        uint32_t index{0};
-        auto ret = InsertTaskToCollection(&taskMetaData, &index);
-        if (ret != HcclSim::HcclVmResult::HCCL_SIM_SUCCESS) {
-            HCCL_VM_ERROR("InsertTaskToCollection fail");
-            return ACL_ERROR_INTERNAL_ERROR;
-        }
-
-        // 下发cid
-        if (taskMetaData.commId > UINT16_MAX || taskMetaData.rankId > UINT16_MAX) {
-            HCCL_VM_ERROR(
-                "device memcpy task identity exceeds task cid range, commId={}, rankId={}", taskMetaData.commId,
-                taskMetaData.rankId);
-            return ACL_ERROR_INVALID_PARAM;
-        }
-        HcclTaskCid taskCid{};
-        taskCid.field.commId = static_cast<uint16_t>(taskMetaData.commId);
-        taskCid.field.rankId = static_cast<uint16_t>(taskMetaData.rankId);
-        taskCid.field.index = index;
-        sim::runtime::Task task{};
-        task.stream_id = taskMetaData.streamId;
-        task.cid = taskCid.value;
-        task.type = (uint8_t)HccLTaskMetaType::MEM_CPY;
-
-        task.id = 0;
-        auto inserted = sim::runtime::Db::Add<sim::runtime::Task>(task);
-        if (!inserted.ok()) {
-            return ACL_ERROR_INTERNAL_ERROR;
-        }
-        return ACL_SUCCESS;
+        return CopyDeviceToDevice(dst, src, count, stream);
     } else {
         HCCL_VM_INFO("src:{:p} to dst:{:p}, size:{:d} type: {:d} not support", src, dst, count, (int)kind);
         return ACL_ERROR_RT_FEATURE_NOT_SUPPORT;
@@ -915,6 +949,86 @@ aclrtMemcpyAsync(void* dst, size_t destMax, const void* src, size_t count, aclrt
     }
 
     return ACL_SUCCESS;
+}
+
+// 槽位保存在设备参数区。这里只读出一个指针，数据本身由后续 D2D 任务搬运。
+static bool ResolveCopyAddress(const void* deviceSlot, size_t count, void*& address)
+{
+    const auto ret = aclrtMemcpy(&address, sizeof(address), deviceSlot, sizeof(address), ACL_MEMCPY_DEVICE_TO_HOST);
+    if (ret != ACL_SUCCESS) {
+        return false;
+    }
+    if (address == nullptr) {
+        return false;
+    }
+
+    sim::runtime::PhyMemBlock block{};
+    uint64_t offset = 0;
+    if (!GetPhyMemBlockByVirPtr(address, offset, block)) {
+        return false;
+    }
+    if (offset > block.size) {
+        return false;
+    }
+    const auto available = block.size - offset;
+    return count <= available;
+}
+
+// GE 可经 rtGeneralCtrl 或直接调用此入口。两层的 kind 不能强转，Runtime 的 5 是设备地址槽，
+// ACL 的 5 是带中转的 H2D。普通 D2D 复用流队列和模型动作，通信域外也不能提前搬运。
+rtError_t rtMemcpyAsyncWithCfg(
+    void* dst, uint64_t destMax, const void* src, uint64_t count, rtMemcpyKind_t kind, rtStream_t stream,
+    uint32_t qosCfg)
+{
+    (void)qosCfg;
+    // Runtime 的零长度请求在检查流和地址之前返回，不会在模型中留下动作。
+    if (count == 0) {
+        return RT_ERROR_NONE;
+    }
+    if (count > destMax) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    if (kind == RT_MEMCPY_DEVICE_TO_DEVICE) {
+        return aclrtMemcpyAsync(dst, destMax, src, count, ACL_MEMCPY_DEVICE_TO_DEVICE, stream);
+    }
+    if (kind != RT_MEMCPY_ADDR_DEVICE_TO_DEVICE) {
+        return ACL_ERROR_RT_FEATURE_NOT_SUPPORT;
+    }
+    // GE 每轮执行前会更新槽位内容。建图时只保存槽位地址，重放时再解析本轮数据地址。
+    const auto copy = [srcSlot = src, dstSlot = dst, count, stream] {
+        void* source{};
+        if (!ResolveCopyAddress(srcSlot, count, source)) {
+            return false;
+        }
+        void* destination{};
+        if (!ResolveCopyAddress(dstSlot, count, destination)) {
+            return false;
+        }
+        return CopyDeviceToDevice(destination, source, count, stream) == ACL_SUCCESS;
+    };
+    // 间接拷贝仅支持建图路径。AddTaskToModel 在追加动作时一并检查流是否绑定了正在建图的模型。
+    if (!graph::AddTaskToModel(
+            reinterpret_cast<uint64_t>(stream), copy, sim::operation::OpBinding::None, /*readsDeviceSlots=*/true)) {
+        return ACL_ERROR_RT_FEATURE_NOT_SUPPORT;
+    }
+    return RT_ERROR_NONE;
+}
+
+// GE 的控制数组按 dst、destMax、src、count、kind、stream、qosCfg 排列。
+rtError_t rtGeneralCtrl(uintptr_t* ctrl, uint32_t num, uint32_t type)
+{
+    if (type != RT_GNL_CTRL_TYPE_MEMCPY_ASYNC_CFG) {
+        return ACL_ERROR_RT_FEATURE_NOT_SUPPORT;
+    }
+    if (!ctrl || num != 7) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    if (ctrl[4] != RT_MEMCPY_DEVICE_TO_DEVICE && ctrl[4] != RT_MEMCPY_ADDR_DEVICE_TO_DEVICE) {
+        return ACL_ERROR_RT_FEATURE_NOT_SUPPORT;
+    }
+    return rtMemcpyAsyncWithCfg(
+        reinterpret_cast<void*>(ctrl[0]), ctrl[1], reinterpret_cast<const void*>(ctrl[2]), ctrl[3],
+        static_cast<rtMemcpyKind_t>(ctrl[4]), reinterpret_cast<rtStream_t>(ctrl[5]), static_cast<uint32_t>(ctrl[6]));
 }
 
 aclError aclrtMemcpyAsyncWithCondition(
@@ -1256,6 +1370,7 @@ aclError aclrtMapMem(void* virPtr, size_t size, size_t offset, aclrtDrvMemHandle
         strncpy(payload.memName, phyMemRes.value->name, sizeof(payload.memName) - 1);
         payload.size = size;
         payload.fixedVa = symVa;
+        payload.useCommPool = sim::CommPoolPolicy::ShouldRedirect(phyMemRes.value->size, sim::IsCheckOnlyMode());
         uint8_t rspCmd = 0;
         uint32_t rspLen = 0;
         RspGetDevPtrPayload rspPayload{};

@@ -66,22 +66,53 @@ if [[ ${ARCHIVE_COUNT} -gt ${MAX_ARCHIVE_COUNT} ]]; then
     DELETE_COUNT=$((ARCHIVE_COUNT - MAX_ARCHIVE_COUNT))
     info_msg "Archive count (${ARCHIVE_COUNT}) exceeds limit (${MAX_ARCHIVE_COUNT}), removing ${DELETE_COUNT} oldest"
     for ((i=0; i<DELETE_COUNT; i++)); do
-        OLDEST="${ARCHIVE_DIRS[$((ARCHIVE_COUNT - 1 - i))]}"
-        warn_msg "Removing old archive: ${OLDEST}"
-        rm -rf "${OLDEST}"
+        OLDEST="${ARCHIVE_DIRS[$((ARCHIVE_COUNT - 1 - i))]%/}"
+        # 大规模场景下单份归档可达数百 GB, 同步 rm 会阻塞退出: 先移出 archive 命名空间,
+        # 再交给后台进程删除, 保证退出路径不被回收动作拖慢.
+        TRASH="${ARCHIVE_DIR}/.trash_${TIMESTAMP}_${i}"
+        if mv "${OLDEST}" "${TRASH}" 2>/dev/null; then
+            warn_msg "Removing old archive: ${OLDEST}"
+            nohup rm -rf "${TRASH}" >/dev/null 2>&1 &
+        else
+            warn_msg "Removing old archive: ${OLDEST}"
+            rm -rf "${OLDEST}"
+        fi
     done
 fi
 
+# logs 与 archive 同处安装目录(同一文件系统), 大体积的 proxy/checker 等条目用 mv 完成归档,
+# 避免 721P 等大规模场景全量 cp 在退出路径阻塞数分钟.
 if [[ -d "${LOGS_DIR}" ]]; then
-    cp -a "${LOGS_DIR}/." "${ARCHIVE_SUBDIR}/logs/"
- 	info_msg "Copied logs to ${ARCHIVE_SUBDIR}/logs/"
+    shopt -s dotglob nullglob
+    MOVE_ITEMS=()
+    for item in "${LOGS_DIR}"/*; do
+        base="${item##*/}"
+        # 只有未轮转的 hccl_vm_<pid>.log 可能在脚本返回后再次 rename, 必须保留源文件;
+        # 复制归档保证可独立分发, reflink 支持时零数据复制, 不支持时自动回退普通 cp.
+        if [[ "${base}" =~ ^hccl_vm_[0-9]+\.log$ ]]; then
+            cp -a --reflink=auto -- "${item}" "${ARCHIVE_SUBDIR}/logs/"
+        else
+            # 已轮转主日志和其他条目均可直接移动; 分批 mv 避免大量日志时逐条 fork.
+            MOVE_ITEMS+=("${item}")
+            if [[ ${#MOVE_ITEMS[@]} -eq 256 ]]; then
+                mv -- "${MOVE_ITEMS[@]}" "${ARCHIVE_SUBDIR}/logs/"
+                MOVE_ITEMS=()
+            fi
+        fi
+    done
+    if [[ ${#MOVE_ITEMS[@]} -gt 0 ]]; then
+        mv -- "${MOVE_ITEMS[@]}" "${ARCHIVE_SUBDIR}/logs/"
+    fi
+    shopt -u dotglob nullglob
+    info_msg "Archived logs to ${ARCHIVE_SUBDIR}/logs/ (kept active hccl_vm_<pid>.log in source)"
 else
     warn_msg "Logs directory not found: ${LOGS_DIR}"
 fi
 
+# data 体积很小, 且框架退出后会从 ${DATA_DIR} 拷贝留档, 因此保持复制而非移动.
 if [[ -d "${DATA_DIR}" ]]; then
-    cp -a "${DATA_DIR}/." "${ARCHIVE_SUBDIR}/data/"
- 	info_msg "Copied data to ${ARCHIVE_SUBDIR}/data/"
+    cp -aL "${DATA_DIR}/." "${ARCHIVE_SUBDIR}/data/"
+  	info_msg "Copied data to ${ARCHIVE_SUBDIR}/data/"
 else
     warn_msg "Data directory not found: ${DATA_DIR}"
 fi

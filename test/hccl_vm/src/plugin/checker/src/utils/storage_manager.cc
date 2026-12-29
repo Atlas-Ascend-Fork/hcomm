@@ -343,7 +343,7 @@ const std::map<uint64_t, MemBlock>& StorageManager::GetCurrentOpInputBuffers(Dev
     return input == device->second.end() ? empty : input->second;
 }
 
-HcclResult StorageManager::Trans2CheckerParam(sim::operation::OpDetailTab& detailTab, ::OpDetails& detail)
+HcclResult StorageManager::Trans2CheckerParam(const sim::operation::OpDetailTab& detailTab, ::OpDetails& detail)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (detailTab.streamId > std::numeric_limits<TaskGraphGeneratorV3::StreamId>::max()) {
@@ -365,7 +365,9 @@ HcclResult StorageManager::Trans2CheckerParam(sim::operation::OpDetailTab& detai
     auto vRankParams = std::move(m_checker_param.vRankParams);
     auto sendRecvPairs = std::move(m_checker_param.sendRecvPairs);
     auto batchSendRecvItems = std::move(m_checker_param.batchSendRecvItems);
-    const CheckerParam previousParam = m_checker_param;
+    const uint32_t previousRankSize = m_checker_param.rankSize;
+    const HcclDataType previousDataType = m_checker_param.dataType;
+    const uint64_t previousDataCount = m_checker_param.dataCount;
     m_checker_param = CheckerParam{};
     m_checker_param.vRankParams = std::move(vRankParams);
     m_checker_param.sendRecvPairs = std::move(sendRecvPairs);
@@ -391,8 +393,8 @@ HcclResult StorageManager::Trans2CheckerParam(sim::operation::OpDetailTab& detai
     const bool isSendRecv = curCmdType == HcclCMDType::HCCL_CMD_SEND || curCmdType == HcclCMDType::HCCL_CMD_RECEIVE;
     if (isSendRecv) {
         if (!m_checker_param.sendRecvPairs.empty()
-            && (previousParam.rankSize != detailTab.rankSize || previousParam.dataType != m_checker_param.dataType
-                || previousParam.dataCount != m_checker_param.dataCount)) {
+            && (previousRankSize != detailTab.rankSize || previousDataType != m_checker_param.dataType
+                || previousDataCount != m_checker_param.dataCount)) {
             HCCL_VM_ERROR("Inconsistent Send/Recv parameters in one op group, rankId={}", detailTab.rankId);
             return HcclResult::HCCL_E_PARA;
         }
@@ -493,7 +495,7 @@ HcclResult StorageManager::Trans2CheckerParam(sim::operation::OpDetailTab& detai
         m_checker_param.all2AllDataDes.sendCountMatrix = currentMatrix;
     }
 
-    HCCL_VM_INFO("Converted op detail to checker param, opIter={}, rankId={}", detailTab.opIter, detailTab.rankId);
+    HCCL_VM_TRACE("Converted op detail to checker param, opIter={}, rankId={}", detailTab.opIter, detailTab.rankId);
     return HcclResult::HCCL_SUCCESS;
 }
 
@@ -1223,4 +1225,11 @@ HcclVmInstrData StorageManager::GetHvmInstrData() const { return m_instrData; }
 
 /** 返回已解码 task 元数据的只读引用；避免每次 Translate 全量拷贝。 */
 const HcclVmTaskMetaData& StorageManager::GetHvmTaskMetaData() const { return m_taskMeataData; }
+
+void StorageManager::ReleaseTaskMetaData()
+{
+    // swap 空 vector：释放底层数组（clear 只析构元素、保留 capacity，无法降 RSS）。
+    std::vector<HcclTaskMetaData> empty;
+    m_taskMeataData.task_meta.swap(empty);
+}
 } // namespace HcclSim

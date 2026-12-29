@@ -541,8 +541,9 @@ class SimConfig:
         """返回按 jetty 数折算 bw_profile_set 后的 config 副本 (其余字段共享)。
 
         jetty_num 为折算用实际并行 jetty 数 (db 入口由 resolve_group_jetty_num
-        解析: 任务 jettyId 命中 > RaJetty > CcuChannelTab, env 落库值
-        OpDetailTab.ubMultiChannelNum 仅旧库兜底; 无 db 入口显式指定):
+        解析: 任务 jettyId 命中 > CCU 图搬运命中 > RaJetty > CcuChannelTab,
+        env 落库值 OpDetailTab.ubMultiChannelNum 仅旧库兜底, 现代 db 绝不
+        回退 env; 无 db 入口显式指定):
         >1 时 multi_port_utilization_low 各档利用率抬升
         (jetty_num - 1) × jetty_utilization_step (见 bandwidth_profile)。
         未配置 bw_profile_set (利用率恒 1.0) 或 jetty_num <= 1 时原样返回 self。

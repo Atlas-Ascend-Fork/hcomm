@@ -33,6 +33,7 @@ public:
 
     // ── 计数型资源：申请（Add 后 Check，越界回滚返回 false）/ 释放（带 underflow 保护）──
     bool TryAcquireStream(uint64_t deviceKey);
+    bool GetAvailableStreams(uint64_t deviceKey, uint32_t& available);
     void ReleaseStream(uint64_t deviceKey);
     // 仅持有资源句柄（DB 行主键）时的释放：内部反查所属 deviceKey 后回减，
     // 把"查表定位设备"的样板收敛在本类，stub 只需一行调用。

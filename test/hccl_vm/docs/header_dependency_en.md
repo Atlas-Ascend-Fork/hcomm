@@ -277,22 +277,11 @@ The tool depends on the AscendC programming interface provided by the CANN packa
 
 ## 6. AICPU Dependencies (AICPU Mode Only)
 
-This section describes the dependencies when the tool simulates host-device interaction in AICPU mode. This mode is implemented through the `ExecuteAicpuKernel` function in `src/device_arm/hccl_kernel_executor.cc`, which simulates the AICPU kernel dispatch to the device-side execution process. It involves serialization and address translation of multiple data structures.
+This section describes the dependencies when the tool simulates host-device interaction in AICPU mode. This mode is implemented through the `ExecuteAicpuKernel` function in `src/device_arm/common/sim_aicpu_pipe_handler.cc`, which simulates the AICPU kernel dispatch to the device-side execution process, with kernel args passed through as is.
 
 ### 6.1 AICPU Interaction Data Structures
 
-The tool has local backups of the following data structures in `src/device_arm/common/aicpu_args_stub.h` to remove the strong dependency on the HCOMM runtime library:
-
-| Data Structure | Purpose | Corresponding Kernel Function |
-|---------|------|-----------------|
-| `CommAicpuParam` | Communicator initialization parameters (hcomId, device ID, H2D/D2H transfer parameters) | `RunAicpuIndOpCommInit` |
-| `HDCommunicateParams` | H2D/D2H control transfer parameters (deviceAddr, readCacheAddr) | Referenced by `CommAicpuParam` |
-| `ThreadMgrAicpuParam` | Thread management parameters (threadNum, serialized threadParam array, deviceHandle) | `RunAicpuIndOpThreadInit`, `RunAicpuThreadSupplementNotify` |
-| `AicpuTsThread` | AICPU thread information (streamType, notifyLoadType, devId) | Referenced by `ThreadMgrAicpuParam` |
-| `InitTask` | Channel initialization task (context pointer, isCustom flag) | `RunAicpuIndOpChannelInitV2` |
-| `HcclChannelUrmaRes` | Channel URMA resource description (channelList, uniqueIdAddr, remoteRankList) | `RunAicpuIndOpChannelInitV2` |
-| `UniqueIdV2Header` | UniqueId V2 header (type, notifyNum, bufferNum, connNum) | Channel link establishment serialized data parsing |
-| `ConnUniqueBlock` | Connection unique block (flexible array, contains `ConnUniqueIds`) | Channel link establishment serialized data parsing |
+The tool no longer keeps local mirror backups of the AICPU kernel parameter structures (the original `src/device_arm/common/aicpu_args_stub.h` has been deleted): the device process is already launched during `aclrtSetDevice`, and the addresses returned by subsequent `aclrtMalloc` calls are device-accessible addresses. Kernel args are passed through from the host to the device side as is for execution, and the tool neither parses nor rewrites the parameter content. Therefore, the tool has no compile-time dependency on the HCOMM parameter structure layout.
 
 ### 6.2 OpParam Data Structure (External Dependency)
 

@@ -10,11 +10,22 @@
 
 #include "sim_kernel_lib_mgr.h"
 #include <dlfcn.h>
+#include <cstring>
 #include "sim_log.h"
 #include "sim_common_defs.h"
 #include "sim_common_api.h"
 
 namespace sim {
+
+bool IsDeviceHcommProvider(const char* libraryPath)
+{
+    if (libraryPath == nullptr) {
+        return false;
+    }
+    const char* separator = std::strrchr(libraryPath, '/');
+    const char* fileName = separator == nullptr ? libraryPath : separator + 1;
+    return std::strcmp(fileName, "libccl_kernel.so") == 0 || std::strcmp(fileName, "libbase_comm_aicpu.so") == 0;
+}
 
 KernelLibManager::KernelLibManager() { LoadBaseLibs(); }
 
@@ -35,6 +46,21 @@ void* KernelLibManager::LoadKernelSo(const std::string& libName)
     if (!handle) {
         HCCL_VM_ERROR("dlopen({}) failed:{}", libName, dlerror());
         return nullptr;
+    }
+
+    if (libName.find("libcann_hixl_kernel.so") != std::string::npos) {
+        for (const char* symbol : {"HcommBatchTransferOnThread", "HcommReadOnThread", "HcommChannelFenceOnThread"}) {
+            void* address = dlsym(handle, symbol);
+            Dl_info provider{};
+            if (address == nullptr || dladdr(address, &provider) == 0 || !IsDeviceHcommProvider(provider.dli_fname)) {
+                HCCL_VM_ERROR(
+                    "HiXL requires real Device HCOMM symbol: {}, library={}", symbol,
+                    provider.dli_fname == nullptr ? "<unresolved>" : provider.dli_fname);
+                dlclose(handle);
+                return nullptr;
+            }
+            HCCL_VM_INFO("HiXL real Device HCOMM: symbol={} library={}", symbol, provider.dli_fname);
+        }
     }
 
     m_soHandles[libName] = handle;

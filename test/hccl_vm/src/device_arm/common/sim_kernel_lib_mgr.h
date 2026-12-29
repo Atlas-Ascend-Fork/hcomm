@@ -21,6 +21,9 @@ using KernelFn = uint32_t (*)(void*);
 
 namespace sim {
 
+// 仅接受真实 Device HCOMM 库的完整文件名，兼容 CANN 拆分前后的布局。
+bool IsDeviceHcommProvider(const char* libraryPath);
+
 class KernelLibManager {
 public:
     static KernelLibManager& GetInstance();

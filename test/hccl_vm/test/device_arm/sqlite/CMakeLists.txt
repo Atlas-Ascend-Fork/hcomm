@@ -55,18 +55,15 @@ target_compile_options(test_hccl_device_pub PRIVATE
     -DCANN_VERSION_NUM=90000000
 )
 
-# 3. CommInit 入口检查专项：受控 kernel .so（记录调用计数与收到的 deviceAddr；
+# 3. 线程类内核参数透传专项：受控 kernel .so（记录调用计数与收到的 args；
 # 桩源文件留在 test/device_arm/ 根，仅本目录目标引用）
 add_library(test_kern_comminit SHARED ${CMAKE_SOURCE_DIR}/test/device_arm/test_kern_comminit.cc)
 set_target_properties(test_kern_comminit PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
 )
-target_include_directories(test_kern_comminit PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/device_arm/common
-)
 
-# test_sim_aicpu_comminit：必需地址映射失败 kernel 不被调用 / 可选块保留 /
-# is_dev_access 直通（消费合同已与冻结 HCOMM 48b54e99 逐字段核对）
+# test_sim_aicpu_comminit：线程类内核 args 原样透传（device 进程先于内存
+# 分配拉起，地址即 device 可访问地址，handler 不做换算）
 add_executable(test_sim_aicpu_comminit sim_aicpu_comminit_test.cc)
 target_sources(test_sim_aicpu_comminit PRIVATE
     ${CMAKE_SOURCE_DIR}/src/device_arm/common/sim_aicpu_pipe_handler.cc

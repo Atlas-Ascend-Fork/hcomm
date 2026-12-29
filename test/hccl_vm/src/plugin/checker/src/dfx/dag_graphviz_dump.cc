@@ -373,10 +373,6 @@ namespace {
                 return "MODEL_EXEC_START";
             case TaskType::MODEL_EXEC_START_SUB:
                 return "MODEL_EXEC_START_SUB";
-            case TaskType::MODEL_EXEC_END_SUB:
-                return "MODEL_EXEC_END_SUB";
-            case TaskType::MODEL_EXEC_END:
-                return "MODEL_EXEC_END";
             default:
                 return "INVALID";
         }
@@ -505,6 +501,11 @@ namespace {
     {
         if (node == nullptr) {
             return false;
+        }
+        if (const auto* event = AsTaskEvent(node)) {
+            os << "\nEvent pid=" << event->GetPid() << ", eventId=" << event->GetEventId()
+               << ", recordSeq=" << event->GetRecordSeq();
+            return true;
         }
 
         switch (node->GetType()) {
@@ -680,9 +681,7 @@ namespace {
                 break;
             }
             case TaskType::MODEL_EXEC_START:
-            case TaskType::MODEL_EXEC_START_SUB:
-            case TaskType::MODEL_EXEC_END_SUB:
-            case TaskType::MODEL_EXEC_END: {
+            case TaskType::MODEL_EXEC_START_SUB: {
                 const auto* modelExec = dynamic_cast<const TaskModelExec*>(node);
                 if (modelExec == nullptr) {
                     return false;
@@ -791,12 +790,6 @@ namespace {
             return lhs.first < rhs.first;
         }
         return lhs.second < rhs.second;
-    }
-
-    bool IsNotifyEdge(const V3TaskNode* srcNode, const V3TaskNode* dstNode)
-    {
-        return srcNode != nullptr && dstNode != nullptr && srcNode->GetType() == TaskType::RECORD
-               && dstNode->GetType() == TaskType::WAIT;
     }
 
     FormalGraphLayout BuildFormalGraphLayout(const std::vector<const V3TaskNode*>& nodes)

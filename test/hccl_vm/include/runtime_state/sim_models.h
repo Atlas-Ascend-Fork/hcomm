@@ -403,13 +403,32 @@ typedef struct {
     uint64_t notify_id; // FK
 } NotifyWaitTask;
 
+enum EventLifecycle : uint8_t {
+    EVENT_ACTIVE = 0,
+    EVENT_DESTROYED = 1,
+};
+
 typedef struct {
     uint64_t id;            // PK
     uint64_t create_ctx_id; // FK
+    uint64_t device_id{0};  // Event 硬件资源所属 Device，创建时固化，后续校验与索引使用
     uint64_t event_flag;
     uint64_t device_res_seq;
     uint64_t created_time;
     uint8_t status;
+    // Event 1:1 复用 Event 对象承载多代 Record。recordSeq 只标识代次；执行状态由
+    // Runner 的 Record 状态和 OpTask.isDone 承载，不引入任务 ID 路由或额外执行状态。
+    uint64_t latest_record_seq{0};
+    uint64_t latest_completed_record_seq{0};
+    // Wait 计数由 Proxy 提交、Runner 完成分别更新，QueryEventWaitStatus 不再遍历任务表。
+    uint64_t wait_count{0};
+    uint64_t completed_wait_count{0};
+    // lifecycle 仅表示公开句柄是否有效。Destroy 后禁止新的用户操作，已入队的 Record/Wait
+    // 仍由 Runner 更新完成进度。保留历史行供定位，mock-comm/reset 时与内存表一起清空。
+    uint8_t lifecycle{EVENT_ACTIVE};
+    // aclrtCreateEventWithFlag 创建的纯 ACL_EVENT_SYNC 事件在 eager 流上可等待的最早 Record 代次。
+    // 0 表示仅允许等待已提交的 Record。
+    uint64_t min_wait_record_seq{0};
 } Event;
 
 typedef struct {
@@ -645,6 +664,10 @@ typedef struct {
     uint64_t tpn;
     uint64_t speed;
     uint8_t status;
+    uint8_t protocol; // TP query selection: A5 UB CTP=4, UBOE=7, RTP=9; zero means unqueried.
+    uint64_t local_endpoint_id;
+    uint64_t remote_endpoint_id;
+    uint16_t sl_bitmap;
 } RaTp;
 
 typedef struct {
@@ -687,6 +710,10 @@ typedef struct {
     uint64_t peer_jetty_handle;
     uint64_t peer_endpoint_id; // 本jetty所在channel的对端EndPoint id(FK EndPoint.id)
     uint64_t pid;
+    // Reverse import associates this jetty with its owner's TP and the importing peer's TP.
+    uint64_t local_tp_handle;
+    uint64_t peer_tp_handle;
+    uint64_t tp_import_ctx;
 } RaJetty;
 
 typedef struct {

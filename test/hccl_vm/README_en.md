@@ -406,7 +406,7 @@ export HCOMM_CODE_HOME=/home/workspace/hcomm
 | `HCCL_VM_RES_STAT_DUMP` | Enables writing hijack-layer resource statistics to disk. When set, the business process exports the per-device resource counts (memory, Jetty, QP, Notify, AIV core, and so on) as CSV files during finalize. The files are output to `data/stat/<podId>_<serverId>_<boardId>_<device ID>_res_<timestamp>.csv` in the installation directory (`boardId` is the board sequence number in the 4-layer POD topology and is always `0` in server form). Not exported when unset (default). | `export HCCL_VM_RES_STAT_DUMP=1` |
 | `HCCL_VM_QEMU_PATH` | Effective on x86_64 hosts (AICPU runtime): non-empty absolute path to an external QEMU binary (the target must be an executable regular file; symlinks pointing to a regular file are allowed). If unset or invalid, the tool automatically falls back to searching PATH for `qemu-aarch64-static` and prints a WARN (including the actual binary and version); the AICPU runtime environment fails to start only if none can be found on the machine. For deployment steps, see [2.3 AICPU Runtime Environment Installation](#23-aicpu-runtime-environment-installation) | `export HCCL_VM_QEMU_PATH=/opt/qemu-10.2.4/bin/qemu-aarch64-static` |
 | `HCCL_VM_QEMU_TB_SIZE` | Effective on x86_64 hosts (AICPU runtime): QEMU translation code cache (MiB). If unset, the default is `16`; `0` explicitly passes `-tb-size 0` and the QEMU default policy applies (it does not disable the cache). Only decimal digit strings parsable to uint32_t are accepted; invalid values trigger a warning and fall back to the default 16. When the value points to an old QEMU version that does not support `-tb-size`, the option is not passed and a warning about potentially excessive memory usage is printed. | `export HCCL_VM_QEMU_TB_SIZE=16` |
-| `HCCL_UB_MULTI_CHANNEL_NUM` | HCCL-side environment variable read by the proxy stub (same semantics as the `HCCL_CONFIG_TYPE_UB_MULTI_CHANNEL_NUM` query item of `HcclConfigGetInfo`): number of jetties running in parallel on one channel. It is stored to the database with each operator as `opDetails.ubMultiChannelNum`, and the lightweight performance simulation plugin of `@estimate` uses it to convert port bandwidth utilization (each bucket of `multi_port_utilization_low` does `+= (n-1)×jetty_utilization_step`, capped at 1.0; see section 7.2 of `docs/light_performance/simulator_design.md`). If unset, invalid, or `0`, it falls back to `1` (multi-jetty disabled; the original utilization table is used directly). **NOTE**: This value is only the business configuration intent. The jetty count used for conversion is determined first by the **actual value in the db after the proxy runs**: the primary data source is the number of distinct jettyId hits aggregated by eid from the network-task meta (first-hand evidence of the actual flow, independent of the chip); the number of mode=3 jetties aggregated by eid from the `RaJetty` table of `hccl_sim.db` (without filtering by `peer_jetty_handle`) and `CcuChannelTab.jettyNum` in CCU mode serve as fallbacks. The value stored from this environment variable is only a fallback when the database is old (without `hccl_sim.db`, the table, or the column) or the operator has no network tasks. If multi-jetty is configured but the actual value is still single-jetty, the actual value 1 is used for conversion and `[JETTY][WARN]` is printed; when no multi-jetty evidence is found in a modern database, the conversion is also based on the single jetty and a warning is printed, instead of silently falling back to the environment variable value. | `export HCCL_UB_MULTI_CHANNEL_NUM=8` |
+| `HCCL_UB_MULTI_CHANNEL_NUM` | HCCL-side environment variable read by the proxy stub (same semantics as the `HCCL_CONFIG_TYPE_UB_MULTI_CHANNEL_NUM` query item of `HcclConfigGetInfo`): number of jetties running in parallel on one channel. It is stored to the database with each operator as `opDetails.ubMultiChannelNum`, and the lightweight performance simulation plugin of `@estimate` uses it to convert port bandwidth utilization (each bucket of `multi_port_utilization_low` does `+= (n-1)×jetty_utilization_step`, capped at 1.0; see section 7.2 of `docs/light_performance/simulator_design.md`). If unset, invalid, or `0`, it falls back to `1` (multi-jetty disabled; the original utilization table is used directly). **NOTE**: This value is only the business configuration intent. The jetty count used for conversion is determined first by the **actual value in the db after the proxy runs**: the primary data source is the number of distinct jettyId hits aggregated by eid from the network-task meta (AICPU; first-hand evidence of the actual flow, independent of the chip) and the hits of CCU graph-mode data transfer tasks (in CCU mode, the SQE is a CCU_GRAPH placeholder and the meta contains no jetty/eid, so the value is taken from the jetty list of the `CcuChannelTab` channel associated with the eid pair of the graph-mode data transfer); the number of mode=3 jetties aggregated by eid from the `RaJetty` table of `hccl_sim.db` (without filtering by `peer_jetty_handle`) and `CcuChannelTab.jettyNum` in CCU mode serve as fallbacks. The value stored from this environment variable is only a fallback when the database is old (without `hccl_sim.db`, the table, or the column, and without CCU channel data). **A modern database never falls back to the environment variable**: if multi-jetty is configured but the actual value is still single-jetty, the actual value 1 is used for conversion and `[JETTY][WARN]` is printed; when no multi-jetty evidence is found, the conversion is also based on the single jetty and a warning is printed (fail-closed; the tool no longer silently falls back to the environment variable, which would make the result overly optimistic). | `export HCCL_UB_MULTI_CHANNEL_NUM=8` |
 | `HCCL_VM_LOG_MODE` | Sets the simulator log type: (1) stub (default): the simulator spdlog controls the log level and disk output; (2) cann: reuses the CANN log module, and the log level and disk output are fully controlled by the CANN logging capability. | `export HCCL_VM_LOG_MODE=cann`
 | `HCCL_VM_LOG_LEVEL` | Sets the log level of the simulator itself (overriding console_level/file_level in the yaml configuration `config/log_config.yaml`). Only numeric values `0` to `6` are supported, corresponding to trace/debug/info/warn/error/critical/off in order; if unset, the default settings in log_config.yaml are used (the current default value is 2, info level); invalid values (including string levels) trigger a WARN and fall back to the yaml configuration. | `export HCCL_VM_LOG_LEVEL=2`
 
@@ -1346,7 +1346,7 @@ In estimate mode, execution is performed by a single card (rank0), and the peer 
 2. **Business cases must be started with a single process (`-np 1`)**: estimate mode constructs only the rank0 execution path. Regardless of the cluster topology scale, the mpirun command must specify `-np 1`, and the other parameters and usage remain unchanged.
 
    ```bash
-   mpirun --allow-run-as-root --oversubscribe -np 1 ${ASCEND_HOME_PATH}/tools/hccl_test/bin/reduce_scatter_test -b 64 -e 64 -d int32 -o sum -w 0 -n 1 -c 1 > log.txt
+   mpirun --allow-run-as-root --oversubscribe -np 1 ${ASCEND_HOME_PATH}/tools/hccl_test/bin/reduce_scatter_test -b 64 -e 64 -d int32 -o sum -w 0 -n 1 -c 0 > log.txt
    ```
 
 Other limitations:
@@ -1422,3 +1422,39 @@ The following lists the third-party open-source software required to compile thi
 
 **Document version**: v1.4.
 **Last updated**: 2026-11-12.
+
+## HiXL UB_CTP D2D Verification
+
+HCCL-VM supports `D2rD` write and `rD2D` read between two Devices on Ascend950. This verification uses the real HiXL benchmark, the real Host/Device HCOMM, and the HiXL ARM kernel, and does not load the Level 1 Proxy. The Level 2 Proxy captures southbound tasks. The Runner moves data through shared memory and compares the content. The Checker checks the actual CTP protocol, Device memory, the complete business scope, the final execution state, and completion synchronization. This is functional verification and is not used to measure hardware link performance. This increment supports only UB_CTP D2D and does not add HiXL Host buffer, RoCE, UBOE, or UB_RTP scenarios.
+
+Load the CANN environment, prepare HCOMM/HCCL source code compatible with it, and then build the HCCL-VM Host/ARM AICPU:
+
+```bash
+source /path/to/cann/set_env.sh
+export HCOMM_CODE_HOME=/path/to/hcomm
+export HCCL_CODE_HOME=/path/to/hccl
+bash build.sh --full --package-path "$ASCEND_HOME_PATH" \
+  --hcomm-path "$HCOMM_CODE_HOME" --hccl-path "$HCCL_CODE_HOME" --cmake-arg -DBUILD_AIV=OFF
+```
+
+Run `bash build.sh --examples` in the HiXL repository to generate the benchmark, the ARM kernel, and the matching JSON file. Place `build/device_build/src/ops/hixl_kernel/libcann_hixl_kernel.so` in `hccl_vm_install/lib/aarch64/` of HCCL-VM, and deploy the matching `libcann_hixl_kernel.json` to `$ASCEND_HOME_PATH/opp/built-in/op_impl/aicpu/config/`. The preceding HCCL-VM build process deploys the real HCOMM/HCCL AICPU packages. On an x86_64 host, you also need to prepare `qemu-aarch64-static` and set `HCCL_VM_QEMU_PATH` to its path.
+
+```bash
+benchmark=/path/to/hixl/build/benchmarks/comm_benchmark/hixl_comm_bench
+cd hccl_vm_install/bin
+./hccl-vm run-hixl ascend950_cluster_32_server_normal \
+  --level 2 --topo-meta 112 --validate-tasks \
+  ../script/run_hixl_smoke.sh --keep-logs "$benchmark"
+```
+
+`112` uses two cards on the same server. The script fixes `--transport=ub` and Device memory on both ends, runs write first, and then runs read in a new process. The read operation verifies the target data of the current round instead of reading back the data written in the previous round. The script explicitly enables `--data_verify=true` on both ends and enables INFO output for the benchmark child processes so that you can check the protocol selection.
+
+A successful run requires the process exit code to be 0 and the following messages to appear at the same time:
+
+```text
+HiXL HCCL-VM smoke passed (UB_CTP D2D write/read).
+HCOMM Checker PASS, level=2
+PASS HCOMM Runner/Checker task validation
+```
+
+`--keep-logs` outputs the log directories of the target and the initiator. The output of the read operation must also contain `consistency=pass`. This feature changes the task metadata layout, so rebuild the Host and Device components together and do not mix them with old components or an old session database.

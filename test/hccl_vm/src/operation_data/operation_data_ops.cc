@@ -706,10 +706,10 @@ int QueryOpDetailIdentity(uint32_t opDetailId, uint64_t& commId, uint32_t& rankI
     if (!found.ok() || !found.value.has_value()) {
         if (!found.ok()) {
             HCCL_VM_ERROR(
-                "QueryOpDetailIdentity storage error, opDetailId={}, code={}, diagnostic={}", opDetailId,
-                static_cast<int>(found.code), found.diagnostic);
+                "storage error, opDetailId={}, code={}, diagnostic={}", opDetailId, static_cast<int>(found.code),
+                found.diagnostic);
         } else {
-            HCCL_VM_ERROR("QueryOpDetailIdentity not found, opDetailId={}", opDetailId);
+            HCCL_VM_ERROR("not found, opDetailId={}", opDetailId);
         }
         return -1;
     }
@@ -1204,9 +1204,56 @@ int QueryHalfRTTAll(std::vector<HalfRTTTab>& out)
 
 // ==== Dynamic Task 分区 ====
 
-int InsertOpTask(OpTaskTab& rec, bool isDevice)
+int InsertModelExecStart(uint64_t device, uint64_t trigger, uint64_t model, uint64_t endStream)
 {
-    rec.opDetailId = CurrOpDetailId();
+    // QQTest 每个设备由一个进程提交。不同设备可以使用相同序号，配对时还要核对设备、模型和两端的流。
+    static std::atomic<uint32_t> nextExecSeq{1};
+    const auto seq = nextExecSeq.fetch_add(1, std::memory_order_relaxed);
+    const auto submit = [&](uint64_t stream, uint64_t peer, uint8_t role) {
+        HcclTaskMetaData meta;
+        meta.taskType = HccLTaskMetaType::MODEL_EXEC;
+        meta.deviceId = device;
+        meta.streamId = stream;
+        meta.taskData.modelExec = {seq, role, model, peer};
+
+        OpTaskTab row{};
+        row.deviceId = device;
+        row.streamId = stream;
+        row.taskType = static_cast<uint32_t>(meta.taskType);
+        row.optaskMeta.resize(sizeof(meta));
+        std::memcpy(row.optaskMeta.data(), &meta, sizeof(meta));
+        return InsertOpTask(row, false, OpBinding::None);
+    };
+    const int ret = submit(trigger, endStream, ModelExecTask::START);
+    return ret == 0 ? submit(endStream, trigger, ModelExecTask::START_SUB) : ret;
+}
+
+int QueryModelExecEventNotifyTasksWithoutOp(uint32_t pid, std::vector<OpTaskTab>& tasks)
+{
+    // 同一 PID 表内的行 ID 反映下发顺序。已归属算子的任务由 OpDetail 路径加载，避免重复。
+    // 这里只取 MODEL_EXEC、Event Record/Wait 和 Notify Record/Wait，不要求任务已经执行完成。
+    // 排除框架搬运和 Host 同步，前者由 Runner 执行，后者沿用单独的 SYNC_STREAM 归属规则。
+    // 设备是否有模型启动记录、commId 是否为 0，由大图 AppendRuntimeSyncTasks 进一步筛选。
+    static const std::vector<uint32_t> types{
+        static_cast<uint32_t>(HccLTaskMetaType::MODEL_EXEC), static_cast<uint32_t>(HccLTaskMetaType::EVENT_RECORD),
+        static_cast<uint32_t>(HccLTaskMetaType::EVENT_WAIT), static_cast<uint32_t>(HccLTaskMetaType::NOTIFY_RECORD),
+        static_cast<uint32_t>(HccLTaskMetaType::NOTIFY_WAIT)};
+    auto rows = HcclSim::Storage::Select<OpTaskTab>(
+        TableScope::Process(pid),
+        HcclSim::Storage::And(
+            HcclSim::Storage::Eq(&OpTaskTab::opDetailId, uint32_t{0}),
+            HcclSim::Storage::In(&OpTaskTab::taskType, types)),
+        HcclSim::Storage::OrderBy(&OpTaskTab::id, HcclSim::Storage::SortDirection::ASC));
+    if (!rows.ok()) {
+        return FailWith("query MODEL_EXEC, Event and Notify tasks without opDetailId", rows.diagnostic);
+    }
+    tasks = std::move(*rows.value);
+    return 0;
+}
+
+int InsertOpTask(OpTaskTab& rec, bool isDevice, OpBinding binding)
+{
+    rec.opDetailId = binding == OpBinding::Current ? CurrOpDetailId() : 0;
     // host进程使用pid，AICPU模式的device进程使用ppid(即host进程的pid)
     const uint64_t tabPid = isDevice ? static_cast<uint64_t>(getppid()) : static_cast<uint64_t>(getpid());
     // 迁移前语义：pid 随任务行持久化，runner 完成任务时按 task.pid 解析进程 scope 表刷新 isDone。
@@ -1322,7 +1369,7 @@ int QueryOpTaskCompletionByStreamId(uint64_t streamId, uint64_t& total, uint64_t
     const uint64_t tabPid = static_cast<uint64_t>(getpid());
     auto counted = HcclSim::Storage::CountMatches<OpTaskTab>(
         TableScope::Process(tabPid), HcclSim::Storage::Eq(&OpTaskTab::streamId, streamId),
-        HcclSim::Storage::Ne(&OpTaskTab::isDone, false));
+        HcclSim::Storage::Ne(&OpTaskTab::isDone, static_cast<uint8_t>(OpTaskStatus::PENDING)));
     if (!counted.ok() || !counted.value.has_value()) {
         HCCL_VM_ERROR("Query OpTask completion by streamId failed, streamId={}", streamId);
         return -1;
@@ -1337,11 +1384,11 @@ int QueryPendingOpTaskCountDev(uint64_t& total, uint64_t& pending)
     // device 屏障真等（方案二穿刺）：device 进程内任务行按 InsertOpTask(isDevice=true)
     // 的约定落在 ppid（host 进程 pid）作用域表；此处必须同样按 ppid 解析，否则会误查
     // device 自身 pid 的空表导致 pending 恒为 0（屏障假通过）。聚合在数据库端完成，
-    // match=isDone==false 直接得到未完成任务数，不加载 optaskMeta BLOB。
+    // 仅 PENDING 仍需回放；SUCCESS/FAILED 都是终态，不加载 optaskMeta BLOB。
     const uint64_t tabPid = static_cast<uint64_t>(getppid());
     auto counted = HcclSim::Storage::CountMatches<OpTaskTab>(
         TableScope::Process(tabPid), HcclSim::Storage::All<OpTaskTab>(),
-        HcclSim::Storage::Eq(&OpTaskTab::isDone, false));
+        HcclSim::Storage::Eq(&OpTaskTab::isDone, static_cast<uint8_t>(OpTaskStatus::PENDING)));
     if (!counted.ok() || !counted.value.has_value()) {
         HCCL_VM_ERROR("Query pending OpTask count (dev scope) failed, tabPid={}", tabPid);
         return -1;
@@ -1359,7 +1406,7 @@ int QueryPendingOpTaskCountByStreamDev(uint64_t streamId, uint64_t& total, uint6
     const uint64_t tabPid = static_cast<uint64_t>(getppid());
     auto counted = HcclSim::Storage::CountMatches<OpTaskTab>(
         TableScope::Process(tabPid), HcclSim::Storage::Eq(&OpTaskTab::streamId, streamId),
-        HcclSim::Storage::Eq(&OpTaskTab::isDone, false));
+        HcclSim::Storage::Eq(&OpTaskTab::isDone, static_cast<uint8_t>(OpTaskStatus::PENDING)));
     if (!counted.ok() || !counted.value.has_value()) {
         HCCL_VM_ERROR(
             "Query pending OpTask count by stream (dev scope) failed, tabPid={}, streamId={}", tabPid, streamId);
@@ -1370,12 +1417,12 @@ int QueryPendingOpTaskCountByStreamDev(uint64_t streamId, uint64_t& total, uint6
     return 0;
 }
 
-int FinishOpTask(const OpTaskTab& task)
+int FinishOpTask(const OpTaskTab& task, uint8_t status)
 {
     // 迁移前语义：UPDATE opTask_P_<task.pid> SET isDone = 1 WHERE id = task.id。
     auto updated = HcclSim::Storage::Update<OpTaskTab>(
         TableScope::Process(task.pid), HcclSim::Storage::Eq(&OpTaskTab::id, task.id),
-        HcclSim::Storage::Set(&OpTaskTab::isDone, true));
+        HcclSim::Storage::Set(&OpTaskTab::isDone, status));
     if (!updated.ok()) {
         HCCL_VM_ERROR("Update OpTask isDone failed, taskId={}, pid={}", task.id, task.pid);
         return -1;
@@ -1439,7 +1486,8 @@ int QueryAllOpTasks(std::vector<OpTaskTab>& tasks, bool filterDone)
     }
     // 一轮只构造一次条件（各窗口共用同一 const 引用）
     const HcclSim::Storage::Condition<OpTaskTab> where
-        = filterDone ? HcclSim::Storage::Eq(&OpTaskTab::isDone, false) : HcclSim::Storage::All<OpTaskTab>();
+        = filterDone ? HcclSim::Storage::Eq(&OpTaskTab::isDone, static_cast<uint8_t>(OpTaskStatus::PENDING)) :
+                       HcclSim::Storage::All<OpTaskTab>();
     constexpr std::size_t kScopeWindow = 64; // 批量窗口（同表多作用域）
     for (std::size_t first = 0; first < scopes.size(); first += kScopeWindow) {
         const std::size_t count = std::min(kScopeWindow, scopes.size() - first);

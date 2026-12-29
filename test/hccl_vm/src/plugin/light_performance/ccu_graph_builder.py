@@ -122,7 +122,7 @@ from typing import Optional
 from .db_reader import DevType
 from .register_model import CcuRegisterModel
 from .simulator.dependency_graph import DependencyGraph
-from .simulator.task_model import INVALID, Task, TaskType
+from .simulator.task_model import INVALID, Task, TaskType, TRANSFER_TYPES
 
 logger = logging.getLogger(__name__)
 
@@ -2222,6 +2222,19 @@ def expand_ccu_graph(device_id: int, dev_type: int, placeholders: list,
         # 合并 loop 特征链消解 (6.5.1 节): 骨架/单元切分前删除折叠握手
         # 产生的伪串行屏障, 后续单元 fork 自然重接前一骨架节点
         stats.pipeline_chains_broken += _break_pipeline_chains(ctx, dep)
+        # 跨端口组查表分组: 各上下文内按 (对端 rank, 方向) 发射序号配对, 第 k 次发往同一对端的同向传输跨 die 共享 group id (对端未解析不分组)
+        peer_seq: dict = {}
+        for nid in ctx.nodes:
+            t = dep.get_task(nid)
+            if t.task_type not in TRANSFER_TYPES:
+                continue
+            peer = t.dst_rank if t.is_write else t.src_rank
+            if peer == INVALID:
+                continue
+            key = (peer, bool(t.is_write))
+            seq = peer_seq.get(key, 0)
+            peer_seq[key] = seq + 1
+            t.util_group_id = f"ug_{peer}_{int(key[1])}_{seq}"
         # 骨架/异步单元切分 (7.4 节): 单元 = 数据任务 + 紧随的
         # NOTIFY_RECORD 链; 其余节点 (wt / 游离 set / 远端同步节点) 留在
         # 队列串行链。单元 fork 父为前一骨架节点; 骨架前的单元 (无骨架

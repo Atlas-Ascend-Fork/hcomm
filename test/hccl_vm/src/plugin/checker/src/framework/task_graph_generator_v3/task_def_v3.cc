@@ -79,10 +79,6 @@ namespace TaskGraphGeneratorV3 {
                     return "MODEL_EXEC_START";
                 case TaskType::MODEL_EXEC_START_SUB:
                     return "MODEL_EXEC_START_SUB";
-                case TaskType::MODEL_EXEC_END_SUB:
-                    return "MODEL_EXEC_END_SUB";
-                case TaskType::MODEL_EXEC_END:
-                    return "MODEL_EXEC_END";
                 default:
                     return "INVALID";
             }
@@ -518,12 +514,20 @@ namespace TaskGraphGeneratorV3 {
         return os.str();
     }
 
+    std::string TaskEvent::Describe() const
+    {
+        std::ostringstream os;
+        os << (GetType() == TaskType::RECORD ? "EVENT_RECORD" : "EVENT_WAIT") << " node=" << nodeId_ << ", "
+           << DescribePosition(loc_) << ", pid=" << pid_ << ", eventId=" << eventId_ << ", recordSeq=" << recordSeq_;
+        return os.str();
+    }
+
     std::string TaskModelExec::Describe() const
     {
         std::ostringstream os;
         os << "[TaskModelExec] node=" << nodeId_ << ", " << DescribePosition(loc_)
            << ", type=" << ModelExecTypeName(GetType()) << ", execSeq=" << execSeq_
-           << ", peerStreamId=" << peerStreamId_;
+           << ", peerStreamId=" << peerStreamId_ << ", modelId=" << modelId_;
         return os.str();
     }
 
@@ -532,7 +536,7 @@ namespace TaskGraphGeneratorV3 {
         std::ostringstream os;
         os << "[TaskModelExec] node=" << nodeId_ << "\n"
            << DescribePosition(loc_) << "\ntype=" << ModelExecTypeName(GetType()) << ", execSeq=" << execSeq_
-           << ", peerStreamId=" << peerStreamId_;
+           << ", peerStreamId=" << peerStreamId_ << ", modelId=" << modelId_;
         return os.str();
     }
 

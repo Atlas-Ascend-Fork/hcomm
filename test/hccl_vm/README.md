@@ -406,7 +406,7 @@ export HCOMM_CODE_HOME=/home/workspace/hcomm
 | `HCCL_VM_RES_STAT_DUMP` | 使能劫持层资源统计落盘：设置后，业务进程 finalize 时将各设备资源计数（内存/Jetty/QP/Notify/AIV core 等）导出为 CSV，输出到安装目录 `data/stat/<podId>_<serverId>_<boardId>_<设备ID>_res_<时间戳>.csv`（`boardId` 为 POD 形态 4 层拓扑下的 board 序号，server 形态恒为 `0`）；未设置（默认）不导出。 | `export HCCL_VM_RES_STAT_DUMP=1` |
 | `HCCL_VM_QEMU_PATH` | x86_64宿主生效（AICPU 运行时）：外部QEMU程序的非空绝对路径（目标为可执行普通文件，允许指向普通文件的符号链接）。未设置/无效时自动回退 PATH 查找 `qemu-aarch64-static` 并打 WARN（含实际程序与版本）；全机找不到时 AICPU 运行环境启动失败。部署步骤见[2.3 AICPU 运行环境安装](#23-aicpu-运行环境安装) | `export HCCL_VM_QEMU_PATH=/opt/qemu-10.2.4/bin/qemu-aarch64-static` |
 | `HCCL_VM_QEMU_TB_SIZE` | x86_64宿主生效（AICPU 运行时）：QEMU翻译代码缓存（MiB）。未设置默认`16`；`0`表示显式传`-tb-size 0`、由QEMU自身默认策略决定（不是禁用缓存）；仅接受可解析到uint32_t的十进制数字串，非法值告警并回退默认16。指向不支持`-tb-size`的旧版QEMU时不传该选项并告警内存可能过大。 | `export HCCL_VM_QEMU_TB_SIZE=16` |
-| `HCCL_UB_MULTI_CHANNEL_NUM` | HCCL 侧环境变量，由 proxy 桩读取（`HcclConfigGetInfo` 的 `HCCL_CONFIG_TYPE_UB_MULTI_CHANNEL_NUM` 查询项同口径）：一个 channel 上并行的 jetty 数。随算子落库到 `opDetails.ubMultiChannelNum`，`@estimate` 轻量性能仿真插件据此折算端口带宽利用率（`multi_port_utilization_low` 各档 `+= (n-1)×jetty_utilization_step`，上限 1.0；见 `docs/light_performance/simulator_design.md` 7.2 节）。未设置/非法/`0` 回落 `1`（不使能多 jetty，直接用原利用率表）。**注意**：该值仅为业务配置意图，折算 jetty 数以 proxy 运行后 db 中的**实际值优先**：主数据源为走网任务 meta 按 eid 对聚合的 distinct jettyId 命中数（实际流程第一手证据，芯片无关），`hccl_sim.db` 的 `RaJetty` 表按 eid 对聚合的 mode=3 jetty 数（不按 `peer_jetty_handle` 过滤）与 CCU 模式 `CcuChannelTab.jettyNum` 为兜底；本环境变量落库值仅在旧库（无 `hccl_sim.db`/表/列）或算子无走网任务时兜底。配置了多 jetty 但实际仍单 jetty 时按实际值 1 折算并打 `[JETTY][WARN]`；现代 db 查不到任何多 jetty 证据时同样按单 jetty 折算并告警，不再静默回退 env。 | `export HCCL_UB_MULTI_CHANNEL_NUM=8` |
+| `HCCL_UB_MULTI_CHANNEL_NUM` | HCCL 侧环境变量，由 proxy 桩读取（`HcclConfigGetInfo` 的 `HCCL_CONFIG_TYPE_UB_MULTI_CHANNEL_NUM` 查询项同口径）：一个 channel 上并行的 jetty 数。随算子落库到 `opDetails.ubMultiChannelNum`，`@estimate` 轻量性能仿真插件据此折算端口带宽利用率（`multi_port_utilization_low` 各档 `+= (n-1)×jetty_utilization_step`，上限 1.0；见 `docs/light_performance/simulator_design.md` 7.2 节）。未设置/非法/`0` 回落 `1`（不使能多 jetty，直接用原利用率表）。**注意**：该值仅为业务配置意图，折算 jetty 数以 proxy 运行后 db 中的**实际值优先**：主数据源为走网任务 meta 按 eid 对聚合的 distinct jettyId 命中数（AICPU，实际流程第一手证据，芯片无关）与 CCU 成图搬运任务命中（CCU 模式 SQE 为 CCU_GRAPH 占位、meta 无 jetty/eid，按成图搬运的 eid 对关联 `CcuChannelTab` 通道 jetty 列表取值），`hccl_sim.db` 的 `RaJetty` 表按 eid 对聚合的 mode=3 jetty 数（不按 `peer_jetty_handle` 过滤）与 CCU 模式 `CcuChannelTab.jettyNum` 为兜底；本环境变量落库值仅在旧库（无 `hccl_sim.db`/表/列且无 CCU 通道数据）时兜底。**现代 db 绝不回退 env**：配置了多 jetty 但实际仍单 jetty 时按实际值 1 折算并打 `[JETTY][WARN]`；查不到任何多 jetty 证据时同样按单 jetty 折算并告警（fail-closed，不再静默回退 env 引入偏乐观）。 | `export HCCL_UB_MULTI_CHANNEL_NUM=8` |
 | `HCCL_VM_LOG_MODE` | 设置模拟器日志类型：(1)stub(默认) : 使用模拟器spdlog控制日志等级和落盘;(2)cann : 复用cann日志模块，日志等级和落盘完全交由cann日志能力控制。| `export HCCL_VM_LOG_MODE=cann`
 | `HCCL_VM_LOG_LEVEL` | 设置模拟器自身日志级别（覆盖 yaml 配置 `config/log_config.yaml` 的 console_level/file_level）。仅支持数字 `0`~`6`，依次对应 trace/debug/info/warn/error/critical/off；未设置时使用 log_config.yaml 的默认配置(当前默认值为2，info级别)；非法值（含字符串等级）打印 WARN 并回退 yaml。| `export HCCL_VM_LOG_LEVEL=2`
 
@@ -1349,7 +1349,7 @@ estimate 模式为单卡（rank0）执行、对端为构造出的幻影对端。
 2. **业务算例必须以单进程启动（`-np 1`）**：estimate 模式仅构造 rank0 执行路径，无论集群拓扑配置多大规模，mpirun 命令都必须指定 `-np 1`，其余参数与使用方式不变。
 
    ```bash
-   mpirun --allow-run-as-root --oversubscribe -np 1 ${ASCEND_HOME_PATH}/tools/hccl_test/bin/reduce_scatter_test -b 64 -e 64 -d int32 -o sum -w 0 -n 1 -c 1 > log.txt
+   mpirun --allow-run-as-root --oversubscribe -np 1 ${ASCEND_HOME_PATH}/tools/hccl_test/bin/reduce_scatter_test -b 64 -e 64 -d int32 -o sum -w 0 -n 1 -c 0 > log.txt
    ```
 
 其余限制：
@@ -1425,3 +1425,51 @@ HCCL-VM 通过 `LD_PRELOAD` 多层劫持模拟 HCCL 通信算子：Level 0 劫�
 
 **文档版本**：v1.4。
 **最后更新**：2026-11-12。
+
+## HiXL UB_CTP D2D 验证
+
+支持 Ascend950 两个 Device 之间的 `D2rD` write 和 `rD2D` read，使用真实 HiXL benchmark、
+真实 Host/Device HCOMM 和 HiXL ARM kernel；不加载 Level 1 Proxy。
+南向任务由 Level 2 Proxy 捕获，Runner 执行共享内存数据搬运并比较内容，Checker 检查实际 CTP 协议、
+Device 内存、完整业务范围、执行终态及完成同步。这是功能验证，不用于测量硬件链路性能。
+本增量仅支持 UB_CTP D2D；不增加 HiXL Host buffer、RoCE、UBOE 或 UB_RTP 场景。
+
+先加载 CANN 环境，准备与其兼容的 HCOMM/HCCL 源码，再构建 HCCL-VM Host/ARM AICPU：
+
+```bash
+source /path/to/cann/set_env.sh
+export HCOMM_CODE_HOME=/path/to/hcomm
+export HCCL_CODE_HOME=/path/to/hccl
+bash build.sh --full --package-path "$ASCEND_HOME_PATH" \
+  --hcomm-path "$HCOMM_CODE_HOME" --hccl-path "$HCCL_CODE_HOME" --cmake-arg -DBUILD_AIV=OFF
+```
+
+在 HiXL 仓执行 `bash build.sh --examples`，生成 benchmark、ARM kernel 和匹配的 JSON。
+将 `build/device_build/src/ops/hixl_kernel/libcann_hixl_kernel.so` 放入
+HCCL-VM 的 `hccl_vm_install/lib/aarch64/`；匹配的 `libcann_hixl_kernel.json` 需部署到
+`$ASCEND_HOME_PATH/opp/built-in/op_impl/aicpu/config/`。
+真实 HCOMM/HCCL AICPU 包由上述 HCCL-VM 构建流程部署。
+x86 机器还需准备 `qemu-aarch64-static`，并设置 `HCCL_VM_QEMU_PATH` 指向它。
+
+```bash
+benchmark=/path/to/hixl/build/benchmarks/comm_benchmark/hixl_comm_bench
+cd hccl_vm_install/bin
+./hccl-vm run-hixl ascend950_cluster_32_server_normal \
+  --level 2 --topo-meta 112 --validate-tasks \
+  ../script/run_hixl_smoke.sh --keep-logs "$benchmark"
+```
+
+`112` 使用同一服务器的两张卡。脚本固定 `--transport=ub`、两端 Device 内存，
+先运行 write，再以新进程运行 read；read 校验的是该轮 target 数据，不是上一轮 write 的回读。
+脚本两端显式开启 `--data_verify=true`，并为 benchmark 子进程开启 INFO 输出以检查协议选择。
+
+成功需要进程退出码为 0，并同时出现：
+
+```text
+HiXL HCCL-VM smoke passed (UB_CTP D2D write/read).
+HCOMM Checker PASS, level=2
+PASS HCOMM Runner/Checker task validation
+```
+
+`--keep-logs` 会输出 target/initiator 的日志目录；read 的输出还必须包含 `consistency=pass`。
+本功能修改了任务元数据布局，Host/Device 组件须配套重建，不能混用旧组件或旧会话数据库。

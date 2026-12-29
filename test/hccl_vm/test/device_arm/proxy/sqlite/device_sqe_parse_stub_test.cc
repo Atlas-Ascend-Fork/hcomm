@@ -28,18 +28,56 @@
 #include "runtime_state/sim_models.h"
 #include "sqlite/simulation_storage_test_helper.h"
 
+// 被测函数：WQE 环回扫边界重建（device_sqe_parse_stub.cc 非 static 全局，单调用点）
+extern uint32_t CalculateCiValue(uint64_t wqeBuffer, uint32_t piValue, uint32_t ringDepth);
+
+namespace {
+// 夹具私有存储会话路径：不依赖惰性默认会话的 installRoot/data 目录（缺失环境下
+// OpDetailTab 落库失败），与 device_sqe_task_resolution_test 同款隔离模式。
+const std::string kParseStubRunnerDbPath = "/tmp/test_sqe_parse_stub_runner.db";
+const std::string kParseStubOpDbPath = "/tmp/test_sqe_parse_stub_op.db";
+} // namespace
+
+namespace {
+// 按 hcomm UbConnLite 生产者合同填 64B WRITE WQE（se=1 恒置位，cqe 仅批末=1）
+void FillRingWriteWqe(uint8_t* slotAddr, uint32_t cqe)
+{
+    auto* wqe = reinterpret_cast<UdmaSqeWrite*>(slotAddr);
+    memset(wqe, 0, sizeof(UdmaSqeWrite));
+    wqe->comm.opcode = static_cast<int>(UdmaSqOpcode::UDMA_OPC_WRITE);
+    wqe->comm.se = 1;
+    wqe->comm.cqe = cqe;
+    wqe->u.sge.length = 64;
+}
+
+// 按 hcomm LaunchOneWqeWithNotify 合同填 128B notify WQE：96B 结构，
+// 前 64B 入首槽、后 32B 入次槽（次槽补零至 64B）。跨环尾时次槽=槽 0。
+void FillRingNotifyWqe(uint8_t* firstSlot, uint8_t* secondSlot, uint32_t cqe)
+{
+    UdmaSqeWriteWithNotify wqe{};
+    wqe.comm.opcode = static_cast<int>(UdmaSqOpcode::UDMA_OPC_WRITE_WITH_NOTIFY);
+    wqe.comm.se = 1;
+    wqe.comm.cqe = cqe;
+    wqe.notify.notifyAddrLow = 0x4000;
+    wqe.localU.sge.length = 64;
+    memcpy(firstSlot, &wqe, HCCL_WQE_SIZE);
+    memset(secondSlot, 0, HCCL_WQE_SIZE);
+    memcpy(secondSlot, reinterpret_cast<const uint8_t*>(&wqe) + HCCL_WQE_SIZE, sizeof(wqe) - HCCL_WQE_SIZE);
+}
+} // namespace
+
 class DeviceSqeParseTest : public testing::Test {
 protected:
     void SetUp() override
     {
         SetCurRankId(0);
-        runnerdb_test::ClearRecords<sim::runtime::RaJetty>();
+        ASSERT_TRUE(runnerdb_test::ResetTestSession(kParseStubRunnerDbPath, kParseStubOpDbPath));
     }
 
     void TearDown() override
     {
         SetCurRankId(0);
-        runnerdb_test::ClearRecords<sim::runtime::RaJetty>();
+        runnerdb_test::CleanUpDatabases(kParseStubRunnerDbPath, kParseStubOpDbPath);
     }
 
     /// 门铃批 UDMA 解析入口：原 ParseDavidUDMASqe 公共包装删除后，UT 自建 OpDetail 身份
@@ -500,6 +538,7 @@ TEST_F(DeviceSqeParseTest, ParseDavidUDMASqe_WriteOpcodeWithShm)
     jetty.mode = HcclSim::HCCL_VM_JETTY_MODE_USER_CTL_NORMAL;
     jetty.pid = static_cast<uint64_t>(getppid());
     jetty.sqBuffer = reinterpret_cast<uint64_t>(wqeBuffer);
+    jetty.sqDepth = 4; // 环深与测试缓冲槽数一致（模运算取址不越出小缓冲）
     runnerdb_test::InsertRecord<sim::runtime::RaJetty>(jetty);
 
     // Setup WQE with WRITE opcode at ciVal=0
@@ -532,6 +571,7 @@ TEST_F(DeviceSqeParseTest, ParseDavidUDMASqe_WriteWithNotifyOpcodeWithShm)
     jetty.mode = HcclSim::HCCL_VM_JETTY_MODE_USER_CTL_NORMAL;
     jetty.pid = static_cast<uint64_t>(getppid());
     jetty.sqBuffer = reinterpret_cast<uint64_t>(wqeBuffer);
+    jetty.sqDepth = 4; // 环深与测试缓冲槽数一致（模运算取址不越出小缓冲）
     runnerdb_test::InsertRecord<sim::runtime::RaJetty>(jetty);
 
     // piValue1=2, ciVal = piValue1-2=0, first WQE has WRITE_WITH_NOTIFY
@@ -568,6 +608,7 @@ TEST_F(DeviceSqeParseTest, ParseDavidUDMASqe_ReadOpcodeWithShm)
     jetty.mode = HcclSim::HCCL_VM_JETTY_MODE_USER_CTL_NORMAL;
     jetty.pid = static_cast<uint64_t>(getppid());
     jetty.sqBuffer = reinterpret_cast<uint64_t>(wqeBuffer);
+    jetty.sqDepth = 4; // 环深与测试缓冲槽数一致（模运算取址不越出小缓冲）
     runnerdb_test::InsertRecord<sim::runtime::RaJetty>(jetty);
 
     UdmaSqeWrite* ubWqeRead = reinterpret_cast<UdmaSqeWrite*>(wqeBuffer);
@@ -599,6 +640,7 @@ TEST_F(DeviceSqeParseTest, ParseDavidUDMASqe_UnsupportedOpcodeWithShm)
     jetty.mode = HcclSim::HCCL_VM_JETTY_MODE_USER_CTL_NORMAL;
     jetty.pid = static_cast<uint64_t>(getppid());
     jetty.sqBuffer = reinterpret_cast<uint64_t>(wqeBuffer);
+    jetty.sqDepth = 4; // 环深与测试缓冲槽数一致（模运算取址不越出小缓冲）
     runnerdb_test::InsertRecord<sim::runtime::RaJetty>(jetty);
 
     // Put unsupported opcode at ciVal position (adjusted: piValue1-1)
@@ -626,6 +668,7 @@ TEST_F(DeviceSqeParseTest, ParseDavidUDMASqe_AdjustCiValWithShm)
     jetty.mode = HcclSim::HCCL_VM_JETTY_MODE_USER_CTL_NORMAL;
     jetty.pid = static_cast<uint64_t>(getppid());
     jetty.sqBuffer = reinterpret_cast<uint64_t>(wqeBuffer);
+    jetty.sqDepth = 8; // 环深与测试缓冲槽数一致（模运算取址不越出小缓冲）
     runnerdb_test::InsertRecord<sim::runtime::RaJetty>(jetty);
 
     // piValue1=3, first ciVal = 3-2=1, opcode at [1] is not WRITE_WITH_NOTIFY,
@@ -685,6 +728,7 @@ TEST_F(DeviceSqeParseTest, ParseDavidUDMASqe_WriteWithNotifyWithShm_Reduce)
     jetty.mode = HcclSim::HCCL_VM_JETTY_MODE_USER_CTL_NORMAL;
     jetty.pid = static_cast<uint64_t>(getppid());
     jetty.sqBuffer = reinterpret_cast<uint64_t>(wqeBuffer);
+    jetty.sqDepth = 4; // 环深与测试缓冲槽数一致（模运算取址不越出小缓冲）
     runnerdb_test::InsertRecord<sim::runtime::RaJetty>(jetty);
 
     UdmaSqeWriteWithNotify* ubWqe = reinterpret_cast<UdmaSqeWriteWithNotify*>(wqeBuffer);
@@ -798,6 +842,7 @@ TEST_F(DeviceSqeParseTest, ParseDavidUDMASqe_RowIdBeyond16BitStillResolves)
     jetty.mode = HcclSim::HCCL_VM_JETTY_MODE_USER_CTL_NORMAL;
     jetty.pid = static_cast<uint64_t>(getppid());
     jetty.sqBuffer = reinterpret_cast<uint64_t>(wqeBuffer);
+    jetty.sqDepth = 4; // 环深与测试缓冲槽数一致（模运算取址不越出小缓冲）
     runnerdb_test::InsertRecord<sim::runtime::RaJetty>(jetty);
 
     UdmaSqeWrite* ubWqeWrite = reinterpret_cast<UdmaSqeWrite*>(wqeBuffer);
@@ -1255,6 +1300,7 @@ TEST_F(DeviceSqeParseTest, ParseDavidUDMASqe_WriteOpcodeWithValidWqe)
     jetty.mode = HcclSim::HCCL_VM_JETTY_MODE_USER_CTL_NORMAL;
     jetty.pid = static_cast<uint64_t>(getppid());
     jetty.sqBuffer = reinterpret_cast<uint64_t>(wqeBuffer);
+    jetty.sqDepth = 4; // 环深与测试缓冲槽数一致（模运算取址不越出小缓冲）
     runnerdb_test::InsertRecord<sim::runtime::RaJetty>(jetty);
 
     UdmaSqeWrite* ubWqeWrite = reinterpret_cast<UdmaSqeWrite*>(wqeBuffer);
@@ -1284,6 +1330,7 @@ TEST_F(DeviceSqeParseTest, ParseDavidUDMASqe_WriteWithNotifyOpcodeWithValidWqe)
     jetty.mode = HcclSim::HCCL_VM_JETTY_MODE_USER_CTL_NORMAL;
     jetty.pid = static_cast<uint64_t>(getppid());
     jetty.sqBuffer = reinterpret_cast<uint64_t>(wqeBuffer);
+    jetty.sqDepth = 4; // 环深与测试缓冲槽数一致（模运算取址不越出小缓冲）
     runnerdb_test::InsertRecord<sim::runtime::RaJetty>(jetty);
 
     UdmaSqeWriteWithNotify* ubWqe = reinterpret_cast<UdmaSqeWriteWithNotify*>(wqeBuffer);
@@ -1316,6 +1363,7 @@ TEST_F(DeviceSqeParseTest, ParseDavidUDMASqe_ReadOpcodeWithValidWqe)
     jetty.mode = HcclSim::HCCL_VM_JETTY_MODE_USER_CTL_NORMAL;
     jetty.pid = static_cast<uint64_t>(getppid());
     jetty.sqBuffer = reinterpret_cast<uint64_t>(wqeBuffer);
+    jetty.sqDepth = 4; // 环深与测试缓冲槽数一致（模运算取址不越出小缓冲）
     runnerdb_test::InsertRecord<sim::runtime::RaJetty>(jetty);
 
     UdmaSqeWrite* ubWqeRead = reinterpret_cast<UdmaSqeWrite*>(wqeBuffer);
@@ -1349,6 +1397,7 @@ TEST_F(DeviceSqeParseTest, ParseDavidUDMASqe_UnsupportedOpcodeWithValidWqe)
     jetty.mode = HcclSim::HCCL_VM_JETTY_MODE_USER_CTL_NORMAL;
     jetty.pid = static_cast<uint64_t>(getppid());
     jetty.sqBuffer = reinterpret_cast<uint64_t>(wqeBuffer);
+    jetty.sqDepth = 4; // 环深与测试缓冲槽数一致（模运算取址不越出小缓冲）
     runnerdb_test::InsertRecord<sim::runtime::RaJetty>(jetty);
 
     UdmaSqeCommon* ubCommon = reinterpret_cast<UdmaSqeCommon*>(wqeBuffer);
@@ -1375,6 +1424,7 @@ TEST_F(DeviceSqeParseTest, ParseDavidUDMASqe_AdjustCiValWithValidWqe)
     jetty.mode = HcclSim::HCCL_VM_JETTY_MODE_USER_CTL_NORMAL;
     jetty.pid = static_cast<uint64_t>(getppid());
     jetty.sqBuffer = reinterpret_cast<uint64_t>(wqeBuffer);
+    jetty.sqDepth = 8; // 环深与测试缓冲槽数一致（模运算取址不越出小缓冲）
     runnerdb_test::InsertRecord<sim::runtime::RaJetty>(jetty);
 
     UdmaSqeCommon* ubCommon1 = reinterpret_cast<UdmaSqeCommon*>(wqeBuffer + 1 * HCCL_WQE_SIZE);
@@ -1524,4 +1574,199 @@ TEST_F(DeviceSqeParseTest, GetFull64BitAddr_SingleBit)
     uint32_t highAddr = 0x80000000;
     uint64_t result = GetFull64BitAddr(lowAddr, highAddr);
     EXPECT_EQ(result, 0x8000000000000001ULL);
+}
+
+// ==================== WQE 环回绕（CalculateCiValue 模运算回扫）====================
+// 合同（sim_capacity_limits.h / hcomm ub_conn_lite.cc）：pi 为 u16 自由递增（模 65536），
+// 槽位 = pos % ringDepth；每门铃批恰一个 cqe=1（批末 WQE）；notify 占两槽且允许跨环尾。
+// 用小环深（8）+ 小缓冲覆盖回绕边界，无需 2MB 真实环。
+
+TEST_F(DeviceSqeParseTest, CalculateCiValue_FreshRingFirstBatch)
+{
+    constexpr uint32_t kDepth = 8;
+    alignas(64) uint8_t buf[HCCL_WQE_SIZE * kDepth] = {};
+    FillRingWriteWqe(buf + 0 * HCCL_WQE_SIZE, 0);
+    FillRingWriteWqe(buf + 1 * HCCL_WQE_SIZE, 1);
+    // 新环无历史批：回扫命中未写过区域返回 0（对齐旧线性实现"走到缓冲头部"）
+    EXPECT_EQ(CalculateCiValue(reinterpret_cast<uint64_t>(buf), 2, kDepth), 0U);
+}
+
+TEST_F(DeviceSqeParseTest, CalculateCiValue_ZeroPiFreshRing)
+{
+    constexpr uint32_t kDepth = 8;
+    alignas(64) uint8_t buf[HCCL_WQE_SIZE * kDepth] = {};
+    EXPECT_EQ(CalculateCiValue(reinterpret_cast<uint64_t>(buf), 0, kDepth), 0U);
+}
+
+TEST_F(DeviceSqeParseTest, CalculateCiValue_TwoBatchesLinear)
+{
+    constexpr uint32_t kDepth = 8;
+    alignas(64) uint8_t buf[HCCL_WQE_SIZE * kDepth] = {};
+    FillRingWriteWqe(buf + 0 * HCCL_WQE_SIZE, 0);
+    FillRingWriteWqe(buf + 1 * HCCL_WQE_SIZE, 1); // 批 1 末（pi=2）
+    FillRingWriteWqe(buf + 2 * HCCL_WQE_SIZE, 0);
+    FillRingWriteWqe(buf + 3 * HCCL_WQE_SIZE, 1); // 批 2 末（pi=4）
+    EXPECT_EQ(CalculateCiValue(reinterpret_cast<uint64_t>(buf), 4, kDepth), 2U);
+}
+
+TEST_F(DeviceSqeParseTest, CalculateCiValue_RingWrap)
+{
+    constexpr uint32_t kDepth = 8;
+    alignas(64) uint8_t buf[HCCL_WQE_SIZE * kDepth] = {};
+    // 批 1..4 各占 2 槽（pi=2,4,6,8），批 5 回绕覆写槽 0/1（pi=10）
+    for (uint32_t slot = 0; slot < kDepth; ++slot) {
+        FillRingWriteWqe(buf + slot * HCCL_WQE_SIZE, (slot % 2 == 1) ? 1 : 0);
+    }
+    FillRingWriteWqe(buf + 0 * HCCL_WQE_SIZE, 0);
+    FillRingWriteWqe(buf + 1 * HCCL_WQE_SIZE, 1);
+    // ci = 上一门铃 pi = 8（槽 7 的第二标记 +1）
+    EXPECT_EQ(CalculateCiValue(reinterpret_cast<uint64_t>(buf), 10, kDepth), 8U);
+}
+
+TEST_F(DeviceSqeParseTest, CalculateCiValue_U16PiWrap)
+{
+    constexpr uint32_t kDepth = 8;
+    alignas(64) uint8_t buf[HCCL_WQE_SIZE * kDepth] = {};
+    // 位置 65532..65533 → 槽 4/5（批末 cqe 槽 5）；65534..65535 → 槽 6/7（批末 cqe 槽 7）
+    FillRingWriteWqe(buf + 4 * HCCL_WQE_SIZE, 0);
+    FillRingWriteWqe(buf + 5 * HCCL_WQE_SIZE, 1);
+    FillRingWriteWqe(buf + 6 * HCCL_WQE_SIZE, 0);
+    FillRingWriteWqe(buf + 7 * HCCL_WQE_SIZE, 1);
+    // 门铃 pi=0（65536 自然回绕）：ci=65534，模差 count=2
+    const uint32_t ci = CalculateCiValue(reinterpret_cast<uint64_t>(buf), 0, kDepth);
+    EXPECT_EQ(ci, 65534U);
+    EXPECT_EQ((0U - ci) & 0xFFFFU, 2U);
+}
+
+TEST_F(DeviceSqeParseTest, CalculateCiValue_NotifyBatchEnd)
+{
+    constexpr uint32_t kDepth = 8;
+    alignas(64) uint8_t buf[HCCL_WQE_SIZE * kDepth] = {};
+    // 批 1：槽 0 单 WRITE（cqe=1，pi=1）；批 2：槽 1/2 notify（cqe=1，pi=3）
+    FillRingWriteWqe(buf + 0 * HCCL_WQE_SIZE, 1);
+    FillRingNotifyWqe(buf + 1 * HCCL_WQE_SIZE, buf + 2 * HCCL_WQE_SIZE, 1);
+    // 批末为 notify：边界 = 标记位置 + 2 = 1
+    EXPECT_EQ(CalculateCiValue(reinterpret_cast<uint64_t>(buf), 3, kDepth), 1U);
+}
+
+TEST_F(DeviceSqeParseTest, CalculateCiValue_StraddleNotifyMarker)
+{
+    constexpr uint32_t kDepth = 8;
+    alignas(64) uint8_t buf[HCCL_WQE_SIZE * kDepth] = {};
+    // 批 1：槽 6 WRITE（cqe=1，pi=7）；批 2：notify 起始槽 7 跨环尾（槽 7+槽 0，pi=9）
+    FillRingWriteWqe(buf + 6 * HCCL_WQE_SIZE, 1);
+    FillRingNotifyWqe(buf + 7 * HCCL_WQE_SIZE, buf + 0 * HCCL_WQE_SIZE, 1);
+    // notify 的 cqe/opcode 在首 64B（槽 7），回扫无需拼装；边界 = 7
+    EXPECT_EQ(CalculateCiValue(reinterpret_cast<uint64_t>(buf), 9, kDepth), 7U);
+}
+
+TEST_F(DeviceSqeParseTest, CalculateCiValue_FullRingBatchFallback)
+{
+    constexpr uint32_t kDepth = 8;
+    alignas(64) uint8_t buf[HCCL_WQE_SIZE * kDepth] = {};
+    // 满环批 B=环深：整环一批，仅批末一个 cqe，上一批标记已被覆盖 → 兜底 ci=pi-环深
+    for (uint32_t slot = 0; slot < kDepth; ++slot) {
+        FillRingWriteWqe(buf + slot * HCCL_WQE_SIZE, (slot == kDepth - 1) ? 1 : 0);
+    }
+    EXPECT_EQ(CalculateCiValue(reinterpret_cast<uint64_t>(buf), 8, kDepth), 0U);
+    EXPECT_EQ(CalculateCiValue(reinterpret_cast<uint64_t>(buf), 16, kDepth), 8U);
+}
+
+TEST_F(DeviceSqeParseTest, ParseDavidUDMASqe_RingWrapNoThrow)
+{
+    constexpr uint32_t kDepth = 8;
+    alignas(64) uint8_t wqeBuffer[HCCL_WQE_SIZE * kDepth] = {};
+    sim::runtime::RaJetty jetty{};
+    jetty.id = 1;
+    jetty.jetty_id = HcclSim::HCCL_VM_AICPU_USER_CTL_JETTY_ID_BEGIN;
+    jetty.mode = HcclSim::HCCL_VM_JETTY_MODE_USER_CTL_NORMAL;
+    jetty.pid = static_cast<uint64_t>(getppid());
+    jetty.sqBuffer = reinterpret_cast<uint64_t>(wqeBuffer);
+    jetty.sqDepth = kDepth;
+    runnerdb_test::InsertRecord<sim::runtime::RaJetty>(jetty);
+
+    // 批 1..4 各 2 槽（pi=2,4,6,8），批 5 回绕覆写槽 0/1（pi=10）
+    for (uint32_t slot = 0; slot < kDepth; ++slot) {
+        FillRingWriteWqe(wqeBuffer + slot * HCCL_WQE_SIZE, (slot % 2 == 1) ? 1 : 0);
+    }
+    FillRingWriteWqe(wqeBuffer + 0 * HCCL_WQE_SIZE, 0);
+    FillRingWriteWqe(wqeBuffer + 1 * HCCL_WQE_SIZE, 1);
+
+    Rt91095StarsUbdmaDBmodeSqe ubSqe;
+    memset(&ubSqe, 0, sizeof(ubSqe));
+    ubSqe.jettyId1 = HcclSim::HCCL_VM_AICPU_USER_CTL_JETTY_ID_BEGIN;
+    ubSqe.piValue1 = 10;
+    EXPECT_NO_THROW(ParseUdmaDoorbellSqe(0, &ubSqe));
+}
+
+TEST_F(DeviceSqeParseTest, ParseDavidUDMASqe_StraddleNotifyNoThrow)
+{
+    constexpr uint32_t kDepth = 8;
+    alignas(64) uint8_t wqeBuffer[HCCL_WQE_SIZE * kDepth] = {};
+    sim::runtime::RaJetty jetty{};
+    jetty.id = 1;
+    jetty.jetty_id = HcclSim::HCCL_VM_AICPU_USER_CTL_JETTY_ID_BEGIN;
+    jetty.mode = HcclSim::HCCL_VM_JETTY_MODE_USER_CTL_NORMAL;
+    jetty.pid = static_cast<uint64_t>(getppid());
+    jetty.sqBuffer = reinterpret_cast<uint64_t>(wqeBuffer);
+    jetty.sqDepth = kDepth;
+    runnerdb_test::InsertRecord<sim::runtime::RaJetty>(jetty);
+
+    // 批 1：槽 0..5（cqe 槽 5，pi=6）；批 2：槽 6 WRITE + 槽 7→0 跨尾 notify（pi=9）
+    for (uint32_t slot = 0; slot < 6; ++slot) {
+        FillRingWriteWqe(wqeBuffer + slot * HCCL_WQE_SIZE, (slot == 5) ? 1 : 0);
+    }
+    FillRingWriteWqe(wqeBuffer + 6 * HCCL_WQE_SIZE, 0);
+    FillRingNotifyWqe(wqeBuffer + 7 * HCCL_WQE_SIZE, wqeBuffer + 0 * HCCL_WQE_SIZE, 1);
+
+    Rt91095StarsUbdmaDBmodeSqe ubSqe;
+    memset(&ubSqe, 0, sizeof(ubSqe));
+    ubSqe.jettyId1 = HcclSim::HCCL_VM_AICPU_USER_CTL_JETTY_ID_BEGIN;
+    ubSqe.piValue1 = 9;
+    EXPECT_NO_THROW(ParseUdmaDoorbellSqe(0, &ubSqe));
+}
+
+TEST_F(DeviceSqeParseTest, ParseDavidUDMASqe_NopSkippedNoThrow)
+{
+    constexpr uint32_t kDepth = 8;
+    alignas(64) uint8_t wqeBuffer[HCCL_WQE_SIZE * kDepth] = {};
+    sim::runtime::RaJetty jetty{};
+    jetty.id = 1;
+    jetty.jetty_id = HcclSim::HCCL_VM_AICPU_USER_CTL_JETTY_ID_BEGIN;
+    jetty.mode = HcclSim::HCCL_VM_JETTY_MODE_USER_CTL_NORMAL;
+    jetty.pid = static_cast<uint64_t>(getppid());
+    jetty.sqBuffer = reinterpret_cast<uint64_t>(wqeBuffer);
+    jetty.sqDepth = kDepth;
+    runnerdb_test::InsertRecord<sim::runtime::RaJetty>(jetty);
+
+    // 批 = NOP 占位 + WRITE（cqe=1），pi=2：NOP 跳过不落任务、不报错
+    auto* nop = reinterpret_cast<UdmaSqeWrite*>(wqeBuffer);
+    memset(nop, 0, sizeof(UdmaSqeWrite));
+    nop->comm.opcode = static_cast<int>(UdmaSqOpcode::UDMA_OPC_NOP);
+    nop->comm.se = 1;
+    FillRingWriteWqe(wqeBuffer + 1 * HCCL_WQE_SIZE, 1);
+
+    Rt91095StarsUbdmaDBmodeSqe ubSqe;
+    memset(&ubSqe, 0, sizeof(ubSqe));
+    ubSqe.jettyId1 = HcclSim::HCCL_VM_AICPU_USER_CTL_JETTY_ID_BEGIN;
+    ubSqe.piValue1 = 2;
+    EXPECT_NO_THROW(ParseUdmaDoorbellSqe(0, &ubSqe));
+}
+
+// case15 LongHaul 镜像：多圈 u16 回绕下 ci 链连续性。环内固定 2 槽批模式
+// （偶槽 cqe=0、奇槽 cqe=1）；槽位 = pi % 环深 与 lap 无关，故对跨越 65536 与
+// 131072 两个回绕点的虚拟 pi 序列断言 ci=(pi-2) mod 65536，覆盖任意圈数累积回绕。
+TEST_F(DeviceSqeParseTest, CalculateCiValue_LongHaulMultiU16WrapContinuity)
+{
+    constexpr uint32_t kDepth = 8;
+    alignas(64) uint8_t buf[HCCL_WQE_SIZE * kDepth] = {};
+    for (uint32_t slot = 0; slot < kDepth; ++slot) {
+        FillRingWriteWqe(buf + slot * HCCL_WQE_SIZE, (slot % 2 == 1) ? 1 : 0);
+    }
+    for (uint32_t counter = 65530; counter <= 131078; counter += 2) {
+        const uint32_t piVal = counter & 0xFFFFU;
+        const uint32_t expectCi = (piVal + 65536U - 2) & 0xFFFFU;
+        EXPECT_EQ(CalculateCiValue(reinterpret_cast<uint64_t>(buf), piVal, kDepth), expectCi)
+            << "counter=" << counter << " piVal=" << piVal;
+    }
 }

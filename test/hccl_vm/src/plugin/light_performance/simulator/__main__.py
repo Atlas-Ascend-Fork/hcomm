@@ -104,7 +104,7 @@ def main():
                                              "bandwidth.utilization 注入)")
     parser.add_argument("--jetty-num", type=int, default=None,
                         help="UB 多 channel(jetty)数 (db 入口自动按 \"任务 jettyId "
-                             "命中 > RaJetty > CcuChannelTab, env "
+                             "命中 > CCU 图搬运命中 > RaJetty > CcuChannelTab, env "
                              "HCCL_UB_MULTI_CHANNEL_NUM 仅旧库兜底\" 解析, 本入口"
                              "无 db 需显式指定), >1 时按 device yaml "
                              "bandwidth.utilization (或 --bw-profile) 的 "

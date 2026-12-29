@@ -524,6 +524,7 @@ HcclTaskMetaData MakeReduceTask(
 // 返回非 0 表示入库失败，统一映射为 HCCL_E_INTERNAL。
 int32_t InsertCollectedTask(const HcclTaskMetaData& task)
 {
+    HCCL_VM_DEBUG("taskType={}({})", task.TaskTypeName(), static_cast<int>(task.taskType));
     HcclTaskMetaData normalizedTask = task;
     const auto communicator = sim::runtime::Db::GetById<sim::runtime::Communicator>(normalizedTask.commId);
     if (!communicator.ok()) {

@@ -73,10 +73,10 @@ def main():
                              "口径一致)")
     parser.add_argument("--jetty-num", type=int, default=None,
                         help="覆盖 db 解析的 UB 多 channel(jetty)数; 缺省按 "
-                             "\"db 实际值 (任务 jettyId 命中 > RaJetty > "
-                             "CcuChannelTab) 优先, env 落库值 "
+                             "\"db 实际值 (任务 jettyId 命中 > CCU 图搬运命中 > "
+                             "RaJetty > CcuChannelTab) 优先, env 落库值 "
                              "(HCCL_UB_MULTI_CHANNEL_NUM) 仅旧库兜底; 现代 db "
-                             "无多 jetty 证据时按单 jetty 折算并告警\" "
+                             "绝不回退 env, 无多 jetty 证据时按单 jetty 折算并告警\" "
                              "折算带宽利用率")
     parser.add_argument("--port-type", choices=["x2", "x4"], default=None,
                         help="覆盖 db 落库的端口类型 (Server.port_type); "
@@ -170,8 +170,9 @@ def main():
     # 实际 jetty 数兜底通路 (runnerdb RaJetty, mode=3, 每 eid 对聚合): env 落库值
     # (opDetails.ubMultiChannelNum) 只是业务配置意图, 实际可能仍单 jetty 建链,
     # 按 env 折算会偏乐观; 主数据源为走网任务 jettyId 命中
-    # (resolve_task_jetty_num), 本查询供任务 meta 无 jetty/eid 时兜底
-    # (旧库无 RaJetty 表时为 None, 回退 env 值), 与 pipeline 入口口径一致
+    # (resolve_task_jetty_num) 与 CCU 图搬运命中 (resolve_ccu_graph_jetty_num),
+    # 本查询供任务 meta 无 jetty/eid 时兜底 (旧库无 RaJetty 表时为 None),
+    # 与 pipeline 入口口径一致
     pair_counts = None
     if not args.jetty_num:
         pair_counts = load_pair_jetty_counts(args.db, groups[0].device_id)
@@ -200,12 +201,15 @@ def main():
         print(f"[OK] comm{group.comm_id}/iter{group.op_iter}: "
               f"{builder.stats.summary()}")
 
-        # 多 jetty 折算: db 实际值 (任务 jettyId 命中 > RaJetty > CcuChannelTab)
-        # 优先, env 落库值 (proxy 读 HCCL_UB_MULTI_CHANNEL_NUM) 仅旧库兜底;
-        # 现代 db 无多 jetty 证据时按单 jetty 折算并告警;
-        # --jetty-num 非空时整体覆盖 (调试/旧库无该列), 与 pipeline 入口口径一致
+        # 多 jetty 折算: db 实际值 (任务 jettyId 命中 > CCU 图搬运命中 >
+        # RaJetty > CcuChannelTab) 优先, env 落库值 (proxy 读
+        # HCCL_UB_MULTI_CHANNEL_NUM) 仅旧库兜底; 现代 db 绝不回退 env,
+        # 无多 jetty 证据时按单 jetty 折算并告警; 传入成图任务供 CCU 模式
+        # 判定实际命中通道与走网流量, 与 pipeline 入口口径一致;
+        # --jetty-num 非空时整体覆盖 (调试/旧库无该列)
         group_jetty_num, jetty_src, jetty_warn = resolve_group_jetty_num(
-            group, pair_counts, args.jetty_num)
+            group, pair_counts, args.jetty_num,
+            graph_tasks=dep.tasks.values())
         if jetty_warn:
             print(f"[JETTY][WARN] comm{group.comm_id}/iter{group.op_iter}: "
                   f"{jetty_warn}")

@@ -15,6 +15,7 @@
 
 #include "sim_log.h"
 #include "operation_data/operation_data_ops.h"
+#include "sim_task_identity.h"
 
 int32_t InsertTaskToCollectionDev(const HcclTaskMetaData* task)
 {
@@ -38,6 +39,9 @@ int32_t InsertTaskToCollectionDev(const HcclTaskMetaData* task)
     // 4. 将设备侧任务写入当前进程对应的任务表
     auto ret = sim::operation::InsertOpTask(opTaskInfo, true);
     if (ret != 0) {
+        if (HcclSim::g_hcommLevel2Context.active) {
+            HcclSim::g_hcommLevel2Context.failed = true;
+        }
         HCCL_VM_ERROR("Error: failed to insert task into database - {}", ret);
         return ret;
     }

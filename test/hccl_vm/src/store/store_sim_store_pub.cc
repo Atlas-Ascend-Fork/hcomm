@@ -74,6 +74,11 @@ HcclVmResult GetAddrByOffset(uint64_t offset, VmUniquePtr& addrPtr)
 
 HcclVmResult GetAddrByOffset(uint64_t offset, uint32_t deviceId, VmUniquePtr& addrPtr)
 {
+    return GetAddrByOffset(offset, deviceId, 0U, addrPtr);
+}
+
+HcclVmResult GetAddrByOffset(uint64_t offset, uint32_t deviceId, uint64_t requiredSize, VmUniquePtr& addrPtr)
+{
     // 1. 入参合法性检查（避免空指针和无效输出）
     if (addrPtr) {
         HCCL_VM_ERROR("Error: pointer already holds a resource, repeated acquire is not allowed!");
@@ -95,7 +100,9 @@ HcclVmResult GetAddrByOffset(uint64_t offset, uint32_t deviceId, VmUniquePtr& ad
 
     void* offserPtr = reinterpret_cast<void*>(static_cast<uintptr_t>(offset));
     sim::runtime::PhyMemBlock phyMem{};
-    void* addr = sim::AcquireDevPtrInNoHostProcess(offserPtr, phyMem);
+    void* addr = requiredSize == 0U || deviceId == kUnknownDeviceId ?
+                     sim::AcquireDevPtrInNoHostProcess(offserPtr, phyMem) :
+                     sim::AcquireDevPtrInNoHostProcess(offserPtr, deviceId, requiredSize, phyMem);
     if (addr == nullptr) {
         HCCL_VM_ERROR("Error: failed to get device address (addr={})!", offserPtr);
         return HcclVmResult::HCCL_SIM_E_PTR;
@@ -134,11 +141,14 @@ HcclVmResult InsertTaskToCollection(HcclTaskMetaData* task, uint32_t* index)
     opTaskInfo.optaskMeta.assign(
         reinterpret_cast<const uint8_t*>(task), reinterpret_cast<const uint8_t*>(task) + sizeof(HcclTaskMetaData));
 
-    auto ret = sim::operation::InsertOpTask(opTaskInfo);
+    using sim::operation::OpBinding;
+    const bool streamCopy = task->taskType == HccLTaskMetaType::MEM_CPY && task->commId == 0;
+    auto ret = sim::operation::InsertOpTask(opTaskInfo, false, streamCopy ? OpBinding::None : OpBinding::Current);
     if (ret != 0) {
         HCCL_VM_ERROR("Error: failed to insert task into database - {}", ret);
         return HcclVmResult::HCCL_SIM_SHM_FAIL;
     }
+    *index = opTaskInfo.id;
 
     // DpuSqe 任务落库终态日志（thread/channel/copy 各路径的汇入点），用于归属/身份问题定位。
     HCCL_VM_DEBUG(

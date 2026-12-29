@@ -20,6 +20,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="hccl_vm_memory_tests_") as directory:
         root = Path(directory)
         (root / "install/data").mkdir(parents=True)
+        # Stream and Notify allocation in graph tests reads the device limits.
+        config = Path(binary).parent / "config"
+        if config.is_dir():
+            (root / "install/config").symlink_to(config, target_is_directory=True)
         (root / "shm").mkdir()
         env = dict(os.environ, HCCL_VM_INSTALL_ROOT=str(root / "install"),
                    HCCL_VM_RESOURCE_ROOT=str(root / "shm"))

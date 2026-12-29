@@ -43,8 +43,8 @@
 #include "operation_data/operation_data_ops.h"
 #include "runtime_state/db_sim_runner_common.h"
 #include "runtime_state/db_sim_runner_ops.h"
+#include "runtime_model_stub.h"
 #include "sim_common_defs.h"
-#include "graph_capture.h"
 #include "store_dump_shm_data.h"
 #include "storage/table_access.h"
 #include "hccl_proxy_common.h"
@@ -916,72 +916,8 @@ int RaGetDevEidInfoList(struct RaInfo info, struct HccpDevEidInfo infoList[], un
     return 0;
 }
 
-// 图模式重放专用重发：只吃 GraphAction 固化的原料(taskMeta，含 virAddr args)。
-// 与正常下发 rtCCULaunch 完全隔离、互不复用——正常下发怎么演进都不影响重放，重放有 bug 也不影响正常下发。
-// 重放 = 重新走 index 分配 + GenCaModelCcuToml + sqe dump + InsertTaskToCollection，让 runner
-// 重新跑 CCU 仿真、重新产数据面行为——与 AICPU 的 LaunchAicpuKernelRaw 同粒度。
-// taskMeta 里的 ccu.args 必须是 virAddr（采集期 rtCCULaunch 已做 devAddr->virAddr 转换，
-// 重放沿用固化结果，无需再转换）。
-extern "C" void LaunchCcuKernelRaw(const HcclTaskMetaData& taskMeta)
+static int LaunchCcu(const rtCcuTaskInfo_t* taskInfo, rtStream_t stream)
 {
-    const uint32_t deviceId = static_cast<uint32_t>(taskMeta.deviceId);
-    const uint8_t dieId = taskMeta.taskData.ccu.dieId;
-
-    // 同一 (deviceId, dieId) 多次重放下发多个 SQE 任务，按调用顺序递增 index 作为 SQE 任务序号。
-    // 与正常下发 rtCCULaunch 的序号空间独立，互不干扰。
-    static std::mutex sqeIdxMutex;
-    static std::map<std::pair<uint32_t, uint32_t>, uint32_t> sqeIdxMap;
-    uint32_t index = 0;
-    {
-        std::lock_guard<std::mutex> lock(sqeIdxMutex);
-        index = sqeIdxMap[std::make_pair(deviceId, static_cast<uint32_t>(dieId))]++;
-    }
-
-    // 从 taskMeta 还原 rtCcuTaskInfo_t（字段布局与 CcuTask 一致，args 已是 virAddr）
-    rtCcuTaskInfo_t checkerTask{};
-    memcpy(&checkerTask, &taskMeta.taskData.ccu, sizeof(rtCcuTaskInfo_t));
-
-    // 生成toml文件（仅当采集期已解析出有效 rankId；文件名第三段使用 SQE 任务序号 index，保证同 device/die
-    // 多任务不冲突）
-    if (taskMeta.rankId != 0xFFFF
-        && GenCaModelCcuToml(&checkerTask, taskMeta.rankId, index) != HcclSim::HcclVmResult::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("gen ccu toml file fail");
-        return;
-    }
-
-    // 生成txt文件
-    fs::create_directories(fs::path(InstallPath::ResolveToInstallRoot(CCU_DUMP_REL_DIR)));
-    const uint32_t argCount = checkerTask.argSize > RT_CCU_SQE_ARGS_LEN ? RT_CCU_SQE_ARGS_LEN : checkerTask.argSize;
-    std::ostringstream fileName;
-    fileName << "sqe_info_device_" << deviceId << "_die_" << static_cast<uint32_t>(dieId) << "_mission_"
-             << static_cast<uint32_t>(checkerTask.missionId) << "_startId_" << checkerTask.instStartId << "_sqe_"
-             << index << ".txt";
-    std::ostringstream sqeData;
-    sqeData << "ccu sqe info: startInstrId= " << checkerTask.instStartId << ", instrCnt= " << checkerTask.instCnt
-            << ", argSize= " << checkerTask.argSize << "\n";
-    for (uint32_t idx = 0; idx < argCount; idx++) {
-        sqeData << "[SQE Arg][" << idx << "]: " << checkerTask.args[idx] << "\n";
-    }
-    auto status = write_or_overwrite_in_cwd(
-        InstallPath::ResolveToInstallRoot(CCU_DUMP_REL_DIR + "/" + fileName.str()), sqeData.str());
-    HCCL_VM_INFO("write file {} success", fileName.str());
-
-    HcclTaskMetaData taskMetaData = taskMeta;
-    uint32_t outIndex = 0;
-    auto ret = InsertTaskToCollection(&taskMetaData, &outIndex);
-    if (ret != HcclSim::HcclVmResult::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR("insert task fail");
-        return;
-    }
-}
-
-int rtCCULaunch(rtCcuTaskInfo_t* taskInfo, rtStream_t const stream)
-{
-    if (taskInfo == nullptr) {
-        HCCL_VM_ERROR("CCU task info is null");
-        return -1;
-    }
-
     uint64_t streamId = reinterpret_cast<uint64_t>(stream);
 
     uint32_t deviceId = (uint32_t)sim::runtime::GetCurrDeviceId();
@@ -1034,19 +970,6 @@ int rtCCULaunch(rtCcuTaskInfo_t* taskInfo, rtStream_t const stream)
     }
     memcpy(&taskMetaData.taskData.ccu, &checkerTask, sizeof(rtCcuTaskInfo_t));
 
-    // 图模式采集分支：录制 CCU_LAUNCH action，不立即入库，保证重放时落在 START_SUB/END_SUB 之间。
-    // taskMeta 已在上面完成 devAddr -> virAddr 转换，重放沿用采集期翻译结果即可。
-    if (IsCapturingStream(streamId)) {
-        // CurrOpDetailId() 按 deviceKey 分槽、同 rank 跨线程共享，由算子入口 RecordOpDbInfo 设置;
-        // CCU 的 rtCCULaunch 在 HCCL 内部线程触发，若 g_cur_comm_key 为 0 但槽位仍可读，直接取它即可;
-        uint32_t opDetailId = sim::operation::CurrOpDetailId();
-        RecordCcuLaunchAction(streamId, taskMetaData, opDetailId);
-        HCCL_VM_INFO(
-            "ccu captured to model(stream:{}), not executed, missionId[{}]", streamId,
-            taskMetaData.taskData.ccu.missionId);
-        return 0;
-    }
-
     // 生成toml文件（仅当 rankId 有效；文件名第三段使用 SQE 任务序号 index，保证同 device/die 多任务不冲突）
     if (rankId != 0xFFFF && GenCaModelCcuToml(&checkerTask, rankId, index) != HcclSim::HcclVmResult::HCCL_SIM_SUCCESS) {
         HCCL_VM_ERROR("gen ccu toml file fail");
@@ -1075,6 +998,26 @@ int rtCCULaunch(rtCcuTaskInfo_t* taskInfo, rtStream_t const stream)
     }
 
     return 0;
+}
+
+int rtCCULaunch(rtCcuTaskInfo_t* taskInfo, rtStream_t const stream)
+{
+    if (taskInfo == nullptr) {
+        HCCL_VM_ERROR("CCU task info is null");
+        return -1;
+    }
+
+    const auto id = reinterpret_cast<uint64_t>(stream);
+    if (graph::ShouldDeferTaskToModel(id)) {
+        return graph::AddTaskToModel(
+                   id,
+                   [task = *taskInfo, stream] {
+                       return LaunchCcu(&task, stream) == 0;
+                   }) ?
+                   0 :
+                   -1;
+    }
+    return LaunchCcu(taskInfo, stream);
 }
 
 #ifdef __cplusplus

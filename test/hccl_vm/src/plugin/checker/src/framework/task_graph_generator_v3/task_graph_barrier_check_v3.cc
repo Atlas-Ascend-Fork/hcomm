@@ -38,10 +38,11 @@ namespace {
                     }
                     const auto& pos = nodes[id]->GetPosition();
                     const auto type = nodes[id]->GetType();
-                    // 排除工具附加的流同步及模型重放边界，防止业务侧同步掩盖错误。
+                    // 排除工具附加的流同步、模型重放边界与 Runtime Event，防止业务侧同步掩盖错误。
+                    // RECORD/WAIT 同时被 AICPU Notify 复用，必须用 AsTaskEvent 只排除运行时 Event 节点。
                     if (pos.streamId != pos.mainStreamId || pos.mainStreamId == INVALID_STREAM_ID
-                        || type == TaskType::SYNC_STREAM
-                        || (type >= TaskType::MODEL_EXEC_START && type <= TaskType::MODEL_EXEC_END)) {
+                        || type == TaskType::SYNC_STREAM || type == TaskType::MODEL_EXEC_START
+                        || type == TaskType::MODEL_EXEC_START_SUB || AsTaskEvent(nodes[id].get()) != nullptr) {
                         continue;
                     }
                     if (pos.rankId >= bounds.size() || pos.deviceId != device) {

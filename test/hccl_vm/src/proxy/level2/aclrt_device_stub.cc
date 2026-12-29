@@ -11,7 +11,9 @@
 // 日志染色: 模块 tag (须在 include sim_log.h 之前)
 #define HCCL_VM_MODULE "DEVICE_STUB"
 
+#include "runtime_model_stub.h"
 #include <atomic>
+#include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <iostream>
@@ -20,6 +22,7 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <strings.h>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -51,9 +54,6 @@ extern pid_t g_devicePid;
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
-
-// 说明：aclmdlRICaptureGetInfo 已迁移至 aclrt_graph_capture_stub.cc（aclGraph 第一阶段），
-// 会话状态由 graph_capture 的 ModelRecord 体系提供，不再使用固定 NONE 假实现。
 
 HcclResult hrtGetDeviceIndexByPhyId(uint32_t devicePhyId, uint32_t& deviceLogicId)
 {
@@ -200,9 +200,11 @@ aclError aclrtSetDevice(int32_t deviceId)
             stream.activated = 1;
             stream.is_primary_default = 1;
             stream.id = 0;
-            if (!sim::runtime::Db::Add<sim::runtime::Stream>(stream).ok()) {
+            auto insertedStream = sim::runtime::Db::Add<sim::runtime::Stream>(stream);
+            if (!insertedStream.ok() || !insertedStream.value.has_value()) {
                 return ACL_ERROR_INVALID_PARAM;
             }
+            sim::operation::AddSyncStreamIter(insertedStream.value->value);
         } else {
             currCtxId = ctxRet->id;
             if (!sim::runtime::Db::Update<sim::runtime::Context>(
@@ -258,6 +260,8 @@ aclError aclrtResetDevice(int32_t deviceId)
             return ACL_SUCCESS;
         }
 
+        graph::CloseContext(curCtxId);
+        sim::operation::RemoveSyncStreamIter(streamRet->id);
         (void)sim::runtime::Db::Delete<sim::runtime::Stream>(
             HcclSim::Storage::Eq(&sim::runtime::Stream::id, streamRet->id));
         (void)sim::runtime::Db::Delete<sim::runtime::Context>(
@@ -302,6 +306,8 @@ aclError aclrtResetDeviceForce(int32_t deviceId)
             return ACL_ERROR_INVALID_PARAM;
         }
 
+        graph::CloseContext(curCtxId);
+        sim::operation::RemoveSyncStreamIter(streamRet->id);
         (void)sim::runtime::Db::Delete<sim::runtime::Stream>(
             HcclSim::Storage::Eq(&sim::runtime::Stream::id, streamRet->id));
         (void)sim::runtime::Db::Delete<sim::runtime::Context>(
@@ -771,12 +777,76 @@ aclError aclrtResetOverflowStatus(aclrtStream stream)
     }
 }
 
-aclError aclrtSynchronizeDevice(void) { return ACL_SUCCESS; }
+aclError aclrtSynchronizeDevice(void) { return aclrtSynchronizeDeviceWithTimeout(-1); }
 
 aclError aclrtSynchronizeDeviceWithTimeout(int32_t timeout)
 {
-    (void)timeout;
-    return ACL_SUCCESS;
+    namespace db = HcclSim::Storage;
+    using sim::operation::OpTaskTab;
+    using Clock = std::chrono::steady_clock;
+    if (timeout < -1) {
+        return ACL_ERROR_RT_PARAM_INVALID;
+    }
+
+    const auto plugins
+        = sim::runtime::Db::GetByPred<sim::runtime::Plugin>(db::Eq(&sim::runtime::Plugin::tag, "runner"));
+    if (!plugins.ok()) {
+        return ACL_ERROR_INTERNAL_ERROR;
+    }
+    // 仅 Checker 时没有任务执行方，退出阶段即使上下文已释放也无需等待。
+    if (!plugins.value || plugins.value->empty()) {
+        return ACL_SUCCESS;
+    }
+
+    const auto deadline = Clock::now() + std::chrono::milliseconds(timeout);
+    sim::runtime::Runner runner{};
+    if (!sim::runtime::GetCurrRunnerTls(sim::runtime::GetCurServerId(), runner) || !runner.current_ctx_id) {
+        return ACL_ERROR_RT_CONTEXT_NULL;
+    }
+    const auto ctx = sim::runtime::Db::GetById<sim::runtime::Context>(runner.current_ctx_id);
+    if (!ctx.ok()) {
+        return ACL_ERROR_RT_CONTEXT_NULL;
+    }
+    const auto streams = sim::runtime::Db::GetByPred<sim::runtime::Stream>(
+        db::Eq(&sim::runtime::Stream::ctx_id, runner.current_ctx_id));
+    if (!streams.ok()) {
+        return ACL_ERROR_INTERNAL_ERROR;
+    }
+    std::vector<uint64_t> ids;
+    for (const auto& stream : *streams.value) {
+        if (QueryCapturingModel(stream.id, nullptr)) {
+            return ACL_ERROR_RT_STREAM_CAPTURED;
+        }
+        ids.push_back(stream.id);
+    }
+    if (ids.empty()) {
+        return ACL_SUCCESS;
+    }
+
+    // Host 只等本次查询时已提交的任务，不向 Checker 写入流同步任务。
+    const auto scope = db::TableScope::Process(getpid());
+    const auto pending = db::And(
+        db::Eq(&OpTaskTab::deviceId, ctx->device_id), db::In(&OpTaskTab::streamId, ids),
+        db::Eq(&OpTaskTab::isDone, false));
+    uint32_t lastId = UINT32_MAX;
+    while (true) {
+        const auto last = db::SelectOne<OpTaskTab>(
+            scope, db::And(pending, db::Le(&OpTaskTab::id, lastId)), db::Fields(&OpTaskTab::id),
+            db::OrderBy(&OpTaskTab::id, db::SortDirection::DESC));
+        if (last.code == db::DbCode::NOT_FOUND) {
+            return ACL_SUCCESS;
+        }
+        if (!last.ok()) {
+            return ACL_ERROR_INTERNAL_ERROR;
+        }
+        if (timeout >= 0 && Clock::now() >= deadline) {
+            HCCL_VM_ERROR(
+                "Device sync timeout: ctx={}, task={}, timeout={}ms", runner.current_ctx_id, last->id, timeout);
+            return ACL_ERROR_RT_STREAM_SYNC_TIMEOUT;
+        }
+        lastId = last->id;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
 }
 
 aclError aclrtGetDeviceInfo(uint32_t deviceId, aclrtDevAttr attr, int64_t* value)
@@ -795,6 +865,8 @@ aclError aclrtGetDeviceInfo(uint32_t deviceId, aclrtDevAttr attr, int64_t* value
     } else if (attr == ACL_DEV_ATTR_HD_CONNECT_TYPE) {
         *value = sim::GetHdConnectType();
         return ACL_SUCCESS;
+    } else if (attr == ACL_DEV_ATTR_CUBE_CORE_NUM) {
+        count = sim::runtime::GetCubeCoreCount(deviceId);
     }
     *value = static_cast<int64_t>(count);
     return ACL_SUCCESS;
@@ -859,6 +931,27 @@ aclError aclrtDevicePeerAccessStatus(int32_t deviceId, int32_t peerDeviceId, int
 aclError aclInit(const char* configPath)
 {
     HCCL_VM_INFO("start");
+    if (std::getenv("HCCL_VM_HIXL_OPERATION") != nullptr) {
+        if (!HcclSim::IsHixlCtpEnabled()) {
+            return ACL_ERROR_INVALID_PARAM;
+        }
+        for (const char* symbol : {"HcommEndpointCreate", "HcommMemReg", "HcommChannelCreate", "HcommThreadAlloc"}) {
+            void* address = dlsym(RTLD_DEFAULT, symbol);
+            Dl_info provider{};
+            // 主线 Endpoint 包装仅记录协议并转发，检查它使用的真实 HCOMM 实现。
+            if (std::strcmp(symbol, "HcommEndpointCreate") == 0 && address != nullptr && dladdr(address, &provider) != 0
+                && provider.dli_fname != nullptr
+                && std::strstr(provider.dli_fname, "libhccl_proxy_level2.so") != nullptr) {
+                address = sim::DlsymRealWithFallback(symbol, "libhcomm.so");
+            }
+            if (address == nullptr || dladdr(address, &provider) == 0 || provider.dli_fname == nullptr
+                || std::strstr(provider.dli_fname, "libhcomm.so") == nullptr) {
+                HCCL_VM_ERROR("HiXL Level 2 requires real HCOMM symbol: {}", symbol);
+                return ACL_ERROR_INTERNAL_ERROR;
+            }
+            HCCL_VM_INFO("HiXL real Host HCOMM: symbol={} library={}", symbol, provider.dli_fname);
+        }
+    }
     // rank 进程在初始化边界各自把 RLIMIT_NOFILE/NPROC 软限抬到硬限：大规模建链
     // fd 需求远超默认软限 1024，触顶会让尾部 rank 建链失败（hcclRet 19）。不依赖
     // host/mpirun 的继承（双保险）；进程级、无需特权、退出即消失、不落系统。
@@ -884,6 +977,8 @@ aclError aclFinalize()
     // 访问数据库（蓝区证据：RaSocketListenStop can not get Socket、aclrtResetDevice
     // ctx not found）。进程 session 为 no-destroy process-lifetime，由本进程退出时
     // OS 统一回收；显式关闭只属于主控/device-arm/测试/换库等真实 owner。
+    // TorchNPU 可保留最后一张图到进程退出。先释放模型及其完成通知，再统计资源。
+    graph::ResetSession();
     DumpResStatToCsv();
     HCCL_VM_INFO("finalize");
     // 进程级收尾：单进程多线程场景下需收掉全部 deviceKey 的 device 子进程。

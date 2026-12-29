@@ -11,6 +11,7 @@
 #ifndef SIM_COMMON_API_H
 #define SIM_COMMON_API_H
 
+#include <cstdint>
 #include <string>
 #include "hccl/hccl_types.h"
 #if !defined(NO_YAML_CONFIG) && defined(HAVE_YAML_CPP)
@@ -34,6 +35,12 @@ public:
 std::string GetDataTypeStr(HcclDataType type);
 
 std::string GetReduceOpStr(HcclReduceOp op);
+
+// 读取整秒环境变量(strtoll十进制、须完整消费且>0)；未设置/非法/<=0 时 WARN 并回退默认值
+uint64_t GetEnvSeconds(const char* name, uint64_t defaultSeconds);
+
+// HCCL_EXEC_TIMEOUT 统一读取入口：进程内首次调用解析并缓存，默认 3600s
+uint64_t GetHcclExecTimeoutSeconds();
 
 // hostfile 单行解析结果(设计文档§4.1): ip = host身份(server形态=server host ip,
 // POD形态=pod host ip), rankNum = 该host贡献的rank数, lineNo = 文件行号(报错定位用)

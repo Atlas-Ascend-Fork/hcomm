@@ -14,17 +14,32 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
+#include <mutex>
 #include <string>
 #include <sys/mman.h>
 #include <sys/shm.h>
 #include <sys/stat.h>
+#include <unordered_map>
 #include <unistd.h>
 #include <errno.h>
 
 #include "sim_log.h"
 #include "store_sim_resource_root.h"
 
-static void* GetShmHead(void* shm) { return (char*)shm - SHM_HEAD_SIZE; }
+// fixedVa 数据区与 ShmHead 分离映射，按数据 VA 保存本进程内的控制头地址和实际映射长度。
+struct FixedVaShmMapping {
+    void* head;
+    size_t size;
+};
+static std::mutex g_fixedVaShmMutex;
+static std::unordered_map<void*, FixedVaShmMapping> g_fixedVaShmHeads;
+
+static void* GetShmHead(void* shm)
+{
+    std::lock_guard<std::mutex> lock(g_fixedVaShmMutex);
+    auto it = g_fixedVaShmHeads.find(shm);
+    return it != g_fixedVaShmHeads.end() ? it->second.head : (char*)shm - SHM_HEAD_SIZE;
+}
 
 static size_t GetShmTotalSize(size_t dataSize) { return SHM_HEAD_SIZE + dataSize; }
 
@@ -132,7 +147,7 @@ void* ShmCreate(const char* name, size_t size)
     return (char*)addr + SHM_HEAD_SIZE;
 }
 
-void* ShmOpen(const char* name, size_t* size, void* fixedVa)
+void* ShmOpen(const char* name, size_t* size, void* fixedVa, size_t fixedVaSize)
 {
     if (!name) {
         HCCL_VM_ERROR("open: name is nullptr");
@@ -153,15 +168,19 @@ void* ShmOpen(const char* name, size_t* size, void* fixedVa)
         return nullptr;
     }
 
-    // 默认内核选址（device/host 进程一致，同址数值靠 host 侧 (deviceKey, 地址) 消歧）；
-    // fixedVa 非空（对称窗口）时按 fixedVa 固定映射，ShmHead 落在其前 SHM_HEAD_SIZE。
-    void* want = fixedVa != nullptr ? static_cast<char*>(fixedVa) - SHM_HEAD_SIZE : nullptr;
-    void* addr
-        = mmap(want, statBuf.st_size, PROT_READ | PROT_WRITE, MAP_SHARED | (want != nullptr ? MAP_FIXED : 0), shmFd, 0);
-    int err = errno;
-    close(shmFd);
+    const bool isFixedVa = fixedVa != nullptr;
+    if (isFixedVa && statBuf.st_size <= SHM_HEAD_SIZE) {
+        HCCL_VM_ERROR("open: invalid file size, name: {}, size:{:d}", fullName, statBuf.st_size);
+        close(shmFd);
+        return nullptr;
+    }
 
+    // fixedVa 只固定用户数据区；控制头单独由内核选址，避免占用对称 VA 前一页。
+    const size_t mapSize = isFixedVa ? SHM_HEAD_SIZE : static_cast<size_t>(statBuf.st_size);
+    void* addr = mmap(nullptr, mapSize, PROT_READ | PROT_WRITE, MAP_SHARED, shmFd, 0);
+    int err = errno;
     if (addr == MAP_FAILED) {
+        close(shmFd);
         HCCL_VM_ERROR("open: mmap failed, name: {} errno:{}", fullName, err);
         return nullptr;
     }
@@ -169,11 +188,37 @@ void* ShmOpen(const char* name, size_t* size, void* fixedVa)
     ShmHead* head = (ShmHead*)addr;
     if (FromLe32(head->magic) != SHM_MAGIC) {
         HCCL_VM_ERROR("open: invalid magic number, name: {}", fullName);
-        munmap(addr, statBuf.st_size);
+        munmap(addr, mapSize);
+        close(shmFd);
         return nullptr;
     }
 
-    *size = FromLe64(head->size);
+    const uint64_t dataSize = FromLe64(head->size);
+    if (isFixedVa
+        && (dataSize != static_cast<uint64_t>(statBuf.st_size - SHM_HEAD_SIZE) || fixedVaSize == 0
+            || fixedVaSize > dataSize)) {
+        HCCL_VM_ERROR(
+            "open: inconsistent data size, name: {}, file:{:d}, head:{:d}, requested:{:d}", fullName,
+            static_cast<uint64_t>(statBuf.st_size - SHM_HEAD_SIZE), dataSize, fixedVaSize);
+        munmap(addr, SHM_HEAD_SIZE);
+        close(shmFd);
+        return nullptr;
+    }
+    *size = isFixedVa ? fixedVaSize : static_cast<size_t>(dataSize);
+
+    void* data = (char*)addr + SHM_HEAD_SIZE;
+    if (isFixedVa) {
+        data = mmap(fixedVa, *size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED_NOREPLACE, shmFd, SHM_HEAD_SIZE);
+        err = errno;
+        if (data == MAP_FAILED) {
+            HCCL_VM_ERROR("open: fixed data mmap failed, name: {}, want:{:p}, errno:{}", fullName, fixedVa, err);
+            munmap(addr, SHM_HEAD_SIZE);
+            close(shmFd);
+            return nullptr;
+        }
+    }
+    close(shmFd);
+
     // 增加引用计数
     uint32_t current_count = FromLe32(head->refCount);
     uint32_t new_count = current_count + 1;
@@ -181,8 +226,12 @@ void* ShmOpen(const char* name, size_t* size, void* fixedVa)
         current_count = FromLe32(head->refCount);
         new_count = current_count + 1;
     }
-    HCCL_VM_DEBUG("open name: {}, size: {:d}, ptr: {:p}", head->name, *size, (char*)addr + SHM_HEAD_SIZE);
-    return (void*)((char*)addr + SHM_HEAD_SIZE);
+    if (isFixedVa) {
+        std::lock_guard<std::mutex> lock(g_fixedVaShmMutex);
+        g_fixedVaShmHeads.emplace(data, FixedVaShmMapping{head, *size});
+    }
+    HCCL_VM_DEBUG("open name: {}, size: {:d}, ptr: {:p}", head->name, *size, data);
+    return data;
 }
 
 void ShmClose(void* shm)
@@ -193,14 +242,29 @@ void ShmClose(void* shm)
     }
 
     ShmHead* head = (ShmHead*)GetShmHead(shm);
-    size_t totalSize = GetShmTotalSize(FromLe64(head->size));
+    size_t dataSize = FromLe64(head->size);
 
     char tmp[256] = {0};
     strncpy(tmp, head->name, sizeof(tmp) - 1);
 
     int refCount = __sync_fetch_and_sub(&head->refCount, 1);
     int ref = head->refCount;
-    munmap(head, totalSize);
+    bool isFixedVa = false;
+    {
+        std::lock_guard<std::mutex> lock(g_fixedVaShmMutex);
+        auto it = g_fixedVaShmHeads.find(shm);
+        if (it != g_fixedVaShmHeads.end()) {
+            isFixedVa = true;
+            dataSize = it->second.size;
+            g_fixedVaShmHeads.erase(it);
+        }
+    }
+    if (isFixedVa) {
+        munmap(shm, dataSize);
+        munmap(head, SHM_HEAD_SIZE);
+    } else {
+        munmap(head, GetShmTotalSize(dataSize));
+    }
     if (refCount == 1) {
         // 最后一个引用，删除共享内存
         HCCL_VM_DEBUG("close name: {}, ptr: {:p}", tmp, (char*)head);

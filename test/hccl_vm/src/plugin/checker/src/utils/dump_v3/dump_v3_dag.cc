@@ -142,6 +142,10 @@ namespace {
                 return "END";
             case TaskType::SYNC_STREAM:
                 return "SYNC_STREAM";
+            case TaskType::MODEL_EXEC_START:
+                return "MODEL_EXEC_START";
+            case TaskType::MODEL_EXEC_START_SUB:
+                return "MODEL_EXEC_START_SUB";
             default:
                 return "INVALID";
         }
@@ -197,12 +201,6 @@ namespace {
             default:
                 return "INVALID";
         }
-    }
-
-    bool IsNotifyEdge(const TaskNode* srcNode, const TaskNode* dstNode)
-    {
-        return srcNode != nullptr && dstNode != nullptr && srcNode->GetType() == TaskType::RECORD
-               && dstNode->GetType() == TaskType::WAIT;
     }
 
     std::string GetProtocolName(const TaskNode* node)
@@ -484,11 +482,15 @@ namespace {
 
         PopulateMemorySliceFields(node, nodeJson);
 
-        if (node->GetType() == TaskType::RECORD) {
-            nodeJson["notify_role"] = "record";
-            nodeJson["notify"] = MakeNotifyJson(node);
-        } else if (node->GetType() == TaskType::WAIT) {
-            nodeJson["notify_role"] = "wait";
+        // task_type 仅描述方向。Event 单独输出配对信息，避免绘图端将它当成 Notify。
+        if (const auto* event = AsTaskEvent(node)) {
+            nodeJson["event"]
+                = {{"pid", event->GetPid()},
+                   {"device_id", event->GetPosition().deviceId},
+                   {"event_id", event->GetEventId()},
+                   {"record_seq", event->GetRecordSeq()}};
+        } else if (node->GetType() == TaskType::RECORD || node->GetType() == TaskType::WAIT) {
+            nodeJson["notify_role"] = node->GetType() == TaskType::RECORD ? "record" : "wait";
             nodeJson["notify"] = MakeNotifyJson(node);
         }
 
@@ -699,12 +701,13 @@ HcclResult DumpV3Dag(const TaskGraphGeneratorV3::TaskGraphGeneratorV3& graph, co
             edgeInfo.id = static_cast<int>(edgeInfos.size());
             edgeInfo.src = node->GetNodeId();
             edgeInfo.dst = child->GetNodeId();
-            edgeInfo.kind = IsNotifyEdge(node, child) ?
+            const bool notifyEdge = IsNotifyEdge(node, child);
+            edgeInfo.kind = notifyEdge ?
                                 "notify" :
                                 ((srcIter->second.laneId == dstIter->second.laneId) ? "lane_order" : "dependency");
             edgeInfos.push_back(edgeInfo);
 
-            if (!IsNotifyEdge(node, child)) {
+            if (!notifyEdge) {
                 continue;
             }
 

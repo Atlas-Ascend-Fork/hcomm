@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -300,6 +301,29 @@ protected:
             std::memcpy(taskRow.optaskMeta.data(), &task, sizeof(task));
             ASSERT_EQ(sim::operation::InsertOpTask(taskRow), 0);
         }
+    }
+
+    // 门禁/composite 要求通信域每个成员在目标 opIter 都有 op 行；各成员独立 deviceKey
+    // 模拟 per-rank 进程的 opIter 发号（首算子恒为 0），计数器进程内唯一避免复用先前用例状态。
+    std::vector<uint32_t> InsertOpDataForAllMembers(bool withTask)
+    {
+        const auto savedDeviceKey = g_cur_device_key;
+        const auto savedCommKey = g_cur_comm_key;
+        static std::atomic<uint64_t> deviceKeyCounter{0x100000};
+        std::vector<uint32_t> opDetailIds;
+        auto members = runnerdb_test::SelectRecords<sim::runtime::Communicator>(
+            HcclSim::Storage::All<sim::runtime::Communicator>(),
+            HcclSim::Storage::OrderBy(&sim::runtime::Communicator::rank_id, HcclSim::Storage::SortDirection::ASC));
+        for (const auto& member : members) {
+            g_cur_comm_key = member.id;
+            g_cur_device_key = deviceKeyCounter.fetch_add(1);
+            InsertOpData(
+                member.rank_id, sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_CCU, 0, 1024, withTask);
+            opDetailIds.push_back(sim::operation::CurrOpDetailId());
+        }
+        g_cur_device_key = savedDeviceKey;
+        g_cur_comm_key = savedCommKey;
+        return opDetailIds;
     }
 
     void InsertSimModelData_CCU(bool withTask = false)
@@ -913,13 +937,61 @@ TEST_F(DumpShmDataWithDBTest, DumpHcclVmInstrData_CCU_NoInstr_Success)
 
 TEST_F(DumpShmDataWithDBTest, DumpDataToFile_Success)
 {
-    InsertSimModelData_CCU(true);
     InsertChannelTopology();
     InsertCcuResourceTopology();
+    for (uint32_t opDetailId : InsertOpDataForAllMembers(true)) {
+        ASSERT_EQ(sim::operation::AssignOpEndSeq(opDetailId), 0);
+    }
 
     std::string dataId = GenDataId();
     HcclVmResult ret = DumpDataToFile(dataId);
     EXPECT_EQ(ret, HcclVmResult::HCCL_SIM_SUCCESS);
+}
+
+TEST_F(DumpShmDataWithDBTest, DumpDataToFile_TargetOpNotFinished_EAgain)
+{
+    InsertChannelTopology();
+    InsertCcuResourceTopology();
+    auto opDetailIds = InsertOpDataForAllMembers(true);
+
+    // 未全员出栈：E_AGAIN（执行中），调用方无限等待
+    std::string dataId = GenDataId();
+    EXPECT_EQ(DumpDataToFile(dataId), HcclVmResult::HCCL_SIM_E_AGAIN);
+
+    // 补打 endSeq 后重试成功
+    for (uint32_t opDetailId : opDetailIds) {
+        ASSERT_EQ(sim::operation::AssignOpEndSeq(opDetailId), 0);
+    }
+    EXPECT_EQ(DumpDataToFile(dataId), HcclVmResult::HCCL_SIM_SUCCESS);
+}
+
+TEST_F(DumpShmDataWithDBTest, DumpDataToFile_TargetOpRowMissing_ENotFound)
+{
+    InsertChannelTopology();
+    InsertCcuResourceTopology();
+    // 仅 rank0 落库算子，rank1 缺行：E_NOT_FOUND，调用方设重试预算
+    const auto savedDeviceKey = g_cur_device_key;
+    static std::atomic<uint64_t> deviceKeyCounter{0x200000};
+    g_cur_device_key = deviceKeyCounter.fetch_add(1);
+    InsertOpData(0, sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_CCU, 0, 1024, true);
+    ASSERT_EQ(sim::operation::AssignOpEndSeq(sim::operation::CurrOpDetailId()), 0);
+    g_cur_device_key = savedDeviceKey;
+
+    std::string dataId = GenDataId();
+    EXPECT_EQ(DumpDataToFile(dataId), HcclVmResult::HCCL_SIM_E_NOT_FOUND);
+
+    // 补齐 rank1 算子并打标后重试成功
+    auto comm1 = runnerdb_test::SelectFirstRecord<sim::runtime::Communicator>(
+        HcclSim::Storage::Eq(&sim::runtime::Communicator::rank_id, uint32_t{1}));
+    ASSERT_TRUE(comm1.second);
+    const auto savedCommKey = g_cur_comm_key;
+    g_cur_comm_key = comm1.first.id;
+    g_cur_device_key = deviceKeyCounter.fetch_add(1);
+    InsertOpData(1, sim::runtime::SimOpExpansionMode::SIM_OP_EXPANSION_MODE_CCU, 0, 1024, true);
+    ASSERT_EQ(sim::operation::AssignOpEndSeq(sim::operation::CurrOpDetailId()), 0);
+    g_cur_device_key = savedDeviceKey;
+    g_cur_comm_key = savedCommKey;
+    EXPECT_EQ(DumpDataToFile(dataId), HcclVmResult::HCCL_SIM_SUCCESS);
 }
 
 TEST_F(DumpShmDataWithDBTest, DumpDataToFile_SynFail_PropagatesError)

@@ -16,20 +16,26 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <algorithm>
-#include <atomic>
+#include <array>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <dlfcn.h>
+#include <elf.h>
 #include <filesystem>
 #include <iostream>
 #include <limits>
 #include <map>
+#include <memory>
+#include <new>
+#include <optional>
 #include <sstream>
-#include <set>
 #include <string>
+#include <string_view>
 #include <unistd.h>
 #include <sys/uio.h>
 #include <functional>
@@ -40,8 +46,11 @@
 #include "acl/acl_base.h"
 #include "acl/acl_rt.h"
 #include "runtime/base.h"
+#include "aiv_host_args_abi.h"
 #include "aiv_kernel/aiv_mode_stub/aiv_mode_stub_base.h"
 #include "hccl/hccl_types.h"
+#include "runtime_model_stub.h"
+#include "compute_copy.h"
 #include "sim_common_defs.h"
 #include "sim_log.h"
 #include "store_sim_comm_pool_policy.h"
@@ -53,7 +62,6 @@
 #include "operation_data/operation_data_ops.h"
 #include "runtime_state/db_sim_runner_ops.h"
 #include "runtime_state/db_sim_runner_common.h"
-#include "graph_capture.h"
 #include "sim_common_api.h"
 #include "hccl_proxy_common.h"
 #include "sim_sub_process_manager.h"
@@ -75,10 +83,6 @@ struct AclFuncHandleArg<R (*)(A0, Rest...)> {
 using AclrtGetFunctionAddrArg = AclFuncHandleArg<decltype(&aclrtGetFunctionAddr)>::Type;
 using AclrtGetFunctionNameArg = AclFuncHandleArg<decltype(&aclrtGetFunctionName)>::Type;
 } // namespace
-
-#ifdef __cplusplus
-extern "C" {
-#endif // __cplusplus
 
 // ===== DPU kernel launch support (hostdpu mode) =====
 const std::string DPU_KERNEL_SO = "libccl_dpu.so";
@@ -115,136 +119,356 @@ static bool CheckDeviceProcStatus()
 }
 
 namespace sim {
-    constexpr size_t MAX_ARGS_BUFF_SIZE = 64 * 1024U;
+// 与 Runtime 的 ArgsHandleAllocator 一致。普通初始化在同一线程内复用一份参数区。
+constexpr size_t MAX_ARGS_BUFF_SIZE = 64 * 1024U;
+constexpr size_t MAX_PARAM_COUNT = 128;
 
-    struct FuncArgsDetail {
-        uint8_t* argsData{nullptr};
-        size_t argsDataSize{0};
-        bool isHold{false};
-    };
+struct FuncArgsDetail {
+    size_t offset;
+    size_t size;
+    bool isPlaceholder;
+};
 
-    struct FuncArgs {
-        uint8_t* argsBuff{nullptr};
-        size_t argsBufferSize{0};
-        bool isSysMem{true};
-        size_t useOffset{0};
-        std::vector<FuncArgsDetail*> argDetail;
+// FuncArgs 只借用参数区。普通 Init 由当前线程持有并复用句柄和参数区，
+// InitByUserMem 则由调用方提供并释放这两块内存，不会调用 FuncArgs 的析构函数。
+// 因此成员不能依赖析构来释放资源。参数描述符内嵌在固定数组中，追加参数时已有句柄的地址保持不变。
+struct FuncArgs {
+    uint8_t* buffer;
+    size_t capacity;
+    size_t used;
+    size_t count;
+    bool hasPlaceholder;
+    enum class Stage { PARAMETERS, PLACEHOLDER_DATA, FINALIZED };
+    Stage stage;
+    std::array<FuncArgsDetail, MAX_PARAM_COUNT> params;
 
-        FuncArgs()
-        {
-            argsBuff = new uint8_t[MAX_ARGS_BUFF_SIZE];
-            argsBufferSize = MAX_ARGS_BUFF_SIZE;
-            isSysMem = true;
-        }
-        ~FuncArgs()
-        {
-            if (isSysMem && argsBuff) {
-                delete[] argsBuff;
-            }
-
-            for (auto& arg : argDetail) {
-                delete arg;
-            }
-        }
-
-        void ResetArgsBuff()
-        {
-            if (isSysMem && argsBuff) {
-                delete[] argsBuff;
-                argsBuff = nullptr;
-                argsBufferSize = 0;
-            }
-        }
-    };
-
-    struct FuncHandle {
-        std::string funcName{""};
-        std::string kernelName{""};
-        std::string soName{""};
-        std::vector<FuncArgs*> funArgs;
-        ~FuncHandle()
-        {
-            for (auto& funcArg : funArgs) {
-                delete funcArg;
-            }
-        }
-    };
-
-    struct DevBinary;
-    struct Program {
-        DevBinary* bin{nullptr};
-        std::mutex funcMtx;
-        std::map<std::string, FuncHandle*> funcs;
-        ~Program()
-        {
-            for (auto& func : funcs) {
-                delete func.second;
-            }
-        }
-    };
-
-    struct DevBinary {
-        std::string binPath{""};
-        std::map<std::string, std::string> funcSoMap;
-        void* data{nullptr};
-        size_t dataLen{0};
-        Program prog;
-
-        ~DevBinary()
-        {
-            if (data != nullptr) {
-                delete[] (char*)data;
-            }
-        }
-    };
-
-    std::set<DevBinary*> g_kernelBinary;
-} // namespace sim
-
-aclrtBinary aclrtCreateBinary(const void* data, size_t dataLen)
-{
-    sim::DevBinary* binPtr = new sim::DevBinary();
-
-    auto res = sim::g_kernelBinary.insert(binPtr);
-    if (!res.second) {
-        HCCL_VM_ERROR("failed");
-        return 0;
+    void Init(void* data, size_t size)
+    {
+        buffer = static_cast<uint8_t*>(data);
+        capacity = size;
+        used = 0;
+        count = 0;
+        hasPlaceholder = false;
+        stage = Stage::PARAMETERS;
     }
 
-    binPtr->data = reinterpret_cast<void*>(new char[dataLen]);
-    memcpy(binPtr->data, data, dataLen);
-    binPtr->dataLen = dataLen;
-    HCCL_VM_INFO("dataLen{:d} binary{:p}", dataLen, (aclrtBinary)(binPtr));
-    return (aclrtBinary)(binPtr);
+    // AICPU 普通参数紧密排列。占位参数先留出指针槽，数据在参数表完成后追加。
+    aclError Append(const void* data, size_t size, aclrtParamHandle* handle)
+    {
+        if (stage != Stage::PARAMETERS) {
+            return ACL_ERROR_RT_FEATURE_NOT_SUPPORT;
+        }
+        if (count == params.size() || size > capacity - used) {
+            return ACL_ERROR_INVALID_PARAM;
+        }
+        auto& param = params[count++];
+        param = {used, size, data == nullptr};
+        if (param.isPlaceholder) {
+            hasPlaceholder = true;
+            std::memset(buffer + used, 0, size);
+        } else {
+            std::memcpy(buffer + used, data, size);
+        }
+        used += size;
+        *handle = &param;
+        return ACL_SUCCESS;
+    }
+
+    // 只在当前已使用的描述符中查找，防止把其他句柄的参数偏移用于当前缓冲区。
+    const FuncArgsDetail* Find(aclrtParamHandle handle) const
+    {
+        for (size_t i = 0; i < count; ++i) {
+            if (&params[i] == handle) {
+                return &params[i];
+            }
+        }
+        return nullptr;
+    }
+
+    // 真机为占位参数回填设备指针，模拟器管道只传普通参数和尾部数据。
+    // 跳过指针槽时不改写原始缓冲区，调用方仍能用原偏移更新参数并再次下发。
+    std::vector<uint8_t> PackForAicpu() const
+    {
+        std::vector<uint8_t> packed;
+        packed.reserve(used);
+        size_t begin = 0;
+        for (size_t i = 0; i < count; ++i) {
+            if (params[i].isPlaceholder) {
+                packed.insert(packed.end(), buffer + begin, buffer + params[i].offset);
+                begin = params[i].offset + params[i].size;
+            }
+        }
+        packed.insert(packed.end(), buffer + begin, buffer + used);
+        return packed;
+    }
+};
+
+// ACL 返回的函数句柄就是这个对象的地址。加载时确定名称、入口和搬运属性，
+// 下发直接读取这些字段。CPU 注册的逻辑函数名与实际入口名可以不同。
+struct FuncHandle {
+    std::string funcName;
+    std::string kernelName;
+    std::string soName;
+    std::optional<uint64_t> entry; // 0 是有效入口。仅按名称注册的函数没有 entry。
+    ComputeCopyType copy;
+};
+
+// 每次 Load 创建一个独立的 Program，直到 UnLoad 才释放。deque 只在尾部追加，
+// 已返回的地址保持稳定。两个索引只借用地址，同一个函数无论用哪种方式查找都返回同一句柄。
+struct Program {
+    std::deque<FuncHandle> functions;
+    std::map<std::string, FuncHandle*> byName;
+    std::map<uint64_t, FuncHandle*> byEntry;
+    std::string fallbackName;
+    // 已识别的搬运程序和明确禁用 entry 的程序只接受登记过的编号。
+    bool strictEntries = false;
+
+    // 同名的多个入口分别保存，按名称取首次注册的函数。重复 entry 同样保留首次映射。
+    FuncHandle*
+    Register(const std::string& name, std::optional<uint64_t> entry = std::nullopt, ComputeCopyType copy = {})
+    {
+        auto& fn = functions.emplace_back();
+        fn.funcName = fn.kernelName = name;
+        fn.entry = entry;
+        fn.copy = copy;
+        byName.emplace(name, &fn);
+        if (entry) {
+            byEntry.emplace(*entry, &fn);
+        }
+        return &fn;
+    }
+
+    // 部分 HCCL AIV 内核由上层直接给出符号名，ELF 没有对应的入口信息，首次查询时补注册。
+    FuncHandle* GetByName(const char* name)
+    {
+        auto it = byName.find(name);
+        return it == byName.end() ? Register(name) : it->second;
+    }
+
+    aclError GetByEntry(uint64_t entry, aclrtFuncHandle* result)
+    {
+        auto it = byEntry.find(entry);
+        if (it != byEntry.end()) {
+            *result = it->second;
+            return ACL_SUCCESS;
+        }
+        if (strictEntries) {
+            return ACL_ERROR_INVALID_PARAM;
+        }
+        if (fallbackName.empty()) {
+            return ACL_ERROR_RT_FEATURE_NOT_SUPPORT;
+        }
+        // 首个符号或文件名只能辅助分类，无法证明多个 entry 对应同一函数。
+        // 每个未知入口单独缓存，不写入名称索引，也不继承任何搬运属性。
+        auto& fn = functions.emplace_back();
+        fn.funcName = fn.kernelName = fallbackName;
+        fn.entry = entry;
+        byEntry.emplace(entry, &fn);
+        *result = &fn;
+        return ACL_SUCCESS;
+    }
+};
+
+// CreateBinary 只保存输入字节。DestroyBinary 不影响从该描述符加载的 Program。
+struct DevBinary {
+    std::vector<uint8_t> data;
+};
+} // namespace sim
+
+namespace {
+// g_binaries 管理 Create/Destroy 的描述符，g_programs 管理三种 Load/UnLoad 的程序。
+// 这把锁防止查询或补注册时另一个线程卸载程序。解析 ELF 时还未发布程序，下发时只读
+// 已注册的函数属性，都无需持锁。调用方应在最后一次使用函数句柄之后再 UnLoad。
+std::mutex binaryMutex;
+std::map<aclrtBinary, std::shared_ptr<sim::DevBinary>> g_binaries;
+std::map<aclrtBinHandle, std::unique_ptr<sim::Program>> g_programs;
+
+// ELF 节和 TLV 字段可能未对齐，调用处先检查整个字段的范围。
+template <class T>
+T ReadElf(const uint8_t* data, size_t offset)
+{
+    T value;
+    std::memcpy(&value, data + offset, sizeof(value));
+    return value;
+}
+
+// 普通内存加载的 Fill 等内核可能没有入口元数据。仅用第一个已定义函数作分类名称，
+// 不把 st_value 当成 tiling key，也不凭这个名字选择搬运算法。
+std::string FirstKernelSymbol(const uint8_t* bytes, size_t size, const Elf64_Shdr& symbols, const Elf64_Shdr& strings)
+{
+    if (symbols.sh_entsize != sizeof(Elf64_Sym) || strings.sh_type != SHT_STRTAB || strings.sh_offset > size
+        || strings.sh_size > size - strings.sh_offset) {
+        return {};
+    }
+    for (size_t i = 0; i < symbols.sh_size / sizeof(Elf64_Sym); ++i) {
+        const auto sym = ReadElf<Elf64_Sym>(bytes, symbols.sh_offset + i * sizeof(Elf64_Sym));
+        if (ELF64_ST_TYPE(sym.st_info) != STT_FUNC || sym.st_shndx == SHN_UNDEF || sym.st_name >= strings.sh_size) {
+            continue;
+        }
+        const auto* name = reinterpret_cast<const char*>(bytes + strings.sh_offset + sym.st_name);
+        const auto available = strings.sh_size - sym.st_name;
+        const auto length = strnlen(name, available);
+        if (length && length < available) {
+            return {name, length};
+        }
+    }
+    return {};
+}
+
+// 与 Runtime 的 BuildNewKernel 一致，旧格式从末尾十进制数字取 tiling key。
+// TLV 14 的显式入口优先。0x80 只禁用按 entry 查找，仍可按完整名称取函数。
+bool ParseKernelEntry(
+    std::string_view name, const uint8_t* data, size_t size, std::optional<uint64_t>& entry, bool& disabled)
+{
+    auto split = name.rfind('_');
+    if (split != std::string_view::npos) {
+        uint64_t key;
+        const auto* end = name.data() + name.size();
+        const auto parsed = std::from_chars(name.data() + split + 1, end, key);
+        if (parsed.ec == std::errc{} && parsed.ptr == end) {
+            entry = key;
+        }
+    }
+    while (size >= 4) {
+        const auto type = ReadElf<uint16_t>(data, 0);
+        const auto length = ReadElf<uint16_t>(data, 2);
+        if (length > size - 4) {
+            return false;
+        }
+        if (type == 14) {
+            // 载荷含 1 字节标志、3 字节保留位和 8 字节入口号。
+            if (length != 12 || (data[4] != 0 && data[4] != 0x80)) {
+                return false;
+            }
+            disabled = data[4] == 0x80;
+            if (disabled) {
+                entry.reset();
+            } else {
+                entry = ReadElf<uint64_t>(data, 8);
+            }
+            return true;
+        }
+        data += 4 + length;
+        size -= 4 + length;
+    }
+    return size == 0;
+}
+
+// 仅解析小端 ELF64。sh_name 相对节名表，sh_offset 相对文件起点。
+// 每个 .ascend.meta.<函数名> 独立注册，允许同一 ELF 混合普通内核和不同的搬运内核。
+// 所有名称、入口和搬运信息在 Load 返回前复制完成，不依赖调用方保留 ELF。
+void RegisterKernelsFromElf(sim::Program& program, const void* data, size_t size)
+{
+    if (!data || size < sizeof(Elf64_Ehdr)) {
+        return;
+    }
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    auto h = ReadElf<Elf64_Ehdr>(bytes, 0);
+    if (std::memcmp(h.e_ident, ELFMAG, SELFMAG) || h.e_ident[EI_CLASS] != ELFCLASS64
+        || h.e_ident[EI_DATA] != ELFDATA2LSB || h.e_shentsize != sizeof(Elf64_Shdr) || h.e_shstrndx >= h.e_shnum
+        || h.e_shoff > size || h.e_shnum > (size - h.e_shoff) / sizeof(Elf64_Shdr)) {
+        return;
+    }
+    auto section = [&](size_t i) {
+        return ReadElf<Elf64_Shdr>(bytes, h.e_shoff + i * sizeof(Elf64_Shdr));
+    };
+    auto table = section(h.e_shstrndx);
+    if (table.sh_type != SHT_STRTAB || table.sh_offset > size || table.sh_size > size - table.sh_offset) {
+        return;
+    }
+    const auto* enabled = std::getenv("HCCL_VM_ENABLE_PYTORCH");
+    // 三种运行模式都需要函数名和入口。仅 PyTorch 精度模拟额外识别搬运属性。
+    const bool simulateCopy
+        = enabled && !std::strcmp(enabled, "1") && !sim::IsCheckOnlyMode() && !sim::IsEstimateMode();
+    constexpr std::string_view prefix = ".ascend.meta.";
+    for (size_t i = 0; i < h.e_shnum; ++i) {
+        auto s = section(i);
+        if (s.sh_offset > size || s.sh_size > size - s.sh_offset) {
+            continue;
+        }
+        if (program.fallbackName.empty() && s.sh_type == SHT_SYMTAB && s.sh_link < h.e_shnum) {
+            program.fallbackName = FirstKernelSymbol(bytes, size, s, section(s.sh_link));
+        }
+        if ((s.sh_type != SHT_NOTE && s.sh_type != SHT_PROGBITS) || s.sh_name >= table.sh_size) {
+            continue;
+        }
+        auto name = reinterpret_cast<const char*>(bytes + table.sh_offset + s.sh_name);
+        const auto len = strnlen(name, table.sh_size - s.sh_name);
+        if (len == table.sh_size - s.sh_name) {
+            continue;
+        }
+        std::string_view kernel(name, len);
+        if (kernel.size() <= prefix.size() || kernel.substr(0, prefix.size()) != prefix) {
+            continue;
+        }
+        kernel.remove_prefix(prefix.size());
+        const auto* metadata = bytes + s.sh_offset;
+        std::optional<uint64_t> entry;
+        bool disabled = false;
+        if (!ParseKernelEntry(kernel, metadata, s.sh_size, entry, disabled)) {
+            continue;
+        }
+        sim::ComputeCopyType copy;
+        if (simulateCopy && entry) {
+            copy = sim::IdentifyComputeCopy(kernel, *entry, metadata, s.sh_size);
+        }
+        // 已知搬运程序不能用未知入口猜测搬运参数，也不能通过符号回退恢复被禁用的入口。
+        if (disabled || copy.kernel != sim::ComputeCopyKernel::Unknown) {
+            program.strictEntries = true;
+        }
+        program.Register(std::string(kernel), entry, copy);
+    }
+}
+
+aclError PublishProgram(std::unique_ptr<sim::Program> program, aclrtBinHandle* handle)
+{
+    std::lock_guard lock(binaryMutex);
+    *handle = program.get();
+    g_programs.emplace(*handle, std::move(program));
+    return ACL_SUCCESS;
+}
+} // namespace
+
+extern "C" {
+aclrtBinary aclrtCreateBinary(const void* data, size_t dataLen)
+{
+    if (!data || !dataLen) {
+        return nullptr;
+    }
+    auto binary = std::make_shared<sim::DevBinary>();
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    binary->data.assign(bytes, bytes + dataLen);
+    aclrtBinary handle = binary.get();
+    std::lock_guard lock(binaryMutex);
+    g_binaries.emplace(handle, std::move(binary));
+    return handle;
 }
 
 aclError aclrtDestroyBinary(aclrtBinary binary)
 {
-    sim::DevBinary* binPtr = (sim::DevBinary*)binary;
-    if (auto search = sim::g_kernelBinary.find(binPtr); search == sim::g_kernelBinary.end()) {
-        HCCL_VM_ERROR("can not find this binary");
-        return ACL_ERROR_RT_FEATURE_NOT_SUPPORT;
-    }
-    sim::g_kernelBinary.erase(binPtr);
-
-    HCCL_VM_INFO(" binPtr{:p}", binary);
-    delete binPtr;
-    return ACL_SUCCESS;
+    std::lock_guard lock(binaryMutex);
+    return g_binaries.erase(binary) ? ACL_SUCCESS : ACL_ERROR_RT_FEATURE_NOT_SUPPORT;
 }
 
 aclError aclrtBinaryLoad(const aclrtBinary binary, aclrtBinHandle* binHandle)
 {
-    sim::DevBinary* binPtr = (sim::DevBinary*)binary;
-    // 需要解析binary
-    *binHandle = (aclrtBinHandle) & (binPtr->prog);
-    HCCL_VM_INFO(" binHandle:{:p}", *binHandle);
-    return ACL_SUCCESS;
+    // 临时持有描述符，锁外解析期间即使另一个线程 DestroyBinary，字节仍然有效。
+    std::shared_ptr<sim::DevBinary> descriptor;
+    {
+        std::lock_guard lock(binaryMutex);
+        auto it = g_binaries.find(binary);
+        if (it == g_binaries.end()) {
+            return ACL_ERROR_INVALID_PARAM;
+        }
+        descriptor = it->second;
+    }
+    return aclrtBinaryLoadFromData(descriptor->data.data(), descriptor->data.size(), nullptr, binHandle);
 }
 
 aclError aclrtBinaryUnLoad(aclrtBinHandle binHandle)
 {
-    (void)binHandle;
-    HCCL_VM_DEBUG("is empty.");
+    std::lock_guard lock(binaryMutex);
+    g_programs.erase(binHandle);
     return ACL_SUCCESS;
 }
 
@@ -252,6 +476,9 @@ void TryLaunchAicpuDevProcForRank(int32_t rankId, uint32_t deviceKey);
 
 aclError aclrtBinaryLoadFromFile(const char* binPath, aclrtBinaryLoadOptions* options, aclrtBinHandle* binHandle)
 {
+    if (!binPath || !binHandle) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
     // device 进程启动检查，CCU\AIV 退化场景在此处拉起
     if (options != nullptr && options->options != nullptr) {
         for (size_t i = 0; i < options->numOpt; ++i) {
@@ -268,40 +495,27 @@ aclError aclrtBinaryLoadFromFile(const char* binPath, aclrtBinaryLoadOptions* op
         }
     }
 
-    // 复用已有的
-    for (auto* devBin : sim::g_kernelBinary) {
-        if (devBin != nullptr && devBin->binPath == binPath) {
-            *binHandle = (aclrtBinHandle) & (devBin->prog);
-            HCCL_VM_INFO("binPath:{} reused binHandle:{:p}", binPath, *binHandle);
-            return ACL_SUCCESS;
-        }
+    // 同一路径的两次 Load 也可独立卸载。JSON 只在加载时用于取得 CPU 函数对应的 so。
+    auto program = std::make_unique<sim::Program>();
+    program->fallbackName = fs::path(binPath).stem().string();
+    std::map<std::string, std::string> kernelSos;
+    sim::ParseKernelJson(binPath, kernelSos);
+    for (const auto& [name, so] : kernelSos) {
+        program->Register(name)->soName = so;
     }
-
-    sim::DevBinary* binPtr = new sim::DevBinary();
-    binPtr->binPath = binPath;
-    binPtr->prog.bin = binPtr;
-    sim::ParseKernelJson(binPath, binPtr->funcSoMap);
-
-    auto res = sim::g_kernelBinary.insert(binPtr);
-    if (!res.second) {
-        HCCL_VM_ERROR("file:{} insert failed", binPath);
-        return ACL_ERROR_RT_FEATURE_NOT_SUPPORT;
-    }
-
-    *binHandle = (aclrtBinHandle) & (binPtr->prog);
-    HCCL_VM_INFO(" binPath:{} binHandle{:p}", binPath, *binHandle);
-    return ACL_SUCCESS;
+    return PublishProgram(std::move(program), binHandle);
 }
 
 aclError aclrtBinaryLoadFromData(
     const void* data, size_t length, const aclrtBinaryLoadOptions* options, aclrtBinHandle* binHandle)
 {
-    (void)data;
-    (void)length;
     (void)options;
-    (void)binHandle;
-    HCCL_VM_DEBUG("is empty.");
-    return ACL_SUCCESS;
+    if (!binHandle || !data || !length) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    auto program = std::make_unique<sim::Program>();
+    RegisterKernelsFromElf(*program, data, length);
+    return PublishProgram(std::move(program), binHandle);
 }
 
 rtError_t rtRegisterFuncSymbol(void* binHandle, const void* symbol, const char* kernelName, void* reserve)
@@ -314,49 +528,35 @@ rtError_t rtRegisterFuncSymbol(void* binHandle, const void* symbol, const char* 
     return 0;
 }
 
+// 两种查询都只访问当前 Program。entry 有值时按编号查找，否则按名称查找。
+// 加载时已将同一函数放入两个索引，这里无需识别算子或在两个 ACL 接口间相互调用。
+static aclError
+GetProgramFunction(aclrtBinHandle handle, const char* name, std::optional<uint64_t> entry, aclrtFuncHandle* result)
+{
+    if (!result) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    *result = nullptr;
+    std::lock_guard lock(binaryMutex);
+    auto it = g_programs.find(handle);
+    if (it == g_programs.end() || (!entry && !name)) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    if (entry) {
+        return it->second->GetByEntry(*entry, result);
+    }
+    *result = it->second->GetByName(name);
+    return ACL_SUCCESS;
+}
+
 aclError aclrtBinaryGetFunction(const aclrtBinHandle binHandle, const char* kernelName, aclrtFuncHandle* funcHandle)
 {
-    sim::Program* prog = (sim::Program*)(uintptr_t)binHandle;
-
-    std::string kernelSoName{""};
-    std::string funcName(kernelName);
-    if (prog->bin != nullptr) {
-        auto soIt = prog->bin->funcSoMap.find(funcName);
-        if (soIt != prog->bin->funcSoMap.end()) {
-            kernelSoName = soIt->second;
-        }
-    }
-
-    std::lock_guard lock(prog->funcMtx);
-    auto funcIter = prog->funcs.find(funcName);
-    if (funcIter == prog->funcs.end()) {
-        HCCL_VM_DEBUG("kernelName:{} not registered, inserting it", kernelName);
-
-        sim::FuncHandle* func = new sim::FuncHandle;
-        func->funcName = funcName;
-        func->kernelName = kernelName;
-        func->soName = kernelSoName;
-        auto res = prog->funcs.insert(std::pair<std::string, sim::FuncHandle*>(func->funcName, func));
-        if (!res.second) {
-            HCCL_VM_ERROR("func:{} kernelName:{} insert failed", funcName, kernelName);
-            return ACL_ERROR_RT_FEATURE_NOT_SUPPORT;
-        }
-        *funcHandle = reinterpret_cast<aclrtFuncHandle>(func);
-    } else {
-        *funcHandle = reinterpret_cast<aclrtFuncHandle>(funcIter->second);
-    }
-
-    HCCL_VM_DEBUG(" funcHandle:{:p}", *funcHandle);
-    return ACL_SUCCESS;
+    return GetProgramFunction(binHandle, kernelName, std::nullopt, funcHandle);
 }
 
 aclError aclrtBinaryGetFunctionByEntry(aclrtBinHandle binHandle, uint64_t funcEntry, aclrtFuncHandle* funcHandle)
 {
-    (void)binHandle;
-    (void)funcEntry;
-    (void)funcHandle;
-    HCCL_VM_DEBUG("is empty.");
-    return ACL_SUCCESS;
+    return GetProgramFunction(binHandle, nullptr, funcEntry, funcHandle);
 }
 
 aclError aclrtGetFunctionAddr(AclrtGetFunctionAddrArg funcHandle, void** aicAddr, void** aivAddr)
@@ -370,7 +570,10 @@ aclError aclrtGetFunctionAddr(AclrtGetFunctionAddrArg funcHandle, void** aicAddr
 
 aclError aclrtGetFunctionName(AclrtGetFunctionNameArg funcHandle, uint32_t maxLen, char* name)
 {
-    const sim::FuncHandle* funcHandlePtr = (const sim::FuncHandle*)(uintptr_t)funcHandle;
+    if (!funcHandle || !maxLen || !name) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    const auto* funcHandlePtr = static_cast<const sim::FuncHandle*>(funcHandle);
 
     size_t copyLen = std::min(static_cast<size_t>(maxLen - 1), funcHandlePtr->funcName.length());
     memcpy(name, funcHandlePtr->funcName.data(), copyLen);
@@ -382,142 +585,130 @@ aclError aclrtGetFunctionName(AclrtGetFunctionNameArg funcHandle, uint32_t maxLe
 aclError aclrtRegisterCpuFunc(
     const aclrtBinHandle handle, const char* funcName, const char* kernelName, aclrtFuncHandle* funcHandle)
 {
-    sim::Program* prog = (sim::Program*)(uintptr_t)handle;
-
-    sim::FuncHandle* func = new sim::FuncHandle;
-    func->funcName = funcName;
-    func->kernelName = kernelName;
-
-    std::lock_guard lock(prog->funcMtx);
-    auto res = prog->funcs.insert(std::pair<std::string, sim::FuncHandle*>(func->funcName, func));
-    if (!res.second) {
-        HCCL_VM_ERROR("func:{} kernelName:{} insert failed", funcName, kernelName);
+    if (!funcName || !kernelName || !funcHandle) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    std::lock_guard lock(binaryMutex);
+    auto it = g_programs.find(handle);
+    if (it == g_programs.end()) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    if (it->second->byName.count(funcName)) {
         return ACL_ERROR_RT_FEATURE_NOT_SUPPORT;
     }
-    *funcHandle = reinterpret_cast<aclrtFuncHandle>(func);
-    HCCL_VM_DEBUG(" funcHandle:{:p}", *funcHandle);
+    auto* func = it->second->Register(funcName);
+    func->kernelName = kernelName;
+    *funcHandle = func;
     return ACL_SUCCESS;
 }
 
 aclError aclrtKernelArgsInit(aclrtFuncHandle funcHandle, aclrtArgsHandle* argsHandle)
 {
-    sim::FuncHandle* func = (sim::FuncHandle*)(uintptr_t)funcHandle;
-    sim::FuncArgs* args = new sim::FuncArgs;
-    func->funArgs.push_back(args);
-
-    auto iter = func->funArgs.rbegin();
-    *argsHandle = (aclrtArgsHandle)args;
-    HCCL_VM_DEBUG("FuncHandle:{:p} ArgsHandle:{:p} ", funcHandle, *argsHandle);
+    if (!funcHandle || !argsHandle) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    // 同线程下一次 Init 会重用句柄和参数区。立即下发时管道已复制数据，
+    // 图捕获时 DeferOrLaunchAicpu 单独保存有效字节，重放不依赖本线程的内存。
+    static thread_local sim::FuncArgs args;
+    static thread_local auto buffer = std::make_unique<uint8_t[]>(sim::MAX_ARGS_BUFF_SIZE);
+    args.Init(buffer.get(), sim::MAX_ARGS_BUFF_SIZE);
+    *argsHandle = &args;
     return ACL_SUCCESS;
 }
 
 aclError aclrtKernelArgsInitByUserMem(
     aclrtFuncHandle funcHandle, aclrtArgsHandle argsHandle, void* userHostMem, size_t actualArgsSize)
 {
-    (void)funcHandle;
-    HCCL_VM_DEBUG(" argsHandle:{:p} userHostMem:{:p},actualArgsSize:{:d}", argsHandle, userHostMem, actualArgsSize);
-    sim::FuncArgs* args = (sim::FuncArgs*)argsHandle;
-    args->ResetArgsBuff();
-    args->argsBuff = (uint8_t*)userHostMem;
-    args->argsBufferSize = actualArgsSize;
-    args->isSysMem = false;
+    if (!funcHandle || !argsHandle || !userHostMem || !actualArgsSize
+        || reinterpret_cast<uintptr_t>(argsHandle) % alignof(sim::FuncArgs) != 0) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    // 两块内存都归调用方。argsHandle 可以是未初始化的原始内存，定位 new 只在原址构造，
+    // 不读取旧内容、不分配内存，也不影响普通 Init 使用的线程内缓冲区。
+    auto* args = ::new (argsHandle) sim::FuncArgs;
+    args->Init(userHostMem, actualArgsSize);
     return ACL_SUCCESS;
 }
 
 aclError aclrtKernelArgsGetMemSize(aclrtFuncHandle funcHandle, size_t userArgsSize, size_t* actualArgsSize)
 {
-    (void)funcHandle;
-    HCCL_VM_INFO("userArgsSize {:d}.", userArgsSize);
+    if (!funcHandle || !actualArgsSize) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    // 当前 WithConfig 路径下发 AICPU 参数，按字节紧密排列。
     *actualArgsSize = userArgsSize;
     return ACL_SUCCESS;
 }
 
 aclError aclrtKernelArgsGetHandleMemSize(aclrtFuncHandle funcHandle, size_t* memSize)
 {
-    HCCL_VM_DEBUG("funcHandle:{:p} userArgsSize 64k", funcHandle);
-    // 句柄 + 参数的内存大小
-    *memSize = sim::MAX_ARGS_BUFF_SIZE;
+    if (!funcHandle || !memSize) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    // 只包含句柄和参数描述符，实际参数内容由独立的 userHostMem 保存。
+    *memSize = sizeof(sim::FuncArgs);
     return ACL_SUCCESS;
 }
 
 aclError aclrtKernelArgsAppend(aclrtArgsHandle argsHandle, void* param, size_t paramSize, aclrtParamHandle* paramHandle)
 {
-    sim::FuncArgs* args = (sim::FuncArgs*)(uintptr_t)argsHandle;
-    HCCL_VM_DEBUG(" argsHandle:{:p} paramSize:{:d}", argsHandle, paramSize);
-    sim::FuncArgsDetail* argsDetail = new sim::FuncArgsDetail;
-    if (paramSize > args->argsBufferSize || args->useOffset > args->argsBufferSize - paramSize) {
-        HCCL_VM_ERROR(
-            "args buffer overflow, useOffset:{}, paramSize:{}, bufferSize:{}", args->useOffset, paramSize,
-            args->argsBufferSize);
-        delete argsDetail;
+    if (!argsHandle || !param || !paramSize || !paramHandle) {
         return ACL_ERROR_INVALID_PARAM;
     }
-    argsDetail->argsData = args->argsBuff + args->useOffset;
-    argsDetail->argsDataSize = paramSize;
-
-    memcpy(argsDetail->argsData, param, paramSize);
-    args->useOffset += paramSize;
-    args->argDetail.push_back(argsDetail);
-    *paramHandle = (aclrtParamHandle)argsDetail;
-    HCCL_VM_DEBUG("argsHandle:{:p} paramHandle:{:p} ", argsHandle, *paramHandle);
-    return ACL_SUCCESS;
+    return static_cast<sim::FuncArgs*>(argsHandle)->Append(param, paramSize, paramHandle);
 }
 
 aclError aclrtKernelArgsAppendPlaceHolder(aclrtArgsHandle argsHandle, aclrtParamHandle* paramHandle)
 {
-    sim::FuncArgs* args = (sim::FuncArgs*)(uintptr_t)argsHandle;
-
-    sim::FuncArgsDetail* argsDetail = new sim::FuncArgsDetail;
-    argsDetail->isHold = true;
-
-    args->argDetail.push_back(argsDetail);
-    *paramHandle = (aclrtParamHandle)argsDetail;
-    HCCL_VM_INFO("paramHandle:{:p} ", *paramHandle);
-    return ACL_SUCCESS;
+    if (!argsHandle || !paramHandle) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    return static_cast<sim::FuncArgs*>(argsHandle)->Append(nullptr, sizeof(uint64_t), paramHandle);
 }
 
 aclError aclrtKernelArgsGetPlaceHolderBuffer(
     aclrtArgsHandle argsHandle, aclrtParamHandle paramHandle, size_t dataSize, void** bufferAddr)
 {
-    HCCL_VM_DEBUG("argsHandle:{:p} ParamHandle:{:p} dataSize:{:d}", argsHandle, paramHandle, dataSize);
-    sim::FuncArgs* args = (sim::FuncArgs*)(uintptr_t)argsHandle;
-
-    sim::FuncArgsDetail* detail = (sim::FuncArgsDetail*)(uintptr_t)paramHandle;
-    if (dataSize > args->argsBufferSize || args->useOffset > args->argsBufferSize - dataSize) {
-        HCCL_VM_ERROR(
-            "args buffer overflow, useOffset:{}, dataSize:{}, bufferSize:{}", args->useOffset, dataSize,
-            args->argsBufferSize);
+    if (!argsHandle || !dataSize || !bufferAddr) {
         return ACL_ERROR_INVALID_PARAM;
     }
-    detail->argsData = args->argsBuff + args->useOffset;
-    detail->argsDataSize = dataSize;
-    args->useOffset += dataSize;
-    *bufferAddr = reinterpret_cast<void*>(detail->argsData);
-    HCCL_VM_INFO("paramHandle:{:p} ", *bufferAddr);
+    auto* args = static_cast<sim::FuncArgs*>(argsHandle);
+    const auto* param = args->Find(paramHandle);
+    if (!param || !param->isPlaceholder || dataSize > args->capacity - args->used) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    if (args->stage == sim::FuncArgs::Stage::FINALIZED) {
+        return ACL_ERROR_RT_FEATURE_NOT_SUPPORT;
+    }
+    // 返回的地址指向参数区尾部。开始填充数据后，不能再向前面的参数表追加条目。
+    args->stage = sim::FuncArgs::Stage::PLACEHOLDER_DATA;
+    *bufferAddr = args->buffer + args->used;
+    args->used += dataSize;
     return ACL_SUCCESS;
 }
 
 aclError
 aclrtKernelArgsParaUpdate(aclrtArgsHandle argsHandle, aclrtParamHandle paramHandle, void* param, size_t paramSize)
 {
-    HCCL_VM_DEBUG("argsHandle:{:p} ParamHandle:{:p} paramSize:{:d}", argsHandle, paramHandle, paramSize);
-    sim::FuncArgs* args = (sim::FuncArgs*)(uintptr_t)argsHandle;
-
-    sim::FuncArgsDetail* detail = (sim::FuncArgsDetail*)(uintptr_t)paramHandle;
-    if (detail->isHold || detail->argsDataSize != paramSize) {
-        HCCL_VM_ERROR("invalid param handle type:{:d}", detail->isHold);
-        return ACL_ERROR_INTERNAL_ERROR;
+    if (!argsHandle || !param) {
+        return ACL_ERROR_INVALID_PARAM;
     }
-
-    memcpy(detail->argsData, param, paramSize);
-    HCCL_VM_INFO("argsData:{:p} ", reinterpret_cast<void*>(detail->argsData));
+    auto* args = static_cast<sim::FuncArgs*>(argsHandle);
+    const auto* detail = args->Find(paramHandle);
+    if (!detail || detail->isPlaceholder || detail->size != paramSize) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    std::memcpy(args->buffer + detail->offset, param, paramSize);
     return ACL_SUCCESS;
 }
 
 aclError aclrtKernelArgsFinalize(aclrtArgsHandle argsHandle)
 {
-    (void)argsHandle;
-    HCCL_VM_DEBUG("is empty.");
+    if (!argsHandle) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    // Finalize 结束参数排布。之后仍可按原大小更新普通参数并再次下发。
+    static_cast<sim::FuncArgs*>(argsHandle)->stage = sim::FuncArgs::Stage::FINALIZED;
     return ACL_SUCCESS;
 }
 
@@ -532,6 +723,20 @@ aclError aclrtLaunchKernel(
     HCCL_VM_DEBUG("is empty.");
 
     return ACL_SUCCESS;
+}
+
+// GE 的设备参数区不能按 HostArgs 解包。和普通 LaunchKernel 一样只做接口兼容，
+// 不伪造融合后的通信任务。保留函数名和流号，便于核对 GE 实际下发的内核。
+aclError aclrtLaunchKernelV2(
+    aclrtFuncHandle funcHandle, uint32_t numBlocks, const void* argsData, size_t argsSize, aclrtLaunchKernelCfg* cfg,
+    aclrtStream stream)
+{
+    (void)cfg;
+    const auto* func = static_cast<const sim::FuncHandle*>(funcHandle);
+    HCCL_VM_INFO(
+        "device args kernel={} stream={} blocks={} bytes={}, skipped", func ? func->kernelName : "<unknown>",
+        reinterpret_cast<uint64_t>(stream), numBlocks, argsSize);
+    return aclrtLaunchKernel(funcHandle, numBlocks, argsData, argsSize, stream);
 }
 
 void TryLaunchAicpuDevProcForRank(int32_t rankId, uint32_t deviceKey)
@@ -579,10 +784,27 @@ static int LaunchAICPUKernelWithRawArgs(
     }
     // 只有当前仍处于 HCCL 算子调用期间，才把当前 opDetail 绑定到 device。
     payload.opDetailId = sim::runtime::g_cur_comm_key == 0 ? 0 : sim::operation::CurrOpDetailId();
+    const char* phase = std::getenv("HCCL_VM_HIXL_OPERATION");
+    if (payload.opDetailId == 0 && HcclSim::IsHixlCtpEnabled() && phase != nullptr) {
+        if (std::strcmp(phase, "write") != 0 && std::strcmp(phase, "read") != 0) {
+            HCCL_VM_ERROR("invalid HiXL capture phase: {}", phase);
+            return -1;
+        }
+        uint32_t rankId = 0U;
+        uint64_t serverId = 0U;
+        if (!sim::runtime::GetRankIdByMPI(rankId, serverId)) {
+            HCCL_VM_ERROR("cannot resolve HiXL capture rank");
+            return -1;
+        }
+        payload.validationRankId = rankId;
+        payload.validationDeviceId = devKey;
+        payload.validationPhase = std::strcmp(phase, "write") == 0 ? 1U : 2U;
+    }
 
     uint8_t rspCmd;
     RspExecKernelPayload rspPayload{};
     uint32_t rspLen = 0;
+    // AICPU Kernel 下发未单独记录为任务，Checker 暂不支持保序流（OrderLaunch）的依赖校验。
     if (sim::GetAicpuProcMgr().RequestV(
             PIPE_CMD_EXEC_KERNEL, segs, segCnt, rspCmd, &rspPayload, sizeof(rspPayload), rspLen)
         != 0) {
@@ -602,60 +824,29 @@ static int LaunchAICPUKernelWithRawArgs(
     return 0;
 }
 
-static int LaunchAICPUKernelFunc(const std::string& kernelName, const std::string& soName, aclrtArgsHandle argsHandle)
+static int
+DeferOrLaunchAicpu(const std::string& kernel, const std::string& so, aclrtStream stream, const void* data, size_t size)
 {
-    sim::FuncArgs* args = (sim::FuncArgs*)argsHandle;
-    return LaunchAICPUKernelWithRawArgs(kernelName, soName, args->argsBuff, args->useOffset);
-}
-
-// 图模式重放专用重发：只吃 GraphAction 固化的原料(kernelName/soName/args/opDetailId)。
-// 与正常下发 LaunchAICPUKernelFunc 完全隔离、互不复用——正常下发怎么演进都不影响重放，
-// 重放有 bug 也不影响正常下发。显式 extern "C"，与 graph_capture.h 声明一致。
-extern "C" void LaunchAicpuKernelRaw(
-    const char* kernelName, const char* soName, const uint8_t* argsBytes, uint32_t argsSize, uint32_t opDetailId)
-{
-    uint32_t deviceId = (uint32_t)sim::runtime::GetCurrDeviceId();
-    uint32_t devKey = (uint32_t)sim::runtime::GetCurrDeviceKey();
-    HCCL_VM_INFO("replay deviceId:{}, devKey:{}, kernelName:{}.", deviceId, devKey, kernelName);
-
-    // 重放按采集期固化的 action 重发 AICPU kernel：展开模式在采集期已由 DFX 上报写定，
-    // 重放 clone 会继承该值（采集期之后不再有其他更新展开模式的行为），此处无需再写。
-    sim::operation::CurrOpDetailId() = opDetailId;
-    TryLaunchAicpuDevProcForRank(deviceId, devKey);
-
-    ExecKernelPayload payload{};
-    strncpy(payload.kernelName, kernelName, sizeof(payload.kernelName) - 1);
-    strncpy(payload.soName, soName, sizeof(payload.soName) - 1);
-    payload.opDetailId = opDetailId;
-
-    struct iovec segs[2];
-    uint32_t segCnt = 1;
-    segs[0].iov_base = &payload;
-    segs[0].iov_len = sizeof(payload);
-    if (argsSize > 0 && argsBytes != nullptr) {
-        segs[1].iov_base = const_cast<uint8_t*>(argsBytes);
-        segs[1].iov_len = argsSize;
-        segCnt = 2;
+    const auto id = reinterpret_cast<uint64_t>(stream);
+    if (!graph::ShouldDeferTaskToModel(id)) {
+        return LaunchAICPUKernelWithRawArgs(kernel, so, data, size);
     }
-
-    uint8_t rspCmd;
-    RspExecKernelPayload rspPayload{};
-    uint32_t rspLen = 0;
-    if (sim::GetAicpuProcMgr().RequestV(
-            PIPE_CMD_EXEC_KERNEL, segs, segCnt, rspCmd, &rspPayload, sizeof(rspPayload), rspLen)
-        != 0) {
-        HCCL_VM_ERROR("Request EXEC_KERNEL failed.");
-        return;
+    HCCL_VM_INFO("Defer AICPU kernel={} stream={}", kernel, id);
+    // 参数块属于提交线程，内嵌的设备地址则留给每轮 Execute 读取。
+    std::vector<uint8_t> saved(size);
+    if (size) {
+        if (!data) {
+            return -1;
+        }
+        std::memcpy(saved.data(), data, size);
     }
-
-    if (rspCmd != PIPE_RSP_EXEC_KERNEL) {
-        HCCL_VM_ERROR("unexpected response cmd: 0x{:02x}", rspCmd);
-        return;
-    }
-
-    if (rspPayload.status != 0) {
-        HCCL_VM_ERROR("kernel returned error status: {}", rspPayload.status);
-    }
+    return graph::AddTaskToModel(
+               id,
+               [kernel, so, args = std::move(saved)] {
+                   return LaunchAICPUKernelWithRawArgs(kernel, so, args.data(), args.size()) == 0;
+               }) ?
+               0 :
+               -1;
 }
 
 aclError aclrtLaunchKernelWithConfig(
@@ -681,29 +872,19 @@ aclError aclrtLaunchKernelWithConfig(
         return ACL_ERROR_INVALID_PARAM;
     }
 
-    // ===== 图模式采集分支：独立取料并记录，与正常下发隔离 =====
-    uint64_t streamId = (uint64_t)(uintptr_t)stream;
-    if (IsCapturingStream(streamId)) {
-        sim::FuncArgs* args = (sim::FuncArgs*)argsHandle;
-        uint32_t argsSize = (uint32_t)args->useOffset;
-        uint64_t commId = sim::runtime::g_cur_comm_key;
-        uint32_t opDetailId = sim::runtime::g_cur_comm_key == 0 ? 0 : sim::operation::CurrOpDetailId();
-        if (!RecordAicpuKernelAction(
-                streamId, func->kernelName.c_str(), func->soName.c_str(), args->argsBuff, argsSize, commId,
-                opDetailId)) {
-            return ACL_ERROR_INTERNAL_ERROR;
-        }
-        HCCL_VM_INFO("kernel:{} captured to model(stream:{}), not executed", func->kernelName, streamId);
-        return ACL_SUCCESS;
+    // AICPU 和 CCU 回退到 AICPU 共用此处。下发或设备执行失败时向 Host 返回错误。
+    const auto* args = static_cast<sim::FuncArgs*>(argsHandle);
+    const auto* data = args->buffer;
+    size_t size = args->used;
+    std::vector<uint8_t> packed;
+    if (args->hasPlaceholder) {
+        packed = args->PackForAicpu();
+        data = packed.data();
+        size = packed.size();
     }
-
-    // 正常下发：走原始 LaunchAICPUKernelFunc（图模式不污染这条路径）。
-    // AICPU或CCU退化为AICPU模式时调用；执行失败（symbol 缺失/地址转换失败/
-    // device kernel 返回非 0/pipe 异常）必须向 host 传播，不得伪装成功。
-    if (LaunchAICPUKernelFunc(func->kernelName, func->soName, argsHandle) != 0) {
+    if (DeferOrLaunchAicpu(func->kernelName, func->soName, stream, data, size) != 0) {
         return ACL_ERROR_INTERNAL_ERROR;
     }
-    HCCL_VM_DEBUG("kernel:{}[{}] execution finished.", func->kernelName, func->soName);
 
     return ACL_SUCCESS;
 }
@@ -741,9 +922,7 @@ void LaunchAicpuDpuKernel(aclrtFuncHandle funcHandle, aclrtStream stream, void* 
     return;
 }
 
-#ifdef __cplusplus
-}
-#endif // __cplusplus
+} // extern "C"
 
 // ===== AIV virtual-kernel support scope begin =====
 // AIV作用范围：这里保留HCCL AIV ExecuteKernelLaunch的C++ hook链路，并在真实
@@ -751,15 +930,23 @@ void LaunchAicpuDpuKernel(aclrtFuncHandle funcHandle, aclrtStream stream, void* 
 extern "C" bool GetPhyMemBlockByVirPtr(void* virPtr, uint64_t& offset, sim::runtime::PhyMemBlock& phyMem);
 
 namespace {
-// AIV launchIndex 的编号语义必须与多进程部署（每 rank 独立进程、各进程从 0 自增）保持一致：
-// 单进程多 rank 时也按线程独立编号，以保持快照和任务使用相同的本地 launchIndex。
-// AIV 集合算子用该序号匹配跨卡 flag，普通 Send/Recv 则使用 Checker 的算子组编号。
-thread_local std::atomic<uint32_t> g_aivLaunchIndex{0};
+// AIV 快照文件用 (deviceId, launchIdx) 定位。同一进程内，同一设备的所有线程共用计数器，
+// 避免预执行时的 torch_npu 下发线程和调用模型重放的线程各从 0 编号，覆盖同一份快照。
+// 锁只保护一次取号。两级算法的两次 launch 之间可能插入其他算子，各 rank 的取号顺序可能不同。
+// 多线程并行下发时还需进一步设计
+uint32_t NextAivLaunchIndex(uint64_t deviceId)
+{
+    static std::mutex mutex;
+    static std::map<uint64_t, uint32_t> nextIndexByDevice;
+    std::lock_guard lock(mutex);
+    return nextIndexByDevice[deviceId]++;
+}
 } // namespace
 
 namespace ops_hccl {
 constexpr uint32_t AIV_STUB_MAX_RANK_SIZE = 512;
-constexpr uint32_t AIV_STUB_MAX_RANK_SIZE_V = 256;
+// AIV_STUB_MAX_RANK_SIZE_V / _V_LARGE / _BY_PTR 与 ExtraArgs/ExtraArgsLarge/AivKernelArgs/
+// AivExtraKernelArgs/AivExtraLargeKernelArgs/AivByPtrKernelArgs 及 ABI 分派见 aiv_host_args_abi.h
 constexpr uint32_t AIV_STUB_MAX_NUM_BLOCKS = 48;
 constexpr int32_t AIV_STUB_TOPO_LEN = AIV_STUB_MAX_RANK_SIZE;
 constexpr uint64_t AIV_STUB_GM_IN_TABLE_OFFSET = AivCommInfoLayout::GM_IN_TABLE_OFFSET;
@@ -779,13 +966,6 @@ constexpr uint32_t AIV_STUB_FLAG_SLOT_PRINT_NUM = 16;
 constexpr uint32_t AIV_STUB_TAG_PRINT_NUM = 16;
 
 enum class KernelArgsType { ARGS_TYPE_SERVER = 0, ARGS_TYPE_TWO_SHOT = 1, ARGS_TYPE_DEFAULT };
-
-struct ExtraArgs {
-    uint64_t sendCounts[AIV_STUB_MAX_RANK_SIZE_V] = {};
-    uint64_t sendDispls[AIV_STUB_MAX_RANK_SIZE_V] = {};
-    uint64_t recvCounts[AIV_STUB_MAX_RANK_SIZE_V] = {};
-    uint64_t recvDispls[AIV_STUB_MAX_RANK_SIZE_V] = {};
-};
 
 struct OpCounterInfo {
     uint64_t headCountMem = 0;
@@ -826,68 +1006,8 @@ struct AivOpArgs {
     KernelArgsType argsType = KernelArgsType::ARGS_TYPE_SERVER;
 };
 
-struct AivKernelArgs {
-    const void* buffersIn = nullptr;
-    uint64_t input = 0;
-    uint64_t output = 0;
-    uint32_t rank = 0;
-    uint32_t sendRecvRemoteRank = 0;
-    uint32_t rankSize = 0;
-    uint64_t len = 0;
-    uint32_t dataType = 0;
-    uint32_t reduceOp = 0;
-    uint32_t root = 0;
-    uint32_t tag = 0;
-    uint64_t inputSliceStride = 0;
-    uint64_t outputSliceStride = 0;
-    uint64_t repeatNum = 0;
-    uint64_t inputRepeatStride = 0;
-    uint64_t outputRepeatStride = 0;
-    uint32_t numBlocks = 0;
-    bool isOpBase = false;
-    const void* headCountMem = nullptr;
-    const void* tailCountMem = nullptr;
-    const void* addOneMem = nullptr;
-    uint32_t counterMemSize = 0;
-    // 布局须与 hccl host 侧 AivKernelArgsDef 逐字节一致（含 alignas）：hccl 用
-    // alignas(sizeof(u32)) 修饰这两个 bool，少了对齐后续字段会整体前移 8 字节。
-    alignas(sizeof(uint32_t)) bool isEnableCounter = false;
-    alignas(sizeof(uint32_t)) bool isWrite = false;
-    uint32_t subCommRankLevel = 0;
-    uint32_t level0ChannelNumPerRank = 0;
-};
-
-struct AivExtraKernelArgs {
-    const void* buffersIn = nullptr;
-    uint64_t input = 0;
-    uint64_t output = 0;
-    uint32_t rank = 0;
-    uint32_t sendRecvRemoteRank = 0;
-    uint32_t rankSize = 0;
-    uint64_t len = 0;
-    uint32_t dataType = 0;
-    uint32_t reduceOp = 0;
-    uint32_t root = 0;
-    uint32_t tag = 0;
-    uint64_t inputSliceStride = 0;
-    uint64_t outputSliceStride = 0;
-    uint64_t repeatNum = 0;
-    uint64_t inputRepeatStride = 0;
-    uint64_t outputRepeatStride = 0;
-    uint32_t numBlocks = 0;
-    bool isOpBase = false;
-    const void* headCountMem = nullptr;
-    const void* tailCountMem = nullptr;
-    const void* addOneMem = nullptr;
-    uint32_t counterMemSize = 0;
-    // 同 AivKernelArgs：与 hccl host 侧 AivExtraKernelArgsDef 逐字节一致；这 3 个字段
-    // 必须在 extraArgs 之前，否则 extraArgs（sendCounts/recvCounts 等）整体错位。
-    alignas(sizeof(uint32_t)) bool isEnableCounter = false;
-    alignas(sizeof(uint32_t)) bool isWrite = false;
-    uint32_t subCommRankLevel = 0;
-    uint32_t level0ChannelNumPerRank = 0;
-    ExtraArgs extraArgs = {};
-};
+// AivKernelArgs / AivExtraKernelArgs 镜像定义已移至 aiv_host_args_abi.h（与新增的
+// AivExtraLargeKernelArgs / AivByPtrKernelArgs 及 ABI 分派统一收口）。
 
 struct AivHostLaunchArgs {
     const void* buffersIn = nullptr;
@@ -916,15 +1036,17 @@ struct AivHostLaunchArgs {
     bool isWrite = false;
     ExtraArgs extraArgs = {};
     bool hasExtraArgs = false;
+    // 内联大表形态（256 < rankSize <= 768）：与 extraArgs 互斥
+    ExtraArgsLarge extraArgsLarge = {};
+    bool hasExtraArgsLarge = false;
+    // 混合传参形态（by-ptr）：devBuf 槽四段表的设备地址，执行期翻译为 host 指针后传给 kernel。
+    // 存设备地址而非 host 指针：采集/重放序列化后地址依然稳定（与 input/output 同一处理方式）。
+    uint64_t tablesAddr = 0;
+    bool hasTablesAddr = false;
     // AIV URMA 分层参数：真机由 hccl host 侧按「框间 level=1 / 框内 level=0」分别下发，
     // 记录期必须原样透传，否则两趟 launch 在快照里无法区分。
     uint32_t subCommRankLevel = 0;
     uint32_t level0ChannelNumPerRank = 0;
-};
-
-struct CheckerFuncHandleView {
-    std::string funcName{};
-    std::string kernelName{};
 };
 
 using AivOpKernelFunc = void (*)(
@@ -941,6 +1063,22 @@ using AivExtraOpKernelFunc = void (*)(
     uint32_t numBlocks, bool isOpBase, uint8_t* headCountMem, uint8_t* tailCountMem, uint8_t* addOneMem,
     uint32_t counterMemSize, bool isEnableCounter, bool isWrite, uint32_t subCommRankLevel,
     uint32_t level0ChannelNumPerRank, ExtraArgs extraArgs);
+// 内联大表 kernel（aiv_alltoallv_large_*，256 < rankSize <= 768）：标量段同上，尾参为 ExtraArgsLarge 值传递
+using AivExtraLargeOpKernelFunc = void (*)(
+    uint8_t* buffIn, uint64_t input, uint64_t output, uint32_t rank, uint32_t sendRecvRemoteRank, uint32_t rankSize,
+    uint64_t len, uint32_t dataType, uint32_t reduceOp, uint32_t root, uint32_t sliceId, uint64_t inputSliceStride,
+    uint64_t outputSliceStride, uint64_t repeatNum, uint64_t inputRepeatStride, uint64_t outputRepeatStride,
+    uint32_t numBlocks, bool isOpBase, uint8_t* headCountMem, uint8_t* tailCountMem, uint8_t* addOneMem,
+    uint32_t counterMemSize, bool isEnableCounter, bool isWrite, uint32_t subCommRankLevel,
+    uint32_t level0ChannelNumPerRank, ExtraArgsLarge extraArgs);
+// 混合传参 kernel（*_by_ptr_*）：标量段同上，尾参为四段表的 host 地址（对应设备侧 GM_ADDR tablesAddr）
+using AivByPtrOpKernelFunc = void (*)(
+    uint8_t* buffIn, uint64_t input, uint64_t output, uint32_t rank, uint32_t sendRecvRemoteRank, uint32_t rankSize,
+    uint64_t len, uint32_t dataType, uint32_t reduceOp, uint32_t root, uint32_t sliceId, uint64_t inputSliceStride,
+    uint64_t outputSliceStride, uint64_t repeatNum, uint64_t inputRepeatStride, uint64_t outputRepeatStride,
+    uint32_t numBlocks, bool isOpBase, uint8_t* headCountMem, uint8_t* tailCountMem, uint8_t* addOneMem,
+    uint32_t counterMemSize, bool isEnableCounter, bool isWrite, uint32_t subCommRankLevel,
+    uint32_t level0ChannelNumPerRank, void* tablesAddr);
 using AivEnvInitFunc = bool (*)(
     uint64_t commId, uint32_t rankId, size_t blockNum, const void* buffIn, uint32_t rankSize, uint64_t input,
     uint64_t inputSize, uint64_t output, uint64_t outputSize, uint64_t inputGlobalOffsetBase,
@@ -966,12 +1104,15 @@ constexpr uint64_t INVALID_MEMORY_LAYOUT_SIZE = static_cast<uint64_t>(-1);
 struct ResolvedHostPtrHandle {
     const uint8_t* hostPtr = nullptr;
     sim::runtime::PhyMemBlock phyMem = {};
+    uint64_t offsetInPhyMem = 0;
     bool needRelease = false;
 };
 
 struct ResolvedKernelLaunchArgs {
     AivHostLaunchArgs args = {};
     ResolvedHostPtrHandle buffersInHandle = {};
+    // by-ptr 四段表的 host 视图（hasTablesAddr 时有效；与 buffersIn 同一翻译机制与生命周期）
+    ResolvedHostPtrHandle tablesHandle = {};
 };
 
 struct OpMemInfoMatchInfo {
@@ -993,6 +1134,7 @@ static ResolvedHostPtrHandle ResolveHostPtr(const void* devPtr)
     }
 
     handle.phyMem = phyMem;
+    handle.offsetInPhyMem = offset;
     auto* devStartPtr = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(devPtr) - offset);
     // 按 (deviceKey, devPtr) 复合键反查；未命中时走 AcquirePhyMem 按名兜底（原有语义）。
     auto* hostBasePtr = static_cast<const uint8_t*>(
@@ -1024,6 +1166,7 @@ static void ReleaseHostPtr(ResolvedHostPtrHandle& handle)
     }
     handle.hostPtr = nullptr;
     handle.phyMem = {};
+    handle.offsetInPhyMem = 0;
     handle.needRelease = false;
 }
 
@@ -1046,6 +1189,22 @@ static void DumpAivExtraArgs(const ExtraArgs& extraArgs)
     for (uint32_t i = 0; i < AIV_STUB_MAX_RANK_SIZE_V; ++i) {
         oss << "  extraArgs.recvDispls[" << i << "] = " << static_cast<unsigned long long>(extraArgs.recvDispls[i])
             << '\n';
+    }
+    HCCL_VM_DEBUG("{}", oss.str());
+}
+
+static void DumpAivExtraArgsLarge(const ExtraArgsLarge& extraArgs, uint32_t usedCount)
+{
+    // 大表形态按实际 rankSize 截断打印（全量 768×4 行调试噪音过大，越界段恒为 0 无信息量）
+    const uint32_t count = usedCount > AIV_STUB_MAX_RANK_SIZE_V_LARGE ? AIV_STUB_MAX_RANK_SIZE_V_LARGE : usedCount;
+    std::ostringstream oss;
+    oss << "[virtual-aiv-ExecuteKernelLaunch] extraArgsLarge (first " << count << " of "
+        << AIV_STUB_MAX_RANK_SIZE_V_LARGE << "):\n";
+    for (uint32_t i = 0; i < count; ++i) {
+        oss << "  extraArgsLarge.sendCounts[" << i << "] = " << static_cast<unsigned long long>(extraArgs.sendCounts[i])
+            << ", sendDispls = " << static_cast<unsigned long long>(extraArgs.sendDispls[i])
+            << ", recvCounts = " << static_cast<unsigned long long>(extraArgs.recvCounts[i])
+            << ", recvDispls = " << static_cast<unsigned long long>(extraArgs.recvDispls[i]) << '\n';
     }
     HCCL_VM_DEBUG("{}", oss.str());
 }
@@ -1252,7 +1411,11 @@ static void DumpPlaceHolderArray(const aclrtPlaceHolderInfo* placeHolderArray, s
 
 static bool IsAivExtraArgsCmdType(HcclCMDType cmdType) { return cmdType == HcclCMDType::HCCL_CMD_ALLTOALLV; }
 
-static void CopyCommonKernelArgsToHostArgs(const AivKernelArgs& src, AivHostLaunchArgs& dst)
+// 四种 ABI 镜像结构（AivKernelArgs / AivExtraKernelArgs / AivExtraLargeKernelArgs /
+// AivByPtrKernelArgs）的标量段字段名完全同构（aiv_host_args_abi.h static_assert 锁偏移），
+// 统一用模板拷贝公共标量段，避免四份手写重复。
+template <typename T>
+static void CopyCommonKernelArgsToHostArgs(const T& src, AivHostLaunchArgs& dst)
 {
     dst.buffersIn = src.buffersIn;
     dst.input = src.input;
@@ -1282,37 +1445,8 @@ static void CopyCommonKernelArgsToHostArgs(const AivKernelArgs& src, AivHostLaun
     dst.level0ChannelNumPerRank = src.level0ChannelNumPerRank;
 }
 
-static void CopyCommonKernelArgsToHostArgs(const AivExtraKernelArgs& src, AivHostLaunchArgs& dst)
-{
-    dst.buffersIn = src.buffersIn;
-    dst.input = src.input;
-    dst.output = src.output;
-    dst.rank = src.rank;
-    dst.sendRecvRemoteRank = src.sendRecvRemoteRank;
-    dst.rankSize = src.rankSize;
-    dst.len = src.len;
-    dst.dataType = src.dataType;
-    dst.reduceOp = src.reduceOp;
-    dst.root = src.root;
-    dst.tag = src.tag;
-    dst.inputSliceStride = src.inputSliceStride;
-    dst.outputSliceStride = src.outputSliceStride;
-    dst.repeatNum = src.repeatNum;
-    dst.inputRepeatStride = src.inputRepeatStride;
-    dst.outputRepeatStride = src.outputRepeatStride;
-    dst.numBlocks = src.numBlocks;
-    dst.isOpBase = src.isOpBase;
-    dst.headCountMem = src.headCountMem;
-    dst.tailCountMem = src.tailCountMem;
-    dst.addOneMem = src.addOneMem;
-    dst.counterMemSize = src.counterMemSize;
-    dst.isEnableCounter = src.isEnableCounter;
-    dst.isWrite = src.isWrite;
-    dst.subCommRankLevel = src.subCommRankLevel;
-    dst.level0ChannelNumPerRank = src.level0ChannelNumPerRank;
-}
-
-static bool ParseAivHostLaunchArgs(const void* hostArgs, size_t argsSize, AivHostLaunchArgs& parsedArgs)
+static bool ParseAivHostLaunchArgs(
+    const void* hostArgs, size_t argsSize, const std::string& kernelName, AivHostLaunchArgs& parsedArgs)
 {
     parsedArgs = {};
     if (hostArgs == nullptr) {
@@ -1320,29 +1454,54 @@ static bool ParseAivHostLaunchArgs(const void* hostArgs, size_t argsSize, AivHos
         return false;
     }
 
-    if (argsSize >= sizeof(AivExtraKernelArgs)) {
-        HCCL_VM_WARN(
-            "parse AIV host args as AivExtraKernelArgs, argsSize={}, "
-            "sizeof(AivExtraKernelArgs)={}",
-            argsSize, sizeof(AivExtraKernelArgs));
-        const auto& rawArgs = *static_cast<const AivExtraKernelArgs*>(hostArgs);
-        CopyCommonKernelArgsToHostArgs(rawArgs, parsedArgs);
-        parsedArgs.extraArgs = rawArgs.extraArgs;
-        parsedArgs.hasExtraArgs = true;
-        return true;
+    // 形态判定唯一入口（aiv_host_args_abi.h）：名称/大小不符时显式拒绝，绝不按猜测布局解析。
+    // 历史教训：by-ptr（1024p）未被识别时按无表形态调用 kernel，tablesAddr 落到 0，全 rank 段错误。
+    const AivHostArgsAbi abi = ClassifyAivHostArgs(kernelName, argsSize);
+    switch (abi) {
+        case AivHostArgsAbi::kByPtrTables: {
+            const auto& rawArgs = *static_cast<const AivByPtrKernelArgs*>(hostArgs);
+            CopyCommonKernelArgsToHostArgs(rawArgs, parsedArgs);
+            parsedArgs.tablesAddr = reinterpret_cast<uint64_t>(rawArgs.tablesAddr);
+            parsedArgs.hasTablesAddr = true;
+            return true;
+        }
+        case AivHostArgsAbi::kInlineExtraLarge: {
+            HCCL_VM_WARN(
+                "parse AIV host args as AivExtraLargeKernelArgs, kernel={}, argsSize={}, "
+                "sizeof(AivExtraLargeKernelArgs)={}",
+                kernelName, argsSize, sizeof(AivExtraLargeKernelArgs));
+            const auto& rawArgs = *static_cast<const AivExtraLargeKernelArgs*>(hostArgs);
+            CopyCommonKernelArgsToHostArgs(rawArgs, parsedArgs);
+            parsedArgs.extraArgsLarge = rawArgs.extraArgs;
+            parsedArgs.hasExtraArgsLarge = true;
+            return true;
+        }
+        case AivHostArgsAbi::kInlineExtra: {
+            HCCL_VM_WARN(
+                "parse AIV host args as AivExtraKernelArgs, argsSize={}, "
+                "sizeof(AivExtraKernelArgs)={}",
+                argsSize, sizeof(AivExtraKernelArgs));
+            const auto& rawArgs = *static_cast<const AivExtraKernelArgs*>(hostArgs);
+            CopyCommonKernelArgsToHostArgs(rawArgs, parsedArgs);
+            parsedArgs.extraArgs = rawArgs.extraArgs;
+            parsedArgs.hasExtraArgs = true;
+            return true;
+        }
+        case AivHostArgsAbi::kPlain: {
+            const auto& rawArgs = *static_cast<const AivKernelArgs*>(hostArgs);
+            CopyCommonKernelArgsToHostArgs(rawArgs, parsedArgs);
+            parsedArgs.hasExtraArgs = false;
+            return true;
+        }
+        case AivHostArgsAbi::kMismatch:
+        default:
+            HCCL_VM_ERROR(
+                "AIV host args ABI mismatch, kernel={}, argsSize={}, sizeof(plain)={}, sizeof(extra)={}, "
+                "sizeof(extraLarge)={}, sizeof(byPtr)={}; stop virtual execution.",
+                kernelName, argsSize, sizeof(AivKernelArgs), sizeof(AivExtraKernelArgs),
+                sizeof(AivExtraLargeKernelArgs), sizeof(AivByPtrKernelArgs));
+            return false;
     }
-
-    if (argsSize < sizeof(AivKernelArgs)) {
-        HCCL_VM_ERROR(
-            "argsSize({}) < sizeof(AivKernelArgs)({}) "
-            "stop virtual execution.",
-            argsSize, sizeof(AivKernelArgs));
-        return false;
-    }
-    const auto& rawArgs = *static_cast<const AivKernelArgs*>(hostArgs);
-    CopyCommonKernelArgsToHostArgs(rawArgs, parsedArgs);
-    parsedArgs.hasExtraArgs = false;
-    return true;
 }
 
 static void DumpHostLaunchArgs(const AivHostLaunchArgs* hostArgs, size_t argsSize)
@@ -1384,51 +1543,18 @@ static void DumpHostLaunchArgs(const AivHostLaunchArgs* hostArgs, size_t argsSiz
     oss << "  hostArgs.counterMemSize = " << hostArgs->counterMemSize << '\n';
     oss << "  hostArgs.isEnableCounter = " << static_cast<int>(hostArgs->isEnableCounter) << '\n';
     oss << "  hostArgs.hasExtraArgs = " << static_cast<int>(hostArgs->hasExtraArgs) << '\n';
+    oss << "  hostArgs.hasExtraArgsLarge = " << static_cast<int>(hostArgs->hasExtraArgsLarge) << '\n';
+    oss << "  hostArgs.hasTablesAddr = " << static_cast<int>(hostArgs->hasTablesAddr) << '\n';
+    if (hostArgs->hasTablesAddr) {
+        oss << "  hostArgs.tablesAddr = 0x" << std::hex << static_cast<unsigned long long>(hostArgs->tablesAddr)
+            << std::dec << '\n';
+    }
     HCCL_VM_DEBUG("{}", oss.str());
     if (hostArgs->hasExtraArgs) {
         DumpAivExtraArgs(hostArgs->extraArgs);
+    } else if (hostArgs->hasExtraArgsLarge) {
+        DumpAivExtraArgsLarge(hostArgs->extraArgsLarge, hostArgs->rankSize);
     }
-}
-
-static std::string InferKernelNameFromFuncHandle(aclrtFuncHandle funcHandle)
-{
-    std::ostringstream oss;
-    oss << "[virtual-aiv-aclrtLaunchKernelWithHostArgs] InferKernelNameFromFuncHandle:\n";
-    oss << "  funcHandle = " << funcHandle << '\n';
-    if (funcHandle == nullptr) {
-        HCCL_VM_DEBUG("{}", oss.str());
-        return {};
-    }
-
-    char funcNameBuffer[256] = {0};
-    aclError funcNameRet = aclrtGetFunctionName(funcHandle, sizeof(funcNameBuffer), funcNameBuffer);
-    oss << "  aclrtGetFunctionName(funcHandle) ret = " << static_cast<int>(funcNameRet) << '\n';
-    oss << "  aclrtGetFunctionName(funcHandle) funcName = " << (funcNameBuffer[0] == '\0' ? "<empty>" : funcNameBuffer)
-        << '\n';
-
-    std::string resolvedKernelName;
-
-    if (funcNameRet == ACL_SUCCESS) {
-        const auto* funcHandleView = reinterpret_cast<const CheckerFuncHandleView*>(funcHandle);
-        oss << "  [InferKernelNameFromFuncHandle] current checker aclrtBinaryGetFunction stores funcHandle as "
-            << "sim::FuncHandle*.\n";
-        oss << "  [InferKernelNameFromFuncHandle] funcHandle->funcName = "
-            << (funcHandleView->funcName.empty() ? "<empty>" : funcHandleView->funcName.c_str()) << '\n';
-        oss << "  [InferKernelNameFromFuncHandle] funcHandle->kernelName = "
-            << (funcHandleView->kernelName.empty() ? "<empty>" : funcHandleView->kernelName.c_str()) << '\n';
-        if (!funcHandleView->kernelName.empty()) {
-            resolvedKernelName = funcHandleView->kernelName;
-        } else if (!funcHandleView->funcName.empty()) {
-            resolvedKernelName = funcHandleView->funcName;
-        }
-    }
-
-    if (resolvedKernelName.empty()) {
-        resolvedKernelName = std::string(funcNameBuffer);
-    }
-    oss << "  resolvedKernelName = " << (resolvedKernelName.empty() ? "<empty>" : resolvedKernelName.c_str()) << '\n';
-    HCCL_VM_DEBUG("{}", oss.str());
-    return resolvedKernelName;
 }
 
 static std::string GetAivLibraryPath(const std::string& soName, const std::string& kernelName)
@@ -1477,6 +1603,16 @@ static ResolvedKernelLaunchArgs PrepareResolvedKernelLaunchArgs(const AivHostLau
             rawArgs.buffersIn);
     }
     resolvedArgs.args.buffersIn = resolvedArgs.buffersInHandle.hostPtr;
+    // by-ptr 四段表：hccl 在 launch 前经同流 aclrtMemcpyAsync(H2D) 写入 devBuf 槽，
+    // 仿真侧 launch 同步执行时表内容已就绪；此处只翻译地址（失败由调用方防呆报错）。
+    if (rawArgs.hasTablesAddr && rawArgs.tablesAddr != 0) {
+        resolvedArgs.tablesHandle = ResolveHostPtr(reinterpret_cast<const void*>(rawArgs.tablesAddr));
+        if (resolvedArgs.tablesHandle.hostPtr == nullptr) {
+            HCCL_VM_ERROR(
+                "tablesAddr translation failed, translated host ptr is null, dev=0x{:x}",
+                static_cast<unsigned long long>(rawArgs.tablesAddr));
+        }
+    }
     return resolvedArgs;
 }
 
@@ -1544,7 +1680,7 @@ static OpMemInfoLookupStatus LookupOpMemInfoByVirtualAddr(
 static bool ResolveVirtualAivBufferSizes(
     const std::string& kernelName, ResolvedKernelLaunchArgs& resolvedArgs, uint64_t commId, uint32_t deviceId,
     uint64_t& inputSize, uint64_t& outputSize, uint64_t& inputGlobalOffsetBase, uint64_t& outputGlobalOffsetBase,
-    uint64_t& cclBufferSize, uint64_t& aivCommInfoSize, uint32_t replayOpDetailId)
+    uint64_t& cclBufferSize, uint64_t& aivCommInfoSize)
 {
     inputGlobalOffsetBase = 0;
     outputGlobalOffsetBase = 0;
@@ -1552,10 +1688,11 @@ static bool ResolveVirtualAivBufferSizes(
     aivCommInfoSize = AIV_STUB_COMM_INFO_SIZE;
 
     sim::operation::OpMemInfoTab opMemInfo{};
-    const bool hasOpMemInfo
-        = (replayOpDetailId != 0 ? sim::operation::QueryOpMemInfoByOpDetailId(replayOpDetailId, opMemInfo) :
-                                   sim::operation::QueryCurrentOpMemInfo(commId, deviceId, opMemInfo))
-          == 0;
+    // 同一张图可能包含多个算子，按当前动作关联的算子查地址，不能取通信域最后一条。
+    const auto opId = sim::operation::CurrOpDetailId();
+    const bool hasOpMemInfo = (opId ? sim::operation::QueryOpMemInfoByOpDetailId(opId, opMemInfo) :
+                                      sim::operation::QueryCurrentOpMemInfo(commId, deviceId, opMemInfo))
+                              == 0;
     if (!hasOpMemInfo) {
         HCCL_VM_ERROR(
             "failed to query current opMemInfo for kernel {}, rank={}, commId={}, deviceId={}", kernelName,
@@ -1564,7 +1701,6 @@ static bool ResolveVirtualAivBufferSizes(
 
     // 仅当数据面 buffer（input 与 output）同时为 0 时，才等同 count=0 的空算子：
     // 打警告后直接跳过 AIV 执行，不再走后续 baseAddr 匹配与 insert task。
-    // 图模式（replayOpDetailId != 0）与普通模式（== 0）都在此处统一短路。
     //
     // size 为 0 属正常且该算子仍必须执行，否则数据面行为缺失：
     //   - Scatter 非 root rank：input 只由 root 使用（level0 桩对非 root 记 inputSize=0），
@@ -1772,6 +1908,15 @@ static void DumpVirtualKernelFuncArgs(
         << " <- aclrtLaunchKernelWithHostArgs(hostArgs->isEnableCounter)\n";
     if (resolvedArgs.args.hasExtraArgs) {
         DumpVirtualKernelExtraArgsWithSource(oss, resolvedArgs.args.extraArgs);
+    } else if (resolvedArgs.args.hasExtraArgsLarge) {
+        oss << "    kernelFunc.extraArgsLarge <- aclrtLaunchKernelWithHostArgs(hostArgs->extraArgsLarge), "
+            << "inline large tables, rankSize=" << resolvedArgs.args.rankSize << '\n';
+    } else if (resolvedArgs.args.hasTablesAddr) {
+        oss << "    kernelFunc.tablesAddr = " << static_cast<const void*>(resolvedArgs.tablesHandle.hostPtr)
+            << " <- aclrtLaunchKernelWithHostArgs(hostArgs->tablesAddr=0x" << std::hex
+            << static_cast<unsigned long long>(resolvedArgs.args.tablesAddr) << std::dec
+            << "), checker translates by-ptr tables dev addr to host address, rankSize=" << resolvedArgs.args.rankSize
+            << '\n';
     } else {
         oss << "    kernelFunc.extraArgs <- not present in aclrtLaunchKernelWithHostArgs host args\n";
     }
@@ -2206,7 +2351,7 @@ namespace {
 
 static aclError VirtualExecuteAivKernel(
     const std::string& kernelName, const std::string& soName, uint32_t numBlocks, const AivHostLaunchArgs& rawArgs,
-    uint32_t launchIndex, uint64_t commId, uint32_t deviceId, uint32_t replayOpDetailId, bool& isNoop)
+    uint32_t launchIndex, uint64_t commId, uint32_t deviceId, bool& isNoop)
 {
     isNoop = false;
     // The function-local singleton loads the AIV DSO on the first launch and
@@ -2232,6 +2377,55 @@ static aclError VirtualExecuteAivKernel(
     }
 
     ResolvedKernelLaunchArgs resolvedArgs = PrepareResolvedKernelLaunchArgs(rawArgs);
+    // 所有退出路径统一释放 buffersIn 与 by-ptr 表两个 host 视图句柄
+    auto releaseAllHandles = [&resolvedArgs]() {
+        ReleaseHostPtr(resolvedArgs.buffersInHandle);
+        ReleaseHostPtr(resolvedArgs.tablesHandle);
+    };
+    // 防呆守卫：ABI 容量越界 / by-ptr 表翻译失败必须显式报错终止本次 launch，
+    // 绝不带着越界布局或空表指针进 kernel（历史教训：1024p by-ptr 未识别 → 全 rank 段错误）。
+    if (resolvedArgs.args.hasExtraArgs && resolvedArgs.args.rankSize > AIV_STUB_MAX_RANK_SIZE_V) {
+        HCCL_VM_ERROR(
+            "inline ExtraArgs ABI capacity exceeded, kernel={}, rankSize={}, max={}", kernelName,
+            resolvedArgs.args.rankSize, AIV_STUB_MAX_RANK_SIZE_V);
+        releaseAllHandles();
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    if (resolvedArgs.args.hasExtraArgsLarge && resolvedArgs.args.rankSize > AIV_STUB_MAX_RANK_SIZE_V_LARGE) {
+        HCCL_VM_ERROR(
+            "inline ExtraArgsLarge ABI capacity exceeded, kernel={}, rankSize={}, max={}", kernelName,
+            resolvedArgs.args.rankSize, AIV_STUB_MAX_RANK_SIZE_V_LARGE);
+        releaseAllHandles();
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    if (resolvedArgs.args.hasTablesAddr) {
+        if (resolvedArgs.args.rankSize > AIV_STUB_MAX_RANK_SIZE_BY_PTR) {
+            HCCL_VM_ERROR(
+                "by-ptr tables ABI capacity exceeded, kernel={}, rankSize={}, max={}", kernelName,
+                resolvedArgs.args.rankSize, AIV_STUB_MAX_RANK_SIZE_BY_PTR);
+            releaseAllHandles();
+            return ACL_ERROR_INVALID_PARAM;
+        }
+        if (resolvedArgs.tablesHandle.hostPtr == nullptr) {
+            HCCL_VM_ERROR(
+                "by-ptr tables address unavailable, kernel={}, tablesAddr dev=0x{:x}, rank={}", kernelName,
+                static_cast<unsigned long long>(resolvedArgs.args.tablesAddr), resolvedArgs.args.rank);
+            releaseAllHandles();
+            return ACL_ERROR_INTERNAL_ERROR;
+        }
+        if (!IsAivByPtrTablesRangeValid(
+                resolvedArgs.tablesHandle.offsetInPhyMem, resolvedArgs.tablesHandle.phyMem.size,
+                resolvedArgs.args.rankSize)) {
+            HCCL_VM_ERROR(
+                "by-ptr tables range overflow, kernel={}, tablesAddr dev=0x{:x}, offset={}, phyMemSize={}, "
+                "tableBytes={}, rankSize={}",
+                kernelName, static_cast<unsigned long long>(resolvedArgs.args.tablesAddr),
+                resolvedArgs.tablesHandle.offsetInPhyMem, resolvedArgs.tablesHandle.phyMem.size,
+                AivByPtrTablesBytes(resolvedArgs.args.rankSize), resolvedArgs.args.rankSize);
+            releaseAllHandles();
+            return ACL_ERROR_INVALID_PARAM;
+        }
+    }
     uint64_t inputSize = 0;
     uint64_t outputSize = 0;
     uint64_t inputGlobalOffsetBase = 0;
@@ -2240,10 +2434,10 @@ static aclError VirtualExecuteAivKernel(
     uint64_t aivCommInfoSize = 0;
     if (ResolveVirtualAivBufferSizes(
             kernelName, resolvedArgs, commId, deviceId, inputSize, outputSize, inputGlobalOffsetBase,
-            outputGlobalOffsetBase, cclBufferSize, aivCommInfoSize, replayOpDetailId)) {
+            outputGlobalOffsetBase, cclBufferSize, aivCommInfoSize)) {
         // 三种 buffer 任一 size=0（等同 count=0 空算子）：已在 ResolveVirtualAivBufferSizes 内打出警告；isNoop=true
         // 通知调用方跳过 insert task。
-        ReleaseHostPtr(resolvedArgs.buffersInHandle);
+        releaseAllHandles();
         isNoop = true;
         return ACL_SUCCESS;
     }
@@ -2251,7 +2445,7 @@ static aclError VirtualExecuteAivKernel(
     if (inputSize == INVALID_MEMORY_LAYOUT_SIZE || outputSize == INVALID_MEMORY_LAYOUT_SIZE
         || cclBufferSize == INVALID_MEMORY_LAYOUT_SIZE) {
         HCCL_VM_ERROR("failed to resolve opMemInfo size for kernel {}, rank={}", kernelName, resolvedArgs.args.rank);
-        ReleaseHostPtr(resolvedArgs.buffersInHandle);
+        releaseAllHandles();
         return ACL_ERROR_INVALID_PARAM;
     }
     AivSim::AivOpParam curOpParam{};
@@ -2267,6 +2461,16 @@ static aclError VirtualExecuteAivKernel(
     if (resolvedArgs.args.hasExtraArgs) {
         curOpParam.recvDispls = resolvedArgs.args.extraArgs.recvDispls;
         curOpParam.recvDisplsSize = AIV_STUB_MAX_RANK_SIZE_V;
+    } else if (resolvedArgs.args.hasExtraArgsLarge) {
+        curOpParam.recvDispls = resolvedArgs.args.extraArgsLarge.recvDispls;
+        curOpParam.recvDisplsSize = AIV_STUB_MAX_RANK_SIZE_V_LARGE;
+    } else if (resolvedArgs.args.hasTablesAddr && resolvedArgs.tablesHandle.hostPtr != nullptr) {
+        // by-ptr 四段表 [sendCounts][sendDispls][recvCounts][recvDispls]，每段 rankSize × u64；
+        // HCCL AllToAllV（含 URMA）当前为单级算法，host 固定 subCommRankLevel=0，DSO 同样按 launch
+        // rankSize 计算段宽；recvDispls 段起点 = 表基址 + 3 × rankSize 个元素。
+        curOpParam.recvDispls = reinterpret_cast<const uint64_t*>(resolvedArgs.tablesHandle.hostPtr)
+                                + AivByPtrRecvDisplsElemOffset(resolvedArgs.args.rankSize);
+        curOpParam.recvDisplsSize = resolvedArgs.args.rankSize;
     }
     size_t kernelNameCopyLen = kernelName.size();
     if (kernelNameCopyLen >= AivSim::AIV_OP_KERNEL_NAME_MAX_LEN) {
@@ -2317,7 +2521,7 @@ static aclError VirtualExecuteAivKernel(
                 outputSize, outputGlobalOffsetBase, aivCommInfo, urmaPeerOutputAddrs, urmaOwnerOutputBases,
                 urmaOwnerOutputSizes)) {
             HCCL_VM_ERROR("AIV URMA output preparation failed, kernel={}, rank={}", kernelName, resolvedArgs.args.rank);
-            ReleaseHostPtr(resolvedArgs.buffersInHandle);
+            releaseAllHandles();
             return ACL_ERROR_INTERNAL_ERROR;
         }
     }
@@ -2331,13 +2535,13 @@ static aclError VirtualExecuteAivKernel(
         HCCL_VM_ERROR(
             "AIV environment initialization failed, kernel={}, rank={}, blockNum={}", kernelName,
             resolvedArgs.args.rank, numBlocks);
-        ReleaseHostPtr(resolvedArgs.buffersInHandle);
+        releaseAllHandles();
         return ACL_ERROR_INTERNAL_ERROR;
     }
 
     if (numBlocks == 0) {
         HCCL_VM_DEBUG("numBlocks is 0, skip kernel invocation.");
-        ReleaseHostPtr(resolvedArgs.buffersInHandle);
+        releaseAllHandles();
         return ACL_SUCCESS;
     }
 
@@ -2347,7 +2551,41 @@ static aclError VirtualExecuteAivKernel(
             "aclrtLaunchKernelWithHostArgs(numBlocks) loop index; shared kernelFunc args are printed above",
             kernelName, blockIdx);
         lib->setBlockIdx(static_cast<int64_t>(blockIdx));
-        if (resolvedArgs.args.hasExtraArgs) {
+        if (resolvedArgs.args.hasTablesAddr) {
+            // 混合传参（*_by_ptr_*）：尾参传翻译后的四段表 host 地址（设备侧 GM_ADDR tablesAddr）
+            auto kernelFunc = reinterpret_cast<AivByPtrOpKernelFunc>(kernelSymbol);
+            kernelFunc(
+                const_cast<uint8_t*>(static_cast<const uint8_t*>(resolvedArgs.args.buffersIn)), resolvedArgs.args.input,
+                resolvedArgs.args.output, resolvedArgs.args.rank, resolvedArgs.args.sendRecvRemoteRank,
+                resolvedArgs.args.rankSize, resolvedArgs.args.len, resolvedArgs.args.dataType,
+                resolvedArgs.args.reduceOp, resolvedArgs.args.root, resolvedArgs.args.tag,
+                resolvedArgs.args.inputSliceStride, resolvedArgs.args.outputSliceStride, resolvedArgs.args.repeatNum,
+                resolvedArgs.args.inputRepeatStride, resolvedArgs.args.outputRepeatStride, resolvedArgs.args.numBlocks,
+                resolvedArgs.args.isOpBase,
+                const_cast<uint8_t*>(static_cast<const uint8_t*>(resolvedArgs.args.headCountMem)),
+                const_cast<uint8_t*>(static_cast<const uint8_t*>(resolvedArgs.args.tailCountMem)),
+                const_cast<uint8_t*>(static_cast<const uint8_t*>(resolvedArgs.args.addOneMem)),
+                resolvedArgs.args.counterMemSize, resolvedArgs.args.isEnableCounter, resolvedArgs.args.isWrite,
+                resolvedArgs.args.subCommRankLevel, resolvedArgs.args.level0ChannelNumPerRank,
+                const_cast<uint8_t*>(resolvedArgs.tablesHandle.hostPtr));
+        } else if (resolvedArgs.args.hasExtraArgsLarge) {
+            // 内联大表（256 < rankSize <= 768）：尾参值传 ExtraArgsLarge
+            auto kernelFunc = reinterpret_cast<AivExtraLargeOpKernelFunc>(kernelSymbol);
+            kernelFunc(
+                const_cast<uint8_t*>(static_cast<const uint8_t*>(resolvedArgs.args.buffersIn)), resolvedArgs.args.input,
+                resolvedArgs.args.output, resolvedArgs.args.rank, resolvedArgs.args.sendRecvRemoteRank,
+                resolvedArgs.args.rankSize, resolvedArgs.args.len, resolvedArgs.args.dataType,
+                resolvedArgs.args.reduceOp, resolvedArgs.args.root, resolvedArgs.args.tag,
+                resolvedArgs.args.inputSliceStride, resolvedArgs.args.outputSliceStride, resolvedArgs.args.repeatNum,
+                resolvedArgs.args.inputRepeatStride, resolvedArgs.args.outputRepeatStride, resolvedArgs.args.numBlocks,
+                resolvedArgs.args.isOpBase,
+                const_cast<uint8_t*>(static_cast<const uint8_t*>(resolvedArgs.args.headCountMem)),
+                const_cast<uint8_t*>(static_cast<const uint8_t*>(resolvedArgs.args.tailCountMem)),
+                const_cast<uint8_t*>(static_cast<const uint8_t*>(resolvedArgs.args.addOneMem)),
+                resolvedArgs.args.counterMemSize, resolvedArgs.args.isEnableCounter, resolvedArgs.args.isWrite,
+                resolvedArgs.args.subCommRankLevel, resolvedArgs.args.level0ChannelNumPerRank,
+                resolvedArgs.args.extraArgsLarge);
+        } else if (resolvedArgs.args.hasExtraArgs) {
             auto kernelFunc = reinterpret_cast<AivExtraOpKernelFunc>(kernelSymbol);
             kernelFunc(
                 const_cast<uint8_t*>(static_cast<const uint8_t*>(resolvedArgs.args.buffersIn)), resolvedArgs.args.input,
@@ -2385,14 +2623,14 @@ static aclError VirtualExecuteAivKernel(
             HCCL_VM_ERROR(
                 "stop AIV launch on record error, kernel={}, blockIdx={}, reason={}", kernelName, blockIdx,
                 GetAivRecordError(*lib));
-            ReleaseHostPtr(resolvedArgs.buffersInHandle);
+            releaseAllHandles();
             return ACL_ERROR_INTERNAL_ERROR;
         }
     }
     // 落盘前再检查一次：防止“全部 block 都跑完但中途某步失败”时仍产出残缺快照。
     if (HasAivRecordError(*lib)) {
         HCCL_VM_ERROR("reject AIV snapshot on record error, kernel={}, reason={}", kernelName, GetAivRecordError(*lib));
-        ReleaseHostPtr(resolvedArgs.buffersInHandle);
+        releaseAllHandles();
         return ACL_ERROR_INTERNAL_ERROR;
     }
     if (lib->dumpTasks != nullptr) {
@@ -2401,11 +2639,11 @@ static aclError VirtualExecuteAivKernel(
     // 落盘自身也可能失败（写文件/序列化），dump 之后再查一次。
     if (HasAivRecordError(*lib)) {
         HCCL_VM_ERROR("AIV snapshot dump reported failure, kernel={}, reason={}", kernelName, GetAivRecordError(*lib));
-        ReleaseHostPtr(resolvedArgs.buffersInHandle);
+        releaseAllHandles();
         return ACL_ERROR_INTERNAL_ERROR;
     }
 
-    ReleaseHostPtr(resolvedArgs.buffersInHandle);
+    releaseAllHandles();
     return ACL_SUCCESS;
 }
 
@@ -2529,122 +2767,11 @@ static bool TryFallbackCommContextByDevice(uint32_t deviceKey, uint32_t deviceId
     return true;
 }
 
-extern "C" aclError aclrtLaunchKernelWithHostArgs(
-    aclrtFuncHandle funcHandle, uint32_t numBlocks, aclrtStream stream, aclrtLaunchKernelCfg* cfg, void* hostArgs,
-    size_t argsSize, aclrtPlaceHolderInfo* placeHolderArray, size_t placeHolderNum)
+static aclError LaunchAiv(
+    const std::string& kernelName, const std::string& soName, uint32_t numBlocks,
+    const ops_hccl::AivHostLaunchArgs& parsedHostArgs, aclrtStream stream)
 {
-    HCCL_VM_DEBUG(
-        "called with parameters:\n"
-        "  funcHandle = {:p}\n"
-        "  numBlocks = {}\n"
-        "  stream = {:p}\n"
-        "  hostArgs = {:p}\n"
-        "  argsSize = {}\n"
-        "  placeHolderArray = {:p}\n"
-        "  placeHolderNum = {}",
-        funcHandle, numBlocks, stream, hostArgs, argsSize, static_cast<const void*>(placeHolderArray), placeHolderNum);
-
-    if (funcHandle == nullptr) {
-        HCCL_VM_WARN(
-            "invalid parameters: funcHandle={:p}, stream={:p}, hostArgs={:p}, argsSize={}", funcHandle, stream,
-            hostArgs, argsSize);
-        return ACL_SUCCESS;
-    }
-
-    // 当前下发接口被三种模式使用，按照下发来源分类
-    const sim::FuncHandle* funcView = reinterpret_cast<const sim::FuncHandle*>(funcHandle);
-    const HostArgsLaunchKind kind = ClassifyHostArgsLaunch(funcView);
-    if (kind == HostArgsLaunchKind::AIV && !HCCL_VM_CHECK_AIV_CORE_CAPACITY(numBlocks)) {
-        return ACL_ERROR_RT_OVER_LIMIT;
-    }
-
-    // PTA 未知内核仅录制占位；AICPU/HOST_DPU 内核按 AICPU 采集录制；
-    // AIV 系内核继续走下方规范化参数后的采集分支。
-    const uint64_t captureStreamId = (uint64_t)(uintptr_t)stream;
-    if (IsCapturingStream(captureStreamId)) {
-        // funcHandle 来自 aclrtBinaryGetFunction（HCCL AIV 内核）可解析出 kernelName；
-        // 来自 aclrtBinaryLoadFromData 路径的 PTA 算子（桩未注册句柄，如 RNG fill）解析为空
-        const std::string capturedKernelName = ops_hccl::InferKernelNameFromFuncHandle(funcHandle);
-        if (capturedKernelName.empty()) {
-            // UNKNOWN 占位：保证 capture 流程穿刺（数值正确性在一期豁免范围）
-            RecordUnknownKernelAction(captureStreamId);
-            HCCL_VM_INFO("kernel[<unknown>] captured to model(stream[{}]), not executed", captureStreamId);
-            return ACL_SUCCESS;
-        }
-        if (kind == HostArgsLaunchKind::AICPU) {
-            // 录制 AicpuKernelAction 而不执行，重放期由 LaunchAicpuKernelRaw 重发
-            const uint64_t commId = sim::runtime::g_cur_comm_key;
-            const uint32_t opDetailId = (commId == 0) ? 0 : sim::operation::CurrOpDetailId();
-            if (!RecordAicpuKernelAction(
-                    captureStreamId, capturedKernelName.c_str(), funcView->soName.c_str(),
-                    static_cast<const uint8_t*>(hostArgs), static_cast<uint32_t>(argsSize), commId, opDetailId)) {
-                return ACL_ERROR_INTERNAL_ERROR;
-            }
-            HCCL_VM_INFO("kernel:{} captured to model(stream:{}), not executed", capturedKernelName, captureStreamId);
-            return ACL_SUCCESS;
-        }
-    }
-
-    // HostDPU 和 AICPU 下发的 kernel 在此提前返回
-    if (kind == HostArgsLaunchKind::HOST_DPU) {
-        LaunchAicpuDpuKernel(funcHandle, stream, hostArgs, argsSize);
-        return ACL_SUCCESS;
-    }
-    if (kind == HostArgsLaunchKind::AICPU) {
-        if (LaunchAICPUKernelWithRawArgs(funcView->kernelName, funcView->soName, hostArgs, argsSize) != 0) {
-            return ACL_ERROR_INTERNAL_ERROR;
-        }
-        HCCL_VM_INFO("kernel:{}[{}] execution finished.", funcView->kernelName, funcView->soName);
-        return ACL_SUCCESS;
-    }
-
-    // AIV 落到下方解析/虚拟执行路径
-    ops_hccl::DumpLaunchKernelCfg(cfg);
-    ops_hccl::DumpPlaceHolderArray(placeHolderArray, placeHolderNum);
-
-    const std::string kernelName = ops_hccl::InferKernelNameFromFuncHandle(funcHandle);
-    if (kernelName.empty()) {
-        // torch_npu 场景兜底：PTA 算子（如 aclGraph 捕获初始化的 RNG fill，funcHandle 来自
-        // aclrtBinaryLoadFromData 路径，本桩未注册句柄）无法解析 kernelName。
-        // 按评审定版的"流程穿刺"策略：不做虚拟执行、直接 no-op 放行，避免 207000 中断流程；
-        // 数值正确性在一期豁免范围（x86 仿真不承载算子计算结果）。
-        HCCL_VM_WARN(
-            "unknown kernel (funcHandle={:p}) cannot resolve kernelName, "
-            "treated as no-op virtual kernel, returning success (flow-through).",
-            static_cast<const void*>(funcHandle));
-        return ACL_SUCCESS;
-    }
-
-    ops_hccl::AivHostLaunchArgs parsedHostArgs{};
-    if (!ops_hccl::ParseAivHostLaunchArgs(hostArgs, argsSize, parsedHostArgs)) {
-        return ACL_ERROR_INVALID_PARAM;
-    }
-    ops_hccl::DumpHostLaunchArgs(&parsedHostArgs, argsSize);
-
-    const std::string soName = ops_hccl::AIV_STUB_SO_NAME;
-    HCCL_VM_INFO("resolved kernelName = {}, soName = {}", kernelName, soName);
-
-    // ===== 图模式采集分支：独立取料并记录，与正常下发隔离 =====
-    // 采集态只固化原料（kernelName/soName/numBlocks/规范化 hostArgs/commId/rankId/opDetailId），
-    // 不虚拟执行也不插 AIV_GRAPH；重放期由 ReplayModelActions -> LaunchAivKernelRaw 重新虚拟执行。
-    const uint64_t streamId = reinterpret_cast<uint64_t>(stream);
-    if (IsCapturingStream(streamId)) {
-        const uint64_t commId = sim::runtime::g_cur_comm_key;
-        const uint32_t opDetailId = (commId == 0) ? 0 : sim::operation::CurrOpDetailId();
-        const uint32_t deviceId = static_cast<uint32_t>(sim::runtime::GetCurrDeviceId());
-        uint32_t rankId = UINT32_MAX;
-        if (commId != 0) {
-            (void)sim::runtime::GetCommRankByDeviceId(commId, deviceId, rankId);
-        }
-        RecordAivKernelAction(
-            streamId, kernelName.c_str(), soName.c_str(), numBlocks, reinterpret_cast<const uint8_t*>(&parsedHostArgs),
-            sizeof(parsedHostArgs), commId, rankId, opDetailId);
-        HCCL_VM_INFO("AIV kernel:{} captured to model(stream:{}), not executed", kernelName, streamId);
-        return ACL_SUCCESS;
-    }
-
     // 模拟AIV核函数执行, 然后插入Task
-    const uint32_t launchIndex = g_aivLaunchIndex.fetch_add(1, std::memory_order_relaxed);
     HcclTaskMetaData taskMetaData{};
     taskMetaData.taskType = HccLTaskMetaType::AIV_GRAPH;
     taskMetaData.profInfo = HcclTaskProfInfo(
@@ -2670,12 +2797,13 @@ extern "C" aclError aclrtLaunchKernelWithHostArgs(
     }
     taskMetaData.jettyId = 0;
     taskMetaData.streamId = reinterpret_cast<uint64_t>(stream);
-    taskMetaData.taskData.aiv.launchIdx = static_cast<uint64_t>(launchIndex);
+    const uint32_t launchIndex = NextAivLaunchIndex(taskMetaData.deviceId);
+    taskMetaData.taskData.aiv.launchIdx = launchIndex;
 
     bool isNoop = false; // 处理算子入口数据量为0的场景
     aclError ret = ops_hccl::VirtualExecuteAivKernel(
         kernelName, soName, numBlocks, parsedHostArgs, launchIndex, taskMetaData.commId,
-        static_cast<uint32_t>(sim::runtime::g_cur_device_key), 0, isNoop);
+        static_cast<uint32_t>(sim::runtime::g_cur_device_key), isNoop);
     if (ret == ACL_ERROR_RT_FEATURE_NOT_SUPPORT) {
         // 该 kernel 无 x86 仿真（stub so 缺仿真 ABI 符号或 kernel 符号未导出，典型如自定义算子）：
         // 降级为只落 AIV_GRAPH 任务、跳过虚拟执行，level1 任务落库不受影响。
@@ -2708,68 +2836,90 @@ extern "C" aclError aclrtLaunchKernelWithHostArgs(
 
     return ACL_SUCCESS;
 }
-// ===== AIV virtual-kernel support scope end =====
 
-// 图模式重放专用重发：只吃 GraphAction 固化的原料(kernelName/soName/numBlocks/hostArgs/commId/rankId/streamId)。
-// 与正常下发 aclrtLaunchKernelWithHostArgs 完全隔离、互不复用——正常下发怎么演进都不影响重放，
-// 重放有 bug 也不影响正常下发。显式 extern "C"，与 graph_capture.h 声明一致。
-extern "C" void LaunchAivKernelRaw(
-    const char* kernelName, const char* soName, uint32_t numBlocks, const uint8_t* hostArgsBytes, uint32_t hostArgsSize,
-    uint64_t commId, uint32_t rankId, uint64_t streamId, uint32_t opDetailId)
+extern "C" aclError aclrtLaunchKernelWithHostArgs(
+    aclrtFuncHandle funcHandle, uint32_t numBlocks, aclrtStream stream, aclrtLaunchKernelCfg* cfg, void* hostArgs,
+    size_t argsSize, aclrtPlaceHolderInfo* placeHolderArray, size_t placeHolderNum)
 {
+    HCCL_VM_DEBUG(
+        "called with parameters:\n"
+        "  funcHandle = {:p}\n"
+        "  numBlocks = {}\n"
+        "  stream = {:p}\n"
+        "  hostArgs = {:p}\n"
+        "  argsSize = {}\n"
+        "  placeHolderArray = {:p}\n"
+        "  placeHolderNum = {}",
+        funcHandle, numBlocks, stream, hostArgs, argsSize, static_cast<const void*>(placeHolderArray), placeHolderNum);
+
+    if (funcHandle == nullptr) {
+        HCCL_VM_WARN(
+            "invalid parameters: funcHandle={:p}, stream={:p}, hostArgs={:p}, argsSize={}", funcHandle, stream,
+            hostArgs, argsSize);
+        return ACL_SUCCESS;
+    }
+
+    // 只有加载时确认了入口和搬运类型的函数才进行数值模拟。模型保存解码后的搬运任务，
+    // 或后续通信路径复制出的名称和参数，不保留可能在重放前卸载的函数句柄。
+    const auto* funcView = static_cast<const sim::FuncHandle*>(funcHandle);
+    if (funcView->copy.kernel != sim::ComputeCopyKernel::Unknown) {
+        return sim::ComputeCopyLaunch(
+            funcView->copy, *funcView->entry, numBlocks, stream, hostArgs, argsSize, placeHolderArray, placeHolderNum);
+    }
+
+    const HostArgsLaunchKind kind = ClassifyHostArgsLaunch(funcView);
+
+    // HostDPU 和 AICPU 下发的 kernel 在此提前返回
+    if (kind == HostArgsLaunchKind::HOST_DPU) {
+        LaunchAicpuDpuKernel(funcHandle, stream, hostArgs, argsSize);
+        return ACL_SUCCESS;
+    }
+    if (kind == HostArgsLaunchKind::AICPU) {
+        if (DeferOrLaunchAicpu(funcView->kernelName, funcView->soName, stream, hostArgs, argsSize) != 0) {
+            return ACL_ERROR_INTERNAL_ERROR;
+        }
+        return ACL_SUCCESS;
+    }
+
+    // AIV 落到下方解析/虚拟执行路径
+    ops_hccl::DumpLaunchKernelCfg(cfg);
+    ops_hccl::DumpPlaceHolderArray(placeHolderArray, placeHolderNum);
+
+    const std::string kernelName = funcView->kernelName;
+    // 普通计算内核（如 Fill）也走 HostArgs，没有 HCCL 的参数布局和核数限制。
+    // 此处仅对通信入口继续解析；ACLGraph 的原始 AIV 仍交给模型按轮次下发。
+    if (kernelName.rfind("aiv_", 0) != 0 && kernelName.rfind("sk_", 0) != 0
+        && kernelName.rfind("te_superkernel", 0) != 0) {
+        if (kernelName.find("static_kernel_TensorMove_") == 0) {
+            HCCL_VM_WARN(
+                "unsupported static TensorMove {} size={} placeholders={}", kernelName, argsSize, placeHolderNum);
+        }
+        HCCL_VM_DEBUG("skip non-communication kernel {}", kernelName);
+        return ACL_SUCCESS;
+    }
     if (!HCCL_VM_CHECK_AIV_CORE_CAPACITY(numBlocks)) {
-        return;
+        return ACL_ERROR_RT_OVER_LIMIT;
     }
 
-    // 反序列化采集期固化的规范化 hostArgs（POD 整块拷贝，size 必须与 AivHostLaunchArgs 一致）。
-    ops_hccl::AivHostLaunchArgs rawArgs{};
-    if (hostArgsBytes == nullptr || hostArgsSize != sizeof(ops_hccl::AivHostLaunchArgs)) {
-        HCCL_VM_ERROR(
-            "replay AIV invalid hostArgs bytes, size={}, expect={}", hostArgsSize, sizeof(ops_hccl::AivHostLaunchArgs));
-        return;
+    ops_hccl::AivHostLaunchArgs parsedHostArgs{};
+    if (!ops_hccl::ParseAivHostLaunchArgs(hostArgs, argsSize, kernelName, parsedHostArgs)) {
+        return ACL_ERROR_INVALID_PARAM;
     }
-    (void)memcpy(&rawArgs, hostArgsBytes, sizeof(ops_hccl::AivHostLaunchArgs));
+    ops_hccl::DumpHostLaunchArgs(&parsedHostArgs, argsSize);
 
-    // 重新分配 launchIdx（与采集期自增序列独立，重放期重新自增，checker 按 task 序列消费）。
-    const uint32_t launchIndex = g_aivLaunchIndex.fetch_add(1, std::memory_order_relaxed);
+    const std::string soName = ops_hccl::AIV_STUB_SO_NAME;
+    HCCL_VM_INFO("resolved kernelName = {}, soName = {}", kernelName, soName);
 
-    // 重新虚拟执行 x86 AIV stub，重新产数据面行为。
-    const std::string replayKernelName = kernelName == nullptr ? "" : kernelName;
-    const std::string replaySoName = soName == nullptr ? "" : soName;
-    bool isNoop = false;
-    aclError ret = ops_hccl::VirtualExecuteAivKernel(
-        replayKernelName, replaySoName, numBlocks, rawArgs, launchIndex, commId,
-        static_cast<uint32_t>(sim::runtime::GetCurrDeviceId()), opDetailId, isNoop);
-    if (ret != ACL_SUCCESS) {
-        HCCL_VM_ERROR(
-            "replay VirtualExecuteAivKernel failed, kernel[{}], ret={}", replayKernelName, static_cast<int>(ret));
-        return;
+    const auto id = reinterpret_cast<uint64_t>(stream);
+    if (graph::ShouldDeferTaskToModel(id)) {
+        return graph::AddTaskToModel(
+                   id,
+                   [=] {
+                       return LaunchAiv(kernelName, soName, numBlocks, parsedHostArgs, stream) == ACL_SUCCESS;
+                   }) ?
+                   ACL_SUCCESS :
+                   ACL_ERROR_INTERNAL_ERROR;
     }
-    if (isNoop) {
-        HCCL_VM_INFO(
-            "replay AIV kernel {} is a no-op (zero-size buffer), skip task insert, launchIndex={}", replayKernelName,
-            launchIndex);
-        return;
-    }
-
-    // 重插 AIV_GRAPH task（opDetail 由调用方 ReplayModelActions 写入 CurrOpDetailId() 后关联）。
-    HcclTaskMetaData taskMetaData{};
-    taskMetaData.taskType = HccLTaskMetaType::AIV_GRAPH;
-    taskMetaData.deviceId = static_cast<uint32_t>(sim::runtime::GetCurrDeviceId());
-    taskMetaData.commId = commId;
-    taskMetaData.rankId = rankId;
-    taskMetaData.jettyId = 0;
-    taskMetaData.streamId = streamId;
-    taskMetaData.taskData.aiv.launchIdx = launchIndex;
-    uint32_t unusedIndex = 0;
-    auto insertRet = InsertTaskToCollection(&taskMetaData, &unusedIndex);
-    if (insertRet != HcclSim::HcclVmResult::HCCL_SIM_SUCCESS) {
-        HCCL_VM_ERROR(
-            "replay insert AIV launch task failed, ret={}, deviceId={}", static_cast<uint32_t>(insertRet),
-            taskMetaData.deviceId);
-        return;
-    }
-    HCCL_VM_INFO(
-        "replay AIV launch task inserted, deviceId={}, launchIndex={}, streamId={}", taskMetaData.deviceId, launchIndex,
-        taskMetaData.streamId);
+    return LaunchAiv(kernelName, soName, numBlocks, parsedHostArgs, stream);
 }
+// ===== AIV 虚拟内核支持范围结束 =====

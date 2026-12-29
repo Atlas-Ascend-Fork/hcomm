@@ -1,0 +1,605 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>多打一 / 一打多同步校验优化（PR #1338）</title>
+<style>
+  :root{--ink:#1a2b3c;--mut:#5a6b7c;--line:#d8e0e8;--key:#0b62c4;--bg:#f7f9fb;}
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;font:15px/1.8 "Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--bg);}
+  [id]{scroll-margin-top:14px}
+  aside{position:fixed;top:0;left:0;bottom:0;width:288px;overflow:auto;background:#fff;border-right:1px solid var(--line);padding:14px 10px;}
+  aside h2{font-size:13px;margin:4px 8px;color:var(--mut);letter-spacing:1px}
+  aside a{display:block;padding:3px 8px;color:var(--ink);text-decoration:none;border-radius:6px;font-size:12.5px;line-height:1.5}
+  aside a.lv1{font-weight:700;margin-top:8px}
+  aside a.lv2{font-weight:600;margin-top:4px;color:#33475b}
+  aside a.lv3{padding-left:20px;color:var(--mut)}
+  aside a:hover{background:#eef4fb;color:var(--key)}
+  aside a.cur{background:#e3eefb;color:var(--key);font-weight:700}
+  main{margin-left:288px;padding:26px 48px 90px;background:#fff;min-height:100vh;max-width:1240px}
+  h1{font-size:25px;margin:0 0 4px}
+  h2{font-size:20px;margin-top:46px;border-bottom:2px solid var(--line);padding-bottom:6px}
+  h3{font-size:16px;margin-top:30px}
+  p{margin:8px 0}
+  table{border-collapse:collapse;margin:10px 0;font-size:13.5px}
+  th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+  th{background:#eef4fb}
+  pre{background:#0f172a;color:#e2e8f0;padding:10px 12px;border-radius:8px;overflow:auto;font-size:12.5px;line-height:1.55;margin:8px 0}
+  code{font-family:Consolas,"Cascadia Mono",monospace}
+  p code,li code,td code{background:#eef2f6;color:#0b62c4;padding:1px 5px;border-radius:4px;font-size:12.5px}
+  details{background:#fbfcfe;border:1px solid var(--line);border-radius:8px;margin:8px 0;padding:4px 12px}
+  summary{cursor:pointer;color:var(--mut);font-size:12.5px;font-weight:600;padding:4px 0}
+  summary:hover{color:var(--key)}
+  .bar{position:sticky;top:0;background:#fff;padding:6px 0;z-index:5;border-bottom:1px solid var(--line)}
+  .bar button{margin-right:8px;padding:3px 12px;border:1px solid var(--line);background:#fff;border-radius:6px;cursor:pointer;font-size:12.5px}
+  .bar button:hover{color:var(--key);border-color:var(--key)}
+  .box{border:1px solid var(--line);border-left:4px solid var(--key);border-radius:8px;background:#f4f9ff;padding:10px 16px;margin:12px 0}
+  .box h4{margin:2px 0 6px;font-size:14px}
+  .card{border:1px solid var(--line);border-left:5px solid var(--mut);border-radius:8px;padding:6px 18px 12px;margin:14px 0;background:#fcfdfe}
+  .card.ms{border-left-color:#c62828}
+  .stage{margin:8px 0}
+  .stage>b{display:inline-block;font-size:13px;color:#fff;border-radius:4px;padding:0 8px;margin-right:8px}
+  .stage.p1>b{background:#8a5a00}.stage.p2>b{background:#0b62c4}.stage.p3>b{background:#2e7d32}.stage.p4>b{background:#6a3fa0}
+  .kv{font-size:13px;color:var(--mut)}
+  svg{max-width:100%;height:auto;display:block;margin:8px auto}
+  .figcap{font-size:12px;color:var(--mut);margin:-2px 0 10px;text-align:center}
+  .algo{border:1px solid #b9c6d3;border-radius:8px;margin:10px 0;background:#fff;overflow-x:auto}
+  .algo-h{background:#eef2f6;border-bottom:1px solid #b9c6d3;padding:5px 12px;font-weight:700;font-size:13px}
+  .algo-src{font-weight:400;color:#5a6b7c;font-size:11.5px;font-family:Consolas,monospace}
+  .algo-io{padding:6px 12px;font-size:12.5px;background:#fbfcfe;border-bottom:1px dashed #d8e0e8;line-height:1.7}
+  .algo-io b{color:#37474f;margin-right:10px}
+  table.algo-t{width:100%;border-collapse:collapse;margin:0;font-size:12.5px}
+  table.algo-t td{border:none;padding:2px 8px;vertical-align:top;text-align:left}
+  .algo-t tr.rf{background:#f3f8fe}
+  .algo-t tr.rb{background:#f2faf2}
+  .algo-t .ln{width:26px;text-align:right;color:#9aa7b3;font-family:Consolas,monospace}
+  .algo-t .cd{font-family:Consolas,"Cascadia Mono",monospace;white-space:pre;color:#16222e}
+  .algo-t .cm{color:#5a6b7c;font-size:11.5px}
+  .algo-t .kw{font-weight:700;color:#0b3d6b}
+  .algo-f{padding:6px 12px;border-top:1px dashed #d8e0e8;font-size:11.5px;color:#5a6b7c;background:#fbfcfe;line-height:1.7}
+  .flash{animation:flashbg 1.6s ease-out 1}
+  @keyframes flashbg{0%{background:#ffe9a8}100%{background:transparent}}
+  .tag{display:inline-block;font-size:11px;border-radius:4px;padding:0 6px;margin-right:6px;color:#fff}
+  .tag.n{background:#5f6b78}
+  .tag.o{background:#fff;color:#5a6b7c;border:1px solid #b0bcc8}
+  ul,ol{margin:6px 0}
+  @media print{aside{display:none}main{margin-left:0}}
+</style>
+</head>
+<body>
+<aside>
+  <h2>目录</h2>
+  <nav id="toc">
+    <a class="lv1" href="#bg-plan">1. 背景与整体方案</a>
+    <a class="lv1" href="#sync-model">2. 校验模型（main 既有机制）</a>
+    <a class="lv1" href="#dispatch-chain">3. 三层查询链与负载分流</a>
+    <a class="lv1" href="#impl">4. 四项核心优化实现</a>
+    <a class="lv3" href="#copied-hashmap">4.1 拷贝图构建哈希化与精确预分配</a>
+    <a class="lv3" href="#transfer-index">4.2 跨流前向索引 StreamTransferIndex</a>
+    <a class="lv3" href="#bidir-search">4.3 正反拓扑剪枝双向搜索 BidirQuery</a>
+    <a class="lv3" href="#parallel-buckets">4.4 48 线程桶级并行 + 冲突串行回放</a>
+    <a class="lv1" href="#summary">5. 收益分工与实测汇总</a>
+  </nav>
+</aside>
+<main>
+<div class="bar">
+  <button onclick="document.querySelectorAll('main details').forEach(d=>d.open=true)">展开全部代码细节</button>
+  <button onclick="document.querySelectorAll('main details').forEach(d=>d.open=false)">收起全部</button>
+  <span class="kv">PR #1338 · 代码 head <code>82be1b3f</code> · 基线 <code>origin/main@149c6152</code> · 纯静态零外网依赖</span>
+</div>
+
+<h1>多打一 / 一打多同步校验优化（PR #1338）</h1>
+<p class="kv">范围：PR #1338 中同步校验的整改，服务大图 <code>SyncCheck</code> 与单算子 <code>SyncConflict</code> 两条链路，全部判定归结为拷贝图（任务图的只读工作副本，Wait 拆双时刻节点）上的可达性查询 <code>IsReachable(u, v)</code>。门禁测量基线 <code>2cd75e28</code>（性能优化集并入前的分支状态），基线 <code>origin/main@149c6152</code>；阶段 A <code>429caea9</code> 加跨流前向索引，阶段 B <code>82be1b3f</code> 改造拷贝图构建、回退搜索与并行吞吐。端到端收益：门禁 alltoall 64M AIV @1024p 下 <code>SyncCheck</code> 3.35x、<code>SyncConflict</code> 2.83x；alltoallv 1G @1024p 下 <code>SyncCheck</code> 由跑不完到 ≈3min、整轮 ≈24x，绝对时间与正确性证据见第 5 节。</p>
+
+<h2 id="bg-plan">1. 背景与整体方案</h2>
+<p>同步资源（Notify / CKE / Pipe Event / Send-Recv Flag）在桶内按轮复用，校验相邻轮的复用顺序，每条判定归结为拷贝图上的一次可达性查询 <code>IsReachable(u, v)</code>。main 上每条查询走单线程前向 DFS：alltoallv 1G @1024p 的 <code>SyncCheck</code> 跑不完，alltoall 64M AIV @1024p 门禁超时。整改分四项：拷贝图构建哈希化（4.1）、跨流前向索引 <code>StreamTransferIndex</code> 直接应答可达（4.2）、回退搜索改双向 <code>BidirQuery</code>（4.3）、48 线程桶级并行（4.4），分别消除建图串行开销、命中大部分查询、压低回退查询成本、放大吞吐。</p>
+
+<!-- ====== 图 1：整体执行流水线与三层查询链（SVG 开始） ====== -->
+<svg viewBox="0 0 1000 250" role="img" aria-label="执行流程：任务图经 4.1 建拷贝图，4.4 按 min(48, 工作项数) 线程领桶，单条 IsReachable 由端点守卫、StreamTransferIndex、BidirQuery 三层短路应答，① 否决异常形状直接 FALSE；任一线程检出冲突则作废并行统计、串行回放原路径；左下框为两类负载的三层分流">
+  <defs>
+    <marker id="p1a" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#5a6b7c"/></marker>
+    <marker id="p1r" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#c62828"/></marker>
+    <marker id="p1b" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#0b62c4"/></marker>
+    <marker id="p1g" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#2e7d32"/></marker>
+  </defs>
+  <text x="10" y="22" font-size="13" font-weight="700">执行流程：图建一次，桶并行领，单条查询三层短路</text>
+  <rect x="20" y="46" width="96" height="46" rx="6" fill="#f4f6f8" stroke="#8a94a0"/>
+  <text x="68" y="65" font-size="11" text-anchor="middle" font-weight="700">任务图</text>
+  <text x="68" y="81" font-size="9.5" text-anchor="middle" fill="#5a6b7c">节点数组 + 每流队列</text>
+  <line x1="116" y1="69" x2="144" y2="69" stroke="#5a6b7c" marker-end="url(#p1a)"/>
+  <rect x="148" y="46" width="200" height="46" rx="6" fill="#f4f9ff" stroke="#a8c8e8"/>
+  <text x="248" y="65" font-size="11" text-anchor="middle" font-weight="700">4.1 构建 CopiedGraph</text>
+  <text x="248" y="81" font-size="9.5" text-anchor="middle" fill="#5a6b7c">4 张表改 unordered_map + 一次 reserve</text>
+  <line x1="348" y1="69" x2="376" y2="69" stroke="#5a6b7c" marker-end="url(#p1a)"/>
+  <rect x="380" y="46" width="210" height="46" rx="6" fill="#f4f9ff" stroke="#a8c8e8"/>
+  <text x="485" y="65" font-size="11" text-anchor="middle" font-weight="700">4.4 min(48, 工作项数) 线程领桶</text>
+  <text x="485" y="81" font-size="9.5" text-anchor="middle" fill="#5a6b7c">工作项 = AIV Flag cell + 1:1 bucket</text>
+  <line x1="485" y1="92" x2="485" y2="118" stroke="#c62828" marker-end="url(#p1r)"/>
+  <rect x="380" y="120" width="210" height="58" rx="6" fill="#fdeaea" stroke="#c62828"/>
+  <text x="485" y="138" font-size="10.5" text-anchor="middle" fill="#c62828">任一线程检出冲突：置原子标志</text>
+  <text x="485" y="154" font-size="10.5" text-anchor="middle" fill="#c62828">并行统计作废，串行回放原路径</text>
+  <text x="485" y="170" font-size="10.5" text-anchor="middle" fill="#c62828">首冲突日志 / 计数 / 返回值与串行一致</text>
+  <text x="380" y="196" font-size="10" fill="#5a6b7c">无冲突：各线程计数按不相交工作项求和，</text>
+  <text x="380" y="210" font-size="10" fill="#5a6b7c">与串行累加同值</text>
+  <line x1="590" y1="69" x2="618" y2="69" stroke="#5a6b7c" marker-end="url(#p1a)"/>
+  <rect x="622" y="36" width="358" height="170" rx="8" fill="#fbfcfe" stroke="#d8e0e8"/>
+  <text x="634" y="54" font-size="11" font-weight="700">单线程 IsReachable(u, v)：三层短路</text>
+  <rect x="638" y="64" width="150" height="28" rx="5" fill="#f4f6f8" stroke="#8a94a0"/>
+  <text x="713" y="82" font-size="10.5" text-anchor="middle">① 端点守卫</text>
+  <line x1="713" y1="92" x2="713" y2="104" stroke="#5a6b7c" marker-end="url(#p1a)"/>
+  <path d="M788,78 L816,78 L816,126 L826,126" fill="none" stroke="#5a6b7c" marker-end="url(#p1a)"/>
+  <text x="792" y="72" font-size="9" fill="#5a6b7c">异常 / 逆序直接 FALSE</text>
+  <rect x="638" y="106" width="150" height="28" rx="5" fill="#e8f1fc" stroke="#0b62c4"/>
+  <text x="713" y="124" font-size="10.5" text-anchor="middle" fill="#0b62c4">② StreamTransferIndex</text>
+  <line x1="713" y1="134" x2="713" y2="146" stroke="#5a6b7c" marker-end="url(#p1a)"/>
+  <text x="722" y="144" font-size="9" fill="#5a6b7c">MISS</text>
+  <rect x="638" y="148" width="150" height="28" rx="5" fill="#f2f9f2" stroke="#2e7d32"/>
+  <text x="713" y="166" font-size="10.5" text-anchor="middle" fill="#2e7d32">③ BidirQuery</text>
+  <rect x="830" y="120" width="130" height="44" rx="5" fill="#fff3e0" stroke="#e65100"/>
+  <text x="895" y="139" font-size="11" text-anchor="middle" font-weight="700" fill="#e65100">TRUE / FALSE</text>
+  <text x="895" y="155" font-size="9" text-anchor="middle" fill="#5a6b7c">② 只答 TRUE</text>
+  <path d="M788,120 L808,120 L808,134 L826,134" fill="none" stroke="#0b62c4" marker-end="url(#p1b)"/>
+  <path d="M788,162 L808,162 L808,150 L826,150" fill="none" stroke="#2e7d32" marker-end="url(#p1g)"/>
+  <rect x="20" y="118" width="340" height="96" rx="6" fill="#fbfcfe" stroke="#d8e0e8"/>
+  <text x="32" y="138" font-size="10.5" font-weight="700">两类负载的三层分流（实测 / 下界推算）</text>
+  <text x="32" y="158" font-size="10.5" fill="#5a6b7c">alltoallv 1G @1024p：② ≥98.6%，③ ≤1.4%</text>
+  <text x="32" y="178" font-size="10.5" fill="#5a6b7c">alltoall 64M AIV @1024p：② ≈0.1%，③ ≈99.9%</text>
+  <text x="32" y="198" font-size="9.5" fill="#5a6b7c">② 只答 TRUE，miss 下沉 ③</text>
+  <text x="20" y="240" font-size="10.5" fill="#5a6b7c">灰 = ① 守卫（不看图）　蓝 = ② 索引（只证可达）　绿 = ③ 双向搜索（精确 TRUE/FALSE）　橙 = 查询结果　红 = 冲突回放路径</text>
+</svg>
+<!-- ====== 图 1：整体执行流水线与三层查询链（SVG 结束） ====== -->
+<p class="figcap">图 1　整体执行流水线与三层查询链。单条 <code>IsReachable</code> 按 ①②③ 短路应答（① 否决异常 / 逆序直接 FALSE）；检出冲突即作废并行统计并串行回放；左下框为两类负载的分流。</p>
+
+<h2 id="sync-model">2. 校验模型 <span class="tag o">main 已有 · 本 PR 未改</span></h2>
+<ul>
+  <li><b>桶与轮</b>：同一资源键 <code>SyncResourceKey</code> 的全部 Post/Wait 记录归为一个 <code>SyncBucket</code>，桶内按拓扑序排序，第 order 个「Post+Wait」对是一轮（<code>SyncPair.order</code>），顺序原则只约束相邻轮。三种资源走通用 1:1 桶检查；<code>AIV_FLAG</code> 允许一个 Post 同时满足多个 Wait，走 <code>CheckAivFlagBuckets</code> 专管通路，条数见图 2 右。
+  <details><summary>四种同步资源键的字段构成</summary>
+  <ul style="margin:4px 0">
+    <li>AICPU Notify = 种类 + notifyId（全局唯一，键不含卡）</li>
+    <li>CCU CKE = 种类 + 等待卡 + die + ckeId + bit（<code>ckeMask</code> 16 bit，每 bit 一键）</li>
+    <li>AIV Pipe Event（<code>AIV_EVENT</code>）= 种类 + 卡 + launch + block + src/dst Pipe + eventId</li>
+    <li>AIV Flag（<code>AIV_FLAG</code>）= 种类 + flagCell + flagValue</li>
+  </ul>
+  </details></li>
+  <li><b>Wait 拆双时刻</b>：顺序原则同时引用「上一轮完成接收」与「下一轮开始等待」两个时刻，<code>CopiedGraph</code> 把每个 Wait 拆成 <code>START_WAIT</code> 与 <code>RECEIVE_WAIT</code> 两个节点，之间连一条固定边；匹配的 Post 在同通道时同时连这两个时刻，Post 自身不拆。</li>
+  <li><b>两条判定</b>：<code>IsReachable(上轮 ReceiveWait, 下轮 Post)</code> 防多打一（上一轮数据尚未读完就被下一轮覆盖）；<code>IsReachable(上轮 ReceiveWait, 下轮 StartWait)</code> 防一打多（同一 Post 被两个 Wait 消费）。保证链 = 图上真实边拼出的 u→v 路径；不可达即报「可能竞争」。</li>
+</ul>
+
+<!-- ====== 图 2：两轮复用双时刻判定 + AIV Flag 1:N 扇出（SVG 开始） ====== -->
+<svg viewBox="0 0 1000 390" role="img" aria-label="一个同步资源两轮复用：Stream B 的 Wait 拆成 StartWait 与 ReceiveWait 两个时刻；判定 1 的保证链跨 Stream B、C、A（红虚线），判定 2 的保证链在 Stream B 内（橙虚线）；Notify#7 边处标叉，缺该边则判定 1 不可达并报多打一冲突，边在则两条判定都通过；右侧为 AIV Flag 一对多扇出的两类检查条数">
+  <defs>
+    <marker id="p2d" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#37474f"/></marker>
+    <marker id="p2g" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#9aa6b2"/></marker>
+  </defs>
+  <text x="10" y="20" font-size="13" font-weight="700">一个同步资源的两轮复用：双时刻拆分与两条判定</text>
+  <rect x="10" y="30" width="630" height="300" rx="8" fill="#fbfcfe" stroke="#d8e0e8"/>
+  <text x="26" y="48" font-size="10" fill="#5a6b7c">Stream B（卡1）· Notify #42 桶　轮1 = (Post A0, Wait B0/B1)　轮2 = (Post A3, Wait B3/B4)</text>
+  <rect x="24" y="56" width="100" height="26" rx="5" fill="#e8f1fc" stroke="#0b62c4"/><text x="74" y="73" font-size="10" text-anchor="middle">B0 StartWait</text>
+  <rect x="140" y="56" width="120" height="26" rx="5" fill="#fff3e0" stroke="#e65100"/><text x="200" y="73" font-size="10" text-anchor="middle">B1 ReceiveWait = u</text>
+  <rect x="276" y="56" width="80" height="26" rx="5" fill="#eef1f5" stroke="#8a94a0"/><text x="316" y="73" font-size="10" text-anchor="middle">B2 Post#8</text>
+  <rect x="372" y="56" width="110" height="26" rx="5" fill="#e8f1fc" stroke="#0b62c4"/><text x="427" y="73" font-size="10" text-anchor="middle">B3 StartWait = v2</text>
+  <rect x="498" y="56" width="90" height="26" rx="5" fill="#e8f1fc" stroke="#0b62c4"/><text x="543" y="73" font-size="10" text-anchor="middle">B4 ReceiveWait</text>
+  <line x1="124" y1="69" x2="138" y2="69" stroke="#37474f" stroke-width="2" marker-end="url(#p2d)"/>
+  <line x1="260" y1="66" x2="274" y2="66" stroke="#e65100" stroke-dasharray="4,3" marker-end="url(#p2d)"/>
+  <line x1="260" y1="72" x2="274" y2="72" stroke="#c62828" stroke-dasharray="4,3" marker-end="url(#p2d)"/>
+  <line x1="356" y1="69" x2="370" y2="69" stroke="#e65100" stroke-dasharray="4,3" marker-end="url(#p2d)"/>
+  <line x1="482" y1="69" x2="496" y2="69" stroke="#37474f" marker-end="url(#p2d)"/>
+  <text x="26" y="104" font-size="10" fill="#5a6b7c">Stream C（卡2）</text>
+  <rect x="276" y="112" width="120" height="26" rx="5" fill="#e8f1fc" stroke="#0b62c4"/><text x="336" y="129" font-size="10" text-anchor="middle">C1 ReceiveWait#8</text>
+  <rect x="412" y="112" width="80" height="26" rx="5" fill="#eef1f5" stroke="#8a94a0"/><text x="452" y="129" font-size="10" text-anchor="middle">C2 Post#7</text>
+  <line x1="396" y1="125" x2="410" y2="125" stroke="#c62828" stroke-dasharray="4,3" marker-end="url(#p2d)"/>
+  <path d="M316,82 C316,96 336,98 336,110" fill="none" stroke="#c62828" stroke-dasharray="4,3" marker-end="url(#p2d)"/>
+  <text x="130" y="160" font-size="10" fill="#5a6b7c">Stream A（卡0）</text>
+  <rect x="24" y="168" width="90" height="26" rx="5" fill="#fdeaea" stroke="#c62828"/><text x="69" y="185" font-size="10" text-anchor="middle">A0 Post#42</text>
+  <rect x="276" y="168" width="120" height="26" rx="5" fill="#e8f1fc" stroke="#0b62c4"/><text x="336" y="185" font-size="10" text-anchor="middle">A2 ReceiveWait#7</text>
+  <rect x="430" y="168" width="120" height="26" rx="5" fill="#fdeaea" stroke="#c62828"/><text x="490" y="185" font-size="10" text-anchor="middle">A3 Post#42 = v1</text>
+  <line x1="396" y1="181" x2="428" y2="181" stroke="#c62828" stroke-dasharray="4,3" marker-end="url(#p2d)"/>
+  <path d="M452,138 C452,152 336,150 336,166" fill="none" stroke="#c62828" stroke-dasharray="4,3" marker-end="url(#p2d)"/>
+  <text x="394" y="147" font-size="13" font-weight="700" fill="#c62828" text-anchor="middle">✗</text>
+  <path d="M69,168 C69,130 200,130 200,84" fill="none" stroke="#9aa6b2" stroke-dasharray="4,3" marker-end="url(#p2g)"/>
+  <path d="M490,168 C490,130 543,130 543,84" fill="none" stroke="#9aa6b2" stroke-dasharray="4,3" marker-end="url(#p2g)"/>
+  <text x="26" y="220" font-size="9.5" fill="#c62828">✗ = C2 Post#7 → A2 ReceiveWait#7 边缺失：判定 1 不可达、报多打一；边在则两条判定都通过</text>
+  <text x="26" y="244" font-size="10.5" fill="#c62828">判定 1（多打一 / 覆盖）：IsReachable(u = B1 ReceiveWait, v1 = A3 Post)，保证链跨三条流</text>
+  <text x="26" y="266" font-size="10.5" fill="#e65100">判定 2（一打多 / 抢占）：IsReachable(u, v2 = B3 StartWait)，保证链在 Stream B 内</text>
+  <text x="26" y="292" font-size="9.5" fill="#5a6b7c">灰虚线 = 桶同步边（Post → 同轮 ReceiveWait），两轮落点统一；红链的 C 行是判定 1 的中间跳</text>
+  <rect x="650" y="30" width="340" height="300" rx="8" fill="#fbfcfe" stroke="#d8e0e8"/>
+  <text x="662" y="50" font-size="11" font-weight="700">AIV Flag 1:N 扇出（CheckAivFlagBuckets）</text>
+  <text x="662" y="70" font-size="10" font-weight="700">ProducerOrdering　条数 = 消费者数 × 1 = 3</text>
+  <rect x="662" y="78" width="100" height="16" rx="3" fill="#fff3e0" stroke="#e65100"/><text x="712" y="90" font-size="9" text-anchor="middle">消费者1 RecvWait</text>
+  <rect x="662" y="98" width="100" height="16" rx="3" fill="#fff3e0" stroke="#e65100"/><text x="712" y="110" font-size="9" text-anchor="middle">消费者2 RecvWait</text>
+  <rect x="662" y="118" width="100" height="16" rx="3" fill="#fff3e0" stroke="#e65100"/><text x="712" y="130" font-size="9" text-anchor="middle">消费者3 RecvWait</text>
+  <rect x="840" y="98" width="110" height="16" rx="3" fill="#eef1f5" stroke="#8a94a0"/><text x="895" y="110" font-size="9" text-anchor="middle">下一轮那个 Post</text>
+  <line x1="762" y1="86" x2="838" y2="102" stroke="#c62828" marker-end="url(#p2d)"/>
+  <line x1="762" y1="106" x2="838" y2="106" stroke="#c62828" marker-end="url(#p2d)"/>
+  <line x1="762" y1="126" x2="838" y2="110" stroke="#c62828" marker-end="url(#p2d)"/>
+  <text x="662" y="156" font-size="10" font-weight="700">FanOutOrdering　条数 = 消费者数 × 消费者数 = 9</text>
+  <rect x="662" y="164" width="100" height="16" rx="3" fill="#fff3e0" stroke="#e65100"/><text x="712" y="176" font-size="9" text-anchor="middle">消费者1 RecvWait</text>
+  <rect x="662" y="184" width="100" height="16" rx="3" fill="#fff3e0" stroke="#e65100"/><text x="712" y="196" font-size="9" text-anchor="middle">消费者2 RecvWait</text>
+  <rect x="662" y="204" width="100" height="16" rx="3" fill="#fff3e0" stroke="#e65100"/><text x="712" y="216" font-size="9" text-anchor="middle">消费者3 RecvWait</text>
+  <rect x="840" y="164" width="110" height="16" rx="3" fill="#e8f1fc" stroke="#0b62c4"/><text x="895" y="176" font-size="9" text-anchor="middle">消费者1 StartWait</text>
+  <rect x="840" y="184" width="110" height="16" rx="3" fill="#e8f1fc" stroke="#0b62c4"/><text x="895" y="196" font-size="9" text-anchor="middle">消费者2 StartWait</text>
+  <rect x="840" y="204" width="110" height="16" rx="3" fill="#e8f1fc" stroke="#0b62c4"/><text x="895" y="216" font-size="9" text-anchor="middle">消费者3 StartWait</text>
+  <line x1="762" y1="172" x2="838" y2="172" stroke="#c62828" marker-end="url(#p2d)"/>
+  <line x1="762" y1="172" x2="838" y2="192" stroke="#c62828" marker-end="url(#p2d)"/>
+  <line x1="762" y1="172" x2="838" y2="212" stroke="#c62828" marker-end="url(#p2d)"/>
+  <line x1="762" y1="192" x2="838" y2="172" stroke="#c62828" marker-end="url(#p2d)"/>
+  <line x1="762" y1="192" x2="838" y2="192" stroke="#c62828" marker-end="url(#p2d)"/>
+  <line x1="762" y1="192" x2="838" y2="212" stroke="#c62828" marker-end="url(#p2d)"/>
+  <line x1="762" y1="212" x2="838" y2="172" stroke="#c62828" marker-end="url(#p2d)"/>
+  <line x1="762" y1="212" x2="838" y2="192" stroke="#c62828" marker-end="url(#p2d)"/>
+  <line x1="762" y1="212" x2="838" y2="212" stroke="#c62828" marker-end="url(#p2d)"/>
+  <text x="662" y="244" font-size="9.5" fill="#5a6b7c">源在内层循环固定：消费者1 的 3 条问完才换消费者2；</text>
+  <text x="662" y="260" font-size="9.5" fill="#5a6b7c">遇第一条不可达即返回，9 条是无冲突时的条数。</text>
+  <text x="662" y="280" font-size="9.5" fill="#5a6b7c">答不出分别报 many-to-one / one-to-many。</text>
+  <text x="662" y="300" font-size="9.5" fill="#5a6b7c">AIV 上这批查询全部落到 ③（原因见 4.2 末）。</text>
+  <text x="10" y="352" font-size="10.5" fill="#5a6b7c">图例：红虚线 = 判定 1 保证链　橙虚线 = 判定 2 保证链　灰虚线 = 桶同步边　黑实线 = 同流顺序边与双时刻固定边</text>
+  <text x="10" y="370" font-size="10.5" fill="#5a6b7c">✗ = 缺边即不可达的位置　节点名为构造示意</text>
+</svg>
+<!-- ====== 图 2：两轮复用双时刻判定 + AIV Flag 1:N 扇出（SVG 结束） ====== -->
+<p class="figcap">图 2　两条判定的保证链（红 = 判定 1 跨三条流，橙 = 判定 2 在 Stream B 内）。✗ 处的 Notify#7 边若缺失，判定 1 不可达、报多打一。右：AIV Flag 1:N 扇出的两类检查条数；节点名为构造示意。</p>
+
+<h2 id="dispatch-chain">3. 三层查询链与负载分流</h2>
+<p><code>IsReachable(u, v)</code> 按「可用性 × 代价」短路级联，哪层答出在哪层停：②只证可达、答不出回退 ③；③给精确 TRUE/FALSE。</p>
+<table>
+  <tr><th style="width:17%">层</th><th style="width:33%">做什么</th><th style="width:20%">前置条件</th><th style="width:15%">alltoallv 1G @1024p</th><th style="width:15%">AIV 64M @1024p</th></tr>
+  <tr><td><b>① 端点守卫</b></td><td>空指针 / 下标越界、<code>u == v</code>、<code>topo(u) ≥ topo(v)</code> 直接否决</td><td>无</td><td>—</td><td>—</td></tr>
+  <tr><td><b>② StreamTransferIndex</b>（4.2）</td><td>同流比 <code>pos</code> O(1)；跨流沿 <code>out_</code> 表前向跳，只答可达</td><td>节点有流身份且验链通过</td><td>≥98.6%</td><td>≈0.1%</td></tr>
+  <tr><td><b>③ BidirQuery</b>（4.3）</td><td>拓扑带内双向搜索，给精确 TRUE/FALSE</td><td>无</td><td>≤1.4%</td><td>≈99.9%</td></tr>
+</table>
+<p class="kv">① 的三条分支无计数器（<code>transferIndexQueryCount</code> 在守卫之后才自增），表中记 —；② ≥98.6% 为按下界推算（五类 miss 中四类定值为 0 或 ≤1.4%）。</p>
+
+<h2 id="impl">4. 四项核心优化实现</h2>
+
+<h3 id="copied-hashmap">4.1 拷贝图构建哈希化与精确预分配 <span class="tag n">82be1b3f</span></h3>
+<div class="card ms">
+  <div class="stage p1"><b>① 痛点</b><code>CopiedGraph</code> 的三张「原节点 → 时刻拷贝」映射表与 <code>SyncParentMap</code> 用 <code>std::map</code>（红黑树），千万级节点插入查找是建图主要串行开销，渐进扩容反复搬移。</div>
+  <div class="stage p2"><b>② 做法</b>四张表改 <code>std::unordered_map</code>；构建前统计 <code>waitNodeCount</code>，按拷贝节点总数 N + waitNodeCount 一次性 reserve，三张映射表按非 Wait / Wait / Wait 数预置桶（<code>task_graph_sync_conflict_v3.cc:524-527</code>）。</div>
+  <div class="stage p3"><b>③ 等价性</b>四张表的全部使用点是 <code>find / [] / at / count</code>，无迭代、不依赖顺序；reserve 只改容量；节点与边的生成规则未动。</div>
+  <div class="stage p4"><b>④ 效果</b><code>BuildCopiedGraph</code> 位于同步校验内部，收益计入阶段 B 合计（第 5 节），无单项拆分。</div>
+</div>
+
+<h3 id="transfer-index">4.2 跨流前向索引 StreamTransferIndex <span class="tag n">429caea9</span></h3>
+<div class="card ms">
+  <div class="stage p1"><b>① 痛点</b>main 的跨流可达性全走前向 DFS：alltoallv 1G @1024p 约 213 万条查询各自从 u 逐节点走图（图 3 左），<code>SyncCheck</code> 跑不完，整轮 8.1h；查询之间不复用任何中间结果。</div>
+  <div class="stage p2"><b>② 做法</b>利用「流内是 FIFO 链、流间只有同步边」预编前向索引，首次真实查询时懒建一次。建表两遍：按流键 (device, stream, launch, queue) 分组；逐流验链（同流相邻节点对对有直连边，<code>HasDirectEdge</code>），缺一对则整条流的 <code>nodePos_</code> 清成 <code>kNoStream</code>。产出 <code>nodePos_[u] = (stream, pos)</code> 与 <code>out_[s]</code>（跨流同步边，按源流分组、起点 <code>fromPos</code> 升序）。查询：同流比 <code>pos</code>；跨流用 <code>lower_bound</code> 定位起跳边，每流只保留最早落点（<code>earliestPos_</code> 支配剪枝），配 <code>toTopo ≥ topo(v)</code> 剪枝与 <code>kMaxScanCount = 16384</code> 步预算。
+<pre>// 查询 (u,v)：同流比 pos；跨流前向跳跃（单向，无逆向表）
+(su,pu) = nodePos_[u]; (sv,pv) = nodePos_[v];  if su == sv: return pu &lt; pv   // 同流 O(1)，严格小于
+earliestPos_[su] = pu;  pending = [(su,pu)]    // pending 为栈
+while pending 非空 且 已扫条数 &lt; 16,384:
+  (s,fromPos) = pending.pop();  若被更早落点支配则跳过
+  for e in out_[s] 中 fromPos 起的每条边（lower_bound 定位）:
+    if e.toStream == sv 且 e.toPos &lt;= pv: return TRUE  // 落到目标流且未越过 v：沿已验链直达
+    if e.toTopo &gt;= topo(v): continue                   // 落点拓扑不早于 v，不入栈
+    若 e.toPos 比 earliestPos_[e.toStream] 更早: 更新它并 pending.push((e.toStream, e.toPos))
+return MISS   // 没能证明可达；外层回退 ③，不代表不可达</pre>
+  <details><summary>索引结构与建表诊断</summary>
+<pre>struct NodePos  { uint32 stream; uint32 pos; };              // kNoStream = 无流身份/断链流
+struct Transfer { uint32 fromPos, toStream, toPos, toTopo; };// 跨流同步边，按 (fromPos,toStream,toPos) 排序
+成员仅 nodePos_ + out_（单向前向）+ 查询期 earliestPos_/visitStamp_/pending_；
+建表诊断：diagUnorderedStreams / diagUnorderedNodes / diagInvalidPosNodes 落日志；
+开关：CHECKER_SYNC_HIGHWAY_MODE（未设=启用，0=关闭，2=audit 逐条 DFS 复核）。</pre>
+  </details></div>
+
+<!-- ====== 图 3：StreamTransferIndex 查表跳跃机制（SVG 开始） ====== -->
+<svg viewBox="0 0 1000 300" role="img" aria-label="左：main 前向 DFS 从 u 逐节点走图，约 8500 次指针跳每查询；右：查表流程卡片，nodePos_ 给出 u=(s0,pos1)、v=(s2,pos3)，lower_bound 在 out_[s0] 命中 (pos1→s1,pos0)、在 out_[s1] 命中 (pos0→s2,pos1)，同流比较 pos1 小于等于 pos3 判 TRUE；下方三条 pos 条带标出 u、v 与两个落点，约 230 条顺序读每查询">
+  <defs>
+    <marker id="p3g" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#2e7d32"/></marker>
+    <marker id="p3r" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#c62828"/></marker>
+    <marker id="p3b" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#0b62c4"/></marker>
+  </defs>
+  <rect x="10" y="28" width="290" height="250" rx="8" fill="#fdf7f7" stroke="#d9b3b3"/>
+  <text x="24" y="50" font-size="12" font-weight="700" fill="#c62828">main：从 u 逐节点走图</text>
+  <circle cx="46" cy="112" r="12" fill="#e8f1fc" stroke="#0b62c4"/><text x="46" y="116" font-size="10" text-anchor="middle">u</text>
+  <circle cx="252" cy="112" r="12" fill="#f2f9f2" stroke="#2e7d32"/><text x="252" y="116" font-size="10" text-anchor="middle">v</text>
+  <circle cx="92" cy="86" r="8" fill="#fff" stroke="#8a94a0"/><circle cx="92" cy="138" r="8" fill="#fff" stroke="#8a94a0"/>
+  <circle cx="136" cy="72" r="8" fill="#fff" stroke="#8a94a0"/><circle cx="136" cy="112" r="8" fill="#fff" stroke="#8a94a0"/><circle cx="136" cy="152" r="8" fill="#fff" stroke="#8a94a0"/>
+  <circle cx="180" cy="88" r="8" fill="#fff" stroke="#8a94a0"/><circle cx="180" cy="136" r="8" fill="#fff" stroke="#8a94a0"/><circle cx="216" cy="112" r="8" fill="#fff" stroke="#8a94a0"/>
+  <line x1="56" y1="104" x2="84" y2="90" stroke="#2e7d32" marker-end="url(#p3g)"/>
+  <line x1="100" y1="82" x2="128" y2="75" stroke="#2e7d32" marker-end="url(#p3g)"/>
+  <line x1="144" y1="76" x2="172" y2="85" stroke="#2e7d32" marker-end="url(#p3g)"/>
+  <line x1="188" y1="92" x2="208" y2="106" stroke="#2e7d32" marker-end="url(#p3g)"/>
+  <line x1="224" y1="112" x2="238" y2="112" stroke="#2e7d32" marker-end="url(#p3g)"/>
+  <line x1="56" y1="120" x2="84" y2="133" stroke="#c62828" marker-end="url(#p3r)"/>
+  <line x1="100" y1="90" x2="128" y2="107" stroke="#c62828" marker-end="url(#p3r)"/>
+  <line x1="100" y1="142" x2="128" y2="148" stroke="#c62828" marker-end="url(#p3r)"/>
+  <line x1="144" y1="116" x2="172" y2="131" stroke="#c62828" marker-end="url(#p3r)"/>
+  <line x1="144" y1="150" x2="172" y2="140" stroke="#c62828" marker-end="url(#p3r)"/>
+  <text x="24" y="192" font-size="10.5" fill="#37474f">≈8,500 次指针跳 / 查询</text>
+  <text x="24" y="210" font-size="10.5" fill="#37474f">每条查询独立从头算</text>
+  <text x="24" y="228" font-size="10.5" fill="#37474f">死胡同走完才知道不通</text>
+  <text x="24" y="250" font-size="9.5" fill="#5a6b7c">（alltoallv 1G @1024p 实测均值）</text>
+  <text x="312" y="150" font-size="20" fill="#5a6b7c" text-anchor="middle">⇒</text>
+  <rect x="330" y="28" width="660" height="250" rx="8" fill="#f4f9ff" stroke="#a8c8e8"/>
+  <text x="344" y="46" font-size="12" font-weight="700" fill="#0b62c4">4.2 查表流程</text>
+  <text x="560" y="46" font-size="9.5" fill="#0b62c4">out_ 有序边表（lower_bound 按 fromPos 定位）</text>
+  <rect x="344" y="54" width="176" height="52" rx="5" fill="#f4f6f8" stroke="#8a94a0"/>
+  <text x="352" y="68" font-size="10" font-weight="700">nodePos_（流, pos）</text>
+  <text x="352" y="84" font-size="10">u → (s0, pos1)</text>
+  <text x="352" y="99" font-size="10">v → (s2, pos3)</text>
+  <rect x="560" y="54" width="210" height="24" rx="4" fill="#e8f1fc" stroke="#0b62c4"/>
+  <text x="568" y="70" font-size="9.5" fill="#0b62c4">out_[s0] ∋ (pos1 → s1, pos0)</text>
+  <rect x="560" y="84" width="210" height="24" rx="4" fill="#e8f1fc" stroke="#0b62c4"/>
+  <text x="568" y="100" font-size="9.5" fill="#0b62c4">out_[s1] ∋ (pos0 → s2, pos1)</text>
+  <rect x="560" y="114" width="210" height="30" rx="4" fill="#f2f9f2" stroke="#2e7d32"/>
+  <text x="568" y="127" font-size="9.5" fill="#2e7d32">同流 s2：落点 pos1 对 v 的 pos3</text>
+  <text x="568" y="140" font-size="9.5" fill="#2e7d32">pos1 ≤ pos3 ⇒ TRUE（已验 FIFO 链直达）</text>
+  <path d="M520,84 L540,84 L540,66 L556,66" fill="none" stroke="#0b62c4" marker-end="url(#p3b)"/>
+  <path d="M556,72 L548,72 L548,96 L556,96" fill="none" stroke="#0b62c4" marker-end="url(#p3b)"/>
+  <path d="M556,102 L548,102 L548,129 L556,129" fill="none" stroke="#0b62c4" marker-end="url(#p3b)"/>
+  <text x="780" y="66" font-size="9.5" fill="#37474f">每流只留最早落点（支配剪枝）</text>
+  <text x="780" y="82" font-size="9.5" fill="#37474f">toTopo ≥ topo(v) 的落点不入栈</text>
+  <text x="780" y="98" font-size="9.5" fill="#37474f">超 16,384 步记 MISS 回退 ③</text>
+  <text x="780" y="114" font-size="9.5" fill="#37474f">表只建一次，全部查询共用</text>
+  <text x="780" y="136" font-size="10" fill="#0b62c4">≈230 条顺序读 / 查询（实测均值）</text>
+  <rect x="360" y="150" width="600" height="24" rx="4" fill="#fbfdf7" stroke="#c5d1a5"/><text x="366" y="166" font-size="10" fill="#5a6b7c">s0</text>
+  <rect x="390" y="153" width="100" height="18" rx="3" fill="#fff" stroke="#8a94a0"/><text x="440" y="166" font-size="9.5" text-anchor="middle">pos0</text>
+  <rect x="498" y="153" width="100" height="18" rx="3" fill="#e8f1fc" stroke="#0b62c4" stroke-width="2"/><text x="548" y="166" font-size="9.5" text-anchor="middle">pos1 = u</text>
+  <rect x="606" y="153" width="100" height="18" rx="3" fill="#fff" stroke="#8a94a0"/><text x="656" y="166" font-size="9.5" text-anchor="middle">pos2</text>
+  <rect x="714" y="153" width="100" height="18" rx="3" fill="#fff" stroke="#8a94a0"/><text x="764" y="166" font-size="9.5" text-anchor="middle">pos3</text>
+  <rect x="822" y="153" width="100" height="18" rx="3" fill="#fff" stroke="#8a94a0"/><text x="872" y="166" font-size="9.5" text-anchor="middle">pos4</text>
+  <rect x="360" y="182" width="600" height="24" rx="4" fill="#fbfdf7" stroke="#c5d1a5"/><text x="366" y="198" font-size="10" fill="#5a6b7c">s1</text>
+  <rect x="390" y="185" width="100" height="18" rx="3" fill="#f2f9f2" stroke="#2e7d32" stroke-width="2"/><text x="440" y="198" font-size="9.5" text-anchor="middle">落点 pos0</text>
+  <rect x="498" y="185" width="100" height="18" rx="3" fill="#fff" stroke="#8a94a0"/><text x="548" y="198" font-size="9.5" text-anchor="middle">pos1</text>
+  <rect x="606" y="185" width="100" height="18" rx="3" fill="#fff" stroke="#8a94a0"/><text x="656" y="198" font-size="9.5" text-anchor="middle">pos2</text>
+  <rect x="714" y="185" width="100" height="18" rx="3" fill="#fff" stroke="#8a94a0"/><text x="764" y="198" font-size="9.5" text-anchor="middle">pos3</text>
+  <rect x="822" y="185" width="100" height="18" rx="3" fill="#fff" stroke="#8a94a0"/><text x="872" y="198" font-size="9.5" text-anchor="middle">pos4</text>
+  <rect x="360" y="214" width="600" height="24" rx="4" fill="#fbfdf7" stroke="#c5d1a5"/><text x="366" y="230" font-size="10" fill="#5a6b7c">s2</text>
+  <rect x="390" y="217" width="100" height="18" rx="3" fill="#fff" stroke="#8a94a0"/><text x="440" y="230" font-size="9.5" text-anchor="middle">pos0</text>
+  <rect x="498" y="217" width="100" height="18" rx="3" fill="#f2f9f2" stroke="#2e7d32" stroke-width="2"/><text x="548" y="230" font-size="9.5" text-anchor="middle">落点 pos1</text>
+  <rect x="606" y="217" width="100" height="18" rx="3" fill="#fff" stroke="#8a94a0"/><text x="656" y="230" font-size="9.5" text-anchor="middle">pos2</text>
+  <rect x="714" y="217" width="100" height="18" rx="3" fill="#f2f9f2" stroke="#2e7d32" stroke-width="2.5"/><text x="764" y="230" font-size="9.5" text-anchor="middle">pos3 = v</text>
+  <rect x="822" y="217" width="100" height="18" rx="3" fill="#fff" stroke="#8a94a0"/><text x="872" y="230" font-size="9.5" text-anchor="middle">pos4</text>
+  <path d="M548,171 C548,177 440,175 440,183" fill="none" stroke="#0b62c4" stroke-width="2" marker-end="url(#p3b)"/>
+  <path d="M440,203 C440,209 548,207 548,215" fill="none" stroke="#0b62c4" stroke-width="2" marker-end="url(#p3b)"/>
+  <path d="M600,232 C640,250 672,250 710,232" fill="none" stroke="#2e7d32" stroke-width="2" marker-end="url(#p3g)"/>
+  <text x="344" y="262" font-size="10" fill="#5a6b7c">蓝箭头 = out_ 表里的一条跨流同步边（一次跨过整条流）　绿箭头 = 同流沿已验 FIFO 链直达</text>
+  <text x="344" y="274" font-size="10" fill="#5a6b7c">下方三条为流内 pos 条带：u / v 与两个落点加粗标出</text>
+</svg>
+<!-- ====== 图 3：StreamTransferIndex 查表跳跃机制（SVG 结束） ====== -->
+<p class="figcap">图 3　左：main 前向 DFS 逐节点走图；右：查表流程，<code>nodePos_</code> 给出 (流, pos)，<code>lower_bound</code> 在 <code>out_[s]</code> 定位跨流边逐流跳跃，同流比 pos 直接出答案；下方条带为三条流的 pos 状态。数字为 alltoallv 1G @1024p 单查询实测均值，节点为构造示意。</p>
+
+  <p class="kv" style="margin:8px 0 2px">下表按 position 填写函数列三类节点的流键取值；键的定义与构造全代码各一处，建表、验链、查表全模式共用。</p>
+  <table>
+    <tr><th style="width:22%">生成路径</th><th style="width:22%">streamId 格</th><th style="width:28%">launchIdx / queueId 格</th><th style="width:28%">「同一条流」实际是什么</th></tr>
+    <tr><td><b>原始队列任务</b><br><code>MakeTaskPosition</code>；含 AIV_GRAPH / CCU_GRAPH 入口任务本身</td><td>真实流号，取自 <code>taskMeta.streamId</code></td><td><code>launchIdx</code> 仅 AIV_GRAPH 分支在调用后补填（<code>task_meta_translator_v3.cc:574</code>）；<code>queueId</code> 不填</td><td>运行时真实 Stream（FIFO 队列），同流相邻节点逐对连边，验链必过</td></tr>
+    <tr><td><b>AIV 展开节点</b><br><code>MakeAivPosition</code>；URMA 走 <code>MakeUrmaPosition</code></td><td>恒为 <code>INVALID_STREAM_ID</code>（三类中唯一常量）</td><td><code>queueId = blockId*AIV_PIPE_NUM + pipe</code>；URMA 为 <code>URMA_QUEUE_ID_FLAG | channelId</code></td><td>(卡, launch, 队列号)：queueId 是核内硬件指令队列（每 block 三条：scalar / MTE2 / MTE3）；链在展开末步被合并节点切断，见本节末</td></tr>
+    <tr><td><b>CCU 展开节点</b><br><code>MakeCcuPosition</code>，唯一调用点 <code>AppendGeneratedNode</code></td><td>父 CCU_GRAPH 入口任务的真实流号（调用点覆盖函数内所填 queId）</td><td><code>queueId = queId</code>（子图内队列号）；<code>launchIdx</code> 为无效默认值</td><td>(卡, 父任务流号, 子图内队列号)；launch 格恒同一无效值</td></tr>
+  </table>
+  <p class="kv" style="margin:6px 0 2px">键必须是「队列」：O(1) 依赖组内 pos 序蕴含沿真实边可达，组内节点须首尾相接；同步资源上的 Post/Wait 彼此并行、无边，按资源分组由分桶承担。入索引门槛：有 <code>deviceId</code> 且真实 streamId 或有效 launchIdx/queueId 至少其一，否则计入 <code>diagInvalidPosNodes</code>。</p>
+  <p style="margin:8px 0 2px"><b>该索引在门禁负载上失效，原因是展开末步把链切断。</b>AIV 每个 block 三条硬件指令队列，pipe 内按程序序执行，<code>AppendPipeTasks</code> 按快照顺序逐对连边，键 <code>queueId = block*3+pipe</code> 编码的正是这条队列。展开末步 <code>MergePipeBarrierGroups</code> / <code>MergeSyncAllGroups</code> 把成员合并成 merge 节点、用 <code>RewireGroupMember</code> 整体搬走入边出边，merge 的 <code>queueId</code> 经 <code>MakeAivPosition</code> 兜底映射归到 scalar 队列；被切开的 pipe 队列里出现组内相邻、图上无边的一对，整条作废；syncAll 每 block 每 pipe 各出一个成员，一轮切断该 launch 的全部 pipe 队列。alltoall 64M AIV @1024p：197,633 条流中 196,608 条（≈99.5%）作废，② 命中率 ≈0.1%（每校验线程 25~31 万条查询中约 330 条命中），≈99.9% 落到 4.3。</p>
+
+<!-- ====== 图 4：验链通过 vs AIV merge 断链（SVG 开始） ====== -->
+<svg viewBox="0 0 1000 240" role="img" aria-label="左：alltoallv 一条真实 Stream，0 到 4 每对相邻节点都有直连边，验链通过；右：AIV 某 block 的 MTE2 队列，barrier 成员合并为 M 并归入 scalar 组，边变为 t2 到 M 到 t3，组内 t2 与 t3 无直连边，整条队列作废">
+  <defs>
+    <marker id="p4g" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto"><path d="M0,0 L8,3.5 L0,7 z" fill="#2e7d32"/></marker>
+    <marker id="p4o" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto"><path d="M0,0 L8,3.5 L0,7 z" fill="#e65100"/></marker>
+  </defs>
+  <rect x="10" y="28" width="470" height="170" rx="8" fill="#f4fbf4" stroke="#a8d0a8"/>
+  <text x="24" y="50" font-size="12" font-weight="700" fill="#2e7d32">alltoallv：一条真实 Stream，验链通过</text>
+  <circle cx="62" cy="104" r="16" fill="#f2f9f2" stroke="#2e7d32"/><text x="62" y="108" font-size="11" text-anchor="middle">0</text>
+  <circle cx="152" cy="104" r="16" fill="#f2f9f2" stroke="#2e7d32"/><text x="152" y="108" font-size="11" text-anchor="middle">1</text>
+  <circle cx="242" cy="104" r="16" fill="#f2f9f2" stroke="#2e7d32"/><text x="242" y="108" font-size="11" text-anchor="middle">2</text>
+  <circle cx="332" cy="104" r="16" fill="#f2f9f2" stroke="#2e7d32"/><text x="332" y="108" font-size="11" text-anchor="middle">3</text>
+  <circle cx="422" cy="104" r="16" fill="#f2f9f2" stroke="#2e7d32"/><text x="422" y="108" font-size="11" text-anchor="middle">4</text>
+  <line x1="79" y1="104" x2="133" y2="104" stroke="#2e7d32" marker-end="url(#p4g)"/>
+  <line x1="169" y1="104" x2="223" y2="104" stroke="#2e7d32" marker-end="url(#p4g)"/>
+  <line x1="259" y1="104" x2="313" y2="104" stroke="#2e7d32" marker-end="url(#p4g)"/>
+  <line x1="349" y1="104" x2="403" y2="104" stroke="#2e7d32" marker-end="url(#p4g)"/>
+  <text x="24" y="146" font-size="10.5">圆内数字 = 建表给的 pos；每对相邻节点都有直连边</text>
+  <text x="24" y="168" font-size="10.5" fill="#2e7d32">整条流保留流身份：同流比 pos，跨流沿 out_ 跳</text>
+  <rect x="520" y="28" width="470" height="170" rx="8" fill="#fdf7f7" stroke="#d9b3b3"/>
+  <text x="534" y="50" font-size="12" font-weight="700" fill="#c62828">AIV：某 block 的 MTE2 队列，链被 merge 切断</text>
+  <circle cx="755" cy="72" r="17" fill="#fff3e0" stroke="#e65100"/><text x="755" y="76" font-size="11" text-anchor="middle">M</text>
+  <circle cx="572" cy="130" r="16" fill="#f2f9f2" stroke="#2e7d32"/><text x="572" y="134" font-size="10.5" text-anchor="middle">t1</text>
+  <circle cx="662" cy="130" r="16" fill="#f2f9f2" stroke="#2e7d32"/><text x="662" y="134" font-size="10.5" text-anchor="middle">t2</text>
+  <circle cx="848" cy="130" r="16" fill="#f2f9f2" stroke="#2e7d32"/><text x="848" y="134" font-size="10.5" text-anchor="middle">t3</text>
+  <circle cx="938" cy="130" r="16" fill="#f2f9f2" stroke="#2e7d32"/><text x="938" y="134" font-size="10.5" text-anchor="middle">t4</text>
+  <line x1="589" y1="130" x2="643" y2="130" stroke="#2e7d32" marker-end="url(#p4g)"/>
+  <line x1="865" y1="130" x2="919" y2="130" stroke="#2e7d32" marker-end="url(#p4g)"/>
+  <line x1="676" y1="121" x2="739" y2="81" stroke="#e65100" marker-end="url(#p4o)"/>
+  <line x1="770" y1="82" x2="833" y2="121" stroke="#e65100" marker-end="url(#p4o)"/>
+  <line x1="680" y1="130" x2="830" y2="130" stroke="#c62828" stroke-width="1.6" stroke-dasharray="6,4"/>
+  <text x="755" y="124" font-size="13" font-weight="700" fill="#c62828" text-anchor="middle">✗</text>
+  <text x="755" y="164" font-size="10.5" fill="#c62828" text-anchor="middle">t2、t3 组内相邻，图上无直连边</text>
+  <text x="534" y="186" font-size="10.5" fill="#c62828">M 搬走成员边、queueId 归 scalar 组 ⇒ 整条队列作废，查询回退 ③</text>
+  <text x="10" y="222" font-size="10.5" fill="#5a6b7c">绿 = 同一条流上的节点　橙 = barrier / syncAll 合并节点与改道边　红虚线 = 验链要查、图上不存在的边　同一份验链代码作用于两种链</text>
+</svg>
+<!-- ====== 图 4：验链通过 vs AIV merge 断链（SVG 结束） ====== -->
+<p class="figcap">图 4　同一份验链代码作用于两种链：左验链通过；右 barrier 成员被合并成 M、边被搬走，MTE2 组内 t2 与 t3 无直连边，整条 pipe 队列作废、查询回退 ③。</p>
+
+  <details><summary>代码出处：连边、搬边与归组</summary>
+  <ul style="margin:4px 0">
+    <li><b>链怎么连</b>：<code>AppendPipeTasks</code>（<code>aiv_task_transform_v3.cc:509-543</code>）逐对 <code>AddEdge</code> 连边，L516-525 校验快照 <code>curPipe</code> 与所在数组一致。</li>
+    <li><b>成员本来在链上</b>：<code>PIPE_BARRIER</code> / <code>SYNC_ALL</code> 是快照数组里的成员类型（同文件 L261-271），由 <code>AppendRuntimeTask</code> 建节点。</li>
+    <li><b>展开顺序</b>：<code>MergeCpGM2GMLoops</code>(L2529) → <code>MergePipeBarrierGroups</code>(L2544) → <code>MergeSyncAllGroups</code>(L2552) → <code>ConnectCurrentTailsToEnd</code>(L2567)。</li>
+    <li><b>边怎么搬</b>：<code>RewireGroupMember</code>（L397-437）用 <code>RemoveEdge</code> + <code>AddEdge</code> 把成员入边出边整体搬到 merge 节点；被搬空的成员 <code>CollectOriginalNodes</code>（<code>task_graph_sync_conflict_v3.cc:372-400</code>）从 START 遍历不到，不进拷贝图。</li>
+    <li><b>merge 归到哪组</b>：<code>MakeAivPosition</code> 兜底映射（L159-160）把 <code>blockId = max</code> 与非法 <code>pipe</code> 都归 0。pipe barrier 的 merge 传 <code>pipe = max</code>（L2223-2226）⇒ 落在该 block 的 scalar 队列；syncAll 的 merge 连 <code>blockId</code> 也传 max（L2311-2314）⇒ 落在 block0 的 scalar 队列。</li>
+    <li><b>一轮切多少</b>：<code>MergeSyncAllGroups</code> L2247 <code>expectedMemberCount = blocks × AIV_PIPE_NUM</code>（L2252-2259 缺成员直接报错），一轮覆盖全部 block 的全部 pipe。</li>
+  </ul>
+  </details>
+  <div class="stage p3"><b>③ 等价性</b>答「可达」必拼出真实边路径（流内验链加 <code>out_</code> 同步边）；未命中、超预算、断链、无流身份一律回退精确路径，索引不给「不可达」结论；<code>CHECKER_SYNC_HIGHWAY_MODE=2</code> 下每次命中再用原 DFS 复核。回退对全部负载、全部模式开放。</div>
+  <div class="stage p4"><b>④ 效果（alltoallv 1G @1024p）</b>单查询 ≈230 条顺序读（main ≈8,500 次指针跳），<code>SyncCheck</code> 跑不完 → ≈3min，整轮 8.1h → 20min（≈24x）；门禁 AIV 命中率 ≈0.1%，成因见图 4。</div>
+</div>
+
+<h3 id="bidir-search">4.3 正反拓扑剪枝双向搜索 BidirQuery <span class="tag n">82be1b3f</span></h3>
+<div class="card ms">
+  <div class="stage p1"><b>① 痛点</b>② 在 AIV 上因断链拒答（图 4），≈99.9% 的查询落到回退；main 的回退 <code>DfsQuery</code> 只从 u 沿 <code>children</code> 往前走。AIV 拷贝图由「pipe 队列段（扇出 1）」与「合并枢纽 M」交替组成（M 的扇入扇出 = 组内成员数，一轮 syncAll 即 <code>blocks×3</code>），出边里只有一条通向 v：单向走到 M 后须按栈序逐条深挖灰扇，真实路径只有几跳，开销却取决于栈序（图 5 上）。</div>
+  <div class="stage p2"><b>② 做法</b>把 <code>DfsQuery</code> 换成 <code>BidirQuery</code>：u 沿 <code>children</code> 正向、v 沿 <code>parents</code> 反向，每轮交替各走半步；两侧只把拓扑带 <code>(topo(u), topo(v))</code> 内的节点入栈，双向剪枝；任一侧碰到对方的访问标记即返回 TRUE，两侧都走空才 FALSE。拷贝图有 56.7M 节点，每次查询清零 visited 数组开销太大；改用整数数组 <code>fwdStamp</code> / <code>bwdStamp</code> 配递增查询号 <code>stamp</code>，每次查询只做 <code>stamp++</code>，值等于当前 <code>stamp</code> 才算已访问，O(1) 逻辑清空（仅溢出时真正清零一次）。
+  <table>
+    <tr><th style="width:16%"></th><th style="width:42%">原单向 <code>DfsQuery</code>（main）</th><th style="width:42%">新双向 <code>BidirQuery</code>（本 PR）</th></tr>
+    <tr><td><b>搜索方向</b></td><td>只从 u 沿 <code>children</code> 正向</td><td>u 沿 <code>children</code>、v 沿 <code>parents</code>，每轮交替半步</td></tr>
+    <tr><td><b>拓扑剪枝</b></td><td>正向侧 <code>topo(c) ≥ topo(v)</code> 丢弃</td><td>双向：正向丢 <code>≥ topo(v)</code>，反向丢 <code>≤ topo(u)</code></td></tr>
+    <tr><td><b>命中终止</b></td><td>走到 v 才返回 TRUE</td><td>任一侧碰到对方访问标记即 TRUE（相遇点拼出真实边）</td></tr>
+    <tr><td><b>遇合并枢纽 M</b></td><td>进灰扇后按栈序逐条深挖，开销取决于栈序</td><td>反向侧沿 <code>parents</code> 迎向 M，与正向相遇即返回（图 5 例 3 跳），灰扇零展开</td></tr>
+    <tr><td><b>FALSE 代价</b></td><td>走完 u 在带内的全部前向可达集</td><td>两侧走空：正向锥 + 反向祖先集；门禁 256p audit <code>bidirExhaust=0</code>，落③的查询几乎全 TRUE</td></tr>
+  </table></div>
+
+<!-- ====== 图 5：原单向 DFS 灰扇困境 vs 双向搜索拓扑带相遇（SVG 开始） ====== -->
+<svg viewBox="0 0 1000 420" role="img" aria-label="上下对照，共用拓扑号横轴与拓扑带：上半为原单向 DfsQuery，走到合并枢纽 M 后沿灰扇按栈序逐条深挖三条死胡同分支，✗ 为走穷的死胡同；下半为新双向 BidirQuery，正向蓝 3 跳 u p1 p2 M、反向绿 3 跳 v q1 q2 M，第 3 轮在 M 相遇即返回 TRUE，灰扇零展开；带外节点不入栈">
+  <defs>
+    <marker id="p5b" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto"><path d="M0,0 L8,3.5 L0,7 z" fill="#0b62c4"/></marker>
+    <marker id="p5g" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto"><path d="M0,0 L8,3.5 L0,7 z" fill="#2e7d32"/></marker>
+    <marker id="p5k" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto"><path d="M0,0 L8,3.5 L0,7 z" fill="#5a6b7c"/></marker>
+    <pattern id="p5h" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#c9d2da" stroke-width="2"/></pattern>
+  </defs>
+  <text x="10" y="20" font-size="13" font-weight="700">单向 DFS 深挖灰扇死胡同（上）vs 双向带内相遇（下）</text>
+  <rect x="30" y="30" width="90" height="340" fill="url(#p5h)" opacity="0.5"/>
+  <rect x="880" y="30" width="90" height="340" fill="url(#p5h)" opacity="0.5"/>
+  <rect x="120" y="30" width="760" height="340" fill="#f7fbff" stroke="#cfe0f0"/>
+  <line x1="120" y1="30" x2="120" y2="370" stroke="#9aa7b3" stroke-dasharray="5,4"/>
+  <line x1="880" y1="30" x2="880" y2="370" stroke="#9aa7b3" stroke-dasharray="5,4"/>
+  <text x="75" y="190" font-size="9.5" text-anchor="middle" fill="#5a6b7c">反向剪枝</text>
+  <text x="75" y="204" font-size="9" text-anchor="middle" fill="#5a6b7c">topo ≤ topo(u)</text>
+  <text x="925" y="190" font-size="9.5" text-anchor="middle" fill="#5a6b7c">正向剪枝</text>
+  <text x="925" y="204" font-size="9" text-anchor="middle" fill="#5a6b7c">topo ≥ topo(v)</text>
+  <text x="132" y="50" font-size="11.5" font-weight="700" fill="#c62828">上：原单向 DfsQuery，走到 M 后按栈序逐条深挖灰扇死胡同</text>
+  <circle cx="170" cy="110" r="12" fill="#e3f0fc" stroke="#0b62c4" stroke-width="1.8"/><text x="170" y="114" font-size="11" text-anchor="middle" font-weight="700" fill="#0b62c4">u</text>
+  <circle cx="260" cy="110" r="10" fill="#e3f0fc" stroke="#0b62c4"/><text x="260" y="114" font-size="10" text-anchor="middle" fill="#0b62c4">p1</text>
+  <circle cx="350" cy="110" r="10" fill="#e3f0fc" stroke="#0b62c4"/><text x="350" y="114" font-size="10" text-anchor="middle" fill="#0b62c4">p2</text>
+  <circle cx="450" cy="110" r="16" fill="#fff3e0" stroke="#e65100" stroke-width="2"/><text x="450" y="115" font-size="12" text-anchor="middle" font-weight="700" fill="#e65100">M</text>
+  <line x1="184" y1="110" x2="248" y2="110" stroke="#0b62c4" stroke-width="1.8" marker-end="url(#p5b)"/>
+  <line x1="272" y1="110" x2="338" y2="110" stroke="#0b62c4" stroke-width="1.8" marker-end="url(#p5b)"/>
+  <line x1="362" y1="110" x2="432" y2="110" stroke="#0b62c4" stroke-width="1.8" marker-end="url(#p5b)"/>
+  <line x1="462" y1="102" x2="516" y2="74" stroke="#c9d2da" stroke-width="1.3" stroke-dasharray="4,3"/>
+  <line x1="530" y1="70" x2="588" y2="70" stroke="#c9d2da" stroke-width="1.3" stroke-dasharray="4,3"/>
+  <circle cx="524" cy="70" r="5" fill="#fff" stroke="#c9d2da"/><circle cx="594" cy="70" r="5" fill="#fff" stroke="#c9d2da"/>
+  <text x="604" y="75" font-size="12" font-weight="700" fill="#c62828">✗</text>
+  <line x1="466" y1="110" x2="518" y2="110" stroke="#c9d2da" stroke-width="1.3" stroke-dasharray="4,3"/>
+  <line x1="530" y1="110" x2="588" y2="110" stroke="#c9d2da" stroke-width="1.3" stroke-dasharray="4,3"/>
+  <circle cx="524" cy="110" r="5" fill="#fff" stroke="#c9d2da"/><circle cx="594" cy="110" r="5" fill="#fff" stroke="#c9d2da"/>
+  <text x="604" y="115" font-size="12" font-weight="700" fill="#c62828">✗</text>
+  <line x1="462" y1="118" x2="516" y2="146" stroke="#c9d2da" stroke-width="1.3" stroke-dasharray="4,3"/>
+  <line x1="530" y1="150" x2="588" y2="150" stroke="#c9d2da" stroke-width="1.3" stroke-dasharray="4,3"/>
+  <circle cx="524" cy="150" r="5" fill="#fff" stroke="#c9d2da"/><circle cx="594" cy="150" r="5" fill="#fff" stroke="#c9d2da"/>
+  <text x="604" y="155" font-size="12" font-weight="700" fill="#c62828">✗</text>
+  <text x="630" y="74" font-size="10" fill="#37474f">灰扇 = M 其余 blocks×3 − 1 条出边</text>
+  <text x="630" y="94" font-size="10" fill="#37474f">topo 全在带内，剪枝砍不掉</text>
+  <text x="630" y="114" font-size="10" fill="#37474f">单向沿栈序逐条深挖，走完一条才回头</text>
+  <text x="630" y="134" font-size="10" fill="#5a6b7c">✗ = 走穷的死胡同，开销与真实路径长短无关</text>
+  <text x="132" y="228" font-size="11.5" font-weight="700" fill="#0b3d6b">下：新双向 BidirQuery，蓝 / 绿各 3 跳，第 3 轮在 M 相遇即返回 TRUE</text>
+  <line x1="512" y1="278" x2="540" y2="262" stroke="#c9d2da" stroke-width="1.2" stroke-dasharray="4,3"/>
+  <line x1="516" y1="282" x2="556" y2="272" stroke="#c9d2da" stroke-width="1.2" stroke-dasharray="4,3"/>
+  <line x1="518" y1="286" x2="566" y2="282" stroke="#c9d2da" stroke-width="1.2" stroke-dasharray="4,3"/>
+  <circle cx="544" cy="260" r="3.5" fill="#fff" stroke="#c9d2da"/><circle cx="560" cy="271" r="3.5" fill="#fff" stroke="#c9d2da"/><circle cx="570" cy="281" r="3.5" fill="#fff" stroke="#c9d2da"/>
+  <text x="584" y="264" font-size="9.5" fill="#5a6b7c">灰扇零展开</text>
+  <line x1="185" y1="290" x2="267" y2="290" stroke="#0b62c4" stroke-width="1.8" marker-end="url(#p5b)"/>
+  <line x1="293" y1="290" x2="377" y2="290" stroke="#0b62c4" stroke-width="1.8" marker-end="url(#p5b)"/>
+  <line x1="403" y1="290" x2="481" y2="290" stroke="#0b62c4" stroke-width="1.8" marker-end="url(#p5b)"/>
+  <line x1="815" y1="290" x2="733" y2="290" stroke="#2e7d32" stroke-width="1.8" marker-end="url(#p5g)"/>
+  <line x1="707" y1="290" x2="623" y2="290" stroke="#2e7d32" stroke-width="1.8" marker-end="url(#p5g)"/>
+  <line x1="597" y1="290" x2="519" y2="290" stroke="#2e7d32" stroke-width="1.8" marker-end="url(#p5g)"/>
+  <text x="226" y="278" font-size="10" text-anchor="middle" fill="#0b62c4">1</text>
+  <text x="335" y="278" font-size="10" text-anchor="middle" fill="#0b62c4">2</text>
+  <text x="442" y="278" font-size="10" text-anchor="middle" fill="#0b62c4">3</text>
+  <text x="774" y="308" font-size="10" text-anchor="middle" fill="#2e7d32">1</text>
+  <text x="665" y="308" font-size="10" text-anchor="middle" fill="#2e7d32">2</text>
+  <text x="558" y="308" font-size="10" text-anchor="middle" fill="#2e7d32">3</text>
+  <circle cx="500" cy="290" r="30" fill="none" stroke="#e65100" stroke-dasharray="5,4"/>
+  <circle cx="170" cy="290" r="13" fill="#e3f0fc" stroke="#0b62c4" stroke-width="1.8"/><text x="170" y="294" font-size="11" text-anchor="middle" font-weight="700" fill="#0b62c4">u</text>
+  <circle cx="280" cy="290" r="11" fill="#e3f0fc" stroke="#0b62c4"/><text x="280" y="294" font-size="10" text-anchor="middle" fill="#0b62c4">p1</text>
+  <circle cx="390" cy="290" r="11" fill="#e3f0fc" stroke="#0b62c4"/><text x="390" y="294" font-size="10" text-anchor="middle" fill="#0b62c4">p2</text>
+  <circle cx="500" cy="290" r="17" fill="#fff3e0" stroke="#e65100" stroke-width="2"/><text x="500" y="295" font-size="12" text-anchor="middle" font-weight="700" fill="#e65100">M</text>
+  <circle cx="610" cy="290" r="11" fill="#f2f9f2" stroke="#2e7d32"/><text x="610" y="294" font-size="10" text-anchor="middle" fill="#2e7d32">q2</text>
+  <circle cx="720" cy="290" r="11" fill="#f2f9f2" stroke="#2e7d32"/><text x="720" y="294" font-size="10" text-anchor="middle" fill="#2e7d32">q1</text>
+  <circle cx="830" cy="290" r="13" fill="#f2f9f2" stroke="#2e7d32" stroke-width="1.8"/><text x="830" y="294" font-size="11" text-anchor="middle" font-weight="700" fill="#2e7d32">v</text>
+  <text x="500" y="352" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0b3d6b">拓扑带 (topo(u), topo(v))：u→v 路径的中间节点必落在带内</text>
+  <line x1="30" y1="386" x2="962" y2="386" stroke="#5a6b7c" stroke-width="1.2" marker-end="url(#p5k)"/>
+  <text x="170" y="404" font-size="10.5" text-anchor="middle" fill="#5a6b7c">topo(u)</text>
+  <text x="830" y="404" font-size="10.5" text-anchor="middle" fill="#5a6b7c">topo(v)</text>
+  <text x="300" y="404" font-size="10.5" fill="#5a6b7c">横轴 = 拓扑号 topo，沿边严格递增</text>
+</svg>
+<!-- ====== 图 5：原单向 DFS 灰扇困境 vs 双向搜索拓扑带相遇（SVG 结束） ====== -->
+<p class="figcap">图 5　上：单向走到 M 后按栈序逐条深挖灰扇死胡同（✗ = 走穷不通）；下：双向蓝 / 绿各 3 跳，第 3 轮在 M 相遇返回 TRUE，灰扇零展开。两半共用拓扑横轴与拓扑带，带外节点不入栈。节点名为构造示意。</p>
+
+  <div class="stage p3"><b>③ 等价性</b>拓扑号沿边严格递增，u→v 路径的中间节点必落在 (topo(u), topo(v)) 内：正向穷尽带内 u 的可达集、反向穷尽带内 v 的祖先集，路径存在必相遇，两侧穷尽未相遇等价 DFS 判 FALSE；正向剪枝与标记与 <code>DfsQuery</code> 逐字相同，总开销不超过单向加反向祖先集。</div>
+  <div class="stage p4"><b>④ 效果</b>门禁 AIV @1024p 上 ≈99.9% 的查询由本层应答；合计加速比与 audit 零分歧口径见第 5 节。</div>
+  <details><summary>代码实现：BidirQuery 伪代码（task_graph_sync_conflict_v3.cc:1107-1166）</summary>
+<div class="algo">
+  <div class="algo-h">算法 4-1　<code>BidirQuery(u, v)</code>　<span class="algo-src">task_graph_sync_conflict_v3.cc:1107-1166</span></div>
+  <div class="algo-io">
+    <div><b>输入</b>拷贝图节点 u、v（调用前已保证 topo(u) &lt; topo(v)）；<code>children(·)</code> / <code>parents(·)</code>；topo(·)</div>
+    <div><b>输出</b>TRUE = 存在 u→v 路径（相遇点拼出两侧真实边）；FALSE = 两侧前沿走穷仍未相遇</div>
+  </div>
+  <table class="algo-t">
+    <tr><td class="ln">1</td><td class="cd">stamp ← stamp + 1</td><td class="cm">戳自增即清空两张 56.7M 访问表，仅溢出时整体清零</td></tr>
+    <tr><td class="ln">2</td><td class="cd">fwd ← [u]；fwdStamp[u] ← stamp</td><td class="cm">fwd / bwd 为栈（<code>fwdPending_</code> / <code>bwdPending_</code>）</td></tr>
+    <tr><td class="ln">3</td><td class="cd">bwd ← [v]；bwdStamp[v] ← stamp</td><td class="cm"></td></tr>
+    <tr><td class="ln">4</td><td class="cd"><span class="kw">while</span> fwd ≠ ∅ <span class="kw">or</span> bwd ≠ ∅ <span class="kw">do</span></td><td class="cm">每轮先正向半步、再反向半步</td></tr>
+    <tr class="rf"><td class="ln">5</td><td class="cd">  <span class="kw">if</span> fwd ≠ ∅ <span class="kw">then</span></td><td class="cm">正向半步：自 u 沿 children</td></tr>
+    <tr class="rf"><td class="ln">6</td><td class="cd">    x ← pop(fwd)</td><td class="cm"></td></tr>
+    <tr class="rf"><td class="ln">7</td><td class="cd">    <span class="kw">for</span> c <span class="kw">in</span> children(x) <span class="kw">do</span></td><td class="cm">压栈顺序 = 数组顺序（图 5 灰扇）</td></tr>
+    <tr class="rf"><td class="ln">8</td><td class="cd">      <span class="kw">if</span> c == v <span class="kw">or</span> bwdStamp[c] == stamp <span class="kw">then return</span> TRUE</td><td class="cm">相遇：反向已访问 c</td></tr>
+    <tr class="rf"><td class="ln">9</td><td class="cd">      <span class="kw">if</span> topo(c) ≥ topo(v) <span class="kw">or</span> fwdStamp[c] == stamp <span class="kw">then continue</span></td><td class="cm">剪枝：越过 v，或本侧已访问</td></tr>
+    <tr class="rf"><td class="ln">10</td><td class="cd">      fwdStamp[c] ← stamp；push(fwd, c)</td><td class="cm"></td></tr>
+    <tr class="rb"><td class="ln">11</td><td class="cd">  <span class="kw">if</span> bwd ≠ ∅ <span class="kw">then</span></td><td class="cm">反向半步：自 v 沿 parents，与 5~10 对称</td></tr>
+    <tr class="rb"><td class="ln">12</td><td class="cd">    y ← pop(bwd)</td><td class="cm"></td></tr>
+    <tr class="rb"><td class="ln">13</td><td class="cd">    <span class="kw">for</span> p <span class="kw">in</span> parents(y) <span class="kw">do</span></td><td class="cm"></td></tr>
+    <tr class="rb"><td class="ln">14</td><td class="cd">      <span class="kw">if</span> p == u <span class="kw">or</span> fwdStamp[p] == stamp <span class="kw">then return</span> TRUE</td><td class="cm">相遇：正向已访问 p</td></tr>
+    <tr class="rb"><td class="ln">15</td><td class="cd">      <span class="kw">if</span> topo(p) ≤ topo(u) <span class="kw">or</span> bwdStamp[p] == stamp <span class="kw">then continue</span></td><td class="cm">剪枝：越过 u，或本侧已访问</td></tr>
+    <tr class="rb"><td class="ln">16</td><td class="cd">      bwdStamp[p] ← stamp；push(bwd, p)</td><td class="cm"></td></tr>
+    <tr><td class="ln">17</td><td class="cd"><span class="kw">return</span> FALSE</td><td class="cm">两侧走穷，等价单向 DFS 走穷</td></tr>
+  </table>
+  <div class="algo-f">① 第 8、14 行的相遇判定先于第 9、15 行的剪枝：v 的 topo 恰等于上界，先剪枝会挡掉 v。② 每个邻接点先过下标守卫（空指针 / <code>index</code> 越界跳过），与 <code>DfsQuery</code> 逐字相同，为省行号未列出。</div>
+</div>
+  </details>
+</div>
+
+<h3 id="parallel-buckets">4.4 48 线程桶级并行 + 冲突串行回放 <span class="tag n">82be1b3f</span></h3>
+<div class="card ms">
+  <div class="stage p1"><b>① 痛点</b>校验串行遍历全部 AIV Flag cell 与 1:1 bucket，可达性查询单线程执行（基线 <code>2cd75e28</code> 与 main 均无任何线程构造；512p 1G 代码注释给单线程 ~0.28ms/次、总量千万级），是 <code>SyncConflict</code> 基线 2156s 的吞吐瓶颈；各 cell/bucket 不共享可变状态。</div>
+  <div class="stage p2"><b>② 做法</b>工作项 = 每个 AIV Flag cell + 每个非 Flag 的 1:1 bucket；线程数 = <code>min(48, 工作项数)</code>（<code>syncScanWorkerCount = 48U</code>，编译期常量），原子计数动态领取；每线程持独立 <code>ReachabilityChecker</code> 与统计槽，silent 只压冲突错误日志（INFO 级日志照落）；buckets / topoIndex / topoOrder 全程只读。</div>
+  <div class="stage p3"><b>③ 等价性</b>任一线程检出冲突即置原子标志、其余线程收工，并行统计全部作废，单线程串行复跑原校验路径，首个冲突的报错日志、计数、返回值与 main 纯串行一致；无冲突时各线程计数按不相交工作项求和，与串行累加同值。</div>
+  <div class="stage p4"><b>④ 效果</b>吞吐随线程数扩展（测量机 224 核）；合计加速比见第 5 节与注 2。</div>
+</div>
+
+<h2 id="summary">5. 收益分工与实测汇总</h2>
+<table>
+  <tr><th style="width:20%">优化项</th><th style="width:13%">阶段</th><th style="width:25%">解决的瓶颈</th><th style="width:21%">alltoallv 1G @1024p</th><th style="width:21%">AIV 64M @1024p（门禁）</th></tr>
+  <tr><td><b>4.2 <code>StreamTransferIndex</code></b>（②层）</td><td><code>429caea9</code><br>阶段 A</td><td>跨流查询逐节点走图（≈8,500 次指针跳 / 查询）</td><td>≥98.6% 由②应答（≈230 条顺序读 / 查询）；<code>SyncCheck</code> 跑不完 → ≈3min</td><td>命中率 ≈0.1%，基本只剩建表开销；断口在展开末步的合并节点</td></tr>
+  <tr><td><b>4.3 <code>BidirQuery</code></b>（③层）</td><td><code>82be1b3f</code><br>阶段 B</td><td>回退单向 DFS：死胡同与枢纽灰扇必须走穷才回头</td><td>≤1.4% 的查询落到③，差别小</td><td>≈99.9% 由③应答，几乎全 TRUE（audit <code>bidirExhaust=0</code>）</td></tr>
+  <tr><td><b>4.4 48 线程并行 + 冲突串行回放</b></td><td><code>82be1b3f</code><br>阶段 B</td><td>校验全程串行，千万级查询单线程执行</td><td>无该负载单独测量（收益由②主导）</td><td>吞吐侧主力；与 4.1/4.3 合计 <code>SyncCheck</code> 3.35x、<code>SyncConflict</code> 2.83x</td></tr>
+  <tr><td><b>4.1 拷贝图哈希化 + 精确预分配</b></td><td><code>82be1b3f</code><br>阶段 B</td><td>56.7M 节点建图走 <code>std::map</code>，插入查找加扩容搬移是串行开销</td><td colspan="2" style="text-align:center">计入阶段 B 合计，无单项拆分</td></tr>
+</table>
+<div class="box"><h4>同步校验汇总效果（1024p）</h4><p>大图 <code>SyncCheck</code> 1747 → 521.3s（3.35x）；单算子 <code>SyncConflict</code> 2156 → 761.7s（2.83x），为阶段 B <code>82be1b3f</code> 相对基线 <code>2cd75e28</code>；alltoallv 1G 场景 <code>SyncCheck</code> 跑不完 → ≈3min、整轮 8.1h → 20min（≈24x）为阶段 A <code>429caea9</code> 收益。正确性证据：256p audit 批（<code>CHECKER_SYNC_HIGHWAY_MODE=2</code>）312.4s 内 2,719,744 条答案全部由原 DFS 复核，<code>bidirMismatch=0</code>、<code>bidirExhaust=0</code>，零分歧（差分审计只在 <code>=2</code> 执行）。</p></div>
+<p class="kv">注 1：②在 AIV 上失效的根因是 merge 节点跨组与单流键的矛盾（断链机制见 4.2 末、图 4）。两条潜在修法：路 A 改验链，判据从「有一条直连边」放宽为「存在一条只经过合成节点的路径」，蕴含仍然成立（t_prev 确实沿 t_prev → merge → t_next 走到 t_next），代价是建表时每对相邻节点多一次受限深度搜索；路 B 改展开，让成员节点留在链上、merge 节点旁挂，链即完整，但改动图结构，下游校验都受影响。两条都待作者评估，修好后命中率能到多少，本文没有数据。</p>
+<p class="kv">注 2：48 线程并行只换来 2.83x（4.1/4.3/4.4 合计口径），远低于线程数倍率。可能是串行段占比高（拷贝图构建、桶排序与遍历），也可能是并行效率损失（每线程独立 checker 在 56.7M 节点图上争内存带宽）；本文无分段测量、不做归因，建议作者补分阶段 profile。</p>
+
+<script>
+(function(){
+  // 目录当前章节高亮（scroll-spy）
+  var links = Array.prototype.slice.call(document.querySelectorAll('#toc a'));
+  var byId = {};
+  links.forEach(function(a){ byId[a.getAttribute('href').slice(1)] = a; });
+  var targets = links.map(function(a){ return document.getElementById(a.getAttribute('href').slice(1)); }).filter(Boolean);
+  function onScroll(){
+    var y = window.scrollY + 90, cur = targets[0];
+    for (var i = 0; i < targets.length; i++) { if (targets[i].offsetTop <= y) cur = targets[i]; }
+    links.forEach(function(a){ a.classList.remove('cur'); });
+    if (cur && byId[cur.id]) byId[cur.id].classList.add('cur');
+  }
+  window.addEventListener('scroll', onScroll, {passive:true});
+  onScroll();
+  // 跳转目标闪烁提示
+  function flash(el){
+    if (!el) return;
+    el.classList.remove('flash');
+    void el.offsetWidth;
+    el.classList.add('flash');
+  }
+  function flashHash(){
+    var id = location.hash.slice(1);
+    if (id) flash(document.getElementById(id));
+  }
+  window.addEventListener('hashchange', flashHash);
+  document.addEventListener('click', function(e){
+    var a = e.target.closest ? e.target.closest('a[href^="#"]') : null;
+    if (a) setTimeout(function(){ flash(document.getElementById(a.getAttribute('href').slice(1))); }, 60);
+  });
+  flashHash();
+})();
+</script>
+</main>
+</body>
+</html>

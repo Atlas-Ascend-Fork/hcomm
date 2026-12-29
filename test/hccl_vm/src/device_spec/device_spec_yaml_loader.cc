@@ -137,7 +137,8 @@ namespace devspec {
                 err = "compute: section missing or not a map";
                 return false;
             }
-            return ReadU32(compute, "vector_core_num", "compute", spec.vectorCoreNum, err);
+            return ReadU32(compute, "vector_core_num", "compute", spec.vectorCoreNum, err)
+                   && ReadU32(compute, "cube_core_num", "compute", spec.cubeCoreNum, err);
         }
 
         bool ParseDeviceRes(const YAML::Node& root, DeviceSpec& spec, std::string& err)
@@ -149,7 +150,8 @@ namespace devspec {
             }
             DeviceResSpec& out = spec.deviceRes;
             if (!ReadU32(res, "stream_num", "device_res", out.streamNum, err)
-                || !ReadU32(res, "notify_num", "device_res", out.notifyNum, err)) {
+                || !ReadU32(res, "notify_num", "device_res", out.notifyNum, err)
+                || !ReadU32(res, "event_num", "device_res", out.eventNum, err)) {
                 return false;
             }
             const auto jetty = res["ub_jetty"];
@@ -163,10 +165,10 @@ namespace devspec {
         bool ValidateDeviceRes(const DeviceSpec& spec, std::string& err)
         {
             const DeviceResSpec& res = spec.deviceRes;
-            if (res.streamNum == 0 || res.notifyNum == 0 || res.ubJetty.normalPoolSize == 0
-                || spec.vectorCoreNum == 0) {
-                err = "device_res.stream_num/notify_num/ub_jetty.normal_pool_size/"
-                      "compute.vector_core_num must not be 0";
+            if (res.streamNum == 0 || res.notifyNum == 0 || res.eventNum == 0 || res.ubJetty.normalPoolSize == 0
+                || spec.vectorCoreNum == 0 || spec.cubeCoreNum == 0) {
+                err = "device_res.stream_num/notify_num/event_num/ub_jetty.normal_pool_size/"
+                      "compute.vector_core_num/compute.cube_core_num must not be 0";
                 return false;
             }
             if (res.notifyNum > HcclSim::HCCL_VM_DEVICE_NOTIFY_ID_CAPACITY) {

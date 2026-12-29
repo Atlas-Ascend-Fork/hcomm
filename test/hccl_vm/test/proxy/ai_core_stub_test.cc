@@ -14,6 +14,11 @@
 #include "ai_core_stub.h"
 #include "aiv_task.h"
 #include "ascendc_base_stub.h"
+#ifdef HCCL_VM_TEST_AIV_KERNEL
+#include <vector>
+#include "aiv_communication_base_v2.h"
+#include "aiv_urma_comm_base.h"
+#endif
 
 using namespace AivSim;
 
@@ -36,6 +41,69 @@ protected:
 
     void TearDown() override { AivKernelExecutor::GetInstance().Reset(); }
 };
+
+#ifdef HCCL_VM_TEST_AIV_KERNEL
+static void ExpectNoTagTasks(const AivCore& core)
+{
+    EXPECT_TRUE(core.GetScalarPipe().empty());
+    EXPECT_TRUE(core.GetMTE2Pipe().empty());
+    EXPECT_TRUE(core.GetMTE3Pipe().empty());
+}
+
+TEST_F(AiCoreStubTest, GetTagAdvancesOncePerLaunchWithoutTasks)
+{
+    auto& executor = AivKernelExecutor::GetInstance();
+    const auto savedBlock = AscendC::block_idx;
+    std::vector<uint32_t> buffer(AivCommInfoLayout::TAG_OFFSET / sizeof(uint32_t) + 1);
+    auto other = buffer;
+    for (uint32_t expected : {1U, 2U}) {
+        executor.Init(0, 4, 1);
+        for (const auto& core : executor.GetAivCores()) {
+            AscendC::block_idx = core->GetBlockIdx();
+            AivCommBase op;
+            op.GetTag(reinterpret_cast<uint8_t*>(buffer.data()));
+            EXPECT_EQ(op.tag_, expected);
+            EXPECT_EQ(buffer.back(), expected);
+            ExpectNoTagTasks(*core);
+        }
+    }
+    AscendC::block_idx = 0;
+    AivCommBase op;
+    buffer.back() = TAG_RESET_COUNT;
+    op.GetTag(reinterpret_cast<uint8_t*>(buffer.data()));
+    EXPECT_EQ(buffer.back(), TAG_INIT_VALUE);
+    op.GetTag(reinterpret_cast<uint8_t*>(other.data()));
+    EXPECT_EQ(other.back(), TAG_INIT_VALUE);
+    AscendC::block_idx = savedBlock;
+}
+
+#if (ASC_DEVKIT_VERSION_NUM >= 90200000) && (HCOMM_VERSION_NUM >= 90200000)
+TEST_F(AiCoreStubTest, UrmaGetTagRollsOverWithoutTasks)
+{
+    auto& executor = AivKernelExecutor::GetInstance();
+    executor.Init(0, 2, 1);
+    executor.SetUrmaSubCommRanks({0});
+    executor.SetCommBuffer(0, 0x1000, 0x100, 0x100000, AivCommInfoLayout::SIZE_BYTES);
+    executor.ClearUbBufferInfosForTest();
+    std::vector<uint32_t> buffer(AivCommInfoLayout::TAG_OFFSET / sizeof(uint32_t) + 1);
+    buffer.back() = TAG_RESET_COUNT + 1;
+    const auto savedBlock = AscendC::block_idx;
+    for (const auto& core : executor.GetAivCores()) {
+        AscendC::block_idx = core->GetBlockIdx();
+        executor.AddUbBuffer({0x900000 + core->GetBlockIdx() * AIV_UB_SIZE, AIV_UB_SIZE});
+        AivUrmaCommBase op;
+        op.Init(
+            reinterpret_cast<uint8_t*>(buffer.data()), 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, nullptr, nullptr,
+            nullptr, 0, false, 2, 0, 1);
+        EXPECT_EQ(buffer.back(), TAG_INIT_VALUE);
+        ExpectNoTagTasks(*core);
+    }
+    EXPECT_FALSE(executor.HasRecordError());
+    AscendC::block_idx = savedBlock;
+    executor.ClearUbBufferInfosForTest();
+}
+#endif
+#endif
 
 TEST_F(AiCoreStubTest, GetInstance_ReturnsSameInstance)
 {
@@ -307,7 +375,7 @@ TEST_F(AiCoreStubTest, AivCore_AppendScalar_IncreasesPipeSize)
     AivKernelExecutor::GetInstance().Init(0, 1, 1);
     auto core = AivKernelExecutor::GetInstance().GetAivCore(0);
     ASSERT_NE(core, nullptr);
-    auto task = std::make_shared<AivTask>(AivTaskType::MEM_COPY);
+    auto task = std::make_shared<AivSim::AivTask>(AivTaskType::MEM_COPY);
     core->AppendScalar(task);
     EXPECT_EQ(core->GetScalarPipe().size(), 1u);
     EXPECT_EQ(core->GetScalarPipe()[0]->GetCurPipe(), AscendC::pipe_t::PIPE_S);
@@ -318,7 +386,7 @@ TEST_F(AiCoreStubTest, AivCore_AppendMTE2_IncreasesPipeSize)
     AivKernelExecutor::GetInstance().Init(0, 1, 1);
     auto core = AivKernelExecutor::GetInstance().GetAivCore(0);
     ASSERT_NE(core, nullptr);
-    auto task = std::make_shared<AivTask>(AivTaskType::MEM_COPY);
+    auto task = std::make_shared<AivSim::AivTask>(AivTaskType::MEM_COPY);
     core->AppendMTE2(task);
     EXPECT_EQ(core->GetMTE2Pipe().size(), 1u);
     EXPECT_EQ(core->GetMTE2Pipe()[0]->GetCurPipe(), AscendC::pipe_t::PIPE_MTE2);
@@ -329,7 +397,7 @@ TEST_F(AiCoreStubTest, AivCore_AppendMTE3_IncreasesPipeSize)
     AivKernelExecutor::GetInstance().Init(0, 1, 1);
     auto core = AivKernelExecutor::GetInstance().GetAivCore(0);
     ASSERT_NE(core, nullptr);
-    auto task = std::make_shared<AivTask>(AivTaskType::MEM_COPY);
+    auto task = std::make_shared<AivSim::AivTask>(AivTaskType::MEM_COPY);
     core->AppendMTE3(task);
     EXPECT_EQ(core->GetMTE3Pipe().size(), 1u);
     EXPECT_EQ(core->GetMTE3Pipe()[0]->GetCurPipe(), AscendC::pipe_t::PIPE_MTE3);
@@ -340,7 +408,7 @@ TEST_F(AiCoreStubTest, AivCore_AppendTask_SetsRankAndBlockId)
     AivKernelExecutor::GetInstance().Init(5, 1, 2);
     auto core = AivKernelExecutor::GetInstance().GetAivCore(0);
     ASSERT_NE(core, nullptr);
-    auto task = std::make_shared<AivTask>(AivTaskType::MEM_COPY);
+    auto task = std::make_shared<AivSim::AivTask>(AivTaskType::MEM_COPY);
     core->AppendScalar(task);
     EXPECT_EQ(task->GetRankId(), 5u);
     EXPECT_EQ(task->GetBlockId(), 0u);
@@ -351,7 +419,7 @@ TEST_F(AiCoreStubTest, AivCore_DumpAllTasks_DoesNotCrash)
     AivKernelExecutor::GetInstance().Init(0, 1, 1);
     auto core = AivKernelExecutor::GetInstance().GetAivCore(0);
     ASSERT_NE(core, nullptr);
-    auto task = std::make_shared<AivTask>(AivTaskType::MEM_COPY);
+    auto task = std::make_shared<AivSim::AivTask>(AivTaskType::MEM_COPY);
     core->AppendScalar(task);
     EXPECT_NO_THROW(core->DumpAllTasks());
 }
@@ -398,14 +466,14 @@ protected:
 
 TEST_F(AivTaskTest, AivTask_GetUUID_ReturnsExpectedValue)
 {
-    AivTask task(AivTaskType::MEM_COPY, 10, 2, 0, AscendC::pipe_t::PIPE_S);
+    AivSim::AivTask task(AivTaskType::MEM_COPY, 10, 2, 0, AscendC::pipe_t::PIPE_S);
     uint64_t expected = (static_cast<uint64_t>(2) << 32) | 10u;
     EXPECT_EQ(task.GetUUID(), expected);
 }
 
 TEST_F(AivTaskTest, AivTask_Describe_ReturnsNonEmpty)
 {
-    AivTask task(AivTaskType::MEM_COPY, 10, 2, 0, AscendC::pipe_t::PIPE_S, 99, 7);
+    AivSim::AivTask task(AivTaskType::MEM_COPY, 10, 2, 0, AscendC::pipe_t::PIPE_S, 99, 7);
     std::string desc = task.Describe();
     EXPECT_FALSE(desc.empty());
     EXPECT_NE(desc.find("MemCopy"), std::string::npos);
@@ -418,7 +486,7 @@ TEST_F(AivTaskTest, AivTask_Describe_ReturnsNonEmpty)
 
 TEST_F(AivTaskTest, AivTask_SetTaskType)
 {
-    AivTask task(AivTaskType::MEM_COPY);
+    AivSim::AivTask task(AivTaskType::MEM_COPY);
     task.SetTaskType(AivTaskType::REDUCE);
     EXPECT_EQ(task.GetTaskType(), AivTaskType::REDUCE);
 }

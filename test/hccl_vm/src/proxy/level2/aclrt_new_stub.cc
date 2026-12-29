@@ -32,6 +32,71 @@
 #include "runtime_state/db_sim_runner_common.h"
 #include "runtime_state/db_sim_runner_ops.h"
 #include "storage/table_access.h"
+#include "store_sim_memory_manager.h"
+#include <cstdlib>
+#include <mutex>
+#include <string>
+
+namespace {
+bool EnsureNotifyRegister(uint64_t address, uint32_t size)
+{
+    // Runtime exposes an MMIO address, not ordinary process memory. Give that
+    // register shared backing so a real southbound READ is executed by Runner.
+    static std::mutex mutex;
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto device = sim::runtime::GetCurrDeviceKey();
+    if (device == 0U) {
+        return false;
+    }
+    auto existing = sim::runtime::Db::GetOneByPred<sim::runtime::VirtualMemBlock>(HcclSim::Storage::And(
+        HcclSim::Storage::Eq(&sim::runtime::VirtualMemBlock::device_id, device),
+        HcclSim::Storage::Eq(&sim::runtime::VirtualMemBlock::dev_mapped_ptr, address)));
+    if (existing.ok()) {
+        return existing->size == size;
+    }
+    if (existing.code != HcclSim::Storage::DbCode::NOT_FOUND) {
+        return false;
+    }
+    const std::string name
+        = "NOTIFY_REG_" + std::to_string(getpid()) + "_" + std::to_string(device) + "_" + std::to_string(address);
+    void* backing = sim::MemoryManager::GetInstance().AllocMemByName(name.c_str(), size);
+    if (backing == nullptr) {
+        return false;
+    }
+    std::memset(backing, 0, size);
+    sim::runtime::PhyMemBlock physical{};
+    physical.device_id = device;
+    physical.size = size;
+    physical.ref_count = 1U;
+    if (name.size() >= sizeof(physical.name)) {
+        sim::MemoryManager::GetInstance().FreeMemByName(name.c_str());
+        return false;
+    }
+    std::memcpy(physical.name, name.c_str(), name.size() + 1U);
+    auto inserted = sim::runtime::Db::Add<sim::runtime::PhyMemBlock>(physical);
+    if (!inserted.ok() || !inserted.value.has_value()) {
+        sim::MemoryManager::GetInstance().FreeMemByName(name.c_str());
+        return false;
+    }
+    sim::runtime::VirtualMemBlock memory{};
+    memory.start_ptr = address;
+    memory.dev_mapped_ptr = address;
+    memory.host_ptr = reinterpret_cast<uint64_t>(backing);
+    memory.size = size;
+    memory.device_id = device;
+    memory.phy_mem_id = inserted.value->value;
+    memory.owner_pid = static_cast<uint64_t>(getpid());
+    memory.src_type = static_cast<uint8_t>(sim::runtime::VIR_MEM_TYPE_DEV);
+    auto mapped = sim::runtime::Db::Add<sim::runtime::VirtualMemBlock>(memory);
+    if (!mapped.ok()) {
+        (void)sim::runtime::Db::Delete<sim::runtime::PhyMemBlock>(
+            HcclSim::Storage::Eq(&sim::runtime::PhyMemBlock::id, memory.phy_mem_id));
+        sim::MemoryManager::GetInstance().FreeMemByName(name.c_str());
+        return false;
+    }
+    return true;
+}
+} // namespace
 
 #ifdef __cplusplus
 extern "C" {
@@ -176,8 +241,20 @@ rtError_t rtGetDevResAddress(rtDevResInfo* const resInfo, rtDevResAddrInfo* cons
     // Notify资源地址
     if (resInfo->resType == rtDevResType_t::RT_RES_TYPE_STARS_NOTIFY_RECORD
         || resInfo->resType == rtDevResType_t::RT_RES_TYPE_STARS_CNT_NOTIFY_BIT_WR) {
+        constexpr uint32_t NOTIFY_RECORD_SIZE = 8U;
         *(addrInfo->resAddress) = resInfo->resId;
-        *(addrInfo->len) = 8;
+        *(addrInfo->len) = NOTIFY_RECORD_SIZE;
+        const char* phase = std::getenv("HCCL_VM_HIXL_OPERATION");
+        const bool hixlTransfer = HcclSim::IsHixlCtpEnabled() && phase != nullptr
+                                  && (std::strcmp(phase, "write") == 0 || std::strcmp(phase, "read") == 0);
+        if (hixlTransfer) {
+            constexpr uint64_t NOTIFY_DEVICE_ADDR_BASE = 0x700000000000ULL;
+            *(addrInfo->resAddress)
+                = NOTIFY_DEVICE_ADDR_BASE + static_cast<uint64_t>(resInfo->resId) * NOTIFY_RECORD_SIZE;
+            if (!EnsureNotifyRegister(*(addrInfo->resAddress), NOTIFY_RECORD_SIZE)) {
+                return ACL_ERROR_INTERNAL_ERROR;
+            }
+        }
         return RT_ERROR_NONE;
     }
     // 其他场景暂不处理

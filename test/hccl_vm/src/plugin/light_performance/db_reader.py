@@ -38,14 +38,17 @@ RANK_INVALID = 0xFFFFFFFF
 JETTY_MODE_USER_CTL_NORMAL = 3
 
 # 与 task_meta_defs.h HcclTaskMetaData (pack(1)) 一致 (4.4.1 节):
-#   v4: 头部 69B (含 profInfo(3B) + sqeGroupId(1B)) + union 120B
+#   v6 (!1282 HiXL): 头部 73B (v5 + captureLevel/validationPhase/captureKind 3B)
+#   v5: 头部 70B (含 taskSrc(1B)); v4: 头部 69B (含 profInfo(3B) + sqeGroupId(1B))
 #   v3 (77643105): 头部 68B; v2 (旧版): 头部 65B (按 BLOB 长度自动识别)
 # taskData 布局: srcRankId/dstRankId 字段已回退删除, estimate 采集约定下
 # srcDeviceId/dstDeviceId 字段承载通信域 rank (硬切换, 旧版 BLOB 不再支持)
+TASK_META_LEN_V6 = 193
 TASK_META_LEN_V5 = 190
 TASK_META_LEN = 189
 TASK_META_LEN_V3 = 188
 TASK_META_LEN_LEGACY = 185
+TASK_DATA_OFFSET_V6 = 73
 TASK_DATA_OFFSET_V5 = 70
 TASK_DATA_OFFSET = 69
 TASK_DATA_OFFSET_V3 = 68
@@ -125,6 +128,7 @@ def prof_transport_type_name(value: int) -> str:
     return PROF_TRANSPORT_TYPE_NAMES.get(value, "")
 
 
+_TASK_META_HEAD_V6 = struct.Struct("<BBBBQIQQIBB16s16sBBB")  # v6: v5 + captureLevel/validationPhase/captureKind(3B)
 _TASK_META_HEAD_V5 = struct.Struct("<BBBBQIQQIBB16s16s")   # v5: 含 profInfo(3B) + sqeGroupId(1B) + taskSrc(1B)
 _TASK_META_HEAD = struct.Struct("<BBBBQIQQIB16s16s")      # v4: 含 profInfo(3B) + sqeGroupId(1B)
 _TASK_META_HEAD_V3 = struct.Struct("<BBBBQIQQI16s16s")    # v3: 含 profInfo(3B)
@@ -206,7 +210,7 @@ class SyncStreamTaskData:
 class AivGraphTaskData:
     """AivTask (taskType=5, `<Q`): AIV kernel launch 占位。
 
-    launch_idx 为该 device 上的 AIV launch 序号 (采集侧 g_aivLaunchIndex
+    launch_idx 为该 device 上的 AIV launch 序号 (采集侧 NextAivLaunchIndex
     进程内自增), 与任务快照文件 hcclvm_aiv_device{dev}_launch{idx}_task.json
     的 launchIndex 一一对应; 详细任务不在 db, 由 aiv_graph_builder 读快照展开
     (第 12 章)。"""
@@ -217,8 +221,8 @@ class AivGraphTaskData:
 @dataclass
 class ModelExecTaskData:
     """ModelExecTask (include/sim_common_defs.h): 模型重放触发任务,
-    同一次 rtModelExecute 的 START/START_SUB/END_SUB/END 四任务共享
-    execSeq (checker 据此配对建边)。无设备侧负载, light_performance
+    同一次重放的 START 和 START_SUB 共享 execSeq，Checker 按设备、模型和
+    execSeq 配对建边。无设备侧负载, light_performance
     处理时跳过 (仅告警)。"""
 
     exec_seq: int
@@ -355,7 +359,8 @@ class OpExecutionGroup:
     # UB 多 channel (jetty) 数 (OpDetailTab.ubMultiChannelNum, proxy 侧取
     # HCCL_UB_MULTI_CHANNEL_NUM): 1 = 不使能多 jetty; 旧库无该列时按 1 处理。
     # 仅为业务配置意图: 折算 jetty 数以 db 实际值优先 (任务 jettyId 命中 >
-    # RaJetty > CcuChannelTab, 见 resolve_group_jetty_num), 本字段仅旧库兜底
+    # CCU 图搬运命中 > RaJetty > CcuChannelTab, 见 resolve_group_jetty_num),
+    # 本字段仅旧库兜底 (现代 db 绝不回退 env)
     ub_multi_channel_num: int = 1
     # V2 布局算子 (AllToAll/AllToAllV/AllToAllVC) 的收发两侧元素数与
     # 数据类型; V1 算子与 data_size/data_type 一致
@@ -371,7 +376,15 @@ class OpExecutionGroup:
 
 
 def decode_op_task_meta(blob: bytes, row_ref: str = "") -> HcclTaskMetaData:
-    if len(blob) >= TASK_META_LEN_V5:
+    if len(blob) >= TASK_META_LEN_V6:
+        # v6: +captureLevel/validationPhase/captureKind(3B); 分支须在 v5 前,
+        # 否则 193B 按 v5 解析 taskData 偏移错位 3 字节 (size/offset 变垃圾值)
+        task_type, prof_task, prof_link, prof_transport, comm_id, rank_id, \
+            device_id, stream_id, jetty_id, sqe_group_id, task_src, rm_eid, \
+            lc_eid, _capture_level, _validation_phase, _capture_kind = \
+            _TASK_META_HEAD_V6.unpack_from(blob, 0)
+        data_offset = TASK_DATA_OFFSET_V6
+    elif len(blob) >= TASK_META_LEN_V5:
         # v5: +taskSrc(1B); 分支须在 v4 前, 否则 190B 按 v4 解析会偏移错位
         task_type, prof_task, prof_link, prof_transport, comm_id, rank_id, \
             device_id, stream_id, jetty_id, sqe_group_id, task_src, rm_eid, lc_eid = \
@@ -943,27 +956,100 @@ def resolve_task_jetty_num(group) -> Optional[int]:
     return min(len(ids) for ids in pair_jetties.values())
 
 
-def resolve_actual_jetty_num(group, pair_counts: Optional[dict]) -> Optional[int]:
+def resolve_ccu_graph_jetty_num(group, graph_tasks) -> Optional[int]:
+    """从 CCU 模式成图搬运任务解析实际并行 jetty 数 (CCU 折算主数据源)。
+
+    CCU 模式 SQE 任务为 CCU_GRAPH 占位 (meta 无 jetty/eid, 任务通路必无结果),
+    走网搬运由 CCU 指令展开产生, jetty/eid 在成图时按 CcuChannelTab 通道回填
+    (ccu_graph_builder._channel_eids) —— 成图搬运任务即"实际流程用了哪些
+    通道"的第一手证据, 与 AICPU 任务命中口径同源且模式无关。按无序 eid 对
+    聚合 distinct jetty_id 命中, 并关联本 device 通道的 jetty 列表: 每 eid 对
+    取 max(distinct 命中数, 命中通道 jetty 列表长度最大值), 覆盖"一 channel
+    N jetty"(成图仅命中首 jetty, 以通道列表长度为准) 与"N channel 各 1
+    jetty"(以 distinct 命中为准) 两种建链形态; 各 eid 对取最小值 (保守口径,
+    与任务通路一致)。未命中任何通道时仅按 distinct 命中计数。
+
+    graph_tasks 为成图后的任务集合 (dep.tasks.values()); None 或本组无
+    CCU_GRAPH 任务时返回 None (调用方继续 RaJetty/CCU 通道兜底通路)。
+    """
+    if graph_tasks is None:
+        return None
+    if not any(t.meta.task_type == HccLTaskMetaType.CCU_GRAPH
+               for t in group.tasks):
+        return None
+    pair_jetties: dict = {}
+    for task in graph_tasks:
+        jetty = getattr(task, "jetty_id", JETTY_INVALID)
+        if jetty in (None, JETTY_INVALID):
+            continue
+        src_eid = getattr(task, "src_eid", "") or ""
+        dst_eid = getattr(task, "dst_eid", "") or ""
+        if not (src_eid and dst_eid):
+            continue
+        pair = tuple(sorted((src_eid, dst_eid)))
+        pair_jetties.setdefault(pair, set()).add(jetty)
+    if not pair_jetties:
+        return None
+    pair_channel_len: dict = {}
+    for (src_dev, _die, _chid), info in group.channels.items():
+        if src_dev != group.device_id or not info.jetty_ids:
+            continue
+        if not (any(info.leid) and any(info.reid)):
+            continue
+        pair = tuple(sorted((info.leid.hex(), info.reid.hex())))
+        if pair in pair_jetties:
+            pair_channel_len[pair] = max(pair_channel_len.get(pair, 0),
+                                         len(info.jetty_ids))
+    return min(max(len(ids), pair_channel_len.get(pair, 0))
+               for pair, ids in pair_jetties.items())
+
+
+def _group_has_network(group, graph_tasks) -> bool:
+    """算子组是否有走网流量 (空证据告警的门控)。
+
+    优先按成图搬运任务判定 (jetty 有效或 eid 对非空): CCU 模式 SQE meta 无
+    jetty/eid, 按 meta 判定会把 CCU 走网算子误判为纯本地算子。graph_tasks
+    缺省时回退 SQE meta 口径 (兼容未传图的老调用方)。
+    """
+    if graph_tasks is not None:
+        return any(
+            getattr(t, "jetty_id", JETTY_INVALID) not in (None, JETTY_INVALID)
+            or (getattr(t, "src_eid", "") and getattr(t, "dst_eid", ""))
+            for t in graph_tasks)
+    return any(
+        t.meta.jetty_id not in (None, JETTY_INVALID)
+        or any(t.meta.lc_eid or b"") or any(t.meta.rm_eid or b"")
+        for t in group.tasks)
+
+
+def resolve_actual_jetty_num(group, pair_counts: Optional[dict],
+                             graph_tasks=None) -> Optional[int]:
     """从算子组视角解析"实际使用的并行 jetty 数" (多 jetty 折算用)。
 
     取该组涉及的 eid 对/通道计数中的最小值 (保守口径: 折算把 profile_low 整体
-    抬升, 而实际 jetty 数可能逐对端不同, 取最小不高估)。三条数据通路均为 proxy
+    抬升, 而实际 jetty 数可能逐对端不同, 取最小不高估)。各数据通路均为 proxy
     实际落库结果 (非 env), 按优先级取第一个有结果的:
-      - 任务通路 (主数据源, AICPU/CCU 通用): resolve_task_jetty_num, 走网任务
-        meta 按 eid 对聚合 distinct jetty_id; 仅 runnerdb 可得 (pair_counts
-        非 None) 时启用 —— 旧库维持 env 兜底的兼容行为;
+      - 任务通路 (AICPU 主数据源): resolve_task_jetty_num, 走网任务 meta 按
+        eid 对聚合 distinct jetty_id; 仅 runnerdb 可得 (pair_counts 非 None)
+        时启用 —— 旧库维持 env 兜底的兼容行为;
+      - CCU 图通路 (CCU 主数据源): resolve_ccu_graph_jetty_num, 成图搬运任务
+        按 eid 对聚合并关联 CcuChannelTab 通道 jetty 列表 (CCU SQE meta 无
+        jetty/eid, 任务通路必无结果);
       - RaJetty 通路 (兜底, 任务 meta 无 jetty/eid 时): pair_counts 中匹配本组
         eid 对的计数; eid 对从 SQE 任务 meta 的 lc_eid/rm_eid 与 ccuChannels
         的 leid/reid 收集 (全零 eid 视为未解析, 跳过);
-      - ccuChannels 通路 (CCU 模式): CcuChannelTab.jettyNum (hcomm AddChannel
-        命令实际下发的每 channel jetty 列表), 按任务 jetty_id 命中本组在用的
-        通道; 本组无走网任务时该通路不参与 (折算无消费方, 避免无关通道引入噪声)。
-    三条通路均无结果时返回 None (调用方区分旧库回退 env / 现代 db 按单 jetty)。
+      - ccuChannels 通路 (SQE jetty 命中): CcuChannelTab.jettyNum (hcomm
+        AddChannel 命令实际下发的每 channel jetty 列表), 按任务 jetty_id 命中
+        本组在用的通道; 本组无走网任务时该通路不参与 (避免无关通道引入噪声)。
+    各通路均无结果时返回 None (调用方区分旧库回退 env / 现代 db 按单 jetty)。
     """
     if pair_counts is not None:
         task_num = resolve_task_jetty_num(group)
         if task_num is not None:
             return task_num
+    ccu_num = resolve_ccu_graph_jetty_num(group, graph_tasks)
+    if ccu_num is not None:
+        return ccu_num
     candidates: list = []
     if pair_counts:
         pairs = set()
@@ -989,26 +1075,29 @@ def resolve_actual_jetty_num(group, pair_counts: Optional[dict]) -> Optional[int
 
 
 def resolve_group_jetty_num(group, pair_counts: Optional[dict],
-                            cli_jetty_num: Optional[int] = None) -> tuple:
+                            cli_jetty_num: Optional[int] = None,
+                            graph_tasks=None) -> tuple:
     """综合确定算子组折算用 jetty 数: 返回 (jetty_num, source, warning)。
 
-    优先级: CLI 显式指定 (调试) > db 实际值 (任务 jettyId 命中 > RaJetty >
-    CcuChannelTab, 实际流程第一手证据) > env 落库值 (OpDetailTab.
-    ubMultiChannelNum, proxy 读 HCCL_UB_MULTI_CHANNEL_NUM, 仅旧库兜底)。
-    env 表达配置意图: 业务配置了多 jetty 但实际仍单 jetty 建链时, 按 env 折算
-    会偏乐观, 故实际值可得时以实际值为准; 两者不一致时 warning 返回提示文本
-    (由入口打印)。source ∈ {"cli", "db", "env"}。
+    优先级: CLI 显式指定 (调试) > db 实际值 (任务 jettyId 命中 > CCU 图搬运
+    命中 > RaJetty > CcuChannelTab, 实际流程第一手证据) > env 落库值
+    (OpDetailTab.ubMultiChannelNum, proxy 读 HCCL_UB_MULTI_CHANNEL_NUM,
+    仅旧库兜底)。env 表达配置意图: 业务配置了多 jetty 但实际仍单 jetty 建链
+    时, 按 env 折算会偏乐观, 故实际值可得时以实际值为准; 两者不一致时
+    warning 返回提示文本 (由入口打印)。source ∈ {"cli", "db", "env"}。
 
-    空证据语义: 现代 db (RaJetty 表可得, pair_counts 非 None; 或有 CCU 通道
-    数据) 且本组有走网任务、但三条通路均无多 jetty 证据时, 按 actual=1 折算
-    (不抬升) 并返回 warning —— "看不到多 jetty"即按单 jetty 保守处理, 不再
-    静默回退 env 引入偏乐观。旧库 (hccl_sim.db/表/列缺失) 或本组无走网任务
-    (折算无消费方) 时维持 env 兜底, 兼容行为不变。
+    不变量 (fail-closed): 现代 db (RaJetty 表可得, pair_counts 非 None; 或有
+    CCU 通道数据) 绝不回退 env —— 各通路均无结果时按 actual=1 折算 (不抬升),
+    本组有走网流量 (按成图搬运任务判定, 无图时回退 SQE meta 口径) 则返回
+    warning; 纯本地算子折算无消费方, 静默按 1。env 兜底仅限旧库
+    (hccl_sim.db/表/列缺失且无 CCU 通道数据), 兼容行为不变。
     """
     if cli_jetty_num:
         return int(cli_jetty_num), "cli", None
+    if graph_tasks is not None:
+        graph_tasks = list(graph_tasks)
     env_num = int(group.ub_multi_channel_num or 1)
-    actual = resolve_actual_jetty_num(group, pair_counts)
+    actual = resolve_actual_jetty_num(group, pair_counts, graph_tasks)
     if actual is not None:
         warning = None
         if actual != env_num:
@@ -1016,15 +1105,13 @@ def resolve_group_jetty_num(group, pair_counts: Optional[dict],
                        f"{env_num} but actual jetty num from db={actual}, "
                        f"using actual value {actual}")
         return actual, "db", warning
-    has_net = any(
-        t.meta.jetty_id not in (None, JETTY_INVALID)
-        or any(t.meta.lc_eid or b"") or any(t.meta.rm_eid or b"")
-        for t in group.tasks)
     db_available = pair_counts is not None or bool(group.channels)
-    if db_available and has_net:
-        warning = (f"no multi-jetty evidence in db (task jettyId/RaJetty/"
-                   f"CcuChannelTab), using single jetty 1 "
-                   f"(opDetails.ubMultiChannelNum={env_num})")
+    if db_available:
+        warning = None
+        if _group_has_network(group, graph_tasks):
+            warning = (f"no multi-jetty evidence in db (task jettyId/CCU graph/"
+                       f"RaJetty/CcuChannelTab), using single jetty 1 "
+                       f"(opDetails.ubMultiChannelNum={env_num})")
         return 1, "db", warning
     return env_num, "env", None
 

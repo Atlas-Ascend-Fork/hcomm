@@ -103,9 +103,11 @@
     Table(sim::runtime::Notify, (Version(3), Scope::Static, \
         Field(id, AutoIncrement), Field(create_ctx_id), Field(device_id), Field(device_notify_seq), Field(value), \
         PrimaryKey(id))) \
-    Table(sim::runtime::Event, (Version(2), Scope::Static, \
-        Field(id, AutoIncrement), Field(create_ctx_id), Field(event_flag), Field(device_res_seq), \
-        Field(created_time), Field(status), \
+    Table(sim::runtime::Event, (Version(7), Scope::Static, \
+        Field(id, AutoIncrement), Field(create_ctx_id), Field(device_id), Field(event_flag), Field(device_res_seq), \
+        Field(created_time), Field(status), Field(latest_record_seq), \
+        Field(latest_completed_record_seq), Field(wait_count), Field(completed_wait_count), Field(lifecycle), \
+        Field(min_wait_record_seq), \
         PrimaryKey(id))) \
     Table(sim::runtime::VirtualMemBlock, (Version(3), Scope::Static, \
         Field(id, AutoIncrement), Field(start_ptr), Field(dev_mapped_ptr), Field(is_dev_access), \
@@ -295,9 +297,9 @@
     Table(sim::runtime::RaTokenId, (Version(2), Scope::Static, \
         Field(id, AutoIncrement), Field(ctx_handle), Field(token_id), Field(ref_count), \
         PrimaryKey(id))) \
-    Table(sim::runtime::RaTp, (Version(2), Scope::Static, \
+    Table(sim::runtime::RaTp, (Version(3), Scope::Static, \
         Field(id, AutoIncrement), Field(ctx_handle), Field(tp_type), Field(tpn), Field(speed), \
-        Field(status), \
+        Field(status), Field(protocol), Field(local_endpoint_id), Field(remote_endpoint_id), Field(sl_bitmap), \
         PrimaryKey(id))) \
     Table(sim::runtime::RaRmem, (Version(2), Scope::Static, \
         Field(id, AutoIncrement), Field(ctx_handle), Field(remote_key), Field(target_seg_handle), \
@@ -307,10 +309,11 @@
         Field(id, AutoIncrement), Field(ctx_handle), Field(addr), Field(size), Field(mem_key), \
         Field(token_id), Field(endpoint_id), \
         PrimaryKey(id))) \
-    Table(sim::runtime::RaJetty, (Version(6), Scope::Static, \
+    Table(sim::runtime::RaJetty, (Version(7), Scope::Static, \
         Field(id, AutoIncrement), Field(ctx_handle), Field(device_id), Field(send_cq_handle), Field(recv_cq_handle), \
         Field(sqDepth), Field(rqDepth), Field(sqBuffer), Field(sqBufType), Field(type), Field(jetty_id), Field(dieId), \
         Field(rank_id), Field(state), Field(mode), Field(peer_jetty_handle), Field(peer_endpoint_id), Field(pid), \
+        Field(local_tp_handle), Field(peer_tp_handle), Field(tp_import_ctx), \
         PrimaryKey(id), \
             Index(ctx_handle, mode), Index(jetty_id, pid, dieId))) \
     Table(sim::runtime::RaJfc, (Version(2), Scope::Static, \

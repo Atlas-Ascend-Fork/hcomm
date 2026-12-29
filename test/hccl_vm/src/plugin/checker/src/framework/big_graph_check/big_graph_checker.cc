@@ -16,6 +16,7 @@
 #include <limits>
 #include <utility>
 
+#include "operation_data/operation_data_ops.h"
 #include "sim_log.h"
 #include "task_graph_generator_v3/task_graph_single_task_check_v3.h"
 #include "task_graph_generator_v3/task_graph_sync_conflict_v3.h"
@@ -81,6 +82,40 @@ namespace BigGraphCheckV3 {
                 }
             }
             return HCCL_SUCCESS;
+        }
+
+        // Runtime 同步没有通信域和算子内存布局，直接保留设备、流与资源身份。
+        std::unique_ptr<V3Node> MakeRuntimeSyncNode(const HcclTaskMetaData& meta, uint32_t pid)
+        {
+            namespace tg = HcclSim::TaskGraphGeneratorV3;
+            const auto type = meta.taskType;
+            if (type == HccLTaskMetaType::MODEL_EXEC) {
+                const auto& start = meta.taskData.modelExec;
+                if (start.role != ModelExecTask::START && start.role != ModelExecTask::START_SUB) {
+                    return nullptr;
+                }
+                const auto role = start.role == ModelExecTask::START ? tg::TaskType::MODEL_EXEC_START :
+                                                                       tg::TaskType::MODEL_EXEC_START_SUB;
+                return std::make_unique<tg::TaskModelExec>(role, start.execSeq, start.peerStreamId, start.modelId);
+            }
+            if (type == HccLTaskMetaType::EVENT_RECORD || type == HccLTaskMetaType::EVENT_WAIT) {
+                // 原始任务表保留 Event 类型。翻译后由 TaskEvent 标识资源，TaskType 只表示动作。
+                const auto role = type == HccLTaskMetaType::EVENT_RECORD ? tg::TaskType::RECORD : tg::TaskType::WAIT;
+                const auto& event = meta.taskData.event;
+                return std::make_unique<tg::TaskEvent>(role, pid, event.eventId, event.recordSeq);
+            }
+            if (type == HccLTaskMetaType::NOTIFY_RECORD || type == HccLTaskMetaType::NOTIFY_WAIT) {
+                const auto& n = meta.taskData.notify;
+                if (n.srcDeviceId != meta.deviceId || n.dstDeviceId != meta.deviceId) {
+                    return nullptr;
+                }
+                const tg::AicpuNotify notify{n.srcDeviceId, n.dstDeviceId, n.notifyId};
+                if (type == HccLTaskMetaType::NOTIFY_RECORD) {
+                    return std::make_unique<tg::TaskRecordAICPU>(notify);
+                }
+                return std::make_unique<tg::TaskWaitAICPU>(notify);
+            }
+            return nullptr;
         }
     } // namespace
 
@@ -156,6 +191,82 @@ namespace BigGraphCheckV3 {
         return HCCL_SUCCESS;
     }
 
+    // 仅大图补入不属于任何通信算子的同步任务。设备必须参与本次建图，
+    // 任务必须满足 opDetailId == 0、commId == 0。只接收以下三组：
+    //   MODEL_EXEC 的 START / START_SUB：触发流启动模型执行流；
+    //   EVENT_RECORD / EVENT_WAIT：框架和图内的流间依赖，允许只有 Record 供 Host 查询；
+    //   本设备的 NOTIFY_RECORD / NOTIFY_WAIT：包括模型结束时执行流通知触发流。
+    // 已归属算子的任务沿用原翻译路径，避免重复。无归属的框架拷贝和 SYNC_STREAM 不在这里补入。
+    // 每新增一个节点，同步追加其 (pid, taskId)，调用方按节点 ID 查表恢复各流的提交顺序。
+    HcclResult BigGraphCheckerV3::AppendRuntimeSyncTasks(
+        std::vector<std::pair<uint32_t, uint32_t>>& submissionOrder, std::set<uint32_t>& reorderDevices)
+    {
+        namespace tg = HcclSim::TaskGraphGeneratorV3;
+        std::map<uint32_t, std::map<uint64_t, uint32_t>> ranks;
+        for (const auto& op : data_.operators) {
+            for (const auto& rank : op.ranks) {
+                ranks[rank.op.detail.pid].emplace(rank.deviceId, rank.rankId);
+            }
+        }
+        const auto before = translatedNodes_.size();
+        for (const auto& [pid, devices] : ranks) {
+            std::vector<sim::operation::OpTaskTab> rows;
+            if (sim::operation::QueryModelExecEventNotifyTasksWithoutOp(pid, rows) != 0) {
+                HCCL_VM_ERROR("Cannot load runtime sync tasks, pid={}", pid);
+                return HCCL_E_INTERNAL;
+            }
+            // 按设备识别 GE / ACLGraph。eager 流间的 Event 不依赖模型启动。
+            std::set<uint64_t> modelDevices;
+            for (const auto& row : rows) {
+                if (row.taskType == static_cast<uint32_t>(HccLTaskMetaType::MODEL_EXEC)) {
+                    modelDevices.insert(row.deviceId);
+                }
+            }
+            for (const auto& row : rows) {
+                const auto rank = devices.find(row.deviceId);
+                const bool isEvent = row.taskType == static_cast<uint32_t>(HccLTaskMetaType::EVENT_RECORD)
+                                     || row.taskType == static_cast<uint32_t>(HccLTaskMetaType::EVENT_WAIT);
+                if (rank == devices.end() || (!isEvent && !modelDevices.count(row.deviceId))) {
+                    continue;
+                }
+                HcclTaskMetaData meta;
+                if (row.optaskMeta.size() != sizeof(meta) || row.streamId >= tg::INVALID_STREAM_ID
+                    || translatedNodes_.size() >= tg::MAX_NODE_COUNT) {
+                    HCCL_VM_ERROR(
+                        "Invalid runtime sync task, pid={}, taskId={}, bytes={}", pid, row.id, row.optaskMeta.size());
+                    return HCCL_E_PARA;
+                }
+                std::memcpy(&meta, row.optaskMeta.data(), sizeof(meta));
+                if (meta.commId != 0) {
+                    continue;
+                }
+                auto node = MakeRuntimeSyncNode(meta, pid);
+                if (!node || meta.deviceId != row.deviceId || meta.streamId != row.streamId
+                    || static_cast<uint32_t>(meta.taskType) != row.taskType) {
+                    HCCL_VM_ERROR("Inconsistent runtime sync task, pid={}, taskId={}", pid, row.id);
+                    return HCCL_E_PARA;
+                }
+                tg::TaskPosition pos;
+                pos.deviceId = row.deviceId;
+                pos.rankId = rank->second;
+                pos.streamId = row.streamId;
+                const auto id = static_cast<V3NodeId>(translatedNodes_.size());
+                auto& queues = translatedTaskQueues_[pos.deviceId];
+                if (queues.size() <= pos.streamId) {
+                    queues.resize(static_cast<size_t>(pos.streamId) + 1);
+                }
+                node->SetNodeId(id);
+                node->SetPosition(pos);
+                queues[pos.streamId].push_back(id);
+                translatedNodes_.emplace_back(std::move(node));
+                submissionOrder.emplace_back(pid, row.id);
+                reorderDevices.insert(pos.deviceId);
+            }
+        }
+        HCCL_VM_INFO("Appended runtime sync nodes, count={}", translatedNodes_.size() - before);
+        return HCCL_SUCCESS;
+    }
+
     HcclResult BigGraphCheckerV3::TranslateTask()
     {
         if (data_.operators.empty()) {
@@ -210,7 +321,7 @@ namespace BigGraphCheckV3 {
                 if (details.opType == HCCL_CMD_SEND || details.opType == HCCL_CMD_RECEIVE) {
                     reorderDevices.insert(rankData.deviceId);
                 }
-                sim::operation::OpDetailTab detailTab = rankData.op.detail;
+                const sim::operation::OpDetailTab& detailTab = rankData.op.detail;
                 ret = storage_.Trans2CheckerParam(detailTab, details);
                 if (ret != HCCL_SUCCESS) {
                     return ret;
@@ -240,8 +351,16 @@ namespace BigGraphCheckV3 {
             }
 
             TaskGraphGeneratorV3::TaskMetaTranslatorV3 translator;
+            // sourceOrder 与 storage 内的 meta 序一一对应，first 即提交进程号；传给翻译器用于
+            // Runtime Event 节点的资源身份，保证与 AppendRuntimeSyncTasks 造出的节点同键可配对。
+            std::vector<uint32_t> taskPids;
+            taskPids.reserve(sourceOrder.size());
+            for (const auto& submission : sourceOrder) {
+                taskPids.push_back(submission.first);
+            }
             ret = translator.Translate(
-                storage_, opParam.operatorId, opParam.key.commName, opParam.key.commHash, opParam.key.opIter);
+                storage_, opParam.operatorId, opParam.key.commName, opParam.key.commHash, opParam.key.opIter,
+                &taskPids);
             if (ret != HCCL_SUCCESS) {
                 return ret;
             }
@@ -261,6 +380,15 @@ namespace BigGraphCheckV3 {
             }
         }
 
+        // [A1] 全部 operator 翻译完成后 task_meta 不再被读取，立即释放底层存储降低
+        // 常驻内存；StorageManager 其余成员供后续检查阶段继续使用。
+        storage_.ReleaseTaskMetaData();
+
+        // 仅大图补入 opDetailId 为 0 的同步任务，再按各进程原始提交顺序归并到对应流。
+        auto syncRet = AppendRuntimeSyncTasks(nodeSubmissionOrder, reorderDevices);
+        if (syncRet != HCCL_SUCCESS) {
+            return syncRet;
+        }
         for (auto& rank : translatedTaskQueues_) {
             if (reorderDevices.count(rank.first) == 0) {
                 continue;

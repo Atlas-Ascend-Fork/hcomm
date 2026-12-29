@@ -51,13 +51,15 @@ uint64_t TransRemoteAddrToVirtualByDeviceId(uint64_t devAddr, uint32_t deviceId)
 struct TaskAddressResolution {
     uint64_t virtualAddress;   ///< start_ptr + (mappedAddress - dev_mapped_ptr)
     uint32_t physicalDeviceId; ///< 物理属主设备（定位到的 VMB 行 phy_mem_id 对应 PhyMemBlock.device_id）
+    uint64_t mappedEndAddress; ///< 命中映射区间的排他上界（VMB.dev_mapped_end_ptr / IpcMemImport.addr_end）
+    uint8_t memoryType;
 };
 
 /// 按 (映射设备, 映射地址) 解析任务地址：
 /// - mappingDeviceId 为 Device 表主键（本地 GetCurDeviceKey() 或远端 EID 经
 ///   GetRmtDeviceIdByEid 的解析结果）；不同进程相同数值的映射地址不代表同一
 ///   映射，匹配身份是 (device_id, mappedAddress)；
-/// - 命中 VMB（device_id 等值 + src_type=DEV + dev_mapped_ptr<=addr<dev_mapped_end_ptr）
+/// - 命中 VMB（device_id 等值 + src_type 为 DEV/HOST + dev_mapped_ptr<=addr<dev_mapped_end_ptr）
 ///   后由同一行计算虚拟地址（校验加法溢出），再按该行 phy_mem_id 主键读取
 ///   PhyMemBlock 取物理属主——映射设备与物理属主可以不同（aclrtMapMem 合同），
 ///   不能互相替换，物理属主读取固定保留；
@@ -65,7 +67,8 @@ struct TaskAddressResolution {
 ///   物理行不存在、属主超出 uint32 范围或后端错误均返回明确错误，
 ///   不生成零地址/零属主的"有效"结果；
 /// - 结果复用本次读取，不持久缓存、不新增跨调用生命周期。
-HcclSim::Storage::DbResult<TaskAddressResolution> ResolveTaskAddress(uint64_t mappedAddress, uint64_t mappingDeviceId);
+HcclSim::Storage::DbResult<TaskAddressResolution>
+ResolveTaskAddress(uint64_t mappedAddress, uint64_t mappingDeviceId, uint64_t requiredSize = 1U);
 
 /// 按 IPC 导入映射解析对端内存地址（A5 P2P/PCIe 传输的 SDMA SQE 场景）：
 /// - SDMA SQE 只带裸地址（BuildA5SqeSdmaCopy 不填 EID/deviceId），跨设备搬运的对端身份
@@ -100,11 +103,8 @@ void UpdateSqTail(uint32_t sqId, uint32_t newTail);
 
 bool GetWqebufferByJettyId(uint64_t jettyId, uint64_t& wqeBuffer);
 
-// 一次 RaJetty 行读取同时供给 WQE 基址与本地 EID（ParseDavidUDMASqeWithIdentity
-// 原两次同谓词查询同一行的合并；逐分支返回语义见实现注释）。false=行定位失败
-// （含编号区间校验，致命）；true 且 eidResolved=false=行已取到、EID 链失败
-// （非致命，lcEid 全零）。不缓存跨调用行。
-bool GetWqeBufferAndLocalEidByJettyId(uint64_t jettyId, uint64_t& wqeBuffer, uint8_t* lcEid, bool& eidResolved);
+bool GetWqeBufferAndLocalEidByJettyId(
+    uint64_t jettyId, uint64_t& wqeBuffer, uint32_t& ringDepth, uint8_t* lcEid, bool& eidResolved);
 
 void InitPipeFds(int h2dReadFd, int d2hWriteFd);
 

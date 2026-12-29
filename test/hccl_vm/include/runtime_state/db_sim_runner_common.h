@@ -161,7 +161,8 @@ bool GetCcuResourceBaseAddr(uint64_t deviceKey, uint32_t dieId, uint64_t& baseAd
  *   重复调用不产生 SQL。
  */
 const sim::devspec::DeviceSpec* GetDeviceSpec(uint64_t deviceKey);
-
+// 只读获取硬件默认核数，不回写 g_aivCoreNum/g_cubeCoreNum
+bool GetHardwareCoreCounts(uint64_t deviceKey, uint32_t& vectorCoreNum, uint32_t& cubeCoreNum);
 /**
  * @brief 清空 device 规格解析缓存（Device.soc_version 与 (device,die) → CCU 基址）。
  *

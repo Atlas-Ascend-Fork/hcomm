@@ -22,6 +22,7 @@ class CommandBase {
 public:
     virtual ~CommandBase() = default;
     virtual void Setup(CLI::App& app) = 0;
+    virtual int ExitCode() const { return 0; }
 };
 
 // 命令注册器
