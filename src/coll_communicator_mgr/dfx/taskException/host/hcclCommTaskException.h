@@ -36,6 +36,11 @@ void RegisterGetAicpuCqeErrInfoCallBackHcomm(GetAicpuCqeErrInfoCallBackHcomm p1)
 using AicpuGetErrStatusVecCallBack = std::vector<std::string> (*)(s32 deviceLogicID);
 void RegisterAicpuGetErrStatusVecCallBack(AicpuGetErrStatusVecCallBack p1);
 
+// 查询并打印 ClusterMonitor 记录的集群异常事件（心跳 LOST/STUCK 等），返回可拼入上报文案的字符串。
+std::string PrintClusterMonitorErr(const rtExceptionInfo_t* exceptionInfo, const std::string& stageErrInfo);
+
+std::string AicpuGetAndPrintClusterMonitorErr(const rtExceptionInfo* exceptionInfo);
+
 class TaskExceptionHost {
     friend class NdaTaskException;
 

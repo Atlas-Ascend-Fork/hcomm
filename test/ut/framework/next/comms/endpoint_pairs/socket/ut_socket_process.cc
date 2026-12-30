@@ -16,6 +16,7 @@
 #include "../../../ut_hcomm_base.h"
 #define private public
 #include "socket_process.h"
+#include "host_socket_handle_manager.h"
 #undef private
 #include "base_comm_node_accessors.h"
 #include "log.h"
@@ -601,4 +602,107 @@ TEST_F(SocketProcessTest, Ut_AcceptSocket_When_DifferentPeerAccepted_Expect_TwoE
     EXPECT_EQ(socketMgr.socketMap_.size(), 2U);
 
     Hccl::g_utSocketAcceptHook = nullptr;
+}
+
+namespace {
+
+// 构造一个server角色的SocketDesc：locType决定HOST_NET/DEV_NET分支，tag/listenPort用于隔离单例map状态
+SocketDesc BuildServerSocketDesc(
+    EndpointLocType locType, const std::string& testTag, uint16_t listenPort, const std::string& localIp,
+    const std::string& remoteIp)
+{
+    SocketDesc desc{};
+    struct in_addr localAddr;
+    struct in_addr remoteAddr;
+    inet_pton(AF_INET, localIp.c_str(), &localAddr);
+    desc.localEndpoint.commAddr.addr = localAddr;
+    desc.localEndpoint.commAddr.type = CommAddrType::COMM_ADDR_TYPE_IP_V4;
+    desc.localEndpoint.loc.locType = locType;
+    desc.localEndpoint.protocol = CommProtocol::COMM_PROTOCOL_ROCE;
+    inet_pton(AF_INET, remoteIp.c_str(), &remoteAddr);
+    desc.remoteEndpoint.commAddr.addr = remoteAddr;
+    desc.remoteEndpoint.commAddr.type = CommAddrType::COMM_ADDR_TYPE_IP_V4;
+    desc.remoteEndpoint.loc.locType = locType;
+    desc.remoteEndpoint.protocol = CommProtocol::COMM_PROTOCOL_ROCE;
+    s32 ret = memcpy_s(desc.tag, HCCL_SOCKET_TAG_LEN, testTag.c_str(), testTag.length() + 1);
+    EXPECT_EQ(ret, EOK);
+    desc.role = HCOMM_SOCKET_ROLE_SERVER;
+    desc.listenPort = listenPort;
+    return desc;
+}
+
+// 复刻BuildSocket内部的SocketConfig构造链，预置SocketMgr条目使GetSocket直接复用；
+void PrepareSocketMgrEntryForBuild(const SocketDesc& desc)
+{
+    hcomm::SocketProcess& process = hcomm::GetSocketProcess(0);
+    process.serverSocketMap_.clear();
+
+    SocketMgr& socketMgr = GetSocketMgr(0);
+    ResetSocketMgrForTest(socketMgr);
+    MOCKER(hrtGetDeviceCount).stubs().with(mockcpp::any()).will(invoke(StubSocketMgrHrtGetDeviceCountNoDevice));
+
+    Hccl::LinkData linkData = BuildDefaultLinkData();
+    ASSERT_EQ(EndpointDescPairToLinkData(desc.localEndpoint, desc.remoteEndpoint, linkData), HCCL_SUCCESS);
+    Hccl::SocketConfig socketConfig
+        = Hccl::SocketConfig(linkData, std::string(desc.tag), Hccl::SocketRole::SERVER, desc.listenPort);
+    InsertSocketEntryForRefCount(socketMgr, socketConfig, 0U);
+}
+} // namespace
+
+// host侧RA句柄获取失败（空句柄）时，BuildSocket直接返回INTERNAL，不再把空句柄传给Listen。
+// 构造方式：MOCKER_CPP mock成员函数Get/Create返回空。不能用预置map条目——本UT二进制中
+// HostSocketHandleManager是stub实现（llt_next_orion_stub.cc），构造函数不resize，句柄表是
+// 空vector，operator[]下标访问即越界写（历史实测SEGFAULT）；也不能mock HrtRaSocketInit——
+// stub版Get/Create恒返回非空假句柄，流程根本走不到HrtRaSocketInit。
+TEST_F(SocketProcessTest, Ut_BuildSocket_When_HostNetServerHandleNull_Expect_ReturnInternal)
+{
+    SocketDesc desc = BuildServerSocketDesc(
+        EndpointLocType::ENDPOINT_LOC_TYPE_HOST, "ut_build_host_null", 8081U, "10.77.77.1", "192.168.0.1");
+    hcomm::SocketProcess& process = hcomm::GetSocketProcess(0);
+
+    MOCKER_CPP(&Hccl::HostSocketHandleManager::Get).stubs().will(returnValue(static_cast<Hccl::SocketHandle>(nullptr)));
+    MOCKER_CPP(&Hccl::HostSocketHandleManager::Create)
+        .stubs()
+        .will(returnValue(static_cast<Hccl::SocketHandle>(nullptr)));
+
+    HcclResult ret = process.BuildSocket(&desc, "ut_build_host_null");
+
+    EXPECT_EQ(ret, HCCL_E_INTERNAL);
+    EXPECT_EQ(process.serverSocketMap_.size(), 0U);
+}
+
+// host dpu：双端HOST端点时server监听走HostSocketHandleManager，NicType标记为HOST_NIC_TYPE
+TEST_F(SocketProcessTest, Ut_BuildSocket_When_HostNetServer_Expect_HostNicListener)
+{
+    SocketDesc desc = BuildServerSocketDesc(
+        EndpointLocType::ENDPOINT_LOC_TYPE_HOST, "ut_build_host_ok", 8082U, "127.0.0.2", "192.168.0.2");
+    hcomm::SocketProcess& process = hcomm::GetSocketProcess(0);
+    PrepareSocketMgrEntryForBuild(desc);
+
+    HcclResult ret = process.BuildSocket(&desc, "ut_build_host_ok");
+
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    ASSERT_EQ(process.serverSocketMap_.size(), 1U);
+    EXPECT_EQ(process.serverSocketMap_.begin()->second->GetNicType(), Hccl::NicType::HOST_NIC_TYPE);
+    EXPECT_NE(process.tag2socketMap_.find("ut_build_host_ok"), process.tag2socketMap_.end());
+
+    GlobalMockObject::verify();
+}
+
+// device端点走原SocketHandleManager，NicType保持DEVICE_NIC_TYPE
+TEST_F(SocketProcessTest, Ut_BuildSocket_When_DevNetServer_Expect_DeviceNicListener)
+{
+    SocketDesc desc = BuildServerSocketDesc(
+        EndpointLocType::ENDPOINT_LOC_TYPE_DEVICE, "ut_build_dev_ok", 8083U, "127.0.0.3", "192.168.0.3");
+    hcomm::SocketProcess& process = hcomm::GetSocketProcess(0);
+    PrepareSocketMgrEntryForBuild(desc);
+
+    HcclResult ret = process.BuildSocket(&desc, "ut_build_dev_ok");
+
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    ASSERT_EQ(process.serverSocketMap_.size(), 1U);
+    EXPECT_EQ(process.serverSocketMap_.begin()->second->GetNicType(), Hccl::NicType::DEVICE_NIC_TYPE);
+    EXPECT_NE(process.tag2socketMap_.find("ut_build_dev_ok"), process.tag2socketMap_.end());
+
+    GlobalMockObject::verify();
 }

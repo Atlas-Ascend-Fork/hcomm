@@ -130,7 +130,8 @@ struct ClusterMonitorSocketCtx {                // 原ConnInfo
     u32 restSize = 0;                           // 剩余待发送的帧长度
     hccl::RingBuffer recvBuffer;                // 用来接收的环形帧队列
     u32 lostNum = 0;                            // 丢失的心跳个数
-    bool newConn = false;                       // 是否是新增的连接
+    bool firstFrameRecved = false; // 是否已收到过对端心跳帧，收到了首发帧的时候，会打出日志证明链路已通
+    bool newConn = false; // 是否是新增的连接
     ClusterMonitorSocketCtx() {}
     ClusterMonitorSocketCtx(SocketDesc& socketDesc, bool newConn)
         : socketDesc(socketDesc),

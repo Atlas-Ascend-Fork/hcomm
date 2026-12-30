@@ -114,6 +114,11 @@ public:
 
     HcclResult GetDevicePortByAddr(uint32_t rank, const Hccl::IpAddress& addr, uint32_t* port) const;
 
+    // 查监听端口用：HOST端点查rank表hostPort
+    // DEVICE端点查(rank, IP)两级表
+    HcclResult
+    GetListenPortByLocType(uint32_t rank, const Hccl::IpAddress& addr, EndpointLocType locType, uint32_t* port);
+
     HcclResult CreateChannels(
         CommEngine engine, const std::string& commTag, const HcclChannelDesc* channelDescs, uint32_t channelNum,
         ChannelHandle* channelHandles);

@@ -1615,3 +1615,166 @@ TEST_F(ClusterMonitorTest, Ut_DeInit_When_CommIdMapNotEmpty_Expect_StuckDetectMa
     EXPECT_EQ(monitor.DeInit(), HCCL_SUCCESS);
     EXPECT_EQ(monitor.stuckDetectManager_, nullptr);
 }
+
+// 返回一端为HOST、另一端为DEVICE的混合端点，用于验证混合locType链路是否被心跳跳过
+static HcclResult HcclRankGraphGetLinksMixedLocStub(
+    HcclComm comm, uint32_t netLayer, uint32_t srcRank, uint32_t dstRank, CommLink** links, uint32_t* linkNum)
+{
+    static CommLink link;
+    (void)memset_s(&link, sizeof(link), 0, sizeof(link));
+    link.srcEndpointDesc.commAddr.type = CommAddrType::COMM_ADDR_TYPE_IP_V4;
+    inet_pton(AF_INET, "1.0.0.1", &link.srcEndpointDesc.commAddr.addr);
+    link.srcEndpointDesc.loc.locType = EndpointLocType::ENDPOINT_LOC_TYPE_HOST;
+    link.dstEndpointDesc.commAddr.type = CommAddrType::COMM_ADDR_TYPE_IP_V4;
+    inet_pton(AF_INET, "2.0.0.1", &link.dstEndpointDesc.commAddr.addr);
+    link.dstEndpointDesc.loc.locType = EndpointLocType::ENDPOINT_LOC_TYPE_DEVICE;
+    link.linkAttr.linkProtocol = CommProtocol::COMM_PROTOCOL_ROCE;
+    *links = &link;
+    *linkNum = 1;
+    return HCCL_SUCCESS;
+}
+
+// 返回双端均为HOST端点，但在ipAddr指定两端IP（相同IP时比较rankId），用于验证host dpu心跳链路
+static HcclResult
+HcclRankGraphGetLinksHostHostStub(const char* localIp, const char* remoteIp, CommLink** links, uint32_t* linkNum)
+{
+    static CommLink link;
+    (void)memset_s(&link, sizeof(link), 0, sizeof(link));
+    link.srcEndpointDesc.commAddr.type = CommAddrType::COMM_ADDR_TYPE_IP_V4;
+    inet_pton(AF_INET, localIp, &link.srcEndpointDesc.commAddr.addr);
+    link.srcEndpointDesc.loc.locType = EndpointLocType::ENDPOINT_LOC_TYPE_HOST;
+    link.dstEndpointDesc.commAddr.type = CommAddrType::COMM_ADDR_TYPE_IP_V4;
+    inet_pton(AF_INET, remoteIp, &link.dstEndpointDesc.commAddr.addr);
+    link.dstEndpointDesc.loc.locType = EndpointLocType::ENDPOINT_LOC_TYPE_HOST;
+    link.linkAttr.linkProtocol = CommProtocol::COMM_PROTOCOL_ROCE;
+    *links = &link;
+    *linkNum = 1;
+    return HCCL_SUCCESS;
+}
+
+static HcclResult HcclRankGraphGetLinksHostHostDiffIpStub(
+    HcclComm comm, uint32_t netLayer, uint32_t srcRank, uint32_t dstRank, CommLink** links, uint32_t* linkNum)
+{
+    return HcclRankGraphGetLinksHostHostStub("1.0.0.1", "2.0.0.1", links, linkNum);
+}
+
+static HcclResult HcclRankGraphGetLinksHostHostSameIpStub(
+    HcclComm comm, uint32_t netLayer, uint32_t srcRank, uint32_t dstRank, CommLink** links, uint32_t* linkNum)
+{
+    return HcclRankGraphGetLinksHostHostStub("1.0.0.1", "1.0.0.1", links, linkNum);
+}
+
+// MyRank::GetListenPortByLocType的stub：统一返回10000端口，模拟rank表hostPort查询成功。
+// mockcpp成员函数的invoke stub首参需为self(this)指针，对齐同文件GetLocalIdStub先例
+static HcclResult StubGetListenPortByLocType(
+    hccl::MyRank* self, uint32_t rank, const Hccl::IpAddress& addr, EndpointLocType locType, uint32_t* port)
+{
+    (void)self;
+    (void)rank;
+    (void)addr;
+    (void)locType;
+    *port = 10000U;
+    return HCCL_SUCCESS;
+}
+
+// 只有一端是HOST的链路，按混合端点跳过
+TEST_F(ClusterMonitorTest, Ut_GetSocketDescFromRankInfo_When_MixedLocTypeLink_Expect_NotFound)
+{
+    auto ctx = CreateHcclCommForInsertTest();
+    ASSERT_NE(ctx.hcclCommPtr, nullptr);
+    HcclComm comm = static_cast<HcclComm>(ctx.hcclCommPtr.get());
+
+    ClusterUIDType remoteUid;
+    int ret = memcpy_s(remoteUid.id, sizeof(remoteUid.id), "remoteInstance/0", sizeof("remoteInstance/0"));
+    EXPECT_EQ(ret, EOK);
+
+    MOCKER(HcclRankGraphGetLinks).stubs().will(invoke(HcclRankGraphGetLinksMixedLocStub));
+
+    SocketDesc socketDesc{};
+    HcclResult sockRet = g_monitor.GetSocketDescFromRankInfo(comm, 0, 0, remoteUid, socketDesc);
+    EXPECT_EQ(sockRet, HCCL_E_NOT_FOUND);
+
+    GlobalMockObject::verify();
+}
+
+// host dpu：双端HOST端点链路纳入心跳，端口按locType走rank表hostPort查询，IP小方为server
+TEST_F(ClusterMonitorTest, Ut_GetSocketDescFromRankInfo_When_HostDpuLink_Expect_ServerByIp)
+{
+    auto ctx = CreateHcclCommForInsertTest();
+    ASSERT_NE(ctx.hcclCommPtr, nullptr);
+    HcclComm comm = static_cast<HcclComm>(ctx.hcclCommPtr.get());
+
+    ClusterUIDType remoteUid;
+    int ret = memcpy_s(remoteUid.id, sizeof(remoteUid.id), "remoteInstance/0", sizeof("remoteInstance/0"));
+    EXPECT_EQ(ret, EOK);
+
+    MOCKER(HcclRankGraphGetLinks).stubs().will(invoke(HcclRankGraphGetLinksHostHostDiffIpStub));
+    MOCKER_CPP(&hccl::MyRank::GetListenPortByLocType).stubs().will(invoke(StubGetListenPortByLocType));
+
+    SocketDesc socketDesc{};
+    HcclResult sockRet = g_monitor.GetSocketDescFromRankInfo(comm, 0, 0, remoteUid, socketDesc);
+    EXPECT_EQ(sockRet, HCCL_SUCCESS);
+    EXPECT_EQ(socketDesc.role, HcommSocketRole::HCOMM_SOCKET_ROLE_SERVER);
+    EXPECT_EQ(socketDesc.listenPort, static_cast<uint16_t>(10000U));
+    EXPECT_EQ(socketDesc.localEndpoint.loc.locType, EndpointLocType::ENDPOINT_LOC_TYPE_HOST);
+    EXPECT_EQ(socketDesc.remoteEndpoint.loc.locType, EndpointLocType::ENDPOINT_LOC_TYPE_HOST);
+
+    GlobalMockObject::verify();
+}
+
+// host dpu非对称场景存在双端复用同一IP：IP相同下，取rankId较小方为server
+TEST_F(ClusterMonitorTest, Ut_GetSocketDescFromRankInfo_When_HostDpuLinkSameIp_Expect_ServerByRankId)
+{
+    auto ctx = CreateHcclCommForInsertTest();
+    ASSERT_NE(ctx.hcclCommPtr, nullptr);
+    HcclComm comm = static_cast<HcclComm>(ctx.hcclCommPtr.get());
+
+    uint32_t remoteRank = 2;
+
+    ClusterUIDType remoteUid;
+    int ret = memcpy_s(remoteUid.id, sizeof(remoteUid.id), "remoteInstance/2", sizeof("remoteInstance/2"));
+    EXPECT_EQ(ret, EOK);
+
+    MOCKER(HcclRankGraphGetLinks).stubs().will(invoke(HcclRankGraphGetLinksHostHostSameIpStub));
+    MOCKER_CPP(&hccl::MyRank::GetListenPortByLocType).stubs().will(invoke(StubGetListenPortByLocType));
+
+    SocketDesc socketDesc{};
+    HcclResult sockRet = g_monitor.GetSocketDescFromRankInfo(comm, remoteRank, 0, remoteUid, socketDesc);
+    EXPECT_EQ(sockRet, HCCL_SUCCESS);
+    EXPECT_EQ(socketDesc.role, HcommSocketRole::HCOMM_SOCKET_ROLE_SERVER);
+    EXPECT_EQ(socketDesc.listenPort, static_cast<uint16_t>(10000U));
+
+    GlobalMockObject::verify();
+}
+
+// 首次收到对端OK心跳帧：清零丢失计数并置firstFrameRecved，后续帧只清零计数不重复标记
+TEST_F(ClusterMonitorTest, Ut_ParseFrame_When_FirstOkFrame_Expect_FirstFrameRecvedAndLostNumReset)
+{
+    std::string localInstId = "parse-frame-local";
+    std::string remoteInstId = "parse-frame-remote";
+    ClusterUIDType localUid = g_monitor.FormatUID(ClusterUIDCxt(localInstId, 0));
+    ClusterUIDType remoteUid = g_monitor.FormatUID(ClusterUIDCxt(remoteInstId, 1));
+    g_monitor.myRankUID_ = localUid;
+
+    // 预置心跳链路引用：丢失计数5、表明从未收到过首帧
+    g_monitor.uid2SocketRefMap_[remoteUid].lostNum = 5;
+
+    ClusterUIDType crimer = localUid;
+    ClusterUIDType informer = remoteUid;
+    ClusterMonitorStatus okStatus = ClusterMonitorStatus::CLUSTER_MONITOR_OK;
+    ClusterMonitorFrame frame(remoteUid, localUid, crimer, informer, okStatus);
+
+    HcclResult ret = g_monitor.ParseFrame(frame, remoteUid);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(g_monitor.uid2SocketRefMap_[remoteUid].lostNum, 0U);
+    EXPECT_TRUE(g_monitor.uid2SocketRefMap_[remoteUid].firstFrameRecved);
+
+    // 第二帧只重置丢失计数
+    g_monitor.uid2SocketRefMap_[remoteUid].lostNum = 3;
+    ret = g_monitor.ParseFrame(frame, remoteUid);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_EQ(g_monitor.uid2SocketRefMap_[remoteUid].lostNum, 0U);
+    EXPECT_TRUE(g_monitor.uid2SocketRefMap_[remoteUid].firstFrameRecved);
+
+    g_monitor.uid2SocketRefMap_.erase(remoteUid);
+}

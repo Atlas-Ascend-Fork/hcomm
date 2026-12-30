@@ -144,6 +144,9 @@ void NdaTaskException::ReportNdaError(
     const Hccl::TaskInfo& task, const Hccl::ErrorMessageReport& errMsg, const rtExceptionInfo_t* exceptionInfo,
     const std::string& stageErrInfo, TaskExceptionHost& host)
 {
+    // 先取 ClusterMonitor 记录的异常事件（心跳 LOST/STUCK 等）并打印 ERROR 日志
+    std::string clusterMonitorErrMsg = PrintClusterMonitorErr(exceptionInfo, stageErrInfo);
+
     // 超时用 EI0002，其余 RoCE 异常用 EI0018 并改文案
     if (errMsg.taskType == Hccl::TaskParamType::TASK_NOTIFY_WAIT) {
         if (host.ShouldReportError()) {
@@ -153,8 +156,8 @@ void NdaTaskException::ReportNdaError(
                 std::vector<std::string>(
                     {"remote_rankid", "base_information", "task_information", "group_rank_content"}),
                 std::vector<std::string>(
-                    {std::to_string(task.remoteRank_), task.GetIndopBaseInfo().c_str(), task.GetParaInfo().c_str(),
-                     ""}));
+                    {std::to_string(task.remoteRank_), task.GetIndopBaseInfo().c_str(),
+                     (task.GetParaInfo() + clusterMonitorErrMsg).c_str(), ""}));
         } else {
             HCCL_WARNING(
                 "[NdaTaskException] EI0002 already reported on device[%u], skip duplicate.", exceptionInfo->deviceid);

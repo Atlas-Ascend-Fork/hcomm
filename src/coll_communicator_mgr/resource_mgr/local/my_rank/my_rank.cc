@@ -462,6 +462,18 @@ HcclResult MyRank::GetDevicePortByAddr(uint32_t rank, const Hccl::IpAddress& add
     return HCCL_SUCCESS;
 }
 
+HcclResult
+MyRank::GetListenPortByLocType(uint32_t rank, const Hccl::IpAddress& addr, EndpointLocType locType, uint32_t* port)
+{
+    CHK_PTR_NULL(port);
+    // HOST端点查rank表hostPort
+    if (locType == EndpointLocType::ENDPOINT_LOC_TYPE_HOST) {
+        return GetDevicePortInternal(rank, port, locType);
+    }
+    // device端点查(rank, IP)两级表
+    return GetDevicePortByAddr(rank, addr, port);
+}
+
 HcclResult MyRank::GetListenPortByAddr(
     uint32_t rank, const Hccl::IpAddress& addr, EndpointLocType locType, CommEngine engine, uint32_t* port)
 {

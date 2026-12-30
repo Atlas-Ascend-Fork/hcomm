@@ -74,11 +74,11 @@ std::vector<std::string> AicpuGetErrStatusVec(s32 deviceLogicID)
     return std::vector<std::string>();
 }
 
-std::string AicpuGetAndPrintClusterMonitorErr(const rtExceptionInfo* exceptionInfo)
+std::string PrintClusterMonitorErr(const rtExceptionInfo_t* exceptionInfo, const std::string& stageErrInfo)
 {
     auto errStatusVec = AicpuGetErrStatusVec(exceptionInfo->deviceid);
     std::string errMsg = "";
-    int errSize = errStatusVec.size();
+    int errSize = static_cast<int>(errStatusVec.size());
     if (errSize > 0) {
         int maxListSize = 3; // 放入errMsg中的异常事件最多只有3个
         if (errSize <= maxListSize) {
@@ -89,15 +89,20 @@ std::string AicpuGetAndPrintClusterMonitorErr(const rtExceptionInfo* exceptionIn
         }
 
         for (int i = 0; i < errSize; i++) {
-            HCCL_ERROR(
-                "[%s][%s][%s] %s", LOG_KEYWORDS_TASK_EXEC.c_str(), LOG_KEYWORDS_RUN_FAILED.c_str(),
-                LOG_KEYWORDS_AICPU.c_str(), errStatusVec[i].c_str());
+            HCCL_ERROR("%s %s", stageErrInfo.c_str(), errStatusVec[i].c_str());
             if (i < maxListSize) {
                 errMsg += ("\t" + errStatusVec[i] + "\n");
             }
         }
     }
     return errMsg;
+}
+
+std::string AicpuGetAndPrintClusterMonitorErr(const rtExceptionInfo* exceptionInfo)
+{
+    const std::string stageErrInfo
+        = "[" + LOG_KEYWORDS_TASK_EXEC + "][" + LOG_KEYWORDS_RUN_FAILED + "][" + LOG_KEYWORDS_AICPU + "]";
+    return PrintClusterMonitorErr(exceptionInfo, stageErrInfo);
 }
 
 TaskExceptionHost* TaskExceptionHost::GetInstance(s32 deviceLogicID)

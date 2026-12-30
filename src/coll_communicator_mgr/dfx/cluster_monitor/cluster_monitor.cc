@@ -143,10 +143,16 @@ HcclResult ClusterMonitor::GetSocketDescFromRankInfo(
             remoteRank, result);
         return HCCL_E_NOT_FOUND;
     }
-    // 如果没有查询到任何链接，不报错，不把该link加入needConnectRank，直接返回成功
-    if (linkNum == 0 || links[0].srcEndpointDesc.loc.locType == EndpointLocType::ENDPOINT_LOC_TYPE_HOST
-        || links[0].dstEndpointDesc.loc.locType == EndpointLocType::ENDPOINT_LOC_TYPE_HOST) {
+    // 如果没有查询到任何链接，打印info日志，不抛出错误。
+    if (linkNum == 0) {
         HCCL_INFO("[%s] no link between myRank[%u] and remoteRank[%u]", __func__, myRankId, remoteRank);
+        return HCCL_E_NOT_FOUND;
+    }
+    // 双端都是HOST端点的链路才纳入心跳监测机制，对应跨机场景。对于只有一端是HOST的场景跳过，不纳入心跳监测。
+    if (links[0].srcEndpointDesc.loc.locType != links[0].dstEndpointDesc.loc.locType) {
+        HCCL_INFO(
+            "[%s] skip cluster monitor for mixed locType link between myRank[%u] and remoteRank[%u]", __func__,
+            myRankId, remoteRank);
         return HCCL_E_NOT_FOUND;
     }
     // PCIE链路不做cluster_monitor功能
@@ -161,18 +167,20 @@ HcclResult ClusterMonitor::GetSocketDescFromRankInfo(
     Hccl::IpAddress remoteIpAddr{};
     CHK_RET(CommAddrToIpAddress(links[0].srcEndpointDesc.commAddr, localIpAddr));
     CHK_RET(CommAddrToIpAddress(links[0].dstEndpointDesc.commAddr, remoteIpAddr));
-    // 按 (rank, IP) 两级端口表查询对端监听端口，与建链路径使用同一端口数据源；未查到时不把该link加入needConnectRank
-    CHK_RET(myRank->GetDevicePortByAddr(remoteRank, remoteIpAddr, &rmtPort));
+    // host dpu链路（HOST端点）查rank表hostPort，device链路按 (rank, IP) 两级端口表查询，
+    EndpointLocType locType = links[0].srcEndpointDesc.loc.locType;
+    CHK_RET(myRank->GetListenPortByLocType(remoteRank, remoteIpAddr, locType, &rmtPort));
     if (rmtPort > hccl::MAX_VALUE_TCPPORT) {
         HCCL_ERROR(
             "[%s] Invalid port[%u] of Rank[%u], max valid port is %u", __func__, rmtPort, remoteRank,
             hccl::MAX_VALUE_TCPPORT);
         return HCCL_E_PARA;
     }
-    if (localIpAddr < remoteIpAddr) { // local地址比remote地址小时，local作为server监听端
-        // 查询localRankId对应的监听端口
+    // 角色判定与业务建链（QueryListenPort/SocketConfig构造函数）保持一致，即IP较小方为server；
+    // 对于host dpu非对称场景的双端可能复用同一IP，此时按rankId较小方为server。
+    if (localIpAddr < remoteIpAddr || (localIpAddr == remoteIpAddr && myRankId < remoteRank)) {
         uint32_t listenPort = 0;
-        CHK_RET(myRank->GetDevicePortByAddr(myRankId, localIpAddr, &listenPort));
+        CHK_RET(myRank->GetListenPortByLocType(myRankId, localIpAddr, locType, &listenPort));
         socketDesc.role = HcommSocketRole::HCOMM_SOCKET_ROLE_SERVER;
         if (listenPort > hccl::MAX_VALUE_TCPPORT) {
             HCCL_ERROR(
@@ -223,10 +231,11 @@ HcclResult ClusterMonitor::InsertClusterMonitorCtx(
     }
     ClusterMonitorSocketCtx ctx(socketDesc, newConn);
     needConnectRank.insert(std::make_pair(remoteUID, ctx));
+    EndpointLocType locType = socketDesc.localEndpoint.loc.locType;
     HCCL_INFO(
-        "[%s] InsertClusterMonitorCtx for myRankUID_[%s], remoteUID[%s], role[%s], localEndpoint[commAddr:%s], "
-        "remoteEndpoint[commAddr:%s], tag[%s], listenPort [%u], newConn[%d]",
-        __func__, GetUID(myRankUID_).c_str(), GetUID(remoteUID).c_str(),
+        "[%s] InsertClusterMonitorCtx for myRankUID_[%s], remoteUID[%s], netLayer[%u], locType[%d], role[%s], "
+        "localEndpoint[commAddr:%s], remoteEndpoint[commAddr:%s], tag[%s], listenPort [%u], newConn[%d]",
+        __func__, GetUID(myRankUID_).c_str(), GetUID(remoteUID).c_str(), netLayer, locType,
         (socketDesc.role == HcommSocketRole::HCOMM_SOCKET_ROLE_SERVER) ? "SERVER" : "CLIENT",
         hcomm::logger::CommAddrLogger::ToString(socketDesc.localEndpoint.commAddr).c_str(),
         hcomm::logger::CommAddrLogger::ToString(socketDesc.remoteEndpoint.commAddr).c_str(), socketDesc.tag,
@@ -598,6 +607,13 @@ HcclResult ClusterMonitor::ParseFrame(ClusterMonitorFrame& cmFrame, ClusterUIDTy
     // 能够收到进程卡住表示心跳是正常的
     if (cmFrame.status == ClusterMonitorStatus::CLUSTER_MONITOR_OK) {
         uid2SocketRefMap_[src].lostNum = 0;
+        // 首次收到对端心跳帧时打印一次，以此作为该条心跳链路双向连通的确认信号
+        if (!uid2SocketRefMap_[src].firstFrameRecved) {
+            uid2SocketRefMap_[src].firstFrameRecved = true;
+            HCCL_RUN_INFO(
+                "rank[%s] recv first heartbeat frame from rank[%s], heartbeat link is working.",
+                GetUID(myRankUID_).c_str(), GetUID(src).c_str());
+        }
     }
 
     // 只有心跳非正常时才需要打印TRACE

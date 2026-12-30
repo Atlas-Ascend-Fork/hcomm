@@ -15,6 +15,7 @@
 #include "exception_handler.h"
 #include "adapter_rts_common.h"
 #include "endpoint.h"
+#include "host_socket_handle_manager.h"
 #include "orion_adpt_utils.h"
 #include "base_comm_node_accessors.h"
 
@@ -258,15 +259,31 @@ HcclResult SocketProcess::BuildSocket(SocketDesc* socketDesc, const std::string&
     CHK_RET(CommAddrToIpAddress(socketDesc->localEndpoint.commAddr, ipaddr));
     if (socketDesc->role == HCOMM_SOCKET_ROLE_SERVER
         && serverSocketMap_.find(localListenPair) == serverSocketMap_.end()) {
-        Hccl::SocketHandle serverSocketHandle
-            = Hccl::SocketHandleManager::GetInstance().Get(devicePhyId_, localListenPair.first);
+        Hccl::NicType serverNicType = Hccl::NicType::DEVICE_NIC_TYPE;
+        Hccl::SocketHandle serverSocketHandle = nullptr;
+        if (localListenPair.first.GetType() == Hccl::PortDeploymentType::HOST_NET) {
+            serverSocketHandle = Hccl::HostSocketHandleManager::GetInstance().Get(devicePhyId_, ipaddr);
+            if (serverSocketHandle == nullptr) {
+                serverSocketHandle = Hccl::HostSocketHandleManager::GetInstance().Create(devicePhyId_, ipaddr);
+            }
+            serverNicType = Hccl::NicType::HOST_NIC_TYPE;
+        } else {
+            serverSocketHandle = Hccl::SocketHandleManager::GetInstance().Get(devicePhyId_, localListenPair.first);
+            if (serverSocketHandle == nullptr) {
+                serverSocketHandle
+                    = Hccl::SocketHandleManager::GetInstance().Create(devicePhyId_, localListenPair.first);
+            }
+        }
         if (serverSocketHandle == nullptr) {
-            serverSocketHandle = Hccl::SocketHandleManager::GetInstance().Create(devicePhyId_, localListenPair.first);
+            HCCL_ERROR(
+                "[SocketProcess][%s] get server socket handle failed, devicePhyId[%d], localPort[%s]", __func__,
+                devicePhyId_, localListenPair.first.Describe().c_str());
+            return HCCL_E_INTERNAL;
         }
         EXCEPTION_CATCH(
             serverSocketMap_[localListenPair] = std::make_unique<Hccl::Socket>(
                 serverSocketHandle, ipaddr, localListenPair.second, ipaddr, socketDesc->tag, Hccl::SocketRole::SERVER,
-                Hccl::NicType::DEVICE_NIC_TYPE),
+                serverNicType),
             return HCCL_E_PARA);
         HCCL_INFO("[%s] listen_socket_info[%s]", __func__, serverSocketMap_[localListenPair].get()->Describe().c_str());
         EXCEPTION_CATCH(serverSocketMap_[localListenPair].get()->Listen(), return HCCL_E_INTERNAL);

@@ -30,8 +30,6 @@ using namespace std;
 constexpr uint32_t TASK_CONTEXT_SIZE = 50;
 constexpr uint32_t TASK_CONTEXT_INFO_SIZE = LOG_TMPBUF_SIZE - 50;
 
-std::string AicpuGetAndPrintClusterMonitorErr(const rtExceptionInfo* exceptionInfo);
-
 HcclResult DpuTaskException::ProcessDpuException(const rtExceptionInfo_t* exceptionInfo, const TaskExceptionHost& host)
 {
     DpuExceptionRecord record;
@@ -159,6 +157,8 @@ HcclResult DpuTaskException::ReportDpuException(
         HcclResult findRet = Hccl::GlobalMirrorTasks::Instance().FindTaskInfo(
             exceptionInfo->deviceid, infoStreamId, infoTaskId, lastDpuTask);
         if (findRet != HCCL_SUCCESS || lastDpuTask == nullptr) {
+            // 找不到任务信息也要把心跳异常打印出来，作为异常上报的确认信号
+            (void)PrintClusterMonitorErr(exceptionInfo, "[TaskExec][RunFailed][DPU]");
             HCCL_ERROR(
                 "[DpuTaskException][%s] FindTaskInfo fail, deviceId[%u], streamId[%u], taskId[%u], opIndex[%u], "
                 "ret[%d], dpuErrCode[%u], commId[%s].",
@@ -171,6 +171,7 @@ HcclResult DpuTaskException::ReportDpuException(
     if (lastDpuTask != nullptr) {
         HandleDpuErrorReport(exceptionInfo, *lastDpuTask, dpuErrCode, commId, host);
     } else {
+        (void)PrintClusterMonitorErr(exceptionInfo, "[TaskExec][RunFailed][DPU]");
         HCCL_ERROR(
             "[DpuTaskException][%s] errorCode[%d], devId[%u], opIndex[%u], commId[%s] (task info not found in queue)",
             __func__, dpuErrCode, exceptionInfo->deviceid, record.opIndex, commId.c_str());
@@ -219,7 +220,7 @@ void DpuTaskException::HandleDpuErrorReport(
     HCCL_ERROR(
         "%sTask run failed, groupRank information is %s.", stageErrInfo.c_str(), GetGroupRankInfo(taskInfo).c_str());
     PrintDpuTaskContextInfo(exceptionInfo->deviceid, taskInfo, stageErrInfo);
-    std::string clusterMonitorErrMsg = AicpuGetAndPrintClusterMonitorErr(exceptionInfo);
+    std::string clusterMonitorErrMsg = PrintClusterMonitorErr(exceptionInfo, stageErrInfo);
     if (host.ShouldReportError()) {
         std::string baseInfo = Hccl::StringFormat(
             "streamID(sqId):[%u], taskID(sqeId):[%u], taskType:[%s]", taskInfo.taskParam_.reportDfxId, taskInfo.taskId_,
