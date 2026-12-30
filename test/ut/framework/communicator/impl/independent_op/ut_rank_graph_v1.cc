@@ -714,6 +714,15 @@ TEST_F(RankGraphV1DirectTest, Ut_GetInstTopoTypeByNetLayer_When_310P3_L0_Expect_
     EXPECT_EQ(topoType, CommTopo::COMM_TOPO_310P);
 }
 
+TEST_F(RankGraphV1DirectTest, Ut_GetRanksInTopoInst_When_RankListMissing_Expect_Empty)
+{
+    RankGraphV1 rankGraph;
+    rankGraph.netLayer_.push_back(0);
+    rankGraph.netLayer_.push_back(1);
+    auto ranks = rankGraph.GetRanksInTopoInst(1, 0);
+    EXPECT_TRUE(ranks.empty());
+}
+
 TEST_F(RankGraphV1DirectTest, Ut_GetRankGraphInfo_When_InvalidType_Expect_ENotSupport)
 {
     RankGraphV1 rankGraph;

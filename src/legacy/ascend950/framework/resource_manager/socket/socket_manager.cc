@@ -257,15 +257,16 @@ void SocketManager::ServerInitAll(hccl::NewRankInfo& rankInfo)
         }
         std::vector<std::shared_ptr<hccl::PhyTopo::Link>> links = graph->GetEdges(localId);
         for (auto& link : links) {
-            if (link->GetSourceIFace()->GetPos() == AddrPosition::HOST) {
+            const auto sourceIFace = link->GetSourceIFace();
+            if (sourceIFace == nullptr || sourceIFace->GetPos() == AddrPosition::HOST) {
                 continue;
             }
             HCCL_DEBUG("[SocketManager::%s] find the device link %s", __func__, link->Describe().c_str());
             const std::set<LinkProtocol>& protocols = link->GetLinkProtocols();
             for (auto& protocol : protocols) {
-                PortDeploymentType deployType = AddrPos2PortDeploymentType(link->GetSourceIFace()->GetPos(), protocol);
+                PortDeploymentType deployType = AddrPos2PortDeploymentType(sourceIFace->GetPos(), protocol);
                 LinkProtoType protoType = LinkProtocol2LinkProtoType(protocol);
-                const std::set<std::string>& ports = link->GetSourceIFace()->GetPorts();
+                const std::set<std::string>& ports = sourceIFace->GetPorts();
                 for (auto& rankAddr : rankLevelInfo.rankAddrs) {
                     // topo查得网口使用则打开建链
                     std::set<std::string> intersectSet;

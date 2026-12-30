@@ -166,6 +166,7 @@ TEST_F(ChannelManagerTest, CheckNotifyOrQPMaxNum_Equal)
 TEST_F(ChannelManagerTest, CheckChannelParam_ValidHccs)
 {
     mgr.Init((aclrtBinHandle)0x1, 0, ManagerCallbacks{});
+    mgr.rankInfoList_.resize(3);
     HcclChannelDesc desc[2] = {};
     memset(desc, 0, sizeof(desc));
     desc[0].remoteRank = 1;
@@ -177,6 +178,34 @@ TEST_F(ChannelManagerTest, CheckChannelParam_ValidHccs)
 
     HcclResult ret = mgr.CheckChannelParam(COMM_ENGINE_CPU, desc, 2);
     EXPECT_EQ(ret, HCCL_SUCCESS);
+}
+
+TEST_F(ChannelManagerTest, CheckChannelParam_RemoteRankOutOfRange)
+{
+    mgr.Init((aclrtBinHandle)0x1, 0, ManagerCallbacks{});
+    mgr.rankInfoList_.resize(2);
+    HcclChannelDesc desc[1] = {};
+    memset(desc, 0, sizeof(desc));
+    desc[0].remoteRank = 2;
+    desc[0].channelProtocol = COMM_PROTOCOL_HCCS;
+    desc[0].notifyNum = 2;
+
+    HcclResult ret = mgr.CheckChannelParam(COMM_ENGINE_CPU, desc, 1);
+    EXPECT_EQ(ret, HCCL_E_PARA);
+}
+
+TEST_F(ChannelManagerTest, CheckChannelParam_EmptyRankInfoList)
+{
+    mgr.Init((aclrtBinHandle)0x1, 0, ManagerCallbacks{});
+    mgr.rankInfoList_.clear();
+    HcclChannelDesc desc[1] = {};
+    memset(desc, 0, sizeof(desc));
+    desc[0].remoteRank = 0;
+    desc[0].channelProtocol = COMM_PROTOCOL_HCCS;
+    desc[0].notifyNum = 2;
+
+    HcclResult ret = mgr.CheckChannelParam(COMM_ENGINE_CPU, desc, 1);
+    EXPECT_EQ(ret, HCCL_E_PARA);
 }
 
 TEST_F(ChannelManagerTest, CheckChannelParam_NotifyNumExceedMax)
@@ -195,6 +224,7 @@ TEST_F(ChannelManagerTest, CheckChannelParam_NotifyNumExceedMax)
 TEST_F(ChannelManagerTest, CheckChannelParam_SelfRank)
 {
     mgr.Init((aclrtBinHandle)0x1, 5, ManagerCallbacks{});
+    mgr.rankInfoList_.resize(6);
     HcclChannelDesc desc[1] = {};
     memset(desc, 0, sizeof(desc));
     desc[0].remoteRank = 5;
@@ -208,6 +238,7 @@ TEST_F(ChannelManagerTest, CheckChannelParam_SelfRank)
 TEST_F(ChannelManagerTest, CheckChannelParam_DuplicateDesc)
 {
     mgr.Init((aclrtBinHandle)0x1, 0, ManagerCallbacks{});
+    mgr.rankInfoList_.resize(2);
     HcclChannelDesc desc[2] = {};
     memset(desc, 0, sizeof(desc));
     desc[0].remoteRank = 1;
@@ -224,6 +255,7 @@ TEST_F(ChannelManagerTest, CheckChannelParam_DuplicateDesc)
 TEST_F(ChannelManagerTest, CheckChannelParam_UnsupportedProtocol)
 {
     mgr.Init((aclrtBinHandle)0x1, 0, ManagerCallbacks{});
+    mgr.rankInfoList_.resize(2);
     HcclChannelDesc desc[1] = {};
     memset(desc, 0, sizeof(desc));
     desc[0].remoteRank = 1;
@@ -237,6 +269,7 @@ TEST_F(ChannelManagerTest, CheckChannelParam_UnsupportedProtocol)
 TEST_F(ChannelManagerTest, CheckChannelParam_UnsupportedEngine)
 {
     mgr.Init((aclrtBinHandle)0x1, 0, ManagerCallbacks{});
+    mgr.rankInfoList_.resize(2);
     HcclChannelDesc desc[1] = {};
     memset(desc, 0, sizeof(desc));
     desc[0].remoteRank = 1;

@@ -601,6 +601,9 @@ std::vector<const RankInfo_t*> RankGraphV1::GetRanksInTopoInst(uint32_t netLayer
             }
         }
 
+        if (listIt == rankList_.end()) {
+            return ranks;
+        }
         for (uint32_t userRank : listIt->second) {
             for (const auto& rankInfo : rankGraph_) {
                 if (rankInfo.rankId == userRank) {

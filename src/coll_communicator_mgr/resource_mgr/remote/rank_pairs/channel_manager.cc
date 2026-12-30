@@ -80,6 +80,12 @@ ChannelManager::CheckChannelParam(CommEngine engine, const HcclChannelDesc* chan
         descSet.insert(channelDesc[descIdx]);
         // 检查RemoteRank有效性
         CHK_PRT_RET(
+            static_cast<size_t>(channelDesc[descIdx].remoteRank) >= rankInfoList_.size(),
+            HCCL_ERROR(
+                "[%s]Channeldesc[%u] invalid remoteRank[%u], rankInfoList size is [%zu].", __func__, descIdx,
+                channelDesc[descIdx].remoteRank, rankInfoList_.size()),
+            HCCL_E_PARA);
+        CHK_PRT_RET(
             channelDesc[descIdx].remoteRank == userRank_,
             HCCL_ERROR("[%s]Local rank found in channeldesc, userRank_ = %u.", __func__, userRank_), HCCL_E_PARA);
         // 检查是否有不支持协议

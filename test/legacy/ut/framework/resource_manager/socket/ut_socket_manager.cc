@@ -192,6 +192,43 @@ TEST_F(SocketManagerTest, Ut_ServerInitAll_Skip_Init_When_Env_Config)
     EXPECT_NO_THROW(SocketManager::ServerInitAll(rankInfo));
 }
 
+TEST_F(SocketManagerTest, Ut_ServerInitAll_When_LinkSourceIfaceNull_Expect_Skip)
+{
+    EnvHostNicConfig envConfig;
+    EnvHostNicConfig& fakeEnvConfig = envConfig;
+    fakeEnvConfig.hcclDeviceSocketPortRange = CfgField<std::vector<SocketPortRange>>{
+        "HCCL_NPU_SOCKET_PORT_RANGE", {{16666, 18888}}, [](const std::string& s) -> std::vector<SocketPortRange> {
+            return CastSocketPortRange(s, "HCCL_NPU_SOCKET_PORT_RANGE");
+        }};
+    fakeEnvConfig.hcclDeviceSocketPortRange.isParsed = true;
+    MOCKER_CPP(&EnvConfig::GetHostNicConfig).stubs().will(returnValue(fakeEnvConfig));
+
+    string topoFilePath{HCOMM_CODE_ROOT_DIR "/test/legacy/ut/framework/communicator/topo2pclos.json"};
+    MOCKER_CPP(&CommunicatorImpl::GetTopoFilePath).stubs().will(returnValue(topoFilePath));
+    MOCKER(HrtGetDevice).stubs().with(outBound(0)).will(returnValue(HcclResult::HCCL_SUCCESS));
+    RankGraphBuilder rankGraphBuilder;
+    unique_ptr<RankGraph> graph = rankGraphBuilder.Build(RankTable2pClos, topoFilePath, 0);
+    ASSERT_NE(nullptr, graph);
+    hccl::NewRankInfo rankInfo = rankGraphBuilder.GetRankTableInfo()->ranks[0];
+    ASSERT_FALSE(rankInfo.rankLevelInfos.empty());
+
+    auto phyGraph = hccl::PhyTopo::GetInstance()->GetTopoGraph(rankInfo.rankLevelInfos[0].netLayer);
+    ASSERT_NE(nullptr, phyGraph);
+
+    // 注入一条构造后未调用 SetSourceIface 的 link，覆盖 ServerInitAll 的空指针防护分支
+    hccl::PhyTopo::LinkAttributes attributes;
+    attributes.linktype = LinkType::PEER2PEER;
+    attributes.protocols = {LinkProtocol::HCCS};
+    constexpr Hccl::LocalId dstLocalId = 0xFFFFU;
+    auto noIfaceLink = std::make_shared<hccl::PhyTopo::Link>(nullptr, nullptr, attributes, TopoType::CLOS, 0);
+    phyGraph->AddEdge(static_cast<Hccl::NodeId>(rankInfo.localId), static_cast<Hccl::NodeId>(dstLocalId), noIfaceLink);
+
+    EXPECT_NO_THROW(SocketManager::ServerInitAll(rankInfo));
+
+    phyGraph->DeleteEdge(static_cast<Hccl::NodeId>(rankInfo.localId), static_cast<Hccl::NodeId>(dstLocalId));
+    hccl::PhyTopo::GetInstance()->Clear();
+}
+
 TEST_F(SocketManagerTest, test_BatchCreateSockets_with_SocketConfig)
 {
     SocketManager socketMgr(localRank, devicePhyId, devicePhyId, "tmp");

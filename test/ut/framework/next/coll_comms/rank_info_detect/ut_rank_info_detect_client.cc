@@ -377,6 +377,31 @@ HcclResult BuildHostRdmaTopo(hccl::PhyTopoBuilder* builder, const std::string& t
     return HCCL_SUCCESS;
 }
 
+HcclResult BuildHostRdmaTopoWithNullSourceIface(hccl::PhyTopoBuilder* builder, const std::string& topoPath)
+{
+    (void)builder;
+    (void)topoPath;
+    hccl::PhyTopo::GetInstance()->Clear();
+    HcclResult ret = hccl::PhyTopoBuilder::GetInstance().RecoverBuild(test::MakeHostRdmaTopo());
+    if (ret != HCCL_SUCCESS) {
+        return ret;
+    }
+    auto graph = hccl::PhyTopo::GetInstance()->GetTopoGraph(1);
+    if (graph == nullptr) {
+        return HCCL_E_INTERNAL;
+    }
+
+    // 注入一条构造后未调用 SetSourceIface 的 link，覆盖 HostListenPortDetect 的空指针防护分支
+    hccl::PhyTopo::LinkAttributes attributes;
+    attributes.linktype = Hccl::LinkType::PEER2PEER;
+    attributes.protocols = {Hccl::LinkProtocol::HCCS};
+    constexpr Hccl::LocalId dstLocalId = 0xFFFFU;
+    auto noSourceIfaceLink
+        = std::make_shared<hccl::PhyTopo::Link>(nullptr, nullptr, attributes, Hccl::TopoType::CLOS, 0);
+    graph->AddEdge(static_cast<Hccl::NodeId>(0), static_cast<Hccl::NodeId>(dstLocalId), noSourceIfaceLink);
+    return HCCL_SUCCESS;
+}
+
 EnvHostNicConfig BuildHostPortRangeConfig()
 {
     EnvHostNicConfig fakeConfig;
@@ -1819,6 +1844,22 @@ TEST_F(RankInfoDetectClientTest, Ut_HostListenPortDetect_NoHostLink_Expect_HostP
     // Then: hostPort should remain at default since no HOST RDMA link found
     EXPECT_EQ(rankInfo.hostPort, hccl::DEFAULT_VALUE_TCPPORT);
     hccl::PhyTopo::GetInstance()->Clear(); // 清理上一次测试的拓扑状态
+}
+
+TEST_F(RankInfoDetectClientTest, Ut_HostListenPortDetect_LinkSourceIfaceNull_Expect_Skip)
+{
+    // Given: netLayer=1 graph contains a link without source iface
+    hccl::NewRankInfo rankInfo = BuildHostRdmaRankInfo();
+    rankInfo.rankLevelInfos[0].netLayer = 1;
+
+    MOCKER(HrtGetDevice).stubs().with(outBound(0)).will(returnValue(HcclResult::HCCL_SUCCESS));
+
+    MockTopoPathAndBuild(BuildHostRdmaTopoWithNullSourceIface);
+
+    // When & Then: null source iface is skipped and HostListenPortDetect returns without crash
+    EXPECT_EQ(rankInfoDetectClient_->HostListenPortDetect(rankInfo), HCCL_SUCCESS);
+    EXPECT_EQ(rankInfo.hostPort, hccl::DEFAULT_VALUE_TCPPORT);
+    hccl::PhyTopo::GetInstance()->Clear();
 }
 
 TEST_F(RankInfoDetectClientTest, Ut_TearDown_HostSocketNull_Expect_EarlyReturn)

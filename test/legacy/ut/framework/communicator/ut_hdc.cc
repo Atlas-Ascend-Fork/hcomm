@@ -112,6 +112,18 @@ TEST_F(HdcTest, hccl_hdc_init_h2d)
     EXPECT_EQ(ret, HCCL_SUCCESS);
 }
 
+TEST_F(HdcTest, hccl_hdc_destroy_without_init)
+{
+    u32 devid = 0;
+    u32 flag = HCCL_HDC_TYPE_D2H;
+
+    MOCKER(halHostUnregister).expects(never());
+    EXPECT_NO_THROW({
+        HDCommunicate hdc(devid, flag, buffLen);
+        EXPECT_EQ(hdc.devMem.get(), nullptr);
+    });
+}
+
 TEST_F(HdcTest, hccl_hdc_lite_init_d2h)
 {
     u32 devid = 0;

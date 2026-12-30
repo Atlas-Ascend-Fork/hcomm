@@ -25,7 +25,7 @@ HDCommunicate::HDCommunicate(u32 deviceLogicId, u32 flag, u32 buffLen)
 HDCommunicate::~HDCommunicate()
 {
     HCCL_INFO("[~HDCommunicate]start hdc destroy");
-    if ((devMem->GetAddr() != 0) && supportDevMemReg) {
+    if ((devMem != nullptr) && (devMem->GetAddr() != 0) && supportDevMemReg) {
         (void)halHostUnregister(reinterpret_cast<void*>(devMem->GetAddr()), deviceLogicId);
     }
 }

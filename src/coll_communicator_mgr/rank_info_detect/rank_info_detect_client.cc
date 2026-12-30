@@ -892,7 +892,7 @@ HcclResult RankInfoDetectClient::HostListenPortDetect(hccl::NewRankInfo& rankInf
         }
         std::vector<std::shared_ptr<hccl::PhyTopo::Link>> links = graph->GetEdges(rankInfo.localId);
         for (auto& link : links) {
-            if (link->GetSourceIFace()->GetPos() != AddrPosition::HOST) {
+            if (link->GetSourceIFace() == nullptr || link->GetSourceIFace()->GetPos() != AddrPosition::HOST) {
                 continue;
             }
             const std::set<LinkProtocol>& protocols = link->GetLinkProtocols();
