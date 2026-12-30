@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id7 -->
+- Ascend 960DT系列产品：支持
+<!-- end id7 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -41,14 +44,22 @@ int32_t：接口成功返回0，其他失败。
 
 ## 约束说明
 
-<!-- npu="950" id6 -->
-针对Ascend 950PR&950DT系列产品，支持AI CPU侧、Host CPU侧调用，也支持在Device侧以Host CPU线程（[HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md)接口申请的`THREAD_TYPE_CPU`线程）调用。
+<!-- npu="960,950" id6 -->
+- 针对如下产品，支持AI CPU侧、Host CPU侧调用，也支持在Device侧以Host CPU线程（[HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md)接口申请的`THREAD_TYPE_CPU`线程）调用。
 
-- AI CPU侧调用时，通信引擎为AICPU_TS，支持通信协议UB_CTP、UBoE、UB_RTP。
-- Host CPU侧调用时，调用[HcommChannelCreate](../../../control_plane_api/basic_resource_mgmt/HcommChannelCreate.md)或[HcclChannelAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelAcquire.md)申请入参channel时，需传入`engine = COMM_ENGINE_CPU`，且`channelDesc.remoteEndpoint.protocol`需为`COMM_PROTOCOL_ROCE`或`COMM_PROTOCOL_UB_CTP`。
-- Host CPU侧调用时，`thread`参数无作用，可传入0。
-- Host CPU线程模式下，该接口将内存屏障任务提交至Host CPU线程的任务队列后立即返回，由Host侧按提交顺序执行，接口返回成功仅表示提交成功；入参`channel`须满足上述Host CPU侧调用时的通道约束。
-<!-- end id6 -->
+  <!-- npu="960" id8 -->
+  - Ascend 960DT系列产品
+  <!-- end id8 -->
+
+  <!-- npu="950" id9 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id9 -->
+
+  - AI CPU侧调用时，通信引擎为AICPU_TS，支持通信协议UB_CTP、UBoE、UB_RTP。
+  - Host CPU侧调用时，调用[HcommChannelCreate](../../../control_plane_api/basic_resource_mgmt/HcommChannelCreate.md)或[HcclChannelAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelAcquire.md)申请入参channel时，需传入`engine = COMM_ENGINE_CPU`，且`channelDesc.remoteEndpoint.protocol`需为`COMM_PROTOCOL_ROCE`或`COMM_PROTOCOL_UB_CTP`。
+  - Host CPU侧调用时，`thread`参数无作用，可传入0。
+  - Host CPU线程模式下，该接口将内存屏障任务提交至Host CPU线程的任务队列后立即返回，由Host侧按提交顺序执行，接口返回成功仅表示提交成功；入参`channel`须满足上述Host CPU侧调用时的通道约束。
+  <!-- end id6 -->
 
 - 同一个`ThreadHandle`不支持多线程并发访问。
 - 同一个`ChannelHandle`不支持多线程并发访问。
@@ -59,7 +70,7 @@ int32_t：接口成功返回0，其他失败。
 
 ```c
 // 申请通信线程资源
-CommEngine engine = CommEngine::COMM_ENGINE_AICPU_TS; // Ascend 950PR&950DT系列产品使用
+CommEngine engine = CommEngine::COMM_ENGINE_AICPU_TS; // Ascend 960DT系列产品和Ascend 950PR&950DT系列产品使用
 uint32_t threadNum = 1;
 uint32_t notifyNumPerThread = 1;
 ThreadHandle thread;

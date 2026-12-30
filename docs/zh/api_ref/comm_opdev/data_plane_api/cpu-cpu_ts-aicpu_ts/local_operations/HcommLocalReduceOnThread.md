@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id8 -->
+- Ascend 960DT系列产品：支持
+<!-- end id8 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -47,8 +50,17 @@ int32_t：接口成功返回0，其他失败。
 
 - dst、src内存需要为device内存。
 
-<!-- npu="950" id6 -->
-- 在Ascend 950PR&950DT系列产品上，仅支持AICPU_TS模式下、在Device侧调用该接口。
+<!-- npu="960,950" id6 -->
+- 在如下产品上，仅支持AICPU_TS模式下、在Device侧调用该接口。
+
+  <!-- npu="960" id9 -->
+  - Ascend 960DT系列产品
+  <!-- end id9 -->
+
+  <!-- npu="950" id10 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id10 -->
+
 <!-- end id6 -->
 
 - 同一个`ThreadHandle`不支持多线程并发访问。
@@ -80,8 +92,16 @@ uint64_t count = memSize / sizeof(float); // HCOMM_DATA_TYPE_FP32单元素大小
 HcommLocalReduceOnThread(thread, outputMem, inputMem, count, HCOMM_DATA_TYPE_FP32, HCOMM_REDUCE_SUM);
 ```
 
-<!-- npu="950" id7 -->
-在Ascend 950PR&950DT系列产品上，该函数需要编译到Device侧使用：
+<!-- npu="960,950" id7 -->
+- 在如下产品上，该函数需要编译到Device侧使用：
+
+  <!-- npu="960" id11 -->
+  - Ascend 960DT系列产品
+  <!-- end id11 -->
+
+  <!-- npu="950" id12 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id12 -->
 
 ```c
 HcclComm comm;
@@ -104,5 +124,4 @@ uint64_t sizeOfFP32 = 4;
 uint64_t count = len / sizeOfFP32;
 HcommLocalReduceOnThread(thread, dst, src, count, HCOMM_DATA_TYPE_FP32, HCOMM_REDUCE_SUM);
 ```
-
 <!-- end id7 -->

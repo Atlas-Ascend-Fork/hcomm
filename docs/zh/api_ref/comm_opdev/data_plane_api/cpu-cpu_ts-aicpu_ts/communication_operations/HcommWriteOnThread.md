@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id7 -->
+- Ascend 960DT系列产品：支持
+<!-- end id7 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -44,8 +47,17 @@ int32_t：接口成功返回0，其他失败。
 
 ## 约束说明
 
-<!-- npu="950" id6 -->
-- 针对Ascend 950PR&950DT系列产品，仅支持通信协议UB_CTP、UBoE、UB_RTP。
+<!-- npu="960,950" id6 -->
+- 针对如下产品，仅支持通信协议UB_CTP、UBoE、UB_RTP。
+
+  <!-- npu="960" id8 -->
+  - Ascend 960DT系列产品
+  <!-- end id8 -->
+
+  <!-- npu="950" id9 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id9 -->
+
 <!-- end id6 -->
 
 - 同一个`ThreadHandle`不支持多线程并发访问。
@@ -56,7 +68,7 @@ int32_t：接口成功返回0，其他失败。
 ```c
 // 申请通信线程资源
 CommEngine engine = CommEngine::COMM_ENGINE_CPU_TS; // Atlas A3系列产品使用
-// CommEngine engine = CommEngine::COMM_ENGINE_AICPU_TS; // Ascend 950PR&950DT系列产品使用
+// CommEngine engine = CommEngine::COMM_ENGINE_AICPU_TS; // Ascend 960DT系列产品和Ascend 950PR&950DT系列产品使用
 uint32_t threadNum = 1;
 uint32_t notifyNumPerThread = 1;
 ThreadHandle thread;

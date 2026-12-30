@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id7 -->
+- Ascend 960DT系列产品：支持
+<!-- end id7 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -43,10 +46,19 @@ int32_t：接口成功返回0，其他失败。
 
 ## 约束说明
 
-<!-- npu="950" id6 -->
-- 针对Ascend 950PR&950DT系列产品，本接口仅支持在Host CPU上调用，不支持在AI CPU侧调用。
-- 调用[HcommChannelCreate](../../../control_plane_api/basic_resource_mgmt/HcommChannelCreate.md)或[HcclChannelAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelAcquire.md)申请入参channel时，需传入`engine = COMM_ENGINE_CPU`，且`channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE`，并配置基于Hi1825芯片的SP561系列网卡或第三方网卡。
-<!-- end id6 -->
+<!-- npu="960,950" id6 -->
+- 针对如下产品，本接口仅支持在Host CPU上调用，不支持在AI CPU侧调用。
+
+  <!-- npu="960" id8 -->
+  - Ascend 960DT系列产品
+  <!-- end id8 -->
+
+  <!-- npu="950" id9 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id9 -->
+
+  - 调用[HcommChannelCreate](../../../control_plane_api/basic_resource_mgmt/HcommChannelCreate.md)或[HcclChannelAcquire](../../../control_plane_api/comms_domain_resource_mgmt/HcclChannelAcquire.md)申请入参channel时，需传入`engine = COMM_ENGINE_CPU`，且`channelDesc.remoteEndpoint.protocol = COMM_PROTOCOL_ROCE`，并配置基于Hi1825芯片的SP561系列网卡或第三方网卡。
+  <!-- end id6 -->
 - `[dst, dst + len)`必须落在本端已注册或获取的内存范围内，`[src, src + len)`必须落在对端已导入或获取的内存范围内。
 - 该接口返回成功仅表示读请求提交成功。如需确认读操作完成，请调用[HcommChannelFence](HcommChannelFence.md)等待通道上已提交的读操作完成。
 - 同一个`ChannelHandle`不支持多线程并发访问。

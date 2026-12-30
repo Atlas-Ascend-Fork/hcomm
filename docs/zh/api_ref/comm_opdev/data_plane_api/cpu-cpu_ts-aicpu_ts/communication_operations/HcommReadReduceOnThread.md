@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id9 -->
+- Ascend 960DT系列产品：支持
+<!-- end id9 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -42,8 +45,17 @@ int32_t HcommReadReduceOnThread(ThreadHandle thread, ChannelHandle channel, void
 
 ### dataType说明
 
-<!-- npu="950" id6 -->
-- 针对Ascend 950PR&950DT系列产品，支持的数据类型：int8、int16、int32、uint8、uint16、uint32、fp16、fp32、bfp16。
+<!-- npu="960,950" id6 -->
+- 针对如下产品，支持的数据类型：int8、int16、int32、uint8、uint16、uint32、fp16、fp32、bfp16。
+
+  <!-- npu="960" id10 -->
+  - Ascend 960DT系列产品
+  <!-- end id10 -->
+
+  <!-- npu="950" id11 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id11 -->
+
 <!-- end id6 -->
 <!-- npu="A3" id7 -->
 - 针对Atlas A3系列产品，支持数据类型：int8、int16、int32、float16、float32、bfp16。
@@ -66,7 +78,7 @@ int32_t：接口成功返回0，其他失败。
 ```c
 // 申请通信线程资源
 CommEngine engine = CommEngine::COMM_ENGINE_CPU_TS; // Atlas A3系列产品使用
-// CommEngine engine = CommEngine::COMM_ENGINE_AICPU_TS; // Ascend 950PR&950DT系列产品使用
+// CommEngine engine = CommEngine::COMM_ENGINE_AICPU_TS; // Ascend 960DT系列产品和Ascend 950PR&950DT系列产品使用
 uint32_t threadNum = 1;
 uint32_t notifyNumPerThread = 1;
 ThreadHandle thread;

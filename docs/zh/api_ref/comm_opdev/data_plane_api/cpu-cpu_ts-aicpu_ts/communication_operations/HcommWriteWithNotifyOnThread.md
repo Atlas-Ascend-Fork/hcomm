@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id7 -->
+- Ascend 960DT系列产品：支持
+<!-- end id7 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -47,8 +50,17 @@ int32_t：接口成功返回0，其他失败。
 
 - 该接口需要配合[HcommChannelNotifyWaitOnThread](HcommChannelNotifyWaitOnThread.md)使用。
 
-<!-- npu="950" id6 -->
-- 在Ascend 950PR&950DT系列产品上，仅支持AICPU_TS模式下、在Device侧调用该接口。
+<!-- npu="960,950" id6 -->
+- 在如下产品上，仅支持AICPU_TS模式下、在Device侧调用该接口。
+
+  <!-- npu="960" id8 -->
+  - Ascend 960DT系列产品
+  <!-- end id8 -->
+
+  <!-- npu="950" id9 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id9 -->
+
 <!-- end id6 -->
 
 - 同一个`ThreadHandle`不支持多线程并发访问。
@@ -83,7 +95,7 @@ uint64_t remoteBufferSize;
 HcclChannelGetHcclBuffer(comm, channel, &remoteBuffer, &remoteBufferSize);
 uint64_t len = std::min(localBufferSize, remoteBufferSize);
 
-// 针对Ascend 950PR&950DT系列产品，需要在Device侧调用以下接口
+// 针对Ascend 960DT系列产品和Ascend 950PR&950DT系列产品，需要在Device侧调用以下接口
 
 // 将本端内存的内容写到对端内存上并通知对端
 uint32_t rmtNotifyIdx = 0;

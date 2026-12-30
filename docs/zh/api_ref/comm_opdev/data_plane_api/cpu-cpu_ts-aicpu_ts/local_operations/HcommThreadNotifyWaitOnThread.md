@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id8 -->
+- Ascend 960DT系列产品：支持
+<!-- end id8 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -44,10 +47,19 @@ int32_t：接口成功返回0，其他失败。
 
 - 该接口需要配合[HcommThreadNotifyRecordOnThread](HcommThreadNotifyRecordOnThread.md)使用。
 
-<!-- npu="950" id6 -->
-- 在Ascend 950PR&950DT系列产品上，支持AICPU_TS模式下在Device侧调用，也支持以Host CPU线程（[HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md)接口申请的`THREAD_TYPE_CPU`线程）在Device侧调用。
-- Host CPU线程模式下，该接口将等待任务提交至Host CPU线程的任务队列后立即返回，由Host侧按提交顺序执行，接口返回成功仅表示提交成功。
-<!-- end id6 -->
+<!-- npu="960,950" id6 -->
+- 在如下产品上，支持AICPU_TS模式下在Device侧调用，也支持以Host CPU线程（[HcclThreadAcquireWithConfig](../../../control_plane_api/comms_domain_resource_mgmt/HcclThreadAcquireWithConfig.md)接口申请的`THREAD_TYPE_CPU`线程）在Device侧调用。
+
+  <!-- npu="960" id9 -->
+  - Ascend 960DT系列产品
+  <!-- end id9 -->
+
+  <!-- npu="950" id10 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id10 -->
+
+  - Host CPU线程模式下，该接口将等待任务提交至Host CPU线程的任务队列后立即返回，由Host侧按提交顺序执行，接口返回成功仅表示提交成功。
+  <!-- end id6 -->
 
 - 同一个`ThreadHandle`不支持多线程并发访问。
 
@@ -71,8 +83,16 @@ uint32_t timeout = 1;
 HcommThreadNotifyWaitOnThread(threads[1], notifyIdx, timeout);
 ```
 
-<!-- npu="950" id7 -->
-在Ascend 950PR&950DT系列产品上，该函数需要编译到Device侧使用：
+<!-- npu="960,950" id7 -->
+- 在如下产品上，该函数需要编译到Device侧使用：
+
+  <!-- npu="960" id11 -->
+  - Ascend 960DT系列产品
+  <!-- end id11 -->
+
+  <!-- npu="950" id12 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id12 -->
 
 ```c
 HcclComm comm;
