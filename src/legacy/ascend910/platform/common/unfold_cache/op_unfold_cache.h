@@ -40,13 +40,15 @@ public:
 
     HcclResult ClearEntryForAlltoallv(); // 清理与alltoallv类算子相关的cache entry
 
-    // 设置当前算子的图归属 (cache miss产生新entry时由AddEntry记录; eager算子传0)
-    // 注意: OpUnfoldCache按通信域一对一创建, 同通信域算子串行执行, 无需加锁
+    // 设置当前算子的图归属: cache miss产生新entry时由AddEntry记录; capture期cache hit时由调用方re-own为当前图的modelId
+    // 注意: eager算子传0; OpUnfoldCache按通信域一对一创建, 同通信域算子串行执行, 无需加锁
     void SetCurCaptureModelId(const uint64_t modelId) { curCaptureModelId_ = modelId; }
 
-    // aclgraph图销毁时清理该图capture期产生的cache entry (按entry记录的图归属modelId精确匹配)
-    // 注意: capture期的SQE内容在图构建时被打散进图中, 图销毁后SQE绑定的流/任务上下文随之失效;
-    //      若不清理, 下一张图构建时会按相同key命中并复用已销毁图缓存的SQE内容, 导致不可预期的错误
+    // aclgraph图销毁时清理归属为该图的capture cache entry (按entry当前记录的图归属modelId精确匹配)
+    // 注意: entry归属在capture期创建(miss)时记录, 并在capture期命中(hit)时re-own为最后命中它的图;
+    //      图销毁后该图构建期产生的SQE上下文失效, 需要清理;
+    //      entry被多图共享时归属最后命中它的图: 创建图销毁不影响仍在共享该entry的存活图, 归属图销毁时entry被清理,
+    //      存活图再次capture相同key会miss重展开 (仅性能开销, 不构成正确性问题)
     HcclResult ClearEntryForCapture(const uint64_t modelId);
 
     // 只会在DEBUG_LEVEL下打印SQE内容 (通过比较打印算子正常展开的SQE与缓存的SQE, 判断刷新后的SQE是否正确)

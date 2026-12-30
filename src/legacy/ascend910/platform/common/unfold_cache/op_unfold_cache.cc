@@ -172,7 +172,7 @@ HcclResult OpUnfoldCache::ClearEntryForAlltoallv()
 
 HcclResult OpUnfoldCache::ClearEntryForCapture(const uint64_t modelId)
 {
-    // 清理指定图(modelId)capture期(aclgraph图构建)产生的cache entry
+    // 清理归属为指定图(modelId)的capture cache entry
     // 注意: isCapture为key的组成字段, eager(非capture)产生的entry不受影响;
     //      entry的图归属在capture期创建/命中时记录, 只清理归属为当前销毁图的entry, 不影响其他存活图
     for (CacheHashMap::iterator iter = cacheHashMap_.begin(); iter != cacheHashMap_.end();) {

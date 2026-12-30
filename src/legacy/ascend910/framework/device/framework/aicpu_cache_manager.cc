@@ -305,7 +305,8 @@ HcclResult AicpuCacheManager::ClearOpUnfoldCacheEntry(
 
 HcclResult AicpuCacheManager::ClearCaptureOpUnfoldCache(const uint64_t modelId)
 {
-    // aclgraph图销毁时, 清理该图capture期产生的cache entry (按entry记录的图归属精确匹配)
+    // aclgraph图销毁时, 清理归属为该图的capture cache entry
+    // (按entry当前记录的图归属精确匹配; 归属在capture期创建或命中时记录)
     // 注意: 该接口在aicpu侧(KFC清理RPC)被调用, 不依赖op参数
     CHK_PTR_NULL(opUnfoldCachePtr_);
     CHK_RET(opUnfoldCachePtr_->ClearEntryForCapture(modelId));
