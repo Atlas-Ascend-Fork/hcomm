@@ -63,9 +63,9 @@ HcclResult HcclCommMemReg(HcclComm comm, const char* memTag, const CommMem* mem,
         std::string commId = hcclComm->GetIdentifier();
         HCCL_RUN_INFO("Entry-%s:comm[%s]", func, commId.c_str());
         hccl::CollComm* collComm = hcclComm->GetCollComm();
-        CHK_PTR_NULL(collComm);
+        CHK_PTR_NULL(collComm, func);
         auto myRank = collComm->GetMyRank();
-        CHK_PTR_NULL(myRank);
+        CHK_PTR_NULL(myRank, func);
         CommMems* commMem = myRank->GetCommMems();
         HcclResult ret = HCCL_SUCCESS;
         ret = commMem->CommRegMem(memTagStr, *mem, memHandle);

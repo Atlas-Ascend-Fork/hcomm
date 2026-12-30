@@ -196,8 +196,8 @@ HcclResult TransportHeterogRoce::Improbe(
     HcclEnvelopeSummary envelopInfo;
     bool envelopeExist = GetSavedEnvelope(envelopInfo);
 
-    auto probeSomething = [&]() -> HcclResult {
-        CHK_RET(GenerateRecvMessage(envelopInfo, msg, status));
+    auto probeSomething = [this, &envelopInfo, &msg, &status, &matched, func = __func__]() -> HcclResult {
+        CHK_RET(GenerateRecvMessage(envelopInfo, msg, status), func);
         matched = HCCL_IMPROBE_COMPLETED;
         return HCCL_SUCCESS;
     };

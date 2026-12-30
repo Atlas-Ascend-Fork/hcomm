@@ -151,15 +151,23 @@ const u64 HCCL_MODULE_ID = 5;
 
 #if T_DESC("公共代码宏", true)
 
+constexpr const char* HcclSelectFuncName(const char* defaultFunc) noexcept { return defaultFunc; }
+
+constexpr const char* HcclSelectFuncName(const char* defaultFunc, const char* customFunc) noexcept
+{
+    (void)defaultFunc;
+    return customFunc;
+}
+
 // 检查C++11的智能指针, 若为空, 则记录日志, 并返回错误
-#define CHK_SMART_PTR_NULL(smart_ptr)                                                                                 \
-    do {                                                                                                              \
-        if (UNLIKELY(!(smart_ptr))) {                                                                                 \
-            HCCL_ERROR(                                                                                               \
-                "[%s]errNo[0x%016llx] ptr [%s] is nullptr, return HCCL_E_PTR", __func__, HCCL_ERROR_CODE(HCCL_E_PTR), \
-                #smart_ptr);                                                                                          \
-            return HCCL_E_PTR;                                                                                        \
-        }                                                                                                             \
+#define CHK_SMART_PTR_NULL(smart_ptr, ...)                                                               \
+    do {                                                                                                 \
+        if (UNLIKELY(!(smart_ptr))) {                                                                    \
+            HCCL_ERROR(                                                                                  \
+                "[%s]errNo[0x%016llx] ptr [%s] is nullptr, return HCCL_E_PTR",                           \
+                ::HcclSelectFuncName(__func__, ##__VA_ARGS__), HCCL_ERROR_CODE(HCCL_E_PTR), #smart_ptr); \
+            return HCCL_E_PTR;                                                                           \
+        }                                                                                                \
     } while (0)
 
 // 检查C++11的智能指针, 若为空, 则记录日志, 并返回
@@ -172,14 +180,14 @@ const u64 HCCL_MODULE_ID = 5;
     } while (0)
 
 /* 检查指针, 若指针为NULL, 则记录日志, 并返回错误 */
-#define CHK_PTR_NULL(ptr)                                                                                            \
-    do {                                                                                                             \
-        if (UNLIKELY((ptr) == nullptr)) {                                                                            \
-            HCCL_ERROR(                                                                                              \
-                "[%s]errNo[0x%016llx]ptr [%s] is nullptr, return HCCL_E_PTR", __func__, HCCL_ERROR_CODE(HCCL_E_PTR), \
-                #ptr);                                                                                               \
-            return HCCL_E_PTR;                                                                                       \
-        }                                                                                                            \
+#define CHK_PTR_NULL(ptr, ...)                                                                     \
+    do {                                                                                           \
+        if (UNLIKELY((ptr) == nullptr)) {                                                          \
+            HCCL_ERROR(                                                                            \
+                "[%s]errNo[0x%016llx]ptr [%s] is nullptr, return HCCL_E_PTR",                      \
+                ::HcclSelectFuncName(__func__, ##__VA_ARGS__), HCCL_ERROR_CODE(HCCL_E_PTR), #ptr); \
+            return HCCL_E_PTR;                                                                     \
+        }                                                                                          \
     } while (0)
 
 /* 检查函数返回值, 记录指定日志, 并返回指定错误码 */
@@ -200,17 +208,17 @@ const u64 HCCL_MODULE_ID = 5;
     } while (0)
 
 /* 检查函数返回值, 并返回指定错误码 */
-#define CHK_RET(call)                                                             \
-    do {                                                                          \
-        HcclResult hcclRet = call;                                                \
-        if (UNLIKELY(hcclRet != HCCL_SUCCESS)) {                                  \
-            if (hcclRet == HCCL_E_AGAIN) {                                        \
-                HCCL_WARNING("[%s]call trace: hcclRet -> %d", __func__, hcclRet); \
-            } else {                                                              \
-                HCCL_ERROR("[%s]call trace: hcclRet -> %d", __func__, hcclRet);   \
-            }                                                                     \
-            return hcclRet;                                                       \
-        }                                                                         \
+#define CHK_RET(call, ...)                                                                                             \
+    do {                                                                                                               \
+        HcclResult hcclRet = call;                                                                                     \
+        if (UNLIKELY(hcclRet != HCCL_SUCCESS)) {                                                                       \
+            if (hcclRet == HCCL_E_AGAIN) {                                                                             \
+                HCCL_WARNING("[%s]call trace: hcclRet -> %d", ::HcclSelectFuncName(__func__, ##__VA_ARGS__), hcclRet); \
+            } else {                                                                                                   \
+                HCCL_ERROR("[%s]call trace: hcclRet -> %d", ::HcclSelectFuncName(__func__, ##__VA_ARGS__), hcclRet);   \
+            }                                                                                                          \
+            return hcclRet;                                                                                            \
+        }                                                                                                              \
     } while (0)
 
 /* 检查函数返回值，HCCL_E_UNAVAIL时给Warning, 并返回指定错误码 */
@@ -257,16 +265,16 @@ const u64 HCCL_MODULE_ID = 5;
     } while (0)
 
 /* 检查函数返回值, 打印错误码, 函数不返回 */
-#define CHK_PRT(call)                                                     \
-    do {                                                                  \
-        HcclResult ret = call;                                            \
-        if (UNLIKELY(ret != HCCL_SUCCESS)) {                              \
-            if (ret == HCCL_E_AGAIN) {                                    \
-                HCCL_WARNING("[%s]call trace: ret -> %d", __func__, ret); \
-            } else {                                                      \
-                HCCL_ERROR("[%s]call trace: ret -> %d", __func__, ret);   \
-            }                                                             \
-        }                                                                 \
+#define CHK_PRT(call, ...)                                                                                     \
+    do {                                                                                                       \
+        HcclResult ret = call;                                                                                 \
+        if (UNLIKELY(ret != HCCL_SUCCESS)) {                                                                   \
+            if (ret == HCCL_E_AGAIN) {                                                                         \
+                HCCL_WARNING("[%s]call trace: ret -> %d", ::HcclSelectFuncName(__func__, ##__VA_ARGS__), ret); \
+            } else {                                                                                           \
+                HCCL_ERROR("[%s]call trace: ret -> %d", ::HcclSelectFuncName(__func__, ##__VA_ARGS__), ret);   \
+            }                                                                                                  \
+        }                                                                                                      \
     } while (0)
 
 /* 检查函数返回值, 并返回HCCL_E_INTERNAL错误码 */
@@ -287,14 +295,14 @@ const u64 HCCL_MODULE_ID = 5;
         break;                                \
     }
 
-#define EXCEPTION_CATCH(expression, retExp)                                    \
-    do {                                                                       \
-        try {                                                                  \
-            expression;                                                        \
-        } catch (std::exception & e) {                                         \
-            HCCL_ERROR("[%s]Failed, exception caught:%s", __func__, e.what()); \
-            retExp;                                                            \
-        }                                                                      \
+#define EXCEPTION_CATCH(expression, retExp, ...)                                                                    \
+    do {                                                                                                            \
+        try {                                                                                                       \
+            expression;                                                                                             \
+        } catch (std::exception & e) {                                                                              \
+            HCCL_ERROR("[%s]Failed, exception caught:%s", ::HcclSelectFuncName(__func__, ##__VA_ARGS__), e.what()); \
+            retExp;                                                                                                 \
+        }                                                                                                           \
     } while (0)
 
 /* 若new失败, 则捕获异常返回 */

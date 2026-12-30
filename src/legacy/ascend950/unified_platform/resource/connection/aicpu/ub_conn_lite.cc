@@ -395,11 +395,11 @@ HcclResult UbConnLite::Read(
 
     CHK_RET(ProcessSlices(
         loc, rmt, maxReadSize,
-        [this, &cfg, &stream](
+        [this, &cfg, &stream, func = __func__](
             const RmaBufSliceLite& locSlice, const RmtRmaBufSliceLite& rmtSlice, SlicePosition slicePos) -> HcclResult {
             UdmaSqeWrite sqe{};
-            CHK_RET(FillOneSqeWrite(locSlice, rmtSlice, cfg, &sqe, UdmaSqOpcode::UDMA_OPC_READ, slicePos));
-            CHK_RET(ProcessOneWqe(&sqe, UdmaSqOpcode::UDMA_OPC_READ, stream));
+            CHK_RET(FillOneSqeWrite(locSlice, rmtSlice, cfg, &sqe, UdmaSqOpcode::UDMA_OPC_READ, slicePos), func);
+            CHK_RET(ProcessOneWqe(&sqe, UdmaSqOpcode::UDMA_OPC_READ, stream), func);
 
             // 按需更新wqe tasks
             UpdateWqeTasks(sqe);
@@ -419,12 +419,12 @@ HcclResult UbConnLite::ReadReduce(
 
     CHK_RET(ProcessSlices(
         loc, rmt, maxReadSize,
-        [this, &cfg, &stream, &reduceIn](
+        [this, &cfg, &stream, &reduceIn, func = __func__](
             const RmaBufSliceLite& locSlice, const RmtRmaBufSliceLite& rmtSlice, SlicePosition slicePos) -> HcclResult {
             UdmaSqeWrite sqe{};
-            CHK_RET(FillOneSqeWrite(locSlice, rmtSlice, cfg, &sqe, UdmaSqOpcode::UDMA_OPC_READ, slicePos));
-            CHK_RET(FillCommSqeReduceInfo(sqe.comm, reduceIn.reduceOp, reduceIn.dataType));
-            CHK_RET(ProcessOneWqe(&sqe, UdmaSqOpcode::UDMA_OPC_READ, stream));
+            CHK_RET(FillOneSqeWrite(locSlice, rmtSlice, cfg, &sqe, UdmaSqOpcode::UDMA_OPC_READ, slicePos), func);
+            CHK_RET(FillCommSqeReduceInfo(sqe.comm, reduceIn.reduceOp, reduceIn.dataType), func);
+            CHK_RET(ProcessOneWqe(&sqe, UdmaSqOpcode::UDMA_OPC_READ, stream), func);
 
             // 按需更新wqe tasks
             UpdateWqeTasks(sqe);
@@ -445,11 +445,11 @@ HcclResult UbConnLite::Write(
 
     CHK_RET(ProcessSlices(
         loc, rmt, maxWriteSize,
-        [this, &cfg, &stream](
+        [this, &cfg, &stream, func = __func__](
             const RmaBufSliceLite& locSlice, const RmtRmaBufSliceLite& rmtSlice, SlicePosition slicePos) -> HcclResult {
             UdmaSqeWrite sqe{};
-            CHK_RET(FillOneSqeWrite(locSlice, rmtSlice, cfg, &sqe, UdmaSqOpcode::UDMA_OPC_WRITE, slicePos));
-            CHK_RET(ProcessOneWqe(&sqe, UdmaSqOpcode::UDMA_OPC_WRITE, stream));
+            CHK_RET(FillOneSqeWrite(locSlice, rmtSlice, cfg, &sqe, UdmaSqOpcode::UDMA_OPC_WRITE, slicePos), func);
+            CHK_RET(ProcessOneWqe(&sqe, UdmaSqOpcode::UDMA_OPC_WRITE, stream), func);
 
             // 按需更新wqe tasks
             UpdateWqeTasks(sqe);
@@ -533,12 +533,12 @@ HcclResult UbConnLite::WriteReduce(
 
     CHK_RET(ProcessSlices(
         loc, rmt, maxWriteSize,
-        [this, &cfg, &stream, &dataType, &reduceOp](
+        [this, &cfg, &stream, &dataType, &reduceOp, func = __func__](
             const RmaBufSliceLite& locSlice, const RmtRmaBufSliceLite& rmtSlice, SlicePosition slicePos) -> HcclResult {
             UdmaSqeWrite sqe{};
-            CHK_RET(FillCommSqeReduceInfo(sqe.comm, reduceOp, dataType));
-            CHK_RET(FillOneSqeWrite(locSlice, rmtSlice, cfg, &sqe, UdmaSqOpcode::UDMA_OPC_WRITE, slicePos));
-            CHK_RET(ProcessOneWqe(&sqe, UdmaSqOpcode::UDMA_OPC_WRITE, stream));
+            CHK_RET(FillCommSqeReduceInfo(sqe.comm, reduceOp, dataType), func);
+            CHK_RET(FillOneSqeWrite(locSlice, rmtSlice, cfg, &sqe, UdmaSqOpcode::UDMA_OPC_WRITE, slicePos), func);
+            CHK_RET(ProcessOneWqe(&sqe, UdmaSqOpcode::UDMA_OPC_WRITE, stream), func);
 
             // 按需更新wqe tasks
             UpdateWqeTasks(sqe);
@@ -559,22 +559,24 @@ HcclResult UbConnLite::WriteWithNotify(
 
     CHK_RET(ProcessSlicesWithNotify(
         loc, rmt, maxWriteSize,
-        [this, &cfg, &stream](
+        [this, &cfg, &stream, func = __func__](
             const RmaBufSliceLite& locSlice, const RmtRmaBufSliceLite& rmtSlice, SlicePosition slicePos) -> HcclResult {
             UdmaSqeWrite sqe{};
-            CHK_RET(FillOneSqeWrite(locSlice, rmtSlice, cfg, &sqe, UdmaSqOpcode::UDMA_OPC_WRITE, slicePos));
-            CHK_RET(ProcessOneWqe(&sqe, UdmaSqOpcode::UDMA_OPC_WRITE, stream));
+            CHK_RET(FillOneSqeWrite(locSlice, rmtSlice, cfg, &sqe, UdmaSqOpcode::UDMA_OPC_WRITE, slicePos), func);
+            CHK_RET(ProcessOneWqe(&sqe, UdmaSqOpcode::UDMA_OPC_WRITE, stream), func);
 
             // 按需更新wqe tasks
             UpdateWqeTasks(sqe);
             return HCCL_SUCCESS;
         },
-        [this, &cfg, &stream, &notify, &notifyData](
+        [this, &cfg, &stream, &notify, &notifyData, func = __func__](
             const RmaBufSliceLite& locSlice, const RmtRmaBufSliceLite& rmtSlice, SlicePosition slicePos) -> HcclResult {
             UdmaSqeWriteWithNotify sqe{};
-            CHK_RET(FillOneWqeWithNotify(
-                locSlice, rmtSlice, cfg, &sqe, notify, notifyData, WRITE_WITH_NOTIFY_OPCODE, slicePos));
-            CHK_RET(ProcessOneWqeWithNotify(&sqe, WRITE_WITH_NOTIFY_OPCODE, stream));
+            CHK_RET(
+                FillOneWqeWithNotify(
+                    locSlice, rmtSlice, cfg, &sqe, notify, notifyData, WRITE_WITH_NOTIFY_OPCODE, slicePos),
+                func);
+            CHK_RET(ProcessOneWqeWithNotify(&sqe, WRITE_WITH_NOTIFY_OPCODE, stream), func);
 
             // 按需更新wqe tasks
             UpdateWqeTasks(sqe);
@@ -595,24 +597,26 @@ HcclResult UbConnLite::WriteReduceWithNotify(
 
     CHK_RET(ProcessSlicesWithNotify(
         loc, rmt, maxWriteSize,
-        [this, &cfg, &stream, &dataType, &reduceOp](
+        [this, &cfg, &stream, &dataType, &reduceOp, func = __func__](
             const RmaBufSliceLite& locSlice, const RmtRmaBufSliceLite& rmtSlice, SlicePosition slicePos) -> HcclResult {
             UdmaSqeWrite sqe{};
-            CHK_RET(FillCommSqeReduceInfo(sqe.comm, reduceOp, dataType));
-            CHK_RET(FillOneSqeWrite(locSlice, rmtSlice, cfg, &sqe, UdmaSqOpcode::UDMA_OPC_WRITE, slicePos));
-            CHK_RET(ProcessOneWqe(&sqe, UdmaSqOpcode::UDMA_OPC_WRITE, stream));
+            CHK_RET(FillCommSqeReduceInfo(sqe.comm, reduceOp, dataType), func);
+            CHK_RET(FillOneSqeWrite(locSlice, rmtSlice, cfg, &sqe, UdmaSqOpcode::UDMA_OPC_WRITE, slicePos), func);
+            CHK_RET(ProcessOneWqe(&sqe, UdmaSqOpcode::UDMA_OPC_WRITE, stream), func);
 
             // 按需更新wqe tasks
             UpdateWqeTasks(sqe);
             return HCCL_SUCCESS;
         },
-        [this, &cfg, &stream, &dataType, &reduceOp, &notify, &notifyData](
+        [this, &cfg, &stream, &dataType, &reduceOp, &notify, &notifyData, func = __func__](
             const RmaBufSliceLite& locSlice, const RmtRmaBufSliceLite& rmtSlice, SlicePosition slicePos) -> HcclResult {
             UdmaSqeWriteWithNotify sqe{};
-            CHK_RET(FillCommSqeReduceInfo(sqe.comm, reduceOp, dataType));
-            CHK_RET(FillOneWqeWithNotify(
-                locSlice, rmtSlice, cfg, &sqe, notify, notifyData, WRITE_WITH_NOTIFY_OPCODE, slicePos));
-            CHK_RET(ProcessOneWqeWithNotify(&sqe, WRITE_WITH_NOTIFY_OPCODE, stream));
+            CHK_RET(FillCommSqeReduceInfo(sqe.comm, reduceOp, dataType), func);
+            CHK_RET(
+                FillOneWqeWithNotify(
+                    locSlice, rmtSlice, cfg, &sqe, notify, notifyData, WRITE_WITH_NOTIFY_OPCODE, slicePos),
+                func);
+            CHK_RET(ProcessOneWqeWithNotify(&sqe, WRITE_WITH_NOTIFY_OPCODE, stream), func);
 
             // 按需更新wqe tasks
             UpdateWqeTasks(sqe);

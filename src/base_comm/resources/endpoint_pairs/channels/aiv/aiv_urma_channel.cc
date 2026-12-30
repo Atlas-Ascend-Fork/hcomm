@@ -515,14 +515,14 @@ HcclResult AivUrmaChannel::AcquireSharedUboeJetty(const UbConnBuildContext& ctx,
     Endpoint* endpoint = static_cast<Endpoint*>(endpointHandle_);
     uint32_t taTimeOutValue = 0;
     CHK_RET(hcomm::GetConfigMgr().GetRdmaConfig().GetTaRtpUboeTimeOut(taTimeOutValue));
-    auto uboeFactory
-        = [this, &ctx, taTimeOut = static_cast<u8>(taTimeOutValue)]() -> std::unique_ptr<Hccl::DevUbConnection> {
+    auto uboeFactory = [this, &ctx, taTimeOut = static_cast<u8>(taTimeOutValue),
+                        func = __func__]() -> std::unique_ptr<Hccl::DevUbConnection> {
         std::unique_ptr<Hccl::DevUbConnection> conn;
         EXCEPTION_CATCH(
             conn = std::make_unique<Hccl::DevUbUboeConnection>(
                 local_.rdmaHandle, localEid_, remoteEid_, Hccl::OpMode::OPBASE, true, Hccl::HrtUbJfcMode::USER_CTL,
                 ctx.locAddr, ctx.rmtAddr, ctx.qosPre, taTimeOut, COMM_ENGINE_AIV, ctx.sqDepth),
-            return nullptr);
+            return nullptr, func);
         conn->SetMaxReadSize(devBaseAttr_.maxReadSize);
         conn->SetMaxWriteSize(devBaseAttr_.maxWriteSize);
         return conn;

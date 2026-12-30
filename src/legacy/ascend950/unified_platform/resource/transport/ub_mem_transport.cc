@@ -1027,7 +1027,7 @@ HcclResult UbMemTransport::UpdateMemInfo(std::vector<LocalRmaBuffer*>& bufferVec
     BinaryStream sendStream;
     std::vector<std::unique_ptr<RemoteUbRmaBuffer>> rmtBufferTemp{};
     HcclResult ret = HCCL_SUCCESS;
-    TRY_CATCH_RETURN(ret = [&]() -> HcclResult {
+    TRY_CATCH_RETURN((ret = [this, &sendStream, &bufferVecTemp, &rmtBufferTemp, func = __func__]() -> HcclResult {
         BufferVecPack(sendStream, bufferVecTemp);
         sendStream.Dump(sendData);
         u32 sendSize = sendData.size();
@@ -1038,23 +1038,25 @@ HcclResult UbMemTransport::UpdateMemInfo(std::vector<LocalRmaBuffer*>& bufferVec
         HcclResult result = CheckSocketStatus("SendDataSize");
         CHK_PRT_RET(
             result != HCCL_SUCCESS, HCCL_ERROR("[UbMemTransport][UpdateMemInfo] failed to send dataSize."), result);
-        CHK_RET(RecvDataSize());
+        CHK_RET(RecvDataSize(), func);
         result = CheckSocketStatus("RecvDataSize");
         CHK_PRT_RET(
             result != HCCL_SUCCESS, HCCL_ERROR("[UbMemTransport][UpdateMemInfo] failed to receive dataSize."), result);
-        CHK_RET(SendExchangeData());
+        CHK_RET(SendExchangeData(), func);
         result = CheckSocketStatus("SendExchangeData");
         CHK_PRT_RET(result != HCCL_SUCCESS, HCCL_ERROR("[UbMemTransport][UpdateMemInfo] failed to send data."), result);
-        CHK_RET(RecvExchangeData());
+        CHK_RET(RecvExchangeData(), func);
         result = CheckSocketStatus("RecvExchangeData");
         CHK_PRT_RET(
             result != HCCL_SUCCESS, HCCL_ERROR("[UbMemTransport][UpdateMemInfo] failed to receive data."), result);
         BinaryStream recvStream(recvData);
-        CHK_RET(RmtBufferVecUnpackProc(
-            static_cast<u32>(commonLocRes.bufferVec.size() + bufferVecTemp.size()), recvStream, rmtBufferTemp,
-            UbRmtBufType::BUFFER, true));
+        CHK_RET(
+            RmtBufferVecUnpackProc(
+                static_cast<u32>(commonLocRes.bufferVec.size() + bufferVecTemp.size()), recvStream, rmtBufferTemp,
+                UbRmtBufType::BUFFER, true),
+            func);
         return HCCL_SUCCESS;
-    }());
+    }()));
     CHK_RET(ret);
     {
         std::lock_guard<std::mutex> lock(remoteMemsMutex_);

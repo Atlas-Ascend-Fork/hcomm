@@ -157,15 +157,23 @@ const u64 HCCL_MODULE_ID = 5;
 
 #if T_DESC("公共代码宏", true)
 
+constexpr const char* HcclSelectFuncName(const char* defaultFunc) noexcept { return defaultFunc; }
+
+constexpr const char* HcclSelectFuncName(const char* defaultFunc, const char* customFunc) noexcept
+{
+    (void)defaultFunc;
+    return customFunc;
+}
+
 // 检查C++11的智能指针, 若为空, 则记录日志, 并返回错误
-#define CHK_SMART_PTR_NULL(smart_ptr)                                                                                 \
-    do {                                                                                                              \
-        if (UNLIKELY(!(smart_ptr))) {                                                                                 \
-            HCCL_ERROR(                                                                                               \
-                "[%s]errNo[0x%016llx] ptr [%s] is nullptr, return HCCL_E_PTR", __func__, HCCL_ERROR_CODE(HCCL_E_PTR), \
-                #smart_ptr);                                                                                          \
-            return HCCL_E_PTR;                                                                                        \
-        }                                                                                                             \
+#define CHK_SMART_PTR_NULL(smart_ptr, ...)                                                                     \
+    do {                                                                                                       \
+        if (UNLIKELY(!(smart_ptr))) {                                                                          \
+            HCCL_ERROR(                                                                                        \
+                "[%s]errNo[0x%016llx] ptr [%s] is nullptr, return HCCL_E_PTR",                                 \
+                ::Hccl::HcclSelectFuncName(__func__, ##__VA_ARGS__), HCCL_ERROR_CODE(HCCL_E_PTR), #smart_ptr); \
+            return HCCL_E_PTR;                                                                                 \
+        }                                                                                                      \
     } while (0)
 
 /* 检查函数返回值, 记录指定日志, 并返回指定错误码 */
@@ -204,17 +212,19 @@ const u64 HCCL_MODULE_ID = 5;
     } while (0)
 
 /* 检查函数返回值, 并返回指定错误码 */
-#define CHK_RET(call)                                                             \
-    do {                                                                          \
-        HcclResult hcclRet = static_cast<HcclResult>(call);                       \
-        if (UNLIKELY(hcclRet != HcclResult::HCCL_SUCCESS)) {                      \
-            if (hcclRet == HcclResult::HCCL_E_AGAIN) {                            \
-                HCCL_WARNING("[%s]call trace: hcclRet -> %d", __func__, hcclRet); \
-            } else {                                                              \
-                HCCL_ERROR("[%s]call trace: hcclRet -> %d", __func__, hcclRet);   \
-            }                                                                     \
-            return hcclRet;                                                       \
-        }                                                                         \
+#define CHK_RET(call, ...)                                                                                          \
+    do {                                                                                                            \
+        HcclResult hcclRet = static_cast<HcclResult>(call);                                                         \
+        if (UNLIKELY(hcclRet != HcclResult::HCCL_SUCCESS)) {                                                        \
+            if (hcclRet == HcclResult::HCCL_E_AGAIN) {                                                              \
+                HCCL_WARNING(                                                                                       \
+                    "[%s]call trace: hcclRet -> %d", ::Hccl::HcclSelectFuncName(__func__, ##__VA_ARGS__), hcclRet); \
+            } else {                                                                                                \
+                HCCL_ERROR(                                                                                         \
+                    "[%s]call trace: hcclRet -> %d", ::Hccl::HcclSelectFuncName(__func__, ##__VA_ARGS__), hcclRet); \
+            }                                                                                                       \
+            return hcclRet;                                                                                         \
+        }                                                                                                           \
     } while (0)
 
 /* 检查result. 若错误, 则设置错误并break */
@@ -240,14 +250,14 @@ const u64 HCCL_MODULE_ID = 5;
     } while (0)
 
 /* 检查指针, 若指针为NULL, 则记录日志, 并返回错误 */
-#define CHK_PTR_NULL(ptr)                                                           \
-    do {                                                                            \
-        if (UNLIKELY((ptr) == nullptr)) {                                           \
-            HCCL_ERROR(                                                             \
-                "errNo[0x%016llx] ptr [%s] is NULL, return HcclResult::HCCL_E_PTR", \
-                HCCL_ERROR_CODE(HcclResult::HCCL_E_PTR), #ptr);                     \
-            return HcclResult::HCCL_E_PTR;                                          \
-        }                                                                           \
+#define CHK_PTR_NULL(ptr, ...)                                                                                       \
+    do {                                                                                                             \
+        if (UNLIKELY((ptr) == nullptr)) {                                                                            \
+            HCCL_ERROR(                                                                                              \
+                "[%s]errNo[0x%016llx] ptr [%s] is NULL, return HcclResult::HCCL_E_PTR",                              \
+                ::Hccl::HcclSelectFuncName(__func__, ##__VA_ARGS__), HCCL_ERROR_CODE(HcclResult::HCCL_E_PTR), #ptr); \
+            return HcclResult::HCCL_E_PTR;                                                                           \
+        }                                                                                                            \
     } while (0)
 
 /* 检查函数返回值, 返错时打印函数名及通信域标识 */
@@ -280,16 +290,16 @@ const u64 HCCL_MODULE_ID = 5;
     } while (0)
 
 /* 检查函数返回值, 打印错误码, 函数不返回 */
-#define CHK_PRT(call)                                                     \
-    do {                                                                  \
-        HcclResult ret = call;                                            \
-        if (UNLIKELY(ret != HCCL_SUCCESS)) {                              \
-            if (ret == HCCL_E_AGAIN) {                                    \
-                HCCL_WARNING("[%s]call trace: ret -> %d", __func__, ret); \
-            } else {                                                      \
-                HCCL_ERROR("[%s]call trace: ret -> %d", __func__, ret);   \
-            }                                                             \
-        }                                                                 \
+#define CHK_PRT(call, ...)                                                                                           \
+    do {                                                                                                             \
+        HcclResult ret = call;                                                                                       \
+        if (UNLIKELY(ret != HCCL_SUCCESS)) {                                                                         \
+            if (ret == HCCL_E_AGAIN) {                                                                               \
+                HCCL_WARNING("[%s]call trace: ret -> %d", ::Hccl::HcclSelectFuncName(__func__, ##__VA_ARGS__), ret); \
+            } else {                                                                                                 \
+                HCCL_ERROR("[%s]call trace: ret -> %d", ::Hccl::HcclSelectFuncName(__func__, ##__VA_ARGS__), ret);   \
+            }                                                                                                        \
+        }                                                                                                            \
     } while (0)
 
 /* 检查函数返回值, 并返回HCCL_E_INTERNAL错误码 */
@@ -302,24 +312,26 @@ const u64 HCCL_MODULE_ID = 5;
         }                                                                           \
     } while (0)
 
-#define EXCEPTION_CATCH(expression, retExp)                                            \
-    do {                                                                               \
-        try {                                                                          \
-            expression;                                                                \
-        } catch (Hccl::HcclException & e) {                                            \
-            HCCL_ERROR("[%s]Failed, exception caught:%s", __func__, e.what());         \
-            auto backTraces = e.GetBackTraceStrings();                                 \
-            std::for_each(backTraces.begin(), backTraces.end(), [](std::string item) { \
-                HCCL_ERROR(item.c_str());                                              \
-            });                                                                        \
-            retExp;                                                                    \
-        } catch (std::exception & e) {                                                 \
-            HCCL_ERROR("[%s]Failed, exception caught:%s", __func__, e.what());         \
-            retExp;                                                                    \
-        } catch (...) {                                                                \
-            HCCL_ERROR("exception caught others");                                     \
-            retExp;                                                                    \
-        }                                                                              \
+#define EXCEPTION_CATCH(expression, retExp, ...)                                                                   \
+    do {                                                                                                           \
+        try {                                                                                                      \
+            expression;                                                                                            \
+        } catch (Hccl::HcclException & e) {                                                                        \
+            HCCL_ERROR(                                                                                            \
+                "[%s]Failed, exception caught:%s", ::Hccl::HcclSelectFuncName(__func__, ##__VA_ARGS__), e.what()); \
+            auto backTraces = e.GetBackTraceStrings();                                                             \
+            std::for_each(backTraces.begin(), backTraces.end(), [](std::string item) {                             \
+                HCCL_ERROR(item.c_str());                                                                          \
+            });                                                                                                    \
+            retExp;                                                                                                \
+        } catch (std::exception & e) {                                                                             \
+            HCCL_ERROR(                                                                                            \
+                "[%s]Failed, exception caught:%s", ::Hccl::HcclSelectFuncName(__func__, ##__VA_ARGS__), e.what()); \
+            retExp;                                                                                                \
+        } catch (...) {                                                                                            \
+            HCCL_ERROR("exception caught others");                                                                 \
+            retExp;                                                                                                \
+        }                                                                                                          \
     } while (0)
 
 #endif

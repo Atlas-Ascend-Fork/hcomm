@@ -232,11 +232,11 @@ HcclResult HcclAllocComResourceByTiling(HcclComm comm, void* stream, void* Mc2Ti
     CHK_RET(hrtGetDeviceType(devType));
     HCCL_INFO("[%s]version ptr[%p] val[%u] devType[%u]", __func__, pVersion, *pVersion, devType);
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
-        CHK_RET(HcclAllocComResourceByTilingV2(hcclComm->GetCommunicatorV2(), stream, Mc2Tiling, commContext));
+        CHK_RET(HcclAllocComResourceByTilingV2(hcclComm->GetCommunicatorV2(), stream, Mc2Tiling, commContext), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     string commIdentifier = hcclComm->GetIdentifier();
@@ -358,11 +358,11 @@ HcclResult HcclCommResPrepare(HcclComm comm, char* opName, void* opArgs, void** 
     CHK_PTR_NULL(opName);
     CHK_PTR_NULL(opArgs);
     CHK_PTR_NULL(addr);
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
-        CHK_RET(HcclCommResPrepareV2(hcclComm->GetCommunicatorV2(), opName, opArgs, addr));
+        CHK_RET(HcclCommResPrepareV2(hcclComm->GetCommunicatorV2(), opName, opArgs, addr), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
     return HCCL_SUCCESS;
 }
 
@@ -394,11 +394,11 @@ HcclResult HcclGetRemoteIpcHcclBuf(HcclComm comm, uint64_t remoteRank, void** ad
     CHK_PTR_NULL(addr);
     CHK_PTR_NULL(size);
 
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
-        CHK_RET(HcclGetRemoteIpcHcclBuf(hcclComm->GetCommunicatorV2(), remoteRank, addr, size));
+        CHK_RET(HcclGetRemoteIpcHcclBuf(hcclComm->GetCommunicatorV2(), remoteRank, addr, size), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     void* opResCtx = nullptr;
     hcclComm->GetCommResource(opResCtx);

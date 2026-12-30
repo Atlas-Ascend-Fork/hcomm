@@ -20,6 +20,7 @@
 #define private public
 #define protected public
 #include "rank_info_detect_scalable.h"
+#include "rank_info_detect_service.h"
 #undef protected
 #undef private
 
@@ -302,4 +303,91 @@ TEST_F(RankInfoDetectScalableProviderTest, Ut_ReleaseServerResources_When_Server
     detect.serverListenSocket_->Listen();
     detect.ReleaseServerResources();
     EXPECT_TRUE(detect.serverListenSocket_ == nullptr);
+}
+
+namespace {
+HcclResult StubSetupScalableInvokeCallback(
+    RankInfoDetectService*, u32 groupSize, const RankInfoDetectService::MeshMergeCallback& cb)
+{
+    RankTableInfo rankTable{};
+    std::string failedList;
+    return cb(rankTable, failedList, groupSize, std::chrono::steady_clock::now());
+}
+
+void StubScalableServerWorkerThrow(RankInfoDetectScalable*, ErrContextPub)
+{
+    throw std::runtime_error("ut_scalable_worker_err");
+}
+
+HcclResult StubSetupServerListenOk(RankInfoDetectScalable*, IpAddress& hostIp, u32& hostPort)
+{
+    hostIp = IpAddress("127.0.0.1");
+    hostPort = 60123U;
+    return HCCL_SUCCESS;
+}
+
+HcclResult StubMeshSetupListenOk(ScalableRankInfoExchanger*, const IpAddress&, u32& meshPort, u32)
+{
+    meshPort = 60124U;
+    return HCCL_SUCCESS;
+}
+std::atomic<bool> g_scalableEraseCalled{false};
+void StubEraseFromRegistryNotify(RankInfoDetectScalable*) { g_scalableEraseCalled.store(true); }
+} // namespace
+
+TEST_F(RankInfoDetectScalableProviderTest, Ut_ScalableServerWorker_When_ExchangerNull_Expect_OuterFuncNameLog)
+{
+    auto detect = std::make_shared<RankInfoDetectScalable>(0, 0, 0);
+    detect->scalableInfo_ = MakeServerInfo(2U, 0U, 2U);
+    detect->scalableInfoReady_ = true;
+    detect->scalableExchanger_.reset();
+    detect->rootHandle_.listenPort = 60200U;
+    detect->serverListenSocket_ = std::make_shared<Socket>(
+        nullptr, IpAddress("127.0.0.1"), 60200U, IpAddress("127.0.0.1"), "server", SocketRole::SERVER,
+        NicType::HOST_NIC_TYPE, true);
+
+    MOCKER(HrtSetDevice).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&RankInfoDetectService::SetupScalable).stubs().will(invoke(StubSetupScalableInvokeCallback));
+    MOCKER_CPP(&RankInfoDetectScalable::EraseFromRegistry).stubs();
+    MOCKER_CPP(&RankInfoDetectScalable::ReleaseMeshResources).stubs();
+    MOCKER_CPP(&RankInfoDetectScalable::ReleaseServerResources).stubs();
+    MOCKER_CPP(&RankInfoDetectScalable::ReleaseListenResources).stubs();
+
+    testing::internal::CaptureStdout();
+    detect->ScalableServerWorker(ErrContextPub{});
+    std::string output = testing::internal::GetCapturedStdout();
+
+    EXPECT_NE(output.find("[ScalableServerWorker]errNo["), std::string::npos);
+    EXPECT_NE(output.find("ptr [scalableExchanger_] is nullptr"), std::string::npos);
+    EXPECT_EQ(output.find("operator()"), std::string::npos);
+}
+
+TEST_F(RankInfoDetectScalableProviderTest, Ut_SetupScalableRoot_When_WorkerThrows_Expect_OuterFuncNameLog)
+{
+    auto detect = std::make_shared<RankInfoDetectScalable>(0, 0, 0);
+    g_scalableEraseCalled.store(false);
+
+    MOCKER_CPP(&HccpPeerManager::Init).stubs();
+    MOCKER_CPP(&RankInfoDetectScalable::SetupServerListen).stubs().will(invoke(StubSetupServerListenOk));
+    MOCKER_CPP(&RankInfoDetectScalable::AddServerSocketWhiteList).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&ScalableRankInfoExchanger::SetupListen).stubs().will(invoke(StubMeshSetupListenOk));
+    MOCKER_CPP(&RankInfoDetectScalable::ScalableServerWorker).stubs().will(invoke(StubScalableServerWorkerThrow));
+    MOCKER_CPP(&RankInfoDetectScalable::CleanupWorkerOnFailure).stubs();
+    MOCKER_CPP(&RankInfoDetectScalable::EraseFromRegistry).stubs().will(invoke(StubEraseFromRegistryNotify));
+
+    testing::internal::CaptureStdout();
+    HcclScalableRootHandleV2 outHandle{};
+    HcclResult ret = detect->SetupScalableRoot(outHandle);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+
+    for (int i = 0; i < 200 && !g_scalableEraseCalled.load(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_TRUE(g_scalableEraseCalled.load());
+    std::string output = testing::internal::GetCapturedStdout();
+
+    EXPECT_NE(output.find("[SetupScalableRoot]Failed, exception caught:ut_scalable_worker_err"), std::string::npos);
+    EXPECT_EQ(output.find("operator()"), std::string::npos);
+    std::lock_guard<std::mutex> lock(GetScalableDetectRegistryMutex());
+    GetScalableDetectRegistry().Erase(outHandle.rootHandle.identifier);
 }

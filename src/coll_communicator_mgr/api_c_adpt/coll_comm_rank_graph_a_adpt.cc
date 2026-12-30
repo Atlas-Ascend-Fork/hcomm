@@ -73,8 +73,8 @@ HcclResult HcclRankGraphGetLinks(
             return HCCL_E_PARA;
         }
         RankGraph* rankGraph = nullptr;
-        CHK_RET(GetRankGraphFromComm(comm, &rankGraph));
-        CHK_RET(rankGraph->GetLinks(netLayer, srcRank, dstRank, links, linkNum));
+        CHK_RET(GetRankGraphFromComm(comm, &rankGraph), func);
+        CHK_RET(rankGraph->GetLinks(netLayer, srcRank, dstRank, links, linkNum), func);
         HCCL_INFO(
             "HcclRankGraphGetLinks success with netLayer[%u], srcRank[%u], dstRank[%u], output linkNum[%u]", netLayer,
             srcRank, dstRank, *linkNum);
@@ -101,13 +101,13 @@ HcclResult HcclRankGraphGetLayers(HcclComm comm, uint32_t** netLayers, uint32_t*
     CHK_PTR_NULL(netLayers);
     CHK_PTR_NULL(netLayerNum);
     HcclResult ret = HCCL_SUCCESS;
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         RankGraph* rankGraph = nullptr;
-        CHK_RET(GetRankGraphFromComm(comm, &rankGraph));
-        CHK_RET(rankGraph->GetNetLayers(netLayers, netLayerNum));
+        CHK_RET(GetRankGraphFromComm(comm, &rankGraph), func);
+        CHK_RET(rankGraph->GetNetLayers(netLayers, netLayerNum), func);
         HCCL_INFO("HcclRankGraphGetLayers success, netLayerNum [%u]", *netLayerNum);
         return HCCL_SUCCESS;
-    }());
+    }()));
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     ret = hcclComm->GetNetLayers(netLayers, netLayerNum);
     if (ret != HCCL_SUCCESS) {
@@ -124,13 +124,13 @@ HcclResult HcclRankGraphGetTopoTypeByLayer(HcclComm comm, uint32_t netLayer, Com
     CHK_PTR_NULL(comm);
     CHK_PTR_NULL(topoType);
     HcclResult ret = HCCL_SUCCESS;
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         RankGraph* rankGraph = nullptr;
-        CHK_RET(GetRankGraphFromComm(comm, &rankGraph));
-        CHK_RET(rankGraph->GetInstTopoTypeByNetLayer(netLayer, topoType));
+        CHK_RET(GetRankGraphFromComm(comm, &rankGraph), func);
+        CHK_RET(rankGraph->GetInstTopoTypeByNetLayer(netLayer, topoType), func);
         HCCL_INFO("HcclRankGraphGetTopoTypeByLayer success, topoType [%d]", *topoType);
         return HCCL_SUCCESS;
-    }());
+    }()));
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     ret = hcclComm->GetInstTopoTypeByNetLayer(netLayer, topoType);
     if (ret != HCCL_SUCCESS) {
@@ -147,13 +147,13 @@ HcclResult HcclRankGraphGetRankSizeByLayer(HcclComm comm, uint32_t netLayer, uin
     CHK_PTR_NULL(rankNum);
 
     HcclResult ret = HCCL_SUCCESS;
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         RankGraph* rankGraph = nullptr;
-        CHK_RET(GetRankGraphFromComm(comm, &rankGraph));
-        CHK_RET(rankGraph->GetInstSizeByNetLayer(netLayer, rankNum));
+        CHK_RET(GetRankGraphFromComm(comm, &rankGraph), func);
+        CHK_RET(rankGraph->GetInstSizeByNetLayer(netLayer, rankNum), func);
         HCCL_INFO("HcclRankGraphGetRankSizeByLayer success, rankNum [%u]", *rankNum);
         return HCCL_SUCCESS;
-    }());
+    }()));
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     ret = hcclComm->GetInstSizeByNetLayer(netLayer, rankNum);
     if (ret != HCCL_SUCCESS) {
@@ -170,13 +170,13 @@ HcclResult HcclRankGraphGetRanksByLayer(HcclComm comm, uint32_t netLayer, uint32
     CHK_PTR_NULL(rankNum);
     CHK_PTR_NULL(ranks);
     HcclResult ret = HCCL_SUCCESS;
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         RankGraph* rankGraph = nullptr;
-        CHK_RET(GetRankGraphFromComm(comm, &rankGraph));
-        CHK_RET(rankGraph->GetInstRanksByNetLayer(netLayer, ranks, rankNum));
+        CHK_RET(GetRankGraphFromComm(comm, &rankGraph), func);
+        CHK_RET(rankGraph->GetInstRanksByNetLayer(netLayer, ranks, rankNum), func);
         HCCL_INFO("HcclRankGraphGetRanksByLayer success, rankNum [%u]", *rankNum);
         return HCCL_SUCCESS;
-    }());
+    }()));
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     ret = hcclComm->GetInstRanksByNetLayer(netLayer, ranks, rankNum);
     if (ret != HCCL_SUCCESS) {
@@ -194,13 +194,13 @@ HcclRankGraphGetInstSizeListByLayer(HcclComm comm, uint32_t netLayer, uint32_t**
     CHK_PTR_NULL(instSizeList);
     CHK_PTR_NULL(listSize);
     HcclResult ret = HCCL_SUCCESS;
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         RankGraph* rankGraph = nullptr;
-        CHK_RET(GetRankGraphFromComm(comm, &rankGraph));
-        CHK_RET(rankGraph->GetInstSizeListByNetLayer(netLayer, instSizeList, listSize));
+        CHK_RET(GetRankGraphFromComm(comm, &rankGraph), func);
+        CHK_RET(rankGraph->GetInstSizeListByNetLayer(netLayer, instSizeList, listSize), func);
         HCCL_INFO("HcclRankGraphGetInstSizeListByLayer success, listSize [%u]", *listSize);
         return HCCL_SUCCESS;
-    }());
+    }()));
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     ret = hcclComm->GetInstSizeListByNetLayer(netLayer, instSizeList, listSize);
     if (ret != HCCL_SUCCESS) {
@@ -217,14 +217,14 @@ HcclRankGraphGetTopoInstsByLayer(HcclComm comm, uint32_t netLayer, uint32_t** to
     CHK_PTR_NULL(comm);
     CHK_PTR_NULL(topoInsts);
     CHK_PTR_NULL(topoInstNum);
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         RankGraph* rankGraph = nullptr;
-        CHK_RET(GetRankGraphFromComm(comm, &rankGraph));
+        CHK_RET(GetRankGraphFromComm(comm, &rankGraph), func);
         RankGraphV2* rankGraphV2 = static_cast<RankGraphV2*>(rankGraph);
-        CHK_RET(rankGraphV2->GetTopoInstsByLayer(netLayer, topoInsts, topoInstNum));
+        CHK_RET(rankGraphV2->GetTopoInstsByLayer(netLayer, topoInsts, topoInstNum), func);
         HCCL_INFO("HcclRankGraphGetTopoInstsByLayer success, topoInstNum [%u]", *topoInstNum);
         return HCCL_SUCCESS;
-    }());
+    }()));
 
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     HcclResult ret = hcclComm->GetTopoInstsByLayer(netLayer, topoInsts, topoInstNum);
@@ -236,14 +236,14 @@ HcclResult HcclRankGraphGetTopoType(HcclComm comm, uint32_t netLayer, uint32_t t
 {
     CHK_PTR_NULL(comm);
     CHK_PTR_NULL(topoType);
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         RankGraph* rankGraph = nullptr;
-        CHK_RET(GetRankGraphFromComm(comm, &rankGraph));
+        CHK_RET(GetRankGraphFromComm(comm, &rankGraph), func);
         RankGraphV2* rankGraphV2 = static_cast<RankGraphV2*>(rankGraph);
-        CHK_RET(rankGraphV2->GetTopoType(netLayer, topoInstId, topoType));
+        CHK_RET(rankGraphV2->GetTopoType(netLayer, topoInstId, topoType), func);
         HCCL_INFO("HcclRankGraphGetTopoType success, topoType [%d]", *topoType);
         return HCCL_SUCCESS;
-    }());
+    }()));
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     HcclResult ret = hcclComm->GetTopoType(netLayer, topoInstId, topoType);
     return ret;
@@ -255,14 +255,14 @@ HcclResult HcclRankGraphGetRanksByTopoInst(
     CHK_PTR_NULL(comm);
     CHK_PTR_NULL(ranks);
     CHK_PTR_NULL(rankNum);
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         RankGraph* rankGraph = nullptr;
-        CHK_RET(GetRankGraphFromComm(comm, &rankGraph));
+        CHK_RET(GetRankGraphFromComm(comm, &rankGraph), func);
         RankGraphV2* rankGraphV2 = static_cast<RankGraphV2*>(rankGraph);
-        CHK_RET(rankGraphV2->GetRanksByTopoInst(netLayer, topoInstId, ranks, rankNum));
+        CHK_RET(rankGraphV2->GetRanksByTopoInst(netLayer, topoInstId, ranks, rankNum), func);
         HCCL_INFO("HcclRankGraphGetRanksByTopoInst success, rankNum [%u]", *rankNum);
         return HCCL_SUCCESS;
-    }());
+    }()));
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     HcclResult ret = hcclComm->GetRanksByTopoInst(netLayer, topoInstId, ranks, rankNum);
     return ret;
@@ -272,14 +272,14 @@ HcclResult HcclRankGraphGetEndpointNum(HcclComm comm, uint32_t layer, uint32_t t
 {
     CHK_PTR_NULL(comm);
     CHK_PTR_NULL(num);
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         RankGraph* rankGraph = nullptr;
-        CHK_RET(GetRankGraphFromComm(comm, &rankGraph));
+        CHK_RET(GetRankGraphFromComm(comm, &rankGraph), func);
         RankGraphV2* rankGraphV2 = static_cast<RankGraphV2*>(rankGraph);
-        CHK_RET(rankGraphV2->GetEndpointNum(layer, topoInstId, num));
+        CHK_RET(rankGraphV2->GetEndpointNum(layer, topoInstId, num), func);
         HCCL_INFO("HcclRankGraphGetEndpointNum success, num [%u]", *num);
         return HCCL_SUCCESS;
-    }());
+    }()));
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     HcclResult ret = hcclComm->GetEndpointNum(layer, topoInstId, num);
     return ret;
@@ -291,14 +291,14 @@ HcclResult HcclRankGraphGetEndpointDesc(
     CHK_PTR_NULL(comm);
     CHK_PTR_NULL(descNum);
     CHK_PTR_NULL(endpointDesc);
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         RankGraph* rankGraph = nullptr;
-        CHK_RET(GetRankGraphFromComm(comm, &rankGraph));
+        CHK_RET(GetRankGraphFromComm(comm, &rankGraph), func);
         RankGraphV2* rankGraphV2 = static_cast<RankGraphV2*>(rankGraph);
-        CHK_RET(rankGraphV2->GetEndpointDesc(layer, topoInstId, descNum, endpointDesc));
+        CHK_RET(rankGraphV2->GetEndpointDesc(layer, topoInstId, descNum, endpointDesc), func);
         HCCL_INFO("HcclRankGraphGetEndpointDesc success");
         return HCCL_SUCCESS;
-    }());
+    }()));
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     HcclResult ret = hcclComm->GetEndpointDesc(layer, topoInstId, descNum, endpointDesc);
 
@@ -312,14 +312,14 @@ HcclResult HcclRankGraphGetEndpointInfo(
     CHK_PTR_NULL(comm);
     CHK_PTR_NULL(endpointDesc);
     CHK_PTR_NULL(info);
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         RankGraph* rankGraph = nullptr;
-        CHK_RET(GetRankGraphFromComm(comm, &rankGraph));
+        CHK_RET(GetRankGraphFromComm(comm, &rankGraph), func);
         RankGraphV2* rankGraphV2 = static_cast<RankGraphV2*>(rankGraph);
-        CHK_RET(rankGraphV2->GetEndpointInfo(rankId, endpointDesc, endpointAttr, infoLen, info));
+        CHK_RET(rankGraphV2->GetEndpointInfo(rankId, endpointDesc, endpointAttr, infoLen, info), func);
         HCCL_INFO("HcclRankGraphGetEndpointInfo success");
         return HCCL_SUCCESS;
-    }());
+    }()));
     RankGraph* rankGraph = nullptr;
     CHK_RET(GetRankGraphFromComm(comm, &rankGraph));
     HcclResult ret = rankGraph->GetEndpointInfo(rankId, endpointDesc, endpointAttr, infoLen, info);
@@ -351,12 +351,12 @@ HcclResult HcclGetRankSize(HcclComm comm, uint32_t* rankSize)
     // 入参合法性校验
     CHK_PTR_NULL(comm);
     CHK_PTR_NULL(rankSize);
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         RankGraph* rankGraph = nullptr;
-        CHK_RET(GetRankGraphFromComm(comm, &rankGraph));
-        CHK_RET(rankGraph->GetRankSize(rankSize));
+        CHK_RET(GetRankGraphFromComm(comm, &rankGraph), func);
+        CHK_RET(rankGraph->GetRankSize(rankSize), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     u32 tmpRankSize = INVALID_VALUE_RANKSIZE;
     CHK_RET(hcclComm->GetRankSize(tmpRankSize));
@@ -371,12 +371,12 @@ HcclResult HcclGetRankId(HcclComm comm, uint32_t* rank)
     // 入参合法性校验
     CHK_PTR_NULL(comm);
     CHK_PTR_NULL(rank);
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         RankGraph* rankGraph = nullptr;
-        CHK_RET(GetRankGraphFromComm(comm, &rankGraph));
-        CHK_RET(rankGraph->GetRankId(rank));
+        CHK_RET(GetRankGraphFromComm(comm, &rankGraph), func);
+        CHK_RET(rankGraph->GetRankId(rank), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     u32 tmpRankId = Hccl::DFX_INVALID_RANKID;
     CHK_RET(hcclComm->GetUserRank(tmpRankId));

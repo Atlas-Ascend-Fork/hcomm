@@ -42,11 +42,11 @@ HcclResult HcclEngineCtxCreate(HcclComm comm, const char* ctxTag, CommEngine eng
     HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         auto* hcclComm = static_cast<hccl::hcclComm*>(comm);
         hccl::CollComm* collComm = hcclComm->GetCollComm();
-        CHK_PTR_NULL(collComm);
+        CHK_PTR_NULL(collComm, func);
         auto myRank = collComm->GetMyRank();
-        CHK_PTR_NULL(myRank);
+        CHK_PTR_NULL(myRank, func);
         EngineCtxs* engineCtxs = myRank->GetEngineCtxs();
-        CHK_PTR_NULL(engineCtxs);
+        CHK_PTR_NULL(engineCtxs, func);
         HcclResult ret = HCCL_SUCCESS;
         ret = engineCtxs->CreateCommEngineCtx(ctxTagTmp, engine, size, ctx);
         CHK_PRT_RET(
@@ -101,11 +101,11 @@ HcclResult HcclEngineCtxGet(HcclComm comm, const char* ctxTag, CommEngine engine
         auto* hcclComm = static_cast<hccl::hcclComm*>(comm);
         const std::string& commId = hcclComm->GetIdentifier();
         hccl::CollComm* collComm = hcclComm->GetCollComm();
-        CHK_PTR_NULL(collComm);
+        CHK_PTR_NULL(collComm, func);
         auto myRank = collComm->GetMyRank();
-        CHK_PTR_NULL(myRank);
+        CHK_PTR_NULL(myRank, func);
         EngineCtxs* engineCtxs = myRank->GetEngineCtxs();
-        CHK_PTR_NULL(engineCtxs);
+        CHK_PTR_NULL(engineCtxs, func);
         HcclResult ret = HCCL_SUCCESS;
         ret = engineCtxs->GetCommEngineCtx(ctxTagTmp, engine, ctx, size);
         CHK_PRT_RET(
@@ -161,11 +161,11 @@ HcclResult HcclEngineCtxCopy(
     HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         auto* hcclComm = static_cast<hccl::hcclComm*>(comm);
         hccl::CollComm* collComm = hcclComm->GetCollComm();
-        CHK_PTR_NULL(collComm);
+        CHK_PTR_NULL(collComm, func);
         auto myRank = collComm->GetMyRank();
-        CHK_PTR_NULL(myRank);
+        CHK_PTR_NULL(myRank, func);
         EngineCtxs* engineCtxs = myRank->GetEngineCtxs();
-        CHK_PTR_NULL(engineCtxs);
+        CHK_PTR_NULL(engineCtxs, func);
         HcclResult ret = HCCL_SUCCESS;
         ret = engineCtxs->CopyCommEngineCtx(ctxTagTmp, engine, srcCtx, size, dstCtxOffset);
         CHK_PRT_RET(
@@ -221,9 +221,9 @@ HcclResult HcclEngineCtxDestroy(HcclComm comm, const char* ctxTag, CommEngine en
     HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         auto* hcclComm = static_cast<hccl::hcclComm*>(comm);
         hccl::CollComm* collComm = hcclComm->GetCollComm();
-        CHK_PTR_NULL(collComm);
+        CHK_PTR_NULL(collComm, func);
         auto myRank = collComm->GetMyRank();
-        CHK_PTR_NULL(myRank);
+        CHK_PTR_NULL(myRank, func);
         EngineCtxs* engineCtxs = myRank->GetEngineCtxs();
         HcclResult ret = HCCL_SUCCESS;
         ret = engineCtxs->DestroyEngineCtx(ctxTagTmp, engine);

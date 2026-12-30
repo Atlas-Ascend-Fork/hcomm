@@ -4435,3 +4435,47 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteReduceWithNotify_When_RegisteredAfterChan
             HCCL_REDUCE_SUM, 0),
         HCCL_E_NOT_FOUND);
 }
+
+namespace {
+HcclResult InvokeHostCpuStepExchangeUnpack(
+    hcomm::StepTransfer*, const Hccl::Socket*, const std::function<HcclResult(Hccl::BinaryStream&)>&,
+    const std::function<HcclResult(Hccl::BinaryStream&)>& unpackFn)
+{
+    Hccl::BinaryStream recvStream;
+    return unpackFn(recvStream);
+}
+} // namespace
+
+TEST_F(HostCpuRoceChannelTest, Ut_ExchangeData_When_UnpackFails_Expect_OuterFuncNameLog)
+{
+    auto channel = std::make_unique<hcomm::HostCpuRoceChannel>(endpointHandle, channelDesc, COMM_ENGINE_RESERVED);
+
+    MOCKER_CPP(&hcomm::StepTransfer::StepExchange).stubs().will(invoke(InvokeHostCpuStepExchangeUnpack));
+    MOCKER_CPP(&HostCpuRoceChannel::NotifyVecUnpack).stubs().will(returnValue(HCCL_E_INTERNAL));
+    testing::internal::CaptureStdout();
+    EXPECT_EQ(channel->ExchangeData(), HCCL_E_INTERNAL);
+    std::string out1 = testing::internal::GetCapturedStdout();
+    EXPECT_NE(out1.find("[ExchangeData]call trace: hcclRet ->"), std::string::npos);
+    EXPECT_EQ(out1.find("operator()"), std::string::npos);
+    GlobalMockObject::verify();
+
+    MOCKER_CPP(&hcomm::StepTransfer::StepExchange).stubs().will(invoke(InvokeHostCpuStepExchangeUnpack));
+    MOCKER_CPP(&HostCpuRoceChannel::NotifyVecUnpack).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&HostCpuRoceChannel::RmtBufferVecUnpackProc).stubs().will(returnValue(HCCL_E_INTERNAL));
+    testing::internal::CaptureStdout();
+    EXPECT_EQ(channel->ExchangeData(), HCCL_E_INTERNAL);
+    std::string out2 = testing::internal::GetCapturedStdout();
+    EXPECT_NE(out2.find("[ExchangeData]call trace: hcclRet ->"), std::string::npos);
+    EXPECT_EQ(out2.find("operator()"), std::string::npos);
+    GlobalMockObject::verify();
+
+    MOCKER_CPP(&hcomm::StepTransfer::StepExchange).stubs().will(invoke(InvokeHostCpuStepExchangeUnpack));
+    MOCKER_CPP(&HostCpuRoceChannel::NotifyVecUnpack).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&HostCpuRoceChannel::RmtBufferVecUnpackProc).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&HostCpuRoceChannel::ConnVecUnpackProc).stubs().will(returnValue(HCCL_E_INTERNAL));
+    testing::internal::CaptureStdout();
+    EXPECT_EQ(channel->ExchangeData(), HCCL_E_INTERNAL);
+    std::string out3 = testing::internal::GetCapturedStdout();
+    EXPECT_NE(out3.find("[ExchangeData]call trace: hcclRet ->"), std::string::npos);
+    EXPECT_EQ(out3.find("operator()"), std::string::npos);
+}

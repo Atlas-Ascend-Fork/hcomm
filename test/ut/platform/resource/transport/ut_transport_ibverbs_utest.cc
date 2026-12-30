@@ -21,6 +21,7 @@
 #endif
 
 #include "transport_device_ibverbs.h"
+#include "transport_heterog_roce_pub.h"
 #include "mem_host_pub.h"
 #include "mem_device_pub.h"
 #include "sal.h"
@@ -300,4 +301,32 @@ TEST_F(TransportIbverbs_UT, CreateOneQp_WhenAivCqCstm_ExpectSuccess)
     HcclResult ret = ibverbs->CreateOneQp(NORMAL_QP_MODE, 1, qpHandle, aiQpInfo, false, 0);
     EXPECT_EQ(ret, HCCL_SUCCESS);
     EXPECT_NE(qpHandle, nullptr);
+}
+
+TEST_F(TransportIbverbs_UT, Ut_TransportHeterogRoceImprobe_When_GenerateRecvMsgFails_Expect_OuterFuncNameLog)
+{
+    std::unique_ptr<MrManager> mrManager;
+    std::unique_ptr<LocklessRingMemoryAllocate<HcclMessageInfo>> pMsgInfosMem;
+    std::unique_ptr<LocklessRingMemoryAllocate<HcclRequestInfo>> pReqInfosMem;
+    std::unique_ptr<HeterogMemBlocksManager> memBlocksManager;
+    std::unique_ptr<LocklessRingMemoryAllocate<RecvWrInfo>> pRecvWrInfosMem;
+    TransportResourceInfo resInfo(mrManager, pMsgInfosMem, pReqInfosMem, memBlocksManager, pRecvWrInfosMem);
+    TransportHeterogRoce transport(resInfo);
+    transport.connState_.store(ConnState::CONN_STATE_COMPLETE);
+
+    MOCKER_CPP(&TransportHeterogRoce::GetSavedEnvelope).stubs().will(returnValue(true));
+    MOCKER_CPP(&TransportHeterog::GenerateRecvMessage).stubs().will(returnValue(HCCL_E_INTERNAL));
+
+    TransportEndPointParam epParam{};
+    s32 matched = 0;
+    HcclMessageInfo* msg = nullptr;
+    HcclStatus status{};
+
+    testing::internal::CaptureStdout();
+    HcclResult ret = transport.Improbe(epParam, matched, msg, status);
+    std::string output = testing::internal::GetCapturedStdout();
+
+    EXPECT_EQ(ret, HCCL_E_INTERNAL);
+    EXPECT_NE(output.find("[Improbe]call trace: hcclRet ->"), std::string::npos);
+    EXPECT_EQ(output.find("operator()"), std::string::npos);
 }

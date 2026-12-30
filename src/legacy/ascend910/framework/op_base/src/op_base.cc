@@ -336,19 +336,19 @@ HcclResult HcclCommInitAll(uint32_t ndev, int32_t* devices, HcclComm* comms)
         HCCL_E_PARA);
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         NetLayerSelection selection;
-        CHK_RET(NetLayerSelection::LoadForIndependentComm(nullptr, selection));
+        CHK_RET(NetLayerSelection::LoadForIndependentComm(nullptr, selection), func);
         CHK_PRT_RET(
             selection.GetMode() != NetLayerSelectionMode::DEFAULT,
             HCCL_ERROR(
                 "[HcclCommInitAll] InitAll does not support HCCL_USE_NET_LAYER[%s]",
                 selection.GetNormalizedExpression().c_str()),
             HCCL_E_NOT_SUPPORT);
-        CHK_RET(HcclCommInitAllV2(ndev, devices, comms));
-        CHK_RET(HcclCollCommInitAll(ndev, devices, comms));
+        CHK_RET(HcclCommInitAllV2(ndev, devices, comms), func);
+        CHK_RET(HcclCollCommInitAll(ndev, devices, comms), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     std::future<HcclResult> threadResult;
     std::unique_ptr<std::thread> getCommThread;
@@ -702,25 +702,25 @@ HcclCommInitClusterInfoMemConfig(const char* rankTableString, uint32_t rank, Hcc
     HCCL_RUN_INFO(
         "Entry-%s: rankTableString[%s], rank[%u], deviceLogicId[%d].", __func__, rankTableString, rank, deviceLogicId);
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         void* commV2 = nullptr;
         // 在跨库调用前补齐旧版字段，两条初始化路径使用同一份配置。
         HcclCommConfig normalizedConfig{};
-        CHK_RET(PrepareIndependentCommConfig(config, normalizedConfig));
-        CHK_RET(HcclCommInitClusterInfoMemConfigV2(rankTableString, rank, &normalizedConfig, &commV2));
+        CHK_RET(PrepareIndependentCommConfig(config, normalizedConfig), func);
+        CHK_RET(HcclCommInitClusterInfoMemConfigV2(rankTableString, rank, &normalizedConfig, &commV2), func);
         HcclResult ret = HcclCommInitCollComm(rank, &commV2, &normalizedConfig, comm);
         if (ret != HCCL_SUCCESS) {
             HCCL_ERROR("[HcclCommInitCollComm]HcclCommInitCollComm failed.Destroy comv2");
-            CHK_RET(HcclCommDestroyV2(commV2));
+            CHK_RET(HcclCommDestroyV2(commV2), func);
             commV2 = nullptr;
             *comm = nullptr;
             return ret;
         }
         auto* createdComm = static_cast<hccl::hcclComm*>(*comm);
-        CHK_PTR_NULL(createdComm);
-        CHK_RET(createdComm->SetCollCommInitSource(CommInitSource::clusterInfo));
+        CHK_PTR_NULL(createdComm, func);
+        CHK_RET(createdComm->SetCollCommInitSource(CommInitSource::clusterInfo), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     HcclResult ret = InitExternalInput();
     CHK_PRT_RET(
@@ -845,29 +845,31 @@ HcclResult HcclCreateSubCommConfig(
     hccl::hcclComm* globalComm = static_cast<hccl::hcclComm*>(*comm);
     CHK_PTR_NULL(globalComm);
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         HcclComm commV2 = globalComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
+        CHK_PTR_NULL(commV2, func);
         HcclComm subCommV2 = nullptr;
         HcclCommConfig normalizedConfig{};
-        CHK_RET(ReadHcclCommConfig(config, normalizedConfig));
-        CHK_RET(HcclCreateSubCommConfigV2(
-            &commV2, rankNum, rankIds, subCommId, subCommRankId, &normalizedConfig, &subCommV2));
+        CHK_RET(ReadHcclCommConfig(config, normalizedConfig), func);
+        CHK_RET(
+            HcclCreateSubCommConfigV2(
+                &commV2, rankNum, rankIds, subCommId, subCommRankId, &normalizedConfig, &subCommV2),
+            func);
         // 普通子通信域不支持重执行；该标记仅作用于新建子域，不改变父域的重执行状态。
         HcclResult ret
             = HcclCommInitCollComm(subCommRankId, &subCommV2, &normalizedConfig, subComm, /*isNonRetryableComm=*/true);
         if (ret != HCCL_SUCCESS) {
             HCCL_ERROR("[HcclCommInitCollComm]HcclCommInitCollComm failed. Destroy subCommV2");
-            CHK_RET(HcclCommDestroyV2(subCommV2));
+            CHK_RET(HcclCommDestroyV2(subCommV2), func);
             subCommV2 = nullptr;
             *subComm = nullptr;
             return ret;
         }
         auto* subCommPtr = static_cast<hccl::hcclComm*>(*subComm);
-        CHK_PTR_NULL(subCommPtr);
-        CHK_RET(subCommPtr->InheritParentCommContext(*globalComm, rankIds, rankNum));
+        CHK_PTR_NULL(subCommPtr, func);
+        CHK_RET(subCommPtr->InheritParentCommContext(*globalComm, rankIds, rankNum), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     ret = InitExternalInput();
     CHK_PRT_RET(
@@ -980,13 +982,13 @@ HcclResult HcclGetCommName(HcclComm commHandle, char* commName)
     CHK_PTR_NULL(commHandle);
     CHK_PTR_NULL(commName);
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(commHandle);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclGetCommNameV2(commV2, commName));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclGetCommNameV2(commV2, commName), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(commHandle);
     s32 ret = strncpy_s(
@@ -1199,21 +1201,21 @@ HcclResult HcclCommInitRootInfoInner(uint32_t nRanks, const HcclRootInfo* rootIn
     CHK_SMART_PTR_NULL(rootInfo);
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         void* commV2 = nullptr;
         std::string fooidentifier;
-        CHK_RET(HcclCommInitRootInfoV2(nRanks, rootInfo, rank, &commV2, fooidentifier));
+        CHK_RET(HcclCommInitRootInfoV2(nRanks, rootInfo, rank, &commV2, fooidentifier), func);
         constexpr HcclCommConfig* config = nullptr; // 未配置为默认加速模式
         HcclResult ret = HcclCommInitCollComm(rank, &commV2, config, comm);
         if (ret != HCCL_SUCCESS) {
             HCCL_ERROR("[HcclCommInitCollComm]HcclCommInitCollComm failed.Destroy comv2");
-            CHK_RET(HcclCommDestroyV2(commV2));
+            CHK_RET(HcclCommDestroyV2(commV2), func);
             commV2 = nullptr;
             *comm = nullptr;
             return ret;
         }
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
 
     HcclResult ret = InitExternalInput();
@@ -1356,19 +1358,19 @@ HcclResult HcclCommInitRootInfoConfigInner(
     CHK_SMART_PTR_NULL(rootInfo);
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         void* commV2 = nullptr;
-        CHK_RET(HcclCommInitRootInfoConfigV2(nRanks, rootInfo, rank, config, &commV2));
+        CHK_RET(HcclCommInitRootInfoConfigV2(nRanks, rootInfo, rank, config, &commV2), func);
         HcclResult ret = HcclCommInitCollComm(rank, &commV2, config, comm);
         if (ret != HCCL_SUCCESS) {
             HCCL_ERROR("[HcclCommInitCollComm]HcclCommInitCollComm failed.Destroy comv2");
-            CHK_RET(HcclCommDestroyV2(commV2));
+            CHK_RET(HcclCommDestroyV2(commV2), func);
             commV2 = nullptr;
             *comm = nullptr;
             return ret;
         }
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
 
     HcclResult ret = InitExternalInput();
@@ -1651,20 +1653,20 @@ HcclResult HcclCommInitRootInfoScalableInner(
     CHK_RET(ValidateRootInfoScalableParams(nRanks, nRoot, rank, nExtRoot, config, comm, rootInfoList));
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         void* commV2 = nullptr;
-        CHK_RET(HcclCommInitRootInfoScalableV2(nRanks, nRoot, rootInfoList, rank, nExtRoot, config, &commV2));
+        CHK_RET(HcclCommInitRootInfoScalableV2(nRanks, nRoot, rootInfoList, rank, nExtRoot, config, &commV2), func);
         // scalable多root域不支持重执行
         HcclResult ret = HcclCommInitCollComm(rank, &commV2, config, comm, /*isNonRetryableComm=*/true);
         if (ret != HCCL_SUCCESS) {
             HCCL_ERROR("[HcclCommInitRootInfoScalable]HcclCommInitCollComm failed. Destroy commV2.");
-            CHK_RET(HcclCommDestroyV2(commV2));
+            CHK_RET(HcclCommDestroyV2(commV2), func);
             commV2 = nullptr;
             *comm = nullptr;
             return ret;
         }
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
 
     // 环境初始化
@@ -1855,13 +1857,13 @@ HcclBroadcastInner(void* buf, uint64_t count, HcclDataType dataType, uint32_t ro
     uint64_t beginTime = hrtMsprofSysCycleTime();
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclBroadcastV2(buf, count, dataType, root, commV2, stream));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclBroadcastV2(buf, count, dataType, root, commV2, stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     const std::lock_guard<std::mutex> lock(hcclComm->operatorlock_);
@@ -1997,13 +1999,13 @@ HcclResult HcclReduceScatterInner(
     uint64_t beginTime = hrtMsprofSysCycleTime();
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclReduceScatterV2(sendBuf, recvBuf, recvCount, dataType, op, commV2, stream));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclReduceScatterV2(sendBuf, recvBuf, recvCount, dataType, op, commV2, stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     const std::lock_guard<std::mutex> lock(hcclComm->operatorlock_);
@@ -2136,15 +2138,17 @@ HcclResult HcclReduceScatterVInner(
     uint64_t beginTime = hrtMsprofSysCycleTime();
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclReduceScatterVV2(
-            sendBuf, const_cast<void*>(sendCounts), const_cast<void*>(sendDispls), recvBuf, recvCount, dataType, op,
-            commV2, stream));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(
+            HcclReduceScatterVV2(
+                sendBuf, const_cast<void*>(sendCounts), const_cast<void*>(sendDispls), recvBuf, recvCount, dataType, op,
+                commV2, stream),
+            func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     const std::lock_guard<std::mutex> lock(hcclComm->operatorlock_);
@@ -2312,13 +2316,13 @@ HcclResult HcclScatterInner(
     uint64_t beginTime = hrtMsprofSysCycleTime();
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclScatterV2(sendBuf, recvBuf, recvCount, dataType, root, commV2, stream));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclScatterV2(sendBuf, recvBuf, recvCount, dataType, root, commV2, stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     const std::lock_guard<std::mutex> lock(hcclComm->operatorlock_);
@@ -2463,13 +2467,13 @@ HcclResult HcclAllGatherInner(
     uint64_t beginTime = hrtMsprofSysCycleTime();
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclAllGatherV2(sendBuf, recvBuf, sendCount, dataType, commV2, stream));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclAllGatherV2(sendBuf, recvBuf, sendCount, dataType, commV2, stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     const std::lock_guard<std::mutex> lock(hcclComm->operatorlock_);
@@ -2591,15 +2595,17 @@ HcclResult HcclAllGatherVInner(
     uint64_t beginTime = hrtMsprofSysCycleTime();
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclAllGatherVV2(
-            sendBuf, sendCount, recvBuf, const_cast<void*>(recvCounts), const_cast<void*>(recvDispls), dataType, commV2,
-            stream));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(
+            HcclAllGatherVV2(
+                sendBuf, sendCount, recvBuf, const_cast<void*>(recvCounts), const_cast<void*>(recvDispls), dataType,
+                commV2, stream),
+            func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     const std::lock_guard<std::mutex> lock(hcclComm->operatorlock_);
@@ -2742,13 +2748,13 @@ HcclResult HcclSendInner(
     uint64_t beginTime = hrtMsprofSysCycleTime();
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclSendV2(sendBuf, count, dataType, destRank, commV2, stream));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclSendV2(sendBuf, count, dataType, destRank, commV2, stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     CHK_RET(HcomCheckDataType(dataType));
     s32 streamId = 0;
@@ -2846,13 +2852,13 @@ HcclRecvInner(void* recvBuf, uint64_t count, HcclDataType dataType, uint32_t src
     uint64_t beginTime = hrtMsprofSysCycleTime();
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclRecvV2(recvBuf, count, dataType, srcRank, commV2, stream));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclRecvV2(recvBuf, count, dataType, srcRank, commV2, stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     CHK_RET(HcomCheckDataType(dataType));
     s32 streamId = 0;
@@ -3379,13 +3385,13 @@ HcclResult HcclAlltoAllInner(
     uint64_t beginTime = hrtMsprofSysCycleTime();
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclAlltoAllV2(sendBuf, sendCount, sendType, recvBuf, recvCount, recvType, commV2, stream));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclAlltoAllV2(sendBuf, sendCount, sendType, recvBuf, recvCount, recvType, commV2, stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     StateGuard<hccl::hcclComm, HcclCommState> guard(hcclComm, HcclCommState::INUSE);
@@ -3506,14 +3512,16 @@ HcclResult HcclAlltoAllVInner(
     uint64_t beginTime = hrtMsprofSysCycleTime();
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclAlltoAllVV2(
-            sendBuf, sendCounts, sdispls, sendType, recvBuf, recvCounts, rdispls, recvType, commV2, stream));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(
+            HcclAlltoAllVV2(
+                sendBuf, sendCounts, sdispls, sendType, recvBuf, recvCounts, rdispls, recvType, commV2, stream),
+            func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     StateGuard<hccl::hcclComm, HcclCommState> guard(hcclComm, HcclCommState::INUSE);
@@ -3643,13 +3651,13 @@ HcclResult HcclAlltoAllVCInner(
     uint64_t beginTime = hrtMsprofSysCycleTime();
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclAlltoAllVCV2(sendBuf, sendCountMatrix, sendType, recvBuf, recvType, commV2, stream));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclAlltoAllVCV2(sendBuf, sendCountMatrix, sendType, recvBuf, recvType, commV2, stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     StateGuard<hccl::hcclComm, HcclCommState> guard(hcclComm, HcclCommState::INUSE);
@@ -3787,13 +3795,13 @@ HcclResult HcclReduceInner(
     uint64_t beginTime = hrtMsprofSysCycleTime();
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclReduceV2(sendBuf, recvBuf, count, dataType, op, root, commV2, stream));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclReduceV2(sendBuf, recvBuf, count, dataType, op, root, commV2, stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     StateGuard<hccl::hcclComm, HcclCommState> guard(hcclComm, HcclCommState::INUSE);
@@ -4429,13 +4437,13 @@ HcclResult HcclGetAicpuOpStreamAndNotify(HcclComm comm, rtStream_t* opstream, u8
     s32 deviceLogicId = 0;
     CHK_RET(HcclDeviceRefresh(deviceLogicId));
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclGetAicpuOpStreamAndNotifyV2(commV2, opstream, aicpuNotifyNum, aicpuNotify));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclGetAicpuOpStreamAndNotifyV2(commV2, opstream, aicpuNotifyNum, aicpuNotify), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
 
@@ -4541,14 +4549,14 @@ HcclResult HcclBatchSendRecvGroup(HcclSendRecvItem* sendRecvInfo, uint32_t itemN
 HcclResult HcclBatchSendRecvInner(HcclSendRecvItem* sendRecvInfo, uint32_t itemNum, HcclComm comm, aclrtStream stream)
 {
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
-        CHK_PTR_NULL(comm);
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
+        CHK_PTR_NULL(comm, func);
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclBatchSendRecvV2(sendRecvInfo, itemNum, commV2, stream));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclBatchSendRecvV2(sendRecvInfo, itemNum, commV2, stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     HcclUs startut = TIME_NOW();
     bool isCapture;
@@ -4773,13 +4781,13 @@ HcclResult HcclCommSuspend(HcclComm comm)
     // 入参校验
     CHK_PTR_NULL(comm);
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclCommSuspendV2(commV2));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclCommSuspendV2(commV2), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     HcclUs startut = TIME_NOW();
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
@@ -4847,22 +4855,22 @@ HcclResult HcclCommResume(HcclComm comm)
     // 入参校验
     CHK_PTR_NULL(comm);
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclCommResumeV2(commV2));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclCommResumeV2(commV2), func);
 
         HcclUs startut = TIME_NOW();
-        CHK_RET(hcclComm->Resume());
-        CHK_RET(HcclCommResumePostCallback(comm));
+        CHK_RET(hcclComm->Resume(), func);
+        CHK_RET(HcclCommResumePostCallback(comm), func);
         HcclUs endut = TIME_NOW();
         HCCL_RUN_INFO(
             "[NsRecovery][HcclCommResume] resume success, take time:[%lld]us, commId[%s]",
             DURATION_US(endut - startut).count(), hcclComm->GetIdentifier().c_str());
 
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     HcclUs startut = TIME_NOW();
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
@@ -4911,13 +4919,13 @@ HcclResult HcclCommUnsetMemoryRange(HcclComm comm, void* baseVirPtr)
     CHK_PTR_NULL(baseVirPtr);
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclCommUnsetMemoryRangeV2(commV2, baseVirPtr));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclCommUnsetMemoryRangeV2(commV2, baseVirPtr), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
 
     HcclUs startut = TIME_NOW();
@@ -4939,13 +4947,13 @@ HcclCommActivateCommMemory(HcclComm comm, void* virPtr, size_t size, size_t offs
     CHK_PTR_NULL(handle);
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclCommActivateCommMemoryV2(commV2, virPtr, size, offset, handle, flags));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclCommActivateCommMemoryV2(commV2, virPtr, size, offset, handle, flags), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
 
     HcclUs startut = TIME_NOW();
@@ -4966,13 +4974,13 @@ HcclResult HcclCommDeactivateCommMemory(HcclComm comm, void* virPtr)
     CHK_PTR_NULL(virPtr);
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclCommDeactivateCommMemoryV2(commV2, virPtr));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclCommDeactivateCommMemoryV2(commV2, virPtr), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
 
     HcclUs startut = TIME_NOW();
@@ -4988,13 +4996,13 @@ HcclResult HcclCommDeactivateCommMemory(HcclComm comm, void* virPtr)
 HcclResult HcclCommWorkingDevNicSet(HcclComm comm, uint32_t* ranks, bool* useBackup, uint32_t nRanks)
 {
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclCommWorkingDevNicSetV2(commV2, ranks, useBackup, nRanks));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclCommWorkingDevNicSetV2(commV2, ranks, useBackup, nRanks), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     RPT_INPUT_ERR(
         comm == nullptr, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
@@ -5170,13 +5178,13 @@ HcclResult CommGetCCLBufSizeCfg(HcclComm comm, uint64_t* cclBufSize)
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
     const char* socNamePtr = aclrtGetSocName();
     CHK_PTR_NULL(socNamePtr);
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(CommGetCCLBufSizeCfgV2(commV2, cclBufSize));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(CommGetCCLBufSizeCfgV2(commV2, cclBufSize), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     uint64_t buffSize = 0;

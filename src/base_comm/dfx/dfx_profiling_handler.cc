@@ -663,8 +663,8 @@ HcclResult DfxProfilingHandler::ReportCcuInfo(const TaskInfo& taskInfo) const
     u32 rankId = taskInfo.dfxOpInfo_->op_.myRank;
     u32 ranksize = taskInfo.dfxOpInfo_->rankSize_;
 
-    auto reportFn = [this, &taskInfo, batchTimestamp, groupName, rankId,
-                     ranksize](const std::shared_ptr<std::vector<CcuProfilingInfo>>& detailInfo) -> HcclResult {
+    auto reportFn = [this, &taskInfo, batchTimestamp, groupName, rankId, ranksize,
+                     func = __func__](const std::shared_ptr<std::vector<CcuProfilingInfo>>& detailInfo) -> HcclResult {
         if (detailInfo == nullptr) {
             return HCCL_SUCCESS;
         }
@@ -672,11 +672,11 @@ HcclResult DfxProfilingHandler::ReportCcuInfo(const TaskInfo& taskInfo) const
         for (const auto& info : *detailInfo) {
             CcuReportCtx ctx{batchTimestamp, groupName, rankId, ranksize, info.itemId};
             if (info.type == static_cast<uint8_t>(CcuProfilinType::CCU_TASK_PROFILING)) {
-                CHK_RET(GetCcuTaskInfo(taskInfo, info, ctx));
+                CHK_RET(GetCcuTaskInfo(taskInfo, info, ctx), func);
             } else if (info.type == static_cast<uint8_t>(CcuProfilinType::CCU_WAITCKE_PROFILING)) {
-                CHK_RET(GetCcuWaitSignalInfo(taskInfo, info, ctx));
+                CHK_RET(GetCcuWaitSignalInfo(taskInfo, info, ctx), func);
             } else if (info.type == static_cast<uint8_t>(CcuProfilinType::CCU_LOOPGROUP_PROFILING)) {
-                CHK_RET(GetCcuGroupInfo(taskInfo, info, ctx));
+                CHK_RET(GetCcuGroupInfo(taskInfo, info, ctx), func);
             }
         }
         return HCCL_SUCCESS;

@@ -125,11 +125,11 @@ HcclResult HcclAllReduceInner(
 
     uint64_t beginTime = hrtMsprofSysCycleTime();
 
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
-        CHK_RET(HcclAllReduceV2(sendBuf, recvBuf, count, dataType, op, hcclComm->GetCommunicatorV2(), stream));
+        CHK_RET(HcclAllReduceV2(sendBuf, recvBuf, count, dataType, op, hcclComm->GetCommunicatorV2(), stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     const std::lock_guard<std::mutex> lock(hcclComm->operatorlock_);
     StateGuard<hccl::hcclComm, HcclCommState> guard(hcclComm, HcclCommState::INUSE);
@@ -214,11 +214,11 @@ HcclResult HcclBarrier(HcclComm comm, aclrtStream stream)
     s32 threadID = SalGetTid();
     ProfilingManagerPub::SetThreadCaptureStatus(threadID, isCapture);
     uint64_t beginTime = hrtMsprofSysCycleTime();
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
-        CHK_RET(HcclBarrierV2(hcclComm->GetCommunicatorV2(), stream));
+        CHK_RET(HcclBarrierV2(hcclComm->GetCommunicatorV2(), stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 
     // Allreduce入参定义
     HcclDataType dataType = HCCL_DATA_TYPE_FP32;
@@ -306,21 +306,21 @@ HcclResult HcclCommInitClusterInfoWrapper([[maybe_unused]] struct hcclAsyncJob* 
     // 入参合法性校验
     CHK_PTR_NULL(clusterInfo);
     CHK_PTR_NULL(comm);
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         void* commV2 = nullptr;
-        CHK_RET(HcclCommInitClusterInfoV2(clusterInfo, rank, &commV2));
+        CHK_RET(HcclCommInitClusterInfoV2(clusterInfo, rank, &commV2), func);
         constexpr HcclCommConfig* config = nullptr; // 未配置为默认加速模式
         HcclResult ret = HcclCommInitCollComm(rank, &commV2, config, comm);
         if (ret != HCCL_SUCCESS) {
             HCCL_ERROR("[HcclCommInitCollComm]HcclCommInitCollComm failed.Destroy comv2");
-            CHK_RET(HcclCommDestroyV2(commV2));
+            CHK_RET(HcclCommDestroyV2(commV2), func);
             commV2 = nullptr;
             *comm = nullptr;
             return ret;
         }
-        CHK_RET(SetClusterInfoCollCommSource(*comm));
+        CHK_RET(SetClusterInfoCollCommSource(*comm), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
     HcclResult ret = InitExternalInput();
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
@@ -394,21 +394,21 @@ HcclResult HcclCommInitClusterInfo(
     // 入参合法性校验
     CHK_PTR_NULL(clusterInfo);
     CHK_PTR_NULL(comm);
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         void* commV2 = nullptr;
-        CHK_RET(HcclCommInitClusterInfoV2(clusterInfo, rank, &commV2));
+        CHK_RET(HcclCommInitClusterInfoV2(clusterInfo, rank, &commV2), func);
         constexpr HcclCommConfig* config = nullptr; // 未配置为默认加速模式
         HcclResult ret = HcclCommInitCollComm(rank, &commV2, config, comm);
         if (ret != HCCL_SUCCESS) {
             HCCL_ERROR("[HcclCommInitCollComm]HcclCommInitCollComm failed.Destroy comv2");
-            CHK_RET(HcclCommDestroyV2(commV2));
+            CHK_RET(HcclCommDestroyV2(commV2), func);
             commV2 = nullptr;
             *comm = nullptr;
             return ret;
         }
-        CHK_RET(SetClusterInfoCollCommSource(*comm));
+        CHK_RET(SetClusterInfoCollCommSource(*comm), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
     HcclResult ret = InitExternalInput();
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
@@ -476,21 +476,21 @@ HcclResult HcclCommInitClusterInfoConfigWrapper([[maybe_unused]] struct hcclAsyn
     const char* socNamePtr = aclrtGetSocName();
     CHK_PTR_NULL(socNamePtr);
     HCCLV2_FUNC_RUN(
-        [&]() -> HcclResult {
+        ([&, func = __func__]() -> HcclResult {
             void* commV2 = nullptr;
             // 异步任务持有入口已冻结的完整配置快照。
-            CHK_RET(HcclCommInitClusterInfoConfigV2(clusterInfo, rank, config, &commV2));
+            CHK_RET(HcclCommInitClusterInfoConfigV2(clusterInfo, rank, config, &commV2), func);
             HcclResult ret = HcclCommInitCollComm(rank, &commV2, config, comm);
             if (ret != HCCL_SUCCESS) {
                 HCCL_ERROR("[HcclCommInitCollComm]HcclCommInitCollComm failed.Destroy comv2");
-                CHK_RET(HcclCommDestroyV2(commV2));
+                CHK_RET(HcclCommDestroyV2(commV2), func);
                 commV2 = nullptr;
                 *comm = nullptr;
                 return ret;
             }
-            CHK_RET(SetClusterInfoCollCommSource(*comm));
+            CHK_RET(SetClusterInfoCollCommSource(*comm), func);
             return HCCL_SUCCESS;
-        }(),
+        }()),
         socNamePtr);
     HcclResult ret = InitExternalInput();
     CHK_PRT_RET(
@@ -584,21 +584,21 @@ HcclResult HcclCommInitClusterInfoConfig(
         config == nullptr, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
         std::vector<std::string>({"HcclCommInitClusterInfoConfig", "nullptr", "config", "non-null pointer"}));
     CHK_SMART_PTR_NULL(config);
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         void* commV2 = nullptr;
         // 同步路径直接使用本入口已固化的配置快照。
-        CHK_RET(HcclCommInitClusterInfoConfigV2(clusterInfo, rank, config, &commV2));
+        CHK_RET(HcclCommInitClusterInfoConfigV2(clusterInfo, rank, config, &commV2), func);
         HcclResult ret = HcclCommInitCollComm(rank, &commV2, config, comm);
         if (ret != HCCL_SUCCESS) {
             HCCL_ERROR("[HcclCommInitCollComm]HcclCommInitCollComm failed.Destroy comv2");
-            CHK_RET(HcclCommDestroyV2(commV2));
+            CHK_RET(HcclCommDestroyV2(commV2), func);
             commV2 = nullptr;
             *comm = nullptr;
             return ret;
         }
-        CHK_RET(SetClusterInfoCollCommSource(*comm));
+        CHK_RET(SetClusterInfoCollCommSource(*comm), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
     HcclResult ret = InitExternalInput();
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
@@ -1286,17 +1286,17 @@ HcclResult HcclCommDestroyWrapper([[maybe_unused]] struct hcclAsyncJob* job_)
     HcclResult ret = HcclDeviceRefresh(deviceLogicId);
     CHK_PRT_RET(ret != HCCL_SUCCESS, HCCL_ERROR("[HcclCommDestroy] Get device fail, comm=%p", comm), ret);
     CHK_PRT_RET(comm == nullptr, HCCL_WARNING("[Destroy][HcclComm]An empty comm given, skip destroy."), HCCL_SUCCESS);
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         auto* collComm = hcclComm->GetCollComm();
-        CHK_PTR_NULL(collComm);
+        CHK_PTR_NULL(collComm, func);
         const s32 ownerDeviceId = collComm->GetDeviceLogicId();
         CHK_PRT_RET(
             ownerDeviceId < 0 || static_cast<u32>(ownerDeviceId) >= MAX_MODULE_DEVICE_NUM,
             HCCL_ERROR("[HcclCommDestroy] invalid ownerDeviceId[%d]", ownerDeviceId), HCCL_E_PARA);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
-        CHK_RET(HcclCommStateNotify(comm, HcclCommStatePhase::HCCL_COMM_STATE_PHASE_DESTROY_PRE));
+        CHK_PTR_NULL(commV2, func);
+        CHK_RET(HcclCommStateNotify(comm, HcclCommStatePhase::HCCL_COMM_STATE_PHASE_DESTROY_PRE), func);
         if (hcclComm->GetCollComm() != nullptr) {
             // Unregister重执行状态机 (if any; 必须按照DeInitOpRetry -> 释放detectAgent/Root -> ~CollComm的顺序);
             // 注意: HcclCommDestroyV2内部会调用bridge->closeCommConnections释放detectAgent/Root;
@@ -1305,8 +1305,9 @@ HcclResult HcclCommDestroyWrapper([[maybe_unused]] struct hcclAsyncJob* job_)
         }
         // 先销毁通信域（channel/socket 先释放），再 Shutdown detect（detect 释放 handle/RA），避免 detect TearDown
         // 踩空。
-        CHK_RET(HcclCommDestroyV2(
-            commV2)); // 临时处理，dpustream的销毁要在其他资源销毁前完成。待新方案CpuThread上库后，原dpuStream删除可以恢复顺序
+        CHK_RET(
+            HcclCommDestroyV2(commV2),
+            func); // 临时处理，dpustream的销毁要在其他资源销毁前完成。待新方案CpuThread上库后，原dpuStream删除可以恢复顺序
         if (hcclComm->GetCollComm() != nullptr) {
             // 下列析构仅对静态扩缩容后的派生域生效
             hcclComm->GetCollComm()->ReleaseCommunicatorResources();
@@ -1320,7 +1321,7 @@ HcclResult HcclCommDestroyWrapper([[maybe_unused]] struct hcclAsyncJob* job_)
             std::unique_lock<std::mutex> lock(opBaseHcom.opGroupMapMutex);
             auto iter = opBaseHcom.opGroup2CommMap.find(group);
             if (iter != opBaseHcom.opGroup2CommMap.end()) {
-                EXCEPTION_CATCH(opBaseHcom.opGroup2CommMap.erase(group), return HCCL_E_MEMORY); // 释放CollComm
+                EXCEPTION_CATCH(opBaseHcom.opGroup2CommMap.erase(group), return HCCL_E_MEMORY, func); // 释放CollComm
             } else {
                 HCCL_ERROR(
                     "[HcclCommDestroy] comm is not exist, comm=%p, group=%s, ownerDeviceId=%d", comm, group.c_str(),
@@ -1329,9 +1330,9 @@ HcclResult HcclCommDestroyWrapper([[maybe_unused]] struct hcclAsyncJob* job_)
             }
         }
         HcomUnSetGroupTopoInfo(group.c_str());
-        CHK_RET(HcclCommStateNotify(comm, HcclCommStatePhase::HCCL_COMM_STATE_PHASE_DESTROY_POST));
+        CHK_RET(HcclCommStateNotify(comm, HcclCommStatePhase::HCCL_COMM_STATE_PHASE_DESTROY_POST), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     HcclCommState state = hcclComm->GetState();
     if (state == HcclCommState::INUSE) {
@@ -1416,15 +1417,15 @@ HcclResult HcclCommDestroy([[maybe_unused]] HcclComm comm)
     CHK_PRT_RET(ret != HCCL_SUCCESS, HCCL_ERROR("[HcclCommDestroy] Get device fail, comm=%p", comm), ret);
     CHK_PRT_RET(comm == nullptr, HCCL_WARNING("[Destroy][HcclComm]An empty comm given, skip destroy."), HCCL_SUCCESS);
 
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         auto* collComm = hcclComm->GetCollComm();
-        CHK_PTR_NULL(collComm);
+        CHK_PTR_NULL(collComm, func);
         const s32 ownerDeviceId = collComm->GetDeviceLogicId();
         CHK_PRT_RET(
             ownerDeviceId < 0 || static_cast<u32>(ownerDeviceId) >= MAX_MODULE_DEVICE_NUM,
             HCCL_ERROR("[HcclCommDestroy] invalid ownerDeviceId[%d]", ownerDeviceId), HCCL_E_PARA);
-        CHK_RET(HcclCommStateNotify(comm, HcclCommStatePhase::HCCL_COMM_STATE_PHASE_DESTROY_PRE));
+        CHK_RET(HcclCommStateNotify(comm, HcclCommStatePhase::HCCL_COMM_STATE_PHASE_DESTROY_PRE), func);
         // 先拷贝orion通信域地址，避免coll comm销毁后无法获取
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
         if (hcclComm->GetCollComm() != nullptr) {
@@ -1435,14 +1436,15 @@ HcclResult HcclCommDestroy([[maybe_unused]] HcclComm comm)
         }
         // 先销毁通信域（channel/socket 先释放），再 Shutdown detect（detect 释放 handle/RA），避免 detect TearDown
         // 踩空。
-        CHK_RET(HcclCommDestroyV2(
-            commV2)); // 临时处理，dpustream的销毁要在其他资源销毁前完成。待新方案CpuThread上库后，原dpuStream删除可以恢复顺序
+        CHK_RET(
+            HcclCommDestroyV2(commV2),
+            func); // 临时处理，dpustream的销毁要在其他资源销毁前完成。待新方案CpuThread上库后，原dpuStream删除可以恢复顺序
         string group = hcclComm->GetIdentifier();
         if (hcclComm->GetCollComm() != nullptr) {
             // 下列析构仅对静态扩缩容后的派生域生效
             hcclComm->GetCollComm()->ReleaseCommunicatorResources();
             // 释放detectAgent/Root (必须按照DeInitOpRetry -> 释放detectAgent/Root -> ~CollComm的顺序)
-            CHK_RET(hcclComm->GetCollComm()->ShutdownRankInfoDetect());
+            CHK_RET(hcclComm->GetCollComm()->ShutdownRankInfoDetect(), func);
         }
         HcclOpInfoCtx& opBaseHcom = CollCommMgr::GetInstance().LegacyGetHcclExistDeviceOpInfoCtx(ownerDeviceId);
         // opGroupMapMutex 仅覆盖对 opGroup2CommMap 的 find/erase 避免回调里销毁子通信域时同线程递归加锁死锁
@@ -1450,7 +1452,7 @@ HcclResult HcclCommDestroy([[maybe_unused]] HcclComm comm)
             std::unique_lock<std::mutex> lock(opBaseHcom.opGroupMapMutex);
             auto iter = opBaseHcom.opGroup2CommMap.find(group);
             if (iter != opBaseHcom.opGroup2CommMap.end()) {
-                EXCEPTION_CATCH(opBaseHcom.opGroup2CommMap.erase(group), return HCCL_E_MEMORY); // 释放CollComm
+                EXCEPTION_CATCH(opBaseHcom.opGroup2CommMap.erase(group), return HCCL_E_MEMORY, func); // 释放CollComm
             } else {
                 HCCL_ERROR(
                     "[HcclCommDestroy] comm is not exist, comm=%p, group=%s, ownerDeviceId=%d", comm, group.c_str(),
@@ -1459,12 +1461,12 @@ HcclResult HcclCommDestroy([[maybe_unused]] HcclComm comm)
             }
         }
         HcomUnSetGroupTopoInfo(group.c_str());
-        CHK_RET(HcclCommStateNotify(comm, HcclCommStatePhase::HCCL_COMM_STATE_PHASE_DESTROY_POST));
+        CHK_RET(HcclCommStateNotify(comm, HcclCommStatePhase::HCCL_COMM_STATE_PHASE_DESTROY_POST), func);
         HCCL_RUN_INFO(
             "Entry-HcclCommDestroy V2 group[%s] destroy success, ownerDeviceId[%d], currentDeviceId[%d], comm[%p]",
             group.c_str(), ownerDeviceId, deviceLogicId, comm);
         return HCCL_SUCCESS;
-    }());
+    }()));
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     HcclCommState state = hcclComm->GetState();
     if (state == HcclCommState::INUSE) {

@@ -988,3 +988,32 @@ TEST_F(AicpuUbConnLiteTest, CheckOverflow_ExpectCorrect)
     EXPECT_FALSE(ubConn.CheckOverflow(static_cast<u32>(3)));
     EXPECT_TRUE(ubConn.CheckOverflow(static_cast<u32>(6)));
 }
+
+TEST_F(AicpuUbConnLiteTest, Ut_UbConnLiteRead_When_FillOneSqeWriteFails_Expect_OuterFuncNameLog)
+{
+    UbJettyLiteId id(1, 1, 1);
+    u8 sqVa[1024]{0};
+    UbJettyLiteAttr attr(1, reinterpret_cast<u64>(sqVa), 1, 1, false);
+    Eid rmtEid;
+    rmtEid.raw[0] = 1;
+    std::vector<char> uniqueId{};
+    StreamLite stream(uniqueId);
+    UbConnLite ubConn(id, attr, rmtEid);
+    ubConn.SetSqPiCi(&mockPiSlot, &mockCiSlot);
+
+    MOCKER_CPP(&UbConnLite::FillOneSqeWrite).stubs().will(returnValue(HCCL_E_INTERNAL));
+    RmaBufSliceLite loc(0x1111, 64, 1, 1);
+    RmtRmaBufSliceLite rmt(0x2222, 64, 1, 1, 1, UINT32_MAX);
+    SqeConfigLite cfg;
+    ConnLiteOperationOut out;
+    u8 outBuf[512]{0};
+    out.data = outBuf;
+    out.dataSize = 64;
+
+    testing::internal::CaptureStdout();
+    EXPECT_EQ(ubConn.Read(loc, rmt, cfg, stream, out), HCCL_E_INTERNAL);
+    std::string output = testing::internal::GetCapturedStdout();
+
+    EXPECT_NE(output.find("[Read]call trace: hcclRet ->"), std::string::npos);
+    EXPECT_EQ(output.find("operator()"), std::string::npos);
+}

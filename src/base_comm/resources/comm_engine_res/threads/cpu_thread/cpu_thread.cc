@@ -95,11 +95,11 @@ HcclResult CpuThread::InitQueueMode(const Hccl::TaskServiceArgs& args)
     try {
         SetTaskServiceArgs(args);
 
-        const HcclResult initRet = [&]() -> HcclResult {
-            CHK_RET(hrtGetDeviceType(devType_));
-            CHK_RET(InitQueueShmem());
-            CHK_RET(InitNotifyShmem());
-            CHK_RET(CreateCpuTaskPipe());
+        const HcclResult initRet = [this, func = __func__]() -> HcclResult {
+            CHK_RET(hrtGetDeviceType(devType_), func);
+            CHK_RET(InitQueueShmem(), func);
+            CHK_RET(InitNotifyShmem(), func);
+            CHK_RET(CreateCpuTaskPipe(), func);
             return PrepareAndLaunchQueueKernel();
         }();
         if (initRet != HCCL_SUCCESS) {
@@ -452,9 +452,9 @@ HcclResult CpuThread::SupplementNotify(uint32_t notifyNum)
     const char* func = __func__;
     const HcclResult reallocRet = [&]() -> HcclResult {
         try {
-            CHK_RET(shmemMgr_.Alloc(DPU_NOTIFY_TAG, newNum, deviceLogicId));
+            CHK_RET(shmemMgr_.Alloc(DPU_NOTIFY_TAG, newNum, deviceLogicId), func);
             notifyAddr_ = static_cast<uint8_t*>(shmemMgr_.HostPtr(DPU_NOTIFY_TAG));
-            CHK_PTR_NULL(notifyAddr_);
+            CHK_PTR_NULL(notifyAddr_, func);
             errno_t memRet = memset_s(notifyAddr_, newNum, 0, newNum);
             if (memRet != EOK) {
                 HCCL_ERROR("[CpuThread][%s] memset_s failed, ret[%d]", func, memRet);

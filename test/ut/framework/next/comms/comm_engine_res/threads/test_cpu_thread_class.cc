@@ -697,6 +697,94 @@ TEST_F(TestCpuThread, Ut_CpuThread_MiscAccessors_When_Normal_Expect_DefaultValue
     EXPECT_NO_THROW(thread.TryLaunchTask());
 }
 
+TEST_F(TestCpuThread, Ut_CpuThread_SupplementNotify_When_AllocOrHostPtrFails_Expect_OuterFuncNameLog)
+{
+    CpuThread thread;
+    thread.dpuTaskPipe_ = std::make_unique<CpuTaskPipe>();
+    MOCKER_CPP(&CpuThreadBase::ResolveDeviceLogicId).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&DpuShmemMgr::Free).stubs();
+    MOCKER_CPP(&DpuShmemMgr::Alloc).stubs().will(returnValue(HCCL_E_MEMORY));
+
+    testing::internal::CaptureStdout();
+    HcclResult allocFailRet = thread.SupplementNotify(4U);
+    std::string allocFailOut = testing::internal::GetCapturedStdout();
+    EXPECT_EQ(allocFailRet, HCCL_E_MEMORY);
+    EXPECT_NE(allocFailOut.find("[SupplementNotify]call trace: hcclRet ->"), std::string::npos);
+    EXPECT_EQ(allocFailOut.find("operator()"), std::string::npos);
+    GlobalMockObject::verify();
+
+    MOCKER_CPP(&CpuThreadBase::ResolveDeviceLogicId).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&DpuShmemMgr::Free).stubs();
+    MOCKER_CPP(&DpuShmemMgr::Alloc).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&DpuShmemMgr::HostPtr).stubs().will(returnValue(static_cast<void*>(nullptr)));
+
+    testing::internal::CaptureStdout();
+    HcclResult nullPtrRet = thread.SupplementNotify(4U);
+    std::string nullPtrOut = testing::internal::GetCapturedStdout();
+    EXPECT_EQ(nullPtrRet, HCCL_E_PTR);
+    EXPECT_NE(nullPtrOut.find("[SupplementNotify]errNo["), std::string::npos);
+    EXPECT_EQ(nullPtrOut.find("operator()"), std::string::npos);
+}
+
+TEST_F(TestCpuThread, Ut_CpuThread_InitQueueMode_When_StepFails_Expect_OuterFuncNameLog)
+{
+    Hccl::TaskServiceArgs args{"testCommId", 0};
+
+    {
+        CpuThread thread;
+        MOCKER(hrtGetDeviceType).stubs().will(returnValue(HCCL_E_RUNTIME));
+        testing::internal::CaptureStdout();
+        HcclResult ret = thread.InitQueueMode(args);
+        std::string output = testing::internal::GetCapturedStdout();
+        EXPECT_EQ(ret, HCCL_E_RUNTIME);
+        EXPECT_NE(output.find("[InitQueueMode]call trace: hcclRet ->"), std::string::npos);
+        EXPECT_EQ(output.find("operator()"), std::string::npos);
+        GlobalMockObject::verify();
+    }
+
+    {
+        CpuThread thread;
+        MOCKER(hrtGetDeviceType).stubs().will(returnValue(HCCL_SUCCESS));
+        MOCKER_CPP(&CpuThread::InitQueueShmem).stubs().will(returnValue(HCCL_E_MEMORY));
+        testing::internal::CaptureStdout();
+        HcclResult ret = thread.InitQueueMode(args);
+        std::string output = testing::internal::GetCapturedStdout();
+        EXPECT_EQ(ret, HCCL_E_MEMORY);
+        EXPECT_NE(output.find("[InitQueueMode]call trace: hcclRet ->"), std::string::npos);
+        EXPECT_EQ(output.find("operator()"), std::string::npos);
+        GlobalMockObject::verify();
+    }
+
+    {
+        CpuThread thread;
+        MOCKER(hrtGetDeviceType).stubs().will(returnValue(HCCL_SUCCESS));
+        MOCKER_CPP(&CpuThread::InitQueueShmem).stubs().will(returnValue(HCCL_SUCCESS));
+        MOCKER_CPP(&CpuThread::InitNotifyShmem).stubs().will(returnValue(HCCL_E_MEMORY));
+        testing::internal::CaptureStdout();
+        HcclResult ret = thread.InitQueueMode(args);
+        std::string output = testing::internal::GetCapturedStdout();
+        EXPECT_EQ(ret, HCCL_E_MEMORY);
+        EXPECT_NE(output.find("[InitQueueMode]call trace: hcclRet ->"), std::string::npos);
+        EXPECT_EQ(output.find("operator()"), std::string::npos);
+        GlobalMockObject::verify();
+    }
+
+    {
+        CpuThread thread;
+        MOCKER(hrtGetDeviceType).stubs().will(returnValue(HCCL_SUCCESS));
+        MOCKER_CPP(&CpuThread::InitQueueShmem).stubs().will(returnValue(HCCL_SUCCESS));
+        MOCKER_CPP(&CpuThread::InitNotifyShmem).stubs().will(returnValue(HCCL_SUCCESS));
+        MOCKER_CPP(&CpuThread::CreateCpuTaskPipe).stubs().will(returnValue(HCCL_E_INTERNAL));
+        testing::internal::CaptureStdout();
+        HcclResult ret = thread.InitQueueMode(args);
+        std::string output = testing::internal::GetCapturedStdout();
+        EXPECT_EQ(ret, HCCL_E_INTERNAL);
+        EXPECT_NE(output.find("[InitQueueMode]call trace: hcclRet ->"), std::string::npos);
+        EXPECT_EQ(output.find("operator()"), std::string::npos);
+        GlobalMockObject::verify();
+    }
+}
+
 static void SetupSupplementNotifyMocks(void* notifyBuf)
 {
     MOCKER_CPP(&CpuThreadBase::ResolveDeviceLogicId).stubs().will(returnValue(HCCL_SUCCESS));

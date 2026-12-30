@@ -1770,3 +1770,31 @@ TEST_F(UbMemTransportTest, Ut_CntNotifyDescUnpack_When_BodyTruncated_Expect_Para
     binaryStream << descSize;
     EXPECT_EQ(transport.CntNotifyDescUnpack(binaryStream), HCCL_E_PARA);
 }
+
+TEST_F(UbMemTransportTest, Ut_UpdateMemInfo_When_RecvDataSizeFails_Expect_OuterFuncNameLog)
+{
+    BaseMemTransport::CommonLocRes locRes;
+    BaseMemTransport::Attribution attr;
+    BaseMemTransport::LocCntNotifyRes locCntRes;
+    LinkData link(BasePortType(PortDeploymentType::P2P), 0, 1, 0, 1);
+    void* rdmaHandle = reinterpret_cast<void*>(0x100);
+    IpAddress ipAddress("1.0.0.0");
+    Socket fakeSocket(nullptr, ipAddress, 100, ipAddress, "tag", SocketRole::SERVER, NicType::DEVICE_NIC_TYPE);
+    UbMemTransport transport(locRes, attr, link, fakeSocket, rdmaHandle, locCntRes, false);
+
+    StubSocket stubSocket;
+    transport.socket = &stubSocket;
+    MOCKER_CPP(&UbMemTransport::BufferVecPack).stubs();
+    MOCKER_CPP(&Socket::SendAsync).stubs();
+    MOCKER_CPP(&UbMemTransport::CheckSocketStatus).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&UbMemTransport::RecvDataSize).stubs().will(returnValue(HCCL_E_INTERNAL));
+
+    std::vector<LocalRmaBuffer*> newBuffers = {nullptr};
+    testing::internal::CaptureStdout();
+    HcclResult ret = transport.UpdateMemInfo(newBuffers);
+    std::string output = testing::internal::GetCapturedStdout();
+
+    EXPECT_EQ(ret, HCCL_E_INTERNAL);
+    EXPECT_NE(output.find("[UpdateMemInfo]call trace: hcclRet ->"), std::string::npos);
+    EXPECT_EQ(output.find("operator()"), std::string::npos);
+}

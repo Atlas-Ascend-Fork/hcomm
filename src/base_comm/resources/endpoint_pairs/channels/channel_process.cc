@@ -1239,7 +1239,7 @@ HcclResult ChannelProcess::PreAllocSqContexts(ChannelHandle hostChannelHandle)
                 return HCCL_SUCCESS;
             }
             auto* entity = channel.GetChannelEntity();
-            CHK_PTR_NULL(entity);
+            CHK_PTR_NULL(entity, funcName);
             if (entity->IsDeviceEntityReady()) {
                 HCCL_INFO(
                     "[ChannelProcess::%s] device entity ready, skip prealloc sqContext, handle[0x%llx]", funcName,
@@ -1265,11 +1265,12 @@ HcclResult ChannelProcess::ChannelIsAicpuTsEntity(ChannelHandle channelHandle, b
 
 HcclResult ChannelProcess::CcuChannelGetRmtMemToken(ChannelHandle channelHandle, uint64_t srcVa, uint64_t& tokenInfo)
 {
-    return WithChannelByHandleLocked(channelHandle, [&srcVa, &tokenInfo](Channel& channel) -> HcclResult {
-        auto* ccuChannel = dynamic_cast<CcuUrmaChannel*>(&channel);
-        CHK_PTR_NULL(ccuChannel);
-        return ccuChannel->CcuGetRmtMemToken(srcVa, tokenInfo);
-    });
+    return WithChannelByHandleLocked(
+        channelHandle, [&srcVa, &tokenInfo, func = __func__](Channel& channel) -> HcclResult {
+            auto* ccuChannel = dynamic_cast<CcuUrmaChannel*>(&channel);
+            CHK_PTR_NULL(ccuChannel, func);
+            return ccuChannel->CcuGetRmtMemToken(srcVa, tokenInfo);
+        });
 }
 
 HcclResult ChannelProcess::ChannelGet(const ChannelHandle channelHandle, void** channel)
@@ -1315,7 +1316,7 @@ HcclResult ChannelProcess::CcuChannelGetEntity(ChannelHandle channelHandle, Hcom
                   HCCL_E_NOT_SUPPORT);
 
               remoteBuffers.clear();
-              CHK_RET(ccuChannel->BuildHcommCcuChannelEntity(*channelEntity, remoteBuffers));
+              CHK_RET(ccuChannel->BuildHcommCcuChannelEntity(*channelEntity, remoteBuffers), func);
               return HCCL_SUCCESS;
           });
     if (ret != HCCL_SUCCESS) {
@@ -1698,33 +1699,35 @@ HcclResult ChannelProcess::ChannelBuildDeviceEntity(ChannelHandle channelHandle,
     } else {
         (void)ResolveHostHandleToDevice(channelHandle, preAllocDeviceHandle);
     }
-    return WithChannelByHandleLocked(channelHandle, [&](Channel& channel) -> HcclResult {
-        if (dynamic_cast<IAivHostEntitySource*>(&channel) != nullptr) {
-            // 入参为 device 实体句柄时 preAllocDeviceHandle 即其自身，属合法场景；仅无预分配地址时报错
-            if (preAllocDeviceHandle == 0) {
-                HCCL_ERROR(
-                    "[ChannelProcess::%s] AIV channel pre-allocated device entity not found, userHandle[0x%llx].",
-                    __func__, static_cast<unsigned long long>(channelHandle));
-                return HcclResult::HCCL_E_INTERNAL;
+    return WithChannelByHandleLocked(
+        channelHandle,
+        [preAllocDeviceHandle, channelHandle, devChannelEntity, func = __func__](Channel& channel) -> HcclResult {
+            if (dynamic_cast<IAivHostEntitySource*>(&channel) != nullptr) {
+                // 入参为 device 实体句柄时 preAllocDeviceHandle 即其自身，属合法场景；仅无预分配地址时报错
+                if (preAllocDeviceHandle == 0) {
+                    HCCL_ERROR(
+                        "[ChannelProcess::%s] AIV channel pre-allocated device entity not found, userHandle[0x%llx].",
+                        func, static_cast<unsigned long long>(channelHandle));
+                    return HcclResult::HCCL_E_INTERNAL;
+                }
+                *devChannelEntity = static_cast<uint64_t>(preAllocDeviceHandle);
+                return HcclResult::HCCL_SUCCESS;
             }
-            *devChannelEntity = static_cast<uint64_t>(preAllocDeviceHandle);
-            return HcclResult::HCCL_SUCCESS;
-        }
-        if (auto* roceV2 = dynamic_cast<AivRoceHostLocChannel*>(&channel); roceV2 != nullptr) {
-            return roceV2->BuildAndGetDevChannelEntity(devChannelEntity);
-        }
-        if (auto* aivUrma = dynamic_cast<AivUrmaChannel*>(&channel); aivUrma != nullptr) {
-            void* devChannelPtr = nullptr;
-            CHK_RET(aivUrma->GetChannelEntity()->BuildChannelEntityToDevice(&devChannelPtr));
-            CHK_PTR_NULL(devChannelPtr);
-            *devChannelEntity = static_cast<uint64_t>(ReinterpretAs<uintptr_t>(devChannelPtr));
-            return HcclResult::HCCL_SUCCESS;
-        }
-        HCCL_ERROR(
-            "[ChannelBuildDeviceEntity] channel kind[%u] is not AIV direct device channel",
-            static_cast<uint32_t>(channel.GetChannelKind()));
-        return HcclResult::HCCL_E_PARA;
-    });
+            if (auto* roceV2 = dynamic_cast<AivRoceHostLocChannel*>(&channel); roceV2 != nullptr) {
+                return roceV2->BuildAndGetDevChannelEntity(devChannelEntity);
+            }
+            if (auto* aivUrma = dynamic_cast<AivUrmaChannel*>(&channel); aivUrma != nullptr) {
+                void* devChannelPtr = nullptr;
+                CHK_RET(aivUrma->GetChannelEntity()->BuildChannelEntityToDevice(&devChannelPtr), func);
+                CHK_PTR_NULL(devChannelPtr, func);
+                *devChannelEntity = static_cast<uint64_t>(ReinterpretAs<uintptr_t>(devChannelPtr));
+                return HcclResult::HCCL_SUCCESS;
+            }
+            HCCL_ERROR(
+                "[ChannelBuildDeviceEntity] channel kind[%u] is not AIV direct device channel",
+                static_cast<uint32_t>(channel.GetChannelKind()));
+            return HcclResult::HCCL_E_PARA;
+        });
 }
 
 } // namespace hcomm

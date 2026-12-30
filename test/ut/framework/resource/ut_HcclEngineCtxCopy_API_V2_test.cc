@@ -121,3 +121,22 @@ TEST_F(HcclEngineCtxCopyV2Test, Ut_HcclEngineCtxCopyV2_When_EngineInvalid_Expect
     HcclResult destroyResult = HcclEngineCtxDestroy(comm, ctxTag, COMM_ENGINE_CPU);
     EXPECT_EQ(destroyResult, HCCL_SUCCESS);
 }
+
+TEST_F(HcclEngineCtxCopyV2Test, Ut_HcclEngineCtxCopyV2_When_CollCommNull_Expect_OuterFuncNameLog)
+{
+    auto fakeComm = std::make_shared<hccl::hcclComm>(0, 0, "ut_engine_ctx_copy_v2");
+    uint8_t srcBuf[8] = {1};
+    MOCKER(hrtGetHcclV2Support).stubs().will(invoke(+[](bool* support) -> HcclResult {
+        *support = true;
+        return HCCL_SUCCESS;
+    }));
+    MOCKER_CPP(&hccl::hcclComm::GetCollComm).stubs().will(returnValue(static_cast<hccl::CollComm*>(nullptr)));
+
+    testing::internal::CaptureStdout();
+    HcclResult ret = HcclEngineCtxCopy(fakeComm.get(), COMM_ENGINE_CPU, "host_tag", srcBuf, sizeof(srcBuf), 0U);
+    std::string output = testing::internal::GetCapturedStdout();
+
+    EXPECT_EQ(ret, HCCL_E_PTR);
+    EXPECT_NE(output.find("[HcclEngineCtxCopy]errNo["), std::string::npos);
+    EXPECT_EQ(output.find("operator()"), std::string::npos);
+}

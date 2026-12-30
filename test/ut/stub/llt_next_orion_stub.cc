@@ -45,6 +45,8 @@
 // #include "hccl_one_sided_service.h"
 #include "ub_local_notify.h"
 #include "op_base.h"
+#include "hcom_common_v2.h"
+#include "hcom_private_v2.h"
 #include "local_rdma_rma_buffer_manager.h"
 #include "local_ub_rma_buffer_manager.h"
 #include "local_rdma_rma_buffer.h"
@@ -2080,6 +2082,171 @@ HcclResult HcclGetRankSizeV2(HcclComm comm, uint32_t* rankSize)
 }
 
 HcclResult HcclGetRankGraphV2(const HcclComm* comm, void** rankGraph) { return HCCL_SUCCESS; }
+
+// Provide callable weak targets for V2 entries in UT builds so MOCKER can intercept them safely.
+extern "C" {
+HcclResult __attribute__((weak)) HcomDestroyV2(void) { return HCCL_SUCCESS; }
+HcclResult __attribute__((weak)) HcomCreateGroupImplV2(const std::string&, u32, const std::vector<u32>&)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) HcomGetCommV2(void**) { return HCCL_SUCCESS; }
+HcclResult __attribute__((weak)) HcomGetGroupParamsV2(const char*, void*, void**) { return HCCL_SUCCESS; }
+HcclResult __attribute__((weak)) HcomInitByFileV2(const char*, const char*) { return HCCL_SUCCESS; }
+HcclResult __attribute__((weak)) HcomInitByStringV2(const char*, const char*) { return HCCL_SUCCESS; }
+HcclResult __attribute__((weak)) HcclCommGraphGetRankIdV2(s64, u32*) { return HCCL_SUCCESS; }
+HcclResult __attribute__((weak)) HcclCommGraphGetRankSizeV2(s64, u32*) { return HCCL_SUCCESS; }
+HcclResult __attribute__((weak)) HcclCommGraphAllGatherV2(const char*, void*, void*, u64, HcclDataType, s64, rtStream_t)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak))
+HcomGraphAllReduceV2(const char*, void*, void*, u64, HcclDataType, HcclReduceOp, s64, rtStream_t)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak))
+HcomGraphReduceV2(const char*, void*, void*, u64, HcclDataType, HcclReduceOp, u32, s64, rtStream_t)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) HcomGraphBroadcastV2(const char*, void*, u64, HcclDataType, u32, s64, rtStream_t)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak))
+HcomGraphReduceScatterV2(const char*, void*, void*, u64, HcclDataType, HcclReduceOp, s64, rtStream_t&)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) HcomGraphSendV2(const char*, void*, u64, HcclDataType, u32, u32, s64, rtStream_t&)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) HcomGraphReceiveV2(const char*, void*, u64, HcclDataType, u32, u32, s64, rtStream_t&)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) HcclCommGraphUnloadTaskV2(s64, const char*) { return HCCL_SUCCESS; }
+HcclResult __attribute__((weak)) HcclCommInitAllV2(uint32_t, int32_t*, HcclComm*) { return HCCL_SUCCESS; }
+HcclResult __attribute__((weak)) HcclCommInitClusterInfoV2(const char*, uint32_t, HcclComm*) { return HCCL_SUCCESS; }
+HcclResult __attribute__((weak)) HcclCommInitClusterInfoConfigV2(const char*, uint32_t, HcclCommConfig*, HcclComm*)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) HcclCommInitClusterInfoMemConfigV2(const char*, uint32_t, HcclCommConfig*, HcclComm*)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak))
+HcclCreateSubCommConfigV2(HcclComm*, uint32_t, uint32_t*, uint64_t, uint32_t, HcclCommConfig*, HcclComm*)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak))
+HcclCommInitRootInfoV2(uint32_t, const HcclRootInfo*, uint32_t, HcclComm*, std::string&)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak))
+HcclCommInitRootInfoConfigV2(uint32_t, const HcclRootInfo*, uint32_t, const HcclCommConfig*, HcclComm*)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) HcclCommInitRootInfoScalableV2(
+    uint32_t, uint32_t, const HcclRootInfo*, uint32_t, uint32_t, const HcclCommConfig*, HcclComm*)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak))
+HcclAllReduceV2(void*, void*, uint64_t, HcclDataType, HcclReduceOp, HcclComm, aclrtStream)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) HcclBarrierV2(HcclComm, aclrtStream) { return HCCL_SUCCESS; }
+HcclResult __attribute__((weak)) HcclBroadcastV2(void*, uint64_t, HcclDataType, uint32_t, HcclComm, aclrtStream)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak))
+HcclReduceScatterV2(void*, void*, uint64_t, HcclDataType, HcclReduceOp, HcclComm, aclrtStream)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak))
+HcclReduceScatterVV2(void*, void*, void*, void*, uint64_t, HcclDataType, HcclReduceOp, HcclComm, aclrtStream)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) HcclScatterV2(void*, void*, uint64_t, HcclDataType, uint32_t, HcclComm, aclrtStream)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) HcclAllGatherV2(void*, void*, uint64_t, HcclDataType, HcclComm, aclrtStream)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak))
+HcclAllGatherVV2(void*, uint64_t, void*, void*, void*, HcclDataType, HcclComm, aclrtStream)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) HcclSendV2(void*, uint64_t, HcclDataType, uint32_t, HcclComm, aclrtStream)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) HcclRecvV2(void*, uint64_t, HcclDataType, uint32_t, HcclComm, aclrtStream)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak))
+HcclAlltoAllV2(const void*, uint64_t, HcclDataType, const void*, uint64_t, HcclDataType, HcclComm, aclrtStream)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) HcclAlltoAllVV2(
+    const void*, const void*, const void*, HcclDataType, const void*, const void*, const void*, HcclDataType, HcclComm,
+    aclrtStream)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak))
+HcclAlltoAllVCV2(const void*, const void*, HcclDataType, const void*, HcclDataType, HcclComm, rtStream_t)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak))
+HcclReduceV2(void*, void*, uint64_t, HcclDataType, HcclReduceOp, uint32_t, HcclComm, aclrtStream)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) HcclGetAicpuOpStreamAndNotifyV2(HcclComm, rtStream_t*, u8, void**)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) HcclBatchSendRecvV2(HcclSendRecvItem*, uint32_t, HcclComm, aclrtStream)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) HcclCommSuspendV2(HcclComm) { return HCCL_SUCCESS; }
+HcclResult __attribute__((weak)) HcclCommResumeV2(HcclComm) { return HCCL_SUCCESS; }
+HcclResult __attribute__((weak)) HcclCommUnsetMemoryRangeV2(const HcclComm, void*) { return HCCL_SUCCESS; }
+HcclResult __attribute__((weak)) HcclCommActivateCommMemoryV2(const HcclComm, void*, size_t, size_t, void*, uint64_t)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) HcclCommDeactivateCommMemoryV2(const HcclComm, void*) { return HCCL_SUCCESS; }
+HcclResult __attribute__((weak)) HcclCommWorkingDevNicSetV2(const HcclComm, uint32_t*, bool*, uint32_t)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) CommGetCCLBufSizeCfgV2(HcclComm, uint64_t*) { return HCCL_SUCCESS; }
+HcclResult __attribute__((weak)) HcclAllocComResourceByTilingV2(HcclComm, const void*, void*, void**)
+{
+    return HCCL_SUCCESS;
+}
+HcclResult __attribute__((weak)) HcclCommResPrepareV2(HcclComm, char*, void*, void**) { return HCCL_SUCCESS; }
+}
 
 namespace Hccl {
 

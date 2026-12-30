@@ -17,6 +17,7 @@ target_sources(hccl_v2_utest
     driver_stub.cc
     sal_stub.cc
     ut_log.cc
+    ut_lambda_log_macro_950.cc
     ut_rma_buffer_mgr_log.cc
     driver_stub.cc
     ut_binary_stream.cc

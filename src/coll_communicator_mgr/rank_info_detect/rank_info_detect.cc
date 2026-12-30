@@ -74,7 +74,7 @@ HcclResult RankInfoDetect::TriggerGrowCollect(u32 newRankCount, RankTableInfo& m
         rankInfoDetectService_ = newService;
         HcclResult threadRet = HCCL_SUCCESS;
         EXCEPTION_CATCH(
-            (serviceThread_ = std::thread([service, listenPort, errorContext, devLogicIdCopy]() {
+            (serviceThread_ = std::thread([service, listenPort, errorContext, devLogicIdCopy, func = __func__]() {
                  hrtErrMSetErrorContextPub(errorContext);
                  SetThreadName("Hccl_CommGrow");
                  HCCL_INFO("[RankInfoDetect] grow loop thread start, listenPort[%u].", listenPort);
@@ -86,7 +86,7 @@ HcclResult RankInfoDetect::TriggerGrowCollect(u32 newRankCount, RankTableInfo& m
                      return;
                  }
 
-                 EXCEPTION_CATCH(ret = service->SetupGrowLoop(), ret = HCCL_E_INTERNAL);
+                 EXCEPTION_CATCH(ret = service->SetupGrowLoop(), ret = HCCL_E_INTERNAL, func);
                  HcclResult resetRet = HrtResetDevice(devLogicIdCopy);
                  if (resetRet != HCCL_SUCCESS) {
                      HCCL_ERROR("[RankInfoDetect] grow loop thread reset device failed, ret[%d].", resetRet);

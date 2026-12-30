@@ -196,18 +196,18 @@ HcomInitByString(const char* rankTableM, const char* identify, WorkMode commWork
     CHK_PTR_NULL(rankTableM);
     CHK_PTR_NULL(identify);
 
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
-        CHK_RET(HcomInitByStringV2(rankTableM, identify));
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
+        CHK_RET(HcomInitByStringV2(rankTableM, identify), func);
         s32 myRank = std::atoi(identify);
         Hccl::RankId rank = static_cast<Hccl::RankId>(myRank);
         void* commV2 = nullptr;
-        CHK_RET(HcomGetCommV2(&commV2));
-        CHK_RET(HcomInitCollComm(rank, &commV2, hcomInfo.pComm));
+        CHK_RET(HcomGetCommV2(&commV2), func);
+        CHK_RET(HcomInitCollComm(rank, &commV2, hcomInfo.pComm), func);
         u32 rankNum = 0;
-        CHK_RET(HcomGetRankSize(HCCL_WORLD_GROUP, &rankNum));
-        CHK_RET(HcomSetGroupTopoInfo(HCCL_WORLD_GROUP, rankNum));
+        CHK_RET(HcomGetRankSize(HCCL_WORLD_GROUP, &rankNum), func);
+        CHK_RET(HcomSetGroupTopoInfo(HCCL_WORLD_GROUP, rankNum), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 
     if (initConfig != nullptr) {
         DevType devType;
@@ -1086,15 +1086,15 @@ HcclResult HcclCommGraphAllGather(
     CHK_RET(PrintMemoryAttr(outputPtr));
 
     // HcclCommGraphAllGatherV2
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
-        CHK_PTR_NULL(hcclComm);
+        CHK_PTR_NULL(hcclComm, func);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
+        CHK_PTR_NULL(commV2, func);
         opBaseHcom = reinterpret_cast<s64>(commV2);
-        CHK_RET(HcclCommGraphAllGatherV2(tag, inputPtr, outputPtr, inputCount, dataType, opBaseHcom, stream));
+        CHK_RET(HcclCommGraphAllGatherV2(tag, inputPtr, outputPtr, inputCount, dataType, opBaseHcom, stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
     CHK_RET(HcomCheckOpParam(tag, inputCount, dataType, stream));
     hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
     CHK_PTR_NULL(hcclComm);
@@ -1152,15 +1152,15 @@ HcclResult HcclCommGraphAllReduce(
     CHK_RET(PrintMemoryAttr(outputPtr));
 
     // HcomGraphAllReduceV2
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
-        CHK_PTR_NULL(hcclComm);
+        CHK_PTR_NULL(hcclComm, func);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
+        CHK_PTR_NULL(commV2, func);
         opBaseHcom = reinterpret_cast<s64>(commV2);
-        CHK_RET(HcomGraphAllReduceV2(tag, inputPtr, outputPtr, count, dataType, op, opBaseHcom, stream));
+        CHK_RET(HcomGraphAllReduceV2(tag, inputPtr, outputPtr, count, dataType, op, opBaseHcom, stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
     CHK_RET(HcomCheckOpParam(tag, count, dataType, stream));
     hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
     CHK_PTR_NULL(hcclComm);
@@ -1227,15 +1227,15 @@ HcclResult HcclCommGraphReduce(
     CHK_RET(PrintMemoryAttr(outputPtr));
 
     // HcomGraphReduceV2
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
-        CHK_PTR_NULL(hcclComm);
+        CHK_PTR_NULL(hcclComm, func);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
+        CHK_PTR_NULL(commV2, func);
         opBaseHcom = reinterpret_cast<s64>(commV2);
-        CHK_RET(HcomGraphReduceV2(tag, inputPtr, outputPtr, count, dataType, op, root, opBaseHcom, stream));
+        CHK_RET(HcomGraphReduceV2(tag, inputPtr, outputPtr, count, dataType, op, root, opBaseHcom, stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
     CHK_RET(HcomCheckOpParam(tag, count, dataType));
     hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
     CHK_PTR_NULL(hcclComm);
@@ -1291,15 +1291,15 @@ HcclResult HcclCommGraphBroadcast(
         tag, ptr, count, GetDataTypeEnumStr(dataType).c_str(), root, opBaseHcom, streamId);
 
     CHK_RET(PrintMemoryAttr(ptr));
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
-        CHK_PTR_NULL(hcclComm);
+        CHK_PTR_NULL(hcclComm, func);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
+        CHK_PTR_NULL(commV2, func);
         opBaseHcom = reinterpret_cast<s64>(commV2);
-        CHK_RET(HcomGraphBroadcastV2(tag, ptr, count, dataType, root, opBaseHcom, stream));
+        CHK_RET(HcomGraphBroadcastV2(tag, ptr, count, dataType, root, opBaseHcom, stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
     CHK_RET(HcomCheckOpParam(tag, count, dataType));
     hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
     CHK_PTR_NULL(hcclComm);
@@ -1357,15 +1357,15 @@ HcclResult HcclCommGraphReduceScatter(
     CHK_RET(PrintMemoryAttr(inputPtr));
     CHK_RET(PrintMemoryAttr(outputPtr));
 
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
-        CHK_PTR_NULL(hcclComm);
+        CHK_PTR_NULL(hcclComm, func);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
+        CHK_PTR_NULL(commV2, func);
         opBaseHcom = reinterpret_cast<s64>(commV2);
-        CHK_RET(HcomGraphReduceScatterV2(tag, inputPtr, outputPtr, count, dataType, op, opBaseHcom, stream));
+        CHK_RET(HcomGraphReduceScatterV2(tag, inputPtr, outputPtr, count, dataType, op, opBaseHcom, stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
     CHK_RET(HcomCheckOpParam(tag, count, dataType));
     hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
     CHK_PTR_NULL(hcclComm);
@@ -1419,15 +1419,15 @@ HcclResult HcclCommGraphSend(
         tag, inputPtr, count, GetDataTypeEnumStr(dataType).c_str(), destRank, srTag, opBaseHcom, streamId);
 
     CHK_RET(PrintMemoryAttr(inputPtr));
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
-        CHK_PTR_NULL(hcclComm);
+        CHK_PTR_NULL(hcclComm, func);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
+        CHK_PTR_NULL(commV2, func);
         opBaseHcom = reinterpret_cast<s64>(commV2);
-        CHK_RET(HcomGraphSendV2(tag, inputPtr, count, dataType, destRank, srTag, opBaseHcom, stream));
+        CHK_RET(HcomGraphSendV2(tag, inputPtr, count, dataType, destRank, srTag, opBaseHcom, stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
     CHK_RET(HcomCheckOpParam(tag, count, dataType));
     hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
     CHK_PTR_NULL(hcclComm);
@@ -1482,15 +1482,15 @@ HcclResult HcclCommGraphReceive(
         "srTag[%u], opBaseHcom[%lld], streamId[%d]",
         tag, outputPtr, count, GetDataTypeEnumStr(dataType).c_str(), srcRank, srTag, opBaseHcom, streamId);
     CHK_RET(PrintMemoryAttr(outputPtr));
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
-        CHK_PTR_NULL(hcclComm);
+        CHK_PTR_NULL(hcclComm, func);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
+        CHK_PTR_NULL(commV2, func);
         opBaseHcom = reinterpret_cast<s64>(commV2);
-        CHK_RET(HcomGraphReceiveV2(tag, outputPtr, count, dataType, srcRank, srTag, opBaseHcom, stream));
+        CHK_RET(HcomGraphReceiveV2(tag, outputPtr, count, dataType, srcRank, srTag, opBaseHcom, stream), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
     CHK_RET(HcomCheckOpParam(tag, count, dataType));
 
     hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
@@ -1559,15 +1559,15 @@ HcclResult HcclCommGraphGetRankSize(s64 opBaseHcom, u32* rankSize)
         return HCCL_SUCCESS;
     }
     HCCL_INFO("HcclCommGraphGetRankSize:opBaseHcom[%lld]", opBaseHcom);
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
-        CHK_PTR_NULL(hcclComm);
+        CHK_PTR_NULL(hcclComm, func);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
+        CHK_PTR_NULL(commV2, func);
         opBaseHcom = reinterpret_cast<s64>(commV2);
-        CHK_RET(HcclCommGraphGetRankSizeV2(opBaseHcom, rankSize));
+        CHK_RET(HcclCommGraphGetRankSizeV2(opBaseHcom, rankSize), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 
     hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
     CHK_PTR_NULL(hcclComm);
@@ -1589,15 +1589,15 @@ HcclResult HcclCommGraphGetRankId(s64 opBaseHcom, u32* rankId)
         return HCCL_SUCCESS;
     }
     HCCL_INFO("HcclCommGraphGetRankId:opBaseHcom[%lld]", opBaseHcom);
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
-        CHK_PTR_NULL(hcclComm);
+        CHK_PTR_NULL(hcclComm, func);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
+        CHK_PTR_NULL(commV2, func);
         opBaseHcom = reinterpret_cast<s64>(commV2);
-        CHK_RET(HcclCommGraphGetRankIdV2(opBaseHcom, rankId));
+        CHK_RET(HcclCommGraphGetRankIdV2(opBaseHcom, rankId), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 
     hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
     CHK_PTR_NULL(hcclComm);
@@ -2888,15 +2888,15 @@ HcclResult HcclCommGraphUnloadTask(s64 opBaseHcom, const char* tag)
 {
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
     CHK_RET(SetWorkflowMode(HcclWorkflowMode::HCCL_WORKFLOW_MODE_OPS_KERNEL_INFO_LIB));
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
-        CHK_PTR_NULL(hcclComm);
+        CHK_PTR_NULL(hcclComm, func);
         HcclComm commV2 = hcclComm->GetCommunicatorV2();
-        CHK_PTR_NULL(commV2);
+        CHK_PTR_NULL(commV2, func);
         opBaseHcom = reinterpret_cast<s64>(commV2);
-        CHK_RET(HcclCommGraphUnloadTaskV2(opBaseHcom, tag));
+        CHK_RET(HcclCommGraphUnloadTaskV2(opBaseHcom, tag), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     hccl::hcclComm* hcclComm = reinterpret_cast<hccl::hcclComm*>(opBaseHcom);
     CHK_PRT_RET(

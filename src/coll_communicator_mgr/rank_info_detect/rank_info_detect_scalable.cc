@@ -258,10 +258,10 @@ HcclResult RankInfoDetectScalable::SetupScalableRoot(HcclScalableRootHandleV2& o
     bool isThreadsReady = true;
     EXCEPTION_CATCH(
         {
-            std::thread threadHandle([self, errorContext = hrtErrMGetErrorContextPub()] {
+            std::thread threadHandle([self, errorContext = hrtErrMGetErrorContextPub(), func = __func__] {
                 const u32 serverPort = self->rootHandle_.listenPort;
                 bool workerFailed = false;
-                EXCEPTION_CATCH(self->ScalableServerWorker(errorContext), workerFailed = true);
+                EXCEPTION_CATCH(self->ScalableServerWorker(errorContext), workerFailed = true, func);
                 if (workerFailed) {
                     self->CleanupWorkerOnFailure(serverPort);
                 }
@@ -317,10 +317,10 @@ void RankInfoDetectScalable::ScalableServerWorker(ErrContextPub errorContext)
     EXCEPTION_CATCH(
         (runRet = service->SetupScalable(
              groupSize,
-             [this](
+             [this, func = __func__](
                  RankTableInfo& rankTable, std::string& failedList, u32 totalRankNum,
                  std::chrono::steady_clock::time_point acceptStartTime) {
-                 CHK_SMART_PTR_NULL(scalableExchanger_);
+                 CHK_SMART_PTR_NULL(scalableExchanger_, func);
                  HcclResult exchangeRet
                      = scalableExchanger_->MeshExchangeRankInfo(rankTable, failedList, totalRankNum, acceptStartTime);
                  CHK_PRT_RET(

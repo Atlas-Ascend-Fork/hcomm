@@ -86,15 +86,15 @@ HcclResult HcclChannelGetHcclBuffer(HcclComm comm, ChannelHandle channel, void**
     CHK_PTR_NULL(buffer);
     CHK_PTR_NULL(size);
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         CollComm* collComm = hcclComm->GetCollComm();
-        CHK_PTR_NULL(collComm);
+        CHK_PTR_NULL(collComm, func);
         auto myRank = collComm->GetMyRank();
-        CHK_PTR_NULL(myRank);
-        CHK_RET(myRank->ChannelGetHcclBuffer(channel, buffer, size));
+        CHK_PTR_NULL(myRank, func);
+        CHK_RET(myRank->ChannelGetHcclBuffer(channel, buffer, size), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
     CollComm* collComm = hcclComm->GetCollComm();
@@ -136,15 +136,15 @@ HcclChannelGetRemoteMems(HcclComm comm, ChannelHandle channel, uint32_t* memNum,
     CHK_PTR_NULL(memNum);
 
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);
         CollComm* collComm = hcclComm->GetCollComm();
-        CHK_PTR_NULL(collComm);
+        CHK_PTR_NULL(collComm, func);
         auto myRank = collComm->GetMyRank();
-        CHK_PTR_NULL(myRank);
-        CHK_RET(myRank->ChannelGetRemoteMems(channel, memNum, remoteMems, memTags));
+        CHK_PTR_NULL(myRank, func);
+        CHK_RET(myRank->ChannelGetRemoteMems(channel, memNum, remoteMems, memTags), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
 
     hccl::hcclComm* hcclComm = static_cast<hccl::hcclComm*>(comm);

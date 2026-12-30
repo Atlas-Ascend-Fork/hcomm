@@ -32,7 +32,7 @@ HcclResult HcclMemRegV2(HcclNetDev netDev, const HcclMem* mem, HcclBuf* buf)
     }
 
     // 构造LocalUbRmaBuffer
-    auto getBuffFunc = [&, func = __func__]() -> HcclResult {
+    auto getBuffFunc = [mem, hcclNetDevice, buf, func = __func__]() -> HcclResult {
         std::shared_ptr<Buffer> localBufferPtr
             = make_shared<Buffer>(reinterpret_cast<uintptr_t>(mem->addr), mem->size, mem->type);
         std::shared_ptr<LocalUbRmaBuffer> localUbRmaBuffer

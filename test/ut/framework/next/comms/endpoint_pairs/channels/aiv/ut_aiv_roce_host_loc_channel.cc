@@ -553,3 +553,64 @@ TEST_F(AivRoceHostLocChannelTest, Ut_When_SocketTimeout_Expect_FAILED)
     EXPECT_EQ(channel->GetStatus(), ChannelStatus::FAILED);
     EXPECT_EQ(channel->rdmaStatus_, AivRoceHostLocChannel::RdmaStatus::INIT);
 }
+
+namespace {
+HcclResult InvokeAivRoceStepExchangePackAndUnpack(
+    hcomm::StepTransfer*, const Hccl::Socket*, const std::function<HcclResult(Hccl::BinaryStream&)>& packFn,
+    const std::function<HcclResult(Hccl::BinaryStream&)>& unpackFn)
+{
+    Hccl::BinaryStream sendStream;
+    HcclResult ret = packFn(sendStream);
+    if (ret != HCCL_SUCCESS) {
+        return ret;
+    }
+    Hccl::BinaryStream recvStream;
+    return unpackFn(recvStream);
+}
+} // namespace
+
+TEST_F(AivRoceHostLocChannelTest, Ut_ExchangeData_When_PackOrUnpackFails_Expect_OuterFuncNameLog)
+{
+    auto channel = std::make_unique<AivRoceHostLocChannel>(endpointHandle, channelDesc, CommEngine::COMM_ENGINE_AIV);
+
+    MOCKER_CPP(&hcomm::StepTransfer::StepExchange).stubs().will(invoke(InvokeAivRoceStepExchangePackAndUnpack));
+    MOCKER_CPP(&AivRoceHostLocChannel::BufferVecPack).stubs().will(returnValue(HCCL_E_INTERNAL));
+    testing::internal::CaptureStdout();
+    EXPECT_EQ(channel->ExchangeData(), HCCL_E_INTERNAL);
+    std::string out1 = testing::internal::GetCapturedStdout();
+    EXPECT_NE(out1.find("[ExchangeData]call trace: hcclRet ->"), std::string::npos);
+    EXPECT_EQ(out1.find("operator()"), std::string::npos);
+    GlobalMockObject::verify();
+
+    MOCKER_CPP(&hcomm::StepTransfer::StepExchange).stubs().will(invoke(InvokeAivRoceStepExchangePackAndUnpack));
+    MOCKER_CPP(&AivRoceHostLocChannel::BufferVecPack).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&AivRoceHostLocChannel::ConnVecPack).stubs().will(returnValue(HCCL_E_INTERNAL));
+    testing::internal::CaptureStdout();
+    EXPECT_EQ(channel->ExchangeData(), HCCL_E_INTERNAL);
+    std::string out2 = testing::internal::GetCapturedStdout();
+    EXPECT_NE(out2.find("[ExchangeData]call trace: hcclRet ->"), std::string::npos);
+    EXPECT_EQ(out2.find("operator()"), std::string::npos);
+    GlobalMockObject::verify();
+
+    MOCKER_CPP(&hcomm::StepTransfer::StepExchange).stubs().will(invoke(InvokeAivRoceStepExchangePackAndUnpack));
+    MOCKER_CPP(&AivRoceHostLocChannel::BufferVecPack).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&AivRoceHostLocChannel::ConnVecPack).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&AivRoceHostLocChannel::RmtBufferVecUnpackProc).stubs().will(returnValue(HCCL_E_INTERNAL));
+    testing::internal::CaptureStdout();
+    EXPECT_EQ(channel->ExchangeData(), HCCL_E_INTERNAL);
+    std::string out3 = testing::internal::GetCapturedStdout();
+    EXPECT_NE(out3.find("[ExchangeData]call trace: hcclRet ->"), std::string::npos);
+    EXPECT_EQ(out3.find("operator()"), std::string::npos);
+    GlobalMockObject::verify();
+
+    MOCKER_CPP(&hcomm::StepTransfer::StepExchange).stubs().will(invoke(InvokeAivRoceStepExchangePackAndUnpack));
+    MOCKER_CPP(&AivRoceHostLocChannel::BufferVecPack).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&AivRoceHostLocChannel::ConnVecPack).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&AivRoceHostLocChannel::RmtBufferVecUnpackProc).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&AivRoceHostLocChannel::ConnVecUnpackProc).stubs().will(returnValue(HCCL_E_INTERNAL));
+    testing::internal::CaptureStdout();
+    EXPECT_EQ(channel->ExchangeData(), HCCL_E_INTERNAL);
+    std::string out4 = testing::internal::GetCapturedStdout();
+    EXPECT_NE(out4.find("[ExchangeData]call trace: hcclRet ->"), std::string::npos);
+    EXPECT_EQ(out4.find("operator()"), std::string::npos);
+}

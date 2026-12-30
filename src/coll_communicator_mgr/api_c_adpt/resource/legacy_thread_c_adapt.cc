@@ -37,16 +37,16 @@ HcclResult HcomSetAttachedStream(const char* group, u32 graphId, const rtStream_
         group = HCCL_WORLD_GROUP;
     }
 
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         if (len <= 1) {
             HCCL_WARNING("[HcomSetAttachedStream] len <= 1, no stream");
             return HCCL_SUCCESS;
         }
         void* attachedStream = stream[0];
         s32 deviceLogicId = 0;
-        CHK_RET(Hccl::HrtGetDevice(deviceLogicId));
+        CHK_RET(Hccl::HrtGetDevice(deviceLogicId), func);
         auto& mgr = hccl::CollCommMgr::GetInstance().GetOrderLaunchThreadMgr(deviceLogicId);
-        CHK_RET(mgr.SetAttachedStream(std::string(group), graphId, attachedStream));
+        CHK_RET(mgr.SetAttachedStream(std::string(group), graphId, attachedStream), func);
         // len >= 2 时第二条流为通信域粒度 GE 提前展开流，注入到通信域 ThreadMgr（仅存流，首次获取时创建 thread）
         std::shared_ptr<hccl::hcclComm> hcclCommInV2 = nullptr;
         if (HcomGetCommByGroup(group, hcclCommInV2) != HCCL_SUCCESS) {
@@ -76,7 +76,7 @@ HcclResult HcomSetAttachedStream(const char* group, u32 graphId, const rtStream_
             "ctrlStream[%p](id[%d]), unfoldStream[%p](id[%d])",
             group, hcclCommInV2->GetIdentifier().c_str(), graphId, stream[0], ctrlStreamId, stream[1], unfoldStreamId);
         return injectRet;
-    }());
+    }()));
 
     std::shared_ptr<hccl::hcclComm> hcclComm = nullptr;
     std::vector<rtStream_t> rtStream(stream, stream + len);

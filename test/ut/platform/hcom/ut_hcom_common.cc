@@ -24,6 +24,8 @@
 #include "../op_base/src/op_base.h"
 #include "hccl/hcom.h"
 #include "hcom_common.h"
+#include "hcom_common_v2.h"
+#include "hcom_private.h"
 #include "rank_consistentcy_checker.h"
 #include "profiling_manager_pub.h"
 #include "topoinfo_ranktableParser_pub.h"
@@ -121,4 +123,126 @@ TEST_F(HcomCommonTest, ut_hcom_common_HcomMc2AiCpuStreamAllocAndGet)
     EXPECT_EQ(ret, HCCL_SUCCESS);
 
     GlobalMockObject::verify();
+}
+
+namespace {
+uint8_t g_utHcomCommonDummyMem[4]{};
+size_t g_utHcomCommonMallocIdx = 0;
+
+HcclResult StubUtHcomCommonMallocDistinct(void** devPtr, u64 size, bool level2Address)
+{
+    (void)size;
+    (void)level2Address;
+    *devPtr = &g_utHcomCommonDummyMem[g_utHcomCommonMallocIdx % 4];
+    ++g_utHcomCommonMallocIdx;
+    return HCCL_SUCCESS;
+}
+} // namespace
+
+TEST_F(HcomCommonTest, Ut_HcomCheckrtMemcpyAddrAsync_When_SyncCopyFails_Expect_DeleterLogsOuterFuncName)
+{
+    g_utHcomCommonMallocIdx = 0;
+    MOCKER(hrtMalloc).stubs().will(invoke(StubUtHcomCommonMallocDistinct));
+    MOCKER(hrtMemSyncCopy).stubs().will(returnValue(HCCL_E_INTERNAL));
+    MOCKER(hrtFree).stubs().will(returnValue(HCCL_E_INTERNAL));
+
+    testing::internal::CaptureStdout();
+    (void)HcomCheckrtMemcpyAddrAsync("ut_hcom_deleter_group");
+    std::string output = testing::internal::GetCapturedStdout();
+    GlobalMockObject::verify();
+
+    EXPECT_EQ(g_utHcomCommonMallocIdx, 4U);
+    EXPECT_NE(output.find("[HcomCheckrtMemcpyAddrAsync]call trace: ret ->"), std::string::npos);
+    EXPECT_EQ(output.find("operator()"), std::string::npos);
+}
+
+namespace {
+HcclResult StubUtHcomEnableV2(bool* support)
+{
+    *support = true;
+    return HCCL_SUCCESS;
+}
+
+HcclResult StubUtHcomInitCollCommNullSubComm(uint32_t, void**, std::shared_ptr<hccl::hcclComm>& subComm)
+{
+    subComm = nullptr;
+    return HCCL_SUCCESS;
+}
+
+HcclResult StubUtHcomInitCollCommValidSubComm(uint32_t, void**, std::shared_ptr<hccl::hcclComm>& subComm)
+{
+    subComm = std::make_shared<hccl::hcclComm>(0, 0, "ut_hcom_v2_sub");
+    return HCCL_SUCCESS;
+}
+} // namespace
+
+TEST_F(HcomCommonTest, Ut_HcomCreateGroup_When_V2Fails_Expect_OuterFuncNameLog)
+{
+    u32 ranks[2] = {0U, 1U};
+    MOCKER(HcomCheckGroupName).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetHcclV2Support).stubs().will(invoke(StubUtHcomEnableV2));
+    MOCKER(HcomCreateGroupImplV2).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(HcomGetGroupParamsV2).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(HcomInitCollComm).stubs().will(invoke(StubUtHcomInitCollCommNullSubComm));
+
+    testing::internal::CaptureStdout();
+    HcclResult nullRet = HcomCreateGroup("ut_v2_create_grp_null", 2U, ranks);
+    std::string nullOut = testing::internal::GetCapturedStdout();
+    GlobalMockObject::verify();
+
+    EXPECT_EQ(nullRet, HCCL_E_PTR);
+    EXPECT_NE(nullOut.find("[HcomCreateGroup]errNo["), std::string::npos);
+    EXPECT_EQ(nullOut.find("operator()"), std::string::npos);
+
+    MOCKER(HcomCheckGroupName).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetHcclV2Support).stubs().will(invoke(StubUtHcomEnableV2));
+    MOCKER(HcomCreateGroupImplV2).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(HcomGetGroupParamsV2).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(HcomInitCollComm).stubs().will(invoke(StubUtHcomInitCollCommValidSubComm));
+    MOCKER(HcomSetGroupTopoInfo).stubs().will(returnValue(HCCL_E_INTERNAL));
+
+    testing::internal::CaptureStdout();
+    HcclResult topoRet = HcomCreateGroup("ut_v2_create_grp_topo", 2U, ranks);
+    std::string topoOut = testing::internal::GetCapturedStdout();
+    GlobalMockObject::verify();
+
+    EXPECT_EQ(topoRet, HCCL_E_INTERNAL);
+    EXPECT_NE(topoOut.find("[HcomCreateGroup]call trace: hcclRet ->"), std::string::npos);
+    EXPECT_EQ(topoOut.find("operator()"), std::string::npos);
+    HcomGetCtxHomInfo().hcomGroupMap.erase("ut_v2_create_grp_topo");
+}
+
+TEST_F(HcomCommonTest, Ut_HcomDestroy_When_V2Fails_Expect_OuterFuncNameLog)
+{
+    MOCKER(hrtGetHcclV2Support).stubs().will(invoke(StubUtHcomEnableV2));
+    MOCKER(HcomDestroyV2).stubs().will(returnValue(HCCL_E_INTERNAL));
+
+    testing::internal::CaptureStdout();
+    HcclResult ret = HcomDestroy();
+    std::string output = testing::internal::GetCapturedStdout();
+    GlobalMockObject::verify();
+
+    EXPECT_EQ(ret, HCCL_E_INTERNAL);
+    EXPECT_NE(output.find("[HcomDestroy]call trace: hcclRet ->"), std::string::npos);
+    EXPECT_EQ(output.find("operator()"), std::string::npos);
+}
+
+TEST_F(HcomCommonTest, Ut_HcomInitByFile_When_V2Fails_Expect_OuterFuncNameLog)
+{
+    MOCKER(hrtGetHcclV2Support).stubs().will(invoke(StubUtHcomEnableV2));
+    MOCKER(HcomInitByFileV2).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(HcomGetRankSize).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(HcomGetCommV2).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(HcomInitCollComm).stubs().will(invoke(StubUtHcomInitCollCommValidSubComm));
+    MOCKER(HcomSetGroupTopoInfo).stubs().will(returnValue(HCCL_E_INTERNAL));
+
+    testing::internal::CaptureStdout();
+    HcclResult ret = HcomInitByFile("/tmp/fake_ranktable.json", "0");
+    std::string output = testing::internal::GetCapturedStdout();
+    GlobalMockObject::verify();
+
+    EXPECT_EQ(ret, HCCL_E_INTERNAL);
+    EXPECT_NE(output.find("[HcomInitByFile]call trace: hcclRet ->"), std::string::npos);
+    EXPECT_EQ(output.find("operator()"), std::string::npos);
+    HcomGetCtxHomInfo().pComm = nullptr;
 }

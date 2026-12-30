@@ -29,21 +29,21 @@ HcclResult SetSharedJettyFieldsToConn(
         return HCCL_E_PARA;
     }
     auto* endpoint = static_cast<Endpoint*>(endpointTag);
-    auto acquireRemoteCb = [endpoint](
+    auto acquireRemoteCb = [endpoint, func = __func__](
                                const uint8_t* remoteQpKey, uint32_t keySize, bool& needImport,
                                Hccl::TargetJettyHandle& handle, void*& handlePtr, uint32_t& tpn) -> HcclResult {
         JettyContext* jc = dynamic_cast<JettyContext*>(endpoint->GetCommQueueContext());
-        CHK_PTR_NULL(jc);
+        CHK_PTR_NULL(jc, func);
         uint64_t cachedHandle = 0;
         HcclResult ret = jc->AcquireSharedRemoteJetty(remoteQpKey, keySize, needImport, cachedHandle, handlePtr, tpn);
         handle = static_cast<Hccl::TargetJettyHandle>(cachedHandle);
         return ret;
     };
-    auto publishRemoteCb = [endpoint](
+    auto publishRemoteCb = [endpoint, func = __func__](
                                const uint8_t* remoteQpKey, uint32_t keySize, Hccl::TargetJettyHandle handle,
                                void* handlePtr, uint32_t tpn) -> HcclResult {
         JettyContext* jc = dynamic_cast<JettyContext*>(endpoint->GetCommQueueContext());
-        CHK_PTR_NULL(jc);
+        CHK_PTR_NULL(jc, func);
         return jc->PublishSharedRemoteJetty(remoteQpKey, keySize, static_cast<uint64_t>(handle), handlePtr, tpn);
     };
     auto* conn = static_cast<Hccl::DevUbConnection*>(rawConnection);

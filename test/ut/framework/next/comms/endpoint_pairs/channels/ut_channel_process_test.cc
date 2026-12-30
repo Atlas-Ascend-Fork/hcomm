@@ -2754,3 +2754,70 @@ TEST_F(TestChannelProcess, Ut_PreAllocSqContexts_When_HandleNotFound_Expect_NotF
     ChannelHandle unknown = static_cast<ChannelHandle>(0x7A7A);
     EXPECT_EQ(hcomm::ChannelProcess::PreAllocSqContexts(unknown), HCCL_E_NOT_FOUND);
 }
+
+TEST_F(TestChannelProcess, Ut_CcuChannelGetRmtMemToken_When_NotCcuChannel_Expect_OuterFuncNameLog)
+{
+    auto channel = std::make_shared<FakeChannelForProcess>(hcomm::HcommChannelKind::AICPU_TS_URMA);
+    ChannelHandle handle = RegisterFakeChannel(channel);
+    MOCKER(hrtGetDevice).stubs().will(returnValue(HCCL_SUCCESS));
+
+    uint64_t tokenInfo = 0;
+    testing::internal::CaptureStdout();
+    HcclResult ret = hcomm::ChannelProcess::CcuChannelGetRmtMemToken(handle, 0x1000, tokenInfo);
+    std::string output = testing::internal::GetCapturedStdout();
+
+    EXPECT_EQ(ret, HCCL_E_PTR);
+    EXPECT_NE(output.find("[CcuChannelGetRmtMemToken]errNo["), std::string::npos);
+    EXPECT_EQ(output.find("operator()"), std::string::npos);
+}
+
+namespace {
+class FakeBuildChannelEntity : public hcomm::IChannelEntity {
+public:
+    HcclResult ret{HCCL_E_INTERNAL};
+    void* outPtr{nullptr};
+
+    HcclResult BuildChannelEntityToDevice(void** devChannelPtr) override
+    {
+        *devChannelPtr = outPtr;
+        return ret;
+    }
+};
+
+class FakeBuildAivUrmaChannel : public hcomm::AivUrmaChannel {
+public:
+    FakeBuildAivUrmaChannel() : hcomm::AivUrmaChannel(nullptr, HcommChannelDesc{}, COMM_ENGINE_AIV) {}
+
+    hcomm::IChannelEntity* GetChannelEntity() override { return &fakeEntity_; }
+
+    FakeBuildChannelEntity fakeEntity_;
+};
+} // namespace
+
+TEST_F(TestChannelProcess, Ut_ChannelBuildDeviceEntity_When_AivUrmaBuildFailOrNull_Expect_OuterFuncNameLog)
+{
+    auto aivUrma = std::make_shared<FakeBuildAivUrmaChannel>();
+    ChannelHandle handle = RegisterFakeChannel(aivUrma);
+    MOCKER(hrtGetDevice).stubs().will(returnValue(HCCL_SUCCESS));
+
+    uint64_t devChannelEntity = 0;
+    aivUrma->fakeEntity_.ret = HCCL_E_INTERNAL;
+    aivUrma->fakeEntity_.outPtr = nullptr;
+
+    testing::internal::CaptureStdout();
+    HcclResult failRet = hcomm::ChannelProcess::ChannelBuildDeviceEntity(handle, &devChannelEntity);
+    std::string failOut = testing::internal::GetCapturedStdout();
+    EXPECT_EQ(failRet, HCCL_E_INTERNAL);
+    EXPECT_NE(failOut.find("[ChannelBuildDeviceEntity]call trace: hcclRet ->"), std::string::npos);
+    EXPECT_EQ(failOut.find("operator()"), std::string::npos);
+
+    aivUrma->fakeEntity_.ret = HCCL_SUCCESS;
+    aivUrma->fakeEntity_.outPtr = nullptr;
+
+    testing::internal::CaptureStdout();
+    HcclResult nullRet = hcomm::ChannelProcess::ChannelBuildDeviceEntity(handle, &devChannelEntity);
+    std::string nullOut = testing::internal::GetCapturedStdout();
+    EXPECT_EQ(nullRet, HCCL_E_PTR);
+    EXPECT_NE(nullOut.find("[ChannelBuildDeviceEntity]errNo["), std::string::npos);
+    EXPECT_EQ(nullOut.find("operator()"), std::string::npos);
+}

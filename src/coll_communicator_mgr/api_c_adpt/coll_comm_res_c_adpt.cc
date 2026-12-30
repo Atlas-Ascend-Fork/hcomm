@@ -994,10 +994,10 @@ HcclResult HcclGroupEnd()
 
     HCCL_INFO("[HcclGroupEnd] hcclGroupDepth=[%d]", hcclGroupDepth);
     /*遇到最后一个HcclGroupEnd才处理group内的所有任务*/
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
-        CHK_RET(HcclLegacyAsyncJobLaunch());
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
+        CHK_RET(HcclLegacyAsyncJobLaunch(), func);
         return HcclGroupEndV2();
-    }());
+    }()));
     return HcclLegacyGroupEnd();
 }
 

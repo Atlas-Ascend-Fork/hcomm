@@ -385,3 +385,39 @@ TEST_F(SharedJettyConnAdaptTest, Ut_DetachTpOwnership_When_CallbackBuildThrows_E
     EXPECT_TRUE(releaseTp2 != nullptr);
     EXPECT_FALSE(conn->releaseTpOnDestroy_);
 }
+
+TEST_F(SharedJettyConnAdaptTest, Ut_InjectCallbacks_When_QueueContextNull_Expect_OuterFuncNameLog)
+{
+    class NullCtxEndpoint : public StubEndpointForAdapt {
+    public:
+        CommQueueContext* GetCommQueueContext() override { return nullptr; }
+    };
+
+    auto conn = MakeTestJettyConnection(DevUbConnection::JettyMode::EXTERNAL_INJECT);
+    NullCtxEndpoint endpoint;
+    JettyContext::Ctx ctx = MakeTestCtx();
+    auto releaseCb = [](void*) {};
+    ASSERT_EQ(SetSharedJettyFieldsToConn(conn.get(), ctx, &endpoint, releaseCb), HCCL_SUCCESS);
+    ASSERT_TRUE(conn->acquireRemoteCb_ != nullptr);
+    ASSERT_TRUE(conn->publishRemoteCb_ != nullptr);
+
+    uint8_t key[4] = {1, 2, 3, 4};
+    bool needImport = false;
+    Hccl::TargetJettyHandle handle = 0;
+    void* handlePtr = nullptr;
+    uint32_t tpn = 0;
+
+    testing::internal::CaptureStdout();
+    HcclResult acquireRet = conn->acquireRemoteCb_(key, sizeof(key), needImport, handle, handlePtr, tpn);
+    std::string acquireOut = testing::internal::GetCapturedStdout();
+    EXPECT_EQ(acquireRet, HCCL_E_PTR);
+    EXPECT_NE(acquireOut.find("[SetSharedJettyFieldsToConn]errNo["), std::string::npos);
+    EXPECT_EQ(acquireOut.find("operator()"), std::string::npos);
+
+    testing::internal::CaptureStdout();
+    HcclResult publishRet = conn->publishRemoteCb_(key, sizeof(key), handle, handlePtr, tpn);
+    std::string publishOut = testing::internal::GetCapturedStdout();
+    EXPECT_EQ(publishRet, HCCL_E_PTR);
+    EXPECT_NE(publishOut.find("[SetSharedJettyFieldsToConn]errNo["), std::string::npos);
+    EXPECT_EQ(publishOut.find("operator()"), std::string::npos);
+}

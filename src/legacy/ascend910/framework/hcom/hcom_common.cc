@@ -511,21 +511,21 @@ HcclResult HcomCreateGroup(const char* group, u32 rankNum, u32* rankIds)
     std::vector<u32> ranks(rankIds, rankIds + rankNum);
     HcomInfo& hcomInfo = HcomGetCtxHomInfo();
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
-        CHK_RET(HcomCreateGroupImplV2(group, rankNum, ranks));
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
+        CHK_RET(HcomCreateGroupImplV2(group, rankNum, ranks), func);
         HcclGroupParams groupParams{};
         void* commV2 = nullptr;
-        CHK_RET(HcomGetGroupParamsV2(group, static_cast<void*>(&groupParams), &commV2));
+        CHK_RET(HcomGetGroupParamsV2(group, static_cast<void*>(&groupParams), &commV2), func);
         Hccl::RankId rank = static_cast<Hccl::RankId>(groupParams.groupRank);
-        CHK_RET(HcomInitCollComm(rank, &commV2, groupParams.pSubComm));
-        CHK_PTR_NULL(groupParams.pSubComm);
+        CHK_RET(HcomInitCollComm(rank, &commV2, groupParams.pSubComm), func);
+        CHK_PTR_NULL(groupParams.pSubComm, func);
         std::unique_lock<std::mutex> groupParaLock(hcomInfo.groupParamsLock);
         hcomInfo.hcomGroupMap.insert(std::make_pair(group, groupParams));
         groupParaLock.unlock();
-        CHK_RET(HcomSetGroupTopoInfo(group, rankNum));
+        CHK_RET(HcomSetGroupTopoInfo(group, rankNum), func);
         HCCL_INFO("[HcomCreateGroup] create group[%s] success.", group);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     if (hcomInfo.pComm == nullptr
         && ((g_hcomCallBackGroupIsInit != nullptr) && (!(g_hcomCallBackGroupIsInit(hcomInfo))))) {
@@ -650,13 +650,13 @@ HcclResult HcomDestroyGroup(const char* group)
     }
     HcomInfo& hcomInfo = HcomGetCtxHomInfo();
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         HcclCommPtr subComm;
         std::unique_lock<std::mutex> groupParaLock(hcomInfo.groupParamsLock);
         auto iter = hcomInfo.hcomGroupMap.find(group);
         if (iter == hcomInfo.hcomGroupMap.end()) {
             // 创建中途失败可能仅留下内层记录，保留原有的内层兜底清理。
-            CHK_RET(HcomDestroyGroupImplV2(group));
+            CHK_RET(HcomDestroyGroupImplV2(group), func);
             HCCL_ERROR(
                 "[Destroy][Group]errNo[0x%016llx] group[%s] does not exist", HCOM_ERROR_CODE(HCCL_E_PARA), group);
             return HCCL_E_PARA;
@@ -665,7 +665,7 @@ HcclResult HcomDestroyGroup(const char* group)
         groupParaLock.unlock();
         HcclComm comm = static_cast<HcclComm>(subComm.get());
         if (comm != nullptr) {
-            CHK_RET(HcclCommStateNotify(comm, HcclCommStatePhase::HCCL_COMM_STATE_PHASE_DESTROY_PRE));
+            CHK_RET(HcclCommStateNotify(comm, HcclCommStatePhase::HCCL_COMM_STATE_PHASE_DESTROY_PRE), func);
         } else {
             HCCL_ERROR("[Destroy][Group]group[%s] pSubComm is null, skip state notifications", group);
         }
@@ -674,7 +674,7 @@ HcclResult HcomDestroyGroup(const char* group)
         CHK_PRT_RET(
             iter == hcomInfo.hcomGroupMap.end() || iter->second.pSubComm != subComm,
             HCCL_ERROR("[Destroy][Group]group[%s] changed during DESTROY_PRE", group), HCCL_E_AGAIN);
-        CHK_RET(HcomDestroyGroupImplV2(group));
+        CHK_RET(HcomDestroyGroupImplV2(group), func);
         hcomInfo.hcomGroupMap.erase(iter);
         groupParaLock.unlock();
         // 销毁已生效，POST 失败只记录日志，避免上层对已销毁的组重试。
@@ -686,7 +686,7 @@ HcclResult HcomDestroyGroup(const char* group)
             }
         }
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
 
     if (hcomInfo.pComm == nullptr
@@ -1126,7 +1126,7 @@ HcclResult HcomDestroyOneDevice(HcomInfo& hcomInfo)
 HcclResult HcomDestroy(void)
 {
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
         std::unique_lock<std::mutex> lock(g_destroyDeviceLock);
         for (u32 i = 0; i <= MAX_MODULE_DEVICE_NUM; i++) {
             HcomInfo& hcomInfo = HcomGetCtxHomInfoById(i);
@@ -1135,14 +1135,14 @@ HcclResult HcomDestroy(void)
                     static_cast<HcclComm>(hcomInfo.pComm.get()), HcclCommStatePhase::HCCL_COMM_STATE_PHASE_DESTROY_PRE);
             }
         }
-        CHK_RET(HcomDestroyV2());
+        CHK_RET(HcomDestroyV2(), func);
         for (u32 i = 0; i <= MAX_MODULE_DEVICE_NUM; i++) {
             HcomInfo& hcomInfo = HcomGetCtxHomInfoById(i);
             hcomInfo.pComm = nullptr;
             hcomInfo.hcomGroupMap.clear();
         }
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
     std::unique_lock<std::mutex> lock(g_destroyDeviceLock);
     for (u32 i = 0; i <= MAX_MODULE_DEVICE_NUM; i++) {
@@ -1398,20 +1398,21 @@ bool HcomCheckrtMemcpyAddrAsync(const std::string& group)
     void* deviceMemSrc = nullptr;
     void* deviceMemDst = nullptr;
 
-    auto deleter = [&deviceMemSrcLevel2, &deviceMemDstLevel2, &deviceMemSrc, &deviceMemDst](void* dst) {
-        if (dst != nullptr) {
-            CHK_PRT(hrtFree(dst));
-            if (dst == deviceMemSrcLevel2) {
-                deviceMemSrcLevel2 = nullptr;
-            } else if (dst == deviceMemDstLevel2) {
-                deviceMemDstLevel2 = nullptr;
-            } else if (dst == deviceMemSrc) {
-                deviceMemSrc = nullptr;
-            } else if (dst == deviceMemDst) {
-                deviceMemDst = nullptr;
-            }
-        }
-    };
+    auto deleter
+        = [&deviceMemSrcLevel2, &deviceMemDstLevel2, &deviceMemSrc, &deviceMemDst, func = __func__](void* dst) {
+              if (dst != nullptr) {
+                  CHK_PRT(hrtFree(dst), func);
+                  if (dst == deviceMemSrcLevel2) {
+                      deviceMemSrcLevel2 = nullptr;
+                  } else if (dst == deviceMemDstLevel2) {
+                      deviceMemDstLevel2 = nullptr;
+                  } else if (dst == deviceMemSrc) {
+                      deviceMemSrc = nullptr;
+                  } else if (dst == deviceMemDst) {
+                      deviceMemDst = nullptr;
+                  }
+              }
+          };
 
     CHK_RET(hrtMalloc(&deviceMemSrcLevel2, sizeof(void*)));
     unique_ptr<void, decltype(deleter)> deviceMemSrcLevel2Unique(deviceMemSrcLevel2, deleter);
@@ -1607,18 +1608,18 @@ HcclResult HcomInitByFile(const char* rankTablePath, const char* identify)
     CHK_PTR_NULL(rankTablePath);
     CHK_PTR_NULL(identify);
 #if (!defined(HCCD)) && (!defined(CCL_KERNEL_AICPU))
-    HCCLV2_FUNC_RUN([&]() -> HcclResult {
-        CHK_RET(HcomInitByFileV2(rankTablePath, identify));
+    HCCLV2_FUNC_RUN(([&, func = __func__]() -> HcclResult {
+        CHK_RET(HcomInitByFileV2(rankTablePath, identify), func);
         u32 rankNum = 0;
-        CHK_RET(HcomGetRankSize(HCCL_WORLD_GROUP, &rankNum));
+        CHK_RET(HcomGetRankSize(HCCL_WORLD_GROUP, &rankNum), func);
         s32 myRank = std::atoi(identify);
         Hccl::RankId rank = static_cast<Hccl::RankId>(myRank);
         void* commV2 = nullptr;
-        CHK_RET(HcomGetCommV2(&commV2));
-        CHK_RET(HcomInitCollComm(rank, &commV2, hcomInfo.pComm));
-        CHK_RET(HcomSetGroupTopoInfo(HCCL_WORLD_GROUP, rankNum));
+        CHK_RET(HcomGetCommV2(&commV2), func);
+        CHK_RET(HcomInitCollComm(rank, &commV2, hcomInfo.pComm), func);
+        CHK_RET(HcomSetGroupTopoInfo(HCCL_WORLD_GROUP, rankNum), func);
         return HCCL_SUCCESS;
-    }());
+    }()));
 #endif
 
     HcclUs startut = TIME_NOW();

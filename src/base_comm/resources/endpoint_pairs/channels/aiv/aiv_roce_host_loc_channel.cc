@@ -267,15 +267,15 @@ HcclResult AivRoceHostLocChannel::ExchangeData()
         connNum_);
 
     // 交换数据字节流打包
-    auto packFn = [this](Hccl::BinaryStream& binaryStream) -> HcclResult {
-        CHK_RET(BufferVecPack(binaryStream));
-        CHK_RET(ConnVecPack(binaryStream));
+    auto packFn = [this, func = __func__](Hccl::BinaryStream& binaryStream) -> HcclResult {
+        CHK_RET(BufferVecPack(binaryStream), func);
+        CHK_RET(ConnVecPack(binaryStream), func);
         return HCCL_SUCCESS;
     };
     // 交换数据字节流解包
-    auto unpackFn = [this](Hccl::BinaryStream& recvBinStream) -> HcclResult {
-        CHK_RET(RmtBufferVecUnpackProc(recvBinStream));
-        CHK_RET(ConnVecUnpackProc(recvBinStream));
+    auto unpackFn = [this, func = __func__](Hccl::BinaryStream& recvBinStream) -> HcclResult {
+        CHK_RET(RmtBufferVecUnpackProc(recvBinStream), func);
+        CHK_RET(ConnVecUnpackProc(recvBinStream), func);
         return HCCL_SUCCESS;
     };
     CHK_RET(exchangeTransfer_.StepExchange(local_.socket, packFn, unpackFn));
