@@ -15,7 +15,6 @@
 #include <string>
 #include <variant>
 
-#include "hccl/hccl_types.h"
 #include "hcomm_res_defs.h"
 #include "ip_address.h"
 

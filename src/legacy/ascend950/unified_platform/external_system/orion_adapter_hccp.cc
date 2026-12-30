@@ -1270,6 +1270,7 @@ bool SplitGidDesc(std::string_view gidDesc, std::string& hcaName, uint32_t& gidI
             "[%s] invalid gidIndex[%.*s], overflow", __func__, static_cast<int>(indexStr.size()), indexStr.data());
         return false;
     }
+    constexpr u64 GID_INDEX_DECIMAL_BASE = 10;
     u64 value = 0;
     for (char c : indexStr) {
         if (c < '0' || c > '9') {
@@ -1278,7 +1279,7 @@ bool SplitGidDesc(std::string_view gidDesc, std::string& hcaName, uint32_t& gidI
                 indexStr.data());
             return false;
         }
-        value = value * 10 + static_cast<u64>(c - '0');
+        value = value * GID_INDEX_DECIMAL_BASE + (static_cast<u64>(c) - static_cast<u64>('0'));
     }
     if (value > UINT32_MAX) {
         HCCL_WARNING(

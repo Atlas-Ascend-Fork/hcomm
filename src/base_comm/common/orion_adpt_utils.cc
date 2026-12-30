@@ -10,8 +10,6 @@
 
 #include "orion_adpt_utils.h"
 
-#include <cstring>
-
 // Orion
 #include "adapter_rts_common.h"
 #include "orion_adapter_hccp.h"

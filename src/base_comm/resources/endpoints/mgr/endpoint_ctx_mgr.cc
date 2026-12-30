@@ -33,7 +33,7 @@ namespace {
         return gidRet;
     }
 
-    HcclResult CheckAcquiredHandle(void* ctxHandle, const EndpointCtxKey& key)
+    HcclResult CheckAcquiredHandle(const void* ctxHandle, const EndpointCtxKey& key)
     {
         if (ctxHandle == nullptr) {
             HCCL_ERROR(

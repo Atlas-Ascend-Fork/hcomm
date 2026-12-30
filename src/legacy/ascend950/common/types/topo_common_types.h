@@ -37,6 +37,7 @@ MAKE_ENUM(AddrType, EID, IPV4, IPV6)
 MAKE_ENUM(NetType, CLOS, MESH_1D, MESH_2D, A3_SERVER, A2_AX_SERVER, TOPO_FILE_DESC)
 MAKE_ENUM(TopoType, CLOS, MESH_1D, MESH_2D, A3_SERVER, A2_AX_SERVER, TOPO_TYPE_RESERVED)
 constexpr LocalId BACKUP_LOCAL_ID = 512;
+constexpr u32 BITS_PER_BYTE = 8;
 } // namespace Hccl
 
 inline bool operator==(const CommAddr& lhs, const CommAddr& rhs)
@@ -102,7 +103,7 @@ struct hash<CommAddr> {
         switch (commAddr.type) {
             case COMM_ADDR_TYPE_EID: {
                 for (u32 i = 0; i < COMM_ADDR_EID_LEN && i < sizeof(commAddr.eid); ++i) {
-                    h = h ^ (static_cast<size_t>(commAddr.eid[i]) << ((i % sizeof(size_t)) * 8));
+                    h = h ^ (static_cast<size_t>(commAddr.eid[i]) << ((i % sizeof(size_t)) * Hccl::BITS_PER_BYTE));
                 }
                 break;
             }
@@ -129,7 +130,7 @@ struct hash<CommAddr> {
                 }
                 for (u32 i = 0; i < HCOMM_HCA_NAME_GID_INDEX_MAX_LEN; ++i) {
                     const unsigned char c = static_cast<unsigned char>(gidText[i]);
-                    h = h ^ (static_cast<size_t>(c) << ((i % sizeof(size_t)) * 8));
+                    h = h ^ (static_cast<size_t>(c) << ((i % sizeof(size_t)) * Hccl::BITS_PER_BYTE));
                     if (c == '\0') {
                         break;
                     }
