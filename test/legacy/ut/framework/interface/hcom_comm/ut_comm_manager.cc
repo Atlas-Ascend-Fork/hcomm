@@ -15,7 +15,9 @@
 #include <stdio.h>
 #include <algorithm>
 #include <fstream>
+#include <future>
 #include <list>
+#include <thread>
 #include <vector>
 #include <string>
 #include <linux/limits.h>
@@ -424,6 +426,60 @@ TEST_F(HcomutCommManagerTest, ut_HcomGetGroupParamsV2_When_Normal_Expect_ReturnI
     EXPECT_EQ(groupParams.destroyFlag, true);
     EXPECT_NE(commV2, nullptr);
     EXPECT_EQ(ret, HCCL_SUCCESS);
+}
+
+// 8个写线程循环调用 SetCommGroupParams，模拟并发初始化/更新；
+// 8个读线程并发调用 CommGroupExists / GetCommGroupParams，模拟并发查重/查询；
+TEST_F(HcomutCommManagerTest, Ut_CommGroupWrapper_ConcurrentAccess)
+{
+    HcclCommInfoCtxV2 ctx;
+    const std::string commId = "ut_group_concurrent";
+    constexpr int threadNum = 8;
+    constexpr int rounds = 100;
+    const u32 maxRank = static_cast<u32>(threadNum * rounds);
+    std::promise<void> startPromise;
+    std::shared_future<void> startSignal = startPromise.get_future().share();
+    std::vector<u32> invalidReads(threadNum, 0);
+    std::vector<std::thread> threads;
+    threads.reserve(threadNum * 2);
+
+    for (int i = 0; i < threadNum; ++i) {
+        threads.emplace_back([&ctx, &commId, startSignal, i, rounds]() {
+            startSignal.wait();
+            for (int round = 0; round < rounds; ++round) {
+                HcclGroupParamsV2 params{};
+                params.groupRank = static_cast<u32>(i * rounds + round + 1);
+                ctx.SetCommGroupParams(commId, params);
+            }
+        });
+    }
+    for (int i = 0; i < threadNum; ++i) {
+        threads.emplace_back([&ctx, &commId, startSignal, &invalidReads, i, rounds, maxRank]() {
+            startSignal.wait();
+            for (int round = 0; round < rounds; ++round) {
+                (void)ctx.CommGroupExists(commId);
+                HcclGroupParamsV2 params{};
+                if (ctx.GetCommGroupParams(commId, params) && (params.groupRank == 0 || params.groupRank > maxRank)) {
+                    invalidReads[i]++;
+                }
+            }
+        });
+    }
+
+    startPromise.set_value();
+    for (auto& thread : threads) {
+        thread.join();
+    }
+
+    for (int i = 0; i < threadNum; ++i) {
+        EXPECT_EQ(invalidReads[i], 0u);
+    }
+    HcclGroupParamsV2 lastParams{};
+    lastParams.groupRank = maxRank + 1;
+    ctx.SetCommGroupParams(commId, lastParams);
+    HcclGroupParamsV2 finalParams{};
+    EXPECT_TRUE(ctx.GetCommGroupParams(commId, finalParams));
+    EXPECT_EQ(finalParams.groupRank, maxRank + 1);
 }
 
 namespace {

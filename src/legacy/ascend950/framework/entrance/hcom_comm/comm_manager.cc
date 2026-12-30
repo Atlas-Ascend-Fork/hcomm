@@ -215,6 +215,29 @@ HcclCommInfoV2& GetCommInfoV2(void)
     return backupCommInfoV2;
 }
 
+bool HcclCommInfoCtxV2::CommGroupExists(const std::string& commId) const
+{
+    std::lock_guard<std::mutex> lock(groupParamsLock);
+    return hcclGroupMap.find(commId) != hcclGroupMap.end();
+}
+
+bool HcclCommInfoCtxV2::GetCommGroupParams(const std::string& commId, HcclGroupParamsV2& params) const
+{
+    std::lock_guard<std::mutex> lock(groupParamsLock);
+    auto iter = hcclGroupMap.find(commId);
+    if (iter == hcclGroupMap.end()) {
+        return false;
+    }
+    params = iter->second;
+    return true;
+}
+
+void HcclCommInfoCtxV2::SetCommGroupParams(const std::string& commId, const HcclGroupParamsV2& params)
+{
+    std::lock_guard<std::mutex> lock(groupParamsLock);
+    hcclGroupMap[commId] = params;
+}
+
 static HcclResult ParseRankIdsV2(u32 rankNum, const u32* rankIds, std::vector<u32>& groupRanks)
 {
     unordered_set<uint32_t> rankIdSet;
@@ -305,14 +328,10 @@ HcclResult HcomCreateGroupImplV2(const std::string& group, u32 rankNum, const st
         HCCL_E_PTR);
 
     /* 已经存在的group不允许再次创建 */
-    {
-        std::lock_guard<std::mutex> groupParaLock(hcomCommInfoV2.groupParamsLock);
-        if (hcomCommInfoV2.hcclGroupMap.find(group) != hcomCommInfoV2.hcclGroupMap.end()) {
-            HCCL_ERROR(
-                "[Create][Group]errNo[0x%016llx] group[%s] already exists", HCOM_ERROR_CODE(HCCL_E_PARA),
-                group.c_str());
-            return HCCL_E_PARA;
-        }
+    if (hcomCommInfoV2.CommGroupExists(group)) {
+        HCCL_ERROR(
+            "[Create][Group]errNo[0x%016llx] group[%s] already exists", HCOM_ERROR_CODE(HCCL_E_PARA), group.c_str());
+        return HCCL_E_PARA;
     }
 
     /* 创建groupParamsV2Tem */
@@ -514,13 +533,13 @@ HcclResult HcomGetCommV2(void** commV2)
 
 HcclResult HcomGetGroupParamsV2(const char* group, void* groupParams, void** commV2)
 {
+    CHK_PTR_NULL(groupParams);
     HcclCommInfoV2& hcomCommInfoV2 = GetCommInfoV2();
-    auto iter = hcomCommInfoV2.hcclGroupMap.find(group);
-    if (iter == hcomCommInfoV2.hcclGroupMap.end()) {
+    HcclGroupParamsV2 groupParamsV2{};
+    if (!hcomCommInfoV2.GetCommGroupParams(group, groupParamsV2)) {
         HCCL_ERROR("[HcomGetGroupParamsV2] group[%s] not found", group);
         return HCCL_E_PARA;
     }
-    HcclGroupParamsV2& groupParamsV2 = iter->second;
     HcclGroupParamsV2* groupParamsTem = static_cast<HcclGroupParamsV2*>(groupParams);
     *groupParamsTem = groupParamsV2;
     CHK_PTR_NULL(groupParamsV2.pComm);
@@ -615,8 +634,9 @@ HcclResult HcomInitByFileV2(const char* rankTablePath, const char* identify)
     // 防止重复调用初始化
     string commId(HCCL_WORLD_GROUP);
     HcclCommInfoV2& hcomCommInfoV2 = GetCommInfoV2();
+    bool commExists = hcomCommInfoV2.CommGroupExists(commId);
     CHK_PRT_RET(
-        hcomCommInfoV2.hcclGroupMap.find(commId) != hcomCommInfoV2.hcclGroupMap.end(),
+        commExists,
         HCCL_ERROR(
             "[Init][CheckOpBasedHcom]errNo[0x%016llx] The comm name[%s] already exists in Group2Comm map.",
             HCCL_ERROR_CODE(HCCL_E_PARA), commId.c_str()),
@@ -656,10 +676,7 @@ HcclResult HcomInitByFileV2(const char* rankTablePath, const char* identify)
 
     HcclGroupParamsV2 params;
     params.pComm = hcomCommInfoV2.pComm;
-    {
-        std::lock_guard<std::mutex> groupParaLock(hcomCommInfoV2.groupParamsLock);
-        hcomCommInfoV2.hcclGroupMap[commId] = params;
-    }
+    hcomCommInfoV2.SetCommGroupParams(commId, params);
 
     hcomCommInfoV2.pComm->RegisterPrintChannelInfoCallback(
         CommManager::GetInstance(logicDevId).GetPrintChannelInfoCallback());
@@ -689,8 +706,9 @@ HcclResult HcomInitByStringV2(const char* rankTableM, const char* identify)
     // 防止重复调用初始化
     string commId(HCCL_WORLD_GROUP);
     HcclCommInfoV2& hcomCommInfoV2 = GetCommInfoV2();
+    bool commExists = hcomCommInfoV2.CommGroupExists(commId);
     CHK_PRT_RET(
-        hcomCommInfoV2.hcclGroupMap.find(commId) != hcomCommInfoV2.hcclGroupMap.end(),
+        commExists,
         HCCL_ERROR(
             "[Init][CheckOpBasedHcom]errNo[0x%016llx] The comm name[%s] already exists in Group2Comm map.",
             HCCL_ERROR_CODE(HCCL_E_PARA), commId.c_str()),
@@ -727,10 +745,7 @@ HcclResult HcomInitByStringV2(const char* rankTableM, const char* identify)
 
     HcclGroupParamsV2 params;
     params.pComm = hcomCommInfoV2.pComm;
-    {
-        std::lock_guard<std::mutex> groupParaLock(hcomCommInfoV2.groupParamsLock);
-        hcomCommInfoV2.hcclGroupMap[commId] = params;
-    }
+    hcomCommInfoV2.SetCommGroupParams(commId, params);
 
     hcomCommInfoV2.pComm->RegisterPrintChannelInfoCallback(
         CommManager::GetInstance(logicDevId).GetPrintChannelInfoCallback());

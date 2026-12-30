@@ -65,7 +65,11 @@ using HcclCommInfoV2 = struct HcclCommInfoCtxV2 {
     std::shared_ptr<Hccl::HcclCommunicator> pComm{nullptr};
     Hccl::CommParams commParams;
     std::map<std::string, HcclGroupParamsV2> hcclGroupMap;
-    std::mutex groupParamsLock{}; // 操作hcclGroupMap前加锁
+    mutable std::mutex groupParamsLock{}; // 操作hcclGroupMap前加锁
+    // hcclGroupMap 单点访问封装：内部已加锁；需要多步原子操作时仍须显式持有 groupParamsLock
+    bool CommGroupExists(const std::string& commId) const;
+    bool GetCommGroupParams(const std::string& commId, HcclGroupParamsV2& params) const;
+    void SetCommGroupParams(const std::string& commId, const HcclGroupParamsV2& params);
     bool isUsed{false};
     DeviceStatus status{DeviceStatus::DEVICE_IDLE}; // Device状态
     u64 step{0};                                    // 新增

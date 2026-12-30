@@ -147,8 +147,9 @@ HcclResult CreateCommConfig(uint32_t rank, HcclCommConfig* config, HcclComm* com
     LoadConfigCommName(commId, *config);
 
     HcclCommInfoV2& opbasedCommInfoV2 = GetCommInfoV2();
+    bool commExists = opbasedCommInfoV2.CommGroupExists(commId);
     CHK_PRT_RET(
-        opbasedCommInfoV2.hcclGroupMap.find(commId) != opbasedCommInfoV2.hcclGroupMap.end(),
+        commExists,
         HCCL_ERROR(
             "[CreateCommConfig] errNo[0x%016llx] The comm name[%s] already exists in Group2Comm map.",
             HCCL_ERROR_CODE(HCCL_E_PARA), commId.c_str()),
@@ -214,10 +215,7 @@ HcclResult CreateCommConfig(uint32_t rank, HcclCommConfig* config, HcclComm* com
         HcclGroupParamsV2 params{};
         params.pComm = opbasedCommInfoV2.pComm;
         params.groupRank = static_cast<Hccl::RankId>(rank);
-        {
-            std::lock_guard<std::mutex> lock(opbasedCommInfoV2.groupParamsLock);
-            opbasedCommInfoV2.hcclGroupMap[commId] = params;
-        }
+        opbasedCommInfoV2.SetCommGroupParams(commId, params);
 
         opbasedCommInfoV2.pComm->RegisterPrintChannelInfoCallback(
             CommManager::GetInstance(userDevId).GetPrintChannelInfoCallback());
@@ -252,7 +250,7 @@ HcclResult CreateCommConfigRootInfo(
             opbasedCommInfoV2.pendingDetectMap.erase(it);
         }
     }
-    bool commExists = opbasedCommInfoV2.hcclGroupMap.find(identifier) != opbasedCommInfoV2.hcclGroupMap.end();
+    bool commExists = opbasedCommInfoV2.CommGroupExists(identifier);
     RPT_INPUT_ERR(
         commExists, "EI0003", vector<string>({"ccl_op", "value", "parameter", "expect"}),
         vector<string>({"HcclCommInitRootInfo", identifier, "identifier", "an identifier that is not in use"}));
@@ -355,10 +353,7 @@ HcclResult CreateCommConfigRootInfo(
         HcclGroupParamsV2 params{};
         params.pComm = opbasedCommInfoV2.pComm;
         params.groupRank = static_cast<Hccl::RankId>(rank);
-        {
-            std::lock_guard<std::mutex> lock(opbasedCommInfoV2.groupParamsLock);
-            opbasedCommInfoV2.hcclGroupMap[identifier] = params;
-        }
+        opbasedCommInfoV2.SetCommGroupParams(identifier, params);
 
         opbasedCommInfoV2.pComm->RegisterPrintChannelInfoCallback(
             CommManager::GetInstance(userDevId).GetPrintChannelInfoCallback());
@@ -533,8 +528,9 @@ HcclResult HcclCommInitClusterInfoV2(const char* clusterInfo, uint32_t rank, Hcc
     // check
     string commId(HCCL_WORLD_GROUP);
     HcclCommInfoV2& opbasedCommInfoV2 = GetCommInfoV2();
+    bool commExists = opbasedCommInfoV2.CommGroupExists(commId);
     CHK_PRT_RET(
-        opbasedCommInfoV2.hcclGroupMap.find(commId) != opbasedCommInfoV2.hcclGroupMap.end(),
+        commExists,
         HCCL_ERROR(
             "[HcclCommInitClusterInfoV2]errNo[0x%016llx] The comm name[%s] already exists in Group2Comm map.",
             HCCL_ERROR_CODE(HCCL_E_PARA), commId.c_str()),
@@ -574,10 +570,7 @@ HcclResult HcclCommInitClusterInfoV2(const char* clusterInfo, uint32_t rank, Hcc
         HcclGroupParamsV2 params{};
         params.pComm = opbasedCommInfoV2.pComm;
         params.groupRank = static_cast<Hccl::RankId>(rank);
-        {
-            std::lock_guard<std::mutex> lock(opbasedCommInfoV2.groupParamsLock);
-            opbasedCommInfoV2.hcclGroupMap[commId] = params;
-        }
+        opbasedCommInfoV2.SetCommGroupParams(commId, params);
 
         opbasedCommInfoV2.pComm->RegisterPrintChannelInfoCallback(
             CommManager::GetInstance(userDevId).GetPrintChannelInfoCallback());
@@ -1086,10 +1079,11 @@ HcclResult HcclCreateSubCommConfigV2(
 
     HcclCommInfoV2& opbasedCommInfoV2 = GetCommInfoV2();
     if (opbasedCommInfoV2.status == DeviceStatus::DEVICE_RECOVERED) {
-        if (opbasedCommInfoV2.hcclGroupMap.find(config->hcclCommName) == opbasedCommInfoV2.hcclGroupMap.end()) {
+        HcclGroupParamsV2 groupParams{};
+        if (!opbasedCommInfoV2.GetCommGroupParams(config->hcclCommName, groupParams)) {
             HCCL_WARNING("[HcclCommInitClusterInfoConfig] Device was recovered, but communicator is search miss.");
         } else {
-            *subComm = static_cast<HcclComm>(opbasedCommInfoV2.hcclGroupMap[config->hcclCommName].pComm.get());
+            *subComm = static_cast<HcclComm>(groupParams.pComm.get());
             return HCCL_SUCCESS;
         }
     }
@@ -1984,7 +1978,7 @@ CommInitRootInfo(u32 nRanks, u32 rank, const HcclRootHandleV2& rootHandle, const
     CHK_RET(CallSingletons());
     // check
     HcclCommInfoV2& opbasedCommInfoV2 = GetCommInfoV2();
-    bool commExists = opbasedCommInfoV2.hcclGroupMap.find(identifier) != opbasedCommInfoV2.hcclGroupMap.end();
+    bool commExists = opbasedCommInfoV2.CommGroupExists(identifier);
     RPT_INPUT_ERR(
         commExists, "EI0003", vector<string>({"ccl_op", "value", "parameter", "expect"}),
         vector<string>({"HcclCommInitRootInfo", identifier, "identifier", "an identifier that is not in use"}));
@@ -2103,10 +2097,7 @@ CommInitRootInfo(u32 nRanks, u32 rank, const HcclRootHandleV2& rootHandle, const
         HcclGroupParamsV2 params{};
         params.pComm = opbasedCommInfoV2.pComm;
         params.groupRank = static_cast<Hccl::RankId>(rank);
-        {
-            std::lock_guard<std::mutex> lock(opbasedCommInfoV2.groupParamsLock);
-            opbasedCommInfoV2.hcclGroupMap[identifier] = params;
-        }
+        opbasedCommInfoV2.SetCommGroupParams(identifier, params);
 
         opbasedCommInfoV2.pComm->RegisterPrintChannelInfoCallback(
             CommManager::GetInstance(userDevId).GetPrintChannelInfoCallback());
@@ -2211,7 +2202,7 @@ HcclResult HcclCommInitRootInfoConfigV2(
     // 临时规避，在初始化通信域前声明单例保证时序
     CHK_RET(CallSingletons());
     HcclCommInfoV2& opbasedCommInfoV2 = GetCommInfoV2();
-    bool commExists = opbasedCommInfoV2.hcclGroupMap.find(identifier) != opbasedCommInfoV2.hcclGroupMap.end();
+    bool commExists = opbasedCommInfoV2.CommGroupExists(identifier);
     RPT_INPUT_ERR(
         commExists, "EI0003", vector<string>({"ccl_op", "value", "parameter", "expect"}),
         vector<string>({"HcclCommInitRootInfo", identifier, "identifier", "an identifier that is not in use"}));
@@ -2373,11 +2364,7 @@ HcclResult HcclCommInitRootInfoScalableV2(
     // 临时规避，在初始化通信域前声明单例保证时序
     CHK_RET(CallSingletons());
     HcclCommInfoV2& opbasedCommInfoV2 = GetCommInfoV2();
-    bool commExists = false;
-    {
-        std::unique_lock<std::mutex> lock(opbasedCommInfoV2.groupParamsLock);
-        commExists = opbasedCommInfoV2.hcclGroupMap.find(identifier) != opbasedCommInfoV2.hcclGroupMap.end();
-    }
+    bool commExists = opbasedCommInfoV2.CommGroupExists(identifier);
     RPT_INPUT_ERR(
         commExists, "EI0003", vector<string>({"ccl_op", "value", "parameter", "expect"}),
         vector<string>({"HcclCommInitRootInfoScalable", identifier, "identifier", "an identifier that is not in use"}));
@@ -3293,7 +3280,7 @@ HcclResult HcclSnapshotRecoverAllComms(
 
     HcclGroupParamsV2 params{};
     params.pComm = opbasedCommInfoV2.pComm;
-    opbasedCommInfoV2.hcclGroupMap[savedSnapshotBuf->snapshot.groupName] = params;
+    opbasedCommInfoV2.SetCommGroupParams(savedSnapshotBuf->snapshot.groupName, params);
 
     // 这里变成多线程后，封装成小函数
     for (uint32_t index = 0; index < savedSnapshotBuf->groupNum; index++) {
@@ -3313,8 +3300,7 @@ HcclResult HcclSnapshotRecoverAllComms(
         HCCL_INFO("[%s] sub group[%s] recover success.", __func__, groupName.c_str());
         HcclGroupParamsV2 params{};
         params.pComm = commImp;
-        // 这里进行多线程后，加锁
-        opbasedCommInfoV2.hcclGroupMap[groupName] = params;
+        opbasedCommInfoV2.SetCommGroupParams(groupName, params);
     }
     RecoverSnapshotCcuStatus(savedSnapshotBuf);
     HCCL_INFO("[%s] snapshot recover success.", __func__);
@@ -3461,8 +3447,11 @@ HcclResult HcclSnapshotGetBufSize(uint32_t step, uint32_t* size)
     opbasedCommInfoV2.step = step;
 
     std::map<std::string, std::shared_ptr<Hccl::HcclCommunicator>> subCommMap;
-    for (auto hcclGroupMap : opbasedCommInfoV2.hcclGroupMap) {
-        subCommMap.insert(std::make_pair(hcclGroupMap.first, hcclGroupMap.second.pComm));
+    {
+        std::lock_guard<std::mutex> lock(opbasedCommInfoV2.groupParamsLock);
+        for (const auto& hcclGroupMap : opbasedCommInfoV2.hcclGroupMap) {
+            subCommMap.insert(std::make_pair(hcclGroupMap.first, hcclGroupMap.second.pComm));
+        }
     }
     return SnapshotGenerate(opbasedCommInfoV2.pComm, subCommMap, step, size);
 }
