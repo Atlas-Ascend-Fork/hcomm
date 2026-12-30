@@ -11,6 +11,8 @@
 #ifndef HCCL_LAUNCH_H
 #define HCCL_LAUNCH_H
 
+#define HCCL_OP_RETRY_FEATURE
+
 #include <stdint.h>
 #include <hccl/hccl_types.h>
 #include <acl/acl_rt.h>
