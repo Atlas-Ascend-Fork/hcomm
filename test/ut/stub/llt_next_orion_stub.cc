@@ -517,7 +517,8 @@ DevUbConnection::DevUbConnection(
       jettyMode_(jettyMode)
 {
     if (sqDepth == UB_SQ_DEPTH_NOT_SET) {
-        sqDepth = 1024U;
+        const bool isAicpuEngine = (engine_ == COMM_ENGINE_AICPU || engine_ == COMM_ENGINE_AICPU_TS);
+        sqDepth = isAicpuEngine ? 1024U : 8192U;
         if (opMode == OpMode::OFFLOAD && !devUsed) {
             sqDepth = 128U;
         }

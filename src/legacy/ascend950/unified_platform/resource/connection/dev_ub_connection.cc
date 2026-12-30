@@ -23,7 +23,8 @@
 
 namespace Hccl {
 
-constexpr u32 OPBASED_UB_SQ_DEPTH_MAX = 1024;
+constexpr u32 OPBASED_UB_SQ_DEPTH_MAX = 8192;
+constexpr u32 OPBASED_AICPU_UB_SQ_DEPTH_DEFAULT = 1024;
 constexpr u32 UB_SQ_OFFLOAD_DEPTH = 128;
 constexpr u32 UB_SQ_MIN_DEPTH = 16;
 constexpr u32 UB_SQ_WQEBB_SIZE = 64;
@@ -98,7 +99,8 @@ DevUbConnection::DevUbConnection(
         jfcHandle = RdmaHandleManager::GetInstance().GetJfcHandle(rdmaHandle, cqInfo_, jfcMode);
     }
     if (sqDepth == UB_SQ_DEPTH_NOT_SET || sqDepth == 0) {
-        sqDepth = OPBASED_UB_SQ_DEPTH_MAX;
+        const bool isAicpuEngine = (engine_ == COMM_ENGINE_AICPU || engine_ == COMM_ENGINE_AICPU_TS);
+        sqDepth = isAicpuEngine ? OPBASED_AICPU_UB_SQ_DEPTH_DEFAULT : OPBASED_UB_SQ_DEPTH_MAX;
         if (opMode == OpMode::OFFLOAD && !devUsed) {
             sqDepth = UB_SQ_OFFLOAD_DEPTH;
         }
