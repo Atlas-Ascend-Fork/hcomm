@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id10 -->
+- Ascend 960DT系列产品：支持
+<!-- end id10 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -65,6 +68,15 @@ HcommResult：接口成功返回0，其他失败。
   - Atlas A2系列产品
   <!-- end id8 -->
 <!-- end id6 -->
+
+<!-- npu="960" id11 -->
+- 针对Ascend 960DT系列产品，支持配置config。
+
+  当配置了config时，有以下额外约束：
+    - 仅HOST侧的Endpoint支持配置config用于设置控制通道地址。DEVICE侧Endpoint不支持设置控制通道地址。
+    - 控制面地址仅支持IPv4/IPv6；config中的GID/EID/ID/RESERVED类型地址会被`HcommEndpointConfigSet`拒绝。
+    - 仅HOST侧且protocol为RoCE时支持使用GID作为数据面创建Endpoint。
+<!-- end id11 -->
 
 <!-- npu="950" id9 -->
 - 针对Ascend 950PR&950DT系列产品，支持配置config。

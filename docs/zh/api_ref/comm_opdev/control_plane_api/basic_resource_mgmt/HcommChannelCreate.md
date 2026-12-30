@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id9 -->
+- Ascend 960DT系列产品：支持
+<!-- end id9 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -58,6 +61,31 @@ HcommResult：接口成功返回0，其他失败。
 - 当前CommEngine配置为CCU时，不支持外部配置NotifyNum，默认为4个CCU Notify。
 - 当前各CommEngine支持的通信协议与芯片型号有关，具体如下：
 
+  <!-- npu="960" id10 -->
+  针对Ascend 960DT系列产品，各通信引擎支持的通信协议如下：
+
+  - COMM_ENGINE_CPU
+    - COMM_PROTOCOL_ROCE
+    - COMM_PROTOCOL_UB_CTP
+  - COMM_ENGINE_AICPU_TS
+    - COMM_PROTOCOL_UBOE
+    - COMM_PROTOCOL_UB_CTP
+    - COMM_PROTOCOL_UB_RTP
+    - COMM_PROTOCOL_ROCE
+  - COMM_ENGINE_AIV
+    - COMM_PROTOCOL_UB_CTP
+    - COMM_PROTOCOL_UBOE
+    - COMM_PROTOCOL_UB_RTP
+    - COMM_PROTOCOL_UB_MEM
+    - COMM_PROTOCOL_ROCE
+  - COMM_ENGINE_CCU（不支持COMM_PROTOCOL_UB_RTP）
+    - COMM_PROTOCOL_UB_CTP
+
+  - AICPU_TS或AIV引擎使用Host RoCE网卡的场景下，需要确保：
+    - 网卡驱动支持NDA（NPU Direct Asynchronous，指NPU直接操作网卡，不需要Host CPU代理实现，减少固定开销），例如基于Hi1825芯片的SP561系列网卡。
+    - 总线体系及引擎支持，例如AIV引擎支持PCIe总线体系下的NDA，但AICPU_TS引擎不支持PCIe总线体系下的NDA。
+  <!-- end id10 -->
+
   <!-- npu="950" id6 -->
   针对Ascend 950PR&950DT系列产品，各通信引擎支持的通信协议如下：
 
@@ -72,8 +100,11 @@ HcommResult：接口成功返回0，其他失败。
   - COMM_ENGINE_AIV
     - COMM_PROTOCOL_UB_CTP
     - COMM_PROTOCOL_UBOE
+    - COMM_PROTOCOL_UB_RTP
     - COMM_PROTOCOL_UB_MEM
     - COMM_PROTOCOL_ROCE
+  - COMM_ENGINE_CCU（不支持COMM_PROTOCOL_UB_RTP）
+    - COMM_PROTOCOL_UB_CTP
 
   - AICPU_TS或AIV引擎使用Host RoCE网卡的场景下，需要确保：
     - 网卡驱动支持NDA（NPU Direct Asynchronous，指NPU直接操作网卡，不需要Host CPU代理实现，减少固定开销），例如基于Hi1825芯片的SP561系列网卡。

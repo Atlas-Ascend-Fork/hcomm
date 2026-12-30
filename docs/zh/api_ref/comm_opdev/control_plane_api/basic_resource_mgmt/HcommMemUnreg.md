@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id9 -->
+- Ascend 960DT系列产品：支持
+<!-- end id9 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -46,6 +49,12 @@ HcommResult：接口成功返回0，其他失败。
 - 注销成功后`memHandle`立即失效，不得再用于任何接口；对同一句柄重复调用本接口，仓内标准实现返回非0（`HCOMM_E_NOT_FOUND`），不再具备幂等语义；NIC插件实现以插件返回码为准。
 
 - Endpoint对本接口的支持情况与其位置、protocol及芯片型号有关，具体如下。
+
+   <!-- npu="960" id10 -->
+   - 针对Ascend 960DT系列产品：
+     - 当Endpoint位于HOST侧时，支持通信协议为RoCE、UB_CTP的Endpoint。
+     - 当Endpoint位于DEVICE侧时，支持通信协议为UB_CTP、UB_MEM、PCIe、UBoE、UB_RTP的Endpoint。
+   <!-- end id10 -->
 
    <!-- npu="950" id6 -->
    - 针对Ascend 950PR&950DT系列产品：

@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id10 -->
+- Ascend 960DT系列产品：支持
+<!-- end id10 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -69,8 +72,14 @@ HcommResult：接口成功返回0，其他失败。
   <!-- end id8 -->
 <!-- end id6 -->
 
-<!-- npu="950" id9 -->
-- 针对Ascend 950PR&950DT系列产品，支持HCOMM_CHANNEL_CONFIG_TYPE_IS_SHARED_QUEUE设置为true。
+<!-- npu="960,950" id9 -->
+- 针对如下产品，支持HCOMM_CHANNEL_CONFIG_TYPE_IS_SHARED_QUEUE设置为true：
+  <!-- npu="960" id11 -->
+  - Ascend 960DT系列产品
+  <!-- end id11 -->
+  <!-- npu="950" id12 -->
+  - Ascend 950PR&950DT系列产品
+  <!-- end id12 -->
 
   当HCOMM_CHANNEL_CONFIG_TYPE_IS_SHARED_QUEUE=true时，有以下额外约束：
     - 仅支持UB网络语义协议（COMM_PROTOCOL_UB_CTP/COMM_PROTOCOL_UB_RTP/COMM_PROTOCOL_UBOE），不支持UBMem/RoCE。

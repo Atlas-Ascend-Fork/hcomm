@@ -2,6 +2,8 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id6 -->
+- Ascend 960DT系列产品：支持<!-- end id6 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持<!-- end id1 -->
 <!-- npu="A3" id2 -->
@@ -17,7 +19,7 @@
 
 注册Host侧task exception回调。AI CPU线程执行通信任务出现异常时，HCOMM通过回调将异常信息（失败任务定位所需的线程句柄、任务ID、错误码、设备ID）异步通知给调用方，用于将异步通信调用方从等待状态迁移为失败状态。
 
-Host侧注册接口依赖驱动底层的跨设备事件上报机制，仅支持Ascend 950PR&950DT系列产品及后续代际产品。本接口首次调用即探测esched（Event Scheduler，驱动事件调度器）扩展符号可用性：符号缺失时返回HCOMM_E_NOT_SUPPORT，调用方可据此降级走Device侧注册（同名接口，异常信息在Device侧回调中分发）；esched通道故障（启动失败或通道级错误）后，后续调用同样返回HCOMM_E_NOT_SUPPORT。
+Host侧注册接口依赖驱动底层的跨设备事件上报机制，仅支持Ascend 950PR&950DT系列产品和Ascend 960DT系列产品及后续代际产品。本接口首次调用即探测esched（Event Scheduler，驱动事件调度器）扩展符号可用性：符号缺失时返回HCOMM_E_NOT_SUPPORT，调用方可据此降级走Device侧注册（同名接口，异常信息在Device侧回调中分发）；esched通道故障（启动失败或通道级错误）后，后续调用同样返回HCOMM_E_NOT_SUPPORT。
 
 ## 函数原型
 

@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id6 -->
+- Ascend 960DT系列产品：支持
+<!-- end id6 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -61,13 +64,13 @@ HcommResult HcommEndpointGetDescs(
 
 ## 约束说明
 
-- 当前支持Ascend 950PR&950DT系列产品、Atlas A3系列产品和Atlas A2系列产品。
-- 查询范围仅包含网络语义`Endpoint`。Ascend 950PR&950DT系列产品返回的通信协议包括`COMM_PROTOCOL_UBC_CTP`、`COMM_PROTOCOL_UBG`和`COMM_PROTOCOL_UBOE`；Atlas A3/A2系列产品返回`COMM_PROTOCOL_ROCE`（`COMM_ADDR_TYPE_IP_V4`或`COMM_ADDR_TYPE_IP_V6`）。不返回`COMM_PROTOCOL_UB_MEM`、`COMM_PROTOCOL_HCCS`等内存语义`Endpoint`。
+- 当前支持Ascend 950PR&950DT系列产品、Ascend 960DT系列产品、Atlas A3系列产品和Atlas A2系列产品。
+- 查询范围仅包含网络语义`Endpoint`。Ascend 950PR&950DT系列产品和Ascend 960DT系列产品返回的通信协议包括`COMM_PROTOCOL_UBC_CTP`、`COMM_PROTOCOL_UBG`和`COMM_PROTOCOL_UBOE`；Atlas A3/A2系列产品返回`COMM_PROTOCOL_ROCE`（`COMM_ADDR_TYPE_IP_V4`或`COMM_ADDR_TYPE_IP_V6`）。不返回`COMM_PROTOCOL_UB_MEM`、`COMM_PROTOCOL_HCCS`等内存语义`Endpoint`。
 - `userDevId`必须是有效且在位的NPU用户设备ID。
 - `endpointDescs`必须由调用方提前申请，建议先调用[`HcommEndpointGetDescNum`](HcommEndpointGetDescNum.md)查询数组容量。
 - `descNum`输入值应填写`endpointDescs`数组的实际可用容量。
 - `endpointDescs`数组容量小于实际`Endpoint`数量时，接口返回参数错误，且`descNum`保持输入值不变；调用方需重新调用[`HcommEndpointGetDescNum`](HcommEndpointGetDescNum.md)、重新申请数组并重试。
-- Ascend 950PR&950DT系列产品未配置EID，或Atlas A3/A2系列产品未配置网卡IP时，接口返回未找到错误；Atlas A3/A2系列产品网卡IP查询能力由驱动包提供，驱动包不支持时接口返回不支持错误。
+- Ascend 950PR&950DT系列产品和Ascend 960DT系列产品未配置EID，或Atlas A3/A2系列产品未配置网卡IP时，接口返回未找到错误；Atlas A3/A2系列产品网卡IP查询能力由驱动包提供，驱动包不支持时接口返回不支持错误。
 - Atlas A3/A2系列产品上，须在创建ROCE类型`Endpoint`之前调用本接口：查询使用的HDC会话常驻至设备reset/进程退出，网卡地址按`devicePhyId`缓存，设备reset/refresh后失效并重新查询。
 - Atlas A3/A2系列产品不会返回链路本地IPv6地址（`fe80::/10`）：`CommAddr`不携带`scopeId`，此类地址无法唯一标识，不能用于建链。
 

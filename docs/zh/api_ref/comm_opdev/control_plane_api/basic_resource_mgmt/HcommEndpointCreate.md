@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id9 -->
+- Ascend 960DT系列产品：支持
+<!-- end id9 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -43,12 +46,23 @@ HcommResult：接口返回0表示成功，其他失败。
 
 支持的protocol与Endpoint位置（loc）、芯片型号有关，具体如下。协议与芯片类型不匹配时，接口返回失败。
 
+<!-- npu="960" id10 -->
+针对Ascend 960DT系列产品：
+
+- Endpoint位置（loc）可为HOST侧或DEVICE侧。
+- HOST侧支持的protocol为RoCE、UB_CTP。
+- DEVICE侧支持的protocol为UB_CTP、UB_MEM、PCIe、UBoE、UB_RTP。
+- 仅HOST侧且protocol为RoCE时支持使用GID作为数据面创建Endpoint。
+
+不支持HCCS协议。
+<!-- end id10 -->
+
 <!-- npu="950" id6 -->
 针对Ascend 950PR/Ascend 950DT：
 
 - Endpoint位置（loc）可为HOST侧或DEVICE侧。
 - HOST侧支持的protocol为RoCE、UB_CTP。
-- DEVICE侧支持的protocol为UB_CTP、UB_MEM、PCIe、UBoe、UB_RTP。
+- DEVICE侧支持的protocol为UB_CTP、UB_MEM、PCIe、UBoE、UB_RTP。
 - 仅HOST侧且protocol为RoCE时支持使用GID作为数据面创建Endpoint。
 
 不支持HCCS协议。
@@ -60,7 +74,7 @@ HcommResult：接口返回0表示成功，其他失败。
 - 仅支持Endpoint位于DEVICE侧。
 - DEVICE侧支持的protocol为RoCE、HCCS。
 
-不支持Endpoint位于HOST侧；不支持UB_CTP、UB_MEM、PCIe、UBoe、UB_RTP等协议。
+不支持Endpoint位于HOST侧；不支持UB_CTP、UB_MEM、PCIe、UBoE、UB_RTP等协议。
 <!-- end id7 -->
 
 <!-- npu="910b" id8 -->
@@ -69,7 +83,7 @@ HcommResult：接口返回0表示成功，其他失败。
 - 仅支持Endpoint位于DEVICE侧。
 - DEVICE侧支持的protocol为RoCE、HCCS。
 
-不支持Endpoint位于HOST侧；不支持UB_CTP、UB_MEM、PCIe、UBoe、UB_RTP等协议。
+不支持Endpoint位于HOST侧；不支持UB_CTP、UB_MEM、PCIe、UBoE、UB_RTP等协议。
 <!-- end id8 -->
 
 ## 调用示例
