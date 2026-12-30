@@ -33,7 +33,7 @@ extern "C" {
  * @return HcclResult
  * @see HcclCommDestroy()
  */
-extern HcclResult HcclCommInitClusterInfo(const char* clusterInfo, uint32_t rank, HcclComm* comm) HCOMM_WEAK_SYMBOL;
+extern HcclResult HcclCommInitClusterInfo(const char* clusterInfo, uint32_t rank, HcclComm* comm);
 
 /**
  * @brief Initialize HCCL with config params.
@@ -45,8 +45,8 @@ extern HcclResult HcclCommInitClusterInfo(const char* clusterInfo, uint32_t rank
  * @return HcclResult
  * @see HcclCommDestroy()
  */
-extern HcclResult HcclCommInitClusterInfoConfig(
-    const char* clusterInfo, uint32_t rank, HcclCommConfig* config, HcclComm* comm) HCOMM_WEAK_SYMBOL;
+extern HcclResult
+HcclCommInitClusterInfoConfig(const char* clusterInfo, uint32_t rank, HcclCommConfig* config, HcclComm* comm);
 
 /**
  * @brief Initialize HCCL sub communication based on global communication with config params.
@@ -63,7 +63,7 @@ extern HcclResult HcclCommInitClusterInfoConfig(
  */
 extern HcclResult HcclCreateSubCommConfig(
     HcclComm* comm, uint32_t rankNum, uint32_t* rankIds, uint64_t subCommId, uint32_t subCommRankId,
-    HcclCommConfig* config, HcclComm* subComm) HCOMM_WEAK_SYMBOL;
+    HcclCommConfig* config, HcclComm* subComm);
 
 /**
  * @brief Get hccl root info.
@@ -71,7 +71,7 @@ extern HcclResult HcclCreateSubCommConfig(
  * @param rootInfo A pointer identifying the hccl root info.
  * @return HcclResult
  */
-extern HcclResult HcclGetRootInfo(HcclRootInfo* rootInfo) HCOMM_WEAK_SYMBOL;
+extern HcclResult HcclGetRootInfo(HcclRootInfo* rootInfo);
 
 /**
  * @brief Initialize HCCL with root info.
@@ -83,8 +83,7 @@ extern HcclResult HcclGetRootInfo(HcclRootInfo* rootInfo) HCOMM_WEAK_SYMBOL;
  * @return HcclResult
  * @see HcclCommDestroy()
  */
-extern HcclResult
-HcclCommInitRootInfo(uint32_t nRanks, const HcclRootInfo* rootInfo, uint32_t rank, HcclComm* comm) HCOMM_WEAK_SYMBOL;
+extern HcclResult HcclCommInitRootInfo(uint32_t nRanks, const HcclRootInfo* rootInfo, uint32_t rank, HcclComm* comm);
 
 /**
  * @brief Initialize HCCL with root info and config params.
@@ -98,8 +97,7 @@ HcclCommInitRootInfo(uint32_t nRanks, const HcclRootInfo* rootInfo, uint32_t ran
  * @see HcclCommDestroy()
  */
 extern HcclResult HcclCommInitRootInfoConfig(
-    uint32_t nRanks, const HcclRootInfo* rootInfo, uint32_t rank, const HcclCommConfig* config,
-    HcclComm* comm) HCOMM_WEAK_SYMBOL;
+    uint32_t nRanks, const HcclRootInfo* rootInfo, uint32_t rank, const HcclCommConfig* config, HcclComm* comm);
 
 /**
  * @brief Get scalable root info.
@@ -135,8 +133,8 @@ extern HcclResult HcclCommInitRootInfoScalable(
  * @param configValue A union identifying the value for the config.
  */
 
-extern HcclResult HcclSetConfig(HcclConfig config, HcclConfigValue configValue) HCOMM_WEAK_SYMBOL;
-extern HcclResult HcclGetConfig(HcclConfig config, HcclConfigValue* configValue) HCOMM_WEAK_SYMBOL;
+extern HcclResult HcclSetConfig(HcclConfig config, HcclConfigValue configValue);
+extern HcclResult HcclGetConfig(HcclConfig config, HcclConfigValue* configValue);
 
 /**
 
@@ -147,7 +145,7 @@ extern HcclResult HcclGetConfig(HcclConfig config, HcclConfigValue* configValue)
  * @return HcclResult
  * @see HcclCommDestroy()
  */
-extern HcclResult HcclGetCommName(HcclComm comm, char* commName) HCOMM_WEAK_SYMBOL;
+extern HcclResult HcclGetCommName(HcclComm comm, char* commName);
 
 /**
  * @brief get commhandle with commName.
@@ -168,7 +166,7 @@ extern HcclResult HcclCommGetHandleWithName(const char* commName, HcclComm* comm
  *       Ascend 950PR&950DT系列产品支持多线程并发调用，Atlas A2系列与Atlas A3系列产品不支持多线程并发调用。
  *       通信域销毁（HcclCommDestroy）不得与本接口并发。
  */
-extern HcclResult HcclGetRankSize(HcclComm comm, uint32_t* rankSize) HCOMM_WEAK_SYMBOL;
+extern HcclResult HcclGetRankSize(HcclComm comm, uint32_t* rankSize);
 
 /**
  * @brief Get the rank id of this comm.
@@ -180,7 +178,7 @@ extern HcclResult HcclGetRankSize(HcclComm comm, uint32_t* rankSize) HCOMM_WEAK_
  *       Ascend 950PR&950DT系列产品支持多线程并发调用，Atlas A2系列与Atlas A3系列产品不支持多线程并发调用。
  *       通信域销毁（HcclCommDestroy）不得与本接口并发。
  */
-extern HcclResult HcclGetRankId(HcclComm comm, uint32_t* rank) HCOMM_WEAK_SYMBOL;
+extern HcclResult HcclGetRankId(HcclComm comm, uint32_t* rank);
 /**
  * @brief Barrier operator.
  *
@@ -188,7 +186,7 @@ extern HcclResult HcclGetRankId(HcclComm comm, uint32_t* rank) HCOMM_WEAK_SYMBOL
  * @param stream A pointer identifying the stream information.
  * @return HcclResult
  */
-extern HcclResult HcclBarrier(HcclComm comm, aclrtStream stream) HCOMM_WEAK_SYMBOL;
+extern HcclResult HcclBarrier(HcclComm comm, aclrtStream stream);
 
 /**
  * @brief Destroy HCCL comm
@@ -201,7 +199,7 @@ extern HcclResult HcclBarrier(HcclComm comm, aclrtStream stream) HCOMM_WEAK_SYMB
  *       HcclThreadResGetInfo、HcclEngineCtxGet等）在同一通信域上并发；
  *       销毁前须确保所有使用该通信域的线程已结束对该通信域的所有调用。
  */
-extern HcclResult HcclCommDestroy(HcclComm comm) HCOMM_WEAK_SYMBOL;
+extern HcclResult HcclCommDestroy(HcclComm comm);
 
 /**
  * @brief Create a single-process multi-npu communication domain. Cross-machine is not supported.
@@ -212,25 +210,25 @@ extern HcclResult HcclCommDestroy(HcclComm comm) HCOMM_WEAK_SYMBOL;
  * @param comms: Generated communication domain handle, size: ndev * sizeof(HcclComm)
  * @return HcclResult
  */
-extern HcclResult HcclCommInitAll(uint32_t ndev, int32_t* devices, HcclComm* comms) HCOMM_WEAK_SYMBOL;
+extern HcclResult HcclCommInitAll(uint32_t ndev, int32_t* devices, HcclComm* comms);
 
 /**
  * @brief Get hccl error.
  * @param comm A pointer identifying the communication resource based on.
  * @param asyncError A pointer identifying the communication error.
  */
-extern HcclResult HcclGetCommAsyncError(HcclComm comm, HcclResult* asyncError) HCOMM_WEAK_SYMBOL;
+extern HcclResult HcclGetCommAsyncError(HcclComm comm, HcclResult* asyncError);
 
 /**
  * @brief  convert a hccl errorCode to a string.
  * @param code enum HcclResult.
  */
-extern const char* HcclGetErrorString(HcclResult code) HCOMM_WEAK_SYMBOL;
+extern const char* HcclGetErrorString(HcclResult code);
 
 /**
  * @brief Get a number that represents the capability of comm configuration.
  */
-extern uint32_t HcclGetCommConfigCapability() HCOMM_WEAK_SYMBOL;
+extern uint32_t HcclGetCommConfigCapability();
 
 /**
  * @brief Initialize the comm configuration.
@@ -284,7 +282,7 @@ static inline void HcclCommConfigInit(HcclCommConfig* config)
  * @brief Suspend communication.
  * @param comm A pointer identifying the communication resource based on.
  */
-extern HcclResult HcclCommSuspend(HcclComm comm) HCOMM_WEAK_SYMBOL;
+extern HcclResult HcclCommSuspend(HcclComm comm);
 
 /**
  * @brief Define a callback function type
@@ -310,7 +308,7 @@ extern HcclResult HcclCommRegCommStateCallback(const char* regName, HcclCommStat
  * @brief Clear and recover communication.
  * @param comm A pointer identifying the communication resource based on.
  */
-extern HcclResult HcclCommResume(HcclComm comm) HCOMM_WEAK_SYMBOL;
+extern HcclResult HcclCommResume(HcclComm comm);
 
 /**
  * @brief Get the current status of the communication.
@@ -328,15 +326,15 @@ extern HcclResult HcclCommGetStatus(const char* commId, HcclCommStatus* status);
  * @param alignment Memory range alignment, now only support 0
  * @param flags The flag of this memory range, now only support 0
  */
-extern HcclResult HcclCommSetMemoryRange(HcclComm comm, void* baseVirPtr, size_t size, size_t alignment, uint64_t flags)
-    HCOMM_WEAK_SYMBOL;
+extern HcclResult
+HcclCommSetMemoryRange(HcclComm comm, void* baseVirPtr, size_t size, size_t alignment, uint64_t flags);
 
 /**
  * @brief Unset the virtual memory range to HCCL communicator
  * @param comm A pointer identifying the communication resource based on.
  * @param baseVirPtr The base address of memory range set by @ref HcclCommSetMemoryRange().
  */
-extern HcclResult HcclCommUnsetMemoryRange(HcclComm comm, void* baseVirPtr) HCOMM_WEAK_SYMBOL;
+extern HcclResult HcclCommUnsetMemoryRange(HcclComm comm, void* baseVirPtr);
 
 /**
  * @brief Activate memory by physical memory handle.
@@ -348,15 +346,14 @@ extern HcclResult HcclCommUnsetMemoryRange(HcclComm comm, void* baseVirPtr) HCOM
  * @param flags the flag of physical memory, now only support 0
  */
 extern HcclResult HcclCommActivateCommMemory(
-    HcclComm comm, void* virPtr, size_t size, size_t offset, aclrtDrvMemHandle handle,
-    uint64_t flags) HCOMM_WEAK_SYMBOL;
+    HcclComm comm, void* virPtr, size_t size, size_t offset, aclrtDrvMemHandle handle, uint64_t flags);
 
 /**
  * @brief Deactivate memory.
  * @param comm A pointer identifying the communication resource based on.
  * @param virPtr The virtual address of activate memory by @ref HcclCommActivateCommMemory().
  */
-extern HcclResult HcclCommDeactivateCommMemory(HcclComm comm, void* virPtr) HCOMM_WEAK_SYMBOL;
+extern HcclResult HcclCommDeactivateCommMemory(HcclComm comm, void* virPtr);
 
 /**
  * @brief Set device working nic.
@@ -365,8 +362,7 @@ extern HcclResult HcclCommDeactivateCommMemory(HcclComm comm, void* virPtr) HCOM
  * @param useBackup An array identifying whether the target nic of the rank in ranks is backup nic.
  * @param nRanks A integer identifying the rank size of the ranks need switch.
  */
-extern HcclResult
-HcclCommWorkingDevNicSet(HcclComm comm, uint32_t* ranks, bool* useBackup, uint32_t nRanks) HCOMM_WEAK_SYMBOL;
+extern HcclResult HcclCommWorkingDevNicSet(HcclComm comm, uint32_t* ranks, bool* useBackup, uint32_t nRanks);
 
 /**
  * @brief Group Start
