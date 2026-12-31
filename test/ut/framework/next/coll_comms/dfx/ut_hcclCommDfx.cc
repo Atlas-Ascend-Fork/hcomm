@@ -12,9 +12,11 @@
 #include "dfx/device/dfx_res_pub.h"
 #include "mockcpp/mokc.h"
 #include <mockcpp/mockcpp.hpp>
+#include <cstdlib>
 #include <memory>
 #include <functional>
 #include <mutex>
+#include <new>
 #include <string>
 #define private public
 #include "hcclCommDfx.h"
@@ -27,6 +29,130 @@
 #include "cpu_task_pipe.h"
 #include "coll_comm_mgr.h"
 using namespace hccl;
+
+// ASan 运行时会拦截并替换全局分配/释放符号；此时重复定义会削弱同二进制其余用例的 ASan 检查。
+#if defined(__SANITIZE_ADDRESS__)
+#define HCOMM_DFX_LITE_ASAN_ENABLED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define HCOMM_DFX_LITE_ASAN_ENABLED 1
+#endif
+#endif
+
+#ifndef HCOMM_DFX_LITE_ASAN_ENABLED
+#define HCOMM_DFX_LITE_ASAN_ENABLED 0
+#endif
+
+#if !HCOMM_DFX_LITE_ASAN_ENABLED
+namespace {
+// 仅在当前线程的 Init 调用内匹配目标大小，先核对实际分配地址，再注入一次异常。
+struct DfxAllocFault {
+    static thread_local DfxAllocFault* current;
+    std::size_t expectedSize;
+    bool inject = false;
+    void* first = nullptr;
+    bool triggered = false;
+
+    template <typename T, typename... Args>
+    HcclResult Run(T& obj, const Args&... args)
+    {
+        struct Guard {
+            DfxAllocFault* previous;
+            ~Guard() { current = previous; }
+        } guard{current};
+        current = this;
+        return obj.Init(args...);
+    }
+};
+
+thread_local DfxAllocFault* DfxAllocFault::current = nullptr;
+} // namespace
+
+void* operator new(std::size_t size)
+{
+    auto* guard = DfxAllocFault::current;
+    const bool match = guard != nullptr && guard->expectedSize == size && !guard->triggered;
+    if (match && guard->inject) {
+        guard->triggered = true;
+        throw std::bad_alloc();
+    }
+    void* ptr = std::malloc(size == 0 ? 1 : size);
+    if (ptr == nullptr) {
+        throw std::bad_alloc();
+    }
+    if (match && guard->first == nullptr) {
+        guard->first = ptr;
+    }
+    return ptr;
+}
+
+void operator delete(void* ptr) noexcept { std::free(ptr); }
+void operator delete(void* ptr, std::size_t) noexcept { std::free(ptr); }
+#endif
+
+class HcclCommDfxLiteInitTest : public testing::Test {
+protected:
+    Hccl::DfxProfilingHandlerLite& handler_ = Hccl::DfxProfilingHandlerLite::GetInstance();
+    const bool initialized_ = handler_.initializedFlag_;
+    const Hccl::DfxProfilingHandlerLite::GetProfHashIdHandle savedHash_ = handler_.getProfHashId_;
+
+    void SetUp() override
+    {
+        // 隔离共享 Handler 的首次初始化及外部 profiling 回调。
+        handler_.initializedFlag_ = true;
+        handler_.getProfHashId_ = nullptr;
+    }
+
+    void TearDown() override
+    {
+        handler_.initializedFlag_ = initialized_;
+        handler_.getProfHashId_ = savedHash_;
+        GlobalMockObject::verify();
+    }
+};
+
+namespace {
+template <typename T, typename P, typename... Args>
+void CheckAllocationFailure(T& probe, T& target, P T::*member, std::size_t size, const Args&... args)
+{
+#if HCOMM_DFX_LITE_ASAN_ENABLED
+    GTEST_SKIP() << "global operator new fault injection is disabled under ASan";
+#else
+    DfxAllocFault trace{size};
+    ASSERT_EQ(trace.Run(probe, args...), HCCL_SUCCESS);
+    ASSERT_NE(trace.first, nullptr);
+    ASSERT_EQ(trace.first, probe.*member);
+    DfxAllocFault fault{size, true};
+    EXPECT_EQ(fault.Run(target, args...), HCCL_E_PTR);
+    EXPECT_TRUE(fault.triggered);
+    EXPECT_EQ(target.*member, nullptr);
+    EXPECT_FALSE(target.initializedFlag_);
+#endif
+}
+} // namespace
+
+TEST_F(HcclCommDfxLiteInitTest, Ut_HcclCommDfxLiteInit_When_ProfilingNewThrows_Expect_PtrError)
+{
+    HcclCommDfxLite probe, target;
+    CheckAllocationFailure(
+        probe, target, &HcclCommDfxLite::profilingImpl_, sizeof(HcclCommProfilingLite), 3U, std::string("test_comm"),
+        8U, 2U);
+}
+
+TEST_F(HcclCommDfxLiteInitTest, Ut_HcclCommProfilingLiteInit_When_ReporterNewThrows_Expect_PtrError)
+{
+    HcclCommProfilingLite probe(0), target(0);
+    CheckAllocationFailure(
+        probe, target, &HcclCommProfilingLite::profilingReporterLite_, sizeof(Hccl::DfxProfilingReporterLite));
+}
+
+TEST_F(HcclCommDfxLiteInitTest, Ut_HcclCommDfxLiteInit_When_QueueNewThrows_Expect_PtrError)
+{
+    HcclCommDfxLite probe, target;
+    CheckAllocationFailure(
+        probe, target, &HcclCommDfxLite::opInfoQueue_, sizeof(Hccl::DfxOpInfoCircularQueue), 3U,
+        std::string("test_comm"), 8U, 2U);
+}
 
 class HcclCommDfxTest : public testing::Test {
 protected:

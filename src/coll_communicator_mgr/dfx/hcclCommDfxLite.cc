@@ -60,7 +60,7 @@ HcclResult HcclCommDfxLite::Init(u32 deviceId, const std::string& commTag, u32 r
 
     EXCEPTION_CATCH(profilingImpl_ = new HcclCommProfilingLite(deviceId_), return HCCL_E_PTR);
     CHK_RET(profilingImpl_->Init());
-    opInfoQueue_ = new Hccl::DfxOpInfoCircularQueue();
+    EXCEPTION_CATCH(opInfoQueue_ = new Hccl::DfxOpInfoCircularQueue(), return HCCL_E_PTR);
     queueInitialized_ = true;
 
     groupNameHash_ = Hccl::DfxProfilingHandlerLite::GetInstance().GetProfHashId(commTag_.c_str(), commTag_.length());

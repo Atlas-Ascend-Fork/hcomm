@@ -27,7 +27,9 @@ HcclResult HcclCommProfilingLite::Init()
         return HCCL_SUCCESS;
     }
     CHK_RET(Hccl::DfxProfilingHandlerLite::GetInstance().Init());
-    profilingReporterLite_ = new Hccl::DfxProfilingReporterLite(&Hccl::DfxProfilingHandlerLite::GetInstance());
+    EXCEPTION_CATCH(
+        profilingReporterLite_ = new Hccl::DfxProfilingReporterLite(&Hccl::DfxProfilingHandlerLite::GetInstance()),
+        return HCCL_E_PTR);
     CHK_RET(profilingReporterLite_->Init());
     initializedFlag_ = true;
     return HCCL_SUCCESS;
