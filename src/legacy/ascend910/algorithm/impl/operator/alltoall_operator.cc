@@ -711,16 +711,17 @@ bool AlltoAllOperator::IsSatisfyA2AContinuousPipelineFor91093Condition(const OpP
                          || (algType_.algoLevel1 == AlgTypeLevel1::ALG_LEVEL1_NHR);
     bool isPipelineAlgo = (algType_.algoLevel1 == AlgTypeLevel1::ALG_LEVEL1_PIPELINE);
     bool satisfyAlgType = isPipelineAlgo || isDefaultAlgo;
+    // 图捕获场景下该算法依赖 aicpu 展开的算子资源，与捕获资源复用（仅复用 OP_BASE 资源）互斥，捕获期不选中
     bool res = (deviceType_ == DevType::DEV_TYPE_910_93) && multiServer && multiRankPerServer
-               && !multiSuperPodDiffDeviceNumMode_ && isOpbse && isAlltoAll && cclBigEnough && satisfyAlgType;
+               && !multiSuperPodDiffDeviceNumMode_ && isOpbse && isAlltoAll && !param.isCapture && cclBigEnough
+               && satisfyAlgType;
 
     HCCL_DEBUG(
         "[AlltoAllOperator][IsSatisfyA2AContinuousPipelineFor91093Condition] isSatisfy[%d], serverNum[%d], superPodNum "
-        "%u,"
-        "meshAggregationRankSize_ %u, isOpbse %u, isAlltoAll(vc|v) %u, multiSuperPodDiffDeviceNumMode_ %u, "
-        "aicpuUnfoldMode[%u].",
-        res, serverNum_, superPodNum_, meshAggregationRankSize_, isOpbse, isAlltoAll, multiSuperPodDiffDeviceNumMode_,
-        param.aicpuUnfoldMode);
+        "%u, meshAggregationRankSize_ %u, isOpbse %u, isAlltoAll(vc|v) %u, isCapture %u, "
+        "multiSuperPodDiffDeviceNumMode_ %u, aicpuUnfoldMode[%u].",
+        res, serverNum_, superPodNum_, meshAggregationRankSize_, isOpbse, isAlltoAll, param.isCapture,
+        multiSuperPodDiffDeviceNumMode_, param.aicpuUnfoldMode);
     return res;
 }
 

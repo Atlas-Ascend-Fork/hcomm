@@ -20,6 +20,7 @@ set(hccl_utest_impl_list
     ut_template_base.cc
     ut_alltoallv_continuous_pipeline.cc
     ut_alltoall_operator.cc
+    ut_batchsendrecv_operator.cc
     # ut_netdevice.cc
     ut_global_mem_mgr.cc
     ut_global_mem_mgr_multhread.cc

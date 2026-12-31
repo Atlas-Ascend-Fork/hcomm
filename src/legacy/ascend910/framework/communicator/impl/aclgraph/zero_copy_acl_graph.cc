@@ -127,6 +127,14 @@ bool ZeroCopyAclGraph::AlgoCheck(OpParam& opParam, std::unique_ptr<CollAlgOperat
     AlgResourceRequest resRequest;
     HcclResult ret = algo->CalcResRequest(algName, opParam, resRequest);
     if (ret == HCCL_SUCCESS) {
+        // AlltoAll 系列仅使用 CCL buffer 搬运时无需进入图零拷贝，资源与 aicpu 展开的 OP_BASE 一致，可走捕获资源复用
+        if ((opParam.opType == HcclCMDType::HCCL_CMD_ALLTOALL || opParam.opType == HcclCMDType::HCCL_CMD_ALLTOALLV)
+            && IsOnlyCclBufferTransport(resRequest.opTransport)) {
+            HCCL_INFO(
+                "[ZeroCopyAclGraph][AlgoCheck] op[%d] alg[%s] uses CCL buffer only, skip graph zero copy.",
+                opParam.opType, algName.c_str());
+            return false;
+        }
         if (IsScratchMemorySupportAclGraphZeroCopyMode(opParam, bufferSize, resRequest.scratchMemSize)) {
             opParam.tag = opParam.tag + GetTagPrefix();
             HCCL_INFO("[ZeroCopyAclGraph][AlgoCheck] scratch support.");
@@ -158,6 +166,33 @@ bool ZeroCopyAclGraph::IsAlgoSupportAclGraphZeroCopyMode(
     }
 
     return false;
+}
+
+bool ZeroCopyAclGraph::IsOnlyCclBufferTransport(const OpCommTransport& opTransport) const
+{
+    // CCL_INPUT/CCL_OUTPUT/RESERVED 均视为 CCL buffer，仅 PARAM_*/AIV_* 等用户或 AIV 内存视为非 CCL buffer
+    auto isCclOrReserved = [](TransportMemType memType) {
+        return memType == TransportMemType::CCL_INPUT || memType == TransportMemType::CCL_OUTPUT
+               || memType == TransportMemType::RESERVED;
+    };
+    bool hasValidLink = false;
+    for (const auto& levelTransport : opTransport) {
+        for (const auto& singleSubCommTransport : levelTransport) {
+            for (const auto& transportRequest : singleSubCommTransport.transportRequests) {
+                if (!transportRequest.isValid) {
+                    continue;
+                }
+                hasValidLink = true;
+                const bool inputIsCcl = isCclOrReserved(transportRequest.inputMemType);
+                const bool outputIsCcl = isCclOrReserved(transportRequest.outputMemType);
+                if (!inputIsCcl || !outputIsCcl) {
+                    return false;
+                }
+            }
+        }
+    }
+    // 无任何有效链路（如单卡场景）返回 false，不进入拦截分支，保持原有零拷贝判定行为
+    return hasValidLink;
 }
 
 bool ZeroCopyAclGraph::IsScratchMemorySupportAclGraphZeroCopyMode(

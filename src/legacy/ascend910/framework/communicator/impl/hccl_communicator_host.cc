@@ -4648,7 +4648,6 @@ HcclResult HcclCommunicator::ExecOp(HcclCMDType opType, OpParam& opParam, bool i
         return HCCL_E_NOT_SUPPORT;
     }
     CHK_RET(PrepareZeroCopy(algName, algDesc, opParam));
-
     if (opParam.isCapture) {
         // aclgraph使用新的Tag，避免影响其他操作
         newTag += "_Capture";
@@ -4667,10 +4666,20 @@ HcclResult HcclCommunicator::ExecOp(HcclCMDType opType, OpParam& opParam, bool i
     }
 
     // 资源创建
-    if ((resMap_.find(newTag) != resMap_.end()) && opParam.isCapture) {
+    const bool reuseCaptureResource = CanReuseCaptureResource(opParam, algDesc, isInGraphCaptureZeroCopy, newTag);
+    if (reuseCaptureResource) {
+        HCCL_INFO(
+            "[HcclCommunicator][%s][CaptureReuse] tag[%s] userRank[%u] algName[%s] reuse capture resource", __func__,
+            newTag.c_str(), userRank_, algName.c_str());
+    }
+    if (!reuseCaptureResource && (resMap_.find(newTag) != resMap_.end()) && opParam.isCapture) {
         AlgResourceRequest resRequest;
         CHK_RET(algOperator->CalcResRequest(algName, opParam, resRequest));
         if (HasRoceTransportLinks(resRequest.opTransport)) {
+            HCCL_INFO(
+                "[HcclCommunicator][%s][CaptureCopy] tag[%s] userRank[%u] algName[%s] captureCnt[%u] reuse infeasible, "
+                "copy and realloc capture resource",
+                __func__, newTag.c_str(), userRank_, algName.c_str(), captureCnt_ + 1);
             auto resTmp = resMap_[newTag];
             ++captureCnt_;
             newTag += std::to_string(captureCnt_);
@@ -4695,6 +4704,11 @@ HcclResult HcclCommunicator::ExecOp(HcclCMDType opType, OpParam& opParam, bool i
     // aiv算法不需要申请host和device侧的从流
     bool selectAivAlg = algDesc.isAivMode;
     if (resMap_.find(newTag) == resMap_.end()) {
+        if (opParam.isCapture) {
+            HCCL_INFO(
+                "[HcclCommunicator][%s][CaptureFirstAlloc] tag[%s] userRank[%u] algName[%s] alloc capture resource",
+                __func__, newTag.c_str(), userRank_, algName.c_str());
+        }
         AlgResourceRequest resRequest;
         CHK_RET(algOperator->CalcResRequest(algName, opParam, resRequest));
         if (opType == HcclCMDType::HCCL_CMD_BATCH_SEND_RECV) {
@@ -4918,7 +4932,6 @@ HcclResult HcclCommunicator::ExecOpAlltoAll(HcclCMDType opType, OpParam& opParam
             "this comm is invalid, no operator is allowed to execute.",
             __func__, identifier_.c_str(), userRank_, deviceLogicId_),
         HCCL_E_UNAVAIL);
-
     std::string& tag = opParam.tag;
     u32 aivCoreLimit = numBlocks_;
     // 单机AIV场景下cache复用，提升下发性能
@@ -5005,7 +5018,6 @@ HcclResult HcclCommunicator::ExecOpAlltoAll(HcclCMDType opType, OpParam& opParam
         return HCCL_E_NOT_SUPPORT;
     }
     CHK_RET(PrepareZeroCopy(algName, algDesc, opParam));
-
     if (opParam.isCapture) {
         // aclgraph使用新的Tag，避免影响其他操作
         newTag += "_Capture";
@@ -5026,10 +5038,21 @@ HcclResult HcclCommunicator::ExecOpAlltoAll(HcclCMDType opType, OpParam& opParam
     }
     // 资源创建
     bool selectAivAlg = algDesc.isAivMode;
-    if ((resMap_.find(newTag) != resMap_.end()) && opParam.isCapture) {
+    // aclgraph非零拷贝+AICPU展开：重复捕获直接复用首次捕获资源（QP为OPBASE，WQE由AICPU重放时下发），跳过拷贝/清链/建链/登记
+    const bool reuseCaptureResource = CanReuseCaptureResource(opParam, algDesc, isInGraphCaptureZeroCopy, newTag);
+    if (reuseCaptureResource) {
+        HCCL_INFO(
+            "[HcclCommunicator][%s][CaptureReuse] tag[%s] userRank[%u] algName[%s] reuse capture resource", __func__,
+            newTag.c_str(), userRank_, algName.c_str());
+    }
+    if (!reuseCaptureResource && (resMap_.find(newTag) != resMap_.end()) && opParam.isCapture) {
         AlgResourceRequest resRequest;
         CHK_RET(algOperator->CalcResRequest(algName, opParam, resRequest));
         if (HasRoceTransportLinks(resRequest.opTransport)) {
+            HCCL_INFO(
+                "[HcclCommunicator][%s][CaptureCopy] tag[%s] userRank[%u] algName[%s] captureCnt[%u] reuse infeasible, "
+                "copy and realloc capture resource",
+                __func__, newTag.c_str(), userRank_, algName.c_str(), captureCnt_ + 1);
             auto resTmp = resMap_[newTag];
             ++captureCnt_;
             newTag += std::to_string(captureCnt_);
@@ -5054,6 +5077,11 @@ HcclResult HcclCommunicator::ExecOpAlltoAll(HcclCMDType opType, OpParam& opParam
                                   && (algName == "RunAlltoAllVStaged" || algName == "RunAlltoAllVFullMesh");
     bool needRecreateAlltoallComm = false;
     if (resMap_.find(newTag) == resMap_.end()) {
+        if (opParam.isCapture) {
+            HCCL_INFO(
+                "[HcclCommunicator][%s][CaptureFirstAlloc] tag[%s] userRank[%u] algName[%s] alloc capture resource",
+                __func__, newTag.c_str(), userRank_, algName.c_str());
+        }
         AlgResourceRequest resRequest;
         CHK_RET(algOperator->CalcResRequest(algName, opParam, resRequest));
         resRequest.isInGraphCaptureZeroCopy = isInGraphCaptureZeroCopy;
@@ -6668,7 +6696,18 @@ HcclResult HcclCommunicator::OrchestrateAicpu(
         CHK_PRT_RET(
             guard.IsLockFailed(), HCCL_ERROR("[HcclCommunicator][OrchestrateAicp] hostDeviceLock lock failed"),
             HCCL_E_INTERNAL);
+        HCCL_INFO(
+            "[HcclCommunicator][%s] tag[%s] userRank[%u] algName[%s] aicpu resource refresh, tagNotAlloced[%d], "
+            "needIncreLink[%d], needRecreateAlltoallComm[%d]",
+            __func__, newTag.c_str(), userRank_, algName.c_str(),
+            newTagResAlloced_.find(newTag) == newTagResAlloced_.end(), needIncreLink, needRecreateAlltoallComm);
         CHK_RET(AicpuResourceRefresh(algName, algResource, newTag, aicpuStream, opType));
+    } else if (param.isCapture) {
+        // 仅捕获路径打印，eager路径同tag重复下发会高频命中该分支
+        HCCL_INFO(
+            "[HcclCommunicator][%s] tag[%s] userRank[%u] algName[%s] skip aicpu resource refresh, reuse existing "
+            "resource, needIncreLink[%d]",
+            __func__, newTag.c_str(), userRank_, algName.c_str(), needIncreLink);
     }
     HCCL_DEBUG(
         "%s isContextLaunched[%u], needRecreateAlltoallComm[%u]", __func__, isContextLaunched_,
@@ -6765,6 +6804,45 @@ bool HcclCommunicator::HasRoceTransportLinks(OpCommTransport& opTransportReq) co
         }
     }
     return false;
+}
+
+bool HcclCommunicator::CanReuseCaptureResource(
+    const OpParam& opParam, const AlgDesc& algDesc, bool isInGraphCaptureZeroCopy, const std::string& newTag) const
+{
+    const bool isOpBase = GetWorkflowMode() == HcclWorkflowMode::HCCL_WORKFLOW_MODE_OP_BASE;
+    if (!opParam.isCapture) {
+        // eager路径不具备复用前提，仅调试时输出，避免高频下发淹没日志
+        HCCL_DEBUG(
+            "[CanReuseCaptureResource][eager] tag[%s] userRank[%u] aicpuUnfoldMode[%d], isInGraphCaptureZeroCopy[%d], "
+            "isAivMode[%d], isOpBase[%d], newTag[%s]",
+            opParam.tag.c_str(), userRank_, opParam.aicpuUnfoldMode, isInGraphCaptureZeroCopy, algDesc.isAivMode,
+            isOpBase, newTag.c_str());
+        return false;
+    }
+    const bool resMapHit = resMap_.find(newTag) != resMap_.end();
+    // 仅 OP_BASE 工作流下的 aicpu 展开资源与捕获资源同构，可复用；其余工作流不做捕获资源复用
+    const bool canReuse
+        = opParam.aicpuUnfoldMode && !isInGraphCaptureZeroCopy && isOpBase && !algDesc.isAivMode && resMapHit;
+    // 捕获路径按门控顺序给出第一个不满足的条件，便于直接定位未复用原因
+    const char* reuseReason = "ok";
+    if (!opParam.aicpuUnfoldMode) {
+        reuseReason = "unfold_off";
+    } else if (isInGraphCaptureZeroCopy) {
+        reuseReason = "graph_zero_copy";
+    } else if (!isOpBase) {
+        reuseReason = "not_opbase";
+    } else if (algDesc.isAivMode) {
+        reuseReason = "aiv";
+    } else if (!resMapHit) {
+        reuseReason = "first_capture";
+    }
+    HCCL_INFO(
+        "[CanReuseCaptureResource] tag[%s] userRank[%u] isCapture[%d], aicpuUnfoldMode[%d], "
+        "isInGraphCaptureZeroCopy[%d], isAivMode[%d], resMapHit[%d], isOpBase[%d], newTag[%s], canReuse[%d], "
+        "reason[%s]",
+        opParam.tag.c_str(), userRank_, opParam.isCapture, opParam.aicpuUnfoldMode, isInGraphCaptureZeroCopy,
+        algDesc.isAivMode, resMapHit, isOpBase, newTag.c_str(), canReuse, reuseReason);
+    return canReuse;
 }
 
 HcclResult HcclCommunicator::CleanTransportLinks(OpCommTransport& opTransportReq, OpCommTransport& opTransportResponse)
@@ -8031,6 +8109,9 @@ HcclResult HcclCommunicator::AicpuKfcTilingDataLaunchIn(
         CHK_PTR_NULL(rtModel);
         CHK_RET(AddStreamToModel(kfcOpStream.ptr(), rtModel));
         CHK_RET(GetModelId(rtModel, modelId));
+        // 仅按modelId注册图销毁回调（不登记共享tag），确保图销毁时清理OrderLaunch锚点与op-unfold cache；
+        // RegisterModelId内部幂等，且不写captureModelIds_，避免影响同图AIV算子的首算子清零判定
+        CHK_RET(AclgraphCallback::GetInstance().RegisterModelId(this, rtModel, modelId));
         HCCL_INFO(
             "[HcclCommunicator][%s]tag[%s], add stream[%d] to modelId[%llu] success.", __func__, opParam.tag.c_str(),
             streamId, modelId);

@@ -151,3 +151,23 @@ TEST_F(AlltoAllOperatorTest, Ut_JudgeIfNeedPreProcess_OpbaseRank2_Expect_PreProc
     EXPECT_TRUE(op->JudgeIfNeedPreProcessAndGetParam(param, preMetaInfo));
     EXPECT_EQ(preMetaInfo->opType, HcclCMDType::HCCL_CMD_ALLGATHER);
 }
+
+/* 910_93 + 双机双超节点 + 每机多卡 + OP_BASE + CCL buffer 足够 + Ring 算法：满足连续流水条件；
+ * capture 期条件恒为 false，避免选中依赖 aicpu 展开资源的 RunAlltoAllVPipelineFor91093 后拿不到可复用的 OP_BASE 资源 */
+TEST_F(AlltoAllOperatorTest, Ut_IsSatisfyA2AContinuousPipelineFor91093_Capture_Expect_False)
+{
+    SetWorkflowMode(HcclWorkflowMode::HCCL_WORKFLOW_MODE_OP_BASE);
+    op->deviceType_ = DevType::DEV_TYPE_910_93;
+    op->serverNum_ = RANK_SIZE_TWO;
+    op->superPodNum_ = RANK_SIZE_TWO;
+    op->meshAggregationRankSize_ = RANK_SIZE_TWO;
+    op->algType_.algoLevel1 = AlgTypeLevel1::ALG_LEVEL1_RING;
+    cclBufferManager.inCCLbufferSize_ = 100 * 1024 * 1024; // 不小于 ALLTOALL_PIPELINE_MIN_CCL_SIZE(80MB)
+
+    OpParam param;
+    param.opType = HcclCMDType::HCCL_CMD_ALLTOALLV;
+    EXPECT_TRUE(op->IsSatisfyA2AContinuousPipelineFor91093Condition(param));
+
+    param.isCapture = true;
+    EXPECT_FALSE(op->IsSatisfyA2AContinuousPipelineFor91093Condition(param));
+}

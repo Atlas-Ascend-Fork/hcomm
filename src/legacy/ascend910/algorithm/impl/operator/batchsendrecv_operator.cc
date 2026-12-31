@@ -22,14 +22,18 @@ BatchSendRecvOperator::~BatchSendRecvOperator() {}
 HcclResult BatchSendRecvOperator::SelectAlg(
     const std::string& tag, const OpParam& param, std::string& algName, std::string& newTag)
 {
+    std::string algSuffix;
     if (retryEnable_ && param.aicpuUnfoldMode) {
-        algName = "BatchSendRecvRetry";
+        algSuffix = "Retry";
     } else if (param.isGroupMode) {
-        algName = "BatchSendRecvGroup";
-    } else {
-        algName = "BatchSendRecv";
+        algSuffix = "Group";
     }
+    algName = "BatchSendRecv" + algSuffix;
     newTag = tag;
+    // capture复用按newTag区分资源，不同算法变体需使用不同newTag
+    if (param.isCapture && !algSuffix.empty()) {
+        newTag += "_" + algSuffix;
+    }
     newTag += (param.aicpuUnfoldMode ? "_device" : "_host");
     HCCL_INFO("[BatchSendRecvOperator][SelectAlg] algName %s newTag %s", algName.c_str(), newTag.c_str());
     return HCCL_SUCCESS;

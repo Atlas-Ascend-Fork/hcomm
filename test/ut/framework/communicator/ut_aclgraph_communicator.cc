@@ -26,6 +26,9 @@
 #include "order_launch.h"
 #include "profiling_manager_pub.h"
 #include "workflow.h"
+#include "aclgraph_callback.h"
+#include "aclgraph/zero_copy_acl_graph.h"
+#include "stream_utils.h"
 
 using namespace hccl;
 
@@ -506,4 +509,273 @@ TEST_F(AclgraphCommunicatorTest, AicpuKfcTilingDataLaunchIn_CaptureRecordEventFa
     HcclResult ret
         = communicator_.AicpuKfcTilingDataLaunchIn(opParam, deviceContext, kernelName, opTilingInfo, 0, false);
     EXPECT_EQ(ret, HCCL_E_RUNTIME);
+}
+
+/**
+ * @brief 捕获期资源编排：通信域已初始化 + tag 已分配 + capture → 跳过 aicpu 资源刷新，直接复用既有资源
+ */
+TEST_F(AclgraphCommunicatorTest, OrchestrateAicpu_CaptureTagAlloced_SkipRefresh)
+{
+    OpParam opParam;
+    opParam.tag = "test_tag";
+    opParam.stream.stream_ = reinterpret_cast<void*>(0x1000);
+    opParam.isCapture = true;
+    opParam.opType = HCCL_CMD_ALLREDUCE;
+
+    communicator_.opStream_.stream_ = reinterpret_cast<void*>(0x2000);
+    communicator_.isContextLaunched_ = true;
+    communicator_.newTagResAlloced_.insert("test_tag");
+
+    MOCKER(hrtStreamGetMode).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(GetWorkflowMode).stubs().will(returnValue(HcclWorkflowMode::HCCL_WORKFLOW_MODE_OP_BASE));
+    MOCKER(hrtGetDeviceSatMode).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&HcclCommunicator::AicpuKfcTilingDataLaunchExt).stubs().will(returnValue(HCCL_SUCCESS));
+
+    HcclResult ret = communicator_.OrchestrateAicpu(
+        HcclCMDType::HCCL_CMD_ALLREDUCE, "test_alg", opParam, AlgResourceResponse(), "test_tag", AlgType());
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+}
+
+/**
+ * @brief 捕获期资源编排：通信域已初始化 + tag 未分配 → 需刷新 aicpu 资源后下发
+ */
+TEST_F(AclgraphCommunicatorTest, OrchestrateAicpu_TagNotAlloced_RefreshResource)
+{
+    OpParam opParam;
+    opParam.tag = "test_tag";
+    opParam.stream.stream_ = reinterpret_cast<void*>(0x1000);
+    opParam.isCapture = true;
+    opParam.opType = HCCL_CMD_ALLREDUCE;
+
+    communicator_.opStream_.stream_ = reinterpret_cast<void*>(0x2000);
+    communicator_.isContextLaunched_ = true;
+    // DEVICE 类型锁直接读写本地缓冲区，不依赖 runtime，用于满足刷新分支的 PetersonLockGuard 加锁
+    static std::vector<u8> petersonLockBuf(64, 0);
+    communicator_.hostDeviceLock_
+        = std::make_shared<PetersonLock>(petersonLockBuf.data(), PetersonLock::DEFAULT_LOCK_TIMEOUT_SEC);
+    ASSERT_EQ(communicator_.hostDeviceLock_->Init(), HCCL_SUCCESS);
+
+    MOCKER(hrtStreamGetMode).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(GetWorkflowMode).stubs().will(returnValue(HcclWorkflowMode::HCCL_WORKFLOW_MODE_OP_BASE));
+    MOCKER(hrtGetDeviceSatMode).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&HcclCommunicator::AicpuResourceRefresh).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&HcclCommunicator::AicpuKfcTilingDataLaunchExt).stubs().will(returnValue(HCCL_SUCCESS));
+
+    HcclResult ret = communicator_.OrchestrateAicpu(
+        HcclCMDType::HCCL_CMD_ALLREDUCE, "test_alg", opParam, AlgResourceResponse(), "test_tag", AlgType());
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+}
+
+/**
+ * @brief 复用判定：非零拷贝 + AICPU 展开 + OP_BASE 工作流 + capture + resMap_ 命中 → 复用首次捕获资源
+ */
+TEST_F(AclgraphCommunicatorTest, CanReuseCaptureResource_AllConditionsSatisfied_ReturnsTrue)
+{
+    OpParam opParam;
+    opParam.isCapture = true;
+    opParam.aicpuUnfoldMode = true;
+    AlgDesc algDesc;
+    algDesc.isAivMode = false;
+    communicator_.resMap_["tag_Capture"] = AlgResourceResponse();
+
+    MOCKER(GetWorkflowMode).stubs().will(returnValue(HcclWorkflowMode::HCCL_WORKFLOW_MODE_OP_BASE));
+    EXPECT_TRUE(communicator_.CanReuseCaptureResource(opParam, algDesc, false, "tag_Capture"));
+}
+
+/**
+ * @brief 复用判定边界：isCapture=false / aicpuUnfoldMode=false / 零拷贝 / AIV / resMap_ 未命中 → 均不复用
+ */
+TEST_F(AclgraphCommunicatorTest, CanReuseCaptureResource_BoundaryConditions_ReturnsFalse)
+{
+    OpParam opParam;
+    opParam.isCapture = true;
+    opParam.aicpuUnfoldMode = true;
+    AlgDesc algDesc;
+    algDesc.isAivMode = false;
+    communicator_.resMap_["tag_Capture"] = AlgResourceResponse();
+
+    MOCKER(GetWorkflowMode).stubs().will(returnValue(HcclWorkflowMode::HCCL_WORKFLOW_MODE_OP_BASE));
+
+    OpParam eagerParam = opParam;
+    eagerParam.isCapture = false;
+    EXPECT_FALSE(communicator_.CanReuseCaptureResource(eagerParam, algDesc, false, "tag_Capture"));
+
+    OpParam hostLaunchParam = opParam;
+    hostLaunchParam.aicpuUnfoldMode = false;
+    EXPECT_FALSE(communicator_.CanReuseCaptureResource(hostLaunchParam, algDesc, false, "tag_Capture"));
+
+    EXPECT_FALSE(communicator_.CanReuseCaptureResource(opParam, algDesc, true, "tag_Capture"));
+
+    AlgDesc aivAlgDesc = algDesc;
+    aivAlgDesc.isAivMode = true;
+    EXPECT_FALSE(communicator_.CanReuseCaptureResource(opParam, aivAlgDesc, false, "tag_Capture"));
+
+    EXPECT_FALSE(communicator_.CanReuseCaptureResource(opParam, algDesc, false, "tag_not_exist"));
+}
+
+/**
+ * @brief 复用判定边界：非 OP_BASE 工作流（如 OPS_KERNEL_INFO_LIB）下资源与捕获资源不同构 → 不复用；
+ *        其余入参与 AllConditionsSatisfied 用例完全一致，仅工作流不同（mockcpp 下同一用例不重复 stub 同一函数）
+ */
+TEST_F(AclgraphCommunicatorTest, CanReuseCaptureResource_NotOpBase_ReturnsFalse)
+{
+    OpParam opParam;
+    opParam.isCapture = true;
+    opParam.aicpuUnfoldMode = true;
+    AlgDesc algDesc;
+    algDesc.isAivMode = false;
+    communicator_.resMap_["tag_Capture"] = AlgResourceResponse();
+
+    MOCKER(GetWorkflowMode).stubs().will(returnValue(HcclWorkflowMode::HCCL_WORKFLOW_MODE_OPS_KERNEL_INFO_LIB));
+    EXPECT_FALSE(communicator_.CanReuseCaptureResource(opParam, algDesc, false, "tag_Capture"));
+}
+
+static SingleSubCommTransport MakeSubCommTransport(TransportMemType inputType, TransportMemType outputType)
+{
+    SingleSubCommTransport subCommTransport;
+    TransportRequest request;
+    request.isValid = true;
+    request.inputMemType = inputType;
+    request.outputMemType = outputType;
+    subCommTransport.transportRequests.push_back(request);
+    return subCommTransport;
+}
+
+/**
+ * @brief 仅走 CCL buffer 判定：全部有效 link 的输入/输出均为 CCL buffer（CCL_INPUT/CCL_OUTPUT）→ true
+ */
+TEST_F(AclgraphCommunicatorTest, IsOnlyCclBufferTransport_AllCclBuffer_ReturnsTrue)
+{
+    ZeroCopyAclGraph zeroCopyAclGraph;
+    OpCommTransport opTransport;
+    opTransport.push_back(
+        {MakeSubCommTransport(TransportMemType::CCL_INPUT, TransportMemType::CCL_OUTPUT),
+         MakeSubCommTransport(TransportMemType::CCL_OUTPUT, TransportMemType::CCL_INPUT)});
+
+    EXPECT_TRUE(zeroCopyAclGraph.IsOnlyCclBufferTransport(opTransport));
+}
+
+/**
+ * @brief 仅走 CCL buffer 判定：任一有效 link 使用 PARAM/AIV/SCRATCH 内存 → false
+ */
+TEST_F(AclgraphCommunicatorTest, IsOnlyCclBufferTransport_ParamOrAivMem_ReturnsFalse)
+{
+    ZeroCopyAclGraph zeroCopyAclGraph;
+
+    OpCommTransport paramTransport;
+    paramTransport.push_back(
+        {MakeSubCommTransport(TransportMemType::PARAM_INPUT, TransportMemType::PARAM_OUTPUT),
+         MakeSubCommTransport(TransportMemType::CCL_INPUT, TransportMemType::CCL_OUTPUT)});
+    EXPECT_FALSE(zeroCopyAclGraph.IsOnlyCclBufferTransport(paramTransport));
+
+    OpCommTransport aivTransport;
+    aivTransport.push_back({MakeSubCommTransport(TransportMemType::CCL_OUTPUT, TransportMemType::AIV_INPUT)});
+    EXPECT_FALSE(zeroCopyAclGraph.IsOnlyCclBufferTransport(aivTransport));
+}
+
+/**
+ * @brief 仅走 CCL buffer 判定：RESERVED 为 TransportRequest 默认 memType，与 CCL buffer 同样视为可复用 → true
+ */
+TEST_F(AclgraphCommunicatorTest, IsOnlyCclBufferTransport_ReservedMem_ReturnsTrue)
+{
+    ZeroCopyAclGraph zeroCopyAclGraph;
+    OpCommTransport reservedTransport;
+    reservedTransport.push_back(
+        {MakeSubCommTransport(TransportMemType::RESERVED, TransportMemType::RESERVED),
+         MakeSubCommTransport(TransportMemType::CCL_INPUT, TransportMemType::CCL_OUTPUT)});
+
+    EXPECT_TRUE(zeroCopyAclGraph.IsOnlyCclBufferTransport(reservedTransport));
+}
+
+/**
+ * @brief 仅走 CCL buffer 判定：无任何有效 link（空 transport 或 isValid 全为 false）→ false，不改变原有行为
+ */
+TEST_F(AclgraphCommunicatorTest, IsOnlyCclBufferTransport_NoValidLink_ReturnsFalse)
+{
+    ZeroCopyAclGraph zeroCopyAclGraph;
+
+    OpCommTransport emptyTransport;
+    EXPECT_FALSE(zeroCopyAclGraph.IsOnlyCclBufferTransport(emptyTransport));
+
+    OpCommTransport invalidTransport;
+    invalidTransport.push_back({MakeSubCommTransport(TransportMemType::PARAM_INPUT, TransportMemType::PARAM_OUTPUT)});
+    invalidTransport[0][0].transportRequests[0].isValid = false;
+    EXPECT_FALSE(zeroCopyAclGraph.IsOnlyCclBufferTransport(invalidTransport));
+}
+
+const u32 CAPTURE_MODEL_ID_FOR_UT = 0x1234;
+static aclmdlRI g_captureModelForUt = reinterpret_cast<aclmdlRI>(0x4000);
+
+// Mock: 流处于 capture 激活态并返回非空 model
+static aclError AclmdlRICaptureGetInfoActiveMock(aclrtStream stream, aclmdlRICaptureStatus* status, aclmdlRI* modelRI)
+{
+    *status = aclmdlRICaptureStatus::ACL_MODEL_RI_CAPTURE_STATUS_ACTIVE;
+    *modelRI = g_captureModelForUt;
+    return ACL_SUCCESS;
+}
+
+// Mock: 返回固定 modelId
+static rtError_t RtModelGetIdMock(rtModel_t model, uint32_t* modelId)
+{
+    *modelId = CAPTURE_MODEL_ID_FOR_UT;
+    return RT_ERROR_NONE;
+}
+
+/**
+ * @brief capture 路径登记 modelId：launch 注册销毁回调并登记空 tag 集合（不写 captureModelIds_），重复 launch 幂等
+ */
+TEST_F(AclgraphCommunicatorTest, AicpuKfcTilingDataLaunchIn_CaptureRegisterModelId)
+{
+    OpParam opParam;
+    opParam.tag = "test_tag";
+    opParam.stream.stream_ = reinterpret_cast<void*>(0x1000);
+    opParam.inputPtr = nullptr;
+    opParam.outputPtr = nullptr;
+    opParam.isCapture = true;
+    opParam.opType = HCCL_CMD_ALLREDUCE;
+
+    DeviceMem deviceContext;
+    std::string kernelName = "test_kernel";
+    AicpuOpTiling opTilingInfo{};
+
+    communicator_.deviceLogicId_ = 0;
+    communicator_.identifier_ = "test_group";
+    communicator_.opStream_.stream_ = reinterpret_cast<void*>(0x2000);
+
+    AclgraphCallback::GetInstance().captureResMap_.clear();
+    AclgraphCallback::GetInstance().captureCallbackParamMap_.clear();
+
+    MOCKER(SetNormalMode).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(aclmdlRICaptureGetInfo).stubs().will(invoke(AclmdlRICaptureGetInfoActiveMock));
+    MOCKER(rtModelGetId).stubs().will(invoke(RtModelGetIdMock));
+    MOCKER(LocalNotify::Post).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(LocalNotify::Wait).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(GetWorkflowMode).stubs().will(returnValue(HcclWorkflowMode::HCCL_WORKFLOW_MODE_OPS_KERNEL_INFO_LIB));
+    MOCKER(hrtMsprofSysCycleTime).stubs().will(returnValue(static_cast<uint64_t>(0)));
+    MOCKER(aclrtRecordEvent).stubs().will(returnValue(ACL_SUCCESS));
+    MOCKER(aclrtStreamWaitEvent).stubs().will(returnValue(ACL_SUCCESS));
+    MOCKER(aclmdlRIDestroyRegisterCallback).stubs().will(returnValue(ACL_SUCCESS));
+    MOCKER_CPP(&OrderLaunch::AclgraphLaunchInOrderToOrderStream).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&OrderLaunch::AclgraphLaunchInOrderToKernelStream).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER_CPP(&HcclCommunicator::KernelLaunchChooseAicpuOrCustom).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(ProfilingManagerPub::CallMsprofReportNodeInfo).stubs().will(returnValue(HCCL_SUCCESS));
+
+    HcclResult ret
+        = communicator_.AicpuKfcTilingDataLaunchIn(opParam, deviceContext, kernelName, opTilingInfo, 0, false);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+
+    // 捕获：modelId 已登记，tag 集合为空（非零拷贝 capture 不登记 tag）；不得写 captureModelIds_（仅 AIV
+    // 首算子路径使用）
+    auto& captureResMap = AclgraphCallback::GetInstance().captureResMap_;
+    ASSERT_NE(captureResMap.find(CAPTURE_MODEL_ID_FOR_UT), captureResMap.end());
+    ASSERT_NE(
+        captureResMap[CAPTURE_MODEL_ID_FOR_UT].find(&communicator_), captureResMap[CAPTURE_MODEL_ID_FOR_UT].end());
+    EXPECT_TRUE(captureResMap[CAPTURE_MODEL_ID_FOR_UT][&communicator_].empty());
+    EXPECT_EQ(communicator_.captureModelIds_.count(CAPTURE_MODEL_ID_FOR_UT), 0u);
+
+    // 同一 modelId 重复 launch：不重复注册，tag 集合仍为空
+    ret = communicator_.AicpuKfcTilingDataLaunchIn(opParam, deviceContext, kernelName, opTilingInfo, 0, false);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_TRUE(captureResMap[CAPTURE_MODEL_ID_FOR_UT][&communicator_].empty());
+    EXPECT_EQ(captureResMap.size(), 1u);
 }

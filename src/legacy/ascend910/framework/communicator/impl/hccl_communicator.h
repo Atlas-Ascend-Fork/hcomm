@@ -831,6 +831,8 @@ private:
         const std::string& newTag, const OpParam& opParam, AlgResourceRequest& resRequest,
         AlgResourceResponse& algResResponse);
     bool HasRoceTransportLinks(OpCommTransport& opTransportReq) const;
+    bool CanReuseCaptureResource(
+        const OpParam& opParam, const AlgDesc& algDesc, bool isInGraphCaptureZeroCopy, const std::string& newTag) const;
     HcclResult CleanTransportLinks(OpCommTransport& opTransportReq, OpCommTransport& opTransportResponse);
     DeviceMem GetWorkspaceScracthMem(const std::string& tag, u64 allocMemSize);
     std::vector<Stream> GetWorkspaceSubStreams(const std::string& tag, u32 num);
