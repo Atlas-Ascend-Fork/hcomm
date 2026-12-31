@@ -103,7 +103,7 @@ const AddrRefreshInfo& AddrRefreshInfo::operator=(const AddrRefreshInfo& other)
 
 AicpuTaskCacheEntry::AicpuTaskCacheEntry()
 {
-    if ((UNLIKELY((GetPlfDebugConfigValue() & PLF_TASK) != 0)) || UNLIKELY(HcclCheckLogLevel(HCCL_LOG_INFO))) {
+    if ((UNLIKELY((GetPlfDebugConfigValue() & PLF_TASK) != 0)) || UNLIKELY(HcclCheckLogLevel(HCCL_LOG_DEBUG))) {
         isTaskConfigDebug_ = true;
     }
 }
@@ -1363,7 +1363,7 @@ inline HcclResult AicpuTaskCacheEntry::RefreshSqeTasks_(
             __func__, static_cast<unsigned long long>(sqeCount), sqeArrayInfo.originalTypes.size(),
             sqeArrayInfo.notifyRefreshInfos.size()),
         HCCL_E_INTERNAL);
-    if (UNLIKELY(isTaskConfigDebug_)) {
+    if (UNLIKELY(isTaskConfigDebug_ || HcclCheckLogLevel(HCCL_LOG_INFO))) {
         PLF_CONFIG_INFO(
             PLF_TASK, "[AicpuTaskCacheEntry][RefreshSqeTasks_] dump %llu cached SQEs in stream[%u]", sqeCount,
             rtsqA5Ptr->GetStreamId());
@@ -1398,8 +1398,8 @@ inline HcclResult AicpuTaskCacheEntry::RefreshSqeTasks_(
         sqeArrayPtr = sqeArrayInfo.sqeArray;
         for (size_t sqeIdx = 0; sqeIdx < sqeCount; ++sqeIdx) {
             // 打印当前SQE
-            PLF_CONFIG_INFO(
-                PLF_TASK, "[AicpuTaskCacheEntry][RefreshSqeTasks_] %uth cached SQE in stream[%u]", sqeIdx,
+            PLF_CONFIG_DEBUG(
+                PLF_TASK, "[AicpuTaskCacheEntry][RefreshSqeTasks_] %zuth cached SQE in stream[%u]", sqeIdx,
                 rtsqA5Ptr->GetStreamId());
             CHK_RET(AicpuTaskUtils::DumpSqeContent(sqeArrayPtr));
 
@@ -1548,8 +1548,8 @@ inline void AicpuTaskCacheEntry::DumpWqeTasksHeader_(uint64_t wqeCount, const Ub
 inline HcclResult
 AicpuTaskCacheEntry::DumpWqeTasksPerWqe_(size_t wqeIdx, const WqeTask& wqeTask, const UbConnLite* ubConnLitePtr) const
 {
-    PLF_CONFIG_INFO(
-        PLF_TASK, "[AicpuTaskCacheEntry][%s] %uth cached WQE in jetty[%u, %u, %u]", __func__, wqeIdx,
+    PLF_CONFIG_DEBUG(
+        PLF_TASK, "[AicpuTaskCacheEntry][%s] %zuth cached WQE in jetty[%u, %u, %u]", __func__, wqeIdx,
         ubConnLitePtr->GetUbJettyLiteId().GetDieId(), ubConnLitePtr->GetUbJettyLiteId().GetFuncId(),
         ubConnLitePtr->GetUbJettyLiteId().GetJettyId());
     CHK_RET(AicpuTaskUtils::DumpWqeContent(ReinterpretAs<const uint8_t*>(&wqeTask)));
@@ -1573,7 +1573,7 @@ inline HcclResult AicpuTaskCacheEntry::RefreshWqeTasks_(
         tokenInfos = &iter->second;
     }
     const uint64_t wqeCount = wqeTasks.size();
-    if (UNLIKELY(isTaskConfigDebug_)) {
+    if (UNLIKELY(isTaskConfigDebug_ || HcclCheckLogLevel(HCCL_LOG_INFO))) {
         DumpWqeTasksHeader_(wqeCount, wqeTaskArrayInfo.ubConnLitePtr);
     }
     for (size_t wqeIdx = 0; wqeIdx < wqeCount; wqeIdx++) {
