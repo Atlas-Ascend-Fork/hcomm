@@ -103,8 +103,7 @@ public:
         u32 reuseIdx, Hccl::Socket*& socket);
 
     HcclResult ServerInit(
-        const uint32_t myRank, const uint32_t rmtRank, const std::string& socketTag, u32 reuseIdx, uint32_t devicePhyId,
-        uint32_t remoteDevicePhyId);
+        const uint32_t myRank, const uint32_t rmtRank, u32 reuseIdx, uint32_t devicePhyId, uint32_t remoteDevicePhyId);
 
     // channels 出参为 host Channel*；deviceChannels 出参为该引擎用户可见句柄
     // （AICPU/AICPU_TS 为 ctxPtr、AIV 为 device entity、其余与 channels 同值），二者一一对应

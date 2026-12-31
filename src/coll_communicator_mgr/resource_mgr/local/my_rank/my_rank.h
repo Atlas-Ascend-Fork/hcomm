@@ -192,8 +192,7 @@ private:
         hcomm::EndpointPair* endpointPair, uint32_t remoteRank, const EndpointDesc& localEp,
         const EndpointDesc& remoteEp) const;
     HcclResult BatchServerInitForChannels(
-        const HcclChannelDesc* channelDescs, uint32_t channelNum, const std::string& socketTag,
-        ReuseSocketIdxMap& reuseSocketIdxMap);
+        const HcclChannelDesc* channelDescs, uint32_t channelNum, ReuseSocketIdxMap& reuseSocketIdxMap);
     HcclResult BatchGetSocketsForChannels(
         const HcclChannelDesc* channelDescs, uint32_t channelNum, const std::string& socketTag,
         std::vector<HcommChannelDesc>& hcommDescs, ReuseSocketIdxMap& reuseSocketIdxMap, CommEngine engine);

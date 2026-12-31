@@ -16,7 +16,7 @@ namespace hcomm {
 
 ServerSocketMgr& GetServerSocketMgr() { return GetEndpointProcMgr().GetServerSocketMgr(); }
 
-HcclResult ServerSocketMgr::ServerInitAll(hccl::NewRankInfo& rankInfo)
+HcclResult ServerSocketMgr::ServerInitAll(hccl::NewRankInfo& rankInfo) const
 {
     EXCEPTION_CATCH(Hccl::SocketManager::ServerInitAll(rankInfo), return HCCL_E_INTERNAL);
     return HCCL_SUCCESS;

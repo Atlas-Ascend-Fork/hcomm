@@ -83,7 +83,7 @@ TEST_F(TestEndpointPair, Ut_EndpointPair_Create_Host_Socket_Expect_HCCL_SUCCESS)
     EXPECT_EQ(ret, HCCL_SUCCESS);
 
     Hccl::Socket* socket = nullptr;
-    ret = endpointPair.ServerInit(0, 1, "Hccl_Test_Group", 0, 0, 0);
+    ret = endpointPair.ServerInit(0, 1, 0, 0, 0);
     EXPECT_EQ(ret, HCCL_SUCCESS);
     ret = endpointPair.GetSocket(0, 1, "Hccl_Test_Group", 0, 60001, socket, 0, 0);
     EXPECT_EQ(ret, HCCL_SUCCESS);
@@ -142,7 +142,7 @@ TEST_F(TestEndpointPair, Ut_ServerInit_When_ServerRole_Expect_ListenCreated)
     ASSERT_EQ(endpointPair.Init(), HCCL_SUCCESS);
     MOCKER_CPP(&ServerSocketMgr::ServerSocketStartListen).expects(once()).will(invoke(StubStartListenOk));
 
-    EXPECT_EQ(endpointPair.ServerInit(0, 1, "UT_BUSINESS", 0, 0, 1), HCCL_SUCCESS);
+    EXPECT_EQ(endpointPair.ServerInit(0, 1, 0, 0, 1), HCCL_SUCCESS);
 }
 
 TEST_F(TestEndpointPair, Ut_Destructor_KeepListenerRegistered)
@@ -153,12 +153,12 @@ TEST_F(TestEndpointPair, Ut_Destructor_KeepListenerRegistered)
     auto first = std::make_unique<EndpointPair>(
         BuildDeviceSocketEndpoint("223.0.0.10"), BuildDeviceSocketEndpoint("223.0.0.28"), portMap);
     ASSERT_EQ(first->Init(), HCCL_SUCCESS);
-    ASSERT_EQ(first->ServerInit(0, 1, "UT_LISTEN_FIRST", 0, 0, 1), HCCL_SUCCESS);
+    ASSERT_EQ(first->ServerInit(0, 1, 0, 0, 1), HCCL_SUCCESS);
 
     auto second = std::make_unique<EndpointPair>(
         BuildDeviceSocketEndpoint("223.0.0.10"), BuildDeviceSocketEndpoint("223.0.0.28"), portMap);
     ASSERT_EQ(second->Init(), HCCL_SUCCESS);
-    ASSERT_EQ(second->ServerInit(0, 1, "UT_LISTEN_SECOND", 0, 0, 1), HCCL_SUCCESS);
+    ASSERT_EQ(second->ServerInit(0, 1, 0, 0, 1), HCCL_SUCCESS);
 
     const Hccl::PortData localPort = BuildDeviceLocalPort("223.0.0.10");
 
@@ -187,7 +187,7 @@ TEST_F(TestEndpointPair, Ut_ServerInit_PortMapMiss_Expect_FallbackListen)
     ASSERT_EQ(endpointPair.Init(), HCCL_SUCCESS);
     MOCKER_CPP(&ServerSocketMgr::ServerSocketStartListen).expects(once()).will(invoke(StubStartListenOk));
 
-    EXPECT_EQ(endpointPair.ServerInit(0, 1, "UT_PORT_MISS", 0, 0, 1), HCCL_SUCCESS);
+    EXPECT_EQ(endpointPair.ServerInit(0, 1, 0, 0, 1), HCCL_SUCCESS);
 }
 
 TEST_F(TestEndpointPair, Ut_ServerInit_When_DeviceAddrOrderDiffersFromRank_Expect_LowerRankListen)
@@ -200,7 +200,7 @@ TEST_F(TestEndpointPair, Ut_ServerInit_When_DeviceAddrOrderDiffersFromRank_Expec
     ASSERT_EQ(endpointPair.Init(), HCCL_SUCCESS);
     MOCKER_CPP(&ServerSocketMgr::ServerSocketStartListen).expects(once()).will(invoke(StubStartListenOk));
 
-    EXPECT_EQ(endpointPair.ServerInit(0, 1, "UT_DEVICE_PAIR", 0, 0, 1), HCCL_SUCCESS);
+    EXPECT_EQ(endpointPair.ServerInit(0, 1, 0, 0, 1), HCCL_SUCCESS);
 }
 
 TEST_F(TestEndpointPair, Ut_ServerInit_When_DeviceAddrOrderDiffersFromRank_Expect_HigherRankNotListen)
@@ -210,7 +210,7 @@ TEST_F(TestEndpointPair, Ut_ServerInit_When_DeviceAddrOrderDiffersFromRank_Expec
     ASSERT_EQ(endpointPair.Init(), HCCL_SUCCESS);
     MOCKER_CPP(&ServerSocketMgr::ServerSocketStartListen).expects(never());
 
-    EXPECT_EQ(endpointPair.ServerInit(1, 0, "UT_DEVICE_PAIR", 0, 0, 1), HCCL_SUCCESS);
+    EXPECT_EQ(endpointPair.ServerInit(1, 0, 0, 0, 1), HCCL_SUCCESS);
 }
 
 TEST_F(TestEndpointPair, Ut_ServerInit_When_ReuseIdxNonZero_Expect_ListenCreated)
@@ -220,7 +220,7 @@ TEST_F(TestEndpointPair, Ut_ServerInit_When_ReuseIdxNonZero_Expect_ListenCreated
     ASSERT_EQ(endpointPair.Init(), HCCL_SUCCESS);
     MOCKER_CPP(&ServerSocketMgr::ServerSocketStartListen).expects(once()).will(invoke(StubStartListenOk));
 
-    EXPECT_EQ(endpointPair.ServerInit(0, 1, "UT_REUSE_IDX", 2, 0, 1), HCCL_SUCCESS);
+    EXPECT_EQ(endpointPair.ServerInit(0, 1, 2, 0, 1), HCCL_SUCCESS);
 }
 
 // IP 序与 rank 序相反时，QueryListenPort 会按 IP 把 rank 较大的一方判成 SERVER 并传来本端端口；

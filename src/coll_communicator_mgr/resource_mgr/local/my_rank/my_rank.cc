@@ -667,8 +667,7 @@ inline std::string AddProtocolToSocketTag(const std::string& socketTag, const Hc
 }
 
 HcclResult MyRank::BatchServerInitForChannels(
-    const HcclChannelDesc* channelDescs, uint32_t channelNum, const std::string& socketTag,
-    ReuseSocketIdxMap& reuseSocketIdxMap)
+    const HcclChannelDesc* channelDescs, uint32_t channelNum, ReuseSocketIdxMap& reuseSocketIdxMap)
 {
     // 批量获取socket，与server监听隔离开
     for (uint32_t i = 0; i < channelNum; ++i) {
@@ -696,9 +695,7 @@ HcclResult MyRank::BatchServerInitForChannels(
         rankGraph_->GetDeviceId(rankId_, &devicePhyId);
         rankGraph_->GetDeviceId(remoteRank, &remoteDevicePhyId);
 
-        const std::string socketTagAddProto = AddProtocolToSocketTag(socketTag, &channelDescs[i]);
-        auto ret = endpointPair->ServerInit(
-            rankId_, remoteRank, socketTagAddProto, reuseIdx, devicePhyId, remoteDevicePhyId);
+        auto ret = endpointPair->ServerInit(rankId_, remoteRank, reuseIdx, devicePhyId, remoteDevicePhyId);
         CHK_PRT_RET(
             ret != HCCL_SUCCESS,
             HCCL_ERROR(
@@ -772,7 +769,7 @@ HcclResult MyRank::BatchCreateSockets(
 
     ReuseSocketIdxMap reuseSocketIdxMap{};
     // socket服务器首先监听
-    CHK_RET(BatchServerInitForChannels(channelDescs, channelNum, socketTag, reuseSocketIdxMap));
+    CHK_RET(BatchServerInitForChannels(channelDescs, channelNum, reuseSocketIdxMap));
     // socket添加白名单以及进行连接，获取最后的socket
     CHK_RET(BatchGetSocketsForChannels(channelDescs, channelNum, socketTag, hcommDescs, reuseSocketIdxMap, engine));
     return HCCL_SUCCESS;

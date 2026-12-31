@@ -41,7 +41,7 @@ public:
     ~ServerSocketMgr() {};
 
     // 间接调用 legacy SocketManager::ServerInitAll（设备侧监听预创建）
-    HcclResult ServerInitAll(hccl::NewRankInfo& rankInfo);
+    HcclResult ServerInitAll(hccl::NewRankInfo& rankInfo) const;
 
     HcclResult ServerSocketStartListen(
         const Hccl::PortData& localPort, const Hccl::NicType nicType, const uint32_t devPhyId, uint32_t* port);

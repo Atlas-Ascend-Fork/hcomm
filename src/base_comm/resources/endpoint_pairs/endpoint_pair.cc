@@ -120,8 +120,7 @@ HcclResult EndpointPair::HandleHostSocketOrBuildLinkData(
 }
 
 HcclResult EndpointPair::ServerInit(
-    const uint32_t myRank, const uint32_t rmtRank, const std::string& socketTag, u32 reuseIdx, uint32_t devicePhyId,
-    uint32_t remoteDevicePhyId)
+    const uint32_t myRank, const uint32_t rmtRank, u32 reuseIdx, uint32_t devicePhyId, uint32_t remoteDevicePhyId)
 {
     if (localEndpointDesc_.loc.locType == EndpointLocType::ENDPOINT_LOC_TYPE_HOST) {
         // host网卡不走device的socket监听
