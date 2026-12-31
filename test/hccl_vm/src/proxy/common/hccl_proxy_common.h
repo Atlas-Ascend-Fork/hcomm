@@ -66,8 +66,9 @@ static inline void* DlsymRealWithFallback(const char* funcName, const char* fall
     const char* nextErrorMessage = dlerror();
     const std::string nextError = nextErrorMessage != nullptr ? nextErrorMessage : "unknown";
 
-    static std::mutex handleMutex;
-    static std::map<std::string, void*> handleCache;
+    // HCOMM 的静态析构函数仍会通过 RaDeinit 查询句柄，锁和缓存均保留到进程退出。
+    static auto& handleMutex = *new std::mutex;
+    static auto& handleCache = *new std::map<std::string, void*>;
     void* handle = nullptr;
     {
         std::lock_guard<std::mutex> lock(handleMutex);

@@ -45,9 +45,15 @@ thread_local uint32_t g_dpuThreadSlot = 0;
 
 namespace {
     constexpr uint32_t kCommunicatorWaitIntervalMs = 100;
-    // 销毁同步(MarkAndSyncCommunicatorDestroy)独立预算: 固定 300s(64p+ 实测 60s 不够),
-    // 不随 HCCL_VM_COMMUNICATOR_WAIT_TIMEOUT_MS 覆盖。
-    constexpr uint32_t kCommDestroyWaitTimeoutMs = 300000;
+    // 销毁同步(MarkAndSyncCommunicatorDestroy)的"无进展"预算: 自上次观察到已销毁成员数增长起算,
+    // 成员持续到达则顺延, 只有连续 300s 无任何新成员到达才判超时(固定总时长在大规模下会把
+    // "成员仍在陆续到达"误判为超时)。可经环境变量 HCCL_VM_DESTROY_SYNC_NO_PROGRESS_TIMEOUT_MS
+    // 覆盖(主要供测试缩短等待), 不随 HCCL_VM_COMMUNICATOR_WAIT_TIMEOUT_MS 覆盖。
+    constexpr uint32_t kCommDestroyNoProgressTimeoutMs = 300000;
+    constexpr uint32_t kCommDestroyNoProgressMinTimeoutMs = 100;
+    constexpr uint32_t kCommDestroyNoProgressMaxTimeoutMs = 86400000;
+    // 超时摘要里最多列出的未到齐 rank 数(按 rank_id 升序取前若干个, 防超长日志)。
+    constexpr uint32_t kDestroySyncLaggingSampleLimit = 16;
     // 默认等待预算保持既有行为(60s); 超时预算可经环境变量整体覆盖, 见 GetCommunicatorWaitBudgetMs。
     constexpr uint32_t kCommunicatorWaitDefaultTimeoutMs = 60000;
     constexpr uint32_t kCommunicatorWaitMinTimeoutMs = 1000;
@@ -78,6 +84,35 @@ namespace {
                     kCommunicatorWaitDefaultTimeoutMs);
             }
             return kCommunicatorWaitDefaultTimeoutMs;
+        }();
+        return budgetMs;
+    }
+
+    /// 销毁同步"无进展"预算(毫秒): 环境变量 HCCL_VM_DESTROY_SYNC_NO_PROGRESS_TIMEOUT_MS,
+    /// 合法范围 [100, 86400000]; 未设置或非法时用默认值(首次解析输出实际生效值或告警一次)。
+    uint32_t GetDestroySyncNoProgressBudgetMs()
+    {
+        static const uint32_t budgetMs = []() -> uint32_t {
+            const char* envValue = std::getenv("HCCL_VM_DESTROY_SYNC_NO_PROGRESS_TIMEOUT_MS");
+            if (envValue != nullptr && envValue[0] != '\0') {
+                char* endptr = nullptr;
+                const long value = std::strtol(envValue, &endptr, 10);
+                if (endptr != envValue && (*endptr == '\0' || *endptr == '\n')
+                    && value >= static_cast<long>(kCommDestroyNoProgressMinTimeoutMs)
+                    && value <= static_cast<long>(kCommDestroyNoProgressMaxTimeoutMs)) {
+                    HCCL_VM_INFO(
+                        "communicator destroy sync no-progress budget: {} ms "
+                        "(source: HCCL_VM_DESTROY_SYNC_NO_PROGRESS_TIMEOUT_MS)",
+                        value);
+                    return static_cast<uint32_t>(value);
+                }
+                HCCL_VM_WARN(
+                    "invalid HCCL_VM_DESTROY_SYNC_NO_PROGRESS_TIMEOUT_MS value '{}' (expect integer ms in "
+                    "[{}, {}]), fallback to default {} ms",
+                    envValue, kCommDestroyNoProgressMinTimeoutMs, kCommDestroyNoProgressMaxTimeoutMs,
+                    kCommDestroyNoProgressTimeoutMs);
+            }
+            return kCommDestroyNoProgressTimeoutMs;
         }();
         return budgetMs;
     }
@@ -131,6 +166,41 @@ namespace {
         return HcclSim::Storage::And(
             HcclSim::Storage::Eq(&Communicator::comm_id, CommunicatorNameOf(commName)),
             HcclSim::Storage::Eq(&Communicator::comm_hash, commHash));
+    }
+
+    /// 销毁同步超时摘要用: 未到齐成员数量与前若干个 rank_id(按升序)。
+    std::string SummarizeUndestroyedRanks(const char* commName, uint64_t commHash)
+    {
+        const auto undestroyed = HcclSim::Storage::CountMatches<Communicator>(
+            CommunicatorIdentityCondition(commName, commHash),
+            HcclSim::Storage::Ne(&Communicator::status, static_cast<uint8_t>(COMM_STATUS_DESTROYED)));
+        const auto lagging = HcclSim::Storage::Select<Communicator>(
+            HcclSim::Storage::And(
+                CommunicatorIdentityCondition(commName, commHash),
+                HcclSim::Storage::Ne(&Communicator::status, static_cast<uint8_t>(COMM_STATUS_DESTROYED))),
+            HcclSim::Storage::OrderBy(&Communicator::rank_id, HcclSim::Storage::SortDirection::ASC),
+            HcclSim::Storage::Fields(&Communicator::rank_id),
+            HcclSim::Storage::Limit(kDestroySyncLaggingSampleLimit + 1U));
+        std::string undestroyedCount = "unknown";
+        if (undestroyed.ok() && undestroyed.value.has_value()) {
+            undestroyedCount = std::to_string(undestroyed.value->matched);
+        }
+        std::string firstRanks;
+        std::string truncated = "unknown";
+        if (lagging.ok() && lagging.value.has_value()) {
+            for (std::size_t i = 0; i < lagging.value->size(); ++i) {
+                if (i >= kDestroySyncLaggingSampleLimit) {
+                    break;
+                }
+                if (!firstRanks.empty()) {
+                    firstRanks += ",";
+                }
+                firstRanks += std::to_string((*lagging.value)[i].rank_id);
+            }
+            truncated = lagging.value->size() > kDestroySyncLaggingSampleLimit ? "true" : "false";
+        }
+        return "undestroyedCount=" + undestroyedCount + " undestroyedFirstRanks=[" + firstRanks
+               + "] undestroyedTruncated=" + truncated;
     }
 
     using json = nlohmann::json;
@@ -647,15 +717,18 @@ bool MarkAndSyncCommunicatorDestroy(uint64_t commId)
         return false;
     }
 
-    const uint32_t budgetMs = kCommDestroyWaitTimeoutMs;
+    // 无进展预算: 自上次观察到"已销毁成员数增长"起算。成员持续到达则不断顺延, 只有连续
+    // budgetMs 内没有任何新成员到达才判超时, 避免大规模下把"成员仍在陆续到达"误判为超时。
+    const uint32_t budgetMs = GetDestroySyncNoProgressBudgetMs();
     const auto startTs = std::chrono::steady_clock::now();
-    const auto deadline = startTs + std::chrono::milliseconds(budgetMs);
+    auto deadline = startTs + std::chrono::milliseconds(budgetMs);
     uint64_t probeCount = 0;
     uint64_t confirmCount = 0;
     uint64_t queryErrorCount = 0;
     int firstDbCode = 0;
     std::string firstDbDiagnostic;
     int lastDbCode = 0;
+    uint64_t destroyedSeen = 0;
     uint32_t backoffMs = 100;
     const auto waitNextPoll = [&]() {
         const auto remainingMs
@@ -686,6 +759,21 @@ bool MarkAndSyncCommunicatorDestroy(uint64_t commId)
         }
         lastDbCode = 0;
         if (!undestroyedResult.value->empty()) {
+            // 仍有成员未到: 以"已销毁成员数"为进展信号, 有增长就刷新无进展计时。
+            const auto progressResult = HcclSim::Storage::CountMatches<Communicator>(
+                CommunicatorIdentityCondition(self->comm_id, self->comm_hash),
+                HcclSim::Storage::Eq(&Communicator::status, static_cast<uint8_t>(COMM_STATUS_DESTROYED)));
+            if (!progressResult.ok() || !progressResult.value.has_value()) {
+                ++queryErrorCount;
+                lastDbCode = static_cast<int>(progressResult.code);
+                if (queryErrorCount == 1) {
+                    firstDbCode = lastDbCode;
+                    firstDbDiagnostic = progressResult.diagnostic;
+                }
+            } else if (progressResult.value->matched > destroyedSeen) {
+                destroyedSeen = progressResult.value->matched;
+                deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(budgetMs);
+            }
             waitNextPoll();
             continue;
         }
@@ -715,12 +803,14 @@ bool MarkAndSyncCommunicatorDestroy(uint64_t commId)
     }
     const auto elapsedMs
         = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - startTs).count();
+    // 超时摘要: 列出未到齐成员数量与前若干个 rank, 便于直接定位到达偏慢的进程。
     HCCL_VM_ERROR(
         "wait communicator destroy sync timeout: name={}, commHash={}, rankSize={}, "
         "budgetMs={}, elapsedMs={}, probes={}, confirms={}, queryErrors={}, firstDbCode={}, "
-        "firstDbDiagnostic={}, lastDbCode={}",
+        "firstDbDiagnostic={}, lastDbCode={}, destroyedCount={}, {}",
         SafeCommunicatorName(self->comm_id), self->comm_hash, self->rank_size, budgetMs, elapsedMs, probeCount,
-        confirmCount, queryErrorCount, firstDbCode, firstDbDiagnostic, lastDbCode);
+        confirmCount, queryErrorCount, firstDbCode, firstDbDiagnostic, lastDbCode, destroyedSeen,
+        SummarizeUndestroyedRanks(self->comm_id, self->comm_hash));
     return false;
 }
 
@@ -1292,6 +1382,27 @@ aclError GetEndPointByIpAddr(const std::string& ip, sim::runtime::EndPoint& endP
     return ACL_SUCCESS;
 }
 
+// 可转化为IPv4的EID有两种格式:
+//   IPv4兼容: ::1.1.0.1       高12字节全0
+//   IPv4映射: ::ffff:1.1.0.1  高10字节全0, 紧跟0xffff
+static bool IsEidConvertibleToIpv4(const Eid& eid)
+{
+    constexpr uint32_t ipv4Len = sizeof(struct in_addr);   // 低4字节: IPv4地址
+    constexpr uint32_t prefixLen = URMA_EID_LEN - ipv4Len; // 高12字节: 格式前缀
+    // IPv4兼容 ::1.1.0.1
+    static constexpr uint8_t ipv4CompatiblePrefix[prefixLen] = {};
+    // IPv4映射 ::ffff:1.1.0.1
+    static constexpr uint8_t ipv4MappedPrefix[prefixLen] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+
+    bool isIpv4Compatible = true; // IPv4兼容 ::1.1.0.1
+    bool isIpv4Mapped = true;     // IPv4映射 ::ffff:1.1.0.1
+    for (uint32_t i = 0; i < prefixLen; i++) {
+        isIpv4Compatible = isIpv4Compatible && (eid.raw[i] == ipv4CompatiblePrefix[i]);
+        isIpv4Mapped = isIpv4Mapped && (eid.raw[i] == ipv4MappedPrefix[i]);
+    }
+    return isIpv4Compatible || isIpv4Mapped;
+}
+
 aclError GetEndPointByEid(const IpAddress& addr, sim::runtime::EndPoint& endPoint)
 {
     const auto addrEid = addr.GetEid();
@@ -1301,11 +1412,11 @@ aclError GetEndPointByEid(const IpAddress& addr, sim::runtime::EndPoint& endPoin
         endPoint = *ret;
         return ACL_SUCCESS;
     }
-    // IPv4兼容IPv6(如::1.1.0.1, 高12字节全0)回退: 按低4字节IPv4串查ip_addr
+    // 可转化为IPv4的EID(IPv4兼容::1.1.0.1 / IPv4映射::ffff:1.1.0.1)回退: 按低4字节IPv4串查ip_addr
     struct in_addr v4 {};
     memcpy(&v4, addrEid.raw + URMA_EID_LEN - sizeof(v4), sizeof(v4));
-    const bool isV4Compatible = (addrEid.in4.reserved == 0 && addrEid.in4.prefix == 0 && v4.s_addr != 0);
-    if (isV4Compatible) {
+    const bool isConvertibleToIpv4 = (IsEidConvertibleToIpv4(addrEid) && v4.s_addr != 0);
+    if (isConvertibleToIpv4) {
         char ipStr[INET_ADDRSTRLEN] = {0};
         if (inet_ntop(AF_INET, &v4, ipStr, sizeof(ipStr)) != nullptr
             && GetEndPointByIpAddr(std::string(ipStr), endPoint) == ACL_SUCCESS) {
@@ -1319,9 +1430,9 @@ aclError GetEndPointByEid(const IpAddress& addr, sim::runtime::EndPoint& endPoin
 aclError GetEndPointByEidOrIpV4(const IpAddress& addr, sim::runtime::EndPoint& endPoint)
 {
     const Eid eid = addr.GetEid();
-    const bool isV4Mapped = (eid.in4.reserved == 0 && eid.in4.prefix == 0 && eid.in4.addr != 0);
-    if (isV4Mapped) {
-        // v4-mapped EID高位全0, 无法与真实EID字节匹配, 直接按IPv4串查ip_addr
+    const bool isConvertibleToIpv4 = (IsEidConvertibleToIpv4(eid) && eid.in4.addr != 0);
+    if (isConvertibleToIpv4) {
+        // 可转化为IPv4的EID(IPv4兼容/IPv4映射)高位与真实EID字节不匹配, 直接按IPv4串查ip_addr
         struct in_addr v4 {};
         memcpy(&v4, eid.raw + URMA_EID_LEN - sizeof(v4), sizeof(v4));
         char ipStr[INET_ADDRSTRLEN] = {0};
@@ -1971,25 +2082,28 @@ bool GetRankEntry(uint32_t rankId, RankEntry& entry)
 
 aclError GetDevIndexByPhyId(uint64_t serverKey, uint32_t phyId, uint32_t& devIndex)
 {
-    if (!LoadCommConfigData()) {
+    // 两套流程入参口径不同(设计文档§5.1/层1):
+    //  - hlt 模式: 入参是 hltRankInfo 首列的**真实物理id**, 须换算为 Device.logic_id
+    //    (由 mock-comm 按叶子固有 nodeMeta(yaml ranks)序赋值, 与 ranktable 的 rank 出现序无关;
+    //    不能按运行期 srv.phyIds(rank序)反查下标, 非升序选卡/非恒等拓扑{3,1}下会误报)。
+    //  - default/pytorch 模式: 取余/local-order 选卡, 用例入参 dev_id=local_rank%dev_count
+    //    本身就是**逻辑序号**(0..D-1), 通信域设备 logic_id 即该序号, 故恒等返回;
+    //    如此非恒等物理id拓扑(如 yaml ranks[1,3])在 default 模式也能按序号选中通信域设备。
+    std::string hltFilePath;
+    const RankMapMode mode = DetectRankMapMode(hltFilePath);
+    if (mode == RankMapMode::Conflict) {
         return ACL_ERROR_INVALID_PARAM;
     }
-    std::lock_guard<std::mutex> lock(g_comm_config_mutex);
-    CommConfigData& g_comm_config_data = GetCommConfigData();
-    for (const auto& srv : g_comm_config_data.servers) {
-        if (srv.serverKey != serverKey) {
-            continue;
-        }
-        for (size_t idx = 0; idx < srv.phyIds.size(); ++idx) {
-            if (srv.phyIds[idx] == phyId) {
-                devIndex = static_cast<uint32_t>(idx);
-                return ACL_SUCCESS;
-            }
-        }
-        break; // 找到server但无匹配phyId
+    if (mode != RankMapMode::Hlt) {
+        devIndex = phyId;
+        return ACL_SUCCESS;
     }
-    HCCL_VM_ERROR("dev index not found by phyId:{:d}, serverKey:{:d}", phyId, serverKey);
-    return ACL_ERROR_INVALID_PARAM;
+    Device device{};
+    if (GetDeviceByServerKeyAndPhysicalId(serverKey, phyId, device) != ACL_SUCCESS) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    devIndex = device.logic_id;
+    return ACL_SUCCESS;
 }
 
 uint64_t GetCurServerId()

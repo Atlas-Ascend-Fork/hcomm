@@ -761,7 +761,19 @@ int SubProcessManager::HostRecvMsg(uint8_t& outCmd, void* outData, uint32_t maxL
         return -1;
     }
 
-    return PipeRecvMsg(m_d2hReadFd, outCmd, outData, maxLen, outLen);
+    // 先完整收进复用缓冲（消息已从管道读走，流保持同步），再按调用方缓冲区大小拷贝
+    if (PipeRecvMsg(m_d2hReadFd, outCmd, m_rspBuf, outLen) != 0) {
+        return -1;
+    }
+    if (outLen > maxLen || (outLen > 0 && outData == nullptr)) {
+        HCCL_VM_ERROR("HostRecvMsg: response too large: {} > {}", outLen, maxLen);
+        outLen = 0;
+        return -1;
+    }
+    if (outLen > 0) {
+        std::memcpy(outData, m_rspBuf.data(), outLen);
+    }
+    return 0;
 }
 
 bool IsAarch64Host()

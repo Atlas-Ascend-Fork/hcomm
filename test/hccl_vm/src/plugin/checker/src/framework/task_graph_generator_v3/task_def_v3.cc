@@ -256,7 +256,7 @@ namespace TaskGraphGeneratorV3 {
         std::ostringstream os;
         os << "[TaskReduce] node=" << nodeId_ << "\n" << DescribePosition(loc_) << "\n";
         if (srcs_.size() <= 1U) {
-            os << ", src=" << DescribeMemSlice(src_) << "\n";
+            os << ", src=" << DescribeMemSlice(GetSrc()) << "\n";
         } else {
             os << ", srcCount=" << srcs_.size() << ", src0=" << DescribeMemSlice(srcs_.front()) << "\n";
         }

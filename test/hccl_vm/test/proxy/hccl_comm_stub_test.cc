@@ -30,20 +30,11 @@ aclError aclrtSetDevice(int32_t deviceId);
 aclError aclrtResetDevice(int32_t deviceId);
 }
 
-/* 以下 fake 用于顶掉 level0 桩对真实建域/设备接口的依赖（-Wl,--unresolved-symbols
- * 场景下这些符号由测试自身提供，桩只验证路由分支，不校验建域结果）。 */
-
-/** @brief 建域 fake：恒返回成功，用于隔离 level1 路由分支对真实 hcomm 的依赖。 */
-HcclResult HcclCommInitClusterInfo(const char* clusterInfo, uint32_t rank, HcclComm* comm) { return HCCL_SUCCESS; }
-
-/** @brief 带配置建域 fake：恒返回成功。 */
-HcclResult HcclCommInitClusterInfoConfig(const char* clusterInfo, uint32_t rank, HcclCommConfig* config, HcclComm* comm)
-{
-    return HCCL_SUCCESS;
-}
-
-/** @brief 销毁通信域 fake：恒返回成功，避免用例残留 DB 句柄。 */
-HcclResult HcclCommDestroy(HcclComm comm) { return HCCL_SUCCESS; }
+/* 以下 fake 用于顶掉 level0 桩对真实设备接口的依赖（aclrtSetDevice/aclrtResetDevice
+ * 在本 target 链接的源文件中均无定义，由测试自身提供）。
+ * 注意：HcclCommInitClusterInfo/HcclCommInitClusterInfoConfig/HcclCommDestroy 由
+ * hccl_comm_stub.cc 定义（level1 静态建域路由回归用例依赖其真实实现），不可在此
+ * 重复定义，否则产生 multiple definition 链接错误。 */
 
 /** @brief 设备选择 fake：恒返回 ACL_SUCCESS，桩不依赖真实设备。 */
 aclError aclrtSetDevice(int32_t deviceId) { return ACL_SUCCESS; }

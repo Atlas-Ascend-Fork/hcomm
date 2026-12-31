@@ -16,6 +16,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -62,6 +63,8 @@ namespace TaskGraphGeneratorV3 {
         size_t cpGmGeneratedNodeCount{0};
         size_t cpGmInactiveNodeCount{0};
         uint64_t totalExpandNs{0};
+        uint64_t loadSnapshotWallNs{0};
+        std::map<std::string, uint64_t> stageWallNs;
     };
 
     class TaskGraphGeneratorV3 {
@@ -94,6 +97,7 @@ namespace TaskGraphGeneratorV3 {
         const std::vector<TaskNode*>& GetChildren(NodeId nodeId) const;
         const CcuExpandStats& GetCcuExpandStats() const { return ccuExpandStats_; }
         const AivExpandStats& GetAivExpandStats() const { return aivExpandStats_; }
+        const std::map<std::string, uint64_t>& GetBuildGraphStageWallNs() const { return buildGraphStageWallNs_; }
 
         HcclResult AddEdge(NodeId parentNodeId, NodeId childNodeId);
         HcclResult AppendGeneratedNode(std::unique_ptr<TaskNode> node, const TaskPosition& position, NodeId& nodeId);
@@ -131,6 +135,7 @@ namespace TaskGraphGeneratorV3 {
         bool hasRuntimeSync_{false}; // 当前图含 MODEL_EXEC 或 Event Record/Wait 时置位。
         AivExpandStats aivExpandStats_;
         CcuExpandStats ccuExpandStats_;
+        std::map<std::string, uint64_t> buildGraphStageWallNs_;
         StorageManager* storage_{nullptr};
     };
 } // namespace TaskGraphGeneratorV3

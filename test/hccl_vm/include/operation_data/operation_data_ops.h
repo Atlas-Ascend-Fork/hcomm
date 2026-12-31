@@ -9,7 +9,7 @@
  */
 
 // 文件职责：OperationData（OP_DATA_DB）的统一逻辑 DDL 目录与 OpDB 领域操作声明。
-// 8 张表在一个 master catalog 中登记（OpTaskTab 为 PID 动态 scope 表）；
+// 10 张表在一个 master catalog 中登记（OpTaskTab 为 PID 动态 scope 表）；
 // 每张表只有一个紧凑 Table entry，字段/属性/约束/索引/外键写在同一 entry，
 // 公共生成器从这里派生全部表契约产物。短宏区段结束立即 #undef。
 // 领域声明与 DDL 分区共存于本文件（唯一声明事实源，不设第三个声明入口）。
@@ -38,84 +38,80 @@
 #define Derived Ddl::Derived
 #define OnDelete Ddl::OnDelete
 
-#define HCCL_VM_OPDATA_DATABASE(Table)                                                                                                                    \
-    /* (deviceId,id)：设备维度最新算子定位（deviceId 过滤 + id 倒序取首条），                                                        \
-       服务 QueryLatestOpDetailStreamByDeviceId；id 命中索引列，streamId 回表 */                                                               \
-    /* (pid,deviceId,streamId,endSeq)：流同步定位最近完成的主流算子；索引隐含主键 id，不加载 BLOB */                            \
-    /* Version(2)：新增列 ubMultiChannelNum（proxy 侧 HCCL_UB_MULTI_CHANNEL_NUM，每 channel 的 jetty 数），                                   \
-       轻量性能仿真插件据此折算端口带宽利用率；仅加列不改索引 */                                                               \
-    /* Version(3)：新增列 endSeq（算子完成/出栈序号，算子桩退栈时打标；嵌套调用场景 opIter 为入栈序，                   \
-       checker 依 endSeq 按完成序成图）；仅加列不改索引。数据库每次 hccl-vm start 随 data 目录重建，无存量迁移 */        \
-    /* Version(4)：新增列 deterministicLevel（算子实际生效的确定性等级），batch 一致性门禁只消费该值；仅加列不改索引 \
-     */                                                                                                                                                   \
-    Table(                                                                                                                                         \
-        sim::operation::OpDetailTab,                                                                                                               \
-        (Version(4), Scope::Static, Field(id, AutoIncrement), Field(pid), Field(deviceId), Field(rankId),                                          \
-         Field(commId), Field(opIter), Field(syncIter), Field(streamId), Field(root), Field(opExpansionMode),                                      \
-         Field(devType), Field(rankSize), Field(srcRank), Field(dstRank), Field(opDetail), Field(opExtInfo),                                       \
-         Field(algorithmName, Text), Field(ubMultiChannelNum), Field(endSeq), Field(deterministicLevel),                                             \
-         PrimaryKey(id), Index(pid, syncIter),                                                                                                      \
-         Index(commId, deviceId, id), Index(syncIter), Index(deviceId, id), Index(pid, deviceId, streamId, endSeq)))                               \
-        /* Version(2)：新增列 counterAddr/counterSize（卡死检测计数槽 head/tail/addOne 的地址与大小，                    \
-           算子桩按通信域向业务查询后回填）；计数归约 task 的地址落在该区间，checker 据此解析为 SCRATCH 切片。            \
-           仅加列不改索引；数据库每次 hccl-vm start 随 data 目录重建，无存量迁移 */                                     \
-        /* Version(3)：新增列 counterDevAddr（计数槽的 device 进程映射址）。CCU 指令把该映射址作为立即数                 \
-           烧进指令流，绕开 SQE args 的 dev→vir 翻译链，checker 需据此识别/换算计数指令地址。仅加列不改索引 */          \
-        Table(                                                                                                                                     \
-            sim::operation::OpMemInfoTab,                                                                                                          \
-            (Version(3), Scope::Static, Field(id, AutoIncrement), Field(opDetailId), Field(inputAddr),                                             \
-             Field(inputSize), Field(outputAddr), Field(outputSize), Field(cclAddr), Field(cclSize), Field(counterAddr),                           \
-             Field(counterSize), Field(counterDevAddr), PrimaryKey(id), Index(opDetailId),                                                         \
-             ForeignKey(opDetailId, sim::operation::OpDetailTab::id, OnDelete::Cascade)))                                                          \
-            Table(                                                                                                                                 \
-                sim::operation::AivUrmaOutputTab,                                                                                                  \
-                /* Version(5)：levelOffset 改名 levelOutputOffset（语义=本级视图相对 op 基址的偏移），
-                   peerOffsets 改为 uint64_t 定长数组 + peerOffsetCount（64 位语义，BYTES 列）；仅改列名不改索引 */ \
-                (Version(5), Scope::Static, Field(id, AutoIncrement), Field(commHash), Field(opIter), Field(rankId),                               \
-                 Field(deviceId), Field(subCommRankLevel), Field(outputBaseAddr),                                                                  \
-                 Field(outputViewAddr), Field(outputViewSize), Field(levelOutputOffset), Field(peerOffsetCount), Field(peerOffsets, Blob), PrimaryKey(id),                             \
-                 Index(commHash, opIter, subCommRankLevel, rankId)))                                                                               \
-                Table(                                                                                                                             \
-                    sim::operation::SyncRecordTab,                                                                                                 \
-                    (Version(1), Scope::Static, Field(id, AutoIncrement), Field(pid), Field(rankId), Field(rankSize),                              \
-                     Field(syncIter), Field(streamId), Field(status), PrimaryKey(id), Index(status)))                                              \
-                    Table(                                                                                                                         \
-                        sim::operation::CcuChannelTab,                                                                                             \
-                        (Version(1), Scope::Static, Field(id, AutoIncrement), Field(channelId), Field(srcDieId),                                   \
-                         Field(dstDieId), Field(srcDeviceId), Field(dstDeviceId), Field(srcRankId), Field(dstRankId),                              \
-                         Field(leid, Blob), Field(reid, Blob), Field(protocol), Field(jettyNum), Field(jettyId, Blob),                             \
-                         PrimaryKey(id), Index(channelId)))                                                                                        \
-                        Table(                                                                                                                     \
-                            sim::operation::JettyMapTab,                                                                                           \
-                            (Version(1), Scope::Static, Field(id, AutoIncrement), Field(opDetailId), Field(srcDieId),                              \
-                             Field(dstDieId), Field(srcRankId), Field(dstRankId), Field(leid, Blob),                                               \
-                             Field(reid, Blob), Field(protocol), PrimaryKey(id), Index(opDetailId),                                                \
-                             Index(srcDieId, dstDieId)))                                                                                           \
-                            Table(                                                                                                                 \
-                                sim::operation::CcuInstrResTab,                                                                                    \
-                                (Version(1), Scope::Static, Field(id, AutoIncrement), Field(deviceId), Field(dieId),                               \
-                                 Field(instrCount), Field(instrSpace, Blob), PrimaryKey(id), Index(deviceId, dieId)))                              \
-                                Table(                                                                                                             \
-                                    sim::operation::CcuInstrTab,                                                                                   \
-                                    (Version(1), Scope::Static, Field(id, AutoIncrement), Field(ccuInstrResId),                                    \
-                                     Field(startId), Field(instrInfoSize), PrimaryKey(id),                                                         \
-                                     ForeignKey(                                                                                                   \
-                                         ccuInstrResId, sim::operation::CcuInstrResTab::id,                                                        \
-                                         OnDelete::Cascade))) /* (streamId,isDone)：任务完成度聚合（streamId 过滤 +                     \
-                                                                 isDone 匹配计数）的 覆盖索引；独立 isDone                            \
-                                                                 索引仍服务只按完成态过滤的查询 */                                  \
-        Table( \
-            sim::operation::OpTaskTab, \
-            (Version(2), Scope::DynamicPid, Field(id, AutoIncrement), Field(pid), Field(opDetailId), Field(deviceId), \
-             Field(streamId), Field(taskType), Field(isDone), Field(optaskMeta), PrimaryKey(id), \
-             Index(opDetailId), /* 流同步回退：最近任务的归属只读索引，避免按流历史排序/读取 optaskMeta */ \
-             Index(streamId, isDone), Index(isDone), Index(deviceId, streamId, id, opDetailId))) \
-            Table(                                                                                                                                 \
-                sim::operation::HalfRTTTab, (Version(1), Scope::Static, Field(id, AutoIncrement), Field(deviceId),                                 \
-                                             Field(dieId), Field(wishCntXnIdBegin), Field(wishCntXnIdEnd),                                         \
-                                             Field(totalCntId), PrimaryKey(id), Index(deviceId, dieId)))
+// clang-format off
+#define HCCL_VM_OPDATA_DATABASE(Table) \
+    /* (deviceId,id)：设备维度最新算子定位（deviceId 过滤 + id 倒序取首条）， \
+       服务 QueryLatestOpDetailStreamByDeviceId；id 命中索引列，streamId 回表 */ \
+    /* (pid,deviceId,streamId,endSeq)：流同步定位最近完成的主流算子；索引隐含主键 id，不加载 BLOB */ \
+    /* Version(2)：新增列 ubMultiChannelNum（proxy 侧 HCCL_UB_MULTI_CHANNEL_NUM，每 channel 的 jetty 数）， \
+       轻量性能仿真插件据此折算端口带宽利用率；仅加列不改索引 */ \
+    /* Version(3)：新增列 endSeq（算子完成/出栈序号，算子桩退栈时打标；嵌套调用场景 opIter 为入栈序， \
+       checker 依 endSeq 按完成序成图）；仅加列不改索引。数据库每次 hccl-vm start 随 data 目录重建，无存量迁移 */ \
+    /* Version(4)：新增列 deterministicLevel（算子实际生效的确定性等级）， \
+       batch 一致性门禁只消费该值；仅加列不改索引 */ \
+    /* Version(5)：区分 ACLGraph 捕获记录与已提交执行的算子 */ \
+    Table(sim::operation::OpDetailTab, (Version(5), Scope::Static, \
+        Field(id, AutoIncrement), Field(pid), Field(deviceId), Field(rankId), Field(commId), \
+        Field(opIter), Field(syncIter), Field(streamId), Field(root), Field(opExpansionMode), \
+        Field(devType), Field(rankSize), Field(srcRank), Field(dstRank), Field(opDetail), Field(opExtInfo), \
+        Field(algorithmName, Text), Field(ubMultiChannelNum), Field(endSeq), \
+        Field(deterministicLevel), Field(captureOnly), \
+        PrimaryKey(id), \
+        Index(pid, syncIter), Index(commId, deviceId, id), Index(syncIter), \
+        Index(deviceId, id), Index(pid, deviceId, streamId, endSeq))) \
+    /* Version(2)：新增列 counterAddr/counterSize（卡死检测计数槽 head/tail/addOne 的地址与大小， \
+       算子桩按通信域向业务查询后回填）；计数归约 task 的地址落在该区间，checker 据此解析为 SCRATCH 切片。 \
+       仅加列不改索引；数据库每次 hccl-vm start 随 data 目录重建，无存量迁移 */ \
+    /* Version(3)：新增列 counterDevAddr（计数槽的 device 进程映射址）。CCU 指令把该映射址作为立即数 \
+       烧进指令流，绕开 SQE args 的 dev→vir 翻译链，checker 需据此识别/换算计数指令地址。仅加列不改索引 */ \
+    Table(sim::operation::OpMemInfoTab, (Version(3), Scope::Static, \
+        Field(id, AutoIncrement), Field(opDetailId), Field(inputAddr), Field(inputSize), \
+        Field(outputAddr), Field(outputSize), Field(cclAddr), Field(cclSize), \
+        Field(counterAddr), Field(counterSize), Field(counterDevAddr), \
+        PrimaryKey(id), Index(opDetailId), \
+        ForeignKey(opDetailId, sim::operation::OpDetailTab::id, OnDelete::Cascade))) \
+    /* Version(5)：levelOffset 改名 levelOutputOffset（语义=本级视图相对 op 基址的偏移）， \
+       peerOffsets 改为 uint64_t 定长数组 + peerOffsetCount（64 位语义，BYTES 列）；仅改列名不改索引 */ \
+    Table(sim::operation::AivUrmaOutputTab, (Version(5), Scope::Static, \
+        Field(id, AutoIncrement), Field(commHash), Field(opIter), Field(rankId), Field(deviceId), \
+        Field(subCommRankLevel), Field(outputBaseAddr), Field(outputViewAddr), Field(outputViewSize), \
+        Field(levelOutputOffset), Field(peerOffsetCount), Field(peerOffsets, Blob), \
+        PrimaryKey(id), Index(commHash, opIter, subCommRankLevel, rankId))) \
+    Table(sim::operation::SyncRecordTab, (Version(1), Scope::Static, \
+        Field(id, AutoIncrement), Field(pid), Field(rankId), Field(rankSize), \
+        Field(syncIter), Field(streamId), Field(status), \
+        PrimaryKey(id), Index(status))) \
+    Table(sim::operation::CcuChannelTab, (Version(1), Scope::Static, \
+        Field(id, AutoIncrement), Field(channelId), Field(srcDieId), Field(dstDieId), \
+        Field(srcDeviceId), Field(dstDeviceId), Field(srcRankId), Field(dstRankId), \
+        Field(leid, Blob), Field(reid, Blob), Field(protocol), Field(jettyNum), Field(jettyId, Blob), \
+        PrimaryKey(id), Index(channelId))) \
+    Table(sim::operation::JettyMapTab, (Version(1), Scope::Static, \
+        Field(id, AutoIncrement), Field(opDetailId), Field(srcDieId), Field(dstDieId), \
+        Field(srcRankId), Field(dstRankId), Field(leid, Blob), Field(reid, Blob), Field(protocol), \
+        PrimaryKey(id), Index(opDetailId), Index(srcDieId, dstDieId))) \
+    Table(sim::operation::CcuInstrResTab, (Version(1), Scope::Static, \
+        Field(id, AutoIncrement), Field(deviceId), Field(dieId), Field(instrCount), Field(instrSpace, Blob), \
+        PrimaryKey(id), Index(deviceId, dieId))) \
+    Table(sim::operation::CcuInstrTab, (Version(1), Scope::Static, \
+        Field(id, AutoIncrement), Field(ccuInstrResId), Field(startId), Field(instrInfoSize), \
+        PrimaryKey(id), \
+        ForeignKey(ccuInstrResId, sim::operation::CcuInstrResTab::id, OnDelete::Cascade))) \
+    /* (streamId,isDone)：任务完成度聚合（streamId 过滤 + isDone 匹配计数）的覆盖索引， \
+       独立 isDone 索引仍服务只按完成态过滤的查询 */ \
+    Table(sim::operation::OpTaskTab, (Version(2), Scope::DynamicPid, \
+        Field(id, AutoIncrement), Field(pid), Field(opDetailId), Field(deviceId), \
+        Field(streamId), Field(taskType), Field(isDone), Field(optaskMeta), \
+        PrimaryKey(id), Index(opDetailId), Index(streamId, isDone), Index(isDone), \
+        /* 流同步回退：最近任务的归属只读索引，避免按流历史排序/读取 optaskMeta */ \
+        Index(deviceId, streamId, id, opDetailId))) \
+    Table(sim::operation::HalfRTTTab, (Version(1), Scope::Static, \
+        Field(id, AutoIncrement), Field(deviceId), Field(dieId), \
+        Field(wishCntXnIdBegin), Field(wishCntXnIdEnd), Field(totalCntId), \
+        PrimaryKey(id), Index(deviceId, dieId)))
+// clang-format on
 
-// 发布 OperationData 逻辑库目录：展开全部 9 个表条目并派生只读 manifest
+// 发布 OperationData 逻辑库目录：展开全部 10 个表条目并派生只读 manifest
 // （表数量/fingerprint/类型擦除通道均由 catalog 派生，不另写第二份清单）。
 #define HCCL_VM_DDL_CURRENT_DATABASE "OP_DATA_DB"
 HCCL_VM_DEFINE_DATABASE(kOpDataDatabase, OP_DATA_DB, HCCL_VM_OPDATA_DATABASE)
@@ -227,6 +223,8 @@ int InsertOpDetail(OpDetailTab& rec);
 int InsertOpMem(OpMemInfoTab& rec);
 // OpDetail 与 OpMem 同事务原子提交（多表流程）。
 int InsertOpDetailAndMem(OpDetailTab& detail, OpMemInfoTab& mem);
+// 首轮回放只清除捕获标记，保留算子入口及出栈时分配的序号。
+int ActivateCapturedOps(const std::vector<uint32_t>& opDetailIds);
 // DFX 上报信息回填: 算法名（algTag）+ 展开模式（engine）一次 UPDATE 写同一行，last-wins。
 // 只管写入——algName 非空、expansionMode 非 RESERVED 由调用方（HcclDfxRegOpInfoByCommId）保证。
 int UpdateOpDetailAlgNameAndExpansionMode(const std::string& algName, uint8_t expansionMode);

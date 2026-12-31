@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <limits>
 #include <map>
@@ -30,11 +31,22 @@
 #include <vector>
 
 #include "sim_log.h"
+#include "stage_timer.h"
 #include "utils/error_codes.h"
 
 namespace HcclSim {
 namespace TaskGraphGeneratorV3 {
     namespace {
+        StageTimer MakeSyncConflictStageTimer(const char* stage, const char* parent)
+        {
+            StageTimerOptions options;
+            options.logPrefix
+                = std::strcmp(parent, "SyncCheck") == 0 ? "Big graph stage finished" : "CheckerV3 stage finished";
+            options.defaultStatus = "failed";
+            options.parent = parent;
+            return StageTimer(stage, options);
+        }
+
         enum class SyncResourceKind : uint8_t {
             AICPU_NOTIFY = 0,
             CCU_CKE,
@@ -43,19 +55,20 @@ namespace TaskGraphGeneratorV3 {
         };
 
         struct SyncResourceKey {
-            SyncResourceKind kind{SyncResourceKind::AICPU_NOTIFY};
+            // 按对齐从大到小布局；operator< 的逻辑字段顺序不变。
             uint64_t notifyId{0};
+            uint64_t launchIdx{0};
+            AivFlagCellKey flagCell;
             DeviceId deviceId{INVALID_DEVICE_ID};
             uint32_t dieId{INVALID_DIE_ID};
-            uint16_t ckeId{INVALID_CCU_CKE};
-            uint8_t ckeBit{0};
-            uint64_t launchIdx{0};
             uint32_t blockId{std::numeric_limits<uint32_t>::max()};
             uint32_t srcPipe{std::numeric_limits<uint32_t>::max()};
             uint32_t dstPipe{std::numeric_limits<uint32_t>::max()};
             int32_t eventId{0};
-            AivFlagCellKey flagCell;
             int32_t flagValue{0};
+            uint16_t ckeId{INVALID_CCU_CKE};
+            SyncResourceKind kind{SyncResourceKind::AICPU_NOTIFY};
+            uint8_t ckeBit{0};
 
             bool operator<(const SyncResourceKey& rhs) const
             {
@@ -103,7 +116,9 @@ namespace TaskGraphGeneratorV3 {
         inline size_t CopySlotOf(NodeId id) { return static_cast<size_t>(static_cast<int64_t>(id) + 1); }
 
         struct SyncPair {
-            SyncResourceKey resource;
+            // 指向 buckets 中稳定的 std::map key，避免每个 pair 重复保存完整资源键。
+            // map 插入不使既有 key 失效；pairs 的扩容/排序仅移动指针，不影响指向。
+            const SyncResourceKey* resource{nullptr};
             const TaskNode* post{nullptr};
             const TaskNode* wait{nullptr};
             CopyNode* postCopy{nullptr};
@@ -461,7 +476,11 @@ namespace TaskGraphGeneratorV3 {
                             continue;
                         }
                         syncParents[wait].insert(parent);
-                        buckets[resource].pairs.push_back(SyncPair{resource, parent, wait});
+                        const auto bucket = buckets.find(resource);
+                        if (bucket == buckets.end()) {
+                            return HCCL_E_INTERNAL;
+                        }
+                        bucket->second.pairs.push_back(SyncPair{&bucket->first, parent, wait});
                     }
                 }
             }
@@ -1424,10 +1443,13 @@ namespace TaskGraphGeneratorV3 {
                 for (const SyncPair& pair : bucket->pairs) {
                     auto iter = groupsByPost.find(pair.post);
                     if (iter == groupsByPost.end()) {
+                        if (pair.resource == nullptr) {
+                            return HCCL_E_INTERNAL;
+                        }
                         AivFlagGroup group;
                         group.post = pair.post;
                         group.postCopy = pair.postCopy;
-                        group.flagValue = pair.resource.flagValue;
+                        group.flagValue = pair.resource->flagValue;
                         iter = groupsByPost.emplace(pair.post, std::move(group)).first;
                     }
                     iter->second.pairs.push_back(&pair);
@@ -1682,7 +1704,7 @@ namespace TaskGraphGeneratorV3 {
     // 流水线（从此处起最大调用深度 2）：收集遍历 -> 构建 post/wait bucket 与拷贝 DAG -> 对
     // DAG 做拓扑排序 -> 为每个配对绑定其拷贝节点 -> 先运行 AIV flag 扇出校验器，再运行通用
     // 1:1 校验器。统计经 `stats` 输出。
-    HcclResult CheckSyncResourceConflict(const TaskNode* start, SyncConflictCheckStats* stats)
+    HcclResult CheckSyncResourceConflict(const TaskNode* start, SyncConflictCheckStats* stats, const char* stageParent)
     {
         SyncConflictCheckStats localStats;
         if (start == nullptr) {
@@ -1690,105 +1712,127 @@ namespace TaskGraphGeneratorV3 {
         }
 
         std::vector<const TaskNode*> originalNodes;
-        HcclResult ret = CollectOriginalNodes(start, originalNodes);
-        if (ret != HCCL_SUCCESS) {
-            return ret;
+        HcclResult ret = HCCL_SUCCESS;
+        {
+            auto stageTimer = MakeSyncConflictStageTimer("CollectOriginalNodes", stageParent);
+            ret = CollectOriginalNodes(start, originalNodes);
+            if (ret != HCCL_SUCCESS) {
+                return ret;
+            }
+            localStats.originalNodeCount = originalNodes.size();
+            stageTimer.SetStatus("success");
         }
-        localStats.originalNodeCount = originalNodes.size();
 
         SyncBuckets buckets;
         SyncParentMap syncParents;
-        ret = BuildSyncPairs(originalNodes, buckets, syncParents);
-        if (ret != HCCL_SUCCESS) {
-            return ret;
+        {
+            auto stageTimer = MakeSyncConflictStageTimer("BuildSyncPairs", stageParent);
+            ret = BuildSyncPairs(originalNodes, buckets, syncParents);
+            if (ret != HCCL_SUCCESS) {
+                return ret;
+            }
+            stageTimer.SetStatus("success");
         }
 
         CopiedGraph copiedGraph;
-        ret = BuildCopiedGraph(originalNodes, syncParents, copiedGraph);
-        if (ret != HCCL_SUCCESS) {
-            return ret;
+        {
+            auto stageTimer = MakeSyncConflictStageTimer("BuildCopiedGraph", stageParent);
+            ret = BuildCopiedGraph(originalNodes, syncParents, copiedGraph);
+            if (ret != HCCL_SUCCESS) {
+                return ret;
+            }
+            localStats.copiedNodeCount = copiedGraph.nodes.size();
+            localStats.copiedEdgeCount = CountCopyEdges(copiedGraph);
+            localStats.resourceBucketCount = buckets.size();
+            stageTimer.SetStatus("success");
         }
-        localStats.copiedNodeCount = copiedGraph.nodes.size();
-        localStats.copiedEdgeCount = CountCopyEdges(copiedGraph);
-        localStats.resourceBucketCount = buckets.size();
 
-        for (auto& entry : buckets) {
-            SyncBucket& bucket = entry.second;
-            for (const TaskNode* post : bucket.originalPosts) {
-                CopyNode* postCopy = FindCompletionCopy(copiedGraph, post);
-                if (postCopy == nullptr) {
-                    return HCCL_E_INTERNAL;
-                }
-                bucket.postCopies.insert(postCopy);
-            }
-            for (SyncPair& pair : bucket.pairs) {
-                pair.postCopy = FindCompletionCopy(copiedGraph, pair.post);
-                if (pair.postCopy == nullptr) {
-                    return HCCL_E_INTERNAL;
-                }
-                if (pair.wait != nullptr) {
-                    pair.startWaitCopy = FindStartCopy(copiedGraph, pair.wait);
-                    pair.receiveWaitCopy = FindCompletionCopy(copiedGraph, pair.wait);
-                    if (pair.startWaitCopy == nullptr || pair.receiveWaitCopy == nullptr) {
+        {
+            auto stageTimer = MakeSyncConflictStageTimer("BindPairCopies", stageParent);
+            for (auto& entry : buckets) {
+                SyncBucket& bucket = entry.second;
+                for (const TaskNode* post : bucket.originalPosts) {
+                    CopyNode* postCopy = FindCompletionCopy(copiedGraph, post);
+                    if (postCopy == nullptr) {
                         return HCCL_E_INTERNAL;
                     }
+                    bucket.postCopies.insert(postCopy);
                 }
-            }
-
-            std::set<const TaskNode*> pairedPosts;
-            for (const SyncPair& pair : bucket.pairs) {
-                pairedPosts.insert(pair.post);
-            }
-            for (const TaskNode* post : bucket.originalPosts) {
-                if (pairedPosts.count(post) == 0) {
-                    SyncPair unmatchedPair;
-                    unmatchedPair.resource = entry.first;
-                    unmatchedPair.post = post;
-                    unmatchedPair.postCopy = FindCompletionCopy(copiedGraph, post);
-                    if (unmatchedPair.postCopy == nullptr) {
+                for (SyncPair& pair : bucket.pairs) {
+                    pair.postCopy = FindCompletionCopy(copiedGraph, pair.post);
+                    if (pair.postCopy == nullptr) {
                         return HCCL_E_INTERNAL;
                     }
-                    bucket.pairs.push_back(unmatchedPair);
+                    if (pair.wait != nullptr) {
+                        pair.startWaitCopy = FindStartCopy(copiedGraph, pair.wait);
+                        pair.receiveWaitCopy = FindCompletionCopy(copiedGraph, pair.wait);
+                        if (pair.startWaitCopy == nullptr || pair.receiveWaitCopy == nullptr) {
+                            return HCCL_E_INTERNAL;
+                        }
+                    }
                 }
+
+                std::set<const TaskNode*> pairedPosts;
+                for (const SyncPair& pair : bucket.pairs) {
+                    pairedPosts.insert(pair.post);
+                }
+                for (const TaskNode* post : bucket.originalPosts) {
+                    if (pairedPosts.count(post) == 0) {
+                        SyncPair unmatchedPair;
+                        unmatchedPair.resource = &entry.first;
+                        unmatchedPair.post = post;
+                        unmatchedPair.postCopy = FindCompletionCopy(copiedGraph, post);
+                        if (unmatchedPair.postCopy == nullptr) {
+                            return HCCL_E_INTERNAL;
+                        }
+                        bucket.pairs.push_back(unmatchedPair);
+                    }
+                }
+                localStats.pairCount += bucket.pairs.size();
             }
-            localStats.pairCount += bucket.pairs.size();
+            stageTimer.SetStatus("success");
         }
 
         std::vector<CopyNode*> topoOrder;
-        ret = BuildTopologicalOrder(copiedGraph, topoOrder);
-        if (ret != HCCL_SUCCESS) {
-            return ret;
-        }
-        std::vector<size_t> topoIndex(copiedGraph.nodes.size(), 0);
-        for (size_t index = 0; index < topoOrder.size(); ++index) {
-            topoIndex[topoOrder[index]->index] = index;
-        }
-
-        for (auto& entry : buckets) {
-            std::vector<SyncPair>& pairs = entry.second.pairs;
-            std::sort(pairs.begin(), pairs.end(), [&topoIndex](const SyncPair& lhs, const SyncPair& rhs) {
-                const size_t lhsPost = topoIndex[lhs.postCopy->index];
-                const size_t rhsPost = topoIndex[rhs.postCopy->index];
-                if (lhsPost != rhsPost) {
-                    return lhsPost < rhsPost;
-                }
-                const size_t lhsWait = lhs.receiveWaitCopy == nullptr ? std::numeric_limits<size_t>::max() :
-                                                                        topoIndex[lhs.receiveWaitCopy->index];
-                const size_t rhsWait = rhs.receiveWaitCopy == nullptr ? std::numeric_limits<size_t>::max() :
-                                                                        topoIndex[rhs.receiveWaitCopy->index];
-                if (lhsWait != rhsWait) {
-                    return lhsWait < rhsWait;
-                }
-                if (lhs.post->GetNodeId() != rhs.post->GetNodeId()) {
-                    return lhs.post->GetNodeId() < rhs.post->GetNodeId();
-                }
-                const NodeId lhsWaitId = lhs.wait == nullptr ? INVALID_NODE_ID : lhs.wait->GetNodeId();
-                const NodeId rhsWaitId = rhs.wait == nullptr ? INVALID_NODE_ID : rhs.wait->GetNodeId();
-                return lhsWaitId < rhsWaitId;
-            });
-            for (size_t index = 0; index < pairs.size(); ++index) {
-                pairs[index].order = index + 1U;
+        std::vector<size_t> topoIndex;
+        {
+            auto stageTimer = MakeSyncConflictStageTimer("SortSyncPairs", stageParent);
+            ret = BuildTopologicalOrder(copiedGraph, topoOrder);
+            if (ret != HCCL_SUCCESS) {
+                return ret;
             }
+            topoIndex.resize(copiedGraph.nodes.size(), 0);
+            for (size_t index = 0; index < topoOrder.size(); ++index) {
+                topoIndex[topoOrder[index]->index] = index;
+            }
+
+            for (auto& entry : buckets) {
+                std::vector<SyncPair>& pairs = entry.second.pairs;
+                std::sort(pairs.begin(), pairs.end(), [&topoIndex](const SyncPair& lhs, const SyncPair& rhs) {
+                    const size_t lhsPost = topoIndex[lhs.postCopy->index];
+                    const size_t rhsPost = topoIndex[rhs.postCopy->index];
+                    if (lhsPost != rhsPost) {
+                        return lhsPost < rhsPost;
+                    }
+                    const size_t lhsWait = lhs.receiveWaitCopy == nullptr ? std::numeric_limits<size_t>::max() :
+                                                                            topoIndex[lhs.receiveWaitCopy->index];
+                    const size_t rhsWait = rhs.receiveWaitCopy == nullptr ? std::numeric_limits<size_t>::max() :
+                                                                            topoIndex[rhs.receiveWaitCopy->index];
+                    if (lhsWait != rhsWait) {
+                        return lhsWait < rhsWait;
+                    }
+                    if (lhs.post->GetNodeId() != rhs.post->GetNodeId()) {
+                        return lhs.post->GetNodeId() < rhs.post->GetNodeId();
+                    }
+                    const NodeId lhsWaitId = lhs.wait == nullptr ? INVALID_NODE_ID : lhs.wait->GetNodeId();
+                    const NodeId rhsWaitId = rhs.wait == nullptr ? INVALID_NODE_ID : rhs.wait->GetNodeId();
+                    return lhsWaitId < rhsWaitId;
+                });
+                for (size_t index = 0; index < pairs.size(); ++index) {
+                    pairs[index].order = index + 1U;
+                }
+            }
+            stageTimer.SetStatus("success");
         }
 
         // [优化] 校验阶段按 AIV flag cell 与 1:1 bucket 并行扫描。两类工作项互不共享可变
@@ -1801,6 +1845,7 @@ namespace TaskGraphGeneratorV3 {
         // checkedBucketCount 等为全量求和）。
         HcclResult checkRet = HCCL_SUCCESS;
         {
+            auto stageTimer = MakeSyncConflictStageTimer("CheckSyncBuckets", stageParent);
             // 工作项 1：AIV flag cell；工作项 2：非 AIV flag 的 1:1 bucket。
             std::map<AivFlagCellKey, std::vector<const SyncBucket*>> cellBuckets;
             std::vector<std::pair<const SyncResourceKey*, const SyncBucket*>> bucketItems;
@@ -1885,6 +1930,7 @@ namespace TaskGraphGeneratorV3 {
                     checkRet = HCCL_SUCCESS;
                 }
             }
+            stageTimer.SetStatus(checkRet == HCCL_SUCCESS ? "success" : "failed");
         }
         ret = checkRet;
         if (stats != nullptr) {

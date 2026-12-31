@@ -381,29 +381,24 @@ TEST_F(AivGraphExecutorTest, Destructor_AfterInit_NoThrow)
 
 TEST_F(AivGraphExecutorTest, Execute_UrmaBoundaryTasks_Success)
 {
-    // 一个只有边界任务的 URMA 提交组：CommitStart(scalar) -> CommitEnd(channel) -> Drain(scalar)。
-    // 不触碰内存，只验证 channel 队列解析与 commit/drain 依赖。
-    // 新语义：成对任务只靠 pairTaskId 互相指向，不再需要 commitSeq/targetCommitSeq。
-    auto commitStart = MakeTaskJson(
-        static_cast<uint32_t>(AivSim::AivTaskType::COMMIT_START), 100, 0, 0, 0,
-        {{"channelHandle", 1}, {"pairTaskId", 103}});
-    commitStart["urmaChannelQueueId"] = 1;
-    auto drainEnd = MakeTaskJson(
-        static_cast<uint32_t>(AivSim::AivTaskType::DRAIN_END), 102, 0, 0, 0,
-        {{"channelHandle", 1}, {"pairTaskId", 101}});
-    drainEnd["urmaChannelQueueId"] = 1;
-
-    auto commitEnd = MakeTaskJson(
-        static_cast<uint32_t>(AivSim::AivTaskType::COMMIT_END), 103, 0, 0, 0,
-        {{"channelHandle", 1}, {"pairTaskId", 100}});
-    commitEnd["urmaChannelQueueId"] = 1;
-    auto drainStart = MakeTaskJson(
-        static_cast<uint32_t>(AivSim::AivTaskType::DRAIN_START), 101, 0, 0, 0,
-        {{"channelHandle", 1}, {"pairTaskId", 102}});
-    drainStart["urmaChannelQueueId"] = 1;
-
-    json channel = {{"queueId", 1}, {"channelHandle", 1}, {"tasks", json::array({commitEnd, drainStart})}};
-    auto block = MakeBlockJson(0, json::array({commitStart, drainEnd}));
+    // 只回放边界，模拟地址、就绪通知和数据三组提交共用一次末尾 Drain。
+    using Type = AivSim::AivTaskType;
+    auto boundary = [](Type type, uint32_t taskId, uint32_t pairId) {
+        auto task = MakeTaskJson(
+            static_cast<uint32_t>(type), taskId, 0, 0, 0, {{"channelHandle", 1}, {"pairTaskId", pairId}});
+        task["urmaChannelQueueId"] = 1;
+        return task;
+    };
+    json scalar = json::array();
+    json fifo = json::array();
+    for (uint32_t i = 0; i < 3; ++i) {
+        scalar.push_back(boundary(Type::COMMIT_START, 100 + i, 200 + i));
+        fifo.push_back(boundary(Type::COMMIT_END, 200 + i, 100 + i));
+    }
+    scalar.push_back(boundary(Type::DRAIN_END, 103, 203));
+    fifo.push_back(boundary(Type::DRAIN_START, 203, 103));
+    json channel = {{"queueId", 1}, {"channelHandle", 1}, {"tasks", fifo}};
+    auto block = MakeBlockJson(0, scalar);
     json content
         = {{"rank", 0},
            {"rankSize", 1},

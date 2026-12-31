@@ -60,6 +60,8 @@ struct Model {
     std::unordered_set<uint64_t> registeredHcclStreams;
     std::unordered_set<uint64_t> actionStreams; // 添加动作时去重，执行前逐流校验
     std::vector<Action> actions;                // 包括图内 Event 和 EndGraph Record，按下发顺序保存
+    // 在 HCCL 入口登记，不能从 actions 反推。没有生成任何动作的算子在回放时也要校验。
+    std::vector<uint32_t> capturedOpIds;
     size_t eventSlotCount = 0;
     EndGraphNotify completionNotify; // 模型持有资源，每轮在当次 trigger 上消费
     uint64_t rounds = 0;
@@ -95,6 +97,7 @@ aclError Seal(uint64_t model, uint64_t stream, NotifyFactory create);
 bool Load(uint64_t model);
 // GE 建图和 ACLGraph 捕获期间都先保存任务，等 Execute 再下发。
 bool ShouldDeferTaskToModel(uint64_t stream);
+int RecordOp(sim::operation::OpDetailTab& detail, sim::operation::OpMemInfoTab& mem);
 // GE 保存 Event API 调用。ACLGraph 用 Event 找到跨流依赖，另走下面的捕获接口。
 bool ShouldDeferEventToExplicitModel(uint64_t stream);
 bool AddTaskToModel(

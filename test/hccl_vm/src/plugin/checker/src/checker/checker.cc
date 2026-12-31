@@ -47,11 +47,12 @@ namespace {
 
     // CheckerV3 外层阶段统一走共享计时器：保留 "CheckerV3 stage finished" 前缀与
     // 默认 failed 状态语义，同时补上空缺的内存字段（rssKb/hwmKb/rssDeltaKb）。
-    StageTimer MakeV3StageTimer(const char* stage)
+    StageTimer MakeV3StageTimer(const char* stage, const char* parent = "")
     {
         StageTimerOptions options;
         options.logPrefix = "CheckerV3 stage finished";
         options.defaultStatus = "failed";
+        options.parent = parent;
         return StageTimer(stage, options);
     }
 
@@ -129,7 +130,7 @@ namespace {
         // 2. 做一次从流合法性检查；
         // 3. 再生成 V3 图并在日志里记录成图/CCU 展开耗时。
         {
-            auto translateTimer = MakeV3StageTimer("TranslateTask");
+            auto translateTimer = MakeV3StageTimer("TranslateTask", "GenGraph");
             HcclResult ret = taskMetaTranslatorV3.Translate(storage, TaskGraphGeneratorV3::INVALID_OPERATOR_ID);
             if (ret != HCCL_SUCCESS) {
                 HCCL_VM_WARN(
@@ -142,16 +143,30 @@ namespace {
         }
         // [A1] 翻译完成后 task_meta 不再被读取（唯一消费者即上方翻译器），立即释放
         // 底层存储降低常驻内存；StorageManager 其余成员供后续检查阶段继续使用。
-        storage.ReleaseTaskMetaData();
+        {
+            auto releaseTimer = MakeV3StageTimer("ReleaseTaskMetaData", "GenGraph");
+            storage.ReleaseTaskMetaData();
+            releaseTimer.SetStatus("success");
+        }
 
         HcclResult ret = HCCL_SUCCESS;
-        auto translatedNodes = taskMetaTranslatorV3.TakeNodes();
-        auto translatedTaskQueues = taskMetaTranslatorV3.TakeTaskQueues();
-        ret = TaskGraphGeneratorV3::CheckSlaveTaskQueue(translatedNodes, translatedTaskQueues);
-        if (ret != HCCL_SUCCESS) {
-            HCCL_VM_WARN(
-                "Slave-stream check failed, V3 graph generation is stopped, ret={}", static_cast<uint32_t>(ret));
-            return nullptr;
+        std::vector<std::unique_ptr<TaskGraphGeneratorV3::TaskNode>> translatedNodes;
+        TaskGraphGeneratorV3::AllRankNodeQueues translatedTaskQueues;
+        {
+            auto takeTimer = MakeV3StageTimer("TakeTranslatedGraph", "GenGraph");
+            translatedNodes = taskMetaTranslatorV3.TakeNodes();
+            translatedTaskQueues = taskMetaTranslatorV3.TakeTaskQueues();
+            takeTimer.SetStatus("success");
+        }
+        {
+            auto queueCheckTimer = MakeV3StageTimer("CheckSlaveTaskQueue", "GenGraph");
+            ret = TaskGraphGeneratorV3::CheckSlaveTaskQueue(translatedNodes, translatedTaskQueues);
+            if (ret != HCCL_SUCCESS) {
+                HCCL_VM_WARN(
+                    "Slave-stream check failed, V3 graph generation is stopped, ret={}", static_cast<uint32_t>(ret));
+                return nullptr;
+            }
+            queueCheckTimer.SetStatus("success");
         }
         std::unique_ptr<TaskGraphGeneratorV3::TaskGraphGeneratorV3> graphGeneratorV3(
             new (std::nothrow) TaskGraphGeneratorV3::TaskGraphGeneratorV3);
@@ -161,7 +176,7 @@ namespace {
         }
 
         {
-            auto buildGraphTimer = MakeV3StageTimer("BuildGraph");
+            auto buildGraphTimer = MakeV3StageTimer("BuildGraph", "GenGraph");
             ret = graphGeneratorV3->GenGraph(std::move(translatedNodes), std::move(translatedTaskQueues));
             if (ret != HCCL_SUCCESS) {
                 HCCL_VM_WARN(

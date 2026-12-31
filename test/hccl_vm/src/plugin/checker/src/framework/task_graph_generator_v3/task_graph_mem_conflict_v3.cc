@@ -60,7 +60,8 @@ namespace TaskGraphGeneratorV3 {
             }
         };
 
-        struct MemoryAccess {
+        // 建桶前的单 task 临时记录：需要完整 key 做精确去重，生命周期仅限当前 task。
+        struct PendingMemoryAccess {
             MemoryKey key;
             uint64_t start{0};
             uint64_t end{0};
@@ -69,6 +70,19 @@ namespace TaskGraphGeneratorV3 {
             const TaskNode* node{nullptr};
         };
 
+        // 长期驻留的桶内记录：key 指向 std::map 稳定键，避免重复保存 16B 的键。
+        // map 后续插入不会使既有 key 失效，桶内 vector 排序/扩容只移动指针值。
+        // NodeId 填充自然对齐空隙，保留后记录仍为 40B，且避免排序热路径反复解引用 node。
+        struct MemoryAccess {
+            const MemoryKey* key{nullptr};
+            uint64_t start{0};
+            uint64_t end{0};
+            MemoryAccessKind kind{MemoryAccessKind::READ};
+            NodeId nodeId{INVALID_NODE_ID};
+            const TaskNode* node{nullptr};
+        };
+
+        using PendingMemoryAccesses = std::vector<PendingMemoryAccess>;
         using TaskMemoryAccesses = std::vector<MemoryAccess>;
         using MemoryAccessBuckets = std::map<MemoryKey, TaskMemoryAccesses>;
         using MemConflictClock = std::chrono::steady_clock;
@@ -90,7 +104,7 @@ namespace TaskGraphGeneratorV3 {
         };
 
         struct AccessExactLess {
-            bool operator()(const MemoryAccess& lhs, const MemoryAccess& rhs) const
+            bool operator()(const PendingMemoryAccess& lhs, const PendingMemoryAccess& rhs) const
             {
                 if (lhs.key.deviceId != rhs.key.deviceId) {
                     return lhs.key.deviceId < rhs.key.deviceId;
@@ -196,7 +210,10 @@ namespace TaskGraphGeneratorV3 {
         // 相邻阶段 hwmKb 的差值即该阶段新推高的峰值内存。
         void LogMemConflictStageTime(const char* stage, const char* status, MemConflictClock::time_point start)
         {
-            HcclSim::StageTimer::Log(stage, status, start);
+            HcclSim::StageTimerOptions options;
+            options.logPrefix = "CheckerV3 stage finished";
+            options.parent = "MemConflict";
+            HcclSim::StageTimer::Log(stage, status, start, "", options);
         }
 
         std::string DescribeCpuList(const std::vector<int>& cpuList)
@@ -321,7 +338,7 @@ namespace TaskGraphGeneratorV3 {
         }
 
         HcclResult
-        AddAccess(const MemSlice& slice, MemoryAccessKind kind, const TaskNode* node, TaskMemoryAccesses& accesses)
+        AddAccess(const MemSlice& slice, MemoryAccessKind kind, const TaskNode* node, PendingMemoryAccesses& accesses)
         {
             if (node == nullptr) {
                 return HCCL_E_PTR;
@@ -344,7 +361,7 @@ namespace TaskGraphGeneratorV3 {
                     DescribeMemType(slice.memType), slice.offset, slice.len);
                 return HCCL_E_PARA;
             }
-            MemoryAccess access;
+            PendingMemoryAccess access;
             access.key.deviceId = slice.deviceId;
             if (!slice.HasMemoryAddress() || slice.len > std::numeric_limits<uint64_t>::max() - slice.MemoryBegin()) {
                 HCCL_VM_ERROR(
@@ -373,7 +390,7 @@ namespace TaskGraphGeneratorV3 {
             return IsUrmaNotifySyncSlice(node.GetDst());
         }
 
-        HcclResult BuildTaskMemoryAccesses(const TaskNode* node, TaskMemoryAccesses& accesses)
+        HcclResult BuildTaskMemoryAccesses(const TaskNode* node, PendingMemoryAccesses& accesses)
         {
             accesses.clear();
             if (!IsDataMoveTaskNode(node)) {
@@ -488,7 +505,7 @@ namespace TaskGraphGeneratorV3 {
             return HCCL_SUCCESS;
         }
 
-        void DedupTaskMemoryAccesses(TaskMemoryAccesses& accesses)
+        void DedupTaskMemoryAccesses(PendingMemoryAccesses& accesses)
         {
             if (accesses.size() <= 1) {
                 return;
@@ -499,7 +516,7 @@ namespace TaskGraphGeneratorV3 {
             accesses.erase(
                 std::unique(
                     accesses.begin(), accesses.end(),
-                    [](const MemoryAccess& lhs, const MemoryAccess& rhs) {
+                    [](const PendingMemoryAccess& lhs, const PendingMemoryAccess& rhs) {
                         return lhs.key.deviceId == rhs.key.deviceId && lhs.key.memType == rhs.key.memType
                                && lhs.key.aivUbIdx == rhs.key.aivUbIdx && lhs.start == rhs.start && lhs.end == rhs.end
                                && lhs.kind == rhs.kind && lhs.nodeId == rhs.nodeId;
@@ -610,14 +627,16 @@ namespace TaskGraphGeneratorV3 {
             bool& needReachabilityClosure, ConflictCandidates& candidates, MemConflictCheckStats& stats,
             OverlapCandidateStatsCollector& collector)
         {
+            const NodeId currentNodeId = current.nodeId;
+            const NodeId historyNodeId = history.nodeId;
             // 同一节点内部重叠不在这里判冲突；纯读读重叠也不会形成冲突。
-            if (current.nodeId == history.nodeId || !HasWriteAccess(current, history)) {
+            if (currentNodeId == historyNodeId || !HasWriteAccess(current, history)) {
                 return HCCL_SUCCESS;
             }
 
             ++stats.overlapCandidatePairCount;
-            RecordOverlapCandidateTaskNodes(current.nodeId, history.nodeId, collector);
-            collector.pairCountByBucket[DescribeKey(current.key)]++;
+            RecordOverlapCandidateTaskNodes(currentNodeId, historyNodeId, collector);
+            collector.pairCountByBucket[DescribeKey(*current.key)]++;
             if (current.node != nullptr && history.node != nullptr) {
                 collector
                     .pairCountByTaskTypePair[MakeTaskTypePairKey(current.node->GetType(), history.node->GetType())]++;
@@ -630,8 +649,8 @@ namespace TaskGraphGeneratorV3 {
             //   2. AIV 展开 FIFO 链节点(不在表中,历史上漏剪):pipe/channel FIFO 链顺序边定序。
             // 剪枝结论与可达闭包判定一致(闭包只会再判一次“有序”),只是免去建闭包的开销。
             if (IsSameTaskQueue(current.node, history.node)) {
-                if (IsQueueEntryTask(queueEntryFlags, current.nodeId)
-                    && IsQueueEntryTask(queueEntryFlags, history.nodeId)) {
+                if (IsQueueEntryTask(queueEntryFlags, currentNodeId)
+                    && IsQueueEntryTask(queueEntryFlags, historyNodeId)) {
                     ++stats.sameStreamPrunedPairCount;
                     return HCCL_SUCCESS;
                 }
@@ -1012,7 +1031,7 @@ namespace TaskGraphGeneratorV3 {
                     "{} Two tasks may access the same memory range in parallel, and at least one "
                     "access is a write.\n  Conflict memory : {}\n  Overlap range    : [0x{:x},0x{:x})\n"
                     "  Conflict task 1:\n{}\n  Conflict task 2:\n{}",
-                    MakeErrorCodeText(ErrorCode::MEMCONFLICT_DETECTED), DescribeKey(candidate.current->key),
+                    MakeErrorCodeText(ErrorCode::MEMCONFLICT_DETECTED), DescribeKey(*candidate.current->key),
                     overlapStart, overlapEnd, DescribeAccess(*candidate.current), DescribeAccess(*candidate.history));
                 return HCCL_E_MEMORY;
             }
@@ -1147,7 +1166,7 @@ namespace TaskGraphGeneratorV3 {
                 if (candidate.current == nullptr || candidate.history == nullptr) {
                     return HCCL_E_PTR;
                 }
-                const DeviceId deviceId = candidate.current->key.deviceId;
+                const DeviceId deviceId = candidate.current->key->deviceId;
                 candidatesByDevice[deviceId].push_back(candidate);
                 targetNodeIdSetByDevice[deviceId].insert(candidate.current->nodeId);
                 targetNodeIdSetByDevice[deviceId].insert(candidate.history->nodeId);
@@ -1355,23 +1374,31 @@ namespace TaskGraphGeneratorV3 {
                     continue;
                 }
 
-                TaskMemoryAccesses currentAccesses;
+                PendingMemoryAccesses currentAccesses;
                 HcclResult ret = BuildTaskMemoryAccesses(node, currentAccesses);
                 if (ret != HCCL_SUCCESS) {
                     return ret;
                 }
                 DedupTaskMemoryAccesses(currentAccesses);
 
-                for (const MemoryAccess& access : currentAccesses) {
-                    accessBuckets[access.key].push_back(access);
+                for (const PendingMemoryAccess& pending : currentAccesses) {
+                    const auto bucket = accessBuckets.emplace(pending.key, TaskMemoryAccesses{}).first;
+                    MemoryAccess access;
+                    access.key = &bucket->first;
+                    access.start = pending.start;
+                    access.end = pending.end;
+                    access.kind = pending.kind;
+                    access.nodeId = pending.nodeId;
+                    access.node = pending.node;
+                    bucket->second.push_back(access);
                     ++stats.accessIntervalCount;
                     accessCountByTaskType[TaskTypeName(node->GetType())]++;
                     accessCountByTaskTypeAndKind
-                        [std::string(TaskTypeName(node->GetType())) + ":" + AccessKindName(access.kind)]++;
-                    accessCountByMemType[DescribeMemType(access.key.memType)]++;
+                        [std::string(TaskTypeName(node->GetType())) + ":" + AccessKindName(pending.kind)]++;
+                    accessCountByMemType[DescribeMemType(pending.key.memType)]++;
                     accessCountByMemTypeAndKind
-                        [std::string(DescribeMemType(access.key.memType)) + ":" + AccessKindName(access.kind)]++;
-                    accessCountByBucket[DescribeKey(access.key)]++;
+                        [std::string(DescribeMemType(pending.key.memType)) + ":" + AccessKindName(pending.kind)]++;
+                    accessCountByBucket[DescribeKey(pending.key)]++;
                 }
                 ++stats.processedDataTaskNodeCount;
             }

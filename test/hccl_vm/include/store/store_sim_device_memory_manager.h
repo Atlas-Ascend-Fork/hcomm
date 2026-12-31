@@ -57,6 +57,10 @@ public:
     // 仅整数编址，不占地址空间、不分配物理内存。
     void* AllocSymHeapVirMem(size_t size);
 
+    // 对称窗口 start_ptr 专用别名段：仅供 Runner/Checker 查表，不是设备地址、不可解引用。
+    // 按设备分段（基址 + 设备 × 段长）保证跨设备不重叠，卡内单调递增不回收，不占 rank 窗口预算。
+    void* AllocSymAliasVirMem(uint64_t deviceId, size_t size);
+
     /**
      * @brief 释放设备虚拟地址 —— **有意不回收**（设计文档 §4.5.7.5 / D17 / O13）。
      *
@@ -133,6 +137,10 @@ private:
     std::mutex m_symHeapLock;
     uint32_t m_symHeapCount = 0;
     uint64_t m_symHeapOffset = 0;
+
+    // 对称窗口 start_ptr 别名段：设备 → 卡内已用字节数。
+    std::mutex m_symAliasLock;
+    std::map<uint64_t, uint64_t> m_symAliasCursors;
 
     std::mutex m_devPtrHostPtrLock;
     // 设备地址到host地址映射表；key = (deviceKey, devPtr)，device 盲地址加设备维度保证多 rank 唯一

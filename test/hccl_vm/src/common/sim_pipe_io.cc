@@ -175,8 +175,8 @@ int PipeSendMsgV(int fd, uint8_t cmd, const struct iovec* iov, uint32_t iovcnt)
     for (uint32_t i = 0; i < iovcnt; ++i) {
         totalLen += iov[i].iov_len;
     }
-    if (totalLen > IPC_MSG_LEN_MAX) {
-        HCCL_VM_ERROR("payload too large: {} > {}", totalLen, IPC_MSG_LEN_MAX);
+    if (totalLen > IPC_MSG_LEN_HARD_MAX) {
+        HCCL_VM_ERROR("payload too large: {} > {}", totalLen, IPC_MSG_LEN_HARD_MAX);
         return -1;
     }
 
@@ -201,7 +201,7 @@ int PipeSendMsgV(int fd, uint8_t cmd, const struct iovec* iov, uint32_t iovcnt)
     return PipeBlockWriteV(fd, all, static_cast<int>(iovcnt) + 1);
 }
 
-int PipeRecvMsg(int fd, uint8_t& outCmd, void* outData, uint32_t maxLen, uint32_t& outLen)
+int PipeRecvMsg(int fd, uint8_t& outCmd, std::vector<uint8_t>& outData, uint32_t& outLen)
 {
     constexpr uint32_t hdrSize = offsetof(PipeMessage, payload);
     PipeMessage hdr{};
@@ -214,8 +214,8 @@ int PipeRecvMsg(int fd, uint8_t& outCmd, void* outData, uint32_t maxLen, uint32_
     outCmd = hdr.cmd;
     outLen = hdr.len;
 
-    if (hdr.len > maxLen) {
-        HCCL_VM_ERROR("payload too large: {} > {}", hdr.len, maxLen);
+    if (hdr.len > IPC_MSG_LEN_HARD_MAX) {
+        HCCL_VM_ERROR("payload too large: {} > {}", hdr.len, IPC_MSG_LEN_HARD_MAX);
         // 丢弃超出部分以保持流同步
         uint8_t tmp[4096];
         uint32_t remaining = hdr.len;
@@ -230,12 +230,17 @@ int PipeRecvMsg(int fd, uint8_t& outCmd, void* outData, uint32_t maxLen, uint32_
         return -1;
     }
 
-    if (hdr.len > 0 && outData != nullptr) {
-        if (PipeBlockRead(fd, outData, hdr.len) != 0) {
-            outCmd = 0;
-            outLen = 0;
-            return -1;
-        }
+    if (hdr.len == 0) {
+        return 0;
+    }
+    // 容器只在消息更长时扩充，收到小消息时不缩小，避免反复申请内存
+    if (outData.size() < hdr.len) {
+        outData.resize(hdr.len);
+    }
+    if (PipeBlockRead(fd, outData.data(), hdr.len) != 0) {
+        outCmd = 0;
+        outLen = 0;
+        return -1;
     }
 
     return 0;

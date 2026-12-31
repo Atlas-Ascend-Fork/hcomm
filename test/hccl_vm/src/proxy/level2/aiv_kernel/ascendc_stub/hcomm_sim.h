@@ -56,8 +56,7 @@ namespace HcommSim {
     // batch 容量校验。真机在 BatchPostSend 里以
     //   preSqCnt > bufferCapacity || wqeBbCount > bufferCapacity - preSqCnt
     // 做 TRAP；这里改成可诊断的失败，并记录首错。
-    // 注意：真机 batchCount_ 按 WQE 条数封顶 128，因此“128 条里含 notify”会得到
-    // 129~256 WQEBB，必然触发容量检查——这正是本次要让它可触发的那条矛盾。
+    // 独立校验实际 WQEBB 占用，便于发现上层拆批时漏算通知槽位的问题。
     __aicore__ inline bool ReserveBatchSlots(UbcBatchHandle& handle, uint32_t need, const char* who)
     {
         const uint32_t capacity = handle.bufferCapacity;

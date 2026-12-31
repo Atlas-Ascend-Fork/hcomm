@@ -221,11 +221,12 @@ namespace TaskGraphGeneratorV3 {
     };
 
     struct AivFlagCellKey {
-        bool isSendRecv{false};
+        // 64 位字段前置，消除 bool 后的对齐空洞；比较字段顺序保持不变。
         uint64_t commHash{0};
         uint64_t scopeIndex{0};
-        DeviceId flagOwnerDevice{INVALID_DEVICE_ID};
         uint64_t commInfoOffset{0};
+        DeviceId flagOwnerDevice{INVALID_DEVICE_ID};
+        bool isSendRecv{false};
 
         bool operator<(const AivFlagCellKey& rhs) const
         {
@@ -239,9 +240,9 @@ namespace TaskGraphGeneratorV3 {
     {
         if (position.isAivSendRecv) {
             // 配对后的 opIter 由两端共享，各 rank 的本地 launchIdx 可以不同。
-            return {true, position.commHash, position.opIter, flagOwnerDevice, commInfoOffset};
+            return {position.commHash, position.opIter, commInfoOffset, flagOwnerDevice, true};
         }
-        return {false, 0, position.launchIdx, flagOwnerDevice, commInfoOffset};
+        return {position.commHash, position.opIter, commInfoOffset, flagOwnerDevice, false};
     }
 
     struct AivBarrierInfo {
@@ -485,7 +486,6 @@ namespace TaskGraphGeneratorV3 {
             const MemSlice& src, const MemSlice& dst, uint8_t dataType, uint8_t reduceOp,
             ProtocolType protocol = ProtocolType::INVALID)
             : TaskNode(TaskType::REDUCE),
-              src_(src),
               srcs_{src},
               dst_(dst),
               dataType_(dataType),
@@ -496,7 +496,6 @@ namespace TaskGraphGeneratorV3 {
             const std::vector<MemSlice>& srcs, const MemSlice& dst, uint8_t dataType, uint8_t reduceOp,
             ProtocolType protocol = ProtocolType::INVALID)
             : TaskNode(TaskType::REDUCE),
-              src_(srcs.empty() ? MemSlice{} : srcs.front()),
               srcs_(srcs),
               dst_(dst),
               dataType_(dataType),
@@ -508,7 +507,14 @@ namespace TaskGraphGeneratorV3 {
         std::string Describe() const override;
         std::string DescribeShort() const override;
 
-        const MemSlice& GetSrc() const { return src_; }
+        const MemSlice& GetSrc() const
+        {
+            if (!srcs_.empty()) {
+                return srcs_.front();
+            }
+            static const MemSlice empty{};
+            return empty;
+        }
         const std::vector<MemSlice>& GetSrcs() const { return srcs_; }
         const MemSlice& GetDst() const { return dst_; }
         uint8_t GetDataType() const { return dataType_; }
@@ -516,7 +522,6 @@ namespace TaskGraphGeneratorV3 {
         ProtocolType GetProtocol() const { return protocol_; }
 
     private:
-        MemSlice src_;
         std::vector<MemSlice> srcs_;
         MemSlice dst_;
         uint8_t dataType_{0};

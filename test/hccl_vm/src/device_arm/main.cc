@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 #include <unistd.h>
 
 #include "aicpu_background_threads.h"
@@ -61,11 +62,12 @@ int main(int argc, char* argv[])
     DeviceSendMsg(PIPE_RSP_READY, nullptr, 0);
 
     uint8_t cmd = 0;
-    static uint8_t payload[IPC_MSG_LEN_MAX] = {0}; // 定长接收缓冲，main 单线程安全
+    static std::vector<uint8_t> payload; // 接收缓冲区，按消息大小扩充，main 单线程安全
+    payload.reserve(IPC_MSG_LEN_MAX);
     uint32_t payloadLen = 0;
 
     while (true) {
-        int rc = DeviceRecvMsg(cmd, payload, sizeof(payload), payloadLen);
+        int rc = DeviceRecvMsg(cmd, payload, payloadLen);
         if (rc != 0) {
             HCCL_VM_ERROR(
                 "[device] DeviceRecvMsg failed (EOF or error, rc={}): device process exiting abnormally without "
@@ -79,28 +81,28 @@ int main(int argc, char* argv[])
                 HCCL_VM_INFO("[device] Received PIPE_CMD_SHUTDOWN, exiting gracefully.");
                 goto done;
             case PIPE_CMD_SET_DEV_ID:
-                sim::HandlePipeCmdSetDevId(payload, payloadLen);
+                sim::HandlePipeCmdSetDevId(payload.data(), payloadLen);
                 break;
             case PIPE_CMD_GET_DEV_PTR:
-                sim::HandlePipeCmdGetDevPtr(payload, payloadLen);
+                sim::HandlePipeCmdGetDevPtr(payload.data(), payloadLen);
                 break;
             case PIPE_CMD_EXEC_KERNEL:
-                sim::HandlePipeCmdExecKernel(payload, payloadLen);
+                sim::HandlePipeCmdExecKernel(payload.data(), payloadLen);
                 break;
             case PIPE_CMD_FREE_DEV_PTR:
-                sim::HandlePipeCmdFreeDevPtr(payload, payloadLen);
+                sim::HandlePipeCmdFreeDevPtr(payload.data(), payloadLen);
                 break;
             case PIPE_CMD_GET_WQE_PTR:
-                sim::HandlePipeCmdGetWqePtr(payload, payloadLen);
+                sim::HandlePipeCmdGetWqePtr(payload.data(), payloadLen);
                 break;
             case PIPE_CMD_FREE_WQE_PTR:
-                sim::HandlePipeCmdFreeWqePtr(payload, payloadLen);
+                sim::HandlePipeCmdFreeWqePtr(payload.data(), payloadLen);
                 break;
             case PIPE_CMD_REGISTER_HAL_HOST:
-                sim::HandlePipeCmdRegisterHalHost(payload, payloadLen);
+                sim::HandlePipeCmdRegisterHalHost(payload.data(), payloadLen);
                 break;
             case PIPE_CMD_UNREGISTER_HAL_HOST:
-                sim::HandlePipeCmdUnregisterHalHost(payload, payloadLen);
+                sim::HandlePipeCmdUnregisterHalHost(payload.data(), payloadLen);
                 break;
             default:
                 HCCL_VM_ERROR("[device] Unknown command: 0x{:02x}", cmd);

@@ -150,14 +150,17 @@ int AssignOpEndSeq(uint32_t id)
     return 0;
 }
 
-int InsertOpDetailAndMem(OpDetailTab& detail, OpMemInfoTab& mem)
+} // namespace sim::operation
+
+int graph::RecordOp(sim::operation::OpDetailTab& detail, sim::operation::OpMemInfoTab& mem)
 {
-    CurrOpDetailId() = ++state.inserts;
+    sim::operation::CurrOpDetailId() = ++state.inserts;
     state.detail = detail;
     state.mem = mem;
     return 0;
 }
 
+namespace sim::operation {
 int UpdateOpMemCclBuffer(uint64_t address, uint64_t size)
 {
     ++state.cclUpdates;

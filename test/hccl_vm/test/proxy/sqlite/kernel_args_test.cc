@@ -118,6 +118,37 @@ TEST_F(KernelArgsTest, PlaceholderDataFollowsParameterSlots)
     EXPECT_EQ(aclrtKernelArgsFinalize(args), ACL_SUCCESS);
 }
 
+TEST_F(KernelArgsTest, UpdatesBetweenPlaceholdersKeepBothPayloadsIntact)
+{
+    size_t handleSize = 0;
+    ASSERT_EQ(aclrtKernelArgsGetHandleMemSize(func, &handleSize), ACL_SUCCESS);
+    auto raw = std::make_unique<uint8_t[]>(handleSize);
+    aclrtArgsHandle args = raw.get();
+    std::array<uint8_t, 24> data{};
+    ASSERT_EQ(aclrtKernelArgsInitByUserMem(func, args, data.data(), data.size()), ACL_SUCCESS);
+    aclrtParamHandle first = nullptr, normal = nullptr, last = nullptr;
+    uint8_t value = 7;
+    ASSERT_EQ(aclrtKernelArgsAppendPlaceHolder(args, &first), ACL_SUCCESS);
+    ASSERT_EQ(aclrtKernelArgsAppend(args, &value, 1, &normal), ACL_SUCCESS);
+    ASSERT_EQ(aclrtKernelArgsAppendPlaceHolder(args, &last), ACL_SUCCESS);
+    void* payload = nullptr;
+    ASSERT_EQ(aclrtKernelArgsGetPlaceHolderBuffer(args, first, 1, &payload), ACL_SUCCESS);
+    ASSERT_EQ(payload, data.data() + 17);
+    *static_cast<uint8_t*>(payload) = 11;
+    ASSERT_EQ(aclrtKernelArgsGetPlaceHolderBuffer(args, last, 1, &payload), ACL_SUCCESS);
+    ASSERT_EQ(payload, data.data() + 18);
+    *static_cast<uint8_t*>(payload) = 12;
+    ASSERT_EQ(aclrtKernelArgsFinalize(args), ACL_SUCCESS);
+    EXPECT_NE(aclrtKernelArgsGetPlaceHolderBuffer(args, last, 1, &payload), ACL_SUCCESS);
+    EXPECT_NE(aclrtKernelArgsParaUpdate(args, first, &value, 0), ACL_SUCCESS);
+    EXPECT_NE(aclrtKernelArgsParaUpdate(args, static_cast<uint8_t*>(normal) + 1, &value, 1), ACL_SUCCESS);
+    value = 9;
+    ASSERT_EQ(aclrtKernelArgsParaUpdate(args, normal, &value, 1), ACL_SUCCESS);
+    EXPECT_EQ(data[8], 9);
+    EXPECT_EQ(data[17], 11);
+    EXPECT_EQ(data[18], 12);
+}
+
 TEST_F(KernelArgsTest, DescriptorLimitAndFinalizePreventFurtherAppend)
 {
     aclrtArgsHandle args = nullptr;

@@ -42,7 +42,8 @@ constexpr uint8_t PIPE_RSP_UNREGISTER_HAL_HOST = 0x88;
 constexpr uint8_t PIPE_RSP_READY = 0xA5;
 
 constexpr uint8_t PIPE_RSP_ERROR = 0xFF;
-constexpr uint32_t IPC_MSG_LEN_MAX = 128 * 1024; // 变长消息 payload 上限（容纳 64KB args）
+constexpr uint32_t IPC_MSG_LEN_MAX = 128 * 1024; // 设备端接收缓冲区的初始容量，消息更大时按需扩充
+constexpr uint32_t IPC_MSG_LEN_HARD_MAX = 1024 * 1024 * 1024; // 单条消息的兜底上限，仅用于防止长度异常
 
 #pragma pack(push, 1)
 

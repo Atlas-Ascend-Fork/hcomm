@@ -124,9 +124,13 @@ protected:
         uint8_t cmd = 0;
         uint32_t len = 0;
         Response response{};
-        EXPECT_EQ(sim::PipeRecvMsg(fds_[0], cmd, &response, sizeof(response), len), 0);
+        std::vector<uint8_t> rspBuf;
+        EXPECT_EQ(sim::PipeRecvMsg(fds_[0], cmd, rspBuf, len), 0);
         EXPECT_EQ(cmd, expectedCmd);
         EXPECT_EQ(len, sizeof(response));
+        if (len == sizeof(response)) {
+            std::memcpy(&response, rspBuf.data(), sizeof(response));
+        }
         return response;
     }
 

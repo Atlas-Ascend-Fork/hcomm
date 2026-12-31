@@ -1889,6 +1889,8 @@ HcclVmResult ClearDbTables()
     (void)sim::runtime::Db::DeleteAll<sim::runtime::CcuChannel>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);
     (void)sim::runtime::Db::DeleteAll<sim::runtime::DeviceStatus>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);
     (void)sim::runtime::Db::DeleteAll<sim::runtime::Task>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);
+    (void)sim::runtime::Db::DeleteAll<sim::runtime::Stream>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);
+    (void)sim::runtime::Db::DeleteAll<sim::runtime::Context>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);
     (void)sim::runtime::Db::DeleteAll<sim::runtime::Runner>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);
     (void)sim::runtime::Db::DeleteAll<sim::runtime::RaSocketPair>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);
     (void)sim::runtime::Db::DeleteAll<sim::runtime::TopoMetaConfig>(HcclSim::Storage::ClearMode::RESET_SEQUENCE);

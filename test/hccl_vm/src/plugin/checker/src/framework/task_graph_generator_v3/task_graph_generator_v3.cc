@@ -40,6 +40,30 @@ namespace TaskGraphGeneratorV3 {
         };
         using SeenLocalRecords = std::map<LocalRecordKey, std::vector<NodeId>>;
         using SeenInterRankRecords = std::map<DeviceId, std::map<DeviceId, std::vector<NodeId>>>;
+        using BuildGraphStageWallNs = std::map<std::string, uint64_t>;
+
+        uint64_t SteadyClockNowNs()
+        {
+            return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                             std::chrono::steady_clock::now().time_since_epoch())
+                                             .count());
+        }
+
+        void AddStageWallNs(BuildGraphStageWallNs& stageWallNs, const char* stage, uint64_t stageStartNs)
+        {
+            stageWallNs[stage] += SteadyClockNowNs() - stageStartNs;
+        }
+
+        void LogGenGraphStageSummary(const BuildGraphStageWallNs& stageWallNs)
+        {
+            std::ostringstream stageText;
+            for (const auto& stageEntry : stageWallNs) {
+                stageText << "\n  " << stageEntry.first << ": wallMs=" << (stageEntry.second / 1000000ULL);
+            }
+            HCCL_VM_INFO(
+                "GenGraph stage summary (steady-clock wall time; parent stages include nested stages):{}",
+                stageText.str());
+        }
 
         std::string NodeIdsToString(const std::vector<TaskNode*>& nodes)
         {
@@ -630,6 +654,7 @@ namespace TaskGraphGeneratorV3 {
         hasRuntimeSync_ = false;
         aivExpandStats_ = AivExpandStats{};
         ccuExpandStats_ = CcuExpandStats{};
+        buildGraphStageWallNs_.clear();
         g_checkerAivUbBufferSize = 0;
         g_checkerAivCommInfoSize = 0;
     }
@@ -637,6 +662,7 @@ namespace TaskGraphGeneratorV3 {
     HcclResult TaskGraphGeneratorV3::GenGraph(
         std::vector<std::unique_ptr<TaskNode>> translatedNodes, AllRankNodeQueues translatedTaskQueues)
     {
+        const uint64_t genGraphStartNs = SteadyClockNowNs();
         Reset();
         HCCL_VM_DEBUG(
             "Start building the CheckerV3 graph from translated nodes, rankCount={}, nodeCount={}",
@@ -648,11 +674,15 @@ namespace TaskGraphGeneratorV3 {
                 translatedNodes.size());
             return HCCL_E_PARA;
         }
+        uint64_t stageStartNs = SteadyClockNowNs();
         nodes_ = std::move(translatedNodes);
         taskQueues_ = std::move(translatedTaskQueues);
         hasAiv_ = false;
         hasCcu_ = false;
         hasRuntimeSync_ = false;
+        AddStageWallNs(buildGraphStageWallNs_, "AdoptTranslatedGraph", stageStartNs);
+
+        stageStartNs = SteadyClockNowNs();
         for (const auto& node : nodes_) {
             if (node == nullptr) {
                 continue;
@@ -668,13 +698,22 @@ namespace TaskGraphGeneratorV3 {
                 hasRuntimeSync_ = true;
             }
         }
+        AddStageWallNs(buildGraphStageWallNs_, "ScanNodeTypes", stageStartNs);
 
+        stageStartNs = SteadyClockNowNs();
         HcclResult ret = CreateMainStartNode();
+        AddStageWallNs(buildGraphStageWallNs_, "CreateMainStartNode", stageStartNs);
         if (ret != HCCL_SUCCESS) {
             return ret;
         }
 
-        return BuildDagEdges();
+        ret = BuildDagEdges();
+        if (ret != HCCL_SUCCESS) {
+            return ret;
+        }
+        buildGraphStageWallNs_["GenGraph"] = SteadyClockNowNs() - genGraphStartNs;
+        LogGenGraphStageSummary(buildGraphStageWallNs_);
+        return HCCL_SUCCESS;
     }
 
     HcclResult TaskGraphGeneratorV3::CreateMainStartNode()
@@ -690,78 +729,92 @@ namespace TaskGraphGeneratorV3 {
 
     HcclResult TaskGraphGeneratorV3::BuildDagEdges()
     {
+        const uint64_t buildDagStartNs = SteadyClockNowNs();
         HCCL_VM_DEBUG(
             "Start building graph edges, rankCount={}, nodeCount={}, mainStartNodeId={}", taskQueues_.size(),
             nodes_.size(), mainStartNodeId_);
 
-        // 子阶段耗时累计（ns）：定位 BuildGraph 内部热点（建边/notify 配对谁是大头），
-        // 纯计时无行为改动。AIV/CCU 展开各自已有独立计时（aivExpandTotalMs/ccuExpandTotalMs），
-        // 此处不重复统计。
-        const auto nowNs = []() {
-            return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                             std::chrono::steady_clock::now().time_since_epoch())
-                                             .count());
-        };
+        // 所有值均为墙钟。一级阶段顺序执行；二级阶段包含在对应一级阶段内，不能重复求和。
         uint64_t perRankEdgesNs = 0;
         uint64_t modelExecNs = 0;
         uint64_t localNotifyNs = 0;
         uint64_t interRankNotifyNs = 0;
+        uint64_t aivExpandNs = 0;
+        uint64_t ccuExpandNs = 0;
 
         HcclResult ret = HCCL_SUCCESS;
-        uint64_t stageStartNs = nowNs();
+        uint64_t stageStartNs = SteadyClockNowNs();
         for (const auto& rankEntry : taskQueues_) {
             ret = GenGraph4Rank(rankEntry.first, rankEntry.second);
             if (ret != HCCL_SUCCESS) {
                 return ret;
             }
         }
-        perRankEdgesNs = nowNs() - stageStartNs;
+        perRankEdgesNs = SteadyClockNowNs() - stageStartNs;
+        buildGraphStageWallNs_["BuildDagEdges.PerRankEdges"] = perRankEdgesNs;
 
         // 流内顺序就绪后先恢复模型启动和 Event，随后再匹配普通 Notify 和展开 CCU。
+        stageStartNs = SteadyClockNowNs();
         if (hasRuntimeSync_) {
-            stageStartNs = nowNs();
             ret = AddRuntimeSyncEdges();
             if (ret != HCCL_SUCCESS) {
                 return ret;
             }
-            modelExecNs = nowNs() - stageStartNs;
         }
+        modelExecNs = SteadyClockNowNs() - stageStartNs;
+        buildGraphStageWallNs_["BuildDagEdges.RuntimeSync"] = modelExecNs;
 
-        stageStartNs = nowNs();
+        stageStartNs = SteadyClockNowNs();
         for (const auto& rankEntry : taskQueues_) {
             ret = AddLocalNotifyEdges(rankEntry.first, rankEntry.second);
             if (ret != HCCL_SUCCESS) {
                 return ret;
             }
         }
-        localNotifyNs = nowNs() - stageStartNs;
+        localNotifyNs = SteadyClockNowNs() - stageStartNs;
+        buildGraphStageWallNs_["BuildDagEdges.LocalNotify"] = localNotifyNs;
 
-        stageStartNs = nowNs();
+        stageStartNs = SteadyClockNowNs();
         ret = AddInterRankNotifyEdges();
         if (ret != HCCL_SUCCESS) {
             return ret;
         }
-        interRankNotifyNs = nowNs() - stageStartNs;
+        interRankNotifyNs = SteadyClockNowNs() - stageStartNs;
+        buildGraphStageWallNs_["BuildDagEdges.InterRankNotify"] = interRankNotifyNs;
 
+        stageStartNs = SteadyClockNowNs();
         if (hasAiv_) {
             ret = ExpandAivSubGraphs();
             if (ret != HCCL_SUCCESS) {
                 return ret;
             }
         }
+        aivExpandNs = SteadyClockNowNs() - stageStartNs;
+        buildGraphStageWallNs_["BuildDagEdges.ExpandAiv"] = aivExpandNs;
 
+        stageStartNs = SteadyClockNowNs();
         if (hasCcu_) {
             ret = ExpandCcuSubGraphs();
             if (ret != HCCL_SUCCESS) {
                 return ret;
             }
         }
+        ccuExpandNs = SteadyClockNowNs() - stageStartNs;
+        buildGraphStageWallNs_["BuildDagEdges.ExpandCcu"] = ccuExpandNs;
+
+        stageStartNs = SteadyClockNowNs();
+        const size_t edgeCount = CountEdges();
+        const uint64_t countEdgesNs = SteadyClockNowNs() - stageStartNs;
+        buildGraphStageWallNs_["BuildDagEdges.CountEdges"] = countEdgesNs;
+        buildGraphStageWallNs_["BuildDagEdges"] = SteadyClockNowNs() - buildDagStartNs;
 
         HCCL_VM_INFO(
             "Finished building graph edges, nodeCount={}, edgeCount={}, mainStartNodeId={}, "
-            "perRankEdgesMs={}, modelExecMs={}, localNotifyMs={}, interRankNotifyMs={}",
-            nodes_.size(), CountEdges(), mainStartNodeId_, perRankEdgesNs / 1000000ULL, modelExecNs / 1000000ULL,
-            localNotifyNs / 1000000ULL, interRankNotifyNs / 1000000ULL);
+            "perRankEdgesMs={}, modelExecMs={}, localNotifyMs={}, interRankNotifyMs={}, "
+            "aivExpandMs={}, ccuExpandMs={}, countEdgesMs={}, buildDagEdgesMs={}",
+            nodes_.size(), edgeCount, mainStartNodeId_, perRankEdgesNs / 1000000ULL, modelExecNs / 1000000ULL,
+            localNotifyNs / 1000000ULL, interRankNotifyNs / 1000000ULL, aivExpandNs / 1000000ULL,
+            ccuExpandNs / 1000000ULL, countEdgesNs / 1000000ULL, buildGraphStageWallNs_["BuildDagEdges"] / 1000000ULL);
         return HCCL_SUCCESS;
     }
 
@@ -821,6 +874,10 @@ namespace TaskGraphGeneratorV3 {
         stats.cpGmGeneratedNodeCount = result.cpGmGeneratedNodeCount;
         stats.cpGmInactiveNodeCount = result.cpGmInactiveNodeCount;
         stats.totalExpandNs = result.expandNs;
+        stats.loadSnapshotWallNs = result.loadSnapshotWallNs;
+        for (const auto& stageEntry : result.stageSummaries) {
+            stats.stageWallNs[stageEntry.first] = stageEntry.second.wallNs;
+        }
         aivExpandStats_ = stats;
         HCCL_VM_INFO(
             "Finished expanding AIV Graph nodes:\n"
@@ -830,15 +887,16 @@ namespace TaskGraphGeneratorV3 {
             "  merge: cpGmLoopMergeCount={}, cpGmMergedIterationCount={}, cpGmMergedOriginalNodeCount={}\n"
             "  nodes: cpGmGeneratedNodeCount={}, cpGmInactiveNodeCount={}\n"
             "  buf: ubBufferSize={}, aivCommInfoSize={}\n"
-            "  time: expandTotalMs={}, flagMatchMs={}",
+            "  time: expandTotalMs={}, loadSnapshotWallMs={}, flagMatchMs={}",
             stats.graphCount, stats.internalNodeCount, stats.setWaitEdgeCount, stats.pipeBarrierMergeCount,
             stats.syncAllMergeCount, stats.sendRecvEdgeCount, stats.taskJsonTotalTaskCount,
             stats.dagNodeCountBeforeCpGmMerge, stats.dagNodeCountAfterCpGmMerge, stats.cpGmLoopMergeCount,
             stats.cpGmMergedIterationCount, stats.cpGmMergedOriginalNodeCount, stats.cpGmGeneratedNodeCount,
             stats.cpGmInactiveNodeCount, g_checkerAivUbBufferSize, g_checkerAivCommInfoSize,
-            stats.totalExpandNs / 1000000ULL, result.flagMatchNs / 1000000ULL);
+            stats.totalExpandNs / 1000000ULL, result.loadSnapshotWallNs / 1000000ULL, result.flagMatchNs / 1000000ULL);
 
-        // 分阶段汇总：跨图累计耗时 + 各阶段峰值内存（VmHWM 最大值），用于定位耗时/内存热点阶段。
+        // 分阶段汇总：跨图累计成本 + 墙钟 + 各阶段峰值内存（VmHWM 最大值）。
+        // 串行阶段 costMs 与 wallMs 相同；含并行 Prepare 的阶段 wallMs 对重叠区间只计一次。
         // 逐图逐阶段的明细（含任务类型计数）在 DEBUG 级 "AIV expand stage finished" 日志里。
         if (!result.stageSummaries.empty()) {
             std::ostringstream stageText;
@@ -849,6 +907,7 @@ namespace TaskGraphGeneratorV3 {
                 }
                 firstStage = false;
                 stageText << "  " << stageEntry.first << ": costMs=" << (stageEntry.second.totalNs / 1000000ULL)
+                          << ", wallMs=" << (stageEntry.second.wallNs / 1000000ULL)
                           << ", peakHwmKb=" << stageEntry.second.peakHwmKb;
             }
             HCCL_VM_INFO(
@@ -942,8 +1001,12 @@ namespace TaskGraphGeneratorV3 {
         size_t taskNodeCount = 0;
         size_t startEdgeCount = 0;
         size_t streamOrderEdgeCount = 0;
+        uint64_t stageStartNs = SteadyClockNowNs();
         const std::set<StreamId> mainStreamIds = GetMainStreamIds(nodes_, deviceId, rankTaskQueues);
+        AddStageWallNs(buildGraphStageWallNs_, "BuildDagEdges.PerRankEdges.FindMainStreams", stageStartNs);
+
         // Connect operator and model trigger streams at their first task to preserve stream order.
+        stageStartNs = SteadyClockNowNs();
         for (const StreamId mainStreamId : mainStreamIds) {
             if (mainStreamId >= rankTaskQueues.size() || rankTaskQueues[mainStreamId].empty()) {
                 continue;
@@ -954,7 +1017,9 @@ namespace TaskGraphGeneratorV3 {
             }
             ++startEdgeCount;
         }
+        AddStageWallNs(buildGraphStageWallNs_, "BuildDagEdges.PerRankEdges.MainStartEdges", stageStartNs);
 
+        stageStartNs = SteadyClockNowNs();
         for (size_t streamIndex = 0; streamIndex < rankTaskQueues.size(); ++streamIndex) {
             const auto& stream = rankTaskQueues[streamIndex];
             if (!stream.empty()) {
@@ -996,6 +1061,7 @@ namespace TaskGraphGeneratorV3 {
                 ++streamOrderEdgeCount;
             }
         }
+        AddStageWallNs(buildGraphStageWallNs_, "BuildDagEdges.PerRankEdges.StreamEdges", stageStartNs);
         HCCL_VM_DEBUG(
             "Built per-rank skeleton edges, rankId={}, nonEmptyStreamCount={}, taskNodeCount={}, "
             "startEdgeCount={}, streamOrderEdgeCount={}",
@@ -1011,6 +1077,7 @@ namespace TaskGraphGeneratorV3 {
         size_t matchedEdgeCount = 0;
 
         // 预排每条流的 nodeId → 队列内下标 哈希，供 PushNextNode 做 O(1) 邻接推进。
+        uint64_t stageStartNs = SteadyClockNowNs();
         StreamPosIndex posInStream(rankTaskQueues.size());
         for (size_t streamIndex = 0; streamIndex < rankTaskQueues.size(); ++streamIndex) {
             posInStream[streamIndex].reserve(rankTaskQueues[streamIndex].size());
@@ -1019,8 +1086,13 @@ namespace TaskGraphGeneratorV3 {
                 posInStream[streamIndex].emplace(rankTaskQueues[streamIndex][pos], pos);
             }
         }
+        AddStageWallNs(buildGraphStageWallNs_, "BuildDagEdges.LocalNotify.BuildStreamIndex", stageStartNs);
 
+        stageStartNs = SteadyClockNowNs();
         const std::set<StreamId> mainStreamIds = GetMainStreamIds(nodes_, deviceId, rankTaskQueues);
+        AddStageWallNs(buildGraphStageWallNs_, "BuildDagEdges.LocalNotify.FindMainStreams", stageStartNs);
+
+        stageStartNs = SteadyClockNowNs();
         for (const StreamId mainStreamId : mainStreamIds) {
             if (mainStreamId < rankTaskQueues.size() && !rankTaskQueues[mainStreamId].empty()) {
                 rankNodeQue.push_back(rankTaskQueues[mainStreamId].front());
@@ -1032,7 +1104,9 @@ namespace TaskGraphGeneratorV3 {
                 rankNodeQue.push_back(rankTaskQueues[streamIndex].front());
             }
         }
+        AddStageWallNs(buildGraphStageWallNs_, "BuildDagEdges.LocalNotify.SeedQueue", stageStartNs);
 
+        stageStartNs = SteadyClockNowNs();
         while (!rankNodeQue.empty()) {
             if (unmatchedCnt >= rankNodeQue.size()) {
                 const TaskNode* node = GetNode(rankNodeQue.front());
@@ -1110,7 +1184,9 @@ namespace TaskGraphGeneratorV3 {
             }
             unmatchedCnt = 0;
         }
+        AddStageWallNs(buildGraphStageWallNs_, "BuildDagEdges.LocalNotify.MatchAndTraverse", stageStartNs);
 
+        stageStartNs = SteadyClockNowNs();
         for (const auto& bucket : seenLocalRecords) {
             if (bucket.second.empty()) {
                 continue;
@@ -1123,6 +1199,7 @@ namespace TaskGraphGeneratorV3 {
                 node == nullptr ? "node=null" : node->Describe(), bucket.second.size());
             return HCCL_E_INTERNAL;
         }
+        AddStageWallNs(buildGraphStageWallNs_, "BuildDagEdges.LocalNotify.CheckUnconsumed", stageStartNs);
 
         HCCL_VM_DEBUG(
             "Finished matching local Record/Wait edges on one rank, rankId={}, "
@@ -1133,6 +1210,7 @@ namespace TaskGraphGeneratorV3 {
 
     HcclResult TaskGraphGeneratorV3::AddInterRankNotifyEdges()
     {
+        uint64_t stageStartNs = SteadyClockNowNs();
         SeenInterRankRecords seenInterRankRecords;
         std::deque<NodeId> graphNodeQue;
         std::vector<uint8_t> execFlags(nodes_.size(), 0);
@@ -1144,7 +1222,9 @@ namespace TaskGraphGeneratorV3 {
         if (ret != HCCL_SUCCESS) {
             return ret;
         }
+        AddStageWallNs(buildGraphStageWallNs_, "BuildDagEdges.InterRankNotify.Init", stageStartNs);
 
+        stageStartNs = SteadyClockNowNs();
         while (!graphNodeQue.empty()) {
             if (unmatchedCnt >= graphNodeQue.size()) {
                 const TaskNode* node = GetNode(graphNodeQue.front());
@@ -1224,7 +1304,9 @@ namespace TaskGraphGeneratorV3 {
             }
             unmatchedCnt = 0;
         }
+        AddStageWallNs(buildGraphStageWallNs_, "BuildDagEdges.InterRankNotify.MatchAndTraverse", stageStartNs);
 
+        stageStartNs = SteadyClockNowNs();
         for (const auto& rankEntry : seenInterRankRecords) {
             for (const auto& peerEntry : rankEntry.second) {
                 if (!peerEntry.second.empty()) {
@@ -1241,6 +1323,7 @@ namespace TaskGraphGeneratorV3 {
                 }
             }
         }
+        AddStageWallNs(buildGraphStageWallNs_, "BuildDagEdges.InterRankNotify.CheckUnconsumed", stageStartNs);
 
         HCCL_VM_DEBUG(
             "Finished matching cross-rank Record/Wait edges, "
@@ -1257,6 +1340,7 @@ namespace TaskGraphGeneratorV3 {
             NodeId wait{INVALID_NODE_ID};
         };
         // 每次模型重放只配对一次启动任务。结束同步交给普通 Notify 建边。
+        uint64_t stageStartNs = SteadyClockNowNs();
         std::map<decltype(std::declval<TaskModelExec>().Key()), Pair> models;
         std::map<decltype(std::declval<TaskEvent>().Key()), Pair> events;
         for (const auto& node : nodes_) {
@@ -1286,7 +1370,9 @@ namespace TaskGraphGeneratorV3 {
             }
             *slot = node->GetNodeId();
         }
+        AddStageWallNs(buildGraphStageWallNs_, "BuildDagEdges.RuntimeSync.CollectPairs", stageStartNs);
 
+        stageStartNs = SteadyClockNowNs();
         for (const auto& [key, pair] : models) {
             if (pair.post == INVALID_NODE_ID || pair.wait == INVALID_NODE_ID) {
                 HCCL_VM_ERROR(
@@ -1306,8 +1392,11 @@ namespace TaskGraphGeneratorV3 {
             }
             CHK_RET(AddEdge(pair.post, pair.wait));
         }
+        AddStageWallNs(buildGraphStageWallNs_, "BuildDagEdges.RuntimeSync.ConnectModels", stageStartNs);
         size_t eventEdges = 0;
         size_t crossStreamEventEdges = 0;
+
+        stageStartNs = SteadyClockNowNs();
         for (const auto& [key, pair] : events) {
             // Record 可以单独供 Host 查询，Wait 必须有同代次的 Record。
             if (pair.post == INVALID_NODE_ID) {
@@ -1324,6 +1413,7 @@ namespace TaskGraphGeneratorV3 {
                 }
             }
         }
+        AddStageWallNs(buildGraphStageWallNs_, "BuildDagEdges.RuntimeSync.ConnectEvents", stageStartNs);
         HCCL_VM_INFO(
             "Connected runtime sync pairs, models={}, events={}, eventEdges={}, crossStreamEventEdges={}",
             models.size(), events.size(), eventEdges, crossStreamEventEdges);

@@ -468,6 +468,24 @@ bool ShouldDeferEventToExplicitModel(uint64_t stream)
     return id && !ModelsById().at(id)->IsAclGraph();
 }
 
+// 仅标记正在捕获的 ACLGraph 算子，按原流程分配 opIter。登记和 CaptureEnd 互斥。
+int RecordOp(sim::operation::OpDetailTab& detail, sim::operation::OpMemInfoTab& mem)
+{
+    std::unique_lock<std::mutex> lock(modelMutex);
+    const auto id = FindAclGraphCaptureId(detail.streamId);
+    if (!id) {
+        lock.unlock();
+        return sim::operation::InsertOpDetailAndMem(detail, mem);
+    }
+    detail.captureOnly = 1;
+    if (sim::operation::InsertOpDetailAndMem(detail, mem) != 0) {
+        return -1;
+    }
+    ModelsById().at(id)->capturedOpIds.push_back(detail.id);
+    HCCL_VM_INFO("ACLGraph captured opDetailId={} model_id={}", detail.id, id);
+    return 0;
+}
+
 // 按下发顺序保存闭包、通信域和可选算子身份。间接拷贝额外标记回放时需要 Host 读槽。
 bool AddTaskToModel(
     uint64_t stream, std::function<bool()> launch, sim::operation::OpBinding binding, bool readsDeviceSlots)
@@ -551,17 +569,35 @@ static bool ReplayActions(uint64_t id, const Model& model, uint64_t trigger)
     ReplayScope scope;
     ReplayContext ctx{trigger, model.rounds + 1, {}, {}};
     ctx.events.resize(model.eventSlotCount);
+    // 首轮按模型清除标记，即使没有生成动作或回放中途失败，也要校验已录制的算子。
+    if (ctx.round == 1 && sim::operation::ActivateCapturedOps(model.capturedOpIds) != 0) {
+        return false;
+    }
     const bool useTriggerStreamSync = model.UsesTriggerStreamSync(trigger);
     if (useTriggerStreamSync
         && sim::operation::InsertModelExecStart(sim::runtime::GetCurrDeviceId(), trigger, id, model.executionStream)
                != 0) {
         return false;
     }
+    bool launched = true;
     for (const auto& action : model.actions) {
         if (!LaunchAction(action, ctx)) {
             HCCL_VM_ERROR("Graph launch failed, stream={}, originalOp={}", action.stream, action.op.opDetailId);
-            return false;
+            launched = false;
+            break;
         }
+    }
+    // 后续轮次仍按首次动作克隆。无动作或因中途失败未到达的算子也需留下缺任务记录。
+    if (ctx.round > 1) {
+        for (auto originalId : model.capturedOpIds) {
+            sim::operation::OpContextSnapshot unused{};
+            if (!ctx.replayOpByOriginalId.count(originalId) && !CloneOp(originalId, unused)) {
+                return false;
+            }
+        }
+    }
+    if (!launched) {
+        return false;
     }
     if (useTriggerStreamSync) {
         sim::runtime::g_cur_comm_key = 0;

@@ -261,6 +261,35 @@ void* DeviceMemoryManager::AllocSymHeapVirMem(size_t size)
     return reinterpret_cast<void*>(virAddr);
 }
 
+// 对称窗口 start_ptr 别名段：bit60 起，低于 bit62 的 UB 堆，且不与 rank 窗口、GLOBAL 对称段重叠。
+static constexpr uint64_t kSymAliasBase = 1ULL << 60;
+static constexpr uint64_t kSymAliasStride = 1ULL << 49;
+
+void* DeviceMemoryManager::AllocSymAliasVirMem(uint64_t deviceId, size_t size)
+{
+    const uint64_t alignedSize = (static_cast<uint64_t>(size) + 7ULL) & ~7ULL;
+    const uint64_t maxDevices = (kSymHeapGlobalBase - kSymAliasBase) / kSymAliasStride;
+    if (alignedSize == 0 || deviceId >= maxDevices) {
+        HCCL_VM_ERROR("alloc sym alias vir mem failed: dev:{:d} invalid size {:d} or device id", deviceId, size);
+        return nullptr;
+    }
+
+    std::lock_guard<std::mutex> lock(m_symAliasLock);
+    uint64_t& cursor = m_symAliasCursors[deviceId];
+    if (cursor > kSymAliasStride || alignedSize > kSymAliasStride - cursor) {
+        HCCL_VM_ERROR(
+            "alloc sym alias vir mem FAILED: dev:{:d} req:{:#x} exceeds alias segment {:#x} (used {:#x})", deviceId,
+            alignedSize, kSymAliasStride, cursor);
+        return nullptr;
+    }
+    const uint64_t va = kSymAliasBase + deviceId * kSymAliasStride + cursor;
+    cursor += alignedSize;
+    HCCL_VM_DEBUG(
+        "dev:{:d} alloc sym alias vir mem:{:#x} size:{} (alias used {:#x}/{:#x})", deviceId, va, alignedSize, cursor,
+        kSymAliasStride);
+    return reinterpret_cast<void*>(va);
+}
+
 // 分配物理内存：大块（仅校验模式开）引流到复用区，否则按名独立分配
 void* DeviceMemoryManager::AllocPhyMem(const char* name, uint64_t deviceId, size_t size)
 {

@@ -18,6 +18,7 @@
 
 #include "operation_data/operation_data_ops.h"
 #include "sim_log.h"
+#include "stage_timer.h"
 #include "task_graph_generator_v3/task_graph_single_task_check_v3.h"
 #include "task_graph_generator_v3/task_graph_sync_conflict_v3.h"
 #include "task_graph_generator_v3/task_meta_translator_v3.h"
@@ -31,6 +32,15 @@ namespace BigGraphCheckV3 {
         using V3Node = TaskGraphGeneratorV3::TaskNode;
         using V3NodeId = TaskGraphGeneratorV3::NodeId;
         using V3RankNodeQueues = TaskGraphGeneratorV3::RankNodeQueues;
+
+        StageTimer MakeBigGraphStageTimer(const char* stage, const char* parent)
+        {
+            StageTimerOptions options;
+            options.logPrefix = "Big graph stage finished";
+            options.defaultStatus = "failed";
+            options.parent = parent;
+            return StageTimer(stage, options);
+        }
 
         HcclResult DecodeOpDetails(const sim::operation::OpDetailTab& detailTab, OpDetails& details)
         {
@@ -429,23 +439,36 @@ namespace BigGraphCheckV3 {
             return HCCL_E_PARA;
         }
 
-        HcclResult ret = TaskGraphGeneratorV3::CheckSlaveTaskQueue(translatedNodes_, translatedTaskQueues_);
-        if (ret != HCCL_SUCCESS) {
-            return ret;
+        HcclResult ret = HCCL_SUCCESS;
+        {
+            auto stageTimer = MakeBigGraphStageTimer("CheckSlaveTaskQueue", "GenerateBigGraph");
+            ret = TaskGraphGeneratorV3::CheckSlaveTaskQueue(translatedNodes_, translatedTaskQueues_);
+            if (ret != HCCL_SUCCESS) {
+                return ret;
+            }
+            stageTimer.SetStatus("success");
         }
 
         auto graph = std::make_unique<V3Graph>();
-        graph->SetStorageManager(&storage_);
-        ret = graph->GenGraph(std::move(translatedNodes_), std::move(translatedTaskQueues_));
-        if (ret != HCCL_SUCCESS) {
-            return ret;
+        {
+            auto stageTimer = MakeBigGraphStageTimer("BuildGraph", "GenerateBigGraph");
+            graph->SetStorageManager(&storage_);
+            ret = graph->GenGraph(std::move(translatedNodes_), std::move(translatedTaskQueues_));
+            if (ret != HCCL_SUCCESS) {
+                return ret;
+            }
+            stageTimer.SetStatus("success");
         }
-        ret = graph->CompactSyncNodes();
-        if (ret != HCCL_SUCCESS) {
-            HCCL_VM_ERROR(
-                "{} Failed to compact big-graph sync-stream nodes, ret={}",
-                MakeErrorCodeText(ErrorCode::GRAPH_STRUCTURE_INVALID), static_cast<uint32_t>(ret));
-            return ret;
+        {
+            auto stageTimer = MakeBigGraphStageTimer("CompactSyncNodes", "GenerateBigGraph");
+            ret = graph->CompactSyncNodes();
+            if (ret != HCCL_SUCCESS) {
+                HCCL_VM_ERROR(
+                    "{} Failed to compact big-graph sync-stream nodes, ret={}",
+                    MakeErrorCodeText(ErrorCode::GRAPH_STRUCTURE_INVALID), static_cast<uint32_t>(ret));
+                return ret;
+            }
+            stageTimer.SetStatus("success");
         }
         graph_ = std::move(graph);
         HCCL_VM_INFO(
@@ -466,7 +489,8 @@ namespace BigGraphCheckV3 {
         }
 
         TaskGraphGeneratorV3::SyncConflictCheckStats stats;
-        const HcclResult ret = TaskGraphGeneratorV3::CheckSyncResourceConflict(graph_->GetMainStartNode(), &stats);
+        const HcclResult ret
+            = TaskGraphGeneratorV3::CheckSyncResourceConflict(graph_->GetMainStartNode(), &stats, "SyncCheck");
         HCCL_VM_INFO(
             "Big graph sync-conflict check finished, status={}, originalNodeCount={}, copiedNodeCount={}, "
             "copiedEdgeCount={}, resourceBucketCount={}, pairCount={}, checkedBucketCount={}, conflictCount={}",

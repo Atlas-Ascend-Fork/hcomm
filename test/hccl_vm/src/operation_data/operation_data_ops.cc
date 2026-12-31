@@ -306,6 +306,22 @@ int InsertOpMem(OpMemInfoTab& rec)
     return 0;
 }
 
+int ActivateCapturedOps(const std::vector<uint32_t>& opDetailIds)
+{
+    if (opDetailIds.empty()) {
+        return 0;
+    }
+    using namespace HcclSim::Storage;
+    auto updated = Update<OpDetailTab>(
+        And(In(&OpDetailTab::id, opDetailIds), Eq(&OpDetailTab::captureOnly, 1U)), Set(&OpDetailTab::captureOnly, 0U));
+    if (!updated.ok() || updated.affectedRows != opDetailIds.size()) {
+        HCCL_VM_ERROR(
+            "Failed to activate captured operators, expected={}, updated={}", opDetailIds.size(), updated.affectedRows);
+        return -1;
+    }
+    return 0;
+}
+
 // 同一事务内原子写入 OpDetail 与 OpMem（多表流程；CONFLICT 时按引擎契约整个事务重建重试）。
 // @param detail 待写入的 opDetail 记录；@param mem 待写入的 opMemInfo 记录。
 // @return 0 成功；非 0 失败（重试耗尽或底层错误）。
@@ -596,7 +612,8 @@ int QueryCompositeOpDetailBySyncIter(uint32_t syncIter, std::map<uint32_t, std::
     detail.clear();
 
     // 1. 取本 sync 周期的全部算子明细（迁移前无排序，按查询返回顺序消费）。
-    auto details = HcclSim::Storage::Select<OpDetailTab>(HcclSim::Storage::Eq(&OpDetailTab::syncIter, syncIter));
+    auto details = HcclSim::Storage::Select<OpDetailTab>(HcclSim::Storage::And(
+        HcclSim::Storage::Eq(&OpDetailTab::syncIter, syncIter), HcclSim::Storage::Eq(&OpDetailTab::captureOnly, 0U)));
     if (!details.ok()) {
         HCCL_VM_ERROR("Query opDetails failed for syncIter: {}", syncIter);
         return -1;
@@ -659,7 +676,7 @@ int QueryOpExecutionIndexEntries(std::vector<OpExecutionIndexEntry>& out)
 {
     // 收发配对需要定长 opDetail 头和两端 rank。变长 opExtInfo 仍按算子读取。
     auto rows = HcclSim::Storage::Select<OpDetailTab>(
-        HcclSim::Storage::All<OpDetailTab>(),
+        HcclSim::Storage::Eq(&OpDetailTab::captureOnly, 0U),
         HcclSim::Storage::OrderBy(&OpDetailTab::id, HcclSim::Storage::SortDirection::ASC),
         HcclSim::Storage::Fields(
             &OpDetailTab::id, &OpDetailTab::deviceId, &OpDetailTab::rankId, &OpDetailTab::commId, &OpDetailTab::opIter,
@@ -885,8 +902,8 @@ int QueryCompositeOpDetailByOpIter(
     for (const auto& comm : *commMembers.value) {
         auto opDetail = HcclSim::Storage::SelectOne<OpDetailTab>(
             HcclSim::Storage::And(
-                HcclSim::Storage::Eq(&OpDetailTab::commId, comm.id),
-                HcclSim::Storage::Eq(&OpDetailTab::opIter, opIter)),
+                HcclSim::Storage::Eq(&OpDetailTab::commId, comm.id), HcclSim::Storage::Eq(&OpDetailTab::opIter, opIter),
+                HcclSim::Storage::Eq(&OpDetailTab::captureOnly, 0U)),
             HcclSim::Storage::OrderBy(&OpDetailTab::id, HcclSim::Storage::SortDirection::ASC));
         if (!opDetail.ok() || !opDetail.value.has_value()) {
             HCCL_VM_ERROR("Query opDetails failed, commId={}, opIter={}", comm.id, opIter);
@@ -1266,7 +1283,8 @@ int InsertOpTask(OpTaskTab& rec, bool isDevice, OpBinding binding)
             HcclSim::Storage::And(
                 HcclSim::Storage::Eq(&OpDetailTab::deviceId, rec.deviceId),
                 HcclSim::Storage::Eq(&OpDetailTab::pid, rec.pid),
-                HcclSim::Storage::Eq(&OpDetailTab::streamId, rec.streamId)),
+                HcclSim::Storage::Eq(&OpDetailTab::streamId, rec.streamId),
+                HcclSim::Storage::Eq(&OpDetailTab::captureOnly, 0U)),
             HcclSim::Storage::Fields(&OpDetailTab::id, &OpDetailTab::endSeq),
             HcclSim::Storage::OrderBy(&OpDetailTab::endSeq, HcclSim::Storage::SortDirection::DESC),
             HcclSim::Storage::OrderBy(&OpDetailTab::id, HcclSim::Storage::SortDirection::DESC));
@@ -1327,6 +1345,7 @@ int InsertOpTask(OpTaskTab& rec, bool isDevice, OpBinding binding)
                 auto match = HcclSim::Storage::SelectOne<OpDetailTab>(
                     HcclSim::Storage::And(
                         HcclSim::Storage::Eq(&OpDetailTab::commId, blobCommId),
+                        HcclSim::Storage::Eq(&OpDetailTab::captureOnly, 0U),
                         HcclSim::Storage::Eq(&OpDetailTab::deviceId, rec.deviceId)),
                     HcclSim::Storage::Fields(&OpDetailTab::id),
                     HcclSim::Storage::OrderBy(&OpDetailTab::id, HcclSim::Storage::SortDirection::DESC));

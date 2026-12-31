@@ -710,14 +710,14 @@ int DeviceSendMsg(uint8_t cmd, const void* data, uint32_t dataLen)
     return sim::PipeSendMsg(g_d2hWriteFd, cmd, data, dataLen);
 }
 
-int DeviceRecvMsg(uint8_t& outCmd, void* outData, uint32_t maxLen, uint32_t& outLen)
+int DeviceRecvMsg(uint8_t& outCmd, std::vector<uint8_t>& outData, uint32_t& outLen)
 {
     if (g_h2dReadFd < 0) {
         HCCL_VM_ERROR("pipe h2d read fd not initialized.");
         return -1;
     }
 
-    return sim::PipeRecvMsg(g_h2dReadFd, outCmd, outData, maxLen, outLen);
+    return sim::PipeRecvMsg(g_h2dReadFd, outCmd, outData, outLen);
 }
 
 static thread_local uint32_t g_lastQuerySqId = 0;

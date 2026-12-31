@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <chrono>
 #include <cstdint>
 #include <set>
 #include <cstdlib>
@@ -130,10 +131,10 @@ protected:
         runnerdb_test::CleanUpDatabases(kRunnerDb, kOpDataDb);
     }
 
-    void ExpectNoTasks()
+    void ExpectNoTasks(bool pendingOnly = false)
     {
         std::vector<sim::operation::OpTaskTab> tasks;
-        ASSERT_EQ(sim::operation::QueryAllOpTasks(tasks, false), 0);
+        ASSERT_EQ(sim::operation::QueryAllOpTasks(tasks, pendingOnly), 0);
         EXPECT_TRUE(tasks.empty());
     }
 };
@@ -162,6 +163,180 @@ void DrainRunner()
         ASSERT_EQ(sim::operation::QueryAllOpTasks(pending, true), 0);
         ASSERT_LT(pending.size(), lastCount) << "no stream made progress";
     }
+}
+
+TEST_F(GraphCaptureEventTest, Bf16EqualInputCastPreservesSignAndNaN)
+{
+    aclrtStream stream{};
+    ASSERT_EQ(aclrtCreateStream(&stream), ACL_SUCCESS);
+    void* memory{};
+    ASSERT_EQ(aclrtMalloc(&memory, 4096, ACL_MEM_MALLOC_NORMAL_ONLY), ACL_SUCCESS);
+    const auto base = reinterpret_cast<uintptr_t>(memory);
+    uint16_t input[]{0x8000, 0x3f80, 0x7fc1};
+    ASSERT_EQ(aclrtMemcpy(memory, sizeof(input), input, sizeof(input), ACL_MEMCPY_HOST_TO_DEVICE), ACL_SUCCESS);
+    uint64_t args[9]{base, base + 16, 0, 0, 0, 3, 1};
+    aclrtPlaceHolderInfo ph{24, 40};
+    const auto cast = sim::IdentifyComputeCopy("Cast_b2717900ea7de2d41ea9c63d23aa269b_high_performance_0", 0);
+    ASSERT_EQ(sim::ComputeCopyLaunch(cast, 0, 1, stream, args, sizeof(args), &ph, 1), ACL_SUCCESS);
+    uint32_t output[3]{};
+    auto src = reinterpret_cast<void*>(args[1]);
+    ASSERT_EQ(aclrtMemcpy(output, sizeof(output), src, sizeof(output), ACL_MEMCPY_DEVICE_TO_HOST), ACL_SUCCESS);
+    EXPECT_EQ(output[0], 0x80000000U);
+    EXPECT_EQ(output[1], 0x3f800000U);
+    EXPECT_EQ(output[2], 0x7fc10000U);
+    args[1] = base + 4;
+    EXPECT_NE(sim::ComputeCopyLaunch(cast, 0, 1, stream, args, sizeof(args), &ph, 1), ACL_SUCCESS);
+    ASSERT_EQ(aclrtFree(memory), ACL_SUCCESS);
+    ASSERT_EQ(aclrtDestroyStream(stream), ACL_SUCCESS);
+}
+
+TEST_F(GraphCaptureEventTest, TensorEqualComparesMappedSlicesAndWritesOneByte)
+{
+    aclrtStream stream{};
+    ASSERT_EQ(aclrtCreateStream(&stream), ACL_SUCCESS);
+    void* memory{};
+    ASSERT_EQ(aclrtMalloc(&memory, 4096, ACL_MEM_MALLOC_NORMAL_ONLY), ACL_SUCCESS);
+    const auto base = reinterpret_cast<uintptr_t>(memory);
+    uint64_t args[18]{base + 8, base + 12, base + 16, 0, 0, 0, 2, 2, 1, 0, 0, 0, 0, 0, 0, 121};
+    aclrtPlaceHolderInfo ph{32, 48};
+    const auto fp16
+        = sim::IdentifyComputeCopy("TensorEqual_493c5303765d8d03bed3dd3e01206ee8_high_performance_121_mix_aiv", 121);
+    const auto bf16
+        = sim::IdentifyComputeCopy("TensorEqual_b59ec32576b93bdcc97e3adbf0e0da26_high_performance_121_mix_aiv", 121);
+    const auto i16
+        = sim::IdentifyComputeCopy("TensorEqual_95a3fbd1c6616ab9d71522b00f8e6c8b_high_performance_121_mix_aiv", 121);
+    auto launch = [&](sim::ComputeCopyType type) {
+        return sim::ComputeCopyLaunch(type, args[15], 1, stream, args, sizeof(args), &ph, 1);
+    };
+    uint16_t data[]{0, 0, 0, 0, 0, 0x3c00, 0x8000, 0x3c00, 0xa555};
+    auto check = [&](sim::ComputeCopyType type, uint8_t expected) {
+        ASSERT_EQ(aclrtMemcpy(memory, sizeof(data), data, sizeof(data), ACL_MEMCPY_HOST_TO_DEVICE), ACL_SUCCESS);
+        ASSERT_EQ(launch(type), ACL_SUCCESS);
+        uint8_t output[2]{};
+        ASSERT_EQ(
+            aclrtMemcpy(output, 2, reinterpret_cast<void*>(base + 16), 2, ACL_MEMCPY_DEVICE_TO_HOST), ACL_SUCCESS);
+        EXPECT_EQ(output[0], expected);
+        EXPECT_EQ(output[1], 0xa5);
+    };
+    check(fp16, 1); // +0 == -0
+    check(i16, 0);  // 同样的位模式按整数比较
+    data[7] = 0x3c01;
+    check(fp16, 0);
+    args[1] = args[0];
+    data[5] = 0x7e00;
+    check(fp16, 0); // 同一地址的 NaN 也不相等
+    data[5] = 0x7fc0;
+    check(bf16, 0);
+    args[15] = 111;
+    check(fp16, 0);
+    args[15] = 101;
+    check(fp16, 1);
+
+    args[15] = 121;
+    EXPECT_NE(sim::ComputeCopyLaunch(fp16, 121, 1, head, args, sizeof(args), &ph, 1), ACL_SUCCESS);
+    EXPECT_NE(sim::ComputeCopyLaunch(fp16, 121, 1, stream, args, 64, &ph, 1), ACL_SUCCESS);
+    ph.dataOffset = 40;
+    EXPECT_NE(launch(fp16), ACL_SUCCESS);
+    ph.dataOffset = 48;
+    args[6] = UINT64_MAX;
+    EXPECT_NE(launch(fp16), ACL_SUCCESS);
+    args[6] = 2;
+    args[0] = base + 4094;
+    EXPECT_NE(launch(fp16), ACL_SUCCESS);
+    ASSERT_EQ(aclrtFree(memory), ACL_SUCCESS);
+    ASSERT_EQ(aclrtDestroyStream(stream), ACL_SUCCESS);
+}
+
+TEST_F(GraphCaptureEventTest, DynamicSplitVReplaysFourOutputsWithoutRetainingHostArgs)
+{
+    void* memory{};
+    ASSERT_EQ(aclrtMalloc(&memory, 4096, ACL_MEM_MALLOC_NORMAL_ONLY), ACL_SUCCESS);
+    const auto base = reinterpret_cast<uintptr_t>(memory);
+    {
+        // key 100，4 片各含 2 个 uint32。模拟形状区有预留空间、输出地址倒序的下发。
+        uint64_t args[23 + 16]{base};
+        aclrtPlaceHolderInfo ph[]{{24, 184}, {40, 48}};
+        args[7] = 4;
+        args[8] = 2;
+        args[9] = args[11] = 1;
+        auto* list = args + 23;
+        list[0] = 96;
+        for (size_t i = 0; i < 4; ++i) {
+            list[1 + 2 * i] = 1;
+            list[2 + 2 * i] = 2;
+            list[12 + i] = base + 256 + (3 - i) * 8;
+        }
+        ASSERT_EQ(
+            sim::ComputeCopyLaunch({sim::ComputeCopyKernel::SplitV, 4}, 100, 1, head, args, sizeof(args), ph, 2),
+            ACL_SUCCESS);
+    }
+    ExpectNoTasks();
+    aclmdlRI model{};
+    ASSERT_EQ(aclmdlRICaptureEnd(head, &model), ACL_SUCCESS);
+    for (uint32_t first : {1, 99}) {
+        uint32_t input[]{first, 2, 3, 4, 5, 6, 7, 8};
+        ASSERT_EQ(aclrtMemcpy(memory, sizeof(input), input, sizeof(input), ACL_MEMCPY_HOST_TO_DEVICE), ACL_SUCCESS);
+        ASSERT_EQ(aclmdlRIExecuteAsync(model, other), ACL_SUCCESS);
+        ASSERT_NO_FATAL_FAILURE(DrainRunner());
+        uint32_t output[8]{};
+        auto* dst = reinterpret_cast<void*>(base + 256);
+        ASSERT_EQ(aclrtMemcpy(output, sizeof(output), dst, sizeof(output), ACL_MEMCPY_DEVICE_TO_HOST), ACL_SUCCESS);
+        uint32_t expected[]{7, 8, 5, 6, 3, 4, first, 2};
+        EXPECT_EQ(std::memcmp(output, expected, sizeof(output)), 0);
+    }
+    EXPECT_EQ(aclmdlRIDestroy(model), ACL_SUCCESS);
+    EXPECT_EQ(aclrtFree(memory), ACL_SUCCESS);
+}
+
+TEST_F(GraphCaptureEventTest, StaticSlicesReadCurrentDeviceArgumentsAndRejectStrides)
+{
+    void* memory{};
+    ASSERT_EQ(aclrtMalloc(&memory, 4096, ACL_MEM_MALLOC_NORMAL_ONLY), ACL_SUCCESS);
+    const auto base = reinterpret_cast<uintptr_t>(memory);
+    uint64_t slots[]{base + 256, base + 64, base + 72, base + 80, base + 88, base + 512, 0, 0, 0, 1, 0, 1};
+    const sim::ComputeCopyType type{sim::ComputeCopyKernel::StridedSliceV2, 4, 8, 4, 2};
+    uint32_t source[]{1, 2, 3, 4};
+    ASSERT_EQ(aclrtMemcpy(reinterpret_cast<void*>(base + 256), 16, source, 16, ACL_MEMCPY_HOST_TO_DEVICE), ACL_SUCCESS);
+    for (size_t i = 0; i < 2; ++i) {
+        slots[8] = i;
+        slots[9] = i + 1;
+        slots[5] = base + 512 + 8 * i;
+        ASSERT_EQ(aclrtMemcpy(memory, sizeof(slots), slots, sizeof(slots), ACL_MEMCPY_HOST_TO_DEVICE), ACL_SUCCESS);
+        ASSERT_EQ(sim::ComputeCopyDeviceLaunch(type, 101, other, memory, 64), ACL_SUCCESS);
+        ASSERT_NO_FATAL_FAILURE(DrainRunner());
+    }
+    uint32_t result[4]{};
+    ASSERT_EQ(aclrtMemcpy(result, 16, reinterpret_cast<void*>(base + 512), 16, ACL_MEMCPY_DEVICE_TO_HOST), ACL_SUCCESS);
+    EXPECT_EQ(std::memcmp(result, source, sizeof(source)), 0);
+    slots[11] = 2;
+    ASSERT_EQ(aclrtMemcpy(memory, sizeof(slots), slots, sizeof(slots), ACL_MEMCPY_HOST_TO_DEVICE), ACL_SUCCESS);
+    EXPECT_NE(sim::ComputeCopyDeviceLaunch(type, 101, other, memory, 64), ACL_SUCCESS);
+    ExpectNoTasks(/*pendingOnly=*/true);
+    ASSERT_EQ(aclrtFree(memory), ACL_SUCCESS);
+}
+
+TEST_F(GraphCaptureEventTest, StaticConcatAndSplitUseDeviceListsInOrder)
+{
+    void* memory{};
+    ASSERT_EQ(aclrtMalloc(&memory, 4096, ACL_MEM_MALLOC_NORMAL_ONLY), ACL_SUCCESS);
+    const auto base = reinterpret_cast<uintptr_t>(memory);
+    uint64_t data[]{base + 16, base + 256, 40, 1, 2, 1, 2, base + 80, base + 88, 0, 17, 29};
+    ASSERT_EQ(aclrtMemcpy(memory, sizeof(data), data, sizeof(data), ACL_MEMCPY_HOST_TO_DEVICE), ACL_SUCCESS);
+    const sim::ComputeCopyType concat{sim::ComputeCopyKernel::ConcatD, 4, 0, 4};
+    ASSERT_EQ(sim::ComputeCopyDeviceLaunch(concat, 20004, other, memory, 72), ACL_SUCCESS);
+    ASSERT_NO_FATAL_FAILURE(DrainRunner());
+    uint64_t split[]{base + 256, base + 88, base + 104, base + 32, 40, 1, 2, 1, 2, base + 520, base + 512, 2, 2, 0};
+    ASSERT_EQ(aclrtMemcpy(memory, sizeof(split), split, sizeof(split), ACL_MEMCPY_HOST_TO_DEVICE), ACL_SUCCESS);
+    const sim::ComputeCopyType type{sim::ComputeCopyKernel::SplitV, 4, 0, 4, 0, 2};
+    ASSERT_EQ(sim::ComputeCopyDeviceLaunch(type, 100, other, memory, 88), ACL_SUCCESS);
+    ASSERT_NO_FATAL_FAILURE(DrainRunner());
+    uint64_t result[2]{};
+    ASSERT_EQ(aclrtMemcpy(result, 16, reinterpret_cast<void*>(base + 512), 16, ACL_MEMCPY_DEVICE_TO_HOST), ACL_SUCCESS);
+    EXPECT_EQ(result[0], 29U);
+    EXPECT_EQ(result[1], 17U);
+    EXPECT_NE(sim::ComputeCopyDeviceLaunch(type, 100, other, memory, 80), ACL_SUCCESS);
+    ExpectNoTasks(/*pendingOnly=*/true);
+    ASSERT_EQ(aclrtFree(memory), ACL_SUCCESS);
 }
 
 TEST_F(GraphCaptureEventTest, FreeDoesNotWaitForPendingFrameworkCopies)
@@ -428,6 +603,178 @@ TEST_F(GraphCaptureEventTest, ReusedCaptureReadsLiveBuffersInSubmissionOrder)
     EXPECT_NE(aclmdlRIExecuteAsync(model, other), ACL_SUCCESS);
 }
 
+class CapturedOpTest : public GraphCaptureEventTest {
+protected:
+    uint64_t commId{};
+
+    void SetUp() override
+    {
+        ASSERT_NO_FATAL_FAILURE(GraphCaptureEventTest::SetUp());
+        sim::runtime::Communicator communicator{};
+        std::memcpy(communicator.comm_id, "capture", sizeof("capture"));
+        communicator.device_id = deviceId;
+        communicator.rank_size = 2;
+        commId = runnerdb_test::InsertRecord(communicator);
+        ASSERT_NE(commId, 0U);
+    }
+
+    void BeginOp(aclrtStream stream, sim::operation::OpDetailTab& detail)
+    {
+        detail.pid = getpid();
+        detail.commId = commId;
+        detail.deviceId = deviceId;
+        detail.rankSize = 2;
+        detail.streamId = reinterpret_cast<uint64_t>(stream);
+        sim::operation::OpMemInfoTab mem{};
+        mem.inputSize = mem.outputSize = 100;
+        ASSERT_EQ(graph::RecordOp(detail, mem), 0);
+        EXPECT_EQ(sim::operation::GetCurOpIter(), detail.opIter);
+    }
+
+    void Record(aclrtStream stream, sim::operation::OpDetailTab& detail)
+    {
+        ASSERT_NO_FATAL_FAILURE(BeginOp(stream, detail));
+        ASSERT_EQ(sim::operation::AssignOpEndSeq(detail.id), 0);
+        sim::operation::RestoreOpContext({});
+    }
+};
+
+TEST_F(CapturedOpTest, UnreplayedCaptureKeepsIterationButIsExcludedFromExecutionIndex)
+{
+    sim::operation::OpDetailTab first{}, captured{}, eager{};
+    ASSERT_NO_FATAL_FAILURE(Record(other, first));
+    ASSERT_EQ(aclrtRecordEvent(event, head), ACL_SUCCESS);
+    ASSERT_EQ(aclrtStreamWaitEvent(comm, event), ACL_SUCCESS);
+    ASSERT_NO_FATAL_FAILURE(Record(comm, captured));
+    aclmdlRI model{};
+    ASSERT_EQ(aclmdlRICaptureEnd(head, &model), ACL_SUCCESS);
+    std::vector<sim::operation::OpExecutionIndexEntry> entries;
+    ASSERT_EQ(sim::operation::QueryOpExecutionIndexEntries(entries), 0);
+    ASSERT_EQ(entries.size(), 1U);
+    EXPECT_EQ(entries.front().opDetailId, first.id);
+    ASSERT_EQ(aclmdlRIDestroy(model), ACL_SUCCESS);
+
+    ASSERT_NO_FATAL_FAILURE(Record(comm, eager));
+    ASSERT_EQ(sim::operation::QueryOpExecutionIndexEntries(entries), 0);
+    ASSERT_EQ(entries.size(), 2U);
+    EXPECT_EQ(entries.back().opDetailId, eager.id);
+    EXPECT_EQ(captured.opIter, first.opIter + 1);
+    EXPECT_EQ(entries.back().opIter, captured.opIter + 1);
+    sim::operation::CompositeOpDetail op{};
+    EXPECT_NE(sim::operation::QueryCompositeOpDetailById(eager.id, op), 0);
+}
+
+TEST_F(CapturedOpTest, FirstReplayOnlyClearsCaptureFlagAndPreservesNestedOrder)
+{
+    using namespace sim::operation;
+    OpDetailTab outer{}, inner{}, eager{};
+    ASSERT_NO_FATAL_FAILURE(BeginOp(head, outer));
+    const auto saved = SaveOpContext();
+    ASSERT_NO_FATAL_FAILURE(BeginOp(head, inner));
+    ASSERT_EQ(inner.opIter, outer.opIter + 1);
+    ASSERT_EQ(AssignOpEndSeq(inner.id), 0);
+    RestoreOpContext(saved);
+    ASSERT_EQ(AssignOpEndSeq(outer.id), 0);
+    RestoreOpContext({});
+    aclmdlRI model{};
+    ASSERT_EQ(aclmdlRICaptureEnd(head, &model), ACL_SUCCESS);
+    ASSERT_NO_FATAL_FAILURE(Record(head, eager));
+    EXPECT_EQ(eager.opIter, inner.opIter + 1);
+    ASSERT_EQ(QueryOpDetailById(inner.id, inner), 0);
+    ASSERT_EQ(QueryOpDetailById(outer.id, outer), 0);
+    ASSERT_NE(inner.endSeq, 0U);
+    ASSERT_LT(inner.endSeq, outer.endSeq);
+
+    ASSERT_EQ(aclmdlRIExecuteAsync(model, other), ACL_SUCCESS);
+    ASSERT_NO_FATAL_FAILURE(DrainRunner());
+    ASSERT_EQ(aclmdlRIDestroy(model), ACL_SUCCESS);
+    for (const auto* captured : {&inner, &outer}) {
+        EXPECT_EQ(captured->captureOnly, 1U);
+        OpDetailTab active{};
+        ASSERT_EQ(QueryOpDetailById(captured->id, active), 0);
+        EXPECT_EQ(active.captureOnly, 0U);
+        EXPECT_EQ(active.opIter, captured->opIter);
+        EXPECT_EQ(active.endSeq, captured->endSeq);
+        EXPECT_EQ(active.syncIter, captured->syncIter);
+    }
+}
+
+TEST_F(CapturedOpTest, ReplayWithoutAnyOperatorActionStillRequiresTasksEveryRound)
+{
+    sim::operation::OpDetailTab detail{};
+    ASSERT_NO_FATAL_FAILURE(Record(head, detail));
+    aclmdlRI model{};
+    ASSERT_EQ(aclmdlRICaptureEnd(head, &model), ACL_SUCCESS);
+    ASSERT_EQ(aclmdlRIExecuteAsync(model, other), ACL_SUCCESS);
+    ASSERT_EQ(aclmdlRIExecuteAsync(model, other), ACL_SUCCESS);
+    ASSERT_NO_FATAL_FAILURE(DrainRunner());
+    ASSERT_EQ(aclmdlRIDestroy(model), ACL_SUCCESS);
+    std::vector<sim::operation::OpExecutionIndexEntry> entries;
+    ASSERT_EQ(sim::operation::QueryOpExecutionIndexEntries(entries), 0);
+    ASSERT_EQ(entries.size(), 2U);
+    EXPECT_EQ(entries.front().opDetailId, detail.id);
+    EXPECT_EQ(entries.back().opIter, entries.front().opIter + 1);
+    for (const auto& entry : entries) {
+        sim::operation::CompositeOpDetail op{};
+        EXPECT_NE(sim::operation::QueryCompositeOpDetailById(entry.opDetailId, op), 0);
+    }
+}
+
+TEST_F(CapturedOpTest, FailedFirstReplayKeepsOperatorVisibleAfterDestroy)
+{
+    sim::operation::OpDetailTab detail{};
+    ASSERT_NO_FATAL_FAILURE(BeginOp(head, detail));
+    ASSERT_TRUE(graph::AddTaskToModel(detail.streamId, [] {
+        return false;
+    }));
+    ASSERT_EQ(sim::operation::AssignOpEndSeq(detail.id), 0);
+    sim::operation::RestoreOpContext({});
+    aclmdlRI model{};
+    ASSERT_EQ(aclmdlRICaptureEnd(head, &model), ACL_SUCCESS);
+    EXPECT_NE(aclmdlRIExecuteAsync(model, other), ACL_SUCCESS);
+    EXPECT_EQ(aclmdlRIDestroy(model), ACL_SUCCESS);
+    std::vector<sim::operation::OpExecutionIndexEntry> entries;
+    ASSERT_EQ(sim::operation::QueryOpExecutionIndexEntries(entries), 0);
+    ASSERT_EQ(entries.size(), 1U);
+    EXPECT_EQ(entries.front().opDetailId, detail.id);
+    sim::operation::CompositeOpDetail op{};
+    EXPECT_NE(sim::operation::QueryCompositeOpDetailById(detail.id, op), 0);
+}
+
+TEST_F(CapturedOpTest, FailedSecondReplayKeepsUnreachedOperatorVisible)
+{
+    using namespace sim::operation;
+    int rounds = 0;
+    int completed = 0;
+    OpDetailTab first{}, second{};
+    ASSERT_NO_FATAL_FAILURE(BeginOp(head, first));
+    ASSERT_TRUE(graph::AddTaskToModel(first.streamId, [&] {
+        return ++rounds == 1;
+    }));
+    ASSERT_EQ(AssignOpEndSeq(first.id), 0);
+    RestoreOpContext({});
+    ASSERT_NO_FATAL_FAILURE(BeginOp(head, second));
+    ASSERT_TRUE(graph::AddTaskToModel(second.streamId, [&] {
+        ++completed;
+        return true;
+    }));
+    ASSERT_EQ(AssignOpEndSeq(second.id), 0);
+    RestoreOpContext({});
+    aclmdlRI model{};
+    ASSERT_EQ(aclmdlRICaptureEnd(head, &model), ACL_SUCCESS);
+    ASSERT_EQ(aclmdlRIExecuteAsync(model, other), ACL_SUCCESS);
+    ASSERT_NO_FATAL_FAILURE(DrainRunner());
+    EXPECT_NE(aclmdlRIExecuteAsync(model, other), ACL_SUCCESS);
+    ASSERT_EQ(aclmdlRIDestroy(model), ACL_SUCCESS);
+    EXPECT_EQ(completed, 1);
+    std::vector<OpExecutionIndexEntry> entries;
+    ASSERT_EQ(QueryOpExecutionIndexEntries(entries), 0);
+    ASSERT_EQ(entries.size(), 4U);
+    EXPECT_EQ(entries.back().opIter, second.opIter + 2);
+    CompositeOpDetail op{};
+    EXPECT_NE(QueryCompositeOpDetailById(entries.back().opDetailId, op), 0);
+}
+
 TEST_F(GraphCaptureEventTest, ReplaySharesOneOpPerRoundAndRestoresCaller)
 {
     sim::runtime::Communicator communicator{};
@@ -440,7 +787,7 @@ TEST_F(GraphCaptureEventTest, ReplaySharesOneOpPerRoundAndRestoresCaller)
     detail.deviceId = deviceId;
     detail.streamId = reinterpret_cast<uint64_t>(head);
     sim::operation::OpMemInfoTab mem{};
-    ASSERT_EQ(sim::operation::InsertOpDetailAndMem(detail, mem), 0);
+    ASSERT_EQ(graph::RecordOp(detail, mem), 0);
 
     std::vector<sim::operation::OpContextSnapshot> launches;
     const auto caller = sim::runtime::g_cur_comm_key;
@@ -937,6 +1284,26 @@ TEST_F(GraphCaptureEventTest, SynchronizeWithoutRunnerPreservesPendingEvent)
     ASSERT_NO_FATAL_FAILURE(DrainRunner());
     ASSERT_EQ(aclrtQueryEventStatus(event, &status), ACL_SUCCESS);
     EXPECT_EQ(status, ACL_EVENT_RECORDED_STATUS_COMPLETE);
+}
+
+TEST_F(GraphCaptureEventTest, ShortEventTimeoutLeavesRecordPendingUntilRunnerCompletes)
+{
+    sim::runtime::Plugin plugin{};
+    std::strcpy(plugin.tag, "runner");
+    ASSERT_NE(runnerdb_test::InsertRecord(plugin), 0U);
+    ASSERT_EQ(aclrtRecordEvent(event, comm), ACL_SUCCESS);
+
+    constexpr int32_t timeoutMs = 10;
+    const auto start = std::chrono::steady_clock::now();
+    const auto ret = aclrtSynchronizeEventWithTimeout(event, timeoutMs);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    EXPECT_EQ(ret, ACL_ERROR_RT_EVENT_SYNC_TIMEOUT);
+    EXPECT_GE(elapsed, std::chrono::milliseconds(timeoutMs));
+    // 为调度抖动留出余量，同时防止短超时再次固定休眠 500 ms。
+    EXPECT_LT(elapsed, std::chrono::milliseconds(400));
+    EXPECT_EQ(aclrtSynchronizeEventWithTimeout(event, 0), ACL_ERROR_RT_EVENT_SYNC_TIMEOUT);
+    ASSERT_NO_FATAL_FAILURE(DrainRunner());
+    EXPECT_EQ(aclrtSynchronizeEventWithTimeout(event, 0), ACL_SUCCESS);
 }
 
 TEST_F(GraphCaptureEventTest, RecordWithoutWaitKeepsItsCompletionHistoryAfterDestroy)

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <dirent.h>
 #include <fstream>
 #include <functional>
@@ -27,9 +28,12 @@
 #include <utility>
 #include <vector>
 
+#include "framework/task_graph_generator_v3/aiv_graph_generator_v3/aiv_snapshot_json_loader_v3.h"
 #include "framework/task_graph_generator_v3/task_graph_generator_v3.h"
 #include "framework/task_graph_generator_v3/task_graph_mem_conflict_v3.h"
 #include "framework/task_graph_generator_v3/task_graph_single_task_check_v3.h"
+#include "framework/task_graph_generator_v3/aiv_graph_generator_v3/aiv_snapshot_json_loader_v3.h"
+#include "aiv_snapshot_binary_format_v3.h"
 // sim_common_defs.h and checker-internal sim_common.h both define these global
 // types. This test only needs AivCommInfoLayout from sim_common_defs.h.
 #define BufferType AivStLayoutBufferType
@@ -63,11 +67,11 @@ constexpr uint32_t TASK_PIPE_BARRIER = 4;
 constexpr uint32_t TASK_SYNC_ALL = 5;
 constexpr uint32_t TASK_SEND_FLAG = 6;
 constexpr uint32_t TASK_RECV_FLAG = 7;
-constexpr uint32_t TASK_TRANS_VALUE = 8;
-constexpr uint32_t TASK_COMMIT_START = 9;
-constexpr uint32_t TASK_COMMIT_END = 10;
-constexpr uint32_t TASK_DRAIN_START = 11;
-constexpr uint32_t TASK_DRAIN_END = 12;
+constexpr uint32_t TASK_TRANS_VALUE = static_cast<uint32_t>(V3::AivRuntimeTaskTypeV3::TRANS_VALUE);
+constexpr uint32_t TASK_COMMIT_START = static_cast<uint32_t>(V3::AivRuntimeTaskTypeV3::COMMIT_START);
+constexpr uint32_t TASK_COMMIT_END = static_cast<uint32_t>(V3::AivRuntimeTaskTypeV3::COMMIT_END);
+constexpr uint32_t TASK_DRAIN_START = static_cast<uint32_t>(V3::AivRuntimeTaskTypeV3::DRAIN_START);
+constexpr uint32_t TASK_DRAIN_END = static_cast<uint32_t>(V3::AivRuntimeTaskTypeV3::DRAIN_END);
 constexpr uint32_t BUFFER_OUTPUT = 1;
 constexpr uint32_t BUFFER_INPUT = 0;
 constexpr uint32_t BUFFER_CCL = 2;
@@ -177,6 +181,12 @@ private:
     bool hadOldEnv_{false};
     std::string oldEnv_;
 };
+
+TempAivInstallDir& SharedAivInstallDir()
+{
+    static TempAivInstallDir install("all_cases");
+    return install;
+}
 
 Json Slice(uint32_t bufferType, uint32_t deviceId, uint64_t offset, uint64_t size)
 {
@@ -315,7 +325,7 @@ Json UrmaTransValue(uint32_t taskId, uint32_t rank, uint64_t queueId, uint64_t n
 Json UrmaRecvFlag(uint32_t taskId, uint32_t rank, uint64_t notifyOffset, int32_t value)
 {
     Json task = RecvFlag(taskId, rank, 0, 0, rank, notifyOffset, value);
-    task["payload"]["flagWidth"] = 8;
+    task["payload"]["flagBuffer"]["size"] = AivCommInfoLayout::URMA_NOTIFY_BYTES;
     task["payload"]["clearAfter"] = true;
     return task;
 }
@@ -347,19 +357,22 @@ Json Snapshot(uint32_t rank, uint32_t rankSize, uint64_t launch, std::vector<Jso
 Json UrmaSnapshot(uint32_t rank, uint32_t rankSize, uint64_t launch, bool withDrainEnd = true)
 {
     constexpr uint64_t queueId = 1;
-    const uint64_t notifyOffset = AIV_COMM_INFO_FLAG1_OFFSET + 8;
-    // 新语义：CommitEnd 在 channel 组头（AIV 下发），DrainStart 在组尾（channel 完成），
-    // CommitStart/DrainEnd 在 AIV scalar。
+    const uint64_t notifyOffset = AIV_COMM_INFO_FLAG1_OFFSET;
+    const uint64_t dataOffset = notifyOffset + AivCommInfoLayout::URMA_MAX_RANK_SIZE * sizeof(uint64_t);
+    // 模拟 AllGather 零数据通道。地址、地址就绪和数据完成分别提交，只在末尾 Drain。
     Json snapshot = Snapshot(
         rank, rankSize, launch,
         {Block(
             0,
-            {UrmaBoundary(TASK_COMMIT_START, "CommitStart", 100, rank, queueId, 201),
-             UrmaRecvFlag(101, rank, notifyOffset, 1)},
+            {UrmaBoundary(TASK_COMMIT_START, "CommitStart", 100, rank, queueId, 200),
+             UrmaBoundary(TASK_COMMIT_START, "CommitStart", 101, rank, queueId, 202),
+             UrmaRecvFlag(102, rank, notifyOffset, 1),
+             UrmaBoundary(TASK_COMMIT_START, "CommitStart", 103, rank, queueId, 204),
+             UrmaRecvFlag(104, rank, dataOffset, 2)},
             {}, {})});
     if (withDrainEnd) {
         snapshot["aivCores"][0]["scalarTasks"].push_back(
-            UrmaBoundary(TASK_DRAIN_END, "DrainEnd", 103, rank, queueId, 102));
+            UrmaBoundary(TASK_DRAIN_END, "DrainEnd", 105, rank, queueId, 206));
     }
     snapshot["urmaChannels"] = {Json{
         {"queueId", queueId},
@@ -367,22 +380,230 @@ Json UrmaSnapshot(uint32_t rank, uint32_t rankSize, uint64_t launch, bool withDr
         {"peerRank", rank},
         {"channelIndex", 0},
         {"portNum", 1},
-        {"submittedSeq", 1},
+        {"submittedSeq", 3},
         {"pendingEffectCount", 0},
         {"tasks",
-         {UrmaBoundary(TASK_COMMIT_END, "CommitEnd", 201, rank, queueId, 100),
-          UrmaTransValue(200, rank, queueId, notifyOffset, 1),
-          UrmaBoundary(TASK_DRAIN_START, "DrainStart", 102, rank, queueId, 103)}}}};
+         {UrmaBoundary(TASK_COMMIT_END, "CommitEnd", 200, rank, queueId, 100),
+          UrmaTransValue(201, rank, queueId, AivCommInfoLayout::URMA_OUTPUT_ADDR_SLOT_OFFSET, 0x200000),
+          UrmaBoundary(TASK_COMMIT_END, "CommitEnd", 202, rank, queueId, 101),
+          UrmaTransValue(203, rank, queueId, notifyOffset, 1),
+          UrmaBoundary(TASK_COMMIT_END, "CommitEnd", 204, rank, queueId, 103),
+          UrmaTransValue(205, rank, queueId, dataOffset, 2),
+          UrmaBoundary(TASK_DRAIN_START, "DrainStart", 206, rank, queueId, 105)}}}};
     return snapshot;
 }
 
-void WriteJson(const std::string& path, const Json& json)
+std::string SnapshotBinaryPath(const std::string& jsonPath)
+{
+    return jsonPath.substr(0, jsonPath.size() - 5U) + ".bin";
+}
+
+void WriteBinaryBytes(const std::string& jsonPath, const std::vector<uint8_t>& serialized)
+{
+    const std::string binaryPath = SnapshotBinaryPath(jsonPath);
+    std::ofstream binaryOfs(binaryPath, std::ios::binary | std::ios::trunc);
+    if (!binaryOfs.is_open()) {
+        throw std::runtime_error("failed to open " + binaryPath);
+    }
+    binaryOfs.write(reinterpret_cast<const char*>(serialized.data()), static_cast<std::streamsize>(serialized.size()));
+}
+
+void WriteJson(const std::string& path, const Json& json, bool writeBinary = true)
 {
     std::ofstream ofs(path);
     if (!ofs.is_open()) {
         throw std::runtime_error("failed to open " + path);
     }
     ofs << json.dump(2);
+    ofs.close();
+    if (!writeBinary) {
+        return;
+    }
+
+    uint64_t sourceJsonSize = 0;
+    uint64_t sourceJsonMtimeNs = 0;
+    if (!AivSnapshotBinaryV3::GetJsonSourceSignature(path, sourceJsonSize, sourceJsonMtimeNs)) {
+        throw std::runtime_error("failed to stat " + path);
+    }
+    std::vector<uint8_t> serialized;
+    if (!AivSnapshotBinaryV3::Encode(json, serialized, sourceJsonSize, sourceJsonMtimeNs)) {
+        // 无效快照保留 JSON-only，继续由 SAX 执行原有负向校验。
+        return;
+    }
+    WriteBinaryBytes(path, serialized);
+}
+
+Json BinaryEquivalenceSnapshot()
+{
+    constexpr uint32_t rank = 3;
+    constexpr uint32_t block = 9;
+    constexpr uint64_t channelHandle = 555;
+    auto makeTask = [=](V3::AivRuntimeTaskTypeV3 type, uint32_t taskId, uint32_t pipe, Json payload) {
+        Json task = RuntimeTask(
+            static_cast<uint32_t>(type), "BinaryEquivalence", taskId, rank, block, pipe, std::move(payload));
+        task["deviceId"] = rank;
+        task["commId"] = 0x100000ULL + taskId;
+        return task;
+    };
+
+    Json memCopy = makeTask(
+        V3::AivRuntimeTaskTypeV3::MEM_COPY, 1, 0,
+        Json{{"src", Slice(BUFFER_INPUT, 1, 0x101, 64)}, {"dst", Slice(BUFFER_OUTPUT, 2, 0x202, 128)}});
+    Json reduce = makeTask(
+        V3::AivRuntimeTaskTypeV3::REDUCE, 2, 1,
+        Json{
+            {"src", Slice(BUFFER_CCL, 3, 0x303, 96)},
+            {"dst", Slice(BUFFER_OUTPUT, 4, 0x404, 192)},
+            {"dataType", 7},
+            {"reduceOp", 3}});
+    reduce["urmaChannelQueueId"] = 0x777ULL;
+    Json compute = makeTask(
+        V3::AivRuntimeTaskTypeV3::COMPUTE, 3, 0,
+        Json{
+            {"src0", Slice(BUFFER_INPUT, 5, 0x505, 32)},
+            {"src1", Slice(BUFFER_CCL, 6, 0x606, 48)},
+            {"dst", Slice(BUFFER_UB, 7, 0x707, 64)},
+            {"dataType", 11},
+            {"reduceOp", 4}});
+    Json setFlag
+        = makeTask(V3::AivRuntimeTaskTypeV3::SET_FLAG, 4, 0, Json{{"srcPipe", 2}, {"dstPipe", 3}, {"eventId", -7}});
+    Json waitFlagWithDefaults = makeTask(V3::AivRuntimeTaskTypeV3::WAIT_FLAG, 5, 0, Json::object());
+    Json barrier = makeTask(
+        V3::AivRuntimeTaskTypeV3::PIPE_BARRIER, 6, 0,
+        Json{{"pipeType", 3}, {"barrierGroupTaskIds", {1, 2, 0xFFFFFFFFULL, 8}}});
+    Json syncAll = makeTask(V3::AivRuntimeTaskTypeV3::SYNC_ALL, 7, 0, Json{{"syncRound", 0xF1234567U}});
+    Json sendFlag = makeTask(
+        V3::AivRuntimeTaskTypeV3::SEND_FLAG, 8, 0,
+        Json{{"targetRank", 12}, {"flagBuffer", Slice(BUFFER_AIV_COMM_INFO, 8, 0x808, 4)}, {"flagValue", -1234567}});
+    Json recvFlag = makeTask(
+        V3::AivRuntimeTaskTypeV3::RECV_FLAG, 9, 0,
+        Json{
+            {"targetRank", 13},
+            {"flagBuffer", Slice(BUFFER_AIV_COMM_INFO, 9, 0x909, 8)},
+            {"flagValue", 0x71234567},
+            {"clearAfter", true}});
+    Json commitStart = makeTask(
+        V3::AivRuntimeTaskTypeV3::COMMIT_START, 10, 0, Json{{"channelHandle", channelHandle}, {"pairTaskId", 20}});
+    Json drainEnd = makeTask(
+        V3::AivRuntimeTaskTypeV3::DRAIN_END, 11, 0, Json{{"channelHandle", channelHandle}, {"pairTaskId", 21}});
+    Json transValue = makeTask(
+        V3::AivRuntimeTaskTypeV3::TRANS_VALUE, 12, 0,
+        Json{
+            {"dst", Slice(BUFFER_AIV_COMM_INFO, 10, 0xA0A, 8)},
+            {"value", 0xFEDCBA9876543210ULL},
+            {"valueSize", 8},
+            {"channelHandle", channelHandle},
+            {"pairTaskId", 22}});
+    Json commitEnd = makeTask(
+        V3::AivRuntimeTaskTypeV3::COMMIT_END, 20, 0, Json{{"channelHandle", channelHandle}, {"pairTaskId", 10}});
+    Json drainStart = makeTask(
+        V3::AivRuntimeTaskTypeV3::DRAIN_START, 21, 0, Json{{"channelHandle", channelHandle}, {"pairTaskId", 11}});
+
+    Json snapshot = Snapshot(
+        rank, 16, 0x123456789ULL,
+        {Block(
+            block,
+            {memCopy, compute, setFlag, waitFlagWithDefaults, barrier, syncAll, sendFlag, recvFlag, commitStart,
+             drainEnd},
+            {reduce}, {})});
+    snapshot["commId"] = 0xABCDEF0123456789ULL;
+    snapshot["urmaChannels"] = {Json{
+        {"queueId", 0x123456789ABCDEF0ULL},
+        {"channelHandle", channelHandle},
+        {"peerRank", 14},
+        {"channelIndex", 0xF1234567U},
+        {"portNum", 9},
+        {"submittedSeq", 0x8877665544332211ULL},
+        {"tasks", {transValue, commitEnd, drainStart}}}};
+    return snapshot;
+}
+
+void ExpectSliceEquals(const V3::AivDataSliceV3& lhs, const V3::AivDataSliceV3& rhs, const std::string& field)
+{
+    SCOPED_TRACE(field);
+    EXPECT_EQ(static_cast<uint32_t>(lhs.type), static_cast<uint32_t>(rhs.type));
+    EXPECT_EQ(lhs.deviceId, rhs.deviceId);
+    EXPECT_EQ(lhs.offset, rhs.offset);
+    EXPECT_EQ(lhs.virtualAddr, rhs.virtualAddr);
+    EXPECT_EQ(lhs.size, rhs.size);
+}
+
+void ExpectTaskEquals(const V3::AivRuntimeTaskV3& lhs, const V3::AivRuntimeTaskV3& rhs)
+{
+    SCOPED_TRACE(::testing::Message() << "taskId=" << lhs.taskId);
+    EXPECT_EQ(static_cast<uint32_t>(lhs.taskType), static_cast<uint32_t>(rhs.taskType));
+    EXPECT_EQ(lhs.taskId, rhs.taskId);
+    EXPECT_EQ(lhs.rankId, rhs.rankId);
+    EXPECT_EQ(lhs.blockId, rhs.blockId);
+    EXPECT_EQ(lhs.curPipe, rhs.curPipe);
+    EXPECT_EQ(lhs.deviceId, rhs.deviceId);
+    EXPECT_EQ(lhs.commId, rhs.commId);
+    ExpectSliceEquals(lhs.src, rhs.src, "src");
+    ExpectSliceEquals(lhs.src1, rhs.src1, "src1");
+    ExpectSliceEquals(lhs.dst, rhs.dst, "dst");
+    EXPECT_EQ(lhs.dataType, rhs.dataType);
+    EXPECT_EQ(lhs.reduceOp, rhs.reduceOp);
+    EXPECT_EQ(lhs.srcPipe, rhs.srcPipe);
+    EXPECT_EQ(lhs.dstPipe, rhs.dstPipe);
+    EXPECT_EQ(lhs.eventId, rhs.eventId);
+    EXPECT_EQ(lhs.pipeType, rhs.pipeType);
+    EXPECT_EQ(lhs.barrierGroupTaskIds, rhs.barrierGroupTaskIds);
+    EXPECT_EQ(lhs.syncRound, rhs.syncRound);
+    EXPECT_EQ(lhs.targetRank, rhs.targetRank);
+    ExpectSliceEquals(lhs.flagBuffer, rhs.flagBuffer, "flagBuffer");
+    EXPECT_EQ(lhs.flagValue, rhs.flagValue);
+    EXPECT_EQ(lhs.clearAfter, rhs.clearAfter);
+    EXPECT_EQ(lhs.urmaChannelQueueId, rhs.urmaChannelQueueId);
+    ExpectSliceEquals(lhs.urmaDst, rhs.urmaDst, "urmaDst");
+    EXPECT_EQ(lhs.urmaValue, rhs.urmaValue);
+    EXPECT_EQ(lhs.urmaValueSize, rhs.urmaValueSize);
+    EXPECT_EQ(lhs.channelHandle, rhs.channelHandle);
+    EXPECT_EQ(lhs.pairTaskId, rhs.pairTaskId);
+}
+
+void ExpectTaskVectorEquals(const std::vector<V3::AivRuntimeTaskV3>& lhs, const std::vector<V3::AivRuntimeTaskV3>& rhs)
+{
+    ASSERT_EQ(lhs.size(), rhs.size());
+    for (size_t index = 0; index < lhs.size(); ++index) {
+        ExpectTaskEquals(lhs[index], rhs[index]);
+    }
+}
+
+void ExpectSnapshotEquals(const V3::AivRuntimeTaskSnapshotV3& lhs, const V3::AivRuntimeTaskSnapshotV3& rhs)
+{
+    EXPECT_EQ(lhs.rankId, rhs.rankId);
+    EXPECT_EQ(lhs.deviceId, rhs.deviceId);
+    EXPECT_EQ(lhs.commId, rhs.commId);
+    EXPECT_EQ(lhs.launchIndex, rhs.launchIndex);
+    EXPECT_EQ(lhs.rankSize, rhs.rankSize);
+    EXPECT_EQ(lhs.inBufferSize, rhs.inBufferSize);
+    EXPECT_EQ(lhs.outBufferSize, rhs.outBufferSize);
+    EXPECT_EQ(lhs.cclBufferSize, rhs.cclBufferSize);
+    EXPECT_EQ(lhs.aivCommInfoSize, rhs.aivCommInfoSize);
+    EXPECT_EQ(lhs.ubBufferSize, rhs.ubBufferSize);
+    ASSERT_EQ(lhs.blocks.size(), rhs.blocks.size());
+    ASSERT_EQ(lhs.urmaChannels.size(), rhs.urmaChannels.size());
+    for (size_t index = 0; index < lhs.blocks.size(); ++index) {
+        SCOPED_TRACE(::testing::Message() << "blockIndex=" << index);
+        const auto& lhsBlock = lhs.blocks[index];
+        const auto& rhsBlock = rhs.blocks[index];
+        EXPECT_EQ(lhsBlock.blockIdx, rhsBlock.blockIdx);
+        ExpectTaskVectorEquals(lhsBlock.scalarTasks, rhsBlock.scalarTasks);
+        ExpectTaskVectorEquals(lhsBlock.mte2Tasks, rhsBlock.mte2Tasks);
+        ExpectTaskVectorEquals(lhsBlock.mte3Tasks, rhsBlock.mte3Tasks);
+    }
+    for (size_t index = 0; index < lhs.urmaChannels.size(); ++index) {
+        SCOPED_TRACE(::testing::Message() << "channelIndex=" << index);
+        const auto& lhsChannel = lhs.urmaChannels[index];
+        const auto& rhsChannel = rhs.urmaChannels[index];
+        EXPECT_EQ(lhsChannel.queueId, rhsChannel.queueId);
+        EXPECT_EQ(lhsChannel.channelHandle, rhsChannel.channelHandle);
+        EXPECT_EQ(lhsChannel.peerRank, rhsChannel.peerRank);
+        EXPECT_EQ(lhsChannel.channelIndex, rhsChannel.channelIndex);
+        EXPECT_EQ(lhsChannel.portNum, rhsChannel.portNum);
+        EXPECT_EQ(lhsChannel.submittedSeq, rhsChannel.submittedSeq);
+        ExpectTaskVectorEquals(lhsChannel.tasks, rhsChannel.tasks);
+    }
 }
 
 Json NormalSnapshot(uint32_t rank, uint32_t rankSize, uint64_t launch, uint32_t blockCount = 1)
@@ -656,6 +877,7 @@ struct CaseConfig {
     std::vector<uint64_t> launches{0};
     std::function<Json(uint32_t, uint64_t)> snapshotFactory;
     std::set<std::pair<uint32_t, uint64_t>> missingSnapshots;
+    bool jsonOnly{false};
 };
 
 struct RunResult {
@@ -668,14 +890,14 @@ struct RunResult {
 RunResult RunAivCase(const CaseConfig& config, bool runMemConflict = false)
 {
     HcclSim::StorageManager::GetInstance().Reset();
-    static auto install = std::make_unique<TempAivInstallDir>("all_cases");
+    auto* install = &SharedAivInstallDir();
     install->ClearData();
     for (uint32_t rank = 0; rank < config.rankSize; ++rank) {
         for (uint64_t launch : config.launches) {
             if (config.missingSnapshots.count({rank, launch}) != 0) {
                 continue;
             }
-            WriteJson(install->TaskJsonPath(rank, launch), config.snapshotFactory(rank, launch));
+            WriteJson(install->TaskJsonPath(rank, launch), config.snapshotFactory(rank, launch), !config.jsonOnly);
         }
     }
 
@@ -832,6 +1054,207 @@ protected:
     }
 };
 } // namespace
+
+TEST_F(AivStTest, AIV_ST_2P_000_JsonFallbackPositive)
+{
+    RunResult result = RunAivCase(
+        {"AIV_ST_2P_000",
+         2,
+         {0},
+         [](uint32_t rank, uint64_t launch) {
+             return NormalSnapshot(rank, 2, launch);
+         },
+         {},
+         true});
+    ASSERT_EQ(result.genRet, HCCL_SUCCESS);
+}
+
+TEST_F(AivStTest, AIV_ST_BinaryFullFieldEquivalence)
+{
+    auto& install = SharedAivInstallDir();
+    install.ClearData();
+    const std::string jsonPath = install.TaskJsonPath(3, 0x123456789ULL);
+    const Json content = BinaryEquivalenceSnapshot();
+    WriteJson(jsonPath, content, false);
+
+    V3::AivSnapshotJsonLoaderV3 loader;
+    V3::AivRuntimeTaskSnapshotV3 jsonSnapshot;
+    V3::AivRuntimeTaskSnapshotV3 binarySnapshot;
+    std::string error;
+    ASSERT_EQ(loader.LoadByDeviceAndLaunch(3, 0x123456789ULL, jsonSnapshot, error), HCCL_SUCCESS) << error;
+
+    WriteJson(jsonPath, content);
+    error.clear();
+    ASSERT_EQ(loader.LoadByDeviceAndLaunch(3, 0x123456789ULL, binarySnapshot, error), HCCL_SUCCESS) << error;
+    ExpectSnapshotEquals(jsonSnapshot, binarySnapshot);
+    EXPECT_EQ(jsonSnapshot.filePath, jsonPath);
+    EXPECT_EQ(binarySnapshot.filePath, jsonPath.substr(0, jsonPath.size() - 5U) + ".bin");
+}
+
+TEST_F(AivStTest, AIV_ST_BinaryCorruptionDoesNotReadJson)
+{
+    auto& install = SharedAivInstallDir();
+    install.ClearData();
+    const std::string jsonPath = install.TaskJsonPath(0, 0);
+    const Json content = PipeBarrierSnapshot(0, 2, 0, 1);
+    WriteJson(jsonPath, content);
+
+    uint64_t sourceJsonSize = 0;
+    uint64_t sourceJsonMtimeNs = 0;
+    ASSERT_TRUE(AivSnapshotBinaryV3::GetJsonSourceSignature(jsonPath, sourceJsonSize, sourceJsonMtimeNs));
+    std::vector<uint8_t> bytes;
+    ASSERT_TRUE(AivSnapshotBinaryV3::Encode(content, bytes, sourceJsonSize, sourceJsonMtimeNs));
+    std::vector<uint8_t> corruptHeader = bytes;
+    corruptHeader[0] ^= 0xFFU;
+    WriteBinaryBytes(jsonPath, corruptHeader);
+
+    V3::AivSnapshotJsonLoaderV3 loader;
+    V3::AivRuntimeTaskSnapshotV3 snapshot;
+    std::string error;
+    EXPECT_EQ(loader.LoadByDeviceAndLaunch(0, 0, snapshot, error), HCCL_E_PARA);
+    EXPECT_TRUE(snapshot.blocks.empty());
+    EXPECT_NE(error.find("invalid AIV task binary header"), std::string::npos);
+
+    AivSnapshotBinaryV3::Header header;
+    std::memcpy(&header, bytes.data(), sizeof(header));
+    AivSnapshotBinaryV3::TaskRecord firstTask;
+    std::memcpy(&firstTask, bytes.data() + header.taskOffset, sizeof(firstTask));
+    firstTask.barrierOffset += sizeof(uint32_t);
+    std::memcpy(bytes.data() + header.taskOffset, &firstTask, sizeof(firstTask));
+    WriteBinaryBytes(jsonPath, bytes);
+
+    error.clear();
+    EXPECT_EQ(loader.LoadByDeviceAndLaunch(0, 0, snapshot, error), HCCL_E_PARA);
+    EXPECT_TRUE(snapshot.blocks.empty());
+    EXPECT_FALSE(error.empty());
+}
+
+TEST_F(AivStTest, AIV_ST_JsonChangesDoNotInvalidateBinary)
+{
+    auto& install = SharedAivInstallDir();
+    install.ClearData();
+    const std::string jsonPath = install.TaskJsonPath(0, 0);
+    WriteJson(jsonPath, NormalSnapshot(0, 2, 0, 1));
+    WriteJson(jsonPath, NormalSnapshot(0, 2, 0, 2), false);
+
+    V3::AivSnapshotJsonLoaderV3 loader;
+    V3::AivRuntimeTaskSnapshotV3 snapshot;
+    std::string error;
+    ASSERT_EQ(loader.LoadByDeviceAndLaunch(0, 0, snapshot, error), HCCL_SUCCESS) << error;
+    EXPECT_EQ(snapshot.blocks.size(), 1U);
+}
+
+TEST_F(AivStTest, AIV_ST_BinaryLoadsWithoutJson)
+{
+    auto& install = SharedAivInstallDir();
+    install.ClearData();
+    const std::string jsonPath = install.TaskJsonPath(0, 0);
+    WriteJson(jsonPath, NormalSnapshot(0, 2, 0, 1));
+    ASSERT_EQ(unlink(jsonPath.c_str()), 0) << std::strerror(errno);
+
+    V3::AivSnapshotJsonLoaderV3 loader;
+    V3::AivRuntimeTaskSnapshotV3 snapshot;
+    std::string error;
+    ASSERT_EQ(loader.LoadByDeviceAndLaunch(0, 0, snapshot, error), HCCL_SUCCESS) << error;
+    EXPECT_EQ(snapshot.blocks.size(), 1U);
+    EXPECT_EQ(snapshot.filePath, jsonPath.substr(0, jsonPath.size() - 5U) + ".bin");
+}
+
+TEST_F(AivStTest, AIV_ST_StageWallTimeForBinaryAndJson)
+{
+    CaseConfig config{
+        "AIV_ST_StageWallTimeForBinaryAndJson",
+        2,
+        {0, 1},
+        [](uint32_t rank, uint64_t launch) {
+            return NormalSnapshot(rank, 2, launch, 2);
+        },
+        {}};
+    auto expectStageWallTimes = [](const V3::AivExpandStats& stats) {
+        EXPECT_GT(stats.loadSnapshotWallNs, 0U);
+        EXPECT_LE(stats.loadSnapshotWallNs, stats.totalExpandNs);
+        for (const char* stage :
+             {"LoadSnapshot", "BuildPipeSkeleton", "BuildUrmaChannel", "AddSetWaitFlagEdges", "MergeCpGMLoops",
+              "MergePipeBarrierGroups", "MergeSyncAllGroups", "FinalizeSubGraph"}) {
+            SCOPED_TRACE(stage);
+            const auto iter = stats.stageWallNs.find(stage);
+            ASSERT_NE(iter, stats.stageWallNs.end());
+            EXPECT_LE(iter->second, stats.totalExpandNs);
+        }
+        EXPECT_EQ(stats.stageWallNs.at("LoadSnapshot"), stats.loadSnapshotWallNs);
+    };
+
+    RunResult binaryResult = RunAivCase(config);
+    ASSERT_EQ(binaryResult.genRet, HCCL_SUCCESS);
+    expectStageWallTimes(binaryResult.graph->GetAivExpandStats());
+
+    config.jsonOnly = true;
+    RunResult jsonResult = RunAivCase(config);
+    ASSERT_EQ(jsonResult.genRet, HCCL_SUCCESS);
+    expectStageWallTimes(jsonResult.graph->GetAivExpandStats());
+}
+
+TEST_F(AivStTest, AIV_ST_BuildGraphStageWallTime)
+{
+    RunResult result = RunAivCase({"AIV_ST_BuildGraphStageWallTime", 2, {0, 1}, [](uint32_t rank, uint64_t launch) {
+                                       return NormalSnapshot(rank, 2, launch, 2);
+                                   }});
+    ASSERT_EQ(result.genRet, HCCL_SUCCESS);
+    const auto& stats = result.graph->GetBuildGraphStageWallNs();
+    auto expectStage = [&stats](const char* stage) {
+        SCOPED_TRACE(stage);
+        ASSERT_NE(stats.find(stage), stats.end());
+    };
+    for (const char* stage :
+         {"GenGraph",
+          "AdoptTranslatedGraph",
+          "ScanNodeTypes",
+          "CreateMainStartNode",
+          "BuildDagEdges",
+          "BuildDagEdges.PerRankEdges",
+          "BuildDagEdges.PerRankEdges.FindMainStreams",
+          "BuildDagEdges.PerRankEdges.MainStartEdges",
+          "BuildDagEdges.PerRankEdges.StreamEdges",
+          "BuildDagEdges.RuntimeSync",
+          "BuildDagEdges.LocalNotify",
+          "BuildDagEdges.LocalNotify.BuildStreamIndex",
+          "BuildDagEdges.LocalNotify.FindMainStreams",
+          "BuildDagEdges.LocalNotify.SeedQueue",
+          "BuildDagEdges.LocalNotify.MatchAndTraverse",
+          "BuildDagEdges.LocalNotify.CheckUnconsumed",
+          "BuildDagEdges.InterRankNotify",
+          "BuildDagEdges.InterRankNotify.Init",
+          "BuildDagEdges.InterRankNotify.MatchAndTraverse",
+          "BuildDagEdges.InterRankNotify.CheckUnconsumed",
+          "BuildDagEdges.ExpandAiv",
+          "BuildDagEdges.ExpandCcu",
+          "BuildDagEdges.CountEdges"}) {
+        expectStage(stage);
+    }
+    EXPECT_GT(stats.at("GenGraph"), 0U);
+    EXPECT_LE(stats.at("BuildDagEdges"), stats.at("GenGraph"));
+    for (const char* stage :
+         {"BuildDagEdges.PerRankEdges", "BuildDagEdges.RuntimeSync", "BuildDagEdges.LocalNotify",
+          "BuildDagEdges.InterRankNotify", "BuildDagEdges.ExpandAiv", "BuildDagEdges.ExpandCcu",
+          "BuildDagEdges.CountEdges"}) {
+        SCOPED_TRACE(stage);
+        EXPECT_LE(stats.at(stage), stats.at("BuildDagEdges"));
+    }
+    for (const char* stage : {"FindMainStreams", "MainStartEdges", "StreamEdges"}) {
+        SCOPED_TRACE(stage);
+        EXPECT_LE(stats.at(std::string("BuildDagEdges.PerRankEdges.") + stage), stats.at("BuildDagEdges.PerRankEdges"));
+    }
+    for (const char* stage :
+         {"BuildStreamIndex", "FindMainStreams", "SeedQueue", "MatchAndTraverse", "CheckUnconsumed"}) {
+        SCOPED_TRACE(stage);
+        EXPECT_LE(stats.at(std::string("BuildDagEdges.LocalNotify.") + stage), stats.at("BuildDagEdges.LocalNotify"));
+    }
+    for (const char* stage : {"Init", "MatchAndTraverse", "CheckUnconsumed"}) {
+        SCOPED_TRACE(stage);
+        EXPECT_LE(
+            stats.at(std::string("BuildDagEdges.InterRankNotify.") + stage), stats.at("BuildDagEdges.InterRankNotify"));
+    }
+}
 
 TEST_F(AivStTest, AIV_ST_2P_001_PipeBarrierMergePositive)
 {
@@ -1275,14 +1698,16 @@ TEST_F(AivStTest, AIV_ST_URMA_001_CommitDrainAndInlineNotifyPositive)
     ASSERT_EQ(result.genRet, HCCL_SUCCESS);
     // AIV 下发：CommitStart -> 组头 CommitEnd
     EXPECT_EQ(
-        CountDirectEdges(*result.graph, V3::TaskType::AIV_URMA_COMMIT_START, V3::TaskType::AIV_URMA_COMMIT_END), 1U);
+        CountDirectEdges(*result.graph, V3::TaskType::AIV_URMA_COMMIT_START, V3::TaskType::AIV_URMA_COMMIT_END), 3U);
     // channel 完成：组尾 DrainStart -> AIV DrainEnd
     EXPECT_EQ(
         CountDirectEdges(*result.graph, V3::TaskType::AIV_URMA_DRAIN_START, V3::TaskType::AIV_URMA_DRAIN_END), 1U);
     // 组内 FIFO：CommitEnd -> TransValue
     EXPECT_EQ(
-        CountDirectEdges(*result.graph, V3::TaskType::AIV_URMA_COMMIT_END, V3::TaskType::AIV_URMA_TRANS_VALUE), 1U);
-    EXPECT_EQ(CountDirectEdges(*result.graph, V3::TaskType::AIV_URMA_TRANS_VALUE, V3::TaskType::AIV_RECV_FLAG), 1U);
+        CountDirectEdges(*result.graph, V3::TaskType::AIV_URMA_COMMIT_END, V3::TaskType::AIV_URMA_TRANS_VALUE), 3U);
+    EXPECT_EQ(
+        CountDirectEdges(*result.graph, V3::TaskType::AIV_URMA_TRANS_VALUE, V3::TaskType::AIV_URMA_COMMIT_END), 2U);
+    EXPECT_EQ(CountDirectEdges(*result.graph, V3::TaskType::AIV_URMA_TRANS_VALUE, V3::TaskType::AIV_RECV_FLAG), 2U);
     EXPECT_EQ(CollectNodesByType(*result.graph, V3::TaskType::AIV_URMA_DRAIN_END).size(), 1U);
 }
 

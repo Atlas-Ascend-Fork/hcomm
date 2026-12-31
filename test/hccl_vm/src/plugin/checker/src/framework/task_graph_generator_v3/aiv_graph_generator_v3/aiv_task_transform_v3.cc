@@ -55,7 +55,7 @@ namespace TaskGraphGeneratorV3 {
             AivRuntimeTaskSnapshotV3 snapshot;
             NodeId headNodeId{INVALID_NODE_ID};
             NodeId endNodeId{INVALID_NODE_ID};
-            std::map<uint32_t, AivNodeRecord> taskIdToNode;
+            std::unordered_map<uint32_t, AivNodeRecord> taskIdToNode;
             std::vector<NodeId> internalNodeIds;
             std::set<NodeId> inactiveNodeIds;
             std::unordered_map<NodeId, std::vector<uint32_t>> cpGmMergeSourceTaskIds;
@@ -76,6 +76,27 @@ namespace TaskGraphGeneratorV3 {
             size_t urmaCountMismatchCount{0};
             // 各展开阶段耗时/内存记录，展开结束时汇总进 AivGraphGenerateOutputV3。
             std::vector<StageRecord> stageStats;
+        };
+
+        // 本 launch 的内部节点由 graph 连续分配 NodeId，集合状态可直接按局部下标索引。
+        class AivLocalNodeIndex {
+        public:
+            explicit AivLocalNodeIndex(const std::vector<NodeId>& internalNodeIds)
+                : firstNodeId_(internalNodeIds.front()),
+                  nodeCount_(internalNodeIds.size())
+            {}
+
+            bool Contains(NodeId nodeId) const
+            {
+                return nodeId >= firstNodeId_ && static_cast<size_t>(nodeId - firstNodeId_) < nodeCount_;
+            }
+            size_t Index(NodeId nodeId) const { return static_cast<size_t>(nodeId - firstNodeId_); }
+            NodeId NodeAt(size_t index) const { return firstNodeId_ + static_cast<NodeId>(index); }
+            size_t Size() const { return nodeCount_; }
+
+        private:
+            NodeId firstNodeId_;
+            size_t nodeCount_;
         };
 
         struct SetWaitKey {
@@ -132,6 +153,12 @@ namespace TaskGraphGeneratorV3 {
         uint64_t ElapsedNs(AivExpandClock::time_point start, AivExpandClock::time_point end)
         {
             return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
+        }
+
+        uint64_t TimePointNs(AivExpandClock::time_point time)
+        {
+            return static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count());
         }
 
         bool IsValidPipe(uint32_t pipe) { return pipe < AIV_PIPE_NUM; }
@@ -314,13 +341,41 @@ namespace TaskGraphGeneratorV3 {
             AivPreparedTaskNodes mte3Tasks;
         };
 
+        enum class AivPrepareStage {
+            LOAD_SNAPSHOT,
+            PIPE_TRANSLATION,
+            URMA_TRANSLATION,
+        };
+
+        struct AivPrepareInterval {
+            uint64_t beginNs{0};
+            uint64_t endNs{0};
+            bool valid{false};
+        };
+
         struct AivPreparedGraph {
+            const AivPrepareInterval& GetInterval(AivPrepareStage stage) const
+            {
+                switch (stage) {
+                    case AivPrepareStage::LOAD_SNAPSHOT:
+                        return loadInterval;
+                    case AivPrepareStage::PIPE_TRANSLATION:
+                        return pipeTranslationInterval;
+                    case AivPrepareStage::URMA_TRANSLATION:
+                        return urmaTranslationInterval;
+                }
+                return loadInterval;
+            }
+
             AivRuntimeTaskSnapshotV3 snapshot;
             HcclResult loadResult{HCCL_SUCCESS};
             std::string errorMessage;
             uint64_t loadNs{0};
+            AivPrepareInterval loadInterval;
             uint64_t pipeTranslationNs{0};
+            AivPrepareInterval pipeTranslationInterval;
             uint64_t urmaTranslationNs{0};
+            AivPrepareInterval urmaTranslationInterval;
             std::vector<AivPreparedBlockNodes> blocks;
             std::vector<AivPreparedTaskNodes> urmaChannels;
         };
@@ -336,6 +391,41 @@ namespace TaskGraphGeneratorV3 {
                 }
             }
         };
+
+        uint64_t
+        CalculatePrepareIntervalUnionNs(const std::vector<AivPreparedGraph>& preparedBatch, AivPrepareStage stage)
+        {
+            std::vector<std::pair<uint64_t, uint64_t>> intervals;
+            intervals.reserve(preparedBatch.size());
+            for (const AivPreparedGraph& prepared : preparedBatch) {
+                const AivPrepareInterval& interval = prepared.GetInterval(stage);
+                if (interval.valid && interval.endNs >= interval.beginNs) {
+                    intervals.emplace_back(interval.beginNs, interval.endNs);
+                }
+            }
+            std::sort(intervals.begin(), intervals.end());
+
+            uint64_t unionNs = 0;
+            uint64_t currentBegin = 0;
+            uint64_t currentEnd = 0;
+            bool hasCurrent = false;
+            for (const auto& interval : intervals) {
+                if (!hasCurrent || interval.first > currentEnd) {
+                    if (hasCurrent) {
+                        unionNs += currentEnd - currentBegin;
+                    }
+                    currentBegin = interval.first;
+                    currentEnd = interval.second;
+                    hasCurrent = true;
+                } else {
+                    currentEnd = std::max(currentEnd, interval.second);
+                }
+            }
+            if (hasCurrent) {
+                unionNs += currentEnd - currentBegin;
+            }
+            return unionNs;
+        }
 
         void PrepareAivTaskNodes(const std::vector<AivRuntimeTaskV3>& tasks, AivPreparedTaskNodes& nodes)
         {
@@ -354,14 +444,19 @@ namespace TaskGraphGeneratorV3 {
 
             AivSnapshotJsonLoaderV3 loader;
             const auto loadStart = AivExpandClock::now();
+            result.loadInterval.beginNs = TimePointNs(loadStart);
             result.loadResult = loader.LoadByDeviceAndLaunch(
                 aivGraph->GetDeviceId(), aivGraph->GetLaunchIdx(), result.snapshot, result.errorMessage);
-            result.loadNs = ElapsedNs(loadStart, AivExpandClock::now());
+            const auto loadEnd = AivExpandClock::now();
+            result.loadInterval.endNs = TimePointNs(loadEnd);
+            result.loadNs = ElapsedNs(loadStart, loadEnd);
+            result.loadInterval.valid = true;
             if (result.loadResult != HCCL_SUCCESS) {
                 return;
             }
 
             const auto pipeTranslationStart = AivExpandClock::now();
+            result.pipeTranslationInterval.beginNs = TimePointNs(pipeTranslationStart);
             result.blocks.resize(result.snapshot.blocks.size());
             for (size_t blockIndex = 0; blockIndex < result.snapshot.blocks.size(); ++blockIndex) {
                 const AivRuntimeBlockSnapshotV3& block = result.snapshot.blocks[blockIndex];
@@ -370,15 +465,22 @@ namespace TaskGraphGeneratorV3 {
                 PrepareAivTaskNodes(block.mte2Tasks, nodes.mte2Tasks);
                 PrepareAivTaskNodes(block.mte3Tasks, nodes.mte3Tasks);
             }
-            result.pipeTranslationNs = ElapsedNs(pipeTranslationStart, AivExpandClock::now());
+            const auto pipeTranslationEnd = AivExpandClock::now();
+            result.pipeTranslationInterval.endNs = TimePointNs(pipeTranslationEnd);
+            result.pipeTranslationNs = ElapsedNs(pipeTranslationStart, pipeTranslationEnd);
+            result.pipeTranslationInterval.valid = true;
 
             const auto urmaTranslationStart = AivExpandClock::now();
+            result.urmaTranslationInterval.beginNs = TimePointNs(urmaTranslationStart);
             result.urmaChannels.resize(result.snapshot.urmaChannels.size());
             for (size_t channelIndex = 0; channelIndex < result.snapshot.urmaChannels.size(); ++channelIndex) {
                 PrepareAivTaskNodes(
                     result.snapshot.urmaChannels[channelIndex].tasks, result.urmaChannels[channelIndex]);
             }
-            result.urmaTranslationNs = ElapsedNs(urmaTranslationStart, AivExpandClock::now());
+            const auto urmaTranslationEnd = AivExpandClock::now();
+            result.urmaTranslationInterval.endNs = TimePointNs(urmaTranslationEnd);
+            result.urmaTranslationNs = ElapsedNs(urmaTranslationStart, urmaTranslationEnd);
+            result.urmaTranslationInterval.valid = true;
         }
 
         HcclResult AddEdge(TaskGraphGeneratorV3* graph, NodeId parent, NodeId child)
@@ -782,10 +884,10 @@ namespace TaskGraphGeneratorV3 {
 
         HcclResult AddSetWaitFlagEdges(AivLaunchContext& ctx)
         {
-            std::set<NodeId> internalSet(ctx.internalNodeIds.begin(), ctx.internalNodeIds.end());
+            const AivLocalNodeIndex nodeIndex(ctx.internalNodeIds);
             std::deque<NodeId> readyQueue;
-            std::set<NodeId> queued;
-            std::set<NodeId> executed;
+            std::vector<uint8_t> queued(nodeIndex.Size(), 0U);
+            std::vector<uint8_t> executed(nodeIndex.Size(), 0U);
             std::map<SetWaitKey, std::deque<NodeId>> seenSetFlags;
 
             TaskNode* head = ctx.graph->GetNode(ctx.headNodeId);
@@ -796,13 +898,13 @@ namespace TaskGraphGeneratorV3 {
                 if (child == nullptr) {
                     return HCCL_E_PTR;
                 }
-                if (internalSet.count(child->GetNodeId()) != 0) {
-                    queued.insert(child->GetNodeId());
+                if (nodeIndex.Contains(child->GetNodeId())) {
+                    queued[nodeIndex.Index(child->GetNodeId())] = 1U;
                     readyQueue.push_back(child->GetNodeId());
                 }
             }
 
-            auto isExecutable = [&executed](const TaskNode* node) {
+            auto isExecutable = [&nodeIndex, &executed](const TaskNode* node) {
                 if (node == nullptr) {
                     return false;
                 }
@@ -813,13 +915,14 @@ namespace TaskGraphGeneratorV3 {
                     if (parent->GetType() == TaskType::START) {
                         continue;
                     }
-                    if (executed.count(parent->GetNodeId()) == 0) {
+                    const NodeId parentId = parent->GetNodeId();
+                    if (!nodeIndex.Contains(parentId) || executed[nodeIndex.Index(parentId)] == 0U) {
                         return false;
                     }
                 }
                 return true;
             };
-            auto enqueueChildren = [&ctx, &internalSet, &queued, &readyQueue](const TaskNode* node) -> HcclResult {
+            auto enqueueChildren = [&ctx, &nodeIndex, &queued, &readyQueue](const TaskNode* node) -> HcclResult {
                 if (node == nullptr) {
                     return HCCL_E_PTR;
                 }
@@ -828,11 +931,11 @@ namespace TaskGraphGeneratorV3 {
                         return HCCL_E_PTR;
                     }
                     const NodeId childId = child->GetNodeId();
-                    if (internalSet.count(childId) == 0 || queued.count(childId) != 0) {
+                    if (!nodeIndex.Contains(childId) || queued[nodeIndex.Index(childId)] != 0U) {
                         continue;
                     }
                     readyQueue.push_back(childId);
-                    queued.insert(childId);
+                    queued[nodeIndex.Index(childId)] = 1U;
                 }
                 return HCCL_SUCCESS;
             };
@@ -861,8 +964,8 @@ namespace TaskGraphGeneratorV3 {
 
                 const NodeId nodeId = readyQueue.front();
                 readyQueue.pop_front();
-                queued.erase(nodeId);
-                if (executed.count(nodeId) != 0) {
+                queued[nodeIndex.Index(nodeId)] = 0U;
+                if (executed[nodeIndex.Index(nodeId)] != 0U) {
                     unmatchedCnt = 0;
                     continue;
                 }
@@ -873,7 +976,7 @@ namespace TaskGraphGeneratorV3 {
                 }
                 if (!isExecutable(node)) {
                     readyQueue.push_back(nodeId);
-                    queued.insert(nodeId);
+                    queued[nodeIndex.Index(nodeId)] = 1U;
                     ++unmatchedCnt;
                     continue;
                 }
@@ -884,7 +987,7 @@ namespace TaskGraphGeneratorV3 {
                         return HCCL_E_PTR;
                     }
                     seenSetFlags[MakeSetWaitKey(*node, setFlag->GetEvent())].push_back(nodeId);
-                    executed.insert(nodeId);
+                    executed[nodeIndex.Index(nodeId)] = 1U;
                     HcclResult ret = enqueueChildren(node);
                     if (ret != HCCL_SUCCESS) {
                         return ret;
@@ -893,7 +996,7 @@ namespace TaskGraphGeneratorV3 {
                     continue;
                 }
                 if (node->GetType() != TaskType::AIV_WAIT_FLAG) {
-                    executed.insert(nodeId);
+                    executed[nodeIndex.Index(nodeId)] = 1U;
                     HcclResult ret = enqueueChildren(node);
                     if (ret != HCCL_SUCCESS) {
                         return ret;
@@ -909,7 +1012,7 @@ namespace TaskGraphGeneratorV3 {
                 auto iter = seenSetFlags.find(key);
                 if (iter == seenSetFlags.end() || iter->second.empty()) {
                     readyQueue.push_back(nodeId);
-                    queued.insert(nodeId);
+                    queued[nodeIndex.Index(nodeId)] = 1U;
                     ++unmatchedCnt;
                     continue;
                 }
@@ -920,7 +1023,7 @@ namespace TaskGraphGeneratorV3 {
                     return ret;
                 }
                 ++ctx.setWaitEdgeCount;
-                executed.insert(nodeId);
+                executed[nodeIndex.Index(nodeId)] = 1U;
                 ret = enqueueChildren(node);
                 if (ret != HCCL_SUCCESS) {
                     return ret;
@@ -1034,11 +1137,12 @@ namespace TaskGraphGeneratorV3 {
             if (ctx.graph == nullptr || ctx.headNodeId == INVALID_NODE_ID) {
                 return 0;
             }
-            std::set<NodeId> internalSet(ctx.internalNodeIds.begin(), ctx.internalNodeIds.end());
-            std::set<NodeId> visited;
+            const AivLocalNodeIndex nodeIndex(ctx.internalNodeIds);
+            std::vector<uint8_t> visited(nodeIndex.Size(), 0U);
             std::queue<NodeId> nodeQueue;
             nodeQueue.push(ctx.headNodeId);
-            visited.insert(ctx.headNodeId);
+            visited[nodeIndex.Index(ctx.headNodeId)] = 1U;
+            size_t visitedCount = 1;
 
             while (!nodeQueue.empty()) {
                 const NodeId nodeId = nodeQueue.front();
@@ -1052,15 +1156,18 @@ namespace TaskGraphGeneratorV3 {
                         continue;
                     }
                     const NodeId childId = child->GetNodeId();
-                    if (internalSet.count(childId) == 0 || IsInactive(ctx, childId)) {
+                    if (!nodeIndex.Contains(childId) || IsInactive(ctx, childId)) {
                         continue;
                     }
-                    if (visited.insert(childId).second) {
+                    const size_t childIndex = nodeIndex.Index(childId);
+                    if (visited[childIndex] == 0U) {
+                        visited[childIndex] = 1U;
+                        ++visitedCount;
                         nodeQueue.push(childId);
                     }
                 }
             }
-            return visited.size();
+            return visitedCount;
         }
 
         bool IsCpGmExternalMemType(MemType memType)
@@ -2069,8 +2176,13 @@ namespace TaskGraphGeneratorV3 {
             if (barriers.empty()) {
                 return {};
             }
+            // taskIdToNode 改为哈希索引后，仅在依赖有序语义的合并入口恢复 taskId 升序。
+            std::sort(barriers.begin(), barriers.end(), [](const AivNodeRecord& lhs, const AivNodeRecord& rhs) {
+                return lhs.task->taskId < rhs.task->taskId;
+            });
 
-            std::map<uint32_t, size_t> taskIdToIndex;
+            std::unordered_map<uint32_t, size_t> taskIdToIndex;
+            taskIdToIndex.reserve(barriers.size());
             for (size_t i = 0; i < barriers.size(); ++i) {
                 taskIdToIndex[barriers[i].task->taskId] = i;
             }
@@ -2111,12 +2223,19 @@ namespace TaskGraphGeneratorV3 {
 
         std::vector<MergeGroup> BuildSyncAllGroups(const AivLaunchContext& ctx)
         {
-            std::map<uint32_t, MergeGroup> groupsByRound;
+            std::vector<AivNodeRecord> syncTasks;
             for (const auto& entry : ctx.taskIdToNode) {
                 const AivNodeRecord& record = entry.second;
-                if (record.task == nullptr || record.task->taskType != AivRuntimeTaskTypeV3::SYNC_ALL) {
-                    continue;
+                if (record.task != nullptr && record.task->taskType == AivRuntimeTaskTypeV3::SYNC_ALL) {
+                    syncTasks.push_back(record);
                 }
+            }
+            std::sort(syncTasks.begin(), syncTasks.end(), [](const AivNodeRecord& lhs, const AivNodeRecord& rhs) {
+                return lhs.task->taskId < rhs.task->taskId;
+            });
+
+            std::map<uint32_t, MergeGroup> groupsByRound;
+            for (const AivNodeRecord& record : syncTasks) {
                 MergeGroup& group = groupsByRound[record.task->syncRound];
                 group.memberNodeIds.push_back(record.nodeId);
                 group.memberTaskIds.push_back(record.task->taskId);
@@ -2335,11 +2454,11 @@ namespace TaskGraphGeneratorV3 {
                 return HCCL_E_PARA;
             }
 
-            std::set<NodeId> internalSet(ctx.internalNodeIds.begin(), ctx.internalNodeIds.end());
-            std::set<NodeId> reachableInternalNodes;
+            const AivLocalNodeIndex nodeIndex(ctx.internalNodeIds);
+            std::vector<uint8_t> reachableInternalNodes(nodeIndex.Size(), 0U);
             std::queue<NodeId> nodeQueue;
             nodeQueue.push(ctx.headNodeId);
-            reachableInternalNodes.insert(ctx.headNodeId);
+            reachableInternalNodes[nodeIndex.Index(ctx.headNodeId)] = 1U;
             while (!nodeQueue.empty()) {
                 const NodeId nodeId = nodeQueue.front();
                 nodeQueue.pop();
@@ -2352,17 +2471,25 @@ namespace TaskGraphGeneratorV3 {
                         return HCCL_E_PTR;
                     }
                     const NodeId childId = child->GetNodeId();
-                    if (internalSet.count(childId) == 0 || IsInactive(ctx, childId)
-                        || reachableInternalNodes.count(childId) != 0) {
+                    if (!nodeIndex.Contains(childId) || IsInactive(ctx, childId)) {
                         continue;
                     }
-                    reachableInternalNodes.insert(childId);
+                    const size_t childIndex = nodeIndex.Index(childId);
+                    if (reachableInternalNodes[childIndex] != 0U) {
+                        continue;
+                    }
+                    reachableInternalNodes[childIndex] = 1U;
                     nodeQueue.push(childId);
                 }
             }
 
-            std::set<NodeId> tails;
-            for (NodeId nodeId : reachableInternalNodes) {
+            std::vector<NodeId> tails;
+            // 按局部下标递增扫描，保持原 std::set 的 NodeId 升序。
+            for (size_t index = 0; index < nodeIndex.Size(); ++index) {
+                if (reachableInternalNodes[index] == 0U) {
+                    continue;
+                }
+                const NodeId nodeId = nodeIndex.NodeAt(index);
                 TaskNode* node = ctx.graph->GetNode(nodeId);
                 if (node == nullptr) {
                     return HCCL_E_PTR;
@@ -2372,13 +2499,13 @@ namespace TaskGraphGeneratorV3 {
                 }
                 bool hasInternalChild = false;
                 for (TaskNode* child : node->GetChildren()) {
-                    if (child != nullptr && internalSet.count(child->GetNodeId()) != 0) {
+                    if (child != nullptr && nodeIndex.Contains(child->GetNodeId())) {
                         hasInternalChild = true;
                         break;
                     }
                 }
                 if (!hasInternalChild) {
-                    tails.insert(nodeId);
+                    tails.push_back(nodeId);
                 }
             }
 
@@ -2443,6 +2570,7 @@ namespace TaskGraphGeneratorV3 {
             StageTimerOptions stageOptions;
             stageOptions.infoLevel = false;
             stageOptions.logPrefix = "AIV expand stage finished";
+            stageOptions.parent = "BuildDagEdges.ExpandAiv";
             stageOptions.sink = &ctx.stageStats;
             {
                 // 先于 StageTimer 构造，提前返回时也先落 StageRecord，再补并行准备耗时。
@@ -2472,6 +2600,8 @@ namespace TaskGraphGeneratorV3 {
                     return ret;
                 }
                 ctx.taskJsonTotalTaskCount = CountAivSnapshotTasks(ctx.snapshot);
+                ctx.taskIdToNode.reserve(ctx.taskJsonTotalTaskCount);
+                ctx.internalNodeIds.reserve(ctx.taskJsonTotalTaskCount + 2U);
                 stageTimer.SetExtra(DescribeSnapshotTaskTypeCounts(ctx.snapshot));
             }
             const uint32_t maxTaskId = FindMaxTaskId(ctx.snapshot);
@@ -2589,11 +2719,25 @@ namespace TaskGraphGeneratorV3 {
             output.cpGmMergedOriginalNodeCount += ctx.cpGmMergedOriginalNodeCount;
             output.cpGmGeneratedNodeCount += ctx.cpGmGeneratedNodeCount;
             output.cpGmInactiveNodeCount += ctx.cpGmInactiveNodeCount;
-            // 分阶段耗时/内存汇总：跨图累计，供 ExpandAivSubGraphs 打汇总日志定位热点阶段。
+            // totalNs 保留跨图累计成本；wallNs 只累计当前串行部分，并行 Prepare 按批次区间并集补记。
             for (const StageRecord& record : ctx.stageStats) {
                 AivStageSummaryV3& summary = output.stageSummaries[record.stage];
                 summary.totalNs += record.costNs;
                 summary.peakHwmKb = std::max(summary.peakHwmKb, record.hwmKb);
+
+                uint64_t preparedCostNs = 0;
+                if (record.stage == "LoadSnapshot") {
+                    preparedCostNs = prepared.loadNs;
+                } else if (record.stage == "BuildPipeSkeleton") {
+                    preparedCostNs = prepared.pipeTranslationNs;
+                } else if (record.stage == "BuildUrmaChannel") {
+                    preparedCostNs = prepared.urmaTranslationNs;
+                }
+                const uint64_t serialCostNs = record.costNs >= preparedCostNs ? record.costNs - preparedCostNs : 0U;
+                summary.wallNs += serialCostNs;
+                if (record.stage == "LoadSnapshot") {
+                    output.loadSnapshotWallNs += serialCostNs;
+                }
             }
             return HCCL_SUCCESS;
         }
@@ -2825,6 +2969,14 @@ namespace TaskGraphGeneratorV3 {
             for (std::thread& worker : workers) {
                 worker.join();
             }
+            const uint64_t loadIntervalNs
+                = CalculatePrepareIntervalUnionNs(preparedBatch, AivPrepareStage::LOAD_SNAPSHOT);
+            output.stageSummaries["LoadSnapshot"].wallNs += loadIntervalNs;
+            output.loadSnapshotWallNs += loadIntervalNs;
+            output.stageSummaries["BuildPipeSkeleton"].wallNs
+                += CalculatePrepareIntervalUnionNs(preparedBatch, AivPrepareStage::PIPE_TRANSLATION);
+            output.stageSummaries["BuildUrmaChannel"].wallNs
+                += CalculatePrepareIntervalUnionNs(preparedBatch, AivPrepareStage::URMA_TRANSLATION);
 
             for (size_t slotIndex = 0; slotIndex < batchSize; ++slotIndex) {
                 TaskAivGraph* aivGraph = input.aivGraphs[batchBegin + slotIndex];

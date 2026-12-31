@@ -114,12 +114,9 @@ private:
             AivSim::AivKernelExecutor::GetInstance().ReportRecordError("TPipe has no AIV hardware UB backing");
             return false;
         }
-        // 持久 UB 的基址不保证 32B 对齐；先对齐基址。
-        const uint64_t alignedAddr = AlignUp(ubBuffer.addr, UB_ALIGN_BYTES);
-        // 按 blockId 取本 block 的独立游标；operator[] 首次访问即插入 0，新 block 从区间起点开始。
         uint64_t& ubOffset = ubOffsetPerBlock_[blockId];
         const uint64_t alignedOffset = AlignUp(ubOffset, UB_ALIGN_BYTES);
-        base = alignedAddr + alignedOffset;
+        base = ubBuffer.addr + alignedOffset;
         ubOffset = alignedOffset + bytes;
         return true;
     }

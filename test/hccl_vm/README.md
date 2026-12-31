@@ -1421,6 +1421,25 @@ HCCL-VM 通过 `LD_PRELOAD` 多层劫持模拟 HCCL 通信算子：Level 0 劫�
 | Topology | 拓扑，设备连接关系                                               |
 | Rank     | 进程编号，在 MPI 中的标识                                         |
 
+### 工具使用限制
+
+本节汇总 HCCL-VM 工具当前版本的已知使用限制，供用户在选择运行模式与评估仿真结果时参考。运行模式的定义、切换方式及各自定位参见 4.9 节。
+
+**限制一：check-only 模式不支持部分 AICPU AllToAllV 序列算法**
+
+check-only（仅校验）模式下不支持以下两个算法，工具在执行时会明确拦截并报错：
+
+| 算法名 | 算子类型 |
+| ---- | ---- |
+| `AicpuAllToAllVSequenceMeshMesh` | AllToAllV |
+| `AicpuAllToAllVCSequenceMeshMesh` | AllToAllVC |
+
+涉及上述算法的算例请勿在 check-only 模式下运行；如需执行或校验，请切换至 `normal` 模式。
+
+**限制二：estimate 模式轻量性能仿真的数据量适用范围**
+
+estimate（估算）模式配合估算插件（@estimate，参见 4.9.5 节）提供轻量性能仿真。该仿真为近似估算，其精度与通信数据量相关：一般仅在大数据量场景下性能仿真结果才较为准确，小数据量场景的仿真结果仅供参考。此处大数据量一般指单次通信数据量 **1GB 及以上**。
+
 ---
 
 **文档版本**：v1.4。

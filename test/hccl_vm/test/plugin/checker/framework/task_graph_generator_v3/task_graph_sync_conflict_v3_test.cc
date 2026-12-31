@@ -867,11 +867,19 @@ namespace {
 
     TEST_F(SyncConflictTest, AivFlagFieldsCreateIndependentBuckets)
     {
+        // 多通信域修复后，非 SendRecv 的 flag cell 键取 commHash+opIter（launchIdx 不再参与键值）。
+        auto makePosition = [](uint64_t commHash, uint32_t opIter) {
+            TaskPosition position;
+            position.deviceId = 0;
+            position.launchIdx = 1;
+            position.commHash = commHash;
+            position.opIter = opIter;
+            return position;
+        };
         const std::vector<std::pair<TaskPosition, AivFlagSync>> resources{
-            {MakeAivPosition(0, 1), MakeFlag(0x100, 0)},
-            {MakeAivPosition(0, 1), MakeFlag(0x100, 1)},
-            {MakeAivPosition(0, 2), MakeFlag(0x100, 0)},
-            {MakeAivPosition(0, 1), MakeFlag(0x200, 0)},
+            {makePosition(0x10, 1), MakeFlag(0x100, 0)}, {makePosition(0x10, 1), MakeFlag(0x100, 1)},
+            {makePosition(0x20, 1), MakeFlag(0x100, 0)}, {makePosition(0x10, 2), MakeFlag(0x100, 0)},
+            {makePosition(0x10, 1), MakeFlag(0x200, 0)},
         };
 
         TaskStart* start = AddMainStart();
@@ -1640,6 +1648,85 @@ namespace {
         EXPECT_EQ(stats.copiedEdgeCount, 8U);
         EXPECT_EQ(stats.resourceBucketCount, 2U);
         EXPECT_EQ(stats.pairCount, 2U);
+        EXPECT_EQ(stats.conflictCount, 0U);
+    }
+
+    // =====================================================================
+    // A9/A7 裁判网：布局重排与 SyncPair resource 指针化只改变存储方式，
+    // 不得改变 AICPU/AIV/CCU 的资源身份、配对及冲突检查行为。
+    // =====================================================================
+
+    TEST_F(SyncConflictTest, AivFlagCellIdentitySurvivesLayoutOptimization)
+    {
+        TaskPosition sendPosition = MakeAivPosition(3, 17, 9);
+        sendPosition.isAivSendRecv = true;
+        sendPosition.commHash = 0xabcdef;
+        sendPosition.opIter = 7;
+        const AivFlagCellKey sendKey = MakeAivFlagCellKey(sendPosition, 2, 0x1000);
+        EXPECT_TRUE(sendKey.isSendRecv);
+        EXPECT_EQ(sendKey.commHash, 0xabcdefU);
+        EXPECT_EQ(sendKey.scopeIndex, 7U);
+        EXPECT_EQ(sendKey.flagOwnerDevice, 2U);
+        EXPECT_EQ(sendKey.commInfoOffset, 0x1000U);
+
+        TaskPosition launchPosition = sendPosition;
+        launchPosition.isAivSendRecv = false;
+        launchPosition.launchIdx = 23;
+        const AivFlagCellKey launchKey = MakeAivFlagCellKey(launchPosition, 2, 0x1000);
+        EXPECT_FALSE(launchKey.isSendRecv);
+        // 多通信域修复后：非 SendRecv 同样取 commHash+opIter，launchIdx 不参与键值。
+        EXPECT_EQ(launchKey.commHash, 0xabcdefU);
+        EXPECT_EQ(launchKey.scopeIndex, 7U);
+        EXPECT_EQ(launchKey.flagOwnerDevice, 2U);
+        EXPECT_EQ(launchKey.commInfoOffset, 0x1000U);
+        EXPECT_NE(sendKey < launchKey, launchKey < sendKey);
+
+        // operator< 的字段优先级必须与布局优化前一致：isSendRecv 最先，commHash 其次。
+        AivFlagCellKey base{};
+        AivFlagCellKey bySendRecv = base;
+        bySendRecv.isSendRecv = true;
+        AivFlagCellKey byCommHash = base;
+        byCommHash.commHash = 1;
+        EXPECT_LT(base, bySendRecv);
+        EXPECT_LT(byCommHash, bySendRecv);
+    }
+
+    TEST_F(SyncConflictTest, ResourceIndirectionPreservesAicpuCcuAndAivChecks)
+    {
+        TaskStart* start = AddMainStart();
+
+        // AICPU notify 与 CCU CKE 各保留一条正常配对路径。
+        TaskRecordAICPU* aicpuPost = AddRecord(41);
+        TaskWaitAICPU* aicpuWait = AddWait(41);
+        AddEdge(start, aicpuPost);
+        AddEdge(aicpuPost, aicpuWait);
+        TaskRecordCCU* ccuPost = AddCcuRecord(0x1);
+        TaskWaitCCU* ccuWait = AddCcuWait(0x1);
+        AddEdge(start, ccuPost);
+        AddEdge(ccuPost, ccuWait);
+
+        // 同一 AIV flag cell 的两个 value 分属不同 bucket；跨组顺序必须保留。
+        const AivFlagSync firstFlag = MakeFlag(0xa000, 0, 1);
+        const AivFlagSync secondFlag = MakeFlag(0xa000, 0, 2);
+        TaskAivSendFlag* send1 = AddNode(std::make_unique<TaskAivSendFlag>(firstFlag));
+        TaskAivRecvFlag* recv1 = AddNode(std::make_unique<TaskAivRecvFlag>(firstFlag));
+        TaskAivSendFlag* send2 = AddNode(std::make_unique<TaskAivSendFlag>(secondFlag));
+        TaskAivRecvFlag* recv2 = AddNode(std::make_unique<TaskAivRecvFlag>(secondFlag));
+        AddEdge(start, send1);
+        AddEdge(send1, recv1);
+        AddEdge(recv1, send2);
+        AddEdge(send2, recv2);
+
+        // unmatched post 也保存 resource 指针，单独覆盖该构造路径。
+        TaskAivSetFlag* unmatchedSet = AddNode(std::make_unique<TaskAivSetFlag>(MakeEvent(5)));
+        AddEdge(start, unmatchedSet);
+
+        SyncConflictCheckStats stats;
+        ASSERT_EQ(CheckSyncResourceConflict(start, &stats), HCCL_SUCCESS);
+        EXPECT_EQ(stats.originalNodeCount, 10U);
+        EXPECT_EQ(stats.resourceBucketCount, 5U);
+        EXPECT_EQ(stats.pairCount, 5U);
+        EXPECT_EQ(stats.checkedBucketCount, 2U);
         EXPECT_EQ(stats.conflictCount, 0U);
     }
 } // namespace

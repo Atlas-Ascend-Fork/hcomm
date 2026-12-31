@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <sys/uio.h>
+#include <vector>
 #include "sim_aicpu_pipe_msg.h"
 
 namespace sim {
@@ -33,7 +34,8 @@ int PipeSendMsg(int fd, uint8_t cmd, const void* data, uint32_t len);
 
 int PipeSendMsgV(int fd, uint8_t cmd, const struct iovec* iov, uint32_t iovcnt);
 
-int PipeRecvMsg(int fd, uint8_t& outCmd, void* outData, uint32_t maxLen, uint32_t& outLen);
+// 接收一条消息：消息长度超过容器当前大小时自动扩充容器，收到的数据从容器首地址开始存放。
+int PipeRecvMsg(int fd, uint8_t& outCmd, std::vector<uint8_t>& outData, uint32_t& outLen);
 
 int PipeCreate(PipePair& pair);
 

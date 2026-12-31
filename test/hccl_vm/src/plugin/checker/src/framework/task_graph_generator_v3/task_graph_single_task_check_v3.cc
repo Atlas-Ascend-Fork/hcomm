@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "sim_log.h"
+#include "stage_timer.h"
 #include "storage_manager.h"
 #include "utils/check_utils.h"
 #include "utils/error_codes.h"
@@ -917,51 +918,64 @@ namespace TaskGraphGeneratorV3 {
             return HCCL_E_PTR;
         }
 
-        // 第一阶段先用 BFS 收集整张可达子图，避免同一个 DAG 节点被重复检查。
-        std::queue<const TaskNode*> candNode;
-        std::set<const TaskNode*> visitedNodes;
-        std::set<const TaskNode*> simulatedNodes;
-        for (const TaskNode* child : dummyStart->GetChildren()) {
-            if (child == nullptr) {
-                return HCCL_E_PTR;
-            }
-            visitedNodes.insert(child);
-            candNode.push(child);
-        }
+        StageTimerOptions childOptions;
+        childOptions.logPrefix = "CheckerV3 stage finished";
+        childOptions.defaultStatus = "failed";
+        childOptions.parent = "SingleTaskCheck";
 
-        while (!candNode.empty()) {
-            const TaskNode* curNode = candNode.front();
-            candNode.pop();
-            simulatedNodes.insert(curNode);
-            for (const TaskNode* child : curNode->GetChildren()) {
+        // 第一阶段先用 BFS 收集整张可达子图，避免同一个 DAG 节点被重复检查。
+        std::set<const TaskNode*> simulatedNodes;
+        {
+            StageTimer stageTimer("CollectReachableNodes", childOptions);
+            std::queue<const TaskNode*> candNode;
+            std::set<const TaskNode*> visitedNodes;
+            for (const TaskNode* child : dummyStart->GetChildren()) {
                 if (child == nullptr) {
                     return HCCL_E_PTR;
-                }
-                if (visitedNodes.count(child) != 0) {
-                    continue;
                 }
                 visitedNodes.insert(child);
                 candNode.push(child);
             }
+
+            while (!candNode.empty()) {
+                const TaskNode* curNode = candNode.front();
+                candNode.pop();
+                simulatedNodes.insert(curNode);
+                for (const TaskNode* child : curNode->GetChildren()) {
+                    if (child == nullptr) {
+                        return HCCL_E_PTR;
+                    }
+                    if (visitedNodes.count(child) != 0) {
+                        continue;
+                    }
+                    visitedNodes.insert(child);
+                    candNode.push(child);
+                }
+            }
+            stageTimer.SetStatus("success");
         }
 
         // 第二阶段逐节点做单点内存合法性检查。
         // 这里不依赖拓扑序，因为该阶段只校验任务自身的 src/dst 描述是否自洽。
-        if (stats != nullptr) {
-            stats->nodeCount = simulatedNodes.size() + 1U;
-            stats->dataTaskNodeCount = 0;
-            for (const TaskNode* node : simulatedNodes) {
-                if (IsDataMoveTaskNode(node)) {
-                    ++stats->dataTaskNodeCount;
+        {
+            StageTimer stageTimer("CheckTaskMemory", childOptions);
+            if (stats != nullptr) {
+                stats->nodeCount = simulatedNodes.size() + 1U;
+                stats->dataTaskNodeCount = 0;
+                for (const TaskNode* node : simulatedNodes) {
+                    if (IsDataMoveTaskNode(node)) {
+                        ++stats->dataTaskNodeCount;
+                    }
                 }
             }
-        }
 
-        for (const TaskNode* node : simulatedNodes) {
-            HcclResult ret = CheckDataMoveTaskMem(node);
-            if (ret != HCCL_SUCCESS) {
-                return ret;
+            for (const TaskNode* node : simulatedNodes) {
+                HcclResult ret = CheckDataMoveTaskMem(node);
+                if (ret != HCCL_SUCCESS) {
+                    return ret;
+                }
             }
+            stageTimer.SetStatus("success");
         }
 
         return HCCL_SUCCESS;

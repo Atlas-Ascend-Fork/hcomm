@@ -31,7 +31,8 @@ namespace TaskGraphGeneratorV3 {
 
     // 单个展开阶段的跨图累计统计：用于定位哪个阶段耗时最长、哪个阶段推高峰值内存。
     struct AivStageSummaryV3 {
-        uint64_t totalNs{0}; // 跨图累计耗时
+        uint64_t totalNs{0}; // 跨图累计耗时，并行准备部分会累加各图成本
+        uint64_t wallNs{0};  // 墙钟：并行准备区间取并集，再累计串行执行部分
         size_t peakHwmKb{0}; // 各图该阶段结束时 VmHWM 的最大值（KB）
     };
 
@@ -50,6 +51,9 @@ namespace TaskGraphGeneratorV3 {
         size_t cpGmGeneratedNodeCount{0};
         size_t cpGmInactiveNodeCount{0};
         uint64_t expandNs{0};
+        // LoadSnapshot 墙钟：并行文件加载区间取并集（重叠只计一次），再累加各图串行校验/统计耗时；
+        // 区别于 stageSummaries[LoadSnapshot].totalNs 的跨图累计耗时。
+        uint64_t loadSnapshotWallNs{0};
         // SendFlag/RecvFlag 全局配对（MatchSendRecvFlagEdges）耗时：它跨图执行，
         // 不属于任何单图阶段，单独计时避免与 expandNs 混排。
         uint64_t flagMatchNs{0};

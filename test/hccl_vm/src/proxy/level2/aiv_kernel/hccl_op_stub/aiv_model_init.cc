@@ -452,7 +452,7 @@ void aiv_dump_tasks(uint32_t launchIndex)
 {
     auto& executor = AivSim::AivKernelExecutor::GetInstance();
     // batch 的效果任务在 BatchCommit 前只存在于 pendingTasks，不会出现在快照的 channel 队列里；
-    // 落盘时若还有暂存任务，说明 kernel 漏了 FlushBatch/BatchCommit，必须让本次 launch 失败。
+    // 落盘时若还有暂存任务，说明 kernel 漏了 CommitByBatchHandle/BatchCommit，必须让本次 launch 失败。
     for (const auto& channel : executor.GetUrmaChannels()) {
         if (!channel.pendingTasks.empty()) {
             HCCL_VM_ERROR(

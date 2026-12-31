@@ -240,7 +240,8 @@ HcclVmResult DumpDataToFile(const std::string& dataId)
             auto opDetail = HcclSim::Storage::SelectOne<sim::operation::OpDetailTab>(
                 HcclSim::Storage::And(
                     HcclSim::Storage::Eq(&sim::operation::OpDetailTab::commId, member.id),
-                    HcclSim::Storage::Eq(&sim::operation::OpDetailTab::opIter, key.opIter)),
+                    HcclSim::Storage::Eq(&sim::operation::OpDetailTab::opIter, key.opIter),
+                    HcclSim::Storage::Eq(&sim::operation::OpDetailTab::captureOnly, 0U)),
                 HcclSim::Storage::OrderBy(&sim::operation::OpDetailTab::id, HcclSim::Storage::SortDirection::ASC),
                 HcclSim::Storage::Fields(&sim::operation::OpDetailTab::id, &sim::operation::OpDetailTab::endSeq));
             if (!opDetail.ok() && opDetail.code != HcclSim::Storage::DbCode::NOT_FOUND) {

@@ -72,6 +72,8 @@ struct OpDetailTab {
     uint32_t endSeq{0};
     // 算子实际生效的确定性等级：0=非确定 1=确定 2=严格保序，0xFFFFFFFF=未知。
     uint32_t deterministicLevel{0xFFFFFFFFu};
+    // ACLGraph 仅捕获、尚未回放的记录不属于执行序列。普通算子和已开始回放的算子为 0。
+    uint32_t captureOnly{0};
 };
 
 struct OpMemInfoTab {

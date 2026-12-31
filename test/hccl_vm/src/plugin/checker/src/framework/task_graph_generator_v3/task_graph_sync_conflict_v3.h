@@ -34,7 +34,8 @@ namespace TaskGraphGeneratorV3 {
         size_t transferIndexMismatchCount{0};
     };
 
-    HcclResult CheckSyncResourceConflict(const TaskNode* start, SyncConflictCheckStats* stats = nullptr);
+    HcclResult CheckSyncResourceConflict(
+        const TaskNode* start, SyncConflictCheckStats* stats = nullptr, const char* stageParent = "SyncConflict");
 } // namespace TaskGraphGeneratorV3
 } // namespace HcclSim
 

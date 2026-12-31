@@ -268,8 +268,11 @@ set_target_properties(test_ai_core_stub PROPERTIES
 target_link_libraries(test_ai_core_stub gtest_main)
 if(TARGET hccl_aiv_kernel_base)
     target_compile_definitions(test_ai_core_stub PRIVATE HCCL_VM_TEST_AIV_KERNEL)
+    target_sources(test_ai_core_stub PRIVATE aiv_urma_comm_base_test.cc)
     target_include_directories(test_ai_core_stub BEFORE PRIVATE
         $<TARGET_PROPERTY:hccl_aiv_kernel_base,INCLUDE_DIRECTORIES>
+        $<TARGET_PROPERTY:hccl_aiv_all_gather_op,INCLUDE_DIRECTORIES>
+        $<TARGET_PROPERTY:hccl_aiv_all_to_all_op,INCLUDE_DIRECTORIES>
     )
 endif()
 

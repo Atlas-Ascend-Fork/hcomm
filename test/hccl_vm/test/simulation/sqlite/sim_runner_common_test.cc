@@ -14,7 +14,10 @@
 #include <cstring>
 #include <chrono>
 #include <future>
+#include <memory>
+#include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 #include <gtest/gtest.h>
 
@@ -23,6 +26,8 @@
 #include "runtime_state/db_sim_runner_ops.h"
 #include "storage/storage_session.h"
 #include "sqlite/simulation_storage_test_helper.h"
+#include "sim_log.h"
+#include <spdlog/sinks/ostream_sink.h>
 
 extern uint64_t g_cur_server_key;
 
@@ -680,8 +685,8 @@ TEST_F(SimRunnerCommonFullPortTest, GetPortByName_DeviceNotFound_ReturnError)
 }
 
 // ---- MarkAndSyncCommunicatorDestroy 首错诊断（快路径）----
-// 超时汇总路径（固定 300s 预算）不在 UT 实测；此处覆盖两类快速失败出口的
-// 返回合同与日志字段（self 读取失败 / 无效成员），轮询统计由代码审查保证。
+// 此处覆盖两类快速失败出口的返回合同与日志字段（self 读取失败 / 无效成员）；
+// 轮询等待与超时汇总路径见文末 SimRunnerCommonDestroySyncTest（预算经环境变量缩短后实测）。
 TEST_F(SimRunnerCommonTest, MarkAndSyncDestroy_SelfReadNotFound_ReturnFalseFast)
 {
     // 不存在的 commId：self 读取 NOT_FOUND → 立即 false（不进入 300s 轮询）
@@ -701,4 +706,310 @@ TEST_F(SimRunnerCommonTest, MarkAndSyncDestroy_ZeroCommId_ReturnFalseFast)
         = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - startedAt).count();
     EXPECT_FALSE(ok);
     EXPECT_LT(elapsedMs, 5000);
+}
+
+// ---- MarkAndSyncCommunicatorDestroy 销毁同步：无进展超时 + 未到齐成员摘要 ----
+// 无进展预算经环境变量在进程内首次调用时解析并缓存(函数内 static)，同一进程只能生效一个值；
+// 因此在静态初始化期(main 之前、任何用例调用该函数之前)一次性置为缩短后的预算，本节用例共用。
+namespace {
+constexpr const char* kDestroySyncBudgetEnvName = "HCCL_VM_DESTROY_SYNC_NO_PROGRESS_TIMEOUT_MS";
+// 取合法范围 [100, 86400000] 内的 600ms：需明显大于轮询退避间隔(100ms 起、200ms 封顶)，
+// 保证每次成员到达都能在当前预算周期内被至少一次轮询观察到。
+constexpr uint32_t kDestroySyncBudgetMs = 600U;
+// 成员到达间隔：小于预算，每次到达都应刷新无进展截止时间。
+constexpr uint32_t kDestroySyncArrivalGapMs = 150U;
+
+class DestroySyncBudgetEnvInstaller {
+public:
+    DestroySyncBudgetEnvInstaller()
+    {
+        setenv(kDestroySyncBudgetEnvName, std::to_string(kDestroySyncBudgetMs).c_str(), 1);
+    }
+};
+
+const DestroySyncBudgetEnvInstaller kDestroySyncBudgetEnvInstaller;
+
+// 后台线程的 RAII 收尾：断言提前退出的路径也必须先 join，之后 TearDown 才能关闭存储会话。
+class ThreadJoinGuard {
+public:
+    explicit ThreadJoinGuard(std::thread& thread) : thread_(thread) {}
+
+    ~ThreadJoinGuard()
+    {
+        if (thread_.joinable()) {
+            thread_.join();
+        }
+    }
+
+private:
+    // 拷贝禁用采用私有且不提供实现的声明形式(C++03 惯用写法), 规避检视规则对删除函数声明的误报。
+    ThreadJoinGuard(const ThreadJoinGuard&);
+    ThreadJoinGuard& operator=(const ThreadJoinGuard&);
+    std::thread& thread_;
+};
+} // namespace
+
+class SimRunnerCommonDestroySyncTest : public testing::Test {
+protected:
+    void SetUp() override
+    {
+        (void)kDestroySyncBudgetEnvInstaller;
+        ASSERT_STREQ(std::getenv(kDestroySyncBudgetEnvName), std::to_string(kDestroySyncBudgetMs).c_str());
+
+        SetupTestData();
+
+        // 超时摘要只经日志输出：临时替换全局 logger 捕获日志文本(同 reduce_order_check_v3_test 的做法)。
+        previousLogger_ = g_logger;
+        auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(logStream_);
+        logger_ = std::make_shared<spdlog::logger>("destroy-sync-test", sink);
+        logger_->set_pattern("%v");
+        logger_->set_level(spdlog::level::info);
+        g_logger = logger_.get();
+    }
+
+    void TearDown() override
+    {
+        g_logger = previousLogger_;
+        CleanUpDb();
+    }
+
+    // 建一个通信域(rank_size 个成员行，comm_id + comm_hash 相同)，成员 status 统一初始化；
+    // 返回按 rank_id 升序排列的成员行 id。
+    std::vector<uint64_t>
+    InsertDestroySyncDomain(const char* commName, uint64_t commHash, uint32_t rankSize, uint8_t status)
+    {
+        std::vector<uint64_t> memberIds;
+        for (uint32_t rankId = 0; rankId < rankSize; ++rankId) {
+            sim::runtime::Communicator member{};
+            std::strncpy(member.comm_id, commName, sizeof(member.comm_id) - 1);
+            member.rank_size = rankSize;
+            member.rank_id = rankId;
+            member.device_id = 1000U + rankId;
+            member.comm_hash = commHash;
+            member.status = status;
+            memberIds.push_back(runnerdb_test::InsertRecord<sim::runtime::Communicator>(member));
+        }
+        return memberIds;
+    }
+
+    // 模拟其他 rank 调用销毁接口：把成员行 status 标为已销毁(sim::runtime::COMM_STATUS_DESTROYED)。
+    static bool MarkMemberDestroyed(uint64_t memberId)
+    {
+        return sim::runtime::Db::Update<sim::runtime::Communicator>(
+                   HcclSim::Storage::Eq(&sim::runtime::Communicator::id, memberId),
+                   HcclSim::Storage::Set(
+                       &sim::runtime::Communicator::status, static_cast<uint8_t>(sim::runtime::COMM_STATUS_DESTROYED)))
+            .ok();
+    }
+
+    // 成员行 status；行不存在时返回 UINT32_MAX。
+    static uint32_t MemberStatus(uint64_t memberId)
+    {
+        const auto member = runnerdb_test::SelectRecord<sim::runtime::Communicator>(memberId);
+        return member.has_value() ? static_cast<uint32_t>(member->status) : UINT32_MAX;
+    }
+
+    static int64_t ElapsedMsSince(std::chrono::steady_clock::time_point startedAt)
+    {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - startedAt)
+            .count();
+    }
+
+    std::string LogText() const { return logStream_.str(); }
+
+private:
+    std::ostringstream logStream_;
+    std::shared_ptr<spdlog::logger> logger_;
+    spdlog::logger* previousLogger_{nullptr};
+};
+
+// 全员已销毁 → 立即返回 true；同名不同 hash、异名的其他通信域即使有未销毁成员也不参与判定。
+TEST_F(SimRunnerCommonDestroySyncTest, MarkAndSyncDestroy_AllMembersDestroyed_ReturnsTrueImmediately)
+{
+    constexpr uint64_t kCommHash = 9001ULL;
+    const auto domain
+        = InsertDestroySyncDomain("destroy_sync_done", kCommHash, 4U, sim::runtime::COMM_STATUS_DESTROYED);
+    const auto sameNameOtherHash
+        = InsertDestroySyncDomain("destroy_sync_done", kCommHash + 1U, 3U, sim::runtime::COMM_STATUS_ACTIVE);
+    const auto otherName
+        = InsertDestroySyncDomain("destroy_sync_other", kCommHash, 3U, sim::runtime::COMM_STATUS_ACTIVE);
+    for (uint64_t memberId : domain) {
+        ASSERT_NE(memberId, 0U);
+    }
+
+    const auto startedAt = std::chrono::steady_clock::now();
+    EXPECT_TRUE(sim::runtime::MarkAndSyncCommunicatorDestroy(domain[1]));
+    const int64_t elapsedMs = ElapsedMsSince(startedAt);
+
+    EXPECT_LT(elapsedMs, static_cast<int64_t>(kDestroySyncBudgetMs)) << "全员已销毁时不得等待预算";
+    for (uint64_t memberId : domain) {
+        EXPECT_EQ(MemberStatus(memberId), static_cast<uint32_t>(sim::runtime::COMM_STATUS_DESTROYED));
+    }
+    for (uint64_t memberId : sameNameOtherHash) {
+        EXPECT_EQ(MemberStatus(memberId), static_cast<uint32_t>(sim::runtime::COMM_STATUS_ACTIVE))
+            << "其他通信域成员不得被改动";
+    }
+    for (uint64_t memberId : otherName) {
+        EXPECT_EQ(MemberStatus(memberId), static_cast<uint32_t>(sim::runtime::COMM_STATUS_ACTIVE))
+            << "其他通信域成员不得被改动";
+    }
+}
+
+// 核心行为：成员在超过一个预算的总时长内陆续到达(相邻间隔均小于预算) → 截止时间随每次到达顺延，
+// 最终仍返回 true。固定总时长的实现会在约一个预算处返回 false，本用例据此区分。
+TEST_F(SimRunnerCommonDestroySyncTest, MarkAndSyncDestroy_MembersKeepArriving_ReturnsTrueBeyondInitialBudget)
+{
+    constexpr uint32_t kRankSize = 6U;
+    const auto domain
+        = InsertDestroySyncDomain("destroy_sync_progress", 9002ULL, kRankSize, sim::runtime::COMM_STATUS_ACTIVE);
+    for (uint64_t memberId : domain) {
+        ASSERT_NE(memberId, 0U);
+    }
+
+    const auto startedAt = std::chrono::steady_clock::now();
+    // 其余 5 个成员(rank 1..5)自调用起每 150ms 到达一个，最后一个在 750ms 到达(已超过 600ms 初始预算)。
+    std::vector<uint64_t> failedMemberIds;
+    std::thread arrivals([&domain, &failedMemberIds, startedAt]() {
+        for (uint32_t rankId = 1U; rankId < kRankSize; ++rankId) {
+            const auto arriveAt = startedAt
+                                  + std::chrono::milliseconds(
+                                      static_cast<int64_t>(kDestroySyncArrivalGapMs) * static_cast<int64_t>(rankId));
+            std::this_thread::sleep_until(arriveAt);
+            if (!MarkMemberDestroyed(domain[rankId])) {
+                failedMemberIds.push_back(domain[rankId]);
+            }
+        }
+    });
+    ThreadJoinGuard joinGuard(arrivals);
+
+    EXPECT_TRUE(sim::runtime::MarkAndSyncCommunicatorDestroy(domain[0]));
+    const int64_t elapsedMs = ElapsedMsSince(startedAt);
+    arrivals.join();
+
+    EXPECT_TRUE(failedMemberIds.empty()) << "模拟成员到达的数据库更新必须全部成功";
+
+    constexpr int64_t kLastArrivalMs = 750;
+    EXPECT_GE(elapsedMs, kLastArrivalMs) << "最后一个成员在初始预算到期后才到达，等待必须跨越初始预算";
+    EXPECT_GE(elapsedMs, static_cast<int64_t>(kDestroySyncBudgetMs));
+    EXPECT_LT(elapsedMs, static_cast<int64_t>(kDestroySyncBudgetMs) * 4) << "全员到齐后应很快返回";
+    for (uint64_t memberId : domain) {
+        EXPECT_EQ(MemberStatus(memberId), static_cast<uint32_t>(sim::runtime::COMM_STATUS_DESTROYED));
+    }
+}
+
+// 有成员始终未销毁且无任何进展 → 连续一个预算后返回 false(不是固定 300s)；
+// 本 rank 的销毁标记保留；超时日志给出未到齐成员数量与升序 rank 列表(未超 16 个，不截断)。
+TEST_F(SimRunnerCommonDestroySyncTest, MarkAndSyncDestroy_NoMemberArrives_ReturnsFalseAfterBudgetWithUndestroyedSummary)
+{
+    constexpr uint32_t kRankSize = 4U;
+    const auto domain
+        = InsertDestroySyncDomain("destroy_sync_stuck", 9003ULL, kRankSize, sim::runtime::COMM_STATUS_ACTIVE);
+    for (uint64_t memberId : domain) {
+        ASSERT_NE(memberId, 0U);
+    }
+
+    const auto startedAt = std::chrono::steady_clock::now();
+    EXPECT_FALSE(sim::runtime::MarkAndSyncCommunicatorDestroy(domain[0]));
+    const int64_t elapsedMs = ElapsedMsSince(startedAt);
+
+    const int64_t budgetMs = static_cast<int64_t>(kDestroySyncBudgetMs);
+    EXPECT_GE(elapsedMs, budgetMs) << "预算耗尽前不得放弃等待";
+    EXPECT_LT(elapsedMs, budgetMs * 3) << "连续一个预算无进展即应超时，不再等待固定 300s";
+    EXPECT_EQ(MemberStatus(domain[0]), static_cast<uint32_t>(sim::runtime::COMM_STATUS_DESTROYED))
+        << "超时不回滚本 rank 的销毁标记";
+    for (uint32_t rankId = 1U; rankId < kRankSize; ++rankId) {
+        EXPECT_EQ(MemberStatus(domain[rankId]), static_cast<uint32_t>(sim::runtime::COMM_STATUS_ACTIVE));
+    }
+
+    const std::string logText = LogText();
+    EXPECT_NE(logText.find("wait communicator destroy sync timeout"), std::string::npos) << logText;
+    EXPECT_NE(logText.find("budgetMs=" + std::to_string(kDestroySyncBudgetMs) + ","), std::string::npos)
+        << "预算应来自环境变量，日志: " << logText;
+    EXPECT_NE(
+        logText.find("destroyedCount=1, undestroyedCount=3 undestroyedFirstRanks=[1,2,3] undestroyedTruncated=false"),
+        std::string::npos)
+        << logText;
+}
+
+// 预算自"最后一次观察到已销毁成员数增长"重新起算：rank 1 在 150ms 到达后其余成员不再到达，
+// 超时发生在最后一次进展之后约一个预算，而不是自调用起算一个预算；摘要只列仍未到齐的成员。
+TEST_F(SimRunnerCommonDestroySyncTest, MarkAndSyncDestroy_ProgressThenStall_TimesOutBudgetAfterLastProgress)
+{
+    constexpr uint32_t kRankSize = 4U;
+    const auto domain
+        = InsertDestroySyncDomain("destroy_sync_stall", 9004ULL, kRankSize, sim::runtime::COMM_STATUS_ACTIVE);
+    for (uint64_t memberId : domain) {
+        ASSERT_NE(memberId, 0U);
+    }
+
+    const auto startedAt = std::chrono::steady_clock::now();
+    bool arrivalMarked = false;
+    std::thread arrival([&domain, &arrivalMarked, startedAt]() {
+        std::this_thread::sleep_until(
+            startedAt + std::chrono::milliseconds(static_cast<int64_t>(kDestroySyncArrivalGapMs)));
+        arrivalMarked = MarkMemberDestroyed(domain[1]);
+    });
+    ThreadJoinGuard joinGuard(arrival);
+
+    EXPECT_FALSE(sim::runtime::MarkAndSyncCommunicatorDestroy(domain[0]));
+    const int64_t elapsedMs = ElapsedMsSince(startedAt);
+    arrival.join();
+
+    EXPECT_TRUE(arrivalMarked) << "模拟成员到达的数据库更新必须成功";
+
+    // 最后进展时刻 >= 150ms，其后的预算为 600ms：超时不得早于 750ms。
+    constexpr int64_t kProgressAtMs = 150;
+    const int64_t budgetMs = static_cast<int64_t>(kDestroySyncBudgetMs);
+    EXPECT_GE(elapsedMs, kProgressAtMs + budgetMs) << "预算必须从最后一次进展重新起算";
+    EXPECT_LT(elapsedMs, budgetMs * 3) << "最后一次进展之后仍应在一个预算左右超时";
+    EXPECT_EQ(MemberStatus(domain[1]), static_cast<uint32_t>(sim::runtime::COMM_STATUS_DESTROYED));
+    EXPECT_EQ(MemberStatus(domain[2]), static_cast<uint32_t>(sim::runtime::COMM_STATUS_ACTIVE));
+    EXPECT_EQ(MemberStatus(domain[3]), static_cast<uint32_t>(sim::runtime::COMM_STATUS_ACTIVE));
+
+    const std::string logText = LogText();
+    EXPECT_NE(
+        logText.find("destroyedCount=2, undestroyedCount=2 undestroyedFirstRanks=[2,3] undestroyedTruncated=false"),
+        std::string::npos)
+        << logText;
+}
+
+// 未到齐成员恰好 16 个：全部列出且不标记截断(截断判定的边界)。
+TEST_F(SimRunnerCommonDestroySyncTest, MarkAndSyncDestroy_Exactly16Undestroyed_ListsAllWithoutTruncation)
+{
+    constexpr uint32_t kRankSize = 17U;
+    const auto domain
+        = InsertDestroySyncDomain("destroy_sync_16", 9005ULL, kRankSize, sim::runtime::COMM_STATUS_ACTIVE);
+    for (uint64_t memberId : domain) {
+        ASSERT_NE(memberId, 0U);
+    }
+
+    EXPECT_FALSE(sim::runtime::MarkAndSyncCommunicatorDestroy(domain[0]));
+
+    const std::string logText = LogText();
+    EXPECT_NE(
+        logText.find("undestroyedCount=16 undestroyedFirstRanks=[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16] "
+                     "undestroyedTruncated=false"),
+        std::string::npos)
+        << logText;
+}
+
+// 未到齐成员超过 16 个：按 rank_id 升序只列前 16 个并标记截断；本 rank(此处为 rank 5)已销毁，不在列表中。
+TEST_F(SimRunnerCommonDestroySyncTest, MarkAndSyncDestroy_MoreThan16Undestroyed_TruncatesSummaryToFirst16Ascending)
+{
+    constexpr uint32_t kRankSize = 20U;
+    constexpr uint32_t kSelfRank = 5U;
+    const auto domain
+        = InsertDestroySyncDomain("destroy_sync_truncate", 9006ULL, kRankSize, sim::runtime::COMM_STATUS_ACTIVE);
+    for (uint64_t memberId : domain) {
+        ASSERT_NE(memberId, 0U);
+    }
+
+    EXPECT_FALSE(sim::runtime::MarkAndSyncCommunicatorDestroy(domain[kSelfRank]));
+
+    const std::string logText = LogText();
+    EXPECT_NE(
+        logText.find("destroyedCount=1, undestroyedCount=19 "
+                     "undestroyedFirstRanks=[0,1,2,3,4,6,7,8,9,10,11,12,13,14,15,16] undestroyedTruncated=true"),
+        std::string::npos)
+        << logText;
 }

@@ -61,6 +61,8 @@ private:
     int m_h2dWriteFd = -1;
     int m_d2hReadFd = -1;
     pid_t m_pid = -1;
+    // 应答接收缓冲，HostRecvMsg 内复用；调用方仍在 m_rpcLock 串行化下使用。
+    std::vector<uint8_t> m_rspBuf;
 
     mutable std::mutex m_rpcLock;
     mutable std::mutex m_forkLock;

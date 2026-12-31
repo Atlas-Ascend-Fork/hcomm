@@ -128,17 +128,28 @@ aclError WaitEventRecord(uint64_t eventId, int32_t timeoutMs)
     const auto timeout
         = timeoutMs >= 0 ? std::chrono::milliseconds(timeoutMs) : std::chrono::milliseconds(GetEventSyncTimeoutMs());
     const auto deadline = std::chrono::steady_clock::now() + timeout;
+    constexpr auto initialPollInterval = std::chrono::milliseconds(1);
+    constexpr auto maxPollInterval = std::chrono::milliseconds(512);
+    auto pollInterval = initialPollInterval;
     while (event->latest_completed_record_seq < targetRecordSeq) {
-        if (std::chrono::steady_clock::now() >= deadline) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) {
             HCCL_VM_ERROR(
                 "Event synchronize timeout, event={}, targetRecordSeq={}, timeoutMs={}", eventId, targetRecordSeq,
                 timeoutMs);
             return ACL_ERROR_RT_EVENT_SYNC_TIMEOUT;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        // 完成序号推进时缩短轮询间隔，事件同步的总超时时间不变。
+        const auto completedSeq = event->latest_completed_record_seq;
+        std::this_thread::sleep_until(std::min(deadline, now + pollInterval));
         event = GetActiveEvent(eventId);
         if (!event.ok()) {
             return ACL_ERROR_INVALID_PARAM;
+        }
+        if (event->latest_completed_record_seq > completedSeq) {
+            pollInterval = initialPollInterval;
+        } else {
+            pollInterval = std::min(pollInterval * 2, maxPollInterval);
         }
     }
     return ACL_SUCCESS;

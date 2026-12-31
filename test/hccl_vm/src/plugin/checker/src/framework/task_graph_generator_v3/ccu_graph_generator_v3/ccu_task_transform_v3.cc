@@ -1451,6 +1451,7 @@ namespace TaskGraphGeneratorV3 {
         StageTimerOptions stageOptions;
         stageOptions.logPrefix = "CCU expand stage finished";
         stageOptions.defaultStatus = "failed";
+        stageOptions.parent = "BuildDagEdges.ExpandCcu";
 
         StorageManager& storage = *input.storage;
         InitCcuGeneratorContextV3(storage);

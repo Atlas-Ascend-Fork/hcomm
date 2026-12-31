@@ -209,10 +209,11 @@ static bool FindActiveVirMemByUserVa(uint64_t userVa, UserVaRange& out)
 //   1) reserve（aclrtReserveMemAddress / NoUCMemory）只发跨 rank 同址对称 VA，
 //      仅整数编址、不占物理内存、不写 DB；同时把发放区间登记进进程内表（g_reservedSymVaRanges）；
 //   2) aclrtMapMem 是唯一写表点：先校验入参 VA 完整落在某个已 reserve 区间内，再经物理长度/
-//      区间重复占用校验后，用 AllocVirMem 另发一个按设备全局唯一、单调不复用的 start_ptr，
+//      区间重复占用校验后，用 AllocSymAliasVirMem 另发一个按设备全局唯一、单调不复用的 start_ptr
+//      （独立别名段，不占 rank 窗口预算），
 //      供 Runner/Checker 无 device 唯一定位本 rank 物理 shm；dev_mapped_ptr 保留入参对称 VA
 //      （承载 hcomm 窗口配对 tag 与设备侧任务地址），两者写进同一条 DEV VMB；同区间重复 map 直接报错；
-//   3) aclrtUnmapMem 仅物理删除该行（AllocVirMem 游标单调递增、FreeVirMem 为空桩，start_ptr 不回收）；
+//   3) aclrtUnmapMem 仅物理删除该行（start_ptr 游标单调递增、不回收）；
 //      aclrtReleaseMemAddress 为 no-op（reserve 区间只增不删，VA 永不复用）。
 //   物理块走 MallocPhysical(含 shm)，跨 rank 仅借 fabric handle 透传同一主键。
 // ============================================================================
@@ -1344,7 +1345,7 @@ aclError aclrtMapMem(void* virPtr, size_t size, size_t offset, aclrtDrvMemHandle
     // 新窗口：start_ptr 另发一个按设备全局唯一的本地址（供 Runner/Checker 无 device 唯一定位本 rank
     // 物理 shm，offset 落在本窗口 shm 范围内）；dev_mapped_ptr 保留跨 rank 同址的入参对称 VA，承载
     // hcomm 窗口配对 tag 与设备侧任务地址。import（V1/V2）透传属主同一 phyMemId，同槽多行物理等价。
-    void* localPtr = sim::DeviceMemoryManager::GetInstance().AllocVirMem(deviceId, size);
+    void* localPtr = sim::DeviceMemoryManager::GetInstance().AllocSymAliasVirMem(deviceId, size);
     if (localPtr == nullptr) {
         HCCL_VM_ERROR("can not alloc local vir mem for symmetric window, deviceId:{:d}, size:{:d}", deviceId, size);
         return ACL_ERROR_INTERNAL_ERROR;

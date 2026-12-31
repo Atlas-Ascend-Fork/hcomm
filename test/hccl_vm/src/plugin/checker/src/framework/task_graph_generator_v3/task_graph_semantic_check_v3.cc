@@ -36,6 +36,7 @@
 #include "framework/semantics_check/scatter_semantics_checker.h"
 #include "framework/semantics_check/send_recv_semantics_checker.h"
 #include "sim_log.h"
+#include "stage_timer.h"
 #include "utils/check_utils.h"
 #include "utils/dump/dump_json_utils.h"
 #include "utils/error_codes.h"
@@ -1388,131 +1389,160 @@ namespace TaskGraphGeneratorV3 {
                 MakeErrorCodeText(ErrorCode::CHECKER_RUNTIME_ERROR));
             return HCCL_E_PTR;
         }
-        // 初始化"内存语义表"
-        SemanticState state;
-        const OperatorId operatorId = start->GetOperatorId(); // 第几个算子
-        const CheckerParam operatorParam = StorageManager::GetInstance().GetCheckerParam(operatorId);
-        const std::map<DeviceId, RankId> deviceToRank
-            = StorageManager::GetInstance().GetDeviceRankMappings(operatorParam.commId);
-        HcclResult ret = InitState(state, operatorId, start->GetPosition(), deviceToRank);
-        if (ret != HCCL_SUCCESS) {
-            FillStats(state, 0, stats);
-            return ret;
-        }
-        if (state.orderEnabled) {
-            state.orderReport.status = ReduceOrderStatus::INCOMPLETE;
-            state.orderReport.detail = "semantic simulation has not completed";
-        }
+        StageTimerOptions childOptions;
+        childOptions.logPrefix = "CheckerV3 stage finished";
+        childOptions.defaultStatus = "failed";
+        childOptions.parent = "SemanticCheck";
 
-        std::vector<DeviceId> rankToDevice(state.param.rankSize, INVALID_DEVICE_ID); // rank→device 反查表
-        for (const auto& [deviceId, rankId] : deviceToRank) {
-            if (rankId < state.param.rankSize) {
-                rankToDevice[rankId] = deviceId;
+        // 初始化"内存语义表"和 rank/device 反查表。
+        SemanticState state;
+        HcclResult ret = HCCL_SUCCESS;
+        std::vector<DeviceId> rankToDevice;
+        {
+            StageTimer stageTimer("InitializeState", childOptions);
+            const OperatorId operatorId = start->GetOperatorId(); // 第几个算子
+            const CheckerParam operatorParam = StorageManager::GetInstance().GetCheckerParam(operatorId);
+            const std::map<DeviceId, RankId> deviceToRank
+                = StorageManager::GetInstance().GetDeviceRankMappings(operatorParam.commId);
+            ret = InitState(state, operatorId, start->GetPosition(), deviceToRank);
+            if (ret != HCCL_SUCCESS) {
+                FillStats(state, 0, stats);
+                return ret;
             }
+            if (state.orderEnabled) {
+                state.orderReport.status = ReduceOrderStatus::INCOMPLETE;
+                state.orderReport.detail = "semantic simulation has not completed";
+            }
+
+            rankToDevice.resize(state.param.rankSize, INVALID_DEVICE_ID);
+            for (const auto& [deviceId, rankId] : deviceToRank) {
+                if (rankId < state.param.rankSize) {
+                    rankToDevice[rankId] = deviceId;
+                }
+            }
+            stageTimer.SetStatus("success");
         }
 
         // 第一步先用 BFS 把从 start 可达的节点全部收集出来，并初始化每个节点的“剩余父节点数”。
         // 这里不直接在 BFS 顺序上做语义模拟，因为 DAG 中子节点可能比某些父节点更早被扫描到。
         std::unordered_map<NodeId, const TaskNode*> nodes;
         std::unordered_map<NodeId, uint32_t> pendingParents;
-        std::queue<const TaskNode*> walk;
-        std::set<NodeId> visited;
-        walk.push(start);
-        visited.insert(start->GetNodeId());
-        while (!walk.empty()) {
-            const TaskNode* node = walk.front();
-            walk.pop();
-            nodes[node->GetNodeId()] = node;
-            pendingParents[node->GetNodeId()] = static_cast<uint32_t>(node->GetParents().size()); // 入度
-            for (const TaskNode* child : node->GetChildren()) {
-                if (child == nullptr) {
-                    continue;
-                }
-                if (visited.insert(child->GetNodeId()).second) {
-                    walk.push(child);
+        {
+            StageTimer stageTimer("CollectReachableNodes", childOptions);
+            std::queue<const TaskNode*> walk;
+            std::set<NodeId> visited;
+            walk.push(start);
+            visited.insert(start->GetNodeId());
+            while (!walk.empty()) {
+                const TaskNode* node = walk.front();
+                walk.pop();
+                nodes[node->GetNodeId()] = node;
+                pendingParents[node->GetNodeId()] = static_cast<uint32_t>(node->GetParents().size()); // 入度
+                for (const TaskNode* child : node->GetChildren()) {
+                    if (child == nullptr) {
+                        continue;
+                    }
+                    if (visited.insert(child->GetNodeId()).second) {
+                        walk.push(child);
+                    }
                 }
             }
+            stageTimer.SetStatus("success");
         }
 
         // 第二步做一次基于入度的拓扑模拟：只有 pendingParents 归零的节点才允许执行。
         // 这样可以直接复用当前 DAG 上已有的 parent/child 约束，不需要再单独识别 loop 区间。
-        std::queue<const TaskNode*> ready;
-        for (const auto& entry : nodes) {
-            if (pendingParents[entry.first] == 0) {
-                ready.push(entry.second);
-            }
-        }
-        // 逐节点模拟
         size_t handled = 0;
-        while (!ready.empty()) {
-            const TaskNode* node = ready.front();
-            ready.pop();
-            ++handled;
-            ret = SimulateTask(node, state); // 模拟这个节点对内存做了什么，也就是语义传播
-            if (ret != HCCL_SUCCESS) {
-                FillStats(state, handled, stats);
-                return ret;
-            }
-            for (const TaskNode* child : node->GetChildren()) {
-                if (child == nullptr) {
-                    HCCL_VM_ERROR(
-                        "{} Graph structure is broken because one child node is null, parent={}",
-                        MakeErrorCodeText(ErrorCode::CHECKER_RUNTIME_ERROR), node->Describe());
-                    return HCCL_E_PTR;
-                }
-                auto iter = pendingParents.find(child->GetNodeId());
-                if (iter == pendingParents.end() || iter->second == 0) {
-                    continue;
-                }
-                --iter->second; // 这个父节点完成了
-                if (iter->second == 0) {
-                    ready.push(child); // 所有父节点都完成 → push 后可以执行
+        {
+            StageTimer stageTimer("SimulateTasks", childOptions);
+            std::queue<const TaskNode*> ready;
+            for (const auto& entry : nodes) {
+                if (pendingParents[entry.first] == 0) {
+                    ready.push(entry.second);
                 }
             }
-        }
-        // 如果有环没有解开，报错
-        if (handled != nodes.size()) {
-            const TaskNode* firstRemainingNode = nullptr;
-            for (const auto& entry : pendingParents) {
-                if (entry.second != 0) {
-                    auto nodeIter = nodes.find(entry.first);
-                    if (nodeIter != nodes.end()) {
-                        firstRemainingNode = nodeIter->second;
-                        break;
+            // 逐节点模拟
+            while (!ready.empty()) {
+                const TaskNode* node = ready.front();
+                ready.pop();
+                ++handled;
+                ret = SimulateTask(node, state); // 模拟这个节点对内存做了什么，也就是语义传播
+                if (ret != HCCL_SUCCESS) {
+                    FillStats(state, handled, stats);
+                    return ret;
+                }
+                for (const TaskNode* child : node->GetChildren()) {
+                    if (child == nullptr) {
+                        HCCL_VM_ERROR(
+                            "{} Graph structure is broken because one child node is null, parent={}",
+                            MakeErrorCodeText(ErrorCode::CHECKER_RUNTIME_ERROR), node->Describe());
+                        return HCCL_E_PTR;
+                    }
+                    auto iter = pendingParents.find(child->GetNodeId());
+                    if (iter == pendingParents.end() || iter->second == 0) {
+                        continue;
+                    }
+                    --iter->second; // 这个父节点完成了
+                    if (iter->second == 0) {
+                        ready.push(child); // 所有父节点都完成 → push 后可以执行
                     }
                 }
             }
-            HCCL_VM_ERROR(
-                "{} Output simulation stopped because some tasks still have unresolved "
-                "dependencies, handledNodeCount={}, totalNodeCount={}, firstRemainingNode={}",
-                MakeErrorCodeText(ErrorCode::CHECKER_RUNTIME_ERROR), handled, nodes.size(),
-                firstRemainingNode == nullptr ? std::string("node=null") : firstRemainingNode->Describe());
-            return HCCL_E_INTERNAL;
-        }
-
-        ret = CheckFinalOutput(state, rankToDevice);
-        if (ret != HCCL_SUCCESS && ret != HCCL_E_NOT_SUPPORT) {
-            HCCL_VM_ERROR("Final semantic check failed, ret={}", static_cast<uint32_t>(ret));
-            if (state.orderEnabled) {
-                state.orderReport.status = ReduceOrderStatus::INCOMPLETE;
-                state.orderReport.detail = "final output provenance check failed";
+            // 如果有环没有解开，报错
+            if (handled != nodes.size()) {
+                const TaskNode* firstRemainingNode = nullptr;
+                for (const auto& entry : pendingParents) {
+                    if (entry.second != 0) {
+                        auto nodeIter = nodes.find(entry.first);
+                        if (nodeIter != nodes.end()) {
+                            firstRemainingNode = nodeIter->second;
+                            break;
+                        }
+                    }
+                }
+                HCCL_VM_ERROR(
+                    "{} Output simulation stopped because some tasks still have unresolved "
+                    "dependencies, handledNodeCount={}, totalNodeCount={}, firstRemainingNode={}",
+                    MakeErrorCodeText(ErrorCode::CHECKER_RUNTIME_ERROR), handled, nodes.size(),
+                    firstRemainingNode == nullptr ? std::string("node=null") : firstRemainingNode->Describe());
+                return HCCL_E_INTERNAL;
             }
-            FillStats(state, handled, stats);
-            return ret;
+            stageTimer.SetStatus("success");
         }
 
-        if (ret == HCCL_E_NOT_SUPPORT && state.orderEnabled) {
-            state.orderReport.status = ReduceOrderStatus::INCOMPLETE;
-            state.orderReport.detail = "final provenance check is unsupported";
-            FillStats(state, handled, stats);
-            return ret;
+        {
+            StageTimer stageTimer("CheckFinalOutput", childOptions);
+            ret = CheckFinalOutput(state, rankToDevice);
+            if (ret != HCCL_SUCCESS && ret != HCCL_E_NOT_SUPPORT) {
+                HCCL_VM_ERROR("Final semantic check failed, ret={}", static_cast<uint32_t>(ret));
+                if (state.orderEnabled) {
+                    state.orderReport.status = ReduceOrderStatus::INCOMPLETE;
+                    state.orderReport.detail = "final output provenance check failed";
+                }
+                FillStats(state, handled, stats);
+                return ret;
+            }
+
+            if (ret == HCCL_E_NOT_SUPPORT && state.orderEnabled) {
+                state.orderReport.status = ReduceOrderStatus::INCOMPLETE;
+                state.orderReport.detail = "final provenance check is unsupported";
+                FillStats(state, handled, stats);
+                stageTimer.SetStatus("skipped");
+                return ret;
+            }
+            stageTimer.SetStatus(ret == HCCL_E_NOT_SUPPORT ? "skipped" : "success");
         }
-        ret = CheckFinalReduceOrder(state, rankToDevice);
-        FillStats(state, handled, stats);
-        if (ret != HCCL_SUCCESS) {
-            HCCL_VM_ERROR(
-                "ReduceOrder check failed, status={}, detail={}", DescribeReduceOrderStatus(state.orderReport.status),
-                state.orderReport.detail);
+        {
+            StageTimer stageTimer("CheckReduceOrder", childOptions);
+            ret = CheckFinalReduceOrder(state, rankToDevice);
+            FillStats(state, handled, stats);
+            if (ret != HCCL_SUCCESS) {
+                HCCL_VM_ERROR(
+                    "ReduceOrder check failed, status={}, detail={}",
+                    DescribeReduceOrderStatus(state.orderReport.status), state.orderReport.detail);
+                return ret;
+            }
+            stageTimer.SetStatus("success");
         }
         return ret;
     }

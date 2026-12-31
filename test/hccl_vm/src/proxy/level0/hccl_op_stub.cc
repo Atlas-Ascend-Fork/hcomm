@@ -30,6 +30,7 @@
 #include "hccl/hccl_types.h"
 #include "sim_common_defs.h"
 #include "hccl_proxy_common.h"
+#include "proxy/level2/runtime_model_stub.h"
 #include "sim_log.h"
 #include "store_sim_memory_manager.h"
 #include "operation_data/operation_data_ops.h"
@@ -459,7 +460,7 @@ int RecordOpDbInfo(
     opMemInfoTab.cclAddr = 0;
     opMemInfoTab.cclSize = 0;
 
-    if (sim::operation::InsertOpDetailAndMem(opDetailTab, opMemInfoTab) != 0) {
+    if (graph::RecordOp(opDetailTab, opMemInfoTab) != 0) {
         HCCL_VM_ERROR("insert op detail+mem failed");
         return -1;
     }

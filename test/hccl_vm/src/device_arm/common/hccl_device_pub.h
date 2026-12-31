@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "sim_common_defs.h"
 #include "storage/database_result.h"
@@ -110,7 +111,7 @@ void InitPipeFds(int h2dReadFd, int d2hWriteFd);
 
 int DeviceSendMsg(uint8_t cmd, const void* data, uint32_t dataLen);
 
-int DeviceRecvMsg(uint8_t& outCmd, void* outData, uint32_t maxLen, uint32_t& outDataLen);
+int DeviceRecvMsg(uint8_t& outCmd, std::vector<uint8_t>& outData, uint32_t& outDataLen);
 
 void SetLastQuerySqId(uint32_t sqId);
 

@@ -9,6 +9,7 @@
  */
 
 #include "aiv_task_json.h"
+#include "aiv_snapshot_binary_format_v3.h"
 #include "sim_common_api.h"
 
 #include <cstdint>
@@ -226,7 +227,7 @@ uint64_t ResolveBufferSize(const AivKernelExecutor& executor, bool useCclBuffer)
     return 0;
 }
 
-bool WriteJsonAtomically(const json& content, const std::string& filePath)
+bool WriteBytesAtomically(const char* data, size_t size, const std::string& filePath)
 {
     const fs::path outputPath(filePath);
     const fs::path tempPath = outputPath.string() + ".tmp";
@@ -237,11 +238,11 @@ bool WriteJsonAtomically(const json& content, const std::string& filePath)
         return false;
     }
 
-    std::ofstream ofs(tempPath, std::ios::out | std::ios::trunc);
+    std::ofstream ofs(tempPath, std::ios::out | std::ios::binary | std::ios::trunc);
     if (!ofs.is_open()) {
         return false;
     }
-    ofs << content.dump(2) << '\n';
+    ofs.write(data, static_cast<std::streamsize>(size));
     ofs.close();
     if (!ofs) {
         return false;
@@ -256,6 +257,26 @@ bool WriteJsonAtomically(const json& content, const std::string& filePath)
     ec.clear();
     fs::rename(tempPath, outputPath, ec);
     return !ec;
+}
+
+bool WriteJsonAtomically(const json& content, const std::string& filePath)
+{
+    const std::string serialized = content.dump(2) + '\n';
+    return WriteBytesAtomically(serialized.data(), serialized.size(), filePath);
+}
+
+bool WriteSnapshotBinaryAtomically(const json& content, const std::string& jsonPath, const std::string& binaryPath)
+{
+    uint64_t sourceJsonSize = 0;
+    uint64_t sourceJsonMtimeNs = 0;
+    if (!AivSnapshotBinaryV3::GetJsonSourceSignature(jsonPath, sourceJsonSize, sourceJsonMtimeNs)) {
+        return false;
+    }
+    std::vector<uint8_t> serialized;
+    if (!AivSnapshotBinaryV3::Encode(content, serialized, sourceJsonSize, sourceJsonMtimeNs)) {
+        return false;
+    }
+    return WriteBytesAtomically(reinterpret_cast<const char*>(serialized.data()), serialized.size(), binaryPath);
 }
 
 bool ResolveExecutorJsonFilePath(const AivKernelExecutor& executor, uint32_t launchIndex, std::string& filePath)
@@ -365,6 +386,14 @@ bool DumpExecutorToJsonFile(const AivKernelExecutor& executor, uint32_t launchIn
     if (!ResolveExecutorJsonFilePath(executor, launchIndex, filePath)) {
         return false;
     }
-    return WriteJsonAtomically(SerializeExecutor(executor, launchIndex), filePath);
+    const json content = SerializeExecutor(executor, launchIndex);
+    if (!WriteJsonAtomically(content, filePath)) {
+        return false;
+    }
+
+    // BIN 是加速缓存；写入失败不影响原有 JSON 路径。
+    const std::string binaryPath = filePath.substr(0, filePath.size() - 5U) + ".bin";
+    (void)WriteSnapshotBinaryAtomically(content, filePath, binaryPath);
+    return true;
 }
 } // namespace AivSim

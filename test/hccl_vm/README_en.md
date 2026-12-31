@@ -1418,6 +1418,25 @@ The following lists the third-party open-source software required to compile thi
 | Topology | Device connection relationships                                               |
 | Rank     | Process number, the identifier in MPI                                         |
 
+### Tool Usage Limitations
+
+This section summarizes the known usage limitations of the current version of the HCCL-VM tool for your reference when you select a running mode and evaluate simulation results. For the definitions of running modes, how to switch between them, and the positioning of each mode, see [4.9](#49-running-modes-normal--check-only--estimate).
+
+**Limitation 1: check-only mode does not support some AICPU AllToAllV sequence algorithms**
+
+check-only (verification-only) mode does not support the following two algorithms. The tool explicitly intercepts them and reports an error at execution time:
+
+| Algorithm Name | Operator Type |
+| ---- | ---- |
+| `AicpuAllToAllVSequenceMeshMesh` | AllToAllV |
+| `AicpuAllToAllVCSequenceMeshMesh` | AllToAllVC |
+
+Do not run cases that involve the preceding algorithms in check-only mode. To run or verify them, switch to `normal` mode.
+
+**Limitation 2: Data volume range applicable to the lightweight performance simulation in estimate mode**
+
+estimate (estimation) mode works with the estimation plugin (@estimate; see [4.9.5](#495-estimate-plugin-estimate-and-dependencies)) to provide lightweight performance simulation. This simulation is an approximate estimation, and its accuracy depends on the communication data volume: performance simulation results are relatively accurate only in large-data-volume scenarios, and the simulation results in small-data-volume scenarios are for reference only. Here, a large data volume generally refers to **1 GB or more** of data in a single communication.
+
 ---
 
 **Document version**: v1.4.

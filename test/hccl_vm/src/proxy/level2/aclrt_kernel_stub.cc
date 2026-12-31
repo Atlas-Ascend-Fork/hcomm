@@ -123,24 +123,21 @@ namespace sim {
 constexpr size_t MAX_ARGS_BUFF_SIZE = 64 * 1024U;
 constexpr size_t MAX_PARAM_COUNT = 128;
 
-struct FuncArgsDetail {
-    size_t offset;
-    size_t size;
-    bool isPlaceholder;
-};
-
-// FuncArgs 只借用参数区。普通 Init 由当前线程持有并复用句柄和参数区，
-// InitByUserMem 则由调用方提供并释放这两块内存，不会调用 FuncArgs 的析构函数。
-// 因此成员不能依赖析构来释放资源。参数描述符内嵌在固定数组中，追加参数时已有句柄的地址保持不变。
+// 普通 Init 和 InitByUserMem 都只借用参数区。描述符内嵌，paramHandle 在追加时保持有效。
 struct FuncArgs {
+    struct Param {
+        size_t offset;
+        size_t size; // 普通参数非空，0 表示占位指针槽。
+    };
+
     uint8_t* buffer;
     size_t capacity;
     size_t used;
-    size_t count;
+    uint32_t count;
     bool hasPlaceholder;
-    enum class Stage { PARAMETERS, PLACEHOLDER_DATA, FINALIZED };
-    Stage stage;
-    std::array<FuncArgsDetail, MAX_PARAM_COUNT> params;
+    bool hasPlaceholderData;
+    bool finalized;
+    std::array<Param, MAX_PARAM_COUNT> params;
 
     void Init(void* data, size_t size)
     {
@@ -149,53 +146,53 @@ struct FuncArgs {
         used = 0;
         count = 0;
         hasPlaceholder = false;
-        stage = Stage::PARAMETERS;
+        hasPlaceholderData = false;
+        finalized = false;
     }
 
-    // AICPU 普通参数紧密排列。占位参数先留出指针槽，数据在参数表完成后追加。
+    // AICPU 参数紧密排列。占位指针与普通参数一起排布，实际数据追加在参数表之后。
     aclError Append(const void* data, size_t size, aclrtParamHandle* handle)
     {
-        if (stage != Stage::PARAMETERS) {
+        if (finalized || hasPlaceholderData) {
             return ACL_ERROR_RT_FEATURE_NOT_SUPPORT;
         }
-        if (count == params.size() || size > capacity - used) {
+        const size_t bytes = data ? size : sizeof(uint64_t);
+        if (count == params.size() || bytes > capacity - used) {
             return ACL_ERROR_INVALID_PARAM;
         }
         auto& param = params[count++];
-        param = {used, size, data == nullptr};
-        if (param.isPlaceholder) {
-            hasPlaceholder = true;
-            std::memset(buffer + used, 0, size);
+        param = {used, size};
+        if (data) {
+            std::memcpy(buffer + used, data, bytes);
         } else {
-            std::memcpy(buffer + used, data, size);
+            hasPlaceholder = true;
+            std::memset(buffer + used, 0, bytes);
         }
-        used += size;
+        used += bytes;
         *handle = &param;
         return ACL_SUCCESS;
     }
 
-    // 只在当前已使用的描述符中查找，防止把其他句柄的参数偏移用于当前缓冲区。
-    const FuncArgsDetail* Find(aclrtParamHandle handle) const
+    // 参数句柄必须指向当前参数表中完整的一个描述符。
+    const Param* Find(aclrtParamHandle handle) const
     {
-        for (size_t i = 0; i < count; ++i) {
-            if (&params[i] == handle) {
-                return &params[i];
-            }
+        const auto offset = reinterpret_cast<uintptr_t>(handle) - reinterpret_cast<uintptr_t>(params.data());
+        if (offset % sizeof(Param) || offset >= count * sizeof(Param)) {
+            return nullptr;
         }
-        return nullptr;
+        return &params[offset / sizeof(Param)];
     }
 
-    // 真机为占位参数回填设备指针，模拟器管道只传普通参数和尾部数据。
-    // 跳过指针槽时不改写原始缓冲区，调用方仍能用原偏移更新参数并再次下发。
+    // 管道只传普通参数和尾部数据。保留原始布局，便于更新后再次下发。
     std::vector<uint8_t> PackForAicpu() const
     {
         std::vector<uint8_t> packed;
         packed.reserve(used);
         size_t begin = 0;
         for (size_t i = 0; i < count; ++i) {
-            if (params[i].isPlaceholder) {
+            if (params[i].size == 0) {
                 packed.insert(packed.end(), buffer + begin, buffer + params[i].offset);
-                begin = params[i].offset + params[i].size;
+                begin = params[i].offset + sizeof(uint64_t);
             }
         }
         packed.insert(packed.end(), buffer + begin, buffer + used);
@@ -203,7 +200,7 @@ struct FuncArgs {
     }
 };
 
-// ACL 返回的函数句柄就是这个对象的地址。加载时确定名称、入口和搬运属性，
+// ACL 返回的函数句柄就是这个对象的地址。加载时确定名称、入口和计算属性，
 // 下发直接读取这些字段。CPU 注册的逻辑函数名与实际入口名可以不同。
 struct FuncHandle {
     std::string funcName;
@@ -220,17 +217,15 @@ struct Program {
     std::map<std::string, FuncHandle*> byName;
     std::map<uint64_t, FuncHandle*> byEntry;
     std::string fallbackName;
-    // 已识别的搬运程序和明确禁用 entry 的程序只接受登记过的编号。
+    // 已识别的计算程序和明确禁用 entry 的程序只接受登记过的编号。
     bool strictEntries = false;
 
     // 同名的多个入口分别保存，按名称取首次注册的函数。重复 entry 同样保留首次映射。
-    FuncHandle*
-    Register(const std::string& name, std::optional<uint64_t> entry = std::nullopt, ComputeCopyType copy = {})
+    FuncHandle* Register(const std::string& name, std::optional<uint64_t> entry = std::nullopt)
     {
         auto& fn = functions.emplace_back();
         fn.funcName = fn.kernelName = name;
         fn.entry = entry;
-        fn.copy = copy;
         byName.emplace(name, &fn);
         if (entry) {
             byEntry.emplace(*entry, &fn);
@@ -315,41 +310,46 @@ std::string FirstKernelSymbol(const uint8_t* bytes, size_t size, const Elf64_Shd
     return {};
 }
 
-// 与 Runtime 的 BuildNewKernel 一致，旧格式从末尾十进制数字取 tiling key。
-// TLV 14 的显式入口优先。0x80 只禁用按 entry 查找，仍可按完整名称取函数。
-bool ParseKernelEntry(
-    std::string_view name, const uint8_t* data, size_t size, std::optional<uint64_t>& entry, bool& disabled)
+struct KernelMetadata {
+    std::optional<uint64_t> entry;
+    bool disabled = false;
+    sim::TensorDescriptors tensors;
+};
+
+// TLV 4 可能在入口之后，扫描整个节并校验边界，保留首次出现的描述和入口。
+bool ParseKernelMetadata(std::string_view name, const uint8_t* data, size_t size, KernelMetadata& meta)
 {
-    auto split = name.rfind('_');
-    if (split != std::string_view::npos) {
-        uint64_t key;
-        const auto* end = name.data() + name.size();
-        const auto parsed = std::from_chars(name.data() + split + 1, end, key);
-        if (parsed.ec == std::errc{} && parsed.ptr == end) {
-            entry = key;
-        }
-    }
+    bool hasEntry = false;
     while (size >= 4) {
         const auto type = ReadElf<uint16_t>(data, 0);
         const auto length = ReadElf<uint16_t>(data, 2);
         if (length > size - 4) {
             return false;
         }
-        if (type == 14) {
+        if (type == 4 && !meta.tensors.data) {
+            meta.tensors = {data + 4, length};
+        } else if (type == 14 && !hasEntry) {
             // 载荷含 1 字节标志、3 字节保留位和 8 字节入口号。
             if (length != 12 || (data[4] != 0 && data[4] != 0x80)) {
                 return false;
             }
-            disabled = data[4] == 0x80;
-            if (disabled) {
-                entry.reset();
-            } else {
-                entry = ReadElf<uint64_t>(data, 8);
+            hasEntry = true;
+            meta.disabled = data[4] == 0x80;
+            if (!meta.disabled) {
+                meta.entry = ReadElf<uint64_t>(data, 8);
             }
-            return true;
         }
         data += 4 + length;
         size -= 4 + length;
+    }
+    const auto split = name.rfind('_');
+    if (!hasEntry && split != std::string_view::npos) {
+        uint64_t key;
+        const auto* end = name.data() + name.size();
+        const auto parsed = std::from_chars(name.data() + split + 1, end, key);
+        if (parsed.ec == std::errc{} && parsed.ptr == end) {
+            meta.entry = key;
+        }
     }
     return size == 0;
 }
@@ -377,8 +377,8 @@ void RegisterKernelsFromElf(sim::Program& program, const void* data, size_t size
         return;
     }
     const auto* enabled = std::getenv("HCCL_VM_ENABLE_PYTORCH");
-    // 三种运行模式都需要函数名和入口。仅 PyTorch 精度模拟额外识别搬运属性。
-    const bool simulateCopy
+    // 三种运行模式都需要函数名和入口。仅 PyTorch 精度模拟额外识别计算属性。
+    const bool simulateCompute
         = enabled && !std::strcmp(enabled, "1") && !sim::IsCheckOnlyMode() && !sim::IsEstimateMode();
     constexpr std::string_view prefix = ".ascend.meta.";
     for (size_t i = 0; i < h.e_shnum; ++i) {
@@ -402,21 +402,18 @@ void RegisterKernelsFromElf(sim::Program& program, const void* data, size_t size
             continue;
         }
         kernel.remove_prefix(prefix.size());
-        const auto* metadata = bytes + s.sh_offset;
-        std::optional<uint64_t> entry;
-        bool disabled = false;
-        if (!ParseKernelEntry(kernel, metadata, s.sh_size, entry, disabled)) {
+        KernelMetadata meta;
+        if (!ParseKernelMetadata(kernel, bytes + s.sh_offset, s.sh_size, meta)) {
             continue;
         }
-        sim::ComputeCopyType copy;
-        if (simulateCopy && entry) {
-            copy = sim::IdentifyComputeCopy(kernel, *entry, metadata, s.sh_size);
+        auto* fn = program.Register(std::string(kernel), meta.entry);
+        if (simulateCompute && meta.entry) {
+            fn->copy = sim::IdentifyComputeCopy(kernel, *meta.entry, meta.tensors);
         }
-        // 已知搬运程序不能用未知入口猜测搬运参数，也不能通过符号回退恢复被禁用的入口。
-        if (disabled || copy.kernel != sim::ComputeCopyKernel::Unknown) {
+        // 不用未知入口猜测参数布局，也不能通过符号回退恢复被禁用的入口。
+        if (meta.disabled || fn->copy.kernel != sim::ComputeCopyKernel::Unknown) {
             program.strictEntries = true;
         }
-        program.Register(std::string(kernel), entry, copy);
     }
 }
 
@@ -663,7 +660,7 @@ aclError aclrtKernelArgsAppendPlaceHolder(aclrtArgsHandle argsHandle, aclrtParam
     if (!argsHandle || !paramHandle) {
         return ACL_ERROR_INVALID_PARAM;
     }
-    return static_cast<sim::FuncArgs*>(argsHandle)->Append(nullptr, sizeof(uint64_t), paramHandle);
+    return static_cast<sim::FuncArgs*>(argsHandle)->Append(nullptr, 0, paramHandle);
 }
 
 aclError aclrtKernelArgsGetPlaceHolderBuffer(
@@ -674,14 +671,14 @@ aclError aclrtKernelArgsGetPlaceHolderBuffer(
     }
     auto* args = static_cast<sim::FuncArgs*>(argsHandle);
     const auto* param = args->Find(paramHandle);
-    if (!param || !param->isPlaceholder || dataSize > args->capacity - args->used) {
+    if (!param || param->size != 0 || dataSize > args->capacity - args->used) {
         return ACL_ERROR_INVALID_PARAM;
     }
-    if (args->stage == sim::FuncArgs::Stage::FINALIZED) {
+    if (args->finalized) {
         return ACL_ERROR_RT_FEATURE_NOT_SUPPORT;
     }
     // 返回的地址指向参数区尾部。开始填充数据后，不能再向前面的参数表追加条目。
-    args->stage = sim::FuncArgs::Stage::PLACEHOLDER_DATA;
+    args->hasPlaceholderData = true;
     *bufferAddr = args->buffer + args->used;
     args->used += dataSize;
     return ACL_SUCCESS;
@@ -690,12 +687,12 @@ aclError aclrtKernelArgsGetPlaceHolderBuffer(
 aclError
 aclrtKernelArgsParaUpdate(aclrtArgsHandle argsHandle, aclrtParamHandle paramHandle, void* param, size_t paramSize)
 {
-    if (!argsHandle || !param) {
+    if (!argsHandle || !param || !paramSize) {
         return ACL_ERROR_INVALID_PARAM;
     }
     auto* args = static_cast<sim::FuncArgs*>(argsHandle);
     const auto* detail = args->Find(paramHandle);
-    if (!detail || detail->isPlaceholder || detail->size != paramSize) {
+    if (!detail || detail->size != paramSize) {
         return ACL_ERROR_INVALID_PARAM;
     }
     std::memcpy(args->buffer + detail->offset, param, paramSize);
@@ -708,7 +705,7 @@ aclError aclrtKernelArgsFinalize(aclrtArgsHandle argsHandle)
         return ACL_ERROR_INVALID_PARAM;
     }
     // Finalize 结束参数排布。之后仍可按原大小更新普通参数并再次下发。
-    static_cast<sim::FuncArgs*>(argsHandle)->stage = sim::FuncArgs::Stage::FINALIZED;
+    static_cast<sim::FuncArgs*>(argsHandle)->finalized = true;
     return ACL_SUCCESS;
 }
 
@@ -725,14 +722,32 @@ aclError aclrtLaunchKernel(
     return ACL_SUCCESS;
 }
 
-// GE 的设备参数区不能按 HostArgs 解包。和普通 LaunchKernel 一样只做接口兼容，
-// 不伪造融合后的通信任务。保留函数名和流号，便于核对 GE 实际下发的内核。
+// GE 的设备参数区由模型刷新。仅为识别出的搬运核登记回放动作，不保留函数句柄。
 aclError aclrtLaunchKernelV2(
     aclrtFuncHandle funcHandle, uint32_t numBlocks, const void* argsData, size_t argsSize, aclrtLaunchKernelCfg* cfg,
     aclrtStream stream)
 {
     (void)cfg;
     const auto* func = static_cast<const sim::FuncHandle*>(funcHandle);
+    if (func && func->copy.UsesDeviceArgs()) {
+        const auto copy = func->copy;
+        const auto id = reinterpret_cast<uint64_t>(stream);
+        const auto key = *func->entry;
+        const auto launch = [=] {
+            return sim::ComputeCopyDeviceLaunch(copy, key, stream, argsData, argsSize);
+        };
+        if (!graph::ShouldDeferTaskToModel(id)) {
+            return launch();
+        }
+        return graph::AddTaskToModel(
+                   id,
+                   [launch] {
+                       return launch() == ACL_SUCCESS;
+                   },
+                   sim::operation::OpBinding::None, /*readsDeviceSlots=*/true) ?
+                   ACL_SUCCESS :
+                   ACL_ERROR_RT_FEATURE_NOT_SUPPORT;
+    }
     HCCL_VM_INFO(
         "device args kernel={} stream={} blocks={} bytes={}, skipped", func ? func->kernelName : "<unknown>",
         reinterpret_cast<uint64_t>(stream), numBlocks, argsSize);
@@ -824,25 +839,31 @@ static int LaunchAICPUKernelWithRawArgs(
     return 0;
 }
 
-static int
-DeferOrLaunchAicpu(const std::string& kernel, const std::string& so, aclrtStream stream, const void* data, size_t size)
+// 普通参数直接下发。图捕获需要保留有效字节，已去掉占位指针的参数可以直接移交给模型。
+static int DeferOrLaunchAicpu(
+    const sim::FuncHandle& func, aclrtStream stream, const void* data, size_t size, const sim::FuncArgs* args = nullptr)
 {
     const auto id = reinterpret_cast<uint64_t>(stream);
-    if (!graph::ShouldDeferTaskToModel(id)) {
-        return LaunchAICPUKernelWithRawArgs(kernel, so, data, size);
-    }
-    HCCL_VM_INFO("Defer AICPU kernel={} stream={}", kernel, id);
-    // 参数块属于提交线程，内嵌的设备地址则留给每轮 Execute 读取。
-    std::vector<uint8_t> saved(size);
-    if (size) {
+    const bool defer = graph::ShouldDeferTaskToModel(id);
+    std::vector<uint8_t> saved;
+    if (args && args->hasPlaceholder) {
+        saved = args->PackForAicpu();
+        data = saved.data();
+        size = saved.size();
+    } else if (defer && size) {
         if (!data) {
             return -1;
         }
-        std::memcpy(saved.data(), data, size);
+        const auto* bytes = static_cast<const uint8_t*>(data);
+        saved.assign(bytes, bytes + size);
     }
+    if (!defer) {
+        return LaunchAICPUKernelWithRawArgs(func.kernelName, func.soName, data, size);
+    }
+    HCCL_VM_INFO("Defer AICPU kernel={} stream={}", func.kernelName, id);
     return graph::AddTaskToModel(
                id,
-               [kernel, so, args = std::move(saved)] {
+               [kernel = func.kernelName, so = func.soName, args = std::move(saved)] {
                    return LaunchAICPUKernelWithRawArgs(kernel, so, args.data(), args.size()) == 0;
                }) ?
                0 :
@@ -856,8 +877,9 @@ aclError aclrtLaunchKernelWithConfig(
     (void)blockDim;
     (void)cfg;
     (void)reserve;
-    sim::FuncHandle* func = (sim::FuncHandle*)(uintptr_t)funcHandle;
-    if (funcHandle == nullptr || func == nullptr || argsHandle == nullptr) {
+    const auto* func = static_cast<const sim::FuncHandle*>(funcHandle);
+    const auto* args = static_cast<const sim::FuncArgs*>(argsHandle);
+    if (!func || !args) {
         HCCL_VM_ERROR("invalid input argsHandle or funcHandle");
         return ACL_ERROR_INVALID_PARAM;
     }
@@ -872,21 +894,8 @@ aclError aclrtLaunchKernelWithConfig(
         return ACL_ERROR_INVALID_PARAM;
     }
 
-    // AICPU 和 CCU 回退到 AICPU 共用此处。下发或设备执行失败时向 Host 返回错误。
-    const auto* args = static_cast<sim::FuncArgs*>(argsHandle);
-    const auto* data = args->buffer;
-    size_t size = args->used;
-    std::vector<uint8_t> packed;
-    if (args->hasPlaceholder) {
-        packed = args->PackForAicpu();
-        data = packed.data();
-        size = packed.size();
-    }
-    if (DeferOrLaunchAicpu(func->kernelName, func->soName, stream, data, size) != 0) {
-        return ACL_ERROR_INTERNAL_ERROR;
-    }
-
-    return ACL_SUCCESS;
+    return DeferOrLaunchAicpu(*func, stream, args->buffer, args->used, args) == 0 ? ACL_SUCCESS :
+                                                                                    ACL_ERROR_INTERNAL_ERROR;
 }
 
 void LaunchDpuRpcKernel(sim::FuncHandle* func, void* hostArgs, size_t argsSize)
@@ -2859,7 +2868,7 @@ extern "C" aclError aclrtLaunchKernelWithHostArgs(
         return ACL_SUCCESS;
     }
 
-    // 只有加载时确认了入口和搬运类型的函数才进行数值模拟。模型保存解码后的搬运任务，
+    // 只有加载时确认了入口和计算类型的函数才进行数值模拟。模型保存解码后的搬运任务，
     // 或后续通信路径复制出的名称和参数，不保留可能在重放前卸载的函数句柄。
     const auto* funcView = static_cast<const sim::FuncHandle*>(funcHandle);
     if (funcView->copy.kernel != sim::ComputeCopyKernel::Unknown) {
@@ -2875,7 +2884,7 @@ extern "C" aclError aclrtLaunchKernelWithHostArgs(
         return ACL_SUCCESS;
     }
     if (kind == HostArgsLaunchKind::AICPU) {
-        if (DeferOrLaunchAicpu(funcView->kernelName, funcView->soName, stream, hostArgs, argsSize) != 0) {
+        if (DeferOrLaunchAicpu(*funcView, stream, hostArgs, argsSize) != 0) {
             return ACL_ERROR_INTERNAL_ERROR;
         }
         return ACL_SUCCESS;

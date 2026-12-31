@@ -245,8 +245,23 @@ static bool IsAivOpExpansionMode(uint32_t opExpansionMode)
     return opExpansionMode == SIM_OP_EXPANSION_MODE_AIV;
 }
 
-static bool HasAivGraphTask(const std::vector<std::vector<sim::operation::OpTaskTab>>& allTasks)
+static bool IsAicpuOpExpansionMode(uint32_t opExpansionMode)
 {
+    constexpr uint32_t SIM_OP_EXPANSION_MODE_AICPU = 1U;
+    return opExpansionMode == SIM_OP_EXPANSION_MODE_AICPU;
+}
+
+static bool IsCcuOpExpansionMode(uint32_t opExpansionMode)
+{
+    constexpr uint32_t SIM_OP_EXPANSION_MODE_CCU = 0U;
+    return opExpansionMode == SIM_OP_EXPANSION_MODE_CCU;
+}
+
+static void DetectGraphTaskTypes(
+    const std::vector<std::vector<sim::operation::OpTaskTab>>& allTasks, bool& hasAivGraphTask, bool& hasCcuGraphTask)
+{
+    hasAivGraphTask = false;
+    hasCcuGraphTask = false;
     for (const auto& rankTasks : allTasks) {
         for (const auto& task : rankTasks) {
             if (task.optaskMeta.size() < sizeof(HcclTaskMetaData)) {
@@ -254,12 +269,13 @@ static bool HasAivGraphTask(const std::vector<std::vector<sim::operation::OpTask
             }
             HcclTaskMetaData metaData;
             std::memcpy(&metaData, task.optaskMeta.data(), sizeof(HcclTaskMetaData));
-            if (metaData.taskType == HccLTaskMetaType::AIV_GRAPH) {
-                return true;
+            hasAivGraphTask = hasAivGraphTask || metaData.taskType == HccLTaskMetaType::AIV_GRAPH;
+            hasCcuGraphTask = hasCcuGraphTask || metaData.taskType == HccLTaskMetaType::CCU_GRAPH;
+            if (hasAivGraphTask && hasCcuGraphTask) {
+                return;
             }
         }
     }
-    return false;
 }
 
 static const char* HcclReduceOpToString(HcclReduceOp t)
@@ -453,6 +469,8 @@ static HcclResult CheckOneOp(
     HcclSim::SettingManager& settingManager = HcclSim::SettingManager::GetInstance();
     const bool enableNewChecker = settingManager.IsNewCheckerEnabled();
     bool usesAivExpansionMode = false;
+    bool usesAicpuExpansionMode = false;
+    bool usesCcuExpansionMode = false;
     checkerStatus = enableNewChecker ? CheckerStatus::NOT_EXECUTED : CheckerStatus::DISABLE;
 
     if (HcclSim::CanSkipNoTaskCheck(opExecution)) {
@@ -478,6 +496,8 @@ static HcclResult CheckOneOp(
     for (const sim::operation::DeviceOpExecutionRecord& record : opExecution.deviceRecords) {
         HCCL_VM_INFO("Load one rank from this op, deviceId={}, rankId={}", record.deviceId, record.rankId);
         usesAivExpansionMode = usesAivExpansionMode || IsAivOpExpansionMode(record.detail.opExpansionMode);
+        usesAicpuExpansionMode = usesAicpuExpansionMode || IsAicpuOpExpansionMode(record.detail.opExpansionMode);
+        usesCcuExpansionMode = usesCcuExpansionMode || IsCcuOpExpansionMode(record.detail.opExpansionMode);
         HcclResult ret = storage.LoadHcclVmSynthesisData(
             record.deviceId, record.detail.commId, opExecution.key.commName, opExecution.key.commHash,
             opExecution.key.opIter, record.rankId, record.memInfo, channels, halfRTT);
@@ -535,7 +555,9 @@ static HcclResult CheckOneOp(
             HcclSim::MakeErrorCodeText(HcclSim::ErrorCode::CHECKER_RUNTIME_ERROR));
         return ret;
     }
-    const bool hasAivGraphTask = HasAivGraphTask(allTasks);
+    bool hasAivGraphTask = false;
+    bool hasCcuGraphTask = false;
+    DetectGraphTaskTypes(allTasks, hasAivGraphTask, hasCcuGraphTask);
 
     {
         auto checkerParamBrief = storage.GetCheckerParam();
@@ -548,7 +570,9 @@ static HcclResult CheckOneOp(
                 << ", reduceType=" << HcclReduceOpToString(checkerParamBrief.reduceType);
         AppendApplicableRoleFields(summary, checkerParamBrief);
         summary << ", rankCountInExecution=" << opExecution.deviceRecords.size()
-                << ", usesAivExpansionMode=" << usesAivExpansionMode << ", hasAivGraphTask=" << hasAivGraphTask;
+                << ", usesAivExpansionMode=" << usesAivExpansionMode << ", hasAivGraphTask=" << hasAivGraphTask
+                << ", usesAicpuExpansionMode=" << usesAicpuExpansionMode
+                << ", usesCcuExpansionMode=" << usesCcuExpansionMode << ", hasCcuGraphTask=" << hasCcuGraphTask;
         HCCL_VM_INFO("{}", summary.str());
     }
 
@@ -573,10 +597,17 @@ static HcclResult CheckOneOp(
 
 // 大图单轮校验的阶段耗时打点：输出导入 task、翻译节点、成图、同步检查各阶段与整轮总耗时，
 // 与内存冲突检查的 "Stage finished, stage=..., costMs=..." 日志风格保持一致。
-static void LogBigGraphStageTime(const char* stage, HcclResult ret, std::chrono::steady_clock::time_point start)
+static void LogBigGraphStageTime(
+    const char* stage, HcclResult ret, std::chrono::steady_clock::time_point start, const char* parent = nullptr)
 {
     const auto elapsedMs
         = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    if (parent != nullptr) {
+        HCCL_VM_INFO(
+            "Big graph stage finished, stage={}, status={}, costMs={}, parent={}", stage,
+            ret == HcclResult::HCCL_SUCCESS ? "success" : "failed", static_cast<uint64_t>(elapsedMs), parent);
+        return;
+    }
     HCCL_VM_INFO(
         "Big graph stage finished, stage={}, status={}, costMs={}", stage,
         ret == HcclResult::HCCL_SUCCESS ? "success" : "failed", static_cast<uint64_t>(elapsedMs));
@@ -592,7 +623,7 @@ static HcclResult ProcessBigGraph(loader::Loader& loader, HcclSim::BigGraphCheck
     HcclSim::TaskGraphGeneratorV3::AllRankParamRecorder::Global()->Reset();
     const auto loadStart = std::chrono::steady_clock::now();
     HcclResult ret = bigGraphChecker.LoadOpData(loader);
-    LogBigGraphStageTime("LoadOpData", ret, loadStart);
+    LogBigGraphStageTime("LoadOpData", ret, loadStart, "Total");
     if (ret != HcclResult::HCCL_SUCCESS) {
         HCCL_VM_ERROR(
             "{} Failed to load all operator data for big graph, ret={}",
@@ -608,7 +639,7 @@ static HcclResult ProcessBigGraph(loader::Loader& loader, HcclSim::BigGraphCheck
 
     const auto translateStart = std::chrono::steady_clock::now();
     ret = bigGraphChecker.TranslateTask();
-    LogBigGraphStageTime("TranslateTask", ret, translateStart);
+    LogBigGraphStageTime("TranslateTask", ret, translateStart, "Total");
     if (ret != HcclResult::HCCL_SUCCESS) {
         HCCL_VM_ERROR(
             "{} Failed to translate all operator tasks for big graph, ret={}",
@@ -618,7 +649,7 @@ static HcclResult ProcessBigGraph(loader::Loader& loader, HcclSim::BigGraphCheck
 
     const auto generateStart = std::chrono::steady_clock::now();
     ret = bigGraphChecker.GenerateBigGraph();
-    LogBigGraphStageTime("GenerateBigGraph", ret, generateStart);
+    LogBigGraphStageTime("GenerateBigGraph", ret, generateStart, "Total");
     if (ret != HcclResult::HCCL_SUCCESS) {
         HCCL_VM_ERROR(
             "{} Failed to generate big graph, ret={}",
@@ -646,7 +677,7 @@ static HcclResult ProcessBigGraph(loader::Loader& loader, HcclSim::BigGraphCheck
 
     const auto syncCheckStart = std::chrono::steady_clock::now();
     ret = bigGraphChecker.SyncCheck();
-    LogBigGraphStageTime("SyncCheck", ret, syncCheckStart);
+    LogBigGraphStageTime("SyncCheck", ret, syncCheckStart, "Total");
     if (ret != HcclResult::HCCL_SUCCESS) {
         HCCL_VM_ERROR(
             "{} Big graph sync-conflict check failed, ret={}",

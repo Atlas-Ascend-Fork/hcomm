@@ -32,12 +32,13 @@
 /* hcclAlgo 配置串的最大长度，对应 CANN 头文件 hccl_types.h 中的 HCCL_COMM_ALGO_MAX_LENGTH。 */
 static constexpr uint32_t kHcclAlgoMaxLength = 1600;
 
-/* HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE 的 ABI 约定数值。
- * 该枚举项为 CANN 9.3 后续 PR 新增，部分配套 CANN 包的 hccl_comm.h 尚未收录该枚举名，
- * 故按 hccl 侧 hccl_host_comm_dl.h 的同款做法按数值引用（与 hccl 侧调用时的
- * static_cast<HcclConfigType>(6) 一致），保证新旧 CANN 包下均可编译。
- * TODO: 待配套 CANN 包的 hccl/hccl_comm.h 收录该枚举后，改用枚举名并删除本常量。 */
-static constexpr HcclConfigType kCfgTypeAicpuTaskCacheEnable = static_cast<HcclConfigType>(6);
+/* HCCL_CONFIG_TYPE_OP_RETRY_ENABLE_EFFECTIVE 的 ABI 约定数值。
+ * 该枚举项为算子重执行特性新增（综合环境变量、commConfig 及通信域约束后的最终生效
+ * 重执行使能状态），枚举名在部分配套 CANN 包的 hccl_comm.h 中尚未收录，故按 hccl 侧
+ * hccl_host_comm_dl.h 的同款做法按数值引用（与 hccl 侧 op_common.cc 调用时的
+ * static_cast<HcclConfigType>(7) 一致），保证新旧 CANN 包下均可编译；
+ * 待配套包收录枚举名后改用枚举名并删除本常量。 */
+static constexpr HcclConfigType kCfgTypeOpRetryEnableEffective = static_cast<HcclConfigType>(7);
 
 #ifdef __cplusplus
 extern "C" {
@@ -886,6 +887,34 @@ static HcclResult GetAicpuTaskCacheEnableConfig(uint32_t infoLen, void* info)
 }
 
 /**
+ * @brief 读取 HCCL_CONFIG_TYPE_OP_RETRY_ENABLE_EFFECTIVE：输出算子重执行最终生效使能状态（uint32_t）。
+ *
+ * 该查询项为算子重执行特性新增，hccl 侧 op_common.cc 的 CanSupportOpRetry 在每次算子
+ * 下发前查询。桩此前未实现该分支，走 default 打 ERROR "unsupported cfgType 7" 并返回
+ * HCCL_E_PARA；上层虽能 fail-open 回退原始下发流程，但每次算子下发都会刷一条错误日志。
+ * 模拟器不具备重执行能力（无重执行下发接口与运行时支撑），按真实 hcomm
+ * GetCommRetryEnableConfig 的输出类型（uint32_t，1=使能/0=关闭）固定返回 0（不使能），
+ * hccl 侧据此走 COMM_RETRY_DISABLED 分支回退原始下发流程，语义与桩能力一致且不再刷错误日志。
+ *
+ * @param infoLen 输入：info 缓冲区长度（字节），必须等于 sizeof(uint32_t)。
+ * @param info 输出：存放 uint32_t 使能状态（固定为 0）的缓冲区。
+ * @return HcclResult 成功返回 HCCL_SUCCESS；长度不符返回 HCCL_E_PARA。
+ */
+static HcclResult GetOpRetryEnableEffectiveConfig(uint32_t infoLen, void* info)
+{
+    if (infoLen != sizeof(uint32_t)) {
+        HCCL_VM_ERROR("infoLen not expected: {:d}, need {:d}", infoLen, static_cast<uint32_t>(sizeof(uint32_t)));
+        return HCCL_E_PARA;
+    }
+
+    // 模拟器不支持算子重执行，最终生效状态固定为不使能（0）
+    constexpr uint32_t kOpRetryDisabled = 0;
+    *(static_cast<uint32_t*>(info)) = kOpRetryDisabled;
+    HCCL_VM_INFO("success, opRetryEnableEffective={:d}", kOpRetryDisabled);
+    return HCCL_SUCCESS;
+}
+
+/**
  * @brief 获取通信域配置信息。
  *
  * 支持的 cfgType：
@@ -905,6 +934,8 @@ static HcclResult GetAicpuTaskCacheEnableConfig(uint32_t infoLen, void* info)
  *    （1=开启/0=关闭/-1=未配置），取自环境变量 HCCL_AICPU_TASK_CACHE_ENABLE
  *    （接受 true/false/1/0，大小写与首尾空白不敏感；未设置或非法则为 -1，
  *    即由 hccl 沿用 HCCL_OP_EXPANSION_MODE 推出的缓存开关）。
+ *  - HCCL_CONFIG_TYPE_OP_RETRY_ENABLE_EFFECTIVE：输出算子重执行最终生效使能状态
+ *    （uint32_t），模拟器不支持重执行，固定返回 0（不使能）。
  *
  * @param comm 输入：通信域句柄（当前实现未使用）。
  * @param cfgType 输入：配置类型，详见HcclConfigType。
@@ -938,9 +969,11 @@ HcclResult HcclConfigGetInfo(HcclComm comm, HcclConfigType cfgType, uint32_t inf
             return GetUdiConfig(infoLen, info);
         case HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE:
             return GetAicpuOrderLaunchEnableConfig(infoLen, info);
-        // 枚举名随 CANN 包演进可能尚未收录，按 ABI 数值引用（详见文件头常量定义）
-        case kCfgTypeAicpuTaskCacheEnable:
+        case HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE:
             return GetAicpuTaskCacheEnableConfig(infoLen, info);
+        // 枚举名在部分配套 CANN 包中尚未收录，按 ABI 数值引用（详见文件头常量定义）
+        case kCfgTypeOpRetryEnableEffective:
+            return GetOpRetryEnableEffectiveConfig(infoLen, info);
         default:
             HCCL_VM_ERROR("unsupported cfgType {:d}", static_cast<int>(cfgType));
             return HCCL_E_PARA;

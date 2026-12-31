@@ -852,5 +852,78 @@ namespace {
         EXPECT_FALSE(invalidBinder.IsBound());
     }
 #endif
+
+    // =====================================================================
+    // A2/A6 裁判网：删除 TaskReduce::src_ 冗余、精简 MemoryAccess 前后的
+    // GetSrc 边界语义、重复访问去重及统计结果必须完全一致。
+    // =====================================================================
+
+    TEST(TaskReduceStorageTest, SingleAndMultipleSourcesPreserveGetSrc)
+    {
+        MemSlice first;
+        first.deviceId = 1;
+        first.memType = MemType::INPUT;
+        first.rawAddr = 0x1000;
+        first.len = 64;
+        MemSlice second = first;
+        second.rawAddr = 0x2000;
+        MemSlice dst = first;
+        dst.memType = MemType::OUTPUT;
+        dst.rawAddr = 0x3000;
+
+        const TaskReduce single(first, dst, 1, 2, ProtocolType::SDMA);
+        ASSERT_EQ(single.GetSrcs().size(), 1U);
+        EXPECT_EQ(single.GetSrc().rawAddr, first.rawAddr);
+        EXPECT_EQ(single.GetSrc().len, first.len);
+
+        const std::vector<MemSlice> srcs{first, second};
+        const TaskReduce multiple(srcs, dst, 1, 2, ProtocolType::SDMA);
+        ASSERT_EQ(multiple.GetSrcs().size(), 2U);
+        EXPECT_EQ(multiple.GetSrc().rawAddr, first.rawAddr);
+        EXPECT_EQ(multiple.GetSrcs().back().rawAddr, second.rawAddr);
+    }
+
+    TEST(TaskReduceStorageTest, EmptySourcesReturnDefaultSlice)
+    {
+        MemSlice dst;
+        dst.deviceId = 1;
+        dst.memType = MemType::OUTPUT;
+        dst.rawAddr = 0x3000;
+        dst.len = 64;
+        const TaskReduce empty(std::vector<MemSlice>{}, dst, 1, 2, ProtocolType::SDMA);
+
+        EXPECT_TRUE(empty.GetSrcs().empty());
+        EXPECT_EQ(empty.GetSrc().deviceId, INVALID_DEVICE_ID);
+        EXPECT_EQ(empty.GetSrc().rankId, INVALID_RANK_ID);
+        EXPECT_EQ(empty.GetSrc().memType, MemType::INVALID);
+        EXPECT_EQ(empty.GetSrc().offset, 0U);
+        EXPECT_EQ(empty.GetSrc().len, 0U);
+        EXPECT_EQ(empty.GetSrc().rawAddr, 0U);
+    }
+
+    TEST_F(MemConflictTest, DuplicateReduceSourcesKeepExactAccessStats)
+    {
+        MemSlice src;
+        src.deviceId = 0;
+        src.memType = MemType::INPUT;
+        src.rawAddr = 0x1000;
+        src.len = 64;
+        MemSlice dst = src;
+        dst.memType = MemType::OUTPUT;
+        dst.rawAddr = 0x2000;
+        const std::vector<MemSlice> duplicateSrcs{src, src, src};
+        TaskReduce* reduce = AddNode(std::make_unique<TaskReduce>(duplicateSrcs, dst, 1, 2, ProtocolType::SDMA));
+        start_->AddChild(reduce);
+
+        MemConflictCheckStats stats;
+        ASSERT_EQ(CheckDataMoveTaskMemConflict(start_, nullptr, &stats), HCCL_SUCCESS);
+        EXPECT_EQ(stats.processedDataTaskNodeCount, 1U);
+        // 三个完全相同的读区间先在 task 内去重，最终只保留一读一写。
+        EXPECT_EQ(stats.accessIntervalCount, 2U);
+        // 两个区间同设备且都属于全局物理地址空间，因此归入同一 bucket。
+        EXPECT_EQ(stats.memoryBucketCount, 1U);
+        EXPECT_EQ(stats.overlapCandidatePairCount, 0U);
+        EXPECT_EQ(stats.parallelCandidatePairCount, 0U);
+    }
 } // namespace
 } // namespace HcclSim

@@ -118,8 +118,13 @@ protected:
         uint8_t rspCmd = 0;
         RspExecKernelPayload rsp{};
         uint32_t rspLen = 0;
-        EXPECT_EQ(sim::PipeRecvMsg(pipeFds_[0], rspCmd, &rsp, sizeof(rsp), rspLen), 0);
+        std::vector<uint8_t> rspBuf;
+        EXPECT_EQ(sim::PipeRecvMsg(pipeFds_[0], rspCmd, rspBuf, rspLen), 0);
         EXPECT_EQ(rspCmd, PIPE_RSP_EXEC_KERNEL);
+        EXPECT_EQ(rspLen, sizeof(rsp));
+        if (rspLen == sizeof(rsp)) {
+            std::memcpy(&rsp, rspBuf.data(), sizeof(rsp));
+        }
         EXPECT_EQ(rc, static_cast<int>(rsp.status)); // handler 返回值与 status 同源
         return rsp.status;
     }

@@ -171,6 +171,9 @@ aclError WaitStreamTasksDone(uint64_t streamId)
     }
 
     constexpr auto logInterval = std::chrono::seconds(5);
+    constexpr auto initialPollInterval = std::chrono::milliseconds(1);
+    constexpr auto maxPollInterval = std::chrono::milliseconds(100);
+    auto pollInterval = initialPollInterval;
     const auto stallTimeout = std::chrono::seconds(GetHcclExecTimeoutSeconds());
     auto stallDeadline = std::chrono::steady_clock::now() + stallTimeout;
     auto nextLogTime = std::chrono::steady_clock::time_point::min();
@@ -185,7 +188,7 @@ aclError WaitStreamTasksDone(uint64_t streamId)
 
         const auto now = std::chrono::steady_clock::now();
         if (now >= nextLogTime) {
-            HCCL_VM_INFO("Waiting for stream[{:d}]... {:d}/{:d}", streamId, doneTasks, totalTasks);
+            HCCL_VM_DEBUG("Waiting for stream[{:d}]... {:d}/{:d}", streamId, doneTasks, totalTasks);
             nextLogTime = now + logInterval;
         }
         if (doneTasks == totalTasks) {
@@ -194,13 +197,15 @@ aclError WaitStreamTasksDone(uint64_t streamId)
         if (doneTasks != lastDoneTasks) {
             lastDoneTasks = doneTasks;
             stallDeadline = now + stallTimeout;
+            pollInterval = initialPollInterval;
         } else if (now >= stallDeadline) {
             HCCL_VM_ERROR(
                 "Wait stream[{:d}] stalled, no task done for {:d}s, {:d}/{:d} done", streamId, stallTimeout.count(),
                 doneTasks, totalTasks);
             return ACL_ERROR_RT_STREAM_SYNC_TIMEOUT;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::this_thread::sleep_for(pollInterval);
+        pollInterval = std::min(pollInterval * 2, maxPollInterval);
     }
 }
 

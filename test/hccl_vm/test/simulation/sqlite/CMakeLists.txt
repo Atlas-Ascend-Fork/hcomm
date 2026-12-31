@@ -44,6 +44,8 @@ target_link_options(test_sqlite_opdb_ops PRIVATE "-Wl,--wrap=sqlite3_prepare_v2"
 # ---- RunnerDB 业务回归（自 test/simulation 根迁入；目标名与断言不变）----
 add_sqlite_simulation_test(test_sim_runner_common sim_runner_common_test.cc)
 target_link_libraries(test_sim_runner_common PRIVATE runtime_state operation_data gmock_main gmock)
+# sim_runner_common_test.cc 经 sim_log.h 的 g_logger 捕获日志(验证超时摘要)，需要 spdlog 头文件路径。
+target_include_directories(test_sim_runner_common PRIVATE ${CMAKE_SOURCE_DIR}/third_party)
 
 add_sqlite_simulation_test(test_sim_runner_db_test sim_runner_db_test.cc)
 target_link_libraries(test_sim_runner_db_test PRIVATE runtime_state operation_data gmock_main gmock)

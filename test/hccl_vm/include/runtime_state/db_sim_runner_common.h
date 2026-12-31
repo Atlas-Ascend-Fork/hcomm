@@ -181,7 +181,7 @@ aclError GetContextByDevId(uint32_t deviceId, Context& context);
 aclError GetPortByName(uint64_t serverKey, uint32_t phyDevId, const std::string& name, Port& port);
 aclError GetEndPointByIpAddr(const std::string& ip, EndPoint& endPoint);
 aclError GetEndPointByEid(const IpAddress& addr, EndPoint& endPoint);
-// EID精确匹配失败时, 若为v4映射EID(高12字节全0+低4字节IPv4, UBOE IPv4链路地址派生),
+// EID精确匹配失败时, 若为可转化为IPv4的EID(IPv4兼容格式::1.1.0.1, 高12字节全0; 或IPv4映射格式::ffff:a.b.c.d),
 // 按低32位IPv4回退匹配EndPoint.ip_addr(与真实驱动v4->EID解析语义一致)
 aclError GetEndPointByEidOrIpV4(const IpAddress& addr, EndPoint& endPoint);
 // 按EID查ranktable.json记录的rankId(RankEidMap表); estimate模式Communicator表无对端行, 对端rank以此为准

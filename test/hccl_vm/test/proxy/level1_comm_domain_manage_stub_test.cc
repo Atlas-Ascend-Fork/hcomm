@@ -11,14 +11,17 @@
 /**
  * Description: level1 通信域管理桩 HcclConfigGetInfo 单测。
  *
- * 重点覆盖 hccl 保序下发（order_launch.cc IsAicpuOrderLaunchEnabled）与 AI CPU 任务缓存
- * （op_common.cc GetAicpuTaskCacheEnable）新增的两个查询项：
+ * 重点覆盖 hccl 保序下发（order_launch.cc IsAicpuOrderLaunchEnabled）、AI CPU 任务缓存
+ * （op_common.cc GetAicpuTaskCacheEnable）与算子重执行（op_common.cc CanSupportOpRetry）
+ * 新增的三个查询项：
  *  - HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE：口径与 hcomm EnvAicpuOrderLaunchConfig
  *    一致（env HCCL_AICPU_ORDER_LAUNCH_ENABLE，仅接受 1/0，未设置默认开启；
  *    infoLen 必须等于 sizeof(uint32_t)）；
  *  - HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE：口径与 hcomm EnvAicpuTaskCacheConfig
  *    一致（env HCCL_AICPU_TASK_CACHE_ENABLE，三态 1/0/-1，接受 true/false/1/0、
- *    大小写与首尾空白不敏感，未设置或非法为 -1；infoLen 必须等于 sizeof(int32_t)）。
+ *    大小写与首尾空白不敏感，未设置或非法为 -1；infoLen 必须等于 sizeof(int32_t)）；
+ *  - HCCL_CONFIG_TYPE_OP_RETRY_ENABLE_EFFECTIVE：模拟器不支持算子重执行，固定返回 0
+ *    （不使能）；infoLen 必须等于 sizeof(uint32_t)。
  */
 
 #include <cstdint>
@@ -34,16 +37,10 @@ constexpr const char* kAicpuTaskCacheEnv = "HCCL_AICPU_TASK_CACHE_ENABLE";
 // 哑通信域句柄：桩实现不使用 comm，仅需非空以通过入参校验
 constexpr uintptr_t kDummyCommHandle = 0x8;
 
-// 旧版 CANN/hcomm 的 hccl/hccl_comm.h 中 HcclConfigType 仅到 HCCL_CONFIG_TYPE_UDI(=4)，
-// 尚无 HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE。该查询项数值为 ABI 约定 5
-// （与 level1_proxy_common.h 的 fallback 枚举及桩实现 switch 分支一致），
-// 此处用常量保证本单测在新旧外部头文件下均可编译（生产桩代码经
-// level1_proxy_common.h 的 #ifndef HCCL_COMM_H_ fallback 兼容，本测试
-// 直接 include 真实头文件，fallback 被抑制，需自行兼容）。
-constexpr HcclConfigType kCfgTypeAicpuOrderLaunchEnable = static_cast<HcclConfigType>(5);
-
-// 同上：HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE 为 CANN 9.3.0 新增，ABI 约定数值 6。
-constexpr HcclConfigType kCfgTypeAicpuTaskCacheEnable = static_cast<HcclConfigType>(6);
+// HCCL_CONFIG_TYPE_OP_RETRY_ENABLE_EFFECTIVE 为算子重执行特性新增，枚举名在部分配套
+// CANN/hcomm 包的 hccl_comm.h 中尚未收录，ABI 约定数值 7（与桩实现文件头常量一致）。
+// 此处用常量保证本单测在新旧外部头文件下均可编译；待配套包收录枚举名后改用枚举名并删除本常量。
+constexpr HcclConfigType kCfgTypeOpRetryEnableEffective = static_cast<HcclConfigType>(7);
 
 /**
  * @brief 查询保序下发开关的便捷封装：以 hccl 侧真实调用口径（uint32_t 缓冲区）发起查询。
@@ -56,7 +53,7 @@ HcclResult QueryAicpuOrderLaunchEnable(uint32_t infoLen, uint32_t& out)
 {
     // 桩实现不校验 comm 句柄，给非空哑值即可
     HcclComm comm = reinterpret_cast<HcclComm>(kDummyCommHandle);
-    return HcclConfigGetInfo(comm, kCfgTypeAicpuOrderLaunchEnable, infoLen, &out);
+    return HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE, infoLen, &out);
 }
 
 /**
@@ -69,7 +66,20 @@ HcclResult QueryAicpuOrderLaunchEnable(uint32_t infoLen, uint32_t& out)
 HcclResult QueryAicpuTaskCacheEnable(uint32_t infoLen, int32_t& out)
 {
     HcclComm comm = reinterpret_cast<HcclComm>(kDummyCommHandle);
-    return HcclConfigGetInfo(comm, kCfgTypeAicpuTaskCacheEnable, infoLen, &out);
+    return HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE, infoLen, &out);
+}
+
+/**
+ * @brief 查询算子重执行最终生效使能状态的便捷封装：以 hccl 侧真实调用口径（uint32_t 缓冲区）发起查询。
+ *
+ * @param infoLen 输入：传给桩的缓冲区长度（字节），用于构造长度非法场景。
+ * @param out 输出：查询结果写入的 uint32_t 变量。
+ * @return HcclResult 桩的返回值。
+ */
+HcclResult QueryOpRetryEnableEffective(uint32_t infoLen, uint32_t& out)
+{
+    HcclComm comm = reinterpret_cast<HcclComm>(kDummyCommHandle);
+    return HcclConfigGetInfo(comm, kCfgTypeOpRetryEnableEffective, infoLen, &out);
 }
 } // namespace
 
@@ -139,7 +149,8 @@ TEST_F(CommDomainManageStubTest, AicpuOrderLaunchEnable_InfoLenMismatch_ReturnsP
 TEST_F(CommDomainManageStubTest, AicpuOrderLaunchEnable_NullInfo_ReturnsPtr)
 {
     HcclComm comm = reinterpret_cast<HcclComm>(kDummyCommHandle);
-    EXPECT_EQ(HcclConfigGetInfo(comm, kCfgTypeAicpuOrderLaunchEnable, sizeof(uint32_t), nullptr), HCCL_E_PTR);
+    EXPECT_EQ(
+        HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_AICPU_ORDER_LAUNCH_ENABLE, sizeof(uint32_t), nullptr), HCCL_E_PTR);
 }
 
 /**
@@ -201,5 +212,31 @@ TEST_F(CommDomainManageStubTest, AicpuTaskCacheEnable_InfoLenMismatch_ReturnsPar
 TEST_F(CommDomainManageStubTest, AicpuTaskCacheEnable_NullInfo_ReturnsPtr)
 {
     HcclComm comm = reinterpret_cast<HcclComm>(kDummyCommHandle);
-    EXPECT_EQ(HcclConfigGetInfo(comm, kCfgTypeAicpuTaskCacheEnable, sizeof(int32_t), nullptr), HCCL_E_PTR);
+    EXPECT_EQ(HcclConfigGetInfo(comm, HCCL_CONFIG_TYPE_AICPU_TASK_CACHE_ENABLE, sizeof(int32_t), nullptr), HCCL_E_PTR);
+}
+
+/**
+ * @brief 算子重执行最终生效使能状态：模拟器不支持重执行，固定返回 0（不使能），
+ *        hccl 侧 CanSupportOpRetry 据此走 COMM_RETRY_DISABLED 分支回退原始下发流程。
+ */
+TEST_F(CommDomainManageStubTest, OpRetryEnableEffective_ReturnsDisabled)
+{
+    uint32_t enable = 1;
+    EXPECT_EQ(QueryOpRetryEnableEffective(sizeof(uint32_t), enable), HCCL_SUCCESS);
+    EXPECT_EQ(enable, 0U);
+}
+
+/** @brief infoLen 与 sizeof(uint32_t) 不符：返回 HCCL_E_PARA（同 hcomm 真实实现的严格等长校验）。 */
+TEST_F(CommDomainManageStubTest, OpRetryEnableEffective_InfoLenMismatch_ReturnsPara)
+{
+    uint32_t enable = 0;
+    EXPECT_EQ(QueryOpRetryEnableEffective(sizeof(uint32_t) - 1, enable), HCCL_E_PARA);
+    EXPECT_EQ(QueryOpRetryEnableEffective(sizeof(uint32_t) + 1, enable), HCCL_E_PARA);
+}
+
+/** @brief info 为空指针：返回 HCCL_E_PTR。 */
+TEST_F(CommDomainManageStubTest, OpRetryEnableEffective_NullInfo_ReturnsPtr)
+{
+    HcclComm comm = reinterpret_cast<HcclComm>(kDummyCommHandle);
+    EXPECT_EQ(HcclConfigGetInfo(comm, kCfgTypeOpRetryEnableEffective, sizeof(uint32_t), nullptr), HCCL_E_PTR);
 }

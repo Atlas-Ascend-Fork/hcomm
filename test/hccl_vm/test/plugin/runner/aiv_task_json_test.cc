@@ -21,6 +21,7 @@
 #include "aiv_mode_stub_base.h"
 #include "aiv_task.h"
 #include "aiv_task_json.h"
+#include "aiv_snapshot_binary_format_v3.h"
 #include "ascendc_base_stub.h"
 #include "t_pipe.h"
 
@@ -766,7 +767,24 @@ TEST_F(AivTaskJsonTest, DumpExecutorToJsonFile_Success)
     EXPECT_NE(content.find("\"mode\""), std::string::npos);
     EXPECT_NE(content.find("\"aiv\""), std::string::npos);
 
+    const std::string binaryPath = expectedPath.substr(0, expectedPath.size() - 5U) + ".bin";
+    std::ifstream binaryFile(binaryPath, std::ios::binary);
+    ASSERT_TRUE(binaryFile.is_open());
+    AivSnapshotBinaryV3::Header header;
+    binaryFile.read(reinterpret_cast<char*>(&header), sizeof(header));
+    ASSERT_TRUE(binaryFile.good());
+    uint64_t sourceJsonSize = 0;
+    uint64_t sourceJsonMtimeNs = 0;
+    ASSERT_TRUE(AivSnapshotBinaryV3::GetJsonSourceSignature(expectedPath, sourceJsonSize, sourceJsonMtimeNs));
+    EXPECT_EQ(header.magic, AivSnapshotBinaryV3::kMagic);
+    EXPECT_EQ(header.version, AivSnapshotBinaryV3::kVersion);
+    EXPECT_EQ(header.fileSize, fs::file_size(binaryPath));
+    EXPECT_EQ(header.launchIndex, 0);
+    EXPECT_EQ(header.sourceJsonSize, sourceJsonSize);
+    EXPECT_EQ(header.sourceJsonMtimeNs, sourceJsonMtimeNs);
+
     fs::remove(expectedPath, ec);
+    fs::remove(binaryPath, ec);
 }
 
 // ========== aiv_task.h coverage: AivTask base ==========

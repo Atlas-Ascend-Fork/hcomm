@@ -66,12 +66,13 @@ struct StageRecord {
     std::string extra;     // 计数明细（可选）
 };
 
-/** @brief StageTimer 的可配选项：日志级别/前缀、是否带内存、是否写入聚合 sink。 */
+/** @brief StageTimer 的可配选项：日志级别/前缀、父阶段、是否带内存、是否写入聚合 sink。 */
 struct StageTimerOptions {
     bool infoLevel{true};                    // false 时走 DEBUG（高频阶段防刷屏）
     bool withMemory{true};                   // 是否采集 rssKb/hwmKb/rssDeltaKb
     const char* logPrefix{"Stage finished"}; // 日志前缀，保留各调用方的可 grep 性
     const char* defaultStatus{"success"};    // 析构前未 SetStatus 时使用的状态
+    const char* parent{""};                  // 父阶段；空表示最外层，分析工具据此区分大小阶段
     std::vector<StageRecord>* sink{nullptr}; // 非空时额外把记录写入该容器，供跨图聚合
 };
 
@@ -84,7 +85,8 @@ struct StageTimerOptions {
  *  3. 聚合计时（options.sink 收集 StageRecord，配合 SummarizeStageRecords 打汇总）。
  *
  * 日志格式统一："{logPrefix}, stage=..., status=..., costMs=..., rssKb=..., hwmKb=...,
- * rssDeltaKb=..., {extra}"，extra 为空时省略。
+ * rssDeltaKb=..., parent=..., {extra}"，parent 和 extra 为空时省略。parent 非空表示小阶段，
+ * 分析工具只对 parent 为空的大阶段计算总耗时；新增子阶段只需设置 parent，无需修改分析脚本。
  */
 class StageTimer {
 public:
@@ -163,25 +165,35 @@ private:
         }
         constexpr uint64_t nsPerMs = 1000000ULL;
         const uint64_t costMs = record.costNs / nsPerMs;
+        std::string extra;
+        if (options.parent != nullptr && options.parent[0] != '\0') {
+            extra = std::string("parent=") + options.parent;
+        }
+        if (!record.extra.empty()) {
+            if (!extra.empty()) {
+                extra += ", ";
+            }
+            extra += record.extra;
+        }
         if (options.infoLevel) {
-            if (record.extra.empty()) {
+            if (extra.empty()) {
                 HCCL_VM_INFO(
                     "{}, stage={}, status={}, costMs={}, rssKb={}, hwmKb={}, rssDeltaKb={}", options.logPrefix,
                     record.stage, record.status, costMs, record.rssKb, record.hwmKb, record.rssDeltaKb);
             } else {
                 HCCL_VM_INFO(
                     "{}, stage={}, status={}, costMs={}, rssKb={}, hwmKb={}, rssDeltaKb={}, {}", options.logPrefix,
-                    record.stage, record.status, costMs, record.rssKb, record.hwmKb, record.rssDeltaKb, record.extra);
+                    record.stage, record.status, costMs, record.rssKb, record.hwmKb, record.rssDeltaKb, extra);
             }
         } else {
-            if (record.extra.empty()) {
+            if (extra.empty()) {
                 HCCL_VM_DEBUG(
                     "{}, stage={}, status={}, costMs={}, rssKb={}, hwmKb={}, rssDeltaKb={}", options.logPrefix,
                     record.stage, record.status, costMs, record.rssKb, record.hwmKb, record.rssDeltaKb);
             } else {
                 HCCL_VM_DEBUG(
                     "{}, stage={}, status={}, costMs={}, rssKb={}, hwmKb={}, rssDeltaKb={}, {}", options.logPrefix,
-                    record.stage, record.status, costMs, record.rssKb, record.hwmKb, record.rssDeltaKb, record.extra);
+                    record.stage, record.status, costMs, record.rssKb, record.hwmKb, record.rssDeltaKb, extra);
             }
         }
     }
