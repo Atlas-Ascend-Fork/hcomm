@@ -15,6 +15,7 @@
 #include "env_config_v2.h"
 #include "dlprof_function_v2.h"
 #include "common/hccl_log_keywords_pub.h"
+#include "common/cast_utils_pub.h"
 namespace Hccl {
 
 constexpr u32 ADDR_SIZE = 2;
@@ -303,7 +304,7 @@ void CollServiceBase::AddOpCounterMems()
     // 初始化第一个四字节置1, 用于计数加1, reduce task add 1
     u64 srcSize = 4;
     float srcValue = 1;
-    void* srcAddr = reinterpret_cast<void*>(counterBufTmp->GetAddr());
+    void* srcAddr = ReinterpretAs<void*>(counterBufTmp->GetAddr());
     CHK_RET_THROW(
         InternalException, "[CollServiceBase::AddOpCounterMems] HrtMemcpy srcAddr failed",
         HrtMemcpy(srcAddr, srcSize, &srcValue, srcSize, RT_MEMCPY_HOST_TO_DEVICE));
@@ -311,8 +312,8 @@ void CollServiceBase::AddOpCounterMems()
     // 初始化后面两个四字节置0
     u64 countMemSize = srcSize;
     float startValue = 0; // value为0表示从0开始计数
-    void* headCountAddr = reinterpret_cast<void*>(counterBufTmp->GetAddr() + srcSize);
-    void* tailCountAddr = reinterpret_cast<void*>(counterBufTmp->GetAddr() + srcSize * 2);
+    void* headCountAddr = ReinterpretAs<void*>(counterBufTmp->GetAddr() + srcSize);
+    void* tailCountAddr = ReinterpretAs<void*>(counterBufTmp->GetAddr() + srcSize * 2);
     CHK_RET_THROW(
         InternalException, "[CollServiceBase::AddOpCounterMems] HrtMemcpy headCount failed",
         HrtMemcpy(headCountAddr, countMemSize, &startValue, countMemSize, RT_MEMCPY_HOST_TO_DEVICE));
