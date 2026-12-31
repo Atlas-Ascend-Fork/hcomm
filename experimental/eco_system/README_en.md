@@ -7,7 +7,7 @@ Experimental ecosystem code. The `python/` subdirectory holds **hcomm4py**
 This repo does not ship a top-level `hccl4py` package.
 
 Operator bindings and acceptance suites live in the sister repository `cann/hccl`
-(issue: https://gitcode.com/cann/hccl/issues/875).
+(issue: [cann/hccl#875](https://gitcode.com/cann/hccl/issues/875)).
 
 ## Quick start
 

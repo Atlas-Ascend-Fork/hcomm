@@ -13,7 +13,7 @@
 | `comm_destroy` | `HcclCommDestroy` |
 
 The 14 collective/P2P ops and function/perf suites live in the sister repo
-`cann/hccl` (task issue: https://gitcode.com/cann/hccl/issues/875). Op API
+`cann/hccl` (task issue: [cann/hccl#875](https://gitcode.com/cann/hccl/issues/875)). Op API
 boundaries: sister MR [cann/hccl#3798](https://gitcode.com/cann/hccl/merge_requests/3798)
 (after merge: that repo's `experimental/eco_system/python/PUBLIC_API.md`).
 

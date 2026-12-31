@@ -13,7 +13,7 @@
 | `comm_destroy` | `HcclCommDestroy` |
 
 通信算子（14 个）与功能/性能套件在姊妹仓 `cann/hccl`（任务 Issue：
-https://gitcode.com/cann/hccl/issues/875）。算子 API 边界见
+[cann/hccl#875](https://gitcode.com/cann/hccl/issues/875)）。算子 API 边界见
 姊妹仓 [cann/hccl#3798](https://gitcode.com/cann/hccl/merge_requests/3798)
 （合入后见该仓 `experimental/eco_system/python/PUBLIC_API.md`）。
 

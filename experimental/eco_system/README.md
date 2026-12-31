@@ -6,7 +6,7 @@
 任务书 §3.1.1，5 个 API）。本仓不提供顶层 `hccl4py` 包名。
 
 通信算子绑定与功能/性能验收套件在姊妹仓 `cann/hccl`
-（Issue：https://gitcode.com/cann/hccl/issues/875）。
+（Issue：[cann/hccl#875](https://gitcode.com/cann/hccl/issues/875)）。
 
 ## 快速入口
 
