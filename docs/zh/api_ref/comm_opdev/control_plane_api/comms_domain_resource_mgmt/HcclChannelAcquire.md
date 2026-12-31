@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id9 -->
+- Ascend 960DT系列产品：支持
+<!-- end id9 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -56,8 +59,14 @@ HcclResult HcclChannelAcquire(HcclComm comm, CommEngine engine, const HcclChanne
 
 5. 当前各CommEngine支持的通信协议与芯片型号有关，具体如下：
 
-   <!-- npu="950" id6 -->
-   针对Ascend 950PR&950DT系列产品，各通信引擎支持的通信协议如下：
+   <!-- npu="960,950" id6 -->
+   针对如下产品，各通信引擎支持的通信协议如下：
+   <!-- npu="960" id10 -->
+   - Ascend 960DT系列产品
+   <!-- end id10 -->
+   <!-- npu="950" id11 -->
+   - Ascend 950PR&950DT系列产品
+   <!-- end id11 -->
 
    - COMM_ENGINE_CPU
      - COMM_PROTOCOL_ROCE

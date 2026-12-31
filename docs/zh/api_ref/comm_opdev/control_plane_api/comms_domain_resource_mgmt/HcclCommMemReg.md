@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id6 -->
+- Ascend 960DT系列产品：支持
+<!-- end id6 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -47,7 +50,7 @@ HcclResult HcclCommMemReg(HcclComm comm, const char *memTag, const CommMem *mem,
 - 一个通信域内，同一个memTag，只允许注册一块内存。
 - 一个通信域内，相同memTag重复注册会返回HCCL_E_PARA报错，不会复用已有的注册内存句柄。
 - 一个通信域内，不同memTag可映射到重叠或相同的内存区域。
-- 当`mem->type`为`COMM_MEM_TYPE_CCU`时，表示注册CCU资源空间内存，仅Ascend 950PR&950DT系列产品支持。CCU类型内存的注册流程与DEVICE一致。详见[CommMemType](../../datatype_definition/CommMemType.md)。
+- 当`mem->type`为`COMM_MEM_TYPE_CCU`时，表示注册CCU资源空间内存。CCU类型内存的注册流程与DEVICE一致。详见[CommMemType](../../datatype_definition/CommMemType.md)。
 - comm必须为有效的通信域句柄（由通信域创建接口获得，调用期间保持有效）。禁止传入空指针、野指针或已销毁的句柄。
 
 ## 调用示例

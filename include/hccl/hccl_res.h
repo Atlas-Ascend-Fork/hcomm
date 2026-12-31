@@ -37,8 +37,8 @@ const uint32_t HCCL_RES_TAG_MAX_LEN = 255;
  * @warning 重要约束：
  * 1. 返回的buffer内存由库内管理，调用者严禁释放
  * 2. 并发查询该接口安全，不代表buffer内容可被多线程并行读写
- * 3. Ascend 950PR&950DT系列产品支持多线程并发调用，Atlas A2系列与Atlas A3系列产品不支持多线程并发调用；
- *    通信域销毁（HcclCommDestroy）不得与本接口并发
+ * 3. Ascend 960DT系列产品和Ascend 950PR&950DT系列产品支持多线程并发调用，Atlas A2系列与Atlas
+ * A3系列产品不支持多线程并发调用； 通信域销毁（HcclCommDestroy）不得与本接口并发
  */
 extern HcclResult HcclGetHcclBuffer(HcclComm comm, void** buffer, uint64_t* size);
 
