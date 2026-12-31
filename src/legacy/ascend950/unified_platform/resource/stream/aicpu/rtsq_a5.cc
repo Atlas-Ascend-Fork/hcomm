@@ -689,19 +689,20 @@ void RtsqA5::UbDbSend(const UbJettyLiteId& jettyLiteId, u16 piValue, u16 seqIdx,
         RecordDbSendSlot(transport, pendingSqeCnt_, seqIdx, piValue));
     // piValue需要使用u16数据类型，保证自然增长，用于判断是否翻转
     BuildA5SqeUbDbSend(streamId_, CurrentTaskId(), jettyLiteId, piValue, GetCurrSqeBuffer());
-    HCCL_INFO(
-        "RtsqA5::UbDbSend: seqId %u, streamId %u, taskId %u, piValue(UbPi) %u, SqTail(Rtsq Pi) %u", seqIdx, streamId_,
-        taskId_, piValue, GetSharedTail());
+    PLF_CONFIG_DEBUG(
+        PLF_TASK, "[RtsqA5][%s] seqId %u, streamId %u, taskId %u, piValue(UbPi) %u, SqTail(Rtsq Pi) %u", __func__,
+        seqIdx, streamId_, taskId_, piValue, GetSharedTail());
     RefreshInfo();
 }
 
 void RtsqA5::RdmaDbSend(const uint64_t& dbAddr, const uint64_t& dbValue)
 {
     BuildA5SqeRdmaDbSend(streamId_, CurrentTaskId(), dbAddr, dbValue, GetCurrSqeBuffer());
-    HCCL_INFO(
-        "RtsqA5::RdmaDbSend: RdmaDbSend streamId %u, taskId %u, Sqe: %s, dbAddr:0x%llx, dbValue:0x%llx, SqTail(Rtsq "
+    PLF_CONFIG_DEBUG(
+        PLF_TASK,
+        "[RtsqA5][%s] streamId %u, taskId %u, Sqe:%s, dbAddr:0x%llx, dbValue:0x%llx, SqTail(Rtsq "
         "Pi):%u",
-        streamId_, CurrentTaskId(), Bytes2hex(GetCurrSqeBuffer(), RTSQ_SQE_SIZE).c_str(), dbAddr, dbValue,
+        __func__, streamId_, CurrentTaskId(), Bytes2hex(GetCurrSqeBuffer(), RTSQ_SQE_SIZE).c_str(), dbAddr, dbValue,
         GetSharedTail());
     RefreshInfo();
 }
