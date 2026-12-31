@@ -730,15 +730,15 @@ HcclResult HcclGetCommAllV2(uint32_t ndev, int32_t* devices, HcclComm* comms)
     CHK_PTR_NULL(comms);
     CHK_PTR_NULL(devices);
 
-    // 给当前线程添加名字
-    SetThreadName("Hccl_CommAllV2");
-
-    CHK_RET(HrtSetDevice(devices[0]));
-
     // 获取通信域之前, 先把所有通信域设置为空
     for (uint32_t i = 0; i < ndev; i++) {
         comms[i] = nullptr;
     }
+
+    // 给当前线程添加名字
+    SetThreadName("Hccl_CommAllV2");
+
+    CHK_RET(HrtSetDevice(devices[0]));
 
     HcclRootInfo rootHandle;
     CHK_RET(HcclGetRootInfoV2(&rootHandle));
@@ -767,6 +767,7 @@ HcclResult HcclGetCommAllV2(uint32_t ndev, int32_t* devices, HcclComm* comms)
         for (uint32_t i = 0; i < ndev; ++i) {
             if (comms[i] != nullptr) {
                 (void)HcclCommDestroyV2(comms[i]);
+                comms[i] = nullptr;
             }
         }
         return HCCL_E_INTERNAL;
@@ -779,6 +780,14 @@ HcclResult HcclGetCommAllV2(uint32_t ndev, int32_t* devices, HcclComm* comms)
 
 HcclResult HcclCommInitAllV2(uint32_t ndev, int32_t* devices, HcclComm* comms)
 {
+    CHK_PRT_RET(ndev == 0, HCCL_ERROR("[HcclCommInitAllV2] ndev is invalid ndev[%u]", ndev), HCCL_E_PARA);
+    CHK_PTR_NULL(comms);
+    CHK_PTR_NULL(devices);
+
+    for (uint32_t i = 0; i < ndev; i++) {
+        comms[i] = nullptr;
+    }
+
     HcclUs startut = TIME_NOW();
     std::string devicesStr;
     for (size_t i = 0; i < ndev; ++i) {

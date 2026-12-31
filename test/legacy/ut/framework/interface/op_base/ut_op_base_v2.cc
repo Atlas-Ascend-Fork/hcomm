@@ -3434,6 +3434,34 @@ TEST_F(OpbaseTestV2, Ut_HcclCommInitAllV2_When_ProviderFails_Expect_Return_HCCL_
     EXPECT_EQ(HcclCommInitAllV2(ndev, &devices, &comms), HCCL_E_INTERNAL);
 }
 
+TEST_F(OpbaseTestV2, Ut_HcclCommInitAllV2_When_SetDeviceFails_Expect_CommsNullWithoutDeref)
+{
+    // when: HrtSetDevice 失败提前返回, comms[] 仍是调用方未清零的非空句柄
+    MOCKER(HrtSetDevice).stubs().with(mockcpp::any()).will(returnValue(HcclResult::HCCL_E_RUNTIME));
+
+    // then
+    uint32_t ndev = 1;
+    int32_t devices[1] = {0};
+    int32_t dummy = 0;
+    HcclComm comms[1];
+    comms[0] = reinterpret_cast<HcclComm>(&dummy); // 模拟调用方未初始化的输出数组
+    EXPECT_EQ(HcclCommInitAllV2(ndev, devices, comms), HCCL_E_RUNTIME);
+    EXPECT_EQ(comms[0], nullptr); // 失败回滚不得解引用未初始化句柄, 且需置空
+}
+
+TEST_F(OpbaseTestV2, Ut_HcclCommInitAllV2_When_InvalidParam_Expect_ReturnError)
+{
+    // when
+    uint32_t ndev = 1;
+    int32_t devices[1] = {0};
+    HcclComm comms[1] = {nullptr};
+
+    // then
+    EXPECT_EQ(HcclCommInitAllV2(0, devices, comms), HCCL_E_PARA);
+    EXPECT_EQ(HcclCommInitAllV2(ndev, nullptr, comms), HCCL_E_PTR);
+    EXPECT_EQ(HcclCommInitAllV2(ndev, devices, nullptr), HCCL_E_PTR);
+}
+
 TEST_F(OpbaseTestV2, Ut_HcclBarrierV2_When_Creat_Memory_Stub_SUCCESS)
 {
     // Mock objects and parameters
